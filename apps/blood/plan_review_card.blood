@@ -1,0 +1,56 @@
+namespace codevisor
+
+priv fn plan_pill(s: State, plan: PlanProposal, id: str, text: str, width: f32, move action: PlanAction, mut v: ui.View<Msg>, primary: bool = false, enabled: bool = true) {
+    let token = if reviewing_plan(s, plan) { s.plan_choice.token.clone() } else { "" }
+    let msg = Msg.DecidePlan { generation: s.generation, ticket: plan.ticket.clone(), token: move token, action: move action }
+    let role = if primary { SheetPill.Primary } else { SheetPill.Cancel }
+    sheet_pill(s.colors, id, text, width, role, enabled && s.plan_job is .None, move msg, mut v, 26.0)
+}
+
+priv fn plan_options(s: State, plan: PlanProposal, modes: AgentModes, width: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    label(mut v, "permissions", "Implementation permissions", 13.0, ui.FACE_SEMIBOLD, c.body)
+    for mode in modes.options {
+        let active = s.plan_choice.value == mode.id
+        let action = PlanAction.Pick { value: mode.id.clone() }
+        let button = std.num.min(width, 170.0)
+        v.col(mode.id, ui.Box { w: .Fixed(width), gap: 4.0 }) { mut v =>
+            v.row("option", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                plan_pill(s, plan, "select", mode.name, button, move action, mut v, active)
+                if width >= 410.0 {
+                    question_text(mut v, "help", mode.description, width - button - 10.0, 12.0, ui.FACE_REGULAR, c.secondary)
+                }
+            }
+            if width < 410.0 { question_text(mut v, "help", mode.description, width, 12.0, ui.FACE_REGULAR, c.secondary) }
+        }
+    }
+    let help = "Switch to the selected mode and send “Implement the plan.” Your draft stays here."
+    question_text(mut v, "send", help, width, 12.0, ui.FACE_REGULAR, c.secondary)
+    v.row("actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        plan_pill(s, plan, "cancel", "Cancel", 72.0, .Cancel, mut v)
+        let value = s.plan_choice.value
+        plan_pill(s, plan, "send", "Switch and Send", 128.0, .Implement { value: value.clone() }, mut v, true, !value.is_empty())
+    }
+}
+
+fn plan_card(s: State, route: str, plan: PlanProposal, width: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let inside = std.num.max(1.0, width - 28.0)
+    let surface = v.style(ui.Style { radius: 14.0, squircle: true, bg: .Some(ink(c.card)), border: .Some(ink(c.border)), border_w: 1.0 })
+    v.spacer("before-plan", .Fill, .Fixed(16.0))
+    v.col("proposal", ui.Box { w: .Fixed(width), gap: 12.0, pad: ui.Insets.all(14.0), style: surface }) { mut v =>
+        label(mut v, "title", "Proposed plan", 14.0, ui.FACE_SEMIBOLD, c.body)
+        let owner = history_id(route).child("proposal").child(plan.document)
+        answer(s, mut v, plan.document, inside, route, owner, .None)
+        if !browsing(s) && !s.demonstration && !plan.ticket.is_empty() && route == s.reader.wanted {
+            if reviewing_plan(s, plan) && plan.modes is .Some(modes) {
+                plan_options(s, plan, modes, inside, mut v)
+            } else {
+                v.row("actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    plan_pill(s, plan, "keep", "Keep Planning", 114.0, .Keep, mut v)
+                    plan_pill(s, plan, "review", "Implement Plan…", 132.0, .Review, mut v, true)
+                }
+            }
+        }
+    }
+}

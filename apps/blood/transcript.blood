@@ -218,6 +218,8 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: H
         if reply.question is .Some(request) && draft is .Some(i) {
             v.spacer("before-question", .Fill, .Fixed(16.0))
             inline_question(s, i, request, reply.question_status, width, mut v)
+        } else if !s.bots && reply.proposal is .Some(plan) {
+            plan_card(s, reply.route, plan, width, mut v)
         } else if !reply.question_status.is_empty() {
             v.spacer("before-question", .Fill, .Fixed(16.0))
             question_text(mut v, "request", "Open this chat in Codevisor to review the request.", width, 13.0, ui.FACE_REGULAR, s.colors.secondary)

@@ -1,0 +1,133 @@
+namespace codevisor
+
+priv fn plan_test_state() -> State {
+    let page = Reply {
+        ok: true, route: "chat", question_status: "plan"
+        proposal: .Some(PlanProposal { ticket: "review", document: "Start here." })
+        lines: [Line { user: true, text: "Plan this." }]
+    }
+    let s = find_fixture(page)
+    replace_chat_page(mut s.reader, move page)
+    s.navigation.connection = "interactive"
+    s.settings.server.connected = true
+    s.drafts[0].field.insert("Keep these notes")
+    move s
+}
+
+priv fn plan_test_choices() -> Reply {
+    let agent = AgentMode { id: "agent", access: "ask", name: "Agent", description: "Read and edit files." }
+    let modes = AgentModes { token: "choice", current: "plan", options: [move agent] }
+    Reply { route: "@plan", ok: true, ticket: "review", agent_modes: .Some(move modes) }
+}
+
+priv fn plan_test_sheet() -> SidebarTest {
+    let app = SidebarTest { state: plan_test_state(), scene: ui.Scene.new<Msg>(1040.0, 720.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    app.press(history_id("chat").child("proposal").child("actions").child("review"))
+    let cmds = ui.Cmds.new<Msg>()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    assert start_plan(mut app.state, requests, mut cmds)
+    assert requests.try_recv() is .Ok(wire) && wire.starts_with("@plan:") && wire.contains("inspect") && !wire.contains("Keep")
+    assert drain_plan(mut app.state, replies, true, mut cmds)
+    assert replies.try_send(plan_test_choices()) is .Ok
+    ui.dispatch_with(mut app.scene, mut app.state, .Poll, draw, |mut state, move msg, move batch| {
+        if !(msg is .Poll) { return on(mut state, move msg, move batch) }
+        assert !drain_plan(mut state, replies, true, mut batch)
+        move batch
+    })
+    assert app.state.plan_choice.token == "choice" && app.state.plan_choice.value.is_empty()
+    app.redraw()
+    assert app.scene.focused() == history_id("chat").child("proposal").child("actions").child("cancel")
+    move app
+}
+
+priv fn plan_test_send(mut app: SidebarTest, ticket: str) {
+    let card = history_id("chat").child("proposal")
+    let send = card.child("actions").child("send")
+    app.press(send)
+    assert app.state.plan_job is .None
+    app.press(card.child("agent").child("option").child("select"))
+    assert app.state.plan_choice.value == "agent" && app.state.plan_job is .None
+    app.press(send)
+    let cmds = ui.Cmds.new<Msg>()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    assert start_plan(mut app.state, requests, mut cmds)
+    assert requests.try_recv() is .Ok(wire) && wire.contains("choice") && wire.contains("agent") && !wire.contains("Keep")
+    assert drain_plan(mut app.state, replies, false, mut cmds)
+    let result = Reply { route: "@plan", ok: true, ticket: ticket.clone(), confirmed: "receipt" }
+    assert replies.try_send(move result) is .Ok
+    assert !drain_plan(mut app.state, replies, true, mut cmds)
+    assert app.state.reader.refresh && app.state.plan_job is .None && app.state.plan_choice.token.is_empty()
+    assert app.state.drafts[0].field.value() == "Keep these notes" && requests.try_recv() is .Err
+}
+
+test "plan review requires an explicit mode and confirmation before tracking the fixed prompt" {
+    let app = plan_test_sheet()
+    plan_test_send(mut app, "review")
+    assert app.state.drafts[0].delivery is .Some(sent) && sent.request.ticket == "receipt" &&
+        sent.request.text == "Implement the plan." && sent.progress == .Accepted
+}
+
+test "plan review never accepts a receipt for another proposal" {
+    let app = plan_test_sheet()
+    plan_test_send(mut app, "unrelated")
+    assert app.state.drafts[0].delivery is .None && !app.state.drafts[0].queue_notice.is_empty()
+}
+
+test "plan review rejects stale choices and cancellation sends nothing" {
+    let app = plan_test_sheet()
+    let cmds = ui.Cmds.new<Msg>()
+    let generation = app.state.generation
+    plan_action(mut app.state, generation, "review", "expired", .Pick { value: "agent" }, mut cmds)
+    plan_action(mut app.state, generation, "review", "choice", .Pick { value: "agent-full-access" }, mut cmds)
+    assert app.state.plan_choice.value.is_empty()
+    app.press(history_id("chat").child("proposal").child("actions").child("cancel"))
+    plan_action(mut app.state, generation, "review", "choice", .Implement { value: "agent" }, mut cmds)
+    assert app.state.plan_choice.token.is_empty() && app.state.plan_job is .None && !app.state.reader.refresh
+    assert app.state.drafts[0].field.value() == "Keep these notes"
+}
+
+test "plan review rechecks generation, ticket and connection before dispatch" {
+    let s = plan_test_state()
+    let cmds = ui.Cmds.new<Msg>()
+    let requests = std.sync.Channel.new<str>(1)
+    defer std.sync.Channel.release(move requests)
+    let generation = s.generation
+    plan_action(mut s, generation + 1, "review", "", .Keep, mut cmds)
+    plan_action(mut s, generation, "other", "", .Review, mut cmds)
+    assert s.plan_job is .None
+    plan_action(mut s, generation, "review", "", .Keep, mut cmds)
+    assert s.plan_job is .Some
+    s.navigation.connection = "read-only"
+    assert !start_plan(mut s, requests, mut cmds)
+    plan_action(mut s, generation, "review", "", .Review, mut cmds)
+    assert s.plan_job is .None && requests.try_recv() is .Err
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(840.0, 680.0) }
+    app.redraw()
+    let card = history_id("chat").child("proposal")
+    assert app.scene.rect_of(card) is .Some && app.scene.rect_of(card.child("actions")) is .None
+}
+
+test "keep planning refreshes the chat without delivering or clearing a draft" {
+    let s = plan_test_state()
+    let cmds = ui.Cmds.new<Msg>()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let generation = s.generation
+    plan_action(mut s, generation, "review", "", .Keep, mut cmds)
+    assert start_plan(mut s, requests, mut cmds)
+    assert requests.try_recv() is .Ok(wire) && wire.contains("keep")
+    assert replies.try_send(Reply { route: "@plan", ok: true, ticket: "review" }) is .Ok
+    assert !drain_plan(mut s, replies, true, mut cmds)
+    assert s.drafts[0].delivery is .None && s.drafts[0].field.value() == "Keep these notes"
+    assert s.reader.refresh && s.reader.reply is .Some(page) && page.proposal is .None
+}

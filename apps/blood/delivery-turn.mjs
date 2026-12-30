@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util"
 
-import { completedCompaction, forkMarker } from "./conversation-visibility.mjs"
+import { completedCompaction, forkMarker, publicSource } from "./conversation-visibility.mjs"
+import { completePlan } from "./question.mjs"
 import { timestamp as isoTimestamp, validId } from "./records.mjs"
 
 export function settledTranscript(detail) {
@@ -22,7 +23,7 @@ export function settledTranscript(detail) {
       return false
     index--
   }
-  return terminalAssistant(items[index], items[index - 1])
+  return terminalAssistant(items[index], items[index - 1], detail.eventCursor)
 }
 
 function all(rows, predicate) {
@@ -88,7 +89,7 @@ function resumedAfterQuestion(item, prior) {
   )
 }
 
-function terminalAssistant(item, prior) {
+function terminalAssistant(item, prior, cursor) {
   if (item.role !== "assistant" || item.origin != null) return false
   if (item.initiatedBy !== undefined && item.initiatedBy !== "user") return false
   if (item.attribution != null || item.sentByAgentId != null || item.sentByAgentMachineId != null)
@@ -106,10 +107,32 @@ function terminalAssistant(item, prior) {
   if (!item.text.trim()) {
     if (item.stopReason !== "end_turn" || !timestamp(item.endedAt)) return false
     return (
-      item.textResource == null && (item.hasDetails === true || resumedAfterQuestion(item, prior))
+      item.textResource == null &&
+      (item.hasDetails === true || resumedAfterQuestion(item, prior) || completedPlan(item, cursor))
     )
   }
   return item.stopReason === undefined || item.stopReason === "end_turn"
+}
+
+export function completedPlan(item, cursor) {
+  return (
+    item?.role === "assistant" &&
+    item.isGenerating === false &&
+    item.stopReason === "end_turn" &&
+    isoTimestamp(item.endedAt) &&
+    isoTimestamp(item.planProposedAt) &&
+    item.stopDetail == null &&
+    item.stopKind == null &&
+    !item.retryable &&
+    item.planResumedAt == null &&
+    timestamp(item.turnId) &&
+    publicSource(item, "assistant") &&
+    (item.initiatedBy == null || item.initiatedBy === "user") &&
+    Number.isSafeInteger(cursor) &&
+    typeof item.planDocument === "string" &&
+    !!item.planDocument.trim() &&
+    completePlan(item, cursor)
+  )
 }
 
 function settledCommentary(item) {

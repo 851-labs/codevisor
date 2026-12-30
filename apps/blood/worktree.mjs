@@ -478,6 +478,7 @@ async function openClient(
     config: actions?.config.apply,
     mode: actions?.config.mode,
     fork: actions?.forks.apply,
+    plan: actions?.plans.apply,
     start: actions?.start,
     archive: actions?.archive,
     attention: browsing ? undefined : sidebar?.attention,

@@ -9,6 +9,7 @@ import { goalActions } from "./goal-actions.mjs"
 import { checkSavedConfiguration } from "./launch-config.mjs"
 import { launchProjects } from "./launch-project.mjs"
 import { Launcher } from "./launch.mjs"
+import { planActions } from "./plan-review.mjs"
 import { questionActions } from "./question-actions.mjs"
 import { queueActions } from "./queue-actions.mjs"
 import { stopActions } from "./stop-actions.mjs"
@@ -187,6 +188,7 @@ export function liveActions({
       project: (listing) => projectNavigation(info, listing),
       register
     }),
+    plans: planActions({ routes, delivery, check, verify, write, get }),
     goals: goalActions({ routes, delivery, check, verify, write, get }),
     config: configActions({ routes, delivery, check, verify, write, get }),
     stops: stopActions({ routes, delivery, check, verify, write }),
