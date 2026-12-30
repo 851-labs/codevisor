@@ -163,10 +163,14 @@ priv fn redraw_activity(s: State, before: i64, animate: bool) -> bool {
 }
 
 fn idle_reader(s: State) -> bool {
-    if s.skill_request is .Some || s.goal_job is .Some { return false }
-    s.plan_job is .None && !fork_busy(s) && s.terminal.pending.is_empty() && !s.idle.pending && s.config_job is .None && s.stop_job is .None && s.queue_job is .None && s.answer is .None && s.attachments.thumbnail_request is .None && s.project_link.pending is .None && !s.peer_load.pending && !s.reader.pending && !s.activity.read.pending && !s.files_panel.read.pending &&
-        !s.attachments.pending && s.lightbox.pending is .None && !exporting(s) && !writing_source(s) && !saving_workspace(s) && s.transfers.job is .None && !changing_harness(s) &&
-        !profile_queued(s) && s.flight is .None && !busy_start(s)
+    if s.pulse.pending || s.idle.pending || s.peer_load.pending || !s.terminal.pending.is_empty() { return false }
+    if s.command_bots.pending || s.bot_link.pending is .Some || s.project_link.pending is .Some { return false }
+    if s.reader.pending || s.activity.read.pending || s.files_panel.read.pending { return false }
+    if s.skill_request is .Some || s.goal_job is .Some || s.plan_job is .Some || fork_busy(s) { return false }
+    if s.config_job is .Some || s.stop_job is .Some || s.queue_job is .Some || s.answer is .Some { return false }
+    if s.attachments.thumbnail_request is .Some || s.attachments.pending || s.lightbox.pending is .Some { return false }
+    if exporting(s) || writing_source(s) || saving_workspace(s) || s.transfers.job is .Some { return false }
+    !changing_harness(s) && !profile_queued(s) && s.flight is .None && !busy_start(s)
 }
 
 fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, now: u64) -> bool {
@@ -219,7 +223,8 @@ fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
             }
         }
     } else if now >= s.pulse.due &&
-            (sidebar_in_use(s) || watching_bots(s) || watching_attention(s) || notices_enabled(s) || terminal_open(s) || s.menu == .Rename || s.menu == .Commands) && idle_reader(s) && !s.command_bots.pending && s.command_bots.wanted.is_empty() && s.bot_link.pending is .None && s.bot_link.jobs.is_empty() {
+            (sidebar_in_use(s) || watching_bots(s) || watching_attention(s) || notices_enabled(s) || terminal_open(s) || s.menu == .Rename || s.menu == .Commands) &&
+            idle_reader(s) && s.command_bots.wanted.is_empty() && s.bot_link.jobs.is_empty() {
         s.pulse.requested_ms = s.navigation.observed_ms
         let route = if watching_bots(s) { "@sidebar:bots" } else { "@sidebar" }
         s.pulse.pending = requests.try_send(move route) is .Ok

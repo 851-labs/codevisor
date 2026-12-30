@@ -1,6 +1,7 @@
 namespace codevisor
 
 struct ChatDraft {
+    saved: SavedComposer = SavedComposer {}
     skills: Option<SkillCursor> = .None
     efforts: Vec<ModelPreferences> = []
     question: QuestionDraft = QuestionDraft {}

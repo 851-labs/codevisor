@@ -440,7 +440,8 @@ test("queue requests forward only the chosen action and its verified fields", as
   const base = { session: "session-id", ticket: "queue-action", item: "chosen" }
   const open = { ...base, action: "open" }
   const send = { ...base, action: "now" }
-  const edit = { ...base, action: "edit", text: "New text" }
+  const text = "🌱".repeat(6000)
+  const edit = { ...base, action: "edit", text: '"'.repeat(24_000) }
   const calls = []
   const input = (value) => "@queue:" + JSON.stringify({ ...base, ...value }) + "\n"
   const failure = { route: "@queue", ok: false }
@@ -454,7 +455,7 @@ test("queue requests forward only the chosen action and its verified fields", as
         private: "omitted",
         queue_version: "edited-id",
         queue_owned: true,
-        queue_text: "Check.",
+        queue_text: text,
         queue_files: [{ ...card, fileId: "private" }],
         delivered: "steered"
       }
@@ -476,7 +477,7 @@ test("queue requests forward only the chosen action and its verified fields", as
   assert.deepEqual(jsonReplies(bytes), [
     failure,
     failure,
-    { ...receipt, queue_text: "Check.", queue_files: [card], queue_owned: true },
+    { ...receipt, queue_text: text, queue_files: [card], queue_owned: true },
     { ...receipt, delivered: "steered" },
     { ...receipt, queue_version: "edited-id", queue_owned: true }
   ])
@@ -485,6 +486,8 @@ test("queue requests forward only the chosen action and its verified fields", as
     failure
   ])
   assert.deepEqual(jsonReplies(await exchange(t, [encoded])), [failure])
+  const oversized = { queue: () => ({ ...receipt, queue_text: text + "!" }) }
+  assert.deepEqual(jsonReplies(await exchange(t, [encoded], oversized)), [failure])
   const wrong = { queue: () => ({ ...receipt, ticket: "other", queue_text: "Not my text." }) }
   assert.deepEqual(jsonReplies(await exchange(t, [encoded], wrong)), [failure])
 })

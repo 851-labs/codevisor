@@ -148,7 +148,7 @@ fn project_form_tick(mut s: State, requests: std.sync.Channel<str>, replies: std
         }
     }
     if s.project_link.jobs.is_empty() { return false }
-    if s.pulse.pending || s.bot_link.pending is .Some || s.command_bots.pending || !idle_reader(s) {
+    if !idle_reader(s) {
         cmds.after(std.time.millis(32), .Poll)
         return false
     }

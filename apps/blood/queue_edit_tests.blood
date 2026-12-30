@@ -33,6 +33,23 @@ priv fn begin_queue_test_edit(mut s: State, id: str, source: str) {
     assert !ready_prompt(s, 0)
 }
 
+test "queue edits load a full UTF-8 prompt and save only within the byte limit" {
+    let s = queue_edit_state()
+    let text = std.text.repeat("界", 8000)
+    begin_queue_test_edit(mut s, "second", text)
+    s.drafts[0].field.insert("!")
+    let target = queue_test_target(s, "second")
+    let cmds = ui.Cmds.new<Msg>()
+    let over = s.drafts[0].field.revision()
+    queue_command(mut s, target.clone(), .Save { revision: over }, mut cmds)
+    assert s.queue_job is .None && s.drafts[0].field.doc.len() == 24_001
+    s.drafts[0].field.select(0, 3)
+    s.drafts[0].field.replace("é")
+    let revision = s.drafts[0].field.revision()
+    queue_command(mut s, move target, .Save { revision }, mut cmds)
+    assert s.queue_job is .Some(job) && job.request.text is .Some(saved) && saved.len() == 24_000
+}
+
 test "queue edit preserves selections, rejects delayed editor inputs and cancels without a write" {
     let s = queue_edit_state()
     let cmds = ui.Cmds.new<Msg>()

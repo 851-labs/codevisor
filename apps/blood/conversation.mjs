@@ -9,6 +9,7 @@ import {
 } from "./conversation-visibility.mjs"
 import { completedPlan } from "./delivery-turn.mjs"
 import { ambiguousLinks, answerLabels, linkLabels } from "./markdown-links.mjs"
+import { maxPromptBytes } from "./prompt-input.mjs"
 import { createQuoteBinder, hasHiddenTag, isMessageUuid, quotedPrompt } from "./quote-tags.mjs"
 import { validAttachments } from "./upload-rules.mjs"
 
@@ -235,9 +236,8 @@ function displayedMessage(page, index, mode, budget = messageBytes, positions = 
   if (body === undefined ? !readable(item) : !completeAnswer(item, body)) return undefined
   const text = body ?? item.text
   const bytes = Buffer.byteLength(text)
-  const extended = bytes > messageBytes
-  if (extended && item.role !== "assistant") return undefined
-  if (extended && item.isGenerating && !completeStream(page, item, bytes)) return undefined
+  if (item.isGenerating && bytes > messageBytes && !completeStream(page, item, bytes))
+    return undefined
   if (!publicSnapshot(page, index)) return undefined
   if (item.role === "user")
     return userPrompt(item.text, mode === "archive", positions && mode === "live")
@@ -365,6 +365,7 @@ export function readablePreview(item) {
   if (item.role !== "user" && item.role !== "assistant") return false
   const { text } = item
   if (typeof text !== "string" || text.length > answerUnits || !text.isWellFormed()) return false
+  if (item.role === "user" && Buffer.byteLength(text) > maxPromptBytes) return false
   if (item.markdown !== undefined && item.markdown !== text) return false
   if (item.offset !== undefined && item.offset !== 0) return false
   if (item.totalLength !== undefined && item.totalLength !== text.length) return false

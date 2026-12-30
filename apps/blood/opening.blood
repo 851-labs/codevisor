@@ -45,7 +45,7 @@ fn valid_opening_draft(s: State) -> bool {
 
 fn launchable_prompt(field: Prompt) -> bool {
     let text = std.text.trim(field.value())
-    field.doc.len() <= 8192 && (!text.is_empty() || !field.files.is_empty()) && !text.starts_with("/")
+    field.doc.len() <= MAX_PROMPT_BYTES && (!text.is_empty() || !field.files.is_empty()) && !text.starts_with("/")
 }
 
 fn send_action(target: Option<u64>, field: Prompt, ticket: str, queue: bool = false) -> Msg {
@@ -127,6 +127,10 @@ fn restore_start(mut s: State, ticket: str, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn opening_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.opening is .Some(next) && next.stage == .Queued && !next.request.retry && !next.request.ticket.is_empty() {
+        let target = next.target
+        if clear_stored_prompt(mut s, target, requests, mut cmds) { return }
+    }
     let .Some(o) = s.opening else { return }
     if o.request.ticket.is_empty() { return }
     if o.stage == .Queued {

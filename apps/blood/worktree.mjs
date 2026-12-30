@@ -7,6 +7,7 @@ import { readChatPage } from "./chat-page.mjs"
 import { cloneHttp } from "./clone-http.mjs"
 import { discoverModels } from "./discovery.mjs"
 import { documentRequest } from "./documents.mjs"
+import { draftService } from "./draft-service.mjs"
 import { frameFolder } from "./frame-locations.mjs"
 import { gitReview } from "./git-review.mjs"
 import { watchIdleChat } from "./idle-chat.mjs"
@@ -268,6 +269,8 @@ async function openClient(
   view.has_harnesses = !mode
   const receipt = mode === "interactive" && interactive ? post : undefined
   const bots = botDirectory(after, checkedRead, delivery, receipt)
+  const drafts = mode === "interactive" && interactive && draftService(storage, after, routes, bots)
+  if (drafts) view.draft_storage = true
   const idle = frame ? undefined : watchIdleChat(routes, checkedRead, bots.idleHome)
   const changes = interactive ? gitReview(inspector, after, checkedRead) : undefined
   const socket = { port: record.port, signal: stop.signal }
@@ -442,7 +445,8 @@ async function openClient(
     thumbnail: pictures.thumbnail,
     original: pictures.original,
     ...(frame ? {} : { workspaceOriginal: images.original }),
-    open,
+    open: drafts ? drafts.conversations(open) : open,
+    draft: drafts ? drafts.request : undefined,
     favicon: mode ? undefined : favicon,
     botForm:
       frame || browsing

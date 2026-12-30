@@ -117,7 +117,7 @@ Workspace chats open at the latest message. Scroll toward the top to load earlie
 
 On Mac, drag across text in one prompt or completed answer to select it. Double-click a word, triple-click a paragraph or Shift-click to extend the selection. Press ⌘C to copy, ⌘A to select the whole message or Escape to clear. Right-click inside a selection to copy it, or elsewhere in the message to copy the whole message. Prompts preserve literal text and visible quote labels. Formatted replies copy as plain text with visible link labels, tabs between table cells and code without fences.
 
-In an interactive Mac workspace chat, select part of a prompt or completed answer and choose **Add to Chat**. This also works from the selection’s context menu. The quote appears above your draft. Remove it with × or press Return to send it with or without a comment. You can include up to eight excerpts totaling 4 KiB. Quotes and their source references count toward the 8 KiB prompt limit. The reader verifies the selected text against its source again before sending. If the source changes, restore the draft and select the passage again. Quotes are available when the chat is ready for a new prompt.
+In an interactive Mac workspace chat, select part of a prompt or completed answer and choose **Add to Chat**. This also works from the selection’s context menu. The quote appears above your draft. Remove it with × or press Return to send it with or without a comment. You can include up to eight excerpts totaling 4 KiB. Quotes and their source references count toward the 24,000-byte prompt limit. The reader verifies the selected text against its source again before sending. If the source changes, restore the draft and select the passage again. Quotes are available when the chat is ready for a new prompt.
 
 Select a quote badge to reveal its source when that message is loaded. The jump highlights matching words in the rendered transcript and scrolls long code blocks horizontally when necessary. The highlight holds for 1.6 seconds and fades over 900 ms. Reduce Motion skips the fade. Both current and legacy Swift quotes are supported. The reader uses up to 4 KiB per page for excerpts that differ from their badge labels. If it cannot verify an excerpt, the badge can still open its source message. Badges without a unique earlier source stay visible without a jump action. Earlier pages can add new jump targets without changing the text of an existing message.
 
@@ -236,7 +236,7 @@ Blood never autosaves file edits. Unsaved edits have no disk backup.
 
 If Blood detects a conflict, it keeps your draft and blocks **Save**. Review your edits against the latest version. **Keep My Edits** leaves the original untouched. Choose **Save** again to replace the version you reviewed with your draft. **Discard Changes…** restores the last verified contents.
 
-Use Command-B for the sidebar and Command-N to return to your draft. Type to filter projects or models, then use the arrow keys, Control-N/J or Control-P/K to highlight a result. Return accepts the highlighted choice. Escape dismisses the menu and returns to the draft. Each loaded chat has an independent local draft, selection and undo history. The composer displays that session's current model and reasoning level. Drafts and selections last for the current run. Reopen a chat or file for fresh text and restart the client to refresh the workspace list.
+Use Command-B for the sidebar and Command-N to return to your draft. Type to filter projects or models, then use the arrow keys, Control-N/J or Control-P/K to highlight a result. Return accepts the highlighted choice. Escape dismisses the menu and returns to the draft. Each loaded chat has an independent local draft, selection and undo history. The composer displays that session's current model and reasoning level. Selections and undo history last for the current run. Reopen a chat or file for fresh text and restart the client to refresh the workspace list.
 
 In the project picker, **No project** starts a scratch chat. The list groups verified local checkouts by repository and shows up to 128 projects. **Manage projects…** opens Settings → Projects. Star a project or **No project** with the star button or Command-Shift-F. Blood reads synced favorites when the app opens and keeps changes in this worktree’s own profile. It never changes Swift’s preferences.
 
@@ -254,7 +254,7 @@ In a connected chat with attachments enabled, use Command-V on macOS or Ctrl-V o
 
 On Mac, drag files from Finder onto the active conversation or New chat. Release over **Drop to attach** to add them to that draft. In a split, focus the destination pane first. A message holds up to ten attachments.
 
-In the attachment picker, Tab, Shift-Tab and the arrow keys move between choices. Press Return or Space to select the focused item. Escape returns to the composer. Closing the window with unsent drafts, pending submissions or unsaved file edits asks for confirmation.
+In the attachment picker, Tab, Shift-Tab and the arrow keys move between choices. Press Return or Space to select the focused item. Escape returns to the composer. Blood asks before discarding unsaved draft changes, pending submissions or unsaved file edits.
 
 Blood checks for local workspace changes every three seconds while you use the sidebar, command palette, Rename, the project picker or the Projects list in Settings. New projects, workspaces with a main chat and side chats can appear while you type. Blood keeps your current selection and drafts. Closing a tab in this window keeps it closed. Reopen the app to pick up external archive, restore and pane replacement changes.
 
@@ -288,7 +288,7 @@ The separate Apple silicon app runs on macOS 15 or later. Open Codevisor first s
 - **Connect and Allow Changes** starts interactive mode. You can send real prompts, change local workspaces and use **Save** to update supported text files. Some changes in Settings sync to other machines. Blood never autosaves file edits. Use a test workspace for your first session.
 - **Open Offline Sample** uses the same local example as the standalone preview. It requires no server.
 
-Cancel during connection to return to the choices. If the server is unavailable, start Codevisor and select Retry. A damaged or unsigned app can only open the sample. The two apps share your local Codevisor workspaces. Blood keeps its own preferences, and unsent drafts last until quit.
+Cancel during connection to return to the choices. If the server is unavailable, start Codevisor and select Retry. A damaged or unsigned app can only open the sample. The two apps share your local Codevisor workspaces. Blood keeps its own preferences and drafts.
 
 To build a local copy, set `BLOOD_BIN` to the full path of the pinned compiler and run `node apps/blood/mac/dev.mjs --build-only`. Omit `--build-only` to launch it. Use `--dev` for unoptimized builds. These copies use ad hoc signing. The build tests the reader separately against temporary workspaces. Use the development commands below to try the local connection from source.
 
@@ -300,7 +300,9 @@ On Apple silicon, run `node apps/blood/mac/build-reader.mjs` with Xcode command 
 
 Run `node apps/blood/dev.mjs run --local=read-only` to browse workspaces on the server managed by Codevisor on this Mac. Start Codevisor first. Blood checks the local startup records, database owner and server identity. If that server restarts, reopen Blood.
 
-Choose `--local=interactive` to send prompts, change real workspaces and save edits to supported text files. Both modes store Blood preferences in `~/Library/Application Support/Codevisor Blood`. Drafts last until quit. Read-only mode allows local preferences and user-initiated exports but disables server changes, file staging and provider discovery.
+Choose `--local=interactive` to send prompts, change real workspaces and save edits to supported text files. Both modes store Blood preferences in `~/Library/Application Support/Codevisor Blood`. Read-only keeps drafts in memory and never opens your interactive drafts. It allows local preferences and user-initiated exports but disables server changes, file staging and provider discovery.
+
+In **Connect and Allow Changes**, Blood remembers unsent text on this Mac for New Chat, local workspace chats and active bot conversations. Reopen the same conversation to continue typing. Clear the field to remove the saved text. Blood stores it as plain text in a private `composer-drafts.json` file in its preferences folder. Attachments, quotes and edits to queued messages last for the current run. Blood warns you if it can’t save a change. It never sends a restored draft automatically.
 
 These choices are exclusive to the Mac development launcher. They cannot be combined with `--worktree`, `--live`, harness management, tab or model selection, or attachment arguments. The standalone preview stays offline.
 
@@ -362,7 +364,7 @@ For Codex file edits, review the supplied filename summary. The request can cove
 
 Use the main Codevisor app for other permissions, setup, paused sessions and requests Blood cannot verify. Blood leaves long, multiline, potentially sensitive or abbreviated command requests there.
 
-To continue a conversation, choose an idle local chat with an established session and a completed or cancelled response. If the workspace list is still catching up to the first reply, Blood keeps checking until both views agree on the connected agent. Enter up to 8 KiB of plain text and press Return or choose Send. Blood rechecks the machine, workspace, checkout, session, configuration and queue before submitting. A draft stays local if the chat is unavailable, requires approval or cannot be verified. Remote machines and general slash commands are unavailable.
+To continue a conversation, choose an idle local chat with an established session and a completed or cancelled response. If the workspace list is still catching up to the first reply, Blood keeps checking until both views agree on the connected agent. Enter up to 24,000 UTF-8 bytes of plain text and press Return or choose Send. Blood rechecks the machine, workspace, checkout, session, configuration and queue before submitting. A draft stays local if the chat is unavailable, requires approval or cannot be verified. Remote machines and general slash commands are unavailable.
 
 In an idle interactive workspace chat, type `/` or `$` at the beginning of a word to search session skills. Blood looks up Codevisor skills for the current project and chat on demand. When names match, the agent’s version takes priority. Use the arrow keys and Return or click a result to insert the agent’s invocation into the draft. Escape dismisses the list. Edit the draft and choose Send separately. Blood checks a leading skill against the current session again before sending.
 
@@ -398,7 +400,7 @@ If another client changes the message, use the down arrow to put your edits befo
 
 With `--live`, Create registers the bot on this worktree’s local server without adding project access. The server can start a greeting immediately. If the reply is lost, keep the form open and choose Check Again. Blood checks the original bot ID, model settings and account without submitting another creation request. Closing the form ends recovery and does not undo a creation that already reached the server.
 
-In Bots, choose an active local bot with an established session. The compact Message field accepts text and attachments. Press Return to send or Shift-Return to insert a newline. A bot can accept a message while working. The server chooses how to deliver it. Blood verifies the bot, session, harness account and checkout before submitting, including after an upload. Without `--live` the field is for drafts only.
+In Bots, choose an active local bot with an established session. The compact Message field accepts up to 8 KiB of text and supports attachments. Press Return to send or Shift-Return to insert a newline. A bot can accept a message while working. The server chooses how to deliver it. Blood verifies the bot, session, harness account and checkout before submitting, including after an upload. Without `--live` the field is for drafts only.
 
 If a receipt is lost, Retry checks conversation history, session detail and queued messages before resubmitting the original request. A changed destination or a gap in the available history can prevent retry. Pending requests and drafts are kept in memory only.
 

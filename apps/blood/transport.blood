@@ -23,6 +23,7 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, sess
 }
 
 fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>, focused: ui.Id = ui.Id.none()) {
+    if s.draft_store.pending is .Some && !finish_draft(mut s, replies, tick, mut cmds) { return }
     if tick { panel_poll(mut s.settings) }
     defer retire_thumbnails(mut s)
     defer sync_questions(mut s)
@@ -373,10 +374,11 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             move next
         })
         if focus_sidebar_rows(mut state.pulse, events) { scene.invalidate() }
-        if !alive || state.settings.close_main || state.settings.prompt == .Confirmed {
+        if !alive || state.settings.close_main || state.settings.prompt == .Confirmed || state.draft_store.close is .Some {
             let app = !alive && application_quit(events)
             let source = if app { ExitSource.Application } else if panel.menu_bar { ExitSource.Hide } else { ExitSource.Window }
-            if close_or_hide(mut state, mut scene, mut window, source) { break }
+            if state.draft_store.close is .Some(reason) { source = reason }
+            if !flush_drafts(mut state, scene, source, now / 1000000) && close_or_hide(mut state, mut scene, mut window, source) { break }
         }
         if alive && state.directory.context is .Some {
             present_bot_menu(mut state, mut scene, host, window.ui_scale(), requests, replies)
@@ -442,6 +444,9 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             })
         }
         poll_gestures(window, mut scene, mut state, gestures)
+        if live && state.navigation.draft_storage {
+            draft_frame(mut state, mut scene, requests, now / 1000000)
+        }
         if live && overview_visible(state) {
             overview_frame(mut state, mut scene, requests, replies, now / 1000000, SystemAppearance.visible(host) != 0)
         }

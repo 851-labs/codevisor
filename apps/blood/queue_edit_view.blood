@@ -57,7 +57,7 @@ fn queue_edit_controls(s: State, edit: QueueEdit, i: u64, room: f32, passive: bo
             else {
                 let status = if edit.loading { "Loading message…" }
                     else if keep && files > 0 && staged_queue_files(s.attachments, s.drafts[i].field).len() < files { "Queue changed · Only local files can be kept" }
-                    else if keep { "Queue changed" } else if s.drafts[i].field.doc.len() > 8192 { "Over 8 KiB" }
+                    else if keep { "Queue changed" } else if s.drafts[i].field.doc.len() > MAX_PROMPT_BYTES { notice_caption(.OverLimit) }
                     else if files == 1 { "Editing · 1 file" } else if files > 1 { "Editing · ${files} files" }
                     else { "Editing queued message" }
                 single_line(mut v, "editing", status, 11.0, available - 8.0, s.colors.muted)

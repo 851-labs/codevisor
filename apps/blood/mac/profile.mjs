@@ -5,14 +5,17 @@ import { dirname, isAbsolute, join, resolve } from "node:path"
 import { generalDefaults } from "../general-preferences.mjs"
 import { isProfileRecord, parseProfile } from "../local-profile.mjs"
 
+const draftProfile = "composer-drafts"
 const initialProfiles = new Map([
+  [draftProfile, {}],
   ["general-preferences", generalDefaults],
   ["model-picker", {}],
   ["project-stars", {}],
   ["workspace-pins", {}],
   ["workspace-sections", {}]
 ])
-const maxBytes = 64 * 1024
+const maxProfileBytes = 64 * 1024
+const maxDraftProfileBytes = 4 * 1024 * 1024
 const directoryMode = 0o700
 const fileMode = 0o600
 const modeMask = 0o7777n
@@ -41,7 +44,7 @@ export function localProfile(home, name) {
     function save() {
       const next = JSON.stringify(profile)
       if (next === original) return
-      if (Buffer.byteLength(next) + 1 > maxBytes) throw new Error("Blood profile too large")
+      if (Buffer.byteLength(next) + 1 > storage.maxBytes) throw new Error("Blood profile too large")
       checkRecord(JSON.parse(next), defaults)
       publish(storage, previous, next + "\n")
     }
@@ -66,6 +69,7 @@ function profileStorage(home, name) {
   const support = join(library, "Application Support")
   const folder = join(support, "Codevisor Blood")
   const path = join(folder, name + ".json")
+  const maxBytes = name === draftProfile ? maxDraftProfileBytes : maxProfileBytes
   const known = new Map([[home, fs.lstatSync(home, stat)]])
 
   function verify(create = false) {
@@ -87,11 +91,11 @@ function profileStorage(home, name) {
   function current(create = false) {
     if (!verify(create)) return undefined
     const info = fs.lstatSync(path, optional)
-    if (info) checkFile(info)
+    if (info) checkFile(info, maxBytes)
     return info
   }
 
-  return { path, current, verify }
+  return { path, current, verify, maxBytes }
 }
 
 function checkDirectory(path, info, privateFolder) {
@@ -105,7 +109,7 @@ function checkDirectory(path, info, privateFolder) {
     throw new Error("Blood profile directory is not private")
 }
 
-function checkFile(info) {
+function checkFile(info, maxBytes) {
   const safe =
     info.isFile() &&
     info.nlink === 1n &&
@@ -162,9 +166,9 @@ function publish(storage, previous, text) {
     let ready
     try {
       created = fs.fstatSync(file, stat)
-      checkFile(created)
+      checkFile(created, storage.maxBytes)
       storage.verify()
-      ready = writeTemporary(file, text)
+      ready = writeTemporary(file, text, storage.maxBytes)
     } finally {
       fs.closeSync(file)
     }
@@ -174,12 +178,12 @@ function publish(storage, previous, text) {
   }
 }
 
-function writeTemporary(file, text) {
+function writeTemporary(file, text, maxBytes) {
   fs.writeFileSync(file, text)
   fs.fsyncSync(file)
   const ready = fs.fstatSync(file, stat)
   if (ready.size !== BigInt(Buffer.byteLength(text))) throw new Error("Incomplete Blood profile")
-  checkFile(ready)
+  checkFile(ready, maxBytes)
   return ready
 }
 

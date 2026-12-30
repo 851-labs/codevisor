@@ -186,8 +186,8 @@ fn background_available(s: State) -> bool {
 }
 
 fn can_background_read(s: State) -> bool {
-    if !idle_reader(s) || s.sources.save is .Some || s.pulse.pending || s.command_bots.pending || !s.command_bots.wanted.is_empty() { return false }
-    if s.bot_link.pending is .Some || !s.bot_link.jobs.is_empty() || !s.project_link.jobs.is_empty() { return false }
+    if !idle_reader(s) || s.sources.save is .Some || !s.command_bots.wanted.is_empty() { return false }
+    if !s.bot_link.jobs.is_empty() || !s.project_link.jobs.is_empty() { return false }
     if showing_picture(s) || ready_for_files(s.attachments) || s.closing is .Some || s.settings.prompt != .None { return false }
     s.activity.read.wanted.is_empty() && s.files_panel.read.wanted.is_empty()
 }

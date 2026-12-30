@@ -26,6 +26,7 @@ import { imageFrame, imageSelected, validateImage } from "./frame-image.mjs"
 import { newTabFrame, splitFrame, validateNewTab, validateSplit } from "./frame-split.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
 import { selectModel } from "./model-selection.mjs"
+import { maxPromptBytes } from "./prompt-input.mjs"
 import { Selections } from "./staging.mjs"
 import { frameInputs } from "./transcript-thumbnails.mjs"
 
@@ -256,7 +257,7 @@ async function prepareFrame(values, navigation, open, input) {
       !values.harness ||
       !values.model ||
       (!frame.draft?.trim() && !frame.assets?.length) ||
-      Buffer.byteLength(frame.draft ?? "") > 8192 ||
+      Buffer.byteLength(frame.draft ?? "") > maxPromptBytes ||
       navigation.launch
     ) {
       throw new Error(

@@ -30,7 +30,7 @@ fn can_save_queue(s: State, i: u64, page: Reply, item: str, revision: u64) -> bo
     let draft = s.drafts[i]
     let .Some(edit) = draft.editing else { return false }
     if edit.loading || edit.item != item || edit.version.is_empty() || page.queue_version_for(item) != edit.version ||
-        draft.field.revision() != revision || draft.field.doc.len() > 8192 || draft.field.files.len() > 10 || preparing_files(s, .Some(i)) { return false }
+        draft.field.revision() != revision || draft.field.doc.len() > MAX_PROMPT_BYTES || draft.field.files.len() > 10 || preparing_files(s, .Some(i)) { return false }
     let text = std.text.trim(draft.field.value())
     if text.is_empty() { return !draft.field.files.is_empty() && draft.field.value().is_empty() }
     !text.starts_with("/")
@@ -74,7 +74,7 @@ fn begin_queue_edit(mut s: State, i: u64, id: str, mut cmds: ui.Cmds<Msg>) -> bo
 fn receive_queue_edit(mut s: State, i: u64, job: QueueTransfer, result: Reply, mut cmds: ui.Cmds<Msg>) {
     let .Some(edit) = s.drafts[i].editing else { return }
     if !edit.loading || edit.item != job.request.item { return }
-    let valid = edit.accepts(s.attachments, result.queue_files) && job.generation == s.generation && queue_focus(s, i) && result.queue_text.len() <= 8192 &&
+    let valid = edit.accepts(s.attachments, result.queue_files) && job.generation == s.generation && queue_focus(s, i) && result.queue_text.len() <= MAX_PROMPT_BYTES &&
         (!result.queue_text.is_empty() || edit.files > 0) && s.reader.reply is .Some(page) && queue_interactive(s, page) &&
         page.queue_action == job.request.ticket && page.queue_version_for(edit.item) == edit.version &&
         s.drafts[i].field.doc.len() + result.queue_text.len() <= 65536

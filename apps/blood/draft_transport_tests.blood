@@ -1,0 +1,176 @@
+namespace codevisor
+
+priv fn expect_draft_request(requests: std.sync.Channel<str>, op: DraftOperation) {
+    let encoded = std.json.encode<DraftRequest>(op.request)
+    assert requests.try_recv() is .Ok(wire) && wire == "@draft:${encoded}"
+}
+
+test "private draft transport restores only to the chat that requested it even while switching views" {
+    let state = storing_chat()
+    let scene = ui.Scene.new<Msg>(960.0, 660.0)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    state.pulse.pending = true
+    draft_frame(mut state, mut scene, requests, 50)
+    assert requests.try_recv() is .Err
+    state.pulse.pending = false
+    state.command_bots.pending = true
+    draft_frame(mut state, mut scene, requests, 60)
+    assert requests.try_recv() is .Err
+    state.command_bots.pending = false
+    state.bot_link.pending = .Some(BotJob { kind: .Open, generation: 1, visit: 2, payload: "" })
+    draft_frame(mut state, mut scene, requests, 70)
+    assert requests.try_recv() is .Err
+    state.bot_link.pending = .None
+    draft_frame(mut state, mut scene, requests, 100)
+    expect_draft_request(requests, local_key())
+    assert profile_pending(state) && !idle_reader(state)
+    state.active_draft = .None
+    state.workspace = .None
+    state.reader = Reader {}
+    state.draft.insert("New idea")
+    assert replies.try_send(draft_loaded("Saved conversation")) is .Ok
+    read_views(mut state, requests, replies, false, mut cmds)
+    assert state.draft_store.pending is .Some
+    read_views(mut state, requests, replies, true, mut cmds)
+    assert state.drafts[0].field.value() == "Saved conversation"
+    assert state.draft.value() == "New idea"
+    assert !profile_pending(state)
+}
+
+test "private draft transport acknowledges exactly the revision sent and then follows the latest edit" {
+    let s = storing_chat()
+    let scene = ui.Scene.new<Msg>(960.0, 660.0)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    receive_draft(mut s, local_key(), draft_loaded(""))
+    s.drafts[0].field.insert("One\nline")
+    draft_frame(mut s, mut scene, requests, 100)
+    draft_frame(mut s, mut scene, requests, 299)
+    assert requests.try_recv() is .Err
+    draft_frame(mut s, mut scene, requests, 300)
+    expect_draft_request(requests, local_key("chat", "local", "One\nline"))
+    s.drafts[0].field.insert(" more")
+    draft_frame(mut s, mut scene, requests, 350)
+    assert requests.try_recv() is .Err
+    assert replies.try_send(draft_loaded("")) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.drafts[0].saved.text == "One\nline" && unsaved_drafts(s)
+    draft_frame(mut s, mut scene, requests, 549)
+    assert requests.try_recv() is .Err
+    draft_frame(mut s, mut scene, requests, 550)
+    expect_draft_request(requests, local_key("chat", "local", "One\nline more"))
+    assert replies.try_send(draft_loaded("")) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.drafts[0].saved.text == "One\nline more" && !unsaved_drafts(s)
+}
+
+test "private draft transport guards quit when Undo races a write still awaiting acknowledgement" {
+    let s = storing_chat()
+    let scene = ui.Scene.new<Msg>(960.0, 660.0)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    receive_draft(mut s, local_key(), draft_loaded("First"))
+    s.drafts[0].field.insert(" text")
+    draft_frame(mut s, mut scene, requests, 100)
+    draft_frame(mut s, mut scene, requests, 310)
+    expect_draft_request(requests, local_key("chat", "local", "First text"))
+    s.drafts[0].field.apply(.Undo)
+    assert s.drafts[0].field.value() == "First"
+    assert flush_drafts(mut s, scene, .Application, 400)
+    assert !flush_drafts(mut s, scene, .Application, 1900)
+    assert exit_choice(s, .Application) == .Unsaved
+    assert replies.try_send(draft_loaded("")) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert unsaved_drafts(s)
+    assert flush_drafts(mut s, scene, .Application, 2000)
+    draft_frame(mut s, mut scene, requests, 2000)
+    expect_draft_request(requests, local_key("chat", "local", "First"))
+    assert replies.try_send(draft_loaded("")) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert !flush_drafts(mut s, scene, .Application, 2030)
+    assert exit_choice(s, .Application) == .Confirmed
+}
+
+test "private draft transport clears the preceding submission before delivery and preserves an identical second draft" {
+    let s = storing_chat()
+    let scene = ui.Scene.new<Msg>(960.0, 660.0)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let text = "Check the map"
+    receive_draft(mut s, local_key(), draft_loaded(text))
+    let send = send_action(.Some(0), s.drafts[0].field, "ready")
+    let _ = on(mut s, move send, ui.Cmds.new<Msg>())
+    assert s.flight is .Some
+    read_views(mut s, requests, replies, false, mut cmds)
+    expect_draft_request(requests, local_key("chat", "local", ""))
+    assert s.flight is .Some(flight) && !flight.pending
+    s.drafts[0].field.insert(text)
+    draft_frame(mut s, mut scene, requests, 100)
+    assert requests.try_recv() is .Err
+    assert replies.try_send(draft_loaded("")) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(sent) && sent.starts_with("@send:") && sent.contains(text)
+    assert s.drafts[0].saved.text.is_empty()
+    assert s.drafts[0].field.value() == text
+    assert replies.try_send(Reply { route: "@send", ok: true, ticket: "ready", delivery: "accepted" }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.flight is .None && s.drafts[0].field.value() == text
+    assert draft_due(s, .Some(0), 300, false)
+}
+
+test "private draft transport leaves blocked delivery recoverable with no automatic retry" {
+    let s = storing_chat()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    receive_draft(mut s, local_key(), draft_loaded("Keep me"))
+    let send = send_action(.Some(0), s.drafts[0].field, "ready")
+    let _ = on(mut s, move send, ui.Cmds.new<Msg>())
+    read_views(mut s, requests, replies, false, mut cmds)
+    expect_draft_request(requests, local_key("chat", "local", ""))
+    assert replies.try_send(draft_loaded("")) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(sent) && sent.starts_with("@send:")
+    assert replies.try_send(Reply { route: "@send", ok: true, ticket: "ready", delivery: "blocked" }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert unsaved_drafts(s) && s.drafts[0].field.doc.len() == 0
+    assert requests.try_recv() is .Err
+    recover_draft(mut s, 0, "ready", mut cmds)
+    assert s.drafts[0].field.value() == "Keep me" && s.flight is .None
+    assert draft_due(s, .Some(0), 400, true)
+}
+
+test "private drafts hold quit until an acknowledged write even with no quit confirmation" {
+    let s = storing_chat()
+    let scene = ui.Scene.new<Msg>(940.0, 620.0)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    receive_draft(mut s, local_key(), draft_loaded(""))
+    s.drafts[0].field.insert("Last keystroke")
+    assert flush_drafts(mut s, scene, .Application, 100)
+    draft_frame(mut s, mut scene, requests, 100)
+    expect_draft_request(requests, local_key("chat", "local", "Last keystroke"))
+    assert flush_drafts(mut s, scene, .Application, 120)
+    assert replies.try_send(draft_loaded("")) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert !flush_drafts(mut s, scene, .Application, 135)
+    assert exit_choice(s, .Application) == .Confirmed
+}

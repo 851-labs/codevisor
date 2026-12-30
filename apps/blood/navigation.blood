@@ -72,6 +72,7 @@ namespace codevisor
     favorite_error: bool = false
     git_review: bool = false
     inspect_activity: bool = false
+    draft_storage: bool = false
     browser_access: bool = false
     settings_write: bool = false
     has_harnesses: bool = false

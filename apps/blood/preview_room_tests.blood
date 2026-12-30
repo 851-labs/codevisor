@@ -227,12 +227,30 @@ test "malformed requests and file operations cannot add messages or stage attach
     send.files.push("attachment")
     assert submit_preview(mut room, send, 0).delivery == "blocked"
     send.files = []
-    for text in ["  ", "/run", std.text.repeat("a", 8193)] {
+    for text in ["  ", "/run", std.text.repeat("a", 24_001)] {
         send.text = text.clone()
         assert submit_preview(mut room, send, 0).delivery == "blocked"
     }
     let unchanged = preview_reply(mut room, page.route, 1000)
     assert unchanged.ticket == page.ticket && unchanged.lines.len() == page.lines.len()
+}
+
+test "preview echoes the full UTF-8 prompt even when JSON escaping doubles its size" {
+    let room = PreviewRoom {}
+    let launch = preview_launch()
+    let .Some(page) = launch.page else { assert false; return }
+    let text = std.text.repeat("\"", 23_996)
+    text.push("🌱")
+    let send = sample_submission(page, text)
+    send.text.push("!")
+    assert submit_preview(mut room, send, 0).delivery == "blocked"
+    send.text = text.clone()
+    assert submit_preview(mut room, send, 0).delivery == "accepted"
+    let reply = preview_reply(mut room, page.route, 1)
+    assert reply.confirmed == send.ticket
+    let echoed = reply.lines[reply.lines.len() - 1]
+    assert echoed.user && echoed.outgoing == send.ticket && echoed.text == text
+    assert quote_document(echoed).text == text
 }
 
 test "bounded history drops whole turns without recycling a ticket or losing the latest confirmation" {

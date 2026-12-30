@@ -22,8 +22,9 @@ import { UnsentPrompt } from "./worktree-http.mjs"
 
 export { echoed } from "./delivery-echo.mjs"
 export { plainPrompt } from "./prompt-input.mjs"
-
 export { checkoutIdentity }
+
+const botPromptBytes = 8 * 1024
 
 function tail(page) {
   const item = page.items.at(-1)
@@ -336,6 +337,7 @@ export class Delivery {
     const allowQuotes = !!entry.target && !entry.bot && typeof this.#quoteText === "function"
     const prompt = promptInput(request, skill, allowQuotes)
     if (!prompt) return "blocked"
+    if (entry.bot && Buffer.byteLength(prompt.text) > botPromptBytes) return "blocked"
     const { delivery = "" } = request
     if (entry.turn) {
       if (delivery !== "queue" && !(delivery === "steer" && entry.steering)) return "blocked"

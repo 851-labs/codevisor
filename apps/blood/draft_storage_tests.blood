@@ -1,0 +1,141 @@
+namespace codevisor
+
+fn storing_chat() -> State {
+    let s = find_fixture(Reply { route: "chat", ok: true, ticket: "ready", cursor: 88 })
+    s.navigation.connection = "interactive"
+    s.navigation.draft_storage = true
+    s.settings.prefs.ask_quit = false
+    move s
+}
+
+fn local_key(chat: str = "chat", key: str = "", text: str = "", target: Option<u64> = .Some(0)) -> DraftOperation {
+    DraftOperation { target, request: DraftRequest { chat: chat.clone(), key: key.clone(), text: text.clone(), scope: "" } }
+}
+
+fn draft_loaded(text: str, key: str = "local") -> Reply {
+    Reply { route: "@draft", ok: true, key: key.clone(), draft_text: text.clone() }
+}
+
+test "private drafts restore multiline text to a new history with a caret after the last grapheme" {
+    let s = storing_chat()
+    let text = "Map the trail 🏔️\n  See also é"
+    assert draft_due(s, .Some(0), 100, false)
+    receive_draft(mut s, local_key(), draft_loaded(text))
+    let field = s.drafts[0].field
+    assert field.value() == text
+    assert field.selection.anchor == text.len() && field.selection.caret == text.len()
+    assert !draft_due(s, .Some(0), 800, true)
+    assert exit_choice(s, .Application) == .Confirmed
+    s.drafts[0].field.insert(" again")
+    assert exit_choice(s, .Application) == .Unsaved
+    assert s.drafts[0].saved.text == text
+}
+
+test "private drafts skip read-only, offline and preview restores" {
+    let s = storing_chat()
+    let scene = ui.Scene.new<Msg>(940.0, 620.0)
+    let requests = std.sync.Channel.new<str>(1)
+    defer std.sync.Channel.release(move requests)
+    for mode in ["read-only", "", "interactive"] {
+        s.navigation.connection = mode.clone()
+        s.demonstration = mode == "interactive"
+        receive_draft(mut s, local_key(), draft_loaded("secret"))
+        assert s.drafts[0].field.value().is_empty()
+        draft_frame(mut s, mut scene, requests, 10)
+        assert requests.try_recv() is .Err
+    }
+    s.demonstration = false
+    s.navigation.draft_storage = false
+    draft_frame(mut s, mut scene, requests, 200)
+    assert requests.try_recv() is .Err
+}
+
+test "private drafts never replace edits or overwrite a previously saved message in a late load" {
+    let s = storing_chat()
+    s.drafts[0].field.insert("Keep typing")
+    receive_draft(mut s, local_key(), draft_loaded("Already there"))
+    assert s.drafts[0].field.value() == "Keep typing"
+    assert s.drafts[0].saved.failed
+    assert !composer_warning(s).is_empty() && unsaved_drafts(s)
+    assert !draft_due(s, .Some(0), 1000, true)
+}
+
+test "private drafts do not restore a replacement chat or a changed bot owner" {
+    let s = storing_chat()
+    receive_draft(mut s, local_key("another"), draft_loaded("Replaced"))
+    assert s.drafts[0].field.doc.len() == 0 && s.drafts[0].saved.key.is_empty()
+    s.drafts[0].bot_scope = "new epoch"
+    receive_draft(mut s, local_key(), draft_loaded("Different home"))
+    assert s.drafts[0].field.doc.len() == 0 && s.drafts[0].saved.key.is_empty()
+}
+
+test "private drafts debounce typing from the last change including a same-length replacement and flush clearing immediately" {
+    let s = storing_chat()
+    receive_draft(mut s, local_key(), draft_loaded(""))
+    s.drafts[0].field.insert("First")
+    watch_drafts(mut s, 100)
+    s.drafts[0].field.select(0, 5)
+    s.drafts[0].field.insert("Other")
+    watch_drafts(mut s, 265)
+    assert !draft_due(s, .Some(0), 464, false)
+    assert draft_due(s, .Some(0), 465, false)
+    receive_draft(mut s, local_key("chat", "local", "Other"), draft_loaded(""))
+    assert !unsaved_drafts(s)
+    s.drafts[0].field.select(0, 5)
+    s.drafts[0].field.replace("")
+    watch_drafts(mut s, 466)
+    assert draft_due(s, .Some(0), 466, false) && unsaved_drafts(s)
+}
+
+test "private drafts keep the original local field through a queue edit" {
+    let s = storing_chat()
+    receive_draft(mut s, local_key(), draft_loaded("My plan"))
+    s.drafts[0].editing = .Some(QueueEdit {
+        item: "q", version: "v", original: s.drafts[0].field.clone(), loading: false, source: "Queued", files: 0
+    })
+    s.drafts[0].field = Prompt.new("Edited on the server")
+    watch_drafts(mut s, 200)
+    assert !draft_due(s, .Some(0), 500, false) && !draft_due(s, .Some(0), 500, true)
+    assert unsaved_drafts(s)
+}
+
+test "private drafts keep file and quote warnings until the cards are saved" {
+    let s = storing_chat()
+    receive_draft(mut s, local_key(), draft_loaded("Keep this"))
+    assert !unsaved_drafts(s)
+    s.drafts[0].field.files.push("staged")
+    assert unsaved_drafts(s)
+    s.drafts[0].field.files = []
+    s.drafts[0].field.quotes.push(DraftQuote { history: "h", position: 1, message: "m", user: false, excerpt: "Part" })
+    assert unsaved_drafts(s)
+}
+
+test "private drafts keep New Chat and existing chats independent when quitting immediately after editing" {
+    let s = storing_chat()
+    let scene = ui.Scene.new<Msg>(940.0, 620.0)
+    receive_draft(mut s, local_key("", "", "", .None), draft_loaded("First", "start"))
+    receive_draft(mut s, local_key(), draft_loaded("Second"))
+    assert s.draft.value() == "First" && s.drafts[0].field.value() == "Second"
+    s.draft.insert(" message")
+    assert !flush_drafts(mut s, scene, .Hide, 100)
+    assert flush_drafts(mut s, scene, .Application, 100)
+    assert s.draft_store.close == .Some(.Application)
+    receive_draft(mut s, local_key("", "start", "First message", .None), draft_loaded("", "start"))
+    assert !flush_drafts(mut s, scene, .Application, 120)
+    assert exit_choice(s, .Application) == .Confirmed
+    s.drafts[0].field.insert(" task")
+    assert flush_drafts(mut s, scene, .Window, 200)
+    assert !flush_drafts(mut s, scene, .Window, 1700)
+    assert exit_choice(s, .Window) == .Unsaved
+}
+
+test "private drafts refuse false acknowledgements and leave the original selection and edited text in place" {
+    let s = storing_chat()
+    receive_draft(mut s, local_key(), draft_loaded("Start"))
+    s.drafts[0].field.insert(" end")
+    s.drafts[0].field.select(8, 2)
+    receive_draft(mut s, local_key("chat", "local", "Start end"), draft_loaded("", "different"))
+    assert unsaved_drafts(s) && !composer_warning(s).is_empty()
+    assert s.drafts[0].field.selected() == "art en"
+    assert s.drafts[0].saved.text == "Start"
+}

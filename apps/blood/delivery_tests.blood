@@ -16,6 +16,34 @@ priv fn send_current(mut s: State) {
     let _ = on(mut s, move commit, ui.Cmds.new<Msg>())
 }
 
+test "the full UTF-8 prompt stays selectable and an extra byte stays local" {
+    let s = live_chat()
+    let text = std.text.repeat("🌱", 6000)
+    s.drafts[0].field = Prompt.new(text.clone())
+    assert ready_prompt(s, 0) && launchable_prompt(s.drafts[0].field)
+    s.drafts[0].field.select(0, text.len())
+    assert s.drafts[0].field.selected() == text
+    s.drafts[0].field.select(text.len(), text.len())
+    s.drafts[0].field.insert("!")
+    assert composer_notice(s, s.drafts[0].field, "") is .OverLimit
+    assert !launchable_prompt(s.drafts[0].field)
+    send_current(mut s)
+    assert s.flight is .None && s.drafts[0].field.doc.len() == 24_001
+    s.drafts[0].field.remove(false)
+    send_current(mut s)
+    assert s.drafts[0].delivery is .Some(out) && quoted_preview(out.request) == text
+}
+
+test "a local draft can still reach 64 KiB without becoming sendable" {
+    let s = live_chat()
+    s.drafts[0].field = Prompt {}
+    let text = std.text.repeat("é", 32_768)
+    s.drafts[0].field.insert(text)
+    assert !ready_prompt(s, 0) && !launchable_prompt(s.drafts[0].field)
+    s.drafts[0].field.insert("!")
+    assert s.drafts[0].field.value() == text
+}
+
 test "leaving a sending tab for New Chat keeps favorite writes behind the chat receipt" {
     let s = live_chat()
     s.navigation.catalog = picker_sample().navigation.catalog.clone()
