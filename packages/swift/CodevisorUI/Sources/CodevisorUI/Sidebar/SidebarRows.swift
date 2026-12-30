@@ -20,6 +20,7 @@ public struct SidebarRow: Identifiable, Equatable {
   public enum Placement: Hashable, Sendable {
     case pinned
     case custom(UUID)
+    case noProject
     case group(String)
     case archived
   }
@@ -79,7 +80,7 @@ extension SidebarRow.Placement {
     switch self {
     case .pinned: .pinned
     case let .custom(id): .custom(id)
-    case .group: .list
+    case .noProject, .group: .list
     case .archived: .archived
     }
   }
@@ -179,7 +180,9 @@ public enum SidebarRows {
         rows.append(SidebarRow(.group(id: group.id, heading: heading, isExpanded: isExpanded)))
       }
       for item in group.items {
-        appendWorkspace(item, .group(group.id), depth: showsHeading ? 1 : 0, showing: expansion.list && isExpanded)
+        appendWorkspace(
+          item, group.isNoProject ? .noProject : .group(group.id), depth: showsHeading ? 1 : 0,
+          showing: expansion.list && isExpanded)
       }
     }
 

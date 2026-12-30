@@ -1,6 +1,8 @@
 import CoreGraphics
 
 public enum SidebarDropLine {
+  private static let adjacentGap: CGFloat = 20
+
   public static func frame(at index: Int, among others: [CGRect]) -> CGRect? {
     guard let last = others.last else { return nil }
     guard others.indices.contains(index) else {
@@ -8,7 +10,8 @@ public enum SidebarDropLine {
     }
 
     let span = others[index]
-    let y = index > 0 ? (others[index - 1].maxY + span.minY) / 2 : span.minY - 1
+    let gap = index > 0 ? span.minY - others[index - 1].maxY : .infinity
+    let y = gap > adjacentGap ? span.minY - 1 : span.minY - gap / 2
     return CGRect(x: span.minX, y: y, width: span.width, height: 0)
   }
 

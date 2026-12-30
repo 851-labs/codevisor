@@ -10,7 +10,7 @@ public enum WorkspaceSectionPlacement: Hashable, Sendable {
 
     switch placement {
     case let .custom(id): self = .section(id)
-    case .group: self = .unsectioned
+    case .noProject, .group: self = .unsectioned
     case .pinned, .archived: return nil
     }
   }

@@ -38,7 +38,7 @@ struct HomeSidebarBotRows {
     .equatable()
     .padding(.leading, HomeSidebarEntryRow.indent)
     return Row(
-      id: .nested(tab.id), section: template.section, member: template.member, selectionID: tab.id,
+      id: .nested(tab.id), section: template.section, block: template.block, selectionID: tab.id,
       menu: HomeSidebarTabMenu(row: tab, workspace: home.workspace, actions: actions).menu, content: AnyView(content))
   }
 }

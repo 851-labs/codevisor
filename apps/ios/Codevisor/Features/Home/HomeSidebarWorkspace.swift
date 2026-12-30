@@ -18,6 +18,7 @@ struct HomeSidebarWorkspace: Identifiable, Equatable {
   var isPinned = false
   var canPin = true
   var isArchived = false
+  var hasNoProject = false
   var sectionSlot: WorkspaceSectionPlacement? = nil
   let rows: [HomeSidebarTabRow]
   var children: [HomeSidebarWorkspace] = []
@@ -115,6 +116,8 @@ struct HomeSidebarContent: Equatable {
     let id: String
     let heading: SidebarWorkspaceGroup.Heading?
     let workspaces: [HomeSidebarWorkspace]
+    let orderKey: String
+    let isNoProject: Bool
   }
 
   struct SectionGroup: Identifiable, Equatable {
@@ -133,7 +136,7 @@ struct HomeSidebarContent: Equatable {
     var collapseID: String { SidebarWorkspaceGroup.customSectionID(section.id) }
   }
 
-  var listTitle = SidebarGrouping.flat.listTitle
+  var grouping = SidebarGrouping.flat
   var pinned: [HomeSidebarWorkspace] = []
   var sections: [SectionGroup] = []
   var groups: [Group] = []
@@ -143,6 +146,12 @@ struct HomeSidebarContent: Equatable {
   var archivedBots: [HomeSidebarBot] = []
   var botSections: [CustomSection] = []
   var canCreateBots = false
+
+  var listTitle: String { grouping.listTitle }
+
+  var orderKeys: [String: String] {
+    Dictionary(groups.map { ($0.id, $0.orderKey) }, uniquingKeysWith: { first, _ in first })
+  }
 
   var showsBots: Bool { !bots.isEmpty || canCreateBots }
 
@@ -205,6 +214,7 @@ struct HomeSidebarContent: Equatable {
     build: (WorkspaceSidebarItem) -> HomeSidebarWorkspace?
   ) -> HomeSidebarWorkspace? {
     guard var workspace = build(item) else { return nil }
+    workspace.hasNoProject = item.hasNoProject
     workspace.children = (children[item.id] ?? []).compactMap { nesting($0, children: children, build: build) }
     return workspace
   }
@@ -227,7 +237,7 @@ struct HomeSidebarContent: Equatable {
       defaultServerId: defaultServerId, machineOrder: preferences.machineOrder,
       projectOrder: preferences.projectOrder, sections: sections, membership: membership, machineGroup: machineGroup
     )
-    var content = HomeSidebarContent(listTitle: preferences.grouping.listTitle)
+    var content = HomeSidebarContent(grouping: preferences.grouping)
     for group in groups {
       let workspaces = group.items.compactMap { item in
         nesting(item, children: children) { workspace($0, placement(of: group)) }
@@ -239,7 +249,9 @@ struct HomeSidebarContent: Equatable {
           SectionGroup(section: section, workspaces: workspaces.map { $0.placed(in: .section(section.id)) }))
       } else {
         content.groups.append(
-          Group(id: group.id, heading: group.heading, workspaces: workspaces.map { $0.placed(in: .unsectioned) }))
+          Group(
+            id: group.id, heading: group.heading, workspaces: workspaces.map { $0.placed(in: .unsectioned) },
+            orderKey: group.orderKey, isNoProject: group.isNoProject))
       }
     }
     let archivedWorkspaces = archived.compactMap { workspace($0, .archived) }

@@ -28,10 +28,11 @@ public struct WorkspaceSidebarItem: Equatable, Identifiable, Sendable {
   public let parent: WorkspaceParentLink?
   public let isBotHome: Bool
   public let isRestoring: Bool
+  public let hasNoProject: Bool
 
   public init(
     id: UUID, serverId: String, projectId: UUID, routingChatIds: [UUID], parent: WorkspaceParentLink? = nil,
-    isBotHome: Bool = false, isRestoring: Bool = false
+    isBotHome: Bool = false, isRestoring: Bool = false, hasNoProject: Bool = false
   ) {
     self.id = id
     self.serverId = serverId
@@ -40,6 +41,7 @@ public struct WorkspaceSidebarItem: Equatable, Identifiable, Sendable {
     self.parent = parent
     self.isBotHome = isBotHome
     self.isRestoring = isRestoring
+    self.hasNoProject = hasNoProject
   }
 
   public var parentWorkspaceId: UUID? { parent?.workspaceId }
@@ -59,7 +61,7 @@ public final class NavigationWorkspaces {
   public private(set) var archived: [WorkspaceSidebarItem] = []
   @ObservationIgnored private var sidebarIndex: [UUID: UUID] = [:]
   @ObservationIgnored private var parentIndex: [UUID: WorkspaceParentLink] = [:]
-  @ObservationIgnored private var botProjectIndex: Set<UUID> = []
+  @ObservationIgnored private var projectKinds = SidebarProjectKinds()
   @ObservationIgnored private var closedChatIndex: [UUID: UUID] = [:]
   @ObservationIgnored private var placements: [UUID: WorkspaceSidebarPlacement] = [:]
   @ObservationIgnored private var projectedArchived: [Workspace] = []
@@ -80,20 +82,20 @@ public final class NavigationWorkspaces {
     for id in removed { entries[id]?.update(kept[id]) }
     let moved = updatePlacements(projection, changed: changed, removed: removed)
     let parents = Self.parentLinks(in: projection)
-    let botProjects = Self.botProjectIds(in: projection)
+    let kinds = SidebarProjectKinds(projection.projects)
     let closedChats = Self.closedChats(in: projection)
     guard
-      moved || projection.sessionIndex != sidebarIndex || parents != parentIndex || botProjects != botProjectIndex
+      moved || projection.sessionIndex != sidebarIndex || parents != parentIndex || kinds != projectKinds
         || closedChats != closedChatIndex
     else { return }
     sidebarIndex = projection.sessionIndex
     parentIndex = parents
-    botProjectIndex = botProjects
+    projectKinds = kinds
     closedChatIndex = closedChats
     let live = Self.live(from: projection, parents: parents, closedChats: closedChats, placements: placements)
     if live != sidebar { sidebar = live }
     projectedArchived = projection.workspaces.filter(\.isArchived)
-    let nextArchived = Self.archived(projectedArchived + keptOnly, botProjects: botProjects)
+    let nextArchived = Self.archived(projectedArchived + keptOnly, kinds: kinds)
     if nextArchived != archived { archived = nextArchived }
   }
 
@@ -103,7 +105,7 @@ public final class NavigationWorkspaces {
     let touched = Set(kept.keys).union(next.keys)
     kept = next
     for id in touched { entries[id]?.update(lookup(id) ?? kept[id]) }
-    let nextArchived = Self.archived(projectedArchived + keptOnly, botProjects: botProjectIndex)
+    let nextArchived = Self.archived(projectedArchived + keptOnly, kinds: projectKinds)
     if nextArchived != archived { archived = nextArchived }
   }
 
@@ -127,7 +129,7 @@ public final class NavigationWorkspaces {
     return moved
   }
 
-  static func archived(_ workspaces: [Workspace], botProjects: Set<UUID>) -> [WorkspaceSidebarItem] {
+  static func archived(_ workspaces: [Workspace], kinds: SidebarProjectKinds) -> [WorkspaceSidebarItem] {
     workspaces
       .sorted { lhs, rhs in
         let lhsArchivedAt = lhs.archivedAt ?? lhs.createdAt
@@ -139,12 +141,9 @@ public final class NavigationWorkspaces {
         WorkspaceSidebarItem(
           id: workspace.id, serverId: workspace.serverId, projectId: workspace.projectId,
           routingChatIds: workspace.mainFirstChatSessionIds,
-          isBotHome: botProjects.contains(workspace.projectId), isRestoring: workspace.isRestoring)
+          isBotHome: kinds.bots.contains(workspace.projectId), isRestoring: workspace.isRestoring,
+          hasNoProject: kinds.scratch.contains(workspace.projectId))
       }
-  }
-
-  static func botProjectIds(in projection: NavigationProjection) -> Set<UUID> {
-    Set(projection.projects.filter(\.isBot).map(\.id))
   }
 
   func update(_ workspace: Workspace, sessionWorkspace: (UUID) -> UUID?) {
@@ -154,7 +153,8 @@ public final class NavigationWorkspaces {
       WorkspaceSidebarItem(
         id: workspace.id, serverId: workspace.serverId, projectId: workspace.projectId,
         routingChatIds: routed.isEmpty ? current.routingChatIds : routed, parent: current.parent,
-        isBotHome: current.isBotHome, isRestoring: workspace.isRestoring)
+        isBotHome: current.isBotHome, isRestoring: workspace.isRestoring,
+        hasNoProject: projectKinds.scratch.contains(workspace.projectId))
     }
     if let index = sidebar.firstIndex(where: { $0.id == workspace.id }) {
       let item = refreshed(sidebar[index])
@@ -182,7 +182,7 @@ public final class NavigationWorkspaces {
         if lhs.workspace.serverId != rhs.workspace.serverId { return lhs.workspace.serverId < rhs.workspace.serverId }
         return lhs.workspace.id.uuidString < rhs.workspace.id.uuidString
       }
-    let botProjects = botProjectIds(in: projection)
+    let kinds = SidebarProjectKinds(projection.projects)
     return live.compactMap { entry in
       let workspace = entry.workspace
       let routed = workspace.mainFirstChatSessionIds.filter { projection.sessionIndex[$0] == workspace.id }
@@ -191,7 +191,8 @@ public final class NavigationWorkspaces {
       return WorkspaceSidebarItem(
         id: workspace.id, serverId: workspace.serverId, projectId: workspace.projectId,
         routingChatIds: routed.isEmpty ? fallback : routed, parent: parents[workspace.id],
-        isBotHome: botProjects.contains(workspace.projectId), isRestoring: workspace.isRestoring)
+        isBotHome: kinds.bots.contains(workspace.projectId), isRestoring: workspace.isRestoring,
+        hasNoProject: kinds.scratch.contains(workspace.projectId))
     }
   }
 

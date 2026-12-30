@@ -11,7 +11,7 @@ final class HomeSidebarCollectionCells {
     let environment = environment
     let select = select
     let isSidebar = appearance == .sidebar
-    cell.isUserInteractionEnabled = row.id != .notice
+    cell.isUserInteractionEnabled = row.isInteractive
     cell.configurationUpdateHandler = { cell, state in
       guard let cell = cell as? UICollectionViewListCell else { return }
       cell.backgroundConfiguration = Self.background(row, cell: cell, state: state, isSidebar: isSidebar)
@@ -28,13 +28,15 @@ final class HomeSidebarCollectionCells {
   ) -> UIContentConfiguration {
     let content = HomeSidebarCollectionCellContent(
       row: row, environment: environment, isSelected: state.isSelected, isSidebar: isSidebar, select: select)
+    guard !row.isGap else { return UIHostingConfiguration { content }.margins(.all, 0).minSize(width: 0, height: 0) }
+
     let margins = row.margins ?? (isSidebar ? sidebarRowMargins : nil)
     guard let margins else { return UIHostingConfiguration { content } }
     return UIHostingConfiguration { content }.margins(.all, margins)
   }
 
   private static func leavesPlaceholder(_ row: Row, state: UICellConfigurationState) -> Bool {
-    row.draggedSection != nil && state.cellDragState == .dragging
+    row.draggedBlock != nil && state.cellDragState == .dragging
   }
 
   private static let sidebarRowMargins = EdgeInsets(top: 15, leading: 20, bottom: 15, trailing: 20)
