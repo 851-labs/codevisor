@@ -142,6 +142,8 @@ export function worktreeWriter(record, live, stop, checkMachine) {
       method === "PATCH" ||
       /^bots\/[a-z0-9_-]+\/projects(?:\/[a-z0-9_-]+)?$/i.test(path) ||
       path === "sync/bot-sections" ||
+      path === "sync/client-preferences" ||
+      path === "sync/workspace-sections" ||
       path === "fs/move" ||
       path === "sessions/wait" ||
       path.endsWith("/archive") ||

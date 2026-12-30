@@ -51,7 +51,21 @@ fn pin_drop_json(s: State, drop: PinDrop) -> str {
 
 fn apply_pin_drop(mut s: State, drop: PinDrop, reply: Reply) -> bool {
     if !drop.current(s) || reply.pinned != drop.order() { return false }
-    if drop.destination.section == "pinned" { return reply.layout is .None }
+    if drop.destination.section == "pinned" {
+        if !shared_sections(s.navigation) { return reply.layout is .None }
+        let .Some(shared) = reply.layout else { return false }
+        if !shared.revision.starts_with("shared-") || (shared.revision == drop.revision && has_pin(drop.pins, drop.source.id)) { return false }
+        if shared.sections.len() != s.navigation.sections.len() { return false }
+        for i in 0..shared.sections.len() {
+            let group = shared.sections[i]
+            if group.key != s.navigation.sections[i].key || group.title != s.navigation.sections[i].title { return false }
+        }
+        for row in shared.rows {
+            let .Some(index) = active_workspace_index(s.navigation, row.id) else { return false }
+            if row.section != s.navigation.workspaces[index].section { return false }
+        }
+        return apply_sections(mut s, shared)
+    }
     let .Some(layout) = reply.layout else { return false }
     if !drop.matches_layout(s.navigation, layout) { return false }
     apply_sections(mut s, layout)

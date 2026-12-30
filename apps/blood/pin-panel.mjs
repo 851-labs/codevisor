@@ -174,7 +174,7 @@ function inheritedPins(document) {
   return new Set(values[0].value.filter(validId).map((id) => id.toLowerCase()))
 }
 
-function currentListing(info, listing, cursor) {
+export function currentListing(info, listing, cursor) {
   if (listing.deleted !== undefined || (info.kind !== undefined && info.kind !== "local"))
     return false
   if (listing.serverId !== undefined && listing.serverId !== info.id) return false
@@ -185,7 +185,7 @@ function currentListing(info, listing, cursor) {
   )
 }
 
-function pinKeys(info, listing, rows) {
+export function pinKeys(info, listing, rows) {
   const keys = workspaceKeys(info, listing, rows)
   const projects = new Map(unique(listing.projects).map((project) => [project.id, project]))
   for (const workspace of listing.workspaces) {

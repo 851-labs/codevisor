@@ -1,0 +1,137 @@
+namespace codevisor
+
+priv fn sharing_scene() -> State {
+    let s = section_scene()
+    s.navigation.sync_sidebar = true
+    s.navigation.connection = "interactive"
+    move s
+}
+
+priv fn shared_fixture_layout() -> SectionLayout {
+    let key = "section:12003794-8e36-4f7f-b095-42cd2c975aa6"
+    SectionLayout {
+        revision: "shared-server", sections: [SidebarSection { key: key.clone(), title: "Up next" }]
+        rows: [
+            SectionRow { id: "b", section: move key }
+            SectionRow { id: "c", section: "list" }
+            SectionRow { id: "a", section: "list" }
+        ]
+    }
+}
+
+priv fn select_sharing(mut s: State, share: bool, move reply: Reply) {
+    let cmds = ui.Cmds.new<Msg>()
+    sidebar_action(mut s, .Open { x: 12.0, y: 412.0 }, mut cmds)
+    let options = sidebar_options(s, .Root)
+    assert options.len() == 4 && options[3].title == "Sync Pins and Sections"
+    assert options[3].checked == !share && options[3].enabled
+    assert native_sidebar(s).contains("Sync Pins and Sections")
+    let name = if share { "share" } else { "local" }
+    choose_sidebar_option(mut s, .Root, name, mut cmds)
+    assert s.section.write is .Some(change) && change.action == name
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(request) && request.starts_with("@section:") && request.contains(name)
+    assert shared_sections(s.navigation) != share
+    assert replies.try_send(move reply) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.menu == .Closed && s.section.write is .None && requests.try_recv() is .Err
+}
+
+test "Sidebar sharing is only offered by a capable interactive connection" {
+    for connection in ["", "interactive", "read-only"] {
+        for capable in [false, true] {
+            let s = sharing_scene()
+            s.navigation.connection = connection.clone()
+            s.navigation.sync_sidebar = capable
+            let cmds = ui.Cmds.new<Msg>()
+            sidebar_action(mut s, .Open { x: 10.0, y: 252.0 }, mut cmds)
+            let expected = capable && connection == "interactive"
+            assert native_sidebar(s).contains("Sync Pins and Sections") == expected
+            choose_sidebar_option(mut s, .Root, "share", mut cmds)
+            assert (s.section.write is .Some) == expected
+        }
+    }
+}
+
+test "Switching between local and shared sidebar preferences replaces both lists and leaves the chat alone" {
+    let s = sharing_scene()
+    let generation = s.generation
+    let offer = Reply {
+        route: "@section", ok: true, enabled: .Some(true)
+        pinned: ["c", "a"], layout: .Some(shared_fixture_layout())
+    }
+    select_sharing(mut s, true, move offer)
+    assert !s.navigation.section_error && shared_sections(s.navigation)
+    assert s.navigation.sections[0].title == "Up next"
+    assert s.navigation.pinned.len() == 2 && s.navigation.pinned[0] == "c"
+    assert workspace_section(s.navigation, 0) == "pinned" && s.navigation.workspaces[0].section == "list"
+    let back = Reply {
+        route: "@section", ok: true, enabled: .Some(false)
+        pinned: ["b"], layout: .Some(reordered_sections())
+    }
+    select_sharing(mut s, false, move back)
+    assert !s.navigation.section_error && !shared_sections(s.navigation)
+    assert s.navigation.sections[0].title == "Second" && s.navigation.workspaces[0].section == "section:a"
+    assert s.navigation.pinned.len() == 1 && s.navigation.pinned[0] == "b"
+    assert s.generation == generation && s.workspace == .Some(0) && s.tab == .Some(0)
+    assert s.drafts[0].field.value() == "Remember me"
+}
+
+test "An incomplete shared sidebar, a wrong acknowledgement or a foreign pin cannot replace either list" {
+    for reason in ["mode", "key", "pin", "rows", "revision", "error"] {
+        let s = sharing_scene()
+        let layout = shared_fixture_layout()
+        if reason == "revision" { layout.revision = "local" }
+        if reason == "key" { layout.sections[0].key = "section:local-abc" }
+        if reason == "rows" { layout.rows[0].id = "c" }
+        let offer = Reply {
+            route: "@section", ok: reason != "error", enabled: .Some(reason != "mode")
+            pinned: [if reason == "pin" { "other" } else { "a" }], layout: .Some(move layout)
+        }
+        select_sharing(mut s, true, move offer)
+        assert s.navigation.section_error && !shared_sections(s.navigation)
+        assert s.navigation.pinned.is_empty() && s.navigation.sections[0].key == "section:a"
+        assert s.navigation.section_revision == "v1"
+    }
+}
+
+test "External sidebar changes adopt one complete layout without resetting the draft or acting in local mode" {
+    let s = sharing_scene()
+    let reply = Reply {
+        route: "@sidebar", ok: true, through: 25
+        pinned: ["b"], layout: .Some(shared_fixture_layout())
+    }
+    assert !follow_synced_sidebar(mut s, reply)
+    s.navigation.section_revision = "shared-old"
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    s.pulse.pending = true
+    assert replies.try_send(reply.clone()) is .Ok
+    assert sidebar_tick(mut s, requests, replies, 6500)
+    assert s.navigation.section_revision == "shared-server" && workspace_section(s.navigation, 1) == "pinned"
+    assert s.navigation.section_order[0] == "b" && s.navigation.section_order[1] == "c"
+    assert s.drafts[0].field.value() == "Remember me" && s.workspace == .Some(0)
+    reply.through = 24
+    reply.pinned = []
+    s.pulse.pending = true
+    assert replies.try_send(move reply) is .Ok
+    assert !sidebar_tick(mut s, requests, replies, 6600)
+    assert workspace_section(s.navigation, 1) == "pinned"
+}
+
+test "A shared sidebar refresh failure keeps the last layout until a complete snapshot arrives" {
+    let s = sharing_scene()
+    s.navigation.section_revision = "shared-old"
+    let error = Reply { route: "@sidebar", ok: true, section_error: true }
+    assert follow_synced_sidebar(mut s, error)
+    assert s.navigation.section_error && s.navigation.section_revision == "shared-old"
+    let restored = Reply { route: "@sidebar", ok: true, layout: .Some(shared_fixture_layout()), pinned: ["a"] }
+    assert follow_synced_sidebar(mut s, restored)
+    assert !s.navigation.section_error && s.navigation.section_revision == "shared-server"
+}

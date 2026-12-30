@@ -10,6 +10,7 @@ const initialProfiles = new Map([
   [draftProfile, {}],
   ["plugin-consent", {}],
   ["sidebar-selection", {}],
+  ["sidebar-sync", {}],
   ["project-defaults", {}],
   ["model-defaults", {}],
   ["general-preferences", generalDefaults],
@@ -53,6 +54,7 @@ export function localProfile(home, name) {
       publish(storage, previous, next + "\n")
     }
 
+    if (name === "sidebar-sync") return { profile, save, acquire: () => acquire(storage) }
     return { profile, save }
   }
 }
@@ -210,5 +212,28 @@ function commit(storage, previous, temporary, ready) {
     else fs.linkSync(temporary, storage.path)
   } finally {
     if (lock !== undefined) fs.closeSync(lock)
+  }
+}
+
+const inUse = new Set()
+
+function acquire(storage) {
+  storage.current(true)
+  const path = storage.path + ".lock"
+  if (inUse.has(path)) throw new Error("Sidebar is busy")
+  const file = fs.openSync(path, readFlags | constants.O_CREAT | exclusiveLock, fileMode)
+  try {
+    const stamp = fs.fstatSync(file, stat)
+    checkFile(stamp, 0)
+    storage.verify()
+    checkVersion(stamp, fs.lstatSync(path, stat))
+  } catch (error) {
+    fs.closeSync(file)
+    throw error
+  }
+  inUse.add(path)
+  return () => {
+    inUse.delete(path)
+    fs.closeSync(file)
   }
 }

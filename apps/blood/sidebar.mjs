@@ -2,6 +2,7 @@ import { sidebarAttention } from "./attention.mjs"
 import { advanceNotice, noticeSnapshot } from "./chat-notices.mjs"
 import { pinPanel } from "./pin-panel.mjs"
 import { sectionPanel } from "./section-panel.mjs"
+import { sharedSidebar } from "./shared-sidebar.mjs"
 import { completeListing, publishArrivals } from "./sidebar-arrivals.mjs"
 import { assignProjectGroups, sidebarGrouping, sidebarProperties } from "./sidebar-groups.mjs"
 import { workspacePins } from "./workspace-pins.mjs"
@@ -28,14 +29,14 @@ export async function readSidebar(port, frame) {
   return { navigation, sections, preferences, roster }
 }
 
-export function prepareSidebar(context, { preferences, roster, sections }) {
+export function prepareSidebar(context, { preferences, roster, sections }, write) {
   const { repo, info, navigation, view } = context
   view.grouping = sidebarGrouping(info, preferences, roster)
   view.row_details = sidebarProperties(preferences)
   assignProjectGroups(view.workspaces, info, navigation, preferences, view.projects)
   const pins = pinPanel({ ...context, preferences, store: workspacePins(repo) })
   const groups = sectionPanel({ ...context, sections })
-  return { pins, groups }
+  return sharedSidebar({ ...context, write }, { preferences, sections }, { pins, groups })
 }
 
 const route = "@sidebar"
@@ -191,6 +192,7 @@ export function watchSidebar({
   routes,
   verifyTab,
   registry,
+  mirror,
   get,
   attentionPost,
   clock = Date.now
@@ -348,7 +350,7 @@ export function watchSidebar({
   async function read(revision, observe) {
     const latest = cursor((await get("events/cursor")).cursor)
     if (latest < through) throw new Error("Event cursor moved backwards")
-    const unchanged = latest === through && !reload
+    const unchanged = latest === through && !reload && !mirror?.ready(clock())
     if (unchanged && !observe) return { unchanged: true, through }
     const listing = await get("navigation")
     if (cursor(listing.eventCursor) < latest) throw new Error("Stale navigation")
@@ -356,7 +358,9 @@ export function watchSidebar({
     let activity
     if (observe) activity = await observe(listing).catch(() => undefined)
     if (unchanged && listing.eventCursor === through) return { unchanged, through, activity }
-    return { listing, through: listing.eventCursor, activity }
+    let placement
+    if (mirror?.active()) placement = await mirror.observe(clock()).catch(() => undefined)
+    return { listing, through: listing.eventCursor, activity, placement }
   }
   function poll(watch) {
     if (!result) {
@@ -375,12 +379,13 @@ export function watchSidebar({
       )
     }
     if (result.waiting) return result
-    const { listing, activity, ...reply } = result
+    const { listing, activity, placement, ...reply } = result
     result = undefined
     if (!reply.ok) return reply
     try {
       reload = false
       if (listing) Object.assign(reply, changes(listing))
+      placement?.(listing, reply)
       for (const row of reply.sidebar ?? []) {
         if (row.name) known.get(row.id).name = row.name
       }

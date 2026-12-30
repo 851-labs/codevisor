@@ -150,6 +150,7 @@ namespace codevisor
     clone_status: Option<CloneStatus> = .None
     project_stars: Vec<str> = []
     pin_error: bool = false
+    section_error: bool = false
     layout: Option<SectionLayout> = .None
     harnesses: Vec<HarnessStatus> = []
     artwork: Option<BotArtworkPage> = .None

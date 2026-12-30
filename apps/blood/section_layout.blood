@@ -86,6 +86,7 @@ fn apply_sections(mut s: State, layout: SectionLayout) -> bool {
         }
         s.navigation.workspaces[i].heading = move heading
         s.navigation.workspaces[i].section = entry.section.clone()
+        if layout.revision.starts_with("shared-") { s.navigation.workspaces[i].pinnable = !entry.fixed }
         s.navigation.section_order.push(entry.id.clone())
     }
     let j = s.collapsed.len()

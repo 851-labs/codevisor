@@ -1,0 +1,55 @@
+namespace codevisor
+
+fn can_share_sidebar(nav: Navigation) -> bool {
+    nav.sync_sidebar && nav.connection == "interactive"
+}
+
+fn shared_sections(nav: Navigation) -> bool {
+    can_share_sidebar(nav) && nav.section_revision.starts_with("shared-")
+}
+
+fn synced_section_key(key: str) -> bool {
+    if key.len() != 44 || !key.starts_with("section:") { return false }
+    for i in 8..key.len() {
+        let c = key.byte(i)
+        if i == 16 || i == 21 || i == 26 || i == 31 {
+            if c != '-' { return false }
+        } else if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+priv fn accept_sidebar_layout(mut s: State, reply: Reply, shared: bool) -> bool {
+    if !reply.ok || reply.pin_error || !valid_pins(s.navigation, reply.pinned) { return false }
+    let .Some(layout) = reply.layout else { return false }
+    if layout.revision.starts_with("shared-") != shared { return false }
+    if shared {
+        for group in layout.sections {
+            if !synced_section_key(group.key) { return false }
+        }
+    }
+    if !apply_sections(mut s, layout) { return false }
+    s.navigation.pinned = reply.pinned.clone()
+    s.navigation.pin_error = false
+    s.navigation.section_error = false
+    true
+}
+
+fn change_layout_source(mut s: State, change: SectionChange, reply: Reply) -> bool {
+    if !can_share_sidebar(s.navigation) || s.navigation.section_revision != change.revision || s.pin is .Some { return false }
+    if reply.route != "@section" || !change.workspace.is_empty() || !change.key.is_empty() { return false }
+    let shared = change.action == "share"
+    if shared == shared_sections(s.navigation) || reply.enabled != .Some(shared) { return false }
+    accept_sidebar_layout(mut s, reply, shared)
+}
+
+fn follow_synced_sidebar(mut s: State, reply: Reply) -> bool {
+    if reply.route != "@sidebar" || reply.unchanged || !shared_sections(s.navigation) { return false }
+    if reply.section_error {
+        s.navigation.section_error = true
+        return true
+    }
+    if reply.layout is .None { return false }
+    if !accept_sidebar_layout(mut s, reply, true) { s.navigation.section_error = true }
+    true
+}

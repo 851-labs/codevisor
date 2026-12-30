@@ -334,3 +334,58 @@ test("the packaged WebSocket only accepts exact numeric loopback terminal URLs",
   ])
     assert.throws(() => terminalEndpoint(origin + other))
 })
+
+function merge(...entries) {
+  return JSON.stringify({ entries })
+}
+
+test("sidebar sync accepts only explicit merges in the matching namespace", async (t) => {
+  const requests = []
+  const origin = await local(t, async (req, res) => {
+    requests.push([req.method, req.url, await text(req)])
+    res.writeHead(200).end("{}")
+  })
+  const sections = "/v1/sync/workspace-sections"
+  const preferences = "/v1/sync/client-preferences"
+  const timestamp = { deviceId: "test", counter: 0, wallMs: 2 }
+  const id = "23e8d08b-331e-4234-8881-eceba6a61726"
+  const group = {
+    key: "section:" + id,
+    timestamp,
+    value: { name: "Reading", position: "7000000000002" }
+  }
+  const pin = { key: "sidebar.pinnedWorkspaces", timestamp, value: [id] }
+  async function submit(path, body) {
+    return fetch(origin + path, get({ method: "PUT", body }))
+  }
+  for (const [path, body] of [
+    [sections, merge(group)],
+    [preferences, merge(pin)]
+  ]) {
+    const response = await submit(path, body)
+    assert.equal(await response.text(), "{}")
+    for (const other of [
+      path + "/",
+      path + "?",
+      path + "#",
+      path.replace("sync/", "sync/drop/../")
+    ])
+      await assert.rejects(submit(other, body), /Unsupported local request/)
+  }
+  for (const [path, body] of [
+    [sections, merge(pin)],
+    [preferences, merge(group)],
+    [sections, merge(group, pin)],
+    [sections, merge({ ...group, key: "section:broken" })],
+    [sections, merge(group, group)],
+    [preferences, merge({ ...pin, key: "sidebar.grouping" })],
+    [preferences, merge()],
+    [preferences, "{"],
+    [sections, JSON.stringify({ entries: [group], clear: true })]
+  ])
+    await assert.rejects(submit(path, body), /Unsupported local request/)
+  assert.deepEqual(requests, [
+    ["PUT", sections, merge(group)],
+    ["PUT", preferences, merge(pin)]
+  ])
+})
