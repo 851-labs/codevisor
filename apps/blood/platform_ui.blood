@@ -44,6 +44,11 @@ fn radio_role(role: ui.engine.Role) -> bool { role == .RadioButton }
 
 fn section_heading(mut v: ui.View<Msg>) { v.describe_heading() }
 
+fn describe_skill(mut v: ui.View<Msg>, label: str, active: bool) {
+    v.describe(selection_flags(active), label)
+    action_name(mut v, label)
+}
+
 fn action_name(mut v: ui.View<Msg>, text: str) { v.describe_click_label(text) }
 
 fn pane_name(mut v: ui.View<Msg>, text: str) { v.describe_pane_title(text) }
