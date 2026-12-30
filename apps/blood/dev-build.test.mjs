@@ -19,10 +19,25 @@ function harness(failure) {
     if (failure === "syntax") throw new Error("failed syntax")
     return ["lib"]
   }
-  return { calls, run: (filters) => testClient(filters, invoke, prepare) }
+  return { calls, run: (filters, portable) => testClient(filters, invoke, prepare, portable) }
 }
 
 const check = { args: ["--frozen", "check"], libraries: [] }
+
+test("portable tests enforce the preview lint gate before compiling the client", async () => {
+  const lint = { args: ["--frozen", "lint"], libraries: [] }
+  const broken = harness("lint")
+  await assert.rejects(broken.run([], true), /failed lint/)
+  assert.deepEqual(broken.calls, [lint])
+  const app = harness()
+  await app.run(["inspector"], true)
+  assert.deepEqual(app.calls, [
+    lint,
+    check,
+    "syntax",
+    { args: ["--frozen", "test", "-k", "inspector"], libraries: ["lib"] }
+  ])
+})
 
 test("a compiler error stops before preparing syntax or starting native tests", async () => {
   const app = harness("check")

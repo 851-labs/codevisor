@@ -33,10 +33,8 @@ if (preview || launch || command === "build") flags.dev = { type: "boolean" }
 if (launch) Object.assign(flags, { worktree: { type: "boolean" }, "no-build": { type: "boolean" } })
 if (command === "frame") Object.assign(flags, frameOptions)
 if (command === "playground") Object.assign(flags, playgroundOptions)
-if (command === "test") {
-  flags.filter = { type: "string", short: "k", multiple: true }
-  flags.portable = { type: "boolean" }
-}
+if (command === "test") flags.filter = { type: "string", short: "k", multiple: true }
+if (command === "test" || command === "lint") flags.portable = { type: "boolean" }
 if (command === "run")
   Object.assign(flags, {
     local: { type: "string" },
@@ -127,7 +125,7 @@ function prepareSyntax() {
 }
 
 if (command === "test") {
-  await testClient(values.filter, compile, prepareSyntax)
+  await testClient(values.filter, compile, prepareSyntax, values.portable)
 } else if (command === "check" || command === "lint") {
   compile(["--frozen", command])
 } else if (command === "build" || launch || playground || preview) {
