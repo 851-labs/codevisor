@@ -9,12 +9,15 @@ fn reorder_sidebar_tab(mut s: State, workspace: str, source: str, anchor: str, a
     let seats = tab_seats(s, i, true)
     let .Some(from) = reorder_seat(s, i, seats, source) else { return false }
     let .Some(target) = reorder_seat(s, i, seats, anchor) else { return false }
-    let first = if after { target } else { from }
-    let second = if after { from } else { target }
-    if first.row + 1 == second.row { return false }
+    if after && target.row + 1 == from.row { return false }
+    if !after && from.row + 1 == target.row { return false }
 
     let count = s.navigation.workspaces[i].tabs.len()
-    let destinations = tab_destinations(count, first, second, target.anchor)
+    let destinations = if after {
+        tab_destinations(count, target, from, target.members[0])
+    } else {
+        tab_destinations(count, from, target, target.members[0])
+    }
     if s.workspace == .Some(i) && s.tab is .Some(j) { s.tab = .Some(destinations[j]) }
     apply_tab_order(mut s.navigation.workspaces[i].tabs, mut destinations)
     true
@@ -36,10 +39,7 @@ priv fn reorder_workspace_ready(s: State, i: u64, source: str, anchor: str) -> b
         if k == i { continue }
         let other = s.navigation.workspaces[k]
         if other.id == w.id { return false }
-        if other.home is .Some(home) && (home.id == source || home.id == anchor) { return false }
-        for tab in other.tabs {
-            if tab.id == source || tab.id == anchor { return false }
-        }
+        if has_reorder_route(other, source) || has_reorder_route(other, anchor) { return false }
     }
     for j in 0..w.tabs.len() {
         let id = w.tabs[j].id
@@ -49,24 +49,41 @@ priv fn reorder_workspace_ready(s: State, i: u64, source: str, anchor: str) -> b
     reorder_splits_ready(s, w)
 }
 
+priv fn has_reorder_route(w: Workspace, route: str) -> bool {
+    if w.home is .Some(home) && home.id == route { return true }
+    for tab in w.tabs { if tab.id == route { return true } }
+    false
+}
+
 priv fn reorder_splits_ready(s: State, w: Workspace) -> bool {
     for k in 0..s.layouts.len() {
         let plan = s.layouts[k]
         if plan.workspace != w.id { continue }
-        if split_plan(s, w, plan.anchor) != .Some(k) || split_plan(s, w, plan.companion) != .Some(k) { return false }
+        let routes = reorder_routes(plan)
+        if !routes.contains(plan.anchor) || !routes.contains(plan.companion) || !routes.contains(plan.selected) { return false }
+        for route in routes {
+            if split_plan(s, w, route) != .Some(k) { return false }
+        }
     }
     let .Some(pair) = s.split else { return true }
     if pair.workspace != w.id { return true }
     if split_peer(s) is .None { return false }
     let .Some(k) = split_plan(s, w, pair.selected) else { return false }
     let plan = s.layouts[k]
-    plan.anchor == pair.anchor && plan.selected == pair.selected && plan.contains(pair.peer.wanted)
+    if plan.anchor != pair.anchor || plan.selected != pair.selected || !plan.contains(pair.peer.wanted) { return false }
+    let .Some(tree) = plan.tree else { return pair.tree is .None }
+    let .Some(live) = pair.tree else { return false }
+    pane_routes(tree) == pane_routes(live)
 }
 
-@derive(Copy) priv struct ReorderSeat {
+priv fn reorder_routes(plan: SplitTab) -> Vec<str> {
+    if plan.tree is .Some(tree) { return pane_routes(tree) }
+    [plan.anchor.clone(), plan.companion.clone()]
+}
+
+priv struct ReorderSeat {
     row: u64
-    anchor: u64
-    companion: Option<u64> = .None
+    members: Vec<u64>
 }
 
 priv fn reorderable_tab(tab: Tab) -> bool {
@@ -86,28 +103,40 @@ priv fn reorder_seat(s: State, i: u64, seats: Vec<TabSeat>, route: str) -> Optio
         let .Some(j) = seat.tab else { continue }
         if w.tabs[j].id != route { continue }
         if !reorderable_tab(w.tabs[j]) { return .None }
-        if !seat.split { return .Some(ReorderSeat { row, anchor: j }) }
+        if !seat.split { return .Some(ReorderSeat { row, members: [j] }) }
         let .Some(k) = split_plan(s, w, route) else { return .None }
-        let plan = s.layouts[k]
-        let .Some(left) = split_index(w, plan.anchor) else { return .None }
-        let .Some(right) = split_index(w, plan.companion) else { return .None }
-        let .Some(a) = left.tab else { return .None }
-        let .Some(b) = right.tab else { return .None }
-        if !reorderable_tab(w.tabs[a]) || !reorderable_tab(w.tabs[b]) { return .None }
-        return .Some(ReorderSeat { row, anchor: a, companion: .Some(b) })
+        return split_reorder_seat(s, w, s.layouts[k], row)
     }
     .None
 }
 
-priv fn ReorderSeat.contains(seat: ReorderSeat, i: u64) -> bool {
-    seat.anchor == i || seat.companion == .Some(i)
+priv fn split_reorder_seat(s: State, w: Workspace, plan: SplitTab, row: u64) -> Option<ReorderSeat> {
+    let .Some(anchor) = reorder_member(s, w, plan, plan.anchor) else { return .None }
+    let members: Vec<u64> = [anchor]
+    let routes = reorder_routes(plan)
+    for route in routes {
+        if route == plan.anchor { continue }
+        let .Some(j) = reorder_member(s, w, plan, route) else { return .None }
+        members.push(j)
+    }
+    .Some(ReorderSeat { row, members: move members })
+}
+
+priv fn reorder_member(s: State, w: Workspace, plan: SplitTab, route: str) -> Option<u64> {
+    let .Some(stop) = split_index(w, route) else { return .None }
+    let .Some(j) = stop.tab else { return .None }
+    if !reorderable_tab(w.tabs[j]) || w.tabs[j].folder != plan.folder { return .None }
+    if plan.tree is .Some {
+        for other in s.navigation.workspaces {
+            if other.id != w.id && has_reorder_route(other, route) { return .None }
+        }
+    }
+    .Some(j)
 }
 
 priv fn ReorderSeat.place(seat: ReorderSeat, mut destinations: Vec<u64>, start: u64) -> u64 {
-    destinations[seat.anchor] = start
-    let .Some(peer) = seat.companion else { return start + 1 }
-    destinations[peer] = start + 1
-    start + 2
+    for i in 0..seat.members.len() { destinations[seat.members[i]] = start + i }
+    start + seat.members.len()
 }
 
 priv fn tab_destinations(count: u64, first: ReorderSeat, second: ReorderSeat, at: u64) -> Vec<u64> {
@@ -119,7 +148,7 @@ priv fn tab_destinations(count: u64, first: ReorderSeat, second: ReorderSeat, at
             next = first.place(mut destinations, next)
             next = second.place(mut destinations, next)
         }
-        if first.contains(i) || second.contains(i) { continue }
+        if first.members.contains(i) || second.members.contains(i) { continue }
         destinations[i] = next
         next += 1
     }

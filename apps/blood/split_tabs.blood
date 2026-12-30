@@ -9,15 +9,21 @@ struct SplitTab {
     axis: SplitAxis
     fraction: f32
     second: bool
+    tree: Option<PaneTree> = .None
     floating: Option<FloatCard> = .None
 }
 
 fn SplitTab.contains(plan: SplitTab, route: str) -> bool {
+    if plan.tree is .Some(tree) { return tree.root.holds(route) }
     route == plan.anchor || route == plan.companion
 }
 
-priv fn SplitTab.resolves(plan: SplitTab, w: Workspace) -> bool {
+fn SplitTab.resolves(plan: SplitTab, w: Workspace) -> bool {
     if plan.workspace != w.id || !plan.contains(plan.selected) || plan.anchor == plan.companion { return false }
+    if plan.tree is .Some(tree) {
+        return plan.floating is .None && plan.contains(plan.anchor) && plan.contains(plan.companion) &&
+            tree.root.route.is_empty() && tree.root.resolves_in(w, plan.folder)
+    }
     let .Some(anchor) = split_index(w, plan.anchor) else { return false }
     let .Some(other) = split_index(w, plan.companion) else { return false }
     let .Some(j) = other.tab else { return false }
@@ -54,12 +60,15 @@ fn record_split(mut s: State) {
     s.layouts.push(SplitTab {
         workspace: pair.workspace.clone(), folder: pair.folder.clone()
         anchor: move anchor, companion: move companion, selected: pair.selected.clone()
-        axis: pair.axis, fraction: pair.fraction, second: pair.second, floating: pair.floating
+        axis: pair.axis, fraction: pair.fraction, second: pair.second, floating: pair.floating, tree: pair.tree.clone()
     })
 }
 
 fn leave_split(mut s: State) {
-    if std.mem.replace(mut s.split, .None) is .Some(pair) { s.histories.remember(mut pair.peer) }
+    if std.mem.replace(mut s.split, .None) is .Some(pair) {
+        s.histories.remember(mut pair.peer)
+        for i in 0..pair.parked.len() { s.histories.remember(mut pair.parked[i].reader) }
+    }
     s.peer_refresh = .None
     let pending = s.peer_load.pending
     s.peer_load = Reader { pending, superseded: pending }
@@ -73,15 +82,20 @@ fn reopen_split(mut s: State) {
     let plan = s.layouts[index]
     let active = s.reader.wanted
     let other = if plan.anchor == active { plan.companion.clone() } else { plan.anchor.clone() }
-    let raster = for tab in w.tabs {
-        if tab.id == other { break tab.raster }
-    } else { false }
+    let parked = Vec.new<ParkedPane>()
+    if plan.tree is .Some(tree) {
+        for route in pane_routes(tree) {
+            if route == active || route == other { continue }
+            let reader = pane_reader(s, w, plan.folder, active, route)
+            parked.push(ParkedPane { reader: move reader })
+        }
+    }
+    let reader = pane_reader(s, w, plan.folder, active, other)
     let second = if plan.selected == active { plan.second } else { !plan.second }
-    let blank: Option<TabPage> = if other.starts_with("new-tab:") { .Some(new_tab_page(w, plan.folder, active, false, can_offer_changes(s))) } else { .None }
     s.split = .Some(PanePair {
         workspace: w.id.clone(), folder: plan.folder.clone(), selected: active.clone()
-        anchor: plan.anchor.clone(), peer: Reader { wanted: move other, blank, raster }, activity: Activity {}
-        second, axis: plan.axis, fraction: plan.fraction, floating: plan.floating
+        anchor: plan.anchor.clone(), peer: move reader, activity: Activity {}
+        second, axis: plan.axis, fraction: plan.fraction, floating: plan.floating, tree: plan.tree.clone(), parked: move parked
     })
     if split_peer(s) is .None { s.split = .None; return }
     s.layouts[index].selected = active.clone()
@@ -138,8 +152,9 @@ fn read_companion(mut s: State, requests: std.sync.Channel<str>, replies: std.sy
     let refreshing = reading_peer(s)
     if !s.peer_load.pending && !refreshing {
         let .Some(pair) = s.split else { return false }
-        if pair.peer.wanted.starts_with("side-draft:") || pair.peer.wanted.starts_with("changes:") || pair.peer.blank is .Some || pair.peer.reply is .Some || split_peer(s) is .None || !resting_pair(s) { return false }
-        s.peer_load = Reader { wanted: pair.peer.wanted.clone(), raster: pair.peer.raster }
+        if split_peer(s) is .None || !resting_pair(s) { return false }
+        let .Some(load) = companion_read(pair) else { return false }
+        s.peer_load = move load
     }
     pump(mut s.peer_load, requests, replies, tick, mut cmds)
     if s.peer_load.pending { return true }
@@ -152,10 +167,11 @@ fn read_companion(mut s: State, requests: std.sync.Channel<str>, replies: std.sy
     let .Some(other) = split_peer(s) else { return false }
     let .Some(i) = other.workspace else { return false }
     let .Some(pair) = std.mem.replace(mut s.split, .None) else { return false }
-    if completed.wanted == pair.peer.wanted { s.histories.restore(mut completed) }
-    if completed.wanted == pair.peer.wanted && completed.reply is .Some(page) {
+    if pair.has_peer(completed.wanted) { s.histories.restore(mut completed) }
+    if pair.has_peer(completed.wanted) && completed.reply is .Some(page) {
         let w = s.navigation.workspaces[i]
-        let .Some(tab) = split_tab(w, other) else { return false }
+        let .Some(target) = split_index(w, completed.wanted) else { return false }
+        let .Some(tab) = split_tab(w, target) else { return false }
         let delayed = tab.kind == "chat" && completed.waiting_for_history()
         if (!page.ok && !tab.raster && !delayed) || page.route != tab.id || page.archived || !page.bot_scope.is_empty() ||
            tab.raster != completed.raster || (tab.kind == "file" && !tab.raster && !accept_peer_document(mut s.sources, w, tab, page)) {
@@ -170,10 +186,33 @@ fn read_companion(mut s: State, requests: std.sync.Channel<str>, replies: std.sy
                 break
             }
         }
-        pair.peer = move completed
+        if pair.peer.wanted == completed.wanted {
+            pair.peer = move completed
+        } else {
+            for k in 0..pair.parked.len() {
+                if pair.parked[k].reader.wanted != completed.wanted { continue }
+                pair.parked[k].reader = move completed
+                break
+            }
+        }
     }
+    if companion_read(pair) is .Some { cmds.after(std.time.millis(0), .Poll) }
     s.split = .Some(move pair)
     false
+}
+
+priv fn companion_read(pair: PanePair) -> Option<Reader> {
+    if companion_load(pair.peer) is .Some(load) { return .Some(move load) }
+    for pane in pair.parked {
+        if companion_load(pane.reader) is .Some(next) { return .Some(move next) }
+    }
+    .None
+}
+
+priv fn companion_load(reader: Reader) -> Option<Reader> {
+    if reader.wanted.starts_with("side-draft:") || reader.wanted.starts_with("changes:") ||
+            reader.blank is .Some || reader.reply is .Some { return .None }
+    .Some(Reader { wanted: reader.wanted.clone(), raster: reader.raster })
 }
 
 priv fn resting_pair(s: State) -> bool {

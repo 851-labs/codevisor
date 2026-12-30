@@ -1,0 +1,225 @@
+namespace codevisor
+
+priv const PANE_MIN_WIDTH: f32 = 320.0
+priv const PANE_MIN_HEIGHT: f32 = 280.0
+
+fn pane_grid(tree: PaneTree, width: f32, height: f32) -> PaneGrid {
+    let grid = PaneGrid {}
+    let area = ui.Rect.new(0.0, 0.0, ui.nonneg_f32(width), ui.nonneg_f32(height))
+    place_panes(tree.root, area, mut grid)
+    move grid
+}
+
+fn resize_bar(mut tree: PaneTree, bar: PaneBar, leading: f32) -> bool {
+    if !std.f32.is_finite(leading) || !movable_bar(bar) { return false }
+    let target = std.num.clamp(leading, bar.least, bar.most)
+    resize_pane_group(mut tree.root, bar, target)
+}
+
+@derive(Copy) priv struct PaneSpan {
+    minimum: f32
+    weight: f64
+    length: f32 = 0.0
+}
+
+priv fn place_panes(node: PaneNode, area: ui.Rect, mut grid: PaneGrid) {
+    if !node.route.is_empty() {
+        grid.panes.push(PaneCell { route: node.route.clone(), rect: area })
+        return
+    }
+    let count = node.children.len()
+    if count == 0 { return }
+    if count == 1 {
+        place_panes(node.children[0], area, mut grid)
+        return
+    }
+
+    let whole = if node.axis == .Across { area.w } else { area.h }
+    let gaps = (count - 1).to_f32()
+    let line = std.num.min(SPLIT_LINE, whole / gaps)
+    let room = ui.nonneg_f32(whole - SPLIT_LINE * gaps)
+    let spans = pane_spans(node, room)
+    let offset: f32 = 0.0
+    for i in 0..count {
+        let length = spans[i].length
+        place_panes(node.children[i], pane_slice(node.axis, area, offset, length), mut grid)
+        offset += length
+        if i + 1 == count { break }
+
+        let rect = pane_slice(node.axis, area, offset, line)
+        grid.dividers.push(pane_bar(node, i, rect, room, spans[i], spans[i + 1]))
+        offset += line
+    }
+}
+
+priv fn pane_slice(axis: SplitAxis, area: ui.Rect, offset: f32, length: f32) -> ui.Rect {
+    if axis == .Across { ui.Rect.new(area.x + offset, area.y, length, area.h) }
+    else { ui.Rect.new(area.x, area.y + offset, area.w, length) }
+}
+
+priv fn pane_minimum(node: PaneNode, axis: SplitAxis) -> f32 {
+    if !node.route.is_empty() {
+        return if axis == .Across { PANE_MIN_WIDTH } else { PANE_MIN_HEIGHT }
+    }
+    let minimum: f32 = 0.0
+    for i in 0..node.children.len() {
+        let child = pane_minimum(node.children[i], axis)
+        if node.axis == axis {
+            if i > 0 { minimum += SPLIT_LINE }
+            minimum += child
+        } else {
+            minimum = std.num.max(minimum, child)
+        }
+    }
+    minimum
+}
+
+priv fn valid_pane_shares(node: PaneNode) -> bool {
+    if node.shares.len() != node.children.len() { return false }
+    for share in node.shares {
+        if !std.f32.is_finite(share) || share <= 0.0 { return false }
+    }
+    true
+}
+
+priv fn pane_spans(node: PaneNode, room: f32) -> Vec<PaneSpan> {
+    let spans: Vec<PaneSpan> = []
+    let valid = valid_pane_shares(node)
+    let required: f64 = 0.0
+    for i in 0..node.children.len() {
+        let minimum = pane_minimum(node.children[i], node.axis)
+        let weight = if valid { node.shares[i].to_f64() } else { 1.0 }
+        spans.push(PaneSpan { minimum, weight })
+        required += minimum.to_f64()
+    }
+
+    if required >= room.to_f64() && required > 0.0 {
+        for i in 0..spans.len() {
+            spans[i].length = (room.to_f64() * spans[i].minimum.to_f64() / required).to_f32()
+        }
+    } else {
+        distribute_pane_space(mut spans, room.to_f64())
+    }
+    move spans
+}
+
+priv fn distribute_pane_space(mut spans: Vec<PaneSpan>, room: f64) {
+    let left = room
+    for _ in 0..spans.len() {
+        let total: f64 = 0.0
+        for span in spans { total += span.weight }
+        if total <= 0.0 { return }
+
+        let scale = left / total
+        let pinned = false
+        for i in 0..spans.len() {
+            let span = spans[i]
+            if span.weight == 0.0 { continue }
+            let length = scale * span.weight
+            if length < span.minimum.to_f64() {
+                spans[i].length = span.minimum
+                spans[i].weight = 0.0
+                left -= span.minimum.to_f64()
+                pinned = true
+            } else {
+                spans[i].length = length.to_f32()
+            }
+        }
+        if !pinned { return }
+    }
+}
+
+priv fn pane_bar(node: PaneNode, index: u64, rect: ui.Rect, room: f32, before: PaneSpan, after: PaneSpan) -> PaneBar {
+    let leading = before.length
+    let trailing = after.length
+    let locked = leading < before.minimum || trailing < after.minimum
+    let least = if locked { leading } else { before.minimum }
+    let most = if locked { leading } else { leading + (trailing - after.minimum) }
+    PaneBar { group: node.group, index, axis: node.axis, rect, leading, trailing, room, least, most }
+}
+
+priv fn movable_bar(bar: PaneBar) -> bool {
+    if !std.f32.is_finite(bar.rect.x) || !std.f32.is_finite(bar.rect.y) { return false }
+    if ui.nonneg_f32(bar.rect.w) != bar.rect.w || ui.nonneg_f32(bar.rect.h) != bar.rect.h { return false }
+    if !std.f32.is_finite(bar.room) || bar.room <= 0.0 { return false }
+    let total = bar.leading + bar.trailing
+    if !std.f32.is_finite(total) || !std.f32.is_finite(bar.most) { return false }
+    bar.least > 0.0 && bar.least < bar.most && bar.least <= bar.leading
+        && bar.leading <= bar.most && bar.most < total
+}
+
+priv fn resize_pane_group(mut node: PaneNode, bar: PaneBar, target: f32) -> bool {
+    if !node.route.is_empty() { return false }
+    let count = node.children.len()
+    if node.group != bar.group {
+        for i in 0..count {
+            if resize_pane_group(mut node.children[i], bar, target) { return true }
+        }
+        return false
+    }
+
+    let i = bar.index
+    if node.axis != bar.axis || count < 2 || i >= count - 1 { return false }
+    if !valid_pane_shares(node) { return false }
+    if bar.least != pane_minimum(node.children[i], node.axis) { return false }
+    let minimum = pane_minimum(node.children[i + 1], node.axis)
+    if bar.most != bar.leading + (bar.trailing - minimum) { return false }
+    let spans = pane_spans(node, bar.room)
+    if spans[i].length == target { return false }
+    if spans[i].weight == 0.0 || spans[i + 1].weight == 0.0 {
+        return unpin_pane_pair(mut node.shares, spans, i, target)
+    }
+    redistribute_pane_pair(mut node.shares, i, bar, target)
+}
+
+priv fn unpin_pane_pair(mut shares: Vec<f32>, spans: Vec<PaneSpan>, i: u64, target: f32) -> bool {
+    let other = spans[i].length.to_f64() + spans[i + 1].length.to_f64() - target.to_f64()
+    if other <= 0.0 { return false }
+    let length: f64 = 0.0
+    let total: f64 = 0.0
+    for j in 0..shares.len() {
+        if j != i && j != i + 1 && spans[j].weight == 0.0 { continue }
+        length += spans[j].length.to_f64()
+        total += shares[j].to_f64()
+    }
+    let scale = total / length
+    let next = shares.clone()
+    for j in 0..shares.len() {
+        if j == i { next[j] = (target.to_f64() * scale).to_f32() }
+        else if j == i + 1 { next[j] = (other * scale).to_f32() }
+        else if spans[j].weight != 0.0 { next[j] = (spans[j].length.to_f64() * scale).to_f32() }
+        if !std.f32.is_finite(next[j]) || next[j] <= 0.0 { return false }
+    }
+    shares = move next
+    true
+}
+
+priv fn redistribute_pane_pair(mut shares: Vec<f32>, i: u64, bar: PaneBar, target: f32) -> bool {
+    let total = shares[i] + shares[i + 1]
+    if !std.f32.is_finite(total) { return false }
+    let length = bar.leading.to_f64() + bar.trailing.to_f64()
+    let weight = shares[i].to_f64() + shares[i + 1].to_f64()
+    let preferred = (length * shares[i].to_f64() / weight).to_f32()
+    if target == std.num.clamp(preferred, bar.least, bar.most) { return false }
+
+    let first = (total.to_f64() * target.to_f64() / length).to_f32()
+    let second = total - first
+    if first + second != total { first = total - second }
+    if first <= 0.0 || second <= 0.0 { return false }
+    if shares[i] == first && shares[i + 1] == second { return false }
+    shares[i] = first
+    shares[i + 1] = second
+    true
+}
+
+fn PaneNode.pane_height(node: PaneNode, route: str, height: f32) -> f32 {
+    if !node.route.is_empty() { return height }
+    for i in 0..node.children.len() {
+        if !node.children[i].holds(route) { continue }
+        if node.axis == .Across { return node.children[i].pane_height(route, height) }
+        let room = ui.nonneg_f32(height - SPLIT_LINE * (node.children.len() - 1).to_f32())
+        let spans = pane_spans(node, room)
+        return node.children[i].pane_height(route, spans[i].length)
+    }
+    0.0
+}

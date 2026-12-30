@@ -70,7 +70,7 @@ priv fn source_layout(doc: SourceFile, input: SourceInteraction, lines: Vec<str>
 
 @derive(Copy, Eq) enum EditorFocus { Selected, Companion }
 
-fn source_editor(s: State, doc: SourceFile, lines: Vec<str>, coloring: SourceColoring, gutter: ui.StyleId, width: f32, body: f32, styles: SourceStyles, active: ui.StyleId, mut v: ui.View<Msg>, focus: EditorFocus) {
+fn source_editor(s: State, doc: SourceFile, lines: Vec<str>, coloring: SourceColoring, gutter: ui.StyleId, width: f32, body: f32, styles: SourceStyles, active: ui.StyleId, mut v: ui.View<Msg>, focus: EditorFocus, route: str) {
     let passive = focus == .Companion
     let inactive = SourceInteraction {}
     let input_state = if passive { inactive } else { s.sources.interaction }
@@ -78,7 +78,7 @@ fn source_editor(s: State, doc: SourceFile, lines: Vec<str>, coloring: SourceCol
     if layout.rows.is_empty() { return }
     let height = layout.rows.len().to_f32() * SOURCE_PITCH
     let find: f32 = if passive || !find_open(s) { 0.0 } else if s.find.replace { 76.0 } else { 44.0 }
-    let rest = pane_room(s, v.height(), passive) - 32.0 - find
+    let rest = pane_room(s, v.height(), passive, route) - 32.0 - find
     v.stack("editor", ui.Box { h: .Fixed(std.num.max(height, rest)) }) { mut v =>
         v.col("lines", ui.Box { h: .Fixed(height) }) { mut v =>
             let fence = SourceFence {}

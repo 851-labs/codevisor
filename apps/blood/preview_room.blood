@@ -243,6 +243,18 @@ priv fn PreviewRoom.accepted_peer(room: PreviewRoom, s: State, peer: Reader) -> 
 fn refresh_preview_peer(mut room: PreviewRoom, mut s: State, now: u64) -> bool {
     if !s.demonstration || s.bots || s.peer_load.pending || split_peer(s) is .None { return false }
     let .Some(pair) = s.split else { return false }
+    let count = pair.parked.len()
+    let changed = advance_preview_pane(mut room, mut s, now)
+    for k in 0..count {
+        project_reader(mut s, k)
+        if advance_preview_pane(mut room, mut s, now) { changed = true }
+        project_reader(mut s, k)
+    }
+    changed
+}
+
+priv fn advance_preview_pane(mut room: PreviewRoom, mut s: State, now: u64) -> bool {
+    let .Some(pair) = s.split else { return false }
     let match_chat = room.followed_chat(pair.peer)
     if match_chat is .None { match_chat = room.accepted_peer(s, pair.peer) }
     let .Some(i) = match_chat else { return false }

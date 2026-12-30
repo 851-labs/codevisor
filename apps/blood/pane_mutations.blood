@@ -1,0 +1,192 @@
+namespace codevisor
+
+fn paired_tree(first: str, second: str, axis: SplitAxis, fraction: f32) -> PaneTree {
+    if first.is_empty() || second.is_empty() || first == second { return PaneTree {} }
+    if !std.f32.is_finite(fraction) || fraction <= 0.0 || fraction >= 1.0 { return PaneTree {} }
+
+    PaneTree { root: pane_pair_node(first, second, axis, fraction, 1), next: 2 }
+}
+
+fn pane_routes(tree: PaneTree) -> Vec<str> {
+    let routes: Vec<str> = []
+    let seen = PaneIdentities {}
+    if tree.check_panes(mut seen) { tree.root.append_routes(mut routes) }
+    move routes
+}
+
+fn insert_pane(mut tree: PaneTree, target: str, added: str, axis: SplitAxis, before: bool = false) -> bool {
+    if added.is_empty() { return false }
+    let .Some(path) = tree.pane_path(target, added) else { return false }
+    tree.root.split_at_path(path, 0, added, axis, before, mut tree.next)
+}
+
+fn remove_pane(mut tree: PaneTree, route: str) -> bool {
+    let .Some(path) = tree.pane_path(route) else { return false }
+    if path.is_empty() { return false }
+    tree.root.remove_at_path(path, 0)
+}
+
+fn swap_panes(mut tree: PaneTree, a: str, b: str) -> bool {
+    if a == b || a.is_empty() || b.is_empty() { return false }
+    let seen = PaneIdentities {}
+    if !tree.check_panes(mut seen) { return false }
+    if !seen.routes.contains_str(a) || !seen.routes.contains_str(b) { return false }
+
+    tree.root.exchange_routes(a, b)
+    true
+}
+
+fn replace_pane(mut tree: PaneTree, old: str, next: str) -> bool {
+    if next.is_empty() { return false }
+    let seen = PaneIdentities {}
+    if !tree.check_panes(mut seen) { return false }
+    if !seen.routes.contains_str(old) || seen.routes.contains_str(next) { return false }
+
+    tree.root.exchange_routes(old, next)
+    true
+}
+
+fn rotate_pane_group(mut tree: PaneTree, route: str) -> bool {
+    let .Some(path) = tree.pane_path(route) else { return false }
+    if path.is_empty() { return false }
+    tree.root.rotate_at_path(path, 0)
+    true
+}
+
+priv fn pane_pair_node(first: str, second: str, axis: SplitAxis, fraction: f32, group: u64) -> PaneNode {
+    PaneNode {
+        group, axis
+        children: [PaneNode { route: first.clone() }, PaneNode { route: second.clone() }]
+        shares: [fraction, 1.0 - fraction]
+    }
+}
+
+priv struct PaneIdentities {
+    routes: std.Set<str> = std.Set.new()
+    groups: std.Set<u64> = std.Set.new()
+}
+
+priv fn PaneTree.check_panes(tree: PaneTree, mut seen: PaneIdentities) -> bool {
+    tree.next != 0 && tree.root.check_panes(tree.next, mut seen)
+}
+
+priv fn PaneNode.check_panes(node: PaneNode, next: u64, mut seen: PaneIdentities) -> bool {
+    if node.children.is_empty() {
+        if node.group != 0 || !node.shares.is_empty() || node.route.is_empty() { return false }
+        return seen.routes.insert_str_view(node.route)
+    }
+
+    if !node.route.is_empty() || node.group == 0 || node.group >= next { return false }
+    if !seen.groups.insert(node.group) || !node.valid_shares() { return false }
+    for child in node.children {
+        if !child.check_panes(next, mut seen) { return false }
+    }
+    true
+}
+
+priv fn PaneNode.valid_shares(node: PaneNode) -> bool {
+    if node.children.len() < 2 || node.children.len() != node.shares.len() { return false }
+    let total: f64 = 0.0
+    for share in node.shares {
+        if !std.f32.is_finite(share) || share <= 0.0 || share > 1.0 { return false }
+        total += share.to_f64()
+    }
+    std.f32.abs(total.to_f32() - 1.0) <= 0.000001
+}
+
+priv fn PaneNode.append_routes(node: PaneNode, mut routes: Vec<str>) {
+    if node.children.is_empty() { routes.push(node.route.clone()) }
+    for child in node.children { child.append_routes(mut routes) }
+}
+
+priv fn PaneTree.pane_path(tree: PaneTree, target: str, fresh: str = "") -> Option<Vec<u64>> {
+    if target.is_empty() { return .None }
+    let seen = PaneIdentities {}
+    if !tree.check_panes(mut seen) || seen.routes.contains_str(fresh) { return .None }
+    let path: Vec<u64> = []
+    if tree.root.find_route(target, mut path) { .Some(move path) } else { .None }
+}
+
+priv fn PaneNode.find_route(node: PaneNode, target: str, mut path: Vec<u64>) -> bool {
+    if node.children.is_empty() { return node.route == target }
+    for i in 0..node.children.len() {
+        path.push(i)
+        if node.children[i].find_route(target, mut path) { return true }
+        path.truncate(path.len() - 1)
+    }
+    false
+}
+
+priv fn PaneNode.split_at_path(
+    mut node: PaneNode, path: Vec<u64>, depth: u64, added: str, axis: SplitAxis, before: bool, mut next: u64
+) -> bool {
+    if depth == path.len() {
+        if next == std.u64.MAX { return false }
+        let pair = if before {
+            pane_pair_node(added, node.route, axis, 0.5, next)
+        } else {
+            pane_pair_node(node.route, added, axis, 0.5, next)
+        }
+        node = move pair
+        next += 1
+        return true
+    }
+
+    let i = path[depth]
+    if depth + 1 == path.len() && node.axis == axis {
+        return node.insert_sibling(i, added, before)
+    }
+    node.children[i].split_at_path(path, depth + 1, added, axis, before, mut next)
+}
+
+priv fn PaneNode.insert_sibling(mut node: PaneNode, i: u64, added: str, before: bool) -> bool {
+    let half = node.shares[i] / 2.0
+    if half <= 0.0 { return false }
+    node.shares[i] = half
+    node.shares.push(half)
+    node.children.push(PaneNode { route: added.clone() })
+
+    let to = if before { i } else { i + 1 }
+    let at = node.children.len() - 1
+    while at > to {
+        node.children.swap(at, at - 1)
+        node.shares.swap(at, at - 1)
+        at -= 1
+    }
+    true
+}
+
+priv fn PaneNode.remove_at_path(mut node: PaneNode, path: Vec<u64>, depth: u64) -> bool {
+    let i = path[depth]
+    if depth + 1 < path.len() {
+        return node.children[i].remove_at_path(path, depth + 1)
+    }
+
+    if node.children.len() == 2 {
+        let .Some(only) = node.children.try_remove(1u64 - i) else { return false }
+        node = move only
+        return true
+    }
+    let _ = node.children.try_remove(i)
+    let _ = node.shares.try_remove(i)
+    let total: f64 = 0.0
+    for share in node.shares { total += share.to_f64() }
+    for j in 0..node.shares.len() {
+        node.shares[j] = (node.shares[j].to_f64() / total).to_f32()
+    }
+    true
+}
+
+priv fn PaneNode.exchange_routes(mut node: PaneNode, a: str, b: str) {
+    if node.route == a { node.route = b.clone() }
+    else if node.route == b { node.route = a.clone() }
+    for i in 0..node.children.len() { node.children[i].exchange_routes(a, b) }
+}
+
+priv fn PaneNode.rotate_at_path(mut node: PaneNode, path: Vec<u64>, depth: u64) {
+    if depth + 1 == path.len() {
+        node.axis = if node.axis == .Across { .Down } else { .Across }
+        return
+    }
+    node.children[path[depth]].rotate_at_path(path, depth + 1)
+}

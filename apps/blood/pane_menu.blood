@@ -35,7 +35,7 @@ fn pane_menu_allows(s: State, action: TileAction) -> bool {
 fn pane_menu_items(s: State) -> Vec<PaneMenuItem> {
     if s.split is .None { return [] }
     let commands = Vec.new<CommandChoice>()
-    split_commands(s, mut commands)
+    arrangement_commands(s, mut commands)
     let items = Vec.new<PaneMenuItem>()
     for wanted in [TileAction.Float, .Dock, .Rotate, .Swap, .Separate, .Switch] {
         for command in commands {
@@ -44,6 +44,15 @@ fn pane_menu_items(s: State) -> Vec<PaneMenuItem> {
                 break
             }
         }
+    }
+    if tab_available(s, .Right) {
+        items.push(PaneMenuItem { action: .Insert { placement: .Right }, title: "Split Right", glyph: "rectangle.split.2x1" })
+        items.push(PaneMenuItem { action: .Insert { placement: .Below }, title: "Split Below", glyph: "rectangle.split.1x2" })
+        items.push(PaneMenuItem { action: .Insert { placement: .Left }, title: "Split Left", glyph: "rectangle.split.2x1" })
+        items.push(PaneMenuItem { action: .Insert { placement: .Above }, title: "Split Above", glyph: "rectangle.split.1x2" })
+    }
+    if s.split is .Some(pair) && pair.floating is .None && s.workspace is .Some(i) && s.tab is .Some(j) && can_close_tab(s, i, j) {
+        items.push(PaneMenuItem { action: .Close, title: "Close Pane", glyph: "xmark.square" })
     }
     move items
 }

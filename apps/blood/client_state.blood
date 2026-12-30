@@ -78,7 +78,9 @@ struct State {
     reviews: ReviewDeck = ReviewDeck {}
     workspace: Option<u64> = .None
     tab: Option<u64> = .None
+    pane_frame: Option<ui.Rect> = .None
     layouts: Vec<SplitTab> = []
+    reopenings: Vec<ReopenLayout> = []
     split: Option<PanePair> = .None
     peer_refresh: Option<PeerRefresh> = .None
     peer_load: Reader = Reader {}

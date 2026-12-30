@@ -210,3 +210,25 @@ fn chat_preview_close(_host: u64, _ticket: u64) {}
 fn lend_tree_file(_host: u64, _scene: ui.Scene<Msg>, _id: ui.Id, _path: str) -> u64 needs { ui.WindowHost } { 0 }
 
 fn tree_lending(_host: u64, _ticket: u64) -> bool needs { ui.WindowHost } { false }
+
+fn limit_pointer(axis: SplitAxis, _increasing: bool) -> ui.PointerCursor {
+    if axis == .Across { .ResizeEW } else { .ResizeNS }
+}
+
+fn draw_grip_cursor(mut _v: ui.View<Msg>, _bar: PaneBar) {}
+
+fn nested_grip_cursor(scene: ui.Scene<Msg>) -> Option<ui.PointerCursor> {
+    let drag = scene.drag_id()
+    let target = if drag.is_none() { scene.hovered() } else { drag }
+    if target.is_none() { return .None }
+    let .Some(block) = scene.routing.displayed.block else { return .None }
+    let bindings = scene.bindings[block]
+    for action in bindings.actions {
+        if action.key != target.bits { continue }
+        if bindings.msgs[action.msg.to_u64()] is .AdjustPane { bar, .. } {
+            return .Some(limit_pointer(bar.axis, false))
+        }
+        return .None
+    }
+    .None
+}

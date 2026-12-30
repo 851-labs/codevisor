@@ -14,17 +14,26 @@ fn PeerWheel.matches(wheel: PeerWheel, s: State, route: str) -> bool {
 
 fn scroll_peer(mut s: State, wheel: PeerWheel) {
     let .Some(pair) = s.split else { return }
-    if pair.floating is .Some || !wheel.matches(s, pair.peer.wanted) || !std.f32.is_finite(wheel.dy) { return }
-    let prior = if s.peer_wheel is .Some(last) && last.matches(s, pair.peer.wanted) { last.dy } else { 0.0 }
+    if pair.floating is .Some || !std.f32.is_finite(wheel.dy) { return }
+    if !wheel.matches(s, pair.peer.wanted) {
+        let found = for pane in pair.parked {
+            if wheel.matches(s, pane.reader.wanted) { break true }
+        } else { false }
+        if !found { return }
+    }
+    let prior = if s.peer_wheel is .Some(last) && last.generation == s.generation && last.route == wheel.route { last.dy } else { 0.0 }
     let dy = prior + wheel.dy
     if std.f32.is_finite(dy) { s.peer_wheel = .Some(PeerWheel { dy, ..wheel }) }
 }
 
-fn glass_peer_input(mut v: ui.View<Msg>, generation: u64, tab: Tab, activate: bool) {
+fn glass_peer_input(mut v: ui.View<Msg>, generation: u64, tab: Tab, activate: bool, target: TileAction = .Peer) {
     let route = ui.Stamp.stamp(tab.id)
     v.on_input(|move event| {
         if activate && event.kind is .Down { button: .Left, .. } {
-            let action = TileAction.Press { x: event.rect.x + event.x, y: event.rect.y + event.y }
+            let x = event.rect.x + event.x
+            let y = event.rect.y + event.y
+            let action = if target is .Visit { index, .. } { TileAction.PressParked { index, route, x, y } }
+                else { TileAction.Press { x, y } }
             return .Send(.Tile { generation, action })
         }
         let .Wheel { dy, .. } = event.kind else { return .Pass }

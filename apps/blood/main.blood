@@ -53,6 +53,7 @@ enum Msg {
     RefreshUpdates
     ArchiveWorkspace { id: str, generation: u64 }
     ToggleSidebar
+    AdjustPane { generation: u64, bar: PaneBar, leading: f32 }
     AdjustSplit { generation: u64, fraction: f32 }
     AdjustFloat { change: FloatChange }
     Tile { generation: u64, action: TileAction }
@@ -241,6 +242,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 s.details_collapsed = !s.details_collapsed
             }
         }
+        .AdjustPane { generation, bar, leading } => adjust_pane(mut s, generation, bar, leading)
         .AdjustSplit { generation, fraction } => adjust_split(mut s, generation, fraction)
         .AdjustFloat { change } => adjust_float(mut s, change, mut cmds)
         .Tile { generation, action } => tile(mut s, generation, action, mut cmds)

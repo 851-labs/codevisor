@@ -1,0 +1,129 @@
+namespace codevisor
+
+priv fn reorder_tree(anchor: str, middle: str = "file:next") -> PaneTree {
+    let tree = paired_tree(anchor, middle, .Across, 0.375)
+    assert insert_pane(mut tree, middle, "side", .Down)
+    move tree
+}
+
+priv fn nested_reorder_state(anchor: str = "file:old") -> State {
+    let s = picker_workspace()
+    s.navigation.workspaces[0].tabs.push(Tab {
+        id: "file:next", kind: "file", title: "Next.txt", folder: "tree:1"
+    })
+    select_destination(mut s, "workspace", .Some("side"))
+    s.reader.reply = .Some(Reply { route: "side", ok: true, ticket: "current" })
+    s.layouts.push(SplitTab {
+        workspace: "workspace", folder: "tree:1", anchor: anchor.clone(), companion: "file:next"
+        selected: "side", axis: .Across, fraction: 0.375, second: true, tree: .Some(reorder_tree(anchor))
+    })
+    s.split = .Some(PanePair {
+        workspace: "workspace", folder: "tree:1", anchor: anchor.clone(), selected: "side"
+        peer: Reader { wanted: anchor.clone(), reply: .Some(Reply { route: anchor.clone(), ok: true, ticket: "peer" }) }
+        activity: Activity {}, axis: .Across, fraction: 0.375, tree: .Some(reorder_tree(anchor))
+    })
+    move s
+}
+
+priv fn nested_tab_order(s: State) -> Vec<str> {
+    let routes = Vec.new<str>()
+    for tab in s.navigation.workspaces[0].tabs { routes.push(tab.id.clone()) }
+    move routes
+}
+
+test "dragging the selected third pane moves its entire seat and preserves both readers and the draft" {
+    let s = nested_reorder_state()
+    s.drafts[1].field.insert("finish notes")
+    s.drafts[1].field.select(6, 0)
+    let revision = s.drafts[1].field.doc.rev()
+    let generation = s.generation
+
+    assert !reorder_sidebar_tab(mut s, "workspace", "file:old", "browser:url", true)
+    assert !reorder_sidebar_tab(mut s, "workspace", "side", "browser:url", false)
+    assert reorder_sidebar_tab(mut s, "workspace", "side", "browser:url", true)
+    assert nested_tab_order(s) == ["browser:url", "file:old", "file:next", "side", "terminal:local"]
+    assert s.tab == .Some(3) && s.reader.wanted == "side" && s.generation == generation
+    assert s.focus_launch == .Some(generation) && s.reader.reply is .Some(page) && page.ticket == "current"
+    assert editable(s, .Some(1), .Some(revision)) && s.drafts[1].field.selected() == "finish"
+    assert s.drafts[1].field.selection.caret == 0 && s.drafts[0].field.value() == "Unsent draft"
+    assert split_peer(s) is .Some(peer) && peer.tab == .Some(1)
+    let .Some(pair) = s.split else { assert false; return }
+    assert pair.selected == "side" && pair.peer.reply is .Some(reply) && reply.ticket == "peer"
+    let .Some(tree) = pair.tree else { assert false; return }
+    assert pane_routes(tree) == ["file:old", "file:next", "side"]
+    assert tree.root.shares[0] == 0.375 && tree.root.children[1].axis == .Down
+    let seats = tab_seats(s, 0, true)
+    assert seats.len() == 4 && seats[2].split && seats[2].tab == s.tab
+}
+
+test "dropping before a nested seat gathers its interleaved tabs at the layout anchor" {
+    let s = nested_reorder_state()
+    s.navigation.workspaces[0].tabs.swap(1, 2)
+    s.tab = .Some(2)
+    assert !reorder_sidebar_tab(mut s, "workspace", "terminal:local", "file:next", false)
+    assert reorder_sidebar_tab(mut s, "workspace", "terminal:local", "side", false)
+    assert nested_tab_order(s) == ["terminal:local", "file:old", "file:next", "side", "browser:url"]
+    assert s.tab == .Some(3) && s.reader.wanted == "side"
+    assert !reorder_sidebar_tab(mut s, "workspace", "terminal:local", "side", false)
+}
+
+test "an ambiguous hidden route blocks a nested drop even when the selected route is unique" {
+    let s = nested_reorder_state()
+    s.layouts[0].companion = "side"
+    s.navigation.workspaces.push(Workspace {
+        id: "second", name: "More", project: "Project"
+        tabs: [Tab { id: "file:next", kind: "file", title: "Duplicate", folder: "tree:2" }]
+    })
+    assert !reorder_sidebar_tab(mut s, "workspace", "side", "browser:url", true)
+    assert !reorder_sidebar_tab(mut s, "workspace", "terminal:local", "side", false)
+    assert nested_tab_order(s) == ["file:old", "side", "browser:url", "terminal:local", "file:next"]
+    s.navigation.workspaces[1].tabs[0].id = "file:unique"
+    assert reorder_sidebar_tab(mut s, "workspace", "terminal:local", "side", false)
+}
+
+test "a nested home seat stays fixed while unrelated rows can move" {
+    let s = nested_reorder_state("home")
+    let seats = tab_seats(s, 0, true)
+    assert seats[0].home && seats[0].split && seats[0].tab == s.tab
+    assert !reorder_sidebar_tab(mut s, "workspace", "side", "terminal:local", true)
+    assert !reorder_sidebar_tab(mut s, "workspace", "terminal:local", "side", false)
+    assert reorder_sidebar_tab(mut s, "workspace", "terminal:local", "browser:url", false)
+    assert nested_tab_order(s) == ["file:old", "side", "terminal:local", "browser:url", "file:next"]
+    assert s.tab == .Some(1) && split_peer(s) is .Some(peer) && peer.tab is .None
+}
+
+test "a hidden pane outside the anchor and companion must be valid for either side of a drop" {
+    let s = nested_reorder_state()
+    s.layouts[0].companion = "side"
+    s.navigation.workspaces[0].tabs[4].unsupported = true
+    assert !reorder_sidebar_tab(mut s, "workspace", "side", "browser:url", true)
+    s.navigation.workspaces[0].tabs[4].unsupported = false
+    s.navigation.workspaces[0].tabs[4].folder = "tree:2"
+    assert !reorder_sidebar_tab(mut s, "workspace", "terminal:local", "side", false)
+    s.navigation.workspaces[0].tabs[4].folder = "tree:1"
+    s.navigation.workspaces[0].tabs[4].id = "file:renamed"
+    assert !reorder_sidebar_tab(mut s, "workspace", "side", "browser:url", true)
+    assert nested_tab_order(s) == ["file:old", "side", "browser:url", "terminal:local", "file:renamed"]
+    assert s.tab == .Some(1) && s.reader.wanted == "side"
+    s.navigation.workspaces[0].tabs[4].id = "file:next"
+    assert reorder_sidebar_tab(mut s, "workspace", "side", "browser:url", true)
+}
+
+test "stale live pane membership and overlapping nested plans cannot partially reorder tabs" {
+    let s = nested_reorder_state()
+    s.navigation.workspaces[0].tabs.push(Tab {
+        id: "file:extra", kind: "file", title: "Extra.txt", folder: "tree:1"
+    })
+    s.layouts[0].companion = "side"
+    s.layouts[0].tree = .Some(reorder_tree("file:old", "file:extra"))
+    assert !reorder_sidebar_tab(mut s, "workspace", "side", "browser:url", true)
+    s.layouts[0].tree = .Some(reorder_tree("file:old"))
+    s.layouts.push(SplitTab {
+        workspace: "workspace", folder: "tree:1", anchor: "file:extra", companion: "file:next"
+        selected: "file:extra", axis: .Down, fraction: 0.5, second: false
+    })
+    s.layouts.swap(0, 1)
+    assert !reorder_sidebar_tab(mut s, "workspace", "side", "browser:url", true)
+    assert nested_tab_order(s) == ["file:old", "side", "browser:url", "terminal:local", "file:next", "file:extra"]
+    assert s.tab == .Some(1) && s.reader.wanted == "side"
+}

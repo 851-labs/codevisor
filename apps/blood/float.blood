@@ -46,7 +46,7 @@ fn FloatCard.bounds(card: FloatCard, pair: PanePair, area: ui.Size) -> ui.Rect {
 
 fn can_float(s: State) -> bool {
     let .Some(pair) = s.split else { return false }
-    pair.floating is .None && s.tab is .Some && split_peer(s) is .Some &&
+    pair.tree is .None && pair.floating is .None && s.tab is .Some && split_peer(s) is .Some &&
         ready_pane(pair.peer) && ready_pane(s.reader)
 }
 

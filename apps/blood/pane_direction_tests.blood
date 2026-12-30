@@ -1,0 +1,75 @@
+namespace codevisor
+
+test "directional focus crosses only the matching edge of a nested split" {
+    let tree = paired_tree("left", "top", .Across, 0.5)
+    assert insert_pane(mut tree, "top", "bottom", .Down)
+    let grid = pane_grid(tree, 801.0, 601.0)
+
+    assert nearby_pane(grid, "left", .Right) == "top"
+    assert nearby_pane(grid, "top", .Left) == "left"
+    assert nearby_pane(grid, "bottom", .Left) == "left"
+    assert nearby_pane(grid, "top", .Down) == "bottom"
+    assert nearby_pane(grid, "bottom", .Up) == "top"
+    assert nearby_pane(grid, "left", .Up).is_empty()
+    assert nearby_pane(grid, "left", .Down).is_empty()
+    assert nearby_pane(grid, "left", .Left).is_empty()
+    assert nearby_pane(grid, "bottom", .Right).is_empty()
+}
+
+test "resizing a row changes which pane shares most of the edge below" {
+    let tree = paired_tree("header", "first", .Down, 0.5)
+    assert insert_pane(mut tree, "first", "second", .Across)
+    let grid = pane_grid(tree, 1001.0, 801.0)
+    assert nearby_pane(grid, "header", .Down) == "first"
+    assert resize_bar(mut tree, grid.dividers[1], 350.0)
+
+    let resized = pane_grid(tree, 1001.0, 801.0)
+    assert nearby_pane(resized, "header", .Down) == "second"
+    assert nearby_pane(resized, "second", .Up) == "header"
+}
+
+test "staggered columns compare the shared portion of each edge" {
+    let tree = paired_tree("a", "b", .Across, 0.5)
+    assert insert_pane(mut tree, "a", "c", .Down)
+    assert insert_pane(mut tree, "b", "d", .Down)
+    tree.root.children[0].shares = [0.75, 0.25]
+    tree.root.children[1].shares = [0.4, 0.6]
+    let grid = pane_grid(tree, 901.0, 1201.0)
+
+    assert nearby_pane(grid, "a", .Right) == "b"
+    assert nearby_pane(grid, "c", .Right) == "d"
+    assert nearby_pane(grid, "d", .Left) == "a"
+}
+
+test "equal overlaps prefer the nearest center without skipping the divider" {
+    let tree = paired_tree("source", "top", .Across, 0.5)
+    assert insert_pane(mut tree, "top", "middle", .Down)
+    assert insert_pane(mut tree, "middle", "bottom", .Down)
+    tree.root.children[1].shares = [0.375, 0.375, 0.25]
+    assert insert_pane(mut tree, "source", "far", .Across, true)
+    let grid = pane_grid(tree, 1602.0, 1202.0)
+
+    assert nearby_pane(grid, "source", .Right) == "middle"
+    assert nearby_pane(grid, "far", .Right) == "source"
+    assert nearby_pane(grid, "middle", .Left) == "source"
+}
+
+test "missing routes and collapsed panes have no directional neighbor" {
+    let tree = paired_tree("a", "b", .Across, 0.5)
+    let grid = pane_grid(tree, 801.0, 601.0)
+    assert nearby_pane(grid, "missing", .Right).is_empty()
+    let collapsed = pane_grid(tree, SPLIT_LINE, 601.0)
+    assert nearby_pane(collapsed, "a", .Right).is_empty()
+}
+
+test "a longer shared edge wins over a closer center in a nested row" {
+    let tree = paired_tree("source", "near", .Across, 0.25)
+    assert insert_pane(mut tree, "near", "wide", .Down)
+    assert insert_pane(mut tree, "near", "end", .Across)
+    tree.root.children[1].shares = [0.375, 0.625]
+    let grid = pane_grid(tree, 1601.0, 801.0)
+
+    assert nearby_pane(grid, "source", .Right) == "wide"
+    assert nearby_pane(grid, "end", .Left) == "near"
+    assert nearby_pane(grid, "end", .Down) == "wide"
+}

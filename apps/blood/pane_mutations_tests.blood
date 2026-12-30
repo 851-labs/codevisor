@@ -1,0 +1,229 @@
+namespace codevisor
+
+priv fn expect_mutation_routes(tree: PaneTree, expected: Vec<str>) {
+    let routes = pane_routes(tree)
+    assert routes.len() == expected.len()
+    for i in 0..expected.len() { assert routes[i] == expected[i] }
+}
+
+priv fn expect_mutation_group(node: PaneNode, group: u64, axis: SplitAxis, shares: Vec<f32>) {
+    assert node.route.is_empty() && node.group == group && node.axis == axis
+    assert node.children.len() == shares.len() && node.shares.len() == shares.len()
+    for i in 0..shares.len() {
+        assert node.shares[i] > 0.0
+        assert std.f32.abs(node.shares[i] - shares[i]) < 0.000001
+    }
+}
+
+priv fn expect_mutation_leaf(node: PaneNode, route: str) {
+    assert node.group == 0 && node.route == route
+    assert node.children.is_empty() && node.shares.is_empty()
+}
+
+test "a pair keeps its first pane fraction and reserves the next group number" {
+    for axis in [SplitAxis.Across, .Down] {
+        let tree = paired_tree("chat", "file", axis, 0.375)
+        assert tree.next == 2
+        expect_mutation_group(tree.root, 1, axis, [0.375, 0.625])
+        expect_mutation_leaf(tree.root.children[0], "chat")
+        expect_mutation_leaf(tree.root.children[1], "file")
+        expect_mutation_routes(tree, ["chat", "file"])
+    }
+}
+
+test "invalid pairs expose no panes and allocate no group" {
+    assert pane_routes(paired_tree("", "b", .Across, 0.5)).is_empty()
+    assert pane_routes(paired_tree("a", "", .Across, 0.5)).is_empty()
+    assert pane_routes(paired_tree("a", "a", .Across, 0.5)).is_empty()
+    for fraction in [-0.1f32, 0.0f32, 1.0f32, 1.1f32, std.f32.NAN, std.f32.INFINITY] {
+        let tree = paired_tree("a", "b", .Down, fraction)
+        assert tree.next == 1 && tree.root.children.is_empty()
+        assert pane_routes(tree).is_empty()
+    }
+}
+
+test "leading and trailing splits halve only the direct target share" {
+    let tree = paired_tree("a", "b", .Across, 0.25)
+    assert insert_pane(mut tree, "a", "c", .Across)
+    expect_mutation_routes(tree, ["a", "c", "b"])
+    expect_mutation_group(tree.root, 1, .Across, [0.125, 0.125, 0.75])
+
+    assert insert_pane(mut tree, "c", "d", .Across, true)
+    expect_mutation_routes(tree, ["a", "d", "c", "b"])
+    expect_mutation_group(tree.root, 1, .Across, [0.125, 0.0625, 0.0625, 0.75])
+    assert tree.next == 2
+}
+
+test "a standalone leaf can split rotate and close back to itself without recycling a group" {
+    let tree = PaneTree { root: PaneNode { route: "a" } }
+    for group in [1u64, 2u64] {
+        assert insert_pane(mut tree, "a", "b", .Across)
+        expect_mutation_group(tree.root, group, .Across, [0.5, 0.5])
+        assert rotate_pane_group(mut tree, "a")
+        expect_mutation_group(tree.root, group, .Down, [0.5, 0.5])
+        assert insert_pane(mut tree, "b", "c", .Down)
+        expect_mutation_group(tree.root, group, .Down, [0.5, 0.25, 0.25])
+        expect_mutation_routes(tree, ["a", "b", "c"])
+
+        assert remove_pane(mut tree, "c")
+        assert remove_pane(mut tree, "b")
+        expect_mutation_leaf(tree.root, "a")
+        assert tree.next == group + 1
+    }
+}
+
+test "a split matching a distant ancestor still wraps the leaf inside its immediate parent" {
+    let tree = paired_tree("a", "b", .Across, 0.25)
+    assert insert_pane(mut tree, "a", "c", .Down, true)
+    assert insert_pane(mut tree, "c", "d", .Down)
+    assert insert_pane(mut tree, "d", "e", .Across)
+    assert insert_pane(mut tree, "b", "f", .Down)
+
+    expect_mutation_routes(tree, ["c", "d", "e", "a", "b", "f"])
+    expect_mutation_group(tree.root, 1, .Across, [0.25, 0.75])
+    expect_mutation_group(tree.root.children[0], 2, .Down, [0.25, 0.25, 0.5])
+    expect_mutation_group(tree.root.children[0].children[1], 3, .Across, [0.5, 0.5])
+    expect_mutation_group(tree.root.children[1], 4, .Down, [0.5, 0.5])
+    assert tree.next == 5
+}
+
+test "removing a sibling normalizes all remaining shares in their original proportion" {
+    let tree = paired_tree("a", "b", .Down, 0.25)
+    assert insert_pane(mut tree, "b", "c", .Down)
+    assert insert_pane(mut tree, "a", "d", .Across)
+    assert remove_pane(mut tree, "b")
+
+    expect_mutation_routes(tree, ["a", "d", "c"])
+    expect_mutation_group(tree.root, 1, .Down, [0.4, 0.6])
+    expect_mutation_group(tree.root.children[0], 2, .Across, [0.5, 0.5])
+    assert tree.next == 3
+}
+
+test "removal promotes a surviving subtree and never empties the last leaf" {
+    let tree = paired_tree("a", "b", .Down, 0.25)
+    assert insert_pane(mut tree, "b", "c", .Across)
+    assert remove_pane(mut tree, "a")
+    expect_mutation_group(tree.root, 2, .Across, [0.5, 0.5])
+    expect_mutation_routes(tree, ["b", "c"])
+
+    assert remove_pane(mut tree, "c")
+    assert !remove_pane(mut tree, "b")
+    assert !rotate_pane_group(mut tree, "b")
+    expect_mutation_leaf(tree.root, "b")
+    expect_mutation_routes(tree, ["b"])
+    assert tree.next == 3
+
+    assert replace_pane(mut tree, "b", "file")
+    assert insert_pane(mut tree, "file", "chat", .Down, true)
+    expect_mutation_group(tree.root, 3, .Down, [0.5, 0.5])
+    expect_mutation_routes(tree, ["chat", "file"])
+    assert tree.next == 4
+}
+
+test "swapping across branches and renaming round trip without moving shares" {
+    let tree = paired_tree("a", "b", .Across, 0.75)
+    assert insert_pane(mut tree, "a", "c", .Down)
+    assert swap_panes(mut tree, "c", "b")
+    expect_mutation_routes(tree, ["a", "b", "c"])
+    expect_mutation_leaf(tree.root.children[0].children[1], "b")
+    expect_mutation_leaf(tree.root.children[1], "c")
+
+    assert replace_pane(mut tree, "b", "file")
+    expect_mutation_routes(tree, ["a", "file", "c"])
+    assert replace_pane(mut tree, "file", "b")
+    assert swap_panes(mut tree, "c", "b")
+    expect_mutation_routes(tree, ["a", "c", "b"])
+    expect_mutation_group(tree.root, 1, .Across, [0.75, 0.25])
+    expect_mutation_group(tree.root.children[0], 2, .Down, [0.5, 0.5])
+    assert tree.next == 3
+}
+
+test "rotation toggles only the nearest group even when its new axis matches the root" {
+    let tree = paired_tree("a", "b", .Across, 0.375)
+    assert insert_pane(mut tree, "b", "c", .Down)
+    assert rotate_pane_group(mut tree, "c")
+    expect_mutation_group(tree.root, 1, .Across, [0.375, 0.625])
+    expect_mutation_group(tree.root.children[1], 2, .Across, [0.5, 0.5])
+    assert rotate_pane_group(mut tree, "b")
+    expect_mutation_group(tree.root.children[1], 2, .Down, [0.5, 0.5])
+    expect_mutation_routes(tree, ["a", "b", "c"])
+
+    assert remove_pane(mut tree, "c")
+    expect_mutation_leaf(tree.root.children[1], "b")
+    expect_mutation_group(tree.root, 1, .Across, [0.375, 0.625])
+    expect_mutation_routes(tree, ["a", "b"])
+    assert tree.next == 3
+}
+
+test "empty missing duplicate and unchanged routes leave the nested layout intact" {
+    let tree = paired_tree("a", "b", .Across, 0.375)
+    assert insert_pane(mut tree, "b", "c", .Down)
+    for absent in ["", "missing"] {
+        assert !insert_pane(mut tree, absent, "new", .Down)
+        assert !remove_pane(mut tree, absent)
+        assert !rotate_pane_group(mut tree, absent)
+        assert !replace_pane(mut tree, absent, "new")
+        assert !swap_panes(mut tree, absent, "a")
+        assert !swap_panes(mut tree, "b", absent)
+    }
+    for occupied in ["", "a", "c"] {
+        assert !insert_pane(mut tree, "a", occupied, .Down)
+        assert !replace_pane(mut tree, "a", occupied)
+    }
+    assert !swap_panes(mut tree, "b", "b")
+    expect_mutation_routes(tree, ["a", "b", "c"])
+    expect_mutation_group(tree.root, 1, .Across, [0.375, 0.625])
+    expect_mutation_group(tree.root.children[1], 2, .Down, [0.5, 0.5])
+    assert tree.next == 3
+}
+
+priv fn expect_rejected_layout(mut tree: PaneTree) {
+    assert pane_routes(tree).is_empty()
+    assert !insert_pane(mut tree, "a", "new", .Down)
+    assert !remove_pane(mut tree, "a")
+    assert !swap_panes(mut tree, "a", "b")
+    assert !replace_pane(mut tree, "a", "new")
+    assert !rotate_pane_group(mut tree, "a")
+}
+
+test "malformed groups and conflicting identities block edits outside the broken branch" {
+    let tree = paired_tree("a", "b", .Across, 0.5)
+    assert insert_pane(mut tree, "b", "c", .Down)
+    tree.root.children[1].group = 1
+    expect_rejected_layout(mut tree)
+    tree.root.children[1].group = 0
+    expect_rejected_layout(mut tree)
+    tree.root.children[1].group = 2
+    tree.next = 2
+    expect_rejected_layout(mut tree)
+    tree.next = 3
+    tree.root.children[1].route = "group"
+    expect_rejected_layout(mut tree)
+    tree.root.children[1].route = ""
+    tree.root.children[1].children[1].route = "a"
+    expect_rejected_layout(mut tree)
+    tree.root.children[1].children[1].route = ""
+    expect_rejected_layout(mut tree)
+}
+
+test "partial and nonpositive or unnormalized share vectors cannot be edited" {
+    let tree = paired_tree("a", "b", .Across, 0.5)
+    for share in [-0.5f32, 0.0f32, 0.75f32, std.f32.INFINITY, std.f32.NAN] {
+        tree.root.shares[0] = share
+        expect_rejected_layout(mut tree)
+    }
+    tree.root.shares = [1.0]
+    expect_rejected_layout(mut tree)
+    tree.root.children.truncate(1)
+    expect_rejected_layout(mut tree)
+}
+
+test "group exhaustion blocks wrapping but permits splitting an existing sibling share" {
+    let tree = paired_tree("a", "b", .Across, 0.5)
+    tree.next = std.u64.MAX
+    assert !insert_pane(mut tree, "b", "c", .Down)
+    assert insert_pane(mut tree, "b", "c", .Across)
+    expect_mutation_routes(tree, ["a", "b", "c"])
+    expect_mutation_group(tree.root, 1, .Across, [0.5, 0.25, 0.25])
+    assert tree.next == std.u64.MAX
+}

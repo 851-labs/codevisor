@@ -1,0 +1,55 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum PaneDirection { Left, Right, Up, Down }
+
+fn nearby_pane(grid: PaneGrid, route: str, direction: PaneDirection) -> str {
+    for cell in grid.panes {
+        if cell.route == route { return neighbor_at_edge(grid, cell.rect, direction) }
+    }
+    ""
+}
+
+priv const PANE_EDGE_TOLERANCE: f32 = 0.001
+
+priv fn neighbor_at_edge(grid: PaneGrid, source: ui.Rect, direction: PaneDirection) -> str {
+    if source.w <= 0.0 || source.h <= 0.0 { return "" }
+
+    let best = grid.panes.len()
+    let longest: f32 = 0.0
+    let nearest: f32 = 0.0
+    for i in 0..grid.panes.len() {
+        let target = grid.panes[i].rect
+        if target.w <= 0.0 || target.h <= 0.0 { continue }
+        let overlap = shared_pane_edge(source, target, direction)
+        if overlap <= 0.0 || overlap < longest { continue }
+
+        let distance = pane_center_distance_squared(source, target)
+        if overlap == longest && distance >= nearest { continue }
+        best = i
+        longest = overlap
+        nearest = distance
+    }
+    if best == grid.panes.len() { return "" }
+    grid.panes[best].route.clone()
+}
+
+priv fn shared_pane_edge(source: ui.Rect, target: ui.Rect, direction: PaneDirection) -> f32 {
+    let gap = match direction {
+        .Left => source.x - target.right()
+        .Right => target.x - source.right()
+        .Up => source.y - target.bottom()
+        .Down => target.y - source.bottom()
+    }
+    if (gap - SPLIT_LINE).abs() > PANE_EDGE_TOLERANCE { return 0.0 }
+
+    if direction == .Left || direction == .Right {
+        return std.num.min(source.bottom(), target.bottom()) - std.num.max(source.y, target.y)
+    }
+    std.num.min(source.right(), target.right()) - std.num.max(source.x, target.x)
+}
+
+priv fn pane_center_distance_squared(source: ui.Rect, target: ui.Rect) -> f32 {
+    let dx = source.x - target.x + (source.w - target.w) * 0.5
+    let dy = source.y - target.y + (source.h - target.h) * 0.5
+    dx * dx + dy * dy
+}

@@ -4,21 +4,23 @@ namespace codevisor
     generation: u64
     draft: u64
     revision: u64
+    parked: bool = false
     x: f32
     y: f32
 }
 
-fn remember_pane_press(mut s: State, x: f32, y: f32) {
+fn remember_pane_press(mut s: State, x: f32, y: f32, parked: bool = false) {
     let .Some(draft) = s.active_draft else { return }
     if !std.f32.is_finite(x) || !std.f32.is_finite(y) || !editable(s, .Some(draft), .None) { return }
-    s.pane_press = .Some(PanePress { generation: s.generation, draft, revision: s.drafts[draft].field.revision(), x, y })
+    s.pane_press = .Some(PanePress { generation: s.generation, draft, revision: s.drafts[draft].field.revision(), x, y, parked })
 }
 
 fn restore_pane_caret(mut s: State, mut scene: ui.Scene<Msg>, content: ui.Id) -> bool {
     let .Some(press) = std.mem.replace(mut s.pane_press, .None) else { return false }
     if s.generation != press.generation || s.menu != .Closed || s.split is .None || showing_picture(s) ||
         !editable(s, .Some(press.draft), .Some(press.revision)) { return false }
-    let passive = peer_id().child("chat").child("draft-${press.draft}").child("card").child("content")
+    let base = if press.parked { parked_id(s.reader.wanted) } else { peer_id() }
+    let passive = base.child("chat").child("draft-${press.draft}").child("card").child("content")
     let previous = scene.rect_of(passive) is .Some
     let editor = if previous { passive } else { content }
     let .Some(bounds) = scene.rect_of(editor) else { return false }

@@ -1,0 +1,93 @@
+namespace codevisor
+
+priv const NESTED_INSET: f32 = 6.0
+priv const NESTED_STEP: f32 = 16.0
+
+@derive(Copy) priv struct NestedGrip {
+    generation: u64
+    bar: PaneBar
+}
+
+fn nested_grip(s: State, bar: PaneBar, mut v: ui.View<Msg>) {
+    let rect = bar.rect
+    if !(rect.w > 0.0 && rect.h > 0.0) { return }
+    let grip = NestedGrip { generation: s.generation, bar }
+    let adjustable = bar.least < bar.most && column_controls(s)
+    let inset = if adjustable { NESTED_INSET } else { 0.0f32 }
+    let offset = bar.axis.leading(inset)
+    let pad = ui.Insets { left: rect.x - offset.left, top: rect.y - offset.top }
+    let style = v.style(ui.Style { direction: .LeftToRight, clip_children: true })
+    let key = ui.key("pane").index(s.generation).index(bar.group).index(bar.index)
+    v.stack_at("nested-grip", key.bits, ui.Box { h: .Fill, pad, style }) { mut v =>
+        let hovered = adjustable && v.hover_within(v.scope_id())
+        let color = if hovered { s.colors.accent } else { s.colors.divider }
+        v.stack("rule", ui.Box { h: .Fill, pad: offset }) { mut v =>
+            v.decorative()
+            let line = v.style(ui.Style { bg: .Some(ink(color)) })
+            v.rect("line", ui.Box.fixed(rect.w, rect.h).with_style(line))
+        }
+        if adjustable { grip.controls(mut v) }
+    }
+}
+
+priv fn NestedGrip.controls(grip: NestedGrip, mut v: ui.View<Msg>) {
+    let bar = grip.bar
+    let style = v.style(ui.Style { overlay: true, blocks_input: false })
+    let length = std.f32.round(bar.leading + bar.trailing).to_u64()
+    if bar.axis == .Across {
+        let hit = ui.Box.fixed(bar.rect.w + 2.0 * NESTED_INSET, bar.rect.h)
+        v.col_at("across", length, hit.with_style(style)) { mut v =>
+            grip.action(false, "Move divider left", mut v)
+            grip.action(true, "Move divider right", mut v)
+        }
+    } else {
+        let hit = ui.Box.fixed(bar.rect.w, bar.rect.h + 2.0 * NESTED_INSET)
+        v.row_at("down", length, hit.with_style(style)) { mut v =>
+            grip.action(false, "Move divider up", mut v)
+            grip.action(true, "Move divider down", mut v)
+        }
+    }
+}
+
+priv fn NestedGrip.action(grip: NestedGrip, increase: bool, title: str, mut v: ui.View<Msg>) {
+    let bar = grip.bar
+    let across = bar.axis == .Across
+    let key = if increase { "increase" } else { "decrease" }
+    let target = v.scope_id().child(key).child("track")
+    let frame = v.style(ui.Style { clip_children: true, focus_for: target })
+    let hit = ui.Box { h: .Fill, align: .End, style: frame }
+    let group = if across { v.open_col(key, hit) } else { v.open_row(key, hit) }
+    let clear = ui.Color.clear()
+    let style = v.style(ui.Style {
+        pad: ui.Insets.zero(), color: .Some(clear), bg: .Some(clear), clip_children: true
+    })
+    let step = if increase { NESTED_STEP } else { -NESTED_STEP }
+    let track = bar.axis.band(bar.leading + NESTED_INSET + SPLIT_LINE)
+    v.button_box("track", title, track.w, track.h, style, grip.step(step))
+    let pane = if across { "Left pane" } else { "Top pane" }
+    let percent = std.f32.round(bar.leading / (bar.leading + bar.trailing) * 100.0).to_u64()
+    v.describe(0u8, "${pane} ${percent}%")
+    draw_grip_cursor(mut v, bar)
+    v.on_drag(|event| grip.drag(event))
+    v.on_key(if across { .Left } else { .Up }, ui.Mods {}, grip.step(-NESTED_STEP))
+    v.on_key(if across { .Right } else { .Down }, ui.Mods {}, grip.step(NESTED_STEP))
+    v.end(move group)
+}
+
+priv fn NestedGrip.step(grip: NestedGrip, delta: f32) -> Msg {
+    let bar = grip.bar
+    let leading = std.num.clamp(bar.leading + delta, bar.least, bar.most)
+    .AdjustPane { generation: grip.generation, bar, leading }
+}
+
+priv fn NestedGrip.drag(grip: NestedGrip, event: ui.DragEvent) -> Option<Msg> {
+    if event.kind == .Start || event.kind == .Cancel { return .None }
+    let bar = grip.bar
+    let delta = if bar.axis == .Across { event.dx } else { event.dy }
+    let extent = if bar.axis == .Across { event.rect.w } else { event.rect.h }
+    let position = extent - NESTED_INSET - SPLIT_LINE + delta
+    if !std.f32.is_finite(position) { return .None }
+    let leading = std.num.clamp(position, bar.least, bar.most)
+    if leading == bar.leading { return .None }
+    .Some(.AdjustPane { generation: grip.generation, bar, leading })
+}

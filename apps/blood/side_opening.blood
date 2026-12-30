@@ -61,12 +61,17 @@ priv fn promote_side(mut s: State, i: u64, workspace: str, old: str, route: str)
     }
     for j in 0..s.layouts.len() {
         if s.layouts[j].workspace != workspace { continue }
+        rename_pane(mut s.layouts[j].tree, old, route)
         if s.layouts[j].anchor == old { s.layouts[j].anchor = route.clone() }
         if s.layouts[j].companion == old { s.layouts[j].companion = route.clone() }
         if s.layouts[j].selected == old { s.layouts[j].selected = route.clone() }
     }
     if std.mem.replace(mut s.split, .None) is .Some(pair) {
         if pair.workspace == workspace {
+            rename_pane(mut pair.tree, old, route)
+            for k in 0..pair.parked.len() {
+                if pair.parked[k].reader.wanted == old { pair.parked[k].reader = Reader { wanted: route.clone() } }
+            }
             if pair.anchor == old { pair.anchor = route.clone() }
             if pair.selected == old { pair.selected = route.clone() }
             if pair.peer.wanted == old { pair.peer = Reader { wanted: route.clone() } }

@@ -1,0 +1,72 @@
+namespace codevisor
+
+fn collapse_nested(mut s: State, i: u64, route: str, mut cmds: ui.Cmds<Msg>) -> bool {
+    let w = s.navigation.workspaces[i]
+    let .Some(k) = split_plan(s, w, route) else { return false }
+    let plan = s.layouts[k]
+    let .Some(current) = plan.tree else { return false }
+    let tree = current.clone()
+    let before = pane_routes(tree)
+    if before.len() < 3 || !remove_pane(mut tree, route) { return false }
+    let remaining = pane_routes(tree)
+    if remaining.len() + 1 != before.len() { return false }
+    let near = for n in 0..before.len() {
+        if before[n] == route { break remaining[std.num.min(n, remaining.len() - 1)].clone() }
+    } else { return false }
+    let selected = if plan.selected == route { near.clone() } else { plan.selected.clone() }
+    let anchor = if plan.anchor == route { remaining[0].clone() } else { plan.anchor.clone() }
+    let companion = if anchor == remaining[0] { remaining[1].clone() } else { remaining[0].clone() }
+    let .Some(destination) = split_index(w, selected) else { return false }
+    let replacement = SplitTab {
+        workspace: plan.workspace.clone(), folder: plan.folder.clone(), anchor: move anchor
+        selected: selected.clone(), companion: move companion, second: selected == remaining[1]
+        fraction: tree.root.shares[0], axis: tree.root.axis
+    }
+    if remaining.len() > 2 { replacement.tree = .Some(move tree) }
+    let displayed = s.workspace == .Some(i) && s.split is .Some(open) && open.workspace == w.id &&
+        open.tree is .Some(view) && view.root.holds(route)
+    if !displayed {
+        s.layouts[k] = move replacement
+        return true
+    }
+    let need_focus = s.reader.wanted == route
+    if need_focus {
+        if parked_stop(s, destination.tab) is .Some(index) { let _ = focus_parked(mut s, index, true) }
+        else { let _ = focus_other(mut s, true) }
+    }
+    forget_split(mut s.layouts, replacement.workspace, route)
+    if s.reader.wanted != selected || !drop_peer(mut s, route, replacement) {
+        leave_split(mut s)
+        s.layouts.push(move replacement)
+        show_workspace(mut s, i, destination.tab)
+    } else {
+        s.layouts.push(move replacement)
+        if need_focus { focus_survivor(mut s, mut cmds) }
+    }
+    cmds.after(std.time.millis(0), .Poll)
+    true
+}
+
+priv fn drop_peer(mut s: State, route: str, plan: SplitTab) -> bool {
+    let .Some(open) = s.split else { return false }
+    if open.parked.is_empty() || !open.has_peer(route) { return false }
+    let .Some(pair) = std.mem.replace(mut s.split, .None) else { return false }
+    if pair.peer.wanted == route { pair.exchange(0) }
+    for k in 0..pair.parked.len() {
+        if pair.parked[k].reader.wanted != route { continue }
+        let _ = pair.parked.try_remove(k)
+        break
+    }
+    pair.tree = plan.tree.clone()
+    pair.anchor = plan.anchor.clone()
+    pair.fraction = plan.fraction
+    pair.axis = plan.axis
+    pair.second = plan.second
+    s.split = .Some(move pair)
+    if s.peer_load.wanted == route {
+        let pending = s.peer_load.pending
+        s.peer_load = Reader { pending, superseded: pending }
+        s.peer_refresh = .None
+    }
+    true
+}

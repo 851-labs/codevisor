@@ -1,0 +1,170 @@
+namespace codevisor
+
+struct ParkedPane {
+    reader: Reader
+    activity: Activity = Activity {}
+    watch: Option<PeerRefresh> = .None
+}
+
+fn PaneNode.holds(node: PaneNode, route: str) -> bool {
+    if !node.route.is_empty() { return node.route == route }
+    for child in node.children {
+        if child.holds(route) { return true }
+    }
+    false
+}
+
+fn PaneNode.resolves_in(node: PaneNode, w: Workspace, folder: str) -> bool {
+    if !node.route.is_empty() {
+        let .Some(stop) = split_index(w, node.route) else { return false }
+        if stop.tab is .Some(j) { return w.tabs[j].folder == folder }
+        return w.home is .Some(home) && home.folder == folder
+    }
+    if node.children.len() < 2 || node.shares.len() != node.children.len() { return false }
+    for child in node.children {
+        if !child.resolves_in(w, folder) { return false }
+    }
+    true
+}
+
+fn pane_reader(s: State, w: Workspace, folder: str, active: str, route: str) -> Reader {
+    let raster = for tab in w.tabs {
+        if tab.id == route { break tab.raster }
+    } else { false }
+    let blank: Option<TabPage> = if route.starts_with("new-tab:") {
+        .Some(new_tab_page(w, folder, active, false, can_offer_changes(s), s.layouts))
+    } else { .None }
+    Reader { wanted: route.clone(), blank, raster }
+}
+
+fn can_extend_split(s: State, pair: PanePair) -> bool {
+    if pair.floating is .Some || split_peer(s) is .None || !ready_pane(pair.peer) { return false }
+    for pane in pair.parked {
+        if !ready_pane(pane.reader) { return false }
+    }
+    true
+}
+
+fn extend_split(mut s: State, i: u64, j: u64, route: str, axis: SplitAxis, before: bool) -> bool {
+    let .Some(current) = s.split else { return false }
+    let tree = if current.tree is .Some(existing) { existing.clone() } else {
+        let fraction = std.num.clamp(current.fraction, 0.001, 0.999)
+        if current.second { paired_tree(current.peer.wanted, current.selected, current.axis, fraction) }
+        else { paired_tree(current.selected, current.peer.wanted, current.axis, fraction) }
+    }
+    if !insert_pane(mut tree, current.selected, route, axis, before) { return false }
+    let selected = route.clone()
+    let .Some(pair) = std.mem.replace(mut s.split, .None) else { return false }
+    forget_split(mut s.layouts, pair.workspace, pair.selected)
+    detach_chat_read(mut s)
+    let pending = std.mem.replace(mut s.reader.pending, false)
+    let previous = std.mem.replace(mut s.reader, Reader { pending })
+    let payload = std.mem.replace(mut s.activity, Activity {})
+    let reader = std.mem.replace(mut pair.peer, move previous)
+    let activity = std.mem.replace(mut pair.activity, move payload)
+    pair.parked.push(ParkedPane { reader: move reader, activity: move activity })
+    pair.tree = .Some(move tree)
+    pair.selected = move selected
+    pair.opening = .None
+    pair.axis = axis
+    pair.second = !before
+    show_workspace(mut s, i, .Some(j))
+    s.split = .Some(move pair)
+    record_split(mut s)
+    if choosing_tab(s) { install_tab_page(mut s) }
+    true
+}
+
+fn parked_stop(s: State, selected: Option<u64>) -> Option<u64> {
+    let .Some(pair) = s.split else { return .None }
+    let .Some(i) = s.workspace else { return .None }
+    if pair.tree is .None { return .None }
+    let w = s.navigation.workspaces[i]
+    for k in 0..pair.parked.len() {
+        if split_index(w, pair.parked[k].reader.wanted) is .Some(stop) && stop.tab == selected {
+            return .Some(k)
+        }
+    }
+    .None
+}
+
+fn PanePair.exchange(mut pair: PanePair, index: u64) {
+    let previous = std.mem.replace(mut pair.parked[index].reader, Reader {})
+    let payload = std.mem.replace(mut pair.parked[index].activity, Activity {})
+    pair.parked[index].reader = std.mem.replace(mut pair.peer, move previous)
+    pair.parked[index].activity = std.mem.replace(mut pair.activity, move payload)
+}
+
+fn focus_parked(mut s: State, index: u64, refresh: bool) -> bool {
+    let .Some(current) = s.split else { return false }
+    if current.tree is .None || index >= current.parked.len() || !ready_pane(current.parked[index].reader) { return false }
+    if split_peer(s) is .None { return false }
+    let .Some(pair) = std.mem.replace(mut s.split, .None) else { return false }
+    pair.exchange(index)
+    s.split = .Some(move pair)
+    if focus_other(mut s, refresh) { return true }
+    if std.mem.replace(mut s.split, .None) is .Some(restore) {
+        restore.exchange(index)
+        s.split = .Some(move restore)
+    }
+    false
+}
+
+fn cycle_panes(mut s: State, reverse: bool) -> bool {
+    let .Some(pair) = s.split else { return false }
+    let .Some(tree) = pair.tree else { return focus_other(mut s, true) }
+    let routes = pane_routes(tree)
+    let count = routes.len()
+    for i in 0..count {
+        if routes[i] != pair.selected { continue }
+        let route = routes[if reverse { (i + count - 1) % count } else { (i + 1) % count }]
+        if route == pair.peer.wanted { return focus_other(mut s, true) }
+        for k in 0..pair.parked.len() {
+            if pair.parked[k].reader.wanted == route { return focus_parked(mut s, k, true) }
+        }
+    }
+    false
+}
+
+fn arrange_panes(mut pair: PanePair, action: TileAction) {
+    let .Some(tree) = std.mem.replace(mut pair.tree, .None) else { return }
+    if action == .Rotate {
+        if rotate_pane_group(mut tree, pair.selected) {
+            pair.axis = if pair.axis == .Across { .Down } else { .Across }
+        }
+    } else if action == .Swap {
+        let _ = swap_panes(mut tree, pair.selected, pair.peer.wanted)
+    }
+    pair.tree = .Some(move tree)
+}
+
+fn adjust_pane(mut s: State, generation: u64, bar: PaneBar, leading: f32) {
+    if generation != s.generation || s.menu != .Closed || split_peer(s) is .None { return }
+    let .Some(pair) = std.mem.replace(mut s.split, .None) else { return }
+    let changed = false
+    if std.mem.replace(mut pair.tree, .None) is .Some(tree) {
+        changed = resize_bar(mut tree, bar, leading)
+        pair.tree = .Some(move tree)
+    }
+    s.split = .Some(move pair)
+    if changed { record_split(mut s) }
+}
+
+fn rename_pane(mut value: Option<PaneTree>, old: str, route: str) {
+    if std.mem.replace(mut value, .None) is .Some(tree) {
+        let _ = replace_pane(mut tree, old, route)
+        value = .Some(move tree)
+    }
+}
+
+fn parked_matches(s: State, index: u64, route: u64) -> bool {
+    let .Some(pair) = s.split else { return false }
+    index < pair.parked.len() && ui.Stamp.stamp(pair.parked[index].reader.wanted) == route
+}
+
+fn PaneNode.parent_axis(node: PaneNode, route: str) -> SplitAxis {
+    for child in node.children {
+        if child.route.is_empty() && child.holds(route) { return child.parent_axis(route) }
+    }
+    node.axis
+}

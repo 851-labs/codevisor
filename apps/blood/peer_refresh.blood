@@ -21,6 +21,13 @@ struct PeerRefresh {
 fn peer_refresh_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Channel<str>,
                       replies: std.sync.Channel<Reply>, now_ms: u64, visible: bool = true) {
     if s.split is .None && s.peer_refresh is .None { return }
+    first_peer_frame(mut s, mut scene, requests, replies, now_ms, visible)
+    parked_frames(mut s, mut scene, requests, replies, now_ms, visible)
+    if visible && s.split is .Some { earlier_peer_frame(mut s, mut scene, requests) }
+}
+
+priv fn first_peer_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Channel<str>,
+                         replies: std.sync.Channel<Reply>, now_ms: u64, visible: bool) {
     if !visible || !watching_peer(s) || !peer_on_screen(scene) {
         cancel_peer_refresh(mut s)
         return
@@ -38,6 +45,15 @@ fn peer_refresh_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync
 }
 
 fn finish_peer_refresh(mut s: State, move completed: Reader) {
+    if completed.prefix is .Some { finish_peer_history(mut s, move completed); return }
+    if parked_read(s, completed.wanted) is .Some(index) {
+        project_reader(mut s, index)
+        finish_peer(mut s, move completed)
+        project_reader(mut s, index)
+    } else { finish_peer(mut s, move completed) }
+}
+
+priv fn finish_peer(mut s: State, move completed: Reader) {
     let .Some(watch) = std.mem.replace(mut s.peer_refresh, .None) else { return }
     if completed.superseded || !watch.owns(s) || !resolved_peer_chat(s) { return }
 
@@ -88,7 +104,7 @@ priv fn peer_delivery(s: State) -> Option<u64> {
 }
 
 fn reading_peer(s: State) -> bool {
-    s.peer_refresh is .Some(watch) && watch.phase is .Reading
+    s.peer_load.prefix is .Some || (s.peer_refresh is .Some(watch) && watch.phase is .Reading) || parked_read(s, s.peer_load.wanted) is .Some
 }
 
 priv fn peer_page(page: Reply, route: str) -> bool {
@@ -143,7 +159,7 @@ priv fn ChatDraft.owns_delivery(draft: ChatDraft, ticket: str) -> bool {
 }
 
 priv fn cancel_peer_refresh(mut s: State) {
-    if s.peer_refresh is .Some(watch) && watch.phase is .Reading {
+    if s.peer_refresh is .Some(watch) && watch.phase is .Reading && watch.route == s.peer_load.wanted {
         let pending = s.peer_load.pending
         s.peer_load = Reader { pending, superseded: pending }
     }
@@ -209,4 +225,63 @@ priv fn start_peer_refresh(mut s: State, requests: std.sync.Channel<str>, replie
     s.peer_refresh = .Some(move watch)
 
     let _ = read_companion(mut s, requests, replies, false, mut cmds)
+}
+
+fn parked_id(route: str) -> ui.Id {
+    pane_group_id().child("pane:${route}").child("leaf").child("body").child("display")
+}
+
+priv fn parked_read(s: State, route: str) -> Option<u64> {
+    let .Some(pair) = s.split else { return .None }
+    if route.is_empty() || pair.parked.is_empty() || pair.peer.wanted == route { return .None }
+    for i in 0..pair.parked.len() {
+        let pane = pair.parked[i]
+        if pane.reader.wanted != route { continue }
+        if pane.watch is .Some(watch) && watch.phase is .Reading && watch.generation == s.generation { return .Some(i) }
+    }
+    .None
+}
+
+fn project_reader(mut s: State, index: u64) {
+    let .Some(pair) = std.mem.replace(mut s.split, .None) else { return }
+    if index < pair.parked.len() {
+        pair.exchange(index)
+        let watch = std.mem.replace(mut pair.parked[index].watch, .None)
+        pair.parked[index].watch = std.mem.replace(mut s.peer_refresh, move watch)
+    }
+    s.split = .Some(move pair)
+}
+
+fn parked_visible(scene: ui.Scene<Msg>, route: str) -> bool {
+    let .Some(rect) = scene.rect_of(parked_id(route).child("chat")) else { return false }
+    rect.w > 0.0 && rect.h > 0.0
+}
+
+priv fn parked_frames(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Channel<str>,
+                     replies: std.sync.Channel<Reply>, now: u64, visible: bool) {
+    let .Some(pair) = s.split else { return }
+    let count = pair.parked.len()
+    for k in 0..count {
+        let .Some(view) = s.split else { return }
+        let pane = view.parked[k]
+        if pane.watch is .None && (pane.reader.reply is .None || pane.reader.wanted.contains(":")) { continue }
+        let shown = visible && parked_visible(scene, pane.reader.wanted)
+        project_reader(mut s, k)
+        let due = false
+        if !shown || !watching_peer(s) || !resolved_peer_chat(s) {
+            cancel_peer_refresh(mut s)
+        } else { due = peer_due(mut s, now) }
+        project_reader(mut s, k)
+        if !due || !background_read_idle(s) { continue }
+        ui.dispatch_with(mut scene, mut s, .Poll, draw, |mut state, move msg, move cmds| {
+            if !(msg is .Poll) { return on(mut state, move msg, move cmds) }
+            project_reader(mut state, k)
+            if state.peer_refresh is .Some(watch) && watch.phase is .Waiting && !state.peer_load.pending {
+                start_peer_refresh(mut state, requests, replies, mut cmds)
+            }
+            project_reader(mut state, k)
+            move cmds
+        })
+        return
+    }
 }

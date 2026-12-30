@@ -134,3 +134,50 @@ test "Command actions change from Float to Return to Workspace for the same spli
     app.input(.Key { key: .Enter })
     expect_pane_mark(mut app, .Dock, "Return to Workspace", "pip.exit")
 }
+
+test "a nested pane offers its own axis and can split again from its menu" {
+    let app = pane_menu_scene(three_panes())
+    let menu = picker_id().child("pane")
+    app.input(.Activate { id: docked_actions() })
+    assert app.scene.rect_of(menu.child("Arrange Panes Side by Side")) is .Some
+    assert app.scene.rect_of(menu.child("Float")) is .None
+    app.input(.Activate { id: menu.child("Split Right") })
+    assert choosing_tab(app.state) && app.state.menu == .Closed
+    let .Some(pair) = app.state.split else { assert false; return }
+    let .Some(tree) = pair.tree else { assert false; return }
+    assert tree.root.parent_axis(pair.selected) == .Across
+    assert pane_routes(tree).len() == 4
+    let .Some(page) = app.state.reader.blank else { assert false; return }
+    for index in page.visible { assert page.choices[index].title != "Open Chat" }
+}
+
+test "the parked file actions focus that file and rotate its group instead of the previous chat" {
+    let app = pane_menu_scene(three_panes())
+    let file = pane_group_id().child("pane:file:beta").child("leaf")
+    app.input(.Activate { id: file.child("bar").child("title").child("actions").child("button") })
+    assert app.state.reader.wanted == "file:beta"
+    app.expect_anchor(docked_actions())
+    let menu = picker_id().child("pane")
+    app.input(.Activate { id: menu.child("Stack Panes Vertically") })
+    assert app.state.menu == .Closed && app.state.reader.wanted == "file:beta"
+    let .Some(pair) = app.state.split else { assert false; return }
+    let .Some(tree) = pair.tree else { assert false; return }
+    assert tree.root.axis == .Down && tree.root.children[0].axis == .Down
+}
+
+test "a nested pane can be added above an existing chat and closed from its own header" {
+    let app = pane_menu_scene(three_panes())
+    let menu = picker_id().child("pane")
+    app.input(.Activate { id: docked_actions() })
+    assert app.scene.rect_of(menu.child("Split Left")) is .Some
+    app.input(.Activate { id: menu.child("Split Above") })
+    assert choosing_tab(app.state) && app.state.menu == .Closed
+    let new_route = app.state.reader.wanted.clone()
+    app.input(.Activate { id: docked_actions() })
+    app.input(.Activate { id: menu.child("Close Pane") })
+    assert app.state.menu == .Closed && !choosing_tab(app.state)
+    assert split_index(app.state.navigation.workspaces[0], new_route) is .None
+    let .Some(pair) = app.state.split else { assert false; return }
+    let .Some(tree) = pair.tree else { assert false; return }
+    assert pane_routes(tree) == ["main", "other", "file:beta"]
+}

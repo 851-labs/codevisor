@@ -320,3 +320,103 @@ test "idle thread recovers after an unavailable, stale or replaced thread withou
         app.probe(6001, "thread:a:room")
     }
 }
+
+priv fn background_chats(active: bool) -> IdleScene {
+    let s = three_panes()
+    s.settings.server.connected = true
+    s.sidebar = false
+    s.reader.reply = .Some(Reply {
+        route: "other", ok: true, cursor: 9, following: active
+        lines: [Line { user: false, text: "Discussion" }]
+    })
+    if std.mem.replace(mut s.split, .None) is .Some(pair) {
+        pair.peer.reply = .Some(Reply {
+            route: "main", ok: true, cursor: 5, following: active
+            lines: [Line { user: false, text: "Overview" }]
+        })
+        s.split = .Some(move pair)
+    }
+    assert cycle_panes(mut s, false)
+    assert s.reader.wanted == "file:beta"
+    assert s.split is .Some(group) && group.parked[0].reader.wanted == "main" && group.peer.wanted == "other"
+    let app = IdleScene { s: move s }
+    let _ = app.scene.step_with(app.s, mut app.shell, ui.OutlineText {}, draw)
+    assert parked_visible(app.scene, "main") && peer_on_screen(app.scene)
+    app.frame(0)
+    move app
+}
+
+priv fn IdleScene.follow_background(mut app: IdleScene, now: u64, visible: bool = true) {
+    peer_refresh_frame(mut app.s, mut app.scene, app.requests, app.replies, now, visible)
+}
+
+priv fn IdleScene.check_background(app: IdleScene, first: u64, second: u64) {
+    let .Some(pair) = app.s.split else { assert false; return }
+    assert pair.peer.wanted == "other" && pair.parked[0].reader.wanted == "main"
+    assert pair.parked[0].reader.reply is .Some(main) && main.cursor == first && main.route == "main"
+    assert pair.peer.reply is .Some(side) && side.cursor == second && side.route == "other"
+    assert app.s.reader.wanted == "file:beta" && source_index(app.s) is .Some
+    assert app.s.drafts[0].field.doc.to_str() == "Stay here"
+    assert !app.s.peer_load.pending
+}
+
+test "two inactive chats settle independently behind a file without changing its selection" {
+    let app = background_chats(true)
+    defer close_idle_scene(move app)
+    app.follow_background(0)
+    app.follow_background(1099)
+    assert app.requests.try_recv() is .Err
+    app.follow_background(1100)
+    assert reading_peer(app.s)
+    app.complete(10, "other")
+    app.check_background(5, 10)
+    app.follow_background(1101)
+    assert reading_peer(app.s)
+    app.complete(6, "main")
+    app.check_background(6, 10)
+    app.follow_background(6000)
+    assert app.requests.try_recv() is .Err
+}
+
+test "a nested idle probe refreshes only the chat whose session advanced" {
+    let app = background_chats(false)
+    defer close_idle_scene(move app)
+    app.probe(3000, "other")
+    app.receive(3001, 9, "other")
+    app.check_background(5, 9)
+    app.probe(3002, "main")
+    app.receive(3003, 7, "main")
+    assert reading_peer(app.s)
+    app.complete(7, "main")
+    app.check_background(7, 9)
+    app.frame(5800)
+    assert app.requests.try_recv() is .Err
+}
+
+test "hiding the window drains an in-flight parked chat without installing it or polling again" {
+    let app = background_chats(true)
+    defer close_idle_scene(move app)
+    app.follow_background(0)
+    app.follow_background(1100)
+    app.complete(10, "other")
+    app.follow_background(1120)
+    assert app.s.peer_load.pending && reading_peer(app.s)
+    app.follow_background(1140, false)
+    assert app.s.peer_load.superseded
+    app.complete(12, "main")
+    app.check_background(5, 10)
+    app.follow_background(5000, false)
+    assert app.requests.try_recv() is .Err
+}
+
+test "a stale idle result cannot update or wake a different nested layout" {
+    let app = background_chats(false)
+    defer close_idle_scene(move app)
+    app.probe(3000, "other")
+    app.receive(3001, 9, "other")
+    app.probe(3002, "main")
+    app.s.generation += 1
+    app.receive(3003, 7, "main")
+    assert app.requests.try_recv() is .Err
+    app.check_background(5, 9)
+}
