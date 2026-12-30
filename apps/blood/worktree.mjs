@@ -11,6 +11,7 @@ import { frameFolder } from "./frame-locations.mjs"
 import { gitReview } from "./git-review.mjs"
 import { watchIdleChat } from "./idle-chat.mjs"
 import { readDetails } from "./info-panel.mjs"
+import { inspectorActivity, inspectorRoute } from "./inspector-activity.mjs"
 import { inspectorImages, installImageTab } from "./inspector-images.mjs"
 import { Inspector } from "./inspector.mjs"
 import { frameCapabilities } from "./launch-config.mjs"
@@ -34,7 +35,7 @@ import { TurnProgress } from "./turn-progress.mjs"
 import { updateReport } from "./updates.mjs"
 import { workspaceRegistry } from "./workspace-registry.mjs"
 import { projectNavigation, verifyTab } from "./workspaces.mjs"
-import { checkedData, read, readChat, readJson, worktreeWriter } from "./worktree-http.mjs"
+import { checkedData, fileUpload, read, readChat, worktreeWriter } from "./worktree-http.mjs"
 import { worktreeProjects } from "./worktree-projects.mjs"
 
 export { hasSandboxChoices, projectCatalog, projectNavigation, verifyTab }
@@ -77,6 +78,7 @@ async function openClient(
   const selected = frameFolder(frame, after, navigation, view, checkedRead)
   if (mode) view.connection = mode
   view.observed_ms = Date.now()
+  if (!frame) view.inspect_activity = true
   view.has_sandbox_choices = profiles
   if (reportUpdates) view.has_updates = true
   const { pins, groups } = prepareSidebar(
@@ -112,29 +114,8 @@ async function openClient(
   }
   const files = new Selections({
     maxBytes: after.maxUploadBytes,
-    send: live ? upload : undefined
+    send: live ? fileUpload(record, stop, checkMachine) : undefined
   })
-  async function upload({ name, sizeBytes, mimeType }, body) {
-    stop.signal.throwIfAborted()
-    await checkMachine()
-    const path = "http://127.0.0.1:" + record.port + "/v1/files?name=" + encodeURIComponent(name)
-    const response = await fetch(path, {
-      method: "POST",
-      headers: { "Content-Type": mimeType, "Content-Length": String(sizeBytes) },
-      body,
-      duplex: "half",
-      signal: AbortSignal.any([stop.signal, AbortSignal.timeout(120000)]),
-      redirect: "error"
-    })
-    if (response.status !== 201) {
-      await response.body?.cancel()
-      throw new Error("Upload declined")
-    }
-    const data = await readJson(response, 65536)
-    await checkMachine()
-    stop.signal.throwIfAborted()
-    return data
-  }
   async function checkedRead(path, bodyDeadline, load = checkedData) {
     const recordSupport = steering?.begin(path)
     stop.signal.throwIfAborted()
@@ -291,6 +272,7 @@ async function openClient(
   const changes = interactive ? gitReview(inspector, after, checkedRead) : undefined
   const socket = { port: record.port, signal: stop.signal }
   const tree = treeActions(context, checkedRead, interactive && write, verifyTab)
+  const overview = !frame && inspectorActivity(context, checkedRead, interactive && post, verifyTab)
   const terminal = interactive && terminalScreens(context, checkedRead, write, socket)
   view.bot_access = true
   async function inspectChat(expected) {
@@ -319,6 +301,7 @@ async function openClient(
     return latest
   }
   async function open(id) {
+    if (overview && inspectorRoute(id)) return overview(id)
     if (id.startsWith("@workspace-picture:")) return images.open(id)
     if (panel && id.startsWith("@settings-panel:")) return panel(id)
     if (id === "@settings-projects" && !frame && projects.inspectProjects) {

@@ -1,0 +1,61 @@
+import { agentRelations } from "./inspector-agents.mjs"
+import { inspectorTasks } from "./inspector-tasks.mjs"
+
+const overview = /^@overview:([A-Za-z0-9_-]{1,128})$/
+const action =
+  /^@(task-output|end-task):([A-Za-z0-9_-]{1,128}):([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/
+
+export function inspectorRoute(line) {
+  return typeof line === "string" && (overview.test(line) || action.test(line))
+}
+
+export function inspectorActivity({ info, routes }, get, post, verifyTab) {
+  const tasks = inspectorTasks({ info, routes, get, post, verifyTab })
+  let inflight
+
+  async function load(line, id) {
+    const navigation = await get("navigation")
+    const snapshot = { info, routes, verifyTab, get: () => navigation }
+    const family = await agentRelations(snapshot, id)
+    const rows = await tasks.list(id, navigation)
+    return { route: line, ok: true, overview: { ...family, tasks: rows } }
+  }
+
+  async function request(line) {
+    const chat = overview.exec(line)
+    if (chat) return load(line, chat[1])
+    const [, name, route, id] = action.exec(line)
+    const stop = name === "end-task"
+    const result = await tasks.action({ route, id, action: stop ? "stop" : "output" })
+    if (!result.ok || stop) return { route: line, ok: result.ok }
+    const { output, status, truncated } = result
+    return { route: line, ok: true, task_output: { output, status, truncated } }
+  }
+
+  return function poll(route) {
+    if (!inspectorRoute(route)) throw new Error("Invalid inspector request")
+    const owner = routes.get(overview.exec(route)?.[1] ?? action.exec(route)[2])
+    const pending = { route, ok: true, waiting: true }
+    if (inflight) {
+      if (!inflight.reply) return pending
+      const done = inflight
+      inflight = undefined
+      if (done.route === route) {
+        if (done.owner !== owner) return { route, ok: false }
+        return done.reply
+      }
+    }
+    if (!owner || owner.path) return { route, ok: false }
+    const job = { route, owner }
+    inflight = job
+    request(route).then(
+      (reply) => {
+        job.reply = reply
+      },
+      () => {
+        job.reply = { route, ok: false }
+      }
+    )
+    return pending
+  }
+}

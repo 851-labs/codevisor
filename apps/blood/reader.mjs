@@ -3,12 +3,8 @@ import { spawn } from "node:child_process"
 import { on, once } from "node:events"
 import { finished } from "node:stream"
 
-import { activityTarget } from "./activity.mjs"
 import { modeReply } from "./agent-modes.mjs"
 import { fieldId, parameterText } from "./capability-fields.mjs"
-import { historyRoute } from "./chat-history.mjs"
-import { reviewRoute } from "./git-review.mjs"
-import { idleTarget } from "./idle-chat.mjs"
 import { imageByteLimit } from "./image-input.mjs"
 import {
   copyResponse,
@@ -18,11 +14,14 @@ import {
 } from "./picture-wire.mjs"
 import { planReply } from "./plan-review.mjs"
 import { queueCards } from "./queue-files.mjs"
+import { openRoute } from "./reader-routes.mjs"
 import { validId } from "./records.mjs"
 import { documentResponse } from "./save-document.mjs"
 import { savePicture } from "./save-picture.mjs"
 import { saveSource } from "./save-source.mjs"
 import { selection } from "./staging.mjs"
+
+export { botJumpRoute, activityRoute } from "./reader-routes.mjs"
 
 const maxLineBytes = 2 ** 20
 const imageCommand = "@stage-png"
@@ -118,23 +117,6 @@ export async function serveReader(input, open, callbacks, incoming, outgoing) {
     if (error !== disconnected) throw error
   } finally {
     await session.detach()
-  }
-}
-
-export function botJumpRoute(route) {
-  return (
-    typeof route === "string" &&
-    /^@bot-jump:[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/.test(route)
-  )
-}
-
-export function activityRoute(route) {
-  if (!route.startsWith("work:") || route.length > 361) return false
-  try {
-    activityTarget(route)
-    return true
-  } catch {
-    return false
   }
 }
 
@@ -469,32 +451,4 @@ function jsonReply(reply, fallback) {
   const line = JSON.stringify(reply) + "\n"
   if (Buffer.byteLength(line) >= maxLineBytes) return [JSON.stringify(fallback) + "\n"]
   return [line]
-}
-
-function openRoute(route) {
-  return (
-    /^@sidebar(?::bots)?$/.test(route) ||
-    reviewRoute(route) ||
-    /^@terminal(?:-refresh|-compose|-keys|-plan|-create)?:[a-zA-Z0-9_-]{1,128}$/.test(route) ||
-    /^@skills:[a-z0-9_-]{1,128}:[a-f0-9-]{36}$/i.test(route) ||
-    idleTarget(route) !== undefined ||
-    route === "@bots" ||
-    route === "@bot-choices" ||
-    route === "@bot-portraits" ||
-    botJumpRoute(route) ||
-    /^bot-history:bot:[a-z0-9_-]{1,128}:[a-f0-9-]{36}$/i.test(route) ||
-    /^bot:[a-z0-9_-]{1,128}(?::[a-z0-9_-]{1,128}(?::[1-9]\d{0,15})?)?$/i.test(route) ||
-    route === "@models" ||
-    route === "@models-refresh" ||
-    (route.startsWith("@parameters:") && Buffer.byteLength(route) <= 4096) ||
-    route === "@harnesses" ||
-    route === "@updates" ||
-    route === "@server-preferences" ||
-    route === "@settings-projects" ||
-    route === "@harness-refresh" ||
-    historyRoute(route) !== undefined ||
-    activityRoute(route) ||
-    /^(?:(?:file|tree|preview|archive):)?[a-z0-9_-]{1,128}$/i.test(route) ||
-    /^(?:info|links|media):(?:tree:\d{1,4}|bot:[a-z0-9_-]{1,128})$/i.test(route)
-  )
 }

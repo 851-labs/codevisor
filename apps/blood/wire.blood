@@ -41,6 +41,8 @@ namespace codevisor
 }
 
 @derive(std.Json) struct Reply {
+    overview: Option<ChatOverview> = .None
+    task_output: Option<TaskOutput> = .None
     bot_projects: Option<BotProjects> = .None
     fork_projects: Option<u64> = .None
     console: Option<ConsoleReply> = .None

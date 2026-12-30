@@ -34,7 +34,7 @@ export function activityTarget(key) {
   return { ...target, position: Number(position), digest }
 }
 
-export async function readActivity(key, reply, read) {
+export async function readActivity(key, reply, read, options = {}) {
   const target = activityTarget(key)
   const { chat, id, revision } = target
   const parent = turnPrefix(chat, id) + revision
@@ -43,7 +43,7 @@ export async function readActivity(key, reply, read) {
   const data = await read("sessions/" + chat + "/transcript/" + id + "/details?after=latest")
   if (!currentPage(data, target)) throw new Error("Turn changed while loading activity")
 
-  const { steps, truncated, selected } = projectActivity(data, target, parent)
+  const { steps, truncated, selected } = projectActivity(data, target, parent, options)
   if (target.position === undefined) return { route: key, ok: true, steps, truncated }
   if (selected?.route !== key || !offersResult(steps, key))
     throw new Error("Tool result is no longer available")
@@ -79,13 +79,16 @@ export function currentPage(data, { chat, id, revision }) {
   )
 }
 
-function projectActivity(data, target, parent) {
+function projectActivity(data, target, parent, options) {
   const { rows, calls } = activityRows(data.entries, target)
   const truncated = rows.length > stepLimit || data.previousBefore != null
   const visible = rows.slice(-stepLimit)
+  const includeToolIds = options?.includeToolIds === true && publicActivitySource(data)
   let selected
   for (const { entry, step } of visible) {
-    if (calls.get(entry.payload.toolCallId) !== entry) continue
+    const id = entry.payload.toolCallId
+    if (calls.get(id) !== entry) continue
+    if (includeToolIds && publicToolCall(entry)) step.toolCallId = id
     const result = toolResult(parent, entry, step)
     if (!result) continue
     step.result = result.route
@@ -125,6 +128,41 @@ function indexCall(calls, entry) {
   if (typeof entry.key !== "string" || !entry.key.startsWith("tool:")) return
   const stored = entry.key.slice("tool:".length)
   if (stored !== id) calls.set(stored, null)
+}
+
+function publicToolCall(entry) {
+  const { payload } = entry
+  if (payload.sessionUpdate !== "tool_call" || !Object.hasOwn(payload, "toolCallId")) return false
+  if (!validId(payload.toolCallId) || !consistentSnapshot(entry)) return false
+  return publicActivitySource(entry) && publicActivitySource(payload)
+}
+
+function consistentSnapshot({ key, position, revision, payload }) {
+  if (key !== undefined && key !== "tool:" + payload.toolCallId) return false
+  if (payload.offset != null || payload.totalLength != null || payload.textResource != null)
+    return false
+  if (payload.statePosition !== undefined && payload.statePosition !== position) return false
+  if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 0)) return false
+  return payload.stateRevision === undefined || payload.stateRevision === revision
+}
+
+const restrictedFlag =
+  /^(?:is)?(?:secret|sensitive|confidential|redacted|private|hidden|internal|nested|incomplete|clipped|partial|truncated)$/i
+const parentFields = ["parentToolUseId", "parent_tool_use_id", "parent_tool_call_id"]
+
+function publicActivitySource(value) {
+  if (!publicSource(value, "assistant") || restrictedActivity(value)) return false
+  for (const meta of [value.meta, value._meta, value.metadata]) {
+    if (meta == null) continue
+    if (meta.meta != null || meta._meta != null || meta.metadata != null) return false
+    if (restrictedActivity(meta)) return false
+  }
+  return true
+}
+
+function restrictedActivity(source) {
+  if (parentFields.some((key) => source[key] != null)) return true
+  return Object.keys(source).some((key) => restrictedFlag.test(key) && source[key] !== false)
 }
 
 function offersResult(steps, key) {

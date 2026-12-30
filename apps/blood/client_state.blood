@@ -34,6 +34,7 @@ struct State {
     drawer: Drawer = .Closed
     inspector_open: bool = false
     details_collapsed: bool = false
+    folded_overview: OverviewFolds = OverviewFolds {}
     sidebar: bool = true
     collapsed: Vec<str> = []
     archive_limit: u64 = 0

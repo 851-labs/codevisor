@@ -1,6 +1,7 @@
 namespace codevisor
 
 @derive(std.Json, Eq) struct ToolLabel {
+    tool_id: str = ""
     text: str
     kind: str = ""
     failed: bool = false
@@ -9,6 +10,7 @@ namespace codevisor
 }
 
 @derive(std.Json, Eq) struct WorkStep {
+    tool_id: str = ""
     kind: str
     text: str
     failed: bool = false
@@ -28,13 +30,14 @@ struct WorkSection {
 }
 
 struct Activity {
+    reveal: Option<TaskLocation> = .None
     hold_scroll: bool = false
     outputs: Vec<ToolResult> = []
     sections: Vec<WorkSection> = []
     read: Reader = Reader {}
 }
 
-priv fn work_index(a: Activity, key: str) -> Option<u64> {
+fn work_index(a: Activity, key: str) -> Option<u64> {
     for i in 0..a.sections.len() {
         if a.sections[i].key == key { return .Some(i) }
     }

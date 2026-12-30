@@ -1,0 +1,51 @@
+import { activityTarget } from "./activity.mjs"
+import { historyRoute } from "./chat-history.mjs"
+import { reviewRoute } from "./git-review.mjs"
+import { idleTarget } from "./idle-chat.mjs"
+import { inspectorRoute } from "./inspector-activity.mjs"
+
+export function botJumpRoute(route) {
+  return (
+    typeof route === "string" &&
+    /^@bot-jump:[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/.test(route)
+  )
+}
+
+export function activityRoute(route) {
+  if (!route.startsWith("work:") || route.length > 361) return false
+  try {
+    activityTarget(route)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function openRoute(route) {
+  return (
+    /^@sidebar(?::bots)?$/.test(route) ||
+    reviewRoute(route) ||
+    inspectorRoute(route) ||
+    /^@terminal(?:-refresh|-compose|-keys|-plan|-create)?:[a-zA-Z0-9_-]{1,128}$/.test(route) ||
+    /^@skills:[a-z0-9_-]{1,128}:[a-f0-9-]{36}$/i.test(route) ||
+    idleTarget(route) !== undefined ||
+    route === "@bots" ||
+    route === "@bot-choices" ||
+    route === "@bot-portraits" ||
+    botJumpRoute(route) ||
+    /^bot-history:bot:[a-z0-9_-]{1,128}:[a-f0-9-]{36}$/i.test(route) ||
+    /^bot:[a-z0-9_-]{1,128}(?::[a-z0-9_-]{1,128}(?::[1-9]\d{0,15})?)?$/i.test(route) ||
+    route === "@models" ||
+    route === "@models-refresh" ||
+    (route.startsWith("@parameters:") && Buffer.byteLength(route) <= 4096) ||
+    route === "@harnesses" ||
+    route === "@updates" ||
+    route === "@server-preferences" ||
+    route === "@settings-projects" ||
+    route === "@harness-refresh" ||
+    historyRoute(route) !== undefined ||
+    activityRoute(route) ||
+    /^(?:(?:file|tree|preview|archive):)?[a-z0-9_-]{1,128}$/i.test(route) ||
+    /^(?:info|links|media):(?:tree:\d{1,4}|bot:[a-z0-9_-]{1,128})$/i.test(route)
+  )
+}

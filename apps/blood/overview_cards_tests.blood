@@ -1,0 +1,207 @@
+namespace codevisor
+
+priv fn overview_cards_scene() -> SidebarTest {
+    let s = info_session()
+    s.navigation.workspaces[0].tabs = [
+        Tab { id: "draft", title: "Draft", folder: "tree:1" }
+        Tab { id: "review", title: "Review", folder: "tree:1" }
+    ]
+    let plan = Tab { id: "plan", title: "Plan", folder: "tree:2" }
+    s.navigation.workspaces.push(Workspace { id: "other", name: "Planning", project: "Garden", tabs: [move plan] })
+    render_overview_cards(move s)
+}
+
+priv fn render_overview_cards(move s: State) -> SidebarTest {
+    fill_details(mut s, WorkspaceDetails { project: "Garden" })
+    s.navigation.inspect_activity = true
+    let page = ChatOverview {
+        tasks: [
+            InspectorTask { id: "check", title: "Check", kind: "session", status: "done", command: "lint" }
+            InspectorTask { id: "build", title: "Build", kind: "exec", status: "running", command: "swift", machine: "Studio" }
+        ]
+        parent: .Some(RelatedChat { id: "plan", title: "Plan", kind: "fork", available: true })
+        children: [
+            RelatedChat { id: "draft", title: "Draft", kind: "agent", available: false }
+            RelatedChat { id: "review", title: "Review", kind: "agent", status: "input", available: true }
+        ]
+    }
+    s.files_panel.overview = OverviewPanel { generation: s.generation, route: s.reader.wanted.clone(), page: .Some(move page) }
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn overview_header(title: str) -> ui.Id {
+    if title == "Details" { return info_key().child("Details") }
+    info_key().child(title).child("header")
+}
+
+priv fn overview_card(title: str) -> ui.Id {
+    if title == "Details" { return info_key().child("details").child("card") }
+    info_key().child(title).child("content").child("card")
+}
+
+priv fn expect_overview_section(app: SidebarTest, title: str, expanded: bool) {
+    let header = overview_header(title)
+    let .Some(node) = app.scene.a11y.node(header) else { assert false; return }
+    assert node.role == .Button && (node.flags & ui.EXPANDED != 0) == expanded
+    expect_disclosure_action(app, header, title, if expanded { "Collapse" } else { "Expand" })
+    assert (app.scene.rect_of(overview_card(title)) is .Some) == expanded
+}
+
+test "Tasks, Children, Parent and Details fold independently and keep keyboard focus" {
+    let app = overview_cards_scene()
+    let titles = ["Details", "Tasks", "Children", "Parent"]
+    for title in titles { expect_overview_section(app, title, true) }
+
+    for i in 0..titles.len() {
+        let header = overview_header(titles[i])
+        app.input(.Focus { id: header })
+        app.input(.Key { key: .Enter })
+        assert app.scene.focused() == header
+        for j in 0..titles.len() { expect_overview_section(app, titles[j], j > i) }
+    }
+
+    for i in 0..titles.len() {
+        let header = overview_header(titles[i])
+        app.input(.Focus { id: header })
+        app.input(.Key { key: .Space })
+        assert app.scene.focused() == header
+        for j in 0..titles.len() { expect_overview_section(app, titles[j], j <= i) }
+    }
+    assert declared_text(app.scene, overview_card("Details").child("Project").child("value")) == "Garden"
+}
+
+priv fn expect_ignored_overview(mut s: State, move msg: Msg) {
+    let generation = s.generation
+    let _ = on(mut s, move msg, ui.Cmds.new<Msg>())
+    assert s.generation == generation && s.workspace == .Some(0) && s.tab is .None
+    assert s.reader.wanted == "chat" && s.menu == .Closed && s.files_panel.overview.task.id.is_empty()
+}
+
+priv fn expect_collapsed_row(mut app: SidebarTest, title: str, id: str, move action: OverviewAction) {
+    let row = overview_card(title).child(id)
+    let header = overview_header(title)
+    let msg = overview_message(app.state, move action)
+    assert app.scene.control(row) is .Some && app.scene.a11y.node(row) is .Some
+    app.input(.Activate { id: header })
+    assert app.scene.control(row) is .None && app.scene.a11y.node(row) is .None
+    expect_ignored_overview(mut app.state, move msg)
+    app.input(.Activate { id: header })
+    assert app.scene.control(row) is .Some
+}
+
+test "collapsing a card rejects task and related chat actions from its previously visible rows" {
+    let app = overview_cards_scene()
+    let origin = overview_card("Tasks").child("build")
+    expect_collapsed_row(mut app, "Tasks", "build", .Open { id: "build", origin })
+    expect_collapsed_row(mut app, "Children", "review", .Visit { id: "review" })
+    expect_collapsed_row(mut app, "Parent", "plan", .Visit { id: "plan" })
+}
+
+test "task buttons announce status and Enter opens only the focused task until dismissal" {
+    let app = overview_cards_scene()
+    let check = overview_card("Tasks").child("check")
+    let build = overview_card("Tasks").child("build")
+    expect_action_name(app.scene, check, "Check, Completed · lint")
+    expect_action_name(app.scene, build, "Build, Running · Studio")
+    assert app.scene.a11y.node(build) is .Some(node) && node.role == .Button
+
+    app.input(.Focus { id: overview_header("Tasks") })
+    app.input(.Key { key: .Tab })
+    assert app.scene.focused() == check
+    app.input(.Key { key: .Tab })
+    assert app.scene.focused() == build
+    app.input(.Key { key: .Enter })
+    assert app.state.menu == .TaskInfo && app.state.files_panel.overview.task.id == "build"
+    let _ = on(mut app.state, .Dismiss, ui.Cmds.new<Msg>())
+    assert app.state.menu == .Closed && app.state.files_panel.overview.task.id.is_empty()
+}
+
+test "Parent opens the other workspace's tab and Tab skips unavailable children" {
+    let parent = overview_cards_scene()
+    parent.input(.Activate { id: overview_header("Children") })
+    let plan = overview_card("Parent").child("plan")
+    expect_action_name(parent.scene, plan, "Plan, Fork")
+    assert parent.scene.a11y.speak(plan).contains("Fork")
+    parent.input(.Activate { id: plan })
+    assert parent.state.workspace == .Some(1) && parent.state.tab == .Some(0)
+    assert parent.state.reader.wanted == "plan"
+
+    let child = overview_cards_scene()
+    child.input(.Activate { id: overview_header("Parent") })
+    let review = overview_card("Children").child("review")
+    expect_action_name(child.scene, review, "Review, Needs Input")
+    assert child.scene.a11y.speak(review).contains("Needs Input")
+    child.input(.Focus { id: overview_header("Children") })
+    child.input(.Key { key: .Tab })
+    assert child.scene.focused() == review
+    child.input(.Key { key: .Enter })
+    assert child.state.workspace == .Some(0) && child.state.tab == .Some(1)
+    assert child.state.reader.wanted == "review"
+}
+
+priv fn expect_unavailable_chat(mut app: SidebarTest, id: str) {
+    let row = overview_card("Children").child(id)
+    let note = row.child("labels").child("note")
+    assert declared_text(app.scene, note) == "Chat unavailable"
+    assert app.scene.control(row) is .None && app.scene.rect_of(row.child("arrow")) is .None
+    if app.scene.a11y.node(row) is .Some(node) {
+        assert node.flags & ui.DISABLED != 0
+    } else {
+        assert app.scene.a11y.speak(note).contains("Chat unavailable")
+    }
+    app.input(.Activate { id: row })
+    assert app.state.tab is .None && app.state.reader.wanted == "chat"
+}
+
+test "a related chat needs both availability and a matching tab to accept visits" {
+    let app = overview_cards_scene()
+    expect_unavailable_chat(mut app, "draft")
+    let draft = overview_message(app.state, .Visit { id: "draft" })
+    expect_ignored_overview(mut app.state, move draft)
+
+    assert app.scene.control(overview_card("Children").child("review")) is .Some
+    let visit = overview_message(app.state, .Visit { id: "review" })
+    app.state.navigation.workspaces[0].tabs[1].id = "replacement"
+    app.scene.invalidate()
+    app.redraw()
+    expect_unavailable_chat(mut app, "review")
+    expect_ignored_overview(mut app.state, move visit)
+}
+
+priv fn expect_no_activity_cards(app: SidebarTest) {
+    expect_overview_section(app, "Details", true)
+    for title in ["Tasks", "Children", "Parent"] {
+        assert app.scene.rect_of(info_key().child(title)) is .None
+        assert app.scene.a11y.node(overview_header(title)) is .None
+    }
+}
+
+test "removing activity rejects the old task and parent actions even with the parent tab still open" {
+    let app = overview_cards_scene()
+    let origin = overview_card("Tasks").child("build")
+    let open = overview_message(app.state, .Open { id: "build", origin })
+    let visit = overview_message(app.state, .Visit { id: "plan" })
+    app.state.files_panel.overview.page = .Some(ChatOverview {})
+    app.scene.invalidate()
+    app.redraw()
+    expect_no_activity_cards(app)
+    expect_ignored_overview(mut app.state, move open)
+    expect_ignored_overview(mut app.state, move visit)
+}
+
+test "cached activity stays out of Info for demos, bots and archived workspaces" {
+    let demo = info_session()
+    demo.demonstration = true
+    expect_no_activity_cards(render_overview_cards(move demo))
+
+    let bot = slim_test_state()
+    toggle_files(mut bot)
+    expect_no_activity_cards(render_overview_cards(move bot))
+
+    let archive = info_session()
+    archive.navigation.workspaces[0].archived = true
+    expect_no_activity_cards(render_overview_cards(move archive))
+}

@@ -1,0 +1,124 @@
+namespace codevisor
+
+struct TaskSearch {
+    tool: str
+    cursor: u64
+    keys: Vec<str>
+    loaded: Vec<str> = []
+}
+
+struct TaskLocation {
+    key: str
+    tool: str
+    step: u64
+    call: Option<u64> = .None
+}
+
+fn search_for_task(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .TaskInfo || !current_overview(s) || s.files_panel.overview.task.confirm { return }
+    let .Some(info) = s.files_panel.overview.page else { return }
+    if i >= info.tasks.len() || info.tasks[i].id != s.files_panel.overview.task.id { return }
+    let tool = info.tasks[i].tool_id.clone()
+    if tool.is_empty() { return }
+    s.files_panel.overview.task.missing = true
+    let .Some(page) = s.reader.reply else { return }
+    if !page.ok || page.route != s.reader.wanted || page.archived { return }
+    let keys = detail_keys(page)
+    if keys.is_empty() { return }
+    s.files_panel.overview.task.search = .Some(TaskSearch { tool: move tool, cursor: page.cursor, keys: move keys })
+    s.files_panel.overview.task.missing = false
+    locate_task(mut s, mut cmds)
+}
+
+priv fn detail_keys(page: Reply) -> Vec<str> {
+    let keys = Vec.new<str>()
+    let i = page.lines.len()
+    while i > 0 {
+        i -= 1
+        let line = page.lines[i]
+        if line.user || !line.detail.starts_with("work:${page.route}:") { continue }
+        if keys.contains(line.detail) { return [] }
+        keys.push(line.detail.clone())
+    }
+    move keys
+}
+
+priv fn tool_position(a: Activity, seek: TaskSearch) -> Option<TaskLocation> {
+    let result: Option<TaskLocation> = .None
+    for key in seek.keys {
+        let .Some(i) = work_index(a, key) else { continue }
+        let section = a.sections[i]
+        if !section.loaded || section.failed { continue }
+        for j in 0..section.steps.len() {
+            let step = section.steps[j]
+            if step.tool_id == seek.tool {
+                if result is .Some { return .None }
+                result = .Some(TaskLocation { key: key.clone(), tool: seek.tool.clone(), step: j })
+            }
+            for k in 0..step.labels.len() {
+                if step.labels[k].tool_id != seek.tool { continue }
+                if result is .Some { return .None }
+                result = .Some(TaskLocation { key: key.clone(), tool: seek.tool.clone(), step: j, call: .Some(k) })
+            }
+        }
+    }
+    move result
+}
+
+fn locate_task(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.activity.read.pending || !s.activity.read.wanted.is_empty() { return }
+    let .Some(seek) = std.mem.replace(mut s.files_panel.overview.task.search, .None) else { return }
+    s.files_panel.overview.task.missing = true
+    if s.menu != .TaskInfo || !current_overview(s) { return }
+    let .Some(page) = s.reader.reply else { return }
+    if !page.ok || page.archived || page.route != s.reader.wanted || page.cursor != seek.cursor || detail_keys(page) != seek.keys { return }
+    if tool_position(s.activity, seek) is .Some(found) {
+        let .Some(i) = work_index(s.activity, found.key) else { return }
+        s.activity.sections[i].expanded = true
+        if found.call is .Some { s.activity.sections[i].steps[found.step].expanded = true }
+        s.activity.reveal = .Some(move found)
+        dismiss_task(mut s, false, mut cmds)
+        dismiss_drawer(mut s)
+        cmds.focus(ui.Id.none())
+        return
+    }
+    if seek.loaded.len() >= 12 { return }
+    for key in seek.keys {
+        if seek.loaded.contains(key) { continue }
+        if work_index(s.activity, key) is .Some(i) {
+            if s.activity.sections[i].loaded { continue }
+            s.activity.sections[i].failed = false
+        } else {
+            s.activity.sections.push(WorkSection { key: key.clone(), expanded: false })
+        }
+        s.activity.read.wanted = key.clone()
+        seek.loaded.push(key.clone())
+        s.files_panel.overview.task.missing = false
+        s.files_panel.overview.task.search = .Some(move seek)
+        return
+    }
+}
+
+fn task_destination(mut s: State, scene: ui.Scene<Msg>, history: ui.Id, port: ui.Rect, y: f32, bottom: f32) -> Option<f32> {
+    let .Some(target) = std.mem.replace(mut s.activity.reveal, .None) else { return .None }
+    let .Some(page) = s.reader.reply else { return .None }
+    if !page.ok || page.route != s.reader.wanted || page.archived { return .None }
+    let .Some(i) = work_index(s.activity, target.key) else { return .None }
+    let section = s.activity.sections[i]
+    if !section.expanded || !section.loaded || target.step >= section.steps.len() { return .None }
+    let step = section.steps[target.step]
+    if target.call is .Some(k) {
+        if !step.expanded || k >= step.labels.len() || step.labels[k].tool_id != target.tool { return .None }
+    } else if step.tool_id != target.tool { return .None }
+    for j in 0..page.lines.len() {
+        let line = page.lines[j]
+        if line.user || line.detail != target.key { continue }
+        let group = history.index(line.slot(j)).child("answer").child("timeline").index(target.step)
+        let key = if target.call is .Some(k) { group.child("contents").child("step").child("call-${k}") }
+            else { group.child("heading") }
+        let .Some(rect) = scene.rect_of(key) else { return .None }
+        if rect.y >= port.y && rect.bottom() <= port.bottom() { return .Some(y) }
+        return .Some(std.num.clamp(y + rect.y - port.y - port.h * 0.35, 0.0, bottom))
+    }
+    .None
+}
