@@ -12,6 +12,8 @@ export function checkImaging(imaging) {
   checkArguments(imaging, gif, svg)
   assert.equal(imaging.recycle(Buffer.from("[]")), false)
   assert.throws(() => imaging.recycle([]))
+  assert.equal(typeof imaging.listImportFolder, "function")
+  assert.throws(() => imaging.listImportFolder(-1))
 }
 
 function greenMagentaGif() {

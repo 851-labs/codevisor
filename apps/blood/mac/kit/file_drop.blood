@@ -33,3 +33,17 @@ priv fn drop_to_attach(s: State, top: f32, mut v: ui.View<Msg>) {
         }
     }
 }
+
+fn file_import_target(s: State, row: TreeRow, mut v: ui.View<Msg>) {
+    if !accepts_import(s) { return }
+    v.on_file_drop { move e =>
+        let how: ui.DropHow = .Copy
+        if !(e.phase is .Leave) && (e.own || e.promised || e.paths.is_empty()) { return (how, .Pass) }
+        match e.phase {
+            .Enter => (how, .Send(import_message(.Hover { row })))
+            .Move => (how, .Take)
+            .Leave => (how, .Send(import_message(.Leave { key: row.key })))
+            .Land => (how, .Send(import_message(.Drop { key: row.key, paths: move e.paths })))
+        }
+    }
+}

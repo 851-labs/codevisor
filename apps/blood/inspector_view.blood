@@ -50,10 +50,13 @@ priv fn file_list(s: State, width: f32, drawer: bool, mut v: ui.View<Msg>) {
         }
         let port = v.scope_id()
         let blank = TreeRow { port, key: port.child("blank"), index: .None, compact: drawer }
-        v.rect("blank", ui.Box { h: .Fill, w: .Fill })
+        let fill = if import_highlight(s, blank.key) { ink(s.colors.list_selection) } else { ui.Color.clear() }
+        let style = v.style(ui.Style { bg: .Some(fill), radius: 6.0 })
+        v.rect("blank", ui.Box { h: .Fill, w: .Fill, style })
         v.on_click(.Tree { row: blank, action: .Clear })
         action_name(mut v, "Clear file selection")
         v.on_input(|move ev| tree_input(move ev, blank, false))
+        file_import_target(s, blank, mut v)
     }
     entry_bar(s, width, drawer, mut v)
 }
@@ -122,7 +125,10 @@ priv fn file_row(s: State, i: u64, frame: InspectorPlacement, width: f32, drawer
         else { file_control(s, row, target, look.active, mut v) }
         file_contents(s, row, room, look, secondary, mut v)
     }
-    if !frame.folding { v.on_input(|move ev| tree_input(move ev, target, directory)) }
+    if !frame.folding {
+        v.on_input(|move ev| tree_input(move ev, target, directory))
+        file_import_target(s, target, mut v)
+    }
     if i + 1 < p.rows.len() { file_gap(i + 1, frame, look, s.colors, mut v) }
 }
 

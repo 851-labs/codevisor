@@ -23,8 +23,9 @@ fn section_ink(s: State) -> u32 {
 
 fn inspector_row_ink(s: State, i: u64, opacity: f32, mut v: ui.View<Msg>) -> InspectorRowInk {
     let p = s.files_panel
-    let active = file_selected(p.selection, p.rows[i].tab.id)
-    let strong = active && !p.focus.is_empty()
+    let drop = import_highlight(s, v.scope_id().child(p.rows[i].tab.id))
+    let active = drop || file_selected(p.selection, p.rows[i].tab.id)
+    let strong = drop || active && !p.focus.is_empty()
     let fill = if strong { s.colors.focused_file } else { s.colors.list_selection }
     let bg = if active { ink(fill) } else { ui.Color.clear() }
     let hover = if active { bg } else { ink(s.colors.hover) }

@@ -10,6 +10,7 @@ struct FileRow {
 }
 
 struct FilesPanel {
+    spring: Option<ImportHover> = .None
     motion: InspectorReveal = InspectorReveal {}
     root: str = ""
     create_key: str = ""
@@ -146,6 +147,16 @@ fn sync_inspector(mut s: State) {
     }
 }
 
+fn fold_directory(mut p: FilesPanel, index: u64, end: u64) {
+    let rows = Vec.new<FileRow>()
+    for i in 0..p.rows.len() {
+        if i <= index || i >= end { rows.push(p.rows[i].clone()) }
+    }
+    rows[index].expanded = false
+    rows[index].create_key = ""
+    p.rows = move rows
+}
+
 fn pick_entry(mut s: State, index: u64, id: str, compact: bool) {
     if s.workspace is .None || !s.files_panel.visible || s.files_panel.section != .Files || index >= s.files_panel.rows.len() { return }
     let row = s.files_panel.rows[index]
@@ -166,13 +177,7 @@ fn pick_entry(mut s: State, index: u64, id: str, compact: bool) {
             if !s.pulse.reduced && end > index + 1 {
                 remember_fold(mut s.files_panel, index, end)
             }
-            let folded = Vec.new<FileRow>()
-            for j in 0..s.files_panel.rows.len() {
-                if j <= index || j >= end { folded.push(s.files_panel.rows[j].clone()) }
-            }
-            folded[index].expanded = false
-            folded[index].create_key = ""
-            s.files_panel.rows = move folded
+            fold_directory(mut s.files_panel, index, end)
             retain_files(mut s.files_panel.selection, s.files_panel.rows)
         } else {
             want(mut s.files_panel, id)

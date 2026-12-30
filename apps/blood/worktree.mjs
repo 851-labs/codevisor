@@ -32,6 +32,7 @@ import { Selections } from "./staging.mjs"
 import { steeringCatalog } from "./steering.mjs"
 import { terminalScreens } from "./terminal-screens.mjs"
 import { treeActions } from "./tree-actions.mjs"
+import { treeCommand } from "./tree-commands.mjs"
 import { TurnProgress } from "./turn-progress.mjs"
 import { updateReport } from "./updates.mjs"
 import { workspaceLinks, workspaceLinkRoute } from "./workspace-links.mjs"
@@ -288,7 +289,9 @@ async function openClient(
   const idle = frame ? undefined : watchIdleChat(routes, checkedRead, bots.idleHome)
   const changes = interactive ? gitReview(inspector, after, checkedRead) : undefined
   const socket = { port: record.port, signal: stop.signal }
-  const tree = treeActions(context, checkedRead, interactive && write, verifyTab)
+  const transfer = interactive && process.platform === "darwin" && { record, stop, checkMachine }
+  const tree = treeActions({ ...context, transfer }, checkedRead, interactive && write, verifyTab)
+  if (tree.canImport) view.can_import = true
   if (tree.canTrash) view.can_trash = true
   const overview = !frame && inspectorActivity(context, checkedRead, interactive && post, verifyTab)
   const links = !frame && workspaceLinks(context, checkedRead)
@@ -371,7 +374,7 @@ async function openClient(
       if (!expected) throw new Error("Archived tab unavailable")
       return readArchive(expected, after, checkedRead)
     }
-    if (/^@(?:create-entry|rename-entry|trash-entries):/.test(id)) return tree.edit(id)
+    if (treeCommand(id)) return tree.edit(id)
     if (terminal && id.startsWith("@terminal")) return terminal(id)
     if (changes && id.startsWith("review:")) return changes(id)
     if (id === "@bot-choices") return bots.choices()

@@ -21,6 +21,7 @@ import { documentResponse } from "./save-document.mjs"
 import { savePicture } from "./save-picture.mjs"
 import { saveSource } from "./save-source.mjs"
 import { selection } from "./staging.mjs"
+import { treeCommand } from "./tree-commands.mjs"
 import { videoResponse } from "./video-wire.mjs"
 
 export { botJumpRoute, activityRoute } from "./reader-routes.mjs"
@@ -308,8 +309,10 @@ async function responseParts(route, open, callbacks) {
 
   const { files, picture, thumbnail, original, workspaceOriginal } = callbacks
   const failure = { route: key, ok: false }
-  const tree = key === "@create-entry" || key === "@rename-entry" || key === "@trash-entries"
-  if (tree || ["@settings-panel", "@terminal-input", "@terminal-live"].includes(key)) {
+  if (
+    treeCommand(route) ||
+    ["@settings-panel", "@terminal-input", "@terminal-live"].includes(key)
+  ) {
     try {
       const reply = await open(route)
       if (reply?.route === key) return jsonReply(reply, failure)

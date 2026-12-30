@@ -1,0 +1,154 @@
+namespace codevisor
+
+enum ImportAction {
+    Hover { row: TreeRow }
+    Leave { key: ui.Id }
+    Spring { serial: u64 }
+    Drop { key: ui.Id, paths: Vec<str> }
+    Choose { target: ImportTarget }
+    Cancel { ticket: u64 }
+}
+
+@derive(Eq) struct ImportTarget {
+    root: str = ""
+    folder: str = ""
+    generation: u64 = 0
+    compact: bool = false
+    listing: str = ""
+    key: str = ""
+}
+
+struct ImportHover {
+    target: ImportTarget
+    key: ui.Id
+    serial: u64
+    directory: bool
+}
+
+struct FileImport {
+    target: ImportTarget = ImportTarget {}
+    paths: Vec<str> = []
+    ticket: u64 = 0
+    choosing: bool = false
+    count: u64 = 0
+    pending: str = ""
+    cancel: bool = false
+    uncertain: bool = false
+    selected: u64 = 0
+}
+
+fn import_target(s: State, folder: str, compact: bool) -> ImportTarget {
+    let p = s.files_panel
+    ImportTarget {
+        root: p.root.clone(), folder: folder.clone(), generation: s.generation, compact
+        listing: p.create_key.clone(), key: entry_key(p, folder).to_owned()
+    }
+}
+
+fn import_highlight(s: State, key: ui.Id) -> bool {
+    s.files_panel.spring is .Some(hover) && hover.key == key && s.menu == .Closed
+}
+
+fn accepts_import(s: State) -> bool {
+    s.navigation.can_import && s.menu == .Closed && s.closing is .None && !showing_picture(s) &&
+        !s.preediting && s.settings.prompt == .None && s.sources.save is .None && entry_visible(s) &&
+        !s.files_panel.failed && !entry_queued(s)
+}
+
+fn import_current(s: State, target: ImportTarget) -> bool {
+    let p = s.files_panel
+    if !s.navigation.can_import || !entry_context(s) || p.failed || s.generation != target.generation ||
+        p.root != target.root || p.create_key != target.listing || target.folder.is_empty() { return false }
+    if !p.read.wanted.is_empty() && p.read.wanted != target.folder { return false }
+    if !target.key.is_empty() && entry_key(p, target.folder) != target.key { return false }
+    if target.folder == p.root { return target.key == p.create_key }
+    for row in p.rows {
+        if row.tab.id == target.folder { return row.tab.kind == "folder" }
+    }
+    false
+}
+
+priv fn hover_file(mut s: State, row: TreeRow, mut cmds: ui.Cmds<Msg>) {
+    if !accepts_import(s) || row.port != tree_port(s.files_panel.root, row.compact) { return }
+    let folder = s.files_panel.root.clone()
+    let directory = false
+    if row.index is .Some(i) {
+        if i >= s.files_panel.rows.len() || row.key != row.port.child(s.files_panel.rows[i].tab.id) { return }
+        folder = file_parent(s.files_panel, i, false).to_owned()
+        directory = s.files_panel.rows[i].tab.kind == "folder"
+    } else if row.key != row.port.child("blank") { return }
+    let target = import_target(s, folder, row.compact)
+    if !import_current(s, target) { return }
+    s.entry_serial += 1
+    let serial = s.entry_serial
+    if directory && target.key.is_empty() {
+        cmds.after(std.time.millis(700), import_message(.Spring { serial }))
+    }
+    s.files_panel.spring = .Some(ImportHover { target: move target, key: row.key, serial, directory })
+}
+
+priv fn spring_open(mut s: State, serial: u64) {
+    let .Some(hover) = s.files_panel.spring else { return }
+    if hover.serial != serial || !hover.directory || !accepts_import(s) || !import_current(s, hover.target) { return }
+    let folder = hover.target.folder.clone()
+    if !entry_key(s.files_panel, folder).is_empty() || !s.files_panel.read.wanted.is_empty() { return }
+    want(mut s.files_panel, folder)
+}
+
+fn import_message(move action: ImportAction) -> Msg {
+    .Entry { action: .Import { operation: move action } }
+}
+
+fn file_import_action(mut s: State, move action: ImportAction, mut cmds: ui.Cmds<Msg>) {
+    match move action {
+        .Hover { row } => hover_file(mut s, row, mut cmds)
+        .Leave { key } => {
+            if s.files_panel.spring is .Some(hover) && hover.key == key { s.files_panel.spring = .None }
+        }
+        .Spring { serial } => spring_open(mut s, serial)
+        .Drop { key, paths } => {
+            let .Some(hover) = std.mem.replace(mut s.files_panel.spring, .None) else { return }
+            if key != hover.key || paths.is_empty() { return }
+            begin_import(mut s, move hover.target, move paths, false)
+        }
+        .Choose { target } => {
+            if !entry_ready(s) || target.folder != entry_target(s, target.compact).parent { return }
+            begin_import(mut s, move target, [], true)
+        }
+        .Cancel { ticket } => {
+            if s.menu == .NewEntry && ticket != 0 && ticket == s.entry_editor.importing.ticket && entry_queued(s) {
+                s.entry_editor.importing.cancel = true
+            }
+        }
+    }
+}
+
+priv fn begin_import(mut s: State, move target: ImportTarget, move paths: Vec<str>, choosing: bool) {
+    if !accepts_import(s) || !import_current(s, target) { return }
+    s.entry_serial += 1
+    let job = FileImport { target: move target, paths: move paths, choosing, ticket: s.entry_serial }
+    s.entry_editor = EntryEditor { phase: .Queued, importing: move job }
+    s.menu = .NewEntry
+}
+
+priv fn select_import() -> Option<Vec<str>> needs { ui.desktop.Host } fails { ui.desktop.Error } {
+    ui.desktop.open_files(ui.desktop.OpenFileOptions {
+        title: .Some("Import Files and Folders")
+        prompt: .Some("Copy Here")
+        can_choose_directories: true
+        allows_multiple: true
+    })?
+}
+
+fn choose_import(mut s: State) needs { ui.desktop.Host } {
+    if !s.entry_editor.importing.choosing { return }
+    s.entry_editor.importing.choosing = false
+    if !import_current(s, s.entry_editor.importing.target) { return }
+    let selected = select_import() ?? .Some(Vec.new<str>())
+    let .Some(paths) = selected else {
+        s.entry_editor = EntryEditor {}
+        s.menu = .Closed
+        return
+    }
+    s.entry_editor.importing.paths = move paths
+}

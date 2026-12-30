@@ -1,15 +1,30 @@
 import { createEntries } from "./create-entry.mjs"
-import { canRecycle, recycle } from "./recycle.mjs"
+import { canImportFolders, canRecycle, recycle } from "./recycle.mjs"
+import { importCommand } from "./tree-commands.mjs"
+import { treeImports } from "./tree-imports.mjs"
 
 export function treeActions(
-  { inspector, info, routes },
+  { inspector, info, routes, transfer },
   get,
   write,
   verifyTab,
   moveToTrash = canRecycle ? recycle : undefined
 ) {
+  const canImport = Boolean(write && info.kind === "local" && transfer && canImportFolders)
+  const imports = treeImports(canImport && transfer)
   const edits =
-    write && createEntries({ inspector, info, routes, get, write, verifyTab, recycle: moveToTrash })
+    write &&
+    createEntries({
+      inspector,
+      info,
+      routes,
+      get,
+      write,
+      verifyTab,
+      recycle: moveToTrash,
+      upload: canImport ? imports.upload : undefined,
+      stopped: imports.stopped
+    })
   const canTrash = Boolean(edits && info.kind === "local" && moveToTrash)
   const operations = new Map([
     ["@create-entry", edits?.create],
@@ -26,10 +41,12 @@ export function treeActions(
 
   async function edit(id) {
     const route = id.slice(0, id.indexOf(":"))
+    if (!busy && importCommand(route))
+      return imports.read(route, id.slice(route.length + 1), edits?.importEntries)
     const trash = route === "@trash-entries"
     const operation = operations.get(route)
     const failure = { route, ok: false }
-    if (!operation || busy || !id.startsWith(route + ":")) return failure
+    if (!operation || busy || imports.busy() || !id.startsWith(route + ":")) return failure
     if (Buffer.byteLength(id) > (trash ? 65536 : 8192)) return failure
     busy = true
     try {
@@ -59,5 +76,5 @@ export function treeActions(
     }
   }
 
-  return { reply, edit, canTrash }
+  return { reply, edit, canTrash, canImport }
 }
