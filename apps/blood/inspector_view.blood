@@ -54,6 +54,7 @@ priv fn file_list(s: State, width: f32, drawer: bool, mut v: ui.View<Msg>) {
         action_name(mut v, "Clear file selection")
         v.on_input(|move ev| tree_input(move ev, blank, false))
     }
+    entry_bar(s, width, drawer, mut v)
 }
 
 priv fn departing_rows(s: State, exit: FolderExit, progress: f32, width: f32, secondary: u32, mut v: ui.View<Msg>) {

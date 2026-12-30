@@ -318,7 +318,7 @@ async function responseParts(route, open, callbacks) {
 
   const { files, picture, thumbnail, original, workspaceOriginal } = callbacks
   const failure = { route: key, ok: false }
-  if (key === "@settings-panel" || key === "@terminal-input") {
+  if (["@settings-panel", "@terminal-input", "@create-entry"].includes(key)) {
     try {
       const reply = await open(route)
       if (reply?.route === key) return jsonReply(reply, failure)

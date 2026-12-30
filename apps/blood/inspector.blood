@@ -6,11 +6,13 @@ struct FileRow {
     tab: Tab
     depth: u64
     expanded: bool = false
+    create_key: str = ""
 }
 
 struct FilesPanel {
     motion: InspectorReveal = InspectorReveal {}
     root: str = ""
+    create_key: str = ""
     section: Section = .Info
     harness: bool = false
     changes: ChangePanel = ChangePanel {}
@@ -144,6 +146,7 @@ fn pick_entry(mut s: State, index: u64, id: str, compact: bool) {
                 if j <= index || j >= end { folded.push(s.files_panel.rows[j].clone()) }
             }
             folded[index].expanded = false
+            folded[index].create_key = ""
             s.files_panel.rows = move folded
             retain_files(mut s.files_panel.selection, s.files_panel.rows)
         } else {
@@ -171,7 +174,14 @@ fn finish_files(mut p: FilesPanel) {
             p.gallery = reply.entries.clone()
             p.more = reply.truncated
         } else if reply.ok && active_section(p) == .Files {
-            if reply.route == p.root { p.motion.closing = [] }
+            if reply.route == p.root {
+                p.motion.closing = []
+                p.create_key = reply.create_key.clone()
+            } else {
+                for i in 0..p.rows.len() {
+                    if p.rows[i].tab.id == reply.route { p.rows[i].create_key = reply.create_key.clone(); break }
+                }
+            }
             install_files(mut p.rows, mut p.truncated, reply, p.root)
             retain_files(mut p.selection, p.rows)
             p.loaded = true

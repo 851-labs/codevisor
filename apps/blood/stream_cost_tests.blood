@@ -56,7 +56,8 @@ fn AnswerSample.expect_guide(app: AnswerSample, original: Vec<ui.Rect>, button: 
         assert declared_text(app.scene, heading) == "Bed ${i + 1}"
     }
     let copy = copy_button_id(body, STREAM_TAIL_BLOCK - 1)
-    assert work_rect(app.scene, copy) == button && app.scene.focused() == copy
+    assert work_rect(app.scene, copy) == button
+    assert app.scene.focused() == copy
     assert app.scene.control(copy) is .Some
     assert app.single_alpha("bed = ${STREAM_BEDS}") == 255
 }

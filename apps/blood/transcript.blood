@@ -103,11 +103,14 @@ fn cached_answer(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: s
         search = .Some(row)
     }
     if !playing || search is .Some { stamp = ui.stamp_mix(stamp, ui.Stamp.stamp(line.text)) }
+    let menu = !s.bots && !line.notice
+    if !playing { stamp = ui.stamp_mix(stamp, ui.Stamp.stamp((menu, line.streaming))) }
     if playing {
         answer_body(s, mut v, stream.blocks, width, route, owner, search, .Some(stamp), origin)
+        if menu { bind_message_menu(mut v, line.text, true, !line.streaming) }
     } else if v.begin_memo("formatted", stamp) is .Some(group) {
         answer(s, mut v, line.text, width, route, owner, search, origin)
-        if !s.bots && !line.streaming && !line.notice { bind_message_menu(mut v, line.text, true) }
+        if menu { bind_message_menu(mut v, line.text, true, !line.streaming) }
         v.end_memo(move group)
     }
 }

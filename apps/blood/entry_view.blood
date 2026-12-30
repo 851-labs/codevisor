@@ -1,0 +1,56 @@
+namespace codevisor
+
+fn entry_bar(s: State, width: f32, compact: bool, mut v: ui.View<Msg>) {
+    if !entry_visible(s) { return }
+    let target = entry_target(s, compact)
+    let enabled = entry_ready(s)
+    let button = std.num.min(108.0, (width - 62.0) * 0.5)
+    v.row("create", ui.Box { h: .Fixed(42.0), pad: ui.Insets.xy(10.0, 6.0), gap: 7.0, align: .Center }) { mut v =>
+        small_button(s.colors, "file", "New File", button, .Entry { action: .Begin { target: target.clone(), folder: false } }, mut v, enabled)
+        small_button(s.colors, "folder", "New Folder", button, .Entry { action: .Begin { target: target.clone(), folder: true } }, mut v, enabled)
+        let b = IconButton {
+            title: "Refresh Files", glyph: "arrow.clockwise", face: 13.0, side: 16.0, size: 26.0
+            color: s.colors.muted, enabled: s.files_panel.read.wanted.is_empty()
+        }
+        icon_button(mut v, "refresh", b, .Entry { action: .Refresh { root: target.root.clone(), generation: s.generation } })
+    }
+}
+
+priv fn entry_hint(s: State) -> str {
+    let editor = s.entry_editor
+    if !entry_current(s) { return "The folder changed. Close this dialog and refresh Files." }
+    if editor.status == "conflict" { return "There’s already an item with that name. Choose another name." }
+    if editor.status == "changed" || s.files_panel.failed { return "The folder is unavailable. Close this dialog and refresh Files." }
+    if editor.status == "blocked" { return "Couldn’t create the item here. Check the folder permissions." }
+    if editor.status == "invalid" { return "Choose another name for this item." }
+    if !editor.status.is_empty() { return "Creation couldn’t be confirmed. Close this dialog to refresh Files." }
+    let name = std.text.trim(editor.input.value)
+    if !name.is_empty() && !valid_entry_name(name) {
+        return "Use a name up to 255 bytes with no leading dot, slashes or colons."
+    }
+    ""
+}
+
+priv fn entry_title(s: State) -> str {
+    let title = if s.entry_editor.folder { "New Folder" } else { "New File" }
+    let parent = s.entry_editor.target.parent
+    if parent != s.files_panel.root {
+        for row in s.files_panel.rows {
+            if row.tab.id == parent { return "${title} in ${row.tab.title}" }
+        }
+    }
+    title.clone()
+}
+
+fn entry_dialog(s: State, mut v: ui.View<Msg>) {
+    let busy = entry_queued(s)
+    let dialog = InputAlert {
+        key: "entry-create", title: entry_title(s)
+        field: "name", prompt: if s.entry_editor.folder { "Folder name" } else { "File name" }
+        confirm: if busy { "Creating…" } else { "Create" }, busy
+        enabled: !busy && entry_allowed(s), hint: entry_hint(s)
+    }
+    input_alert(s.colors, dialog, s.entry_editor.input, mut v,
+        |move change| .Entry { action: .Edit { change: move change } },
+        || .Entry { action: .Create })
+}

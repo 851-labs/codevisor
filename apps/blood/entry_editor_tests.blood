@@ -1,0 +1,172 @@
+namespace codevisor
+
+priv fn entry_state() -> State {
+    let s = inspecting()
+    let reply = Reply { route: "tree:1", ok: true, create_key: "root-grant" }
+    s.files_panel.read.reply = .Some(move reply)
+    finish_files(mut s.files_panel)
+    move s
+}
+
+priv fn start_entry(mut s: State, folder: bool) {
+    let action = EntryAction.Begin { target: entry_target(s, false), folder }
+    let _ = on(mut s, .Entry { action: move action }, ui.Cmds.new<Msg>())
+}
+
+priv fn name_entry(mut s: State, name: str) {
+    s.entry_editor.input.set(name)
+    let _ = on(mut s, .Entry { action: .Create }, ui.Cmds.new<Msg>())
+}
+
+test "file creation takes a click, names the file and waits for the matching receipt to open a kept tab" {
+    let s = entry_state()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let id = content_id().child("inspector").child("create").child("file")
+    let .Some(button) = scene.rect_of(id) else { assert false; return }
+    let x = button.x + button.w * 0.5
+    let y = button.y + button.h * 0.5
+    scene.input_with(mut s, .Down { x, y }, draw, on)
+    scene.input_with(mut s, .Up { x, y }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert s.menu == .NewEntry && scene.focused() == entry_field()
+    scene.input_with(mut s, .Commit { text: " Colors 🌱.swift " }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert entry_allowed(s)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert profile_queued(s) && !profile_pending(s)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    profile_tick(mut s, requests, replies, false, mut cmds)
+    let .Ok(line) = requests.try_recv() else { assert false; return }
+    assert line.starts_with("@create-entry:")
+    let .Ok(input) = try std.json.decode<EntryRequest>(line[14..line.len()]) else { assert false; return }
+    assert input.root == "tree:1" && input.parent == "tree:1" && input.key == "root-grant"
+    assert input.ticket == 1 && !input.folder && input.name == "Colors 🌱.swift"
+    assert s.files_panel.rows.is_empty() && profile_pending(s)
+    let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .CloseWindow, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Entry { action: .Create }, ui.Cmds.new<Msg>())
+    assert s.menu == .NewEntry && !s.settings.close_main
+    profile_tick(mut s, requests, replies, true, mut cmds)
+    assert !(requests.try_recv() is .Ok)
+    let item = Tab { id: "preview:4", title: input.name.clone(), kind: "file" }
+    assert replies.try_send(Reply {
+        route: "@create-entry", ok: true, create_ticket: input.ticket, entries: [move item], create_status: "created"
+    }) is .Ok
+    profile_tick(mut s, requests, replies, true, mut cmds)
+    assert s.menu == .Closed && !profile_queued(s)
+    assert s.files_panel.rows.len() == 1 && s.files_panel.selection.cursor == "preview:4"
+    assert s.reader.wanted == "preview:4" && s.tab == .Some(1)
+    assert !s.navigation.workspaces[0].tabs[1].temporary
+    assert s.focus_launch == .Some(s.generation) && s.reader.focus_created
+    s.reader.reply = .Some(Reply {
+        route: "preview:4", ok: true, document: .Some(""), document_id: "document:1", document_version: "empty"
+    })
+    accept_source(mut s)
+    focus_opened(mut s, mut cmds)
+    assert s.focus_launch is .None && !s.reader.focus_created
+}
+
+test "folder creation expands the new folder and scopes the next file to it" {
+    let s = entry_state()
+    start_entry(mut s, true)
+    name_entry(mut s, "Design")
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    profile_tick(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok
+    let item = Tab { id: "tree:2", title: "Design", kind: "folder" }
+    assert replies.try_send(Reply {
+        route: "@create-entry", ok: true, create_ticket: 1, entries: [move item], create_status: "created"
+    }) is .Ok
+    profile_tick(mut s, requests, replies, true, mut cmds)
+    assert s.reader.wanted == "home" && s.files_panel.read.wanted == "tree:2"
+    assert s.files_panel.selection.cursor == "tree:2"
+    s.files_panel.read.reply = .Some(Reply { route: "tree:2", ok: true, create_key: "child" })
+    finish_files(mut s.files_panel)
+    start_entry(mut s, false)
+    name_entry(mut s, "note.md")
+    let .Some(input) = s.entry_editor.request else { assert false; return }
+    assert input.key == "child" && input.ticket == 2 && input.parent == "tree:2"
+    profile_tick(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok
+    let file = Tab { id: "preview:3", title: "note.md", kind: "file" }
+    assert replies.try_send(Reply {
+        route: "@create-entry", ok: true, create_ticket: 2, entries: [move file], create_status: "created"
+    }) is .Ok
+    profile_tick(mut s, requests, replies, true, mut cmds)
+    assert s.files_panel.rows.len() == 2 && s.files_panel.rows[1].depth == 1
+    assert s.files_panel.selection.cursor == "preview:3" && entry_target(s, false).parent == "tree:2"
+}
+
+test "file creation rejects stale selections and read-only or unverified views" {
+    let s = entry_state()
+    let target = entry_target(s, false)
+    s.navigation.connection = "read-only"
+    assert !entry_visible(s)
+    start_entry(mut s, true)
+    assert s.menu == .Closed
+    s.navigation.connection = "interactive"
+    s.files_panel.create_key = ""
+    start_entry(mut s, false)
+    assert s.menu == .Closed
+    s.files_panel.create_key = "other"
+    s.generation += 1
+    let _ = on(mut s, .Entry { action: .Begin { target, folder: true } }, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed
+    start_entry(mut s, false)
+    for name in ["", "  ", ".", "..", "../other", "folder/file", "a\\b", ".env", "x:y"] {
+        name_entry(mut s, name)
+        assert !entry_queued(s)
+    }
+    name_entry(mut s, "test.md")
+    assert entry_queued(s)
+    s.files_panel.create_key = "changed"
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    profile_tick(mut s, requests, replies, false, mut cmds)
+    assert !(requests.try_recv() is .Ok) && !entry_queued(s)
+}
+
+test "file creation preserves conflicting names and never retries an ambiguous result" {
+    let s = entry_state()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    start_entry(mut s, false)
+    name_entry(mut s, "Palette.md")
+    profile_tick(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok
+    assert replies.try_send(Reply { route: "@create-entry", ok: false, create_ticket: 1, create_status: "conflict" }) is .Ok
+    profile_tick(mut s, requests, replies, true, mut cmds)
+    assert s.entry_editor.status == "conflict" && !s.entry_editor.input.read_only
+    assert s.entry_editor.input.value == "Palette.md" && !entry_allowed(s)
+    let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+    start_entry(mut s, false)
+    name_entry(mut s, "Layout.md")
+    profile_tick(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok
+    assert replies.try_send(Reply {
+        route: "@create-entry", ok: true, create_ticket: 1, create_status: "created"
+        entries: [Tab { id: "preview:4", title: "Layout.md", kind: "file" }]
+    }) is .Ok
+    profile_tick(mut s, requests, replies, true, mut cmds)
+    assert s.entry_editor.status == "unconfirmed" && s.entry_editor.input.read_only
+    let _ = on(mut s, .Entry { action: .Create }, ui.Cmds.new<Msg>())
+    assert !entry_queued(s) && s.files_panel.rows.is_empty()
+    let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed && s.files_panel.read.wanted == s.files_panel.root
+}

@@ -1,0 +1,254 @@
+namespace codevisor
+
+enum EntryAction {
+    Begin { target: EntryTarget, folder: bool }
+    Refresh { root: str, generation: u64 }
+    Edit { change: ui.FieldChange }
+    Create
+}
+
+@derive(Eq) struct EntryTarget {
+    root: str = ""
+    parent: str = ""
+    generation: u64 = 0
+    compact: bool = false
+}
+
+@derive(std.Json) struct EntryRequest {
+    ticket: u64
+    root: str
+    parent: str
+    key: str
+    name: str
+    folder: bool
+}
+
+struct EntryEditor {
+    target: EntryTarget = EntryTarget {}
+    folder: bool = false
+    input: ui.TextField = ui.TextField {}
+    request: Option<EntryRequest> = .None
+    phase: NamePhase = .Editing
+    status: str = ""
+}
+
+fn entry_queued(s: State) -> bool {
+    s.entry_editor.phase == .Queued || s.entry_editor.phase == .Saving
+}
+
+fn entry_field() -> ui.Id {
+    ui.key("root").child("entry-create").child("place").child("sheet").child("entry").child("name")
+}
+
+fn entry_visible(s: State) -> bool {
+    let p = s.files_panel
+    !s.bots && !s.demonstration && !browsing(s) && s.workspace is .Some && p.visible && p.loaded &&
+    active_section(p) == .Files && p.root.starts_with("tree:") && !p.create_key.is_empty()
+}
+
+priv fn entry_parent(p: FilesPanel) -> view str from { p } {
+    if p.selection.selected.len() > 1 { return "" }
+    if p.selection.selected.is_empty() { return p.root }
+    for i in 0..p.rows.len() {
+        let row = p.rows[i]
+        if row.tab.id != p.selection.cursor || !file_selected(p.selection, row.tab.id) { continue }
+        if row.tab.kind == "folder" { return row.tab.id }
+        if row.depth == 0 { return p.root }
+        let j = i
+        while j > 0 {
+            j -= 1
+            if p.rows[j].depth < row.depth {
+                if p.rows[j].depth + 1 == row.depth && p.rows[j].tab.kind == "folder" { return p.rows[j].tab.id }
+                return ""
+            }
+        }
+    }
+    ""
+}
+
+fn entry_target(s: State, compact: bool) -> EntryTarget {
+    EntryTarget {
+        root: s.files_panel.root.clone(), parent: entry_parent(s.files_panel).to_owned()
+        generation: s.generation, compact
+    }
+}
+
+fn entry_ready(s: State) -> bool {
+    let p = s.files_panel
+    entry_visible(s) && !p.failed && !p.read.pending && p.read.wanted.is_empty() &&
+    p.rows.len() < INSPECTOR_ROW_LIMIT && !entry_parent(p).is_empty()
+}
+
+priv fn entry_key(p: FilesPanel, parent: str) -> view str from { p } {
+    if p.root == parent { return p.create_key }
+    for i in 0..p.rows.len() {
+        if p.rows[i].expanded && p.rows[i].tab.id == parent { return p.rows[i].create_key }
+    }
+    ""
+}
+
+fn entry_current(s: State) -> bool {
+    let target = s.entry_editor.target
+    s.menu == .NewEntry && entry_visible(s) && target.generation == s.generation &&
+    target.root == s.files_panel.root && target.parent == entry_parent(s.files_panel) && !target.parent.is_empty()
+}
+
+fn valid_entry_name(value: str) -> bool {
+    if !valid_name(value, 255) || value.len() > 255 || value.starts_with(".") { return false }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b == 47u8 || b == 58u8 || b == 92u8 { return false }
+    }
+    true
+}
+
+fn entry_allowed(s: State) -> bool {
+    let editor = s.entry_editor
+    if !entry_current(s) || !entry_ready(s) || !editor.status.is_empty() || !editor.input.marked_line.is_empty() { return false }
+    !entry_key(s.files_panel, editor.target.parent).is_empty() && valid_entry_name(std.text.trim(editor.input.value))
+}
+
+fn entry_action(mut s: State, move action: EntryAction, mut cmds: ui.Cmds<Msg>) {
+    if entry_queued(s) || !entry_visible(s) { return }
+    match move action {
+        .Begin { target, folder } => {
+            if s.menu != .Closed || !entry_ready(s) || target != entry_target(s, target.compact) { return }
+            if entry_key(s.files_panel, target.parent).is_empty() { want(mut s.files_panel, target.parent) }
+            s.entry_editor = EntryEditor { target: move target, folder }
+            s.menu = .NewEntry
+            cmds.focus(entry_field())
+        }
+        .Refresh { root, generation } => {
+            if s.menu != .Closed || s.generation != generation || s.files_panel.root != root { return }
+            reload_files(mut s.files_panel)
+        }
+        .Edit { change } => {
+            if s.menu != .NewEntry || s.entry_editor.input.read_only { return }
+            let _ = s.entry_editor.input.apply_change(change)
+            s.entry_editor.phase = .Editing
+            s.entry_editor.status = ""
+        }
+        .Create => {
+            if !entry_allowed(s) { return }
+            let target = s.entry_editor.target
+            s.entry_serial += 1
+            let request = EntryRequest {
+                ticket: s.entry_serial, root: target.root.clone(), parent: target.parent.clone()
+                key: entry_key(s.files_panel, target.parent).to_owned()
+                name: std.text.trim(s.entry_editor.input.value).clone(), folder: s.entry_editor.folder
+            }
+            s.entry_editor.request = .Some(move request)
+            s.entry_editor.phase = .Queued
+            s.entry_editor.input.read_only = true
+        }
+    }
+}
+
+fn dismiss_entry(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .NewEntry || entry_queued(s) { return }
+    let same = entry_current(s)
+    let target = s.entry_editor.target.clone()
+    let refresh = s.entry_editor.input.read_only
+    s.entry_editor = EntryEditor {}
+    s.menu = .Closed
+    if !same { return }
+    if refresh { reload_files(mut s.files_panel) }
+    let port = tree_port(target.root, target.compact)
+    cmds.focus(port.child(if refresh || target.parent == target.root { "blank" } else { target.parent }))
+}
+
+priv fn entry_matches(s: State, request: EntryRequest) -> bool {
+    let editor = s.entry_editor
+    entry_allowed(s) && request.ticket == s.entry_serial && request.root == editor.target.root &&
+    request.parent == editor.target.parent && request.key == entry_key(s.files_panel, request.parent) &&
+    request.name == std.text.trim(editor.input.value) && request.folder == editor.folder
+}
+
+priv fn entry_failed(mut s: State, status: str, mut cmds: ui.Cmds<Msg>) {
+    s.entry_editor.phase = .Failed
+    s.entry_editor.request = .None
+    s.entry_editor.status = status.clone()
+    if status == "conflict" || status == "invalid" {
+        s.entry_editor.input.read_only = false
+        s.entry_editor.input.select_all()
+        cmds.focus(entry_field())
+    }
+}
+
+fn entry_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.entry_editor.phase == .Queued {
+        if s.entry_editor.request is .Some(request) && entry_matches(s, request) {
+            let payload = std.json.encode<EntryRequest>(request)
+            if requests.try_send("@create-entry:${payload}") is .Ok {
+                s.entry_editor.phase = .Saving
+                cmds.after(std.time.millis(32), .Poll)
+                return
+            }
+        }
+        entry_failed(mut s, "changed", mut cmds)
+    } else if s.entry_editor.phase == .Saving && tick {
+        let .Ok(reply) = replies.try_recv() else {
+            cmds.after(std.time.millis(32), .Poll)
+            return
+        }
+        s.pulse.due = 0
+        if s.entry_editor.request is .Some(request) && entry_matches(s, request) &&
+            reply.route == "@create-entry" && reply.create_ticket == request.ticket {
+            if !reply.ok && !reply.create_status.is_empty() {
+                entry_failed(mut s, reply.create_status, mut cmds)
+                return
+            }
+            if reply.ok && reply.create_status == "created" && reply.entries.len() == 1 &&
+                created_entry(mut s, reply.entries[0], mut cmds) { return }
+        }
+        entry_failed(mut s, "unconfirmed", mut cmds)
+    }
+}
+
+priv fn created_entry(mut s: State, tab: Tab, mut cmds: ui.Cmds<Msg>) -> bool {
+    let target = s.entry_editor.target.clone()
+    let folder = s.entry_editor.folder
+    if tab.title != std.text.trim(s.entry_editor.input.value) { return false }
+    if folder {
+        if tab.kind != "folder" || !tab.id.starts_with("tree:") || tab.id == target.root { return false }
+    } else if tab.kind != "file" || !tab.id.starts_with("preview:") { return false }
+    let depth = 0u64
+    let insert = 0u64
+    for i in 0..s.files_panel.rows.len() {
+        let row = s.files_panel.rows[i]
+        if row.tab.id == tab.id { return false }
+        if row.tab.id == target.parent {
+            depth = row.depth + 1
+            insert = i + 1
+        }
+    }
+    if depth == 0 && target.root != target.parent { return false }
+    if !folder {
+        while insert < s.files_panel.rows.len() {
+            let row = s.files_panel.rows[insert]
+            if row.depth < depth || (row.depth == depth && row.tab.kind != "folder") { break }
+            insert += 1
+        }
+    }
+    let rows = Vec.new<FileRow>()
+    for i in 0..insert { rows.push(s.files_panel.rows[i].clone()) }
+    rows.push(FileRow { tab: tab.clone(), depth })
+    for i in insert..s.files_panel.rows.len() { rows.push(s.files_panel.rows[i].clone()) }
+    s.files_panel.rows = move rows
+    s.entry_editor = EntryEditor {}
+    s.menu = .Closed
+    select_file(mut s.files_panel.selection, tab.id)
+    s.files_panel.reveal = true
+    if folder {
+        want(mut s.files_panel, tab.id)
+        cmds.focus(tree_port(target.root, target.compact).child(tab.id))
+    } else {
+        let document = tab.clone()
+        document.folder = target.root.clone()
+        if open_document(mut s, move document, .Keep, target.compact) {
+            s.reader.focus_created = true
+            s.focus_launch = .Some(s.generation)
+        } else { s.files_panel.truncated = true }
+    }
+    true
+}
