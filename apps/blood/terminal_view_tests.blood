@@ -241,3 +241,65 @@ test "terminal input cannot follow a tab switch or a downgrade to read-only" {
         assert t.app.state.terminal.entry.text.is_empty()
     }
 }
+
+priv fn TerminalTest.start_typing(mut t: TerminalTest) -> ui.Id {
+    let view = center_id().child("output")
+    t.click(view.child("footer").child("compose"))
+    let _ = follow_terminal(mut t.app.state, mut t.app.scene)
+    t.app.redraw()
+    assert t.app.scene.focused() == view.child("line")
+    t.app.input(.Commit { text: "e" })
+    assert t.app.state.terminal.entry.text == "e"
+    view.child("send")
+}
+
+priv fn TerminalTest.checked(mut t: TerminalTest, ticket: str) {
+    let screen = TerminalScreen { text: "Updated", input_ticket: ticket.clone() }
+    let reply = Reply { route: "@terminal-compose:sh", ok: true, terminal: .Some(move screen) }
+    assert t.replies.try_send(move reply) is .Ok
+    assert t.tick(3000)
+}
+
+test "terminal accepts typing before the input check without allowing an early send" {
+    let t = terminal_scene()
+    defer close_terminal_test(move t)
+    t.begin()
+    t.receive("Ready")
+    assert t.tick(10)
+    let controls = t.start_typing()
+    t.click(controls.child("confirm"))
+    assert !t.tick(20)
+    assert t.requests.try_recv() is .Ok(check) && check == "@terminal-compose:sh"
+    t.app.input(.Commit { text: "cho " })
+    t.checked("ready")
+    t.app.input(.Commit { text: "café" })
+    assert !t.tick(3001) && t.requests.try_recv() is .Err
+    t.click(controls.child("confirm"))
+    assert !t.tick(3002)
+    assert t.requests.try_recv() is .Ok(q) && q == "@terminal-input:{\"ticket\":\"ready\",\"text\":\"echo café\"}"
+}
+
+test "terminal lets a new line outlive an old refresh and rejects cancelled input checks" {
+    let t = terminal_scene()
+    defer close_terminal_test(move t)
+    t.begin()
+    t.receive("Ready")
+    assert t.tick(10)
+    assert !t.tick(2010) && t.requests.try_recv() is .Ok(q) && q == "@terminal-refresh:sh"
+    let _ = t.start_typing()
+    t.receive("Updated", "@terminal-refresh:sh")
+    let _ = t.tick(2011)
+    assert !t.tick(2012) && t.requests.try_recv() is .Ok(query) && query == "@terminal-compose:sh"
+    t.app.input(.Key { key: .Escape })
+    assert !t.app.state.terminal.entry.active()
+    let controls = t.start_typing()
+    t.checked("cancelled")
+    t.click(controls.child("confirm"))
+    assert !t.tick(3001) && t.requests.try_recv() is .Ok(check) && check == "@terminal-compose:sh"
+    t.checked("")
+    assert t.app.state.terminal.entry.text == "e"
+    t.click(controls.child("confirm"))
+    assert !t.tick(3002) && t.requests.try_recv() is .Err
+    t.click(controls.child("cancel"))
+    assert t.app.state.terminal.entry.text.is_empty()
+}

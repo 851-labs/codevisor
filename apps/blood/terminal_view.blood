@@ -12,12 +12,14 @@ enum TerminalAction {
     Pause
     Resume
     Compose
-    Edit { ticket: str, text: str }
-    Cancel
+    Edit { draft: u64, text: str }
+    Cancel { draft: u64 }
     Send { ticket: str, revision: u64 }
 }
 
 struct TerminalView {
+    serial: u64 = 0
+    checking: u64 = 0
     entry: TerminalEntry = TerminalEntry {}
     open: bool = false
     paused: bool = false
@@ -31,7 +33,7 @@ struct TerminalView {
 
 fn TerminalView.dismiss(mut t: TerminalView) {
     let pending = std.mem.replace(mut t.pending, "")
-    t = TerminalView { pending: move pending }
+    t = TerminalView { pending: move pending, serial: t.serial }
 }
 
 priv fn terminal_id(s: State) -> view str from { s } {
@@ -74,18 +76,18 @@ fn terminal_frame(mut s: State, requests: std.sync.Channel<str>, replies: std.sy
             return true
         }
         if expected.starts_with("@terminal-compose:") {
-            s.terminal.entry = TerminalEntry {}
+            let checked = std.mem.replace(mut s.terminal.checking, 0)
+            if !s.terminal.entry.preparing || s.terminal.entry.draft != checked { return true }
+            s.terminal.entry.preparing = false
             if reply.route == expected && reply.ok && reply.terminal is .Some(latest) && !latest.input_ticket.is_empty() {
                 s.terminal.entry.ticket = latest.input_ticket.clone()
-                s.terminal.entry.focus = true
                 s.terminal.screen = move reply.terminal
             } else {
-                s.terminal.entry.notice = "Cannot send input. Check the terminal."
-                s.terminal.due = 0
+                s.terminal.entry.notice = "Can’t verify the terminal. Cancel and reopen the output to try again."
             }
             return true
         }
-        if !visible && s.terminal.due != 0 { return false }
+        if s.terminal.entry.preparing || (!visible && s.terminal.due != 0) { return false }
         if !reply.ok || reply.route != expected || reply.terminal is .None {
             s.terminal.failed = true
             s.terminal.screen = .None
