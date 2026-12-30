@@ -151,7 +151,7 @@ With `--live`, right-click a workspace and choose **Rename**, or choose **Rename
 
 Use Command-[ and Command-] to go Back and Forward through the last 100 workspace visits in this window. Each visit remembers its latest tab. Switching tabs preserves Forward history. Press Back from New Chat to return to the last workspace without losing the draft.
 
-Use Command-W, a tab’s hover button or **Close Tab** to close a saved side chat, file, browser or terminal tab in this window. The main chat stays in place. A chat with active work, a pending question or an unresolved send stays open. Closing a tab leaves its server pane untouched. Blood keeps unsent side chat drafts and attachments in memory and asks before discarding them on quit.
+Use Command-W, a tab’s hover button or **Close Tab** to close a saved side chat, file, browser or terminal tab in this window. The main chat stays in place. When Stop is available in the selected working side chat, Blood asks before stopping the agent and closing the tab. Turning off **Ask before closing a working chat** in General skips that confirmation. The tab stays open if the turn changes, cancellation is unconfirmed, or questions, queued prompts or unresolved sends are pending. Closing a tab leaves its server pane untouched. Blood keeps unsent side chat drafts and attachments in memory and asks before discarding them on quit.
 
 Press Shift-Command-T or choose **Reopen Closed Pane** in Command-K to restore a tab. Each workspace remembers the last 20 closures. New Tab also lists older closed chats, browsers and terminals under their respective choices. A restored split pane opens as a separate tab beside its former companion.
 

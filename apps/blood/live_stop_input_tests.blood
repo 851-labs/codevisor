@@ -303,3 +303,116 @@ test "a changed read while Stop waits drops the request and keeps the new turn a
     assert app.scene.control(active_stop_button(app)) is .Some
     expect_stop_draft(app, "Keep this", "Keep")
 }
+
+priv fn working_tab_sample(ask: bool = true) -> ComposerSample {
+    let home = Tab { id: "home", title: "Welcome" }
+    let working = Tab { id: "chat", title: "Palette", mark: "working" }
+    let w = Workspace { id: "studio", project: "Art", name: "Studio", home: .Some(move home), tabs: [move working] }
+    let s = State { navigation: Navigation { connection: "interactive", workspaces: [move w] } }
+    s.settings.server.connected = true
+    s.settings.prefs.ask_working = ask
+    let page = Reply {
+        route: "chat", ok: true, following: true, cursor: 10, stop_ticket: "turn-7"
+        lines: [Line { user: true, text: "Review the palette" }]
+    }
+    assert place_page(mut s, page)
+    s.drafts[0].field.insert("Keep this")
+    queue_dock_scene(move s)
+}
+
+priv fn LiveStopDriver.close_chat(driver: LiveStopDriver, mut app: ComposerSample) {
+    driver.input(mut app, .Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } })
+}
+
+priv fn LiveStopDriver.confirm_close(driver: LiveStopDriver, mut app: ComposerSample) {
+    let button = ui.key("root").child("discard").child("sheet").child("discard")
+    assert app.scene.a11y.speak(button).contains("Stop and Close")
+    driver.click(mut app, app.rect(button))
+}
+
+test "Stop and Close asks before cancelling a working side chat and keeps its draft for reopening" {
+    let app = working_tab_sample()
+    let driver = LiveStopDriver {}
+    defer close_stop_input(move driver)
+    driver.close_chat(mut app)
+    assert app.state.closing is .Some && driver.requests.try_recv() is .Err
+    driver.input(mut app, .Key { key: .Escape })
+    assert app.state.closing is .None && app.state.reader.wanted == "chat"
+    assert driver.requests.try_recv() is .Err
+    driver.close_chat(mut app)
+    driver.confirm_close(mut app)
+    driver.expect_stop("turn-7")
+    assert app.state.reader.wanted == "chat"
+    driver.reply(mut app, Reply { route: "@stop", ok: true, ticket: "turn-7" })
+    assert app.state.reader.wanted == "home" && reopen_target(app.state) == "chat"
+    assert app.state.drafts[0].field.value() == "Keep this"
+    assert driver.requests.try_recv() is .Ok(target) && target == "home"
+}
+
+test "Stop and Close leaves a working tab open on a changed or uncertain cancellation" {
+    for changed in [true, false] {
+        let app = working_tab_sample(false)
+        let driver = LiveStopDriver {}
+        defer close_stop_input(move driver)
+        driver.close_chat(mut app)
+        assert app.state.closing is .None
+        driver.expect_stop("turn-7")
+        driver.close_chat(mut app)
+        assert driver.requests.try_recv() is .Err
+        let reason = if changed { "changed" } else { "unconfirmed" }
+        driver.reply(mut app, Reply { route: "@stop", ok: false, reason: move reason })
+        driver.expect_refresh()
+        assert app.state.reader.wanted == "chat" && reopen_target(app.state).is_empty()
+        assert app.state.drafts[0].field.value() == "Keep this"
+    }
+}
+
+test "Stop and Close cannot cancel another turn or send after losing interactive access" {
+    for changed in [true, false] {
+        let app = working_tab_sample()
+        let driver = LiveStopDriver {}
+        defer close_stop_input(move driver)
+        driver.close_chat(mut app)
+        if changed {
+            app.state.reader.reply = .Some(Reply {
+                route: "chat", ok: true, following: true, cursor: 11, stop_ticket: "turn-8"
+            })
+        } else { app.state.navigation.connection = "read-only" }
+        driver.confirm_close(mut app)
+        assert app.state.closing is .None && app.state.reader.wanted == "chat"
+        assert driver.requests.try_recv() is .Err
+        assert app.state.stop_job is .None
+    }
+}
+
+test "Stop and Close preserves the chat when the active workspace or ticket changes during cancellation" {
+    for changed in [true, false] {
+        let app = working_tab_sample(false)
+        let driver = LiveStopDriver {}
+        defer close_stop_input(move driver)
+        driver.close_chat(mut app)
+        driver.expect_stop("turn-7")
+        if changed { app.state.navigation.workspaces[0].id = "another" }
+        let ticket = if changed { "turn-7" } else { "turn-8" }
+        driver.reply(mut app, Reply { route: "@stop", ok: true, ticket: move ticket })
+        assert app.state.reader.wanted == "chat" && reopen_target(app.state).is_empty()
+        assert app.state.navigation.workspaces[0].tabs.len() == 1
+    }
+}
+
+test "Stop and Close requires explicit Stop when follow-ups are queued or a previous cancellation is delayed" {
+    for delayed in [true, false] {
+        let app = working_tab_sample(false)
+        let driver = LiveStopDriver {}
+        defer close_stop_input(move driver)
+        let page = Reply {
+            route: "chat", ok: true, following: true, cursor: 11, stop_ticket: "turn-8", stop_delayed: delayed
+        }
+        if !delayed { page.prompts.push(QueuedPrompt { id: "next", text: "Review the tests" }) }
+        app.state.reader.reply = .Some(move page)
+        assert live_stop_action(app.state) is .Some
+        driver.close_chat(mut app)
+        assert app.state.closing is .None && app.state.stop_job is .None
+        assert app.state.reader.wanted == "chat" && driver.requests.try_recv() is .Err
+    }
+}

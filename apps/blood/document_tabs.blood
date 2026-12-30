@@ -79,14 +79,27 @@ fn document_close_key(s: State, mut v: ui.View<Msg>) {
 }
 
 fn close_document(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Msg>) {
-    if s.bots || s.menu != .Closed || route.is_empty() || showing_picture(s) { return }
+    if s.bots || s.menu != .Closed || route.is_empty() || showing_picture(s) || s.closing is .Some { return }
     let .Some(stop) = workspace_stop(s.navigation, workspace, .Some(route.clone()), false) else { return }
     let .Some(i) = stop.workspace else { return }
     let .Some(j) = stop.tab else { return }
     if !can_close_tab(s, i, j) { return }
+    if working_close_ticket(s, i, j) is .Some(ticket) {
+        s.closing = .Some(PendingClose {
+            workspace: workspace.clone(), route: route.clone(), name: s.navigation.workspaces[i].tabs[j].title.clone()
+            target: .Working { ticket: ticket.clone() }, generation: s.generation, origin: s.commands.origin
+        })
+        if s.settings.prefs.ask_working { cmds.focus(discard_cancel()) }
+        else { resolve_close(mut s, true, mut cmds) }
+        return
+    }
     if s.navigation.workspaces[i].tabs[j].kind == "side" {
         if keep_side(mut s, workspace, route, mut cmds) { return }
     } else if s.navigation.workspaces[i].tabs[j].kind == "file" && should_keep_source(mut s, i, route, mut cmds) { return }
+    remove_document_tab(mut s, workspace, route, i, j, mut cmds)
+}
+
+fn remove_document_tab(mut s: State, workspace: str, route: str, i: u64, j: u64, mut cmds: ui.Cmds<Msg>) {
     let beside = if split_plan(s, s.navigation.workspaces[i], route) is .Some(k) {
         let plan = s.layouts[k]
         if plan.anchor == route { plan.companion.clone() } else { plan.anchor.clone() }

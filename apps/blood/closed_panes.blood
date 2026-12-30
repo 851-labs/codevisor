@@ -59,8 +59,8 @@ fn can_close_tab(s: State, i: u64, j: u64) -> bool {
     if !saved_kind(tab.kind) || tab.unsupported { return false }
     if w.closed.len() >= 128 + REOPEN_LIMIT { return false }
     if tab.kind != "chat" { return true }
-    if s.pulse.failed || tab.mark == "working" || tab.mark == "actionRequired" { return false }
-    if following_chat(s.reader, tab.id) { return false }
+    if s.pulse.failed || tab.mark == "actionRequired" { return false }
+    if (tab.mark == "working" || following_chat(s.reader, tab.id)) && working_close_ticket(s, i, j) is .None { return false }
     if s.split is .Some(pair) && pair.workspace == w.id && following_chat(pair.peer, tab.id) { return false }
     if s.attention.write is .Some(write) && write.owner == w.id && write.route == tab.id { return false }
     for k in 0..s.drafts.len() {

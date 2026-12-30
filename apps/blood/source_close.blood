@@ -1,6 +1,7 @@
 namespace codevisor
 
 enum CloseTarget {
+    Working { ticket: str }
     Source { stamp: SourceStamp, revert: bool }
     Side { draft: u64, revision: u64, files: Vec<str> }
 }
@@ -55,6 +56,12 @@ fn resolve_close(mut s: State, discard: bool, mut cmds: ui.Cmds<Msg>) {
         restore_command_focus(s, close.origin, true, mut cmds)
     }
     if !discard { return }
+    if close.target is .Working { ticket } {
+        let request = StopRequest { session: close.route.clone(), ticket: ticket.clone() }
+        let job = StopJob { generation: close.generation, request: move request, close_workspace: close.workspace.clone() }
+        request_live_stop(mut s, move job, mut cmds)
+        return
+    }
     if close.target is .Side { draft, revision, files } {
         if discard_side(mut s, close.workspace, close.route, draft, revision, files) {
             close_document(mut s, close.workspace, close.route, mut cmds)
@@ -97,15 +104,16 @@ fn discard_sheet(s: State, close: PendingClose, mut v: ui.View<Msg>) {
         v.col("sheet", style) { mut v =>
             v.describe_dialog()
             let side = close.target is .Side
-            let caption = if side { "Discard side chat draft?" } else { "Discard local changes?" }
-            pane_name(mut v, if side { caption } else { "Discard changes to ${close.name}?" })
+            let working = close.target is .Working
+            let caption = if working { "Close this working chat?" } else if side { "Discard side chat draft?" } else { "Discard local changes?" }
+            pane_name(mut v, if side || working { caption } else { "Discard changes to ${close.name}?" })
             alert_title(s.colors, caption, mut v)
             v.col("description", ui.Box { h: .Fixed(42.0), align: .Center, gap: 4.0 }) { mut v =>
                 compact(mut v, "name", close.name, 13.0, ui.FACE_SEMIBOLD, ALERT_WIDTH - 30.0, s.colors.body)
-                let info = if side { "Unsent text and files will be lost." } else { "The original file will stay unchanged." }
+                let info = if working { "Closing this chat will stop the agent." } else if side { "Unsent text and files will be lost." } else { "The original file will stay unchanged." }
                 label(mut v, "info", info, 12.0, ui.FACE_REGULAR, s.colors.body)
             }
-            let title = if close.target is .Source { revert, .. } && revert { "Discard Changes" } else { "Discard and Close" }
+            let title = if working { "Stop and Close" } else if close.target is .Source { revert, .. } && revert { "Discard Changes" } else { "Discard and Close" }
             alert_button(s.colors, "discard", title, .Cancel, .ResolveClose { discard: true }, mut v)
             alert_button(s.colors, "cancel", "Cancel", .Default, .ResolveClose { discard: false }, mut v)
         }
