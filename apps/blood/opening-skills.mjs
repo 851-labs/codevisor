@@ -92,8 +92,8 @@ export function launchOffer(request, previous, select) {
   return select?.(request)
 }
 
-export function retireOpeningSkill(entry) {
-  if (!entry.openingOffer) return
+export function renewOpeningTicket(entry) {
+  if (!entry.openingOffer && !(entry.prepare && entry.input)) return
   entry.openingOffer = undefined
   entry.ticket = randomUUID()
   entry.input = undefined

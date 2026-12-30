@@ -16,6 +16,7 @@ struct Outgoing {
     request: Submission
     progress: Progress = .Sending
     retiring: bool = false
+    planned: bool = false
     after_bot: u64 = 0
     delivered: str = ""
     opened: Option<LaunchDisplay> = .None
@@ -117,6 +118,9 @@ fn recover_draft(mut s: State, i: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
         if s.drafts[i].editing is .Some || !can_restore_request(s.drafts[i].field, out.request) || preparing_files(s, .Some(i)) { return }
         let .Some(restored) = std.mem.replace(mut s.drafts[i].delivery, .None) else { return }
         restore_request(mut s.drafts[i].field, restored.request)
+        if restored.planned {
+            s.drafts[i].queue_notice = "Check the agent’s mode before sending. Restoring a draft doesn’t enable Plan."
+        }
         s.reader.refresh = true
     } else if out.progress == .Accepted {
         s.reader.refresh = true
@@ -247,7 +251,7 @@ fn outgoing_row(s: State, mut v: ui.View<Msg>, out: Outgoing, index: u64, width:
         let note = match out.progress {
             .Sending => "Sending…"
             .Accepted => if out.delivered == "queued" { "Queued" } else if out.delivered == "steered" { "Steered" } else { "Sent" }
-            .Blocked => "Not sent · Chat changed"
+            .Blocked => if out.planned { "Not sent · Check Plan mode" } else { "Not sent · Chat changed" }
             .Unknown => "Delivery unconfirmed"
             .Edited => "Message edited"
             .Withdrawn => "No longer queued"

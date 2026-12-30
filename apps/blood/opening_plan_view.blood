@@ -1,0 +1,105 @@
+namespace codevisor
+
+priv const PLAN_GAP: f32 = 5.0
+priv const PLAN_GLYPH: f32 = 16.0
+priv const PLAN_INSET: f32 = 6.0 + PLAN_GLYPH + 4.0 + 10.0
+
+@derive(Copy, Eq) enum PlanStatus { Active, Checking, Unavailable, Reselect }
+
+@derive(Copy) struct PlanChip {
+    width: f32 = 0.0
+    status: PlanStatus = .Active
+    key: Option<SkillKey> = .None
+    short: bool = false
+    icon: bool = true
+}
+
+fn plan_chip(s: State, field: Prompt, target: Option<u64>, passive: bool, available: f32, mut v: ui.View<Msg>) -> PlanChip {
+    if field.plan is .None || !live_opening(s) { return PlanChip {} }
+    if target is .Some(i) && !s.drafts[i].route.starts_with("side-draft:") { return PlanChip {} }
+    let chip = PlanChip {}
+    if !passive {
+        if s.side_scope != target || !editable(s, target, .None) { return PlanChip {} }
+        chip.key = .Some(opening_skill_key(s, target))
+        chip.status = plan_status(s, field, target)
+    }
+    let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+    let limit = available - PLAN_GAP
+    chip.width = PLAN_INSET + std.f32.ceil(v.measure_text(chip.status.title(), font))
+    if chip.width <= limit { return chip }
+
+    chip.short = true
+    let label = std.f32.ceil(v.measure_text("Plan", font))
+    chip.width = PLAN_INSET + label
+    if chip.width > limit {
+        chip.icon = false
+        chip.width = std.num.max(TOOL_BUTTON, std.num.min(label + 12.0, limit))
+    }
+    chip
+}
+
+fn PlanChip.space(chip: PlanChip) -> f32 {
+    if chip.width > 0.0 { chip.width + PLAN_GAP } else { 0.0 }
+}
+
+fn PlanChip.draw(chip: PlanChip, s: State, mut v: ui.View<Msg>) {
+    if chip.width == 0.0 { return }
+    let blocked = chip.status == .Unavailable || chip.status == .Reselect
+    let tint = if blocked { s.colors.failure } else { s.colors.surface }
+    let fill = if blocked { ui.Color.from_rgb(s.colors.destructive, 0.12) } else { ui.Color.from_rgb(s.colors.label, 0.82) }
+    let style = v.style(ui.Style { corners: .Capsule, bg: .Some(fill) })
+    v.spacer("before-plan", .Fixed(PLAN_GAP), .Fill)
+    v.stack("plan", ui.Box { w: .Fixed(chip.width), h: .Fixed(TOOL_BUTTON), style }) { mut v =>
+        let hover = chip.key is .Some && v.hover_within(v.scope_id())
+        let pad = if chip.icon { ui.Insets { left: 6.0, right: 10.0 } } else { ui.Insets.zero() }
+        v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center, pad, gap: 4.0 }) { mut v =>
+            if chip.icon || hover {
+                let glyph = if hover { "xmark" } else { chip.status.glyph() }
+                weighted_symbol(mut v, "glyph", glyph, 11.0, PLAN_GLYPH, 2, tint)
+                v.decorative()
+            }
+            if chip.icon || !hover {
+                let title = if chip.short { "Plan" } else { chip.status.title() }
+                let size: f32 = if chip.width < 36.0 { 10.0 } else { 12.0 }
+                label(mut v, "label", title, size, ui.FACE_REGULAR, tint)
+                v.decorative()
+            }
+        }
+        if chip.key is .Some(key) {
+            button_target(mut v, chip.status.action(), .Skill { key, action: .RemovePlan }, .Some(tint))
+        } else { v.describe(0u8, "Plan mode on") }
+    }
+}
+
+priv fn plan_status(s: State, field: Prompt, target: Option<u64>) -> PlanStatus {
+    if opening_plan_ready(s, target, field) { return .Active }
+    if s.inspection.status == .Queued || s.inspection.status == .Checking { return .Checking }
+    if !s.inspection.plan_ticket.is_empty() && current_opening_scope(s, target) { return .Reselect }
+    .Unavailable
+}
+
+priv fn PlanStatus.title(status: PlanStatus) -> str {
+    match status {
+        .Active => "Plan"
+        .Checking => "Checking Plan…"
+        .Unavailable => "Plan unavailable"
+        .Reselect => "Reselect /plan"
+    }
+}
+
+priv fn PlanStatus.glyph(status: PlanStatus) -> str {
+    match status {
+        .Active => "map"
+        .Checking => "hourglass"
+        .Unavailable | .Reselect => "exclamationmark.triangle.fill"
+    }
+}
+
+priv fn PlanStatus.action(status: PlanStatus) -> str {
+    match status {
+        .Active => "Plan mode on. Turn off plan mode"
+        .Checking => "Checking Plan mode. Remove Plan from this draft"
+        .Unavailable => "Plan mode unavailable. Remove Plan to send without it"
+        .Reselect => "Choose /plan again for this model or remove Plan to send without it"
+    }
+}

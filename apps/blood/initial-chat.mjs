@@ -1,16 +1,16 @@
 import { record } from "./capability-fields.mjs"
 
-export function unstarted(session) {
+export function initialSession(session, initialized = false) {
   const { latestAttentionSequence, lastSeenAttentionSequence, unreadCount } = session
   const attention = [latestAttentionSequence, lastSeenAttentionSequence, unreadCount]
   return (
-    session.agentSessionId === "" &&
+    (initialized ? nonempty(session.agentSessionId) : session.agentSessionId === "") &&
     session.sidebarState === "idle" &&
     session.hasUnreadError === false &&
     session.actionRequired === false &&
     session.pendingPlanApproval === false &&
     attention.every((value) => value === undefined || value === 0) &&
-    session.updatedAt === undefined &&
+    (session.updatedAt === undefined || (initialized && nonempty(session.updatedAt))) &&
     session.createdByAgentId === undefined &&
     session.createdByAgentMachineId === undefined &&
     session.forkedFromAgentId === undefined &&
@@ -25,9 +25,11 @@ export function unstarted(session) {
   )
 }
 
-export function emptyTranscript(page) {
+export function emptyTranscript(page, initialized = false) {
   const { items, conversation, promptQueue, stateUpdates, backgroundTasks } = page
-  const lists = [items, conversation, promptQueue, stateUpdates, backgroundTasks]
+  const lists = [items, conversation, promptQueue, backgroundTasks]
+  if (!Array.isArray(stateUpdates)) return false
+  if (!initialized && (stateUpdates.length || page.skills !== undefined)) return false
   return lists.every(emptyList) && initialPage(page) && unblocked(page)
 }
 
@@ -38,7 +40,6 @@ function initialPage(page) {
     page.pendingPlanApproval === false &&
     page.nextBefore === undefined &&
     page.nextAfter === undefined &&
-    page.skills === undefined &&
     page.sessionPlan === undefined &&
     page.goal === undefined
   )

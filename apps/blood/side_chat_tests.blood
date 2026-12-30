@@ -261,3 +261,25 @@ test "the smallest vertical Side Chat keeps an attachment, its caret and Send in
     scene.input_with(mut s, .Up { x, y }, draw, on)
     assert s.opening is .Some(o) && o.request.text == "first\nlast" && o.request.files.len() == 1
 }
+
+test "a side chat with an unconfirmed Plan retains the blocked prompt for its own composer" {
+    let s = side_sample(.Right)
+    start_sample_side(mut s)
+    let .Some(o) = std.mem.replace(mut s.opening, .None) else { assert false; return }
+    o.request.plan_ticket = "side-plan"
+    s.opening = .Some(move o)
+    let reply = side_result()
+    reply.delivery = "blocked"
+    finish_start(mut s, reply)
+    assert s.reader.wanted == "created" && s.active_draft == .Some(1)
+    assert s.drafts[1].delivery is .Some(out) && out.progress == .Blocked && out.planned
+    let cmds = ui.Cmds.new<Msg>()
+    s.reader.reply = .Some(Reply { route: "session", ok: true })
+    recover_draft(mut s, 1, "ticket", mut cmds)
+    assert s.drafts[1].delivery is .Some && s.drafts[1].field.value().is_empty()
+    s.reader.reply = .Some(Reply { route: "created", ok: true })
+    recover_draft(mut s, 1, "ticket", mut cmds)
+    assert s.drafts[1].field.value() == "Hello" && s.drafts[1].field.plan is .None
+    assert s.drafts[1].queue_notice.contains("Plan") && s.drafts[0].queue_notice.is_empty()
+    assert s.flight is .None
+}

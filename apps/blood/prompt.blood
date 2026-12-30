@@ -9,6 +9,7 @@ fn prompt_limit(bots: bool) -> u64 {
 
 struct Prompt {
     epoch: u64 = 0
+    plan: Option<OpeningPlan> = .None
     recall: Option<PromptRecall> = .None
     quotes: Vec<DraftQuote> = []
     files: Vec<str> = []

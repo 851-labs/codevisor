@@ -1,0 +1,490 @@
+namespace codevisor
+
+priv const FIRST_PLAN: str = "plan+opaque/雪=="
+
+priv fn plan_draft(side: bool = false) -> State {
+    let s = if side { side_sample(.Right) } else { picker_sample() }
+    if !side { s.draft = Prompt {} }
+    s.sidebar = false
+    s.navigation.connection = "interactive"
+    s.navigation.launch = "first"
+    s.discovery = .Ready
+    s.inspection.enabled = true
+    let _ = on(mut s, .SelectModel { choice: Choice { provider: 0, model: 0 } }, ui.Cmds.new<Msg>())
+    move s
+}
+
+priv fn plan_reply(s: State, ticket: str, skills: str = "") -> Reply {
+    let .Some(choice) = s.model else { assert false; return Reply { ok: false, route: "" } }
+    let provider = s.navigation.catalog[choice.provider].clone()
+    provider.configured = provider.models[choice.model].id.clone()
+    Reply {
+        route: s.reader.target().to_owned(), ok: true, catalog: [move provider]
+        plan_ticket: ticket.clone(), skill_ticket: skills.clone()
+    }
+}
+
+priv fn resolve_plan(mut s: State, ticket: str, skills: str = "") {
+    request_parameters(mut s, true)
+    assert s.reader.target().starts_with("@parameters:")
+    s.reader.reply = .Some(plan_reply(s, ticket, skills))
+    let cmds = ui.Cmds.new<Msg>()
+    finish_parameters(mut s, mut cmds)
+    assert s.inspection.status == .Ready
+}
+
+priv fn plan_scene(side: bool = false, ticket: str = FIRST_PLAN, skills: str = "") -> DraftScene {
+    let s = plan_draft(side)
+    resolve_plan(mut s, ticket, skills)
+    let app = draft_scene(move s)
+    app.step()
+    move app
+}
+
+priv fn plan_tools(target: Option<u64> = .None) -> ui.Id {
+    draft_card(target).child("content").child("tools")
+}
+
+priv fn DraftScene.choose_plan(mut app: DraftScene, text: str) {
+    let target = app.state.active_draft
+    app.input(.Commit { text: text.clone() })
+    app.step()
+    assert launch_skill_menu(app.state, target, 300.0) is .Some
+    app.input(.Key { key: .Enter })
+    app.step()
+    assert app.state.opening is .None && app.state.flight is .None && app.state.config_job is .None
+    assert app.scene.focused() == draft_id(target)
+}
+
+priv fn plan_launch(mut s: State) -> str {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    opening_tick(mut s, requests, replies, false, mut cmds)
+    let .Ok(line) = requests.try_recv() else { assert false; return "" }
+    assert line.starts_with("@launch:")
+    line[8..line.len()].clone()
+}
+
+test "New Chat accepts Plan without a skill catalog and sends the opaque ticket only on the opening" {
+    let app = plan_scene()
+    app.choose_plan("/plan")
+    assert app.state.draft.value().is_empty() && !ready_start(app.state)
+    let chip = plan_tools().child("plan")
+    assert declared_text(app.scene, chip.child("face").child("label")) == "Plan"
+    assert app.scene.a11y.speak(chip.child("button")).contains("Turn off plan mode")
+    app.input(.Commit { text: "Design 🌱" })
+    app.step()
+    app.input(.Key { key: .Enter })
+    app.step()
+    assert app.scene.rect_of(chip) is .None
+    assert app.state.inspection.plan_ticket.is_empty()
+    let json = plan_launch(mut app.state)
+    let .Ok(start) = try std.json.decode<StartRequest>(json) else { assert false; return }
+    assert start.ticket == "first" && start.text == "Design 🌱" && start.plan_ticket == FIRST_PLAN
+    assert !json.contains("skill_ticket") && start.parameters.is_empty()
+    app.input(.Commit { text: "Second" })
+    let home = Tab { id: "created", harness: "a", title: "Design" }
+    let workspace = Workspace { id: "new", name: "Design", project: "App", home: .Some(move home) }
+    finish_start(mut app.state, Reply {
+        route: "@launch", ok: true, ticket: "first", next: "next", delivery: "accepted", workspace: .Some(move workspace)
+    })
+    assert app.state.active_draft == .Some(0) && app.state.drafts[0].field.value() == "Second"
+    assert app.state.drafts[0].field.plan is .None && app.state.drafts[0].delivery is .Some
+    let _ = on(mut app.state, .Compose, ui.Cmds.new<Msg>())
+    resolve_plan(mut app.state, "other")
+    app.state.draft.insert("Another chat")
+    let send = send_action(.None, app.state.draft, "next")
+    let _ = on(mut app.state, move send, ui.Cmds.new<Msg>())
+    assert !plan_launch(mut app.state).contains("plan_ticket")
+}
+
+test "the command edits only the token through the caret and a second selection turns Plan off" {
+    let app = plan_scene()
+    let prefix = "Résumé 🌱 "
+    app.input(.Commit { text: "${prefix}/PlAn文" })
+    app.step()
+    app.input(.Key { key: .Left })
+    app.step()
+    app.input(.Key { key: .Enter, mods: ui.Mods { cmd: true } })
+    app.step()
+    assert app.state.draft.value() == "${prefix}文" && app.state.draft.selection.caret == prefix.len()
+    assert app.scene.focused() == draft_id(.None) && app.state.opening is .None
+    assert app.scene.rect_of(plan_tools().child("plan")) is .Some
+    app.input(.Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } })
+    app.step()
+    assert app.state.draft.value() == "${prefix}/PlAn文"
+    app.input(.Key { key: .Tab })
+    app.step()
+    assert app.state.draft.value() == "${prefix}文" && app.state.draft.selection.caret == prefix.len()
+    assert app.scene.rect_of(plan_tools().child("plan")) is .None && ready_start(app.state)
+    app.input(.Key { key: .Enter })
+    assert !plan_launch(mut app.state).contains("plan_ticket")
+}
+
+test "removing the Plan chip keeps focus, restores control geometry and invalidates an old Send" {
+    let app = plan_scene()
+    let tools = plan_tools()
+    let card = work_rect(app.scene, draft_card(.None))
+    let model = work_rect(app.scene, tools.child("model"))
+    let send = work_rect(app.scene, tools.child("send"))
+    app.choose_plan("Keep this /p")
+    let stale = send_action(.None, app.state.draft, "first")
+    let chip = work_rect(app.scene, tools.child("plan").child("button"))
+    assert chip.x >= model.right() && chip.right() <= send.x && chip.h == 26.0
+    let glyph = tools.child("plan").child("face").child("glyph")
+    expect_mark(app.scene, glyph, "map", 11.0, 2)
+    let x = chip.x + chip.w * 0.5
+    let y = chip.y + chip.h * 0.5
+    app.input(.Move { x, y })
+    app.step()
+    expect_mark(app.scene, glyph, "xmark", 11.0, 2)
+    app.input(.Down { x, y })
+    app.step()
+    app.input(.Up { x, y })
+    app.step()
+    assert app.scene.focused() == draft_id(.None) && app.state.draft.value() == "Keep this "
+    assert app.scene.rect_of(tools.child("plan")) is .None && app.scene.rect_of(draft_card(.None)) == .Some(card)
+    assert app.scene.rect_of(tools.child("model")) == .Some(model) && app.scene.rect_of(tools.child("send")) == .Some(send)
+    let _ = on(mut app.state, move stale, ui.Cmds.new<Msg>())
+    assert app.state.opening is .None && ready_start(app.state)
+    app.input(.Commit { text: "here" })
+    assert app.state.draft.value() == "Keep this here"
+}
+
+priv fn DraftScene.receive_skills(mut app: DraftScene, move skills: Vec<ComposerSkill>, ok: bool = true) {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    assert request_skills(mut app.state, requests, mut cmds)
+    let .Ok(route) = requests.try_recv() else { assert false; return }
+    assert route == "@opening-skills:native"
+    assert replies.try_send(Reply { route: move route, ok, skills: move skills }) is .Ok
+    assert !drain_skills(mut app.state, replies, true, mut cmds)
+    app.scene.invalidate()
+    app.step()
+}
+
+test "the Plan command stays first while native skills load and combines with a leading skill" {
+    let app = plan_scene(false, FIRST_PLAN, "native")
+    app.input(.Commit { text: "/" })
+    app.step()
+    let row = center_id().child("form").child("skills").child("results").child("/plan")
+    assert app.scene.a11y.speak(row).contains("Toggle plan mode")
+    app.receive_skills([
+        ComposerSkill { name: "Review", invocation: "/review" },
+        ComposerSkill { name: "plan", invocation: "/plan" }
+    ])
+    assert launch_skill_menu(app.state, .None, 300.0) is .Some(menu) && menu.matches.len() == 2
+    app.input(.Activate { id: plan_tools().child("send").child("button") })
+    app.step()
+    assert app.state.draft.value().is_empty() && app.scene.focused() == draft_id(.None)
+    assert app.scene.rect_of(plan_tools().child("plan")) is .Some
+    app.input(.Commit { text: "/" })
+    app.step()
+    app.input(.Key { key: .Down })
+    app.step()
+    app.input(.Key { key: .Tab })
+    app.step()
+    assert app.state.draft.value() == "/review " && ready_start(app.state)
+    app.input(.Commit { text: "these changes" })
+    app.step()
+    app.input(.Key { key: .Enter })
+    assert app.state.opening is .Some(o) && o.request.text == "/review these changes" &&
+        o.request.plan_ticket == FIRST_PLAN && o.request.skill_ticket == "native"
+}
+
+test "an empty or failed skills lookup leaves Plan selectable and Escape never sends it as text" {
+    for ok in [true, false] {
+        let app = plan_scene(false, FIRST_PLAN, "native")
+        app.input(.Commit { text: "/plan" })
+        app.step()
+        app.receive_skills([], ok)
+        app.input(.Key { key: .Escape })
+        app.step()
+        assert launch_skill_menu(app.state, .None, 300.0) is .None && !ready_start(app.state)
+        app.input(.Key { key: .Enter })
+        assert app.state.opening is .None && app.state.draft.value() == "/plan"
+        app.input(.Key { key: .Backspace })
+        app.step()
+        app.input(.Key { key: .Tab })
+        app.step()
+        assert app.state.draft.value().is_empty() && app.scene.rect_of(plan_tools().child("plan")) is .Some
+    }
+}
+
+test "without a mode ticket a native plan skill still inserts text" {
+    let app = plan_scene(false, "", "native")
+    app.input(.Commit { text: "/plan" })
+    app.step()
+    assert launch_skill_menu(app.state, .None, 300.0) is .None
+    app.receive_skills([ComposerSkill { name: "plan", invocation: "/plan" }])
+    app.input(.Key { key: .Enter })
+    app.step()
+    assert app.state.draft.value() == "/plan " && app.scene.rect_of(plan_tools().child("plan")) is .None
+    app.input(.Key { key: .Enter })
+    assert app.state.opening is .Some(o) && o.request.skill_ticket == "native" && o.request.plan_ticket.is_empty()
+}
+
+test "a split Side Chat keeps Plan on its own draft and rechecks the workspace before first send" {
+    let app = plan_scene(true)
+    let target = side_index(app.state)
+    assert target == .Some(1)
+    let route = app.state.reader.wanted.clone()
+    app.choose_plan("Side only /plan")
+    assert app.state.reader.wanted == route && ready_side(app.state, 1)
+    let old = opening_skill_key(app.state, target)
+    assert focus_other(mut app.state, false)
+    app.scene.invalidate()
+    app.step()
+    assert app.state.active_draft == .Some(0) && app.scene.rect_of(chat_tools().child("plan")) is .None
+    let peer = peer_id().child("side").child("draft-1").child("card").child("content").child("tools").child("plan")
+    assert app.scene.rect_of(peer) is .Some && app.scene.rect_of(peer.child("button")) is .None
+    assert focus_other(mut app.state, false)
+    assert side_index(app.state) == target && !ready_side(app.state, 1)
+    resolve_plan(mut app.state, "side-refresh")
+    let _ = on(mut app.state, .Skill { key: old, action: .RemovePlan }, ui.Cmds.new<Msg>())
+    app.scene.invalidate()
+    app.step()
+    app.input(.Focus { id: draft_id(target) })
+    app.step()
+    assert app.scene.rect_of(plan_tools(target).child("plan")) is .Some && ready_side(app.state, 1)
+    app.input(.Key { key: .Enter })
+    let json = plan_launch(mut app.state)
+    let .Ok(start) = try std.json.decode<StartRequest>(json) else { assert false; return }
+    assert start.plan_ticket == "side-refresh" && start.text == "Side only " && start.run_location == "sideChat"
+    assert start.project == "project" && start.workspace == "workspace"
+    let side = Tab { id: "created", title: "Side", harness: "a", folder: "tree:1" }
+    finish_start(mut app.state, Reply {
+        route: "@launch", ok: true, ticket: "first", next: "second", delivery: "accepted"
+        key: "workspace", side: .Some(move side)
+    })
+    assert app.state.reader.wanted == "created" && app.state.drafts[1].field.plan is .None
+    assert app.state.drafts[0].field.value() == "Unsent draft" && app.state.draft.value() == "Keep this"
+}
+
+test "a narrow split keeps Plan removable between the model and Send" {
+    let s = plan_draft(true)
+    resolve_plan(mut s, FIRST_PLAN)
+    s.drafts[1].field.insert("Narrow /plan")
+    let small = render_composer(move s)
+    let row = center_id().child("draft-1").child("skills").child("results").child("/plan")
+    small.click(row)
+    assert small.scene.focused() == draft_id(.Some(1))
+    let tools = plan_tools(.Some(1))
+    small.expect_row(tools, ["model", "plan"])
+    small.click(tools.child("plan").child("button"))
+    assert small.scene.focused() == draft_id(.Some(1))
+    assert small.state.drafts[1].field.plan is .None && small.state.drafts[1].field.value() == "Narrow "
+    assert ready_side(small.state, 1)
+}
+
+test "retry preserves the opening and Edit draft restores Plan with the follow-up pending fresh verification" {
+    let app = plan_scene()
+    app.choose_plan("First /plan")
+    app.input(.Key { key: .Enter })
+    app.step()
+    let _ = plan_launch(mut app.state)
+    app.input(.Commit { text: "Follow-up" })
+    finish_start(mut app.state, Reply { route: "@launch", ok: true, ticket: "first", delivery: "unknown" })
+    let _ = on(mut app.state, .RetryStart { ticket: "first" }, ui.Cmds.new<Msg>())
+    let json = plan_launch(mut app.state)
+    let .Ok(retry) = try std.json.decode<StartRequest>(json) else { assert false; return }
+    assert retry.retry && retry.ticket == "first" && retry.text == "First " && retry.plan_ticket == FIRST_PLAN
+    finish_start(mut app.state, Reply {
+        route: "@launch", ok: true, ticket: "first", next: "new", delivery: "blocked", reason: "mode"
+    })
+    app.scene.invalidate()
+    app.step()
+    let status = center_id().child("opening").child("status")
+    assert declared_text(app.scene, status.child("note")) == "Couldn’t confirm Plan mode"
+    app.input(.Activate { id: status.child("restore") })
+    app.step()
+    assert app.scene.focused() == draft_id(.None) && app.state.draft.value() == "First \nFollow-up"
+    assert app.scene.rect_of(plan_tools().child("plan")) is .Some && !ready_start(app.state)
+    resolve_plan(mut app.state, "rechecked")
+    app.scene.invalidate()
+    app.step()
+    app.input(.Key { key: .Enter })
+    assert app.state.opening is .Some(o) && o.request.plan_ticket == "rechecked" &&
+        o.request.ticket == "new" && o.request.text == "First \nFollow-up" && !o.request.retry
+}
+
+test "a declined side opening restores its files and Plan only in its original pane" {
+    let app = plan_scene(true)
+    app.choose_plan("Side /plan")
+    let s = move app.state
+    s.drafts[1].field.files.push("note")
+    let send = send_action(.Some(1), s.drafts[1].field, "first")
+    let _ = on(mut s, move send, ui.Cmds.new<Msg>())
+    let _ = plan_launch(mut s)
+    assert focus_other(mut s, false)
+    finish_start(mut s, Reply { route: "@launch", ok: true, ticket: "first", next: "new", delivery: "blocked" })
+    let cmds = ui.Cmds.new<Msg>()
+    restore_start(mut s, "first", mut cmds)
+    assert s.opening is .Some && s.drafts[0].field.plan is .None && s.draft.plan is .None
+    assert focus_other(mut s, false)
+    restore_start(mut s, "first", mut cmds)
+    assert s.opening is .None && !ready_side(s, 1)
+    assert s.drafts[1].field.files[0] == "note" && s.drafts[1].field.value() == "Side "
+    resolve_plan(mut s, "new-plan")
+    assert ready_side(s, 1) && s.drafts[1].field.plan is .Some(plan) && plan.ticket == "new-plan"
+}
+
+test "a model without Plan blocks launch until the user removes the staged mode" {
+    let app = plan_scene()
+    app.choose_plan("Keep /plan")
+    let _ = on(mut app.state, .SelectModel { choice: Choice { provider: 0, model: 1 } }, ui.Cmds.new<Msg>())
+    assert !ready_start(app.state)
+    resolve_plan(mut app.state, "")
+    app.scene.invalidate()
+    app.step()
+    let tools = plan_tools()
+    let remove = tools.child("plan").child("button")
+    assert app.scene.a11y.speak(remove).contains("Plan mode unavailable")
+    assert app.scene.a11y.node(tools.child("send").child("button")) is .Some(button) && button.flags & ui.DISABLED != 0
+    app.input(.Key { key: .Enter })
+    assert app.state.opening is .None && app.state.draft.value() == "Keep "
+    assert !begin_opening(mut app.state, Choice { provider: 0, model: 1 }, "first")
+    app.input(.Focus { id: remove })
+    app.input(.Key { key: .Enter })
+    app.step()
+    assert app.scene.focused() == draft_id(.None) && ready_start(app.state)
+    app.input(.Key { key: .Enter })
+    assert app.state.opening is .Some(o) && o.request.model == "two" && o.request.plan_ticket.is_empty()
+}
+
+test "a new project needs its own selection even when it supports Plan" {
+    let app = plan_scene()
+    app.choose_plan("Project /plan")
+    app.state.navigation.projects.push(Project { id: "different", name: "Different" })
+    let _ = on(mut app.state, .Open { menu: .Projects }, ui.Cmds.new<Msg>())
+    let _ = on(mut app.state, .Project { index: .Some(0) }, ui.Cmds.new<Msg>())
+    resolve_plan(mut app.state, "project-specific")
+    app.scene.invalidate()
+    app.step()
+    assert app.state.project == .Some(0) && !ready_start(app.state)
+    app.choose_plan("/plan")
+    app.input(.Key { key: .Enter })
+    assert app.state.opening is .Some(o) && o.request.project == "different" &&
+        o.request.plan_ticket == "project-specific" && o.request.text == "Project "
+}
+
+test "stale choices never consume the token or enable Plan on an unavailable composer" {
+    for change in ["ticket", "generation", "read-only", "preview", "offline", "bots", "disabled", "launch", "next", "preedit"] {
+        let app = plan_scene()
+        app.input(.Commit { text: "/plan" })
+        app.step()
+        let .Some(menu) = launch_skill_menu(app.state, .None, 300.0) else { assert false; return }
+        if change == "ticket" { app.state.inspection.plan_ticket = "replacement" }
+        if change == "generation" { app.state.generation += 1 }
+        if change == "read-only" { app.state.navigation.connection = "read-only" }
+        if change == "preview" { app.state.demonstration = true }
+        if change == "offline" { app.state.discovery = .Offline }
+        if change == "bots" { app.state.bots = true }
+        if change == "disabled" { app.state.inspection.enabled = false }
+        if change == "launch" { app.state.navigation.launch = "" }
+        if change == "next" { app.state.navigation.launch = "next" }
+        if change == "preedit" { app.state.preediting = true }
+        let action = Msg.Skill { key: menu.cursor.key, action: .Insert { invocation: "/plan" } }
+        let _ = on(mut app.state, move action, ui.Cmds.new<Msg>())
+        if change != "ticket" && change != "generation" {
+            assert launch_skill_menu(app.state, .None, 300.0) is .None
+        }
+        assert app.state.draft.value() == "/plan" && app.state.draft.plan is .None && !ready_start(app.state)
+    }
+}
+
+test "a lost or replaced ticket cannot silently submit a staged draft as an ordinary message" {
+    for ticket in ["", "different"] {
+        let app = plan_scene()
+        app.choose_plan("Investigate /plan")
+        let send = send_action(.None, app.state.draft, "first")
+        app.state.inspection.plan_ticket = ticket.clone()
+        assert !ready_start(app.state)
+        let _ = on(mut app.state, move send, ui.Cmds.new<Msg>())
+        assert app.state.opening is .None && app.state.draft.value() == "Investigate "
+    }
+}
+
+test "switching away and back before a parameter read finishes rejects the obsolete reply for the same route" {
+    let s = plan_draft()
+    s.navigation.connection = ""
+    s.draft.insert("/plan")
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut s, requests, replies, false, mut cmds)
+    let .Ok(first) = requests.try_recv() else { assert false; return }
+    assert first.starts_with("@parameters:")
+    let old = plan_reply(s, "obsolete")
+    for model in [1u64, 0u64] {
+        let _ = on(mut s, .SelectModel { choice: Choice { provider: 0, model } }, ui.Cmds.new<Msg>())
+    }
+    assert replies.try_send(move old) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(latest) && latest == first
+    assert launch_skill_menu(s, .None, 300.0) is .None && !parameters_ready(s)
+    assert replies.try_send(plan_reply(s, "fresh")) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    let .Some(menu) = launch_skill_menu(s, .None, 300.0) else { assert false; return }
+    use_skill(mut s, menu.cursor.key, .Insert { invocation: "/plan" }, mut cmds)
+    s.draft.insert("Fresh")
+    let revision = s.draft.revision()
+    start_chat(mut s, revision, "first", mut cmds)
+    assert s.opening is .Some(o) && o.request.plan_ticket == "fresh"
+}
+
+test "returning to New Chat during a pending chat read rechecks the staged draft" {
+    let app = plan_scene()
+    app.choose_plan("Return /plan")
+    let s = move app.state
+    let home = Tab { id: "chat", title: "Other" }
+    s.navigation.workspaces.push(Workspace { id: "other", name: "Other", project: "App", home: .Some(move home) })
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    show_workspace(mut s, 0, .None)
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok("chat")
+    assert s.drafts[0].field.plan is .None
+    let _ = on(mut s, .Compose, ui.Cmds.new<Msg>())
+    assert !ready_start(s) && s.draft.value() == "Return "
+    assert replies.try_send(Reply { route: "chat", ok: true }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(route) && route.starts_with("@parameters:")
+    assert !ready_start(s)
+    assert replies.try_send(plan_reply(s, "returned")) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert ready_start(s)
+    let send = send_action(.None, s.draft, "first")
+    let _ = on(mut s, move send, ui.Cmds.new<Msg>())
+    assert s.opening is .Some(o) && o.request.plan_ticket == "returned" && o.request.text == "Return "
+}
+
+test "a waiting or incompatible parameter reply cannot authorize a command" {
+    let s = plan_draft()
+    s.draft.insert("/plan")
+    request_parameters(mut s, false)
+    let waiting = plan_reply(s, "premature")
+    waiting.waiting = true
+    s.reader.reply = .Some(move waiting)
+    let cmds = ui.Cmds.new<Msg>()
+    finish_parameters(mut s, mut cmds)
+    assert s.inspection.status == .Checking && launch_skill_menu(s, .None, 300.0) is .None
+    request_parameters(mut s, true)
+    let wrong = plan_reply(s, "wrong")
+    wrong.catalog[0].configured = "two"
+    s.reader.reply = .Some(move wrong)
+    finish_parameters(mut s, mut cmds)
+    assert s.inspection.status == .Failed && launch_skill_menu(s, .None, 300.0) is .None
+    assert s.inspection.plan_ticket.is_empty() && s.draft.value() == "/plan"
+}

@@ -39,8 +39,11 @@ fn launch_form(s: State, target: Option<u64>, available: f32, room: f32, passive
     let above = lift + if show_title { caption } else { 0.0f32 }
     let below = spare - lift
     let prefer_above = above >= 12.0 + SKILL_ROW + QUEUE_GAP || above >= below
-    if !passive && width >= 192.0 {
-        layout.skills = launch_skill_menu(s, target, if prefer_above { above } else { below })
+    if !passive && width >= 144.0 {
+        let skills = launch_skill_menu(s, target, if prefer_above { above } else { below })
+        if width >= 192.0 || (skills is .Some(menu) && s.inspection.skills[menu.matches[0]].command) {
+            layout.skills = move skills
+        }
     }
     let offset = if prefer_above && layout.skills is .Some(menu) { above - menu.height() - QUEUE_GAP } else { lift }
     v.spacer("above", .Fill, .Fixed(ui.nonneg_f32(offset)))

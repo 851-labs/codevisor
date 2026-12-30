@@ -1,0 +1,84 @@
+namespace codevisor
+
+struct OpeningPlan {
+    route: str
+    ticket: str = ""
+}
+
+fn offer_opening_plan(mut s: State, ticket: str) {
+    let target = s.active_draft
+    if ticket.is_empty() || !current_opening_scope(s, target) { return }
+    s.inspection.plan_ticket = ticket.clone()
+    s.inspection.plan_launch = s.navigation.launch.clone()
+    let .Some(choice) = s.model else { return }
+    let hint = match s.navigation.catalog[choice.provider].id {
+        "codex" => "Plan with full system access, no command approvals"
+        "claude-code" => "Read and plan before making changes"
+        _ => "Toggle plan mode"
+    }
+    s.inspection.skills.push(ComposerSkill {
+        name: "plan", invocation: "/plan", hint: hint.clone(), command: true
+    })
+    let .Some(plan) = launch_field(s, target).plan else { return }
+    if plan.route != s.inspection.route { return }
+    let next = inspected_plan(s)
+    set_opening_plan(mut s, target, .Some(move next))
+}
+
+fn opening_plan_ready(s: State, target: Option<u64>, field: Prompt) -> bool {
+    let .Some(plan) = field.plan else { return true }
+    !s.inspection.plan_ticket.is_empty() && plan.ticket == s.inspection.plan_ticket &&
+        plan.route == s.inspection.route && current_opening_scope(s, target)
+}
+
+fn toggle_opening_plan(mut s: State, target: Option<u64>, token: ui.doc.Selection, mut cmds: ui.Cmds<Msg>) {
+    if s.inspection.plan_ticket.is_empty() || !current_opening_scope(s, target) { return }
+    let field = launch_field(s, target)
+    let active = field.plan is .Some && opening_plan_ready(s, target, field)
+    let next: Option<OpeningPlan> = if active { .None } else { .Some(inspected_plan(s)) }
+    let before = field.revision()
+    let edit = ui.doc.Edit.Replace { selection: token, text: "" }
+    if target is .Some(i) { s.drafts[i].field.apply(edit) }
+    else { s.draft.apply(edit) }
+    if launch_field(s, target).revision() == before { return }
+    set_opening_plan(mut s, target, move next)
+    focus_edit(mut cmds, draft_id(target))
+}
+
+fn remove_opening_plan(mut s: State, key: SkillKey, mut cmds: ui.Cmds<Msg>) {
+    if !key.opening || !live_opening(s) || s.menu != .Closed || s.drawer != .Closed ||
+        s.preediting || s.prompt_drag is .Some || showing_picture(s) || s.side_scope != key.draft { return }
+    if !editable(s, key.draft, .Some(key.revision)) || (key.draft is .Some && side_index(s) != key.draft) { return }
+    if launch_field(s, key.draft).plan is .None || opening_skill_key(s, key.draft) != key { return }
+    set_opening_plan(mut s, key.draft, .None)
+    focus_edit(mut cmds, draft_id(key.draft))
+}
+
+fn restore_opening_prompt(mut field: Prompt, request: StartRequest) {
+    restore_attachments(mut field, request.text, request.files)
+    if request.plan_ticket.is_empty() { return }
+    let query = ModelQuery {
+        harness: request.harness.clone(), model: request.model.clone()
+        project: request.project.clone(), workspace: request.workspace.clone()
+    }
+    field.plan = .Some(OpeningPlan { route: query.route() })
+    field.epoch += 1
+}
+
+priv fn inspected_plan(s: State) -> OpeningPlan {
+    OpeningPlan {
+        route: s.inspection.route.clone()
+        ticket: s.inspection.plan_ticket.clone()
+    }
+}
+
+priv fn set_opening_plan(mut s: State, target: Option<u64>, move next: Option<OpeningPlan>) {
+    if target is .Some(i) {
+        s.drafts[i].field.plan = move next
+        s.drafts[i].field.epoch += 1
+    } else {
+        s.draft.plan = move next
+        s.draft.epoch += 1
+    }
+    s.inspection.cursor = .None
+}

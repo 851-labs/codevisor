@@ -15,6 +15,7 @@ priv const WARNING_LIMIT: f32 = 220.0
     room: f32
     cancellable: bool
     notice: ComposerNotice
+    plan: PlanChip
 }
 
 @derive(Copy) priv struct ChipSlot {
@@ -35,10 +36,14 @@ fn composer_tools(s: State, field: Prompt, layout: DraftLayout, inset: f32, send
     let actions = composer_actions(s, field, passive)
     let covered = !passive && picker_covers_send(s)
     let available = layout.width - actions.extra_width()
+    let room = ui.nonneg_f32(available - inset * 2.0 - TOOL_BUTTON * 2.0)
+    let notice: ComposerNotice = if passive || layout.skills is .Some { .Hidden } else { actions.notice(s, field, send, covered) }
+    let reserve = if notice is .Warning || missing_draft_files(s) { TOOL_BUTTON * 2.0 } else { HARNESS_WIDTH + TOOL_BUTTON }
+    let plan = plan_chip(s, field, layout.target, passive, room - reserve, mut v)
     let tools = ComposerTools {
-        room: ui.nonneg_f32(available - inset * 2.0 - TOOL_BUTTON * 2.0)
+        room: ui.nonneg_f32(room - plan.space())
         cancellable: !(actions is .Send)
-        notice: if passive || layout.skills is .Some { .Hidden } else { actions.notice(s, field, send, covered) }
+        notice, plan
     }
     v.row("tools", ui.Box { h: .Fixed(TOOL_BUTTON), align: .Center }) { mut v =>
         tools.leading_controls(s, passive, mut v)
@@ -55,12 +60,14 @@ fn composer_tools(s: State, field: Prompt, layout: DraftLayout, inset: f32, send
 priv fn ComposerTools.leading_controls(tools: ComposerTools, s: State, passive: bool, mut v: ui.View<Msg>) {
     if !passive && missing_draft_files(s) {
         recover_files(s, tools.room, mut v)
+        tools.plan.draw(s, mut v)
         return
     }
     if tools.cancellable || tools.notice is .Warning {
         let status = tools.compact_status_width(mut v)
         if tools.room < HARNESS_WIDTH + 2.0 * CHIP_EDGE + status {
             tools.tight_controls(s, status, mut v)
+            tools.plan.draw(s, mut v)
             return
         }
     }
@@ -94,6 +101,7 @@ priv fn ComposerTools.tight_controls(tools: ComposerTools, s: State, status: f32
 fn ComposerTools.chips(tools: ComposerTools, s: State, harness: str, name: str, summary: str, mode: ModelControls, mut v: ui.View<Msg>) {
     if mode == .Session && name.is_empty() {
         let status = tools.status_width(s, tools.room, mut v)
+        tools.plan.draw(s, mut v)
         v.space()
         tools.show_status(s, status, mut v)
         return
@@ -108,6 +116,7 @@ fn ComposerTools.chips(tools: ComposerTools, s: State, harness: str, name: str, 
     v.spacer("after-attach", .Fixed(layout.gap), .Fill)
     layout.model.model_chip(s, icon, name, description, !harness.is_empty(), mode, mut v)
     if layout.parameter.width > 0.0 { layout.parameter.settings_chip(s, effort, mode, mut v) }
+    tools.plan.draw(s, mut v)
     v.space()
     tools.show_status(s, layout.status, mut v)
     v.spacer("before-send", .Fixed(layout.gap), .Fill)

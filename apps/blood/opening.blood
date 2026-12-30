@@ -10,6 +10,7 @@ namespace codevisor
     effort: str
     parameters: Vec<ParameterPick> = []
     @std.Json(omit_empty) skill_ticket: str = ""
+    @std.Json(omit_empty) plan_ticket: str = ""
     text: str
     files: Vec<str> = []
     retry: bool = false
@@ -91,6 +92,9 @@ fn begin_opening(mut s: State, choice: Choice, ticket: str, target: Option<u64> 
     if choice.model >= provider.models.len() { return false }
     if s.effort is .Some(i) && i >= provider.efforts.len() { return false }
     let field = launch_field(s, target)
+    if field.plan is .Some {
+        if s.model != .Some(choice) || ticket != s.navigation.launch || !launch_prompt(s, target, field) { return false }
+    }
     let start = StartRequest {
         ticket: ticket.clone()
         workspace: if target is .Some(i) { s.drafts[i].workspace.clone() } else { "" }
@@ -102,10 +106,12 @@ fn begin_opening(mut s: State, choice: Choice, ticket: str, target: Option<u64> 
         effort: if s.effort is .Some(i) { provider.efforts[i].id.clone() } else { "" }
         parameters: s.parameter_picks.clone()
         skill_ticket: if launch_skill(s, target, field) { s.inspection.skill_ticket.clone() } else { "" }
+        plan_ticket: if field.plan is .Some(plan) { plan.ticket.clone() } else { "" }
         text: field.submission()
         files: field.files.clone()
     }
     stage_send(mut s, ticket, start.text, start.files, true)
+    s.inspection.plan_ticket = ""
     s.opening = .Some(Opening { target, request: move start })
     if target is .Some(i) { s.drafts[i].field = Prompt {} } else { s.draft = Prompt {} }
     true
@@ -126,11 +132,11 @@ fn restore_start(mut s: State, ticket: str, mut cmds: ui.Cmds<Msg>) {
     if browsing(s) && !o.request.files.is_empty() { return }
     let target = o.target
     if !restorable(launch_field(s, target), o.request.text, o.request.files) || preparing_files(s, target) { return }
-    let text = o.request.text.clone()
-    let files = o.request.files.clone()
-    if target is .Some(i) { restore_attachments(mut s.drafts[i].field, text, files) }
-    else { restore_attachments(mut s.draft, text, files) }
+    let request = o.request.clone()
+    if target is .Some(i) { restore_opening_prompt(mut s.drafts[i].field, request) }
+    else { restore_opening_prompt(mut s.draft, request) }
     s.opening = .None
+    if !request.plan_ticket.is_empty() { inspect_parameters(mut s, true) }
     focus_edit(mut cmds, draft_id(target))
 }
 
@@ -185,7 +191,7 @@ fn finish_start(mut s: State, reply: Reply) {
                 route: home.id.clone()
                 workspace: workspace.id.clone()
                 field: move draft
-                delivery: .Some(Outgoing { request: move send, progress })
+                delivery: .Some(Outgoing { request: move send, progress, planned: !o.request.plan_ticket.is_empty() })
             })
             let row = insert_workspace(mut s, workspace, reply.before)
             s.navigation.launch = reply.next.clone()

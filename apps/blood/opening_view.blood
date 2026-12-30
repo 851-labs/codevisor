@@ -28,6 +28,7 @@ fn starting_chat(s: State, o: Opening, available: f32, height: f32, mut v: ui.Vi
                     "project" => "Project is unavailable"
                     "worktree" => "Couldn’t set up a new worktree"
                     "model" => "Check the model and reasoning level"
+                    "mode" => "Couldn’t confirm Plan mode"
                     _ => "Chat didn’t start"
                 }
                 _ => if o.request.run_location == "newWorktree" { "Setting up a new worktree…" } else { "Starting chat…" }

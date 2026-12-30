@@ -243,6 +243,7 @@ async function openClient(
       folders: projects.folders,
       catalog: models.catalog,
       skill: models.skill,
+      plan: models.plan,
       matchesAccount: defaults?.matches,
       get: checkedRead,
       retired: archives.routes,
