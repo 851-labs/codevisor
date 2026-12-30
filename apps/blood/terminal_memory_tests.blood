@@ -1,0 +1,290 @@
+namespace codevisor
+
+priv fn TerminalTest.attach_first(mut t: TerminalTest) needs { HtmlHost } {
+    t.activate()
+    t.answer_console()
+    assert t.console_tick()
+    t.app.state.console.attached = true
+    t.app.state.console.cols = 108
+    t.app.state.console.rows = 42
+}
+
+priv fn TerminalTest.expect_transfer(t: TerminalTest, action: str, visit: u64, serial: u64, key: str) {
+    let .Ok(sent) = t.requests.try_recv() else { assert false; return }
+    assert sent.contains("\"action\":\"${action}\"")
+    assert sent.contains("\"visit\":${visit},\"serial\":${serial},")
+    assert sent.contains("\"key\":\"${key}\"")
+    assert sent.contains("\"focused\":false,\"input\":\"\"")
+}
+
+priv fn TerminalTest.next_console(mut t: TerminalTest, index: u64) needs { HtmlHost } {
+    let shell = Tab { id: "terminal:worker-${index}", kind: "terminal", title: "Worker", terminal_access: true }
+    t.app.state.navigation.workspaces[0].tabs.push(move shell)
+    show_workspace(mut t.app.state, 0, .Some(index))
+    assert !t.console_tick()
+    t.expect_transfer("open", index + 1, 1, "")
+    t.answer_console(1, "ready", index + 1, "worker-${index}")
+    assert t.console_tick()
+    t.app.state.console.attached = true
+}
+
+test "terminal switches restore the same surface with the original size and stream key" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.attach_first()
+        t.next_console(1)
+        assert t.app.state.consoles.parked.len() == 1
+        assert t.app.state.consoles.parked[0].visit == 1
+        t.app.state.navigation.workspaces[0].tabs[0].detail = "Build finished"
+        show_workspace(mut t.app.state, 0, .Some(0))
+        assert t.console_tick()
+        assert t.requests.try_recv() is .Err
+        assert console_current(t.app.state)
+        assert t.app.state.console.attached && t.app.state.console.visit == 1
+        assert t.app.state.console.cols == 108 && t.app.state.console.rows == 42
+        assert !t.console_tick(2)
+        t.expect_transfer("poll", 1, 2, "unique")
+        t.answer_console(2)
+        assert !t.console_tick(3)
+        show_workspace(mut t.app.state, 0, .Some(1))
+        assert t.console_tick(4)
+        assert t.app.state.console.visit == 2 && t.app.state.console.key == "worker-1"
+        assert t.app.state.consoles.parked[0].serial == 2
+    }
+}
+
+test "terminal background work drops focus without sending input and yields to foreground polling" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.attach_first()
+        t.app.state.console.sent_focus = true
+        t.next_console(1)
+        assert !t.console_tick(2)
+        t.expect_transfer("poll", 1, 2, "unique")
+        t.answer_console(2, "ready", 1, "unique", "", true)
+        assert !t.console_tick(3)
+        assert !t.console_tick(20)
+        assert t.requests.try_recv() is .Err
+        assert !t.console_tick(121)
+        t.expect_transfer("poll", 2, 2, "worker-1")
+        t.answer_console(2, "ready", 2, "worker-1", "", true)
+        assert !t.console_tick(122)
+        assert !t.console_tick(123)
+        t.expect_transfer("poll", 1, 3, "unique")
+        t.answer_console(3)
+        assert !t.console_tick(124)
+        assert !t.console_tick(125)
+        t.expect_transfer("poll", 2, 3, "worker-1")
+    }
+}
+
+test "terminal closes exactly the forgotten background stream before opening its replacement" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.attach_first()
+        t.next_console(1)
+        forget_console(mut t.app.state, "w", "terminal:sh")
+        show_workspace(mut t.app.state, 0, .Some(0))
+        assert !t.console_tick(3)
+        t.expect_transfer("close", 1, 2, "unique")
+        t.answer_console(2, "closed")
+        assert !t.console_tick(4)
+        assert t.app.state.consoles.parked.is_empty()
+        assert !t.console_tick(5)
+        t.expect_transfer("open", 3, 1, "")
+        assert t.app.state.consoles.parked.len() == 1
+        assert t.app.state.consoles.parked[0].visit == 2
+    }
+}
+
+test "terminal ignores output after the parked checkout or permission changes" {
+    provide { HtmlHost } {
+        for permission in [false, true] {
+            let t = terminal_scene()
+            defer close_terminal_test(move t)
+            t.attach_first()
+            t.next_console(1)
+            assert !t.console_tick(121)
+            t.expect_transfer("poll", 1, 2, "unique")
+            if permission { t.app.state.navigation.workspaces[0].tabs[0].terminal_access = false }
+            else { t.app.state.navigation.workspaces[0].group_project = "other" }
+            t.answer_console(2, "ready", 1, "unique", "AQAAAAF4")
+            assert !t.console_tick(122)
+            assert !t.app.state.consoles.parked[0].attached
+            assert t.app.state.consoles.parked[0].data.is_empty()
+            assert t.app.state.console.data.is_empty()
+            assert !t.console_tick(123)
+            t.expect_transfer("close", 1, 3, "unique")
+        }
+    }
+}
+
+test "terminal authorization loss retires both background and visible sessions" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.attach_first()
+        t.next_console(1)
+        t.app.state.navigation.connection = "read-only"
+        assert !console_current(t.app.state)
+        assert !t.console_tick(2)
+        t.expect_transfer("close", 1, 2, "unique")
+        t.answer_console(2, "closed")
+        assert !t.console_tick(3)
+        assert !t.console_tick(4)
+        t.expect_transfer("close", 2, 2, "worker-1")
+        t.answer_console(2, "closed", 2, "worker-1")
+        assert t.console_tick(5)
+        assert !t.console_tick(6)
+        assert t.requests.try_recv() is .Err
+        assert t.app.state.consoles.parked.is_empty()
+        assert t.app.state.console.tab.is_empty()
+    }
+}
+
+test "terminal exit stays readable after switching and does not reopen the shell" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.attach_first()
+        t.next_console(1)
+        assert !t.console_tick(121)
+        t.expect_transfer("poll", 1, 2, "unique")
+        t.answer_console(2, "exited")
+        assert !t.console_tick(122)
+        show_workspace(mut t.app.state, 0, .Some(0))
+        assert t.console_tick(123)
+        assert t.app.state.console.status == "exited" && t.app.state.console.visit == 1
+        assert t.app.scene.surface(CONSOLE_SLOT) is .Some
+        assert t.requests.try_recv() is .Err
+    }
+}
+
+test "terminal stream limit does not evict a live shell when another tab is selected" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.attach_first()
+        for i in 1..MAX_CONSOLES { t.next_console(i) }
+        let tab = Tab { id: "terminal:extra", kind: "terminal", title: "Extra", terminal_access: true }
+        t.app.state.navigation.workspaces[0].tabs.push(move tab)
+        show_workspace(mut t.app.state, 0, .Some(MAX_CONSOLES))
+        assert !t.console_tick(5)
+        assert t.requests.try_recv() is .Err
+        assert t.app.state.consoles.parked.len() == MAX_CONSOLES
+        assert t.app.state.console.tab.is_empty()
+        show_workspace(mut t.app.state, 0, .Some(0))
+        assert t.console_tick(6)
+        assert t.app.state.console.visit == 1 && t.app.state.console.key == "unique"
+    }
+}
+
+test "terminal hidden window releases viewers without input and reconnects only when visible" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.attach_first()
+        t.next_console(1)
+        t.app.state.console.sent_focus = true
+        assert !t.console_tick(400, false)
+        t.expect_transfer("poll", 2, 2, "worker-1")
+        t.answer_console(2, "ready", 2, "worker-1")
+        assert !t.console_tick(401, false)
+        assert !t.console_tick(399 + CONSOLE_IDLE_MS, false)
+        assert t.requests.try_recv() is .Err
+        let deadline = 400 + CONSOLE_IDLE_MS
+        assert !t.console_tick(deadline, false)
+        t.expect_transfer("close", 1, 2, "unique")
+        t.answer_console(2, "closed")
+        assert !t.console_tick(deadline + 1, false)
+        assert !t.console_tick(deadline + 2, false)
+        t.expect_transfer("close", 2, 3, "worker-1")
+        t.answer_console(3, "closed", 2, "worker-1")
+        assert t.console_tick(deadline + 3, false)
+        assert !t.console_tick(deadline + 100000, false)
+        assert t.requests.try_recv() is .Err
+        assert t.app.state.consoles.parked.is_empty()
+        assert !t.console_tick(deadline + 100001, true)
+        t.expect_transfer("open", 3, 1, "")
+    }
+}
+
+test "terminal returns from brief occlusion without reopening the stream" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.attach_first()
+        assert !t.console_tick(20, false)
+        assert !t.console_tick(21, true)
+        assert !t.console_tick(20 + CONSOLE_IDLE_MS, false)
+        assert t.requests.try_recv() is .Err
+        assert !t.console_tick(21 + CONSOLE_IDLE_MS, true)
+        t.expect_transfer("poll", 1, 2, "unique")
+    }
+}
+
+test "terminal keeps the lost input warning on the originating tab until explicit reconnect" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.attach_first()
+        assert !console_dispatch(mut t.app.state, t.requests, "poll", true, "cGFzdGU=")
+        assert t.requests.try_recv() is .Ok(id) && id.contains("cGFzdGU=")
+        let shell = Tab { id: "terminal:worker", kind: "terminal", title: "Worker", terminal_access: true }
+        t.app.state.navigation.workspaces[0].tabs.push(move shell)
+        show_workspace(mut t.app.state, 0, .Some(1))
+        assert t.replies.try_send(Reply { route: CONSOLE_ROUTE, ok: false }) is .Ok
+        assert t.console_tick()
+        assert !t.console_tick()
+        t.expect_transfer("open", 2, 1, "")
+        t.answer_console(1, "ready", 2, "worker")
+        assert t.console_tick()
+        t.app.state.console.attached = true
+        show_workspace(mut t.app.state, 0, .Some(0))
+        assert t.console_tick()
+        assert t.app.state.console.status == "unconfirmed" && !t.app.state.console.attached
+        assert t.requests.try_recv() is .Err
+        t.click(center_id().child("console").child("status").child("reconnect"))
+        assert !t.console_tick()
+        t.expect_transfer("open", 3, 1, "")
+    }
+}
+
+test "terminal polling services an overdue parked session before taking more input" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.attach_first()
+        t.next_console(1)
+        t.app.state.console.focused = true
+        t.app.state.console.sent_focus = true
+        let now = 121 + CONSOLE_FAIR_MS
+        assert !t.console_tick(now)
+        t.expect_transfer("poll", 1, 2, "unique")
+        assert t.app.state.consoles.yield_to_front
+        t.answer_console(2, "ready", 1, "unique", "", true)
+        assert !t.console_tick(now + 1)
+        assert !console_dispatch(mut t.app.state, t.requests, "poll", true, "YQ==")
+        assert !t.app.state.consoles.yield_to_front
+        assert t.requests.try_recv() is .Ok(q) && q.contains("worker-1") && q.contains("YQ==")
+    }
+}
+
+test "terminal makes room at capacity by retiring an exited display only" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.attach_first()
+        for i in 1..MAX_CONSOLES { t.next_console(i) }
+        t.app.state.consoles.parked[3].status = "exited"
+        t.next_console(MAX_CONSOLES)
+        assert t.app.state.consoles.parked.len() == MAX_CONSOLES - 1
+        for page in t.app.state.consoles.parked {
+            assert page.visit != 4 && page.attached && page.status == "ready"
+        }
+        assert t.app.state.console.visit == MAX_CONSOLES + 1
+    }
+}

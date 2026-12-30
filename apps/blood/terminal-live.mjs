@@ -4,6 +4,9 @@ import { randomUUID } from "node:crypto"
 import { terminalStream } from "./terminal-stream.mjs"
 
 const route = "@terminal-live"
+const maxStreams = 8
+const idleTimeout = 45000
+const checkInterval = 1500
 const failed = { route, ok: false }
 const fields = ["action", "tab", "visit", "serial", "key", "cols", "rows", "focused", "input"]
 
@@ -89,82 +92,129 @@ function result(session, status, data = "", more = false) {
   }
 }
 
-export function liveTerminal(connection, owners, verify, attach) {
-  let active
+export function liveTerminal(connection, owners, verify, attach, onVisit) {
+  const sessions = new Map()
+  let foreground
   let busy = false
   let lastVisit = 0
 
-  function end() {
-    if (!active) return
-    clearTimeout(active.expiry)
-    active.stream.close()
-    active = undefined
+  function end(session) {
+    if (sessions.get(session.tab) !== session) return
+    sessions.delete(session.tab)
+    if (foreground === session) foreground = undefined
+    clearTimeout(session.expiry)
+    session.stream.close()
   }
 
-  connection.signal.addEventListener("abort", end, { once: true })
+  function closeAll() {
+    for (const session of sessions.values()) end(session)
+  }
 
-  async function start(message) {
-    const { tab, visit, serial, cols, rows, focused } = message
+  connection.signal.addEventListener("abort", closeAll, { once: true })
+
+  function checkOwner(tab, owner) {
+    connection.signal.throwIfAborted()
+    if (owners.get(tab) !== owner) throw new Error("Terminal changed")
+  }
+
+  function checkSession(session) {
+    checkOwner(session.tab, session.owner)
+    if (sessions.get(session.tab) !== session) throw new Error("Terminal closed")
+  }
+
+  async function current(session) {
+    checkSession(session)
+    await verify(session.tab, session.owner)
+    checkSession(session)
+  }
+
+  async function start({ tab, visit, serial }) {
     const owner = owners.get(tab)
-    if (!owner || visit <= lastVisit) return failed
+    const replaced = sessions.get(tab)
+    if (!owner || visit <= lastVisit) return undefined
+    if (!replaced && sessions.size >= maxStreams) return undefined
     lastVisit = visit
-    end()
+    if (replaced) end(replaced)
+
     await verify(tab, owner)
+    checkOwner(tab, owner)
     const target = await attach(owner)
     await verify(tab, owner)
-    connection.signal.throwIfAborted()
-    const key = randomUUID()
-    const current = async () => {
-      if (owners.get(tab) !== owner || active?.key !== key) throw new Error("Terminal changed")
-      await verify(tab, owner)
-      if (active?.key !== key) throw new Error("Terminal closed")
+    checkOwner(tab, owner)
+
+    const session = { tab, owner, key: randomUUID(), visit, serial, checked: 0 }
+    session.stream = terminalStream(connection, target, () => current(session))
+    sessions.set(tab, session)
+    return session
+  }
+
+  function hide(session) {
+    session.stream.focus(false)
+    if (foreground === session) foreground = undefined
+  }
+
+  async function verifyForeground(previous) {
+    try {
+      await current(previous)
+    } catch {
+      end(previous)
     }
-    const stream = terminalStream(connection, target, current)
-    active = { tab, key, visit, serial, stream, current, cols, rows, focused, checked: 0 }
-    stream.resize(cols, rows)
-    stream.focus(focused)
-    await stream.connect()
-    active.expiry = setTimeout(end, 45000).unref()
-    return drain(active)
+  }
+
+  async function configure(session, { action, cols, rows, focused }) {
+    const opening = action === "open"
+    const resized = session.cols !== cols || session.rows !== rows
+    const gainingFocus = focused && foreground !== session
+    const hiding = !focused && (opening || foreground === session)
+    if (!resized && !gainingFocus && !hiding) return
+
+    if (!opening) await current(session)
+    if (gainingFocus && foreground && streamReady(session)) await verifyForeground(foreground)
+    checkSession(session)
+    if (!streamReady(session)) return
+
+    if (gainingFocus && foreground) hide(foreground)
+    if (hiding) hide(session)
+    if (resized) session.stream.resize(cols, rows)
+    if (gainingFocus) {
+      session.stream.focus(true)
+      foreground = session
+    }
+    Object.assign(session, { cols, rows })
   }
 
   async function drain(session) {
     const { frames, status, more } = session.stream.drain()
     if (status !== "ready" && status !== "exited") {
-      end()
+      end(session)
       return result(session, "failed")
     }
     const now = performance.now()
-    if (frames.length || now - session.checked >= 1500) {
-      await session.current()
+    if (frames.length || now - session.checked >= checkInterval) {
+      await current(session)
       session.checked = now
     }
     const done = status === "exited" && !more
-    if (done) end()
+    if (done) end(session)
     return result(session, done ? "exited" : "ready", encode(frames), more)
   }
 
   async function update(session, message) {
-    const { action, bytes, serial, cols, rows, focused } = message
+    const { action, bytes, serial } = message
     session.serial = serial
     if (action === "close") {
-      end()
+      end(session)
       return result(session, "closed")
     }
-    session.expiry.refresh()
-    const resized = session.cols !== cols || session.rows !== rows
-    const changed = session.focused !== focused
-    if (resized || changed) {
-      await session.current()
-      if (changed && !focused) session.stream.focus(false)
-      if (resized) session.stream.resize(cols, rows)
-      if (changed && focused) session.stream.focus(true)
-      Object.assign(session, { cols, rows, focused })
-    }
+
+    checkSession(session)
+    clearTimeout(session.expiry)
+    session.expiry = setTimeout(end, idleTimeout, session).unref()
+    await configure(session, message)
     if (bytes.length) {
       const status = await transmit(session.stream, bytes, action !== "reply")
       if (status !== "sent") {
-        end()
+        end(session)
         return result(session, status)
       }
     }
@@ -180,23 +230,37 @@ export function liveTerminal(connection, owners, verify, attach) {
       return failed
     }
     if (!message) return failed
+
     busy = true
+    let session
     try {
-      if (message.action === "open") return await start(message)
-      if (
-        !active ||
-        active.key !== message.key ||
-        active.visit !== message.visit ||
-        active.tab !== message.tab ||
-        message.serial !== active.serial + 1
-      )
-        return failed
-      return await update(active, message)
+      if (message.action === "open") {
+        session = await start(message)
+        if (!session) return failed
+        await session.stream.connect()
+      } else {
+        session = sessions.get(message.tab)
+        if (!matches(session, message)) return failed
+      }
+      onVisit?.(message)
+      return await update(session, message)
     } catch {
-      end()
+      if (session) end(session)
       return result(message, message.bytes.length ? "unconfirmed" : "changed")
     } finally {
       busy = false
     }
   }
+}
+
+function streamReady(session) {
+  return session.stream.drain(0).status === "ready"
+}
+
+function matches(session, message) {
+  return (
+    session?.key === message.key &&
+    session.visit === message.visit &&
+    session.serial + 1 === message.serial
+  )
 }

@@ -60,6 +60,7 @@ struct State {
     pulse: SidebarPulse = SidebarPulse {}
     browser: BrowserPane = BrowserPane {}
     console: ConsolePane = ConsolePane {}
+    consoles: ConsoleSessions = ConsoleSessions {}
     terminal: TerminalView = TerminalView {}
     idle: IdleChats = IdleChats {}
     skill_request: Option<SkillRequest> = .None

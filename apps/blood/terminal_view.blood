@@ -47,7 +47,7 @@ fn terminal_id(s: State) -> view str from { s } {
     let w = s.navigation.workspaces[i]
     if w.archived || j >= w.tabs.len() { return "" }
     let tab = w.tabs[j]
-    if !tab.terminal_access || tab.kind != "terminal" || !tab.id.starts_with("terminal:") { return "" }
+    if !tab.terminal_access || tab.unsupported || tab.kind != "terminal" || !tab.id.starts_with("terminal:") { return "" }
     tab.id
 }
 
