@@ -24,6 +24,7 @@ const StoredSandbox = Schema.Struct({
     })
   ),
   checkpointAt: Schema.optional(Schema.Number),
+  sharedAccountsVersion: Schema.optional(Schema.String),
   replacingDevice: Schema.optional(Schema.String),
   previousDeviceIds: Schema.optional(Schema.Array(Schema.String)),
   provisionId: Schema.optional(Schema.String),

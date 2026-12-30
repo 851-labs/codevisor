@@ -1,6 +1,7 @@
 import type { Sandbox } from "@codevisor/api"
 import { pauseAfterMs, type SandboxProvider } from "@codevisor/sandboxes/core"
 
+import { refreshSharedAccounts } from "./account-sync.js"
 import { messageOf } from "./errors.js"
 import { connectFor, type ManagerDeps } from "./manager-deps.js"
 import { startSandbox, stopSandbox } from "./power.js"
@@ -112,6 +113,7 @@ export const tendSandbox = async (
     lastActive > timeOf(sandbox.lastActiveAt)
       ? { ...sandbox, lastActiveAt: new Date(lastActive).toISOString() }
       : sandbox
+  if (status.state === "running") noted = await refreshSharedAccounts(deps, noted, reach)
   if (noted !== sandbox) await deps.records.put(noted)
   if (!sandbox.runner && activity.lastChat > (noted.checkpointAt ?? 0)) {
     try {

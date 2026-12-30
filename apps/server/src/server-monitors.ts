@@ -1,3 +1,5 @@
+import { SHARED_ACCOUNTS_NAMESPACE } from "@codevisor/api"
+
 import { startWorkspaceGitMonitor, type WorkspaceGitMonitor } from "./infra/workspace-git.js"
 import { workspaceGitCheckout } from "./server-context.js"
 import type {
@@ -21,6 +23,15 @@ export const startWorkspaceGitMonitorIfEnabled = (
     pullRequestOf: services.checkouts.findPullRequest
   })
 }
+
+export const subscribeEnvironmentUploads = (
+  services: CodevisorServerServices,
+  fanout: EventFanout
+) =>
+  fanout.subscribe(({ kind, subjectId }) => {
+    const accountsChanged = kind === "sync.changed" && subjectId === SHARED_ACCOUNTS_NAMESPACE
+    if (accountsChanged || kind.startsWith("project.")) services.sandboxes?.environmentChanged?.()
+  })
 
 export const subscribeSessionActivity = (
   config: CodevisorServerConfig,

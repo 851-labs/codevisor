@@ -281,7 +281,7 @@ export const startSandboxes = (
     bindEvents: (publish) => {
       events.publish = publish
     },
-    projectsChanged: () => environmentUpload?.nudge(),
+    environmentChanged: () => environmentUpload?.nudge(),
     start: () => {
       if (!cloudGuest)
         environmentUpload = scheduleEnvironmentUpload(

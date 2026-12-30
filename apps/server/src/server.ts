@@ -74,6 +74,7 @@ import type {
 import {
   startSharedAccountSweep,
   startWorkspaceGitMonitorIfEnabled,
+  subscribeEnvironmentUploads,
   subscribeSessionActivity
 } from "./server-monitors.js"
 import { handleRequest } from "./server-router.js"
@@ -167,9 +168,7 @@ export const makeCodevisorServerApp = (
   const unsubscribeUsageHoldRelease = fanout.subscribe(
     makeUsageHoldReleaseListener(services, fanout, routeState, config.id)
   )
-  const unsubscribeProjectUploads = fanout.subscribe((event) => {
-    if (event.kind.startsWith("project.")) services.sandboxes?.projectsChanged?.()
-  })
+  const unsubscribeEnvironmentUploads = subscribeEnvironmentUploads(services, fanout)
   const remoteCreators = makeRemoteCreatorEvents(services, config.id, fleetLinkFor(services))
   const outbox = makeSessionEventOutbox(services, fanout, routeState, config.id)
   const deferredArchives = startDeferredArchives({ services, fanout, config, turns: routeState })
@@ -321,7 +320,7 @@ export const makeCodevisorServerApp = (
       unsubscribeTurns()
       unsubscribeBotConversations()
       unsubscribeUsageHoldRelease()
-      unsubscribeProjectUploads()
+      unsubscribeEnvironmentUploads()
       unsubscribeSessionEvents()
       stopPlugins()
       unsubscribeJobEvents?.()

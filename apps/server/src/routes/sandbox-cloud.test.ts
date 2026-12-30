@@ -1,9 +1,10 @@
 import type { Sandbox } from "@codevisor/api"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { CloudSandboxError } from "../infra/cloud-sandbox-client.js"
 import { sandboxHarness } from "../infra/sandbox-test-support.js"
-import { jsonRequest, startWithApp } from "../test-support.js"
+import { makeEventFanout } from "../server-context.js"
+import { jsonRequest, run, startWithApp } from "../test-support.js"
 import type { CloudSandboxes } from "./sandboxes.js"
 
 const record = (id: string, provider: Sandbox["provider"]): Sandbox => ({
@@ -42,6 +43,52 @@ const serverWith = async (cloud: CloudSandboxes) => {
 }
 
 describe("a machine passing cloud sandboxes through to Codevisor Cloud", () => {
+  it("requests an environment upload when a shared login changes, ignoring repeated syncs", async () => {
+    const { services, machines, catalog } = await sandboxHarness()
+    const environmentChanged = vi.fn()
+    const fanout = await run(makeEventFanout)
+    const server = await startWithApp(
+      {
+        ...services,
+        sandboxes: { sandboxes: machines, catalog, environmentChanged }
+      },
+      fanout
+    )
+    const published = Promise.withResolvers<void>()
+    let changes = 0
+    const unsubscribe = fanout.subscribe((event) => {
+      if (
+        event.kind === "sync.changed" &&
+        event.subjectId === "harness-shared-accounts" &&
+        ++changes === 2
+      )
+        published.resolve()
+    })
+    const sync = (wallMs: number) =>
+      jsonRequest(server, "/v1/sync/harness-shared-accounts", {
+        method: "PUT",
+        body: JSON.stringify({
+          entries: [
+            {
+              key: "shared-claude",
+              value: {
+                harnessId: "claude-code",
+                credential: { id: "claude-credential-" + wallMs, key: "k".repeat(43) }
+              },
+              timestamp: { wallMs, counter: 0, deviceId: "mac" }
+            }
+          ]
+        })
+      })
+
+    expect((await sync(1)).status).toBe(200)
+    expect((await sync(1)).status).toBe(200)
+    expect((await sync(2)).status).toBe(200)
+    await published.promise
+    unsubscribe()
+    expect(environmentChanged).toHaveBeenCalledTimes(2)
+  })
+
   it("lists the cloud's sandboxes beside its own and the ones still waiting to move", async () => {
     const { cloud } = fakeCloud((_method, path) =>
       path === "/api/sandboxes" ? [record("in-cloud", "daytona"), record("waiting", "daytona")] : {}
