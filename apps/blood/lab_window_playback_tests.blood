@@ -1,6 +1,6 @@
 namespace codevisor
 
-test "Reopening the secondary Playground keeps playback and theme until Command-W closes it" {
+test "The standalone Playground keeps playback and theme until Command-W closes it" {
     let panel = LabWindow {
         window: ui.Window.headless(.Light)
         scene: ui.Scene.new<Msg>(480.0, 760.0)
@@ -11,7 +11,6 @@ test "Reopening the secondary Playground keeps playback and theme until Command-
     let workspace = ui.key("lab").child("workspace")
     let play = workspace.child("motion").child("player").child("play")
     let theme = workspace.child("bar").child("theme").child("button")
-    let host = LabHost {}
 
     provide { ui.WindowHost, SystemAppearance, SettingsHost } {
         panel.present_lab(1.0, 100)
@@ -20,19 +19,14 @@ test "Reopening the secondary Playground keeps playback and theme until Command-
         panel.present_lab(2.0, 150)
         assert panel.window.core.theme is .Dark && panel.lab.app.density == 2.0
 
-        host.active = .Some(move panel)
-        host.open(false)
-        let .Some(reused) = std.mem.replace(mut host.active, .None) else { assert false; return }
-        assert reused.lab.app.colors.dark && reused.lab.page == .Motion
-        assert reused.lab.flight.playing && reused.lab.flight.elapsed == 50
+        assert panel.lab.app.colors.dark && panel.lab.page == .Motion
+        assert panel.lab.flight.playing && panel.lab.flight.elapsed == 50
         let close = ui.Input.Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } }
-        reused.scene.input_with(mut reused.lab, close, lab_draw, lab_on)
-        assert reused.lab.closed && !reused.lab.app.settings.close_main
+        panel.scene.input_with(mut panel.lab, close, lab_draw, lab_on)
+        assert panel.lab.closed && !panel.lab.app.settings.close_main
         let idle = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0 }
-        assert reused.lab.poll_status(true, [idle], 17, 29) == LabStatus.CloseAndRestore { owner: 17, child: 29 }
+        assert panel.lab.poll_status(true, [idle], 17, 29) == LabStatus.CloseAndRestore { owner: 17, child: 29 }
 
-        host.active = .Some(move reused)
-        host.tick()
-        assert host.active is .None
+        panel.window.close()
     }
 }

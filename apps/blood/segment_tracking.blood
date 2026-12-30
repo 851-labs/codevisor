@@ -1,5 +1,8 @@
 namespace codevisor
 
+@derive(Copy) struct SelectionGrab { origin: f32, center: f32 }
+const LENS_SETTLE: motion.Spring = motion.Spring { duration: 0.3, bounce: 0.0 }
+
 @derive(Copy, Eq) struct SegmentSample {
     owner: ui.Id
     event: ui.DragEvent

@@ -2,11 +2,9 @@ namespace codevisor
 
 priv const LENS_RAISE: motion.Spring = motion.Spring { duration: 0.25, bounce: 0.0 }
 priv const LENS_SEEK: motion.Spring = motion.Spring { duration: 0.35, bounce: 0.0 }
-const LENS_SETTLE: motion.Spring = motion.Spring { duration: 0.3, bounce: 0.0 }
 priv const LENS_OVERSCAN: f32 = 16.0
 
 @derive(Copy) struct LensPreferences { reduced: bool, opaque: bool }
-@derive(Copy) struct SelectionGrab { origin: f32, center: f32 }
 @derive(Copy) struct SelectionLens {
     center: f32
     lift: f32
