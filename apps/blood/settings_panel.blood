@@ -1,6 +1,7 @@
 namespace codevisor
 
 @derive(std.Json) struct PageButton {
+    plugin_login: bool = false
     plugin_terms: bool = false
     plugin_guide: str = ""
     manifest: str = ""
@@ -64,6 +65,7 @@ namespace codevisor
 
 struct PanelFlow {
     guide_link: str = ""
+    login_requested: bool = false
     terms: bool = false
     watch: SettingsWatch = SettingsWatch {}
     page: Option<SettingsPanel> = .None
@@ -216,6 +218,7 @@ fn run_panel_button(mut s: State, generation: u64, id: u64, confirmed: bool) {
         let omit = page.tab == "plugins" && !item.writing && field.key == "email"
         request.fields.push(PageValue { key: field.key.clone(), value: if omit { "" } else { value.clone() } })
     }
+    let login = item.plugin_login && confirmed && item.writing && page.tab == "plugins"
     s.settings.revision += 1
     s.settings.server.flow.error = ""
     if !confirmed && !item.confirm.is_empty() {
@@ -239,6 +242,7 @@ fn run_panel_button(mut s: State, generation: u64, id: u64, confirmed: bool) {
     }
     s.settings.server.flow.request = "@settings-panel:${data}"
     s.settings.server.flow.writing = item.writing
+    s.settings.server.flow.login_requested = login
     s.settings.server.queued = true
     s.settings.server.dispatch = true
 }
@@ -253,6 +257,7 @@ fn panel_failure(mut settings: SettingsState) {
     settings.server.flow.task = ""
     settings.server.flow.request = ""
     settings.server.flow.writing = false
+    settings.server.flow.login_requested = false
     settings.revision += 1
 }
 
@@ -275,11 +280,13 @@ fn panel_result(mut settings: SettingsState, move reply: Reply, mut cmds: ui.Cmd
     }
     if !task.is_empty() && reply.panel is .Some(page) && page.tab == panel_route(settings) &&
         !page.token.is_empty() && page.fields.len() <= 12 && !page.title.is_empty() {
+        let login = plugin_handoff(settings, page, reply)
         if !reply.voice_clip.is_empty() && settings.history.current == .Voice && settings.server.flow.writing &&
             settings.server.voice_enabled && reply.voice_clip.len() <= 960060 {
             settings.voice.clip = move reply.voice_clip
         }
         install_settings_panel(mut settings, page.clone())
+        settings.server.flow.guide_link = move login
     } else { panel_failure(mut settings) }
 }
 

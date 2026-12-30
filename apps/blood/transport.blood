@@ -426,7 +426,8 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
         settings_poll(mut panel, mut state, host, mut events)
         if !state.settings.server.flow.guide_link.is_empty() {
             let address = std.mem.replace(mut state.settings.server.flow.guide_link, "")
-            if !system_web_link(address) {
+            if state.settings.visible && !state.settings.dismiss && !state.demonstration && !browsing(state) &&
+                state.navigation.settings_write && state.settings.history.current == .Plugins && !system_web_link(address) {
                 state.settings.server.flow.error = "Couldn’t open the setup page in your browser."
                 panel.scene.invalidate()
             }

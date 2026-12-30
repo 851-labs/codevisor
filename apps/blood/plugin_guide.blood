@@ -73,3 +73,23 @@ fn plugin_step(mut flow: PanelFlow, item: PageButton) {
     let path = if item.plugin_guide == "google-verify" { "signinoptions/twosv" } else { "apppasswords" }
     flow.guide_link = "https://myaccount.google.com/${path}?authuser=${email}"
 }
+
+fn plugin_handoff(settings: SettingsState, page: SettingsPanel, reply: Reply) -> str {
+    let server = settings.server
+    if !settings.visible || settings.dismiss || !server.connected || server.discard ||
+        settings.history.current != .Plugins || server.target != .Plugins || !server.flow.writing ||
+        !server.flow.login_requested || server.flow.watch.running || page.tab != "plugins" ||
+        !page.back || !page.fields.is_empty() || !page.actions.is_empty() || page.watch_ms != 2000 { return "" }
+    let ticket = reply.plugin_ticket
+    let port = reply.plugin_port
+    if port < 1 || port > 65535 || ticket.len() != 36 || ticket.byte(14) != '4' { return "" }
+    let variant = ticket.byte(19)
+    if variant != '8' && variant != '9' && variant != 'a' && variant != 'b' { return "" }
+    for i in 0..ticket.len() {
+        let c = ticket.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != '-' { return "" }
+        } else if !std.text.is_ascii_digit(c) && (c < 'a' || c > 'f') { return "" }
+    }
+    "http://127.0.0.1:${port}/v1/sign-in/${ticket}"
+}

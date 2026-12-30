@@ -1,0 +1,94 @@
+namespace codevisor
+
+priv const PLUGIN_SHEET_TICKET: str = "42fe1c2a-7101-4ab3-b1c7-e0bc4a9d7761"
+
+priv fn sign_in_state() -> State {
+    let s = plugin_form()
+    s.settings.visible = true
+    install_settings_panel(mut s.settings, SettingsPanel {
+        tab: "plugins", title: "Notebooks", token: "initial", back: true
+        actions: [PageButton { id: 1, title: "Sign In…", confirm: "Use your browser?", writing: true, plugin_login: true }]
+    })
+    move s
+}
+
+priv fn request_sign_in(mut s: State) {
+    let generation = s.settings.server.flow.generation
+    run_panel_button(mut s, generation, 1, false)
+    assert !s.settings.server.flow.login_requested && s.settings.server.flow.guide_link.is_empty()
+    run_panel_button(mut s, generation, 1, true)
+    assert s.settings.server.flow.login_requested && s.settings.server.flow.writing
+    s.settings.server.queued = false
+    s.settings.server.flow.task = "opening"
+}
+
+priv fn sign_in_reply(ticket: str = PLUGIN_SHEET_TICKET, port: u64 = 8822) -> Reply {
+    Reply {
+        route: "@settings-panel", key: "opening", ok: true, plugin_ticket: ticket.clone(), plugin_port: port
+        panel: .Some(SettingsPanel { tab: "plugins", token: "wait", title: "Sign in to Notebooks", back: true, watch_ms: 2000 })
+    }
+}
+
+test "plugin sign-in opens one local handoff after confirmation and checks the visible waiting page" {
+    let s = sign_in_state()
+    request_sign_in(mut s)
+    let cmds = ui.Cmds.new<Msg>()
+    panel_result(mut s.settings, sign_in_reply(), mut cmds)
+    assert s.settings.server.flow.guide_link == "http://127.0.0.1:8822/v1/sign-in/${PLUGIN_SHEET_TICKET}"
+    assert !s.settings.server.flow.login_requested && settings_watch_allowed(s.settings)
+    s.settings.server.flow.guide_link = ""
+    watch_settings(mut s, 50, true)
+    watch_settings(mut s, 2049, true)
+    assert !s.settings.server.queued
+    watch_settings(mut s, 2050, true)
+    assert s.settings.server.queued
+    assert s.settings.server.flow.request.contains("watch")
+    s.settings.server.queued = false
+    s.settings.server.flow.task = "opening"
+    panel_result(mut s.settings, sign_in_reply(), mut cmds)
+    assert s.settings.server.flow.guide_link.is_empty()
+}
+
+test "plugin sign-in requires a matching task, an active sheet and a confirmed login" {
+    for i in 0..8 {
+        let s = sign_in_state()
+        request_sign_in(mut s)
+        if i == 0 { s.settings.visible = false }
+        if i == 1 { s.settings.dismiss = true }
+        if i == 2 { s.settings.server.discard = true }
+        if i == 3 { s.settings.server.flow.task = "later" }
+        if i == 4 { s.settings.server.flow.login_requested = false }
+        if i == 5 { s.settings.server.flow.writing = false }
+        if i == 6 { s.settings.history.current = .Account }
+        if i == 7 { s.settings.server.connected = false }
+        let cmds = ui.Cmds.new<Msg>()
+        panel_result(mut s.settings, sign_in_reply(), mut cmds)
+        assert s.settings.server.flow.guide_link.is_empty()
+    }
+}
+
+test "plugin sign-in rejects invalid ticket characters, port bounds and the wrong version" {
+    for reply in [
+        sign_in_reply(""), sign_in_reply("https://example.invalid/path")
+        sign_in_reply("42fe1c2a-7101-4ab3-b1c7-e0bc4a9d776/")
+        sign_in_reply("42fe1c2a-7101-4ab3-b1c7-e0bc4a9d776?")
+        sign_in_reply("42fe1c2a-7101-2ab3-b1c7-e0bc4a9d7761")
+        sign_in_reply("42fe1c2a-7101-4ab3-a日7-e0bc4a9d776")
+        sign_in_reply(PLUGIN_SHEET_TICKET, 0), sign_in_reply(PLUGIN_SHEET_TICKET, 65536)
+    ] {
+        let s = sign_in_state()
+        request_sign_in(mut s)
+        let cmds = ui.Cmds.new<Msg>()
+        panel_result(mut s.settings, reply.clone(), mut cmds)
+        assert s.settings.server.flow.guide_link.is_empty()
+    }
+}
+
+test "read-only plugin settings reject injected sign-in actions" {
+    let s = sign_in_state()
+    s.navigation.connection = "read-only"
+    let generation = s.settings.server.flow.generation
+    run_panel_button(mut s, generation, 1, false)
+    run_panel_button(mut s, generation, 1, true)
+    assert !profile_queued(s) && s.settings.server.flow.ask is .None
+}
