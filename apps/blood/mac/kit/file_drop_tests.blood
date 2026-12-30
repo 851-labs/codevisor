@@ -1,0 +1,211 @@
+namespace codevisor
+
+priv fn file_drop_scene(move state: State, enabled: bool = true) -> SidebarTest {
+    state.attachments.enabled = enabled
+    let app = SidebarTest { state: move state, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn dragged_file(kind: ui.ParcelKind, name: str, state: ui.ParcelState = .Ready) -> ui.Parcel {
+    ui.Parcel { kind, state, source: "file:/samples/$name", name: name.clone() }
+}
+
+priv fn SidebarTest.file_event(mut app: SidebarTest, phase: u32, id: ui.Id) {
+    let frame = app.rect(id)
+    assert frame.w > 0.0 && frame.h > 0.0
+    let x = frame.x + frame.w * 0.5
+    let y = frame.y + frame.h * 0.5
+    let event = ui.engine.HostEvent {
+        kind: ui.engine.EV_DROP, mods: phase, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: 0u64
+    }
+    assert ui.engine.dispatch_host_event_with(event, mut app.scene, mut app.state, draw, on)
+    app.redraw()
+}
+
+priv fn SidebarTest.hover_files(mut app: SidebarTest, id: ui.Id) {
+    app.file_event(ui.engine.DROP_OVER, id)
+    assert app.scene.drops.over == center_id() && app.scene.slab.v.drop_owner == center_id()
+    let drop = pane_group_id().child("selected").child("drop")
+    let pane = app.rect(center_id())
+    assert app.rect(drop) == pane
+    let border = app.rect(drop.child("target"))
+    assert border.y >= pane.y + chat_top(app.state) + 16.0
+    let label = app.rect(drop.child("target").child("title"))
+    assert label.w > 0.0 && label.h > 0.0
+    assert label.x >= pane.x && label.x + label.w <= pane.x + pane.w
+    assert label.y >= pane.y && label.y + label.h <= pane.y + pane.h
+    assert app.state.attachments.batch is .None
+}
+
+priv fn SidebarTest.land_files(mut app: SidebarTest, id: ui.Id, target: Option<u64>, paths: Vec<str>) {
+    app.file_event(ui.engine.DROP_LAND, id)
+    assert app.scene.drops.over.is_none() && app.scene.slab.v.drop_owner.is_none()
+    let .Some(batch) = app.state.attachments.batch else { assert false; return }
+    assert batch.target == target && app.state.attachments.owner == target
+    assert !batch.choose && !batch.clipboard && batch.paths == paths
+    assert stage_command(app.state.attachments) is .Some(command) && command.path == paths[0]
+}
+
+priv fn SidebarTest.expect_file_refusal(mut app: SidebarTest, id: ui.Id) {
+    app.scene.carry([dragged_file(.Text, "notes.txt", .Listed)])
+    app.file_event(ui.engine.DROP_OVER, id)
+    assert app.scene.drops.over.is_none() && app.scene.slab.v.drop_owner.is_none()
+    assert app.state.attachments.batch is .None
+    app.scene.carry([dragged_file(.Text, "notes.txt")])
+    app.file_event(ui.engine.DROP_LAND, id)
+    assert app.state.attachments.batch is .None && app.state.attachments.cards.is_empty()
+    assert app.state.attachments.owner is .None && app.state.attachments.warning.is_empty()
+    assert app.state.draft.files.is_empty()
+}
+
+test "file drops on the launcher preserve the full UTF-8 path and draft selection" {
+    let s = picker_sample()
+    s.draft.select(2, 7)
+    s.drafts.push(ChatDraft { route: "previous" })
+    s.attachments.owner = .Some(0)
+    s.attachments.warning = "Previous attachment failed"
+    let app = file_drop_scene(move s)
+    let field = draft_id(.None)
+    app.scene.carry([dragged_file(.Text, "Résumé 🌿 #1.md", .Listed)])
+    app.hover_files(center_id().child("above"))
+    app.hover_files(field)
+    assert app.state.attachments.owner == .Some(0) && app.state.attachments.warning == "Previous attachment failed"
+    app.scene.carry([dragged_file(.Text, "Résumé 🌿 #1.md")])
+    app.land_files(field, .None, ["/samples/Résumé 🌿 #1.md"])
+    assert app.state.draft.value() == "Keep this" && app.state.draft.selected() == "ep th"
+    assert app.state.attachments.warning.is_empty()
+}
+
+test "file drops accept ten files in one batch and warn only for overflow" {
+    for overflow in [false, true] {
+        let app = file_drop_scene(picker_sample())
+        let items: Vec<ui.Parcel> = [dragged_file(.Image, "map.png"), dragged_file(.Other, "plan.pdf")]
+        let paths: Vec<str> = ["/samples/map.png", "/samples/plan.pdf"]
+        for i in 0..8u64 {
+            items.push(dragged_file(.Text, "note-${i}.txt"))
+            paths.push("/samples/note-${i}.txt")
+        }
+        if overflow { items.push(dragged_file(.Text, "extra.txt")) }
+        app.scene.carry(move items)
+        app.hover_files(center_id())
+        app.land_files(center_id(), .None, paths)
+        let warning = if overflow { "Up to 10 attachments per message" } else { "" }
+        assert app.state.attachments.warning == warning
+    }
+}
+
+test "file drops over the transcript fill only the remaining slots in the chat draft" {
+    let s = find_chat_fixture("Ready")
+    for i in 0..7u64 {
+        assert attach_card(mut s, .Some(0), SelectedFile { id: "kept-${i}", name: "kept-${i}.txt" })
+    }
+    let app = file_drop_scene(move s)
+    let history = history_id("chat")
+    app.scene.carry([
+        dragged_file(.Image, "写真.png"), dragged_file(.Other, "plan.pdf"),
+        dragged_file(.Text, "notes.txt"), dragged_file(.Image, "extra.png")
+    ])
+    app.hover_files(history)
+    app.land_files(history, .Some(0), ["/samples/写真.png", "/samples/plan.pdf", "/samples/notes.txt"])
+    assert app.state.attachments.warning == "Up to 10 attachments per message"
+    assert app.state.drafts[0].field.files.len() == 7 && app.state.draft.files.is_empty()
+}
+
+test "file drops skip the split peer and stay with the receiving chat after focus changes" {
+    let s = picker_workspace()
+    assert add_new_tab(mut s, .Right)
+    pick_visible(mut s, "Open Chat")
+    pick_visible(mut s, "Side discussion")
+    s.reader.reply = .Some(Reply { route: "side", ok: true, lines: [Line { user: true, text: "Second" }] })
+    let app = file_drop_scene(move s)
+    app.expect_file_refusal(pane_group_id().child("peer").child("leaf"))
+    assert app.state.active_draft == .Some(1) && app.state.reader.wanted == "side"
+
+    let history = history_id("side")
+    app.scene.carry([dragged_file(.Text, "notes.txt", .Listed)])
+    app.hover_files(history)
+    app.scene.carry([dragged_file(.Text, "notes.txt")])
+    app.land_files(history, .Some(1), ["/samples/notes.txt"])
+    assert focus_other(mut app.state, true)
+    assert app.state.active_draft == .Some(0)
+    app.state.attachments.pending = true
+    let file = SelectedFile { id: "side-notes", name: "notes.txt" }
+    staged_result(mut app.state, Reply { route: "@stage", ok: true, asset: .Some(move file) })
+    assert app.state.drafts[1].field.files == ["side-notes"]
+    assert app.state.drafts[0].field.files.is_empty() && app.state.draft.files.is_empty()
+}
+
+test "file drop cancellation clears the hovered pane without staging anything" {
+    let app = file_drop_scene(picker_workspace())
+    app.scene.carry([dragged_file(.Image, "photo.png", .Listed)])
+    app.hover_files(history_id("home"))
+    app.file_event(ui.engine.DROP_LEAVE, center_id())
+    assert app.scene.drops.over.is_none() && app.scene.slab.v.drop_owner.is_none()
+    assert app.state.attachments.batch is .None && app.state.attachments.owner is .None
+    assert app.state.attachments.cards.is_empty() && app.state.drafts[0].field.files.is_empty()
+}
+
+test "file drops require enabled attachments and a writable connection" {
+    let disabled = file_drop_scene(picker_sample(), false)
+    disabled.expect_file_refusal(center_id())
+
+    let s = picker_sample()
+    s.navigation.connection = "read-only"
+    let reader = file_drop_scene(move s)
+    reader.expect_file_refusal(center_id())
+}
+
+test "file drops cannot land if the chat becomes read-only during hover" {
+    let app = file_drop_scene(find_chat_fixture("Ready"))
+    let history = history_id("chat")
+    app.scene.carry([dragged_file(.Text, "notes.txt", .Listed)])
+    app.hover_files(history)
+
+    app.state.navigation.connection = "read-only"
+    app.scene.carry([dragged_file(.Text, "notes.txt")])
+    app.file_event(ui.engine.DROP_LAND, history)
+    assert app.scene.drops.over.is_none() && app.scene.slab.v.drop_owner.is_none()
+    assert app.state.attachments.batch is .None && app.state.attachments.owner is .None
+    assert app.state.drafts[0].field.files.is_empty()
+}
+
+test "file drops are refused in demo mode and during text composition even with the picker available" {
+    for demo in [true, false] {
+        let s = picker_sample()
+        s.demonstration = demo
+        s.preediting = !demo
+        let app = file_drop_scene(move s)
+        assert can_pick(app.state, .None)
+        app.expect_file_refusal(center_id())
+        assert app.state.draft.value() == "Keep this"
+    }
+}
+
+test "file drops on archived history and file previews cannot reach the launcher draft" {
+    let s = with_archives(1)
+    let line = Line { user: false, text: "Earlier answer" }
+    assert place_page(mut s, Reply { route: "archive:main-1", ok: true, lines: [move line] })
+    let archive = file_drop_scene(move s)
+    assert is_archive(archive.state) && archive.state.active_draft is .None
+    archive.expect_file_refusal(history_id("archive:main-1"))
+
+    let preview = file_drop_scene(source_fixture("Notes", false))
+    assert viewing_file(preview.state) && preview.state.active_draft is .None
+    preview.expect_file_refusal(center_id())
+}
+
+test "a stale file drop cannot attach to a new draft or a newly read-only window" {
+    let s = picker_sample()
+    s.attachments.enabled = true
+    let paths: Vec<str> = ["/samples/notes.txt"]
+    let generation = s.generation
+    s.generation += 1
+    assert !attach_drop(mut s, .None, generation, paths.view_of())
+    assert s.attachments.batch is .None
+    let next = s.generation
+    s.navigation.connection = "read-only"
+    assert !attach_drop(mut s, .None, next, paths.view_of())
+    assert s.attachments.batch is .None
+}

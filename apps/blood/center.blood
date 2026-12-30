@@ -18,16 +18,17 @@ fn center(s: State, visible: bool, width: f32, height: f32, mut v: ui.View<Msg>,
             return
         }
         v.row("panes", ui.Box { h: .Fill }) { mut v =>
-            v.col("selected", ui.Box.fill()) { mut v =>
+            v.stack("selected", ui.Box.fill()) { mut v =>
                 if placement == .Overlay {
                     v.stack("leaf", ui.Box.fill()) { mut v => layered_chat(s, width, mut v) }
-                    return
+                } else {
+                    v.col("leaf", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                        if s.bots { bot_conversation(s, visible, width, mut v, s.bot_band.current) }
+                        else if s.workspace is .Some { workspace_pane(s, width, mut v) }
+                        else { launcher(s, width, height, mut v) }
+                    }
                 }
-                v.col("leaf", ui.Box { h: .Fill, align: .Center }) { mut v =>
-                    if s.bots { bot_conversation(s, visible, width, mut v, s.bot_band.current) }
-                    else if s.workspace is .Some { workspace_pane(s, width, mut v) }
-                    else { launcher(s, width, height, mut v) }
-                }
+                file_drop_target(s, mut v)
             }
         }
     }

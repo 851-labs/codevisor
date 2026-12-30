@@ -52,7 +52,7 @@ priv fn split_pane(s: State, tab: Tab, pair: PanePair, active: bool, width: f32,
     let covered = active && frame.opacity < 1.0
     let clip = v.style(ui.Style { clip_children: true })
     let box = pane.with_style(clip)
-    let group = if covered { v.open_stack(id, box) } else { v.open_col(id, box) }
+    let group = if active { v.open_stack(id, box) } else { v.open_col(id, box) }
     let native = covered && html_file(tab) && html_source(s, false) is .Some
     let leaf = ui.Box { h: .Fill, align: .Center }
     if native && frame.edge is .Some { leaf.style = v.style(ui.Style { opacity: 0.0 }) }
@@ -72,6 +72,7 @@ priv fn split_pane(s: State, tab: Tab, pair: PanePair, active: bool, width: f32,
             pane_body(s, tab, pair, active, width, mut v)
         }
     }
+    if active && !covered { file_drop_target(s, mut v) }
     if covered { split_cover(s, tab, frame, native, mut v, glass) }
     v.end(move group)
 }

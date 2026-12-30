@@ -32,6 +32,19 @@ fn pick_files(mut s: State) needs { ui.desktop.Host } {
     stage_paths(mut s, target, paths.view_of())
 }
 
+fn accepts_drop(s: State, target: Option<u64>) -> bool {
+    !s.demonstration && !s.preediting && s.drawer == .Closed && s.closing is .None &&
+        s.settings.prompt == .None && !showing_picture(s) && can_pick(s, target)
+}
+
+fn attach_drop(mut s: State, target: Option<u64>, generation: u64, paths: [str]) -> bool {
+    if generation != s.generation || paths.is_empty() || !accepts_drop(s, target) { return false }
+    s.attachments.owner = target
+    s.attachments.warning = ""
+    stage_paths(mut s, target, paths)
+    true
+}
+
 priv fn stage_paths(mut s: State, target: Option<u64>, paths: [str]) {
     let remaining = 10 - file_count(s, target)
     if paths.len() > remaining { s.attachments.warning = "Up to 10 attachments per message" }

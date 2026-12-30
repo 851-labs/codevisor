@@ -1,5 +1,7 @@
 namespace codevisor
 
+fn file_drop_target(_s: State, mut _v: ui.View<Msg>) {}
+
 fn client_palette(dark: bool) -> Palette { palette(dark) }
 
 fn titlebar_space(mut v: ui.View<Msg>) { let _ = v.scope_id() }

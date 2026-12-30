@@ -99,7 +99,7 @@ Select Bots to browse this worktree’s local conversations. While the bot sideb
 
 While a bot works, its mascot appears beside **Thinking…** in the conversation. **Typing…** indicates a public reply in progress. Reduce Motion keeps the label still. Bots without a mascot use three dots.
 
-Assistant replies support headings, paragraphs, lists, blockquotes, dividers, bold, italic, strikethrough, inline code and fenced code. Italic uses the registered macOS system font. Nested emphasis is limited, and marked-up lines over 16 KiB fall back to plain text.
+Assistant replies support headings, paragraphs, lists, blockquotes, dividers, bold, italic, strikethrough, inline code and fenced code. Code blocks inside quotes keep syntax highlighting, Find and Copy. Copy excludes the quote markers. Italic uses the registered macOS system font. Nested emphasis is limited, and marked-up lines over 16 KiB fall back to plain text.
 
 Scroll sideways within a code block to read long lines. Find in chat can reveal matches beyond the right edge. Copy always includes the full block without its fences. On macOS, Windows and Linux, labeled reply blocks use the editor’s Tree-sitter queries and themes. The active conversation and its companion share a budget of 32 blocks and 64 KiB. Other blocks use basic coloring or plain text.
 
@@ -249,6 +249,8 @@ In the model picker, click the star beside a model or highlight it and press Com
 Use Option-Return or Shift-Return to insert a line break. The composer wraps text and grows to show up to fourteen lines. Drag across visible lines to select text or Shift-click to extend a selection. Command-A selects the entire draft. Option-Left and Option-Right move by word. Command-Up and Command-Down move to the beginning and end. Hold Shift while moving to extend the selection. Copy, cut, paste, undo and redo work across lines. The draft limit is 64 KiB of UTF-8 text.
 
 In a connected chat with attachments enabled, use Command-V on macOS or Ctrl-V on Windows to paste copied files or a screenshot. Blood checks for files first, then PNG images, then text. macOS also converts TIFF screenshots to PNG. Pasted images are limited to 32 MiB and 48 million pixels. Inspect or remove them before sending. Upload starts when you send the message.
+
+On Mac, drag files from Finder onto the active conversation or New chat. Release over **Drop to attach** to add them to that draft. In a split, focus the destination pane first. A message holds up to ten attachments.
 
 In the attachment picker, Tab, Shift-Tab and the arrow keys move between choices. Press Return or Space to select the focused item. Escape returns to the composer. Closing the window with unsent drafts, pending submissions or unsaved file edits asks for confirmation.
 
