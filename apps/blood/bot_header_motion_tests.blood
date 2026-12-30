@@ -18,6 +18,79 @@ priv fn SidebarTest.header_tick(mut app: SidebarTest, ms: u64) {
     app.input(.Tick { now_ns: BOT_TEST_START + ms * 1_000_000 })
 }
 
+fn editable_bot_header() -> SidebarTest {
+    let app = bot_header_scene(false, 1.0, false)
+    app.state.navigation.bot_edit = true
+    app.state.navigation.connection = "interactive"
+    app.scene.invalidate()
+    app.redraw()
+    move app
+}
+
+priv fn profile_button() -> ui.Id {
+    center_id().child("bot").child("profile").child("scope").child("button")
+}
+
+test "bot header offers a single edit button across the mascot and name with keyboard access" {
+    let bot = center_id().child("bot")
+    for i in 0..3 {
+        let app = editable_bot_header()
+        let target = profile_button()
+        assert app.scene.a11y.speak(target).contains("Edit Garden")
+        assert app.scene.rect_of(bot.child("tools").child("edit")) is .None
+        if i == 2 {
+            app.input(.Focus { id: target })
+            app.input(.Key { key: .Enter })
+        } else {
+            let face = if i == 0 { bot.child("portrait").child("avatar") } else { bot.child("heading").child("capsule") }
+            let r = app.rect(face)
+            let x = r.right() - 3.0
+            let y = r.y + r.h * 0.5
+            app.input(.Down { x, y })
+            assert app.state.menu == .Closed
+            app.input(.Up { x, y })
+        }
+        assert app.state.menu == .BotEditor && app.state.bot_form.editing == "a"
+        assert app.state.bot_link.jobs.len() == 1
+    }
+}
+
+test "bot header cancels release outside and cannot activate a replacement bot" {
+    for replacement in [false, true] {
+        let app = editable_bot_header()
+        app.input(.Down { x: 640.0, y: 23.0 })
+        if replacement {
+            app.state.reader.reply = .Some(Reply { route: "bot:a", ok: true, bot_scope: "other" })
+            app.scene.invalidate()
+            app.redraw()
+            assert app.scene.control(profile_button()) is .None
+            app.input(.Up { x: 640.0, y: 23.0 })
+        } else {
+            app.input(.Move { x: 720.0, y: 23.0 })
+            app.input(.Up { x: 720.0, y: 23.0 })
+        }
+        assert app.state.menu == .Closed && app.state.bot_link.jobs.is_empty()
+    }
+}
+
+test "bot header removes edit access while docking or browsing" {
+    for browse in [false, true] {
+        let app = editable_bot_header()
+        if browse {
+            app.state.navigation.connection = "read-only"
+            app.scene.invalidate()
+            app.redraw()
+        } else {
+            app.toggle_bot_sidebar()
+        }
+        assert app.scene.control(profile_button()) is .None
+        let pencil = center_id().child("bot").child("tools").child("edit").child("button")
+        assert (app.scene.control(pencil) is .Some) == !browse
+        app.input(.Activate { id: profile_button() })
+        assert app.state.menu == .Closed && app.state.bot_link.jobs.is_empty()
+    }
+}
+
 priv fn SidebarTest.toggle_bot_sidebar(mut app: SidebarTest) {
     app.input(.Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true } })
 }

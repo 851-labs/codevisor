@@ -161,6 +161,17 @@ test "Mac title dragging starts only on space outside the sidebar and inspector 
     }
 }
 
+test "Mac bot header reserves the portrait and name for editing while adjacent space moves the window" {
+    let app = editable_bot_header()
+    let bot = center_id().child("bot")
+    for id in [bot.child("portrait").child("avatar"), bot.child("heading").child("capsule")] {
+        let r = app.rect(id)
+        assert !free_press(app.scene, r.x + r.w * 0.5, r.y + 2.0)
+    }
+    assert free_press(app.scene, 530.0, 22.0)
+    assert free_press(app.scene, 750.0, 22.0)
+}
+
 fn expect_held_segment(app: SidebarTest, rect: ui.Rect) {
     assert app.scene.is_dragging()
     assert !free_press(app.scene, rect.x + rect.w * 0.5, rect.y + rect.h * 0.5)
