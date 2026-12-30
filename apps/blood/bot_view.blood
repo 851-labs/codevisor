@@ -42,20 +42,23 @@ priv fn bot_header(s: State, selected: Option<u64>, sidebar: bool, width: f32, h
     let header = bot_header_motion(s, selected, sidebar, mut v)
     if header is .Some(frame) && hover is .Some(band) { frame.backdrop(s.colors, band, mut v) }
     let tools = bot_tools(s, v.width())
-    bot_toolbar(s, sidebar, tools, mut v)
-
     if !s.directory.thread.is_empty() {
+        bot_toolbar(s, sidebar, tools, mut v)
         let trailing = tools.trailing(mut v)
         thread_heading(s, sidebar, width, trailing, mut v)
         return
     }
+    let leading = if sidebar { 58.0 } else { window_leading(s) + if can_open_bot_form(s) { BOT_ACTION_LEADING } else { 49.0 } }
+    let layout = bot_heading_layout(width, leading, tools.trailing(mut v))
+    let edit_header = !sidebar && tools.edit && layout.width >= BOT_AVATAR_SIZE
+    if edit_header { tools.edit = false }
+    bot_toolbar(s, sidebar, tools, mut v)
     let .Some(frame) = header else { return }
     if sidebar && frame.opacity == 0.0 { return }
 
     let bot = s.directory.rows[frame.index]
-    let leading = if sidebar { 58.0 } else { window_leading(s) + if can_open_bot_form(s) { BOT_ACTION_LEADING } else { 49.0 } }
-    let layout = bot_heading_layout(width, leading, tools.trailing(mut v))
     if tools.reserve > 0.0 && layout.width < BOT_AVATAR_SIZE { return }
+    let opens_editor = edit_header && frame.opacity > 0.0
     let style = frame.style(layout, width, mut v)
     let pad = layout.padding(BOT_AVATAR_TOP)
     v.col("portrait", ui.Box { h: .Fixed(BOT_HEADER_HEIGHT), align: .Center, pad, style }) { mut v =>
@@ -63,9 +66,25 @@ priv fn bot_header(s: State, selected: Option<u64>, sidebar: bool, width: f32, h
         if portrait.is_none() { bot_avatar(bot, BOT_AVATAR_SIZE, mut v) }
         else { v.image("avatar", ui.Size { w: BOT_AVATAR_SIZE, h: BOT_AVATAR_SIZE }, portrait) }
     }
-    if sidebar { v.decorative() }
+    if sidebar || opens_editor { v.decorative() }
     bot_title(s.colors, bot.name, layout, false, mut v, style)
-    if sidebar { v.decorative() }
+    if sidebar || opens_editor { v.decorative() }
+    if opens_editor { bot_header_button(s, bot.name, layout, style, mut v) }
+}
+
+priv const BOT_NAME_INSET: f32 = 12.0
+
+priv fn bot_header_button(s: State, name: str, layout: BotHeading, style: ui.StyleId, mut v: ui.View<Msg>) {
+    let name_width = v.measure_text(name, ui.Font.sized(13.0, ui.FACE_SEMIBOLD)) + 2.0 * BOT_NAME_INSET
+    let width = std.num.clamp(name_width, BOT_AVATAR_SIZE, layout.width)
+    let height = BOT_AVATAR_SIZE + BOT_NAME_HEIGHT - BOT_NAME_OVERLAP
+    v.col("profile", ui.Box { h: .Fixed(BOT_HEADER_HEIGHT), align: .Center, pad: layout.padding(BOT_AVATAR_TOP), style }) { mut v =>
+        let scope = bot_scope(s)
+        v.stack(scope, ui.Box { w: .Fixed(width), h: .Fixed(height) }) { mut v =>
+            let action = Msg.EditBot { generation: s.generation, scope: scope.clone() }
+            button_target(mut v, "Edit ${name}", move action, .Some(s.colors.label), 0.04, 0.09)
+        }
+    }
 }
 
 priv const BOT_REFRESH_SIZE: f32 = 32.0
@@ -186,7 +205,7 @@ fn bot_heading_layout(width: f32, leading: f32, trailing: f32) -> BotHeading {
 fn bot_title(colors: Palette, name: str, layout: BotHeading, voice: bool, mut v: ui.View<Msg>, style: ui.StyleId = ui.StyleId.none()) {
     let height = if voice { CHAT_TITLEBAR } else { BOT_HEADER_HEIGHT }
     let top = if voice { (height - BOT_NAME_HEIGHT) * 0.5 } else { BOT_AVATAR_TOP + BOT_AVATAR_SIZE - BOT_NAME_OVERLAP }
-    let inset = 12.0f32
+    let inset = BOT_NAME_INSET
     v.col("heading", ui.Box { h: .Fixed(height), align: .Center, pad: layout.padding(top), style }) { mut v =>
         let capsule = v.style(glass(colors, BOT_NAME_HEIGHT * 0.5))
         let pad = ui.Insets.xy(inset, 0.0)
