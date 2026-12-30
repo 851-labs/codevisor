@@ -12,6 +12,7 @@ import { Launcher } from "./launch.mjs"
 import { planActions } from "./plan-review.mjs"
 import { questionActions } from "./question-actions.mjs"
 import { queueActions } from "./queue-actions.mjs"
+import { retryActions } from "./retry-actions.mjs"
 import { stopActions } from "./stop-actions.mjs"
 
 export function liveActions({
@@ -197,6 +198,7 @@ export function liveActions({
     goals: goalActions({ routes, delivery, check, verify, write, get }),
     config: configActions({ routes, delivery, check, verify, write, get }),
     stops: stopActions({ routes, delivery, check, verify, write }),
+    retries: retryActions({ routes, delivery, check, verify, write }),
     start: launcher.start.bind(launcher)
   }
 }

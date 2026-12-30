@@ -453,6 +453,10 @@ Markup uses the first frame, fits the copy within 16 million pixels and accepts 
 
 Blood previews the first frame of a PNG, JPEG, WebP or GIF up to 32 MiB and 48 million pixels. The display copy fits within 2048 pixels per side. Download and **More → Save As…** save the original bytes to a new file with a matching extension. Choose another name if the file already exists. **More → Copy** puts the original frame on the clipboard as an oriented PNG up to 64 MiB.
 
+If an agent stops with a retryable error, choose **Retry** under the response. Blood reuses the original visible message and its attachments and keeps your current draft intact. The failed response stays in the transcript. When a new response arrives, it appears below the earlier one.
+
+Retry is available for supported local chats with an idle agent, an empty queue and a verified original prompt. Blood checks the chat, agent, account, model and checkout again before retrying. If the server’s reply is lost, choosing Retry again reuses the request identifier during this run. Blood never resends automatically.
+
 The composer stays editable while the response is pending. The active conversation refreshes while the server reports ongoing work. A run of 160 failed or stale reads pauses refreshes until you reopen the chat. If delivery is uncertain, Retry checks for the original message and keeps the original identifiers. It can resubmit the message when the chat is unchanged. Restoring a blocked submission places the original text and attachments before any new edits, subject to the draft limits. If a queued message was edited elsewhere, choose Keep edit to use the delivered version or Restore original to put your version back into the draft. Retry information lasts until you close the app. Worktree drafts stay in memory.
 
 ## Verify a change

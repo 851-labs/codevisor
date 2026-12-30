@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto"
+
 export const maxPromptBytes = 24_000
 
 const maxFiles = 10
@@ -44,4 +46,15 @@ export function requireFiles(files, ids) {
   if (!ids.length) return
   if (typeof files?.upload !== "function" || files.valid(ids) !== true)
     throw new Error("Attachments unavailable")
+}
+
+export function promptBody({ input, ticket, bot }, attachments, quoted) {
+  const body = {
+    text: quoted?.wire ?? input.text,
+    messageId: ticket,
+    clientActionId: bot ? ticket : randomUUID()
+  }
+  if (!bot) body.delivery = input.delivery || "queue"
+  if (attachments) body.attachments = attachments
+  return Object.freeze(body)
 }

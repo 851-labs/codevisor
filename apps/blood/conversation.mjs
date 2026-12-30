@@ -480,7 +480,7 @@ function label(value) {
   return value.trim().toWellFormed()
 }
 
-function pluginLabels(item) {
+export function pluginLabels(item) {
   if (item.role !== "assistant" || !Array.isArray(item.apps)) return []
   const result = []
   for (const app of item.apps.slice(0, 16)) {

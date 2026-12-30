@@ -84,6 +84,7 @@ export async function chatPage(
   if (fields.goal) reserved += Buffer.byteLength(JSON.stringify(fields.goal))
   if (fields.progress) reserved += Buffer.byteLength(JSON.stringify(fields.progress))
   if (fields.skills) reserved += Buffer.byteLength(JSON.stringify(fields.skills))
+  if (current && actions?.retries && page.session.lastTurnFailure) reserved += 256
   const reply = conversation(route, page, {
     streaming: streaming && current,
     provisional,
@@ -91,6 +92,13 @@ export async function chatPage(
     positions,
     bodies
   })
+  if (!frame && current && actions?.retries) {
+    const retry = actions.retries.offer(route, listing, page, queue, reply, fields)
+    if (retry) {
+      fields.retry_turn = retry
+      if (retry.state === "waiting") fields.following = true
+    }
+  }
   if (!frame && current && delivery && positions && focused) {
     const sequence = displayedSequence(route, listing, page, reply)
     if (sequence !== undefined) reply.read_sequence = sequence

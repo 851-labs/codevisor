@@ -12,6 +12,7 @@ enum Msg {
     AgentMode { generation: u64, token: str, action: AgentModeAction }
     Goal { generation: u64, ticket: str, action: GoalAction }
     StopTurn { route: str, ticket: str, generation: u64 }
+    RetryTurn { route: str, ticket: str, generation: u64 }
     StopPreview { route: str, ticket: str, generation: u64 }
     Lab { action: LabAction }
     ProjectSetup { generation: u64, action: ProjectFormAction }
@@ -153,10 +154,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .ConfirmFork { ticket } => confirm_fork(mut s, ticket)
         .AgentMode { generation, token, action } => agent_mode_action(mut s, generation, token, move action, mut cmds)
         .Goal { generation, ticket, action } => goal_action(mut s, generation, ticket, move action, mut cmds)
-        .StopTurn { route, ticket, generation } => {
-            let request = StopRequest { session: move route, ticket: move ticket }
-            request_live_stop(mut s, StopJob { generation, request: move request }, mut cmds)
-        }
+        .StopTurn { route, ticket, generation } => turn_action(mut s, .Stop, move route, move ticket, generation, mut cmds)
+        .RetryTurn { route, ticket, generation } => turn_action(mut s, .Retry, move route, move ticket, generation, mut cmds)
         .StopPreview { route, ticket, generation } => request_stop(mut s, PreviewStop { route, ticket, generation }, mut cmds)
         .CloseWindow => s.settings.close_main = true
         .NewTab { generation, action } => open_tab_action(mut s, generation, move action, mut cmds)

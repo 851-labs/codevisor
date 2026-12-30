@@ -102,6 +102,7 @@ namespace codevisor
     goal_ticket: str = ""
     goal: Option<ChatGoal> = .None
     stop_ticket: str = ""
+    retry_turn: Option<TurnRetry> = .None
     stopping: bool = false
     stop_delayed: bool = false
     queue_ticket: str = ""

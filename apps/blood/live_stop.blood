@@ -1,17 +1,5 @@
 namespace codevisor
 
-@derive(std.Json) struct StopRequest {
-    session: str
-    ticket: str
-}
-
-struct StopJob {
-    generation: u64
-    request: StopRequest
-    close_workspace: str = ""
-    pending: bool = false
-}
-
 priv fn verified_stop(s: State) -> bool {
     if s.demonstration || s.bots || browsing(s) || s.reader.superseded || s.active_draft is .None { return false }
     if !editable(s, s.active_draft, .None) { return false }
@@ -22,12 +10,12 @@ priv fn verified_stop(s: State) -> bool {
 
 fn stopping_turn(s: State) -> bool {
     if !verified_stop(s) { return false }
-    if s.stop_job is .Some(job) && job.request.session == s.reader.wanted { return true }
+    if s.turn_job is .Some(job) && job.kind == .Stop && job.request.session == s.reader.wanted { return true }
     s.reader.reply is .Some(page) && page.stopping
 }
 
 fn live_stop_action(s: State) -> Option<Msg> {
-    if s.reader.history_cursor > 0 || s.config_job is .Some || s.goal_job is .Some || s.stop_job is .Some || !verified_stop(s) || s.queue_job is .Some || s.answer is .Some || s.flight is .Some { return .None }
+    if s.reader.history_cursor > 0 || s.config_job is .Some || s.goal_job is .Some || s.turn_job is .Some || !verified_stop(s) || s.queue_job is .Some || s.answer is .Some || s.flight is .Some { return .None }
     let .Some(page) = s.reader.reply else { return .None }
     if page.stop_ticket.is_empty() || page.stopping { return .None }
     .Some(.StopTurn { route: page.route.clone(), ticket: page.stop_ticket.clone(), generation: s.generation })
@@ -42,55 +30,13 @@ fn working_close_ticket(s: State, i: u64, j: u64) -> Option<str> {
     .None
 }
 
-priv fn StopJob.current(job: StopJob, s: State) -> bool {
-    if job.generation != s.generation || job.request.session != s.reader.wanted { return false }
-    if !job.close_workspace.is_empty() {
-        let .Some(i) = s.workspace else { return false }
-        let .Some(j) = s.tab else { return false }
-        if !can_close_tab(s, i, j) || s.navigation.workspaces[i].id != job.close_workspace { return false }
-        return working_close_ticket(s, i, j) is .Some(ticket) && ticket == job.request.ticket
-    }
-    live_stop_action(s) is .Some(.StopTurn { ticket, .. }) && ticket == job.request.ticket
-}
-
-fn request_live_stop(mut s: State, move job: StopJob, mut cmds: ui.Cmds<Msg>) {
-    if s.preediting || s.drawer != .Closed || s.menu != .Closed || showing_picture(s) || busy_start(s) { return }
-    if !job.current(s) { return }
-    let .Some(i) = s.active_draft else { return }
-    s.drafts[i].stop_uncertain = false
-    s.stop_job = .Some(move job)
-    focus_edit(mut cmds, draft_id(s.active_draft))
-}
-
-fn start_live_stop(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) -> bool {
-    let .Some(job) = std.mem.replace(mut s.stop_job, .None) else { return false }
-    if !job.current(s) { return false }
-    let json = std.json.encode<StopRequest>(job.request)
-    if requests.try_send("@stop:${json}") is .Ok {
-        job.pending = true
-        s.stop_job = .Some(move job)
-        cmds.after(std.time.millis(32), .Poll)
-        return true
-    }
-    if s.active_draft is .Some(i) { s.drafts[i].queue_notice = "Couldn’t request Stop." }
-    false
-}
-
-fn drain_live_stop(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
-    if !(s.stop_job is .Some(job) && job.pending) { return false }
-    if !tick { return true }
-    let .Ok(reply) = replies.try_recv() else {
-        cmds.after(std.time.millis(32), .Poll)
-        return true
-    }
-    let .Some(job) = std.mem.replace(mut s.stop_job, .None) else { return false }
-    if s.generation != job.generation || s.reader.wanted != job.request.session { return false }
+fn finish_live_stop(mut s: State, job: TurnJob, reply: Reply, mut cmds: ui.Cmds<Msg>) -> bool {
     let accepted = reply.ok && reply.route == "@stop" && reply.ticket == job.request.ticket
     if accepted && !job.close_workspace.is_empty() && job.current(s) && !s.preediting &&
         s.menu == .Closed && s.drawer == .Closed && !showing_picture(s) && s.closing is .None &&
         s.workspace is .Some(i) && s.tab is .Some(j) {
         remove_document_tab(mut s, job.close_workspace, job.request.session, i, j, mut cmds)
-        return false
+        return true
     }
     let changed = !reply.ok && reply.route == "@stop" && reply.reason == "changed"
     if !accepted && s.active_draft is .Some(i) {
@@ -107,8 +53,5 @@ fn drain_live_stop(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, m
         }
         s.reader.reply = .Some(move page)
     }
-    s.reader.refresh = true
-    s.reader.scheduled = false
-    s.reader.rechecks = 0
     false
 }

@@ -249,6 +249,8 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: H
         } else if !reply.question_status.is_empty() {
             v.spacer("before-question", .Fill, .Fixed(16.0))
             question_text(mut v, "request", "Open this chat in Codevisor to review the request.", width, 13.0, ui.FACE_REGULAR, s.colors.secondary)
+        } else if !pending && reply.retry_turn is .Some(retry) && !s.bots {
+            retry_card(s, reply.route, retry, width, mut v)
         } else if !pending && reply.following && !streaming_tail(reply) {
             v.spacer("before-working", .Fill, .Fixed(if s.bots { 12.0 } else { 19.0 }))
             if s.bots { bot_typing_indicator(s, reply, mut v) }
@@ -279,6 +281,7 @@ fn latest_button(colors: Palette, mut v: ui.View<Msg>, route: str, bottom: f32 =
 }
 
 fn has_messages(s: State, reply: Reply) -> bool {
+    if reply.retry_turn is .Some { return true }
     reply.agent_modes is .Some || showing_new_goal(s, reply) || reply.goal is .Some || !reply.lines.is_empty() || (!reply.before.is_empty() && !reply.history_key.is_empty()) || reply.updating() || (s.active_draft is .Some(i) && (s.drafts[i].delivery is .Some || !s.drafts[i].queued.is_empty()))
 }
 
