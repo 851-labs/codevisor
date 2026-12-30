@@ -8,6 +8,9 @@ namespace codevisor
     excerpt: str
 }
 
+const MAX_DRAFT_QUOTES: u64 = 8
+const MAX_QUOTED_BYTES: u64 = 4096
+
 fn Prompt.cards(p: Prompt) -> u64 { p.files.len() + p.quotes.len() }
 
 fn Prompt.quoted_bytes(p: Prompt) -> u64 {
@@ -21,10 +24,10 @@ fn quote_overhead(user: bool) -> u64 {
 }
 
 fn can_restore_request(field: Prompt, request: Submission) -> bool {
-    if !restorable(field, request.text, request.files) || field.quotes.len() + request.quotes.len() > 8 { return false }
+    if !restorable(field, request.text, request.files) || field.quotes.len() + request.quotes.len() > MAX_DRAFT_QUOTES { return false }
     let bytes = field.quoted_bytes()
     for quote in request.quotes { bytes += quote.excerpt.len() }
-    bytes <= 4096
+    bytes <= MAX_QUOTED_BYTES
 }
 
 fn restore_request(mut field: Prompt, request: Submission) {
@@ -40,14 +43,27 @@ fn restore_request(mut field: Prompt, request: Submission) {
 
 fn Prompt.prompt_bytes(p: Prompt) -> u64 {
     if p.quotes.is_empty() { return p.doc.len() }
-    let size = p.quoted_bytes() + p.quotes.len() - 1
-    if !std.text.trim(p.value()).is_empty() { size += p.doc.len() + 2 }
+    p.quoted_prompt_bytes()
+}
+
+fn Prompt.quoted_prompt_bytes(p: Prompt) -> u64 {
+    let size = if std.text.trim_view(p.value()).is_empty() { 0u64 } else { p.doc.len() + 2 }
+    if p.quotes.is_empty() { return size }
+    size += p.quoted_bytes() + p.quotes.len() - 1
     for quote in p.quotes { size += quote_overhead(quote.user) }
     size
 }
 
 fn fresh_quotes(field: Prompt, page: Reply) -> bool {
     if field.quotes.is_empty() { return true }
+    if !page.bot_scope.is_empty() || page.route.starts_with("bot:") {
+        if !bot_quote_page(field, page) { return false }
+        if field.quotes.len() > MAX_DRAFT_QUOTES || field.quoted_bytes() > MAX_QUOTED_BYTES { return false }
+        for quote in field.quotes {
+            if !fresh_bot_quote(quote, page) { return false }
+        }
+        return true
+    }
     if page.history_key.is_empty() { return false }
     for quote in field.quotes {
         if page.history_key != quote.history { return false }
@@ -60,6 +76,53 @@ fn fresh_quotes(field: Prompt, page: Reply) -> bool {
         if !matches { return false }
     }
     true
+}
+
+fn bot_quote_page(field: Prompt, page: Reply) -> bool {
+    if !page.ok || page.archived || !bot_media_page(page) || page.stopping || !page.queue_ticket.is_empty() { return false }
+    if page.question is .Some || !page.question_status.is_empty() { return false }
+    !std.text.trim_view(field.value()).starts_with("/") && !raw_bot_markup(field.value())
+}
+
+priv fn raw_bot_markup(text: str) -> bool {
+    if !text.contains("<") && !text.contains("&") { return false }
+    let lower = std.text.ascii_lower_str(text)
+    let at = 0u64
+    while at < lower.len() {
+        let start = std.text.find_from(lower, "codevisor-", at) catch { NotFound {} => return false }
+        let prefix = std.text.trim_view(lower[0..start])
+        if prefix.ends_with("/") {
+            if bot_tag_opener(std.text.trim_view(prefix[0..prefix.len() - 1])) { return true }
+        } else if bot_tag_opener(prefix) { return true }
+        at = start + "codevisor-".len()
+    }
+    false
+}
+
+priv fn bot_tag_opener(prefix: str) -> bool {
+    if prefix.ends_with("<") { return true }
+    if !prefix.ends_with("lt;") { return false }
+    let end = prefix.len() - 3
+    while prefix[0..end].ends_with("amp;") { end -= 4 }
+    end > 0 && prefix.byte(end - 1) == '&'
+}
+
+fn bot_quote_line(line: Line, excerpt: str) -> bool {
+    if !chat_media_line(line, true) || line.compacted || line.forked || !line.author.is_empty() { return false }
+    if line.text.is_empty() || !line.quotes.is_empty() || raw_bot_markup(line.text) { return false }
+    if excerpt.is_empty() || raw_bot_markup(excerpt) { return false }
+    picture_key(std.text.ascii_lower_str(line.bot_quote)) && picture_key(std.text.ascii_lower_str(line.message))
+}
+
+priv fn fresh_bot_quote(quote: DraftQuote, page: Reply) -> bool {
+    for line in page.lines {
+        if line.bot_sequence != quote.position { continue }
+        if line.bot_quote != quote.history || line.message != quote.message || line.user != quote.user { return false }
+        if !bot_quote_line(line, quote.excerpt) { return false }
+        if line.user { return line.text.contains(quote.excerpt) }
+        return quote_document(line).text.contains(quote.excerpt)
+    }
+    false
 }
 
 fn remove_draft_quote(mut s: State, index: u64, revision: u64, slot: u64, mut cmds: ui.Cmds<Msg>) {

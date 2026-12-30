@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
 import { validName } from "./bot-create.mjs"
+import { directoryEditors } from "./bot-delivery.mjs"
 import { botEvents, botTyping } from "./bot-events.mjs"
 import { botRows } from "./bot-history.mjs"
 import { botMarks } from "./bot-marks.mjs"
@@ -259,6 +260,7 @@ export function botDirectory(info, get, delivery, readPost, files = false, quest
     const reply = saveHistory(home, history)
     if (reply.bot_scope && owner.state === "active") media?.offer(owner, history, check)
     else media?.clear()
+    if (delivery && reply.bot_scope) editors.get(owner.id)?.quotes.offer(history)
     return reply
   }
 
@@ -481,15 +483,4 @@ async function prepareDirectory(directory, expected) {
     designs,
     reply: { ok: true, bots: directory.rows, ...art }
   }
-}
-
-function directoryEditors(routes, previous) {
-  const editors = new Map()
-  for (const [id, route] of routes) {
-    if (route.state !== "active") continue
-    const editor = previous.get(id)
-    if (isDeepStrictEqual(editor?.route, route)) editors.set(id, editor)
-    else editors.set(id, { route, token: randomUUID(), notice: "bot:" + randomUUID() })
-  }
-  return editors
 }

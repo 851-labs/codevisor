@@ -1,3 +1,4 @@
+import { readBotSources } from "./bot-quotes.mjs"
 import { fieldId, parameterText } from "./capability-fields.mjs"
 import { validId } from "./records.mjs"
 import { MissingAttachment, validAttachments } from "./upload-rules.mjs"
@@ -52,13 +53,16 @@ export async function readJson(response, limit, exact = false) {
 }
 
 export async function readChat(session, current, scope) {
-  const [navigation, queue, page, bots] = await Promise.all([
+  const positions = scope?.positions
+  const bot = scope === "bot" || !!positions
+  const [navigation, queue, page, bots, sources] = await Promise.all([
     current("navigation"),
     current(session + "/queue"),
     current(session),
-    scope === "bot" ? current("bots") : undefined
+    bot ? current("bots") : undefined,
+    positions ? readBotSources(session, positions, current) : undefined
   ])
-  return { navigation, queue, page, ...(scope === "bot" && { bots }) }
+  return { navigation, queue, page, ...(bot && { bots }), ...(positions && { positions, sources }) }
 }
 
 export class UnsentPrompt extends Error {}
@@ -115,7 +119,7 @@ export function worktreeWriter(record, live, stop, checkMachine) {
           const get = (target) => read(record.port, target, undefined, signal)
           const { page, ...listing } = await readChat(session, get, scope)
           const result = validate(page, listing)
-          if (mutation || answer) requireSyncCheck(result)
+          if (mutation || answer || scope?.positions) requireSyncCheck(result)
         }
         signal.throwIfAborted()
       }

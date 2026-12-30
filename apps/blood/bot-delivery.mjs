@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
 import { botAnchor, botEcho } from "./bot-echo.mjs"
+import { BotQuotes } from "./bot-quotes.mjs"
 import { projectBots, verifyBot } from "./bot-roster.mjs"
 import { promptEcho } from "./delivery-echo.mjs"
 import {
@@ -13,7 +14,24 @@ import {
 } from "./delivery-rules.mjs"
 import { validId } from "./records.mjs"
 
-export function issueBotPrompt({ token, route }, listing, page, get, verify) {
+export function directoryEditors(routes, previous) {
+  const editors = new Map()
+  for (const [id, route] of routes) {
+    if (route.state !== "active") continue
+    const editor = previous.get(id)
+    if (isDeepStrictEqual(editor?.route, route)) editors.set(id, editor)
+    else
+      editors.set(id, {
+        route,
+        token: randomUUID(),
+        notice: "bot:" + randomUUID(),
+        quotes: new BotQuotes()
+      })
+  }
+  return editors
+}
+
+export function issueBotPrompt({ token, route, quotes }, listing, page, get, verify) {
   try {
     if (!validId(token) || typeof get !== "function" || typeof verify !== "function")
       return undefined
@@ -25,7 +43,7 @@ export function issueBotPrompt({ token, route }, listing, page, get, verify) {
       checkout: checkoutIdentity(target.route.root),
       ticket: randomUUID(),
       anchor: botAnchor(route, page),
-      bot: { token, get, verify, home: listing.bots.find((row) => row?.id === route.id) }
+      bot: { token, get, verify, quotes, home: listing.bots.find((row) => row?.id === route.id) }
     }
   } catch {
     return undefined
@@ -79,8 +97,8 @@ export async function checkBotPrompt(entry) {
   return seen === "confirmed" ? seen : prompt
 }
 
-export function validateBotPost(entry, detail, { navigation, queue }) {
-  const listing = { navigation, bots: [entry.bot.home] }
+export function validateBotPost(entry, detail, { navigation, queue, bots }) {
+  const listing = { navigation, bots: bots ?? [entry.bot.home] }
   if (!validSnapshot(detail, queue) || !unchanged(entry, listing, detail))
     throw new Error("Bot conversation changed")
   if (sessionEcho(entry, detail, queue) !== "missing") throw new Error("Message already present")

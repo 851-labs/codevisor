@@ -18,6 +18,7 @@ namespace codevisor
     party: str = ""
     outgoing: str = ""
     bot_sequence: u64 = 0
+    bot_quote: str = ""
     bot_recall: bool = false
     files: Vec<ChatFile> = []
     assistant_files: bool = false

@@ -1,59 +1,80 @@
 namespace codevisor
 
+priv struct QuoteAddition {
+    stamp: u64
+    index: u64
+    quotes: Vec<DraftQuote>
+}
+
 fn draft_quote_token(s: State) -> Option<u64> {
-    if !message_menu_allowed(s) || s.bots || s.demonstration || browsing(s) || is_archive(s) { return .None }
-    let .Some(i) = s.active_draft else { return .None }
-    if i >= s.drafts.len() || side_index(s) == .Some(i) || accepted_launch(s) == .Some(i) || !editable(s, .Some(i), .None) { return .None }
-    let draft = s.drafts[i]
-    if draft.delivery is .Some || draft.editing is .Some || draft.field.quotes.len() >= 8 { return .None }
-    let .Some(r) = s.picked.range else { return .None }
-    if r.down || r.history.is_empty() || r.selection.is_empty() { return .None }
-    let .Some(page) = s.reader.reply else { return .None }
-    if page.send_ticket().is_empty() || page.stopping || page.truncated || !fresh_quotes(draft.field, page) { return .None }
-    let .Some(first) = r.current(s) else { return .None }
-    let source = ui.key(r.history).child(page.route)
-    let bytes = draft.field.quoted_bytes()
-    let count = draft.field.quotes.len()
-    let total = draft.field.prompt_bytes()
-    if count == 0 {
-        total = if std.text.trim(draft.field.value()).is_empty() { 0u64 } else { draft.field.doc.len() + 2 }
-    }
-    for k in 0..r.rows.len() {
-        let excerpt = std.text.trim(r.excerpt(k))
-        if excerpt.is_empty() { continue }
-        let line = page.lines[first + k]
-        if line.position == std.u64.MAX || line.message.is_empty() || !line.quotes.is_empty() { return .None }
-        bytes += excerpt.len()
-        if count > 0 { total += 1 }
-        total += excerpt.len() + quote_overhead(line.user)
-        count += 1
-        if count > 8 || bytes > 4096 || total > 24000 { return .None }
-        source = source.child(line.message).index(line.position).index(if line.user { 1u64 } else { 0u64 }).child(excerpt)
-    }
-    if count == draft.field.quotes.len() { return .None }
-    .Some(source.index(i).index(draft.field.revision()).index(s.generation).bits)
+    let .Some(addition) = selected_quotes(s) else { return .None }
+    .Some(addition.stamp)
 }
 
 fn add_draft_quote(mut s: State, stamp: u64, mut cmds: ui.Cmds<Msg>) {
-    if draft_quote_token(s) != .Some(stamp) { return }
-    let .Some(i) = s.active_draft else { return }
-    let .Some(page) = s.reader.reply else { return }
-    let .Some(r) = s.picked.range else { return }
-    let .Some(first) = r.current(s) else { return }
+    let .Some(addition) = selected_quotes(s) else { return }
+    if addition.stamp != stamp { return }
+    let i = addition.index
     s.drafts[i].field.recall = .None
     s.drafts[i].field.lead = s.drafts[i].field.quotes.len()
+    s.drafts[i].field.quotes.append_move(move addition.quotes)
+    s.picked = MessageSelection {}
+    s.drafts[i].field.epoch += 1
+    focus_edit(mut cmds, draft_id(.Some(i)))
+}
+
+priv fn quote_destination(s: State, draft: ChatDraft, page: Reply) -> bool {
+    if draft.delivery is .Some || draft.editing is .Some || draft.field.quotes.len() >= MAX_DRAFT_QUOTES { return false }
+    if !s.bots {
+        return page.bot_scope.is_empty() && !page.route.starts_with("bot:") && !page.history_key.is_empty() &&
+            !page.send_ticket().is_empty() && !page.stopping && !page.truncated
+    }
+    if !idle_bot_home(s) || s.reader.history_cursor > 0 || draft.next_ticket(page).is_empty() { return false }
+    bot_quote_page(draft.field, page)
+}
+
+priv fn selected_quotes(s: State) -> Option<QuoteAddition> {
+    if !message_menu_allowed(s) || s.demonstration || browsing(s) || is_archive(s) { return .None }
+    let .Some(i) = s.active_draft else { return .None }
+    if i >= s.drafts.len() || side_index(s) == .Some(i) || accepted_launch(s) == .Some(i) { return .None }
+    if !editable(s, .Some(i), .None) { return .None }
+    let .Some(r) = s.picked.range else { return .None }
+    if r.down || r.selection.is_empty() { return .None }
+    let .Some(page) = s.reader.reply else { return .None }
+    let draft = s.drafts[i]
+    if !quote_destination(s, draft, page) { return .None }
+    let .Some(first) = r.current(s) else { return .None }
+    if !fresh_quotes(draft.field, page) { return .None }
+
+    let source = if s.bots { ui.key(page.bot_scope) } else { ui.key(r.history) }
+    source = source.child(page.route)
+    let bytes = draft.field.quoted_bytes()
+    let total = draft.field.quoted_prompt_bytes()
+    let quotes = Vec.new<DraftQuote>()
     for k in 0..r.rows.len() {
         let excerpt = std.text.trim(r.excerpt(k))
         if excerpt.is_empty() { continue }
         let line = page.lines[first + k]
-        s.drafts[i].field.quotes.push(DraftQuote {
-            history: page.history_key.clone(), message: line.message.clone(), user: line.user
-            position: line.position, excerpt: move excerpt
+        if s.bots {
+            if !bot_quote_line(line, excerpt) { return .None }
+            source = source.child(line.bot_quote).child(line.text)
+        } else if line.position == std.u64.MAX || line.message.is_empty() || !line.quotes.is_empty() { return .None }
+
+        let count = draft.field.quotes.len() + quotes.len()
+        bytes += excerpt.len()
+        if count > 0 { total += 1 }
+        total += excerpt.len() + quote_overhead(line.user)
+        if count >= MAX_DRAFT_QUOTES || bytes > MAX_QUOTED_BYTES || total > prompt_limit(s.bots) { return .None }
+        let position = if s.bots { line.bot_sequence } else { line.position }
+        let history = if s.bots { line.bot_quote.clone() } else { page.history_key.clone() }
+        source = source.child(line.message).index(position).index(if line.user { 1u64 } else { 0u64 }).child(excerpt)
+        quotes.push(DraftQuote {
+            history: move history, position, message: line.message.clone(), user: line.user, excerpt: move excerpt
         })
     }
-    s.picked = MessageSelection {}
-    s.drafts[i].field.epoch += 1
-    focus_edit(mut cmds, draft_id(.Some(i)))
+    if quotes.is_empty() { return .None }
+    let stamp = source.index(i).index(draft.field.revision()).index(s.generation).bits
+    .Some(QuoteAddition { stamp, index: i, quotes: move quotes })
 }
 
 fn add_quote_action(s: State, mut v: ui.View<Msg>, x: f32, y: f32) {
