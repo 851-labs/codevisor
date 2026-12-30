@@ -1,0 +1,198 @@
+namespace codevisor
+
+@derive(std.Json) struct DismissBotMessage {
+    session: str
+    scope: str
+    ticket: str
+}
+
+fn ChatDraft.next_ticket(draft: ChatDraft, page: Reply) -> str {
+    if page.bot_slots.is_empty() {
+        if !draft.bot_scope.is_empty() && !draft.queued.is_empty() { return "" }
+        return page.send_ticket()
+    }
+    if draft.bot_scope.is_empty() || page.bot_scope != draft.bot_scope || page.route != draft.route ||
+        !page.ok || page.archived || page.bot_slots.len() > 8 || draft.queued.len() >= 8 || !page.queue_ticket.is_empty() { return "" }
+    let ticket: str = ""
+    for i in 0..page.bot_slots.len() {
+        let id = page.bot_slots[i]
+        if id.is_empty() || page.confirms(id) || !page.outcome(id).is_empty() || page.expired_offer(id) { return "" }
+        for j in 0..i { if page.bot_slots[j] == id { return "" } }
+        if ticket.is_empty() && draft.queued_index(id) is .None { ticket = id.clone() }
+    }
+    move ticket
+}
+
+priv fn ChatDraft.bot_pending(draft: ChatDraft) -> Option<u64> {
+    for i in 0..draft.queued.len() {
+        if draft.queued[i].progress == .Sending || draft.queued[i].retiring { return .Some(i) }
+    }
+    .None
+}
+
+priv fn Reply.expired_offer(page: Reply, ticket: str) -> bool {
+    page.bot_retired.any({ id => id == ticket })
+}
+
+fn recover_bot_message(mut s: State, i: u64, slot: u64, dismiss: bool, mut cmds: ui.Cmds<Msg>) {
+    if browsing(s) || !s.bots || s.flight is .Some || s.reader.pending || s.reader.superseded || s.reader.history_cursor > 0 { return }
+    let .Some(page) = s.reader.reply else { return }
+    let draft = s.drafts[i]
+    let out = draft.queued[slot]
+    if draft.bot_scope != page.bot_scope || out.request.session != page.route || out.retiring ||
+        page.confirms(out.request.ticket) || !page.outcome(out.request.ticket).is_empty() { return }
+    let retired = page.expired_offer(out.request.ticket)
+    if !dismiss && retired { return }
+    if !dismiss && out.progress == .Accepted { s.reader.refresh = true; return }
+    if out.progress != .Unknown && out.progress != .Blocked && !(retired && out.progress == .Accepted) { return }
+    if !dismiss && out.progress == .Blocked && !page.bot_slots.any({ id => id == out.request.ticket }) { return }
+    if dismiss {
+        s.drafts[i].queued[slot].retiring = true
+    } else {
+        let retry = out.progress == .Unknown
+        s.drafts[i].queued[slot].request.retry = retry
+        s.drafts[i].queued[slot].progress = .Sending
+    }
+    s.flight = .Some(Flight { index: i, series: true })
+    focus_edit(mut cmds, draft_id(.Some(i)))
+}
+
+fn bot_delivery_tick(mut s: State, flight: Flight, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    let i = flight.index
+    let .Some(slot) = s.drafts[i].bot_pending() else { s.flight = .None; return }
+    let out = s.drafts[i].queued[slot]
+    let retiring = out.retiring
+    let retry = out.request.retry
+    let progress = out.progress
+    let blocked = browsing(s) || s.drafts[i].bot_scope.is_empty() || out.request.session != s.drafts[i].route
+    let first = !flight.pending && !retiring && !retry && !blocked
+    if first && clear_stored_prompt(mut s, .Some(i), requests, mut cmds) { return }
+    let result = if !flight.pending && blocked {
+        if retiring { progress } else if retry { Progress.Unknown } else { Progress.Blocked }
+    } else if retiring {
+        retire_step(s.drafts[i], slot, flight.pending, requests, replies, tick, mut cmds)
+    } else {
+        send_step(s.drafts[i].queued[slot], flight.pending, requests, replies, tick, mut cmds).progress
+    }
+    if result == .Sending {
+        s.flight = .Some(Flight { index: i, series: true, pending: true })
+        return
+    }
+    s.flight = .None
+    if retiring && result == .Withdrawn {
+        let removed = s.drafts[i].queued.remove(slot) catch { NotFound {} => return }
+        for file in removed.request.files { free_attachment(mut s.attachments, file) }
+        if s.active_draft == .Some(i) { remove_slot(mut s.reader, removed.request.ticket) }
+    } else {
+        s.drafts[i].queued[slot].retiring = false
+        s.drafts[i].queued[slot].progress = result
+    }
+    if s.active_draft == .Some(i) {
+        s.reader.refresh = true
+        s.reader.rechecks = 0
+        s.reader.stale_reads = 0
+    }
+    if s.drafts[i].bot_pending() is .Some {
+        s.flight = .Some(Flight { index: i, series: true })
+        cmds.after(std.time.millis(1), .Poll)
+    }
+}
+
+priv fn remove_slot(mut reader: Reader, ticket: str) {
+    let .Some(page) = std.mem.replace(mut reader.reply, .None) else { return }
+    if page.ticket == ticket { page.ticket = "" }
+    for i in 0..page.bot_slots.len() {
+        if page.bot_slots[i] != ticket { continue }
+        let .Ok(_) = try page.bot_slots.remove(i) else {
+            page.bot_slots = []
+            page.ticket = ""
+            break
+        }
+        break
+    }
+    reader.reply = .Some(move page)
+}
+
+priv fn retire_step(draft: ChatDraft, slot: u64, pending: bool, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> Progress {
+    let out = draft.queued[slot]
+    if !pending {
+        let request = DismissBotMessage { session: draft.route.clone(), scope: draft.bot_scope.clone(), ticket: out.request.ticket.clone() }
+        let json = std.json.encode<DismissBotMessage>(request)
+        if !(requests.try_send("@bot-dismiss:${json}") is .Ok) { return out.progress }
+    } else if tick {
+        if replies.try_recv() is .Ok(reply) {
+            if reply.ok && reply.route == "@bot-dismiss" && reply.ticket == out.request.ticket { return .Withdrawn }
+            return out.progress
+        }
+    } else { return .Sending }
+    cmds.after(std.time.millis(32), .Poll)
+    .Sending
+}
+
+fn bot_message_status(s: State, index: u64, out: Outgoing, mut v: ui.View<Msg>) {
+    let ticket = out.request.ticket
+    let retired = s.reader.reply is .Some(view) && view.expired_offer(ticket)
+    let issue = out.progress == .Blocked || out.progress == .Unknown || retired
+    let status = if out.retiring { "Removing…" } else if out.progress == .Sending { "Sending…" } else if retired { "Bot changed" }
+        else if out.progress == .Accepted { "Sent" } else if out.progress == .Blocked { "Not sent" }
+        else { "Unconfirmed" }
+    let pending = s.flight is .Some || s.reader.pending || s.reader.superseded || s.reader.history_cursor > 0
+    let retry = !retired && (out.progress == .Unknown || (out.progress == .Blocked &&
+        s.reader.reply is .Some(page) && page.bot_slots.any({ id => id == ticket })))
+    if !issue && out.progress == .Accepted && s.drafts[index].queued_index(ticket) is .Some(slot) &&
+        slot + 1 < s.drafts[index].queued.len() { return }
+    v.row("status", ui.Box { w: .Hug, h: .Fixed(22.0), gap: 8.0, align: .Center }) { mut v =>
+        label(mut v, "note", status, 11.0, ui.FACE_REGULAR, s.colors.muted)
+        if browsing(s) || out.retiring || out.progress == .Sending { return }
+        let color = if pending { s.colors.muted } else { s.colors.accent }
+        if issue {
+            label(mut v, "remove", "Remove", 12.0, ui.FACE_MEDIUM, color)
+            if !pending {
+                v.on_click(.KeepEdit { index, ticket: ticket.clone() })
+                action_name(mut v, "Remove from this outbox")
+            }
+        }
+        if retry || (out.progress == .Accepted && !retired) {
+            let action = if retry { "Retry" } else { "Refresh" }
+            label(mut v, "action", action, 12.0, ui.FACE_MEDIUM, color)
+            if !pending {
+                v.on_click(.Recover { index, ticket: ticket.clone() })
+                action_name(mut v, action)
+            }
+        }
+    }
+}
+
+fn latest_bot_sequence(page: Reply) -> u64 {
+    let last = 0u64
+    for line in page.lines { if line.bot_sequence > last { last = line.bot_sequence } }
+    last
+}
+
+fn advance_bot_messages(mut draft: ChatDraft, page: Reply) {
+    let after = 0u64
+    for i in 0..draft.queued.len() {
+        let out = draft.queued[i]
+        if page.confirms(out.request.ticket) {
+            for line in page.lines {
+                if line.user && line.message == out.request.ticket && line.bot_sequence > after {
+                    after = line.bot_sequence
+                }
+            }
+        } else if after > out.after_bot { draft.queued[i].after_bot = after }
+    }
+}
+
+fn display_outbox(s: State, index: u64, page: Reply, width: f32, mut v: ui.View<Msg>, mut next: u64, before: u64) {
+    let draft = s.drafts[index]
+    if draft.bot_scope.is_empty() || page.bot_scope != draft.bot_scope || draft.route != page.route { return }
+    while next < draft.queued.len() {
+        let out = draft.queued[next]
+        if out.after_bot >= before { return }
+        next += 1
+        if out.request.session != page.route || page.confirms(out.request.ticket) { continue }
+        v.col("queued-out-${out.request.ticket}", ui.Box { w: .Fixed(width) }) { mut v =>
+            outgoing_row(s, mut v, out, index, width, false)
+        }
+    }
+}

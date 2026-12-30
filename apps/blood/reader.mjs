@@ -28,6 +28,7 @@ export { botJumpRoute, activityRoute } from "./reader-routes.mjs"
 
 const maxLineBytes = 2 ** 20
 const maxPromptLineBytes = 64 * 1024
+const maxDismissLineBytes = 1024
 const imageCommand = "@stage-png"
 const lineFeed = 10
 const carriageReturn = 13
@@ -54,11 +55,8 @@ export async function submission(line, submit) {
     return failed
   try {
     const request = JSON.parse(line.slice(6))
-    if (
-      !submitRoute(request?.session) ||
-      !validId(request.ticket) ||
-      typeof request.retry !== "boolean"
-    )
+    const validSession = validId(request?.session) || botSession(request?.session)
+    if (!validSession || !validId(request.ticket) || typeof request.retry !== "boolean")
       return failed
     const delivery = await submit(request)
     if (delivery === "queued" || delivery === "steered")
@@ -129,11 +127,8 @@ export async function serveReader(input, open, callbacks, incoming, outgoing) {
   }
 }
 
-function submitRoute(route) {
-  return (
-    validId(route) ||
-    (typeof route === "string" && route.startsWith("bot:") && validId(route.slice(4)))
-  )
+function botSession(route) {
+  return typeof route === "string" && route.startsWith("bot:") && validId(route.slice(4))
 }
 
 function readerStreams(incoming, outgoing) {
@@ -354,6 +349,8 @@ async function responseParts(route, open, callbacks) {
   if (key === "@answer") return jsonReply(await answerQuestion(route, callbacks.answer), failure)
   if (key === "@send") return jsonReply(await submission(route, callbacks.submit), failure)
   if (key === "@launch") return jsonReply(await opening(route, callbacks.start), failure)
+  if (key === "@bot-dismiss")
+    return jsonReply(await dismissBotReply(route, failure, callbacks.dismissBot), failure)
   if (key === "@bot-form") return formReply(route, key, callbacks.botForm)
   if (key === "@add-project") return formReply(route, key, callbacks.addProject)
   if (Object.hasOwn(changeCallbacks, key))
@@ -362,6 +359,22 @@ async function responseParts(route, open, callbacks) {
   if (!openRoute(route)) return undefined
   const reply = await Promise.resolve(open(route)).catch(() => ({ route, ok: false, lines: [] }))
   return jsonReply(reply, { route, ok: false })
+}
+
+async function dismissBotReply(line, failure, dismiss) {
+  const { route } = failure
+  if (!dismiss || Buffer.byteLength(line) > maxDismissLineBytes) return failure
+  try {
+    const payload = line.slice(route.length + 1)
+    const request = JSON.parse(payload)
+    const { session, scope, ticket } = request
+    if (!botSession(session) || !validId(scope) || !validId(ticket)) return failure
+    const exactFields = Object.keys(request).length === 3 && payload.split(",").length === 3
+    if (!exactFields) return failure
+
+    if ((await dismiss(session, ticket, scope)) === true) return { route, ticket, ok: true }
+  } catch {}
+  return failure
 }
 
 async function sessionActionReply(line, key, apply) {

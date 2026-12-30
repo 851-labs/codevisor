@@ -1,0 +1,354 @@
+namespace codevisor
+
+priv fn series_page() -> Reply {
+    Reply {
+        route: "bot:a", ok: true, bot_scope: "scope", ticket: "first"
+        bot_slots: ["first", "second"], following: true
+        lines: [Line { user: false, text: "Hello" }]
+    }
+}
+
+priv fn series_state() -> State {
+    let s = slim_test_state()
+    s.reader.reply = .Some(series_page())
+    switch_draft(mut s)
+    move s
+}
+
+priv fn series_submit(mut s: State, text: str, ticket: str) {
+    s.drafts[0].field.insert(text)
+    assert composer_ticket(s) == ticket
+    let action = send_action(.Some(0), s.drafts[0].field, composer_ticket(s))
+    let _ = on(mut s, move action, ui.Cmds.new<Msg>())
+    assert s.drafts[0].field.value().is_empty()
+}
+
+priv fn series_request(requests: std.sync.Channel<str>, ticket: str, text: str) {
+    let .Ok(line) = requests.try_recv() else { assert false; return }
+    assert line.starts_with("@send:")
+    let .Ok(sent) = try std.json.decode<Submission>(line[6..line.len()]) else { assert false; return }
+    assert sent.session == "bot:a" && sent.ticket == ticket && sent.text == text && !sent.retry
+}
+
+priv fn series_history(scene: ui.Scene<Msg>) -> str {
+    let decl = scene.slab.v.decl
+    let .Some(node) = decl.find(history_id("bot:a")) else { assert false; return "" }
+    let result = ""
+    for i in node.to_u64()..decl.end[node.to_u64()].to_u64() {
+        if decl.text_len[i] == 0 { continue }
+        let text = declared_text(scene, decl.id[i])
+        if text == "Alpha" || text == "Bravo" || text == "Later" { result.push(text) }
+    }
+    move result
+}
+
+test "Return shows both bot messages in order while the first send is still pending" {
+    let requests = std.sync.Channel.new<str>(2)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let app = SendingTest { s: series_state() }
+    app.s.pulse.reduced = true
+    app.scene.prefer(.Instant)
+    app.update(0)
+    let id = draft_id(.Some(0))
+    app.scene.input_with(mut app.s, .Focus { id }, draw, on)
+    app.scene.input_with(mut app.s, .Commit { text: "Alpha" }, draw, on)
+    app.update(1)
+    assert composer_ticket(app.s) == "first"
+    app.scene.input_with(mut app.s, .Key { key: .Enter }, draw, on)
+    delivery_tick(mut app.s, requests, replies, false, mut cmds)
+    series_request(requests, "first", "Alpha")
+    app.update(2)
+    assert app.s.flight is .Some(first) && first.pending && first.index == 0
+
+    app.scene.input_with(mut app.s, .Commit { text: "Bravo" }, draw, on)
+    app.update(3)
+    assert composer_ticket(app.s) == "second"
+    app.scene.input_with(mut app.s, .Key { key: .Enter }, draw, on)
+    app.update(4)
+    assert app.scene.focused() == id && app.s.drafts[0].field.value().is_empty()
+    assert series_history(app.scene) == "AlphaBravo"
+    assert app.s.flight is .Some(current) && current.pending && current.index == 0
+    delivery_tick(mut app.s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Err
+}
+
+test "bot sends drain in ticket order and each receipt replaces just its own bubble" {
+    let requests = std.sync.Channel.new<str>(2)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let app = SendingTest { s: series_state() }
+    app.s.pulse.reduced = true
+    app.scene.prefer(.Instant)
+    series_submit(mut app.s, "Alpha", "first")
+    series_submit(mut app.s, "Bravo", "second")
+    app.s.drafts[0].field.insert("Unsent")
+    let tickets = ["first", "second"]
+    for i in 0..tickets.len() {
+        let ticket = tickets[i].clone()
+        let text = if i == 0 { "Alpha" } else { "Bravo" }
+        delivery_tick(mut app.s, requests, replies, false, mut cmds)
+        series_request(requests, ticket, text)
+        assert requests.try_recv() is .Err
+        assert replies.try_send(Reply { route: "@send", ok: true, ticket: ticket.clone(), delivery: "accepted" }) is .Ok
+        delivery_tick(mut app.s, requests, replies, true, mut cmds)
+        assert composer_ticket(app.s).is_empty()
+    }
+
+    let page = series_page()
+    page.ticket = ""
+    page.bot_slots = ["third"]
+    for i in 0..tickets.len() {
+        let ticket = tickets[i].clone()
+        let text = if i == 0 { "Alpha" } else { "Bravo" }
+        if i == 1 { page.ticket = "third" }
+        page.lines.push(Line { user: true, text: text.clone(), outgoing: ticket.clone() })
+        page.receipts.push(QueueReceipt { ticket: ticket.clone(), result: "confirmed" })
+        app.s.reader.reply = .Some(page.clone())
+        follow_chat(mut app.s, mut cmds)
+        app.scene.invalidate()
+        app.update(i + 1)
+        assert series_history(app.scene) == "AlphaBravo"
+        assert declared_text(app.scene, draft_id(.Some(0))) == "Unsent"
+        assert composer_ticket(app.s) == "third"
+    }
+    delivery_tick(mut app.s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Err
+}
+
+test "eight bot tickets allow eight sends and leave the ninth message in the composer" {
+    let s = series_state()
+    let page = series_page()
+    page.bot_slots = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"]
+    s.reader.reply = .Some(page.clone())
+    for ticket in page.bot_slots {
+        series_submit(mut s, "Message ${ticket}", ticket)
+    }
+    s.drafts[0].field.insert("Ninth")
+    assert composer_ticket(s).is_empty()
+    let replay = send_action(.Some(0), s.drafts[0].field, "first")
+    let _ = on(mut s, move replay, ui.Cmds.new<Msg>())
+    assert s.drafts[0].field.value() == "Ninth"
+}
+
+test "stale revisions and spent tickets cannot submit a newer bot draft" {
+    let s = series_state()
+    series_submit(mut s, "Alpha", "first")
+    s.drafts[0].field.insert("Bra")
+    let stale = send_action(.Some(0), s.drafts[0].field, "second")
+    s.drafts[0].field.insert("vo")
+    let _ = on(mut s, move stale, ui.Cmds.new<Msg>())
+    assert s.drafts[0].field.value() == "Bravo" && composer_ticket(s) == "second"
+    let spent = send_action(.Some(0), s.drafts[0].field, "first")
+    let _ = on(mut s, move spent, ui.Cmds.new<Msg>())
+    assert s.drafts[0].field.value() == "Bravo" && composer_ticket(s) == "second"
+}
+
+test "invalid bot offers never fall back to the first ticket" {
+    for reason in ["empty", "duplicate", "confirmed", "too many"] {
+        let s = series_state()
+        let page = series_page()
+        if reason == "empty" { page.bot_slots[1] = "" }
+        if reason == "duplicate" { page.bot_slots[1] = "first" }
+        if reason == "confirmed" { page.receipts.push(QueueReceipt { ticket: "first", result: "confirmed" }) }
+        if reason == "too many" { page.bot_slots = ["first", "2", "3", "4", "5", "6", "7", "8", "9"] }
+        s.reader.reply = .Some(move page)
+        s.drafts[0].field.insert("Keep me")
+        assert composer_ticket(s).is_empty()
+        let action = send_action(.Some(0), s.drafts[0].field, "first")
+        let _ = on(mut s, move action, ui.Cmds.new<Msg>())
+        assert s.drafts[0].field.value() == "Keep me"
+    }
+}
+
+test "switching bots rejects the old Return and keeps both drafts with their own tickets" {
+    let s = series_state()
+    s.drafts[0].field.insert("Alpha")
+    let stale = send_action(.Some(0), s.drafts[0].field, composer_ticket(s))
+    bot_action(mut s, .Select { id: "b" })
+    s.reader.reply = .Some(Reply { route: "bot:b", ok: true, bot_scope: "other", ticket: "new", bot_slots: ["new"] })
+    switch_draft(mut s)
+    s.drafts[1].field.insert("Bravo")
+    let _ = on(mut s, move stale, ui.Cmds.new<Msg>())
+    assert s.drafts[1].field.value() == "Bravo" && composer_ticket(s) == "new"
+    bot_action(mut s, .Select { id: "a" })
+    s.reader.reply = .Some(series_page())
+    switch_draft(mut s)
+    assert s.drafts[0].field.value() == "Alpha" && composer_ticket(s) == "first"
+}
+
+test "offered tickets cannot send from an archived bot or a missing or replaced scope" {
+    for reason in ["archived", "missing", "replaced"] {
+        let s = series_state()
+        s.drafts[0].field.insert("Keep me")
+        let action = send_action(.Some(0), s.drafts[0].field, composer_ticket(s))
+        let page = series_page()
+        if reason == "archived" { s.directory.rows[0].archived = true }
+        if reason == "missing" { page.bot_scope = "" }
+        if reason == "replaced" { page.bot_scope = "other" }
+        s.reader.reply = .Some(move page)
+        assert !editable(s, .Some(0), .None) && composer_ticket(s).is_empty()
+        let _ = on(mut s, move action, ui.Cmds.new<Msg>())
+        assert s.drafts[0].field.value() == "Keep me"
+    }
+}
+
+test "legacy bot homes use one ticket until the confirmed page offers another" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let s = slim_test_state()
+    series_submit(mut s, "Alpha", "ticket")
+    delivery_tick(mut s, requests, replies, false, mut cmds)
+    series_request(requests, "ticket", "Alpha")
+    s.drafts[0].field.insert("Bravo")
+    assert composer_ticket(s).is_empty()
+    assert replies.try_send(Reply { route: "@send", ok: true, ticket: "ticket", delivery: "accepted" }) is .Ok
+    delivery_tick(mut s, requests, replies, true, mut cmds)
+    assert composer_ticket(s).is_empty()
+    s.reader.reply = .Some(Reply {
+        route: "bot:a", ok: true, bot_scope: "scope", ticket: "next"
+        receipts: [QueueReceipt { ticket: "ticket", result: "confirmed" }]
+    })
+    follow_chat(mut s, mut cmds)
+    assert s.drafts[0].field.value() == "Bravo" && composer_ticket(s) == "next"
+}
+
+priv fn failed_pair(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) {
+    let cmds = ui.Cmds.new<Msg>()
+    assert attach_card(mut s, .Some(0), SelectedFile { id: "one", name: "one.txt" })
+    series_submit(mut s, "Alpha", "first")
+    assert attach_card(mut s, .Some(0), SelectedFile { id: "two", name: "two.txt" })
+    series_submit(mut s, "Bravo", "second")
+    for ticket in ["first", "second"] {
+        delivery_tick(mut s, requests, replies, false, mut cmds)
+        let text = if ticket == "first" { "Alpha" } else { "Bravo" }
+        series_request(requests, ticket, text)
+        let result = if ticket == "first" { "unknown" } else { "blocked" }
+        assert replies.try_send(Reply { route: "@send", ok: true, ticket: ticket.clone(), delivery: result }) is .Ok
+        delivery_tick(mut s, requests, replies, true, mut cmds)
+    }
+    assert s.flight is .None && s.drafts[0].queued.len() == 2
+    s.drafts[0].field.insert("Untouched")
+}
+
+test "bot retry keeps each draft, message identity and file separate" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let s = series_state()
+    failed_pair(mut s, requests, replies)
+    for ticket in ["second", "first"] {
+        let _ = on(mut s, .Recover { index: 0, ticket: ticket.clone() }, ui.Cmds.new<Msg>())
+        delivery_tick(mut s, requests, replies, false, mut cmds)
+        let .Ok(line) = requests.try_recv() else { assert false; return }
+        assert line.starts_with("@send:")
+        let .Ok(sent) = try std.json.decode<Submission>(line[6..line.len()]) else { assert false; return }
+        assert sent.ticket == ticket && sent.files.len() == 1
+        if ticket == "first" { assert sent.retry && sent.files[0] == "one" && sent.text == "Alpha" }
+        else { assert !sent.retry && sent.files[0] == "two" && sent.text == "Bravo" }
+        let _ = on(mut s, .Recover { index: 0, ticket: ticket.clone() }, ui.Cmds.new<Msg>())
+        assert replies.try_send(Reply { route: "@send", ok: true, ticket: ticket.clone(), delivery: "accepted" }) is .Ok
+        delivery_tick(mut s, requests, replies, true, mut cmds)
+        assert s.flight is .None && s.drafts[0].field.value() == "Untouched"
+        assert requests.try_recv() is .Err
+    }
+}
+
+test "removing one failed bot message requires the right reader receipt and releases only its file" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let s = series_state()
+    failed_pair(mut s, requests, replies)
+    for id in ["second", "first"] {
+        let _ = on(mut s, .KeepEdit { index: 0, ticket: "first" }, ui.Cmds.new<Msg>())
+        delivery_tick(mut s, requests, replies, false, mut cmds)
+        let .Ok(line) = requests.try_recv() else { assert false; return }
+        assert line.starts_with("@bot-dismiss:")
+        let .Ok(sent) = try std.json.decode<DismissBotMessage>(line[13..line.len()]) else { assert false; return }
+        assert sent.ticket == "first" && sent.session == "bot:a" && sent.scope == "scope"
+        assert replies.try_send(Reply { route: "@bot-dismiss", ok: true, ticket: id.clone() }) is .Ok
+        delivery_tick(mut s, requests, replies, true, mut cmds)
+        if id == "second" {
+            assert s.drafts[0].queued.len() == 2 && card_index(s.attachments, "one") is .Some
+        }
+    }
+    assert s.drafts[0].queued.len() == 1 && s.drafts[0].queued[0].request.ticket == "second"
+    assert card_index(s.attachments, "one") is .None && card_index(s.attachments, "two") is .Some
+    assert s.drafts[0].field.value() == "Untouched" && composer_ticket(s).is_empty()
+    assert s.flight is .None && unsaved_drafts(s)
+}
+
+test "a delayed bot delivery stays ahead of a later reply after earlier sends confirm" {
+    let app = SendingTest { s: series_state() }
+    let page = series_page()
+    page.lines[0].bot_sequence = 57
+    app.s.reader.reply = .Some(page.clone())
+    series_submit(mut app.s, "Alpha", "first")
+    series_submit(mut app.s, "Bravo", "second")
+    app.s.flight = .None
+    app.s.drafts[0].queued[0].progress = .Accepted
+    app.s.drafts[0].queued[1].progress = .Unknown
+    page.lines.push(Line { user: true, text: "Alpha", message: "first", bot_sequence: 58 })
+    page.lines.push(Line { user: false, text: "Later", message: "echo", bot_sequence: 59 })
+    page.receipts.push(QueueReceipt { ticket: "first", result: "confirmed" })
+    page.bot_slots = []
+    page.ticket = ""
+    app.s.reader.reply = .Some(move page)
+    let cmds = ui.Cmds.new<Msg>()
+    follow_chat(mut app.s, mut cmds)
+    assert app.s.drafts[0].queued.len() == 1 && app.s.drafts[0].queued[0].after_bot == 58
+    app.update(1)
+    assert series_history(app.scene) == "AlphaBravoLater"
+}
+
+test "a retired bot offer allows local removal but cannot be retried on another account" {
+    let s = series_state()
+    series_submit(mut s, "Alpha", "first")
+    s.flight = .None
+    s.drafts[0].queued[0].progress = .Accepted
+    let page = series_page()
+    page.bot_retired = ["first", "second"]
+    page.bot_slots = ["replacement"]
+    page.ticket = "replacement"
+    s.reader.reply = .Some(move page)
+    s.drafts[0].field.insert("For the new bot")
+    assert composer_ticket(s) == "replacement"
+    let _ = on(mut s, .Recover { index: 0, ticket: "first" }, ui.Cmds.new<Msg>())
+    assert s.flight is .None
+    let _ = on(mut s, .KeepEdit { index: 0, ticket: "first" }, ui.Cmds.new<Msg>())
+    assert s.flight is .Some(job) && job.series && s.drafts[0].queued[0].retiring
+}
+
+test "bot Up recalls only complete public prompts and the pending slash message" {
+    let app = SendingTest { s: series_state() }
+    app.s.pulse.reduced = true
+    app.scene.prefer(.Instant)
+    let page = series_page()
+    page.lines.push(Line { user: true, text: "Earlier", bot_recall: true })
+    page.lines.push(Line { user: true, text: "Clipped…" })
+    page.lines.push(Line { user: false, text: "Assistant answer" })
+    app.s.reader.reply = .Some(move page)
+    series_submit(mut app.s, "/reset", "first")
+    app.update(0)
+    let id = draft_id(.Some(0))
+    app.scene.input_with(mut app.s, .Focus { id }, draw, on)
+    for i in 0..4u64 {
+        let key: ui.KeyIn = if i < 2 { .Up } else { .Down }
+        app.scene.input_with(mut app.s, .Key { key }, draw, on)
+        app.update(1 + i)
+        let expected = if i == 3 { "" } else if i == 1 { "Earlier" } else { "/reset" }
+        assert app.s.drafts[0].field.value() == expected
+    }
+}

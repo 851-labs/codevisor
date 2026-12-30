@@ -9,20 +9,29 @@ export function plainPrompt(text) {
   return acceptedText(text)
 }
 
-function acceptedText(text, skill) {
+function acceptedText(text, skill, bot = false) {
   return (
     typeof text === "string" &&
     text.isWellFormed() &&
     text.trim() !== "" &&
     Buffer.byteLength(text) <= maxPromptBytes &&
-    (skill?.invocation === text.trimStart().split(/\s/, 1)[0] ||
+    (bot ||
+      skill?.invocation === text.trimStart().split(/\s/, 1)[0] ||
       !/^\s*\/[\w-]+(?:\s|$)/u.test(text)) &&
     !/<\/?codevisor-(?:quote|event)/i.test(text) &&
     !/\p{Cc}/u.test(text.replaceAll("\n", "").replaceAll("\t", ""))
   )
 }
 
-export function promptInput({ text, files = [], attachments, quotes }, skill, allowQuotes = false) {
+export function promptInput(request, skill, allowQuotes = false) {
+  return validatedInput(request, { skill, allowQuotes })
+}
+
+export function botPromptInput(request) {
+  return validatedInput(request, { bot: true })
+}
+
+function validatedInput({ text, files = [], attachments, quotes }, { skill, bot, allowQuotes }) {
   if (attachments !== undefined || !Array.isArray(files) || files.length > maxFiles)
     return undefined
   if (skill?.command && (text !== "/compact" || files.length !== 0)) return undefined
@@ -32,7 +41,7 @@ export function promptInput({ text, files = [], attachments, quotes }, skill, al
   )
     return undefined
   const contentOnly = text === "" && (files.length > 0 || quotes !== undefined)
-  if (!contentOnly && !acceptedText(text, skill)) return undefined
+  if (!contentOnly && !acceptedText(text, skill, bot)) return undefined
 
   const ids = [...files]
   if (!ids.every((id) => typeof id === "string" && localId.test(id))) return undefined

@@ -3,7 +3,7 @@ namespace codevisor
 fn bot_conversation(s: State, sidebar: bool, available: f32, mut v: ui.View<Msg>, hover: Option<BotHeaderHover> = .None) {
     let width = transcript_width(available)
     let draft = s.active_draft is .Some(i) && editable(s, .Some(i), .None)
-    let pending = draft && s.active_draft is .Some(i) && s.drafts[i].delivery is .Some
+    let pending = draft && s.active_draft is .Some(i) && (s.drafts[i].delivery is .Some || !s.drafts[i].queued.is_empty())
     let list = s.directory
     let selected = bot_index(list, list.selected)
     v.stack("bot", ui.Box { h: .Fill }) { mut v =>

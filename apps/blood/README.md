@@ -135,6 +135,8 @@ Choose New Bot… in the command palette, or New Bot in Bots, to draft a local b
 
 On Mac in an interactive session, right-click a bot in the sidebar to choose **Edit**, **Fork…** or **Archive**. An archived bot offers **Unarchive**. Editing, forking and archiving open the conversation first. Forking and archiving still require review.
 
+You can send another message while a bot is working. Up to eight messages can await delivery at once. Each keeps its own text and attachments until the conversation confirms it. **Retry** reuses the original message ID. **Remove** discards a failed or unconfirmed message from this window. If the server already received it, it can still appear in the conversation.
+
 On an interactive local Mac connection, right-click a bot and choose **Move to Section**. Pick an existing section, **New Section…** to name a section and move the bot into it, or **No Section** to return it to the top of the list. This updates the synced bot list and keeps the open conversation and its draft in place. Right-click a section heading to rename it, move it up or down, or delete it. Removing a section returns its bots to the ungrouped list and keeps their conversations. If a change can’t be confirmed, press ⌘R to reload before trying again.
 
 In an interactive session, use **Edit Bot** in the toolbar of an active bot conversation. When the sidebar is hidden, click the bot’s portrait or name above the conversation. Rename the bot or click the portrait in the editor to change its color, headwear or eyewear. Done previews the new look. Save applies the changes. Renaming also updates the bot’s project, workspace and main chat. If the connection drops during Save, Check Again reads the profile without repeating the update.

@@ -33,7 +33,10 @@ function windowFor(owner, rows, events, more, metadata, required) {
   validateRows(rows)
   const token = randomUUID()
   const now = new Date()
-  const cached = rows.slice(-maxRows)
+  const cached = rows.slice(-maxRows).map((row) => ({
+    ...row,
+    line: { ...row.line, bot_sequence: row.sequence, bot_recall: row.recall }
+  }))
   let limited = rows.length > maxRows
   for (;;) {
     const hasMore = limited || more

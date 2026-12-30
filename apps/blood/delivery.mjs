@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
-import { checkBotPrompt, issueBotPrompt, readBotEcho } from "./bot-delivery.mjs"
+import { checkBotPrompt, validateBotPost } from "./bot-delivery.mjs"
+import { BotOffers } from "./bot-offers.mjs"
 import { leadingSkill, sessionSkills } from "./composer-skills.mjs"
 import { deferredChat } from "./deferred-chat.mjs"
 import { promptEcho, validReceipt } from "./delivery-echo.mjs"
@@ -11,7 +12,7 @@ import {
   destination,
   waitingForAgent
 } from "./delivery-rules.mjs"
-import { promptBody, promptInput, requireFiles } from "./prompt-input.mjs"
+import { botPromptInput, promptBody, promptInput, requireFiles } from "./prompt-input.mjs"
 import { following, promptSnapshot, queueView } from "./prompt-queue.mjs"
 import { prepareQuotes } from "./prompt-quotes.mjs"
 import { QueuedDeliveries, receiptOwner, receiptReader, sameOwner } from "./queued-deliveries.mjs"
@@ -66,6 +67,7 @@ function newOffer(route, navigation, page, follow, queue) {
 export class Delivery {
   #latest = new Map()
   #seen = new Map()
+  #bots = new BotOffers()
   #queued = new QueuedDeliveries()
   #cursors = new Map()
   #read
@@ -269,31 +271,11 @@ export class Delivery {
   }
 
   async offerBot(editor, listing, page, get, verify) {
-    const { token, route } = editor
-    const key = "bot:" + route.id
-    const current = this.#latest.get(key)
-    if (current?.working) return {}
-    if (current?.bot?.token === token && current.body) {
-      const result = await readBotEcho(current, page)
-      await verify()
-      if (current.working || this.#latest.get(key) !== current || result !== "confirmed") return {}
-      this.#seen.set(key, { confirmed: current.ticket, token })
-    }
-    this.#latest.delete(key)
-    const prior = this.#seen.get(key)
-    const confirmed = prior?.token === token ? prior.confirmed : undefined
-    const entry = issueBotPrompt(editor, listing, page, get, verify)
-    if (entry) {
-      if (
-        current?.bot?.token === token &&
-        !current.body &&
-        isDeepStrictEqual(current.target, entry.target) &&
-        isDeepStrictEqual(current.checkout, entry.checkout)
-      )
-        entry.ticket = current.ticket
-      this.#latest.set(key, entry)
-    }
-    return { confirmed, ticket: entry?.ticket }
+    return this.#bots.offer(editor, listing, page, get, verify)
+  }
+
+  dismissBot(session, ticket, scope) {
+    return this.#bots.dismiss(session, ticket, scope)
   }
 
   async discoverSkills(route) {
@@ -330,12 +312,12 @@ export class Delivery {
 
   async submit(request) {
     const { session, ticket, retry } = request ?? {}
-    const entry = this.#latest.get(session)
-    if (!entry || (!entry.bot && !validId(session)) || ticket !== entry.ticket) return "blocked"
+    const entry = validId(session) ? this.#latest.get(session) : this.#bots.entry(session, ticket)
+    if (!entry || ticket !== entry.ticket) return "blocked"
     const skill = leadingSkill(request.text, entry.skills)
     const allowQuotes =
       !!(entry.target || entry.turn) && !entry.bot && typeof this.#quoteText === "function"
-    const prompt = promptInput(request, skill, allowQuotes)
+    const prompt = entry.bot ? botPromptInput(request) : promptInput(request, skill, allowQuotes)
     if (!prompt) return "blocked"
     if (entry.bot && Buffer.byteLength(prompt.text) > botPromptBytes) return "blocked"
     const { delivery = "" } = request
@@ -422,10 +404,16 @@ export class Delivery {
       }
     }
     const result = await checkBotPrompt(entry)
-    if (this.#latest.get("bot:" + entry.route.id) !== entry || result === "conflict")
+    if (!this.#bots.tracks(entry) || result === "conflict")
       throw new Error("Bot conversation changed")
     if (!entry.body) requireFiles(this.#files, entry.input.files)
-    return { sent: result !== "missing" && "accepted" }
+    return {
+      sent: result !== "missing" && "accepted",
+      validate: (detail, ownership) => {
+        if (!this.#bots.tracks(entry)) throw new Error("Bot editor changed")
+        validateBotPost(entry, detail, ownership)
+      }
+    }
   }
 
   #record(route) {

@@ -20,7 +20,7 @@ fn bind_recall(s: State, mut v: ui.View<Msg>, line: DraftLine) {
 }
 
 priv fn can_recall(s: State, i: u64) -> bool {
-    if s.prompt_drag is .Some || s.menu != .Closed || s.drawer != .Closed || s.reader.superseded || s.bots { return false }
+    if s.prompt_drag is .Some || s.menu != .Closed || s.drawer != .Closed || s.reader.superseded { return false }
     if !editable(s, .Some(i), .None) || preparing_files(s, .Some(i)) { return false }
     let d = s.drafts[i]
     d.editing is .None && d.field.cards() == 0 && selection_empty(d.field.selection)
@@ -55,8 +55,17 @@ priv fn recall_entries(page: Reply, draft: ChatDraft) -> Vec<str> {
     let entries = Vec.new<str>()
     for line in page.lines {
         if !line.user || line.notice { continue }
+        if !draft.bot_scope.is_empty() && !line.bot_recall { continue }
         if line.quotes.is_empty() { add_prompt(mut entries, line.text) }
         else { add_quoted_prompt(mut entries, line) }
+    }
+    if !draft.bot_scope.is_empty() {
+        for sent in draft.queued {
+            if sent.request.session == page.route && sent.request.files.is_empty() &&
+                (sent.progress == .Sending || sent.progress == .Accepted) && !echoed_in(page, sent.request) {
+                add_prompt(mut entries, sent.request.text)
+            }
+        }
     }
     if draft.delivery is .Some(out) && out.request.session == page.route && out.request.delivery != "queue" && out.delivered != "queued" &&
         (out.progress == .Sending || out.progress == .Accepted) && !echoed_in(page, out.request) {

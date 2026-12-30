@@ -33,14 +33,21 @@ fn ChatDraft.queued_index(draft: ChatDraft, ticket: str) -> Option<u64> {
 }
 
 fn ChatDraft.awaiting_queue(draft: ChatDraft) -> bool {
-    for item in draft.queued { if item.progress == .Accepted { return true } }
+    for item in draft.queued {
+        if item.progress == .Accepted || (!draft.bot_scope.is_empty() && item.progress == .Unknown) { return true }
+    }
     false
 }
 
 fn settle_queue(mut draft: ChatDraft, mut tray: Attachments, page: Reply) {
+    if !draft.bot_scope.is_empty() {
+        if draft.bot_scope != page.bot_scope { return }
+        advance_bot_messages(mut draft, page)
+    }
     let i = draft.queued.len()
     while i > 0 {
         i -= 1
+        if draft.queued[i].retiring || draft.queued[i].progress == .Sending { continue }
         let request = draft.queued[i].request
         if request.session != page.route || request.ticket.is_empty() { continue }
         if page.confirms(request.ticket) {
@@ -85,6 +92,10 @@ fn admit_prompt(mut draft: ChatDraft, page: Reply) -> bool {
 }
 
 fn recover_queued(mut s: State, index: u64, slot: u64, dismiss: bool, mut cmds: ui.Cmds<Msg>) {
+    if !s.drafts[index].bot_scope.is_empty() {
+        recover_bot_message(mut s, index, slot, dismiss, mut cmds)
+        return
+    }
     let pending = s.drafts[index].queued[slot]
     if pending.request.session != s.reader.wanted { return }
     if pending.progress == .Accepted && !dismiss {
