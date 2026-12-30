@@ -70,6 +70,7 @@ namespace codevisor
     can_favorite: bool = false
     favorite_error: bool = false
     git_review: bool = false
+    browser_access: bool = false
     settings_write: bool = false
     has_harnesses: bool = false
     has_updates: bool = false

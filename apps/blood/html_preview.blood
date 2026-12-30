@@ -1,6 +1,8 @@
 namespace codevisor
 
 extern service HtmlHost {
+    fn browser(host: u64, visit: u64, launch: [u8], geometry: [f32], visible: u64) -> u64 = "codevisor_browser_place"
+    fn end_browser(host: u64) = "codevisor_browser_stop"
     fn available() -> u64 = "codevisor_html_available"
     fn prepare(input: [u8], mut out: [u8]) -> u64 = "codevisor_prepare_html"
     fn begin(host: u64, slot: u64, generation: u64, text: [u8]) -> u64 = "codevisor_html_begin"
@@ -102,6 +104,7 @@ priv fn html_status(code: u64) -> HtmlStatus {
 }
 
 fn stop_html(host: u64) needs { HtmlHost } {
+    HtmlHost.end_browser(host)
     HtmlHost.stop(host, HTML_SLOT.to_u64())
     HtmlHost.stop(host, HTML_COMPANION.to_u64())
 }
@@ -150,7 +153,8 @@ priv fn sync_html_page(mut page: HtmlPage, id: u32, sources: SourceShelf, source
 
 fn sync_html(mut s: State, window: ui.Window, scene: ui.Scene<Msg>) -> bool needs { HtmlHost, ui.WindowHost } {
     if !s.html.enabled { return false }
-    if s.html.first.stamp is .None && s.html.second.stamp is .None && scene.surfaces().len() == 0 { return false }
+    let changed = sync_browser(mut s, window, scene)
+    if s.html.first.stamp is .None && s.html.second.stamp is .None && scene.surfaces().len() == 0 { return changed }
     let first = html_first(s, false)
     let mode = html_preview_mode(s)
     let covered = if mode == 0 { 0u64 } else { 2u64 }
@@ -158,5 +162,5 @@ fn sync_html(mut s: State, window: ui.Window, scene: ui.Scene<Msg>) -> bool need
     let b = html_source(s, first)
     let x = sync_html_page(mut s.html.first, HTML_SLOT, s.sources, a, if first { mode } else { covered }, window, scene)
     let y = sync_html_page(mut s.html.second, HTML_COMPANION, s.sources, b, if first { covered } else { mode }, window, scene)
-    x || y
+    changed || x || y
 }

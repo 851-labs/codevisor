@@ -286,6 +286,7 @@ async function openClient(
   const panel = frame ? undefined : settingsTransport({ ...settings, checkedRead, mode, live })
   const interactive = live && !browsing && !frame
   if (interactive) Object.assign(view, { settings_write: true, bot_edit: true, git_review: true })
+  if (interactive) view.browser_access = true
   view.has_harnesses = !mode
   const bots = botDirectory(after, checkedRead, delivery)
   const idle = frame ? undefined : watchIdleChat(routes, checkedRead, bots.idleHome)

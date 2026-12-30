@@ -1,0 +1,99 @@
+namespace codevisor
+
+const BROWSER_SLOT: u32 = 3u32
+
+@derive(std.Json) struct BrowserStart {
+    origin: str
+    marks: Vec<str>
+}
+
+priv fn browser_start(origin: str) -> str {
+    let marks: Vec<str> = [
+        mark_path("chevron.left"), mark_path("chevron.right"), mark_path("arrow.clockwise"),
+        mark_path("arrow.right"), mark_path("magnifyingglass"), mark_path("xmark"), mark_path("xmark.circle.fill")
+    ]
+    std.json.encode<BrowserStart>(BrowserStart { origin: origin.clone(), marks: move marks })
+}
+
+struct BrowserPane {
+    visit: u64 = 0
+    opening: str = ""
+    generation: u64 = 0
+    attached: bool = false
+    failed: bool = false
+}
+
+fn BrowserPane.dismiss(mut browser: BrowserPane) {
+    browser.opening = ""
+    browser.failed = false
+}
+
+priv fn browser_id(s: State) -> view str from { s } {
+    if s.bots || s.demonstration || s.split is .Some || browsing(s) || !s.navigation.browser_access { return "" }
+    if !s.settings.server.connected || !s.html.enabled || !s.reader.wanted.is_empty() { return "" }
+    let .Some(i) = s.workspace else { return "" }
+    let .Some(j) = s.tab else { return "" }
+    if i >= s.navigation.workspaces.len() { return "" }
+    let w = s.navigation.workspaces[i]
+    if w.archived || j >= w.tabs.len() { return "" }
+    let tab = w.tabs[j]
+    if tab.kind != "browser" || tab.unsupported || !tab.id.starts_with("browser:") { return "" }
+    tab.id
+}
+
+fn browser_open(s: State) -> bool {
+    !s.browser.opening.is_empty() && s.browser.generation == s.generation && browser_id(s) == s.browser.opening
+}
+
+fn open_browser(mut s: State, generation: u64, tab: str) {
+    if generation != s.generation || tab.is_empty() || tab != browser_id(s) || browser_open(s) || !html_preview_interactive(s) { return }
+    s.browser.visit += 1
+    s.browser.opening = tab.clone()
+    s.browser.generation = generation
+    s.browser.failed = false
+}
+
+fn browser_entry(s: State, tab: Tab, width: f32, mut v: ui.View<Msg>) {
+    if tab.id != browser_id(s) { return }
+    let detail = if s.browser.failed { "The browser couldn’t open. Try again." }
+        else if tab.detail.is_empty() { "Open a private browser and enter an address." }
+        else { "Open the site’s home page in a private browser." }
+    question_text(mut v, "privacy", detail, std.num.min(310.0, std.num.max(width - 40.0, 1.0)), 12.0, ui.FACE_REGULAR, s.colors.secondary)
+    let msg = Msg.OpenBrowser { generation: s.generation, tab: tab.id.clone() }
+    sheet_pill(s.colors, "open", "Open Browser", 136.0, .Primary, true, move msg, mut v)
+}
+
+fn sync_browser(mut s: State, window: ui.Window, scene: ui.Scene<Msg>) -> bool needs { HtmlHost, ui.WindowHost } {
+    if !s.browser.attached && s.browser.opening.is_empty() { return false }
+    let host = window.host_handle()
+    if !browser_open(s) {
+        if s.browser.attached { HtmlHost.end_browser(host) }
+        s.browser.attached = false
+        s.browser.dismiss()
+        return false
+    }
+    let .Some(i) = s.workspace else { return false }
+    let .Some(j) = s.tab else { return false }
+    let .Some(slot) = scene.surface(BROWSER_SLOT) else {
+        HtmlHost.end_browser(host)
+        s.browser.attached = false
+        s.browser.dismiss()
+        return true
+    }
+    let r = slot.rect
+    let c = ui.engine.clip_to(slot.clip, r)
+    let k = window.ui_scale()
+    let geometry: [f32; 8] = [r.x * k, r.y * k, r.w * k, r.h * k, c.x * k, c.y * k, c.w * k, c.h * k]
+    let visible = if slot.visible && html_preview_interactive(s) { 1u64 } else { 0u64 }
+    let launch = if s.browser.attached { "" } else { browser_start(s.navigation.workspaces[i].tabs[j].detail) }
+    let status = HtmlHost.browser(host, s.browser.visit, std.bytes.of_str(launch), geometry, visible)
+    if status == 1 {
+        s.browser.attached = true
+        return false
+    }
+    HtmlHost.end_browser(host)
+    s.browser.attached = false
+    s.browser.dismiss()
+    s.browser.failed = status != 2
+    true
+}
