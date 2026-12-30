@@ -26,7 +26,7 @@ fn bot_form_view(s: State, mut v: ui.View<Msg>) {
     let side: f32 = if small { 48.0 } else { 72.0 }
     let note = bot_form_note(b)
     let rows = bot_form_rows(b)
-    let fields = if b.editing.is_empty() { 132.0 + rows.to_f32() * 38.0 } else { 172.0f32 }
+    let fields = if b.editing.is_empty() { 132.0 + rows.to_f32() * 38.0 } else { 206.0 + rows.to_f32() * 38.0 }
     let message: f32 = if note.is_empty() { 0.0 } else { 40.0 }
     let frame = bounds.frame(2.0 * (margin + gap) + side + 29.0 + fields + message + 28.0, true)
     let style = setup_sheet_style(s.colors, mut v)
@@ -47,6 +47,7 @@ fn bot_form_view(s: State, mut v: ui.View<Msg>) {
                     bot_identity(s, body, mut v)
                     if !b.editing.is_empty() {
                         bot_projects_button(s, mut v)
+                        bot_session_controls(b, s.colors, body, rows, mut v)
                         bot_edit_note(b, s.colors, mut v)
                         return
                     }
@@ -181,7 +182,7 @@ priv fn bot_identity(s: State, width: f32, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn bot_model_card(b: BotForm, c: Palette, width: f32, rows: u64, mut v: ui.View<Msg>) {
+fn bot_model_card(b: BotForm, c: Palette, width: f32, rows: u64, mut v: ui.View<Msg>) {
     let card = bot_card(c, rows, mut v)
     v.col("models", card) { mut v =>
         if !b.failed && b.models == .Ready && b.selected is .Some(p) {

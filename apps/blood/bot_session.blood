@@ -1,0 +1,109 @@
+namespace codevisor
+
+@derive(std.Json) struct BotSessionChoice {
+    op: str = "session-choice"
+    key: str
+    ticket: str
+    field: str
+    value: str
+}
+
+fn owns_bot_session(s: State) -> bool {
+    let b = s.bot_form
+    can_edit_bot(s) && b.live && !b.editing.is_empty() && b.editing == s.directory.selected &&
+        b.scope == bot_scope(s) && !b.key.is_empty() && !b.failed && !b.uncertain
+}
+
+fn load_bot_session(mut b: BotForm, config: Option<ChatConfig>) {
+    b.selected = .None
+    b.session_ticket = ""
+    b.model_field = ""
+    b.model = ""
+    b.models = .Empty
+    let .Some(page) = config else { return }
+    let .Some(model) = page.model else { return }
+    if page.ticket.is_empty() || model.field.is_empty() || model.options.is_empty() { return }
+    b.models = .Ready
+    b.model = model.current.clone()
+    b.session_ticket = page.ticket.clone()
+    b.model_field = model.field.clone()
+    b.selected = .Some(Provider {
+        id: "", name: "", models: model.options.clone(), parameters: page.parameters.clone()
+        efforts: [], effort: ""
+    })
+}
+
+fn reload_bot_session(mut s: State) {
+    if !bot_profile_ready(s) || s.bot_form.projects.open { return }
+    s.bot_form.saving = true
+    s.bot_form.name.read_only = true
+    s.bot_form.session_note = "Loading model options…"
+    queue_bot_step(mut s, .ReloadSession, "session-options")
+}
+
+fn change_bot_session(mut s: State, picker: BotPicker, row: u64) {
+    if !bot_profile_ready(s) || s.bot_form.projects.open || s.preediting { return }
+    let b = s.bot_form
+    let .Some(p) = b.selected else { return }
+    if b.session_ticket.is_empty() { return }
+    let pick = BotSessionChoice { key: b.key.clone(), ticket: b.session_ticket.clone(), field: "", value: "" }
+    if picker == .Models {
+        if row >= p.models.len() || p.models[row].id == b.model { return }
+        pick.field = b.model_field.clone()
+        pick.value = p.models[row].id.clone()
+    } else if picker is .Parameter { index } && index < p.parameters.len() {
+        let field = p.parameters[index]
+        if row >= field.options.len() || field.options[row].id == field.current { return }
+        pick.field = field.field.clone()
+        pick.value = field.options[row].id.clone()
+    } else { return }
+    s.bot_form.saving = true
+    s.bot_form.session_ticket = ""
+    s.bot_form.name.read_only = true
+    s.bot_form.session_note = "Updating model settings…"
+    queue_bot_work(mut s, .ChangeSession, std.json.encode<BotSessionChoice>(pick))
+}
+
+fn finish_bot_session(mut s: State, kind: BotWork, ok: bool, move reply: Reply, mut cmds: ui.Cmds<Msg>) {
+    let owned = owns_bot_session(s)
+    s.bot_form.saving = false
+    s.bot_form.name.read_only = false
+    if owned && kind == .ChangeSession {
+        if std.mem.replace(mut s.reader.reply, .None) is .Some(page) {
+            page.ticket = ""
+            s.reader.reply = .Some(move page)
+        }
+        s.reader.refresh = true
+        s.reader.scheduled = false
+        s.reader.rechecks = 0
+    }
+    if owned && ok { load_bot_session(mut s.bot_form, reply.config) }
+    else { load_bot_session(mut s.bot_form, .None) }
+    s.bot_form.session_note = if s.bot_form.selected is .Some { "" }
+        else if kind == .ChangeSession { "Change unconfirmed. Reload to check." }
+        else { "Model options unavailable." }
+    if kind == .ReloadSession && s.bot_form.selected is .Some {
+        cmds.focus(bot_menu_anchor(.Models).child("button"))
+    }
+}
+
+fn bot_session_controls(b: BotForm, c: Palette, width: f32, rows: u64, mut v: ui.View<Msg>) {
+    let notice = if !b.session_note.is_empty() { b.session_note.clone() }
+        else if b.selected is .Some { "Model changes take effect immediately." }
+        else if b.key.is_empty() { "Loading model options…" }
+        else { "Model options unavailable." }
+    v.row("session", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        compact(mut v, "hint", notice, 12.0, ui.FACE_REGULAR, width - 24.0, c.secondary_label)
+        announce_change(mut v)
+    }
+    if b.selected is .Some {
+        bot_model_card(b, c, width, rows, mut v)
+    } else {
+        v.row("session-status", ui.Box { h: .Fixed(38.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            label(mut v, "title", "Model", 13.0, ui.FACE_SEMIBOLD, c.primary)
+            v.space()
+            let ready = !b.key.is_empty() && !b.saving && !b.failed && !b.uncertain && b.name.marked_line.is_empty()
+            sheet_pill(c, "reload", "Reload", 78.0, .Cancel, ready, b.message(.ReloadSession), mut v)
+        }
+    }
+}

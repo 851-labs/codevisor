@@ -244,3 +244,108 @@ test "bot fork requires review and sends a single explicit agent decision bound 
     bot_project_action_for_test(mut s, .Create)
     assert s.bot_link.jobs.is_empty() && s.bot_form.uncertain && !can_create_bot(s.bot_form)
 }
+
+priv fn bot_session_config(ticket: str = "first", model: str = "a") -> ChatConfig {
+    let choice = ModelParameter {
+        field: "engine", name: "Model", current: model.clone()
+        options: [OptionItem { id: "a", name: "Alpha" }, OptionItem { id: "b", name: "Beta" }]
+    }
+    let parameter = ModelParameter {
+        field: "effort", name: "Reasoning", current: "high"
+        options: [OptionItem { id: "high", name: "High" }, OptionItem { id: "low", name: "Low" }]
+    }
+    ChatConfig { ticket: ticket.clone(), model: .Some(move choice), parameters: [move parameter] }
+}
+
+priv fn select_bot_session_model(mut s: State) {
+    load_bot_session(mut s.bot_form, .Some(bot_session_config()))
+    bot_project_action_for_test(mut s, .Choose { picker: .Models })
+    assert s.bot_form.picker == .Models && s.bot_form.options.len() == 2
+    let version = s.bot_form.version
+    bot_project_action_for_test(mut s, .Query { query: "Beta" })
+    bot_project_action_for_test(mut s, .Pick { row: 0, version })
+    assert s.bot_form.picker == .Models && s.bot_link.jobs.is_empty()
+    bot_project_action_for_test(mut s, .Accept)
+}
+
+test "bot session model applies immediately without submitting a name or a mascot" {
+    let s = bot_edit_state()
+    s.bot_form.name.set("Sunflower")
+    s.bot_form.look.hat = "beret"
+    select_bot_session_model(mut s)
+    bot_project_action_for_test(mut s, .Create)
+    bot_project_action_for_test(mut s, .Cancel)
+    assert s.bot_form.saving && s.bot_form.name.read_only && s.bot_form.picker == .None
+    assert s.bot_form.model == "a" && s.bot_form.session_ticket.is_empty()
+    assert s.bot_link.jobs.len() == 1 && s.bot_link.jobs[0].kind == .ChangeSession
+    let request = s.bot_link.jobs[0].payload.clone()
+    assert request.contains("session-choice") && request.contains("first")
+    assert request.contains("engine") && request.contains("\"value\":\"b\"")
+    assert !request.contains("Sunflower") && !request.contains("beret")
+    bot_project_receive(mut s, Reply {
+        route: "@bot-form", ok: true, key: "editor", config: .Some(bot_session_config("second", "b"))
+    })
+    assert s.bot_form.model == "b" && s.bot_form.session_ticket == "second"
+    assert s.bot_form.name.value == "Sunflower" && s.bot_form.look.hat == "beret"
+    assert s.reader.refresh && can_create_bot(s.bot_form) && !s.bot_form.name.read_only
+    assert s.drafts[0].field.value() == "Please keep this draft."
+}
+
+test "bot session options support search and keep the current value inert" {
+    let s = bot_edit_state()
+    load_bot_session(mut s.bot_form, .Some(bot_session_config()))
+    bot_project_action_for_test(mut s, .Choose { picker: .Models })
+    bot_project_action_for_test(mut s, .Accept)
+    assert s.bot_link.jobs.is_empty() && s.bot_form.picker == .None
+    bot_project_action_for_test(mut s, .Choose { picker: .Parameter { index: 0 } })
+    bot_project_action_for_test(mut s, .Query { query: "low" })
+    bot_project_action_for_test(mut s, .Accept)
+    assert s.bot_link.jobs.len() == 1 && s.bot_link.jobs[0].kind == .ChangeSession
+    let request = s.bot_link.jobs[0].payload.clone()
+    assert request.contains("effort") && request.contains("low") && s.bot_form.parameters.is_empty()
+}
+
+test "bot session reload only reads settings after an unconfirmed pick" {
+    let s = bot_edit_state()
+    select_bot_session_model(mut s)
+    bot_project_receive(mut s, Reply { route: "@bot-form", ok: false })
+    assert s.bot_form.session_note.contains("unconfirmed") && !s.bot_form.saving
+    assert s.bot_form.selected is .None && s.bot_form.session_ticket.is_empty()
+    bot_project_action_for_test(mut s, .Choose { picker: .Models })
+    bot_project_action_for_test(mut s, .Accept)
+    assert s.bot_link.jobs.is_empty() && s.bot_form.picker == .None
+    bot_project_action_for_test(mut s, .ReloadSession)
+    assert s.bot_link.jobs[0].kind == .ReloadSession
+    assert !s.bot_link.jobs[0].payload.contains("value")
+    bot_project_receive(mut s, Reply {
+        route: "@bot-form", ok: true, key: "editor", config: .Some(bot_session_config("fresh", "b"))
+    })
+    assert s.bot_form.session_note.is_empty() && s.bot_form.model == "b" && s.bot_form.session_ticket == "fresh"
+}
+
+test "bot session response cannot refresh another home after scope changes" {
+    let s = bot_edit_state()
+    select_bot_session_model(mut s)
+    s.reader.refresh = false
+    s.reader.reply = .Some(Reply { route: "bot:a", ok: true, bot_scope: "other", ticket: "keep" })
+    bot_project_receive(mut s, Reply {
+        route: "@bot-form", ok: true, key: "editor", config: .Some(bot_session_config("second", "b"))
+    })
+    assert s.bot_form.selected is .None && s.bot_form.session_ticket.is_empty()
+    assert !s.reader.refresh && s.reader.reply is .Some(page) && page.ticket == "keep"
+    bot_project_action_for_test(mut s, .ReloadSession)
+    assert s.bot_link.jobs.is_empty()
+}
+
+test "bot session changes are unavailable during composition and while browsing" {
+    let s = bot_edit_state()
+    load_bot_session(mut s.bot_form, .Some(bot_session_config()))
+    s.bot_form.name.marked_line = "あ"
+    bot_project_action_for_test(mut s, .Choose { picker: .Models })
+    assert s.bot_form.picker == .None
+    s.bot_form.name.marked_line = ""
+    s.navigation.connection = "read-only"
+    bot_project_action_for_test(mut s, .Choose { picker: .Models })
+    bot_project_action_for_test(mut s, .ReloadSession)
+    assert s.bot_form.picker == .None && s.bot_link.jobs.is_empty()
+}

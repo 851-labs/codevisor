@@ -27,7 +27,7 @@ fn clean_bot_profile(b: BotForm) -> bool {
 }
 
 fn begin_bot_fork(mut s: State) {
-    if !can_manage_bot_projects(s) || !clean_bot_profile(s.bot_form) { return }
+    if !bot_profile_ready(s) || !clean_bot_profile(s.bot_form) { return }
     s.bot_form.saving = true
     s.bot_form.name.read_only = true
     s.bot_form.note = ""
@@ -38,7 +38,7 @@ fn finish_bot_fork(mut s: State, ok: bool, move reply: Reply, mut cmds: ui.Cmds<
     s.bot_form.saving = false
     s.bot_form.name.read_only = false
     s.bot_form.note = "Couldn’t prepare a fork. Reopen the bot editor and try again."
-    if !ok || !can_manage_bot_projects(s) || !clean_bot_profile(s.bot_form) ||
+    if !ok || !bot_profile_ready(s) || !clean_bot_profile(s.bot_form) ||
         s.bot_form.editing != reply.selected_bot || reply.enabled != .Some(true) ||
         reply.artwork is .None || reply.key == s.bot_form.key || !valid_name(reply.name) { return }
     let .Some(count) = reply.fork_projects else { return }

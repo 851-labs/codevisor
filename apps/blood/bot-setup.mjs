@@ -55,12 +55,16 @@ export function botSetup({ info, get, post, write, directory }) {
       if (key !== undefined || editor?.uncertain || !write) fail()
       editor = undefined
       const edit = await botEdit({ ...fields, directory, write, get, info })
-      const picture = await artwork(edit.looks, edit.look, "portrait")
+      const [picture, config] = await Promise.all([
+        artwork(edit.looks, edit.look, "portrait"),
+        edit.session.load(true).catch(() => undefined)
+      ])
       editor = { key: randomUUID(), edit, looks: edit.looks }
       return {
         key: editor.key,
         enabled: true,
         name: edit.name,
+        ...(config && { config }),
         selected_bot: fields.id,
         ...picture
       }
@@ -83,6 +87,14 @@ export function botSetup({ info, get, post, write, directory }) {
         current.uncertain = current.edit.pending()
         fail()
       }
+    }
+    if (current.edit && !current.uncertain && op === "session-options") {
+      exact(fields, [])
+      return { key, config: await current.edit.session.load() }
+    }
+    if (current.edit && !current.uncertain && op === "session-choice") {
+      exact(fields, ["ticket", "field", "value"])
+      return { key, config: await current.edit.session.change(fields) }
     }
     if (current.edit && !current.uncertain && op === "projects") {
       exact(fields, [])

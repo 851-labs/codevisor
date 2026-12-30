@@ -4,6 +4,7 @@ import { normalized, validName } from "./bot-create.mjs"
 import { botLooks } from "./bot-looks.mjs"
 import { botProjects } from "./bot-projects.mjs"
 import { verifyBot } from "./bot-roster.mjs"
+import { botSessionOptions } from "./bot-session-options.mjs"
 import { validId } from "./records.mjs"
 
 function requireCurrent(condition) {
@@ -27,7 +28,7 @@ function profile(bot, owner, looks) {
 
 export async function botEdit({ id, scope, directory, write, get, info }) {
   requireCurrent(validId(id) && validId(scope) && typeof write === "function")
-  const { expected, bot } = await directory.editTarget(id, scope)
+  const { expected, bot, navigation } = await directory.editTarget(id, scope)
   const looks = botLooks(await get("bot-mascots"))
   const original = profile(bot, expected, looks)
   let attempted
@@ -81,6 +82,7 @@ export async function botEdit({ id, scope, directory, write, get, info }) {
     looks,
     save,
     projects,
+    session: botSessionOptions({ info, expected, bot, navigation, get, readCurrent, write }),
     pending: () => !!attempted
   }
 }

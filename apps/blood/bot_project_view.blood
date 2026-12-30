@@ -5,7 +5,7 @@ fn bot_projects_button(s: State, mut v: ui.View<Msg>) {
     v.row("repositories", ui.Box { h: .Fixed(44.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
         label(mut v, "title", "Projects", 13.0, ui.FACE_SEMIBOLD, s.colors.primary)
         v.space()
-        sheet_pill(s.colors, "manage", "Manage Projects…", 148.0, .Cancel, can_manage_bot_projects(s), b.message(.Projects), mut v)
+        sheet_pill(s.colors, "manage", "Manage Projects…", 148.0, .Cancel, bot_profile_ready(s), b.message(.Projects), mut v)
     }
 }
 

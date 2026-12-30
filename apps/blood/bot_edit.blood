@@ -22,6 +22,14 @@ fn can_edit_bot(s: State) -> bool {
         !bot_scope(s).is_empty() && s.flight is .None
 }
 
+fn bot_profile_ready(s: State) -> bool {
+    let b = s.bot_form
+    can_edit_bot(s) && !b.editing.is_empty() && b.editing == s.directory.selected &&
+        b.scope == bot_scope(s) && b.original is .Some && b.live && !b.failed &&
+        !b.saving && !b.uncertain && !b.key.is_empty() && b.name.marked_line.is_empty() &&
+        b.panel is .None && b.picker == .None
+}
+
 fn begin_bot_edit(mut s: State, generation: u64, scope: str, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .Closed || generation != s.generation || s.opening is .Some || showing_picture(s) { return }
     if !can_edit_bot(s) || scope != bot_scope(s) { return }
@@ -46,7 +54,7 @@ fn load_bot_edit(mut s: State, reply: Reply, mut cmds: ui.Cmds<Msg>) -> bool {
     s.bot_form.name.set(reply.name.clone())
     s.bot_form.name.read_only = false
     s.bot_form.original = .Some(BotProfile { name: reply.name.clone(), look: art.look.clone() })
-    s.bot_form.models = .Ready
+    load_bot_session(mut s.bot_form, reply.config)
     cmds.focus(bot_name_field())
     true
 }
