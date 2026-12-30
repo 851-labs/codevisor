@@ -21,6 +21,8 @@ enum TreeAction {
     Open
     Rename
     Trash
+    Copy { paths: bool }
+    Context { x: f32, y: f32 }
     Preview
     Type { text: str, time: u64 }
 }
@@ -38,6 +40,11 @@ fn clear_tree_focus(mut p: FilesPanel) {
 
 fn tree_input(move ev: ui.InputEvent, row: TreeRow, directory: bool) -> ui.Reply<Msg> {
     let mods = ev.mods
+    if row.index is .Some && platform_tree_copy() && (ev.kind is .Down { button: .Right, .. } ||
+        (mods.ctrl && ev.kind is .Down { button: .Left, .. })) {
+        let action = TreeAction.Context { x: ev.rect.x + ev.x, y: ev.rect.y + ev.y }
+        return .Send(.Tree { row, action: move action })
+    }
     let action: TreeAction = match ev.kind {
         .Down { button: .Left, clicks } => {
             if row.index is .None { return .Pass }
@@ -48,7 +55,7 @@ fn tree_input(move ev: ui.InputEvent, row: TreeRow, directory: bool) -> ui.Reply
         }
         .Key { key, repeat } => {
             let .Some(action) = tree_key(key, mods) else { return .Pass }
-            if repeat && (action is .Open || action is .Preview || action is .Rename || action is .Trash) { return .Take }
+            if repeat && (action is .Open || action is .Preview || action is .Rename || action is .Trash || action is .Copy) { return .Take }
             move action
         }
         .Text { text } => {
@@ -63,6 +70,9 @@ fn tree_input(move ev: ui.InputEvent, row: TreeRow, directory: bool) -> ui.Reply
 }
 
 priv fn tree_key(key: ui.KeyIn, mods: ui.Mods) -> Option<TreeAction> {
+    if platform_tree_copy() && mods.cmd && !mods.ctrl && !mods.shift && key is .Char { ch: 'c' } {
+        return .Some(.Copy { paths: mods.opt })
+    }
     if mods.opt { return .None }
     if mods.cmd || mods.ctrl {
         if mods.shift { return .None }
@@ -109,6 +119,18 @@ fn tree_action(mut s: State, row: TreeRow, move action: TreeAction, mut cmds: ui
     if s.menu != .Closed { return }
     s.files_panel.focus = id.clone()
     if action is .Focus { return }
+    if action is .Context { x, y } {
+        if !file_selected(s.files_panel.selection, id) { select_file(mut s.files_panel.selection, id) }
+        cmds.focus(row.key)
+        begin_tree_copy(mut s, .Menu, x, y, mut cmds)
+        return
+    }
+    if action is .Copy { paths } {
+        if file_selected(s.files_panel.selection, id) {
+            begin_tree_copy(mut s, if paths { .Paths } else { .Files }, 0.0, 0.0, mut cmds)
+        }
+        return
+    }
     let folder = s.files_panel.rows[i].tab.kind == "folder"
     let expanded = folder_expanded(s.files_panel, s.files_panel.rows[i])
     if action is .Trash {

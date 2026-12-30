@@ -1,0 +1,147 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum TreeCopyAction { Menu, Files, Paths }
+
+@derive(std.Json) struct TreeCopyRequest {
+    root: str
+    ids: Vec<str>
+}
+
+@derive(Eq) struct TreeCopyTarget {
+    root: str = ""
+    workspace: str = ""
+    generation: u64 = 0
+    ids: Vec<str> = []
+    names: Vec<str> = []
+}
+
+struct TreeClipboard {
+    action: TreeCopyAction
+    target: TreeCopyTarget
+    x: f32
+    y: f32
+    stage: TransferStage = .Prepare
+    revision: u64 = 0
+    request: str = ""
+    paths: Vec<str> = []
+}
+
+fn tree_copy_target(s: State) -> TreeCopyTarget {
+    let p = s.files_panel
+    let total = p.selection.selected.len()
+    if !s.transfers.native || s.transfers.job is .Some || !p.visible || !p.loaded || p.failed ||
+        total == 0 || total > 1024 || !p.root.starts_with("tree:") || p.section != .Files || s.bots ||
+        s.demonstration || s.menu != .Closed || s.closing is .Some || s.preediting || showing_picture(s) ||
+        s.settings.prompt != .None || (s.drawer != .Closed && s.drawer != .Inspector) { return TreeCopyTarget {} }
+    let .Some(w) = s.workspace else { return TreeCopyTarget {} }
+    if w >= s.navigation.workspaces.len() || s.navigation.workspaces[w].archived { return TreeCopyTarget {} }
+    let owner = s.navigation.workspaces[w].id
+    if owner.is_empty() { return TreeCopyTarget {} }
+    let target = TreeCopyTarget { root: p.root.clone(), workspace: owner.clone(), generation: s.generation }
+    let seen = std.Set.new<str>()
+    for row in p.rows {
+        let id = row.tab.id
+        if !file_selected(p.selection, id) { continue }
+        if id.is_empty() || id == p.root || seen.contains_str(id) || row.tab.title.is_empty() { return TreeCopyTarget {} }
+        let _ = seen.insert_str_view(id)
+        target.ids.push(id.clone())
+        target.names.push(row.tab.title.clone())
+    }
+    if target.ids.len() != total { return TreeCopyTarget {} }
+    move target
+}
+
+fn begin_tree_copy(mut s: State, action: TreeCopyAction, x: f32, y: f32, mut cmds: ui.Cmds<Msg>) {
+    if s.files_panel.clipboard is .Some || s.files_panel.read.pending || !s.files_panel.read.wanted.is_empty() { return }
+    let target = tree_copy_target(s)
+    if target.ids.is_empty() { return }
+    s.files_panel.clipboard = .Some(TreeClipboard { action, x, y, target: move target })
+    cmds.after(std.time.millis(16), .Poll)
+}
+
+fn present_tree_menu(mut s: State, mut scene: ui.Scene<Msg>, host: u64, scale: f32) needs { SettingsHost, ui.WindowHost } {
+    let .Some(job) = s.files_panel.clipboard else { return }
+    if job.action != .Menu { return }
+    if job.target != tree_copy_target(s) { s.files_panel.clipboard = .None; return }
+    let data = native_tree_menu(job.target.ids.len() > 1)
+    let result = SettingsHost.sidebar(host, job.x * scale, job.y * scale, std.bytes.of_str(data))
+    if result > 0 { scene.input_with(mut s, .Cancel, draw, on) }
+    let .Some(current) = std.mem.replace(mut s.files_panel.clipboard, .None) else { return }
+    if result == 2 || result == 3 {
+        current.action = if result == 2 { .Files } else { .Paths }
+        s.files_panel.clipboard = .Some(move current)
+    }
+    scene.invalidate()
+}
+
+fn prepare_tree_copy(mut s: State, revision: u64) {
+    let .Some(job) = std.mem.replace(mut s.files_panel.clipboard, .None) else { return }
+    if job.stage != .Prepare || job.action == .Menu {
+        s.files_panel.clipboard = .Some(move job)
+        return
+    }
+    if job.target != tree_copy_target(s) || s.files_panel.read.pending || !s.files_panel.read.wanted.is_empty() { return }
+    let query = TreeCopyRequest { root: job.target.root.clone(), ids: job.target.ids.clone() }
+    job.request = "@copy-files:${std.json.encode<TreeCopyRequest>(query)}"
+    job.revision = revision
+    if job.request.len() > 65536 || revision == 0 { job.stage = .Failed }
+    else {
+        job.stage = .Waiting
+        want(mut s.files_panel, job.request)
+    }
+    s.files_panel.clipboard = .Some(move job)
+}
+
+priv fn listed_paths(target: TreeCopyTarget, paths: Vec<str>) -> bool {
+    if paths.is_empty() || paths.len() != target.names.len() { return false }
+    let seen = std.Set.new<str>()
+    for i in 0..paths.len() {
+        let path = paths[i]
+        if !path.starts_with("/") || !path.ends_with("/${target.names[i]}") || path.contains("//") ||
+            path.contains("/../") || path.contains("/./") || seen.contains_str(path) { return false }
+        for j in 0..path.len() { if path.byte(j) < 32u8 || path.byte(j) == 127u8 { return false } }
+        let _ = seen.insert_str_view(path)
+    }
+    true
+}
+
+fn receive_tree_copy(mut p: FilesPanel) {
+    let .Some(job) = std.mem.replace(mut p.clipboard, .None) else { return }
+    let .Some(reply) = p.read.reply else { return }
+    if job.stage != .Waiting || job.request != reply.route || p.section != .Files { return }
+    if reply.ok && listed_paths(job.target, reply.copy_paths) {
+        job.paths = reply.copy_paths.clone()
+        job.stage = .Publish
+    } else { job.stage = .Failed }
+    p.clipboard = .Some(move job)
+}
+
+fn take_tree_copy(mut s: State, revision: u64) -> Option<TreeClipboard> {
+    let .Some(job) = std.mem.replace(mut s.files_panel.clipboard, .None) else { return .None }
+    if job.revision != revision || job.target != tree_copy_target(s) || s.files_panel.read.pending ||
+        !s.files_panel.read.wanted.is_empty() { return .None }
+    if job.stage != .Publish && job.stage != .Failed { return .None }
+    .Some(move job)
+}
+
+fn process_tree_copy(mut s: State, host: u64, now: u64) -> bool needs { SystemAppearance, ui.desktop.Host, ui.WindowHost } {
+    let .Some(job) = s.files_panel.clipboard else { return false }
+    if job.action == .Menu { return false }
+    if job.stage == .Waiting {
+        if job.request == s.files_panel.read.wanted { return false }
+        s.files_panel.clipboard = .None
+        return true
+    }
+    let revision = SystemAppearance.clipboard_revision()
+    if job.stage == .Prepare {
+        prepare_tree_copy(mut s, revision)
+        return true
+    }
+    let .Some(ready) = take_tree_copy(mut s, revision) else { return true }
+    let ok = ready.stage == .Publish && if ready.action == .Paths {
+        ui.engine.host_clipboard_write(host, std.text.join(ready.paths, "\n"))
+    } else { write_tree_files(ready.paths) }
+    s.transfers.notice = if ok { "Copied" } else { "Couldn’t copy the selection. Refresh Files and try again." }
+    s.transfers.until = now + if ok { 1600000000u64 } else { 4500000000u64 }
+    true
+}

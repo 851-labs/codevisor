@@ -51,7 +51,7 @@ async function sample(t) {
     createdAt
   }
   navigation.panes.push(pane)
-  routes["GET /v1/fs/entries?" + new URLSearchParams({ path: root })] = () => ({
+  routes["GET /v1/fs/entries?" + new URLSearchParams({ path: root, showHidden: true })] = () => ({
     status: 200,
     body: { path: root, entries }
   })

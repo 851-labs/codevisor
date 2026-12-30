@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util"
 
 import { projectDetails } from "./details.mjs"
 import { importSelection, sourcePaths } from "./import-entries.mjs"
+import { validEntryName } from "./inspector.mjs"
 import { validId } from "./records.mjs"
 import { entryIdentity, listedChildren, renameEntry } from "./rename-entry.mjs"
 import { activeOwner, followPanes, registeredMoves } from "./rename-panes.mjs"
@@ -21,7 +22,6 @@ const createEntry = {
 const tree = /^tree:\d{1,4}$/
 const importFields = ["ticket", "root", "parent", "key", "paths"]
 const limit = 4096
-const maxNameBytes = 255
 const emptyVersion = hash("sha256", "")
 
 export function createEntries({
@@ -199,7 +199,7 @@ export function createEntries({
         used(ticket)
       )
         return failure("blocked")
-      if (!validName(request.name)) return failure("invalid")
+      if (!validEntryName(request.name)) return failure("invalid")
 
       const parent = destination(request)
       if (!parent) return failure("changed")
@@ -327,18 +327,6 @@ function validRequest(input) {
     typeof input.parent === "string" &&
     tree.test(input.parent) &&
     typeof input.key === "string"
-  )
-}
-
-function validName(name) {
-  return (
-    name.length <= maxNameBytes &&
-    Buffer.byteLength(name) <= maxNameBytes &&
-    name.isWellFormed() &&
-    name !== "" &&
-    name === name.trim() &&
-    !/[\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(name) &&
-    !/^[\p{Default_Ignorable_Code_Point}\p{White_Space}]*(?:\.|$)/u.test(name)
   )
 }
 

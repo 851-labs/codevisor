@@ -141,6 +141,14 @@ priv fn NativeSidebarMenu.properties(mut menu: NativeSidebarMenu, s: State, pare
     }
 }
 
+fn native_tree_menu(multiple: bool) -> str {
+    let title = if multiple { "Copy Paths" } else { "Copy Path" }
+    let menu = NativeSidebarMenu { selection: 0 }
+    menu.rows.push(NativeSidebarRow { title: "Copy", symbol: "doc.on.doc", shortcut: "⌘C", parent: 0 })
+    menu.rows.push(NativeSidebarRow { title: move title, symbol: "link", shortcut: "⌥⌘C", parent: 0 })
+    menu.encode()
+}
+
 fn native_copy_menu(add_quote: bool = false) -> str {
     let copy = NativeSidebarRow { title: "Copy", symbol: "doc.on.doc", parent: 0 }
     let menu = NativeSidebarMenu { rows: [move copy], selection: 0 }

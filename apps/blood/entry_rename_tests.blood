@@ -51,13 +51,17 @@ test "entry rename ignores multi selection, stale clicks, and read only browsing
     assert s.menu == .Closed && !entry_ready(s, true)
 }
 
-test "entry rename sends once to the direct parent and adopts the rotated grant on matching receipt" {
+test "dotfile rename selects the full name, sends once to the direct parent and adopts the rotated grant" {
     let s = rename_files()
     s.files_panel.rows[0].expanded = true
     s.files_panel.rows[0].create_key = "nested"
     s.files_panel.rows[1].depth = 1
+    s.files_panel.rows[1].tab = Tab { id: "preview:3", kind: "file", title: ".gitignore" }
     test_entry_rename_dialog(mut s)
-    s.entry_editor.input.set("New.md")
+    assert s.entry_editor.input.selected() == ".gitignore"
+    s.entry_editor.input.set(".GIT")
+    assert !entry_allowed(s)
+    s.entry_editor.input.set(".editorconfig")
     let cmds = ui.Cmds.new<Msg>()
     entry_action(mut s, .Create, mut cmds)
     let requests = std.sync.Channel.new<str>(1)
@@ -69,17 +73,17 @@ test "entry rename sends once to the direct parent and adopts the rotated grant 
     assert line.starts_with("@rename-entry:")
     let .Ok(input) = try std.json.decode<RenameEntryRequest>(line[14..line.len()]) else { assert false; return }
     assert input.root == "tree:1" && input.parent == "tree:2" && input.key == "nested"
-    assert input.ticket == 1 && input.id == "preview:3" && input.name == "New.md"
+    assert input.ticket == 1 && input.id == "preview:3" && input.name == ".editorconfig"
     entry_action(mut s, .Create, mut cmds)
     assert !(requests.try_recv() is .Ok)
-    let tab = Tab { id: input.id.clone(), kind: "file", title: "New.md", format: "md" }
+    let tab = Tab { id: input.id.clone(), kind: "file", title: ".editorconfig" }
     assert replies.try_send(Reply {
         route: "@rename-entry", ok: true, create_ticket: input.ticket, entries: [move tab]
         create_status: "renamed", create_key: "fresh"
     }) is .Ok
     entry_tick(mut s, requests, replies, true, mut cmds)
     assert s.menu == .Closed && !entry_queued(s)
-    assert s.files_panel.rows.len() == 2 && s.files_panel.rows[1].tab.title == "New.md"
+    assert s.files_panel.rows.len() == 2 && s.files_panel.rows[1].tab.title == ".editorconfig"
     assert s.files_panel.rows[0].create_key == "fresh" && s.files_panel.create_key == "grant"
     assert s.files_panel.selection.cursor == input.id
 }

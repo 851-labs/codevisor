@@ -56,7 +56,7 @@ priv fn entry_hint(s: State) -> str {
     if !editor.status.is_empty() { return "The change couldn’t be confirmed. Close this dialog to refresh Files." }
     let name = std.text.trim(editor.input.value)
     if !name.is_empty() && !valid_entry_name(name) {
-        return "Use a name up to 255 bytes with no leading dot, slashes or colons."
+        return "Use up to 255 bytes without slashes or colons. “.”, “..” and “.git” are reserved."
     }
     if !name.is_empty() && changing_dirty_extension(s, name) { return "Save or discard your edits before changing the extension." }
     ""

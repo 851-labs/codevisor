@@ -400,6 +400,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
         if alive && state.directory.context is .Some {
             present_bot_menu(mut state, mut scene, host, window.ui_scale(), requests, replies)
         }
+        if alive && state.files_panel.clipboard is .Some { present_tree_menu(mut state, mut scene, host, window.ui_scale()) }
         if alive && state.message_menu is .Some {
             present_message_menu(mut state, mut scene, host, window.ui_scale())
         }

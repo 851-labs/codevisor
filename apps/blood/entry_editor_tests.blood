@@ -72,10 +72,10 @@ test "file creation takes a click, names the file and waits for the matching rec
     assert s.focus_launch is .None && !s.reader.focus_created
 }
 
-test "folder creation expands the new folder and scopes the next file to it" {
+test "creating a dotfolder expands it and scopes the next dotfile to it" {
     let s = entry_state()
     start_entry(mut s, true)
-    name_entry(mut s, "Design")
+    name_entry(mut s, ".github")
     let requests = std.sync.Channel.new<str>(1)
     let replies = std.sync.Channel.new<Reply>(1)
     defer std.sync.Channel.release(move requests)
@@ -83,7 +83,7 @@ test "folder creation expands the new folder and scopes the next file to it" {
     let cmds = ui.Cmds.new<Msg>()
     profile_tick(mut s, requests, replies, false, mut cmds)
     assert requests.try_recv() is .Ok
-    let item = Tab { id: "tree:2", title: "Design", kind: "folder" }
+    let item = Tab { id: "tree:2", title: ".github", kind: "folder" }
     assert replies.try_send(Reply {
         route: "@create-entry", ok: true, create_ticket: 1, entries: [move item], create_status: "created"
     }) is .Ok
@@ -93,12 +93,13 @@ test "folder creation expands the new folder and scopes the next file to it" {
     s.files_panel.read.reply = .Some(Reply { route: "tree:2", ok: true, create_key: "child" })
     finish_files(mut s.files_panel)
     start_entry(mut s, false)
-    name_entry(mut s, "note.md")
+    name_entry(mut s, ".gitignore")
     let .Some(input) = s.entry_editor.request else { assert false; return }
     assert input.key == "child" && input.ticket == 2 && input.parent == "tree:2"
+    assert input.name == ".gitignore" && !input.folder
     profile_tick(mut s, requests, replies, false, mut cmds)
     assert requests.try_recv() is .Ok
-    let file = Tab { id: "preview:3", title: "note.md", kind: "file" }
+    let file = Tab { id: "preview:3", title: ".gitignore", kind: "file" }
     assert replies.try_send(Reply {
         route: "@create-entry", ok: true, create_ticket: 2, entries: [move file], create_status: "created"
     }) is .Ok
@@ -123,11 +124,11 @@ test "file creation rejects stale selections and read-only or unverified views" 
     let _ = on(mut s, .Entry { action: .Begin { target, folder: true } }, ui.Cmds.new<Msg>())
     assert s.menu == .Closed
     start_entry(mut s, false)
-    for name in ["", "  ", ".", "..", "../other", "folder/file", "a\\b", ".env", "x:y"] {
+    for name in ["", "  ", ".", "..", ".git", " .GiT ", ".git/config", "../other", "folder/file", "a\\b", "x:y"] {
         name_entry(mut s, name)
         assert !entry_queued(s)
     }
-    name_entry(mut s, "test.md")
+    name_entry(mut s, ".env")
     assert entry_queued(s)
     s.files_panel.create_key = "changed"
     let requests = std.sync.Channel.new<str>(1)

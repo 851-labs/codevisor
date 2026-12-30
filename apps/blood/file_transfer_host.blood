@@ -1,6 +1,7 @@
 namespace codevisor
 
-fn process_file_transfers(mut s: State, host: u64, now: u64) -> bool needs { SystemAppearance, ui.desktop.Host } {
+fn process_file_transfers(mut s: State, host: u64, now: u64) -> bool needs { SystemAppearance, ui.desktop.Host, ui.WindowHost } {
+    if s.files_panel.clipboard is .Some && process_tree_copy(mut s, host, now) { return true }
     if !s.transfers.notice.is_empty() && now >= s.transfers.until {
         s.transfers.notice = ""
         return true
@@ -73,7 +74,9 @@ fn file_transfer_controls(s: State, mut v: ui.View<Msg>) {
     let key = transferable_image(s)
     if !key.is_empty() && s.transfers.job is .None {
         let generation = s.generation
-        v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .TransferImage { generation, key: key.to_owned(), action: .Copy })
+        if s.files_panel.focus.is_empty() {
+            v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .TransferImage { generation, key: key.to_owned(), action: .Copy })
+        }
         v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .TransferImage { generation, key: key.to_owned(), action: .Save })
         v.key(.Char { ch: 's' }, ui.Mods { cmd: true, shift: true }, .TransferImage { generation, key: key.to_owned(), action: .Save })
     }

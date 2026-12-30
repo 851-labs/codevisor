@@ -1,0 +1,183 @@
+namespace codevisor
+
+priv fn tree_clipboard_session() -> State {
+    let s = tree_session()
+    s.transfers.native = true
+    select_file(mut s.files_panel.selection, "preview:5")
+    toggle_file(mut s.files_panel.selection, "preview:3")
+    move s
+}
+
+priv fn copy_rows(mut s: State, paths: bool = false) {
+    let port = tree_port("tree:1", false)
+    let row = TreeRow { key: port.child("preview:3"), port, index: .Some(1), compact: false }
+    let cmds = ui.Cmds.new<Msg>()
+    tree_action(mut s, row, .Copy { paths }, mut cmds)
+    prepare_tree_copy(mut s, 56)
+}
+
+priv fn copy_reply(mut s: State, move paths: Vec<str>) {
+    let route = s.files_panel.read.wanted.clone()
+    s.files_panel.read.reply = .Some(Reply { route: move route, ok: true, copy_paths: move paths })
+    finish_files(mut s.files_panel)
+}
+
+test "Files clipboard preserves row order and sends only opaque listing keys from a read-only workspace" {
+    let s = tree_clipboard_session()
+    s.navigation.connection = "read-only"
+    copy_rows(mut s)
+    let query = s.files_panel.read.wanted
+    assert query.starts_with("@copy-files:") && !query.contains("Apple")
+    let request = std.json.decode<TreeCopyRequest>(query["@copy-files:".len()..]) ?? TreeCopyRequest { root: "", ids: [] }
+    assert request.root == "tree:1" && request.ids.len() == 2
+    assert request.ids[0] == "preview:3" && request.ids[1] == "preview:5"
+    copy_reply(mut s, ["/Sample/Apple.md", "/Sample/Boat.txt"])
+    let .Some(job) = take_tree_copy(mut s, 56) else { assert false; return }
+    assert job.action == .Files && job.stage == .Publish
+    assert job.paths.len() == 2 && job.paths[0] == "/Sample/Apple.md" && job.paths[1] == "/Sample/Boat.txt"
+    assert s.files_panel.clipboard is .None && s.files_panel.read.reply is .None
+    assert s.files_panel.read.wanted.is_empty() && s.files_panel.rows.len() == 4
+    assert s.reader.wanted == "chat" && s.files_panel.selection.selected.len() == 2
+}
+
+test "Files clipboard copy path retains visible names and never writes twice" {
+    let s = tree_clipboard_session()
+    copy_rows(mut s, true)
+    copy_reply(mut s, ["/My Folder/Apple.md", "/My Folder/nested/Boat.txt"])
+    let .Some(job) = take_tree_copy(mut s, 56) else { assert false; return }
+    assert job.action == .Paths && job.stage == .Publish
+    assert std.text.join(job.paths, "\n") == "/My Folder/Apple.md\n/My Folder/nested/Boat.txt"
+    assert take_tree_copy(mut s, 56) is .None
+}
+
+test "Files clipboard stale selections and changes to the pasteboard cancel before publication" {
+    for drift in 0..10 {
+        let s = tree_clipboard_session()
+        copy_rows(mut s)
+        copy_reply(mut s, ["/Project/Apple.md", "/Project/Boat.txt"])
+        let revision = 56u64
+        match drift {
+            0 => revision += 1
+            1 => s.generation += 1
+            2 => s.files_panel.visible = false
+            3 => s.files_panel.section = .Info
+            4 => s.files_panel.root = "tree:2"
+            5 => s.navigation.workspaces[0].id = "peer"
+            6 => s.navigation.workspaces[0].archived = true
+            7 => select_file(mut s.files_panel.selection, "preview:3")
+            8 => s.files_panel.rows[1].tab.title = "Fig.md"
+            _ => reload_files(mut s.files_panel)
+        }
+        assert take_tree_copy(mut s, revision) is .None && s.files_panel.clipboard is .None
+    }
+}
+
+test "Files clipboard rejects partial, relative, repeated, renamed, reordered or malformed paths" {
+    for invalid in 0..7 {
+        let s = tree_clipboard_session()
+        copy_rows(mut s)
+        let paths: Vec<str> = match invalid {
+            0 => ["/Sample/Apple.md"]
+            1 => ["Sample/Apple.md", "/Sample/Boat.txt"]
+            2 => ["/Sample/Apple.md", "/Sample/Apple.md"]
+            3 => ["/Sample/changed.md", "/Sample/Boat.txt"]
+            4 => ["/Sample/Boat.txt", "/Sample/Apple.md"]
+            5 => ["/Sample/Apple.md", "/Sample/../Boat.txt"]
+            _ => ["/Sample/Apple.md", "/Sample\n/Boat.txt"]
+        }
+        copy_reply(mut s, move paths)
+        let .Some(job) = take_tree_copy(mut s, 56) else { assert false; return }
+        assert job.stage == .Failed && job.paths.is_empty() && s.files_panel.loaded && !s.files_panel.failed
+    }
+}
+
+test "Files clipboard cannot be requested from demos, stale IDs, unsupported hosts or while loading" {
+    for drift in 0..7 {
+        let s = tree_clipboard_session()
+        match drift {
+            0 => s.demonstration = true
+            1 => s.transfers.native = false
+            2 => s.files_panel.read.pending = true
+            3 => toggle_file(mut s.files_panel.selection, "preview:100")
+            4 => s.files_panel.failed = true
+            5 => s.files_panel.loaded = false
+            _ => s.preediting = true
+        }
+        copy_rows(mut s)
+        assert s.files_panel.clipboard is .None && s.files_panel.read.wanted.is_empty()
+    }
+}
+
+test "Files clipboard secondary click preserves a multi-selection and retargets a missed row" {
+    for i in 1..3 {
+        let s = tree_clipboard_session()
+        let port = tree_port("tree:1", false)
+        let id = s.files_panel.rows[i].tab.id.clone()
+        let row = TreeRow { port, key: port.child(id), index: .Some(i), compact: false }
+        let cmds = ui.Cmds.new<Msg>()
+        tree_action(mut s, row, .Context { x: 52.0, y: 96.0 }, mut cmds)
+        let .Some(job) = s.files_panel.clipboard else { assert false; return }
+        assert job.action == .Menu && job.target.ids[0] == id
+        assert job.target.ids.len() == (if i == 1 { 2u64 } else { 1u64 })
+        assert job.x == 52.0 && job.y == 96.0
+        assert s.reader.wanted == "chat" && s.files_panel.read.wanted.is_empty()
+    }
+}
+
+test "Files clipboard menu offers both copy shortcuts and distinguishes multiple paths" {
+    let menu = native_tree_menu(false)
+    assert menu.contains("Copy Path") && !menu.contains("Copy Paths")
+    assert menu.contains("⌘C") && menu.contains("⌥⌘C")
+    assert native_tree_menu(true).contains("Copy Paths")
+}
+
+test "Files clipboard Command C is routed to the focused file or its paths with Option" {
+    if !platform_tree_copy() { return }
+    for paths in [false, true] {
+        let s = tree_clipboard_session()
+        let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+        let host = ui.FakeShell {}
+        let port = tree_port("tree:1", false)
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        scene.input_with(mut s, .Focus { id: port.child("preview:3") }, draw, on)
+        scene.input_with(mut s, .Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true, opt: paths } }, draw, on)
+        let .Some(job) = s.files_panel.clipboard else { assert false; return }
+        assert job.action == (if paths { .Paths } else { .Files })
+        assert job.target.ids.len() == 2 && s.reader.wanted == "chat"
+    }
+}
+
+test "Files clipboard verification shares the reader and drains a superseded request before reopening the folder" {
+    for refresh in [false, true] {
+        let s = tree_clipboard_session()
+        s.reader.reply = .Some(Reply { route: "chat", ok: true })
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        let cmds = ui.Cmds.new<Msg>()
+        s.pulse.pending = true
+        copy_rows(mut s)
+        read_views(mut s, requests, replies, false, mut cmds)
+        assert !(requests.try_recv() is .Ok)
+        s.pulse.pending = false
+        read_views(mut s, requests, replies, true, mut cmds)
+        let .Ok(line) = requests.try_recv() else { assert false; return }
+        assert line.starts_with("@copy-files:") && line == s.files_panel.read.wanted
+        assert s.files_panel.read.pending && !s.reader.pending
+        if refresh { reload_files(mut s.files_panel) }
+        let reply = Reply { route: move line, ok: true, copy_paths: ["/Example/Apple.md", "/Example/Boat.txt"] }
+        assert replies.try_send(move reply) is .Ok
+        read_views(mut s, requests, replies, true, mut cmds)
+        if refresh {
+            assert take_tree_copy(mut s, 56) is .None
+            assert requests.try_recv() is .Ok(next) && next == "tree:1"
+        } else {
+            let .Some(job) = take_tree_copy(mut s, 56) else { assert false; return }
+            assert job.stage == .Publish && job.paths.len() == 2
+            assert !s.files_panel.read.pending && s.files_panel.read.wanted.is_empty()
+            assert !(requests.try_recv() is .Ok)
+        }
+        assert s.reader.reply is .Some(chat) && chat.route == "chat"
+    }
+}

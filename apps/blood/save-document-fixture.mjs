@@ -39,7 +39,7 @@ export async function documentServer(t, options = {}) {
 
   const { id: tab, folder } = registerTab(pages, path)
   const entries = [path, previewPath].map(fileEntry)
-  routes["GET /v1/fs/entries?" + new URLSearchParams({ path: root })] = () => ({
+  routes["GET /v1/fs/entries?" + new URLSearchParams({ path: root, showHidden: true })] = () => ({
     status: 200,
     body: { path: root, entries }
   })

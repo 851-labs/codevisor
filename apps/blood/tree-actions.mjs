@@ -1,10 +1,11 @@
+import { verifiedFiles } from "./copy-file-list.mjs"
 import { createEntries } from "./create-entry.mjs"
 import { canImportFolders, canRecycle, recycle } from "./recycle.mjs"
 import { importCommand } from "./tree-commands.mjs"
 import { treeImports } from "./tree-imports.mjs"
 
 export function treeActions(
-  { inspector, info, routes, transfer },
+  { inspector, info, routes, transfer, navigation, frame },
   get,
   write,
   verifyTab,
@@ -26,7 +27,13 @@ export function treeActions(
       stopped: imports.stopped
     })
   const canTrash = Boolean(edits && info.kind === "local" && moveToTrash)
+  const copy =
+    !frame &&
+    navigation &&
+    info.kind === "local" &&
+    ((input) => verifiedFiles({ inspector, info, routes, navigation, get }, input))
   const operations = new Map([
+    ["@copy-files", copy],
     ["@create-entry", edits?.create],
     ["@rename-entry", edits?.rename],
     ["@trash-entries", canTrash && edits.trash]
@@ -44,14 +51,19 @@ export function treeActions(
     if (!busy && importCommand(route))
       return imports.read(route, id.slice(route.length + 1), edits?.importEntries)
     const trash = route === "@trash-entries"
+    const copying = route === "@copy-files"
     const operation = operations.get(route)
     const failure = { route, ok: false }
     if (!operation || busy || imports.busy() || !id.startsWith(route + ":")) return failure
-    if (Buffer.byteLength(id) > (trash ? 65536 : 8192)) return failure
+    if (Buffer.byteLength(id) > (trash || copying ? 65536 : 8192)) return failure
     busy = true
     try {
       const input = JSON.parse(id.slice(route.length + 1))
       const result = await operation(input)
+      if (copying) {
+        if (!result || Buffer.byteLength(JSON.stringify(result)) > 950000) return failure
+        return { route, ok: true, copy_paths: result }
+      }
       if (trash)
         return {
           route,

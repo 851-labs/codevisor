@@ -127,7 +127,8 @@ fn entry_current(s: State) -> bool {
 }
 
 fn valid_entry_name(value: str) -> bool {
-    if !valid_name(value, 255) || value.len() > 255 || value.starts_with(".") { return false }
+    if !valid_name(value, 255) || value.len() > 255 { return false }
+    if value == "." || value == ".." || same_local_id(value, ".git") { return false }
     for i in 0..value.len() {
         let b = value.byte(i)
         if b == 47u8 || b == 58u8 || b == 92u8 { return false }

@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path"
 import { test } from "node:test"
 
 import { chatCheckout, Inspector } from "./inspector.mjs"
+import { treeActions } from "./tree-actions.mjs"
 
 const version = "ab".repeat(32)
 
@@ -68,19 +69,34 @@ function entry(root, name, isDirectory = false) {
   return { name, path: join(root, name), isDirectory }
 }
 
-test("the file tree exposes only direct visible children and opaque actions", (t) => {
+test("the file tree requests hidden entries and exposes only safe direct children", (t) => {
   const { root, files, routes, key } = fixture(t)
   assert.ok(key.startsWith("tree:"))
-  assert.equal(files.request(key, routes), "fs/entries?" + new URLSearchParams({ path: root }))
+  const query = new URLSearchParams({ path: root, showHidden: "true" })
+  assert.equal(files.request(key, routes), "fs/entries?" + query)
   const reply = files.reply(key, {
     path: root,
     entries: [
       entry(root, "a.md"),
       entry(root, "src", true),
       entry(root, "../outside"),
-      entry(root, ".secret"),
+      entry(root, ".git", true),
+      entry(root, ".GiT"),
+      entry(root, ".", true),
+      entry(root, "..", true),
+      entry(root, ""),
+      entry(root, ".git/config"),
+      entry(root, ".bad\\path"),
+      entry(root, ".bad:name"),
+      entry(root, ".bad\nname"),
+      entry(root, ".bad\u202Ename"),
+      entry(root, ".g\u200bit"),
+      entry(root, "\u200b.env"),
+      entry(root, ".\uD800"),
+      entry(root, "." + "é".repeat(128)),
+      { ...entry(root, ".alias"), path: join(root, ".git") },
       entry(root, "src/file"),
-      { ...entry(root, "link"), isSymbolicLink: true }
+      { ...entry(root, ".link"), isSymbolicLink: true }
     ]
   })
   assert.deepEqual(
@@ -100,6 +116,48 @@ test("the file tree exposes only direct visible children and opaque actions", (t
   assert.throws(() => files.reply(key, { path: join(root, "src"), entries: [] }))
 })
 
+test("read-only Files can expand dotfolders and open dotfiles without granting edits", async (t) => {
+  const { root, files, routes, key } = fixture(t)
+  const tree = treeActions({ inspector: files, routes })
+  const folder = entry(root, ".github", true)
+  const file = entry(folder.path, ".gitignore")
+  mkdirSync(folder.path)
+  writeFileSync(file.path, "build/")
+  files.request(key, routes)
+  const listing = tree.reply(key, { path: root, entries: [entry(root, ".env"), folder] })
+  assert.deepEqual(
+    listing.entries.map((row) => row.title),
+    [".github", ".env"]
+  )
+  assert.equal(listing.create_key, undefined)
+  assert.equal(tree.canTrash, false)
+
+  const parent = listing.entries[0].id
+  const query = new URLSearchParams({ path: folder.path, showHidden: "true" })
+  assert.equal(files.request(parent, routes), "fs/entries?" + query)
+  const nested = tree.reply(parent, {
+    path: folder.path,
+    entries: [file, entry(folder.path, ".git")]
+  })
+  assert.equal(nested.create_key, undefined)
+  assert.equal(nested.entries.length, 1)
+  const [tab] = nested.entries
+  assert.equal(tab.title, ".gitignore")
+  assert.equal(
+    files.request(tab.id, routes),
+    "fs/document?" + new URLSearchParams({ path: file.path })
+  )
+  const page = tree.reply(tab.id, { path: file.path, content: "build/", version, writable: true })
+  assert.equal(page.document, "build/")
+  assert.equal(page.document_save, undefined)
+
+  const input = { root: key, parent, ticket: 1, key: "forged", name: ".editorconfig" }
+  const create = await tree.edit("@create-entry:" + JSON.stringify({ ...input, folder: false }))
+  const rename = await tree.edit("@rename-entry:" + JSON.stringify({ ...input, id: tab.id }))
+  assert.deepEqual(create, { route: "@create-entry", ok: false })
+  assert.deepEqual(rename, { route: "@rename-entry", ok: false })
+})
+
 test("file actions expire with the verified checkout and reject redirected folders", (t) => {
   const { root, files, routes, key, route } = fixture(t)
   for (const name of ["root", "checkoutCreated", "workspaceCreated", "serverId", "projectId"]) {
@@ -108,8 +166,9 @@ test("file actions expire with the verified checkout and reject redirected folde
   }
   assert.throws(() => files.request(key, new Map()))
   assert.throws(() => files.request("tree:unknown", routes))
-  const folder = files.reply(key, { path: root, entries: [entry(root, "src", true)] }).entries[0]
-  symlinkSync(root, join(root, "src"), process.platform === "win32" ? "junction" : "dir")
+  const child = entry(root, ".config", true)
+  const folder = files.reply(key, { path: root, entries: [child] }).entries[0]
+  symlinkSync(root, child.path, process.platform === "win32" ? "junction" : "dir")
   assert.throws(() => files.request(folder.id, routes))
 })
 
