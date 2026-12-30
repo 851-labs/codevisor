@@ -45,3 +45,21 @@ test "Settings discards secrets on Back without including them in the request" {
     assert !s.settings.server.flow.request.contains("example-value")
     assert s.settings.server.flow.request.starts_with("@settings-panel:")
 }
+
+test "Plugin Terms leaves a secure input in place through confirmation" {
+    let s = plugin_form(.Plugins, true)
+    let id = s.settings.server.flow.generation
+    let _ = settings_on(mut s, .EditSetting { generation: id, index: 0,
+        input: .Secret(.Insert("plugin-example")) }, ui.Cmds.new<Msg>())
+    run_panel_button(mut s, id, 1, false)
+    assert s.settings.server.flow.terms && !profile_queued(s)
+    assert !page_secret_empty(s.settings.server.flow.editors[0])
+    assert s.settings.server.flow.request.is_empty()
+    s.settings.server.flow.terms = false
+    run_panel_button(mut s, id, 2, false)
+    assert s.settings.server.flow.ask is .Some && !profile_queued(s)
+    assert !page_secret_empty(s.settings.server.flow.editors[0])
+    run_panel_button(mut s, id, 2, true)
+    assert page_secret_empty(s.settings.server.flow.editors[0])
+    assert s.settings.server.flow.request.contains("plugin-example")
+}

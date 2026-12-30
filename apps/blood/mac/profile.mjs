@@ -8,6 +8,7 @@ import { isProfileRecord, parseProfile } from "../local-profile.mjs"
 const draftProfile = "composer-drafts"
 const initialProfiles = new Map([
   [draftProfile, {}],
+  ["plugin-consent", {}],
   ["sidebar-selection", {}],
   ["project-defaults", {}],
   ["model-defaults", {}],

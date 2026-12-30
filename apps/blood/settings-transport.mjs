@@ -2,8 +2,11 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { isDeepStrictEqual } from "node:util"
 
 import { harnessPanel } from "./harness-panel.mjs"
+import { localProfile as profileReader } from "./local-profile.mjs"
+import { pluginConsent } from "./plugin-consent.mjs"
 import { identifier } from "./question-fields.mjs"
 import { validId } from "./records.mjs"
+import { PluginAccountIssue } from "./settings-account-steps.mjs"
 import { accountPanel } from "./settings-account.mjs"
 import { branchPanel } from "./settings-base-branch.mjs"
 import { clonePanel } from "./settings-clone.mjs"
@@ -83,6 +86,7 @@ const interactiveReads = [
   "projects/:id/git/branches",
   "projects/clone-settings",
   "cloud/local-network",
+  "plugins/:id/accounts/:guide/guide",
   "mcps/codevisor/tools",
   "mcps/browser/tools",
   "mcps/computer/tools",
@@ -180,7 +184,15 @@ export function settingsTransport(options) {
       skills: skillsPanel,
       clone: clonePanel,
       branches: branchPanel,
-      plugins: (api) => pluginsPanel({ ...api, blockedPublishers: () => [] }),
+      plugins: (api) =>
+        pluginsPanel({
+          ...api,
+          blockedPublishers: () => [],
+          consent:
+            editable && options.storage
+              ? pluginConsent(() => profileReader(options.storage, "plugin-consent")())
+              : undefined
+        }),
       sandboxes: sandboxesPanel,
       machines: machinesPanel,
       harnesses: () => harnessesPanel(manage),
@@ -222,6 +234,9 @@ function matches(pattern, path) {
 
 function matchesPart(key, part) {
   if (!key.startsWith(":")) return key === part
+  if (key === ":guide")
+    return /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(part)
+  if (key === ":catalog") return catalogReadKind("plugins/catalog/" + part) === "catalog"
   if (key === ":harness" || key === ":account") return validId(part)
   if (key === ":multi") return canSwitchHarness(part)
   if (key === ":localProfile") return localProfile(part)
@@ -246,11 +261,18 @@ async function readSettings(port, path, stop) {
     signal,
     redirect: "error"
   })
+  if (response.status === 409 && matches("plugins/:id/accounts/:guide/guide", path)) {
+    const detail = await confirmation(response, 409, 16384)
+    if (detail?.code === "cloudSignInRequired") return new PluginAccountIssue()
+    throw new Error("Unexpected plugin setup response")
+  }
   return confirmation(response, 200, limit)
 }
 
 function settingsWriter({ record, checkMachine, signal: stop, mode }, management) {
   function permitted(method, path, status) {
+    if (matches("plugins/catalog/:catalog/install", path) || matches("plugins/:id/accounts", path))
+      return method === "POST" && status === 200 && confirmationScope.getStore() === true
     if (path === "voice/previews")
       return method === "POST" && status === 201 && confirmationScope.getStore() === true
     if (path === "voice/settings" && confirmationScope.getStore() !== true) return false
@@ -271,6 +293,19 @@ function settingsWriter({ record, checkMachine, signal: stop, mode }, management
     await checkMachine()
     signal.throwIfAborted()
     const response = await fetch(url, { method, ...payload, signal, redirect: "error" })
+    if (method === "POST" && response.status === 400 && matches("plugins/:id/accounts", path)) {
+      const issue = await confirmation(response, 400, 16384)
+      const key = issue?.details?.key
+      await checkMachine()
+      signal.throwIfAborted()
+      if (
+        issue?.code === "accountFieldInvalid" &&
+        typeof key === "string" &&
+        Object.hasOwn(body.values, key)
+      )
+        throw new PluginAccountIssue(key)
+      throw new Error("Unexpected plugin account response")
+    }
     const result = await confirmation(response, status, responseLimit)
     await checkMachine()
     signal.throwIfAborted()

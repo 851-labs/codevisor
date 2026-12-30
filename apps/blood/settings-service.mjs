@@ -72,6 +72,34 @@ function prepare(tab, page, editable, secureFields) {
       if (destructive && (!writing || !confirm.trim())) invalid()
       const disabled = button.disabled === true || (writing && !editable)
       const id = ++index
+      if (button.pluginGuide !== undefined) {
+        const kind = button.pluginGuide
+        if (
+          tab !== "plugins" ||
+          !editable ||
+          !secureFields ||
+          button.pluginTerms ||
+          writing ||
+          button.run ||
+          confirm ||
+          destructive ||
+          disabled ||
+          !["password", "google-verify", "google-password", "slack"].includes(kind)
+        )
+          invalid()
+        const manifest = text(button.manifest, 8192, kind === "slack")
+        if (
+          manifest &&
+          (kind !== "slack" || !/^(?:[a-zA-Z0-9_.!~*'()-]|%[\dA-F]{2})+$/.test(manifest))
+        )
+          invalid()
+        return { id, title: text(button.title, 80, true), plugin_guide: kind, manifest }
+      }
+      if (button.pluginTerms === true) {
+        if (tab !== "plugins" || writing || button.run || confirm || destructive || disabled)
+          invalid()
+        return { id, title: "Plugin Terms", plugin_terms: true }
+      }
       if (!disabled) {
         if (writing === (typeof button.run === "function")) invalid()
         commands.set(id, { perform: writing ? button.change : button.run, writing, confirm })

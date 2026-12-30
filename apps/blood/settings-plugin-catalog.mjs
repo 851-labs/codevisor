@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 
 import { listPage, visible } from "./settings-plugin-details.mjs"
+import { catalogInstallation } from "./settings-plugin-install.mjs"
 
 const catalog = "plugins/catalog"
 const searchPrefix = catalog + "?query="
@@ -167,7 +168,14 @@ export function pluginCatalog(context) {
       const groups = [{ title: "Plugin", rows }]
       const capabilities = capabilityGroup(item.capabilities, entry, parent, reload)
       if (capabilities) groups.push(capabilities)
-      if (plugin === undefined) groups.push(consentGroup())
+      if (plugin === undefined) {
+        const setup = catalogInstallation(
+          { ...context, check: () => policy(entry), path, parent, reload },
+          item
+        )
+        if (setup) actions.push(setup)
+        else groups.push(consentGroup())
+      }
       actions.push({ title: "Refresh", run: reload })
       return {
         title: entry.name,
@@ -308,8 +316,7 @@ function information(entry, item, state) {
   const fields = item.install?.fields
   if (Array.isArray(fields) && fields.length)
     rows.push({ title: "Configuration fields", value: String(fields.length) })
-  if (item.accounts)
-    rows.push({ title: "Accounts", detail: "Set up accounts in Codevisor for Mac." })
+  if (item.accounts) rows.push({ title: "Accounts", detail: "Manage accounts after installation." })
   return rows
 }
 

@@ -260,6 +260,7 @@ async function openClient(
   }
   const delivery = actions?.delivery
   const settings = {
+    storage,
     record,
     info: after,
     signal: stop.signal,
