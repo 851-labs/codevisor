@@ -141,6 +141,7 @@ priv fn terminal_open(s: State) -> bool {
 priv fn redraw_activity(s: State, before: i64, animate: bool) -> bool {
     if progress_changed(s.reader, before, s.navigation.observed_ms) { return true }
     if s.split is .Some(pair) && progress_changed(pair.peer, before, s.navigation.observed_ms) { return true }
+    if overview_clock_changed(s, before) { return true }
     if animate && terminal_open(s) {
         if s.workspace is .Some(i) && s.tab is .Some(j) && s.navigation.workspaces[i].tabs[j].detail == "working" { return true }
     }

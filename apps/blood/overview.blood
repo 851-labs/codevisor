@@ -1,0 +1,206 @@
+namespace codevisor
+
+@derive(std.Json) struct RelatedChat {
+    id: str
+    title: str
+    kind: str
+    status: str = ""
+    available: bool = false
+}
+
+@derive(std.Json) struct InspectorTask {
+    id: str
+    title: str
+    status: str
+    kind: str
+    command: str = ""
+    machine: str = ""
+    started_ms: i64 = 0
+    tool_id: str = ""
+    can_stop: bool = false
+    has_output: bool = false
+}
+
+@derive(std.Json) struct ChatOverview {
+    parent: Option<RelatedChat> = .None
+    children: Vec<RelatedChat> = []
+    tasks: Vec<InspectorTask> = []
+}
+
+@derive(std.Json) struct TaskOutput {
+    output: str
+    status: str
+    truncated: bool = false
+}
+
+@derive(Copy, Eq) enum OverviewSection { Tasks, Parent, Children }
+
+struct OverviewFolds {
+    tasks: bool = false
+    parent: bool = false
+    children: bool = false
+}
+
+fn OverviewFolds.closed(f: OverviewFolds, section: OverviewSection) -> bool {
+    match section {
+        .Tasks => f.tasks
+        .Parent => f.parent
+        .Children => f.children
+    }
+}
+
+struct OverviewPanel {
+    generation: u64 = 0
+    route: str = ""
+    page: Option<ChatOverview> = .None
+    refresh: u64 = 0
+    at: u64 = 0
+    polling: str = ""
+    failed: bool = false
+    task: TaskPanel = TaskPanel {}
+    stopping: str = ""
+    stopped: str = ""
+    unconfirmed: str = ""
+}
+
+struct TaskPanel {
+    search: Option<TaskSearch> = .None
+    missing: bool = false
+    id: str = ""
+    pop: TaskPopover = TaskPopover {}
+    output: Option<TaskOutput> = .None
+    refresh: u64 = 0
+    failed: bool = false
+    confirm: bool = false
+}
+
+enum OverviewAction {
+    Toggle { section: OverviewSection }
+    Visit { id: str }
+    Refresh
+    Open { id: str, origin: ui.Id }
+    Locate { id: str }
+    Panel { id: str, event: TaskPopupEvent }
+    Confirm { id: str, ask: bool }
+    Stop { id: str }
+}
+
+fn overview_message(s: State, move action: OverviewAction) -> Msg {
+    .Overview { generation: s.generation, action: move action }
+}
+
+fn overview_visible(s: State) -> bool {
+    s.navigation.inspect_activity && !s.demonstration && !s.bots && s.workspace is .Some &&
+    s.files_panel.visible && shown_section(s) == .Info && !is_archive(s) && inspector_chat(s) is .Some &&
+    !s.reader.wanted.is_empty() && !s.reader.wanted.contains(":")
+}
+
+fn current_overview(s: State) -> bool {
+    let p = s.files_panel.overview
+    p.route == s.reader.wanted && p.generation == s.generation && overview_visible(s)
+}
+
+fn task_index(p: OverviewPanel, id: str) -> Option<u64> {
+    let .Some(page) = p.page else { return .None }
+    if id.is_empty() { return .None }
+    for i in 0..page.tasks.len() {
+        if page.tasks[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+fn overview_query(query: str) -> bool {
+    query.starts_with("@overview:") || query.starts_with("@task-output:") || query.starts_with("@end-task:")
+}
+
+fn clear_overview(mut s: State) {
+    if s.menu == .TaskInfo { s.menu = .Closed }
+    if overview_query(s.files_panel.read.wanted) {
+        s.files_panel.read.superseded = s.files_panel.read.pending
+        s.files_panel.read.wanted = ""
+        s.files_panel.read.reply = .None
+    }
+    s.files_panel.overview = OverviewPanel {}
+}
+
+fn can_end_task(s: State, row: InspectorTask) -> bool {
+    let p = s.files_panel.overview
+    !browsing(s) && row.can_stop && !row.id.is_empty() && p.stopping.is_empty() &&
+        p.stopped != row.id && p.unconfirmed != row.id && !p.failed
+}
+
+fn overview_action(mut s: State, generation: u64, move action: OverviewAction, mut cmds: ui.Cmds<Msg>) {
+    if generation != s.generation || !current_overview(s) || s.preediting { return }
+    if s.menu == .Closed {
+        match move action {
+            .Toggle { section } => {
+                let closed = !s.folded_overview.closed(section)
+                match section {
+                    .Parent => s.folded_overview.parent = closed
+                    .Children => s.folded_overview.children = closed
+                    .Tasks => s.folded_overview.tasks = closed
+                }
+            }
+            .Visit { id } => visit_related(mut s, id)
+            .Refresh => s.files_panel.overview.refresh = 0
+            .Open { id, origin } => {
+                if s.folded_overview.tasks || task_index(s.files_panel.overview, id) is .None { return }
+                s.files_panel.overview.task = TaskPanel { id: move id, pop: task_anchor(origin, mut cmds) }
+                s.menu = .TaskInfo
+            }
+            _ => {}
+        }
+        return
+    }
+    if s.menu != .TaskInfo { return }
+    let selected = s.files_panel.overview.task.id.clone()
+    if action is .Open { id, .. } && id == selected {
+        dismiss_task(mut s, true, mut cmds)
+        return
+    }
+    if action is .Panel { id, event } {
+        if selected == id { popup_event(mut s, event.clone(), mut cmds) }
+        return
+    }
+    let .Some(i) = task_index(s.files_panel.overview, selected) else { return }
+    let .Some(data) = s.files_panel.overview.page else { return }
+    if s.files_panel.overview.task.search is .Some { return }
+    if action is .Locate { id } && id == selected {
+        search_for_task(mut s, i, mut cmds)
+        return
+    }
+    if !can_end_task(s, data.tasks[i]) { return }
+    if action is .Confirm { id, ask } && id == selected {
+        s.files_panel.overview.task.confirm = ask
+    } else if action is .Stop { id } && id == selected && s.files_panel.overview.task.confirm {
+        s.files_panel.overview.task.confirm = false
+        s.files_panel.overview.stopping = move selected
+    }
+}
+
+priv fn visit_related(mut s: State, id: str) {
+    let .Some(page) = s.files_panel.overview.page else { return }
+    let found = !s.folded_overview.parent && page.parent is .Some(parent) && parent.id == id && parent.available
+    if !s.folded_overview.children {
+        for row in page.children {
+            if row.available && row.id == id { found = true; break }
+        }
+    }
+    if !found || id == s.reader.wanted { return }
+    let .Some(target) = notice_target(s.navigation, id) else { return }
+    dismiss_drawer(mut s)
+    select_destination(mut s, target.owner, target.tab)
+}
+
+fn dismiss_task(mut s: State, restore: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .TaskInfo { return }
+    let task = std.mem.replace(mut s.files_panel.overview.task, TaskPanel {})
+    s.menu = .Closed
+    if s.files_panel.overview.polling.starts_with("@task-output:") { s.files_panel.overview.polling = "" }
+    if s.files_panel.read.wanted.starts_with("@task-output:") {
+        s.files_panel.read.superseded = s.files_panel.read.pending
+        s.files_panel.read.wanted = ""
+        s.files_panel.read.reply = .None
+    }
+    if restore && current_overview(s) { restore_task(task.pop, mut cmds) }
+}

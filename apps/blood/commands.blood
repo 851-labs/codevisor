@@ -45,6 +45,7 @@ fn dialog_allows(menu: Menu, m: Msg) -> bool {
         .BotEditor => bot_form_allows(m)
         .AddProject => m is .ProjectSetup || m is .Repository || (!(m is .Commands) && command_allows(m))
         .Changes => m is .Changes || m is .Dismiss || m is .ResizePanels || m is .Poll || m is .ClearFenceCopy || m is .ClearHighlight
+        .TaskInfo => m is .Overview || m is .CopyCode || (!(m is .Commands) && command_allows(m))
         .Fork => m is .ConfirmFork || m is .Dismiss || m is .ResizePanels || m is .Poll || m is .ClearFenceCopy || m is .ClearHighlight
         .Conflict => m is .ReviewFile || m is .Dismiss || m is .ResizePanels || m is .Poll || m is .ClearFenceCopy || m is .ClearHighlight
         .Archive => archive_allows(m)

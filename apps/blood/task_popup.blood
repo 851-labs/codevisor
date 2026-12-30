@@ -1,0 +1,41 @@
+namespace codevisor
+
+@derive(Copy) struct TaskPopover { origin: ui.Id = ui.Id.none() }
+@derive(Copy) struct TaskPopupEvent { restore: bool = true }
+
+fn task_anchor(origin: ui.Id, mut cmds: ui.Cmds<Msg>) -> TaskPopover {
+    cmds.focus(ui.key("root").child("task").child("body").child("heading").child("close"))
+    TaskPopover { origin }
+}
+
+fn restore_task(pop: TaskPopover, mut cmds: ui.Cmds<Msg>) {
+    cmds.focus(pop.origin)
+}
+
+fn popup_event(mut s: State, move event: TaskPopupEvent, mut cmds: ui.Cmds<Msg>) {
+    dismiss_task(mut s, event.restore, mut cmds)
+}
+
+fn update_task_text(mut _pop: TaskPopover, _text: str) {}
+
+fn task_output_height(text: str, mut _v: ui.View<Msg>) -> f32 {
+    text.split("\n").len().to_f32() * 16.0
+}
+
+fn task_popup(s: State, mut v: ui.View<Msg>) {
+    let height = task_height(s, mut v)
+    let frame = sheet_bounds(s.windows_caption, 360.0, mut v).frame(height)
+    let shade = sheet_backdrop(s.colors, mut v)
+    v.col("task", sheet_container(frame, shade)) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Dismiss)
+        let style = sheet_panel(s.colors, mut v)
+        task_body(s, frame.w, frame.h, style, mut v)
+    }
+}
+
+fn task_text(s: State, text: str, width: f32, height: f32, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { font: source_font(), color: .Some(ink(s.colors.label)) })
+    v.scroll("output", ui.Box { w: .Fixed(width), h: .Fixed(height) }) { mut v =>
+        v.text_box("lines", text, .Fill, .Hug, style)
+    }
+}

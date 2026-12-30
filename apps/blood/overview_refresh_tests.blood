@@ -1,0 +1,192 @@
+namespace codevisor
+
+fn observed_job() -> InspectorTask {
+    InspectorTask {
+        id: "job", title: "Build maps", status: "running", kind: "session", command: "swift"
+        started_ms: 5000, has_output: true, can_stop: true
+    }
+}
+
+priv fn task_response(mut s: State, move r: Reply) {
+    assert !s.files_panel.read.pending && s.files_panel.read.wanted == r.route
+    s.files_panel.read.reply = .Some(move r)
+    finish_files(mut s.files_panel)
+    assert s.files_panel.read.wanted.is_empty() && s.files_panel.read.reply is .None
+}
+
+fn observed_chat() -> State {
+    let s = info_session()
+    fill_details(mut s, WorkspaceDetails { project: "Garden" })
+    s.navigation.inspect_activity = true
+    s.navigation.observed_ms = 35000
+    s.reader.reply = .Some(Reply { route: "chat", ok: true })
+    assert prepare_overview(mut s, 0, true)
+    let page = ChatOverview { tasks: [observed_job()] }
+    task_response(mut s, Reply { route: "@overview:chat", ok: true, overview: .Some(move page) })
+    assert current_overview(s)
+    move s
+}
+
+priv fn send_task(mut s: State, move action: OverviewAction) {
+    let m = overview_message(s, move action)
+    let _ = on(mut s, move m, ui.Cmds.new<Msg>())
+}
+
+priv fn inspected_job() -> State {
+    let s = observed_chat()
+    send_task(mut s, .Open { id: "job", origin: ui.Id.none() })
+    assert s.menu == .TaskInfo
+    move s
+}
+
+test "task inspector redraws elapsed time while the sidebar is hidden and skips folded tasks" {
+    let s = observed_chat()
+    s.sidebar = false
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let _ = sidebar_tick(mut s, requests, replies, 1000)
+    assert !sidebar_tick(mut s, requests, replies, 1500)
+    assert sidebar_tick(mut s, requests, replies, 2000)
+    s.folded_overview.tasks = true
+    assert !sidebar_tick(mut s, requests, replies, 3000)
+    s.folded_overview.tasks = false
+    s.files_panel.overview.stopped = "job"
+    assert !overview_clock_changed(s, 35000)
+    s.files_panel.overview.stopped = ""
+    s.navigation.observed_ms = 3606000
+    assert !overview_clock_changed(s, 3605000)
+    assert overview_clock_changed(s, 3604000)
+    s.files_panel.visible = false
+    assert !overview_clock_changed(s, 35000)
+}
+
+test "task inspector polls the visible overview once every five seconds and yields to foreground work" {
+    let s = observed_chat()
+    assert !prepare_overview(mut s, 4999, true)
+    assert !prepare_overview(mut s, 5000, false)
+    s.pulse.pending = true
+    assert !prepare_overview(mut s, 5000, true)
+    s.pulse.pending = false
+    s.reader.pending = true
+    assert !prepare_overview(mut s, 5000, true)
+    s.reader.pending = false
+    s.reader.refresh = true
+    assert !prepare_overview(mut s, 5000, true)
+    s.reader.refresh = false
+    assert prepare_overview(mut s, 5000, true)
+    assert !prepare_overview(mut s, 10000, true)
+    task_response(mut s, Reply { route: "@overview:chat", ok: true, waiting: true })
+    assert !prepare_overview(mut s, 5049, true)
+    assert prepare_overview(mut s, 5050, true)
+    task_response(mut s, Reply { route: "@overview:chat", ok: true, overview: .Some(ChatOverview {}) })
+    assert task_index(s.files_panel.overview, "job") is .None
+    assert !prepare_overview(mut s, 10049, true)
+    assert prepare_overview(mut s, 10050, true)
+}
+
+test "task inspector keeps status and prior output on failure and ceases its output reads on dismissal" {
+    let s = inspected_job()
+    let line = "@task-output:chat:job"
+    assert prepare_overview(mut s, 100, true)
+    task_response(mut s, Reply { route: line.clone(), ok: true, waiting: true })
+    assert prepare_overview(mut s, 150, true)
+    let output = TaskOutput { output: "Compiling terrain 🧭", status: "running", truncated: true }
+    task_response(mut s, Reply { route: line.clone(), ok: true, task_output: .Some(move output) })
+    assert !prepare_overview(mut s, 1149, true)
+    assert prepare_overview(mut s, 1150, true)
+    task_response(mut s, Reply { route: line.clone(), ok: false })
+    let task = s.files_panel.overview.task
+    assert task.failed && task.output is .Some(last) && last.output == "Compiling terrain 🧭" && last.truncated
+    assert !prepare_overview(mut s, 2150, true)
+    assert prepare_overview(mut s, 6150, true)
+    task_response(mut s, Reply { route: line.clone(), ok: true, waiting: true })
+    let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed && s.files_panel.overview.task.output is .None
+    assert prepare_overview(mut s, 6200, true) && s.files_panel.read.wanted == "@overview:chat"
+}
+
+test "task inspector confirms the selected task before dispatch and allows only one stop" {
+    let s = inspected_job()
+    send_task(mut s, .Stop { id: "job" })
+    assert s.files_panel.overview.stopping.is_empty()
+    send_task(mut s, .Confirm { id: "job", ask: true })
+    send_task(mut s, .Stop { id: "another" })
+    assert !prepare_overview(mut s, 5000, true)
+    send_task(mut s, .Confirm { id: "job", ask: false })
+    send_task(mut s, .Stop { id: "job" })
+    assert s.files_panel.overview.stopping.is_empty()
+    send_task(mut s, .Confirm { id: "job", ask: true })
+    send_task(mut s, .Stop { id: "job" })
+    assert prepare_overview(mut s, 5010, true)
+    task_response(mut s, Reply { route: "@end-task:chat:job", ok: true, waiting: true })
+    assert !can_end_task(s, observed_job())
+    assert prepare_overview(mut s, 5060, true)
+    task_response(mut s, Reply { route: "@end-task:chat:job", ok: true })
+    assert s.files_panel.overview.stopped == "job"
+    send_task(mut s, .Confirm { id: "job", ask: true })
+    send_task(mut s, .Stop { id: "job" })
+    assert !prepare_overview(mut s, 10000, true)
+    let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+    assert prepare_overview(mut s, 10001, true) && s.files_panel.read.wanted == "@overview:chat"
+}
+
+test "task inspector blocks a stale stop or a forged permission while browsing" {
+    let s = inspected_job()
+    let m = overview_message(s, .Stop { id: "job" })
+    send_task(mut s, .Confirm { id: "job", ask: true })
+    s.navigation.connection = "read-only"
+    send_task(mut s, .Stop { id: "job" })
+    assert s.files_panel.overview.stopping.is_empty()
+    s.navigation.connection = "interactive"
+    s.generation += 1
+    let _ = on(mut s, move m, ui.Cmds.new<Msg>())
+    assert s.files_panel.overview.stopping.is_empty()
+    assert prepare_overview(mut s, 0, true)
+    assert s.menu == .Closed && s.files_panel.read.wanted == "@overview:chat"
+}
+
+test "task inspector does not resubmit an uncertain stop after losing a reply" {
+    let s = inspected_job()
+    send_task(mut s, .Confirm { id: "job", ask: true })
+    send_task(mut s, .Stop { id: "job" })
+    assert prepare_overview(mut s, 1, true)
+    task_response(mut s, Reply { route: "@end-task:chat:job", ok: false })
+    assert s.files_panel.overview.unconfirmed == "job"
+    assert !can_end_task(s, observed_job()) && !prepare_overview(mut s, 10000, true)
+    let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+    assert prepare_overview(mut s, 10001, true) && s.files_panel.read.wanted == "@overview:chat"
+}
+
+test "task inspector drops duplicate handles and never hides workspace details on failure" {
+    let s = observed_chat()
+    let conflict = ChatOverview { tasks: [observed_job(), observed_job()] }
+    assert prepare_overview(mut s, 5000, true)
+    task_response(mut s, Reply { route: "@overview:chat", ok: true, overview: .Some(move conflict) })
+    assert s.files_panel.overview.failed && s.files_panel.overview.page is .None
+    assert !s.files_panel.failed && s.files_panel.details is .Some(row) && row.project == "Garden"
+    assert !prepare_overview(mut s, 10000, true)
+    send_task(mut s, .Refresh)
+    assert prepare_overview(mut s, 10000, true)
+}
+
+test "task inspector pumps the private reader and drains stale output after a tab change" {
+    let s = inspected_job()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    overview_frame(mut s, mut scene, requests, replies, 100, true)
+    assert !idle_reader(s) && requests.try_recv() is .Ok(query) && query == "@task-output:chat:job"
+    select_section(mut s.files_panel, .Files)
+    assert s.files_panel.read.superseded && s.files_panel.read.pending
+    let output = TaskOutput { output: "stale", status: "running" }
+    let reply = Reply { route: "@task-output:chat:job", ok: true, task_output: .Some(move output) }
+    assert replies.try_send(move reply) is .Ok
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.files_panel.overview.task.output is .None && s.files_panel.overview.page is .None
+    assert requests.try_recv() is .Ok(q) && q == "tree:1"
+}

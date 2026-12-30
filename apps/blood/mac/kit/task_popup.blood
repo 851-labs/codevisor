@@ -1,0 +1,79 @@
+namespace codevisor
+
+struct TaskPopover {
+    origin: ui.Id = ui.Id.none()
+    pop: kit.Pop = .Closed
+    area: ui.TextArea = ui.TextArea {}
+}
+
+enum TaskPopupEvent { Pop(kit.PopMsg), Select(ui.AreaMsg) }
+
+fn task_anchor(origin: ui.Id, mut _cmds: ui.Cmds<Msg>) -> TaskPopover {
+    TaskPopover { origin, pop: .Opening { anchor: origin } }
+}
+
+fn restore_task(pop: TaskPopover, mut cmds: ui.Cmds<Msg>) {
+    cmds.focus(pop.origin)
+}
+
+fn popup_event(mut s: State, move event: TaskPopupEvent, mut cmds: ui.Cmds<Msg>) {
+    match move event {
+        .Pop(m) => {
+            if m is .Dismiss { restore } { dismiss_task(mut s, restore, mut cmds); return }
+            s.files_panel.overview.task.pop.pop.on(m, mut cmds)
+        }
+        .Select(m) => {
+            let generation = s.generation
+            let id = s.files_panel.overview.task.id.clone()
+            let _ = cmds.scope(|move msg: ui.AreaMsg| -> Msg { area_message(generation, id, move msg) }, |mut c| {
+                s.files_panel.overview.task.pop.area.on(move m, mut c)
+            })
+        }
+    }
+}
+
+priv fn area_message(generation: u64, id: str, move msg: ui.AreaMsg) -> Msg {
+    .Overview { generation, action: .Panel { id: id.clone(), event: .Select(move msg) } }
+}
+
+fn update_task_text(mut pop: TaskPopover, text: str) {
+    if pop.area.lo() != pop.area.hi() && text.starts_with(pop.area.text) {
+        pop.area.text = text.clone()
+    } else {
+        pop.area.reset(text)
+    }
+}
+
+fn task_output_height(text: str, mut v: ui.View<Msg>) -> f32 {
+    v.text_flow(text, source_font(), 16.0, 318.0).height()
+}
+
+fn task_popup(s: State, mut v: ui.View<Msg>) {
+    let p = gift_surface_palette(s, v)
+    let task = s.files_panel.overview.task
+    let size = ui.Size { w: 360.0, h: task_height(s, mut v) }
+    let done = v.scope_id().child("task").child("side").child("panel").child("on").child("body").child("heading").child("close")
+    let side = if v.width() < 700.0 { kit.Side.Below } else { kit.Side.Before }
+    let look = kit.Popper { focus: kit.touch_id(done), at: kit.Placement { side, along: .Center, gap: 8.0 } }
+    let generation = s.generation
+    kit.popper(mut v, "task", task.pop.pop, size, look, p, { (m: kit.PopMsg) -> Msg =>
+        .Overview { generation, action: .Panel { id: task.id.clone(), event: .Pop(m) } }
+    }) { mut v, w, h =>
+        task_body(s, w, h, ui.StyleId.none(), mut v)
+    }
+}
+
+fn task_text(s: State, _text: str, width: f32, height: f32, mut v: ui.View<Msg>) {
+    let p = gift_surface_palette(s, v)
+    let task = s.files_panel.overview.task
+    let generation = s.generation
+    let look = ui.AreaLook {
+        font: source_font(), line_h: 16.0, color: p.label, selection: p.text_selection
+        caret: p.accent, bar: p.secondary, behind: p.text_selection_quiet, front: s.pulse.active
+        read_only: true, label: "Task output"
+    }
+    let flow = task.pop.area.flow(look, width - 2.0, mut v)
+    v.scope("output", |move m: ui.AreaMsg| -> Msg { area_message(generation, task.id, move m) }, |mut view| {
+        task.pop.area.draw("lines", flow, look, height, height, mut view)
+    })
+}

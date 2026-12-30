@@ -57,6 +57,7 @@ enum Msg {
     AdjustColumn { side: ColumnSide, viewport: f32, generation: u64, action: ColumnAction }
     ToggleFiles
     ToggleDetails
+    Overview { generation: u64, action: OverviewAction }
     OpenBrowser { generation: u64, tab: str }
     Terminal { generation: u64, tab: str, action: TerminalAction }
     Changes { generation: u64, root: str, action: ChangeAction }
@@ -227,6 +228,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             }
         }
         .Changes { generation, root, action } => change_action(mut s, generation, root, move action, mut cmds)
+        .Overview { generation, action } => overview_action(mut s, generation, move action, mut cmds)
         .ToggleDetails => {
             if s.files_panel.visible && shown_section(s) == .Info && s.menu == .Closed {
                 s.details_collapsed = !s.details_collapsed
@@ -399,6 +401,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         if s.menu == .Archive { archive_alert(s, mut v) }
         if s.menu == .Updates { updates_dialog(s, mut v) }
         if s.menu == .Changes { change_sheet(s, mut v) }
+        if s.menu == .TaskInfo { task_popup(s, mut v) }
         if s.menu == .Conflict { review_file_sheet(s, mut v) }
         if s.menu == .Harnesses { harness_dialog(s, mut v) }
         if showing_picture(s) { lightbox(s, mut v) }

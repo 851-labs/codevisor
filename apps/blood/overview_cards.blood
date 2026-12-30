@@ -1,0 +1,132 @@
+namespace codevisor
+
+fn activity_cards(s: State, width: f32, mut v: ui.View<Msg>) {
+    if !current_overview(s) { return }
+    let p = s.files_panel.overview
+    if p.failed {
+        v.row("retry", ui.Box { h: .Hug, pad: ui.Insets { left: 10.0, top: 16.0 } }) { mut v =>
+            small_button(s.colors, "again", "Reload Activity", 126.0, overview_message(s, .Refresh), mut v)
+        }
+        return
+    }
+    let .Some(data) = p.page else { return }
+    if !data.tasks.is_empty() { overview_section(s, data, width, .Tasks, "Tasks", data.tasks.len(), mut v) }
+    if data.parent is .Some { overview_section(s, data, width, .Parent, "Parent", 1, mut v) }
+    if !data.children.is_empty() { overview_section(s, data, width, .Children, "Children", data.children.len(), mut v) }
+}
+
+priv fn overview_section(s: State, data: ChatOverview, width: f32, section: OverviewSection, title: str, count: u64, mut v: ui.View<Msg>) {
+    let closed = s.folded_overview.closed(section)
+    let open = !closed
+    let key = "${title}:${s.files_panel.overview.route}"
+    let progress = inspector_progress(s, mut v, key, open)
+    let pad = ui.Insets { left: 10.0, right: 10.0, top: 18.0 }
+    v.col(title, ui.Box { h: .Hug, pad }) { mut v =>
+        let hover = s.pulse.active && v.hover_within(v.scope_id().child("header"))
+        v.row("header", ui.Box { h: .Fixed(14.0), align: .Center, pad: ui.Insets { left: 10.0, right: 7.5 } }) { mut v =>
+            v.on_click(overview_message(s, .Toggle { section }))
+            v.describe(if open { ui.EXPANDED } else { 0u8 }, "")
+            action_name(mut v, if open { "Collapse ${title}" } else { "Expand ${title}" })
+            label(mut v, "title", title, 11.0, ui.FACE_SEMIBOLD, s.colors.secondary_label)
+            v.space()
+            let angle = disclosure_angle(s, mut v, key, open, SWIFT_INDICATOR)
+            if hover { disclosure_mark(mut v, "arrow", angle, 11.0, 16.0, s.colors.secondary_label) }
+        }
+        if progress == 0.0 && closed { return }
+        let w = width - 20.0
+        v.row("content", ui.Box { h: .Hug, pad: ui.Insets { top: progress * 6.0 } }) { mut v =>
+            let height = progress * (count.to_f32() * 45.0 - 1.0)
+            let style = inspector_card(s.colors, progress, mut v)
+            v.col("card", ui.Box { w: .Fixed(w), h: .Fixed(height), style }) { mut v =>
+                if closed { v.describe(ui.DISABLED, ""); v.decorative() }
+                for i in 0..count {
+                    if i > 0 {
+                        let line = inspector_fill(s.colors).over_srgb(ink(s.colors.label), 0.055)
+                        let rule = v.style(ui.Style { bg: .Some(line) })
+                        v.row("rule-${i}", ui.Box { h: .Fixed(1.0), pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                            v.rect("line", ui.Box { w: .Fill, h: .Fill, style: rule })
+                            v.decorative()
+                        }
+                    }
+                    match section {
+                        .Tasks => task_row(s, data.tasks[i], w, mut v)
+                        .Parent => if data.parent is .Some(parent) { related_row(s, parent, w, mut v) }
+                        .Children => related_row(s, data.children[i], w, mut v)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn overview_activity_row(s: State, mut v: ui.View<Msg>, enabled: bool) -> ui.Box {
+    let bg = if enabled { Option<ui.Color>.Some(ink(s.colors.hover)) } else { Option<ui.Color>.None }
+    let style = v.style(ui.Style { hover_bg: bg })
+    ui.Box { h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0), style }
+}
+
+priv fn related_row(s: State, chat: RelatedChat, width: f32, mut v: ui.View<Msg>) {
+    let available = chat.available && notice_target(s.navigation, chat.id) is .Some
+    let box = overview_activity_row(s, mut v, available)
+    v.row(chat.id, box) { mut v =>
+        let kind = if chat.kind == "fork" { "Fork" } else { "Agent" }
+        let state = status_title(chat.status)
+        let detail = if !available { "Chat unavailable" } else if state.is_empty() { kind.clone() } else { state.clone() }
+        if available {
+            v.on_click(overview_message(s, .Visit { id: chat.id.clone() }))
+            describe_workspace_row(mut v, chat.title, detail, "", false)
+        } else { v.describe(ui.DISABLED, chat.title) }
+        if !indicator(s, chat.status, mut v) {
+            let glyph = if chat.kind == "fork" { "arrow.trianglehead.branch" } else { "bubble.left" }
+            symbol(mut v, "icon", glyph, 13.0, 18.0, s.colors.secondary_label)
+        }
+        activity_title(s.colors, chat.title, detail, width - 68.0, mut v)
+        if available { symbol(mut v, "arrow", "chevron.right", 10.0, 14.0, s.colors.muted) }
+    }
+}
+
+fn task_state(task: InspectorTask) -> str {
+    match task.status {
+        "running" | "in_progress" => "Running"
+        "paused" => "Paused"
+        "pending" => "Pending"
+        "completed" | "done" | "success" | "succeeded" => "Completed"
+        "failed" | "error" => "Failed"
+        "cancelled" => "Cancelled"
+        "stopped" => "Stopped"
+        _ => "Unknown"
+    }
+}
+
+fn task_symbol(task: InspectorTask) -> str {
+    if !task.machine.is_empty() { "desktopcomputer" } else if task.command.is_empty() { "list.bullet" } else { "terminal" }
+}
+
+priv fn task_row(s: State, task: InspectorTask, width: f32, mut v: ui.View<Msg>) {
+    let p = s.files_panel.overview
+    let origin = v.scope_id().child(task.id)
+    let box = overview_activity_row(s, mut v, true)
+    v.row(task.id, box) { mut v =>
+        let status = if p.stopping == task.id { "Stopping…" } else if p.unconfirmed == task.id { "Stop unconfirmed" }
+            else if p.stopped == task.id { "Stopped" } else { task_state(task) }
+        let detail = if !task.machine.is_empty() { "${status} · ${task.machine}" }
+            else if !task.command.is_empty() { "${status} · ${task.command}" } else { status.clone() }
+        v.on_click(overview_message(s, .Open { id: task.id.clone(), origin }))
+        action_name(mut v, "${task.title}, ${detail}")
+        symbol(mut v, "icon", task_symbol(task), 14.0, 18.0, s.colors.secondary_label)
+        let now = s.navigation.observed_ms
+        let live = status == "Running" && task.started_ms > 0 && task.started_ms <= now
+        let age = if live { work_duration((now - task.started_ms) / 1000) } else { "" }
+        let extra = if live { v.measure_text(age, ui.Font.sized(11.0, ui.FACE_REGULAR)) + 8.0 } else { 0.0f32 }
+        activity_title(s.colors, task.title, detail, width - 46.0 - extra, mut v)
+        if live { label(mut v, "time", age, 11.0, ui.FACE_REGULAR, s.colors.muted) }
+    }
+}
+
+priv fn activity_title(colors: Palette, title: str, detail: str, room: f32, mut v: ui.View<Msg>) {
+    let width = std.num.max(1.0f32, room)
+    v.col("labels", ui.Box { w: .Fixed(width), h: .Hug, gap: 1.0 }) { mut v =>
+        truncated(mut v, "title", title, 13.0, ui.FACE_REGULAR, width, colors.label)
+        truncated(mut v, "note", detail, 11.0, ui.FACE_REGULAR, width, colors.secondary_label)
+    }
+}

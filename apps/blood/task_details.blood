@@ -1,0 +1,97 @@
+namespace codevisor
+
+fn task_height(s: State, mut v: ui.View<Msg>) -> f32 {
+    let panel = s.files_panel.overview
+    if panel.page is .Some(page) && task_index(panel, panel.task.id) is .Some(i) && page.tasks[i].has_output {
+        let lines = if panel.task.output is .Some(out) && !out.output.is_empty() {
+            task_output_height(out.output, mut v)
+        } else { 48.0f32 }
+        return 136.0 + std.num.clamp(lines, 48.0, 220.0)
+    }
+    116.0
+}
+
+fn task_body(s: State, width: f32, height: f32, style: ui.StyleId, mut v: ui.View<Msg>) {
+    let room = std.num.max(1.0f32, width - 28.0)
+    let p = s.files_panel.overview
+    let task = p.task
+    v.col("body", ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets.all(14.0), gap: 10.0, style }) { mut v =>
+        v.describe_dialog()
+        pane_name(mut v, "Task details")
+        v.key(.Escape, ui.Mods {}, .Dismiss)
+        v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Dismiss)
+        let .Some(i) = task_index(p, task.id) else {
+            label(mut v, "gone", "Task no longer available", 13.0, ui.FACE_REGULAR, s.colors.label)
+            small_button(s.colors, "done", "Done", 60.0, .Dismiss, mut v)
+            return
+        }
+        let .Some(page) = p.page else { return }
+        let row = page.tasks[i]
+        v.row("heading", ui.Box { h: .Fixed(24.0), gap: 6.0, align: .Center }) { mut v =>
+            symbol(mut v, "icon", task_symbol(row), 14.0, 18.0, s.colors.secondary_label)
+            truncated(mut v, "name", row.title, 14.0, ui.FACE_SEMIBOLD, std.num.max(1.0f32, room - 96.0), s.colors.label)
+            section_heading(mut v)
+            v.space()
+            small_button(s.colors, "close", "Done", 60.0, .Dismiss, mut v)
+        }
+        let state = task_subtitle(p, row, s.navigation.observed_ms)
+        let tone = if task.failed || p.unconfirmed == row.id { s.colors.failure } else { s.colors.secondary_label }
+        truncated(mut v, "state", state, 12.0, ui.FACE_REGULAR, room, tone)
+        if row.has_output {
+            let h = std.num.max(1.0f32, height - 136.0)
+            let surface = v.style(ui.Style {
+                radius: 8.0, clip_children: true, bg: .Some(ink(s.colors.label).scale_alpha(0.055))
+            })
+            v.col("log", ui.Box { w: .Fixed(room), h: .Fixed(h + 12.0), pad: ui.Insets.all(6.0), style: surface }) { mut v =>
+                if task.output is .Some(out) && !out.output.is_empty() {
+                    task_text(s, out.output, room - 12.0, h, mut v)
+                } else {
+                    let note = if task.failed { "Output unavailable" } else if task.output is .Some || p.stopped == task.id { "No output yet" }
+                        else { "Loading output…" }
+                    label(mut v, "placeholder", note, 12.0, ui.FACE_REGULAR, s.colors.secondary_label)
+                }
+            }
+        }
+        v.row("actions", ui.Box { h: .Fixed(26.0), gap: 8.0, align: .Center }) { mut v =>
+            if task.confirm {
+                let stop = overview_message(s, .Stop { id: row.id.clone() })
+                sheet_pill(s.colors, "confirm", "Stop Task", 88.0, .Destructive, can_end_task(s, row), move stop, mut v, 24.0)
+                v.space()
+                let cancel = overview_message(s, .Confirm { id: row.id.clone(), ask: false })
+                small_button(s.colors, "cancel", "Cancel", 72.0, move cancel, mut v)
+                return
+            }
+            let searching = task.search is .Some
+            if !row.tool_id.is_empty() {
+                let show = overview_message(s, .Locate { id: row.id.clone() })
+                small_button(s.colors, "show", "Show in Chat", 106.0, move show, mut v, !searching)
+            }
+            if task.output is .Some(out) && !out.output.is_empty() && (row.tool_id.is_empty() || room >= 292.0) {
+                small_button(s.colors, "copy", "Copy Output", 96.0, .CopyCode { text: out.output.clone() }, mut v)
+            }
+            v.space()
+            if can_end_task(s, row) {
+                let ask = overview_message(s, .Confirm { id: row.id.clone(), ask: true })
+                small_button(s.colors, "ask", "Stop…", 68.0, move ask, mut v, !searching)
+            }
+        }
+    }
+}
+
+priv fn task_subtitle(p: OverviewPanel, row: InspectorTask, now: i64) -> str {
+    if p.task.confirm { return "Stop this task?" }
+    if p.task.search is .Some { return "Looking for the tool call…" }
+    if p.task.missing { return "Tool call unavailable in recent activity." }
+    if p.stopping == row.id { return "Stopping…" }
+    if p.stopped == row.id { return "Stopped" }
+    if p.unconfirmed == row.id { return "Couldn’t confirm the stop. Refresh to check." }
+    if p.task.failed { return "Couldn’t refresh output. Retrying…" }
+    let status = task_state(row)
+    if status == "Running" && row.started_ms > 0 && now >= row.started_ms {
+        status.push(" · ${work_duration((now - row.started_ms) / 1000)}")
+    }
+    if p.task.output is .Some(result) && result.truncated { return "${status} · Recent output only" }
+    if !row.machine.is_empty() { return "${status} · ${row.machine}" }
+    if !row.command.is_empty() { return "${status} · ${row.command}" }
+    move status
+}

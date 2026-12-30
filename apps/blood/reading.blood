@@ -177,6 +177,10 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
         redirected = redirected || (reveal && !s.find.reveal)
     }
     let focused = scene.focused()
+    if s.activity.reveal is .Some && task_destination(mut s, scene, id, port, y, bottom) is .Some(spot) {
+        target = spot
+        redirected = true
+    }
     if !requested && !redirected && question_destination(mut reading.question, s, mut scene, id, port, y, target, bottom) is .Some(spot) {
         target = spot
         redirected = true

@@ -1,0 +1,77 @@
+namespace codevisor
+
+priv fn job_origin() -> ui.Id {
+    info_key().child("Tasks").child("content").child("card").child("job")
+}
+
+priv fn task_body_id() -> ui.Id {
+    ui.key("root").child("task").child("side").child("panel").child("on").child("body")
+}
+
+priv fn task_window(read_only: bool) -> SidebarTest {
+    let s = observed_chat()
+    s.navigation.connection = if read_only { "read-only" } else { "interactive" }
+    s.pulse.active = true
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    app.input(.Activate { id: job_origin() })
+    assert app.state.menu == .TaskInfo
+    app.redraw()
+    move app
+}
+
+priv fn show_log(mut app: SidebarTest, text: str) {
+    let output = TaskOutput { output: text.clone(), status: "running" }
+    receive_overview(mut app.state.files_panel.overview, Reply {
+        route: "@task-output:chat:job", ok: true, task_output: .Some(move output)
+    })
+    app.scene.invalidate()
+    app.redraw()
+}
+
+test "task inspector opens a compact Mac popover and keeps Stop away from its confirmation" {
+    let app = task_window(false)
+    let body = task_body_id()
+    let actions = body.child("actions")
+    let ask = kit.touch_id(actions.child("ask"))
+    let initial = app.rect(ask)
+    let done = kit.touch_id(body.child("heading").child("close"))
+    assert app.scene.rect_of(done) is .Some
+    assert app.rect(body).h == 184.0
+    app.input(.Activate { id: ask })
+    assert app.state.files_panel.overview.task.confirm
+    assert app.rect(actions.child("confirm")).right() < initial.x
+    assert app.state.files_panel.overview.stopping.is_empty()
+    app.input(.Activate { id: kit.touch_id(actions.child("cancel")) })
+    assert !app.state.files_panel.overview.task.confirm
+    app.input(.Activate { id: done })
+    assert app.state.menu == .Closed && app.scene.focused() == job_origin()
+    assert app.state.files_panel.overview.stopping.is_empty()
+}
+
+test "task inspector sizes Mac output to fit, preserves selection through appends and rejects editing" {
+    let app = task_window(true)
+    let body = task_body_id()
+    let actions = body.child("actions")
+    let text = "Running\nTerrain"
+    show_log(mut app, text)
+    assert app.rect(body).h == 184.0
+    assert app.scene.rect_of(kit.touch_id(actions.child("copy"))) is .Some
+    assert app.scene.rect_of(kit.touch_id(actions.child("ask"))) is .None
+    let lines = body.child("log").child("output").child("lines")
+    app.input(.Focus { id: lines })
+    assert app.scene.focused() == lines
+    app.input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+    assert app.state.files_panel.overview.task.pop.area.hi() == text.len()
+    app.input(.Commit { text: "Edited" })
+    assert app.state.files_panel.overview.task.pop.area.text == text
+    let log = text.clone()
+    for _ in 0..20 { log.push("\nMap layer") }
+    show_log(mut app, log)
+    assert app.rect(body).h == 356.0
+    let area = app.state.files_panel.overview.task.pop.area
+    assert area.text == log && area.lo() == 0 && area.hi() == text.len()
+    app.input(.Key { key: .Escape })
+    assert app.state.menu == .Closed && app.scene.focused() == job_origin()
+}

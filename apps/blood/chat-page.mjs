@@ -102,7 +102,9 @@ export async function readChatPage(route, listing, page, options) {
     let reply
     if (frame) reply = conversation(route, page, { bodies: await history.answers(route, page) })
     else reply = await history.activity(route, page, detail)
-    const result = await readActivity(detail, reply, (path) => read(path, 4 * 1024 * 1024))
+    const result = await readActivity(detail, reply, (path) => read(path, 4 * 1024 * 1024), {
+      includeToolIds: !frame
+    })
     await checkMachine()
     return result
   }

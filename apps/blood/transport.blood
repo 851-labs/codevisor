@@ -152,6 +152,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
             stage_tick(mut s, requests, replies, false, mut cmds)
             if s.attachments.pending { return }
         }
+        if s.files_panel.overview.task.search is .Some { locate_task(mut s, mut cmds) }
         next_activity(mut s.activity)
         if !s.activity.read.wanted.is_empty() {
             pump(mut s.activity.read, requests, replies, false, mut cmds)
@@ -441,6 +442,9 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             })
         }
         poll_gestures(window, mut scene, mut state, gestures)
+        if live && overview_visible(state) {
+            overview_frame(mut state, mut scene, requests, replies, now / 1000000, SystemAppearance.visible(host) != 0)
+        }
         if live && (state.console.enabled || state.terminal.open || !state.terminal.pending.is_empty()) {
             let out = std.buf.slice_mut<u8>(mut console_input, 0, 349544)
             if terminal_tick(mut state, requests, replies, host, now / 1000000, mut out) { scene.invalidate() }

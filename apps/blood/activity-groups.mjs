@@ -139,22 +139,28 @@ function group(calls) {
     : [...counts.keys()].toSorted((a, b) => counts.get(b) - counts.get(a))[0]
   let text = describe(counts)
   if (all) text = one ? "Used an integration tool" : "Used " + calls.length + " integration tools"
-  const labels = one && first.text === text ? [] : calls.map((call) => toolLabel(call, kind))
-  return { kind, text, failed: calls.some((call) => call.failed), labels }
+  const step = { kind, text, failed: calls.some((call) => call.failed), labels: [] }
+  if (one && first.text === text) return withCallDetails(step, first)
+  step.labels = calls.map((call) => toolLabel(call, kind))
+  return step
 }
 
 function standalone(call) {
   const kind = call.integration ? "integration" : call.kind
   const step = { kind, text: call.text, failed: call.failed, labels: [] }
   if (call.icon) step.icon = call.icon
-  if (call.result) step.result = call.result
-  return step
+  return withCallDetails(step, call)
 }
 
 function toolLabel(call, groupKind) {
   const label = { text: call.text, failed: call.failed }
   if (call.integration) label.icon = call.icon ?? integrationIcon
   else if (call.kind !== groupKind) label.kind = call.kind
-  if (call.result) label.result = call.result
-  return label
+  return withCallDetails(label, call)
+}
+
+function withCallDetails(row, call) {
+  if (call.result) row.result = call.result
+  if (call.toolCallId) row.tool_id = call.toolCallId
+  return row
 }

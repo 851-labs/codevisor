@@ -1,0 +1,118 @@
+namespace codevisor
+
+priv fn task_lookup(turns: u64 = 2) -> State {
+    let s = observed_chat()
+    let lines = Vec.new<Line>()
+    for i in 0..turns {
+        lines.push(Line { user: true, text: "Start ${i}" })
+        lines.push(Line { user: false, text: "Reply ${i}", detail: "work:chat:turn-${i}:2" })
+    }
+    s.reader.reply = .Some(Reply { ok: true, route: "chat", cursor: 13, lines: move lines })
+    let job = observed_job()
+    job.tool_id = "swift-1"
+    s.files_panel.overview.page = .Some(ChatOverview { tasks: [move job] })
+    let open = overview_message(s, .Open { id: "job", origin: ui.Id.none() })
+    let _ = on(mut s, move open, ui.Cmds.new<Msg>())
+    assert s.menu == .TaskInfo
+    move s
+}
+
+priv fn task_target(mut s: State) {
+    let msg = overview_message(s, .Locate { id: "job" })
+    let _ = on(mut s, move msg, ui.Cmds.new<Msg>())
+}
+
+priv fn step_match() -> WorkStep {
+    WorkStep { kind: "execute", text: "Build maps", tool_id: "swift-1", result: "never-open" }
+}
+
+priv fn provide_tools(mut s: State, key: str, move steps: Vec<WorkStep>) {
+    assert s.activity.read.wanted == key
+    s.activity.read.reply = .Some(Reply { ok: true, route: key.clone(), steps: move steps })
+    finish_activity(mut s.activity)
+    let cmds = ui.Cmds.new<Msg>()
+    locate_task(mut s, mut cmds)
+}
+
+test "task inspector hydrates newest activity first and expands the right call without reading results" {
+    let s = task_lookup()
+    task_target(mut s)
+    assert s.menu == .TaskInfo && !s.files_panel.overview.task.missing
+    provide_tools(mut s, "work:chat:turn-1:2", [WorkStep { kind: "execute", text: "Build maps", tool_id: "other" }])
+    let note = WorkStep { kind: "commentary", text: "Working…" }
+    let call = ToolLabel { text: "Build maps", tool_id: "swift-1", result: "never-open" }
+    let group = WorkStep { kind: "execute", text: "Ran 2 commands", labels: [ToolLabel { text: "Test" }, move call] }
+    provide_tools(mut s, "work:chat:turn-0:2", [move note, move group])
+    assert s.menu == .Closed && s.activity.reveal is .Some(loc) && loc.step == 1 && loc.call == .Some(1)
+    assert s.activity.sections.len() == 2 && !s.activity.sections[0].expanded && s.activity.sections[1].expanded
+    assert s.activity.sections[1].steps[1].expanded && s.activity.outputs.is_empty()
+    next_activity(mut s.activity)
+    assert s.activity.read.wanted.is_empty()
+}
+
+test "task inspector opens an already loaded section idempotently, only matching a current tool" {
+    for expanded in [true, false] {
+        let s = task_lookup()
+        s.activity.sections.push(WorkSection { key: "work:chat:turn-0:2", expanded, loaded: true, steps: [step_match()] })
+        task_target(mut s)
+        assert s.activity.sections[0].expanded && s.activity.read.wanted.is_empty() && s.menu == .Closed
+        assert s.activity.reveal is .Some(target) && target.key == "work:chat:turn-0:2" && target.call is .None
+    }
+}
+
+test "task inspector never opens output or a same-named tool when identity was not verified" {
+    let s = task_lookup(1)
+    task_target(mut s)
+    provide_tools(mut s, "work:chat:turn-0:2", [WorkStep { kind: "execute", text: "Build maps", result: "swift-1" }])
+    assert s.menu == .TaskInfo && s.files_panel.overview.task.missing && s.files_panel.overview.task.search is .None
+    assert s.activity.reveal is .None && !s.activity.sections[0].expanded
+}
+
+test "task inspector rejects a changed activity revision or a new session event during Show in Chat" {
+    for change in [true, false] {
+        let s = task_lookup(1)
+        task_target(mut s)
+        let .Some(page) = std.mem.replace(mut s.reader.reply, .None) else { assert false; return }
+        if change { page.lines[1].detail = "work:chat:turn-0:3" } else { page.cursor += 1 }
+        s.reader.reply = .Some(move page)
+        provide_tools(mut s, "work:chat:turn-0:2", [step_match()])
+        assert s.menu == .TaskInfo && s.files_panel.overview.task.missing && s.activity.reveal is .None
+    }
+}
+
+test "task inspector stops looking after twelve loads and ignores hydrated activity after dismissal" {
+    let s = task_lookup(13)
+    task_target(mut s)
+    for i in 0..12 {
+        provide_tools(mut s, "work:chat:turn-${12u64 - i}:2", [])
+    }
+    assert s.activity.read.wanted.is_empty() && s.files_panel.overview.task.missing
+    let dismissed = task_lookup()
+    task_target(mut dismissed)
+    let _ = on(mut dismissed, .Dismiss, ui.Cmds.new<Msg>())
+    provide_tools(mut dismissed, "work:chat:turn-1:2", [step_match()])
+    assert dismissed.activity.reveal is .None && !dismissed.activity.sections[0].expanded
+}
+
+test "task inspector moves history to the matching heading and relinquishes scroll control" {
+    let s = task_lookup(15)
+    s.activity.sections.push(WorkSection { key: "work:chat:turn-0:2", expanded: false, loaded: true, steps: [step_match()] })
+    let app = DraftScene { state: move s, scene: ui.Scene.new<Msg>(1280.0, 540.0) }
+    app.scene.prefer(.Instant)
+    task_target(mut app.state)
+    app.step()
+    let id = history_id("chat")
+    let port = app.scene.rect_of(id) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    let bottom = scroll_end(app.scene, id, port) ?? 0.0
+    assert bottom > port.h
+    assert app.scene.eph.scroll_by(id, bottom, bottom, 0u64)
+    app.scene.invalidate()
+    app.step()
+    let header = id.index(1).child("answer").child("timeline").index(0).child("heading")
+    assert app.scene.rect_of(header) is .Some(before) && before.bottom() < port.y
+    let history = Reading {}
+    assert follow_history(mut history, mut app.state, mut app.scene)
+    app.step()
+    assert app.scene.rect_of(header) is .Some(after) && after.y >= port.y && after.bottom() < port.bottom()
+    assert app.state.activity.reveal is .None && app.scene.scroll_of(id) < bottom
+}

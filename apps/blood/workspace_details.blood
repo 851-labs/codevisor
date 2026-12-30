@@ -17,8 +17,8 @@ fn workspace_details(s: State, width: f32, mut v: ui.View<Msg>) {
         if can_review_changes(s) { review_changes_button(s, width, mut v) }
         details_heading(s, mut v)
         let progress = inspector_progress(s, mut v, "details:${s.files_panel.root}", !s.details_collapsed)
-        if progress == 0.0 && s.details_collapsed { return }
-        details_card(s, width, progress, mut v)
+        if progress > 0.0 || !s.details_collapsed { details_card(s, width, progress, mut v) }
+        activity_cards(s, width, mut v)
     }
 }
 
@@ -85,7 +85,7 @@ fn inspector_fill(colors: Palette) -> ui.Color {
     ink(colors.panel).over_srgb(panel_label(colors), 0.034)
 }
 
-priv fn inspector_card(colors: Palette, opacity: f32, mut v: ui.View<Msg>) -> ui.StyleId {
+fn inspector_card(colors: Palette, opacity: f32, mut v: ui.View<Msg>) -> ui.StyleId {
     let bg = inspector_fill(colors)
     v.style(ui.Style { radius: 10.0, bg: .Some(bg), clip_children: true, opacity })
 }

@@ -69,7 +69,11 @@ export function worktreeWriter(record, live, stop, checkMachine) {
     if (typeof path !== "string") throw new Error("Invalid chat action")
 
     let mutation
-    if (requiresSnapshot(path)) {
+    if (taskStop(path)) {
+      if (live !== true || method !== "POST" || body !== undefined)
+        throw new Error("Invalid task action")
+      mutation = { status: 204, payload: {} }
+    } else if (requiresSnapshot(path)) {
       if (live !== true) throw new Error("Read-only worktree")
       if (typeof validate !== "function") throw new Error("Queue check required")
       if (path.endsWith("/plan-approval")) mutation = planMutation(method, path, body)
@@ -148,6 +152,22 @@ export function worktreeWriter(record, live, stop, checkMachine) {
     stop.signal.throwIfAborted()
     return data
   }
+}
+
+function taskStop(path) {
+  const scope =
+    /^(?:sessions\/[a-z0-9_-]{1,128}\/tasks|workspaces\/[a-z0-9_-]{1,128}\/exec-tasks)\//i
+  if (!scope.test(path)) return false
+  const id = path.split("/")[3]
+  const task = decodeURIComponent(id)
+  if (
+    !/^[a-z0-9_-][a-z0-9_.:-]{0,127}$/i.test(task) ||
+    encodeURIComponent(task) !== id ||
+    !path.endsWith("/stop") ||
+    path.split("/").length !== 5
+  )
+    throw new Error("Invalid task path")
+  return true
 }
 
 function jsonPayload(body) {
@@ -303,4 +323,28 @@ function requireSyncCheck(result) {
   if (typeof result?.then !== "function") return
   void Promise.resolve(result).catch(() => undefined)
   throw new Error("Queue check must be synchronous")
+}
+
+export function fileUpload(record, stop, checkMachine) {
+  return async function upload({ name, sizeBytes, mimeType }, body) {
+    stop.signal.throwIfAborted()
+    await checkMachine()
+    const path = "http://127.0.0.1:" + record.port + "/v1/files?name=" + encodeURIComponent(name)
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": mimeType, "Content-Length": String(sizeBytes) },
+      body,
+      duplex: "half",
+      signal: AbortSignal.any([stop.signal, AbortSignal.timeout(120000)]),
+      redirect: "error"
+    })
+    if (response.status !== 201) {
+      await response.body?.cancel()
+      throw new Error("Upload declined")
+    }
+    const data = await readJson(response, 65536)
+    await checkMachine()
+    stop.signal.throwIfAborted()
+    return data
+  }
 }
