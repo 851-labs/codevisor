@@ -125,16 +125,21 @@ test(
       namespace: "settings",
       entries: [{ key: "shareAnalytics", value: false, timestamp }]
     })
+    server.pages.set("/v1/feature-flags", {
+      flags: [{ id: "voice", title: "Voice", description: "Use voice", enabled: true }]
+    })
     const client = await managedClient(server.home, "interactive")
     t.after(() => client.close())
     const open = await pipe(t, client.open)
     const panel = await page(open, start("privacy"))
+    assert.equal(panel.voice_enabled, true)
     const change = action(panel, "Turn On")
     assert.equal(change.confirmed, true)
     assert.deepEqual(await open(line({ ...change, confirmed: false })), failure)
     assert.deepEqual(mutations(server), [])
     const saved = await page(open, change)
     assert.equal(saved.groups[1].rows[0].checked, true)
+    assert.equal(saved.voice_enabled, true)
     assert.deepEqual(await open(line(change)), failure)
     assert.deepEqual(mutations(server), ["PUT " + path])
     assert.equal(server.requests.filter((request) => request === "GET " + path).length, 3)

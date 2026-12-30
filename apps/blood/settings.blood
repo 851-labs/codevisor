@@ -287,12 +287,11 @@ fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
     let previous = s.settings.history.current
     match action {
         .PanelAction { generation, id, confirmed } => run_panel_button(mut s, generation, id, confirmed)
-        .ToggleSubpage { tab, branches } => if tab == previous && (tab == .General || tab == .Projects) &&
-            s.settings.server.connected && !s.settings.server.pending && (!branches || tab == .Projects) &&
+        .ToggleSubpage { tab, branches } => if tab == previous && tab == .Projects &&
+            s.settings.server.connected && !s.settings.server.pending &&
             (s.settings.server.flow.subpage != .Root ||
-                ((branches || (s.navigation.settings_write && !browsing(s))) && (tab == .General || listing_projects(s)))) {
+                ((branches || (s.navigation.settings_write && !browsing(s))) && listing_projects(s))) {
             let target = if s.settings.server.flow.subpage != .Root { SettingsSubpage.Root }
-                else if tab == .General { SettingsSubpage.Privacy }
                 else if branches { SettingsSubpage.Branches }
                 else { SettingsSubpage.Clone }
             retire_server_read(mut s.settings.server)

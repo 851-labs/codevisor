@@ -7,7 +7,7 @@ import { validId } from "./records.mjs"
 import { accountPanel } from "./settings-account.mjs"
 import { branchPanel } from "./settings-base-branch.mjs"
 import { clonePanel } from "./settings-clone.mjs"
-import { developerPanel, featureFlagPaths } from "./settings-developer.mjs"
+import { developerPanel, featureFlagPaths, voiceEnabled } from "./settings-developer.mjs"
 import { harnessesPanel } from "./settings-harnesses.mjs"
 import { machinesPanel } from "./settings-machines.mjs"
 import { catalogReadKind } from "./settings-plugin-catalog.mjs"
@@ -174,7 +174,7 @@ export function settingsTransport(options) {
       machines: machinesPanel,
       harnesses: () => harnessesPanel(manage),
       updates: () => updatesPanel(manage),
-      privacy: privacyPanel,
+      privacy: async (api) => privacyPanel(api, await voiceEnabled(api.get).catch(() => false)),
       developer: developerPanel,
       voice: voicePanel,
       account: accountPanel

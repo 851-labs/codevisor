@@ -56,7 +56,7 @@ namespace codevisor
 }
 @derive(std.Json) struct PagePoll { task: str }
 
-@derive(Copy, Eq) enum SettingsSubpage { Root, Privacy, Clone, Branches }
+@derive(Copy, Eq) enum SettingsSubpage { Root, Clone, Branches }
 
 struct PanelFlow {
     page: Option<SettingsPanel> = .None
@@ -90,10 +90,18 @@ fn settings_panel_name(tab: SettingsTab) -> str {
 fn panel_route(settings: SettingsState) -> str {
     let tab = settings.history.current
     let page = settings.server.flow.subpage
-    if tab == .General && page == .Privacy { return "privacy" }
+    if tab == .General && settings.server.inline_privacy { return "privacy" }
     if tab == .Projects && page == .Clone { return "clone" }
     if tab == .Projects && page == .Branches { return "branches" }
     settings_panel_name(tab)
+}
+
+fn general_form(s: State) -> bool {
+    if s.settings.history.current != .General { return false }
+    let flow = s.settings.server.flow
+    if flow.ask is .Some { return false }
+    if flow.page is .Some(page) && page.back { return false }
+    true
 }
 
 fn showing_settings_panel(s: State) -> bool {
@@ -107,7 +115,10 @@ fn reset_settings_panel(mut server: ServerRead) {
 }
 
 fn install_settings_panel(mut settings: SettingsState, move page: SettingsPanel) {
-    if page.tab == "developer" { set_voice_available(mut settings, page.voice_enabled) }
+    if page.tab == "developer" || (page.tab == "privacy" && !page.back) {
+        set_voice_available(mut settings, page.voice_enabled)
+    }
+    let stay = page.tab == "privacy" && !page.back && settings.server.flow.page is .Some(previous) && !previous.back
     let editors: Vec<PageEditor> = []
     for field in page.fields { editors.push(page_editor(field)) }
     settings.server.flow = PanelFlow {
@@ -115,7 +126,7 @@ fn install_settings_panel(mut settings: SettingsState, move page: SettingsPanel)
         page: .Some(move page), editors: move editors, subpage: settings.server.flow.subpage
     }
     settings.revision += 1
-    settings.scroll = .Some(.Start)
+    if !stay { settings.scroll = .Some(.Start) }
 }
 
 fn panel_locked(server: ServerRead) -> bool {
