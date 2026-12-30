@@ -11,16 +11,30 @@ function indexed(rows) {
   return new Map(unique(rows ?? []).map((item) => [item.id, item]))
 }
 
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
+
+function terminalKey(value) {
+  if (validId(value)) return true
+  return (
+    typeof value === "string" &&
+    value.length === 73 &&
+    value[36] === ":" &&
+    uuid.test(value.slice(0, 36)) &&
+    uuid.test(value.slice(37))
+  )
+}
+
 function terminalOwners(info, navigation, workspaces, target) {
   const panes = indexed(navigation.panes)
   const roots = indexed(navigation.workspaces)
   const projects = indexed(navigation.projects)
+  const chats = new Map(unique(navigation.sessions ?? []).map((row) => [row.id.toLowerCase(), row]))
   const owners = new Map()
   const sessions = new Map()
   for (const pane of navigation.panes ?? []) {
     if (pane?.paneType !== "terminal" && pane?.resourceKind !== "terminal") continue
     const key = pane.resourceId ?? pane.id
-    if (validId(key)) {
+    if (terminalKey(key)) {
       const id = key.toLowerCase()
       sessions.set(id, sessions.has(id) ? undefined : pane)
     }
@@ -40,15 +54,31 @@ function terminalOwners(info, navigation, workspaces, target) {
       const pane = panes.get(tab.id.slice("terminal:".length))
       if (!pane?.createdAt || pane.workspaceId !== root.id || pane.paneType !== "terminal") continue
       const sessionId = pane.resourceId ?? pane.id
-      if (!validId(sessionId) || sessions.get(sessionId.toLowerCase()) !== pane) continue
+      if (!terminalKey(sessionId) || sessions.get(sessionId.toLowerCase()) !== pane) continue
       if (pane.serverId != null && pane.serverId !== info.id) continue
+      const paired = sessionId.includes(":")
+      const chat = chats.get(sessionId.slice(0, 36).toLowerCase())
+      if (
+        paired &&
+        (sessionId.slice(37).toLowerCase() !== pane.id.toLowerCase() ||
+          !chat?.createdAt ||
+          chat.workspaceId !== root.id ||
+          chat.serverId !== root.serverId ||
+          chat.projectId !== root.projectId ||
+          chat.archivedAt != null ||
+          chat.isArchived)
+      )
+        continue
       const checkout = localCheckout(
         root,
         navigation.checkouts ?? [],
-        pane.checkoutId ?? root.defaultCheckoutId
+        pane.checkoutId ?? (paired ? chat.checkoutId : undefined) ?? root.defaultCheckoutId
       )
       if (
         !checkout ||
+        (paired &&
+          ((chat.checkoutId != null && chat.checkoutId !== checkout.id) ||
+            (chat.cwd != null && chat.cwd !== checkout.path))) ||
         (root.rootDirectory != null &&
           root.defaultCheckoutId === checkout.id &&
           root.rootDirectory !== checkout.path)
@@ -57,6 +87,7 @@ function terminalOwners(info, navigation, workspaces, target) {
       try {
         owners.set(tab.id, {
           sessionId,
+          chat: paired ? [chat.id, chat.createdAt] : undefined,
           pane: pane.createdAt,
           project: [project.id, project.createdAt],
           workspace: [root.id, root.createdAt],
