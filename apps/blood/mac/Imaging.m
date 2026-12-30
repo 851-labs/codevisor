@@ -15,6 +15,7 @@ NSData *BloodResize(NSData *rgba, NSUInteger w, NSUInteger h, NSUInteger targetW
 NSData *BloodClipboardPNG(NSData *input);
 NSData *BloodAvatar(NSData *svg, NSUInteger side, BOOL portrait);
 BOOL BloodRecycle(NSData *request);
+napi_value BloodAccount(napi_env env, napi_callback_info info);
 
 static const NSUInteger MaxRasterBytes = 32 * 1024 * 1024;
 static const NSUInteger MaxClipboardBytes = 64 * 1024 * 1024;
@@ -284,6 +285,7 @@ static napi_value ListImportFolderCallback(napi_env env, napi_callback_info info
 
 NAPI_MODULE_INIT() {
     const napi_property_descriptor methods[] = {
+        { .utf8name = "account", .method = BloodAccount, .attributes = napi_enumerable },
         { .utf8name = "decode", .method = DecodeCallback, .attributes = napi_enumerable },
         { .utf8name = "resize", .method = ResizeCallback, .attributes = napi_enumerable },
         { .utf8name = "clipboard", .method = ClipboardCallback, .attributes = napi_enumerable },

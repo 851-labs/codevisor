@@ -316,7 +316,7 @@ export function editPlugin(context, plugin, { verify, reopen }) {
         await verified()
         if (consent) {
           if (!allowed(context, customConsent(consent).metadata.publisher)) return issue(changed)
-          if (!isMessageUuid(context.consent.recordCustom(consent))) throw new Error()
+          if (!isMessageUuid(await context.consent.recordCustom(consent))) throw new Error()
         }
       } catch {
         return issue(changed)

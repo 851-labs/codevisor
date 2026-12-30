@@ -1,0 +1,231 @@
+#import "CloudAccount.h"
+#import "CloudIdentity.h"
+#import "CloudRequests.h"
+
+static BOOL Text(id value, NSUInteger limit) {
+    return [value isKindOfClass:NSString.class] && [value length] > 0 && [value length] <= limit &&
+        [value rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location == NSNotFound;
+}
+
+static BOOL SessionToken(id value) {
+    if (!Text(value, 8192)) return NO;
+    for (NSUInteger i = 0; i < [value length]; ++i) {
+        unichar c = [value characterAtIndex:i];
+        if (c < 33 || c > 126) return NO;
+    }
+    return YES;
+}
+
+static BOOL Success(NSInteger status) {
+    return status >= 200 && status < 300;
+}
+
+static NSDictionary *Failure(void) {
+    return @{@"ok": @NO};
+}
+
+static NSDictionary *SignedOut(void) {
+    return @{@"user": NSNull.null};
+}
+
+static NSDictionary *User(id payload) {
+    if (![payload isKindOfClass:NSDictionary.class]) return nil;
+    id user = payload[@"user"];
+    if (![user isKindOfClass:NSDictionary.class] || !Text(user[@"id"], 256)) return nil;
+    NSMutableDictionary *result = [@{@"id": user[@"id"]} mutableCopy];
+    for (NSString *key in @[@"name", @"email"]) {
+        if (Text(user[key], 512)) result[key] = user[key];
+    }
+    return result;
+}
+
+static NSArray *Providers(id payload) {
+    if (![payload isKindOfClass:NSArray.class] || [payload count] > 128) return nil;
+    NSMutableArray *result = [NSMutableArray array];
+    for (id item in payload) {
+        if (![item isKindOfClass:NSDictionary.class]) return nil;
+        id provider = item[@"providerId"];
+        if (!Text(provider, 128)) return nil;
+        if ([@[@"github", @"apple", @"credential"] containsObject:provider] && ![result containsObject:provider])
+            [result addObject:provider];
+    }
+    return result;
+}
+
+static NSDictionary *EmailBody(NSString *operation, NSDictionary *fields) {
+    NSString *email = fields[@"email"];
+    if (!Text(email, 254)) return nil;
+    NSArray *parts = [email componentsSeparatedByString:@"@"];
+    if (parts.count != 2 || ![parts[0] length] || ![parts[1] length]) return nil;
+    if ([email rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location != NSNotFound)
+        return nil;
+    NSMutableDictionary *body = [@{@"email": email} mutableCopy];
+    BOOL signup = [operation isEqual:@"signUp"];
+    BOOL reset = [operation isEqual:@"resetPassword"];
+    BOOL verify = [operation isEqual:@"verify"];
+    BOOL login = [operation isEqual:@"signIn"];
+    BOOL resend = [operation isEqual:@"resendVerification"];
+    if (!signup && !reset && !verify && !login && !resend && ![operation isEqual:@"requestPasswordReset"])
+        return nil;
+    NSUInteger count = 1;
+    if (reset || signup || login) {
+        if (!Text(fields[@"password"], 4096)) return nil;
+        body[@"password"] = fields[@"password"];
+        ++count;
+    }
+    if (reset || verify) {
+        NSString *code = fields[@"code"];
+        if (!Text(code, 6) || code.length != 6) return nil;
+        for (NSUInteger i = 0; i < 6; ++i)
+            if ([code characterAtIndex:i] < '0' || [code characterAtIndex:i] > '9') return nil;
+        body[@"otp"] = code;
+        ++count;
+    }
+    if (resend) body[@"type"] = @"email-verification";
+    if (signup) body[@"name"] = parts[0];
+    return fields.count == count ? body : nil;
+}
+
+@interface BloodCloudReply : NSObject
+@property(nonatomic) NSInteger status;
+@property(nonatomic, strong) id payload;
+@property(nonatomic, copy) NSString *token;
+@end
+
+@implementation BloodCloudReply
+@end
+
+@implementation BloodCloudAccount {
+    BloodCloudIdentity *_identity;
+    BloodCloudRequests *_requests;
+}
+
+- (instancetype)initWithIdentity:(BloodCloudIdentity *)identity requests:(BloodCloudRequests *)requests {
+    if ((self = [super init])) {
+        _identity = identity;
+        _requests = requests;
+    }
+    return self;
+}
+
+- (BloodCloudReply *)send:(NSString *)operation body:(NSDictionary *)body token:(NSString *)token {
+    BloodCloudReply *result = [BloodCloudReply new];
+    dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+    [_requests send:operation payload:body token:token completion:^(NSInteger status, id json, NSString *header) {
+        result.status = status;
+        result.payload = json;
+        result.token = header;
+        dispatch_semaphore_signal(ready);
+    }];
+    if (dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_SEC))) return nil;
+    return result;
+}
+
+- (BOOL)unchanged:(NSDictionary *)record {
+    NSError *error = nil;
+    NSDictionary *current = [_identity session:&error];
+    return !error && (record ? [record isEqual:current] : !current);
+}
+
+- (NSDictionary *)session:(NSDictionary *)stored newToken:(NSString *)newToken email:(NSString *)email {
+    NSString *token = newToken ?: stored[@"token"];
+    if (!SessionToken(token)) return Failure();
+    BloodCloudReply *reply = [self send:@"session" body:nil token:token];
+    if (stored && (reply.status == 401 || (reply.status == 200 && reply.payload == NSNull.null))) {
+        if (![self unchanged:stored] || ![_identity clear:NULL]) return Failure();
+        return SignedOut();
+    }
+    if (!Success(reply.status)) return Failure();
+    NSDictionary *user = User(reply.payload);
+    if (!user || (stored && ![stored[@"userId"] isEqual:user[@"id"]])) return Failure();
+    if (email && (!user[@"email"] || [email caseInsensitiveCompare:user[@"email"]] != NSOrderedSame))
+        return Failure();
+    BloodCloudReply *providers = [self send:@"accounts" body:nil token:token];
+    if (![self unchanged:stored]) return Failure();
+    if (newToken && ![_identity save:@{@"userId": user[@"id"], @"token": token} error:NULL]) {
+        [self send:@"signOut" body:@{} token:token];
+        return @{@"reason": @"storageFailed"};
+    }
+    NSMutableDictionary *result = [@{@"user": user} mutableCopy];
+    NSArray *linked = Success(providers.status) ? Providers(providers.payload) : nil;
+    if (linked) result[@"providers"] = linked;
+    return result;
+}
+
+- (BOOL)supportsEmail {
+    BloodCloudReply *reply = [self send:@"discover" body:nil token:nil];
+    if (reply.status != 200 || ![reply.payload isKindOfClass:NSDictionary.class]) return NO;
+    NSDictionary *info = reply.payload;
+    if (![info[@"service"] isEqual:@"codevisor-cloud"]) return NO;
+    id endpoints = info[@"endpoints"];
+    if (endpoints && (![endpoints isKindOfClass:NSDictionary.class] || !Text(endpoints[@"realtime"], 2048) ||
+        ![endpoints[@"api"] isEqual:@"https://api.codevisor.dev"])) return NO;
+    id providers = info[@"authProviders"];
+    if (![providers isKindOfClass:NSArray.class] || [providers count] > 64) return NO;
+    for (id provider in providers) if (!Text(provider, 64)) return NO;
+    return [providers containsObject:@"email"];
+}
+
+- (NSDictionary *)authenticate:(NSString *)op fields:(NSDictionary *)fields {
+    NSDictionary *body = EmailBody(op, fields);
+    if (!body) return Failure();
+    if (![self supportsEmail]) return @{@"reason": @"emailUnavailable"};
+    BloodCloudReply *reply = [self send:op body:body token:nil];
+    id data = [reply.payload isKindOfClass:NSDictionary.class] ? reply.payload : nil;
+    if (!Success(reply.status)) {
+        if (reply.status == 429) return @{@"reason": @"rateLimited"};
+        if ([data[@"code"] isEqual:@"EMAIL_NOT_VERIFIED"]) return @{@"reason": @"emailNotVerified"};
+        if ([data[@"code"] isEqual:@"EMAIL_DELIVERY_FAILED"]) return @{@"reason": @"emailDeliveryFailed"};
+        return Failure();
+    }
+    if (![op isEqual:@"signIn"] && ![op isEqual:@"verify"]) return @{@"ok": @YES};
+    NSString *token = reply.token.length ? reply.token : data[@"token"];
+    if (!SessionToken(token)) return Failure();
+    return [self session:nil newToken:token email:fields[@"email"]];
+}
+
+- (NSDictionary *)pluginRequest:(NSString *)op fields:(NSDictionary *)fields record:(NSDictionary *)record {
+    NSString *userId = record[@"userId"];
+    if (!SessionToken(record[@"token"])) return Failure();
+    BOOL writing = [op isEqual:@"consent"];
+    if (writing && (fields.count != 2 || ![userId isEqual:fields[@"userId"]] ||
+        ![fields[@"body"] isKindOfClass:NSDictionary.class])) return Failure();
+    if (!writing && fields.count) return Failure();
+    BloodCloudReply *reply = [self send:op body:fields[@"body"] token:record[@"token"]];
+    if (![self unchanged:record]) return Failure();
+    if (writing && reply.status == 400) return @{@"status": @400};
+    if (reply.status != 200 || ![reply.payload isKindOfClass:NSDictionary.class]) return Failure();
+    if (writing) return @{@"ok": @([reply.payload[@"ok"] isEqual:@YES])};
+    NSArray *blocked = reply.payload[@"blockedPublishers"];
+    if (![blocked isKindOfClass:NSArray.class] || blocked.count > 10000) return Failure();
+    for (id name in blocked) if (!Text(name, 200)) return Failure();
+    return @{@"userId": userId, @"blockedPublishers": blocked};
+}
+
+- (NSDictionary *)perform:(NSString *)operation fields:(NSDictionary *)fields {
+    if (!Text(operation, 32) || ![fields isKindOfClass:NSDictionary.class]) return Failure();
+    @synchronized (BloodCloudAccount.class) {
+        NSError *error = nil;
+        NSDictionary *record = [_identity session:&error];
+        if (error) return @{@"reason": @"storageFailed"};
+        if ([operation isEqual:@"status"]) {
+            if (fields.count) return Failure();
+            return record ? [self session:record newToken:nil email:nil] : SignedOut();
+        }
+        if ([operation isEqual:@"preferences"] && !record && !fields.count)
+            return @{@"userId": NSNull.null, @"blockedPublishers": @[]};
+        if ([operation isEqual:@"preferences"] || [operation isEqual:@"consent"])
+            return [self pluginRequest:operation fields:fields record:record];
+        if ([operation isEqual:@"signOut"]) {
+            if (!record) return SignedOut();
+            if (fields.count != 1 || ![record[@"userId"] isEqual:fields[@"userId"]]) return Failure();
+            if (![_identity clear:NULL]) return Failure();
+            [self send:@"signOut" body:@{} token:record[@"token"]];
+            return SignedOut();
+        }
+        if (record) return Failure();
+        return [self authenticate:operation fields:fields];
+    }
+}
+
+@end

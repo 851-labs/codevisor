@@ -14,6 +14,10 @@ function socket(fd) {
   return info.isSocket() || info.isFIFO()
 }
 
+async function cloud(op, fields = {}) {
+  return JSON.parse(await imaging.account(JSON.stringify({ op, fields })))
+}
+
 async function main() {
   if (process.argv.length !== 3) return 2
   const mode = process.argv[2]
@@ -31,7 +35,7 @@ async function main() {
   }
 
   if (!socket(0) || !socket(1)) return 2
-  const { input, open, callbacks } = await localSession(homedir(), mode, art)
+  const { input, open, callbacks } = await localSession(homedir(), mode, art, cloud)
   try {
     await serveReader(input, open, callbacks, process.stdin, process.stdout)
     return 0
