@@ -1,0 +1,67 @@
+namespace codevisor
+
+priv fn browser_fixture() -> State {
+    let tab = Tab { id: "browser:notes", title: "Notes", detail: "https://example.test", kind: "browser" }
+    let workspace = Workspace { id: "project", name: "Status", project: "App", tabs: [move tab] }
+    let navigation = Navigation { workspaces: [move workspace], connection: "interactive", browser_access: true }
+    let s = State { navigation: move navigation, workspace: .Some(0), tab: .Some(0) }
+    s.settings.server.connected = true
+    s.html.enabled = true
+    request(mut s)
+    move s
+}
+
+test "browser pane opens on an explicit click and never borrows a preview surface" {
+    let app = SidebarTest { state: browser_fixture(), scene: ui.Scene.new<Msg>(920.0, 640.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    assert !browser_open(app.state) && app.scene.surface(BROWSER_SLOT) is .None
+    let start = center_id().child("details").child("open")
+    app.press(start)
+    assert browser_open(app.state) && app.state.browser.visit == 1
+    assert app.scene.surface(HTML_SLOT) is .None && app.scene.surface(HTML_COMPANION) is .None
+    assert app.scene.surface(BROWSER_SLOT) is .Some(slot) && slot.visible && slot.rect.w > 300.0 && slot.rect.h > 300.0
+    assert app.scene.rect_of(start) is .None
+    request(mut app.state)
+    assert !browser_open(app.state)
+    app.scene.invalidate()
+    app.redraw()
+    assert app.scene.surface(BROWSER_SLOT) is .None
+    app.press(start)
+    assert app.state.browser.visit == 2
+}
+
+test "browser pane rejects stale targets, open menus and revoked capabilities" {
+    for reason in ["generation", "target", "menu", "disabled", "offline", "sample", "archive", "read-only", "host", "kind", "bots"] {
+        let s = browser_fixture()
+        let generation = s.generation
+        if reason == "generation" { s.generation += 1 }
+        if reason == "target" { s.navigation.workspaces[0].tabs[0].id = "browser:later" }
+        if reason == "menu" { s.menu = .Commands }
+        if reason == "disabled" { s.navigation.browser_access = false }
+        if reason == "offline" { s.settings.server.connected = false }
+        if reason == "sample" { s.demonstration = true }
+        if reason == "archive" { s.navigation.workspaces[0].archived = true }
+        if reason == "read-only" { s.navigation.connection = "read-only" }
+        if reason == "host" { s.html.enabled = false }
+        if reason == "kind" { s.navigation.workspaces[0].tabs[0].kind = "terminal" }
+        if reason == "bots" { s.bots = true }
+        open_browser(mut s, generation, "browser:notes")
+        assert !browser_open(s) && s.browser.visit == 0
+    }
+}
+
+test "browser pane loses its active page on a workspace change and remains inert in read only mode" {
+    let s = browser_fixture()
+    let generation = s.generation
+    open_browser(mut s, generation, "browser:notes")
+    assert browser_open(s)
+    s.generation += 1
+    assert !browser_open(s)
+    s.navigation.connection = "read-only"
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(920.0, 640.0) }
+    app.redraw()
+    assert app.scene.surface(BROWSER_SLOT) is .None
+    assert app.scene.rect_of(center_id().child("details").child("open")) is .None
+    assert app.scene.rect_of(center_id().child("details").child("detail")) is .Some
+}

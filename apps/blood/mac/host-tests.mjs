@@ -14,11 +14,17 @@ export function testHost(scratch) {
     "-o",
     fixture
   ])
-  for (const name of ["Connect", "Trust", "Worker", "Handshake"]) {
+  for (const name of ["Connect", "Trust", "Worker", "Handshake", "Browser"]) {
     const path = join(scratch, name + "Tests")
-    const files = [name + ".m", name + "Tests.m"]
+    const files = [name === "Browser" ? "../browser_pane.m" : name + ".m", name + "Tests.m"]
     if (name === "Handshake") files.push("Worker.m")
-    compile(files, path, ["-framework", "Security", "-Wall", "-Wextra", "-Werror"])
+    compile(files, path, [
+      "-framework",
+      name === "Browser" ? "WebKit" : "Security",
+      "-Wall",
+      "-Wextra",
+      "-Werror"
+    ])
     execFileSync(path, name === "Worker" ? [fixture] : [], { stdio: "inherit", timeout: 30000 })
   }
 }
