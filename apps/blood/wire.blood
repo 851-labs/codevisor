@@ -130,6 +130,7 @@ namespace codevisor
     harnesses: Vec<HarnessStatus> = []
     artwork: Option<BotArtworkPage> = .None
     bots: Vec<BotRow> = []
+    bot_list: str = ""
     selected_bot: str = ""
     crew: str = ""
     portrait: str = ""

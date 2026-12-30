@@ -472,7 +472,7 @@ function jsonReply(reply, fallback) {
 
 function openRoute(route) {
   return (
-    route === "@sidebar" ||
+    /^@sidebar(?::bots)?$/.test(route) ||
     reviewRoute(route) ||
     /^@terminal(?:-refresh|-compose|-keys|-plan|-create)?:[a-zA-Z0-9_-]{1,128}$/.test(route) ||
     /^@skills:[a-z0-9_-]{1,128}:[a-f0-9-]{36}$/i.test(route) ||

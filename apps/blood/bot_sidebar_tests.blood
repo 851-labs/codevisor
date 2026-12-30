@@ -1,0 +1,69 @@
+namespace codevisor
+
+priv fn watching_fern() -> State {
+    let s = slim_test_state()
+    s.sidebar = true
+    s.directory.identity = "initial"
+    s.drafts[0].field.insert("Hold this draft")
+    move s
+}
+
+priv fn changed_bots() -> Reply {
+    let row = BotRow { id: "b", name: "Helper", preview: "Ready for review", status: "waiting", unread: true }
+    Reply { route: "@sidebar", ok: true, through: 17, unchanged: true, bot_list: "initial", bots: [move row] }
+}
+
+test "bot sidebar refreshes a second conversation without interrupting a draft or resetting a group" {
+    let s = watching_fern()
+    s.pulse.through = 17
+    s.directory.collapsed.push("desk")
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let generation = s.generation
+    let _ = sidebar_tick(mut s, requests, replies, 1)
+    let _ = sidebar_tick(mut s, requests, replies, 3002)
+    assert s.pulse.pending && requests.try_recv() is .Ok("@sidebar:bots")
+    assert replies.try_send(changed_bots()) is .Ok
+    assert sidebar_tick(mut s, requests, replies, 3012)
+    assert !s.pulse.pending && !s.pulse.failed && s.directory.rows[1].unread
+    assert s.directory.rows[1].preview == "Ready for review" && s.directory.rows[1].status == "waiting"
+    assert s.directory.rows[1].heading == "Work" && !bot_expanded(s.directory, "desk")
+    assert s.directory.selected == "a" && s.reader.wanted == "bot:a" && bot_scope(s) == "scope"
+    assert s.generation == generation && s.drafts[0].field.value() == "Hold this draft"
+    assert !update_bot_rows(mut s.directory, changed_bots())
+}
+
+test "bot sidebar ignores delayed, renamed, duplicate and archived conversation updates" {
+    for fault in 0..6 {
+        let s = watching_fern()
+        let reply = changed_bots()
+        if fault == 0 { reply.bot_list = "old" }
+        if fault == 1 { reply.bots[0].name = "Different" }
+        if fault == 2 { reply.bots[0].archived = true }
+        if fault == 3 { s.directory.rows[1].archived = true }
+        if fault == 4 { reply.bots.push(BotRow { id: "b", name: "Helper" }) }
+        if fault == 5 { load_bots(mut s.directory, true) }
+        assert !update_bot_rows(mut s.directory, reply)
+        if fault != 5 { assert s.directory.rows[1].preview.is_empty() && !s.directory.rows[1].unread }
+    }
+}
+
+test "bot sidebar skips hidden and demo lists and yields to foreground reads" {
+    for fault in 0..4 {
+        let s = watching_fern()
+        s.settings.prefs.notifications = false
+        if fault == 0 { s.sidebar = false }
+        if fault == 1 { s.demonstration = true }
+        if fault == 2 { s.reader.pending = true }
+        if fault == 3 { s.directory.identity = "" }
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        let _ = sidebar_tick(mut s, requests, replies, 1)
+        let _ = sidebar_tick(mut s, requests, replies, 3002)
+        assert !s.pulse.pending && requests.try_recv() is .Err
+    }
+}

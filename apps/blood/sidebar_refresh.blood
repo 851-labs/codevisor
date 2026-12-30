@@ -103,6 +103,29 @@ priv fn refresh_marks(mut nav: Navigation, rows: Vec<WorkspaceMarks>) -> bool {
     changed
 }
 
+priv fn watching_bots(s: State) -> bool {
+    s.bots && sidebar_present(s) && s.directory.phase == .Ready && !s.directory.identity.is_empty() &&
+        !s.directory.rows.is_empty() && !s.demonstration && s.navigation.bot_access
+}
+
+fn update_bot_rows(mut list: BotList, reply: Reply) -> bool {
+    if list.phase != .Ready || reply.bot_list.is_empty() || reply.bot_list != list.identity ||
+        !valid_bot_rows(reply.bots) { return false }
+    let changed = false
+    for row in reply.bots {
+        if row.archived { continue }
+        let .Some(i) = bot_index(list, row.id) else { continue }
+        let old = list.rows[i]
+        if old.archived || old.name != row.name { continue }
+        if old.preview == row.preview && old.unread == row.unread && old.status == row.status { continue }
+        list.rows[i].preview = row.preview.clone()
+        list.rows[i].unread = row.unread
+        list.rows[i].status = row.status.clone()
+        changed = true
+    }
+    changed
+}
+
 priv fn sidebar_in_use(s: State) -> bool {
     (!s.bots && (s.drawer == .Sidebar || (s.sidebar && !s.compact_sidebar))) ||
         s.menu == .Projects || (s.settings.visible && listing_projects(s))
@@ -175,9 +198,10 @@ fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
                         s.navigation.observed_ms = reply.observed_ms
                     }
                 }
+                if s.bots { changed = update_bot_rows(mut s.directory, reply) }
                 if !reply.unchanged {
                     if notices_enabled(s) { s.settings.notices.queued = reply.notices.clone() }
-                    changed = refresh_marks(mut s.navigation, reply.sidebar) || s.pulse.failed
+                    changed = refresh_marks(mut s.navigation, reply.sidebar) || s.pulse.failed || changed
                     s.pulse.failed = false
                     let added = sidebar_arrivals(mut s, reply)
                     changed = changed || added
@@ -191,9 +215,10 @@ fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
             }
         }
     } else if now >= s.pulse.due &&
-            (sidebar_in_use(s) || watching_attention(s) || notices_enabled(s) || terminal_open(s) || s.menu == .Rename || s.menu == .Commands) && idle_reader(s) && !s.command_bots.pending && s.command_bots.wanted.is_empty() && s.bot_link.pending is .None && s.bot_link.jobs.is_empty() {
+            (sidebar_in_use(s) || watching_bots(s) || watching_attention(s) || notices_enabled(s) || terminal_open(s) || s.menu == .Rename || s.menu == .Commands) && idle_reader(s) && !s.command_bots.pending && s.command_bots.wanted.is_empty() && s.bot_link.pending is .None && s.bot_link.jobs.is_empty() {
         s.pulse.requested_ms = s.navigation.observed_ms
-        s.pulse.pending = requests.try_send("@sidebar") is .Ok
+        let route = if watching_bots(s) { "@sidebar:bots" } else { "@sidebar" }
+        s.pulse.pending = requests.try_send(move route) is .Ok
         if !s.pulse.pending { s.pulse.due = now + 1000 }
     }
     if !changed && !tick && !animate && !corrected { return false }

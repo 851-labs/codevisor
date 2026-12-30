@@ -31,9 +31,9 @@ export function workspaceGit(info, navigation) {
   return sidebarGit(info, navigation, { unique, display })
 }
 
-export function workspaceFileOwner({ info, verifyTab }, listing, source, path) {
+export function workspaceFileOwner({ info, verifyTab: verify }, listing, source, path) {
   const fresh = projectNavigation(info, listing)
-  verifyTab(source, fresh.routes.get(source.id))
+  verify(source, fresh.routes.get(source.id))
   const workspace = listing.workspaces.find((item) => item.id === source.workspaceId)
   const checkout = containingCheckout(path, workspace, listing.checkouts ?? [])
   if (
@@ -44,6 +44,11 @@ export function workspaceFileOwner({ info, verifyTab }, listing, source, path) {
   )
     throw new Error("The selected checkout changed.")
   return { workspace, checkout }
+}
+
+export function verifyTab(expected, fresh) {
+  if (!fresh || Object.keys(expected).some((key) => fresh[key] !== expected[key]))
+    throw new Error("Workspace tab no longer available")
 }
 
 export function projectNavigation(info, navigation) {

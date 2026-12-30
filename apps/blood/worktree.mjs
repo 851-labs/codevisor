@@ -32,16 +32,11 @@ import { terminalScreens } from "./terminal-screens.mjs"
 import { TurnProgress } from "./turn-progress.mjs"
 import { updateReport } from "./updates.mjs"
 import { workspaceRegistry } from "./workspace-registry.mjs"
-import { projectNavigation } from "./workspaces.mjs"
+import { projectNavigation, verifyTab } from "./workspaces.mjs"
 import { checkedData, read, readChat, readJson, worktreeWriter } from "./worktree-http.mjs"
 import { worktreeProjects } from "./worktree-projects.mjs"
 
-export { hasSandboxChoices, projectCatalog, projectNavigation }
-
-export function verifyTab(expected, fresh) {
-  if (!fresh || Object.keys(expected).some((key) => fresh[key] !== expected[key]))
-    throw new Error("Workspace tab no longer available")
-}
+export { hasSandboxChoices, projectCatalog, projectNavigation, verifyTab }
 
 export async function worktree(repo, options = {}) {
   if (options.frame && (options.live || options.manageHarnesses))
@@ -375,7 +370,8 @@ async function openClient(
     if (id.startsWith("bot:")) return bots.open(id)
     if (/^(?:info|media|links):bot:/.test(id)) return bots.panel(id)
     if (/^info:tree:\d{1,4}$/.test(id)) return readDetails(id, inspector, after, checkedRead)
-    if (id === "@sidebar" && sidebar) return sidebar.poll()
+    if (sidebar && (id === "@sidebar" || id === "@sidebar:bots"))
+      return sidebar.poll(id === "@sidebar:bots" ? bots.watch : undefined)
     if (id.startsWith("@skills:") && delivery) return delivery.discoverSkills(id)
     if (idle && id.startsWith("@idle:")) return idle(id)
     if (!mode && (id === "@harnesses" || id === "@harness-refresh")) return harnesses.list(id)
