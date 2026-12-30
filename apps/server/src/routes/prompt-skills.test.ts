@@ -67,6 +67,57 @@ describe("Codevisor skills in prompts", () => {
     expect(expandCodevisorSkills(prompt, ["review", "release-notes"], native)).toBe(prompt)
   })
 
+  it("protects the native name and the advertised selector for either skill prefix", () => {
+    for (const invocationPrefix of ["/", "$"]) {
+      const native = {
+        invocationPrefix,
+        skills: [{ invocation: `${invocationPrefix}repo:review`, name: "Changes" }]
+      }
+      const prompt = "/changes $changes, /repo:review $repo:review. /release-notes"
+      const offered = ["changes", "repo:review", "release-notes"]
+      expect(expandCodevisorSkills(prompt, offered, native)).toBe(
+        `/changes $changes, /repo:review $repo:review. \`release-notes\`\n\n<codevisor-skills>\n${NOTE}\n</codevisor-skills>`
+      )
+    }
+  })
+
+  it("leaves path components alone when the same skill also appears as a separate token", () => {
+    const prompt = "🌿 read /release-notes/index.md and $release-notes/subdir then /release-notes."
+    expect(expandCodevisorSkills(prompt, ["release-notes"], undefined)).toBe(
+      `🌿 read /release-notes/index.md and $release-notes/subdir then \`release-notes\`.\n\n<codevisor-skills>\n${NOTE}\n</codevisor-skills>`
+    )
+  })
+
+  it("delivers a native alias and a pasted path unchanged despite store collisions", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "codevisor-skills-"))
+    tempDirs.push(dir)
+    const skills = makeSkillStore({ dir })
+    await skills.create({ description: "Review sources", name: "review" })
+    await skills.create({ description: "Temporary work", name: "tmp" })
+    const { agents, services } = await makeServices("server-a", { skillSource: skills })
+    const server = await startWithApp({ ...services, skills })
+    const folderPath = mkdtempSync(join(tmpdir(), "codevisor-alias-"))
+    tempDirs.push(folderPath)
+    const project = await run(services.db.createProject({ folderPath }))
+    const session = await run(
+      services.db.createSession({ harnessId: "codex", projectId: project.id })
+    )
+    await run(
+      services.db.appendEvent("session.output", session.id, {
+        sessionUpdate: "available_skills_update",
+        invocationPrefix: "/",
+        skills: [{ invocation: "/review", name: "Review" }]
+      })
+    )
+    const text = "/review /tmp/file.swift"
+    await jsonRequest(server, `/v1/sessions/${session.id}/prompt`, {
+      method: "POST",
+      body: JSON.stringify({ text })
+    })
+    await waitFor(() => agents.prompts.length === 1)
+    expect(agents.prompts[0]?.[1]).toBe(text)
+  })
+
   it("sends the rewrite to the harness and keeps the user's text in the transcript", async () => {
     const skillsDir = mkdtempSync(join(tmpdir(), "codevisor-skills-"))
     tempDirs.push(skillsDir)

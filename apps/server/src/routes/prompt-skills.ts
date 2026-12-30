@@ -9,16 +9,26 @@ export const expandCodevisorSkills = (
   codevisorSkills: ReadonlyArray<string>,
   nativeSkills: SessionSkills | undefined
 ): string => {
-  const native = new Set(nativeSkills?.skills.map((skill) => skill.name))
-  const store = new Set(codevisorSkills.filter((name) => !native.has(name)))
+  const native = new Set<string>()
+  for (const { name, invocation } of nativeSkills?.skills ?? []) {
+    native.add(name.toLowerCase())
+    if (invocation.startsWith("/") || invocation.startsWith("$")) {
+      native.add(invocation.slice(1).toLowerCase())
+    }
+  }
+  const store = new Set(codevisorSkills.filter((name) => !native.has(name.toLowerCase())))
   if (store.size === 0) return text
   const invoked: Array<string> = []
-  const rewritten = text.replaceAll(SKILL_TOKEN, (token, lead: string, name: string) => {
-    const bare = store.has(name) ? name : name.replace(/[.:-]+$/, "")
-    if (!store.has(bare)) return token
-    if (!invoked.includes(bare)) invoked.push(bare)
-    return `${lead}\`${bare}\`${name.slice(bare.length)}`
-  })
+  const rewritten = text.replaceAll(
+    SKILL_TOKEN,
+    (token, lead: string, name: string, offset: number) => {
+      if (text[offset + token.length] === "/") return token
+      const bare = store.has(name) ? name : name.replace(/[.:-]+$/, "")
+      if (!store.has(bare)) return token
+      if (!invoked.includes(bare)) invoked.push(bare)
+      return `${lead}\`${bare}\`${name.slice(bare.length)}`
+    }
+  )
   if (invoked.length === 0) return text
   const names = invoked.map((name) => `\`${name}\``).join(", ")
   const one = invoked.length === 1
