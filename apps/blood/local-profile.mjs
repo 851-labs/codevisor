@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto"
+import { hash, randomUUID } from "node:crypto"
 import {
   closeSync,
   constants,
@@ -13,6 +13,19 @@ import {
   writeFileSync
 } from "node:fs"
 import { dirname, join } from "node:path"
+
+import { validId } from "./records.mjs"
+
+export function localMachineKey(info) {
+  if (
+    info?.kind !== "local" ||
+    !validId(info.id) ||
+    !validId(info.machineId) ||
+    (info.cloudDeviceId != null && !validId(info.cloudDeviceId))
+  )
+    throw new Error("Invalid local machine")
+  return hash("sha256", JSON.stringify([info.id, info.machineId, info.cloudDeviceId]))
+}
 
 const maxProfileBytes = 64 * 1024
 

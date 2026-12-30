@@ -156,6 +156,9 @@ function prepare(tab, page, editable, secureFields, authEnabled) {
         title: text(row.title, 512, true),
         value: text(row.value, 1024),
         detail: text(row.detail, 2048),
+        ...(row.networkPrivacy === true &&
+          tab === "machines" &&
+          editable && { network_privacy: true }),
         ...(row.copyMcp === true &&
           tab === "account" &&
           secureFields &&

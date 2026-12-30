@@ -10,7 +10,8 @@ enum {
     PermissionFullDiskAccess = 1,
     PermissionScreenRecording = 2,
     PermissionAccessibility = 3,
-    PermissionNotifications = 4
+    PermissionNotifications = 4,
+    PermissionLocalNetwork = 5
 };
 
 enum {
@@ -152,6 +153,8 @@ static NSString *permissionPane(uint64_t which) {
             return @"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
         case PermissionAccessibility:
             return @"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+        case PermissionLocalNetwork:
+            return @"x-apple.systempreferences:com.apple.preference.security";
         case PermissionNotifications:
             if (@available(macOS 13.0, *)) {
                 return @"x-apple.systempreferences:com.apple.Notifications-Settings.extension";

@@ -24,7 +24,7 @@ import { workspaceDocuments } from "./save-document.mjs"
 import { serverPreferences } from "./server-preferences.mjs"
 import { voiceEnabled } from "./settings-developer.mjs"
 import { safeProjectPath } from "./settings-projects.mjs"
-import { settingsTransport, worktreeHarnesses } from "./settings-transport.mjs"
+import { openSettingsTransport, worktreeHarnesses } from "./settings-transport.mjs"
 import { sideTargets } from "./side-targets.mjs"
 import { sidebarMemory } from "./sidebar-memory.mjs"
 import { prepareSidebar, readSidebar, watchSidebar } from "./sidebar.mjs"
@@ -265,9 +265,9 @@ async function openClient(
     manageHarnesses
   }
   const harnesses = worktreeHarnesses(settings)
-  const panel = frame
-    ? undefined
-    : models.panel(settingsTransport({ ...settings, checkedRead, mode, live }))
+  let panel
+  if (!frame)
+    panel = models.panel(await openSettingsTransport({ ...settings, checkedRead, mode, live }))
   const interactive = live && !browsing && !frame
   if (interactive) Object.assign(view, { settings_write: true, bot_edit: true, git_review: true })
   if (interactive) view.browser_access = true

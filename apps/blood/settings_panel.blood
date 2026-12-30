@@ -19,6 +19,7 @@ namespace codevisor
 @derive(std.Json) struct PageRow {
     device_code: bool = false
     title: str
+    network_privacy: bool = false
     copy_mcp: bool = false
     value: str = ""
     detail: str = ""

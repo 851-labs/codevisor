@@ -114,8 +114,9 @@ priv fn page_actions(s: State, items: Vec<PageButton>, width: f32, mut v: ui.Vie
 
 priv fn page_row(s: State, row: PageRow, index: u64, width: f32, mut v: ui.View<Msg>) {
     let toggle = row.checked is .Some && row.actions.len() == 1
+    let network = row.network_privacy && network_help(s)
     let copy = row.copy_mcp && row.detail == HOSTED_MCP_URL
-    let controls = if copy || row.device_code { 34.0 } else if toggle { 40.0 } else { page_buttons_width(row.actions, mut v) }
+    let controls = if network { 158.0 } else if copy || row.device_code { 34.0 } else if toggle { 40.0 } else { page_buttons_width(row.actions, mut v) }
     let apart = controls > width * 0.52
     let icon = if row.symbol.is_empty() { 0.0 } else { 34.0 }
     let room = width - icon - (if apart { 0.0 } else { controls })
@@ -144,13 +145,15 @@ priv fn page_row(s: State, row: PageRow, index: u64, width: f32, mut v: ui.View<
             if amount > 0.0 {
                 truncated(mut v, "value", row.value, 13.0, ui.FACE_REGULAR, amount, s.colors.secondary)
             }
-            if copy { mcp_copy_button(s, mut v) }
+            if network && !apart { network_button(s, mut v) }
+            else if copy { mcp_copy_button(s, mut v) }
             else if row.device_code { device_copy_button(s, row, mut v) }
             else if row.checked is .Some(value) && toggle {
                 page_switch(s, row, value, row.actions[0], mut v)
             } else if !apart { page_buttons(s, row.actions, mut v) }
         }
-        if apart { page_actions(s, row.actions, width, mut v) }
+        if apart && network { network_button(s, mut v) }
+        else if apart { page_actions(s, row.actions, width, mut v) }
     }
 }
 
@@ -159,4 +162,21 @@ fn has_panel_refresh(page: SettingsPanel) -> bool {
         if item.title == "Refresh" || item.title == "Refresh Status" || item.title == "Retry" { return true }
     }
     false
+}
+
+fn network_help(s: State) -> bool {
+    if !settings_can_open_permissions(s) || s.settings.history.current != .Machines { return false }
+    if s.navigation.connection != "interactive" || !s.navigation.settings_write { return false }
+    let server = s.settings.server
+    if server.target != .Machines || !server.connected || panel_locked(server) || server.flow.ask is .Some { return false }
+    let .Some(page) = server.flow.page else { return false }
+    if page.tab != "machines" { return false }
+    for group in page.groups {
+        for row in group.rows { if row.network_privacy { return true } }
+    }
+    false
+}
+
+priv fn network_button(s: State, mut v: ui.View<Msg>) {
+    form_button(s.colors, "privacy", "Open System Settings", 158.0, .Permission { index: 5 }, mut v)
 }
