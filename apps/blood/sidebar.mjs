@@ -5,7 +5,13 @@ import { sectionPanel } from "./section-panel.mjs"
 import { completeListing, publishArrivals } from "./sidebar-arrivals.mjs"
 import { assignProjectGroups, sidebarGrouping, sidebarProperties } from "./sidebar-groups.mjs"
 import { workspacePins } from "./workspace-pins.mjs"
-import { projectNavigation, unique, workspaceGit, workspaceSessions } from "./workspaces.mjs"
+import {
+  paneSummary,
+  projectNavigation,
+  unique,
+  workspaceGit,
+  workspaceSessions
+} from "./workspaces.mjs"
 import { read as readLocal } from "./worktree-http.mjs"
 
 export async function readSidebar(port, frame) {
@@ -53,10 +59,67 @@ function checkoutKey(checkouts, w, pane, session) {
   return [id, checkout.createdAt, checkout.path, checkout.worktreeId]
 }
 
+function browserOwners(navigation, info, listed, panes, checkouts) {
+  const projects = indexed(navigation.projects)
+  function workspace(id) {
+    const row = listed.get(id)
+    const project = projects.get(row?.projectId)
+    if (
+      !row?.createdAt ||
+      row.serverId !== info.id ||
+      row.isArchived !== false ||
+      row.archivedAt ||
+      !project ||
+      project.isBot
+    )
+      return undefined
+    const root = checkoutKey(checkouts, row)
+    if (root === undefined) return undefined
+    return JSON.stringify([row.serverId, row.projectId, project.createdAt, row.createdAt, root])
+  }
+  function page(id, tab) {
+    const row = listed.get(id)
+    const pane = panes.get(tab.slice("browser:".length))
+    if (!row || !pane?.createdAt || pane.paneType !== "browser" || pane.workspaceId !== id)
+      return undefined
+    const visible = paneSummary(pane, info.id)
+    const root = checkoutKey(checkouts, row, pane)
+    if (!visible || root === undefined) return undefined
+    return JSON.stringify([pane.createdAt, visible.detail, root])
+  }
+  return { workspace, page }
+}
+
+function browserChanges(listing, info, known, sidebar) {
+  const current = browserOwners(
+    listing,
+    info,
+    indexed(listing.workspaces),
+    indexed(listing.panes),
+    indexed(listing.checkouts)
+  )
+  const marks = new Map(sidebar.map((row) => [row.id, row]))
+  for (const [id, old] of known) {
+    const disabled = !old.browserOwner || old.browserOwner !== current.workspace(id)
+    const removed = []
+    if (!disabled) {
+      for (const [tab, key] of old.browsers) {
+        if (!key || key !== current.page(id, tab)) removed.push(tab)
+      }
+    }
+    if (!disabled && !removed.length) continue
+    const entry = marks.get(id) ?? { id, tabs: [] }
+    if (disabled) entry.browser_disabled = true
+    else entry.removed_browsers = removed
+    if (!marks.has(id)) sidebar.push(entry)
+  }
+}
+
 function identities(navigation, workspaces, routes, info) {
   const listed = indexed(navigation.workspaces)
   const panes = indexed(navigation.panes)
   const checkouts = indexed(navigation.checkouts)
+  const browser = browserOwners(navigation, info, listed, panes, checkouts)
   const git = workspaceGit(info, navigation)
   const { mainChat, sessions } = workspaceSessions(navigation, info.id)
   const byId = new Map()
@@ -64,10 +127,13 @@ function identities(navigation, workspaces, routes, info) {
     const w = listed.get(row.id)
     if (!w?.createdAt) continue
     const terminals = new Map()
+    const browsers = new Map()
     const chats = new Map()
     const main = mainChat(w, row.home)
     for (const tab of row.home ? [row.home, ...row.tabs] : row.tabs) {
-      if (tab.kind === "terminal") {
+      if (tab.kind === "browser") {
+        browsers.set(tab.id, browser.page(row.id, tab.id))
+      } else if (tab.kind === "terminal") {
         const pane = panes.get(tab.id.slice("terminal:".length))
         const checkout = checkoutKey(checkouts, w, pane)
         if (pane?.createdAt && checkout !== undefined)
@@ -104,6 +170,8 @@ function identities(navigation, workspaces, routes, info) {
           .filter((tab) => (tab.kind && tab.kind !== "chat") || routes.has(tab.id))
           .map((tab) => tab.id)
       ),
+      browserOwner: browser.workspace(row.id),
+      browsers,
       terminals,
       chats
     })
@@ -150,6 +218,8 @@ export function watchSidebar({
       const previous = known.get(row.id)
       if (previous?.key === record.key) {
         for (const id of previous.tabs) record.tabs.add(id)
+        for (const [tab, key] of previous.browsers) record.browsers.set(tab, key)
+        record.browserOwner = previous.browserOwner
       }
       known.set(row.id, record)
       attention?.project(listing, [row], routes, true)
@@ -244,6 +314,8 @@ export function watchSidebar({
       }
       if (hasDetails(entry)) sidebar.push(entry)
     }
+    if (view.browser_access && completeListing(listing))
+      browserChanges(listing, info, known, sidebar)
     const reply = { sidebar }
     if (registry && !completeListing(listing)) reload = true
     else if (registry) {

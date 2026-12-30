@@ -45,6 +45,7 @@ fn request(mut s: State) {
     s.reader.focus_created = false
     s.reader.raster = false
     s.reader.photo = FileImage {}
+    defer resume_browser(mut s)
     defer reopen_split(mut s)
     s.sources.interaction = SourceInteraction {}
     record_destination(mut s)

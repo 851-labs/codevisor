@@ -30,15 +30,22 @@ fn exit_choice(s: State, source: ExitSource) -> ExitChoice {
     .Confirmed
 }
 
-fn close_or_hide(mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window, source: ExitSource) -> bool needs { ui.WindowHost, SettingsHost } {
+priv fn hide_workspace(mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window) needs { ui.WindowHost, HtmlHost } {
+    cancel_chat_preview(mut s)
+    s.browser.reset()
+    HtmlHost.end_browser(window.host_handle())
+    scene.invalidate()
+    window.set_visible(false)
+}
+
+fn close_or_hide(mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window, source: ExitSource) -> bool needs { ui.WindowHost, SettingsHost, HtmlHost } {
     let .Some(choice) = take_exit_choice(mut s, scene, source) else {
         if source == .Application { refuse_client_quit() }
         return false
     }
     if choice == .Confirmed { return true }
     if choice == .None {
-        cancel_chat_preview(mut s)
-        window.set_visible(false)
+        hide_workspace(mut s, mut scene, mut window)
         return false
     }
     if std.os.macos() {
@@ -47,7 +54,7 @@ fn close_or_hide(mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window, 
             if source == .Application { refuse_client_quit() }
             return false
         }
-        if source == .Hide { cancel_chat_preview(mut s); window.set_visible(false); return false }
+        if source == .Hide { hide_workspace(mut s, mut scene, mut window); return false }
         return true
     }
     s.settings.prompt = choice

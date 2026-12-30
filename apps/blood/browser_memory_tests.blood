@@ -1,0 +1,249 @@
+namespace codevisor
+
+priv fn browser_in_use() -> State {
+    let s = browser_fixture()
+    s.navigation.workspaces[0].tabs.push(Tab { id: "browser:help", kind: "browser", title: "Guide" })
+    let generation = s.generation
+    open_browser(mut s, generation, "browser:notes")
+    assert s.browser.pending is .Some && s.browser.pages.is_empty()
+    s.browser.presented()
+    assert s.browser.pages.len() == 1 && s.browser.pending is .None
+    move s
+}
+
+test "browser tabs restore each page with its original visit after repeated switches" {
+    let s = browser_in_use()
+    show_workspace(mut s, 0, .Some(1))
+    assert !browser_open(s) && s.browser.pages.len() == 1
+    let generation = s.generation
+    open_browser(mut s, generation, "browser:help")
+    assert s.browser.visit == 2
+    s.browser.presented()
+    for _ in 0..8 {
+        for index in 0..2 {
+            show_workspace(mut s, 0, .Some(index))
+            assert browser_open(s) && s.browser.visit == index + 1
+            assert s.browser.attached && s.browser.link.is_empty()
+            assert s.browser.pages.len() == 2 && s.browser.closing.is_empty()
+        }
+    }
+    assert s.browser.serial == 2
+}
+
+test "browser reordering and changing a workspace label never starts a fresh page" {
+    let s = browser_in_use()
+    let before = s.generation
+    s.navigation.workspaces[0].name = "Changes"
+    s.navigation.workspaces[0].tabs.swap(0, 1)
+    show_workspace(mut s, 0, .Some(1))
+    assert browser_open(s) && s.browser.visit == 1 && s.browser.generation != before
+    open_browser(mut s, before, "browser:notes")
+    assert s.browser.pages.len() == 1 && s.browser.serial == 1
+}
+
+test "browser visit identity includes workspace even for equal tab ids" {
+    let s = browser_in_use()
+    let w = s.navigation.workspaces[0].clone()
+    w.id = "different"
+    s.navigation.workspaces.push(move w)
+    show_workspace(mut s, 1, .Some(0))
+    assert !browser_open(s)
+    let generation = s.generation
+    open_browser(mut s, generation, "browser:notes")
+    s.browser.presented()
+    assert browser_open(s) && s.browser.visit == 2
+    show_workspace(mut s, 0, .Some(0))
+    assert browser_open(s) && s.browser.visit == 1
+    s.browser.forget("different", "")
+    assert s.browser.pages.len() == 1 && s.browser.closing.len() == 1 && s.browser.closing[0] == 2
+    assert browser_open(s)
+}
+
+test "browser ownership changes revoke retained native pages" {
+    for change in ["gone", "site", "retyped", "unsupported", "archive", "duplicate", "ambiguous", "home", "folder", "home-folder", "group", "machine"] {
+        let s = browser_in_use()
+        show_workspace(mut s, 0, .Some(1))
+        if change == "home-folder" {
+            let home = Tab { id: "home", title: "Home", folder: "/first" }
+            s.navigation.workspaces[0].home = .Some(home.clone())
+            s.browser.pages[0].owner = pane_owner(s.navigation, 0, 0)
+            home.folder = "/second"
+            s.navigation.workspaces[0].home = .Some(move home)
+        }
+        if change == "gone" { s.navigation.workspaces[0].tabs[0].id = "browser:replacement" }
+        if change == "site" { s.navigation.workspaces[0].tabs[0].detail = "https://other.test" }
+        if change == "retyped" { s.navigation.workspaces[0].tabs[0].kind = "file" }
+        if change == "unsupported" { s.navigation.workspaces[0].tabs[0].unsupported = true }
+        if change == "archive" { s.navigation.workspaces[0].archived = true }
+        if change == "duplicate" { s.navigation.workspaces[0].tabs[1].id = "browser:notes" }
+        if change == "ambiguous" {
+            let duplicate = s.navigation.workspaces[0].clone()
+            s.navigation.workspaces.push(move duplicate)
+        }
+        if change == "home" { s.navigation.workspaces[0].home = .Some(Tab { id: "chat:2", title: "Other" }) }
+        if change == "folder" { s.navigation.workspaces[0].tabs[0].folder = "Different folder" }
+        if change == "group" { s.navigation.workspaces[0].project_group = "other" }
+        if change == "machine" { s.navigation.machine = "Another computer" }
+        s.browser.reconcile(s.navigation, true)
+        s.browser.reconcile(s.navigation, true)
+        assert s.browser.pages.is_empty() && s.browser.closing.len() == 1 && s.browser.closing[0] == 1
+        assert !browser_open(s)
+    }
+}
+
+test "a hidden browser can come back from Bots but loses its page on revocation" {
+    for reason in ["host", "offline", "disabled", "read-only", "demo"] {
+        let s = browser_in_use()
+        s.bots = true
+        assert !browser_open(s) && browser_access(s)
+        s.browser.reconcile(s.navigation, true)
+        assert s.browser.pages.len() == 1
+        if reason == "host" { s.html.enabled = false }
+        if reason == "offline" { s.settings.server.connected = false }
+        if reason == "disabled" { s.navigation.browser_access = false }
+        if reason == "read-only" { s.navigation.connection = "read-only" }
+        if reason == "demo" { s.demonstration = true }
+        assert !browser_access(s)
+        let allowed = browser_access(s)
+        s.browser.reconcile(s.navigation, allowed)
+        assert s.browser.pages.is_empty() && !s.browser.attached && s.browser.shown == 0
+        assert s.browser.closing.len() == 1 && s.browser.closing[0] == 1
+    }
+}
+
+test "closing an inactive browser then reopening before a frame gets a fresh page" {
+    let s = browser_in_use()
+    show_workspace(mut s, 0, .Some(1))
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut s, "project", "browser:notes", mut cmds)
+    assert s.browser.pages.is_empty() && s.browser.closing.len() == 1
+    assert reopen_target(s) == "browser:notes"
+    reopen_pane(mut s, "project", "browser:notes", mut cmds)
+    assert !browser_open(s)
+    let generation = s.generation
+    open_browser(mut s, generation, "browser:notes")
+    assert browser_open(s) && s.browser.visit == 2
+}
+
+test "a browser waiting for a native surface never borrows a changed origin" {
+    let s = browser_fixture()
+    let generation = s.generation
+    open_browser(mut s, generation, "browser:notes")
+    s.browser.link = "https://example.test/notes"
+    s.navigation.workspaces[0].tabs[0].detail = "https://other.test"
+    s.browser.reconcile(s.navigation, true)
+    assert !browser_open(s) && s.browser.link.is_empty() && s.browser.pending is .None
+    assert s.browser.pages.is_empty() && s.browser.closing.is_empty()
+}
+
+test "browser visit capacity protects existing pages and frees a slot only after close" {
+    let s = browser_in_use()
+    for i in 1..BROWSER_LIMIT {
+        let id = "browser:${i}"
+        let tab = Tab { id: id.clone(), kind: "browser", title: "Private Browser" }
+        let index = s.navigation.workspaces[0].tabs.len()
+        s.navigation.workspaces[0].tabs.push(move tab)
+        show_workspace(mut s, 0, .Some(index))
+        let generation = s.generation
+        open_browser(mut s, generation, id)
+        assert browser_open(s)
+        s.browser.presented()
+    }
+    assert !can_start_browser(s) && browser_open(s)
+    show_workspace(mut s, 0, .Some(0))
+    assert browser_open(s) && s.browser.visit == 1
+    let count = s.navigation.workspaces[0].tabs.len()
+    let link = ResolvedWorkspaceLink { intent: .InApp, token: "visit", title: "Info", origin: "https://site.test", address: "https://site.test/help" }
+    assert !visit_private_tab(mut s, link)
+    assert s.navigation.workspaces[0].tabs.len() == count && s.browser.visit == 1
+    show_workspace(mut s, 0, .Some(1))
+    let generation = s.generation
+    open_browser(mut s, generation, "browser:help")
+    assert !browser_open(s) && s.browser.pages.len() == BROWSER_LIMIT && s.browser.closing.is_empty()
+    s.browser.forget("project", "browser:notes")
+    assert can_start_browser(s)
+    open_browser(mut s, generation, "browser:help")
+    assert browser_open(s) && s.browser.visit == BROWSER_LIMIT + 1
+}
+
+test "browser close from a native toolbar survives a tab switch before sync" {
+    let s = browser_in_use()
+    show_workspace(mut s, 0, .Some(1))
+    let generation = s.generation
+    open_browser(mut s, generation, "browser:help")
+    s.browser.presented()
+    s.browser.closed(1)
+    assert s.browser.pages.len() == 1 && s.browser.pages[0].visit == 2
+    assert s.browser.closing.len() == 1 && s.browser.closing[0] == 1
+    assert browser_open(s) && s.browser.shown == 2
+    s.browser.closed(2)
+    assert !browser_open(s) && s.browser.shown == 0 && s.browser.pages.is_empty()
+}
+
+test "browser close window clears loaded pages and pending requests across reopening" {
+    let s = browser_in_use()
+    show_workspace(mut s, 0, .Some(1))
+    let generation = s.generation
+    open_browser(mut s, generation, "browser:help")
+    s.browser.link = "https://example.test/unsaved"
+    s.browser.reset()
+    assert !browser_open(s) && s.browser.shown == 0 && s.browser.pages.is_empty()
+    assert s.browser.link.is_empty() && s.browser.pending is .None
+    show_workspace(mut s, 0, .Some(0))
+    assert !browser_open(s)
+    let next = s.generation
+    open_browser(mut s, next, "browser:notes")
+    assert browser_open(s) && s.browser.visit == 3
+}
+
+test "private browser history stays bounded without dropping saved browser entries" {
+    let s = browser_fixture()
+    let w = s.navigation.workspaces[0].clone()
+    let saved = w.tabs[0].clone()
+    remember_pane(mut w, saved, 0, "")
+    w.tabs.clear()
+    for n in 0..180 {
+        let tab = Tab { id: "browser:private:${n}", kind: "browser", title: "Private Browser" }
+        w.tabs.push(tab.clone())
+        s.navigation.workspaces[0] = w.clone()
+        assert can_close_tab(s, 0, 0)
+        w.tabs.clear()
+        remember_pane(mut w, tab, 0, "")
+    }
+    assert w.closed.len() == 21 && !w.closed[0].recent && w.closed[0].tab.id == saved.id
+    assert w.closed[1].tab.id == "browser:private:160" && w.closed[20].tab.id == "browser:private:179"
+}
+
+test "browser sidebar refresh retires changed pages and ignores older updates" {
+    let s = browser_in_use()
+    s.sidebar = false
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    s.pulse.last = 1
+    s.pulse.through = 5
+    let _ = sidebar_tick(mut s, requests, replies, 3001)
+    assert requests.try_recv() is .Ok(route) && route == "@sidebar"
+    let gone = WorkspaceMarks { id: "project", removed_browsers: ["browser:notes"] }
+    assert replies.try_send(Reply { route: "@sidebar", ok: true, sidebar: [gone.clone()], through: 4 }) is .Ok
+    assert !sidebar_tick(mut s, requests, replies, 3002)
+    assert browser_open(s)
+    s.pulse.pending = true
+    assert replies.try_send(Reply { route: "@sidebar", ok: true, sidebar: [move gone], through: 6 }) is .Ok
+    assert sidebar_tick(mut s, requests, replies, 3003)
+    assert !browser_open(s) && s.browser.pages.is_empty() && s.browser.closing.len() == 1
+    let generation = s.generation
+    open_browser(mut s, generation, "browser:notes")
+    assert !browser_open(s)
+    show_workspace(mut s, 0, .Some(1))
+    let next = s.generation
+    open_browser(mut s, next, "browser:help")
+    assert browser_open(s)
+    s.browser.presented()
+    s.pulse.pending = true
+    let archived = WorkspaceMarks { id: "project", browser_disabled: true }
+    assert replies.try_send(Reply { route: "@sidebar", ok: true, sidebar: [move archived], through: 7 }) is .Ok
+    assert sidebar_tick(mut s, requests, replies, 3004)
+    assert !can_start_browser(s) && !browser_open(s) && s.browser.pages.is_empty()
+}

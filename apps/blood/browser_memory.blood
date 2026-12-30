@@ -1,0 +1,93 @@
+namespace codevisor
+
+const BROWSER_LIMIT: u64 = 16
+
+struct BrowserVisit {
+    visit: u64
+    owner: PaneOwner
+}
+
+fn browser_access(s: State) -> bool {
+    !s.demonstration && !browsing(s) && s.navigation.browser_access && s.settings.server.connected && s.html.enabled
+}
+
+fn BrowserPane.retire(mut b: BrowserPane, index: u64) {
+    let page = b.pages.remove(index) catch { NotFound {} => return }
+    b.closing.push(page.visit)
+    if b.shown == page.visit { b.shown = 0 }
+    if b.visit == page.visit { b.dismiss() }
+}
+
+fn BrowserPane.reset(mut b: BrowserPane) {
+    b = BrowserPane { serial: b.serial }
+}
+
+fn BrowserPane.closed(mut b: BrowserPane, visit: u64) {
+    for i in 0..b.pages.len() {
+        if b.pages[i].visit == visit {
+            b.retire(i)
+            return
+        }
+    }
+    b.closing.push(visit)
+}
+
+fn BrowserPane.forget(mut b: BrowserPane, workspace: str, tab: str) {
+    let i = b.pages.len()
+    while i > 0 {
+        i -= 1
+        let owner = b.pages[i].owner
+        if owner.workspace == workspace && (tab.is_empty() || owner.tab == tab) { b.retire(i) }
+    }
+    if b.pending is .Some(owner) && owner.workspace == workspace && (tab.is_empty() || owner.tab == tab) {
+        b.dismiss()
+    }
+}
+
+fn BrowserPane.reconcile(mut b: BrowserPane, nav: Navigation, allowed: bool) {
+    let i = b.pages.len()
+    while i > 0 {
+        i -= 1
+        if !allowed || !b.pages[i].owner.valid(nav) { b.retire(i) }
+    }
+    if !allowed || (b.pending is .Some(owner) && !owner.valid(nav)) { b.dismiss() }
+}
+
+fn resume_browser(mut s: State) {
+    if s.browser.pages.is_empty() { return }
+    let allowed = browser_access(s)
+    s.browser.reconcile(s.navigation, allowed)
+    let .Some(i) = s.workspace else { return }
+    let id = browser_id(s).to_owned()
+    if id.is_empty() { return }
+    let workspace = s.navigation.workspaces[i].id
+    for page in s.browser.pages {
+        if page.owner.workspace == workspace && page.owner.tab == id {
+            s.browser.visit = page.visit
+            s.browser.opening = id.clone()
+            s.browser.generation = s.generation
+            s.browser.attached = true
+            return
+        }
+    }
+}
+
+fn BrowserPane.presented(mut b: BrowserPane) {
+    if b.pending is .Some(owner) {
+        b.pages.push(BrowserVisit { visit: b.visit, owner: owner.clone() })
+        b.pending = .None
+    }
+    b.attached = true
+    b.shown = b.visit
+}
+
+fn BrowserPane.park(mut b: BrowserPane, host: u64) needs { HtmlHost } {
+    if b.shown == 0 { return }
+    HtmlHost.park_browser(host, b.shown)
+    b.shown = 0
+}
+
+fn BrowserPane.flush(mut b: BrowserPane, host: u64) needs { HtmlHost } {
+    for visit in b.closing { HtmlHost.drop_browser(host, visit) }
+    b.closing.clear()
+}

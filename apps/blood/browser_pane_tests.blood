@@ -1,6 +1,6 @@
 namespace codevisor
 
-priv fn browser_fixture() -> State {
+fn browser_fixture() -> State {
     let tab = Tab { id: "browser:notes", title: "Notes", detail: "https://example.test", kind: "browser" }
     let workspace = Workspace { id: "project", name: "Status", project: "App", tabs: [move tab] }
     let navigation = Navigation { workspaces: [move workspace], connection: "interactive", browser_access: true }

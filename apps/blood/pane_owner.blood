@@ -1,0 +1,51 @@
+namespace codevisor
+
+struct PaneOwner {
+    workspace: str
+    tab: str
+    kind: str
+    project: str
+    group: str
+    home: str
+    home_folder: str
+    folder: str
+    detail: str
+    machine: str
+    connection: str
+    checkout: str
+}
+
+priv fn pane_home_id(w: Workspace) -> view str from { w } {
+    if w.home is .Some(home) { return home.id }
+    ""
+}
+
+priv fn pane_home_folder(w: Workspace) -> view str from { w } {
+    if w.home is .Some(home) { return home.folder }
+    ""
+}
+
+fn pane_owner(nav: Navigation, i: u64, j: u64) -> PaneOwner {
+    let w = nav.workspaces[i]
+    let tab = w.tabs[j]
+    PaneOwner {
+        workspace: w.id.clone(), tab: tab.id.clone(), kind: tab.kind.clone(),
+        project: w.group_project.clone(), group: w.project_group.clone(), home: pane_home_id(w).to_owned(),
+        home_folder: pane_home_folder(w).to_owned(), folder: tab.folder.clone(), detail: tab.detail.clone(), machine: nav.machine.clone(),
+        connection: nav.connection.clone(), checkout: nav.checkout.clone()
+    }
+}
+
+fn PaneOwner.valid(owner: PaneOwner, nav: Navigation) -> bool {
+    if owner.workspace.is_empty() || owner.tab.is_empty() || owner.machine != nav.machine ||
+        owner.connection != nav.connection || owner.checkout != nav.checkout { return false }
+    let .Some(stop) = workspace_stop(nav, owner.workspace, .Some(owner.tab.clone()), false) else { return false }
+    let .Some(i) = stop.workspace else { return false }
+    let .Some(j) = stop.tab else { return false }
+    let w = nav.workspaces[i]
+    let tab = w.tabs[j]
+    if owner.kind == "browser" && (w.browser_disabled || tab.browser_disabled) { return false }
+    if tab.unsupported || w.archived || w.group_project != owner.project || w.project_group != owner.group ||
+        pane_home_id(w) != owner.home || pane_home_folder(w) != owner.home_folder || owner.home == owner.tab { return false }
+    tab.kind == owner.kind && tab.folder == owner.folder && tab.detail == owner.detail
+}
