@@ -36,7 +36,14 @@ export function chatOptions(page) {
     const selected = publicField(session, raw, field)
     if (!selected) continue
     if (field.role === "model") result.model = selected
-    else result.parameters.push(selected)
+    else {
+      if (
+        selected.options.length > 1 &&
+        selected.options.some((choice) => choice.id === "persistent")
+      )
+        selected.persistent = true
+      result.parameters.push(selected)
+    }
   }
   for (const field of availableParameters(fields)) {
     const raw = fields.find((row) => row?.id === field.field)

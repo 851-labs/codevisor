@@ -14,6 +14,7 @@ namespace codevisor
     generation: u64
     caret: u64
     ticket: ui.Id
+    config: ui.Id
 }
 
 @derive(Copy) struct SkillCursor {
@@ -95,7 +96,8 @@ fn skill_menu(s: State, index: u64, room: f32) -> Option<SkillMenu> {
     if !selection_empty(p.selection) { return .None }
     let caret = p.selection.caret
     let .Some(start) = skill_start(p.value(), caret) else { return .None }
-    let key = SkillKey { draft: index, generation: s.generation, revision: p.revision(), caret, ticket: ui.key(page.ticket) }
+    let config = if page.config is .Some(options) { ui.key(options.ticket) } else { ui.Id.none() }
+    let key = SkillKey { config, draft: index, generation: s.generation, revision: p.revision(), caret, ticket: ui.key(page.ticket) }
     let cursor = SkillCursor { key, selected: 0 }
     if draft.skills is .Some(saved) && saved.key == key {
         if saved.hidden { return .None }
@@ -125,6 +127,10 @@ fn use_skill(mut s: State, key: SkillKey, action: SkillAction, mut cmds: ui.Cmds
             for j in menu.matches {
                 if page.skills[j].invocation == invocation {
                     if page.skills[j].command {
+                        if invocation == "/persistent" {
+                            choose_persistent(mut s, i, key.caret, mut cmds)
+                            return
+                        }
                         if invocation == "/goal" {
                             choose_goal_command(mut s, i, key.caret, mut cmds)
                             return
