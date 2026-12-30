@@ -22,7 +22,7 @@ test "message selection drags from a link across styles and paragraphs and leave
         app.select_span(guide.x + 0.2, guide.y + 5.0, last.right() - 0.2, last.y + 5.0)
         assert app.state.reader.wanted == "chat" && app.state.tab is .None
         assert selected_message(app.state) == "Guide and plants.\n\nGrow them."
-        assert app.state.picked.mark is .Some(mark) && mark.hits.len() == 2
+        assert app.state.picked.marks[0] is .Some(mark) && mark.hits.len() == 2
         assert app.scene.slab.v.decl.paints.any({ p => is_passage_mark(p.mark) })
         app.input(.Key { key: .Escape })
         assert selected_message(app.state).is_empty()
@@ -40,7 +40,7 @@ test "message selection across a table and fence copies visible cells and litera
         let code = app.rect(root.index(1).child("code").child("source").index(0))
         app.select_span(code.right() - 5.0, code.y + 6.0, first.x + 0.2, first.y + 4.0)
         assert selected_message(app.state) == "First\tSecond\nView\t42\n\n  let x = 42"
-        assert app.state.picked.mark is .Some(mark) && mark.hits.len() == 5
+        assert app.state.picked.marks[0] is .Some(mark) && mark.hits.len() == 5
     }
 }
 

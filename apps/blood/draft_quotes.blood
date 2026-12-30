@@ -16,17 +16,39 @@ fn Prompt.quoted_bytes(p: Prompt) -> u64 {
     size
 }
 
+fn quote_overhead(user: bool) -> u64 {
+    if user { 94u64 } else { 99u64 }
+}
+
+fn can_restore_request(field: Prompt, request: Submission) -> bool {
+    if !restorable(field, request.text, request.files) || field.quotes.len() + request.quotes.len() > 8 { return false }
+    let bytes = field.quoted_bytes()
+    for quote in request.quotes { bytes += quote.excerpt.len() }
+    bytes <= 4096
+}
+
+fn restore_request(mut field: Prompt, request: Submission) {
+    restore_attachments(mut field, request.text, request.files)
+    if request.quotes.is_empty() { return }
+    let quotes = request.quotes.clone()
+    for extra in field.quotes { quotes.push(extra.clone()) }
+    field.quotes = move quotes
+    field.epoch += 1
+    field.recall = .None
+    field.lead = 0
+}
+
 fn Prompt.prompt_bytes(p: Prompt) -> u64 {
     if p.quotes.is_empty() { return p.doc.len() }
     let size = p.quoted_bytes() + p.quotes.len() - 1
     if !std.text.trim(p.value()).is_empty() { size += p.doc.len() + 2 }
-    for quote in p.quotes { size += if quote.user { 94u64 } else { 99u64 } }
+    for quote in p.quotes { size += quote_overhead(quote.user) }
     size
 }
 
 fn fresh_quotes(field: Prompt, page: Reply) -> bool {
     if field.quotes.is_empty() { return true }
-    if page.history_key.is_empty() || page.follow_up() { return false }
+    if page.history_key.is_empty() { return false }
     for quote in field.quotes {
         if page.history_key != quote.history { return false }
         let matches = false

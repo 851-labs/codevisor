@@ -93,12 +93,12 @@ fn recover_queued(mut s: State, index: u64, slot: u64, dismiss: bool, mut cmds: 
     }
     if pending.progress != .Edited && pending.progress != .Withdrawn { return }
     let request = pending.request
-    if !dismiss && (s.drafts[index].editing is .Some || !restorable(s.drafts[index].field, request.text, request.files) || preparing_files(s, .Some(index))) { return }
+    if !dismiss && (s.drafts[index].editing is .Some || !can_restore_request(s.drafts[index].field, request) || preparing_files(s, .Some(index))) { return }
     let restored = s.drafts[index].queued.remove(slot) catch { NotFound {} => return }
     if dismiss {
         for id in restored.request.files { free_attachment(mut s.attachments, id) }
     } else {
-        restore_attachments(mut s.drafts[index].field, restored.request.text, restored.request.files)
+        restore_request(mut s.drafts[index].field, restored.request)
     }
     s.reader.refresh = true
     focus_edit(mut cmds, draft_id(.Some(index)))

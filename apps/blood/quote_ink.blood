@@ -19,8 +19,8 @@ fn passage(h: Highlight, block: u64, part: u64) -> Option<Passage> {
 
 fn answer_passage(s: State, owner: ui.Id, row: Option<u64>, block: u64, part: u64) -> Option<Passage> {
     let .Some(i) = row else { return .None }
-    if s.picked.mark is .Some(selection) && !selection.user && s.reader.reply is .Some(page) &&
-       i < page.lines.len() && owner == page.lines[i].answer_owner(page.route, i) && picked_line(s, page.lines[i], page.route, i) {
+    if s.reader.reply is .Some(page) && i < page.lines.len() && owner == page.lines[i].answer_owner(page.route, i) &&
+       picked_index(s, page.lines[i], page.route, i) is .Some(k) && s.picked.marks[k] is .Some(selection) && !selection.user {
         return passage(selection, block, part)
     }
     let .Some(h) = s.highlight else { return .None }

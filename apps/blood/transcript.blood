@@ -59,9 +59,9 @@ fn message_row(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: str
         }
         return
     }
-    if picked_line(s, line, route, row) {
-        if valid_marks(line) { quoted_bubble(colors, mut v, line, width, route, row, s.picked.mark, history_key) }
-        else { user_bubble(colors, mut v, line.text, width, s.picked.mark) }
+    if picked_index(s, line, route, row) is .Some(k) {
+        if valid_marks(line) { quoted_bubble(colors, mut v, line, width, route, row, s.picked.marks[k], history_key) }
+        else { user_bubble(colors, mut v, line.text, width, s.picked.marks[k]) }
     } else if quoted_line(s, line, route) {
         if valid_marks(line) { quoted_bubble(colors, mut v, line, width, route, row, s.highlight, history_key) }
         else { user_bubble(colors, mut v, line.text, width, s.highlight) }
@@ -103,7 +103,7 @@ fn cached_answer(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: s
             if active != 0 { stamp = ui.stamp_mix(stamp, ui.stamp_mix(s.generation, s.find.visit)) }
         }
     }
-    if picked_line(s, line, route, row) {
+    if picked_index(s, line, route, row) is .Some {
         stamp = ui.stamp_mix(stamp, s.picked.stamp)
         search = .Some(row)
     } else if s.highlight is .Some(h) && quoted_line(s, line, route) {

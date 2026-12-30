@@ -1,0 +1,225 @@
+namespace codevisor
+
+priv fn SidebarTest.pick_rect(app: SidebarTest, row: u64) -> ui.Rect {
+    let .Some(page) = app.state.reader.reply else { assert false; return ui.Rect.zero() }
+    let area = message_area(page, row, app.state.bots)
+    if page.lines[row].user { return app.rect(area.body.child("body-0-0")) }
+    let decl = app.scene.slab.v.decl
+    let .Some(node) = decl.find(area.body) else { assert false; return ui.Rect.zero() }
+    for i in node.to_u64()..decl.end[node.to_u64()].to_u64() {
+        if decl.text_len[i] > 0 { return app.rect(decl.id[i]) }
+    }
+    assert false
+    ui.Rect.zero()
+}
+
+priv fn SidebarTest.append_followup(mut app: SidebarTest) {
+    let .Some(page) = std.mem.replace(mut app.state.reader.reply, .None) else { assert false; return }
+    page.lines.push(Line { user: true, position: 3, message: "ab199fc3-be80-41d6-938d-b45967527eb1", text: "Add two 🌱 seeds." })
+    page.cursor += 1
+    app.state.reader.reply = .Some(move page)
+    app.scene.invalidate()
+    app.redraw()
+}
+
+priv fn SidebarTest.files_to_green(mut app: SidebarTest) needs { ui.WindowHost } {
+    let a = app.pick_rect(0)
+    let b = app.pick_rect(1)
+    app.select_span(a.x + 0.2, a.y + 4.0, b.right() - 0.2, b.y + 4.0)
+    assert selected_message(app.state) == "Which file?\n\nGreen"
+}
+
+test "message selection crosses three messages in either direction and copies visible text in order" {
+    provide { ui.WindowHost } {
+        for forward in [true, false] {
+            let app = quote_draft_scene()
+            app.append_followup()
+            let a = app.pick_rect(0)
+            let b = app.pick_rect(2)
+            let .Some(page) = app.state.reader.reply else { assert false; return }
+            let first = message_area(page, 0, false).body.child("body-0-0")
+            let font = app.style(first).font
+            let x = a.x + app.scene.slab.v.measure_text("Which ", font)
+            let end = b.x + app.scene.slab.v.measure_text("Add two 🌱", font)
+            if forward { app.select_span(x, a.y + 6.0, end, b.y + 6.0) }
+            else { app.select_span(end, b.y + 6.0, x, a.y + 6.0) }
+            assert selected_message(app.state) == "file?\n\nGreen plants.\n\nAdd two 🌱"
+            assert app.state.picked.marks.len() == 3
+            let action = app.rect(kit.touch_id(ui.key("root").child("quote-action").child("add")))
+            if forward { assert action.y >= b.bottom() }
+            else { assert action.bottom() <= a.y || action.y >= a.bottom() }
+            for mark in app.state.picked.marks { assert mark is .Some }
+            let mid = app.pick_rect(1)
+            let menu = MessageMenu { x: mid.x + 2.0, y: mid.y + 3.0, generation: app.state.generation, text: "Green plants." }
+            assert context_selected(app.state, mut app.scene, 0, menu)
+            menu.x = a.x + 2.0
+            menu.y = a.y + 6.0
+            assert !context_selected(app.state, mut app.scene, 0, menu)
+            app.input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+            assert selected_message(app.state) == "Which file?\n\nGreen plants.\n\nAdd two 🌱 seeds."
+            app.input(.Key { key: .Escape })
+            assert selected_message(app.state).is_empty()
+        }
+    }
+}
+
+test "message selection Shift extends a caret across messages and dragging back removes extra highlights" {
+    provide { ui.WindowHost } {
+        let app = quote_draft_scene()
+        app.append_followup()
+        let a = app.pick_rect(0)
+        let b = app.pick_rect(1)
+        let c = app.pick_rect(2)
+        app.select_event(ui.engine.EV_DOWN, b.x + 0.2, b.y + 5.0)
+        app.select_event(ui.engine.EV_UP, b.x + 0.2, b.y + 5.0)
+        let mods = ui.engine.mac_mod_bits(ui.Mods { shift: true })
+        app.select_event(ui.engine.EV_DOWN, c.right() - 0.2, c.y + 6.0, 1000000000, mods)
+        assert selected_message(app.state) == "Green plants.\n\nAdd two 🌱 seeds."
+        app.select_event(ui.engine.EV_MOVE, a.x + 0.2, a.y + 6.0)
+        assert selected_message(app.state) == "Which file?"
+        app.select_event(ui.engine.EV_UP, b.right() - 0.2, b.y + 5.0)
+        assert selected_message(app.state) == "Green"
+        assert app.state.picked.marks.len() == 1
+    }
+}
+
+test "message selection Add to Chat keeps two excerpts attached to their own authors" {
+    provide { ui.WindowHost } {
+        let app = quote_draft_scene()
+        app.state.drafts[0].field.insert("Could you expand?")
+        app.redraw()
+        app.files_to_green()
+        let button = app.rect(kit.touch_id(ui.key("root").child("quote-action").child("add")))
+        assert button.y >= app.pick_rect(1).bottom()
+        app.add_selected(2)
+        assert app.state.drafts[0].field.value() == "Could you expand?"
+        assert selected_message(app.state).is_empty()
+        app.input(.Key { key: .Enter })
+        let .Some(out) = app.state.drafts[0].delivery else { assert false; return }
+        let quotes = out.request.quotes
+        assert quotes.len() == 2 && quotes[0].user && !quotes[1].user
+        assert quotes[0].position == 1 && quotes[0].excerpt == "Which file?"
+        assert quotes[1].position == 2 && quotes[1].excerpt == "Green"
+        assert quotes[0].message == "df30dcb7-b212-4b35-a2bd-51e35d42ed13"
+        assert quotes[1].message == "c69e31ab-e582-4efb-9b49-fa44d8f96209"
+        assert quoted_preview(out.request) == "“Which file?”\n“Green”\n\nCould you expand?"
+    }
+}
+
+test "message selection survives a history prepend but rejects an edited or replaced source" {
+    provide { ui.WindowHost } {
+        let app = quote_draft_scene()
+        app.files_to_green()
+        let .Some(stamp) = draft_quote_token(app.state) else { assert false; return }
+        let .Some(page) = std.mem.replace(mut app.state.reader.reply, .None) else { assert false; return }
+        let first = page.lines.remove(0) catch { NotFound {} => { assert false; return } }
+        let last = page.lines.remove(0) catch { NotFound {} => { assert false; return } }
+        page.lines.push(Line { position: 0, message: "earlier", text: "Earlier", user: false })
+        page.lines.push(move first)
+        page.lines.push(move last)
+        app.state.reader.reply = .Some(move page)
+        app.scene.invalidate()
+        app.redraw()
+        assert selected_message(app.state) == "Which file?\n\nGreen"
+        assert draft_quote_token(app.state) == .Some(stamp)
+        let .Some(changed) = std.mem.replace(mut app.state.reader.reply, .None) else { assert false; return }
+        changed.lines[2].text = "Other plants."
+        app.state.reader.reply = .Some(move changed)
+        assert selected_message(app.state).is_empty()
+        assert draft_quote_token(app.state) is .None
+        let _ = on(mut app.state, .AddQuote { stamp }, ui.Cmds.new<Msg>())
+        assert app.state.drafts[0].field.quotes.is_empty()
+        selection_frame(mut app.state, mut app.scene, 0, 30000000)
+        assert app.state.picked.range is .None
+    }
+}
+
+test "message selection keeps Copy but refuses partial addition when the quote limit would be exceeded" {
+    provide { ui.WindowHost } {
+        let app = quote_draft_scene()
+        app.files_to_green()
+        let .Some(stamp) = draft_quote_token(app.state) else { assert false; return }
+        for i in 0..7 {
+            app.state.drafts[0].field.quotes.push(DraftQuote {
+                history: "history", message: "df30dcb7-b212-4b35-a2bd-51e35d42ed13", user: true, position: 1, excerpt: "Which"
+            })
+        }
+        assert draft_quote_token(app.state) is .None
+        let _ = on(mut app.state, .AddQuote { stamp }, ui.Cmds.new<Msg>())
+        assert app.state.drafts[0].field.quotes.len() == 7
+        assert selected_message(app.state) == "Which file?\n\nGreen"
+    }
+}
+
+test "message selection quotes travel with Queue and Steer and return on withdrawal ahead of new edits" {
+    provide { ui.WindowHost } {
+        for steer in [false, true] {
+            let app = quote_draft_scene()
+            let .Some(page) = std.mem.replace(mut app.state.reader.reply, .None) else { assert false; return }
+            page.following = true
+            page.can_steer = steer
+            page.queue_ticket = "follow"
+            page.ticket = ""
+            page.lines.push(Line { user: false, position: 3, message: "stream", text: "In progress", streaming: true })
+            app.state.reader.reply = .Some(move page)
+            app.scene.invalidate()
+            app.redraw()
+            app.files_to_green()
+            app.add_selected(2)
+            app.input(.Commit { text: "Start here." })
+            app.input(.Key { key: .Enter })
+            let .Some(out) = std.mem.replace(mut app.state.drafts[0].delivery, .None) else { assert false; return }
+            assert out.request.quotes.len() == 2 && out.request.ticket == "follow"
+            let mode = if steer { "steer" } else { "queue" }
+            assert out.request.delivery == mode
+            out.progress = .Withdrawn
+            app.state.drafts[0].queued.push(move out)
+            app.state.flight = .None
+            app.state.drafts[0].field.insert("New paragraph.")
+            app.files_to_green()
+            app.add_selected(2)
+            let commands = ui.Cmds.new<Msg>()
+            recover_queued(mut app.state, 0, 0, false, mut commands)
+            assert app.state.drafts[0].queued.is_empty()
+            let p = app.state.drafts[0].field
+            assert p.value() == "Start here.\nNew paragraph."
+            assert p.quotes.len() == 4 && p.quotes[0] == p.quotes[2] && p.quotes[3] == p.quotes[1]
+            assert p.quotes[0].user && !p.quotes[1].user
+        }
+    }
+}
+
+test "message selection autoscroll crosses new messages without moving the pointer" {
+    provide { ui.WindowHost } {
+        let app = quote_draft_scene()
+        let .Some(page) = std.mem.replace(mut app.state.reader.reply, .None) else { assert false; return }
+        for i in 3..62 {
+            page.lines.push(Line { user: false, message: "note-${i}", position: i, text: "Report ${i}." })
+        }
+        app.state.reader.reply = .Some(move page)
+        app.scene.invalidate()
+        app.redraw()
+        let port = history_id("home")
+        let viewport = chat_viewport(app.state, app.scene, app.rect(port))
+        let first = app.pick_rect(1)
+        let x = first.x + 0.2
+        let y = viewport.bottom() + 12.0
+        app.select_event(ui.engine.EV_DOWN, x, first.y + 5.0)
+        app.select_event(ui.engine.EV_MOVE, x + 88.0, y)
+        let start = selected_message(app.state).len()
+        assert start > 0
+        for i in 1..64 {
+            selection_frame(mut app.state, mut app.scene, 0, i * 16000000)
+            app.redraw()
+        }
+        let moved = app.scene.scroll_of(port)
+        assert moved > 450.0
+        app.select_event(ui.engine.EV_UP, x + 88.0, y)
+        let result = selected_message(app.state)
+        assert result.starts_with("Green plants.\n\nReport 3.")
+        assert result.len() > start + 40 && result.contains("Report 14.")
+        assert draft_quote_token(app.state) is .None
+        selection_frame(mut app.state, mut app.scene, 0, 1100000000)
+        assert app.scene.scroll_of(port) == moved
+    }
+}

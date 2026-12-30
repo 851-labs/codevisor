@@ -333,7 +333,8 @@ export class Delivery {
     const entry = this.#latest.get(session)
     if (!entry || (!entry.bot && !validId(session)) || ticket !== entry.ticket) return "blocked"
     const skill = leadingSkill(request.text, entry.skills)
-    const allowQuotes = !!entry.target && !entry.bot && typeof this.#quoteText === "function"
+    const allowQuotes =
+      !!(entry.target || entry.turn) && !entry.bot && typeof this.#quoteText === "function"
     const prompt = promptInput(request, skill, allowQuotes)
     if (!prompt) return "blocked"
     if (entry.bot && Buffer.byteLength(prompt.text) > botPromptBytes) return "blocked"

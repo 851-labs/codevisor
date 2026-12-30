@@ -243,8 +243,8 @@ fn bot_message(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: str
                 let note = v.style(ui.Style { font, color: .Some(ink(s.colors.secondary_label)) })
                 v.text_box("notice", line.text, .Hug, .Hug, note)
             } else if line.user {
-                if picked_line(s, line, route, row) {
-                    user_bubble(bot_outgoing_palette(s.colors.dark), mut v, line.text, width, s.picked.mark)
+                if picked_index(s, line, route, row) is .Some(k) {
+                    user_bubble(bot_outgoing_palette(s.colors.dark), mut v, line.text, width, s.picked.marks[k])
                 } else { v.memo2("outgoing", line.text, (width, s.colors.dark), outgoing_bot_text) }
             } else {
                 let room = std.num.max(1.0, width - 64.0)
