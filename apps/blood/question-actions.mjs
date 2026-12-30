@@ -105,6 +105,7 @@ export function questionActions({ routes, delivery, check, post }) {
     }
     if (
       !request.wire.command &&
+      !request.wire.edits &&
       unchanged &&
       !attempt &&
       (same || prior.request.extendsRequest(page))

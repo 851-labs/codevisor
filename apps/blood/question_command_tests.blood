@@ -51,9 +51,9 @@ test "command approval Return and ordinary question controls never authorize a c
     assert s.answer is .None && s.drafts[0].question.is_selected(0, 0)
     let revision = s.drafts[0].question.revision
     approval_input(mut s, .Pick { index: 2 })
-    approval_input(mut s, .ConfirmCommand { index: 0, revision })
+    approval_input(mut s, .ConfirmApproval { index: 0, revision })
     assert s.answer is .None && s.drafts[0].question.is_selected(0, 2)
-    approval_input(mut s, .ConfirmCommand { index: 2, revision })
+    approval_input(mut s, .ConfirmApproval { index: 2, revision })
     assert s.answer is .None
 }
 
@@ -64,7 +64,7 @@ test "command approval transmits only the explicitly confirmed provider decision
         approval_input(mut s, .Pick { index: i })
         assert s.answer is .None
         let revision = s.drafts[0].question.revision
-        approval_input(mut s, .ConfirmCommand { index: i, revision })
+        approval_input(mut s, .ConfirmApproval { index: i, revision })
         let .Some(job) = s.answer else { assert false; return }
         let label = labels[i]
         assert job.payload == "{\"ticket\":\"cmd\",\"decision\":\"${label}\"}"
@@ -92,9 +92,69 @@ test "command approval is unavailable in read-only sessions and ordinary questio
     let s = approval_chat()
     s.navigation.connection = "read-only"
     approval_input(mut s, .Pick { index: 0 })
-    approval_input(mut s, .ConfirmCommand { index: 0, revision: 1 })
+    approval_input(mut s, .ConfirmApproval { index: 0, revision: 1 })
     assert s.answer is .None && !s.drafts[0].question.unsaved()
     let draft = QuestionDraft.new(question_fixture())
     draft.toggle("one", 0, 0)
     assert draft.decision(0) is .None
+}
+
+priv fn edit_request() -> PromptQuestion {
+    let item = PromptQuestionItem {
+        header: "Edits", question: "Allow these file edits?", multi_select: false, allows_other: false
+        options: [PromptQuestionOption { label: "Allow", hint: "" }, PromptQuestionOption { label: "Deny", hint: "" }]
+    }
+    PromptQuestion { ticket: "cmd", edits: true, message: "Editing Sidebar.swift +2 more", questions: [move item] }
+}
+
+test "Codex file edit approval requires exactly two decisions and never grants session access" {
+    let request = edit_request()
+    assert QuestionDraft.new(request).page_count() == 1
+    request.command = true
+    assert QuestionDraft.new(request).page_count() == 0
+    request.command = false
+    request.questions[0].options[1].label = "Allow for session"
+    assert QuestionDraft.new(request).page_count() == 0
+    request.questions[0].options[1].label = "Deny"
+    request.message = ""
+    assert QuestionDraft.new(request).page_count() == 0
+    request.message = "Editing Sidebar.swift"
+    request.questions[0].header = "Command"
+    assert QuestionDraft.new(request).page_count() == 0
+}
+
+test "Codex file edit approval holds Return and requires a fresh confirmation for the selected choice" {
+    let labels: Vec<str> = ["Allow", "Deny"]
+    for i in 0..2u64 {
+        let s = find_fixture(Reply { route: "chat", ok: true, question: .Some(edit_request()), cursor: 9 })
+        sync_questions(mut s)
+        approval_input(mut s, .Enter { index: i })
+        approval_input(mut s, .Submit)
+        approval_input(mut s, .Cancel)
+        assert s.answer is .None && s.drafts[0].question.is_selected(0, i)
+        let old = s.drafts[0].question.revision
+        approval_input(mut s, .ConfirmApproval { index: i, revision: old - 1 })
+        assert s.answer is .None
+        let revision = s.drafts[0].question.revision
+        approval_input(mut s, .ConfirmApproval { index: i, revision })
+        let .Some(job) = s.answer else { assert false; return }
+        let label = labels[i]
+        assert job.payload == "{\"ticket\":\"cmd\",\"decision\":\"${label}\"}"
+    }
+}
+
+test "Codex file edit approval exposes the literal summary without selecting a decision on arrival" {
+    let s = find_fixture(Reply { route: "chat", ok: true, question: .Some(edit_request()), cursor: 9 })
+    sync_questions(mut s)
+    let app = queue_dock_scene(move s, 700.0, 640.0)
+    let draft = app.state.drafts[0].question
+    let card = question_card_id(history_id("chat"), draft)
+    assert app.scene.rect_of(card.child("edits")) is .Some
+    assert app.scene.rect_of(card.child("scope")) is .Some
+    assert app.scene.rect_of(card.child("choices").child("option-2")) is .None
+    for i in 0..2u64 {
+        let id = card.child("choices").child("option-${i}")
+        assert app.scene.rect_of(id) is .Some && app.scene.focused() != id
+        assert !draft.is_selected(0, i) && draft.decision(i) is .None
+    }
 }

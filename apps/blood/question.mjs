@@ -1,8 +1,8 @@
 import { isDeepStrictEqual, types } from "node:util"
 
+import { codexApproval } from "./question-approvals.mjs"
 import { codexAsync } from "./question-async.mjs"
 import {
-  commandText,
   identifier,
   optionalText,
   questionText,
@@ -30,7 +30,7 @@ export function projectQuestion(detail) {
 function offer(source, cursor) {
   const { pending } = source
   const wire = Object.freeze({
-    ...(source.command ? { command: true, message: pending.message } : { message: "" }),
+    ...(source.approval ? { [source.approval]: true, message: pending.message } : { message: "" }),
     ...(codexAsync(pending) && { growing: true }),
     questions: Object.freeze(pending.questions.map(questionPage))
   })
@@ -41,7 +41,9 @@ function offer(source, cursor) {
 
   function answer(detail, action) {
     if (!matches(detail)) return undefined
-    const body = source.command ? commandDecision(action) : translate(pending.questions, action)
+    const body = source.approval
+      ? approvalDecision(pending, action)
+      : translate(pending.questions, action)
     if (!body || !fits(body, maxAnswerBytes)) return undefined
     return { questionId: pending.questionId, body }
   }
@@ -124,14 +126,14 @@ function snapshot(detail) {
   if (!positive(detail.eventCursor)) return undefined
 
   const { session, pendingQuestion: pending } = detail
-  const command = session.actionRequiredKind === "approval"
-  if (command ? !commandRequest(pending, session) : !providerRequest(pending, session))
-    return undefined
+  const review = session.actionRequiredKind === "approval"
+  const approval = review ? approvalRequest(pending, session) : undefined
+  if (review ? !approval : !providerRequest(pending, session)) return undefined
   const owner = questionOwner(detail, pending)
   if (!owner) return undefined
 
   const identity = [...sessionKeys, ...providerKeys].map((key) => session[key])
-  return { identity, owner, pending, command }
+  return { identity, owner, pending, approval }
 }
 
 function eligible(session) {
@@ -228,9 +230,10 @@ function sameQuestion(entry, pending) {
   const { payload } = entry
   if (pending.message !== undefined)
     return (
-      record(payload, commandPayload) &&
+      record(payload, approvalPayload) &&
       payload.message === pending.message &&
-      commandQuestions(payload.questions)
+      approvalQuestions(payload.questions) &&
+      isDeepStrictEqual(payload.questions, pending.questions)
     )
   if (!record(payload, payloadFields)) return false
   return (
@@ -310,41 +313,34 @@ function pageCount(text) {
   return pages + Number(text.length > 0)
 }
 
-const commandPayload = fields("message questions")
-const commandPending = fields("sessionUpdate serverId questionId questions message")
-const decisions = ["Allow", "Allow for session", "Deny"]
-const commandSpec = {
-  id: "approval",
-  header: "Command",
-  question: "Allow this command to run?",
-  allowsOther: false,
-  isApproval: true,
-  options: decisions.map((label) => ({ label }))
-}
+const approvalPayload = fields("message questions")
+const approvalPending = fields("sessionUpdate serverId questionId questions message")
 const decisionFields = fields("decision")
 
-function commandQuestions(questions) {
+function approvalQuestions(questions) {
   if (!list(questions, 1) || !record(questions[0])) return false
   const { options } = questions[0]
-  if (!list(options, 3) || !options.every((option) => record(option, optionFields))) return false
-  return isDeepStrictEqual(questions[0], commandSpec)
+  return list(options, 3) && options.every((option) => record(option, optionFields))
 }
 
-function commandRequest(pending, session) {
-  return (
-    session.harnessId === "codex" &&
-    record(pending, commandPending) &&
-    pending.sessionUpdate === "question" &&
-    pending.serverId === session.serverId &&
-    identifier(pending.questionId) &&
-    uuidV4.test(pending.questionId) &&
-    commandText(pending.message) &&
-    commandQuestions(pending.questions)
+function approvalRequest(pending, session) {
+  if (
+    session.harnessId !== "codex" ||
+    !record(pending, approvalPending) ||
+    pending.sessionUpdate !== "question" ||
+    pending.serverId !== session.serverId ||
+    !identifier(pending.questionId) ||
+    !uuidV4.test(pending.questionId) ||
+    !approvalQuestions(pending.questions)
   )
+    return undefined
+  return codexApproval(pending.questions[0], pending.message)
 }
 
-function commandDecision(action) {
-  if (!record(action, decisionFields) || !decisions.includes(action.decision)) return undefined
+function approvalDecision(pending, action) {
+  if (!record(action, decisionFields)) return undefined
+  if (!pending.questions[0].options.some((option) => option.label === action.decision))
+    return undefined
   return { outcome: "answered", answers: { approval: { answers: [action.decision] } } }
 }
 

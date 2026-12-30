@@ -329,6 +329,8 @@ Blood checks the turn and choices again before sending. If another client answer
 
 For eligible Codex command requests in interactive chats, review the complete command and choose **Allow**, **Allow for session** or **Deny**. Pressing Return on a choice selects it. Confirm your choice separately using the button below it. Session approval can cover later commands. Blood checks that the command, choices and chat still match before sending your decision. Read-only mode hides the command.
 
+For Codex file edits, review the supplied filename summary. The request can cover several files and does not include full paths or a patch. Choose **Allow** or **Deny**, then confirm with **Allow Edits** or **Deny Edits**. The decision applies to that request only. Read-only mode hides the summary.
+
 Use the main Codevisor app for other permissions, setup, paused sessions and requests Blood cannot verify. Blood leaves long, multiline, potentially sensitive or abbreviated command requests there.
 
 To continue a conversation, choose an idle local chat with an established session and a completed or cancelled response. If the workspace list is still catching up to the first reply, Blood keeps checking until both views agree on the connected agent. Enter up to 8 KiB of plain text and press Return or choose Send. Blood rechecks the machine, workspace, checkout, session, configuration and queue before submitting. A draft stays local if the chat is unavailable, requires approval or cannot be verified. Remote machines and general slash commands are unavailable.

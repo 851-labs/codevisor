@@ -37,7 +37,7 @@ fn question_destination(mut anchor: QuestionFocus, s: State, mut scene: ui.Scene
     if anchor.seen != identity {
         anchor.seen = identity
         let field = s.drafts[i].field
-        if !draft.request.command && (focus == draft_id(.Some(i)) || focus == ui.Id.none()) && field.doc.len() == 0 && field.files.is_empty() &&
+        if !draft.request.approval() && (focus == draft_id(.Some(i)) || focus == ui.Id.none()) && field.doc.len() == 0 && field.files.is_empty() &&
             scene.eph.preedit_text().is_empty() && !s.jump_visible {
             let first = if item.options.is_empty() { "other" } else { "option-0" }
             let target = card.child("choices").child(first)
