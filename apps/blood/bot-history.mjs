@@ -15,10 +15,23 @@ export function botRows(route, page) {
   return page.messages
     .toSorted((a, b) => a.sequence - b.sequence)
     .map((message) => ({
+      source: message,
       sequence: message.sequence,
       createdAt: message.createdAt,
-      ...projectLine(message)
+      ...botRowContent(message)
     }))
+}
+
+function botRowContent(message) {
+  const content = projectLine(message)
+  if (
+    message.sender === "user" &&
+    !content.clipped &&
+    !message.attachments?.length &&
+    content.line.text === message.text.replace(/\r\n?/g, "\n")
+  )
+    content.recall = true
+  return content
 }
 
 export function botTimeline(route, rows, now, events, hasMore, following) {

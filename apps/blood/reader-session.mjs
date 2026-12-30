@@ -51,6 +51,7 @@ export function readerSession(
       botForm: client.botForm,
       addProject: client.addProject,
       submit: client.submit,
+      dismissBot: browsing ? undefined : client.dismissBot,
       draft: browsing ? undefined : client.draft,
       selection: client.memory?.change,
       defaults: browsing ? undefined : client.defaults,

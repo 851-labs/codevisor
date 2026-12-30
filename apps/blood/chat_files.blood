@@ -16,14 +16,47 @@ fn answer_files(line: Line) -> bool {
     video_size: u64 = 0
 }
 
+fn bot_media_page(page: Reply) -> bool {
+    let route = page.route
+    route.starts_with("bot:") && route.len() > 4 && !route[4..].contains(":") &&
+        !page.bot_scope.is_empty() && page.thread_title.is_empty() && !page.waiting && page.document is .None
+}
+
+fn bot_media_scope(s: State) -> view str from { s } {
+    if s.demonstration || s.reader.superseded || !idle_bot_home(s) { return "" }
+    let .Some(page) = s.reader.reply else { return "" }
+    if !bot_media_page(page) { return "" }
+    page.bot_scope
+}
+
+fn current_chat_media(s: State, page: Reply) -> bool {
+    if s.reader.superseded || !page.ok || page.archived || page.route.is_empty() || page.route != s.reader.wanted { return false }
+    if s.bots { return !bot_media_scope(s).is_empty() }
+    page.bot_scope.is_empty() && !page.route.starts_with("bot:")
+}
+
+fn chat_media_line(line: Line, bot: bool) -> bool {
+    if !bot { return line.user || answer_files(line) }
+    line.bot_sequence > 0 && !line.message.is_empty() && !line.notice && !line.streaming &&
+        line.marker.is_empty() && line.thread.is_empty() && line.party.is_empty() && line.outgoing.is_empty()
+}
+
+fn bot_media_slot(file: ChatFile, index: u64) -> bool {
+    !file.name.is_empty() && file.id == "file-${index}"
+}
+
 fn movie_chip(s: State, file: ChatFile) -> bool {
-    !s.bots && !s.demonstration && s.lightbox.video_enabled && !file.image && picture_key(file.preview) &&
+    !s.demonstration && s.lightbox.video_enabled && !file.image && picture_key(file.preview) &&
         file.video_format >= 1 && file.video_format <= 3 && file.video_size > 0 && file.video_size <= MOVIE_LIMIT
+}
+
+fn chat_photo(file: ChatFile) -> bool {
+    file.image && file.video_format == 0 && file.video_size == 0
 }
 
 fn preview_chat_file(s: State, file: ChatFile) -> bool {
     if !file.image { return movie_chip(s, file) }
-    file.video_format == 0 && file.video_size == 0 && inline_picture_key(s, file.preview)
+    chat_photo(file) && inline_picture_key(s, file.preview)
 }
 
 struct SentPicture {
@@ -80,17 +113,24 @@ fn known_image(tray: Attachments, route: str, ticket: str, file: ChatFile) -> Op
 }
 
 fn received_files(s: State, route: str, line: Line, width: f32, mut v: ui.View<Msg>) {
-    for file in line.files {
+    let scope = bot_media_scope(s)
+    let active = !scope.is_empty() && route == s.reader.wanted && chat_media_line(line, true)
+    for index in 0..line.files.len() {
+        let file = line.files[index]
+        if s.bots && (!active || !bot_media_slot(file, index)) {
+            user_chip(s.colors, "file-${index}", file.name, width, mut v)
+            continue
+        }
         if known_image(s.attachments, route, line.outgoing, file) is .Some(i) {
             let picture = s.attachments.sent[i]
             let size = attachment_size(picture.width.to_f32(), picture.height.to_f32(), width - 40.0)
             user_image(file.id, file.name, picture.image, size, mut v)
-        } else if file.image && thumbnail_index(s.attachments, route, file.preview) is .Some(j) &&
+        } else if chat_photo(file) && thumbnail_index(s.attachments, route, file.preview, scope) is .Some(j) &&
                   !s.attachments.thumbnails[j].image.is_none() {
             let item = s.attachments.thumbnails[j]
             let size = attachment_size(item.data.width.to_f32(), item.data.height.to_f32(), width - 40.0)
             user_image(file.id, file.name, item.image, size, mut v)
-        } else if !s.bots && !s.demonstration && !file.image && picture_key(file.transfer) {
+        } else if !s.demonstration && !file.image && picture_key(file.transfer) {
             document_chip(s, file, width, mut v)
             continue
         } else {

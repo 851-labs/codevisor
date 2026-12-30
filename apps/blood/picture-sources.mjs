@@ -14,6 +14,7 @@ export function chatPictures(port, signal, verify, inspect, gallery) {
   }
   const pictures = new ChatPictures({
     documents: !!gallery,
+    botMedia: gallery?.botMedia,
     verify,
     inspect,
     download(id, deadline = AbortSignal.timeout(12000)) {

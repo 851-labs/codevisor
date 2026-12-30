@@ -15,6 +15,8 @@ namespace codevisor
 struct Outgoing {
     request: Submission
     progress: Progress = .Sending
+    retiring: bool = false
+    after_bot: u64 = 0
     delivered: str = ""
     opened: Option<LaunchDisplay> = .None
     started: Option<u64> = .None
@@ -24,6 +26,7 @@ struct Outgoing {
 @derive(Copy) struct Flight {
     index: u64
     pending: bool = false
+    series: bool = false
 }
 
 fn Reply.follow_up(page: Reply) -> bool {
@@ -36,13 +39,14 @@ fn Reply.send_ticket(page: Reply) -> str {
 }
 
 fn ready_prompt(s: State, i: u64) -> bool {
-    if s.plan_job is .Some || s.config_job is .Some || s.goal_job is .Some || s.turn_job is .Some || s.queue_job is .Some || browsing(s) || busy_start(s) || s.flight is .Some || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || !editable(s, .Some(i), .None) { return false }
+    if s.plan_job is .Some || s.config_job is .Some || s.goal_job is .Some || s.turn_job is .Some || s.queue_job is .Some || browsing(s) || busy_start(s) || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || !editable(s, .Some(i), .None) { return false }
     let .Some(page) = s.reader.reply else { return false }
+    if s.flight is .Some(f) && (!f.series || !s.bots || f.index != i || page.bot_slots.is_empty()) { return false }
     if page.agent_modes is .Some || s.reader.superseded || s.reader.history_cursor > 0 || page.stopping { return false }
     if page.follow_up() {
         if s.bots || s.demonstration { return false }
     } else {
-        if page.ticket.is_empty() || !page.queue_ticket.is_empty() { return false }
+        if s.drafts[i].next_ticket(page).is_empty() || !page.queue_ticket.is_empty() { return false }
         if !s.bots && (page.updating() || ((s.reader.pending || s.reader.refresh) && s.reader.earlier.is_empty())) { return false }
     }
     let draft = s.drafts[i]
@@ -50,7 +54,7 @@ fn ready_prompt(s: State, i: u64) -> bool {
     if draft.editing is .Some || draft.delivery is .Some || draft.field.prompt_bytes() > prompt_limit(s.bots) || preparing_files(s, .Some(i)) { return false }
     if !fresh_quotes(draft.field, page) { return false }
     let text = std.text.trim(draft.field.value())
-    if text.starts_with("/") { return draft.field.quotes.is_empty() && !s.bots && !page.follow_up() && leading_skill(page.skills, draft.field) }
+    if text.starts_with("/") { return draft.field.quotes.is_empty() && !page.follow_up() && (s.bots || leading_skill(page.skills, draft.field)) }
     !text.is_empty() || draft.field.cards() > 0
 }
 
@@ -61,7 +65,7 @@ fn send_draft(mut s: State, i: u64, revision: u64, ticket: str, mut cmds: ui.Cmd
     }
     if !ready_prompt(s, i) || s.drafts[i].field.revision() != revision { return }
     let .Some(page) = s.reader.reply else { return }
-    if page.send_ticket() != ticket { return }
+    if s.drafts[i].next_ticket(page) != ticket { return }
     let mode = if !page.follow_up() { "" } else if queue || !page.can_steer { "queue" } else { "steer" }
     let request = Submission {
         delivery: mode.clone()
@@ -73,8 +77,14 @@ fn send_draft(mut s: State, i: u64, revision: u64, ticket: str, mut cmds: ui.Cmd
         retry: false
     }
     if mode != "queue" { stage_send(mut s, ticket, quoted_preview(request), request.files, false) }
-    s.drafts[i].delivery = .Some(Outgoing { request: move request })
-    s.flight = .Some(Flight { index: i })
+    if s.bots && !page.bot_slots.is_empty() {
+        let after_bot = latest_bot_sequence(page)
+        s.drafts[i].queued.push(Outgoing { request: move request, after_bot })
+        if s.flight is .None { s.flight = .Some(Flight { index: i, series: true }) }
+    } else {
+        s.drafts[i].delivery = .Some(Outgoing { request: move request })
+        s.flight = .Some(Flight { index: i })
+    }
     s.drafts[i].field.clear_after_send()
     s.jump_requested = true
     focus_edit(mut cmds, draft_id(.Some(i)))
@@ -120,36 +130,27 @@ fn recover_draft(mut s: State, i: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
     focus_edit(mut cmds, draft_id(.Some(i)))
 }
 
-fn delivery_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
-    let .Some(flight) = s.flight else { return }
-    let i = flight.index
-    let first = !flight.pending && s.drafts[i].delivery is .Some(outgoing) && !outgoing.request.retry
-    if first && clear_stored_prompt(mut s, .Some(i), requests, mut cmds) { return }
-    let .Some(out) = s.drafts[i].delivery else { s.flight = .None; return }
+struct SendResult {
+    progress: Progress
+    delivered: str = ""
+}
+
+fn send_step(out: Outgoing, pending: bool, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> SendResult {
     let ticket = out.request.ticket.clone()
     let result = Progress.Unknown
     let delivered: str = ""
-    if browsing(s) && !flight.pending {
-        s.flight = .None
-        s.drafts[i].delivery = .Some(Outgoing {
-            request: out.request.clone(), progress: if out.request.retry { .Unknown } else { .Blocked }
-        })
-        return
-    }
-    if !flight.pending {
+    if !pending {
         let json = std.json.encode<Submission>(out.request)
         if requests.try_send("@send:${json}") is .Ok {
-            flight.pending = true
-            s.flight = .Some(flight)
             cmds.after(std.time.millis(32), .Poll)
-            return
+            return SendResult { progress: .Sending }
         }
         if !out.request.retry { result = .Blocked }
     } else {
-        if !tick { return }
+        if !tick { return SendResult { progress: .Sending } }
         let .Ok(reply) = replies.try_recv() else {
             cmds.after(std.time.millis(32), .Poll)
-            return
+            return SendResult { progress: .Sending }
         }
         if reply.ok && reply.route == "@send" && reply.ticket == ticket {
             if reply.delivery == "accepted" && (reply.delivered.is_empty() ||
@@ -161,6 +162,35 @@ fn delivery_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.syn
             if reply.delivery == "blocked" && !out.request.retry { result = .Blocked }
         }
     }
+
+    SendResult { progress: result, delivered: move delivered }
+}
+
+fn delivery_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(flight) = s.flight else { return }
+    let i = flight.index
+    if flight.series {
+        bot_delivery_tick(mut s, flight, requests, replies, tick, mut cmds)
+        return
+    }
+    let first = !flight.pending && s.drafts[i].delivery is .Some(outgoing) && !outgoing.request.retry
+    if first && clear_stored_prompt(mut s, .Some(i), requests, mut cmds) { return }
+    let .Some(out) = s.drafts[i].delivery else { s.flight = .None; return }
+    if browsing(s) && !flight.pending {
+        s.flight = .None
+        s.drafts[i].delivery = .Some(Outgoing {
+            request: out.request.clone(), progress: if out.request.retry { .Unknown } else { .Blocked }
+        })
+        return
+    }
+    let status = send_step(out, flight.pending, requests, replies, tick, mut cmds)
+    if status.progress == .Sending {
+        flight.pending = true
+        s.flight = .Some(flight)
+        return
+    }
+    let result = status.progress
+    let delivered = status.delivered.clone()
     if result == .Accepted && preview_gallery_changed(s, s.drafts[i].workspace, out.request.files) {
         reload_files(mut s.files_panel)
     }
@@ -192,6 +222,7 @@ fn outgoing_row(s: State, mut v: ui.View<Msg>, out: Outgoing, index: u64, width:
     let colors = s.colors
     let face = send_message_style(s, out.request.ticket, mut v)
     let sending = pending_progress(s, index, out.progress)
+    let series = s.bots && s.drafts[index].queued_index(out.request.ticket) is .Some
     let preview = quoted_preview(out.request)
     let share = sending && out.request.files.len() + (if preview.is_empty() { 0u64 } else { 1u64 }) < 2
     let gap = if s.bots { 12.0f32 } else if first { 0.0f32 } else { 33.0f32 }
@@ -203,6 +234,10 @@ fn outgoing_row(s: State, mut v: ui.View<Msg>, out: Outgoing, index: u64, width:
             else { v.memo2("message", preview, (width, colors.dark), cached_user_bubble) }
         }
         if sending { send_bar(s, out.elapsed, mut v); return }
+        if series {
+            bot_message_status(s, index, out, mut v)
+            return
+        }
         let note = match out.progress {
             .Sending => "Sending…"
             .Accepted => if out.delivered == "queued" { "Queued" } else if out.delivered == "steered" { "Steered" } else { "Sent" }
@@ -292,6 +327,7 @@ fn follow_chat(mut s: State, mut cmds: ui.Cmds<Msg>) {
     let .Some(i) = s.active_draft else { return }
     let .Some(page) = s.reader.reply else { return }
     let watching = page.updating() || s.reader.history_cursor > 0
+    if s.bots && page.bot_slots.is_empty() && !page.bot_retired.is_empty() && s.reader.rechecks < 2 { watching = true }
     if page.retry_turn is .Some(retry) && retry.state == "uncertain" && s.reader.rechecks < 12 { watching = true }
     if !confirm_prompt(mut s.drafts[i], mut s.attachments, page) && s.drafts[i].delivery is .Some(out) {
         if out.progress == .Accepted || out.progress == .Unknown {

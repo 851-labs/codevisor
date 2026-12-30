@@ -275,12 +275,10 @@ async function openClient(
   if (interactive) Object.assign(view, { settings_write: true, bot_edit: true, git_review: true })
   if (interactive) view.browser_access = true
   view.has_harnesses = !mode
-  const receipt = mode === "interactive" && interactive ? post : undefined
-  const bots = botDirectory(after, checkedRead, delivery, receipt)
-  const drafts =
-    mode === "interactive" &&
-    interactive &&
-    draftService(storage, after, routes, bots, { home: repo, files })
+  const managedEditing = mode === "interactive" && interactive
+  const botWriter = managedEditing ? post : undefined
+  const bots = botDirectory(after, checkedRead, delivery, botWriter, !frame)
+  const drafts = managedEditing && draftService(storage, after, routes, bots, { home: repo, files })
   if (drafts) view.draft_storage = true
   const memory = sidebarMemory(
     { storage, mode, info: after, routes, bots },
@@ -320,7 +318,7 @@ async function openClient(
     stop.signal,
     checkMachine,
     (expected, locator) => history.picture(expected, locator, routes),
-    frame ? undefined : { context, get: checkedRead }
+    frame ? undefined : { context, get: checkedRead, botMedia: bots.media }
   )
   async function verifiedUpdates(report) {
     const latest = await report
@@ -409,6 +407,7 @@ async function openClient(
     if (detail) id = activityTarget(detail).chat
     const expected = routes.get(id)
     if (!expected) throw new Error("Unknown workspace tab")
+    bots.media?.clear()
     await checkMachine()
     const listing = await read(record.port, "navigation")
     const fresh = projectNavigation(after, listing).routes.get(id)
@@ -470,6 +469,7 @@ async function openClient(
             post
           }),
     submit: delivery?.submit.bind(delivery),
+    dismissBot: interactive ? delivery.dismissBot.bind(delivery) : undefined,
     answer: actions?.questions.answer,
     queue: actions?.queue.apply,
     goal: actions?.goals.apply,

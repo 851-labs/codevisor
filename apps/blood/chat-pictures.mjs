@@ -27,12 +27,14 @@ export class ChatPictures {
   #download
   #verify
   #documents
+  #botMedia
 
-  constructor({ inspect, download, verify, documents = false }) {
+  constructor({ inspect, download, verify, documents = false, botMedia }) {
     this.#inspect = inspect
     this.#download = download
     this.#verify = verify
     this.#documents = documents
+    this.#botMedia = botMedia
   }
 
   offer(expected, page, reply) {
@@ -114,6 +116,11 @@ export class ChatPictures {
     const { expected } = handle.identity
     const { locator } = handle
     requireCurrent(await this.#verify())
+    if (handle.verify) {
+      await handle.verify()
+      requireCurrent(await this.#verify())
+      return
+    }
     let page
     if (locator) page = await this.#inspect(expected, locator)
     else page = await this.#inspect(expected)
@@ -136,7 +143,16 @@ export class ChatPictures {
   #lookup(token, thumbnail = false) {
     const current = () => this.#views.find((view) => view.handles.has(token))
     const handle = current()?.handles.get(token)
-    if (!handle) throw unavailable()
+    if (!handle) {
+      const bot = this.#botMedia?.lookup(token, thumbnail)
+      if (!bot) throw unavailable()
+      const requireCurrent = (verified) => {
+        if (verified === false) throw unavailable()
+        bot.requireCurrent()
+      }
+      requireCurrent()
+      return { handle: bot, requireCurrent }
+    }
 
     const requireCurrent = (verified) => {
       const view = current()
@@ -164,6 +180,7 @@ export class ChatPictures {
       const response = await this.#download(fileId, deadline)
       const bytes = await originalBytes(response, handle.identity, requireCurrent, deadline)
       requireCurrent()
+      if (handle.verify) await handle.verify()
       requireCurrent(await this.#verify())
       if (kind === "markup") return { bytes, name: handle.identity.name }
       if (!thumbnail) return bytes

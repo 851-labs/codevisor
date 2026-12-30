@@ -66,3 +66,43 @@ test("bot history accounts for escaped JSON bytes and retains the latest message
   assert.equal(state.reply.lines.at(-1).message, "id-532")
   assert.ok(Buffer.byteLength(JSON.stringify(state.reply)) + 1 < 2 ** 20)
 })
+
+test("the bot timeline keeps original positions across page prepends and new arrivals", async () => {
+  const page = batch(65)
+  page.messages = page.messages.map((message, i) => ({ ...message, sequence: 65 + i * 2 }))
+  const fresh = botRows(owner, page)
+  const first = latestBotPage(owner, fresh, page, [], {
+    bot_scope: "scope",
+    bot_slots: ["one", "two"]
+  })
+  const older = await earlierBotPage(owner, first, async () => batch(33))
+  const view = older.reply.lines
+  assert.equal(view[0].bot_sequence, 33)
+  assert.equal(view[31].bot_sequence, 64)
+  assert.equal(view[32].bot_sequence, 65)
+  assert.equal(view.at(-1).bot_sequence, 127)
+  assert.equal(older.reply.bot_slots, undefined)
+  assert.equal(fresh[0].line.bot_sequence, undefined)
+  const newMessage = { ...page.messages.at(-1), id: "one", sender: "user", sequence: 131 }
+  const next = { ...page, messages: [...page.messages.slice(1), newMessage] }
+  const refreshed = latestBotPage(owner, botRows(owner, next), next, [], {}, older)
+  assert.equal(refreshed.reply.lines[31].bot_sequence, 64)
+  assert.equal(refreshed.reply.lines.at(-2).bot_sequence, 127)
+  assert.equal(refreshed.reply.lines.at(-1).message, "one")
+  assert.equal(refreshed.reply.lines.at(-1).bot_sequence, 131)
+})
+
+test("bot recall only uses delivered user text that the reader has not shortened or rewritten", () => {
+  const page = batch(83)
+  page.messages[0].text = "Assistant"
+  const user = (i, text) => Object.assign(page.messages[i], { sender: "user", text })
+  user(1, "Check\r\nthis")
+  user(2, "x".repeat(8300))
+  user(3, "/reset")
+  const rows = botRows(owner, page)
+  const { reply } = latestBotPage(owner, rows, page, [], {}, undefined)
+  assert.deepEqual(
+    reply.lines.filter((row) => row.bot_recall).map((row) => row.text),
+    ["Check\nthis", "/reset"]
+  )
+})

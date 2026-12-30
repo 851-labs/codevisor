@@ -206,7 +206,11 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: H
         }
         let follower = 1.0f32
         let start = s.history_window.start(s, reply, width)
+        let pending_bot = 0u64
         for i in 0..reply.lines.len() {
+            if s.bots && draft is .Some(index) && reply.lines[i].bot_sequence > 0 {
+                display_outbox(s, index, reply, width, mut v, mut pending_bot, reply.lines[i].bot_sequence)
+            }
             let align = if reply.lines[i].user { ui.Justify.End } else { ui.Justify.Start }
             let gap = if s.bots { bot_gap(reply.lines, i) } else { turn_gap(reply.lines, i) }
             let slot = reply.lines[i].slot(i)
@@ -237,7 +241,10 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: H
             }
         }
         waiting_prompts(s, reply, width, mut v)
-        if draft is .Some(i) { queue_recovery(s, i, reply, width, mut v) }
+        if draft is .Some(i) {
+            if s.bots { display_outbox(s, i, reply, width, mut v, mut pending_bot, std.u64.MAX) }
+            else { queue_recovery(s, i, reply, width, mut v) }
+        }
         if pending && draft is .Some(i) && s.drafts[i].delivery is .Some(out) {
             outgoing_row(s, mut v, out, i, width, reply.lines.is_empty())
         }

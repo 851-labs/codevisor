@@ -20,6 +20,7 @@ struct GalleryItem {
     key: str
     name: str
     delivered: bool
+    bot_scope: str = ""
     video_format: u64 = 0
     video_size: u64 = 0
 }
@@ -57,7 +58,11 @@ struct Lightbox {
 }
 
 fn showing_picture(s: State) -> bool {
-    s.lightbox.index < s.lightbox.items.len() && s.lightbox.generation == s.generation
+    let box = s.lightbox
+    if box.index >= box.items.len() || box.generation != s.generation { return false }
+    let item = box.items[box.index]
+    if item.bot_scope.is_empty() { return !s.bots || !item.delivered }
+    item.bot_scope == bot_media_scope(s)
 }
 
 fn picture_size(box: Lightbox) -> ui.Size {
@@ -91,14 +96,17 @@ priv fn local_pictures(s: State, files: Vec<str>, key: str) -> Vec<GalleryItem> 
 }
 
 priv fn chat_pictures(s: State, page: Reply, key: str) -> Vec<GalleryItem> {
+    if !current_chat_media(s, page) { return [] }
     for line in page.lines {
-        if !line.user && !answer_files(line) { continue }
+        if !chat_media_line(line, s.bots) { continue }
         let items = Vec.new<GalleryItem>()
         let found = false
-        for file in line.files {
+        for i in 0..line.files.len() {
+            let file = line.files[i]
+            if s.bots && !bot_media_slot(file, i) { continue }
             if !preview_chat_file(s, file) { continue }
             items.push(GalleryItem { key: file.preview.clone(), name: file.name.clone(), delivered: true,
-                video_format: file.video_format, video_size: file.video_size })
+                bot_scope: page.bot_scope.clone(), video_format: file.video_format, video_size: file.video_size })
             if file.preview == key { found = true }
         }
         if found { return move items }
@@ -191,7 +199,6 @@ fn picture_action(mut s: State, move event: PictureAction, mut cmds: ui.Cmds<Msg
         .Inspect { tile } => open_inspector_picture(mut s, move tile, mut cmds)
         .Open { key, delivered } => {
             if showing_picture(s) || s.menu != .Closed || s.drawer != .Closed { return }
-            if s.bots && (delivered || !editable(s, s.active_draft, .None)) { return }
             let group = picture_group(s, key, delivered)
             let selected = for i in 0..group.len() {
                 if group[i].key == key { break i }

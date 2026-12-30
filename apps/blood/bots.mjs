@@ -5,6 +5,7 @@ import { validName } from "./bot-create.mjs"
 import { botEvents, botTyping } from "./bot-events.mjs"
 import { botRows } from "./bot-history.mjs"
 import { botMarks } from "./bot-marks.mjs"
+import { BotMedia } from "./bot-media.mjs"
 import { earlierBotPage, latestBotPage } from "./bot-pages.mjs"
 import { botReadHandler, offerBotRead } from "./bot-read.mjs"
 import { projectBots, verifyBot } from "./bot-roster.mjs"
@@ -16,8 +17,9 @@ import { botArtwork, choicePortraits, conversationArtwork } from "./mascots.mjs"
 import { validId } from "./records.mjs"
 import { threadReply } from "./thread-reply.mjs"
 
-export function botDirectory(info, get, delivery, readPost) {
+export function botDirectory(info, get, delivery, readPost, files = false) {
   const artwork = conversationArtwork()
+  const media = files ? new BotMedia(get) : undefined
   let editors = new Map()
   let routes = new Map()
   let generation = 0
@@ -75,6 +77,7 @@ export function botDirectory(info, get, delivery, readPost) {
 
   async function load() {
     const current = ++generation
+    media?.clear()
     routes = new Map()
     roster = ""
     rosterDesigns = []
@@ -153,6 +156,7 @@ export function botDirectory(info, get, delivery, readPost) {
     marks.project(next.reply.bots, editors, next.navigation, true)
     rosterDesigns = next.designs
     currentHome = undefined
+    media?.clear()
     if (lastHistory && !isDeepStrictEqual(lastHistory.owner, routes.get(lastHistory.owner.id)))
       lastHistory = undefined
   }
@@ -176,6 +180,7 @@ export function botDirectory(info, get, delivery, readPost) {
 
   async function conversation(id) {
     const expected = routes.get(id)
+    if (currentHome?.expected !== expected) media?.clear()
     if (!validId(id) || !expected || !validId(expected.session))
       throw new Error("Unknown bot conversation")
     if (!isDeepStrictEqual(lastHistory?.owner, expected)) lastHistory = undefined
@@ -234,7 +239,20 @@ export function botDirectory(info, get, delivery, readPost) {
     )
     home.verified = true
     lastHistory = { owner: expected, history }
-    return saveHistory(home, history)
+    return showHistory(home, history)
+  }
+
+  function showHistory(home, history) {
+    const owner = home.expected
+    const check = async () => {
+      if (home !== currentHome || home.page) throw new Error("Bot conversation changed")
+      await verify(owner)
+      if (home !== currentHome || home.page) throw new Error("Bot conversation changed")
+    }
+    const reply = saveHistory(home, history)
+    if (reply.bot_scope && owner.state === "active") media?.offer(owner, history, check)
+    else media?.clear()
+    return reply
   }
 
   async function archive({ key, id, name, archived }, write) {
@@ -316,7 +334,7 @@ export function botDirectory(info, get, delivery, readPost) {
     const result = await earlierBotPage(home.expected, history, get)
     await check()
     lastHistory = { owner: home.expected, history: result }
-    return saveHistory(home, result)
+    return showHistory(home, result)
   }
 
   async function panel(route) {
@@ -360,6 +378,7 @@ export function botDirectory(info, get, delivery, readPost) {
     if (routes.get(id) !== owner || home !== currentHome || home.page !== previous)
       throw new Error("Superseded bot thread")
     home.page = result.page
+    media?.clear()
     return result.reply
   }
 
@@ -420,6 +439,7 @@ export function botDirectory(info, get, delivery, readPost) {
 
   return {
     watch,
+    media,
     load,
     choices,
     portraits,

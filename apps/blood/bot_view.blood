@@ -3,7 +3,7 @@ namespace codevisor
 fn bot_conversation(s: State, sidebar: bool, available: f32, mut v: ui.View<Msg>, hover: Option<BotHeaderHover> = .None) {
     let width = transcript_width(available)
     let draft = s.active_draft is .Some(i) && editable(s, .Some(i), .None)
-    let pending = draft && s.active_draft is .Some(i) && s.drafts[i].delivery is .Some
+    let pending = draft && s.active_draft is .Some(i) && (s.drafts[i].delivery is .Some || !s.drafts[i].queued.is_empty())
     let list = s.directory
     let selected = bot_index(list, list.selected)
     v.stack("bot", ui.Box { h: .Fill }) { mut v =>
@@ -234,9 +234,7 @@ fn bot_message(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: str
     }
     let side = if line.user { ui.Align.End } else if line.notice { ui.Align.Center } else { ui.Align.Start }
     v.col("message", ui.Box { w: .Fixed(width), align: side, gap: 8.0 }) { mut v =>
-        for i in 0..line.files.len() {
-            user_chip(s.colors, "file-${i}", line.files[i].name, width, mut v)
-        }
+        if !line.files.is_empty() { received_files(s, route, line, width, mut v) }
         if !line.text.is_empty() {
             if line.notice {
                 let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
