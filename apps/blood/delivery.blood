@@ -46,6 +46,7 @@ fn ready_prompt(s: State, i: u64) -> bool {
         if !s.bots && (page.updating() || ((s.reader.pending || s.reader.refresh) && s.reader.earlier.is_empty())) { return false }
     }
     let draft = s.drafts[i]
+    if !draft.saved.missing.is_empty() { return false }
     if draft.editing is .Some || draft.delivery is .Some || draft.field.prompt_bytes() > prompt_limit(s.bots) || preparing_files(s, .Some(i)) { return false }
     if !fresh_quotes(draft.field, page) { return false }
     let text = std.text.trim(draft.field.value())

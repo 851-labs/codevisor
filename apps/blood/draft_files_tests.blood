@@ -1,0 +1,217 @@
+namespace codevisor
+
+priv fn restored_note(id: str = "paper") -> SelectedFile {
+    SelectedFile { id: id.clone(), name: "Meeting notes.txt" }
+}
+
+priv fn restored_image() -> SelectedFile {
+    SelectedFile { id: "sun", name: "Sunrise.png", width: 1, height: 1, rgba: "/4AA/w==" }
+}
+
+priv fn attachments_draft(text: str = "See the map", missing: bool = false) -> Reply {
+    let reply = draft_loaded(text)
+    reply.draft_assets = [restored_image(), restored_note()]
+    if missing { reply.draft_missing = ["Plan.txt"] }
+    move reply
+}
+
+test "private drafts restore complete file lists, the image pixels and the original order" {
+    let s = storing_chat()
+    receive_draft(mut s, local_key(), attachments_draft())
+    assert s.drafts[0].field.value() == "See the map"
+    assert s.drafts[0].field.files == ["sun", "paper"]
+    assert s.attachments.cards.len() == 2
+    let art = s.attachments.cards[0].file
+    assert art.name == "Sunrise.png" && selection_pixels(art) == [255u8, 128u8, 0u8, 255u8]
+    assert s.attachments.cards[1].file.name == "Meeting notes.txt"
+    assert ready_prompt(s, 0)
+    watch_drafts(mut s, 100)
+    assert !draft_due(s, .Some(0), 300, false) && !unsaved_drafts(s)
+    assert exit_choice(s, .Application) == .Confirmed
+}
+
+test "private drafts clear a restored file-only prompt before sending exactly its staged files" {
+    let s = storing_chat()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    receive_draft(mut s, local_key(), attachments_draft(""))
+    assert ready_prompt(s, 0)
+    let send = send_action(.Some(0), s.drafts[0].field, "ready")
+    let _ = on(mut s, move send, ui.Cmds.new<Msg>())
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(clear) && clear.starts_with("@draft:") && !clear.contains("sun") && !clear.contains("paper")
+    assert s.flight is .Some(flight) && !flight.pending
+    assert replies.try_send(draft_loaded("")) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(sent) && sent.starts_with("@send:") && sent.contains("sun") && sent.contains("paper")
+    assert s.drafts[0].saved.files.is_empty() && s.drafts[0].field.files.is_empty()
+    assert s.attachments.release.is_empty()
+}
+
+test "private drafts debounce a file-only draft, tracking replacements with the same count" {
+    let s = storing_chat()
+    let requests = std.sync.Channel.new<str>(1)
+    defer std.sync.Channel.release(move requests)
+    let scene = ui.Scene.new<Msg>(960.0, 660.0)
+    receive_draft(mut s, local_key(), draft_loaded(""))
+    assert attach_card(mut s, .Some(0), restored_note())
+    assert unsaved_drafts(s)
+    draft_frame(mut s, mut scene, requests, 90)
+    draft_frame(mut s, mut scene, requests, 289)
+    assert requests.try_recv() is .Err
+    draft_frame(mut s, mut scene, requests, 290)
+    assert requests.try_recv() is .Ok(wire) && wire.starts_with("@draft:") && wire.contains("paper")
+    let .Some(op) = std.mem.replace(mut s.draft_store.pending, .None) else { assert false; return }
+    assert op.request.files == ["paper"] && op.request.text.is_empty()
+    assert take_attachment(mut s.drafts[0].field, "paper")
+    free_attachment(mut s.attachments, "paper")
+    assert attach_card(mut s, .Some(0), restored_image())
+    watch_drafts(mut s, 310)
+    receive_draft(mut s, op, draft_loaded(""))
+    assert unsaved_drafts(s) && !draft_due(s, .Some(0), 509, false)
+    assert draft_due(s, .Some(0), 510, false)
+    assert s.drafts[0].saved.files == ["paper"] && s.drafts[0].field.files == ["sun"]
+    let changed = local_key("chat", "local")
+    changed.request.files = ["sun"]
+    receive_draft(mut s, changed, draft_loaded(""))
+    assert !unsaved_drafts(s)
+    let cmds = ui.Cmds.new<Msg>()
+    remove_attachment(mut s, .Some(0), "sun", mut cmds)
+    watch_drafts(mut s, 530)
+    assert draft_due(s, .Some(0), 530, false)
+    assert s.attachments.release == ["paper", "sun"]
+}
+
+test "private drafts refuse invalid or duplicate assets as a unit and release unused handles" {
+    for i in 0..7 {
+        let s = storing_chat()
+        let reply = attachments_draft()
+        if i == 0 { reply.draft_assets[1].name = "" }
+        if i == 1 { reply.draft_assets[1].id = "sun" }
+        if i == 2 { reply.draft_assets[0].width = 97 }
+        if i == 3 { reply.draft_assets[0].rgba = "invalid!" }
+        if i == 4 { reply.draft_assets[0].height = 0 }
+        if i == 5 { reply.route = "@stage" }
+        if i == 6 {
+            for j in 0..9 { reply.draft_assets.push(restored_note("note-${j}")) }
+        }
+        receive_draft(mut s, local_key(), reply)
+        assert s.drafts[0].saved.failed && s.drafts[0].field.files.is_empty()
+        assert s.drafts[0].field.value().is_empty() && s.attachments.cards.is_empty()
+        assert s.attachments.release.contains("sun") && ready_for_files(s.attachments)
+        if i == 1 { assert s.attachments.release.len() == 1 }
+    }
+}
+
+test "private drafts preserve late local edits, attachment ownership and pending file requests" {
+    for i in 0..4 {
+        let s = storing_chat()
+        if i == 0 { s.drafts[0].field.insert("New edit") }
+        if i == 1 { assert attach_card(mut s, .None, restored_image()) }
+        if i == 2 { s.attachments.batch = .Some(FileBatch { target: .Some(0) }) }
+        if i == 3 { s.preediting = true }
+        receive_draft(mut s, local_key(), attachments_draft(""))
+        assert s.drafts[0].saved.failed && s.drafts[0].field.files.is_empty()
+        assert s.attachments.release.contains("paper")
+        if i == 0 { assert s.drafts[0].field.value() == "New edit" }
+        if i == 1 {
+            assert s.attachments.release == ["paper"]
+            assert s.draft.files == ["sun"] && s.attachments.cards.len() == 1
+        }
+    }
+}
+
+test "private drafts keep the quit warning after undo returns to a rejected file snapshot" {
+    let s = storing_chat()
+    receive_draft(mut s, local_key(), attachments_draft(""))
+    s.drafts[0].field.insert("Temporary")
+    let write = local_key("chat", "local", "Temporary")
+    write.request.files = ["sun", "paper"]
+    receive_draft(mut s, write, Reply { route: "@draft", ok: false })
+    s.drafts[0].field.apply(.Undo)
+    assert s.drafts[0].field.value().is_empty() && s.drafts[0].field.files == ["sun", "paper"]
+    assert exit_choice(s, .Application) == .Unsaved
+}
+
+test "private drafts accept a background reply while the new composer has marked text" {
+    let s = storing_chat()
+    s.active_draft = .None
+    s.workspace = .None
+    s.preediting = true
+    receive_draft(mut s, local_key(), attachments_draft())
+    assert !s.drafts[0].saved.failed && s.drafts[0].field.files == ["sun", "paper"]
+    assert s.draft.files.is_empty() && s.preediting
+}
+
+test "private drafts discard file handles returned to a replaced chat and skip them in read-only mode" {
+    let s = storing_chat()
+    receive_draft(mut s, local_key("elsewhere"), attachments_draft())
+    assert s.attachments.release == ["sun", "paper"]
+    assert s.drafts[0].field.files.is_empty() && s.drafts[0].saved.key.is_empty()
+    s.attachments.release = []
+    s.navigation.connection = "read-only"
+    receive_draft(mut s, local_key(), attachments_draft())
+    assert s.attachments.cards.is_empty() && !ready_for_files(s.attachments)
+    assert !ready_prompt(s, 0)
+}
+
+test "private drafts block sending or overwriting a partial recovery until the matching choice" {
+    let s = storing_chat()
+    receive_draft(mut s, local_key(), attachments_draft("Review", true))
+    assert missing_draft_files(s) && !ready_prompt(s, 0)
+    assert composer_ticket(s).is_empty()
+    let send = send_action(.Some(0), s.drafts[0].field, "ready")
+    let _ = on(mut s, move send, ui.Cmds.new<Msg>())
+    assert s.flight is .None && s.drafts[0].delivery is .None
+    s.drafts[0].field.insert(" today")
+    watch_drafts(mut s, 90)
+    assert !draft_due(s, .Some(0), 500, true) && unsaved_drafts(s)
+    continue_draft(mut s, .None, "local")
+    continue_draft(mut s, .Some(0), "stale")
+    assert !ready_prompt(s, 0) && missing_draft_files(s)
+    let _ = on(mut s, .ContinueDraft { target: .Some(0), key: "local" }, ui.Cmds.new<Msg>())
+    assert ready_prompt(s, 0) && !missing_draft_files(s)
+    assert draft_due(s, .Some(0), 500, false)
+    assert s.drafts[0].field.files == ["sun", "paper"]
+}
+
+test "private drafts require the same decision before launching New Chat and then persist it with no text edits" {
+    let s = State { navigation: Navigation { connection: "interactive", draft_storage: true, launch: "start" } }
+    let reply = draft_loaded("New Chat")
+    reply.draft_missing = ["Notes.txt"]
+    receive_draft(mut s, local_key("", "", "", .None), reply)
+    assert !ready_start(s) && !draft_due(s, .None, 500, false)
+    continue_draft(mut s, .None, "local")
+    assert ready_start(s) && draft_due(s, .None, 500, false) && unsaved_drafts(s)
+    let scene = ui.Scene.new<Msg>(960.0, 660.0)
+    let requests = std.sync.Channel.new<str>(1)
+    defer std.sync.Channel.release(move requests)
+    draft_frame(mut s, mut scene, requests, 500)
+    assert requests.try_recv() is .Ok(wire) && wire.contains("\"discard_missing\":true")
+    let .Some(ack) = std.mem.replace(mut s.draft_store.pending, .None) else { assert false; return }
+    receive_draft(mut s, ack, draft_loaded(""))
+    assert !unsaved_drafts(s) && !draft_due(s, .None, 500, true)
+}
+
+test "private drafts show an explicit choice between attachment and Send at both composer widths" {
+    for width in [358.0f32, 780.0f32] {
+        let s = storing_chat()
+        s.attachments.enabled = true
+        receive_draft(mut s, local_key(), attachments_draft("Notes", true))
+        let app = render_composer(move s, width)
+        let tools = chat_tools()
+        let button = tools.child("missing")
+        let rect = app.rect(button)
+        assert rect.x >= app.rect(tools.child("attach")).right() - 0.01
+        assert rect.right() <= app.rect(tools.child("send")).x + 0.01
+        let label = app.rect(button.child("title"))
+        assert std.f32.abs(rect.w - label.w - 14.0) < 0.1
+        assert app.scene.a11y.speak(button).contains("Plan.txt")
+        app.click(button)
+        assert !missing_draft_files(app.state) && ready_prompt(app.state, 0)
+        assert app.scene.rect_of(button) is .None
+    }
+}

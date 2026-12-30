@@ -47,6 +47,10 @@ fn composer_tools(s: State, field: Prompt, width: f32, inset: f32, send: str, mu
 }
 
 priv fn ComposerTools.leading_controls(tools: ComposerTools, s: State, passive: bool, mut v: ui.View<Msg>) {
+    if !passive && missing_draft_files(s) {
+        recover_files(s, tools.room, mut v)
+        return
+    }
     if tools.cancellable || tools.notice is .Warning {
         let status = tools.compact_status_width(mut v)
         if tools.room < HARNESS_WIDTH + 2.0 * CHIP_EDGE + status {
@@ -210,6 +214,30 @@ priv fn ComposerTools.layout(tools: ComposerTools, s: State, icon: bool, name: s
     let limit = std.num.max(compact, tools.room - widths.preferred())
     let status = if available >= compact || required { tools.status_width(s, limit, mut v) } else { 0.0f32 }
     widths.fit(ui.nonneg_f32(tools.room - status), status)
+}
+
+priv fn recover_files(s: State, room: f32, mut v: ui.View<Msg>) {
+    let target = s.active_draft
+    let saved = saved_composer(s, target)
+    let first = saved.missing[0]
+    let count = saved.missing.len() - 1
+    let detail = if count == 0 { "Couldn’t restore ${first}" } else { "Couldn’t restore ${first} and ${count} more" }
+    let title = "Continue without missing files"
+    let font = ui.Font.sized(11.0, ui.FACE_MEDIUM)
+    let name = if v.measure_text(title, font) + 14.0 <= room { title } else { "Skip missing files" }
+    let width = std.num.min(room, v.measure_text(name, font) + 14.0)
+    pick_control(s, mut v)
+    if room >= width + 140.0 {
+        v.spacer("pad", .Fixed(8.0), .Fill)
+        compact(mut v, "detail", detail, 11.0, ui.FACE_REGULAR, room - width - 18.0, s.colors.primary)
+    }
+    v.space()
+    v.row("missing", ui.Box { w: .Hug, h: .Fill, pad: ui.Insets.xy(7.0, 0.0), align: .Center }) { mut v =>
+        compact(mut v, "title", name, 11.0, ui.FACE_MEDIUM, ui.nonneg_f32(width - 14.0), s.colors.text_link)
+    }
+    v.on_click(.ContinueDraft { target, key: saved.key.clone() })
+    action_name(mut v, title)
+    v.describe(0u8, detail)
 }
 
 priv fn ComposerTools.status_width(tools: ComposerTools, s: State, limit: f32, mut v: ui.View<Msg>) -> f32 {

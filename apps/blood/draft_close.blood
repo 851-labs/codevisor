@@ -18,5 +18,7 @@ fn unsaved_drafts(s: State) -> bool {
 }
 
 priv fn unsent_prompt(field: Prompt, saved: SavedComposer) -> bool {
-    field.cards() > 0 || (saved.key.is_empty() && field.doc.len() > 0) || field.value() != saved.text
+    if saved.failed && (field.doc.len() > 0 || !field.files.is_empty()) { return true }
+    !field.quotes.is_empty() || saved.rewrite || saved.files != field.files ||
+        (saved.key.is_empty() && field.doc.len() > 0) || field.value() != saved.text
 }

@@ -36,7 +36,7 @@ fn ready_opening_draft(s: State) -> bool {
 }
 
 fn valid_opening_draft(s: State) -> bool {
-    if browsing(s) { return false }
+    if browsing(s) || !s.draft_store.start.missing.is_empty() { return false }
     if s.opening is .Some || s.flight is .Some || !parameters_ready(s) { return false }
     if !editable(s, .None, .None) || preparing_files(s, .None) { return false }
     if s.project is .Some(i) && (i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable) { return false }

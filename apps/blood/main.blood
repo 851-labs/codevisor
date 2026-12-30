@@ -39,6 +39,7 @@ enum Msg {
     AttachPaths { target: Option<u64>, generation: u64, paths: Vec<str> }
     RemoveAttachment { target: Option<u64>, id: str }
     HideComposerWarning
+    ContinueDraft { target: Option<u64>, key: str }
     HideSidebarWarning
     Commands { action: CommandAction }
     Find { generation: u64, action: FindAction }
@@ -347,6 +348,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             else { page_files(mut s.draft, next) }
         }
         .HideSidebarWarning => dismiss_sidebar_warning(mut s)
+        .ContinueDraft { target, key } => continue_draft(mut s, target, key)
         .HideComposerWarning => {
             if !s.attachments.warning.is_empty() && s.attachments.owner == s.active_draft { s.attachments.warning = "" }
             else if s.active_draft is .Some(i) {

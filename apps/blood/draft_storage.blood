@@ -3,8 +3,12 @@ namespace codevisor
 struct SavedComposer {
     key: str = ""
     text: str = ""
+    files: Vec<str> = []
+    missing: Vec<str> = []
+    rewrite: bool = false
     failed: bool = false
     observed: u64 = 0
+    observed_files: Vec<str> = []
     size: u64 = 0
     due: u64 = 0
 }
@@ -21,6 +25,8 @@ struct DraftStore {
     scope: str
     key: str
     text: str
+    @std.Json(omit_empty) files: Vec<str> = []
+    discard_missing: bool = false
 }
 
 struct DraftOperation {
@@ -37,27 +43,47 @@ fn saved_composer(s: State, target: Option<u64>) -> view SavedComposer from { s 
     s.draft_store.start
 }
 
+fn missing_draft_files(s: State) -> bool {
+    if !private_drafts(s) { return false }
+    if s.active_draft is .Some(i) && (i >= s.drafts.len() || s.drafts[i].editing is .Some) { return false }
+    !saved_composer(s, s.active_draft).missing.is_empty()
+}
+
+priv fn accept_draft_files(mut saved: SavedComposer) {
+    saved.missing = []
+    saved.rewrite = true
+    saved.due = 1
+}
+
+fn continue_draft(mut s: State, target: Option<u64>, key: str) {
+    if !missing_draft_files(s) || s.active_draft != target || !editable(s, target, .None) || s.preediting ||
+        s.menu != .Closed || s.drawer != .Closed || s.opening is .Some || s.attachments.batch is .Some ||
+        key.is_empty() || saved_composer(s, target).key != key { return }
+    if target is .Some(i) { accept_draft_files(mut s.drafts[i].saved) }
+    else { accept_draft_files(mut s.draft_store.start) }
+}
+
 priv fn durable_field(s: State, target: Option<u64>) -> view Prompt from { s } {
     if target is .Some(i) && s.drafts[i].editing is .Some(edit) { return edit.original }
     launch_field(s, target)
 }
 
-priv fn track_composer(mut saved: SavedComposer, revision: u64, size: u64, now: u64) {
-    if saved.observed == revision && saved.size == size { return }
-    saved.observed = revision
-    saved.size = size
-    saved.due = now + if size > 0 { 200u64 } else { 0u64 }
+priv fn track_composer(mut saved: SavedComposer, field: Prompt, now: u64) {
+    if saved.observed == field.revision() && saved.size == field.doc.len() && saved.observed_files == field.files { return }
+    saved.observed = field.revision()
+    saved.size = field.doc.len()
+    if saved.observed_files != field.files { saved.observed_files = field.files.clone() }
+    saved.due = now + if saved.size > 0 || !field.files.is_empty() { 200u64 } else { 0u64 }
+}
+
+priv fn track_chat(mut d: ChatDraft, now: u64) {
+    if d.editing is .Some(edit) { track_composer(mut d.saved, edit.original, now) }
+    else { track_composer(mut d.saved, d.field, now) }
 }
 
 fn watch_drafts(mut s: State, now: u64) {
-    let revision = s.draft.revision()
-    let size = s.draft.doc.len()
-    track_composer(mut s.draft_store.start, revision, size, now)
-    for i in 0..s.drafts.len() {
-        let rev = durable_field(s, .Some(i)).revision()
-        let length = durable_field(s, .Some(i)).doc.len()
-        track_composer(mut s.drafts[i].saved, rev, length, now)
-    }
+    track_composer(mut s.draft_store.start, s.draft, now)
+    for i in 0..s.drafts.len() { track_chat(mut s.drafts[i], now) }
 }
 
 priv fn storage_chat(s: State, i: u64) -> bool {
@@ -79,14 +105,14 @@ priv fn can_load_draft(s: State, target: Option<u64>) -> bool {
 
 fn draft_due(s: State, target: Option<u64>, now: u64, closing: bool) -> bool {
     let saved = saved_composer(s, target)
-    if saved.failed { return false }
+    if saved.failed || !saved.missing.is_empty() { return false }
     let field = durable_field(s, target)
     if saved.key.is_empty() {
-        if closing && field.doc.len() == 0 { return false }
+        if closing && field.doc.len() == 0 && field.files.is_empty() { return false }
         return can_load_draft(s, target)
     }
     if !closing && (saved.due == 0 || now < saved.due) { return false }
-    saved.text != field.value()
+    saved.rewrite || saved.files != field.files || saved.text != field.value()
 }
 
 priv fn next_draft(s: State, now: u64, closing: bool) -> Option<DraftOperation> {
@@ -104,46 +130,91 @@ priv fn draft_operation(s: State, target: Option<u64>, clear: bool) -> DraftOper
         scope: if target is .Some(i) { s.drafts[i].bot_scope.clone() } else { "" }
         key: saved.key.clone()
         text: if clear || saved.key.is_empty() { "" } else { durable_field(s, target).doc.to_str() }
+        files: if clear || saved.key.is_empty() { [] } else { durable_field(s, target).files.clone() }
+        discard_missing: saved.rewrite
     }
     DraftOperation { target, request: move request }
 }
 
-priv fn remember_draft(mut saved: SavedComposer, mut field: Prompt, op: DraftOperation, reply: Reply, restore: bool) {
+priv fn valid_draft_assets(tray: Attachments, reply: Reply) -> bool {
+    if reply.draft_assets.len() + reply.draft_missing.len() > 10 { return false }
+    for name in reply.draft_missing {
+        if name.is_empty() || name.len() > 255 || name.contains("/") || name.contains("\\") || name.contains("\n") { return false }
+    }
+    for i in 0..reply.draft_assets.len() {
+        let file = reply.draft_assets[i]
+        if file.id.is_empty() || file.id.len() > 128 || file.name.is_empty() || file.name.len() > 255 ||
+            card_index(tray, file.id) is .Some || tray.release.contains(file.id) { return false }
+        for j in 0..i {
+            if reply.draft_assets[j].id == file.id { return false }
+        }
+        if file.width == 0 && file.height == 0 && file.rgba.is_empty() { continue }
+        if file.width > 96 || file.height > 96 || file.rgba.len() != ((file.width * file.height * 4 + 2) / 3) * 4 ||
+            selection_pixels(file).is_empty() { return false }
+    }
+    true
+}
+
+priv fn remember_draft(mut saved: SavedComposer, mut field: Prompt, op: DraftOperation, reply: Reply, restore: bool) -> bool {
     let key = op.request.key
     let reading = key.is_empty()
-    if key != saved.key { return }
+    let cards = !reply.draft_assets.is_empty() || !reply.draft_missing.is_empty()
+    if key != saved.key { return false }
     if !reply.ok || reply.route != "@draft" || reply.key.is_empty() || reply.key.len() > 128 ||
-        (!reading && reply.key != key) || reply.draft_text.len() > 65536 {
+        (!reading && (reply.key != key || cards)) || reply.draft_text.len() > 65536 {
         saved.failed = true
-        return
+        return false
     }
     if reading {
-        if !reply.draft_text.is_empty() && field.value() != reply.draft_text {
+        if cards || (!reply.draft_text.is_empty() && field.value() != reply.draft_text) {
             if !restore || field.doc.len() != 0 || field.revision() != 0 || field.cards() > 0 {
                 saved.failed = true
-                return
+                return false
             }
             field = field.replacement(reply.draft_text.clone())
+            for file in reply.draft_assets { field.files.push(file.id.clone()) }
+            saved.files = field.files.clone()
+            saved.missing = reply.draft_missing.clone()
         }
         saved.key = reply.key.clone()
         saved.text = reply.draft_text.clone()
-    } else { saved.text = op.request.text.clone() }
-    if field.value() == saved.text {
+    } else {
+        saved.text = op.request.text.clone()
+        saved.files = op.request.files.clone()
+        saved.rewrite = false
+    }
+    if field.value() == saved.text && field.files == saved.files {
         saved.due = 0
         saved.observed = field.revision()
+        saved.observed_files = field.files.clone()
         saved.size = field.doc.len()
     }
+    true
+}
+
+priv fn apply_draft(mut s: State, op: DraftOperation, reply: Reply) -> bool {
+    let composing = s.preediting && s.active_draft == op.target
+    let ready = !composing && !preparing_files(s, op.target) && valid_draft_assets(s.attachments, reply)
+    if op.target is .Some(i) {
+        if i >= s.drafts.len() || op.request.chat != s.drafts[i].route || op.request.scope != s.drafts[i].bot_scope { return false }
+        let restore = ready && s.drafts[i].delivery is .None && s.drafts[i].editing is .None
+        return remember_draft(mut s.drafts[i].saved, mut s.drafts[i].field, op, reply, restore)
+    }
+    if !op.request.chat.is_empty() || !op.request.scope.is_empty() { return false }
+    let restore = ready && s.opening is .None
+    remember_draft(mut s.draft_store.start, mut s.draft, op, reply, restore)
 }
 
 fn receive_draft(mut s: State, op: DraftOperation, reply: Reply) {
     if !private_drafts(s) { return }
-    if op.target is .Some(i) {
-        if i >= s.drafts.len() || op.request.chat != s.drafts[i].route || op.request.scope != s.drafts[i].bot_scope { return }
-        let restore = s.drafts[i].delivery is .None && s.drafts[i].editing is .None && !s.preediting
-        remember_draft(mut s.drafts[i].saved, mut s.drafts[i].field, op, reply, restore)
-    } else {
-        let restore = s.opening is .None && !s.preediting
-        remember_draft(mut s.draft_store.start, mut s.draft, op, reply, restore)
+    let applied = apply_draft(mut s, op, reply)
+    for file in reply.draft_assets {
+        if applied {
+            s.attachments.cards.push(Attachment { file: file.clone() })
+        } else if !file.id.is_empty() && file.id.len() <= 128 && card_index(s.attachments, file.id) is .None &&
+            !s.attachments.release.contains(file.id) {
+            s.attachments.release.push(file.id.clone())
+        }
     }
 }
 
@@ -171,7 +242,8 @@ fn finish_draft(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut 
 fn clear_stored_prompt(mut s: State, target: Option<u64>, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) -> bool {
     if !private_drafts(s) { return false }
     let saved = saved_composer(s, target)
-    if saved.failed || saved.text.is_empty() || saved.key.is_empty() { return false }
+    if saved.failed || !saved.missing.is_empty() || saved.key.is_empty() { return false }
+    if saved.text.is_empty() && saved.files.is_empty() && !saved.rewrite { return false }
     let op = draft_operation(s, target, true)
     begin_draft(mut s, move op, requests, mut cmds)
 }
