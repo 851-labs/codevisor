@@ -106,6 +106,7 @@ namespace codevisor
     following: bool = false
     progress: Option<TurnProgress> = .None
     cursor: u64 = 0
+    read_sequence: Option<u64> = .None
     harness: str = ""
     model: str = ""
     effort: str = ""

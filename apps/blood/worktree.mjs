@@ -427,6 +427,7 @@ async function openClient(
     }
     const page = await read(record.port, "sessions/" + id)
     return readChatPage(expected, listing, page, {
+      focused: mode === "interactive",
       detail,
       earlier,
       progress,

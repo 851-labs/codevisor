@@ -314,6 +314,10 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             panel_hints(state, scene, host, window.ui_scale())
             publish_source_cursor(mut window, state, scene, mut source_ime_active)
         }
+        if live && state.navigation.connection == "interactive" {
+            let focused = state.pulse.active && SystemAppearance.chat_focused(host) == 1
+            focused_chat_frame(mut state, mut scene, requests, replies, focused)
+        }
         settings_present(mut panel, mut state, window, mut scene)
         let events = std.buf.slice_mut<ui.engine.HostEvent>(mut input, 0u64, 32u64)
         clear_events(mut events)

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
+import { noticeSnapshot } from "./chat-notices.mjs"
 import { chatMembership } from "./delivery-rules.mjs"
 import { validId } from "./records.mjs"
 import { ownedChat, projectNavigation, unique } from "./workspaces.mjs"
@@ -27,7 +28,19 @@ function status(session) {
     typeof error !== "boolean"
   )
     return undefined
-  return { through, seen, count, error, unread: count > 0 || error }
+  return { through, seen, count, error, unread: count > 0 || error || through > seen }
+}
+
+export function displayedSequence(owner, listing, page, reply) {
+  const item = page.items.at(-1)
+  const line = reply.lines.at(-1)
+  if (!item || !line || line.position !== item.sequence || line.notice || line.streaming)
+    return undefined
+  const summary = unique(listing.sessions ?? []).find((row) => row.id === owner.id)
+  if (!assignedTo(page.session, owner) || !assignedTo(summary, owner)) return undefined
+  const state = noticeSnapshot(page.session)
+  if (!state || state.through !== noticeSnapshot(summary)?.through) return undefined
+  return state.through
 }
 
 function parse(raw) {
@@ -110,7 +123,7 @@ function confirmed(entry, session) {
   return next.seen >= through && (next.through > through || !next.unread)
 }
 
-export function sidebarAttention({ info, routes, verifyTab, get, post, refresh }) {
+export function sidebarAttention({ info, routes, verifyTab, get, post, refresh, focused }) {
   const anchors = new WeakMap()
   const offers = new Map()
   let busy = false
@@ -142,6 +155,7 @@ export function sidebarAttention({ info, routes, verifyTab, get, post, refresh }
       const ticket = same ? previous.ticket : randomUUID()
       fresh.set(owner.id, { owner, source: candidate.source, state: candidate.state, home, ticket })
       tab.attention = { ticket, unread: candidate.state.unread }
+      if (focused) tab.attention.sequence = candidate.state.through
     }
     for (const row of rows) {
       offer(row.id, row.home, true)

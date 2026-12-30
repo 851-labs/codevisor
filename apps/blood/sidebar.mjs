@@ -133,7 +133,15 @@ export function watchSidebar({
   let reload = false
   const known = identities(navigation, view.workspaces, routes, info)
   const attention = attentionPost
-    ? sidebarAttention({ info, routes, verifyTab, get, post: attentionPost, refresh })
+    ? sidebarAttention({
+        info,
+        routes,
+        verifyTab,
+        get,
+        post: attentionPost,
+        refresh,
+        focused: view.connection === "interactive"
+      })
     : undefined
   attention?.project(navigation, view.workspaces, routes, true)
   function register(row, listing) {

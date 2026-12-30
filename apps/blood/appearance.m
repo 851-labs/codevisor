@@ -27,6 +27,12 @@ uint64_t codevisor_window_visible(uint64_t host) {
     return window.isVisible && !window.isMiniaturized && (window.occlusionState & NSWindowOcclusionStateVisible);
 }
 
+uint64_t codevisor_chat_focused(uint64_t host) {
+    if (!codevisor_window_visible(host) || !NSApp.isActive) return 0;
+    NSWindow *window = (__bridge NSWindow *)blood_mac_nswindow(host);
+    return window.isKeyWindow && !window.attachedSheet;
+}
+
 float codevisor_backing_scale(uint64_t host) {
     if (!host || !NSThread.isMainThread) return 1;
     NSWindow *window = (__bridge NSWindow *)blood_mac_nswindow(host);

@@ -12,6 +12,7 @@ extern service SystemAppearance {
     fn supports_fit() -> u64 = "codevisor_image_fitting"
     fn fit(rgba: [u8], width: u64, height: u64, w: u64, h: u64, rgb: u64, mut out: [u8]) -> u64 = "codevisor_fit_image"
     fn pointer_in_band(host: u64, height: f32) -> u64 = "codevisor_pointer_in_band"
+    fn chat_focused(host: u64) -> u64 = "codevisor_chat_focused"
     fn visible(host: u64) -> u64 = "codevisor_window_visible"
     fn scale(host: u64) -> f32 = "codevisor_backing_scale"
     fn reduce_transparency() -> u64 = "codevisor_reduce_transparency"

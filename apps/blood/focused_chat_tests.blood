@@ -1,0 +1,128 @@
+namespace codevisor
+
+priv fn read_sample(side: bool = false) -> ComposerSample {
+    let choice = AttentionChoice { ticket: "unread", unread: true, sequence: .Some(7) }
+    let chat = Tab { id: "chat", title: "Garden", attention: .Some(move choice) }
+    let row = Workspace { id: "w", project: "Trees", name: "Garden" }
+    if side { row.tabs.push(move chat) } else { row.home = .Some(move chat) }
+    let s = State { navigation: Navigation { connection: "interactive", workspaces: [move row] } }
+    s.settings.server.connected = true
+    assert place_page(mut s, read_reply(7))
+    s.drafts[0].field.insert("Keep this")
+    queue_dock_scene(move s)
+}
+
+priv fn read_reply(sequence: u64) -> Reply {
+    Reply { route: "chat", ok: true, cursor: 18, read_sequence: .Some(sequence),
+        lines: [Line { user: false, text: "Ready to plant." }] }
+}
+
+priv fn offer_read(mut app: ComposerSample, ticket: str, sequence: u64, unread: bool = true) {
+    let choice = AttentionChoice { ticket: ticket.clone(), unread, sequence: .Some(sequence) }
+    app.state.navigation.workspaces[0].home = .Some(Tab { id: "chat", title: "Garden", attention: .Some(move choice) })
+}
+
+priv fn ChatInputDriver.seen_frame(driver: ChatInputDriver, mut app: ComposerSample, visible: bool = true) {
+    focused_chat_frame(mut app.state, mut app.scene, driver.requests, driver.replies, visible)
+}
+
+priv fn ChatInputDriver.expect_seen(driver: ChatInputDriver, ticket: str) {
+    let .Ok(line) = driver.requests.try_recv() else { assert false; return }
+    let request = AttentionRequest { ticket: ticket.clone(), action: "read" }
+    assert line == "@attention:${std.json.encode<AttentionRequest>(request)}"
+}
+
+test "Focused chat marks only the rendered home or side tab read once and keeps the draft" {
+    for side in [true, false] {
+        let app = read_sample(side)
+        let driver = ChatInputDriver {}
+        defer close_chat_input(move driver)
+        let focus = app.scene.focused()
+        driver.seen_frame(mut app)
+        driver.expect_seen("unread")
+        assert attention_pending(app.state)
+        driver.seen_frame(mut app)
+        assert driver.requests.try_recv() is .Err
+        driver.reply(mut app, Reply { route: "@attention", ok: true, key: "unread" })
+        assert !attention_pending(app.state) && !app.state.attention.failed
+        assert app.state.drafts[0].field.value() == "Keep this" && app.scene.focused() == focus
+    }
+}
+
+test "Focused chat waits for a visible active interactive window and the matching transcript" {
+    let driver = ChatInputDriver {}
+    defer close_chat_input(move driver)
+    for reason in ["hidden", "blurred", "read-only", "worktree", "failed", "stale", "unrendered", "refresh", "modal", "busy", "already read"] {
+        let app = read_sample()
+        if reason == "blurred" { app.state.pulse.active = false }
+        if reason == "read-only" { app.state.navigation.connection = "read-only" }
+        if reason == "worktree" { app.state.navigation.connection = "" }
+        if reason == "failed" { app.state.pulse.failed = true }
+        if reason == "stale" { app.state.reader.reply = .Some(read_reply(6)) }
+        if reason == "unrendered" { app.scene = ui.Scene.new<Msg>(1280.0, 820.0) }
+        if reason == "refresh" { app.state.reader.refresh = true }
+        if reason == "modal" { app.state.menu = .Commands }
+        if reason == "busy" { app.state.pulse.pending = true }
+        if reason == "already read" { offer_read(mut app, "read", 7, false) }
+        driver.seen_frame(mut app, reason != "hidden")
+        assert driver.requests.try_recv() is .Err && app.state.attention.write is .None
+    }
+}
+
+test "Focused chat holds manual unread across a refreshed ticket until a newer message" {
+    let app = read_sample()
+    let driver = ChatInputDriver {}
+    defer close_chat_input(move driver)
+    offer_read(mut app, "marked", 7, false)
+    let target = sidebar_target(app.state, 0)
+    change_attention(mut app.state, target, .MarkUnread)
+    driver.poll(mut app)
+    assert driver.requests.try_recv() is .Ok(line) && line.contains("unread")
+    driver.reply(mut app, Reply { route: "@attention", ok: true, key: "marked" })
+    offer_read(mut app, "again", 7)
+    driver.seen_frame(mut app)
+    assert driver.requests.try_recv() is .Err
+    offer_read(mut app, "fresh", 8)
+    driver.seen_frame(mut app)
+    assert driver.requests.try_recv() is .Err
+    app.state.reader.reply = .Some(read_reply(8))
+    driver.seen_frame(mut app)
+    driver.expect_seen("fresh")
+}
+
+test "Focused chat does not retry an uncertain read until the user leaves and returns" {
+    let app = read_sample()
+    let driver = ChatInputDriver {}
+    defer close_chat_input(move driver)
+    driver.seen_frame(mut app)
+    driver.expect_seen("unread")
+    driver.reply(mut app, Reply { route: "@attention", ok: false })
+    offer_read(mut app, "again", 7)
+    driver.seen_frame(mut app)
+    assert app.state.attention.failed && driver.requests.try_recv() is .Err
+    app.state.reader.wanted = "elsewhere"
+    driver.seen_frame(mut app)
+    app.state.reader.wanted = "chat"
+    driver.seen_frame(mut app)
+    driver.expect_seen("again")
+}
+
+test "Focused chat waits while the reader is scrolled away from the latest messages" {
+    let app = read_sample()
+    let driver = ChatInputDriver {}
+    defer close_chat_input(move driver)
+    let page = read_reply(7)
+    for i in 0..30 { page.lines.push(Line { user: false, text: "Answer ${i}" }) }
+    app.state.reader.reply = .Some(move page)
+    app.scene.invalidate()
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    let history = history_id("chat")
+    let .Some(bottom) = scroll_end(app.scene, history, app.rect(history)) else { assert false; return }
+    assert bottom > 100.0
+    let _ = app.scene.eph.scroll_by(history, -bottom, bottom, 0u64)
+    driver.seen_frame(mut app)
+    assert driver.requests.try_recv() is .Err
+    assert app.scene.eph.scroll_by(history, bottom, bottom, 0u64)
+    driver.seen_frame(mut app)
+    driver.expect_seen("unread")
+}

@@ -5,15 +5,15 @@ namespace codevisor
     ticket: str
 }
 
-priv struct LiveStopDriver {
+struct ChatInputDriver {
     requests: std.sync.Channel<str> = std.sync.Channel.new<str>(2)
     replies: std.sync.Channel<Reply> = std.sync.Channel.new<Reply>(1)
 }
 
 test "clicking live Stop twice sends one request and preserves the queue and draft until refresh" {
     let app = stop_input_scene()
-    let driver = LiveStopDriver {}
-    defer close_stop_input(move driver)
+    let driver = ChatInputDriver {}
+    defer close_chat_input(move driver)
     let send = chat_tools().child("send").child("button")
     assert app.scene.a11y.node(send) is .Some(button) && button.flags & ui.DISABLED == 0
     expect_stop_queue(app)
@@ -56,8 +56,8 @@ test "clicking live Stop twice sends one request and preserves the queue and dra
 
 test "Escape dismisses Attach without stopping and typing adds a working Queue follow-up beside Stop" {
     let app = stop_input_scene(true)
-    let driver = LiveStopDriver {}
-    defer close_stop_input(move driver)
+    let driver = ChatInputDriver {}
+    defer close_chat_input(move driver)
     let tools = chat_tools()
     let stop = active_stop_button(app)
     assert app.scene.control(stop) is .Some && app.scene.rect_of(tools.child("send")) is .None
@@ -87,8 +87,8 @@ test "Escape dismisses Attach without stopping and typing adds a working Queue f
 test "a Stop press cannot carry over to another turn or a new generation of the same chat" {
     for new_turn in [true, false] {
         let app = stop_input_scene()
-        let driver = LiveStopDriver {}
-        defer close_stop_input(move driver)
+        let driver = ChatInputDriver {}
+        defer close_chat_input(move driver)
         let hit = driver.press_stop(mut app)
         if new_turn { app.state.reader.reply = .Some(stop_input_page("turn-8")) }
         else { app.state.generation += 1 }
@@ -110,8 +110,8 @@ test "a Stop press cannot carry over to another turn or a new generation of the 
 test "a cached Stop press loses authority when the live ticket or write access is withdrawn" {
     for read_only in [true, false] {
         let app = stop_input_scene()
-        let driver = LiveStopDriver {}
-        defer close_stop_input(move driver)
+        let driver = ChatInputDriver {}
+        defer close_chat_input(move driver)
         let hit = driver.press_stop(mut app)
         if read_only { app.state.navigation.connection = "read-only" }
         else { app.state.reader.reply = .Some(stop_input_page("")) }
@@ -125,8 +125,8 @@ test "a cached Stop press loses authority when the live ticket or write access i
 
 test "clicking the passive chat's Stop slot only focuses and refreshes that chat" {
     let app = stop_input_scene(true)
-    let driver = LiveStopDriver {}
-    defer close_stop_input(move driver)
+    let driver = ChatInputDriver {}
+    defer close_chat_input(move driver)
     let stop = active_stop_button(app)
     let hit = app.rect(stop)
     assert focus_other(mut app.state, false)
@@ -174,12 +174,12 @@ priv fn stop_input_scene(empty: bool = false) -> ComposerSample {
     queue_dock_scene(move s)
 }
 
-priv fn close_stop_input(move driver: LiveStopDriver) {
+fn close_chat_input(move driver: ChatInputDriver) {
     std.sync.Channel.release(move driver.requests)
     std.sync.Channel.release(move driver.replies)
 }
 
-priv fn LiveStopDriver.input(driver: LiveStopDriver, mut app: ComposerSample, event: ui.Input) {
+priv fn ChatInputDriver.input(driver: ChatInputDriver, mut app: ComposerSample, event: ui.Input) {
     walkthrough_input(mut app.state, mut app.scene, event, driver.requests, driver.replies)
     picker_step(mut app.state, mut app.scene, mut app.shell)
     if retain_prompt_selection(mut app.state, mut app.scene) {
@@ -187,7 +187,7 @@ priv fn LiveStopDriver.input(driver: LiveStopDriver, mut app: ComposerSample, ev
     }
 }
 
-priv fn LiveStopDriver.poll(driver: LiveStopDriver, mut app: ComposerSample) {
+fn ChatInputDriver.poll(driver: ChatInputDriver, mut app: ComposerSample) {
     let focused = app.scene.focused()
     ui.dispatch_with(mut app.scene, mut app.state, .Poll, draw, |mut s, move msg, move cmds| {
         let next = on(mut s, move msg, move cmds)
@@ -197,13 +197,13 @@ priv fn LiveStopDriver.poll(driver: LiveStopDriver, mut app: ComposerSample) {
     picker_step(mut app.state, mut app.scene, mut app.shell)
 }
 
-priv fn LiveStopDriver.reply(driver: LiveStopDriver, mut app: ComposerSample, move reply: Reply) {
+fn ChatInputDriver.reply(driver: ChatInputDriver, mut app: ComposerSample, move reply: Reply) {
     assert driver.replies.try_send(move reply) is .Ok
     driver.poll(mut app)
     assert driver.replies.len() == 0
 }
 
-priv fn LiveStopDriver.press_stop(driver: LiveStopDriver, mut app: ComposerSample) -> ui.Rect {
+priv fn ChatInputDriver.press_stop(driver: ChatInputDriver, mut app: ComposerSample) -> ui.Rect {
     assert stop_action(app.state) is .Some(action) && action is .StopTurn
     let id = active_stop_button(app)
     let hit = app.rect(id)
@@ -214,16 +214,16 @@ priv fn LiveStopDriver.press_stop(driver: LiveStopDriver, mut app: ComposerSampl
     hit
 }
 
-priv fn LiveStopDriver.release(driver: LiveStopDriver, mut app: ComposerSample, hit: ui.Rect) {
+priv fn ChatInputDriver.release(driver: ChatInputDriver, mut app: ComposerSample, hit: ui.Rect) {
     driver.input(mut app, .Up { x: hit.x + hit.w * 0.5, y: hit.y + hit.h * 0.5 })
 }
 
-priv fn LiveStopDriver.click(driver: LiveStopDriver, mut app: ComposerSample, hit: ui.Rect) {
+priv fn ChatInputDriver.click(driver: ChatInputDriver, mut app: ComposerSample, hit: ui.Rect) {
     driver.input(mut app, .Down { x: hit.x + hit.w * 0.5, y: hit.y + hit.h * 0.5 })
     driver.release(mut app, hit)
 }
 
-priv fn LiveStopDriver.expect_stop(driver: LiveStopDriver, ticket: str) {
+priv fn ChatInputDriver.expect_stop(driver: ChatInputDriver, ticket: str) {
     let .Ok(line) = driver.requests.try_recv() else { assert false; return }
     let prefix = "@stop:"
     assert line.starts_with(prefix)
@@ -233,7 +233,7 @@ priv fn LiveStopDriver.expect_stop(driver: LiveStopDriver, ticket: str) {
     assert payload.split(",").len() == 2 && driver.requests.try_recv() is .Err
 }
 
-priv fn LiveStopDriver.expect_refresh(driver: LiveStopDriver) {
+priv fn ChatInputDriver.expect_refresh(driver: ChatInputDriver) {
     assert driver.requests.try_recv() is .Ok(route) && route == "chat"
     assert driver.requests.try_recv() is .Err
 }
@@ -255,8 +255,8 @@ priv fn expect_stop_queue(app: ComposerSample) {
 
 test "the unconfirmed Stop notice expires with its turn and the queue stays intact" {
     let app = stop_input_scene()
-    let driver = LiveStopDriver {}
-    defer close_stop_input(move driver)
+    let driver = ChatInputDriver {}
+    defer close_chat_input(move driver)
     let hit = driver.press_stop(mut app)
     driver.release(mut app, hit)
     driver.expect_stop("turn-7")
@@ -291,8 +291,8 @@ test "the unconfirmed Stop notice expires with its turn and the queue stays inta
 
 test "a changed read while Stop waits drops the request and keeps the new turn available" {
     let app = stop_input_scene()
-    let driver = LiveStopDriver {}
-    defer close_stop_input(move driver)
+    let driver = ChatInputDriver {}
+    defer close_chat_input(move driver)
     app.state.reader.pending = true
     let hit = driver.press_stop(mut app)
     driver.release(mut app, hit)
@@ -320,11 +320,11 @@ priv fn working_tab_sample(ask: bool = true) -> ComposerSample {
     queue_dock_scene(move s)
 }
 
-priv fn LiveStopDriver.close_chat(driver: LiveStopDriver, mut app: ComposerSample) {
+priv fn ChatInputDriver.close_chat(driver: ChatInputDriver, mut app: ComposerSample) {
     driver.input(mut app, .Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } })
 }
 
-priv fn LiveStopDriver.confirm_close(driver: LiveStopDriver, mut app: ComposerSample) {
+priv fn ChatInputDriver.confirm_close(driver: ChatInputDriver, mut app: ComposerSample) {
     let button = ui.key("root").child("discard").child("sheet").child("discard")
     assert app.scene.a11y.speak(button).contains("Stop and Close")
     driver.click(mut app, app.rect(button))
@@ -332,8 +332,8 @@ priv fn LiveStopDriver.confirm_close(driver: LiveStopDriver, mut app: ComposerSa
 
 test "Stop and Close asks before cancelling a working side chat and keeps its draft for reopening" {
     let app = working_tab_sample()
-    let driver = LiveStopDriver {}
-    defer close_stop_input(move driver)
+    let driver = ChatInputDriver {}
+    defer close_chat_input(move driver)
     driver.close_chat(mut app)
     assert app.state.closing is .Some && driver.requests.try_recv() is .Err
     driver.input(mut app, .Key { key: .Escape })
@@ -352,8 +352,8 @@ test "Stop and Close asks before cancelling a working side chat and keeps its dr
 test "Stop and Close leaves a working tab open on a changed or uncertain cancellation" {
     for changed in [true, false] {
         let app = working_tab_sample(false)
-        let driver = LiveStopDriver {}
-        defer close_stop_input(move driver)
+        let driver = ChatInputDriver {}
+        defer close_chat_input(move driver)
         driver.close_chat(mut app)
         assert app.state.closing is .None
         driver.expect_stop("turn-7")
@@ -370,8 +370,8 @@ test "Stop and Close leaves a working tab open on a changed or uncertain cancell
 test "Stop and Close cannot cancel another turn or send after losing interactive access" {
     for changed in [true, false] {
         let app = working_tab_sample()
-        let driver = LiveStopDriver {}
-        defer close_stop_input(move driver)
+        let driver = ChatInputDriver {}
+        defer close_chat_input(move driver)
         driver.close_chat(mut app)
         if changed {
             app.state.reader.reply = .Some(Reply {
@@ -388,8 +388,8 @@ test "Stop and Close cannot cancel another turn or send after losing interactive
 test "Stop and Close preserves the chat when the active workspace or ticket changes during cancellation" {
     for changed in [true, false] {
         let app = working_tab_sample(false)
-        let driver = LiveStopDriver {}
-        defer close_stop_input(move driver)
+        let driver = ChatInputDriver {}
+        defer close_chat_input(move driver)
         driver.close_chat(mut app)
         driver.expect_stop("turn-7")
         if changed { app.state.navigation.workspaces[0].id = "another" }
@@ -403,8 +403,8 @@ test "Stop and Close preserves the chat when the active workspace or ticket chan
 test "Stop and Close requires explicit Stop when follow-ups are queued or a previous cancellation is delayed" {
     for delayed in [true, false] {
         let app = working_tab_sample(false)
-        let driver = LiveStopDriver {}
-        defer close_stop_input(move driver)
+        let driver = ChatInputDriver {}
+        defer close_chat_input(move driver)
         let page = Reply {
             route: "chat", ok: true, following: true, cursor: 11, stop_ticket: "turn-8", stop_delayed: delayed
         }

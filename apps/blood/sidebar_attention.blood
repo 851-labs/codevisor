@@ -3,6 +3,7 @@ namespace codevisor
 @derive(std.Json, Eq) struct AttentionChoice {
     ticket: str
     unread: bool
+    sequence: Option<u64> = .None
 }
 
 @derive(std.Json) struct AttentionRequest {
@@ -17,7 +18,13 @@ struct AttentionWrite {
     pending: bool = false
 }
 
+struct ReadHold {
+    chat: str
+    sequence: u64
+}
+
 struct SidebarAttention {
+    hold: Option<ReadHold> = .None
     write: Option<AttentionWrite> = .None
     failed: bool = false
 }
@@ -43,6 +50,10 @@ fn change_attention(mut s: State, target: SidebarTarget, operation: SidebarOpera
     if s.attention.write is .Some || target.archived { return }
     let .Some(choice) = target.attention else { return }
     if choice.unread != (operation == .MarkRead) { return }
+    let chat = if target.route.is_empty() { target.home.clone() } else { target.route.clone() }
+    if choice.sequence is .Some(sequence) && chat == s.reader.wanted {
+        s.attention.hold = .Some(ReadHold { chat: move chat, sequence })
+    }
     let request = AttentionRequest {
         ticket: choice.ticket.clone()
         action: if choice.unread { "read" } else { "unread" }
