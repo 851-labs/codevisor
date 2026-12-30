@@ -203,7 +203,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .ToggleSidebar => toggle_sidebar(mut s)
         .ToggleFiles => toggle_files(mut s)
         .OpenBrowser { generation, tab } => open_browser(mut s, generation, tab)
-        .Terminal { generation, tab, action } => terminal_action(mut s, generation, tab, action)
+        .Terminal { generation, tab, action } => terminal_action(mut s, generation, tab, move action)
         .Changes { generation, root, action } => change_action(mut s, generation, root, move action, mut cmds)
         .ToggleDetails => {
             if s.files_panel.visible && shown_section(s) == .Info && s.menu == .Closed {

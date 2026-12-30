@@ -2,12 +2,23 @@ namespace codevisor
 
 @derive(std.Json, Eq) struct TerminalScreen {
     text: str
+    input_ticket: str = ""
     truncated: bool = false
 }
 
-@derive(Copy, Eq) enum TerminalAction { Open, Hide, Pause, Resume }
+enum TerminalAction {
+    Open
+    Hide
+    Pause
+    Resume
+    Compose
+    Edit { ticket: str, text: str }
+    Cancel
+    Send { ticket: str, revision: u64 }
+}
 
 struct TerminalView {
+    entry: TerminalEntry = TerminalEntry {}
     open: bool = false
     paused: bool = false
     failed: bool = false
@@ -35,20 +46,21 @@ priv fn terminal_id(s: State) -> view str from { s } {
     tab.id
 }
 
-fn terminal_action(mut s: State, generation: u64, tab: str, action: TerminalAction) {
+fn terminal_action(mut s: State, generation: u64, tab: str, move action: TerminalAction) {
     if generation != s.generation || tab.is_empty() || tab != terminal_id(s) || s.menu != .Closed { return }
-    match action {
+    match move action {
         .Open => {
             if s.terminal.open && !s.terminal.failed { return }
             s.terminal.dismiss()
             s.terminal.open = true
         }
-        .Pause => if s.terminal.screen is .Some { s.terminal.paused = true }
+        .Pause => if !s.terminal.entry.active() && s.terminal.screen is .Some { s.terminal.paused = true }
         .Resume => if s.terminal.paused {
             s.terminal.paused = false
             s.terminal.due = 0
         }
         .Hide => s.terminal.dismiss()
+        rest => terminal_line_action(mut s, move rest)
     }
 }
 
@@ -57,6 +69,22 @@ fn terminal_frame(mut s: State, requests: std.sync.Channel<str>, replies: std.sy
         let .Ok(reply) = replies.try_recv() else { return false }
         let expected = std.mem.replace(mut s.terminal.pending, "")
         if !s.terminal.open || s.terminal.visit != .Some(s.generation) || s.terminal.paused || terminal_id(s).is_empty() { return false }
+        if expected == "@terminal-input" {
+            terminal_line_result(mut s.terminal, reply)
+            return true
+        }
+        if expected.starts_with("@terminal-compose:") {
+            s.terminal.entry = TerminalEntry {}
+            if reply.route == expected && reply.ok && reply.terminal is .Some(latest) && !latest.input_ticket.is_empty() {
+                s.terminal.entry.ticket = latest.input_ticket.clone()
+                s.terminal.entry.focus = true
+                s.terminal.screen = move reply.terminal
+            } else {
+                s.terminal.entry.notice = "Cannot send input. Check the terminal."
+                s.terminal.due = 0
+            }
+            return true
+        }
         if !visible && s.terminal.due != 0 { return false }
         if !reply.ok || reply.route != expected || reply.terminal is .None {
             s.terminal.failed = true
@@ -68,6 +96,7 @@ fn terminal_frame(mut s: State, requests: std.sync.Channel<str>, replies: std.sy
         s.terminal.screen = move reply.terminal
         return true
     }
+    if s.terminal.entry.active() { return dispatch_terminal_entry(mut s, requests) }
     if (!visible && s.terminal.due != 0) || !s.terminal.open || s.terminal.paused || s.terminal.failed || now < s.terminal.due { return false }
     if !background_available(s) || !s.reader.wanted.is_empty() { return false }
     let id = terminal_id(s)
@@ -82,6 +111,16 @@ fn terminal_frame(mut s: State, requests: std.sync.Channel<str>, replies: std.sy
 
 fn follow_terminal(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     if s.terminal.screen is .None || !s.terminal.open || s.terminal.paused { return false }
+    if std.mem.replace(mut s.terminal.entry.focus, false) && s.menu == .Closed && s.drawer == .Closed &&
+        s.settings.prompt == .None && !s.preediting && scene.eph.focus_to(center_id().child("output").child("line")) {
+        scene.invalidate()
+        let _ = follow_terminal_output(mut s, mut scene)
+        return true
+    }
+    follow_terminal_output(mut s, mut scene)
+}
+
+priv fn follow_terminal_output(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     let id = center_id().child("output").child("screen")
     let .Some(port) = scene.rect_of(id) else { return false }
     let .Some(end) = scroll_end(scene, id, port) else { return false }
@@ -93,8 +132,8 @@ fn follow_terminal(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     true
 }
 
-priv fn terminal_button(s: State, key: str, title: str, width: f32, action: TerminalAction, mut v: ui.View<Msg>) {
-    let msg = Msg.Terminal { generation: s.generation, tab: terminal_id(s).to_owned(), action }
+priv fn terminal_button(s: State, key: str, title: str, width: f32, move action: TerminalAction, mut v: ui.View<Msg>) {
+    let msg = Msg.Terminal { generation: s.generation, tab: terminal_id(s).to_owned(), action: move action }
     sheet_pill(s.colors, key, title, width, .Cancel, true, move msg, mut v, 26.0)
 }
 
@@ -114,7 +153,7 @@ fn terminal_view(s: State, available: f32, mut v: ui.View<Msg>) {
             v.space()
             if s.terminal.screen is .Some(screen) {
                 if s.terminal.paused { terminal_button(s, "resume", "Resume", 72.0, .Resume, mut v) }
-                else { terminal_button(s, "pause", "Pause", 62.0, .Pause, mut v) }
+                else if !s.terminal.entry.active() { terminal_button(s, "pause", "Pause", 62.0, .Pause, mut v) }
                 sheet_pill(c, "copy", "Copy", 56.0, .Cancel, !screen.text.is_empty(), .CopyCode { text: screen.text.clone() }, mut v, 26.0)
             }
             terminal_button(s, "hide", "Hide", 54.0, .Hide, mut v)
@@ -138,6 +177,6 @@ fn terminal_view(s: State, available: f32, mut v: ui.View<Msg>) {
         }
         let status = if s.terminal.paused { "Paused" } else { "Refreshes every 2 seconds" }
         let note = if screen.truncated { " · Older output omitted" } else { "" }
-        compact(mut v, "status", "Output only · ${status}${note}", 11.0, ui.FACE_REGULAR, available - 32.0, c.secondary)
+        terminal_entry_bar(s, available, "${status}${note}", mut v)
     }
 }
