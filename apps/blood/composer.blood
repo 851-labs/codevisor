@@ -130,6 +130,8 @@ fn composer_warning(s: State) -> view str from { s } {
         if s.drafts[i].saved.failed { return "Draft changes won’t be saved." }
     } else if s.draft_store.start.failed && s.workspace is .None && !s.bots {
         return "Draft changes won’t be saved."
+    } else if s.defaults.failed && s.workspace is .None && !s.bots {
+        return "Couldn’t save New Chat preferences."
     }
     ""
 }

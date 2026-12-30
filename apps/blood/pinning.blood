@@ -79,18 +79,24 @@ fn change_row_pin(mut s: State, id: str, pinned: bool) {
 }
 
 fn profile_queued(s: State) -> bool {
+    if s.defaults.pending || !s.defaults.queued.is_empty() { return true }
     if s.draft_store.pending is .Some || s.memory.pending { return true }
     entry_queued(s) || s.attention.write is .Some || s.section.write is .Some || s.settings.server.queued || s.settings.server.pending ||
     s.settings.write is .Some || s.project_star is .Some || s.favorite is .Some || s.pin is .Some || rename_queued(s) || archive_queued(s) || updates_queued(s)
 }
 
 fn profile_pending(s: State) -> bool {
+    if s.defaults.pending { return true }
     if s.draft_store.pending is .Some || s.memory.pending { return true }
     s.entry_editor.phase == .Saving || attention_pending(s) || s.section.phase == .Saving || s.settings.server.pending || s.settings.pending || (s.project_star is .Some(w) && w.pending) || s.updates.pending || s.archive.pending || s.rename.phase == .Saving || (s.favorite is .Some(f) && f.pending) || (s.pin is .Some(p) && p.pending)
 }
 
 fn profile_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
-    if s.entry_editor.phase == .Saving || (entry_queued(s) && !profile_pending(s)) {
+    if s.defaults.pending {
+        let _ = finish_default(mut s, replies, tick, mut cmds)
+    } else if !s.defaults.queued.is_empty() && !profile_pending(s) {
+        begin_default(mut s, requests, mut cmds)
+    } else if s.entry_editor.phase == .Saving || (entry_queued(s) && !profile_pending(s)) {
         entry_tick(mut s, requests, replies, tick, mut cmds)
     } else if attention_pending(s) || (s.attention.write is .Some && !profile_pending(s)) {
         attention_write_tick(mut s, requests, replies, tick, mut cmds)

@@ -33,6 +33,7 @@ export function liveActions({
   retired,
   archiveOptions,
   catalog,
+  matchesAccount,
   files,
   get,
   post
@@ -167,6 +168,7 @@ export function liveActions({
     get,
     post,
     catalog,
+    matchesAccount,
     files,
     delivery,
     projects: folders ?? launchProjects(view.projects, server, navigation),

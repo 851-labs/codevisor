@@ -1,6 +1,6 @@
 namespace codevisor
 
-struct LocationChoice {
+@derive(std.Json) struct LocationChoice {
     project: str
     worktree: bool
 }
@@ -47,6 +47,7 @@ fn choose_location(mut s: State, project: str, worktree: bool, mut cmds: ui.Cmds
     if s.menu != .Locations || s.opening is .Some { return }
     let .Some(i) = git_project(s) else { return }
     if s.navigation.projects[i].id != project || !available_locations(s.query).contains(worktree) { return }
+    save_default_project(mut s, if worktree { "worktree" } else { "projectDirectory" })
     for j in 0..s.locations.len() {
         if s.locations[j].project == project {
             s.locations[j].worktree = worktree

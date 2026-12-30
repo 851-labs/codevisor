@@ -306,6 +306,8 @@ Choose `--local=interactive` to send prompts, change real workspaces and save ed
 
 Each Mac connection mode reopens its last Code workspace or bot conversation. Switch between Code and Bots to return to the previous selection in each view. Blood stores identifiers as hashes in `sidebar-selection.json`. If the tab is gone, Blood tries the workspace’s main chat. If the workspace has changed identity, it opens New Chat. Active browser, terminal, image and temporary tabs fall back to the main chat.
 
+With **Connect and Allow Changes**, New Chat remembers the project, each Git project’s run location, your last model and its settings on this Mac. Open New Chat to check the saved model against the provider’s current choices. Blood restores options only for the same account. It skips permission modes and Persistent mode. The local files `project-defaults.json` and `model-defaults.json` use hashed identifiers. Choose **No project** to return to a scratch folder.
+
 In **Connect and Allow Changes**, Blood remembers unsent text and attachments on this Mac for New Chat, local workspace chats and active bot conversations. It stores plain text in `composer-drafts.json` and private file copies in `Draft Attachments` in its preferences folder. Remove a file from the draft to drop its saved copy. Sending clears the saved draft. The original files stay untouched.
 
 Reopen a conversation to continue editing. If a file is missing, reattach it if needed, then choose **Continue without missing files** to keep the available files and resume editing. Blood never sends a restored draft automatically. It warns you if it can’t save changes. Quotes and edits to queued messages last for the current run.

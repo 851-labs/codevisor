@@ -9,6 +9,8 @@ const draftProfile = "composer-drafts"
 const initialProfiles = new Map([
   [draftProfile, {}],
   ["sidebar-selection", {}],
+  ["project-defaults", {}],
+  ["model-defaults", {}],
   ["general-preferences", generalDefaults],
   ["model-picker", {}],
   ["project-stars", {}],

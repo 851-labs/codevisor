@@ -5,6 +5,7 @@ import { cloneResult } from "./clone-project-check.mjs"
 import { launchProjects } from "./launch-project.mjs"
 import { modelScope } from "./model-scope.mjs"
 import { localProjects } from "./project-choices.mjs"
+import { projectDefaults } from "./project-defaults.mjs"
 import { projectPanel } from "./project-panel.mjs"
 import { projectStars } from "./project-stars.mjs"
 import { settingsProjects } from "./settings-projects.mjs"
@@ -12,6 +13,7 @@ import { settingsProjects } from "./settings-projects.mjs"
 export function worktreeProjects({
   repo,
   profiles = repo,
+  defaults,
   info,
   navigation,
   view,
@@ -36,9 +38,12 @@ export function worktreeProjects({
       preferences,
       get: frame ? undefined : get
     })
-    const settings = modelScope({ sides, info, navigation: listing, projects, get })
+    const settings = modelScope({ sides, info, navigation: listing, projects, get, defaults })
+    const remembered =
+      defaults && projectDefaults({ storage: profiles, info, navigation: listing, projects, get })
     const verify = frame ? undefined : settingsProjects(info, listing, projects)
     return {
+      defaults: remembered,
       folders,
       installed: new Map(folders),
       page,
@@ -143,6 +148,9 @@ export function worktreeProjects({
 
   return {
     discover,
+    get defaults() {
+      return current.defaults
+    },
     get settings() {
       return current.settings
     },

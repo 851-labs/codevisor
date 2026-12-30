@@ -1,0 +1,230 @@
+namespace codevisor
+
+priv fn default_composer(saved: bool = true) -> State {
+    let s = picker_sample()
+    s.navigation.connection = "interactive"
+    s.navigation.projects = [
+        Project { id: "p", name: "Aurora", git: true },
+        Project { id: "q", name: "Willow", git: true, worktree: true },
+        Project { id: "x", name: "Unsynced", unavailable: true }
+    ]
+    s.navigation.new_chat_defaults = .Some(NewChatDefaults {
+        chosen: true, project: "p", model: saved
+        locations: [
+            LocationChoice { project: "p", worktree: true },
+            LocationChoice { project: "q", worktree: false },
+            LocationChoice { project: "x", worktree: true }
+        ]
+    })
+    s.inspection.enabled = true
+    s.discovery = .Idle
+    s.navigation.catalog = []
+    move s
+}
+
+priv fn default_provider() -> Provider {
+    let provider = picker_sample().navigation.catalog[0].clone()
+    provider.configured = "one"
+    provider.effort = "low"
+    provider.efforts = [OptionItem { id: "low", name: "Low" }, OptionItem { id: "high", name: "High" }]
+    provider.parameters = [ModelParameter {
+        field: "speed", name: "Speed", current: "standard", speed: true
+        options: [OptionItem { id: "standard", name: "Normal" }, OptionItem { id: "quick", name: "Fast" }]
+    }]
+    move provider
+}
+
+priv fn default_catalog(model: str) -> Reply {
+    Reply { route: "@models", ok: true, catalog: [default_provider()], preferred_model: .Some(SavedModel { harness: "a", model: model.clone() }) }
+}
+
+priv fn default_options(route: str, effort: str, speed: str) -> Reply {
+    let options = SavedOptions { effort: effort.clone(), picks: [ParameterPick { field: "speed", value: speed.clone() }] }
+    Reply { route: route.clone(), ok: true, catalog: [default_provider()], preferred_options: .Some(move options) }
+}
+
+test "New Chat defaults restore each registered Git location without changing the draft" {
+    let s = default_composer(false)
+    restore_new_chat(mut s)
+    assert s.project == .Some(0) && wants_worktree(s)
+    assert s.locations.len() == 2 && !initial_reader_poll(s)
+    s.project = .Some(1)
+    assert !wants_worktree(s)
+    assert s.draft.value() == "Keep this" && !profile_queued(s)
+}
+
+test "New Chat defaults skip missing, duplicate and unavailable projects" {
+    for reason in ["missing", "duplicate", "unavailable"] {
+        let s = default_composer(false)
+        if reason == "missing" { s.navigation.projects[0].id = "gone" }
+        if reason == "duplicate" { s.navigation.projects[1].id = "p" }
+        if reason == "unavailable" { s.navigation.projects[0].unavailable = true }
+        restore_new_chat(mut s)
+        assert s.project is .None
+        for item in s.locations { assert item.project != "p" }
+    }
+}
+
+test "New Chat defaults stay dormant in sample and read-only sessions and existing conversations" {
+    for reason in ["read-only", "demo", "development", "workspace", "bot", "side"] {
+        let s = default_composer()
+        if reason == "demo" { s.demonstration = true }
+        if reason == "read-only" || reason == "development" { s.navigation.connection = reason.clone() }
+        if reason == "workspace" { s.workspace = .Some(0) }
+        if reason == "bot" { s.bots = true }
+        if reason == "side" { s.side_scope = .Some(0) }
+        restore_new_chat(mut s)
+        load_default_model(mut s)
+        assert s.reader.wanted.is_empty() && s.discovery == .Idle
+        save_default_project(mut s)
+        assert !profile_queued(s)
+        if reason == "demo" || reason == "read-only" || reason == "development" {
+            assert s.project is .None && s.locations.is_empty()
+        } else {
+            s.bots = false
+            s.side_scope = .None
+            s.workspace = .None
+            load_default_model(mut s)
+            assert s.reader.target() == "@models-refresh"
+        }
+    }
+}
+
+test "New Chat defaults wait for global and scoped model checks and never send" {
+    let s = default_composer()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    restore_new_chat(mut s)
+    assert initial_reader_poll(s)
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(route) && route == "@models-refresh"
+    assert replies.try_send(Reply { route: "@models-refresh", ok: true, waiting: true }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Err && s.model is .None
+    let _ = on(mut s, .CheckModels, ui.Cmds.new<Msg>())
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(route) && route == "@models"
+    assert replies.try_send(default_catalog("one")) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.model == .Some(Choice { provider: 0, model: 0 }) && !parameters_ready(s)
+    let .Ok(route) = requests.try_recv() else { assert false; return }
+    assert route == s.inspection.route && route.starts_with("@parameters:")
+    let .Ok(query) = try std.json.decode<ModelQuery>(route[12..route.len()]) else { assert false; return }
+    assert query.project == "p" && query.harness == "a" && query.model == "one" && query.workspace.is_empty()
+    assert replies.try_send(default_options(route, "high", "quick")) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert parameters_ready(s) && parameter_summary(s) == "High · Fast"
+    assert s.draft.value() == "Keep this" && s.opening is .None && s.menu == .Closed
+    assert !profile_queued(s) && requests.try_recv() is .Err
+}
+
+test "New Chat defaults drop unavailable models and settings" {
+    for model in ["retired", "one"] {
+        let s = default_composer()
+        restore_new_chat(mut s)
+        let cmds = ui.Cmds.new<Msg>()
+        s.reader.wanted = "@models"
+        s.reader.reply = .Some(default_catalog(model))
+        finish_catalog(mut s, mut cmds)
+        if model == "retired" {
+            assert s.model is .None && s.discovery == .Ready
+            assert !initial_reader_poll(s)
+        } else {
+            request_parameters(mut s, false)
+            s.reader.reply = .Some(default_options(s.inspection.route, "obsolete", "warp"))
+            finish_parameters(mut s, mut cmds)
+            assert parameters_ready(s) && parameter_summary(s) == "Low" && s.parameter_picks.is_empty()
+        }
+        assert !profile_queued(s)
+    }
+}
+
+test "New Chat defaults send the confirmed model picker choice and keep the editor focused" {
+    let s = default_composer(false)
+    restore_new_chat(mut s)
+    s.navigation.catalog = [default_provider()]
+    s.discovery = .Ready
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Activate { id: picker_anchor(.Models) }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Up }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert !profile_queued(s) && s.picker.active == .Some(1)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert scene.focused() == draft_id(.None) && s.model == .Some(Choice { provider: 0, model: 1 })
+    assert s.defaults.queued.len() == 1
+    let line = s.defaults.queued[0]
+    assert line.starts_with("@defaults:")
+    let .Ok(choice) = try std.json.decode<DefaultModel>(line[10..line.len()]) else { assert false; return }
+    assert choice.harness == "a" && choice.model == "two" && choice.project == "p"
+    assert choice.field.is_empty() && choice.value.is_empty() && choice.kind == "model"
+}
+
+test "New Chat defaults serialize project and location changes and wait for a pending write on quit" {
+    let s = default_composer(false)
+    restore_new_chat(mut s)
+    s.menu = .Projects
+    let _ = on(mut s, .Project { index: .Some(1) }, ui.Cmds.new<Msg>())
+    s.menu = .Locations
+    let _ = on(mut s, .ChooseLocation { project: "q", worktree: true }, ui.Cmds.new<Msg>())
+    assert s.defaults.queued.len() == 2 && wants_worktree(s)
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    assert flush_drafts(mut s, scene, .Application, 1234)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    for location in ["", "worktree"] {
+        read_views(mut s, requests, replies, false, mut cmds)
+        let .Ok(line) = requests.try_recv() else { assert false; return }
+        let .Ok(choice) = try std.json.decode<DefaultProject>(line[10..line.len()]) else { assert false; return }
+        assert choice.project == "q" && choice.location == location
+        assert profile_pending(s) && flush_drafts(mut s, scene, .Application, 1235)
+        assert replies.try_send(Reply { route: "@defaults", ok: true }) is .Ok
+        read_views(mut s, requests, replies, true, mut cmds)
+    }
+    assert !profile_pending(s) && !profile_queued(s) && !flush_drafts(mut s, scene, .Application, 1236)
+    assert !s.defaults.failed && requests.try_recv() is .Err
+}
+
+test "New Chat defaults show a local write failure and never overwrite changed session settings" {
+    let s = default_composer(false)
+    restore_new_chat(mut s)
+    s.navigation.catalog = [default_provider()]
+    s.discovery = .Ready
+    select_model(mut s, Choice { provider: 0, model: 0 })
+    request_parameters(mut s, false)
+    s.reader.reply = .Some(default_options(s.inspection.route, "high", "quick"))
+    let cmds = ui.Cmds.new<Msg>()
+    finish_parameters(mut s, mut cmds)
+    s.menu = .Parameters
+    choose_parameter(mut s, "a", "one", ParameterPick { field: "", value: "low" }, mut cmds)
+    assert parameter_summary(s) == "Low · Fast" && s.defaults.queued.len() == 1
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    begin_default(mut s, requests, mut cmds)
+    let .Ok(line) = requests.try_recv() else { assert false; return }
+    let .Ok(entry) = try std.json.decode<DefaultModel>(line[10..line.len()]) else { assert false; return }
+    assert entry.kind == "parameter" && entry.value == "low" && entry.field.is_empty() && entry.model == "one"
+    assert replies.try_send(Reply { route: "@defaults", ok: false }) is .Ok
+    assert finish_default(mut s, replies, true, mut cmds)
+    assert !composer_warning(s).is_empty()
+    let _ = on(mut s, .HideComposerWarning, ui.Cmds.new<Msg>())
+    assert composer_warning(s).is_empty()
+    inspect_parameters(mut s)
+    s.reader.wanted = s.inspection.route.clone()
+    s.reader.reply = .Some(default_options(s.inspection.route, "high", "quick"))
+    finish_parameters(mut s, mut cmds)
+    assert parameter_summary(s) == "Low · Fast"
+    assert !profile_queued(s)
+}

@@ -46,7 +46,10 @@ fn run_client(move launch: Launch, session: ClientSession, capture: str, move ex
     if browse && (!launch.assets.is_empty() || !launch.harness.is_empty() || !launch.model.is_empty() || !launch.effort.is_empty()) { return 3u8 }
     if !preset(mut state, launch.harness, launch.model, launch.effort) { return 3u8 }
     if launch.page is .Some(page) && ((!live && !sample) || !place_page(mut state, page)) { return 3u8 }
-    if live && launch.page is .None && launch.assets.is_empty() { restore_sidebar(mut state) }
+    if live && launch.page is .None && launch.assets.is_empty() {
+        restore_sidebar(mut state)
+        restore_new_chat(mut state)
+    }
     for file in launch.assets {
         let target = state.active_draft
         if !live || !editable(state, target, .None) || !attach_card(mut state, target, file.clone()) { return 3u8 }

@@ -46,9 +46,11 @@ fn refresh_models(mut s: State, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn check_models(mut s: State) {
+    s.defaults.waiting = false
     if !model_source_available(s) || s.discovery == .Ready { return }
-    if s.menu != .Models && s.model_hint is .None { return }
-    let initial = s.discovery == .Idle && can_refresh_models(s)
+    let restore = lookup_default(s)
+    if s.menu != .Models && s.model_hint is .None && !restore { return }
+    let initial = s.discovery == .Idle && (restore || can_refresh_models(s))
     if s.navigation.connection == "interactive" && !initial && s.discovery != .Loading { return }
     s.discovery = .Loading
     s.reader.set_target(if initial { "@models-refresh" } else { "@models" })
@@ -63,10 +65,16 @@ fn finish_catalog(mut s: State, mut cmds: ui.Cmds<Msg>) {
     } else if !reply.ok || reply.route != s.reader.target() {
         s.discovery = .Failed
     } else if reply.waiting {
+        s.defaults.waiting = s.defaults.lookup
         cmds.after(std.time.millis(160), .CheckModels)
     } else {
+        if s.defaults.lookup && local_defaults(s) {
+            s.defaults.selected = reply.preferred_model.clone()
+            s.defaults.lookup = false
+        }
         refresh_model_choices(mut s, reply.catalog)
         s.discovery = .Ready
+        load_default_model(mut s)
     }
     s.reader.set_target("")
     s.reader.reply = .None

@@ -25,6 +25,7 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, sess
 fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>, focused: ui.Id = ui.Id.none()) {
     if s.draft_store.pending is .Some && !finish_draft(mut s, replies, tick, mut cmds) { return }
     if s.memory.pending && !finish_place_write(mut s, replies, tick, mut cmds) { return }
+    if s.defaults.pending && !finish_default(mut s, replies, tick, mut cmds) { return }
     if tick { panel_poll(mut s.settings) }
     defer retire_thumbnails(mut s)
     defer sync_questions(mut s)
@@ -89,6 +90,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         if s.files_panel.read.pending { return }
     }
     if saving_workspace(s) && !s.reader.pending && source_tick(mut s, requests, replies, false, mut cmds) { return }
+    load_default_model(mut s)
     let inspecting = s.reader.target().starts_with("@parameters:")
     let reading = s.reader.pending
     if s.reader.waiting_for_history() && focused != ui.Id.none() { s.focus_launch = .None }
@@ -170,6 +172,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
 }
 
 fn initial_reader_poll(s: State) -> bool {
+    if lookup_default(s) { return true }
     if s.navigation.selected_place is .Some && !s.reader.wanted.is_empty() && s.reader.reply is .None && !s.reader.pending { return true }
     initial_chat_poll(s) || !next_thumbnail(s).is_empty() || s.inspection.status == .Queued ||
         (s.reader.raster && !s.reader.pending && !s.reader.wanted.is_empty() && s.reader.reply is .None)

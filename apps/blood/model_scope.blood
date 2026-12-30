@@ -82,7 +82,7 @@ fn finish_parameters(mut s: State, mut cmds: ui.Cmds<Msg>) {
         }
     }
     if !found { return }
-    let saved = model_preferences(s, previous.id, model)
+    let saved = saved_parameters(s, reply, previous.id, model)
     let wanted = saved.effort.clone()
     let effort: Option<u64> = .None
     for i in 0..resolved.efforts.len() {
@@ -111,6 +111,9 @@ fn finish_parameters(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.parameter_picks = move picks
     s.effort = effort
     s.inspection.status = .Ready
+    if reply.preferred_options is .Some && local_defaults(s) && s.workspace is .None {
+        store_model_preferences(mut s, move saved)
+    }
 }
 
 struct ModelPreferences {
@@ -120,7 +123,7 @@ struct ModelPreferences {
     picks: Vec<ParameterPick> = []
 }
 
-priv fn model_preferences(s: State, harness: str, model: str) -> ModelPreferences {
+fn model_preferences(s: State, harness: str, model: str) -> ModelPreferences {
     for pref in s.preferences {
         if pref.harness == harness && pref.model == model { return pref.clone() }
     }
@@ -132,8 +135,12 @@ fn remember_parameters(mut s: State, harness: str, model: str, pick: ParameterPi
     let next = model_preferences(s, harness, model)
     if pick.field.is_empty() { next.effort = pick.value.clone() }
     else { next.picks = s.parameter_picks.clone() }
+    store_model_preferences(mut s, move next)
+}
+
+priv fn store_model_preferences(mut s: State, move next: ModelPreferences) {
     for i in 0..s.preferences.len() {
-        if s.preferences[i].harness == harness && s.preferences[i].model == model {
+        if s.preferences[i].harness == next.harness && s.preferences[i].model == next.model {
             s.preferences[i] = move next
             return
         }

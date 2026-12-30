@@ -289,6 +289,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .SelectModel { choice } => {
             if s.opening is .Some { return move cmds }
             select_model(mut s, choice)
+            if s.menu == .Models { save_default_model(mut s, choice) }
             dismiss_menu(mut s, mut cmds)
         }
         .OpenConfig { target } => open_config(mut s, move target, mut cmds)
@@ -304,6 +305,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if s.menu != .Projects || s.opening is .Some { return move cmds }
             if index is .Some(i) && (i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable) { return move cmds }
             s.project = index
+            save_default_project(mut s)
             inspect_parameters(mut s)
             dismiss_menu(mut s, mut cmds)
         }
@@ -351,6 +353,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .ContinueDraft { target, key } => continue_draft(mut s, target, key)
         .HideComposerWarning => {
             if !s.attachments.warning.is_empty() && s.attachments.owner == s.active_draft { s.attachments.warning = "" }
+            else if s.workspace is .None && !s.bots { s.defaults.failed = false }
             else if s.active_draft is .Some(i) {
                 s.drafts[i].queue_notice = ""
                 s.drafts[i].stop_uncertain = false

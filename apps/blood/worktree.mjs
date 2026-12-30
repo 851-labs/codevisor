@@ -5,7 +5,6 @@ import { botDirectory } from "./bots.mjs"
 import { ChatHistory, historyRoute } from "./chat-history.mjs"
 import { readChatPage } from "./chat-page.mjs"
 import { cloneHttp } from "./clone-http.mjs"
-import { discoverModels } from "./discovery.mjs"
 import { documentRequest } from "./documents.mjs"
 import { draftService } from "./draft-service.mjs"
 import { frameFolder } from "./frame-locations.mjs"
@@ -15,9 +14,9 @@ import { readDetails } from "./info-panel.mjs"
 import { inspectorActivity, inspectorRoute } from "./inspector-activity.mjs"
 import { inspectorImages, installImageTab } from "./inspector-images.mjs"
 import { Inspector } from "./inspector.mjs"
-import { frameCapabilities } from "./launch-config.mjs"
 import { managedConnection, worktreeConnection } from "./local-connection.mjs"
 import { projectCatalog } from "./model-catalog.mjs"
+import { modelDefaults } from "./model-defaults.mjs"
 import { chatPictures } from "./picture-sources.mjs"
 import { hasSandboxChoices, localProjects } from "./project-choices.mjs"
 import { workspaceRename } from "./rename-workspace.mjs"
@@ -38,6 +37,7 @@ import { updateReport } from "./updates.mjs"
 import { workspaceRegistry } from "./workspace-registry.mjs"
 import { projectNavigation, verifyTab } from "./workspaces.mjs"
 import { checkedData, fileUpload, read, readChat, worktreeWriter } from "./worktree-http.mjs"
+import { worktreeModels } from "./worktree-models.mjs"
 import { worktreeProjects } from "./worktree-projects.mjs"
 
 export { hasSandboxChoices, projectCatalog, projectNavigation, verifyTab }
@@ -185,8 +185,11 @@ async function openClient(
       get: checkedRead
     })
   }
+  const defaults =
+    mode === "interactive" && live && !frame ? modelDefaults({ storage, info: after }) : undefined
   const projects = worktreeProjects({
     repo,
+    defaults,
     profiles: storage,
     info: after,
     navigation,
@@ -218,7 +221,16 @@ async function openClient(
         attentionPost: post,
         get: checkedRead
       })
-  let catalog
+  const models = worktreeModels({
+    get: checkedRead,
+    checkMachine,
+    mode,
+    selected,
+    frame,
+    projects,
+    defaults
+  })
+  if (defaults) view.new_chat_defaults = { ...projects.defaults.initial, model: defaults.available }
   let actions
   if (live) {
     const { liveActions } = await import("./live.mjs")
@@ -235,7 +247,8 @@ async function openClient(
       verifyTab,
       sidebar,
       folders: projects.folders,
-      catalog: (key) => projects.settings.catalog(key, catalog),
+      catalog: models.catalog,
+      matchesAccount: defaults?.matches,
       get: checkedRead,
       retired: archives.routes,
       archiveOptions: { rows: archiveRows, repo, write, evidence },
@@ -243,23 +256,12 @@ async function openClient(
     })
   }
   const delivery = actions?.delivery
-  const models =
-    frame || browsing
-      ? undefined
-      : discoverModels(async () => projectCatalog(await checkedRead("capabilities")), {
-          manual: mode === "interactive"
-        })
-  function refresh() {
-    catalog = undefined
-    projects.settings.refresh()
-    models?.refresh()
-  }
   const settings = {
     record,
     info: after,
     signal: stop.signal,
     checkMachine,
-    refresh,
+    refresh: models.refresh,
     manageHarnesses
   }
   const harnesses = worktreeHarnesses(settings)
@@ -376,28 +378,8 @@ async function openClient(
     if (id.startsWith("@skills:") && delivery) return delivery.discoverSkills(id)
     if (idle && id.startsWith("@idle:")) return idle(id)
     if (!mode && (id === "@harnesses" || id === "@harness-refresh")) return harnesses.list(id)
-    if (id === "@models-refresh" && mode === "interactive" && models) {
-      if (!models().waiting) refresh()
-      return { route: id, ok: true, waiting: true }
-    }
-    if (models && id.startsWith("@parameters:")) {
-      const reply = projects.settings.open(id, catalog)
-      if (reply.ok && !reply.waiting) await checkMachine()
-      return reply
-    }
-    if (id === "@models" && frame) {
-      await selected?.verify()
-      const result = await frameCapabilities(checkedRead, frame, selected?.path)
-      return { route: id, ok: true, catalog: projectCatalog(result) }
-    }
-    if (id === "@models" && models) {
-      const reply = models()
-      if (!reply.waiting && reply.ok) {
-        await checkMachine()
-        catalog = reply.catalog
-      }
-      return reply
-    }
+    if (id === "@models-refresh" || id === "@models" || id.startsWith("@parameters:"))
+      return models.open(id)
     if (/^(?:tree|preview|media|links):/.test(id)) {
       await checkMachine()
       const fresh = projectNavigation(after, await read(record.port, "navigation"))
@@ -446,6 +428,7 @@ async function openClient(
     profiles: storage,
     snapshot: { ...view, workspaces: archiveRows },
     memory,
+    defaults: models.change,
     initialUpdates: initialUpdates && verifiedUpdates(initialUpdates).catch(() => undefined),
     files,
     verify: async () => {
