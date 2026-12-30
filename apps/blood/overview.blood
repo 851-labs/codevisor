@@ -35,7 +35,7 @@ namespace codevisor
 
 @derive(Copy, Eq) enum OverviewSection { Tasks, Parent, Children }
 
-struct OverviewFolds {
+@derive(Copy) struct OverviewFolds {
     tasks: bool = false
     parent: bool = false
     children: bool = false
@@ -154,28 +154,26 @@ fn overview_action(mut s: State, generation: u64, move action: OverviewAction, m
     }
     if s.menu != .TaskInfo { return }
     let selected = s.files_panel.overview.task.id.clone()
-    if action is .Open { id, .. } && id == selected {
-        dismiss_task(mut s, true, mut cmds)
-        return
+    match move action {
+        .Open { id, .. } => if id == selected { dismiss_task(mut s, true, mut cmds) }
+        .Panel { id, event } => if selected == id { popup_event(mut s, move event, mut cmds) }
+        .Locate { id } => {
+            if id != selected || s.files_panel.overview.task.search is .Some { return }
+            if task_index(s.files_panel.overview, selected) is .Some(i) { search_for_task(mut s, i, mut cmds) }
+        }
+        .Confirm { id, ask } => if id == selected && can_confirm_task(s, id) { s.files_panel.overview.task.confirm = ask }
+        .Stop { id } => {
+            if id != selected || !s.files_panel.overview.task.confirm || !can_confirm_task(s, id) { return }
+            s.files_panel.overview.task.confirm = false
+            s.files_panel.overview.stopping = move id
+        }
+        _ => {}
     }
-    if action is .Panel { id, event } {
-        if selected == id { popup_event(mut s, event.clone(), mut cmds) }
-        return
-    }
-    let .Some(i) = task_index(s.files_panel.overview, selected) else { return }
-    let .Some(data) = s.files_panel.overview.page else { return }
-    if s.files_panel.overview.task.search is .Some { return }
-    if action is .Locate { id } && id == selected {
-        search_for_task(mut s, i, mut cmds)
-        return
-    }
-    if !can_end_task(s, data.tasks[i]) { return }
-    if action is .Confirm { id, ask } && id == selected {
-        s.files_panel.overview.task.confirm = ask
-    } else if action is .Stop { id } && id == selected && s.files_panel.overview.task.confirm {
-        s.files_panel.overview.task.confirm = false
-        s.files_panel.overview.stopping = move selected
-    }
+}
+
+priv fn can_confirm_task(s: State, id: str) -> bool {
+    let p = s.files_panel.overview
+    p.task.search is .None && p.page is .Some(data) && task_index(p, id) is .Some(i) && can_end_task(s, data.tasks[i])
 }
 
 priv fn visit_related(mut s: State, id: str) {

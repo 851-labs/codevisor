@@ -31,9 +31,10 @@ export function buildPlan(dev) {
     : { directory: "build", args: ["--frozen", "build"] }
 }
 
-export async function testClient(filters = [], invoke, prepare) {
+export async function testClient(filters = [], invoke, prepare, portable = false) {
   if (filters.some((term) => !term.trim() || term.startsWith("-")))
     throw new Error("Use a nonempty test name for each --filter.")
+  if (portable) invoke(["--frozen", "lint"])
   invoke(["--frozen", "check"])
   const libraries = await prepare()
   invoke(["--frozen", "test", ...filters.flatMap((term) => ["-k", term])], libraries)
