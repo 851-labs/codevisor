@@ -1,5 +1,10 @@
 #include <stdint.h>
 
+uint64_t codevisor_login_item(uint64_t requested) {
+    (void)requested;
+    return 0;
+}
+
 uint64_t codevisor_menu_bar(uint64_t host, uint64_t enabled) {
     (void)host;
     (void)enabled;
