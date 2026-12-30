@@ -126,6 +126,10 @@ fn dismiss_sidebar_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn open_sidebar_menu(mut s: State, x: f32, y: f32, heading: str, workspace: str, route: str, extended: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.bots && !heading.is_empty() && workspace.is_empty() {
+        open_bot_heading(mut s, x, y, heading, mut cmds)
+        return
+    }
     if s.menu != .Closed || !sidebar_interactive(s) { return }
     let row: Option<SidebarTarget> = .None
     if !workspace.is_empty() {

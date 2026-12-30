@@ -1,0 +1,43 @@
+namespace codevisor
+
+fn bot_headers_available(s: State) -> bool {
+    s.bots && s.navigation.connection == "interactive" && s.navigation.bot_edit && !s.demonstration &&
+        can_open_bot_form(s) && s.directory.phase == .Ready && !s.directory.identity.is_empty() &&
+        s.directory.layout is .Some(layout) && !layout.revision.is_empty() && layout.sections.len() <= 128
+}
+
+fn open_bot_heading(mut s: State, x: f32, y: f32, key: str, mut cmds: ui.Cmds<Msg>) {
+    if !bot_menu_allowed(s) || !sidebar_present(s) || !bot_headers_available(s) || s.section.write is .Some { return }
+    let .Some(layout) = s.directory.layout else { return }
+    if custom_index(layout.sections, key) is .None { return }
+    s.section = SectionMenu {
+        serial: s.section.serial + 1, generation: s.generation, revision: layout.revision.clone()
+        heading: key.clone(), roster: s.directory.identity.clone()
+    }
+    s.menu = .SidebarOptions
+    s.picker = Picker { anchor: .Some(ui.Rect.new(x, y, 0.0, 0.0)) }
+    cmds.focus(ui.Id.none())
+}
+
+fn current_section_name(s: State) -> str {
+    if s.section.roster.is_empty() { return section_title(s.navigation, s.section.heading) }
+    let .Some(layout) = s.directory.layout else { return "" }
+    let .Some(i) = custom_index(layout.sections, s.section.heading) else { return "" }
+    layout.sections[i].title.clone()
+}
+
+fn saved_bot_header(before: SectionLayout, after: SectionLayout, change: SectionChange, key: str) -> bool {
+    if change.key != key { return false }
+    let .Some(i) = custom_index(before.sections, key) else { return false }
+    let expected = before.sections.clone()
+    if change.action == "rename" { expected[i].title = change.title.clone() }
+    else if change.action == "delete" { let _ = expected.remove(i) catch { NotFound {} => return false } }
+    else if change.action == "up" && i > 0 { expected.swap(i, i - 1) }
+    else if change.action == "down" && i + 1 < expected.len() { expected.swap(i, i + 1) }
+    else { return false }
+    if expected.len() != after.sections.len() { return false }
+    for j in 0..expected.len() {
+        if expected[j].key != after.sections[j].key || expected[j].title != after.sections[j].title { return false }
+    }
+    true
+}

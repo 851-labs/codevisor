@@ -39,6 +39,7 @@ struct BotList {
     identity: str = ""
     layout: Option<SectionLayout> = .None
     section_error: bool = false
+    headings: Vec<SidebarSection> = []
     phase: BotPhase = .Unavailable
     rows: Vec<BotRow> = []
     images: BotImages = BotImages {}
@@ -52,6 +53,7 @@ fn load_bots(mut list: BotList, available: bool) {
     list.thread = ""
     list.identity = ""
     list.layout = .None
+    list.headings.clear()
     list.phase = if available { .Loading } else { .Unavailable }
     list.rows.clear()
     list.crew = ""
@@ -88,7 +90,7 @@ fn finish_bots(mut s: State) -> bool {
     if !s.bots || s.directory.phase != .Loading || s.reader.wanted != "@bots" || s.reader.pending { return false }
     let .Some(reply) = s.reader.reply else { return false }
     if reply.ok && reply.route == "@bots" {
-        adopt_bots(mut s.directory, reply.bots, reply.bot_list, reply.layout)
+        adopt_bots(mut s.directory, reply.bots, reply.bot_list, reply.layout, reply.bot_sections)
         if reply.bots.is_empty() { s.directory.crew = reply.crew.clone() }
         s.directory.images.dirty = true
     } else { s.directory.phase = .Failed }
@@ -114,9 +116,10 @@ fn valid_bot_rows(rows: Vec<BotRow>) -> bool {
     true
 }
 
-fn adopt_bots(mut list: BotList, rows: Vec<BotRow>, identity: str = "", layout: Option<SectionLayout> = .None) {
+fn adopt_bots(mut list: BotList, rows: Vec<BotRow>, identity: str = "", layout: Option<SectionLayout> = .None, headings: Vec<SidebarSection> = []) {
     list.identity = identity.clone()
     list.layout = layout.clone()
+    list.headings = if layout is .Some(groups) { groups.sections.clone() } else { headings.clone() }
     list.section_error = false
     list.phase = .Failed
     if !valid_bot_rows(rows) { return }
@@ -151,6 +154,10 @@ priv fn toggle_bots(mut list: BotList, section: str) {
             let _ = list.collapsed.remove(i) ?? ""
             return
         }
+    }
+    if custom_index(list.headings, section) is .Some {
+        list.collapsed.push(section.clone())
+        return
     }
     for row in list.rows {
         if row.section == section && !row.heading.is_empty() {

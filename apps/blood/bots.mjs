@@ -8,7 +8,7 @@ import { botMarks } from "./bot-marks.mjs"
 import { earlierBotPage, latestBotPage } from "./bot-pages.mjs"
 import { botReadHandler, offerBotRead } from "./bot-read.mjs"
 import { projectBots, verifyBot } from "./bot-roster.mjs"
-import { botSections } from "./bot-sections.mjs"
+import { botSectionLabels, botSections } from "./bot-sections.mjs"
 import { readThread } from "./bot-thread.mjs"
 import { galleryPage } from "./gallery.mjs"
 import { verifiedDetails } from "./info-panel.mjs"
@@ -146,6 +146,10 @@ export function botDirectory(info, get, delivery, readPost) {
     roster = randomUUID()
     next.reply.bot_list = roster
     if (readPost) next.reply.layout = groups.offer(roster, next)
+    if (!next.reply.layout) {
+      const labels = botSectionLabels(next.sections)
+      if (labels.length) next.reply.bot_sections = labels
+    }
     marks.project(next.reply.bots, editors, next.navigation, true)
     rosterDesigns = next.designs
     currentHome = undefined

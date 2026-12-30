@@ -33,7 +33,7 @@ fn sections_available(s: State) -> bool {
 }
 
 fn current_sections(s: State) -> bool {
-    if !s.section.bot.is_empty() { return current_bot_section(s) }
+    if !s.section.roster.is_empty() { return current_bot_section(s) }
     (s.menu == .SidebarOptions || (s.section.dragging && s.menu == .Closed)) && s.section.generation == s.generation &&
         s.section.revision == s.navigation.section_revision && sections_available(s)
 }
@@ -45,14 +45,14 @@ fn section_field() -> ui.Id {
 fn section_name_valid(s: State) -> bool {
     if !s.section.prompt || !current_sections(s) || s.section.write is .Some || !s.section.input.marked_line.is_empty() { return false }
     let value = std.text.trim(s.section.input.value)
-    valid_section_title(value) && (s.section.heading.is_empty() || value != section_title(s.navigation, s.section.heading))
+    valid_section_title(value) && (s.section.heading.is_empty() || value != current_section_name(s))
 }
 
 fn edit_section(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if !current_sections(s) || s.section.write is .Some { return }
     s.section.prompt = true
     if !s.section.heading.is_empty() {
-        let name = section_title(s.navigation, s.section.heading)
+        let name = current_section_name(s)
         s.section.input.set(name)
         s.section.input.select_all()
     }
@@ -63,7 +63,7 @@ fn section_prompt(s: State, mut v: ui.View<Msg>) {
     let busy = s.section.write is .Some
     let creating = s.section.heading.is_empty()
     let value = std.text.trim(s.section.input.value)
-    let hint = if !s.section.bot.is_empty() && !current_sections(s) { "The bot list changed. Reload Bots and try again." }
+    let hint = if !s.section.roster.is_empty() && !current_sections(s) { "The bot list changed. Reload Bots and try again." }
         else if !current_sections(s) { "The workspace list changed. Reopen the menu to try again." }
         else if s.section.phase == .Failed { "Couldn’t save this section. Check the list and try again." }
         else if !value.is_empty() && !valid_section_title(value) { "Use a single line with at most 128 characters." }
@@ -170,7 +170,7 @@ fn section_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
     let .Some(change) = s.section.write else { return }
     let ok = false
     if s.section.phase != .Saving {
-        let line = if s.section.bot.is_empty() {
+        let line = if s.section.roster.is_empty() {
             let json = std.json.encode<SectionChange>(change)
             "@section:${json}"
         } else { bot_section_line(s, change) }
@@ -185,14 +185,14 @@ fn section_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
             cmds.after(std.time.millis(32), .Poll)
             return
         }
-        if !s.section.bot.is_empty() {
+        if !s.section.roster.is_empty() {
             ok = apply_bot_section(mut s, change, reply)
         } else if confirmed_layout(s.navigation, change, reply) && reply.layout is .Some(layout) && s.navigation.section_revision == change.revision {
             ok = apply_sections(mut s, layout)
         }
     }
     s.section.write = .None
-    if !s.section.bot.is_empty() {
+    if !s.section.roster.is_empty() {
         s.directory.section_error = !ok
         if !ok { s.directory.layout = .None }
         dismiss_sidebar_menu(mut s, mut cmds)

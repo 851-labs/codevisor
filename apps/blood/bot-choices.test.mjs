@@ -67,6 +67,7 @@ test("jump installs the fresh grouped directory and waits for open to read the c
     route: "@bot-jump:" + token,
     ok: true,
     selected_bot: "target",
+    bot_sections: [{ key: "section:work", title: "Work" }],
     bots: [
       { id: "other", name: "Same", symbol: "sparkles" },
       {

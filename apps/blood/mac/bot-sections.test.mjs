@@ -117,6 +117,7 @@ test("read-only retains bot grouping without enabling any section actions", mac,
   const first = await list()
   assert.equal(first.bots[0].heading, "Team")
   assert.equal(first.layout, undefined)
+  assert.deepEqual(first.bot_sections, [{ key, title: "Team" }])
   assert.equal(client.botForm, undefined)
   assert.ok(requests.every((s) => s.startsWith("GET ")))
 })
@@ -182,3 +183,105 @@ for (const fault of ["bad receipt", "wrong status", "missing persistence"]) {
     assert.equal(state.writes.length, 1)
   })
 }
+
+function extraSection(suffix, name, position) {
+  return {
+    key: "section:fea89183-6cf0-48af-b514-d3e50acdd60" + suffix,
+    value: { name, position },
+    timestamp: { wallMs: 2, counter: 0, deviceId: "team" }
+  }
+}
+
+test(
+  "rename a synced bot section without changing its position, then reorder both ways",
+  mac,
+  async (t) => {
+    const { data, apply, list, writes } = await fixture(t)
+    const entry = extraSection("a", "Next", "ffffffffffff9")
+    const last = extraSection("b", "End", "ffffffffffffa")
+    data.entries.push(entry, last)
+    const options = { id: "", key: entry.key }
+    const start = await list()
+    const renamed = await apply(start, { ...options, action: "rename", title: "Experiments" })
+    assert.equal(renamed.ok, true)
+    assert.deepEqual(writes[0].entries[0].value, {
+      name: "Experiments",
+      position: entry.value.position
+    })
+    const raised = await apply(renamed, { ...options, action: "up" })
+    assert.equal(raised.ok, true)
+    assert.equal(raised.layout.sections[0].title, "Experiments")
+    assert.equal((await apply(raised, { ...options, action: "up" })).ok, false)
+    const restored = await apply(raised, { ...options, action: "down" })
+    assert.equal(restored.ok, true)
+    assert.deepEqual(restored.layout.sections, renamed.layout.sections)
+    const position = writes[2].entries[0].value.position
+    assert.ok(position > "ffffffffffff8" && position < "ffffffffffffa")
+    const lowered = await apply(restored, { ...options, action: "down" })
+    assert.equal(lowered.ok, true)
+    assert.equal(lowered.layout.sections[2].key, entry.key)
+    assert.equal((await apply(lowered, { ...options, action: "down" })).ok, false)
+    assert.equal(writes.length, 4)
+  }
+)
+
+test(
+  "deleting a section removes just its membership and leaves the conversation and other sections intact",
+  mac,
+  async (t) => {
+    const { data, apply, list, writes, client, requests } = await fixture(t)
+    const next = extraSection("c", "Keep", "ffffffffffffc")
+    function member(name, section) {
+      return {
+        key: "member:" + name,
+        value: { section: section.slice(8) },
+        timestamp: next.timestamp
+      }
+    }
+    data.entries.push(next, member("fern", key), member("river", key), member("other", next.key))
+    const first = await list()
+    const home = await client.open("bot:fern")
+    const result = await apply(first, { id: "", action: "delete" })
+    assert.equal(result.ok, true)
+    assert.deepEqual(result.layout.rows, [{ id: "fern", section: "" }])
+    assert.deepEqual(result.layout.sections, [{ key: next.key, title: "Keep" }])
+    assert.equal((await client.open("bot:fern")).bot_scope, home.bot_scope)
+    assert.deepEqual(writes[0].entries.map((item) => item.key).toSorted(), [
+      "member:fern",
+      "member:river",
+      key
+    ])
+    assert.ok(writes[0].entries.every((item) => item.deleted && item.value === null))
+    assert.deepEqual(
+      requests.filter((line) => !line.startsWith("GET ")),
+      ["PUT " + path]
+    )
+  }
+)
+
+test(
+  "changing the section or membership before delete and malformed header choices cannot write",
+  mac,
+  async (t) => {
+    const state = await fixture(t)
+    const start = await state.list()
+    for (const options of [
+      { action: "assign" },
+      { action: "down" },
+      { action: "up" },
+      { action: "rename", title: "Team" },
+      { action: "rename", title: "/path" },
+      { action: "delete", key: "unknown" },
+      { action: "delete", title: "Team" }
+    ]) {
+      assert.equal((await state.apply(start, { id: "", ...options })).ok, false)
+    }
+    state.data.entries.push({
+      key: "member:fern",
+      value: { section: key.slice(8) },
+      timestamp: state.data.entries[0].timestamp
+    })
+    assert.equal((await state.apply(start, { id: "", action: "delete" })).ok, false)
+    assert.deepEqual(state.writes, [])
+  }
+)
