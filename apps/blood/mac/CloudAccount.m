@@ -54,17 +54,26 @@ static NSArray *Providers(id payload) {
     return result;
 }
 
-static BOOL AgentText(id value, NSUInteger limit) {
+static BOOL TrimmedText(id value, NSUInteger limit) {
     if (!Text(value, limit)) return NO;
     NSCharacterSet *space = NSCharacterSet.whitespaceAndNewlineCharacterSet;
     return [value isEqual:[value stringByTrimmingCharactersInSet:space]] &&
         [value rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location == NSNotFound;
 }
 
+static BOOL StatementVersion(id value) {
+    if (![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value) != CFNumberGetTypeID())
+        return NO;
+    if (CFNumberIsFloatType((__bridge CFNumberRef)value)) return NO;
+    const long long maxSafeInteger = 9007199254740991LL;
+    long long version = [value longLongValue];
+    return version > 0 && version <= maxSafeInteger;
+}
+
 static BOOL AgentSelection(NSDictionary *fields) {
     id time = fields[@"connectedAt"];
-    return fields.count == 4 && BloodAgentID(fields[@"clientId"]) && AgentText(fields[@"name"], 512) &&
-        ([time isEqual:@""] || AgentText(time, 128));
+    return fields.count == 4 && BloodAgentID(fields[@"clientId"]) && TrimmedText(fields[@"name"], 512) &&
+        ([time isEqual:@""] || TrimmedText(time, 128));
 }
 
 static NSDictionary *AgentListing(id payload, NSDictionary *record) {
@@ -77,12 +86,12 @@ static NSDictionary *AgentListing(id payload, NSDictionary *record) {
         if (![app isKindOfClass:NSDictionary.class]) return nil;
         NSString *clientId = app[@"clientId"];
         NSString *name = app[@"name"];
-        if (!BloodAgentID(clientId) || [seen containsObject:clientId] || !AgentText(name, 512)) return nil;
+        if (!BloodAgentID(clientId) || [seen containsObject:clientId] || !TrimmedText(name, 512)) return nil;
         [seen addObject:clientId];
         NSMutableDictionary *row = [@{@"clientId": clientId, @"name": name} mutableCopy];
         id time = app[@"connectedAt"];
         if (time && time != NSNull.null) {
-            if (!AgentText(time, 128)) return nil;
+            if (!TrimmedText(time, 128)) return nil;
             row[@"connectedAt"] = time;
         }
         for (NSString *value in row.allValues) {
@@ -242,6 +251,43 @@ static NSDictionary *EmailBody(NSString *operation, NSDictionary *fields) {
     return [self session:nil newToken:token email:fields[@"email"]];
 }
 
+- (BOOL)verifiedSession:(NSDictionary *)record {
+    BloodCloudReply *session = [self send:@"session" body:nil token:record[@"token"]];
+    return session.status == 200 && [User(session.payload)[@"id"] isEqual:record[@"userId"]] &&
+        [self unchanged:record];
+}
+
+- (NSDictionary *)sandboxConsent:(NSString *)operation fields:(NSDictionary *)fields record:(NSDictionary *)record {
+    BOOL writing = [operation isEqual:@"enableSandboxes"];
+    if (!writing && fields.count) return Failure();
+    if (!writing && !record) return @{@"userId": NSNull.null};
+
+    NSString *userId = record[@"userId"];
+    NSString *token = record[@"token"];
+    if (!TrimmedText(userId, 256) || !SessionToken(token) || [userId containsString:token]) return Failure();
+    NSDictionary *body = nil;
+    if (writing) {
+        id version = fields[@"statementVersion"];
+        if (fields.count != 2 || ![userId isEqual:fields[@"userId"]] ||
+            !StatementVersion(version) || ![version isEqual:@1]) return Failure();
+        body = @{@"statementVersion": version};
+    }
+
+    if (![self verifiedSession:record]) return Failure();
+    BloodCloudReply *reply = [self send:operation body:body token:token];
+    if (![self unchanged:record]) return Failure();
+    if (writing && reply.status == 409) return @{@"status": @409};
+    if (reply.status != 200 || ![reply.payload isKindOfClass:NSDictionary.class]) return Failure();
+
+    id agreed = reply.payload[@"agreed"];
+    id version = reply.payload[@"statementVersion"];
+    if (![agreed isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)agreed) != CFBooleanGetTypeID())
+        return Failure();
+    if (!StatementVersion(version)) return Failure();
+    if (writing && (![agreed boolValue] || ![version isEqual:body[@"statementVersion"]])) return Failure();
+    return @{@"userId": userId, @"agreed": agreed, @"statementVersion": version};
+}
+
 - (NSDictionary *)pluginRequest:(NSString *)op fields:(NSDictionary *)fields record:(NSDictionary *)record {
     NSString *userId = record[@"userId"];
     if (!SessionToken(record[@"token"])) return Failure();
@@ -336,15 +382,13 @@ static NSDictionary *EmailBody(NSString *operation, NSDictionary *fields) {
 - (NSDictionary *)agents:(NSString *)operation fields:(NSDictionary *)fields record:(NSDictionary *)record {
     NSString *userId = record[@"userId"];
     NSString *token = record[@"token"];
-    if (!AgentText(userId, 256) || ![userId isEqual:fields[@"userId"]] || !SessionToken(token) ||
+    if (!TrimmedText(userId, 256) || ![userId isEqual:fields[@"userId"]] || !SessionToken(token) ||
         [userId isEqual:token]) return Failure();
     BOOL disconnect = [operation isEqual:@"disconnectAgent"];
     if (disconnect && !AgentSelection(fields)) return Failure();
     if (!disconnect && fields.count != 1) return Failure();
 
-    BloodCloudReply *session = [self send:@"session" body:nil token:token];
-    if (session.status != 200 || ![User(session.payload)[@"id"] isEqual:userId] || ![self unchanged:record])
-        return Failure();
+    if (![self verifiedSession:record]) return Failure();
 
     BloodCloudReply *reply = [self send:@"connectedAgents" body:nil token:token];
     if (reply.status != 200) return Failure();
@@ -389,6 +433,8 @@ static NSDictionary *EmailBody(NSString *operation, NSDictionary *fields) {
         NSError *error = nil;
         NSDictionary *record = [_identity session:&error];
         if (error) return @{@"reason": @"storageFailed"};
+        if ([operation isEqual:@"sandboxConsent"] || [operation isEqual:@"enableSandboxes"])
+            return [self sandboxConsent:operation fields:fields record:record];
         if ([operation isEqual:@"machines"]) return fields.count ? Failure() : [self devices:record];
         if ([operation isEqual:@"updateMachine"]) return [self updateDevice:fields record:record];
         if ([operation isEqual:@"connectedAgents"] || [operation isEqual:@"disconnectAgent"])

@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 
-import { identifier } from "./question-fields.mjs"
+import { identifier, plainText } from "./question-fields.mjs"
 import { timestamp } from "./records.mjs"
 
 const pageSize = 200
@@ -120,13 +120,78 @@ function toolsLink(plugin, context) {
 }
 
 function accountLink(plugin, context) {
-  if (plugin.identity.catalogId === "dev.codevisor/github") {
+  const collection = accounts(plugin)
+  if (plugin.identity.catalogId !== "dev.codevisor/github")
+    return collectionLink(collection, context)
+
+  const { title } = collection
+  if (!context.interactive)
     return {
-      title: "Accounts",
-      detail: "Manage GitHub accounts in the Mac app to verify installations."
+      title,
+      detail: "Checking installations may connect to GitHub and is unavailable in read-only mode."
     }
+  if (!plugin.canEdit || !plugin.bundled || plugin.builtin)
+    return { title, detail: "GitHub account discovery is unavailable for this plugin." }
+
+  async function open() {
+    const groups = await loadItems({ ...collection, project: githubAccountGroup }, context.get)
+    if (!groups.length) groups.push({ title, rows: [{ title: collection.empty }] })
+    const show = (offset) => listPage(title, groups, offset, show, context.reopen)
+    return show(0)
   }
-  return collectionLink(accounts(plugin), context)
+
+  return {
+    title,
+    detail: "Viewing accounts may connect to GitHub to check repository access.",
+    actions: [{ title: "View", run: () => readPage(title, context, open) }]
+  }
+}
+
+function githubAccountGroup(account) {
+  if (account.method !== "oauth2") throw new Error("Account unavailable.")
+  const title = githubAccountTitle(account)
+  if (account.status === "reauthorize") return { title, rows: [{ title: "Sign in again" }] }
+  if (account.status !== "ok") throw new Error("Account unavailable.")
+  const rows = githubInstallations(account.githubInstallations)
+  return { title, rows: rows ?? [{ title: "Repository access unavailable" }] }
+}
+
+function githubAccountTitle({ label, identity }) {
+  const name = githubLabel(label)
+  const login = githubLogin(identity)
+  if (!name) return login || "GitHub account"
+  if (!login || name.toLowerCase() === login.toLowerCase()) return name
+  return name + " (" + login + ")"
+}
+
+function githubLabel(value) {
+  if (!plainText(value, 120) || /\bops[_-]/i.test(value)) return ""
+  return visible(value, 120)
+}
+
+function githubLogin(value) {
+  if (typeof value !== "string" || !/^[a-z\d][a-z\d_-]{0,38}$/i.test(value)) return ""
+  if (/(?:^|[-_])(?:ops[_-]|gh[pousr]_|github_pat_)/i.test(value)) return ""
+  return visible(value, 39)
+}
+
+function githubInstallations(items) {
+  if (!Array.isArray(items)) return undefined
+  if (!items.length) return [{ title: "No GitHub installations" }]
+
+  const rows = []
+  const ids = new Set()
+  for (const item of items) {
+    if (!pathId(item?.id) || ids.has(item.id)) return undefined
+    ids.add(item.id)
+    const title = githubLogin(item.login)
+    if (!title || !["user", "organization"].includes(item.kind)) return undefined
+    if (typeof item.suspended !== "boolean") return undefined
+    if (!["all", "selected"].includes(item.repositorySelection)) return undefined
+    const scope = item.repositorySelection === "all" ? "All repositories" : "Selected repositories"
+    rows.push({ title, value: item.suspended ? "Suspended" : scope })
+  }
+  return rows
 }
 
 function accounts(plugin) {

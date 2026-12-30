@@ -189,9 +189,14 @@ static void CheckRoute(NSString *operation, NSString *url, NSDictionary *body, N
 
     NSString *type = [request valueForHTTPHeaderField:@"Content-Type"];
     if (body) {
-        assert([request.HTTPMethod isEqual:@"POST"] && [type isEqual:@"application/json"]);
+        NSString *method = [operation isEqual:@"enableSandboxes"] ? @"PUT" : @"POST";
+        assert([request.HTTPMethod isEqual:method] && [type isEqual:@"application/json"]);
         id sent = [NSJSONSerialization JSONObjectWithData:request.HTTPBody options:0 error:NULL];
         assert([sent isEqual:body]);
+        if ([method isEqual:@"PUT"]) {
+            CFNumberRef version = (__bridge CFNumberRef)sent[@"statementVersion"];
+            assert(CFGetTypeID(version) == CFNumberGetTypeID() && !CFNumberIsFloatType(version));
+        }
     } else {
         assert([request.HTTPMethod isEqual:@"GET"] && !request.HTTPBody && !type);
     }
@@ -243,6 +248,9 @@ static void CheckRoutes(void) {
     }
     CheckRoute(@"generateLink", @"https://api.codevisor.dev/api/auth/one-time-token/generate", nil, token, NO);
     CheckRoute(@"accounts", @"https://api.codevisor.dev/api/auth/list-accounts", nil, token, NO);
+    NSString *sandbox = @"https://api.codevisor.dev/api/sandbox-consent";
+    CheckRoute(@"sandboxConsent", sandbox, nil, token, NO);
+    CheckRoute(@"enableSandboxes", sandbox, @{@"statementVersion": @1}, token, NO);
     CheckRoute(@"preferences", @"https://api.codevisor.dev/api/plugins/preferences", nil, token, NO);
     CheckRoute(@"consent", @"https://api.codevisor.dev/api/plugins/consent",
                @{@"pluginId": @"example/test", @"noticeVersion": @1, @"metadata": @{@"name": @"Test"}}, token, NO);
@@ -261,13 +269,13 @@ static void CheckInvalidInputs(void) {
     Reject(@"discover", @{}, nil);
     Reject(@"discover", nil, @"");
     Reject(@"signUp", nil, nil);
-    Reject(@"session", @{}, @"test");
-    Reject(@"signOut", Login(), @"test");
-    Reject(@"deleteAccount", Login(), @"test");
-    Reject(@"consent", nil, @"test");
-    Reject(@"consent", (id)@[], @"test");
-    Reject(@"consent", @{@"test": NSData.data}, @"test");
-    Reject(@"consent", @{@1: @"invalid"}, @"test");
+    for (NSString *get in @[@"session", @"sandboxConsent"]) Reject(get, @{}, @"test");
+    for (NSString *post in @[@"signOut", @"deleteAccount"]) Reject(post, Login(), @"test");
+    for (NSString *op in @[@"consent", @"enableSandboxes"]) Reject(op, nil, @"test");
+    for (id body in @[@[], @{@"test": NSData.data}, @{@1: @"invalid"}]) Reject(@"consent", body, @"test");
+    Reject(@"enableSandboxes", @{@"statementVersion": @1, @"userId": @"person-1"}, @"test");
+    for (id version in @[@YES, @1.0, @2, @"1", NSNull.null])
+        Reject(@"enableSandboxes", @{@"statementVersion": version}, @"test");
     Reject(@"signIn", @{@"token": @"wrong"}, nil);
     Reject(@"browserToken", @{@"token": @"ott", @"other": @YES}, nil);
     Reject(@"browserToken", @{}, nil);
@@ -432,18 +440,15 @@ static void CheckUnexpectedResponses(void) {
         [result.session finish:nil];
         [result expect:0 json:nil token:nil];
     }
-    CloudResult *redirect = Start(@"discover", nil, nil);
-    NSHTTPURLResponse *response = HTTP(redirect.session.request.URL, 302, @{});
-    assert([redirect.session receive:response] == NSURLSessionResponseCancel);
-    [redirect.session finish:nil];
-    [redirect expect:0 json:nil token:nil];
-
-    CloudResult *other = Start(@"discover", nil, nil);
-    NSURLResponse *plain = [[NSURLResponse alloc] initWithURL:other.session.request.URL MIMEType:@"application/json"
+    NSURL *url = [NSURL URLWithString:@"https://cloud.codevisor.dev/.well-known/codevisor"];
+    NSURLResponse *plain = [[NSURLResponse alloc] initWithURL:url MIMEType:@"application/json"
                                        expectedContentLength:2 textEncodingName:nil];
-    assert([other.session receive:plain] == NSURLSessionResponseCancel);
-    [other.session finish:nil];
-    [other expect:0 json:nil token:nil];
+    for (NSURLResponse *response in @[HTTP(url, 302, @{}), plain]) {
+        CloudResult *result = Start(@"discover", nil, nil);
+        assert([result.session receive:response] == NSURLSessionResponseCancel);
+        [result.session finish:nil];
+        [result expect:0 json:nil token:nil];
+    }
 }
 
 static void CheckInterrupted(void) {

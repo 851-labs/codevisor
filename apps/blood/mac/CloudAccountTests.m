@@ -198,6 +198,7 @@ static void CheckStorageFailures(void) {
     NSDictionary *failed = @{@"reason": @"storageFailed"};
     identity.readError = error;
     Check(identity, @"status", @{}, @[], failed);
+    Check(identity, @"sandboxConsent", @{}, @[], failed);
     Check(identity, @"signIn", Credentials(), @[], failed);
 
     identity.readError = nil;
@@ -224,6 +225,112 @@ static NSDictionary *Consent(NSString *owner) {
     return @{@"userId": owner, @"body": ConsentBody()};
 }
 
+static NSDictionary *EnableFields(void) {
+    return @{@"userId": @"person-1", @"statementVersion": @1};
+}
+
+static Exchange *SandboxRead(NSInteger status, id payload) {
+    return Expect(@"sandboxConsent", nil, HeaderToken, status, payload);
+}
+
+static Exchange *SandboxWrite(NSInteger status, id payload) {
+    return Expect(@"enableSandboxes", @{@"statementVersion": @1}, HeaderToken, status, payload);
+}
+
+static void CheckSandboxFields(void) {
+    TestIdentity *identity = [TestIdentity new];
+    NSDictionary *failed = @{@"ok": @NO};
+    Check(identity, @"sandboxConsent", @{}, @[], @{@"userId": NSNull.null});
+    Check(identity, @"sandboxConsent", EnableFields(), @[], failed);
+    Check(identity, @"enableSandboxes", EnableFields(), @[], failed);
+
+    identity.record = Record(HeaderToken);
+    Check(identity, @"sandboxConsent", @{@"userId": @"person-1"}, @[], failed);
+    for (NSDictionary *fields in @[@{}, @{@"statementVersion": @1}, @{@"userId": @"person-1"},
+                                   @{@"userId": @"person-2", @"statementVersion": @1},
+                                   @{@"userId": @1, @"statementVersion": @1},
+                                   @{@"userId": @"person-1", @"statementVersion": @1, @"token": BodyToken}]) {
+        Check(identity, @"enableSandboxes", fields, @[], failed);
+    }
+    for (id version in @[@YES, @NO, @0, @2, @1.0, @1.5, @"1", NSNull.null]) {
+        Check(identity, @"enableSandboxes", @{@"userId": @"person-1", @"statementVersion": version}, @[], failed);
+    }
+    assert([identity.record isEqual:Record(HeaderToken)] && !identity.saves && !identity.clears);
+}
+
+static void CheckSandboxConsent(void) {
+    TestIdentity *identity = SignedIn();
+    NSDictionary *payload = @{@"agreed": @NO, @"statementVersion": @2, @"agreedVersion": @1,
+                              @"userId": @"private-other", @"token": BodyToken};
+    Check(identity, @"sandboxConsent", @{}, @[Session(HeaderToken), SandboxRead(200, payload)],
+          @{@"userId": @"person-1", @"agreed": @NO, @"statementVersion": @2});
+
+    NSDictionary *enabled = @{@"agreed": @YES, @"statementVersion": @1, @"userId": @"private-other",
+                              @"message": @"private-detail"};
+    NSDictionary *expected = @{@"userId": @"person-1", @"agreed": @YES, @"statementVersion": @1};
+    Check(identity, @"sandboxConsent", @{}, @[Session(HeaderToken), SandboxRead(200, enabled)], expected);
+    Check(identity, @"enableSandboxes", EnableFields(), @[Session(HeaderToken), SandboxWrite(200, enabled)], expected);
+
+    NSDictionary *error = @{@"message": @"private-error", @"token": BodyToken};
+    Check(identity, @"enableSandboxes", EnableFields(), @[Session(HeaderToken), SandboxWrite(409, error)],
+          @{@"status": @409});
+    Check(identity, @"sandboxConsent", @{}, @[Session(HeaderToken), SandboxRead(409, error)], @{@"ok": @NO});
+    Check(identity, @"enableSandboxes", EnableFields(), @[Session(HeaderToken), SandboxWrite(403, error)],
+          @{@"ok": @NO});
+    assert([identity.record isEqual:Record(HeaderToken)] && !identity.saves && !identity.clears);
+}
+
+static void CheckInvalidSandboxReplies(void) {
+    TestIdentity *identity = SignedIn();
+    NSDictionary *failed = @{@"ok": @NO};
+    NSMutableArray *invalid = [@[@[], NSNull.null, @{}, @{@"agreed": @YES}, @{@"statementVersion": @1}]
+        mutableCopy];
+    for (id agreed in @[@0, @1, @"true", NSNull.null]) {
+        [invalid addObject:@{@"agreed": agreed, @"statementVersion": @1}];
+    }
+    for (id version in @[@YES, @NO, @0, @(-1), @1.0, @1.5, @9007199254740992LL, @"1", NSNull.null]) {
+        [invalid addObject:@{@"agreed": @YES, @"statementVersion": version}];
+    }
+    for (id payload in invalid) {
+        Check(identity, @"sandboxConsent", @{}, @[Session(HeaderToken), SandboxRead(200, payload)], failed);
+        Check(identity, @"enableSandboxes", EnableFields(), @[Session(HeaderToken), SandboxWrite(200, payload)], failed);
+    }
+    for (id payload in @[@{@"agreed": @NO, @"statementVersion": @1}, @{@"agreed": @YES, @"statementVersion": @2}]) {
+        Check(identity, @"enableSandboxes", EnableFields(), @[Session(HeaderToken), SandboxWrite(200, payload)], failed);
+    }
+    assert(!identity.saves && !identity.clears);
+}
+
+static void CheckSandboxAccountSwitch(void) {
+    TestIdentity *identity = SignedIn();
+    identity.record = OtherAccount();
+    Check(identity, @"enableSandboxes", EnableFields(), @[], @{@"ok": @NO});
+
+    Exchange *session = Expect(@"session", nil, BodyToken, 200, @{@"user": @{@"id": @"person-2"}});
+    NSDictionary *fields = @{@"userId": @"person-2", @"statementVersion": @1};
+    NSDictionary *payload = @{@"agreed": @YES, @"statementVersion": @1};
+    Exchange *write = Expect(@"enableSandboxes", @{@"statementVersion": @1}, BodyToken, 200, payload);
+    Check(identity, @"enableSandboxes", fields, @[session, write],
+          @{@"userId": @"person-2", @"agreed": @YES, @"statementVersion": @1});
+    assert([identity.record isEqual:OtherAccount()] && !identity.saves && !identity.clears);
+}
+
+static void CheckSandboxOwnership(void) {
+    Exchange *other = Expect(@"session", nil, HeaderToken, 200, @{@"user": @{@"id": @"person-2"}});
+    Check(SignedIn(), @"sandboxConsent", @{}, @[other], @{@"ok": @NO});
+    Check(SignedIn(), @"enableSandboxes", EnableFields(), @[other], @{@"ok": @NO});
+    CheckReplaced(SignedIn(), @"sandboxConsent", @{}, @[Session(HeaderToken)], OtherAccount());
+    CheckReplaced(SignedIn(), @"enableSandboxes", EnableFields(), @[Session(HeaderToken)], Record(BodyToken));
+
+    NSDictionary *reply = @{@"agreed": @YES, @"statementVersion": @1};
+    CheckReplaced(SignedIn(), @"sandboxConsent", @{}, @[Session(HeaderToken), SandboxRead(200, reply)],
+                  Record(BodyToken));
+    CheckReplaced(SignedIn(), @"enableSandboxes", EnableFields(), @[Session(HeaderToken), SandboxWrite(200, reply)],
+                  OtherAccount());
+    CheckReplaced(SignedIn(), @"enableSandboxes", EnableFields(), @[Session(HeaderToken), SandboxWrite(409, nil)],
+                  Record(BodyToken));
+}
+
 static void CheckInvalidStoredTokens(void) {
     NSString *oversize = [@"" stringByPaddingToLength:8193 withString:@"x" startingAtIndex:0];
     for (NSString *token in @[@"bad token", @"bad\ntoken", @"tökén", oversize]) {
@@ -231,6 +338,8 @@ static void CheckInvalidStoredTokens(void) {
         identity.record = Record(token);
         NSDictionary *failed = @{@"ok": @NO};
         Check(identity, @"status", @{}, @[], failed);
+        Check(identity, @"sandboxConsent", @{}, @[], failed);
+        Check(identity, @"enableSandboxes", EnableFields(), @[], failed);
         Check(identity, @"preferences", @{}, @[], failed);
         Check(identity, @"consent", Consent(@"person-1"), @[], failed);
         assert([identity.record isEqual:Record(token)] && !identity.saves && !identity.clears);
@@ -313,6 +422,11 @@ int main(void) {
         CheckLogout();
         CheckStorageFailures();
         CheckInvalidStoredTokens();
+        CheckSandboxFields();
+        CheckSandboxConsent();
+        CheckInvalidSandboxReplies();
+        CheckSandboxOwnership();
+        CheckSandboxAccountSwitch();
         CheckPreferences();
         CheckConsent();
         CheckStaleOwnership();

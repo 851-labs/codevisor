@@ -288,6 +288,9 @@ test("account removal matches the catalog key and rechecks identity without disp
     label: "Work",
     identity: "private",
     method: "oauth2",
+    githubInstallations: [
+      { id: "1", login: "private", kind: "user", suspended: false, repositorySelection: "all" }
+    ],
     values: { project: "private" },
     secretsSet: ["private"],
     status: "ok",
@@ -426,7 +429,10 @@ test("navigation avoids GitHub installation probes and remote event discovery", 
   const remote = installed({ id: "other", capabilities: bundled().capabilities })
   const state = fake(github, remote)
   const page = await detail(state, "GitHub")
-  assert.match(rows(page).find((row) => row.title === "Accounts").detail, /Mac app/)
+  const accounts = rows(page).find((row) => row.title === "Accounts")
+  assert.match(accounts.detail, /connect to GitHub/)
+  assert.equal(accounts.actions[0].title, "View")
+  await action(page, "Refresh").run({})
   assert.equal(
     rows(page).some((row) => row.title === "Automations"),
     false
