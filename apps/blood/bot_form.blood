@@ -36,6 +36,7 @@ struct BotForm {
     model_field: str = ""
     session_note: str = ""
     fork: BotFork = BotFork {}
+    fork_after_open: bool = false
     generation: u64 = 0
     key: str = ""
     name: ui.TextField = ui.TextField {}

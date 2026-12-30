@@ -143,3 +143,17 @@ fn native_copy_menu() -> str {
     let menu = NativeSidebarMenu { rows: [move copy], selection: 0 }
     menu.encode()
 }
+
+fn native_bot_menu(choices: Vec<BotChoice>) -> str {
+    let menu = NativeSidebarMenu { selection: 0 }
+    for choice in choices {
+        let row = match choice {
+            .Edit => NativeSidebarRow { title: "Edit", symbol: "pencil", parent: 0 }
+            .Fork => NativeSidebarRow { title: "Fork…", symbol: "arrow.triangle.branch", parent: 0 }
+            .Archive => NativeSidebarRow { title: "Archive", symbol: "archivebox", divider: true, parent: 0 }
+            .Restore => NativeSidebarRow { title: "Unarchive", symbol: "arrow.uturn.backward", parent: 0 }
+        }
+        menu.rows.push(move row)
+    }
+    menu.encode()
+}

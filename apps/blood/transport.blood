@@ -112,7 +112,11 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     if !s.reader.pending {
         if s.bots {
             update_bot_draft(mut s, focused, mut cmds)
-            if reading { refresh_bot_activity(mut s) }
+            if reading {
+                refresh_bot_activity(mut s)
+                finish_bot_choice(mut s, mut cmds)
+                if !s.bot_link.jobs.is_empty() { cmds.after(std.time.millis(0), .Poll) }
+            }
         }
         if ready_for_files(s.attachments) {
             stage_tick(mut s, requests, replies, false, mut cmds)
@@ -367,6 +371,9 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             let app = !alive && application_quit(events)
             let source = if app { ExitSource.Application } else if panel.menu_bar { ExitSource.Hide } else { ExitSource.Window }
             if close_or_hide(mut state, mut scene, mut window, source) { break }
+        }
+        if alive && state.directory.context is .Some {
+            present_bot_menu(mut state, mut scene, host, window.ui_scale(), requests, replies)
         }
         if alive && state.message_menu is .Some {
             present_message_menu(mut state, mut scene, host, window.ui_scale())

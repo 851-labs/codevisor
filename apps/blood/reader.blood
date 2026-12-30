@@ -59,6 +59,7 @@ fn request(mut s: State) {
     s.jump_requested = false
     s.reader.line = 0
     s.generation += 1
+    s.directory.intent = .None
     s.reader.scheduled = false
     s.reader.earlier = ""
     s.reader.earlier_error = false
