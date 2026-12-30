@@ -1,6 +1,6 @@
 namespace codevisor
 
-priv fn quote_draft_scene() -> SidebarTest {
+fn quote_draft_scene() -> SidebarTest {
     let s = live_chat()
     s.drafts[0].field = Prompt.new("")
     s.reader.reply = .Some(Reply {
@@ -28,13 +28,13 @@ priv fn quote_action_button() -> ui.Id {
     kit.touch_id(ui.key("root").child("quote-action").child("add"))
 }
 
-priv fn SidebarTest.add_selected(mut app: SidebarTest) needs { ui.WindowHost } {
+fn SidebarTest.add_selected(mut app: SidebarTest, expected: u64 = 1) needs { ui.WindowHost } {
     let action = app.rect(quote_action_button())
     let x = action.x + action.w * 0.5
     let y = action.y + action.h * 0.5
     app.select_event(ui.engine.EV_DOWN, x, y, 1500000000)
     app.select_event(ui.engine.EV_UP, x, y, 1500000000)
-    assert app.state.drafts[0].field.quotes.len() == 1
+    assert app.state.drafts[0].field.quotes.len() == expected
     assert app.scene.rect_of(quote_action_button()) is .None
 }
 

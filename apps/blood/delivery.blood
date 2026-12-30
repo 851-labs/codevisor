@@ -36,7 +36,7 @@ fn Reply.send_ticket(page: Reply) -> str {
 }
 
 fn ready_prompt(s: State, i: u64) -> bool {
-    if s.plan_job is .Some || s.config_job is .Some || s.goal_job is .Some || s.stop_job is .Some || s.queue_job is .Some || browsing(s) || busy_start(s) || s.flight is .Some || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || !editable(s, .Some(i), .None) { return false }
+    if s.plan_job is .Some || s.config_job is .Some || s.goal_job is .Some || s.turn_job is .Some || s.queue_job is .Some || browsing(s) || busy_start(s) || s.flight is .Some || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || !editable(s, .Some(i), .None) { return false }
     let .Some(page) = s.reader.reply else { return false }
     if page.agent_modes is .Some || s.reader.superseded || s.reader.history_cursor > 0 || page.stopping { return false }
     if page.follow_up() {
@@ -98,18 +98,9 @@ fn recover_draft(mut s: State, i: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
     let .Some(out) = s.drafts[i].delivery else { return }
     if out.request.ticket != ticket || out.request.session != s.reader.wanted { return }
     if out.progress == .Blocked || out.progress == .Edited || out.progress == .Withdrawn {
-        if s.drafts[i].editing is .Some || !restorable(s.drafts[i].field, out.request.text, out.request.files) || preparing_files(s, .Some(i)) { return }
-        let text = out.request.text.clone()
-        let files = out.request.files.clone()
-        let quotes = out.request.quotes.clone()
-        restore_attachments(mut s.drafts[i].field, text, files)
-        if !quotes.is_empty() {
-            s.drafts[i].field.quotes = move quotes
-            s.drafts[i].field.epoch += 1
-            s.drafts[i].field.recall = .None
-            s.drafts[i].field.lead = 0
-        }
-        s.drafts[i].delivery = .None
+        if s.drafts[i].editing is .Some || !can_restore_request(s.drafts[i].field, out.request) || preparing_files(s, .Some(i)) { return }
+        let .Some(restored) = std.mem.replace(mut s.drafts[i].delivery, .None) else { return }
+        restore_request(mut s.drafts[i].field, restored.request)
         s.reader.refresh = true
     } else if out.progress == .Accepted {
         s.reader.refresh = true
@@ -220,7 +211,7 @@ fn outgoing_row(s: State, mut v: ui.View<Msg>, out: Outgoing, index: u64, width:
             .Edited => "Message edited"
             .Withdrawn => "No longer queued"
         }
-        let can_restore = s.drafts[index].editing is .None && restorable(s.drafts[index].field, out.request.text, out.request.files) && !preparing_files(s, .Some(index))
+        let can_restore = s.drafts[index].editing is .None && can_restore_request(s.drafts[index].field, out.request) && !preparing_files(s, .Some(index))
         let action = match out.progress {
             .Sending => ""
             .Accepted => "Refresh"
@@ -301,6 +292,7 @@ fn follow_chat(mut s: State, mut cmds: ui.Cmds<Msg>) {
     let .Some(i) = s.active_draft else { return }
     let .Some(page) = s.reader.reply else { return }
     let watching = page.updating() || s.reader.history_cursor > 0
+    if page.retry_turn is .Some(retry) && retry.state == "uncertain" && s.reader.rechecks < 12 { watching = true }
     if !confirm_prompt(mut s.drafts[i], mut s.attachments, page) && s.drafts[i].delivery is .Some(out) {
         if out.progress == .Accepted || out.progress == .Unknown {
             watching = watching || s.reader.rechecks < 12

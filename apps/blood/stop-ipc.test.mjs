@@ -368,3 +368,52 @@ test("config requires 202 and sends only the validated body", posixOnly, async (
     [changes, changes]
   )
 })
+
+test("response retry takes only a session and a single-use ticket across the reader", async (t) => {
+  const prefix = "@retry:"
+  const negative = { route: "@retry", ok: false }
+  const positive = { route: "@retry", ok: true, ticket: request.ticket }
+  const valid = prefix + JSON.stringify(request)
+  const retry = t.mock.fn(async () => ({
+    ...positive,
+    text: "old text",
+    clientActionId: "internal"
+  }))
+  const invalid = [
+    prefix + "null",
+    prefix + "{",
+    prefix + JSON.stringify({ ...request, messageId: "other" }),
+    prefix + JSON.stringify({ ...request, session: "bot:" + sessionId }),
+    prefix + JSON.stringify({ ...request, text: "new text" }),
+    prefix + JSON.stringify({ ...request, ticket: false }),
+    valid.padEnd(1025)
+  ]
+  const chunks = [...invalid.map((item) => item + "\n"), valid.slice(0, 2), valid.slice(2) + "\n"]
+  assert.deepEqual(await exchange(t, chunks, { retry }), [...invalid.map(() => negative), positive])
+  assert.equal(retry.mock.callCount(), 1)
+  assert.deepEqual(retry.mock.calls[0].arguments, [request])
+  assert.deepEqual(await exchange(t, [valid + "\n"], { stop: assert.fail }), [negative])
+})
+
+test("response retry in the reader trims diagnostics and refuses a mismatched receipt", async (t) => {
+  const negative = { route: "@retry", ok: false }
+  const pending = { ...negative, reason: "unconfirmed" }
+  const changed = { ...negative, reason: "changed" }
+  const result = [
+    { ...changed, prompt: "internal" },
+    { ...pending, stack: "internal" },
+    { ...negative, reason: "internal" },
+    { ...receipt },
+    { route: "@retry", ok: true, ticket: "other" }
+  ]
+  const chunks = result.map(() => "@retry:" + JSON.stringify(request) + "\n")
+  const retry = async () => result.shift()
+  assert.deepEqual(await exchange(t, chunks, { retry }), [
+    changed,
+    pending,
+    negative,
+    negative,
+    negative
+  ])
+  assert.equal(result.length, 0)
+})

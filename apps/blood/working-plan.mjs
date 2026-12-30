@@ -13,15 +13,20 @@ const priorities = new Set(["high", "medium", "low"])
 const statuses = new Set(["pending", "in_progress", "completed"])
 
 export function workingPlan(page) {
-  if (!currentPage(page)) return undefined
-  const plan = page.sessionPlan
-  if (!record(plan, ["entries"]) || !validEntries(plan.entries)) return undefined
-
-  const { entries } = plan
+  if (!publicPlan(page)) return undefined
+  const { entries } = page.sessionPlan
   const completed = entries.filter((entry) => entry.status === "completed").length
   if (completed === entries.length) return undefined
 
   return { completed, total: entries.length, current: currentStep(entries) }
+}
+
+export function publicPlan(page) {
+  return (
+    currentPage(page) &&
+    record(page.sessionPlan, ["entries"]) &&
+    validEntries(page.sessionPlan.entries)
+  )
 }
 
 function currentPage(page) {

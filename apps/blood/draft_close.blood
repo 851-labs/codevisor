@@ -6,7 +6,7 @@ fn active_preedit(s: State, scene: ui.Scene<Msg>) -> bool {
 
 fn unsaved_drafts(s: State) -> bool {
     if s.draft_store.pending is .Some(op) && !op.request.key.is_empty() { return true }
-    if s.config_job is .Some || s.stop_job is .Some || s.queue_job is .Some || s.answer is .Some || s.opening is .Some || s.attachments.batch is .Some { return true }
+    if s.config_job is .Some || s.turn_job is .Some || s.queue_job is .Some || s.answer is .Some || s.opening is .Some || s.attachments.batch is .Some { return true }
     if unsent_prompt(s.draft, s.draft_store.start) { return true }
     for draft in s.drafts {
         if draft.route.is_empty() { continue }

@@ -57,9 +57,9 @@ fn resolve_close(mut s: State, discard: bool, mut cmds: ui.Cmds<Msg>) {
     }
     if !discard { return }
     if close.target is .Working { ticket } {
-        let request = StopRequest { session: close.route.clone(), ticket: ticket.clone() }
-        let job = StopJob { generation: close.generation, request: move request, close_workspace: close.workspace.clone() }
-        request_live_stop(mut s, move job, mut cmds)
+        let request = TurnRequest { session: close.route.clone(), ticket: ticket.clone() }
+        let job = TurnJob { generation: close.generation, request: move request, close_workspace: close.workspace.clone() }
+        request_turn_job(mut s, move job, mut cmds)
         return
     }
     if close.target is .Side { draft, revision, files } {

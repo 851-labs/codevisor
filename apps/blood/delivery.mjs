@@ -11,7 +11,7 @@ import {
   destination,
   waitingForAgent
 } from "./delivery-rules.mjs"
-import { promptInput, requireFiles } from "./prompt-input.mjs"
+import { promptBody, promptInput, requireFiles } from "./prompt-input.mjs"
 import { following, promptSnapshot, queueView } from "./prompt-queue.mjs"
 import { prepareQuotes } from "./prompt-quotes.mjs"
 import { QueuedDeliveries, receiptOwner, receiptReader, sameOwner } from "./queued-deliveries.mjs"
@@ -61,17 +61,6 @@ function newOffer(route, navigation, page, follow, queue) {
   } catch {
     return undefined
   }
-}
-
-function promptBody({ input, ticket, bot }, attachments, quoted) {
-  const body = {
-    text: quoted?.wire ?? input.text,
-    messageId: ticket,
-    clientActionId: bot ? ticket : randomUUID()
-  }
-  if (!bot) body.delivery = input.delivery || "queue"
-  if (attachments) body.attachments = attachments
-  return Object.freeze(body)
 }
 
 export class Delivery {
@@ -185,6 +174,16 @@ export class Delivery {
       Number.isSafeInteger(cursor) &&
       cursor >= (this.#record(route)?.cursor ?? 0) &&
       cursor === this.#cursors.get(route.id)
+    )
+  }
+
+  mayRetry(route, page) {
+    const entry = this.#latest.get(route.id)
+    return (
+      this.currentSnapshot(route, page) &&
+      !entry?.working &&
+      !entry?.body &&
+      !this.#queued.pending(route).length
     )
   }
 
@@ -334,7 +333,8 @@ export class Delivery {
     const entry = this.#latest.get(session)
     if (!entry || (!entry.bot && !validId(session)) || ticket !== entry.ticket) return "blocked"
     const skill = leadingSkill(request.text, entry.skills)
-    const allowQuotes = !!entry.target && !entry.bot && typeof this.#quoteText === "function"
+    const allowQuotes =
+      !!(entry.target || entry.turn) && !entry.bot && typeof this.#quoteText === "function"
     const prompt = promptInput(request, skill, allowQuotes)
     if (!prompt) return "blocked"
     if (entry.bot && Buffer.byteLength(prompt.text) > botPromptBytes) return "blocked"

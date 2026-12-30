@@ -28,7 +28,7 @@ fn message_at(s: State, scene: ui.Scene<Msg>, x: f32, y: f32) -> Option<MessageA
     let .Some(target) = decl.find(ui.Id { bits: hit.target.owner.key }) else { return .None }
     for i in 0..page.lines.len() {
         let line = page.lines[i]
-        if line.text.is_empty() || line.streaming || line.notice || !line.party.is_empty() { continue }
+        if !selectable_message(line) { continue }
         let area = message_area(page, i, s.bots)
         let .Some(bounds) = scene.rect_of(area.root) else { continue }
         if !bounds.contains(x, y) { continue }
@@ -43,6 +43,30 @@ fn message_at(s: State, scene: ui.Scene<Msg>, x: f32, y: f32) -> Option<MessageA
         return .Some(area)
     }
     .None
+}
+
+fn nearest_message(s: State, scene: ui.Scene<Msg>, x: f32, y: f32) -> Option<MessageArea> {
+    let .Some(page) = s.reader.reply else { return .None }
+    let .Some(rect) = scene.rect_of(history_id(page.route)) else { return .None }
+    let port = chat_viewport(s, scene, rect)
+    let best = NearestText {}
+    for i in 0..page.lines.len() {
+        if !selectable_message(page.lines[i]) { continue }
+        let area = message_area(page, i, s.bots)
+        let .Some(bounds) = visible_text_box(scene, area.body, port) else { continue }
+        best.consider(i, bounds, x, y)
+        if best.distance == 0.0 { break }
+    }
+    if !best.found { return .None }
+    .Some(message_area(page, best.index, s.bots))
+}
+
+priv fn visible_text_box(scene: ui.Scene<Msg>, id: ui.Id, port: ui.Rect) -> Option<ui.Rect> {
+    let .Some(index) = scene.slab.v.decl.find(id) else { return .None }
+    let .Some(rect) = scene.rect_of(id) else { return .None }
+    let box = ui.engine.clip_to(port, ui.engine.clip_to(scene.slab.shown.clip[index.to_u64()], rect))
+    if box.w <= 0.0 || box.h <= 0.0 { return .None }
+    .Some(box)
 }
 
 @derive(Copy) priv struct NearestText {
@@ -78,10 +102,12 @@ fn message_byte(s: State, mut scene: ui.Scene<Msg>, host: u64, area: MessageArea
                 doc: QuoteDocument, x: f32, y: f32) -> Option<u64> needs { ui.WindowHost } {
     let .Some(page) = s.reader.reply else { return .None }
     let line = page.lines[area.row]
+    let .Some(rect) = scene.rect_of(history_id(page.route)) else { return .None }
+    let port = chat_viewport(s, scene, rect)
     let best = NearestText {}
     for i in 0..doc.surfaces.len() {
         let id = text_surface(area, doc.surfaces[i], line.user)
-        if scene.rect_of(id) is .Some(box) { best.consider(i, box, x, y) }
+        if visible_text_box(scene, id, port) is .Some(box) { best.consider(i, box, x, y) }
         if best.distance == 0.0 { break }
     }
     if !best.found { return .None }
@@ -91,7 +117,7 @@ fn message_byte(s: State, mut scene: ui.Scene<Msg>, host: u64, area: MessageArea
     let at = if part.role is .Fence {
         code_byte(s, mut scene, host, area, id, text, part.block, x, y)
     } else {
-        prose_byte(mut scene, host, id, text, x, y, line.user)
+        prose_byte(mut scene, host, id, text, x, y, line.user, port)
     }
     if at is .Some(offset) { return .Some(part.start + offset) }
     .None
@@ -111,7 +137,8 @@ priv fn code_byte(s: State, mut scene: ui.Scene<Msg>, host: u64, area: MessageAr
     .Some(start + text_offset(mut scene.slab.v, host, lines[line], font, dx))
 }
 
-priv fn prose_byte(mut scene: ui.Scene<Msg>, host: u64, id: ui.Id, text: str, x: f32, y: f32, user: bool) -> Option<u64> needs { ui.WindowHost } {
+priv fn prose_byte(mut scene: ui.Scene<Msg>, host: u64, id: ui.Id, text: str, x: f32, y: f32, user: bool,
+                   port: ui.Rect) -> Option<u64> needs { ui.WindowHost } {
     let decl = scene.slab.v.decl
     let .Some(root) = decl.find(id) else { return .None }
     let best = NearestText {}
@@ -125,7 +152,7 @@ priv fn prose_byte(mut scene: ui.Scene<Msg>, host: u64, id: ui.Id, text: str, x:
         let run = std.bytes.to_str(decl.bytes[first..last]) ?? ""
         let offset = std.text.find_from(text, run, cursor) catch { NotFound {} => continue }
         cursor = offset + run.len()
-        let .Some(rect) = scene.rect_of(decl.id[i]) else { continue }
+        let .Some(rect) = visible_text_box(scene, decl.id[i], port) else { continue }
         best.consider(i, rect, x, y)
         if best.index == i {
             start = offset

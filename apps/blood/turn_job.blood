@@ -1,0 +1,76 @@
+namespace codevisor
+
+@derive(std.Json) struct TurnRequest {
+    session: str
+    ticket: str
+}
+
+@derive(Eq, Copy) enum TurnKind { Stop, Retry }
+
+struct TurnJob {
+    kind: TurnKind = .Stop
+    generation: u64
+    request: TurnRequest
+    close_workspace: str = ""
+    pending: bool = false
+}
+
+fn turn_action(mut s: State, kind: TurnKind, move session: str, move ticket: str, generation: u64, mut cmds: ui.Cmds<Msg>) {
+    let request = TurnRequest { session: move session, ticket: move ticket }
+    request_turn_job(mut s, TurnJob { kind, generation, request: move request }, mut cmds)
+}
+
+fn TurnJob.current(job: TurnJob, s: State) -> bool {
+    if job.generation != s.generation || job.request.session != s.reader.wanted { return false }
+    if job.kind == .Retry { return job.close_workspace.is_empty() && can_retry_turn(s, job.request.ticket) }
+    if !job.close_workspace.is_empty() {
+        let .Some(i) = s.workspace else { return false }
+        let .Some(j) = s.tab else { return false }
+        if !can_close_tab(s, i, j) || s.navigation.workspaces[i].id != job.close_workspace { return false }
+        return working_close_ticket(s, i, j) is .Some(ticket) && ticket == job.request.ticket
+    }
+    live_stop_action(s) is .Some(.StopTurn { ticket, .. }) && ticket == job.request.ticket
+}
+
+fn request_turn_job(mut s: State, move job: TurnJob, mut cmds: ui.Cmds<Msg>) {
+    if s.preediting || s.drawer != .Closed || s.menu != .Closed || showing_picture(s) || busy_start(s) { return }
+    if !job.current(s) { return }
+    let .Some(i) = s.active_draft else { return }
+    s.drafts[i].stop_uncertain = false
+    s.turn_job = .Some(move job)
+    focus_edit(mut cmds, draft_id(s.active_draft))
+}
+
+fn start_turn_job(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) -> bool {
+    let .Some(job) = std.mem.replace(mut s.turn_job, .None) else { return false }
+    if !job.current(s) { return false }
+    let json = std.json.encode<TurnRequest>(job.request)
+    let action = if job.kind == .Stop { "@stop" } else { "@retry" }
+    if requests.try_send("${action}:${json}") is .Ok {
+        job.pending = true
+        s.turn_job = .Some(move job)
+        cmds.after(std.time.millis(32), .Poll)
+        return true
+    }
+    if s.active_draft is .Some(i) {
+        s.drafts[i].queue_notice = if job.kind == .Stop { "Couldn’t request Stop." } else { "Couldn’t retry the response." }
+    }
+    false
+}
+
+fn drain_turn_job(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    if !(s.turn_job is .Some(job) && job.pending) { return false }
+    if !tick { return true }
+    let .Ok(reply) = replies.try_recv() else {
+        cmds.after(std.time.millis(32), .Poll)
+        return true
+    }
+    let .Some(job) = std.mem.replace(mut s.turn_job, .None) else { return false }
+    if s.generation != job.generation || s.reader.wanted != job.request.session { return false }
+    if job.kind == .Retry { finish_turn_retry(mut s, job, reply) }
+    else if finish_live_stop(mut s, job, reply, mut cmds) { return false }
+    s.reader.refresh = true
+    s.reader.scheduled = false
+    s.reader.rechecks = 0
+    false
+}

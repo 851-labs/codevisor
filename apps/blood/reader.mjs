@@ -343,7 +343,7 @@ async function responseParts(route, open, callbacks) {
     return jsonReply(blocked, blocked)
   }
 
-  if (key === "@fork" || key === "@stop" || key === "@config" || key === "@goal") {
+  if (["@fork", "@stop", "@config", "@goal", "@retry"].includes(key)) {
     const apply = callbacks[key.slice(1)]
     return jsonReply(await sessionActionReply(route, key, apply), failure)
   }
@@ -367,7 +367,9 @@ async function sessionActionReply(line, key, apply) {
   const failure = { route: key, ok: false }
   const config = key === "@config"
   const goal = key === "@goal"
-  const limit = { "@fork": 1024, "@stop": 1024, "@config": 4096, "@goal": 24576 }[key]
+  const limit = { "@fork": 1024, "@stop": 1024, "@retry": 1024, "@config": 4096, "@goal": 24576 }[
+    key
+  ]
   if (!apply || Buffer.byteLength(line) > limit) return failure
   try {
     const request = JSON.parse(line.slice(key.length + 1))

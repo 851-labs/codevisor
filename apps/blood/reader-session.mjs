@@ -58,6 +58,7 @@ export function readerSession(
       queue: client.queue,
       goal: browsing ? undefined : client.goal,
       stop: client.stop,
+      retry: browsing ? undefined : client.retry,
       config: client.config,
       plan: browsing ? undefined : client.plan,
       fork: browsing ? undefined : client.fork,

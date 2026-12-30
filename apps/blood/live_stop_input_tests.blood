@@ -179,7 +179,7 @@ fn close_chat_input(move driver: ChatInputDriver) {
     std.sync.Channel.release(move driver.replies)
 }
 
-priv fn ChatInputDriver.input(driver: ChatInputDriver, mut app: ComposerSample, event: ui.Input) {
+fn ChatInputDriver.input(driver: ChatInputDriver, mut app: ComposerSample, event: ui.Input) {
     walkthrough_input(mut app.state, mut app.scene, event, driver.requests, driver.replies)
     picker_step(mut app.state, mut app.scene, mut app.shell)
     if retain_prompt_selection(mut app.state, mut app.scene) {
@@ -218,7 +218,7 @@ priv fn ChatInputDriver.release(driver: ChatInputDriver, mut app: ComposerSample
     driver.input(mut app, .Up { x: hit.x + hit.w * 0.5, y: hit.y + hit.h * 0.5 })
 }
 
-priv fn ChatInputDriver.click(driver: ChatInputDriver, mut app: ComposerSample, hit: ui.Rect) {
+fn ChatInputDriver.click(driver: ChatInputDriver, mut app: ComposerSample, hit: ui.Rect) {
     driver.input(mut app, .Down { x: hit.x + hit.w * 0.5, y: hit.y + hit.h * 0.5 })
     driver.release(mut app, hit)
 }
@@ -233,7 +233,7 @@ priv fn ChatInputDriver.expect_stop(driver: ChatInputDriver, ticket: str) {
     assert payload.split(",").len() == 2 && driver.requests.try_recv() is .Err
 }
 
-priv fn ChatInputDriver.expect_refresh(driver: ChatInputDriver) {
+fn ChatInputDriver.expect_refresh(driver: ChatInputDriver) {
     assert driver.requests.try_recv() is .Ok(route) && route == "chat"
     assert driver.requests.try_recv() is .Err
 }
@@ -296,10 +296,10 @@ test "a changed read while Stop waits drops the request and keeps the new turn a
     app.state.reader.pending = true
     let hit = driver.press_stop(mut app)
     driver.release(mut app, hit)
-    assert app.state.stop_job is .Some
+    assert app.state.turn_job is .Some
     assert driver.requests.try_recv() is .Err
     driver.reply(mut app, stop_input_page("next"))
-    assert app.state.stop_job is .None && driver.requests.try_recv() is .Err
+    assert app.state.turn_job is .None && driver.requests.try_recv() is .Err
     assert app.scene.control(active_stop_button(app)) is .Some
     expect_stop_draft(app, "Keep this", "Keep")
 }
@@ -381,7 +381,7 @@ test "Stop and Close cannot cancel another turn or send after losing interactive
         driver.confirm_close(mut app)
         assert app.state.closing is .None && app.state.reader.wanted == "chat"
         assert driver.requests.try_recv() is .Err
-        assert app.state.stop_job is .None
+        assert app.state.turn_job is .None
     }
 }
 
@@ -412,7 +412,7 @@ test "Stop and Close requires explicit Stop when follow-ups are queued or a prev
         app.state.reader.reply = .Some(move page)
         assert live_stop_action(app.state) is .Some
         driver.close_chat(mut app)
-        assert app.state.closing is .None && app.state.stop_job is .None
+        assert app.state.closing is .None && app.state.turn_job is .None
         assert app.state.reader.wanted == "chat" && driver.requests.try_recv() is .Err
     }
 }

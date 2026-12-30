@@ -9,13 +9,28 @@ fn draft_quote_token(s: State) -> Option<u64> {
     let .Some(r) = s.picked.range else { return .None }
     if r.down || r.history.is_empty() || r.selection.is_empty() { return .None }
     let .Some(page) = s.reader.reply else { return .None }
-    if page.ticket.is_empty() || page.truncated || !fresh_quotes(draft.field, page) { return .None }
-    let .Some(row) = r.current(s) else { return .None }
-    let line = page.lines[row]
-    if line.position == std.u64.MAX || line.message.is_empty() || !line.quotes.is_empty() { return .None }
-    let excerpt = std.text.trim(selected_message(s))
-    if excerpt.is_empty() || draft.field.quoted_bytes() + excerpt.len() > 4096 { return .None }
-    let source = ui.key(r.history).child(line.message).index(line.position).child(excerpt)
+    if page.send_ticket().is_empty() || page.stopping || page.truncated || !fresh_quotes(draft.field, page) { return .None }
+    let .Some(first) = r.current(s) else { return .None }
+    let source = ui.key(r.history).child(page.route)
+    let bytes = draft.field.quoted_bytes()
+    let count = draft.field.quotes.len()
+    let total = draft.field.prompt_bytes()
+    if count == 0 {
+        total = if std.text.trim(draft.field.value()).is_empty() { 0u64 } else { draft.field.doc.len() + 2 }
+    }
+    for k in 0..r.rows.len() {
+        let excerpt = std.text.trim(r.excerpt(k))
+        if excerpt.is_empty() { continue }
+        let line = page.lines[first + k]
+        if line.position == std.u64.MAX || line.message.is_empty() || !line.quotes.is_empty() { return .None }
+        bytes += excerpt.len()
+        if count > 0 { total += 1 }
+        total += excerpt.len() + quote_overhead(line.user)
+        count += 1
+        if count > 8 || bytes > 4096 || total > 24000 { return .None }
+        source = source.child(line.message).index(line.position).index(if line.user { 1u64 } else { 0u64 }).child(excerpt)
+    }
+    if count == draft.field.quotes.len() { return .None }
     .Some(source.index(i).index(draft.field.revision()).index(s.generation).bits)
 }
 
@@ -24,16 +39,19 @@ fn add_draft_quote(mut s: State, stamp: u64, mut cmds: ui.Cmds<Msg>) {
     let .Some(i) = s.active_draft else { return }
     let .Some(page) = s.reader.reply else { return }
     let .Some(r) = s.picked.range else { return }
-    let .Some(row) = r.current(s) else { return }
-    let line = page.lines[row]
-    let quote = DraftQuote {
-        history: page.history_key.clone(), message: line.message.clone(), user: line.user
-        position: line.position, excerpt: std.text.trim(selected_message(s))
-    }
-    s.picked = MessageSelection {}
+    let .Some(first) = r.current(s) else { return }
     s.drafts[i].field.recall = .None
     s.drafts[i].field.lead = s.drafts[i].field.quotes.len()
-    s.drafts[i].field.quotes.push(move quote)
+    for k in 0..r.rows.len() {
+        let excerpt = std.text.trim(r.excerpt(k))
+        if excerpt.is_empty() { continue }
+        let line = page.lines[first + k]
+        s.drafts[i].field.quotes.push(DraftQuote {
+            history: page.history_key.clone(), message: line.message.clone(), user: line.user
+            position: line.position, excerpt: move excerpt
+        })
+    }
+    s.picked = MessageSelection {}
     s.drafts[i].field.epoch += 1
     focus_edit(mut cmds, draft_id(.Some(i)))
 }
@@ -41,12 +59,15 @@ fn add_draft_quote(mut s: State, stamp: u64, mut cmds: ui.Cmds<Msg>) {
 fn add_quote_action(s: State, mut v: ui.View<Msg>, x: f32, y: f32) {
     if v.width() < 128.0 || v.height() < 120.0 { return }
     let .Some(stamp) = draft_quote_token(s) else { return }
+    let .Some(range) = s.picked.range else { return }
+    let (_, end) = range.selection.ends()
     let left = std.num.clamp(x - 51.0, 8.0, v.width() - 110.0)
-    let top = std.num.clamp(if y < 106.0 { y + 16.0 } else { y - 43.0 }, 54.0, v.height() - 40.0)
+    let below = y < 106.0 || (range.selection.head == end && y + 60.0 < v.height())
+    let top = std.num.clamp(if below { y + 20.0 } else { y - 44.0 }, 54.0, v.height() - 40.0)
     let pad = ui.Insets { top, left }
     let layer = v.style(gift_overlay())
     v.stack("quote-action", ui.Box { h: .Fill, pad, style: layer }) { mut v =>
-        let button = kit.Button { size: .Regular, w: 102.0 }
+        let button = kit.Button { size: .Regular, role: .Primary, w: 102.0 }
         kit.button(mut v, "add", "Add to Chat", button, gift_palette(s.colors), .AddQuote { stamp })
     }
 }

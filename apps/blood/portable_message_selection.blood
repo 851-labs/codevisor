@@ -1,11 +1,11 @@
 namespace codevisor
 
 struct MessageSelection {
-    mark: Option<Highlight> = .None
+    marks: Vec<Option<Highlight>> = []
     stamp: u64 = 0
 }
 
-fn picked_line(s: State, line: Line, route: str, row: u64) -> bool { false }
+fn picked_index(s: State, line: Line, route: str, row: u64) -> Option<u64> { .None }
 
 fn selected_message(s: State) -> view str from { s } { "" }
 

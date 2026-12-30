@@ -1,0 +1,143 @@
+namespace codevisor
+
+priv fn retry_response_page(state: str = "available", ticket: str = "retry-a") -> Reply {
+    let action = TurnRetry { state: state.clone(), ticket: ticket.clone(), detail: "Internal server error." }
+    Reply {
+        route: "chat", ok: true, retry_turn: .Some(move action), cursor: 8
+        lines: [Line { user: true, text: "Check our colors" }, Line { user: false, text: "I found the palette." }]
+    }
+}
+
+priv fn retry_response_scene(mode: str = "interactive") -> ComposerSample {
+    let s = split_composer()
+    s.sidebar = false
+    s.navigation.connection = mode.clone()
+    s.reader.reply = .Some(retry_response_page())
+    s.drafts[0].field.select(0, 4)
+    assert attach_card(mut s, .Some(0), SelectedFile { id: "draft-file", name: "idea.txt" })
+    queue_dock_scene(move s)
+}
+
+priv fn turn_retry_id() -> ui.Id {
+    form_target(history_id("chat").child("retry-turn").child("action"))
+}
+
+priv fn expect_retry_draft(app: ComposerSample) {
+    let field = app.state.drafts[0].field
+    assert field.value() == "Keep this"
+    assert app.state.drafts[0].delivery is .None
+    assert field.files.len() == 1 && field.files[0] == "draft-file"
+    assert app.state.flight is .None
+}
+
+priv fn ChatInputDriver.expect_retry(driver: ChatInputDriver, ticket: str) {
+    let .Ok(line) = driver.requests.try_recv() else { assert false; return }
+    let prefix = "@retry:"
+    assert line.starts_with(prefix)
+    let payload = line[prefix.len()..line.len()].clone()
+    let .Ok(sent) = try std.json.decode<TurnRequest>(payload) else { assert false; return }
+    assert sent.session == "chat" && sent.ticket == ticket
+    assert !payload.contains("Keep this") && payload.split(",").len() == 2
+    assert driver.requests.try_recv() is .Err
+}
+
+test "response retry clicks once without sending the draft and waits for a new assistant" {
+    let app = retry_response_scene()
+    let driver = ChatInputDriver {}
+    defer close_chat_input(move driver)
+    let id = turn_retry_id()
+    assert app.scene.a11y.speak(id).contains("Retry response")
+    let hit = app.rect(id)
+    driver.click(mut app, hit)
+    driver.expect_retry("retry-a")
+    assert app.scene.rect_of(id) is .None && app.scene.focused() == draft_id(.Some(0))
+    assert app.state.drafts[0].field.selected() == "Keep"
+    expect_retry_draft(app)
+    driver.click(mut app, hit)
+    driver.poll(mut app)
+    assert driver.requests.try_recv() is .Err
+    driver.reply(mut app, Reply { route: "@retry", ok: true, ticket: "retry-a" })
+    driver.expect_refresh()
+    assert app.state.reader.reply is .Some(page) && page.following && page.retry_turn is .Some(action) && action.state == "waiting"
+    assert app.scene.rect_of(id) is .None
+    expect_retry_draft(app)
+    driver.reply(mut app, Reply {
+        route: "chat", ok: true, cursor: 10, ticket: "next"
+        lines: [Line { user: true, text: "Check our colors" }, Line { user: false, text: "I found the palette." },
+            Line { user: false, text: "Cove is teal." }]
+    })
+    assert app.scene.rect_of(id) is .None
+    assert app.state.reader.reply is .Some(final_page) && final_page.lines.len() == 3 && final_page.ticket == "next"
+    expect_retry_draft(app)
+    assert driver.requests.try_recv() is .Err
+}
+
+test "response retry only lets an explicit new click recover an uncertain response" {
+    for receipt in ["@send", "@retry"] {
+        let app = retry_response_scene()
+        let driver = ChatInputDriver {}
+        defer close_chat_input(move driver)
+        let id = turn_retry_id()
+        driver.input(mut app, .Focus { id })
+        driver.input(mut app, .Key { key: .Enter })
+        driver.expect_retry("retry-a")
+        driver.reply(mut app, Reply { route: receipt.clone(), ok: true, ticket: "other" })
+        driver.expect_refresh()
+        assert app.state.reader.reply is .Some(page) && page.retry_turn is .Some(action) && action.state == "uncertain"
+        driver.reply(mut app, retry_response_page("uncertain", "retry-b"))
+        assert driver.requests.try_recv() is .Err
+        driver.click(mut app, app.rect(id))
+        driver.expect_retry("retry-b")
+        expect_retry_draft(app)
+    }
+}
+
+test "response retry refuses stale gestures, read-only sessions, IME and pending questions" {
+    for variant in 0..9 {
+        let app = retry_response_scene()
+        let s = app.state
+        let generation = s.generation
+        if variant == 0 { s.generation += 1 }
+        if variant == 1 { s.reader.reply = .Some(retry_response_page("available", "newer")) }
+        if variant == 2 { s.reader.wanted = "another" }
+        if variant == 3 { s.navigation.connection = "read-only" }
+        if variant == 4 { s.preediting = true }
+        if variant == 5 { s.reader.history_cursor = 20 }
+        if variant == 6 { s.demonstration = true }
+        if variant == 7 { s.reader.superseded = true }
+        if variant == 8 {
+            let page = retry_response_page()
+            page.question_status = "request"
+            s.reader.reply = .Some(move page)
+        }
+        let _ = on(mut s, .RetryTurn { generation, route: "chat", ticket: "retry-a" }, ui.Cmds.new<Msg>())
+        assert s.turn_job is .None
+    }
+}
+
+test "response retry rechecks the draft and ticket before taking the reader" {
+    let app = retry_response_scene()
+    let driver = ChatInputDriver {}
+    defer close_chat_input(move driver)
+    let cmds = ui.Cmds.new<Msg>()
+    turn_action(mut app.state, .Retry, "chat", "retry-a", app.state.generation, mut cmds)
+    assert app.state.turn_job is .Some
+    app.state.reader.reply = .Some(retry_response_page("available", "retry-b"))
+    assert !start_turn_job(mut app.state, driver.requests, mut cmds)
+    assert app.state.turn_job is .None && driver.requests.try_recv() is .Err
+    expect_retry_draft(app)
+}
+
+test "response retry ignores acknowledgements after navigation and never replays an old request" {
+    let app = retry_response_scene()
+    let driver = ChatInputDriver {}
+    defer close_chat_input(move driver)
+    driver.click(mut app, app.rect(turn_retry_id()))
+    driver.expect_retry("retry-a")
+    app.state.generation += 1
+    app.state.reader.reply = .Some(retry_response_page("available", "retry-new"))
+    driver.reply(mut app, Reply { route: "@retry", ok: true, ticket: "retry-a" })
+    assert app.state.reader.reply is .Some(page) && page.retry_turn is .Some(action) && action.ticket == "retry-new"
+    assert driver.requests.try_recv() is .Err
+    expect_retry_draft(app)
+}

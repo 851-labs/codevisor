@@ -1,0 +1,67 @@
+namespace codevisor
+
+@derive(std.Json, Eq) struct TurnRetry {
+    state: str
+    ticket: str = ""
+    detail: str = ""
+}
+
+fn can_retry_turn(s: State, ticket: str) -> bool {
+    if s.demonstration || s.bots || browsing(s) || s.reader.superseded || s.reader.history_cursor > 0 { return false }
+    if s.preediting || s.drawer != .Closed || s.menu != .Closed || showing_picture(s) || s.closing is .Some { return false }
+    if s.turn_job is .Some || s.goal_job is .Some || s.plan_job is .Some || s.config_job is .Some || s.queue_job is .Some ||
+        s.answer is .Some || s.flight is .Some || busy_start(s) || ticket.is_empty() { return false }
+    let .Some(i) = s.active_draft else { return false }
+    if !editable(s, .Some(i), .None) || s.drafts[i].editing is .Some || s.drafts[i].delivery is .Some ||
+        !s.drafts[i].queued.is_empty() { return false }
+    let .Some(page) = s.reader.reply else { return false }
+    if !page.ok || page.route != s.reader.wanted || page.updating() || page.stopping || page.proposal is .Some ||
+        !page.ticket.is_empty() || !page.queue_ticket.is_empty() || !page.stop_ticket.is_empty() { return false }
+    let .Some(retry) = page.retry_turn else { return false }
+    retry.ticket == ticket && (retry.state == "available" || retry.state == "uncertain")
+}
+
+fn finish_turn_retry(mut s: State, job: TurnJob, reply: Reply) {
+    let .Some(page) = std.mem.replace(mut s.reader.reply, .None) else { return }
+    if page.route == job.request.session && page.retry_turn is .Some(retry) && retry.ticket == job.request.ticket {
+        let sent = reply.ok && reply.route == "@retry" && reply.ticket == retry.ticket
+        let changed = !reply.ok && reply.route == "@retry" && reply.reason == "changed"
+        if sent {
+            page.retry_turn = .Some(TurnRetry { state: "waiting" })
+            page.following = true
+        } else if changed {
+            page.retry_turn = .None
+            if s.active_draft is .Some(i) { s.drafts[i].queue_notice = "The chat changed. Retry wasn’t sent." }
+        } else {
+            page.retry_turn = .Some(TurnRetry { state: "uncertain" })
+        }
+    }
+    s.reader.reply = .Some(move page)
+}
+
+fn retry_card(s: State, route: str, retry: TurnRetry, width: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let live = route == s.reader.wanted && !browsing(s) && !s.demonstration
+    let pending = s.turn_job is .Some(job) && job.kind == .Retry && job.request.session == route
+    let waiting = retry.state == "waiting" || pending
+    let uncertain = retry.state == "uncertain"
+    let enabled = live && can_retry_turn(s, retry.ticket)
+    let title = if pending { "Requesting retry…" } else if waiting { "Waiting for a new response…" }
+        else if uncertain { "Couldn’t confirm the retry." }
+        else if retry.detail.is_empty() { "The agent stopped with an error." }
+        else { retry.detail.clone() }
+    let background = v.style(ui.Style { radius: 12.0, squircle: true, bg: .Some(ink(c.card)), border: .Some(ink(c.border)), border_w: 1.0 })
+    let inside = std.num.max(1.0, width - 28.0)
+    let color = if waiting { c.secondary } else { c.failure }
+    v.spacer("before-retry", .Fill, .Fixed(16.0))
+    v.col("retry-turn", ui.Box { w: .Fixed(width), pad: ui.Insets.all(14.0), gap: 8.0, style: background }) { mut v =>
+        question_text(mut v, "title", title, inside, 13.0, ui.FACE_SEMIBOLD, color)
+        if !waiting && live && !retry.ticket.is_empty() {
+            let help = if uncertain { "Retry checks the chat and reuses the same request." }
+                else { "Retry uses your last message and its attachments. Your draft stays here." }
+            question_text(mut v, "detail", help, inside, 12.0, ui.FACE_REGULAR, c.secondary)
+            let msg = Msg.RetryTurn { route: route.clone(), ticket: retry.ticket.clone(), generation: s.generation }
+            small_button(c, "action", "Retry", 66.0, move msg, mut v, enabled, "Retry response")
+        }
+    }
+}

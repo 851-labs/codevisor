@@ -474,6 +474,7 @@ async function openClient(
     queue: actions?.queue.apply,
     goal: actions?.goals.apply,
     stop: actions?.stops.apply,
+    retry: actions?.retries.apply,
     saveDocument: documents?.saveDocument,
     config: actions?.config.apply,
     mode: actions?.config.mode,

@@ -1,0 +1,136 @@
+namespace codevisor
+
+struct MessageSelection {
+    last_scroll: u64 = 0
+    clicks: ui.engine.InputClickTracker = ui.engine.InputClickTracker {}
+    range: Option<MessageRange> = .None
+    marks: Vec<Option<Highlight>> = []
+    stamp: u64 = 0
+    popup: bool = false
+}
+
+struct MessageRange {
+    generation: u64
+    route: str
+    history: str
+    scope: str
+    first: u64
+    rows: Vec<SelectedRow> = []
+    selection: kit.markdown.Selection
+    copy: str = ""
+    down: bool = true
+    moved: bool = false
+    x: f32
+    y: f32
+}
+
+struct SelectedRow {
+    owner: ui.Id
+    user: bool
+    text: str
+    allowed: bool
+    doc: QuoteDocument
+}
+
+fn selectable_message(line: Line) -> bool {
+    !line.text.is_empty() && !line.streaming && !line.notice && line.party.is_empty()
+}
+
+fn selected_row(line: Line, route: str, i: u64) -> SelectedRow {
+    let allowed = selectable_message(line)
+    let doc = if allowed { quote_document(line) } else { QuoteDocument { text: "" } }
+    SelectedRow { owner: line.answer_owner(route, i), user: line.user, text: line.text.clone(), allowed, doc: move doc }
+}
+
+priv fn SelectedRow.matches(row: SelectedRow, line: Line, route: str, i: u64) -> bool {
+    row.owner == line.answer_owner(route, i) && row.user == line.user && row.text == line.text && row.allowed == selectable_message(line)
+}
+
+priv fn MessageRange.start(r: MessageRange, s: State) -> Option<u64> {
+    if r.generation != s.generation || s.reader.wanted != r.route || s.reader.superseded || r.rows.is_empty() { return .None }
+    let .Some(page) = s.reader.reply else { return .None }
+    if !page.ok || page.route != r.route || page.history_key != r.history || page.bot_scope != r.scope { return .None }
+    if page.lines.len() < r.rows.len() { return .None }
+    let owner = r.rows[0].owner
+    if r.first + r.rows.len() <= page.lines.len() && page.lines[r.first].answer_owner(r.route, r.first) == owner { return .Some(r.first) }
+    for i in 0..(page.lines.len() - r.rows.len() + 1) {
+        if page.lines[i].answer_owner(r.route, i) == owner { return .Some(i) }
+    }
+    .None
+}
+
+fn MessageRange.current(r: MessageRange, s: State) -> Option<u64> {
+    let .Some(first) = r.start(s) else { return .None }
+    let .Some(page) = s.reader.reply else { return .None }
+    for i in 0..r.rows.len() {
+        if !r.rows[i].matches(page.lines[first + i], r.route, first + i) { return .None }
+    }
+    .Some(first)
+}
+
+fn picked_index(s: State, line: Line, route: str, row: u64) -> Option<u64> {
+    let .Some(r) = s.picked.range else { return .None }
+    if r.route != route { return .None }
+    let .Some(first) = r.start(s) else { return .None }
+    if row < first || row >= first + r.rows.len() { return .None }
+    let i = row - first
+    if s.picked.marks[i] is .None || !r.rows[i].matches(line, route, row) { return .None }
+    .Some(i)
+}
+
+fn selected_message(s: State) -> view str from { s } {
+    let .Some(r) = s.picked.range else { return "" }
+    if r.current(s) is .None { return "" }
+    r.copy
+}
+
+fn MessageRange.rebase(mut r: MessageRange, first: u64) {
+    if first == r.first { return }
+    let sel = r.selection
+    let from = kit.markdown.Pos { row: first + (sel.from.row - r.first), at: sel.from.at }
+    let to = kit.markdown.Pos { row: first + (sel.to.row - r.first), at: sel.to.at }
+    let head = kit.markdown.Pos { row: first + (sel.head.row - r.first), at: sel.head.at }
+    r.selection = sel.at(from, to, head)
+    r.first = first
+}
+
+fn MessageRange.include(mut r: MessageRange, page: Reply, start: u64, last: u64) {
+    if start == r.first && last + 1 == start + r.rows.len() { return }
+    let rows = Vec.new<SelectedRow>()
+    for i in start..(last + 1) {
+        if i >= r.first && i < r.first + r.rows.len() {
+            let empty = SelectedRow { owner: ui.key(""), user: false, allowed: false, text: "", doc: QuoteDocument { text: "" } }
+            rows.push(std.mem.replace(mut r.rows[i - r.first], move empty))
+        } else {
+            rows.push(selected_row(page.lines[i], page.route, i))
+        }
+    }
+    r.first = start
+    r.rows = move rows
+}
+
+fn MessageRange.excerpt(r: MessageRange, i: u64) -> view str from { r } {
+    let .Some((lo, hi)) = r.selection.bytes(r.first + i) else { return "" }
+    let text = r.rows[i].doc.text
+    text[lo.to_u64()..std.num.min(text.len(), hi.to_u64())]
+}
+
+fn MessageSelection.update(mut p: MessageSelection, move r: MessageRange) {
+    p.stamp += 1
+    p.marks.clear()
+    let copy = std.text.with_capacity(r.copy.len())
+    for i in 0..r.rows.len() {
+        let row = r.rows[i]
+        let excerpt = r.excerpt(i)
+        if excerpt.is_empty() { p.marks.push(.None); continue }
+        if !copy.is_empty() { copy.push("\n\n") }
+        copy.push(excerpt)
+        let .Some((lo, _)) = r.selection.bytes(r.first + i) else { p.marks.push(.None); continue }
+        let span = FindRange { start: lo.to_u64(), end: lo.to_u64() + excerpt.len() }
+        let hits = row.doc.fragments(span, row.owner)
+        if hits.is_empty() { p.marks.push(.None); continue }
+        p.marks.push(.Some(Highlight { source: "", route: r.route.clone(), user: row.user, text: row.text.clone(), hits: move hits }))
+    }
+    r.copy = move copy
+    p.range = .Some(move r)
+}
