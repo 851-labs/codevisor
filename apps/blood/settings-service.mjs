@@ -72,6 +72,18 @@ function prepare(tab, page, editable, secureFields) {
       if (destructive && (!writing || !confirm.trim())) invalid()
       const disabled = button.disabled === true || (writing && !editable)
       const login = button.pluginLogin === true
+      const provider = button.provider
+      if (
+        provider !== undefined &&
+        (tab !== "account" ||
+          !secureFields ||
+          !writing ||
+          disabled ||
+          destructive ||
+          login ||
+          !["apple", "github"].includes(provider))
+      )
+        invalid()
       if (login && (tab !== "plugins" || !writing || !confirm.trim() || !secureFields || disabled))
         invalid()
       const id = ++index
@@ -105,7 +117,13 @@ function prepare(tab, page, editable, secureFields) {
       }
       if (!disabled) {
         if (writing === (typeof button.run === "function")) invalid()
-        commands.set(id, { perform: writing ? button.change : button.run, writing, confirm, login })
+        commands.set(id, {
+          perform: writing ? button.change : button.run,
+          writing,
+          confirm,
+          login,
+          provider
+        })
       }
       return {
         id,
@@ -114,6 +132,7 @@ function prepare(tab, page, editable, secureFields) {
         destructive,
         disabled,
         ...(login && { plugin_login: true }),
+        ...(provider && { cloud_provider: provider }),
         ...(writing && { writing })
       }
     })
@@ -149,6 +168,22 @@ function prepare(tab, page, editable, secureFields) {
   if ((tab === "developer" || tab === "privacy") && page.voice_enabled === true)
     panel.voice_enabled = true
   if (Buffer.byteLength(JSON.stringify(panel)) > capacity) invalid()
+  if (page.browser !== undefined) {
+    if (
+      tab !== "account" ||
+      !editable ||
+      !secureFields ||
+      !back ||
+      typeof page.complete !== "function" ||
+      page.handoff !== undefined ||
+      page.voice_clip !== undefined ||
+      panel.fields.length ||
+      panel.actions.length ||
+      panel.groups.length
+    )
+      invalid()
+    return { panel, commands, complete: page.complete }
+  }
   if (page.handoff !== undefined) {
     if (
       tab !== "plugins" ||
@@ -195,30 +230,51 @@ export function settingsService(factories, context) {
   let job
 
   function start(input) {
-    const { tab, token, action, confirmed, fields } = input
-    if (
-      !Object.hasOwn(factories, tab) ||
-      typeof tab !== "string" ||
-      typeof token !== "string" ||
-      !Number.isSafeInteger(action) ||
-      typeof confirmed !== "boolean" ||
-      !Array.isArray(fields)
-    )
-      return no
+    const { token, action, confirmed, fields } = input
+    const callback = input.cloud_return !== undefined
+    const tab = callback ? "account" : input.tab
     let invoke
     let writing = false
     let login = false
-    if (token === "") {
-      if (action !== 0 || confirmed || fields.length) return no
-      invoke = () => factories[tab](context)
+    let provider
+    if (callback) {
+      if (
+        !editable ||
+        context.secureFields !== true ||
+        Object.keys(input).length !== 2 ||
+        !current?.complete ||
+        current.panel.tab !== "account" ||
+        current.panel.token !== token ||
+        typeof input.cloud_return !== "string" ||
+        !/^[!-~]{0,4096}$/.test(input.cloud_return)
+      )
+        return no
+      const { complete } = current
+      writing = true
+      invoke = () => complete(input.cloud_return)
     } else {
-      if (current?.panel.token !== token || current.panel.tab !== tab) return no
-      const command = current.commands.get(action)
-      if (!command || !!command.confirm !== confirmed || (command.writing && !editable)) return no
-      const values = formValues(current.panel.fields, fields, command.writing)
-      writing = command.writing
-      login = command.login
-      invoke = () => command.perform(values)
+      if (
+        !Object.hasOwn(factories, tab) ||
+        typeof tab !== "string" ||
+        typeof token !== "string" ||
+        !Number.isSafeInteger(action) ||
+        typeof confirmed !== "boolean" ||
+        !Array.isArray(fields)
+      )
+        return no
+      if (token === "") {
+        if (action !== 0 || confirmed || fields.length) return no
+        invoke = () => factories[tab](context)
+      } else {
+        if (current?.panel.token !== token || current.panel.tab !== tab) return no
+        const command = current.commands.get(action)
+        if (!command || !!command.confirm !== confirmed || (command.writing && !editable)) return no
+        const values = formValues(current.panel.fields, fields, command.writing)
+        writing = command.writing
+        login = command.login
+        provider = command.provider
+        invoke = () => command.perform(values)
+      }
     }
     current = undefined
     const task = { key: randomUUID(), writing }
@@ -227,6 +283,17 @@ export function settingsService(factories, context) {
       .then(invoke)
       .then((page) => {
         const result = prepare(tab, page, editable, context.secureFields === true)
+        if (page.browser !== undefined) {
+          if (
+            !provider ||
+            provider !== page.browser.provider ||
+            typeof page.browser.link !== "string" ||
+            !/^[!-~]{0,4096}$/.test(page.browser.link) ||
+            Boolean(page.browser.link) !== confirmed
+          )
+            invalid()
+          task.launch = { cloud_provider: provider, cloud_link: page.browser.link }
+        }
         if (page.handoff !== undefined) {
           const { ticket, port } = page.handoff
           if (
@@ -271,7 +338,7 @@ export function settingsService(factories, context) {
       .then((page) => {
         if (page === undefined) task.unchanged = true
         else {
-          if (page.handoff !== undefined) invalid()
+          if (page.handoff !== undefined || page.browser !== undefined) invalid()
           task.result = prepare(
             panel.tab,
             page,

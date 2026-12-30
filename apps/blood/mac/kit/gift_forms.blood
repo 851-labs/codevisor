@@ -1,5 +1,12 @@
 namespace codevisor
 
+fn form_target(id: ui.Id) -> ui.Id { kit.touch_id(id) }
+
+fn destructive_button(colors: Palette, key: str, title: str, width: f32, action: SettingsAction, mut v: ui.View<Msg>) {
+    let button = kit.Button { size: .Small, w: width, role: .Destructive }
+    kit.button(mut v, key, title, button, gift_palette(colors), Msg.Settings { action })
+}
+
 fn form_toggle(s: State, key: str, title: str, checked: bool, setting: Option<PreferenceKey>, mut v: ui.View<Msg>) {
     let action: Option<SettingsAction> = if !s.settings.locked && setting is .Some(k) { .Some(.Set { key: k }) } else { .None }
     let saving = action is .Some && (s.settings.write is .Some || s.settings.pending)

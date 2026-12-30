@@ -1,3 +1,5 @@
+import { browserOptions } from "./cloud-browser.mjs"
+
 export async function personalAccount(request, back) {
   async function send(op, fields = {}) {
     try {
@@ -7,7 +9,12 @@ export async function personalAccount(request, back) {
     }
   }
 
-  const flow = { send, back: () => back(), reload: () => personalAccount(request, back) }
+  const flow = {
+    send,
+    back: () => back(),
+    reload: () => personalAccount(request, back),
+    show: (result) => (authorized(result) ? account(flow, result) : unavailable(flow))
+  }
   const status = await send("status")
   if (status?.user === null) return signIn(flow)
   if (authorized(status)) return account(flow, status)
@@ -57,11 +64,20 @@ function account(flow, { user, providers: linked }) {
   const name = displayText(user.name)
   const email = displayText(user.email)
   const identity = { title: name || email || "Signed in", detail: name ? email : "" }
+  const more =
+    Array.isArray(linked) && ["apple", "github"].some((id) => !linked.includes(id))
+      ? [{ title: "Connect Account…", run: () => browserOptions(flow, user, linked) }]
+      : []
   return {
     title: "Codevisor Cloud",
-    groups: [{ title: "Signed In", rows: [identity] }, connections(linked)],
+    groups: [
+      { title: "Signed In", rows: [identity] },
+      connections(linked),
+      deletion(flow, user, email || name)
+    ],
     actions: [
       { title: "Refresh", run: flow.reload },
+      ...more,
       {
         title: "Sign Out",
         confirm:
@@ -70,6 +86,58 @@ function account(flow, { user, providers: linked }) {
         change: () => signOut(flow, user.id)
       }
     ],
+    back: flow.back
+  }
+}
+
+function deletion(flow, user, label) {
+  const target = label ? "the Cloud account for " + label : "this Cloud account"
+  return {
+    title: "Delete Account",
+    rows: [
+      {
+        title: "Delete Cloud Account",
+        detail: "Local files and chats will stay on your machines.",
+        actions: [
+          {
+            title: "Delete Account",
+            destructive: true,
+            confirm:
+              "Permanently delete " +
+              target +
+              "? This disconnects all your machines and deletes your Cloud data. Local files and chats stay on your machines. This can’t be undone.",
+            change: () => removeAccount(flow, user.id)
+          }
+        ]
+      }
+    ]
+  }
+}
+
+async function removeAccount(flow, userId) {
+  const result = await flow.send("deleteAccount", { userId })
+  const deleted = result?.deleted === true && result.user === null
+  if (deleted) return signIn(flow, "", "Your Cloud account has been deleted.")
+  let note =
+    "Blood couldn’t confirm whether your account was deleted. Check your account before trying again."
+  switch (result?.reason) {
+    case "signInAgain":
+      note = "Sign out and sign in again before deleting your Cloud account."
+      break
+    case "checkAccount":
+      note = "Blood couldn’t verify the signed-in account. No deletion request was sent."
+      break
+    case "cleanupFailed":
+      note =
+        "Your Cloud account was deleted, but Blood couldn’t remove the old sign-in from Keychain. Check Keychain access and refresh."
+      break
+    default:
+      note = issue(result, note)
+  }
+  return {
+    title: "Codevisor Cloud",
+    note,
+    actions: [{ title: "Refresh", run: flow.reload }],
     back: flow.back
   }
 }
@@ -114,7 +182,8 @@ function signIn(
     actions: [
       { title: "Sign In", change: (values) => login(flow, values) },
       { title: "Forgot Password?", run: (values) => forgotPassword(flow, values.email) },
-      { title: "Create Account", run: (values) => signUp(flow, values.email) }
+      { title: "Create Account", run: (values) => signUp(flow, values.email) },
+      { title: "More Sign-In Options…", run: () => browserOptions(flow) }
     ],
     back: flow.back
   }

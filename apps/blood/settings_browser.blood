@@ -1,0 +1,106 @@
+namespace codevisor
+
+struct CloudBrowser {
+    provider: u64 = 0
+    linking: bool = false
+    pending: bool = false
+    link: str = ""
+}
+
+@derive(std.Json) struct CloudResponse {
+    token: str
+    cloud_return: str
+}
+
+fn close_settings_host(host: u64) needs { SettingsHost } {
+    SettingsHost.cloud_cancel(0)
+    SettingsHost.release(host)
+}
+
+fn cloud_method(name: str) -> u64 {
+    if name == "github" { return 1 }
+    if name == "apple" { return 2 }
+    0
+}
+
+fn cloud_browser_handoff(settings: SettingsState, page: SettingsPanel, reply: Reply) -> CloudBrowser {
+    let server = settings.server
+    let pending = server.flow.browser
+    if !settings.visible || settings.dismiss || settings.history.current != .Account ||
+        server.target != .Account || !server.connected || !server.flow.writing ||
+        server.discard || pending.provider == 0 || pending.pending ||
+        pending.provider != cloud_method(reply.cloud_provider) || !page.back || page.tab != "account" ||
+        !page.groups.is_empty() || !page.actions.is_empty() || !page.fields.is_empty() || page.watch_ms != 0 ||
+        reply.cloud_link.len() > 4096 || pending.linking == reply.cloud_link.is_empty() { return CloudBrowser {} }
+    CloudBrowser { provider: pending.provider, linking: pending.linking, pending: true, link: reply.cloud_link.clone() }
+}
+
+fn browser_page(s: State) -> bool {
+    if !s.settings.visible || s.settings.dismiss || s.settings.history.current != .Account ||
+        s.demonstration || s.navigation.connection != "interactive" || !s.navigation.settings_write { return false }
+    let server = s.settings.server
+    if !server.connected || server.target != .Account || server.discard || panel_locked(server) ||
+        server.flow.writing || !server.flow.browser.pending || server.flow.generation == 0 ||
+        server.flow.ask is .Some || !server.flow.request.is_empty() { return false }
+    let .Some(page) = server.flow.page else { return false }
+    page.tab == "account" && page.back && !page.token.is_empty() && page.fields.is_empty()
+}
+
+fn finish_browser(mut s: State, serial: u64, move code: str) {
+    if !browser_page(s) || s.settings.server.flow.generation != serial { return }
+    let .Some(page) = s.settings.server.flow.page else { return }
+    let input = CloudResponse { token: page.token.clone(), cloud_return: move code }
+    let data = std.json.encode<CloudResponse>(input)
+    s.settings.server.flow.browser = CloudBrowser {}
+    s.settings.server.flow.request = "@settings-panel:${data}"
+    s.settings.server.flow.writing = true
+    s.settings.server.queued = true
+    s.settings.server.dispatch = true
+    s.settings.revision += 1
+}
+
+fn cloud_browser_tick(mut panel: SettingsWindow, mut s: State) needs { SettingsHost, ui.WindowHost } {
+    if !browser_page(s) || panel.window.host_handle() == 0 {
+        if panel.cloud_serial != 0 {
+            SettingsHost.cloud_cancel(panel.cloud_serial)
+            panel.cloud_serial = 0
+        }
+        return
+    }
+    let serial = s.settings.server.flow.generation
+    let now = ui.WindowHost.now_ns() / 1000000
+    if serial != panel.cloud_serial {
+        if panel.cloud_serial != 0 { SettingsHost.cloud_cancel(panel.cloud_serial) }
+        let link = std.mem.replace(mut s.settings.server.flow.browser.link, "")
+        let method = s.settings.server.flow.browser.provider
+        let host = panel.window.host_handle()
+        if SettingsHost.cloud_begin(host, serial, method, std.bytes.of_str(link)) != 1 {
+            panel.cloud_serial = 0
+            finish_browser(mut s, serial, "")
+            return
+        }
+        panel.cloud_serial = serial
+        panel.cloud_due = now + 100
+        panel.cloud_deadline = now + 300000
+        return
+    }
+    if now < panel.cloud_due { return }
+    panel.cloud_due = now + 100
+    if now >= panel.cloud_deadline {
+        SettingsHost.cloud_cancel(serial)
+        panel.cloud_serial = 0
+        finish_browser(mut s, serial, "")
+        return
+    }
+    let buffer = std.buf.filled<u8>(4096, 0u8)
+    let out = std.buf.slice_mut<u8>(mut buffer, 0, 4096)
+    let result = SettingsHost.cloud_poll(serial, mut out)
+    if result == 0 { return }
+    panel.cloud_serial = 0
+    if result < 3 || result > 4098 {
+        finish_browser(mut s, serial, "")
+        return
+    }
+    let code = std.bytes.to_str(out[0..result - 2]) ?? ""
+    finish_browser(mut s, serial, move code)
+}

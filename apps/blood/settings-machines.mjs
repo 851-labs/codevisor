@@ -2,26 +2,10 @@ import { isDeepStrictEqual } from "node:util"
 
 import { plainText } from "./question-fields.mjs"
 import { timestamp, validId } from "./records.mjs"
+import { editMachine, machineIcon } from "./settings-machine-editor.mjs"
 
 const remotePageSize = 198
 const changed = "The machine list changed. Refresh Machines and try again."
-const machineIcons = new Set([
-  "laptopcomputer",
-  "desktopcomputer",
-  "macmini",
-  "macstudio",
-  "macpro.gen3",
-  "pc",
-  "server.rack",
-  "externaldrive.connected.to.line.below",
-  "cpu",
-  "cloud",
-  "globe",
-  "terminal",
-  "house",
-  "building.2",
-  "flask"
-])
 const platforms = new Map([
   ["darwin", "macOS"],
   ["macos", "macOS"],
@@ -31,9 +15,10 @@ const platforms = new Map([
   ["freebsd", "FreeBSD"]
 ])
 
-export async function machinesPanel({ get, write, info, refresh }) {
+export async function machinesPanel({ get, write, info, refresh, cloud }) {
   const server = { id: info?.id, machineId: info?.machineId, cloudDeviceId: info?.cloudDeviceId }
   const interactive = typeof write === "function"
+  const canEdit = interactive && typeof cloud === "function" && validId(server.cloudDeviceId)
 
   function verify(current) {
     if (!sameServer(current, server)) throw new Error(changed)
@@ -88,7 +73,28 @@ export async function machinesPanel({ get, write, info, refresh }) {
   }
 
   function machineRow(machine, snapshot, back) {
-    const details = () => machineDetails(machine, info, back)
+    function details() {
+      const page = machineDetails(machine, info, back)
+      if (canEdit) page.actions = [{ title: "Edit…", run: beginEdit }]
+      return page
+    }
+
+    async function verifyLocal() {
+      const current = await get("info")
+      verify(current)
+      const latest = await read()
+      const peer = machine.isCurrent
+        ? latest.local
+        : latest.remotes.find((row) => row.id === machine.id)
+      if (!samePeer(latest.local, snapshot.local) || !samePeer(peer, machine))
+        throw new Error(changed)
+      return { ids: latest.ids, icon: current.icon, name: current.name }
+    }
+
+    function beginEdit() {
+      return editMachine({ machine, server, verifyLocal, cloud, refresh, back: details, reload })
+    }
+
     const actions = [{ title: "Details", run: details }]
     if (interactive && canDisconnect(machine, snapshot)) {
       actions.push({
@@ -232,18 +238,13 @@ function summary(machine, info) {
   let location = "Codevisor Cloud"
   if (local) location = os === "macOS" ? "This Mac" : "This computer"
   let symbol = "cloud"
-  if (local) symbol = localIcon(info.icon)
+  if (local) symbol = machineIcon(info.icon)
   return {
     title: machine.label ?? location,
     detail: [location, os].filter(Boolean).join(" · "),
     value: machine.online ? "Online" : "Offline",
     symbol
   }
-}
-
-function localIcon(icon) {
-  if (icon === "cloud.fill") return "cloud"
-  return machineIcons.has(icon) ? icon : "desktopcomputer"
 }
 
 function machineDetails(machine, info, back) {

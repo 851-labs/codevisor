@@ -57,10 +57,15 @@ function cloudTests(scratch) {
   for (const [suite, files] of [
     ["CloudIdentityTests", ["CloudIdentityTests.m"]],
     ["CloudRequestsTests", ["CloudRequests.m", "CloudRequestsTests.m"]],
+    ["CloudProviderTests", ["CloudAccount.m", "CloudProviderTests.m"]],
+    ["CloudDeviceTests", ["CloudAccount.m", "CloudDeviceTests.m"]],
+    ["CloudDeletionTests", ["CloudAccount.m", "CloudDeletionTests.m"]],
+    ["CloudBrowserTests", ["CloudBrowserTests.m"]],
     ["CloudAccountTests", ["CloudAccount.m", "CloudAccountTests.m"]]
   ]) {
     const program = join(scratch, suite)
-    compile(files, program, ["-Wall", "-Wextra", "-Werror"])
+    const extra = suite === "CloudBrowserTests" ? ["-framework", "AuthenticationServices"] : []
+    compile(files, program, ["-Wall", "-Wextra", "-Werror", ...extra])
     execFileSync(program, { stdio: "inherit", timeout: 30000 })
   }
 }

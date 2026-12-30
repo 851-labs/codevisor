@@ -1,5 +1,10 @@
 namespace codevisor
 
+fn panel_confirm_target(key: str) -> ui.Id {
+    let prompt = settings_detail().child("scroll").child("form").child("confirm")
+    form_target(prompt.child("actions").child(key))
+}
+
 fn settings_panel(s: State, width: f32, mut v: ui.View<Msg>) {
     let flow = s.settings.server.flow
     let section = settings_section(s.settings.history.current, s.colors)
@@ -13,7 +18,11 @@ fn settings_panel(s: State, width: f32, mut v: ui.View<Msg>) {
                 form_button(s.colors, "cancel", "Cancel", 80.0, .CancelPanel, mut v)
                 let action = SettingsAction.PanelAction { generation: flow.generation, id: button.id, confirmed: true }
                 let w = page_button_width(button.title, mut v)
-                form_button(s.colors, "continue", button.title, w, action, mut v)
+                if button.destructive {
+                    destructive_button(s.colors, "continue", button.title, w, action, mut v)
+                } else {
+                    form_button(s.colors, "continue", button.title, w, action, mut v)
+                }
             }
         }
         return
