@@ -180,3 +180,100 @@ test "Settings keeps a pending change and its receipt across closing and reopeni
         assert s.settings.server.flow.page is .None
     }
 }
+
+fn plugin_form(tab: SettingsTab = .Plugins, secure: bool = false) -> State {
+    let s = State {}
+    s.navigation.connection = "interactive"
+    s.navigation.settings_write = true
+    s.settings.history.current = tab
+    s.settings.server.connected = true
+    s.settings.server.target = tab
+    let page = SettingsPanel {
+        tab: settings_panel_name(tab), title: "Add Notes", token: "notes", back: true
+        actions: [
+            PageButton { id: 1, title: "Plugin Terms", plugin_terms: true }
+            PageButton { id: 2, title: "Install", confirm: "Install Notes?", writing: true }
+        ]
+        fields: [PageField { key: "field0", title: "Service", required: true, secret: secure }]
+    }
+    install_settings_panel(mut s.settings, move page)
+    move s
+}
+
+test "Plugin Terms opens a fixed destination without submitting the pending configuration" {
+    let s = plugin_form()
+    let id = s.settings.server.flow.generation
+    run_panel_button(mut s, id + 1, 1, false)
+    assert !s.settings.server.flow.terms
+    run_panel_button(mut s, id, 1, true)
+    assert !s.settings.server.flow.terms
+    run_panel_button(mut s, id, 1, false)
+    assert s.settings.server.flow.terms && s.settings.server.flow.ask is .None && !profile_queued(s)
+    s.settings.server.flow.terms = false
+    let _ = settings_on(mut s, .EditSetting { generation: id, index: 0, input: .Line("fixture") }, ui.Cmds.new<Msg>())
+    run_panel_button(mut s, id, 2, false)
+    assert s.settings.server.flow.ask is .Some(ask) && ask.id == 2 && !profile_queued(s)
+    run_panel_button(mut s, id, 1, false)
+    assert !s.settings.server.flow.terms && !profile_queued(s)
+    s.navigation.connection = "read-only"
+    run_panel_button(mut s, id, 2, true)
+    assert !profile_queued(s)
+}
+
+test "Plugin Terms stays inert on other settings pages and in the offline sample" {
+    let s = plugin_form(.Skills)
+    run_panel_button(mut s, s.settings.server.flow.generation, 1, false)
+    assert !s.settings.server.flow.terms && !profile_queued(s)
+    let demo = plugin_form()
+    demo.demonstration = true
+    run_panel_button(mut demo, demo.settings.server.flow.generation, 1, false)
+    assert !demo.settings.server.flow.terms && !profile_queued(demo)
+}
+
+priv fn setup_button(kind: str, manifest: str = "") -> State {
+    let s = plugin_form()
+    let page = SettingsPanel {
+        tab: "plugins", title: "Connect", token: "setup"
+        fields: [PageField { key: "email", title: "Email" }]
+        actions: [PageButton { id: 3, title: "Continue", plugin_guide: kind.clone(), manifest: manifest.clone() }]
+    }
+    install_settings_panel(mut s.settings, move page)
+    move s
+}
+
+test "Plugin setup opens a Google account step with only a valid encoded address and preserves the editor" {
+    for step in ["google-password", "google-verify"] {
+        let s = setup_button(step)
+        let generation = s.settings.server.flow.generation
+        run_panel_button(mut s, generation, 3, false)
+        assert !s.settings.server.flow.error.is_empty() && s.settings.server.flow.guide_link.is_empty()
+        let address = "studio+one&two@example.test"
+        let _ = settings_on(mut s, .EditSetting { generation, index: 0, input: .Line(address.clone()) }, ui.Cmds.new<Msg>())
+        run_panel_button(mut s, generation, 3, false)
+        let path = if step == "google-verify" { "signinoptions/twosv" } else { "apppasswords" }
+        assert s.settings.server.flow.guide_link == "https://myaccount.google.com/${path}?authuser=studio%2Bone%26two%40example.test"
+        assert s.settings.server.flow.error.is_empty() && !profile_queued(s)
+        assert page_value(s.settings.server.flow.editors[0]) == address
+    }
+}
+
+test "Plugin setup permits only fixed hosts and a single encoded manifest parameter" {
+    for input in ["", "%7B%7D&redirect=site%7D", "https://test", "%7B%GG%7D", "%7B🌸%7D"] {
+        let s = setup_button("slack", input)
+        let generation = s.settings.server.flow.generation
+        run_panel_button(mut s, generation, 3, false)
+        assert s.settings.server.flow.guide_link.is_empty() && !profile_queued(s)
+    }
+    let s = setup_button("slack", "%7B%7D")
+    let generation = s.settings.server.flow.generation
+    run_panel_button(mut s, generation, 3, false)
+    assert s.settings.server.flow.guide_link == "https://api.slack.com/apps?new_app=1&manifest_json=%7B%7D"
+    let p = setup_button("password")
+    let stamp = p.settings.server.flow.generation
+    p.navigation.connection = "read-only"
+    run_panel_button(mut p, stamp, 3, false)
+    assert p.settings.server.flow.guide_link.is_empty()
+    p.navigation.connection = "interactive"
+    run_panel_button(mut p, stamp, 3, false)
+    assert p.settings.server.flow.guide_link.starts_with("https://start.1password.com/")
+}

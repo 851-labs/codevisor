@@ -1,0 +1,75 @@
+namespace codevisor
+
+priv fn guide_email(value: str) -> str {
+    let email = std.text.trim(value)
+    if email.len() > 320 { return "" }
+    let hex = "0123456789ABCDEF"
+    let encoded = ""
+    let at = 0u64
+    let dot = 0u64
+    for i in 0..email.len() {
+        let c = email.byte(i)
+        if c < 33u8 || c == 127u8 { return "" }
+        if c == '@' {
+            if i == 0 || at != 0 { return "" }
+            at = i
+        }
+        if c == '.' { dot = i }
+        if std.text.is_ascii_alnum(c) || c == '.' || c == '-' || c == '_' {
+            encoded = "${encoded}${email[i..i + 1]}"
+        } else {
+            let hi = c.to_u64() / 16
+            let lo = c.to_u64() % 16
+            encoded = "${encoded}%${hex[hi..hi + 1]}${hex[lo..lo + 1]}"
+        }
+    }
+    if at == 0 || dot <= at + 1 || dot + 1 == email.len() { return "" }
+    move encoded
+}
+
+priv fn slack_document(manifest: str) -> bool {
+    if manifest.len() > 8192 || !manifest.starts_with("%7B") || !manifest.ends_with("%7D") { return false }
+    let i = 0u64
+    while i < manifest.len() {
+        let c = manifest.byte(i)
+        if c == '%' {
+            if i + 3 > manifest.len() { return false }
+            for next in (i + 1)..(i + 3) {
+                let digit = manifest.byte(next)
+                if !std.text.is_ascii_digit(digit) && (digit < 'A' || digit > 'F') { return false }
+            }
+            i += 3
+        } else {
+            if c > 127u8 || (!std.text.is_ascii_alnum(c) && !"-_.!~*'()".contains(manifest[i..i + 1])) { return false }
+            i += 1
+        }
+    }
+    true
+}
+
+fn plugin_step(mut flow: PanelFlow, item: PageButton) {
+    flow.guide_link = ""
+    flow.error = ""
+    if item.plugin_guide == "slack" {
+        if slack_document(item.manifest) {
+            flow.guide_link = "https://api.slack.com/apps?new_app=1&manifest_json=${item.manifest}"
+        }
+        return
+    }
+    if !item.manifest.is_empty() { return }
+    if item.plugin_guide == "password" {
+        flow.guide_link = "https://start.1password.com/developer-tools/infrastructure-secrets/serviceaccount/"
+        return
+    }
+    if item.plugin_guide != "google-verify" && item.plugin_guide != "google-password" { return }
+    let .Some(page) = flow.page else { return }
+    if page.fields.is_empty() || page.fields[0].key != "email" || page.fields[0].secret ||
+        flow.editors.is_empty() || page_marked(flow.editors[0]) { return }
+    let email = guide_email(page_value(flow.editors[0]))
+    if email.is_empty() {
+        flow.error = "Enter your Gmail address to open the right Google account."
+        return
+    }
+    let path = if item.plugin_guide == "google-verify" { "signinoptions/twosv" } else { "apppasswords" }
+    flow.guide_link = "https://myaccount.google.com/${path}?authuser=${email}"
+}

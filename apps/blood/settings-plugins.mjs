@@ -1,8 +1,10 @@
 import { isDeepStrictEqual } from "node:util"
 
 import { timestamp } from "./records.mjs"
+import { pluginAccountSetup } from "./settings-plugin-accounts.mjs"
 import { pluginCatalog } from "./settings-plugin-catalog.mjs"
 import { listPage, pathId, pluginLists, visible } from "./settings-plugin-details.mjs"
+import { pluginConnection } from "./settings-plugin-install.mjs"
 
 const builtIns = new Map([
   ["browser", "browserUse"],
@@ -22,7 +24,15 @@ const states = new Map([
 const order = new Intl.Collator("en", { numeric: true, sensitivity: "base" })
 const stale = "The plugin changed. Reopen its details and try again."
 
-export async function pluginsPanel({ get, write, info, refresh, blockedPublishers }) {
+export async function pluginsPanel({
+  get,
+  write,
+  info,
+  refresh,
+  blockedPublishers,
+  consent,
+  secureFields
+}) {
   const { id, machineId, version } = info
   const local = () =>
     info.kind === "local" &&
@@ -51,6 +61,9 @@ export async function pluginsPanel({ get, write, info, refresh, blockedPublisher
           inventory,
           status,
           details,
+          consent,
+          secureFields,
+          write: interactive ? send : undefined,
           interactive,
           back
         })
@@ -112,11 +125,20 @@ export async function pluginsPanel({ get, write, info, refresh, blockedPublisher
       if (plugin.kind === "browserUse") groups.push(browserGroup(plugin.browser))
       if (!plugin.builtin) groups.push(connectionGroup(plugin, actions))
       groups.push(...pluginLists(plugin, actions))
+      const add = pluginAccountSetup(
+        { get, inventory, blockedPublishers, secureFields, write: interactive ? send : undefined },
+        plugin,
+        reopen
+      )
       return {
         title: plugin.title,
         groups,
         back,
-        actions: [...removal(plugin, actions), { title: "Refresh", run: reopen }],
+        actions: [
+          ...(add ? [add] : []),
+          ...removal(plugin, actions),
+          { title: "Refresh", run: reopen }
+        ],
         ...(!interactive && { note: "Plugin settings are read-only." })
       }
     } catch {
@@ -269,6 +291,7 @@ function snapshot(server, title, disabled) {
     builtin,
     bundled: isBundled(server),
     identity: { id, name, kind, createdAt, catalogId },
+    connection: pluginConnection(server),
     updatedAt,
     transport,
     connectionState,
@@ -277,7 +300,7 @@ function snapshot(server, title, disabled) {
     canEdit: server.canEdit === true,
     canRemove: server.canRemove === true,
     oauth: server.authType === "oauth",
-    catalogVersion: visible(server.catalogVersion, 60),
+    catalogVersion: visible(server.catalogVersion, 64),
     capabilities: structuredClone(server.capabilities),
     toolCount: server.toolCount
   }

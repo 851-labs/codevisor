@@ -1,6 +1,9 @@
 namespace codevisor
 
 @derive(std.Json) struct PageButton {
+    plugin_terms: bool = false
+    plugin_guide: str = ""
+    manifest: str = ""
     id: u64
     title: str
     confirm: str = ""
@@ -60,6 +63,8 @@ namespace codevisor
 @derive(Copy, Eq) enum SettingsSubpage { Root, Clone, Branches }
 
 struct PanelFlow {
+    guide_link: str = ""
+    terms: bool = false
     watch: SettingsWatch = SettingsWatch {}
     page: Option<SettingsPanel> = .None
     editors: Vec<PageEditor> = []
@@ -163,6 +168,20 @@ fn run_panel_button(mut s: State, generation: u64, id: u64, confirmed: bool) {
         if ask.id != id || item.confirm.is_empty() { return }
     } else if flow.ask is .Some { return }
     if !s.demonstration && (page.tab != panel_route(s.settings) || (item.writing && (browsing(s) || !s.navigation.settings_write))) { return }
+    if item.plugin_terms {
+        if page.tab == "plugins" && !s.demonstration && !confirmed && !item.writing && item.confirm.is_empty() {
+            s.settings.server.flow.terms = true
+        }
+        return
+    }
+    if !item.plugin_guide.is_empty() {
+        if page.tab == "plugins" && !s.demonstration && s.navigation.settings_write && !browsing(s) &&
+            !confirmed && !item.writing && item.confirm.is_empty() {
+            plugin_step(mut s.settings.server.flow, item)
+            s.settings.revision += 1
+        }
+        return
+    }
     if flow.watch.running {
         if !confirmed && flow.watch.pressed is .None { s.settings.server.flow.watch.pressed = .Some(id) }
         return
@@ -194,7 +213,8 @@ fn run_panel_button(mut s: State, generation: u64, id: u64, confirmed: bool) {
             s.settings.revision += 1
             return
         }
-        request.fields.push(PageValue { key: field.key.clone(), value: value.clone() })
+        let omit = page.tab == "plugins" && !item.writing && field.key == "email"
+        request.fields.push(PageValue { key: field.key.clone(), value: if omit { "" } else { value.clone() } })
     }
     s.settings.revision += 1
     s.settings.server.flow.error = ""
