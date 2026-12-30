@@ -85,6 +85,7 @@ namespace codevisor
     reason: str = ""
     ticket: str = ""
     config: Option<ChatConfig> = .None
+    agent_modes: Option<AgentModes> = .None
     goal_ticket: str = ""
     goal: Option<ChatGoal> = .None
     stop_ticket: str = ""

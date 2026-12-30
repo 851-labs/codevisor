@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
+import { agentMode, modeActions } from "./agent-modes.mjs"
 import { chatOptions, confirmsSelection } from "./conversation-model.mjs"
 import { checkoutIdentity, destination } from "./delivery-rules.mjs"
 import { promptSnapshot } from "./prompt-queue.mjs"
@@ -20,10 +21,13 @@ function owner(route, { session }) {
 
 function capture(route, navigation, page, queue) {
   if (!promptSnapshot(page, queue) || page.pendingQuestion) return undefined
-  const target = destination(route, navigation, page) ?? runningTurn(route, navigation, page)
+  const idle = destination(route, navigation, page)
+  const target = idle ?? runningTurn(route, navigation, page)
   if (!target) return undefined
   const fields = chatOptions(page)
   if (!fields) return undefined
+  const mode = idle && !queue.length && agentMode(page)
+  if (mode) fields.agent_mode = mode
   return { target, owner: owner(route, page), fields, queue: structuredClone(queue) }
 }
 
@@ -45,7 +49,7 @@ function offered(entry, request) {
   )
 }
 
-export function configActions({ routes, delivery, check, verify, write }) {
+export function configActions({ routes, delivery, check, verify, write, get }) {
   const offers = new WeakMap()
   const changing = new Set()
 
@@ -136,5 +140,6 @@ export function configActions({ routes, delivery, check, verify, write }) {
       changing.delete(id)
     }
   }
-  return { offer, apply }
+  const mode = modeActions({ offers, routes, changing, check, validate, write, get, capture })
+  return { offer, apply, mode }
 }

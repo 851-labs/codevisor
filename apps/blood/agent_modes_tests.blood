@@ -1,0 +1,117 @@
+namespace codevisor
+
+priv fn mode_state() -> State {
+    let model = ModelParameter { field: "model", name: "Model", current: "large", options: [] }
+    let config = ChatConfig { ticket: "config", model: .Some(move model), agent_mode: "agent" }
+    let page = Reply { ok: true, route: "chat", ticket: "send", config: .Some(move config), lines: [Line { text: "Hi", user: false }] }
+    let s = find_fixture(page)
+    replace_chat_page(mut s.reader, move page)
+    s.navigation.connection = "interactive"
+    s.settings.server.connected = true
+    move s
+}
+
+priv fn mode_response() -> Reply {
+    let options: Vec<AgentMode> = [
+        AgentMode { id: "agent", name: "Agent", access: "ask", description: "Read and edit files, and run commands." },
+        AgentMode { id: "plan", name: "Plan", access: "plan", description: "Plans first with full system access and no command approvals." }
+    ]
+    let modes = AgentModes { token: "choice", current: "agent", options: move options }
+    Reply { ok: true, route: "@mode", ticket: "config", agent_modes: .Some(move modes) }
+}
+
+priv fn mode_scene() -> SidebarTest {
+    let state = mode_state()
+    state.drafts[0].field.insert("Keep these notes")
+    let cmds = ui.Cmds.new<Msg>()
+    let request = ConfigRequest { ticket: "config", session: "chat", field: "inspect", value: "" }
+    receive_modes(mut state, request, mode_response(), mut cmds)
+    let app = SidebarTest { state: move state, scene: ui.Scene.new<Msg>(1024.0, 740.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn SidebarTest.mode_click(mut app: SidebarTest, key: str) {
+    let root = history_id("chat").child("modes")
+    let target = if key == "plan" || key == "agent" { root.child(key).child("choice").child("mode") }
+        else { root.child("actions").child(key) }
+    let r = app.rect(target)
+    let x = r.x + r.w * 0.5
+    let y = r.y + r.h * 0.5
+    app.input(.Move { x, y })
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+}
+
+test "agent mode slash command inspects permissions without sending or selecting a mode" {
+    let app = draft_scene(mode_state())
+    app.step()
+    app.input(.Commit { text: "/plan" })
+    app.step()
+    assert !ready_prompt(app.state, 0)
+    app.input(.Key { key: .Enter })
+    app.step()
+    assert app.state.flight is .None && app.state.drafts[0].field.value().is_empty()
+    assert app.state.config_job is .Some(job) && job.mode && job.request.field == "inspect"
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    assert start_config(mut app.state, requests, mut cmds)
+    assert requests.try_recv() is .Ok(q) && q.starts_with("@mode:") && q.contains("inspect")
+    assert replies.try_send(mode_response()) is .Ok
+    assert !drain_config(mut app.state, replies, true, mut cmds)
+    assert app.state.reader.reply is .Some(page) && page.agent_modes is .Some(form) && form.selected.is_empty()
+    assert app.state.config_job is .None && !app.state.reader.refresh
+}
+
+test "agent mode selection requires separate confirmation and keeps drafts editable on cancel" {
+    let app = mode_scene()
+    assert !ready_prompt(app.state, 0)
+    app.mode_click("agent")
+    app.mode_click("apply")
+    assert app.state.config_job is .None
+    app.mode_click("plan")
+    assert app.state.config_job is .None
+    assert app.state.reader.reply is .Some(page) && page.agent_modes is .Some(modes) && modes.selected == "plan"
+    app.mode_click("cancel")
+    assert app.state.reader.reply is .Some(page) && page.agent_modes is .None
+    assert app.state.config_job is .None && app.state.drafts[0].field.value() == "Keep these notes"
+    assert app.scene.focused() == draft_id(.Some(0)) && ready_prompt(app.state, 0)
+}
+
+test "agent mode changes refresh the session and clear old permissions after a lost receipt" {
+    let app = mode_scene()
+    app.mode_click("plan")
+    app.mode_click("apply")
+    assert app.state.config_job is .Some(job) && job.mode && job.request.value == "plan" && job.request.field == "choice"
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    assert start_config(mut app.state, requests, mut cmds)
+    assert requests.try_recv() is .Ok(q) && q.starts_with("@mode:") && q.contains("plan") && !q.contains("Keep these notes")
+    assert replies.try_send(Reply { route: "@mode", ok: true, ticket: "wrong" }) is .Ok
+    assert !drain_config(mut app.state, replies, true, mut cmds)
+    assert app.state.reader.refresh && app.state.reader.reply is .Some(page) && page.ticket.is_empty() && page.agent_modes is .None
+    assert app.state.drafts[0].queue_notice.contains("verify") && app.state.drafts[0].field.value() == "Keep these notes"
+    assert !start_config(mut app.state, requests, mut cmds)
+}
+
+test "agent mode controls never accept stale actions or changes from a read-only window" {
+    let app = mode_scene()
+    app.mode_click("plan")
+    let cmds = ui.Cmds.new<Msg>()
+    let generation = app.state.generation
+    agent_mode_action(mut app.state, generation, "stale", .Apply, mut cmds)
+    agent_mode_action(mut app.state, generation + 1, "choice", .Apply, mut cmds)
+    app.state.navigation.connection = "read-only"
+    agent_mode_action(mut app.state, generation, "choice", .Apply, mut cmds)
+    assert app.state.config_job is .None
+    let items = Vec.new<CommandChoice>()
+    mode_command(app.state, mut items)
+    assert items.is_empty()
+}

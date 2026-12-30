@@ -4,6 +4,7 @@ import { on, once } from "node:events"
 import { finished } from "node:stream"
 
 import { activityTarget } from "./activity.mjs"
+import { modeReply } from "./agent-modes.mjs"
 import { fieldId, parameterText } from "./capability-fields.mjs"
 import { historyRoute } from "./chat-history.mjs"
 import { reviewRoute } from "./git-review.mjs"
@@ -337,6 +338,7 @@ async function responseParts(route, open, callbacks) {
     const apply = callbacks[key.slice(1)]
     return jsonReply(await sessionActionReply(route, key, apply), failure)
   }
+  if (key === "@mode") return jsonReply(await modeReply(route, callbacks.mode), failure)
   if (key === "@queue") return jsonReply(await queueReply(route, callbacks.queue), failure)
   if (key === "@answer") return jsonReply(await answerQuestion(route, callbacks.answer), failure)
   if (key === "@send") return jsonReply(await submission(route, callbacks.submit), failure)

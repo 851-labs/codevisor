@@ -1,0 +1,44 @@
+namespace codevisor
+
+priv fn mode_pill(s: State, form: AgentModes, key: str, title: str, width: f32, move action: AgentModeAction, mut v: ui.View<Msg>, primary: bool = false, enabled: bool = true) {
+    let msg = Msg.AgentMode { generation: s.generation, token: form.token.clone(), action: move action }
+    let role = if primary { SheetPill.Primary } else { SheetPill.Cancel }
+    sheet_pill(s.colors, key, title, width, role, enabled && s.config_job is .None, move msg, mut v, 26.0)
+}
+
+fn agent_mode_card(s: State, form: AgentModes, width: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let inside = std.num.max(1.0, width - 28.0)
+    let surface = v.style(ui.Style { radius: 14.0, squircle: true, bg: .Some(ink(c.card)), border: .Some(ink(c.border)), border_w: 1.0 })
+    v.spacer("before-modes", .Fill, .Fixed(16.0))
+    v.col("modes", ui.Box { w: .Fixed(width), gap: 10.0, pad: ui.Insets.all(14.0), style: surface }) { mut v =>
+        v.row("heading", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            label(mut v, "title", "Agent Mode", 14.0, ui.FACE_SEMIBOLD, c.body)
+            for option in form.options {
+                if option.id == form.current {
+                    compact(mut v, "current", "Currently using ${option.name}", 12.0, ui.FACE_REGULAR, std.num.max(1.0, inside - 102.0), c.secondary)
+                }
+            }
+        }
+        for option in form.options {
+            let current = form.current == option.id
+            let selected = form.selected == option.id
+            let action = AgentModeAction.Choose { value: option.id.clone() }
+            let wide = inside >= 420.0
+            let button = std.num.min(inside, 166.0)
+            v.col(option.id, ui.Box { w: .Fixed(inside), gap: 4.0 }) { mut v =>
+                v.row("choice", ui.Box { w: .Fixed(inside), gap: 10.0, align: .Center }) { mut v =>
+                    mode_pill(s, form, "mode", option.name, button, move action, mut v, selected, !current)
+                    if wide {
+                        question_text(mut v, "explain", option.description, inside - button - 10.0, 12.0, ui.FACE_REGULAR, c.secondary)
+                    }
+                }
+                if !wide { question_text(mut v, "explain", option.description, inside, 12.0, ui.FACE_REGULAR, c.secondary) }
+            }
+        }
+        v.row("actions", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            mode_pill(s, form, "cancel", "Cancel", 68.0, .Cancel, mut v)
+            mode_pill(s, form, "apply", "Switch Mode", 108.0, .Apply, mut v, true, !form.selected.is_empty())
+        }
+    }
+}

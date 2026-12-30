@@ -3,6 +3,7 @@ namespace codevisor
 @derive(Copy, Eq) enum CommandTarget {
     NewChat
     StartGoal
+    AgentModes
     NewBot
     NewProject
     RefreshBots
@@ -67,6 +68,7 @@ fn command_catalog(s: State) -> Vec<CommandChoice> {
     rename_command(s, mut items)
     archive_command(s, mut items)
     goal_command(s, mut items)
+    mode_command(s, mut items)
     items.push(CommandChoice {
         group: "General", title: "New Chat", glyph: "square.and.pencil"
         keys: NEW_CHAT_KEYS, target: .NewChat

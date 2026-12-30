@@ -37,7 +37,7 @@ fn Reply.send_ticket(page: Reply) -> str {
 fn ready_prompt(s: State, i: u64) -> bool {
     if s.config_job is .Some || s.goal_job is .Some || s.stop_job is .Some || s.queue_job is .Some || browsing(s) || busy_start(s) || s.flight is .Some || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || !editable(s, .Some(i), .None) { return false }
     let .Some(page) = s.reader.reply else { return false }
-    if s.reader.superseded || s.reader.history_cursor > 0 || page.stopping { return false }
+    if page.agent_modes is .Some || s.reader.superseded || s.reader.history_cursor > 0 || page.stopping { return false }
     if page.follow_up() {
         if s.bots || s.demonstration { return false }
     } else {

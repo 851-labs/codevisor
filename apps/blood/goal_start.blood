@@ -1,7 +1,7 @@
 namespace codevisor
 
 fn can_start_goal(page: Reply) -> bool {
-    page.ok && !page.goal_ticket.is_empty() && page.goal is .None && !page.ticket.is_empty() && !page.following &&
+    page.ok && page.agent_modes is .None && !page.goal_ticket.is_empty() && page.goal is .None && !page.ticket.is_empty() && !page.following &&
         page.question is .None && page.question_status.is_empty() && !page.stopping && !page.archived && page.bot_scope.is_empty()
 }
 

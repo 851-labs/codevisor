@@ -1,6 +1,7 @@
 namespace codevisor
 
 @derive(std.Json) struct ChatConfig {
+    agent_mode: str = ""
     ticket: str
     model: Option<ModelParameter> = .None
     parameters: Vec<ModelParameter> = []
@@ -25,6 +26,7 @@ fn ConfigTarget.duplicate(target: ConfigTarget) -> ConfigTarget {
 }
 
 struct ConfigJob {
+    mode: bool = false
     generation: u64
     model: bool
     request: ConfigRequest
@@ -89,6 +91,7 @@ fn pick_config(mut s: State, move target: ConfigTarget, move pick: ParameterPick
 
 priv fn ConfigJob.current(job: ConfigJob, s: State) -> bool {
     if job.generation != s.generation || job.request.session != s.reader.wanted { return false }
+    if job.mode { return mode_job_current(job, s) }
     config_target(s, job.model) is .Some(target) && target.ticket == job.request.ticket
 }
 
@@ -105,7 +108,8 @@ fn start_config(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds
         return false
     }
     let json = std.json.encode<ConfigRequest>(job.request)
-    if requests.try_send("@config:${json}") is .Ok {
+    let route = if job.mode { "@mode" } else { "@config" }
+    if requests.try_send("${route}:${json}") is .Ok {
         job.pending = true
         s.config_job = .Some(move job)
         cmds.after(std.time.millis(32), .Poll)
@@ -124,7 +128,18 @@ fn drain_config(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut 
     }
     let .Some(job) = std.mem.replace(mut s.config_job, .None) else { return false }
     if s.generation != job.generation || s.reader.wanted != job.request.session { return false }
-    if !reply.ok || reply.route != "@config" || reply.ticket != job.request.ticket {
+    if job.mode && job.request.field == "inspect" {
+        receive_modes(mut s, job.request, move reply, mut cmds)
+        return false
+    }
+    if job.mode {
+        if !reply.ok || reply.route != "@mode" || reply.ticket != job.request.ticket {
+            let changed = reply.route == "@mode" && reply.reason == "changed"
+            config_notice(mut s, if changed { "Chat or permissions changed. Check the agent mode." }
+                else { "Couldn’t verify the new agent mode. Check it before sending." })
+        }
+        focus_edit(mut cmds, draft_id(s.active_draft))
+    } else if !reply.ok || reply.route != "@config" || reply.ticket != job.request.ticket {
         let message = if reply.route == "@config" && reply.reason == "changed" { "Chat changed. Check the model settings." }
             else if reply.route == "@config" && reply.reason == "rejected" { "Couldn’t update model settings." }
             else { "Couldn’t confirm model settings. Check the selection." }
@@ -132,6 +147,7 @@ fn drain_config(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut 
     } else { remember_effort_before_persistent(mut s, job.request) }
     if std.mem.replace(mut s.reader.reply, .None) is .Some(page) {
         page.config = .None
+        page.agent_modes = .None
         page.ticket = ""
         page.queue_ticket = ""
         page.queue_action = ""
@@ -146,8 +162,12 @@ fn drain_config(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut 
 
 fn chat_parameter_summary(reply: Reply) -> str {
     let .Some(config) = reply.config else { return reply.effort.clone() }
-    if config.parameters.is_empty() { return reply.effort.clone() }
     let summary = Vec.new<str>()
+    if config.agent_mode == "plan" { summary.push("Plan") }
+    if config.parameters.is_empty() {
+        if summary.is_empty() { return reply.effort.clone() }
+        if !reply.effort.is_empty() { summary.push(reply.effort.clone()) }
+    }
     for option in config.parameters {
         if option.speed && option.current == "standard" { continue }
         for item in option.options {
