@@ -244,6 +244,9 @@ fn bot_keys(s: State, mut v: ui.View<Msg>) {
     v.key(.Down, arrows, .Bot { action: .Step { next: true } })
     v.key(.Char { ch: '[' }, brackets, .Bot { action: .Step { next: false } })
     v.key(.Char { ch: ']' }, brackets, .Bot { action: .Step { next: true } })
+    if bot_archive_target(s) is .Some(a) && a.archived {
+        v.key(.Char { ch: 'a' }, brackets, .ArchiveBot { id: a.id.clone(), key: a.key.clone() })
+    }
     if can_refresh_bots(s) {
         v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, .Bot { action: .ReloadAt { generation: s.generation } })
     }

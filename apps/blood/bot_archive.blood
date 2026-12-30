@@ -1,0 +1,129 @@
+namespace codevisor
+
+@derive(std.Json, Eq) struct BotArchive {
+    op: str = "archive"
+    id: str
+    key: str
+    name: str
+    archived: bool
+}
+
+fn bot_archive_target(s: State) -> Option<BotArchive> {
+    if !s.bots || !s.navigation.bot_edit || s.demonstration || !can_open_bot_form(s) || s.flight is .Some { return .None }
+    if s.opening is .Some || s.closing is .Some || showing_picture(s) || s.preediting || !s.directory.thread.is_empty() { return .None }
+    if s.directory.phase != .Ready || s.reader.wanted != bot_target(s) { return .None }
+    let .Some(i) = bot_index(s.directory, s.directory.selected) else { return .None }
+    let row = s.directory.rows[i]
+    let .Some(page) = s.reader.reply else { return .None }
+    if !page.ok || page.route != s.reader.wanted || page.bot_archive.is_empty() { return .None }
+    if !row.archived && bot_scope(s).is_empty() { return .None }
+    .Some(BotArchive { id: row.id.clone(), key: page.bot_archive.clone(), name: row.name.clone(), archived: !row.archived })
+}
+
+fn BotArchive.title(a: BotArchive) -> str {
+    if a.archived { "Archive Bot" } else { "Unarchive Bot" }
+}
+
+fn BotArchive.glyph(a: BotArchive) -> str {
+    if a.archived { "archivebox" } else { "arrow.uturn.backward" }
+}
+
+fn bot_archive_command(s: State, mut items: Vec<CommandChoice>) {
+    let .Some(a) = bot_archive_target(s) else { return }
+    items.push(CommandChoice {
+        group: a.name.clone(), title: a.title(), glyph: a.glyph(), owner: a.id.clone(), route: a.key.clone()
+        keys: if a.archived { "⇧⌘A" } else { "" }, target: .BotArchive, alias: if a.archived { "" } else { "Restore Bot" }
+    })
+}
+
+priv fn bot_has_draft(s: State) -> bool {
+    for i in 0..s.drafts.len() {
+        let d = s.drafts[i]
+        if d.route != s.reader.wanted || d.bot_scope.is_empty() || d.bot_scope != bot_scope(s) { continue }
+        if d.editing is .Some || !d.queued.is_empty() || d.field.doc.len() > 0 || !d.field.files.is_empty() ||
+            d.delivery is .Some || preparing_files(s, .Some(i)) { return true }
+    }
+    false
+}
+
+fn begin_bot_archive(mut s: State, id: str, key: str, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed { return }
+    let .Some(target) = bot_archive_target(s) else { return }
+    if target.id != id || target.key != key { return }
+    dismiss_drawer(mut s)
+    s.bot_form = BotForm {
+        generation: s.bot_form.generation + 1, visit: s.bot_form.visit + 1
+        archive: .Some(target.clone())
+    }
+    s.menu = .BotEditor
+    cmds.focus(ui.key("root").child("bot-archive").child("sheet").child("actions").child("cancel"))
+}
+
+fn current_bot_archive(s: State) -> bool {
+    let .Some(a) = s.bot_form.archive else { return false }
+    s.menu == .BotEditor && !s.bot_form.failed && bot_archive_target(s) == .Some(a.clone()) && !bot_has_draft(s)
+}
+
+fn confirm_bot_archive(mut s: State) {
+    if !current_bot_archive(s) || s.bot_form.saving { return }
+    let .Some(a) = s.bot_form.archive else { return }
+    let payload = std.json.encode<BotArchive>(a)
+    s.bot_form.saving = true
+    queue_bot_work(mut s, .Archive, move payload)
+}
+
+fn finish_bot_archive(mut s: State, reply: Reply, mut cmds: ui.Cmds<Msg>) {
+    let .Some(a) = s.bot_form.archive else { return }
+    if !s.bot_form.saving { return }
+    let valid = current_bot_archive(s) && reply.ok && reply.route == "@bot-form" && reply.key == a.key &&
+        reply.selected_bot == a.id && reply.archived == a.archived
+    let archived = a.archived
+    s.bot_form.saving = false
+    if valid && open_chosen_bot(mut s, reply, mut cmds, archived) {
+        forget_bot_form(mut s)
+        return
+    }
+    s.bot_form.failed = true
+    s.bot_form.note = "Couldn’t confirm this change. Close to refresh Bots before trying again."
+}
+
+fn bot_archive_view(s: State, a: BotArchive, mut v: ui.View<Msg>) {
+    let b = s.bot_form
+    let c = s.colors
+    let bounds = sheet_bounds(s.windows_caption, 448.0, mut v)
+    let frame = bounds.frame(234.0, true)
+    let style = setup_sheet_style(c, mut v)
+    let backdrop = sheet_backdrop(c, mut v)
+    let sheet = ui.Box { w: .Fixed(bounds.width), h: .Fixed(frame.h), style, pad: ui.Insets.all(24.0), gap: 16.0 }
+    let ready = current_bot_archive(s)
+    v.col("bot-archive", sheet_container(frame, backdrop)) { mut v =>
+        v.key(.Escape, ui.Mods {}, b.message(.Cancel))
+        v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, b.message(.Cancel))
+        v.col("sheet", sheet) { mut v =>
+            v.describe_dialog()
+            pane_name(mut v, a.title())
+            label(mut v, "title", a.title(), 15.0, ui.FACE_BOLD, c.primary)
+            section_heading(mut v)
+            v.scroll("review", ui.Box { h: .Fill }) { mut v =>
+                v.col("details", ui.Box { gap: 10.0 }) { mut v =>
+                    let message = if a.archived { "Archiving ${a.name} stops the bot and archives its agents. You can still read the conversation in Archived." }
+                        else { "Return ${a.name} to your active bots and resume the conversation. Its archived agents will stay archived." }
+                    bot_sheet_text(mut v, "body", message, c.primary)
+                    if b.saving {
+                        bot_sheet_text(mut v, "progress", "Updating Bots…", c.secondary_label)
+                    } else if !ready {
+                        let text = if b.failed { b.note.clone() } else if bot_has_draft(s) { "Finish sending or clear the draft and attachments first." }
+                            else { "This conversation has changed. Refresh Bots to continue." }
+                        bot_sheet_text(mut v, "warning", text, c.failure)
+                    }
+                }
+            }
+            v.row("actions", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+                sheet_pill(c, "cancel", if ready { "Cancel" } else { "Close" }, 76.0, .Cancel, !b.saving, b.message(.Cancel), mut v)
+                v.space()
+                let role: SheetPill = if a.archived { .Destructive } else { .Primary }
+                sheet_pill(c, "confirm", a.title(), 124.0, role, ready && !b.saving, b.message(.ConfirmArchive), mut v)
+            }
+        }
+    }
+}

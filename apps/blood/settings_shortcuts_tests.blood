@@ -156,6 +156,7 @@ test "Shortcuts documents Blood commands without advertising unsupported Swift a
     assert declared_text(scene, view.child("Command Palette…").child("cap").child("keys")) == expected_keys("⌘K", "Ctrl+K")
     assert declared_text(scene, view.child("Switch to Bots").child("cap").child("keys")) == expected_keys("⌥⌘←", "Ctrl+Alt+Left")
     assert declared_text(scene, view.child("Switch to Code").child("cap").child("keys")) == expected_keys("⌥⌘→", "Ctrl+Alt+Right")
+    assert declared_text(scene, view.child("Archive Bot").child("cap").child("keys")) == expected_keys("⇧⌘A", "Ctrl+Shift+A")
     assert declared_text(scene, view.child("Back").child("cap").child("keys")) == expected_keys("⌘[", "Ctrl+[")
     assert declared_text(scene, view.child("Forward").child("cap").child("keys")) == expected_keys("⌘]", "Ctrl+]")
     assert declared_text(scene, find.child("cap").child("keys")) == expected_keys("⌘F", "Ctrl+F")

@@ -95,6 +95,7 @@ priv const BOT_ACTION_LEADING: f32 = 2.0 * PANEL_BUTTON_SIZE + BOT_ACTION_GAP + 
 priv struct BotTools {
     connection: str
     edit: bool
+    archive: Option<BotArchive>
     refresh: bool
     inspector: bool
     panel_gap: f32
@@ -108,21 +109,24 @@ priv fn bot_tools(s: State, viewport: f32) -> BotTools {
     let edit = !refresh && can_edit_bot(s)
     let panel_gap: f32 = if refresh || edit || connection.is_empty() { 11.0 } else { 6.0 }
     let reserve = workspace_caption_width(s, viewport)
-    BotTools { connection: move connection, edit, refresh, inspector: show_inspector_button(s), panel_gap, reserve }
+    let archive = bot_archive_target(s)
+    BotTools { connection: move connection, edit, archive: move archive, refresh, inspector: show_inspector_button(s), panel_gap, reserve }
 }
 
 priv fn BotTools.trailing(tools: BotTools, mut v: ui.View<Msg>) -> f32 {
     let connected = !tools.connection.is_empty()
+    let archive = tools.archive is .Some
+    let extra = if archive && tools.edit { BOT_REFRESH_SIZE + BOT_REFRESH_GAP } else { 0.0 }
     if tools.reserve == 0.0 {
-        if (tools.refresh || tools.edit) && connected { return 102.0 + connection_width(tools.connection, mut v) }
-        return 102.0
+        if (tools.refresh || tools.edit || archive) && connected { return 102.0 + extra + connection_width(tools.connection, mut v) }
+        return 102.0 + extra
     }
     let width = tools.reserve + TITLEBAR_EDGE + 6.0
     if tools.inspector { width += PANEL_BUTTON_SIZE + tools.panel_gap }
-    if tools.refresh || tools.edit { width += BOT_REFRESH_SIZE }
+    if tools.refresh || tools.edit || archive { width += BOT_REFRESH_SIZE + extra }
     if connected {
         width += connection_width(tools.connection, mut v)
-        if tools.refresh || tools.edit { width += BOT_REFRESH_GAP }
+        if tools.refresh || tools.edit || archive { width += BOT_REFRESH_GAP }
     }
     width
 }
@@ -156,7 +160,15 @@ priv fn bot_toolbar(s: State, sidebar: bool, tools: BotTools, mut v: ui.View<Msg
         v.space()
         if !tools.connection.is_empty() {
             connection_label(s.colors, tools.connection, mut v)
-            if tools.refresh || tools.edit { v.spacer("refresh-gap", .Fixed(BOT_REFRESH_GAP), .Fill) }
+            if tools.refresh || tools.edit || tools.archive is .Some { v.spacer("refresh-gap", .Fixed(BOT_REFRESH_GAP), .Fill) }
+        }
+        if tools.archive is .Some(a) {
+            let button = IconButton {
+                title: a.title(), glyph: a.glyph(), size: BOT_REFRESH_SIZE, color: s.colors.primary
+                face: 14.0, side: 17.0, surface: v.style(toolbar_surface(s.colors, 16.0))
+            }
+            icon_button(mut v, "archive", button, .ArchiveBot { id: a.id.clone(), key: a.key.clone() })
+            if tools.edit { v.spacer("archive-gap", .Fixed(BOT_REFRESH_GAP), .Fill) }
         }
         if tools.edit {
             let edit = IconButton {

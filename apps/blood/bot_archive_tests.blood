@@ -1,0 +1,119 @@
+namespace codevisor
+
+priv fn archive_bot_sample(archived: bool = false) -> State {
+    let s = slim_test_state()
+    s.navigation.bot_edit = true
+    s.directory.rows[0].archived = archived
+    let scope = if archived { "" } else { "scope" }
+    s.reader.reply = .Some(Reply { route: "bot:a", ok: true, bot_scope: scope, bot_archive: "review" })
+    switch_draft(mut s)
+    move s
+}
+
+priv fn archive_bot_step(mut s: State, move action: BotFormAction) {
+    let generation = s.bot_form.generation
+    let cmds = ui.Cmds.new<Msg>()
+    bot_form_action(mut s, generation, move action, mut cmds)
+}
+
+priv fn archive_bot_dialog(mut s: State) {
+    let cmds = ui.Cmds.new<Msg>()
+    begin_bot_archive(mut s, "a", "review", mut cmds)
+    assert s.menu == .BotEditor && s.bot_form.archive is .Some && s.bot_link.jobs.is_empty()
+}
+
+test "bot archive is scoped to the current verified conversation including unarchive" {
+    for archived in [false, true] {
+        let s = archive_bot_sample(archived)
+        let items: Vec<CommandChoice> = []
+        bot_archive_command(s, mut items)
+        assert items.len() == 1 && items[0].owner == "a" && items[0].target == .BotArchive
+        assert items[0].title == (if archived { "Unarchive Bot" } else { "Archive Bot" })
+        assert items[0].keys == (if archived { "" } else { "⇧⌘A" })
+        let cmds = ui.Cmds.new<Msg>()
+        begin_bot_archive(mut s, "b", "review", mut cmds)
+        begin_bot_archive(mut s, "a", "wrong", mut cmds)
+        assert s.menu == .Closed
+        archive_bot_dialog(mut s)
+        archive_bot_step(mut s, .Create)
+        archive_bot_step(mut s, .Cancel)
+        assert s.menu == .Closed && s.bot_link.jobs.is_empty()
+    }
+}
+
+test "bot archive excludes samples, browsing, threads and replaced homes" {
+    let s = archive_bot_sample()
+    s.demonstration = true
+    assert bot_archive_target(s) is .None
+    s.demonstration = false
+    s.navigation.connection = "read-only"
+    assert bot_archive_target(s) is .None
+    s.navigation.connection = "interactive"
+    s.directory.thread = "thread"
+    assert bot_archive_target(s) is .None
+    s.directory.thread = ""
+    archive_bot_dialog(mut s)
+    s.reader.reply = .Some(Reply { route: "bot:a", ok: true, bot_scope: "new", bot_archive: "new" })
+    archive_bot_step(mut s, .ConfirmArchive)
+    assert !s.bot_form.saving && s.bot_link.jobs.is_empty()
+}
+
+test "bot archive retains unsent text and staged files with no outgoing request" {
+    for file in [false, true] {
+        let s = archive_bot_sample()
+        if file {
+            assert attach_card(mut s, .Some(0), SelectedFile { id: "a", name: "notes.txt" })
+        } else { s.drafts[0].field.insert("keep this") }
+        archive_bot_dialog(mut s)
+        assert !current_bot_archive(s)
+        archive_bot_step(mut s, .ConfirmArchive)
+        archive_bot_step(mut s, .Cancel)
+        assert s.menu == .Closed && s.bot_link.jobs.is_empty()
+        if file { assert s.drafts[0].field.files.len() == 1 }
+        else { assert s.drafts[0].field.value() == "keep this" }
+    }
+}
+
+test "bot archive and unarchive queue one confirmed change then reopen the matching history" {
+    for archived in [false, true] {
+        let s = archive_bot_sample(archived)
+        archive_bot_dialog(mut s)
+        archive_bot_step(mut s, .ConfirmArchive)
+        archive_bot_step(mut s, .ConfirmArchive)
+        archive_bot_step(mut s, .Cancel)
+        assert s.menu == .BotEditor && s.bot_form.saving && s.bot_link.jobs.len() == 1
+        let job = s.bot_link.jobs.remove(0) ?? BotJob { kind: .Close, generation: 0, visit: 0, payload: "" }
+        assert job.kind == .Archive && job.payload.contains("\"archive\"")
+        assert job.payload.contains("\"review\"") && job.payload.contains("\"Garden\"")
+        assert job.payload.contains(if archived { "false" } else { "true" })
+        let rows = s.directory.rows.clone()
+        rows[0].archived = !archived
+        let reply = Reply { route: "@bot-form", ok: true, key: "review", selected_bot: "a", archived: !archived, bots: move rows }
+        let cmds = ui.Cmds.new<Msg>()
+        finish_bot_work(mut s, job, move reply, mut cmds)
+        assert s.menu == .Closed && s.directory.selected == "a" && s.directory.rows[0].archived != archived
+        assert s.reader.wanted == "bot:a" && s.bot_link.jobs.is_empty()
+    }
+}
+
+test "bot archive refuses stale or missing confirmations and refreshes once on close" {
+    for fault in 0..4 {
+        let s = archive_bot_sample()
+        archive_bot_dialog(mut s)
+        archive_bot_step(mut s, .ConfirmArchive)
+        let job = s.bot_link.jobs.remove(0) ?? BotJob { kind: .Close, generation: 0, visit: 0, payload: "" }
+        let rows = s.directory.rows.clone()
+        rows[0].archived = fault != 0
+        let reply = Reply {
+            route: "@bot-form", ok: fault != 1, key: if fault == 2 { "old" } else { "review" }
+            selected_bot: if fault == 3 { "b" } else { "a" }, archived: true, bots: move rows
+        }
+        let cmds = ui.Cmds.new<Msg>()
+        finish_bot_work(mut s, job, move reply, mut cmds)
+        assert s.bot_form.failed && !s.bot_form.saving && !s.directory.rows[0].archived
+        archive_bot_step(mut s, .ConfirmArchive)
+        assert s.bot_link.jobs.is_empty()
+        archive_bot_step(mut s, .Cancel)
+        assert s.menu == .Closed && s.reader.wanted == "@bots"
+    }
+}

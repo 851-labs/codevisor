@@ -135,6 +135,8 @@ In **Edit Bot**, choose a model and adjust its available settings, such as reaso
 
 In **Edit Bot → Manage Projects…**, choose a local Git project to give the bot its own read-only checkout. Removing a project removes the bot’s checkout and branch. The original repository stays in place. Review the folder and confirm each change separately. Changes take effect immediately and notify the bot, which may start work. Canceling the profile edit leaves these project changes in place. If a change can’t be confirmed, choose Reload to check the current list.
 
+In an interactive bot conversation, use **Archive Bot** in the toolbar or press ⇧⌘A. Clear any draft or finish sending before you confirm. Archiving stops the bot and archives its agents. Select it under Archived to read its history or choose **Unarchive Bot** to resume chatting. Its agents stay archived.
+
 To fork a local bot, open **Edit Bot → Fork Bot…** with no unsaved profile changes. Choose a name, mascot and model. Select **Next** to review the conversation, files, notes, subscriptions and project checkouts that carry over. The fork gets fresh checkouts. Agents stay with the original bot unless you explicitly turn on **Transfer all agents**. If the server disconnects, check Bots and agent ownership before trying again. A partial fork can exist even if the transfer wasn’t confirmed.
 
 Go to Bot works from both Code and Bots, including bots in collapsed sections. From Code, Blood checks the selected bot on the worktree server before switching. In Bots, searching and dismissing the palette keeps your thread open. Browsing bots works without `--live`.
