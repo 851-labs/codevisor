@@ -1,7 +1,11 @@
 namespace codevisor
 
 @derive(std.Json) struct PinChange { id: str, pinned: bool }
-struct PinWrite { change: PinChange, pending: bool = false }
+struct PinWrite {
+    change: PinChange
+    drop: Option<PinDrop> = .None
+    pending: bool = false
+}
 
 fn has_pin(ids: Vec<str>, id: str) -> bool {
     for pin in ids {
@@ -70,8 +74,7 @@ fn change_pin(mut s: State, id: str, pinned: bool) {
 
 fn change_row_pin(mut s: State, id: str, pinned: bool) {
     if s.bots || s.menu != .Closed || s.pin is .Some || s.section.write is .Some || id.is_empty() { return }
-    let .Some(i) = active_workspace_index(s.navigation, id) else { return }
-    if !s.navigation.workspaces[i].pinnable || has_pin(s.navigation.pinned, id) == pinned { return }
+    if pinnable_index(s.navigation, id) is .None || has_pin(s.navigation.pinned, id) == pinned { return }
     s.pin = .Some(PinWrite { change: PinChange { id: id.clone(), pinned } })
 }
 
@@ -113,18 +116,41 @@ fn profile_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
     if profile_queued(s) && !profile_pending(s) { cmds.after(std.time.millis(1), .Poll) }
 }
 
-priv fn confirm_pin(nav: Navigation, change: PinChange, reply: Reply) -> bool {
-    if !reply.ok || reply.route != "@pin" || reply.key != change.id || reply.enabled != .Some(change.pinned) { return false }
-    has_pin(reply.pinned, change.id) == change.pinned && valid_pins(nav, reply.pinned)
+priv fn confirm_pin(mut s: State, write: PinWrite, reply: Reply) -> bool {
+    let change = write.change
+    if !reply.ok || reply.pin_error || reply.route != "@pin" || reply.key != change.id || reply.enabled != .Some(change.pinned) { return false }
+    if has_pin(reply.pinned, change.id) != change.pinned || !valid_pins(s.navigation, reply.pinned) { return false }
+    if write.drop is .Some(drop) { return apply_pin_drop(mut s, drop, reply) }
+    true
+}
+
+fn sidebar_identifier(id: str, lowercase: bool = false) -> bool {
+    if id.is_empty() || id.len() > 128 { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '_' && c != '-' { return false }
+        if lowercase && std.text.ascii_lower(c) != c { return false }
+    }
+    true
+}
+
+fn pinnable_index(nav: Navigation, id: str) -> Option<u64> {
+    if !sidebar_identifier(id) { return .None }
+    let found: Option<u64> = .None
+    for i in 0..nav.workspaces.len() {
+        let w = nav.workspaces[i]
+        if !same_local_id(w.id, id) { continue }
+        if found is .Some || w.id != id || w.archived || !w.pinnable { return .None }
+        found = .Some(i)
+    }
+    found
 }
 
 fn valid_pins(nav: Navigation, pinned: Vec<str>) -> bool {
     if pinned.len() > nav.workspaces.len() { return false }
     for i in 0..pinned.len() {
         let id = pinned[i]
-        let .Some(row) = workspace_stop(nav, id, .None, false) else { return false }
-        let .Some(k) = row.workspace else { return false }
-        if !nav.workspaces[k].pinnable { return false }
+        if pinnable_index(nav, id) is .None { return false }
         for j in 0..i {
             if id == pinned[j] { return false }
         }
@@ -133,25 +159,28 @@ fn valid_pins(nav: Navigation, pinned: Vec<str>) -> bool {
 }
 
 priv fn pin_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
-    let .Some(write) = s.pin else { return }
+    let .Some(write) = std.mem.replace(mut s.pin, .None) else { return }
     if !write.pending {
-        let json = std.json.encode<PinChange>(write.change)
-        if requests.try_send("@pin:${json}") is .Ok {
-            s.pin = .Some(PinWrite { change: write.change.clone(), pending: true })
-            cmds.after(std.time.millis(32), .Poll)
+        let json = if write.drop is .Some(drop) { pin_drop_json(s, drop) } else { std.json.encode<PinChange>(write.change) }
+        if json.is_empty() || !(requests.try_send("@pin:${json}") is .Ok) {
+            s.navigation.pin_error = true
             return
         }
-        s.navigation.pin_error = true
-        s.pin = .None
-        return
-    }
-    if !tick { return }
-    let .Ok(reply) = replies.try_recv() else {
+        write.pending = true
+        s.pin = .Some(move write)
         cmds.after(std.time.millis(32), .Poll)
         return
     }
-    let confirmed = confirm_pin(s.navigation, write.change, reply)
-    s.pin = .None
+    if !tick {
+        s.pin = .Some(move write)
+        return
+    }
+    let .Ok(reply) = replies.try_recv() else {
+        s.pin = .Some(move write)
+        cmds.after(std.time.millis(32), .Poll)
+        return
+    }
+    let confirmed = confirm_pin(mut s, write, reply)
     s.navigation.pin_error = !confirmed
     if confirmed { s.navigation.pinned = move reply.pinned }
 }

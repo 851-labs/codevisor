@@ -1,0 +1,116 @@
+namespace codevisor
+
+@derive(std.Json) struct PinDropRequest {
+    id: str
+    pinned: bool
+    action: str
+    key: str
+    anchor: str
+    revision: str
+}
+
+struct PinDrop {
+    source: WorkspaceDropOwner
+    anchor: Option<WorkspaceDropOwner>
+    destination: SidebarDrop
+    pins: Vec<str>
+    grouping: SidebarGrouping
+    machine: str
+    revision: str
+}
+
+fn queue_pin_drop(mut s: State, id: str, destination: SidebarDrop, mut cmds: ui.Cmds<Msg>) {
+    if s.pin is .Some || s.section.write is .Some || !valid_workspace_drop(s, id, destination) { return }
+    if !valid_pins(s.navigation, s.navigation.pinned) { return }
+    let .Some(i) = pinnable_index(s.navigation, id) else { return }
+    let anchor: Option<WorkspaceDropOwner> = .None
+    if !destination.anchor.is_empty() {
+        let .Some(j) = pinnable_index(s.navigation, destination.anchor) else { return }
+        anchor = .Some(workspace_drop_owner(s, j))
+    }
+    let drop = PinDrop {
+        source: workspace_drop_owner(s, i), anchor: move anchor, destination: destination.clone()
+        pins: s.navigation.pinned.clone(), grouping: sidebar_grouping(s)
+        machine: s.navigation.machine.clone(), revision: s.navigation.section_revision.clone()
+    }
+    let change = PinChange { id: id.clone(), pinned: destination.section == "pinned" }
+    if drop.order() == drop.pins { return }
+    s.pin = .Some(PinWrite { change: move change, drop: .Some(move drop) })
+    cmds.after(std.time.millis(1), .Poll)
+}
+
+fn pin_drop_json(s: State, drop: PinDrop) -> str {
+    if !drop.current(s) { return "" }
+    let target = drop.destination
+    let request = PinDropRequest {
+        id: drop.source.id.clone(), pinned: target.section == "pinned", action: target.action()
+        key: target.section.clone(), anchor: target.anchor.clone(), revision: drop.revision.clone()
+    }
+    std.json.encode<PinDropRequest>(request)
+}
+
+fn apply_pin_drop(mut s: State, drop: PinDrop, reply: Reply) -> bool {
+    if !drop.current(s) || reply.pinned != drop.order() { return false }
+    if drop.destination.section == "pinned" { return reply.layout is .None }
+    let .Some(layout) = reply.layout else { return false }
+    if !drop.matches_layout(s.navigation, layout) { return false }
+    apply_sections(mut s, layout)
+}
+
+priv fn PinDrop.current(drop: PinDrop, s: State) -> bool {
+    if s.navigation.machine != drop.machine || s.navigation.section_revision != drop.revision { return false }
+    if s.navigation.pinned != drop.pins || sidebar_grouping(s) != drop.grouping { return false }
+    if !valid_pins(s.navigation, drop.pins) { return false }
+    if !valid_workspace_drop(s, drop.source.id, drop.destination) || !drop.source.current(s) { return false }
+    if drop.anchor is .Some(anchor) { return anchor.current(s) }
+    drop.destination.anchor.is_empty()
+}
+
+priv fn WorkspaceDropOwner.current(owner: WorkspaceDropOwner, s: State) -> bool {
+    let .Some(i) = pinnable_index(s.navigation, owner.id) else { return false }
+    workspace_drop_owner(s, i) == owner
+}
+
+priv fn PinDrop.order(drop: PinDrop) -> Vec<str> {
+    let id = drop.source.id
+    let target = drop.destination
+    let adding = target.section == "pinned"
+    let order = Vec.new<str>()
+    for pin in drop.pins {
+        if pin == id { continue }
+        let anchor = adding && pin == target.anchor
+        if anchor && !target.after { order.push(id.clone()) }
+        order.push(pin.clone())
+        if anchor && target.after { order.push(id.clone()) }
+    }
+    if adding && target.anchor.is_empty() { order.push(id.clone()) }
+    move order
+}
+
+priv fn PinDrop.matches_layout(drop: PinDrop, nav: Navigation, layout: SectionLayout) -> bool {
+    let target = drop.destination
+    if drop.source.section != target.section && layout.revision == nav.section_revision { return false }
+    if layout.sections.len() != nav.sections.len() { return false }
+    for i in 0..nav.sections.len() {
+        let item = layout.sections[i]
+        if item.key != nav.sections[i].key || item.title != nav.sections[i].title { return false }
+    }
+
+    let id = drop.source.id
+    let source: Option<u64> = .None
+    let anchor: Option<u64> = .None
+    let rank = 0u64
+    for row in layout.rows {
+        let .Some(i) = active_workspace_index(nav, row.id) else { return false }
+        let placed = if row.id == id { row.section == target.section } else { row.section == nav.workspaces[i].section }
+        if !placed { return false }
+        if row.section != target.section || row.fixed { continue }
+        if row.id == id { source = .Some(rank) }
+        if row.id == target.anchor { anchor = .Some(rank) }
+        rank += 1
+    }
+    let .Some(from) = source else { return false }
+    if target.anchor.is_empty() { return true }
+    let .Some(to) = anchor else { return false }
+    if target.after { to + 1 == from } else { from + 1 == to }
+}

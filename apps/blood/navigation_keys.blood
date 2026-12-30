@@ -209,8 +209,8 @@ fn switch_mode(mut s: State, bots: bool, mut cmds: ui.Cmds<Msg>, focus: ModeFocu
     if focus == .Picker {
         s.focus_launch = .None
         cmds.focus(sidebar_mode_button(s.drawer, bots))
-    } else if changed && !bots && s.drawer == .Closed {
-        if s.workspace is .None { focus_edit(mut cmds, draft_id(.None)) }
+    } else if changed && s.drawer == .Closed {
+        if !bots && s.workspace is .None { focus_edit(mut cmds, draft_id(.None)) }
         else { s.focus_launch = .Some(s.generation) }
     }
 }

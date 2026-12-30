@@ -1,0 +1,106 @@
+namespace codevisor
+
+priv fn activate_bot_field(mut app: SidebarTest, route: str, scope: str) {
+    app.state.reader.reply = .Some(Reply {
+        route: route.clone(), ok: true, bot_scope: scope.clone(), ticket: "ticket",
+        lines: [Line { user: false, text: "Hello" }]
+    })
+    let focused = app.scene.focused()
+    ui.dispatch_with(mut app.scene, mut app.state, .Poll, draw, |mut state, move _, move cmds| {
+        update_bot_draft(mut state, focused, mut cmds)
+        focus_opened(mut state, mut cmds)
+        move cmds
+    })
+    app.scene.invalidate()
+    app.redraw()
+}
+
+priv fn bot_focus_scene(move s: State) -> SidebarTest {
+    resize_panels(mut s, 1280.0)
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1280.0, 620.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    app.input(.Focus { id: sidebar_mode_button(.Closed, true) })
+    move app
+}
+
+test "bot input focus never remains queued by an already rendered snapshot" {
+    let s = slim_test_state()
+    assert s.active_draft == .Some(0) && s.focus_launch is .None
+    let cmds = ui.Cmds.new<Msg>()
+    focus_opened(mut s, mut cmds)
+    assert cmds.len() == 0
+}
+
+test "bot input focus moves to the current conversation on an explicit click without reloading it" {
+    let state = slim_test_state()
+    state.drafts[0].field.insert("Keep ")
+    let app = bot_focus_scene(move state)
+    let before = app.state.generation
+    ui.dispatch_with(mut app.scene, mut app.state, .Bot { action: .Select { id: "a" } }, draw, on)
+    app.redraw()
+    assert app.scene.focused() == draft_id(.Some(0))
+    assert app.state.generation == before
+    app.input(.Commit { text: "writing" })
+    assert app.state.drafts[0].field.value() == "Keep writing"
+}
+
+test "bot input focus moves from the segment to an explicitly selected conversation" {
+    let app = bot_focus_scene(slim_test_state())
+    app.input(.Activate { id: sidebar_mode_button(.Closed, true) })
+    bot_action(mut app.state, .Select { id: "b" })
+    assert app.state.reader.wanted == "bot:b" && app.state.active_draft is .None
+    activate_bot_field(mut app, "bot:b", "second")
+    assert app.state.active_draft == .Some(1)
+    assert app.scene.focused() == draft_id(.Some(1))
+    app.input(.Commit { text: "To the helper" })
+    assert app.state.drafts[1].field.value() == "To the helper"
+    assert app.state.drafts[0].field.value().is_empty()
+}
+
+test "bot input focus follows a return from a read-only thread and keeps the draft" {
+    let app = bot_focus_scene(slim_test_state())
+    app.state.drafts[0].field.insert("Keep me")
+    app.state.directory.thread = "room"
+    request(mut app.state)
+    app.redraw()
+    assert app.state.active_draft is .None
+    bot_action(mut app.state, .CloseThread)
+    activate_bot_field(mut app, "bot:a", "scope")
+    assert app.scene.focused() == draft_id(.Some(0))
+    assert app.state.drafts[0].field.value() == "Keep me"
+}
+
+test "bot input focus crosses a roster read only for content navigation" {
+    for focus in [ModeFocus.Content, ModeFocus.Picker] {
+        let app = bot_focus_scene(State { navigation: Navigation { bot_access: true } })
+        ui.dispatch_with(mut app.scene, mut app.state, .Mode { bots: true, focus }, draw, on)
+        app.redraw()
+        if focus == .Picker { assert app.scene.focused() == sidebar_mode_button(.Closed, true) }
+        assert app.state.reader.wanted == "@bots"
+        app.state.reader.reply = .Some(Reply { route: "@bots", ok: true, bots: [BotRow { id: "a", name: "Garden" }] })
+        assert finish_bots(mut app.state)
+        activate_bot_field(mut app, "bot:a", "scope")
+        let field = draft_id(.Some(0))
+        if focus == .Content { assert app.scene.focused() == field }
+        else { assert app.scene.focused() == sidebar_mode_button(.Closed, true) }
+        assert app.state.focus_launch is .None
+    }
+}
+
+test "bot input focus refuses stale generations, modals and replies from a different bot" {
+    for i in 0..5 {
+        let s = slim_test_state()
+        bot_action(mut s, .Select { id: "b" })
+        assert s.focus_launch == .Some(s.generation)
+        if i == 0 { s.generation += 1 }
+        if i == 1 { s.menu = .Commands }
+        if i == 2 { s.preediting = true }
+        if i == 3 { s.drawer = .Sidebar }
+        s.reader.reply = .Some(Reply { route: if i == 4 { "bot:a" } else { "bot:b" }, ok: true, bot_scope: "second" })
+        let cmds = ui.Cmds.new<Msg>()
+        update_bot_draft(mut s, sidebar_mode_button(.Closed, true), mut cmds)
+        focus_opened(mut s, mut cmds)
+        assert cmds.len() == 0
+    }
+}

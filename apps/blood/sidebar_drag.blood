@@ -12,30 +12,34 @@ struct SidebarLift {
     item: SidebarItem
     generation: u64
     revision: str
+    machine: str = ""
     grouping: SidebarGrouping
     event: ui.DragEvent
     moving: bool = false
     dirty: bool = false
     indicator: Option<SidebarDrop> = .None
     slots: Vec<SidebarSlot> = []
+    pins: Vec<str> = []
     viewport: ui.Rect = ui.Rect.zero()
 }
 
 priv const SIDEBAR_DRAG_DISTANCE: f32 = 4.0
 
-priv fn can_drag_sidebar(s: State) -> bool {
+priv fn can_drag_sidebar(s: State, kind: SidebarKind) -> bool {
+    if kind == .Workspace && (browsing(s) || s.demonstration || !sidebar_present(s)) { return false }
     s.menu == .Closed && s.settings.prompt == .None && can_change_sidebar(s) && !showing_picture(s) &&
         s.closing is .None && s.section.write is .None && s.pin is .None &&
         !archive_queued(s) && !rename_queued(s) && !s.navigation.section_revision.is_empty()
 }
 
 fn drag_sidebar_row(s: State, item: SidebarItem, mut v: ui.View<Msg>) {
-    if !can_drag_sidebar(s) { return }
+    if !can_drag_sidebar(s, item.kind) { return }
     v.on_drag(|event| .Some(.SidebarMenu { action: .Drag { item: item.clone(), event } }))
 }
 
 priv fn lift_current(s: State, lift: SidebarLift) -> bool {
-    can_drag_sidebar(s) && lift.generation == s.generation && lift.revision == s.navigation.section_revision &&
+    if lift.machine != s.navigation.machine || (lift.item.kind == .Workspace && lift.pins != s.navigation.pinned) { return false }
+    can_drag_sidebar(s, lift.item.kind) && lift.generation == s.generation && lift.revision == s.navigation.section_revision &&
         lift.grouping == sidebar_grouping(s)
 }
 
@@ -81,12 +85,13 @@ priv fn sidebar_click(mut s: State, item: SidebarItem) {
 
 fn track_sidebar_drag(mut s: State, item: SidebarItem, event: ui.DragEvent) {
     let previous = std.mem.replace(mut s.lift, .None)
-    if event.kind == .Cancel || !can_drag_sidebar(s) { return }
+    if event.kind == .Cancel || !can_drag_sidebar(s, item.kind) { return }
     if event.kind == .Start {
         if !event.rect.contains(event.start_x, event.start_y) { return }
+        let pins: Vec<str> = if item.kind == .Workspace { s.navigation.pinned.clone() } else { [] }
         s.lift = .Some(SidebarLift {
             item: item.clone(), generation: s.generation, revision: s.navigation.section_revision.clone()
-            grouping: sidebar_grouping(s), event
+            machine: s.navigation.machine.clone(), grouping: sidebar_grouping(s), event, pins: move pins
         })
         return
     }
@@ -147,17 +152,18 @@ fn release_sidebar_drag(mut s: State, mut cmds: ui.Cmds<Msg>) {
         let _ = reorder_sidebar_tab(mut s, item.workspace, item.id, drop.anchor, drop.after)
         return
     }
-    let workspace = if item.kind == .Workspace { item.id.clone() } else { "" }
-    if drop.section == "pinned" || has_pin(s.navigation.pinned, workspace) {
-        change_row_pin(mut s, workspace, drop.section == "pinned")
-        cmds.after(std.time.millis(1), .Poll)
-        return
+    if item.kind == .Workspace {
+        if drop.section == "pinned" || has_pin(s.navigation.pinned, item.id) {
+            queue_pin_drop(mut s, item.id, drop, mut cmds)
+            return
+        }
+        if !valid_workspace_drop(s, item.id, drop) { return }
     }
+    let workspace = if item.kind == .Workspace { item.id.clone() } else { "" }
     let key = if item.kind == .Section { item.id.clone() } else { drop.section.clone() }
-    let action = if drop.anchor.is_empty() { "assign" } else if drop.after { "after" } else { "before" }
     s.section = SectionMenu {
         serial: s.section.serial + 1, generation: s.generation, revision: lift.revision.clone()
         workspace: move workspace, dragging: true
     }
-    queue_section(mut s, action, key, "", mut cmds, drop.anchor)
+    queue_section(mut s, drop.action(), key, "", mut cmds, drop.anchor)
 }

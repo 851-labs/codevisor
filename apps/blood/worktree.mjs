@@ -484,7 +484,7 @@ async function openClient(
     attention: browsing ? undefined : sidebar?.attention,
     botRead: bots.read,
     rename: live ? rename.change : undefined,
-    pin: frame ? undefined : pins.change,
+    pin: frame ? undefined : (line) => pins.change(line, groups.pinContext),
     section: frame ? undefined : groups.change,
     star: projects.star,
     addProject: browsing ? undefined : projects.addProject,

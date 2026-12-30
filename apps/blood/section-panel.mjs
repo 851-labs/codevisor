@@ -90,7 +90,19 @@ export function sectionPanel({ repo, info, navigation, view, sections, get }) {
     }
   }
 
-  return { project, change, register, remove }
+  function pinContext() {
+    if (busy || !prefs || !get) return undefined
+    return {
+      prefs,
+      sections,
+      store,
+      publish(next) {
+        prefs = next
+      }
+    }
+  }
+
+  return { project, change, register, remove, pinContext }
 }
 
 function parse(line, revision) {
