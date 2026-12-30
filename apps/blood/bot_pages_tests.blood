@@ -1,0 +1,66 @@
+namespace codevisor
+
+priv fn paged_bot() -> State {
+    let s = slim_test_state()
+    s.reader.reply = .Some(Reply {
+        route: "bot:a", ok: true, bot_scope: "scope", ticket: "send", before: "page", cursor: 7
+        lines: [Line { user: false, text: "Hello", message: "latest" }]
+    })
+    s.drafts[0].field.insert("Unsent")
+    move s
+}
+
+priv fn earlier_bot_page() -> Reply {
+    Reply {
+        route: "bot:a", ok: true, bot_scope: "scope", ticket: "unused", history_request: "page", cursor: 7
+        lines: [Line { user: true, text: "Hi", message: "first" }, Line { user: false, text: "Hello", message: "latest" }]
+    }
+}
+
+test "bot history loads older home messages while preserving the active ticket, draft and attachments" {
+    let s = paged_bot()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    assert attach_card(mut s, .Some(0), SelectedFile { id: "one", name: "notes.txt" })
+    bot_action(mut s, .Earlier { route: "bot:a", cursor: "stale" })
+    assert s.reader.earlier.is_empty()
+    bot_action(mut s, .Earlier { route: "bot:a", cursor: "page" })
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(path) && path == "bot-history:bot:a:page"
+    assert replies.try_send(earlier_bot_page()) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.reader.prepended && !s.reader.earlier_error
+    assert s.reader.reply is .Some(r) && r.lines.len() == 2 && r.lines[0].text == "Hi" && r.before.is_empty() && r.ticket == "send"
+    assert s.drafts[0].field.value() == "Unsent" && s.drafts[0].field.files.len() == 1
+}
+
+test "bot history rejects changed owners, requests, cursor and late replies" {
+    for i in 0..5 {
+        let s = paged_bot()
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        let cmds = ui.Cmds.new<Msg>()
+        bot_action(mut s, .Earlier { route: "bot:a", cursor: "page" })
+        read_views(mut s, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Ok
+        let batch = earlier_bot_page()
+        if i == 0 { batch.bot_scope = "other" }
+        if i == 1 { batch.history_request = "older" }
+        if i == 2 { batch.cursor = 8 }
+        if i == 3 { batch.ok = false }
+        if i == 4 { bot_action(mut s, .Select { id: "c" }) }
+        assert replies.try_send(move batch) is .Ok
+        read_views(mut s, requests, replies, true, mut cmds)
+        assert !s.reader.prepended
+        if i == 4 {
+            assert s.reader.reply is .None && s.reader.wanted == "bot:c"
+        } else {
+            assert s.reader.earlier_error && s.reader.reply is .Some(r) && r.before == "page" && r.lines.len() == 1
+        }
+    }
+}

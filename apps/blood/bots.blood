@@ -199,7 +199,7 @@ fn bot_action(mut s: State, move action: BotAction) {
         return
     }
     if action is .Earlier { route, cursor } {
-        if s.directory.thread.is_empty() || s.reader.pending || s.reader.refresh || !s.reader.earlier.is_empty() || cursor.is_empty() { return }
+        if s.demonstration || s.reader.pending || s.reader.refresh || s.reader.superseded || s.reader.history_cursor > 0 || !s.reader.earlier.is_empty() || cursor.is_empty() { return }
         if route != bot_target(s) || route != s.reader.wanted { return }
         let .Some(page) = s.reader.reply else { return }
         if !page.ok || page.route != route || page.before != cursor { return }
