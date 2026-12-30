@@ -5,7 +5,7 @@ import { Readable } from "node:stream"
 import { text } from "node:stream/consumers"
 import { test } from "node:test"
 
-import { fetch } from "./loopback.mjs"
+import { fetch, terminalEndpoint } from "./loopback.mjs"
 
 const documentEndpoint = "/v1/fs/document"
 const pathQuery = "?path=%2Frepo%2Fnotes.md"
@@ -301,4 +301,36 @@ test("bot sections sync accepts only the exact namespace and preserves the merge
   ])
     await assertPutRejected(origin + suffix)
   assert.deepEqual(requests, [["PUT", path, body]])
+})
+
+test("the packaged WebSocket only accepts exact numeric loopback terminal URLs", () => {
+  const origin = "ws://127.0.0.1:14201"
+  const socket = "/v1/terminals/pty_1-A/socket?protocol=2&lastOutputSeq=0"
+  const endpoint = origin + socket
+  assert.equal(terminalEndpoint(endpoint), endpoint)
+  const resumed = endpoint.slice(0, -1) + "3952"
+  assert.equal(terminalEndpoint(resumed), resumed)
+  for (const other of [
+    "wss://127.0.0.1:14201",
+    "ws://localhost:14201",
+    "ws://127.0.0.1:0",
+    "ws://127.0.0.1:65536",
+    "ws://127.0.0.1:0123",
+    "ws://127.0.0.2:14201",
+    "ws://admin@127.0.0.1:14201",
+    "ws://127.0.0.1:14201/x/.."
+  ])
+    assert.throws(() => terminalEndpoint(other + socket))
+  for (const other of [
+    socket.replace("pty_1-A", ".."),
+    socket.replace("pty_1-A", "%2F"),
+    socket.replace("pty_1-A", "a".repeat(129)),
+    socket.replace("protocol=2", "protocol=1"),
+    socket + "9",
+    socket + "\n",
+    socket + "#test",
+    socket + "&extra=true",
+    socket.slice(0, -1) + "9007199254740992"
+  ])
+    assert.throws(() => terminalEndpoint(origin + other))
 })

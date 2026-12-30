@@ -8,6 +8,7 @@ namespace codevisor
 
 enum TerminalAction {
     Open
+    Reconnect
     Hide
     Pause
     Resume
@@ -38,7 +39,7 @@ fn TerminalView.dismiss(mut t: TerminalView) {
     t = TerminalView { pending: move pending, serial: t.serial }
 }
 
-priv fn terminal_id(s: State) -> view str from { s } {
+fn terminal_id(s: State) -> view str from { s } {
     if s.bots || s.demonstration || browsing(s) || !s.settings.server.connected || s.split is .Some { return "" }
     let .Some(i) = s.workspace else { return "" }
     let .Some(j) = s.tab else { return "" }
@@ -53,6 +54,9 @@ priv fn terminal_id(s: State) -> view str from { s } {
 fn terminal_action(mut s: State, generation: u64, tab: str, move action: TerminalAction) {
     if generation != s.generation || tab.is_empty() || tab != terminal_id(s) || s.menu != .Closed { return }
     match move action {
+        .Reconnect => if console_current(s) && s.terminal.pending.is_empty() && s.console.status != "ready" && s.console.status != "opening" {
+            s.console.restart()
+        }
         .Open => {
             if s.terminal.open && !s.terminal.failed { return }
             s.terminal.dismiss()
@@ -138,7 +142,7 @@ priv fn follow_terminal_output(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     true
 }
 
-priv fn terminal_button(s: State, key: str, title: str, width: f32, move action: TerminalAction, mut v: ui.View<Msg>) {
+fn terminal_button(s: State, key: str, title: str, width: f32, move action: TerminalAction, mut v: ui.View<Msg>) {
     let msg = Msg.Terminal { generation: s.generation, tab: terminal_id(s).to_owned(), action: move action }
     sheet_pill(s.colors, key, title, width, .Cancel, true, move msg, mut v, 26.0)
 }

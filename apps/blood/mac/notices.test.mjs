@@ -217,3 +217,16 @@ function fixtureDigests(t) {
     return hash(algorithm, input)
   })
 }
+
+test("a terminal build requires every pinned WebSocket source and the exact dependency version", (t) => {
+  const { options } = fixture(t)
+  const terminal = (modules) =>
+    standaloneNotices({ ...options, terminal: true, modules: [...options.modules, ...modules] })
+  const base = "node_modules/.bun/ws@8.18.3/node_modules/ws/lib/"
+  assert.throws(() => terminal([]), /Unexpected WebSocket/)
+  assert.throws(() => terminal([base + "websocket.js"]), /Unexpected WebSocket/)
+  assert.throws(
+    () => terminal([base.replace("8.18.3", "9.0.0") + "websocket.js"]),
+    /Unreviewed linked module/
+  )
+})

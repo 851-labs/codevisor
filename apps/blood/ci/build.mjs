@@ -33,7 +33,11 @@ function test() {
     .filter((name) => name.endsWith(".test.mjs"))
     .map((name) => join(scripts, name))
   if (process.platform === "darwin")
-    tests.push(join(client, "mac/app-source.test.mjs"), join(client, "mac/giftapfel.test.mjs"))
+    tests.push(
+      join(client, "mac/app-source.test.mjs"),
+      join(client, "mac/giftapfel.test.mjs"),
+      join(client, "terminal-stream.test.mjs")
+    )
   if (windows)
     tests.push(join(client, "windows-build.test.mjs"), join(client, "windows-smoke.test.mjs"))
   run(process.execPath, [

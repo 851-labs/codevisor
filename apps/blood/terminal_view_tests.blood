@@ -1,12 +1,12 @@
 namespace codevisor
 
-priv struct TerminalTest {
+struct TerminalTest {
     app: SidebarTest
     requests: std.sync.Channel<str> = std.sync.Channel.new<str>(1)
     replies: std.sync.Channel<Reply> = std.sync.Channel.new<Reply>(1)
 }
 
-priv fn terminal_scene(mode: str = "interactive") -> TerminalTest {
+fn terminal_scene(mode: str = "interactive") -> TerminalTest {
     let t = Tab { id: "terminal:sh", kind: "terminal", title: "Build", terminal_access: true }
     let w = Workspace { id: "w", name: "Workspace", project: "App", tabs: [move t] }
     let state = State { navigation: Navigation { connection: mode.clone(), workspaces: [move w] }, workspace: .Some(0), tab: .Some(0) }
@@ -18,7 +18,7 @@ priv fn terminal_scene(mode: str = "interactive") -> TerminalTest {
     TerminalTest { app: move app }
 }
 
-priv fn close_terminal_test(move testbed: TerminalTest) {
+fn close_terminal_test(move testbed: TerminalTest) {
     std.sync.Channel.release(move testbed.requests)
     std.sync.Channel.release(move testbed.replies)
 }
@@ -29,7 +29,7 @@ priv fn TerminalTest.tick(mut t: TerminalTest, now: u64, visible: bool = true) -
     changed
 }
 
-priv fn TerminalTest.click(mut t: TerminalTest, id: ui.Id) {
+fn TerminalTest.click(mut t: TerminalTest, id: ui.Id) {
     let frame = t.app.rect(id)
     let x = frame.x + frame.w * 0.5
     let y = frame.y + frame.h * 0.5

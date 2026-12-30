@@ -179,6 +179,9 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
     defer stop_gestures(window)
     state.html.enabled = live && HtmlHost.available() == 1
     defer stop_html(host)
+    state.console.enabled = live && !browsing(state) && HtmlHost.console_available() == 1
+    let console_input = std.buf.filled<u8>(349544, 0u8)
+    defer HtmlHost.console_stop(host)
     let status_mark = mark_path("codevisor.mark")
     SettingsHost.configure(host, std.bytes.of_str(status_mark))
     defer SettingsHost.release(host)
@@ -305,7 +308,8 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
         begin_stream_frame(mut state, mut scene, now / 1000000)
         begin_send_frame(mut state, mut scene, now / 1000000)
         let kind = draw_page(mut reading, mut state, mut scene, mut window)
-        if sync_html(mut state, window, scene) {
+        let console_changed = sync_console(mut state, window, scene)
+        if sync_html(mut state, window, scene) || console_changed {
             scene.invalidate()
             kind = draw_page(mut reading, mut state, mut scene, mut window)
         }
@@ -437,8 +441,9 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             })
         }
         poll_gestures(window, mut scene, mut state, gestures)
-        if live && (state.terminal.open || !state.terminal.pending.is_empty()) {
-            if terminal_frame(mut state, requests, replies, now / 1000000, SystemAppearance.visible(host) != 0) { scene.invalidate() }
+        if live && (state.console.enabled || state.terminal.open || !state.terminal.pending.is_empty()) {
+            let out = std.buf.slice_mut<u8>(mut console_input, 0, 349544)
+            if terminal_tick(mut state, requests, replies, host, now / 1000000, mut out) { scene.invalidate() }
         }
         if live && (state.idle.due(now / 1000000) || state.split is .Some || state.peer_refresh is .Some || state.reader.reply is .Some(page) && !page.history_key.is_empty() && !page.before.is_empty()) {
             let visible = SystemAppearance.visible(host) != 0

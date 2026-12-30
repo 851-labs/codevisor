@@ -1,0 +1,227 @@
+namespace codevisor
+
+const CONSOLE_SLOT: u32 = 4
+const CONSOLE_ROUTE: str = "@terminal-live"
+
+@derive(std.Json) struct ConsoleMessage {
+    action: str
+    tab: str
+    visit: u64
+    serial: u64
+    key: str
+    cols: u64
+    rows: u64
+    focused: bool
+    input: str
+}
+
+@derive(std.Json) struct ConsoleReply {
+    visit: u64
+    serial: u64
+    key: str
+    status: str
+    data: str
+    more: bool
+}
+
+struct ConsolePane {
+    enabled: bool = false
+    attached: bool = false
+    tab: str = ""
+    generation: u64 = 0
+    visit: u64 = 0
+    serial: u64 = 0
+    key: str = ""
+    status: str = ""
+    data: str = ""
+    cols: u64 = 80
+    rows: u64 = 24
+    focused: bool = false
+    sent_focus: bool = false
+    sending: bool = false
+    discarding: bool = false
+    due: u64 = 0
+}
+
+fn console_wanted(s: State) -> bool {
+    s.console.enabled && !s.terminal.open && s.reader.wanted.is_empty() && !terminal_id(s).is_empty()
+}
+
+fn console_current(s: State) -> bool {
+    console_wanted(s) && s.console.generation == s.generation && s.console.tab == terminal_id(s)
+}
+
+fn ConsolePane.restart(mut p: ConsolePane) {
+    p = ConsolePane { enabled: p.enabled, visit: p.visit, attached: p.attached }
+}
+
+fn ConsolePane.fail(mut p: ConsolePane) -> bool {
+    if p.status == "ready" { p.discarding = true }
+    p.status = if p.sending { "unconfirmed" } else { "failed" }
+    p.sending = false
+    p.data = ""
+    true
+}
+
+fn console_view(s: State, mut v: ui.View<Msg>) {
+    let status = s.console.status
+    let current = console_current(s)
+    v.col("console", ui.Box { h: .Fill }) { mut v =>
+        if current && (status == "ready" || status == "exited") {
+            v.surface("terminal", CONSOLE_SLOT, .Fill, .Fill)
+            if status == "exited" {
+                v.row("end", ui.Box { align: .Center, pad: ui.Insets.xy(16.0, 8.0) }) { mut v =>
+                    label(mut v, "ended", "Session ended", 13.0, ui.FACE_REGULAR, s.colors.secondary)
+                }
+            }
+            return
+        }
+        v.col("status", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+            if !current || status == "opening" || status == "closing" {
+                label(mut v, "waiting", "Connecting to terminal…", 13.0, ui.FACE_REGULAR, s.colors.secondary)
+                return
+            }
+            let failed = if status == "unconfirmed" { "Input couldn’t be confirmed" } else { "Terminal disconnected" }
+            label(mut v, "error", failed, 14.0, ui.FACE_SEMIBOLD, s.colors.label)
+            if status == "unconfirmed" {
+                label(mut v, "check", "Check the output before typing again.", 12.0, ui.FACE_REGULAR, s.colors.secondary)
+            }
+            terminal_button(s, "reconnect", "Reconnect", 106.0, .Reconnect, mut v)
+            terminal_entry(s, mut v)
+        }
+    }
+}
+
+fn sync_console(mut s: State, window: ui.Window, scene: ui.Scene<Msg>) -> bool needs { HtmlHost, ui.WindowHost } {
+    if !s.console.enabled { return false }
+    let host = window.host_handle()
+    if !console_current(s) || (s.console.status != "ready" && s.console.status != "exited") {
+        if std.mem.replace(mut s.console.attached, false) { HtmlHost.console_stop(host) }
+        return false
+    }
+    let .Some(slot) = scene.surface(CONSOLE_SLOT) else {
+        if std.mem.replace(mut s.console.attached, false) { HtmlHost.console_stop(host) }
+        return s.console.fail()
+    }
+    let r = slot.rect
+    let c = ui.engine.clip_to(slot.clip, r)
+    let k = window.ui_scale()
+    let geometry: [f32; 8] = [r.x * k, r.y * k, r.w * k, r.h * k, c.x * k, c.y * k, c.w * k, c.h * k]
+    let mode = if slot.visible && html_preview_interactive(s) { 1u64 } else { 0u64 }
+    if s.colors.dark { mode += 2 }
+    if s.console.status == "exited" { mode += 4 }
+    let size = HtmlHost.console_place(host, s.console.visit, geometry, mode)
+    let cols = size & 65535u64
+    let rows = (size >> 16) & 65535u64
+    if cols == 0 || rows == 0 || cols > 2048 || rows > 1024 {
+        HtmlHost.console_stop(host)
+        s.console.attached = false
+        return s.console.fail()
+    }
+    s.console.attached = true
+    if s.console.cols != cols || s.console.rows != rows {
+        s.console.cols = cols
+        s.console.rows = rows
+        s.console.due = 0
+    }
+    s.console.focused = (size >> 32) == 1
+    if !s.console.data.is_empty() {
+        let data = std.mem.replace(mut s.console.data, "")
+        if HtmlHost.console_feed(host, s.console.visit, std.bytes.of_str(data)) != 1 {
+            HtmlHost.console_stop(host)
+            s.console.attached = false
+            return s.console.fail()
+        }
+    }
+    false
+}
+
+fn ConsolePane.accept(mut p: ConsolePane, move reply: Reply, now: u64) -> bool {
+    if p.status == "closing" { p.restart(); return true }
+    if p.discarding { return false }
+    if p.status != "opening" && p.status != "ready" { return false }
+    if reply.route != CONSOLE_ROUTE || !reply.ok {
+        let changed = p.fail()
+        p.discarding = false
+        return changed
+    }
+    let .Some(frame) = move reply.console else { return p.fail() }
+    if frame.visit != p.visit || frame.serial != p.serial || frame.key.is_empty() || frame.key.len() > 64 ||
+        (!p.key.is_empty() && p.key != frame.key) || frame.data.len() > 262144 ||
+        (frame.status != "ready" && frame.status != "exited") { return p.fail() }
+    let changed = p.status != frame.status
+    p.key = move frame.key
+    p.status = move frame.status
+    p.sending = false
+    p.due = now + if frame.more { 0u64 } else if !frame.data.is_empty() { 16u64 } else { 120u64 }
+    p.data = move frame.data
+    changed
+}
+
+fn console_dispatch(mut s: State, requests: std.sync.Channel<str>, action: str, focused: bool, move input: str) -> bool {
+    let serial = s.console.serial + 1
+    let body = ConsoleMessage { action: action.clone(), tab: s.console.tab.clone(), visit: s.console.visit,
+        serial, key: s.console.key.clone(), cols: s.console.cols, rows: s.console.rows, focused, input: move input }
+    let data = std.json.encode<ConsoleMessage>(body)
+    s.console.sending = !body.input.is_empty()
+    if requests.try_send("@terminal-live:${data}") is .Ok {
+        s.console.serial = serial
+        s.console.sent_focus = focused
+        s.terminal.pending = CONSOLE_ROUTE
+        if action == "close" { s.console.status = "closing" }
+        return false
+    }
+    s.console.fail()
+}
+
+fn console_step(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, now: u64, visible: bool,
+    host: u64, mut out: [u8]) -> bool needs { HtmlHost } {
+    if s.terminal.pending == CONSOLE_ROUTE {
+        let .Ok(reply) = replies.try_recv() else { return false }
+        s.terminal.pending = ""
+        return s.console.accept(move reply, now)
+    }
+    if !s.terminal.pending.is_empty() { return terminal_frame(mut s, requests, replies, now, visible) }
+    if s.console.discarding {
+        if !can_background_read(s) { return false }
+        let status = s.console.status.clone()
+        let _ = console_dispatch(mut s, requests, "close", false, "")
+        s.console.discarding = false
+        s.console.status = move status
+        return false
+    }
+    if !s.console.tab.is_empty() && !console_current(s) {
+        if s.console.status == "ready" {
+            if !background_available(s) { return false }
+            return console_dispatch(mut s, requests, "close", false, "")
+        }
+        s.console.restart()
+    }
+    if !console_wanted(s) { return terminal_frame(mut s, requests, replies, now, visible) }
+    if !can_background_read(s) { return false }
+    if s.console.tab.is_empty() {
+        if !visible || !html_preview_interactive(s) { return false }
+        s.console.tab = terminal_id(s).to_owned()
+        s.console.generation = s.generation
+        s.console.visit += 1
+        s.console.status = "opening"
+        return console_dispatch(mut s, requests, "open", false, "")
+    }
+    if s.console.status != "ready" || !s.console.attached || !s.console.data.is_empty() { return false }
+    let focused = visible && s.console.focused && html_preview_interactive(s)
+    let code = if focused { HtmlHost.console_take(host, s.console.visit, mut out) } else { 0u64 }
+    let count = code & 4294967295u64
+    if count > out.len() || (code >> 32) > 2 { return s.console.fail() }
+    if count == 0 && focused == s.console.sent_focus && now < s.console.due { return false }
+    let input = std.bytes.to_str(out[0..count]) ?? ""
+    if input.len() != count { return s.console.fail() }
+    let action = if (code >> 32) == 2 { "batch" } else if (code >> 32) == 1 { "reply" } else { "poll" }
+    console_dispatch(mut s, requests, action, focused, move input)
+}
+
+fn terminal_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>,
+    host: u64, now: u64, mut out: [u8]) -> bool needs { HtmlHost, SystemAppearance } {
+    if s.terminal.pending.is_empty() && s.console.tab.is_empty() && !s.terminal.open && !console_wanted(s) { return false }
+    let visible = SystemAppearance.visible(host) != 0
+    console_step(mut s, requests, replies, now, visible, host, mut out)
+}

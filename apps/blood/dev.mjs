@@ -12,6 +12,7 @@ import { launchPacket } from "./launch-packet.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
 import { appSources } from "./mac/app-source.mjs"
 import { connectionChoice } from "./mac/choice.mjs"
+import { ghosttyKit, ghosttyNotices } from "./mac/ghostty.mjs"
 import { fetchKit, kitArgs, kitNotices, workspace } from "./mac/giftapfel.mjs"
 import { playgroundOptions, playgroundPlan, runPlayground } from "./playground.mjs"
 import { readerSession } from "./reader-session.mjs"
@@ -62,13 +63,21 @@ const frame = command === "frame" && frameWorktree(values, tokens)
 const repo = resolve(cwd, "../..")
 const output = join(repo, "tmp/blood", build.directory)
 
+const terminal =
+  process.platform === "darwin" &&
+  !preview &&
+  !playground &&
+  !values["no-build"] &&
+  ["test", "build", "run"].includes(command)
+    ? ghosttyKit(repo)
+    : undefined
 let stage
 function compile(args, libraries = []) {
-  const env = nativeBuildEnv(libraries)
+  const env = nativeBuildEnv(terminal ? [...libraries, terminal.dir] : libraries)
   if (process.platform === "darwin") {
     if (!stage) {
       stage = workspace(tool, command)
-      appSources(cwd, stage, false)
+      appSources(cwd, stage, false, terminal)
       fetchKit(tool, stage)
     }
     env.BLOOD_TOOLCHAIN = "local"
@@ -138,7 +147,12 @@ if (command === "test") {
     const extra = readFileSync(join(cwd, "syntax-credits.txt"))
     writeFileSync(
       join(resources, "ThirdPartyNotices.txt"),
-      Buffer.concat([syntaxNotices(), extra, ...(stage ? [kitNotices(stage)] : [])])
+      Buffer.concat([
+        syntaxNotices(),
+        extra,
+        ...(stage ? [kitNotices(stage)] : []),
+        ...(terminal ? [ghosttyNotices()] : [])
+      ])
     )
   } else if (!lstatSync(binary, { throwIfNoEntry: false })?.isFile())
     throw new Error(

@@ -110,10 +110,10 @@ fn apply_bot_section(mut s: State, change: SectionChange, reply: Reply) -> bool 
         let .Some(i) = bot_index(s.directory, entry.id) else { return false }
         if reorder { images.push(s.directory.images.figures[i]) }
         let row = s.directory.rows[i].clone()
-        let expected = if row.id == s.section.bot { reply.key.clone() }
-            else if change.action == "delete" && row.section == change.key { "" }
-            else { row.section.clone() }
-        if expected != entry.section { return false }
+        let valid = if row.id == s.section.bot { entry.section == reply.key }
+            else if change.action == "delete" && row.section == change.key { entry.section.is_empty() }
+            else { entry.section == row.section }
+        if !valid { return false }
         row.section = entry.section.clone()
         row.heading = ""
         if row.section != last && !row.section.is_empty() {

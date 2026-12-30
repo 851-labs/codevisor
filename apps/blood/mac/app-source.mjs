@@ -71,7 +71,47 @@ const portable = new Set([
   "segment_velocity_tests.blood"
 ])
 
-export function appSources(root, output, installed = true) {
+const terminalSources = [
+  "terminal_ghostty.m",
+  "terminal_keyboard.m",
+  "terminal_surface.m",
+  "terminal_host.m"
+]
+const terminalFiles = new Set([...terminalSources, "terminal_surface.h"])
+const terminalFrameworks = [
+  "Metal",
+  "MetalKit",
+  "CoreText",
+  "CoreVideo",
+  "IOSurface",
+  "IOKit",
+  "Carbon",
+  "Foundation",
+  "CoreFoundation",
+  "ApplicationServices",
+  "AudioToolbox",
+  "GameController",
+  "Combine"
+]
+
+function withTerminal(manifest, installed) {
+  const [before, rest] = manifest.split("macos: Link {")
+  const [mac, other] = rest.split("linux: Link {")
+  let link = once(
+    mac,
+    '"terminal_stub.c"',
+    terminalSources.map((file) => JSON.stringify(file)).join(", ")
+  )
+  link = insert(link, "libs", ["codevisor_ghostty"])
+  link = insert(
+    link,
+    "frameworks",
+    installed ? terminalFrameworks : [...terminalFrameworks, "Security"]
+  )
+  return before + "macos: Link {" + link + "linux: Link {" + other
+}
+
+export function appSources(root, output, installed = true, terminal) {
   const manifest = readFileSync(join(root, "package.blood"), "utf8")
   const files = new Map()
   for (const dir of [root, join(root, "mac/kit")]) {
@@ -80,9 +120,12 @@ export function appSources(root, output, installed = true) {
       if (!item.isFile() || !/\.(blood|m|h)$/.test(name) || name === "package.blood") continue
       if (installed && name.endsWith("_tests.blood")) continue
       if (dir === root && (portable.has(name) || name.startsWith("portable_"))) continue
+      if (!terminal && terminalFiles.has(name)) continue
       files.set(name, join(dir, name))
     }
   }
+  if (terminal) files.set("ghostty.h", terminal.header)
+  else files.set("terminal_stub.c", join(root, "terminal_stub.c"))
   files.set("win_titlebar.c", join(root, "win_titlebar.c"))
   if (installed) {
     for (const name of [...sources, "mac/installed.blood"]) files.set(name, join(root, name))
@@ -106,5 +149,6 @@ export function appSources(root, output, installed = true) {
         : data
     )
   }
-  write("package.blood", Buffer.from(kitManifest(installed ? appManifest(manifest) : manifest)))
+  const packageText = kitManifest(installed ? appManifest(manifest) : manifest)
+  write("package.blood", Buffer.from(terminal ? withTerminal(packageText, installed) : packageText))
 }
