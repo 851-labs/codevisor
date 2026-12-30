@@ -277,7 +277,7 @@ fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut w
     let files = follow_strip(mut s, mut scene) || follow_tree(mut s, mut scene)
     let editor = follow_editor(mut s, mut scene)
     let companion = follow_companion(mut reading, mut s, mut scene)
-    let source = follow_source(mut s, mut scene)
+    let source = follow_source(mut s, mut scene) || follow_terminal(mut s, mut scene)
     let ring = follow_find_ring(mut s, mut scene)
     let anchored = place_picker(mut s, mut scene)
     if follow_history(mut reading, mut s, mut scene) || sidebar || drag || files || editor || companion || source || ring || anchored || selection || fitted {

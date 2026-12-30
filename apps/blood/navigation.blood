@@ -12,6 +12,7 @@ namespace codevisor
     id: str
     title: str
     harness: str = ""
+    terminal_access: bool = false
     kind: str = "chat"
     detail: str = ""
     mark: str = ""

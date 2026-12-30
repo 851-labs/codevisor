@@ -40,6 +40,7 @@ namespace codevisor
 }
 
 @derive(std.Json) struct Reply {
+    terminal: Option<TerminalScreen> = .None
     skills: Vec<ComposerSkill> = []
     skills_loaded: bool = false
     queue_action: str = ""

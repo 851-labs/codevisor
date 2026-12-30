@@ -1,0 +1,201 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+
+import { createdAt } from "./delivery-fixture.mjs"
+import { localServer } from "./local-server-fixture.mjs"
+import { managedServer } from "./mac/managed-fixture.mjs"
+import { managedClient, worktree } from "./worktree.mjs"
+
+const attach = "POST /v1/terminals"
+const read = "GET /v1/terminals/runtime/screen?format=text"
+const route = "@terminal:shell"
+const refresh = "@terminal-refresh:shell"
+
+async function setup(t, { mode = "interactive", pane = {}, initialize } = {}) {
+  const routes = {}
+  const portable = process.platform === "win32"
+  const server = await (portable ? localServer : managedServer)(t, { routes })
+  const navigation = server.pages.get("/v1/navigation")
+  const tab = {
+    id: "shell",
+    paneType: "terminal",
+    workspaceId: "workspace",
+    providerId: "codevisor",
+    resourceKind: "terminal",
+    resourceId: "shell-session",
+    title: "Build",
+    position: "z",
+    createdAt,
+    ...pane
+  }
+  navigation.panes.push(tab)
+  initialize?.(navigation, tab)
+  const runtime = {
+    terminalId: "runtime",
+    websocketPath: "/v1/terminals/runtime/socket",
+    nextOutputSeq: 0
+  }
+  const screen = { format: "text", screen: "Codevisor\n$ npm test\n" }
+  const writes = []
+  routes[attach] = (body) => {
+    writes.push(body)
+    return { status: 201, body: runtime }
+  }
+  routes[read] = () => ({ status: 200, body: screen })
+  let client
+  if (portable) client = await worktree(server.root, { live: mode === "interactive" })
+  else client = await managedClient(server.home, mode)
+  t.after(() => client.close())
+  const view = client.snapshot.workspaces
+    .find((w) => w.id === "workspace")
+    .tabs.find((item) => item.id === "terminal:shell")
+  const calls = () =>
+    server.requests.filter((req) => req.includes("/terminals") || !req.startsWith("GET "))
+  return {
+    navigation,
+    tab,
+    root: server.root,
+    open: client.open,
+    screen,
+    runtime,
+    writes,
+    routes,
+    calls,
+    view
+  }
+}
+
+test("viewing an existing terminal attaches once and refreshes text without shell input", async (t) => {
+  const { root, open, calls, screen, writes, view } = await setup(t)
+  assert.equal(view.terminal_access, true)
+  assert.doesNotMatch(JSON.stringify(view), /shell-session|runtime/)
+  assert.deepEqual(calls(), [])
+  await assert.rejects(open(refresh))
+  assert.deepEqual(await open(route), {
+    route,
+    ok: true,
+    terminal: { text: screen.screen, truncated: false }
+  })
+  screen.screen = "✅ passed\n"
+  assert.deepEqual(await open(refresh), {
+    route: refresh,
+    ok: true,
+    terminal: { text: screen.screen, truncated: false }
+  })
+  assert.deepEqual(writes, [
+    { sessionId: "shell-session", cwd: root, cols: 80, rows: 24, attachOnly: true }
+  ])
+  assert.deepEqual(calls(), [attach, read, read])
+})
+
+test("a pane without a separate resource uses its pane ID", async (t) => {
+  const { open, writes } = await setup(t, { pane: { resourceId: null, checkoutId: "checkout" } })
+  await open(route)
+  assert.equal(writes[0].sessionId, "shell")
+})
+
+test("browsing allows terminal summaries but never resolves, reads or creates shells", async (t) => {
+  const { open, view, calls } = await setup(t, { mode: "read-only" })
+  assert.equal(view.kind, "terminal")
+  assert.equal(view.terminal_access, undefined)
+  await assert.rejects(open(route))
+  await assert.rejects(open(refresh))
+  assert.deepEqual(calls(), [])
+})
+
+test("only scoped panes can be attached", async (t) => {
+  const { open, calls } = await setup(t)
+  for (const query of [
+    "@terminal:shell-session",
+    "@terminal:runtime",
+    "@terminal:../shell",
+    "@terminal:pane",
+    "@terminal:shell?cwd=x"
+  ])
+    await assert.rejects(open(query))
+  assert.deepEqual(calls(), [])
+})
+
+for (const [title, pane] of Object.entries({
+  installer: { metadata: '{"attachOnly":true}' },
+  remote: { resourceServerId: "foreign" },
+  checkout: { checkoutId: "gone" },
+  key: { resourceId: "../remote" },
+  provider: { providerId: "external" }
+}))
+  test("terminal access excludes " + title + " mismatches", async (t) => {
+    const { open, calls, view } = await setup(t, { pane })
+    assert.equal(view?.terminal_access, undefined)
+    await assert.rejects(open(route))
+    assert.deepEqual(calls(), [])
+  })
+
+for (const [title, change] of Object.entries({
+  duplicate: (n, p) => n.panes.push({ ...p, id: "another", resourceId: "SHELL-SESSION" }),
+  resource: (_, p) => (p.resourceId = "swapped"),
+  archive: (n) => (n.workspaces[0].isArchived = true),
+  workspace: (n) => (n.workspaces[0].createdAt = "later"),
+  checkout: (n) => (n.checkouts[0].createdAt = "later"),
+  pane: (_, p) => (p.createdAt = "later"),
+  project: (n) => (n.projects[0].createdAt = "later")
+}))
+  test("a changed terminal " + title + " prevents refresh or reattachment", async (t) => {
+    const { open, navigation, tab, calls } = await setup(t)
+    await open(route)
+    change(navigation, tab)
+    await assert.rejects(open(refresh))
+    await assert.rejects(open(route))
+    assert.deepEqual(calls(), [attach, read])
+  })
+
+test("a reassigned pane during attachment stops before reading any output", async (t) => {
+  const { open, routes, tab, runtime, calls } = await setup(t)
+  routes[attach] = () => {
+    tab.resourceId = "replacement"
+    return { status: 201, body: runtime }
+  }
+  await assert.rejects(open(route))
+  assert.deepEqual(calls(), [attach])
+})
+
+test("only current screen results are published and failures require an explicit retry", async (t) => {
+  const { open, routes, tab, screen, calls } = await setup(t)
+  routes[read] = () => {
+    tab.resourceId = "replacement"
+    return { status: 200, body: screen }
+  }
+  await assert.rejects(open(route))
+  tab.resourceId = "shell-session"
+  await assert.rejects(open(refresh))
+  assert.deepEqual(calls(), [attach, read])
+})
+
+test("bad receipts, missing sessions and raw terminal frames never reach the screen", async (t) => {
+  const { open, routes, screen, runtime, calls } = await setup(t)
+  runtime.websocketPath = "https://example.org"
+  await assert.rejects(open(route))
+  runtime.websocketPath = "/v1/terminals/runtime/socket"
+  runtime.nextOutputSeq = -1
+  await assert.rejects(open(route))
+  runtime.nextOutputSeq = 1
+  screen.format = "vt"
+  await assert.rejects(open(route))
+  routes[attach] = () => ({ status: 404, body: {} })
+  await assert.rejects(open(route))
+  assert.deepEqual(calls(), [attach, attach, attach, read, attach])
+})
+
+test("terminal scrollback keeps complete UTF-8 suffixes and a bounded number of rows", async (t) => {
+  const { open, screen } = await setup(t)
+  screen.screen = "🔥".repeat(20000) + "x"
+  const a = (await open(route)).terminal
+  assert.equal(a.truncated, true)
+  assert.equal(a.text, "🔥".repeat(16383) + "x")
+  screen.screen = "older\n".repeat(600) + "newest"
+  assert.deepEqual((await open(refresh)).terminal, {
+    truncated: true,
+    text: "older\n".repeat(499) + "newest"
+  })
+  screen.screen = "line\r\n\tλ\u001b\u202e\0"
+  assert.equal((await open(refresh)).terminal.text, "line\n\tλ���")
+})

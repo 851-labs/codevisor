@@ -37,7 +37,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     if command_bot_tick(mut s, requests, replies, tick, mut cmds) { return }
     let background = s.peer_load.pending && reading_peer(s)
     if s.peer_load.pending && read_companion(mut s, requests, replies, tick, mut cmds) { return }
-    if s.pulse.pending || s.idle.pending {
+    if s.pulse.pending || s.idle.pending || !s.terminal.pending.is_empty() {
         cmds.after(std.time.millis(32), .Poll)
         return
     }
@@ -412,6 +412,9 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             })
         }
         poll_gestures(window, mut scene, mut state, gestures)
+        if live && (state.terminal.open || !state.terminal.pending.is_empty()) {
+            if terminal_frame(mut state, requests, replies, now / 1000000, SystemAppearance.visible(host) != 0) { scene.invalidate() }
+        }
         if live && (state.idle.due(now / 1000000) || state.split is .Some || state.peer_refresh is .Some || state.reader.reply is .Some(page) && !page.history_key.is_empty() && !page.before.is_empty()) {
             let visible = SystemAppearance.visible(host) != 0
             earlier_chat_frame(mut state, mut scene, requests, replies, visible)

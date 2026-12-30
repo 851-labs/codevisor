@@ -1,0 +1,175 @@
+namespace codevisor
+
+priv struct TerminalTest {
+    app: SidebarTest
+    requests: std.sync.Channel<str> = std.sync.Channel.new<str>(1)
+    replies: std.sync.Channel<Reply> = std.sync.Channel.new<Reply>(1)
+}
+
+priv fn terminal_scene(mode: str = "interactive") -> TerminalTest {
+    let t = Tab { id: "terminal:sh", kind: "terminal", title: "Build", terminal_access: true }
+    let w = Workspace { id: "w", name: "Workspace", project: "App", tabs: [move t] }
+    let state = State { navigation: Navigation { connection: mode.clone(), workspaces: [move w] }, workspace: .Some(0), tab: .Some(0) }
+    state.settings.server.connected = true
+    request(mut state)
+    let app = SidebarTest { state: move state, scene: ui.Scene.new<Msg>(860.0, 640.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    TerminalTest { app: move app }
+}
+
+priv fn close_terminal_test(move testbed: TerminalTest) {
+    std.sync.Channel.release(move testbed.requests)
+    std.sync.Channel.release(move testbed.replies)
+}
+
+priv fn TerminalTest.tick(mut t: TerminalTest, now: u64, visible: bool = true) -> bool {
+    let changed = terminal_frame(mut t.app.state, t.requests, t.replies, now, visible)
+    if changed { t.app.scene.invalidate(); t.app.redraw() }
+    changed
+}
+
+priv fn TerminalTest.click(mut t: TerminalTest, id: ui.Id) {
+    let frame = t.app.rect(id)
+    let x = frame.x + frame.w * 0.5
+    let y = frame.y + frame.h * 0.5
+    t.app.input(.Move { x, y })
+    t.app.input(.Down { x, y })
+    t.app.input(.Up { x, y })
+}
+
+priv fn TerminalTest.receive(mut t: TerminalTest, text: str, route: str = "@terminal:sh") {
+    let screen = TerminalScreen { text: text.clone() }
+    assert t.replies.try_send(Reply { route: route.clone(), ok: true, terminal: .Some(move screen) }) is .Ok
+}
+
+priv fn TerminalTest.begin(mut t: TerminalTest) {
+    t.click(center_id().child("details").child("open"))
+    assert t.app.state.terminal.open
+    assert !t.tick(1)
+    assert t.requests.try_recv() is .Ok(q) && q == "@terminal:sh"
+    assert !idle_reader(t.app.state)
+}
+
+test "terminal pane requires an explicit click and follows the visible shell only" {
+    let t = terminal_scene()
+    defer close_terminal_test(move t)
+    assert !t.tick(0) && !(t.requests.try_recv() is .Ok)
+    t.begin()
+    t.receive("Building…")
+    assert t.tick(10)
+    assert t.app.state.terminal.screen is .Some(screen) && screen.text == "Building…"
+    assert idle_reader(t.app.state)
+    assert !t.tick(2009)
+    assert !t.tick(2010, false)
+    assert !(t.requests.try_recv() is .Ok)
+    assert !t.tick(2011)
+    assert t.requests.try_recv() is .Ok(q) && q == "@terminal-refresh:sh"
+    t.receive("Done", "@terminal-refresh:sh")
+    assert t.tick(2020)
+    assert t.app.state.terminal.screen is .Some(done) && done.text == "Done"
+    assert t.app.state.active_draft is .None
+}
+
+test "terminal pause freezes output and hiding during refresh discards the late reply" {
+    let t = terminal_scene()
+    defer close_terminal_test(move t)
+    t.begin()
+    t.receive("a")
+    assert t.tick(10)
+    let actions = center_id().child("output").child("actions")
+    t.click(actions.child("pause"))
+    assert t.app.state.terminal.paused
+    assert !t.tick(3000) && !(t.requests.try_recv() is .Ok)
+    t.click(actions.child("resume"))
+    assert !t.tick(3001) && t.requests.try_recv() is .Ok
+    t.click(actions.child("hide"))
+    assert !t.app.state.terminal.open
+    t.click(center_id().child("details").child("open"))
+    t.receive("late", "@terminal-refresh:sh")
+    assert !t.tick(3002)
+    assert t.app.state.terminal.screen is .None
+    assert !t.tick(3003) && t.requests.try_recv() is .Ok(query) && query == "@terminal:sh"
+}
+
+test "terminal output never survives switching tabs or a stale action" {
+    let t = terminal_scene()
+    defer close_terminal_test(move t)
+    let old = t.app.state.generation
+    t.begin()
+    t.app.state.tab = .None
+    request(mut t.app.state)
+    t.receive("old")
+    assert !t.tick(100)
+    t.app.state.tab = .Some(0)
+    request(mut t.app.state)
+    terminal_action(mut t.app.state, old, "terminal:sh", .Open)
+    assert !t.app.state.terminal.open && t.app.state.terminal.screen is .None
+    assert idle_reader(t.app.state)
+}
+
+test "terminal failure leaves a retry button and no automatic session creation" {
+    let t = terminal_scene()
+    defer close_terminal_test(move t)
+    t.begin()
+    t.receive("unrelated", "@terminal:other")
+    assert t.tick(10)
+    assert t.app.state.terminal.failed && t.app.state.terminal.screen is .None
+    assert !t.tick(5010) && !(t.requests.try_recv() is .Ok)
+    t.click(center_id().child("output").child("failed").child("retry"))
+    assert !t.tick(5011)
+    assert t.requests.try_recv() is .Ok(query) && query == "@terminal:sh"
+}
+
+test "terminal read-only connections never offer or start the reader even with a stale enabled tab" {
+    let t = terminal_scene("read-only")
+    defer close_terminal_test(move t)
+    assert t.app.scene.rect_of(center_id().child("details").child("open")) is .None
+    let visit = t.app.state.generation
+    terminal_action(mut t.app.state, visit, "terminal:sh", .Open)
+    assert !t.tick(5) && !(t.requests.try_recv() is .Ok)
+    assert !t.app.state.terminal.open
+}
+
+test "terminal foreground requests take precedence and an explicit view works even before window visibility arrives" {
+    let t = terminal_scene()
+    defer close_terminal_test(move t)
+    t.click(center_id().child("details").child("open"))
+    t.app.state.pulse.pending = true
+    assert !t.tick(0) && !(t.requests.try_recv() is .Ok)
+    t.app.state.pulse.pending = false
+    assert !t.tick(2, false)
+    assert t.requests.try_recv() is .Ok(query) && query == "@terminal:sh"
+    t.receive("✓")
+    assert t.tick(4, false)
+    assert !t.tick(4000, false) && !(t.requests.try_recv() is .Ok)
+}
+
+test "terminal scroll follows appended output only at the bottom" {
+    let t = terminal_scene()
+    defer close_terminal_test(move t)
+    t.begin()
+    let lines = ""
+    for i in 0..80 { lines = "${lines}Result ${i}\n" }
+    t.receive("${lines}Waiting")
+    assert t.tick(10)
+    let id = center_id().child("output").child("screen")
+    assert follow_terminal(mut t.app.state, mut t.app.scene)
+    t.app.redraw()
+    let start = t.app.scene.scroll_of(id)
+    assert start > 500.0
+    assert !t.tick(2010) && t.requests.try_recv() is .Ok
+    t.receive("${lines}Waiting\nFinished", "@terminal-refresh:sh")
+    assert t.tick(2011)
+    assert follow_terminal(mut t.app.state, mut t.app.scene)
+    t.app.redraw()
+    let end = t.app.scene.scroll_of(id)
+    assert end > start
+    assert t.app.scene.eph.scroll_by(id, -150.0, end, 0u64)
+    let y = t.app.scene.scroll_of(id)
+    assert !t.tick(4011) && t.requests.try_recv() is .Ok
+    t.receive("${lines}Waiting\nFinished\nExit code 0", "@terminal-refresh:sh")
+    assert t.tick(4012)
+    assert !follow_terminal(mut t.app.state, mut t.app.scene)
+    assert t.app.scene.scroll_of(id) == y
+}

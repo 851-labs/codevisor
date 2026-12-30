@@ -50,6 +50,7 @@ enum Msg {
     AdjustColumn { side: ColumnSide, viewport: f32, generation: u64, action: ColumnAction }
     ToggleFiles
     ToggleDetails
+    Terminal { generation: u64, tab: str, action: TerminalAction }
     Changes { generation: u64, root: str, action: ChangeAction }
     Inspect { action: StripAction }
     Tree { row: TreeRow, action: TreeAction }
@@ -192,6 +193,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Commands { action } => command_action(mut s, move action, mut cmds)
         .ToggleSidebar => toggle_sidebar(mut s)
         .ToggleFiles => toggle_files(mut s)
+        .Terminal { generation, tab, action } => terminal_action(mut s, generation, tab, action)
         .Changes { generation, root, action } => change_action(mut s, generation, root, move action, mut cmds)
         .ToggleDetails => {
             if s.files_panel.visible && shown_section(s) == .Info && s.menu == .Closed {
