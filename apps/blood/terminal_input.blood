@@ -5,7 +5,14 @@ namespace codevisor
     text: str
 }
 
+@derive(std.Json) priv struct TerminalKey {
+    ticket: str
+    key: str
+}
+
 struct TerminalEntry {
+    keys: bool = false
+    key: str = ""
     draft: u64 = 0
     focus: bool = false
     preparing: bool = false
@@ -21,7 +28,7 @@ fn TerminalEntry.active(entry: TerminalEntry) -> bool {
 }
 
 fn TerminalEntry.valid(entry: TerminalEntry) -> bool {
-    if entry.ticket.is_empty() || entry.text.len() > 4096 || std.text.trim(entry.text).is_empty() { return false }
+    if entry.keys || entry.ticket.is_empty() || entry.text.len() > 4096 || std.text.trim(entry.text).is_empty() { return false }
     for i in 0..entry.text.len() {
         if entry.text.byte(i) < 32 || entry.text.byte(i) == 127 { return false }
     }
@@ -37,8 +44,19 @@ fn terminal_line_action(mut s: State, move action: TerminalAction) {
             s.terminal.serial += 1
             s.terminal.entry = TerminalEntry { draft: s.terminal.serial, preparing: true, focus: true }
         }
+        .Keys => if !entry.active() {
+            s.terminal.serial += 1
+            s.terminal.entry = TerminalEntry { draft: s.terminal.serial, preparing: true, focus: true, keys: true }
+        }
+        .SendKey { draft, ticket, key } => {
+            if !entry.keys || !entry.active() || entry.draft != draft || entry.preparing || s.preediting ||
+                !s.terminal.pending.is_empty() || ticket.is_empty() || entry.ticket != ticket || !known_terminal_key(key) { return }
+            s.terminal.entry.notice = ""
+            s.terminal.entry.key = move key
+            s.terminal.entry.queued = true
+        }
         .Edit { draft, text } => {
-            if !entry.active() || entry.draft != draft { return }
+            if entry.keys || !entry.active() || entry.draft != draft { return }
             s.terminal.entry.text = move text
             s.terminal.entry.revision += 1
         }
@@ -70,8 +88,13 @@ fn dispatch_terminal_entry(mut s: State, requests: std.sync.Channel<str>) -> boo
         s.terminal.entry.notice = "Busy. Check the terminal and try again."
         return true
     }
-    let key = if entry.preparing { "@terminal-compose:${id[9..id.len()]}" } else { "@terminal-input" }
-    let line = if entry.preparing { key.clone() } else {
+    let key = if entry.preparing && entry.keys { "@terminal-keys:${id[9..id.len()]}" }
+        else if entry.preparing { "@terminal-compose:${id[9..id.len()]}" } else { "@terminal-input" }
+    let line = if entry.preparing { key.clone() } else if entry.keys {
+        let body = TerminalKey { ticket: entry.ticket.clone(), key: entry.key.clone() }
+        let data = std.json.encode<TerminalKey>(body)
+        "${key}:${data}"
+    } else {
         let body = TerminalLine { ticket: entry.ticket.clone(), text: entry.text.clone() }
         let data = std.json.encode<TerminalLine>(body)
         "${key}:${data}"
@@ -81,7 +104,7 @@ fn dispatch_terminal_entry(mut s: State, requests: std.sync.Channel<str>) -> boo
         if entry.preparing { s.terminal.checking = entry.draft }
         if entry.queued { s.terminal.entry.text = "" }
     } else {
-        s.terminal.entry = TerminalEntry { notice: "Line not sent. Check the connection." }
+        s.terminal.entry = TerminalEntry { notice: "Input not sent. Check the connection." }
         return true
     }
     false
@@ -90,7 +113,8 @@ fn dispatch_terminal_entry(mut s: State, requests: std.sync.Channel<str>) -> boo
 fn terminal_line_result(mut t: TerminalView, reply: Reply) {
     let sent = reply.route == "@terminal-input" && reply.ok && reply.reason == "sent"
     let changed = reply.route == "@terminal-input" && !reply.ok && reply.reason == "changed"
-    let notice = if sent { "Line sent" } else if changed { "Terminal changed. Line not sent." }
+    let kind = if t.entry.keys { "Key" } else { "Line" }
+    let notice = if sent { "${kind} sent" } else if changed { "Terminal changed. ${kind} not sent." }
         else { "Delivery uncertain. Check output before sending again." }
     t.entry = TerminalEntry { notice: move notice }
     t.due = 0
@@ -100,19 +124,24 @@ fn terminal_entry_bar(s: State, available: f32, status: str, mut v: ui.View<Msg>
     let entry = s.terminal.entry
     let c = s.colors
     if entry.queued {
-        label(mut v, "status", "Sending line…", 12.0, ui.FACE_REGULAR, c.secondary)
+        label(mut v, "status", if entry.keys { "Sending key…" } else { "Sending line…" }, 12.0, ui.FACE_REGULAR, c.secondary)
         return
     }
     if !entry.active() {
         v.row("footer", ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
             let title = if entry.notice.is_empty() { status } else { entry.notice }
-            let space = if s.terminal.paused { 32.0f32 } else { 144.0f32 }
+            let space = if s.terminal.paused { 32.0f32 } else { 248.0f32 }
             compact(mut v, "status", title, 11.0, ui.FACE_REGULAR, std.num.max(1.0, available - space), c.secondary)
             if !s.terminal.paused {
                 v.space()
+                terminal_button(s, "keys", "Send Key…", 94.0, .Keys, mut v)
                 terminal_button(s, "compose", "Type a Line…", 104.0, .Compose, mut v)
             }
         }
+        return
+    }
+    if entry.keys {
+        terminal_keys(s, available, mut v)
         return
     }
     let generation = s.generation

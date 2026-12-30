@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util"
 import { checkoutIdentity } from "./delivery-rules.mjs"
 import { localCheckout } from "./documents.mjs"
 import { validId } from "./records.mjs"
-import { parseTerminalLine, sendTerminalLine } from "./terminal-line.mjs"
+import { parseTerminalInput, sendTerminalInput } from "./terminal-line.mjs"
 import { terminalStart } from "./terminal-start.mjs"
 import { projectNavigation, unique } from "./workspaces.mjs"
 
@@ -172,8 +172,9 @@ export function terminalScreens(context, get, write, connection) {
   async function input(line) {
     const route = "@terminal-input"
     const failure = { route, ok: false, reason: "changed" }
-    const request = parseTerminalLine(line)
-    if (!request || !offer || offer.ticket !== request.ticket) return failure
+    const request = parseTerminalInput(line)
+    if (!request || !offer || offer.ticket !== request.ticket || offer.keys !== request.keys)
+      return failure
     const reviewed = offer
     offer = undefined
     const { id, owner, target } = reviewed
@@ -188,7 +189,7 @@ export function terminalScreens(context, get, write, connection) {
       if (attached.get(id) !== target.terminalId) throw new Error("Terminal closed")
     }
     await current()
-    const reason = await sendTerminalLine(connection, target, request.text, current)
+    const reason = await sendTerminalInput(connection, target, request.data, current)
     return { route, ok: reason === "sent", reason }
   }
   return async (route) => {
@@ -203,7 +204,7 @@ export function terminalScreens(context, get, write, connection) {
         return { route: "@terminal-input", ok: false, reason: "changed" }
       }
     }
-    const match = /^@terminal(-refresh|-compose)?:([a-zA-Z0-9_-]{1,128})$/.exec(route)
+    const match = /^@terminal(-refresh|-compose|-keys)?:([a-zA-Z0-9_-]{1,128})$/.exec(route)
     if (!match) throw new Error("Invalid terminal route")
     const id = "terminal:" + match[2]
     const owner = owners.get(id)
@@ -218,7 +219,7 @@ export function terminalScreens(context, get, write, connection) {
         await verify(id, owner)
       }
       if (!terminal) throw new Error("Attach to the terminal first")
-      if (match[1] === "-compose") {
+      if (match[1] === "-compose" || match[1] === "-keys") {
         target = await attach(owner)
         if (target.terminalId !== terminal || target.nextOutputSeq < 1)
           throw new Error("Terminal changed")
@@ -228,7 +229,7 @@ export function terminalScreens(context, get, write, connection) {
       attached.set(id, terminal)
       if (target) {
         const ticket = randomUUID()
-        offer = { ticket, id, owner, target, screen: snapshot }
+        offer = { ticket, id, owner, target, screen: snapshot, keys: match[1] === "-keys" }
         return { route, ok: true, terminal: { ...snapshot, input_ticket: ticket } }
       }
       return { route, ok: true, terminal: snapshot }

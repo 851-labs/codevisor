@@ -4,6 +4,7 @@ import { test } from "node:test"
 import { createdAt, sessionId } from "./delivery-fixture.mjs"
 import { localServer } from "./local-server-fixture.mjs"
 import { managedServer } from "./mac/managed-fixture.mjs"
+import { captureSocket } from "./terminal-socket-fixture.mjs"
 import { managedClient, worktree } from "./worktree.mjs"
 
 const attach = "POST /v1/terminals"
@@ -101,6 +102,8 @@ test("browsing allows terminal summaries but never resolves, reads or creates sh
   await assert.rejects(open(route))
   await assert.rejects(open(refresh))
   await assert.rejects(open(compose))
+  await assert.rejects(open(keys))
+  await assert.rejects(open(keyRequest("unknown", "Up")))
   await assert.rejects(open(inputRequest("unknown")))
   assert.deepEqual(calls(), [])
 })
@@ -208,46 +211,6 @@ const changed = { route: input, ok: false, reason: "changed" }
 
 function inputRequest(ticket, text = "echo café") {
   return input + ":" + JSON.stringify({ ticket, text })
-}
-
-function captureSocket(t, respond) {
-  const urls = []
-  const frames = []
-  const closed = []
-  class Socket extends EventTarget {
-    readyState = 1
-    constructor(url) {
-      super()
-      this.url = url
-      urls.push(url)
-      queueMicrotask(() => {
-        this.frame({ type: "ready", seq: 0, protocol: 2 })
-        this.frame({ type: "size", seq: 0, cols: 80, rows: 24 })
-        respond.before?.(this)
-      })
-    }
-    frame(data) {
-      this.dispatchEvent(
-        new MessageEvent("message", {
-          data:
-            typeof data === "object" && !(data instanceof ArrayBuffer) ? JSON.stringify(data) : data
-        })
-      )
-    }
-    send(data) {
-      frames.push(JSON.parse(data))
-      respond.sent?.(this)
-    }
-    close() {
-      closed.push(this.url)
-      this.readyState = 3
-      this.dispatchEvent(new Event("close"))
-    }
-  }
-  t.mock.method(globalThis, "WebSocket", function (url) {
-    return new Socket(url)
-  })
-  return { urls, frames, closed }
 }
 
 async function typing(t) {
@@ -416,3 +379,86 @@ for (const [reason, change] of [
     assert.deepEqual(calls(), [])
   })
 }
+
+const keys = "@terminal-keys:shell"
+
+function keyRequest(ticket, key) {
+  return input + ":" + JSON.stringify({ ticket, key })
+}
+
+test("terminal keys each send one exact input frame without adding a newline or claiming size", async (t) => {
+  const { open, runtime } = await setup(t)
+  const { frames, closed } = captureSocket(t, {
+    sent(socket) {
+      socket.frame({ type: "ack", seq: 0, clientSeq: 1 })
+    }
+  })
+  runtime.nextOutputSeq = 8
+  await open(route)
+  const names = {
+    Up: "\u001b[A",
+    Down: "\u001b[B",
+    Left: "\u001b[D",
+    Right: "\u001b[C",
+    Tab: "\t",
+    Esc: "\u001b",
+    Space: " ",
+    Backspace: "\u007f",
+    "Ctrl-C": "\u0003",
+    "Ctrl-D": "\u0004",
+    Return: "\r"
+  }
+  for (const [name, data] of Object.entries(names)) {
+    const checked = await open(keys)
+    const request = keyRequest(checked.terminal.input_ticket, name)
+    const count = frames.length
+    assert.deepEqual(await open(request), { route: input, ok: true, reason: "sent" })
+    assert.deepEqual(await open(request), changed)
+    assert.equal(frames.length, count + 1)
+    const { clientId, ...frame } = frames.at(-1)
+    assert.match(clientId, /^[\da-f-]{36}$/)
+    assert.deepEqual(frame, { type: "input", clientSeq: 1, claim: false, data })
+  }
+  assert.equal(closed.length, frames.length)
+})
+
+test("a terminal key review cannot authorize a line, raw bytes, another screen or prototype keys", async (t) => {
+  const { open, ticket, screen } = await typing(t)
+  const { urls } = captureSocket(t, {})
+  assert.deepEqual(await open(keyRequest(ticket, "Ctrl-C")), changed)
+  const id = (await open(keys)).terminal.input_ticket
+  assert.deepEqual(await open(inputRequest(id)), changed)
+  for (const key of [
+    "",
+    "toString",
+    "__proto__",
+    "constructor",
+    "right",
+    "Return\n",
+    "\u001b",
+    ["Right"],
+    null,
+    1
+  ]) {
+    assert.deepEqual(await open(keyRequest(id, key)), changed)
+  }
+  assert.deepEqual(
+    await open(input + ":" + JSON.stringify({ ticket: id, key: "Up", text: "extra" })),
+    changed
+  )
+  screen.screen = "another prompt"
+  assert.deepEqual(await open(keyRequest(id, "Return")), changed)
+  assert.deepEqual(urls, [])
+})
+
+test("a lost interrupt acknowledgement never triggers a second key press", async (t) => {
+  const { open } = await typing(t)
+  const { frames } = captureSocket(t, { sent: (socket) => socket.close() })
+  const request = keyRequest((await open(keys)).terminal.input_ticket, "Ctrl-C")
+  assert.deepEqual(await open(request), { route: input, ok: false, reason: "uncertain" })
+  assert.deepEqual(await open(request), changed)
+  assert.deepEqual(
+    frames.map((frame) => frame.data),
+    ["\u0003"]
+  )
+})

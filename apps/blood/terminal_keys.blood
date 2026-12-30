@@ -1,0 +1,43 @@
+namespace codevisor
+
+priv const TERMINAL_KEYS: [str; 11] = [
+    "Up", "Down", "Left", "Right", "Tab", "Space", "Backspace", "Esc", "Ctrl-C", "Ctrl-D", "Return"
+]
+
+fn known_terminal_key(name: str) -> bool {
+    for key in TERMINAL_KEYS { if key == name { return true } }
+    false
+}
+
+fn terminal_keys(s: State, available: f32, mut v: ui.View<Msg>) {
+    let entry = s.terminal.entry
+    let generation = s.generation
+    let tab = terminal_id(s).to_owned()
+    let draft = entry.draft
+    let hint = if entry.preparing { "Checking terminal…" }
+        else if !entry.notice.is_empty() { entry.notice }
+        else { "Choose one key to send. Ctrl-C can interrupt a running command. Ctrl-D can close the shell." }
+    let width = std.num.max(1.0, available - 32.0)
+    let columns = if width >= 568.0 { 6u64 } else if width >= 376.0 { 4u64 } else if width >= 280.0 { 3u64 } else { 2u64 }
+    let side = std.num.min(96.0, (width + 8.0) / columns.to_f32() - 8.0)
+    let ready = !entry.ticket.is_empty() && !entry.preparing && !s.preediting && s.terminal.pending.is_empty()
+    let cancel = Msg.Terminal { generation, tab: tab.clone(), action: .Cancel { draft } }
+    v.row("key-actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        question_text(mut v, "hint", hint, std.num.max(1.0, width - 80.0), 12.0, ui.FACE_REGULAR, s.colors.secondary)
+        sheet_pill(s.colors, "cancel", "Cancel", 72.0, .Cancel, true, cancel.clone(), mut v, 26.0)
+        v.on_key(.Escape, ui.Mods {}, cancel.clone())
+    }
+    for i in 0..((TERMINAL_KEYS.len() + columns - 1) / columns) {
+        v.row("keys-${i}", ui.Box { gap: 8.0, justify: .Center }) { mut v =>
+            for j in 0..columns {
+                let index = i * columns + j
+                if index >= TERMINAL_KEYS.len() { break }
+                let key = TERMINAL_KEYS[index]
+                let action = TerminalAction.SendKey { draft, ticket: entry.ticket.clone(), key: key.clone() }
+                let msg = Msg.Terminal { generation, tab: tab.clone(), action: move action }
+                sheet_pill(s.colors, key, key, side, .Cancel, ready, move msg, mut v)
+                v.on_key(.Escape, ui.Mods {}, cancel.clone())
+            }
+        }
+    }
+}
