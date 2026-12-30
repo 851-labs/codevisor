@@ -1,0 +1,40 @@
+namespace codevisor
+
+priv fn draw_mode_sample(s: State, mut v: ui.View<Msg>) {
+    let back = v.style(ui.Style { bg: .Some(ink(s.colors.panel)) })
+    v.stack("sample", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(15.0), style: back }) { mut v =>
+        sidebar_mode(s, mut v)
+    }
+}
+
+test "Mac mode pixels keep the selected segment neutral in both appearances and densities" {
+    provide { ui.WindowHost } {
+        for scale in [1u64, 2u64] {
+            let mode = ui.SurfaceMode.Headless { scale: if scale == 1 { .Scale1x } else { .Retina2x } }
+            let window = ui.Window.open(144.0, 68.0, "Sidebar mode", .Light, mode)
+            defer window.close()
+            assert window.is_open() && window.pixel_size().byte_len() == 144 * 68 * 4 * scale * scale
+            let pixels = Vec.filled<u8>(window.pixel_size().byte_len(), 0)
+            for dark in [false, true] {
+                for bots in [true, false] {
+                    let s = picker_workspace()
+                    s.colors = gift_colors(dark)
+                    s.bots = bots
+                    s.density = scale.to_f32()
+                    let scene = ui.Scene.new<Msg>(144.0, 68.0)
+                    scene.set_look(ui.Look.standard(dark))
+                    scene.prefer(.Instant)
+                    let kind = scene.step_host_with(s, mut window, draw_mode_sample)
+                    let _ = window.present_offscreen(mut scene, kind, false)
+                    assert window.read_pixels(mut pixels) == pixels.len()
+                    let left = (24 * 144 * scale + 44) * scale * 4
+                    let right = (24 * 144 * scale + 100) * scale * 4
+                    let selected = if bots { left } else { right }
+                    let other = if bots { right } else { left }
+                    assert pixels[selected] == pixels[selected + 1] && pixels[selected] == pixels[selected + 2]
+                    assert pixels[selected] > pixels[other]
+                }
+            }
+        }
+    }
+}
