@@ -12,29 +12,33 @@ export function botSetup({ info, get, post, write, directory }) {
   let editor
   let busy = false
 
-  async function open() {
-    editor = undefined
+  async function open(fork, look) {
     const looks = botLooks(await get("bot-mascots"))
     const key = randomUUID()
     const models = botConfig(get)
-    const creation = botCreation({ info, get, post })
-    const picture = await artwork(looks, looks.initial, "portrait")
-    editor = { key, models, looks, creation }
+    const creation = botCreation({ info, get, post, fork })
+    const picture = await artwork(looks, look ?? looks.initial, "portrait")
+    editor = { key, models, looks, creation, fork }
     discover(editor, models.choices())
     return { key, ...picture, enabled: typeof post === "function" }
   }
 
-  async function create(current, request) {
+  async function create(current, request, transfer) {
     if (!post || current.task) fail()
     exact(request, ["name", "look", "harness", "model", "effort", "parameters"])
     const { look, ...fields } = request
     const input = { ...fields, mascot: mascot(look) }
-    const expected = await current.creation.create(current.key, input, async (draft) => {
-      const options = botLooks(await get("bot-mascots"))
-      const appearance = options.validate(draft.mascot)
-      const configSelections = await current.models.configuration(draft)
-      return { configSelections, mascot: appearance, account: current.models.selectedAccount }
-    })
+    const expected = await current.creation.create(
+      current.key,
+      input,
+      async (draft) => {
+        const options = botLooks(await get("bot-mascots"))
+        const appearance = options.validate(draft.mascot)
+        const configSelections = await current.models.configuration(draft)
+        return { configSelections, mascot: appearance, account: current.models.selectedAccount }
+      },
+      transfer
+    )
     current.committed = true
     return directory.created(expected, current.creation.verify)
   }
@@ -43,6 +47,7 @@ export function botSetup({ info, get, post, write, directory }) {
     if (op === "open") {
       exact(fields, [])
       if (key !== undefined || editor?.uncertain) fail()
+      editor = undefined
       return open()
     }
     if (op === "edit") {
@@ -83,16 +88,28 @@ export function botSetup({ info, get, post, write, directory }) {
       exact(fields, [])
       return { key, bot_projects: await current.edit.projects.list() }
     }
+    if (current.edit && !current.uncertain && op === "start-fork") {
+      exact(fields, [])
+      if (!post) fail()
+      const fork = await current.edit.projects.forkSource()
+      const draft = await open(fork, current.edit.look)
+      return {
+        ...draft,
+        name: fork.name + " (fork)",
+        selected_bot: fork.id,
+        fork_projects: fork.count
+      }
+    }
     if (current.edit && !current.uncertain && (op === "add-project" || op === "remove-project")) {
       exact(fields, ["token"])
       const result = await current.edit.projects.change(fields.token, op === "remove-project")
       return { key, bot_projects: result }
     }
     if (current.edit && op !== "look") fail()
-    if (op === "create") {
-      exact(fields, ["request"])
+    if (op === (current.fork ? "fork" : "create")) {
+      exact(fields, current.fork ? ["request", "move_agents"] : ["request"])
       try {
-        const result = await create(current, fields.request)
+        const result = await create(current, fields.request, fields.move_agents)
         current.uncertain = true
         return { key, ...result }
       } catch (error) {

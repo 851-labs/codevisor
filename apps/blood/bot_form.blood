@@ -13,6 +13,9 @@ enum BotFormAction {
     Accept
     EditLook
     Projects
+    StartFork
+    TransferAgents { move_agents: bool }
+    ConfirmFork { move_agents: bool }
     ReviewProject { token: str }
     ConfirmProject { token: str }
     Retry
@@ -26,6 +29,7 @@ struct BotForm {
     scope: str = ""
     original: Option<BotProfile> = .None
     projects: BotProjectSheet = BotProjectSheet {}
+    fork: BotFork = BotFork {}
     generation: u64 = 0
     key: str = ""
     name: ui.TextField = ui.TextField {}
@@ -93,6 +97,11 @@ fn dismiss_bot_form(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .BotEditor || s.bot_form.saving { return }
     if s.bot_form.projects.open {
         back_from_bot_projects(mut s.bot_form, mut cmds)
+        return
+    }
+    if s.bot_form.fork.review {
+        s.bot_form.fork.review = false
+        cmds.focus(bot_name_field())
         return
     }
     if !browsing(s) && s.bot_form.panel is .Some {
@@ -164,6 +173,7 @@ fn preferred_bot_model(catalog: Vec<Provider>, harness: str, model: str) -> Opti
 }
 
 fn can_create_bot(b: BotForm) -> bool {
+    if !b.fork.source.is_empty() && b.uncertain { return false }
     if b.projects.open { return false }
     if !b.live || b.key.is_empty() || b.saving || b.failed || b.panel is .Some || b.picker != .None { return false }
     if !b.editing.is_empty() { return edited_profile(b) }
@@ -175,10 +185,15 @@ fn bot_form_action(mut s: State, generation: u64, move action: BotFormAction, mu
     if s.menu != .BotEditor || generation != s.bot_form.generation || s.bot_form.saving { return }
     if action is .Cancel { dismiss_bot_form(mut s, mut cmds); return }
     if browsing(s) { return }
+    if s.bot_form.fork.review {
+        bot_fork_action(mut s, action)
+        return
+    }
     if action is .Projects || s.bot_form.projects.open {
         bot_project_action(mut s, action, mut cmds)
         return
     }
+    if action is .StartFork { begin_bot_fork(mut s); return }
     if !s.bot_form.editing.is_empty() && !(action is .Name || action is .EditLook || action is .Create) { return }
     if action is .Poll {
         if s.bot_form.models == .Loading || s.bot_form.models == .Selecting {
@@ -187,7 +202,12 @@ fn bot_form_action(mut s: State, generation: u64, move action: BotFormAction, mu
         return
     }
     if s.bot_form.panel is .Some { return }
-    if action is .Create { submit_bot(mut s); return }
+    if action is .Create {
+        if !s.bot_form.fork.source.is_empty() && !s.bot_form.uncertain {
+            review_bot_fork(mut s, mut cmds)
+        } else { submit_bot(mut s) }
+        return
+    }
     if s.bot_form.uncertain { return }
     if s.bot_form.picker != .None {
         bot_picker_action(mut s, move action, mut cmds)

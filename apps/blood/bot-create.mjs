@@ -4,7 +4,7 @@ import { projectBots, verifyBot } from "./bot-roster.mjs"
 import { validId } from "./records.mjs"
 import { display, unique } from "./workspaces.mjs"
 
-export function botCreation({ info, get, post }) {
+export function botCreation({ info, get, post, fork }) {
   const server = { kind: info?.kind, id: info?.id, machineId: info?.machineId }
   const writable = typeof get === "function" && typeof post === "function"
   const stale = new Set()
@@ -18,13 +18,17 @@ export function botCreation({ info, get, post }) {
     if (!local || !same) throw failure()
   }
 
-  async function create(key, request, prepare) {
+  async function create(key, request, prepare, transfer) {
     if (!writable || busy) throw failure(attempt)
     busy = true
     try {
       checkMachine()
       if (stale.has(key)) throw failure()
       const input = checkedInput(key, request)
+      if (fork) {
+        if (typeof transfer !== "boolean") throw failure()
+        input.transfer = transfer
+      }
       if (attempt) {
         if (!isDeepStrictEqual(input, attempt.input)) throw failure()
       } else {
@@ -49,9 +53,14 @@ export function botCreation({ info, get, post }) {
       throw failure()
     }
 
+    if (fork) {
+      await fork.verify()
+      body.symbolName = fork.symbolName
+    }
     checkMachine()
     attempt = {
       input,
+      fork,
       body,
       occupied,
       expectedAccount: prepared.account,
@@ -60,8 +69,22 @@ export function botCreation({ info, get, post }) {
     }
     let receipt
     try {
-      receipt = await post("bots", structuredClone(body))
+      if (fork) {
+        const { id, name, mascot, harnessId, configSelections } = body
+        receipt = await post("bots/" + encodeURIComponent(fork.id) + "/fork", {
+          id,
+          name,
+          mascot,
+          harnessId,
+          configSelections,
+          moveAgents: input.transfer
+        })
+      } else receipt = await post("bots", structuredClone(body))
     } catch (error) {
+      if (fork) {
+        attempt.kind = "conflict"
+        throw failure(attempt)
+      }
       if (rejected(error?.status)) {
         attempt = undefined
         throw failure()
@@ -260,6 +283,8 @@ function homeIds(bot) {
 
 function confirmBot(attempt, server, bot) {
   if (!matchesRequest(bot, server, attempt.body)) throw failure()
+  if (attempt.fork) attempt.fork.confirm(bot)
+  else if (bot.projects.length !== 0) throw failure()
   const ids = homeIds(bot)
   if (!ids.every(validId)) throw failure()
   const distinct = new Set([bot.id, ...ids].map((id) => id.toLowerCase()))
@@ -285,8 +310,7 @@ function matchesRequest(bot, server, body) {
     isDeepStrictEqual(normalized(bot.mascot), normalized(body.mascot)) &&
     bot.isArchived === false &&
     bot.archivedAt == null &&
-    Array.isArray(bot.projects) &&
-    bot.projects.length === 0
+    Array.isArray(bot.projects)
   )
 }
 

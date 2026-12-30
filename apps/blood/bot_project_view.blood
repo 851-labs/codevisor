@@ -36,7 +36,7 @@ fn bot_project_view(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn bot_project_notice(mut v: ui.View<Msg>, key: str, text: str, color: u32, size: f32 = 13.0) {
+fn bot_sheet_text(mut v: ui.View<Msg>, key: str, text: str, color: u32, size: f32 = 13.0) {
     let style = v.style(ui.Style { font: ui.Font.sized(size, ui.FACE_REGULAR), color: .Some(ink(color)) })
     v.text_box(key, text, .Fill, .Hug, style)
 }
@@ -51,10 +51,10 @@ priv fn bot_project_review(b: BotForm, row: BotProjectChoice, c: Palette, mut v:
     }
     v.scroll("review", ui.Box { h: .Fill }) { mut v =>
         v.col("details", ui.Box { gap: 10.0 }) { mut v =>
-            bot_project_notice(mut v, "name", row.name, c.primary, 15.0)
-            bot_project_notice(mut v, "path", row.folder, c.secondary_label, 12.0)
-            bot_project_notice(mut v, "result", message, c.primary)
-            bot_project_notice(mut v, "notify", "This change takes effect immediately and notifies the bot, which may start work.", c.primary)
+            bot_sheet_text(mut v, "name", row.name, c.primary, 15.0)
+            bot_sheet_text(mut v, "path", row.folder, c.secondary_label, 12.0)
+            bot_sheet_text(mut v, "result", message, c.primary)
+            bot_sheet_text(mut v, "notify", "This change takes effect immediately and notifies the bot, which may start work.", c.primary)
         }
     }
     v.row("actions", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
@@ -71,15 +71,15 @@ priv fn bot_project_list(b: BotForm, width: f32, c: Palette, mut v: ui.View<Msg>
     let hint = if sheet.loading { "Loading local projects…" }
         else if !sheet.notice.is_empty() { sheet.notice.clone() }
         else { "Choose which local Git repositories this bot can read." }
-    bot_project_notice(mut v, "hint", hint, if sheet.page is .None && !sheet.loading { c.failure } else { c.secondary_label })
+    bot_sheet_text(mut v, "hint", hint, if sheet.page is .None && !sheet.loading { c.failure } else { c.secondary_label })
     announce_change(mut v)
     v.scroll("list", ui.Box { h: .Fill }) { mut v =>
         v.col("rows", ui.Box { gap: 5.0 }) { mut v =>
             if sheet.page is .Some(page) {
                 if page.incomplete {
-                    bot_project_notice(mut v, "limited", "Some projects can’t be managed here. Open the main Codevisor app for the full list.", c.secondary_label)
+                    bot_sheet_text(mut v, "limited", "Some projects can’t be managed here. Open the main Codevisor app for the full list.", c.secondary_label)
                 } else if page.rows.is_empty() {
-                    bot_project_notice(mut v, "empty", "No local Git projects available.", c.secondary_label)
+                    bot_sheet_text(mut v, "empty", "No local Git projects available.", c.secondary_label)
                 }
                 for row in page.rows { bot_project_row(b, row, width, c, mut v) }
             }

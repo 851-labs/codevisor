@@ -112,7 +112,8 @@ export function worktreeWriter(record, live, stop, checkMachine) {
       redirect: "error"
     }
     const response = await fetch("http://127.0.0.1:" + record.port + "/v1/" + path, request)
-    let allowed = method === "POST" && path === "projects" ? [201] : [200, 201]
+    const creating = path === "projects" || /^bots\/[a-z0-9_-]+\/fork$/i.test(path)
+    let allowed = method === "POST" && creating ? [201] : [200, 201]
     if (mutation) allowed = [mutation.status]
     else if (
       method === "PATCH" ||

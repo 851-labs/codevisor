@@ -190,3 +190,57 @@ test "bot projects ignores stale replies after Back and refuses changed chat sco
     bot_project_action_for_test(mut s, .Projects)
     assert !s.bot_form.projects.open && s.bot_link.jobs.is_empty()
 }
+
+test "bot fork starts with a clean editor and cannot take an unsaved name or a changed source" {
+    let s = bot_edit_state()
+    s.bot_form.name.set("Changed")
+    bot_project_action_for_test(mut s, .StartFork)
+    assert s.bot_link.jobs.is_empty()
+    s.bot_form.name.set("Fern")
+    bot_project_action_for_test(mut s, .StartFork)
+    assert s.bot_link.jobs.len() == 1 && s.bot_link.jobs[0].payload.contains("start-fork")
+    let reply = Reply { ok: true, route: "@bot-form", key: "draft", selected_bot: "other", name: "Fern (fork)" }
+    bot_project_receive(mut s, move reply)
+    assert s.bot_link.jobs.is_empty() && !s.bot_form.saving && s.bot_form.fork.source.is_empty()
+}
+
+test "bot fork requires review and sends a single explicit agent decision bound to the source" {
+    let s = bot_edit_state()
+    bot_project_action_for_test(mut s, .StartFork)
+    let look = BotLook { color: "sky" }
+    let art = BotArtworkPage { look: look.clone(), portrait: "image" }
+    let reply = Reply {
+        ok: true, route: "@bot-form", key: "draft", selected_bot: "a", name: "Fern (fork)"
+        artwork: .Some(move art), enabled: .Some(true), fork_projects: .Some(1)
+    }
+    bot_project_receive(mut s, move reply)
+    assert s.bot_form.fork.source == "a" && s.bot_form.fork.name == "Fern"
+    assert s.bot_form.name.value == "Fern (fork)" && s.bot_form.key == "draft"
+    assert s.bot_link.jobs[0].kind == .Poll
+    s.bot_link.jobs.clear()
+    s.bot_form.models = .Ready
+    s.bot_form.model = "lily"
+    s.bot_form.look = move look
+    s.bot_form.selected = .Some(Provider {
+        id: "studio", name: "Studio", configured: "lily"
+        models: [OptionItem { id: "lily", name: "Lily" }], efforts: [], effort: ""
+    })
+    submit_bot(mut s)
+    bot_project_action_for_test(mut s, .ConfirmFork { move_agents: false })
+    bot_project_action_for_test(mut s, .Create)
+    assert s.bot_link.jobs.is_empty() && s.bot_form.fork.review && !s.bot_form.fork.transfer
+    bot_project_action_for_test(mut s, .Cancel)
+    assert !s.bot_form.fork.review && s.menu == .BotEditor
+    bot_project_action_for_test(mut s, .Create)
+    bot_project_action_for_test(mut s, .TransferAgents { move_agents: true })
+    bot_project_action_for_test(mut s, .ConfirmFork { move_agents: false })
+    assert s.bot_link.jobs.is_empty()
+    bot_project_action_for_test(mut s, .ConfirmFork { move_agents: true })
+    assert s.bot_form.saving && !s.bot_form.fork.review && s.bot_link.jobs.len() == 1
+    let payload = s.bot_link.jobs[0].payload.clone()
+    assert payload.contains("\"fork\"") && payload.contains("\"move_agents\":true")
+    bot_project_receive(mut s, Reply { ok: false, route: "@bot-form", reason: "unconfirmed" })
+    bot_project_action_for_test(mut s, .TransferAgents { move_agents: false })
+    bot_project_action_for_test(mut s, .Create)
+    assert s.bot_link.jobs.is_empty() && s.bot_form.uncertain && !can_create_bot(s.bot_form)
+}
