@@ -257,3 +257,66 @@ test "idle bot holds the prior page when the refresh cursor or draft identity di
         assert composer_ticket(app.s).is_empty()
     }
 }
+
+priv fn idle_thread_scene() -> IdleScene {
+    let app = idle_bot_scene()
+    app.s.directory.thread = "room"
+    request(mut app.s)
+    app.s.reader.reply = .Some(Reply { route: "bot:a:room", ok: true, thread_title: "Fern & Iris",
+        bot_scope: "thread", cursor: 4, before: "3", lines: [Line { user: false, text: "First" }] })
+    assert app.s.active_draft is .None && idle_bot_thread(app.s)
+    move app
+}
+
+test "idle thread follows new replies while retaining the paged thread and unsent home draft" {
+    let app = idle_thread_scene()
+    defer close_idle_scene(move app)
+    app.probe(3000, "thread:a:room")
+    app.receive(3001, 4, "thread:a:room")
+    assert app.requests.try_recv() is .Err
+    app.probe(6001, "thread:a:room")
+    app.receive(6002, 5, "thread:a:room")
+    assert app.requests.try_recv() is .Ok(query) && query == "bot:a:room"
+    let reply = Reply { route: "bot:a:room", ok: true, thread_title: "Fern & Iris", bot_scope: "thread",
+        cursor: 5, before: "3", lines: [Line { user: false, text: "First" }, Line { user: false, text: "New" }] }
+    assert app.replies.try_send(move reply) is .Ok
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut app.s, app.requests, app.replies, true, mut cmds)
+    assert app.s.reader.reply is .Some(page) && page.lines.len() == 2 && page.lines[1].text == "New" && page.before == "3"
+    assert app.s.reader.history_cursor == 0 && app.s.drafts[0].field.value() == "Unsent"
+    assert app.s.active_draft is .None && composer_ticket(app.s).is_empty()
+    app.probe(9002, "thread:a:room")
+}
+
+test "idle thread ignores obsolete checks after leaving the thread or starting history reads" {
+    for fault in 0..5 {
+        let app = idle_thread_scene()
+        defer close_idle_scene(move app)
+        app.probe(3000, "thread:a:room")
+        if fault == 0 { bot_action(mut app.s, .CloseThread) }
+        if fault == 1 { app.s.directory.thread = "other" }
+        if fault == 2 { app.s.reader.earlier = "3" }
+        if fault == 3 { app.s.directory.rows[0].archived = true }
+        if fault == 4 { app.s.generation += 1 }
+        app.receive(3001, 5, "thread:a:room")
+        assert app.requests.try_recv() is .Err && app.s.reader.history_cursor == 0
+    }
+}
+
+test "idle thread recovers after an unavailable, stale or replaced thread without losing history" {
+    for fault in 0..3 {
+        let app = idle_thread_scene()
+        defer close_idle_scene(move app)
+        app.probe(3000, "thread:a:room")
+        app.receive(3001, 8, "thread:a:room")
+        assert app.requests.try_recv() is .Ok(query) && query == "bot:a:room"
+        let reply = Reply { route: "bot:a:room", ok: fault != 0, cursor: if fault == 1 { 7 } else { 8 },
+            bot_scope: if fault == 2 { "replaced" } else { "thread" }, thread_title: "Fern & Iris" }
+        assert app.replies.try_send(move reply) is .Ok
+        let cmds = ui.Cmds.new<Msg>()
+        read_views(mut app.s, app.requests, app.replies, true, mut cmds)
+        assert app.s.reader.reply is .Some(page) && page.cursor == 4 && page.before == "3" && page.lines[0].text == "First"
+        assert app.s.reader.history_cursor == 0 && !app.s.reader.pending
+        app.probe(6001, "thread:a:room")
+    }
+}

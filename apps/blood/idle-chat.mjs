@@ -1,8 +1,13 @@
+import { threadRevision } from "./bot-thread.mjs"
 import { validId } from "./records.mjs"
 
 export function idleTarget(route) {
   if (route.startsWith("@idle:")) {
     const id = route.slice(6)
+    if (id.startsWith("thread:")) {
+      const parts = id.split(":")
+      if (parts.length === 3 && validId(parts[1]) && validId(parts[2])) return id
+    }
     if (validId(id) || (id.startsWith("bot:") && validId(id.slice(4)))) return id
   }
   return undefined
@@ -22,16 +27,27 @@ export async function transcriptRevision(get, id) {
   return page.eventCursor
 }
 
+function idleSource(routes, idleHome, id) {
+  if (id?.startsWith("thread:")) {
+    const [, bot, thread] = id.split(":")
+    const home = idleHome?.(bot)
+    if (home?.page?.id === thread && home.threads.has(thread)) return { owner: home.page }
+  } else if (id?.startsWith("bot:")) {
+    const owner = idleHome?.(id.slice(4))
+    if (owner && !owner.page && validId(owner.expected.session))
+      return { owner, session: owner.expected.session }
+  } else {
+    const owner = id && routes.get(id)
+    if (owner && owner.id === id && !owner.path) return { owner, session: id }
+  }
+  throw new Error("Unknown chat")
+}
+
 export function watchIdleChat(routes, get, idleHome) {
   let active
   return (route) => {
     const id = idleTarget(route)
-    const bot = id?.startsWith("bot:")
-    const owner = bot ? idleHome?.(id.slice(4)) : id && routes.get(id)
-    const session = bot ? owner?.expected.session : id
-    if (!owner || !validId(session) || (!bot && (owner.id !== id || owner.path)))
-      throw new Error("Unknown chat")
-
+    const { owner, session } = idleSource(routes, idleHome, id)
     const pending = { route, ok: true, waiting: true }
     if (active) {
       if (!active.reply) return pending
@@ -41,7 +57,8 @@ export function watchIdleChat(routes, get, idleHome) {
     }
     const request = { route, owner }
     active = request
-    transcriptRevision(get, session).then(
+    const revision = session ? transcriptRevision(get, session) : threadRevision(get, owner)
+    revision.then(
       (through) => {
         request.reply = { route, ok: true, through }
       },

@@ -240,7 +240,8 @@ export function botDirectory(info, get, delivery) {
     await verify(owner)
     const page = await readThread(get, owner, target, cursor ? Number(cursor) : undefined)
     const fresh = await verify(owner)
-    const result = await threadReply(owner, target, page, fresh, cursor ? previous : undefined)
+    const retained = previous?.id === target ? previous : undefined
+    const result = await threadReply(owner, target, page, fresh, retained, !!cursor)
     if (routes.get(id) !== owner || home !== currentHome || home.page !== previous)
       throw new Error("Superseded bot thread")
     home.page = result.page

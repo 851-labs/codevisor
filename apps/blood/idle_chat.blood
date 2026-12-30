@@ -33,6 +33,24 @@ priv fn IdleChats.defer_read(mut watch: IdleChats, peer: bool, until: u64) {
     else { watch.primary = until }
 }
 
+fn idle_bot_thread(s: State) -> bool {
+    if !s.bots || s.directory.phase != .Ready || s.directory.thread.is_empty() || s.active_draft is .Some { return false }
+    let .Some(i) = bot_index(s.directory, s.directory.selected) else { return false }
+    if s.directory.rows[i].archived || bot_target(s) != s.reader.wanted { return false }
+    let .Some(page) = s.reader.reply else { return false }
+    page.ok && page.route == s.reader.wanted && !page.archived && !page.thread_title.is_empty() &&
+        !page.bot_scope.is_empty() && page.ticket.is_empty() && page.queue_ticket.is_empty()
+}
+
+priv fn IdleTarget.query(target: IdleTarget) -> str {
+    let route = target.route
+    if route.starts_with("bot:") && route[4..].contains(":") {
+        let thread = route[4..]
+        return "@idle:thread:${thread}"
+    }
+    "@idle:${route}"
+}
+
 fn idle_bot_home(s: State) -> bool {
     if !s.bots || s.directory.phase != .Ready || !s.directory.thread.is_empty() { return false }
     let .Some(i) = bot_index(s.directory, s.directory.selected) else { return false }
@@ -52,7 +70,7 @@ priv fn quiet_chat(reader: Reader, bot: bool = false) -> bool {
 priv fn idle_target(s: State, scene: ui.Scene<Msg>, peer: bool) -> Option<IdleTarget> {
     if s.demonstration || !s.settings.server.connected { return .None }
     if s.bots {
-        if peer || !idle_bot_home(s) || !quiet_chat(s.reader, true) { return .None }
+        if peer || !(idle_bot_home(s) || idle_bot_thread(s)) || !quiet_chat(s.reader, true) { return .None }
         let .Some(page) = s.reader.reply else { return .None }
         return .Some(IdleTarget {
             peer, route: page.route.clone(), generation: s.generation, workspace: "", cursor: page.cursor
@@ -104,7 +122,7 @@ fn idle_chat_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Ch
         let .Ok(reply) = replies.try_recv() else { return }
         s.idle.pending = false
         let .Some(target) = std.mem.replace(mut s.idle.request, .None) else { return }
-        let valid = reply.ok && reply.route == "@idle:${target.route}"
+        let valid = reply.ok && reply.route == target.query()
         s.idle.defer_read(target.peer, now + if valid { IDLE_CHAT_MS } else { 10000u64 })
         if !valid || !visible { return }
         let .Some(current) = idle_target(s, scene, target.peer) else { return }
@@ -141,7 +159,7 @@ fn idle_chat_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Ch
         return
     }
     let .Some(target) = idle_request(mut s, scene, now) else { return }
-    if requests.try_send("@idle:${target.route}") is .Ok {
+    if requests.try_send(target.query()) is .Ok {
         s.idle.pending = true
         s.idle.request = .Some(move target)
     }

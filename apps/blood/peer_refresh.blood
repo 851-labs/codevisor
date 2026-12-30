@@ -178,7 +178,7 @@ priv fn peer_watch(s: State) -> Option<PeerRefresh> {
 
 fn background_read_idle(s: State, bot: bool = false) -> bool {
     if s.reader.refresh || s.reader.superseded || !s.reader.earlier.is_empty() { return false }
-    background_available(s) && (if bot { idle_bot_home(s) } else { ready_pane(s.reader) })
+    background_available(s) && (if bot { idle_bot_home(s) || idle_bot_thread(s) } else { ready_pane(s.reader) })
 }
 
 fn background_available(s: State) -> bool {

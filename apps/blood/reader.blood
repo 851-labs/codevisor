@@ -118,6 +118,7 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
                     (!reply.ok || reply.route != r.target() || old.cursor > reply.cursor || r.history_cursor > reply.cursor ||
                     (r.history_cursor > 0 && !old.bot_scope.is_empty() && old.bot_scope != reply.bot_scope))
                 if keep && reply.ok && reply.route == r.target() { reconcile_ticket(mut r, reply) }
+                if keep && r.reply is .Some(previous) && !previous.thread_title.is_empty() { r.history_cursor = 0 }
                 if !r.earlier.is_empty() {
                     r.earlier_error = keep || !reply.ok || reply.route != r.target() || reply.before == r.earlier
                     r.prepended = !r.earlier_error

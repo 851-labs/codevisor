@@ -220,3 +220,18 @@ function validTime(value) {
   if (!day || !Number.isFinite(Date.parse(value))) return false
   return new Date(day).toISOString().startsWith(day)
 }
+
+export async function threadRevision(get, page) {
+  const data = await get("threads/" + page.id + "/messages?limit=1")
+  const names = { owner: "", peer: "" }
+  const rows = verifiedMessages(data, { participants: page.participants, names }, page.id)
+  if (rows.length > 1) throw new Error("Unexpected thread revision page")
+  const latest = rows[0]
+  const cursor = latest?.sequence ?? 0
+  if (
+    cursor < page.cursor ||
+    (cursor && cursor === page.cursor && latest.id !== page.rows.at(-1).line.message)
+  )
+    throw new Error("Thread revision changed")
+  return cursor
+}
