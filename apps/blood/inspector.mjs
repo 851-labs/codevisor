@@ -1,13 +1,13 @@
 import { randomBytes } from "node:crypto"
 import { lstatSync, realpathSync } from "node:fs"
-import { dirname, join, sep } from "node:path"
+import { dirname, join } from "node:path"
 
 import { documentReply, documentRequest, documentTab, localCheckout } from "./documents.mjs"
 import { galleryPage } from "./gallery.mjs"
 import { fileLinks } from "./links.mjs"
+import { under } from "./rename-panes.mjs"
 
 const nodeLimit = 4096
-const under = (path, base) => path === base || path.startsWith(base + sep)
 
 export function chatCheckout(pane, session, workspace, checkouts) {
   const id = pane.checkoutId ?? session.checkoutId ?? workspace.defaultCheckoutId
@@ -284,9 +284,17 @@ export class Inspector {
     const owner = scope(source)
     const changes = []
     const obsolete = []
+    const registered = []
     for (const route of routes.values()) {
       if (!route.path || route.serverId !== source.serverId) continue
-      if (under(route.path, from) || under(route.path, to)) return undefined
+      if (under(route.path, to)) return undefined
+      if (!under(route.path, from)) continue
+      if (scope(route) !== owner) return undefined
+      const path = to + route.path.slice(from.length)
+      const previous = this.#key(source, route.path, false)
+      const next = this.#key(source, path, false)
+      if (this.#documents.has(next)) return undefined
+      registered.push({ route, path, previous, next })
     }
     for (const node of this.#nodes.values()) {
       if (node.source.serverId !== source.serverId) continue
@@ -303,13 +311,28 @@ export class Inspector {
       if (this.#ids.get(previous) !== node.id) return undefined
       changes.push({ node, path, previous, next })
     }
-    if (!changes.length) return undefined
+    if (!changes.length && !registered.length) return undefined
     return () => {
       for (const { id, key } of obsolete) {
         this.#ids.delete(key)
         this.#nodes.delete(id)
         this.#pending.delete(id)
         this.#forget?.(id)
+      }
+      for (const { route, path, previous, next } of registered) {
+        if (this.#documents.has(previous)) {
+          this.#documents.set(next, this.#documents.get(previous))
+          this.#documents.delete(previous)
+        }
+        if (this.#ids.get(previous) === route.id) {
+          this.#ids.delete(previous)
+          this.#ids.set(next, route.id)
+        }
+        this.#forget?.(route.id)
+        route.path = path
+        if (source.id === route.id) source.path = path
+        for (const node of this.#nodes.values())
+          if (node.source.id === route.id) node.source.path = path
       }
       for (const { node, path, previous, next } of changes) {
         if (this.#documents.has(previous)) {
@@ -322,6 +345,7 @@ export class Inspector {
         this.#pending.delete(node.id)
         this.#forget?.(node.id)
       }
+      return changes.filter(({ node }) => !node.folder).map(({ node }) => node.id)
     }
   }
 }

@@ -15,7 +15,7 @@ fn rename_row(p: FilesPanel) -> Option<u64> {
         let row = p.rows[i].tab
         if row.id != p.selection.cursor || row.title.is_empty() { continue }
         if row.kind == "folder" && row.id.starts_with("tree:") && row.id != p.root { return .Some(i) }
-        if row.kind == "file" && row.id.starts_with("preview:") { return .Some(i) }
+        if row.kind == "file" && (row.id.starts_with("preview:") || row.id.starts_with("file:")) { return .Some(i) }
     }
     .None
 }
@@ -36,7 +36,9 @@ fn changing_dirty_extension(s: State, name: str) -> bool {
     if original[stem_length(original)..original.len()] == name[stem_length(name)..name.len()] { return false }
     let .Some(w) = s.workspace else { return true }
     for doc in s.sources.docs {
-        if doc.changed && doc.uses(s.navigation.workspaces[w].id, editor.target.item) { return true }
+        if !doc.changed || doc.folder != editor.target.root || doc.workspace != s.navigation.workspaces[w].id { continue }
+        if doc.uses(doc.workspace, editor.target.item) { return true }
+        if editor.target.item.starts_with("file:") && doc.name == original { return true }
     }
     false
 }
@@ -61,12 +63,19 @@ fn entry_rename_line(request: EntryRequest, id: str) -> str {
     "@rename-entry:${std.json.encode<RenameEntryRequest>(rename)}"
 }
 
-priv fn refresh_renamed(mut s: State, w: u64, tab: Tab, root: str) {
+priv fn follows_entry(tab: Tab, routes: Vec<str>, id: str) -> bool {
+    if tab.id == id { return true }
+    for route in routes { if route == id { return true } }
+    false
+}
+
+priv fn refresh_renamed(mut s: State, w: u64, tab: Tab, root: str, routes: Vec<str>) {
     let folder = tab.kind == "folder"
     for j in 0..s.navigation.workspaces[w].tabs.len() {
         let open = s.navigation.workspaces[w].tabs[j]
-        if open.folder != root || open.kind != "file" || open.id != tab.id { continue }
+        if folder || open.folder != root || open.kind != "file" || !follows_entry(tab, routes, open.id) { continue }
         let current = tab.clone()
+        current.id = open.id.clone()
         current.folder = root.clone()
         current.temporary = open.temporary
         current.preview = open.preview && (current.format == "md" || current.format == "mdx" || current.format == "markdown")
@@ -77,26 +86,45 @@ priv fn refresh_renamed(mut s: State, w: u64, tab: Tab, root: str) {
     for i in 0..s.sources.docs.len() {
         let doc = s.sources.docs[i]
         if doc.folder != root || doc.workspace != s.navigation.workspaces[w].id { continue }
-        if !folder && doc.uses(s.navigation.workspaces[w].id, tab.id) {
+        let affected = for alias in doc.routes {
+            if follows_entry(tab, routes, alias) { break true }
+        } else { false }
+        if !affected { continue }
+        s.sources.docs[i].can_save = false
+        if !folder {
             s.sources.docs[i].name = tab.title.clone()
             s.sources.docs[i].syntax = SourceSyntax {}
-            s.sources.docs[i].can_save = false
         }
     }
-    if s.reader.wanted == tab.id || (folder && s.reader.wanted.starts_with("preview:")) {
+    if follows_entry(tab, routes, s.reader.wanted) {
         request(mut s)
-    } else if s.split is .Some(pair) && (pair.peer.wanted == tab.id || (folder && pair.peer.wanted.starts_with("preview:"))) {
+    } else if s.split is .Some(pair) && follows_entry(tab, routes, pair.peer.wanted) {
         leave_split(mut s)
         reopen_split(mut s)
     }
 }
 
-fn renamed_entry(mut s: State, tab: Tab, mut cmds: ui.Cmds<Msg>) -> bool {
+fn renamed_entry(mut s: State, tab: Tab, mut cmds: ui.Cmds<Msg>, routes: Vec<str> = []) -> bool {
     let .Some(w) = s.workspace else { return false }
     let .Some(i) = rename_row(s.files_panel) else { return false }
     let target = s.entry_editor.target.clone()
     if tab.id != target.item || tab.kind != s.files_panel.rows[i].tab.kind ||
        tab.title != std.text.trim(s.entry_editor.input.value) || !tab.folder.is_empty() { return false }
+    if routes.len() > 4160 { return false }
+    let registered = false
+    let seen = std.Set.new<str>()
+    for id in routes {
+        if seen.contains_str(id) { return false }
+        let _ = seen.insert_str_view(id)
+        if tab.kind == "folder" && id.starts_with("preview:") { continue }
+        if !id.starts_with("file:") || tab.id.starts_with("preview:") { return false }
+        if id == tab.id { registered = true }
+        for open in s.navigation.workspaces[w].tabs {
+            if open.id != id { continue }
+            if open.kind != "file" || open.folder != target.root || (tab.kind == "file" && open.title != target.original) { return false }
+        }
+    }
+    if tab.id.starts_with("file:") && !registered { return false }
     let depth = s.files_panel.rows[i].depth
     let expand = s.files_panel.rows[i].expanded
     let end = i + 1
@@ -109,7 +137,7 @@ fn renamed_entry(mut s: State, tab: Tab, mut cmds: ui.Cmds<Msg>) -> bool {
     s.files_panel.motion.closing = []
     s.entry_editor = EntryEditor {}
     s.menu = .Closed
-    refresh_renamed(mut s, w, tab, target.root)
+    refresh_renamed(mut s, w, tab, target.root, routes)
     if expand { want(mut s.files_panel, tab.id) }
     select_file(mut s.files_panel.selection, tab.id)
     focus_file(mut s.files_panel, tree_port(target.root, target.compact), mut cmds)

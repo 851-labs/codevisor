@@ -191,7 +191,9 @@ Files reuses one temporary preview per workspace. On macOS its tab title is ital
 
 Use Up and Down to move the selection, Left and Right to navigate folders, Space to preview, and Command-O or Command-Down to keep a file open. Type a filename prefix to jump to it. Case folding applies to ASCII letters. Shift extends the selection and Command-click toggles individual files. Command-A selects all visible entries. Clicking below the list clears the selection.
 
-In interactive Files, select a folder or local preview and press Return or click the pencil to rename it. Type over the selected name to keep the extension. Return confirms and Escape cancels. Open previews follow the rename, including files inside a renamed folder. Save or discard edits before changing the file extension. Registered server panes and case-only changes on case-insensitive volumes are excluded.
+In interactive Files, select a file or folder and press Return or click the pencil to rename it. Type over the selected name to keep the extension. Return confirms and Escape cancels. Open tabs and previews follow the rename, including files inside a renamed folder. Save or discard edits before changing the extension. On case-insensitive volumes, use an intermediate name to change just the capitalization.
+
+The server moves the entry and then updates each registered file tab. If verification fails, check Files and reopen the affected tabs before saving. Blood leaves edits in memory and never retries a move automatically.
 
 In connected workspaces, Media and Links show up to 60 items. They display file metadata and link origins without fetching attachments or visiting websites. Use the arrow to reach Info, Harness and Machine for summaries of the workspace, active model and local machine. Select Info again to refresh its contents. These panels also work in active local bot conversations and their threads. Files is available from regular chats and file tabs.
 

@@ -227,7 +227,7 @@ fn entry_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
             if reply.ok && reply.entries.len() == 1 {
                 let parent = request.parent.clone()
                 let applied = if rename {
-                    reply.create_status == "renamed" && renamed_entry(mut s, reply.entries[0], mut cmds)
+                    reply.create_status == "renamed" && renamed_entry(mut s, reply.entries[0], mut cmds, reply.rename_routes)
                 } else {
                     reply.create_status == "created" && created_entry(mut s, reply.entries[0], mut cmds)
                 }

@@ -127,3 +127,63 @@ test "entry rename uses the folder parent, reopens a renamed branch and rejects 
     assert s.files_panel.rows.len() == 1 && s.files_panel.read.wanted == item.id
     assert s.files_panel.rows[0].tab.title == "Code" && s.files_panel.selection.cursor == item.id
 }
+
+test "entry rename updates registered aliases together and refuses a missing or duplicate pane receipt" {
+    let s = rename_files()
+    let original = s.files_panel.rows[1].tab.clone()
+    original.id = "file:f"
+    s.files_panel.rows[1].tab = original.clone()
+    original.folder = "tree:1"
+    s.navigation.workspaces[0].tabs[0] = original.clone()
+    original.id = "file:twin"
+    s.navigation.workspaces[0].tabs.push(move original)
+    pick_entry(mut s, 1, "file:f", false)
+    let page = versioned_reply("notes")
+    page.route = "file:f"
+    page.document_save = true
+    s.reader.reply = .Some(page.clone())
+    accept_source(mut s)
+    edit_source(mut s, "new ")
+    test_entry_rename_dialog(mut s)
+    assert s.menu == .NewEntry
+    s.entry_editor.input.set("Guide.md")
+    let cmds = ui.Cmds.new<Msg>()
+    let tab = Tab { id: "file:f", kind: "file", title: "Guide.md", format: "md" }
+    assert !renamed_entry(mut s, tab, mut cmds)
+    assert !renamed_entry(mut s, tab, mut cmds, ["file:twin"])
+    assert !renamed_entry(mut s, tab, mut cmds, ["file:f", "file:f"])
+    assert !renamed_entry(mut s, tab, mut cmds, ["file:f", "preview:8"])
+    assert s.reader.reply is .Some && s.sources.docs[0].can_save
+    assert renamed_entry(mut s, tab, mut cmds, ["file:f", "file:twin"])
+    assert s.reader.wanted == "file:f" && s.reader.reply is .None
+    assert s.navigation.workspaces[0].tabs[0].title == "Guide.md"
+    assert s.navigation.workspaces[0].tabs[1].title == "Guide.md"
+    assert s.navigation.workspaces[0].tabs[1].id == "file:twin"
+    assert s.sources.docs[0].name == "Guide.md" && !s.sources.docs[0].can_save
+    s.reader.reply = .Some(move page)
+    accept_source(mut s)
+    assert source_text(s, "notes") == "new notes" && s.sources.docs[0].can_save
+}
+
+test "entry rename only reopens previews below a moved folder and revokes their previous save grant" {
+    for moved in [false, true] {
+        let s = rename_files()
+        pick_entry(mut s, 1, "preview:3", false)
+        let page = versioned_reply("draft")
+        page.route = "preview:3"
+        page.document_save = true
+        s.reader.reply = .Some(move page)
+        accept_source(mut s)
+        edit_source(mut s, "new ")
+        select_file(mut s.files_panel.selection, "tree:2")
+        test_entry_rename_dialog(mut s)
+        s.entry_editor.input.set("Code")
+        let cmds = ui.Cmds.new<Msg>()
+        let folder = Tab { id: "tree:2", kind: "folder", title: "Code" }
+        let nested: Vec<str> = if moved { ["preview:3"] } else { ["preview:9"] }
+        assert renamed_entry(mut s, folder, mut cmds, nested)
+        assert s.reader.wanted == "preview:3" && (s.reader.reply is .None) == moved
+        assert s.sources.docs[0].can_save == !moved
+        assert s.sources.docs[0].changed && s.sources.docs[0].name == "小花.green.md"
+    }
+}

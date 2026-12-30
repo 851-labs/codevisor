@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util"
 import { projectDetails } from "./details.mjs"
 import { validId } from "./records.mjs"
 import { entryIdentity, listedChildren, renameEntry } from "./rename-entry.mjs"
+import { followPanes, registeredMoves } from "./rename-panes.mjs"
 import { workspaceFileOwner } from "./workspaces.mjs"
 
 const createEntry = {
@@ -51,10 +52,10 @@ export function createEntries({ inspector, info, routes, get, write, verifyTab }
     return parent.current()
   }
 
-  function owner(request, parent, operation, navigation) {
+  function owner(request, parent, operation, navigation, following) {
     try {
       if (offered.get(request.parent) !== parent) return undefined
-      const { source } = parent
+      const source = following?.get(parent.source.id)?.tab ?? parent.source
       const result = workspaceFileOwner(
         { info, verifyTab },
         navigation,
@@ -68,7 +69,17 @@ export function createEntries({ inspector, info, routes, get, write, verifyTab }
       }
       projectDetails(scope, navigation)
       const identity = ownership(navigation, result, source, operation.paths)
-      if (!current(parent)) return undefined
+      if (!identity || !current(parent)) return undefined
+      if (operation.move && !following) {
+        const moves = registeredMoves(
+          { info, routes, activeOwner },
+          source,
+          navigation,
+          operation.paths
+        )
+        if (!moves) return undefined
+        identity.moves = moves
+      }
       return identity
     } catch {
       return undefined
@@ -107,6 +118,7 @@ export function createEntries({ inspector, info, routes, get, write, verifyTab }
         const result = await publish(request, parent, operation, before)
         if (result.error) return failure(result.error)
         const receipt = { route, ticket, ok: true, entry: result.entry, status: action.status }
+        if (result.followed?.length) receipt.followed = result.followed
         receipts.set(receipt, { parent, request, identity: result.identity })
         return receipt
       } finally {
@@ -133,14 +145,32 @@ export function createEntries({ inspector, info, routes, get, write, verifyTab }
       const after = owner(request, parent, operation, await get("navigation"))
       if (!isDeepStrictEqual(before, after)) return uncertain
       if (!isDeepStrictEqual(identity, operation.identity())) return uncertain
+      let followed
       if (operation.move) {
+        const { moves, ...base } = before
+        const currentOwner = (navigation, following) =>
+          isDeepStrictEqual(base, owner(request, parent, operation, navigation, following)) &&
+          isDeepStrictEqual(identity, operation.identity())
+        if (
+          !(await followPanes(moves, operation, {
+            source: parent.source,
+            info,
+            get,
+            write,
+            currentOwner,
+            activeOwner
+          }))
+        )
+          return uncertain
         const commit = operation.move()
         if (!commit) return uncertain
-        commit()
+        const previews = commit()
+        followed = moves.map((item) => item.id)
+        for (const id of previews) if (id !== request.id) followed.push(id)
       }
       const entry = operation.target.entry()
       if (!entry) return uncertain
-      return { entry, identity }
+      return { entry, identity, followed }
     } catch {
       return uncertain
     }

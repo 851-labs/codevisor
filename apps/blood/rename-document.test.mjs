@@ -119,6 +119,7 @@ test(
     const result = await move(listing, "Docs", "Guides")
     assert.equal(result.create_status, "renamed")
     assert.equal(result.entries[0].id, parent)
+    assert.deepEqual(result.rename_routes, [file.id])
     assert.equal((await save(client, before)).ok, false)
     mkdirSync(from)
     const oldGrant = await client.open(

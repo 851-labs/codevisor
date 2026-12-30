@@ -23,6 +23,7 @@ export function treeActions({ inspector, info, routes }, get, write, verifyTab) 
         ok: result.ok,
         create_ticket: result.ticket,
         create_status: result.status,
+        rename_routes: result.followed,
         create_key: result.ok ? edits.grant(result) : undefined,
         entries: result.entry ? [result.entry] : []
       }
