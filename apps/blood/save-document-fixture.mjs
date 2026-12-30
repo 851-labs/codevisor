@@ -77,7 +77,7 @@ function fileEntry(path) {
   return { path, name: basename(path), isDirectory: false, isSymbolicLink: false }
 }
 
-function registerDocument(routes, path, puts, beforePut) {
+export function registerDocument(routes, path, puts, beforePut) {
   const endpoint = "/v1/fs/document?" + new URLSearchParams({ path })
   routes["GET " + endpoint] = () => snapshot(path)
   routes["PUT " + endpoint] = (body, context) => {

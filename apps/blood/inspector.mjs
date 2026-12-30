@@ -1,10 +1,11 @@
-import { createHmac, randomUUID } from "node:crypto"
+import { randomBytes } from "node:crypto"
 import { lstatSync, realpathSync } from "node:fs"
 import { dirname, join } from "node:path"
 
 import { documentReply, documentRequest, documentTab, localCheckout } from "./documents.mjs"
 import { galleryPage } from "./gallery.mjs"
 import { fileLinks } from "./links.mjs"
+import { under } from "./rename-panes.mjs"
 
 const nodeLimit = 4096
 
@@ -72,15 +73,18 @@ function folderIdentity(node) {
 
 export class Inspector {
   #nodes = new Map()
+  #sequence = 0
   #ids = new Map()
-  #documentKey = randomUUID()
+  #documents = new Map()
   #pending = new Map()
   #listings = new WeakMap()
 
   #observe
+  #forget
 
-  constructor(workspaces, routes, observe) {
+  constructor(workspaces, routes, observe, forget) {
     this.#observe = observe
+    this.#forget = forget
     this.register(workspaces, routes)
   }
 
@@ -105,8 +109,8 @@ export class Inspector {
     const key = this.#key(route, path, folder)
     const previous = this.#ids.get(key)
     if (previous) return previous
-    if (this.#nodes.size >= nodeLimit) return undefined
-    const id = (folder ? "tree:" : "preview:") + this.#nodes.size
+    if (this.#sequence >= nodeLimit) return undefined
+    const id = (folder ? "tree:" : "preview:") + this.#sequence++
     this.#nodes.set(id, { id, path, folder, source: route, root: route.root })
     this.#ids.set(key, id)
     return id
@@ -164,8 +168,11 @@ export class Inspector {
 
   #documentId(route, path) {
     const key = this.#key(route, path, false)
-    const digest = createHmac("sha256", this.#documentKey).update(key).digest("hex")
-    return "document:" + BigInt("0x" + digest).toString()
+    if (!this.#documents.has(key)) {
+      const digest = randomBytes(32).toString("hex")
+      this.#documents.set(key, "document:" + BigInt("0x" + digest).toString())
+    }
+    return this.#documents.get(key)
   }
 
   #resolve(id, routes) {
@@ -252,20 +259,93 @@ export class Inspector {
 
   creationParent(id, reply, routes) {
     const listing = this.#listings.get(reply)
-    if (!listing || listing.id !== id || this.#nodes.size >= nodeLimit) return undefined
+    if (!listing || listing.id !== id || this.#sequence >= nodeLimit) return undefined
     this.#listings.delete(reply)
     const node = this.#resolve(id, routes)
     const source = { ...node.source }
     const root = this.#ids.get(this.#key(source, node.root, true))
     if (!root || node.root !== source.root || !node.path.isWellFormed()) return undefined
 
-    const current = () => this.#nodes.size < nodeLimit && folderIdentity(node) === listing.identity
+    const current = () =>
+      this.#nodes.get(id) === node &&
+      this.#sequence < nodeLimit &&
+      folderIdentity(node) === listing.identity
     const target = (name, folder) => {
       if (!visibleName(name)) return undefined
       const path = join(node.path, name)
       const entry = () => this.#entry(source, { path, name, isDirectory: folder })
       return { path, entry }
     }
-    return { root, source, current, target }
+    const move = (from, to) => this.#previewMove(source, routes, from, to)
+    return { root, source, current, target, move }
+  }
+
+  #previewMove(source, routes, from, to) {
+    const owner = scope(source)
+    const changes = []
+    const obsolete = []
+    const registered = []
+    for (const route of routes.values()) {
+      if (!route.path || route.serverId !== source.serverId) continue
+      if (under(route.path, to)) return undefined
+      if (!under(route.path, from)) continue
+      if (scope(route) !== owner) return undefined
+      const path = to + route.path.slice(from.length)
+      const previous = this.#key(source, route.path, false)
+      const next = this.#key(source, path, false)
+      if (this.#documents.has(next)) return undefined
+      registered.push({ route, path, previous, next })
+    }
+    for (const node of this.#nodes.values()) {
+      if (node.source.serverId !== source.serverId) continue
+      if (under(node.path, to)) {
+        const key = this.#key(node.source, node.path, node.folder)
+        if (scope(node.source) !== owner || this.#documents.has(key)) return undefined
+        obsolete.push({ id: node.id, key })
+      }
+      if (!under(node.path, from)) continue
+      if (scope(node.source) !== owner) return undefined
+      const path = to + node.path.slice(from.length)
+      const previous = this.#key(source, node.path, node.folder)
+      const next = this.#key(source, path, node.folder)
+      if (this.#ids.get(previous) !== node.id) return undefined
+      changes.push({ node, path, previous, next })
+    }
+    if (!changes.length && !registered.length) return undefined
+    return () => {
+      for (const { id, key } of obsolete) {
+        this.#ids.delete(key)
+        this.#nodes.delete(id)
+        this.#pending.delete(id)
+        this.#forget?.(id)
+      }
+      for (const { route, path, previous, next } of registered) {
+        if (this.#documents.has(previous)) {
+          this.#documents.set(next, this.#documents.get(previous))
+          this.#documents.delete(previous)
+        }
+        if (this.#ids.get(previous) === route.id) {
+          this.#ids.delete(previous)
+          this.#ids.set(next, route.id)
+        }
+        this.#forget?.(route.id)
+        route.path = path
+        if (source.id === route.id) source.path = path
+        for (const node of this.#nodes.values())
+          if (node.source.id === route.id) node.source.path = path
+      }
+      for (const { node, path, previous, next } of changes) {
+        if (this.#documents.has(previous)) {
+          this.#documents.set(next, this.#documents.get(previous))
+          this.#documents.delete(previous)
+        }
+        this.#ids.delete(previous)
+        this.#ids.set(next, node.id)
+        this.#nodes.set(node.id, { ...node, path })
+        this.#pending.delete(node.id)
+        this.#forget?.(node.id)
+      }
+      return changes.filter(({ node }) => !node.folder).map(({ node }) => node.id)
+    }
   }
 }

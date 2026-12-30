@@ -156,6 +156,7 @@ namespace codevisor
     waiting: bool = false
     entries: Vec<Tab> = []
     create_key: str = ""
+    rename_routes: Vec<str> = []
     create_status: str = ""
     create_ticket: u64 = 0
     review: Option<GitReview> = .None
