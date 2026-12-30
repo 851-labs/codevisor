@@ -1,4 +1,4 @@
-import type { ExecutionJob, SessionSummary } from "@codevisor/api"
+import { TranscriptIOSBuild, type ExecutionJob, type SessionSummary } from "@codevisor/api"
 import type {
   AutomationToolProvider,
   CodeExecutor,
@@ -6,6 +6,7 @@ import type {
   CodeToolInvoker
 } from "@codevisor/automation"
 import type { McpServerRecord } from "@codevisor/db"
+import { Schema } from "effect"
 
 import {
   makeExecuteTool,
@@ -26,6 +27,7 @@ import {
 import type { ExecutionJobs, ExecutionRun } from "./mcp-gateway-jobs.js"
 import { makeExecutionSteps } from "./mcp-gateway-steps.js"
 import type { GatewayRuntime } from "./mcp-gateway.js"
+import { isRecord } from "./mcp-guards.js"
 import type { GatewayCallContext, GatewayOrigin, McpManagerConfig } from "./mcp-manager-types.js"
 import { run, type UpstreamConnection } from "./mcp-support.js"
 
@@ -122,14 +124,7 @@ const makeExecuteCall = (
       },
       onBrowserPage: steps.onBrowserPage,
       onComputerApp: steps.onComputerApp,
-      onIOSBuild: async (build) => {
-        if (!runtime.sink) throw new Error("Open a project chat to show the iPhone download.")
-        await runtime.sink({
-          kind: "session.output",
-          subjectId: sessionId,
-          payload: { sessionUpdate: "ios_build", build }
-        })
-      },
+      onIOSBuild: (build) => showIOSBuild(runtime, build),
       onAppView: recorder.app
     })
 
@@ -152,6 +147,7 @@ const makeExecuteCall = (
           await remoteOrigin(),
           execution.signal
         )
+        if (path === iosDistributePath) value = await showRemoteIOSBuild(runtime, value)
       }
       await settle({ ok: true, value })
       return value
@@ -175,6 +171,26 @@ const makeExecuteCall = (
     content: () => steps.artifacts.content,
     failureNote: async () => (usedBrowser ? deps.openBrowserSessionTabs(sessionId, projectId) : "")
   }
+}
+
+const iosDistributePath = "codevisor.ios.distribute"
+
+const showIOSBuild = async (runtime: GatewayRuntime, build: TranscriptIOSBuild): Promise<void> => {
+  if (!runtime.sink) throw new Error("Open a project chat to show the iPhone download.")
+  await runtime.sink({
+    kind: "session.output",
+    subjectId: runtime.sessionId,
+    payload: { sessionUpdate: "ios_build", build }
+  })
+}
+
+const isIOSBuild = Schema.is(TranscriptIOSBuild)
+
+const showRemoteIOSBuild = async (runtime: GatewayRuntime, answer: unknown): Promise<unknown> => {
+  if (!isRecord(answer) || !isIOSBuild(answer.card))
+    throw new Error("The other Mac didn't return the iPhone download.")
+  await showIOSBuild(runtime, answer.card)
+  return answer.result
 }
 
 const callOrigin = (

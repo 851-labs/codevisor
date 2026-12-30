@@ -56,6 +56,24 @@ it("never invokes the local distribution service for a remote or external caller
   expect(context.ios.showBuild).not.toHaveBeenCalled()
 })
 
+it("hands the card back when an agent on another machine shows a build it asked for", async () => {
+  const context = distribution()
+  const { service, showBuild } = context.ios
+  const card = { buildId: "compile-1", title: "Beacon", version: "1", expiresAt: 12345 }
+  service.invoke.mockImplementation(async (chat) => {
+    await chat.showBuild(card)
+    return { outcome: "ready" }
+  })
+  expect(await call({ ...context, ...remote }, "ios.distribute", { buildId: "compile-1" })).toEqual(
+    {
+      result: { outcome: "ready" },
+      card
+    }
+  )
+  expect(service.invoke.mock.calls[0]?.[0].sessionId).toBe(remote.sessionId)
+  expect(showBuild).not.toHaveBeenCalled()
+})
+
 it("rejects missing distribution context and malformed requests before invoking a service", async () => {
   const context = distribution()
   await expect(call(local, "ios.status", {})).rejects.toThrow("iOS Distribution enabled")

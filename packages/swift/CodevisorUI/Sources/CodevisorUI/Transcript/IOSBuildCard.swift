@@ -4,94 +4,47 @@ import SwiftUI
 
 public struct IOSBuildCard: View {
   let build: IOSBuild
-  let expires: Date
   let sessionId: UUID
-  let buildId: UUID
   let machineId: String
   let inBotConversation: Bool
 
-  @Environment(AppEnvironment.self) private var environment
-  @Environment(\.transcriptInvalidateRowMeasurement) private var invalidateRowMeasurement
   @ClientPreference(FeatureFlag.iosDistribution.preferenceKey, default: false) private var enabled
-  @State private var state: DownloadState = .idle
+  @State private var isExpired = false
 
-  private enum DownloadState: Equatable {
-    case idle
-    case preparing
-    case failed(String)
-    case expired
-  }
-
-  public init?(build: IOSBuild, sessionId: UUID, machineId: String, inBotConversation: Bool) {
-    guard let buildId = UUID(uuidString: build.buildId) else { return nil }
+  public init(build: IOSBuild, sessionId: UUID, machineId: String, inBotConversation: Bool) {
     self.build = build
-    expires = Date(timeIntervalSince1970: build.expiresAt / 1000)
-    self.sessionId = sessionId
-    self.buildId = buildId
-    self.machineId = machineId
+    self.sessionId = build.sessionId.flatMap(UUID.init(uuidString:)) ?? sessionId
+    self.machineId = build.machineId ?? machineId
     self.inBotConversation = inBotConversation
   }
 
   public var body: some View {
     if enabled {
+      card
+        .task(id: expires) {
+          let remaining = expires.timeIntervalSinceNow
+          if remaining > 0 { try? await Task.sleep(for: .seconds(remaining)) }
+          if !Task.isCancelled { isExpired = true }
+        }
+    }
+  }
+
+  private var expires: Date { Date(timeIntervalSince1970: build.expiresAt / 1000) }
+
+  @ViewBuilder
+  private var card: some View {
+    if isExpired {
       TranscriptActionCard(
-        name: build.title, summary: summary, inBotConversation: inBotConversation,
-        icon: AnyView(IOSBuildIcon(png: build.iconPNGBase64)),
-        accessory: accessory, perform: download
-      )
-      .onChange(of: state) { _, _ in invalidateRowMeasurement?() }
-      .task(id: expires) {
-        let remaining = expires.timeIntervalSinceNow
-        if remaining > 0 { try? await Task.sleep(for: .seconds(remaining)) }
-        if !Task.isCancelled { state = .expired }
-      }
+        name: build.title, summary: "Build expired. Ask for a new build.", inBotConversation: inBotConversation,
+        icon: AnyView(IOSBuildIcon(png: build.iconPNGBase64)), accessory: .unavailable, perform: {})
+    } else {
+      #if os(iOS)
+        IOSBuildDownloadCard(
+          build: build, sessionId: sessionId, machineId: machineId, inBotConversation: inBotConversation,
+          isExpired: $isExpired)
+      #else
+        IOSBuildHandoffCard(build: build, inBotConversation: inBotConversation)
+      #endif
     }
-  }
-
-  private var summary: String {
-    switch state {
-    case .idle: build.versionLabel
-    case .preparing: "Preparing download…"
-    case let .failed(message): message
-    case .expired: "Build expired. Ask for a new build."
-    }
-  }
-
-  private var accessory: PluginSetupCardAccessory.State {
-    switch state {
-    case .idle: .action("Download", isEnabled: true)
-    case .preparing: .working
-    case .failed: .action("Retry", isEnabled: true)
-    case .expired: .unavailable
-    }
-  }
-
-  private func download() {
-    guard state != .preparing, state != .expired else { return }
-    guard expires > Date() else {
-      state = .expired
-      return
-    }
-    state = .preparing
-    Task {
-      do {
-        let client = environment.machines.client(for: machineId)
-        let url = try await client.downloadIOSBuild(sessionId: sessionId, buildId: buildId)
-        guard enabled, state == .preparing else { return }
-        state = await openDownload(url) ? .idle : .failed("Couldn’t open the download.")
-      } catch let CodevisorServerClientError.httpStatus(status, _) where status == 404 || status == 410 {
-        state = .expired
-      } catch {
-        if state != .expired { state = .failed(error.localizedDescription) }
-      }
-    }
-  }
-
-  private func openDownload(_ url: URL) async -> Bool {
-    #if os(iOS)
-      await UIApplication.shared.open(url)
-    #else
-      NSWorkspace.shared.open(url.deletingLastPathComponent().appendingPathComponent("app.ipa"))
-    #endif
   }
 }

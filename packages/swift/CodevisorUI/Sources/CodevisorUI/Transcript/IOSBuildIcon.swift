@@ -4,7 +4,7 @@ import SwiftUI
 struct IOSBuildIcon: View {
   let png: String?
   @State private var image: CGImage?
-  private let side: CGFloat = 34
+  private let side = TranscriptInlineCardMetrics.iconSize
 
   var body: some View {
     Group {
@@ -38,7 +38,7 @@ struct IOSBuildIcon: View {
       source, 0,
       [
         kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceThumbnailMaxPixelSize: 102,
+        kCGImageSourceThumbnailMaxPixelSize: 120,
         kCGImageSourceShouldCacheImmediately: true,
       ] as CFDictionary)
   }

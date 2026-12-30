@@ -19,6 +19,15 @@ const machineRoster = {
   ]
 }
 
+export const remoteCard = {
+  buildId: "signed",
+  title: "Beacon",
+  version: "1",
+  expiresAt: 12345,
+  sessionId: "agent",
+  machineId: "mbp"
+}
+
 export const listenWithMachines = async (manager: McpManager): Promise<void> => {
   manager.setBaseUrl(
     await listen(
@@ -68,6 +77,8 @@ export const studioGateway = async () => {
           }
         )
       }
+      if (path === "codevisor.ios.distribute")
+        return { result: { outcome: "ready" }, card: remoteCard }
       return { built: true }
     }
   })

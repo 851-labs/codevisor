@@ -226,7 +226,9 @@ export const TranscriptIOSBuild = Schema.Struct({
   version: Schema.String,
   marketingVersion: Schema.optional(Schema.String),
   iconPNGBase64: Schema.optional(Schema.String),
-  expiresAt: Schema.Number
+  expiresAt: Schema.Number,
+  sessionId: Schema.optional(Schema.String),
+  machineId: Schema.optional(Schema.String)
 })
 export type TranscriptIOSBuild = typeof TranscriptIOSBuild.Type
 

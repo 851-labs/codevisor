@@ -4,10 +4,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
 
+import { remoteSessionKey } from "@codevisor/api"
 import type { IOSChat } from "@codevisor/automation"
 import { afterEach, expect, it, onTestFinished, vi } from "vitest"
 
 import { stringField } from "../unknown-values.js"
+import { makeBuildAudience } from "./build-audience.js"
 import { makeIOSService } from "./service.js"
 import { validateExport, verifyPackage } from "./verify-package.js"
 import { checkedProject } from "./xcode.js"
@@ -76,6 +78,8 @@ it("posts one nonblocking card and uploads only for a download from the originat
   const upload = vi.fn(async () => download)
   let enabled = true
   const service = makeIOSService({
+    machineId: "studio",
+    canShow: makeBuildAudience("studio", async () => ({})),
     enabled: async () => enabled,
     workspace: async () => root,
     phones: async () => [phone],
@@ -107,7 +111,9 @@ it("posts one nonblocking card and uploads only for a download from the originat
     version: "42",
     marketingVersion: "1.3",
     iconPNGBase64: "iVBORw==",
-    expiresAt: Date.now() + 30 * 60_000
+    expiresAt: Date.now() + 30 * 60_000,
+    sessionId: "chat",
+    machineId: "studio"
   })
   expect(sent).toMatchObject({ outcome: "ready" })
   expect(JSON.stringify(sent)).not.toContain("secret")
@@ -132,6 +138,52 @@ it("posts one nonblocking card and uploads only for a download from the originat
   enabled = true
   vi.setSystemTime(download.expiresAt)
   await expect(service.installation("chat", buildId)).rejects.toThrow("expired")
+})
+
+it("shows an agent's build in the chats that started it, on this Mac or another, and nowhere else", async () => {
+  const root = (await checkedProject(await workspace(), target.project, target.scheme)).root
+  const path = join(root, "App.ipa")
+  await writeFile(path, "PK")
+  const agents: Record<string, Awaited<ReturnType<Parameters<typeof makeBuildAudience>[1]>>> = {
+    helper: { createdByAgentId: "agent", createdByAgentMachineId: "studio" },
+    agent: { createdByAgentId: "bot", createdByAgentMachineId: "studio" },
+    bot: {},
+    away: { createdByAgentId: "bot", createdByAgentMachineId: "laptop" },
+    detached: { createdByAgentId: "bot", createdByAgentMachineId: "studio", isDetached: true }
+  }
+  const service = makeIOSService({
+    machineId: "studio",
+    canShow: makeBuildAudience("studio", async (id) => agents[id] ?? {}),
+    enabled: async () => true,
+    workspace: async () => root,
+    phones: async () => [phone],
+    signing: async () => ({ xcode: true, teamIds: [target.teamId] }),
+    archive: async () => ({ file: await open(path, "r"), size: 2, ...metadata }),
+    cloud: () => ({ check: async () => undefined, upload: vi.fn() })
+  })
+  const buildIn = async (sessionId: string) => {
+    const chat = { sessionId, showBuild: vi.fn<IOSChat["showBuild"]>() }
+    await service.invoke(chat, setup)
+    return stringField(await service.invoke(chat, { action: "build" }), "buildId")!
+  }
+  const cardsIn = async (sessionId: string, buildId: string) => {
+    const showBuild = vi.fn<IOSChat["showBuild"]>().mockResolvedValue(undefined)
+    await service.invoke({ sessionId, showBuild }, { action: "distribute", buildId })
+    return showBuild.mock.calls.map(([card]) => [card.sessionId, card.machineId])
+  }
+
+  const nested = await buildIn("helper")
+  expect(await cardsIn("bot", nested)).toEqual([["helper", "studio"]])
+  expect(await cardsIn("bot", nested)).toEqual([])
+  expect(await cardsIn("helper", nested)).toEqual([["helper", "studio"]])
+  await expect(cardsIn("stranger", nested)).rejects.toThrow("unavailable")
+  await expect(cardsIn(remoteSessionKey("laptop", "bot"), nested)).rejects.toThrow("unavailable")
+
+  const away = await buildIn("away")
+  expect(await cardsIn(remoteSessionKey("laptop", "bot"), away)).toEqual([["away", "studio"]])
+  await expect(cardsIn("bot", away)).rejects.toThrow("unavailable")
+
+  await expect(cardsIn("bot", await buildIn("detached"))).rejects.toThrow("unavailable")
 })
 
 it("checks the exported device list, entitlements, team, app and profile validity", () => {

@@ -61,6 +61,20 @@ describe("session event messages", () => {
     ])
   })
 
+  it("tells the creator which iPhone builds it can show in its own chat", () => {
+    const build = { buildId: "b1", title: "Beacon", version: "42", expiresAt: 1 }
+    const message = turnEndedMessage(target, {
+      stopReason: "end_turn",
+      finalText: "Built it.",
+      iosBuilds: [build]
+    })
+
+    expect(message.text).toContain(
+      'Built it.\n\niPhone build ready to download: "Beacon" (build 42).'
+    )
+    expect(message.text).toContain('ios.distribute({ buildId: "b1", machine })')
+  })
+
   it("reports a usage-limit pause instead of an empty final message", () => {
     const usageLimitDetail = "You've hit your session limit · resets 4:30pm."
     const empty = turnEndedMessage(target, {

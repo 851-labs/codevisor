@@ -58,6 +58,10 @@
         Label(title, systemImage: "checkmark")
           .font(.footnote.weight(.medium))
           .foregroundStyle(.secondary)
+      case let .symbol(name):
+        Image(systemName: name)
+          .foregroundStyle(.secondary)
+          .accessibilityHidden(true)
       case .unavailable:
         Text("Unavailable")
           .font(.footnote)

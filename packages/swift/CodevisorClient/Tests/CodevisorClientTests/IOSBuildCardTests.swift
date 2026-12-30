@@ -48,11 +48,35 @@ struct IOSBuildCardTests {
     #expect(message.turn.interactions.shownInTranscript == cards)
   }
 
+  @Test("Download opens the iOS installer for the build's manifest, not the web page")
+  func opensInstaller() async throws {
+    let transport = InstallTransport(response: #"{"url":"https://cloud.example/ios-install/abc123/install"}"#)
+    let client = CodevisorServerClient(config: .init(requestTransport: transport))
+
+    let installer = try await client.downloadIOSBuild(sessionId: UUID(), buildId: UUID())
+
+    #expect(
+      installer.absoluteString
+        == "itms-services://?action=download-manifest&url=https%3A%2F%2Fcloud.example%2Fios-install%2Fabc123%2Fmanifest.plist"
+    )
+  }
+
   @Test("A build with no marketing version or artwork still shows its build number")
   func buildNumberOnly() throws {
     let json = #"{"buildId":"65bbca17-1e91-4d78-a2c2-831b9e211249","title":"Beacon","version":"42","expiresAt":1}"#
     let build = try JSONDecoder().decode(IOSBuild.self, from: Data(json.utf8))
     #expect(build.versionLabel == "Build 42")
     #expect(build.iconPNGBase64 == nil)
+  }
+}
+
+private struct InstallTransport: ServerRequestTransport {
+  let response: String
+
+  func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    (
+      Data(response.utf8),
+      HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+    )
   }
 }

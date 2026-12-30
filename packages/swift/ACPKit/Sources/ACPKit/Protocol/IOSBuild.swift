@@ -7,6 +7,8 @@ public struct IOSBuild: Sendable, Codable, Equatable {
   public let marketingVersion: String?
   public let iconPNGBase64: String?
   public let expiresAt: Double
+  public let sessionId: String?
+  public let machineId: String?
 
   public var interactionId: String { "ios_build:" + buildId }
 

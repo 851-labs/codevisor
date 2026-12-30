@@ -9,6 +9,7 @@ const onMachineObjects = new Set(["files.read", "machines.list"])
 const onMachineObjectGroups = new Set(["shell", "clients"])
 const onWorkspaceGlobal = /^workspaces\.(mirror|archive_own$)/
 
+const machineIOSTools = new Set(["ios.distribute"])
 const chatGroups = new Set(["ios", "context", "events", "jobs", "messages", "bot"])
 const chatTools = new Set([
   "agents.subscribe",
@@ -31,6 +32,7 @@ const isTopLevel = (name: string): boolean =>
   !onWorkspaceGlobal.test(name)
 
 const scopeOf = (name: string): CodevisorToolScope => {
+  if (machineIOSTools.has(name)) return "machine"
   const group = groupOf(name)
   if (chatGroups.has(group) || chatTools.has(name)) return "chat"
   if (accountGroups.has(group) || isAccountPlugin(name)) return "account"

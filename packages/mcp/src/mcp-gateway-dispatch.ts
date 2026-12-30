@@ -228,13 +228,7 @@ export const makeGatewayDispatch = (deps: GatewayDispatchDeps) => {
         ...(onApp === undefined ? {} : { onApp })
       }
     } else if (provider.id === "codevisor" && toolName.startsWith("ios.")) {
-      if (
-        remote ||
-        isExternalClientKey(context.sessionId) ||
-        !context.onIOSBuild ||
-        !config.ios ||
-        !(await config.ios.enabled())
-      )
+      if (!canUseIOSTool(context, toolName, remote) || !config.ios || !(await config.ios.enabled()))
         throw new Error("iOS Distribution is unavailable in this chat.")
       providerContext = {
         ...callContext,
@@ -447,6 +441,15 @@ export const makeGatewayDispatch = (deps: GatewayDispatchDeps) => {
     invokeRemoteGatewayCall,
     newArtifactCollector
   }
+}
+
+const canUseIOSTool = (
+  context: AutomationCallContext,
+  toolName: string,
+  remote: GatewayOrigin | undefined
+): boolean => {
+  if (remote !== undefined) return toolName === "ios.distribute"
+  return !isExternalClientKey(context.sessionId) && context.onIOSBuild !== undefined
 }
 
 const localCallerTitle = (
