@@ -200,4 +200,5 @@ fn quoted_bubble(colors: Palette, mut v: ui.View<Msg>, line: Line, width: f32, r
             }
         }
     }
+    bind_message_menu(mut v, line.text, false)
 }

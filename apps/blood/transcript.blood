@@ -101,6 +101,7 @@ fn cached_answer(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: s
         answer_body(s, mut v, stream.blocks, width, route, owner, search, .Some(stamp), origin)
     } else if v.begin_memo("formatted", stamp) is .Some(group) {
         answer(s, mut v, line.text, width, route, owner, search, origin)
+        if !s.bots && !line.streaming && !line.notice { bind_message_menu(mut v, line.text, true) }
         v.end_memo(move group)
     }
 }
@@ -138,6 +139,7 @@ fn user_bubble(colors: Palette, mut v: ui.View<Msg>, prompt: str, width: f32, qu
             }
         }
     }
+    bind_message_menu(mut v, prompt, false)
 }
 
 fn turn_gap(lines: Vec<Line>, i: u64) -> f32 {
