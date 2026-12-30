@@ -1,0 +1,213 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum LinkIntent { InApp, External, Copy, More }
+
+struct WorkspaceLinkAction {
+    intent: LinkIntent
+    token: str
+    generation: u64
+}
+
+struct WorkspaceLinkState {
+    next: str = ""
+    pending: Option<WorkspaceLinkAction> = .None
+    address: str = ""
+    feedback: str = ""
+    failed: bool = false
+}
+
+fn cancel_workspace_link(mut p: FilesPanel) {
+    if p.links.pending is .Some { want(mut p, "") }
+    p.links.pending = .None
+    p.links.address = ""
+    p.links.feedback = ""
+    p.links.failed = false
+}
+
+priv fn workspace_link_index(p: FilesPanel, token: str) -> Option<u64> {
+    if !picture_key(token) { return .None }
+    for i in 0..p.gallery.len() {
+        let row = p.gallery[i]
+        if row.link_token == token && row.kind == "link" && row.id == "workspace-link:${token}" { return .Some(i) }
+    }
+    .None
+}
+
+priv fn workspace_link_available(s: State, intent: LinkIntent) -> bool {
+    if s.bots || s.demonstration || !s.settings.server.connected || !s.files_panel.visible ||
+        s.files_panel.section != .Links || !s.files_panel.root.starts_with("tree:") { return false }
+    let .Some(i) = s.workspace else { return false }
+    if i >= s.navigation.workspaces.len() || s.navigation.workspaces[i].archived { return false }
+    if intent == .InApp { return can_start_browser(s) && tab_available(s, .Tab) }
+    if intent == .External { return std.os.macos() && !browsing(s) && s.navigation.browser_access }
+    true
+}
+
+priv fn current_workspace_link(s: State, generation: u64, intent: LinkIntent) -> bool {
+    generation == s.generation && s.menu == .Closed && s.drawer != .Sidebar && !showing_picture(s) &&
+        s.closing is .None && s.settings.prompt == .None && s.link_target.is_empty() &&
+        s.draft_store.close is .None && workspace_link_available(s, intent)
+}
+
+fn workspace_link(mut s: State, generation: u64, token: str, intent: LinkIntent) {
+    let p = s.files_panel
+    if !current_workspace_link(s, generation, intent) || !p.read.wanted.is_empty() || p.read.pending || p.links.pending is .Some { return }
+    if intent == .More {
+        if token != p.links.next || !picture_key(token) { return }
+    } else if workspace_link_index(p, token) is .None { return }
+    let route = if intent == .More { "@links-more:${token}" } else { "@link-target:${token}" }
+    s.files_panel.links.pending = .Some(WorkspaceLinkAction { intent, generation, token: token.clone() })
+    s.files_panel.links.feedback = ""
+    s.files_panel.links.failed = false
+    want(mut s.files_panel, route)
+}
+
+priv fn same_site(origin: str, address: str) -> bool {
+    let skip = if origin.starts_with("https://") { 8u64 } else if origin.starts_with("http://") { 7u64 } else { return false }
+    if origin.len() <= skip || address.len() > 8192 || !address.starts_with("${origin}/") { return false }
+    for pos in skip..address.len() {
+        let ch = address.byte(pos)
+        if ch <= 32 || ch > 126 || ch == '\\' { return false }
+        if pos < origin.len() && (ch == '@' || ch == '/' || ch == '?' || ch == '#') { return false }
+    }
+    true
+}
+
+fn receive_workspace_link(mut p: FilesPanel) {
+    let .Some(reply) = p.read.reply else { return }
+    let .Some(action) = p.links.pending else { return }
+    if p.section != .Links { cancel_workspace_link(mut p); return }
+    if action.intent == .More {
+        if reply.route == "@links-more:${action.token}" && reply.ok && p.links.next == action.token &&
+            p.gallery.len() + reply.entries.len() <= 2048 {
+            for entry in reply.entries { p.gallery.push(entry.clone()) }
+            p.more = p.more || reply.truncated
+            p.links.next = reply.links_next.clone()
+        } else { p.failed = true }
+        p.links.pending = .None
+        return
+    }
+    if reply.route == "@link-target:${action.token}" && reply.ok && workspace_link_index(p, action.token) is .Some(i) &&
+        same_site(p.gallery[i].detail, reply.link_address) {
+        p.links.address = reply.link_address.clone()
+    } else {
+        p.links.failed = true
+        p.links.feedback = action.token.clone()
+        p.links.pending = .None
+    }
+}
+
+struct ResolvedWorkspaceLink {
+    intent: LinkIntent
+    token: str
+    address: str
+    origin: str
+    title: str
+}
+
+fn take_workspace_link(mut s: State) -> Option<ResolvedWorkspaceLink> {
+    let p = s.files_panel
+    let .Some(action) = p.links.pending else { return .None }
+    if action.intent == .More || p.links.address.is_empty() { return .None }
+    defer cancel_workspace_link(mut s.files_panel)
+    if !current_workspace_link(s, action.generation, action.intent) { return .None }
+    let .Some(i) = workspace_link_index(p, action.token) else { return .None }
+    let row = p.gallery[i]
+    if !same_site(row.detail, p.links.address) { return .None }
+    .Some(ResolvedWorkspaceLink {
+        intent: action.intent, token: action.token.clone(), origin: row.detail.clone(), title: row.title.clone(),
+        address: p.links.address.clone()
+    })
+}
+
+fn open_workspace_link(mut s: State, link: ResolvedWorkspaceLink) -> bool {
+    if link.intent != .InApp || !workspace_link_available(s, .InApp) || !same_site(link.origin, link.address) { return false }
+    let .Some(i) = s.workspace else { return false }
+    let w = s.navigation.workspaces[i]
+    let route = "browser:private:${s.generation + 1}"
+    if w.home is .Some(home) && home.id == route { return false }
+    for tab in w.tabs { if tab.id == route { return false } }
+    for closed in w.closed { if closed.tab.id == route { return false } }
+    let index = w.tabs.len()
+    let back = if s.tab is .Some(j) { w.tabs[j].id.clone() } else { "" }
+    let tab = Tab { id: route.clone(), kind: "browser", title: link.title.clone(), detail: link.origin.clone(),
+        return_to: move back, folder: s.files_panel.root.clone() }
+    if s.drawer == .Inspector { dismiss_drawer(mut s) }
+    if !html_preview_interactive(s) { return false }
+    s.navigation.workspaces[i].tabs.push(move tab)
+    show_workspace(mut s, i, .Some(index))
+    let generation = s.generation
+    open_browser(mut s, generation, route)
+    if !browser_open(s) { return false }
+    s.browser.link = link.address.clone()
+    true
+}
+
+fn finish_workspace_link(mut s: State, host: u64) -> bool needs { ui.WindowHost, ui.desktop.Host } {
+    if s.files_panel.links.address.is_empty() { return false }
+    let .Some(link) = take_workspace_link(mut s) else { return true }
+    let ok = match link.intent {
+        .Copy => ui.engine.host_clipboard_write(host, link.address)
+        .External => system_web_link(link.address)
+        .InApp => open_workspace_link(mut s, link)
+        .More => false
+    }
+    if !ok || link.intent == .Copy {
+        s.files_panel.links.failed = !ok
+        s.files_panel.links.feedback = link.token.clone()
+    }
+    true
+}
+
+priv fn link_msg(s: State, token: str, intent: LinkIntent) -> Msg {
+    .WorkspaceLink { generation: s.generation, token: token.clone(), intent }
+}
+
+fn workspace_link_row(s: State, entry: Tab, width: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let panel = s.files_panel
+    let links = panel.links
+    let token = entry.link_token
+    let busy = links.pending is .Some || panel.read.pending
+    let active = links.pending is .Some(action) && action.token == token
+    let feedback = links.feedback == token
+    let external = workspace_link_available(s, .External)
+    let open = workspace_link_available(s, .InApp)
+    let room = std.num.max(1.0, width - if external { 64.0 } else { 32.0 })
+    let failed = feedback && links.failed
+    let detail = if failed { "Link unavailable · Refresh to retry" } else if active { "Checking link…" }
+        else if feedback { "Link copied" } else { entry.detail.clone() }
+    v.row(entry.id, ui.Box { h: .Fixed(42.0), gap: 4.0, align: .Center }) { mut v =>
+        v.stack("site", ui.Box { w: .Fixed(room), h: .Fill }) { mut v =>
+            v.col("caption", ui.Box { h: .Fill, gap: 3.0, justify: .Center }) { mut v =>
+                compact(mut v, "title", entry.title, 13.0, ui.FACE_MEDIUM, room, c.body)
+                compact(mut v, "detail", detail, 11.0, ui.FACE_REGULAR, room, if failed { c.failure } else { c.secondary })
+            }
+            if open {
+                button_target(mut v, "Open ${entry.title} in Blood", link_msg(s, token, .InApp), .Some(c.label))
+                if busy { v.describe(ui.DISABLED, "") }
+            }
+        }
+        let copy = IconButton {
+            title: "Copy Link to ${entry.title}", glyph: if feedback && !failed { "checkmark" } else { "doc.on.doc" },
+            size: 28.0, face: 14.0, side: 18.0, color: c.secondary, feedback: .Some(c.label), enabled: !busy
+        }
+        icon_button(mut v, "copy", copy, link_msg(s, token, .Copy))
+        if external {
+            let system = IconButton {
+                title: "Open ${entry.title} in Default Browser", glyph: "globe",
+                size: 28.0, face: 15.0, side: 18.0, color: c.secondary, feedback: .Some(c.label), enabled: !busy
+            }
+            icon_button(mut v, "external", system, link_msg(s, token, .External))
+        }
+    }
+}
+
+fn workspace_link_footer(s: State, mut v: ui.View<Msg>) {
+    let p = s.files_panel
+    if p.links.next.is_empty() { return }
+    let busy = p.links.pending is .Some || p.read.pending
+    let caption = if p.links.pending is .Some(a) && a.intent == .More { "Loading…" }
+        else if p.failed { "Try Again" } else { "Load More Links" }
+    sheet_pill(s.colors, "next", caption, 144.0, .Cancel, !busy, link_msg(s, p.links.next, .More), mut v)
+}

@@ -1,0 +1,162 @@
+namespace codevisor
+
+const GUIDE_TOKEN: str = "93930ecd-2b4c-464f-8db7-b6d3ce9ca5b6"
+const GUIDE_NEXT: str = "3b8211b2-6f7f-4d66-b225-3aec0b45434a"
+const GUIDE_URL: str = "https://guide.example.test/maps/forest?trail=3#ridge"
+
+priv fn guide_tab(token: str) -> Tab {
+    Tab { id: "workspace-link:${token}", title: "Trail guide", detail: "https://guide.example.test", kind: "link", link_token: token.clone() }
+}
+
+priv fn guide_fixture() -> State {
+    let home = Tab { id: "chat", title: "Mountains", folder: "tree:1" }
+    let w = Workspace { id: "workspace", name: "Trails", project: "Guide", home: .Some(move home) }
+    let nav = Navigation { workspaces: [move w], connection: "interactive", browser_access: true }
+    let s = State { navigation: move nav, workspace: .Some(0), sidebar: false }
+    s.settings.server.connected = true
+    s.html.enabled = true
+    request(mut s)
+    show_section(mut s, .Links)
+    s.files_panel.read.reply = .Some(Reply { route: "links:tree:1", ok: true, entries: [guide_tab(GUIDE_TOKEN)], links_next: GUIDE_NEXT })
+    finish_files(mut s.files_panel)
+    assert s.files_panel.gallery.len() == 1
+    move s
+}
+
+priv fn guide_app(browse: bool = false) -> SidebarTest {
+    let app = SidebarTest { state: guide_fixture(), scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    if browse {
+        app.state.navigation.connection = "read-only"
+        app.state.navigation.browser_access = false
+    }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn guide_list() -> ui.Id {
+    content_id().child("inspector").child("links:tree:1")
+}
+
+priv fn guide_action(name: str) -> ui.Id {
+    guide_list().child("workspace-link:${GUIDE_TOKEN}").child(name).child("button")
+}
+
+priv fn receive_guide(mut s: State, address: str = GUIDE_URL) {
+    s.files_panel.read.reply = .Some(Reply { route: "@link-target:${GUIDE_TOKEN}", ok: true, link_address: address.clone() })
+    finish_files(mut s.files_panel)
+}
+
+test "workspace link site click opens the exact address once in a private tab" {
+    let app = guide_app()
+    let site = guide_action("site")
+    let copy = guide_action("copy")
+    let a = app.rect(site)
+    let b = app.rect(copy)
+    assert a.x + a.w <= b.x
+    app.press(site)
+    assert app.state.files_panel.read.wanted == "@link-target:${GUIDE_TOKEN}"
+    assert !browser_open(app.state)
+    receive_guide(mut app.state)
+    let .Some(link) = take_workspace_link(mut app.state) else { assert false; return }
+    assert link.address == GUIDE_URL && link.intent == .InApp
+    assert take_workspace_link(mut app.state) is .None
+    assert open_workspace_link(mut app.state, link)
+    assert browser_open(app.state) && app.state.browser.link == GUIDE_URL
+    let tab = app.state.navigation.workspaces[0].tabs[0]
+    assert tab.detail == "https://guide.example.test" && tab.link_token.is_empty() && tab.title == "Trail guide"
+    app.scene.invalidate()
+    app.redraw()
+    assert app.scene.surface(BROWSER_SLOT) is .Some(slot) && slot.visible
+    show_workspace(mut app.state, 0, .None)
+    assert app.state.browser.link.is_empty() && !browser_open(app.state)
+    assert app.state.files_panel.gallery.len() == 1
+}
+
+test "workspace link copy works while browsing and never opens a browser" {
+    let app = guide_app(true)
+    assert app.scene.rect_of(guide_action("site")) is .None
+    assert app.scene.rect_of(guide_action("external")) is .None
+    app.press(guide_action("copy"))
+    receive_guide(mut app.state)
+    let .Some(link) = take_workspace_link(mut app.state) else { assert false; return }
+    assert link.intent == .Copy && link.address == GUIDE_URL
+    assert !open_workspace_link(mut app.state, link) && !browser_open(app.state)
+    assert app.state.files_panel.links.address.is_empty() && app.state.reader.wanted == "chat"
+}
+
+test "workspace link external action requires a Mac and explicit interactive access" {
+    let app = guide_app()
+    let id = guide_action("external")
+    if !std.os.macos() { assert app.scene.rect_of(id) is .None; return }
+    let copy = app.rect(guide_action("copy"))
+    assert copy.x + copy.w <= app.rect(id).x
+    app.press(id)
+    receive_guide(mut app.state)
+    let .Some(link) = take_workspace_link(mut app.state) else { assert false; return }
+    assert link.intent == .External && link.address == GUIDE_URL && !browser_open(app.state)
+}
+
+test "workspace link pages append without moving or replacing earlier entries" {
+    let app = guide_app()
+    app.press(guide_list().child("next"))
+    let route = "@links-more:${GUIDE_NEXT}"
+    assert app.state.files_panel.read.wanted == route
+    app.state.files_panel.read.reply = .Some(Reply { route: route.clone(), ok: false })
+    finish_files(mut app.state.files_panel)
+    assert app.state.files_panel.failed && app.state.files_panel.links.next == GUIDE_NEXT
+    app.scene.invalidate()
+    app.redraw()
+    app.press(guide_list().child("next"))
+    app.state.files_panel.read.reply = .Some(Reply { route, ok: true, entries: [guide_tab(GUIDE_NEXT)] })
+    finish_files(mut app.state.files_panel)
+    assert app.state.files_panel.gallery.len() == 2 && !app.state.files_panel.failed
+    assert app.state.files_panel.gallery[0].link_token == GUIDE_TOKEN && app.state.files_panel.gallery[1].link_token == GUIDE_NEXT
+    assert app.state.files_panel.links.next.is_empty()
+}
+
+test "workspace link stale activation or a second click cannot replace an action" {
+    let s = guide_fixture()
+    let now = s.generation
+    workspace_link(mut s, now - 1, GUIDE_TOKEN, .Copy)
+    workspace_link(mut s, now, GUIDE_NEXT, .Copy)
+    workspace_link(mut s, now, GUIDE_TOKEN, .More)
+    assert s.files_panel.read.wanted.is_empty()
+    workspace_link(mut s, now, GUIDE_TOKEN, .Copy)
+    workspace_link(mut s, now, GUIDE_TOKEN, .InApp)
+    receive_guide(mut s)
+    assert take_workspace_link(mut s) is .Some(a) && a.intent == .Copy
+}
+
+test "workspace link stale replies cannot leave the current pane" {
+    for change in ["reload", "hidden", "section", "menu", "generation", "browser", "archive", "dismiss", "revoked", "read-only"] {
+        let s = guide_fixture()
+        let now = s.generation
+        workspace_link(mut s, now, GUIDE_TOKEN, .InApp)
+        if change == "section" { select_section(mut s.files_panel, .Media) }
+        if change == "hidden" { toggle_files(mut s) }
+        if change == "reload" { reload_files(mut s.files_panel) }
+        if change == "menu" { s.menu = .Commands }
+        if change == "generation" { s.generation += 1 }
+        if change == "browser" { s.html.enabled = false }
+        if change == "archive" { s.navigation.workspaces[0].archived = true }
+        if change == "dismiss" { request(mut s) }
+        if change == "revoked" { s.navigation.browser_access = false }
+        if change == "read-only" { s.navigation.connection = "read-only" }
+        receive_guide(mut s)
+        assert take_workspace_link(mut s) is .None && !browser_open(s)
+        assert s.files_panel.links.address.is_empty()
+    }
+}
+
+test "workspace link rejects invalid replies including a similar origin and credentials" {
+    for url in ["", "file:///tmp/example", "https://guide.example.test.evil/trail", "https://guide.example.test@other.test/",
+        "http://guide.example.test/path", "https://guide.example.test/abc\npath", "https://guide.example.test/a\\b"] {
+        let s = guide_fixture()
+        let now = s.generation
+        workspace_link(mut s, now, GUIDE_TOKEN, .Copy)
+        receive_guide(mut s, url)
+        assert take_workspace_link(mut s) is .None
+        assert s.files_panel.links.failed && s.files_panel.links.address.is_empty()
+    }
+}

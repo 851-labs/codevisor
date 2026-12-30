@@ -21,6 +21,7 @@ struct FilesPanel {
     strip: Option<StripPosition> = .None
     press: Option<StripPress> = .None
     gallery: Vec<Tab> = []
+    links: WorkspaceLinkState = WorkspaceLinkState {}
     more: bool = false
     visible: bool = false
     loaded: bool = false
@@ -59,6 +60,7 @@ fn want(mut p: FilesPanel, route: str) {
 
 fn sync_files(mut s: State) {
     clear_overview(mut s)
+    cancel_workspace_link(mut s.files_panel)
     let next = selected_root(s)
     let harness = inspector_chat(s) is .Some
     if next != s.files_panel.root {
@@ -81,6 +83,8 @@ fn sync_files(mut s: State) {
 
 fn reload_files(mut p: FilesPanel) {
     if !p.visible || p.root.is_empty() { return }
+    p.links = WorkspaceLinkState {}
+    if p.section == .Links { p.gallery = []; p.more = false }
     p.overview = OverviewPanel {}
     p.details = .None
     p.changes = ChangePanel {}
@@ -98,6 +102,7 @@ fn select_section(mut p: FilesPanel, section: Section) {
     if !p.visible { return }
     p.overview = OverviewPanel {}
     p.section = section
+    p.links = WorkspaceLinkState {}
     clear_tree_focus(mut p)
     p.gallery = []
     p.more = false
@@ -115,6 +120,7 @@ fn sync_inspector(mut s: State) {
     s.files_panel.visible = visible
     if !visible {
         clear_overview(mut s)
+        s.files_panel.links = WorkspaceLinkState {}
         s.files_panel.press = .None
         s.files_panel.details = .None
         s.files_panel.changes = ChangePanel {}
@@ -173,12 +179,15 @@ fn finish_files(mut p: FilesPanel) {
     if p.visible {
         if overview_query(reply.route) {
             receive_overview(mut p.overview, reply)
+        } else if reply.route.starts_with("@link-target:") || reply.route.starts_with("@links-more:") {
+            receive_workspace_link(mut p)
         } else if reply.route.starts_with("review:") {
             finish_changes(mut p, reply)
         } else if reply.ok && active_section(p) == .Info && reply.details is .Some(details) && !details.project.is_empty() {
             p.details = .Some(details.clone())
         } else if reply.ok && (p.section == .Media || p.section == .Links) {
             p.gallery = reply.entries.clone()
+            p.links.next = reply.links_next.clone()
             p.more = reply.truncated
         } else if reply.ok && active_section(p) == .Files {
             if reply.route == p.root {

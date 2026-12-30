@@ -162,6 +162,8 @@ namespace codevisor
     unchanged: bool = false
     waiting: bool = false
     entries: Vec<Tab> = []
+    links_next: str = ""
+    link_address: str = ""
     create_key: str = ""
     rename_routes: Vec<str> = []
     trashed_routes: Vec<str> = []

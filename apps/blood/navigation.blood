@@ -11,6 +11,7 @@ namespace codevisor
 @derive(std.Json) struct Tab {
     id: str
     title: str
+    link_token: str = ""
     harness: str = ""
     terminal_access: bool = false
     kind: str = "chat"

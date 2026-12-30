@@ -4,20 +4,22 @@ const BROWSER_SLOT: u32 = 3u32
 
 @derive(std.Json) struct BrowserStart {
     origin: str
+    link: str = ""
     marks: Vec<str>
 }
 
-priv fn browser_start(origin: str) -> str {
+priv fn browser_start(origin: str, link: str = "") -> str {
     let marks: Vec<str> = [
         mark_path("chevron.left"), mark_path("chevron.right"), mark_path("arrow.clockwise"),
         mark_path("arrow.right"), mark_path("magnifyingglass"), mark_path("xmark"), mark_path("xmark.circle.fill")
     ]
-    std.json.encode<BrowserStart>(BrowserStart { origin: origin.clone(), marks: move marks })
+    std.json.encode<BrowserStart>(BrowserStart { origin: origin.clone(), link: link.clone(), marks: move marks })
 }
 
 struct BrowserPane {
     visit: u64 = 0
     opening: str = ""
+    link: str = ""
     generation: u64 = 0
     attached: bool = false
     failed: bool = false
@@ -25,6 +27,7 @@ struct BrowserPane {
 
 fn BrowserPane.dismiss(mut browser: BrowserPane) {
     browser.opening = ""
+    browser.link = ""
     browser.failed = false
 }
 
@@ -89,7 +92,9 @@ fn sync_browser(mut s: State, window: ui.Window, scene: ui.Scene<Msg>) -> bool n
     let k = window.ui_scale()
     let geometry: [f32; 8] = [r.x * k, r.y * k, r.w * k, r.h * k, c.x * k, c.y * k, c.w * k, c.h * k]
     let visible = if slot.visible && html_preview_interactive(s) { 1u64 } else { 0u64 }
-    let launch = if s.browser.attached { "" } else { browser_start(s.navigation.workspaces[i].tabs[j].detail) }
+    let launch = if s.browser.attached && s.browser.link.is_empty() { "" }
+        else { browser_start(s.navigation.workspaces[i].tabs[j].detail, s.browser.link) }
+    s.browser.link = ""
     let status = HtmlHost.browser(host, s.browser.visit, std.bytes.of_str(launch), geometry, visible)
     if status == 1 {
         s.browser.attached = true

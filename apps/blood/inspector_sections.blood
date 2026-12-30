@@ -22,9 +22,11 @@ fn workspace_summary(s: State, width: f32, mut v: ui.View<Msg>) {
     }
 }
 
-fn gallery(colors: Palette, p: FilesPanel, width: f32, mut v: ui.View<Msg>) {
+fn gallery(s: State, width: f32, mut v: ui.View<Msg>) {
+    let colors = s.colors
+    let p = s.files_panel
     let media = p.section == .Media
-    if p.gallery.is_empty() {
+    if p.gallery.is_empty() && p.links.next.is_empty() {
         v.col("status", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 9.0 }) { mut v =>
             if !p.read.wanted.is_empty() {
                 label(mut v, "progress", "Loading…", 13.0, ui.FACE_REGULAR, colors.muted)
@@ -49,6 +51,10 @@ fn gallery(colors: Palette, p: FilesPanel, width: f32, mut v: ui.View<Msg>) {
     v.scroll("${name}:${p.root}", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
         for i in 0..p.gallery.len() {
             let entry = p.gallery[i]
+            if !media && !entry.link_token.is_empty() {
+                workspace_link_row(s, entry, width - 24.0, mut v)
+                continue
+            }
             v.row(entry.id, ui.Box { h: .Fixed(42.0), gap: 8.0, align: .Center }) { mut v =>
                 let glyph = if entry.kind == "link" { "link" } else if entry.kind == "video" { "video" } else { "photo" }
                 symbol(mut v, "symbol", glyph, 14.0, 20.0, colors.secondary)
@@ -58,6 +64,7 @@ fn gallery(colors: Palette, p: FilesPanel, width: f32, mut v: ui.View<Msg>) {
                 }
             }
         }
+        if !media { workspace_link_footer(s, mut v) }
         if p.more { label(mut v, "more", "Showing a partial preview", 12.0, ui.FACE_REGULAR, colors.secondary) }
     }
 }
