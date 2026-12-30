@@ -104,6 +104,7 @@ namespace codevisor
     sections: Vec<SidebarSection> = []
     section_order: Vec<str> = []
     section_revision: str = ""
+    sync_sidebar: bool = false
     section_error: bool = false
     has_sandbox_choices: bool = false
     symbol: str = "desktopcomputer"

@@ -4,6 +4,7 @@ import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 
 import { settingsPutPath } from "../settings-transport.mjs"
+import { sidebarRecords } from "../sidebar-replica.mjs"
 
 const generalMethods = new Set(["GET", "POST", "DELETE", "PATCH"])
 const headerNames = new Set(["accept", "content-type", "content-length"])
@@ -23,7 +24,7 @@ export async function fetch(input, options = {}) {
     url.pathname.startsWith("/v1/") &&
     !url.pathname.includes("//")
   const allowedMethod =
-    generalMethods.has(method) || (method === "PUT" && canonicalPutTarget(input, url, exact))
+    generalMethods.has(method) || (method === "PUT" && canonicalPutTarget(input, url, exact, body))
   const supported = local && allowedMethod && redirect === "error" && signal instanceof AbortSignal
   if (!supported) throw new Error("Unsupported local request")
   if (Object.keys(headers).some((key) => !headerNames.has(key.toLowerCase())))
@@ -76,13 +77,31 @@ export async function fetch(input, options = {}) {
   return response
 }
 
-function canonicalPutTarget(input, url, prefix) {
+function sidebarMerge(route, body) {
+  if (route !== "sync/client-preferences" && route !== "sync/workspace-sections") return false
+  if (typeof body !== "string" || Buffer.byteLength(body) > 900012) return false
+  try {
+    const doc = JSON.parse(body)
+    if (Object.keys(doc).length !== 1 || !Array.isArray(doc.entries) || !doc.entries.length)
+      return false
+    const namespace = route.slice(5)
+    const validated = sidebarRecords({ namespace, entries: doc.entries }, namespace)
+    return validated.entries.length === doc.entries.length
+  } catch {
+    return false
+  }
+}
+
+function canonicalPutTarget(input, url, prefix, body) {
   const route = url.pathname.slice("/v1/".length)
   const pane =
     /^workspaces\/[a-zA-Z0-9_-]{1,128}\/panes\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
   if (
     input === prefix + route &&
-    (route === "sync/bot-sections" || settingsPutPath(route) || pane.test(route))
+    (route === "sync/bot-sections" ||
+      sidebarMerge(route, body) ||
+      settingsPutPath(route) ||
+      pane.test(route))
   )
     return true
   const path = url.searchParams.get("path")

@@ -61,8 +61,8 @@ export function sectionPanel({ repo, info, navigation, view, sections, get }) {
     if (!get || !prefs || busy) return rejected
     busy = true
     try {
-      const request = parse(line, prefs.revision)
-      if (!request) return rejected
+      const request = sectionRequest(line, prefs.revision)
+      if (!request || request.action === "share" || request.action === "local") return rejected
       const expected = generation
       const listing = await get("navigation")
       if (expected !== generation) return rejected
@@ -105,7 +105,7 @@ export function sectionPanel({ repo, info, navigation, view, sections, get }) {
   return { project, change, register, remove, pinContext }
 }
 
-function parse(line, revision) {
+export function sectionRequest(line, revision) {
   if (typeof line !== "string" || line.length > 2048 || !line.startsWith(route + ":"))
     return undefined
   const payload = line.slice(route.length + 1)
@@ -123,10 +123,11 @@ function parse(line, revision) {
     if (!title.trim() || title.trim().length > 128 || /[\p{Cc}\p{Cs}]/u.test(title))
       return undefined
   } else if (title !== "") return undefined
-  return { action, key, workspace, anchor, title: title.trim() }
+  return { action, key, workspace, anchor, title: title.trim(), revision }
 }
 
 function validAction(action, key, workspace, anchor) {
+  if (action === "share" || action === "local") return !workspace && !key && !anchor
   if (workspace && !validId(workspace)) return false
   if (action === "create") return !key && !anchor
   if (!key) return false

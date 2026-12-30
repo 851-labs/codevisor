@@ -1,7 +1,7 @@
 namespace codevisor
 
 @derive(Copy, Eq) enum SidebarOperation {
-    NewSection, Rename, Up, Down, Delete, Assign, Pin, Unpin, RenameWorkspace, Archive, Restore, KeepTab, CloseTab, MarkRead, MarkUnread, Submenu
+    NewSection, ShareLayout, Rename, Up, Down, Delete, Assign, Pin, Unpin, RenameWorkspace, Archive, Restore, KeepTab, CloseTab, MarkRead, MarkUnread, Submenu
 }
 
 struct SidebarOption {
@@ -135,6 +135,15 @@ fn sidebar_options(s: State, page: SidebarPage) -> Vec<SidebarOption> {
         key: "properties", title: "Properties", glyph: "list.bullet"
         operation: .Submenu, child: .Properties
     })
+    if create && can_share_sidebar(s.navigation) {
+        let shared = shared_sections(s.navigation)
+        choices.push(SidebarOption {
+            key: if shared { "local" } else { "share" }
+            title: "Sync Pins and Sections", glyph: "arrow.left.arrow.right"
+            operation: .ShareLayout, checked: shared, divider: true
+            enabled: s.pin is .None && s.section.write is .None
+        })
+    }
     move choices
 }
 
@@ -158,6 +167,7 @@ fn choose_sidebar_option(mut s: State, page: SidebarPage, key: str, mut cmds: ui
         let heading = s.section.heading.clone()
         match item.operation {
             .NewSection | .Rename => edit_section(mut s, mut cmds)
+            .ShareLayout => queue_section(mut s, key, "", "", mut cmds)
             .Up | .Down | .Delete => queue_section(mut s, key, heading, "", mut cmds)
             .Assign => queue_section(mut s, "assign", key, "", mut cmds)
             .MarkRead | .MarkUnread | .Pin | .Unpin | .RenameWorkspace | .Archive | .Restore | .CloseTab | .KeepTab => {

@@ -137,7 +137,9 @@ priv fn confirmed_layout(nav: Navigation, change: SectionChange, reply: Reply) -
     if !reply.ok || reply.route != "@section" { return false }
     let .Some(layout) = reply.layout else { return false }
     if change.action == "create" {
-        if !reply.key.starts_with("section:local-") { return false }
+        if shared_sections(nav) {
+            if !synced_section_key(reply.key) { return false }
+        } else if !reply.key.starts_with("section:local-") { return false }
     } else if change.key != reply.key { return false }
     let index = custom_index(layout.sections, reply.key)
     let count = nav.sections.len()
@@ -187,6 +189,8 @@ fn section_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
         }
         if !s.section.roster.is_empty() {
             ok = apply_bot_section(mut s, change, reply)
+        } else if change.action == "share" || change.action == "local" {
+            ok = change_layout_source(mut s, change, reply)
         } else if confirmed_layout(s.navigation, change, reply) && reply.layout is .Some(layout) && s.navigation.section_revision == change.revision {
             ok = apply_sections(mut s, layout)
         }

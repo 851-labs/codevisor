@@ -62,7 +62,11 @@ async function outcome(options, target, check, receipt) {
     if (events === "incomplete") delivery = "incomplete"
     else if (events !== "complete") delivery = "unverified"
   }
-  return { delivery, target: updated, ...replace(id, listing, !archived) }
+  const clear = receipt && !archived && options.retire
+  const cleared = !clear || (await options.retire(updated))
+  const changes = replace(id, listing, !archived)
+  if (!cleared) changes.pinned = undefined
+  return { delivery, target: updated, ...changes }
 }
 
 export function workspaceArchive(options) {

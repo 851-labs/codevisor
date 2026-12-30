@@ -5,6 +5,7 @@ import { latestSyncTimestamp, nextSyncTimestamp } from "../../packages/sync/src/
 import { botLabel } from "./bot-roster.mjs"
 import { validId } from "./records.mjs"
 import { workspaceSections } from "./sections.mjs"
+import { workspacePositionBetween } from "./sidebar-positions.mjs"
 
 function check(condition) {
   if (!condition) throw new Error("Bot sections changed")
@@ -56,22 +57,9 @@ function layoutOf(directory) {
 }
 
 function between(lower, upper, id) {
-  if (lower && upper) check(lower < upper)
-  const start = lower ?? upper?.slice(0, 12) ?? "ffffffffffff"
-  let prefix = ""
-  for (let index = 0; index < 980; index++) {
-    const low = Number.parseInt(start[index] ?? "0", 16)
-    const high = upper?.[index] ? Number.parseInt(upper[index], 16) : 16
-    if (high - low > 1) {
-      const middle = Math.floor((low + high) / 2).toString(16)
-      const position = prefix + middle + "8" + id.replaceAll("-", "") + "8"
-      check(position.length <= 256 && (!lower || position > lower) && (!upper || position < upper))
-      return position
-    }
-    prefix += low.toString(16)
-    if (low < high) upper = undefined
-  }
-  throw new Error("No room between sections")
+  const position = workspacePositionBetween(lower, upper, id)
+  check(position && position.length <= 256)
+  return position
 }
 
 function headerChanges(request, offer) {

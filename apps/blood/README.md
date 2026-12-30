@@ -155,13 +155,13 @@ Go to Bot works from both Code and Bots, including bots in collapsed sections. F
 
 On macOS, right-click or Control-click a workspace, tab or empty area of the sidebar to open the system menu. Press Escape to return to your previous selection.
 
-Hover over a workspace to pin or unpin it, or right-click its row. Both actions are also available in Command-K for the current workspace. Blood picks up the server’s pins on launch. Your changes stay in Blood’s local profile and take precedence over that workspace’s synced preference. Unpinning with the button or menu returns a row to its original section. The active tab stays selected.
+Hover over a workspace to pin or unpin it, or right-click its row. Both actions are also available in Command-K for the current workspace. Blood picks up the server’s pins on launch. By default, Blood keeps your changes in your local profile and gives them precedence over that workspace’s synced preference. Unpinning with the button or menu returns a row to its original section. The active tab stays selected.
 
 Right-click an empty part of the workspace sidebar to create a section. Right-click a workspace and choose Move to Section to put it in an existing or new section, or choose No Section. Right-click a heading to rename, move or delete it. Deleting a section keeps its workspaces. A pinned workspace stays under Pinned until you unpin it.
 
-Drag a workspace onto a section heading or between workspaces. In interactive mode, drag within Pinned to reorder workspaces, drag another workspace into Pinned, or drag a pin out into a specific section. Blood remembers the order on this Mac. Drag a custom heading to move its section. Drag a tab within its workspace to reorder it for the current window. Split panes move together, and the active draft stays selected.
+Drag a workspace onto a section heading or between workspaces. In interactive mode, drag within Pinned to reorder workspaces, drag another workspace into Pinned, or drag a pin out into a specific section. Blood remembers the order on this Mac by default. Drag a custom heading to move its section. Drag a tab within its workspace to reorder it for the current window. Split panes move together, and the active draft stays selected.
 
-Blood reads the server’s section list on launch. In both `--worktree` and `--worktree --live`, these section edits stay in `tmp/blood/profile/workspace-sections.json` for this checkout. They do not change the server or other clients.
+In the installed Mac app’s interactive mode, right-click an empty area of the sidebar and choose **Sync Pins and Sections** to use Codevisor’s shared layout. Turning it on reads the latest pins and sections without uploading your private layout. Subsequent pin, membership, section and workspace order changes sync with other clients. Turn it off to return to your local choices. A move can update the order, section and pin separately. If a change fails, check the refreshed sidebar before retrying. In both `--worktree` and `--worktree --live`, these section edits stay in `tmp/blood/profile/workspace-sections.json` for this checkout. They do not change the server or other clients.
 
 With `--live`, right-click a workspace or a saved chat and choose **Mark as Read** or **Mark as Unread**. The workspace action applies to its displayed home chat. On Mac in interactive mode, you can also right-click a bot and change its read status without switching conversations. Blood automatically marks the selected chat or bot conversation as read once its latest messages are visible in the active window. Automatic reads skip bot threads, outstanding requests for input and unread errors. Mark as Unread holds until you leave the chat or a new update arrives. Read-only and worktree sessions never send automatic read receipts. Blood rechecks the chat and its unread state on the local worktree server before writing. If either has changed, reopen the menu to see the latest action. Marking a chat as read covers only the messages known when the menu opened.
 
@@ -308,7 +308,7 @@ In the text viewer, choose **Type a Line…** to pause output and edit one line 
 
 Choose **Send Key…** to pause output and send a single arrow key, Tab, Space, Backspace, Esc, Ctrl-C, Ctrl-D or Return. Select the button for the key you want to send. Ctrl-C can interrupt the running command. Ctrl-D can end the shell. Pressing Escape on your keyboard cancels the picker. Sending a key resumes output. If the terminal changes during review, Blood cancels the key press.
 
-Image markup, full Markdown and tool rendering, continuous synchronization and full Cloud account management are still missing.
+Some Markdown and tool views, continuous event streaming and fleet-wide Cloud controls remain incomplete.
 
 ## Mac app with local workspaces
 

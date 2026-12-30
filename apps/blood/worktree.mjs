@@ -86,9 +86,11 @@ async function openClient(
   if (!frame) view.inspect_activity = true
   view.has_sandbox_choices = profiles
   if (reportUpdates) view.has_updates = true
-  const { pins, groups } = prepareSidebar(
+  const write = worktreeWriter(record, live, stop, checkMachine)
+  const { pins, groups, mirror } = prepareSidebar(
     { repo: storage, info: after, navigation, view, get: frame ? undefined : checkedRead },
-    { preferences, roster, sections }
+    { preferences, roster, sections },
+    mode === "interactive" && live && !frame ? write : undefined
   )
   const documents = live
     ? workspaceDocuments({
@@ -132,7 +134,6 @@ async function openClient(
     return data
   }
   const checkedChat = chatReader(record, stop, checkMachine)
-  const write = worktreeWriter(record, live, stop, checkMachine)
   const post = live ? (path, body, validate) => write("POST", path, body, validate) : undefined
   const rename =
     live || frame
@@ -210,6 +211,7 @@ async function openClient(
     : watchSidebar({
         ...context,
         registry,
+        mirror,
         verifyTab,
         attentionPost: post,
         get: checkedRead
@@ -247,7 +249,7 @@ async function openClient(
       matchesAccount: defaults?.matches,
       get: checkedRead,
       retired: archives.routes,
-      archiveOptions: { rows: archiveRows, repo, write, evidence },
+      archiveOptions: { rows: archiveRows, repo, write, evidence, retire: mirror?.retire },
       post
     })
   }

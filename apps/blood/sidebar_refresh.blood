@@ -234,12 +234,13 @@ fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
                     }
                     s.pulse.failed = false
                     let added = sidebar_arrivals(mut s, reply)
-                    changed = changed || added
+                    let placed = follow_synced_sidebar(mut s, reply)
+                    changed = changed || added || placed
                     if changed && s.menu == .Commands {
                         let renamed = for observed in reply.sidebar {
                             if !observed.name.is_empty() { break true }
                         } else { false }
-                        if added || renamed { refresh_commands(mut s) }
+                        if added || renamed || placed { refresh_commands(mut s) }
                     }
                 }
             }
