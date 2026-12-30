@@ -1,0 +1,79 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum BotChoice { Edit, Fork, Archive, Restore }
+
+struct BotMenu {
+    x: f32
+    y: f32
+    list: str
+    id: str
+    generation: u64
+}
+
+struct BotIntent {
+    generation: u64
+    list: str
+    id: str
+    choice: BotChoice
+}
+
+fn bot_menu_allowed(s: State) -> bool {
+    s.bots && s.directory.phase == .Ready && !s.directory.identity.is_empty() && s.navigation.bot_edit &&
+        !s.demonstration && can_open_bot_form(s) && s.menu == .Closed && s.settings.prompt == .None &&
+        s.flight is .None && s.closing is .None && s.opening is .None && !s.preediting && !showing_picture(s)
+}
+
+fn bot_menu_choices(s: State, menu: BotMenu) -> Vec<BotChoice> {
+    if !bot_menu_allowed(s) || menu.generation != s.generation || menu.list != s.directory.identity { return [] }
+    let .Some(i) = bot_index(s.directory, menu.id) else { return [] }
+    if !bot_visible(s.directory, i) { return [] }
+    if s.directory.rows[i].archived { return [.Restore] }
+    [.Edit, .Fork, .Archive]
+}
+
+fn select_bot_choice(mut s: State, menu: BotMenu, index: u64, mut cmds: ui.Cmds<Msg>) {
+    let choices = bot_menu_choices(s, menu)
+    if index >= choices.len() { return }
+    let .Some(i) = bot_index(s.directory, menu.id) else { return }
+    choose_bot_home(mut s, i)
+    s.directory.intent = .Some(BotIntent {
+        generation: s.generation, list: menu.list.clone(), id: menu.id.clone(), choice: choices[index]
+    })
+    finish_bot_choice(mut s, mut cmds)
+}
+
+fn finish_bot_choice(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.directory.intent is .None { return }
+    if s.reader.pending || s.reader.reply is .None { return }
+    let .Some(intent) = std.mem.replace(mut s.directory.intent, .None) else { return }
+    if !bot_menu_allowed(s) || s.generation != intent.generation || intent.list != s.directory.identity ||
+        intent.id != s.directory.selected || !s.directory.thread.is_empty() { return }
+    if intent.choice == .Archive || intent.choice == .Restore {
+        let .Some(a) = bot_archive_target(s) else { return }
+        if a.id == intent.id && a.archived == (intent.choice == .Archive) {
+            begin_bot_archive(mut s, a.id, a.key, mut cmds)
+        }
+        return
+    }
+    let scope = bot_scope(s)
+    if scope.is_empty() { return }
+    begin_bot_edit(mut s, intent.generation, scope, mut cmds)
+    if s.menu == .BotEditor && s.bot_form.editing == intent.id {
+        s.bot_form.fork_after_open = intent.choice == .Fork
+    }
+}
+
+fn present_bot_menu(mut s: State, mut scene: ui.Scene<Msg>, host: u64, scale: f32,
+    requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) needs { SettingsHost } {
+    let .Some(menu) = std.mem.replace(mut s.directory.context, .None) else { return }
+    let data = native_bot_menu(bot_menu_choices(s, menu))
+    if data.is_empty() { return }
+    let selection = SettingsHost.sidebar(host, menu.x * scale, menu.y * scale, std.bytes.of_str(data))
+    if selection > 0 { scene.input_with(mut s, .Cancel, draw, on) }
+    if selection < 2 { return }
+    ui.dispatch_with(mut scene, mut s, .Poll, draw, |mut state, move _, move cmds| {
+        select_bot_choice(mut state, menu, selection - 2, mut cmds)
+        read_views(mut state, requests, replies, false, mut cmds)
+        move cmds
+    })
+}

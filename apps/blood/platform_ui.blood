@@ -74,3 +74,7 @@ fn restore_draft_selection(mut scene: ui.Scene<Msg>, id: ui.Id) -> bool {
 fn bind_message_menu(mut v: ui.View<Msg>, source: str, formatted: bool) {
     let _ = (v.scope_id(), source.len(), formatted)
 }
+
+fn bind_bot_menu(mut v: ui.View<Msg>, id: str, list: str, generation: u64) {
+    let _ = (v.scope_id(), id.len(), list.len(), generation)
+}

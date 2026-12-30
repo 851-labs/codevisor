@@ -51,6 +51,7 @@ fn load_bot_edit(mut s: State, reply: Reply, mut cmds: ui.Cmds<Msg>) -> bool {
     let .Some(art) = reply.artwork else { return false }
     if reply.selected_bot != s.bot_form.editing || !valid_name(reply.name) || reply.enabled != .Some(true) ||
         art.look.color.is_empty() || s.bot_form.scope != bot_scope(s) || !can_edit_bot(s) { return false }
+    s.bot_form.look = art.look.clone()
     s.bot_form.name.set(reply.name.clone())
     s.bot_form.name.read_only = false
     s.bot_form.original = .Some(BotProfile { name: reply.name.clone(), look: art.look.clone() })

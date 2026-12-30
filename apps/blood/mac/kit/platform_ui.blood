@@ -102,3 +102,14 @@ fn bind_message_menu(mut v: ui.View<Msg>, source: str, formatted: bool) {
     v.skip_tab()
     v.keep_focus()
 }
+
+fn bind_bot_menu(mut v: ui.View<Msg>, id: str, list: str, generation: u64) {
+    v.on_input(|move event| {
+        let right = event.kind is .Down { button: .Right, .. }
+        let alternate = event.mods.ctrl && event.kind is .Down { button: .Left, .. }
+        if !right && !alternate { return .Pass }
+        let x = event.rect.x + event.x
+        let y = event.rect.y + event.y
+        .Send(.Bot { action: .Menu { x, y, id: id.clone(), list: list.clone(), generation } })
+    })
+}

@@ -129,6 +129,8 @@ Press Command-K to search commands, workspaces and active local bots. Type a com
 
 Choose New Bot… in the command palette, or New Bot in Bots, to draft a local bot. The sidebar switches to Bots and restores the most recent available conversation. Cancel leaves you in Bots. Switch back to Code to resume your draft. Enter a name, select a model and adjust the settings it offers. Click the portrait to change the mascot. Done keeps the changes in the draft. Cancel returns to the previous look. With the default read-only connection, Create stays disabled and closing the form discards the draft.
 
+On Mac in an interactive session, right-click a bot in the sidebar to choose **Edit**, **Fork…** or **Archive**. An archived bot offers **Unarchive**. Choosing an action opens the conversation first. Forking and archiving still require review.
+
 In an interactive session, use **Edit Bot** in the toolbar of an active bot conversation. When the sidebar is hidden, click the bot’s portrait or name above the conversation. Rename the bot or click the portrait in the editor to change its color, headwear or eyewear. Done previews the new look. Save applies the changes. Renaming also updates the bot’s project, workspace and main chat. If the connection drops during Save, Check Again reads the profile without repeating the update.
 
 In **Edit Bot**, choose a model and adjust its available settings, such as reasoning effort. Changes apply immediately to the connected session, even if you cancel an unsaved rename or mascot change. If the change can’t be confirmed, **Reload** checks the current settings without sending the change again. Options require a verified local bot session with a connected agent and an empty prompt queue.

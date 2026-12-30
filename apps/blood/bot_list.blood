@@ -63,6 +63,7 @@ priv fn bot_list_row(s: State, i: u64, frame: BotPlacement, room: f32, mut v: ui
         return
     }
     v.on_click(.Bot { action: .Select { id: row.id.clone() } })
+    if bot_menu_allowed(s) { bind_bot_menu(mut v, row.id, s.directory.identity, s.generation) }
     let prefix = if unread { "Unread, " } else { "" }
     let archived = if row.archived { "Archived, " } else { "" }
     describe_choice(mut v, "${archived}${prefix}${row.name}, ${text}", current)

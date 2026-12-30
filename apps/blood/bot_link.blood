@@ -109,6 +109,10 @@ fn finish_bot_work(mut s: State, job: BotJob, move reply: Reply, mut cmds: ui.Cm
             s.bot_form.live = reply.enabled ?? false
             s.bot_form.artwork = move reply.artwork
             if s.bot_form.editing.is_empty() { queue_bot_step(mut s, .Poll, "poll") }
+            else if s.bot_form.fork_after_open {
+                s.bot_form.fork_after_open = false
+                begin_bot_fork(mut s)
+            }
         }
         .Artwork => {
             if !ok || reply.artwork is .None {

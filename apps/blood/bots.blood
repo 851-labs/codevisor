@@ -20,6 +20,7 @@ fn can_browse_bots(s: State) -> bool { s.demonstration || s.navigation.bot_acces
 }
 
 enum BotAction {
+    Menu { x: f32, y: f32, id: str, list: str, generation: u64 }
     Select { id: str }
     Step { next: bool }
     Toggle { section: str }
@@ -33,6 +34,8 @@ enum BotAction {
 @derive(Copy, Eq) enum BotPhase { Unavailable, Loading, Failed, Ready }
 
 struct BotList {
+    context: Option<BotMenu> = .None
+    intent: Option<BotIntent> = .None
     identity: str = ""
     phase: BotPhase = .Unavailable
     rows: Vec<BotRow> = []
@@ -190,6 +193,11 @@ priv fn refresh_bots(mut s: State) {
 
 fn bot_action(mut s: State, move action: BotAction) {
     if !s.bots || !can_browse_bots(s) || s.menu != .Closed { return }
+    if action is .Menu { x, y, id, list, generation } {
+        let menu = BotMenu { x, y, id: id.clone(), list: list.clone(), generation }
+        if !bot_menu_choices(s, menu).is_empty() { s.directory.context = .Some(move menu) }
+        return
+    }
     if action is .Reload { refresh_bots(mut s); return }
     if action is .ReloadAt { generation } {
         if generation == s.generation { refresh_bots(mut s) }
