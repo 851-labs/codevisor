@@ -112,9 +112,9 @@ fn skill_matches(skills: Vec<ComposerSkill>, p: Prompt, start: u64) -> Vec<u64> 
 priv fn skill_rank(search: PickerSearch, value: str) -> u64 {
     if search.key.is_empty() { return 0 }
     if !search.matches(value) { return 3 }
-    let n = search.key.len()
-    if n == value.len() { return 0 }
-    if n < value.len() && search.matches(value[0..n]) { return 1 }
+    let folded = PickerSearch.new(value)
+    if folded.key == search.key { return 0 }
+    if folded.key.starts_with(search.key) { return 1 }
     2
 }
 

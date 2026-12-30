@@ -50,7 +50,8 @@ fn launchable_prompt(field: Prompt, skill: bool = false) -> bool {
 }
 
 fn send_action(target: Option<u64>, field: Prompt, ticket: str, queue: bool = false) -> Msg {
-    .Submit { target, queue, revision: field.revision(), ticket: ticket.clone(), files: field.files.clone() }
+    let selection = ui.doc.Selection { anchor: field.selection.anchor, caret: field.selection.caret }
+    .Submit { target, queue, revision: field.revision(), ticket: ticket.clone(), files: field.files.clone(), selection: .Some(selection) }
 }
 
 fn unchanged_prompt(field: Prompt, revision: u64, files: Vec<str>) -> bool {
@@ -59,10 +60,15 @@ fn unchanged_prompt(field: Prompt, revision: u64, files: Vec<str>) -> bool {
     true
 }
 
-fn submit_prompt(mut s: State, target: Option<u64>, revision: u64, ticket: str, files: Vec<str>, mut cmds: ui.Cmds<Msg>, queue: bool = false) {
+fn submit_prompt(mut s: State, target: Option<u64>, revision: u64, ticket: str, files: Vec<str>, mut cmds: ui.Cmds<Msg>, queue: bool = false, selection: Option<ui.doc.Selection> = .None) {
     if browsing(s) { return }
     if target != s.active_draft || (target is .Some(i) && i >= s.drafts.len()) { return }
-    if !unchanged_prompt(launch_field(s, target), revision, files) { return }
+    let field = launch_field(s, target)
+    if !unchanged_prompt(field, revision, files) { return }
+    if selection is .Some(range) && (field.selection.anchor != range.anchor || field.selection.caret != range.caret) {
+        if launch_skill_menu(s, target, 400.0) is .Some { return }
+        if target is .Some(index) && skill_menu(s, index, 400.0) is .Some { return }
+    }
     if target is .Some(i) { send_draft(mut s, i, revision, ticket, mut cmds, queue) }
     else { start_chat(mut s, revision, ticket, mut cmds) }
 }

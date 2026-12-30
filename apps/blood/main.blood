@@ -80,7 +80,7 @@ enum Msg {
     MoreArchives
     Poll
     CheckChat { generation: u64 }
-    Submit { target: Option<u64>, revision: u64, ticket: str, files: Vec<str>, queue: bool = false }
+    Submit { target: Option<u64>, revision: u64, ticket: str, files: Vec<str>, queue: bool = false, selection: Option<ui.doc.Selection> = .None }
     RetryStart { ticket: str }
     RestoreStart { ticket: str }
     Recover { index: u64, ticket: str }
@@ -367,7 +367,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 }
             }
         }
-        .Submit { target, revision, ticket, files, queue } => submit_prompt(mut s, target, revision, ticket, files, mut cmds, queue)
+        .Submit { target, revision, ticket, files, queue, selection } => submit_prompt(mut s, target, revision, ticket, files, mut cmds, queue, selection)
         .RetryStart { ticket } => resume_start(mut s, ticket)
         .RestoreStart { ticket } => restore_start(mut s, ticket, mut cmds)
         .Recover { index, ticket } => recover_draft(mut s, index, ticket, mut cmds)
