@@ -11,6 +11,7 @@ struct NoticeState {
     status: u64 = 4
     check: u64 = 0
     clicks: u64 = 0
+    selected: Option<NoticeClick> = .None
     queued: Vec<ChatNotice> = []
 }
 
@@ -93,6 +94,31 @@ priv fn notification_settings_tick(mut s: State, now: u64) needs { SettingsHost 
 }
 
 struct NoticeTarget { owner: str, tab: Option<str>, title: str }
+struct NoticeClick { key: str, owner: str, tab: Option<str>, generation: u64 }
+
+priv fn current_notice(s: State, key: str) -> Option<NoticeTarget> {
+    if key.starts_with("bot:") { return bot_notice_target(s, key) }
+    notice_target(s.navigation, key)
+}
+
+fn select_notice(mut s: State, key: str) -> bool {
+    let .Some(target) = current_notice(s, key) else { return false }
+    s.settings.notices.selected = .Some(NoticeClick {
+        key: key.clone(), owner: target.owner.clone(), tab: target.tab.clone(), generation: s.generation
+    })
+    true
+}
+
+fn take_notice(mut s: State, scene: ui.Scene<Msg>) -> str {
+    if s.settings.notices.selected is .None || s.menu != .Closed || saving_workspace(s) ||
+        s.preediting || active_preedit(s, scene) || s.closing is .Some || s.opening is .Some ||
+        s.settings.prompt != .None || showing_picture(s) { return "" }
+    let .Some(click) = std.mem.replace(mut s.settings.notices.selected, .None) else { return "" }
+    if click.generation != s.generation { return "" }
+    let .Some(target) = current_notice(s, click.key) else { return "" }
+    if target.owner != click.owner || target.tab != click.tab { return "" }
+    click.key.clone()
+}
 
 fn notice_target(nav: Navigation, key: str) -> Option<NoticeTarget> {
     let target: Option<NoticeTarget> = .None
@@ -129,20 +155,26 @@ priv fn notify_chat(s: State, item: ChatNotice) needs { SettingsHost } {
 }
 
 fn notices_tick(mut s: State, mut scene: ui.Scene<Msg>, now: u64,
-    requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) needs { SettingsHost } {
+    requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, host: u64) needs { SettingsHost } {
     if !std.os.macos() || s.demonstration { return }
     notification_settings_tick(mut s, now)
     if !s.settings.notices.queued.is_empty() {
         let queue = std.mem.replace(mut s.settings.notices.queued, [])
         for item in queue { notify_chat(s, item) }
     }
-    if !notices_enabled(s) || now < s.settings.notices.clicks || s.menu != .Closed || saving_workspace(s) { return }
+    if !notices_enabled(s) { s.settings.notices.selected = .None; return }
+    if now < s.settings.notices.clicks { return }
     s.settings.notices.clicks = now + 300
-    let buffer = std.buf.filled<u8>(1024, 0u8)
-    let out = std.buf.slice_mut<u8>(mut buffer, 0, 1024)
-    let count = SettingsHost.notice_click(mut out)
-    if count == 0 || count > 1024 { return }
-    let key = std.bytes.to_str(out[0..count]) ?? ""
+    if s.settings.notices.selected is .None {
+        let buffer = std.buf.filled<u8>(1024, 0u8)
+        let out = std.buf.slice_mut<u8>(mut buffer, 0, 1024)
+        let count = SettingsHost.notice_click(mut out)
+        if count == 0 || count > 1024 { return }
+        if !select_notice(mut s, std.bytes.to_str(out[0..count]) ?? "") { return }
+        SettingsHost.reopen(host)
+    }
+    let key = take_notice(mut s, scene)
+    if key.is_empty() { return }
     ui.dispatch_with(mut scene, mut s, .Poll, draw, |mut state, move _, move cmds| {
         visit_notice(mut state, key, requests, replies, move cmds)
     })

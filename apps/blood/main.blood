@@ -448,7 +448,7 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     if !s.files_panel.root.is_empty() {
         v.key(.Char { ch: 'b' }, ui.Mods { cmd: true, opt: true }, .ToggleFiles)
     }
-    if !s.bots && !showing_picture(s) { document_close_key(s, mut v) }
+    if (!s.bots || std.os.macos()) && !showing_picture(s) { document_close_key(s, mut v) }
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Compose)
     if s.menu == .Closed { v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Commands { action: .Toggle }) }
     if s.menu == .Closed && !showing_picture(s) { v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Settings { action: .Open }) }

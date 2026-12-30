@@ -66,7 +66,7 @@ fn document_close_key(s: State, mut v: ui.View<Msg>) {
     if s.menu == .SidebarOptions && s.section.row is .Some(row) && row.close { return }
     if s.menu == .File || s.menu == .SidebarOptions {
         v.key(key, command, .Dismiss)
-    } else if s.workspace is .None {
+    } else if s.bots || s.workspace is .None {
         v.key(key, command, .CloseWindow)
     } else if s.workspace is .Some(i) && i < s.navigation.workspaces.len() {
         let w = s.navigation.workspaces[i]

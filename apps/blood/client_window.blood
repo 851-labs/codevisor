@@ -12,8 +12,9 @@ fn ClientSession.uses_reader(session: ClientSession, persist: bool) -> bool {
 
 fn run_client(move launch: Launch, session: ClientSession, capture: str, move existing: Option<ui.Window> = .None) -> u8 needs { SyntaxHost, ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host, std.sys.Threads, std.sys.Stdio } {
     let headless = !capture.is_empty()
-    let mode = if headless { ui.SurfaceMode.Headless { scale: .Scale1x } } else { workspace_mode() }
     let settings = initial_settings(launch.preferences, launch.preferences_error, launch.dark)
+    let hidden = std.os.macos() && settings.prefs.menu_bar
+    let mode = if headless { ui.SurfaceMode.Headless { scale: .Scale1x } } else { workspace_mode(hidden) }
     let dark = !headless && settings_appearance(settings, SystemAppearance.dark() == 1)
     let live = session == .Connected
     let sample = session == .Preview
@@ -62,6 +63,6 @@ fn run_client(move launch: Launch, session: ClientSession, capture: str, move ex
         if !window.screenshot(capture) { return 4u8 }
         return 0u8
     }
-    if prepared { window.set_visible(true) }
+    if prepared && !hidden { window.set_visible(true) }
     serve(mut window, mut scene, mut state, session)
 }

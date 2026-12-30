@@ -4,11 +4,24 @@ fn poll_editor_inputs(
     mut window: ui.Window, wait_ms: u64, mut events: [ui.engine.HostEvent],
     mut scene: ui.Scene<Msg>, mut state: State,
     on: |mut State, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { scene, on },
+    covered: bool = false,
 ) -> bool needs { ui.WindowHost } {
     let split_events = (std.os.macos() && state.reader.reply is .Some) || state.split is .Some || state.prompt_drag is .Some || !scene.slab.v.fields.is_empty() || scene.eph.preedit is .Some
     let alive = poll_composer_events(mut window, wait_ms, mut events, mut scene, mut state, draw, on, after_prompt_input, split_events, mark_prompt)
+    if alive && covered { dispatch_due(mut scene, mut state, ui.WindowHost.now_ns(), on) }
     if !alive { state.prompt_drag = .None }
     alive
+}
+
+fn dispatch_due(
+    mut scene: ui.Scene<Msg>, mut state: State, now: u64,
+    on: |mut State, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { scene, on },
+) {
+    if scene.later.is_empty() { return }
+    let due = for timer in scene.later {
+        if timer.due_ns <= now { break true }
+    } else { false }
+    if due { scene.input_with(mut state, .Tick { now_ns: std.num.max(now, scene.now_ns) }, draw, on) }
 }
 
 @derive(Copy) priv struct PromptInput {

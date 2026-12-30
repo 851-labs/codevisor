@@ -26,6 +26,10 @@ void codevisor_release_menu(uint64_t host) {
     (void)host;
 }
 
+void codevisor_reopen_main(uint64_t host) {
+    (void)host;
+}
+
 void codevisor_focus_after_settings(uint64_t host, uint64_t panel) {
     (void)host;
     (void)panel;

@@ -316,7 +316,9 @@ Use Command-comma or select Settings in the command palette. The separate window
 
 In the installed Mac app, **Open at login** opens Blood’s connection chooser when you sign in to macOS. It never chooses a connection mode for you. If macOS requires approval, select **Open Login Items…**. Development builds and the offline sample omit this setting.
 
-The theme and confirmation switches are local to Blood. On macOS you can also run in menu bar mode and open the relevant System Settings panes. Saved preferences live in `tmp/blood/profile/general-preferences.json` under this checkout. The client applies a change after the local writer confirms it.
+The theme and confirmation switches are local to Blood. The worktree reader saves them in `tmp/blood/profile/general-preferences.json`. The connected Mac client uses `~/Library/Application Support/Codevisor Blood/general-preferences.json`. Blood applies each change after saving it.
+
+On Mac, closing the main window keeps your session and edits open. Click the Dock icon or choose **Window → Show Codevisor Blood** to return. With **Menu bar mode** on, Blood starts with the main window hidden and keeps its Dock icon while you have a window open or minimized. Use the menu bar icon to reopen Blood or access Settings. Quit with Command-Q to end the session.
 
 The Mac app and the worktree reader load Settings from the connected machine. Command-R refreshes the current page. Read-only connections can inspect stored settings. To make changes, use **Connect and Allow Changes** or run a development worktree with `--live`. The offline sample keeps simulated changes in memory until you quit.
 
