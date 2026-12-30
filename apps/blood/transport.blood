@@ -419,21 +419,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
         }
         let queued = state.settings.write is .Some
         settings_poll(mut panel, mut state, host, mut events)
-        if !state.settings.server.flow.guide_link.is_empty() {
-            let address = std.mem.replace(mut state.settings.server.flow.guide_link, "")
-            if state.settings.visible && !state.settings.dismiss && !state.demonstration && !browsing(state) &&
-                state.navigation.settings_write && state.settings.history.current == .Plugins && !system_web_link(address) {
-                state.settings.server.flow.error = "Couldn’t open the setup page in your browser."
-                panel.scene.invalidate()
-            }
-        }
-        if state.settings.server.flow.terms {
-            state.settings.server.flow.terms = false
-            if !system_web_link("https://codevisor.dev/terms#plugins") {
-                state.settings.server.flow.error = "Open https://codevisor.dev/terms#plugins to read the plugin terms."
-                panel.scene.invalidate()
-            }
-        }
+        if open_settings_links(mut state) { panel.scene.invalidate() }
         if state.settings.server.flow.choosing {
             choose_clone_folder(mut state)
             SystemAppearance.file_panel_ended(host)

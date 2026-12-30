@@ -1,0 +1,119 @@
+namespace codevisor
+
+@derive(std.Json) struct SignInVisit {
+    visit: str
+    host: str
+}
+
+fn harness_auth_control(mut s: State, token: str, item: PageButton, confirmed: bool) {
+    if s.demonstration || s.settings.history.current != .Harnesses ||
+        s.navigation.connection != "interactive" || !s.navigation.settings_write || token.is_empty() ||
+        item.confirm.is_empty() || item.auth_cancel != item.writing ||
+        item.auth_cancel != item.auth_host.is_empty() { return }
+    if !confirmed {
+        s.settings.server.flow.ask = .Some(item.clone())
+        s.settings.scroll = .Some(.Start)
+        s.settings.revision += 1
+        return
+    }
+    let request = if item.auth_cancel {
+        for i in 0..s.settings.server.flow.editors.len() {
+            let _ = take_page_secret(mut s.settings.server.flow.editors[i])
+        }
+        std.json.encode<PageRequest>(PageRequest { tab: "harnesses", token: token.clone(), action: item.id, confirmed })
+    } else {
+        s.settings.server.flow.sign_in_host = item.auth_host.clone()
+        std.json.encode<SignInVisit>(SignInVisit { visit: token.clone(), host: item.auth_host.clone() })
+    }
+    s.settings.server.flow.ask = .None
+    s.settings.server.flow.error = ""
+    s.settings.server.flow.request = "@settings-panel:${request}"
+    s.settings.server.flow.writing = item.writing
+    s.settings.server.queued = true
+    s.settings.server.dispatch = true
+    s.settings.revision += 1
+}
+
+fn finish_harness_visit(mut settings: SettingsState, reply: Reply) {
+    let host = std.mem.replace(mut settings.server.flow.sign_in_host, "")
+    settings.server.flow.request = ""
+    settings.revision += 1
+    if !host.is_empty() && settings.visible && !settings.dismiss && settings.history.current == .Harnesses &&
+        settings.server.flow.page is .Some(page) && page.tab == "harnesses" && !page.token.is_empty() &&
+        reply.key == page.token && reply.ok && !reply.waiting && reply.route == "@settings-panel" &&
+        reply.auth_url.len() <= 8192 && reply.auth_url.starts_with("https://${host}/") && platform_web_page(reply.auth_url) {
+        for action in page.actions {
+            if action.auth_host == host {
+                settings.server.flow.sign_in_link = reply.auth_url.clone()
+                return
+            }
+        }
+    }
+    settings.server.flow.error = "Couldn’t open the sign-in page. Refresh Harnesses to check the connection."
+}
+
+fn take_sign_in_link(mut s: State) -> str {
+    let link = std.mem.replace(mut s.settings.server.flow.sign_in_link, "")
+    if link.is_empty() || !s.settings.visible || s.settings.dismiss || s.settings.history.current != .Harnesses ||
+        !s.navigation.settings_write || s.navigation.connection != "interactive" || s.demonstration { return "" }
+    move link
+}
+
+fn open_settings_links(mut state: State) -> bool needs { ui.desktop.Host } {
+    let changed = false
+    if !state.settings.server.flow.sign_in_link.is_empty() {
+        let link = take_sign_in_link(mut state)
+        if !link.is_empty() && !system_web_link(link) {
+            state.settings.server.flow.error = "Couldn’t open the sign-in page in your browser."
+            changed = true
+        }
+    }
+    if !state.settings.server.flow.guide_link.is_empty() {
+        let address = std.mem.replace(mut state.settings.server.flow.guide_link, "")
+        if state.settings.visible && !state.settings.dismiss && !state.demonstration && !browsing(state) &&
+            state.navigation.settings_write && state.settings.history.current == .Plugins && !system_web_link(address) {
+            state.settings.server.flow.error = "Couldn’t open the setup page in your browser."
+            changed = true
+        }
+    }
+    if state.settings.server.flow.terms {
+        state.settings.server.flow.terms = false
+        if !system_web_link("https://codevisor.dev/terms#plugins") {
+            state.settings.server.flow.error = "Open https://codevisor.dev/terms#plugins to read the plugin terms."
+            changed = true
+        }
+    }
+    changed
+}
+
+fn device_copy_target(page: SettingsPanel) -> FenceTarget {
+    let owner = ui.key("device-sign-in").child(page.token)
+    FenceTarget { owner, block: owner.child("user-code") }
+}
+
+fn device_copy_button(s: State, row: PageRow, mut v: ui.View<Msg>) {
+    let .Some(page) = s.settings.server.flow.page else { return }
+    if page.auth_pending && page.tab == "harnesses" {
+        settings_copy_button(s, device_copy_target(page), row.value, "Copy Device Code", mut v)
+    }
+}
+
+fn current_code_copy(s: State, msg: Msg) -> bool {
+    let .CopyFence { target, text } = msg else { return false }
+    if s.demonstration || !s.settings.visible || s.settings.dismiss || s.settings.history.current != .Harnesses ||
+        s.navigation.connection != "interactive" || !s.navigation.settings_write || !showing_settings_panel(s) ||
+        panel_locked(s.settings.server) || s.settings.server.flow.ask is .Some { return false }
+    let .Some(page) = s.settings.server.flow.page else { return false }
+    if page.tab != "harnesses" || !page.auth_pending || page.token.is_empty() || target != device_copy_target(page) ||
+        text.len() < 4 || text.len() > 16 { return false }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c != '-' && !std.text.is_ascii_digit(c) && (c < 'A' || c > 'Z') { return false }
+    }
+    for group in page.groups {
+        for row in group.rows {
+            if row.device_code && row.value == text { return true }
+        }
+    }
+    false
+}

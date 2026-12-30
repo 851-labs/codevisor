@@ -1,0 +1,145 @@
+namespace codevisor
+
+fn harness_signing_in(input: bool = false) -> State {
+    let s = State {}
+    s.settings.visible = true
+    s.settings.history.current = .Harnesses
+    s.settings.server.connected = true
+    s.settings.server.target = .Harnesses
+    s.navigation.connection = "interactive"
+    s.navigation.settings_write = true
+    let page = SettingsPanel {
+        tab: "harnesses", title: "Sign in to Example", token: "test-flow", watch_ms: 2000, auth_pending: true
+        actions: [
+            PageButton { id: 1, title: "Open Browser…", auth_host: "accounts.example.org", confirm: "Open accounts.example.org?" },
+            PageButton { id: 2, title: "Cancel Sign-In", auth_cancel: true, writing: true, confirm: "Cancel sign-in?" }
+        ]
+    }
+    if input {
+        page.watch_ms = 0
+        page.fields.push(PageField { key: "code", title: "Code", secret: true, required: true })
+    }
+    install_settings_panel(mut s.settings, move page)
+    move s
+}
+
+test "Settings sign-in watches only idle authorized interactive visits, pausing for confirmations and codes" {
+    let s = harness_signing_in()
+    s.navigation.connection = "read-only"
+    watch_settings(mut s, 1, true)
+    watch_settings(mut s, 2500, true)
+    assert !profile_queued(s)
+    s.navigation.connection = "interactive"
+    watch_settings(mut s, 3000, true)
+    watch_settings(mut s, 4999, true)
+    assert !profile_queued(s)
+    let generation = s.settings.server.flow.generation
+    run_panel_button(mut s, generation, 1, false)
+    watch_settings(mut s, 5001, true)
+    assert s.settings.server.flow.ask is .Some && !profile_queued(s)
+    s.settings.server.flow.ask = .None
+    watch_settings(mut s, 5200, false)
+    assert !profile_queued(s)
+    watch_settings(mut s, 5400, true)
+    assert s.settings.server.flow.watch.running && s.settings.server.queued
+    assert s.settings.server.flow.request.contains("test-flow")
+    let code = harness_signing_in(true)
+    assert !settings_watch_allowed(code.settings)
+}
+
+test "Settings sign-in can cancel without entering a required authorization code" {
+    let s = harness_signing_in(true)
+    let id = s.settings.server.flow.generation
+    run_panel_button(mut s, id, 2, true)
+    assert !profile_queued(s)
+    run_panel_button(mut s, id, 2, false)
+    assert s.settings.server.flow.ask is .Some && !profile_queued(s)
+    run_panel_button(mut s, id, 2, true)
+    assert s.settings.server.flow.writing && s.settings.server.queued
+    assert s.settings.server.flow.request.contains("test-flow")
+    assert !s.settings.server.flow.request.contains("code")
+    assert s.settings.server.flow.ask is .None
+}
+
+test "Settings sign-in refuses visits in preview and after permission or generation changes" {
+    let s = harness_signing_in()
+    let id = s.settings.server.flow.generation
+    run_panel_button(mut s, id - 1, 1, false)
+    assert s.settings.server.flow.ask is .None
+    s.demonstration = true
+    run_panel_button(mut s, id, 1, false)
+    s.demonstration = false
+    s.navigation.settings_write = false
+    run_panel_button(mut s, id, 1, false)
+    s.navigation.settings_write = true
+    s.navigation.connection = "read-only"
+    run_panel_button(mut s, id, 1, false)
+    assert s.settings.server.flow.ask is .None && !profile_queued(s)
+    s.navigation.connection = "interactive"
+    run_panel_button(mut s, id, 1, false)
+    s.navigation.settings_write = false
+    run_panel_button(mut s, id, 1, true)
+    assert s.settings.server.flow.sign_in_host.is_empty()
+    assert !profile_queued(s)
+}
+
+fn approve_example_visit(mut s: State) {
+    let id = s.settings.server.flow.generation
+    run_panel_button(mut s, id, 1, false)
+    assert s.settings.server.flow.ask is .Some
+    run_panel_button(mut s, id, 1, true)
+    assert s.settings.server.flow.request.contains("accounts.example.org")
+    assert s.settings.server.flow.request.contains("visit")
+    assert !s.settings.server.flow.request.contains("code")
+    assert s.settings.server.queued && !s.settings.server.flow.writing
+    s.settings.server.queued = false
+}
+
+test "Settings sign-in ignores mismatched, non-HTTPS and retired browser handoffs" {
+    for url in ["https://accounts.example.org.evil.test/login", "https://accounts.example.org@other.test/", "http://accounts.example.org/"] {
+        let s = harness_signing_in()
+        approve_example_visit(mut s)
+        let reply = Reply { ok: true, key: "test-flow", route: "@settings-panel", auth_url: url.clone() }
+        let cmds = ui.Cmds.new<Msg>()
+        panel_result(mut s.settings, move reply, mut cmds)
+        assert take_sign_in_link(mut s).is_empty() && !s.settings.server.flow.error.is_empty()
+    }
+    let s = harness_signing_in()
+    approve_example_visit(mut s)
+    let late = Reply { ok: true, key: "older", route: "@settings-panel", auth_url: "https://accounts.example.org/" }
+    let cmds = ui.Cmds.new<Msg>()
+    panel_result(mut s.settings, move late, mut cmds)
+    assert s.settings.server.flow.sign_in_host.is_empty() && take_sign_in_link(mut s).is_empty()
+}
+
+test "Settings copies a verified device code only from the current sign-in page" {
+    let s = harness_signing_in()
+    let .Some(current) = s.settings.server.flow.page else { assert false; return }
+    let page = current.clone()
+    page.groups.push(PageGroup { rows: [PageRow { title: "Code", symbol: "", value: "DEMO-1234", device_code: true }] })
+    let target = device_copy_target(page)
+    install_settings_panel(mut s.settings, page.clone())
+    let scene = ui.Scene.new<Msg>(900.0, 612.0)
+    settings_nav_render(s, mut scene)
+    let generation = s.settings.server.flow.generation
+    let root = settings_detail().child("scroll").child("form").child("panel-${generation}")
+    let row = root.child("section-0").child("rows").child("row-0")
+    let id = row.child("main").child("copy").child("button")
+    assert scene.a11y.speak(id).contains("Copy Device Code")
+    scene.input_with(mut s, .Activate { id }, settings_draw, |mut state, move message, move cmds| {
+        assert current_code_copy(state, message)
+        assert copy_text(message) == "DEMO-1234"
+        copy_result(mut state.settings.copies, message, true, mut cmds)
+        move cmds
+    })
+    assert copied_index(s.settings.copies, target) is .Some
+    let msg = Msg.CopyFence { target, text: "DEMO-1234" }
+    assert !current_code_copy(s, .CopyFence { target, text: "OTHER-1234" })
+    s.navigation.settings_write = false
+    assert !current_code_copy(s, msg)
+    s.navigation.settings_write = true
+    assert current_code_copy(s, msg)
+    page.token = "another-flow"
+    install_settings_panel(mut s.settings, move page)
+    assert !current_code_copy(s, msg)
+}

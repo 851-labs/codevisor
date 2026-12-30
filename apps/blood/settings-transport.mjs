@@ -15,6 +15,7 @@ import { catalogReadKind } from "./settings-plugin-catalog.mjs"
 import { privacyPanel } from "./settings-privacy.mjs"
 import { sandboxesPanel } from "./settings-sandboxes.mjs"
 import { settingsService } from "./settings-service.mjs"
+import { providerStatus, signInWrite } from "./settings-sign-in.mjs"
 import { skillsPanel } from "./settings-skills.mjs"
 import { updatesPanel } from "./settings-updates.mjs"
 import { voicePanel } from "./settings-voice.mjs"
@@ -147,6 +148,7 @@ const confirmationScope = new AsyncLocalStorage()
 export function settingsTransport(options) {
   const { mode, live, manageHarnesses, checkedRead, info, refresh, signal } = options
   const installed = mode === "interactive"
+  const authAvailable = installed && process.platform === "darwin" && info?.platform === "darwin"
   const editable = installed || (mode === undefined && live === true)
   const management = installed || (editable && manageHarnesses === true)
   const allowed = [...reads]
@@ -158,7 +160,11 @@ export function settingsTransport(options) {
     const catalog =
       kind === "catalog" ||
       (kind === "sign-in" && editable && confirmationScope.getStore() === true)
-    if (!catalog && !allowed.some((pattern) => matches(pattern, path)))
+    if (
+      !catalog &&
+      !(authAvailable && providerStatus(path)) &&
+      !allowed.some((pattern) => matches(pattern, path))
+    )
       throw new Error("Invalid settings read")
     return checkedRead(path, undefined, readSettings)
   }
@@ -172,7 +178,8 @@ export function settingsTransport(options) {
       refresh,
       audioPlayback: process.platform === "darwin",
       secureFields: process.platform === "darwin",
-      write: settingsWriter(options, management)
+      authAvailable,
+      write: settingsWriter(options, management, authAvailable)
     }
   const manage = management ? context : readOnly
   const panels = settingsService(
@@ -255,7 +262,7 @@ async function readSettings(port, path, stop) {
   return confirmation(response, 200, limit)
 }
 
-function settingsWriter({ record, checkMachine, signal: stop, mode }, management) {
+function settingsWriter({ record, checkMachine, signal: stop, mode }, management, authAvailable) {
   function permitted(method, path, status) {
     if (method === "PATCH" && matches("mcps/:id", path) && confirmationScope.getStore() !== true)
       return false
@@ -286,6 +293,8 @@ function settingsWriter({ record, checkMachine, signal: stop, mode }, management
     const accepts = ([verb, pattern, code]) =>
       method === verb && status === code && matches(pattern, path)
     if (changes.some(accepts)) return true
+    if (authAvailable && signInWrite(method, path, status, confirmationScope.getStore() === true))
+      return true
     if (!management || !managementChanges.some(accepts)) return false
     return mode !== "interactive" || confirmationScope.getStore() === true
   }
@@ -325,6 +334,12 @@ function jsonPayload(method, path, body) {
     (method === "POST" &&
       (path.endsWith("/oauth-disconnect") || path.includes("/oauth-start?ticket=")))
   if (empty && body === undefined) return {}
+  if (
+    body === undefined &&
+    method === "POST" &&
+    /^harnesses\/[^/]+\/accounts\/[^/]+\/(?:auth\/probe|logout)$/.test(path)
+  )
+    return {}
   if (body === undefined && /^harnesses\/[^/]+\/update$/.test(path)) return {}
   if (empty || !body || typeof body !== "object" || Array.isArray(body))
     throw new Error("Invalid settings body")

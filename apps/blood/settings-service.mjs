@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
+
+import { signInPage } from "./settings-sign-in.mjs"
 
 const route = "@settings-panel"
 const capacity = 900 * 1024
@@ -55,7 +58,7 @@ function pageFields(inputs, secureFields) {
   })
 }
 
-function prepare(tab, page, editable, secureFields) {
+function prepare(tab, page, editable, secureFields, authEnabled) {
   const commands = new Map()
   let index = 0
   function actions(values, max) {
@@ -72,6 +75,9 @@ function prepare(tab, page, editable, secureFields) {
       if (destructive && (!writing || !confirm.trim())) invalid()
       const disabled = button.disabled === true || (writing && !editable)
       const login = button.pluginLogin === true
+      const cancel = button.authCancel === true
+      if (cancel && (page.authPending !== true || !writing || !confirm || tab !== "harnesses"))
+        invalid()
       const provider = button.provider
       if (
         provider !== undefined &&
@@ -121,6 +127,7 @@ function prepare(tab, page, editable, secureFields) {
           perform: writing ? button.change : button.run,
           writing,
           confirm,
+          cancel,
           login,
           provider
         })
@@ -131,6 +138,7 @@ function prepare(tab, page, editable, secureFields) {
         confirm,
         destructive,
         disabled,
+        ...(cancel && { auth_cancel: true }),
         ...(login && { plugin_login: true }),
         ...(provider && { cloud_provider: provider }),
         ...(writing && { writing })
@@ -172,7 +180,9 @@ function prepare(tab, page, editable, secureFields) {
   }
   if ((tab === "developer" || tab === "privacy") && page.voice_enabled === true)
     panel.voice_enabled = true
+  const signIn = signInPage(page, panel, editable && secureFields && authEnabled, index)
   if (Buffer.byteLength(JSON.stringify(panel)) > capacity) invalid()
+  if (signIn) return { panel, commands, ...signIn }
   if (page.browser !== undefined) {
     if (
       tab !== "account" ||
@@ -231,8 +241,20 @@ function formValues(fields, entries, validate) {
 
 export function settingsService(factories, context) {
   const editable = typeof context.write === "function"
+  const secure = context.secureFields === true
+  const auth = context.authAvailable === true
   let current
   let job
+  let pending
+
+  function retainSignIn(task, operation, prior) {
+    const latest = operation.then(() => {
+      const entry = task.result ?? (task.unchanged ? prior : undefined)
+      if (pending === latest && !entry?.pending) pending = undefined
+      return entry
+    })
+    pending = latest
+  }
 
   function start(input) {
     const { token, action, confirmed, fields } = input
@@ -269,25 +291,42 @@ export function settingsService(factories, context) {
         return no
       if (token === "") {
         if (action !== 0 || confirmed || fields.length) return no
+        if (tab === "harnesses" && pending) {
+          const key = randomUUID()
+          const task = { key }
+          job = task
+          current = undefined
+          pending.then((entry) => {
+            if (!entry) task.failed = true
+            else task.result = { ...entry, panel: { ...entry.panel, token: randomUUID() } }
+          })
+          return { route, ok: true, waiting: true, key }
+        }
         invoke = () => factories[tab](context)
       } else {
+        if (current?.pending && job) return no
         if (current?.panel.token !== token || current.panel.tab !== tab) return no
         const command = current.commands.get(action)
         if (!command || !!command.confirm !== confirmed || (command.writing && !editable)) return no
-        const values = formValues(current.panel.fields, fields, command.writing)
+        if (command.cancel && fields.length) return no
+        const values =
+          command.cancel || (action === 0 && fields.length === 0)
+            ? {}
+            : formValues(current.panel.fields, fields, command.writing)
         writing = command.writing
         login = command.login
         provider = command.provider
         invoke = () => command.perform(values)
       }
     }
+    const signIn = tab === "harnesses" && (current?.pending || writing)
     current = undefined
     const task = { key: randomUUID(), writing }
     job = task
-    Promise.resolve()
+    const work = Promise.resolve()
       .then(invoke)
       .then((page) => {
-        const result = prepare(tab, page, editable, context.secureFields === true)
+        const prepared = prepare(tab, page, editable, secure, auth)
         if (page.browser !== undefined) {
           if (
             !provider ||
@@ -316,14 +355,16 @@ export function settingsService(factories, context) {
         if (page.voice_clip !== undefined) {
           if (tab !== "voice" || !writing || !confirmed || !context.audioPlayback) invalid()
           task.clip = text(page.voice_clip, 960060, true)
-          if (Buffer.byteLength(JSON.stringify(result.panel)) + task.clip.length > 1020 * 1024)
+          if (Buffer.byteLength(JSON.stringify(prepared.panel)) + task.clip.length > 1020 * 1024)
             invalid()
         }
-        task.result = result
+        task.result = prepared
+        if (prepared.pending && !signIn && job === task) pending = Promise.resolve(prepared)
       })
       .catch(() => {
         task.failed = true
       })
+    if (signIn) retainSignIn(task, work)
     return { route, ok: true, waiting: true, key: task.key }
   }
 
@@ -335,10 +376,11 @@ export function settingsService(factories, context) {
       input.watch !== current.panel.token
     )
       return no
-    const { observe, panel } = current
+    const prior = current
+    const { observe, panel } = prior
     const task = { key: randomUUID(), writing: false }
     job = task
-    Promise.resolve()
+    const work = Promise.resolve()
       .then(observe)
       .then((page) => {
         if (page === undefined) task.unchanged = true
@@ -348,19 +390,31 @@ export function settingsService(factories, context) {
             panel.tab,
             page,
             editable,
-            panel.tab === "plugins" && context.secureFields === true
+            (panel.tab === "plugins" || panel.tab === "harnesses") && secure,
+            auth
           )
+          if (
+            prior.pending &&
+            task.result.pending &&
+            isDeepStrictEqual(task.result.visit, prior.visit) &&
+            isDeepStrictEqual({ ...task.result.panel, token: panel.token }, panel)
+          ) {
+            task.result.panel = panel
+            task.unchanged = true
+          }
         }
       })
       .catch(() => {
         task.failed = true
       })
+    if (prior.pending) retainSignIn(task, work, prior)
     return { route, ok: true, waiting: true, key: task.key }
   }
 
   function poll(key) {
     if (!job || typeof key !== "string" || job.key !== key) return no
     if (job.unchanged) {
+      if (job.result) current = job.result
       job = undefined
       return { route, ok: true, unchanged: true, key }
     }
@@ -388,6 +442,17 @@ export function settingsService(factories, context) {
       return no
     try {
       const input = JSON.parse(line.slice(route.length + 1))
+      if (input?.visit !== undefined) {
+        if (
+          job ||
+          Object.keys(input).length !== 2 ||
+          !current?.visit ||
+          input.visit !== current.panel.token ||
+          input.host !== current.visit.host
+        )
+          return no
+        return { route, ok: true, key: current.panel.token, auth_url: current.visit.url }
+      }
       if (input?.task !== undefined) return poll(input.task)
       if (job?.writing) {
         if ((job.failed || job.result) && input?.token !== "") return no

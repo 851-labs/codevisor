@@ -1,6 +1,8 @@
 namespace codevisor
 
 @derive(std.Json) struct PageButton {
+    auth_host: str = ""
+    auth_cancel: bool = false
     cloud_provider: str = ""
     plugin_login: bool = false
     plugin_terms: bool = false
@@ -15,6 +17,7 @@ namespace codevisor
 }
 
 @derive(std.Json) struct PageRow {
+    device_code: bool = false
     title: str
     copy_mcp: bool = false
     value: str = ""
@@ -41,6 +44,7 @@ namespace codevisor
 }
 
 @derive(std.Json) struct SettingsPanel {
+    auth_pending: bool = false
     watch_ms: u64 = 0
     voice_enabled: bool = false
     tab: str
@@ -66,6 +70,8 @@ namespace codevisor
 @derive(Copy, Eq) enum SettingsSubpage { Root, Clone, Branches }
 
 struct PanelFlow {
+    sign_in_host: str = ""
+    sign_in_link: str = ""
     browser: CloudBrowser = CloudBrowser {}
     guide_link: str = ""
     login_requested: bool = false
@@ -191,6 +197,12 @@ fn run_panel_button(mut s: State, generation: u64, id: u64, confirmed: bool) {
         if !confirmed && flow.watch.pressed is .None { s.settings.server.flow.watch.pressed = .Some(id) }
         return
     }
+    if !item.auth_host.is_empty() || item.auth_cancel {
+        if page.tab != "harnesses" || !page.auth_pending { return }
+        let token = page.token.clone()
+        harness_auth_control(mut s, token, item, confirmed)
+        return
+    }
     let request = PageRequest { tab: page.tab.clone(), token: page.token.clone(), action: id, confirmed }
     let secrets: Vec<u64> = []
     if page.fields.len() != flow.editors.len() { return }
@@ -264,11 +276,16 @@ fn panel_failure(mut settings: SettingsState) {
     settings.server.flow.request = ""
     settings.server.flow.writing = false
     settings.server.flow.login_requested = false
+    settings.server.flow.sign_in_host = ""
     settings.server.flow.browser = CloudBrowser {}
     settings.revision += 1
 }
 
 fn panel_result(mut settings: SettingsState, move reply: Reply, mut cmds: ui.Cmds<Msg>) {
+    if !settings.server.flow.sign_in_host.is_empty() {
+        finish_harness_visit(mut settings, reply)
+        return
+    }
     let task = settings.server.flow.task
     if !reply.ok || reply.route != "@settings-panel" || reply.key.is_empty() || reply.key.len() > 128 ||
         (!task.is_empty() && task != reply.key) {
