@@ -14,6 +14,7 @@ export function checkImaging(imaging) {
   assert.throws(() => imaging.recycle([]))
   assert.equal(typeof imaging.listImportFolder, "function")
   assert.throws(() => imaging.listImportFolder(-1))
+  assert.throws(() => imaging.account({}))
 }
 
 function greenMagentaGif() {

@@ -112,7 +112,7 @@ async function review(request) {
       return note(back, changed)
     }
     try {
-      if (!isMessageUuid(context.consent.record(item))) throw new Error()
+      if (!isMessageUuid(await context.consent.record(item))) throw new Error()
     } catch {
       return note(back, "Couldn’t save plugin consent on this Mac. No installation was requested.")
     }

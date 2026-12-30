@@ -203,7 +203,7 @@ function configure(state, advanced, note) {
       }
       try {
         if (!(await available(context, config))) return problem(flow, unavailable)
-        if (!isMessageUuid(context.consent.recordCustom(request))) throw new Error()
+        if (!isMessageUuid(await context.consent.recordCustom(request))) throw new Error()
       } catch {
         return problem(
           flow,

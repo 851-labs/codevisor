@@ -14,6 +14,7 @@ const frameworks = [
   "CoreFoundation",
   "CoreGraphics",
   "ImageIO",
+  "Security",
   "UniformTypeIdentifiers"
 ]
 
@@ -52,6 +53,18 @@ function imageTests(scratch) {
   }
 }
 
+function cloudTests(scratch) {
+  for (const [suite, files] of [
+    ["CloudIdentityTests", ["CloudIdentityTests.m"]],
+    ["CloudRequestsTests", ["CloudRequests.m", "CloudRequestsTests.m"]],
+    ["CloudAccountTests", ["CloudAccount.m", "CloudAccountTests.m"]]
+  ]) {
+    const program = join(scratch, suite)
+    compile(files, program, ["-Wall", "-Wextra", "-Werror"])
+    execFileSync(program, { stdio: "inherit", timeout: 30000 })
+  }
+}
+
 export async function buildReader(contents, scratch) {
   if (process.platform !== "darwin" || process.arch !== "arm64")
     throw new Error("The bundled Blood reader requires an Apple silicon Mac")
@@ -61,6 +74,7 @@ export async function buildReader(contents, scratch) {
     mkdirSync(dir, { mode: dir === sdk ? 0o700 : 0o755 })
   const runtime = await installRuntime(sdk)
   imageTests(scratch)
+  cloudTests(scratch)
   const addon = join(contents, "Frameworks", "BloodImaging.node")
   compileAddon(addon, runtime.headers)
 
@@ -81,13 +95,20 @@ export async function buildReader(contents, scratch) {
 }
 
 export function compileAddon(addon, headers) {
-  compile(["Imaging.m", "Pixels.m", "Avatar.m", "Recycle.m"], addon, [
-    "-bundle",
-    "-undefined",
-    "dynamic_lookup",
-    "-I",
-    headers
-  ])
+  compile(
+    [
+      "Imaging.m",
+      "Pixels.m",
+      "Avatar.m",
+      "Recycle.m",
+      "CloudBridge.m",
+      "CloudAccount.m",
+      "CloudIdentity.m",
+      "CloudRequests.m"
+    ],
+    addon,
+    ["-bundle", "-undefined", "dynamic_lookup", "-I", headers]
+  )
 }
 
 export async function testReader() {

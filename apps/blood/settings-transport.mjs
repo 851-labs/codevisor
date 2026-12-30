@@ -2,20 +2,17 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { isDeepStrictEqual } from "node:util"
 
 import { harnessPanel } from "./harness-panel.mjs"
-import { localProfile as profileReader } from "./local-profile.mjs"
-import { pluginConsent } from "./plugin-consent.mjs"
 import { identifier } from "./question-fields.mjs"
 import { validId } from "./records.mjs"
 import { PluginAccountIssue } from "./settings-account-steps.mjs"
-import { accountPanel } from "./settings-account.mjs"
 import { branchPanel } from "./settings-base-branch.mjs"
 import { clonePanel } from "./settings-clone.mjs"
+import { cloudPanels } from "./settings-cloud.mjs"
 import { developerPanel, featureFlagPaths, voiceEnabled } from "./settings-developer.mjs"
 import { canSwitchHarness, localProfile } from "./settings-harness-accounts.mjs"
 import { harnessesPanel } from "./settings-harnesses.mjs"
 import { machinesPanel } from "./settings-machines.mjs"
 import { catalogReadKind } from "./settings-plugin-catalog.mjs"
-import { pluginsPanel } from "./settings-plugins.mjs"
 import { privacyPanel } from "./settings-privacy.mjs"
 import { sandboxesPanel } from "./settings-sandboxes.mjs"
 import { settingsService } from "./settings-service.mjs"
@@ -184,24 +181,14 @@ export function settingsTransport(options) {
       skills: skillsPanel,
       clone: clonePanel,
       branches: branchPanel,
-      plugins: (api) =>
-        pluginsPanel({
-          ...api,
-          signInPort: editable && process.platform === "darwin" ? options.record.port : undefined,
-          blockedPublishers: () => [],
-          consent:
-            editable && options.storage
-              ? pluginConsent(() => profileReader(options.storage, "plugin-consent")())
-              : undefined
-        }),
+      ...cloudPanels(options, context),
       sandboxes: sandboxesPanel,
       machines: machinesPanel,
       harnesses: () => harnessesPanel(manage),
       updates: () => updatesPanel(manage),
       privacy: async (api) => privacyPanel(api, await voiceEnabled(api.get).catch(() => false)),
       developer: developerPanel,
-      voice: voicePanel,
-      account: accountPanel
+      voice: voicePanel
     },
     context
   )

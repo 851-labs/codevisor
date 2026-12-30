@@ -26,7 +26,7 @@ const relays = new Map([
   ]
 ])
 
-export async function accountPanel({ get, info }) {
+export async function accountPanel({ get, info, personal }) {
   const { id, machineId, version } = info ?? {}
 
   function sameServer(current) {
@@ -56,7 +56,7 @@ export async function accountPanel({ get, info }) {
     try {
       const cloud = await readRegistration()
       if (!cloud) return unavailable(load)
-      return account(connection(cloud), load)
+      return account(connection(cloud), load, personal)
     } catch {
       return unavailable(load)
     }
@@ -104,11 +104,17 @@ function connection(cloud) {
   }
 }
 
-function account(link, reload) {
-  const back = () => account(link, reload)
+function account(link, reload, personal) {
+  const back = () => account(link, reload, personal)
   const details = () => ({
     title: "Cloud Connection",
-    groups: [{ title: "This Machine", rows: link.rows, note: link.note }],
+    groups: [
+      {
+        title: "This Machine",
+        rows: link.rows,
+        note: personal ? "Manage this machine’s Cloud link in Codevisor on this Mac." : link.note
+      }
+    ],
     back
   })
   return {
@@ -126,7 +132,19 @@ function account(link, reload) {
           }
         ]
       },
-      accountOptions(back)
+      personal
+        ? {
+            title: "Personal Account",
+            rows: [
+              {
+                title: "Codevisor Cloud",
+                detail: "Sign in, manage your account or check connected providers.",
+                actions: [{ title: "Manage Account…", run: () => personal(back) }]
+              }
+            ],
+            note: "Your personal sign-in is separate from this machine’s Cloud connection."
+          }
+        : accountOptions(back)
     ],
     actions: [{ title: "Refresh", run: reload }]
   }

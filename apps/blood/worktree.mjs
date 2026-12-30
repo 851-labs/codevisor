@@ -51,14 +51,14 @@ export async function worktree(repo, options = {}) {
   return openClient(repo, await worktreeConnection(repo), options)
 }
 
-export async function managedClient(home, mode) {
+export async function managedClient(home, mode, cloud) {
   const connection = await managedConnection(home, mode)
-  return openClient(home, connection, { live: mode === "interactive" })
+  return openClient(home, { ...connection, cloud }, { live: mode === "interactive" })
 }
 
 async function openClient(
   repo,
-  { record, checkMachine, profiles: storage, mode },
+  { record, checkMachine, profiles: storage, mode, cloud },
   { live = false, manageHarnesses = false, reportUpdates = false, frame }
 ) {
   const browsing = mode === "read-only"
@@ -260,6 +260,7 @@ async function openClient(
   }
   const delivery = actions?.delivery
   const settings = {
+    cloud,
     storage,
     record,
     info: after,
