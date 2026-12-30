@@ -35,6 +35,7 @@ fn Reader.set_target(mut r: Reader, move value: str) {
 }
 
 fn request(mut s: State) {
+    if s.navigation.selected_place is .Some { s.memory.dirty = true }
     leave_split(mut s)
     s.terminal.dismiss()
     s.browser.dismiss()

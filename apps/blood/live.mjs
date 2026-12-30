@@ -103,7 +103,7 @@ export function liveActions({
       for (const [key, route] of table) if (route.workspaceId === id) table.delete(key)
     for (const [key, entry] of incoming) current.set(key, entry)
     if (archived) {
-      registry.remove(id)
+      registry.remove(id, workspace)
       sidebar?.remove(id)
       workspace.archive_rank = index + 1
     } else registerActive(workspace, listing)
@@ -144,6 +144,7 @@ export function liveActions({
         route,
         side,
         confirm() {
+          registry.addTabs(workspace.id, [side])
           sidebar?.register(workspace, listing)
           archive?.register(workspace, listing)
         },

@@ -27,6 +27,7 @@ import { voiceEnabled } from "./settings-developer.mjs"
 import { safeProjectPath } from "./settings-projects.mjs"
 import { settingsTransport, worktreeHarnesses } from "./settings-transport.mjs"
 import { sideTargets } from "./side-targets.mjs"
+import { sidebarMemory } from "./sidebar-memory.mjs"
 import { prepareSidebar, readSidebar, watchSidebar } from "./sidebar.mjs"
 import { Selections } from "./staging.mjs"
 import { steeringCatalog } from "./steering.mjs"
@@ -274,6 +275,12 @@ async function openClient(
     interactive &&
     draftService(storage, after, routes, bots, { home: repo, files })
   if (drafts) view.draft_storage = true
+  const memory = sidebarMemory(
+    { storage, mode, info: after, routes, bots },
+    registry.destinations,
+    archives.routes
+  )
+  if (memory) view.selected_place = memory.initial
   const idle = frame ? undefined : watchIdleChat(routes, checkedRead, bots.idleHome)
   const changes = interactive ? gitReview(inspector, after, checkedRead) : undefined
   const socket = { port: record.port, signal: stop.signal }
@@ -437,6 +444,7 @@ async function openClient(
   return {
     profiles: storage,
     snapshot: { ...view, workspaces: archiveRows },
+    memory,
     initialUpdates: initialUpdates && verifiedUpdates(initialUpdates).catch(() => undefined),
     files,
     verify: async () => {

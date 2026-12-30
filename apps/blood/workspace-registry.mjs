@@ -17,8 +17,20 @@ export function workspaceRegistry({
 }) {
   const listed = new Set(view.workspaces.map((row) => row.id))
   const reserved = new Set(archived.map((row) => row.id.toLowerCase()))
+  const destinations = [...view.workspaces, ...archived]
   let archive
   let launcher
+
+  function remember(row) {
+    const index = destinations.findIndex((w) => w.id === row.id)
+    if (index < 0) destinations.push(row)
+    else destinations[index] = row
+  }
+
+  function addTabs(id, tabs) {
+    const row = destinations.find((w) => w.id === id && !w.archived)
+    if (row) remember({ ...row, tabs: [...row.tabs, ...tabs] })
+  }
 
   function order(fresh, id, listing) {
     assignProjectGroups(fresh.workspaces, info, listing, preferences, view.projects)
@@ -35,14 +47,18 @@ export function workspaceRegistry({
     groups?.register(row, listing)
     rename?.register(row, listing)
     archive?.register(row, listing)
+    remember(row)
   }
 
-  function remove(id) {
+  function remove(id, replacement) {
     listed.delete(id)
     reserved.add(id.toLowerCase())
     sides?.remove(id)
     pins?.remove(id)
     groups?.remove(id)
+    const index = destinations.findIndex((w) => w.id === id)
+    if (replacement?.archived && replacement.id === id) remember(replacement)
+    else if (index >= 0) destinations.splice(index, 1)
   }
 
   function prepare(input) {
@@ -70,6 +86,7 @@ export function workspaceRegistry({
         for (const [id, tabs] of staged.tabs) {
           for (const tab of tabs) routes.set(tab.id, fresh.routes.get(tab.id))
           inspector.register([{ id, tabs }], routes)
+          addTabs(id, tabs)
         }
       }
     }
@@ -77,6 +94,8 @@ export function workspaceRegistry({
 
   return {
     listed,
+    destinations,
+    addTabs,
     order,
     add,
     remove,

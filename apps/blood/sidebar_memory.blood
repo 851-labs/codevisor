@@ -1,0 +1,150 @@
+namespace codevisor
+
+@derive(std.Json, Eq) struct SidebarPlace {
+    bots: bool = false
+    workspace: str = ""
+    tab: str = ""
+    archived: bool = false
+    bot: str = ""
+}
+
+struct SidebarMemory {
+    recorded: Option<SidebarPlace> = .None
+    pending: bool = false
+    dirty: bool = false
+}
+
+priv fn local_sidebar(s: State) -> bool {
+    !s.demonstration && s.navigation.selected_place is .Some &&
+        (s.navigation.connection == "interactive" || s.navigation.connection == "read-only")
+}
+
+priv fn can_reopen(t: Tab, archived: bool) -> bool {
+    if t.temporary || t.preview || t.unsupported || t.raster || t.id.is_empty() { return false }
+    if archived { return t.id.starts_with("archive:") }
+    if t.kind == "chat" { return !t.id.contains(":") }
+    t.kind == "file" && t.id.starts_with("file:")
+}
+
+priv fn saved_stop(nav: Navigation, place: SidebarPlace) -> Option<Stop> {
+    if place.workspace.is_empty() || place.tab.is_empty() { return .None }
+    let owner: Option<u64> = .None
+    for i in 0..nav.workspaces.len() {
+        let w = nav.workspaces[i]
+        if !same_local_id(w.id, place.workspace) { continue }
+        if owner is .Some || w.id != place.workspace || w.archived != place.archived { return .None }
+        owner = .Some(i)
+    }
+    let .Some(i) = owner else { return .None }
+    let row = nav.workspaces[i]
+    let home = row.home is .Some(first) && can_reopen(first, place.archived)
+    let index: Option<u64> = .None
+    for j in 0..row.tabs.len() {
+        let t = row.tabs[j]
+        if !same_local_id(t.id, place.tab) { continue }
+        if index is .Some || t.id != place.tab || !can_reopen(t, place.archived) { return .None }
+        if row.home is .Some(first) && same_local_id(first.id, t.id) { return .None }
+        index = .Some(j)
+    }
+    if index is .None && !home { return .None }
+    .Some(Stop { workspace: owner, tab: index })
+}
+
+fn restore_sidebar(mut s: State) {
+    if !local_sidebar(s) { return }
+    let .Some(place) = s.navigation.selected_place else { return }
+    let bots = place.bots && can_browse_bots(s)
+    if saved_stop(s.navigation, place) is .Some(stop) {
+        s.workspace = stop.workspace
+        s.tab = stop.tab
+        if place.archived && stop.workspace is .Some(i) {
+            s.archive_limit = std.num.max(ARCHIVE_PAGE, s.navigation.workspaces[i].archive_rank)
+        }
+    }
+    if bots {
+        s.bots = true
+        load_bots(mut s.directory, true)
+    }
+    if s.workspace is .Some || bots {
+        request(mut s)
+        s.focus_launch = .Some(s.generation)
+    }
+    s.memory.recorded = current_place(s)
+    s.memory.dirty = false
+}
+
+fn restore_bot_selection(mut list: BotList, page: Reply) {
+    if !list.selected.is_empty() || page.selected_bot.is_empty() || page.route != "@bots" || !page.ok { return }
+    let found = false
+    for row in page.bots {
+        if !same_local_id(row.id, page.selected_bot) { continue }
+        if found || row.archived || row.id != page.selected_bot { return }
+        found = true
+    }
+    if found { list.selected = page.selected_bot.clone() }
+}
+
+priv fn current_place(s: State) -> Option<SidebarPlace> {
+    if s.bots {
+        if s.directory.phase != .Ready { return .None }
+        let place = SidebarPlace { bots: true }
+        if bot_index(s.directory, s.directory.selected) is .Some(i) && !s.directory.rows[i].archived {
+            place.bot = s.directory.selected.clone()
+        }
+        return .Some(move place)
+    }
+    let .Some(i) = s.workspace else { return .Some(SidebarPlace {}) }
+    if i >= s.navigation.workspaces.len() { return .None }
+    let w = s.navigation.workspaces[i]
+    let tab = if s.tab is .Some(j) && j < w.tabs.len() && can_reopen(w.tabs[j], w.archived) {
+        w.tabs[j].id.clone()
+    } else if w.home is .Some(home) && can_reopen(home, w.archived) {
+        home.id.clone()
+    } else { return .None }
+    .Some(SidebarPlace { workspace: w.id.clone(), tab: move tab, archived: w.archived })
+}
+
+fn unsaved_place(s: State) -> bool {
+    if !local_sidebar(s) { return false }
+    if s.memory.pending { return true }
+    if !s.memory.dirty { return false }
+    let .Some(place) = current_place(s) else { return false }
+    !(s.memory.recorded is .Some(last) && last == place)
+}
+
+fn start_place_write(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) {
+    if !local_sidebar(s) || !s.memory.dirty || !idle_reader(s) { return }
+    let .Some(place) = current_place(s) else {
+        if !s.bots || s.directory.phase == .Ready { s.memory.dirty = false }
+        return
+    }
+    if s.memory.recorded is .Some(last) && last == place {
+        s.memory.dirty = false
+        return
+    }
+    let wire = std.json.encode<SidebarPlace>(place)
+    if requests.try_send("@selection:${wire}") is .Err { return }
+    s.memory.pending = true
+    s.memory.dirty = false
+    s.memory.recorded = .Some(move place)
+    cmds.after(std.time.millis(16), .Poll)
+}
+
+fn finish_place_write(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    if !tick { return false }
+    let .Ok(reply) = replies.try_recv() else {
+        cmds.after(std.time.millis(16), .Poll)
+        return false
+    }
+    s.memory.pending = false
+    if !reply.ok || reply.route != "@selection" { s.memory.recorded = .None }
+    true
+}
+
+fn remember_sidebar(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Channel<str>) {
+    if !s.memory.dirty || !idle_reader(s) || (s.bots && s.directory.phase != .Ready) { return }
+    ui.dispatch_with(mut scene, mut s, .Poll, draw, |mut state, move _, move cmds| {
+        start_place_write(mut state, requests, mut cmds)
+        move cmds
+    })
+}
