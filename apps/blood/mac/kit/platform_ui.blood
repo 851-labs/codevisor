@@ -11,6 +11,12 @@ fn system_web_link(address: str) -> bool needs { ui.desktop.Host } {
 
 fn client_palette(dark: bool) -> Palette { gift_colors(dark) }
 
+fn usage_meter(mut v: ui.View<Msg>, title: str, ratio: f32, width: f32, color: u32) {
+    let p = giftapfel.theme().palette(v.look())
+    p.accent = ink(color)
+    kit.progress(mut v, "meter", title, .Some(ratio), kit.Progress { w: width }, p)
+}
+
 fn titlebar_space(mut v: ui.View<Msg>) { v.moves_window() }
 
 fn loading_indicator(mut v: ui.View<Msg>, key: str, side: f32, tint: ui.Color) {
@@ -119,4 +125,25 @@ fn bind_message_menu(mut v: ui.View<Msg>, source: str, formatted: bool, enabled:
     })
     v.skip_tab()
     v.keep_focus()
+}
+
+fn machine_history(mut v: ui.View<Msg>, title: str, data: MachineLoad, width: f32, _color: u32) {
+    if data.history.is_empty() { return }
+    let points = Vec.new<f64>()
+    let low = 100.0f32
+    let high = 0.0f32
+    for _ in data.history.len()..100 { points.push(std.f64.NAN) }
+    for point in data.history {
+        points.push(point.to_f64())
+        low = std.num.min(low, point)
+        high = std.num.max(high, point)
+    }
+    let hue: kit.Hue = if data.percent >= 90.0 { .Red } else if data.percent >= 75.0 { .Orange } else { .Blue }
+    let height = 5.0 + 23.0 * (high - low) / 100.0
+    let pad = ui.Insets { top: 23.0 * (100.0 - high) / 100.0 }
+    let p = giftapfel.theme().palette(v.look())
+    let options = kit.charts.Sparkline { size: ui.Size { w: width, h: height }, hue, filled: true }
+    v.col("plot", ui.Box { h: .Fill, pad }) { mut v =>
+        kit.charts.sparkline(mut v, "history", title, points, kit.charts.Unit { after: "%" }, options, p)
+    }
 }

@@ -75,6 +75,8 @@ struct TaskPanel {
 }
 
 enum OverviewAction {
+    ToggleStats
+    Usage { key: str, command: UsageCommand }
     Toggle { section: OverviewSection }
     Visit { id: str }
     Refresh
@@ -130,6 +132,16 @@ fn can_end_task(s: State, row: InspectorTask) -> bool {
 }
 
 fn overview_action(mut s: State, generation: u64, move action: OverviewAction, mut cmds: ui.Cmds<Msg>) {
+    if action is .ToggleStats {
+        if generation == s.generation && machine_stats_visible(s) && s.menu == .Closed {
+            toggle_machine_stats(mut s.files_panel)
+        }
+        return
+    }
+    if action is .Usage { key, command } {
+        usage_action(mut s, generation, key, command)
+        return
+    }
     if generation != s.generation || !current_overview(s) || s.preediting { return }
     if s.menu == .Closed {
         match move action {

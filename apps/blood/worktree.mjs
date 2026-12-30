@@ -119,12 +119,12 @@ async function openClient(
     maxBytes: after.maxUploadBytes,
     send: live ? fileUpload(record, stop, checkMachine) : undefined
   })
-  async function checkedRead(path, bodyDeadline, load = checkedData) {
+  async function checkedRead(path, bodyDeadline, load = checkedData, observeHealth) {
     const recordSupport = steering?.begin(path)
     stop.signal.throwIfAborted()
     await checkMachine()
     const data = await load(record.port, path, stop.signal, bodyDeadline)
-    await checkMachine()
+    await checkMachine(observeHealth)
     stop.signal.throwIfAborted()
     recordSupport?.(data)
     return data
@@ -319,7 +319,7 @@ async function openClient(
     return latest
   }
   async function open(id) {
-    if (overview && inspectorRoute(id)) return overview(id)
+    if (overview && inspectorRoute(id)) return overview.poll(id)
     if (links && workspaceLinkRoute(id)) return links(id)
     if (id.startsWith("@workspace-picture:")) return images.open(id)
     if (panel && id.startsWith("@settings-panel:")) return panel(id)
@@ -409,7 +409,7 @@ async function openClient(
       return inspector.document(expected, file)
     }
     const page = await read(record.port, "sessions/" + id)
-    return readChatPage(expected, listing, page, {
+    const reply = await readChatPage(expected, listing, page, {
       focused: mode === "interactive",
       detail,
       earlier,
@@ -422,6 +422,8 @@ async function openClient(
       read: (path, limit) => read(record.port, path, limit),
       checkMachine
     })
+    if (overview && !detail && !earlier) overview.offer(expected, listing, page, reply)
+    return reply
   }
   async function favicon(reference) {
     if (!/^[0-9a-f]{64}$/.test(reference)) throw new Error("Invalid favicon reference")

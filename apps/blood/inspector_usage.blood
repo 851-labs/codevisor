@@ -1,0 +1,134 @@
+namespace codevisor
+
+@derive(std.Json) struct ContextCount {
+    name: str
+    tokens: f32
+    deferred: bool = false
+}
+
+@derive(std.Json) struct ContextTool {
+    name: str
+    server: str
+    tokens: f32
+    loaded: bool
+}
+
+@derive(std.Json) struct ContextUsage {
+    total: f32
+    limit: f32
+    categories: Vec<ContextCount> = []
+    tools: Vec<ContextTool> = []
+}
+
+@derive(std.Json) struct UsageWindow {
+    name: str
+    percent: f32
+    minutes: f32 = 0.0
+    reset: i64 = 0
+}
+
+@derive(std.Json) struct UsageLimits {
+    plan: str = ""
+    credits: str = ""
+    windows: Vec<UsageWindow> = []
+}
+
+@derive(std.Json) struct HarnessMetrics {
+    context: Option<ContextUsage> = .None
+    limits: Option<UsageLimits> = .None
+}
+
+@derive(Copy, Eq) enum UsageCommand { Load, Context, Limits, Tools }
+
+struct UsagePanel {
+    key: str = ""
+    generation: u64 = 0
+    query: str = ""
+    due: u64 = 0
+    refresh: u64 = 0
+    metrics: Option<HarnessMetrics> = .None
+    failed: bool = false
+    fold_context: bool = false
+    fold_limits: bool = false
+    show_tools: bool = false
+}
+
+fn clear_usage(mut p: FilesPanel) {
+    if p.read.wanted.starts_with("@usage:") { want(mut p, "") }
+    p.usage = UsagePanel {}
+}
+
+fn usage_visible(s: State) -> bool {
+    if !s.navigation.inspect_activity || s.demonstration || s.bots || !s.files_panel.visible ||
+        shown_section(s) != .Harness || is_archive(s) || inspector_chat(s) is .None { return false }
+    let .Some(chat) = s.reader.reply else { return false }
+    chat.ok && !s.reader.wanted.is_empty() && chat.route == s.reader.wanted && !chat.route.contains(":")
+}
+
+fn may_read_usage(s: State, chat: Reply) -> bool {
+    !browsing(s) && s.settings.server.connected && picture_key(chat.usage_key)
+}
+
+fn usage_action(mut s: State, generation: u64, key: str, command: UsageCommand) {
+    if generation != s.generation || !usage_visible(s) || s.menu != .Closed || s.preediting { return }
+    let .Some(chat) = s.reader.reply else { return }
+    if chat.usage_key != key { return }
+    if s.files_panel.usage.key != key {
+        clear_usage(mut s.files_panel)
+        s.files_panel.usage.key = key.clone()
+    }
+    match command {
+        .Load => {
+            if !s.files_panel.usage.query.is_empty() || !may_read_usage(s, chat) { return }
+            s.usage_serial += 1
+            s.files_panel.usage.key = key.clone()
+            s.files_panel.usage.generation = generation
+            s.files_panel.usage.query = "@usage:${chat.route}:${key}:${s.usage_serial}"
+            s.files_panel.usage.due = 0
+            s.files_panel.usage.refresh = 0
+            s.files_panel.usage.failed = false
+        }
+        .Context => s.files_panel.usage.fold_context = !s.files_panel.usage.fold_context
+        .Limits => s.files_panel.usage.fold_limits = !s.files_panel.usage.fold_limits
+        .Tools => s.files_panel.usage.show_tools = !s.files_panel.usage.show_tools
+    }
+}
+
+fn prepare_usage(mut s: State, now: u64, visible: bool) -> bool {
+    if !usage_visible(s) { return false }
+    let .Some(chat) = s.reader.reply else { return false }
+    let p = s.files_panel.usage
+    if !p.key.is_empty() && (!may_read_usage(s, chat) || chat.usage_key != p.key ||
+        ((!p.query.is_empty() || p.metrics is .Some) && p.generation != s.generation)) {
+        clear_usage(mut s.files_panel)
+        return false
+    }
+    if !visible || p.due > now || s.menu != .Closed { return false }
+    if p.query.is_empty() && (p.refresh == 0 || now < p.refresh || s.preediting) { return false }
+    if !idle_reader(s) || !s.files_panel.read.wanted.is_empty() || !s.activity.read.wanted.is_empty() ||
+        s.reader.refresh || s.settings.server.dispatch { return false }
+    if p.query.is_empty() {
+        let key = p.key.clone()
+        let generation = s.generation
+        usage_action(mut s, generation, key, .Load)
+        if s.files_panel.usage.query.is_empty() { return false }
+    }
+    let request = s.files_panel.usage.query.clone()
+    s.files_panel.usage.due = now + 50
+    want(mut s.files_panel, request)
+    true
+}
+
+fn receive_usage(mut p: UsagePanel, reply: Reply) {
+    if p.query.is_empty() || reply.route != p.query || (reply.ok && reply.waiting) { return }
+    p.query = ""
+    p.refresh = 0
+    if reply.ok && reply.metrics is .Some(report) && (report.context is .Some || report.limits is .Some) {
+        p.metrics = .Some(report.clone())
+        p.failed = false
+        if report.context is .Some && report.limits is .Some { p.refresh = p.due + 120000 }
+    } else {
+        p.metrics = .None
+        p.failed = true
+    }
+}

@@ -39,8 +39,8 @@ export function inspectorTasks({ info, routes, get, post, verifyTab }) {
     const member = membership(route, navigation)
     if (!member) return undefined
     const page = await get("sessions/" + route.id)
-    const session = verifiedSession(route, page)
-    if (!current(owner, batch) || !currentPage(page, member, route, navigation)) return undefined
+    const session = inspectedSession(route, navigation, page, member)
+    if (!current(owner, batch) || !session) return undefined
 
     return { info, live, route, navigation, fresh, routes, session, page }
   }
@@ -197,6 +197,12 @@ function membership(route, navigation) {
 }
 
 const cursor = (value) => Number.isSafeInteger(value) && value >= 0
+
+export function inspectedSession(route, navigation, page, member = membership(route, navigation)) {
+  if (!member || !visible(navigation)) return undefined
+  const session = verifiedSession(route, page)
+  return currentPage(page, member, route, navigation) ? session : undefined
+}
 
 function currentPage(page, { checkout, summary }, route, navigation) {
   const { session } = page

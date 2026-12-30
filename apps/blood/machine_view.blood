@@ -1,0 +1,108 @@
+namespace codevisor
+
+fn machine_stats_view(s: State, width: f32, mut v: ui.View<Msg>) {
+    let p = s.files_panel.stats
+    let c = s.colors
+    let pad = ui.Insets { top: 12.0, left: 10.0, right: 10.0, bottom: 16.0 }
+    let inner = width - 20.0
+    v.scroll("machine-stats", ui.Box { w: .Fixed(width), h: .Fill, pad, gap: 14.0 }) { mut v =>
+        v.row("identity", ui.Box { h: .Hug, gap: 9.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            symbol(mut v, "symbol", s.navigation.symbol, 22.0, 26.0, c.muted)
+            v.col("name", ui.Box { h: .Hug, gap: 3.0 }) { mut v =>
+                let name = if s.navigation.machine.is_empty() { "This Computer" } else { s.navigation.machine.clone() }
+                compact(mut v, "machine", name, 14.0, ui.FACE_SEMIBOLD, width - 70.0, c.body)
+                if !s.navigation.checkout.is_empty() {
+                    compact(mut v, "checkout", s.navigation.checkout, 12.0, ui.FACE_REGULAR, width - 70.0, c.secondary)
+                }
+            }
+        }
+        v.col("stats", ui.Box { h: .Hug, gap: 5.0 }) { mut v =>
+            inspector_metric_header(s, "Stats", p.closed, overview_message(s, .ToggleStats), mut v)
+            if p.closed { return }
+            let style = inspector_card(c, 1.0, mut v)
+            let room = inner - 20.0
+            v.col("card", ui.Box { w: .Fixed(inner), h: .Hug, gap: 13.0, pad: ui.Insets.all(10.0), style }) { mut v =>
+                if p.sample is .Some(sample) {
+                    if p.failed { question_text(mut v, "stale", "Showing the last available readings.", room, 11.0, ui.FACE_REGULAR, c.secondary) }
+                    load_metric(c, "CPU", sample.cpu, room, mut v)
+                    if sample.gpu is .Some(gpu) { load_metric(c, "GPU", gpu, room, mut v) }
+                    capacity_metric(c, "Memory", sample.memory, 1024, room, mut v)
+                    if sample.disk is .Some(disk) { capacity_metric(c, "Disk", disk, 1000, room, mut v) }
+                    usage_detail(c, "route", "Connection", "Local", room, mut v)
+                    if sample.latency >= 0.0 {
+                        usage_detail(c, "latency", "Latency", machine_latency(sample.latency), room, mut v)
+                    }
+                    usage_detail(c, "uptime", "Uptime", machine_uptime(sample.uptime), room, mut v)
+                } else {
+                    let status = if p.failed { "Stats unavailable. Trying again…" } else { "Measuring…" }
+                    question_text(mut v, "status", status, room, 12.0, ui.FACE_REGULAR, c.secondary)
+                }
+            }
+        }
+    }
+}
+
+priv fn load_metric(c: Palette, title: str, data: MachineLoad, width: f32, mut v: ui.View<Msg>) {
+    v.col(title, ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
+        let value = if data.percent < 0.0 { "Measuring…" } else { "${std.f32.round(data.percent).to_u64()}%" }
+        usage_detail(c, "title", title, value, width, mut v)
+        let track = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(c.body, 0.055)), radius: 4.0 })
+        v.stack("graph", ui.Box { w: .Fixed(width), h: .Fixed(28.0), style: track }) { mut v =>
+            machine_history(mut v, title, data, width, usage_tint(c, data.percent))
+        }
+        let parts = Vec.new<str>()
+        if !data.model.is_empty() { parts.push(data.model.clone()) }
+        if data.cores == 1 { parts.push("1 core") }
+        if data.cores > 1 { parts.push("${data.cores} cores") }
+        if data.span > 0 {
+            let period = if data.span < 60000 { "${data.span / 1000} s" } else { "${(data.span + 30000) / 60000} min" }
+            parts.push("last ${period}")
+        }
+        if !parts.is_empty() {
+            question_text(mut v, "details", std.text.join(parts, " · "), width, 11.0, ui.FACE_REGULAR, c.secondary)
+        }
+    }
+}
+
+priv fn capacity_metric(c: Palette, name: str, data: MachineCapacity, base: u64, width: f32, mut v: ui.View<Msg>) {
+    let percent = data.used.to_f32() / data.total.to_f32()
+    let value = "${machine_bytes(data.used, base)} of ${machine_bytes(data.total, base)}"
+    v.col(name, ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
+        usage_detail(c, "title", name, value, width, mut v)
+        usage_meter(mut v, name, percent, width, usage_tint(c, percent * 100.0))
+    }
+}
+
+fn machine_bytes(value: u64, base: u64) -> str {
+    if value < base { return "${value} B" }
+    let units = ["KB", "MB", "GB", "TB", "PB"]
+    let factor = base
+    let i = 0u64
+    while i < 4 && value / factor >= base { i += 1; factor = factor * base }
+    let digits = (value * 10 + factor / 2) / factor
+    if digits % 10 == 0 || digits >= 1000 {
+        return "${(value + factor / 2) / factor} ${units[i]}"
+    }
+    "${digits / 10}.${digits % 10} ${units[i]}"
+}
+
+fn machine_latency(ms: f32) -> str {
+    if ms >= 10.0 { return "${std.f32.round(ms).to_u64()} ms" }
+    let tenths = std.f32.round(ms * 10.0).to_u64()
+    "${tenths / 10}.${tenths % 10} ms"
+}
+
+priv fn uptime_part(n: u64, unit: str) -> str {
+    if n == 1 { "1 ${unit}" } else { "${n} ${unit}s" }
+}
+
+fn machine_uptime(seconds: u64) -> str {
+    let days = seconds / 86400
+    let hours = seconds / 3600 % 24
+    let minutes = seconds / 60 % 60
+    let parts = Vec.new<str>()
+    if days > 0 { parts.push(uptime_part(days, "day")) }
+    if hours > 0 { parts.push(uptime_part(hours, "hour")) }
+    if parts.len() < 2 && (minutes > 0 || parts.is_empty()) { parts.push(uptime_part(minutes, "minute")) }
+    std.text.join(parts, ", ")
+}

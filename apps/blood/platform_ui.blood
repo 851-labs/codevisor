@@ -6,6 +6,17 @@ fn file_drop_target(_s: State, mut _v: ui.View<Msg>) {}
 
 fn client_palette(dark: bool) -> Palette { palette(dark) }
 
+fn usage_meter(mut v: ui.View<Msg>, title: str, ratio: f32, width: f32, color: u32) {
+    let track = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.from_rgb(color, 0.12)) })
+    v.stack("meter", ui.Box { w: .Fixed(width), h: .Fixed(8.0), style: track }) { mut v =>
+        let _ = title.len()
+        if ratio > 0.0 {
+            let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(ink(color)) })
+            v.rect("fill", ui.Box { w: .Fixed(std.num.max(8.0, ratio * width)), h: .Fill, style: fill })
+        }
+    }
+}
+
 fn titlebar_space(mut v: ui.View<Msg>) { let _ = v.scope_id() }
 
 fn loading_indicator(mut v: ui.View<Msg>, key: str, side: f32, tint: ui.Color) {
@@ -88,4 +99,17 @@ fn restore_draft_selection(mut scene: ui.Scene<Msg>, id: ui.Id) -> bool {
 
 fn bind_message_menu(mut v: ui.View<Msg>, source: str, formatted: bool, enabled: bool = true) {
     let _ = (v.scope_id(), source.len(), formatted, enabled)
+}
+
+fn machine_history(mut v: ui.View<Msg>, title: str, data: MachineLoad, width: f32, color: u32) {
+    if data.history.is_empty() { return }
+    let step = width / 100.0
+    let fill = ui.Color.from_rgb(color, 0.82)
+    image_name(mut v, "${title} history")
+    for i in 0..data.history.len() {
+        let h = std.num.max(1.0, data.history[i] * 0.28)
+        let x = (100 - data.history.len() + i).to_f32() * step
+        let at = ui.Rect.new(x, 28.0 - h, step, h)
+        let _ = v.paint_rect(ui.PaintRect { at, fill })
+    }
 }

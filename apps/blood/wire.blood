@@ -114,6 +114,10 @@ namespace codevisor
     cursor: u64 = 0
     read_sequence: Option<u64> = .None
     harness: str = ""
+    token_usage: Option<ContextUsage> = .None
+    usage_key: str = ""
+    metrics: Option<HarnessMetrics> = .None
+    machine_stats: Option<MachineSample> = .None
     model: str = ""
     effort: str = ""
     lines: Vec<Line> = []

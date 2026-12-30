@@ -1,0 +1,99 @@
+namespace codevisor
+
+@derive(std.Json) struct MachineLoad {
+    model: str = ""
+    cores: u64 = 0
+    percent: f32 = -1.0
+    history: Vec<f32> = []
+    span: u64 = 0
+}
+
+@derive(std.Json, Copy) struct MachineCapacity {
+    used: u64
+    total: u64
+}
+
+@derive(std.Json) struct MachineSample {
+    sampled: u64
+    uptime: u64
+    latency: f32 = -1.0
+    cpu: MachineLoad
+    gpu: Option<MachineLoad> = .None
+    memory: MachineCapacity
+    disk: Option<MachineCapacity> = .None
+}
+
+struct MachineStatsPanel {
+    query: str = ""
+    due: u64 = 0
+    at: u64 = 0
+    sample: Option<MachineSample> = .None
+    failed: bool = false
+    closed: bool = false
+}
+
+fn machine_stats_visible(s: State) -> bool {
+    s.navigation.inspect_activity && !s.demonstration && s.files_panel.visible &&
+        shown_section(s) == .Machine && !is_archive(s) && !s.files_panel.root.is_empty()
+}
+
+fn clear_machine_stats(mut p: FilesPanel) {
+    if p.read.wanted.starts_with("@machine-stats:") { want(mut p, "") }
+    p.stats = MachineStatsPanel {}
+}
+
+fn toggle_machine_stats(mut p: FilesPanel) {
+    let closed = !p.stats.closed
+    clear_machine_stats(mut p)
+    p.stats.closed = closed
+}
+
+fn prepare_machine_stats(mut s: State, now: u64, visible: bool) -> bool {
+    if !visible || !machine_stats_visible(s) || s.files_panel.stats.closed || now < s.files_panel.stats.due ||
+        s.menu != .Closed || !idle_reader(s) || !s.files_panel.read.wanted.is_empty() ||
+        !s.activity.read.wanted.is_empty() || s.reader.refresh || s.settings.server.dispatch { return false }
+    if s.files_panel.stats.query.is_empty() {
+        s.machine_serial += 1
+        s.files_panel.stats.query = "@machine-stats:${s.machine_serial}"
+    }
+    s.files_panel.stats.at = now
+    let query = s.files_panel.stats.query.clone()
+    want(mut s.files_panel, query)
+    true
+}
+
+priv fn MachineLoad.valid(load: MachineLoad) -> bool {
+    if load.cores > 65536 || load.span > 8640000000000000 || load.history.len() > 100 || load.model.len() > 128 ||
+        !std.f32.is_finite(load.percent) || load.percent > 100.0 || (load.percent < 0.0 && load.percent != -1.0) { return false }
+    for value in load.history {
+        if !std.f32.is_finite(value) || value < 0.0 || value > 100.0 { return false }
+    }
+    true
+}
+
+priv fn MachineCapacity.valid(data: MachineCapacity) -> bool {
+    data.total > 0 && data.total <= 9007199254740991 && data.used <= data.total
+}
+
+priv fn MachineSample.valid(sample: MachineSample) -> bool {
+    if sample.uptime > 2147483647 || !std.f32.is_finite(sample.latency) || sample.latency > 2147483647.0 { return false }
+    if sample.gpu is .Some(gpu) && !gpu.valid() { return false }
+    if sample.disk is .Some(disk) && !disk.valid() { return false }
+    sample.cpu.cores > 0 && sample.cpu.valid() && sample.memory.valid()
+}
+
+fn receive_machine_stats(mut p: MachineStatsPanel, reply: Reply) {
+    if p.query.is_empty() || p.query != reply.route || p.closed { return }
+    if reply.ok && reply.waiting {
+        p.due = p.at + 50
+        return
+    }
+    p.query = ""
+    p.due = p.at + 3000
+    p.failed = true
+    if !reply.ok { return }
+    let .Some(sample) = reply.machine_stats else { return }
+    if !sample.valid() || (p.sample is .Some(last) && sample.sampled < last.sampled) { return }
+    p.sample = .Some(sample.clone())
+    p.failed = false
+}
