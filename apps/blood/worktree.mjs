@@ -35,6 +35,7 @@ import { treeActions } from "./tree-actions.mjs"
 import { TurnProgress } from "./turn-progress.mjs"
 import { updateReport } from "./updates.mjs"
 import { workspaceLinks, workspaceLinkRoute } from "./workspace-links.mjs"
+import { workspaceMediaRoute } from "./workspace-media.mjs"
 import { workspaceRegistry } from "./workspace-registry.mjs"
 import { projectNavigation, verifyTab } from "./workspaces.mjs"
 import { checkedData, fileUpload, read, readChat, worktreeWriter } from "./worktree-http.mjs"
@@ -308,8 +309,12 @@ async function openClient(
     )
   )
   const history = new ChatHistory(checkedRead, inspectChat)
-  const pictures = chatPictures(record.port, stop.signal, checkMachine, (expected, locator) =>
-    history.picture(expected, locator, routes)
+  const pictures = chatPictures(
+    record.port,
+    stop.signal,
+    checkMachine,
+    (expected, locator) => history.picture(expected, locator, routes),
+    frame ? undefined : { context, get: checkedRead }
   )
   async function verifiedUpdates(report) {
     const latest = await report
@@ -321,6 +326,7 @@ async function openClient(
   async function open(id) {
     if (overview && inspectorRoute(id)) return overview.poll(id)
     if (links && workspaceLinkRoute(id)) return links(id)
+    if (pictures.media && workspaceMediaRoute(id)) return pictures.media.open(id)
     if (id.startsWith("@workspace-picture:")) return images.open(id)
     if (panel && id.startsWith("@settings-panel:")) return panel(id)
     if (id === "@settings-projects" && !frame && projects.inspectProjects) {
@@ -442,6 +448,7 @@ async function openClient(
       await images.verify()
     },
     picture: pictures.load,
+    video: pictures.media?.video,
     thumbnail: pictures.thumbnail,
     original: pictures.original,
     ...(frame ? {} : { workspaceOriginal: images.original }),
@@ -479,6 +486,7 @@ async function openClient(
     addProject: browsing ? undefined : projects.addProject,
     toggle: manageHarnesses ? harnesses.change : undefined,
     async close() {
+      pictures.media?.video.close()
       stop.abort()
       await files.close()
     }

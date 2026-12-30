@@ -19,6 +19,8 @@ struct GalleryItem {
     key: str
     name: str
     delivered: bool
+    video_format: u64 = 0
+    video_size: u64 = 0
 }
 
 @derive(Copy) struct PhotoLayer {
@@ -27,6 +29,8 @@ struct GalleryItem {
 }
 
 struct Lightbox {
+    video_enabled: bool = false
+    movie: MoviePlayback = MoviePlayback {}
     items: Vec<GalleryItem> = []
     preview_send: Option<PreviewPhotoSend> = .None
     tile: Option<PreviewTile> = .None
@@ -123,6 +127,7 @@ fn picture_group(s: State, key: str, delivered: bool) -> Vec<GalleryItem> {
 }
 
 fn clear_picture(mut s: State) {
+    reset_movie(mut s.lightbox)
     if !s.lightbox.image.is_none() {
         let image = s.lightbox.image
         s.attachments.textures.push(image)
@@ -164,6 +169,7 @@ fn check_picture(mut s: State) {
         if !group.is_empty() {
             for i in 0..group.len() {
                 if group[i].key == current.key {
+                    if group[i].video_size != current.video_size || group[i].video_format != current.video_format { break }
                     s.lightbox.index = i
                     s.lightbox.items = move group
                     return

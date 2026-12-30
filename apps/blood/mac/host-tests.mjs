@@ -22,6 +22,17 @@ export function testHost(scratch) {
     "-Werror"
   ])
   execFileSync(sounds, [], { stdio: "inherit", timeout: 30000 })
+  const video = join(scratch, "VideoTests")
+  compile(["VideoTests.m"], video, [
+    "-framework",
+    "AVFoundation",
+    "-framework",
+    "AVKit",
+    "-Wall",
+    "-Wextra",
+    "-Werror"
+  ])
+  execFileSync(video, [], { stdio: "inherit", timeout: 30000 })
   const fixture = join(scratch, "WorkerFixture")
   execFileSync("/usr/bin/xcrun", [
     "clang",

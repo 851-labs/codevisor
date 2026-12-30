@@ -18,7 +18,7 @@ fn valid_picture(data: PictureData) -> bool {
         data.pixels.len() == data.width * data.height * 4
 }
 
-priv fn picture_bytes(length: u64) -> Vec<u8> needs { std.sys.Stdio } fails { std.sys.IoError } {
+fn picture_bytes(length: u64) -> Vec<u8> needs { std.sys.Stdio } fails { std.sys.IoError } {
     let data = std.bytes.Bytes.with_capacity(length)
     while data.len() < length {
         let count = std.sys.Stdio.read_in_max(mut data, length - data.len())?
@@ -119,9 +119,16 @@ fn picture_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
     if s.lightbox.pending is .Some(revision) && tick {
         if replies.try_recv() is .Ok(reply) {
             s.lightbox.pending = .None
-            let data = if reply.route == "@picture" && reply.ok { move reply.picture } else { PictureData {} }
-            accept_picture(mut s, revision, move data)
+            if showing_movie(s) || reply.route == "@media-video" {
+                receive_movie(mut s, revision, move reply)
+            } else {
+                let data = if reply.route == "@picture" && reply.ok { move reply.picture } else { PictureData {} }
+                accept_picture(mut s, revision, move data)
+            }
         }
+    }
+    if s.lightbox.pending is .None && (s.lightbox.movie.cancel || showing_movie(s)) {
+        return movie_tick(mut s, requests, mut cmds)
     }
     if s.lightbox.pending is .None && showing_picture(s) && !s.lightbox.failed &&
        s.lightbox.image.is_none() && s.lightbox.data.pixels.is_empty() {

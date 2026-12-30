@@ -30,6 +30,10 @@ export function decodeThumbnail(bytes) {
   return decodeRaster(bytes, thumbnailWidth, thumbnailHeight)
 }
 
+export function decodeMediaTile(bytes) {
+  return decodeRaster(bytes, 192, 192)
+}
+
 export async function reducePicture({ pixels, width, height }, size) {
   return raster.resize(pixels, width, height, size.width, size.height)
 }

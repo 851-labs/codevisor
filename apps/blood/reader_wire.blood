@@ -36,6 +36,11 @@ fn receive(requests: std.sync.Receiver<str>, replies: std.sync.Sink<Reply>, imag
             let _ = replies.send(move staged)
             continue
         }
+        if route.starts_with("@media-video:") {
+            let chunk = load_movie_chunk(route) ?? Reply { route: "@media-video", ok: false }
+            let _ = replies.send(move chunk)
+            continue
+        }
         if route.starts_with("@copy-picture:") || route.starts_with("@workspace-original:") {
             let copy = load_export_bytes(route) ?? Reply { route: "@copy-picture", ok: false }
             let _ = replies.send(move copy)

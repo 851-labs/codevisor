@@ -320,7 +320,7 @@ function matchesResponse(response, { name, mimeType, sizeBytes }) {
   )
 }
 
-async function originalBytes(response, identity, requireCurrent, deadline) {
+export async function originalBytes(response, identity, requireCurrent, deadline) {
   if (!response?.body || response.bodyUsed) throw unavailable()
   const reader = response.body.getReader()
   const cancel = () => reader.cancel().catch(() => {})

@@ -40,6 +40,7 @@ export function readerSession(
       files: browsing ? undefined : client.files,
       picture: client.picture,
       thumbnail: client.thumbnail,
+      video: client.video,
       original: client.original,
       workspaceOriginal: client.workspaceOriginal,
       close: client.close,

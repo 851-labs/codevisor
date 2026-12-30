@@ -167,6 +167,9 @@ namespace codevisor
     waiting: bool = false
     entries: Vec<Tab> = []
     links_next: str = ""
+    media_next: str = ""
+    media_poll: str = ""
+    media_ready: str = ""
     link_address: str = ""
     create_key: str = ""
     rename_routes: Vec<str> = []

@@ -1,0 +1,172 @@
+namespace codevisor
+
+const MEDIA_SUNRISE: str = "3bd63f28-48e5-41d6-b62e-95e62d16c545"
+const MEDIA_DESERT: str = "635d00d6-240e-4d43-95d9-39d122d8c596"
+const MEDIA_MOVIE: str = "9c636e03-d79c-4997-972b-94663fc239a7"
+const MEDIA_PAGE: str = "9b38d0c4-c367-4fbc-8d4b-ed2fbd4849cd"
+const MEDIA_TASK: str = "650af2a0-f812-4826-a0ba-a0429f2976b9"
+
+priv fn media_reply(mut p: FilesPanel, move reply: Reply) {
+    assert reply.route == p.read.wanted
+    p.read.reply = .Some(move reply)
+    finish_files(mut p)
+}
+
+priv fn media_fixture(browse: bool) -> State {
+    let home = Tab { id: "chat", title: "Trails", folder: "tree:1" }
+    let workspace = Workspace { id: "workspace", name: "Hiking", project: "Guide", home: .Some(move home) }
+    let connection = if browse { "read-only" } else { "interactive" }
+    let nav = Navigation { workspaces: [move workspace], connection }
+    let s = State { navigation: move nav, workspace: .Some(0), sidebar: false }
+    s.settings.server.connected = true
+    request(mut s)
+    s.reader.reply = .Some(Reply { ok: true, route: "chat" })
+    show_section(mut s, .Media)
+    media_reply(mut s.files_panel, Reply { route: "media:tree:1", ok: true, waiting: true, media_poll: MEDIA_TASK })
+    assert s.files_panel.media.poll == MEDIA_TASK && media_visible(s)
+    move s
+}
+
+priv fn media_sunset(key: str, name: str) -> Tab {
+    Tab { id: key.clone(), title: name.clone(), kind: "image", detail: "image/png", media_tile: true, media_full: true }
+}
+
+fn media_scene(browse: bool = false) -> SidebarTest {
+    let app = SidebarTest { state: media_fixture(browse), scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    assert !prepare_media(mut app.state, app.scene, 500, false)
+    assert prepare_media(mut app.state, app.scene, 501, true)
+    let movie = Tab { id: MEDIA_MOVIE, title: "Dunes.mp4", kind: "video", detail: "video/mp4", media_tile: true,
+        media_duration: .Some(65) }
+    let page = Reply { route: "@media-page:${MEDIA_TASK}", ok: true, media_next: MEDIA_PAGE,
+        entries: [media_sunset(MEDIA_SUNRISE, "Dawn.png"), move movie, media_sunset(MEDIA_DESERT, "Desert.png")] }
+    media_reply(mut app.state.files_panel, move page)
+    app.scene.invalidate()
+    app.redraw()
+    move app
+}
+
+test "workspace media reveals three tiles and pages through real photos in both connection modes" {
+    for read_only in [false, true] {
+        let app = media_scene(read_only)
+        let first = preview_tile_id(app.state, MEDIA_SUNRISE)
+        let third = preview_tile_id(app.state, MEDIA_DESERT)
+        let rect = app.rect(first)
+        assert rect.w == rect.h && rect.w >= 72.0 && rect.y == app.rect(third).y
+        assert app.rect(third).x > rect.x + 2.0 * rect.w
+        app.input(.Focus { id: first })
+        app.input(.Key { key: .Enter })
+        assert showing_picture(app.state)
+        assert app.state.lightbox.index == 0 && app.state.lightbox.items.len() == 2
+        assert app.state.lightbox.items[0].delivered && app.state.lightbox.items[0].key == MEDIA_SUNRISE
+        app.input(.Key { key: .Right })
+        assert app.state.lightbox.index == 1 && app.state.lightbox.items[1].key == MEDIA_DESERT
+        app.input(.Key { key: .Escape })
+        assert !showing_picture(app.state) && app.scene.focused() == first
+    }
+}
+
+test "workspace media preserves a request for more while a visible thumbnail loads" {
+    let app = media_scene()
+    assert prepare_media(mut app.state, app.scene, 1000, true)
+    assert app.state.files_panel.read.wanted == "@media-tile:${MEDIA_SUNRISE}"
+    let generation = app.state.generation
+    more_media(mut app.state, generation + 1, MEDIA_PAGE)
+    more_media(mut app.state, generation, MEDIA_TASK)
+    assert !app.state.files_panel.media.more
+    more_media(mut app.state, generation, MEDIA_PAGE)
+    let pending = Reply { route: "@media-tile:${MEDIA_SUNRISE}", ok: true, waiting: true, media_poll: MEDIA_TASK }
+    media_reply(mut app.state.files_panel, move pending)
+    assert prepare_media(mut app.state, app.scene, 1001, true)
+    let ready = Reply { route: "@media-page:${MEDIA_TASK}", ok: true, media_ready: MEDIA_SUNRISE }
+    media_reply(mut app.state.files_panel, move ready)
+    assert next_thumbnail(app.state) == MEDIA_SUNRISE
+    app.state.files_panel.media.ready = ""
+    assert prepare_media(mut app.state, app.scene, 1040, true)
+    assert app.state.files_panel.read.wanted == "@media-more:${MEDIA_PAGE}"
+    media_reply(mut app.state.files_panel, Reply { route: "@media-more:${MEDIA_PAGE}", ok: false })
+    assert app.state.files_panel.gallery.len() == 3 && app.state.files_panel.media.retry
+    more_media(mut app.state, generation, MEDIA_PAGE)
+    assert prepare_media(mut app.state, app.scene, 1070, true)
+    media_reply(mut app.state.files_panel, Reply { route: "@media-more:${MEDIA_PAGE}", ok: true, waiting: true, media_poll: MEDIA_TASK })
+    assert prepare_media(mut app.state, app.scene, 1090, true)
+    let older = media_sunset(MEDIA_PAGE, "Yesterday.png")
+    media_reply(mut app.state.files_panel, Reply { route: "@media-page:${MEDIA_TASK}", ok: true, entries: [move older] })
+    assert app.state.files_panel.gallery.len() == 4 && app.state.files_panel.media.next.is_empty()
+    assert app.state.files_panel.gallery[3].title == "Yesterday.png"
+}
+
+test "workspace media rejects stale tiles and hides late replies after leaving the gallery" {
+    let app = media_scene()
+    assert prepare_media(mut app.state, app.scene, 1000, true)
+    let stale = preview_tile_open(app.state, MEDIA_SUNRISE)
+    let old = app.state.files_panel.read.wanted.clone()
+    app.state.files_panel.read.pending = true
+    select_section(mut app.state.files_panel, .Links)
+    assert app.state.files_panel.read.superseded
+    app.state.files_panel.read.reply = .Some(Reply { route: move old, ok: true, media_ready: MEDIA_SUNRISE })
+    finish_files(mut app.state.files_panel)
+    assert app.state.files_panel.gallery.is_empty() && next_thumbnail(app.state).is_empty()
+    let _ = on(mut app.state, move stale, ui.Cmds.new<Msg>())
+    assert !showing_picture(app.state) && app.state.files_panel.read.wanted == "links:tree:1"
+}
+
+test "workspace media skips a failed thumbnail without moving the chat or repeating the request" {
+    let app = media_scene()
+    assert prepare_media(mut app.state, app.scene, 1000, true)
+    media_reply(mut app.state.files_panel, Reply { route: "@media-tile:${MEDIA_SUNRISE}", ok: false })
+    assert prepare_media(mut app.state, app.scene, 1001, true)
+    assert app.state.files_panel.read.wanted == "@media-tile:${MEDIA_MOVIE}"
+    assert app.state.files_panel.media.failed == [MEDIA_SUNRISE]
+    assert app.state.reader.wanted == "chat"
+    assert media_length(65) == "1:05" && media_length(3605) == "1:00:05"
+}
+
+test "workspace media keeps the current gallery while skipping video and preview-only items" {
+    let app = media_scene()
+    app.press(preview_tile_id(app.state, MEDIA_SUNRISE))
+    let .Some(tile) = app.state.lightbox.tile else { assert false; return }
+    assert tile.unchanged(app.state)
+    app.state.files_panel.gallery[2].media_full = false
+    check_picture(mut app.state)
+    assert showing_picture(app.state) && app.state.lightbox.items.len() == 1
+    app.state.files_panel.gallery[0].media_full = false
+    check_picture(mut app.state)
+    assert !showing_picture(app.state)
+}
+
+test "workspace media rejects bad tiles, repeated page handles and file aliases without appending" {
+    for choice in 0..5u64 {
+        let app = media_scene()
+        more_media(mut app.state, app.state.generation, MEDIA_PAGE)
+        assert prepare_media(mut app.state, app.scene, 500, true)
+        let row = media_sunset(MEDIA_TASK, "Portrait.png")
+        if choice == 0 { row.id = MEDIA_SUNRISE }
+        if choice == 1 { row.kind = "video" }
+        if choice == 2 { row.media_tile = false }
+        if choice == 3 { row.id = "../Desktop" }
+        let next = if choice == 4 { MEDIA_PAGE } else { "" }
+        let page = Reply { route: "@media-more:${MEDIA_PAGE}", ok: true, media_next: next, entries: [move row] }
+        media_reply(mut app.state.files_panel, move page)
+        assert app.state.files_panel.gallery.len() == 3
+        assert app.state.files_panel.failed && app.state.files_panel.media.retry
+    }
+}
+
+test "workspace media releases tiles beyond the scroll window and when the inspector closes" {
+    let app = media_scene()
+    let route = "media:tree:1"
+    app.state.attachments.thumbnails = [
+        ChatThumbnail { key: MEDIA_SUNRISE, route: route.clone() }
+        ChatThumbnail { key: MEDIA_DESERT, route }
+    ]
+    app.state.files_panel.media.first = 1
+    app.state.files_panel.media.last = 3
+    retire_thumbnails(mut app.state)
+    assert app.state.attachments.thumbnails.len() == 1
+    assert app.state.attachments.thumbnails[0].key == MEDIA_DESERT
+    toggle_files(mut app.state)
+    retire_thumbnails(mut app.state)
+    assert app.state.attachments.thumbnails.is_empty()
+}

@@ -4,6 +4,7 @@ import { reviewRoute } from "./git-review.mjs"
 import { idleTarget } from "./idle-chat.mjs"
 import { inspectorRoute } from "./inspector-activity.mjs"
 import { workspaceLinkRoute } from "./workspace-links.mjs"
+import { workspaceMediaRoute } from "./workspace-media.mjs"
 
 export function botJumpRoute(route) {
   return (
@@ -28,6 +29,7 @@ export function openRoute(route) {
     reviewRoute(route) ||
     inspectorRoute(route) ||
     workspaceLinkRoute(route) ||
+    workspaceMediaRoute(route) ||
     /^@terminal(?:-refresh|-compose|-keys|-plan|-create)?:[a-zA-Z0-9_-]{1,128}$/.test(route) ||
     /^@skills:[a-z0-9_-]{1,128}:[a-f0-9-]{36}$/i.test(route) ||
     idleTarget(route) !== undefined ||

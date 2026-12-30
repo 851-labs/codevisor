@@ -25,7 +25,7 @@ fn lightbox(s: State, mut v: ui.View<Msg>) {
     let pages = s.lightbox.items.len() > 1
     v.stack("lightbox", ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
         if !s.lightbox.more { v.key(.Escape, ui.Mods {}, .Picture { action: .Close }) }
-        if !s.demonstration {
+        if !s.demonstration && !showing_movie(s) {
             v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Picture { action: .Copy { revision: s.lightbox.revision } })
         }
         v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Picture { action: .Close })
@@ -79,13 +79,15 @@ priv fn picture_bar(s: State, width: f32, mut v: ui.View<Msg>) {
     let name = s.lightbox.items[s.lightbox.index].name
     let pad = ui.Insets { left: 14.0, right: 8.0 }
     v.row("bar", ui.Box { w: .Fill, h: .Fixed(46.0), align: .Center, pad }) { mut v =>
-        if !image_slot(s.navigation.image_art, s.files, 16.0, 16.0, mut v) {
+        if showing_movie(s) {
+            symbol(mut v, "type", "video", 14.0, 16.0, s.colors.subtitle)
+        } else if !image_slot(s.navigation.image_art, s.files, 16.0, 16.0, mut v) {
             symbol(mut v, "type", "photo", 14.0, 16.0, s.colors.subtitle)
         }
         v.spacer("gap", .Fixed(8.0), .Fill)
         file_title(mut v, name, ui.FACE_SEMIBOLD, width - 154.0, s.colors.primary)
         v.spacer("space", .Fill, .Fill)
-        if !s.demonstration { picture_controls(s, mut v) }
+        if !s.demonstration && !showing_movie(s) { picture_controls(s, mut v) }
         picture_button(s.colors, "close", "Close", "xmark", .Close, true, mut v)
     }
 }
@@ -94,7 +96,9 @@ priv fn picture_view(s: State, view: ui.Size, mut v: ui.View<Msg>) {
     let g = s.lightbox
     let style = v.style(ui.Style { clip_children: true })
     v.col("viewport", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 12.0, style }) { mut v =>
-        if !g.image.is_none() {
+        if showing_movie(s) {
+            movie_view(s, view, mut v)
+        } else if !g.image.is_none() {
             let frame = zoom_frame(g.zoom, view, picture_size(g))
             let zoom = v.style(ui.Style { scale: frame.scale, anchor_x: frame.anchor_x, anchor_y: frame.anchor_y })
             v.image_styled("picture", frame.fit, picture_texture(s, frame), zoom)

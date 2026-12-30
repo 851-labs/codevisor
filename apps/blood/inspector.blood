@@ -18,6 +18,7 @@ struct FilesPanel {
     changes: ChangePanel = ChangePanel {}
     overview: OverviewPanel = OverviewPanel {}
     usage: UsagePanel = UsagePanel {}
+    media: MediaPanel = MediaPanel {}
     stats: MachineStatsPanel = MachineStatsPanel {}
     details: Option<WorkspaceDetails> = .None
     strip: Option<StripPosition> = .None
@@ -90,7 +91,8 @@ fn reload_files(mut p: FilesPanel) {
     if !p.visible || p.root.is_empty() { return }
     clear_usage(mut p)
     p.links = WorkspaceLinkState {}
-    if p.section == .Links { p.gallery = []; p.more = false }
+    p.media = MediaPanel {}
+    if p.section == .Links || p.section == .Media { p.gallery = []; p.more = false }
     p.overview = OverviewPanel {}
     p.details = .None
     p.changes = ChangePanel {}
@@ -110,6 +112,7 @@ fn select_section(mut p: FilesPanel, section: Section) {
     clear_machine_stats(mut p)
     p.overview = OverviewPanel {}
     p.section = section
+    p.media = MediaPanel {}
     p.links = WorkspaceLinkState {}
     clear_tree_focus(mut p)
     p.gallery = []
@@ -131,6 +134,7 @@ fn sync_inspector(mut s: State) {
         clear_usage(mut s.files_panel)
         clear_machine_stats(mut s.files_panel)
         s.files_panel.links = WorkspaceLinkState {}
+        s.files_panel.media = MediaPanel {}
         s.files_panel.press = .None
         s.files_panel.details = .None
         s.files_panel.changes = ChangePanel {}
@@ -191,6 +195,8 @@ fn finish_files(mut p: FilesPanel) {
             receive_overview(mut p.overview, reply)
         } else if reply.route.starts_with("@usage:") {
             receive_usage(mut p.usage, reply)
+        } else if p.section == .Media && (reply.route.starts_with("@media-") || reply.route.starts_with("media:tree:") && reply.waiting) {
+            receive_media(mut p)
         } else if reply.route.starts_with("@machine-stats:") {
             receive_machine_stats(mut p.stats, reply)
         } else if reply.route.starts_with("@link-target:") || reply.route.starts_with("@links-more:") {

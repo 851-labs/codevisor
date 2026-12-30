@@ -1,0 +1,56 @@
+namespace codevisor
+
+fn media_thumbnail(s: State, entry: Tab, side: f32, mut v: ui.View<Msg>) {
+    if !entry.media_tile || !picture_key(entry.id) { return }
+    let route = "media:${s.files_panel.root}"
+    let video = entry.kind == "video"
+    let size = thumbnail_index(s.attachments, route, entry.id)
+    let name = if video { "Video ${entry.title}" } else { entry.title.clone() }
+    v.col("crop", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        if size is .Some(i) {
+            let thumb = s.attachments.thumbnails[i]
+            let data = thumb.data
+            if !thumb.image.is_none() && data.width > 0 && data.height > 0 {
+                let factor = side / std.num.min(data.width, data.height).to_f32()
+                let picture = ui.Size { w: data.width.to_f32() * factor, h: data.height.to_f32() * factor }
+                v.image("picture", picture, thumb.image)
+                return
+            }
+        }
+        let symbol_name = if video { "video" } else { "photo" }
+        symbol(mut v, "placeholder", symbol_name, 16.0, 22.0, s.colors.secondary)
+    }
+    if can_preview_entry(s, entry) {
+        v.decorative()
+        button_target(mut v, name, preview_tile_open(s, entry.id))
+    } else {
+        image_name(mut v, name)
+    }
+    if video {
+        let duration = if entry.media_duration is .Some(time) { media_length(time) } else { "" }
+        video_duration(duration, mut v)
+    }
+}
+
+fn media_length(seconds: u64) -> str {
+    let minutes = seconds / 60
+    let part = seconds % 60
+    let sec = if part < 10 { "0${part}" } else { "${part}" }
+    if minutes < 60 { return "${minutes}:${sec}" }
+    let within = minutes % 60
+    let mm = if within < 10 { "0${within}" } else { "${within}" }
+    "${minutes / 60}:${mm}:${sec}"
+}
+
+priv fn video_duration(seconds: str, mut v: ui.View<Msg>) {
+    let pad = ui.Insets.all(4.0)
+    let badge = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0u32, 0.62)), radius: 4.0 })
+    let style = v.style(ui.Style { blocks_input: false })
+    v.col("overlay", ui.Box { h: .Fill, align: .End, justify: .End, pad, style }) { mut v =>
+        v.row("badge", ui.Box { w: .Hug, h: .Fixed(17.0), align: .Center, pad: ui.Insets.xy(4.0, 0.0), gap: 3.0, style: badge }) { mut v =>
+            symbol(mut v, "symbol", "video", 10.0, 13.0, 0xffffffu32)
+            if !seconds.is_empty() { label(mut v, "duration", seconds, 10.0, ui.FACE_MEDIUM, 0xffffffu32) }
+        }
+    }
+    v.decorative()
+}
