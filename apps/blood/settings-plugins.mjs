@@ -1,10 +1,13 @@
 import { isDeepStrictEqual } from "node:util"
 
 import { timestamp } from "./records.mjs"
+import { customPlugin } from "./settings-custom-plugins.mjs"
+import { customDefinition, editPlugin } from "./settings-edit-plugin.mjs"
 import { pluginAccountSetup } from "./settings-plugin-accounts.mjs"
 import { pluginCatalog } from "./settings-plugin-catalog.mjs"
 import { listPage, pathId, pluginLists, visible } from "./settings-plugin-details.mjs"
 import { pluginConnection } from "./settings-plugin-install.mjs"
+import { httpOrigin, pluginSignIn } from "./settings-plugin-sign-in.mjs"
 
 const builtIns = new Map([
   ["browser", "browserUse"],
@@ -31,6 +34,7 @@ export async function pluginsPanel({
   refresh,
   blockedPublishers,
   consent,
+  signInPort,
   secureFields
 }) {
   const { id, machineId, version } = info
@@ -89,7 +93,22 @@ export async function pluginsPanel({
       ]
       const page = listPage("Plugins", groups, offset, home)
       page.actions ??= []
-      page.actions.push({ title: "Browse Plugins", run: browse }, { title: "Refresh", run: back })
+      page.actions.push({ title: "Browse Plugins", run: browse })
+      if (interactive && secureFields === true && typeof consent?.recordCustom === "function")
+        page.actions.push({
+          title: "Add MCP…",
+          run: () =>
+            customPlugin({
+              local,
+              inventory,
+              consent,
+              blockedPublishers,
+              details,
+              write: send,
+              back
+            })
+        })
+      page.actions.push({ title: "Refresh", run: back })
       if (incomplete) page.note = "Some plugins couldn’t be identified safely."
       return page
     } catch {
@@ -122,20 +141,26 @@ export async function pluginsPanel({
       const change = (operation, next = reopen) => commit(verifyCurrent, operation, next)
       const actions = { change, interactive, back, reopen, get, verify: verifyCurrent }
       const groups = [machineGroup(plugin, actions)]
+      const connection = {
+        local,
+        inventory,
+        blockedPublishers,
+        write: interactive ? send : undefined
+      }
+      const login = pluginSignIn({ ...connection, port: signInPort }, plugin, actions)
+      const edit = editPlugin({ ...connection, secureFields, consent }, plugin, actions)
       if (plugin.kind === "browserUse") groups.push(browserGroup(plugin.browser))
       if (!plugin.builtin) groups.push(connectionGroup(plugin, actions))
       groups.push(...pluginLists(plugin, actions))
-      const add = pluginAccountSetup(
-        { get, inventory, blockedPublishers, secureFields, write: interactive ? send : undefined },
-        plugin,
-        reopen
-      )
+      const add = pluginAccountSetup({ get, ...connection, secureFields }, plugin, reopen)
       return {
         title: plugin.title,
         groups,
         back,
         actions: [
           ...(add ? [add] : []),
+          ...(login ? [login] : []),
+          ...(edit ? [edit] : []),
           ...removal(plugin, actions),
           { title: "Refresh", run: reopen }
         ],
@@ -292,6 +317,8 @@ function snapshot(server, title, disabled) {
     bundled: isBundled(server),
     identity: { id, name, kind, createdAt, catalogId },
     connection: pluginConnection(server),
+    definition: customDefinition(server),
+    origin: httpOrigin(server),
     updatedAt,
     transport,
     connectionState,

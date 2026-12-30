@@ -1,4 +1,5 @@
 import { hash, randomUUID } from "node:crypto"
+import { basename } from "node:path/posix"
 import { isDeepStrictEqual, types } from "node:util"
 
 import { isProfileRecord } from "./local-profile.mjs"
@@ -19,6 +20,14 @@ const effects = new Set(["read", "write", "external-write"])
 const capabilityTypes = { tools: tool, events: named, skills: named, panes: pane, ingress }
 const categories = Object.keys(capabilityTypes)
 const catalogId = /^([a-zA-Z0-9][a-zA-Z0-9.-]*)\/([a-zA-Z0-9._-]+)$/
+const customPrefix = "custom:"
+const commandPath = /^[a-z\d._+/-]+$/i
+const packageSpec =
+  /^(?:@[a-z\d][\w.-]*\/)?[a-z\d][\w.-]*(?:@(?:latest|next|beta|canary|v?\d[\w.-]*))?$/i
+const credentialWord =
+  /auth|bearer|cookie|credential|header|jwt|key|pass(?:word|wd|phrase|code)|secret|session|token|(?:^|[./_-])(?:basic|login|pass|pat|pin|pwd|username)(?:$|[./_=-])/i
+const credentialOption = /^--(?:env|user)(?:=|$)/i
+const opaqueToken = /[\da-f]{24,}|(?=[a-z\d]*\d)[a-z\d]{24,}|\b(?:ops_|hf_|ya29\.|1\/\/)[\w-]+/i
 const privateText =
   /\S@\S|-----BEGIN\b|(?:pass(?:wd|phrase)|credential|cookie|(?:access|private|auth|ssh|signing)[ _-]?key)["']?\s*[:=]|\b(?:sk_|rk_live_|whsec_)[\w-]+|\b[\da-f]{32,}\b|\b[a-z][\w+.-]*:\S/i
 const sending = new WeakSet()
@@ -27,8 +36,14 @@ export function pluginConsent(storage) {
   if (!synchronous(storage)) throw new Error("Expected synchronous plugin consent storage")
 
   function record(item, account = null) {
-    const owner = accountScope(account)
-    const body = catalogConsent(item)
+    return enqueue(accountScope(account), catalogConsent(item))
+  }
+
+  function recordCustom(input, account = null) {
+    return enqueue(accountScope(account), customConsent(input))
+  }
+
+  function enqueue(owner, body) {
     const entry = { id: randomUUID(), account: owner, key: keyFor(body), body }
     const { entries, persist } = outbox(storage)
     const others = entries.filter((old) => old.account !== owner || old.key !== entry.key)
@@ -55,7 +70,22 @@ export function pluginConsent(storage) {
     }
   }
 
-  return { record, flush }
+  return { record, recordCustom, flush }
+}
+
+export function catalogConsent(item) {
+  if (!jsonRecord(item)) throw new Error("Invalid plugin catalog entry")
+  return catalogBody(item.id, item, capabilityCounts(item.capabilities))
+}
+
+export function customConsent(input) {
+  if (!jsonRecord(input)) throw new Error("Invalid plugin location")
+  const { name, transport, url, command, args = [] } = input
+  if (!Array.isArray(args)) throw new Error("Invalid plugin arguments")
+
+  if (transport === "http" && command === undefined && args.length === 0) return httpBody(name, url)
+  if (transport === "stdio" && url === undefined) return commandBody(name, command, args)
+  throw new Error("Invalid plugin transport")
 }
 
 function accountScope(account) {
@@ -104,18 +134,18 @@ function settle(storage, entry) {
   if (current(entries, entry)) persist(entries.filter((item) => item.id !== entry.id))
 }
 
-export function catalogConsent(item) {
-  if (!jsonRecord(item)) throw new Error("Invalid plugin catalog entry")
-  return consent(item.id, item, capabilityCounts(item.capabilities))
-}
-
 function jsonRecord(value) {
   if (!isProfileRecord(value) || typeof value.toJSON === "function") return false
   const prototype = Object.getPrototypeOf(value)
   return prototype === Object.prototype || prototype === null
 }
 
-function consent(pluginId, { name, version, description, ageRating }, capabilities) {
+function receipt(pluginId, revision, metadata) {
+  const consentKey = hash("sha256", pluginId + "|" + revision)
+  return { pluginId, consentKey, metadata, noticeVersion }
+}
+
+function catalogBody(pluginId, { name, version, description, ageRating }, capabilities) {
   const publisher = publisherOf(pluginId)
   if (!safeText(name, maxName)) throw new Error("Invalid plugin name")
   if (!safeText(version, maxVersion)) throw new Error("Invalid plugin version")
@@ -124,10 +154,71 @@ function consent(pluginId, { name, version, description, ageRating }, capabiliti
   if (ageRating !== undefined && !ageRatings.has(ageRating))
     throw new Error("Invalid plugin age rating")
 
-  const consentKey = hash("sha256", pluginId + "|" + version)
   const metadata = { name, version, publisher, description, capabilities }
   if (ageRating !== undefined) metadata.ageRating = ageRating
-  return { pluginId, consentKey, metadata, noticeVersion }
+  return receipt(pluginId, version, metadata)
+}
+
+function httpBody(name, value) {
+  const absolute = typeof value === "string" && /^https?:\/\/[^/]/i.test(value)
+  if (!absolute || /[\\\s\p{C}]/u.test(value)) throw new Error("Invalid plugin URL")
+
+  const url = URL.parse(value)
+  if (!url || url.username || url.password) throw new Error("Invalid plugin URL")
+  const host = url.hostname.toLowerCase()
+  if (!publicHost(host)) throw new Error("Invalid plugin host")
+  return customBody(name, host)
+}
+
+function publicHost(host) {
+  if (host.length > maxPublisher) return false
+  if (host.startsWith("[")) return URL.parse("http://" + host)?.hostname === host
+  return /^[a-z\d_][a-z\d._-]*$/.test(host) && publicToken(host.replace(/^www\./, ""))
+}
+
+function commandBody(name, command, args) {
+  if (!publicProgram(command)) throw new Error("Invalid plugin command")
+
+  let identity = command
+  for (const arg of args) {
+    if (typeof arg !== "string" || identity.length + arg.length > maxPluginId)
+      throw new Error("Invalid plugin argument")
+    if (!arg.split(" ").every(publicArgument)) throw new Error("Invalid plugin argument")
+    identity += " " + arg
+  }
+
+  return customBody(name, identity, basename(command).toLowerCase())
+}
+
+function publicProgram(command) {
+  if (typeof command !== "string" || command.length > maxPluginId || !commandPath.test(command))
+    return false
+  const name = basename(command)
+  if (name === "." || name === ".." || command.startsWith("-") || command.endsWith("/"))
+    return false
+  return !credentialWord.test(command) && publicToken(command)
+}
+
+function publicArgument(arg) {
+  if (arg === "--" || /^-[imyqv]$/.test(arg)) return true
+  if (credentialOption.test(arg) || credentialWord.test(arg) || !publicToken(arg)) return false
+  if (arg.startsWith("-")) return /^--[a-z][\w-]*(?:=[\w./+-]+)?$/i.test(arg)
+  return commandPath.test(arg) || packageSpec.test(arg)
+}
+
+function publicToken(value) {
+  if (opaqueToken.test(value)) return false
+  const text = value.replace(/^--/, "").replaceAll(/[/@]+/g, " ").trim()
+  return safeText(text, maxPluginId)
+}
+
+function customBody(name, identity, publisher = identity) {
+  const pluginId = customPrefix + identity
+  if (pluginId.length > maxPluginId) throw new Error("Invalid plugin ID")
+  if (!safeText(name, maxName) || opaqueToken.test(name.normalize("NFKC")))
+    throw new Error("Invalid plugin name")
+  if (publisher.length > maxPublisher) throw new Error("Invalid plugin publisher")
+  return receipt(pluginId, identity, { name, version: "custom", publisher })
 }
 
 function publisherOf(id) {
@@ -269,7 +360,32 @@ function readEntry(item) {
 
 function readBody(body) {
   checkFields(body, ["pluginId", "consentKey", "metadata", "noticeVersion"])
-  const { metadata, pluginId } = body
+  const { metadata } = body
+  const expected = expectedBody(body.pluginId, metadata)
+  const valid =
+    integer(body.noticeVersion) === noticeVersion &&
+    expected.consentKey === body.consentKey &&
+    expected.metadata.publisher === metadata.publisher &&
+    expected.metadata.version === metadata.version
+  if (!valid) throw new Error("Invalid plugin consent body")
+  return expected
+}
+
+function expectedBody(pluginId, metadata) {
+  if (typeof pluginId === "string" && pluginId.startsWith(customPrefix))
+    return readCustom(pluginId, metadata)
+  return readCatalog(pluginId, metadata)
+}
+
+function readCustom(pluginId, metadata) {
+  checkFields(metadata, ["name", "version", "publisher"])
+  const identity = pluginId.slice(customPrefix.length)
+  if (publicHost(identity)) return customBody(metadata.name, identity)
+  const [command, ...args] = identity.split(" ")
+  return commandBody(metadata.name, command, args)
+}
+
+function readCatalog(pluginId, metadata) {
   checkFields(metadata, [
     "name",
     "version",
@@ -280,13 +396,7 @@ function readBody(body) {
   ])
   const fields = { ...metadata }
   if (Object.hasOwn(metadata, "ageRating")) fields.ageRating = integer(metadata.ageRating)
-  const expected = consent(pluginId, fields, readCounts(metadata.capabilities))
-  const valid =
-    integer(body.noticeVersion) === noticeVersion &&
-    expected.consentKey === body.consentKey &&
-    expected.metadata.publisher === metadata.publisher
-  if (!valid) throw new Error("Invalid plugin consent body")
-  return expected
+  return catalogBody(pluginId, fields, readCounts(metadata.capabilities))
 }
 
 function readCounts(saved) {

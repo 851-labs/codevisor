@@ -15,7 +15,9 @@ fn settings_watch_allowed(settings: SettingsState) -> bool {
         server.target != settings.history.current || server.discard || server.flow.watch.running ||
         panel_locked(server) || server.flow.ask is .Some || server.flow.writing || !server.flow.request.is_empty() { return false }
     let .Some(page) = server.flow.page else { return false }
-    if page.token.is_empty() || page.back || !page.fields.is_empty() || page.tab != panel_route(settings) { return false }
+    if page.token.is_empty() || !page.fields.is_empty() || page.tab != panel_route(settings) { return false }
+    if page.tab == "plugins" { return page.back && page.watch_ms == 2000 }
+    if page.back { return false }
     if page.tab == "updates" { return page.watch_ms == 2000 || page.watch_ms == 10000 }
     page.tab == "machines" && page.watch_ms == 10000
 }

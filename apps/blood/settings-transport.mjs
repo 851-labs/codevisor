@@ -187,6 +187,7 @@ export function settingsTransport(options) {
       plugins: (api) =>
         pluginsPanel({
           ...api,
+          signInPort: editable && process.platform === "darwin" ? options.record.port : undefined,
           blockedPublishers: () => [],
           consent:
             editable && options.storage
@@ -271,6 +272,26 @@ async function readSettings(port, path, stop) {
 
 function settingsWriter({ record, checkMachine, signal: stop, mode }, management) {
   function permitted(method, path, status) {
+    if (method === "PATCH" && matches("mcps/:id", path) && confirmationScope.getStore() !== true)
+      return false
+    if (typeof path === "string" && path.includes("/oauth-start?")) {
+      const [target, ticket, extra] = path.split("?ticket=")
+      return (
+        method === "POST" &&
+        status === 201 &&
+        extra === undefined &&
+        typeof ticket === "string" &&
+        matches("mcps/:id/oauth-start", target) &&
+        matchesPart(":guide", ticket) &&
+        confirmationScope.getStore() === true
+      )
+    }
+    if (path === "mcps" || path === "mcps/detect-auth")
+      return (
+        method === "POST" &&
+        status === (path === "mcps" ? 201 : 200) &&
+        confirmationScope.getStore() === true
+      )
     if (matches("plugins/catalog/:catalog/install", path) || matches("plugins/:id/accounts", path))
       return method === "POST" && status === 200 && confirmationScope.getStore() === true
     if (path === "voice/previews")
@@ -314,7 +335,10 @@ function settingsWriter({ record, checkMachine, signal: stop, mode }, management
 }
 
 function jsonPayload(method, path, body) {
-  const empty = method === "DELETE" || (method === "POST" && path.endsWith("/oauth-disconnect"))
+  const empty =
+    method === "DELETE" ||
+    (method === "POST" &&
+      (path.endsWith("/oauth-disconnect") || path.includes("/oauth-start?ticket=")))
   if (empty && body === undefined) return {}
   if (body === undefined && /^harnesses\/[^/]+\/update$/.test(path)) return {}
   if (empty || !body || typeof body !== "object" || Array.isArray(body))

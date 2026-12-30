@@ -71,6 +71,9 @@ function prepare(tab, page, editable, secureFields) {
       }
       if (destructive && (!writing || !confirm.trim())) invalid()
       const disabled = button.disabled === true || (writing && !editable)
+      const login = button.pluginLogin === true
+      if (login && (tab !== "plugins" || !writing || !confirm.trim() || !secureFields || disabled))
+        invalid()
       const id = ++index
       if (button.pluginGuide !== undefined) {
         const kind = button.pluginGuide
@@ -102,7 +105,7 @@ function prepare(tab, page, editable, secureFields) {
       }
       if (!disabled) {
         if (writing === (typeof button.run === "function")) invalid()
-        commands.set(id, { perform: writing ? button.change : button.run, writing, confirm })
+        commands.set(id, { perform: writing ? button.change : button.run, writing, confirm, login })
       }
       return {
         id,
@@ -110,6 +113,7 @@ function prepare(tab, page, editable, secureFields) {
         confirm,
         destructive,
         disabled,
+        ...(login && { plugin_login: true }),
         ...(writing && { writing })
       }
     })
@@ -145,6 +149,20 @@ function prepare(tab, page, editable, secureFields) {
   if ((tab === "developer" || tab === "privacy") && page.voice_enabled === true)
     panel.voice_enabled = true
   if (Buffer.byteLength(JSON.stringify(panel)) > capacity) invalid()
+  if (page.handoff !== undefined) {
+    if (
+      tab !== "plugins" ||
+      !editable ||
+      !secureFields ||
+      !back ||
+      panel.fields.length ||
+      typeof page.observe !== "function" ||
+      panel.actions.length
+    )
+      invalid()
+    panel.watch_ms = 2000
+    return { panel, commands, observe: page.observe }
+  }
   if (
     (tab === "machines" || tab === "updates") &&
     !back &&
@@ -189,6 +207,7 @@ export function settingsService(factories, context) {
       return no
     let invoke
     let writing = false
+    let login = false
     if (token === "") {
       if (action !== 0 || confirmed || fields.length) return no
       invoke = () => factories[tab](context)
@@ -198,6 +217,7 @@ export function settingsService(factories, context) {
       if (!command || !!command.confirm !== confirmed || (command.writing && !editable)) return no
       const values = formValues(current.panel.fields, fields, command.writing)
       writing = command.writing
+      login = command.login
       invoke = () => command.perform(values)
     }
     current = undefined
@@ -207,6 +227,20 @@ export function settingsService(factories, context) {
       .then(invoke)
       .then((page) => {
         const result = prepare(tab, page, editable, context.secureFields === true)
+        if (page.handoff !== undefined) {
+          const { ticket, port } = page.handoff
+          if (
+            !login ||
+            !confirmed ||
+            typeof ticket !== "string" ||
+            !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(ticket) ||
+            !Number.isSafeInteger(port) ||
+            port < 1 ||
+            port > 65535
+          )
+            invalid()
+          task.launch = { plugin_ticket: ticket, plugin_port: port }
+        }
         if (page.voice_clip !== undefined) {
           if (tab !== "voice" || !writing || !confirmed || !context.audioPlayback) invalid()
           task.clip = text(page.voice_clip, 960060, true)
@@ -236,7 +270,15 @@ export function settingsService(factories, context) {
       .then(observe)
       .then((page) => {
         if (page === undefined) task.unchanged = true
-        else task.result = prepare(panel.tab, page, editable, false)
+        else {
+          if (page.handoff !== undefined) invalid()
+          task.result = prepare(
+            panel.tab,
+            page,
+            editable,
+            panel.tab === "plugins" && context.secureFields === true
+          )
+        }
       })
       .catch(() => {
         task.failed = true
@@ -260,6 +302,7 @@ export function settingsService(factories, context) {
       ok: true,
       key,
       panel: current.panel,
+      ...task.launch,
       ...(task.clip && { voice_clip: task.clip })
     }
   }
