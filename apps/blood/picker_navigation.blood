@@ -31,11 +31,12 @@ priv fn move_picker(mut s: State, next: bool, edge: bool, mut cmds: ui.Cmds<Msg>
     if !row.is_none() && row != s.picker.row_focus { cmds.focus(row) }
 }
 
-fn refresh_model_choices(mut s: State, catalog: Vec<Provider>) {
+fn refresh_model_choices(mut s: State, catalog: Vec<Provider>, help: Vec<ModelHelp> = []) {
     let highlighted = if s.menu == .Models && s.picker.active is .Some {
         picker_targets(s, s.picker.port).id(s.picker.active)
     } else { ui.Id.none() }
     replace_catalog(mut s, catalog)
+    s.model_help = help.clone()
     if s.menu != .Models { return }
     if s.picker.source == .Pointer {
         s.picker.repick = true
@@ -55,7 +56,7 @@ fn refresh_model_choices(mut s: State, catalog: Vec<Provider>) {
 
 priv fn highlight_model(mut s: State, direction: Option<bool>, edge: bool = false) {
     if s.menu != .Models { return }
-    let results = ordered_models(s.navigation, s.query).choices.len()
+    let results = ordered_models(s.navigation, s.query).choices.len() + model_settings(s, s.query).len()
     let footer = model_footer(s)
     let include_footer = footer == .Some(.Manage) || (footer is .Some && direction is .Some)
     let opening = s.picker.source == .Opening && direction is .None && std.text.trim(s.query).is_empty()
@@ -96,8 +97,8 @@ fn model_keys(mut v: ui.View<Msg>, s: State, rows: ModelKeys) {
             v.on_key(.Tab, ui.Mods {}, .FocusFavorite)
             v.on_key(.Char { ch: 'f' }, ui.Mods { cmd: true, shift: true }, toggle_model_favorite(s, choice))
         }
-    } else if model_footer(s) is .Some(footer) && s.picker.active == .Some(rows.count) {
-        v.on_key(.Enter, ui.Mods {}, footer.action())
+    } else if model_setting_action(s, rows.count) is .Some(action) {
+        v.on_key(.Enter, ui.Mods {}, move action)
     }
 }
 
@@ -131,8 +132,8 @@ fn picker_row_keys(s: State, mut v: ui.View<Msg>) {
         if s.navigation.can_favorite && s.favorite is .None {
             v.key(.Char { ch: 'f' }, ui.Mods { cmd: true, shift: true }, toggle_model_favorite(s, choice))
         }
-    } else if model_footer(s) is .Some(footer) && s.picker.active == .Some(rows.choices.len()) {
-        v.key(.Enter, ui.Mods {}, footer.action())
+    } else if model_setting_action(s, rows.choices.len()) is .Some(action) {
+        v.key(.Enter, ui.Mods {}, move action)
     }
 }
 
@@ -196,6 +197,7 @@ priv fn picker_targets(s: State, port: ui.Id) -> PickerTargets {
         if s.model == .Some(choice) { targets.checked = .Some(targets.rows.len()) }
         targets.rows.push(port.child(model_row_key(s, choice)))
     }
+    for row in model_settings(s, s.query) { targets.rows.push(port.child(row.key())) }
     if model_footer(s) is .Some(footer) { targets.footer = picker_id().child("models").child(footer.key()) }
     move targets
 }

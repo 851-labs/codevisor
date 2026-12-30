@@ -60,6 +60,7 @@ namespace codevisor
 @derive(std.Json) struct PageValue { key: str, value: str }
 @derive(std.Json) struct PageRequest {
     tab: str
+    @std.Json(omit_empty) harness: str = ""
     token: str = ""
     action: u64 = 0
     confirmed: bool = false

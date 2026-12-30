@@ -8,6 +8,7 @@ namespace codevisor
 }
 
 struct ServerRead {
+    models_changed: bool = false
     inline_privacy: bool = false
     voice_enabled: bool = false
     flow: PanelFlow = PanelFlow {}
@@ -37,7 +38,7 @@ fn settings_can_refresh(settings: SettingsState) -> bool {
         !panel_route(settings).is_empty())
 }
 
-fn refresh_server(mut settings: SettingsState) {
+fn refresh_server(mut settings: SettingsState, harness: str = "") {
     if !settings_can_refresh(settings) {
         retire_server_read(mut settings.server)
         return
@@ -50,7 +51,7 @@ fn refresh_server(mut settings: SettingsState) {
     let page = panel_route(settings)
     if !page.is_empty() {
         if !settings.server.flow.task.is_empty() { return }
-        let data = std.json.encode<PageRequest>(PageRequest { tab: page.clone() })
+        let data = std.json.encode<PageRequest>(PageRequest { tab: page.clone(), harness: harness.clone() })
         let subpage = settings.server.flow.subpage
         reset_settings_panel(mut settings.server)
         settings.server.flow.subpage = subpage
@@ -91,6 +92,7 @@ fn server_tick(mut settings: SettingsState, requests: std.sync.Channel<str>, rep
             return
         }
         settings.server.pending = false
+        if reply.route == "@settings-panel" && reply.models_changed { settings.server.models_changed = true }
         if settings.server.discard {
             settings.server.discard = false
             if settings.server.queued { cmds.after(std.time.millis(1), .Poll) }

@@ -3,6 +3,12 @@ namespace codevisor
 @derive(Copy, Eq) enum ModelFooter { Manage, Refresh }
 
 fn model_footer(s: State) -> Option<ModelFooter> {
+    let action = model_footer_action(s)
+    if action == .Some(.Refresh) && !catalog_empty(s) { return .None }
+    action
+}
+
+fn model_footer_action(s: State) -> Option<ModelFooter> {
     if can_refresh_models(s) { return .Some(.Refresh) }
     if s.navigation.has_harnesses && s.workspace is .None && !s.bots { return .Some(.Manage) }
     .None
@@ -20,6 +26,18 @@ fn ModelFooter.action(footer: ModelFooter) -> Msg {
     if footer == .Refresh { .RefreshModels } else { .ManageHarnesses }
 }
 
+fn draw_model_footer(s: State, index: u64, mut v: ui.View<Msg>) {
+    let .Some(footer) = model_footer_action(s) else {
+        if index > 0 && s.navigation.connection == "interactive" && s.discovery == .Loading {
+            v.row("refreshing", ui.Box { h: .Fixed(24.0), align: .Center, justify: .Center }) { mut v =>
+                label(mut v, "label", "Refreshing models…", 12.0, ui.FACE_REGULAR, s.colors.choice_hint)
+            }
+        }
+        return
+    }
+    footer.draw(s, index, mut v)
+}
+
 fn ModelFooter.draw(footer: ModelFooter, s: State, index: u64, mut v: ui.View<Msg>) {
     v.spacer("list-end", .Fill, .Fixed(4.0))
     let line = v.style(ui.Style { bg: .Some(ink(s.colors.choice_separator)) })
@@ -34,6 +52,10 @@ fn ModelFooter.draw(footer: ModelFooter, s: State, index: u64, mut v: ui.View<Ms
         label(mut v, "title", title, 13.0, ui.FACE_REGULAR, s.colors.choice_text)
         if footer == .Refresh {
             v.spacer("gap", .Fill, .Fill)
+            if index > 0 && s.discovery == .Failed {
+                label(mut v, "error", "Couldn’t refresh models", 12.0, ui.FACE_REGULAR, s.colors.choice_hint)
+                v.spacer("after-error", .Fixed(12.0), .Fill)
+            }
             label(mut v, "shortcut", display_keys("⌘R"), 12.0, ui.FACE_REGULAR, s.colors.choice_hint)
         }
     }

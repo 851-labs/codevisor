@@ -1,0 +1,137 @@
+namespace codevisor
+
+priv fn sign_in_row() -> ModelHelp {
+    ModelHelp { id: "codex", name: "Codex", reason: "sign-in" }
+}
+
+priv fn model_help_state(empty: bool = false) -> State {
+    let s = picker_sample()
+    s.navigation.connection = "interactive"
+    s.navigation.settings_write = true
+    s.settings.server.connected = true
+    s.navigation.launch = "launch"
+    s.discovery = .Ready
+    s.model_help = [sign_in_row(), ModelHelp { id: "pi", name: "Pi", reason: "checking" }]
+    if empty { s.navigation.catalog.clear() }
+    move s
+}
+
+priv fn expect_model_link(s: State, id: str) {
+    assert s.settings.requested && s.settings.history.current == .Harnesses
+    assert s.settings.server.queued && s.settings.server.target == .Harnesses
+    let data = std.json.encode<PageRequest>(PageRequest { tab: "harnesses", harness: id.clone() })
+    assert s.settings.server.flow.request == "@settings-panel:${data}"
+    assert s.draft.value() == "Keep this" && s.opening is .None && s.menu == .Closed
+    assert s.reader.target().is_empty() && s.model is .None
+}
+
+test "a model account can be opened by name from an empty or populated catalog" {
+    for empty in [true, false] {
+        let app = open_continuity_picker(model_help_state(empty))
+        app.input(.Commit { text: "codeX" })
+        assert app.state.picker.active == .Some(0)
+        let id = picker_id().child("models").child("results:codeX").child(sign_in_row().key())
+        assert app.scene.a11y.speak(id).contains("Sign in to use Codex")
+        app.input(.Key { key: .Enter })
+        expect_model_link(app.state, "codex")
+    }
+}
+
+test "a model picker exposes provider status and Manage Harnesses while preserving model keyboard actions" {
+    let app = open_continuity_picker(model_help_state())
+    for _ in 0..5 { app.input(.Key { key: .Down }) }
+    assert app.state.picker.active == .Some(4)
+    assert model_setting_action(app.state, 3) is .Some(.ModelSettings { provider, .. }) && provider.id == "pi"
+    app.input(.Key { key: .Down })
+    app.input(.Key { key: .Enter })
+    expect_model_link(app.state, "")
+}
+
+test "a click on an account row opens Settings without starting a chat" {
+    let app = open_continuity_picker(model_help_state())
+    let id = picker_id().child("models").child("results:").child(sign_in_row().key())
+    let .Some(rect) = app.scene.rect_of(id) else { assert false; return }
+    let x = rect.x + 34.0
+    let y = rect.y + rect.h * 0.5
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+    expect_model_link(app.state, "codex")
+}
+
+test "stale, unverified and composing model shortcuts stay inert" {
+    for reason in ["read-only", "disabled", "offline", "moved", "removed", "filtered", "composition", "busy"] {
+        let s = model_help_state()
+        let cmds = ui.Cmds.new<Msg>()
+        open_menu(mut s, .Models, mut cmds)
+        let action = sign_in_row().action(s)
+        if reason == "read-only" { s.navigation.connection = "read-only" }
+        if reason == "disabled" { s.navigation.settings_write = false }
+        if reason == "offline" { s.settings.server.connected = false }
+        if reason == "moved" { s.generation += 1 }
+        if reason == "removed" { s.model_help.clear() }
+        if reason == "filtered" { s.query = "gemini" }
+        if reason == "composition" { s.picker.composing = true }
+        if reason == "busy" { s.reader.pending = true }
+        let _ = on(mut s, move action, move cmds)
+        assert !s.settings.requested && !s.settings.server.queued && s.settings.server.flow.request.is_empty()
+        assert s.menu == .Models && s.model is .None
+    }
+}
+
+test "the model picker keeps a pending Settings confirmation intact" {
+    let s = model_help_state()
+    s.settings.visible = true
+    s.settings.history.current = .Plugins
+    s.settings.server.flow.ask = .Some(PageButton { id: 8, title: "Confirm" })
+    let cmds = ui.Cmds.new<Msg>()
+    open_menu(mut s, .Models, mut cmds)
+    let row = sign_in_row()
+    let action = row.action(s)
+    let _ = on(mut s, move action, move cmds)
+    assert s.settings.history.current == .Plugins && s.settings.server.flow.ask is .Some
+    assert !s.settings.server.queued && s.settings.requested && s.menu == .Closed
+}
+
+test "a sign-in result reloads the existing discovery and dismisses a recovered default warning" {
+    let s = model_help_state()
+    s.navigation.new_chat_defaults = .Some(NewChatDefaults { chosen: false, project: "", locations: [], model: true })
+    s.defaults.lookup = true
+    let catalog = std.mem.replace(mut s.navigation.catalog, [])
+    s.settings.server.models_changed = true
+    s.reader.pending = true
+    reload_changed_models(mut s)
+    assert s.reader.target().is_empty() && s.settings.server.models_changed
+    s.reader.pending = false
+    reload_changed_models(mut s)
+    assert s.reader.target() == "@models" && !s.settings.server.models_changed
+    let cmds = ui.Cmds.new<Msg>()
+    s.reader.reply = .Some(Reply { route: "@models", ok: true, model_help: [sign_in_row()] })
+    finish_catalog(mut s, mut cmds)
+    assert s.model is .None && composer_warning(s).contains("previous model is unavailable")
+    s.settings.server.models_changed = true
+    reload_changed_models(mut s)
+    s.reader.reply = .Some(Reply {
+        route: "@models", ok: true, catalog: move catalog
+        preferred_model: .Some(SavedModel { harness: "a", model: "two" })
+    })
+    finish_catalog(mut s, mut cmds)
+    assert s.model == .Some(Choice { provider: 0, model: 1 }) && s.model_help.is_empty()
+    assert composer_warning(s).is_empty() && s.draft.value() == "Keep this"
+}
+
+test "a removed model announces a dismissible warning and never chooses a substitute" {
+    let s = model_help_state()
+    s.navigation.new_chat_defaults = .Some(NewChatDefaults { chosen: false, project: "", locations: [], model: false })
+    select_model(mut s, Choice { provider: 0, model: 0 })
+    let cmds = ui.Cmds.new<Msg>()
+    open_menu(mut s, .Models, mut cmds)
+    refresh_models(mut s, mut cmds)
+    let catalog = s.navigation.catalog.clone()
+    catalog.drop_front(1)
+    s.reader.reply = .Some(Reply { route: "@models-refresh", ok: true, catalog: move catalog })
+    finish_catalog(mut s, mut cmds)
+    assert s.model is .None && composer_warning(s).contains("Choose another model")
+    dismiss_menu(mut s, mut cmds)
+    let _ = on(mut s, .HideComposerWarning, move cmds)
+    assert s.model is .None && composer_warning(s).is_empty()
+}

@@ -386,7 +386,11 @@ The report can be stale. Reading the local catalog can trigger the server’s us
 
 ## Inspect harnesses
 
-Choose Manage Harnesses… in the New Chat model picker to see the latest stored readiness reports for this machine. They can be stale. Use Refresh or Command-R to reread the reports and reload model choices. Done or Escape returns to your draft.
+In the interactive Mac app, open the model picker and press Command-R or choose **Refresh Models** to check again. Your search and current choice carry over when the same model is available. If the previous model is missing, choose another one or refresh after signing in.
+
+Search for the provider by name. **Sign in to use…** opens that provider’s accounts in Harnesses. From there, choose an account and start sign-in explicitly. **Manage Harnesses…** opens the full list. If inspection failed, refresh the models after checking the provider.
+
+In a worktree, choose Manage Harnesses… in the New Chat model picker to see the latest stored readiness reports for this machine. They can be stale. Use Refresh or Command-R to reread the reports and reload model choices. Done or Escape returns to your draft.
 
 The panel is read-only by default. Run `node apps/blood/dev.mjs run --worktree --manage-harnesses` to allow changes to an existing managed harness. Confirming Enable or Disable changes the shared preference for **all machines** that sync with this server. This flag is independent of `--live`. The panel does not manage accounts, install or uninstall harnesses.
 

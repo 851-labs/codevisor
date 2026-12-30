@@ -179,6 +179,7 @@ export function settingsTransport(options) {
       audioPlayback: process.platform === "darwin",
       secureFields: process.platform === "darwin",
       authAvailable,
+      harnessTargets: installed && management,
       write: settingsWriter(options, management, authAvailable)
     }
   const manage = management ? context : readOnly
@@ -189,7 +190,7 @@ export function settingsTransport(options) {
       branches: branchPanel,
       sandboxes: sandboxesPanel,
       ...cloudPanels(options, context),
-      harnesses: () => harnessesPanel(manage),
+      harnesses: (_, target) => harnessesPanel(manage, target),
       updates: () => updatesPanel(manage),
       privacy: async (api) => privacyPanel(api, await voiceEnabled(api.get).catch(() => false)),
       developer: developerPanel,

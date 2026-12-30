@@ -37,38 +37,65 @@ fn chosen_model(s: State) -> Option<ModelHint> {
 }
 
 fn take_catalog(mut s: State) {
-    s.model_hint = chosen_model(s)
+    clear_catalog_selection(mut s)
     s.navigation.catalog = []
+    s.discovery = .Idle
+}
+
+priv fn clear_catalog_selection(mut s: State) {
+    s.model_hint = chosen_model(s)
     s.model = .None
     s.effort = .None
-    s.discovery = .Idle
     s.inspection = ParameterInspection { enabled: s.inspection.enabled }
     s.parameter_picks.clear()
 }
 
 fn replace_catalog(mut s: State, catalog: Vec<Provider>) {
-    if s.model is .Some { take_catalog(mut s) }
+    let picks = std.mem.replace(mut s.parameter_picks, [])
+    if s.model is .Some { clear_catalog_selection(mut s) }
     s.navigation.catalog = catalog.clone()
+    if catalog.is_empty() && s.navigation.connection == "interactive" { s.model_hint = .None }
     restore_model(mut s)
+    let .Some(choice) = s.model else { return }
+    let provider = s.navigation.catalog[choice.provider]
+    picks.retain { pick => offered_pick(provider, pick) }
+    s.parameter_picks = move picks
+}
+
+priv fn offered_pick(provider: Provider, pick: ParameterPick) -> bool {
+    for field in provider.parameters {
+        if field.field != pick.field || field.current == pick.value { continue }
+        return option_index(field.options, pick.value) is .Some
+    }
+    false
+}
+
+priv fn option_index(options: Vec<OptionItem>, id: str) -> Option<u64> {
+    if id.is_empty() { return .None }
+    let found: Option<u64> = .None
+    for i in 0..options.len() {
+        if options[i].id != id { continue }
+        if found is .Some { return .None }
+        found = .Some(i)
+    }
+    found
 }
 
 fn restore_model(mut s: State) {
     if s.navigation.catalog.is_empty() { return }
     let .Some(saved) = std.mem.replace(mut s.model_hint, .None) else { return }
+    let index: Option<u64> = .None
     for i in 0..s.navigation.catalog.len() {
-        let p = s.navigation.catalog[i]
-        if p.id != saved.harness { continue }
-        for j in 0..p.models.len() {
-            if p.models[j].id != saved.model { continue }
-            let effort: Option<u64> = .None
-            for k in 0..p.efforts.len() {
-                if p.efforts[k].id == saved.effort { effort = .Some(k); break }
-            }
-            select_model(mut s, Choice { provider: i, model: j })
-            if effort is .Some { s.effort = effort }
-            return
-        }
+        if s.navigation.catalog[i].id != saved.harness { continue }
+        if index is .Some { return }
+        index = .Some(i)
     }
+    let .Some(provider) = index else { return }
+    let p = s.navigation.catalog[provider]
+    let .Some(model) = option_index(p.models, saved.model) else { return }
+    let effort = option_index(p.efforts, saved.effort)
+    select_model(mut s, Choice { provider, model })
+    if effort is .Some { s.effort = effort }
 }
 
 fn manage_harnesses(mut s: State, mut cmds: ui.Cmds<Msg>) {

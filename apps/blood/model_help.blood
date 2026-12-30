@@ -1,0 +1,78 @@
+namespace codevisor
+
+@derive(std.Json, Eq) struct ModelHelp {
+    id: str
+    name: str
+    reason: str
+}
+
+fn ModelHelp.key(row: ModelHelp) -> str { "provider:${row.id}:${row.reason}" }
+
+fn ModelHelp.title(row: ModelHelp) -> str {
+    match row.reason {
+        "checking" => "${row.name} · Checking sign-in…"
+        "inspection" => "${row.name} · Couldn’t load models"
+        "sign-in" => "Sign in to use ${row.name}…"
+        "manage" => "Manage Harnesses…"
+        _ => "${row.name} · Check account settings…"
+    }
+}
+
+fn ModelHelp.action(row: ModelHelp, s: State) -> Msg {
+    .ModelSettings { provider: row.clone(), generation: s.generation }
+}
+
+fn model_settings(s: State, query: str) -> Vec<ModelHelp> {
+    if !s.settings.server.connected || !s.navigation.settings_write || !can_refresh_models(s) { return [] }
+    let search = PickerSearch.new(std.text.trim(query))
+    let out = Vec.new<ModelHelp>()
+    if s.discovery == .Ready {
+        for row in s.model_help {
+            if row.id.is_empty() || row.name.is_empty() || row.reason == "manage" { continue }
+            if search.matches(row.title()) || search.matches(row.id) { out.push(row.clone()) }
+        }
+    }
+    let manage = ModelHelp { id: "", name: "", reason: "manage" }
+    if search.matches(manage.title()) { out.push(move manage) }
+    move out
+}
+
+fn model_setting_action(s: State, models: u64) -> Option<Msg> {
+    let .Some(i) = s.picker.active else { return .None }
+    if i < models { return .None }
+    let rows = model_settings(s, s.query)
+    let index = i - models
+    if index < rows.len() { return .Some(rows[index].action(s)) }
+    if index == rows.len() && model_footer(s) is .Some(footer) { return .Some(footer.action()) }
+    .None
+}
+
+fn draw_model_settings(s: State, choices: Vec<ModelHelp>, count: u64, width: f32, mut v: ui.View<Msg>) {
+    if choices.is_empty() { return }
+    if count > 0 { choice_divider(count, s.colors, mut v) }
+    for i in 0..choices.len() {
+        let row = choices[i]
+        let title = row.title()
+        let style = selection(s.colors, mut v, s.picker.active == .Some(count + i))
+        v.row(row.key(), ui.Box { h: .Fixed(24.0), align: .Center, pad: ui.Insets { left: 31.0 }, style }) { mut v =>
+            v.on_click(row.action(s))
+            action_name(mut v, title)
+            single_line(mut v, "title", title, 13.0, width - 56.0, s.colors.choice_text)
+        }
+    }
+}
+
+fn visit_model_settings(mut s: State, provider: ModelHelp, generation: u64, mut cmds: ui.Cmds<Msg>) {
+    if generation != s.generation || s.settings.dismiss || s.settings.locked || s.settings.prompt != .None { return }
+    if !model_settings(s, s.query).contains(provider) { return }
+    dismiss_menu(mut s, mut cmds)
+    settings_main(mut s, .Open)
+    if !s.settings.requested { return }
+    let flow = s.settings.server.flow
+    if flow.writing || flow.ask is .Some || flow.choosing || !flow.editors.is_empty() { return }
+    if s.settings.visible { settings_navigate(mut s.settings.history, .Harnesses) }
+    else { s.settings.history = SettingsHistory { current: .Harnesses } }
+    retire_server_read(mut s.settings.server)
+    s.settings.scroll = .Some(.Start)
+    refresh_server(mut s.settings, provider.id)
+}

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
+import { builtInHarness } from "./built-in-harness.mjs"
 import { signInPage } from "./settings-sign-in.mjs"
 
 const route = "@settings-panel"
@@ -247,6 +248,21 @@ export function settingsService(factories, context) {
   let job
   let pending
 
+  function acceptsTarget(input) {
+    return (
+      editable &&
+      context.harnessTargets === true &&
+      input.tab === "harnesses" &&
+      input.token === "" &&
+      input.action === 0 &&
+      input.confirmed === false &&
+      Array.isArray(input.fields) &&
+      input.fields.length === 0 &&
+      Object.keys(input).length === 6 &&
+      builtInHarness(input.harness)
+    )
+  }
+
   function retainSignIn(task, operation, prior) {
     const latest = operation.then(() => {
       const entry = task.result ?? (task.unchanged ? prior : undefined)
@@ -302,7 +318,7 @@ export function settingsService(factories, context) {
           })
           return { route, ok: true, waiting: true, key }
         }
-        invoke = () => factories[tab](context)
+        invoke = () => factories[tab](context, input.harness)
       } else {
         if (current?.pending && job) return no
         if (current?.panel.token !== token || current.panel.tab !== tab) return no
@@ -442,6 +458,7 @@ export function settingsService(factories, context) {
       return no
     try {
       const input = JSON.parse(line.slice(route.length + 1))
+      if (input?.harness !== undefined && !acceptsTarget(input)) return no
       if (input?.visit !== undefined) {
         if (
           job ||

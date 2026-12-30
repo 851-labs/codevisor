@@ -71,9 +71,14 @@ priv fn SpokenChoice.summary(row: SpokenChoice, count: bool, active: Option<u64>
 priv fn spoken_choice(s: State) -> SpokenChoice {
     if s.menu == .Models {
         let rows = ordered_models(s.navigation, s.query)
-        let row = SpokenChoice { results: rows.choices.len() }
+        let help = model_settings(s, s.query)
+        let row = SpokenChoice { results: rows.choices.len() + help.len() }
         if model_footer(s) is .Some(footer) { row.footer = footer.title() }
         if s.picker.active is .Some(i) && i < row.results {
+            if i >= rows.choices.len() {
+                row.title = help[i - rows.choices.len()].title()
+                return move row
+            }
             let choice = rows.choices[i]
             row.title = s.navigation.catalog[choice.provider].models[choice.model].name.clone()
             row.checked = s.model == .Some(choice)

@@ -263,7 +263,9 @@ async function openClient(
     manageHarnesses
   }
   const harnesses = worktreeHarnesses(settings)
-  const panel = frame ? undefined : settingsTransport({ ...settings, checkedRead, mode, live })
+  const panel = frame
+    ? undefined
+    : models.panel(settingsTransport({ ...settings, checkedRead, mode, live }))
   const interactive = live && !browsing && !frame
   if (interactive) Object.assign(view, { settings_write: true, bot_edit: true, git_review: true })
   if (interactive) view.browser_access = true

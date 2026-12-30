@@ -138,6 +138,8 @@ namespace codevisor
     document_save: bool = false
     catalog: Vec<Provider> = []
     preferred_model: Option<SavedModel> = .None
+    model_help: Vec<ModelHelp> = []
+    models_changed: bool = false
     preferred_options: Option<SavedOptions> = .None
     favorites: Vec<Favorite> = []
     favorite: bool = false

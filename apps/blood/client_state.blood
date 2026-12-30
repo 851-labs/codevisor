@@ -130,6 +130,7 @@ struct State {
     prompt_drag: Option<PromptDrag> = .None
     home_model: DraftModel = DraftModel {}
     discovery: Discovery = .Offline
+    model_help: Vec<ModelHelp> = []
     query: str = ""
     model: Option<Choice> = .None
     effort: Option<u64> = .None

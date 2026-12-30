@@ -100,6 +100,7 @@ enum Msg {
     FocusFavorite
     FocusTerminal { generation: u64, draft: u64 }
     ManageHarnesses
+    ModelSettings { provider: ModelHelp, generation: u64 }
     RefreshHarnesses
     FilterHarnesses { query: str }
     ChangeHarness { id: str, revision: str }
@@ -280,6 +281,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Favorite { choice, harness, model, favorite } => save_favorite(mut s, choice, harness, model, favorite, mut cmds)
         .FocusFavorite => focus_favorite(s, mut cmds)
         .ManageHarnesses => manage_harnesses(mut s, mut cmds)
+        .ModelSettings { provider, generation } => visit_model_settings(mut s, provider, generation, mut cmds)
         .ChangeHarness { id, revision } => {
             change_harness(mut s, id, revision)
             if s.management.change is .Some && !changing_harness(s) {
@@ -358,7 +360,10 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .ContinueDraft { target, key } => continue_draft(mut s, target, key)
         .HideComposerWarning => {
             if !s.attachments.warning.is_empty() && s.attachments.owner == s.active_draft { s.attachments.warning = "" }
-            else if s.workspace is .None && !s.bots { s.defaults.failed = false }
+            else if s.workspace is .None && !s.bots {
+                if s.defaults.failed { s.defaults.failed = false }
+                else { s.defaults.unavailable = false }
+            }
             else if s.active_draft is .Some(i) {
                 s.drafts[i].queue_notice = ""
                 s.drafts[i].stop_uncertain = false

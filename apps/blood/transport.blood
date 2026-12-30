@@ -91,6 +91,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         if s.files_panel.read.pending { return }
     }
     if saving_workspace(s) && !s.reader.pending && source_tick(mut s, requests, replies, false, mut cmds) { return }
+    reload_changed_models(mut s)
     load_default_model(mut s)
     let inspecting = s.reader.target().starts_with("@parameters:")
     let reading = s.reader.pending

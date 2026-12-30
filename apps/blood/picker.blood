@@ -173,7 +173,9 @@ fn preferred_picker(s: State) -> ui.Size {
         if rows.heading(i) { height += if i == 0 { 27.0 } else { 38.0 } }
     }
     if s.navigation.favorite_error { height += 22.0 }
-    if model_footer(s) is .Some { height += 33.0 }
+    let support = model_settings(s, "")
+    if !support.is_empty() { height += 11.0 + support.len().to_f32() * 24.0 }
+    if model_footer_action(s) is .Some { height += 33.0 }
     ui.Size { w: 402.0, h: std.num.min(430.0, height) }
 }
 
