@@ -152,24 +152,24 @@ static NSDictionary *EmailBody(NSString *operation, NSDictionary *fields) {
     return result;
 }
 
-- (BOOL)supportsEmail {
+- (NSArray *)advertised {
     BloodCloudReply *reply = [self send:@"discover" body:nil token:nil];
-    if (reply.status != 200 || ![reply.payload isKindOfClass:NSDictionary.class]) return NO;
+    if (reply.status != 200 || ![reply.payload isKindOfClass:NSDictionary.class]) return nil;
     NSDictionary *info = reply.payload;
-    if (![info[@"service"] isEqual:@"codevisor-cloud"]) return NO;
+    if (![info[@"service"] isEqual:@"codevisor-cloud"]) return nil;
     id endpoints = info[@"endpoints"];
     if (endpoints && (![endpoints isKindOfClass:NSDictionary.class] || !Text(endpoints[@"realtime"], 2048) ||
-        ![endpoints[@"api"] isEqual:@"https://api.codevisor.dev"])) return NO;
+        ![endpoints[@"api"] isEqual:@"https://api.codevisor.dev"])) return nil;
     id providers = info[@"authProviders"];
-    if (![providers isKindOfClass:NSArray.class] || [providers count] > 64) return NO;
-    for (id provider in providers) if (!Text(provider, 64)) return NO;
-    return [providers containsObject:@"email"];
+    if (![providers isKindOfClass:NSArray.class] || [providers count] > 64) return nil;
+    for (id provider in providers) if (!Text(provider, 64)) return nil;
+    return providers;
 }
 
 - (NSDictionary *)authenticate:(NSString *)op fields:(NSDictionary *)fields {
     NSDictionary *body = EmailBody(op, fields);
     if (!body) return Failure();
-    if (![self supportsEmail]) return @{@"reason": @"emailUnavailable"};
+    if (![[self advertised] containsObject:@"email"]) return @{@"reason": @"emailUnavailable"};
     BloodCloudReply *reply = [self send:op body:body token:nil];
     id data = [reply.payload isKindOfClass:NSDictionary.class] ? reply.payload : nil;
     if (!Success(reply.status)) {
@@ -202,12 +202,46 @@ static NSDictionary *EmailBody(NSString *operation, NSDictionary *fields) {
     return @{@"userId": userId, @"blockedPublishers": blocked};
 }
 
+- (NSDictionary *)browser:(NSString *)operation fields:(NSDictionary *)fields record:(NSDictionary *)record {
+    NSArray *supported = @[@"github", @"apple"];
+    if ([operation isEqual:@"loginMethods"]) {
+        if (fields.count) return Failure();
+        NSArray *providers = [self advertised];
+        if (!providers) return Failure();
+        NSMutableOrderedSet *methods = [NSMutableOrderedSet orderedSet];
+        for (NSString *method in providers) if ([supported containsObject:method]) [methods addObject:method];
+        return @{@"methods": methods.array};
+    }
+    NSString *provider = fields[@"provider"];
+    if (![supported containsObject:provider] || ![fields[@"userId"] isEqual:record[@"userId"] ?: NSNull.null])
+        return Failure();
+    if (record && !SessionToken(record[@"token"])) return Failure();
+    if ([operation isEqual:@"beginBrowser"]) {
+        if (fields.count != 2 || ![[self advertised] containsObject:provider] || ![self unchanged:record])
+            return Failure();
+        if (!record) return @{@"link": @""};
+        BloodCloudReply *reply = [self send:@"generateLink" body:nil token:record[@"token"]];
+        if (reply.status != 200 || !SessionToken(reply.token) || reply.token.length > 4096 ||
+            [reply.token isEqual:record[@"token"]] || ![self unchanged:record]) return Failure();
+        return @{@"link": reply.token};
+    }
+    NSString *code = fields[@"code"];
+    if (fields.count != 3 || !SessionToken(code) || code.length > 4096) return Failure();
+    BloodCloudReply *reply = [self send:@"browserToken" body:@{@"token": code} token:nil];
+    if (reply.status != 200 || !SessionToken(reply.token) || ![self unchanged:record]) return Failure();
+    if (!record) return [self session:nil newToken:reply.token email:nil];
+    if (![reply.token isEqual:record[@"token"]]) return Failure();
+    return [self session:record newToken:nil email:nil];
+}
+
 - (NSDictionary *)perform:(NSString *)operation fields:(NSDictionary *)fields {
     if (!Text(operation, 32) || ![fields isKindOfClass:NSDictionary.class]) return Failure();
     @synchronized (BloodCloudAccount.class) {
         NSError *error = nil;
         NSDictionary *record = [_identity session:&error];
         if (error) return @{@"reason": @"storageFailed"};
+        if ([operation isEqual:@"loginMethods"] || [operation isEqual:@"beginBrowser"] ||
+            [operation isEqual:@"completeBrowser"]) return [self browser:operation fields:fields record:record];
         if ([operation isEqual:@"status"]) {
             if (fields.count) return Failure();
             return record ? [self session:record newToken:nil email:nil] : SignedOut();

@@ -196,7 +196,10 @@ static void CheckRoute(NSString *operation, NSString *url, NSDictionary *body, N
         assert([request.HTTPMethod isEqual:@"GET"] && !request.HTTPBody && !type);
     }
 
-    if ([operation isEqual:@"accounts"]) {
+    if ([operation isEqual:@"generateLink"]) {
+        Respond(result, 200, @"never-use-session-token", @"{\"token\":\"body-token\"}");
+        [result expect:200 json:@{} token:@"body-token"];
+    } else if ([operation isEqual:@"accounts"]) {
         Respond(result, 200, @"ignored", @"[{\"providerId\":\"github\",\"accessToken\":\"private\"}]");
         [result expect:200 json:@[@{@"providerId": @"github"}] token:nil];
     } else {
@@ -224,6 +227,7 @@ static void CheckRoutes(void) {
     CheckRoute(@"browserToken", @"https://api.codevisor.dev/api/auth/one-time-token/verify",
                @{@"token": @"one-time"}, nil, YES);
     CheckRoute(@"session", @"https://api.codevisor.dev/api/auth/get-session", nil, token, NO);
+    CheckRoute(@"generateLink", @"https://api.codevisor.dev/api/auth/one-time-token/generate", nil, token, NO);
     CheckRoute(@"accounts", @"https://api.codevisor.dev/api/auth/list-accounts", nil, token, NO);
     CheckRoute(@"preferences", @"https://api.codevisor.dev/api/plugins/preferences", nil, token, NO);
     CheckRoute(@"consent", @"https://api.codevisor.dev/api/plugins/consent",

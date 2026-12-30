@@ -156,6 +156,8 @@ namespace codevisor
     thread_title: str = ""
     voice_clip: str = ""
     plugin_ticket: str = ""
+    cloud_link: str = ""
+    cloud_provider: str = ""
     plugin_port: u64 = 0
     bot_scope: str = ""
     bot_activity: Option<BotRow> = .None

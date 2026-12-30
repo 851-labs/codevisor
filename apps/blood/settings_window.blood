@@ -1,6 +1,9 @@
 namespace codevisor
 
 extern service SettingsHost {
+    fn cloud_begin(host: u64, serial: u64, provider: u64, link: [u8]) -> u64 = "codevisor_cloud_begin"
+    fn cloud_poll(serial: u64, mut out: [u8]) -> u64 = "codevisor_cloud_poll"
+    fn cloud_cancel(serial: u64) = "codevisor_cloud_cancel"
     fn login_item(requested: u64) -> u64 = "codevisor_login_item"
     fn voice_preview(command: u64, data: [u8]) -> u64 = "codevisor_voice_preview"
     fn notice_sounds(operation: u64, index: u64, mut out: [u8]) -> u64 = "codevisor_notice_sounds"
@@ -24,6 +27,9 @@ extern service SettingsHost {
 }
 
 struct SettingsWindow {
+    cloud_serial: u64 = 0
+    cloud_due: u64 = 0
+    cloud_deadline: u64 = 0
     window: ui.Window
     scene: ui.Scene<Msg>
     tab: SettingsTab = .General
@@ -246,6 +252,7 @@ fn settings_poll(mut panel: SettingsWindow, mut s: State, host: u64, mut events:
         SettingsHost.restore(host, panel.window.host_handle())
         panel.window.close()
     }
+    cloud_browser_tick(mut panel, mut s)
 }
 
 priv fn settings_command_focus(menu: CommandMenu, focus: ui.Id) -> bool {

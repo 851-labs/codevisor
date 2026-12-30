@@ -30,6 +30,7 @@ static const CloudRoute Routes[] = {
     {@"requestPasswordReset", @"/api/auth/email-otp/request-password-reset", CloudPost, CloudAnonymous},
     {@"resetPassword", @"/api/auth/email-otp/reset-password", CloudPost, CloudAnonymous},
     {@"browserToken", @"/api/auth/one-time-token/verify", CloudExchange, CloudIssuesToken},
+    {@"generateLink", @"/api/auth/one-time-token/generate", CloudGet, CloudBearer},
     {@"session", @"/api/auth/get-session", CloudGet, CloudBearer},
     {@"accounts", @"/api/auth/list-accounts", CloudGet, CloudBearer},
     {@"preferences", @"/api/plugins/preferences", CloudGet, CloudBearer},
@@ -257,7 +258,13 @@ static void ReadReply(const CloudRoute *route, NSHTTPURLResponse *response, NSDa
     }
 
     NSString *issued = nil;
-    if (route->auth == CloudIssuesToken) {
+    if ([route->operation isEqual:@"generateLink"]) {
+        issued = json[@"token"];
+        if (!ValidToken(issued) || issued.length > 4096) {
+            reply(0, nil, nil);
+            return;
+        }
+    } else if (route->auth == CloudIssuesToken) {
         issued = [response valueForHTTPHeaderField:@"set-auth-token"];
         if (!issued.length) issued = json[@"token"];
         if (!ValidToken(issued)) {

@@ -1,0 +1,96 @@
+namespace codevisor
+
+priv fn provider_sheet(link: bool = false) -> State {
+    let s = plugin_form(.Account)
+    s.settings.visible = true
+    let action = PageButton {
+        id: 4, title: "Continue with GitHub", cloud_provider: "github", writing: true
+        confirm: if link { "Connect GitHub?" } else { "" }
+    }
+    install_settings_panel(mut s.settings, SettingsPanel {
+        tab: "account", title: "Sign in", token: "account", back: true, actions: [move action]
+    })
+    let generation = s.settings.server.flow.generation
+    run_panel_button(mut s, generation, 4, false)
+    if link {
+        assert s.settings.server.flow.ask is .Some
+        assert s.settings.server.flow.browser.provider == 0
+        run_panel_button(mut s, generation, 4, true)
+    }
+    assert s.settings.server.flow.writing && s.settings.server.flow.browser.provider == 1
+    s.settings.server.queued = false
+    s.settings.server.flow.task = "begin"
+    move s
+}
+
+priv fn provider_response(link: str = "") -> Reply {
+    Reply {
+        route: "@settings-panel", key: "begin", ok: true, cloud_provider: "github", cloud_link: link.clone()
+        panel: .Some(SettingsPanel { tab: "account", token: "session", title: "Finish in Browser", back: true })
+    }
+}
+
+test "Cloud browser sends the callback once on its own account page" {
+    let s = provider_sheet()
+    let cmds = ui.Cmds.new<Msg>()
+    panel_result(mut s.settings, provider_response(), mut cmds)
+    assert browser_page(s) && s.settings.server.flow.browser.link.is_empty()
+    assert s.settings.server.flow.guide_link.is_empty()
+    let serial = s.settings.server.flow.generation
+    finish_browser(mut s, serial + 1, "stale")
+    assert !s.settings.server.queued
+    finish_browser(mut s, serial, "one-time")
+    assert s.settings.server.queued && s.settings.server.flow.writing
+    let request = s.settings.server.flow.request.clone()
+    assert request.contains("one-time") && request.contains("session") && request.contains("cloud_return")
+    finish_browser(mut s, serial, "again")
+    assert !browser_page(s) && s.settings.server.flow.request == request
+}
+
+test "connecting a provider binds consent to a single protected browser handoff" {
+    let s = provider_sheet(true)
+    let cmds = ui.Cmds.new<Msg>()
+    panel_result(mut s.settings, provider_response("one-use"), mut cmds)
+    assert browser_page(s) && s.settings.server.flow.browser.link == "one-use"
+    assert s.settings.server.flow.request.is_empty() && s.settings.server.flow.guide_link.is_empty()
+    let serial = s.settings.server.flow.generation
+    finish_browser(mut s, serial, "")
+    assert s.settings.server.queued && s.settings.server.flow.browser.link.is_empty()
+    assert !s.settings.server.flow.request.contains("one-use")
+}
+
+test "dismissal and mode changes retire pending provider browser requests" {
+    for i in 0..8 {
+        let s = provider_sheet()
+        let cmds = ui.Cmds.new<Msg>()
+        panel_result(mut s.settings, provider_response(), mut cmds)
+        let serial = s.settings.server.flow.generation
+        if i == 0 { leave_settings_window(mut s.settings) }
+        if i == 1 { s.settings.history.current = .Machines }
+        if i == 2 { s.settings.dismiss = true }
+        if i == 3 { s.navigation.connection = "read-only" }
+        if i == 4 { s.navigation.settings_write = false }
+        if i == 5 { s.demonstration = true }
+        if i == 6 { s.settings.server.discard = true }
+        if i == 7 { s.navigation.connection = "" }
+        assert !browser_page(s)
+        finish_browser(mut s, serial, "late")
+        assert !s.settings.server.flow.request.contains("late")
+    }
+}
+
+test "the provider and the connection intent must match the active account request" {
+    for i in 0..7 {
+        let s = provider_sheet(i == 0)
+        let reply = provider_response()
+        if i == 1 { reply.cloud_link = "unexpected" }
+        if i == 2 { reply.cloud_provider = "apple" }
+        if i == 3 { reply.cloud_provider = "" }
+        if i == 4 { reply.key = "late" }
+        if i == 5 { s.settings.visible = false }
+        if i == 6 { s.settings.server.flow.writing = false }
+        let cmds = ui.Cmds.new<Msg>()
+        panel_result(mut s.settings, move reply, mut cmds)
+        assert !browser_page(s) && s.settings.server.flow.browser.link.is_empty()
+    }
+}

@@ -1,3 +1,5 @@
+import { browserOptions } from "./cloud-browser.mjs"
+
 export async function personalAccount(request, back) {
   async function send(op, fields = {}) {
     try {
@@ -7,7 +9,12 @@ export async function personalAccount(request, back) {
     }
   }
 
-  const flow = { send, back: () => back(), reload: () => personalAccount(request, back) }
+  const flow = {
+    send,
+    back: () => back(),
+    reload: () => personalAccount(request, back),
+    show: (result) => (authorized(result) ? account(flow, result) : unavailable(flow))
+  }
   const status = await send("status")
   if (status?.user === null) return signIn(flow)
   if (authorized(status)) return account(flow, status)
@@ -57,11 +64,16 @@ function account(flow, { user, providers: linked }) {
   const name = displayText(user.name)
   const email = displayText(user.email)
   const identity = { title: name || email || "Signed in", detail: name ? email : "" }
+  const more =
+    Array.isArray(linked) && ["apple", "github"].some((id) => !linked.includes(id))
+      ? [{ title: "Connect Account…", run: () => browserOptions(flow, user, linked) }]
+      : []
   return {
     title: "Codevisor Cloud",
     groups: [{ title: "Signed In", rows: [identity] }, connections(linked)],
     actions: [
       { title: "Refresh", run: flow.reload },
+      ...more,
       {
         title: "Sign Out",
         confirm:
@@ -114,7 +126,8 @@ function signIn(
     actions: [
       { title: "Sign In", change: (values) => login(flow, values) },
       { title: "Forgot Password?", run: (values) => forgotPassword(flow, values.email) },
-      { title: "Create Account", run: (values) => signUp(flow, values.email) }
+      { title: "Create Account", run: (values) => signUp(flow, values.email) },
+      { title: "More Sign-In Options…", run: () => browserOptions(flow) }
     ],
     back: flow.back
   }

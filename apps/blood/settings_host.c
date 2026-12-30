@@ -1,5 +1,25 @@
 #include <stdint.h>
 
+uint64_t codevisor_cloud_begin(uint64_t host, uint64_t serial, uint64_t provider, const uint8_t *link, uint64_t length) {
+    (void)host;
+    (void)serial;
+    (void)provider;
+    (void)link;
+    (void)length;
+    return 0;
+}
+
+uint64_t codevisor_cloud_poll(uint64_t serial, uint8_t *out, uint64_t capacity) {
+    (void)serial;
+    (void)out;
+    (void)capacity;
+    return 1;
+}
+
+void codevisor_cloud_cancel(uint64_t serial) {
+    (void)serial;
+}
+
 uint64_t codevisor_login_item(uint64_t requested) {
     (void)requested;
     return 0;
