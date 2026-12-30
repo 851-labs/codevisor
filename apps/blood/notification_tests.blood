@@ -32,7 +32,7 @@ test "Notification preferences are local and separate for each event" {
     assert settings.prefs.action_tone == "Hero" && settings.prefs.finished_tone == "Glass"
     set_preference(mut settings, .Tone { action: false, index: 3 })
     set_preference(mut settings, .Tone { action: true, index: 0 })
-    set_preference(mut settings, .Tone { action: false, index: 5 })
+    set_preference(mut settings, .Tone { action: false, index: 15 })
     assert settings.prefs.action_tone == "Hero" && settings.prefs.finished_tone == "Pop"
     assert settings.write is .None && settings.notices.command == .None
 }
@@ -85,4 +85,65 @@ test "Notification polling covers hidden sidebars only while enabled on a connec
     assert replies.try_send(Reply { ok: true, route: "@sidebar", notices: [move item] }) is .Ok
     let _ = sidebar_tick(mut s, requests, replies, 3110)
     assert s.settings.notices.queued.len() == 1 && s.settings.notices.queued[0].chat == "side"
+}
+
+priv fn notification_library() -> SettingsState {
+    let settings = initial_settings(.Some(GeneralPreferences {
+        finished_tone: "custom-100000000000000", action_tone: "custom-999999999999999"
+    }), false, .None)
+    settings.notices.sounds.items = [ImportedTone { index: 100_000_000_000_000, name: "Waves" }]
+    settings
+}
+
+test "Notification custom tones never persist a path or select an unavailable import" {
+    let settings = notification_library()
+    assert !settings.locked
+    assert sound_label(settings.notices.sounds, notice_tone(settings.prefs, false)) == "Waves"
+    assert sound_label(settings.notices.sounds, notice_tone(settings.prefs, true)) == "Unavailable"
+    for index in [0u64, 15u64, 100_000_000_000_001u64, 1_000_000_000_000_000u64] {
+        set_preference(mut settings, .Tone { action: true, index })
+        assert settings.write is .None
+    }
+    set_preference(mut settings, .Tone { action: true, index: 100_000_000_000_000 })
+    assert settings.write is .Some(change) && change.key == "action_tone" && change.value == "custom-100000000000000"
+    for bad in ["custom-010000000000000", "custom-10000000000000a", "/tmp/example.caf", "custom-1000000000000000"] {
+        assert initial_settings(.Some(GeneralPreferences { action_tone: bad.clone() }), false, .None).locked
+    }
+}
+
+test "Notification deletion requires confirmation for this sound and cannot survive page dismissal" {
+    let settings = notification_library()
+    let index = 100_000_000_000_000u64
+    forget_sound(mut settings, index)
+    assert settings.write is .None
+    settings.notices.sounds.confirming = index
+    forget_sound(mut settings, index + 1)
+    assert settings.write is .None
+    leave_sounds(mut settings.notices)
+    forget_sound(mut settings, index)
+    assert settings.write is .None && settings.notices.sounds.deleting == 0
+}
+
+test "Notification deletion waits for a matching receipt resetting the chosen events" {
+    let index = 100_000_000_000_000u64
+    for reset in [false, true] {
+        let settings = notification_library()
+        settings.notices.sounds.confirming = index
+        forget_sound(mut settings, index)
+        assert settings.notices.sounds.deleting == 0
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        let cmds = ui.Cmds.new<Msg>()
+        preferences_tick(mut settings, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Ok(line) && line.contains("forget_tone") && line.contains("custom-100000000000000")
+        let prefs = settings.prefs.clone()
+        if reset { prefs.finished_tone = "Glass" }
+        assert replies.try_send(Reply { route: "@preferences", ok: true, key: "forget_tone", preferences: .Some(move prefs) }) is .Ok
+        preferences_tick(mut settings, requests, replies, true, mut cmds)
+        assert settings.notices.sounds.deleting == if reset { index } else { 0u64 }
+        assert settings.error.is_empty() == reset
+        assert settings.prefs.action_tone == "custom-999999999999999"
+    }
 }

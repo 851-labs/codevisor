@@ -1,0 +1,46 @@
+namespace codevisor
+
+test "Notification sound choices stay inside the settings card with one selection per alert" {
+    for w in [780.0f32, 900.0f32] {
+        let s = State {}
+        settings_navigate(mut s.settings.history, .Notifications)
+        s.settings.notices.sounds.items = [ImportedTone { index: 123_456_789_123_456, name: "Campfire" }]
+        s.settings.notices.sounds.choosing = .Some(true)
+        let scene = ui.Scene.new<Msg>(w, 1200.0)
+        scene.prefer(.Instant)
+        settings_nav_render(s, mut scene)
+        let tones = settings_detail().child("scroll").child("form").child("tones").child("options")
+        let .Some(card) = scene.rect_of(tones) else { assert false; return }
+        let choice = kit.touch_id(tones.child("choices").child("group-0-0").child("tone-123456789123456"))
+        assert scene.a11y.speak(choice).contains("Campfire")
+        let .Some(rect) = scene.rect_of(choice) else { assert false; return }
+        assert rect.x >= card.x && rect.right() <= card.right()
+        settings_nav_input(mut s, mut scene, .Activate { id: choice })
+        assert s.settings.notices.sounds.choosing is .None
+        assert s.settings.prefs.action_tone == "custom-123456789123456"
+        assert s.settings.prefs.finished_tone == "Glass"
+        assert scene.control(choice) is .None
+    }
+}
+
+test "Notification confirmation queues the preference reset during the settings event itself" {
+    let index = 123_456_789_123_456u64
+    let prefs = GeneralPreferences { finished_tone: "custom-123456789123456" }
+    let s = State { settings: initial_settings(.Some(move prefs), false, .None) }
+    settings_navigate(mut s.settings.history, .Notifications)
+    s.settings.notices.sounds.items = [ImportedTone { index, name: "Campfire" }]
+    let scene = ui.Scene.new<Msg>(780.0, 1100.0)
+    scene.prefer(.Instant)
+    settings_nav_render(s, mut scene)
+    let group = settings_detail().child("scroll").child("form").child("custom").child("library")
+    let row = group.child("file-${index}").child("row")
+    let remove = kit.touch_id(row.child("remove"))
+    settings_nav_input(mut s, mut scene, .Activate { id: remove })
+    assert s.settings.write is .None && s.settings.notices.sounds.confirming == index
+    settings_nav_input(mut s, mut scene, .Activate { id: kit.touch_id(row.child("cancel")) })
+    assert s.settings.write is .None && s.settings.notices.sounds.confirming == 0
+    settings_nav_input(mut s, mut scene, .Activate { id: remove })
+    settings_nav_input(mut s, mut scene, .Activate { id: kit.touch_id(row.child("confirm")) })
+    assert s.settings.write is .Some(write) && write.key == "forget_tone" && write.value == "custom-123456789123456"
+    assert s.settings.notices.command == .None && s.settings.notices.sounds.deleting == 0
+}

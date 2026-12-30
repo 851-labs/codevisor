@@ -37,6 +37,34 @@ const preferenceKeys = new Set([
 ])
 const appearances = ["system", "light", "dark"]
 const switches = [true, false]
+const tones = new Set([
+  "Glass",
+  "Ping",
+  "Pop",
+  "Hero",
+  "Basso",
+  "Blow",
+  "Bottle",
+  "Frog",
+  "Funk",
+  "Morse",
+  "Purr",
+  "Sosumi",
+  "Submarine",
+  "Tink"
+])
+
+function isTone(key) {
+  return key === "finished_tone" || key === "action_tone"
+}
+
+function customTone(value) {
+  return typeof value === "string" && /^custom-[1-9][0-9]{14}$/u.test(value)
+}
+
+function validTone(value) {
+  return tones.has(value) || customTone(value)
+}
 
 export function generalPreferences(repo) {
   let readProfile
@@ -69,7 +97,13 @@ export function generalPreferences(repo) {
 
       const { key, value } = request
       const { profile, save } = current()
-      if (profile[key] !== value) {
+      if (key === "forget_tone") {
+        if (profile.finished_tone === value || profile.action_tone === value) {
+          if (profile.finished_tone === value) profile.finished_tone = "Glass"
+          if (profile.action_tone === value) profile.action_tone = "Ping"
+          save()
+        }
+      } else if (profile[key] !== value) {
         profile[key] = value
         save()
       }
@@ -106,7 +140,8 @@ function decodePreferences(profile) {
     if (widthBounds.has(key)) {
       if (!JSON.isRawJSON(value)) throw new Error("Expected a numeric Blood column width")
       profile[key] = columnWidth(key, value.rawJSON)
-    } else if (!choices(key).includes(value)) throw new Error("Invalid Blood general preference")
+    } else if (isTone(key) ? !validTone(value) : !choices(key).includes(value))
+      throw new Error("Invalid Blood general preference")
   }
 }
 
@@ -119,7 +154,6 @@ function columnWidth(key, text) {
 }
 
 function choices(key) {
-  if (key === "finished_tone" || key === "action_tone") return ["Glass", "Ping", "Pop", "Hero"]
   if (key === "sidebar_grouping") return ["automatic", "flat", "project", "machine"]
   return key === "appearance" ? appearances : switches
 }
@@ -136,8 +170,10 @@ function parseRequest(line) {
   if (outsideStrings.match(/:/g)?.length !== requestFields.length) return undefined
 
   const { key, value } = request
+  if (key === "forget_tone" && customTone(value)) return { key, value }
   if (!preferenceKeys.has(key)) return undefined
   if (typeof value !== "string") return undefined
+  if (isTone(key)) return validTone(value) ? { key, value } : undefined
   if (widthBounds.has(key)) return { key, value: columnWidth(key, value) }
   const choice = choices(key).find((option) => String(option) === value)
   if (choice === undefined) return undefined
