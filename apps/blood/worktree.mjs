@@ -491,8 +491,8 @@ async function openClient(
     addProject: browsing ? undefined : projects.addProject,
     toggle: manageHarnesses ? harnesses.change : undefined,
     async close() {
-      pictures.media?.video.close()
       stop.abort()
+      await pictures.close()
       await files.close()
     }
   }

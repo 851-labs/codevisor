@@ -1,0 +1,78 @@
+namespace codevisor
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box { h: .Fill }) { mut v =>
+        content(s, mut v)
+        file_transfer_controls(s, mut v)
+        message_selection_keys(s, mut v)
+        if s.lift is .Some(lift) && lift.moving { sidebar_ghost(s, lift, mut v) }
+        if has_picker(s.menu) { show_picker(s, mut v) }
+        if s.menu == .File { file_menu(s, mut v) }
+        if s.menu == .Commands { command_panel(s, mut v) }
+        if s.menu == .SidebarOptions { sidebar_menu(s, mut v) }
+        if s.menu == .BotEditor { bot_form_view(s, mut v) }
+        if s.menu == .AddProject { project_sheet(s, mut v) }
+        if s.menu == .NewEntry { entry_dialog(s, mut v) }
+        if s.menu == .Rename { rename_dialog(s, mut v) }
+        if s.menu == .GoToLine { line_dialog(s, mut v) }
+        if s.menu == .Fork { fork_alert(s, mut v) }
+        if s.menu == .Archive { archive_alert(s, mut v) }
+        if s.menu == .Updates { updates_dialog(s, mut v) }
+        if s.menu == .Changes { change_sheet(s, mut v) }
+        if s.menu == .TaskInfo { task_popup(s, mut v) }
+        if s.menu == .Conflict { review_file_sheet(s, mut v) }
+        if s.menu == .Harnesses { harness_dialog(s, mut v) }
+        if showing_picture(s) { lightbox(s, mut v) }
+        if s.closing is .Some(close) { discard_sheet(s, close, mut v) }
+        if s.settings.prompt != .None { exit_sheet(s, mut v) }
+    }
+}
+
+priv fn content(s: State, mut v: ui.View<Msg>) {
+    let width = v.width()
+    let height = v.height()
+    let narrow = inspector_collapsed(s, width)
+    let inspector = s.files_panel.visible && !narrow
+    let visible = s.sidebar && !sidebar_collapsed(s, width)
+    let inset: f32 = if visible { sidebar_width(s, width) } else { 0.0 }
+    let detail: f32 = if inspector { inspector_width(s, width) } else { 0.0 }
+    let main_width = width - inset - detail
+    let surface = v.style(ui.Style { bg: .Some(ink(s.colors.surface)) })
+    pane_materials(s, inset, detail, mut v)
+    let pane = surface
+    v.row("content", ui.Box { h: .Fill }) { mut v =>
+        if visible { sidebar(s, false, mut v) }
+        if overlays_chat(s) {
+            v.stack("main", ui.Box { w: .Fill, h: .Fill, style: pane }) { mut v =>
+                center(s, visible, main_width, height, mut v, .Overlay)
+                header(s, visible, main_width, mut v, .Overlay)
+                if s.titlebar.scrolled { chat_separator(s, mut v) }
+            }
+        } else {
+            v.col("main", ui.Box { h: .Fill, align: .Center, style: pane }) { mut v =>
+                sidebar_warning(s, main_width, mut v)
+                center(s, visible, main_width, height, mut v)
+            }
+        }
+        if inspector { files_panel(s, detail, false, mut v) }
+    }
+    send_overlay(s, mut v)
+    column_handle(s, .Sidebar, inset, width, mut v)
+    column_handle(s, .Inspector, detail, width, mut v)
+    panel_drawers(s, width, mut v)
+    v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .ToggleSidebar)
+    if !s.files_panel.root.is_empty() {
+        v.key(.Char { ch: 'b' }, ui.Mods { cmd: true, opt: true }, .ToggleFiles)
+    }
+    if (!s.bots || std.os.macos()) && !showing_picture(s) { document_close_key(s, mut v) }
+    v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Compose)
+    if s.menu == .Closed { v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Commands { action: .Toggle }) }
+    if s.menu == .Closed && !showing_picture(s) { v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Settings { action: .Open }) }
+    find_shortcuts(s, mut v)
+    line_shortcut(s, mut v)
+    source_shortcuts(s, mut v)
+    archive_shortcut(s, mut v)
+    if s.drawer == .Closed { navigation_keys(s, visible, mut v) }
+    if s.queue_drag is .Some(drag) { v.key(.Escape, ui.Mods {}, .MoveQueue { target: drag.target.clone(), input: .Cancel }) }
+    if s.lift is .Some { v.key(.Escape, ui.Mods {}, .SidebarMenu { action: .CancelDrag }) }
+}

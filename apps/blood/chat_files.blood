@@ -10,6 +10,8 @@ fn answer_files(line: Line) -> bool {
     name: str
     image: bool
     preview: str = ""
+    transfer: str = ""
+    quick_look: bool = false
     video_format: u64 = 0
     video_size: u64 = 0
 }
@@ -88,6 +90,9 @@ fn received_files(s: State, route: str, line: Line, width: f32, mut v: ui.View<M
             let item = s.attachments.thumbnails[j]
             let size = attachment_size(item.data.width.to_f32(), item.data.height.to_f32(), width - 40.0)
             user_image(file.id, file.name, item.image, size, mut v)
+        } else if !s.bots && !s.demonstration && !file.image && picture_key(file.transfer) {
+            document_chip(s, file, width, mut v)
+            continue
         } else {
             let icon = if movie_chip(s, file) { "video" } else { "doc" }
             user_chip(s.colors, file.id, file.name, width, mut v, icon)

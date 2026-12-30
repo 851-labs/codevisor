@@ -1,6 +1,6 @@
 namespace codevisor
 
-fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, session: ClientSession) -> u8 needs { std.sys.Stdio, std.sys.Threads, SyntaxHost, ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host } {
+fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, session: ClientSession) -> u8 needs { std.sys.Stdio, std.sys.Threads, SyntaxHost, ui.WindowHost, HtmlHost, GestureHost, SettingsHost, ClientHost, ui.desktop.Host } {
     let requests = std.sync.Channel.new<str>(1)
     let replies = std.sync.Channel.new<Reply>(1)
     defer std.sync.Channel.release(move requests)
@@ -27,6 +27,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     if s.memory.pending && !finish_place_write(mut s, replies, tick, mut cmds) { return }
     if s.defaults.pending && !finish_default(mut s, replies, tick, mut cmds) { return }
     if tick { panel_poll(mut s.settings) }
+    if tick && !s.transfers.chat.pending { s.transfers.chat.due = true }
     defer retire_thumbnails(mut s)
     defer sync_questions(mut s)
     if drain_skills(mut s, replies, tick, mut cmds) { return }
@@ -171,19 +172,13 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     }
 }
 
-fn initial_reader_poll(s: State) -> bool {
-    if lookup_default(s) { return true }
-    if s.navigation.selected_place is .Some && !s.reader.wanted.is_empty() && s.reader.reply is .None && !s.reader.pending { return true }
-    initial_chat_poll(s) || !next_thumbnail(s).is_empty() || s.inspection.status == .Queued ||
-        (s.reader.raster && !s.reader.pending && !s.reader.wanted.is_empty() && s.reader.reply is .None)
-}
-
-priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, images: std.sync.Channel<Vec<u8>>, jobs: std.sync.Channel<SyntaxRequest>, results: std.sync.Channel<SourceSyntax>, session: ClientSession, parsing: bool) needs { ui.WindowHost, HtmlHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host } {
+priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, images: std.sync.Channel<Vec<u8>>, jobs: std.sync.Channel<SyntaxRequest>, results: std.sync.Channel<SourceSyntax>, session: ClientSession, parsing: bool) needs { ui.WindowHost, HtmlHost, GestureHost, SettingsHost, ClientHost, ui.desktop.Host } {
     let live = session == .Connected
     let local = if session == .Preview { Option<PreviewPipe>.Some(PreviewPipe {}) } else { Option<PreviewPipe>.None }
     let reading_enabled = session != .Offline
     let host = window.host_handle()
     defer stop_gestures(window)
+
     state.html.enabled = live && HtmlHost.available() == 1
     defer stop_html(host)
     state.lightbox.video_enabled = live && HtmlHost.video_available() == 1
@@ -496,5 +491,6 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
         }
         if picker { restore_picker_focus(state, mut scene, source, generation) }
     }
+    chat_preview_close(host, state.transfers.chat.panel)
     release_preview_textures(mut state.section_icons.photos, mut window)
 }

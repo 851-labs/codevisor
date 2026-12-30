@@ -324,6 +324,7 @@ async function responseParts(route, open, callbacks) {
   if (key === "@save-document")
     return jsonReply(await documentResponse(route, callbacks.saveDocument), failure)
   if (key === "@save-source") return jsonReply(await saveSource(route), failure)
+  if (key === "@chat-file") return changeReply(route, key, callbacks.chatFile)
   if (key === "@save-picture" || key === "@save-workspace-picture")
     return jsonReply(await savePicture(route, files, original, workspaceOriginal), failure)
   if (key === "@workspace-picture") return workspaceResponse(route, open)

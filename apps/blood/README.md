@@ -449,6 +449,8 @@ When you select or capture a local worktree chat, Blood automatically requests t
 
 Open an attached image to view it. Left and Right move through images in that message or draft. Double-click to zoom, then drag or scroll to pan. On macOS you can also pinch to zoom. Escape or ⌘W returns to the composer.
 
+Click a supported text or PDF attachment in a workspace conversation on Mac to open Quick Look. Close the preview to remove its temporary copy. Use **Save As…** beside the filename to save a separate copy, then choose the folder button to reveal it in Finder. Select an archive, audio file or Office document to save it directly. Choose a new name with the same extension. Blood never overwrites an existing file. Both connection modes support these local exports up to 500 MiB.
+
 On Mac, open a chat image or draft photo and choose **Mark Up**. Draw freehand or add arrows, rectangles and ovals. Use ⌘Z and ⇧⌘Z to undo and redo. Choose **Add to Chat** to attach a separate PNG to the active draft. The original stays unchanged. The copy remains local until you send the draft or submit a queue edit. Cancel discards the drawing. Markup requires an available attachment slot and a connection that allows changes.
 
 Markup uses the first frame, fits the copy within 16 million pixels and accepts up to 128 strokes with 8,192 points in total. If the PNG exceeds the 32 MiB attachment limit, the drawing stays open.

@@ -1,0 +1,214 @@
+namespace codevisor
+
+priv const CHAT_DOC_ID: str = "8c6df433-e577-4d51-a8a9-b3081c2bedb2"
+priv const CHAT_DOC_KEY: str = "b735b8a5-c691-44d2-b4d5-098642ee0c81"
+priv const CHAT_DOC_TICKET: str = "9b0765dc-9bdc-4d38-8250-2f51712fd399"
+
+priv fn sample_chat_document(user: bool, preview: bool = true) -> State {
+    let file = ChatFile { id: CHAT_DOC_ID, name: "Palette.csv", image: false, transfer: CHAT_DOC_KEY, quick_look: preview }
+    let line = Line {
+        user, assistant_files: !user, text: "", message: "5e53bb3f-9dae-4638-9977-40165f691b24",
+        files: [move file]
+    }
+    let s = find_fixture(Reply { route: "chat", ok: true, lines: [move line] })
+    s.navigation.connection = "read-only"
+    move s
+}
+
+priv fn document_control(user: bool) -> ui.Id {
+    let row = history_id("chat").index(0)
+    if user { return row.child("user").child(CHAT_DOC_ID) }
+    row.child("answer").child("files").child(CHAT_DOC_ID)
+}
+
+priv fn document_app(user: bool, preview: bool = true) -> SidebarTest {
+    let s = sample_chat_document(user, preview)
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn document_reply(waiting: bool) -> Reply {
+    Reply { route: "@chat-file", ok: true, key: CHAT_DOC_KEY, ticket: CHAT_DOC_TICKET, waiting }
+}
+
+priv fn press_chat_document(mut s: State, action: ChatFileAction) {
+    let msg = Msg.ChatFileRequest { generation: s.generation, key: CHAT_DOC_KEY, action }
+    let _ = on(mut s, move msg, ui.Cmds.new<Msg>())
+}
+
+test "chat document opens in Quick Look when supported while other documents offer Save As" {
+    for user in [true, false] {
+        for preview in [true, false] {
+            let app = document_app(user, preview)
+            let id = document_control(user)
+            assert browsing(app.state)
+            let can = preview && chat_preview_supported()
+            assert (app.scene.rect_of(id.child("save")) is .Some) == can
+            assert app.scene.rect_of(id.child("file")) is .Some
+            app.press(id.child("file"))
+            let job = app.state.transfers.chat
+            assert job.key == CHAT_DOC_KEY && job.name == "Palette.csv"
+            if can { assert job.phase == .Start && !job.save }
+            else { assert job.phase == .Choose && job.save }
+        }
+    }
+}
+
+test "chat document controls ignore stale messages, names, hidden pages and wrong generations" {
+    for user in [true, false] {
+        let s = sample_chat_document(user)
+        let key = CHAT_DOC_KEY
+        let generation = s.generation
+        assert live_document(s, generation, key) is .Some
+        assert live_document(s, generation, CHAT_DOC_ID) is .None
+        assert live_document(s, generation + 1, key) is .None
+        s.reader.superseded = true
+        press_chat_document(mut s, .Save)
+        assert s.transfers.chat.phase == .Idle
+        s.reader.superseded = false
+        let .Some(reply) = std.mem.replace(mut s.reader.reply, .None) else { assert false; return }
+        for field in ["stream", "notice", "duplicate", "message", "file", "name", "archive", "bot", "route"] {
+            let changed = reply.clone()
+            if field == "stream" { changed.lines[0].streaming = true }
+            if field == "notice" { changed.lines[0].notice = true }
+            if field == "duplicate" { changed.lines.push(reply.lines[0].clone()) }
+            if field == "message" { changed.lines[0].message = "no" }
+            if field == "file" { changed.lines[0].files[0].id = "" }
+            if field == "name" { changed.lines[0].files[0].name = "" }
+            if field == "archive" { changed.archived = true }
+            if field == "bot" { changed.bot_scope = "bot" }
+            if field == "route" { changed.route = "other" }
+            s.reader.reply = .Some(move changed)
+            press_chat_document(mut s, .Save)
+            assert s.transfers.chat.phase == .Idle
+        }
+    }
+}
+
+test "chat document Save As stays local, needs a chosen name and waits for a matching acknowledgement" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    provide { ClientHost, ui.desktop.Host.Memory } {
+        for accepted in [false, true] {
+            let app = document_app(false)
+            let id = document_control(false)
+            let target = if chat_preview_supported() { id.child("save") } else { id.child("file") }
+            assert app.scene.rect_of(target) is .Some
+            app.press(target)
+            assert app.state.transfers.chat.phase == .Choose
+            ui.desktop.MemoryDesktopCtrl.push_save_reply(.None)
+            assert process_chat_file(mut app.state, 0, 1)
+            assert app.state.transfers.chat.phase == .Idle
+            assert !(requests.try_recv() is .Ok)
+            app.scene.invalidate()
+            app.redraw()
+            assert app.scene.rect_of(target) is .Some
+            app.press(target)
+            let destination = "/Documents/Palette 2.csv"
+            ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(destination.clone()))
+            assert process_chat_file(mut app.state, 0, 2)
+            read_views(mut app.state, requests, replies, true, mut cmds)
+            assert requests.try_recv() is .Ok(line) && line.starts_with("@chat-file:") &&
+                line.contains(CHAT_DOC_KEY) && line.contains("save") && line.contains(destination) && !line.contains(CHAT_DOC_ID)
+            assert waiting_transfer(app.state) && !idle_reader(app.state)
+            assert replies.try_send(document_reply(true)) is .Ok
+            read_views(mut app.state, requests, replies, true, mut cmds)
+            assert app.state.transfers.chat.phase == .Poll && !waiting_transfer(app.state)
+            assert !(requests.try_recv() is .Ok)
+            read_views(mut app.state, requests, replies, true, mut cmds)
+            assert requests.try_recv() is .Ok(poll) && poll.contains("poll") && poll.contains(CHAT_DOC_TICKET) && !poll.contains(destination)
+            let ready = document_reply(true)
+            ready.file_ready = true
+            assert replies.try_send(move ready) is .Ok
+            read_views(mut app.state, requests, replies, true, mut cmds)
+            assert requests.try_recv() is .Ok(commit) && commit.contains("commit") && commit.contains(CHAT_DOC_TICKET)
+            let reply = document_reply(false)
+            if !accepted { reply.ticket = CHAT_DOC_ID }
+            assert replies.try_send(move reply) is .Ok
+            read_views(mut app.state, requests, replies, true, mut cmds)
+            assert process_chat_file(mut app.state, 0, 3)
+            if accepted {
+                assert app.state.transfers.chat.phase == .Done
+                assert app.state.transfers.chat.path == destination
+                assert app.state.transfers.notice == "Saved"
+                app.scene.invalidate()
+                app.redraw()
+                assert app.scene.rect_of(id.child("reveal")) is .Some
+                app.press(id.child("reveal"))
+                assert app.state.transfers.chat.phase == .Reveal
+            } else {
+                assert app.state.transfers.chat.phase == .Idle
+                assert app.state.transfers.notice.contains("Couldn’t save")
+            }
+            assert !(requests.try_recv() is .Ok)
+        }
+    }
+}
+
+test "chat document preview accepts only the requested private filename and ticket" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let expected = "/private/tmp/codevisor-chat-abC123/Palette.csv"
+    for path in [expected.clone(), "/Users/me/Palette.csv", "/private/../codevisor-chat-abC123/Palette.csv",
+                 "codevisor-chat-abC123/Palette.csv", "/private/tmp/codevisor-chat-abC123/Other.csv", ""] {
+        let job = ChatTransfer { phase: .Poll, name: "Palette.csv", key: CHAT_DOC_KEY, ticket: CHAT_DOC_TICKET, pending: true }
+        let reply = document_reply(false)
+        reply.preview_file = path.clone()
+        assert replies.try_send(move reply) is .Ok
+        assert !chat_file_tick(mut job, requests, replies, true, mut cmds)
+        if path != expected {
+            assert job.phase == .Failed && job.path.is_empty()
+            continue
+        }
+        assert job.phase == .Present && job.path == expected
+        retire_chat_file(mut job)
+        assert job.phase == .Release && job.path.is_empty()
+        assert chat_file_tick(mut job, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Ok(line) && line.contains("release") && line.contains(CHAT_DOC_TICKET) && !line.contains(expected)
+        assert replies.try_send(document_reply(false)) is .Ok
+        assert !chat_file_tick(mut job, requests, replies, true, mut cmds)
+        assert job.phase == .Idle && job.ticket.is_empty()
+    }
+}
+
+test "chat document cancel and changing conversations retire a pending transfer without opening it" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    provide { ClientHost, ui.desktop.Host.Memory } {
+        for switched in [true, false] {
+            let app = document_app(true)
+            app.state.transfers.chat = ChatTransfer {
+                phase: .Start, pending: true, key: CHAT_DOC_KEY, generation: app.state.generation, name: "Palette.csv"
+            }
+            if switched { app.state.generation += 1 } else {
+                app.scene.invalidate()
+                app.redraw()
+                assert app.scene.rect_of(document_control(true).child("cancel")) is .Some
+                app.press(document_control(true).child("cancel"))
+            }
+            assert !process_chat_file(mut app.state, 0, 1)
+            assert app.state.transfers.chat.cancel && waiting_transfer(app.state)
+            assert replies.try_send(document_reply(true)) is .Ok
+            read_views(mut app.state, requests, replies, true, mut cmds)
+            assert !(requests.try_recv() is .Ok)
+            assert process_chat_file(mut app.state, 0, 2)
+            read_views(mut app.state, requests, replies, true, mut cmds)
+            assert requests.try_recv() is .Ok(line) && line.contains("release") && line.contains(CHAT_DOC_TICKET)
+            assert replies.try_send(document_reply(false)) is .Ok
+            read_views(mut app.state, requests, replies, true, mut cmds)
+            assert app.state.transfers.chat.phase == .Idle && app.state.transfers.chat.panel == 0
+            assert !waiting_transfer(app.state) && app.state.transfers.notice.is_empty()
+        }
+    }
+}

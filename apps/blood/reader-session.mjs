@@ -42,6 +42,7 @@ export function readerSession(
       files: browsing ? undefined : client.files,
       markup,
       picture: client.picture,
+      chatFile: client.chatFile,
       thumbnail: client.thumbnail,
       video: client.video,
       original: client.original,

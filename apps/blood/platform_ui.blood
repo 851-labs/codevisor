@@ -120,3 +120,10 @@ fn machine_history(mut v: ui.View<Msg>, title: str, data: MachineLoad, width: f3
         let _ = v.paint_rect(ui.PaintRect { at, fill })
     }
 }
+
+pub bundle ClientHost = { SystemAppearance }
+
+fn chat_preview_supported() -> bool { false }
+fn chat_preview_show(_host: u64, _path: str) -> u64 { 0 }
+fn chat_preview_ended(_ticket: u64) -> bool { true }
+fn chat_preview_close(_host: u64, _ticket: u64) {}

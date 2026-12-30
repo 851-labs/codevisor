@@ -158,3 +158,26 @@ fn machine_history(mut v: ui.View<Msg>, title: str, data: MachineLoad, width: f3
         kit.charts.sparkline(mut v, "history", title, points, kit.charts.Unit { after: "%" }, options, p)
     }
 }
+
+pub bundle ClientHost = { SystemAppearance, ui.MacPanelHost }
+
+fn chat_preview_supported() -> bool { true }
+
+fn chat_preview_show(host: u64, path: str) -> u64 needs { ui.MacPanelHost } {
+    let frame = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    let files = ui.engine.lend_wire([(path.clone(), frame, 0u32)])
+    ui.MacPanelHost.preview(host, 1u64, 0u64, 0u64, files.view_of())
+}
+
+fn chat_preview_ended(ticket: u64) -> bool needs { ui.MacPanelHost } {
+    let news: [u64; 3] = [0u64, 0u64, 0u64]
+    while ui.MacPanelHost.news(2u64, mut news) == 1u64 {
+        if news[0] == ticket && news[1] == 0 { return true }
+    }
+    false
+}
+
+fn chat_preview_close(host: u64, ticket: u64) needs { ui.MacPanelHost } {
+    if ticket == 0 { return }
+    let _ = ui.MacPanelHost.preview(host, 3u64, ticket, 0u64, [])
+}

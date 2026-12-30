@@ -1,4 +1,5 @@
 import { ChatPictures } from "./chat-pictures.mjs"
+import { chatTransfers } from "./chat-transfers.mjs"
 import { markupWriter } from "./markup.mjs"
 import { decodePicture } from "./staging.mjs"
 import { workspaceMedia } from "./workspace-media.mjs"
@@ -12,6 +13,7 @@ export function chatPictures(port, signal, verify, inspect, gallery) {
     })
   }
   const pictures = new ChatPictures({
+    documents: !!gallery,
     verify,
     inspect,
     download(id, deadline = AbortSignal.timeout(12000)) {
@@ -20,6 +22,7 @@ export function chatPictures(port, signal, verify, inspect, gallery) {
   })
   const media =
     gallery && workspaceMedia(gallery.context, gallery.get, download, (key) => pictures.video(key))
+  const transfers = gallery && chatTransfers(pictures, download, signal)
   const original = (token) => (media?.has(token) ? media.original(token) : pictures.read(token))
   const thumbnail = (token) =>
     media?.has(token) ? media.thumbnail(token) : pictures.thumbnail(token)
@@ -33,6 +36,10 @@ export function chatPictures(port, signal, verify, inspect, gallery) {
     media,
     markup: markupWriter((token) => pictures.markupSource(token), verify),
     offer: pictures.offer.bind(pictures),
-    callbacks: { picture, video: media?.video, thumbnail, original }
+    async close() {
+      media?.video.close()
+      await transfers?.close()
+    },
+    callbacks: { picture, video: media?.video, thumbnail, original, chatFile: transfers?.request }
   }
 }
