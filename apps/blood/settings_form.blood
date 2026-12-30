@@ -52,7 +52,7 @@ fn settings_general(s: State, width: f32, mut v: ui.View<Msg>) {
             form_toggle(s, "working", "Ask before closing a working chat", p.ask_working, .Some(.Working), mut v)
         }
         let quit = if std.os.macos() { "press ⌘Q" } else { "quit the app" }
-        form_note(s.colors, "Shows a confirmation when you ${quit}, or close a chat while its agent is still working, so a stray keystroke can't close something you're relying on.", width, mut v)
+        form_note(s.colors, "Choose whether to confirm when you ${quit} or close a working chat. Closing a working chat tab stops its agent. Closing the window leaves it running.", width, mut v)
     }
     if s.settings.server.inline_privacy {
         settings_panel(s, width, mut v)

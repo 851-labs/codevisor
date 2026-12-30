@@ -8,6 +8,7 @@ namespace codevisor
 struct StopJob {
     generation: u64
     request: StopRequest
+    close_workspace: str = ""
     pending: bool = false
 }
 
@@ -32,8 +33,23 @@ fn live_stop_action(s: State) -> Option<Msg> {
     .Some(.StopTurn { route: page.route.clone(), ticket: page.stop_ticket.clone(), generation: s.generation })
 }
 
+fn working_close_ticket(s: State, i: u64, j: u64) -> Option<str> {
+    if s.workspace != .Some(i) || s.tab != .Some(j) || !s.settings.server.connected { return .None }
+    let tab = s.navigation.workspaces[i].tabs[j]
+    if tab.kind != "chat" || tab.id != s.reader.wanted { return .None }
+    if s.reader.reply is .Some(page) && (page.stop_delayed || page.pending_count() > 0) { return .None }
+    if live_stop_action(s) is .Some(.StopTurn { ticket, .. }) { return .Some(ticket.clone()) }
+    .None
+}
+
 priv fn StopJob.current(job: StopJob, s: State) -> bool {
     if job.generation != s.generation || job.request.session != s.reader.wanted { return false }
+    if !job.close_workspace.is_empty() {
+        let .Some(i) = s.workspace else { return false }
+        let .Some(j) = s.tab else { return false }
+        if !can_close_tab(s, i, j) || s.navigation.workspaces[i].id != job.close_workspace { return false }
+        return working_close_ticket(s, i, j) is .Some(ticket) && ticket == job.request.ticket
+    }
     live_stop_action(s) is .Some(.StopTurn { ticket, .. }) && ticket == job.request.ticket
 }
 
@@ -70,6 +86,12 @@ fn drain_live_stop(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, m
     let .Some(job) = std.mem.replace(mut s.stop_job, .None) else { return false }
     if s.generation != job.generation || s.reader.wanted != job.request.session { return false }
     let accepted = reply.ok && reply.route == "@stop" && reply.ticket == job.request.ticket
+    if accepted && !job.close_workspace.is_empty() && job.current(s) && !s.preediting &&
+        s.menu == .Closed && s.drawer == .Closed && !showing_picture(s) && s.closing is .None &&
+        s.workspace is .Some(i) && s.tab is .Some(j) {
+        remove_document_tab(mut s, job.close_workspace, job.request.session, i, j, mut cmds)
+        return false
+    }
     let changed = !reply.ok && reply.route == "@stop" && reply.reason == "changed"
     if !accepted && s.active_draft is .Some(i) {
         if changed { s.drafts[i].queue_notice = "The turn changed. Stop wasn’t sent." }
