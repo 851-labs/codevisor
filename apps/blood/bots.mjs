@@ -4,11 +4,11 @@ import { isDeepStrictEqual } from "node:util"
 import { validName } from "./bot-create.mjs"
 import { botEvents, botTyping } from "./bot-events.mjs"
 import { botRows } from "./bot-history.mjs"
+import { botMarks } from "./bot-marks.mjs"
 import { earlierBotPage, latestBotPage } from "./bot-pages.mjs"
 import { botReadHandler, offerBotRead } from "./bot-read.mjs"
 import { projectBots, verifyBot } from "./bot-roster.mjs"
 import { readThread } from "./bot-thread.mjs"
-import { noticeSnapshot } from "./chat-notices.mjs"
 import { galleryPage } from "./gallery.mjs"
 import { verifiedDetails } from "./info-panel.mjs"
 import { botArtwork, choicePortraits, conversationArtwork } from "./mascots.mjs"
@@ -27,6 +27,29 @@ export function botDirectory(info, get, delivery, readPost) {
   let lastHistory
   let choiceGeneration = 0
   let offer
+
+  const marks = botMarks(readPost, verifyEditor, (editor) => {
+    const key = roster
+    revision++
+    if (currentHome?.expected.id === editor.route.id) currentHome.read = undefined
+    return () => roster === key && editors.get(editor.route.id) === editor
+  })
+  const receipt = botReadHandler(
+    readPost,
+    () => currentHome,
+    verify,
+    () => {
+      revision++
+    }
+  )
+  function read(line) {
+    if (
+      typeof line === "string" &&
+      (line.startsWith("@bot-read:read:") || line.startsWith("@bot-read:unread:"))
+    )
+      return marks.change(line)
+    return receipt(line)
+  }
 
   async function list(grouped) {
     const [navigation, bots, sections] = await Promise.all([
@@ -117,7 +140,7 @@ export function botDirectory(info, get, delivery, readPost) {
     routes = next.routes
     roster = randomUUID()
     next.reply.bot_list = roster
-    addAttention(next.reply.bots, editors, next.navigation)
+    marks.project(next.reply.bots, editors, next.navigation, true)
     rosterDesigns = next.designs
     currentHome = undefined
     if (lastHistory && !isDeepStrictEqual(lastHistory.owner, routes.get(lastHistory.owner.id)))
@@ -375,9 +398,11 @@ export function botDirectory(info, get, delivery, readPost) {
         ({ id, archived }) =>
           !archived && editors.has(id) && isDeepStrictEqual(routes.get(id), fresh.routes.get(id))
       )
-      addAttention(bots, editors, navigation)
       return () => {
-        if (key === roster && started === revision && bots.length) return { bot_list: key, bots }
+        if (key === roster && started === revision && bots.length) {
+          marks.project(bots, editors, navigation)
+          return { bot_list: key, bots }
+        }
         return undefined
       }
     }
@@ -397,14 +422,7 @@ export function botDirectory(info, get, delivery, readPost) {
     earlier,
     idleHome,
     editTarget,
-    read: botReadHandler(
-      readPost,
-      () => currentHome,
-      verify,
-      () => {
-        revision++
-      }
-    )
+    read: receipt ? read : undefined
   }
 }
 
@@ -438,23 +456,4 @@ function saveHistory(home, history) {
   home.history = history
   home.threads = new Set(history.reply.lines.flatMap((line) => (line.thread ? [line.thread] : [])))
   return history.reply
-}
-
-function addAttention(rows, editors, navigation) {
-  const sessions = new Map(navigation.sessions.map((session) => [session?.id, session]))
-  for (const row of rows) {
-    const editor = editors.get(row.id)
-    if (!editor) continue
-    const session = sessions.get(editor.route.session)
-    const snapshot = noticeSnapshot(session)
-    if (!snapshot) continue
-    row.attention = {
-      key: editor.notice,
-      through: snapshot.through,
-      seen: snapshot.seen,
-      unread: session.unreadCount > 0,
-      action: session.actionRequired || session.pendingPlanApproval === true,
-      error: session.hasUnreadError
-    }
-  }
 }

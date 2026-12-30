@@ -16,6 +16,7 @@ struct AttentionWrite {
     route: str
     request: AttentionRequest
     bot_scope: str = ""
+    bot_list: str = ""
     pending: bool = false
 }
 
@@ -97,6 +98,7 @@ priv fn bot_read_current(s: State, write: AttentionWrite) -> bool {
 }
 
 priv fn attention_line(mut s: State, write: AttentionWrite) -> str {
+    if !write.bot_list.is_empty() { return bot_mark_line(s, write) }
     if !write.bot_scope.is_empty() {
         if bot_read_current(s, write) { return "@bot-read:${write.request.ticket}" }
         return ""
@@ -129,10 +131,11 @@ fn attention_write_tick(mut s: State, requests: std.sync.Channel<str>, replies: 
             cmds.after(std.time.millis(32), .Poll)
             return
         }
-        let bot = !write.bot_scope.is_empty()
+        let bot = !write.bot_scope.is_empty() || !write.bot_list.is_empty()
         let route = if bot { "@bot-read" } else { "@attention" }
         s.attention.failed = !reply.ok || reply.route != route || reply.key != write.request.ticket
-        if bot && !s.attention.failed && bot_read_current(s, write) {
+        if !write.bot_list.is_empty() { finish_bot_mark(mut s, write) }
+        else if bot && !s.attention.failed && bot_read_current(s, write) {
             if bot_index(s.directory, write.owner) is .Some(i) { s.directory.rows[i].unread = false }
             if std.mem.replace(mut s.reader.reply, .None) is .Some(page) {
                 page.bot_read = ""

@@ -2,6 +2,7 @@ namespace codevisor
 
 @derive(std.Json) struct BotAttention {
     key: str
+    ticket: str = ""
     through: u64
     seen: u64
     unread: bool

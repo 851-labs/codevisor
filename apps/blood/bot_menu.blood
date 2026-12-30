@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum BotChoice { Edit, Fork, Archive, Restore }
+@derive(Copy, Eq) enum BotChoice { Edit, Fork, Archive, Restore, Read, Unread }
 
 struct BotMenu {
     x: f32
@@ -28,6 +28,7 @@ fn bot_menu_choices(s: State, menu: BotMenu) -> Vec<BotChoice> {
     let .Some(i) = bot_index(s.directory, menu.id) else { return [] }
     if !bot_visible(s.directory, i) { return [] }
     if s.directory.rows[i].archived { return [.Restore] }
+    if bot_mark_choice(s, s.directory.rows[i]) is .Some(mark) { return [mark, .Edit, .Fork, .Archive] }
     [.Edit, .Fork, .Archive]
 }
 
@@ -35,6 +36,10 @@ fn select_bot_choice(mut s: State, menu: BotMenu, index: u64, mut cmds: ui.Cmds<
     let choices = bot_menu_choices(s, menu)
     if index >= choices.len() { return }
     let .Some(i) = bot_index(s.directory, menu.id) else { return }
+    if choices[index] == .Read || choices[index] == .Unread {
+        mark_bot(mut s, i, choices[index])
+        return
+    }
     choose_bot_home(mut s, i)
     s.directory.intent = .Some(BotIntent {
         generation: s.generation, list: menu.list.clone(), id: menu.id.clone(), choice: choices[index]

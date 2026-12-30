@@ -1,0 +1,91 @@
+namespace codevisor
+
+priv fn markable_bots(unread: bool) -> State {
+    let s = slim_test_state()
+    s.navigation.connection = "interactive"
+    s.navigation.bot_edit = true
+    s.directory.identity = "verified"
+    let through = 8u64
+    let seen = if unread { 7u64 } else { through }
+    s.directory.rows[1].unread = unread
+    s.directory.rows[1].attention = .Some(BotAttention {
+        key: "bot:river", ticket: "river", through, seen, unread, action: false, error: false
+    })
+    s.drafts[0].field.insert("Keep the selected conversation")
+    move s
+}
+
+priv fn mark_menu(s: State) -> BotMenu {
+    BotMenu { x: 0.0, y: 0.0, list: "verified", id: "b", generation: s.generation }
+}
+
+test "bot marks run on the chosen row without changing the conversation, draft or read hold" {
+    for unread in [true, false] {
+        let s = markable_bots(unread)
+        let menu = mark_menu(s)
+        let choices = bot_menu_choices(s, menu)
+        let action = if unread { "read" } else { "unread" }
+        assert choices.len() == 4 && choices[0] == (if unread { BotChoice.Read } else { BotChoice.Unread })
+        assert native_bot_menu(choices).contains(if unread { "Mark as Read" } else { "Mark as Unread" })
+        let cmds = ui.Cmds.new<Msg>()
+        select_bot_choice(mut s, menu, 0, mut cmds)
+        assert s.directory.selected == "a" && s.reader.wanted == "bot:a" && s.menu == .Closed
+        assert s.attention.hold is .None && s.attention.write is .Some && s.directory.rows[1].unread == unread
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        read_views(mut s, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Ok(line) && line == "@bot-read:${action}:river"
+        assert s.directory.rows[1].unread == unread
+        assert replies.try_send(Reply { ok: true, route: "@bot-read", key: "river" }) is .Ok
+        read_views(mut s, requests, replies, true, mut cmds)
+        assert s.attention.write is .None && !s.attention.failed && s.directory.rows[1].unread != unread
+        assert s.drafts[0].field.value() == "Keep the selected conversation"
+        assert bot_mark_choice(s, s.directory.rows[1]) is .None && s.pulse.due == 0
+    }
+}
+
+test "bot marks on the selected chat suspend automatic read through just the reviewed sequence" {
+    let s = markable_bots(false)
+    s.directory.rows[0].attention = s.directory.rows[1].attention.clone()
+    s.directory.rows[0].unread = false
+    mark_bot(mut s, 0, .Unread)
+    assert s.attention.hold is .Some(hold) && hold.chat == "bot:a" && hold.sequence == 8
+    assert s.attention.write is .Some(write) && write.request.action == "unread"
+}
+
+test "bot marks reject a changed roster or unread state before dispatch" {
+    for fault in 0..6 {
+        let s = markable_bots(false)
+        mark_bot(mut s, 1, .Unread)
+        if fault == 0 { s.directory.identity = "stale" }
+        if fault == 1 { s.directory.rows[1].attention = .None }
+        if fault == 2 { s.directory.rows[1].archived = true }
+        if fault == 3 { s.directory.rows[1].unread = true }
+        if fault == 4 { s.navigation.connection = "read-only" }
+        if fault == 5 { s.directory.rows[1].id = "other" }
+        let .Some(write) = s.attention.write else { assert false; return }
+        assert bot_mark_line(s, write).is_empty()
+    }
+}
+
+test "bot mark acknowledgements never change a different list or retry a lost receipt" {
+    for fault in 0..3 {
+        let s = markable_bots(true)
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        let cmds = ui.Cmds.new<Msg>()
+        mark_bot(mut s, 1, .Read)
+        attention_write_tick(mut s, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Ok("@bot-read:read:river")
+        if fault == 0 { s.directory.identity = "replacement" }
+        let key = if fault == 1 { "foreign" } else { "river" }
+        assert replies.try_send(Reply { route: "@bot-read", ok: fault != 2, key }) is .Ok
+        attention_write_tick(mut s, requests, replies, true, mut cmds)
+        assert s.attention.failed == (fault != 0) && s.attention.write is .None
+        assert s.directory.rows[1].unread && requests.try_recv() is .Err
+    }
+}
