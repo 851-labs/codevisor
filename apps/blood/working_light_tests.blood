@@ -293,3 +293,52 @@ test "static motion preferences leave a visible typing bubble idle" {
     app.redraw()
     assert app.working_frame(300_000_000, mut last) is .Rebuild
 }
+
+test "a working bot shows its mascot beside a single accessible status and clears it after the reply" {
+    let s = slim_test_state()
+    s.sidebar = false
+    s.directory.images.owner = "bot:a"
+    s.directory.images.working = ui.ImageId { raw: 8u32 }
+    let page = Reply { route: "bot:a", ok: true, bot_scope: "scope", following: true }
+    s.reader.reply = .Some(page.clone())
+    let app = working_scene(move s)
+    let id = history_id("bot:a").child("typing")
+    let status = id.child("activity").child("working")
+    expect_working_name(app.scene, status, "Thinking…")
+    let .Some(icon) = app.scene.rect_of(id.child("figure")) else { assert false; return }
+    let .Some(title) = app.scene.rect_of(status) else { assert false; return }
+    assert icon.w == 26.0 && icon.h == 26.0 && title.x == icon.right() + 8.0
+    assert app.scene.a11y.node(id.child("figure")) is .None
+    let last = 0u64
+    assert app.working_frame(300_000_000, mut last) is .Rebuild
+    assert app.scene.rect_of(id.child("activity").child("working-light")) is .Some
+    page.bot_typing = true
+    app.state.reader.reply = .Some(page.clone())
+    app.state.pulse.reduced = true
+    app.scene.invalidate()
+    app.redraw()
+    expect_working_name(app.scene, status, "Typing…")
+    assert app.scene.rect_of(id.child("activity").child("working-light")) is .None
+    assert app.working_frame(500_000_000, mut last) is .Idle
+    page.following = false
+    app.state.reader.reply = .Some(move page)
+    app.scene.invalidate()
+    app.redraw()
+    assert app.scene.rect_of(id) is .None
+}
+
+test "a working bot never borrows the last conversation's artwork and can reuse its own roster figure" {
+    let s = slim_test_state()
+    s.directory.images.owner = "bot:b"
+    s.directory.images.working = ui.ImageId { raw: 8u32 }
+    s.reader.reply = .Some(Reply { route: "bot:a", ok: true, bot_scope: "scope", following: true })
+    let app = working_scene(move s)
+    let id = history_id("bot:a").child("typing")
+    expect_working_name(app.scene, id, "Working")
+    assert app.scene.rect_of(id.child("figure")) is .None
+    app.state.directory.images.figures = [ui.ImageId { raw: 7u32 }]
+    app.scene.invalidate()
+    app.redraw()
+    expect_working_name(app.scene, id.child("activity").child("working"), "Thinking…")
+    assert app.scene.rect_of(id.child("figure")) is .Some
+}

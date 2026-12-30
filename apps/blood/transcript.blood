@@ -225,7 +225,7 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: H
             question_text(mut v, "request", "Open this chat in Codevisor to review the request.", width, 13.0, ui.FACE_REGULAR, s.colors.secondary)
         } else if !pending && reply.following && !streaming_tail(reply) {
             v.spacer("before-working", .Fill, .Fixed(if s.bots { 12.0 } else { 19.0 }))
-            if s.bots { typing_bubble(s.colors, mut v, s.pulse.reduced) }
+            if s.bots { bot_typing_indicator(s, reply, mut v) }
             else if reply.progress is .Some(progress) { turn_progress(s, mut v, progress, width, follower) }
             else { working_label(s, mut v, follower) }
         }

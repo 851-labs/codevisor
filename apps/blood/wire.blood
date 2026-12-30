@@ -134,6 +134,8 @@ namespace codevisor
     crew: str = ""
     portrait: str = ""
     peer_portrait: str = ""
+    working_figure: str = ""
+    bot_typing: bool = false
     thread_title: str = ""
     voice_clip: str = ""
     bot_scope: str = ""
