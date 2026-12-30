@@ -12,6 +12,7 @@ import { unavailableBrowserProvider } from "./mcp-automation-builtins.js"
 import {
   connectClient,
   listenWithMachines,
+  remoteCard,
   studioGateway
 } from "./mcp-gateway-machines-test-support.js"
 import {
@@ -311,6 +312,33 @@ describe("gateway machines and execution annotations", () => {
     } finally {
       await client.close()
       await provider.close()
+    }
+  })
+
+  it("shows a build from an agent on another machine in the calling chat", async () => {
+    const { db, manager } = await studioGateway()
+    const project = await run(db.createProject({ folderPath: "/tmp/mcp-remote-ios" }))
+    const session = await run(db.createSession({ harnessId: "codex", projectId: project.id }))
+    const shown: Array<{ subjectId: string; payload: unknown }> = []
+    const issued = await manager.issueGateway(session.id, project.id, ({ subjectId, payload }) => {
+      shown.push({ subjectId, payload })
+    })
+    const client = await connectClient(issued)
+    try {
+      const executed = await client.callTool({
+        name: "execute",
+        arguments: {
+          description: "Show the build",
+          code: 'async () => ios.distribute({ buildId: "signed", machine: "mbp" })'
+        }
+      })
+      expect(executeResultValue(executed)).toEqual({ outcome: "ready" })
+      expect(shown).toContainEqual({
+        subjectId: session.id,
+        payload: { sessionUpdate: "ios_build", build: remoteCard }
+      })
+    } finally {
+      await client.close()
     }
   })
 

@@ -1,4 +1,10 @@
-import type { ExecTaskEvent, ExecutionJob, QuestionPayload, SessionSummary } from "@codevisor/api"
+import type {
+  ExecTaskEvent,
+  ExecutionJob,
+  QuestionPayload,
+  SessionSummary,
+  TranscriptIOSBuild
+} from "@codevisor/api"
 
 export interface SessionEventMessage {
   readonly text: string
@@ -15,6 +21,7 @@ export interface TurnEnd {
   readonly stopReason: string | undefined
   readonly finalText: string
   readonly usageLimitDetail?: string | undefined
+  readonly iosBuilds?: ReadonlyArray<TranscriptIOSBuild> | undefined
 }
 
 export const turnEndedMessage = (
@@ -113,7 +120,13 @@ const stopAttributes = (end: TurnEnd): string => {
   return `${reason}${kind}`
 }
 
-const turnEndBody = (end: TurnEnd): string => {
+const turnEndBody = (end: TurnEnd): string =>
+  [replyBody(end), ...(end.iosBuilds ?? []).map(iosBuildNote)].join("\n\n")
+
+const iosBuildNote = ({ buildId, title, version }: TranscriptIOSBuild): string =>
+  `iPhone build ready to download: ${JSON.stringify(title)} (build ${version}). Its Download card is only in this agent's chat. To show it in yours, call ios.distribute({ buildId: "${buildId}", machine }), where machine is this event's machineId when it has one.`
+
+const replyBody = (end: TurnEnd): string => {
   if (end.usageLimitDetail === undefined) return orPlaceholder(end.finalText, "(no final message)")
 
   const paused = `Paused at its usage limit: ${end.usageLimitDetail}\n${resumesOnItsOwn}`

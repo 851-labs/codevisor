@@ -10,6 +10,7 @@ import {
   type CloudServerControl,
   type CodevisorServerServices
 } from "../server-context.js"
+import { makeBuildAudience } from "./build-audience.js"
 import { delivery } from "./delivery.js"
 import { makeIOSService } from "./service.js"
 import { archiveApp, phones, signingStatus } from "./xcode.js"
@@ -20,6 +21,10 @@ export const systemIOSDistribution = (
   cloud: CloudServerControl | undefined
 ) =>
   makeIOSService({
+    machineId: serverId,
+    canShow: makeBuildAudience(serverId, (sessionId) =>
+      run(services.db.getSessionSummary(sessionId))
+    ),
     enabled: async () =>
       process.platform === "darwin" &&
       (await enabledFeatureFlags(services.db)).has(IOS_DISTRIBUTION_FLAG),

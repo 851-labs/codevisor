@@ -5,6 +5,7 @@ struct PluginSetupCardAccessory: View {
     case action(String, isEnabled: Bool)
     case working
     case done(String)
+    case symbol(String)
     case unavailable
   }
 
@@ -24,6 +25,11 @@ struct PluginSetupCardAccessory: View {
       Label(title, systemImage: "checkmark")
         .font(.callout.weight(.medium))
         .foregroundStyle(.secondary)
+    case let .symbol(name):
+      Image(systemName: name)
+        .font(.title2)
+        .foregroundStyle(.secondary)
+        .accessibilityHidden(true)
     case .unavailable:
       Text("Unavailable")
         .font(.callout)

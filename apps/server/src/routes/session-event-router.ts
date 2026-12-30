@@ -52,7 +52,12 @@ const latestTurnEnd = async (
   if (item === undefined) return { stopReason, finalText: "" }
 
   const finalText = (await completeText(services, sessionId, item)).trim()
-  return { stopReason, finalText, usageLimitDetail: usageLimitDetailOf(item) }
+  return {
+    stopReason,
+    finalText,
+    usageLimitDetail: usageLimitDetailOf(item),
+    iosBuilds: item.iosBuilds
+  }
 }
 
 const usageLimitDetailOf = (item: TranscriptItem): string | undefined =>

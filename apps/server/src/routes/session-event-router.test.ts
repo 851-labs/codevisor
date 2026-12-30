@@ -152,6 +152,22 @@ describe("turn ends", () => {
     ])
   })
 
+  it("carries the iPhone builds the turn made ready", async () => {
+    const router = await setUpRouter()
+    const watcher = await router.chat()
+    const worker = await router.chat()
+    await router.watch(watcher, worker)
+    markTurnLive(router.services, watcher)
+    const build = { buildId: "build-7", title: "Beacon", version: "42", expiresAt: 1 }
+
+    await router.emit(worker, { initiatedBy: "user", turnId: "turn-1", turnState: "started" })
+    await router.emit(worker, { sessionUpdate: "ios_build", build }, "session.output")
+    await turn(router, worker, "turn-1", "Built it")
+    await waitFor(async () => (await router.queuedFor(watcher)).length > 0)
+
+    expect(await router.queuedFor(watcher)).toEqual([expect.stringContaining('buildId: "build-7"')])
+  })
+
   it("sends a finished turn it never got to announce when it recovers", async () => {
     const router = await setUpRouter()
     const watcher = await router.chat()

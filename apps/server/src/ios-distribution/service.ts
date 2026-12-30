@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto"
 
+import { parseRemoteSessionKey } from "@codevisor/api"
 import type { IOSChat, IOSDistribution, IOSRequest } from "@codevisor/automation"
 
 import { HttpFailure } from "../server-context.js"
+import type { BuildAudience } from "./build-audience.js"
 import type { delivery, Download } from "./delivery.js"
 import type { SignedPackage } from "./verify-package.js"
 import {
@@ -14,6 +16,8 @@ import {
 } from "./xcode.js"
 
 interface Dependencies {
+  readonly machineId: string
+  readonly canShow: BuildAudience
   readonly enabled: () => Promise<boolean>
   readonly workspace: (sessionId: string) => Promise<string>
   readonly signing: typeof signingStatus
@@ -26,6 +30,7 @@ interface Build {
   readonly sessionId: string
   readonly app: SignedPackage
   readonly expiresAt: number
+  readonly shownIn: Set<string>
   state:
     | { kind: "built" }
     | { kind: "offered" }
@@ -89,6 +94,7 @@ export const makeIOSService = (deps: Dependencies): IOSService => {
       app,
       sessionId,
       expiresAt: Date.now() + keepBuildFor,
+      shownIn: new Set(),
       state: { kind: "built" }
     })
     setTimeout(() => {
@@ -101,14 +107,19 @@ export const makeIOSService = (deps: Dependencies): IOSService => {
 
   const ownedBuild = (sessionId: string, id: string) => {
     const item = builds.get(id)
-    if (!item || item.sessionId.toLowerCase() !== sessionId.toLowerCase())
-      throw new HttpFailure(404, "This build is unavailable or expired. Ask for a new build.")
+    if (!item || item.sessionId.toLowerCase() !== sessionId.toLowerCase()) throw buildGone()
+    return item
+  }
+
+  const showableBuild = async (callerKey: string, id: string) => {
+    const item = builds.get(id)
+    if (!item || !(await deps.canShow(item.sessionId, callerKey))) throw buildGone()
     return item
   }
 
   const distribute = async (chat: IOSChat, buildId: string) => {
-    const item = ownedBuild(chat.sessionId, buildId)
-    if (item.state.kind === "built") {
+    const item = await showableBuild(chat.sessionId, buildId)
+    if (needsCard(item, chat.sessionId)) {
       const { title, version, marketingVersion, iconPNGBase64 } = item.app
       await chat.showBuild({
         buildId,
@@ -116,9 +127,12 @@ export const makeIOSService = (deps: Dependencies): IOSService => {
         version,
         marketingVersion,
         iconPNGBase64,
-        expiresAt: item.expiresAt
+        expiresAt: item.expiresAt,
+        sessionId: item.sessionId,
+        machineId: deps.machineId
       })
-      item.state = { kind: "offered" }
+      item.shownIn.add(chat.sessionId)
+      if (item.state.kind === "built") item.state = { kind: "offered" }
     }
     return {
       outcome: "ready",
@@ -200,6 +214,12 @@ export const makeIOSService = (deps: Dependencies): IOSService => {
     }
   }
 }
+
+const buildGone = () =>
+  new HttpFailure(404, "This build is unavailable or expired. Ask for a new build.")
+
+const needsCard = (item: Build, callerKey: string): boolean =>
+  parseRemoteSessionKey(callerKey) !== undefined || !item.shownIn.has(callerKey)
 
 const cloudStatus = async (deps: Dependencies) => {
   try {

@@ -29,7 +29,7 @@ export interface AutomationProviderContext {
   readonly onApp?: (app: ComputerUseApp) => void
   readonly ios?: {
     readonly service: IOSDistribution
-    readonly showBuild: IOSChat["showBuild"]
+    readonly showBuild: IOSChat["showBuild"] | undefined
   }
   readonly requestPermissions?: () => Promise<boolean>
   readonly publishRecording?: (file: { readonly path: string; readonly name: string }) => Promise<{
