@@ -25,6 +25,14 @@ NSURL *CodevisorBrowserURL(NSString *address, BOOL home) {
     return url;
 }
 
+NSURL *CodevisorBrowserLink(NSString *origin, NSString *link) {
+    if (![origin isKindOfClass:NSString.class] || ![link isKindOfClass:NSString.class] ||
+        !CodevisorBrowserURL(origin, YES) || [origin hasSuffix:@"/"] ||
+        ![link hasPrefix:[origin stringByAppendingString:@"/"]] || link.length > 8192) return nil;
+    NSURL *url = CodevisorBrowserURL(link, NO);
+    return [url.absoluteString isEqualToString:link] ? url : nil;
+}
+
 static NSArray<NSImage *> *browserMarks(NSArray *paths) {
     if (![paths isKindOfClass:NSArray.class] || paths.count != 7) return nil;
     NSMutableArray *marks = [NSMutableArray array];
@@ -419,6 +427,7 @@ uint64_t codevisor_browser_place(uint64_t host, uint64_t visit, const uint8_t *r
     if (pane.closed && pane.visit == visit) return 2;
     BOOL create = pane.visit != visit;
     NSString *origin = nil;
+    NSURL *target = nil;
     if (create) {
         if (mode != 1 || !length) return 0;
         NSData *data = [NSData dataWithBytes:raw length:length];
@@ -427,6 +436,10 @@ uint64_t codevisor_browser_place(uint64_t host, uint64_t visit, const uint8_t *r
         origin = launch[@"origin"];
         NSArray *marks = browserMarks(launch[@"marks"]);
         if (!marks || ![origin isKindOfClass:NSString.class]) return 0;
+        if (launch[@"link"] && ![launch[@"link"] isEqual:@""]) {
+            target = CodevisorBrowserLink(origin, launch[@"link"]);
+            if (!target) return 0;
+        }
         [pane stop];
         pane = [[CodevisorBrowserPane alloc] initWithWindow:window host:host visit:visit marks:marks];
         if (!pane) return 0;
@@ -435,6 +448,7 @@ uint64_t codevisor_browser_place(uint64_t host, uint64_t visit, const uint8_t *r
     NSRect rect = browserRect(content, geometry);
     NSRect clip = NSIntersectionRect(content.bounds, NSIntersectionRect(rect, browserRect(content, geometry+4)));
     [pane place:clip visible:mode == 1];
-    if (create) [pane start:origin];
+    if (target) [pane visitURL:target];
+    else if (create) [pane start:origin];
     return 1;
 }

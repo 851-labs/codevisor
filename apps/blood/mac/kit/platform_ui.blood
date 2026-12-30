@@ -1,5 +1,14 @@
 namespace codevisor
 
+priv fn open_system_web_link(address: str) -> bool needs { ui.desktop.Host } fails { ui.desktop.Error } {
+    ui.desktop.open_url(address)?
+    true
+}
+
+fn system_web_link(address: str) -> bool needs { ui.desktop.Host } {
+    open_system_web_link(address) ?? false
+}
+
 fn client_palette(dark: bool) -> Palette { gift_colors(dark) }
 
 fn titlebar_space(mut v: ui.View<Msg>) { v.moves_window() }

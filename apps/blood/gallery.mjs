@@ -11,7 +11,7 @@ function mediaEntry(item) {
   return { kind: detail.startsWith("video/") ? "video" : "image", title, detail }
 }
 
-function linkEntry(item) {
+export function linkEntry(item) {
   if (typeof item?.url !== "string" || item.url.length > 8192) return undefined
   const url = URL.parse(item.url)
   if (!url || !["https:", "http:"].includes(url.protocol) || url.username || url.password)

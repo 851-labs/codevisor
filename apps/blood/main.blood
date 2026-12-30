@@ -60,6 +60,7 @@ enum Msg {
     ToggleDetails
     Overview { generation: u64, action: OverviewAction }
     OpenBrowser { generation: u64, tab: str }
+    WorkspaceLink { generation: u64, token: str, intent: LinkIntent }
     Terminal { generation: u64, tab: str, action: TerminalAction }
     Changes { generation: u64, root: str, action: ChangeAction }
     Inspect { action: StripAction }
@@ -220,6 +221,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .ToggleSidebar => toggle_sidebar(mut s)
         .ToggleFiles => toggle_files(mut s)
         .OpenBrowser { generation, tab } => open_browser(mut s, generation, tab)
+        .WorkspaceLink { generation, token, intent } => workspace_link(mut s, generation, token, intent)
         .Terminal { generation, tab, action } => terminal_action(mut s, generation, tab, move action)
         .FocusTerminal { generation, draft } => {
             let entry = s.terminal.entry

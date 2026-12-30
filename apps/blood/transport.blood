@@ -388,6 +388,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             if state.draft_store.close is .Some(reason) { source = reason }
             if !flush_drafts(mut state, scene, source, now / 1000000) && close_or_hide(mut state, mut scene, mut window, source) { break }
         }
+        if alive && finish_workspace_link(mut state, host) { scene.invalidate() }
         if alive && state.directory.context is .Some {
             present_bot_menu(mut state, mut scene, host, window.ui_scale(), requests, replies)
         }

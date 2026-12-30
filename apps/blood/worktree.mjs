@@ -34,6 +34,7 @@ import { terminalScreens } from "./terminal-screens.mjs"
 import { treeActions } from "./tree-actions.mjs"
 import { TurnProgress } from "./turn-progress.mjs"
 import { updateReport } from "./updates.mjs"
+import { workspaceLinks, workspaceLinkRoute } from "./workspace-links.mjs"
 import { workspaceRegistry } from "./workspace-registry.mjs"
 import { projectNavigation, verifyTab } from "./workspaces.mjs"
 import { checkedData, fileUpload, read, readChat, worktreeWriter } from "./worktree-http.mjs"
@@ -289,6 +290,7 @@ async function openClient(
   const tree = treeActions(context, checkedRead, interactive && write, verifyTab)
   if (tree.canTrash) view.can_trash = true
   const overview = !frame && inspectorActivity(context, checkedRead, interactive && post, verifyTab)
+  const links = !frame && workspaceLinks(context, checkedRead)
   const terminal = interactive && terminalScreens(context, checkedRead, write, socket)
   view.bot_access = true
   async function inspectChat(expected) {
@@ -318,6 +320,7 @@ async function openClient(
   }
   async function open(id) {
     if (overview && inspectorRoute(id)) return overview(id)
+    if (links && workspaceLinkRoute(id)) return links(id)
     if (id.startsWith("@workspace-picture:")) return images.open(id)
     if (panel && id.startsWith("@settings-panel:")) return panel(id)
     if (id === "@settings-projects" && !frame && projects.inspectProjects) {
