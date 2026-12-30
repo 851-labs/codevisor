@@ -69,7 +69,11 @@ export function liveActions({
     files,
     check,
     inspect: (session) => checkSavedConfiguration(get, session),
-    post: (id, body, validate) => post("sessions/" + id + "/prompt", body, validate)
+    post: (id, body, validate, positions) => {
+      const path = "sessions/" + id + "/prompt"
+      if (positions) return write("POST", path, body, validate, { positions })
+      return post(path, body, validate)
+    }
   })
   const server = info.id
   const { listed, order: activeOrder } = registry
@@ -177,7 +181,7 @@ export function liveActions({
   })
   registry.bind(archive, launcher)
   view.launch = launcher.ticket
-  const questions = questionActions({ routes, delivery, check, post })
+  const questions = questionActions({ routes, delivery, check, post, checkedChat, write })
   const queue = queueActions({ routes, delivery, check, verify, write, supportsSteering, files })
   return {
     delivery,

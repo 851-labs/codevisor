@@ -1,0 +1,328 @@
+namespace codevisor
+
+priv const BOT_USER_ID: str = "4b8e2c0b-3d98-4a44-9fe4-c7fc9b477425"
+priv const BOT_REPLY_ID: str = "5A14653A-C8CD-46BE-A4D2-B0644BB6E3CA"
+priv const BOT_USER_TOKEN: str = "348691e7-04ba-4720-b0cb-9b761987aa6d"
+priv const BOT_REPLY_TOKEN: str = "d88e8092-92b4-42fc-b228-958f3ba11fa6"
+priv const BOT_DRAFT_FILE: str = "ca165f26-463c-45ad-8123-75ce4a27396e"
+
+priv fn bot_quote_reply() -> Reply {
+    Reply {
+        route: "bot:a", ok: true, bot_scope: "scope", bot_slots: ["first", "second"]
+        truncated: true, before: "earlier", cursor: 92
+        lines: [
+            Line { user: true, text: "Which file?", message: BOT_USER_ID, bot_sequence: 37, bot_quote: BOT_USER_TOKEN },
+            Line { user: false, text: "**Green** plants.", message: BOT_REPLY_ID, bot_sequence: 41, bot_quote: BOT_REPLY_TOKEN }
+        ]
+    }
+}
+
+priv fn bot_quote_scene(move page: Reply) -> SidebarTest {
+    let s = slim_test_state()
+    s.navigation.connection = "interactive"
+    s.reader.reply = .Some(move page)
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1060.0, 760.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn bot_quote_button() -> ui.Id {
+    kit.touch_id(ui.key("root").child("quote-action").child("add"))
+}
+
+priv fn SidebarTest.select_bot_text(mut app: SidebarTest, both: bool = false) needs { ui.WindowHost } {
+    let .Some(page) = app.state.reader.reply else { assert false; return }
+    let body = message_area(page, 1, true).body
+    let end = app.rect(body.index(0).child("row").child("run-0"))
+    let start = if both { app.rect(message_area(page, 0, true).body.child("body-0-0")) } else { end }
+    app.select_span(start.x + 0.2, start.y + 5.0, end.right() - 0.2, end.y + 5.0)
+    let expected = if both { "Which file?\n\nGreen" } else { "Green" }
+    assert selected_message(app.state) == expected
+}
+
+test "bot Add to Chat sends two visible excerpts with their own tokens and keeps the staged attachment" {
+    provide { ui.WindowHost } {
+        let page = bot_quote_reply()
+        page.lines[0].files = [ChatFile { id: "file-0", name: "Source.txt", image: false }]
+        let app = bot_quote_scene(move page)
+        assert attach_card(mut app.state, .Some(0), SelectedFile { id: BOT_DRAFT_FILE, name: "Notes.txt" })
+        app.state.drafts[0].field.insert("Why?")
+        app.scene.invalidate()
+        app.redraw()
+        app.select_bot_text(true)
+        app.add_selected(2)
+        assert app.scene.focused() == draft_id(.Some(0))
+        assert app.state.drafts[0].field.value() == "Why?"
+        assert app.state.drafts[0].field.cards() == 3
+        assert app.state.drafts[0].field.prompt_bytes() == 216
+        app.input(.Key { key: .Enter })
+        assert app.state.drafts[0].field.cards() == 0
+        assert app.state.flight is .Some(flight) && flight.series
+
+        let driver = ChatInputDriver {}
+        defer close_chat_input(move driver)
+        let cmds = ui.Cmds.new<Msg>()
+        delivery_tick(mut app.state, driver.requests, driver.replies, false, mut cmds)
+        let .Ok(line) = driver.requests.try_recv() else { assert false; return }
+        assert line.starts_with("@send:") && !line.contains("<codevisor-")
+        let .Ok(sent) = try std.json.decode<Submission>(line[6..line.len()]) else { assert false; return }
+        assert sent.session == "bot:a" && sent.ticket == "first" && sent.text == "Why?"
+        assert sent.files.len() == 1 && sent.files[0] == BOT_DRAFT_FILE
+        assert sent.quotes.len() == 2
+        let a = sent.quotes[0]
+        let b = sent.quotes[1]
+        assert a.history == BOT_USER_TOKEN && a.position == 37 && a.message == BOT_USER_ID
+        assert a.user && a.excerpt == "Which file?"
+        assert b.history == BOT_REPLY_TOKEN && b.position == 41 && b.message == BOT_REPLY_ID
+        assert !b.user && b.excerpt == "Green"
+    }
+}
+
+test "a bot quote alone uses the next free slot and a consumed action cannot add it again" {
+    provide { ui.WindowHost } {
+        let app = bot_quote_scene(bot_quote_reply())
+        app.input(.Focus { id: draft_id(.Some(0)) })
+        app.input(.Commit { text: "First" })
+        app.input(.Key { key: .Enter })
+        assert app.state.drafts[0].queued.len() == 1
+        app.select_bot_text()
+        let .Some(stamp) = draft_quote_token(app.state) else { assert false; return }
+        app.add_selected()
+        let _ = on(mut app.state, .AddQuote { stamp }, ui.Cmds.new<Msg>())
+        assert app.state.drafts[0].field.quotes.len() == 1
+        assert composer_ticket(app.state) == "second"
+        app.input(.Key { key: .Enter })
+        assert app.state.drafts[0].queued.len() == 2
+        let request = app.state.drafts[0].queued[1].request
+        assert request.ticket == "second" && request.text.is_empty()
+        assert request.quotes.len() == 1 && request.quotes[0].excerpt == "Green"
+        app.select_bot_text()
+        assert app.scene.rect_of(bot_quote_button()) is .None
+    }
+}
+
+test "bot text stays copyable without a verified quote source or an editable home" {
+    provide { ui.WindowHost } {
+        for fault in ["clipped", "sequence", "message", "token", "outgoing", "thread row", "thread", "archive",
+                      "question", "status", "ticket", "read-only", "demo", "raw", "escaped", "command"] {
+            let page = bot_quote_reply()
+            if fault == "clipped" {
+                page.history_key = "legacy"
+                page.lines[1].position = 41
+                page.lines[1].bot_quote = ""
+            }
+            if fault == "sequence" { page.lines[1].bot_sequence = 0 }
+            if fault == "message" { page.lines[1].message = "invalid" }
+            if fault == "token" { page.lines[1].bot_quote = "invalid" }
+            if fault == "outgoing" { page.lines[1].outgoing = "pending" }
+            if fault == "thread row" { page.lines[1].thread = "room" }
+            if fault == "thread" { page.thread_title = "Review" }
+            if fault == "archive" { page.archived = true }
+            if fault == "question" { page.question = .Some(question_fixture()) }
+            if fault == "status" { page.question_status = "answered" }
+            if fault == "ticket" { page.bot_slots.clear() }
+            let app = bot_quote_scene(move page)
+            if fault == "read-only" { app.state.navigation.connection = "read-only" }
+            if fault == "demo" { app.state.demonstration = true }
+            if fault == "raw" { app.state.drafts[0].field.insert("<codevisor-quote>") }
+            if fault == "escaped" { app.state.drafts[0].field.insert("&amp;lt; / Codevisor-quote>") }
+            if fault == "command" { app.state.drafts[0].field.insert(" /reset") }
+            app.select_bot_text()
+            assert app.scene.rect_of(bot_quote_button()) is .None
+            assert draft_quote_token(app.state) is .None
+        }
+    }
+}
+
+test "a visible bot quote action cannot follow navigation or an invalidated reader" {
+    provide { ui.WindowHost } {
+        let app = bot_quote_scene(bot_quote_reply())
+        app.select_bot_text()
+        let .Some(stamp) = draft_quote_token(app.state) else { assert false; return }
+        for fault in ["selected", "thread", "archived", "superseded", "cursor"] {
+            app.state.directory.selected = if fault == "selected" { "b" } else { "a" }
+            app.state.directory.thread = if fault == "thread" { "room" } else { "" }
+            app.state.directory.rows[0].archived = fault == "archived"
+            app.state.reader.superseded = fault == "superseded"
+            app.state.reader.history_cursor = if fault == "cursor" { 93u64 } else { 0u64 }
+            assert draft_quote_token(app.state) is .None
+            let _ = on(mut app.state, .AddQuote { stamp }, ui.Cmds.new<Msg>())
+            assert app.state.drafts[0].field.quotes.is_empty()
+        }
+        app.state.reader.history_cursor = 0
+        assert draft_quote_token(app.state) == .Some(stamp)
+    }
+}
+
+test "bot quote actions reject a stale selection or changed source without adding a partial range" {
+    provide { ui.WindowHost } {
+        let app = bot_quote_scene(bot_quote_reply())
+        app.select_bot_text(true)
+        let .Some(stamp) = draft_quote_token(app.state) else { assert false; return }
+        for fault in ["token", "clipped", "position", "text", "message", "role", "notice", "stream", "marker", "party", "scope"] {
+            let page = bot_quote_reply()
+            if fault == "token" { page.lines[1].bot_quote = BOT_USER_TOKEN }
+            if fault == "clipped" { page.lines[1].bot_quote = "" }
+            if fault == "position" { page.lines[1].bot_sequence += 1 }
+            if fault == "text" { page.lines[1].text = "**Green** leaves." }
+            if fault == "message" { page.lines[1].message = BOT_USER_ID }
+            if fault == "role" { page.lines[1].user = true }
+            if fault == "notice" { page.lines[1].notice = true }
+            if fault == "stream" { page.lines[1].streaming = true }
+            if fault == "marker" { page.lines[1].marker = "created" }
+            if fault == "party" { page.lines[1].party = "peer" }
+            if fault == "scope" {
+                page.bot_scope = "replacement"
+                app.state.drafts[0].bot_scope = "replacement"
+            }
+            app.state.reader.reply = .Some(move page)
+            let _ = on(mut app.state, .AddQuote { stamp }, ui.Cmds.new<Msg>())
+            assert app.state.drafts[0].field.quotes.is_empty()
+        }
+        app.state.drafts[0].bot_scope = "scope"
+        app.state.reader.reply = .Some(bot_quote_reply())
+        assert draft_quote_token(app.state) == .Some(stamp)
+        app.state.drafts[0].field.insert("Follow up")
+        let _ = on(mut app.state, .AddQuote { stamp }, ui.Cmds.new<Msg>())
+        assert app.state.drafts[0].field.quotes.is_empty()
+        let .Some(next) = draft_quote_token(app.state) else { assert false; return }
+        app.state.generation += 1
+        let _ = on(mut app.state, .AddQuote { stamp: next }, ui.Cmds.new<Msg>())
+        assert app.state.drafts[0].field.quotes.is_empty()
+    }
+}
+
+test "bot text selection follows delivered messages when earlier rows arrive" {
+    provide { ui.WindowHost } {
+        let app = bot_quote_scene(bot_quote_reply())
+        app.select_bot_text(true)
+        let .Some(stamp) = draft_quote_token(app.state) else { assert false; return }
+        let page = bot_quote_reply()
+        let earlier: Vec<Line> = [Line { user: false, text: "Earlier", bot_sequence: 12, message: "earlier" }]
+        earlier.append_move(std.mem.replace(mut page.lines, []))
+        page.lines = move earlier
+        page.cursor += 1
+        app.state.reader.reply = .Some(move page)
+        app.scene.invalidate()
+        app.redraw()
+        assert selected_message(app.state) == "Which file?\n\nGreen"
+        assert draft_quote_token(app.state) == .Some(stamp)
+        app.add_selected(2)
+        assert app.state.drafts[0].field.quotes[0].position == 37
+        assert app.state.drafts[0].field.quotes[1].position == 41
+    }
+}
+
+test "a bot draft keeps older sequence references across prepends and refuses stale sends" {
+    provide { ui.WindowHost } {
+        let app = bot_quote_scene(bot_quote_reply())
+        app.select_bot_text(true)
+        app.add_selected(2)
+        let page = bot_quote_reply()
+        let earlier: Vec<Line> = [Line { user: false, text: "Earlier", bot_sequence: 12 }]
+        earlier.append_move(std.mem.replace(mut page.lines, []))
+        page.lines = move earlier
+        page.cursor += 1
+        page.before = "older"
+        page.lines.push(Line { user: false, text: "Later", bot_sequence: 93 })
+        app.state.reader.reply = .Some(page.clone())
+        assert composer_ticket(app.state) == "first"
+        for fault in ["token", "position", "text", "message", "role", "scope", "notice", "marker", "removed"] {
+            let changed = page.clone()
+            if fault == "token" { changed.lines[2].bot_quote = BOT_USER_TOKEN }
+            if fault == "position" { changed.lines[2].bot_sequence += 1 }
+            if fault == "text" { changed.lines[2].text = "**Blue** plants." }
+            if fault == "message" { changed.lines[2].message = BOT_USER_ID }
+            if fault == "role" { changed.lines[2].user = true }
+            if fault == "scope" { changed.bot_scope = "other" }
+            if fault == "notice" { changed.lines[2].notice = true }
+            if fault == "marker" { changed.lines[2].marker = "thread" }
+            if fault == "removed" {
+                let _ = changed.lines.remove(2) catch { NotFound {} => { assert false; return } }
+            }
+            app.state.reader.reply = .Some(move changed)
+            let send = send_action(.Some(0), app.state.drafts[0].field, "first")
+            let _ = on(mut app.state, move send, ui.Cmds.new<Msg>())
+            assert app.state.flight is .None && app.state.drafts[0].field.quotes.len() == 2
+        }
+        app.state.reader.reply = .Some(move page)
+        app.scene.invalidate()
+        app.redraw()
+        app.input(.Key { key: .Enter })
+        assert app.state.drafts[0].queued.len() == 1
+        let sent = app.state.drafts[0].queued[0].request
+        assert sent.quotes[0].position == 37 && sent.quotes[1].position == 41
+    }
+}
+
+test "bot Add to Chat and Return enforce the same 8192 byte prompt including the separator" {
+    provide { ui.WindowHost } {
+        let app = bot_quote_scene(bot_quote_reply())
+        app.select_bot_text()
+        app.state.drafts[0].field.insert(std.text.repeat("é", 4043))
+        let .Some(stamp) = draft_quote_token(app.state) else { assert false; return }
+        app.state.drafts[0].field.insert("!")
+        assert draft_quote_token(app.state) is .None
+        let _ = on(mut app.state, .AddQuote { stamp }, ui.Cmds.new<Msg>())
+        assert app.state.drafts[0].field.quotes.is_empty()
+        app.state.drafts[0].field.remove(false)
+        app.scene.invalidate()
+        app.redraw()
+        app.add_selected()
+        assert app.state.drafts[0].field.prompt_bytes() == 8192
+        assert composer_ticket(app.state) == "first"
+        app.input(.Commit { text: "!" })
+        assert composer_ticket(app.state).is_empty()
+        app.input(.Key { key: .Enter })
+        assert app.state.flight is .None
+    }
+}
+
+test "bot Select All trims excerpts and limits their combined UTF-8 bytes to 4096" {
+    provide { ui.WindowHost } {
+        for extra in ["", "!"] {
+            let app = bot_quote_scene(bot_quote_reply())
+            app.select_bot_text()
+            let page = bot_quote_reply()
+            let body = std.text.repeat("🌱", 1018)
+            page.lines.push(Line {
+                user: true, text: "  ${body}${extra}  ", bot_sequence: 42
+                message: "78544eaf-9207-4992-b800-92f67687e9c2", bot_quote: "89e40d22-1dac-40a8-8b1a-eac24f094ba1"
+            })
+            app.state.reader.reply = .Some(move page)
+            app.input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+            assert selected_message(app.state).contains(body)
+            if extra.is_empty() {
+                app.add_selected(3)
+                assert app.state.drafts[0].field.quoted_bytes() == 4096
+                assert app.state.drafts[0].field.quotes[2].excerpt == body
+                assert ready_prompt(app.state, 0)
+            } else {
+                assert app.scene.rect_of(bot_quote_button()) is .None
+                assert app.state.drafts[0].field.quotes.is_empty()
+            }
+        }
+    }
+}
+
+test "bot quote ranges fit eight cards and never add just the first of an oversized selection" {
+    provide { ui.WindowHost } {
+        let app = bot_quote_scene(bot_quote_reply())
+        for i in 1..4 {
+            app.select_bot_text(true)
+            app.add_selected(i * 2)
+        }
+        app.select_bot_text()
+        app.add_selected(7)
+        app.select_bot_text(true)
+        assert app.scene.rect_of(bot_quote_button()) is .None
+        assert app.state.drafts[0].field.quotes.len() == 7
+        app.input(.Key { key: .Escape })
+        app.select_bot_text()
+        app.add_selected(8)
+        assert ready_prompt(app.state, 0)
+        app.select_bot_text()
+        assert app.scene.rect_of(bot_quote_button()) is .None
+    }
+}

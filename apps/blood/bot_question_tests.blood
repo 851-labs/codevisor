@@ -1,0 +1,336 @@
+namespace codevisor
+
+priv fn bot_question_page(move request: PromptQuestion, scope: str = "scope", status: str = "") -> Reply {
+    Reply {
+        route: "bot:a", ok: true, bot_scope: scope.clone(), cursor: 7
+        lines: [Line { user: false, text: "Choose an option" }]
+        question: .Some(move request), question_status: status.clone()
+    }
+}
+
+priv fn bot_question_state(move request: PromptQuestion) -> State {
+    let s = slim_test_state()
+    s.navigation.connection = "interactive"
+    s.reader.reply = .Some(bot_question_page(move request))
+    sync_questions(mut s)
+    move s
+}
+
+priv fn bot_question_input(mut s: State, move input: QuestionInput, page: u64 = 0) {
+    let action = QuestionAction { ticket: "one", page, input: move input }
+    let _ = on(mut s, .Question { action: move action }, ui.Cmds.new<Msg>())
+}
+
+test "bot home submits the inline card once and refreshes the conversation without losing the composer" {
+    let s = bot_question_state(question_fixture())
+    s.drafts[0].field.insert("Follow up")
+    let app = queue_dock_scene(move s)
+    let driver = ChatInputDriver {}
+    defer close_chat_input(move driver)
+
+    let first = question_card_id(history_id("bot:a"), app.state.drafts[0].question)
+    assert app.scene.rect_of(first) is .Some
+    driver.input(mut app, .Activate { id: first.child("choices").child("option-1") })
+    driver.input(mut app, .Activate { id: first.child("footer").child("next").child("button") })
+    let second = question_card_id(history_id("bot:a"), app.state.drafts[0].question)
+    assert app.state.drafts[0].question.page == 1
+    driver.input(mut app, .Activate { id: second.child("footer").child("next").child("button") })
+    let last = question_card_id(history_id("bot:a"), app.state.drafts[0].question)
+    driver.input(mut app, .Activate { id: last.child("footer").child("submit") })
+    assert app.state.answer is .Some(job) && job.pending
+    let .Ok(body) = driver.requests.try_recv() else { assert false; return }
+    assert body == "@answer:{\"ticket\":\"one\",\"outcome\":\"answered\",\"answers\":[{\"question\":0,\"options\":[1]}]}"
+
+    driver.reply(mut app, Reply { route: "@answer", ok: true })
+    assert app.state.answer is .None && app.state.drafts[0].question.delivered && app.state.drafts[0].question.locked
+    assert driver.requests.try_recv() is .Ok(route) && route == "bot:a"
+    bot_question_input(mut app.state, .Submit, 2)
+    assert app.state.answer is .None
+
+    driver.reply(mut app, Reply { route: "bot:a", ok: true, bot_scope: "scope", cursor: 8, ticket: "send" })
+    assert app.state.drafts[0].question.request.ticket.is_empty()
+    assert app.state.drafts[0].field.value() == "Follow up" && ready_prompt(app.state, 0)
+    assert driver.requests.try_recv() is .Err
+}
+
+test "bot question polls retain typed answers only for a verified continuation" {
+    let s = bot_question_state(question_fixture())
+    bot_question_input(mut s, .Pick { index: 2 })
+    bot_question_input(mut s, .Edit { text: "Other database" })
+    bot_question_input(mut s, .Advance { forward: true })
+    assert initial_chat_poll(s)
+
+    let cmds = ui.Cmds.new<Msg>()
+    follow_chat(mut s, mut cmds)
+    assert s.reader.scheduled
+    let .Some(effect) = cmds.pop() else { assert false; return }
+    let .After { msg, .. } = move effect else { assert false; return }
+    let poll = on(mut s, move msg, ui.Cmds.new<Msg>())
+    let driver = ChatInputDriver {}
+    defer close_chat_input(move driver)
+    read_views(mut s, driver.requests, driver.replies, false, mut poll)
+    assert driver.requests.try_recv() is .Ok(route) && route == "bot:a"
+
+    let next = question_fixture()
+    next.ticket = "two"
+    next.continuation = "one"
+    next.questions.push(PromptQuestionItem {
+        header: "", question: "Anything else?", multi_select: false, allows_other: true, options: []
+    })
+    assert driver.replies.try_send(bot_question_page(next.clone())) is .Ok
+    read_views(mut s, driver.requests, driver.replies, true, mut poll)
+    assert s.reader.scheduled && s.drafts[0].question.page_count() == 4
+    assert s.drafts[0].question.page == 1 && s.drafts[0].question.typed_answer(0) == "Other database"
+    bot_question_input(mut s, .Cancel, 1)
+    assert s.answer is .None
+
+    next.ticket = "three"
+    next.questions[0].question = "Changed"
+    s.reader.reply = .Some(bot_question_page(move next))
+    sync_questions(mut s)
+    assert s.drafts[0].question.page == 0 && !s.drafts[0].question.unsaved()
+}
+
+test "bot answer rejection permits correction and a later uncertain status prevents resubmission" {
+    let s = bot_question_state(question_fixture())
+    bot_question_input(mut s, .Pick { index: 0 })
+    bot_question_input(mut s, .Cancel)
+    let driver = ChatInputDriver {}
+    defer close_chat_input(move driver)
+    let cmds = ui.Cmds.new<Msg>()
+    assert start_answer(mut s, driver.requests, mut cmds)
+    assert driver.requests.try_recv() is .Ok(body) && body == "@answer:{\"ticket\":\"one\",\"outcome\":\"cancelled\"}"
+    assert driver.replies.try_send(Reply { route: "@answer", ok: false, reason: "rejected" }) is .Ok
+    assert !drain_answer(mut s, driver.replies, true, mut cmds)
+    assert s.answer is .None && !s.drafts[0].question.locked && !s.drafts[0].question.notice.is_empty()
+
+    bot_question_input(mut s, .Pick { index: 1 })
+    assert s.drafts[0].question.is_selected(0, 1)
+    s.reader.reply = .Some(bot_question_page(question_fixture(), "scope", "uncertain"))
+    sync_questions(mut s)
+    assert s.drafts[0].question.locked && !s.drafts[0].question.delivered && initial_chat_poll(s)
+    bot_question_input(mut s, .Cancel)
+    assert s.answer is .None && driver.requests.try_recv() is .Err
+}
+
+test "bot answer dispatch rechecks generation even when returning to the same ticket and scope" {
+    let s = bot_question_state(question_fixture())
+    bot_question_input(mut s, .Pick { index: 1 })
+    bot_question_input(mut s, .Cancel)
+    assert s.answer is .Some
+    request(mut s)
+    s.reader.reply = .Some(bot_question_page(question_fixture()))
+    switch_draft(mut s)
+    sync_questions(mut s)
+    assert s.active_draft == .Some(0) && s.drafts[0].question.is_selected(0, 1)
+    let driver = ChatInputDriver {}
+    defer close_chat_input(move driver)
+    let cmds = ui.Cmds.new<Msg>()
+    assert !start_answer(mut s, driver.requests, mut cmds)
+    assert s.answer is .None && driver.requests.try_recv() is .Err && !s.drafts[0].question.notice.is_empty()
+    bot_question_input(mut s, .Cancel)
+    assert start_answer(mut s, driver.requests, mut cmds)
+    assert driver.requests.try_recv() is .Ok
+}
+
+test "a queued bot decision cannot leave after access or the verified offer changes" {
+    for change in ["read-only", "archived", "scope", "status", "ticket"] {
+        let s = bot_question_state(approval_request())
+        approval_input(mut s, .Pick { index: 0 })
+        let revision = s.drafts[0].question.revision
+        approval_input(mut s, .ConfirmApproval { index: 0, revision })
+        assert s.answer is .Some
+
+        let offer = approval_request()
+        if change == "ticket" { offer.ticket = "new" }
+        let page = bot_question_page(move offer)
+        if change == "read-only" { s.navigation.connection = "read-only" }
+        if change == "archived" { page.archived = true }
+        if change == "scope" { page.bot_scope = "other" }
+        if change == "status" { page.question_status = "gone" }
+        s.reader.reply = .Some(move page)
+
+        let driver = ChatInputDriver {}
+        defer close_chat_input(move driver)
+        let cmds = ui.Cmds.new<Msg>()
+        assert !start_answer(mut s, driver.requests, mut cmds)
+        assert s.answer is .None && driver.requests.try_recv() is .Err
+    }
+}
+
+test "a late bot receipt belongs to its original scope even when another draft has the same route and ticket" {
+    let s = bot_question_state(question_fixture())
+    s.reader.reply = .Some(bot_question_page(question_fixture(), "second"))
+    switch_draft(mut s)
+    bot_question_input(mut s, .Cancel)
+    assert s.active_draft == .Some(1)
+    let driver = ChatInputDriver {}
+    defer close_chat_input(move driver)
+    let cmds = ui.Cmds.new<Msg>()
+    assert start_answer(mut s, driver.requests, mut cmds)
+    assert driver.requests.try_recv() is .Ok
+
+    s.reader.reply = .Some(bot_question_page(question_fixture()))
+    switch_draft(mut s)
+    sync_questions(mut s)
+    assert s.active_draft == .Some(0)
+    assert driver.replies.try_send(Reply { route: "@answer", ok: true }) is .Ok
+    assert !drain_answer(mut s, driver.replies, true, mut cmds)
+    assert s.drafts[1].question.delivered && !s.drafts[0].question.locked && !s.reader.refresh
+    bot_question_input(mut s, .Cancel)
+    assert s.answer is .Some
+}
+
+priv fn expect_bot_question_denied(move s: State) {
+    let card = question_card_id(history_id(s.reader.wanted), s.drafts[0].question)
+    let app = queue_dock_scene(move s)
+    assert app.scene.rect_of(card) is .None
+    sync_questions(mut app.state)
+    bot_question_input(mut app.state, .Pick { index: 0 })
+    bot_question_input(mut app.state, .Cancel)
+    assert app.state.answer is .None && !app.state.drafts[0].question.unsaved()
+}
+
+test "read-only and unverified bot homes cannot display or answer a prior offer" {
+    for connection in ["read-only", ""] {
+        let s = bot_question_state(question_fixture())
+        s.navigation.connection = connection.clone()
+        expect_bot_question_denied(move s)
+    }
+    for scope in ["", "replacement"] {
+        let s = bot_question_state(question_fixture())
+        s.reader.reply = .Some(bot_question_page(question_fixture(), scope))
+        expect_bot_question_denied(move s)
+    }
+    let stale = bot_question_state(question_fixture())
+    stale.reader.superseded = true
+    expect_bot_question_denied(move stale)
+
+    let sample = bot_question_state(question_fixture())
+    sample.demonstration = true
+    expect_bot_question_denied(move sample)
+}
+
+test "either an archived directory row or an archived page disallows a bot question" {
+    let row = bot_question_state(question_fixture())
+    row.directory.rows[0].archived = true
+    expect_bot_question_denied(move row)
+
+    let s = bot_question_state(question_fixture())
+    let page = bot_question_page(question_fixture())
+    page.archived = true
+    s.reader.reply = .Some(move page)
+    expect_bot_question_denied(move s)
+}
+
+test "a bot thread cannot inherit a home question or act on a question in its own reply" {
+    let s = bot_question_state(question_fixture())
+    bot_question_input(mut s, .Pick { index: 1 })
+    let home = bot_question_page(question_fixture())
+    home.lines.push(Line { user: false, text: "Room", marker: "thread", thread: "room", notice: true })
+    s.reader.reply = .Some(home.clone())
+    bot_action(mut s, .OpenThread { route: "bot:a", id: "room" })
+    assert s.reader.wanted == "bot:a:room"
+
+    let thread = bot_question_page(question_fixture())
+    thread.route = "bot:a:room"
+    thread.thread_title = "Room"
+    s.reader.reply = .Some(move thread)
+    switch_draft(mut s)
+    assert s.active_draft is .None
+    bot_question_input(mut s, .Cancel)
+    assert s.answer is .None && s.drafts[0].question.is_selected(0, 1)
+
+    bot_action(mut s, .CloseThread)
+    s.reader.reply = .Some(move home)
+    switch_draft(mut s)
+    sync_questions(mut s)
+    assert s.active_draft == .Some(0) && s.drafts[0].question.is_selected(0, 1)
+}
+
+test "a thread response mislabeled with the bot home route cannot offer a question" {
+    let s = bot_question_state(question_fixture())
+    let page = bot_question_page(question_fixture())
+    page.thread_title = "Room"
+    s.reader.reply = .Some(move page)
+    expect_bot_question_denied(move s)
+}
+
+test "bot command and edit approval require explicit confirmation of the current decision" {
+    for edits in [false, true] {
+        let request = if edits { edit_request() } else { approval_request() }
+        let app = queue_dock_scene(bot_question_state(move request))
+        let card = question_card_id(history_id("bot:a"), app.state.drafts[0].question)
+        let detail = if edits { "edits" } else { "command" }
+        assert app.scene.rect_of(card.child(detail)) is .Some
+        assert !app.state.drafts[0].question.unsaved()
+
+        approval_input(mut app.state, .Enter { index: 0 })
+        approval_input(mut app.state, .Submit)
+        approval_input(mut app.state, .Cancel)
+        assert app.state.answer is .None && app.state.drafts[0].question.is_selected(0, 0)
+        let old = app.state.drafts[0].question.revision
+        approval_input(mut app.state, .Pick { index: 1 })
+        approval_input(mut app.state, .ConfirmApproval { index: 1, revision: old })
+        assert app.state.answer is .None
+
+        app.scene.invalidate()
+        picker_step(mut app.state, mut app.scene, mut app.shell)
+        app.input(.Activate { id: card.child("footer").child("submit") })
+        let .Some(job) = app.state.answer else { assert false; return }
+        let decision = if edits { "Deny" } else { "Allow for session" }
+        assert job.payload == "{\"ticket\":\"cmd\",\"decision\":\"${decision}\"}"
+    }
+}
+
+test "a waiting bot with no prior messages shows its question before the first delivery" {
+    let s = bot_question_state(question_fixture())
+    let page = bot_question_page(question_fixture())
+    page.lines = []
+    s.reader.reply = .Some(move page)
+    let app = queue_dock_scene(move s)
+    let card = question_card_id(history_id("bot:a"), app.state.drafts[0].question)
+    assert app.scene.rect_of(card) is .Some
+}
+
+test "waiting bot requests block stale send slots and legacy tickets without blocking drafts" {
+    let s = bot_question_state(question_fixture())
+    s.drafts[0].field.insert("Next idea")
+    let page = bot_question_page(question_fixture())
+    page.ticket = "old"
+    s.reader.reply = .Some(page.clone())
+    assert !ready_prompt(s, 0)
+    page.bot_slots = ["another"]
+    assert s.drafts[0].next_ticket(page).is_empty()
+    page.question = .None
+    page.question_status = "external"
+    assert s.drafts[0].next_ticket(page).is_empty()
+    page.question_status = ""
+    s.reader.reply = .Some(move page)
+    assert ready_prompt(s, 0)
+    assert s.drafts[0].field.value() == "Next idea"
+}
+
+test "a bot with a selected answer or pending cancellation cannot be archived" {
+    for cancel in [false, true] {
+        let s = bot_question_state(question_fixture())
+        s.navigation.bot_edit = true
+        let page = bot_question_page(question_fixture())
+        page.bot_archive = "review"
+        s.reader.reply = .Some(move page)
+        if cancel { bot_question_input(mut s, .Cancel) }
+        else { bot_question_input(mut s, .Pick { index: 0 }) }
+        let cmds = ui.Cmds.new<Msg>()
+        begin_bot_archive(mut s, "a", "review", mut cmds)
+        assert !current_bot_archive(s)
+        assert !s.bot_form.saving
+    }
+}
+
+test "a live worktree bot question is actionable without the installed mode badge" {
+    let s = bot_question_state(question_fixture())
+    s.navigation.connection = ""
+    s.navigation.bot_edit = true
+    bot_question_input(mut s, .Cancel)
+    assert s.answer is .Some(job) && job.bot_scope == "scope"
+}

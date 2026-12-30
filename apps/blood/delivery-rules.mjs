@@ -218,7 +218,11 @@ export function directChat(route, checkout, chat) {
 }
 
 export function activeChat(route, checkout, chat) {
-  if (!directChat(route, checkout, chat) || !unblocked(chat)) return false
+  return configuredChat(route, checkout, chat) && unblocked(chat)
+}
+
+function configuredChat(route, checkout, chat) {
+  if (!directChat(route, checkout, chat)) return false
   const unavailable = chat.unavailableConfigSelections
   return unavailable === undefined || (record(unavailable) && Object.keys(unavailable).length === 0)
 }
@@ -410,7 +414,17 @@ const categories = new Map([
 ])
 const knownCategories = new Set([...categories.values(), "model_config"])
 
-export function botDestination(owner, { bots, navigation }, detail) {
+export function botDestination(owner, listing, detail) {
+  if (detail !== undefined && (!record(detail) || !unblocked(detail))) return undefined
+  return botTarget(owner, listing, detail, activeChat)
+}
+
+export function botQuestionDestination(owner, listing, detail) {
+  if (!record(detail) || !record(detail.pendingQuestion)) return undefined
+  return botTarget(owner, listing, detail, configuredChat)
+}
+
+function botTarget(owner, { bots, navigation }, detail, eligible) {
   if (owner.state !== "active") return undefined
   const { projects, workspaces, sessions, checkouts, panes } = navigation
   const bot = byId(bots, owner.id)
@@ -451,14 +465,9 @@ export function botDestination(owner, { bots, navigation }, detail) {
     pane.checkoutId !== route.checkout
   )
     return undefined
-  if (
-    detail !== undefined &&
-    (!record(detail) || !available(detail) || !unblocked(detail) || !off(detail.hasNewer))
-  )
-    return undefined
+  if (detail !== undefined && (!available(detail) || !off(detail.hasNewer))) return undefined
   const session = detail === undefined ? summary : detail.session
-  if (!activeChat(route, checkout, summary) || !activeChat(route, checkout, session))
-    return undefined
+  if (!eligible(route, checkout, summary) || !eligible(route, checkout, session)) return undefined
   if (agentStatus(summary, session, sessions) !== "current") return undefined
   if (!isDeepStrictEqual(summary.configSelections, session.configSelections)) return undefined
   const settings = session.configSelections ?? {}

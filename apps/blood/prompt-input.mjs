@@ -27,8 +27,8 @@ export function promptInput(request, skill, allowQuotes = false) {
   return validatedInput(request, { skill, allowQuotes })
 }
 
-export function botPromptInput(request) {
-  return validatedInput(request, { bot: true })
+export function botPromptInput(request, allowQuotes = false) {
+  return validatedInput(request, { bot: true, allowQuotes })
 }
 
 function validatedInput({ text, files = [], attachments, quotes }, { skill, bot, allowQuotes }) {

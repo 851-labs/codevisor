@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util"
 
 import { checkBotPrompt, validateBotPost } from "./bot-delivery.mjs"
 import { BotOffers } from "./bot-offers.mjs"
+import { botPromptBytes } from "./bot-quotes.mjs"
 import { leadingSkill, sessionSkills } from "./composer-skills.mjs"
 import { deferredChat } from "./deferred-chat.mjs"
 import { promptEcho, validReceipt } from "./delivery-echo.mjs"
@@ -24,8 +25,6 @@ import { UnsentPrompt } from "./worktree-http.mjs"
 export { echoed } from "./delivery-echo.mjs"
 export { plainPrompt } from "./prompt-input.mjs"
 export { checkoutIdentity }
-
-const botPromptBytes = 8 * 1024
 
 function tail(page) {
   const item = page.items.at(-1)
@@ -317,7 +316,9 @@ export class Delivery {
     const skill = leadingSkill(request.text, entry.skills)
     const allowQuotes =
       !!(entry.target || entry.turn) && !entry.bot && typeof this.#quoteText === "function"
-    const prompt = entry.bot ? botPromptInput(request) : promptInput(request, skill, allowQuotes)
+    const prompt = entry.bot
+      ? botPromptInput(request, !!entry.bot.quotes)
+      : promptInput(request, skill, allowQuotes)
     if (!prompt) return "blocked"
     if (entry.bot && Buffer.byteLength(prompt.text) > botPromptBytes) return "blocked"
     const { delivery = "" } = request
@@ -369,7 +370,7 @@ export class Delivery {
     }
     entry.body ??= promptBody(entry, attachments, check.quoted)
     const session = entry.bot ? route.session : route.id
-    const receipt = await this.#post(session, entry.body, check.validate)
+    const receipt = await this.#post(session, entry.body, check.validate, check.quoted?.positions)
     if (!validReceipt(receipt, { ...entry, route: { id: session } })) return undefined
     if (!entry.turn || receipt.delivered === "sent") return "accepted"
     if (receipt.delivered === "steered" && entry.body.delivery !== "steer") return undefined
@@ -407,10 +408,14 @@ export class Delivery {
     if (!this.#bots.tracks(entry) || result === "conflict")
       throw new Error("Bot conversation changed")
     if (!entry.body) requireFiles(this.#files, entry.input.files)
+    let quoted
+    if (result === "missing" && entry.input.quotes) quoted = await entry.bot.quotes.prepare(entry)
     return {
       sent: result !== "missing" && "accepted",
+      quoted,
       validate: (detail, ownership) => {
         if (!this.#bots.tracks(entry)) throw new Error("Bot editor changed")
+        quoted?.validate(ownership)
         validateBotPost(entry, detail, ownership)
       }
     }

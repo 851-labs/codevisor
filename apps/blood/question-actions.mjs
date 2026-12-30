@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
+import { botQuestionView, botWaiting } from "./bot-questions.mjs"
 import { chatMembership, checkoutIdentity } from "./delivery-rules.mjs"
 import { projectQuestion } from "./question.mjs"
 import { validId } from "./records.mjs"
@@ -51,14 +52,40 @@ function project(entry) {
   return reply
 }
 
-export function questionActions({ routes, delivery, check, post }) {
+export function questionActions({ routes, delivery, check, post, checkedChat, write }) {
   const pending = new Map()
   const attempts = new Map()
+  const cursors = new WeakMap()
+
+  async function offerBot(editor, listing, context, active) {
+    const route = editor.route
+    const id = route.session
+    const prior = pending.get(id)
+    if (!active()) return undefined
+    const waiting = botWaiting(route, listing)
+    const cursor = context?.eventCursor
+    const valid = Number.isSafeInteger(cursor) && cursor >= (cursors.get(editor) ?? 0)
+    if (valid) cursors.set(editor, cursor)
+    if (waiting && valid && context.pendingQuestion) {
+      try {
+        const fresh = await checkedChat(id, "bot")
+        if (!active() || pending.get(id) !== prior) return undefined
+        const view = botQuestionView(editor, fresh, { listing, context })
+        const request = view && projectQuestion(view.page)
+        if (request && queuedFollowups(fresh.queue, id))
+          return register(id, route, view.page, request, view.checkout, { editor, active })
+      } catch {
+        if (!active() || pending.get(id) !== prior) return undefined
+      }
+    }
+    pending.delete(id)
+    return waiting ? { question_status: "external" } : undefined
+  }
 
   function offer(route, navigation, page) {
     if (!delivery.currentSnapshot(route, page) || routes.get(route.id) !== route) return undefined
-    for (const [id, entry] of pending) if (routes.get(id) !== entry.route) pending.delete(id)
-    const prior = pending.get(route.id)
+    for (const [id, entry] of pending)
+      if (entry.bot ? !entry.bot.active() : routes.get(id) !== entry.route) pending.delete(id)
     const request = page.pendingQuestion && projectQuestion(page)
     const checkout = request && ownership(route, navigation, page)
     if (!checkout) {
@@ -74,6 +101,11 @@ export function questionActions({ routes, delivery, check, post }) {
         return { question_status: "external" }
       return undefined
     }
+    return register(route.id, route, page, request, checkout)
+  }
+
+  function register(id, route, page, request, checkout, bot) {
+    const prior = pending.get(id)
     const unchanged =
       prior &&
       prior.route === route &&
@@ -83,15 +115,18 @@ export function questionActions({ routes, delivery, check, post }) {
     const same = unchanged && prior.request.matches(page)
     if (same && !prior.retired) {
       prior.cursor = page.eventCursor
+      prior.bot = bot
       return project(prior)
     }
 
-    const previous = attempts.get(route.id)
+    const previous = attempts.get(id)
     const questionId = page.pendingQuestion.questionId
     const turn = page.items.at(-1).turnId
     const attempt =
       previous?.questionId === questionId && previous.turn === turn ? previous : undefined
     const entry = {
+      id,
+      bot,
       owner: { ...route },
       route,
       request,
@@ -111,7 +146,7 @@ export function questionActions({ routes, delivery, check, post }) {
       (same || prior.request.extendsRequest(page))
     )
       entry.wire.continuation = prior.wire.continuation ?? prior.wire.ticket
-    pending.set(route.id, entry)
+    pending.set(id, entry)
     return project(entry)
   }
 
@@ -121,22 +156,31 @@ export function questionActions({ routes, delivery, check, post }) {
     const entry = Array.from(pending.values()).find((item) => item.wire.ticket === ticket)
     if (!entry || entry.retired || entry.busy || entry.attempt) return failure("gone")
     entry.busy = true
-    const { route, owner, request, checkout } = entry
+    const { id, bot, route, owner, request, checkout } = entry
     let rejected = false
     try {
-      const { navigation, page, queue } = await check(route)
-      const current = (fresh) =>
-        pending.get(route.id) === entry &&
-        routes.get(route.id) === route &&
-        isDeepStrictEqual(route, owner) &&
-        fresh.eventCursor >= entry.cursor &&
-        isDeepStrictEqual(checkout, ownership(route, navigation, fresh)) &&
-        request.matches(fresh)
-      if (
-        !current(page) ||
-        !queuedFollowups(queue, route.id) ||
-        !isDeepStrictEqual(page.promptQueue, queue)
-      )
+      if (bot && !bot.active()) return failure("gone")
+      let snapshot
+      if (bot) snapshot = await checkedChat(id, "bot")
+      else snapshot = await check(route)
+      const { navigation, queue } = snapshot
+      const current = (fresh, listing) => {
+        if (pending.get(id) !== entry || !isDeepStrictEqual(route, owner)) return undefined
+        if (bot ? !bot.active() : routes.get(id) !== route) return undefined
+        const view = bot
+          ? botQuestionView(bot.editor, { ...listing, page: fresh })
+          : { page: fresh, checkout: ownership(route, navigation, fresh) }
+        if (
+          !view ||
+          view.page.eventCursor < entry.cursor ||
+          !isDeepStrictEqual(checkout, view.checkout) ||
+          !request.matches(view.page)
+        )
+          return undefined
+        return view.page
+      }
+      const page = current(snapshot.page, snapshot)
+      if (!page || !queuedFollowups(queue, id) || !isDeepStrictEqual(page.promptQueue, queue))
         return failure("gone")
       const target = request.answer(page, action)
       if (!target) {
@@ -144,18 +188,21 @@ export function questionActions({ routes, delivery, check, post }) {
         return failure("rejected")
       }
       const { body, questionId } = target
-      const path =
-        "sessions/" + route.id + "/questions/" + encodeURIComponent(questionId) + "/answer"
-      const receipt = await post(path, { ...body, clientActionId: randomUUID() }, (fresh) => {
+      const path = "sessions/" + id + "/questions/" + encodeURIComponent(questionId) + "/answer"
+      const validate = (fresh, listing) => {
         if (
-          !current(fresh) ||
+          !current(fresh, listing) ||
           fresh.eventCursor < page.eventCursor ||
           !isDeepStrictEqual(fresh.promptQueue, queue)
         )
           throw new Error("Question changed")
         entry.attempt = { questionId, turn: entry.turn, status: "uncertain" }
-        attempts.set(route.id, entry.attempt)
-      })
+        attempts.set(id, entry.attempt)
+      }
+      const payload = { ...body, clientActionId: randomUUID() }
+      let receipt
+      if (bot) receipt = await write("POST", path, payload, validate, "bot")
+      else receipt = await post(path, payload, validate)
       if (receipt?.questionId !== questionId || receipt.outcome !== body.outcome)
         return failure("uncertain")
       entry.attempt.status = "accepted"
@@ -167,7 +214,7 @@ export function questionActions({ routes, delivery, check, post }) {
         return failure("gone")
       }
       if (error?.status === 400) {
-        if (attempts.get(route.id) === entry.attempt) attempts.delete(route.id)
+        if (attempts.get(id) === entry.attempt) attempts.delete(id)
         entry.attempt = undefined
         rejected = true
         return failure("rejected")
@@ -179,5 +226,5 @@ export function questionActions({ routes, delivery, check, post }) {
     }
   }
 
-  return { offer, answer }
+  return { offer, offerBot, answer }
 }

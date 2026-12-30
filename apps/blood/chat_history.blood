@@ -7,6 +7,9 @@ fn Line.slot(line: Line, index: u64) -> u64 {
 }
 
 fn Line.answer_owner(line: Line, route: str, index: u64) -> ui.Id {
+    if line.bot_sequence > 0 && !line.message.is_empty() && route.starts_with("bot:") {
+        return ui.key("bot-reply").child(route).child(line.message).index(line.bot_sequence)
+    }
     ui.key("reply").child(route).child(line.message).index(line.slot(index))
 }
 

@@ -7,6 +7,7 @@ namespace codevisor
 }
 
 fn ChatDraft.next_ticket(draft: ChatDraft, page: Reply) -> str {
+    if !draft.bot_scope.is_empty() && (page.question is .Some || !page.question_status.is_empty()) { return "" }
     if page.bot_slots.is_empty() {
         if !draft.bot_scope.is_empty() && !draft.queued.is_empty() { return "" }
         return page.send_ticket()

@@ -29,6 +29,13 @@ export function selectedQuote(line, excerpt) {
   return `${opening} role="${role}" message="${id.toUpperCase()}">${excerpt}${closing}`
 }
 
+export function selectedBotQuote(line, excerpt) {
+  if (!isMessageUuid(line.message) || !matchesExcerpt(visibleSource(line), excerpt))
+    throw new Error("Bot quote text changed")
+  const role = line.user ? "user" : "assistant"
+  return `${opening} role="${role}" message="${line.message}">${excerpt}${closing}`
+}
+
 export function quotedPrompt(source, display, options = {}) {
   if (!hasHiddenTag(source)) return { text: display(source), quotes: [] }
   if (source.includes(separator)) return undefined

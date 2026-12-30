@@ -5,6 +5,12 @@ import { botRows, botTimeline } from "./bot-history.mjs"
 const maxRows = 512
 const maxBytes = 2 ** 20
 
+export function saveHistory(home, history) {
+  home.history = history
+  home.threads = new Set(history.reply.lines.flatMap((line) => (line.thread ? [line.thread] : [])))
+  return history.reply
+}
+
 function olderPrefix(previous, fresh, more) {
   if (!previous || !more || !fresh.length) return []
   const first = previous.rows.findIndex((row) => row.sequence === fresh[0].sequence)

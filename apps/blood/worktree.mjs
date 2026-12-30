@@ -39,7 +39,7 @@ import { workspaceLinks, workspaceLinkRoute } from "./workspace-links.mjs"
 import { workspaceMediaRoute } from "./workspace-media.mjs"
 import { workspaceRegistry } from "./workspace-registry.mjs"
 import { projectNavigation, verifyTab } from "./workspaces.mjs"
-import { checkedData, fileUpload, read, readChat, worktreeWriter } from "./worktree-http.mjs"
+import { checkedData, chatReader, fileUpload, read, worktreeWriter } from "./worktree-http.mjs"
 import { worktreeModels } from "./worktree-models.mjs"
 import { worktreeProjects } from "./worktree-projects.mjs"
 
@@ -131,17 +131,7 @@ async function openClient(
     recordSupport?.(data)
     return data
   }
-  async function checkedChat(id) {
-    stop.signal.throwIfAborted()
-    await checkMachine()
-    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(7000)])
-    const snapshot = await readChat("sessions/" + id, (path) =>
-      read(record.port, path, undefined, signal)
-    )
-    await checkMachine()
-    signal.throwIfAborted()
-    return snapshot
-  }
+  const checkedChat = chatReader(record, stop, checkMachine)
   const write = worktreeWriter(record, live, stop, checkMachine)
   const post = live ? (path, body, validate) => write("POST", path, body, validate) : undefined
   const rename =
@@ -277,7 +267,8 @@ async function openClient(
   view.has_harnesses = !mode
   const managedEditing = mode === "interactive" && interactive
   const botWriter = managedEditing ? post : undefined
-  const bots = botDirectory(after, checkedRead, delivery, botWriter, !frame)
+  const botQuestions = interactive && actions?.questions
+  const bots = botDirectory(after, checkedRead, delivery, botWriter, !frame, botQuestions)
   const drafts = managedEditing && draftService(storage, after, routes, bots, { home: repo, files })
   if (drafts) view.draft_storage = true
   const memory = sidebarMemory(
@@ -371,6 +362,7 @@ async function openClient(
       return { ...result, ticket: "read-only" }
     }
     if (id.startsWith("archive:")) {
+      bots.leave()
       const expected = archives.routes.get(id)
       if (!expected) throw new Error("Archived tab unavailable")
       return readArchive(expected, after, checkedRead)
@@ -407,7 +399,7 @@ async function openClient(
     if (detail) id = activityTarget(detail).chat
     const expected = routes.get(id)
     if (!expected) throw new Error("Unknown workspace tab")
-    bots.media?.clear()
+    bots.leave()
     await checkMachine()
     const listing = await read(record.port, "navigation")
     const fresh = projectNavigation(after, listing).routes.get(id)
