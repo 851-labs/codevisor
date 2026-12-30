@@ -221,11 +221,11 @@ test("search and paging are local, reload preserves the query and Back returns t
 })
 
 test("empty and failed listings allow retry without exposing errors or unsafe refs", async () => {
-  const f = fixture([project("site", { worktreeBase: { ...main, branch: "bad\nref" } })])
+  const f = fixture([project("site", { worktreeBase: { ...main, branch: "invalid-branch\nref" } })])
   f.listings.set(firstRead, new Error("private details"))
   const failed = await f.browse()
   assert.match(failed.groups[1].note, /unavailable/i)
-  assert.doesNotMatch(JSON.stringify(failed), /private|bad/)
+  assert.doesNotMatch(JSON.stringify(failed), /private|invalid-branch/)
   f.listings.set(firstRead, [])
   const empty = await load(f.service, action(failed, "Reload Branches"))
   assert.match(empty.groups[1].note, /No remote branches/)
