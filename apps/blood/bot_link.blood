@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum BotWork { Open, Reload, Poll, Select, Artwork, Create, Close }
+@derive(Copy, Eq) enum BotWork { Open, Reload, Poll, Select, Artwork, Create, Projects, ChangeProject, Close }
 
 struct BotJob {
     kind: BotWork
@@ -79,6 +79,9 @@ fn submit_bot(mut s: State) {
 }
 
 priv fn current_bot_job(s: State, job: BotJob) -> bool {
+    if job.kind == .Projects || job.kind == .ChangeProject {
+        if !s.bot_form.projects.open || s.bot_form.visit != job.visit { return false }
+    }
     s.menu == .BotEditor && s.bot_form.generation == job.generation &&
         (job.kind != .Artwork || (s.bot_form.panel is .Some && s.bot_form.visit == job.visit))
 }
@@ -88,6 +91,7 @@ fn finish_bot_work(mut s: State, job: BotJob, move reply: Reply, mut cmds: ui.Cm
     let ok = reply.ok && reply.route == "@bot-form" && !reply.key.is_empty() &&
         (job.kind == .Open || s.bot_form.key == reply.key)
     match job.kind {
+        .Projects | .ChangeProject => finish_bot_projects(mut s, job.kind, ok, move reply, mut cmds)
         .Open => {
             if !ok || reply.artwork is .None {
                 s.bot_form.failed = true

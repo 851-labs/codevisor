@@ -127,6 +127,8 @@ Choose New Bot… in the command palette, or New Bot in Bots, to draft a local b
 
 In an interactive session, use **Edit Bot** in the toolbar of an active bot conversation. Rename the bot or click the portrait to change its color, headwear or eyewear. Done previews the new look. Save applies the changes. Renaming also updates the bot’s project, workspace and main chat. If the connection drops during Save, Check Again reads the profile without repeating the update.
 
+In **Edit Bot → Manage Projects…**, choose a local Git project to give the bot its own read-only checkout. Removing a project removes the bot’s checkout and branch. The original repository stays in place. Review the folder and confirm each change separately. Changes take effect immediately and notify the bot, which may start work. Canceling the profile edit leaves these project changes in place. If a change can’t be confirmed, choose Reload to check the current list.
+
 Go to Bot works from both Code and Bots, including bots in collapsed sections. From Code, Blood checks the selected bot on the worktree server before switching. In Bots, searching and dismissing the palette keeps your thread open. Browsing bots works without `--live`.
 
 On macOS, right-click or Control-click a workspace, tab or empty area of the sidebar to open the system menu. Press Escape to return to your previous selection.

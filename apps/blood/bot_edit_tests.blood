@@ -108,3 +108,85 @@ test "bot edit refreshes the selected bot and restores the original scoped draft
     switch_draft(mut s)
     assert s.active_draft is .Some(0) && s.drafts[0].field.value() == "Please keep this draft."
 }
+
+priv fn bot_project_reply(attached: bool = false) -> Reply {
+    let row = BotProjectChoice { token: if attached { "new" } else { "token" }, name: "Docs", folder: "/src/docs", attached }
+    Reply { ok: true, route: "@bot-form", key: "editor", bot_projects: .Some(BotProjects { rows: [move row] }) }
+}
+
+priv fn bot_project_action_for_test(mut s: State, move request: BotFormAction) {
+    let generation = s.bot_form.generation
+    let cmds = ui.Cmds.new<Msg>()
+    bot_form_action(mut s, generation, move request, mut cmds)
+}
+
+priv fn bot_project_receive(mut s: State, move reply: Reply) {
+    assert s.bot_link.jobs.len() == 1
+    let job = s.bot_link.jobs.remove(0) ?? BotJob { kind: .Close, generation: 0, visit: 0, payload: "" }
+    let cmds = ui.Cmds.new<Msg>()
+    finish_bot_work(mut s, job, move reply, mut cmds)
+}
+
+test "bot projects review protects edits and sends one explicit add with an opaque token" {
+    let s = bot_edit_state()
+    s.bot_form.name.set("Flora")
+    s.bot_form.look.hat = "beret"
+    bot_project_action_for_test(mut s, .Projects)
+    assert s.bot_form.projects.open && !can_create_bot(s.bot_form)
+    assert s.bot_link.jobs[0].kind == .Projects
+    bot_project_receive(mut s, bot_project_reply())
+    bot_project_action_for_test(mut s, .ConfirmProject { token: "token" })
+    bot_project_action_for_test(mut s, .ReviewProject { token: "token" })
+    bot_project_action_for_test(mut s, .ConfirmProject { token: "other" })
+    bot_project_action_for_test(mut s, .Create)
+    assert s.bot_link.jobs.is_empty() && s.bot_form.projects.review is .Some
+    bot_project_action_for_test(mut s, .ConfirmProject { token: "token" })
+    bot_project_action_for_test(mut s, .ConfirmProject { token: "token" })
+    bot_project_action_for_test(mut s, .Cancel)
+    assert s.bot_form.saving && s.bot_link.jobs.len() == 1
+    let payload = s.bot_link.jobs[0].payload.clone()
+    assert payload.contains("add-project") && payload.contains("token") && !payload.contains("Docs")
+    bot_project_receive(mut s, bot_project_reply(true))
+    assert !s.bot_form.saving && s.bot_form.projects.review is .None
+    bot_project_action_for_test(mut s, .ReviewProject { token: "token" })
+    assert s.bot_form.projects.review is .None
+    bot_project_action_for_test(mut s, .Cancel)
+    assert s.menu == .BotEditor && can_create_bot(s.bot_form)
+    assert s.bot_form.name.value == "Flora" && s.bot_form.look.hat == "beret"
+}
+
+test "bot projects cancel returns through review and a lost removal can only reload" {
+    let s = bot_edit_state()
+    bot_project_action_for_test(mut s, .Projects)
+    bot_project_receive(mut s, bot_project_reply(true))
+    bot_project_action_for_test(mut s, .ReviewProject { token: "new" })
+    bot_project_action_for_test(mut s, .Cancel)
+    assert s.bot_form.projects.open && s.bot_form.projects.review is .None && s.bot_link.jobs.is_empty()
+    bot_project_action_for_test(mut s, .ReviewProject { token: "new" })
+    bot_project_action_for_test(mut s, .ConfirmProject { token: "new" })
+    assert s.bot_link.jobs[0].payload.contains("remove-project")
+    bot_project_receive(mut s, Reply { ok: false, route: "@bot-form" })
+    assert s.bot_form.projects.notice.contains("Reload") && s.bot_form.projects.page is .None
+    bot_project_action_for_test(mut s, .ConfirmProject { token: "new" })
+    bot_project_action_for_test(mut s, .Projects)
+    assert s.bot_link.jobs.len() == 1 && s.bot_link.jobs[0].kind == .Projects
+}
+
+test "bot projects ignores stale replies after Back and refuses changed chat scope" {
+    let s = bot_edit_state()
+    bot_project_action_for_test(mut s, .Projects)
+    bot_project_action_for_test(mut s, .Cancel)
+    bot_project_receive(mut s, bot_project_reply())
+    assert !s.bot_form.projects.open && s.bot_form.projects.page is .None
+    bot_project_action_for_test(mut s, .Projects)
+    bot_project_receive(mut s, bot_project_reply(true))
+    bot_project_action_for_test(mut s, .ReviewProject { token: "new" })
+    s.reader.reply = .Some(Reply { route: "bot:a", ok: true, bot_scope: "other" })
+    bot_project_action_for_test(mut s, .ConfirmProject { token: "new" })
+    assert s.bot_link.jobs.is_empty()
+    bot_project_action_for_test(mut s, .Cancel)
+    bot_project_action_for_test(mut s, .Cancel)
+    s.navigation.connection = "read-only"
+    bot_project_action_for_test(mut s, .Projects)
+    assert !s.bot_form.projects.open && s.bot_link.jobs.is_empty()
+}

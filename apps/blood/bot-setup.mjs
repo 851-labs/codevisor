@@ -8,7 +8,7 @@ import { botLooks } from "./bot-looks.mjs"
 const route = "@bot-form"
 const prefix = route + ":"
 
-export function botSetup({ info, get, post, patch, directory }) {
+export function botSetup({ info, get, post, write, directory }) {
   let editor
   let busy = false
 
@@ -47,9 +47,9 @@ export function botSetup({ info, get, post, patch, directory }) {
     }
     if (op === "edit") {
       exact(fields, ["id", "scope"])
-      if (key !== undefined || editor?.uncertain || !patch) fail()
+      if (key !== undefined || editor?.uncertain || !write) fail()
       editor = undefined
-      const edit = await botEdit({ ...fields, directory, patch, get })
+      const edit = await botEdit({ ...fields, directory, write, get, info })
       const picture = await artwork(edit.looks, edit.look, "portrait")
       editor = { key: randomUUID(), edit, looks: edit.looks }
       return {
@@ -78,6 +78,15 @@ export function botSetup({ info, get, post, patch, directory }) {
         current.uncertain = current.edit.pending()
         fail()
       }
+    }
+    if (current.edit && !current.uncertain && op === "projects") {
+      exact(fields, [])
+      return { key, bot_projects: await current.edit.projects.list() }
+    }
+    if (current.edit && !current.uncertain && (op === "add-project" || op === "remove-project")) {
+      exact(fields, ["token"])
+      const result = await current.edit.projects.change(fields.token, op === "remove-project")
+      return { key, bot_projects: result }
     }
     if (current.edit && op !== "look") fail()
     if (op === "create") {

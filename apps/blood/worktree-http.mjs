@@ -116,6 +116,7 @@ export function worktreeWriter(record, live, stop, checkMachine) {
     if (mutation) allowed = [mutation.status]
     else if (
       method === "PATCH" ||
+      /^bots\/[a-z0-9_-]+\/projects(?:\/[a-z0-9_-]+)?$/i.test(path) ||
       path === "sessions/wait" ||
       path.endsWith("/archive") ||
       /^sessions\/[a-z0-9_-]+\/(?:read|unread)$/i.test(path)

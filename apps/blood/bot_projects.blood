@@ -1,0 +1,99 @@
+namespace codevisor
+
+@derive(std.Json) struct BotProjectChoice {
+    token: str
+    name: str
+    folder: str
+    attached: bool
+}
+
+@derive(std.Json) struct BotProjects {
+    rows: Vec<BotProjectChoice> = []
+    incomplete: bool = false
+}
+
+@derive(std.Json) struct BotProjectChange {
+    op: str
+    key: str
+    token: str
+}
+
+struct BotProjectSheet {
+    open: bool = false
+    loading: bool = false
+    page: Option<BotProjects> = .None
+    review: Option<BotProjectChoice> = .None
+    notice: str = ""
+}
+
+fn can_manage_bot_projects(s: State) -> bool {
+    let b = s.bot_form
+    can_edit_bot(s) && !b.editing.is_empty() && b.editing == s.directory.selected &&
+        b.scope == bot_scope(s) && b.original is .Some && b.live && !b.failed &&
+        !b.saving && !b.uncertain && !b.key.is_empty() && b.name.marked_line.is_empty() &&
+        b.panel is .None && b.picker == .None
+}
+
+priv fn projects_back_button() -> ui.Id {
+    ui.key("root").child("bot-projects").child("sheet").child("actions").child("back")
+}
+
+fn back_from_bot_projects(mut b: BotForm, mut cmds: ui.Cmds<Msg>) {
+    if b.projects.review is .Some {
+        b.projects.review = .None
+        cmds.focus(projects_back_button())
+        return
+    }
+    b.visit += 1
+    b.projects = BotProjectSheet {}
+    cmds.focus(ui.key("root").child("bot-form").child("sheet").child("scroll").child("fields")
+        .child("repositories").child("manage"))
+}
+
+fn bot_project_action(mut s: State, action: BotFormAction, mut cmds: ui.Cmds<Msg>) {
+    if !can_manage_bot_projects(s) || s.bot_form.projects.loading { return }
+    if s.bot_form.projects.review is .Some(row) {
+        let .ConfirmProject { token } = action else { return }
+        if token != row.token || token.is_empty() { return }
+        let request = BotProjectChange {
+            op: if row.attached { "remove-project" } else { "add-project" }
+            token: token.clone(), key: s.bot_form.key.clone()
+        }
+        s.bot_form.saving = true
+        queue_bot_work(mut s, .ChangeProject, std.json.encode<BotProjectChange>(request))
+        return
+    }
+    if action is .Projects {
+        s.bot_form.visit += 1
+        s.bot_form.projects = BotProjectSheet { open: true, loading: true }
+        queue_bot_step(mut s, .Projects, "projects")
+        cmds.focus(projects_back_button())
+        return
+    }
+    let .ReviewProject { token } = action else { return }
+    let .Some(page) = s.bot_form.projects.page else { return }
+    for row in page.rows {
+        if row.token != token || token.is_empty() { continue }
+        s.bot_form.projects.review = .Some(row.clone())
+        cmds.focus(projects_back_button())
+        return
+    }
+}
+
+fn finish_bot_projects(mut s: State, kind: BotWork, ok: bool, move reply: Reply, mut cmds: ui.Cmds<Msg>) {
+    if !s.bot_form.projects.open { return }
+    let change = kind == .ChangeProject
+    s.bot_form.saving = false
+    let sheet = BotProjectSheet { open: true }
+    if !ok || !can_manage_bot_projects(s) || reply.bot_projects is .None {
+        sheet.notice = if change { "Couldn’t confirm this change. Reload to check the bot’s projects." }
+            else { "Couldn’t load projects. Reload or reopen the editor." }
+    } else {
+        if change && s.bot_form.projects.review is .Some(row) {
+            sheet.notice = if row.attached { "Project removed." } else { "Project added." }
+        }
+        sheet.page = move reply.bot_projects
+    }
+    s.bot_form.projects = move sheet
+    cmds.focus(projects_back_button())
+}

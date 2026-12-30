@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util"
 
 import { normalized, validName } from "./bot-create.mjs"
 import { botLooks } from "./bot-looks.mjs"
+import { botProjects } from "./bot-projects.mjs"
 import { verifyBot } from "./bot-roster.mjs"
 import { validId } from "./records.mjs"
 
@@ -24,13 +25,26 @@ function profile(bot, owner, looks) {
   return { name: bot.name, mascot: looks.validate(normalized(bot.mascot)) }
 }
 
-export async function botEdit({ id, scope, directory, patch, get }) {
-  requireCurrent(validId(id) && validId(scope) && typeof patch === "function")
+export async function botEdit({ id, scope, directory, write, get, info }) {
+  requireCurrent(validId(id) && validId(scope) && typeof write === "function")
   const { expected, bot } = await directory.editTarget(id, scope)
   const looks = botLooks(await get("bot-mascots"))
   const original = profile(bot, expected, looks)
   let attempted
   let confirmed = false
+
+  function unchanged(record) {
+    requireCurrent(isDeepStrictEqual(original, profile(record, expected, looks)))
+  }
+
+  async function readCurrent() {
+    const current = await directory.editTarget(id, scope)
+    verifyBot(expected, current.expected)
+    unchanged(current.bot)
+    return current
+  }
+
+  const projects = botProjects({ info, bot, readCurrent, unchanged, write })
 
   async function save(value, appearance) {
     requireCurrent(!confirmed && validName(value))
@@ -47,11 +61,9 @@ export async function botEdit({ id, scope, directory, patch, get }) {
         changes.mascot = latest.validate(mascot)
       }
       requireCurrent(Object.keys(changes).length > 0)
-      const current = await directory.editTarget(id, scope)
-      verifyBot(expected, current.expected)
-      requireCurrent(isDeepStrictEqual(original, profile(current.bot, expected, looks)))
+      await readCurrent()
       attempted = target
-      const result = await patch(id, changes)
+      const result = await write("PATCH", "bots/" + encodeURIComponent(id), changes)
       requireCurrent(isDeepStrictEqual(target, profile(result, expected, looks)))
     }
     const result = await directory.created(expected, (fresh) => {
@@ -63,5 +75,12 @@ export async function botEdit({ id, scope, directory, patch, get }) {
     return result
   }
 
-  return { name: original.name, look: original.mascot, looks, save, pending: () => !!attempted }
+  return {
+    name: original.name,
+    look: original.mascot,
+    looks,
+    save,
+    projects,
+    pending: () => !!attempted
+  }
 }

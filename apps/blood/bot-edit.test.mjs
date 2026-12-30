@@ -162,3 +162,168 @@ test("read-only sessions expose no editing capability", async (t) => {
   assert.equal(client.snapshot.bot_edit, undefined)
   assert.ok(requests.every((x) => x.startsWith("GET ")))
 })
+
+const addRoute = "POST /v1/bots/fern/projects"
+const removeRoute = "DELETE /v1/bots/fern/projects/project"
+
+async function projectForm(t) {
+  const f = await sample(t)
+  const { bot, form, open, pages, routes, requests } = f
+  const listing = pages.get("/v1/navigation")
+  const project = listing.projects[0]
+  project.locations[0].isGitRepository = true
+  bot.rootPath = f.root + "/bots/fern"
+  bot.projects = []
+  const checkout = {
+    projectId: "project",
+    folderName: "site",
+    branch: "codevisor/bot-fern",
+    path: bot.rootPath + "/site"
+  }
+  const changes = []
+  routes[addRoute] = (body) => {
+    changes.push({ add: body })
+    bot.projects.push(checkout)
+    return { status: 200, body: bot }
+  }
+  routes[removeRoute] = (body) => {
+    changes.push({ remove: body })
+    bot.projects = []
+    return { status: 200, body: bot }
+  }
+  const editor = await open()
+  const list = () => form({ key: editor.key, op: "projects" })
+  const change = (token, op = "add-project") => form({ key: editor.key, op, token })
+  const writes = () => requests.filter((line) => !line.startsWith("GET "))
+  return { ...f, project, listing, list, editor, checkout, changes, change, writes }
+}
+
+test("editing projects checks out the chosen local repository, removes only that checkout and keeps the profile editor open", async (t) => {
+  const { list, change, writes, changes, editor, update, root } = await projectForm(t)
+  const {
+    rows: [row],
+    incomplete
+  } = (await list()).bot_projects
+  assert.equal(incomplete, false)
+  assert.deepEqual(row, { name: "Project", folder: root, token: row.token, attached: false })
+  assert.deepEqual(writes(), [])
+  const added = await change(row.token)
+  assert.equal(added.ok, true)
+  const saved = added.bot_projects.rows[0]
+  assert.equal(saved.attached, true)
+  assert.notEqual(saved.token, row.token)
+  const removed = await change(saved.token, "remove-project")
+  assert.equal(removed.bot_projects.rows[0].attached, false)
+  assert.deepEqual(writes(), [addRoute, removeRoute])
+  assert.deepEqual(changes, [{ add: { projectId: "project" } }, { remove: undefined }])
+  assert.equal((await update(editor, { name: "Juniper" })).ok, true)
+})
+
+test("only current editor-issued choices authorize the matching operation once", async (t) => {
+  const { list, change, editor, form, writes } = await projectForm(t)
+  const old = (await list()).bot_projects.rows[0]
+  const row = (await list()).bot_projects.rows[0]
+  for (const token of ["project", old.token, undefined])
+    assert.equal((await change(token)).ok, false)
+  assert.equal((await change(row.token, "remove-project")).ok, false)
+  assert.equal(
+    (await form({ key: editor.key, op: "add-project", token: row.token, projectId: "other" })).ok,
+    false
+  )
+  assert.deepEqual(writes(), [])
+  assert.equal((await change(row.token)).ok, true)
+  assert.equal((await change(row.token)).ok, false)
+  assert.deepEqual(writes(), [addRoute])
+})
+
+for (const [name, drift] of [
+  [
+    "checkout root",
+    (f) => {
+      f.bot.rootPath += "-new"
+    }
+  ],
+  [
+    "earlier navigation",
+    (f) => {
+      f.listing.eventCursor--
+    }
+  ],
+  [
+    "same path registered again",
+    (f) => {
+      f.project.locations[0].id = "new"
+    }
+  ],
+  [
+    "foreign owner",
+    (f) => {
+      f.project.machineId = "another"
+    }
+  ],
+  [
+    "new base",
+    (f) => {
+      f.project.worktreeBase = { remote: "upstream", branch: "main" }
+    }
+  ],
+  [
+    "externally attached project",
+    (f) => {
+      f.bot.projects.push(f.checkout)
+    }
+  ],
+  [
+    "bot renamed",
+    (f) => {
+      f.bot.name = "Other"
+    }
+  ],
+  ["bot selection lost", (f) => f.client.open("@bots")]
+])
+  test("bot project changes refuse " + name, async (t) => {
+    const f = await projectForm(t)
+    const { token } = (await f.list()).bot_projects.rows[0]
+    await drift(f)
+    assert.equal((await f.change(token)).ok, false)
+    assert.deepEqual(f.writes(), [])
+  })
+
+test("a replaced bot checkout cannot be removed by a stale request", async (t) => {
+  const { bot, checkout, list, change, writes } = await projectForm(t)
+  bot.projects.push(checkout)
+  const { token } = (await list()).bot_projects.rows[0]
+  checkout.branch = "codevisor/bot-fern-2"
+  assert.equal((await change(token, "remove-project")).ok, false)
+  assert.deepEqual(writes(), [])
+})
+
+test("a missing receipt requires a fresh read and cannot repeat the checkout", async (t) => {
+  const { bot, checkout, list, change, routes, writes } = await projectForm(t)
+  routes[addRoute] = () => {
+    bot.projects.push(checkout)
+    return { disconnect: true }
+  }
+  const { token } = (await list()).bot_projects.rows[0]
+  assert.equal((await change(token)).ok, false)
+  assert.equal((await change(token)).ok, false)
+  assert.equal((await list()).bot_projects.rows[0].attached, true)
+  assert.deepEqual(writes(), [addRoute])
+})
+
+test("a claimed checkout must appear in the verified bot roster", async (t) => {
+  const { bot, checkout, list, change, routes } = await projectForm(t)
+  routes[addRoute] = () => ({ status: 200, body: { ...bot, projects: [checkout] } })
+  const { token } = (await list()).bot_projects.rows[0]
+  assert.equal((await change(token)).ok, false)
+})
+
+test("unverifiable checkouts and non-Git folders are omitted without suggesting they can be removed", async (t) => {
+  const { bot, checkout, list, project, writes } = await projectForm(t)
+  project.locations[0].isGitRepository = false
+  bot.projects.push(checkout)
+  assert.deepEqual((await list()).bot_projects, { rows: [], incomplete: true })
+  checkout.path = bot.rootPath + "/other"
+  assert.equal((await list()).ok, false)
+  assert.deepEqual(writes(), [])
+})

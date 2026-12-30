@@ -1,0 +1,109 @@
+namespace codevisor
+
+fn bot_projects_button(s: State, mut v: ui.View<Msg>) {
+    let b = s.bot_form
+    v.row("repositories", ui.Box { h: .Fixed(44.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        label(mut v, "title", "Projects", 13.0, ui.FACE_SEMIBOLD, s.colors.primary)
+        v.space()
+        sheet_pill(s.colors, "manage", "Manage Projects…", 148.0, .Cancel, can_manage_bot_projects(s), b.message(.Projects), mut v)
+    }
+}
+
+fn bot_project_view(s: State, mut v: ui.View<Msg>) {
+    let b = s.bot_form
+    let .Some(original) = b.original else { return }
+    let c = s.colors
+    let bounds = sheet_bounds(s.windows_caption, 496.0, mut v)
+    let width = bounds.width - 48.0
+    let frame = bounds.frame(if b.projects.review is .Some { 304.0 } else { 416.0 }, true)
+    let style = setup_sheet_style(c, mut v)
+    let backdrop = sheet_backdrop(c, mut v)
+    let sheet = ui.Box { w: .Fixed(bounds.width), h: .Fixed(frame.h), style, pad: ui.Insets.all(24.0), gap: 16.0 }
+    v.col("bot-projects", sheet_container(frame, backdrop)) { mut v =>
+        v.key(.Escape, ui.Mods {}, b.message(.Cancel))
+        v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, b.message(.Cancel))
+        v.col("sheet", sheet) { mut v =>
+            v.describe_dialog()
+            pane_name(mut v, "Bot Projects")
+            truncated(mut v, "title", "Projects for ${original.name}", 15.0, ui.FACE_BOLD, width, c.primary)
+            section_heading(mut v)
+            if b.projects.review is .Some(row) {
+                bot_project_review(b, row, c, mut v)
+            } else {
+                bot_project_list(b, width, c, mut v)
+            }
+        }
+    }
+}
+
+priv fn bot_project_notice(mut v: ui.View<Msg>, key: str, text: str, color: u32, size: f32 = 13.0) {
+    let style = v.style(ui.Style { font: ui.Font.sized(size, ui.FACE_REGULAR), color: .Some(ink(color)) })
+    v.text_box(key, text, .Fill, .Hug, style)
+}
+
+priv fn bot_project_review(b: BotForm, row: BotProjectChoice, c: Palette, mut v: ui.View<Msg>) {
+    let remove = row.attached
+    let title = if remove { "Remove Project" } else { "Add Project" }
+    let message = if remove {
+        "This removes the bot’s checkout and its branch. Unsaved changes there may be lost. The original project stays in place."
+    } else {
+        "This creates a separate checkout of the repository for the bot to read."
+    }
+    v.scroll("review", ui.Box { h: .Fill }) { mut v =>
+        v.col("details", ui.Box { gap: 10.0 }) { mut v =>
+            bot_project_notice(mut v, "name", row.name, c.primary, 15.0)
+            bot_project_notice(mut v, "path", row.folder, c.secondary_label, 12.0)
+            bot_project_notice(mut v, "result", message, c.primary)
+            bot_project_notice(mut v, "notify", "This change takes effect immediately and notifies the bot, which may start work.", c.primary)
+        }
+    }
+    v.row("actions", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+        sheet_pill(c, "back", "Cancel", 76.0, .Cancel, !b.saving, b.message(.Cancel), mut v)
+        v.space()
+        let confirm = b.message(.ConfirmProject { token: row.token.clone() })
+        let role: SheetPill = if remove { .Destructive } else { .Primary }
+        sheet_pill(c, "confirm", if b.saving { "Updating…" } else { title }, 134.0, role, !b.saving, move confirm, mut v)
+    }
+}
+
+priv fn bot_project_list(b: BotForm, width: f32, c: Palette, mut v: ui.View<Msg>) {
+    let sheet = b.projects
+    let hint = if sheet.loading { "Loading local projects…" }
+        else if !sheet.notice.is_empty() { sheet.notice.clone() }
+        else { "Choose which local Git repositories this bot can read." }
+    bot_project_notice(mut v, "hint", hint, if sheet.page is .None && !sheet.loading { c.failure } else { c.secondary_label })
+    announce_change(mut v)
+    v.scroll("list", ui.Box { h: .Fill }) { mut v =>
+        v.col("rows", ui.Box { gap: 5.0 }) { mut v =>
+            if sheet.page is .Some(page) {
+                if page.incomplete {
+                    bot_project_notice(mut v, "limited", "Some projects can’t be managed here. Open the main Codevisor app for the full list.", c.secondary_label)
+                } else if page.rows.is_empty() {
+                    bot_project_notice(mut v, "empty", "No local Git projects available.", c.secondary_label)
+                }
+                for row in page.rows { bot_project_row(b, row, width, c, mut v) }
+            }
+        }
+    }
+    v.row("actions", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+        sheet_pill(c, "back", "Back", 72.0, .Cancel, true, b.message(.Cancel), mut v)
+        v.space()
+        sheet_pill(c, "reload", "Reload", 78.0, .Cancel, !sheet.loading, b.message(.Projects), mut v)
+    }
+}
+
+priv fn bot_project_row(b: BotForm, row: BotProjectChoice, width: f32, c: Palette, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { radius: 10.0, bg: .Some(sheet_card_color(c)) })
+    let card = ui.Box { h: .Fixed(54.0), style, align: .Center, pad: ui.Insets.xy(10.0, 0.0), gap: 8.0 }
+    v.row(row.token, card) { mut v =>
+        let room = ui.nonneg_f32(width - 118.0)
+        v.col("label", ui.Box { w: .Fixed(room), gap: 3.0 }) { mut v =>
+            truncated(mut v, "name", row.name, 13.0, ui.FACE_SEMIBOLD, room, c.primary)
+            single_line(mut v, "path", row.folder, 11.0, room, c.secondary_label)
+        }
+        let title = if row.attached { "Remove…" } else { "Add…" }
+        let review = b.message(.ReviewProject { token: row.token.clone() })
+        sheet_pill(c, "review", title, 90.0, .Cancel, true, move review, mut v)
+        action_name(mut v, "${title} ${row.name}")
+    }
+}
