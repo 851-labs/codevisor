@@ -1,0 +1,177 @@
+namespace codevisor
+
+test "nested quotes strip only their own markers and the opening fence indentation" {
+    let open = "  >   >   ````mD title=example\r\n"
+    let rows = ">>\r\n> >     🌿  \r\n >> x\r\n>\t> \tend\r\n> > > ````\r\n> >\r\n"
+    let blocks = answer_blocks("> Before\r\n${open}${rows} > > ````` \t\r\n> After")
+    assert blocks.len() == 3
+    assert blocks[0].kind is .Quote && blocks[0].text == "Before"
+    let fence = blocks[1]
+    assert fence.kind is .Fence && fence.quote_depth == 2 && fence.label == "MD"
+    assert fence.marker.is_empty() && fence.spans().is_empty()
+    assert fence.text == "\n  🌿  \nx\n\tend\n> ````\n"
+    assert blocks[2].kind is .Quote && blocks[2].text == "After"
+}
+
+test "a quoted fence requires a clean matching close at the opening depth" {
+    let rows = ">~~~\n> ````\n> ~~~~suffix\n>     ~~~~\n>>~~~~\n> **literal**"
+    let blocks = answer_blocks(">~~~~js `metadata`\n${rows}\n>    ~~~~~\t\nNext")
+    assert blocks.len() == 2
+    assert blocks[0].kind is .Fence && blocks[0].quote_depth == 1 && blocks[0].label == "JS"
+    assert blocks[0].text == "~~~\n````\n~~~~suffix\n    ~~~~\n>~~~~\n**literal**"
+    assert blocks[1].kind is .Paragraph && blocks[1].text == "Next"
+}
+
+test "malformed quoted openings leave prose and the following empty fence intact" {
+    for line in ["> ``", "> ~~", "> ```swift `bad`", ">     ~~~", "    > ```"] {
+        let blocks = answer_blocks("${line}\n> ~~~\n>~~~\nAfter")
+        assert blocks.len() == 3 && blocks[0].kind is .Quote
+        assert blocks[1].kind is .Fence && blocks[1].quote_depth == 1
+        assert blocks[1].label == "CODE" && blocks[1].text.is_empty()
+        assert blocks[2].text == "After"
+    }
+}
+
+test "unfinished fences hand the first shallower line back to the answer parser" {
+    let nested = ">>>```sh\n>>>echo hi\n>~~~\n> | inside |"
+    let table = "| Name | Count |\n| --- | --- |\n| Fern | 2 |"
+    let blocks = answer_blocks("${nested}\n${table}\n- Next\n~~~py\n  pass\n~~~\nBack\ntogether")
+    assert blocks.len() == 6
+    assert blocks[0].quote_depth == 3 && blocks[0].text == "echo hi"
+    assert blocks[1].quote_depth == 1 && blocks[1].text == "| inside |"
+    assert blocks[2].kind is .Table && blocks[2].text == "Name\tCount\nFern\t2"
+    assert blocks[3].kind is .List && blocks[3].text == "Next"
+    assert blocks[4].kind is .Fence && blocks[4].quote_depth == 0 && blocks[4].text == "  pass"
+    assert blocks[5].kind is .Paragraph && blocks[5].text == "Back together"
+}
+
+test "a streaming tail keeps quoted blanks and stops before unquoted prose" {
+    let tail = "> ```txt\n>   keep  \n>\n> ``"
+    for boundary in ["", "\n", "\n\n"] {
+        let blocks = answer_blocks("${tail}${boundary}")
+        assert blocks.len() == 1 && blocks[0].kind is .Fence
+        assert blocks[0].text == "  keep  \n\n``"
+    }
+    let blocks = answer_blocks("${tail}\nOutside\n> Reply")
+    assert blocks.len() == 3 && blocks[0].text == "  keep  \n\n``"
+    assert blocks[1].kind is .Paragraph && blocks[1].text == "Outside"
+    assert blocks[2].kind is .Quote && blocks[2].text == "Reply"
+}
+
+test "a list marker on either side of a quote stays outside the literal" {
+    let outer = "1. > ```swift\n   > let x = 1\n   > ```\n2. Continue"
+    let inner = "> - ~~~py\n>   if x:\n>\n>       pass\n>   ~~~"
+    let blocks = answer_blocks("${outer}\n${inner}")
+    assert blocks.len() == 3
+    assert blocks[0].marker == "1." && blocks[0].quote_depth == 1 && blocks[0].text == "let x = 1"
+    assert blocks[1].kind is .List && blocks[1].label == "2."
+    assert blocks[2].marker == "•" && blocks[2].quote_depth == 1 && blocks[2].text == "if x:\n\n    pass"
+}
+
+test "Copy on a nested reply fence sends the whole literal without the surrounding reply" {
+    let s = find_chat_fixture("> Intro\n>>~~~md\n> >   🌿  \n>>\n>>[raw](a.md)\n>>~~~\nDone")
+    let scene = ui.Scene.new<Msg>(860.0, 720.0)
+    let host = ui.FakeShell {}
+    let body = history_id("chat").index(0).child("answer").child("body")
+    let button = copy_button_id(body, 1)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    check_copy_button(scene, button, "Copy", "doc.on.doc")
+    scene.input_with(mut s, .Activate { id: button }, draw, |mut state, move msg, move cmds| {
+        if msg is .CopyFence {
+            assert copy_text(msg) == "  🌿  \n\n[raw](a.md)"
+            copy_result(mut state.copies, msg, true, mut cmds)
+        }
+        on(mut state, move msg, move cmds)
+    })
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    check_copy_button(scene, button, "Copied", "checkmark")
+}
+
+test "quoted Swift syntax paints the native number color at the unquoted UTF-8 offset" {
+    let app = rich_stream_sample("> > ```sWiFt title=demo\n>>\n>>let café = 42\n>>```")
+    provide { SyntaxHost } { prepare_source_syntax(mut app.s) }
+    let spans = fence_tokens(app.s, "SWIFT", "\nlet café = 42")
+    let number = SourceSpan { start: 13, end: 15, light: 0x01005cc5, dark: 0x0179b8ff }
+    let matched = false
+    for span in spans {
+        if span == number { matched = true }
+    }
+    assert matched
+    app.scene.invalidate()
+    app.advance(200)
+    let rgb = ui.rgb_bytes(if app.s.colors.dark { 0x79b8ff } else { 0x005cc5 })
+    app.expect_ink("42", 1)
+    for run in app.frame.runs {
+        let start = run.byte_off.to_u64()
+        let end = start + run.byte_len.to_u64()
+        let value = std.bytes.to_str(app.scene.slab.v.decl.bytes[start..end]) ?? ""
+        if value == "42" { assert run.rgba == [rgb[0], rgb[1], rgb[2], 255u8] }
+    }
+}
+
+test "Find reveals a literal code hit after a blank quoted row and skips the fence syntax" {
+    let s = find_chat_fixture("> Intro\n> > ~~~needle\n>>first\n>>\n>>🌿 **needle**\n>>~~~\nDone")
+    let scene = ui.Scene.new<Msg>(860.0, 720.0)
+    let host = ui.FakeShell {}
+    let reading = Reading {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert open_frame_find(mut s, mut scene, "needle")
+    assert s.find.hits.len() == 1
+    let hit = s.find.hits[0]
+    assert hit.role == .Fence && hit.block == 1 && hit.part == 2
+    assert hit.span == FindRange { start: 7, end: 13 }
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let _ = follow_history(mut reading, mut s, mut scene)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    expect_visible(s.find, scene, history_id("chat"))
+}
+
+test "streaming a quoted fence replaces a partial closer and settles outside the quote" {
+    let app = rich_stream_sample("Intro\n> ~~")
+    let open = "Intro\n> ~~~text\n> first"
+    app.revise_answer(open, 200)
+    app.expect_ink("first", 1)
+    let panel = ui.key("answer").child("body").index(1).child("code")
+    let initial = work_rect(app.scene, panel)
+    app.revise_answer("${open}\n> ~~", 240)
+    app.expect_ink("~~", 1)
+    assert work_rect(app.scene, panel).h > initial.h
+    let closed = "${open}\n> ~~~\nOutside"
+    app.revise_answer(closed, 240)
+    app.expect_ink("~~", 0)
+    assert work_rect(app.scene, panel).h == initial.h
+    app.revise_answer(closed, 320, true)
+    app.advance(5000)
+    assert !app.s.reader.stream.playing
+    app.expect_ink("first", 1)
+    app.expect_ink("Outside", 1)
+}
+
+test "a streamed quoted fence keeps its code panel aligned with the surrounding quote rails" {
+    let app = rich_stream_sample("> ~~~\n> Native\n> ~~~")
+    let root = ui.key("answer").child("body").index(0)
+    let code = root.child("code")
+    let single = work_rect(app.scene, code)
+    let quote = work_rect(app.scene, root.child("rail-0"))
+    assert single.x == quote.x + 12.0 && quote.h == single.h
+    app.revise_answer(">> ~~~\n>> Native\n>> ~~~", 240)
+    let nested = work_rect(app.scene, code)
+    let inner = work_rect(app.scene, root.child("rail-1"))
+    assert nested.x == single.x + 12.0 && inner.h == nested.h
+    assert single.x + single.w == nested.x + nested.w
+    app.revise_answer("~~~\nNative\n~~~", 320, true)
+    let plain = work_rect(app.scene, code)
+    assert plain.x == quote.x && plain.w == single.w + 12.0
+    app.expect_ink("Native", 1)
+}
+
+test "a list item retains its side of the quoted code rail" {
+    let app = rich_stream_sample("> 1. ~~~\n>    nested\n>    ~~~")
+    let root = ui.key("answer").child("body").index(0)
+    let mark = root.child("mark")
+    let rail = root.child("rail-0")
+    assert work_rect(app.scene, rail).x < work_rect(app.scene, mark).x
+    app.revise_answer("1. > ~~~\n   > nested\n   > ~~~", 280)
+    assert work_rect(app.scene, rail).x > work_rect(app.scene, mark).x
+    app.expect_ink("nested", 1)
+}

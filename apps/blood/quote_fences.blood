@@ -1,0 +1,91 @@
+namespace codevisor
+
+priv struct QuoteContainer {
+    depth: u64 = 0
+    list_depth: u64 = 0
+    margin: u64 = 0
+    marker: str = ""
+}
+
+priv fn quoted_fence(lines: Vec<str>, mut next: u64) -> Option<AnswerBlock> {
+    let line = lines[next - 1]
+    let at = 0u64
+    let container = quote_container(line, mut at)
+    if container.depth == 0 { return .None }
+    let indent = leading(line[at..], ' ')
+    if indent > 3 { return .None }
+    let opener = line[(at + indent)..]
+    let width = fence_width(opener)
+    if width == 0 { return .None }
+    let info = opener[width..]
+    if opener.starts_with("`") && info.contains("`") { return .None }
+
+    let code = Vec.new<str>()
+    while next < lines.len() {
+        let raw = lines[next]
+        let .Some(start) = container.content_start(raw) else { break }
+        next += 1
+        let row = raw[start..]
+        if closes_quoted_fence(row, opener.byte(0), width) { break }
+        let strip = std.num.min(indent, leading(row, ' '))
+        code.push(row[strip..].clone())
+    }
+    .Some(AnswerBlock {
+        kind: .Fence, quote_depth: container.depth, marker_depth: container.list_depth
+        marker: move container.marker
+        label: fence_label(info), text: std.text.join(code, "\n")
+    })
+}
+
+priv fn quote_container(line: str, mut at: u64) -> QuoteContainer {
+    let container = QuoteContainer {}
+    while at < line.len() {
+        if take_quote_marker(line, mut at) {
+            container.depth += 1
+            continue
+        }
+        if container.margin > 0 { break }
+        let indent = leading(line[at..], ' ')
+        if indent > 3 { break }
+        let item = line[(at + indent)..]
+        let mark = list_mark(item)
+        if mark == 0 { break }
+        let padding = leading(item[mark..], ' ')
+        if padding > 4 { break }
+        container.list_depth = container.depth
+        container.margin = indent + mark + padding
+        container.marker = list_label(item, mark)
+        at += container.margin
+    }
+    move container
+}
+
+priv fn QuoteContainer.content_start(container: QuoteContainer, line: str) -> Option<u64> {
+    let at = 0u64
+    for depth in 0..(container.depth + 1) {
+        if container.margin > 0 && depth == container.list_depth {
+            let spaces = leading(line[at..], ' ')
+            if spaces < container.margin && at + spaces < line.len() { return .None }
+            at += std.num.min(spaces, container.margin)
+        }
+        if depth < container.depth && !take_quote_marker(line, mut at) { return .None }
+    }
+    .Some(at)
+}
+
+priv fn take_quote_marker(line: str, mut at: u64) -> bool {
+    let indent = leading(line[at..], ' ')
+    if indent > 3 { return false }
+    let marker = at + indent
+    if marker >= line.len() || line.byte(marker) != '>' { return false }
+    at = marker + 1
+    if at < line.len() && source_space(line.byte(at)) { at += 1 }
+    true
+}
+
+priv fn closes_quoted_fence(row: str, delimiter: u8, width: u64) -> bool {
+    let indent = leading(row, ' ')
+    if indent > 3 { return false }
+    let end = leading(row[indent..], delimiter)
+    end >= width && skip_spaces(row, indent + end) == row.len()
+}

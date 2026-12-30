@@ -1,4 +1,5 @@
-import { closesFence, fenceStart, literalCalls, namedLinkAt } from "./markdown-links.mjs"
+import { readFence } from "./markdown-fences.mjs"
+import { literalCalls, namedLinkAt } from "./markdown-links.mjs"
 import { parseTable, maxCells } from "./markdown-table.mjs"
 
 const opening = "<codevisor-quote"
@@ -134,9 +135,16 @@ function renderedAnswer(text) {
   }
 
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim()
-    const fence = fenceStart(lines[i])
-    const table = !fence && parseTable(lines, i, remaining)
+    const fence = readFence(lines, i)
+    if (fence) {
+      finishParagraph()
+      const code = fence.rows.map((row) => (literalCalls(row) ? row : withoutDestinations(row)))
+      blocks.push(code.join("\n"))
+      i = fence.next - 1
+      continue
+    }
+
+    const table = parseTable(lines, i, remaining)
     if (table) {
       remaining -= table.cells.length
       finishParagraph()
@@ -153,22 +161,17 @@ function renderedAnswer(text) {
       i = table.next - 1
       continue
     }
+
+    const line = lines[i].trim()
     const prose = proseBlock(line)
-    if (!fence && prose === line && line) {
+    if (prose === line && line) {
       paragraph.push(line)
       if (lines[i].endsWith("  ")) finishParagraph()
       continue
     }
 
     finishParagraph()
-    if (fence) {
-      const code = []
-      while (++i < lines.length && !closesFence(lines[i].trim(), fence)) {
-        const row = lines[i].replace(/^ +/u, (spaces) => spaces.slice(fence.indent))
-        code.push(literalCalls(row) ? row : withoutDestinations(row))
-      }
-      blocks.push(code.join("\n"))
-    } else if (prose) blocks.push(renderedInline(prose))
+    if (prose) blocks.push(renderedInline(prose))
   }
   finishParagraph()
   return blocks.filter(Boolean).join("\n\n")

@@ -1,6 +1,7 @@
-import { fenceStart, closesFence } from "./markdown-fences.mjs"
-export { fenceStart, closesFence }
+import { readFence } from "./markdown-fences.mjs"
 import { parseTable, projectTables, maxCells } from "./markdown-table.mjs"
+
+export { fenceStart, closesFence } from "./markdown-fences.mjs"
 
 const reference = /\]\s*:/u
 const linkBytes = 1536
@@ -48,7 +49,7 @@ function labelEnd(label) {
   return fallback
 }
 
-function inlineParts(line, prose, literal) {
+function inlineParts(line, prose, checkCode) {
   if (!line.includes("`")) return prose(line)
   const parts = []
   let cursor = 0
@@ -67,7 +68,9 @@ function inlineParts(line, prose, literal) {
     else if (token[0] === start[0]) {
       parts.push(prose(line.slice(cursor, start.index)))
       cursor = token.index + token[0].length
-      parts.push(literal(line.slice(start.index, cursor), true))
+      const code = line.slice(start.index, cursor)
+      checkCode?.(code, true)
+      parts.push(code)
       start = undefined
     }
   }
@@ -75,31 +78,32 @@ function inlineParts(line, prose, literal) {
   return parts.join("")
 }
 
-function project(text, prose, literal, visibleCells = false) {
-  const tables = visibleCells && text.includes("|")
+function project(text, prose, { checkCode, targetsOnly = false } = {}) {
+  const tables = targetsOnly && text.includes("|")
   if (!tables && !text.includes("`") && !text.includes("~~~")) return prose(text)
   const lines = (tables ? text.replaceAll("\r\n", "\n") : text).split("\n")
   const result = []
   let remaining = maxCells
   for (let i = 0; i < lines.length; i++) {
-    const open = fenceStart(lines[i])
-    if (!open) {
-      const table = tables && parseTable(lines, i, remaining)
-      if (table) {
-        remaining -= table.cells.length
-        for (const cell of table.cells) inlineParts(cell, prose, literal)
-        i = table.next - 1
-        continue
+    const fence = readFence(lines, i)
+    if (fence) {
+      if (!targetsOnly) {
+        result.push(prose(lines[i]))
+        if (fence.rows.length) checkCode?.(fence.rows.join("\n"), fence.closed)
+        if (fence.next > i + 1) result.push(lines.slice(i + 1, fence.next).join("\n"))
       }
-      result.push(inlineParts(lines[i], prose, literal))
+      i = fence.next - 1
       continue
     }
 
-    result.push(prose(lines[i]))
-    const first = ++i
-    while (i < lines.length && !closesFence(lines[i].trim(), open)) i++
-    if (i > first) result.push(literal(lines.slice(first, i).join("\n"), i < lines.length))
-    if (i < lines.length) result.push(lines[i])
+    const table = tables && parseTable(lines, i, remaining)
+    if (table) {
+      remaining -= table.cells.length
+      for (const cell of table.cells) inlineParts(cell, prose, checkCode)
+      i = table.next - 1
+      continue
+    }
+    result.push(inlineParts(lines[i], prose, checkCode))
   }
   return result.join("\n")
 }
@@ -121,8 +125,7 @@ export function fileLinkTargets(text) {
       }
       return ""
     },
-    () => "",
-    true
+    { targetsOnly: true }
   )
   return targets
 }
@@ -174,11 +177,11 @@ function literalReferences(code) {
 }
 
 export function answerLabels(text, strict, stream) {
+  if (strict && /\][ \t]*[^\S \t][\s>]*:/u.test(text)) return undefined
   if (!text.includes("](") && !reference.test(text)) return text
-  if (strict && /\][ \t]*[^\S \t]\s*:/u.test(text)) return undefined
   const checkEscapes = stream && text.includes("](")
   function labels(part) {
-    if (!strict) return linkLabels(part)
+    if (!strict) return project(part, linkLabels)
     if (checkEscapes && part.includes("\\")) return undefined
     return checkedLabels(part)
   }
@@ -187,18 +190,17 @@ export function answerLabels(text, strict, stream) {
 
 function checkedLabels(text) {
   let valid = true
-  const labels = project(
-    text,
-    (part) => {
-      const visible = linkLabels(part)
-      if (reference.test(part) || reference.test(visible) || visible.includes("](")) valid = false
-      return visible
-    },
-    (code, closed) => {
-      if (!closed && ambiguousLinks(code, false)) valid = false
-      if (!literalCalls(code) || !literalReferences(code)) valid = false
-      return code
-    }
-  )
+  function prose(part) {
+    const visible = linkLabels(part)
+    if (reference.test(part) || reference.test(visible) || visible.includes("](")) valid = false
+    return visible
+  }
+
+  function checkCode(code, closed) {
+    if (!closed && ambiguousLinks(code, false)) valid = false
+    if (!literalCalls(code) || !literalReferences(code)) valid = false
+  }
+
+  const labels = project(text, prose, { checkCode })
   return valid ? labels : undefined
 }

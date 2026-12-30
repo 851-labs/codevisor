@@ -25,6 +25,8 @@ struct AnswerBlock {
     kind: Role = .Paragraph
     text: str = ""
     level: u64 = 0
+    quote_depth: u64 = 0
+    marker_depth: u64 = 0
     label: str = ""
     marker: str = ""
     table: Option<MarkdownTable> = .None
@@ -123,6 +125,11 @@ fn answer_blocks(source: str) -> Vec<AnswerBlock> {
         let mark = list_mark(line)
         let start = if mark > 0 { mark + leading(line[mark..], ' ') } else { 0u64 }
         let opener = line[start..]
+        if opener.starts_with(">") && quoted_fence(lines, mut i) is .Some(fence) {
+            blocks.push(move fence)
+            join = false
+            continue
+        }
         let ticks = fence_width(opener)
         if ticks > 0 {
             let indent = if mark > 0 { leading(lines[i - 1], ' ') + start } else { 0u64 }
