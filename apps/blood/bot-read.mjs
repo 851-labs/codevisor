@@ -10,7 +10,13 @@ function snapshot(owner, navigation) {
   const session = navigation.sessions.find((row) => row.id === owner.session)
   const status = noticeSnapshot(session)
   const preview = session?.latestBotMessage
-  if (!status?.unread || status.action || !preview || session.sidebarState !== "unread")
+  if (
+    !status ||
+    session.unreadCount === 0 ||
+    status.action ||
+    !preview ||
+    session.sidebarState !== "unread"
+  )
     return undefined
   return { ...status, preview, count: session.unreadCount }
 }

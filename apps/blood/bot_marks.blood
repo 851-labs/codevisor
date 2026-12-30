@@ -1,0 +1,50 @@
+namespace codevisor
+
+fn bot_mark_choice(s: State, row: BotRow) -> Option<BotChoice> {
+    if s.navigation.connection != "interactive" || row.archived || s.attention.write is .Some { return .None }
+    let .Some(status) = row.attention else { return .None }
+    if status.ticket.is_empty() || row.unread != (status.unread || status.error) { return .None }
+    if row.unread { .Some(.Read) } else { .Some(.Unread) }
+}
+
+fn mark_bot(mut s: State, i: u64, choice: BotChoice) {
+    let row = s.directory.rows[i]
+    if !bot_menu_allowed(s) || bot_mark_choice(s, row) != .Some(choice) { return }
+    let .Some(status) = row.attention else { return }
+    let route = "bot:${row.id}"
+    if route == s.reader.wanted {
+        s.attention.hold = .Some(ReadHold { chat: route.clone(), sequence: status.through })
+    }
+    let request = AttentionRequest {
+        ticket: status.ticket.clone(), action: if choice == .Read { "read" } else { "unread" }
+    }
+    s.attention.write = .Some(AttentionWrite {
+        owner: row.id.clone(), bot_list: s.directory.identity.clone(), route: move route, request: move request
+    })
+}
+
+fn bot_mark_line(s: State, write: AttentionWrite) -> str {
+    if !bot_menu_allowed(s) || s.navigation.connection != "interactive" ||
+        write.bot_list != s.directory.identity || write.route != "bot:${write.owner}" { return "" }
+    let .Some(i) = bot_index(s.directory, write.owner) else { return "" }
+    let row = s.directory.rows[i]
+    let .Some(status) = row.attention else { return "" }
+    if row.archived || status.ticket.is_empty() || status.ticket != write.request.ticket ||
+        row.unread != (status.unread || status.error) { return "" }
+    let action = if row.unread { "read" } else { "unread" }
+    if write.request.action != action { return "" }
+    "@bot-read:${action}:${status.ticket}"
+}
+
+fn finish_bot_mark(mut s: State, write: AttentionWrite) {
+    if write.bot_list != s.directory.identity { return }
+    let .Some(i) = bot_index(s.directory, write.owner) else { return }
+    let .Some(status) = s.directory.rows[i].attention else { return }
+    if status.ticket != write.request.ticket { return }
+    let saved = status.clone()
+    saved.ticket = ""
+    if !s.attention.failed {
+        s.directory.rows[i].unread = write.request.action == "unread"
+    }
+    s.directory.rows[i].attention = .Some(move saved)
+}
