@@ -25,7 +25,7 @@ A **plugin** adds tools, events, skills, and panes to Codevisor, usually for one
 
 - When `needs` is `connect`, say so: "You have Linear installed but haven't connected your account."
 - The card stays in the chat and keeps working while the conversation goes on. Don't wait for it, poll `plugins.search`, or call `plugins.request_setup` again for the same plugin: asking twice shows no second card.
-- When the plugin becomes ready, you get a hidden `<codevisor-event type="plugin.setup_finished" plugin="…" pluginId="…">` message. It starts a new turn when you're idle, or arrives at the end of your current turn. Then carry on with the task. It arrives however the user finished: from the card or from Settings.
+- When the plugin becomes ready, you get a hidden `<codevisor-event type="plugin.setup_finished" plugin="…" pluginId="…">` message. It starts a new turn when you're idle, or joins your running turn. Then carry on with the task. It arrives however the user finished: from the card or from Settings.
 - No event means the user hasn't finished. There is no "declined" event; if they ask for something else, help with that.
 
 ## Using one

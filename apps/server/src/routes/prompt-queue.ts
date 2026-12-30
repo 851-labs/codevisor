@@ -16,16 +16,16 @@ import {
 } from "../server-context.js"
 import { isRecord } from "../unknown-values.js"
 import { attachHandoff, heldForHandoff } from "./bot-handoff-queue.js"
-import { botForChat } from "./bot-turns.js"
 import { coalesceWakeUps, heldForUsageLimit } from "./bot-usage-hold.js"
 import { heldByParkedQuestion } from "./parked-questions.js"
 import { logPromptFailure } from "./prompt-failures.js"
 import { promptInput } from "./prompt-input.js"
 import { publishPromptQueue } from "./prompt-queue-publish.js"
 import { ClaimedPromptFailure, drainWithRetries, retryUntilDone } from "./prompt-queue-retry.js"
+import { onSteerChain, steerWaitingPrompts } from "./prompt-queue-steering.js"
 import { trackPromptRun } from "./prompt-runs.js"
-import { steerClaimedPrompt } from "./prompt-steering.js"
 import { beginPromptTurn, recordTurnStart, releasePromptTurn } from "./prompt-turn.js"
+import { isQueuedEvent } from "./queued-events.js"
 import { ensureAgentSessionFor } from "./session-workspace.js"
 import { reportTurnFailure } from "./turn-failure-reports.js"
 import { pausedForUpdate, sessionHarnessId } from "./update-pause-gate.js"
@@ -74,8 +74,13 @@ export const makeTurnDispatchListener =
     serverId: string
   ) =>
   (event: EventEnvelope): void => {
-    if (event.kind !== "session.updated" && event.kind !== "session.error") return
     const payload = isRecord(event.payload) ? event.payload : {}
+    if (letsEventsIn(event.kind, payload)) {
+      void drainQueuedEvents(services, fanout, routeState, serverId, event.subjectId).catch(
+        swallowError
+      )
+    }
+    if (event.kind !== "session.updated" && event.kind !== "session.error") return
     if (event.kind === "session.updated" && payload.turnState === "started") {
       void forgetTurnIfArchived(services, routeState, event.subjectId).catch(swallowError)
       return
@@ -93,6 +98,29 @@ export const makeTurnDispatchListener =
     if (completed) releasePromptTurn(routeState, event.subjectId, [queueItemId])
     void drainPromptQueue(services, fanout, routeState, serverId, event.subjectId)
   }
+
+const letsEventsIn = (
+  kind: EventEnvelope["kind"],
+  payload: Readonly<Record<string, unknown>>
+): boolean => {
+  if (kind === "session.updated") return payload.turnState === "started"
+  return kind === "session.output" && payload.sessionUpdate === "question_resolved"
+}
+
+const drainQueuedEvents = async (
+  services: CodevisorServerServices,
+  fanout: EventFanout,
+  routeState: RouteState,
+  serverId: string,
+  sessionId: string
+): Promise<void> => {
+  if (!hasLiveTurn(services, sessionId)) return
+
+  const queue = await run(services.db.listPromptQueue(sessionId))
+  if (!queue.some(isQueuedEvent)) return
+
+  await drainPromptQueue(services, fanout, routeState, serverId, sessionId)
+}
 
 const sessionUpdateGate = async (
   services: CodevisorServerServices,
@@ -157,9 +185,7 @@ const drainPromptQueueOnce = async (
     return
   }
   if (hasLiveTurn(services, sessionId)) {
-    await steerQueuedPrompts(services, fanout, routeState, serverId, sessionId)
-    await publishPromptQueue(services.db, fanout, sessionId)
-    return
+    await steerWaitingPrompts(services, fanout, serverId, sessionId)
   }
   await onDispatchChain(sessionId, () =>
     dispatchNextPrompt(services, fanout, routeState, serverId, sessionId)
@@ -267,82 +293,6 @@ const dispatchNextPrompt = async (
     )
   } finally {
     if (!dispatched) turn.release()
-  }
-}
-
-const steerChains = new Map<string, Promise<unknown>>()
-
-const onSteerChain = <A>(sessionId: string, task: () => Promise<A>): Promise<A> => {
-  const next = (steerChains.get(sessionId) ?? Promise.resolve()).then(task)
-  const settled = next.catch(swallowError)
-  steerChains.set(sessionId, settled)
-  void settled.finally(() => {
-    if (steerChains.get(sessionId) === settled) steerChains.delete(sessionId)
-  })
-  return next
-}
-
-const steerQueuedPrompts = (
-  services: CodevisorServerServices,
-  fanout: EventFanout,
-  routeState: RouteState,
-  serverId: string,
-  sessionId: string
-): Promise<void> =>
-  onSteerChain(sessionId, () =>
-    steerPendingPrompts(services, fanout, routeState, serverId, sessionId)
-  ).catch(swallowError)
-
-export const steerQueuedPrompt = (
-  services: CodevisorServerServices,
-  fanout: EventFanout,
-  serverId: string,
-  sessionId: string,
-  queueItemId: string
-): Promise<boolean> =>
-  onSteerChain(sessionId, async () => {
-    const item = await run(services.db.claimPromptQueueItem(sessionId, queueItemId))
-    /* v8 ignore next */
-    if (item === undefined) return false
-    return steerClaimedPrompt(services, fanout, serverId, sessionId, item)
-  })
-
-export const steerQueuedPromptsThrough = (
-  services: CodevisorServerServices,
-  fanout: EventFanout,
-  serverId: string,
-  sessionId: string,
-  queueItemId: string
-): Promise<boolean> =>
-  onSteerChain(sessionId, async () => {
-    const queue = await run(services.db.listPromptQueue(sessionId))
-    const through = queue.findIndex((item) => item.id === queueItemId)
-    for (const queued of queue.slice(0, through + 1)) {
-      const item = await run(services.db.claimPromptQueueItem(sessionId, queued.id))
-      /* v8 ignore next */
-      if (item === undefined) return false
-      if (!(await steerClaimedPrompt(services, fanout, serverId, sessionId, item))) return false
-    }
-    return through !== -1
-  })
-
-const steerPendingPrompts = async (
-  services: CodevisorServerServices,
-  fanout: EventFanout,
-  routeState: RouteState,
-  serverId: string,
-  sessionId: string
-): Promise<void> => {
-  if ((await botForChat(services, sessionId)) === undefined) return
-  while (true) {
-    const item = await run(services.db.claimPromptQueueItem(sessionId))
-    if (item === undefined) return
-    if (await steerClaimedPrompt(services, fanout, serverId, sessionId, item)) continue
-
-    if (!hasLiveTurn(services, sessionId)) {
-      void drainPromptQueue(services, fanout, routeState, serverId, sessionId)
-    }
-    return
   }
 }
 

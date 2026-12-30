@@ -8,6 +8,7 @@ import {
   type CodevisorServerServices,
   type EventFanout
 } from "../server-context.js"
+import { isQueuedEvent } from "./queued-events.js"
 
 export const pendingAgentQuestion = async (
   services: CodevisorServerServices,
@@ -45,7 +46,7 @@ export const heldByParkedQuestion = async (
   if (question === undefined) return false
 
   const queue = await run(services.db.listPromptQueue(sessionId))
-  if (queue.every((item) => item.origin === "system")) return true
+  if (queue.every(isQueuedEvent)) return true
 
   await resolveParkedQuestion(services, fanout, serverId, sessionId, question, {
     outcome: "replied"

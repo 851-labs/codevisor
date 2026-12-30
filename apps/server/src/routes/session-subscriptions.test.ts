@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest"
 
 import { updateResumeNotice } from "../restart-notice.js"
 import { pauseForUpdate, restartStatePaths, stopServer } from "../restart-test-support.js"
+import { askedQuestion, questionEvent } from "../test-support-questions.js"
 import {
   archiveSessionViaWorkspace,
   jsonRequest,
@@ -82,6 +83,9 @@ const hiddenEvents = async (running: Running, sessionId: string) =>
     .filter((item) => item.origin === "event")
     .map((item) => item.text)
 
+const queuedTexts = async (running: Running, sessionId: string) =>
+  (await run(running.services.db.listPromptQueue(sessionId))).map((item) => item.text)
+
 const shellTask = { id: "task-1", description: "npm test", status: "running", taskType: "shell" }
 
 const emitTasks = (running: Running, agentId: string, backgroundTasks: ReadonlyArray<unknown>) =>
@@ -132,7 +136,7 @@ describe("session event subscriptions", () => {
     expect(held.subscriptions).toEqual([])
   })
 
-  it("holds events for a busy subscriber and delivers them together when its turn ends", async () => {
+  it("puts events into a busy subscriber's running turn as they happen", async () => {
     const running = await startServer()
     const watcher = await createChat(running, "Watcher")
     const first = await createChat(running, "First")
@@ -142,15 +146,36 @@ describe("session event subscriptions", () => {
     await holdTurn(running, watcher)
 
     await finishTurn(running, first)
+    await waitFor(() => running.agents.steers.length === 1)
     await finishTurn(running, second)
-    await post(running, `/v1/sessions/${watcher}/cancel`, {})
-    await waitFor(() => eventPrompts(running).length > 0)
+    await waitFor(() => running.agents.steers.length === 2)
 
-    const delivered = await hiddenEvents(running, watcher)
-    expect(eventPrompts(running)).toHaveLength(1)
-    expect(delivered).toHaveLength(1)
-    expect(delivered[0]).toContain(`agentId="${first}" title="First"`)
-    expect(delivered[0]).toContain(`agentId="${second}" title="Second"`)
+    await waitFor(async () => (await hiddenEvents(running, watcher)).length === 2)
+    expect(await hiddenEvents(running, watcher)).toEqual([
+      expect.stringContaining(`agentId="${first}" title="First"`),
+      expect.stringContaining(`agentId="${second}" title="Second"`)
+    ])
+    expect(eventPrompts(running)).toEqual([])
+  })
+
+  it("holds an event while the subscriber waits on a question and sends it once that is answered", async () => {
+    const running = await startServer()
+    const watcher = await createChat(running, "Watcher")
+    const worker = await createChat(running, "Fix login")
+    await subscribe(running, watcher, { targetSessionId: worker })
+    await prompt(running, watcher, "ask until cancelled")
+    await waitFor(async () => (await transcript(running, watcher)).pendingQuestion !== undefined)
+    const watcherAgent = running.agents.prompts[0]![0]
+    const emitToWatcher = running.agents.sinks.get(watcherAgent)!
+
+    await finishTurn(running, worker)
+    await waitFor(async () => (await queuedTexts(running, watcher)).length === 1)
+    const steeredWhileAsking = [...running.agents.steers]
+    await emitToWatcher(questionEvent(watcherAgent, askedQuestion, { outcome: "answered" }))
+    await waitFor(() => running.agents.steers.length === 1)
+
+    expect(steeredWhileAsking).toEqual([])
+    expect(running.agents.steers[0]?.[1]).toContain(`agentId="${worker}" title="Fix login"`)
   })
 
   it("records delivered events as hidden transcript items, unlike prompts the user typed", async () => {

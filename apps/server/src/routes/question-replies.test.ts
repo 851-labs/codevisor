@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import { makeEventFanout } from "../server.js"
 import { makeServices, run, tempDirs } from "../test-support.js"
-import { steerQueuedPrompt } from "./prompt-queue.js"
+import { steerQueuedPrompt } from "./prompt-queue-steering.js"
 import { reconcileOrphanedSessionTurns } from "./prompt-recovery.js"
 
 const askedChat = async (presentation?: string, questionId = "q") => {

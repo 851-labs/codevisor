@@ -5,7 +5,9 @@ description: Use when you need to do something later, on a schedule, or when som
 
 # Codevisor events
 
-A subscription wakes **you, in this chat**, when its event happens. The event arrives as a hidden `<codevisor-event type="plugin.event">` message: it starts a new turn when you're idle, or waits for the end of your current turn. Subscriptions survive restarts. Several events that pile up while you're busy or offline arrive together in one turn.
+A subscription wakes **you, in this chat**, when its event happens. The event arrives as a hidden `<codevisor-event type="plugin.event">` message: it starts a new turn when you're idle, or joins your running turn, where you read it at your next step. Subscriptions survive restarts. Several events that pile up while you're offline arrive together in one turn.
+
+An event that arrives mid-turn doesn't replace the task you're on. Act on it now if it changes or blocks that task; otherwise finish what you're doing, then handle it before you end your turn. Events wait while a question of yours is open to the user, and until your turn ends if your harness can't take messages mid-turn.
 
 Only subscribe when the user asked for the follow-up or the task needs it. Each subscription shows in the chat's inspector under Automations.
 

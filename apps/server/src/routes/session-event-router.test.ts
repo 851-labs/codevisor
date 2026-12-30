@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import type { EventEnvelope, ExecutionJob, SessionSummary } from "@codevisor/api"
+import { Effect } from "effect"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { appendAndPublish, makeEventFanout } from "../server-context.js"
@@ -270,6 +271,31 @@ describe("an agent's owner", () => {
 })
 
 describe("busy subscribers", () => {
+  it("get an event that came as their turn was starting once it runs", async () => {
+    const router = await setUpRouter()
+    const watcher = await router.chat()
+    const worker = await router.chat()
+    await router.watch(watcher, worker)
+    markTurnLive(router.services, watcher, "w-1")
+    await turn(router, worker, "turn-1", "First pass done")
+    await waitFor(async () => (await router.queuedFor(watcher)).length === 1)
+    const steered: Array<unknown> = []
+    vi.spyOn(router.services.agents, "steer").mockImplementation((_sessionId, input) =>
+      Effect.sync(() => {
+        steered.push(input)
+        return true
+      })
+    )
+
+    await router.emit(watcher, { initiatedBy: "user", turnId: "w-1", turnState: "started" })
+    await waitFor(() => steered.length > 0)
+
+    expect(steered).toEqual([expect.stringContaining("\nFirst pass done\n")])
+    expect(router.eventPrompts()).toEqual([])
+  })
+})
+
+describe("busy subscribers whose harness takes nothing mid-turn", () => {
   it("get a turn end after their own turn, even once the agent has moved on", async () => {
     const router = await setUpRouter()
     const watcher = await router.chat()
