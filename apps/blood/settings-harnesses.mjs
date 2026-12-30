@@ -21,7 +21,7 @@ const failures = new Map([
   ["uninstalling", "Removal failed"]
 ])
 
-export async function harnessesPanel({ get, write, info, refresh }) {
+export async function harnessesPanel({ get, write, info, refresh, authAvailable }) {
   const { id, machineId, kind } = info ?? {}
   const interactive = typeof write === "function"
   let saving = false
@@ -89,10 +89,22 @@ export async function harnessesPanel({ get, write, info, refresh }) {
     const active = find(await load(), h)
     if (!checkable(active) || active.path !== h.path || active.version !== h.version)
       throw new Error("The harness changed. Reopen Harnesses.")
-    const context = { get, write, info, refresh, id: active.id, title: active.name, back }
+    const context = {
+      get,
+      write,
+      info,
+      refresh,
+      id: active.id,
+      title: active.name,
+      back,
+      authAvailable
+    }
     if (h.id === "pi") return harnessProviders(context)
     if (!active.accounts) throw new Error("Accounts are unavailable on this machine.")
-    return harnessAccounts({ ...context, providers: harnessProviders })
+    return harnessAccounts({
+      ...context,
+      providers: (input) => harnessProviders({ ...input, authAvailable })
+    })
   }
 
   const client = { interactive, load, change, send, bundle, refresh, access }

@@ -60,7 +60,7 @@ function unavailable(flow, note = "Couldn’t check your Cloud account.") {
   }
 }
 
-function account(flow, { user, providers: linked }) {
+function account(flow, { user, providers: linked, agents }) {
   const name = displayText(user.name)
   const email = displayText(user.email)
   const identity = { title: name || email || "Signed in", detail: name ? email : "" }
@@ -73,6 +73,7 @@ function account(flow, { user, providers: linked }) {
     groups: [
       { title: "Signed In", rows: [identity] },
       connections(linked),
+      ...(typeof agents === "function" ? [agents(flow.reload)] : []),
       deletion(flow, user, email || name)
     ],
     actions: [

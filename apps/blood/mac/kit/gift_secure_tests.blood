@@ -63,3 +63,23 @@ test "Plugin Terms leaves a secure input in place through confirmation" {
     assert page_secret_empty(s.settings.server.flow.editors[0])
     assert s.settings.server.flow.request.contains("plugin-example")
 }
+
+test "Settings sign-in opens a confirmed browser link once and discards typed codes on cancellation" {
+    let s = harness_signing_in(true)
+    let generation = s.settings.server.flow.generation
+    let _ = settings_on(mut s, .EditSetting { generation, index: 0,
+        input: .Secret(.Insert("temporary-answer")) }, ui.Cmds.new<Msg>())
+    approve_example_visit(mut s)
+    assert !s.settings.server.flow.request.contains("temporary-answer")
+    let url = "https://accounts.example.org/authorize?state=fixture"
+    let reply = Reply { route: "@settings-panel", key: "test-flow", ok: true, auth_url: url.clone() }
+    let cmds = ui.Cmds.new<Msg>()
+    panel_result(mut s.settings, move reply, mut cmds)
+    assert take_sign_in_link(mut s) == url
+    assert take_sign_in_link(mut s).is_empty()
+    assert !page_secret_empty(s.settings.server.flow.editors[0])
+    run_panel_button(mut s, generation, 2, false)
+    run_panel_button(mut s, generation, 2, true)
+    assert page_secret_empty(s.settings.server.flow.editors[0])
+    assert s.settings.server.queued && !s.settings.server.flow.request.contains("temporary-answer")
+}

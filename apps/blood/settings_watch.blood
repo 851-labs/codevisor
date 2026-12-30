@@ -17,6 +17,7 @@ fn settings_watch_allowed(settings: SettingsState) -> bool {
     let .Some(page) = server.flow.page else { return false }
     if page.token.is_empty() || !page.fields.is_empty() || page.tab != panel_route(settings) { return false }
     if page.tab == "plugins" { return page.back && page.watch_ms == 2000 }
+    if page.tab == "harnesses" { return page.auth_pending && !page.back && page.watch_ms == 2000 }
     if page.back { return false }
     if page.tab == "updates" { return page.watch_ms == 2000 || page.watch_ms == 10000 }
     page.tab == "machines" && page.watch_ms == 10000
@@ -24,6 +25,7 @@ fn settings_watch_allowed(settings: SettingsState) -> bool {
 
 fn watch_settings(mut s: State, now: u64, visible: bool) {
     if s.demonstration || !settings_watch_allowed(s.settings) { return }
+    if s.settings.history.current == .Harnesses && (s.navigation.connection != "interactive" || !s.navigation.settings_write) { return }
     let watch = s.settings.server.flow.watch
     if watch.pressed is .Some(id) {
         let generation = s.settings.server.flow.generation

@@ -20,13 +20,17 @@ fn project_copy_target(s: State, item: ProjectValue, value: str) -> FenceTarget 
 
 fn project_copy_button(s: State, item: ProjectValue, value: str, mut v: ui.View<Msg>) {
     let target = project_copy_target(s, item, value)
-    let copied = copied_index(s.settings.copies, target) is .Some
     let title = match item {
         .Repository => "Copy Repository"
         .Branch => "Copy Base Branch"
         .Clones => "Copy Clone Location"
         .Location { index } => "Copy Location ${index + 1}"
     }
+    settings_copy_button(s, target, value, title, mut v)
+}
+
+fn settings_copy_button(s: State, target: FenceTarget, value: str, title: str, mut v: ui.View<Msg>) {
+    let copied = copied_index(s.settings.copies, target) is .Some
     let button = IconButton {
         title: if copied { "Copied" } else { title.clone() }, glyph: if copied { "checkmark" } else { "doc.on.doc" }
         face: 13.0, side: 16.0, color: if copied { s.colors.accent } else { s.colors.muted }

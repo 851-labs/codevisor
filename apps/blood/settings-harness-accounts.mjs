@@ -3,37 +3,46 @@ import { isDeepStrictEqual } from "node:util"
 import { builtInHarness } from "./built-in-harness.mjs"
 import { publicText } from "./question-fields.mjs"
 import { validId } from "./records.mjs"
+import { addAccount, applyAccountChange } from "./settings-account-changes.mjs"
+import { loginMethods } from "./settings-account-methods.mjs"
+import {
+  localProfile,
+  managed,
+  roster,
+  satisfied,
+  selectable,
+  statuses,
+  verifiedReport,
+  verifyOwnership
+} from "./settings-account-roster.mjs"
+import { signInPage } from "./settings-account-sign-in.mjs"
 import { harness } from "./settings-harness-catalog.mjs"
+
+export { localProfile }
 
 const pageSize = 200
 const multiple = new Set(["codex", "claude-code", "muse-code", "antigravity", "opencode"])
-const statuses = new Map([
-  ["checking", "Checking sign-in…"],
-  ["authenticated", "Signed in"],
-  ["unauthenticated", "Not signed in"],
-  ["expired", "Sign-in expired"],
-  ["notRequired", "Sign-in not required"],
-  ["unavailable", "Sign-in unavailable"],
-  ["error", "Couldn’t check sign-in"]
-])
 
 export function canSwitchHarness(id) {
   return multiple.has(id)
 }
 
-export function localProfile(id) {
-  return validId(id) && !/^shared-/i.test(id) && id.toLowerCase() !== "default"
-}
-
-export async function harnessAccounts({ get, write, info, refresh, id, title, back, providers }) {
+export async function harnessAccounts(context) {
+  const { get, write, info, refresh, id, title, back, providers } = context
   if (!builtInHarness(id) || typeof write !== "function")
     throw new Error("Account management is unavailable.")
   const server = { id: info?.id, machineId: info?.machineId, version: info?.version }
   const base = "harnesses/" + encodeURIComponent(id) + "/accounts"
+  const auth = context.authAvailable === true && id !== "opencode" && id !== "pi"
   let revision = 0
   let busy = false
 
   function verify(current) {
+    if (
+      auth &&
+      (context.authAvailable !== true || context.write !== write || context.info !== info)
+    )
+      throw new Error("Account management is unavailable.")
     const local = current?.kind === "local" && validId(server.id) && validId(server.machineId)
     const same = local && current.id === server.id && current.machineId === server.machineId
     if (!same || current.version !== server.version) throw new Error("The local server changed.")
@@ -44,9 +53,11 @@ export async function harnessAccounts({ get, write, info, refresh, id, title, ba
       verify(info)
       verify(await get("info"))
       const catalog = await get("harnesses?include=lifecycle")
-      const target = localHarness(catalog, id, title)
+      const { target, report } = localHarness(catalog, id, title)
       const accounts = roster(await get(base), id)
       verifyOwnership(catalog, id, accounts)
+      const methods = auth && target.installed !== false && loginMethods(id, report.loginMethods)
+      if (methods && verifiedReport(report, id, accounts)) target.methods = methods
       verify(info)
       return { target, accounts }
     } catch {
@@ -75,6 +86,12 @@ export async function harnessAccounts({ get, write, info, refresh, id, title, ba
 
   async function send(state, method, suffix, body, status, check) {
     await recheck(state)
+    const { receipt, latest } = await exchange(state, method, suffix, body, status)
+    check(receipt, latest.accounts)
+    return latest
+  }
+
+  async function exchange(state, method, suffix, body, status) {
     verify(info)
     let receipt
     let latest
@@ -85,22 +102,35 @@ export async function harnessAccounts({ get, write, info, refresh, id, title, ba
       latest = await load()
     }
     if (!isDeepStrictEqual(latest.target, state.target)) throw new Error()
-    check(receipt, latest.accounts)
-    return latest
+    return { receipt, latest }
   }
 
   async function save(state, request, offset) {
     try {
-      const latest = await apply(send, state, request)
+      if (request.kind === "add") {
+        const { latest, created } = await addAccount(send, state)
+        const items = displayItems(latest.accounts, false)
+        const index = items.findIndex((item) => item.row.id === created.id)
+        return signIn(latest, items[index], index - (index % pageSize))
+      }
+      const latest = await applyAccountChange(send, state, request)
       return render(latest, offset, request.note)
     } catch {
       throw new Error("Couldn’t confirm the change. Refresh Accounts before retrying.")
     }
   }
 
+  async function openAccounts(index) {
+    return render(await load(), index)
+  }
+
+  function signIn(state, item, offset) {
+    const reload = () => openAccounts(offset)
+    return signInPage({ once, recheck, load, exchange, reload }, state, item)
+  }
+
   function render(state, offset = 0, note) {
-    const open = async (index) => render(await load(), index)
-    const reload = () => open(offset)
+    const reload = () => openAccounts(offset)
     const submit = (request) => save(state, request, offset)
     const change = (request) => once(() => submit(request))
     const edit = (item) => profileForm(client, state.accounts, item)
@@ -121,7 +151,12 @@ export async function harnessAccounts({ get, write, info, refresh, id, title, ba
         throw new Error("Couldn’t open providers. Refresh Accounts and try again.")
       }
     }
-    const client = { once, change, edit, reload, open, back, submit, refresh }
+    const client = { once, change, edit, reload, open: openAccounts, back, submit, refresh }
+    if (state.target.methods !== undefined)
+      client.signIn = async (item) => {
+        await recheck(state)
+        return signIn(state, item, offset)
+      }
     if (id === "opencode" && typeof providers === "function") client.providers = showProviders
     return accountsPage(client, state, offset, note)
   }
@@ -137,7 +172,7 @@ function localHarness(items, id, title) {
   if (!h.mutable || !h.ready || h.name !== title || !publicText(title) || sensitive.test(title))
     throw new Error()
   if (typeof raw.auth?.supportsMultipleAccounts !== "boolean") throw new Error()
-  return {
+  const target = {
     id,
     title,
     phase: h.phase,
@@ -148,66 +183,7 @@ function localHarness(items, id, title) {
     installed: h.installed,
     multiple: canSwitchHarness(id) && raw.auth.supportsMultipleAccounts
   }
-}
-
-function verifyOwnership(catalog, id, accounts) {
-  const byId = new Map(accounts.map((row) => [row.id.toLowerCase(), row]))
-  const seen = new Set()
-  for (const item of catalog) {
-    for (const entry of item.auth?.accounts ?? []) {
-      const row = byId.get(entry.id.toLowerCase())
-      if (!row) continue
-      if (item.id !== id || entry.harnessId !== id || seen.has(row.id)) throw new Error()
-      if (entry.id !== row.id || entry.profileKind !== row.profileKind) throw new Error()
-      seen.add(row.id)
-    }
-  }
-}
-
-function account(row, harnessId) {
-  const {
-    id,
-    profileKind,
-    label,
-    email,
-    organizationId,
-    authMethod,
-    authState,
-    isActive,
-    canLogin,
-    canLogout
-  } = row
-  if (!validId(id) || row.harnessId !== harnessId || !statuses.has(authState)) throw new Error()
-  if (!["managed", "default"].includes(profileKind) || typeof label !== "string") throw new Error()
-  if (profileKind === "managed" && id.toLowerCase() === "default") throw new Error()
-  if (![isActive, canLogin, canLogout].every((flag) => typeof flag === "boolean")) throw new Error()
-  if (
-    ![email, organizationId, authMethod].every(
-      (value) => value === undefined || typeof value === "string"
-    )
-  )
-    throw new Error()
-  return {
-    id,
-    profileKind,
-    label,
-    email,
-    organizationId,
-    authMethod,
-    authState,
-    isActive,
-    canLogin,
-    canLogout
-  }
-}
-
-function roster(rows, id) {
-  const accounts = rows.map((row) => account(row, id))
-  const ids = new Set(accounts.map((item) => item.id.toLowerCase()))
-  if (accounts.length !== ids.size || accounts.filter((item) => item.isActive).length > 1)
-    throw new Error()
-  if (accounts.filter((item) => item.profileKind === "default").length > 1) throw new Error()
-  return accounts
+  return { target, report: raw.auth }
 }
 
 function accountsPage(client, state, start, note) {
@@ -231,6 +207,12 @@ function accountsPage(client, state, start, note) {
   ]
   if (profiles && target.multiple)
     actions.push({ title: "New Profile…", run: client.once(() => client.edit()) })
+  if (target.multiple && target.methods?.length)
+    actions.push({
+      title: "Add Account",
+      confirm: `Add a managed ${target.title} account on this machine? You can choose how to sign in next.`,
+      change: client.change({ kind: "add" })
+    })
   if (offset + pageSize < items.length)
     actions.push({ title: "More", run: client.once(() => client.open(offset + pageSize)) })
   const back = offset ? () => client.open(offset - pageSize) : client.back
@@ -254,22 +236,39 @@ function accountRow(client, target, item) {
     actions.push({ title: "Providers", run: client.once(() => client.providers(row.id)) })
   if (target.multiple && !row.isActive && selectable(target.id, row))
     actions.push(activation(client, item))
-  if (
-    target.id === "opencode" &&
-    target.multiple &&
-    row.profileKind === "managed" &&
-    localProfile(row.id)
-  )
+  if (client.signIn && managed(row)) actions.push(...accountActions(client, target, item))
+  if (target.id === "opencode" && target.multiple && managed(row))
     actions.push(...profileActions(client, item, actions.length))
   return { title, detail, value: row.isActive ? "Active" : "Inactive", actions }
 }
 
-function selectable(id, row) {
-  return satisfied(row) || (id === "opencode" && row.authState === "unauthenticated")
-}
-
-function satisfied(row) {
-  return row.authState === "authenticated" || row.authState === "notRequired"
+function accountActions(client, target, item) {
+  const { row, title, email } = item
+  const name = [title, email].filter(Boolean).join(" · ")
+  const actions = []
+  if (satisfied(row) && row.canLogout)
+    actions.push({
+      title: "Sign Out",
+      destructive: true,
+      confirm: `Sign out of “${name}” on this machine? Existing chats may lose access.`,
+      change: client.change({ kind: "logout", row, note: "Signed out." })
+    })
+  if (
+    row.canLogin &&
+    target.methods.length &&
+    ["unauthenticated", "expired", "error"].includes(row.authState)
+  )
+    actions.push({ title: "Sign In…", run: client.once(() => client.signIn(item)) })
+  if (target.multiple) {
+    const warning = row.isActive ? " This clears the active selection." : ""
+    actions.push({
+      title: "Remove Account",
+      destructive: true,
+      confirm: `Permanently remove “${name}” and its saved sign-in from this machine?${warning}`,
+      change: client.change({ kind: "remove", row, note: "Account removed." })
+    })
+  }
+  return actions
 }
 
 function activation(client, { row, title, email }) {
@@ -322,15 +321,15 @@ function emptyDefault(row) {
 function displayItems(accounts, profiles) {
   const items = []
   const ids = identifiers(accounts)
-  let managed = 0
+  let managedCount = 0
   for (const row of accounts) {
     if (!profiles && emptyDefault(row)) continue
-    if (row.profileKind === "managed") managed++
+    if (row.profileKind === "managed") managedCount++
     const label = safeName(row.label, ids)
     if (profiles) {
       let name = label
       if (row.profileKind === "default") name = "Default Profile"
-      else if (!name || reservedProfile(name)) name = "Profile " + managed
+      else if (!name || reservedProfile(name)) name = "Profile " + managedCount
       items.push({ row, name })
       continue
     }
@@ -411,79 +410,5 @@ function profileForm(client, accounts, item) {
     back: client.once(client.reload),
     fields: [{ key: "label", title: "Name", value, required: true }],
     actions: [{ title: item ? "Rename" : "Add", confirm, change }]
-  }
-}
-
-async function apply(send, state, request) {
-  const { kind, row, label } = request
-  if (kind === "create") return createProfile(send, state, label)
-  if (kind === "activate") return activate(send, state, row)
-  const path = "/" + encodeURIComponent(row.id)
-  if (kind === "rename") {
-    const renamed = { ...row, label }
-    return send(state, "PATCH", path, { label }, 200, (receipt, latest) => {
-      if (!isDeepStrictEqual(account(receipt, "opencode"), renamed)) throw new Error()
-      checkRoster(
-        state.accounts.map((item) => (item === row ? renamed : item)),
-        latest
-      )
-    })
-  }
-  if (kind !== "remove") throw new Error()
-  return send(state, "DELETE", path, undefined, 204, (receipt, latest) => {
-    if (receipt !== undefined) throw new Error()
-    checkRoster(
-      state.accounts.filter((item) => item !== row),
-      latest
-    )
-  })
-}
-
-async function createProfile(send, state, label) {
-  let created
-  const next = await send(state, "POST", "", { label }, 201, (receipt, latest) => {
-    created = account(receipt, "opencode")
-    if (
-      created.profileKind !== "managed" ||
-      !localProfile(created.id) ||
-      created.label !== label ||
-      !selectable("opencode", created)
-    )
-      throw new Error()
-    if (state.accounts.some((row) => row.id.toLowerCase() === created.id.toLowerCase()))
-      throw new Error()
-    checkRoster([...state.accounts, created], latest)
-  })
-  if (created.isActive) return next
-  return activate(send, next, created)
-}
-
-function activate(send, state, selected) {
-  const path = "/" + encodeURIComponent(selected.id) + "/activate"
-  return send(state, "POST", path, {}, 200, (receipt, latest) => {
-    const saved = roster(receipt, state.target.id)
-    const active = saved.find((row) => row.isActive)
-    if (active?.id !== selected.id || !satisfied(active)) throw new Error()
-    const expected = state.accounts.map((row) => {
-      if (row.id !== selected.id) return { ...row, isActive: false }
-      return {
-        ...row,
-        isActive: true,
-        authState: active.authState,
-        authMethod: active.authMethod,
-        canLogin: active.canLogin,
-        canLogout: active.canLogout
-      }
-    })
-    checkRoster(expected, saved)
-    checkRoster(saved, latest)
-  })
-}
-
-function checkRoster(expected, latest) {
-  const accounts = new Map(latest.map((row) => [row.id, row]))
-  if (expected.length !== accounts.size) throw new Error()
-  for (const row of expected) {
-    if (!isDeepStrictEqual(accounts.get(row.id), row)) throw new Error()
   }
 }

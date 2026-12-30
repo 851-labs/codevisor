@@ -1,0 +1,98 @@
+namespace codevisor
+
+priv fn connected_agents(token: str = "personal", url: str = HOSTED_MCP_URL, copy: bool = true) -> SettingsPanel {
+    let address = PageRow { title: "Hosted MCP URL", detail: url.clone(), symbol: "", copy_mcp: copy }
+    let revoke = PageButton { id: 1, title: "Disconnect…", writing: true, confirm: "Disconnect Calendar?" }
+    let app = PageRow { title: "Calendar", symbol: "", actions: [revoke] }
+    SettingsPanel {
+        tab: "account", title: "Connected Agents", token: token.clone(), back: true
+        groups: [PageGroup { rows: [address, app] }]
+    }
+}
+
+priv fn agent_settings() -> State {
+    let s = State {}
+    s.settings.visible = true
+    s.settings.history.current = .Account
+    s.settings.server.connected = true
+    s.settings.server.target = .Account
+    s.navigation.connection = "interactive"
+    s.navigation.settings_write = true
+    install_settings_panel(mut s.settings, connected_agents())
+    move s
+}
+
+priv fn address_button(s: State) -> ui.Id {
+    let generation = s.settings.server.flow.generation
+    let page = settings_detail().child("scroll").child("form").child("panel-${generation}")
+    let row = page.child("section-0").child("rows").child("row-0")
+    row.child("main").child("copy").child("button")
+}
+
+priv fn copy_address(mut s: State, mut scene: ui.Scene<Msg>, written: bool) {
+    let id = address_button(s)
+    scene.input_with(mut s, .Activate { id }, settings_draw, |mut state, move message, move cmds| {
+        assert current_mcp_copy(state, message)
+        assert !current_project_copy(state, message)
+        assert copy_text(message) == "https://cloud.codevisor.dev/mcp"
+        copy_result(mut state.settings.copies, message, written, mut cmds)
+        move cmds
+    })
+    settings_nav_render(s, mut scene)
+}
+
+test "Settings MCP URL copy exposes feedback only for the active personal account page and a successful clipboard write" {
+    let s = agent_settings()
+    let scene = ui.Scene.new<Msg>(900.0, 612.0)
+    settings_nav_render(s, mut scene)
+    let button = address_button(s)
+    assert scene.a11y.speak(button).contains("Copy MCP URL")
+    copy_address(mut s, mut scene, false)
+    assert s.settings.copies.active.is_empty()
+    assert scene.a11y.speak(button).contains("Copy MCP URL")
+    copy_address(mut s, mut scene, true)
+    assert scene.a11y.speak(button).contains("Copied")
+    assert copied_index(s.settings.copies, mcp_copy_target(connected_agents())) is .Some
+    install_settings_panel(mut s.settings, connected_agents("next"))
+    scene.invalidate()
+    settings_nav_render(s, mut scene)
+    assert scene.a11y.speak(address_button(s)).contains("Copy MCP URL")
+    assert !profile_queued(s)
+}
+
+test "Settings MCP URL rejects stale pages, changed addresses, pending requests and a closed window" {
+    let s = agent_settings()
+    let target = mcp_copy_target(connected_agents())
+    let message = Msg.CopyFence { target, text: HOSTED_MCP_URL }
+    assert current_mcp_copy(s, message)
+    assert !current_mcp_copy(s, .CopyFence { target, text: "https://elsewhere.example/mcp" })
+    s.settings.server.pending = true
+    assert !current_mcp_copy(s, message)
+    s.settings.server.pending = false
+    s.settings.history.current = .Projects
+    assert !current_mcp_copy(s, message)
+    s.settings.history.current = .Account
+    s.settings.visible = false
+    assert !current_mcp_copy(s, message)
+    s.settings.visible = true
+    assert current_mcp_copy(s, message)
+    let generation = s.settings.server.flow.generation
+    run_panel_button(mut s, generation, 1, false)
+    assert s.settings.server.flow.ask is .Some
+    assert !current_mcp_copy(s, message)
+    install_settings_panel(mut s.settings, connected_agents("new-grant"))
+    assert !current_mcp_copy(s, message)
+}
+
+test "Settings MCP URL ignores unmarked addresses and unrecognized hosts" {
+    let s = agent_settings()
+    let scene = ui.Scene.new<Msg>(900.0, 612.0)
+    let target = mcp_copy_target(connected_agents())
+    for page in [connected_agents("personal", HOSTED_MCP_URL, false), connected_agents("personal", "https://elsewhere.example/mcp")] {
+        install_settings_panel(mut s.settings, page.clone())
+        scene.invalidate()
+        settings_nav_render(s, mut scene)
+        assert scene.rect_of(address_button(s)) is .None
+        assert !current_mcp_copy(s, .CopyFence { target, text: HOSTED_MCP_URL })
+    }
+}

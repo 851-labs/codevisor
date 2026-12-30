@@ -1,5 +1,8 @@
 import { plainText } from "./question-fields.mjs"
 import { validId } from "./records.mjs"
+import { providerAccess, providerSession } from "./settings-provider-access.mjs"
+import { providerActions } from "./settings-provider-flow.mjs"
+import { label, providerForm, supportedMethod } from "./settings-provider-prompts.mjs"
 
 const profilesPath = "harnesses/opencode/accounts"
 const pageSize = 200
@@ -13,7 +16,17 @@ const openCodeMethods = new Map([
   ["api", "API Key"]
 ])
 
-export async function harnessProviders({ get, write, info, refresh, id, title, back, accountId }) {
+export async function harnessProviders({
+  get,
+  write,
+  info,
+  refresh,
+  id,
+  title,
+  back,
+  accountId,
+  authAvailable
+}) {
   const { id: serverId, machineId } = info ?? {}
   if (typeof write !== "function") throw new Error("Provider management is unavailable.")
   const source = providerSource(id, accountId)
@@ -75,6 +88,11 @@ export async function harnessProviders({ get, write, info, refresh, id, title, b
     return { title: heading, back, note, groups: [], actions: [reload(0)] }
   }
 
+  if (authAvailable === true) {
+    verify()
+    const access = providerAccess({ id, accountId, info, read, write, refresh, source, verify })
+    return interactiveProviders(access, source, heading, back)
+  }
   return open(0)
 }
 
@@ -155,4 +173,171 @@ function list(client, items, start) {
   const back = offset ? () => client.open(offset - pageSize, items) : client.back
   const note = "Configuration reported by this machine. Live connections haven’t been tested."
   return { title: client.title, back, note, groups, actions }
+}
+
+function interactiveProviders(access, source, heading, back) {
+  const protect = providerSession()
+  const reopen = (offset, query) => () => open(offset, query)
+
+  async function open(offset = 0, query = "", snapshot) {
+    try {
+      if (snapshot) await access.scope()
+      const { managed, items } = snapshot ?? (await access.load())
+      const searchFor = (text) => open(0, text, { managed, items })
+      const clear = () => searchFor("")
+      const scope = scopeName(source, managed)
+      const reload = reopen(offset, query)
+      const context = { access, source, managed, scope, protect, reload }
+      const groups = discovery(context, items, query)
+      const client = {
+        title: heading,
+        open: (index) => open(index, query, { managed, items }),
+        back: query ? clear : back,
+        reload: (index) => ({
+          title: "Refresh",
+          run: () => {
+            access.refresh()
+            return open(index, query)
+          }
+        })
+      }
+      const page = list(client, groups, offset)
+      page.note = scope
+      page.fields = [
+        { key: "search", title: "Search providers", value: plainText(query, 120) ? query : "" }
+      ]
+      page.actions.unshift({ title: "Search", run: ({ search }) => searchFor(search.trim()) })
+      if (query) page.actions.push({ title: "Clear Search", run: clear })
+      return protect(page)
+    } catch {
+      return protect({
+        title: heading,
+        back,
+        groups: [],
+        note: "Couldn’t verify providers. Reopen Harnesses to check this machine and profile.",
+        actions: [{ title: "Refresh", run: () => open() }]
+      })
+    }
+  }
+  return open()
+}
+
+function scopeName(source, managed) {
+  if (managed) return "Managed OpenCode profile · Provider accounts and API keys"
+  if (source.profile) return "Default OpenCode profile on this machine · Provider accounts only"
+  return "Pi on this machine · Provider accounts only"
+}
+
+function folded(value) {
+  return value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
+}
+
+function discovery(context, items, query) {
+  const { source, managed } = context
+  const configured = []
+  const available = []
+  const seen = new Set()
+  const search = folded(query)
+  for (const provider of items) {
+    if (typeof provider?.id !== "string" || !/^[a-z0-9_-][a-z0-9._-]{0,127}$/i.test(provider.id))
+      continue
+    if (!Array.isArray(provider.methods)) throw new Error()
+    const key = provider.id.toLowerCase()
+    if (seen.has(key)) throw new Error()
+    seen.add(key)
+    const title = displayName(provider.name)
+    if (!title || !folded(title).includes(search)) continue
+    const credential = source.credential(provider.credentialType)
+    if (!credential && provider.credentialType !== undefined) continue
+    const methods = availableMethods(provider, source, managed)
+    const removable = credential && (managed || provider.credentialType === "oauth")
+    if (!methods.length && !removable && !credential) continue
+    const row = providerRow(context, provider, title, methods, credential, removable)
+    if (credential) configured.push(row)
+    else available.push(row)
+  }
+  return [
+    { title: "Configured", rows: configured },
+    { title: "Not configured", rows: available }
+  ]
+}
+
+function availableMethods(provider, source, managed) {
+  if (!source.profile) {
+    if (!provider.methods.includes("oauth")) return []
+    return [{ id: "oauth", type: "oauth", title: "Provider Account", prompts: [], pi: true }]
+  }
+  const methods = []
+  const seen = new Set()
+  for (const method of provider.methods) {
+    if (seen.has(method?.id)) return []
+    seen.add(method?.id)
+    if (!managed && method?.type !== "oauth") continue
+    if (!supportedMethod(method, provider.id)) continue
+    const { id, type, prompts } = method
+    methods.push({ id, type, prompts, title: label(method.label, source.method(method)) })
+  }
+  if (methods.length > pageSize) return []
+  return methods
+}
+
+function providerTarget({ managed, source }, title) {
+  if (managed) return title + " in this managed OpenCode profile"
+  if (source.profile) return title + " in the default OpenCode profile on this machine"
+  return title + " in Pi on this machine"
+}
+
+function providerRow(context, provider, title, methods, credential, removable) {
+  const { access, source, protect, reload, scope } = context
+  const path = source.path + "/" + encodeURIComponent(provider.id)
+  const operations = providerActions(access, protect, reload, title)
+  const destination = providerTarget(context, title)
+  const actions = []
+  if (methods.length) {
+    const replacing = Boolean(credential)
+    const confirm = replacing
+      ? `Replace the existing ${credential} for ${destination}? This can overwrite its saved credential.`
+      : `Sign in to ${destination}? This can contact the provider.`
+    const client = {
+      title,
+      scope,
+      protect,
+      replacing,
+      confirm,
+      providerId: provider.id,
+      back: reload,
+      start: (type, body) => operations.start(provider, path, type, body)
+    }
+    actions.push({
+      title: replacing ? "Replace…" : "Sign In…",
+      run: () => chooseMethod(client, methods)
+    })
+  }
+  if (removable)
+    actions.push({
+      title: "Sign Out",
+      destructive: true,
+      confirm: "Remove the saved " + credential + " for " + destination + "?",
+      change: () => operations.remove(provider, path)
+    })
+  const supported = [...new Set(methods.map((method) => method.title))].join(", ")
+  let detail = supported.length <= 500 ? supported : "Multiple sign-in methods"
+  if (credential && !removable) detail = "Managed by the harness on this machine."
+  if (source.profile && provider.accountLabel === unavailable) detail = unavailable
+  return { title, value: credential, detail, actions }
+}
+
+function chooseMethod(client, methods) {
+  if (methods.length === 1) return providerForm(client, methods[0])
+  const rows = methods.map((method, index) => ({
+    title: method.title,
+    detail: "Method " + (index + 1),
+    actions: [{ title: "Choose", run: () => providerForm(client, method) }]
+  }))
+  return client.protect({
+    title: client.title,
+    back: client.back,
+    note: client.scope,
+    groups: [{ title: "Sign-in method", rows }]
+  })
 }

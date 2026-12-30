@@ -114,7 +114,8 @@ priv fn page_actions(s: State, items: Vec<PageButton>, width: f32, mut v: ui.Vie
 
 priv fn page_row(s: State, row: PageRow, index: u64, width: f32, mut v: ui.View<Msg>) {
     let toggle = row.checked is .Some && row.actions.len() == 1
-    let controls = if toggle { 40.0 } else { page_buttons_width(row.actions, mut v) }
+    let copy = row.copy_mcp && row.detail == HOSTED_MCP_URL
+    let controls = if copy || row.device_code { 34.0 } else if toggle { 40.0 } else { page_buttons_width(row.actions, mut v) }
     let apart = controls > width * 0.52
     let icon = if row.symbol.is_empty() { 0.0 } else { 34.0 }
     let room = width - icon - (if apart { 0.0 } else { controls })
@@ -143,7 +144,9 @@ priv fn page_row(s: State, row: PageRow, index: u64, width: f32, mut v: ui.View<
             if amount > 0.0 {
                 truncated(mut v, "value", row.value, 13.0, ui.FACE_REGULAR, amount, s.colors.secondary)
             }
-            if row.checked is .Some(value) && toggle {
+            if copy { mcp_copy_button(s, mut v) }
+            else if row.device_code { device_copy_button(s, row, mut v) }
+            else if row.checked is .Some(value) && toggle {
                 page_switch(s, row, value, row.actions[0], mut v)
             } else if !apart { page_buttons(s, row.actions, mut v) }
         }

@@ -162,6 +162,7 @@ namespace codevisor
     plugin_ticket: str = ""
     cloud_link: str = ""
     cloud_provider: str = ""
+    auth_url: str = ""
     plugin_port: u64 = 0
     bot_scope: str = ""
     bot_activity: Option<BotRow> = .None

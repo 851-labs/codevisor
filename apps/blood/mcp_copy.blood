@@ -1,0 +1,28 @@
+namespace codevisor
+
+const HOSTED_MCP_URL: str = "https://cloud.codevisor.dev/mcp"
+
+fn mcp_copy_target(page: SettingsPanel) -> FenceTarget {
+    let owner = ui.key("connected-agents").child(page.token)
+    FenceTarget { owner, block: owner.child("url") }
+}
+
+fn mcp_copy_button(s: State, mut v: ui.View<Msg>) {
+    let .Some(page) = s.settings.server.flow.page else { return }
+    settings_copy_button(s, mcp_copy_target(page), HOSTED_MCP_URL, "Copy MCP URL", mut v)
+}
+
+fn current_mcp_copy(s: State, msg: Msg) -> bool {
+    let .CopyFence { target, text } = msg else { return false }
+    if text != HOSTED_MCP_URL || s.demonstration || !s.settings.visible || s.settings.dismiss ||
+        s.settings.history.current != .Account || !showing_settings_panel(s) ||
+        panel_locked(s.settings.server) || s.settings.server.flow.ask is .Some { return false }
+    let .Some(page) = s.settings.server.flow.page else { return false }
+    if page.tab != "account" || page.token.is_empty() || target != mcp_copy_target(page) { return false }
+    for group in page.groups {
+        for row in group.rows {
+            if row.copy_mcp && row.detail == text { return true }
+        }
+    }
+    false
+}
