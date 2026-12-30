@@ -70,6 +70,7 @@ namespace codevisor
     clone_folder: str = ""
     preferences: Option<GeneralPreferences> = .None
     key: str = ""
+    draft_text: str = ""
     name: str = ""
     main_session_id: str = ""
     archived: bool = false

@@ -1,5 +1,12 @@
 namespace codevisor
 
+const MAX_PROMPT_BYTES: u64 = 24_000
+priv const BOT_PROMPT_BYTES: u64 = 8 * 1024
+
+fn prompt_limit(bots: bool) -> u64 {
+    if bots { BOT_PROMPT_BYTES } else { MAX_PROMPT_BYTES }
+}
+
 struct Prompt {
     epoch: u64 = 0
     recall: Option<PromptRecall> = .None

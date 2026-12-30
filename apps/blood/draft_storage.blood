@@ -1,0 +1,209 @@
+namespace codevisor
+
+struct SavedComposer {
+    key: str = ""
+    text: str = ""
+    failed: bool = false
+    observed: u64 = 0
+    size: u64 = 0
+    due: u64 = 0
+}
+
+struct DraftStore {
+    start: SavedComposer = SavedComposer {}
+    pending: Option<DraftOperation> = .None
+    close: Option<ExitSource> = .None
+    deadline: u64 = 0
+}
+
+@derive(std.Json) struct DraftRequest {
+    chat: str
+    scope: str
+    key: str
+    text: str
+}
+
+struct DraftOperation {
+    target: Option<u64>
+    request: DraftRequest
+}
+
+fn private_drafts(s: State) -> bool {
+    s.navigation.draft_storage && s.navigation.connection == "interactive" && !s.demonstration
+}
+
+fn saved_composer(s: State, target: Option<u64>) -> view SavedComposer from { s } {
+    if target is .Some(i) { return s.drafts[i].saved }
+    s.draft_store.start
+}
+
+priv fn durable_field(s: State, target: Option<u64>) -> view Prompt from { s } {
+    if target is .Some(i) && s.drafts[i].editing is .Some(edit) { return edit.original }
+    launch_field(s, target)
+}
+
+priv fn track_composer(mut saved: SavedComposer, revision: u64, size: u64, now: u64) {
+    if saved.observed == revision && saved.size == size { return }
+    saved.observed = revision
+    saved.size = size
+    saved.due = now + if size > 0 { 200u64 } else { 0u64 }
+}
+
+fn watch_drafts(mut s: State, now: u64) {
+    let revision = s.draft.revision()
+    let size = s.draft.doc.len()
+    track_composer(mut s.draft_store.start, revision, size, now)
+    for i in 0..s.drafts.len() {
+        let rev = durable_field(s, .Some(i)).revision()
+        let length = durable_field(s, .Some(i)).doc.len()
+        track_composer(mut s.drafts[i].saved, rev, length, now)
+    }
+}
+
+priv fn storage_chat(s: State, i: u64) -> bool {
+    let d = s.drafts[i]
+    if d.route.is_empty() || d.route.starts_with("side-draft:") { return false }
+    if !d.bot_scope.is_empty() { return d.route.starts_with("bot:") }
+    !d.route.contains(":")
+}
+
+priv fn can_load_draft(s: State, target: Option<u64>) -> bool {
+    if target is .None { return !s.bots && s.workspace is .None && s.opening is .None }
+    let .Some(i) = target else { return false }
+    let d = s.drafts[i]
+    if s.active_draft != target || s.reader.wanted != d.route { return false }
+    if !storage_chat(s, i) || d.delivery is .Some || d.editing is .Some || is_archive(s) { return false }
+    let .Some(page) = s.reader.reply else { return false }
+    page.ok && !page.archived && page.route == d.route && page.bot_scope == d.bot_scope
+}
+
+fn draft_due(s: State, target: Option<u64>, now: u64, closing: bool) -> bool {
+    let saved = saved_composer(s, target)
+    if saved.failed { return false }
+    let field = durable_field(s, target)
+    if saved.key.is_empty() {
+        if closing && field.doc.len() == 0 { return false }
+        return can_load_draft(s, target)
+    }
+    if !closing && (saved.due == 0 || now < saved.due) { return false }
+    saved.text != field.value()
+}
+
+priv fn next_draft(s: State, now: u64, closing: bool) -> Option<DraftOperation> {
+    if draft_due(s, .None, now, closing) { return .Some(draft_operation(s, .None, false)) }
+    for i in 0..s.drafts.len() {
+        if draft_due(s, .Some(i), now, closing) { return .Some(draft_operation(s, .Some(i), false)) }
+    }
+    .None
+}
+
+priv fn draft_operation(s: State, target: Option<u64>, clear: bool) -> DraftOperation {
+    let saved = saved_composer(s, target)
+    let request = DraftRequest {
+        chat: if target is .Some(i) { s.drafts[i].route.clone() } else { "" }
+        scope: if target is .Some(i) { s.drafts[i].bot_scope.clone() } else { "" }
+        key: saved.key.clone()
+        text: if clear || saved.key.is_empty() { "" } else { durable_field(s, target).doc.to_str() }
+    }
+    DraftOperation { target, request: move request }
+}
+
+priv fn remember_draft(mut saved: SavedComposer, mut field: Prompt, op: DraftOperation, reply: Reply, restore: bool) {
+    let key = op.request.key
+    let reading = key.is_empty()
+    if key != saved.key { return }
+    if !reply.ok || reply.route != "@draft" || reply.key.is_empty() || reply.key.len() > 128 ||
+        (!reading && reply.key != key) || reply.draft_text.len() > 65536 {
+        saved.failed = true
+        return
+    }
+    if reading {
+        if !reply.draft_text.is_empty() && field.value() != reply.draft_text {
+            if !restore || field.doc.len() != 0 || field.revision() != 0 || field.cards() > 0 {
+                saved.failed = true
+                return
+            }
+            field = field.replacement(reply.draft_text.clone())
+        }
+        saved.key = reply.key.clone()
+        saved.text = reply.draft_text.clone()
+    } else { saved.text = op.request.text.clone() }
+    if field.value() == saved.text {
+        saved.due = 0
+        saved.observed = field.revision()
+        saved.size = field.doc.len()
+    }
+}
+
+fn receive_draft(mut s: State, op: DraftOperation, reply: Reply) {
+    if !private_drafts(s) { return }
+    if op.target is .Some(i) {
+        if i >= s.drafts.len() || op.request.chat != s.drafts[i].route || op.request.scope != s.drafts[i].bot_scope { return }
+        let restore = s.drafts[i].delivery is .None && s.drafts[i].editing is .None && !s.preediting
+        remember_draft(mut s.drafts[i].saved, mut s.drafts[i].field, op, reply, restore)
+    } else {
+        let restore = s.opening is .None && !s.preediting
+        remember_draft(mut s.draft_store.start, mut s.draft, op, reply, restore)
+    }
+}
+
+fn begin_draft(mut s: State, move op: DraftOperation, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) -> bool {
+    let wire = std.json.encode<DraftRequest>(op.request)
+    if requests.try_send("@draft:${wire}") is .Err {
+        receive_draft(mut s, op, Reply { route: "@draft", ok: false })
+        return false
+    }
+    s.draft_store.pending = .Some(move op)
+    cmds.after(std.time.millis(16), .Poll)
+    true
+}
+
+fn finish_draft(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    if !tick { return false }
+    let .Ok(reply) = replies.try_recv() else {
+        cmds.after(std.time.millis(16), .Poll)
+        return false
+    }
+    if std.mem.replace(mut s.draft_store.pending, .None) is .Some(op) { receive_draft(mut s, op, reply) }
+    true
+}
+
+fn clear_stored_prompt(mut s: State, target: Option<u64>, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) -> bool {
+    if !private_drafts(s) { return false }
+    let saved = saved_composer(s, target)
+    if saved.failed || saved.text.is_empty() || saved.key.is_empty() { return false }
+    let op = draft_operation(s, target, true)
+    begin_draft(mut s, move op, requests, mut cmds)
+}
+
+fn flush_drafts(mut s: State, scene: ui.Scene<Msg>, source: ExitSource, now: u64) -> bool {
+    let waiting = s.draft_store.close is .Some
+    s.draft_store.close = .None
+    if !private_drafts(s) || source == .Hide || active_preedit(s, scene) || s.settings.prompt == .Confirmed { return false }
+    if waiting && now >= s.draft_store.deadline { return false }
+    if s.draft_store.pending is .None && next_draft(s, now, true) is .None { return false }
+    if !waiting { s.draft_store.deadline = now + 1500 }
+    s.draft_store.close = .Some(source)
+    true
+}
+
+fn draft_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Channel<str>, now: u64) {
+    if !private_drafts(s) { return }
+    watch_drafts(mut s, now)
+    if !idle_reader(s) || s.preediting || s.settings.server.dispatch || active_preedit(s, scene) { return }
+    let closing = s.draft_store.close is .Some
+    let ready = draft_due(s, .None, now, closing)
+    if !ready {
+        for i in 0..s.drafts.len() {
+            if draft_due(s, .Some(i), now, closing) { ready = true; break }
+        }
+    }
+    if !ready { return }
+    ui.dispatch_with(mut scene, mut s, .Poll, draw, |mut state, move msg, move cmds| {
+        if !(msg is .Poll) { return on(mut state, move msg, move cmds) }
+        if next_draft(state, now, state.draft_store.close is .Some) is .Some(op) {
+            let _ = begin_draft(mut state, move op, requests, mut cmds)
+        }
+        move cmds
+    })
+}

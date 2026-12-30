@@ -38,6 +38,20 @@ priv fn SidebarTest.add_selected(mut app: SidebarTest) needs { ui.WindowHost } {
     assert app.scene.rect_of(quote_action_button()) is .None
 }
 
+test "quote metadata and the blank line consume the same prompt budget as typed text" {
+    provide { ui.WindowHost } {
+        let app = quote_draft_scene()
+        app.select_green()
+        app.add_selected()
+        app.state.drafts[0].field.insert(std.text.repeat("é", 11_947))
+        assert app.state.drafts[0].field.prompt_bytes() == 24_000
+        assert ready_prompt(app.state, 0)
+        app.state.drafts[0].field.insert("!")
+        assert !ready_prompt(app.state, 0)
+        assert composer_notice(app.state, app.state.drafts[0].field, "") is .OverLimit
+    }
+}
+
 test "draft quote action adds visible text, preserves the draft and sends a structured reference" {
     provide { ui.WindowHost } {
         let app = quote_draft_scene()

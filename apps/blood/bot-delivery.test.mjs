@@ -164,6 +164,16 @@ function user(sequence, request, files) {
   })
 }
 
+test("bot sends retain the 8 KiB UTF-8 limit", async (t) => {
+  const { request, submit, posts } = fixture(t)
+  const prompt = await request()
+  const text = "🌱".repeat(2048)
+  assert.equal(await submit({ ...prompt, text: text + "!" }), "blocked")
+  assert.equal(posts.length, 0)
+  assert.equal(await submit({ ...prompt, text }), "accepted")
+  assert.equal(posts[0].body.text, text)
+})
+
 test("a working bot accepts one focused submit with no steer override, then confirms the exact user row", async (t) => {
   const { request, posts, page, submit, fresh } = fixture(t)
   const first = await request()

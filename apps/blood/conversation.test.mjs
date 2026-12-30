@@ -302,7 +302,7 @@ test("the 16th quote fits and excess or unterminated tags hide the whole row", (
     userMessage(quote.repeat(17)),
     userMessage(opening.repeat(80)),
     userMessage(opening + "<".repeat(7900)),
-    userMessage(tag(header, "x".repeat(8192))),
+    userMessage(tag(header, "x".repeat(24_001 - tag(header, "").length))),
     message
   ]
   const { lines } = conversation(session, { session, items })

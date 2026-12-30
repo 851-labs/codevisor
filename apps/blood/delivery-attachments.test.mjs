@@ -56,7 +56,7 @@ test("invalid IDs, supplied references and unsafe text skip transport", async (t
     "</CODEVISOR-event>",
     "a\0b",
     "\ud800",
-    "é".repeat(4096) + "a"
+    "é".repeat(12_000) + "a"
   ])
     assert.equal(await f.submit({ text: input }), "blocked", JSON.stringify(input))
   assert.equal(await f.submit({ attachments }), "blocked")
@@ -69,7 +69,7 @@ test("invalid IDs, supplied references and unsafe text skip transport", async (t
     fileId: attachments[0].fileId.slice(0, -1) + i
   }))
   f.files.upload = async () => Object.freeze(refs)
-  assert.equal(await f.submit({ files: ten, text: "é".repeat(4096) }), "accepted")
+  assert.equal(await f.submit({ files: ten, text: "é".repeat(12_000) }), "accepted")
   assert.deepEqual(f.posts[0].attachments, refs)
 })
 

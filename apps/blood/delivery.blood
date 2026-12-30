@@ -46,7 +46,7 @@ fn ready_prompt(s: State, i: u64) -> bool {
         if !s.bots && (page.updating() || ((s.reader.pending || s.reader.refresh) && s.reader.earlier.is_empty())) { return false }
     }
     let draft = s.drafts[i]
-    if draft.editing is .Some || draft.delivery is .Some || draft.field.prompt_bytes() > 8192 || preparing_files(s, .Some(i)) { return false }
+    if draft.editing is .Some || draft.delivery is .Some || draft.field.prompt_bytes() > prompt_limit(s.bots) || preparing_files(s, .Some(i)) { return false }
     if !fresh_quotes(draft.field, page) { return false }
     let text = std.text.trim(draft.field.value())
     if text.starts_with("/") { return draft.field.quotes.is_empty() && !s.bots && !page.follow_up() && leading_skill(page.skills, draft.field) }
@@ -131,6 +131,8 @@ fn recover_draft(mut s: State, i: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
 fn delivery_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
     let .Some(flight) = s.flight else { return }
     let i = flight.index
+    let first = !flight.pending && s.drafts[i].delivery is .Some(outgoing) && !outgoing.request.retry
+    if first && clear_stored_prompt(mut s, .Some(i), requests, mut cmds) { return }
     let .Some(out) = s.drafts[i].delivery else { s.flight = .None; return }
     let ticket = out.request.ticket.clone()
     let result = Progress.Unknown

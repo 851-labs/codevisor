@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 
-const limit = 8 * 1024
+import { maxPromptBytes } from "./prompt-input.mjs"
 
 export async function prepareQuotes(entry, page, resolve) {
   const { quotes, text } = entry.input
@@ -8,7 +8,7 @@ export async function prepareQuotes(entry, page, resolve) {
   const tags = await resolve(entry.route, page, quotes)
   if (typeof tags !== "string" || tags.length === 0) throw new Error("Missing quote")
   const wire = text ? tags + "\n\n" + text : tags
-  if (Buffer.byteLength(wire) > limit || (entry.body && wire !== entry.body.text))
+  if (Buffer.byteLength(wire) > maxPromptBytes || (entry.body && wire !== entry.body.text))
     throw new Error("Quoted prompt changed")
   return {
     wire,

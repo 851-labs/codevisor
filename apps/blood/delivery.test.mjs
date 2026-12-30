@@ -11,7 +11,7 @@ import { submission } from "./reader.mjs"
 
 const text = "  Review the changes.\n\tKeep the λ symbol.  "
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-const atByteLimit = "é".repeat(4096)
+const atByteLimit = "é".repeat(12_000)
 const lineLimit = 65536
 
 deliveryTest("one POST uses the offered ticket and a separate action ID", async (fixture) => {
@@ -32,6 +32,18 @@ deliveryTest("one POST uses the offered ticket and a separate action ID", async 
   assert.equal(await submit({ ...request, text: text.trim() }), "blocked")
   assert.equal(checks.length, 1)
   assert.equal(posts.length, 1)
+})
+
+deliveryTest("a lost receipt reconciles the entire escaped prompt without reposting", async (f) => {
+  const escaped = '"\\\n\t🌱'.repeat(3000)
+  f.request.text = escaped
+  assert.equal(Buffer.byteLength(escaped), 24_000)
+  await loseReceipt(f)
+  assert.equal(f.posts[0].body.text, escaped)
+  echo(f, escaped)
+  const reply = await submission(sendLine({ ...f.request, retry: true }), f.submit)
+  assert.equal(reply.delivery, "accepted")
+  assert.equal(f.posts.length, 1)
 })
 
 deliveryTest("an empty file list works without a file service", async (fixture) => {
@@ -268,7 +280,7 @@ for (const step of ["check", "post"]) {
   })
 }
 
-test("plainPrompt allows multiline Unicode, ordinary paths and exactly 8192 UTF-8 bytes", () => {
+test("plainPrompt allows multiline Unicode, ordinary paths and exactly 24,000 UTF-8 bytes", () => {
   for (const input of [text, "Look at /help", "/src/file.mjs", "🦐", atByteLimit]) {
     assert.equal(plainPrompt(input), true)
   }
@@ -311,7 +323,8 @@ deliveryTest("invalid prompt text is blocked before any check or POST", async (f
 
 test("submission forwards one request and returns its ticket and delivery status", async () => {
   const request = { ...requestFor(messageId), retry: true }
-  const line = sendLine(request).padEnd(lineLimit)
+  const encoded = sendLine(request)
+  const line = encoded + " ".repeat(lineLimit - Buffer.byteLength(encoded))
   for (const delivery of ["accepted", "unknown", "blocked", "pending"]) {
     const calls = []
     const reply = await submission(line, async (decoded) => {
@@ -329,7 +342,8 @@ test("submission rejects malformed envelopes without invoking submit", async () 
     "@post:" + JSON.stringify(request),
     "@send:{",
     "@send:null",
-    sendLine(request).padEnd(lineLimit + 1),
+    sendLine({ ...request, text: "a" }).padEnd(lineLimit + 1),
+    sendLine(request).padEnd(lineLimit),
     sendLine({ ...request, session: undefined }),
     sendLine({ ...request, session: "bad/session" }),
     sendLine({ ...request, ticket: "" }),

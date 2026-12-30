@@ -1,5 +1,6 @@
+export const maxPromptBytes = 24_000
+
 const maxFiles = 10
-const maxPromptBytes = 8 * 1024
 const localId = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/
 
 export function plainPrompt(text) {

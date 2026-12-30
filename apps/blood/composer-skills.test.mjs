@@ -63,7 +63,7 @@ test("only the exact slash invocation is eligible and the rest of the prompt sta
     "/release",
     "/release-notes-extra",
     "/release-notes <codevisor-quote>",
-    "/release-notes " + "a".repeat(8192),
+    "/release-notes ".padEnd(24_001, "a"),
     "/release-notes \0"
   ])
     assert.equal((await send(text)).delivery, "blocked")

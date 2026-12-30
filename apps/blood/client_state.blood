@@ -47,6 +47,7 @@ struct State {
     bot_form: BotForm = BotForm {}
     bot_link: BotLink = BotLink {}
     draft: Prompt = Prompt.new("")
+    draft_store: DraftStore = DraftStore {}
     drafts: Vec<ChatDraft> = []
     active_draft: Option<u64> = .None
     focus_launch: Option<u64> = .None

@@ -5,16 +5,18 @@ fn active_preedit(s: State, scene: ui.Scene<Msg>) -> bool {
 }
 
 fn unsaved_drafts(s: State) -> bool {
-    if s.config_job is .Some || s.stop_job is .Some || s.queue_job is .Some || s.answer is .Some || unsent_prompt(s.draft) || s.opening is .Some || s.attachments.batch is .Some { return true }
+    if s.draft_store.pending is .Some(op) && !op.request.key.is_empty() { return true }
+    if s.config_job is .Some || s.stop_job is .Some || s.queue_job is .Some || s.answer is .Some || s.opening is .Some || s.attachments.batch is .Some { return true }
+    if unsent_prompt(s.draft, s.draft_store.start) { return true }
     for draft in s.drafts {
         if draft.route.is_empty() { continue }
-        if draft.editing is .Some || draft.question.unsaved() || unsent_prompt(draft.field) { return true }
+        if draft.editing is .Some || draft.question.unsaved() || unsent_prompt(draft.field, draft.saved) { return true }
         if draft.delivery is .Some(out) && out.progress != .Accepted { return true }
         for item in draft.queued { if item.progress != .Accepted { return true } }
     }
     false
 }
 
-priv fn unsent_prompt(field: Prompt) -> bool {
-    field.doc.len() > 0 || field.cards() > 0
+priv fn unsent_prompt(field: Prompt, saved: SavedComposer) -> bool {
+    field.cards() > 0 || (saved.key.is_empty() && field.doc.len() > 0) || field.value() != saved.text
 }

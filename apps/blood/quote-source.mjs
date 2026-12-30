@@ -1,13 +1,13 @@
 import { transcriptFingerprint } from "./answer-bodies.mjs"
 import { publicSource } from "./conversation-visibility.mjs"
 import { conversation, publicSnapshot } from "./conversation.mjs"
+import { maxPromptBytes } from "./prompt-input.mjs"
 import { hasHiddenTag, isMessageUuid, selectedQuote } from "./quote-tags.mjs"
 import { validId } from "./records.mjs"
 
 const fields = ["history", "position", "message", "user", "excerpt"]
 const maxQuotes = 8
 const maxExcerptBytes = 4096
-const maxWireBytes = 8192
 
 export function quoteOffers(source, reply) {
   const offers = new Map()
@@ -63,7 +63,7 @@ export function serializeQuotes(state, selections, lines) {
     return selectedQuote(lines.get(known), excerpt)
   })
   const text = tags.join("\n")
-  if (Buffer.byteLength(text) > maxWireBytes) throw unavailable()
+  if (Buffer.byteLength(text) > maxPromptBytes) throw unavailable()
   return text
 }
 

@@ -82,8 +82,34 @@ test("complete inline answers use the server's UTF-16 limit independently of UTF
 
   assert.deepEqual(read([answer("a".repeat(24_001))]).lines, [])
   const text = "🌱".repeat(2048) + "!"
-  assert.deepEqual(read([answer(text, { role: "user" })]).lines, [])
+  assert.deepEqual(read([answer("🌱".repeat(6000) + "!", { role: "user" })]).lines, [])
   assert.equal(read([answer(text, { phase: "commentary" })]).lines[0].text, text)
+})
+
+test("full user prompts require matching public inline text in live and archived chats", () => {
+  const text = "🌱".repeat(6000)
+  const item = answer(text, { role: "user", messageId, id: "prompt" })
+  const field = { name: "text", encoding: "text", sizeBytes: text.length * 2 }
+  const resource = { itemId: item.id, entryKey: "message::" + messageId, fields: [field] }
+  item.textResource = resource
+  const copy = snapshot(item)
+  assert.equal(projectRevision(item, copy)[0].text, text)
+  assert.equal(archived([item])[0].text, text)
+  assert.equal(read([answer('"'.repeat(24_000), { role: "user" })]).lines[0].text.length, 24_000)
+
+  for (const change of [
+    { text: text + "!", textResource: undefined },
+    { textResource: { ...resource, itemId: "other" } },
+    { textResource: { ...resource, fields: [{ ...field, sizeBytes: field.sizeBytes + 2 }] } },
+    { textResource: { ...resource, private: true } },
+    { truncated: true },
+    { sentByAgentId: "another" }
+  ]) {
+    const row = { ...item, ...change }
+    assert.deepEqual(read([row]).lines, [])
+    assert.deepEqual(archived([row]), [])
+    assert.deepEqual(read([item], { conversation: [{ ...copy, ...change }] }).lines, [])
+  }
 })
 
 test("clipping reserves the visible notice and never splits an extended grapheme", () => {

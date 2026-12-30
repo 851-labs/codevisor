@@ -120,8 +120,7 @@ fn drain_thumbnail(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, m
 }
 
 fn request_thumbnail(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) {
-    if !idle_reader(s) || s.pulse.pending || s.command_bots.pending || s.bot_link.pending is .Some ||
-        showing_picture(s) || s.menu != .Closed { return }
+    if !idle_reader(s) || showing_picture(s) || s.menu != .Closed { return }
     let key = next_thumbnail(s)
     if key.is_empty() { return }
     if requests.try_send("${THUMBNAIL_REQUEST}${key}") is .Ok {

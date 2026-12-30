@@ -117,7 +117,7 @@ fn picker_covers_send(s: State) -> bool {
     valid_opening_draft(s)
 }
 
-@derive(Copy) enum ComposerNotice { Hidden, Warning, DraftOnly, OverLimit }
+@derive(Copy) enum ComposerNotice { Hidden, Warning, DraftOnly, OverLimit, BotOverLimit }
 
 fn composer_warning(s: State) -> view str from { s } {
     if s.attachments.owner == s.active_draft && !s.attachments.warning.is_empty() { return s.attachments.warning }
@@ -127,6 +127,9 @@ fn composer_warning(s: State) -> view str from { s } {
         if s.reader.reply is .Some(page) && page.stop_delayed && s.drafts[i].dismissed_stop != page.stop_ticket {
             return "Still working. Try Stop again."
         }
+        if s.drafts[i].saved.failed { return "Draft changes won’t be saved." }
+    } else if s.draft_store.start.failed && s.workspace is .None && !s.bots {
+        return "Draft changes won’t be saved."
     }
     ""
 }
@@ -136,12 +139,14 @@ fn composer_notice(s: State, field: Prompt, send: str) -> ComposerNotice {
     if !send.is_empty() || s.opening is .Some || s.config_job is .Some || s.picker.config is .Some { return .Hidden }
     if field.cards() == 0 && std.text.trim(field.value()).is_empty() { return .Hidden }
     let limited = s.active_draft is .Some || !s.navigation.launch.is_empty()
-    if limited && field.prompt_bytes() > 8192 { .OverLimit } else { .DraftOnly }
+    if !limited || field.prompt_bytes() <= prompt_limit(s.bots) { return .DraftOnly }
+    if s.bots { .BotOverLimit } else { .OverLimit }
 }
 
 fn notice_caption(notice: ComposerNotice, short: bool = false) -> str {
-    if short { return if notice is .OverLimit { ">8KiB" } else { "Draft" } }
-    if notice is .OverLimit { "Over 8 KiB" } else { "Draft only" }
+    if notice is .BotOverLimit { return if short { ">8KiB" } else { "Over 8 KiB" } }
+    if notice is .OverLimit { return if short { ">24kB" } else { "Over 24,000 bytes" } }
+    if short { "Draft" } else { "Draft only" }
 }
 
 fn show_composer_notice(s: State, notice: ComposerNotice, limit: f32, mut v: ui.View<Msg>) {

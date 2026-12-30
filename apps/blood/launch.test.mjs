@@ -26,6 +26,23 @@ test("a verified project opens once across duplicate Return and receipt replay",
   assert.notEqual(f.log[1].body.clientActionId, f.choice.ticket)
 })
 
+for (const side of [undefined, "local"]) {
+  const destination = side ? "side chat" : "new workspace"
+  test(destination + " validates UTF-8 before creation and preserves JSON escapes", async (t) => {
+    const f = fixture(t, undefined, { side })
+    const text = '"'.repeat(23_996) + "🌱"
+    const rejected = await f.start({ text: text + "!" })
+    assert.equal(rejected.delivery, "blocked")
+    assert.deepEqual(writes(f), [])
+    const request = { ticket: rejected.next, text }
+    const reply = await f.start(request)
+    assert.equal(reply.delivery, "accepted")
+    assert.equal(f.log[1].body.text, text)
+    assert.deepEqual(await f.start({ ...request, retry: true }), reply)
+    assert.equal(f.log.length, 2)
+  })
+}
+
 test("a file-only launch opens one chat across duplicate sends and replays", async (t) => {
   const files = stagedFiles()
   const f = fixture(t, files)

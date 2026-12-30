@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import {
+  chat,
   later,
   messageId as otherMessageId,
   mirrorTranscript,
@@ -9,6 +10,7 @@ import {
   sessionId,
   setSession
 } from "./delivery-fixture.mjs"
+import { Delivery } from "./delivery.mjs"
 import { localServer } from "./local-server-fixture.mjs"
 import { managedServer } from "./mac/managed-fixture.mjs"
 import { discoverSteering as discover, startTurn } from "./queue-fixture.mjs"
@@ -19,6 +21,44 @@ const sessionPath = "/v1/sessions/" + sessionId
 const promptRoute = "POST " + sessionPath + "/prompt"
 const text = "Include the test results in your summary."
 const posixOnly = { skip: process.platform === "win32" }
+
+for (const mode of ["queue", "steer"]) {
+  test(mode + " preserves a full multibyte prompt across a lost receipt", posixOnly, async () => {
+    const state = chat(process.cwd())
+    startTurn(state)
+    const { expected, navigation, detail } = state
+    const queue = []
+    const posts = []
+    const delivery = new Delivery({
+      supportsSteering: () => true,
+      check: () => ({ navigation, page: detail, queue }),
+      post(id, body) {
+        posts.push(body)
+        const row = {
+          id: body.messageId,
+          sessionId: id,
+          text: body.text,
+          createdAt: later,
+          updatedAt: later
+        }
+        if (mode === "steer") row.steered = true
+        else detail.promptQueue.push(row)
+        queue.push(row)
+        throw new Error("Lost receipt")
+      }
+    })
+    const { queue_ticket: ticket } = delivery.offers(expected, navigation, detail, queue)
+    const full = "🌱".repeat(6000)
+    const request = { session: sessionId, ticket, text: full, delivery: mode, retry: false }
+    assert.equal(await delivery.submit({ ...request, text: full + "!" }), "blocked")
+    assert.equal(await delivery.submit(request), "unknown")
+    const outcome = mode === "steer" ? "steered" : "queued"
+    assert.equal(await delivery.submit({ ...request, retry: true }), outcome)
+    assert.equal(posts.length, 1)
+    assert.equal(posts[0].text, full)
+    assert.equal(posts[0].delivery, mode)
+  })
+}
 
 test("a follow-up queues once as the answer grows through the final check", async (t) => {
   const server = await liveChat(t)

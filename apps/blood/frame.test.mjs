@@ -425,11 +425,12 @@ test("read-only opening frames cannot carry a send ticket or conflict with the p
     opening: [true],
     "draft-stdin": true
   }
-  const data = [Buffer.from("First\n  line")]
+  const text = "First\n  line".padEnd(24_000, "a")
+  const data = [Buffer.from(text)]
   const catalog = [{ id: "garden", models: [{ id: "rose" }] }]
   const frame = await frameData(args, navigation, (route) => ({ route, ok: true, catalog }), data)
   assert.equal(frame.opening, true)
-  assert.equal(frame.draft, "First\n  line")
+  assert.equal(frame.draft, text)
   for (const change of [{ models: true }, { opening: [true, true] }, { "draft-stdin": false }])
     await assert.rejects(
       frameData({ ...args, ...change }, navigation, assert.fail, data),
@@ -440,7 +441,7 @@ test("read-only opening frames cannot carry a send ticket or conflict with the p
     /opening/
   )
   await assert.rejects(
-    frameData(args, navigation, assert.fail, [Buffer.alloc(8193, 97)]),
+    frameData(args, navigation, assert.fail, [Buffer.from("🌱".repeat(6000) + "!")]),
     /opening/
   )
 })

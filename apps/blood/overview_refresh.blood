@@ -36,7 +36,7 @@ fn prepare_overview(mut s: State, now: u64, visible: bool) -> bool {
         s.files_panel.overview.route = s.reader.wanted.clone()
         s.files_panel.overview.generation = s.generation
     }
-    if s.pulse.pending || !idle_reader(s) || !s.files_panel.read.wanted.is_empty() ||
+    if !idle_reader(s) || !s.files_panel.read.wanted.is_empty() ||
         !s.activity.read.wanted.is_empty() || s.reader.refresh || s.settings.server.dispatch { return false }
     let query = next_overview(s, now)
     if query.is_empty() { return false }

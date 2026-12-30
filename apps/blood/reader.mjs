@@ -13,6 +13,7 @@ import {
   workspaceResponse
 } from "./picture-wire.mjs"
 import { planReply } from "./plan-review.mjs"
+import { maxPromptBytes } from "./prompt-input.mjs"
 import { queueCards } from "./queue-files.mjs"
 import { openRoute } from "./reader-routes.mjs"
 import { validId } from "./records.mjs"
@@ -24,12 +25,14 @@ import { selection } from "./staging.mjs"
 export { botJumpRoute, activityRoute } from "./reader-routes.mjs"
 
 const maxLineBytes = 2 ** 20
+const maxPromptLineBytes = 64 * 1024
 const imageCommand = "@stage-png"
 const lineFeed = 10
 const carriageReturn = 13
 const disconnected = Symbol("disconnected")
 const disconnectCodes = new Set(["EPIPE", "ECONNRESET", "ERR_STREAM_PREMATURE_CLOSE"])
 const changeCallbacks = {
+  "@draft": "draft",
   "@toggle": "toggle",
   "@pin": "pin",
   "@section": "section",
@@ -43,7 +46,8 @@ const changeCallbacks = {
 
 export async function submission(line, submit) {
   const failed = { route: "@send", ok: false }
-  if (!submit || !line.startsWith("@send:") || line.length > 65536) return failed
+  if (!submit || !line.startsWith("@send:") || Buffer.byteLength(line) > maxPromptLineBytes)
+    return failed
   try {
     const request = JSON.parse(line.slice(6))
     if (
@@ -70,7 +74,8 @@ export async function submission(line, submit) {
 
 export async function opening(line, start) {
   const failed = { route: "@launch", ok: false }
-  if (!start || !line.startsWith("@launch:") || line.length > 65536) return failed
+  if (!start || !line.startsWith("@launch:") || Buffer.byteLength(line) > maxPromptLineBytes)
+    return failed
   try {
     const request = JSON.parse(line.slice(8))
     if (!validId(request?.ticket) || typeof request.retry !== "boolean") return failed
@@ -379,7 +384,7 @@ async function sessionActionReply(line, key, apply) {
 
 async function queueReply(line, apply) {
   const failure = { route: "@queue", ok: false }
-  if (!apply || Buffer.byteLength(line) > 64 * 1024) return failure
+  if (!apply || Buffer.byteLength(line) > maxPromptLineBytes) return failure
   try {
     const request = JSON.parse(line.slice(7))
     if (!validId(request?.ticket) || !validId(request.session)) return failure
@@ -393,7 +398,10 @@ async function queueReply(line, apply) {
     if (result.ok !== true || result.ticket !== request.ticket) return failure
     const reply = { route: "@queue", ok: true, ticket: result.ticket }
     if (request.action === "open") {
-      if (typeof result.queue_text !== "string" || Buffer.byteLength(result.queue_text) > 8192)
+      if (
+        typeof result.queue_text !== "string" ||
+        Buffer.byteLength(result.queue_text) > maxPromptBytes
+      )
         return failure
       reply.queue_text = result.queue_text
       if (result.queue_files !== undefined) {
