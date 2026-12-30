@@ -5,6 +5,7 @@ import { checkoutIdentity } from "./delivery-rules.mjs"
 import { localCheckout } from "./documents.mjs"
 import { validId } from "./records.mjs"
 import { parseTerminalLine, sendTerminalLine } from "./terminal-line.mjs"
+import { terminalStart } from "./terminal-start.mjs"
 import { projectNavigation, unique } from "./workspaces.mjs"
 
 function indexed(rows) {
@@ -139,11 +140,19 @@ function runtime(reply) {
   return { terminalId: reply.terminalId, nextOutputSeq: reply.nextOutputSeq }
 }
 
-export function terminalScreens(info, navigation, view, get, post, connection) {
+export function terminalScreens(context, get, write, connection) {
+  const { info, navigation, view } = context
   const owners = terminalOwners(info, navigation, view.workspaces)
   for (const workspace of view.workspaces) {
     for (const tab of workspace.tabs) if (owners.has(tab.id)) tab.terminal_access = true
   }
+  function bind(listing, workspace, tab, sessionId, checkout) {
+    const owner = terminalOwners(info, listing, [workspace], tab.id).get(tab.id)
+    if (owner?.sessionId !== sessionId || !isDeepStrictEqual(owner.checkout[2], checkout))
+      throw new Error("New terminal changed")
+    owners.set(tab.id, owner)
+  }
+  const start = terminalStart(context, get, write, bind)
   const attached = new Map()
   let offer
   async function verify(id, owner) {
@@ -154,7 +163,7 @@ export function terminalScreens(info, navigation, view, get, post, connection) {
   }
   async function attach({ sessionId, cwd }) {
     return runtime(
-      await post("terminals", { sessionId, cwd, cols: 80, rows: 24, attachOnly: true })
+      await write("POST", "terminals", { sessionId, cwd, cols: 80, rows: 24, attachOnly: true })
     )
   }
   const screen = (terminal) =>
@@ -183,6 +192,10 @@ export function terminalScreens(info, navigation, view, get, post, connection) {
     return { route, ok: reason === "sent", reason }
   }
   return async (route) => {
+    if (route.startsWith("@terminal-plan:") || route.startsWith("@terminal-create:")) {
+      offer = undefined
+      return start(route)
+    }
     if (route.startsWith("@terminal-input:")) {
       try {
         return await input(route)
