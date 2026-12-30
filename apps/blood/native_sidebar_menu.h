@@ -151,7 +151,7 @@ static NSMenu *sidebarMenu(NSData *data, id target) {
     NSArray<NSDictionary *> *rows = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
     if (![rows isKindOfClass:NSArray.class] || !rows.count || rows.count > sidebarRowLimit) return nil;
 
-    NSDictionary *keys = @{@"": @"", @"⌘W": @"w", @"⌘T": @"t", @"⇧⌘A": @"a", @"⌘C": @"c", @"⌥⌘C": @"c"};
+    NSDictionary *keys = @{@"": @"", @"⌘W": @"w", @"⌘T": @"t", @"⇧⌘A": @"a", @"⌘C": @"c", @"⌥⌘C": @"c", @"⌘⌫": @"\x7f"};
     NSIndexSet *parents = sidebarParents(rows, keys);
     if (!parents) return nil;
 

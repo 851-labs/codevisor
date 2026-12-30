@@ -1,0 +1,33 @@
+namespace codevisor
+
+fn lend_tree_file(host: u64, scene: ui.Scene<Msg>, id: ui.Id, path: str) -> u64 needs { ui.WindowHost } {
+    if host == 0 || !path.starts_with("/") || path.len() > std.u32.MAX.to_u64() { return 0 }
+    let bytes: [u8] = path
+    if std.bytes.find_byte_opt(bytes, 0u8) is .Some { return 0 }
+
+    let .Some(frame) = tree_lend_frame(scene, id) else { return 0 }
+    let wire = ui.engine.lend_wire([(path.clone(), frame, 0u32)])
+    ui.WindowHost.lend_files(host, 0, wire.view_of())
+}
+
+fn tree_lending(host: u64, ticket: u64) -> bool needs { ui.WindowHost } {
+    if host == 0 || ticket == 0 { return false }
+    let ended = ui.WindowHost.lent(host)
+    while ended != 0 {
+        if (ended >> 8u64) == ticket { return false }
+        ended = ui.WindowHost.lent(host)
+    }
+    true
+}
+
+priv fn tree_lend_frame(scene: ui.Scene<Msg>, id: ui.Id) -> Option<ui.Rect> {
+    let .Some(rect) = scene.rect_of(id) else { return .None }
+    let .Some(index) = scene.slab.v.decl.find(id) else { return .None }
+    if index.to_u64() >= scene.slab.shown.clip.len() { return .None }
+
+    let visible = ui.engine.clip_to(scene.slab.shown.clip[index.to_u64()], rect)
+    let size = scene.vp()
+    let frame = ui.engine.clip_to(visible, ui.Rect.new(0.0, 0.0, size.w, size.h))
+    if frame.w <= 0.0 || frame.h <= 0.0 { return .None }
+    .Some(frame)
+}

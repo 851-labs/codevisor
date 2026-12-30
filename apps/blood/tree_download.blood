@@ -1,0 +1,35 @@
+namespace codevisor
+
+fn start_tree_download(mut s: State, job: TreeClipboard, now: u64) needs { SystemAppearance } {
+    if s.transfers.downloading != 0 { return }
+    let ticket = 0u64
+    if job.action == .Download && job.stage == .Publish && !job.paths.is_empty() {
+        let json = std.json.encode<Vec<str>>(job.paths)
+        if json.len() <= 900000 { ticket = SystemAppearance.tree_download(std.bytes.of_str(json)) }
+    }
+    s.transfers.downloading = ticket
+    if ticket == 0 {
+        finish_download_notice(mut s, 2, now)
+    } else {
+        s.transfers.notice = "Downloading…"
+        s.transfers.until = now + 2500000000u64
+    }
+}
+
+fn finish_download_notice(mut s: State, result: u64, now: u64) {
+    s.transfers.notice = match result {
+        1 => "Saved to Downloads"
+        3 => "Some items were saved. Check Downloads before trying again."
+        _ => "Couldn’t save to Downloads. Refresh Files and try again."
+    }
+    s.transfers.until = now + if result == 1 { 2400000000u64 } else { 5000000000u64 }
+}
+
+fn finish_tree_download(mut s: State, now: u64) -> bool needs { SystemAppearance } {
+    if s.transfers.downloading == 0 { return false }
+    let result = SystemAppearance.tree_result(s.transfers.downloading)
+    if result == 0 { return false }
+    s.transfers.downloading = 0
+    finish_download_notice(mut s, result, now)
+    true
+}

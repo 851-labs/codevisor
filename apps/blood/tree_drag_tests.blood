@@ -1,0 +1,105 @@
+namespace codevisor
+
+priv fn drag_files_scene() -> SidebarTest {
+    let app = SidebarTest { state: tree_clipboard_session(), scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn SidebarTest.lift_file(mut app: SidebarTest, id: str) {
+    let at = app.rect(tree_port("tree:1", false).child(id))
+    let x = at.x + at.w * 0.52
+    let y = at.y + at.h * 0.5
+    app.input(.Down { x, y })
+    app.input(.Move { x: x - 2.0, y })
+    assert app.state.files_panel.drag is .Some(d) && !d.moving
+    assert app.state.files_panel.clipboard is .None
+    app.input(.Move { x: x - 9.0, y })
+    assert app.state.files_panel.drag is .Some(d) && d.moving
+    assert app.state.files_panel.clipboard is .Some(job) && job.action == .Drag
+}
+
+test "Files drag exports just the pressed row and leaves selection and draft alone" {
+    for access in ["read-only", "interactive"] {
+        let app = drag_files_scene()
+        app.state.navigation.connection = access.clone()
+        app.lift_file("preview:5")
+        prepare_tree_copy(mut app.state, 1)
+        let route = app.state.files_panel.read.wanted
+        assert route.starts_with("@copy-files:") && route.contains("preview:5") &&
+            !route.contains("preview:3") && !route.contains("Boat.txt")
+        copy_reply(mut app.state, ["/Sample/Boat.txt"])
+        assert take_drag_path(mut app.state) == .Some("/Sample/Boat.txt")
+        assert take_drag_path(mut app.state) is .None
+        assert app.state.files_panel.selection.selected.len() == 2
+        assert file_selected(app.state.files_panel.selection, "preview:3") && file_selected(app.state.files_panel.selection, "preview:5")
+        assert app.state.reader.wanted == "chat" && app.state.attachments.batch is .None
+    }
+}
+
+test "Files drag of an unselected folder preserves the existing selection without expanding it" {
+    let app = drag_files_scene()
+    app.lift_file("tree:2")
+    prepare_tree_copy(mut app.state, 1)
+    assert app.state.files_panel.read.wanted.contains("tree:2")
+    copy_reply(mut app.state, ["/Sample/Sources"])
+    assert take_drag_path(mut app.state) == .Some("/Sample/Sources")
+    assert app.state.files_panel.selection.selected.len() == 2 && !app.state.files_panel.rows[0].expanded
+}
+
+test "Files drag rejects cancellation, early release and a replaced owner or row" {
+    for reason in ["cancel", "release", "owner", "generation", "row", "window", "title", "paths"] {
+        let app = drag_files_scene()
+        app.lift_file("preview:3")
+        prepare_tree_copy(mut app.state, 1)
+        if reason == "cancel" { app.input(.Cancel) }
+        if reason == "release" { app.input(.Up { x: 10.0, y: 300.0 }) }
+        if reason == "owner" { app.state.navigation.workspaces[0].id = "other" }
+        if reason == "generation" { app.state.generation += 1 }
+        if reason == "row" { app.state.files_panel.rows.swap(1, 2) }
+        if reason == "window" { app.state.files_panel.visible = false }
+        if reason == "title" { app.state.files_panel.rows[1].tab.title = "Renamed.md" }
+        if reason == "paths" { copy_reply(mut app.state, ["/Sample/Boat.txt"]) }
+        else if app.state.files_panel.clipboard is .Some { copy_reply(mut app.state, ["/Sample/Apple.md"]) }
+        assert take_drag_path(mut app.state) is .None && app.state.reader.wanted == "chat"
+    }
+}
+
+test "Files drag leaves clicks, double-click, Command and Shift selection working" {
+    let app = drag_files_scene()
+    let port = tree_port("tree:1", false)
+    let apple = port.child("preview:3")
+    tree_click(mut app.state, mut app.scene, apple, 1000000000, ui.Mods { cmd: true })
+    app.redraw()
+    assert app.state.files_panel.selection.selected.len() == 1
+    assert !file_selected(app.state.files_panel.selection, "preview:3")
+    tree_click(mut app.state, mut app.scene, port.child("preview:4"), 1500000000, ui.Mods { shift: true })
+    app.redraw()
+    assert app.state.reader.wanted == "chat" && app.state.files_panel.selection.selected.len() == 2
+    tree_click(mut app.state, mut app.scene, apple, 2100000000, ui.Mods {})
+    app.redraw()
+    assert app.state.reader.wanted == "preview:3" && app.state.navigation.workspaces[0].tabs[0].temporary
+    tree_click(mut app.state, mut app.scene, apple, 2240000000, ui.Mods {})
+    app.redraw()
+    assert !app.state.navigation.workspaces[0].tabs[0].temporary && app.state.files_panel.clipboard is .None
+}
+
+test "Files download requests the ordered selection without writing to the clipboard" {
+    let s = tree_clipboard_session()
+    s.navigation.connection = "read-only"
+    let cmds = ui.Cmds.new<Msg>()
+    begin_tree_copy(mut s, .Download, 0.0, 0.0, mut cmds)
+    prepare_tree_copy(mut s, 1)
+    assert s.files_panel.read.wanted.starts_with("@copy-files:")
+    copy_reply(mut s, ["/Sample/Apple.md", "/Sample/Boat.txt"])
+    let .Some(ready) = take_tree_copy(mut s, 1) else { assert false; return }
+    assert ready.action == .Download && ready.stage == .Publish && ready.paths.len() == 2
+    assert s.files_panel.clipboard is .None && s.transfers.downloading == 0
+    finish_download_notice(mut s, 1, 123)
+    assert s.transfers.notice == "Saved to Downloads"
+    finish_download_notice(mut s, 2, 124)
+    assert s.transfers.notice.contains("Couldn’t save")
+    finish_download_notice(mut s, 3, 125)
+    assert s.transfers.notice.contains("Some items")
+}

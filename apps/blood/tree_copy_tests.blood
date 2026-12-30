@@ -1,6 +1,6 @@
 namespace codevisor
 
-priv fn tree_clipboard_session() -> State {
+fn tree_clipboard_session() -> State {
     let s = tree_session()
     s.transfers.native = true
     select_file(mut s.files_panel.selection, "preview:5")
@@ -16,7 +16,7 @@ priv fn copy_rows(mut s: State, paths: bool = false) {
     prepare_tree_copy(mut s, 56)
 }
 
-priv fn copy_reply(mut s: State, move paths: Vec<str>) {
+fn copy_reply(mut s: State, move paths: Vec<str>) {
     let route = s.files_panel.read.wanted.clone()
     s.files_panel.read.reply = .Some(Reply { route: move route, ok: true, copy_paths: move paths })
     finish_files(mut s.files_panel)
@@ -129,6 +129,7 @@ test "Files clipboard menu offers both copy shortcuts and distinguishes multiple
     assert menu.contains("Copy Path") && !menu.contains("Copy Paths")
     assert menu.contains("⌘C") && menu.contains("⌥⌘C")
     assert native_tree_menu(true).contains("Copy Paths")
+    assert menu.contains("Download") && native_tree_menu(true).contains("Download")
 }
 
 test "Files clipboard Command C is routed to the focused file or its paths with Option" {
@@ -179,5 +180,83 @@ test "Files clipboard verification shares the reader and drains a superseded req
             assert !(requests.try_recv() is .Ok)
         }
         assert s.reader.reply is .Some(chat) && chat.route == "chat"
+    }
+}
+
+priv fn menu_selection(multiple: bool) -> State {
+    let s = tree_clipboard_session()
+    s.files_panel.create_key = "parent-3"
+    s.navigation.can_trash = true
+    if !multiple { select_file(mut s.files_panel.selection, "preview:3") }
+    let cmds = ui.Cmds.new<Msg>()
+    begin_tree_copy(mut s, .Menu, 35.0, 40.0, mut cmds, true)
+    move s
+}
+
+test "Files Finder menu offers edits on the original item through the same sheets as the keyboard" {
+    for rename in [true, false] {
+        let s = menu_selection(false)
+        let choices = tree_menu_choices(s, true)
+        let menu = native_tree_menu(false, choices)
+        assert menu.contains("Rename") && menu.contains("Move to Trash")
+        let cmds = ui.Cmds.new<Msg>()
+        tree_menu_reply(mut s, choices, if rename { 5u64 } else { 6u64 }, mut cmds)
+        assert s.files_panel.clipboard is .None && s.menu == .NewEntry
+        assert s.entry_editor.phase == .Editing && s.files_panel.read.wanted.is_empty()
+        if rename {
+            assert s.entry_editor.target.item == "preview:3" && s.entry_editor.target.compact
+            assert s.entry_editor.target.original == "Apple.md" && s.entry_editor.trash is .None
+        } else {
+            assert trash_current(s)
+        }
+    }
+}
+
+test "Files Finder menu trashes a selection only after confirmation and never renames multiple entries" {
+    let s = menu_selection(true)
+    let choices = tree_menu_choices(s, true)
+    let menu = native_tree_menu(true, choices)
+    assert !menu.contains("Rename") && menu.contains("Move to Trash")
+    let cmds = ui.Cmds.new<Msg>()
+    tree_menu_reply(mut s, choices, 5, mut cmds)
+    let .Some(choice) = s.entry_editor.trash else { assert false; return }
+    assert choice.compact && choice.targets.len() == 2 && trash_current(s)
+    assert s.entry_editor.phase == .Editing && s.files_panel.read.wanted.is_empty()
+}
+
+test "Files Finder menu ignores cancelled actions and changes in ownership or selection" {
+    for n in 0..6 {
+        let s = menu_selection(false)
+        let choices = tree_menu_choices(s, true)
+        if n == 0 { s.files_panel.create_key = "replaced" }
+        if n == 1 { s.navigation.connection = "read-only" }
+        if n == 2 { s.generation += 1 }
+        if n == 3 { select_file(mut s.files_panel.selection, "preview:5") }
+        if n == 4 { s.navigation.can_trash = false }
+        let cmds = ui.Cmds.new<Msg>()
+        tree_menu_reply(mut s, choices, if n == 5 { 1u64 } else if n == 4 { 6u64 } else { 5u64 }, mut cmds)
+        assert s.menu == .Closed && s.files_panel.clipboard is .None && s.files_panel.read.wanted.is_empty()
+        assert s.entry_editor.trash is .None
+    }
+}
+
+test "Files Finder menu keeps a read-only download local and ignores a second transfer while busy" {
+    for busy in [false, true] {
+        let s = menu_selection(false)
+        s.navigation.connection = "read-only"
+        if busy { s.transfers.downloading = 9 }
+        let choices = tree_menu_choices(s, true)
+        let menu = native_tree_menu(false, choices)
+        assert !menu.contains("Rename") && !menu.contains("Move to Trash") && menu.contains("Download")
+        assert choices.download != busy
+        let cmds = ui.Cmds.new<Msg>()
+        tree_menu_reply(mut s, choices, 4, mut cmds)
+        assert s.menu == .Closed
+        if busy {
+            assert s.files_panel.clipboard is .None
+        } else {
+            let .Some(job) = s.files_panel.clipboard else { assert false; return }
+            assert job.action == .Download && job.target.ids.len() == 1
+        }
     }
 }

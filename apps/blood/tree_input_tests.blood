@@ -17,7 +17,7 @@ fn tree_session() -> State {
     move s
 }
 
-priv fn tree_click(mut s: State, mut scene: ui.Scene<Msg>, id: ui.Id, time: u64, mods: ui.Mods) {
+fn tree_click(mut s: State, mut scene: ui.Scene<Msg>, id: ui.Id, time: u64, mods: ui.Mods) {
     let .Some(row) = scene.rect_of(id) else { assert false; return }
     let x = row.x + row.w * 0.52
     let y = row.y + row.h * 0.5

@@ -1,0 +1,40 @@
+namespace codevisor
+
+test "Finder lending refuses hidden rows and waits for the current drag to end" {
+    provide { ui.WindowHost, ui.PrivateBoard } {
+        let empty = std.bytes.Bytes.new()
+        defer { let _ = ui.PrivateBoard.put(empty.view_of(), empty.view_of(), 0) }
+        let kind = std.bytes.of_str("public.utf8-plain-text")
+        let seed = std.bytes.of_str("unused")
+        assert ui.PrivateBoard.put(kind.view_of(), seed.view_of(), 0) == 1
+
+        let window = ui.Window.open(1280.0, 820.0, "Files", .Light, ui.SurfaceMode.Headless { scale: .Retina2x })
+        defer window.close()
+        let host = window.host_handle()
+        assert host != 0 && !tree_lending(host, 0)
+        let app = SidebarTest { state: import_sample(), scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+        app.scene.prefer(.Instant)
+        app.redraw()
+
+        let port = tree_port("tree:1", false)
+        let file = port.child("preview:3")
+        let path = "/samples/Dusk 🌙 #1.txt"
+        assert lend_tree_file(host, app.scene, port.child("missing"), path) == 0
+        assert lend_tree_file(host, app.scene, file, "Dusk.txt") == 0
+        let .Some(index) = app.scene.slab.v.decl.find(file) else { assert false; return }
+        let frame = app.rect(file)
+        app.scene.slab.shown.clip[index.to_u64()] = ui.engine.empty_clip()
+        assert lend_tree_file(host, app.scene, file, path) == 0
+
+        let cancel = (ui.engine.DROP_OWN | ui.engine.DROP_LEAVE).to_u64()
+        let folder = lend_tree_file(host, app.scene, port.child("tree:2"), "/samples/Paint")
+        assert folder != 0 && tree_lending(host, folder)
+        let _ = ui.PrivateBoard.drag(host, cancel, 0.0, 0.0)
+
+        app.scene.slab.shown.clip[index.to_u64()] = ui.Rect.new(frame.x, frame.y, frame.w, frame.h * 0.5)
+        let ticket = lend_tree_file(host, app.scene, file, path)
+        assert ticket != 0 && ticket != folder && tree_lending(host, ticket)
+        let _ = ui.PrivateBoard.drag(host, cancel, 0.0, 0.0)
+        assert !tree_lending(host, ticket)
+    }
+}

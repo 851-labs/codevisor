@@ -1,0 +1,103 @@
+namespace codevisor
+
+struct TreeDrag {
+    row: TreeRow
+    target: TreeCopyTarget
+    event: ui.DragEvent
+    moving: bool = false
+}
+
+fn valid_lift_row(p: FilesPanel, row: TreeRow) -> bool {
+    let .Some(i) = row.index else { return false }
+    i < p.rows.len() && row.port == tree_port(p.root, row.compact) && row.key == row.port.child(p.rows[i].tab.id)
+}
+
+fn can_drag_entry(s: State) -> bool {
+    s.transfers.native && s.transfers.lending == 0 && !s.bots && !s.demonstration &&
+        s.files_panel.root.starts_with("tree:") && s.files_panel.loaded
+}
+
+priv fn cancel_tree_lift(mut p: FilesPanel) {
+    p.drag = .None
+    if p.clipboard is .Some(job) && job.action == .Drag {
+        if !job.request.is_empty() && p.read.wanted == job.request && !p.read.pending { want(mut p, "") }
+        p.clipboard = .None
+    }
+}
+
+fn track_tree_drag(mut s: State, row: TreeRow, event: ui.DragEvent) {
+    if event.kind == .Cancel || !can_drag_entry(s) {
+        cancel_tree_lift(mut s.files_panel)
+        return
+    }
+    if event.kind == .Start {
+        cancel_tree_lift(mut s.files_panel)
+        if !event.rect.contains(event.start_x, event.start_y) { return }
+        let target = tree_copy_target(s, .Some(row))
+        if target.ids.len() != 1 { return }
+        s.files_panel.drag = .Some(TreeDrag { row, target: move target, event })
+        return
+    }
+    let .Some(drag) = std.mem.replace(mut s.files_panel.drag, .None) else { return }
+    if drag.row.key != row.key || drag.event.start_x != event.start_x || drag.event.start_y != event.start_y ||
+        drag.target != tree_copy_target(s, .Some(row)) {
+        cancel_tree_lift(mut s.files_panel)
+        return
+    }
+    let moved = event.dx * event.dx + event.dy * event.dy >= 16.0
+    if event.kind == .End {
+        cancel_tree_lift(mut s.files_panel)
+        if !moved && !drag.moving && event.rect.contains(event.x, event.y) && row.index is .Some(i) {
+            s.files_panel.focus = drag.target.ids[0].clone()
+            pick_entry(mut s, i, drag.target.ids[0], row.compact)
+        }
+        return
+    }
+    if moved && !drag.moving {
+        drag.moving = true
+        if s.files_panel.clipboard is .Some || s.files_panel.read.pending || !s.files_panel.read.wanted.is_empty() { return }
+        s.files_panel.clipboard = .Some(TreeClipboard {
+            action: .Drag, row: .Some(row), target: drag.target.clone(), x: event.x, y: event.y
+        })
+    }
+    s.files_panel.drag = .Some(move drag)
+}
+
+fn take_drag_path(mut s: State) -> Option<str> {
+    let .Some(job) = s.files_panel.clipboard else { return .None }
+    if job.action != .Drag || job.stage != .Publish { return .None }
+    let .Some(drag) = s.files_panel.drag else { return .None }
+    if !drag.moving || job.target != drag.target || job.row is .None || !can_drag_entry(s) { return .None }
+    let .Some(ready) = take_tree_copy(mut s, 1) else { return .None }
+    if ready.paths.len() != 1 { return .None }
+    .Some(ready.paths[0].clone())
+}
+
+fn tree_drag_frame(mut s: State, mut scene: ui.Scene<Msg>, host: u64) needs { ui.WindowHost } {
+    if s.transfers.lending != 0 {
+        if !tree_lending(host, s.transfers.lending) {
+            s.transfers.lending = 0
+            scene.invalidate()
+        }
+        return
+    }
+    let .Some(drag) = s.files_panel.drag else { return }
+    let id = drag.row.key
+    if scene.rect_of(id) is .None || drag.target != tree_copy_target(s, .Some(drag.row)) {
+        cancel_tree_lift(mut s.files_panel)
+        return
+    }
+    let .Some(job) = s.files_panel.clipboard else { return }
+    if job.action != .Drag { return }
+    if job.stage == .Failed {
+        cancel_tree_lift(mut s.files_panel)
+        return
+    }
+    let .Some(path) = take_drag_path(mut s) else { return }
+    cancel_tree_lift(mut s.files_panel)
+    s.transfers.lending = lend_tree_file(host, scene, id, path)
+    if s.transfers.lending != 0 {
+        scene.input_with(mut s, .Cancel, draw, on)
+        scene.invalidate()
+    }
+}

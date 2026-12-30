@@ -404,6 +404,9 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             present_bot_menu(mut state, mut scene, host, window.ui_scale(), requests, replies)
         }
         if alive && state.files_panel.clipboard is .Some { present_tree_menu(mut state, mut scene, host, window.ui_scale()) }
+        if alive && (state.transfers.lending != 0 || state.files_panel.drag is .Some) {
+            tree_drag_frame(mut state, mut scene, host)
+        }
         if alive && state.message_menu is .Some {
             present_message_menu(mut state, mut scene, host, window.ui_scale())
         }
