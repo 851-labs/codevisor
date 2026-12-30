@@ -1,0 +1,134 @@
+namespace codevisor
+
+priv fn fork_state() -> State {
+    let page = Reply {
+        ok: true, route: "chat", ticket: "send", fork_ticket: "create"
+        lines: [Line { text: "Original", user: false }]
+    }
+    let s = find_fixture(page)
+    replace_chat_page(mut s.reader, move page)
+    s.navigation.connection = "interactive"
+    s.settings.server.connected = true
+    move s
+}
+
+priv fn fork_response() -> Reply {
+    let row = Workspace {
+        id: "other", name: "Work (fork)", project: "Paper", tabs: []
+        home: .Some(Tab { id: "new-chat", title: "Conversation (fork)" })
+    }
+    Reply { ok: true, route: "@fork", ticket: "create", workspace: .Some(move row), before: "w" }
+}
+
+test "fork command always asks first and Escape keeps the original chat" {
+    let app = draft_scene(fork_state())
+    app.step()
+    app.input(.Commit { text: "/fork" })
+    app.step()
+    assert !ready_prompt(app.state, 0)
+    app.input(.Key { key: .Enter })
+    app.step()
+    assert app.state.menu == .Fork && app.state.flight is .None && !fork_busy(app.state)
+    assert app.state.drafts[0].field.value().is_empty()
+    let cancel = ui.key("root").child("fork").child("sheet").child("actions").child("cancel")
+    assert app.scene.focused() == cancel
+    app.input(.Key { key: .Escape })
+    app.step()
+    assert app.state.menu == .Closed && app.state.fork_dialog is .None
+    assert app.state.reader.wanted == "chat" && app.state.navigation.workspaces.len() == 1
+    assert app.scene.focused() == draft_id(.Some(0))
+}
+
+test "fork confirmation sends once, opens the copy, and leaves the existing draft alone" {
+    let s = fork_state()
+    s.drafts[0].field.insert("Keep these notes")
+    let cmds = ui.Cmds.new<Msg>()
+    begin_fork(mut s, "create", mut cmds)
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(940.0, 700.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    let target = ui.key("root").child("fork").child("sheet").child("actions").child("confirm")
+    let rect = app.rect(target)
+    let x = rect.x + rect.w * 0.5
+    let y = rect.y + rect.h * 0.5
+    app.input(.Move { x, y })
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+    assert fork_busy(app.state)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    assert start_fork(mut app.state, requests, mut cmds)
+    assert requests.try_recv() is .Ok(wire) && wire.starts_with("@fork:") && wire.contains("create") && !wire.contains("Keep")
+    dismiss_fork(mut app.state, mut cmds)
+    confirm_fork(mut app.state, "create")
+    assert !start_fork(mut app.state, requests, mut cmds) && requests.try_recv() is .Err
+    assert drain_fork(mut app.state, replies, true, mut cmds)
+    assert replies.try_send(fork_response()) is .Ok
+    assert !drain_fork(mut app.state, replies, true, mut cmds)
+    assert app.state.menu == .Closed && app.state.fork_dialog is .None
+    assert app.state.workspace == .Some(0) && app.state.navigation.workspaces[0].id == "other"
+    assert app.state.navigation.workspaces[1].id == "w" && app.state.reader.wanted == "new-chat"
+    assert app.state.drafts[0].field.value() == "Keep these notes" && app.state.flight is .None
+}
+
+test "fork commands reject read only connections, side tabs and stale approval" {
+    let s = fork_state()
+    let cmds = ui.Cmds.new<Msg>()
+    begin_fork(mut s, "previous", mut cmds)
+    assert s.fork_dialog is .None
+    s.navigation.connection = "read-only"
+    begin_fork(mut s, "create", mut cmds)
+    assert s.fork_dialog is .None
+    s.navigation.connection = "interactive"
+    s.tab = .Some(0)
+    begin_fork(mut s, "create", mut cmds)
+    assert s.fork_dialog is .None
+    s.tab = .None
+    begin_fork(mut s, "create", mut cmds)
+    confirm_fork(mut s, "wrong")
+    assert !fork_busy(s)
+    confirm_fork(mut s, "create")
+    assert fork_busy(s)
+    s.generation += 1
+    let requests = std.sync.Channel.new<str>(1)
+    defer std.sync.Channel.release(move requests)
+    assert !start_fork(mut s, requests, mut cmds)
+    assert requests.try_recv() is .Err && s.fork_dialog is .Some(dialog) && dialog.phase == .Changed
+}
+
+test "fork never replaces an existing workspace or opens an unrelated reply" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    for i in 0..4 {
+        let s = fork_state()
+        let cmds = ui.Cmds.new<Msg>()
+        begin_fork(mut s, "create", mut cmds)
+        confirm_fork(mut s, "create")
+        assert start_fork(mut s, requests, mut cmds) && requests.try_recv() is .Ok
+        let reply = fork_response()
+        if i == 0 { reply.ticket = "previous" }
+        if i == 1 { reply.route = "other" }
+        if i == 2 { reply.workspace = .Some(s.navigation.workspaces[0].clone()) }
+        if i == 3 { s.generation += 1 }
+        assert replies.try_send(move reply) is .Ok
+        assert !drain_fork(mut s, replies, true, mut cmds)
+        assert s.fork_dialog is .Some(dialog) && dialog.phase == .Unconfirmed
+        assert s.reader.wanted == "chat" && s.navigation.workspaces.len() == 1
+        confirm_fork(mut s, "create")
+        assert !start_fork(mut s, requests, mut cmds) && requests.try_recv() is .Err
+    }
+}
+
+test "fork dividers are skipped during prompt recall" {
+    let user = Line { user: true, text: "What changed?" }
+    let marker = Line { text: "Chat forked", user: false, notice: true, forked: true }
+    let app = draft_scene(find_fixture(Reply { route: "chat", ok: true, ticket: "send", lines: [move user, move marker] }))
+    app.step()
+    app.input(.Key { key: .Up })
+    app.step()
+    assert app.state.drafts[0].field.value() == "What changed?"
+}

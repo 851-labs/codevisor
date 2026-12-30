@@ -8,6 +8,7 @@ import {
   available,
   builtInHarness,
   chatMembership,
+  consistentFork,
   currentConfiguration,
   finishedGoal,
   finishedSetup,
@@ -102,7 +103,8 @@ function activeAssistant(route, navigation, detail) {
   const location = localLocation(route, navigation, membership)
   if (!location || !workingChat(route, checkout, summary)) return undefined
   if (!workingChat(route, checkout, session)) return undefined
-  if (!establishedAgent(summary, session, navigation.sessions)) return undefined
+  if (!consistentFork(summary, session) || !establishedAgent(summary, session, navigation.sessions))
+    return undefined
 
   const assistant = generatingAssistant(detail)
   if (!assistant || !sameStart(assistant, summary, session)) return undefined
@@ -174,7 +176,13 @@ function localLocation(route, navigation, { project, pane, checkout }) {
   const alias = (row) =>
     row !== location && (sameId(row?.id, location.id) || sameId(row?.serverId, route.serverId))
   if (project.locations.some(alias)) return undefined
-  if (![project, location, workspace, pane, checkout].every(ordinary)) return undefined
+  if (
+    ![project, location, workspace, pane, checkout].every(
+      (row) =>
+        ordinary(row) && row.forkedFromAgentId == null && row.forkedFromAgentMachineId == null
+    )
+  )
+    return undefined
   return location
 }
 
@@ -185,7 +193,6 @@ function ordinary(row) {
   if (!off(row.isArchived) || row.archivedAt != null || !off(row.isDetached)) return false
   if (row.createdBy !== undefined && row.createdBy !== "user") return false
   if (row.createdByAgentId != null || row.createdByAgentMachineId != null) return false
-  if (row.forkedFromAgentId != null || row.forkedFromAgentMachineId != null) return false
   if (!off(row.isBot) || row.botId != null || row.latestBotMessage != null) return false
   if (!off(row.isRunner) || !off(row.isSandbox) || row.sandboxId != null) return false
   if (row.labels === undefined) return true
@@ -320,6 +327,7 @@ function fingerprint(route, { project, checkout, pane, summary }, location, conf
     worktree: [checkout.worktreeId, checkout.worktreeName],
     pane: [pane.id, pane.createdAt],
     session: [summary.id, summary.createdAt, summary.agentSessionId, summary.harnessId],
+    forkedFrom: summary.forkedFromAgentId,
     configuration,
     turn: [item.turnId, item.id, item.sequence, item.createdAt, item.startedAt]
   }

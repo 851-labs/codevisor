@@ -45,6 +45,7 @@ fn dialog_allows(menu: Menu, m: Msg) -> bool {
         .BotEditor => bot_form_allows(m)
         .AddProject => m is .ProjectSetup || m is .Repository || (!(m is .Commands) && command_allows(m))
         .Changes => m is .Changes || m is .Dismiss || m is .ResizePanels || m is .Poll || m is .ClearFenceCopy || m is .ClearHighlight
+        .Fork => m is .ConfirmFork || m is .Dismiss || m is .ResizePanels || m is .Poll || m is .ClearFenceCopy || m is .ClearHighlight
         .Conflict => m is .ReviewFile || m is .Dismiss || m is .ResizePanels || m is .Poll || m is .ClearFenceCopy || m is .ClearHighlight
         .Archive => archive_allows(m)
         .Rename => rename_allows(m)
@@ -202,6 +203,7 @@ priv fn run_command(mut s: State, item: CommandChoice, origin: ui.Id, mut cmds: 
         .Rename => begin_rename(mut s, item.owner, origin, mut cmds)
         .Archive { archived } => begin_archive(mut s, item.owner, archived, origin, mut cmds)
         .Pin { pinned } => change_pin(mut s, item.owner, pinned)
+        .ForkChat => begin_fork(mut s, item.owner, mut cmds)
         .AgentModes => open_agent_modes(mut s, item.owner)
         .StartGoal => goal_action(mut s, s.generation, item.owner, .Edit, mut cmds)
         .NewChat => show_composer(mut s, mut cmds)

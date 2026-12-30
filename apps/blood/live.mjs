@@ -4,6 +4,7 @@ import { projectSkills } from "./composer-skills.mjs"
 import { configActions } from "./config-actions.mjs"
 import { verifiedSession } from "./conversation.mjs"
 import { Delivery } from "./delivery.mjs"
+import { forkActions } from "./fork-chat.mjs"
 import { goalActions } from "./goal-actions.mjs"
 import { checkSavedConfiguration } from "./launch-config.mjs"
 import { launchProjects } from "./launch-project.mjs"
@@ -109,6 +110,53 @@ export function liveActions({
   const archive = archiveOptions
     ? workspaceArchive({ ...archiveOptions, info, navigation, get, replace })
     : undefined
+  function register(plan, listing) {
+    const fresh = projectNavigation(info, listing)
+    const route = fresh.routes.get(plan.session)
+    const order = activeOrder(fresh, plan.workspace, listing)
+    const index = order.findIndex((w) => w.id === plan.workspace)
+    const workspace = order[index]
+    if (
+      !route ||
+      !workspace ||
+      route.workspaceId !== plan.workspace ||
+      route.projectId !== plan.project ||
+      route.root !== plan.path ||
+      route.pane !== plan.session ||
+      route.serverId !== server ||
+      routes.has(plan.session)
+    )
+      throw new Error("Unverified chat")
+    if (plan.side) {
+      const side = workspace.tabs.find((tab) => tab.id === plan.session)
+      if (!side || !listed.has(workspace.id) || workspace.home?.id !== plan.main)
+        throw new Error("Side chat changed")
+      const combined = new Map(routes).set(route.id, route)
+      inspector.register([workspace], combined)
+      if (!side.folder || workspace.home.folder !== side.folder)
+        throw new Error("Unexpected side chat folder")
+      routes.set(route.id, route)
+      owners.set(route, { side: plan.side, worktree: plan.worktree })
+      return {
+        route,
+        side,
+        confirm() {
+          sidebar?.register(workspace, listing)
+          archive?.register(workspace, listing)
+        },
+        cancel() {
+          if (routes.get(route.id) === route) routes.delete(route.id)
+          owners.delete(route)
+        }
+      }
+    }
+    if (workspace.home?.id !== plan.session || listed.has(workspace.id))
+      throw new Error("Unexpected workspace")
+    const entry = { ...workspace, tabs: [] }
+    routes.set(route.id, route)
+    registerActive(entry, listing)
+    return { route, workspace: entry, before: order[index + 1]?.id }
+  }
   const launcher = new Launcher({
     sides,
     server,
@@ -118,53 +166,7 @@ export function liveActions({
     files,
     delivery,
     projects: folders ?? launchProjects(view.projects, server, navigation),
-    register(plan, listing) {
-      const fresh = projectNavigation(info, listing)
-      const route = fresh.routes.get(plan.session)
-      const order = activeOrder(fresh, plan.workspace, listing)
-      const index = order.findIndex((w) => w.id === plan.workspace)
-      const workspace = order[index]
-      if (
-        !route ||
-        !workspace ||
-        route.workspaceId !== plan.workspace ||
-        route.projectId !== plan.project ||
-        route.root !== plan.path ||
-        route.pane !== plan.session ||
-        route.serverId !== server ||
-        routes.has(plan.session)
-      )
-        throw new Error("Unverified chat")
-      if (plan.side) {
-        const side = workspace.tabs.find((tab) => tab.id === plan.session)
-        if (!side || !listed.has(workspace.id) || workspace.home?.id !== plan.main)
-          throw new Error("Side chat changed")
-        const combined = new Map(routes).set(route.id, route)
-        inspector.register([workspace], combined)
-        if (!side.folder || workspace.home.folder !== side.folder)
-          throw new Error("Unexpected side chat folder")
-        routes.set(route.id, route)
-        owners.set(route, { side: plan.side, worktree: plan.worktree })
-        return {
-          route,
-          side,
-          confirm() {
-            sidebar?.register(workspace, listing)
-            archive?.register(workspace, listing)
-          },
-          cancel() {
-            if (routes.get(route.id) === route) routes.delete(route.id)
-            owners.delete(route)
-          }
-        }
-      }
-      if (workspace.home?.id !== plan.session || listed.has(workspace.id))
-        throw new Error("Unexpected workspace")
-      const entry = { ...workspace, tabs: [] }
-      routes.set(route.id, route)
-      registerActive(entry, listing)
-      return { route, workspace: entry, before: order[index + 1]?.id }
-    }
+    register
   })
   registry.bind(archive, launcher)
   view.launch = launcher.ticket
@@ -175,6 +177,16 @@ export function liveActions({
     questions,
     queue,
     archive: archive?.change,
+    forks: forkActions({
+      routes,
+      delivery,
+      check,
+      verify,
+      checkedChat,
+      write,
+      project: (listing) => projectNavigation(info, listing),
+      register
+    }),
     goals: goalActions({ routes, delivery, check, verify, write, get }),
     config: configActions({ routes, delivery, check, verify, write, get }),
     stops: stopActions({ routes, delivery, check, verify, write }),

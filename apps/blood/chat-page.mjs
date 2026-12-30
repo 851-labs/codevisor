@@ -53,6 +53,7 @@ export async function chatPage(
     if (queue && queue.length < queueLimit && queue.length === (prompts.prompts?.length ?? 0)) {
       Object.assign(fields, delivery.offers(route, listing, page, queue))
     }
+    Object.assign(fields, actions.forks?.offer(route, listing, page, queue, fields.ticket))
     Object.assign(fields, actions.goals?.offer(route, listing, page, queue, fields.ticket))
     const receipts = delivery.receipts(route, page)
     if (receipts.length) prompts.receipts = receipts

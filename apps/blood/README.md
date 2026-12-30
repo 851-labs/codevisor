@@ -329,6 +329,8 @@ In an idle Codex or Claude Code chat with a verified current mode, choose **Chan
 
 When the current model offers Persistent reasoning, select `/persistent` in an empty chat draft to turn it on or off. Blood restores the prior effort for this chat and model when available. The command changes one setting without sending a prompt.
 
+If the agent supports forking, choose **Fork Chat…** in the command palette or select `/fork` in an empty composer. Confirm to copy the current conversation to a new workspace. Both workspaces use the same files. Your original draft stays in the first chat. If Blood can’t verify the new workspace, check the sidebar before trying again. A **Chat forked** divider marks where the conversations diverge.
+
 When the agent advertises compaction, type `/compact` in an empty draft without attachments. Select the command and choose Send. A **Context compacted** marker appears when the server confirms completion.
 
 In an interactive local chat, type a follow-up while the agent is working. Return and the send button steer the current turn when the selected harness has advertised support for the current account. Otherwise they queue the message. Press ⌘Return to queue explicitly. Blood uses the capabilities from model discovery without starting a probe when you open a conversation.

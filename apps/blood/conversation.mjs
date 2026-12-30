@@ -1,6 +1,12 @@
 import { detailKey } from "./activity.mjs"
 import { sessionOptions } from "./conversation-model.mjs"
-import { completedCompaction, completeResource, publicSource } from "./conversation-visibility.mjs"
+import {
+  completedCompaction,
+  completeResource,
+  forkMarker,
+  publicSource,
+  userFork
+} from "./conversation-visibility.mjs"
 import { ambiguousLinks, answerLabels, linkLabels } from "./markdown-links.mjs"
 import { createQuoteBinder, hasHiddenTag, isMessageUuid, quotedPrompt } from "./quote-tags.mjs"
 import { validAttachments } from "./upload-rules.mjs"
@@ -167,6 +173,15 @@ function wireSize(value) {
 
 function settledRow(page, index, mode, budget, positions, body) {
   const item = page.items[index]
+  if (
+    item.origin === "fork" &&
+    userFork(page.session) &&
+    forkMarker(item) &&
+    publicSnapshot(page, index)
+  ) {
+    const line = { user: false, notice: true, forked: true, text: "Chat forked" }
+    return { item, line, quotes: [] }
+  }
   if (completedCompaction(item) && publicSnapshot(page, index)) {
     const line = { user: false, notice: true, compacted: true, text: "Context compacted" }
     return { item, line, quotes: [] }

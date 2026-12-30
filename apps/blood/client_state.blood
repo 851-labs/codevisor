@@ -5,6 +5,7 @@ struct State {
     windows_caption: bool = false
     reduce_transparency: bool = false
     demonstration: bool = false
+    fork_dialog: Option<ForkDialog> = .None
     config_job: Option<ConfigJob> = .None
     goal_form: GoalForm = GoalForm {}
     goal_job: Option<GoalJob> = .None

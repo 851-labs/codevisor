@@ -1,4 +1,44 @@
-import { timestamp } from "./records.mjs"
+import { timestamp, validId } from "./records.mjs"
+
+export function userFork(session) {
+  const { forkedFromAgentId: parent, forkedFromAgentMachineId: machine } = session
+  return (
+    validId(parent) &&
+    validId(session.id) &&
+    parent.toLowerCase() !== session.id.toLowerCase() &&
+    machine === session.serverId &&
+    validId(machine) &&
+    session.createdBy === "user"
+  )
+}
+
+export function forkMarker(item) {
+  const { origin, ...row } = item
+  return (
+    origin === "fork" &&
+    row.role === "user" &&
+    row.hasDetails === false &&
+    row.isGenerating === false &&
+    row.createdAt === row.updatedAt &&
+    timestamp(row.createdAt) &&
+    typeof row.text === "string" &&
+    row.text.startsWith("Forked from ") &&
+    completeResource(row) &&
+    row.initiatedBy == null &&
+    row.messageId == null &&
+    row.phase == null &&
+    row.turnId == null &&
+    row.stopReason == null &&
+    row.stopKind == null &&
+    row.retryable == null &&
+    row.attachments == null &&
+    row.interactions == null &&
+    row.setupRequests == null &&
+    row.pluginSetups == null &&
+    row.planDocument == null &&
+    publicSource(row, "user")
+  )
+}
 
 export function completedCompaction(item) {
   if (item?.compaction !== "completed" || item.role !== "assistant" || item.text !== "")

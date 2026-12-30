@@ -77,6 +77,7 @@ fn dismiss_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.menu == .Updates { dismiss_updates(mut s, mut cmds); return }
     if s.menu == .Rename { dismiss_rename(mut s, mut cmds); return }
     if s.menu == .GoToLine { dismiss_line(mut s, mut cmds); return }
+    if s.menu == .Fork { dismiss_fork(mut s, mut cmds); return }
     if s.menu == .Archive { dismiss_archive(mut s, mut cmds); return }
     if s.menu == .Commands { dismiss_commands(mut s, mut cmds); return }
     if s.menu == .Harnesses {

@@ -1,0 +1,170 @@
+namespace codevisor
+
+@derive(std.Json) struct ForkRequest {
+    session: str
+    ticket: str
+}
+
+@derive(Copy, Eq) enum ForkPhase { Review, Queued, Pending, Changed, Unconfirmed }
+
+struct ForkDialog {
+    generation: u64
+    request: ForkRequest
+    phase: ForkPhase = .Review
+}
+
+fn fork_busy(s: State) -> bool {
+    s.fork_dialog is .Some(f) && (f.phase == .Queued || f.phase == .Pending)
+}
+
+fn append_fork_command(ticket: str, mut skills: Vec<ComposerSkill>) {
+    if ticket.is_empty() { return }
+    for item in skills { if item.invocation == "/fork" { return } }
+    skills.push(ComposerSkill {
+        name: "fork", invocation: "/fork", source: "Chat", command: true
+        hint: "Continue this conversation in a new workspace."
+    })
+}
+
+priv fn can_fork(s: State, ticket: str) -> bool {
+    if ticket.is_empty() || s.bots || s.demonstration || browsing(s) || s.reader.superseded || s.reader.history_cursor > 0 { return false }
+    if s.tab is .Some || s.drawer != .Closed || s.preediting || showing_picture(s) || saving_workspace(s) { return false }
+    if s.config_job is .Some || s.goal_job is .Some || s.stop_job is .Some || s.queue_job is .Some || s.flight is .Some ||
+        s.answer is .Some || busy_start(s) || !s.goal_form.ticket.is_empty() { return false }
+    let .Some(i) = s.active_draft else { return false }
+    if !editable(s, .Some(i), .None) || s.drafts[i].editing is .Some || s.drafts[i].delivery is .Some { return false }
+    let .Some(page) = s.reader.reply else { return false }
+    if page.agent_modes is .Some || page.fork_ticket != ticket || page.ticket.is_empty() || page.updating() || page.question is .Some { return false }
+    let .Some(w) = s.workspace else { return false }
+    w < s.navigation.workspaces.len() && s.navigation.workspaces[w].home is .Some(home) && home.id == page.route
+}
+
+fn fork_command(s: State, mut items: Vec<CommandChoice>) {
+    let .Some(page) = s.reader.reply else { return }
+    if !can_fork(s, page.fork_ticket) { return }
+    items.push(CommandChoice {
+        group: "Chat", title: "Fork Chat…", alias: "/fork continue conversation", glyph: "arrow.triangle.branch"
+        target: .ForkChat, route: page.route.clone(), owner: page.fork_ticket.clone()
+    })
+}
+
+priv fn fork_cancel() -> ui.Id {
+    ui.key("root").child("fork").child("sheet").child("actions").child("cancel")
+}
+
+fn begin_fork(mut s: State, ticket: str, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || s.fork_dialog is .Some || !can_fork(s, ticket) { return }
+    let request = ForkRequest { session: s.reader.wanted.clone(), ticket: ticket.clone() }
+    s.fork_dialog = .Some(ForkDialog { generation: s.generation, request: move request })
+    s.menu = .Fork
+    cmds.focus(fork_cancel())
+}
+
+fn choose_fork(mut s: State, index: u64, caret: u64, mut cmds: ui.Cmds<Msg>) {
+    let .Some(page) = s.reader.reply else { return }
+    if s.active_draft != .Some(index) || s.drafts[index].field.value().len() != caret ||
+        !s.drafts[index].field.files.is_empty() { return }
+    let ticket = page.fork_ticket.clone()
+    begin_fork(mut s, ticket, mut cmds)
+    if s.menu != .Fork { return }
+    s.drafts[index].field.apply(.Replace { selection: ui.doc.Selection { anchor: 0, caret }, text: "" })
+    s.drafts[index].skills = .None
+}
+
+fn dismiss_fork(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Fork || fork_busy(s) { return }
+    s.menu = .Closed
+    s.fork_dialog = .None
+    focus_edit(mut cmds, draft_id(s.active_draft))
+}
+
+priv fn ForkDialog.current(dialog: ForkDialog, s: State) -> bool {
+    s.menu == .Fork && dialog.generation == s.generation && dialog.request.session == s.reader.wanted && can_fork(s, dialog.request.ticket)
+}
+
+fn confirm_fork(mut s: State, ticket: str) {
+    let .Some(dialog) = std.mem.replace(mut s.fork_dialog, .None) else { return }
+    if dialog.phase == .Review && dialog.request.ticket == ticket {
+        dialog.phase = if dialog.current(s) { .Queued } else { .Changed }
+    }
+    s.fork_dialog = .Some(move dialog)
+}
+
+fn start_fork(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) -> bool {
+    if !(s.fork_dialog is .Some(f) && f.phase == .Queued) { return false }
+    let .Some(dialog) = std.mem.replace(mut s.fork_dialog, .None) else { return false }
+    let json = std.json.encode<ForkRequest>(dialog.request)
+    if dialog.current(s) && requests.try_send("@fork:${json}") is .Ok {
+        dialog.phase = .Pending
+        cmds.after(std.time.millis(32), .Poll)
+    } else {
+        dialog.phase = .Changed
+        cmds.focus(fork_cancel())
+    }
+    s.fork_dialog = .Some(move dialog)
+    fork_busy(s)
+}
+
+fn drain_fork(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    if !(s.fork_dialog is .Some(f) && f.phase == .Pending) { return false }
+    if !tick { return true }
+    let .Ok(reply) = replies.try_recv() else {
+        cmds.after(std.time.millis(32), .Poll)
+        return true
+    }
+    let .Some(dialog) = std.mem.replace(mut s.fork_dialog, .None) else { return false }
+    if s.menu != .Fork { return false }
+    if reply.ok && reply.route == "@fork" && reply.ticket == dialog.request.ticket && dialog.current(s) &&
+        reply.workspace is .Some(row) && !row.archived && !row.id.is_empty() && row.home is .Some(home) &&
+        !home.id.is_empty() && home.kind == "chat" && unclaimed(s, row.id, home.id) {
+        let index = insert_workspace(mut s, row, reply.before)
+        show_workspace(mut s, index, .None)
+        return false
+    }
+    dialog.phase = if reply.route == "@fork" && !reply.ok && reply.reason == "changed" { .Changed } else { .Unconfirmed }
+    s.fork_dialog = .Some(move dialog)
+    s.reader.refresh = true
+    cmds.focus(fork_cancel())
+    false
+}
+
+fn fork_alert(s: State, mut v: ui.View<Msg>) {
+    let .Some(dialog) = s.fork_dialog else { return }
+    let busy = fork_busy(s)
+    let (title, text) = match dialog.phase {
+        .Review => ("Fork this chat?", "A new workspace will start with a copy of this conversation. Both workspaces use the same files. Your draft stays here.")
+        .Changed => ("Chat changed", "No fork was requested. Review the conversation before trying again.")
+        .Unconfirmed => ("Couldn’t confirm the fork", "Check your workspaces before trying again. The new chat may already exist.")
+        .Queued | .Pending => ("Forking chat…", "Waiting for the new workspace.")
+    }
+    let backdrop = alert_backdrop(s.colors, mut v)
+    let width = std.num.min(356.0, v.width() - 32.0)
+    let panel = alert_panel(s.colors, 0.0, mut v)
+    panel.w = .Fixed(width)
+    panel.h = .Hug
+    let font = ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
+    let rows = prompt_rows(mut v, text, font, width - panel.pad.left - panel.pad.right - 8.0)
+    v.col("fork", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: backdrop }) { mut v =>
+        if !busy {
+            v.key(.Escape, ui.Mods {}, .Dismiss)
+            v.key(.Enter, ui.Mods {}, .Dismiss)
+            v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Dismiss)
+        }
+        v.col("sheet", panel) { mut v =>
+            v.describe_dialog()
+            pane_name(mut v, title)
+            alert_title(s.colors, title, mut v)
+            alert_explanation(s.colors, text, rows, font, mut v)
+            if !busy {
+                v.row("actions", ui.Box { h: .Fixed(ALERT_ACTION_HEIGHT), gap: 6.0, align: .Center }) { mut v =>
+                    let review = dialog.phase == .Review
+                    alert_button(s.colors, "cancel", if review { "Cancel" } else { "Done" }, .Default, .Dismiss, mut v)
+                    if review {
+                        let msg = Msg.ConfirmFork { ticket: dialog.request.ticket.clone() }
+                        alert_button(s.colors, "confirm", "Fork Chat", .Cancel, move msg, mut v)
+                    }
+                }
+            }
+        }
+    }
+}

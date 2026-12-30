@@ -4,6 +4,7 @@ namespace codevisor
     user: bool
     notice: bool = false
     compacted: bool = false
+    forked: bool = false
     streaming: bool = false
     position: u64 = std.u64.MAX
     seconds: i64 = -1
@@ -86,6 +87,7 @@ namespace codevisor
     ticket: str = ""
     config: Option<ChatConfig> = .None
     agent_modes: Option<AgentModes> = .None
+    fork_ticket: str = ""
     goal_ticket: str = ""
     goal: Option<ChatGoal> = .None
     stop_ticket: str = ""

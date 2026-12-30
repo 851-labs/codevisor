@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 
-import { completedCompaction } from "./conversation-visibility.mjs"
+import { completedCompaction, forkMarker } from "./conversation-visibility.mjs"
 import { timestamp as isoTimestamp, validId } from "./records.mjs"
 
 export function settledTranscript(detail) {
@@ -16,7 +16,13 @@ export function settledTranscript(detail) {
     ids.add(item.id.toLowerCase())
     previous = item.sequence
   }
-  return terminalAssistant(items.at(-1), items.at(-2))
+  let index = items.length - 1
+  while (index > 0 && items[index].origin === "fork") {
+    if (!forkMarker(items[index]) || items[index].sequence !== items[index - 1].sequence + 1)
+      return false
+    index--
+  }
+  return terminalAssistant(items[index], items[index - 1])
 }
 
 function all(rows, predicate) {

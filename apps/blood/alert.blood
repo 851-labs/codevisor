@@ -55,6 +55,16 @@ fn alert_button(colors: Palette, key: str, title: str, action: AlertAction, move
     if !enabled { v.describe(ui.DISABLED, "") }
 }
 
+fn alert_explanation(colors: Palette, text: str, rows: Vec<Run>, font: ui.Font, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { font, color: .Some(ink(colors.body)) })
+    v.col("message", ui.Box {}) { mut v =>
+        for i in 0..rows.len() {
+            let line = text[rows[i].start..rows[i].end]
+            v.text_box("line-${i}", line, .Fill, .Fixed(16.0), style)
+        }
+    }
+}
+
 struct InputAlert {
     key: str
     title: str

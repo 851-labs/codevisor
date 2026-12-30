@@ -7,6 +7,7 @@ enum Msg {
     Queue { target: QueueTarget, operation: QueueOperation }
     Question { action: QuestionAction }
     TurnQuestion { ticket: str, page: u64, generation: u64, revision: u64 }
+    ConfirmFork { ticket: str }
     AgentMode { generation: u64, token: str, action: AgentModeAction }
     Goal { generation: u64, ticket: str, action: GoalAction }
     StopTurn { route: str, ticket: str, generation: u64 }
@@ -133,6 +134,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .TurnQuestion { ticket, page, generation, revision } => if generation == s.generation {
             turn_question(mut s, ticket, page, revision, mut cmds)
         }
+        .ConfirmFork { ticket } => confirm_fork(mut s, ticket)
         .AgentMode { generation, token, action } => agent_mode_action(mut s, generation, token, move action, mut cmds)
         .Goal { generation, ticket, action } => goal_action(mut s, generation, ticket, move action, mut cmds)
         .StopTurn { route, ticket, generation } => {
@@ -358,6 +360,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         if s.menu == .AddProject { project_sheet(s, mut v) }
         if s.menu == .Rename { rename_dialog(s, mut v) }
         if s.menu == .GoToLine { line_dialog(s, mut v) }
+        if s.menu == .Fork { fork_alert(s, mut v) }
         if s.menu == .Archive { archive_alert(s, mut v) }
         if s.menu == .Updates { updates_dialog(s, mut v) }
         if s.menu == .Changes { change_sheet(s, mut v) }
