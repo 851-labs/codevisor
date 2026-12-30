@@ -86,13 +86,19 @@ function canonicalPutTarget(input, url, prefix) {
   )
     return true
   const path = url.searchParams.get("path")
-  if (!path?.startsWith("/")) return false
+  if (
+    !path?.startsWith("/") ||
+    path === "/" ||
+    /[\\\p{Cc}]/u.test(path) ||
+    resolvePath(path) !== path
+  )
+    return false
+  if (input === prefix + "fs/document?" + new URLSearchParams({ path })) return true
 
   return (
-    path !== "/" &&
-    !/[\\\p{Cc}]/u.test(path) &&
-    resolvePath(path) === path &&
-    input === prefix + "fs/document?" + new URLSearchParams({ path })
+    !/[\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(path) &&
+    !path.split("/").some((part) => part.toLowerCase() === ".git") &&
+    input === prefix + "fs/file?" + new URLSearchParams({ path, conflict: "keepBoth" })
   )
 }
 

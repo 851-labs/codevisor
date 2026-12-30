@@ -1,0 +1,68 @@
+namespace codevisor
+
+fn import_button(s: State, target: EntryTarget, enabled: bool, mut v: ui.View<Msg>) {
+    let choice = import_target(s, target.parent, target.compact)
+    let button = IconButton {
+        title: "Import Files and Folders…", glyph: "square.and.arrow.down", face: 13.0, side: 16.0
+        color: s.colors.muted, enabled: enabled && accepts_import(s)
+    }
+    icon_button(mut v, "import", button, import_message(.Choose { target: move choice }))
+}
+
+priv fn import_prompt(editor: EntryEditor) -> (str, str) {
+    let job = editor.importing
+    let count = if job.count == 1 { "1 item copied." } else { "${job.count} items copied." }
+    if editor.phase == .Queued || editor.phase == .Saving {
+        if job.cancel { return ("Stopping import…", "Copies already made will stay in the folder.") }
+        if job.count == 0 {
+            let title = if job.selected > 1 { "Importing ${job.selected} items…" } else { "Importing…" }
+            return (move title, "Items with the same name will be kept as separate copies.")
+        }
+        return ("Importing…", count.clone())
+    }
+    if editor.status == "unconfirmed" {
+        return ("Check the destination folder", "$count An interrupted copy may also be present. Refresh Files before trying again.")
+    }
+    if editor.status == "limit" {
+        return ("Too many items", "Choose up to 64 files or folders at a time.")
+    }
+    if editor.status == "invalid" {
+        return ("Couldn’t import these items", "Choose local files or folders without links. Each file must be 500 MiB or smaller.")
+    }
+    if editor.status == "empty" {
+        return ("Nothing to import", "Blood skips Git metadata and Finder display settings.")
+    }
+    if editor.status == "blocked" {
+        return ("Couldn’t start the import", "Check your selection and folder permissions, then try again.")
+    }
+    ("Folder changed", "Check the destination in Files before trying again.")
+}
+
+fn import_dialog(s: State, mut v: ui.View<Msg>) {
+    let busy = entry_queued(s)
+    let job = s.entry_editor.importing
+    let (title, body) = import_prompt(s.entry_editor)
+    let backdrop = alert_backdrop(s.colors, mut v)
+    let width = std.num.min(368.0, v.width() - 32.0)
+    let panel = alert_panel(s.colors, 0.0, mut v)
+    panel.w = .Fixed(width)
+    panel.h = .Hug
+    let font = ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
+    let rows = prompt_rows(mut v, body, font, width - panel.pad.left - panel.pad.right - 8.0)
+    v.col("import", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: backdrop }) { mut v =>
+        let command = if busy { import_message(.Cancel { ticket: job.ticket }) } else { Msg.Dismiss }
+        v.key(.Escape, ui.Mods {}, command.clone())
+        if !busy { v.key(.Enter, ui.Mods {}, .Dismiss) }
+        v.col("sheet", panel) { mut v =>
+            v.describe_dialog()
+            pane_name(mut v, title)
+            alert_title(s.colors, title, mut v)
+            alert_explanation(s.colors, body, rows, font, mut v)
+            if !busy || !job.cancel {
+                v.row("actions", ui.Box { h: .Fixed(ALERT_ACTION_HEIGHT), align: .Center }) { mut v =>
+                    alert_button(s.colors, "end", if busy { "Cancel" } else { "Done" }, .Default, command.clone(), mut v)
+                }
+            }
+        }
+    }
+}

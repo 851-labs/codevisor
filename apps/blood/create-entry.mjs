@@ -4,6 +4,7 @@ import { dirname, isAbsolute, resolve, sep } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 
 import { projectDetails } from "./details.mjs"
+import { importSelection, sourcePaths } from "./import-entries.mjs"
 import { validId } from "./records.mjs"
 import { entryIdentity, listedChildren, renameEntry } from "./rename-entry.mjs"
 import { activeOwner, followPanes, registeredMoves } from "./rename-panes.mjs"
@@ -18,15 +19,26 @@ const createEntry = {
   prepare: creation
 }
 const tree = /^tree:\d{1,4}$/
+const importFields = ["ticket", "root", "parent", "key", "paths"]
 const limit = 4096
 const maxNameBytes = 255
 const emptyVersion = hash("sha256", "")
 
-export function createEntries({ inspector, info, routes, get, write, verifyTab, recycle }) {
+export function createEntries({
+  inspector,
+  info,
+  routes,
+  get,
+  write,
+  verifyTab,
+  recycle,
+  upload,
+  stopped
+}) {
   const offered = new Map()
   const trash = trashEntries({ inspector, info, routes, get, verifyTab, recycle, offered })
   const dispatched = new Set()
-  const active = new Set()
+  const active = new Map()
   const receipts = new WeakMap()
 
   function register(id, parent, children) {
@@ -56,11 +68,15 @@ export function createEntries({ inspector, info, routes, get, write, verifyTab, 
   }
 
   function current(parent) {
-    if (!validSource(info, parent.source)) return false
-    const source = routes.get(parent.source.id)
-    verifyTab(parent.source, source)
-    verifyTab(source, parent.source)
-    return parent.current()
+    try {
+      if (!validSource(info, parent.source)) return false
+      const source = routes.get(parent.source.id)
+      verifyTab(parent.source, source)
+      verifyTab(source, parent.source)
+      return parent.current()
+    } catch {
+      return false
+    }
   }
 
   function owner(request, parent, operation, navigation, following) {
@@ -79,7 +95,7 @@ export function createEntries({ inspector, info, routes, get, write, verifyTab, 
         scope.sessionCreated = source.createdAt
       }
       projectDetails(scope, navigation)
-      const identity = ownership(navigation, result, source, operation.paths)
+      const identity = ownership(navigation, result, source, operation)
       if (!identity || !current(parent)) return undefined
       if (operation.move && !following) {
         const moves = registeredMoves({ info, routes }, source, navigation, operation.paths)
@@ -92,6 +108,83 @@ export function createEntries({ inspector, info, routes, get, write, verifyTab, 
     }
   }
 
+  function used(ticket) {
+    return dispatched.has(ticket) || active.has(ticket)
+  }
+
+  function busy(paths) {
+    for (const pending of active.values()) {
+      if (pending.some((path) => overlaps(path, paths))) return true
+    }
+    return false
+  }
+
+  function dispatch(ticket) {
+    dispatched.add(ticket)
+    if (dispatched.size > limit) dispatched.delete(dispatched.values().next().value)
+  }
+
+  function destination(request) {
+    const parent = offered.get(request.parent)
+    if (parent?.key === request.key && parent.root === request.root) return parent
+    return undefined
+  }
+
+  async function importEntries(input, cancelled, progress, signal) {
+    let ticket = 0
+    const result = (status, count = 0) => ({
+      route: "@import-entries",
+      ticket,
+      ok: status === "imported",
+      status,
+      count
+    })
+    try {
+      const request = readRequest(input, importFields)
+      ticket = request.ticket
+      if (!validRequest(request) || used(ticket) || !Array.isArray(request.paths))
+        return result("blocked")
+      if (typeof write !== "function" || typeof upload !== "function") return result("blocked")
+      const paths = sourcePaths(request.paths)
+      if (!paths) return result("invalid")
+      const parent = destination(request)
+      if (!parent || !current(parent)) return result("changed")
+      if (busy([parent.path])) return result("blocked")
+
+      const reservation = [parent.path]
+      active.set(ticket, reservation)
+      const release = () => {
+        if (active.get(ticket) === reservation) active.delete(ticket)
+      }
+      signal?.addEventListener("abort", release, { once: true })
+      try {
+        const outcome = await importSelection({
+          paths,
+          directory: parent.path,
+          upload,
+          progress,
+          cancelled: () => signal?.aborted || stopped?.() || cancelled?.(),
+          async identify(operation) {
+            return owner(request, parent, operation, await get("navigation"))
+          },
+          dispatch() {
+            if (signal?.aborted || active.get(ticket) !== reservation)
+              throw new Error("Import cancelled")
+            signal?.removeEventListener("abort", release)
+            dispatch(ticket)
+            parent.key = undefined
+          }
+        })
+        return result(outcome.status, outcome.count)
+      } finally {
+        signal?.removeEventListener("abort", release)
+        release()
+      }
+    } catch {
+      return result("blocked")
+    }
+  }
+
   async function edit(input, action) {
     const { route } = action
     let ticket = 0
@@ -99,27 +192,29 @@ export function createEntries({ inspector, info, routes, get, write, verifyTab, 
     try {
       const request = readRequest(input, action.fields)
       ticket = request.ticket
-      if (!validRequest(request) || !action.valid(request) || dispatched.has(ticket))
+      if (
+        !validRequest(request) ||
+        typeof request.name !== "string" ||
+        !action.valid(request) ||
+        used(ticket)
+      )
         return failure("blocked")
       if (!validName(request.name)) return failure("invalid")
 
-      const parent = offered.get(request.parent)
-      if (!parent || parent.key !== request.key || parent.root !== request.root)
-        return failure("changed")
+      const parent = destination(request)
+      if (!parent) return failure("changed")
       const operation = action.prepare(parent, request)
       if (operation.error) return failure(operation.error)
 
       const navigation = await get("navigation")
       const before = owner(request, parent, operation, navigation)
-      if (!before) return failure("changed")
-      const busy = [...active].some((path) => overlaps(path, operation.paths))
-      if (dispatched.has(ticket) || busy) return failure("blocked")
+      if (!before || parent.key !== request.key) return failure("changed")
+      if (used(ticket) || busy(operation.paths)) return failure("blocked")
       if (operation.ready?.() === false) return failure("changed")
       if (lstatSync(operation.target.path, { throwIfNoEntry: false })) return failure("conflict")
 
-      for (const path of operation.paths) active.add(path)
-      dispatched.add(ticket)
-      if (dispatched.size > limit) dispatched.delete(dispatched.values().next().value)
+      active.set(ticket, operation.paths)
+      dispatch(ticket)
       try {
         const result = await publish(request, parent, operation, before)
         if (result.error) return failure(result.error)
@@ -128,7 +223,7 @@ export function createEntries({ inspector, info, routes, get, write, verifyTab, 
         receipts.set(receipt, { parent, request, identity: result.identity })
         return receipt
       } finally {
-        for (const path of operation.paths) active.delete(path)
+        active.delete(ticket)
       }
     } catch {
       return failure("blocked")
@@ -184,6 +279,7 @@ export function createEntries({ inspector, info, routes, get, write, verifyTab, 
   return {
     offer,
     trash,
+    importEntries,
     grant(result) {
       const saved = receipts.get(result)
       if (!saved) return undefined
@@ -230,8 +326,7 @@ function validRequest(input) {
     tree.test(input.root) &&
     typeof input.parent === "string" &&
     tree.test(input.parent) &&
-    typeof input.key === "string" &&
-    typeof input.name === "string"
+    typeof input.key === "string"
   )
 }
 
@@ -272,13 +367,14 @@ function overlaps(root, paths) {
   })
 }
 
-function nestedOwner(navigation, source, paths) {
+function nestedOwner(navigation, source, operation) {
   const prefix = pathKey(source.root) + sep
   function claims(row, path) {
     if (row.serverId !== source.serverId || typeof path !== "string" || !isAbsolute(path))
       return false
     const root = resolve(path)
-    return pathKey(root).startsWith(prefix) && overlaps(root, paths)
+    if (!pathKey(root).startsWith(prefix)) return false
+    return overlaps(root, operation.paths) || operation.claimsCopy?.(root, pathKey)
   }
 
   return (
@@ -287,13 +383,13 @@ function nestedOwner(navigation, source, paths) {
   )
 }
 
-function ownership(navigation, { workspace, checkout }, source, paths) {
+function ownership(navigation, { workspace, checkout }, source, operation) {
   const project = navigation.projects.find((row) => row.id === source.projectId)
   const pane = navigation.panes.find((row) => row.id === source.pane)
   const rows = [project, workspace, checkout, pane]
   if (!source.path) rows.push(navigation.sessions.find((row) => row.id === source.id))
   if (!rows.every((row) => activeOwner(row, source))) return undefined
-  if (nestedOwner(navigation, source, paths)) return undefined
+  if (nestedOwner(navigation, source, operation)) return undefined
   return {
     projectCreated: project.createdAt,
     worktreeId: checkout.worktreeId,

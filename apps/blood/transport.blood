@@ -269,6 +269,11 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             SystemAppearance.file_panel_ended(host)
             scene.invalidate()
         }
+        if state.entry_editor.importing.choosing {
+            choose_import(mut state)
+            SystemAppearance.file_panel_ended(host)
+            scene.invalidate()
+        }
         let picker = state.attachments.batch is .Some(batch) && batch.choose
         let source = state.active_draft
         let generation = state.generation

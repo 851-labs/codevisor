@@ -1,0 +1,108 @@
+namespace codevisor
+
+priv fn landing_scene() -> SidebarTest {
+    let s = import_sample()
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn SidebarTest.import_event(mut app: SidebarTest, phase: u32, key: ui.Id) {
+    let frame = app.rect(key)
+    assert frame.w > 0.0 && frame.h > 0.0
+    let x = frame.x + frame.w * 0.5
+    let y = frame.y + frame.h * 0.5
+    let event = ui.engine.HostEvent {
+        kind: ui.engine.EV_DROP, mods: phase, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: 0u64
+    }
+    let item = ui.Parcel { kind: .Text, state: .Ready, source: "file:/samples/Color 🌸.md", name: "Color 🌸.md" }
+    app.scene.carry([move item])
+    let _ = ui.engine.dispatch_host_event_with(event, mut app.scene, mut app.state, draw, on)
+    app.redraw()
+}
+
+test "Finder imports onto a folder copy to that folder without staging a composer attachment" {
+    let app = landing_scene()
+    let row = tree_port("tree:1", false).child("tree:2")
+    app.import_event(ui.engine.DROP_OVER, row)
+    assert app.scene.drops.over == row
+    assert import_highlight(app.state, row)
+    assert !entry_queued(app.state)
+    app.import_event(ui.engine.DROP_LAND, row)
+    assert entry_queued(app.state) && app.state.menu == .NewEntry
+    assert app.state.entry_editor.importing.paths == ["/samples/Color 🌸.md"]
+    assert app.state.entry_editor.importing.target.folder == "tree:2"
+    assert app.state.attachments.batch is .None && app.state.attachments.cards.is_empty()
+    app.scene.input_with(mut app.state, .Key { key: .Escape }, draw, on)
+    assert app.state.entry_editor.importing.cancel
+}
+
+test "Finder imports on blank space and file rows copy into the containing directory" {
+    for id in ["blank", "preview:3"] {
+        let app = landing_scene()
+        let row = tree_port("tree:1", false).child(id)
+        app.import_event(ui.engine.DROP_OVER, row)
+        assert import_highlight(app.state, row)
+        app.import_event(ui.engine.DROP_LAND, row)
+        assert entry_queued(app.state)
+        assert app.state.entry_editor.importing.target.folder == "tree:1"
+        assert app.state.entry_editor.importing.target.key == "grant"
+    }
+}
+
+test "Finder imports expand a hovered folder after the delay and allow dropping onto its children" {
+    let app = landing_scene()
+    let port = tree_port("tree:1", false)
+    let row = port.child("tree:2")
+    app.import_event(ui.engine.DROP_OVER, row)
+    let first = app.scene.now_ns
+    app.scene.input_with(mut app.state, .Tick { now_ns: first + 699000000u64 }, draw, on)
+    assert app.state.files_panel.read.wanted.is_empty()
+    app.scene.input_with(mut app.state, .Tick { now_ns: first + 701000000u64 }, draw, on)
+    assert app.state.files_panel.read.wanted == "tree:2"
+    let leaf = Tab { id: "preview:7", title: "Green", kind: "file" }
+    app.state.files_panel.read.reply = .Some(Reply {
+        route: "tree:2", create_key: "child", ok: true, entries: [move leaf]
+    })
+    finish_files(mut app.state.files_panel)
+    assert app.state.files_panel.rows.len() == 3 && app.state.files_panel.rows[1].tab.id == "preview:7"
+    app.scene.invalidate()
+    app.redraw()
+    let next = port.child("preview:7")
+    app.import_event(ui.engine.DROP_OVER, next)
+    assert import_highlight(app.state, next) && !import_highlight(app.state, row)
+    app.import_event(ui.engine.DROP_LAND, next)
+    assert app.state.entry_editor.importing.target.folder == "tree:2"
+    assert app.state.entry_editor.importing.target.key == "child"
+}
+
+test "Finder imports never expand departed targets or act after a directory reload" {
+    let app = landing_scene()
+    let row = tree_port("tree:1", false).child("tree:2")
+    app.import_event(ui.engine.DROP_OVER, row)
+    app.import_event(ui.engine.DROP_LEAVE, row)
+    assert !import_highlight(app.state, row)
+    let later = app.scene.now_ns + 710000000u64
+    app.scene.input_with(mut app.state, .Tick { now_ns: later }, draw, on)
+    assert app.state.files_panel.read.wanted.is_empty()
+    app.import_event(ui.engine.DROP_OVER, row)
+    app.state.files_panel.create_key = "new grant"
+    app.scene.invalidate()
+    app.redraw()
+    app.import_event(ui.engine.DROP_LAND, row)
+    assert !entry_queued(app.state)
+}
+
+test "Finder imports require an external materialized selection and permission" {
+    let row = tree_port("tree:1", false).child("blank")
+    for extra in [ui.engine.DROP_PROMISED, ui.engine.DROP_OWN, 0u32] {
+        let app = landing_scene()
+        if extra == 0 { app.state.navigation.connection = "read-only"; app.scene.invalidate(); app.redraw() }
+        app.import_event(ui.engine.DROP_OVER | extra, row)
+        assert app.scene.drops.over.is_none()
+        assert app.state.files_panel.spring is .None
+        app.import_event(ui.engine.DROP_LAND | extra, row)
+        assert !entry_queued(app.state)
+    }
+}

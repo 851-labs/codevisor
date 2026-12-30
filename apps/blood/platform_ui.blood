@@ -3,6 +3,7 @@ namespace codevisor
 fn system_web_link(_address: str) -> bool needs { ui.desktop.Host } { false }
 
 fn file_drop_target(_s: State, mut _v: ui.View<Msg>) {}
+fn file_import_target(_s: State, _row: TreeRow, mut _v: ui.View<Msg>) {}
 
 fn client_palette(dark: bool) -> Palette { palette(dark) }
 

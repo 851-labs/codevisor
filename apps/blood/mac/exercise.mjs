@@ -7,6 +7,7 @@ import { crc32, deflateSync } from "node:zlib"
 
 import { mirrorTranscript, sessionId } from "../delivery-fixture.mjs"
 import { documentServer } from "../save-document-fixture.mjs"
+import { exerciseImport, importWrites } from "./exercise-import.mjs"
 import { exerciseSettings } from "./exercise-settings.mjs"
 import { terminalProbe } from "./exercise-terminal.mjs"
 
@@ -176,6 +177,7 @@ async function exerciseSession(stdin, reader, mode, fixture) {
   assert.equal(navigation.settings_write === true, mode === "interactive")
   await exerciseSettings(request, mode, fixture)
   await fixture.terminal(request, mode)
+  await exerciseImport(request, navigation, fixture)
 }
 
 async function exerciseDocument(request, mode, { path, tab, puts }) {
@@ -393,7 +395,7 @@ async function checkLongAnswer(request, detail, firstTicket) {
   assert.notEqual(completed.ticket, firstTicket)
 }
 
-function checkRequests({ files, prompts, requests, path }) {
+function checkRequests({ files, prompts, requests, path, root }) {
   assert.equal(files.length, 1)
   assert.equal(prompts.length, 1)
   assert.deepEqual(
@@ -403,7 +405,8 @@ function checkRequests({ files, prompts, requests, path }) {
       "POST /v1/sessions/" + sessionId + "/prompt",
       "PUT /v1/fs/document?" + new URLSearchParams({ path }),
       "PUT /v1/skills/review",
-      "POST /v1/terminals"
+      "POST /v1/terminals",
+      ...importWrites(root)
     ]
   )
   assert.deepEqual(

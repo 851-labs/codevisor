@@ -1,0 +1,163 @@
+namespace codevisor
+
+@derive(std.Json) struct FileImportRequest {
+    ticket: u64
+    root: str
+    parent: str
+    key: str
+    paths: Vec<str>
+}
+
+priv fn import_fail(mut s: State, status: str) {
+    s.entry_editor.importing.paths = []
+    s.entry_editor.importing.pending = ""
+    s.entry_editor.phase = .Failed
+    s.entry_editor.status = status.clone()
+}
+
+fn finish_import(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let target = s.entry_editor.importing.target.clone()
+    let reload = s.entry_editor.phase == .Saving || s.entry_editor.status == "unconfirmed" || s.entry_editor.status == "changed"
+    s.entry_editor = EntryEditor {}
+    s.menu = .Closed
+    if target.generation != s.generation || target.root != s.files_panel.root || active_section(s.files_panel) != .Files { return }
+    if !s.files_panel.visible {
+        if reload {
+            s.files_panel.loaded = false
+            s.files_panel.create_key = ""
+        }
+        return
+    }
+    let port = tree_port(target.root, target.compact)
+    if target.folder != target.root {
+        for i in 0..s.files_panel.rows.len() {
+            let row = s.files_panel.rows[i]
+            if row.tab.id != target.folder || row.tab.kind != "folder" { continue }
+            if reload {
+                if row.expanded { fold_import_folder(mut s.files_panel, i) }
+                want(mut s.files_panel, target.folder)
+            }
+            cmds.focus(port.child(target.folder))
+            return
+        }
+    }
+    if reload { reload_files(mut s.files_panel) }
+    cmds.focus(port.child("blank"))
+}
+
+priv fn fold_import_folder(mut p: FilesPanel, index: u64) {
+    let end = index + 1
+    while end < p.rows.len() && p.rows[end].depth > p.rows[index].depth { end += 1 }
+    fold_directory(mut p, index, end)
+}
+
+priv fn import_send(mut s: State, requests: std.sync.Channel<str>, route: str, move line: str, mut cmds: ui.Cmds<Msg>) {
+    if requests.try_send(move line) is .Ok {
+        s.entry_editor.importing.pending = route.clone()
+        s.entry_editor.phase = .Saving
+        cmds.after(std.time.millis(48), .Poll)
+    } else {
+        import_fail(mut s, if s.entry_editor.phase == .Queued { "blocked" } else { "unconfirmed" })
+    }
+}
+
+priv fn start_import(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>, loaded: str) {
+    let job = s.entry_editor.importing
+    if job.choosing { return }
+    if job.cancel {
+        s.entry_editor.phase = .Editing
+        finish_import(mut s, mut cmds)
+        return
+    }
+    if job.paths.is_empty() { import_fail(mut s, "invalid"); return }
+    if job.paths.len() > 64 { import_fail(mut s, "limit"); return }
+    if s.menu != .NewEntry || s.entry_serial != job.ticket || !import_current(s, job.target) {
+        import_fail(mut s, "changed")
+        return
+    }
+    let folder = job.target.folder.clone()
+    let key = if loaded.is_empty() { entry_key(s.files_panel, folder).to_owned() } else { loaded.clone() }
+    if key.is_empty() {
+        import_send(mut s, requests, folder, folder.clone(), mut cmds)
+        return
+    }
+    let request = FileImportRequest {
+        ticket: job.ticket, root: job.target.root.clone(), parent: move folder, key: move key, paths: job.paths.clone()
+    }
+    s.entry_editor.importing.selected = request.paths.len()
+    let data = std.json.encode<FileImportRequest>(request)
+    s.entry_editor.importing.paths = []
+    if data.len() > 131072 { import_fail(mut s, "limit"); return }
+    import_send(mut s, requests, "@import-entries", "@import-entries:$data", mut cmds)
+}
+
+fn import_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.entry_editor.phase == .Queued {
+        start_import(mut s, requests, mut cmds, "")
+        return
+    }
+    if !tick || s.entry_editor.phase != .Saving { return }
+    let .Ok(reply) = replies.try_recv() else {
+        cmds.after(std.time.millis(48), .Poll)
+        return
+    }
+    s.pulse.due = 0
+    let job = s.entry_editor.importing
+    let current = s.menu == .NewEntry && job.ticket == s.entry_serial && import_current(s, job.target)
+    if job.pending == job.target.folder {
+        if !current || !reply.ok || reply.route != job.pending || reply.create_key.is_empty() {
+            import_fail(mut s, "changed")
+            return
+        }
+        let key = reply.create_key.clone()
+        if s.files_panel.visible {
+            let route = reply.route.clone()
+            want(mut s.files_panel, route)
+            s.files_panel.read.reply = .Some(move reply)
+            finish_files(mut s.files_panel)
+        }
+        start_import(mut s, requests, mut cmds, key)
+        return
+    }
+    if reply.route != job.pending || reply.create_ticket != job.ticket || reply.import_count < job.count ||
+        reply.import_count > 2048 || reply.waiting && (!reply.ok || !reply.create_status.is_empty()) {
+        if job.pending == "@cancel-import" {
+            import_fail(mut s, "unconfirmed")
+            return
+        }
+        let ticket = job.ticket
+        s.entry_editor.importing.uncertain = true
+        s.entry_editor.importing.cancel = true
+        import_send(mut s, requests, "@cancel-import", "@cancel-import:$ticket", mut cmds)
+        return
+    }
+    let ticket = job.ticket
+    let stop = job.cancel || !current
+    s.entry_editor.importing.count = reply.import_count
+    if reply.waiting && reply.ok && reply.create_status.is_empty() {
+        let route = if stop { "@cancel-import" } else { "@import-progress" }
+        s.entry_editor.importing.cancel = stop
+        import_send(mut s, requests, route, "$route:$ticket", mut cmds)
+        return
+    }
+    if s.entry_editor.importing.uncertain {
+        import_fail(mut s, "unconfirmed")
+        return
+    }
+    if current && reply.ok && !reply.waiting && reply.create_status == "imported" && reply.import_count > 0 {
+        finish_import(mut s, mut cmds)
+        return
+    }
+    if current && !reply.ok && !reply.waiting && reply.import_count == 0 {
+        let status = reply.create_status
+        if status == "cancelled" && stop {
+            finish_import(mut s, mut cmds)
+            return
+        }
+        if status == "invalid" || status == "empty" || status == "blocked" || status == "changed" {
+            import_fail(mut s, status)
+            return
+        }
+    }
+    import_fail(mut s, "unconfirmed")
+}

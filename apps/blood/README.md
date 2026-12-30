@@ -193,6 +193,10 @@ Files reuses one temporary preview per workspace. On macOS its tab title is ital
 
 Use Up and Down to move the selection, Left and Right to navigate folders, Space to preview, and Command-O or Command-Down to keep a file open. Type a filename prefix to jump to it. Case folding applies to ASCII letters. Shift extends the selection and Command-click toggles individual files. Command-A selects all visible entries. Clicking below the list clears the selection.
 
+In interactive mode on Mac, drag items from Finder into Files or use **Import Files and Folders…**. Drop on a folder to copy into it, on a file to copy beside it, or below the list to copy into the workspace root. Hovering over a folder opens it. Blood keeps both copies when names match. Cancel stops remaining work. Check the folder after an interruption because a copy may already have been written.
+
+Choose up to 64 local items at once. A selection can contain up to 2,048 files and folders across 32 levels, with a limit of 500 MiB per file and 2 GiB total. Blood skips `.git` and `.DS_Store` and rejects symbolic links. Imported folders include other hidden files.
+
 In interactive Files, select a file or folder and press Return or click the pencil to rename it. Type over the selected name to keep the extension. Return confirms and Escape cancels. Open tabs and previews follow the rename, including files inside a renamed folder. Save or discard edits before changing the extension. On case-insensitive volumes, use an intermediate name to change just the capitalization.
 
 The server moves the entry and then updates each registered file tab. If verification fails, check Files and reopen the affected tabs before saving. Blood leaves edits in memory and never retries a move automatically.

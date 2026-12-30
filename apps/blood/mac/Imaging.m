@@ -1,6 +1,13 @@
 #import <Foundation/Foundation.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <math.h>
 #include <node_api.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 NSData *BloodDecode(NSData *input, NSUInteger maxWidth, NSUInteger maxHeight,
                     NSUInteger *width, NSUInteger *height);
@@ -162,6 +169,72 @@ static napi_value Recycle(napi_env env, napi_value *args) {
     return napi_get_boolean(env, BloodRecycle(data), &result) == napi_ok ? result : NULL;
 }
 
+static DIR *OpenImportFolder(int fd) {
+    struct stat source, opened;
+    if (fstat(fd, &source) || !S_ISDIR(source.st_mode)) return NULL;
+
+    int fresh = openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (fresh < 0) return NULL;
+    if (fstat(fresh, &opened) || source.st_dev != opened.st_dev || source.st_ino != opened.st_ino) {
+        close(fresh);
+        return NULL;
+    }
+
+    DIR *folder = fdopendir(fresh);
+    if (!folder) close(fresh);
+    return folder;
+}
+
+static bool OmittedFromBudget(const char *name) {
+    if (!strcmp(name, ".DS_Store")) return true;
+    return name[0] == '.' && (name[1] == 'g' || name[1] == 'G') &&
+           (name[2] == 'i' || name[2] == 'I') && (name[3] == 't' || name[3] == 'T') && !name[4];
+}
+
+static napi_value ReadImportFolder(napi_env env, DIR *folder) {
+    enum { MaxEntries = 2048, GitVariants = 8, FinderFiles = 1, DotEntries = 2 };
+    napi_value names;
+    if (napi_create_array(env, &names) != napi_ok) return NULL;
+
+    uint32_t count = 0, entries = 0, records = 0;
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(folder);
+        if (!entry) return errno ? NULL : names;
+        if (++records > MaxEntries + GitVariants + FinderFiles + DotEntries) return NULL;
+
+        const char *name = entry->d_name;
+        if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+        if (!OmittedFromBudget(name) && ++entries > MaxEntries) return NULL;
+
+        napi_value bytes;
+        if (napi_create_buffer_copy(env, entry->d_namlen, name, NULL, &bytes) != napi_ok) return NULL;
+        if (napi_set_element(env, names, count++, bytes) != napi_ok) return NULL;
+    }
+}
+
+static napi_value ListImportFolder(napi_env env, napi_value *args) {
+    double fd;
+    if (napi_get_value_double(env, args[0], &fd) != napi_ok) {
+        napi_throw_type_error(env, NULL, "Expected a numeric folder descriptor");
+        return NULL;
+    }
+    if (!isfinite(fd) || fd < 0 || fd > INT_MAX || trunc(fd) != fd) {
+        napi_throw_range_error(env, NULL, "Invalid folder descriptor");
+        return NULL;
+    }
+
+    DIR *folder = OpenImportFolder((int)fd);
+    if (!folder) return NULL;
+    napi_value names;
+    @try {
+        names = ReadImportFolder(env, folder);
+    } @finally {
+        if (closedir(folder)) names = NULL;
+    }
+    return names;
+}
+
 typedef napi_value (*ReaderOperation)(napi_env env, napi_value *args);
 
 static napi_value Invoke(napi_env env, napi_callback_info info, size_t expected,
@@ -205,12 +278,17 @@ static napi_value RecycleCallback(napi_env env, napi_callback_info info) {
     return Invoke(env, info, 1, Recycle, "Unable to move items to Trash");
 }
 
+static napi_value ListImportFolderCallback(napi_env env, napi_callback_info info) {
+    return Invoke(env, info, 1, ListImportFolder, "Cannot list folder or too many entries");
+}
+
 NAPI_MODULE_INIT() {
     const napi_property_descriptor methods[] = {
         { .utf8name = "decode", .method = DecodeCallback, .attributes = napi_enumerable },
         { .utf8name = "resize", .method = ResizeCallback, .attributes = napi_enumerable },
         { .utf8name = "clipboard", .method = ClipboardCallback, .attributes = napi_enumerable },
         { .utf8name = "avatar", .method = AvatarCallback, .attributes = napi_enumerable },
+        { .utf8name = "listImportFolder", .method = ListImportFolderCallback, .attributes = napi_enumerable },
         { .utf8name = "recycle", .method = RecycleCallback, .attributes = napi_enumerable }
     };
     if (napi_define_properties(env, exports, sizeof(methods) / sizeof(*methods), methods) != napi_ok) {

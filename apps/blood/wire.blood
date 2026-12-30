@@ -175,6 +175,7 @@ namespace codevisor
     rename_routes: Vec<str> = []
     trashed_routes: Vec<str> = []
     create_status: str = ""
+    import_count: u64 = 0
     create_ticket: u64 = 0
     review: Option<GitReview> = .None
     details: Option<WorkspaceDetails> = .None

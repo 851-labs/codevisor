@@ -51,7 +51,10 @@ export async function localServer(t, { rename, routes = {}, uploadKind } = {}) {
     }
     function serveRoute(handler, data) {
       try {
-        const body = data.length ? JSON.parse(data) : undefined
+        const upload = req.method === "PUT" && url.pathname === "/v1/fs/file"
+        let body
+        if (upload) body = data
+        else if (data.length) body = JSON.parse(data)
         const reply = handler(body, { navigation, detail, info })
         if (reply.disconnect) res.destroy()
         else if (Buffer.isBuffer(reply.bytes)) {

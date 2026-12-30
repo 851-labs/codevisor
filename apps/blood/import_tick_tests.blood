@@ -1,0 +1,218 @@
+namespace codevisor
+
+fn import_sample() -> State {
+    let s = inspecting()
+    s.navigation.can_import = true
+    s.navigation.can_trash = true
+    s.navigation.connection = "interactive"
+    let folder = Tab { id: "tree:2", title: "Paint", kind: "folder" }
+    let file = Tab { id: "preview:3", title: "Dusk", kind: "file" }
+    s.files_panel.read.reply = .Some(Reply {
+        route: "tree:1", ok: true, create_key: "grant", entries: [move folder, move file]
+    })
+    finish_files(mut s.files_panel)
+    move s
+}
+
+priv fn copy_from_finder(mut s: State, directory: bool) {
+    let port = tree_port("tree:1", false)
+    let key = port.child(if directory { "tree:2" } else { "blank" })
+    let row = TreeRow { port, key, compact: false, index: if directory { .Some(0u64) } else { .None } }
+    let _ = on(mut s, import_message(.Hover { row }), ui.Cmds.new<Msg>())
+    let _ = on(mut s, import_message(.Drop { key, paths: ["/samples/Red 🌶️.txt"] }), ui.Cmds.new<Msg>())
+}
+
+test "Finder imports lock the reader and use the exact verified destination grant" {
+    let s = import_sample()
+    copy_from_finder(mut s, false)
+    assert entry_queued(s) && !profile_pending(s)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    profile_tick(mut s, requests, replies, false, mut cmds)
+    let .Ok(line) = requests.try_recv() else { assert false; return }
+    assert line.starts_with("@import-entries:")
+    let .Ok(request) = try std.json.decode<FileImportRequest>(line[16..line.len()]) else { assert false; return }
+    assert request.root == "tree:1" && request.parent == "tree:1" && request.key == "grant"
+    assert request.paths == ["/samples/Red 🌶️.txt"] && request.ticket == s.entry_serial
+    assert profile_pending(s) && s.entry_editor.importing.paths.is_empty()
+    let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .CloseWindow, ui.Cmds.new<Msg>())
+    assert s.menu == .NewEntry && !s.settings.close_main && !entry_allowed(s)
+    assert replies.try_send(Reply {
+        route: "@import-entries", ok: true, create_ticket: request.ticket, waiting: true
+    }) is .Ok
+    profile_tick(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(command) && command == "@import-progress:${request.ticket}"
+    assert replies.try_send(Reply {
+        route: "@import-progress", ok: true, create_ticket: request.ticket, import_count: 1, create_status: "imported"
+    }) is .Ok
+    profile_tick(mut s, requests, replies, true, mut cmds)
+    assert s.menu == .Closed && !profile_queued(s)
+    assert s.files_panel.read.wanted == "tree:1" && s.entry_editor.importing.ticket == 0
+}
+
+test "Finder imports read collapsed directories before uploading and reload them when finished" {
+    let s = import_sample()
+    select_file(mut s.files_panel.selection, "preview:3")
+    copy_from_finder(mut s, true)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    profile_tick(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(command) && command == "tree:2"
+    assert replies.try_send(Reply { route: "tree:2", ok: true, create_key: "nested" }) is .Ok
+    profile_tick(mut s, requests, replies, true, mut cmds)
+    assert s.files_panel.rows[0].expanded
+    let .Ok(line) = requests.try_recv() else { assert false; return }
+    assert line.starts_with("@import-entries:")
+    let .Ok(request) = try std.json.decode<FileImportRequest>(line[16..line.len()]) else { assert false; return }
+    assert request.parent == "tree:2" && request.key == "nested"
+    assert replies.try_send(Reply {
+        route: "@import-entries", ok: true, create_ticket: request.ticket, import_count: 3, create_status: "imported"
+    }) is .Ok
+    profile_tick(mut s, requests, replies, true, mut cmds)
+    assert s.menu == .Closed && !profile_queued(s)
+    assert s.files_panel.read.wanted == "tree:2" && !s.files_panel.rows[0].expanded
+    assert file_selected(s.files_panel.selection, "preview:3")
+}
+
+test "Finder imports stop before dispatch when cancelled, stale, or too large" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    for i in 0..5u64 {
+        let s = import_sample()
+        copy_from_finder(mut s, false)
+        assert entry_queued(s)
+        if i == 0 {
+            let ticket = s.entry_serial
+            let _ = on(mut s, import_message(.Cancel { ticket }), ui.Cmds.new<Msg>())
+        } else if i == 1 { s.generation += 1 }
+        else if i == 2 { s.files_panel.create_key = "changed" }
+        else if i == 3 { s.navigation.can_import = false }
+        else { for j in 0..64u64 { s.entry_editor.importing.paths.push("/samples/$j") } }
+        let cmds = ui.Cmds.new<Msg>()
+        profile_tick(mut s, requests, replies, false, mut cmds)
+        assert !entry_queued(s) && !(requests.try_recv() is .Ok)
+        if i == 0 { assert s.menu == .Closed }
+        else { assert s.entry_editor.phase == .Failed && s.entry_editor.importing.paths.is_empty() }
+    }
+}
+
+test "Finder imports send cancellation only for the matching ticket and leave partial copies visible" {
+    let s = import_sample()
+    copy_from_finder(mut s, false)
+    let ticket = s.entry_serial
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    profile_tick(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok
+    let _ = on(mut s, import_message(.Cancel { ticket: ticket + 1 }), ui.Cmds.new<Msg>())
+    assert !s.entry_editor.importing.cancel
+    let _ = on(mut s, import_message(.Cancel { ticket }), ui.Cmds.new<Msg>())
+    assert s.entry_editor.importing.cancel
+    profile_tick(mut s, requests, replies, true, mut cmds)
+    assert !(requests.try_recv() is .Ok)
+    assert replies.try_send(Reply {
+        route: "@import-entries", ok: true, create_ticket: ticket, import_count: 2, waiting: true
+    }) is .Ok
+    profile_tick(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(command) && command == "@cancel-import:$ticket"
+    assert s.entry_editor.importing.count == 2
+    assert replies.try_send(Reply {
+        route: "@cancel-import", ok: false, create_ticket: ticket, import_count: 2, create_status: "unconfirmed"
+    }) is .Ok
+    profile_tick(mut s, requests, replies, true, mut cmds)
+    assert s.entry_editor.status == "unconfirmed" && !entry_queued(s)
+    assert s.menu == .NewEntry
+    let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed && s.files_panel.read.wanted == "tree:1"
+}
+
+test "Finder imports never adopt foreign receipts or lose progress on cancellation" {
+    for attempt in 0..4u64 {
+        let s = import_sample()
+        copy_from_finder(mut s, false)
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        let cmds = ui.Cmds.new<Msg>()
+        profile_tick(mut s, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Ok
+        let ticket = s.entry_serial
+        assert replies.try_send(Reply {
+            route: "@import-entries", ok: true, create_ticket: ticket, import_count: 2, waiting: true
+        }) is .Ok
+        profile_tick(mut s, requests, replies, true, mut cmds)
+        assert requests.try_recv() is .Ok
+        let reply = Reply {
+            route: "@import-progress", ok: true, create_ticket: ticket, import_count: 3, create_status: "imported"
+        }
+        if attempt == 0 { reply.route = "@create-entry" }
+        else if attempt == 1 { reply.create_ticket += 1 }
+        else if attempt == 2 { reply.import_count = 1 }
+        else { s.files_panel.root = "tree:3" }
+        assert replies.try_send(move reply) is .Ok
+        profile_tick(mut s, requests, replies, true, mut cmds)
+        if attempt < 3 {
+            assert entry_queued(s) && s.entry_editor.importing.cancel
+            assert requests.try_recv() is .Ok(command) && command == "@cancel-import:$ticket"
+            assert replies.try_send(Reply {
+                route: "@cancel-import", ok: true, create_ticket: ticket, import_count: 2, waiting: true
+            }) is .Ok
+            profile_tick(mut s, requests, replies, true, mut cmds)
+            assert requests.try_recv() is .Ok(command) && command == "@cancel-import:$ticket"
+            assert replies.try_send(Reply { route: "@cancel-import", ok: false }) is .Ok
+            profile_tick(mut s, requests, replies, true, mut cmds)
+        }
+        assert s.entry_editor.status == "unconfirmed" && !entry_queued(s)
+        assert s.entry_editor.importing.count >= 2 && !(requests.try_recv() is .Ok)
+    }
+}
+
+test "Finder imports survive resizing to hide Files and refresh the listing on return" {
+    for directory in [false, true] {
+        let s = import_sample()
+        copy_from_finder(mut s, directory)
+        let ticket = s.entry_serial
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        let cmds = ui.Cmds.new<Msg>()
+        profile_tick(mut s, requests, replies, false, mut cmds)
+        s.compact_inspector = true
+        s.drawer = .Closed
+        sync_inspector(mut s)
+        assert !s.files_panel.visible
+        if directory {
+            assert requests.try_recv() is .Ok(line) && line == "tree:2"
+            assert replies.try_send(Reply { route: "tree:2", ok: true, create_key: "nested" }) is .Ok
+            profile_tick(mut s, requests, replies, true, mut cmds)
+        }
+        assert requests.try_recv() is .Ok(sent) && sent.starts_with("@import-entries:")
+        assert replies.try_send(Reply {
+            route: "@import-entries", ok: true, create_ticket: ticket, waiting: true
+        }) is .Ok
+        profile_tick(mut s, requests, replies, true, mut cmds)
+        assert requests.try_recv() is .Ok(command) && command == "@import-progress:$ticket"
+        assert replies.try_send(Reply {
+            route: "@import-progress", ok: true, create_ticket: ticket, import_count: 1, create_status: "imported"
+        }) is .Ok
+        profile_tick(mut s, requests, replies, true, mut cmds)
+        assert s.menu == .Closed && !s.files_panel.loaded && s.files_panel.create_key.is_empty()
+        s.drawer = .Inspector
+        sync_inspector(mut s)
+        assert s.files_panel.visible && s.files_panel.read.wanted == "tree:1"
+    }
+}

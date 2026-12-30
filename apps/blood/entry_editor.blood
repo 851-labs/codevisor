@@ -1,6 +1,7 @@
 namespace codevisor
 
 enum EntryAction {
+    Import { operation: ImportAction }
     Begin { target: EntryTarget, folder: bool }
     Rename { target: EntryTarget }
     Trash { choice: TrashChoice }
@@ -29,6 +30,7 @@ enum EntryAction {
 }
 
 struct EntryEditor {
+    importing: FileImport = FileImport {}
     target: EntryTarget = EntryTarget {}
     trash: Option<TrashChoice> = .None
     folder: bool = false
@@ -47,8 +49,12 @@ fn entry_field() -> ui.Id {
 }
 
 fn entry_visible(s: State) -> bool {
+    s.files_panel.visible && entry_context(s)
+}
+
+fn entry_context(s: State) -> bool {
     let p = s.files_panel
-    !s.bots && !s.demonstration && !browsing(s) && s.workspace is .Some && p.visible && p.loaded &&
+    !s.bots && !s.demonstration && !browsing(s) && s.workspace is .Some && p.loaded &&
     active_section(p) == .Files && p.root.starts_with("tree:") && !p.create_key.is_empty()
 }
 
@@ -58,15 +64,21 @@ priv fn entry_parent(p: FilesPanel, renaming: bool = false) -> view str from { p
     for i in 0..p.rows.len() {
         let row = p.rows[i]
         if row.tab.id != p.selection.cursor || !file_selected(p.selection, row.tab.id) { continue }
-        if !renaming && row.tab.kind == "folder" { return row.tab.id }
-        if row.depth == 0 { return p.root }
-        let j = i
-        while j > 0 {
-            j -= 1
-            if p.rows[j].depth < row.depth {
-                if p.rows[j].depth + 1 == row.depth && p.rows[j].tab.kind == "folder" { return p.rows[j].tab.id }
-                return ""
-            }
+        return file_parent(p, i, renaming)
+    }
+    ""
+}
+
+fn file_parent(p: FilesPanel, i: u64, containing: bool) -> view str from { p } {
+    let row = p.rows[i]
+    if !containing && row.tab.kind == "folder" { return row.tab.id }
+    if row.depth == 0 { return p.root }
+    let j = i
+    while j > 0 {
+        j -= 1
+        if p.rows[j].depth < row.depth {
+            if p.rows[j].depth + 1 == row.depth && p.rows[j].tab.kind == "folder" { return p.rows[j].tab.id }
+            return ""
         }
     }
     ""
@@ -124,7 +136,7 @@ fn valid_entry_name(value: str) -> bool {
 }
 
 fn entry_allowed(s: State) -> bool {
-    if s.entry_editor.trash is .Some { return false }
+    if s.entry_editor.trash is .Some || s.entry_editor.importing.ticket != 0 { return false }
     let editor = s.entry_editor
     if !entry_current(s) || !entry_ready(s, !editor.target.item.is_empty()) || !editor.status.is_empty() ||
        !editor.input.marked_line.is_empty() { return false }
@@ -134,9 +146,12 @@ fn entry_allowed(s: State) -> bool {
 }
 
 fn entry_action(mut s: State, move action: EntryAction, mut cmds: ui.Cmds<Msg>) {
-    if entry_queued(s) || !entry_visible(s) { return }
-    if s.entry_editor.trash is .Some && !(action is .ConfirmTrash) { return }
+    if !(action is .Import) {
+        if s.entry_editor.importing.ticket != 0 || entry_queued(s) || !entry_visible(s) { return }
+        if s.entry_editor.trash is .Some && !(action is .ConfirmTrash) { return }
+    }
     match move action {
+        .Import { operation } => file_import_action(mut s, move operation, mut cmds)
         .Trash { choice } => begin_trash(mut s, move choice, mut cmds)
         .ConfirmTrash => confirm_trash(mut s)
         .Begin { target, folder } => {
@@ -175,6 +190,7 @@ fn entry_action(mut s: State, move action: EntryAction, mut cmds: ui.Cmds<Msg>) 
 
 fn dismiss_entry(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .NewEntry || entry_queued(s) { return }
+    if s.entry_editor.importing.ticket != 0 { finish_import(mut s, mut cmds); return }
     if s.entry_editor.trash is .Some { dismiss_trash(mut s, mut cmds); return }
     let same = entry_current(s)
     let target = s.entry_editor.target.clone()
@@ -207,6 +223,10 @@ priv fn entry_failed(mut s: State, status: str, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn entry_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.entry_editor.importing.ticket != 0 {
+        import_tick(mut s, requests, replies, tick, mut cmds)
+        return
+    }
     if s.entry_editor.trash is .Some {
         trash_tick(mut s, requests, replies, tick, mut cmds)
         return
