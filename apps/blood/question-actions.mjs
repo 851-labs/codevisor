@@ -11,7 +11,8 @@ const sameProvider = ["harnessId", "harnessAccountId", "agentSessionId", "cwd", 
 
 function ownership(route, navigation, page) {
   const summary = chatMembership(route, navigation)?.summary
-  if (!summary || !page.session || summary.actionRequiredKind !== "question") return undefined
+  if (!summary || !page.session || summary.actionRequiredKind !== page.session.actionRequiredKind)
+    return undefined
   if (summary.isArchived || summary.isBot || summary.isDetached || !summary.actionRequired)
     return undefined
   if (summary.sidebarState !== "waitingForUser" || summary.workingStartedAt !== undefined)
@@ -102,7 +103,12 @@ export function questionActions({ routes, delivery, check, post }) {
       cursor: page.eventCursor,
       busy: false
     }
-    if (unchanged && !attempt && (same || prior.request.extendsRequest(page)))
+    if (
+      !request.wire.command &&
+      unchanged &&
+      !attempt &&
+      (same || prior.request.extendsRequest(page))
+    )
       entry.wire.continuation = prior.wire.continuation ?? prior.wire.ticket
     pending.set(route.id, entry)
     return project(entry)

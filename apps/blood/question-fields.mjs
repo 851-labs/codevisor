@@ -81,6 +81,21 @@ const sensitive = [
 ]
 const unsafeDisplay = [...sensitive, metadata, routing, visibility, opaque, link, address]
 
+export function commandText(value) {
+  if (typeof value !== "string" || value.length > 512 || value.trim() !== value) return false
+  if (!/^[a-z0-9./_ '":,+()-]+$/i.test(value) || !/[a-z]/i.test(value)) return false
+  if (value.includes("...") || value.includes("://")) return false
+  const words = value.replace(/["']/g, "").replace(/[._-]/g, " ")
+  return (
+    publicText(value) &&
+    publicText(words) &&
+    !auth.test(words) &&
+    ![opaque, metadata, routing, address, visibility].some(
+      (pattern) => pattern.test(value) || pattern.test(words)
+    )
+  )
+}
+
 export function identifier(value) {
   return (
     typeof value === "string" &&

@@ -64,6 +64,8 @@ fn act_on_question(mut s: State, move action: QuestionAction, mut cmds: ui.Cmds<
     if draft.locked || !draft.current(ticket, page) || !current_question(s, i, ticket) { return }
     let count = draft.request.questions[page].options.len()
     let other = draft.request.questions[page].allows_other
+    let command = draft.request.command
+    let stamp = draft.revision
     let multiple = draft.request.questions[page].multi_select
     let last = draft.is_last_page()
     let choices = question_card_id(history_id(s.reader.wanted), draft).child("choices")
@@ -92,6 +94,10 @@ fn act_on_question(mut s: State, move action: QuestionAction, mut cmds: ui.Cmds<
         }
         .Enter { index } => {
             if index > count || (index == count && !other) { return }
+            if command {
+                if !s.drafts[i].question.is_selected(page, index) { s.drafts[i].question.toggle(ticket, page, index) }
+                return
+            }
             if !multiple {
                 if index == count {
                     if !s.drafts[i].question.is_other_selected(page) { s.drafts[i].question.toggle_other(ticket, page) }
@@ -110,6 +116,11 @@ fn act_on_question(mut s: State, move action: QuestionAction, mut cmds: ui.Cmds<
         .Edit { text } => s.drafts[i].question.set_typed_answer(ticket, page, text)
         .Advance { forward } => if !forward || !last {
             advance_answer(mut s, i, ticket, page, forward, mut cmds)
+        }
+        .ConfirmCommand { index, revision } => {
+            if revision != stamp { return }
+            let payload = s.drafts[i].question.decision(index)
+            queue_answer(mut s, ticket, move payload, mut cmds)
         }
         .Submit => if last {
             advance_answer(mut s, i, ticket, page, true, mut cmds)

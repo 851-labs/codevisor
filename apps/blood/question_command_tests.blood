@@ -1,0 +1,100 @@
+namespace codevisor
+
+priv fn approval_request() -> PromptQuestion {
+    let item = PromptQuestionItem {
+        header: "Command", question: "Allow this command to run?", multi_select: false, allows_other: false
+        options: [
+            PromptQuestionOption { label: "Allow", hint: "" },
+            PromptQuestionOption { label: "Allow for session", hint: "" },
+            PromptQuestionOption { label: "Deny", hint: "" }
+        ]
+    }
+    PromptQuestion { ticket: "cmd", command: true, message: "/bin/zsh -lc 'bun test'", questions: [move item] }
+}
+
+priv fn approval_chat() -> State {
+    let s = find_fixture(Reply { route: "chat", ok: true, question: .Some(approval_request()), cursor: 9 })
+    sync_questions(mut s)
+    move s
+}
+
+priv fn approval_input(mut s: State, move input: QuestionInput) {
+    let action = QuestionAction { ticket: "cmd", page: 0, input: move input }
+    let _ = on(mut s, .Question { action: move action }, ui.Cmds.new<Msg>())
+}
+
+test "command approval arrival keeps focus away from Allow and all decisions unselected" {
+    let s = approval_chat()
+    let reading = Reading {}
+    let scene = ui.Scene.new<Msg>(700.0, 640.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let _ = follow_history(mut reading, mut s, mut scene)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let draft = s.drafts[0].question
+    let card = question_card_id(history_id("chat"), draft)
+    assert scene.rect_of(card.child("command")) is .Some
+    assert scene.rect_of(card.child("footer").child("cancel")) is .None
+    for i in 0..3u64 {
+        let id = card.child("choices").child("option-${i}")
+        assert scene.rect_of(id) is .Some && scene.focused() != id
+        assert !draft.is_selected(0, i) && draft.decision(i) is .None
+    }
+}
+
+test "command approval Return and ordinary question controls never authorize a command" {
+    let s = approval_chat()
+    approval_input(mut s, .Enter { index: 0 })
+    approval_input(mut s, .Enter { index: 0 })
+    approval_input(mut s, .Submit)
+    approval_input(mut s, .Cancel)
+    assert s.answer is .None && s.drafts[0].question.is_selected(0, 0)
+    let revision = s.drafts[0].question.revision
+    approval_input(mut s, .Pick { index: 2 })
+    approval_input(mut s, .ConfirmCommand { index: 0, revision })
+    assert s.answer is .None && s.drafts[0].question.is_selected(0, 2)
+    approval_input(mut s, .ConfirmCommand { index: 2, revision })
+    assert s.answer is .None
+}
+
+test "command approval transmits only the explicitly confirmed provider decision" {
+    let labels: Vec<str> = ["Allow", "Allow for session", "Deny"]
+    for i in 0..3u64 {
+        let s = approval_chat()
+        approval_input(mut s, .Pick { index: i })
+        assert s.answer is .None
+        let revision = s.drafts[0].question.revision
+        approval_input(mut s, .ConfirmCommand { index: i, revision })
+        let .Some(job) = s.answer else { assert false; return }
+        let label = labels[i]
+        assert job.payload == "{\"ticket\":\"cmd\",\"decision\":\"${label}\"}"
+    }
+}
+
+test "command approval drops the choice on replacement and rejects malformed cards" {
+    let draft = QuestionDraft.new(approval_request())
+    draft.toggle("cmd", 0, 1)
+    let next = approval_request()
+    next.ticket = "next"
+    draft.sync(next)
+    assert !draft.unsaved() && !draft.is_selected(0, 1)
+    next.continuation = "cmd"
+    assert QuestionDraft.new(next).page_count() == 0
+    next.continuation = ""
+    next.message = ""
+    assert QuestionDraft.new(next).page_count() == 0
+    next.message = "bun test"
+    next.questions[0].options[2].label = "Allow"
+    assert QuestionDraft.new(next).page_count() == 0
+}
+
+test "command approval is unavailable in read-only sessions and ordinary questions" {
+    let s = approval_chat()
+    s.navigation.connection = "read-only"
+    approval_input(mut s, .Pick { index: 0 })
+    approval_input(mut s, .ConfirmCommand { index: 0, revision: 1 })
+    assert s.answer is .None && !s.drafts[0].question.unsaved()
+    let draft = QuestionDraft.new(question_fixture())
+    draft.toggle("one", 0, 0)
+    assert draft.decision(0) is .None
+}
