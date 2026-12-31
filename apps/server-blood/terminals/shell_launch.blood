@@ -50,19 +50,20 @@ priv fn Launcher.environment(launcher: Launcher, overrides: Option<server.enviro
     env.remove(FILE_VARIABLE)
     if overrides is .Some(given) { env.set_all(given) }
     env.set("COLORTERM", "truecolor")
-    env.set("TERM", if std.os.linux() { PORTABLE_TERM } else { GHOSTTY_TERM })
+    env.set("TERM", if std.os.target() != .MacOs { PORTABLE_TERM } else { GHOSTTY_TERM })
     env.set("TERM_PROGRAM", "ghostty")
-    if std.os.linux() { env.remove("TERMINFO") } else { env.set("TERMINFO", server.files.join(launcher.resources, "terminfo")) }
+    if std.os.target() != .MacOs { env.remove("TERMINFO") } else { env.set("TERMINFO", server.files.join(launcher.resources, "terminfo")) }
     if needs_locale(env) { env.set("LANG", "en_US.UTF-8") }
     env
 }
 
 priv fn needs_locale(env: server.environment.Environment) -> bool {
-    if std.os.linux() { return false }
+    if std.os.target() != .MacOs { return false }
     env.filled("LC_ALL") is .None && env.filled("LC_CTYPE") is .None && env.filled("LANG") is .None
 }
 
 priv fn default_shell(env: server.environment.Environment) -> str needs { server.files.Access, server.environment.Account } {
+    if std.os.target() == .Windows { return windows_shell(env) }
     if env.filled("SHELL") is .Some(shell) { if server.files.can_run(shell) { return shell } }
     if server.environment.account_shell() is .Some(shell) { if server.files.can_run(shell) { return shell } }
     "/bin/sh"
