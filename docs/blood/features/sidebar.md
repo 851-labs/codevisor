@@ -1,0 +1,40 @@
+# Sidebar, workspaces and history
+
+## Find and organize work
+
+- Show or collapse the sidebar, resize its column, switch between Code and Bots when enabled. Start in Code. Remember a destination per mode. A deep link or selection switches to its owning mode. Keep Back and Forward across modes, discard forward history on a new choice.
+- Code lists known machines’ workspaces. Exclude bot homes. Keep parent and child relationships, reveal the selected descendant, account for quiet children, missing or archived parents and independently pinned children. Expand nested tabs, select a particular tab, create, rename, close or drag tabs. Selection follows the detail view and scrolls into view.
+- Place pins first, then named sections (including empty ones), then the remaining roots. Grouping offers None, Project or Machine. Combine copies of the same repository. Leave projectless rows loose. Use Unknown Project until metadata arrives. A group’s New Chat targets that project on the preferred machine if available, otherwise its member machine.
+- Collapse individual headings or whole lists. Drag rows between insertion gaps or onto a section or pin header, show the proposed drop, suppress hover controls during drag. Reorder headers independently. New Section, Rename Section, Move Up/Down, Delete Section and Move to Section change filing. Deleting a heading preserves its work.
+- Properties toggles PR, machine, status, project, branch and handle. Omit duplicate title or heading detail. Keep working, input required, unread, unread error, disconnected and selected distinguishable at narrow widths. Refresh Git decoration for visible work. Preserve hover actions, context menus and accessibility actions.
+
+## Selection and recovery
+
+- With no selection allow New Chat or a blank mode. Wait for cached or catching-up machines before declaring a saved selection gone. Cancel pending restoration on manual navigation. Retain unreachable entries while offline. Show sync and update status in the footer.
+- Active row menu offers unread action when applicable, Pin/Unpin, Rename, placement and Archive. Fixed rows can still offer unread. Archiving a local draft discards it and withdraws pending sessions. Synced sandboxes require acceptance and may restore from a saved sandbox.
+- Archived starts collapsed. Expand in tens with Show More. Select main tab, cycle tabs, Restore. Show archived chats read-only, No Chat History for missing content, Empty Tab, Terminal Ended or a restore prompt for other tools.
+
+## Keys
+
+⌘B toggles the sidebar, ⌘⌥←/→ switches Bots/Code, ⌘[ and ⌘] go back/forward. ⌘⇧[ and ⌘⇧] step visible entries including New Chat, nested tabs and archived rows, skipping headers and Show More. Hidden sidebar switches these to tabs. ⌘⌥↑/↓ steps workspaces. ⌘N starts a chat, ⌘⇧A archives the current workspace or bot, ⌘K searches.
+
+## Relaunch and service
+
+Client preferences in `client.sqlite` retain mode, destinations, `sidebar.collapsedGroups` and expansion flags. Sync `sidebar.grouping`, `sidebar.pinnedWorkspaces`, `sidebar.machineOrder`, `sidebar.projectOrder` and row details. Sync `workspace-sections` entries by `section:` and `member:`. Back stack, drag and archive page depth are transient.
+
+GET `/v1/navigation` and `navigation.changed` on `/v1/events/socket` drive membership. PATCH `/v1/workspaces/{id}` for name/custom flag, archive or position with expected revision. Session read/unread goes to `/v1/sessions/{id}/read` or `/unread`. PUT `/v1/sync/{namespace}` and `sync.changed` carry preferences and sections.
+
+**Reconsider** Silent archive success on HTTP 404/405 can leave an item visible again after refresh. Distinguish unsupported actions from an already removed item.
+
+## Swift references
+
+- `apps/macos/Codevisor/Features/Sidebar` — [SidebarView.swift](../../../apps/macos/Codevisor/Features/Sidebar/SidebarView.swift), [SidebarWorkspaceListing.swift](../../../apps/macos/Codevisor/Features/Sidebar/SidebarWorkspaceListing.swift), [SidebarView+Stepping.swift](../../../apps/macos/Codevisor/Features/Sidebar/SidebarView+Stepping.swift), [SidebarView+Reorder.swift](../../../apps/macos/Codevisor/Features/Sidebar/SidebarView+Reorder.swift), [SidebarView+HeaderReorder.swift](../../../apps/macos/Codevisor/Features/Sidebar/SidebarView+HeaderReorder.swift), [SidebarView+Archive.swift](../../../apps/macos/Codevisor/Features/Sidebar/SidebarView+Archive.swift), [SidebarView+Tabs.swift](../../../apps/macos/Codevisor/Features/Sidebar/SidebarView+Tabs.swift)
+- `apps/macos/Codevisor/Features/WorkspaceRow` — [WorkspaceRowMenu.swift](../../../apps/macos/Codevisor/Features/WorkspaceRow/WorkspaceRowMenu.swift)
+- `packages/swift/CodevisorUI/Sources/CodevisorUI/Sidebar` — [SidebarGrouping.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Sidebar/SidebarGrouping.swift), [SidebarWorkspaceTree.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Sidebar/SidebarWorkspaceTree.swift), [SidebarRowDetail.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Sidebar/SidebarRowDetail.swift)
+- `apps/macos/Codevisor/Features/BotList` — [SidebarModeSelectionMemory.swift](../../../apps/macos/Codevisor/Features/BotList/SidebarModeSelectionMemory.swift), [SidebarRestorePlan.swift](../../../apps/macos/Codevisor/Features/BotList/SidebarRestorePlan.swift), [SidebarSelectionHistory.swift](../../../apps/macos/Codevisor/Features/BotList/SidebarSelectionHistory.swift)
+- `apps/macos/Codevisor` — [ArchivedWorkspaceRouteView.swift](../../../apps/macos/Codevisor/ArchivedWorkspaceRouteView.swift)
+- `packages/swift/CodevisorCore/Sources/CodevisorCore` — [AppEnvironment+WorkspaceArchive.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/AppEnvironment+WorkspaceArchive.swift)
+- `packages/swift/CodevisorCore/Sources/CodevisorCore/Sections` — [CustomSectionStore.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Sections/CustomSectionStore.swift)
+- `packages/swift/CodevisorClient/Sources/CodevisorClient` — [CodevisorServerClient+Workspaces.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Workspaces.swift), [CodevisorServerClient+WorkspaceOrder.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+WorkspaceOrder.swift)
+
+[All areas](README.md)
