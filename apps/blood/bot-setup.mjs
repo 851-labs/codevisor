@@ -49,6 +49,11 @@ export function botSetup({ info, get, post, write, directory }) {
       if (editor || !write || !directory.section) fail()
       return directory.section(key, fields.request, write)
     }
+    if (op === "remove") {
+      exact(fields, ["id", "name", "archived"])
+      if (!write || editor || fields.archived !== false) fail()
+      return directory.remove({ key, ...fields }, write)
+    }
     if (op === "archive") {
       exact(fields, ["id", "name", "archived"])
       if (!write || editor) fail()

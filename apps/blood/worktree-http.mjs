@@ -89,7 +89,18 @@ export function worktreeWriter(record, live, stop, checkMachine) {
     if (typeof path !== "string") throw new Error("Invalid chat action")
 
     let mutation
-    if (path.startsWith("voice/calls")) {
+    const remove = method === "DELETE" && /^bots\/[a-z0-9_-]{1,128}$/i.test(path)
+    if (scope === "bot-delete" || remove) {
+      if (
+        !remove ||
+        scope !== "bot-delete" ||
+        live !== true ||
+        body !== undefined ||
+        typeof validate !== "function"
+      )
+        throw new Error("Invalid bot removal")
+      mutation = { status: 204, payload: {} }
+    } else if (path.startsWith("voice/calls")) {
       if (live !== true || validate) throw new Error("Invalid voice request")
       mutation = voiceMutation(method, path, body)
     } else if (
@@ -124,7 +135,13 @@ export function worktreeWriter(record, live, stop, checkMachine) {
       if (validate) {
         if (!prompt && !answer && !mutation) throw new Error("Invalid chat action")
         const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(7000)])
-        if (answer && scope !== "bot" && scope !== "plan")
+        if (remove) {
+          const [navigation, bots] = await Promise.all([
+            read(record.port, "navigation", undefined, signal),
+            read(record.port, "bots", undefined, signal)
+          ])
+          requireSyncCheck(validate({ navigation, bots }))
+        } else if (answer && scope !== "bot" && scope !== "plan")
           validate(await read(record.port, answer[1], undefined, signal))
         else {
           const session = answer?.[1] ?? mutation?.session ?? path.slice(0, -"/prompt".length)

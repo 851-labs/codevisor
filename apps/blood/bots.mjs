@@ -5,6 +5,7 @@ import { validName } from "./bot-create.mjs"
 import { directoryEditors } from "./bot-delivery.mjs"
 import { botEvents, botTyping } from "./bot-events.mjs"
 import { botRows } from "./bot-history.mjs"
+import { botLifecycle, offerRemoval } from "./bot-lifecycle.mjs"
 import { alertRows, botMarks } from "./bot-marks.mjs"
 import { BotMedia } from "./bot-media.mjs"
 import { earlierBotPage, latestBotPage, saveHistory } from "./bot-pages.mjs"
@@ -237,6 +238,14 @@ export function botDirectory(info, get, delivery, readPost, files = false, quest
         prior.archive?.name === name
       home.archive = same ? prior.archive : { name, key: randomUUID() }
       reply.bot_archive = home.archive.key
+      if (
+        expected.state === "archived" &&
+        !page.working &&
+        !context?.items?.some((item) => item.isGenerating)
+      ) {
+        home.removal = offerRemoval(expected, initial, listing)
+        if (home.removal) reply.bot_delete = home.removal.key
+      }
     }
     const history = latestBotPage(
       expected,
@@ -265,61 +274,24 @@ export function botDirectory(info, get, delivery, readPost, files = false, quest
     return reply
   }
 
-  async function archive({ key, id, name, archived }, write) {
-    const home = currentHome
-    if (
-      !home?.verified ||
-      home.page ||
-      !home.archive ||
-      home.expected.id !== id ||
-      home.archive.key !== key ||
-      home.archive.name !== name ||
-      archived !== (home.expected.state === "active")
-    )
-      throw new Error("Unavailable bot archive")
-    home.archive = undefined
-    const before = await verify(home.expected)
-    if (
-      currentHome !== home ||
-      home.page ||
-      before.bots.find((row) => row?.id === id)?.name !== name
-    )
-      throw new Error("Changed bot archive")
-    try {
-      const saved = await write("PATCH", "bots/" + encodeURIComponent(id), { isArchived: archived })
-      const expected = {
-        ...home.expected,
-        state: archived ? "archived" : "active",
-        archivedAt: saved.archivedAt ?? ""
-      }
-      if (
-        currentHome !== home ||
-        home.page ||
-        saved.id !== id ||
-        saved.name !== name ||
-        saved.isArchived !== archived ||
-        saved.serverId !== expected.server ||
-        saved.createdAt !== expected.botCreated ||
-        saved.projectId !== expected.project ||
-        saved.workspaceId !== expected.workspace ||
-        saved.sessionId !== expected.session ||
-        (archived ? !expected.archivedAt : saved.archivedAt != null)
-      )
-        throw new Error("Unexpected archive result")
-      const result = await created(expected, (fresh) => {
-        if (
-          currentHome !== home ||
-          home.page ||
-          fresh.bots.find((row) => row?.id === id)?.name !== name
-        )
-          throw new Error("Changed archived bot")
-        return fresh.routes.get(id)
-      })
-      return { key, archived, ...result }
-    } catch {
-      return { ok: false, reason: "unconfirmed" }
+  const { archive, remove } = botLifecycle({
+    info,
+    selected: () => currentHome,
+    verify,
+    created,
+    async deleted(check) {
+      const current = generation
+      const fresh = await list(true)
+      check(fresh)
+      const next = await prepareDirectory(fresh)
+      check(fresh)
+      install(current, next)
+      generation++
+      choiceGeneration++
+      offer = undefined
+      return next.reply
     }
-  }
+  })
 
   async function earlier(query) {
     const parts = query.split(":")
@@ -467,6 +439,7 @@ export function botDirectory(info, get, delivery, readPost, files = false, quest
     choices,
     portraits,
     archive,
+    remove,
     jump,
     created,
     conversation,

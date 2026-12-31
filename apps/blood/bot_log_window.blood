@@ -144,10 +144,13 @@ fn BotLogWindows.update(mut logs: BotLogWindows, mut s: State, requests: std.syn
     let i = logs.panels.len()
     while i > 0 {
         i -= 1
-        logs.panels[i].present(s)
-        if logs.panels[i].poll(host, mut events) { continue }
+        if logs.panels[i].bot != s.bot_log.retired {
+            logs.panels[i].present(s)
+            if logs.panels[i].poll(host, mut events) { continue }
+        }
         logs.panels[i].window.close()
         let _ = logs.panels.remove(i) catch { NotFound {} => break }
     }
+    s.bot_log.retired = ""
     logs.send(mut s, requests, now)
 }

@@ -167,6 +167,8 @@ namespace codevisor
     working_figure: str = ""
     bot_typing: bool = false
     bot_archive: str = ""
+    bot_delete: str = ""
+    removed_bot: str = ""
     bot_read: str = ""
     thread_title: str = ""
     voice_clip: str = ""

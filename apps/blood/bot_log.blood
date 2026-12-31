@@ -33,6 +33,7 @@ struct BotLogSource {
 
 struct BotLog {
     opening: Option<BotLogSource> = .None
+    retired: str = ""
     pending: u64 = 0
     next: str = ""
     due: u64 = 0

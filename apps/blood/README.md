@@ -123,7 +123,7 @@ Press Command-K to search commands, workspaces and active local bots. Type a com
 
 Choose New Bot… in the command palette, or New Bot in Bots, to draft a local bot. The sidebar switches to Bots and restores the most recent available conversation. Cancel leaves you in Bots. Switch back to Code to resume your draft. Enter a name, select a model and adjust the settings it offers. Click the portrait to change the mascot. Done keeps the changes in the draft. Cancel returns to the previous look. With the default read-only connection, Create stays disabled and closing the form discards the draft.
 
-On Mac in an interactive session, right-click a bot in the sidebar to choose **Edit**, **Fork…** or **Archive**. An archived bot offers **Unarchive**. Editing, forking and archiving open the conversation first. Forking and archiving still require review.
+On Mac in an interactive session, right-click a bot in the sidebar to choose **Edit**, **Fork…** or **Archive**. An archived bot offers **Unarchive** and **Delete…**. Confirming **Delete Bot** permanently removes the bot’s chats, files, and worktrees. Its local worktree branches and unpushed changes can be lost. Push any work you want to keep before confirming. Editing, forking and archiving open the conversation first. Forking and archiving still require review.
 
 With Developer Mode enabled, open a personal bot’s **Info → Debug → Show Full Transcript**. The separate read-only window stays open when you switch conversations. Open **Worked** to inspect verified tool results, or load earlier messages above the first turn. The reader withholds private or incomplete content. Opening the window never sends a prompt or marks a message read.
 

@@ -22,6 +22,7 @@ fn bot_archive_target(s: State) -> Option<BotArchive> {
 }
 
 fn BotArchive.title(a: BotArchive) -> str {
+    if a.op == "remove" { return "Delete Bot" }
     if a.archived { "Archive Bot" } else { "Unarchive Bot" }
 }
 
@@ -64,6 +65,10 @@ fn begin_bot_archive(mut s: State, id: str, key: str, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .Closed { return }
     let .Some(target) = bot_archive_target(s) else { return }
     if target.id != id || target.key != key { return }
+    bot_archive_sheet(mut s, target, mut cmds)
+}
+
+priv fn bot_archive_sheet(mut s: State, target: BotArchive, mut cmds: ui.Cmds<Msg>) {
     dismiss_drawer(mut s)
     s.bot_form = BotForm {
         generation: s.bot_form.generation + 1, visit: s.bot_form.visit + 1
@@ -75,8 +80,11 @@ fn begin_bot_archive(mut s: State, id: str, key: str, mut cmds: ui.Cmds<Msg>) {
 
 fn current_bot_archive(s: State) -> bool {
     let .Some(a) = s.bot_form.archive else { return false }
-    s.menu == .BotEditor && !s.bot_form.failed && bot_archive_target(s) == .Some(a.clone()) &&
-        !bot_has_answer(s) && !bot_has_draft(s)
+    if s.menu != .BotEditor || s.bot_form.failed { return false }
+    if a.op == "remove" {
+        return !a.key.is_empty() && bot_removal_target(s) == .Some(a.clone()) && !blocked_removal(s)
+    }
+    bot_archive_target(s) == .Some(a.clone()) && !bot_has_answer(s) && !bot_has_draft(s)
 }
 
 fn confirm_bot_archive(mut s: State) {
@@ -90,6 +98,10 @@ fn confirm_bot_archive(mut s: State) {
 fn finish_bot_archive(mut s: State, reply: Reply, mut cmds: ui.Cmds<Msg>) {
     let .Some(a) = s.bot_form.archive else { return }
     if !s.bot_form.saving { return }
+    if a.op == "remove" {
+        finish_bot_removal(mut s, reply, mut cmds)
+        return
+    }
     let valid = current_bot_archive(s) && reply.ok && reply.route == "@bot-form" && reply.key == a.key &&
         reply.selected_bot == a.id && reply.archived == a.archived
     let archived = a.archived
@@ -106,7 +118,8 @@ fn bot_archive_view(s: State, a: BotArchive, mut v: ui.View<Msg>) {
     let b = s.bot_form
     let c = s.colors
     let bounds = sheet_bounds(s.windows_caption, 448.0, mut v)
-    let frame = bounds.frame(234.0, true)
+    let removing = a.op == "remove"
+    let frame = bounds.frame(if removing { 270.0 } else { 234.0 }, true)
     let style = setup_sheet_style(c, mut v)
     let backdrop = sheet_backdrop(c, mut v)
     let sheet = ui.Box { w: .Fixed(bounds.width), h: .Fixed(frame.h), style, pad: ui.Insets.all(24.0), gap: 16.0 }
@@ -121,13 +134,17 @@ fn bot_archive_view(s: State, a: BotArchive, mut v: ui.View<Msg>) {
             section_heading(mut v)
             v.scroll("review", ui.Box { h: .Fill }) { mut v =>
                 v.col("details", ui.Box { gap: 10.0 }) { mut v =>
-                    let message = if a.archived { "Archiving ${a.name} stops the bot and archives its agents. You can still read the conversation in Archived." }
+                    let message = if removing {
+                        "Permanently delete ${a.name}? This removes its chats, files, worktrees, and local branches. Unpushed work will be lost. This can’t be undone."
+                    } else if a.archived { "Archiving ${a.name} stops the bot and archives its agents. You can still read the conversation in Archived." }
                         else { "Return ${a.name} to your active bots and resume the conversation. Its archived agents will stay archived." }
                     bot_sheet_text(mut v, "body", message, c.primary)
                     if b.saving {
                         bot_sheet_text(mut v, "progress", "Updating Bots…", c.secondary_label)
                     } else if !ready {
-                        let text = if b.failed { b.note.clone() } else if bot_has_answer(s) { "Finish answering the question first." }
+                        let text = if b.failed { b.note.clone() }
+                            else if removing && blocked_removal(s) { "Finish pending work and clear any drafts or attachments for this bot first." }
+                            else if bot_has_answer(s) { "Finish answering the question first." }
                             else if bot_has_draft(s) { "Finish sending or clear the draft and attachments first." }
                             else { "This conversation has changed. Refresh Bots to continue." }
                         bot_sheet_text(mut v, "warning", text, c.failure)
@@ -137,9 +154,70 @@ fn bot_archive_view(s: State, a: BotArchive, mut v: ui.View<Msg>) {
             v.row("actions", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
                 sheet_pill(c, "cancel", if ready { "Cancel" } else { "Close" }, 76.0, .Cancel, !b.saving, b.message(.Cancel), mut v)
                 v.space()
-                let role: SheetPill = if a.archived { .Destructive } else { .Primary }
+                let role: SheetPill = if a.archived || removing { .Destructive } else { .Primary }
                 sheet_pill(c, "confirm", a.title(), 124.0, role, ready && !b.saving, b.message(.ConfirmArchive), mut v)
             }
         }
     }
+}
+
+priv fn bot_removal_target(s: State) -> Option<BotArchive> {
+    let .Some(target) = bot_archive_target(s) else { return .None }
+    if target.archived || browsing(s) { return .None }
+    let .Some(page) = s.reader.reply else { return .None }
+    if !page.bot_delete.is_empty() && page.bot_delete == target.key { return .None }
+    .Some(BotArchive {
+        op: "remove", id: target.id.clone(), key: page.bot_delete.clone(), name: target.name.clone(), archived: false
+    })
+}
+
+fn begin_bot_removal(mut s: State, id: str, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed { return }
+    let .Some(target) = bot_removal_target(s) else { return }
+    if target.id != id { return }
+    bot_archive_sheet(mut s, target, mut cmds)
+}
+
+priv fn blocked_removal(s: State) -> bool {
+    if saving_workspace(s) || s.reader.pending || s.reader.superseded { return true }
+    if s.answer is .Some(job) && job.route == s.reader.wanted { return true }
+    for i in 0..s.drafts.len() {
+        let d = s.drafts[i]
+        if d.route != s.reader.wanted { continue }
+        if d.editing is .Some || !d.queued.is_empty() || d.field.doc.len() > 0 || !d.field.files.is_empty() ||
+            d.delivery is .Some || preparing_files(s, .Some(i)) { return true }
+        if d.question.locked && !d.question.delivered { return true }
+        if !d.question.delivered {
+            for choice in d.question.selections {
+                if choice.other || !choice.text.is_empty() { return true }
+                for selected in choice.options { if selected { return true } }
+            }
+        }
+    }
+    false
+}
+
+priv fn finish_bot_removal(mut s: State, reply: Reply, mut cmds: ui.Cmds<Msg>) {
+    let .Some(a) = s.bot_form.archive else { return }
+    let valid = current_bot_archive(s) && reply.ok && reply.route == "@bot-form" && a.key == reply.key &&
+        reply.removed_bot == a.id && reply.selected_bot.is_empty() && !reply.bot_list.is_empty() &&
+        valid_bot_rows(reply.bots)
+    let id = a.id.clone()
+    s.bot_form.saving = false
+    let absent = true
+    for row in reply.bots { if row.id == id { absent = false } }
+    if !valid || !absent {
+        s.bot_form.failed = true
+        s.bot_form.note = "Couldn’t confirm deletion. Close to refresh Bots and check the list."
+        return
+    }
+    s.directory.selected = ""
+    s.directory.thread = ""
+    s.directory.crew = ""
+    adopt_bots(mut s.directory, reply.bots, reply.bot_list, reply.layout, reply.bot_sections)
+    s.directory.images.dirty = true
+    s.bot_log.retired = id.clone()
+    forget_bot_form(mut s)
+    cmds.focus(ui.Id.none())
+    request(mut s)
 }
