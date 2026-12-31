@@ -19,6 +19,11 @@ extern service HtmlHost {
     fn console_park(host: u64, visit: u64) = "codevisor_console_park"
     fn console_drop(host: u64, visit: u64) = "codevisor_console_drop"
     fn console_stop(host: u64) = "codevisor_console_stop"
+    fn plugin(host: u64, visit: u64, launch: [u8], geometry: [f32], dark: u64) -> u64 = "codevisor_plugin_place"
+    fn plugin_event(host: u64, visit: u64, mut bytes: [u8]) -> u64 = "codevisor_plugin_event"
+    fn park_plugin(host: u64, visit: u64) = "codevisor_plugin_park"
+    fn drop_plugin(host: u64, visit: u64) = "codevisor_plugin_drop"
+    fn end_plugins(host: u64) = "codevisor_plugin_stop"
     fn browser(host: u64, visit: u64, launch: [u8], geometry: [f32], visible: u64) -> u64 = "codevisor_browser_place"
     fn closed_browser(host: u64) -> u64 = "codevisor_browser_closed"
     fn park_browser(host: u64, visit: u64) = "codevisor_browser_park"
@@ -126,6 +131,7 @@ priv fn html_status(code: u64) -> HtmlStatus {
 
 fn stop_html(host: u64) needs { HtmlHost } {
     HtmlHost.end_browser(host)
+    HtmlHost.end_plugins(host)
     HtmlHost.stop(host, HTML_SLOT.to_u64())
     HtmlHost.stop(host, HTML_COMPANION.to_u64())
 }

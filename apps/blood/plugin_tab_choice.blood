@@ -1,0 +1,164 @@
+namespace codevisor
+
+struct PluginTabChoice {
+    owner: Option<PaneOwner> = .None
+    generation: u64 = 0
+    ticket: str = ""
+    title: str = ""
+    confirmed: bool = false
+}
+
+fn PluginTabChoice.has_selection(choice: PluginTabChoice) -> bool {
+    !choice.ticket.is_empty()
+}
+
+fn open_plugin_choices(s: State, mut page: TabPage) {
+    if page.stage != .Options { return }
+    let .Some(i) = s.workspace else { return }
+    let .Some(j) = s.tab else { return }
+    if i >= s.navigation.workspaces.len() || j >= s.navigation.workspaces[i].tabs.len() { return }
+    let choice = PluginTabChoice { owner: .Some(pane_owner(s.navigation, i, j)), generation: s.generation }
+    if !choice.current(s) { return }
+    page.stage = .Plugins
+    page.plugin = move choice
+    page.request_plugin()
+}
+
+fn retry_plugin_list(s: State, mut page: TabPage) {
+    if !page.failed || page.plugin.has_selection() || s.reader.pending || !page.plugin.current(s) { return }
+    page.request_plugin()
+}
+
+fn pick_plugin_offer(s: State, mut page: TabPage, index: u64) {
+    if page.failed || !page.loading.is_empty() || s.reader.pending || page.plugin.has_selection() { return }
+    if s.reader.superseded || !page.plugin.current(s) || index >= page.visible.len() { return }
+    let row = page.choices[page.visible[index]]
+    if !plugin_ticket_valid(row.plugin_ticket) { return }
+    page.plugin.ticket = row.plugin_ticket.clone()
+    page.plugin.title = row.title.clone()
+    page.request_plugin()
+}
+
+fn guard_plugin_choice(mut s: State) {
+    let .Some(page) = s.reader.blank else { return }
+    if page.stage != .Plugins || page.failed { return }
+    let stale = page.plugin.has_selection() && s.reader.superseded
+    let expected = page.loading.is_empty() || page.loading == page.plugin.route()
+    if !stale && expected && page.plugin.current(s) { return }
+    reject_plugin_choice(mut s)
+}
+
+fn accept_plugin_choice(mut page: TabPage, reply: Reply) {
+    if !reply.plugin_start.is_empty() || reply.route != page.plugin.route() { page.failed = true }
+    if page.failed { return }
+    if page.plugin.has_selection() {
+        page.plugin.confirmed = page.plugin.matches_receipt(reply)
+        page.failed = !page.plugin.confirmed
+        return
+    }
+    if !read_plugin_offers(mut page, reply) {
+        page.failed = true
+        page.choices.clear()
+        return
+    }
+    page.truncated = reply.truncated
+    let query = page.query.clone()
+    page.filter(move query)
+}
+
+fn finish_plugin_choice(mut s: State) -> bool {
+    let .Some(page) = s.reader.blank else { return false }
+    if page.stage != .Plugins || page.failed || s.reader.pending { return false }
+    let choice = page.plugin
+    if s.reader.superseded || !choice.current(s) {
+        reject_plugin_choice(mut s)
+        return false
+    }
+    if !choice.confirmed { return false }
+    let .Some(i) = s.workspace else { return false }
+    let .Some(j) = s.tab else { return false }
+    let w = s.navigation.workspaces[i]
+    let tab = Tab {
+        id: "plugin:${choice.ticket}", kind: "plugin", title: choice.title.clone()
+        plugin_access: true, return_to: w.tabs[j].return_to.clone()
+    }
+    forget_split(mut s.layouts, w.id, s.reader.wanted)
+    s.navigation.workspaces[i].tabs[j] = move tab
+    request(mut s)
+    true
+}
+
+priv fn PluginTabChoice.current(choice: PluginTabChoice, s: State) -> bool {
+    if !plugin_access(s) || s.bots || s.split is .Some || s.generation != choice.generation { return false }
+    let .Some(owner) = choice.owner else { return false }
+    if owner.kind != "new-tab" || owner.tab != s.reader.wanted || !owner.tab.starts_with("new-tab:") { return false }
+    if !sidebar_identifier(owner.workspace) || !owner.valid(s.navigation) { return false }
+    let .Some(i) = s.workspace else { return false }
+    let .Some(j) = s.tab else { return false }
+    if i >= s.navigation.workspaces.len() { return false }
+    let w = s.navigation.workspaces[i]
+    if !w.plugin_access || w.id != owner.workspace || j >= w.tabs.len() || w.tabs[j].id != owner.tab { return false }
+    if !choice.has_selection() { return true }
+    let route = "plugin:${choice.ticket}"
+    if w.home is .Some(home) && same_local_id(home.id, route) { return false }
+    for tab in w.tabs { if same_local_id(tab.id, route) { return false } }
+    for item in w.closed { if same_local_id(item.tab.id, route) { return false } }
+    true
+}
+
+priv fn reject_plugin_choice(mut s: State) {
+    let .Some(page) = std.mem.replace(mut s.reader.blank, .None) else { return }
+    page.failed = true
+    page.loading = ""
+    page.plugin.confirmed = false
+    page.choices.clear()
+    page.filter("")
+    s.reader.superseded = s.reader.pending
+    s.reader.blank = .Some(move page)
+}
+
+priv fn PluginTabChoice.route(choice: PluginTabChoice) -> str {
+    let .Some(owner) = choice.owner else { return "" }
+    if choice.has_selection() { return "@plugin-create:${choice.ticket}" }
+    "@plugin-list:${owner.workspace}"
+}
+
+priv fn TabPage.request_plugin(mut page: TabPage) {
+    page.failed = false
+    page.truncated = false
+    page.loading = page.plugin.route()
+    page.choices.clear()
+    page.filter("")
+}
+
+priv fn read_plugin_offers(mut page: TabPage, reply: Reply) -> bool {
+    if reply.entries.len() > 128 { return false }
+    let prefix = "plugin-offer:"
+    for entry in reply.entries {
+        if entry.kind != "plugin-offer" || !entry.id.starts_with(prefix) || entry.unsupported || entry.plugin_access { return false }
+        if !valid_name(entry.title, 180) || std.text.trim(entry.title) != entry.title { return false }
+        let ticket = entry.id[prefix.len()..entry.id.len()]
+        if !plugin_ticket_valid(ticket) { return false }
+        for row in page.choices { if row.plugin_ticket == ticket { return false } }
+        page.choices.push(TabOption { title: entry.title.clone(), glyph: "puzzlepiece.fill", plugin_ticket: ticket.clone() })
+    }
+    true
+}
+
+priv fn plugin_ticket_valid(ticket: str) -> bool {
+    if ticket.len() != 36 { return false }
+    for i in 0..ticket.len() {
+        let c = ticket.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != '-' { return false }
+        } else if !std.text.is_ascii_digit(c) && (c < 'a' || c > 'f') { return false }
+    }
+    true
+}
+
+priv fn PluginTabChoice.matches_receipt(choice: PluginTabChoice, reply: Reply) -> bool {
+    if reply.truncated || reply.entries.len() != 1 { return false }
+    let tab = reply.entries[0]
+    tab.id == "plugin:${choice.ticket}" && tab.kind == "plugin" && tab.title == choice.title &&
+        tab.plugin_access && !tab.unsupported && !tab.temporary && !tab.preview
+}

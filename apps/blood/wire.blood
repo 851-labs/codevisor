@@ -52,6 +52,7 @@ namespace codevisor
     task_output: Option<TaskOutput> = .None
     bot_projects: Option<BotProjects> = .None
     fork_projects: Option<u64> = .None
+    plugin_start: str = ""
     console: Option<ConsoleReply> = .None
     terminal: Option<TerminalScreen> = .None
     skills: Vec<ComposerSkill> = []

@@ -14,7 +14,7 @@ fn saved_kind(kind: str) -> bool {
 }
 
 priv fn reopenable_kind(kind: str) -> bool {
-    saved_kind(kind) || kind == "file" || kind == "review"
+    saved_kind(kind) || kind == "file" || kind == "review" || kind == "plugin"
 }
 
 fn closed_index(w: Workspace, route: str) -> Option<u64> {
@@ -64,6 +64,7 @@ fn can_close_tab(s: State, i: u64, j: u64) -> bool {
     if tab.kind == "browser" && tab.id.starts_with("browser:private:") { return true }
     if !reopenable_kind(tab.kind) || tab.unsupported { return false }
     if tab.kind == "review" { return true }
+    if tab.kind == "plugin" { return !tab.plugin_access || (plugin_access(s) && !plugin_writing(s.plugins)) }
     if w.closed.len() >= 128 + REOPEN_LIMIT { return false }
     if tab.kind != "chat" { return true }
     if s.pulse.failed || tab.mark == "actionRequired" { return false }
@@ -95,6 +96,7 @@ fn reopen_target(s: State) -> str {
     if workspace_stop(s.navigation, w.id, .None, false) is .None { return "" }
     let last = w.closed[w.closed.len() - 1]
     if !last.recent || last.tab.id.is_empty() || last.tab.unsupported { return "" }
+    if last.tab.kind == "plugin" && last.tab.plugin_access && (!plugin_access(s) || plugin_writing(s.plugins)) { return "" }
     if last.tab.kind == "review" && (!can_offer_changes(s) || !review_folder(w, last.tab.folder)) { return "" }
     if !reopen_identity(s, w, last) { return "" }
     last.tab.id.clone()
@@ -117,6 +119,10 @@ fn reopen_pane(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Msg>)
     let .Some(k) = closed_index(w, route) else { return }
     let last = w.closed[k]
     if !reopenable_kind(last.tab.kind) { return }
+    if last.tab.kind == "plugin" && last.tab.plugin_access {
+        queue_plugin_write(mut s, .Reopen, i, route, mut cmds)
+        return
+    }
     let at = std.num.min(last.index, w.tabs.len())
     if !last.beside.is_empty() && w.home is .Some(home) && home.id == last.beside { at = 0 }
     for j in 0..w.tabs.len() {

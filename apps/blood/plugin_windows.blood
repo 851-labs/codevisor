@@ -1,0 +1,247 @@
+namespace codevisor
+
+const PLUGIN_SLOT: u32 = 6
+const PLUGIN_LIMIT: u64 = 16
+
+@derive(Copy, Eq) enum PluginTask { Open, Resume, Close, Reopen }
+
+struct PluginRequest {
+    task: PluginTask
+    generation: u64
+    workspace: str
+    tab: str
+    route: str
+    owner: Option<PaneOwner> = .None
+}
+
+struct PluginPage {
+    visit: u64
+    owner: PaneOwner
+}
+
+struct PluginWindows {
+    pages: Vec<PluginPage> = []
+    retiring: Vec<u64> = []
+    pending: Option<PluginRequest> = .None
+    edit: Option<PluginRequest> = .None
+    serial: u64 = 0
+    visit: u64 = 0
+    shown: u64 = 0
+    launch: str = ""
+    status: str = ""
+    prompt: Option<PluginNotice> = .None
+    stamp: u64 = 0
+    open_link: bool = false
+    insertion: Option<PluginInsertion> = .None
+}
+
+fn PluginWindows.leave(mut p: PluginWindows) {
+    if !p.launch.is_empty() {
+        for i in 0..p.pages.len() {
+            if p.pages[i].visit == p.visit {
+                let _ = p.pages.try_remove(i)
+                break
+            }
+        }
+    }
+    p.visit = 0
+    p.launch = ""
+    p.status = ""
+    p.prompt = .None
+    p.open_link = false
+    p.insertion = .None
+}
+
+fn PluginWindows.find(p: PluginWindows, workspace: str, tab: str) -> u64 {
+    for page in p.pages {
+        if page.owner.workspace == workspace && page.owner.tab == tab { return page.visit }
+    }
+    0
+}
+
+priv fn PluginWindows.retire(mut p: PluginWindows, i: u64) {
+    let .Some(page) = p.pages.try_remove(i) else { return }
+    p.retiring.push(page.visit)
+    if p.shown == page.visit { p.shown = 0 }
+    if p.visit == page.visit { p.leave() }
+}
+
+fn PluginWindows.forget(mut p: PluginWindows, workspace: str, tab: str) {
+    let i = p.pages.len()
+    while i > 0 {
+        i -= 1
+        let owner = p.pages[i].owner
+        if owner.workspace == workspace && (tab.is_empty() || owner.tab == tab) { p.retire(i) }
+    }
+}
+
+fn PluginWindows.reconcile(mut p: PluginWindows, nav: Navigation, allowed: bool) {
+    let i = p.pages.len()
+    while i > 0 {
+        i -= 1
+        if !allowed || !p.pages[i].owner.valid(nav) { p.retire(i) }
+    }
+}
+
+fn plugin_access(s: State) -> bool {
+    !s.demonstration && !browsing(s) && s.navigation.connection == "interactive" && s.settings.server.connected && s.html.enabled
+}
+
+fn selected_plugin(s: State) -> view str from { s } {
+    if !plugin_access(s) || s.bots || s.split is .Some || !s.reader.wanted.is_empty() { return "" }
+    let .Some(i) = s.workspace else { return "" }
+    let .Some(j) = s.tab else { return "" }
+    if i >= s.navigation.workspaces.len() { return "" }
+    let w = s.navigation.workspaces[i]
+    if w.archived || !w.plugin_access || j >= w.tabs.len() { return "" }
+    let tab = w.tabs[j]
+    if tab.unsupported || !tab.plugin_access || tab.kind != "plugin" || !tab.id.starts_with("plugin:") || tab.id.len() <= 7 { return "" }
+    tab.id
+}
+
+fn plugin_writing(p: PluginWindows) -> bool {
+    if p.edit is .Some { return true }
+    p.pending is .Some(job) && (job.task == .Close || job.task == .Reopen)
+}
+
+fn queue_plugin_write(mut s: State, task: PluginTask, i: u64, tab: str, mut cmds: ui.Cmds<Msg>) {
+    if !plugin_access(s) || plugin_writing(s.plugins) || i >= s.navigation.workspaces.len() { return }
+    let w = s.navigation.workspaces[i]
+    if w.archived || !w.plugin_access || !tab.starts_with("plugin:") || tab.len() <= 7 { return }
+    let action = if task == .Close { "close" } else { "reopen" }
+    let intent = PluginRequest {
+        task, generation: s.generation, workspace: w.id.clone(), tab: tab.clone()
+        route: "@plugin-${action}:${tab[7..tab.len()]}"
+    }
+    s.plugins.edit = .Some(move intent)
+    cmds.after(std.time.millis(0), .Poll)
+}
+
+priv fn plugin_target(s: State, job: PluginRequest) -> Option<Stop> {
+    if !plugin_access(s) { return .None }
+    let .Some(stop) = workspace_stop(s.navigation, job.workspace, .Some(job.tab.clone()), false) else { return .None }
+    let .Some(i) = stop.workspace else { return .None }
+    let .Some(j) = stop.tab else { return .None }
+    if !pane_owner(s.navigation, i, j).valid(s.navigation) || s.navigation.workspaces[i].tabs[j].kind != "plugin" { return .None }
+    .Some(move stop)
+}
+
+priv fn can_resume_plugin(s: State, job: PluginRequest) -> bool {
+    job.generation == s.generation && job.tab == selected_plugin(s) &&
+        job.owner is .Some(owner) && owner.valid(s.navigation) && s.workspace is .Some(i) && s.navigation.workspaces[i].id == job.workspace
+}
+
+priv fn can_restore_plugin(s: State, job: PluginRequest) -> bool {
+    let .Some(i) = s.workspace else { return false }
+    if !plugin_access(s) || i >= s.navigation.workspaces.len() || job.generation != s.generation { return false }
+    let w = s.navigation.workspaces[i]
+    if w.archived || !w.plugin_access || w.id != job.workspace || w.closed.is_empty() || w.tabs.len() >= 128 { return false }
+    let last = w.closed[w.closed.len() - 1]
+    last.recent && last.tab.kind == "plugin" && last.tab.plugin_access && last.tab.id == job.tab
+}
+
+priv fn restore_plugin(mut s: State, job: PluginRequest, reply: Reply, mut cmds: ui.Cmds<Msg>) {
+    let .Some(i) = s.workspace else { return }
+    if !can_restore_plugin(s, job) || reply.entries.len() != 1 { return }
+    let tab = reply.entries[0]
+    if tab.kind != "plugin" || !tab.plugin_access || !tab.id.starts_with("plugin:") || tab.id.len() != 43 ||
+        tab.id == job.tab || tab.unsupported || tab.title.is_empty() { return }
+    let w = s.navigation.workspaces[i]
+    for other in w.tabs { if other.id == tab.id { return } }
+    if closed_index(w, tab.id) is .Some { return }
+    let .Some(record) = s.navigation.workspaces[i].closed.try_remove(w.closed.len() - 1) else { return }
+    let at = std.num.min(record.index, s.navigation.workspaces[i].tabs.len())
+    let cursor = s.navigation.workspaces[i].tabs.len()
+    s.navigation.workspaces[i].tabs.push(tab.clone())
+    while cursor > at {
+        s.navigation.workspaces[i].tabs.swap(cursor, cursor - 1)
+        cursor -= 1
+    }
+    if s.tab is .Some(j) && j >= at { s.tab = .Some(j + 1) }
+    show_workspace(mut s, i, .Some(at))
+    cmds.after(std.time.millis(0), .Poll)
+}
+
+fn accept_plugin(mut s: State, job: PluginRequest, reply: Reply, mut cmds: ui.Cmds<Msg>) {
+    let ok = reply.ok && reply.route == job.route
+    if job.task == .Close {
+        let .Some(place) = plugin_target(s, job) else { return }
+        let .Some(i) = place.workspace else { return }
+        let .Some(j) = place.tab else { return }
+        if ok { remove_document_tab(mut s, job.workspace, job.tab, i, j, mut cmds) }
+        else if job.tab == selected_plugin(s) { s.plugins.status = "close-failed" }
+        return
+    }
+    if job.task == .Reopen {
+        if ok { restore_plugin(mut s, job, reply, mut cmds) }
+        return
+    }
+    if !can_resume_plugin(s, job) { return }
+    if !ok {
+        s.plugins.forget(job.workspace, job.tab)
+        s.plugins.status = "failed"
+        return
+    }
+    let existing = s.plugins.find(job.workspace, job.tab)
+    if job.task == .Resume {
+        if existing == 0 || !reply.plugin_start.is_empty() { s.plugins.status = "failed"; return }
+        s.plugins.visit = existing
+    } else {
+        let .Some(owner) = job.owner else { return }
+        if existing != 0 || reply.plugin_start.is_empty() || reply.plugin_start.len() > 32768 || s.plugins.pages.len() >= PLUGIN_LIMIT {
+            s.plugins.status = "failed"
+            return
+        }
+        s.plugins.serial += 1
+        s.plugins.visit = s.plugins.serial
+        s.plugins.pages.push(PluginPage { visit: s.plugins.visit, owner: owner.clone() })
+        s.plugins.launch = reply.plugin_start.clone()
+    }
+    s.plugins.status = "loading"
+}
+
+fn next_plugin_request(mut s: State) -> Option<PluginRequest> {
+    if std.mem.replace(mut s.plugins.edit, .None) is .Some(job) {
+        if job.task == .Close && plugin_target(s, job) is .Some { return .Some(move job) }
+        if job.task == .Reopen && can_restore_plugin(s, job) { return .Some(move job) }
+        return .None
+    }
+    if !s.plugins.status.is_empty() || !html_preview_interactive(s) { return .None }
+    let tab = selected_plugin(s).to_owned()
+    if tab.is_empty() { return .None }
+    let .Some(i) = s.workspace else { return .None }
+    let .Some(j) = s.tab else { return .None }
+    let owner = pane_owner(s.navigation, i, j)
+    if !owner.valid(s.navigation) { return .None }
+    let parked = s.plugins.find(owner.workspace, tab) != 0
+    if !parked && s.plugins.pages.len() >= PLUGIN_LIMIT { s.plugins.status = "full"; return .None }
+    let id = tab[7..tab.len()]
+    let theme = if s.colors.dark { "dark" } else { "light" }
+    let route = if parked { "@plugin-check:${id}" } else { "@plugin-open:${id}:${theme}" }
+    .Some(PluginRequest {
+        task: if parked { .Resume } else { .Open }, generation: s.generation
+        workspace: owner.workspace.clone(), tab: move tab, route: move route, owner: .Some(move owner)
+    })
+}
+
+fn plugin_dispatch(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) -> bool {
+    if s.plugins.edit is .None && (!s.plugins.status.is_empty() || selected_plugin(s).is_empty()) { return false }
+    if !can_background_read(s) { cmds.after(std.time.millis(32), .Poll); return false }
+    let .Some(job) = next_plugin_request(mut s) else { return false }
+    if requests.try_send(job.route.clone()) is .Err {
+        if job.task == .Reopen || job.task == .Close { s.plugins.edit = .Some(move job) }
+    } else { s.plugins.pending = .Some(move job) }
+    cmds.after(std.time.millis(32), .Poll)
+    true
+}
+
+fn drain_plugin(mut s: State, replies: std.sync.Channel<Reply>, mut cmds: ui.Cmds<Msg>) -> bool {
+    if s.plugins.pending is .None { return false }
+    if replies.try_recv() is .Ok(reply) {
+        if std.mem.replace(mut s.plugins.pending, .None) is .Some(job) {
+            accept_plugin(mut s, job, reply, mut cmds)
+        }
+    }
+    cmds.after(std.time.millis(32), .Poll)
+    true
+}

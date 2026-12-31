@@ -1,0 +1,228 @@
+namespace codevisor
+
+priv const BOARD_TICKET: str = "e7f83fcc-af8a-4b66-8897-55dcdb020c4e"
+priv const NOTES_TICKET: str = "bb8413f0-cb84-4f2d-aa4b-97583b171d50"
+
+priv fn plugin_picker_state() -> State {
+    let s = picker_workspace()
+    s.settings.server.connected = true
+    s.html.enabled = true
+    s.navigation.connection = "interactive"
+    s.navigation.workspaces[0].plugin_access = true
+    move s
+}
+
+priv fn plugin_list_state() -> State {
+    let s = plugin_picker_state()
+    show_workspace(mut s, 0, .Some(1))
+    assert add_new_tab(mut s, .Tab)
+    pick_visible(mut s, "Plugin Panes")
+    assert s.reader.blank is .Some(page) && page.loading == "@plugin-list:workspace"
+    move s
+}
+
+priv fn plugin_list_reply() -> Reply {
+    Reply {
+        route: "@plugin-list:workspace", ok: true, truncated: true
+        entries: [
+            Tab { id: "plugin-offer:${NOTES_TICKET}", kind: "plugin-offer", title: "Notes" },
+            Tab { id: "plugin-offer:${BOARD_TICKET}", kind: "plugin-offer", title: "Project Board" }
+        ]
+    }
+}
+
+priv fn plugin_create_reply() -> Reply {
+    let tab = Tab { id: "plugin:${BOARD_TICKET}", kind: "plugin", title: "Project Board", plugin_access: true }
+    Reply { route: "@plugin-create:${BOARD_TICKET}", ok: true, entries: [move tab] }
+}
+
+priv fn plugin_picker_reply(mut s: State, move reply: Reply) {
+    let .Some(page) = std.mem.replace(mut s.reader.blank, .None) else { assert false; return }
+    page.accept(reply)
+    s.reader.blank = .Some(move page)
+}
+
+priv fn plugin_create_state() -> State {
+    let s = plugin_list_state()
+    plugin_picker_reply(mut s, plugin_list_reply())
+    pick_visible(mut s, "Project Board")
+    assert s.reader.blank is .Some(page) && page.loading == "@plugin-create:${BOARD_TICKET}"
+    move s
+}
+
+test "Plugin Panes is hidden without access and in a split" {
+    for split in [false, true] {
+        let s = plugin_picker_state()
+        s.navigation.workspaces[0].plugin_access = split
+        assert add_new_tab(mut s, if split { .Right } else { .Tab })
+        tab_input(mut s, .Edit { text: "Plugin Panes" })
+        assert s.reader.blank is .Some(page) && page.visible.is_empty()
+    }
+}
+
+test "plugin search keeps its query through discovery and replaces only the issuing placeholder" {
+    let s = plugin_list_state()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    guard_plugin_choice(mut s)
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(list) && list == "@plugin-list:workspace"
+    tab_input(mut s, .Edit { text: "board" })
+    refresh_tab_choices(mut s)
+    assert replies.try_send(plugin_list_reply()) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    assert !finish_plugin_choice(mut s)
+    refresh_tab_choices(mut s)
+    let .Some(page) = s.reader.blank else { assert false; return }
+    assert page.truncated && page.visible.len() == 1 && page.choices[page.visible[0]].title == "Project Board"
+    let version = page.version
+    tab_input(mut s, .Edit { text: "notes" })
+    tab_input(mut s, .Pick { version, index: 0 })
+    assert s.reader.blank is .Some(filtered) && filtered.loading.is_empty()
+    tab_input(mut s, .Back)
+    pick_visible(mut s, "Project Board")
+    tab_input(mut s, .Back)
+    guard_plugin_choice(mut s)
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(create) && create == "@plugin-create:${BOARD_TICKET}"
+    assert s.navigation.workspaces[0].tabs.len() == 5 && s.navigation.workspaces[0].tabs[4].kind == "new-tab"
+    refresh_tab_choices(mut s)
+    assert replies.try_send(plugin_create_reply()) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    assert finish_plugin_choice(mut s)
+    assert !finish_plugin_choice(mut s) && !choosing_tab(s) && s.tab == .Some(4)
+    let w = s.navigation.workspaces[0]
+    assert w.tabs.len() == 5 && w.tabs[4].id == "plugin:${BOARD_TICKET}" && w.tabs[4].kind == "plugin"
+    assert w.tabs[4].plugin_access && w.tabs[4].title == "Project Board" && w.tabs[4].return_to == "side"
+    assert s.drafts[0].field.value() == "Unsent draft"
+}
+
+test "an abandoned plugin list cannot populate a second visit to the same workspace" {
+    let s = plugin_list_state()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(first) && first == "@plugin-list:workspace"
+    tab_input(mut s, .Back)
+    pick_visible(mut s, "Plugin Panes")
+    assert replies.try_send(plugin_list_reply()) is .Ok
+    guard_plugin_choice(mut s)
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(second) && second == "@plugin-list:workspace"
+    assert s.reader.blank is .Some(page) && page.visible.is_empty() && s.reader.pending
+    assert replies.try_send(Reply { ok: true, route: "@plugin-list:workspace" }) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    assert s.reader.blank is .Some(empty) && !empty.failed && empty.visible.is_empty() && !s.reader.pending
+}
+
+test "a malformed list cannot leave a partial choice and retry only requests discovery" {
+    for reason in ["route", "ticket", "duplicate", "kind", "title"] {
+        let s = plugin_list_state()
+        let reply = plugin_list_reply()
+        if reason == "route" { reply.route = "@plugin-list:other" }
+        if reason == "ticket" { reply.entries[1].id = "plugin-offer:bad:light" }
+        if reason == "duplicate" { reply.entries[1].id = "plugin-offer:${NOTES_TICKET}" }
+        if reason == "kind" { reply.entries[1].kind = "plugin" }
+        if reason == "title" { reply.entries[1].title = "" }
+        plugin_picker_reply(mut s, move reply)
+        tab_input(mut s, .Edit { text: "Notes" })
+        assert s.reader.blank is .Some(page) && page.failed && page.visible.is_empty()
+        tab_input(mut s, .Retry)
+        assert s.reader.blank is .Some(next) && next.loading == "@plugin-list:workspace"
+    }
+}
+
+test "unconfirmed plugin creation never retries the write or schedules a new read" {
+    for reason in ["failure", "route", "missing", "multiple", "kind", "ticket", "title", "access", "unsupported", "partial", "launch"] {
+        let s = plugin_create_state()
+        let reply = plugin_create_reply()
+        if reason == "failure" { reply.ok = false }
+        if reason == "route" { reply.route = "@plugin-create:${NOTES_TICKET}" }
+        if reason == "kind" { reply.entries[0].kind = "plugin-offer" }
+        if reason == "ticket" { reply.entries[0].id = "plugin:${NOTES_TICKET}" }
+        if reason == "title" { reply.entries[0].title = "Notes" }
+        if reason == "access" { reply.entries[0].plugin_access = false }
+        if reason == "unsupported" { reply.entries[0].unsupported = true }
+        if reason == "launch" { reply.plugin_start = "unexpected" }
+        if reason == "partial" { reply.truncated = true }
+        if reason == "multiple" { reply.entries.push(Tab { id: "other", title: "Other" }) }
+        if reason == "missing" { reply.entries.clear() }
+        plugin_picker_reply(mut s, move reply)
+        assert !finish_plugin_choice(mut s)
+        tab_input(mut s, .Retry)
+        guard_plugin_choice(mut s)
+        assert s.reader.blank is .Some(page) && page.failed && page.loading.is_empty() && page.visible.is_empty()
+        assert s.navigation.workspaces[0].tabs[4].kind == "new-tab"
+        tab_input(mut s, .Back)
+        assert s.reader.blank is .Some(root) && root.stage == .Options && root.loading.is_empty()
+    }
+}
+
+test "plugin dispatch checks access even when an earlier picker still shows the option" {
+    for reason in ["disabled", "demo", "read-only", "disconnected", "host", "bots"] {
+        let s = plugin_picker_state()
+        assert add_new_tab(mut s, .Tab)
+        if reason == "disabled" { s.navigation.workspaces[0].plugin_access = false }
+        if reason == "demo" { s.demonstration = true }
+        if reason == "read-only" { s.navigation.connection = "read-only" }
+        if reason == "disconnected" { s.settings.server.connected = false }
+        if reason == "host" { s.html.enabled = false }
+        if reason == "bots" { s.bots = true }
+        pick_visible(mut s, "Plugin Panes")
+        assert s.reader.blank is .Some(page) && page.loading.is_empty() && page.stage == .Options
+    }
+}
+
+test "plugin creation rechecks ownership before dispatch and consumes stale receipts once" {
+    for late in [false, true] {
+        for reason in ["access", "checkout", "tab", "workspace", "generation", "open", "closed"] {
+            let s = plugin_create_state()
+            if late { plugin_picker_reply(mut s, plugin_create_reply()) }
+            if reason == "access" { s.navigation.workspaces[0].plugin_access = false }
+            if reason == "checkout" { s.navigation.checkout = "other" }
+            if reason == "tab" { s.tab = .Some(1) }
+            if reason == "workspace" { s.navigation.workspaces[0].id = "other" }
+            if reason == "generation" { s.generation += 1 }
+            if reason == "open" { s.navigation.workspaces[0].tabs[0].id = "plugin:${BOARD_TICKET}" }
+            if reason == "closed" {
+                let tab = Tab { id: "plugin:${BOARD_TICKET}", title: "Old", kind: "plugin" }
+                s.navigation.workspaces[0].closed.push(ClosedPane { tab: move tab, index: 0 })
+            }
+            if late { assert !finish_plugin_choice(mut s) }
+            else { guard_plugin_choice(mut s) }
+            assert s.reader.blank is .Some(page) && page.failed && page.loading.is_empty()
+            s.navigation.workspaces[0].plugin_access = true
+            s.tab = .Some(4)
+            assert !finish_plugin_choice(mut s) && s.navigation.workspaces[0].tabs[4].kind == "new-tab"
+        }
+    }
+}
+
+test "revoking access during creation drains the late receipt without issuing another request" {
+    let s = plugin_create_state()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    guard_plugin_choice(mut s)
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(route) && route == "@plugin-create:${BOARD_TICKET}"
+    s.navigation.workspaces[0].plugin_access = false
+    guard_plugin_choice(mut s)
+    s.navigation.workspaces[0].plugin_access = true
+    assert replies.try_send(plugin_create_reply()) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    assert !finish_plugin_choice(mut s)
+    tab_input(mut s, .Retry)
+    guard_plugin_choice(mut s)
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    assert !s.reader.pending && requests.try_recv() is .Err
+    assert s.navigation.workspaces[0].tabs[4].kind == "new-tab"
+}

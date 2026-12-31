@@ -1,7 +1,7 @@
 namespace codevisor
 
 @derive(Copy, Eq) enum TabPlacement { Tab, Right, Below, Left, Above }
-@derive(Copy, Eq) enum TabStage { Options, Side, Chats, Browser, PrivateBrowser, NewTerminal, Terminal, Files, Review }
+@derive(Copy, Eq) enum TabStage { Options, Side, Chats, Browser, PrivateBrowser, NewTerminal, Terminal, Files, Review, Plugins }
 
 enum TabAction {
     Open { placement: TabPlacement }
@@ -19,6 +19,7 @@ struct TabOption {
     title: str
     glyph: str
     alias: str = ""
+    plugin_ticket: str = ""
     stage: TabStage = .Options
     destination: Option<Tab> = .None
     available: bool = true
@@ -28,6 +29,7 @@ struct TabPage {
     folder: str
     stage: TabStage = .Options
     terminal: TerminalReview = TerminalReview {}
+    plugin: PluginTabChoice = PluginTabChoice {}
     choices: Vec<TabOption> = []
     visible: Vec<u64> = []
     folders: Vec<str> = []
@@ -102,6 +104,7 @@ fn TabPage.accept(mut page: TabPage, reply: Reply) {
     page.failed = !reply.ok || reply.route != page.loading
     page.loading = ""
     if page.stage == .NewTerminal { accept_terminal_review(mut page, reply); return }
+    if page.stage == .Plugins { accept_plugin_choice(mut page, reply); return }
     if page.failed { return }
     page.truncated = reply.truncated
     for entry in reply.entries {
@@ -159,6 +162,9 @@ priv fn tab_options(w: Workspace, folder: str, companion: str, browser: bool, ch
     if changes && folder.starts_with("tree:") {
         rows.push(TabOption { stage: .Review, title: "Changes", glyph: "plusminus", alias: "Review Changes Git Diff" })
     }
+    if w.plugin_access && companion.is_empty() {
+        rows.push(TabOption { stage: .Plugins, title: "Plugin Panes", glyph: "puzzlepiece.fill" })
+    }
     move rows
 }
 
@@ -209,7 +215,7 @@ priv fn sidebar_tab_origin(s: State, w: Workspace) -> bool {
     if s.tab is .Some(j) {
         let tab = w.tabs[j]
         if tab.unsupported || tab.id.is_empty() { return false }
-        if tab.kind == "browser" || tab.kind == "terminal" { return s.reader.wanted.is_empty() }
+        if tab.kind == "browser" || tab.kind == "terminal" || tab.kind == "plugin" { return s.reader.wanted.is_empty() }
         return tab.id == s.reader.wanted
     }
     if w.home is .Some(home) { return !home.unsupported && home.id == s.reader.wanted }
@@ -238,6 +244,10 @@ fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cm
     let selection: Option<Tab> = .None
     let start_browser = false
     if page.stage == .NewTerminal && (!(action is .Back || action is .StartTerminal) || page.terminal.starting) {
+        s.reader.blank = .Some(move page)
+        return
+    }
+    if page.plugin.has_selection() && !(page.failed && action is .Back) {
         s.reader.blank = .Some(move page)
         return
     }
@@ -277,13 +287,18 @@ fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cm
             focus_edit(mut cmds, tab_search())
         }
         .Retry => {
-            if page.failed { page.request() }
+            if page.failed {
+                if page.stage == .Plugins { retry_plugin_list(s, mut page) }
+                else { page.request() }
+            }
             focus_edit(mut cmds, tab_search())
         }
         .Pick { version, index } => {
             if version == page.version && index < page.visible.len() {
                 let row = page.choices[page.visible[index]]
-                if row.destination is .Some(tab) {
+                if page.stage == .Plugins {
+                    pick_plugin_offer(s, mut page, index)
+                } else if row.destination is .Some(tab) {
                     if tab.kind == "folder" {
                         page.folders.push(tab.id.clone())
                         page.request()
@@ -307,6 +322,8 @@ fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cm
                         page.choices.clear()
                         page.filter("")
                     }
+                } else if row.stage == .Plugins {
+                    open_plugin_choices(s, mut page)
                 } else if row.stage == .Files {
                     page.stage = .Files
                     page.folders.push(page.folder.clone())

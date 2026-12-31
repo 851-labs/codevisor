@@ -40,6 +40,7 @@ fn request(mut s: State) {
     leave_split(mut s)
     s.terminal.dismiss()
     s.browser.dismiss()
+    s.plugins.leave()
     s.goal_form = GoalForm {}
     s.reader.stream = ReplyMotion {}
     s.reader.blank = .None

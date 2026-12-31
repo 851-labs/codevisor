@@ -64,6 +64,7 @@ enum Msg {
     ToggleFiles
     ToggleDetails
     Overview { generation: u64, action: OverviewAction }
+    PluginChoice { generation: u64, stamp: u64, choice: PluginChoice }
     OpenBrowser { generation: u64, tab: str }
     WorkspaceLink { generation: u64, token: str, intent: LinkIntent }
     MoreMedia { generation: u64, key: str }
@@ -226,6 +227,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Commands { action } => command_action(mut s, move action, mut cmds)
         .ToggleSidebar => toggle_sidebar(mut s)
         .ToggleFiles => toggle_files(mut s)
+        .PluginChoice { generation, stamp, choice } => plugin_choice(mut s, generation, stamp, choice, mut cmds)
         .OpenBrowser { generation, tab } => open_browser(mut s, generation, tab)
         .WorkspaceLink { generation, token, intent } => workspace_link(mut s, generation, token, intent)
         .MoreMedia { generation, key } => more_media(mut s, generation, key)

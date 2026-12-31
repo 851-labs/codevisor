@@ -41,6 +41,7 @@ fn tab_picker_keys(s: State, mut v: ui.View<Msg>) {
     let generation = s.generation
     let ctrl = ui.Mods { ctrl: true }
     v.on_key(.Escape, ui.Mods {}, .NewTab { generation, action: .Back })
+    if page.plugin.has_selection() { return }
     if page.failed {
         v.on_key(.Enter, ui.Mods {}, .NewTab { generation, action: .Retry })
         return
@@ -110,7 +111,12 @@ fn tab_page(s: State, page: TabPage, room: f32, passive: bool, mut v: ui.View<Ms
                     })
                     v.button_box("back", title, .Fill, .Fixed(24.0), button, .NewTab { generation, action: .Back })
                 }
-                if page.failed {
+                if page.failed && page.plugin.has_selection() {
+                    v.row("unconfirmed", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        compact(mut v, "title", "Couldn’t confirm the plugin pane.", 13.0, ui.FACE_REGULAR, width - 24.0, colors.failure)
+                        announce_change(mut v)
+                    }
+                } else if page.failed {
                     sheet_button(colors, "retry", "Try Again", width - 10.0, false, .NewTab { generation, action: .Retry }, mut v)
                 } else if page.visible.is_empty() {
                     let status = if !page.loading.is_empty() { "Loading…" } else { "No matching options" }

@@ -59,6 +59,7 @@ fn confirmed_removal(settings: SettingsState, impact: ProjectImpact) -> bool {
 
 priv fn forget_project_workspace(mut s: State, id: str) {
     s.browser.forget(id, "")
+    s.plugins.forget(id, "")
     forget_console(mut s, id, "")
     forget_split(mut s.layouts, id, "")
     forget_section_row(mut s.navigation.pinned, id)

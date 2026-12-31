@@ -1,11 +1,9 @@
 import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
-import { chatMembership, checkoutIdentity, directChat } from "./delivery-rules.mjs"
-import { safeProjectPath } from "./settings-projects.mjs"
+import { checkoutIdentity } from "./delivery-rules.mjs"
+import { localPaneSource as localSource, samePane } from "./workspace-pane.mjs"
 import { projectNavigation, workspaceTabLimit } from "./workspaces.mjs"
-
-const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 
 export function terminalStart({ info, navigation, view, routes }, get, write, bind) {
   const starts = new Map()
@@ -97,22 +95,6 @@ export function terminalStart({ info, navigation, view, routes }, get, write, bi
   }
 }
 
-function localSource(home, navigation) {
-  if (!home || !uuid.test(home.id) || !safeProjectPath(home.root)) return undefined
-  const membership = chatMembership(home, navigation)
-  if (!membership) return undefined
-  const { summary, project, checkout, pane } = membership
-  const owner = navigation.workspaces.find((row) => row.id === home.workspaceId)
-  if (
-    owner.mainSessionId !== home.id ||
-    owner.defaultCheckoutId !== checkout.id ||
-    owner.rootDirectory !== home.root ||
-    !directChat(home, checkout, summary)
-  )
-    return undefined
-  return { ...home, projectCreated: project.createdAt, paneCreated: pane.createdAt }
-}
-
 function newPane(id, home) {
   return {
     id,
@@ -123,14 +105,6 @@ function newPane(id, home) {
     checkoutId: home.checkout,
     title: "Terminal"
   }
-}
-
-function samePane(row, workspace, expected) {
-  return (
-    row?.workspaceId === workspace &&
-    row.createdAt &&
-    Object.entries(expected).every(([key, value]) => row[key] === value)
-  )
 }
 
 function requireCurrent(condition) {

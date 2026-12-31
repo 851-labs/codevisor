@@ -19,6 +19,7 @@ namespace codevisor
     video_size: u64 = 0
     harness: str = ""
     terminal_access: bool = false
+    plugin_access: bool = false
     browser_disabled: bool = false
     kind: str = "chat"
     detail: str = ""
@@ -57,6 +58,7 @@ namespace codevisor
     rename: bool = false
     archive_control: bool = false
     new_terminal: bool = false
+    plugin_access: bool = false
     browser_disabled: bool = false
     heading: str = ""
     section: str = ""

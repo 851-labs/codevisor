@@ -84,6 +84,11 @@ fn close_document(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Ms
     let .Some(i) = stop.workspace else { return }
     let .Some(j) = stop.tab else { return }
     if !can_close_tab(s, i, j) { return }
+    let selected = s.navigation.workspaces[i].tabs[j]
+    if selected.kind == "plugin" && selected.plugin_access {
+        queue_plugin_write(mut s, .Close, i, route, mut cmds)
+        return
+    }
     if working_close_ticket(s, i, j) is .Some(ticket) {
         s.closing = .Some(PendingClose {
             workspace: workspace.clone(), route: route.clone(), name: s.navigation.workspaces[i].tabs[j].title.clone()
@@ -121,6 +126,7 @@ fn remove_document_tab(mut s: State, workspace: str, route: str, i: u64, j: u64,
     }
     forget_split(mut s.layouts, workspace, route)
     s.browser.forget(workspace, route)
+    s.plugins.forget(workspace, route)
     forget_console(mut s, workspace, route)
     let closed = s.navigation.workspaces[i].tabs.remove(j) ?? Tab { id: "", title: "" }
     if remember { remember_pane(mut s.navigation.workspaces[i], closed, j, move beside) }

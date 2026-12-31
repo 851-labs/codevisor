@@ -1,5 +1,6 @@
 import { readBotSources } from "./bot-quotes.mjs"
 import { fieldId, parameterText } from "./capability-fields.mjs"
+import { pluginMutation } from "./plugin-launch.mjs"
 import { validId } from "./records.mjs"
 import { MissingAttachment, validAttachments } from "./upload-rules.mjs"
 import { voiceMutation } from "./voice-calls.mjs"
@@ -91,6 +92,12 @@ export function worktreeWriter(record, live, stop, checkMachine) {
     if (path.startsWith("voice/calls")) {
       if (live !== true || validate) throw new Error("Invalid voice request")
       mutation = voiceMutation(method, path, body)
+    } else if (
+      (path.startsWith("plugins/") && path.endsWith("/token")) ||
+      (path.startsWith("workspaces/") && path.includes("/panes/") && path.endsWith("/close"))
+    ) {
+      if (live !== true || validate) throw new Error("Invalid plugin request")
+      mutation = pluginMutation(method, path, body)
     } else if (taskStop(path)) {
       if (live !== true || method !== "POST" || body !== undefined)
         throw new Error("Invalid task action")
