@@ -1,0 +1,58 @@
+namespace updater
+
+priv fn walked(from: State, events: Vec<Event>) -> Option<State> {
+    let state = from
+    for event in events { state = state.after(event)? }
+    .Some(state)
+}
+
+test "a version that works is healthy after one start" {
+    let events: Vec<Event> = [.OldVersionEnded, .NewVersionInPlace, .NewVersionStarted, .NewVersionWorks]
+    assert walked(.WaitingForExit, events) == .Some(State.Healthy)
+}
+
+test "Sparkle's start counts as the first one" {
+    assert walked(.Prepared, [.NewVersionInPlace]) == .Some(State.Starting { starts: 1 })
+}
+
+test "a version that ends gets a second start, and then the old one comes back" {
+    let ended = Event.NewVersionEnded { why: .Crashed }
+    let first: Vec<Event> = [.NewVersionInPlace, .NewVersionStarted, ended]
+    assert walked(.Swapping, first) == .Some(State.Installed { starts: 1 })
+    let second: Vec<Event> = [.NewVersionInPlace, .NewVersionStarted, ended, .NewVersionStarted, ended]
+    assert walked(.Swapping, second) == .Some(State.Restoring { why: .Crashed })
+}
+
+test "a version that says it doesn't work gets no second start" {
+    let events: Vec<Event> = [Event.NewVersionFailed { why: .Reported }, .OldVersionBack, .OldVersionStarted]
+    assert walked(State.Starting { starts: 1 }, events) == .Some(State.Restored { why: .Reported })
+}
+
+test "a refusal before the swap leaves the old version where it is" {
+    for state in [State.Prepared, .WaitingForExit, .Swapping] {
+        let next = state.after(Event.NewVersionRefused { why: .NotGenuine })
+        assert next == .Some(State.NotInstalled { why: .NotGenuine })
+    }
+}
+
+test "a person can go back from a version that works" {
+    assert State.Healthy.after(Event.NewVersionFailed { why: .Asked }) == .Some(State.Restoring { why: .Asked })
+}
+
+test "what is over stays as it is" {
+    let ends: Vec<State> = [
+        State.NotInstalled { why: .StillRunning }, State.Restored { why: .Silent }, State.RestoreFailed { why: .Silent }
+    ]
+    for state in ends {
+        assert state.is_final()
+        assert state.after(.NewVersionInPlace) == .None
+        assert state.after(.NewVersionWorks) == .None
+        assert state.after(.OldVersionBack) == .None
+    }
+}
+
+test "a state is written with a name that people can read" {
+    let state = State.Restored { why: .DamagedData }
+    assert std.json.encode(state) == "{\"restored\":{\"why\":\"damaged_data\"}}"
+    assert std.json.decode<State>(std.json.encode(state))? == state
+}

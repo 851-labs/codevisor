@@ -1,0 +1,14 @@
+/// A small app with the identity of Codevisor. The rehearsal updates the published app to it.
+Package {
+    name: "standin"
+    toolchain: "0.0.26"
+    entry: "standin.main"
+    ffi: .Some { value: Ffi {
+        symbols: ["standin_*"]
+        macos: Link {
+            c_sources: ["native/permissions.m", "native/storage.m", "native/services.m", "native/window.m"]
+            c_flags: ["-fobjc-arc", "-Wall", "-Werror"]
+            frameworks: ["AppKit", "ApplicationServices", "AVFoundation", "CoreGraphics", "Foundation", "ScreenCaptureKit", "Security", "ServiceManagement", "UserNotifications"]
+        }
+    } }
+}

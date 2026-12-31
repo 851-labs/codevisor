@@ -1,0 +1,89 @@
+namespace updater
+
+/// Why a new version didn't stay.
+@derive(std.Json, std.Eq, std.Show, Copy)
+pub enum Reason {
+    /// The old version was still running, so nothing was touched.
+    @std.Json(rename_all: "snake_case") StillRunning
+    /// The new version never got to its place.
+    NotReplaced
+    /// The waiting version isn't the one that was checked.
+    NotGenuine
+    Crashed
+    /// It ran, but said nothing for too long.
+    Silent
+    /// It said itself that it doesn't work.
+    Reported
+    /// It said that the data it found is damaged.
+    DamagedData
+    /// The person asked for the old version.
+    Asked
+}
+
+/// Where the change to a new version stands. There is one at a time, and only the guard moves it.
+@derive(std.Json, std.Eq, std.Show, Copy)
+pub enum State {
+    /// The old version is kept. Sparkle puts the new one in place and opens it.
+    @std.Json(rename_all: "snake_case") Prepared
+    /// The old version has to end before the folders are exchanged.
+    WaitingForExit
+    Swapping
+    /// The new version is in place and was started `starts` times. It has to be started now.
+    Installed { starts: u64 }
+    /// The new version was started and hasn't said yet that it works.
+    Starting { starts: u64 }
+    Healthy
+    /// The old version is still in place. Nothing changed.
+    NotInstalled { why: Reason }
+    Restoring { why: Reason }
+    /// The old version and its data are back. It has to be started.
+    Reopening { why: Reason }
+    Restored { why: Reason }
+    /// The old version couldn't be put back.
+    RestoreFailed { why: Reason }
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub enum Event {
+    OldVersionEnded
+    NewVersionInPlace
+    NewVersionStarted
+    NewVersionRefused { why: Reason }
+    NewVersionEnded { why: Reason }
+    NewVersionFailed { why: Reason }
+    NewVersionWorks
+    OldVersionBack
+    OldVersionStarted
+    OldVersionLost
+}
+
+/// A start can fail for a reason that has nothing to do with the new version, so it gets a second one.
+pub const MAX_STARTS: u64 = 2
+
+/// The state that follows, or nothing when this can't happen here.
+pub fn State.after(state: State, event: Event) -> Option<State> {
+    match (state, event) {
+        // Sparkle opens the app itself. That is its first start.
+        (.Prepared, .NewVersionInPlace) => .Some(State.Starting { starts: 1 })
+        (.Prepared | .WaitingForExit | .Swapping, .NewVersionRefused { why }) => .Some(State.NotInstalled { why })
+        (.WaitingForExit, .OldVersionEnded) => .Some(.Swapping)
+        (.Swapping, .NewVersionInPlace) => .Some(State.Installed { starts: 0 })
+        (.Installed { starts }, .NewVersionStarted) => .Some(State.Starting { starts: starts + 1 })
+        (.Installed { .. } | .Starting { .. } | .Healthy, .NewVersionFailed { why }) => .Some(State.Restoring { why })
+        (.Starting { starts }, .NewVersionEnded { why }) =>
+            .Some(if starts < MAX_STARTS { State.Installed { starts } } else { State.Restoring { why } })
+        (.Starting { .. }, .NewVersionWorks) => .Some(.Healthy)
+        (.Restoring { why }, .OldVersionBack) => .Some(State.Reopening { why })
+        (.Reopening { why }, .OldVersionStarted) => .Some(State.Restored { why })
+        (.Restoring { why }, .OldVersionLost) => .Some(State.RestoreFailed { why })
+        _ => .None
+    }
+}
+
+/// Whether the guard has nothing left to do.
+pub fn State.is_final(state: State) -> bool {
+    match state {
+        .Healthy | .NotInstalled { .. } | .Restored { .. } | .RestoreFailed { .. } => true
+        .Prepared | .WaitingForExit | .Swapping | .Installed { .. } | .Starting { .. } | .Restoring { .. } | .Reopening { .. } => false
+    }
+}

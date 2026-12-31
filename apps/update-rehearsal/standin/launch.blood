@@ -1,0 +1,47 @@
+/// What every Blood version owes the guard at its first launch. The real client does the same.
+namespace standin
+
+/// `first-launch.json`, as `updater.Report` reads it.
+@derive(std.Json)
+pub struct FirstLaunch {
+    pub build: i64
+    pub process: u64
+    pub progress: str
+    pub step: u64
+}
+
+pub struct Places {
+    pub home: str
+}
+
+pub fn Places.update(places: Places, name: str) -> str { "${places.home}/.codevisor/update/$name" }
+pub fn Places.rehearsal(places: Places, name: str) -> str { "${places.home}/rehearsal/$name" }
+pub fn Places.database(places: Places) -> str { "${places.home}/.codevisor/data/codevisor-server.sqlite" }
+
+/// Says how far this launch is. Written before anything else happens.
+pub fn FirstLaunch.say(
+    mut launch: FirstLaunch, progress: str, places: Places
+) needs { std.sys.Fs } fails { std.sys.IoError } {
+    launch.progress = progress.clone()
+    launch.step += 1
+    std.sys.Fs.make_dir_all(places.update(""))?
+    std.sys.write_text(places.update("first-launch.json"), std.json.encode(launch))?
+}
+
+/// Watches this launch when no guard does any more, as after a power cut. A second guard waits for the first one.
+pub fn watch_again(places: Places) needs { std.sys.Fs, std.sys.Process } {
+    let guard = places.update("codevisor-update")
+    let record = places.update("update.json")
+    let has_both = (std.sys.Fs.exists(guard) ?? false) && (std.sys.Fs.exists(record) ?? false)
+    if !has_both { return }
+    let cmd = std.sys.command(guard)
+    cmd.args = ["watch", move record]
+    let how = std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true
+    }
+    let child = (try std.sys.spawn_io(cmd, how)).ok() ?? return
+    if move std.sys.IoChild.detach(move child) is .Err(e) {
+        let std.sys.IoDetachError { child, .. } = move e
+        std.sys.IoChild.abort(move child)
+    }
+}

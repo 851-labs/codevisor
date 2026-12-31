@@ -1,0 +1,277 @@
+import assert from "node:assert/strict"
+import { execFileSync, spawn } from "node:child_process"
+import { generateKeyPairSync } from "node:crypto"
+import { once } from "node:events"
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync
+} from "node:fs"
+import { createServer } from "node:https"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { after, before, test } from "node:test"
+import { setTimeout as wait } from "node:timers/promises"
+
+import { describePackage, signedFeed } from "../../scripts/release/blood-app/update-feed.mjs"
+
+const isWindows = process.platform === "win32"
+const programName = isWindows ? "program.exe" : "program"
+const root = realpathSync(mkdtempSync(join(tmpdir(), "codevisor update trial ")))
+const updater = join(root, isWindows ? "updater.exe" : "updater")
+const record = join(root, "update/update.json")
+const data = join(root, "data.sqlite")
+const network = join(root, "network")
+const { privateKey, publicKey } = signingKeys()
+const tls = process.env.CODEVISOR_TRIAL_TLS
+const cannotFetch =
+  isWindows && tls === undefined
+    ? "Windows has to trust the certificate in CODEVISOR_TRIAL_TLS"
+    : false
+let server
+let running
+
+before(async () => {
+  for (const folder of ["update", "versions", "network"]) mkdirSync(join(root, folder))
+  const given = process.env.CODEVISOR_UPDATER
+  if (given === undefined) buildUpdater()
+  else copyFileSync(given, updater)
+  writeFileSync(data, "precious")
+  makeVersion(join(root, "installed"), 1, "works")
+  if (!cannotFetch) server = await serve()
+})
+
+after(async () => {
+  running?.kill()
+  server?.close()
+  for (const build of [2, 1]) endVersion(build)
+  await wait(500)
+  rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 })
+})
+
+test("a newer version takes over, and can give its place back", async () => {
+  const old = startOld()
+  await prepare(2, makeVersion(join(root, "staged"), 2, "works"), old)
+  assert.equal(currentBuild(), 1)
+  await end(old)
+
+  await becomes((now) => now === "healthy")
+  assert.equal(currentBuild(), 2)
+  assert.equal(readFileSync(data, "utf8"), "precious")
+
+  assert.equal((await run("restore", record)).status, 0)
+  assert.equal(currentBuild(), 1)
+})
+
+test("a newer version is fetched", { skip: cannotFetch }, async () => {
+  publish(3, "crashes")
+  const { state, staged } = await fetchNewest()
+  assert.equal(state, "ready")
+  assert.equal(buildIn(staged), 3)
+})
+
+test("a version that crashes gives its place back", async () => {
+  await prepare(3, makeVersion(join(root, "staged again"), 3, "crashes"), undefined)
+  await becomes((now) => now.restored?.why === "crashed")
+  assert.equal(currentBuild(), 1)
+})
+
+test("it isn't fetched again", { skip: cannotFetch }, async () => {
+  assert.equal((await fetchNewest()).state, "up_to_date")
+})
+
+test("a feed that somebody changed is refused", { skip: cannotFetch }, async () => {
+  const path = join(network, "feed.json")
+  const feed = JSON.parse(readFileSync(path, "utf8"))
+  const release = JSON.parse(Buffer.from(feed.payload, "base64"))
+  const changed = { ...release, build: 4 }
+  feed.payload = Buffer.from(JSON.stringify(changed)).toString("base64")
+  writeFileSync(path, JSON.stringify(feed))
+  assert.deepEqual((await fetchNewest()).state, { failed: { why: "not_signed" } })
+})
+
+function buildUpdater() {
+  execFileSync(
+    process.execPath,
+    [join(import.meta.dirname, "../../scripts/blood.mjs"), "build", "-o", updater, "."],
+    { cwd: import.meta.dirname, stdio: "inherit" }
+  )
+}
+
+function signingKeys() {
+  const pair = generateKeyPairSync("ed25519")
+  return { privateKey: raw(pair.privateKey, "pkcs8"), publicKey: raw(pair.publicKey, "spki") }
+}
+
+function raw(key, type) {
+  return key.export({ format: "der", type }).subarray(-32).toString("base64")
+}
+
+async function serve() {
+  const [key, certificate] = [join(root, "key.pem"), join(root, "certificate.pem")]
+  if (tls === undefined) makeCertificate(key, certificate)
+  else
+    for (const name of ["key.pem", "certificate.pem"])
+      copyFileSync(join(tls, name), join(root, name))
+  const options = { key: readFileSync(key), cert: readFileSync(certificate) }
+  const listening = createServer(options, (request, response) => {
+    const path = join(network, request.url.slice(1))
+    if (existsSync(path)) response.end(readFileSync(path))
+    else response.writeHead(404).end()
+  })
+  await once(listening.listen(0, "localhost"), "listening")
+  return listening
+}
+
+function makeCertificate(key, certificate) {
+  const about = "-x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost"
+  const words = ["req", ...about.split(" "), "-addext", "subjectAltName=DNS:localhost"]
+  execFileSync("openssl", [...words, "-keyout", key, "-out", certificate], { stdio: "ignore" })
+}
+
+function address(name) {
+  return `https://localhost:${server.address().port}/${name}`
+}
+
+function publish(build, behavior) {
+  const name = `codevisor-${build}`
+  makeVersion(join(root, name), build, behavior)
+  const archive = join(network, `${name}.tar`)
+  const tar = isWindows ? "C:\\Windows\\System32\\tar.exe" : "tar"
+  execFileSync(tar, ["-cf", archive, "-C", root, name])
+  const packed = describePackage(`trial=${archive}=${address(`${name}.tar`)}`)
+  const release = { version: `1.0.${build}`, build, packages: [packed] }
+  writeFileSync(join(network, "feed.json"), signedFeed(release, privateKey, publicKey))
+}
+
+function makeVersion(folder, build, behavior) {
+  mkdirSync(folder)
+  writeFileSync(join(folder, "BUILD.json"), JSON.stringify({ buildNumber: build }))
+  const report = (progress, step) => JSON.stringify({ build, process: "PID", progress, step })
+  if (isWindows) {
+    copyFileSync(process.execPath, join(folder, programName))
+    const say = (...what) =>
+      `fs.writeFileSync(${JSON.stringify(reportPath())}, ${JSON.stringify(report(...what))}.replace('"PID"', process.pid))`
+    const last = behavior === "works" ? [say("healthy", 1), "setInterval(() => {}, 1000)"] : []
+    writeFileSync(
+      join(folder, "script"),
+      ["const fs = require('fs')", say("starting", 0), ...last].join("\n")
+    )
+    return folder
+  }
+  const shell = existsSync("/bin/dash") ? "/bin/dash" : "/bin/sh"
+  copyFileSync(shell, join(folder, programName))
+  if (process.platform === "darwin")
+    execFileSync("codesign", ["-f", "-s", "-", join(folder, programName)], { stdio: "ignore" })
+  const say = (...what) =>
+    `echo '${report(...what).replace('"PID"', () => "'$$'")}' > "$1.new"; mv "$1.new" "$1"`
+  const last = behavior === "works" ? [say("healthy", 1), "while :; do sleep 0.2; done"] : []
+  writeFileSync(join(folder, "script"), [say("starting", 0), ...last, ""].join("\n"))
+  return folder
+}
+
+function reportPath() {
+  return join(root, "update/first-launch.json")
+}
+
+function startWords() {
+  if (isWindows) return ["-e", "require(require('path').dirname(process.execPath) + '/script')"]
+  const itself = "me=$(readlink /proc/$$/exe || ps -o comm= -p $$)"
+  return ["-c", `${itself}; . "\${me%/program}/script"`, "start", reportPath()]
+}
+
+function startOld() {
+  running = spawn(join(currentFolder(), programName), startWords(), { stdio: "ignore" })
+  return running
+}
+
+async function end(child) {
+  const ended = once(child, "exit")
+  child.kill()
+  await ended
+}
+
+async function prepare(build, staged, old) {
+  const pointer = {
+    path: join(root, "pointer"),
+    versions: join(root, "versions"),
+    installed: join(root, "installed")
+  }
+  const plan = {
+    old_build: 1,
+    new_build: build,
+    place: isWindows ? { pointer } : { folder: { path: join(root, "installed") } },
+    staged,
+    kept: join(root, isWindows ? "installed" : "update/old-version"),
+    databases: [{ path: data, copy: join(root, "update/data.sqlite"), existed: false }],
+    report: reportPath(),
+    runs: { program: { path: programName, args: startWords() } },
+    old_process: old?.pid ?? 0,
+    state: "waiting_for_exit",
+    begun_ms: 0,
+    since_ms: 0
+  }
+  const path = join(root, "plan.json")
+  writeFileSync(path, JSON.stringify(plan))
+  const { status, said } = await run("prepare", path, record)
+  assert.equal(status, 0, said)
+}
+
+async function fetchNewest() {
+  const source = {
+    feeds: [address("feed.json")],
+    key: publicKey,
+    system: "trial",
+    build: 1,
+    folder: join(root, "update"),
+    record
+  }
+  const path = join(root, "source.json")
+  writeFileSync(path, JSON.stringify(source))
+  return JSON.parse((await run("fetch", path)).said)
+}
+
+async function run(...words) {
+  const env = { ...process.env, CURL_CA_BUNDLE: join(root, "certificate.pem") }
+  const child = spawn(updater, words, { env, stdio: ["ignore", "ignore", "pipe"], timeout: 40_000 })
+  let said = ""
+  child.stderr.on("data", (part) => (said += part))
+  const [status] = await once(child, "exit")
+  return { status, said }
+}
+
+function currentFolder() {
+  const pointer = join(root, "pointer")
+  if (!isWindows || !existsSync(pointer)) return join(root, "installed")
+  return join(root, "versions", `windows-${readFileSync(pointer, "utf8")}`)
+}
+
+function currentBuild() {
+  return buildIn(currentFolder())
+}
+
+function buildIn(folder) {
+  return JSON.parse(readFileSync(join(folder, "BUILD.json"), "utf8")).buildNumber
+}
+
+async function becomes(isIt) {
+  for (let left = 300; left > 0; left--) {
+    const { state } = JSON.parse(readFileSync(record, "utf8"))
+    if (isIt(state)) return
+    await wait(100)
+  }
+  assert.fail(`It stays ${readFileSync(record, "utf8")}`)
+}
+
+function endVersion(build) {
+  const report = existsSync(reportPath()) ? JSON.parse(readFileSync(reportPath(), "utf8")) : {}
+  if (report.build !== build) return
+  try {
+    process.kill(report.process)
+  } catch {}
+}

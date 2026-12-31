@@ -1,0 +1,40 @@
+/// The computer the guard really works on.
+namespace updater.live
+
+pub shareable extern service Native {
+    fn free_bytes(path: [u8]) -> i64 = "codevisor_free_bytes"
+    fn is_running(process: i64) -> i32 = "codevisor_is_running"
+    fn end_process(process: i64, at_once: i32) -> i32 = "codevisor_end_process"
+    fn next_process_in(folder: [u8], after: i64) -> i64 = "codevisor_next_process_in"
+}
+
+/// Long enough to copy an app or to check its signature on a slow disk.
+pub const LONG_MS: u64 = 300_000
+pub const SHORT_MS: u64 = 30_000
+
+/// What the tool prints, if it ends well in time.
+pub fn tool(program: str, args: Vec<str>, limit_ms: u64) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.timeout_ns = limit_ms * 1_000_000
+    let output = (try std.sys.Process.run(cmd)).ok()?
+    .Some(output.stdout.clone())
+}
+
+/// Starts a program that goes on after this one ends.
+pub fn launch(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    let how = std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true
+    }
+    let child = (try std.sys.spawn_io(cmd, how)).ok() ?? return false
+    match move std.sys.IoChild.detach(move child) {
+        .Ok(_) => true
+        .Err(e) => {
+            let std.sys.IoDetachError { child, .. } = move e
+            std.sys.IoChild.abort(move child)
+            false
+        }
+    }
+}

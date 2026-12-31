@@ -1,0 +1,6 @@
+namespace standin
+
+test "the rehearsal names a behavior in a file" {
+    assert Behavior.named("damages-data\n") == .Some(.DamagesData)
+    assert Behavior.named("") == .None
+}

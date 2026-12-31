@@ -1,0 +1,130 @@
+/// `codevisor-update <what> <record>`. The app, the server and people at a terminal use it.
+namespace updater
+
+priv const USAGE: str = "usage: codevisor-update prepare <plan> <record> | watch <record> | restore <record> | tidy <record> | status <record> | fetch <source>"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        let args = std.os.args()
+        match (args.get_cloned(0) ?? "", args.len()) {
+            ("prepare", 3) => prepare(args[1], args[2])
+            ("watch", 2) => watch(args[1])
+            ("restore", 2) => restore(args[1])
+            ("tidy", 2) => tidy(args[1])
+            ("status", 2) => status(args[1])
+            ("fetch", 2) => provide { updater.live.NativeDownloads } { fetch(args[1]) }
+            _ => refuse(USAGE, 64)
+        }
+    }
+}
+
+fn refuse(why: str, code: u8) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(why)
+    code
+}
+
+/// Keeps what is needed to go back, writes the record and leaves a guard behind. When it fails, nothing may change.
+priv fn prepare(plan: str, record: str) -> u8 needs { updater.Machine, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let .Some(attempt) = updater.Attempt.read(plan) else { return refuse("$plan is no plan", 1) }
+    let attempt = move attempt
+    if attempt.current_build() != .Some(attempt.old_build) { return refuse("Another version is in place", 1) }
+    if (try attempt.keep()) is .Err(refusal) { return give_up(attempt, refusal.what) }
+    attempt.begun_ms = std.sys.Clock.wall().ns / 1_000_000
+    attempt.since_ms = attempt.begun_ms
+    updater.Machine.remove(attempt.report)
+    if (try attempt.save(record)) is .Err(_) { return give_up(attempt, "$record could not be written") }
+    if leave_guard(record) { return 0 }
+    updater.Machine.remove(record)
+    give_up(attempt, "The guard could not be started")
+}
+
+priv fn give_up(attempt: updater.Attempt, why: str) -> u8 needs { updater.Machine, std.sys.Stdio } {
+    attempt.forget_kept()
+    refuse(why, 1)
+}
+
+/// The guard runs from a copy beside the record, because the folder this program is in gets replaced.
+priv fn leave_guard(record: str) -> bool needs { updater.Machine, std.sys.Fs, std.sys.Process } {
+    let .Some(this) = (try std.sys.Process.self_path()).ok() else { return false }
+    let .Some(home) = folder_of(record) else { return false }
+    let name = if std.os.target_os() == 2 { "codevisor-update.exe" } else { "codevisor-update" }
+    let copy = "$home/$name"
+    if copy != this {
+        updater.Machine.remove(copy)
+        if (try updater.Machine.copy(this, copy)) is .Err(_) { return false }
+        if std.os.target_os() == 2 { take_runtime(this, home) }
+    }
+    updater.live.launch(copy, ["watch", record.clone()])
+}
+
+/// Windows gives names with `\`, which `std.path` takes for a letter.
+priv fn folder_of(path: str) -> Option<str> {
+    let plain = if std.os.target_os() == 2 { path.replace("\\", "/") } else { path.clone() }
+    (try std.path.parent(plain)).ok()
+}
+
+/// A Blood program for Windows needs this library from Microsoft beside it, unless Windows has it.
+priv fn take_runtime(this: str, home: str) needs { updater.Machine, std.sys.Fs } {
+    let .Some(folder) = folder_of(this) else { return }
+    let library = "$folder/vcruntime140.dll"
+    if !(std.sys.Fs.exists(library) ?? false) { return }
+    let copy = "$home/vcruntime140.dll"
+    updater.Machine.remove(copy)
+    let _ = try updater.Machine.copy(library, copy)
+}
+
+/// Only one guard works at a time. A second one waits, and then goes on where the first one stopped.
+priv fn watch(record: str) -> u8 needs { updater.Machine, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    try {
+        let lock = std.sys.Fs.open("$record.lock", .ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move lock)
+        std.sys.Fs.lock(lock, .Exclusive)?
+        let .Some(attempt) = updater.Attempt.read(record) else { return refuse("$record is no record", 1) }
+        report_end((move attempt).guard(record))
+    } catch {
+        std.sys.IoError { .. } => refuse("$record.lock could not be locked", 1)
+    }
+}
+
+priv fn restore(record: str) -> u8 needs { updater.Machine, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    try {
+        let lock = std.sys.Fs.open("$record.lock", .ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move lock)
+        std.sys.Fs.lock(lock, .Exclusive)?
+        let .Some(attempt) = updater.Attempt.read(record) else { return refuse("$record is no record", 1) }
+        report_end((move attempt).go_back(record))
+    } catch {
+        std.sys.IoError { .. } => refuse("$record.lock could not be locked", 1)
+    }
+}
+
+priv fn report_end(attempt: updater.Attempt) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(std.json.encode(attempt.state))
+    if attempt.state is .RestoreFailed { .. } { 1 } else { 0 }
+}
+
+/// Gives up the kept version when its time is over or the disk is almost full.
+priv fn tidy(record: str) -> u8 needs { updater.Machine, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let .Some(attempt) = updater.Attempt.read(record) else { return 0 }
+    let now_ms = std.sys.Clock.wall().ns / 1_000_000
+    if !attempt.should_forget(now_ms, updater.Machine.free_bytes(attempt.kept)) { return 0 }
+    attempt.forget_kept()
+    // A version that failed stays on record, so that it isn't installed again.
+    if attempt.state is .Healthy { updater.Machine.remove(record) }
+    0
+}
+
+priv fn status(record: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let .Some(attempt) = updater.Attempt.read(record) else { return refuse("$record is no record", 1) }
+    std.sys.Stdio.eprintln(std.json.encode(attempt.state))
+    0
+}
+
+/// Gets the newest version ready and says how that went. It installs nothing.
+priv fn fetch(path: str) -> u8 needs { updater.Downloads, updater.Machine, std.sys.Fs, std.sys.Stdio } {
+    let text = (try std.sys.Fs.read_text(path)).ok() ?? ""
+    let .Some(source) = (try std.json.decode<updater.Source>(text)).ok() else { return refuse("$path is no source", 1) }
+    let fetching = source.fetch()
+    std.sys.Stdio.eprintln(std.json.encode(fetching))
+    if fetching.state is .Failed { .. } { 1 } else { 0 }
+}

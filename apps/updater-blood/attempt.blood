@@ -1,0 +1,70 @@
+namespace updater
+
+/// How this version is started and ended.
+@derive(std.Json, std.Eq, std.Show)
+pub enum Runs {
+    /// A Mac app. `agent` is the job of its server.
+    @std.Json(rename_all: "snake_case") App { agent: str }
+    /// A service of systemd. The person's own manager runs it, unless `is_system`.
+    Unit { name: str, is_system: bool }
+    /// A program inside the folder.
+    Program { path: str, args: Vec<str> }
+}
+
+/// How one version takes the place of another.
+@derive(std.Json, std.Eq, std.Show)
+pub enum Place {
+    /// The folder of the version. The new one is exchanged with it in one step.
+    @std.Json(rename_all: "snake_case") Folder { path: str }
+    /// Windows can't replace a program that runs. Each version has a folder `windows-<build>` in `versions`, and the
+    /// file `path` has the build that starts. Without it `installed` starts. That one has the launcher and always stays.
+    Pointer { path: str, versions: str, installed: str }
+}
+
+/// A copy of an SQLite database that the new version could damage. Its journal is kept beside the copy.
+@derive(std.Json, std.Eq, std.Show)
+pub struct KeptDatabase {
+    pub path: str
+    pub copy: str
+    /// Whether there was a database when the copy was made.
+    pub existed: bool
+}
+
+/// `update.json`: one change from an old version to a new one. Only the guard writes it.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Attempt {
+    pub old_build: u64
+    pub new_build: u64
+    pub place: Place
+    /// Where the new version waits. Sparkle has its own place for it, so then it is empty.
+    pub staged: str
+    /// Where the old version is kept. With a pointer it just stays in its folder.
+    pub kept: str
+    pub databases: Vec<KeptDatabase>
+    /// Where the new version writes its report.
+    pub report: str
+    pub runs: Runs
+    /// The old version that has to end first.
+    pub old_process: u64
+    pub state: State
+    /// When the change began, in milliseconds since 1970. No two changes have the same.
+    pub begun_ms: i64
+    /// When it got to this state, in milliseconds since 1970.
+    pub since_ms: i64
+}
+
+pub fn Attempt.read(path: str) -> Option<Attempt> needs { std.sys.Fs } {
+    let text = (try std.sys.Fs.read_text(path)).ok()?
+    (try std.json.decode<Attempt>(text)).ok()
+}
+
+/// Survives a power cut: after it returns, either the old or the new record is there.
+pub fn Attempt.save(attempt: Attempt, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, std.bytes.of_str(std.json.encode(attempt)))?
+}
+
+/// Whether the old version must not install this build again.
+pub fn Attempt.rules_out(attempt: Attempt, build: u64) -> bool {
+    let came_back = attempt.state is .Restored { .. } || attempt.state is .RestoreFailed { .. }
+    came_back && attempt.new_build == build
+}

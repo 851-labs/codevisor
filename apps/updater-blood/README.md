@@ -1,0 +1,59 @@
+# codevisor-update
+
+A small program that takes a computer from one version of Codevisor to the next, and back when the next one doesn't
+work. It is separate from the app and the server because it has to live on while either of them is replaced.
+
+```
+codevisor-update prepare <plan> <record>   keep this version and leave a guard behind
+codevisor-update watch <record>            follow the change to its end; one guard works at a time
+codevisor-update restore <record>          go back to the kept version because the person wants to
+codevisor-update tidy <record>             give up the kept version when its time is over
+codevisor-update status <record>           say where the change stands
+codevisor-update fetch <source>            get the newest version ready, without installing it
+```
+
+## How it goes
+
+1. The old version stops its server and calls `prepare`. That copies the whole version and both databases, writes the
+   record, copies this program beside the record and starts it from there. If any of that fails, nothing changes.
+2. The new version takes the place of the old one. Sparkle does that on a Mac; elsewhere the guard does.
+3. The new version writes `first-launch.json` before anything else and counts up while it works. The guard reads it.
+4. `healthy` ends the change. A crash, a minute of silence or a report of failure brings the old version back.
+
+`state.blood` holds every state and every step between them. `update.json` is that state on disk, and only the guard
+writes it.
+
+## Rules that keep it safe
+
+- **The version changes last and in one step.** Databases go back first. When the power goes in between, the new version
+  is still in place, starts again and calls the guard, which goes on. The old version couldn't do that.
+- **Copies stay until the old version is back**, so that going back can happen twice.
+- **A database is copied before its journal**, and again if SQLite wrote to it in between. The `-shm` file is never
+  copied. A damaged database isn't deleted: it stays beside the good one as `<name>.damaged-<build>`.
+- **The guard counts its own waiting** and never asks a clock, so a computer that slept doesn't look like a version that
+  hangs.
+- **Only programs that run from the version's own folder are ended**, found by their path.
+
+`power_cut_tests.blood` copies the disk before every step of the guard and goes on from each copy.
+
+## Windows
+
+Windows can't replace a program that runs, and can't exchange two folders in one step. There each version has its own
+folder `server-updates/windows-<build>`, and the file `windows-build` has the number of the one that starts, as in every
+update of today. The installed version stays for good, because it has the launcher.
+
+A Blood program for Windows needs `vcruntime140.dll`, which a fresh Windows doesn't have. The package has to bring it
+beside the program, and the guard takes it along.
+
+## What it keeps, and how long
+
+The record, the old version and the copies are in `~/.codevisor/update`. They go after 7 days, or as soon as less than
+20 GB of the disk is free, but never before the new version has shown that it works.
+
+## Work on it
+
+`node ../../scripts/blood.mjs test .` in this folder. The tests use real folders and processes in a temporary directory
+and never an installed Codevisor.
+
+`node --test trial.test.mjs` goes through whole changes with the built program and a feed of its own. On Windows it
+fetches only when `CODEVISOR_TRIAL_TLS` names a folder with a `key.pem` and a `certificate.pem` that Windows trusts.

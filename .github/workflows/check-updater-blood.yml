@@ -1,0 +1,67 @@
+name: Check Blood updater
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - apps/updater-blood/**
+      - scripts/release/blood-app/update-feed.mjs
+      - scripts/blood.lock.json
+      - .github/workflows/check-updater-blood.yml
+
+permissions:
+  contents: read
+
+jobs:
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+      - name: Install the linker
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends clang lld
+      - name: Test the guard and the fetching
+        working-directory: apps/updater-blood
+        run: node ../../scripts/blood.mjs test .
+      - name: Change between made-up versions with the real program
+        run: node --test apps/updater-blood/trial.test.mjs
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+      - name: Trust a certificate for the made-up feed
+        shell: bash
+        run: |
+          folder="$RUNNER_TEMP/tls"
+          mkdir -p "$folder"
+          MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost \
+            -addext subjectAltName=DNS:localhost -keyout "$(cygpath -m "$folder")/key.pem" \
+            -out "$(cygpath -m "$folder")/certificate.pem"
+          certutil.exe -addstore Root "$(cygpath -w "$folder/certificate.pem")"
+          echo "CODEVISOR_TRIAL_TLS=$(cygpath -w "$folder")" >> "$GITHUB_ENV"
+      - name: Test the updater and change between made-up versions
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%v in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%v"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cd apps\updater-blood
+          node ..\..\scripts\blood.mjs test . || exit /b 1
+          node --test trial.test.mjs

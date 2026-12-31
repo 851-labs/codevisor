@@ -1,0 +1,191 @@
+/// Fetching with a made-up network: a folder whose files are what the addresses answer with.
+namespace updater
+
+priv const FEED: str = "https://example.com/stable.json"
+priv const ALPHA: str = "https://example.com/alpha.json"
+priv const ARCHIVE: str = "https://example.com/codevisor.tar.gz"
+priv const SYSTEM: str = "linux-x64-server"
+
+priv layer FromFolder(network: str): Downloads needs { std.sys.Fs, std.sys.Process } {
+    fn text(url: str, _most_bytes: u64) -> Option<str> { (try std.sys.Fs.read_text(answer_of(network, url))).ok() }
+    fn download(url: str, to: str, _bytes: u64) -> bool {
+        let bytes = (try std.sys.Fs.read(answer_of(network, url))).ok() ?? return false
+        (try std.sys.Fs.write(to, bytes)) is .Ok(_)
+    }
+    fn unpack(archive: str, into: str) -> bool {
+        if (try std.sys.Fs.make_dir_all(into)) is .Err(_) { return false }
+        updater.live.tool("tar", ["-xf", archive.clone(), "-C", into.clone()], 5_000) is .Some(_)
+    }
+}
+
+priv fn answer_of(network: str, url: str) -> str { "$network/${url.replace("https://example.com/", "")}" }
+
+priv struct Net {
+    root: str
+    network: str
+    seed: [u8; 32]
+    source: Source
+}
+
+priv fn base64(bytes: [u8]) -> str { std.enc.base64_str(bytes, .Standard) }
+
+priv fn net(root: str) -> Net needs { std.sys.Fs } fails { std.sys.IoError } {
+    let seed: [u8; 32] = [7; 32]
+    let network = "$root/network"
+    std.sys.Fs.make_dir_all(network)?
+    let key = std.crypto.ed25519_public(seed)
+    let source = Source {
+        feeds: [FEED.clone()], key: base64(key[0..32]), system: SYSTEM.clone(), build: 5
+        folder: "$root/versions", record: "$root/update.json"
+    }
+    Net { root: root.clone(), network, seed, source }
+}
+
+/// An archive with this build in it, and what a feed says about it.
+priv fn Net.pack(net: Net, build: u64) -> Package needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let inside = "${net.root}/codevisor-$build"
+    std.sys.Fs.make_dir_all(inside)?
+    std.sys.write_text("$inside/BUILD.json", "{\"version\":\"2.0.0\",\"buildNumber\":$build}")?
+    let archive = answer_of(net.network, ARCHIVE)
+    let _ = updater.live.tool("tar", ["-czf", archive.clone(), "-C", net.root.clone(), "codevisor-$build"], 5_000)
+    let bytes = std.sys.Fs.read(archive)?
+    Package { system: SYSTEM.clone(), url: ARCHIVE.clone(), bytes: bytes.len(), sha256: std.enc.hex_32(std.crypto.sha256(bytes)) }
+}
+
+priv fn Net.publish(net: Net, feed: str, build: u64, package: Package) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let release = Release { version: "2.0.0", build, packages: [package.clone()] }
+    let payload = std.bytes.of_str(std.json.encode(release)).clone()
+    let message: Vec<u8> = std.bytes.of_str("codevisor-update-feed-v1\n").clone()
+    for byte in payload { message.push(byte) }
+    let signature = std.crypto.ed25519_sign_bytes(net.seed, message)
+    let text = "{\"payload\":\"${base64(payload)}\",\"signature\":\"${base64(signature[0..64])}\"}"
+    std.sys.write_text(answer_of(net.network, feed), text)?
+}
+
+priv fn Net.fetch(net: Net) -> Fetching needs { Machine, std.sys.Fs, std.sys.Process } {
+    provide { FromFolder(net.network) } { net.source.fetch() }
+}
+
+test "a newer version is fetched, checked and unpacked" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        let dir = std.r#test.TempDir.with_prefix("updater-fetch")?
+        defer dir.close_quiet()
+        let net = net(dir.path())?
+        let package = net.pack(6)?
+        net.publish(FEED, 6, package)?
+        let fetching = net.fetch()
+        assert fetching.state == .Ready
+        assert Machine.build_in(fetching.staged) == .Some(6)
+        assert (try std.json.decode<Fetching>(std.sys.Fs.read_text("${net.source.folder}/fetch.json")?)).ok() == .Some(fetching)
+    }
+}
+
+test "a version that is ready isn't downloaded again" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        let dir = std.r#test.TempDir.with_prefix("updater-fetch")?
+        defer dir.close_quiet()
+        let net = net(dir.path())?
+        let package = net.pack(6)?
+        net.publish(FEED, 6, package)?
+        assert net.fetch().state == .Ready
+        std.sys.Fs.remove(answer_of(net.network, ARCHIVE))?
+        assert net.fetch().state == .Ready
+    }
+}
+
+test "the same build and a system without a package stay where they are" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        let dir = std.r#test.TempDir.with_prefix("updater-fetch")?
+        defer dir.close_quiet()
+        let net = net(dir.path())?
+        let package = net.pack(6)?
+        net.publish(FEED, 5, package)?
+        assert net.fetch().state == .UpToDate
+        package.system = "windows-x64-server"
+        net.publish(FEED, 6, package)?
+        assert net.fetch().state == .UpToDate
+    }
+}
+
+test "the newest version of both feeds wins" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        let dir = std.r#test.TempDir.with_prefix("updater-fetch")?
+        defer dir.close_quiet()
+        let net = net(dir.path())?
+        let package = net.pack(7)?
+        net.publish(FEED, 6, package)?
+        net.publish(ALPHA, 7, package)?
+        net.source.feeds.push(ALPHA.clone())
+        let fetching = net.fetch()
+        assert fetching.state == .Ready
+        assert fetching.staged.ends_with("build-7")
+    }
+}
+
+test "a feed that we didn't sign is refused" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        let dir = std.r#test.TempDir.with_prefix("updater-fetch")?
+        defer dir.close_quiet()
+        let net = net(dir.path())?
+        let package = net.pack(6)?
+        let ours = net.seed
+        net.seed = [8; 32]
+        net.publish(FEED, 6, package)?
+        assert net.fetch().state == Fetch.Failed { why: .NotSigned }
+        net.seed = ours
+        net.publish(FEED, 6, package)?
+        assert net.fetch().state == .Ready
+    }
+}
+
+test "a feed that doesn't answer isn't a sign that nothing is new" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        let dir = std.r#test.TempDir.with_prefix("updater-fetch")?
+        defer dir.close_quiet()
+        let net = net(dir.path())?
+        assert net.fetch().state == Fetch.Failed { why: .Unreachable }
+    }
+}
+
+test "a download that isn't what the feed describes is refused and removed" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        let dir = std.r#test.TempDir.with_prefix("updater-fetch")?
+        defer dir.close_quiet()
+        let net = net(dir.path())?
+        let package = net.pack(6)?
+        package.sha256 = std.enc.hex_32(std.crypto.sha256(b"something else"))
+        net.publish(FEED, 6, package)?
+        let fetching = net.fetch()
+        assert fetching.state == Fetch.Failed { why: .WrongContent }
+        assert !std.sys.Fs.exists("${net.source.folder}/archive.part")?
+    }
+}
+
+test "an archive with another build in it is refused" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        let dir = std.r#test.TempDir.with_prefix("updater-fetch")?
+        defer dir.close_quiet()
+        let net = net(dir.path())?
+        let package = net.pack(6)?
+        net.publish(FEED, 7, package)?
+        let fetching = net.fetch()
+        assert fetching.state == Fetch.Failed { why: .NotGenuine }
+        assert !std.sys.Fs.exists(fetching.staged)?
+    }
+}
+
+test "a build that had to give its place back isn't fetched again" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        let dir = std.r#test.TempDir.with_prefix("updater-fetch")?
+        defer dir.close_quiet()
+        let net = net(dir.path())?
+        let package = net.pack(6)?
+        net.publish(FEED, 6, package)?
+        let attempt = Attempt {
+            old_build: 5, new_build: 6, place: Place.Folder { path: "" }, staged: "", kept: "", databases: [], report: ""
+            runs: Runs.App { agent: "" }, old_process: 0, state: State.Restored { why: .Crashed }, begun_ms: 1, since_ms: 1
+        }
+        attempt.save(net.source.record)?
+        assert net.fetch().state == .UpToDate
+    }
+}

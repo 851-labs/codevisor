@@ -1,0 +1,38 @@
+namespace updater.live
+
+pub layer NativeMachine: updater.Machine needs { Native, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    fn build_in(folder: str) -> Option<u64> { build_of(folder) }
+    fn is_genuine(folder: str) -> bool { is_ours(folder) }
+    fn exchange(folder: str, other: str) fails { updater.Refusal } {
+        std.sys.Fs.exchange(folder, other) catch {
+            std.sys.IoError { .. } => fail updater.Refusal { what: "$folder and $other could not be exchanged" }
+        }
+    }
+    fn move_folder(from: str, to: str) fails { updater.Refusal } {
+        std.sys.Fs.rename(from, to) catch {
+            std.sys.IoError { .. } => fail updater.Refusal { what: "$from could not be moved to $to" }
+        }
+    }
+    fn copy(from: str, to: str) fails { updater.Refusal } {
+        if !copy_tree(from, to) { fail updater.Refusal { what: "$from could not be copied to $to" } }
+    }
+    fn remove(path: str) {
+        // A file, a folder, or nothing. What stays only takes up room.
+        let _ = try std.sys.Fs.remove(path)
+        let _ = try std.sys.Fs.remove_tree(path)
+    }
+    fn settle() { flush_disks() }
+    fn free_bytes(path: str) -> Option<u64> {
+        let bytes = Native.free_bytes(path)
+        if bytes < 0 { .None } else { .Some(bytes.to_u64()) }
+    }
+    fn is_running(process: u64) -> bool { Native.is_running(process.to_i64()) == 1 }
+    fn runs_from(folder: str) -> bool { is_anything_in(folder) }
+    fn start(folder: str, runs: updater.Runs) fails { updater.Refusal } {
+        if !start_version(folder, runs) { fail updater.Refusal { what: "$folder could not be started" } }
+    }
+    fn stop(folder: str, runs: updater.Runs) fails { updater.Refusal } {
+        stop_service(runs)
+        if !end_all_in(folder) { fail updater.Refusal { what: "A program in $folder could not be ended" } }
+    }
+}

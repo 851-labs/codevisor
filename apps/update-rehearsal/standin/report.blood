@@ -1,0 +1,23 @@
+namespace standin
+
+@derive(std.Json)
+pub struct Finding {
+    pub name: str
+    pub answer: str
+}
+
+@derive(std.Json)
+pub struct Report {
+    pub build: i64
+    pub findings: Vec<Finding>
+}
+
+pub fn finding(name: str, code: i64) -> Finding {
+    Finding { name: name.clone(), answer: Answer.from_code(code).label() }
+}
+
+pub fn Report.lines(report: Report) -> str {
+    let text = "Build ${report.build}\n\n"
+    for found in report.findings { text.push("${found.name}: ${found.answer}\n") }
+    text
+}

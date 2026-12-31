@@ -1,0 +1,10 @@
+/// Brings a new version of Codevisor, watches its first launch and goes back when that fails.
+Package {
+    name: "updater"
+    toolchain: "0.0.26"
+    entry: "updater.main"
+    ffi: .Some { value: Ffi {
+        symbols: ["codevisor_*"]
+        common: Link { c_sources: ["native/space.c", "native/processes.c"] }
+    } }
+}

@@ -1,0 +1,206 @@
+namespace updater
+
+/// How long the guard waits, in milliseconds.
+@derive(Copy)
+pub struct Patience {
+    pub exit_ms: i64 = 120_000
+    /// How long Sparkle has to put the new version in place.
+    pub placing_ms: i64 = 300_000
+    /// How long a new version has to appear among the programs that run. macOS checks a new app before its first start,
+    /// and a large one takes a while.
+    pub appearing_ms: i64 = 20_000
+    /// How long a new version may say nothing.
+    pub silence_ms: i64 = 60_000
+    pub poll_ms: i64 = 250
+}
+
+/// What the guard saw since the last change of state. It counts its own waits and doesn't ask a clock: a computer that
+/// sleeps in between would make every version look silent.
+priv struct Watch {
+    waited_ms: i64
+    silent_ms: i64
+    heard: Option<Report>
+}
+
+priv fn Watch.begin() -> Watch { Watch { waited_ms: 0, silent_ms: 0, heard: .None } }
+
+priv fn Watch.listen(mut watch: Watch, attempt: Attempt) needs { std.sys.Fs } {
+    let report = Report.read(attempt.report, attempt.new_build)
+    if report != watch.heard {
+        watch.heard = move report
+        watch.silent_ms = 0
+    }
+}
+
+priv fn Watch.wait(mut watch: Watch, ms: i64) needs { std.sys.Clock } {
+    std.time.sleep(std.time.millis(ms))
+    watch.waited_ms += ms
+    watch.silent_ms += ms
+}
+
+/// Follows a change until it is over, or until the person closes a new version that isn't ready yet. Then the next
+/// launch calls this again.
+pub fn Attempt.guard(
+    move attempt: Attempt, record: str, patience: Patience = Patience {}
+) -> Attempt needs { Machine, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let attempt = move attempt
+    let watch = Watch.begin()
+    while !attempt.state.is_final() && !attempt.was_replaced(record) {
+        watch.listen(attempt)
+        if attempt.was_closed(watch) { break }
+        let .Some(event) = attempt.next_event(watch, patience) else {
+            watch.wait(patience.poll_ms)
+            continue
+        }
+        attempt.move_on(event, record)
+        watch = Watch.begin()
+    }
+    attempt
+}
+
+/// Whether another change began in the meantime. It has a guard of its own.
+priv fn Attempt.was_replaced(attempt: Attempt, record: str) -> bool needs { std.sys.Fs } {
+    let .Some(on_disk) = Attempt.read(record) else { return false }
+    on_disk.begun_ms != attempt.begun_ms
+}
+
+/// Goes back because the person wants to.
+pub fn Attempt.go_back(
+    move attempt: Attempt, record: str, patience: Patience = Patience {}
+) -> Attempt needs { Machine, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let attempt = move attempt
+    attempt.move_on(Event.NewVersionFailed { why: .Asked }, record)
+    attempt.guard(record, patience)
+}
+
+priv fn Attempt.move_on(mut attempt: Attempt, event: Event, record: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let .Some(next) = attempt.state.after(event) else { return }
+    attempt.state = next
+    attempt.since_ms = now_ms()
+    // The record is for the next start and for the app. The guard goes on without it.
+    if (try attempt.save(record)) is .Err(_) { std.sys.Stdio.eprintln("The record $record could not be saved") }
+}
+
+fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+priv fn Attempt.was_closed(attempt: Attempt, watch: Watch) -> bool {
+    let .Some(report) = watch.heard else { return false }
+    attempt.state is .Starting { .. } && report.progress == .Closed
+}
+
+/// Does what this state asks for. Nothing means that it has to wait.
+priv fn Attempt.next_event(
+    attempt: Attempt, watch: Watch, patience: Patience
+) -> Option<Event> needs { Machine, std.sys.Fs } {
+    match attempt.state {
+        .Prepared => attempt.await_sparkle(watch, patience)
+        .WaitingForExit => attempt.await_exit(watch, patience)
+        .Swapping => .Some(attempt.replace())
+        .Installed { .. } => attempt.start_new()
+        .Starting { .. } => attempt.judge(watch, patience)
+        .Restoring { why } => .Some(attempt.restore(why))
+        .Reopening { .. } => .Some(attempt.reopen())
+        .Healthy | .NotInstalled { .. } | .Restored { .. } | .RestoreFailed { .. } => .None
+    }
+}
+
+priv fn Attempt.await_sparkle(
+    attempt: Attempt, watch: Watch, patience: Patience
+) -> Option<Event> needs { Machine, std.sys.Fs } {
+    if attempt.current_build() == .Some(attempt.new_build) { return .Some(.NewVersionInPlace) }
+    if watch.waited_ms < patience.placing_ms { return .None }
+    .Some(attempt.refuse(.NotReplaced))
+}
+
+priv fn Attempt.await_exit(
+    attempt: Attempt, watch: Watch, patience: Patience
+) -> Option<Event> needs { Machine } {
+    if !Machine.is_running(attempt.old_process) { return .Some(.OldVersionEnded) }
+    // It still runs, so there is nothing to start again.
+    if watch.waited_ms >= patience.exit_ms { .Some(Event.NewVersionRefused { why: .StillRunning }) } else { .None }
+}
+
+/// Looks at the new version once more. Somebody could have changed it since it was checked.
+priv fn Attempt.replace(attempt: Attempt) -> Event needs { Machine, std.sys.Fs } {
+    let is_done = attempt.current_build() == .Some(attempt.new_build)
+    if !is_done && !attempt.is_newer_and_genuine() { return attempt.refuse(.NotGenuine) }
+    // After a power cut somebody could have opened the old version again.
+    if !is_done && !attempt.stop_current() { return attempt.refuse(.StillRunning) }
+    if (try attempt.swap()) is .Ok(_) { return .NewVersionInPlace }
+    if attempt.current_build() == .Some(attempt.new_build) { return .NewVersionInPlace }
+    attempt.refuse(.NotReplaced)
+}
+
+priv fn Attempt.is_newer_and_genuine(attempt: Attempt) -> bool needs { Machine } {
+    let is_newer = attempt.new_build > attempt.old_build
+    let folder = attempt.waiting_place()
+    is_newer && Machine.build_in(folder) == .Some(attempt.new_build) && Machine.is_genuine(folder)
+}
+
+/// The old version is where it was. It only has to run again.
+priv fn Attempt.refuse(attempt: Attempt, why: Reason) -> Event needs { Machine, std.sys.Fs } {
+    attempt.start_current()
+    Event.NewVersionRefused { why }
+}
+
+priv fn Attempt.stop_current(attempt: Attempt) -> bool needs { Machine, std.sys.Fs } {
+    (try Machine.stop(attempt.place.current(), attempt.runs)) is .Ok(_)
+}
+
+priv fn Attempt.start_new(attempt: Attempt) -> Option<Event> needs { Machine, std.sys.Fs } {
+    let folder = attempt.place.current()
+    // The first start could still be there without a word.
+    if Machine.runs_from(folder) && !attempt.stop_current() { return .Some(Event.NewVersionFailed { why: .Silent }) }
+    // The report of the last start would count for this one.
+    Machine.remove(attempt.report)
+    match try Machine.start(folder, attempt.runs) {
+        .Ok(_) => .Some(.NewVersionStarted)
+        .Err(_) => .Some(Event.NewVersionFailed { why: .Crashed })
+    }
+}
+
+/// Decides by the report whether the new version works.
+priv fn Attempt.judge(
+    attempt: Attempt, watch: Watch, patience: Patience
+) -> Option<Event> needs { Machine, std.sys.Fs } {
+    let is_silent = watch.silent_ms >= patience.silence_ms
+    // One that never said anything perhaps never started.
+    let .Some(report) = watch.heard else {
+        if attempt.never_ran(watch, patience) { return .Some(Event.NewVersionEnded { why: .Crashed }) }
+        return if is_silent { .Some(Event.NewVersionEnded { why: .Silent }) } else { .None }
+    }
+    match report.progress {
+        .Healthy => .Some(.NewVersionWorks)
+        .Failed => .Some(Event.NewVersionFailed { why: .Reported })
+        .DamagedData => .Some(Event.NewVersionFailed { why: .DamagedData })
+        .Closed => .None
+        .Starting => {
+            if !Machine.is_running(report.process) { return .Some(Event.NewVersionEnded { why: .Crashed }) }
+            if is_silent { .Some(Event.NewVersionFailed { why: .Silent }) } else { .None }
+        }
+    }
+}
+
+/// A version that lacks a library, for example, ends before it can report anything.
+priv fn Attempt.never_ran(attempt: Attempt, watch: Watch, patience: Patience) -> bool needs { Machine, std.sys.Fs } {
+    if watch.waited_ms < patience.appearing_ms { return false }
+    !Machine.runs_from(attempt.place.current())
+}
+
+priv fn Attempt.restore(attempt: Attempt, why: Reason) -> Event needs { Machine, std.sys.Fs } {
+    if (try attempt.bring_back(why == .DamagedData)) is .Ok(_) { return .OldVersionBack }
+    // Whatever is in place now has to run again.
+    attempt.start_current()
+    .OldVersionLost
+}
+
+priv fn Attempt.reopen(attempt: Attempt) -> Event needs { Machine, std.sys.Fs } {
+    attempt.start_current()
+    .OldVersionStarted
+}
+
+/// Somebody could have opened it already. When this fails, the person opens the app. It is whole.
+priv fn Attempt.start_current(attempt: Attempt) needs { Machine, std.sys.Fs } {
+    let folder = attempt.place.current()
+    if !Machine.runs_from(folder) { let _ = try Machine.start(folder, attempt.runs) }
+}

@@ -1,0 +1,6 @@
+namespace standin
+
+test "a report names each thing with its answer" {
+    let report = Report { build: 9000, findings: [finding("Accessibility", 1), finding("Microphone", 3)] }
+    assert report.lines() == "Build 9000\n\nAccessibility: works\nMicrophone: not asked\n"
+}

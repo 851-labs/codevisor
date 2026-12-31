@@ -1,0 +1,69 @@
+/// Downloads with `curl` and unpacks with what each system has for that. macOS and Windows come with `curl`, and
+/// `install.sh` needs it on Linux.
+namespace updater.live
+
+priv const TEXT_SECONDS: str = "60"
+/// A slow connection may take this long for a whole version.
+priv const DOWNLOAD_SECONDS: str = "7200"
+priv const DOWNLOAD_MS: u64 = 7_300_000
+
+pub layer NativeDownloads: updater.Downloads needs { std.sys.Fs, std.sys.Process } {
+    fn text(url: str, most_bytes: u64) -> Option<str> {
+        let args = curl_args(TEXT_SECONDS)
+        args.append_cloned(["--max-filesize", "$most_bytes", "--", url.clone()])
+        tool(curl(), args, LONG_MS)
+    }
+    fn download(url: str, to: str, bytes: u64) -> bool {
+        // The server refuses to continue what is already whole.
+        if size_of(to) == bytes { return true }
+        let args = curl_args(DOWNLOAD_SECONDS)
+        args.append_cloned(["--continue-at", "-", "--max-filesize", "$bytes", "--output", to.clone(), "--", url.clone()])
+        let is_done = tool(curl(), args, DOWNLOAD_MS) is .Some(_)
+        is_done && size_of(to) == bytes
+    }
+    fn unpack(archive: str, into: str) -> bool {
+        if (try std.sys.Fs.make_dir_all(into)) is .Err(_) { return false }
+        // `ditto` keeps what a signature covers. `tar` of Windows and macOS reads both kinds of archive.
+        if std.os.target_os() == 1 && is_zip(archive) {
+            return tool("/usr/bin/ditto", ["-x", "-k", archive.clone(), into.clone()], LONG_MS) is .Some(_)
+        }
+        tool(tar(), ["-xf", archive.clone(), "-C", into.clone()], LONG_MS) is .Some(_)
+    }
+}
+
+priv fn size_of(path: str) -> u64 needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat(path)).ok() is .Some(stat) { stat.len } else { 0 }
+}
+
+priv fn is_zip(path: str) -> bool needs { std.sys.Fs } {
+    let file = (try std.sys.Fs.open(path, .Read)).ok() ?? return false
+    defer std.sys.Fs.close_quiet(move file)
+    let start = std.bytes.Bytes.new()
+    let count = (try std.sys.Fs.read_at(file, 0, 2, mut start)).ok() ?? 0
+    count == 2 && start.view_of() == b"PK"
+}
+
+/// By its full name where the system has it, so that nothing else can take its place.
+priv fn curl() -> str {
+    match std.os.target_os() {
+        1 => "/usr/bin/curl"
+        2 => "C:\\Windows\\System32\\curl.exe"
+        _ => "curl"
+    }
+}
+
+priv fn tar() -> str {
+    match std.os.target_os() {
+        1 => "/usr/bin/tar"
+        2 => "C:\\Windows\\System32\\tar.exe"
+        _ => "tar"
+    }
+}
+
+/// The person's own settings for `curl` could send it anywhere, so they aren't read. That has to be the first word.
+priv fn curl_args(seconds: str) -> Vec<str> {
+    [
+        "-q", "--proto", "=https", "--proto-redir", "=https", "--fail", "--silent", "--location", "--max-redirs", "5"
+        "--connect-timeout", "20", "--max-time", seconds.clone()
+    ]
+}

@@ -157,6 +157,24 @@ aws s3 cp "$manifest" "s3://$bucket/server/$channel.json" \
   --content-type application/json \
   --cache-control "public, max-age=60"
 
+blood_packages=()
+for system in ${BLOOD_SYSTEMS:-}; do
+  case "$system" in
+    macos-arm64-app) name=Codevisor-macOS-arm64.zip ;;
+    *-server) name="codevisor-server-${system%-server}.tar.gz" ;;
+    *) echo "BLOOD_SYSTEMS names an unknown system: $system" >&2; exit 1 ;;
+  esac
+  blood_packages+=(--package "$system=$artifact_dir/$name=$origin/$prefix/$name")
+done
+if [[ "${#blood_packages[@]}" -gt 0 ]]; then
+  node scripts/release/blood-app/update-feed.mjs --output "$work_dir/blood-$channel.json" \
+    --version "$version" --build "$build_number" --public-key "$sparkle_public_key" "${blood_packages[@]}"
+  aws s3 cp "$work_dir/blood-$channel.json" "s3://$bucket/blood/$channel.json" \
+    --endpoint-url "$R2_S3_API_ENDPOINT" \
+    --content-type application/json \
+    --cache-control "public, max-age=60"
+fi
+
 shopt -s nullglob
 ghostty_archives=("$artifact_dir"/GhosttyKit-*.tar.gz)
 if [[ "${#ghostty_archives[@]}" -ne 1 ]]; then

@@ -1,0 +1,104 @@
+namespace standin
+
+/// What only a signed app inside macOS can answer.
+extern service Mac {
+    fn is_virtual() -> i64 = "standin_is_virtual"
+    fn build() -> i64 = "standin_build"
+    fn accessibility() -> i64 = "standin_accessibility"
+    fn screen_recording() -> i64 = "standin_screen_recording"
+    fn open(path: [u8]) -> i64 = "standin_open"
+    fn microphone() -> i64 = "standin_microphone"
+    fn notifications() -> i64 = "standin_notifications"
+    fn local_network(address: [u8], port: u16) -> i64 = "standin_local_network"
+    fn keychain(service: [u8], account: [u8]) -> i64 = "standin_keychain"
+    fn preference(key: [u8]) -> i64 = "standin_preference"
+    fn login_item() -> i64 = "standin_login_item"
+    fn register_agent(name: [u8]) -> i64 = "standin_register_agent"
+    fn show(text: [u8]) = "standin_show"
+    fn hang() = "standin_hang"
+    fn crash() = "standin_crash"
+}
+
+priv const AGENT: str = "com.851labs.Codevisor.ServerAgent.plist"
+priv const CLOUD: str = "com.851labs.Codevisor.cloud-session"
+priv const BROWSER: str = "com.851labs.HerdMan.browser.safe-storage"
+priv const SLOW_STEPS: u64 = 60
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Mac } {
+        // It has the name and the data of the real app, so it must never run where somebody works.
+        if Mac.is_virtual() != 1 {
+            std.sys.Stdio.eprintln("The stand-in only runs in a virtual Mac")
+            return 70
+        }
+        let .Some(home) = std.sys.Env.var("HOME") else { return 1 }
+        match try first_launch(Places { home }) {
+            .Ok(_) => 0
+            .Err(_) => 1
+        }
+    }
+}
+
+priv fn first_launch(
+    places: Places
+) needs { Mac, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let launch = FirstLaunch { build: Mac.build(), process: std.os.current_pid().to_u64(), progress: "", step: 0 }
+    launch.say("starting", places)?
+    watch_again(places)
+    match behavior(places) {
+        .Works => work(mut launch, places)?
+        .IsSlow => {
+            for _ in 0..SLOW_STEPS {
+                std.time.sleep(std.time.millis(1000))
+                launch.say("starting", places)?
+            }
+            work(mut launch, places)?
+        }
+        .Crashes => Mac.crash()
+        .Hangs => Mac.hang()
+        .DamagesData => {
+            std.sys.write_text(places.database(), "This was a database.")?
+            std.sys.write_text("${places.database()}-wal", "This was its journal.")?
+            launch.say("damaged_data", places)?
+            Mac.hang()
+        }
+    }
+}
+
+priv fn behavior(places: Places) -> Behavior needs { std.sys.Fs } {
+    let name = (try std.sys.Fs.read_text(places.rehearsal("behavior"))).ok() ?? ""
+    Behavior.named(name) ?? .Works
+}
+
+priv fn work(mut launch: FirstLaunch, places: Places) needs { Mac, std.sys.Fs } fails { std.sys.IoError } {
+    let report = Report { build: launch.build, findings: findings(neighbor(places)) }
+    std.sys.Fs.make_dir_all(places.rehearsal(""))?
+    std.sys.write_text(places.rehearsal("standin.json"), std.json.encode(report))?
+    launch.say("healthy", places)?
+    Mac.show(report.lines())
+}
+
+/// The router. The rehearsal looks up its address.
+priv fn neighbor(places: Places) -> str needs { std.sys.Fs } {
+    ((try std.sys.Fs.read_text(places.rehearsal("neighbor"))).ok() ?? "").trim().clone()
+}
+
+priv fn findings(neighbor: str) -> Vec<Finding> needs { Mac } {
+    [
+        finding("Accessibility", Mac.accessibility()),
+        finding("Screen Recording", Mac.screen_recording()),
+        finding("Full Disk Access", Mac.open("~/Library/Application Support/com.apple.TCC/TCC.db")),
+        finding("Desktop folder", Mac.open("~/Desktop/rehearsal.txt")),
+        finding("Microphone", Mac.microphone()),
+        finding("Notifications", Mac.notifications()),
+        finding("Local network", Mac.local_network(neighbor, 53)),
+        finding("Keychain: device id", Mac.keychain(CLOUD, "app-device-id")),
+        finding("Keychain: device key", Mac.keychain(CLOUD, "app-device-secret-key")),
+        finding("Keychain: sign-in", Mac.keychain(CLOUD, "session-token")),
+        finding("Keychain: browser", Mac.keychain(BROWSER, "Codevisor Browser")),
+        finding("Preference: menu bar mode", Mac.preference("CodevisorRunsInMenuBar")),
+        finding("Preference: browser host", Mac.preference("BrowserHostId")),
+        finding("Login item", Mac.login_item()),
+        finding("Server agent", Mac.register_agent(AGENT)),
+    ]
+}

@@ -1,0 +1,23 @@
+namespace standin
+
+/// How this version behaves. The rehearsal writes it to a file before the update.
+@derive(std.Eq, Copy)
+pub enum Behavior {
+    Works
+    /// Works too, but needs a minute. Long enough to cut the power in the middle.
+    IsSlow
+    Crashes
+    Hangs
+    DamagesData
+}
+
+pub fn Behavior.named(name: str) -> Option<Behavior> {
+    match name.trim() {
+        "works" => .Some(.Works)
+        "slow" => .Some(.IsSlow)
+        "crashes" => .Some(.Crashes)
+        "hangs" => .Some(.Hangs)
+        "damages-data" => .Some(.DamagesData)
+        _ => .None
+    }
+}
