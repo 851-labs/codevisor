@@ -78,7 +78,7 @@ const terminalSources = [
   "terminal_host.m"
 ]
 const terminalFiles = new Set([...terminalSources, "terminal_surface.h"])
-const terminalFrameworks = [
+export const terminalFrameworks = [
   "Metal",
   "MetalKit",
   "CoreText",

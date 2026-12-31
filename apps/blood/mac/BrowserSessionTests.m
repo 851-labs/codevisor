@@ -10,6 +10,7 @@ static NSString *const loadFailure = @"Couldn’t load this page. Check the addr
 @interface SessionWindow : NSObject
 @property(nonatomic) BOOL isVisible;
 @property(nonatomic) BOOL isMiniaturized;
+@property(nonatomic) BOOL isKeyWindow;
 @property(nonatomic, strong) NSWindow *attachedSheet;
 @property(nonatomic, copy) void (^respond)(NSModalResponse);
 @end

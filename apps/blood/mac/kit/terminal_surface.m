@@ -48,6 +48,7 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
     CGDirectDisplayID _display;
     BloodTerminalVisibility _visibility;
     NSUInteger _pressedButtons;
+    BOOL _commandClick;
     BOOL _closed;
     NSTimeInterval _lastInput;
 }
@@ -93,6 +94,16 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
 
 - (void)receiveBytes:(NSData *)data replay:(BOOL)replay {
     [_terminal receiveBytes:data replay:replay || self.hiddenOrHasHiddenAncestor];
+}
+
+- (BOOL)hasLinkFocus {
+    return _visibility == VisibilityFocused && NSApp.isActive && self.acceptsFirstResponder &&
+        self.window.isKeyWindow && self.window.firstResponder == self;
+}
+
+- (NSData *)takeLink {
+    NSData *link = [_terminal takeLink];
+    return self.hasLinkFocus ? link : nil;
 }
 
 - (NSData *)takeInput:(NSUInteger)limit {
@@ -171,6 +182,11 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
 - (void)observeWindow:(NSWindow *)window {
     if (window == _observedWindow) return;
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    NSArray *focus = @[NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification];
+    for (NSNotificationName name in focus) {
+        if (_observedWindow) [center removeObserver:self name:name object:NSApp];
+        if (window) [center addObserver:self selector:@selector(windowChanged:) name:name object:NSApp];
+    }
     NSArray *names = @[NSWindowDidChangeScreenNotification, NSWindowDidChangeOcclusionStateNotification,
         NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification, NSWindowWillCloseNotification];
     for (NSNotificationName name in names) {
@@ -219,8 +235,10 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
 }
 
 - (void)resetInteraction {
+    [_terminal takeLink];
     [self releaseButtons];
     [_keyboard reset];
+    if (_terminal.surface) ghostty_surface_mouse_pos(_terminal.surface, -1, -1, GHOSTTY_MODS_NONE);
 }
 
 - (void)viewDidHide {
@@ -238,7 +256,7 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
     NSWindow *window = self.window;
     BOOL visible = !_closed && (window.occlusionState & NSWindowOcclusionStateVisible) &&
         !self.hiddenOrHasHiddenAncestor && !NSIsEmptyRect(self.visibleRect) && _pixels.width > 0;
-    BOOL focused = visible && window.isKeyWindow && responder;
+    BOOL focused = visible && NSApp.isActive && window.isKeyWindow && responder;
     BloodTerminalVisibility next = visible ? VisibilityInactive : VisibilityHidden;
     if (focused) next = VisibilityFocused;
     if (next == _visibility) return;
@@ -313,23 +331,43 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
     ghostty_surface_mouse_pos(_terminal.surface, -1, -1, BloodTerminalModifiers(event.modifierFlags));
 }
 
+- (BOOL)containsMouse:(NSEvent *)event {
+    return NSPointInRect([self convertPoint:event.locationInWindow fromView:nil], self.visibleRect);
+}
+
+- (BOOL)isCommandClick:(NSEvent *)event {
+    if (event != NSApp.currentEvent || event.window != self.window || !self.hasLinkFocus) return NO;
+    NSEventModifierFlags flags = NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl | NSEventModifierFlagShift;
+    if ((event.modifierFlags & flags) != NSEventModifierFlagCommand) return NO;
+    return [self containsMouse:event];
+}
+
 - (void)button:(NSEvent *)event state:(ghostty_input_mouse_state_e)state {
     if (!self.acceptsFirstResponder) return;
     NSInteger index = event.buttonNumber;
     if (index < 0 || index >= GHOSTTY_MOUSE_ELEVEN) return;
     NSUInteger bit = 1UL << index;
+    BOOL confirm = NO;
     if (state == GHOSTTY_MOUSE_PRESS) {
+        if (!index) _commandClick = event.type == NSEventTypeLeftMouseDown && [self isCommandClick:event];
         [self.window makeFirstResponder:self];
         if (!self.acceptsFirstResponder) return;
         _pressedButtons |= bit;
     } else {
         if (!(_pressedButtons & bit)) return;
         _pressedButtons &= ~bit;
+        if (!index) {
+            confirm = _commandClick && event.type == NSEventTypeLeftMouseUp && [self isCommandClick:event];
+            _commandClick = NO;
+        }
     }
     _lastInput = NSProcessInfo.processInfo.systemUptime;
     [self mouseMoved:event];
     ghostty_input_mouse_button_e button = (ghostty_input_mouse_button_e)(index + 1);
-    ghostty_surface_mouse_button(_terminal.surface, state, button, BloodTerminalModifiers(event.modifierFlags));
+    ghostty_input_mods_e mods = BloodTerminalModifiers(event.modifierFlags);
+    if (confirm && self.hasLinkFocus) [_terminal releaseCommandClick:mods];
+    else ghostty_surface_mouse_button(_terminal.surface, state, button, mods);
+    if (!_pressedButtons && ![self containsMouse:event]) [self mouseExited:event];
 }
 
 - (void)mouseDown:(NSEvent *)event { [self button:event state:GHOSTTY_MOUSE_PRESS]; }
@@ -338,11 +376,12 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
 - (void)mouseUp:(NSEvent *)event { [self button:event state:GHOSTTY_MOUSE_RELEASE]; }
 - (void)rightMouseUp:(NSEvent *)event { [self button:event state:GHOSTTY_MOUSE_RELEASE]; }
 - (void)otherMouseUp:(NSEvent *)event { [self button:event state:GHOSTTY_MOUSE_RELEASE]; }
-- (void)mouseDragged:(NSEvent *)event { [self mouseMoved:event]; }
+- (void)mouseDragged:(NSEvent *)event { _commandClick = NO; [self mouseMoved:event]; }
 - (void)rightMouseDragged:(NSEvent *)event { [self mouseMoved:event]; }
 - (void)otherMouseDragged:(NSEvent *)event { [self mouseMoved:event]; }
 
 - (void)releaseButtons {
+    _commandClick = NO;
     if (!_terminal.surface) return;
     for (int index = 0; index < GHOSTTY_MOUSE_ELEVEN; index++) {
         if (!(_pressedButtons & (1UL << index))) continue;

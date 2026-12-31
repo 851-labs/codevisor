@@ -39,6 +39,7 @@ struct ConsolePane {
     rows: u64 = 24
     focused: bool = false
     sent_focus: bool = false
+    link_failure: Option<u64> = .None
     sending: bool = false
     discarding: bool = false
     due: u64 = 0
@@ -70,9 +71,11 @@ fn console_view(s: State, mut v: ui.View<Msg>) {
     v.col("console", ui.Box { h: .Fill }) { mut v =>
         if current && (status == "ready" || status == "exited") {
             v.surface("terminal", CONSOLE_SLOT, .Fill, .Fill)
-            if status == "exited" {
+            if status == "exited" || s.console.link_failure is .Some {
                 v.row("end", ui.Box { align: .Center, pad: ui.Insets.xy(16.0, 8.0) }) { mut v =>
-                    label(mut v, "ended", "Session ended", 13.0, ui.FACE_REGULAR, s.colors.secondary)
+                    let message = if status == "exited" { "Session ended" } else { "Couldn’t open this link in your browser." }
+                    label(mut v, "ended", message, 13.0, ui.FACE_REGULAR, s.colors.secondary)
+                    announce_change(mut v)
                 }
             }
             return
@@ -181,7 +184,7 @@ fn console_dispatch(mut s: State, requests: std.sync.Channel<str>, action: str, 
 }
 
 fn console_step(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, now: u64, visible: bool,
-    host: u64, mut out: [u8]) -> bool needs { HtmlHost } {
+    host: u64, mut out: [u8]) -> bool needs { HtmlHost, ui.desktop.Host } {
     if s.terminal.pending == CONSOLE_ROUTE {
         let .Ok(reply) = replies.try_recv() else { return false }
         s.terminal.pending = ""
@@ -267,6 +270,11 @@ fn console_step(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
     let focused = s.console.focused && html_preview_interactive(s)
     let code = if focused { HtmlHost.console_take(host, s.console.visit, mut out) } else { 0u64 }
     let count = code & 4294967295u64
+    if (code >> 32) == 3 {
+        if count == 0 || count > out.len() || count > 8192 { return false }
+        let link = std.bytes.to_str(out[0..count]) ?? ""
+        return follow_console_link(mut s, link, now)
+    }
     if count > out.len() || (code >> 32) > 2 { return s.console.fail() }
     if count == 0 && focused == s.console.sent_focus {
         if now < s.console.due {
@@ -282,8 +290,27 @@ fn console_step(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
 }
 
 fn terminal_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>,
-    host: u64, now: u64, mut out: [u8]) -> bool needs { HtmlHost, SystemAppearance } {
+    host: u64, now: u64, mut out: [u8]) -> bool needs { HtmlHost, SystemAppearance, ui.desktop.Host } {
     if s.terminal.pending.is_empty() && s.console.tab.is_empty() && s.consoles.parked.is_empty() && !s.terminal.open && !console_wanted(s) { return false }
     let visible = SystemAppearance.visible(host) != 0
-    console_step(mut s, requests, replies, now, visible, host, mut out)
+    let changed = console_step(mut s, requests, replies, now, visible, host, mut out)
+    if s.console.link_failure is .Some(start) && now >= start && now - start >= 3000 {
+        s.console.link_failure = .None
+        return true
+    }
+    changed
+}
+
+fn follow_console_link(mut s: State, address: str, now: u64) -> bool needs { ui.desktop.Host } {
+    if s.console.status != "ready" || !s.console.attached || !s.console.focused || s.console.discarding ||
+        !s.navigation.browser_access || !console_current(s) || !html_preview_interactive(s) { return false }
+    let .Some(link) = web_destination(address) else { return false }
+    if !platform_web_page(link.address) { return false }
+    let failed = s.console.link_failure is .Some
+    if system_web_link(link.address) {
+        s.console.link_failure = .None
+        return failed
+    }
+    s.console.link_failure = .Some(now)
+    !failed
 }

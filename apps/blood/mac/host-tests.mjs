@@ -57,6 +57,7 @@ export function testHost(scratch) {
     BrowserUpload: ["upload"],
     BrowserDownload: ["address", "download"],
     BrowserSession: session,
+    BrowserPopup: session,
     Browser: [...session, "pane"]
   })) {
     const path = join(scratch, name + "Tests")
