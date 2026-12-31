@@ -6,6 +6,37 @@
 #include "ui_win.h"
 extern uint64_t blood_ui_private_board(const uint8_t *, uint64_t, const uint8_t *, uint64_t, uint64_t);
 
+#include "files_win.h"
+
+static void test_panels(void) {
+    uint8_t wire[] = {2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 'p', 'n', 'g'};
+    for (unsigned i = 0; i < sizeof wire; i++) {
+        if (i == 17)
+            continue; // A complete request with no filter.
+        Wire short_request = {wire, wire + i};
+        assert(!file_panel(&short_request));
+    }
+    const unsigned modes[] = {2, 4, 10, 12, 1};
+    for (size_t i = 0; i < ARRAYSIZE(modes); i++) {
+        wire[0] = modes[i];
+        Wire request = {wire, wire + ((wire[0] & 4) ? 17 : sizeof wire)};
+        IFileDialog *panel = file_panel(&request);
+        assert(panel);
+        FILEOPENDIALOGOPTIONS flags;
+        assert(SUCCEEDED(IFileDialog_GetOptions(panel, &flags)));
+        assert(!!(flags & FOS_ALLOWMULTISELECT) == !!(wire[0] & 8));
+        assert(!!(flags & FOS_PICKFOLDERS) == !!(wire[0] & 4));
+        assert(flags & FOS_FORCEFILESYSTEM);
+        IFileDialog_Release(panel);
+    }
+    FilePaths paths = {0};
+    assert(add_path(&paths, L"\u00e9"));
+    assert(add_path(&paths, L"\U0001f600"));
+    const uint8_t expected[] = {2, 0, 0, 0, 0xc3, 0xa9, 4, 0, 0, 0, 0xf0, 0x9f, 0x98, 0x80};
+    assert(paths.size == sizeof expected && !memcmp(paths.data, expected, sizeof expected));
+    free(paths.data);
+}
+
 static unsigned opened;
 static LRESULT CALLBACK menu_hook(int code, WPARAM wp, LPARAM lp) {
     if (code >= 0) {
@@ -47,6 +78,7 @@ int main(void) {
     assert(host);
     HWND hwnd = ui_win_hwnd_for_host(host);
     assert(hwnd && !IsWindowVisible(hwnd));
+    test_panels();
     RECT rc;
     GetClientRect(hwnd, &rc);
     float scale = GetDpiForWindow(hwnd) / 96.f;

@@ -529,7 +529,10 @@ typedef struct WinCaptionFrame {
     uint32_t    cn;
 } WinCaptionFrame;
 
+#include "files_win.h"
+
 typedef struct WinShell {
+    FilePaths         selection;
     TextSpot *spots;
     size_t spot_count;
     SRWLOCK           mu;
@@ -3328,6 +3331,7 @@ static void destroy_shell(WinShell *s, bool save_png) {
     ui_ime_buf_free(&s->ime_preedit);
     ui_ime_commit_queue_free(&s->ime_commits);
     if (s->bar) DestroyMenu(s->bar);
+    free(s->selection.data);
     free(s->spots);
     free(s);
 }
@@ -6056,7 +6060,6 @@ uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t l
 uint64_t blood_ui_set_own_keys(uint64_t host, const uint32_t *keys_ptr, uint64_t keys_len) { return 0; }
 uint64_t blood_ui_look(uint64_t host, float *colors_ptr, uint64_t colors_len) { return 0; }
 uint64_t blood_ui_pick_menu_item(uint64_t host, uint64_t id) { return 0; }
-uint64_t blood_ui_answers(uint64_t host, uint64_t token, uint8_t *out_ptr, uint64_t out_len) { return 0; }
 uint64_t blood_ui_parcels(uint64_t host, uint64_t from, uint8_t *out_ptr, uint64_t out_len) { return 0; }
 uint64_t blood_ui_look_at(const uint8_t *paths_ptr, uint64_t paths_len, uint8_t *out_ptr, uint64_t out_len) { return 0; }
 uint64_t blood_ui_answer_drop(uint64_t host, uint64_t takes) { return 0; }

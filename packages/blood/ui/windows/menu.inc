@@ -1,35 +1,3 @@
-// Read the same versioned menu and dialog bytes as the other hosts.
-typedef struct {
-    const uint8_t *p, *end;
-} Wire;
-
-static uint32_t take_number(Wire *w, size_t n) {
-    if (!w->p || n > (size_t)(w->end - w->p)) {
-        w->p = NULL;
-        return 0;
-    }
-    uint32_t value = 0;
-    memcpy(&value, w->p, n);
-    w->p += n;
-    return value;
-}
-
-static WCHAR *take_text(Wire *w, size_t width) {
-    uint32_t n = take_number(w, width);
-    if (!w->p || n > INT_MAX || n > w->end - w->p || memchr(w->p, 0, n)) {
-        w->p = NULL;
-        return NULL;
-    }
-    WCHAR *out = calloc(n + 1, sizeof(WCHAR));
-    if (!out || (n && !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)w->p, n, out, n))) {
-        free(out);
-        w->p = NULL;
-        return NULL;
-    }
-    w->p += n;
-    return out;
-}
-
 enum { ANSWER_POPUP = 1, ANSWER_BAR = 2, ANSWER_DIALOG = 3 };
 enum { ASK_BAR = 1, ASK_ALERT = 2, ASK_FILES = 3 };
 
@@ -226,10 +194,14 @@ uint64_t blood_ui_popup_menu(uint64_t host, uint64_t token, uint64_t style, floa
     return 1;
 }
 
+#include "files.inc"
+
 uint64_t blood_ui_ask(uint64_t host, uint64_t kind, uint64_t token, const uint8_t *bytes, uint64_t n) {
     BORROW_SHELL(s, host);
     if (!s)
         return 0;
+    if (kind == ASK_FILES)
+        return ask_files(s, token, bytes, n);
     if (kind == ASK_BAR) {
         HMENU next = decode_menu(bytes, n);
         if (!next)
