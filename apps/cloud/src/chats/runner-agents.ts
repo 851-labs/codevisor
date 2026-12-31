@@ -15,6 +15,7 @@ import {
   insertSession,
   loadSession,
   machineNavigation,
+  readSession,
   sessionEvents,
   sessionSummary,
   type LoadedSession,
@@ -117,13 +118,13 @@ export const archiveRunnerAgent = async (
   access: SessionAccess,
   callerAgentId?: string
 ) => {
-  const child = await loadSession(tx, access, "update")
-  const chatId = child.session.createdByAgentId
+  const { createdByAgentId: chatId } = (await readSession(tx, access)).session
   if (!chatId) throw new SandboxFailure(403, "Only child agents can be archived here.")
   if (callerAgentId !== undefined && callerAgentId.toUpperCase() !== chatId.toUpperCase())
     throw noSuchAgent()
 
   const parent = await assignedSession(tx, { ...access, chatId })
+  const child = await loadSession(tx, access, "update")
   if (!assignedChild(parent, child))
     throw new SandboxFailure(403, "This agent belongs to another workspace")
   if (callerAgentId !== undefined) assertOpenAgent(parent.session)

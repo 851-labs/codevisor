@@ -6,6 +6,7 @@ import { runnerHarness, type RunnerHarness } from "../sandboxes/runner-setup.js"
 import {
   assignedWorkspace,
   loadSession,
+  readSession,
   workspaceRunner,
   type LoadedSession,
   type SessionAccess,
@@ -127,7 +128,7 @@ const sessionCheckout = async (
 
   seen.add(child.chat.chatId)
   if (seen.has(chatId)) throw unassigned()
-  const parent = await loadSession(tx, { ...access, chatId }, "share")
+  const parent = await readSession(tx, { ...access, chatId })
   if (!linkedChild(parent, child)) throw unassigned()
   assignedHarness(parent)
 

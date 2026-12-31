@@ -235,6 +235,24 @@ it("limits nested Codex follow-ups and archive to the immediate Claude parent", 
   expect((await helper.request("agent-access", {})).status).toBe(409)
 })
 
+it("lets a nested agent work while a message to the chat above its parent is being saved", async () => {
+  const { parent, machine, signIn } = await setupRunnerAgents()
+  await signIn()
+  const child = sessionClient(machine, agent.parse(await parent.call("agents", start)).agentId)
+  const { agentId } = agent.parse(await child.call("agents", start))
+  const helper = sessionClient(machine, agentId)
+
+  await testDb().transaction(async (tx) => {
+    await tx.select().from(cloudChat).where(eq(cloudChat.chatId, parent.id)).for("update")
+
+    expect(await child.call("agents", { action: "list" })).toMatchObject([{ agentId }])
+    expect(await helper.call("agent-access", {})).toMatchObject({ harnessId: "claude-code" })
+    expect(await helper.call("archive", { callerAgentId: child.id })).toMatchObject({
+      archived: true
+    })
+  })
+})
+
 it("denies nested access after an ancestor leaves the managed workspace", async () => {
   const { parent, machine, signIn } = await setupRunnerAgents()
   await signIn()

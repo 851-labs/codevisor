@@ -180,8 +180,17 @@ export const loadSession = async (
   access: SessionAccess,
   lock: "share" | "update"
 ) => {
-  const { chatId, userId, deviceId } = access
-  const [chat] = await tx
+  const [chat] = await sessionRow(tx, access).for(lock)
+  return decodeSession(access, chat)
+}
+
+export const readSession = async (tx: CloudQueries, access: SessionAccess) => {
+  const [chat] = await sessionRow(tx, access)
+  return decodeSession(access, chat)
+}
+
+const sessionRow = (tx: CloudQueries, { chatId, userId, deviceId }: SessionAccess) =>
+  tx
     .select()
     .from(cloudChat)
     .where(
@@ -191,9 +200,6 @@ export const loadSession = async (
         eq(cloudChat.deviceId, deviceId)
       )
     )
-    .for(lock)
-  return decodeSession(access, chat)
-}
 
 const savedSession = async (cipher: ChatCipher, chat: typeof cloudChat.$inferSelect) => {
   if (!chat.sealedValues) return undefined
