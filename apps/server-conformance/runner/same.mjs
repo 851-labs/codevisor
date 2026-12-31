@@ -80,6 +80,14 @@ const treeOf = (root, withoutRoot) =>
       ]
     })
 
+const WITHOUT_UPKEEP = {
+  GIT_CONFIG_COUNT: "2",
+  GIT_CONFIG_KEY_0: "maintenance.auto",
+  GIT_CONFIG_VALUE_0: "false",
+  GIT_CONFIG_KEY_1: "gc.auto",
+  GIT_CONFIG_VALUE_1: "0"
+}
+
 const localFiles = () => makeLocalFiles({ previewCache: tmpdir() })
 
 export const startComparing = (service = "files", inNode = localFiles) => {
@@ -88,6 +96,7 @@ export const startComparing = (service = "files", inNode = localFiles) => {
   let cases = 0
 
   before(async () => {
+    Object.assign(process.env, WITHOUT_UPKEEP)
     process.env.GIT_AUTHOR_DATE = process.env.GIT_COMMITTER_DATE = "1700000000 +0000"
     started.base = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "blood-files-")))
     process.env.GIT_CEILING_DIRECTORIES = fs.realpathSync.native(started.base)

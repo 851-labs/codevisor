@@ -12,7 +12,7 @@ priv const WITHOUT_WAITING: i32 = 1
 pub fn Adopted.new() -> Adopted { Adopted {} }
 
 pub fn Adopted.collect(mut adopted: Adopted) needs { ProcessTable, std.sys.ProcSys, std.sys.Clock } {
-    if ProcessTable.own() != FIRST_PROCESS { return }
+    if std.os.target() == .Windows || ProcessTable.own() != FIRST_PROCESS { return }
     let now = std.sys.Clock.now()
     if now < adopted.next_look { return }
 
