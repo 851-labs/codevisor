@@ -8,7 +8,7 @@ Use a Visual Studio 2022 x64 developer shell with the C++ tools, Clang, a Window
 
 To cross-build on x64, use a fresh shell configured by `vcvarsamd64_arm64.bat` and run `./b build client.main --target aarch64-pc-windows-msvc -o build/client-arm64.exe`. Run the tests in the x64 shell.
 
-The headless client uses a named pipe for drive. In scripts, `cmd+b` means the primary modifier on either platform. A Windows keyboard uses Ctrl+B. The temporary D3D11 surface clears each frame while the shared renderer is in development. Pictures and films can verify capture, but wait for scene rendering before saving baselines.
+The headless client uses a named pipe for drive. In scripts, `cmd+b` means the primary modifier on either platform. A Windows keyboard uses Ctrl+B. The client draws with the shared wgpu renderer on Direct3D 12. Set `UI_GPU=software` for the software driver. Running clients keep their own executable when the next build replaces it.
 
 ## Checking
 
