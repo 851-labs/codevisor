@@ -1,0 +1,26 @@
+# Navigation sync and client storage
+
+## Open, reconcile, recover
+
+- Open the variant’s client directory and `client.sqlite`. Account for renamed directories, legacy files and defaults, pre-schema backup, migration ledger and retired direct pairings. Import once. Preserve client preferences, local layout, pending actions and transcript caches independently of server history. A fresh profile starts empty. A failed migration must leave a recovery path.
+- Show launch data before waiting on networks. Per machine, distinguish cached, catching up, current and stale with reason. Project server workspaces, chats, checkouts, project copies and pane order through pending changes and this device’s layouts. An omitted or late snapshot must not wipe unrelated machines. Keep drafts and local panes when matching shared IDs appear.
+- Render edits optimistically across sidebar, detail, search and inspector. Coalesce by intent and object, including separate title, archive, order and read markers. Keep creation expectations until the object arrives. Closing and removing must survive a stale snapshot. Preserve sequence through which a session was read.
+- On interrupted streams reconnect and recover a snapshot when incremental state is insufficient. Discard superseded refreshes. An accepted mutation can still await projection. Missing removals count as done. Retry transport loss, cancellation, 408 and 429 without consuming an attempt. Other 4xx restore server state. Report a refused archive. Back off by machine up to 60 seconds.
+- No standalone menu or keys. Test cold offline launch, edits before connection, simultaneous changes on two clients, outage mid-rename, large lists and selection while catching up. Archived content stays read-only.
+
+## Durable data and wire
+
+`client.sqlite` holds preferences, launch data, machine cache, `device-layout-v1` and `navigation-outbox-v1`. Keep unsent changes on quit. Restore selection separately. Preserve server ownership of shared names and membership. Preferences sync selectively, device geometry stays local.
+
+GET `/v1/navigation`, `/v1/events/cursor` and stream `/v1/events/socket` with cursor. `navigation.changed` refreshes projection. `sync.changed` invalidates named settings. PUT `/v1/sync/{namespace}`, GET/PUT `/v1/sync/blobs/{id}`. Mutations use owning project, session and workspace routes. Chat content uses its own session stream.
+
+**Reconsider** A rejected edit can simply revert after refresh. Explain lost changes where the user made them.
+
+## Swift references
+
+- `packages/swift/CodevisorCore/Sources/CodevisorCore/Persistence` — [ClientStorageBootstrap.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Persistence/ClientStorageBootstrap.swift), [ClientDatabase.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Persistence/ClientDatabase.swift), [ClientDatabaseMigrations.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Persistence/ClientDatabaseMigrations.swift), [ClientPreferences.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Persistence/ClientPreferences.swift), [LegacyClientImport.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Persistence/LegacyClientImport.swift), [ClientLaunchSnapshot.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Persistence/ClientLaunchSnapshot.swift)
+- `packages/swift/CodevisorCore/Sources/CodevisorCore/Sync` — [NavigationStore.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Sync/NavigationStore.swift), [NavigationCacheStore.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Sync/NavigationCacheStore.swift), [DeviceLayoutStore.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Sync/DeviceLayoutStore.swift), [NavigationProjector.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Sync/NavigationProjector.swift), [NavigationIntent.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Sync/NavigationIntent.swift), [NavigationOutbox.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Sync/NavigationOutbox.swift), [NavigationOutboxExecutor.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Sync/NavigationOutboxExecutor.swift)
+- `packages/swift/CodevisorCore/Sources/CodevisorCore/Server` — [MachineController+NavigationSync.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Server/MachineController+NavigationSync.swift), [MachineController+NavigationRecovery.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Server/MachineController+NavigationRecovery.swift)
+- `packages/swift/CodevisorClient/Sources/CodevisorClient` — [ServerNavigationSnapshot.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/ServerNavigationSnapshot.swift), [CodevisorServerClient+Events.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Events.swift), [CodevisorServerClient+Sync.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Sync.swift)
+
+[All areas](README.md)
