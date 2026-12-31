@@ -7,6 +7,8 @@ import { dropOthers } from "../keeping.mjs"
 import { kept, keyOf, sqliteSources } from "../library.mjs"
 import { mascotArt } from "../mascot-art.mjs"
 import { netLibrary } from "../net.mjs"
+import { quickjsSources } from "../quickjs.mjs"
+import { sandboxPrograms } from "../sandbox-programs.mjs"
 
 export async function windowsEnvironment(repo, output, blooded) {
   const ghostty = await ghosttyLibrary(repo, output)
@@ -17,9 +19,14 @@ export async function windowsEnvironment(repo, output, blooded) {
 }
 
 async function windowsLibrary(repo, output, ghostty, net) {
+  const quickjs = await quickjsSources(output)
   const sqlite = sqliteSources(repo)
   const native = join(repo, "apps/server-blood/native")
   const sources = [
+    join(quickjs, "quickjs-amalgam.c"),
+    join(native, "sandbox_engine.c"),
+    join(native, "windows/engine_host.c"),
+    join(native, "windows/confinement.c"),
     join(sqlite.folder, "sqlite3.c"),
     join(native, "sqlite_host.c"),
     join(native, "screen_host.c"),
@@ -40,24 +47,29 @@ async function windowsLibrary(repo, output, ghostty, net) {
     "-fms-runtime-lib=dll",
     "-DCURL_STATICLIB",
     "-DGHOSTTY_STATIC",
-    ...[sqlite.folder, join(ghostty, "include"), join(net, "include")].map(
+    ...[quickjs, sqlite.folder, join(ghostty, "include"), join(net, "include")].map(
       (folder) => "-I" + folder
     ),
     ...sqlite.flags
   ]
-  const headers = [join(native, "authorities.h"), join(native, "windows/curl_once.h")]
+  const headers = [
+    join(native, "confinement.h"),
+    join(native, "engine_host.h"),
+    join(native, "authorities.h"),
+    join(native, "windows/curl_once.h")
+  ]
   const inputs = [...sources, ...headers].map((file) => readFileSync(file))
-  const art = mascotArt(repo)
+  const art = mascotArt(repo) + sandboxPrograms(join(repo, "apps/server-blood"), repo)
   const key = keyOf(art, compiler, JSON.stringify(flags), ...inputs)
   const library = await kept(join(output, "windows", key), async (cwd) => {
-    writeFileSync(join(cwd, "mascot.c"), art)
-    const objects = [...sources, "mascot.c"].map((source, index) => {
+    writeFileSync(join(cwd, "resources.c"), art)
+    const objects = [...sources, "resources.c"].map((source, index) => {
       const object = `${index}.obj`
       execFileSync(compiler, [...flags, "-c", source, "-o", object], { cwd, stdio: "inherit" })
       return object
     })
     execFileSync("llvm-lib", ["/out:codevisor_native.lib", ...objects], { cwd, stdio: "inherit" })
-    rmSync(join(cwd, "mascot.c"))
+    rmSync(join(cwd, "resources.c"))
     for (const file of objects) rmSync(join(cwd, file))
   })
   dropOthers(library)

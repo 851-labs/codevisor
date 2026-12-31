@@ -27,7 +27,10 @@ async function fetchInto(kept) {
   try {
     const archive = join(work, "quickjs.zip")
     writeFileSync(archive, await checkedArchive())
-    execFileSync("unzip", ["-q", archive, "-d", join(work, "source")], { stdio: "inherit" })
+    if (process.platform === "win32") {
+      mkdirSync(join(work, "source"))
+      execFileSync("tar.exe", ["-xf", archive, "-C", join(work, "source")], { stdio: "inherit" })
+    } else execFileSync("unzip", ["-q", archive, "-d", join(work, "source")], { stdio: "inherit" })
     keepLicense(join(work, "source"))
     renameSync(join(work, "source"), kept)
   } finally {

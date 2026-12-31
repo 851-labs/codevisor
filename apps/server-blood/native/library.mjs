@@ -32,11 +32,13 @@ const OWN_SOURCES = [
   "disk.c",
   "machine_load.c",
   "sandbox_engine.c",
+  "engine_host_unix.c",
+  process.platform === "darwin" ? "confinement_macos.c" : "confinement_linux.c",
   "seal.c",
   "dialer.c",
   "lan.c"
 ]
-const OWN_HEADERS = ["authorities.h", "launching.h"]
+const OWN_HEADERS = ["authorities.h", "confinement.h", "engine_host.h", "launching.h"]
 
 const run = promisify(execFile)
 

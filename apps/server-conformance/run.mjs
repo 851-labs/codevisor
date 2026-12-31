@@ -13,7 +13,7 @@ const KITS = {
   server: { folder: "apps/server", config: "app", only: "src/" },
   database: { folder: "packages/db", config: "db", only: "src/" },
   browser: { folder: "packages/automation", config: "browser", only: "src/" },
-  sandbox: { folder: "packages/automation", config: "sandbox", only: "src/" }
+  sandbox: { folder: "packages/automation", config: "sandbox", only: "" }
 }
 
 const PROGRAMS = {

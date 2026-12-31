@@ -4,8 +4,7 @@ Everything not listed here should behave the same. If it doesn't, that's a bug.
 
 ## Missing
 
-- Windows. Neither the server nor the runner builds there yet.
-- On Linux, agents' code runs with memory and time limits but without a system call filter.
+- Windows. The x64 server and runner build. Windows release packaging, updates, shutdown and the agent sandbox launcher still need work.
 - URL patterns with lookaheads in Browser Use.
 - Validation messages name the field and what was expected, in fewer words than Node's.
 
