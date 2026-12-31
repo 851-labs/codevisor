@@ -5,14 +5,20 @@ import { checkoutIdentity } from "./delivery-rules.mjs"
 import { localCheckout } from "./documents.mjs"
 import { localFolder, verifyProject } from "./launch-project.mjs"
 import { validId } from "./records.mjs"
+import { assignedSandbox } from "./remote-checkout.mjs"
 
-export function sideDestination(server, navigation, workspaceId) {
+export function sideDestination(server, navigation, workspaceId, endpoint) {
   verifySnapshot(navigation)
-  const workspace = activeWorkspace(navigation.workspaces, server, workspaceId)
+  const workspace = activeWorkspace(
+    navigation.workspaces,
+    server,
+    workspaceId,
+    assignedSandbox(endpoint)
+  )
   const checkout = defaultCheckout(navigation.checkouts, workspace)
   const main = mainSession(navigation.sessions, workspace, checkout)
   const pane = mainPane(navigation.panes, main, checkout)
-  const project = localProject(navigation, checkout)
+  const project = localProject(navigation, checkout, endpoint)
 
   return {
     server,
@@ -30,7 +36,12 @@ export function sideDestination(server, navigation, workspaceId) {
 }
 
 export async function verifySideDestination(destination, navigation, get) {
-  const current = sideDestination(destination.server, navigation, destination.workspace)
+  const current = sideDestination(
+    destination.server,
+    navigation,
+    destination.workspace,
+    destination.identity
+  )
   if (!isDeepStrictEqual(current, destination)) throw new Error("Side chat destination changed")
   if (!current.worktree) return undefined
 
@@ -143,10 +154,17 @@ function verifyOrdinary(row) {
   ensure(row.sandboxId == null)
 }
 
-function activeWorkspace(rows, server, id) {
+function activeWorkspace(rows, server, id, sandbox) {
   ensure(validId(server))
   const workspace = exact(rows, id)
   ensure(id === id.toLowerCase())
+  if (sandbox) {
+    ensure(
+      sandbox.machineId === server &&
+        sandbox.workspaceId === id &&
+        sandbox.remoteProjectId === workspace.projectId
+    )
+  }
   verifyOrdinary(workspace)
   ensure(workspace.isArchived === false)
   ensure(workspace.serverId === server)
@@ -229,7 +247,7 @@ function claimsSession(row, id) {
   return chat && sameId(row.resourceId, id)
 }
 
-function localProject({ projects, checkouts }, checkout) {
+function localProject({ projects, checkouts }, checkout, endpoint) {
   const { projectId, serverId } = checkout
   const project = exact(projects, projectId)
   verifyOrdinary(project)
@@ -244,10 +262,11 @@ function localProject({ projects, checkouts }, checkout) {
   ensure(folder.path.isWellFormed())
   verifyLocation(projects, location, checkout)
 
-  if (checkout.worktreeId !== undefined) return managedFolder(folder, location, checkout, checkouts)
+  if (checkout.worktreeId !== undefined)
+    return managedFolder(folder, location, checkout, checkouts, endpoint)
   ensure(checkout.worktreeName === undefined)
   ensure(checkout.path === folder.path)
-  return { ...folder, identity: checkoutIdentity(folder.path) }
+  return { ...folder, identity: checkoutIdentity(folder.path, endpoint) }
 }
 
 function verifyLocation(projects, location, checkout) {
@@ -262,7 +281,7 @@ function verifyLocation(projects, location, checkout) {
   ensure(claim === location)
 }
 
-function managedFolder(folder, location, checkout, checkouts) {
+function managedFolder(folder, location, checkout, checkouts, endpoint) {
   const { path, serverId, projectId, worktreeId, worktreeName } = checkout
   ensure(!folder.scratch)
   ensure(compatible(location.isGitRepository, true))
@@ -272,8 +291,8 @@ function managedFolder(folder, location, checkout, checkouts) {
   ensure(path !== folder.path)
   verifySourceCheckout(checkouts, location)
 
-  const identity = checkoutIdentity(path)
-  const sourceIdentity = checkoutIdentity(folder.path)
+  const identity = checkoutIdentity(path, endpoint)
+  const sourceIdentity = checkoutIdentity(folder.path, endpoint)
   ensure(!isDeepStrictEqual(identity, sourceIdentity))
   return {
     ...folder,

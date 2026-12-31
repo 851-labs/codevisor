@@ -110,13 +110,14 @@ async function prepared(next, key) {
   return relay
 }
 
-async function activeOffice(t) {
+async function activeOffice(t, runLocation) {
   const f = await fixture(t)
   const { machine_page: page } = await f.join()
   const relay = await prepared(f.next, page.key)
   const fields = {
     ...choice,
     text: "Open the drawings.",
+    run_location: runLocation,
     effort: "high",
     ticket: page.launch,
     retry: false,

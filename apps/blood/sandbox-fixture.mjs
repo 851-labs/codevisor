@@ -39,6 +39,7 @@ export function studioRemote(f, provider = "daytona") {
   data.nav.workspaces.push(workspace)
   data.nav.checkouts.push(checkout)
   const create = async ({ session }) => {
+    if (workspace.mainSessionId) return
     workspace.defaultCheckoutId = session.checkoutId
     workspace.rootDirectory = session.cwd
     workspace.mainSessionId = session.id

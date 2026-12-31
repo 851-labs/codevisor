@@ -25,6 +25,7 @@ function unique(list) {
 }
 
 export function machineRegistry({
+  sides,
   terminal,
   tree,
   transport,
@@ -37,6 +38,7 @@ export function machineRegistry({
   settings
 }) {
   for (const row of view.workspaces) tree.assign(row, routes, navigation)
+  sides.stage(view.workspaces, navigation)()
   const listed = new Set(view.workspaces.map((w) => w.id))
   const known = new Map(routes)
   let through = cursor(navigation)
@@ -61,6 +63,7 @@ export function machineRegistry({
     const visible = fresh.workspaces
     for (const row of visible) tree.assign(row, fresh.routes, listing)
     const install = terminal.stage(visible, listing, fresh.routes)
+    const applySides = sides.stage(visible, listing)
     const changed = !isDeepStrictEqual(view.workspaces, visible)
     let projects, next
     if (select) {
@@ -83,6 +86,7 @@ export function machineRegistry({
       }
       for (const row of visible) listed.add(row.id)
       install()
+      applySides()
       view.workspaces = visible
       if (select) {
         folders.clear()
@@ -106,8 +110,29 @@ export function machineRegistry({
       known.set(route.id, route)
       tree.assign(row, routes, listing)
       terminal.stage([row], listing, routes, true)()
+      sides.register(row, listing)
       view.workspaces.unshift(row)
       listed.add(row.id)
+    },
+    addTabs(workspaceId, entries, listing) {
+      const row = view.workspaces.find((w) => w.id === workspaceId)
+      const at = cursor(listing)
+      requireCurrent(row && at >= through && entries.length === 1)
+      const [tab] = entries
+      const route = routes.get(tab.id)
+      requireCurrent(
+        route?.workspaceId === workspaceId &&
+          !known.has(tab.id) &&
+          !row.tabs.some((p) => p.id === tab.id)
+      )
+      known.set(tab.id, route)
+      through = at
+      revision++
+      row.tabs.push(tab)
+      if (row.tabs.length >= workspaceTabLimit) {
+        row.new_terminal = false
+        delete row.side_project
+      }
     },
     terminalAdded(listing, workspace, tab) {
       const row = view.workspaces.find((w) => w.id === workspace.id)
@@ -122,6 +147,7 @@ export function machineRegistry({
       revision++
       row.tabs.push({ ...tab, terminal_access: true })
       row.new_terminal = workspace.tabs.length < workspaceTabLimit
+      if (!row.new_terminal) delete row.side_project
     },
     bind(_, launcher) {
       active = launcher

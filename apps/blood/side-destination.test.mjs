@@ -7,6 +7,8 @@ import { chat, createdAt, later, sessionId } from "./delivery-fixture.mjs"
 import { checkoutIdentity } from "./delivery-rules.mjs"
 import { verifyProject } from "./launch-project.mjs"
 import { sideDestination, verifySideDestination } from "./side-destination.mjs"
+import { sideTargets, ChangedOwner } from "./side-targets.mjs"
+import { workspaceTabLimit } from "./workspaces.mjs"
 
 const server = "local"
 const workspace = "workspace"
@@ -410,4 +412,26 @@ test("canonical directories and both original filesystem identities are mandator
     const replaced = { ...target, ...change }
     await assert.rejects(verifySideDestination(replaced, navigation, assert.fail), /changed/)
   }
+})
+
+test("filling the last tab keeps the side destination valid for existing chats only", async () => {
+  const navigation = listing()
+  const sides = sideTargets(server, lostRegistration)
+  const row = { id: workspace, home: { id: sessionId, folder: "files" }, tabs: [] }
+  sides.register(row, navigation)
+  const key = { workspace, project: row.side_project }
+  const owner = sides.lookup(key)
+  for (let i = 0; i < workspaceTabLimit; i++) {
+    const id = "chat-" + i
+    addChat(navigation, id)
+    row.tabs.push({ id })
+  }
+  sides.stage([row], navigation)()
+  assert.equal(row.side_project, undefined)
+  assert.equal(sides.lookup(key), owner)
+  await sides.verify(owner, navigation)
+  assert.throws(() => sides.requireRoom(owner, navigation), ChangedOwner)
+  row.archived = true
+  sides.stage([row], navigation)()
+  await assert.rejects(sides.verify(owner, navigation), ChangedOwner)
 })

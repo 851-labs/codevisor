@@ -22,6 +22,7 @@ export function downloadPath(path) {
 const reads = [
   /^terminals\/[A-Za-z0-9_-]{1,128}\/screen\?format=text$/,
   /^(info|navigation|projects)$/,
+  /^projects\/[\w-]{1,128}\/worktrees$/,
   /^capabilities(?:\?[\w%.~+=&*-]+)?$/,
   /^composer-skills\?(?:projectId|sessionId)=[\w-]{1,128}(?:&sessionId=[\w-]{1,128})?$/,
   /^projects\/[\w-]{1,128}\/worktree-setups\/[\w-]{1,128}$/,
@@ -31,6 +32,7 @@ const reads = [
 ]
 const creates = [
   /^terminals$/,
+  /^sessions$/,
   /^(workspaces|projects\/scratch)$/,
   /^projects\/[\w-]{1,128}\/worktree-setups$/,
   /^sessions\/[\w-]{1,128}\/(?:prompt|mode|connect|config|cancel|goal)$/,
@@ -45,7 +47,6 @@ export function remoteRoute(path, method, sandbox) {
     case "PUT":
       return terminalPaneRoute(path) || (path.startsWith("fs/document?") && treePath(path))
     case "POST":
-      if (sandbox && path === "sessions") return true
       if (sandbox && (path === "workspaces" || path.startsWith("projects/"))) return false
       return uploadPath(path) || creates.some((pattern) => pattern.test(path))
     case "PATCH":

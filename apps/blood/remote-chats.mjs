@@ -15,6 +15,7 @@ import { machineRegistry } from "./remote-navigation.mjs"
 import { remoteUploadLimit } from "./remote-routes.mjs"
 import { remoteTransport } from "./remote-transport.mjs"
 import { remoteTree, treeRead } from "./remote-tree.mjs"
+import { sideTargets } from "./side-targets.mjs"
 import { steeringCatalog } from "./steering.mjs"
 import { subagentViews } from "./subagent-views.mjs"
 import { terminalScreens } from "./terminal-screens.mjs"
@@ -91,7 +92,8 @@ async function room(transport, target, storage, assets) {
   const files = limit ? assets.files.destination(transport.upload, limit) : undefined
   const folders = launchProjects(view.projects, info.id, navigation, transport.sandbox)
   const defaults = modelDefaults({ storage, info })
-  const settings = modelScope({ info, navigation, projects: view.projects, get, defaults })
+  const sides = sideTargets(info.id, get, info)
+  const settings = modelScope({ info, navigation, projects: view.projects, sides, get, defaults })
   const models = worktreeModels({
     mode: "interactive",
     live: true,
@@ -118,6 +120,7 @@ async function room(transport, target, storage, assets) {
     }
   )
   const registry = machineRegistry({
+    sides,
     terminal,
     tree,
     transport,
@@ -153,6 +156,12 @@ async function room(transport, target, storage, assets) {
   const progress = new TurnProgress((path) => read(path, 256 * 1024, AbortSignal.timeout(2000)))
   const idle = watchIdleChat(routes, get)
   const actions = liveActions({
+    sides,
+    inspector: {
+      register(rows, all, listing) {
+        for (const row of rows) tree.assign(row, all, listing)
+      }
+    },
     files,
     info,
     navigation,

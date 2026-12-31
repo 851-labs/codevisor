@@ -44,6 +44,7 @@ struct MachineTargets {
     locations: Vec<LocationChoice> = []
     local: DraftModel = DraftModel {}
     other: MachineOptions = MachineOptions {}
+    side: SideMachine = SideMachine {}
     choices: Vec<MachineChoice> = []
     status: MachineStatus = .Idle
     query: str = ""
@@ -51,14 +52,17 @@ struct MachineTargets {
 }
 
 fn remote_start(s: State) -> bool {
-    !s.machines.key.is_empty() && s.side_scope is .None
+    if s.side_scope is .Some { return !s.machines.side.relay.is_empty() }
+    !s.machines.key.is_empty()
 }
 
 fn in_sandbox(s: State) -> bool {
+    if s.side_scope is .Some { return s.machines.side.sandbox }
     remote_start(s) && s.machines.sandbox
 }
 
 fn run_nav(s: State) -> view Navigation from { s } {
+    if !s.machines.side.relay.is_empty() { return s.machines.side.destination }
     if remote_start(s) { return s.machines.remote }
     s.navigation
 }
@@ -135,14 +139,21 @@ priv fn reset_choices(mut s: State) {
 }
 
 fn switch_machine_options(mut s: State) {
-    let previous = std.mem.replace(mut s.machines.other, MachineOptions {
+    let old = std.mem.replace(mut s.machines.other, MachineOptions {})
+    let saved = exchange_catalog(mut s, move old)
+    s.machines.other = move saved
+}
+
+fn exchange_catalog(mut s: State, move previous: MachineOptions) -> MachineOptions {
+    let saved = MachineOptions {
         catalog: std.mem.replace(mut s.navigation.catalog, [])
         help: std.mem.replace(mut s.model_help, [])
         discovery: if s.discovery == .Loading { .Idle } else { s.discovery }
-    })
+    }
     s.navigation.catalog = move previous.catalog
     s.model_help = move previous.help
     s.discovery = previous.discovery
+    move saved
 }
 
 fn local_machine(mut s: State) {

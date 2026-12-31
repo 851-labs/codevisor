@@ -58,7 +58,7 @@ fn machine_workspace(workspace: Workspace, relay: str, name: str, limit: u64 = 0
     row.archive_control = false
     row.browser_disabled = true
     row.plugin_access = false
-    row.side_project = ""
+    row.side_launch = ""
     row.handle = ""
     row.project_group = "machine:${relay}:${row.project_group}"
     if row.project_title.is_empty() { row.project_title = row.project.clone() }
@@ -92,10 +92,15 @@ fn pump_chat(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Ch
 }
 
 fn advance_launch(mut s: State, target: Option<u64>, next: str) {
-    if target is .None && !s.machines.key.is_empty() {
-        s.machines.remote.launch = next.clone()
-    } else {
+    let relay = draft_relay(s, target).to_owned()
+    if relay.is_empty() {
         s.navigation.launch = next.clone()
+        return
+    }
+    if s.machines.key == relay { s.machines.remote.launch = next.clone() }
+    if s.machines.side.relay == relay { s.machines.side.destination.launch = next.clone() }
+    for i in 0..s.navigation.workspaces.len() {
+        if s.navigation.workspaces[i].relay == relay { s.navigation.workspaces[i].side_launch = next.clone() }
     }
 }
 

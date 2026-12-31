@@ -170,10 +170,18 @@ export function remoteTree({ get, current, inspect, transport, retain }) {
   }
 
   function assign(workspace, routes, listing) {
+    const main = routes.get(workspace.home?.id)
     for (const tab of [workspace.home, ...workspace.tabs]) {
-      const source = routes.get(tab?.id)
-      if (!source?.checkout || !validPath(source.root) || source.workspaceId !== workspace.id)
-        continue
+      const entry = routes.get(tab?.id)
+      if (!entry?.checkout || !validPath(entry.root) || entry.workspaceId !== workspace.id) continue
+      const shared =
+        main &&
+        main.workspaceId === entry.workspaceId &&
+        main.checkout === entry.checkout &&
+        main.root === entry.root &&
+        main.projectId === entry.projectId &&
+        main.serverId === entry.serverId
+      const source = shared ? main : entry
       let node = roots.get(source.id)
       if (!node) {
         node = allocate(source, source.root, true)

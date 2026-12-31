@@ -166,8 +166,12 @@ export class Launcher {
     if (
       sandbox &&
       (key.project !== sandbox.remoteProjectId ||
-        key.location !== "projectDirectory" ||
-        key.workspace)
+        !(
+          (key.location === "projectDirectory" && !key.workspace) ||
+          (key.location === "sideChat" &&
+            key.workspace === sandbox.workspaceId &&
+            this.#api.sides?.has(key.workspace))
+        ))
     )
       return rejected
     if (isDeepStrictEqual(key, this.#last?.key)) return this.#last.reply

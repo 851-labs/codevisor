@@ -67,6 +67,8 @@ priv fn merge_machine_row(mut row: Workspace, fresh: Workspace) {
     row.remote_name = fresh.remote_name.clone()
     row.upload_limit = fresh.upload_limit
     row.new_terminal = fresh.new_terminal
+    row.side_project = fresh.side_project.clone()
+    row.side_launch = fresh.side_launch.clone()
     row.name = fresh.name.clone()
     row.project = fresh.project.clone()
     row.project_title = fresh.project_title.clone()
@@ -87,6 +89,7 @@ fn install_machine_rows(mut s: State, page: MachinePage) {
         present.insert(workspace.id.clone(), true)
         let row = machine_workspace(workspace, page.key, page.name, page.upload_limit)
         row.sandbox = !page.sandbox_project.is_empty()
+        row.side_launch = page.launch.clone()
         if active_workspace_index(s.navigation, workspace.id) is .Some(i) {
             merge_machine_row(mut s.navigation.workspaces[i], row)
             refresh_arriving_chats(mut s, workspace.id)

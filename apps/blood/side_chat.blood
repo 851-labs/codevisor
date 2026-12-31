@@ -8,7 +8,7 @@ struct DraftModel {
 }
 
 fn side_available(w: Workspace, folder: str) -> bool {
-    !w.archived && !w.side_project.is_empty() && !folder.is_empty() && w.home is .Some(home) && home.folder == folder
+    !w.archived && !w.relay_missing && !w.side_project.is_empty() && !folder.is_empty() && w.home is .Some(home) && home.folder == folder
 }
 
 fn side_index(s: State) -> Option<u64> {
@@ -40,11 +40,10 @@ fn switch_side_scope(mut s: State) {
     } else {
         s.home_model = move saved
     }
-    let fleet = !s.machines.key.is_empty()
-    if fleet && (s.side_scope is .None || next is .None) { switch_machine_options(mut s) }
+    let initial = side_catalog(mut s, next)
     s.side_scope = next
     let chosen = if next is .Some(index) {
-        std.mem.replace(mut s.drafts[index].side_model, .None) ?? (if fleet { s.machines.local.clone() } else { s.home_model.clone() })
+        std.mem.replace(mut s.drafts[index].side_model, .None) ?? move initial
     } else { std.mem.replace(mut s.home_model, DraftModel {}) }
     s.preferences = move chosen.preferences
     s.inspection = ParameterInspection { enabled: s.inspection.enabled }
@@ -78,7 +77,7 @@ fn launch_field(s: State, target: Option<u64>) -> view Prompt from { s } {
 }
 
 fn ready_side(s: State, i: u64) -> bool {
-    s.menu == .Closed && !s.navigation.launch.is_empty() && valid_side_draft(s, i)
+    s.menu == .Closed && !run_nav(s).launch.is_empty() && valid_side_draft(s, i)
 }
 
 fn valid_side_draft(s: State, i: u64) -> bool {
@@ -89,7 +88,7 @@ fn valid_side_draft(s: State, i: u64) -> bool {
 }
 
 fn start_side(mut s: State, i: u64, revision: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
-    if !ready_side(s, i) || revision != s.drafts[i].field.revision() || s.navigation.launch != ticket { return }
+    if !ready_side(s, i) || revision != s.drafts[i].field.revision() || run_nav(s).launch != ticket { return }
     let .Some(choice) = s.model else {
         open_menu(mut s, .Models, mut cmds)
         return
