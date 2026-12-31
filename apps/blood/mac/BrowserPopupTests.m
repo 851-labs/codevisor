@@ -124,8 +124,18 @@ static void CheckNavigation(void) {
             f.action.request = [NSURLRequest requestWithURL:[NSURL URLWithString:url]];
             [f check:YES];
         }
-        f.action.request = [NSURLRequest requestWithURL:[NSURL URLWithString:@"about:blank"]];
-        [f check:type.integerValue == WKNavigationTypeOther];
+        for (NSString *value in @[@"about:blank", @""]) {
+            NSURL *address = [NSURL URLWithString:value];
+            assert(address);
+            f.action.request = [NSURLRequest requestWithURL:address];
+            [f check:type.integerValue == WKNavigationTypeOther];
+            NSMutableURLRequest *post = [NSMutableURLRequest requestWithURL:address];
+            post.HTTPMethod = @"POST";
+            f.action.request = post;
+            [f check:NO];
+        }
+        f.action.request = nil;
+        [f check:NO];
         for (NSString *url in @[@"about:blank?text", @"file:///document", @"example://path", @"data:text/plain,hello",
                 @"https://u@some.test/docs", @"javascript:void(0)"]) {
             f.action.request = [NSURLRequest requestWithURL:[NSURL URLWithString:url]];

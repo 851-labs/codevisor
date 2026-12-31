@@ -12,7 +12,12 @@ typedef NS_ENUM(NSUInteger, BrowserBootstrap) {
 };
 
 static BOOL blankPage(NSURL *url) {
-    return [url.absoluteString isEqual:@"about:blank"];
+    return [url.absoluteString isEqual:@"about:blank"] || [url.absoluteString isEqual:@""];
+}
+
+static BOOL blankPopup(WKNavigationAction *action) {
+    return action.navigationType == WKNavigationTypeOther && [action.request.HTTPMethod isEqual:@"GET"] &&
+           blankPage(action.request.URL);
 }
 
 static NSString *browserOrigin(NSURL *url) {
@@ -197,7 +202,7 @@ static NSString *browserOrigin(NSURL *url) {
     if (action.navigationType != WKNavigationTypeLinkActivated && action.navigationType != WKNavigationTypeOther &&
         action.navigationType != WKNavigationTypeFormSubmitted) return NO;
     NSURL *url = action.request.URL;
-    if (!CodevisorWebAddress(url) && !(action.navigationType == WKNavigationTypeOther && blankPage(url))) return NO;
+    if (!CodevisorWebAddress(url) && !blankPopup(action)) return NO;
 
     return [self hasPopupCapacity];
 }
@@ -214,7 +219,7 @@ static NSString *browserOrigin(NSURL *url) {
 
     CodevisorBrowserSession *child = [[CodevisorBrowserSession alloc] initWithWebView:popup];
     child->_opener = self;
-    if (blankPage(action.request.URL)) child->_bootstrap = BrowserBootstrapAction;
+    if (blankPopup(action)) child->_bootstrap = BrowserBootstrapAction;
     [_children addObject:child];
     popup.navigationDelegate = child;
     popup.UIDelegate = child;
@@ -246,8 +251,7 @@ static NSString *browserOrigin(NSURL *url) {
     if (_bootstrap != BrowserBootstrapNone && action.targetFrame.mainFrame) {
         BOOL initial = _bootstrap == BrowserBootstrapAction;
         _bootstrap = BrowserBootstrapNone;
-        if (initial && !action.shouldPerformDownload && action.navigationType == WKNavigationTypeOther &&
-            blankPage(action.request.URL)) {
+        if (initial && !action.shouldPerformDownload && blankPopup(action)) {
             _bootstrap = BrowserBootstrapResponse;
             return YES;
         }
