@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -77,11 +77,14 @@ test("short work can run during a long wait and reused PIDs do not reserve cores
   const folder = await mkdtemp(join(tmpdir(), "cpu-queue-"))
   try {
     vi.stubGlobal("process", Object.create(process, { platform: { value: "darwin" } }))
-    const queue = { folder, cores: 5, keptForShort: 2, busyCores: async () => 0 }
+    const load = { usable: 4, busy: 0, isShortOfMemory: true }
+    const queue = { folder, load: async () => load }
     const messages: string[] = []
     const request = { environment: {}, queue, say: (text: string) => messages.push(text) }
     started.set(101, "new start")
-    await writeFile(join(folder, "core-0"), "101 old start")
+    await mkdir(join(folder, "running"))
+    const reused = { cores: 3, startedAt: Date.now(), pid: 101, pidStarted: "old start" }
+    await writeFile(join(folder, "running/0"), JSON.stringify(reused))
     const build = await takeCores(request)
     assert.equal(build.cores, 3)
     build.usedBy(101)

@@ -1,4 +1,4 @@
-import { bloodPace, runHeavy } from "../packages/devtools/src/cpu-queue.ts"
+import { paceOf, runHeavy } from "../packages/devtools/src/cpu-queue.ts"
 
 const given = process.argv.slice(2)
 const isShort = given[0] === "--short"
@@ -8,8 +8,5 @@ if (command === undefined) {
   process.exitCode = 2
 } else
   process.exitCode = await runHeavy(command, args, {
-    pace:
-      isShort || (/(^|\/)blood(\.exe)?$/.test(command) && bloodPace(args) === "short")
-        ? "short"
-        : "long"
+    pace: isShort ? "short" : paceOf(command, args)
   })

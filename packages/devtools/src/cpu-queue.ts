@@ -1,22 +1,14 @@
-import { execFileSync, spawn, type SpawnOptions } from "node:child_process"
-import {
-  closeSync,
-  constants,
-  ftruncateSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  writeSync
-} from "node:fs"
-import { availableParallelism, cpus, homedir } from "node:os"
-import { isAbsolute, join } from "node:path"
+import { spawn, type SpawnOptions } from "node:child_process"
+import { homedir } from "node:os"
+import { basename, isAbsolute, join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
+
+import { joinLine, lookAtSlots, type RunningBuild, type Slot } from "./cpu-queue-line.ts"
+import { type MacLoad, macLoad } from "./cpu-queue-load.ts"
 
 export interface CpuQueue {
   readonly folder: string
-  readonly cores: number
-  readonly keptForShort: number
-  readonly busyCores: () => Promise<number>
+  readonly load: (measuringMilliseconds: number) => Promise<MacLoad>
 }
 
 export type Pace = "short" | "long"
@@ -41,32 +33,20 @@ export interface HeavyOptions extends CoreRequest {
 }
 
 type Environment = Readonly<Record<string, string | undefined>>
-type Core = { readonly file: number }
-
-interface Lane {
-  readonly turn: string
-  readonly cores: ReadonlyArray<string>
-  readonly others: ReadonlyArray<string>
-  readonly room: (held: number) => Promise<number>
-}
 
 export const usualCores = 4
 const fewestCores = 2
 const shareOfTheMac = 0.8
-const coresKeptForShort = 3
+const mostBuilds = 6
+const buildsThatAlwaysRun = 2
+const warmUpMilliseconds = 10_000
 const pollMilliseconds = 250
-const measuringMilliseconds = 1000
+const buildMeasuringMilliseconds = 1000
+const shortMeasuringMilliseconds = 100
 const reminderMilliseconds = 30_000
-const lockedOpen = 0x20
-const openLocked = constants.O_RDWR | constants.O_CREAT | constants.O_NONBLOCK | lockedOpen
 
 export function machineQueue(): CpuQueue {
-  return {
-    folder: join(homedir(), ".codevisor-development", "cpu-queue"),
-    cores: Math.max(1, Math.floor(availableParallelism() * shareOfTheMac)),
-    keptForShort: coresKeptForShort,
-    busyCores
-  }
+  return { folder: join(homedir(), ".codevisor-development", "cpu-queue"), load: macLoad }
 }
 
 export async function runHeavy(
@@ -93,7 +73,7 @@ const runNow = (
   options: SpawnOptions
 ): Promise<number> => {
   const shell = process.platform === "win32" && !isAbsolute(command)
-  return finished(command, args, { stdio: "inherit", shell, ...options }, grantOf(1, []))
+  return finished(command, args, { stdio: "inherit", shell, ...options }, grantOf(1))
 }
 
 export async function queueThisScript(request: CoreRequest = {}): Promise<void> {
@@ -103,12 +83,28 @@ export async function queueThisScript(request: CoreRequest = {}): Promise<void> 
   process.exit(await runHeavy(process.execPath, process.argv.slice(1), request))
 }
 
+export function paceOf(command: string, args: ReadonlyArray<string>): Pace {
+  const tool = basename(command).replace(/\.exe$/, "")
+  if (tool === "bunx" || tool === "npx") return paceOf(args[0] ?? "", args.slice(1))
+  if (tool === "tsc" || tool === "tsgo") return "short"
+  if (tool === "blood") return bloodPace(args)
+  if (tool === "vitest") return args.some(isTestFile) ? "short" : "long"
+
+  const checksOnePackage =
+    tool === "turbo" &&
+    args.includes("typecheck") &&
+    args.some((word) => /^(?:--filter|-F)(?:=|$)/.test(word))
+  return checksOnePackage ? "short" : "long"
+}
+
 export function bloodPace(words: ReadonlyArray<string>): Pace {
   const [command, ...rest] = words.filter((word) => word !== "--frozen")
   const isShort =
     command === "check" || command === "lint" || (command === "test" && rest.length > 0)
   return isShort ? "short" : "long"
 }
+
+const isTestFile = (word: string): boolean => /\.test\.[cm]?[jt]sx?$/.test(word)
 
 export async function takeCores({
   wanted = usualCores,
@@ -118,145 +114,73 @@ export async function takeCores({
   say = console.error
 }: CoreRequest = {}): Promise<CoreGrant> {
   const inherited = coresOfParent(environment)
-  if (inherited !== undefined) return grantOf(Math.min(inherited, wanted), [])
-  if (isUnqueued(environment)) return grantOf(wanted, [])
-
-  mkdirSync(queue.folder, { recursive: true, mode: 0o700 })
-  const lane = laneFor(pace, queue)
-  const reminder = remindWhileWaiting(say)
-  const turn = await untilTaken(() => lock(lane.turn), reminder)
-  try {
-    const taken = await untilTaken(() => takeFrom(lane, wanted), reminder)
-    return grantOf(taken.length, taken)
-  } finally {
-    closeSync(turn.file)
-  }
-}
-
-function laneFor(pace: Pace, queue: CpuQueue): Lane {
-  const cores = Array.from({ length: queue.cores }, (_, index) =>
-    join(queue.folder, `core-${index}`)
-  )
-  const turn = join(queue.folder, `turn-${pace}`)
+  if (inherited !== undefined) return grantOf(Math.min(inherited, wanted))
+  if (isUnqueued(environment)) return grantOf(wanted)
   if (pace === "short") {
-    return { turn, cores: cores.toReversed(), others: [], room: async () => queue.cores }
+    const quiet = quietCores(await queue.load(shortMeasuringMilliseconds), [])
+    return grantOf(Math.min(wanted, Math.max(fewestCores, quiet)))
   }
 
-  const open = Math.max(1, queue.cores - queue.keptForShort)
-  return {
-    turn,
-    cores: cores.slice(0, open),
-    others: cores.slice(open),
-    room: async (held) => {
-      const quiet = queue.cores - (await queue.busyCores())
-      if (held === 0) return Math.max(fewestCores, quiet)
-      return Math.min(open - held, quiet)
+  const place = joinLine(join(queue.folder, "waiting"))
+  const reminder = remindWhileWaiting(say)
+  try {
+    for (;;) {
+      if (place.isFirst()) {
+        const grant = await startBuild(queue, wanted)
+        if (grant !== undefined) return grant
+      }
+      reminder()
+      await sleep(pollMilliseconds)
     }
+  } finally {
+    place.leave()
   }
 }
 
-async function takeFrom(lane: Lane, wanted: number): Promise<ReadonlyArray<Core> | undefined> {
-  const free = lane.cores.map(freeCore).filter((core) => core !== undefined)
-  const held = lane.cores.length - free.length + lane.others.filter(isHeld).length
-  const most = Math.min(wanted, lane.cores.length)
-  const least = Math.min(fewestCores, most)
-  const allowed = Math.floor(Math.min(most, free.length, await lane.room(held)))
-  const taken = free.slice(0, allowed < least ? 0 : allowed)
-  for (const core of free.slice(taken.length)) closeSync(core.file)
-  return taken.length === 0 ? undefined : taken
+async function startBuild(queue: CpuQueue, wanted: number): Promise<CoreGrant | undefined> {
+  const { free, running } = lookAtSlots(join(queue.folder, "running"), mostBuilds)
+  if (free === undefined) return undefined
+
+  const load = await queue.load(buildMeasuringMilliseconds)
+  const quiet = quietCores(load, running)
+  const least = Math.min(fewestCores, wanted)
+  const alwaysRun = load.isShortOfMemory ? 1 : buildsThatAlwaysRun
+  if (running.length < alwaysRun) return buildIn(free, Math.min(wanted, Math.max(least, quiet)))
+  if (!load.isShortOfMemory && quiet >= least) return buildIn(free, Math.min(wanted, quiet))
+
+  free.close()
+  return undefined
 }
 
-function isHeld(path: string): boolean {
-  const core = freeCore(path)
-  if (core !== undefined) closeSync(core.file)
-  return core === undefined
+function quietCores({ usable, busy }: MacLoad, running: ReadonlyArray<RunningBuild>): number {
+  const warmingUp = running
+    .filter(({ startedAt }) => Date.now() - startedAt < warmUpMilliseconds)
+    .reduce((sum, { cores }) => sum + cores, 0)
+  return Math.floor(usable * shareOfTheMac - busy - warmingUp)
 }
 
-async function busyCores(): Promise<number> {
-  const before = coreTimes()
-  await sleep(measuringMilliseconds)
-  const after = coreTimes()
-  const spent = after.all - before.all
-  return spent === 0 ? 0 : (1 - (after.idle - before.idle) / spent) * availableParallelism()
-}
-
-function coreTimes(): { readonly idle: number; readonly all: number } {
-  const times = cpus().map((cpu) => cpu.times)
-  const idle = times.reduce((sum, time) => sum + time.idle, 0)
-  const all = times.reduce((sum, { user, nice, sys, irq }) => sum + user + nice + sys + irq, idle)
-  return { idle, all }
-}
-
-async function untilTaken<Taken>(
-  take: () => Taken | undefined | Promise<Taken | undefined>,
-  reminder: () => void
-): Promise<Taken> {
-  for (;;) {
-    const taken = await take()
-    if (taken !== undefined) return taken
-
-    reminder()
-    await sleep(pollMilliseconds)
-  }
-}
-
-function lock(path: string): Core | undefined {
-  try {
-    return { file: openSync(path, openLocked, 0o600) }
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "EAGAIN") return undefined
-    throw error
-  }
-}
-
-function freeCore(path: string): Core | undefined {
-  const core = lock(path)
-  if (core === undefined) return undefined
-
-  const user = readFileSync(path, "utf8")
-  if (user === "") return core
-  if (outlivesItsHolder(user)) {
-    closeSync(core.file)
-    return undefined
-  }
-  ftruncateSync(core.file)
-  return core
-}
-
-function outlivesItsHolder(user: string): boolean {
-  const [pid = "", ...started] = user.split(" ")
-  return started.join(" ") === startOf(Number(pid))
-}
-
-function startOf(pid: number): string | undefined {
-  try {
-    return execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
-      encoding: "utf8",
-      env: { ...process.env, LC_ALL: "C", TZ: undefined }
-    }).trim()
-  } catch {
-    return undefined
-  }
-}
-
-function grantOf(cores: number, held: ReadonlyArray<Core>): CoreGrant {
+function buildIn(slot: Slot, cores: number): CoreGrant {
+  const build = { cores, startedAt: Date.now() }
+  slot.record(build)
   let isReleased = false
   return {
-    cores,
-    environment: limitsFor(cores),
-    usedBy: (pid) => {
-      const started = held.length > 0 ? startOf(pid) : undefined
-      if (started === undefined) return
-      for (const { file } of held) writeSync(file, `${pid} ${started}`, 0)
-    },
+    ...grantOf(cores),
+    usedBy: (pid) => slot.record(build, pid),
     release: () => {
       if (isReleased) return
       isReleased = true
-      for (const { file } of held) {
-        ftruncateSync(file)
-        closeSync(file)
-      }
+      slot.empty()
+      slot.close()
     }
+  }
+}
+
+function grantOf(cores: number): CoreGrant {
+  return {
+    cores,
+    environment: limitsFor(cores),
+    usedBy: () => undefined,
+    release: () => undefined
   }
 }
 
