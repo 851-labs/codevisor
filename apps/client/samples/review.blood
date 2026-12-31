@@ -1,0 +1,29 @@
+namespace client.samples
+
+pub layer Review: client.workspaces.Review {
+    fn diff(id: client.workspaces.WorkspaceId, mode: client.workspaces.Compare) -> client.workspaces.Diff {
+        if mode is .Staged { return .Files([]) }
+        if mode is .LastTurn { return .NoTurn }
+        let lines: Vec<str> = []
+        for i in 0..50_000 { lines.push("export const shade$i = $i") }
+        .Files([
+            client.workspaces.Change {
+                path: "src/picker.ts", fingerprint: "picker-2", language: "typescript"
+                patch: .Text([
+                    client.workspaces.Hunk { old: 1, new: 1, body: .Context(["export function tones(id: string) {"]) }
+                    client.workspaces.Hunk {
+                        old: 2, new: 2, body: .Replace {
+                            removed: ["  return all[id]"], added: ["  const values = all[id]", "  return values ?? []"]
+                        }
+                    }
+                    client.workspaces.Hunk { old: 3, new: 4, body: .Context(["}"]) }
+                ])
+            }
+            client.workspaces.Change { path: "assets/picker.png", fingerprint: "image-1", language: "", patch: .Binary }
+            client.workspaces.Change {
+                path: "generated/shades.ts", fingerprint: "colors-1", language: "typescript"
+                patch: .Text([client.workspaces.Hunk { old: 1, new: 1, body: .Replace { removed: [], added: lines } }])
+            }
+        ])
+    }
+}

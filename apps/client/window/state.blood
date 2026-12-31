@@ -77,3 +77,9 @@ fn State.step_workspace(mut s: State, back: bool, now: u64) {
     }
     s.open(ids[next], now)
 }
+
+pub fn State.review(s: State) -> Option<Msg> needs { client.workspaces.Review } {
+    let i = s.page_index() ?? return .None
+    let m = s.pages[i].review() ?? return .None
+    .Some(.Page(s.pages[i].id().to_owned(), move m))
+}

@@ -1,0 +1,161 @@
+namespace client.review
+
+@derive(Copy, Eq) enum Layout { Split, Unified }
+@derive(Copy) enum Kind { Header, Notice, Code(u64) }
+@derive(Copy) struct Block { start: u64, file: u64, kind: Kind }
+@derive(Eq) struct Revision { path: str, fingerprint: str }
+@derive(Eq) struct Anchor { file: Revision, line: Side }
+@derive(Copy, Eq) enum Side { Before(u64), After(u64) }
+struct Comment { at: Anchor, body: str }
+enum Load { Waiting, Ready(Vec<client.workspaces.Change>), Unavailable(str) }
+
+pub struct State {
+    priv load: Load = .Waiting
+    priv mode: client.workspaces.Compare = .Branch
+    priv layout: Layout = .Unified
+    priv rows: kit.list.Rows = kit.list.Rows.new(kit.list.RowsOptions {})
+    priv blocks: Vec<Block> = []
+    priv folded: Vec<str> = []
+    priv viewed: Vec<Revision> = []
+    priv comments: Vec<Comment> = []
+    priv draft: Option<Comment> = .None
+    priv left: f32 = 0.0
+}
+pub enum Msg {
+    Loaded(client.workspaces.Compare, client.workspaces.Diff)
+    Compare(client.workspaces.Compare), Switch, Rows(kit.list.RowsMsg), Next, Previous, Viewed
+    Comment, Type(str), Save, Cancel
+}
+pub fn State.new() -> State { State {} }
+pub fn State.request(s: State) -> Option<client.workspaces.Compare> {
+    if s.load is .Waiting { .Some(s.mode) } else { .None }
+}
+fn revision(f: client.workspaces.Change) -> Revision {
+    Revision { path: f.path.clone(), fingerprint: f.fingerprint.clone() }
+}
+fn height(lines: client.workspaces.Lines, layout: Layout) -> u64 {
+    match lines {
+        .Context(words) => words.len()
+        .Replace { removed, added } => if layout is .Split {
+            std.num.max(removed.len(), added.len())
+        } else { removed.len() + added.len() }
+    }
+}
+/// Index hunks, never individual lines. A new layout needs no new patch.
+priv fn State.index(mut s: State) {
+    s.blocks = []
+    let n: u64 = 0
+    if s.load is .Ready(files) {
+        for i in 0..files.len() {
+            s.blocks.push(Block { start: n, file: i, kind: .Header })
+            n += 1
+            if s.folded.contains(files[i].path) { continue }
+            if files[i].patch is .Text(hunks) {
+                for j in 0..hunks.len() {
+                    let count = height(hunks[j].body, s.layout)
+                    if count == 0 { continue }
+                    s.blocks.push(Block { start: n, file: i, kind: .Code(j) })
+                    n += count
+                }
+            } else {
+                s.blocks.push(Block { start: n, file: i, kind: .Notice })
+                n += 1
+            }
+        }
+    }
+    s.rows.set_layout(.Uniform { h: kit.LIST_ROW_HEIGHT, count: n }, { _ => .None })
+}
+fn State.block(s: State, row: u64) -> Block {
+    s.blocks[std.slice.partition_point(s.blocks, { b => b.start <= row }) - 1]
+}
+fn row_info(i: u64) -> kit.list.Row { kit.list.Row { key: i } }
+fn State.select(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
+    s.rows.selection.select_only(i)
+    s.rows.reveal(i, cmds.now())
+    cmds.focus(s.rows.focus_id())
+}
+priv fn State.open(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) {
+    if row >= s.rows.count() { return }
+    let b = s.block(row)
+    let .Ready(files) = s.load else { return }
+    let f = files[b.file]
+    match b.kind {
+        .Header => {
+            if s.folded.contains(f.path) { s.folded.retain { path => path != f.path } }
+            else { s.folded.push(f.path.clone()) }
+            s.index()
+            s.select(row, mut cmds)
+        }
+        .Notice => {}
+        .Code(j) => {
+            let .Text(hunks) = f.patch else { return }
+            let pair = lines_at(hunks[j], row - b.start, s.layout)
+            let line: Side = if pair.after is .Some(n) { .After(n) } else { .Before(pair.before ?? return) }
+            let at = Anchor { file: revision(f), line }
+            let body = ""
+            for c in s.comments { if c.at == at { body = c.body.clone() } }
+            s.draft = .Some(Comment { at, body })
+        }
+    }
+}
+pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+    let row = s.rows.selection.focused_row() ?? 0
+    let forward = m is .Next
+    match move m {
+        .Loaded(mode, diff) => {
+            if s.request() != .Some(mode) { return }
+            s.load = match move diff {
+                .Files(files) => {
+                    s.viewed.retain { r => files.any({ f => f.path == r.path && f.fingerprint == r.fingerprint }) }
+                    .Ready(files)
+                }
+                .Offline => .Unavailable("Machine offline")
+                .NoRepository => .Unavailable("No Git repository")
+                .MissingBranch => .Unavailable("Branch unavailable")
+                .NoTurn => .Unavailable("No agent turns yet")
+                .Failed(reason) => .Unavailable(reason)
+            }
+            s.index()
+        }
+        .Compare(mode) => { s.mode = mode; s.load = .Waiting; s.index() }
+        .Switch => {
+            let file = if row < s.rows.count() { s.block(row).file } else { 0 }
+            s.layout = if s.layout is .Split { .Unified } else { .Split }
+            s.index()
+            if s.blocks.find({ b => b.file == file }) is .Some(b) { s.select(b.start, mut cmds) }
+        }
+        .Rows(m) => {
+            if m is .ScrollSideways(.Wheel { by, .. }) { s.left = std.num.max(0.0, s.left + by) }
+            let out = s.rows.on(move m, mut cmds, row_info, { _, _ => false })
+            if out is .Some(.Key { key: .Right, .. }) { s.on(.Next, mut cmds) }
+            if out is .Some(.Key { key: .Left, .. }) { s.on(.Previous, mut cmds) }
+            if out is .Some(.Opened { row, .. }) { s.open(row, mut cmds) }
+            if out is .Some(.Clicked { row, .. }) && s.block(row).kind is .Header { s.open(row, mut cmds) }
+        }
+        .Next | .Previous => {
+            let target: Option<u64> = .None
+            if s.load is .Ready(files) {
+                for b in s.blocks {
+                    if b.kind is .Code(j) && files[b.file].patch is .Text(h) && h[j].body is .Context(_) { continue }
+                    if b.kind is .Header && !s.folded.contains(files[b.file].path) { continue }
+                    if forward && b.start > row { target = .Some(b.start); break }
+                    if !forward && b.start < row { target = .Some(b.start) }
+                }
+            }
+            if target is .Some(i) { s.select(i, mut cmds) }
+        }
+        .Viewed => if row < s.rows.count() && s.load is .Ready(files) {
+            let r = revision(files[s.block(row).file])
+            if s.viewed.contains(r) { s.viewed.retain { v => v != r } } else { s.viewed.push(r) }
+        }
+        .Comment => if row < s.rows.count() && s.block(row).kind is .Code(_) { s.open(row, mut cmds) }
+        .Type(body) => if std.mem.take(mut s.draft) is .Some(c) {
+            s.draft = .Some(Comment { at: c.at, body })
+        }
+        .Save => if std.mem.take(mut s.draft) is .Some(c) {
+            s.comments.retain { old => old.at != c.at }
+            if !c.body.is_empty() { s.comments.push(move c) }
+        }
+        .Cancel => s.draft = .None
+    }
+}

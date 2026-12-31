@@ -31,7 +31,7 @@ priv fn Tab.draw_leaf(t: Tab, one: kit.dock.PaneView, several: bool, p: kit.Pale
         }
         v.stack("content", ui.Box { h: .Fill }) { mut v =>
             v.scope("part", { (move m: client.contents.Msg) -> Msg => .Content { pane, msg: move m } }) { mut v =>
-                leaf.content.draw(leaf.title, p, mut v)
+                leaf.content.draw(leaf.title, ui.Size { w: one.w, h: one.h }, p, mut v)
             }
         }
     }

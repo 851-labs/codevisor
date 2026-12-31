@@ -47,6 +47,11 @@ pub fn snapshot() -> client.workspaces.Snapshot {
         ]
     }
     for w in mut out.workspaces {
+        if w.id.text == "fix-search-for-flag-emoji" {
+            w.tabs.push(client.workspaces.Tab {
+                id: client.workspaces.TabId { text: "review" }, title: "Changes", content: .Changes
+            })
+        }
         if w.id.text != WITH_TABS { continue }
         w.tabs.push(client.workspaces.Tab {
             id: client.workspaces.TabId { text: "shell" }, title: "Terminal", content: .Terminal
