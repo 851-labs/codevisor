@@ -4981,7 +4981,9 @@ static const AtlasEntry *lookup_or_raster_icon(
     if (kind == UI_ICON_EMOJI) {
         if (!raster_emoji_bgra(str, pw, ph, m->icon_raster_buf)) return NULL;
     } else if (kind == UI_ICON_SYMBOL && outline_named(bytes, len)) {
-        const UiOutline *outline = outline_named(bytes, len);
+        double real_w = dst_w > 0u ? dst_w : pw, real_h = dst_h > 0u ? dst_h : ph;
+        double px = size_milli > 0u ? size_milli / 64.0 * m->scale : real_h * 0.82;
+        const UiOutline *outline = outline_for(bytes, len, px / m->scale);
         p3 = icon_is_multicolor(weight) && outline_is_p3(outline);
         CGColorSpaceRef cs = CGColorSpaceCreateWithName(p3 ? kCGColorSpaceDisplayP3 : kCGColorSpaceSRGB);
         CGContextRef ctx = cs ? CGBitmapContextCreate(
@@ -4990,8 +4992,6 @@ static const AtlasEntry *lookup_or_raster_icon(
         ) : NULL;
         if (cs) CGColorSpaceRelease(cs);
         if (!ctx) return NULL;
-        double real_w = dst_w > 0u ? dst_w : pw, real_h = dst_h > 0u ? dst_h : ph;
-        double px = size_milli > 0u ? size_milli / 64.0 * m->scale : real_h * 0.82;
         draw_outline(ctx, outline, icon_symbol_weight(weight), icon_is_multicolor(weight), px, pw, ph, real_w, real_h);
         CGContextRelease(ctx);
     } else if (kind == UI_ICON_SYMBOL) {
