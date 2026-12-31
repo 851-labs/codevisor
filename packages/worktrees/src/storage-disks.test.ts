@@ -84,7 +84,10 @@ describe("listStorageDisks", () => {
   it("doesn't list the disk the files already start on twice", async () => {
     const disks = await listStorageDisks("/workspace/codevisor", hostWith("linux", linuxMounts))
 
-    expect(disks.map(({ id }) => id)).toEqual(["home", "/mnt/big disk"])
+    expect(disks.map(({ id, name, kind }) => [id, name, kind])).toEqual([
+      ["home", "workspace", "network"],
+      ["/mnt/big disk", "big disk", "external"]
+    ])
   })
 
   it("finds the startup disk of the machine it runs on", async () => {

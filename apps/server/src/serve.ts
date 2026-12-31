@@ -9,7 +9,9 @@ import { installServerNativeHost } from "@codevisor/automation"
 import {
   makeAttachmentStore,
   makeDatabase,
+  openDatabaseHome,
   resolveServerIdentity,
+  startDatabaseSaver,
   migrateAttachmentBlobs,
   removeUnreferencedAttachments,
   worktreesRoot
@@ -186,9 +188,10 @@ export const runServe = (
         log: (message) => console.error(message)
       })
     )
-    const serverId = args.serverId ?? `machine-${resolveServerIdentity(databasePath)}`
+    const databaseHome = yield* Effect.promise(() => openDatabaseHome(databasePath))
+    const serverId = args.serverId ?? `machine-${resolveServerIdentity(databaseHome.filename)}`
     const db = yield* makeDatabase({
-      filename: databasePath,
+      filename: databaseHome.filename,
       serverId,
       onDataUpgradeProgress: reportUpgrade
     }).pipe(
@@ -196,6 +199,8 @@ export const runServe = (
         Effect.sync(() => reportUpgrade(databaseStartupFailure(cause.message)))
       )
     )
+    const stopDatabaseSaver = startDatabaseSaver(databaseHome)
+    processShutdown.add(async () => stopDatabaseSaver())
     startServerTelemetry({ db, serverId, version, env: process.env })
     const attachments = makeAttachmentStore(dataDir)
     yield* Effect.tryPromise({
