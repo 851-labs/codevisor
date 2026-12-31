@@ -5,6 +5,7 @@ namespace codevisor
     revision: str
     machine: str
     owner: str
+    relay: str = ""
     name: str
     project: str
     home: str
@@ -23,7 +24,7 @@ fn sidebar_target(s: State, i: u64, tab: Option<u64> = .None) -> SidebarTarget {
     let w = s.navigation.workspaces[i]
     let target = SidebarTarget {
         generation: s.generation, revision: s.navigation.section_revision.clone(), machine: s.navigation.machine.clone()
-        owner: w.id.clone(), name: w.name.clone(), project: w.project.clone()
+        relay: w.relay.clone(), owner: w.id.clone(), name: w.name.clone(), project: w.project.clone()
         home: if w.home is .Some(home) { home.id.clone() } else { "" }
         archived: w.archived, pinned: has_pin(s.navigation.pinned, w.id)
     }
@@ -35,7 +36,7 @@ fn sidebar_target(s: State, i: u64, tab: Option<u64> = .None) -> SidebarTarget {
         target.title = t.title.clone()
         target.temporary = t.temporary
         target.close = can_close_tab(s, i, j)
-        if !w.archived { target.attention = chat_attention(t) }
+        if !w.archived && !w.relay_missing { target.attention = chat_attention(t) }
     } else { target.attention = workspace_attention(w) }
     move target
 }

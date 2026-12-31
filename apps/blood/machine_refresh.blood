@@ -54,11 +54,13 @@ priv fn update_machine_tab(mut tab: Tab, fresh: Workspace) {
         tab.folder = next.folder.clone()
         tab.git_folder = next.git_folder
         tab.mark = next.mark.clone()
+        tab.attention = next.attention.clone()
         tab.title = next.title.clone()
         tab.harness = next.harness.clone()
         return
     }
     tab.relay_missing = true
+    tab.attention = .None
     tab.mark = ""
 }
 

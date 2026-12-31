@@ -92,6 +92,14 @@ export async function remoteFixture(lib, options = {}) {
       const reply = await data.saveDocument(route, JSON.parse(body.toString()))
       value = reply.value
       status = reply.status
+    } else if (
+      method === "POST" &&
+      /^sessions\/[\w-]+\/(read|unread)$/.test(route) &&
+      data.attention
+    ) {
+      const result = await data.attention(route, JSON.parse(body.toString()))
+      status = result.status
+      value = result.value
     } else if (method === "PATCH" && route.startsWith("workspaces/") && data.rename) {
       const result = await data.rename(route, JSON.parse(body.toString()))
       status = result.status

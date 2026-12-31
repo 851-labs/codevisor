@@ -123,7 +123,31 @@ function confirmed(entry, session) {
   return next.seen >= through && (next.through > through || !next.unread)
 }
 
-export function sidebarAttention({ info, routes, verifyTab, get, post, refresh, focused }) {
+export function validAttentionChange(method, path, body) {
+  if (
+    method !== "POST" ||
+    !/^sessions\/[a-z0-9_-]{1,128}\/(read|unread)$/.test(path) ||
+    !body ||
+    typeof body !== "object" ||
+    Array.isArray(body)
+  )
+    return false
+  return path.endsWith("/unread")
+    ? Object.keys(body).length === 0
+    : Object.keys(body).length === 1 && nonnegative(body.throughSequence)
+}
+
+export function sidebarAttention({
+  info,
+  routes,
+  verifyTab,
+  get,
+  post,
+  update,
+  refresh,
+  focused,
+  projectNavigation: navigation = projectNavigation
+}) {
   const anchors = new WeakMap()
   const offers = new Map()
   let busy = false
@@ -133,23 +157,25 @@ export function sidebarAttention({ info, routes, verifyTab, get, post, refresh, 
     for (const [id, entry] of offers) if (entry.owner.workspaceId === workspace) offers.delete(id)
   }
 
-  function project(listing, rows, projected, register = false, append = false) {
-    if (!nonnegative(listing.eventCursor) || listing.eventCursor < through) return
-    through = listing.eventCursor
+  function collect(listing, rows, projected, owners, register, replace) {
+    const at = listing.eventCursor
+    if (!nonnegative(at) || at < through) return undefined
+    const initial = new Map()
     const lookup = snapshot(listing, projected)
     const fresh = new Map()
     function offer(workspace, tab, home) {
       if (!tab || (tab.kind && tab.kind !== "chat")) return
       const candidate = lookup(workspace, tab, home)
-      const owner = routes.get(tab.id)
+      const owner = owners.get(tab.id)
       if (!candidate || !owner || busy) return
       try {
         verifyTab(owner, candidate.owner)
       } catch {
         return
       }
-      if (register && !anchors.has(owner)) anchors.set(owner, candidate.source)
-      if (!candidate.state || anchors.get(owner) !== candidate.source) return
+      if (register && !anchors.has(owner)) initial.set(owner, candidate.source)
+      if (!candidate.state || (anchors.get(owner) ?? initial.get(owner)) !== candidate.source)
+        return
       const previous = offers.get(owner.id)
       const same = previous?.owner === owner && isDeepStrictEqual(previous.state, candidate.state)
       const ticket = same ? previous.ticket : randomUUID()
@@ -161,11 +187,23 @@ export function sidebarAttention({ info, routes, verifyTab, get, post, refresh, 
       offer(row.id, row.home, true)
       for (const tab of row.tabs) offer(row.id, tab, false)
     }
-    if (!append) {
-      if (register) for (const row of rows) remove(row.id)
-      else offers.clear()
+    return () => {
+      through = at
+      for (const [owner, source] of initial) anchors.set(owner, source)
+      if (replace === "all") offers.clear()
+      if (replace === "rows") for (const row of rows) remove(row.id)
+      for (const [id, entry] of fresh) offers.set(id, entry)
     }
-    for (const [id, entry] of fresh) offers.set(id, entry)
+  }
+
+  function project(listing, rows, projected, register = false, append = false) {
+    let replace = register ? "rows" : "all"
+    if (append) replace = "none"
+    collect(listing, rows, projected, routes, register, replace)?.()
+  }
+
+  function stage(listing, rows, projected, members) {
+    return collect(listing, rows, projected, members, true, "all")
   }
 
   async function change(raw) {
@@ -184,31 +222,34 @@ export function sidebarAttention({ info, routes, verifyTab, get, post, refresh, 
     busy = true
     refresh()
     try {
-      const listing = await get("navigation")
-      if (
-        !nonnegative(listing.eventCursor) ||
-        listing.eventCursor < through ||
-        routes.get(owner.id) !== owner
-      )
-        return rejected
-      const fresh = projectNavigation(info, listing)
-      const row = fresh.workspaces.find((w) => w.id === owner.workspaceId)
-      const tab = entry.home ? row?.home : row?.tabs.find((t) => t.id === owner.id)
-      if (tab?.id !== owner.id || !chatMembership(owner, listing)) return rejected
-      const current = snapshot(listing, fresh.routes)(owner.workspaceId, tab, entry.home)
-      if (
-        !current ||
-        current.source !== entry.source ||
-        !isDeepStrictEqual(current.state, entry.state)
-      )
-        return rejected
-      verifyTab(owner, current.owner)
-      through = listing.eventCursor
+      function verify(listing) {
+        if (
+          !nonnegative(listing.eventCursor) ||
+          listing.eventCursor < through ||
+          routes.get(owner.id) !== owner
+        )
+          return false
+        const fresh = navigation(info, listing)
+        const row = fresh.workspaces.find((w) => w.id === owner.workspaceId)
+        const tab = entry.home ? row?.home : row?.tabs.find((t) => t.id === owner.id)
+        if (tab?.id !== owner.id || !chatMembership(owner, listing)) return false
+        const current = snapshot(listing, fresh.routes)(owner.workspaceId, tab, entry.home)
+        if (
+          !current ||
+          current.source !== entry.source ||
+          !isDeepStrictEqual(current.state, entry.state)
+        )
+          return false
+        verifyTab(owner, current.owner)
+        through = listing.eventCursor
+        return true
+      }
       const body = entry.state.unread ? { throughSequence: entry.state.through } : {}
-      const result = await post(
-        "sessions/" + encodeURIComponent(owner.id) + "/" + request.action,
-        body
-      )
+      const path = "sessions/" + encodeURIComponent(owner.id) + "/" + request.action
+      if (!update && !verify(await get("navigation"))) return rejected
+      let result
+      if (update) result = await update(path, body, verify)
+      else result = await post(path, body)
       if (routes.get(owner.id) !== owner || !confirmed(entry, result)) return rejected
       return { route, ok: true, key: entry.ticket }
     } catch {
@@ -218,5 +259,5 @@ export function sidebarAttention({ info, routes, verifyTab, get, post, refresh, 
       refresh()
     }
   }
-  return { change, project, remove }
+  return { change, project, stage, remove }
 }

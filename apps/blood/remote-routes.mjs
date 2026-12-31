@@ -54,7 +54,7 @@ const creates = [
   /^agents\/[\w-]{1,128}\/archive$/,
   /^(workspaces|projects\/scratch)$/,
   /^projects\/[\w-]{1,128}\/worktree-setups$/,
-  /^sessions\/[\w-]{1,128}\/(?:prompt|mode|connect|config|cancel|goal)$/,
+  /^sessions\/[\w-]{1,128}\/(?:prompt|mode|connect|config|cancel|goal|read|unread)$/,
   /^sessions\/[\w-]{1,128}\/queue\/[\w-]{1,128}\/send-now$/
 ]
 export function remoteRoute(path, method, sandbox) {

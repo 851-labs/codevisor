@@ -1,3 +1,4 @@
+import { validAttentionChange } from "./attention.mjs"
 import { relativeMutation } from "./relative-menu.mjs"
 import { remoteCheckouts } from "./remote-checkout.mjs"
 import { matchMachine } from "./remote-machine.mjs"
@@ -93,6 +94,8 @@ export async function remoteTransport(
       requireCurrent(
         !sandbox && workspaceNameChange(options.method, path, JSON.parse(options.body))
       )
+    if (/^sessions\/[\w-]+\/(unread|read)$/.test(path))
+      requireCurrent(validAttentionChange(options.method, path, JSON.parse(options.body)))
     if (path === "terminals") requireCurrent(terminalMutation(path, options, sandbox))
     if (terminalPaneRoute(path) && !terminalMutation(path, options, sandbox)) {
       requireCurrent(!sandbox || path.split("/")[1] === sandbox.workspaceId)

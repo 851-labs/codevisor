@@ -1,10 +1,11 @@
 import { isDeepStrictEqual } from "node:util"
 
+import { sidebarAttention } from "./attention.mjs"
 import { launchProjects } from "./launch-project.mjs"
 import { machineProjectGroups } from "./project-choices.mjs"
 import { sidebarPacket } from "./project-packets.mjs"
 import { completeListing } from "./sidebar-arrivals.mjs"
-import { workspaceTabLimit } from "./workspaces.mjs"
+import { verifyTab, workspaceTabLimit } from "./workspaces.mjs"
 
 function requireCurrent(value) {
   if (!value) throw new Error("Remote navigation changed.")
@@ -45,6 +46,18 @@ export function machineRegistry({
   let through = cursor(navigation)
   let revision = 0
   let active
+  const attention = sidebarAttention({
+    info,
+    routes,
+    verifyTab,
+    projectNavigation: project,
+    focused: true,
+    update: (path, body, verify) => transport.write("POST", path, body, verify, "attention"),
+    refresh() {
+      revision++
+    }
+  })
+  attention.project(navigation, view.workspaces, routes, true)
 
   async function prepare(select) {
     const previous = revision
@@ -66,6 +79,8 @@ export function machineRegistry({
     const install = terminal.stage(visible, listing, fresh.routes)
     const applySides = sides.stage(visible, listing)
     const applyNames = rename?.stage(visible, listing)
+    const applyAttention = attention.stage(listing, visible, fresh.routes, members)
+    requireCurrent(applyAttention)
     const changed = !isDeepStrictEqual(view.workspaces, visible)
     let projects, next
     if (select) {
@@ -90,6 +105,7 @@ export function machineRegistry({
       install()
       applySides()
       applyNames?.()
+      applyAttention()
       view.workspaces = visible
       if (select) {
         folders.clear()
@@ -103,6 +119,7 @@ export function machineRegistry({
   }
   return {
     prepare,
+    attention: attention.change,
     listed,
     get destinations() {
       return view.workspaces
@@ -131,6 +148,7 @@ export function machineRegistry({
       terminal.stage([row], listing, routes, true)()
       sides.register(row, listing)
       rename?.register(row, listing)
+      attention.project(listing, [row], routes, true)
       view.workspaces.unshift(row)
       listed.add(row.id)
     },
@@ -149,6 +167,7 @@ export function machineRegistry({
       through = at
       revision++
       row.tabs.push(tab)
+      attention.project(listing, [{ id: workspaceId, tabs: [tab] }], routes, true, true)
       if (row.tabs.length >= workspaceTabLimit) {
         row.new_terminal = false
         delete row.side_project

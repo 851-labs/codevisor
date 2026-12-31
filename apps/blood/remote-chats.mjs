@@ -292,6 +292,7 @@ async function room(transport, target, storage, assets) {
 
   const callbacks = {
     ...(rename && { rename: rename.change }),
+    attention: registry.attention,
     relative: overview.action,
     fork: actions.forks?.apply,
     saveDocument: tree.saveDocument,

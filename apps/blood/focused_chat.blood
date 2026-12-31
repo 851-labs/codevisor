@@ -14,7 +14,7 @@ priv fn unread_target(s: State, scene: ui.Scene<Msg>) -> Option<SidebarTarget> {
     let .Some(i) = s.workspace else { return .None }
     if i >= s.navigation.workspaces.len() { return .None }
     let row = s.navigation.workspaces[i]
-    if row.archived || row.id.is_empty() { return .None }
+    if row.archived || row.relay_missing || row.id.is_empty() { return .None }
     if s.tab is .Some(j) {
         if j >= row.tabs.len() || !matches_unread(row.tabs[j], page) { return .None }
     } else if !(row.home is .Some(home) && matches_unread(home, page)) { return .None }
@@ -51,7 +51,7 @@ priv fn begin_bot_read(mut s: State, scene: ui.Scene<Msg>) -> bool {
 priv fn matches_unread(tab: Tab, page: Reply) -> bool {
     if tab.kind != "chat" || tab.unsupported || tab.id != page.route { return false }
     let .Some(choice) = tab.attention else { return false }
-    choice.unread && choice.sequence == page.read_sequence && !choice.ticket.is_empty()
+    !tab.relay_missing && choice.unread && choice.sequence == page.read_sequence && !choice.ticket.is_empty()
 }
 
 fn focused_chat_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Channel<str>,
