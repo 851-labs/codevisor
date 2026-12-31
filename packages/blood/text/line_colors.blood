@@ -173,3 +173,14 @@ pub fn LineColors.each_to(
         (line < from || visit(line, text, spans)) && line + 1 < to
     }
 }
+
+/// A breadcrumb should never need the whole outline. Look back a screen from the caret.
+pub fn LineColors.nearby_symbol(c: LineColors, b: Buffer, row: u64) -> Option<str> {
+    let language = c.checkpoints[0].lexer.language()
+    let name: Option<str> = .None
+    c.each_to(b, row.saturating_sub(40), row + 1) { i, line, spans =>
+        if declared_in(language, line, spans) is .Some(d) { name = .Some(line[d.start..d.end].clone()) }
+        true
+    }
+    move name
+}

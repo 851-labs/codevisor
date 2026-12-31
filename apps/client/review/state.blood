@@ -1,7 +1,7 @@
 namespace client.review
 
 @derive(Copy, Eq) enum Layout { Split, Unified }
-@derive(Copy) enum Kind { Header, Notice, Code(u64) }
+@derive(Copy) enum Kind { Header, Notice, Gap(u64), Code(u64) }
 @derive(Copy) struct Block { start: u64, file: u64, kind: Kind }
 @derive(Eq) struct Revision { path: str, fingerprint: str }
 @derive(Eq) struct Anchor { file: Revision, line: Side }
@@ -15,16 +15,22 @@ pub struct State {
     priv layout: Layout = .Unified
     priv rows: kit.list.Rows = kit.list.Rows.new(kit.list.RowsOptions {})
     priv blocks: Vec<Block> = []
+    priv files: Vec<File> = []
+    priv total: Counts = Counts {}
+    priv revealed: Vec<Gap> = []
+    priv tips: kit.TooltipState = kit.TooltipState.new()
     priv folded: Vec<str> = []
     priv viewed: Vec<Revision> = []
     priv comments: Vec<Comment> = []
+    priv note: ui.Id = ui.Id.none()
     priv draft: Option<Comment> = .None
     priv left: f32 = 0.0
 }
 pub enum Msg {
     Loaded(client.workspaces.Compare, client.workspaces.Diff)
     Compare(client.workspaces.Compare), Switch, Rows(kit.list.RowsMsg), Next, Previous, Viewed
-    Comment, Type(str), Save, Cancel
+    Scope, Files, Jump(u64), Toggle(u64), Mark(u64), Tip(kit.TooltipMsg)
+    Note(ui.Id), Comment, Type(str), Save, Cancel
 }
 pub fn State.new() -> State { State {} }
 pub fn State.request(s: State) -> Option<client.workspaces.Compare> {
@@ -41,40 +47,16 @@ fn height(lines: client.workspaces.Lines, layout: Layout) -> u64 {
         } else { removed.len() + added.len() }
     }
 }
-/// Index hunks, never individual lines. A new layout needs no new patch.
-priv fn State.index(mut s: State) {
-    s.blocks = []
-    let n: u64 = 0
-    if s.load is .Ready(files) {
-        for i in 0..files.len() {
-            s.blocks.push(Block { start: n, file: i, kind: .Header })
-            n += 1
-            if s.folded.contains(files[i].path) { continue }
-            if files[i].patch is .Text(hunks) {
-                for j in 0..hunks.len() {
-                    let count = height(hunks[j].body, s.layout)
-                    if count == 0 { continue }
-                    s.blocks.push(Block { start: n, file: i, kind: .Code(j) })
-                    n += count
-                }
-            } else {
-                s.blocks.push(Block { start: n, file: i, kind: .Notice })
-                n += 1
-            }
-        }
-    }
-    s.rows.set_layout(.Uniform { h: kit.LIST_ROW_HEIGHT, count: n }, { _ => .None })
-}
 fn State.block(s: State, row: u64) -> Block {
     s.blocks[std.slice.partition_point(s.blocks, { b => b.start <= row }) - 1]
 }
 fn row_info(i: u64) -> kit.list.Row { kit.list.Row { key: i } }
 fn State.select(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
     s.rows.selection.select_only(i)
-    s.rows.reveal(i, cmds.now())
+    s.rows.reveal(i, cmds.now(), HEADER_HEIGHT)
     cmds.focus(s.rows.focus_id())
 }
-priv fn State.open(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) {
+fn State.open(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) {
     if row >= s.rows.count() { return }
     let b = s.block(row)
     let .Ready(files) = s.load else { return }
@@ -83,7 +65,12 @@ priv fn State.open(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) {
         .Header => {
             if s.folded.contains(f.path) { s.folded.retain { path => path != f.path } }
             else { s.folded.push(f.path.clone()) }
-            s.index()
+            s.expand(row, cmds.now())
+            s.select(row, mut cmds)
+        }
+        .Gap(j) => {
+            s.revealed.push(Gap { file: b.file, hunk: j })
+            s.expand(row, cmds.now())
             s.select(row, mut cmds)
         }
         .Notice => {}
@@ -95,6 +82,7 @@ priv fn State.open(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) {
             let body = ""
             for c in s.comments { if c.at == at { body = c.body.clone() } }
             s.draft = .Some(Comment { at, body })
+            cmds.focus(s.note)
         }
     }
 }
@@ -102,8 +90,37 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let row = s.rows.selection.focused_row() ?? 0
     let forward = m is .Next
     match move m {
+        .Note(id) => s.note = id
+        .Tip(m) => s.tips.on(move m, mut cmds) { move t => .Tip(move t) }
+        .Scope => {
+            let menu = ui.Menu.new<Msg>()
+            for mode in client.workspaces.Compare.values() {
+                menu.item(title(mode), .Compare(mode))
+                menu.checked(s.mode == mode)
+            }
+            cmds.pop_up(move menu)
+        }
+        .Files => if s.load is .Ready(files) {
+            let menu = ui.Menu.new<Msg>()
+            for i in 0..files.len() {
+                menu.item(files[i].path, .Jump(i))
+                menu.checked(s.viewed.contains(revision(files[i])))
+            }
+            cmds.pull_down(move menu)
+        }
+        .Jump(i) => if i < s.files.len() {
+            let first = s.files[i].start
+            if s.load is .Ready(files) && s.folded.contains(files[i].path) { s.open(first, mut cmds) }
+            s.select(std.num.min(first + 1, s.rows.count() - 1), mut cmds)
+        }
+        .Toggle(i) => if i < s.files.len() { s.open(s.files[i].start, mut cmds) }
+        .Mark(i) => if s.load is .Ready(files) && i < files.len() {
+            let r = revision(files[i])
+            if s.viewed.contains(r) { s.viewed.retain { v => v != r } } else { s.viewed.push(r) }
+        }
         .Loaded(mode, diff) => {
             if s.request() != .Some(mode) { return }
+            s.revealed = []
             s.load = match move diff {
                 .Files(files) => {
                     s.viewed.retain { r => files.any({ f => f.path == r.path && f.fingerprint == r.fingerprint }) }
@@ -127,15 +144,21 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Rows(m) => {
             if m is .ScrollSideways(.Wheel { by, .. }) { s.left = std.num.max(0.0, s.left + by) }
             let out = s.rows.on(move m, mut cmds, row_info, { _, _ => false })
+            if out is .Some(.SelectionChanged(.Keyboard)) && s.rows.selection.focused_row() is .Some(i) {
+                s.rows.reveal(i, cmds.now(), HEADER_HEIGHT)
+            }
             if out is .Some(.Key { key: .Right, .. }) { s.on(.Next, mut cmds) }
             if out is .Some(.Key { key: .Left, .. }) { s.on(.Previous, mut cmds) }
             if out is .Some(.Opened { row, .. }) { s.open(row, mut cmds) }
-            if out is .Some(.Clicked { row, .. }) && s.block(row).kind is .Header { s.open(row, mut cmds) }
+            if out is .Some(.Clicked { row, .. }) && s.block(row).kind is .Header | .Gap(_) {
+                s.open(row, mut cmds)
+            }
         }
         .Next | .Previous => {
             let target: Option<u64> = .None
             if s.load is .Ready(files) {
                 for b in s.blocks {
+                    if b.kind is .Gap(_) { continue }
                     if b.kind is .Code(j) && files[b.file].patch is .Text(h) && h[j].body is .Context(_) { continue }
                     if b.kind is .Header && !s.folded.contains(files[b.file].path) { continue }
                     if forward && b.start > row { target = .Some(b.start); break }
@@ -144,18 +167,19 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             if target is .Some(i) { s.select(i, mut cmds) }
         }
-        .Viewed => if row < s.rows.count() && s.load is .Ready(files) {
-            let r = revision(files[s.block(row).file])
-            if s.viewed.contains(r) { s.viewed.retain { v => v != r } } else { s.viewed.push(r) }
-        }
+        .Viewed => if row < s.rows.count() { s.on(.Mark(s.block(row).file), mut cmds) }
         .Comment => if row < s.rows.count() && s.block(row).kind is .Code(_) { s.open(row, mut cmds) }
         .Type(body) => if std.mem.take(mut s.draft) is .Some(c) {
             s.draft = .Some(Comment { at: c.at, body })
         }
         .Save => if std.mem.take(mut s.draft) is .Some(c) {
+            cmds.focus(s.rows.focus_id())
             s.comments.retain { old => old.at != c.at }
             if !c.body.is_empty() { s.comments.push(move c) }
+            let heights = s.heights(s.rows.count())
+            s.rows.set_layout(move heights, { i => .Some(i) })
+            if row < s.rows.count() { s.rows.reveal(row, cmds.now(), HEADER_HEIGHT) }
         }
-        .Cancel => s.draft = .None
+        .Cancel => { s.draft = .None; cmds.focus(s.rows.focus_id()) }
     }
 }

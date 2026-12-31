@@ -18,7 +18,7 @@ pub fn Tone.background(t: Tone, p: Palette) -> ui.Color {
 /// The color of text that can be read on its `background`. The system's own colors are too light for that in light
 /// mode.
 @budget(max_heap_allocs: 0)
-fn Tone.text_color(t: Tone, p: Palette) -> ui.Color {
+pub fn Tone.text_color(t: Tone, p: Palette) -> ui.Color {
     if t is .Neutral { return p.secondary }
     let share: f32 = match t { .Success | .Warning => 0.55, .Neutral | .Accent | .Error => 0.35 }
     ui.Color.mix_srgb(t.color(p), p.ink(1.0), if p.dark { 0.35 } else { share })

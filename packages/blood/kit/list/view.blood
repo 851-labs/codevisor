@@ -107,10 +107,12 @@ pub fn Rows.draw<M: std.Storable>(
     draw: (mut ui.View<M>, move RowView) -> (),
 ) {
     let o = r.open(mut v, p, rows_view, send)
-    for i in o.first..o.end {
-        let (s, own) = r.open_row(mut v, o, rows_view, i, row_info)
-        draw(mut v, s)
-        r.close_row(mut v, move own, s, rows_view, row_info(i), send)
+    for run in o.runs {
+        for i in run.from..run.to {
+            let (s, own) = r.open_row(mut v, o, rows_view, i, row_info)
+            draw(mut v, s)
+            r.close_row(mut v, move own, s, rows_view, row_info(i), send)
+        }
     }
     r.close(mut v, move o, p, rows_view, send)
 }

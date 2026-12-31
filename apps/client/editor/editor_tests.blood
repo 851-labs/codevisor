@@ -55,3 +55,16 @@ test "typing near the end of a five megabyte file leaves preceding lines intact"
     s.on(.Undo, mut cmds)
     assert s.buffer.len() == source.len()
 }
+
+test "go to line replaces find and returns to the editor at the requested line" {
+    let s = State.new("sample.ts")
+    let c = ui.Cmds.new<Msg>()
+    s.on(.Read(.Open(document("export function tones() {\n  return []\n}"))), mut c)
+    s.on(.ShowFind, mut c)
+    assert s.panel is .Find(_)
+    s.on(.Jump, mut c)
+    s.on(.Number("2"), mut c)
+    s.on(.Go, mut c)
+    assert s.panel is .Closed && s.carets[0].head == s.buffer.line_start(1)
+    assert s.colors.nearby_symbol(s.buffer, 1) == .Some("tones")
+}

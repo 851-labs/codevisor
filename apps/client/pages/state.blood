@@ -4,6 +4,7 @@ namespace client.pages
 /// What a person does with tabs and panes, from a key, a menu or a button.
 @derive(Copy, Eq, Show, std.Variants) pub enum Action {
     NewTab, NextTab, PreviousTab, SplitRight, SplitDown, NextPane, PreviousPane
+    Save, ShowFind, Jump, Undo, Redo, Scope, Files, Switch, Previous, Next, Viewed, Comment
     /// The pane with the keyboard, or its tab when it is the only one there.
     Close
 }
@@ -65,7 +66,7 @@ fn State.refresh_strip(mut s: State) {
     let can_close = s.tabs.len() > 1
     s.strip = [{
         let leaf = t.leaves[t.focused_leaf()]
-        kit.tab_bar.Tab { id: t.id.text.clone(), title: leaf.title.clone(), symbol: leaf.content.symbol(), can_close }
+        kit.tab_bar.Tab { id: t.id.text.clone(), title: leaf.tab_title(), symbol: leaf.content.symbol(), can_close }
     } for t in s.tabs]
 }
 /// For the tests of the window: the tabs as they show.
@@ -74,3 +75,16 @@ pub fn State.strip_for_tests(s: State) -> view Vec<kit.tab_bar.Tab> { s.strip }
 pub fn State.title(s: State) -> view str { s.strip[s.selected].title }
 /// With one tab its title is enough.
 pub fn State.has_tab_bar(s: State) -> bool { s.tabs.len() > 1 }
+
+priv fn Leaf.tab_title(l: Leaf) -> str {
+    if l.content.has_edits() { "•  ${l.title}" } else { l.title.clone() }
+}
+pub fn State.allows(s: State, a: Action) -> bool {
+    let t = s.tabs[s.selected]
+    let part = t.leaves[t.focused_leaf()].content
+    match a {
+        .Save | .ShowFind | .Jump | .Undo | .Redo => part is .Editor(_)
+        .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => part is .Review(_)
+        .NewTab | .Close | .NextTab | .PreviousTab | .NextPane | .PreviousPane | .SplitRight | .SplitDown => true
+    }
+}

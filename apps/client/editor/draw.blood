@@ -1,12 +1,12 @@
 namespace client.editor
 
-priv const BAR_HEIGHT: f32 = 38.0
-priv const GUTTER: f32 = 64.0
+priv const BAR_HEIGHT: f32 = 30.0
+priv const GUTTER: f32 = 58.0
 
 priv fn State.status(s: State) -> str {
     match s.sync {
         .Opening | .Unavailable(_) => ""
-        .Current => "Saved", .Draft => "Edited", .Saving(_) => "Saving…", .Offline => "Offline · local draft"
+        .Current | .Draft | .Saving(_) => "", .Offline => "Offline · local draft"
         .Failed(reason) => reason.clone(), .Conflict(_) => "Changed on disk"
     }
 }
@@ -25,26 +25,37 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
     }
 }
 priv fn State.draw_document(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    let bar = ui.Box { h: .Fixed(BAR_HEIGHT), gap: kit.SPACE_S, align: .Center, justify: .Center }
+    let pad = ui.Insets { left: kit.SPACE_M, right: kit.SPACE_M }
+    let bar = ui.Box { h: .Fixed(BAR_HEIGHT), gap: kit.SPACE_S, align: .Center, pad }
     let button = kit.Button { size: .Small }
     let source = v.scope_id().child("source")
     let query = kit.find_field_id(v.scope_id().child("search").child("bar"))
-    if source != s.source || query != s.query { v.tell_first(.Mounted(source, query)) }
+    let line = kit.field_id(v.scope_id().child("actions").child("line"))
+    if source != s.source || query != s.query { v.tell_first(.Mounted(source, query, line)) }
     v.row("actions", bar) { mut v =>
         let look = ui.Style { font: p.font(.Body), color: .Some(p.secondary) }
-        v.text("state", s.status(), v.style(look))
-        if s.jump is .Some(n) {
+        if s.panel is .Line(n) {
+            v.key(.Enter, ui.Mods {}, .Go)
+            v.key(.Escape, ui.Mods {}, .CancelJump)
+            v.text("state", "Go to line", v.style(look))
             kit.text_field(mut v, "line", "Line number", n, kit.TextField { w: 90.0 }, p, { move t => .Number(move t) })
             kit.button(mut v, "go", "Go", button, p, .Go)
         } else if s.sync is .Conflict(_) {
+            if size.w > 420.0 { v.text("state", s.status(), v.style(look)) }
             kit.button(mut v, "keep", "Keep My Edits", button, p, .Keep)
             kit.button(mut v, "use", "Use Machine Version", button, p, .Adopt)
         } else {
-            kit.button(mut v, "save", "Save", button, p, .Save)
-            kit.button(mut v, "find", "Find", button, p, .ShowFind)
-            kit.button(mut v, "jump", "Go to Line", button, p, .Jump)
-            kit.button(mut v, "undo", "Undo", button, p, .Undo)
-            kit.button(mut v, "redo", "Redo", button, p, .Redo)
+            let icon = v.open_stack("icon", ui.Box { w: .Fixed(18.0), h: .Fixed(BAR_HEIGHT) })
+            let symbol = client.icons.Icon.Code.symbol()
+            kit.draw_icon(mut v, "kind", symbol, kit.IconStyle { x: 9.0, pt: 13.0, color: p.secondary }, p)
+            v.end(move icon)
+            let row = s.buffer.line_of(s.carets[0].head)
+            let path = s.path.clone()
+            if s.colors.nearby_symbol(s.buffer, row) is .Some(name) { path.push("    ›    $name") }
+            let state = s.status()
+            let room = std.num.max(48.0, size.w - 58.0 - v.measure_text(state, p.font(.Body)))
+            v.text("path", kit.truncate(mut v, path, p.font(.Body), room, .Middle), v.style(look))
+            if !state.is_empty() { v.text("state", state, v.style(look)) }
         }
     }
     let height = size.h - BAR_HEIGHT
@@ -53,7 +64,7 @@ priv fn State.draw_document(s: State, size: ui.Size, p: kit.Palette, mut v: ui.V
         v.text_box("machine", "On the machine   ${doc.content}", .Fill, .Fixed(BAR_HEIGHT), v.style(look))
         height -= BAR_HEIGHT
     }
-    if s.search is .Some(items) {
+    if s.panel is .Find(items) {
         let c = s.carets[0]
         let i = items.find_index({ m => c.lo() == m.lo && c.hi() == m.hi })
         let result: kit.FindResult = .Matches { index: if i is .Some(n) { n + 1 } else { 0 }, count: items.len() }
@@ -80,12 +91,18 @@ priv fn State.draw_text(s: State, area: ui.Rect, p: kit.Palette, mut v: ui.View<
     let seen = kit.cells.Viewport { scroll_x: s.left, w: area.w - GUTTER, char_width: width, tab_width: 4 }
     let style = v.style(ui.Style { clip_children: true })
     let id = v.scope_id().child("source")
-    let focused = v.is_focused(id)
+    let focused = v.is_focused(id) && p.is_active
+    let current = s.buffer.line_of(s.carets[0].head)
     let group = v.open_stack("source", ui.Box { w: .Fill, h: .Fixed(area.h), style })
     s.colors.each_to(s.buffer, first, end) { i, line, spans =>
         let y = i.to_f32() * h - offset
+        if i == current && p.is_active {
+            let at = ui.Rect.new(0.0, y, area.w, h)
+            let _ = v.paint_rect(ui.PaintRect { at, fill: p.label.scale_alpha(if focused { 0.055 } else { 0.03 }) })
+        }
+        let color = if i == current && p.is_active { p.label } else { p.secondary }
         let gutter = kit.GutterRow {
-            y, w: GUTTER, h, pad: kit.SPACE_M, number: .Some(i + 1), font: kit.cells.font(), color: p.secondary
+            y, w: GUTTER, h, pad: kit.SPACE_M, number: .Some(i + 1), font: kit.cells.font(), color
         }
         kit.gutter_row(mut v, gutter, p)
         let row = SourceRow { start: s.buffer.line_start(i), y, seen, focused }
@@ -113,13 +130,37 @@ priv fn State.draw_line(
     let part = kit.cells.LineLayout.of(line, .None, 4).visible_part(0, seen)
     let run = kit.cells.TextRun.layout(mut v, line[part.from.byte..part.to], part, spans, seen)
     let left = GUTTER - s.left
+    let h = kit.cells.CODE_LINE_HEIGHT
+    let indent: u64 = 0
+    for i in 0..line.len() {
+        if line.byte(i) == 32 { indent += 1 } else if line.byte(i) == 9 { indent += 4 - indent % 4 } else { break }
+        let x = left + indent.to_f32() * seen.char_width
+        if x > GUTTER + seen.w { break }
+        if indent % 2 == 0 && x >= GUTTER {
+            let at = ui.Rect.new(x - 2.0 * seen.char_width, y, 1.0, h)
+            let _ = v.paint_rect(ui.PaintRect { at, fill: p.label.scale_alpha(0.085) })
+        }
+    }
+    if s.panel is .Find(items) {
+        let first = std.slice.partition_point(items, { m => m.hi <= start })
+        for i in first..items.len() {
+            let m = items[i]
+            if m.lo >= start + line.len() { break }
+            let a = std.num.max(GUTTER, left + run.x_of(m.lo.saturating_sub(start)))
+            let b = left + run.x_of(m.hi - start)
+            if b <= a { continue }
+            let at = ui.Rect.new(a, y + 1.0, b - a, h - 2.0)
+            let _ = v.paint_rect(ui.PaintRect { at, fill: p.find_highlight.scale_alpha(0.32), radius: 3.0 })
+        }
+    }
     for c in s.carets {
         if c.hi() < start || c.lo() > start + line.len() { continue }
-        let a = left + run.x_of(c.lo().saturating_sub(start))
+        let a = std.num.max(GUTTER, left + run.x_of(c.lo().saturating_sub(start)))
         let b = left + run.x_of(c.hi() - start)
-        if !c.is_empty() {
+        if !c.is_empty() && b >= a {
             let at = ui.Rect.new(a, y, std.num.max(b - a, 1.0), kit.cells.CODE_LINE_HEIGHT)
-            let _ = v.paint_rect(ui.PaintRect { at, fill: p.accent.scale_alpha(0.24) })
+            let fill = if focused { p.accent.scale_alpha(0.24) } else { p.label.scale_alpha(0.14) }
+            let _ = v.paint_rect(ui.PaintRect { at, fill })
         }
         if focused && c.head >= start && c.head <= start + line.len() {
             let at = ui.Rect.new(left + run.x_of(c.head - start), y, 1.5, kit.cells.CODE_LINE_HEIGHT)
