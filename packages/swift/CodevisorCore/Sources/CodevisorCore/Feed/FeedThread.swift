@@ -13,11 +13,12 @@ public struct FeedThread: Identifiable, Equatable, Sendable {
 
   public var bumpedAt: String { answer?.createdAt ?? root.createdAt }
 
-  public func bumpedAt(asOf time: String) -> String? {
+  public var newsAt: String? { answer?.createdAt ?? (root.author.isUser ? nil : root.createdAt) }
+
+  func asOf(_ time: String) -> FeedThread? {
     guard root.createdAt <= time else { return nil }
 
-    let earlier = FeedThread(root: root, replies: replies.filter { $0.createdAt <= time })
-    return earlier.bumpedAt
+    return FeedThread(root: root, replies: replies.filter { $0.createdAt <= time })
   }
 
   private func parent(of post: ServerFeedPost) -> ServerFeedPost? {

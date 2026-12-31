@@ -3,6 +3,7 @@ import SwiftUI
 
 struct FeedTimelineFooter: View {
   let isEmpty: Bool
+  let compose: () -> Void
   @Environment(AppEnvironment.self) private var environment
 
   private var feed: FeedModel { environment.feed }
@@ -12,16 +13,8 @@ struct FeedTimelineFooter: View {
       progress
         .task(id: feed.threads.count) { await feed.loadMore() }
     } else if isEmpty {
-      if feed.isLoading { progress } else { empty }
+      if feed.isLoading { progress } else { FeedEmptyState(compose: compose) }
     }
-  }
-
-  private var empty: some View {
-    ContentUnavailableView(
-      "No Posts Yet", systemImage: FeedSymbol.name,
-      description: Text("Your agents and bots post short updates here as they work.")
-    )
-    .padding(.top, 60)
   }
 
   private var progress: some View {

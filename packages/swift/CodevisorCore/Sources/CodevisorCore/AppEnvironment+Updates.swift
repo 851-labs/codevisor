@@ -105,7 +105,8 @@ extension AppEnvironment {
   }
 
   public func syncClientPreferences(_ keys: Set<String>, preferences: ClientPreferences = .shared) {
-    let sync = ClientPreferenceSync(preferences: preferences, configSync: configSync, keys: keys)
+    let sync = ClientPreferenceSync(
+      preferences: preferences, configSync: configSync, keys: keys.union([FeedModel.lastSeenKey]))
     clientPreferenceSync = sync
     sync.start()
   }

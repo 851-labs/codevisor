@@ -21,14 +21,15 @@ public struct FeedTimelineView: View {
 
   public var body: some View {
     let threads = feed.listedThreads(asOf: readingSince)
+    let lastNew = feed.lastNewThread(asOf: readingSince)
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 0) {
         ForEach(threads) { thread in
           FeedThreadRow(thread: thread, open: { open(FeedThreadTarget(thread)) }, reply: reply)
             .padding(.vertical, FeedLayout.rowPadding)
-          Divider()
+          if thread.id == lastNew { FeedNewDivider() } else { Divider() }
         }
-        FeedTimelineFooter(isEmpty: threads.isEmpty)
+        FeedTimelineFooter(isEmpty: threads.isEmpty, compose: startPost)
       }
       .feedColumn()
       .animation(Motion.listReflow(reduceMotion: reduceMotion), value: threads.map(\.id))
@@ -42,12 +43,15 @@ public struct FeedTimelineView: View {
     .overlay(alignment: .top) {
       FeedWaitingPosts(count: feed.waitingThreads(since: readingSince), show: showNewest)
     }
-    .modifier(FeedComposeButton(title: "New Post", systemImage: "square.and.pencil", compose: startPost))
+    .modifier(
+      FeedComposeButton(
+        title: "New Post", systemImage: "square.and.pencil", isShown: !threads.isEmpty, compose: startPost)
+    )
     .sheet(item: $composing) { FeedComposeSheet(draft: $0, posted: posted) }
     .refreshable { await feed.refresh() }
     .task { await feed.activate() }
-    .onChange(of: FeedReading(hasUnread: feed.hasUnread, isCurrent: isCurrent), initial: true) {
-      if isCurrent { feed.markSeen() }
+    .onChange(of: FeedReading(unreadCount: feed.unreadCount, isCurrent: isCurrent), initial: true) { before, now in
+      if now.isCurrent { feed.markSeen(whileReading: before.isCurrent) }
     }
   }
 

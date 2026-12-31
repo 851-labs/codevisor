@@ -68,6 +68,17 @@ struct ClientPreferenceSyncTests {
     #expect(environment.configSync.entries(namespace: namespace).allSatisfy { $0.timestamp.deviceId == "other-device" })
   }
 
+  @Test("What you've seen in the feed follows you to your other devices")
+  func feedReadStateIsShared() {
+    let environment = AppEnvironment.preview()
+    let preferences = ClientPreferences()
+    environment.syncClientPreferences([], preferences: preferences)
+
+    receive(environment, FeedModel.lastSeenKey, .string("2026-12-30"))
+
+    #expect(preferences.value(forKey: FeedModel.lastSeenKey, default: "") == "2026-12-30")
+  }
+
   @Test("Values from before sync yield to other devices, except list items, which merge once")
   func upgradeMergesLists() {
     let environment = AppEnvironment.preview()
