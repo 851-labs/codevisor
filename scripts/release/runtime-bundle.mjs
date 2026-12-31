@@ -23,7 +23,8 @@ export const workerEntries = [
   "packages/agent-runtime/dist/ndjson-worker.js",
   "packages/files/dist/pdf-preview-worker.js",
   "packages/automation/dist/browser-pdf-text-worker.js",
-  "packages/worktrees/dist/tree-copy-main.js"
+  "packages/worktrees/dist/tree-copy-main.js",
+  "packages/db/dist/database-save-main.js"
 ]
 
 export const bundledPlugins = (root) => {

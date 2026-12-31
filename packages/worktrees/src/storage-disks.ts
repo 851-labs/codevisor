@@ -37,7 +37,10 @@ export const listStorageDisks = async (
   const usable = mounts.filter((mount) => canHoldWorkspaces(mount, host.platform))
   const writable = await Promise.all(usable.map((mount) => host.isWritable(mount.path)))
   const others = usable.filter((mount, index) => writable[index] === true && !holds(mount, root))
-  return Promise.all([homeDisk(root, host), ...others.map((mount) => addedDisk(mount, host))])
+  return Promise.all([
+    homeDisk(root, mounts, host),
+    ...others.map((mount) => addedDisk(mount, host))
+  ])
 }
 
 export const diskHolding = (
@@ -51,15 +54,34 @@ export const diskHolding = (
   return { id: mount, name: basename(mount), kind: "external", folder }
 }
 
+export const isOnNetworkDisk = async (
+  path: string,
+  host: DiskHost = systemDiskHost
+): Promise<boolean> => networkMountHolding(path, await host.mounts().catch(() => [])) !== undefined
+
+const networkMountHolding = (
+  path: string,
+  mounts: ReadonlyArray<MountedDisk>
+): MountedDisk | undefined => {
+  const [nearest] = mounts
+    .filter((mount) => mount.path === "/" || holds(mount, path))
+    .toSorted((left, right) => right.path.length - left.path.length)
+  return nearest !== undefined && isNetworkType(nearest.type) ? nearest : undefined
+}
+
 const storageFolderName = "codevisor"
 
-const homeDisk = async (root: string, host: DiskHost): Promise<StorageDisk> => ({
-  id: homeDiskId,
-  name: await host.startupDiskName(),
-  kind: "internal",
-  folder: root,
-  freeBytes: await host.freeBytes(dirname(root))
-})
+const homeDisk = async (
+  root: string,
+  mounts: ReadonlyArray<MountedDisk>,
+  host: DiskHost
+): Promise<StorageDisk> => {
+  const home = { id: homeDiskId, folder: root, freeBytes: await host.freeBytes(dirname(root)) }
+  const network = networkMountHolding(root, mounts)
+  if (network !== undefined) return { ...home, name: basename(network.path), kind: "network" }
+
+  return { ...home, name: await host.startupDiskName(), kind: "internal" }
+}
 
 const addedDisk = async (mount: MountedDisk, host: DiskHost): Promise<StorageDisk> => ({
   id: mount.path,
@@ -132,7 +154,7 @@ const macStartupDiskName = async (): Promise<string> => {
   return "Startup Disk"
 }
 
-const systemDiskHost: DiskHost = {
+export const systemDiskHost: DiskHost = {
   platform: process.platform,
   mounts: readMounts,
   isWritable: (path) =>
