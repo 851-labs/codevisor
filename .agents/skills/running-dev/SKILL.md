@@ -492,8 +492,11 @@ Rust library ask it for cores by themselves. You don't need to do anything.
   then shows a full Mac as half idle. `sysctl kern.sched_recommended_cores`
   has them as a mask. A suite that
   mostly sleeps doesn't hold up others. A build that just started counts in
-  full for 10 seconds. At most 6 run at once, and two always may.
-- When macOS warns that memory is short, only one build runs.
+  full for 10 seconds. At most 6 run at once, or half as many as
+  there are usable cores. Two always may.
+- When macOS warns that memory is short, only one build runs. While the chip
+  is above 85 °C, no long command starts. That needs the optional
+  `~/.codevisor-development/bin/mac-sensors`; `mac-sensors TPDX` reads it.
 - A dev runner holds cores while it builds, not while the app runs.
 - `This Mac is busy with other builds; waiting for a turn` means that your
   command is in line. Leave it, and give it a long timeout or run it in the
