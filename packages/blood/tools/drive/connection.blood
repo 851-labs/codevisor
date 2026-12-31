@@ -36,7 +36,7 @@ fn DriveFolder.connect(p: DriveFolder, name: str) -> Connection
 fn Connection.close(move l: Connection) needs { std.sys.Net, std.sys.Poll, NamedPipe } {
     let Connection { transport, .. } = move l
     match move transport {
-        .Pipe(pipe) => NamedPipe.close(pipe)
+        .Pipe(pipe) => if std.os.target() == .Windows { NamedPipe.close(pipe) }
         .Unix(socket) => std.sys.Net.close_quiet(move socket)
     }
 }
@@ -62,14 +62,14 @@ priv fn Connection.exchange(mut l: Connection, request: str) -> str
     needs { std.sys.Net, std.sys.Poll, NamedPipe } fails { std.sys.IoError, DriveError } {
     match l.transport {
         .Unix(socket) => std.sys.Net.send(socket, std.bytes.of_str(request))?
-        .Pipe(pipe) => {
+        .Pipe(pipe) => if std.os.target() == .Windows {
             if NamedPipe.write(pipe, request, ANSWER_TIMEOUT_S) == 0 { fail l.ended_error() }
         }
     }
     l.received.clear()
     while l.received.is_empty() || l.received.view_of()[l.received.len() - 1] != '\n' {
         match l.transport {
-            .Pipe(pipe) => {
+            .Pipe(pipe) => if std.os.target() == .Windows {
                 let bytes = std.buf.filled<u8>(READ_CHUNK_BYTES, 0)
                 let into = std.buf.slice_u8_mut(mut bytes, 0, READ_CHUNK_BYTES)
                 let n = NamedPipe.read(pipe, mut into, ANSWER_TIMEOUT_S)
