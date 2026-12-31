@@ -16,6 +16,7 @@ import { ChannelOpener } from "../../../packages/cloud-client/src/channel-opener
 import { generateDeviceKeyPair } from "../../../packages/cloud-crypto/src/index.ts"
 import { confirmedMachine } from "../machine-keys.mjs"
 import { relayRequest } from "./relay-http.mjs"
+import { relayTerminal } from "./relay-terminal.mjs"
 
 const endpoint = "wss://realtime.codevisor.dev/connect"
 const protocol = CLOUD_PROTOCOL_VERSION
@@ -100,6 +101,11 @@ function connect(target, identity, socket, signal, timeout) {
       }
     }
 
+    function terminal(path) {
+      requireValid(ready && !closed)
+      return relayTerminal(opener, target, path, () => socket.bufferedAmount ?? 0)
+    }
+
     async function get(path) {
       requireValid(ready && !closed && path === "info")
       try {
@@ -135,7 +141,7 @@ function connect(target, identity, socket, signal, timeout) {
         clearTimeout(timer)
         ready = true
         ping = setInterval(heartbeat, 25000)
-        resolve({ get, request, close, active: () => !closed })
+        resolve({ get, request, terminal, close, active: () => !closed })
         return
       }
       switch (frame.t) {

@@ -13,8 +13,12 @@ const maxOutputFrames = 8192
 const headerBytes = 9
 const maxControlLength = 1024
 
-export function terminalStream({ port, signal }, { terminalId, nextOutputSeq = 0 }, verify) {
-  const url = endpoint(port, terminalId)
+export function terminalStream(
+  { port, signal, terminal },
+  { terminalId, nextOutputSeq = 0 },
+  verify
+) {
+  const url = endpoint(port, terminalId, terminal)
   if (!Number.isSafeInteger(nextOutputSeq) || nextOutputSeq < 0) throw new Error("Invalid terminal")
   if (!(signal instanceof AbortSignal) || typeof verify !== "function")
     throw new Error("Invalid terminal")
@@ -54,7 +58,7 @@ export function terminalStream({ port, signal }, { terminalId, nextOutputSeq = 0
   function open() {
     timer = setTimeout(fail, deadline)
     signal.addEventListener("abort", close, { once: true })
-    socket = new WebSocket(url)
+    socket = terminal ? terminal(url) : new WebSocket(url)
     socket.binaryType = "arraybuffer"
     socket.addEventListener("message", receive)
     socket.addEventListener("close", close)
@@ -282,9 +286,12 @@ function positive(value) {
   return Number.isSafeInteger(value) && value > 0
 }
 
-function endpoint(port, id) {
-  if (!positive(port) || port > 65535 || !validId(id)) throw new Error("Invalid terminal")
-  return new URL(`ws://127.0.0.1:${port}/v1/terminals/${id}/socket?protocol=2&lastOutputSeq=0`).href
+function endpoint(port, id, terminal) {
+  if (!validId(id)) throw new Error("Invalid terminal")
+  const path = "/v1/terminals/" + id + "/socket?protocol=2&lastOutputSeq=0"
+  if (typeof terminal === "function" && port === undefined) return path
+  if (terminal !== undefined || !positive(port) || port > 65535) throw new Error("Invalid terminal")
+  return new URL(path, "ws://127.0.0.1:" + port).href
 }
 
 function outputQueue(nextOutputSeq) {
