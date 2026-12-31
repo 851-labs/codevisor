@@ -3,7 +3,7 @@ import { pauseAfterMs, type SandboxProvider } from "@codevisor/sandboxes/core"
 
 import { refreshSharedAccounts } from "./account-sync.js"
 import { messageOf } from "./errors.js"
-import { connectFor, type ManagerDeps } from "./manager-deps.js"
+import { connectWithOptions, type ManagerDeps } from "./manager-deps.js"
 import { startSandbox, stopSandbox } from "./power.js"
 import type { StoredSandbox } from "./records.js"
 import { ensureRunner } from "./runner-recovery.js"
@@ -65,7 +65,7 @@ export const tendSandbox = async (
   if (sandbox.power !== undefined) return undefined
   const providerMachineId = sandbox.providerMachineId
   if (providerMachineId === undefined) return undefined
-  const { provider, options } = await connectFor(deps, sandbox)
+  const { provider, options } = await connectWithOptions(deps, sandbox)
   const status = await provider.status(providerMachineId)
   if (status.state === "gone") {
     const lost = await lostSandbox(deps, sandbox)
