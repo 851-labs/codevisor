@@ -8,5 +8,58 @@
     "noEmit": true,
     "rootDir": "../.."
   },
-  "include": ["*/*.ts"]
+  "include": ["*/*.ts"],
+  "references": [
+    {
+      "path": "../../packages/agent-runtime"
+    },
+    {
+      "path": "../../packages/api"
+    },
+    {
+      "path": "../../packages/automation"
+    },
+    {
+      "path": "../../packages/chat-core"
+    },
+    {
+      "path": "../../packages/cloud-crypto"
+    },
+    {
+      "path": "../../packages/db"
+    },
+    {
+      "path": "../../packages/files"
+    },
+    {
+      "path": "../../packages/git-hosts"
+    },
+    {
+      "path": "../../packages/mcp"
+    },
+    {
+      "path": "../mcp"
+    },
+    {
+      "path": "../../packages/net"
+    },
+    {
+      "path": "../../packages/runner"
+    },
+    {
+      "path": "../server"
+    },
+    {
+      "path": "../../packages/skills"
+    },
+    {
+      "path": "../../packages/sync"
+    },
+    {
+      "path": "../../packages/terminal"
+    },
+    {
+      "path": "../../packages/worktrees"
+    }
+  ]
 }
