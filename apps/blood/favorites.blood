@@ -2,7 +2,12 @@ namespace codevisor
 
 @derive(std.Json) struct Favorite { harness: str, model: str }
 @derive(std.Json) struct FavoriteChange { harness: str, model: str, favorite: bool }
-struct FavoriteWrite { change: FavoriteChange, pending: bool = false }
+struct FavoriteWrite { change: FavoriteChange, relay: str, pending: bool = false }
+
+fn favorite_relay(s: State) -> view str from { s } {
+    if s.side_scope is .Some { return s.machines.side.relay }
+    s.machines.key
+}
 
 struct ModelRows {
     choices: Vec<Choice>
@@ -50,7 +55,7 @@ fn favorite_action(provider: Provider, choice: Choice, favorite: bool) -> Msg {
 }
 
 fn focus_favorite(s: State, mut cmds: ui.Cmds<Msg>) {
-    if remote_start(s) || s.menu != .Models || !s.navigation.can_favorite || s.favorite is .Some { return }
+    if s.menu != .Models || !s.navigation.can_favorite || s.favorite is .Some { return }
     let .Some(choice) = ordered_models(s.navigation, s.query).active(s) else { return }
     let p = s.navigation.catalog[choice.provider]
     let port = picker_id().child("models").child("results:${s.query}")
@@ -58,7 +63,7 @@ fn focus_favorite(s: State, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn save_favorite(mut s: State, choice: Choice, harness: str, model: str, favorite: bool, mut cmds: ui.Cmds<Msg>) {
-    if remote_start(s) || s.menu != .Models || !s.navigation.can_favorite || s.favorite is .Some || s.opening is .Some { return }
+    if s.menu != .Models || !s.navigation.can_favorite || s.favorite is .Some || s.opening is .Some { return }
     if choice.provider >= s.navigation.catalog.len() { return }
     let p = s.navigation.catalog[choice.provider]
     if p.id != harness || choice.model >= p.models.len() || p.models[choice.model].id != model { return }
@@ -68,7 +73,7 @@ fn save_favorite(mut s: State, choice: Choice, harness: str, model: str, favorit
         if rows.choices[i] != choice { continue }
         s.picker.active = .Some(i)
         let change = FavoriteChange { harness: harness.clone(), model: model.clone(), favorite }
-        s.favorite = .Some(FavoriteWrite { change: move change })
+        s.favorite = .Some(FavoriteWrite { change: move change, relay: favorite_relay(s).to_owned() })
         focus_edit(mut cmds, model_search())
         return
     }
@@ -77,9 +82,13 @@ fn save_favorite(mut s: State, choice: Choice, harness: str, model: str, favorit
 fn favorite_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
     let .Some(write) = s.favorite else { return }
     if !write.pending {
+        if favorite_relay(s) != write.relay {
+            s.favorite = .None
+            return
+        }
         let json = std.json.encode<FavoriteChange>(write.change)
-        if requests.try_send("@favorite:${json}") is .Ok {
-            s.favorite = .Some(FavoriteWrite { change: write.change.clone(), pending: true })
+        if requests.try_send(machine_query(write.relay, "@favorite:${json}")) is .Ok {
+            s.favorite = .Some(FavoriteWrite { change: write.change.clone(), relay: write.relay.clone(), pending: true })
             cmds.after(std.time.millis(32), .Poll)
             return
         }
@@ -92,6 +101,7 @@ fn favorite_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.syn
         cmds.after(std.time.millis(32), .Poll)
         return
     }
+    let same = favorite_relay(s) == write.relay
     let change = write.change
     let confirmed = reply.ok && reply.route == "@favorite" && reply.harness == change.harness &&
         reply.model == change.model && reply.favorite == change.favorite &&
@@ -101,7 +111,7 @@ fn favorite_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.syn
     if !confirmed { return }
     let active = ordered_models(s.navigation, s.query).active(s)
     s.navigation.favorites = move reply.favorites
-    if s.menu != .Models || active is .None { return }
+    if !same || s.menu != .Models || active is .None { return }
     let rows = ordered_models(s.navigation, s.query)
     for i in 0..rows.choices.len() {
         if active == .Some(rows.choices[i]) {

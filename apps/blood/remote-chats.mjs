@@ -9,7 +9,9 @@ import { inspectorActivity, inspectorRoute } from "./inspector-activity.mjs"
 import { launchProjects } from "./launch-project.mjs"
 import { liveActions } from "./live.mjs"
 import { modelDefaults } from "./model-defaults.mjs"
+import { modelFavorites } from "./model-favorites.mjs"
 import { modelScope } from "./model-scope.mjs"
+import { pickerSettings } from "./picker-settings.mjs"
 import { validId } from "./records.mjs"
 import { remoteCheckouts } from "./remote-checkout.mjs"
 import { machineRegistry } from "./remote-navigation.mjs"
@@ -97,6 +99,7 @@ async function room(transport, target, storage, assets) {
   const files = limit ? assets.files.destination(transport.upload, limit) : undefined
   const folders = launchProjects(view.projects, info.id, navigation, transport.sandbox)
   const defaults = modelDefaults({ storage, info })
+  const picker = storage && pickerSettings(modelFavorites(storage), true)
   const sides = sideTargets(info.id, get, info)
   const settings = modelScope({ info, navigation, projects: view.projects, sides, get, defaults })
   const models = worktreeModels({
@@ -247,8 +250,11 @@ async function room(transport, target, storage, assets) {
       route === "@models-refresh" ||
       route.startsWith("@parameters:") ||
       route.startsWith("@opening-skills:")
-    )
-      return models.open(route)
+    ) {
+      const reply = await models.open(route)
+      picker?.models(reply)
+      return reply
+    }
     if (route.startsWith("@skills:")) return delivery.discoverSkills(route)
     if (route.startsWith("@idle:")) return idle(route)
     if (reviewRoute(route)) return review(route)
@@ -289,6 +295,10 @@ async function room(transport, target, storage, assets) {
   }
 
   const callbacks = {
+    async favorite(line) {
+      await transport.checkMachine()
+      return picker?.change(line)
+    },
     ...(rename && { rename: rename.change }),
     ...(!transport.sandbox && { directory: remoteProjects(info, transport, registry) }),
     attention: registry.attention,

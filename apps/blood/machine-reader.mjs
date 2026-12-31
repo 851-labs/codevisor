@@ -18,6 +18,7 @@ const peerActions = new Set([
   "@relative",
   "@rename",
   "@directory",
+  "@favorite",
   "@attention",
   "@fork",
   "@send",
