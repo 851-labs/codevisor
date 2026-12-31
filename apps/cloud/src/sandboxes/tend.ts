@@ -2,6 +2,7 @@ import type { Sandbox } from "@codevisor/api"
 import { pauseAfterMs, type SandboxProvider } from "@codevisor/sandboxes/core"
 
 import { refreshSharedAccounts } from "./account-sync.js"
+import { followAgent } from "./agent-workspace.js"
 import { messageOf } from "./errors.js"
 import { connectWithOptions, type ManagerDeps } from "./manager-deps.js"
 import { startSandbox, stopSandbox } from "./power.js"
@@ -9,7 +10,7 @@ import type { StoredSandbox } from "./records.js"
 import { ensureRunner } from "./runner-recovery.js"
 import { field, sandboxReach, type SandboxReach } from "./sandbox-reach.js"
 import { checkpointSandbox, destroySandbox, recordBackupFailure } from "./teardown.js"
-import { linkedWorkspaceArchived } from "./workspace-archive.js"
+import { linkedWorkArchived } from "./workspace-archive.js"
 
 const MINUTE = 60 * 1000
 const CYCLE_MARGIN_MS = 30 * MINUTE
@@ -89,13 +90,9 @@ export const tendSandbox = async (
     sandbox = unlimited
   }
   const reach = sandboxReach(provider, sandbox)
-  const archived =
-    !sandbox.runner &&
-    (await linkedWorkspaceArchived(reach, sandbox).catch(async (cause: unknown) => {
-      await deps.log(sandbox.id, [`Checking the workspace failed: ${messageOf(cause)}`])
-      return false
-    }))
-  if (archived) {
+  const work = await followWork(deps, reach, sandbox)
+  sandbox = work.sandbox
+  if (work.archived) {
     await destroySandbox(deps, sandbox, "workspace")
     return undefined
   }
@@ -142,6 +139,17 @@ export const tendSandbox = async (
   const extended = await extendActiveLease(provider, noted, now, idleDeadline)
   if (extended !== undefined) await deps.records.put({ ...noted, expiresAt: extended })
   return undefined
+}
+
+const followWork = async (deps: ManagerDeps, reach: SandboxReach, sandbox: StoredSandbox) => {
+  if (sandbox.runner) return { sandbox, archived: false }
+  try {
+    const followed = await followAgent(deps, reach, sandbox)
+    return { sandbox: followed, archived: await linkedWorkArchived(reach, followed) }
+  } catch (cause) {
+    await deps.log(sandbox.id, [`Checking whether it was archived failed: ${messageOf(cause)}`])
+    return { sandbox, archived: false }
+  }
 }
 
 export const extendActiveLease = async (

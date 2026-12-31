@@ -79,7 +79,11 @@ public struct SandboxSetupSteps: Sendable {
   }
 
   public func status(_ stage: SandboxSetupStage) -> String {
-    "\(titles(for: stage).active)…"
+    "\(title(stage))…"
+  }
+
+  func title(_ stage: SandboxSetupStage) -> String {
+    titles(for: stage).active
   }
 
   private typealias Titles = (active: String, completed: String, failed: String, upcoming: String)

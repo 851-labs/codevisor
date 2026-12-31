@@ -11,7 +11,7 @@ import {
 } from "./power.js"
 import type { StoredSandbox } from "./records.js"
 import { field, sandboxReach, type SandboxReach } from "./sandbox-reach.js"
-import { linkedWorkspaceArchived, workspaceIsArchived } from "./workspace-archive.js"
+import { linkedWorkArchived, workIsArchived } from "./workspace-archive.js"
 import { workspaceFor } from "./workspace-recovery.js"
 
 export const SANDBOX_ARCHIVE_PATH = "/v1/sandbox-archive"
@@ -241,9 +241,9 @@ const destroySaved = async (
   const { provider } = await connectFor(deps, running)
   if (
     destroyingForArchive &&
-    !(await linkedWorkspaceArchived(sandboxReach(provider, running), running))
+    !(await linkedWorkArchived(sandboxReach(provider, running), running))
   ) {
-    throw new Error("The workspace is no longer archived")
+    throw new Error("It is no longer archived")
   }
   await provider.destroy(providerMachineId)
 }
@@ -311,7 +311,7 @@ export const resumeDestroy = async (deps: ManagerDeps, sandbox: Sandbox): Promis
 
   const { destroyingSince: _since, destroyingForArchive, ...rest } = recovered
   const ready: Sandbox = { ...rest, state: "ready" }
-  if (destroyingForArchive && !(await workspaceIsArchived(deps, ready))) {
+  if (destroyingForArchive && !(await workIsArchived(deps, ready))) {
     await deps.records.put({ ...ready, archiveMigration: { state: "complete" } })
     return
   }

@@ -5,15 +5,21 @@ import SwiftUI
 struct IOSAgentsAccessory: View {
   private static let dotDiameter: CGFloat = 6
 
-  let agents: [ChatSession]
+  let agents: [IOSChatAgent]
   let glassNamespace: Namespace.ID
   @Environment(AppEnvironment.self) private var environment
   @Environment(\.openChat) private var openChat
   @State private var isPresentingAgents = false
 
   private var summary: ChildAgentsSummary? {
-    let statuses = HomeSidebarStatusSource(environment: environment)
-    return ChildAgentsSummary(agents, isWorking: statuses.isWorking, harnessId: \.harnessId)
+    ChildAgentsSummary(agents, isWorking: isWorking, harnessId: \.harnessId)
+  }
+
+  private func isWorking(_ agent: IOSChatAgent) -> Bool {
+    switch agent {
+    case let .started(chat): HomeSidebarStatusSource(environment: environment).isWorking(chat)
+    case let .inSetup(agent, _): !agent.hasFailed
+    }
   }
 
   var body: some View {

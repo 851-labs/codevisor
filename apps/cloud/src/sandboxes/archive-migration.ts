@@ -3,7 +3,7 @@ import type { Sandbox } from "@codevisor/api"
 import type { ManagerDeps } from "./manager-deps.js"
 import { stopSandbox } from "./power.js"
 import { destroySandbox, recipientsFor, recoverForCleanup } from "./teardown.js"
-import { workspaceIsArchived } from "./workspace-archive.js"
+import { workIsArchived } from "./workspace-archive.js"
 
 export interface ArchiveCandidate {
   readonly deviceId: string
@@ -39,7 +39,7 @@ export const migratePausedArchive = async (deps: ManagerDeps, sandbox: Sandbox):
   const awake = await recoverForCleanup(deps, attempt)
   if (awake === undefined) return
   try {
-    if (await workspaceIsArchived(deps, awake)) {
+    if (await workIsArchived(deps, awake)) {
       await destroySandbox(deps, awake, "workspace")
       return
     }

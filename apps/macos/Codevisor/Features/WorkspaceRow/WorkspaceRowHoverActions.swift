@@ -16,6 +16,8 @@ struct WorkspaceRowHoverActions: View {
           systemImage: "archivebox", help: "Archive \(actions.noun)", label: "Archive", action: actions.archive)
       case .fixed:
         EmptyView()
+      case let .removable(onRemove):
+        button(systemImage: "trash", help: "Remove", label: "Remove", action: onRemove)
       case let .archived(onRestore):
         button(systemImage: "arrow.uturn.backward", help: "Restore workspace", label: "Restore", action: onRestore)
       }

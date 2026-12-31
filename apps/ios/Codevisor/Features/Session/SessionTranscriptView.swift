@@ -318,7 +318,7 @@ struct SessionTranscriptView: View {
     }
   }
 
-  func composerCluster(agents: [ChatSession], showsReconnect: Bool) -> some View {
+  func composerCluster(agents: [IOSChatAgent], showsReconnect: Bool) -> some View {
     VStack(spacing: 0) {
       IOSComposerAccessoryStack(
         controller: controller,
@@ -453,9 +453,9 @@ extension SessionTranscriptView {
 }
 
 extension SessionTranscriptView {
-  private var visibleAgents: [ChatSession] {
+  private var visibleAgents: [IOSChatAgent] {
     guard !composerExpanded, let chat = controller.serverSession else { return [] }
-    return environment.projectList.children(of: chat)
+    return IOSChatAgent.all(startedBy: chat, in: environment)
   }
 
   func composerChrome(showsReconnect: Bool) -> some View {

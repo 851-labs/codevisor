@@ -36,6 +36,7 @@ public final class SandboxMachineProfiles {
   private var powersByOwner: [String: [String: SandboxMachinePower]] = [:]
   private var recordsByOwner: [String: [String: Record]] = [:]
   private var restoringByOwner: [String: [UUID: RestoringWorkspace]] = [:]
+  private var agentsInSetupByOwner: [String: [SandboxAgentInSetup]] = [:]
 
   public init() {}
 
@@ -49,6 +50,20 @@ public final class SandboxMachineProfiles {
 
   var restoringWorkspaces: [UUID: RestoringWorkspace] {
     restoringByOwner.values.reduce(into: [:]) { all, owned in all.merge(owned) { current, _ in current } }
+  }
+
+  public func agentsInSetup(for parent: ChatSession, besides children: [ChatSession]) -> [SandboxAgentInSetup] {
+    let startedOn = Set(children.map(\.serverId))
+    return Dictionary(knownAgentsInSetup.map { ($0.id, $0) }, uniquingKeysWith: { known, _ in known }).values
+      .filter { agent in agent.parentId == parent.id && agent.machineId.map(startedOn.contains) != true }
+      .sorted { ($0.createdAt, $0.sandboxId) < ($1.createdAt, $1.sandboxId) }
+  }
+
+  private var knownAgentsInSetup: [SandboxAgentInSetup] {
+    guard let cloud = agentsInSetupByOwner[CloudSandboxClient.ownerDeviceId] else {
+      return Array(agentsInSetupByOwner.values.joined())
+    }
+    return cloud + agentsInSetupByOwner.values.joined().filter { !$0.isCloudSandbox }
   }
 
   struct Record: Equatable, Sendable {
@@ -95,6 +110,9 @@ public final class SandboxMachineProfiles {
     if powersByOwner[ownerDeviceId] != loaded.powers { powersByOwner[ownerDeviceId] = loaded.powers }
     if recordsByOwner[ownerDeviceId] != loaded.records { recordsByOwner[ownerDeviceId] = loaded.records }
     if restoringByOwner[ownerDeviceId] != loaded.restoring { restoringByOwner[ownerDeviceId] = loaded.restoring }
+    if agentsInSetupByOwner[ownerDeviceId] != loaded.agentsInSetup {
+      agentsInSetupByOwner[ownerDeviceId] = loaded.agentsInSetup
+    }
   }
 
   private nonisolated static func sandboxes(on client: any SandboxClienting) async -> OwnerSandboxes? {
@@ -105,7 +123,8 @@ public final class SandboxMachineProfiles {
     return OwnerSandboxes(
       sandboxes: sandboxes,
       profiles: catalog.map { matching(sandboxes, to: $0) }, powers: SandboxMachinePower.byDevice(sandboxes),
-      records: await records(sandboxes, on: client), restoring: RestoringWorkspace.byWorkspace(sandboxes))
+      records: await records(sandboxes, on: client), restoring: RestoringWorkspace.byWorkspace(sandboxes),
+      agentsInSetup: sandboxes.compactMap(SandboxAgentInSetup.init))
   }
 
   private nonisolated static func records(
@@ -147,4 +166,5 @@ private struct OwnerSandboxes: Sendable {
   let powers: [String: SandboxMachinePower]
   let records: [String: SandboxMachineProfiles.Record]
   let restoring: [UUID: RestoringWorkspace]
+  let agentsInSetup: [SandboxAgentInSetup]
 }

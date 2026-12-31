@@ -15,7 +15,7 @@ struct SidebarWorkspaceRow: View {
     HoverableRow(isSelected: isSelected, isHoverEnabled: !isReordering) { isHovered in
       WorkspaceRow(
         details: details, store: store, lifecycle: lifecycle,
-        style: .sidebar(isSelected: isSelected, isHovered: isHovered), onActivate: onActivate)
+        style: .sidebar(isSelected: isSelected, isHovered: isHovered, onActivate: onActivate))
     }
   }
 }
@@ -58,6 +58,7 @@ enum SidebarWorkspaceIcon: Equatable {
   case chat(ChatSession, isQuiet: Bool = false)
   case workingTerminal
   case workspace
+  case agentInSetup(harnessId: String)
 }
 
 enum SidebarRowIcon {

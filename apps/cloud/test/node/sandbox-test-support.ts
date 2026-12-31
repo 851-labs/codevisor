@@ -28,6 +28,14 @@ export interface SandboxServerCall {
   readonly body: unknown
 }
 
+export interface ListedAgent {
+  readonly updatedAt: string
+  readonly state: string
+  readonly agentId?: string
+  readonly workspaceId?: string
+  readonly archived?: true
+}
+
 export interface FakeSandboxWorld {
   readonly db: CloudDatabase
   readonly deps: ManagerDeps
@@ -38,10 +46,15 @@ export interface FakeSandboxWorld {
   readonly redeemed: Map<string, string>
   readonly removed: Array<string>
   readonly settled: () => Promise<void>
-  workspaces: Array<{ readonly id: string; readonly isArchived: boolean }>
+  workspaces: Array<{
+    readonly id: string
+    readonly isArchived: boolean
+    readonly labels?: Readonly<Record<string, string>>
+  }>
   archiveStores: boolean
   joiningDevice: string
-  agents: Array<{ readonly updatedAt: string; readonly state: string }>
+  agents: Array<ListedAgent>
+  panes: Array<{ readonly workspaceId: string; readonly resourceKind?: string }>
   saved: { readonly chats: number; readonly work: boolean }
   harnessAuth: Array<string>
 }
@@ -81,10 +94,11 @@ export const fakeSandboxWorld = async (
   let invitedSandboxId: string | undefined
   const world: Pick<
     FakeSandboxWorld,
-    "archiveStores" | "saved" | "harnessAuth" | "workspaces" | "joiningDevice" | "agents"
+    "archiveStores" | "saved" | "harnessAuth" | "workspaces" | "joiningDevice" | "agents" | "panes"
   > = {
     joiningDevice: "sandbox-device",
     agents: [],
+    panes: [],
     workspaces: [],
     archiveStores: true,
     saved: { chats: 2, work: true },
@@ -118,7 +132,7 @@ export const fakeSandboxWorld = async (
       let reply = ""
       for (const call of batch) {
         calls.push(call)
-        const response = await answer(call.path, call.body)
+        const response = await answer(call.method, call.path, call.body)
         if (response.exitCode !== 0) return response
         reply = response.stdout
       }
@@ -133,13 +147,17 @@ export const fakeSandboxWorld = async (
     const [, method = "", path = ""] = target
     const body: unknown = method === "GET" ? undefined : JSON.parse(request.stdin ?? "{}")
     calls.push({ method, path, body })
-    return answer(path, body)
+    return answer(method, path, body)
   }
-  const answer = async (path: string, body: unknown): Promise<ExecResult> => {
+  const answer = async (method: string, path: string, body: unknown): Promise<ExecResult> => {
     if (path === "/v1/projects/from-git?background=1")
       return ok(JSON.stringify({ cloneId: "clone" }))
     if (path === "/v1/projects/from-git/clone") return ok(JSON.stringify({ id: "remote-project" }))
     if (path === "/v1/workspaces") return ok(JSON.stringify(world.workspaces))
+    if (path === "/v1/workspace-snapshot")
+      return ok(JSON.stringify({ workspaces: world.workspaces, panes: world.panes }))
+    if (path === "/v1/agents" && method === "GET")
+      return ok(JSON.stringify({ items: world.agents }))
     if (path === "/v1/harnesses") {
       const state = world.harnessAuth.shift()
       const auth = state === undefined ? {} : { auth: { state } }

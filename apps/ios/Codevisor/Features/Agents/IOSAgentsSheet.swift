@@ -13,20 +13,19 @@ struct IOSAgentsSheet: View {
   @State private var renamingAgent: ChatSession?
   @State private var agentRenameTitle = ""
 
-  let agents: [ChatSession]
+  let agents: [IOSChatAgent]
   let open: (ChatSession) -> Void
 
-  private var rows: [IOSAgentRow] {
+  private var rows: IOSAgentRows {
     IOSAgentRows(
       environment: environment, gitLookups: gitLookups ?? SidebarGitLookups(),
-      rowDetails: ClientPreferences.shared.sidebarRowDetails
-    ).rows(for: agents)
+      rowDetails: ClientPreferences.shared.sidebarRowDetails)
   }
 
   var body: some View {
     NavigationStack {
-      List(rows) { row in
-        IOSAgentRowView(row: row, actions: actions(for: row))
+      List(agents) { agent in
+        row(for: agent)
       }
       .contentMargins(.top, 8, for: .scrollContent)
       .navigationTitle("Agents")
@@ -49,6 +48,17 @@ struct IOSAgentsSheet: View {
         onRenameWorkspace: rename)
     )
     .modifier(IOSAgentRenameAlert(renamingAgent: $renamingAgent, title: $agentRenameTitle))
+  }
+
+  @ViewBuilder
+  private func row(for agent: IOSChatAgent) -> some View {
+    switch agent {
+    case let .started(chat):
+      let row = rows.row(for: chat)
+      IOSAgentRowView(row: row, actions: actions(for: row))
+    case let .inSetup(agent, machineId):
+      IOSAgentInSetupRow(agent: agent, serverId: machineId) { remove(agent, startedFrom: machineId) }
+    }
   }
 
   private func actions(for row: IOSAgentRow) -> IOSAgentRowActions {
@@ -98,6 +108,10 @@ struct IOSAgentsSheet: View {
     environment.archiveWorkspace(workspace)
     pinnedWorkspaceIDs.removeAll { $0 == workspace.id.uuidString }
     environment.workspaceSections.forget(workspace.id)
+  }
+
+  private func remove(_ agent: SandboxAgentInSetup, startedFrom machineId: String) {
+    Task { try? await environment.removeFailedSandbox(agent, startedFrom: machineId) }
   }
 
   private func archive(_ chat: ChatSession) {

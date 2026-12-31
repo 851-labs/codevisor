@@ -8,7 +8,7 @@ struct WorkspaceChildAgents {
   let store: SessionStore
   let commands: WorkspaceRowCommands
   let renameChat: @MainActor (ChatSession) -> Void
-  let reportArchiveError: @MainActor (String) -> Void
+  let report: @MainActor (ChildAgentAlert) -> Void
   @SidebarSelectionRef var selection: SidebarSelection?
   var revealRequest: SidebarRevealRequest?
 
@@ -17,7 +17,9 @@ struct WorkspaceChildAgents {
   }
 
   func children(of chat: ChatSession) -> [WorkspaceInspectorAgent] {
-    agents(environment.projectList.children(of: chat))
+    let started = environment.projectList.children(of: chat)
+    let inSetup = environment.machines.sandboxMachineProfiles.agentsInSetup(for: chat, besides: started)
+    return agents(started) + inSetup.map { setupRow($0, startedFrom: chat.serverId) }
   }
 
   func pill(for chat: ChatSession) -> ChildAgentsPillContent? {
@@ -31,13 +33,17 @@ struct WorkspaceChildAgents {
     switch agent.details.icon {
     case let .chat(session, _): store.isInProgress(session)
     case .workingTerminal: true
+    case .agentInSetup: agent.details.status == .settingUp
     case .workspace: false
     }
   }
 
   private func harnessId(_ agent: WorkspaceInspectorAgent) -> String? {
-    guard case let .chat(session, _) = agent.details.icon else { return nil }
-    return session.harnessId
+    switch agent.details.icon {
+    case let .chat(session, _): session.harnessId
+    case let .agentInSetup(harnessId): harnessId
+    case .workingTerminal, .workspace: nil
+    }
   }
 
   private func agents(_ chats: [ChatSession]) -> [WorkspaceInspectorAgent] {
@@ -94,6 +100,28 @@ struct WorkspaceChildAgents {
     }
   }
 
+  private func setupRow(_ agent: SandboxAgentInSetup, startedFrom machineId: String) -> WorkspaceInspectorAgent {
+    let details = WorkspaceRowDetails(
+      name: agent.title, subtitle: agent.detail, status: agent.hasFailed ? .failed : .settingUp,
+      showsStatusLabel: agent.hasFailed, icon: .agentInSetup(harnessId: agent.harnessId))
+    let removal = WorkspaceRowLifecycle.removable { remove(agent, startedFrom: machineId) }
+    return WorkspaceInspectorAgent(
+      id: agent.id, details: details, lifecycle: agent.hasFailed ? removal : .fixed, open: nil)
+  }
+
+  private func remove(_ agent: SandboxAgentInSetup, startedFrom machineId: String) {
+    Task {
+      do {
+        try await environment.removeFailedSandbox(agent, startedFrom: machineId)
+      } catch {
+        report(
+          ChildAgentAlert(
+            title: "Couldn’t remove agent",
+            message: "\(agent.title) couldn’t be removed. \(error.localizedDescription)"))
+      }
+    }
+  }
+
   private func open(_ item: SidebarWorkspaceListItem, showing chat: ChatSession) {
     let workspace = item.workspace
     revealRequest?.rowID = workspace.id
@@ -111,7 +139,10 @@ struct WorkspaceChildAgents {
       do {
         try await client.archiveAgent(id: chat.id)
       } catch {
-        reportArchiveError("\(chat.title) couldn’t be archived. \(error.localizedDescription)")
+        report(
+          ChildAgentAlert(
+            title: "Couldn’t archive agent",
+            message: "\(chat.title) couldn’t be archived. \(error.localizedDescription)"))
       }
     }
   }

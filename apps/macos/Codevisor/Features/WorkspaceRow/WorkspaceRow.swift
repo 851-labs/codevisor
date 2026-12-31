@@ -2,15 +2,14 @@ import SwiftUI
 
 struct WorkspaceRow: View {
   enum Style {
-    case sidebar(isSelected: Bool, isHovered: Bool)
-    case card(focusShape: UnevenRoundedRectangle)
+    case sidebar(isSelected: Bool, isHovered: Bool, onActivate: () -> Void)
+    case card(focusShape: UnevenRoundedRectangle, onActivate: (() -> Void)?)
   }
 
   let details: WorkspaceRowDetails
   let store: SessionStore?
   let lifecycle: WorkspaceRowLifecycle
   let style: Style
-  let onActivate: () -> Void
 
   static let trailingSpacing: CGFloat = 7
   static let horizontalInset: CGFloat = 10
@@ -26,11 +25,11 @@ struct WorkspaceRow: View {
   @ViewBuilder
   private var activationTarget: some View {
     switch style {
-    case let .sidebar(isSelected, isHovered):
+    case let .sidebar(isSelected, isHovered, onActivate):
       WorkspaceRowPressTarget(
         details: details, store: store, lifecycle: lifecycle, isSelected: isSelected, isHovered: isHovered,
         onActivate: onActivate)
-    case let .card(focusShape):
+    case let .card(focusShape, onActivate):
       WorkspaceRowButtonTarget(
         details: details, store: store, lifecycle: lifecycle, focusShape: focusShape, onActivate: onActivate)
     }
@@ -73,22 +72,37 @@ private struct WorkspaceRowButtonTarget: View {
   let store: SessionStore?
   let lifecycle: WorkspaceRowLifecycle
   let focusShape: UnevenRoundedRectangle
-  let onActivate: () -> Void
+  let onActivate: (() -> Void)?
 
   var body: some View {
-    Button(action: onActivate) {
-      HStack(spacing: WorkspaceRow.trailingSpacing) {
-        WorkspaceRowLabel(details: details, store: store, isArchived: lifecycle.isArchived)
-        WorkspaceRowProperties(details: details, isArchived: lifecycle.isArchived)
+    target
+      .accessibilityActions { WorkspaceRowAccessibilityActions(lifecycle: lifecycle) }
+  }
+
+  @ViewBuilder
+  private var target: some View {
+    if let onActivate {
+      Button(action: onActivate) {
+        content
+          .contentShape(Rectangle())
+          .contentShape(.focusEffect, focusShape)
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(WorkspaceInspectorCardShape.rowPadding)
-      .contentShape(Rectangle())
-      .contentShape(.focusEffect, focusShape)
+      .buttonStyle(.plain)
+      .accessibilityHint("Open \(details.title)")
+    } else {
+      content
+        .help(details.subtitle ?? "")
+        .accessibilityElement(children: .combine)
     }
-    .buttonStyle(.plain)
-    .accessibilityHint("Open \(details.title)")
-    .accessibilityActions { WorkspaceRowAccessibilityActions(lifecycle: lifecycle) }
+  }
+
+  private var content: some View {
+    HStack(spacing: WorkspaceRow.trailingSpacing) {
+      WorkspaceRowLabel(details: details, store: store, isArchived: lifecycle.isArchived)
+      WorkspaceRowProperties(details: details, isArchived: lifecycle.isArchived)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(WorkspaceInspectorCardShape.rowPadding)
   }
 }
 

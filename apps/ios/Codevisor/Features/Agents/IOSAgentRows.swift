@@ -2,7 +2,7 @@ import CodevisorCore
 import CodevisorUI
 import Foundation
 
-struct IOSAgentRow: Identifiable {
+struct IOSAgentRow {
   enum Subject {
     case bot
     case workspace(Workspace)
@@ -12,8 +12,6 @@ struct IOSAgentRow: Identifiable {
   let chat: ChatSession
   let details: HomeSidebarRowDetails
   let subject: Subject
-
-  var id: UUID { chat.id }
 }
 
 @MainActor
@@ -22,9 +20,8 @@ struct IOSAgentRows {
   let gitLookups: SidebarGitLookups
   let rowDetails: [SidebarRowDetail]
 
-  func rows(for chats: [ChatSession]) -> [IOSAgentRow] {
-    let statuses = HomeSidebarStatusSource(environment: environment)
-    return chats.map { row(for: $0, status: statuses.status(of: $0)) }
+  func row(for chat: ChatSession) -> IOSAgentRow {
+    row(for: chat, status: HomeSidebarStatusSource(environment: environment).status(of: chat))
   }
 
   private var builder: HomeSidebarContentBuilder {

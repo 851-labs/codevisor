@@ -27,7 +27,7 @@ export const placeWorkspace = async (
     cloned ?? idOf(await reach.invoke("codevisor.projects.create_scratch", {}), "projectId")
   if (sandbox.workspaceId !== undefined && (!sandbox.replacingDevice || sandbox.restoreFrom))
     return { remoteProjectId, workspaceId: sandbox.workspaceId }
-  if (sandbox.defersWorkspace === true) return { remoteProjectId }
+  if (sandbox.defersWorkspace && !sandbox.workspaceId) return { remoteProjectId }
 
   const workspaceId = sandbox.workspaceId ?? newId()
   await reach.invoke("codevisor.workspaces.upsert", {

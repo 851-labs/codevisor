@@ -4,13 +4,17 @@ struct WorkspaceInspectorAgent: Identifiable {
   let id: UUID
   let details: WorkspaceRowDetails
   let lifecycle: WorkspaceRowLifecycle
-  let open: () -> Void
+  let open: (() -> Void)?
 
   func closing(with dismiss: @escaping () -> Void) -> WorkspaceInspectorAgent {
-    WorkspaceInspectorAgent(id: id, details: details, lifecycle: dismissing(lifecycle, with: dismiss)) {
-      open()
-      dismiss()
+    let openThenDismiss = open.map { open in
+      {
+        open()
+        dismiss()
+      }
     }
+    return WorkspaceInspectorAgent(
+      id: id, details: details, lifecycle: dismissing(lifecycle, with: dismiss), open: openThenDismiss)
   }
 
   private func dismissing(
@@ -18,7 +22,7 @@ struct WorkspaceInspectorAgent: Identifiable {
   ) -> WorkspaceRowLifecycle {
     switch lifecycle {
     case let .active(actions): .active(actions.renaming(after: dismiss))
-    case .fixed, .archived: lifecycle
+    case .fixed, .removable, .archived: lifecycle
     }
   }
 }

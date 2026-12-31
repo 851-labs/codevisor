@@ -12,7 +12,7 @@ struct IOSComposerAccessoryStack<ScrollControls: View>: View {
   let maximumTodoHeight: CGFloat
   let glassNamespace: Namespace.ID
   let holdsQueueEntrance: Bool
-  let agents: [ChatSession]
+  let agents: [IOSChatAgent]
   let showsReconnect: Bool
   @ViewBuilder let scrollControls: () -> ScrollControls
   @State private var isPresentingQueue = false
