@@ -64,7 +64,7 @@ export async function nativeLibrary({ cwd, repo, output, ghostty, net, quickjs }
   return library
 }
 
-function sqliteSources(repo) {
+export function sqliteSources(repo) {
   const db = createRequire(join(repo, "packages/db/package.json"))
   const root = dirname(db.resolve("better-sqlite3/package.json"))
   const defines = readFileSync(join(root, "deps/defines.gypi"), "utf8")
@@ -98,7 +98,7 @@ function archived(output, objects) {
   })
 }
 
-async function kept(folder, build) {
+export async function kept(folder, build) {
   if (existsSync(folder)) return folder
   mkdirSync(dirname(folder), { recursive: true })
   const staging = mkdtempSync(`${folder}-`)
@@ -111,7 +111,7 @@ async function kept(folder, build) {
   return folder
 }
 
-function keyOf(...parts) {
+export function keyOf(...parts) {
   const hash = createHash("sha256")
   for (const part of parts) hash.update(part)
   return hash.digest("hex").slice(0, 16)

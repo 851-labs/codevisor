@@ -1,4 +1,3 @@
-#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -25,17 +24,17 @@ typedef struct {
 } Telling;
 
 static Telling tellings[REMEMBERED];
-static pthread_mutex_t telling = PTHREAD_MUTEX_INITIALIZER;
 
 static bool told_lately(const char *text) {
   uint32_t mark = 2166136261u;
   for (const char *letter = text; *letter; letter++) mark = (mark ^ (uint8_t)*letter) * 16777619u;
   time_t now = time(NULL);
-  pthread_mutex_lock(&telling);
+  sqlite3_mutex *telling = sqlite3_mutex_alloc(SQLITE_MUTEX_STATIC_APP1);
+  sqlite3_mutex_enter(telling);
   Telling *last = &tellings[mark % REMEMBERED];
   bool is_repeat = last->mark == mark && now - last->told < QUIET_SECONDS;
   if (!is_repeat) *last = (Telling){mark, now};
-  pthread_mutex_unlock(&telling);
+  sqlite3_mutex_leave(telling);
   return is_repeat;
 }
 

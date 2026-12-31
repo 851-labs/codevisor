@@ -34,7 +34,8 @@ function buildPrograms(options) {
 function buildProgram(name, isRelease) {
   const entry = PROGRAMS[name]
   if (entry === undefined) throw new Error(`Unknown program ${name}`)
-  const file = join(output, "bin", isRelease ? name : `${name}-dev`)
+  const program = isRelease ? name : `${name}-dev`
+  const file = join(output, "bin", process.platform === "win32" ? `${program}.exe` : program)
   blood(["build", entry, ...(isRelease ? [] : ["--dev"]), "-o", file])
 }
 
@@ -53,6 +54,10 @@ function run(words, spoken) {
 }
 
 async function nativeEnvironment() {
+  if (process.platform === "win32") {
+    const { windowsEnvironment } = await import("./native/windows/library.mjs")
+    return windowsEnvironment(repo, output, blooded)
+  }
   const { nativeLibrary } = await import("./native/library.mjs")
   const ghostty = await ghosttyLibrary(repo, output)
   const net = netLibrary(repo, output)

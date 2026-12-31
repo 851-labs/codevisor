@@ -49,6 +49,13 @@ Development builds come from Blood's `--dev` mode. They start faster and trap wi
 it needs Git, the repo's Node version and the x64 Visual C++ runtime. The Windows source
 check runs separately from packaging the TypeScript server.
 
+For Windows x64 native tests and `node dev.mjs programs codevisor-desk`, use an x64
+Visual Studio developer shell with the Windows SDK, LLVM (clang, llvm-lib and lld-link),
+the pinned Rust toolchain and installed workspace dependencies. Ghostty uses Zig's
+Windows MSVC target. The database conformance kit talks to the desk over standard
+input and output on Windows. The full server and runner still need Unix services ported
+before they can link. Keep packaging the TypeScript runtime on Windows.
+
 The first build needs a few more things. Each is kept in `tmp/blood-server` and built again only when
 what it's made from changes:
 

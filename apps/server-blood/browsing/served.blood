@@ -10,8 +10,8 @@ priv const POSITION_MARK: str = r":\d+(?::\d+)?$"
 
 fn serve_file(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     let expanded = asked_file(app, request)?
-    let base: str = if expanded.starts_with("/") { "/" } else { chat_folder(app, request)? }
-    let file = found_file(server.files.resolved(base, expanded))?
+    let path = if server.files.is_absolute(expanded) { expanded.clone() } else { server.files.join(chat_folder(app, request)?, expanded) }
+    let file = found_file(path)?
     let mime = server.files.mime_type_of(file.path)
     if request.method == "GET" && request.said("preview") == "1" {
         return send_picture(preview_of(app, file.path, mime, "${file.path}:${file.info.size}:${shown_ms(file.info.modified_ms)}")?, FRESH)

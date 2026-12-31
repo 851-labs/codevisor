@@ -6,7 +6,7 @@ import { join, resolve } from "node:path"
 const here = import.meta.dirname
 const repo = resolve(here, "../..")
 const programs = join(repo, "tmp/blood-server/bin")
-const vitest = join(here, "node_modules/.bin/vitest")
+const vitest = join(here, "node_modules/vitest/vitest.mjs")
 
 const KITS = {
   app: { folder: "apps/server", config: "app", only: "../server-conformance/app/" },
@@ -37,7 +37,7 @@ function vitestKit({ folder, config, only }, options) {
   const names = options.filter((option, at) => !isFlag(options, at))
   const files = names.length > 0 ? names.map((name) => fileFor(only, name)) : [only]
   const settings = ["run", "--config", join(here, config, "vitest.config.mjs")]
-  return start(vitest, [...settings, ...files, ...flags], join(repo, folder))
+  return start(process.execPath, [vitest, ...settings, ...files, ...flags], join(repo, folder))
 }
 
 function runnerKit(names) {
@@ -67,7 +67,7 @@ function start(command, words, cwd) {
 function environment() {
   const chosen = Object.entries(PROGRAMS).map(([variable, file]) => [
     variable,
-    process.env[variable] ?? join(programs, `${file}-dev`)
+    process.env[variable] ?? join(programs, `${file}-dev${process.platform === "win32" ? ".exe" : ""}`)
   ])
   return { ...process.env, ...Object.fromEntries(chosen) }
 }

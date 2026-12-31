@@ -1,0 +1,49 @@
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdint.h>
+#include <stdlib.h>
+
+static wchar_t *wide_path(const char *path) {
+  int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+  if (!count) return NULL;
+  wchar_t *wide = malloc((size_t)count * sizeof(*wide));
+  if (wide && !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, count)) {
+    free(wide);
+    return NULL;
+  }
+  return wide;
+}
+
+static uint64_t space(const char *path, ULARGE_INTEGER *available, ULARGE_INTEGER *total) {
+  wchar_t *folder = wide_path(path);
+  if (!folder) return 0;
+  BOOL found = GetDiskFreeSpaceExW(folder, available, total, NULL);
+  free(folder);
+  if (!found) return 0;
+  return available ? available->QuadPart : total->QuadPart;
+}
+
+uint64_t codevisor_disk_free_bytes(const char *path) {
+  ULARGE_INTEGER available;
+  return space(path, &available, NULL);
+}
+
+uint64_t codevisor_disk_total_bytes(const char *path) {
+  ULARGE_INTEGER total;
+  return space(path, NULL, &total);
+}
+
+uint64_t codevisor_disk_inode(const char *path) {
+  wchar_t *wide = wide_path(path);
+  if (!wide) return 0;
+  HANDLE file = CreateFileW(wide, FILE_READ_ATTRIBUTES,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+      OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+  free(wide);
+  if (file == INVALID_HANDLE_VALUE) return 0;
+  BY_HANDLE_FILE_INFORMATION info;
+  BOOL found = GetFileInformationByHandle(file, &info);
+  CloseHandle(file);
+  if (!found) return 0;
+  return ((uint64_t)info.nFileIndexHigh << 32) | info.nFileIndexLow;
+}

@@ -15,8 +15,8 @@ fn document_reply(app: server.app.App, request: server.http.Request, mut connect
 
 priv fn document_path(app: server.app.App, request: server.http.Request) -> str fails { server.http.Refused } {
     let expanded = expanded_home(app, request.said("path"))
-    if !expanded.starts_with("/") { fail server.http.coded(400, "Choose an absolute file path.", "invalid_path") }
-    std.path.normalize(expanded)
+    if !server.files.is_absolute(expanded) { fail server.http.coded(400, "Choose an absolute file path.", "invalid_path") }
+    server.files.normalized(expanded)
 }
 
 priv fn search(request: server.http.Request, mut connection: server.http.Connection, path: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {

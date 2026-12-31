@@ -168,7 +168,7 @@ priv fn bot_of(mut db: server.db.Database, row: server.values.Value) -> server.v
 }
 
 priv fn bot_project(row: server.values.Value, root: str) -> server.values.Value {
-    server.db.shown(row, "project_id folder_name branch").with_text("path", "$root/${row.said("folder_name")}")
+    server.db.shown(row, "project_id folder_name branch").with_text("path", server.files.join(root, row.said("folder_name")))
 }
 
 priv fn mascot_of(row: server.values.Value) -> server.values.Value { server.db.shown(row, MASCOT_COLUMNS) }

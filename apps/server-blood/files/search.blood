@@ -22,7 +22,7 @@ pub fn search_files(
     if needle == "" { return found }
 
     let pending = std.VecDeque.new<Pending>()
-    pending.push_back(Pending { path: std.path.normalize(root), relative: "" })
+    pending.push_back(Pending { path: normalized(root), relative: "" })
     let visited: u64 = 0
     while pending.pop_front() is .Some(folder) {
         if is_cancelled() { fail aborted() }

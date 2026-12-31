@@ -2,16 +2,23 @@ import { spawn, execFileSync } from "node:child_process"
 import { closeSync, mkdtempSync, openSync, readSync, rmSync, writeSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
+import { WindowsPipe } from "./windows-pipe.mjs"
 
 const HEADER_BYTES = 4
 
 export class Desk {
-  #folder = mkdtempSync(join(process.env.BLOOD_KIT_SCRATCH ?? tmpdir(), "desk-"))
+  #folder
   #requests
   #replies
   #child
+  #pipe
 
   constructor(database, serverId) {
+    if (process.platform === "win32") {
+      this.#pipe = new WindowsPipe(deskBinary(), database, serverId)
+      return
+    }
+    this.#folder = mkdtempSync(join(process.env.BLOOD_KIT_SCRATCH ?? tmpdir(), "desk-"))
     const requests = join(this.#folder, "requests")
     const replies = join(this.#folder, "replies")
     execFileSync("/usr/bin/mkfifo", [requests, replies])
@@ -44,6 +51,7 @@ export class Desk {
   }
 
   close() {
+    if (this.#pipe) return this.#pipe.close()
     if (this.#requests === undefined) return
     closeSync(this.#requests)
     closeSync(this.#replies)
@@ -55,10 +63,12 @@ export class Desk {
     const header = Buffer.alloc(HEADER_BYTES)
     header.writeUInt32BE(body.length)
     const message = Buffer.concat([header, body])
+    if (this.#pipe) return this.#pipe.write(message)
     for (let at = 0; at < message.length;) at += writeSync(this.#requests, message, at)
   }
 
   #read(length) {
+    if (this.#pipe) return this.#pipe.read(length)
     const bytes = Buffer.alloc(length)
     for (let at = 0; at < length;) {
       const count = readSync(this.#replies, bytes, at, length - at, null)
