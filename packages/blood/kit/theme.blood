@@ -380,6 +380,8 @@ pub fn Theme.palette(t: Theme, look: ui.Look) -> Palette {
     let own = if dark { t.dark } else { t.light }
     let other = if dark { t.light } else { t.dark }
     let c = look.colors
+    // System accent colors suit controls. Fine strokes of code need more ink.
+    let share: f32 = if dark { 0.35 } else { 0.34 }
     let full = color(own.foreground, ui.Color.from_rgb(if dark { 0xFFFFFF } else { 0x000000 }, 1.0))
     let content = color(own.content_background, c.text_background)
     let has_custom_base = own.has_custom_base()
@@ -457,7 +459,11 @@ pub fn Theme.palette(t: Theme, look: ui.Look) -> Palette {
                 function: ui.Color.from_rgb(k.function, 1.0), comment: ui.Color.from_rgb(k.comment, 1.0)
             }
             .None => SyntaxColors {
-                keyword: pink, string: red, number: blue, type_name: cyan, function: purple
+                keyword: ui.Color.mix_srgb(pink, full, share)
+                string: ui.Color.mix_srgb(red, full, share)
+                number: ui.Color.mix_srgb(blue, full, share)
+                type_name: ui.Color.mix_srgb(cyan, full, if dark { 0.28 } else { 0.50 })
+                function: ui.Color.mix_srgb(purple, full, share)
                 comment: ui.Color.over_srgb(content, full, if dark { 0.55 } else { 0.5 })
             }
         }

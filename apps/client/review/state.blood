@@ -176,6 +176,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(s.rows.focus_id())
             s.comments.retain { old => old.at != c.at }
             if !c.body.is_empty() { s.comments.push(move c) }
+            let heights = s.heights(s.rows.count())
+            s.rows.set_layout(move heights, { i => .Some(i) })
+            if row < s.rows.count() { s.rows.reveal(row, cmds.now(), HEADER_HEIGHT) }
         }
         .Cancel => { s.draft = .None; cmds.focus(s.rows.focus_id()) }
     }

@@ -1,7 +1,7 @@
 namespace client.review
 
 const HEADER_HEIGHT: f32 = 40.0
-priv const ROW_HEIGHT: f32 = kit.cells.CODE_LINE_HEIGHT
+const ROW_HEIGHT: f32 = kit.cells.CODE_LINE_HEIGHT
 @derive(Copy) struct Counts { added: u64 = 0, removed: u64 = 0 }
 struct File {
     start: u64, folder: str, name: str, counts: Counts, digits: u64
@@ -58,7 +58,21 @@ fn State.index(mut s: State) {
     s.rows.set_layout(s.heights(n), { _ => .None })
 }
 priv fn State.heights(s: State, n: u64) -> kit.list.Heights {
-    .Sections { h: ROW_HEIGHT, count: n, extra: HEADER_HEIGHT - ROW_HEIGHT, headers: [f.start for f in s.files] }
+    let headers = [f.start for f in s.files]
+    if !s.comments.is_empty() && s.load is .Ready(files) {
+        for b in s.blocks {
+            let .Code(j) = b.kind else { continue }
+            let f = files[b.file]
+            let .Text(hunks) = f.patch else { continue }
+            for c in s.comments {
+                if c.at.file.path != f.path || c.at.file.fingerprint != f.fingerprint { continue }
+                let i = offset_of(hunks[j], c.at.line, s.layout) ?? continue
+                if !headers.contains(b.start + i) { headers.push(b.start + i) }
+            }
+        }
+        headers.sort_by({ a, b => a.cmp(b) })
+    }
+    .Sections { h: ROW_HEIGHT, count: n, extra: HEADER_HEIGHT - ROW_HEIGHT, headers }
 }
 fn State.expand(mut s: State, row: u64, now: u64) {
     let before = s.rows.count()
@@ -73,4 +87,20 @@ fn State.expand(mut s: State, row: u64, now: u64) {
         progress, start_height: 0.0, is_flat: true
     }
     s.rows.set_layout_animated(s.heights(n), [expansion], .None, now, { _ => .None })
+}
+
+priv fn offset_of(h: client.workspaces.Hunk, side: Side, layout: Layout) -> Option<u64> {
+    match h.body {
+        .Context(lines) => if side is .After(n) && n >= h.new && n - h.new < lines.len() {
+            return .Some(n - h.new)
+        }
+        .Replace { removed, added } => match side {
+            .Before(n) => if n >= h.old && n - h.old < removed.len() { return .Some(n - h.old) }
+            .After(n) => if n >= h.new && n - h.new < added.len() {
+                let from = if layout is .Split { 0 } else { removed.len() }
+                return .Some(from + (n - h.new))
+            }
+        }
+    }
+    .None
 }

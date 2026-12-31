@@ -19,8 +19,10 @@ priv fn State.tool(
 }
 priv fn counts(c: Counts, p: kit.Palette, mut v: ui.View<Msg>) {
     let font = p.font(.Subheadline)
-    if c.added > 0 { v.text("plus", "+${c.added}", v.style(ui.Style { font, color: .Some(p.green) })) }
-    if c.removed > 0 { v.text("minus", "−${c.removed}", v.style(ui.Style { font, color: .Some(p.red) })) }
+    let plus = kit.Tone.Success.text_color(p)
+    let minus = kit.Tone.Error.text_color(p)
+    if c.added > 0 { v.text("plus", "+${c.added}", v.style(ui.Style { font, color: .Some(plus) })) }
+    if c.removed > 0 { v.text("minus", "−${c.removed}", v.style(ui.Style { font, color: .Some(minus) })) }
 }
 priv fn space(mut v: ui.View<Msg>) {
     let g = v.open_stack("space", ui.Box { w: .Fill })
@@ -173,8 +175,8 @@ priv fn State.draw_row(
             let pair = lines_at(h, r.row - b.start, s.layout)
             let w = if s.layout is .Split { r.w / 2.0 } else { r.w }
             let digits = s.files[b.file].digits
-            let old = Cell { rect: ui.Rect.new(0.0, 0.0, w, r.h), pair, digits, mark: .Deleted }
-            let new = Cell { rect: ui.Rect.new(r.w - w, 0.0, w, r.h), pair, digits, mark: .Added }
+            let old = Cell { rect: ui.Rect.new(0.0, 0.0, w, ROW_HEIGHT), pair, digits, mark: .Deleted }
+            let new = Cell { rect: ui.Rect.new(r.w - w, 0.0, w, ROW_HEIGHT), pair, digits, mark: .Added }
             match h.body {
                 .Context(words) => {
                     let line = words[r.row - b.start]
@@ -244,12 +246,19 @@ priv fn State.cell(
             }
         }
         kit.cells.paint_code(mut v, line, spans, seen, area, p)
-        let side: Side = if mark is .Deleted { .Before(pair.before ?? 0) } else { .After(pair.after ?? 0) }
-        for c in s.comments {
-            if c.at.line == side && c.at.file == revision(f) {
-                let note = ui.Rect.new(rect.w * 0.55, 0.0, rect.w * 0.45, rect.h)
-                kit.place_text(mut v, "comment", c.body, note, p.font(.Body), p.blue)
-            }
+    }
+    if s.comments.is_empty() { return }
+    let side: Side = if mark is .Deleted { .Before(pair.before ?? 0) } else { .After(pair.after ?? 0) }
+    if mark is .None && s.layout is .Split && rect.x == 0.0 { return }
+    for c in s.comments {
+        if c.at.line != side || c.at.file != revision(f) { continue }
+        let note = ui.Rect.new(rect.x + kit.SPACE_M, ROW_HEIGHT, rect.w - kit.SPACE_L, ROW_HEIGHT)
+        let id = if rect.x > 0.0 { "new-note" } else { "old-note" }
+        kit.place_styled(mut v, id, note, ui.Style { clip_children: true }) { mut v =>
+            let icon = client.icons.Icon.Comment.symbol()
+            kit.draw_icon(mut v, "icon", icon, kit.IconStyle { x: 9.0, pt: 12.0, color: p.blue }, p)
+            let at = ui.Rect.new(24.0, 0.0, std.num.max(1.0, note.w - 24.0), ROW_HEIGHT)
+            kit.place_text(mut v, "comment", c.body, at, p.font(.Body), p.label)
         }
     }
 }

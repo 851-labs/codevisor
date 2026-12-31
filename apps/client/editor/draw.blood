@@ -150,7 +150,7 @@ priv fn State.draw_line(
             let b = left + run.x_of(m.hi - start)
             if b <= a { continue }
             let at = ui.Rect.new(a, y + 1.0, b - a, h - 2.0)
-            let _ = v.paint_rect(ui.PaintRect { at, fill: p.find_highlight, radius: 3.0 })
+            let _ = v.paint_rect(ui.PaintRect { at, fill: p.find_highlight.scale_alpha(0.32), radius: 3.0 })
         }
     }
     for c in s.carets {
