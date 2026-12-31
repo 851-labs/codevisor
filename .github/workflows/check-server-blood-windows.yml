@@ -53,6 +53,10 @@ jobs:
           node apps/server-conformance/run.mjs sandbox confinement.test.ts code-executor.test.ts
       - name: Exercise a terminal and restart the runner
         run: node apps/server-conformance/run.mjs runner windows
+      - name: Compare Codex chats with the TypeScript runner
+        run: |
+          node scripts/build-windows-helpers.mjs
+          node apps/server-conformance/run.mjs runner codex-chats codex-questions codex-work
       - name: Compare local Git operations with the TypeScript runner
         env:
           GIT_ALLOW_PROTOCOL: file

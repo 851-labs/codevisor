@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url"
 import { Effect } from "effect"
 
 import { startBloodRunner, startNodeRunner } from "./blood-runner.mjs"
+import { windowsAgents } from "./windows-agents.mjs"
 
 const patience = 20_000
 const scenarioLimit = 30_000
@@ -52,6 +53,15 @@ const program = (path, lines) => {
   fs.writeFileSync(path, `${lines.join("\n")}\n`, { mode: 0o755 })
 }
 
+const unixAgents = (bin, names, fake) => {
+  for (const name of names) {
+    program(join(bin, name), ["#!/bin/sh", `exec "${process.execPath}" "${fake}" "$@"`])
+  }
+  const shell = join(bin, "shell")
+  program(shell, ["#!/bin/sh", "exec /usr/bin/env"])
+  return { PATH: `${bin}:/usr/bin:/bin`, SHELL: shell }
+}
+
 const makeHome = (base, harness, script) => {
   const home = join(base, "home")
   const bin = join(base, "bin")
@@ -59,16 +69,16 @@ const makeHome = (base, harness, script) => {
   for (const path of [home, bin, folder]) fs.mkdirSync(path)
   const protocol = protocolOf(harness)
   const fake = fileURLToPath(new URL(`./fake-${protocol}.mjs`, import.meta.url))
-  for (const name of programsOf(harness, script)) {
-    program(join(bin, name), ["#!/bin/sh", `exec "${process.execPath}" "${fake}" "$@"`])
-  }
+  const names = programsOf(harness, script)
+  const agents =
+    process.platform === "win32"
+      ? windowsAgents(bin, names, fake, home, folder)
+      : unixAgents(bin, names, fake)
   writeInto(base, script.files)
-  program(join(bin, "shell"), ["#!/bin/sh", "exec /usr/bin/env"])
   fs.writeFileSync(join(base, "script.json"), JSON.stringify(script))
   const env = {
-    PATH: `${bin}:/usr/bin:/bin`,
+    ...agents,
     HOME: home,
-    SHELL: join(bin, "shell"),
     HIDDEN: "shown",
     OPENAI_API_KEY: "key",
     CODEVISOR_DATA_DIR: join(base, "data"),
@@ -169,7 +179,7 @@ const openSide = (name, harness, script) => {
     close: async () => {
       runner.close()
       await runner.process.exited
-      fs.rmSync(base, { recursive: true, force: true })
+      await fs.promises.rm(base, { recursive: true, force: true, maxRetries: 5 })
     }
   }
   return side
@@ -181,6 +191,7 @@ const plain = (side, value) =>
       .replaceAll(gatewayFile, "<gateway>")
       .replaceAll(profileFolder, "<profile>")
       .replaceAll(quitUnheard, "ACP connection closed")
+      .replaceAll(JSON.stringify(side.base).slice(1, -1), "<base>")
       .replaceAll(side.base, "<base>")
       .replaceAll(uuid, "<id>")
       .replaceAll(messageId, "<message>")

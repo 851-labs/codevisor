@@ -62,7 +62,8 @@ const startRunner = (command, options) => {
     ...hooks,
     connect: () => {
       const pipes = process.platform === "win32" && program === process.env.CODEVISOR_BLOOD_RUNNER
-      const stdio = pipes ? ["pipe", "pipe", "inherit"] : ["ignore", "inherit", "inherit", "pipe"]
+      const channel = process.platform === "win32" ? "overlapped" : "pipe"
+      const stdio = pipes ? ["pipe", "pipe", "inherit"] : ["ignore", "inherit", "inherit", channel]
       const child = spawn(program, args, { env, stdio })
       started.child = child
       started.exited = new Promise((resolve) => child.once("exit", resolve))
