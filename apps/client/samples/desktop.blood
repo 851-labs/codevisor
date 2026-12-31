@@ -1,0 +1,6 @@
+namespace client.samples
+
+/// Tests exercise requests without putting anything on the person's desktop.
+pub layer Desktop: client.workspaces.Desktop {
+    fn publish(event: client.workspaces.DesktopEvent) {}
+}
