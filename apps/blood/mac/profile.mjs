@@ -11,6 +11,7 @@ const initialProfiles = new Map([
   ["plugin-consent", {}],
   ["sidebar-selection", {}],
   ["sidebar-sync", {}],
+  ["lan-preference", {}],
   ["project-defaults", {}],
   ["model-defaults", {}],
   ["general-preferences", generalDefaults],
@@ -54,7 +55,8 @@ export function localProfile(home, name) {
       publish(storage, previous, next + "\n")
     }
 
-    if (name === "sidebar-sync") return { profile, save, acquire: () => acquire(storage) }
+    if (name === "sidebar-sync" || name === "lan-preference")
+      return { profile, save, acquire: () => acquire(storage) }
     return { profile, save }
   }
 }
@@ -220,7 +222,7 @@ const inUse = new Set()
 function acquire(storage) {
   storage.current(true)
   const path = storage.path + ".lock"
-  if (inUse.has(path)) throw new Error("Sidebar is busy")
+  if (inUse.has(path)) throw new Error("Blood preference is busy")
   const file = fs.openSync(path, readFlags | constants.O_CREAT | exclusiveLock, fileMode)
   try {
     const stamp = fs.fstatSync(file, stat)

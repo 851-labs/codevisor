@@ -1,0 +1,77 @@
+namespace codevisor
+
+priv fn network_settings(blocked: bool) -> State {
+    let s = State {}
+    s.settings.visible = true
+    s.settings.history.current = .Machines
+    s.settings.server.connected = true
+    s.settings.server.target = .Machines
+    s.navigation.connection = "interactive"
+    s.navigation.settings_write = true
+    let button = PageButton { id: 1, title: "Turn Off", writing: true, confirm: "Turn off direct connections?" }
+    let rows: Vec<PageRow> = [PageRow { title: "Connect over LAN", symbol: "", checked: .Some(true), actions: [move button] }]
+    if blocked {
+        rows.push(PageRow { title: "Local Network", symbol: "", network_privacy: true, detail: "Turn on node in System Settings." })
+    }
+    install_settings_panel(mut s.settings, SettingsPanel {
+        tab: "machines", title: "Machines", token: "lan", watch_ms: 10000
+        groups: [PageGroup { title: "Network", rows: move rows }]
+    })
+    move s
+}
+
+priv fn network_privacy_control(scene: ui.Scene<Msg>) -> ui.Id {
+    for id in scene.slab.v.decl.id {
+        let .Some(node) = scene.a11y.node(id) else { continue }
+        if node.role != .Button { continue }
+        let start = node.label_at.to_u64()
+        let bytes = scene.a11y.curr.name_bytes()
+        if (std.bytes.to_str(bytes[start..(start + node.label_len.to_u64())]) ?? "") == "Open System Settings" { return id }
+    }
+    ui.Id.none()
+}
+
+test "blocked local network Settings offers a Mac permission shortcut without writing any server setting" {
+    for width in [670.0f32, 904.0f32] {
+        let s = network_settings(true)
+        let scene = ui.Scene.new<Msg>(width, 650.0)
+        settings_nav_render(s, mut scene)
+        let button = network_privacy_control(scene)
+        assert button.is_none() != std.os.macos()
+        if !button.is_none() {
+            settings_nav_input(mut s, mut scene, .Activate { id: button })
+            assert s.settings.permission == 5
+        }
+        assert !profile_queued(s) && !s.settings.server.queued && s.settings.server.flow.request.is_empty()
+    }
+}
+
+test "local network permission cannot open from other panels or inactive machines" {
+    for reason in ["allowed", "preview", "read-only", "other tab", "unavailable", "target"] {
+        let s = network_settings(reason != "allowed")
+        if reason == "preview" { s.demonstration = true }
+        if reason == "read-only" { s.navigation.connection = "read-only" }
+        if reason == "other tab" { s.settings.history.current = .General }
+        if reason == "unavailable" { s.settings.server.connected = false }
+        if reason == "target" { s.settings.server.target = .Skills }
+        let _ = settings_on(mut s, .Settings { action: .Permission { index: 5 } }, ui.Cmds.new<Msg>())
+        assert !network_help(s) && s.settings.permission == 0
+    }
+}
+
+test "LAN Settings requires confirmation for a preference change and restores the switch on cancel" {
+    let s = network_settings(false)
+    let scene = ui.Scene.new<Msg>(820.0, 650.0)
+    settings_nav_render(s, mut scene)
+    let id = s.settings.server.flow.generation
+    run_panel_button(mut s, id, 1, false)
+    assert s.settings.server.flow.ask is .Some && !s.settings.server.queued
+    settings_nav_render(s, mut scene)
+    settings_nav_input(mut s, mut scene, .Key { key: .Escape })
+    assert s.settings.server.flow.ask is .None && !s.settings.server.queued
+    let .Some(page) = s.settings.server.flow.page else { assert false; return }
+    assert page.groups[0].rows[0].checked == .Some(true)
+    run_panel_button(mut s, id, 1, false)
+    run_panel_button(mut s, id, 1, true)
+    assert s.settings.server.flow.writing && s.settings.server.flow.request.contains("lan")
+}

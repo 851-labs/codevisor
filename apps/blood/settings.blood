@@ -333,8 +333,9 @@ fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
         .Notice { command } => if notice_page(s) { queue_notice(mut s.settings, command) }
         .Login { target } => queue_login_item(mut s, target)
         .Permission { index } => {
-            if settings_can_open_permissions(s) && index >= 1 && index <= 4 &&
-                (s.settings.history.current == .General || (s.settings.history.current == .Notifications && index == 4)) {
+            let tab = s.settings.history.current
+            if settings_can_open_permissions(s) && ((tab == .General && index >= 1 && index <= 4) ||
+                (tab == .Notifications && index == 4) || (tab == .Machines && index == 5 && network_help(s))) {
                 s.settings.permission = index
             }
         }

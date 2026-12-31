@@ -1,9 +1,9 @@
-import { hash, randomUUID } from "node:crypto"
+import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
 import { isUuid } from "../../packages/db/src/ids.ts"
 import { latestSyncTimestamp, nextSyncTimestamp } from "../../packages/sync/src/entries.ts"
-import { isProfileRecord } from "./local-profile.mjs"
+import { isProfileRecord, localMachineKey } from "./local-profile.mjs"
 import { validId } from "./records.mjs"
 
 const device = "blood-" + randomUUID()
@@ -14,15 +14,9 @@ function check(test) {
   if (!test) throw new Error("Sidebar information changed")
 }
 
-function scope(info) {
-  check(info?.kind === "local" && validId(info.id) && validId(info.machineId))
-  check(info.cloudDeviceId == null || validId(info.cloudDeviceId))
-  return hash("sha256", JSON.stringify([info.id, info.machineId, info.cloudDeviceId]))
-}
-
 export function layoutChoice(repo, info) {
   const read = repo("sidebar-sync")
-  const owner = scope(info)
+  const owner = localMachineKey(info)
 
   function load() {
     const { profile, save } = read()
@@ -41,7 +35,7 @@ export function layoutChoice(repo, info) {
     return { enabled, choose }
   }
   async function verify(get) {
-    check(scope(await get("info")) === owner)
+    check(localMachineKey(await get("info")) === owner)
   }
   function acquire() {
     return read().acquire()

@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util"
 import { plainText } from "./question-fields.mjs"
 import { timestamp, validId } from "./records.mjs"
 import { editMachine, machineIcon } from "./settings-machine-editor.mjs"
+import { savedNetworkGroup } from "./settings-network.mjs"
 
 const remotePageSize = 198
 const changed = "The machine list changed. Refresh Machines and try again."
@@ -15,7 +16,7 @@ const platforms = new Map([
   ["freebsd", "FreeBSD"]
 ])
 
-export async function machinesPanel({ get, write, info, refresh, cloud }) {
+export async function machinesPanel({ get, write, info, refresh, cloud, network }) {
   const server = { id: info?.id, machineId: info?.machineId, cloudDeviceId: info?.cloudDeviceId }
   const interactive = typeof write === "function"
   const canEdit = interactive && typeof cloud === "function" && validId(server.cloudDeviceId)
@@ -31,9 +32,15 @@ export async function machinesPanel({ get, write, info, refresh, cloud }) {
     return roster(result, server)
   }
 
+  async function overview(snapshot) {
+    const value = snapshot ?? (await read())
+    if (interactive && network) value.network = await network.status(get)
+    return value
+  }
+
   async function reload() {
     try {
-      return list(await read())
+      return list(await overview())
     } catch {
       return {
         title: "Machines",
@@ -56,7 +63,12 @@ export async function machinesPanel({ get, write, info, refresh, cloud }) {
     const remote = { title: "Codevisor Cloud", rows: remotes.slice(offset, more).map(row) }
     if (!remotes.length) remote.note = "No other machines are listed."
     groups.push(remote)
-    if (!offset) groups.push(networkGroup(interactive, setLAN, networkNote, info.platform))
+    if (!offset)
+      groups.push(
+        snapshot.network
+          ? savedNetworkGroup(snapshot.network, saveNetwork)
+          : networkGroup(interactive, setLAN, networkNote, info.platform)
+      )
     if (more < remotes.length) {
       actions.push({ title: "More", run: () => list(snapshot, more, networkNote) })
     }
@@ -66,7 +78,7 @@ export async function machinesPanel({ get, write, info, refresh, cloud }) {
     if (offset) page.back = () => list(snapshot, offset - remotePageSize, networkNote)
     else
       page.observe = async () => {
-        const next = await read()
+        const next = await overview()
         return isDeepStrictEqual(snapshot, next) ? undefined : list(next, 0, networkNote)
       }
     return page
@@ -127,10 +139,17 @@ export async function machinesPanel({ get, write, info, refresh, cloud }) {
       refresh()
       const updated = roster(result, server)
       if (updated.ids.has(target.id.toLowerCase())) throw new Error(changed)
-      return list(updated)
+      return list(await overview(updated))
     } catch {
       throw new Error("Couldn’t confirm the disconnect. Refresh Machines to check its status.")
     }
+  }
+
+  async function saveNetwork(revision, allowed) {
+    const snapshot = await read()
+    await network.apply(revision, allowed, write)
+    refresh()
+    return list(await overview(snapshot))
   }
 
   async function setLAN(allowed) {

@@ -11,6 +11,7 @@ import { cloudPanels } from "./settings-cloud.mjs"
 import { developerPanel, featureFlagPaths, voiceEnabled } from "./settings-developer.mjs"
 import { canSwitchHarness, localProfile } from "./settings-harness-accounts.mjs"
 import { harnessesPanel } from "./settings-harnesses.mjs"
+import { networkPreference } from "./settings-network.mjs"
 import { catalogReadKind } from "./settings-plugin-catalog.mjs"
 import { privacyPanel } from "./settings-privacy.mjs"
 import { sandboxesPanel } from "./settings-sandboxes.mjs"
@@ -145,6 +146,21 @@ const requestLimit = 1024 * 1024
 const responseLimit = 2 * 1024 * 1024
 const confirmationScope = new AsyncLocalStorage()
 
+export async function openSettingsTransport(options) {
+  let network
+  try {
+    network = networkPreference(options)
+  } catch {
+    return settingsTransport({ ...options, network: { status: () => ({ failed: true }) } })
+  }
+  if (network) {
+    const stop = AbortSignal.any([options.signal, AbortSignal.timeout(3000)])
+    const write = settingsWriter({ ...options, network, signal: stop }, false, false)
+    await network.restore(write).catch(() => undefined)
+  }
+  return settingsTransport({ ...options, network })
+}
+
 export function settingsTransport(options) {
   const { mode, live, manageHarnesses, checkedRead, info, refresh, signal } = options
   const installed = mode === "interactive"
@@ -176,6 +192,7 @@ export function settingsTransport(options) {
       get,
       info,
       refresh,
+      network: options.network,
       audioPlayback: process.platform === "darwin",
       secureFields: process.platform === "darwin",
       authAvailable,
@@ -263,7 +280,11 @@ async function readSettings(port, path, stop) {
   return confirmation(response, 200, limit)
 }
 
-function settingsWriter({ record, checkMachine, signal: stop, mode }, management, authAvailable) {
+function settingsWriter(
+  { record, checkMachine: verifyMachine, network, signal: stop, mode },
+  management,
+  authAvailable
+) {
   function permitted(method, path, status) {
     if (method === "PATCH" && matches("mcps/:id", path) && confirmationScope.getStore() !== true)
       return false
@@ -302,6 +323,7 @@ function settingsWriter({ record, checkMachine, signal: stop, mode }, management
 
   return async function write(method, path, body, status) {
     if (!permitted(method, path, status)) throw new Error("Invalid settings change")
+    const checkMachine = network && path === "cloud/direct-paths" ? network.verify : verifyMachine
     const url = "http://127.0.0.1:" + record.port + "/v1/" + path
     const signal = AbortSignal.any([stop, AbortSignal.timeout(30000)])
     const payload = jsonPayload(method, path, body)
