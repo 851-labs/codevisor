@@ -22,7 +22,7 @@ impl ui.App<Msg> for Page {
         let .Record(m) = msg
         match s.recorder.on(m, mut cmds) {
             .Set(c) => {
-                if c.label() == "⌘N" { s.problem = "⌘N is New Window" } else {
+                if c.label() == kit.key_symbols("cmd+n") { s.problem = "${c.label()} is New Window" } else {
                     s.chord = .Some(c)
                     s.problem = ""
                 }
@@ -45,8 +45,8 @@ test "it keeps the shortcut that is pressed after a click" {
     d.click_at(50.0, 22.0)
     assert d.page.recorder.is_recording() && holds_keys(d.scene)
     d.key(.Char { ch: 'd' }, ui.Mods { shift: true, cmd: true })
-    assert d.page.shows() == "⇧⌘D" && !holds_keys(d.scene)
-    assert d.focused_name() == "New Thread, button, Shift Command D"
+    assert d.page.shows() == kit.key_symbols("shift+cmd+d") && !holds_keys(d.scene)
+    assert d.focused_name() == "New Thread, button, ${kit.spoken_keys(d.page.shows())}"
     assert kit.testing.focus_ring_error(d.scene) is .None
 }
 
@@ -64,7 +64,7 @@ test "Escape leaves it as it was and Delete takes it away" {
     let d = kit.testing.TestWindow.open(400.0, 100.0, Page { chord: kit.Shortcut.parse("cmd+k") })
     d.press_with_keyboard("New Thread")
     d.key(.Escape)
-    assert d.page.shows() == "⌘K" && !d.page.recorder.is_recording()
+    assert d.page.shows() == kit.key_symbols("cmd+k") && !d.page.recorder.is_recording()
     d.press_with_keyboard("New Thread")
     d.key(.Backspace)
     assert d.page.shows() == "" && !d.page.recorder.is_recording()

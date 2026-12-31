@@ -2,13 +2,22 @@
 namespace kit.keys_tests
 
 test "keys are saved as text and read back" {
-    for (text, label) in [
-        ("cmd+n", "⌘N"), ("ctrl+opt+shift+cmd+up", "⌃⌥⇧⌘↑"), ("ctrl+b %", "⌃B %"), ("cmd+k cmd+s", "⌘K ⌘S")
-        ("cmd++", "⌘+"), ("cmd+,", "⌘,"), ("ctrl+space", "⌃Space"), ("f5", "F5"), ("shift+cmd+enter", "⇧⌘↩")
+    for (text, mac, win) in [
+        ("cmd+n", "⌘N", "Ctrl+N")
+        ("ctrl+opt+shift+cmd+up", "⌃⌥⇧⌘↑", "Win+Ctrl+Alt+Shift+↑")
+        ("ctrl+b %", "⌃B %", "Win+B %")
+        ("cmd+k cmd+s", "⌘K ⌘S", "Ctrl+K Ctrl+S")
+        ("cmd++", "⌘+", "Ctrl++")
+        ("cmd+,", "⌘,", "Ctrl+,")
+        ("ctrl+space", "⌃Space", "Win+Space")
+        ("f5", "F5", "F5")
+        ("shift+cmd+enter", "⇧⌘↩", "Ctrl+Shift+Enter")
     ] {
         let keys = kit.Shortcut.parse(text)
         assert keys is .Some(_)
-        if keys is .Some(k) { assert k.to_config() == text && k.label() == label }
+        if keys is .Some(k) {
+            assert k.to_config() == text && k.label() == if std.os.target() == .Windows { win } else { mac }
+        }
     }
     assert kit.Shortcut.parse("cmd+shift+d") == kit.Shortcut.parse("shift+cmd+d")
     for wrong in ["", "cmd+", "cmd+nope", "hyper+k", "cmd+k f13"] { assert kit.Shortcut.parse(wrong) is .None }
@@ -21,5 +30,5 @@ test "a press has one form, however the keyboard sends it" {
     assert kit.Chord.normalized(.Char { ch: ' ' }, ui.Mods {}).key == .Space
     // With Command the sign is the one without Shift, so Shift counts.
     let cmd = ui.Mods { cmd: true, shift: true }
-    assert kit.Chord.normalized(.Char { ch: ']' }, cmd).label() == "⇧⌘]"
+    assert kit.Chord.normalized(.Char { ch: ']' }, cmd).label() == kit.key_symbols("shift+cmd+]")
 }

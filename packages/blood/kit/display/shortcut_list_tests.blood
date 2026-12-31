@@ -72,38 +72,38 @@ test "the plus adds a field that listens, and Escape takes it away again" {
     assert d.focused_name().contains("recording") && !d.shows("Add Keys for Go")
     d.key(.Escape)
     d.draw_frames(40)
-    assert shown(d) == "⌘A" && d.focused_name().starts_with("Keys for Go, button")
+    assert shown(d) == kit.key_symbols("cmd+a") && d.focused_name().starts_with("Keys for Go, button")
     d.click("Add Keys for Go")
     hit(mut d, 'b')
     d.click("Add Keys for Go")
     hit(mut d, 'c')
-    assert shown(d) == "⌘A ⌘B ⌘C" && d.shows("Keys for Go, 3 of 3")
+    assert shown(d) == kit.key_symbols("cmd+a cmd+b cmd+c") && d.shows("Keys for Go, 3 of 3")
 }
 test "one that the action has already isn't added again" {
     let d = desk("cmd+a cmd+b")
     d.click("Add Keys for Go")
     hit(mut d, 'a')
-    assert shown(d) == "⌘A ⌘B" && !d.shows("Keys for Go, 3 of 3")
+    assert shown(d) == kit.key_symbols("cmd+a cmd+b") && !d.shows("Keys for Go, 3 of 3")
 }
 test "each is changed and removed by itself, and the last one leaves an empty field" {
     let d = desk("cmd+a cmd+b cmd+c")
     d.click("Keys for Go, 2 of 3")
     hit(mut d, 'x')
-    assert shown(d) == "⌘A ⌘X ⌘C"
+    assert shown(d) == kit.key_symbols("cmd+a cmd+x cmd+c")
     d.click("Clear Keys for Go, 1 of 3")
     d.draw_frames(40)
-    assert shown(d) == "⌘X ⌘C"
+    assert shown(d) == kit.key_symbols("cmd+x cmd+c")
     assert d.tab_to("Keys for Go, 1 of 2")
     d.key(.Backspace)
     d.draw_frames(40)
     // The keyboard goes on to the next.
-    assert shown(d) == "⌘C" && d.focused_name().starts_with("Keys for Go, button")
+    assert shown(d) == kit.key_symbols("cmd+c") && d.focused_name().starts_with("Keys for Go, button")
     d.key(.Backspace)
     d.draw_frames(40)
     assert shown(d) == "" && d.focused_name().contains("no shortcut") && !d.shows("Add Keys for Go")
     d.key(.Space)
     hit(mut d, 'z')
-    assert shown(d) == "⌘Z"
+    assert shown(d) == kit.key_symbols("cmd+z")
 }
 test "the menu changes, removes, adds and resets, with the pointer and from the keyboard" {
     let d = desk("cmd+a cmd+b")
@@ -112,12 +112,12 @@ test "the menu changes, removes, adds and resets, with the pointer and from the 
     hit(mut d, 'x')
     ask(mut d, "Keys for Go, 1 of 2")
     assert take(mut d, "Remove Shortcut")?
-    assert shown(d) == "⌘X"
+    assert shown(d) == kit.key_symbols("cmd+x")
     assert d.tab_to("Keys for Go")
     d.key(.F { n: 10 }, ui.Mods { shift: true })
     assert take(mut d, "Add Shortcut…")?
     hit(mut d, 'y')
-    assert shown(d) == "⌘X ⌘Y"
+    assert shown(d) == kit.key_symbols("cmd+x cmd+y")
     ask(mut d, "Keys for Go, 1 of 2")
     assert take(mut d, "Reset to Default")? && d.page.resets == 1
 }
@@ -126,7 +126,7 @@ test "an empty field offers to record, and nothing to remove" {
     ask(mut d, "Keys for Go")
     assert !take(mut d, "Remove Shortcut")? && !take(mut d, "Add Shortcut…")? && take(mut d, "Record Shortcut…")?
     hit(mut d, 'q')
-    assert shown(d) == "⌘Q"
+    assert shown(d) == kit.key_symbols("cmd+q")
 }
 test "Tab stops at the fields, and at the plus only beside one of them" {
     let d = desk("cmd+a cmd+b")
@@ -139,11 +139,11 @@ test "Tab stops at the fields, and at the plus only beside one of them" {
     assert d.focused_name().starts_with("Add Keys for Go")
     d.key(.Space)
     hit(mut d, 'c')
-    assert shown(d) == "⌘A ⌘B ⌘C"
+    assert shown(d) == kit.key_symbols("cmd+a cmd+b cmd+c")
 }
 test "the button that clears a field has the menu of the field" {
     let d = desk("cmd+a cmd+b")
     let r = d.rect_of("Clear Keys for Go, 2 of 2")
     d.right_click_at(r.x + r.w / 2.0, r.y + r.h / 2.0)
-    assert take(mut d, "Remove Shortcut")? && shown(d) == "⌘A"
+    assert take(mut d, "Remove Shortcut")? && shown(d) == kit.key_symbols("cmd+a")
 }
