@@ -28,13 +28,14 @@ async function fixture(t, overrides = {}) {
     mode: "interactive",
     live: true,
     async checkedRead(path) {
+      if (path === "sandboxes") return []
       assert.equal(path, "machines")
       return { machines: structuredClone(machines) }
     },
     async checkMachine() {
       return context.info
     },
-    ...overrides
+    ...(typeof overrides === "function" ? overrides(f, machines) : overrides)
   }
   const snapshot = { connection: "interactive", workspaces: [] }
   const fleet = machineReader(api, snapshot)

@@ -140,6 +140,7 @@ export function fleetSidebar(rooms, compatible, signal, clock = () => performanc
       const page = {
         key: room.key,
         name: room.name,
+        ...(room.sandbox && { sandbox_project: room.sandbox.remoteProjectId }),
         symbol,
         upload_limit,
         launch,

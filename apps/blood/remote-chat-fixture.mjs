@@ -80,7 +80,8 @@ export async function remoteFixture(lib, options = {}) {
       const fields = JSON.parse(body.toString())
       value = await data.post(route, fields)
       if (options.echo && route.endsWith("/prompt")) publishRemoteTurn(data, fields)
-      status = route === "workspaces" || route === "projects/scratch" ? 201 : 202
+      status =
+        route === "sessions" || route === "workspaces" || route === "projects/scratch" ? 201 : 202
     }
     const event = { channel, socket, method, route, value, status, data }
     await options.beforeReply?.(event)

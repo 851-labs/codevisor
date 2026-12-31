@@ -65,6 +65,7 @@ fn install_machine_rows(mut s: State, page: MachinePage) {
     for workspace in page.workspaces {
         present.insert(workspace.id.clone(), true)
         let row = machine_workspace(workspace, page.key, page.name, page.upload_limit)
+        row.sandbox = !page.sandbox_project.is_empty()
         if active_workspace_index(s.navigation, workspace.id) is .Some(i) {
             merge_machine_row(mut s.navigation.workspaces[i], row)
             refresh_arriving_chats(mut s, workspace.id)

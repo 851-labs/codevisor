@@ -24,13 +24,14 @@ export function verifyWorkspace(plan, response) {
 }
 
 export function inspectWorkspace(plan, navigation, cursor = 0, agent = "") {
-  const matches = openingMatches(plan, navigation)
+  const matches = openingMatches(plan.sandbox ? { ...plan, side: true } : plan, navigation)
   const observed = Object.values(matches).some((rows) => rows.length > 0)
   if (!completeNavigation(navigation) || navigation.eventCursor < cursor)
     return { kind: "unknown", observed }
 
   const target = launchTarget(plan)
   verifyProject(plan, navigation.projects, target.location)
+  if (plan.sandbox) return inspectSandbox(plan, target, navigation, matches, observed, agent)
   if (plan.side) return inspectSide(plan, target, navigation, matches, observed, agent)
   if (!observed) return { kind: "absent", checkout: openingCheckout(target, navigation.checkouts) }
   if (matches.checkout.length) throw new Error("Launch identifier used by a checkout")
@@ -53,7 +54,47 @@ export function sideBody(plan) {
 
 export function verifySideReceipt(plan, session) {
   const expected = expectedChat(plan, launchTarget(plan))
-  verifySession(session, expected.session, plan, plan.side.checkout)
+  verifySession(
+    session,
+    expected.session,
+    plan,
+    plan.sandbox ? session?.checkoutId : plan.side.checkout
+  )
+}
+
+function inspectSandbox(plan, target, navigation, matches, observed, agent) {
+  const workspace = only(navigation.workspaces, (w) => sameId(w.id, plan.workspace), "workspace")
+  if (
+    plan.sandbox.workspaceId !== workspace.id ||
+    plan.side ||
+    plan.worktree ||
+    workspace.projectId !== plan.project ||
+    workspace.serverId !== plan.server ||
+    workspace.isArchived !== false ||
+    !available(workspace) ||
+    (workspace.rootDirectory !== undefined && workspace.rootDirectory !== plan.path)
+  )
+    throw new Error("Unexpected sandbox workspace")
+  const checkout = openingCheckout(target, navigation.checkouts, workspace.defaultCheckoutId)
+  if (!observed && workspace.mainSessionId === undefined && !navigation.sessions.length)
+    return { kind: "absent", checkout }
+  if (
+    !checkout ||
+    checkout.id !== workspace.defaultCheckoutId ||
+    workspace.mainSessionId !== plan.session ||
+    matches.workspace.length !== 1 ||
+    matches.workspace[0] !== workspace ||
+    matches.checkout.length ||
+    matches.session.length !== 1 ||
+    matches.pane.length !== 1
+  )
+    throw new Error("Sandbox already opened")
+  const [session] = matches.session
+  const [pane] = matches.pane
+  const expected = expectedChat(plan, target)
+  verifySession(session, expected.session, plan, checkout.id, agent)
+  verifyPane(pane, expected.pane, plan, checkout.id, session.createdAt)
+  return { kind: "existing", chat: { workspace, session, pane }, checkout }
 }
 
 function inspectSide(plan, target, navigation, matches, observed, agent) {
@@ -229,7 +270,10 @@ function verifySession(session, expected, plan, checkoutId, agent = "") {
   })
 
   verifyAccount(session.harnessAccountId)
-  if ((plan.side || session.createdBy !== undefined) && session.createdBy !== "user")
+  if (
+    (plan.sandbox || plan.side || session.createdBy !== undefined) &&
+    session.createdBy !== "user"
+  )
     throw new Error("Unexpected session creator")
   if (!initialSession(session, !!agent)) throw new Error("Session is not a new ordinary chat")
 }

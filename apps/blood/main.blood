@@ -335,7 +335,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .ManageProjects => manage_project(mut s, mut cmds)
         .FilterProjects | .InspectProject => {}
         .Project { index } => {
-            if s.menu != .Projects || s.opening is .Some { return move cmds }
+            if s.menu != .Projects || s.opening is .Some || in_sandbox(s) { return move cmds }
             if index is .Some(i) && (i >= run_nav(s).projects.len() || run_nav(s).projects[i].unavailable) { return move cmds }
             if remote_start(s) { s.machines.project = index } else { s.project = index }
             save_default_project(mut s)

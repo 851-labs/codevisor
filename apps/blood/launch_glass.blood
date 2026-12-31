@@ -72,10 +72,13 @@ fn project_bar(s: State, width: f32, mut v: ui.View<Msg>) {
             }
             launch_rule(c, "rule", project, mut v)
         }
-        let chip = run_box(widths.project, chip_feedback(c, "project", mut v))
+        let background = if in_sandbox(s) { ui.StyleId.none() } else { chip_feedback(c, "project", mut v) }
+        let chip = run_box(widths.project, background)
         v.row("project", chip) { mut v =>
-            v.on_click(.Open { menu: .Projects })
-            action_name(mut v, "Project")
+            if !in_sandbox(s) {
+                v.on_click(.Open { menu: .Projects })
+                action_name(mut v, "Project")
+            }
             symbol(mut v, "folder", project_symbol(run_project(s)), 12.0, RUN_ICON, c.composer_icon)
             truncated(mut v, "name", name, 12.0, ui.FACE_REGULAR, widths.project, c.label)
         }

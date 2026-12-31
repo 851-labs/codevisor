@@ -49,7 +49,7 @@ function workspaceReader(scope) {
 
 async function room(transport, target, storage, assets) {
   const { write, read, checkedChat, requireLive } = transport
-  const scope = remoteCheckouts(transport.info, target)
+  const scope = remoteCheckouts(transport.info, target, transport.sandbox)
   const { info } = scope
   const steering = steeringCatalog()
   async function get(path, deadline) {

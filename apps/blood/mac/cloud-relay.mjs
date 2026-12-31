@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
 
 import Socket from "ws"
 
@@ -27,7 +28,11 @@ function requireValid(test) {
 
 function peer(row, target) {
   requireValid(row?.deviceId === target.deviceId && row.serverId === target.serverId)
-  requireValid(row.online && !row.ephemeral && row.publicKey === target.publicKey)
+  requireValid(
+    row.online &&
+      isDeepStrictEqual(row.ephemeral, target.origin) &&
+      row.publicKey === target.publicKey
+  )
 }
 
 function verifyTicket(target, issued) {

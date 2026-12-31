@@ -5,7 +5,7 @@ import { validId } from "./records.mjs"
 
 const host = Symbol("host")
 
-export function remoteCheckouts(info, target) {
+export function remoteCheckouts(info, target, sandbox) {
   if (
     !validId(info.machineId) ||
     info.id !== target.serverId ||
@@ -17,7 +17,8 @@ export function remoteCheckouts(info, target) {
     machine: info.machineId,
     device: target.deviceId,
     account: target.pin,
-    fingerprint: target.fingerprint
+    fingerprint: target.fingerprint,
+    ...(sandbox && { sandbox })
   })
   function bind(row) {
     if (row.serverId !== undefined && row.serverId !== info.id) throw new Error("Foreign checkout")
@@ -25,6 +26,10 @@ export function remoteCheckouts(info, target) {
     return row
   }
   return { bind, info: bind({ ...info }) }
+}
+
+export function assignedSandbox(info) {
+  return info?.[host]?.sandbox
 }
 
 export function relayProfile(info) {

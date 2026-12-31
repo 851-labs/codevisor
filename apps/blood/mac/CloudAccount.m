@@ -353,7 +353,7 @@ static NSDictionary *EmailBody(NSString *operation, NSDictionary *fields) {
     return @{@"userId": user, @"ticket": ticket, @"expiresAt": expiry};
 }
 
-- (NSDictionary *)devices:(NSDictionary *)record keys:(BOOL)keys {
+- (NSDictionary *)devices:(NSDictionary *)record keys:(BOOL)keys sandbox:(BOOL)sandbox {
     if (!record) return @{@"userId": NSNull.null, @"machines": @[]};
     if (!SessionToken(record[@"token"]) || (keys && ![self verifiedSession:record])) return Failure();
     BloodCloudReply *reply = [self send:@"machines" body:nil token:record[@"token"]];
@@ -365,7 +365,7 @@ static NSDictionary *EmailBody(NSString *operation, NSDictionary *fields) {
     NSMutableSet *seen = [NSMutableSet set];
     for (NSDictionary *device in list) {
         if (![device isKindOfClass:NSDictionary.class]) return Failure();
-        if (device[@"ephemeral"]) continue;
+        if (device[@"ephemeral"] && !sandbox) continue;
         NSString *key = device[@"deviceId"];
         if (!BloodDeviceID(key) || [seen containsObject:key] || !Text(device[@"name"], 512) ||
             !Text(device[@"lastSeenAt"], 128) || ![device[@"online"] isKindOfClass:NSNumber.class] ||
@@ -377,6 +377,12 @@ static NSDictionary *EmailBody(NSString *operation, NSDictionary *fields) {
             if (!device[field]) continue;
             if (!Text(device[field], 256)) return Failure();
             row[field] = device[field];
+        }
+        if (device[@"ephemeral"]) {
+            NSDictionary *origin = device[@"ephemeral"];
+            if (![origin isKindOfClass:NSDictionary.class] || !BloodDeviceID(origin[@"ownerDeviceId"]) ||
+                !BloodDeviceID(origin[@"provider"])) return Failure();
+            row[@"ephemeral"] = @{@"provider":origin[@"provider"], @"ownerDeviceId":origin[@"ownerDeviceId"]};
         }
         if (keys && device[@"publicKey"]) {
             NSString *value = device[@"publicKey"];
@@ -456,8 +462,9 @@ static NSDictionary *EmailBody(NSString *operation, NSDictionary *fields) {
         if ([operation isEqual:@"sandboxConsent"] || [operation isEqual:@"enableSandboxes"])
             return [self sandboxConsent:operation fields:fields record:record];
         if ([operation isEqual:@"relayTicket"]) return [self relay:record fields:fields];
-        if ([operation isEqual:@"machines"] || [operation isEqual:@"machineKeys"])
-            return fields.count ? Failure() : [self devices:record keys:[operation isEqual:@"machineKeys"]];
+        BOOL boxes = [operation isEqual:@"sandboxKeys"];
+        if (boxes || [operation isEqual:@"machines"] || [operation isEqual:@"machineKeys"])
+            return fields.count ? Failure() : [self devices:record keys:![operation isEqual:@"machines"] sandbox:boxes];
         if ([operation isEqual:@"updateMachine"]) return [self updateDevice:fields record:record];
         if ([operation isEqual:@"connectedAgents"] || [operation isEqual:@"disconnectAgent"])
             return [self agents:operation fields:fields record:record];

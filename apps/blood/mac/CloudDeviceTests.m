@@ -96,6 +96,27 @@ static void CheckKeys(void) {
     }
 }
 
+static void CheckSandboxKeys(void) {
+    TestIdentity *identity = SignedIn();
+    NSDictionary *invalid = @{@"ok": @NO};
+    NSMutableDictionary *device = [Device() mutableCopy];
+    device[@"publicKey"] = @"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    device[@"ephemeral"] = @{@"provider":@"apple-container", @"ownerDeviceId":@"owner-1"};
+    NSDictionary *expected = @{@"userId":@"person-1", @"machines":@[device.copy]};
+    device[@"ephemeral"] = @{@"provider":@"apple-container", @"ownerDeviceId":@"owner-1", @"private":@"internal"};
+    Check(identity, @"sandboxKeys", @{}, @[Session(HeaderToken), Roster(@[device])], expected);
+    Check(identity, @"machineKeys", @{}, @[Session(HeaderToken), Roster(@[device])],
+          @{@"userId":@"person-1", @"machines":@[]});
+    Check(identity, @"sandboxKeys", @{@"body":@1}, @[], invalid);
+    Check(identity, @"sandboxKeys", @{}, @[Expect(@"session", nil, HeaderToken, 401, @{})], invalid);
+    CheckReplaced(SignedIn(), @"sandboxKeys", @{}, @[Session(HeaderToken), Roster(@[device])], OtherAccount());
+    for (id origin in @[@{}, NSNull.null, @1, @{@"ownerDeviceId":@"..", @"provider":@"e2b"},
+                       @{@"ownerDeviceId":@"owner-1", @"provider":@[@"e2b"]}]) {
+        device[@"ephemeral"] = origin;
+        Check(identity, @"sandboxKeys", @{}, @[Session(HeaderToken), Roster(@[device])], invalid);
+    }
+}
+
 static void CheckRelayTicket(void) {
     NSDictionary *fields = @{@"userId": @"person-1"};
     NSDictionary *invalid = @{@"ok": @NO};
@@ -123,6 +144,7 @@ int main(void) {
         CheckMachines();
         CheckUpdates();
         CheckKeys();
+        CheckSandboxKeys();
         CheckRelayTicket();
     }
     return 0;

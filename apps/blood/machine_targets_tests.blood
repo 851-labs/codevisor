@@ -396,3 +396,80 @@ test "machine picker ignores background pages from a different room or a stale l
     let _ = sidebar_tick(mut app.state, requests, replies, 1000)
     assert !app.state.navigation.workspaces[1].relay_missing
 }
+
+priv fn sandbox_picker(existing: bool, project: str = "lake") -> ContinuityPicker {
+    let app = machine_app()
+    let listing = machine_list()
+    listing.machine_choices[0].sandbox = true
+    app.machine_reply(move listing)
+    app.input(.Commit { text: "sandbox" })
+    assert app.state.picker.active == .Some(0)
+    app.input(.Key { key: .Enter })
+    let joined = machine_join()
+    let .Some(page) = std.mem.replace(mut joined.machine_page, .None) else { assert false; return move app }
+    page.sandbox_project = project.clone()
+    if !existing { page.workspaces.clear() }
+    joined.machine_page = .Some(move page)
+    let .Some(projects) = std.mem.replace(mut joined.project_page, .None) else { assert false; return move app }
+    projects.selected = "lake"
+    projects.projects[0].worktree = true
+    joined.project_page = .Some(move projects)
+    app.machine_reply(move joined)
+    move app
+}
+
+test "machine picker pins the sandbox project and keeps the preview of the original draft" {
+    let app = sandbox_picker(false)
+    assert in_sandbox(app.state) && connection_caption(app.state) == "Sandbox"
+    assert run_project(app.state) == .Some(0) && run_nav(app.state).projects[0].id == "lake"
+    assert !wants_worktree(app.state) && git_project(app.state) is .None
+    assert app.state.draft.value() == "Keep this" && app.state.workspace is .None
+    let cmds = ui.Cmds.new<Msg>()
+    open_menu(mut app.state, .Projects, mut cmds)
+    assert app.state.menu == .Closed
+    open_menu(mut app.state, .Locations, mut cmds)
+    assert app.state.menu == .Closed
+    local_machine(mut app.state)
+    assert run_project(app.state) == .Some(0) && run_nav(app.state).projects[0].id == "garden"
+    assert app.state.draft.value() == "Keep this" && !in_sandbox(app.state)
+}
+
+test "machine picker opens an assigned sandbox chat and retains the unsent New Chat draft" {
+    let app = sandbox_picker(true)
+    assert app.state.workspace == .Some(1) && app.state.reader.wanted == "conversation"
+    assert !in_sandbox(app.state) && current_relay(app.state) == OFFICE_ROOM
+    assert app.state.draft.value() == "Keep this" && connection_caption(app.state) == "Sandbox"
+    assert app.state.opening is .None
+}
+
+test "machine picker rejects a sandbox project switch before installing workspaces" {
+    let app = sandbox_picker(true, "wrong")
+    assert app.state.machines.status == .Failed && app.state.workspace is .None
+    assert app.state.navigation.workspaces.len() == 1 && !remote_start(app.state)
+    assert app.state.draft.value() == "Keep this"
+}
+
+test "machine picker launches in the assigned sandbox and resets the next draft to local" {
+    let app = sandbox_picker(false)
+    let source = picker_sample()
+    app.models_reply(Reply { route: "@models-refresh", ok: true, catalog: move source.navigation.catalog })
+    select_model(mut app.state, Choice { provider: 0, model: 0 })
+    let rev = app.state.draft.revision()
+    let _ = on(mut app.state, .Submit { target: .None, ticket: OFFICE_START.clone(), revision: rev, files: [] }, ui.Cmds.new<Msg>())
+    assert app.state.opening is .Some(opening) && opening.request.project == "lake" && opening.request.run_location == "projectDirectory"
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut app.state, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(post) && post.starts_with("@peer:${OFFICE_ROOM}:@launch:")
+    let fresh = machine_row()
+    fresh.tabs.clear()
+    let response = Reply { route: "@launch", ok: true, ticket: OFFICE_START.clone(), next: "next", workspace: .Some(move fresh), delivery: "accepted" }
+    assert replies.try_send(move response) is .Ok
+    read_views(mut app.state, requests, replies, true, mut cmds)
+    assert current_relay(app.state) == OFFICE_ROOM && app.state.reader.wanted == "conversation"
+    assert run_nav(app.state).launch == "first" && !remote_start(app.state)
+    assert connection_caption(app.state) == "Sandbox"
+}
