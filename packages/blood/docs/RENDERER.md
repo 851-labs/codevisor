@@ -1,6 +1,23 @@
 # Linux and Windows rendering
 
-The interface is [ui_renderer.h](../ui/ui_renderer.h). The Linux agent implements these eight C functions once for both systems and supplies the sources and link requirements. Each host exports its own Blood ABI and supplies the surface and text callbacks. Keep GPU types out of the hosts. The Mac continues to use Metal.
+The interface is [ui_renderer.h](../ui/ui_renderer.h). `ui/renderer` implements its C functions once for both systems. Each host exports its own Blood ABI and supplies the surface and text callbacks. Keep GPU types out of the hosts. The Mac continues to use Metal.
+
+## Why wgpu
+
+One renderer for both systems has to draw with Vulkan on Linux and with Direct3D 12 on Windows: Linux has no Direct3D, and a Windows machine without a vendor's driver, such as a virtual one, has no Vulkan. So the choice is wgpu, or two renderers with two copies of the optics of our glass, which have to agree to the last step of a color.
+
+Measured on an NVIDIA RTX 4000 Ada (driver 595), a window of 2560 by 1640 pixels, wgpu-native 29.0.1:
+
+| | Vulkan alone | through wgpu |
+| --- | --- | --- |
+| until there is a device | 450 to 750 ms | 500 to 540 ms |
+| memory with the driver | 93 MB | 103 MB with a frame drawn |
+| CPU for a frame of 100 draws | | 0.15 ms |
+| size in the program | none | 7 MB |
+
+The time and the memory are the driver's. wgpu also draws with OpenGL where there is no Vulkan at all, which every Linux desktop has through Mesa.
+
+`ui/renderer/package.blood` pins the archives of wgpu-native by their checksums, and Blood fetches them. They are linked into the program, so nobody installs anything. A Mac fetches one too, because Blood wants an archive for each target of a package, and links nothing of it.
 
 ## Lifetime and presentation
 
@@ -9,10 +26,15 @@ The interface is [ui_renderer.h](../ui/ui_renderer.h). The Linux agent implement
 - The host passes a complete frame, with the units, ordering and flags of ui_host_abi.h. It lowers icons into runs before draw. A pointer may be null for zero count. Inputs and callbacks are borrowed only for the call. Copy anything the GPU will still read. Clear with clear_rgba. Present once unless headless or UI_PRESENT_OFFSCREEN is set. Preserve the last completed image for readback.
 - Draw returns CPU encode and submit microseconds, at least one on success, zero on failure. Do not wait for GPU completion on each draw. Pending takes a prior token or zero for the most recent submission. Return zero when complete or a stable nonzero token to check again. Read synchronizes and writes tight top-down BGRA8 bytes for the current extent. Fail without writing if capacity is too small.
 
+- The renderer finds out what lies under watched glass, and tells it later: while `ui_renderer_pending` isn't zero, ask `ui_renderer_glass` again soon, and turn each answer into `UI_EV_GLASS`. Nothing calls back from another thread.
+- The caret blinks in the host: it scales the fill of the quad with `QUAD_CARET` before draw. Display P3 stays on the Mac: the host turns such pictures into sRGB.
+
 ## Text and images
+
+Bits 30 and 31 of `GlyphInst.clip_ix` both set mean vibrant ink (`Color.vibrant`), below them are 14 bits of a soft edge in 1/64 pt and 16 bits of the clip, 0xFFFF for none.
 
 The host begins the text frame once. The renderer copies frame clips into mutable storage and calls shape in draw order for each overlay (0 or 1) and band. Use UINT32_MAX for all bands in that overlay. Append at start and return the new total, bounded by capacity. The callback may append clips and update clip_count. Positions and sizes of the resulting GlyphInst are physical pixels. Glyph colors are linear premultiplied, including each separate color emoji layer.
 
-After shaping, call atlas for tightly packed R8 coverage and its pixel dimensions. Upload dirty rows [first_row, end_row) before drawing glyphs. Equal bounds mean no changes. The pointer lasts through draw. The first upload is full. Call invalidate on a failed upload or loss of the GPU atlas so the next upload is full. A null glyph source is valid for a frame without runs.
+After shaping, call atlas for tightly packed R8 coverage and its pixel dimensions. Upload dirty rows [first_row, end_row) before drawing glyphs. Equal bounds mean no changes. The pointer lasts through draw. The first upload is full. Call invalidate on a failed upload or loss of the GPU atlas so the next upload is full. `color_atlas` works the same for emoji made of pictures and for the icons of files. A null glyph source is valid for a frame without runs.
 
-Texture keys keep image IDs and external slots separate. Upload replaces the key on success. Stride is bytes per row, order is 0 for RGBA8 or 1 for BGRA8, matching ui.PixelOrder. The host checks buffer lengths. Release of an absent key is harmless.
+Texture keys keep image IDs and external slots separate. Upload replaces the key on success. Stride is bytes per row, order is 0 for RGBA8 or 1 for BGRA8, matching ui.PixelOrder. `id` is `ImageInst.image` without `UI_IMAGE_EXTERNAL`, so a picture keeps `UI_IMAGE_PICTURE`. Alpha is straight. The host checks buffer lengths. Release of an absent key is harmless.

@@ -32,7 +32,8 @@ typedef struct {
     const uint8_t *text;
     uint32_t quad_count, tri_count, image_count, stroke_count, clip_count, run_count;
     uint64_t text_len, flags;
-    uint32_t clear_rgba; // 0xRRGGBBAA, sRGB
+    uint32_t clear_rgba; // 0xRRGGBBAA, sRGB. Below full alpha the window is see-through where the system can.
+    float corner_radius; // In points: the corners of a window that draws its own frame. 0 where the system cuts them.
 } UiFrame;
 
 // Called synchronously during draw. The host owns the text engine and its atlas.
@@ -44,12 +45,28 @@ typedef struct {
     const uint8_t *(*atlas)(void *context, uint32_t *width, uint32_t *height,
                             uint32_t *first_row, uint32_t *end_row);
     void (*invalidate)(void *context);
+    // The same as `atlas` for glyphs with colors of their own: RGBA8, premultiplied after it was encoded as sRGB.
+    // A glyph from it has a color of (0, 0, 0, -opacity). Null without such glyphs.
+    const uint8_t *(*color_atlas)(void *context, uint32_t *width, uint32_t *height,
+                                  uint32_t *first_row, uint32_t *end_row);
 } UiGlyphSource;
 
 typedef struct {
     UiTextureKind kind;
     uint32_t id;
 } UiTextureKey;
+
+// A watched piece of glass (ui.Glass) that lies over something dark now, or over something bright: UI_EV_GLASS.
+typedef struct {
+    uint32_t slot;
+    bool dark;
+} UiGlassTurn;
+
+typedef enum { UI_GPU_DISCRETE, UI_GPU_INTEGRATED, UI_GPU_SOFTWARE } UiGpuKind;
+typedef struct {
+    UiGpuKind kind;
+    char name[128], backend[32];
+} UiGpuInfo;
 
 UiRenderer *ui_renderer_create(const UiSurface *surface, UiExtent extent);
 void ui_renderer_destroy(UiRenderer *renderer);
@@ -60,6 +77,9 @@ bool ui_renderer_read(UiRenderer *renderer, uint8_t *bgra, uint64_t capacity);
 bool ui_renderer_upload(UiRenderer *renderer, UiTextureKey key, const uint8_t *pixels,
                         uint32_t width, uint32_t height, uint32_t stride, uint32_t order);
 void ui_renderer_release(UiRenderer *renderer, UiTextureKey key);
+// Takes what the last frames found out about their watched glass, without waiting. Returns how many it wrote.
+uint32_t ui_renderer_glass(UiRenderer *renderer, UiGlassTurn *turns, uint32_t capacity);
+void ui_renderer_info(UiRenderer *renderer, UiGpuInfo *info);
 
 #ifdef __cplusplus
 }
