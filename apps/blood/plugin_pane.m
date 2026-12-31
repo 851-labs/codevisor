@@ -77,6 +77,7 @@ static void teardown(WKWebView *web) {
     WKWebView *_web;
     WKFrameInfo *_frame;
     NSTextField *_status;
+    NSBox *_cover;
     NSButton *_retry, *_expand;
     __weak NSResponder *_previous;
     BOOL _dark;
@@ -89,6 +90,12 @@ static void teardown(WKWebView *web) {
     _bridge = bridge;
     self.hidden = YES;
     self.clipsToBounds = YES;
+    self.wantsLayer = YES;
+    _cover = [NSBox new];
+    _cover.boxType = NSBoxCustom;
+    _cover.borderWidth = 0;
+    _cover.titlePosition = NSNoTitle;
+    [self addSubview:_cover];
     _status = [NSTextField labelWithString:@"Loading plugin…"];
     _status.alignment = NSTextAlignmentCenter;
     _status.textColor = NSColor.secondaryLabelColor;
@@ -119,6 +126,7 @@ static void teardown(WKWebView *web) {
 - (void)layout {
     [super layout];
     CGFloat w = NSWidth(self.bounds), h = NSHeight(self.bounds);
+    _cover.frame = self.bounds;
     _status.frame = NSMakeRect(0, h/2, w, 20);
     _retry.frame = NSMakeRect((w-96)/2, h/2-38, 96, 32);
     NSRect box = self.bounds;
@@ -137,7 +145,8 @@ static void teardown(WKWebView *web) {
     _status.hidden = _phase == PluginReady;
     _retry.hidden = _phase != PluginBroken;
     _expand.hidden = _phase != PluginReady || [_bridge.mode isEqual:@"fullscreen"];
-    _web.hidden = _phase != PluginReady;
+    _cover.fillColor = self.background;
+    _cover.hidden = _phase == PluginReady;
     self.needsLayout = YES;
     self.needsDisplay = YES;
 }
@@ -175,6 +184,7 @@ static void teardown(WKWebView *web) {
     [_bridge updateTheme:dark];
     if (!_web) return;
     _web.underPageBackgroundColor = self.background;
+    _cover.fillColor = self.background;
     [self installScripts:_web.configuration.userContentController];
     [self sendTheme];
 }
@@ -220,7 +230,7 @@ static void teardown(WKWebView *web) {
     _web.UIDelegate = self;
     _web.allowsLinkPreview = NO;
     _web.underPageBackgroundColor = self.background;
-    [self addSubview:_web positioned:NSWindowBelow relativeTo:_status];
+    [self addSubview:_web positioned:NSWindowBelow relativeTo:_cover];
     _phase = PluginLoading;
     _status.stringValue = @"Loading plugin…";
     [self refresh];

@@ -1,10 +1,13 @@
 #import "../plugin_bridge.h"
+#import <WebKit/WebKit.h>
+#import <objc/runtime.h>
 #include <assert.h>
 #include <math.h>
 
+static NSWindow *window;
+
 void *blood_mac_nswindow(uint64_t host) {
-    (void)host;
-    return NULL;
+    return host == 4 ? (__bridge void *)window : NULL;
 }
 
 static NSString *const ordinary = @"http://127.0.0.1:8123/v1/plugins/panes/Launch-_.42/";
@@ -221,6 +224,55 @@ static void CheckDisplay(void) {
     assert(Send(app, @{@"type": @"frameFailed"}) == PluginFailure);
 }
 
+static WKNavigation *LoadFixture(WKWebView *web, SEL command, NSURLRequest *request) {
+    assert(command == @selector(loadRequest:));
+    assert(web.configuration.websiteDataStore && !web.configuration.websiteDataStore.persistent);
+    assert([request.URL.absoluteString hasPrefix:application]);
+    return (id)[NSObject new];
+}
+
+static void CheckFirstDisplay(void) {
+    [NSApplication sharedApplication];
+    Class webClass = NSClassFromString(@"CodevisorPluginWebView");
+    SEL load = @selector(loadRequest:);
+    Method original = class_getInstanceMethod(webClass, load);
+    assert(original && class_addMethod(webClass, load, (IMP)LoadFixture, method_getTypeEncoding(original)));
+    window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,880,600) styleMask:NSWindowStyleMaskTitled
+        backing:NSBackingStoreBuffered defer:YES];
+    window.releasedWhenClosed = NO;
+    NSDictionary *fields = @{@"plugin": @"abc", @"workspace": @"w1", @"cwd": @"/tmp/workspace",
+        @"pane": @"p1", @"view": @"v-1", @"url": application};
+    NSData *data = [NSJSONSerialization dataWithJSONObject:fields options:0 error:NULL];
+    float geometry[] = {120, 40, 550, 420, 100, 0, 740, 580};
+    assert(codevisor_plugin_place(4, 1, data.bytes, data.length, geometry, 8, 0) == 1);
+    NSView *pane = window.contentView.subviews.lastObject;
+    [pane layoutSubtreeIfNeeded];
+    WKWebView *web = nil;
+    NSBox *cover = nil;
+    for (NSView *child in pane.subviews) {
+        if ([child isKindOfClass:WKWebView.class]) web = (id)child;
+        if ([child isKindOfClass:NSBox.class]) cover = (id)child;
+    }
+    assert(web && web.navigationDelegate && !web.hiddenOrHasHiddenAncestor);
+    assert(cover && !cover.hidden && NSEqualRects(cover.frame, pane.bounds));
+    assert([pane.subviews indexOfObject:cover] > [pane.subviews indexOfObject:web]);
+    [web.navigationDelegate webView:web didFinishNavigation:nil];
+    assert(codevisor_plugin_place(4, 1, NULL, 0, geometry, 8, 0) == 2);
+    [pane layoutSubtreeIfNeeded];
+    assert(cover.hidden && !web.hiddenOrHasHiddenAncestor && NSEqualRects(web.frame, pane.bounds));
+    assert(NSWidth(web.bounds) == 550 && NSHeight(web.bounds) == 420);
+    codevisor_plugin_park(4, 1);
+    assert(web.hiddenOrHasHiddenAncestor);
+    geometry[2] = 465;
+    assert(codevisor_plugin_place(4, 1, NULL, 0, geometry, 8, 1) == 2);
+    [pane layoutSubtreeIfNeeded];
+    assert(!web.hiddenOrHasHiddenAncestor && NSWidth(web.bounds) == 465);
+    codevisor_plugin_stop(4);
+    assert(!web.window && !web.navigationDelegate);
+    [window close];
+    window = nil;
+}
+
 int main(void) {
     @autoreleasepool {
         CheckLaunch();
@@ -230,6 +282,7 @@ int main(void) {
         CheckLinks();
         CheckApp();
         CheckDisplay();
+        CheckFirstDisplay();
     }
     return 0;
 }
