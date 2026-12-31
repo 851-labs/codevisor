@@ -76,3 +76,5 @@ export const changes: Icon = {
   outlined: (pen) => [primary("tile", pen.ring(tile)), secondary("signs", signs(pen))],
   filled: (pen) => [primary("tile", pen.solid(tile), cut(signs(pen)))]
 }
+
+export const git: ReadonlyArray<Icon> = [branch, pullRequest, changes]

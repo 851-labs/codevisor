@@ -1,5 +1,6 @@
 import type { Icon } from "../source/icon.ts"
 import { REGULAR_STROKE, cut, primary, secondary } from "../source/pen.ts"
+import type { Pen, Shape } from "../source/pen.ts"
 import { at } from "../source/polygon.ts"
 import type { Corner } from "../source/polygon.ts"
 import {
@@ -14,16 +15,7 @@ import {
   rotated
 } from "../source/shapes.ts"
 import { grow } from "../source/stroke.ts"
-import { DETAIL, window } from "./shared.ts"
-
-const panel = [at(3, 4.8, 1.2), at(6, 4.8, 0.6), at(6, 11.2, 0.6), at(3, 11.2, 0.7)]
-
-export const sidebar: Icon = {
-  name: "sidebar",
-  title: "Sidebar",
-  outlined: (pen) => [secondary("panel", pen.plain(panel)), primary("window", pen.ring(window))],
-  filled: (pen) => [primary("window", pen.solid(window), cut(pen.plain(panel)))]
-}
+import { DETAIL, crossed } from "./shared.ts"
 
 const pencil = moved(
   rotated(
@@ -169,18 +161,19 @@ export const web: Icon = {
   }
 }
 
-const chevron = (name: string, title: string, degrees: number): Icon => ({
+const zoom = (name: string, title: string, sign: (pen: Pen) => Shape[]): Icon => ({
   name,
   title,
-  outlined: (pen) => [
-    primary(
-      "chevron",
-      pen.line(rotated([at(5.8, 3.4), at(10.3, 8), at(5.8, 12.6)], degrees, { x: 8, y: 8 }))
-    )
-  ]
+  outlined: (pen) => [...search.outlined(pen), secondary("sign", sign(pen))]
 })
+const minus = (pen: Pen): Shape[] => pen.line([at(4.7, 7), at(9.3, 7)])
 
-export const forward = chevron("forward", "Forward", 0)
-export const back = chevron("back", "Back", 180)
-export const unfold = chevron("unfold", "Show what is inside", 90)
-export const fold = chevron("fold", "Hide what is inside", -90)
+export const navigation: ReadonlyArray<Icon> = [
+  newChat,
+  search,
+  zoom("zoom-in", "Zoom in", (pen) => crossed(pen, 7, 7, 2.3)),
+  zoom("zoom-out", "Zoom out", minus),
+  zoom("zoom-reset", "Actual size", (pen) => pen.line([at(5.7, 5.5), at(7.2, 4.6), at(7.2, 9.5)])),
+  settings,
+  web
+]

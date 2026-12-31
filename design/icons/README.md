@@ -28,18 +28,43 @@ The pen has five ways to draw:
 
 `cut` turns ink into holes. They must lie inside the ink of their layer and not over one another, because the direction of an outline decides what is a hole. For the same reason, shapes that are cut out are drawn as one outline, such as the arrow in the send button.
 
+## States
+
+Icons that change into each other are drawn together, so that a client can turn one into the other by mixing their points. `turnsFrom` says what an icon turns from. Both drawings have the same layers and the same commands.
+
+Some pairs match as they are, such as `sidebar` and `sidebar-closed`, `add` and `close`, or `play` and `stop`. Others get something on top: a slash, or a badge in a corner. `symbols/states.ts` draws them. The slash and the badge cut a channel out of what lies below, and that needs more points than the icon alone. So such an icon has a second drawing that looks like the icon it turns from and has the points of the state. A client starts there: to turn the microphone off, it mixes `codevisor.microphone-off.from` with `codevisor.microphone-off`.
+
+`source/cut.ts` cuts the finished outline. A cut can meet a corner at one weight and miss it at another. `source/align.ts` then adds points without length, so that all weights still have the same commands.
+
+## Large drawings
+
+An icon that has to be calm at 11 points can be too simple when it is large. Then `large` holds a second drawing for 20 points and more. `subagents` has one: the small drawing leaves out the legs of the bot.
+
+## What it writes
+
 `node design/icons/build.ts` writes to `design/icons/generated`:
 
-- `codevisor_icons.c`: outlines for the Blood renderer, by names such as `codevisor.archive`, `codevisor.archive.fill` and `codevisor.archive.quiet`.
-- `CodevisorIcons.ttf`: a variable font from weight 400 to 600. From U+E000 come all outlined icons in the order of `symbols/index.ts`, then the filled ones.
+- `codevisor_icons.c`: outlines for the Blood renderer, by names such as `codevisor.archive`, `codevisor.archive.fill`, `codevisor.archive.quiet`, `codevisor.subagents.large` and `codevisor.pin-off.from`.
+- `CodevisorIcons.ttf`: a variable font from weight 400 to 600, with `CodevisorIcons.json`, which says the code of each name.
 - `CodevisorIcons.xcassets`: symbol sets for the iPhone app. Xcode mixes three drawings of each symbol in steps of its own. Their strokes in `symbolset.ts` come from measuring what it draws, so that Regular, Medium and Semibold get the strokes above. Heavier and lighter weights work, but nobody has drawn for them.
 - `svg/`: one file for each icon, variant and weight.
 
-`source/fit.ts` fits an icon to the pixels of a normal screen at 11 to 16 points. The pictures below show it. No client uses it yet: a renderer would run it when it draws at a scale of 1.
+`source/fit.ts` fits a finished outline to the pixels of a normal screen at 11 to 16 points. The pictures below show it. No client uses it yet: a renderer would run it when it draws at a scale of 1.
 
 ## Names
 
-An icon has the name of what it means, not of what it looks like: `delete`, not `trash`. `symbols/sf-symbols.ts` says which icon takes the place of each SF Symbol in the apps, so that a client can switch by that table.
+An icon has the name of what it means, not of what it looks like: `delete`, not `trash`. A state has the name of its icon and an ending:
+
+| Ending                      | Meaning                           | Drawn as                   |
+| --------------------------- | --------------------------------- | -------------------------- |
+| `-closed`, `-open`, `-exit` | the other side of a pair          | a change of the shape      |
+| `-off`                      | does not work, or is switched off | a slash                    |
+| `-new`                      | makes a new one                   | a plus in the corner       |
+| `-unread`                   | something new is inside           | a dot in the corner        |
+| `-alert`                    | needs attention                   | an exclamation mark        |
+| `-missing`                  | could not be found                | a question mark or a cross |
+
+`symbols/sf-symbols.ts` says which icon takes the place of each SF Symbol in the apps, so that a client can switch by that table. The apps use a few symbols for two things. `OTHER_MEANINGS` lists them, with the icon for the second one and where it is used.
 
 ## Look at them
 

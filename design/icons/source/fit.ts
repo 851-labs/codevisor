@@ -1,6 +1,5 @@
-import type { Layer, Shape } from "./pen.ts"
-import { at, dot, minus, unit, length } from "./polygon.ts"
-import type { Corner, Point } from "./polygon.ts"
+import type { Point } from "./polygon.ts"
+import type { DrawnLayer } from "./render.ts"
 
 type Axis = "x" | "y"
 
@@ -29,46 +28,72 @@ interface Move {
 
 export const pixelsAt = (size: number): number => Math.round((16 * size) / 13)
 
-export const fitted = (layers: ReadonlyArray<Layer>, size: number, stroke: number): Layer[] => {
+export const fitted = (
+  layers: ReadonlyArray<DrawnLayer>,
+  size: number,
+  stroke: number
+): DrawnLayer[] => {
   const k = size / 13
   const middle = pixelsAt(size) / 2
-  const scaled = mapLayers(layers, (shape) => ({
-    ...shape,
-    corners: shape.corners.map((p) =>
-      at((p.x - 8) * k + middle, (p.y - 8) * k + middle, scaledRadius(p, k), p.ease)
-    )
+  const scaled = withPoints(layers, (p) => ({
+    x: (p.x - 8) * k + middle,
+    y: (p.y - 8) * k + middle
   }))
   const [x, y] = (["x", "y"] as const).map((axis) => bestMoves(stemsOf(scaled, axis, stroke * k)))
-  return mapLayers(scaled, (shape) => ({ ...shape, corners: warped(shape.corners, x!, y!) }))
+  return withPoints(scaled, (p) => ({ x: movedBy(x!, p.x), y: movedBy(y!, p.y) }))
 }
 
-const scaledRadius = (p: Corner, k: number): number | undefined =>
-  p.r === undefined ? undefined : p.r * k
-
-const mapLayers = (layers: ReadonlyArray<Layer>, change: (shape: Shape) => Shape): Layer[] =>
-  layers.map((layer) => ({ ...layer, shapes: layer.shapes.map(change) }))
+const withPoints = (layers: ReadonlyArray<DrawnLayer>, change: (p: Point) => Point): DrawnLayer[] =>
+  layers.map((layer) => ({
+    ...layer,
+    commands: layer.commands.map((c) => ({ ...c, points: c.points.map(change) }))
+  }))
 
 const other = (axis: Axis): Axis => (axis === "x" ? "y" : "x")
 
 const STRAIGHT = 0.02
+const SHORTEST_EDGE = 0.3
 
-const edgesOf = (corners: ReadonlyArray<Corner>, axis: Axis): Edge[] =>
-  corners.flatMap((p, i) => {
-    const q = corners[(i + 1) % corners.length]!
-    const along = q[other(axis)] - p[other(axis)]
-    if (Math.abs(q[axis] - p[axis]) > STRAIGHT || Math.abs(along) < 0.3) return []
+const outlinesOf = (layers: ReadonlyArray<DrawnLayer>): Point[][] => {
+  const outlines: Point[][] = []
+  for (const { letter, points } of layers.flatMap((layer) => layer.commands)) {
+    if (letter === "M") outlines.push([])
+    outlines.at(-1)?.push(...points)
+  }
+  return outlines
+}
 
-    const down = along > 0
-    const [from, to] = down ? [p[other(axis)], q[other(axis)]] : [q[other(axis)], p[other(axis)]]
-    return [{ place: p[axis], starts: axis === "x" ? !down : down, from, to }]
+const edgesOf = (outline: ReadonlyArray<Point>, axis: Axis): Edge[] => {
+  const isTurn = (i: number): boolean =>
+    Math.abs(outline[i]![axis] - outline.at(i - 1)![axis]) > STRAIGHT
+  const first = outline.findIndex((_, i) => isTurn(i))
+  if (first < 0) return []
+
+  const runs: Point[][] = []
+  for (let n = 0; n < outline.length; n++) {
+    const i = (first + n) % outline.length
+    if (isTurn(i)) runs.push([])
+    runs.at(-1)!.push(outline[i]!)
+  }
+  return runs.flatMap((run) => {
+    const [start, end] = [run[0]![other(axis)], run.at(-1)![other(axis)]]
+    if (Math.abs(end - start) < SHORTEST_EDGE) return []
+    const down = end > start
+    return [
+      {
+        place: run[0]![axis],
+        starts: axis === "x" ? !down : down,
+        from: Math.min(start, end),
+        to: Math.max(start, end)
+      }
+    ]
   })
+}
 
 const WIDEST_STEM = 1.5
 
-const stemsOf = (layers: ReadonlyArray<Layer>, axis: Axis, stroke: number): Stem[] => {
-  const edges = layers.flatMap((layer) =>
-    layer.shapes.flatMap((shape) => edgesOf(shape.corners, axis))
-  )
+const stemsOf = (layers: ReadonlyArray<DrawnLayer>, axis: Axis, stroke: number): Stem[] => {
+  const edges = outlinesOf(layers).flatMap((outline) => edgesOf(outline, axis))
   const taken = new Set<Edge>()
   const stems = edges
     .filter((e) => e.starts)
@@ -199,38 +224,4 @@ const movedBy = (moves: ReadonlyArray<Move>, place: number): number => {
   const [a, b] = [moves[i - 1]!, moves[i]!]
   if (b.from - a.from < 1e-6) return b.to
   return a.to + ((b.to - a.to) * (place - a.from)) / (b.from - a.from)
-}
-
-const warped = (
-  corners: ReadonlyArray<Corner>,
-  x: ReadonlyArray<Move>,
-  y: ReadonlyArray<Move>
-): Corner[] => {
-  const places = corners.map((p) => ({ x: movedBy(x, p.x), y: movedBy(y, p.y) }))
-  return corners.map((p, i) => {
-    if (p.r === undefined) return places[i]!
-    const share = Math.min(edgeShare(corners, places, i - 1), edgeShare(corners, places, i))
-    return at(places[i]!.x, places[i]!.y, p.r * share, p.ease)
-  })
-}
-
-const edgeShare = (
-  corners: ReadonlyArray<Corner>,
-  places: ReadonlyArray<Point>,
-  i: number
-): number => {
-  const [a, b] = [(i + corners.length) % corners.length, (i + 1) % corners.length]
-  const [was, is] = [length(minus(corners[b]!, corners[a]!)), length(minus(places[b]!, places[a]!))]
-  const bent = reachOf(corners, a) + reachOf(corners, b)
-  if (bent > was * 0.97) return is / was
-  return Math.min(1, is / bent)
-}
-
-const reachOf = (corners: ReadonlyArray<Corner>, i: number): number => {
-  const p = corners[i]!
-  if (!p.r) return 0
-  const back = unit(minus(corners.at(i - 1)!, p))
-  const ahead = unit(minus(corners[(i + 1) % corners.length]!, p))
-  const half = Math.acos(Math.max(-1, Math.min(1, -dot(back, ahead)))) / 2
-  return p.r * Math.tan(half) * (1 + (p.ease ?? 0))
 }

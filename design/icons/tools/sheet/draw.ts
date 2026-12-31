@@ -1,6 +1,7 @@
 import { pixelsAt } from "../../source/fit.ts"
-import type { Icon } from "../../source/icon.ts"
+import type { Drawings, Icon } from "../../source/icon.ts"
 import {
+  LARGE_FROM,
   MIDDLE_OF_CAPITALS,
   UNITS_PER_POINT_SIZE,
   drawn,
@@ -55,8 +56,15 @@ export const box = (
 export const icon = (drawing: Icon | string, x: number, y: number, look: Look): Drawing[] => {
   const shown = typeof drawing === "string" ? byName(drawing) : drawing
   const k = look.size * UNITS_PER_POINT_SIZE
-  const layers = drawn(shown, look.variant ?? "outlined", look.weight ?? "regular")
+  const [variant, weight] = [look.variant ?? "outlined", look.weight ?? "regular"]
+  const layers = drawn(drawingsFor(shown, variant, look.size), variant, weight)
   return placed(layers, { x: x - 8 * k, y: y - 8 * k, k, ink: look.ink })
+}
+
+const drawingsFor = (shown: Icon, variant: Variant, size: number): Drawings => {
+  if (size < LARGE_FROM || !shown.large) return shown
+  if (variant === "filled" && !shown.large.filled) return shown
+  return shown.large
 }
 
 export const pixelIcon = (shown: Icon, x: number, y: number, look: Look): Drawing[] => {

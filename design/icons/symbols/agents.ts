@@ -58,6 +58,13 @@ const front: Corner[] = [
 ]
 const SHOULDER = { x: 9.4, y: 5.5, r: 3.8 }
 
+const behind: Corner[] = [
+  ...arc(SHOULDER.x, SHOULDER.y, SHOULDER.r, 222, 270).slice(0, -1),
+  at(14.7, 1.7, 3.8, EASE),
+  at(14.7, 11.2, 1.3),
+  at(12.6, 11.2)
+]
+
 const hidden = (): Corner[] => {
   const outer = { ...SHOULDER, r: SHOULDER.r + REGULAR_STROKE / 2 }
   const inner = { x: 6.4, y: 8.8, r: 5.58 }
@@ -82,7 +89,14 @@ export const subagents: Icon = {
   filled: (pen) => [
     secondary("behind", pen.mass(hidden())),
     primary("front", pen.solid(front), cut(pen.plain(circle(5.8, 8.3, 1.55))))
-  ]
+  ],
+  large: {
+    outlined: (pen) => [
+      secondary("behind", pen.line(behind)),
+      primary("front", pen.ring(front)),
+      primary("eye", pen.dot(5.8, 8.3, 1.4))
+    ]
+  }
 }
 
 const HOLLOW = 0.9
@@ -124,3 +138,5 @@ export const reasoning: Icon = {
     primary("left", pen.mass(mirrored(filledHalf)))
   ]
 }
+
+export const agents: ReadonlyArray<Icon> = [bot, reasoning, subagents]

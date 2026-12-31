@@ -2,14 +2,15 @@ import type { Icon } from "../icon.ts"
 import type { Command, Point } from "../polygon.ts"
 import { GRID, STROKES, UNITS_PER_POINT_SIZE } from "../render.ts"
 import { Bytes } from "./bytes.ts"
-import { besideText, masterOf } from "./master.ts"
+import { besideText, mastersOf } from "./master.ts"
+import type { Master } from "./master.ts"
 
 const EM = 2048
 const FAMILY = "Codevisor Icons"
 const UNIT = EM * UNITS_PER_POINT_SIZE
 const ADVANCE = Math.round(GRID * UNIT)
 const [ASCENT, DESCENT] = [Math.round(0.97 * EM), Math.round(0.27 * EM)]
-export const FIRST_CODE = 0xe000
+const FIRST_CODE = 0xe000
 const WEIGHT_AXIS = { from: 400, to: 600 }
 const STYLES = [
   { name: "Regular", weight: 400 },
@@ -26,13 +27,20 @@ interface Glyph {
   readonly steps: ReadonlyArray<Point>
 }
 
-export const font = (icons: ReadonlyArray<Icon>): Uint8Array => {
-  const glyphs = [
-    boxGlyph(),
-    ...(["outlined", "filled"] as const).flatMap((variant) =>
-      icons.map((icon) => glyphOf(icon, variant))
-    )
-  ]
+export interface Font {
+  readonly file: Uint8Array
+  readonly codes: Readonly<Record<string, number>>
+}
+
+export const font = (icons: ReadonlyArray<Icon>): Font => {
+  const masters = mastersOf(icons, [STROKES.regular, STROKES.semibold])
+  return {
+    file: fontFile([boxGlyph(), ...masters.map(glyphOf)]),
+    codes: Object.fromEntries(masters.map(({ name }, i) => [name, FIRST_CODE + i]))
+  }
+}
+
+const fontFile = (glyphs: ReadonlyArray<Glyph>): Uint8Array => {
   const outlines = glyphs.map(glyphData)
   const tables: Record<string, Bytes> = {
     "OS/2": os2Table(glyphs.length - 1),
@@ -51,8 +59,7 @@ export const font = (icons: ReadonlyArray<Icon>): Uint8Array => {
   return fileOf(tables)
 }
 
-const glyphOf = (icon: Icon, variant: "outlined" | "filled"): Glyph => {
-  const master = masterOf(icon, variant, [STROKES.regular, STROKES.semibold])
+const glyphOf = (master: Master): Glyph => {
   const [regular, semibold] = [0, 1].map((i) =>
     master.layers.flatMap((layer) => contoursOf(layer.weights[i]!))
   )

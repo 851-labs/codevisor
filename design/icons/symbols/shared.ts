@@ -1,7 +1,9 @@
+import type { Icon } from "../source/icon.ts"
+import { cut, primary, secondary } from "../source/pen.ts"
 import type { Pen, Shape } from "../source/pen.ts"
 import { at } from "../source/polygon.ts"
-import type { Corner } from "../source/polygon.ts"
-import { EASE, body } from "../source/shapes.ts"
+import type { Corner, Point } from "../source/polygon.ts"
+import { EASE, body, rotated } from "../source/shapes.ts"
 
 export const DETAIL = 0.88
 
@@ -61,3 +63,45 @@ export const arrowUp = (pen: Pen, { x, tip, end, reach }: Arrow): Shape[] => {
     at(x - reach - lean, tip + reach - lean, soft)
   ])
 }
+
+export const turned = (shapes: ReadonlyArray<Shape>, degrees: number, around?: Point): Shape[] =>
+  shapes.map((shape) => ({ ...shape, corners: rotated(shape.corners, degrees, around) }))
+
+export const headAt = (x: number, y: number, degrees: number, reach: number): Corner[] =>
+  rotated([at(x - reach, y + reach), at(x, y), at(x + reach, y + reach)], degrees, { x, y })
+
+export const holding = (
+  name: string,
+  title: string,
+  frame: ReadonlyArray<Corner>,
+  sign: (pen: Pen) => Shape[]
+): Icon => ({
+  name,
+  title,
+  outlined: (pen) => [primary("frame", pen.ring(frame)), secondary("sign", sign(pen))],
+  filled: (pen) => [primary("frame", pen.solid(frame), cut(sign(pen)))]
+})
+
+export const shape = (name: string, title: string, corners: ReadonlyArray<Corner>): Icon => ({
+  name,
+  title,
+  outlined: (pen) => [primary("shape", pen.ring(corners))],
+  filled: (pen) => [primary("shape", pen.solid(corners))]
+})
+
+export const exclamation = (pen: Pen, x: number, top: number): Shape[] => [
+  ...pen.line([at(x, top), at(x, top + 3.7)], { width: 1.1 }),
+  ...pen.dot(x, top + 6, 0.8)
+]
+
+export const question = (pen: Pen, x: number, top: number): Shape[] => [
+  ...pen.line([
+    at(x - 1.75, top + 1.7),
+    at(x - 1.75, top, 1.6),
+    at(x + 1.75, top, 1.6),
+    at(x + 1.75, top + 2.7, 1.5),
+    at(x, top + 2.9, 0.8),
+    at(x, top + 4.2)
+  ]),
+  ...pen.dot(x, top + 6.3, 0.8)
+]

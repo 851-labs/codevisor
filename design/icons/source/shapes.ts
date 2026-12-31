@@ -1,3 +1,4 @@
+import type { Segment } from "./contour.ts"
 import { at, dot, length, minus, plus, times, unit } from "./polygon.ts"
 import type { Corner, Point } from "./polygon.ts"
 
@@ -50,6 +51,18 @@ export const arc = (
     onCircle({ x, y }, r, to)
   ]
 }
+
+export const arcThrough = (middle: Point, r: number, angles: ReadonlyArray<number>): Segment[] =>
+  angles.slice(1).map((b, i) => {
+    const a = angles[i]!
+    const handle = (4 / 3) * Math.tan(((b - a) * DEGREE) / 4) * r
+    const [start, end] = [onCircle(middle, r, a), onCircle(middle, r, b)]
+    return {
+      letter: "C",
+      from: start,
+      points: [onCircle(start, handle, a + 90), onCircle(end, -handle, b + 90), end]
+    }
+  })
 
 export interface Lobe extends Point {
   readonly r: number

@@ -107,3 +107,5 @@ export const plugin: Icon = {
   outlined: (pen) => [primary("piece", pieceOutside(pen), cut(pieceInside(pen)))],
   filled: (pen) => [primary("piece", pieceOutside(pen))]
 }
+
+export const machines: ReadonlyArray<Icon> = [terminal, laptop, cloud, server, plugin]
