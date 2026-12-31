@@ -113,6 +113,50 @@ static void test_file_drop(uint64_t host) {
     IDropTarget_Release(target);
 }
 
+#define __UIA_OtherConstants_MODULE_DEFINED__
+#include <uiautomationcore.h>
+#include "uia_ids.h"
+
+static void test_provider(uint64_t host) {
+    const uint8_t text[] = "Toggle Sidebar\x1f"
+                           "Ctrl+B";
+    A11yNode node = {.id = 42,
+                     .w = 100,
+                     .h = 24,
+                     .role = UI_A11Y_ROLE_BUTTON,
+                     .acts = UI_A11Y_CAN_PRESS,
+                     .label_len = sizeof text - 1};
+    assert(blood_ui_a11y_update(host, &node, 1, NULL, 0, text, sizeof text - 1, 42, 1));
+    IUnknown *root = ui_win_a11y_root_for_host(host);
+    IRawElementProviderFragment *tree = NULL, *child = NULL;
+    IRawElementProviderSimple *item = NULL;
+    assert(root && SUCCEEDED(IUnknown_QueryInterface(root, &UIA_IID_Fragment, (void **)&tree)));
+    assert(SUCCEEDED(IRawElementProviderFragment_Navigate(tree, NavigateDirection_FirstChild, &child)) && child);
+    assert(SUCCEEDED(IRawElementProviderFragment_QueryInterface(child, &UIA_IID_Simple, (void **)&item)));
+    VARIANT v;
+    assert(SUCCEEDED(IRawElementProviderSimple_GetPropertyValue(item, 30005, &v)));
+    assert(v.vt == VT_BSTR && !wcscmp(v.bstrVal, L"Toggle Sidebar"));
+    VariantClear(&v);
+    assert(SUCCEEDED(IRawElementProviderSimple_GetPropertyValue(item, 30013, &v)));
+    assert(v.vt == VT_BSTR && !wcscmp(v.bstrVal, L"Ctrl+B"));
+    VariantClear(&v);
+    IUnknown *invoke = NULL;
+    assert(SUCCEEDED(IRawElementProviderSimple_GetPatternProvider(item, 10000, &invoke)) && invoke);
+    assert(SUCCEEDED(IInvokeProvider_Invoke((IInvokeProvider *)invoke)));
+    IUnknown_Release(invoke);
+    node.role = UI_A11Y_ROLE_SECRET_FIELD;
+    node.value_len = 6;
+    assert(blood_ui_a11y_update(host, &node, 1, NULL, 0, text, sizeof text - 1, 42, 0));
+    assert(SUCCEEDED(IRawElementProviderSimple_GetPropertyValue(item, 30019, &v)) && v.vt == VT_BOOL && v.boolVal);
+    VariantClear(&v);
+    assert(SUCCEEDED(IRawElementProviderSimple_GetPropertyValue(item, 30045, &v)) && v.vt == VT_EMPTY);
+    VariantClear(&v);
+    IRawElementProviderSimple_Release(item);
+    IRawElementProviderFragment_Release(child);
+    IRawElementProviderFragment_Release(tree);
+    IUnknown_Release(root);
+}
+
 static unsigned opened;
 static LRESULT CALLBACK menu_hook(int code, WPARAM wp, LPARAM lp) {
     if (code >= 0) {
@@ -193,20 +237,20 @@ int main(void) {
     SendMessageW(hwnd, WM_SYSCOMMAND, SC_KEYMENU, 'f');
     UnhookWindowsHookEx(hook);
     assert(opened == 2);
-    IUnknown *root = ui_win_a11y_root_for_host(host);
-    assert(root);
-    IUnknown_Release(root);
+    test_provider(host);
     SendMessageW(hwnd, WM_CHAR, 0x00e9, 1);
     SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(120, 200));
     HostEvent ev[32];
     int n = blood_ui_poll(host, 0, ev, 32);
-    bool typed = false, moved = false;
+    bool typed = false, moved = false, invoked = false;
     for (int i = 0; i < n; i++) {
+        if (ev[i].kind == UI_EV_A11Y_ACTION && ev[i].mods == UI_A11Y_ACT_PRESS && ev[i].a == 42)
+            invoked = true;
         if (ev[i].kind == 8 && ev[i].b == 0xe9)
             typed = true;
         if (ev[i].kind == 3)
             moved = true;
     }
-    assert(typed && moved);
+    assert(typed && moved && invoked);
     blood_ui_close(host);
 }
