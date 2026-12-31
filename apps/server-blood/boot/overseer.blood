@@ -63,7 +63,7 @@ priv fn Watch.is_owner_gone(watch: Watch) -> bool needs { std.sys.Process } { if
 priv fn Watch.leave(watch: Watch) needs { server.app.AppHost } {
     std.sys.Stdio.eprintln("Codevisor host app ${watch.owner ?? 0} exited; stopping its local server")
     if move_on(watch.phase, SERVING, ABANDONED) {
-        let _ = try std.sys.Process.kill(std.sys.Process.pid().to_u64(), std.os.SIGTERM)
+        if std.os.target() != .Windows { let _ = try std.sys.Process.kill(std.sys.Process.pid().to_u64(), std.os.SIGTERM) }
         return
     }
     if watch.is_over() { return }

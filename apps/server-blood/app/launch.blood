@@ -118,7 +118,7 @@ priv fn App.serve_until_told(app: App, signals: std.sys.SignalWatcher, port: u16
     if app.recover_unless_told(signals, { => })? is .Some(_) { return server.managed.UpdateDoor.none() }
     app.start_work(port)
     let door = server.managed.open_update_door(app)
-    let _ = app.wait_for_word(signals)
+    let _ = app.wait_for_word(signals, { => false })
     move door
 }
 
@@ -171,7 +171,16 @@ pub fn App.start_work(app: App, port: u16) needs { AppHost } {
     let _ = try std.sys.Stdio.write_out("Codevisor server listening at http://${app.settings.host}:$port\n")
 }
 
-pub fn App.wait_for_word(app: App, signals: std.sys.SignalWatcher) -> Option<std.sys.Signal> needs { std.sys.Signals } { std.sys.Signals.wait(signals, .None) ?? .None }
+priv const STOP_CHECK_NS: u64 = 100000000
+
+pub fn App.wait_for_word(app: App, signals: std.sys.SignalWatcher, abandoned: () -> bool) -> Option<std.sys.Signal> needs { std.sys.Signals } {
+    if std.os.target() != .Windows { return std.sys.Signals.wait(signals, .None) ?? .None }
+    while !app.was_asked_to_stop() && !abandoned() {
+        let .Ok(signal) = try std.sys.Signals.wait(signals, .Some(STOP_CHECK_NS)) else { return .None }
+        if signal is .Some(_) { return signal }
+    }
+    .None
+}
 
 pub fn open_database(settings: Settings) -> server.db.Database needs { server.db.Host } fails { server.db.Failure } {
     let db = server.db.Database.open(settings.database, settings.id, server.db.Places { root: settings.worktrees.clone() })?

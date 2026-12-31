@@ -304,7 +304,7 @@ pub fn App.open_doors(app: App) { app.stage.with { stage => stage.store(OPEN, .R
 
 pub fn App.ask_to_stop(app: App) needs { std.sys.Process } {
     let _ = app.departures.add(ASKED)
-    let _ = try std.sys.Process.kill(std.sys.Process.pid().to_u64(), std.os.SIGTERM)
+    if std.os.target() != .Windows { let _ = try std.sys.Process.kill(std.sys.Process.pid().to_u64(), std.os.SIGTERM) }
 }
 
 pub fn App.was_asked_to_stop(app: App) -> bool { app.departures.has(ASKED) }

@@ -6,8 +6,9 @@ priv const APPLE_PLACEHOLDER: str = "/usr/bin/git"
 priv const DEVELOPER_LIMIT_NS: u64 = 5000000000
 
 pub fn locate_git(path: str) -> Option<str> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, Finder } {
+    let program = if std.os.target() == .Windows { "git.exe" } else { "git" }
     for folder in server.environment.search_folders(path) {
-        let candidate = server.files.join(folder, "git")
+        let candidate = server.files.join(folder, program)
         if server.files.can_run(candidate) && is_real_git(candidate) { return .Some(candidate) }
     }
     .None
