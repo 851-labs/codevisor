@@ -17,7 +17,22 @@ if [ "$(uname -s)" = Darwin ] && [ -z "${CODEVISOR_BUILD_CORES:-}" ]; then
         exit $result
     fi
 fi
-build_app() { mkdir -p build && queue "$blood" build client.main -o build/client ${BLOOD_FLAGS:-} >&2; }
+# Keep tools on the pinned x64 compiler's architecture. Build the client natively on Windows on Arm.
+build_app() (
+    mkdir -p build
+    case "$platform:${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-}}" in
+    win32-arm64:* | win32-*:ARM64)
+        if [ -n "${VCToolsInstallDir:-}" ] && [ -n "${WindowsSdkDir:-}" ] && [ -n "${WindowsSDKVersion:-}" ]; then
+            sdk="$(cygpath -m "$WindowsSdkDir")/Lib/${WindowsSDKVersion%\\}"
+            vc="$(cygpath -m "$VCToolsInstallDir")/lib/arm64"
+            export LIB="$vc;$sdk/ucrt/arm64;$sdk/um/arm64"
+        fi
+        set -- --target aarch64-pc-windows-msvc
+        ;;
+    *) set -- ;;
+    esac
+    queue "$blood" build client.main -o build/client "$@" ${BLOOD_FLAGS:-} >&2
+)
 case "${1:-}" in
 client)
     shift

@@ -19,6 +19,10 @@
         "suffix": "linux-x86_64.tar.gz",
         "sha256": "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b"
       },
+      "win32-arm64": {
+        "suffix": "windows-x86_64.zip",
+        "sha256": "096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b"
+      },
       "win32-x64": {
         "suffix": "windows-x86_64.zip",
         "sha256": "096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b"
