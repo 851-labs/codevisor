@@ -3,6 +3,7 @@ import { archiveViews, readArchive } from "./archives.mjs"
 import { botAgentPages } from "./bot-agent-pages.mjs"
 import { botReader } from "./bot-reader.mjs"
 import { botSetup } from "./bot-setup.mjs"
+import { browserProfile } from "./browser-profile.mjs"
 import { ChatHistory, historyRoute } from "./chat-history.mjs"
 import { readChatPage } from "./chat-page.mjs"
 import { cloneHttp } from "./clone-http.mjs"
@@ -275,6 +276,7 @@ async function openClient(
   if (interactive) view.browser_access = true
   view.has_harnesses = !mode
   const managedEditing = mode === "interactive" && interactive
+  if (managedEditing && process.platform === "darwin") view.browser_profile = browserProfile(after)
   const directory = { rooms, frame, view, actions, post, write, files }
   const { bots, readBot, calls, media } = await botReader(api, directory)
   const drafts =

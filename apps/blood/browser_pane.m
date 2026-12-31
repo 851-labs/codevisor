@@ -4,6 +4,7 @@
 #include <math.h>
 #import "native_marks.h"
 #import "browser_address.h"
+#import "browser_history.h"
 #import "browser_session.h"
 
 extern void *blood_mac_nswindow(uint64_t host);
@@ -64,11 +65,15 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
     NSArray<NSImage *> *_marks;
     NSButton *_back, *_forward, *_reload, *_find, *_done, *_go;
     id _monitor;
+    CodevisorBrowserHistory *_history;
+    CodevisorAddressSuggestions *_suggestions;
 }
 
-+ (WKWebView *)privateWebView {
++ (WKWebView *)privateWebView { return [self webViewWithStore:WKWebsiteDataStore.nonPersistentDataStore]; }
+
++ (WKWebView *)webViewWithStore:(WKWebsiteDataStore *)store {
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
-    config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+    config.websiteDataStore = store;
     config.preferences.javaScriptCanOpenWindowsAutomatically = NO;
     config.allowsAirPlayForMediaPlayback = NO;
     config.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeAll;
@@ -85,10 +90,17 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
     _visit = visit;
     self.hidden = YES;
     self.clipsToBounds = YES;
-    _web = [self.class privateWebView];
+    if (launch[@"profile"] && ![launch[@"profile"] isEqual:@""]) {
+        _history = [[CodevisorBrowserHistory alloc] initWithProfile:launch[@"profile"] defaults:NSUserDefaults.standardUserDefaults];
+        if (!_history || _origin.length || ![launch[@"link"] isEqual:@""]) return nil;
+        WKWebsiteDataStore *store = [WKWebsiteDataStore dataStoreForIdentifier:_history.storeID];
+        if (!store.persistent || ![store.identifier isEqual:_history.storeID]) return nil;
+        _web = [self.class webViewWithStore:store];
+    } else _web = [self.class privateWebView];
     if (!_web) return nil;
     _session = [[CodevisorBrowserSession alloc] initWithWebView:_web];
     _session.location = self;
+    _session.profileID = _history.storeID;
     _web.navigationDelegate = _session;
     _web.UIDelegate = _session;
     _web.allowsLinkPreview = NO;
@@ -99,7 +111,7 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
     _reload = icon(marks[2], @"Reload", self, @selector(reload:));
     _go = icon(marks[3], @"Go to address", self, @selector(go:));
     _find = icon(marks[4], @"Find on page", self, @selector(toggleFind:));
-    _done = icon(marks[5], @"Close private browser", self, @selector(done:));
+    _done = icon(marks[5], _history ? @"Close browser" : @"Close private browser", self, @selector(done:));
     _address = [NSTextField textFieldWithString:@""];
     _address.placeholderString = @"Search Google or enter an address";
     _address.bezelStyle = NSTextFieldRoundedBezel;
@@ -130,12 +142,18 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
         [_bar addSubview:view];
     [self addSubview:_web];
     [self addSubview:_bar];
+    if (_history) {
+        _suggestions = [[CodevisorAddressSuggestions alloc] initWithHistory:_history field:_address];
+        [self addSubview:_suggestions];
+    }
     [window.contentView addSubview:self];
-    for (NSString *key in @[@"URL", @"loading", @"canGoBack", @"canGoForward"])
+    for (NSString *key in @[@"URL", @"title", @"loading", @"canGoBack", @"canGoForward"])
         [_web addObserver:self forKeyPath:key options:0 context:&browserKey];
     [self updateButtons];
     return self;
 }
+
+- (void)recordPage { [_history recordURL:_web.URL title:_web.title]; }
 
 - (void)updateLocation:(NSString *)status {
     if (!_address.currentEditor && CodevisorWebAddress(_web.URL)) _address.stringValue = _web.URL.absoluteString;
@@ -173,6 +191,7 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
     _session.transfer.frame = NSMakeRect(leading, 0, MAX(1, tail - leading), transfer);
     _status.frame = NSMakeRect(leading, transfer + 4, MAX(1, tail - leading), 17);
     _status.hidden = _status.stringValue.length == 0;
+    [_suggestions place];
 }
 
 - (void)updateButtons {
@@ -190,13 +209,21 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     if (context != &browserKey) { [super observeValueForKeyPath:key ofObject:object change:change context:context]; return; }
     if (object != _web) return;
+    if ([key isEqual:@"title"] && !_web.loading) [_history updateTitle:_web.title forURL:_web.URL];
     if ([key isEqual:@"URL"] && !_address.currentEditor && CodevisorWebAddress(_web.URL))
         _address.stringValue = _web.URL.absoluteString;
     [self updateButtons];
 }
 
+- (void)controlTextDidChange:(NSNotification *)note {
+    if (note.object != _address || !_suggestions || _session.passive) return;
+    if ([(NSTextView *)_address.currentEditor hasMarkedText]) [_suggestions hide];
+    else [_suggestions show:_address.stringValue];
+}
+
 - (void)controlTextDidEndEditing:(NSNotification *)note {
     if (note.object != _address || !_web) return;
+    [_suggestions hide];
     __weak CodevisorBrowserPane *weak = self;
     dispatch_async(dispatch_get_main_queue(), ^{
         CodevisorBrowserPane *pane = weak;
@@ -206,8 +233,10 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
 }
 
 - (void)visitURL:(NSURL *)url {
+    [_suggestions hide];
     if (!url) {
-        [self status:_origin.length ? @"Enter an HTTP or HTTPS address." : @"Enter an address to start browsing privately."];
+        NSString *message = _history ? @"Keeps history and website data on this Mac." : @"Enter an address to start browsing privately.";
+        [self status:_origin.length ? @"Enter an HTTP or HTTPS address." : message];
         if (!_origin.length && !self.hidden) [_address selectText:nil];
         return;
     }
@@ -266,6 +295,7 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
 }
 
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)view doCommandBySelector:(SEL)command {
+    if (control == _address && !view.hasMarkedText && [_suggestions handle:command]) return YES;
     if (command != @selector(cancelOperation:)) return NO;
     [self status:@""];
     if (control == _search) [self toggleFind:nil];
@@ -287,7 +317,7 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
         return YES;
     }
     if (mods == NSEventModifierFlagCommand) {
-        if ([key isEqual:@"l"]) { [_address selectText:nil]; return YES; }
+        if ([key isEqual:@"l"]) { [_address selectText:nil]; [_suggestions show:@""]; return YES; }
         if ([key isEqual:@"f"]) {
             if (_search.hidden) [self toggleFind:nil];
             else [_search selectText:nil];
@@ -334,6 +364,7 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
     if (_monitor) [NSEvent removeMonitor:_monitor];
     _monitor = nil;
     _session.passive = YES;
+    [_suggestions hide];
     [self removeFocus];
     self.hidden = YES;
     [_session cancel];
@@ -363,7 +394,7 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
     if (!_host) return;
     _host = 0;
     [self park];
-    for (NSString *key in @[@"URL", @"loading", @"canGoBack", @"canGoForward"])
+    for (NSString *key in @[@"URL", @"title", @"loading", @"canGoBack", @"canGoForward"])
         [_web removeObserver:self forKeyPath:key context:&browserKey];
     _web.navigationDelegate = nil;
     _web.UIDelegate = nil;
@@ -435,6 +466,7 @@ uint64_t codevisor_browser_place(uint64_t host, uint64_t visit, const uint8_t *r
         NSData *data = [NSData dataWithBytes:raw length:length];
         launch = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
         if (![launch isKindOfClass:NSDictionary.class]) return 0;
+        if (pane && (launch[@"profile"] && ![launch[@"profile"] isEqual:@""])) return 0;
         NSString *origin = launch[@"origin"];
         if (![origin isKindOfClass:NSString.class]) return 0;
         if (launch[@"link"] && ![launch[@"link"] isEqual:@""]) {

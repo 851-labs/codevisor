@@ -90,6 +90,7 @@ namespace codevisor
     draft_storage: bool = false
     new_chat_defaults: Option<NewChatDefaults> = .None
     browser_access: bool = false
+    browser_profile: str = ""
     settings_write: bool = false
     has_harnesses: bool = false
     has_updates: bool = false

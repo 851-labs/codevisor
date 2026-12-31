@@ -5,6 +5,7 @@ const BROWSER_LIMIT: u64 = 16
 struct BrowserVisit {
     visit: u64
     owner: PaneOwner
+    profile: str = ""
 }
 
 fn browser_access(s: State) -> bool {
@@ -48,9 +49,10 @@ fn BrowserPane.reconcile(mut b: BrowserPane, nav: Navigation, allowed: bool) {
     let i = b.pages.len()
     while i > 0 {
         i -= 1
-        if !allowed || !b.pages[i].owner.valid(nav) { b.retire(i) }
+        let profile = b.pages[i].profile
+        if !allowed || !b.pages[i].owner.valid(nav) || (!profile.is_empty() && profile != nav.browser_profile) { b.retire(i) }
     }
-    if !allowed || (b.pending is .Some(owner) && !owner.valid(nav)) { b.dismiss() }
+    if !allowed || (!b.profile.is_empty() && b.profile != nav.browser_profile) || (b.pending is .Some(owner) && !owner.valid(nav)) { b.dismiss() }
 }
 
 fn resume_browser(mut s: State) {
@@ -64,6 +66,7 @@ fn resume_browser(mut s: State) {
     for page in s.browser.pages {
         if page.owner.workspace == workspace && page.owner.tab == id {
             s.browser.visit = page.visit
+            s.browser.profile = page.profile.clone()
             s.browser.opening = id.clone()
             s.browser.generation = s.generation
             s.browser.attached = true
@@ -74,7 +77,7 @@ fn resume_browser(mut s: State) {
 
 fn BrowserPane.presented(mut b: BrowserPane) {
     if b.pending is .Some(owner) {
-        b.pages.push(BrowserVisit { visit: b.visit, owner: owner.clone() })
+        b.pages.push(BrowserVisit { visit: b.visit, owner: owner.clone(), profile: b.profile.clone() })
         b.pending = .None
     }
     b.attached = true
