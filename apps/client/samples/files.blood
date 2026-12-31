@@ -37,7 +37,7 @@ pub layer Files: client.workspaces.Files {
         for question in move pending {
             match move question {
                 .Listed(id, what) => out.push(.Listed(id, sample_list(what)))
-                .Transferred(id, operation) => out.push(.Transferred(id, .Ok(sample_transfer(operation))))
+                .Transferred(id, operation) => out.push(.Transferred(id, sample_transfer(operation)))
             }
         }
         out
@@ -74,10 +74,10 @@ priv fn sample_list(what: client.workspaces.Listing) -> Result<client.workspaces
         }
     }
 }
-priv fn sample_transfer(operation: client.workspaces.Operation) -> client.workspaces.TransferResult {
+priv fn sample_transfer(operation: client.workspaces.Operation) -> Result<str, api.Failure> {
     match operation {
-        .Download(paths) => .Finished("Sample download · ${paths.len()} selected")
-        .Upload { paths, .. } => .Finished("Sample upload · ${paths.len()} selected")
-        .Rename(_, _) | .Remove(_) => .Failed("Sample files are read-only")
+        .Download(paths) => .Ok("Sample download · ${paths.len()} selected")
+        .Upload { paths, .. } => .Ok("Sample upload · ${paths.len()} selected")
+        .Rename(_, _) | .Remove(_) => .Err(.Refused { status: 403, message: "Sample files are read-only" })
     }
 }

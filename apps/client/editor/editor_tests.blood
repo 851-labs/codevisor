@@ -73,3 +73,40 @@ test "go to line replaces find and returns to the editor at the requested line" 
     assert s.panel is .Closed && s.carets[0].head == s.buffer.line_start(1)
     assert s.colors.nearby_symbol(s.buffer, 1) == .Some("tones")
 }
+
+test "fast reads stay quiet and an interrupted save keeps the draft until explicit retry" {
+    let s = State.new("draft")
+    let c = ui.Cmds.new<Msg>()
+    let read = core.RequestId.new(3)
+    let write = core.RequestId.new(4)
+    s.on(.Started(read), mut c)
+    assert s.sync is .Reading(.Quiet(_))
+    s.on(.Event(.Read(read, .Ok(.Open(document(""))))), mut c)
+    s.on(.Insert("keep"), mut c)
+    s.on(.Save, mut c)
+    s.on(.Started(write), mut c)
+    s.on(.Slow(read), mut c)
+    assert s.sync is .Writing(_, .Quiet(_))
+    s.on(.Event(.Written(write, .Err(.Interrupted { reason: "Disconnected" }))), mut c)
+    s.on(.Insert(" me"), mut c)
+    s.on(.AutoSave(s.epoch), mut c)
+    assert s.sync is .Failed(_) && s.buffer.to_str() == "keep me"
+    s.on(.Save, mut c)
+    assert s.sync is .Saving(_)
+}
+
+test "reopening a still loading file asks again and ignores the old answer" {
+    let s = State.new("file")
+    let c = ui.Cmds.new<Msg>()
+    let old = core.RequestId.new(1)
+    let next = core.RequestId.new(2)
+    s.on(.Started(old), mut c)
+    s.close()
+    s.on(.Started(next), mut c)
+    s.on(.Event(.Read(old, .Ok(.Missing))), mut c)
+    assert s.accepts(next)
+    s.on(.Event(.Read(next, .Err(.Unreachable { reason: "No connection" }))), mut c)
+    assert s.sync is .OpenOffline(_)
+    s.on(.Retry, mut c)
+    assert s.sync is .Opening
+}

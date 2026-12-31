@@ -53,22 +53,37 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
     }
 }
 
-pub fn State.review(s: State) -> Option<client.workspaces.Compare> {
-    if s is .Review(part) { part.request() } else { .None }
+pub fn State.accepts(s: State, event: client.workspaces.PaneEvent) -> bool {
+    match event {
+        .Document(e) => s is .Editor(part) && part.accepts(e.id())
+        .Review(e) => s is .Review(part) && part.accepts(e.id())
+    }
 }
-pub fn Msg.loaded(mode: client.workspaces.Compare, move diff: client.workspaces.Diff) -> Msg {
-    .Review(.Loaded(mode, move diff))
+pub fn Msg.event(move event: client.workspaces.PaneEvent) -> Msg {
+    match move event { .Document(e) => .Editor(.Event(move e)), .Review(e) => .Review(.Event(move e)) }
 }
 
 pub fn State.file(s: State) -> Option<str> {
     if s is .Editor(e) { .Some(e.path().to_owned()) } else { .None }
 }
 
-pub fn State.document(s: State, id: client.workspaces.WorkspaceId) -> Option<Msg>
-    needs { client.workspaces.Documents } {
-    let .Editor(e) = s else { return .None }
-    let m = e.answer(id) ?? return .None
-    .Some(.Editor(move m))
+pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg>
+    needs { client.workspaces.Documents, client.workspaces.Review } {
+    if s is .Editor(e) {
+        let m = e.ask(space) ?? return .None
+        return .Some(.Editor(move m))
+    }
+    if s is .Review(part) && part.request() is .Some(mode) {
+        return .Some(.Review(.Started(client.workspaces.Review.diff(space.machine, space.id, mode))))
+    }
+    .None
+}
+pub fn State.close_file(mut s: State) {
+    if s is .Editor(_) {
+        let .Editor(e) = std.mem.replace(mut s, .NewTab(client.new_tab.State {})) else { return }
+        e.close()
+        s = .Editor(move e)
+    }
 }
 pub fn State.has_edits(s: State) -> bool { if s is .Editor(e) { e.has_edits() } else { false } }
 

@@ -7,7 +7,10 @@ namespace client.review
 @derive(Eq) struct Anchor { file: Revision, line: Side }
 @derive(Copy, Eq) enum Side { Before(u64), After(u64) }
 struct Comment { at: Anchor, body: str }
-enum Load { Waiting, Loading(client.workspaces.Wait), Offline(str), Ready(Vec<client.workspaces.Change>), Unavailable(str) }
+enum Load {
+    Waiting, Loading(client.workspaces.Wait), Offline(str)
+    Ready(Vec<client.workspaces.Change>), Unavailable(str)
+}
 
 pub struct State {
     priv load: Load = .Waiting
@@ -126,12 +129,13 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Slow(id) => if s.load is .Loading(w) { s.load = .Loading(w.reveal(id)) }
         .Event(.Loaded(id, answer)) => {
             if !s.accepts(id) { return }
-            let .Ok(diff) = move answer else {
-                if answer is .Err(e) {
+            let diff = match move answer {
+                .Ok(value) => value
+                .Err(e) => {
                     s.load = if e is .Unreachable { .. } | .Interrupted { .. } { .Offline(e.message()) }
                     else { .Unavailable(e.message()) }
+                    return
                 }
-                return
             }
             s.revealed = []
             s.load = match move diff {

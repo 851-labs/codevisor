@@ -98,16 +98,18 @@ priv fn State.select(mut s: State, i: u64) -> Option<Out> {
     .None
 }
 
-pub fn State.review(s: State) -> Option<Msg> needs { client.workspaces.Review } {
-    for l in s.tabs[s.selected].leaves {
-        if l.content.review() is .Some(mode) {
-            let diff = client.workspaces.Review.diff(s.id, mode)
-            return .Some(.Content {
-                tab: s.tabs[s.selected].id.text.clone(), pane: l.pane, msg: client.contents.Msg.loaded(mode, move diff)
-            })
+pub fn State.deliver(s: State, mut events: Vec<client.workspaces.PaneEvent>) -> Vec<Msg> {
+    let out: Vec<Msg> = []
+    for tab in s.tabs {
+        for l in tab.leaves {
+            if events.find_index({ e => l.content.accepts(e) }) is .Some(i) {
+                let event = events.remove(i) catch { std.NotFound => continue }
+                let msg = client.contents.Msg.event(move event)
+                out.push(.Content { tab: tab.id.text.clone(), pane: l.pane, msg: move msg })
+            }
         }
     }
-    .None
+    out
 }
 
 /// Only an untouched single pane can be reused for the next preview.
@@ -132,19 +134,22 @@ pub fn State.open_file(mut s: State, path: str, permanent: bool) {
     s.refresh_strip()
 }
 
-pub fn State.document(s: State) -> Option<Msg> needs { client.workspaces.Documents } {
+pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Vec<Msg>
+    needs { client.workspaces.Documents, client.workspaces.Review } {
+    let out: Vec<Msg> = []
     for tab in s.tabs {
         for l in tab.leaves {
-            if l.content.document(s.id) is .Some(m) {
-                return .Some(.Content { tab: tab.id.text.clone(), pane: l.pane, msg: move m })
+            if move l.content.ask(space) is .Some(m) {
+                out.push(.Content { tab: tab.id.text.clone(), pane: l.pane, msg: move m })
             }
         }
     }
-    .None
+    out
 }
 
 priv fn State.remember(mut s: State, move content: client.contents.State) {
     if content.file() is .None { return }
+    content.close_file()
     s.closed.push(move content)
     if s.closed.len() > 20 && s.closed.find_index({ e => !e.has_edits() }) is .Some(i) {
         let _ = s.closed.remove(i) catch { std.NotFound => return }

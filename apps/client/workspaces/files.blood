@@ -10,10 +10,9 @@ pub enum Entries {
     Found(Vec<Entry>, Coverage), NoFolder
 }
 pub enum Operation { Download(Vec<str>), Upload { to: str, paths: Vec<str> }, Rename(str, str), Remove(Vec<str>) }
-pub enum TransferResult { Finished(str), Failed(str), Unknown }
 pub enum FileEvent {
     Listed(core.RequestId, Result<Entries, api.Failure>)
-    Transferred(core.RequestId, Result<TransferResult, api.Failure>)
+    Transferred(core.RequestId, Result<str, api.Failure>)
 }
 pub fn FileEvent.id(e: FileEvent) -> core.RequestId {
     match e { .Listed(id, _) | .Transferred(id, _) => id }

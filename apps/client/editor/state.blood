@@ -3,7 +3,8 @@ namespace client.editor
 enum Panel { Closed, Find(Vec<text.Match>), Line(str) }
 enum Sync {
     Opening, Reading(client.workspaces.Wait), Unavailable(str), OpenOffline(str)
-    Current, Draft, Saving(u64), Writing(u64, client.workspaces.Wait), Failed(str), Offline, Conflict(client.workspaces.Document)
+    Current, Draft, Saving(u64), Writing(u64, client.workspaces.Wait), Failed(str), Offline
+    Conflict(client.workspaces.Document)
 }
 pub struct State {
     priv path: str
@@ -31,6 +32,11 @@ pub enum Msg {
 }
 pub fn State.new(path: str) -> State { State { path: path.clone(), carets: [text.Caret.at(0)] } }
 pub fn State.path(s: State) -> view str { s.path }
+/// A closed tab no longer receives events. Never replay an unconfirmed write when reopening it.
+pub fn State.close(mut s: State) {
+    if s.sync is .Reading(_) { s.sync = .Opening }
+    if s.sync is .Writing(_, _) { s.sync = .Failed("Save unconfirmed · check disk before retrying") }
+}
 pub fn State.accepts(s: State, id: core.RequestId) -> bool {
     if s.sync is .Reading(w) | .Writing(_, w) { return w.id() == id }
     false
@@ -38,7 +44,9 @@ pub fn State.accepts(s: State, id: core.RequestId) -> bool {
 pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg> needs { client.workspaces.Documents } {
     if s.sync is .Opening { return .Some(.Started(client.workspaces.Documents.read(space.machine, space.id, s.path))) }
     if s.sync is .Saving(_) {
-        let request = client.workspaces.Documents.write(space.machine, space.id, s.path, s.version, s.buffer.file_text())
+        let request = client.workspaces.Documents.write(
+            space.machine, space.id, s.path, s.version, s.buffer.file_text()
+        )
         return .Some(.Started(request))
     }
     .None
