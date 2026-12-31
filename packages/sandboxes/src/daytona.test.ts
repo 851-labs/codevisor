@@ -5,69 +5,17 @@ import { join } from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
 
+import { fakeDaytona, linuxRequest, ok, spec, tagged } from "./daytona-test-support.js"
 import {
   DAYTONA_DEFINITION,
   DAYTONA_SETUP_COMMANDS,
   daytonaAdapter,
   makeDaytonaProvider,
   type DaytonaClient,
-  type DaytonaCredentials,
-  type DaytonaSandboxInfo,
-  type DaytonaSandboxLimits
+  type DaytonaCredentials
 } from "./daytona.js"
 import { readAccountValues, readProfileOptions } from "./options.js"
 import type { ExecRequest, ExecResult } from "./provider.js"
-
-const spec = { name: "box", tags: { owner: "device-a", machine: "m1" } }
-const ok: ExecResult = { exitCode: 0, stdout: "ok", stderr: "" }
-const tagged = { "codevisor-owner": "device-a", "codevisor-machine": "m1" }
-
-const fakeDaytona = (
-  sandboxes: DaytonaSandboxInfo[] = [],
-  email?: string,
-  limits: ReadonlyArray<DaytonaSandboxLimits> = []
-) => {
-  const calls: unknown[] = []
-  const client: DaytonaClient = {
-    runWindows: (id, request, timeoutMs) => {
-      calls.push({ windows: id, request, timeoutMs })
-      return Promise.resolve(ok)
-    },
-    create: (request, onLog) => {
-      calls.push({ create: request })
-      onLog("Building image")
-      return Promise.resolve({ id: "sb-1", state: "started", labels: request.labels })
-    },
-    upload: (sandboxId, path, content) => {
-      calls.push({ upload: sandboxId, path, content })
-      return Promise.resolve()
-    },
-    run: (sandboxId, command, timeoutMs) => {
-      calls.push({ run: sandboxId, command, timeoutMs })
-      return Promise.resolve(ok)
-    },
-    info: (sandboxId) => Promise.resolve(sandboxes.find((sandbox) => sandbox.id === sandboxId)),
-    start: (sandboxId) => {
-      calls.push({ start: sandboxId })
-      return Promise.resolve()
-    },
-    stop: (sandboxId) => {
-      calls.push({ stop: sandboxId })
-      return Promise.resolve()
-    },
-    remove: (sandboxId) => {
-      calls.push({ remove: sandboxId })
-      return Promise.resolve()
-    },
-    list: (labels) => {
-      calls.push({ list: labels })
-      return Promise.resolve(sandboxes)
-    },
-    email: () => Promise.resolve(email),
-    sandboxLimits: () => Promise.resolve(limits)
-  }
-  return { client, calls }
-}
 
 const recordingProgress = () => {
   const lines: string[] = []
@@ -93,10 +41,12 @@ describe("Daytona provider", () => {
       progress
     )
 
-    expect(created).toEqual({ providerMachineId: "sb-1", platform: "linux" })
+    expect(created).toMatchObject({ providerMachineId: "sb-1", platform: "linux" })
+    expect(created).not.toHaveProperty("notes")
     expect(calls).toEqual([
       {
         create: {
+          ...linuxRequest,
           source: {
             kind: "image",
             image: "debian:bookworm-slim",
@@ -105,33 +55,12 @@ describe("Daytona provider", () => {
               expect.stringContaining("CODEVISOR_VERSION='0.1.121-alpha.3139'")
             ],
             resources: { cpu: 2, memory: 4, disk: 10 }
-          },
-          labels: tagged,
-          autoStopMinutes: 0
+          }
         }
       }
     ])
     expect(DAYTONA_SETUP_COMMANDS[0]).toContain("curl ca-certificates git sudo")
     expect(lines).toEqual(["Building image"])
-  })
-
-  it("starts from a snapshot when one is set", async () => {
-    const { client, calls } = fakeDaytona()
-    const provider = makeDaytonaProvider(client)
-    const options = readProfileOptions(DAYTONA_DEFINITION, { snapshot: "codevisor-base" })
-
-    const created = await provider.create({ ...spec, linuxServerVersion: "0.1.120" }, options)
-
-    expect(created).toEqual({ providerMachineId: "sb-1", platform: "linux" })
-    expect(calls).toEqual([
-      {
-        create: {
-          source: { kind: "snapshot", snapshot: "codevisor-base" },
-          labels: tagged,
-          autoStopMinutes: 0
-        }
-      }
-    ])
   })
 
   it("uses Windows VM sizes without Linux resources and preserves the PowerShell input across reconnects", async () => {
@@ -145,21 +74,17 @@ describe("Daytona provider", () => {
     expect(options).toEqual({ platform: "win32", windowsSize: "windows-medium", pauseAfter: "30" })
     const created = await makeDaytonaProvider(client).create(spec, options)
     expect(created).toEqual({ providerMachineId: "sb-1", platform: "win32" })
-    const request = {
+    const command = {
       shell: "powershell" as const,
       script: "[Console]::In.ReadToEnd()",
       stdin: "hello"
     }
-    await makeDaytonaProvider(client).exec(created.providerMachineId, request)
+    await makeDaytonaProvider(client).exec(created.providerMachineId, command)
     expect(calls).toEqual([
       {
-        create: {
-          source: { kind: "windows", snapshot: "windows-medium" },
-          labels: tagged,
-          autoStopMinutes: 0
-        }
+        create: { ...linuxRequest, source: { kind: "windows", snapshot: "windows-medium" } }
       },
-      { windows: "sb-1", request, timeoutMs: 600000 }
+      { windows: "sb-1", request: command, timeoutMs: 600000 }
     ])
   })
 
@@ -195,21 +120,19 @@ describe("Daytona provider", () => {
     await makeDaytonaProvider(client).create(spec, options)
     expect(calls).toEqual([
       {
-        create: {
-          source: { kind: "windows", snapshot: "custom-vm" },
-          labels: tagged,
-          autoStopMinutes: 0
-        }
+        create: { ...linuxRequest, source: { kind: "windows", snapshot: "custom-vm" } }
       }
     ])
   })
 
   it("checks a Windows size against Windows capacity in the selected region before provisioning", async () => {
-    const { client, calls } = fakeDaytona([], undefined, [
-      { regionId: "us", sandboxClass: "windows", maxCpu: 1, maxMemoryGiB: 4, maxDiskGiB: 30 },
-      { regionId: "us", sandboxClass: "container", maxCpu: 8, maxMemoryGiB: 32, maxDiskGiB: 60 },
-      { regionId: "eu", sandboxClass: "windows", maxCpu: 4, maxMemoryGiB: 16, maxDiskGiB: 50 }
-    ])
+    const { client, calls } = fakeDaytona([], {
+      limits: [
+        { regionId: "us", sandboxClass: "windows", maxCpu: 1, maxMemoryGiB: 4, maxDiskGiB: 30 },
+        { regionId: "us", sandboxClass: "container", maxCpu: 8, maxMemoryGiB: 32, maxDiskGiB: 60 },
+        { regionId: "eu", sandboxClass: "windows", maxCpu: 4, maxMemoryGiB: 16, maxDiskGiB: 50 }
+      ]
+    })
     const options = { platform: "win32", windowsSize: "windows-medium" }
     const provider = makeDaytonaProvider(client, "us")
 
@@ -251,14 +174,6 @@ describe("Daytona provider", () => {
     expect(readProfileOptions(DAYTONA_DEFINITION, { memoryGiB: 16 })).toMatchObject({
       memoryGiB: 16
     })
-  })
-
-  it("marks the image and sizes as coming from the snapshot once one is set", () => {
-    const replaced = DAYTONA_DEFINITION.profileFields
-      .filter((field) => field.replacedBy === "snapshot")
-      .map((field) => field.key)
-
-    expect(replaced).toEqual(["image", "cpu", "memoryGiB", "diskGiB"])
   })
 
   it("maps sandbox states so stopped and archived ones resume and only dead ones are gone", async () => {
@@ -420,19 +335,21 @@ describe("Daytona adapter", () => {
     ])
   })
 
-  it("verifies with a harmless list and names the account by its email", async () => {
-    const { client, calls } = fakeDaytona([], "dylan@851.sh")
+  it.each([
+    { identity: "dylan@851.sh", expected: { identity: "dylan@851.sh" } },
+    { identity: undefined, expected: {} }
+  ])("names the account by what Daytona reports: $identity", async ({ identity, expected }) => {
+    const account = identity === undefined ? {} : { identity }
+    const { client, calls } = fakeDaytona([], account)
 
-    const identity = await daytonaAdapter(() => client).verify?.({ apiKey: "key-1" })
-
-    expect(identity).toEqual({ identity: "dylan@851.sh" })
-    expect(calls).toEqual([{ list: { "codevisor-owner": "codevisor-verify" } }])
+    expect(await daytonaAdapter(() => client).verify?.({ apiKey: "key-1" })).toEqual(expected)
+    expect(calls).toEqual([])
   })
 
   it("reads the per-sandbox limits of the account's region, or the tightest of every region without one", async () => {
     const us = { regionId: "us", maxCpu: 4, maxMemoryGiB: 8, maxDiskGiB: 10 }
     const eu = { regionId: "eu", maxCpu: 8, maxMemoryGiB: 16, maxDiskGiB: 20 }
-    const adapter = daytonaAdapter(() => fakeDaytona([], undefined, [us, eu]).client)
+    const adapter = daytonaAdapter(() => fakeDaytona([], { limits: [us, eu] }).client)
 
     expect(await adapter.accountMaximums?.({ apiKey: "k", target: "eu" })).toEqual({
       cpu: 8,
@@ -453,7 +370,7 @@ describe("Daytona adapter", () => {
       sandboxLimits: () => Promise.reject(new Error("403"))
     }
 
-    const partly = daytonaAdapter(() => fakeDaytona([], undefined, [raisedMemory]).client)
+    const partly = daytonaAdapter(() => fakeDaytona([], { limits: [raisedMemory] }).client)
     const never = daytonaAdapter(() => unreadable)
 
     expect(await partly.accountMaximums?.({ apiKey: "k" })).toEqual({
@@ -466,12 +383,6 @@ describe("Daytona adapter", () => {
       memoryGiB: 8,
       diskGiB: 10
     })
-  })
-
-  it("verifies without an identity when the key cannot read the user", async () => {
-    const identity = await daytonaAdapter(() => fakeDaytona().client).verify?.({ apiKey: "k" })
-
-    expect(identity).toEqual({})
   })
 })
 

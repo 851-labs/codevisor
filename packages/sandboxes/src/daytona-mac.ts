@@ -1,73 +1,33 @@
 import { randomUUID } from "node:crypto"
 
-import { Daytona, type DaytonaV2Client } from "@daytona/sdk"
-import { DISABLED, GoneError, NotFoundError, type Sandbox } from "@daytona/sdk/v2"
+import type { DaytonaV2Client } from "@daytona/sdk"
+import { DISABLED, type Sandbox } from "@daytona/sdk/v2"
 
 import { shellQuote } from "./bootstrap.js"
-import {
-  macMachineId,
-  type DaytonaCredentials,
-  type DaytonaMacClient,
-  type DaytonaMacRequest,
-  type DaytonaSandboxInfo
-} from "./daytona.js"
+import { bootWait, type DaytonaV2 } from "./daytona-v2.js"
+import type { DaytonaMacClient, DaytonaMacRequest } from "./daytona.js"
 import { SandboxProviderError, type ExecRequest, type ExecResult } from "./provider.js"
 
-const bootTimeoutSeconds = 15 * 60
 const runningTimeoutSeconds = 60 * 60
 const millisecondsPerSecond = 1000
-const lifecycleWait = { timeoutSeconds: bootTimeoutSeconds }
 
-export const daytonaMacClient = ({ apiKey, target }: DaytonaCredentials) => {
-  const withClient = async <T>(run: (client: DaytonaV2Client) => Promise<T>): Promise<T> => {
-    await using daytona = new Daytona({ apiKey, events: { enabled: false } })
-    return await run(daytona.v2)
-  }
-
-  const withMac = <T>(id: string, run: (sandbox: Sandbox) => Promise<T>) =>
-    withClient(async (client) => run(await client.get(id)))
-
-  const mac: DaytonaMacClient = {
-    create: async (request) => {
-      const id = await withClient((client) => createMac(client, request, target))
-      return { providerMachineId: id, waitUntilReady: () => withMac(id, waitForBoot) }
-    },
-    exec: (id, request, timeoutMs) => withMac(id, (box) => execute(box, request, timeoutMs)),
-    info: (id) =>
-      withClient(async (client) => {
-        const sandbox = await lookup(client, id)
-        if (sandbox === undefined) return undefined
-        return sandboxInfo(sandbox)
-      }),
-    stop: (id) =>
-      withMac(id, async (box) => {
-        if (box.state !== "stopped") await box.stop(lifecycleWait)
-      }),
-    start: (id, reason) => withMac(id, (box) => startMac(box, reason)),
-    remove: (id) =>
-      withClient(async (client) => {
-        await (await lookup(client, id))?.delete(lifecycleWait)
-      }),
-    keepAlive: (id, untilMs) =>
-      withMac(id, async (box) => {
-        const timeoutSeconds = Math.max(
-          1,
-          Math.ceil((untilMs - Date.now()) / millisecondsPerSecond)
-        )
-        const policy = await box.updateLifecyclePolicy({ timeoutSeconds })
-        return policy.timeoutAt
-      })
-  }
-  const list = (labels: Record<string, string>) =>
-    withClient(async (client) => {
-      const matches: DaytonaSandboxInfo[] = []
-      for await (const box of client.searchIter({ labels, sandboxClass: "macos" })) {
-        matches.push(sandboxInfo(box))
-      }
-      return matches
+export const daytonaMac = (v2: DaytonaV2, region?: string): DaytonaMacClient => ({
+  create: async (request) => {
+    const id = await v2.withClient((client) => createMac(client, request, region))
+    return { providerMachineId: id, waitUntilReady: () => v2.withBox(id, waitForBoot) }
+  },
+  exec: (id, request, timeoutMs) => v2.withBox(id, (box) => execute(box, request, timeoutMs)),
+  info: v2.info,
+  stop: v2.stop,
+  start: (id, reason) => v2.withBox(id, (box) => startMac(box, reason)),
+  remove: v2.remove,
+  keepAlive: (id, untilMs) =>
+    v2.withBox(id, async (box) => {
+      const timeoutSeconds = Math.max(1, Math.ceil((untilMs - Date.now()) / millisecondsPerSecond))
+      const policy = await box.updateLifecyclePolicy({ timeoutSeconds })
+      return policy.timeoutAt
     })
-  return { mac, list }
-}
+})
 
 const createMac = async (
   client: DaytonaV2Client,
@@ -84,41 +44,26 @@ const createMac = async (
       idleExpirySeconds: DISABLED
     },
     waitSeconds: 0,
-    createTimeoutSeconds: bootTimeoutSeconds
+    createTimeoutSeconds: bootWait.timeoutSeconds
   })
   return sandbox.id
 }
 
 const waitForBoot = async (box: Sandbox) => {
-  await box.wait({ until: "started", ...lifecycleWait })
+  await box.wait({ until: "started", ...bootWait })
 }
 
 const startMac = async (box: Sandbox, reason?: "user" | "cleanup") => {
   if (box.state === "started") return
-  if (box.state === "paused") return box.resume(lifecycleWait)
+  if (box.state === "paused") return box.resume(bootWait)
   if (reason === "cleanup") {
     throw new SandboxProviderError(
       "daytona",
       "Wake this Mac before deleting it. Starting it to save your work could buy a Mac reservation."
     )
   }
-  await box.start(lifecycleWait)
+  await box.start(bootWait)
 }
-
-const lookup = async (client: DaytonaV2Client, id: string): Promise<Sandbox | undefined> => {
-  try {
-    return await client.get(id)
-  } catch (cause) {
-    if (cause instanceof NotFoundError || cause instanceof GoneError) return undefined
-    throw cause
-  }
-}
-
-const sandboxInfo = (box: Sandbox): DaytonaSandboxInfo => ({
-  id: macMachineId(box.id),
-  state: box.state,
-  labels: box.labels ?? {}
-})
 
 const execute = async (
   box: Sandbox,

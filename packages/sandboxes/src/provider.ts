@@ -39,6 +39,7 @@ export interface CreatedMachine {
   readonly platform: MachinePlatform
   readonly expiresAt?: string
   readonly preinstalled?: boolean
+  readonly notes?: ReadonlyArray<string>
 }
 
 export type ProviderMachineState = "starting" | "running" | "stopped" | "gone"
