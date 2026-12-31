@@ -156,11 +156,12 @@ const cloudRequest = (assignments) => (request, response) => {
       chatKey: Buffer.alloc(32, 3).toString("base64url"),
       harnessId: "codex"
     })
-  if (request.url === "/api/machine/sandboxes/sandbox/environment")
+  if (request.url === "/api/machine/sandboxes/sandbox/environment?include=feature-flags")
     return reply({
       namespaces: [
         { namespace: "mcps", entries: assignments },
-        { namespace: "plugin-accounts", entries: [] }
+        { namespace: "plugin-accounts", entries: [] },
+        { namespace: "feature-flags", entries: [] }
       ]
     })
   return response.writeHead(404).end()
