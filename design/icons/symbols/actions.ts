@@ -2,8 +2,9 @@ import type { Icon } from "../source/icon.ts"
 import { cut, primary, secondary } from "../source/pen.ts"
 import type { Pen, Shape } from "../source/pen.ts"
 import { at } from "../source/polygon.ts"
-import { EASE, body, circle } from "../source/shapes.ts"
-import { DETAIL, arrowUp, crossed } from "./shared.ts"
+import { EASE, circle } from "../source/shapes.ts"
+import { DETAIL, arrowUp, crossed, turned } from "./shared.ts"
+import { UNREAD, marked, off } from "./states.ts"
 
 export const add: Icon = {
   name: "add",
@@ -22,15 +23,6 @@ export const send: Icon = {
       cut(arrowUp(pen, { x: 8, tip: 5, end: 11.4, reach: 2.9 }))
     )
   ]
-}
-
-const stopTile = body({ left: 3.4, top: 3.4, right: 12.6, bottom: 12.6 }, 2, 2)
-
-export const stop: Icon = {
-  name: "stop",
-  title: "Stop",
-  outlined: (pen) => [primary("tile", pen.ring(stopTile))],
-  filled: (pen) => [primary("tile", pen.solid(stopTile))]
 }
 
 export const done: Icon = {
@@ -161,3 +153,46 @@ export const microphone: Icon = {
   outlined: (pen) => [primary("capsule", pen.ring(capsule)), secondary("stand", stand(pen))],
   filled: (pen) => [primary("capsule", pen.solid(capsule)), secondary("stand", stand(pen))]
 }
+
+const close: Icon = {
+  name: "close",
+  title: "Close",
+  outlined: (pen) => [primary("cross", turned(crossed(pen, 8, 8, 5.6), 45))],
+  turnsFrom: add
+}
+const remove: Icon = {
+  name: "remove",
+  title: "Remove",
+  outlined: (pen) => [primary("minus", pen.line([at(2.7, 8), at(13.3, 8)]))]
+}
+const unarchive: Icon = {
+  name: "unarchive",
+  title: "Take out of the archive",
+  outlined: (pen) => [
+    primary(
+      "box",
+      pen.line([at(2.9, 6.2), at(2.9, 13.3, 1.9, EASE), at(13.1, 13.3, 1.9, EASE), at(13.1, 6.2)])
+    ),
+    primary("cover", pen.ring(cover)),
+    secondary("arrow", arrowUp(pen, { x: 8, tip: 7.7, end: 11.9, reach: 1.9 }))
+  ]
+}
+
+export const actions: ReadonlyArray<Icon> = [
+  add,
+  close,
+  remove,
+  done,
+  more,
+  send,
+  deleted,
+  archive,
+  unarchive,
+  pin,
+  off(pin, "Unpin"),
+  notifications,
+  marked(notifications, "notifications-unread", "New notifications", UNREAD),
+  off(notifications, "Notifications off"),
+  microphone,
+  off(microphone, "Microphone off")
+]

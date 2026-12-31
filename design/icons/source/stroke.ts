@@ -71,7 +71,7 @@ const movedCorner = ({ before, corner, after }: Bend, by: number, side: Side): C
   if (corner.r !== undefined)
     return at(moved.x, moved.y, Math.max(0, corner.r + growth), easeAfter(corner, growth))
   if (onOuterSide) return at(moved.x, moved.y, Math.max(0, by * JOIN_ROUND))
-  return at(moved.x, moved.y)
+  return at(moved.x, moved.y, 0)
 }
 
 const easeAfter = (corner: Corner, growth: number): number | undefined => {

@@ -1,6 +1,6 @@
 import type { Icon } from "../icon.ts"
 import { GRID, STROKES, UNITS_PER_POINT_SIZE } from "../render.ts"
-import { besideText, lettersOf, mastersOf, numberText, pointsOf } from "./master.ts"
+import { beginningsOf, besideText, lettersOf, mastersOf, numberText, pointsOf } from "./master.ts"
 import type { Master } from "./master.ts"
 
 const POINT_SIZE = 100
@@ -10,7 +10,8 @@ const WEIGHTS = { regular: -0.1816, semibold: 0.1684 }
 const QUIET = 45
 
 export const bloodTable = (icons: ReadonlyArray<Icon>): string => {
-  const masters = mastersOf(icons, [STROKES.regular, STROKES.semibold])
+  const strokes = [STROKES.regular, STROKES.semibold]
+  const masters = [...mastersOf(icons, strokes), ...beginningsOf(icons, strokes)]
   return [
     "// Codevisor's icons, by names that macOS doesn't know. Made by design/icons. Don't edit it.",
     '#include "../ui/mac/ui_outlines.h"',

@@ -1,0 +1,259 @@
+import type { Icon } from "../source/icon.ts"
+import { cut, primary, secondary } from "../source/pen.ts"
+import type { Pen, Shape } from "../source/pen.ts"
+import { at } from "../source/polygon.ts"
+import type { Corner } from "../source/polygon.ts"
+import { EASE, body } from "../source/shapes.ts"
+import { DETAIL, crossed, turned, window } from "./shared.ts"
+
+const ROWS = [3.5, 8, 12.5]
+
+const row = (from: number, to: number, y: number): Corner[] => [at(from, y), at(to, y)]
+
+const list: Icon = {
+  name: "list",
+  title: "List",
+  outlined: (pen) => [
+    primary("lines", ...ROWS.map((y) => pen.line(row(5.6, 14, y)))),
+    secondary("dots", ...ROWS.map((y) => pen.dot(2.6, y, 1)))
+  ]
+}
+
+const filter: Icon = {
+  name: "filter",
+  title: "Filter",
+  outlined: (pen) => [
+    primary(
+      "lines",
+      pen.line(row(1.8, 14.2, 4)),
+      pen.line(row(4, 12, 8)),
+      pen.line(row(6.2, 9.8, 12))
+    )
+  ]
+}
+
+const queue: Icon = {
+  name: "queue",
+  title: "Add to the queue",
+  outlined: (pen) => [
+    primary(
+      "lines",
+      pen.line(row(2, 14, 3.4)),
+      pen.line(row(2, 14, 7.6)),
+      pen.line(row(2, 7, 11.8))
+    ),
+    secondary("plus", crossed(pen, 11.8, 12, 2.6))
+  ]
+}
+
+const triangle = [at(1.7, 1.2, 0.7), at(6.2, 3.9, 0.7), at(1.7, 6.6, 0.7)]
+
+const queued: Icon = {
+  name: "queued",
+  title: "Queued",
+  outlined: (pen) => [
+    primary(
+      "lines",
+      pen.line(row(8.6, 14, 3.9)),
+      pen.line(row(2, 14, 8.6)),
+      pen.line(row(2, 14, 12.9))
+    ),
+    secondary("next", pen.plain(triangle))
+  ]
+}
+
+const goToLine: Icon = {
+  name: "go-to-line",
+  title: "Go to line",
+  outlined: (pen) => [
+    primary(
+      "number",
+      pen.line([at(6.7, 2.2), at(5.1, 13.8)]),
+      pen.line([at(10.9, 2.2), at(9.3, 13.8)]),
+      pen.line(row(3, 13.6, 5.7)),
+      pen.line(row(2.4, 13, 10.3))
+    )
+  ]
+}
+
+const knobAt = (pen: Pen, x: number, y: number): Shape[] => pen.dot(x, y, 1.75)
+
+const controls: Icon = {
+  name: "controls",
+  title: "Controls",
+  outlined: (pen) => [
+    primary("tracks", ...ROWS.map((y) => pen.line(row(1.8, 14.2, y)))),
+    secondary("knobs", knobAt(pen, 10.6, 3.5), knobAt(pen, 5.2, 8), knobAt(pen, 9.4, 12.5))
+  ]
+}
+
+const tick = (y: number): Corner[] => [at(1.6, y + 0.2), at(2.9, y + 1.6), at(5.3, y - 1.5)]
+
+const tasks: Icon = {
+  name: "tasks",
+  title: "Tasks",
+  outlined: (pen) => [
+    primary("lines", ...[4, 11.6].map((y) => pen.line(row(8.2, 14.2, y)))),
+    secondary("checks", ...[4, 11.6].map((y) => pen.line(tick(y))))
+  ]
+}
+
+const board = body({ left: 3, top: 3, right: 13, bottom: 14.3 }, 2.6, 1.9)
+const clip = [at(5.6, 1.2, 1.1), at(10.4, 1.2, 1.1), at(10.4, 4.6, 1.1), at(5.6, 4.6, 1.1)]
+const steps = (pen: Pen): Shape[] =>
+  [7.8, 11].flatMap((y) => [
+    ...pen.dot(5.9, y, 0.75),
+    ...pen.line(row(7.9, 10.6, y), { width: DETAIL })
+  ])
+
+const plan: Icon = {
+  name: "plan",
+  title: "Plan",
+  outlined: (pen) => [
+    primary("board", pen.ring(board)),
+    secondary("clip", pen.plain(clip)),
+    secondary("steps", steps(pen))
+  ],
+  filled: (pen) => [
+    primary(
+      "board",
+      pen.solid(board),
+      cut(steps(pen)),
+      cut(pen.line([at(5.1, 3.2), at(5.1, 5.1, 1), at(10.9, 5.1, 1), at(10.9, 3.2)]))
+    )
+  ]
+}
+
+const sheet = body({ left: 1.4, top: 2.6, right: 14.6, bottom: 13.4 }, 2.6, 1.9)
+const story = (pen: Pen): Shape[] => [
+  ...pen.plain([at(3.9, 5.2, 0.7), at(7.5, 5.2, 0.7), at(7.5, 8.7, 0.7), at(3.9, 8.7, 0.7)]),
+  ...pen.line(row(9.6, 12, 5.8), { width: DETAIL }),
+  ...pen.line(row(9.6, 12, 8.2), { width: DETAIL }),
+  ...pen.line(row(4.2, 12, 10.9), { width: DETAIL })
+]
+
+const feed: Icon = {
+  name: "feed",
+  title: "Feed",
+  outlined: (pen) => [primary("sheet", pen.ring(sheet)), secondary("story", story(pen))],
+  filled: (pen) => [primary("sheet", pen.solid(sheet), cut(story(pen)))]
+}
+
+const cover = body({ left: 1.7, top: 2.3, right: 14.3, bottom: 6.6 }, 1.9, 1.2)
+const below = [1.7, 9.6].map((left) =>
+  body({ left, top: 9.4, right: left + 4.7, bottom: 13.7 }, 1.2, 1.7)
+)
+
+const grouping: Icon = {
+  name: "grouping",
+  title: "Grouping",
+  outlined: (pen) => [
+    primary("group", pen.ring(cover)),
+    secondary("members", ...below.map((member) => pen.ring(member)))
+  ],
+  filled: (pen) => [
+    primary("group", pen.solid(cover)),
+    secondary("members", ...below.map((member) => pen.solid(member)))
+  ]
+}
+
+const TILE = 4.5
+const tiles = [
+  { left: 2.2, top: 2.2, shoulder: 2, foot: 1.2 },
+  { left: 9.3, top: 2.2, shoulder: 2, foot: 1.2 },
+  { left: 2.2, top: 9.3, shoulder: 1.2, foot: 1.7 },
+  { left: 9.3, top: 9.3, shoulder: 1.2, foot: 1.7 }
+].map(({ left, top, shoulder, foot }) =>
+  body({ left, top, right: left + TILE, bottom: top + TILE }, shoulder, foot)
+)
+
+const workspace: Icon = {
+  name: "workspace",
+  title: "Workspace",
+  outlined: (pen) => [primary("tiles", ...tiles.map((tile) => pen.ring(tile)))],
+  filled: (pen) => [primary("tiles", ...tiles.map((tile) => pen.solid(tile)))]
+}
+
+const missingTile = (pen: Pen): Shape[] =>
+  turned(crossed(pen, 11.6, 11.6, 3.3), 45, { x: 11.6, y: 11.6 })
+
+const workspaceMissing: Icon = {
+  name: "workspace-missing",
+  title: "Workspace is gone",
+  outlined: (pen) => [
+    primary("tiles", ...tiles.slice(0, 3).map((tile) => pen.ring(tile))),
+    secondary("missing", missingTile(pen))
+  ],
+  filled: (pen) => [
+    primary("tiles", ...tiles.slice(0, 3).map((tile) => pen.solid(tile))),
+    secondary("missing", missingTile(pen))
+  ]
+}
+
+const PLACES = [3.3, 8, 12.7]
+
+const apps: Icon = {
+  name: "apps",
+  title: "All apps",
+  outlined: (pen) => [
+    primary(
+      "apps",
+      ...PLACES.flatMap((y) =>
+        PLACES.map((x) =>
+          pen.mass(
+            body({ left: x - 1.35, top: y - 1.35, right: x + 1.35, bottom: y + 1.35 }, 0.9, 0.7)
+          )
+        )
+      )
+    )
+  ]
+}
+
+const house: Corner[] = [
+  at(8, 1.5, 1.6),
+  at(13.8, 6.4, 2),
+  at(13.8, 14.1, 1.9, EASE),
+  at(10.4, 14.1),
+  at(10.4, 9.7, 1.8),
+  at(5.6, 9.7, 1.8),
+  at(5.6, 14.1),
+  at(2.2, 14.1, 1.9, EASE),
+  at(2.2, 6.4, 2)
+]
+
+const home: Icon = {
+  name: "home",
+  title: "Home",
+  outlined: (pen) => [primary("house", pen.ring(house))],
+  filled: (pen) => [primary("house", pen.solid(house))]
+}
+
+const showDesktop: Icon = {
+  name: "show-desktop",
+  title: "Show the desktop",
+  outlined: (pen) => [
+    primary("screen", pen.ring(window)),
+    secondary("dock", pen.line(row(5, 11, 10.6), { width: 1.3 }))
+  ],
+  filled: (pen) => [
+    primary("screen", pen.solid(window), cut(pen.line(row(5, 11, 10.6), { width: 1.3 })))
+  ]
+}
+
+export const lists: ReadonlyArray<Icon> = [
+  list,
+  filter,
+  queue,
+  queued,
+  goToLine,
+  controls,
+  tasks,
+  plan,
+  feed,
+  grouping,
+  workspace,
+  workspaceMissing,
+  apps,
+  home,
+  showDesktop
+]

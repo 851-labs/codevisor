@@ -1,8 +1,15 @@
 import type { Layer, Pen } from "./pen.ts"
 
-export interface Icon {
+export type Draw = (pen: Pen) => Layer[]
+
+export interface Drawings {
+  readonly outlined: Draw
+  readonly filled?: Draw
+}
+
+export interface Icon extends Drawings {
   readonly name: string
   readonly title: string
-  readonly outlined: (pen: Pen) => Layer[]
-  readonly filled?: (pen: Pen) => Layer[]
+  readonly large?: Drawings
+  readonly turnsFrom?: Drawings & { readonly name: string }
 }

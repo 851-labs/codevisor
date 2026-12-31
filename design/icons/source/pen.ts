@@ -1,5 +1,5 @@
 import { signedArea } from "./polygon.ts"
-import type { Corner } from "./polygon.ts"
+import type { Command, Corner } from "./polygon.ts"
 import { circle } from "./shapes.ts"
 import { grow, shrink, strokeOpen } from "./stroke.ts"
 import type { StrokeEnds } from "./stroke.ts"
@@ -15,6 +15,7 @@ export interface Layer {
   readonly name: string
   readonly tone: Tone
   readonly shapes: ReadonlyArray<Shape>
+  readonly finish?: (commands: ReadonlyArray<Command>) => ReadonlyArray<Command>
 }
 
 export interface LineStyle extends StrokeEnds {
