@@ -2,13 +2,15 @@ import { hash } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
 import { archiveViews, readArchive } from "./archives.mjs"
+import { archiveActions } from "./remote-archive-change.mjs"
 import { relayProfile } from "./remote-checkout.mjs"
 
 function ensure(condition) {
   if (!condition) throw new Error("Archive unavailable")
 }
 
-export function connectedArchives(transport, info) {
+export function connectedArchives(transport, info, routesById, prepare) {
+  const actions = archiveActions(transport, info, routesById, prepare)
   const owner = relayProfile(info)
   let current = new Map()
   let workspaces = []
@@ -41,6 +43,7 @@ export function connectedArchives(transport, info) {
         next.push({ ...row, archive_stamp: hash("sha256", JSON.stringify(keys)) })
       }
     }
+    const enable = actions?.stage(listing, active, next)
     const changed =
       !isDeepStrictEqual(workspaces, next) ||
       [...routes].some(([id, r]) => current.get(id)?.key !== r.key)
@@ -48,6 +51,7 @@ export function connectedArchives(transport, info) {
       changed,
       rows: next,
       apply() {
+        enable?.()
         current = routes
         workspaces = next
       }
@@ -73,6 +77,7 @@ export function connectedArchives(transport, info) {
   return {
     open,
     stage,
+    actions,
     get rows() {
       return workspaces
     }

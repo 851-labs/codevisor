@@ -54,11 +54,20 @@ export async function relayAttachment(
   const preview = download === "preview"
   if (preview) requireValid(/^files\/[a-z0-9_-]{1,128}$/i.test(path))
   else requireValid(Number.isSafeInteger(download) && download >= 0 && download <= maximum)
+  return streamResponse(opener, target, path, signal, { preview, download })
+}
+
+export function relayEvents(opener, target, path, signal) {
+  requireValid(!target.origin && /^events\?since=(?:0|[1-9]\d{0,15})$/.test(path))
+  return streamResponse(opener, target, path, signal, { events: true, download: 1024 * 1024 })
+}
+
+function streamResponse(opener, target, path, signal, { preview, download, events }) {
   signal.throwIfAborted()
   const channel = opener.open(target, HTTP_CHANNEL_TYPE, {
-    method,
+    method: "GET",
     path: "/v1/" + path + (preview ? "?preview=1" : ""),
-    headers: { accept: "*/*" }
+    headers: { accept: events ? "text/event-stream" : "*/*" }
   })
   const poster = preview ? new Uint8Array(previewByteLimit) : undefined
   let previewHead
@@ -120,7 +129,13 @@ export async function relayAttachment(
           previewHead = value
           return
         }
-        const headers = responseHeaders(value, download)
+        let headers
+        if (events) {
+          requireValid(value?.kind === "head" && value.status === 200)
+          headers = new Headers(value.headers)
+          requireValid(!headers.has("content-range") && !headers.has("content-encoding"))
+          requireValid(headers.get("content-type")?.toLowerCase().startsWith("text/event-stream"))
+        } else headers = responseHeaders(value, download)
         const body = new ReadableStream(
           {
             start(controller) {
@@ -146,7 +161,7 @@ export async function relayAttachment(
         }
         remaining -= bytes.length
       } else {
-        requireValid(frame?.kind === "end" && (preview || remaining === 0))
+        requireValid(frame?.kind === "end" && (preview || events || remaining === 0))
         finish(true)
       }
     } catch {

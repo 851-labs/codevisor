@@ -193,6 +193,18 @@ fn idle_reader(s: State) -> bool {
     !changing_harness(s) && !profile_queued(s) && s.flight is .None && !busy_start(s)
 }
 
+fn read_sidebar_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Channel<str>,
+    replies: std.sync.Channel<Reply>, now: u64) -> bool {
+    let generation = s.generation
+    let changed = sidebar_tick(mut s, requests, replies, now)
+    if generation == s.generation { return changed }
+    ui.dispatch_with(mut scene, mut s, .Poll, draw, |mut state, move _, move cmds| {
+        read_views(mut state, requests, replies, false, mut cmds)
+        move cmds
+    })
+    true
+}
+
 fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, now: u64) -> bool {
     let before = s.navigation.observed_ms
     let first = s.pulse.last == 0

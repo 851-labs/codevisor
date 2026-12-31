@@ -169,7 +169,9 @@ async function room(transport, target, storage, assets) {
           )
         }
       })
-  const archives = connectedArchives(transport, info)
+  const archives = connectedArchives(transport, info, routes, (...args) =>
+    registry.prepare(...args)
+  )
   const registry = machineRegistry({
     archives,
     rename,
@@ -334,6 +336,14 @@ async function room(transport, target, storage, assets) {
       return picker?.change(line)
     },
     ...(rename && { rename: rename.change }),
+    ...(archives.actions && {
+      async archive(line) {
+        const reply = await archives.actions.change(line)
+        if (reply.workspace && !reply.workspace.archived)
+          reply.workspace.side_launch = registry.ticket
+        return reply
+      }
+    }),
     ...(!transport.sandbox && { directory: remoteProjects(info, transport, registry) }),
     attention: registry.attention,
     relative: overview.action,

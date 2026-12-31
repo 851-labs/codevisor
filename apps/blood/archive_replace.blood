@@ -12,7 +12,7 @@ fn remove_workspace(mut nav: Navigation, i: u64) {
     }
 }
 
-priv fn next_archive_tab(s: State, row: Workspace) -> Option<u64> {
+fn next_archive_tab(s: State, row: Workspace) -> Option<u64> {
     let .Some(i) = s.workspace else { return .None }
     let .Some(j) = s.tab else { return .None }
     if j >= s.navigation.workspaces[i].tabs.len() { return .None }
@@ -34,6 +34,7 @@ fn replace_archived_workspace(mut s: State, reply: Reply) -> bool {
     if row.id != s.archive.id || row.name != s.archive.name || row.project != s.archive.project || row.archived == s.archive.archived { return false }
     if row.archived != (row.section == "archived") || row.id == reply.before { return false }
 
+    if !s.archive.relay.is_empty() { return replace_machine_archive(mut s, i, row) }
     let active = s.workspace == .Some(i)
     let selected: Option<u64> = if active { next_archive_tab(s, row) } else { .None }
     s.browser.forget(row.id, "")

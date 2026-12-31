@@ -16,16 +16,21 @@ fn valid_machine_choices(rows: Vec<MachineChoice>) -> bool {
 fn accept_machine_page(s: State, page: MachinePage) -> bool {
     if page.upload_limit > 33554432 { return false }
     if !valid_reader_ticket(page.key) || !valid_reader_ticket(page.launch) || page.name.is_empty() { return false }
+    accept_machine_rows(s, page.workspaces, page.key, !page.sandbox_project.is_empty())
+}
+
+fn accept_machine_rows(s: State, rows: Vec<Workspace>, relay: str, sandbox: bool) -> bool {
     let seen = std.BTreeMap.new<str, bool>()
-    for row in page.workspaces {
+    for row in rows {
+        if sandbox && row.archive_control { return false }
         if row.id.is_empty() || !row.closed.is_empty() || row.tabs.len() > 64 || !unique_machine_row(mut seen, row.id) { return false }
         let old = machine_index(s.navigation, row.id)
         if old is .Some(i) {
             let existing = s.navigation.workspaces[i]
-            if existing.sandbox != !page.sandbox_project.is_empty() || existing.relay != page.key || existing.id != row.id { return false }
+            if existing.sandbox != sandbox || existing.relay != relay || existing.id != row.id { return false }
         }
         if row.archived {
-            if !page.sandbox_project.is_empty() || !accept_machine_archive(s, row, old, mut seen) { return false }
+            if sandbox || !accept_machine_archive(s, row, old, mut seen) { return false }
             continue
         }
         let .Some(home) = row.home else { return false }
@@ -58,7 +63,6 @@ fn machine_workspace(workspace: Workspace, relay: str, name: str, limit: u64 = 0
     row.heading = if row.archived { "Archived" } else { "" }
     row.section = if row.archived { "archived" } else { "list" }
     row.pinnable = false
-    row.archive_control = false
     row.browser_disabled = true
     row.plugin_access = false
     row.side_launch = ""

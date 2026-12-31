@@ -18,7 +18,7 @@ priv fn archived_machine_tab(s: State, old: Option<u64>, tab: Tab, mut seen: std
 
 fn accept_machine_archive(s: State, row: Workspace, old: Option<u64>, mut seen: std.BTreeMap<str, bool>) -> bool {
     if row.section != "archived" || row.archive_stamp.len() != 64 || row.relay_missing || row.plugin_access ||
-        row.pinnable || row.rename || !row.side_launch.is_empty() || row.archive_control { return false }
+        row.pinnable || row.rename || !row.side_launch.is_empty() { return false }
     for i in 0..row.archive_stamp.len() {
         let c = row.archive_stamp.byte(i)
         if !((c >= 'a' && c <= 'f') || (c >= '0' && c <= '9')) { return false }
@@ -48,11 +48,26 @@ fn install_machine_archive(mut s: State, i: u64, move row: Workspace) {
         forget_console(mut s, row.id, "")
         forget_split(mut s.layouts, row.id, "")
     }
+    let selected_tab: Option<u64> = if changed && selected { next_archive_tab(s, row) } else { .None }
     s.navigation.workspaces[i] = move row
     if changed && selected {
-        s.tab = .None
+        s.tab = selected_tab
         s.pulse.due = 0
         s.focus_launch = .None
         request(mut s)
     }
+}
+
+fn replace_machine_archive(mut s: State, i: u64, row: Workspace) -> bool {
+    let relay = s.archive.relay.clone()
+    if relay.is_empty() || !row.relay.is_empty() || row.relay_missing || row.sandbox || !row.archive_control { return false }
+    if !row.archived && !valid_reader_ticket(row.side_launch) { return false }
+    if !accept_machine_rows(s, [row.clone()], relay, false) { return false }
+    if retained_machine_draft(s, row.id) { return false }
+    let updated = machine_workspace(row, relay, s.archive.machine, s.navigation.workspaces[i].upload_limit)
+    if !row.archived { updated.side_launch = row.side_launch.clone() }
+    install_machine_archive(mut s, i, move updated)
+    number_archives(mut s.navigation)
+    if !row.archived && s.workspace == .Some(i) { s.focus_launch = .Some(s.generation) }
+    true
 }

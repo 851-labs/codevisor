@@ -66,6 +66,33 @@ test "machine refresh switches a clean conversation to the archive and back in p
     assert app.state.reader.target() == "conversation"
 }
 
+test "a connected workspace starts reading after archive and restore with no input events" {
+    let app = joined_app()
+    app.models_reply(Reply { route: "@models-refresh", ok: true })
+    select_destination(mut app.state, "peer", .None)
+    let room = app.state.machines.key.clone()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let old = office_archives([old_office()])
+    old.unchanged = true
+    app.state.pulse.pending = true
+    assert replies.try_send(move old) is .Ok
+    assert read_sidebar_frame(mut app.state, mut app.scene, requests, replies, 3100)
+    assert app.state.reader.pending && requests.try_recv() is .Ok(read) && read == "@peer:${room}:archive:peer"
+    let cmds = ui.Cmds.new<Msg>()
+    assert replies.try_send(Reply { route: "archive:peer", ok: true, archived: true }) is .Ok
+    pump_chat(mut app.state, requests, replies, true, mut cmds)
+    let fresh = machine_join()
+    fresh.route = "@sidebar"
+    fresh.unchanged = true
+    app.state.pulse.pending = true
+    assert replies.try_send(move fresh) is .Ok
+    assert read_sidebar_frame(mut app.state, mut app.scene, requests, replies, 6200)
+    assert app.state.reader.pending && requests.try_recv() is .Ok(next) && next == "@peer:${room}:conversation"
+}
+
 test "machine archives defer replacing a removed workspace while a local draft needs recovery" {
     let app = joined_app()
     let draft = ChatDraft { route: "conversation", workspace: "peer" }

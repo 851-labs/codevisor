@@ -79,6 +79,15 @@ export async function remoteFixture(lib, options = {}) {
       value = reply.value
       status = reply.status
     } else if (method === "GET") {
+      if (route.startsWith("events?since=") && data.restore) {
+        const event = data.restore(route, channel.params.headers)
+        channel.send(
+          lib.headFrame(event.status ?? 200, [["content-type", event.type ?? "text/event-stream"]])
+        )
+        for (const frame of lib.chunkFrames(Buffer.from(event.bytes))) channel.send(frame)
+        if (event.end) channel.send({ kind: "end" })
+        return
+      }
       if (route.startsWith("files/") || route.startsWith("fs/file?")) {
         const id = route.slice(6)
         const stored = uploads.find((row) => row.value.id === id)
@@ -123,6 +132,10 @@ export async function remoteFixture(lib, options = {}) {
       const result = await data.attention(route, JSON.parse(body.toString()))
       status = result.status
       value = result.value
+    } else if (data.archive && (route === "sessions/wait" || route.startsWith("workspaces/"))) {
+      const reply = await data.archive(method, route, JSON.parse(body.toString()))
+      status = reply.status
+      value = reply.value
     } else if (method === "PATCH" && route.startsWith("workspaces/") && data.rename) {
       const result = await data.rename(route, JSON.parse(body.toString()))
       status = result.status

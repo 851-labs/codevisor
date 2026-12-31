@@ -10,6 +10,8 @@ struct ArchiveDialog {
     handle: str = ""
     home: str = ""
     machine: str = ""
+    relay: str = ""
+    stamp: str = ""
     selected: str = ""
     archived: bool = false
     worktree: bool = false
@@ -85,7 +87,8 @@ fn begin_row_archive(mut s: State, owner: str, archived: bool, origin: ui.Id, mu
         project_group: w.project_group.clone(), handle: w.handle.clone(), home: archive_home(w).to_owned()
         selected: archive_selection(s).to_owned()
         phase: if unsent(s, w) { .Draft } else { .Checking }
-        machine: s.navigation.machine.clone(), generation: s.generation
+        machine: archive_machine(s, w).to_owned(), generation: s.generation
+        relay: w.relay.clone(), stamp: w.archive_stamp.clone()
     }
     s.menu = .Archive
     cmds.focus(archive_cancel())
@@ -126,11 +129,16 @@ priv fn archive_label(text: str) -> bool {
     valid_name(text) && std.text.trim(text) == text
 }
 
+priv fn archive_machine(s: State, w: Workspace) -> view str from { s, w } {
+    if w.relay.is_empty() { return s.navigation.machine }
+    w.remote_name
+}
+
 priv fn archive_candidate(s: State, owner: str, archived: bool) -> Option<u64> {
     if s.bots || s.opening is .Some || s.closing is .Some || showing_picture(s) { return .None }
     if s.lift is .Some || s.section.write is .Some || rename_queued(s) || !s.sources.interaction.marked.is_empty() { return .None }
     if s.workspace is .Some && archive_selection(s).is_empty() { return .None }
-    if !archive_identifier(owner) || !archive_label(s.navigation.machine) { return .None }
+    if !archive_identifier(owner) { return .None }
 
     let found: Option<u64> = .None
     let key = std.text.ascii_upper_str(owner)
@@ -138,6 +146,9 @@ priv fn archive_candidate(s: State, owner: str, archived: bool) -> Option<u64> {
         let w = s.navigation.workspaces[i]
         if w.id.len() != owner.len() || std.text.ascii_upper_str(w.id) != key { continue }
         if found is .Some || w.id != owner || !w.archive_control || w.archived != archived { return .None }
+        if !archive_label(archive_machine(s, w)) || w.relay_missing || w.sandbox { return .None }
+        if !w.relay.is_empty() && (!s.navigation.machine_targets || !valid_reader_ticket(w.relay) ||
+            s.navigation.connection != "interactive" || s.demonstration) { return .None }
         if !archive_label(w.name) || (w.home is .Some(home) && home.id.is_empty()) { return .None }
         found = .Some(i)
     }
@@ -147,9 +158,9 @@ priv fn archive_candidate(s: State, owner: str, archived: bool) -> Option<u64> {
 fn current_archive_row(s: State) -> Option<u64> {
     let a = s.archive
     if s.menu != .Archive || s.generation != a.generation || archive_selection(s) != a.selected { return .None }
-    if s.navigation.machine != a.machine { return .None }
     let .Some(i) = archive_candidate(s, a.id, a.archived) else { return .None }
     let w = s.navigation.workspaces[i]
+    if w.relay != a.relay || w.archive_stamp != a.stamp || archive_machine(s, w) != a.machine { return .None }
     if w.name != a.name || w.project != a.project || w.project_group != a.project_group { return .None }
     if w.handle != a.handle || archive_home(w) != a.home || unsent(s, w) { return .None }
     .Some(i)
@@ -190,7 +201,7 @@ fn archive_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
             ticket: s.archive.ticket.clone()
         }
         let json = std.json.encode<ArchiveRequest>(data)
-        if requests.try_send("@archive:${json}") is .Ok {
+        if requests.try_send(machine_query(s.archive.relay, "@archive:${json}")) is .Ok {
             s.archive.pending = true
             cmds.after(std.time.millis(32), .Poll)
             return
