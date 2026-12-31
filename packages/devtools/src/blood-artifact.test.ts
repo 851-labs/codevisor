@@ -36,20 +36,29 @@ async function machine({ script = compiler } = {}) {
 const toolchain = (root: string, use: BloodUse) =>
   join(root, "toolchains", `${bloodRelease(use).version}-${target}`)
 
-test("the client and the server share one compiler and one cache", async () => {
+test("two checkouts share one compiler and one cache", async () => {
   const { root, downloads, ensure } = await machine()
 
-  const [client, server] = await Promise.all([ensure("mac"), ensure("server")])
+  const [one, other] = await Promise.all([ensure("server"), ensure("server")])
 
-  assert.deepEqual(client, server)
+  assert.deepEqual(one, other)
   assert.deepEqual(downloads, [bloodRelease("server").version])
-  assert.equal(server.tool, join(toolchain(root, "server"), "blood"))
-  assert.deepEqual(server.environment, {
-    BLOOD_BIN: server.tool,
+  assert.equal(one.tool, join(toolchain(root, "server"), "blood"))
+  assert.deepEqual(one.environment, {
+    BLOOD_BIN: one.tool,
     BLOOD_CACHE_DIR: join(root, "cache"),
     BLOOD_CACHE_MAX_GB: "10",
     BLOOD_TOOLCHAIN: "local"
   })
+})
+
+test("the client and the server share one cache whatever their versions", async () => {
+  const { ensure } = await machine()
+
+  const client = await ensure("mac")
+  const server = await ensure("server")
+
+  assert.equal(client.environment.BLOOD_CACHE_DIR, server.environment.BLOOD_CACHE_DIR)
 })
 
 test("every use trims the shared cache first", async () => {

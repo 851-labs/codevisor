@@ -2,7 +2,7 @@
   "versions": {
     "mac": "0.0.26",
     "portable": "0.0.24",
-    "server": "0.0.26",
+    "server": "0.0.28",
     "client": "0.0.28"
   },
   "archives": {

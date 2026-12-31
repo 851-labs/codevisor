@@ -4,7 +4,7 @@ This experimental native desktop client uses Blood. On macOS it uses [Giftapfel]
 
 ## Compiler and cache
 
-`dev.mjs` and `mac/dev.mjs` use the compiler pinned in [scripts/blood.lock.json](../../scripts/blood.lock.json) and one cache for the whole computer, both in `~/.codevisor-development/artifacts/blood`. The Blood server uses the same ones. Every command first trims the cache to 10 GB and drops what deleted checkouts left in it, once that has been unused for an hour. A compiler nobody used for 30 days is removed.
+`dev.mjs` and `mac/dev.mjs` use the compiler pinned in [scripts/blood.lock.json](../../scripts/blood.lock.json) and one cache for the whole computer, both in `~/.codevisor-development/artifacts/blood`. The Blood server uses the same folders, with a newer compiler. Every command first trims the cache to 10 GB and drops what deleted checkouts left in it, once that has been unused for an hour. A compiler nobody used for 30 days is removed.
 
 Don’t download a compiler or make a cache of your own: nothing cleans those up. To run the compiler directly, use `node scripts/blood.mjs` with its arguments, for example `node scripts/blood.mjs guide`. Add `--portable` first for Blood 0.0.24. CI sets `BLOOD_BIN` and `BLOOD_CACHE_DIR` to folders of its own.
 
