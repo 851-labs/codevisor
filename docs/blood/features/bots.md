@@ -19,6 +19,12 @@ GET/POST `/v1/bots`, PATCH/DELETE `/{id}`, POST `/{id}/fork` and `/{id}/projects
 
 **Reconsider** A created bot can still be waiting for its sandbox link. Label recovery separately from creation so a retry cannot accidentally create a second identity.
 
+## Parity check
+
+Create without projects, edit just the name, remove the last project and fork with a different model and agent transfer. Unknown mascot parts fall back. Keep a pending agent while its project loads, fall back to conversation for an unavailable agent and forget archived agents.
+
+Related Swift tests include [BotEditorModel](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/BotEditorModelTests.swift), [BotPages](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/BotPagesTests.swift), [BotThreadsModel](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/BotThreadsModelTests.swift).
+
 ## Swift references
 
 - `apps/macos/Codevisor/Features/BotList` — [BotListSidebar.swift](../../../apps/macos/Codevisor/Features/BotList/BotListSidebar.swift), [BotConversationRows.swift](../../../apps/macos/Codevisor/Features/BotList/BotConversationRows.swift), [BotSidebarRowActions.swift](../../../apps/macos/Codevisor/Features/BotList/BotSidebarRowActions.swift), [BotThreadScreen.swift](../../../apps/macos/Codevisor/Features/BotList/BotThreadScreen.swift), [BotTranscriptWindows.swift](../../../apps/macos/Codevisor/Features/BotList/BotTranscriptWindows.swift)

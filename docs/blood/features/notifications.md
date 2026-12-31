@@ -11,9 +11,15 @@
 
 Select and preview separate Chat finished and Action required sounds. Both default to Glass. Browse sorted system/custom choices, empty custom list, Add Sound or remove. Reject empty, undecodable or longer than five seconds. Convert to CAF and disambiguate names. Report import/removal failure.
 
-Client SQLite `settings` defaults all three switches on and stores paths. CustomSoundStore owns imported CAF files. Prepare system notification copies in Library/Sounds. macOS owns authorization. `session.attention.updated`, `session.updated`, `bot.message` and `navigation.changed` supply state. POST `/v1/sessions/{id}/read` or `/unread`. Delivery itself is local.
+Client SQLite `settings` defaults all three switches on and stores paths. CustomSoundStore owns imported CAF files in the app’s sounds directory. Prepare system notification copies in Library/Sounds. macOS owns authorization. `session.attention.updated`, `session.updated`, `bot.message` and `navigation.changed` supply state. POST `/v1/sessions/{id}/read` or `/unread`. Delivery itself is local.
 
 **Reconsider** Master and system toggles can appear enabled while menu bar mode suppresses all normal delivery. Surface that override here as well as in restart confirmation.
+
+## Parity check
+
+Mark the focused chat unread, allow a background session to finish twice, then focus it. Expect one alert until read. A late focus release from an old window must not clear the new focus.
+
+Related Swift tests include [SessionAttentionCoordinator](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/SessionAttentionCoordinatorTests.swift), [CustomSoundStore](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/CustomSoundStoreTests.swift).
 
 ## Swift references
 

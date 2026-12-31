@@ -9,11 +9,17 @@
 
 ## Relaunch and service
 
-Preserve channel and `updateCenter.pendingSession` in client storage. On relaunch reconcile remaining component IDs with newly available versions and recorded server run. Preserve client directory, account references, drafts, queue, pane layout and server data across the replacement. Verify takeover with an actual release candidate before shipping a runtime migration.
+Preserve channel and `updateCenter.pendingSession` in client storage. On relaunch reconcile remaining component IDs with newly available versions and recorded server run. Preserve client directory, account references, drafts, queue, pane layout and server data across the replacement. See the [release handoff plan](../UPDATE-PATH.md). Verify takeover with an actual release candidate before shipping a runtime migration.
 
 GET `/v1/update`, POST `/v1/update/apply`, GET/POST/DELETE `/v1/restart/drain` and `/v1/updates/run`, POST `/v1/shutdown`. Harness and sandbox checks use their component routes. Observe `update.changed`, `restart.drain.updated`, `update.run.updated`, `session.updateGate.updated` and app updater callbacks.
 
 **Reconsider** A disconnected host after installation can resemble a failed update. Compare reported build and data readiness before offering to install again.
+
+## Parity check
+
+Update All skips major updates carrying notes. Ask separately before installing one. If a harness run holds paused chats for the app and installation fails, release the hold. An app restart retains the pending session for reconciliation.
+
+Related Swift tests include [UpdateCenter](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/UpdateCenterTests.swift), [AppUpdateHandoff](../../../packages/swift/CodevisorCoreMac/Tests/CodevisorCoreMacTests/AppUpdateHandoffTests.swift), [AppUpdateModel](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/AppUpdateModelTests.swift).
 
 ## Swift references
 

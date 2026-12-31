@@ -20,6 +20,12 @@ GET `/v1/desktop`, POST suffixes `/packages`, `/replace-old`, `/start` with opti
 
 **Reconsider** A generic reconnect loop after host refusal hides an intentional stop. Distinguish retryable loss from revoked access.
 
+## Parity check
+
+Take over from a second viewer during a display switch. Preserve a clear failure reason on the first, release held inputs and update the host indicator. Test removal of a managed desktop separately from unsharing an existing one.
+
+Related Swift tests include [ScreenSharingConnectionRecovery](../../../packages/swift/ScreenSharingConnection/Tests/ScreenSharingConnectionTests/ScreenSharingConnectionRecoveryTests.swift), [ScreenSharingHostOwnership](../../../packages/swift/CodevisorCoreMac/Tests/CodevisorCoreMacTests/ScreenSharingHostOwnershipTests.swift), [MachineDesktopSetup](../../../packages/swift/CodevisorCoreMac/Tests/CodevisorCoreMacTests/MachineDesktopSetupTests.swift).
+
 ## Swift references
 
 - `apps/macos/Codevisor/Features/Panes` — [ScreenSharingPane.swift](../../../apps/macos/Codevisor/Features/Panes/ScreenSharingPane.swift), [ScreenSharingToolbar.swift](../../../apps/macos/Codevisor/Features/Panes/ScreenSharingToolbar.swift), [ScreenSharingDetailsPopover.swift](../../../apps/macos/Codevisor/Features/Panes/ScreenSharingDetailsPopover.swift)

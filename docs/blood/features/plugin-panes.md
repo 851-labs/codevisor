@@ -12,6 +12,12 @@ Workspace descriptors retain plugin and resource IDs. Transcript carries inline 
 
 **Reconsider** A blank web view hides the difference between movement, expiration and deletion. Keep a single visible owner and a recovery action at the old location.
 
+## Parity check
+
+Move an app from transcript to a split and back. Reconcile close and visibility messages with the current owner. Reject late content from a discarded view and route external links outside its allowed origin.
+
+Related Swift tests include [PluginAppDisplayMode](../../../packages/swift/CodevisorUI/Tests/CodevisorUITests/PluginAppDisplayModeTests.swift), [PluginAppInlineModelCache](../../../packages/swift/CodevisorUI/Tests/CodevisorUITests/PluginAppInlineModelCacheTests.swift), [WebPaneNavigation](../../../packages/swift/CodevisorUI/Tests/CodevisorUITests/WebPaneNavigationTests.swift).
+
 ## Swift references
 
 - `apps/macos/Codevisor/Features/Panes` — [PluginPaneFactory.swift](../../../apps/macos/Codevisor/Features/Panes/PluginPaneFactory.swift), [PluginPane.swift](../../../apps/macos/Codevisor/Features/Panes/PluginPane.swift), [PluginAppPane.swift](../../../apps/macos/Codevisor/Features/Panes/PluginAppPane.swift), [PluginAppPaneHost.swift](../../../apps/macos/Codevisor/Features/Panes/PluginAppPaneHost.swift)

@@ -13,6 +13,12 @@ Pane preferences retain device UDID and schema version. Host owns installed devi
 
 **Reconsider** The same shortcuts invoke palette, editor or simulator commands. Keep menu state tied to actual responder and target.
 
+## Parity check
+
+Switch between a running and a stopped simulator, then hide the pane. Deliver keys to the selected simulator with its US key mapping. Avoid stale frames or focused-device commands on the stopped target.
+
+Related Swift tests include [SimulatorKeyboard](../../../packages/swift/SimulatorPane/Tests/SimulatorPaneTests/SimulatorKeyboardTests.swift), [SimulatorScreenFeed](../../../packages/swift/SimulatorPane/Tests/SimulatorPaneTests/SimulatorScreenFeedTests.swift), [SimulatorPaneModelVisibility](../../../packages/swift/SimulatorPane/Tests/SimulatorPaneTests/SimulatorPaneModelVisibilityTests.swift).
+
 ## Swift references
 
 - `apps/macos/Codevisor/Features/Panes` — [AppleSimulatorPane.swift](../../../apps/macos/Codevisor/Features/Panes/AppleSimulatorPane.swift), [SimulatorCommands.swift](../../../apps/macos/Codevisor/Features/Panes/SimulatorCommands.swift)

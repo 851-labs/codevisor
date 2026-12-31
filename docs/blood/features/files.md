@@ -5,13 +5,19 @@
 - Open Inspector → Files for current checkout. Show No Folder separately from No Files, loading directory, unreadable subtree and offline machine. Fold nested paths, expand on demand, reveal active file, retain valid selection on refresh. Preview or open permanently in a tab.
 - Open File picker shows current and recent files and scoped search. Distinguish loading, searching, empty folder, no matches, partial search, limit reached and failed listing with refresh/retry. Expose hidden files where supported. Keep long paths distinguishable.
 - Click, extend range or toggle individual entries. ↑/↓ move, Shift extends, → expands, ← collapses, ⌘↑ parent, ⌘↓ or ⌘O opens, Space previews, Return renames, typing selects by prefix. ⌘A selects all, ⌘C copies, ⌘Delete removes. Context actions include Rename, Copy, Copy Path, Open in New Tab, Preview, Add to Chat and download as available.
-- Drag files out, into chat or into a folder. Stage remote selections, copy files or directory archives, track uploading/copying/deleting, dismiss status and report failures. Propagate rename to open paths. Local Move to Trash and permanent remote Delete have different recovery guarantees. Warn before irreversible remote deletion. Saved attachments have no source-tree editing.
+- Drag files out, into chat or into a folder. Keep both top-level entries on a name collision. Recreate nested folders and upload up to four files concurrently inside the new destination. Stage remote selections, copy files or directory archives, track uploading/copying/deleting, dismiss status and report failures. Propagate rename to open paths. Local Move to Trash and permanent remote Delete have different recovery guarantees. Warn before irreversible remote deletion. Saved attachments have no source-tree editing.
 
 ## State and service
 
 User defaults `fileRecents.{machine}.{root}` keep 20 within-root files. Pane location survives via layout. Selection, search and progress are transient. Under `/v1/fs` use `/entries?path=…&showHidden=…`, `/search`, `/file` (GET, HEAD and transfer writes), `/archive`, `/mkdir`, `/move`, `/delete`. Attachments use `/v1/files/{id}`. Refresh affected directories after operations and checkout changes. No independent tree event socket.
 
 **Reconsider** Search limit and partially unreadable results can look complete. Keep both qualifications visible even with matches.
+
+## Parity check
+
+Shift selection grows and shrinks around its anchor. Plain arrows collapse multiple selection and stop at boundaries. Type-select resets after a pause. Reopening a recent path moves it to the front only for its own machine and root.
+
+Related Swift tests include [FileTreeSelection](../../../packages/swift/CodevisorUI/Tests/CodevisorUITests/FileTreeSelectionTests.swift), [FileExplorerSearch](../../../packages/swift/CodevisorUI/Tests/CodevisorUITests/FileExplorerSearchTests.swift), [FileRecents](../../../packages/swift/CodevisorUI/Tests/CodevisorUITests/FileRecentsTests.swift).
 
 ## Swift references
 

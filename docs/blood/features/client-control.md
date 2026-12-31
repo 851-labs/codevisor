@@ -14,6 +14,12 @@ The client connects to `/v1/clients/{id}/socket`, sends identity/platform/host a
 
 **Reconsider** A request can race manual window changes. Return an observed state after transitions and never replay a stale resize against a different tree.
 
+## Parity check
+
+Move the active leaf between tabs while another tab closes. Return a new active leaf and updated split geometry. In splits-only mode allow split, move and resize, reject detach, new tab and reorder.
+
+Related Swift tests include [ClientControl](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/ClientControlTests.swift), [ClientLayout](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/ClientLayoutTests.swift), [ClientLayoutFocus](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/ClientLayoutFocusTests.swift).
+
 ## Swift references
 
 - `apps/macos/Codevisor` — [RootView+ClientControl.swift](../../../apps/macos/Codevisor/RootView+ClientControl.swift), [ClientWindowControl.swift](../../../apps/macos/Codevisor/ClientWindowControl.swift)

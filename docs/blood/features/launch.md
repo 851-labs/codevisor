@@ -15,6 +15,12 @@ GET `/v1/first-run`, POST `/v1/first-run/folders/{folder}` and `/v1/first-run/cl
 
 **Reconsider** Getting past a slow local service and completing onboarding are different decisions. Preserve the ability to retry local setup after continuing remotely.
 
+## Parity check
+
+Try launch with setup already finished, a delayed local server and denied folder access. Keep the gate from stealing focus after dismissal. Verify the remote-only recovery path never creates a local project without access.
+
+Related Swift tests include [FirstLaunchSetup](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/FirstLaunchSetupTests.swift), [LaunchGate](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/LaunchGateTests.swift), [FirstRunFolderAccess](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/FirstRunFolderAccessTests.swift).
+
 ## Swift references
 
 - `apps/macos/Codevisor` — [AppDelegate.swift](../../../apps/macos/Codevisor/AppDelegate.swift), [AppRuntime.swift](../../../apps/macos/Codevisor/AppRuntime.swift), [AppUpkeep.swift](../../../apps/macos/Codevisor/AppUpkeep.swift)

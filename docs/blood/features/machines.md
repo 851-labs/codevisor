@@ -13,6 +13,12 @@ Client `machines` registry, per-machine navigation cache and cloud account roste
 
 **Reconsider** “Offline” can hide a permission block, trust change or minimum-version issue. Keep the actionable reason visible.
 
+## Parity check
+
+Interrupt a direct connection while another machine remains usable. Refresh the roster, recover the route and catch up each machine independently. Keep the selected workspace associated with its original host.
+
+Related Swift tests include [MachineReconnect](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/MachineReconnectTests.swift), [MachineConnectionPresentation](../../../packages/swift/CodevisorUI/Tests/CodevisorUITests/MachineConnectionPresentationTests.swift), [MachineControllerRelayRouting](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/MachineControllerRelayRoutingTests.swift).
+
 ## Swift references
 
 - `apps/macos/Codevisor/Features/Settings` — [MachinesSettingsView.swift](../../../apps/macos/Codevisor/Features/Settings/MachinesSettingsView.swift), [CloudMachineRowView.swift](../../../apps/macos/Codevisor/Features/Settings/CloudMachineRowView.swift), [EditMachineSheet.swift](../../../apps/macos/Codevisor/Features/Settings/EditMachineSheet.swift), [ConnectOverLANRow.swift](../../../apps/macos/Codevisor/Features/Settings/ConnectOverLANRow.swift)

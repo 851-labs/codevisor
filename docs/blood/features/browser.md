@@ -14,6 +14,12 @@ User defaults `browserHistory.{profile}` retain 200 canonical visits. Profile co
 
 **Reconsider** The Mac browser is Chromium. Shared web views for plugin and sign-in content have different navigation and lifetime rules. Avoid inheriting their controls by accident.
 
+## Parity check
+
+Search terms use Google. Keep typed addresses out of remote suggestion requests. Ignore superseded results. A popup inherits the profile with independent navigation. A background tab goes beside the opener without taking focus. If the opener closes, discard a late placement.
+
+Related Swift tests include [BrowserSuggestions](../../../packages/swift/CodevisorUI/Tests/CodevisorUITests/BrowserSuggestionsTests.swift), [BrowserPopup](../../../packages/swift/CodevisorUI/Tests/CodevisorUITests/BrowserPopupTests.swift), [WorkspaceBrowserLinks](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/WorkspaceBrowserLinksTests.swift).
+
 ## Swift references
 
 - `apps/macos/Codevisor/Features/Panes` — [BrowserPane.swift](../../../apps/macos/Codevisor/Features/Panes/BrowserPane.swift), [BrowserCommands.swift](../../../apps/macos/Codevisor/Features/Panes/BrowserCommands.swift)

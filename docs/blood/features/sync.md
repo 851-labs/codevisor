@@ -2,7 +2,7 @@
 
 ## Open, reconcile, recover
 
-- Open the variant’s client directory and `client.sqlite`. Account for renamed directories, legacy files and defaults, pre-schema backup, migration ledger and retired direct pairings. Import once. Preserve client preferences, local layout, pending actions and transcript caches independently of server history. A fresh profile starts empty. A failed migration must leave a recovery path.
+- Open `client.sqlite` under the release app’s Application Support directory (Codevisor). Development uses an instance-specific Client directory. Keep this distinct from server data. Account for renamed directories, legacy files and defaults, pre-schema backup, migration ledger and retired direct pairings. Import once. Preserve client preferences, local layout, pending actions and transcript caches independently of server history. A fresh profile starts empty. A failed migration must leave a recovery path.
 - Show launch data before waiting on networks. Per machine, distinguish cached, catching up, current and stale with reason. Project server workspaces, chats, checkouts, project copies and pane order through pending changes and this device’s layouts. An omitted or late snapshot must not wipe unrelated machines. Keep drafts and local panes when matching shared IDs appear.
 - Render edits optimistically across sidebar, detail, search and inspector. Coalesce by intent and object, including separate title, archive, order and read markers. Keep creation expectations until the object arrives. Closing and removing must survive a stale snapshot. Preserve sequence through which a session was read.
 - On interrupted streams reconnect and recover a snapshot when incremental state is insufficient. Discard superseded refreshes. An accepted mutation can still await projection. Missing removals count as done. Retry transport loss, cancellation, 408 and 429 without consuming an attempt. Other 4xx restore server state. Report a refused archive. Back off by machine up to 60 seconds.
@@ -16,11 +16,19 @@ GET `/v1/navigation`, `/v1/events/cursor` and stream `/v1/events/socket` with cu
 
 **Reconsider** A rejected edit can simply revert after refresh. Explain lost changes where the user made them.
 
+## Parity check
+
+Race an older snapshot against local rename and delete. Withdraw pending creations safely. First preference merge can union unsynchronized local lists with remote entries. Preserve newer remote values and deletions.
+
+Related Swift tests include [NavigationOutbox](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/NavigationOutboxTests.swift), [NavigationRace](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/NavigationRaceTests.swift), [ClientPreferenceSync](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/ClientPreferenceSyncTests.swift).
+
 ## Swift references
 
 - `packages/swift/CodevisorCore/Sources/CodevisorCore/Persistence` — [ClientStorageBootstrap.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Persistence/ClientStorageBootstrap.swift), [ClientDatabase.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Persistence/ClientDatabase.swift), [ClientDatabaseMigrations.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Persistence/ClientDatabaseMigrations.swift), [ClientPreferences.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Persistence/ClientPreferences.swift), [LegacyClientImport.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Persistence/LegacyClientImport.swift), [ClientLaunchSnapshot.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Persistence/ClientLaunchSnapshot.swift)
 - `packages/swift/CodevisorCore/Sources/CodevisorCore/Sync` — [NavigationStore.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Sync/NavigationStore.swift), [NavigationCacheStore.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Sync/NavigationCacheStore.swift), [DeviceLayoutStore.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Sync/DeviceLayoutStore.swift), [NavigationProjector.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Sync/NavigationProjector.swift), [NavigationIntent.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Sync/NavigationIntent.swift), [NavigationOutbox.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Sync/NavigationOutbox.swift), [NavigationOutboxExecutor.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Sync/NavigationOutboxExecutor.swift)
 - `packages/swift/CodevisorCore/Sources/CodevisorCore/Server` — [MachineController+NavigationSync.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Server/MachineController+NavigationSync.swift), [MachineController+NavigationRecovery.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Server/MachineController+NavigationRecovery.swift)
 - `packages/swift/CodevisorClient/Sources/CodevisorClient` — [ServerNavigationSnapshot.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/ServerNavigationSnapshot.swift), [CodevisorServerClient+Events.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Events.swift), [CodevisorServerClient+Sync.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Sync.swift)
+
+- Additional sources — [CodevisorAppVariant.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorAppVariant.swift), [ClientPreferenceSync.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Services/ClientPreferenceSync.swift)
 
 [All areas](README.md)

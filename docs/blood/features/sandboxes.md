@@ -19,6 +19,12 @@ Both `/v1` and cloud `/api` expose `/sandbox-providers`, `/sandbox-accounts` (ID
 
 **Reconsider** Provider deletion, destroying a running environment and removing a backed-up chat are easy to confuse. Show affected workspaces before confirmation.
 
+## Parity check
+
+A rejected start can return to New Chat, and resending creates a fresh sandbox. Some cloud setup failures retry in place. Sandbox chats refuse new worktrees. Match prewarm by target, project and release channel. Buffer up to 2,000 setup log lines. Follow workspace relocation after a device joins.
+
+Related Swift tests include [SandboxFailedSend](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/SandboxFailedSendTests.swift), [SandboxPrewarm](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/SandboxPrewarmTests.swift), [SandboxSessionRelocation](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/SandboxSessionRelocationTests.swift).
+
 ## Swift references
 
 - `apps/macos/Codevisor/Features/Settings/Sandboxes` — [SandboxesSettingsView.swift](../../../apps/macos/Codevisor/Features/Settings/Sandboxes/SandboxesSettingsView.swift)

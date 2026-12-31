@@ -14,6 +14,12 @@ OS owns permission decisions. Control entries, presentation, foreground arbitrat
 
 **Reconsider** Closing the small live view can leave agent activity running. Label the effect of Close separately from Stop.
 
+## Parity check
+
+Start two independent activities. End one, then close the other target. Remove only the ended indicator each time. A disappearing recording target reports failure and a preview must retire its last frame.
+
+Related Swift tests include [ComputerUseLivePreviewHost](../../../packages/swift/CodevisorCoreMac/Tests/CodevisorCoreMacTests/ComputerUseLivePreviewHostTests.swift), [ComputerUseRecording](../../../packages/swift/CodevisorCoreMac/Tests/CodevisorCoreMacTests/ComputerUseRecordingTests.swift).
+
 ## Swift references
 
 - `apps/macos/Codevisor/Features/Setup` — [ComputerUseSetupSheet.swift](../../../apps/macos/Codevisor/Features/Setup/ComputerUseSetupSheet.swift)

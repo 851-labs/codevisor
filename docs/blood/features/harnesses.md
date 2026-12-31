@@ -15,6 +15,12 @@ Under `/v1/harnesses` list with optional lifecycle, `/rescan`, `/check-updates`,
 
 **Reconsider** A working CLI, selected account, valid provider and available model are independent. Show the specific missing step instead of one unavailable badge.
 
+## Parity check
+
+Check shared and machine-only sign-ins side by side. Remove shared credentials, switch profiles and reload. Retain independent local sign-ins. Distinguish stale account state from a missing CLI.
+
+Related Swift tests include [HarnessAccountsStore](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/HarnessAccountsStoreTests.swift), [HarnessProviderAccounts](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/HarnessProviderAccountsTests.swift), [HarnessSharedCredentials](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/HarnessSharedCredentialsTests.swift).
+
 ## Swift references
 
 - `apps/macos/Codevisor/Features/Settings` — [HarnessesSettingsView.swift](../../../apps/macos/Codevisor/Features/Settings/HarnessesSettingsView.swift), [HarnessFleetPresenter.swift](../../../apps/macos/Codevisor/Features/Settings/HarnessFleetPresenter.swift), [HarnessDetailSheet.swift](../../../apps/macos/Codevisor/Features/Settings/HarnessDetailSheet.swift), [HarnessInstallHintRow.swift](../../../apps/macos/Codevisor/Features/Settings/HarnessInstallHintRow.swift), [HarnessAuthenticationView+Actions.swift](../../../apps/macos/Codevisor/Features/Settings/HarnessAuthenticationView+Actions.swift), [OpenCodeProfilePicker.swift](../../../apps/macos/Codevisor/Features/Settings/OpenCodeProfilePicker.swift), [OpenCodeProviderAuthenticationView.swift](../../../apps/macos/Codevisor/Features/Settings/OpenCodeProviderAuthenticationView.swift), [PiProviderAuthenticationView.swift](../../../apps/macos/Codevisor/Features/Settings/PiProviderAuthenticationView.swift)

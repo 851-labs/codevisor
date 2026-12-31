@@ -12,10 +12,18 @@ Layout stores pane and target. Server owns PTY and buffer. Restore by identity w
 
 **Reconsider** A generic reopen suggestion loses context about whether a process survived. Make reconnect and starting a replacement distinguishable.
 
+## Parity check
+
+Interrupt output while typing. Pending input is bounded at 64 KiB, unacknowledged data at 256 KiB. Ping every five seconds. Confirm replay cannot double-type a user command. The inherited context menu includes Copy, Paste, Select All, Reset Terminal and Terminal Read-only alongside Restart Terminal.
+
+Related Swift tests include [TerminalTransportReconnect](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/TerminalTransportReconnectTests.swift), [TerminalTransportReplay](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/TerminalTransportReplayTests.swift), [TerminalInboundFrames](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/TerminalInboundFramesTests.swift).
+
 ## Swift references
 
 - `apps/macos/Codevisor/Features/Panes` — [TerminalPane.swift](../../../apps/macos/Codevisor/Features/Panes/TerminalPane.swift)
 - `apps/macos/Codevisor/Features/Terminal` — [TerminalSurfaceView.swift](../../../apps/macos/Codevisor/Features/Terminal/TerminalSurfaceView.swift), [GhosttyTerminalSurface.swift](../../../apps/macos/Codevisor/Features/Terminal/GhosttyTerminalSurface.swift), [CodevisorGhosttyApp+Actions.swift](../../../apps/macos/Codevisor/Features/Terminal/CodevisorGhosttyApp+Actions.swift), [CodevisorGhosttyApp+Config.swift](../../../apps/macos/Codevisor/Features/Terminal/CodevisorGhosttyApp+Config.swift), [TerminalFirstCommands.swift](../../../apps/macos/Codevisor/Features/Terminal/TerminalFirstCommands.swift), [TerminalFocusController.swift](../../../apps/macos/Codevisor/Features/Terminal/TerminalFocusController.swift)
 - `packages/swift/CodevisorCore/Sources/CodevisorCore/Terminal` — [TerminalController.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Terminal/TerminalController.swift), [TerminalTransport.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Terminal/TerminalTransport.swift), [TerminalTransport+Receive.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Terminal/TerminalTransport+Receive.swift), [TerminalInboundFrames.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Terminal/TerminalInboundFrames.swift), [EchoPredictor.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Terminal/EchoPredictor.swift), [TerminalEscapeTokenizer.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Terminal/TerminalEscapeTokenizer.swift)
+
+- Additional sources — [SurfaceView_AppKit.swift](<../../../apps/macos/Codevisor/Vendor/GhosttySwift/Ghostty/Surface View/SurfaceView_AppKit.swift>)
 
 [All areas](README.md)
