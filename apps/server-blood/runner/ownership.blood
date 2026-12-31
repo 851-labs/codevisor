@@ -52,5 +52,5 @@ priv fn process_value(process: server.processes.Process) -> server.values.Value 
         .with_number("ppid", process.parent.to_u64())
         .with_number("pgid", process.group.to_u64())
         .with_text("startedAt", process.started())
-        .with_text("state", "S")
+        .with_text("state", if std.os.target() == .Windows { "R" } else { "S" })
 }

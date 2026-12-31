@@ -4,7 +4,7 @@ priv const CONNECTION_FD: i32 = 3
 priv const BOTH_WAYS: i32 = 2
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.Threads.Live, std.sys.ProcSys, std.os.Libc, server.files.Access, server.environment.Account, server.terminals.ScreenEngine, server.terminals.PtyDevice, server.processes.ProcessTable, server.processes.ChildHost, server.https.Https, server.sqlite.Engine, server.previews.Drawing, std.sys.FsSys } {
+    provide { std.sys.Host, std.sys.Threads.Live, std.sys.ProcSys, std.os.Libc, server.wire.SocketControl, server.files.Access, server.environment.Account, server.terminals.ScreenEngine, server.terminals.PtyDevice, server.processes.ProcessTable, server.processes.ChildHost, server.https.Https, server.sqlite.Engine, server.previews.Drawing, std.sys.FsSys } {
         let command = std.sys.Env.arg(0) ?? ""
         if command == server.bridge.COMMAND { return run_bridge() }
         if command == server.previews.COMMAND { return draw_preview() }
@@ -73,7 +73,7 @@ priv fn run(settings: Settings) needs { Machine, std.sys.Signals } fails { std.o
     errdefer { let _ = try std.sys.Signals.close(move signals) }
     let client = server.wire.Connection.open(std.os.from_raw(CONNECTION_FD))?
     let crew = start_serving(move client, settings)?
-    while (std.sys.Signals.wait(signals, .None) ?? .None) is .Some(_) { let _ = try std.os.Libc.shutdown(CONNECTION_FD, BOTH_WAYS) }
+    while (std.sys.Signals.wait(signals, .None) ?? .None) is .Some(_) { server.wire.shut_down(CONNECTION_FD, BOTH_WAYS) }
     server.processes.Crew.release(move crew)
     let _ = try std.sys.Signals.close(move signals)
 }

@@ -21,7 +21,8 @@ export async function windowsLibrary(repo, output) {
   const sources = [
     join(sqlite.folder, "sqlite3.c"),
     join(native, "sqlite_host.c"),
-    join(native, "windows/disk.c")
+    join(native, "windows/disk.c"),
+    join(native, "windows/processes.c")
   ]
   const compiler = process.env.BLOOD_CC || "clang"
   const flags = ["-O2", "-w", "-fms-runtime-lib=dll", `-I${sqlite.folder}`, ...sqlite.flags]

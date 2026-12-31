@@ -70,14 +70,14 @@ fn Voice.close(voice: Voice, reason: str) needs { std.sys.Clock } {
     if move ended is .Some(live) { Live.release(move live) }
 }
 
-fn Voice.guard(voice: Voice, fd: std.os.Fd) needs { std.os.Libc } {
+fn Voice.guard(voice: Voice, fd: std.os.Fd) needs { server.wire.SocketControl, std.os.Libc } {
     let raw = fd.borrow().raw_fd()
     let is_open = voice.channels.with_mutex({ mut channels =>
         let .Some(at) = channels.at(voice.key) else { return false }
         channels.live[at].guarded.push(raw)
         true
     })
-    if !is_open { let _ = try std.os.Libc.shutdown(raw, 2) }
+    if !is_open { server.wire.shut_down(raw, 2) }
 }
 
 fn Voice.unguard(voice: Voice, fd: std.os.Fd) {

@@ -54,7 +54,7 @@ priv fn Session.say(session: Session, prompt: server.harness.Prompt) needs { ser
     }
 }
 
-priv fn Session.interrupt(session: Session, mut state: State) -> Option<CancelWatch> needs { std.sys.ProcSys } {
+priv fn Session.interrupt(session: Session, mut state: State) -> Option<CancelWatch> needs { server.processes.ProcessTable, std.sys.Process, std.sys.ProcSys } {
     if state.running is .Some(running) && state.turn is .Some(_) { running.client.child.interrupt() }
     let taken: Option<Turn> = std.mem.replace(mut state.turn, .None)
     let .Some(turn) = move taken else { return .None }

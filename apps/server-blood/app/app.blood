@@ -5,7 +5,7 @@ pub bundle Parting = { server.db.Host, server.tunnel.Tunnels, server.harness.Har
 pub bundle AppHost = {
     server.db.Host,
     server.harness.HarnessHost,
-    server.http.Wire,
+    server.http.Wire, server.wire.SocketControl,
     server.link.LinkHost,
     std.sys.Threads,
     std.sys.Process,

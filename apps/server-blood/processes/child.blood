@@ -57,11 +57,11 @@ pub fn Child.wait_exit(child: Child, patience_ns: u64) -> bool { child.exit.with
 
 pub fn Child.exit_status(child: Child) -> std.sys.Exit { exit_from(child.status.with { status => status.load(.Acquire) }) }
 
-pub fn Child.signal(child: Child, signal: i32) needs { std.sys.ProcSys } {
-    if !child.has_exited() { let _ = std.sys.ProcSys.kill(child.pid, signal) }
+pub fn Child.signal(child: Child, signal: i32) needs { std.sys.ProcSys, std.sys.Process } {
+    if !child.has_exited() { let _ = server.processes.signal_pid(child.pid, signal) }
 }
 
-pub fn Child.interrupt(child: Child) needs { std.sys.ProcSys } {
+pub fn Child.interrupt(child: Child) needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Process } {
     if !child.has_exited() { let _ = signal_group(child.pid, std.sys.Signal.Int.number()) }
 }
 

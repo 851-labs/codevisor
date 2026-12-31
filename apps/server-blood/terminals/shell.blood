@@ -97,8 +97,8 @@ pub fn Shell.is_at_prompt(shell: Shell) -> bool needs { PtyDevice } {
     name == shell.name
 }
 
-pub fn Shell.hang_up(shell: Shell) needs { std.sys.ProcSys } {
-    if shell.exit_code is .None { let _ = std.sys.ProcSys.kill(shell.pid, std.sys.Signal.Hup.number()) }
+pub fn Shell.hang_up(shell: Shell) needs { std.sys.ProcSys, std.sys.Process } {
+    if shell.exit_code is .None { let _ = server.processes.signal_pid(shell.pid, std.sys.Signal.Hup.number()) }
 }
 
 pub fn Shell.begin_stopping(mut shell: Shell, trees: server.processes.Trees, events: std.sync.Sink<TerminalEvent>) needs { ShellHost } {

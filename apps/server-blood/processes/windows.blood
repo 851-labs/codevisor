@@ -1,0 +1,21 @@
+namespace server.processes
+
+fn signal_windows(pid: i32, number: i32) -> bool needs { std.sys.Process } {
+    (try std.sys.Process.kill(pid.to_u64(), number)) is .Ok(_)
+}
+
+fn signal_tree(root: i32, number: i32) -> bool needs { ProcessTable, std.sys.Process } {
+    let table = list_processes()
+    let family = descendants_of(table, [root])
+    if family.contains(ProcessTable.own()) { return false }
+    let .Some(owner) = table.find { process => process.pid == root } else { return false }
+    if number == 0 { return true }
+    if !signal_windows(owner.pid, number) { return false }
+    let remaining = list_processes()
+    let stopped = true
+    for member in remaining {
+        if member.pid <= 1 || member.pid == root || !family.contains(member.pid) { continue }
+        if table.any({ known => known.is_same(member) }) && !signal_windows(member.pid, number) { stopped = false }
+    }
+    stopped
+}

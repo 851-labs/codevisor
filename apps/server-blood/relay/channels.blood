@@ -60,10 +60,10 @@ fn Channels.keys(channels: Channels, peer: Option<str>) -> Vec<str> {
     keys
 }
 
-fn Live.end(move live: Live, reason: str) needs { std.os.Libc } {
+fn Live.end(move live: Live, reason: str) needs { server.wire.SocketControl, std.os.Libc } {
     let _ = live.inbox.try_send(.Closed { reason: reason.clone() })
     let _ = live.bell.try_send(())
-    for raw in live.guarded { let _ = try std.os.Libc.shutdown(raw, NO_MORE_TRAFFIC) }
+    for raw in live.guarded { server.wire.shut_down(raw, NO_MORE_TRAFFIC) }
     if live.listener is .Some(outbox) { outbox.close(server.http.NORMAL, "") }
     Live.release(move live)
 }

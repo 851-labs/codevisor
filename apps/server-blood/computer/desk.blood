@@ -95,7 +95,7 @@ priv fn Held.release(move held: Held) needs { std.os.Libc } {
     server.companion.Line.release(move line)
 }
 
-priv fn Farewell.end(move farewell: Farewell) needs { std.os.Libc, std.sys.ProcSys } {
+priv fn Farewell.end(move farewell: Farewell) needs { std.sys.Process, server.wire.SocketControl, std.os.Libc, std.sys.ProcSys } {
     let Farewell { line, message, is_last } = move farewell
     if is_last { line.close() }
     server.companion.Line.release(move line)

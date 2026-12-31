@@ -155,4 +155,4 @@ priv fn Terminals.answer_closing(mut terminals: Terminals, closing: Closing) {
     }
 }
 
-pub fn Terminals.hang_up(terminals: Terminals) needs { std.sys.ProcSys } { for shell in terminals.shells { shell.hang_up() } }
+pub fn Terminals.hang_up(terminals: Terminals) needs { std.sys.ProcSys, std.sys.Process } { for shell in terminals.shells { shell.hang_up() } }

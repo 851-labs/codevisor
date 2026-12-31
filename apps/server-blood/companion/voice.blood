@@ -35,9 +35,9 @@ fn Voice.say(voice: Voice, bytes: Vec<u8>) needs { std.sys.Net } {
     }
 }
 
-fn Voice.stop(voice: Voice) needs { std.os.Libc, std.sys.ProcSys } {
+fn Voice.stop(voice: Voice) needs { std.sys.Process, server.wire.SocketControl, std.os.Libc, std.sys.ProcSys } {
     match voice {
-        .Socket { cutter, .. } => cutter.with_mutex({ mut fd => let _ = try std.os.Libc.shutdown(fd.borrow().raw_fd(), SHUT_BOTH) }),
+        .Socket { cutter, .. } => cutter.with_mutex({ mut fd => server.wire.shut_down(fd.borrow().raw_fd(), SHUT_BOTH) }),
         .Program { child } => {
             child.end_input()
             child.signal(std.sys.Signal.Term.number())

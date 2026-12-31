@@ -1,0 +1,20 @@
+namespace server.wire
+
+@tag("live")
+test "ending traffic lets the peer finish reading" {
+    provide { std.os.Libc, SocketControl } {
+        let loopback = 0x7f00_0001u32
+        let listener = std.os.tcp_listen(loopback, 0, 1)?
+        defer std.os.close_quiet(move listener)
+        let client = std.os.tcp_connect(loopback, std.os.port_of(listener)?, .None)?
+        defer std.os.close_quiet(move client)
+        let peer = std.os.accept(listener)?
+        defer std.os.close_quiet(move peer)
+        std.os.send_all(client, b"x")?
+        shut_down(client.borrow().raw_fd(), 2)
+        let byte: Vec<u8> = [0]
+        assert std.os.recv(peer, mut byte)? == 1
+        assert byte[0] == 120
+        assert std.os.recv(peer, mut byte)? == 0
+    }
+}

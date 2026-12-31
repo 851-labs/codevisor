@@ -107,7 +107,7 @@ priv fn follow(app: server.app.App, move child: std.sys.IoChild, task: Task, tim
     .None
 }
 
-priv fn press(group: i32, mut pace: Pace, now: u64) needs { std.sys.ProcSys } {
+priv fn press(group: i32, mut pace: Pace, now: u64) needs { server.processes.ProcessTable, std.sys.Process, std.sys.ProcSys } {
     let .Some(asked) = pace.stop_asked_ns else {
         pace.stop_asked_ns = .Some(now)
         let _ = server.processes.signal_group(group, std.sys.Signal.Term.number())
@@ -116,7 +116,7 @@ priv fn press(group: i32, mut pace: Pace, now: u64) needs { std.sys.ProcSys } {
     if now - asked >= KILL_GRACE_NS { end_group(group) }
 }
 
-priv fn finish_group(group: i32, pace: Pace) needs { std.sys.ProcSys, std.sys.Clock, server.processes.ProcessTable } {
+priv fn finish_group(group: i32, pace: Pace) needs { std.sys.Process, std.sys.ProcSys, std.sys.Clock, server.processes.ProcessTable } {
     let asked = pace.stop_asked_ns ?? return
     while server.processes.is_group_running(group) {
         if std.sys.Clock.now() - asked >= KILL_GRACE_NS { return end_group(group) }
@@ -124,7 +124,7 @@ priv fn finish_group(group: i32, pace: Pace) needs { std.sys.ProcSys, std.sys.Cl
     }
 }
 
-priv fn end_group(group: i32) needs { std.sys.ProcSys } { let _ = server.processes.signal_group(group, std.sys.SIGKILL) }
+priv fn end_group(group: i32) needs { server.processes.ProcessTable, std.sys.Process, std.sys.ProcSys } { let _ = server.processes.signal_group(group, std.sys.SIGKILL) }
 
 priv fn is_overdue(timeout_ns: Option<u64>, elapsed: u64) -> bool { if timeout_ns is .Some(most) { elapsed >= most } else { false } }
 

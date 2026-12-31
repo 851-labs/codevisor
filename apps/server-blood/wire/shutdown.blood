@@ -1,0 +1,7 @@
+namespace server.wire
+
+// Callers keep the descriptor alive until they unregister it.
+pub fn shut_down(raw: i32, direction: i32) needs { std.os.Libc, SocketControl } {
+    if std.os.target() == .Windows { return shut_down_windows(raw, direction) }
+    let _ = try std.os.Libc.shutdown(raw, direction)
+}
