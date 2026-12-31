@@ -2,9 +2,13 @@
 
 Baseline [cd7dff35b](../../../apps/macos/Codevisor) and [shared Swift](../../../packages/swift). Each row is an ownership boundary. Size reflects independent workflows and recovery paths. S covers one surface, M a workflow with variants, L several interacting workflows, XL a subsystem. Dependencies name contracts to agree on early. Owners can work in parallel.
 
-| Area                                                | Size | Depends on                                  |
-| --------------------------------------------------- | ---- | ------------------------------------------- |
-| [Sidebar, workspaces and history](sidebar.md)       | L    | Navigation sync, layouts, chat status, bots |
-| [Navigation sync and client storage](sync.md)       | L    | Machines, launch                            |
-| [Tabs, splits, floating panes and focus](layout.md) | XL   | Navigation sync, sidebar, pane owners       |
-| [Projects, new chat and worktrees](projects.md)     | L    | Machines, sandboxes, composer, sync         |
+| Area                                                         | Size | Depends on                                      |
+| ------------------------------------------------------------ | ---- | ----------------------------------------------- |
+| [Sidebar, workspaces and history](sidebar.md)                | L    | Navigation sync, layouts, chat status, bots     |
+| [Navigation sync and client storage](sync.md)                | L    | Machines, launch                                |
+| [Tabs, splits, floating panes and focus](layout.md)          | XL   | Navigation sync, sidebar, pane owners           |
+| [Projects, new chat and worktrees](projects.md)              | L    | Machines, sandboxes, composer, sync             |
+| [Composer, attachments and pickers](composer.md)             | L    | Projects, sessions, harnesses, files, skills    |
+| [Session delivery, steering and queue](sessions.md)          | XL   | Machines, sync, composer, transcript            |
+| [Transcript, find, selection and rich output](transcript.md) | XL   | Sessions, files, plugin panes, questions        |
+| [Questions, approvals, setup cards and goals](questions.md)  | M    | Sessions, composer, transcript, plugin accounts |
