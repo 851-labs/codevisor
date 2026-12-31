@@ -1,6 +1,7 @@
 import { read } from "./worktree-http.mjs"
 
-export async function updateReport(port, signal) {
+export async function updateReport(port, parent, timeout) {
+  const signal = timeout ? AbortSignal.any([parent, AbortSignal.timeout(timeout)]) : parent
   const [catalog, run] = await Promise.all([
     read(port, "harnesses?include=lifecycle", 2 * 1024 * 1024, signal, true),
     coordination(port, signal)

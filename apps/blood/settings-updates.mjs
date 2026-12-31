@@ -77,13 +77,13 @@ export async function updatesPanel({ get, write, info, refresh }) {
   return load()
 }
 
-function identity(info) {
+export function identity(info) {
   if (info?.kind !== "local" || info.platform !== "darwin") return undefined
   if (!validId(info.id) || !validId(info.machineId) || !info.version) return undefined
   return { id: info.id, machineId: info.machineId, version: info.version }
 }
 
-async function readStatus(get, serverId, interactive) {
+export async function readStatus(get, serverId, interactive) {
   const [run, report] = await Promise.allSettled([readRun(get), readReport(get, serverId)])
   const status = { run: run.value, report: report.value }
   if (interactive && harnessPause(status)) {
@@ -111,7 +111,7 @@ function canCancel({ interactive, status }) {
   return interactive && !!status.pause
 }
 
-async function cancelRun(write, get, run) {
+export async function cancelRun(write, get, run) {
   const receipt = validateRun(await write("DELETE", "updates/run", undefined, 200))
   if (receipt.state !== "idle") {
     ensure(receipt.state === "pausing" && receipt.startedAt === run.startedAt)
@@ -137,7 +137,7 @@ async function readRun(get) {
   return validateRun(await get("updates/run"))
 }
 
-function validateRun(run) {
+export function validateRun(run) {
   projectUpdates([], run)
   ensure(timestamp(run?.startedAt))
   ensure(Number.isSafeInteger(run.pausing) && run.pausing >= 0)
@@ -183,7 +183,7 @@ function installedRows(entries) {
   return rows
 }
 
-function version(value) {
+export function version(value) {
   if (typeof value !== "string" || value.length > 128) return ""
   return /^v?\d+(?:\.\d+)*(?:[-+][\w.+-]+)?$/.test(value) ? value : ""
 }
@@ -197,9 +197,13 @@ function canChange(model) {
   return model.items.length > 0 && !model.items.some((item) => item.busy)
 }
 
-async function checkUpdates(write, items) {
+export async function checkUpdates(write, items) {
   const harnessIds = items.map((item) => item.id)
   const catalog = await write("POST", "harnesses/check-updates", { harnessIds }, 200)
+  return checkedCatalog(catalog, harnessIds)
+}
+
+export function checkedCatalog(catalog, harnessIds) {
   const projection = projectUpdates(catalog)
   const available = new Set(
     projection.items.filter((item) => item.available).map((item) => item.id)
@@ -270,7 +274,7 @@ function supported(harness, update) {
   )
 }
 
-function harnesses({ report, run }, check) {
+export function harnesses({ report, run }, check) {
   return (report?.rows ?? []).map((row) => {
     const progress = harnessProgress(run, row.id)
     if (progress) return { ...row, status: progress, busy: true }
@@ -295,7 +299,7 @@ function harnessProgress(run, id) {
   return undefined
 }
 
-function progressText(run) {
+export function progressText(run) {
   if (!run) return "Update status unavailable"
   switch (run.state) {
     case "idle":
@@ -375,7 +379,7 @@ function guidance({ interactive, items, status }, editable) {
   return "Refresh Status reads local progress. Check for Updates asks the server for the latest harness versions."
 }
 
-function harnessRow(model, item, editable) {
+export function harnessRow(model, item, editable) {
   const detail = [readinessLabels.get(item.state)]
   if (item.latest) detail.push(`${item.installed} → ${item.latest}`)
   else if (item.installed) detail.push(item.installed)
@@ -399,7 +403,7 @@ function singleAction(model, item) {
   }
 }
 
-function majorWarning(item) {
+export function majorWarning(item) {
   if (item.id === "opencode" && /^v?2\./.test(item.latest)) {
     return "OpenCode 2 drops support for version 1 plugins and language servers. It reads instructions only from AGENTS.md."
   }

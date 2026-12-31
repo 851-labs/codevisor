@@ -64,9 +64,7 @@ async function openClient(
   const steering = live ? steeringCatalog() : undefined
   const stop = new AbortController()
   const initialUpdates = reportUpdates
-    ? updateReport(record.port, AbortSignal.any([stop.signal, AbortSignal.timeout(3000)])).catch(
-        () => undefined
-      )
+    ? updateReport(record.port, stop.signal, 3000).catch(() => undefined)
     : undefined
   const [{ navigation, sections, preferences, roster }, profiles] = await Promise.all([
     readSidebar(record.port, frame),
@@ -253,6 +251,7 @@ async function openClient(
   }
   const delivery = actions?.delivery
   const settings = {
+    connections: () => fleet,
     cloud,
     connect,
     storage,
@@ -274,7 +273,7 @@ async function openClient(
   const managedEditing = mode === "interactive" && interactive
   if (managedEditing && process.platform === "darwin") view.browser_profile = browserProfile(after)
   const directory = { rooms, frame, view, actions, post, write, files }
-  const { bots, readBot, calls, media } = await botReader(api, directory, () => fleet)
+  const { bots, readBot, calls, media } = await botReader(api, directory)
   const drafts =
     managedEditing && draftService(storage, after, rooms.sessions, bots, { home: repo, files })
   if (drafts) view.draft_storage = true
@@ -354,8 +353,7 @@ async function openClient(
     if (id === "@updates" && reportUpdates && !frame) {
       stop.signal.throwIfAborted()
       await checkMachine()
-      const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(7000)])
-      const updates = await verifiedUpdates(updateReport(record.port, signal))
+      const updates = await verifiedUpdates(updateReport(record.port, stop.signal, 7000))
       return { ok: true, route: id, updates }
     }
     if (frame?.archive && id.startsWith("@archive-review:")) {

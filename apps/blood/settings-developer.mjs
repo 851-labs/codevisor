@@ -293,7 +293,7 @@ async function flagRequest(get, flag) {
   }
 }
 
-async function readChannel(get) {
+export async function readChannel(get) {
   return channelState(await get(settingsPath))
 }
 

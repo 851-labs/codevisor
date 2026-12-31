@@ -9,6 +9,7 @@ import { matchMachine } from "./remote-machine.mjs"
 import { remoteRoute, remoteUploadLimit } from "./remote-routes.mjs"
 import { remoteSession } from "./remote-side.mjs"
 import { terminalMutation, terminalPaneRoute } from "./remote-terminal.mjs"
+import { remoteUpdateStatus, updateRequests } from "./remote-updates.mjs"
 import { workspaceNameChange } from "./rename-workspace.mjs"
 import { sandboxNavigation } from "./sandbox-navigation.mjs"
 import { readChat, readJson, sessionWriter } from "./worktree-http.mjs"
@@ -93,7 +94,9 @@ export async function remoteTransport(
 
   async function send(path, options) {
     requireLive()
-    if (options.remoteFeed) {
+    if (options.updateControl) {
+      requireCurrent(!sandbox && remoteUpdateStatus(options.method, path, options.body))
+    } else if (options.remoteFeed) {
       requireCurrent(!sandbox && remoteFeedRoute(path, options.method))
     } else
       requireCurrent(
@@ -234,6 +237,7 @@ export async function remoteTransport(
           signal,
           checkMachine
         ),
+    updates: sandbox ? undefined : updateRequests({ ready, checkMachine, send, signal }),
     feedGet: (path) => read(path, undefined, AbortSignal.timeout(12000), false, true),
     async restoreStream(from) {
       requireCurrent(!sandbox && Number.isSafeInteger(from) && from >= 0)

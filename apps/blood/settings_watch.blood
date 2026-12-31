@@ -9,6 +9,13 @@ struct SettingsWatch {
     pressed: Option<u64> = .None
 }
 
+fn watch_while_covered(settings: SettingsState) -> bool {
+    if settings.history.current == .Harnesses { return true }
+    if settings.history.current != .Updates { return false }
+    let .Some(page) = settings.server.flow.page else { return false }
+    page.tab == "updates" && page.watch_ms == 2000
+}
+
 fn settings_watch_allowed(settings: SettingsState) -> bool {
     let server = settings.server
     if !settings.visible || settings.dismiss || settings.prompt != .None || !server.connected ||

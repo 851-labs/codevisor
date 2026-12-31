@@ -9,6 +9,7 @@ import {
 } from "../../../packages/cloud-client/src/cloud-proxy.ts"
 import { remoteFeedRoute } from "../remote-feed-route.mjs"
 import { remoteRoute, uploadPath, downloadPath } from "../remote-routes.mjs"
+import { remoteUpdateStatus } from "../remote-updates.mjs"
 import { relayAttachment, relayEvents } from "./relay-attachment.mjs"
 
 const maxResponse = 16 * 1024 * 1024
@@ -50,12 +51,24 @@ export function relayRequest(
     download,
     remoteFolders,
     restoreFrom,
-    remoteFeed
+    remoteFeed,
+    updateControl
   } = {},
   timeout,
   buffered = () => 0
 ) {
-  if (remoteFeed) {
+  if (updateControl !== undefined) {
+    requireValid(
+      updateControl === true &&
+        !target.origin &&
+        remoteFeed === undefined &&
+        !remoteFolders &&
+        restoreFrom === undefined &&
+        download === undefined &&
+        upload === undefined &&
+        remoteUpdateStatus(method, path, content)
+    )
+  } else if (remoteFeed) {
     requireValid(
       remoteFeed === true &&
         !target.origin &&

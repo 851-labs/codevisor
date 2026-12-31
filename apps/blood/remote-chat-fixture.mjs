@@ -33,7 +33,26 @@ export async function remoteFixture(lib, options = {}) {
     const route = path.slice(4)
     let value,
       status = 200
-    if (data.feed && (route === "feature-flags" || route.startsWith("feed"))) {
+    if (
+      data.updates &&
+      ([
+        "updates/run",
+        "health",
+        "restart/drain",
+        "sync/harness-readiness",
+        "harnesses/check-updates",
+        "harnesses?include=lifecycle"
+      ].includes(route) ||
+        route.startsWith("update?"))
+    ) {
+      const response = await data.updates(
+        method,
+        route,
+        body?.length ? JSON.parse(body.toString()) : undefined
+      )
+      status = response.status
+      value = response.value
+    } else if (data.feed && (route === "feature-flags" || route.startsWith("feed"))) {
       const result = await data.feed(
         method,
         route,

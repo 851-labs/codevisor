@@ -19,7 +19,7 @@ import { settingsService } from "./settings-service.mjs"
 import { providerStatus, signInWrite } from "./settings-sign-in.mjs"
 import { skillsPanel } from "./settings-skills.mjs"
 import { storageId, storagePanel } from "./settings-storage.mjs"
-import { updatesPanel } from "./settings-updates.mjs"
+import { machineUpdateCenter } from "./settings-update-center.mjs"
 import { voicePanel } from "./settings-voice.mjs"
 import { read, readJson } from "./worktree-http.mjs"
 
@@ -216,7 +216,11 @@ export function settingsTransport(options) {
       sandboxes: sandboxesPanel,
       ...cloudPanels(options, context),
       harnesses: (_, target) => harnessesPanel(manage, target),
-      updates: () => updatesPanel(manage),
+      updates: machineUpdateCenter(
+        manage,
+        installed && (() => options.connections?.()?.updates?.() ?? []),
+        () => confirmationScope.getStore() === true
+      ),
       privacy: async (api) => privacyPanel(api, await voiceEnabled(api.get).catch(() => false)),
       developer: developerPanel,
       voice: voicePanel

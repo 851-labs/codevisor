@@ -147,7 +147,7 @@ fn settings_present(mut panel: SettingsWindow, mut s: State, main: ui.Window, mu
         let stamp = ui.WindowHost.now_ns() / 1000000
         let due = s.settings.server.flow.watch.due
         let handle = panel.window.host_handle()
-        let visible = due != 0 && stamp >= due && (if s.settings.history.current == .Harnesses {
+        let visible = due != 0 && stamp >= due && (if watch_while_covered(s.settings) {
             SystemAppearance.can_present(handle) != 0
         } else { SystemAppearance.visible(handle) != 0 })
         watch_settings(mut s, stamp, visible)

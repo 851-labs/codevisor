@@ -5,9 +5,8 @@ import { featureAvailability } from "./settings-developer.mjs"
 import { voiceChannel } from "./voice-channel.mjs"
 
 export async function botReader(
-  { info, checkedRead: get, mode, live, storage },
-  { rooms, frame, view, actions, post, write, files },
-  connections
+  { info, checkedRead: get, mode, live, storage, connections },
+  { rooms, frame, view, actions, post, write, files }
 ) {
   const managed = mode === "interactive" && live && !frame
   const bots = botDirectory(
