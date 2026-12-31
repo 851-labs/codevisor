@@ -1,0 +1,65 @@
+namespace updater
+
+priv const JOURNAL: str = "-wal"
+/// SQLite's own notes about the journal. It makes them anew, and old ones would mislead it.
+priv const NOTES: str = "-shm"
+priv const TRIES: u64 = 20
+
+fn Attempt.has_all_copies(attempt: Attempt) -> bool needs { std.sys.Fs } {
+    for database in attempt.databases {
+        if database.existed && !exists(database.copy) { return false }
+    }
+    true
+}
+
+/// The app can have its database open meanwhile. The journal is copied after the database, so it holds everything that
+/// the copy of the database lacks, unless SQLite just moved the journal into the database. Then the copies are made again.
+fn KeptDatabase.keep(mut database: KeptDatabase) needs { Machine, std.sys.Fs } fails { Refusal } {
+    for _ in 0..TRIES {
+        database.forget()
+        database.existed = exists(database.path)
+        if !database.existed { return }
+        let before = last_change(database.path)
+        Machine.copy(database.path, database.copy)?
+        let journal = "${database.path}$JOURNAL"
+        if exists(journal) { Machine.copy(journal, "${database.copy}$JOURNAL")? }
+        if before is .Some(_) && last_change(database.path) == before { return }
+    }
+    fail Refusal { what: "${database.path} changes all the time" }
+}
+
+priv fn last_change(path: str) -> Option<i64> needs { std.sys.Fs } { .Some((try std.sys.Fs.stat(path)).ok()?.modified.ns) }
+
+fn KeptDatabase.forget(database: KeptDatabase) needs { Machine } {
+    Machine.remove(database.copy)
+    Machine.remove("${database.copy}$JOURNAL")
+}
+
+/// Puts a copy of the kept database in the place of the damaged one, which stays beside it. The kept one stays too:
+/// after a power cut this happens again. A journal that belongs to the damaged database must not stay.
+fn KeptDatabase.put_back(database: KeptDatabase, new_build: u64) needs { Machine, std.sys.Fs } fails { Refusal } {
+    for part in [NOTES, JOURNAL, ""] { set_aside("${database.path}$part", new_build)? }
+    if !database.existed { return }
+    for part in [JOURNAL, ""] {
+        let copy = "${database.copy}$part"
+        if exists(copy) { return_copy(copy, "${database.path}$part")? }
+    }
+}
+
+priv fn return_copy(copy: str, path: str) needs { Machine } fails { Refusal } {
+    let whole = "$path.returning"
+    Machine.remove(whole)
+    Machine.copy(copy, whole)?
+    Machine.move_folder(whole, path)?
+}
+
+priv fn set_aside(path: str, build: u64) needs { Machine, std.sys.Fs } fails { Refusal } {
+    if !exists(path) { return }
+    let name = "$path.damaged-$build"
+    let number: u64 = 2
+    while exists(name) {
+        name = "$path.damaged-$build-$number"
+        number += 1
+    }
+    Machine.move_folder(path, name)?
+}

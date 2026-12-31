@@ -1,0 +1,162 @@
+/// The power can go at any moment. These tests keep a copy of the disk from before every step of the guard, and then go
+/// on from each of them as a person would: they open the version that is in place, and that one calls the guard.
+namespace updater
+
+/// Copies the folder of the trial to `film` whenever the guard is about to look at the computer or to change it.
+priv layer Filmed(folder: str, film: str): Machine needs { Machine, std.sys.Fs, std.sys.Process } {
+    fn build_in(path: str) -> Option<u64> { film_step(folder, film); Machine.build_in(path) }
+    fn is_genuine(path: str) -> bool { Machine.is_genuine(path) }
+    fn exchange(path: str, other: str) fails { Refusal } { film_step(folder, film); Machine.exchange(path, other)? }
+    fn move_folder(from: str, to: str) fails { Refusal } { film_step(folder, film); Machine.move_folder(from, to)? }
+    fn copy(from: str, to: str) fails { Refusal } { film_step(folder, film); Machine.copy(from, to)? }
+    fn remove(path: str) { film_step(folder, film); Machine.remove(path) }
+    fn settle() { film_step(folder, film) }
+    fn free_bytes(path: str) -> Option<u64> { Machine.free_bytes(path) }
+    fn is_running(process: u64) -> bool { film_step(folder, film); Machine.is_running(process) }
+    fn runs_from(path: str) -> bool { film_step(folder, film); Machine.runs_from(path) }
+    fn start(path: str, runs: Runs) fails { Refusal } { film_step(folder, film); Machine.start(path, runs)? }
+    fn stop(path: str, runs: Runs) fails { Refusal } { film_step(folder, film); Machine.stop(path, runs)? }
+}
+
+/// Keeps a picture only when it differs from the last one.
+priv fn film_step(folder: str, film: str) needs { std.sys.Fs, std.sys.Process } {
+    let now = described(folder)
+    let last = "$film.last"
+    if ((try std.sys.Fs.read_text(last)).ok() ?? "") == now { return }
+    take_over(folder, "$film/${pictures(film) + 1}")
+    let _ = try std.sys.write_text(last, now)
+}
+
+/// Every file with its content. Programs never change.
+priv fn described(folder: str) -> str needs { std.sys.Fs } {
+    let text = ""
+    for entry in entries_of(folder) {
+        let path = "$folder/${entry.name}"
+        let content = match entry.kind {
+            .Dir => described(path)
+            _ => if is_program(entry.name) { "program" } else { (try std.sys.Fs.read_text(path)).ok() ?? "" }
+        }
+        text = "$text${entry.name}: $content\n"
+    }
+    text
+}
+
+/// A copy that shares the programs. What runs meanwhile could take a file away, and then the copy goes without it.
+priv fn take_over(from: str, to: str) needs { std.sys.Fs, std.sys.Process } {
+    let _ = try std.sys.Fs.make_dir_all(to)
+    for entry in entries_of(from) {
+        let (old, new) = ("$from/${entry.name}", "$to/${entry.name}")
+        if entry.kind == .Dir { take_over(old, new); continue }
+        if is_program(entry.name) {
+            share_program(old, new)
+            continue
+        }
+        let bytes = (try std.sys.Fs.read(old)).ok() ?? continue
+        let _ = try std.sys.Fs.write(new, bytes)
+    }
+}
+
+priv fn is_program(name: str) -> bool { name.starts_with("program") }
+
+priv fn entries_of(folder: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } { (try std.sys.Fs.list(folder)).ok() ?? [] }
+
+priv fn pictures(film: str) -> u64 needs { std.sys.Fs } { entries_of(film).len() }
+
+/// The disk is as in the picture, and nothing runs.
+priv fn Trial.go_back_to(trial: Trial, film: str, picture: u64) needs { Machine, std.sys.Fs, std.sys.Process } {
+    trial.finish()
+    Machine.remove(trial.root)
+    take_over("$film/$picture", trial.root)
+}
+
+/// A new version reports before it does anything else, so the guard hears about this start and not the last one.
+priv fn Trial.open(trial: Trial) needs { Machine, std.sys.Clock, std.sys.Fs } {
+    let folder = trial.attempt.place.current()
+    Machine.remove(trial.attempt.report)
+    let _ = try Machine.start(folder, trial.attempt.runs)
+    if Machine.build_in(folder) != .Some(trial.attempt.new_build) { return }
+    for _ in 0..200 {
+        if Report.read(trial.attempt.report, trial.attempt.new_build) is .Some(_) { return }
+        std.time.sleep(std.time.millis(10))
+    }
+}
+
+/// Goes through the change once, and then from every picture of it to the end. Tells what didn't end like the first.
+priv fn ends_of_all(does: Vec<Act>, layout: Layout) -> Vec<str> needs {
+    Machine, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio
+} fails { std.sys.IoError, Refusal } {
+    let dir = std.r#test.TempDir.with_prefix("updater-power")?
+    defer dir.close_quiet()
+    let root = "${dir.path()}/trial"
+    let film = "${dir.path()}/film"
+    std.sys.Fs.make_dir_all(root)?
+    std.sys.Fs.make_dir_all(film)?
+    let trial = trial(root, does, layout)?
+    defer trial.finish()
+    trial.attempt.save(trial.record)?
+    let first = provide { Filmed(root, film) } { trial.ends() }
+    let build = trial.attempt.current_build()
+    let others: Vec<str> = []
+    let count = pictures(film)
+    if count < 4 { others.push("only $count pictures") }
+    for picture in 1..count + 1 {
+        trial.go_back_to(film, picture)
+        let from = std.json.encode((Attempt.read(trial.record) ?? trial.attempt.clone()).state)
+        trial.open()
+        let end = trial.resume()
+        let is_same = end == first && trial.attempt.current_build() == build
+        if !is_same || trial.data() != "precious" || !trial.is_running() {
+            let what = "$picture $from: ${std.json.encode(end)}, data ${trial.data()}, runs ${trial.is_running()}"
+            std.sys.Stdio.eprintln(what)
+            others.push(what)
+        }
+    }
+    others
+}
+
+priv fn Trial.resume(trial: Trial) -> State needs { Machine, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let attempt = Attempt.read(trial.record) ?? trial.attempt.clone()
+    (move attempt).guard(trial.record, QUICK).state
+}
+
+test "a power cut never stops a version that works, beside the old one" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        assert ends_of_all(WORKS, .Beside)? == []
+    }
+}
+
+test "a power cut never stops a version that works, in the old one's place" {
+    // Windows can't do this.
+    if !layouts().contains(.InPlace) { return }
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        assert ends_of_all(WORKS, .InPlace)? == []
+    }
+}
+
+test "a power cut never stops the way back from a version that crashes, beside the old one" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        assert ends_of_all(CRASHES, .Beside)? == []
+    }
+}
+
+test "a power cut never stops the way back from a version that crashes, in the old one's place" {
+    // Windows can't do this.
+    if !layouts().contains(.InPlace) { return }
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        assert ends_of_all(CRASHES, .InPlace)? == []
+    }
+}
+
+test "a power cut never leaves the old version with damaged data, beside the old one" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        assert ends_of_all(DAMAGES_DATA, .Beside)? == []
+    }
+}
+
+test "a power cut never leaves the old version with damaged data, in the old one's place" {
+    // Windows can't do this.
+    if !layouts().contains(.InPlace) { return }
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        assert ends_of_all(DAMAGES_DATA, .InPlace)? == []
+    }
+}

@@ -1,0 +1,20 @@
+/// A feed that `scripts/release/blood-app/update-feed.mjs` wrote with the first key of RFC 8032.
+namespace updater
+
+priv const WRITTEN_BY_THE_RELEASE: str = "{\"payload\":\"eyJ2ZXJzaW9uIjoiMi4wLjAiLCJidWlsZCI6NiwicGFja2FnZXMiOlt7InN5c3RlbSI6ImxpbnV4LXg2NC1zZXJ2ZXIiLCJ1cmwiOiJodHRwczovL2V4YW1wbGUuY29tL3NlcnZlci50YXIuZ3oiLCJieXRlcyI6Nywic2hhMjU2IjoiMGViM2UzNmJmYjI0ZGNkOWJiMWQxYmVjZTE1MzEyMTZiNTk1MzlhOGZkZTE3ZWU4MDIyNGFmMDY1M2M5MmFhMyJ9XX0=\",\"signature\":\"u2DywXV5BH6FaRN3Z7HJHWkJZKJhY+ikb7XTejhpkGml++NVq1hTpTepH8zeN7PhhJGyDMkfSJLNi15HbilGBA==\"}"
+priv const ITS_KEY: str = "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="
+
+test "what the release writes can be read here" {
+    let release = Release.read(WRITTEN_BY_THE_RELEASE, ITS_KEY).get()?
+    assert release.version == "2.0.0"
+    assert release.build == 6
+    assert release.packages[0].system == "linux-x64-server"
+    assert release.packages[0].bytes == 7
+}
+
+test "a feed that was changed or signed with another key is nothing" {
+    let changed = WRITTEN_BY_THE_RELEASE.replace("eyJ2ZXJz", "eyJ2ZXJy")
+    assert Release.read(changed, ITS_KEY) is .None
+    assert Release.read(WRITTEN_BY_THE_RELEASE, "1FsNm9QTvUciP2sETZFfeTkWHCPjRNU6mEQ1wzqQz2k=") is .None
+    assert Release.read("not found", ITS_KEY) is .None
+}

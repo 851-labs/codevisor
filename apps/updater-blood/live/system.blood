@@ -1,0 +1,73 @@
+namespace updater.live
+
+/// The parts that each system does in its own way.
+pub fn copy_tree(from: str, to: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    match std.os.target_os() {
+        // A clone. It takes no room until one of the two changes.
+        1 => tool("/bin/cp", ["-cRp", from.clone(), to.clone()], LONG_MS) is .Some(_)
+        2 => copy_on_windows(from, to)
+        _ => tool("cp", ["-a", "--reflink=auto", "--", from.clone(), to.clone()], LONG_MS) is .Some(_)
+    }
+}
+
+/// Windows writes the names of files at once.
+pub fn flush_disks() needs { std.sys.Process } {
+    if std.os.target_os() != 2 { let _ = tool("/bin/sync", [], LONG_MS) }
+}
+
+/// Not with a program of Windows: `robocopy` takes only folders, and PowerShell reads a space in a name as its end.
+priv fn copy_on_windows(from: str, to: str) -> bool needs { std.sys.Fs } {
+    let entries = (try std.sys.Fs.list(from)).ok() ?? return (try std.sys.Fs.copy_file(from, to)) is .Ok(_)
+    if (try std.sys.Fs.make_dir_all(to)) is .Err(_) { return false }
+    for entry in entries {
+        if !copy_on_windows("$from/${entry.name}", "$to/${entry.name}") { return false }
+    }
+    true
+}
+
+/// A Mac app is checked against the certificate of our team. What was unpacked from a server archive was checked
+/// against the signed feed, and no system can check such a folder again.
+pub fn is_ours(folder: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let is_app = std.sys.Fs.exists("$folder/Contents/Info.plist") ?? false
+    if !is_app { return build_of(folder) is .Some(_) }
+    let args: Vec<str> = ["--verify", "--deep", "--strict", "-R=$SIGNED_BY_US", folder.clone()]
+    tool("/usr/bin/codesign", args, LONG_MS) is .Some(_)
+}
+
+/// The same rule that macOS keeps permissions and Keychain items by.
+priv const SIGNED_BY_US: str = "anchor apple generic and identifier \"com.851labs.HerdMan\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"C4M7D4G7LG\""
+
+pub fn start_version(folder: str, runs: updater.Runs) -> bool needs { std.sys.Process } {
+    match runs {
+        .App { .. } => tool("/usr/bin/open", [folder.clone()], SHORT_MS) is .Some(_)
+        .Unit { name, is_system } => systemctl("restart", name, is_system)
+        .Program { path, args } => start_program("$folder/$path", args)
+    }
+}
+
+pub fn stop_service(runs: updater.Runs) needs { std.sys.Process } {
+    match runs {
+        .App { agent } => stop_agent(agent)
+        .Unit { name, is_system } => { let _ = systemctl("stop", name, is_system) }
+        .Program { .. } => {}
+    }
+}
+
+/// Without this macOS starts the server again as soon as it ends.
+priv fn stop_agent(agent: str) needs { std.sys.Process } {
+    let .Some(user) = tool("/usr/bin/id", ["-u"], SHORT_MS) else { return }
+    let _ = tool("/bin/launchctl", ["bootout", "gui/${user.trim()}/$agent"], SHORT_MS)
+}
+
+priv fn systemctl(verb: str, name: str, is_system: bool) -> bool needs { std.sys.Process } {
+    let args: Vec<str> = if is_system { [verb.clone(), name.clone()] } else { ["--user", verb.clone(), name.clone()] }
+    tool("systemctl", args, SHORT_MS) is .Some(_)
+}
+
+/// Not as a child of the guard: it would stay in the list of processes after it ended, and look as if it still ran.
+priv fn start_program(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+    if std.os.target_os() == 2 { return launch(program, args) }
+    let words: Vec<str> = ["-c", "\"$0\" \"$@\" </dev/null >/dev/null 2>&1 &", program.clone()]
+    words.append_cloned(args)
+    tool("/bin/sh", words, SHORT_MS) is .Some(_)
+}

@@ -1,0 +1,314 @@
+/// The guard with real folders and processes in a temporary directory. The versions are made up: a folder with a build
+/// number, a program and a small script that behaves well or badly.
+namespace updater
+
+struct Trial {
+    root: str
+    record: str
+    attempt: Attempt
+}
+
+const QUICK: Patience = Patience { exit_ms: 1_500, appearing_ms: 3_000, placing_ms: 1_500, silence_ms: 3_000, poll_ms: 20 }
+
+/// What a made-up version does after it started.
+@derive(Copy, std.Eq)
+enum Act {
+    Say { what: Progress }
+    Idle
+    End
+    Damage
+    /// Only the first start of this trial fails.
+    EndOnce
+}
+
+priv const STARTS: Act = Act.Say { what: .Starting }
+const WORKS: Vec<Act> = [STARTS, Act.Say { what: .Healthy }, Act.Idle]
+const CRASHES: Vec<Act> = [STARTS, Act.End]
+priv const HANGS: Vec<Act> = [STARTS, Act.Idle]
+priv const ENDS_AT_ONCE: Vec<Act> = [Act.End]
+priv const SAYS_NOTHING: Vec<Act> = [Act.Idle]
+priv const FAILS: Vec<Act> = [STARTS, Act.Say { what: .Failed }, Act.Idle]
+const DAMAGES_DATA: Vec<Act> = [STARTS, Act.Damage, Act.Say { what: .DamagedData }, Act.Idle]
+priv const IS_CLOSED: Vec<Act> = [STARTS, Act.Say { what: .Closed }, Act.End]
+priv const WORKS_THE_SECOND_TIME: Vec<Act> = [STARTS, Act.EndOnce, Act.Say { what: .Healthy }, Act.Idle]
+
+/// Where versions live. Windows has only the second way.
+@derive(Copy, std.Eq)
+enum Layout { InPlace, Beside }
+
+fn layouts() -> Vec<Layout> { if is_windows() { [.Beside] } else { [.InPlace, .Beside] } }
+
+priv fn is_windows() -> bool { std.os.target_os() == 2 }
+
+/// Windows has no shell that could run from another folder, but Node can, and everybody who runs these tests has it.
+priv fn script(build: u64, does: Vec<Act>) -> str { if is_windows() { node_script(build, does) } else { shell_script(build, does) } }
+
+priv fn shell_script(build: u64, does: Vec<Act>) -> str {
+    let lines: Vec<str> = [
+        "say() { printf '{\"build\":$build,\"process\":%s,\"progress\":%s,\"step\":%s}' $$$$ \"$$1\" \"$$2\" > \"$$root/said\"; mv \"$$root/said\" \"$$root/report\"; }"
+        "echo $build >> \"$$root/starts\""
+    ]
+    for step in 0..does.len() {
+        lines.push(match does[step] {
+            .Say { what } => "say '${std.json.encode(what)}' $step"
+            .Idle => "while :; do sleep 0.2; done"
+            .End => "exit 1"
+            .Damage => "echo broken > \"$$root/data\"; echo stale > \"$$root/data-wal\""
+            .EndOnce => "[ -e \"$$root/tried\" ] || { touch \"$$root/tried\"; exit 1; }"
+        })
+    }
+    as_text(lines)
+}
+
+/// Windows refuses to replace the report while the guard reads it.
+priv fn node_script(build: u64, does: Vec<Act>) -> str {
+    let lines: Vec<str> = [
+        "const fs = require('fs'), root = process.argv[1]"
+        "const put = () => { try { fs.renameSync(root + '/said', root + '/report') } catch { put() } }"
+        "const say = (progress, step) => { fs.writeFileSync(root + '/said', JSON.stringify({ build: $build, process: process.pid, progress, step })); put() }"
+        "fs.appendFileSync(root + '/starts', '$build\\n')"
+    ]
+    for step in 0..does.len() {
+        lines.push(match does[step] {
+            .Say { what } => "say(${std.json.encode(what)}, $step)"
+            .Idle => "setInterval(() => {}, 1000)"
+            .End => "process.exit(1)"
+            .Damage => "fs.writeFileSync(root + '/data', 'broken'); fs.writeFileSync(root + '/data-wal', 'stale')"
+            .EndOnce => "if (!fs.existsSync(root + '/tried')) { fs.writeFileSync(root + '/tried', ''); process.exit(1) }"
+        })
+    }
+    as_text(lines)
+}
+
+priv fn as_text(lines: Vec<str>) -> str {
+    let text = ""
+    for line in lines { text = "$text$line\n" }
+    text
+}
+
+priv fn version(folder: str, build: u64, does: Vec<Act>) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.write_text("$folder/BUILD.json", "{\"version\":\"1.0.0\",\"buildNumber\":$build}")?
+    std.sys.write_text("$folder/script", script(build, does))?
+    add_program(folder)?
+}
+
+/// A program of its own, so that the guard can tell by the folder what belongs to this version.
+priv fn add_program(folder: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    if is_windows() {
+        let found = updater.live.tool("where.exe", ["node.exe"], 5_000) ?? ""
+        share_program(found.lines()[0], "$folder/program.exe")
+        return
+    }
+    let shell = if std.sys.Fs.exists("/bin/dash")? { "/bin/dash" } else { "/bin/sh" }
+    let _ = updater.live.tool("cp", [shell.clone(), "$folder/program"], 5_000)
+    // macOS doesn't run a copy of its own programs with the signature of Apple.
+    let _ = updater.live.tool("/usr/bin/codesign", ["-f", "-s", "-", "$folder/program"], 5_000)
+}
+
+/// Node is large, so on Windows all versions share one. macOS would mix up the names of a program that has several.
+fn share_program(from: str, to: str) needs { std.sys.Fs, std.sys.Process } {
+    if !is_windows() { let _ = updater.live.copy_tree(from, to); return }
+    let _ = try std.sys.Fs.link_os(std.path.OsPath.from_str(from), std.path.OsPath.from_str(to))
+}
+
+/// Each version runs the script beside its own program.
+priv fn runs(root: str) -> Runs {
+    if is_windows() {
+        let start = "require(require('path').dirname(process.execPath) + '/script')"
+        return Runs.Program { path: "program.exe", args: ["-e", start.clone(), root.clone()] }
+    }
+    let start = "root=\"$$1\"; me=$$(readlink /proc/$$$$/exe || ps -o comm= -p $$$$); . \"$${me%/program}/script\""
+    Runs.Program { path: "program", args: ["-c", start.clone(), "start", root.clone()] }
+}
+
+/// Build 1 is in place and has data. Build 2 waits and does `does`.
+fn trial(
+    root: str, does: Vec<Act>, layout: Layout
+) -> Trial needs { Machine, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, Refusal } {
+    version("$root/app", 1, [Act.Idle])?
+    version("$root/staged", 2, does)?
+    std.sys.Fs.make_dir_all("$root/versions")?
+    std.sys.write_text("$root/data", "precious")?
+    let (place, kept) = match layout {
+        .InPlace => (Place.Folder { path: "$root/app" }, "$root/kept")
+        .Beside => (Place.Pointer { path: "$root/pointer", versions: "$root/versions", installed: "$root/app" }, "$root/app")
+    }
+    let attempt = Attempt {
+        old_build: 1, new_build: 2
+        place, staged: "$root/staged", kept
+        databases: [KeptDatabase { path: "$root/data", copy: "$root/data.kept", existed: false }]
+        report: "$root/report", runs: runs(root)
+        old_process: 0, state: .WaitingForExit, begun_ms: 1, since_ms: 0
+    }
+    attempt.keep()?
+    Trial { root: root.clone(), record: "$root/update.json", attempt: move attempt }
+}
+
+fn Trial.ends(trial: Trial) -> State needs { Machine, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let attempt = trial.attempt.clone()
+    let done = (move attempt).guard(trial.record, QUICK)
+    // What is on disk and what the guard thinks are the same.
+    assert (Attempt.read(trial.record) ?? done.clone()).state == done.state
+    done.state
+}
+
+/// The builds that were started, in order. The guard doesn't wait for the last one to write its line.
+priv fn Trial.starts(trial: Trial) -> str needs { Machine, std.sys.Clock, std.sys.Fs } {
+    let build = trial.attempt.current_build() ?? 0
+    for _ in 0..300 {
+        let text = (try std.sys.Fs.read_text("${trial.root}/starts")).ok() ?? ""
+        if text.ends_with("$build\n") { return text.trim().replace("\n", " ") }
+        std.time.sleep(std.time.millis(30))
+    }
+    "build $build never started"
+}
+
+fn Trial.data(trial: Trial) -> str needs { std.sys.Fs } {
+    ((try std.sys.Fs.read_text("${trial.root}/data")).ok() ?? "nothing").trim().clone()
+}
+
+fn Trial.is_running(trial: Trial) -> bool needs { Machine, std.sys.Fs } {
+    Machine.runs_from(trial.attempt.place.current())
+}
+
+fn Trial.finish(trial: Trial) needs { Machine } { let _ = try Machine.stop(trial.root, trial.attempt.runs) }
+
+priv struct Outcome {
+    state: State
+    starts: str
+    data: str
+    build: Option<u64>
+    runs: bool
+}
+
+/// Goes from build 1 to a build 2 that does `does`, and tells how it ended.
+priv fn outcome(
+    does: Vec<Act>, layout: Layout
+) -> Outcome needs {
+    Machine, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio
+} fails { std.sys.IoError, Refusal } {
+    let dir = std.r#test.TempDir.with_prefix("updater-guard")?
+    defer dir.close_quiet()
+    let trial = trial(dir.path(), does, layout)?
+    defer trial.finish()
+    let state = trial.ends()
+    Outcome {
+        state, starts: trial.starts(), data: trial.data()
+        build: trial.attempt.current_build(), runs: trial.is_running()
+    }
+}
+
+test "a version that works stays, and the old one is kept" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        for layout in layouts() {
+            let end = outcome(WORKS, layout)?
+            assert end.state == .Healthy
+            assert end.starts == "2"
+            assert end.build == .Some(2)
+            assert end.runs
+        }
+    }
+}
+
+test "a version that crashes twice gives its place back" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        for layout in layouts() {
+            let end = outcome(CRASHES, layout)?
+            assert end.state == State.Restored { why: .Crashed }
+            assert end.starts == "2 2 1"
+            assert end.build == .Some(1)
+            assert end.data == "precious"
+        }
+    }
+}
+
+test "a version that crashes once gets another start" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        for layout in layouts() {
+            let end = outcome(WORKS_THE_SECOND_TIME, layout)?
+            assert end.state == .Healthy
+            assert end.starts == "2 2"
+        }
+    }
+}
+
+test "a version that hangs gives its place back" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        for layout in layouts() {
+            let end = outcome(HANGS, layout)?
+            assert end.state == State.Restored { why: .Silent }
+            assert end.starts == "2 1"
+        }
+    }
+}
+
+test "a version that ends before it says anything counts as crashed" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        for layout in layouts() {
+            let end = outcome(ENDS_AT_ONCE, layout)?
+            assert end.state == State.Restored { why: .Crashed }
+            assert end.starts == "2 2 1"
+        }
+    }
+}
+
+test "a version that never says anything gets two starts" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        for layout in layouts() {
+            let end = outcome(SAYS_NOTHING, layout)?
+            assert end.state == State.Restored { why: .Silent }
+            assert end.build == .Some(1)
+        }
+    }
+}
+
+test "a version that says it failed goes at once, with the data as it is" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        for layout in layouts() {
+            let end = outcome(FAILS, layout)?
+            assert end.state == State.Restored { why: .Reported }
+            assert end.starts == "2 1"
+            assert end.data == "precious"
+        }
+    }
+}
+
+test "damaged data is replaced by the kept copy" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        for layout in layouts() {
+            let end = outcome(DAMAGES_DATA, layout)?
+            assert end.state == State.Restored { why: .DamagedData }
+            assert end.data == "precious"
+            assert end.starts == "2 1"
+        }
+    }
+}
+
+test "a version that the person closes is watched again at the next launch" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        for layout in layouts() {
+            assert outcome(IS_CLOSED, layout)?.state == State.Starting { starts: 1 }
+        }
+    }
+}
+
+test "nothing of the damaged database stays in the way of the kept one" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        let dir = std.r#test.TempDir.with_prefix("updater-databases")?
+        defer dir.close_quiet()
+        let root = dir.path()
+        let database = KeptDatabase { path: "$root/a", copy: "$root/kept", existed: false }
+        std.sys.write_text("$root/a", "good")?
+        std.sys.write_text("$root/a-wal", "good journal")?
+        std.sys.write_text("$root/a-shm", "notes")?
+        database.keep()?
+        std.sys.write_text("$root/a", "bad")?
+        std.sys.write_text("$root/a-wal", "bad journal")?
+        database.put_back(2)?
+        assert std.sys.Fs.read_text("$root/a")? == "good"
+        assert std.sys.Fs.read_text("$root/a-wal")? == "good journal"
+        assert !std.sys.Fs.exists("$root/a-shm")?
+        assert std.sys.Fs.read_text("$root/a.damaged-2")? == "bad"
+    }
+}

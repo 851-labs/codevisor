@@ -1,0 +1,117 @@
+namespace updater
+
+/// The folder of the version that starts now.
+pub fn Place.current(place: Place) -> str needs { Machine, std.sys.Fs } {
+    match place {
+        .Folder { path } => path.clone()
+        .Pointer { path, versions, installed } => pointed_at(path, versions, installed) ?? installed.clone()
+    }
+}
+
+/// The launcher of today's server decides in the same way.
+priv fn pointed_at(pointer: str, versions: str, installed: str) -> Option<str> needs { Machine, std.sys.Fs } {
+    let text = (try std.sys.Fs.read_text(pointer)).ok()?
+    let build = (try std.num.parse_u64(text.trim())).ok()?
+    if build <= (Machine.build_in(installed) ?? 0) { return .None }
+    let folder = version_folder(versions, build)
+    if Machine.build_in(folder) == .Some(build) { .Some(folder) } else { .None }
+}
+
+fn version_folder(versions: str, build: u64) -> str { "$versions/windows-$build" }
+
+pub fn Attempt.current_build(attempt: Attempt) -> Option<u64> needs { Machine, std.sys.Fs } {
+    Machine.build_in(attempt.place.current())
+}
+
+/// Where the new version is before it is the one that starts. With a pointer it could already be in its own folder.
+fn Attempt.waiting_place(attempt: Attempt) -> str needs { Machine } {
+    if attempt.place is .Pointer { versions, .. } {
+        let folder = version_folder(versions, attempt.new_build)
+        if Machine.build_in(folder) == .Some(attempt.new_build) { return folder }
+    }
+    attempt.staged.clone()
+}
+
+/// Puts the new version in place and keeps the old one. It can be called again after a power cut in the middle.
+fn Attempt.swap(attempt: Attempt) needs { Machine, std.sys.Fs } fails { Refusal } {
+    match attempt.place {
+        .Folder { path } => {
+            if Machine.build_in(path) != .Some(attempt.new_build) { Machine.exchange(path, attempt.staged)? }
+            if Machine.build_in(attempt.staged) == .Some(attempt.old_build) {
+                Machine.remove(attempt.kept)
+                Machine.move_folder(attempt.staged, attempt.kept)?
+            }
+        }
+        .Pointer { path, versions, installed } => {
+            let folder = version_folder(versions, attempt.new_build)
+            if attempt.waiting_place() != folder {
+                Machine.remove(folder)
+                Machine.move_folder(attempt.staged, folder)?
+            }
+            point(path, installed, attempt.new_build)?
+        }
+    }
+}
+
+/// Puts the old version back, and with `with_data` the databases too. The version changes last and in one step: when the
+/// power goes before that, the new version still starts, and it brings the guard back. The old one can't do that.
+fn Attempt.bring_back(attempt: Attempt, with_data: bool) needs { Machine, std.sys.Fs } fails { Refusal } {
+    if attempt.current_build() == .Some(attempt.old_build) {
+        attempt.clear_new()
+        return
+    }
+    if Machine.build_in(attempt.kept) != .Some(attempt.old_build) { fail Refusal { what: "The old version is gone" } }
+    if with_data && !attempt.has_all_copies() { fail Refusal { what: "A copy of a database is gone" } }
+    Machine.stop(attempt.place.current(), attempt.runs)?
+    if with_data {
+        for database in attempt.databases { database.put_back(attempt.new_build)? }
+    }
+    Machine.settle()
+    match attempt.place {
+        .Folder { path } => {
+            if exists(path) { Machine.exchange(path, attempt.kept)? } else { Machine.move_folder(attempt.kept, path)? }
+        }
+        .Pointer { path, installed, .. } => point(path, installed, attempt.old_build)?
+    }
+    attempt.clear_new()
+}
+
+/// Removes the new version once the old one is in place.
+priv fn Attempt.clear_new(attempt: Attempt) needs { Machine } {
+    match attempt.place {
+        .Folder { .. } => { if Machine.build_in(attempt.kept) == .Some(attempt.new_build) { Machine.remove(attempt.kept) } }
+        .Pointer { versions, .. } => Machine.remove(version_folder(versions, attempt.new_build))
+    }
+}
+
+/// Copies what the new version could damage, and the version that runs when Sparkle is about to replace it. Without
+/// all of that there is no way back, so then the change must not begin.
+pub fn Attempt.keep(mut attempt: Attempt) needs { Machine, std.sys.Fs } fails { Refusal } {
+    if attempt.state is .Prepared {
+        Machine.remove(attempt.kept)
+        Machine.copy(attempt.place.current(), attempt.kept)?
+    }
+    for database in mut attempt.databases { database.keep()? }
+    Machine.settle()
+}
+
+/// Gives up the way back.
+pub fn Attempt.forget_kept(attempt: Attempt) needs { Machine } {
+    let is_launcher = if attempt.place is .Pointer { installed, .. } { attempt.kept == installed } else { false }
+    if !is_launcher { Machine.remove(attempt.kept) }
+    for database in attempt.databases { database.forget() }
+}
+
+/// From here on `build` starts.
+priv fn point(pointer: str, installed: str, build: u64) needs { Machine, std.sys.Fs } fails { Refusal } {
+    if Machine.build_in(installed) == .Some(build) {
+        Machine.remove(pointer)
+        if !exists(pointer) { return }
+        fail Refusal { what: "The pointer $pointer could not be removed" }
+    }
+    std.sys.Fs.write(pointer, std.bytes.of_str("$build")) catch {
+        std.sys.IoError { .. } => fail Refusal { what: "The pointer $pointer could not be written" }
+    }
+}
+
+fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }

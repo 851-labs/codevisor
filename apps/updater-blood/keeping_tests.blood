@@ -1,0 +1,36 @@
+namespace updater
+
+priv const DAY: i64 = 86_400_000
+priv const PLENTY: Option<u64> = .Some(100_000_000_000)
+
+priv fn kept_since(since_ms: i64, state: State) -> Attempt {
+    Attempt {
+        old_build: 1, new_build: 2, place: Place.Folder { path: "" }, staged: "", kept: "", databases: [], report: ""
+        runs: Runs.App { agent: "" }, old_process: 0, state, begun_ms: 0, since_ms
+    }
+}
+
+test "the way back stays open for seven days" {
+    let attempt = kept_since(1_000, .Healthy)
+    assert !attempt.should_forget(1_000 + 7 * DAY - 1, PLENTY)
+    assert attempt.should_forget(1_000 + 7 * DAY, PLENTY)
+}
+
+test "an almost full disk ends it earlier" {
+    let attempt = kept_since(0, .Healthy)
+    assert !attempt.should_forget(DAY, .Some(20_000_000_000))
+    assert attempt.should_forget(DAY, .Some(19_999_999_999))
+}
+
+test "a disk that doesn't answer isn't taken for a full one" {
+    assert !kept_since(0, .Healthy).should_forget(DAY, .None)
+}
+
+test "nothing goes while the new version hasn't shown that it works" {
+    let undecided: Vec<State> = [.Prepared, .Swapping, State.Starting { starts: 1 }, State.Restoring { why: .Crashed }]
+    for state in undecided { assert !kept_since(0, state).should_forget(30 * DAY, .Some(0)) }
+}
+
+test "once the old version is back the copies can go" {
+    assert kept_since(0, State.Restored { why: .Crashed }).should_forget(1, PLENTY)
+}

@@ -15,6 +15,36 @@ const runNode = (script, args, options = {}) =>
     ...options
   })
 
+const publish = (input, output, build, ...more) =>
+  runNode("scripts/release/update-appcast.mjs", [
+    "--input",
+    input,
+    "--output",
+    output,
+    "--build",
+    build,
+    "--channel",
+    "stable",
+    "--version",
+    "2.0.0",
+    "--url",
+    "https://example.com/a.zip",
+    "--signature",
+    "signature",
+    "--length",
+    "1",
+    "--release-notes-url",
+    "https://example.com/notes.md",
+    "--release-page-url",
+    "https://example.com",
+    "--full-release-notes-url",
+    "https://example.com",
+    ...more
+  ])
+
+const buildsIn = (path) =>
+  [...readFileSync(path, "utf8").matchAll(/<sparkle:version>(\d+)</g)].map((match) => match[1])
+
 test("stable appcast promotion replaces the matching Alpha item", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "codevisor-appcast-"))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
@@ -136,6 +166,28 @@ const verificationFeed = `<?xml version="1.0"?>
     <enclosure url="https://updates.codevisor.dev/Codevisor.zip" length="123" sparkle:edSignature="signature" />
   </item>
 </channel></rss>`
+
+test("a crossing asks for the guard and keeps the last Swift version in the feed for good", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "codevisor-appcast-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const [oldFeed, crossing, later] = ["old.xml", "crossing.xml", "later.xml"].map((name) =>
+    join(directory, name)
+  )
+  const builds = Array.from({ length: 60 }, (_, index) => 60 - index)
+  writeFileSync(
+    oldFeed,
+    builds.map((build) => `<item><sparkle:version>${build}</sparkle:version></item>`).join("\n")
+  )
+  publish(oldFeed, crossing, "100", "--crosses-from", "10")
+  publish(crossing, later, "101")
+
+  const [newest] = readFileSync(crossing, "utf8").match(/<item>[\s\S]*?<\/item>/)
+  assert.match(newest, /<sparkle:minimumUpdateVersion>10<\/sparkle:minimumUpdateVersion>/)
+  assert.match(newest, /<codevisor:guarded>true<\/codevisor:guarded>/)
+  assert.deepEqual(buildsIn(crossing).slice(-2), ["22", "10"])
+  assert.deepEqual(buildsIn(later).slice(-2), ["23", "10"])
+  assert.equal(buildsIn(later).length, 41)
+})
 
 test("appcast verification requires native release notes metadata and a signed enclosure", () => {
   const feed = verificationFeed

@@ -1,0 +1,204 @@
+namespace updater
+
+/// Why a newer version couldn't be fetched. The next check starts over.
+@derive(std.Json, std.Eq, std.Show, Copy)
+pub enum FetchProblem {
+    /// No feed answered.
+    @std.Json(rename_all: "snake_case") Unreachable
+    /// A feed answered with something that we didn't sign.
+    NotSigned
+    NoRoom
+    DownloadFailed
+    /// The download isn't what the feed describes.
+    WrongContent
+    /// What was in the archive isn't this build of Codevisor.
+    NotGenuine
+}
+
+/// Where fetching a newer version stands. It ends before anything is installed.
+@derive(std.Json, std.Eq, std.Show, Copy)
+pub enum Fetch {
+    @std.Json(rename_all: "snake_case") Checking
+    UpToDate
+    /// The size of `archive.part` says how far it is.
+    Downloading
+    Verifying
+    /// The new version waits, unpacked and checked.
+    Ready
+    Failed { why: FetchProblem }
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub enum FetchEvent {
+    NothingNewer
+    NewerOffered
+    /// This build was fetched before.
+    AlreadyThere
+    Downloaded
+    Verified
+    WentWrong { why: FetchProblem }
+}
+
+/// The state that follows, or nothing when this can't happen here.
+pub fn Fetch.after(fetch: Fetch, event: FetchEvent) -> Option<Fetch> {
+    match (fetch, event) {
+        (.Checking, .NothingNewer) => .Some(.UpToDate)
+        (.Checking, .NewerOffered) => .Some(.Downloading)
+        (.Checking, .AlreadyThere) => .Some(.Ready)
+        (.Downloading, .Downloaded) => .Some(.Verifying)
+        (.Verifying, .Verified) => .Some(.Ready)
+        (.Checking | .Downloading | .Verifying, .WentWrong { why }) => .Some(Fetch.Failed { why })
+        _ => .None
+    }
+}
+
+pub fn Fetch.is_final(fetch: Fetch) -> bool {
+    match fetch {
+        .UpToDate | .Ready | .Failed { .. } => true
+        .Checking | .Downloading | .Verifying => false
+    }
+}
+
+/// `fetch.json`. Only the program that fetches writes it.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Fetching {
+    pub state: Fetch
+    /// The newer version, once there is one.
+    pub offer: Option<Offer>
+    /// Where it waits, once it is ready.
+    pub staged: str
+}
+
+/// What fetching needs from the outside. Tests have a network of their own.
+pub shareable service Downloads {
+    fn text(url: str, most_bytes: u64) -> Option<str>
+    /// Goes on where an earlier download stopped.
+    fn download(url: str, to: str, bytes: u64) -> bool
+    fn unpack(archive: str, into: str) -> bool
+}
+
+priv const LARGEST_FEED: u64 = 1_000_000
+/// The archive, what is in it, and room to live.
+priv const ROOM_FACTOR: u64 = 4
+
+pub fn Source.fetch(source: Source) -> Fetching needs { Downloads, Machine, std.sys.Fs } {
+    let fetching = Fetching { state: .Checking, offer: .None, staged: "" }
+    let _ = try std.sys.Fs.make_dir_all(source.folder)
+    while !fetching.state.is_final() {
+        fetching.save(source)
+        let event = fetching.next_event(source)
+        let .Some(next) = fetching.state.after(event) else { break }
+        fetching.state = next
+    }
+    fetching.save(source)
+    fetching
+}
+
+/// Whoever shows the progress can live without it.
+priv fn Fetching.save(fetching: Fetching, source: Source) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.write("${source.folder}/fetch.json", std.bytes.of_str(std.json.encode(fetching)))
+}
+
+priv fn Fetching.next_event(mut fetching: Fetching, source: Source) -> FetchEvent needs { Downloads, Machine, std.sys.Fs } {
+    if fetching.state is .Checking { return fetching.check(source) }
+    let .Some(offer) = fetching.offer.clone() else { return FetchEvent.WentWrong { why: .Unreachable } }
+    match fetching.state {
+        .Downloading => source.download(offer)
+        _ => source.verify(offer)
+    }
+}
+
+/// The newest version of all feeds. One that doesn't answer isn't in the way of another.
+priv fn Fetching.check(mut fetching: Fetching, source: Source) -> FetchEvent needs { Downloads, Machine, std.sys.Fs } {
+    let answered = false
+    for url in source.feeds {
+        let .Some(text) = Downloads.text(url, LARGEST_FEED) else { continue }
+        let .Some(release) = Release.read(text, source.key) else { return FetchEvent.WentWrong { why: .NotSigned } }
+        answered = true
+        let .Some(offer) = release.offer_for(source) else { continue }
+        let best = if fetching.offer is .Some(known) { known.build } else { 0 }
+        if offer.build > best && !source.is_ruled_out(offer.build) { fetching.offer = .Some(move offer) }
+    }
+    if !answered { return FetchEvent.WentWrong { why: .Unreachable } }
+    let .Some(offer) = fetching.offer.clone() else { return .NothingNewer }
+    fetching.staged = source.staged(offer)
+    if source.is_whole(offer) { .AlreadyThere } else { .NewerOffered }
+}
+
+priv fn Source.is_ruled_out(source: Source, build: u64) -> bool needs { std.sys.Fs } {
+    let .Some(attempt) = Attempt.read(source.record) else { return false }
+    attempt.rules_out(build)
+}
+
+fn Source.staged(source: Source, offer: Offer) -> str { "${source.folder}/build-${offer.build}" }
+
+priv fn Source.is_whole(source: Source, offer: Offer) -> bool needs { Machine } {
+    let folder = source.staged(offer)
+    Machine.build_in(folder) == .Some(offer.build) && Machine.is_genuine(folder)
+}
+
+priv fn Source.archive(source: Source) -> str { "${source.folder}/archive.part" }
+
+priv fn Source.download(source: Source, offer: Offer) -> FetchEvent needs { Downloads, Machine, std.sys.Fs } {
+    if Machine.free_bytes(source.folder) is .Some(free) {
+        if free < offer.package.bytes * ROOM_FACTOR { return FetchEvent.WentWrong { why: .NoRoom } }
+    }
+    let archive = source.archive()
+    // What is left of another version can't be continued.
+    let note = "$archive.sha256"
+    if ((try std.sys.Fs.read_text(note)).ok() ?? "") != offer.package.sha256 { Machine.remove(archive) }
+    let _ = try std.sys.Fs.write(note, std.bytes.of_str(offer.package.sha256))
+    if Downloads.download(offer.package.url, archive, offer.package.bytes) { return .Downloaded }
+    FetchEvent.WentWrong { why: .DownloadFailed }
+}
+
+/// The feed is signed, so what has its checksum is ours. A Mac app is checked against our certificate as well.
+priv fn Source.verify(source: Source, offer: Offer) -> FetchEvent needs { Downloads, Machine, std.sys.Fs } {
+    let archive = source.archive()
+    defer Machine.remove(archive)
+    if checksum(archive, offer.package.bytes) != .Some(offer.package.sha256.clone()) {
+        return FetchEvent.WentWrong { why: .WrongContent }
+    }
+    let unpacked = "${source.folder}/unpacking"
+    defer Machine.remove(unpacked)
+    Machine.remove(unpacked)
+    if !Downloads.unpack(archive, unpacked) { return FetchEvent.WentWrong { why: .WrongContent } }
+    let folder = source.staged(offer)
+    Machine.remove(folder)
+    let .Some(root) = only_folder_in(unpacked) else { return FetchEvent.WentWrong { why: .WrongContent } }
+    if (try Machine.move_folder(root, folder)) is .Err(_) { return FetchEvent.WentWrong { why: .NoRoom } }
+    if source.is_whole(offer) { return .Verified }
+    Machine.remove(folder)
+    FetchEvent.WentWrong { why: .NotGenuine }
+}
+
+/// Mac archives hold the app, and server archives one folder with the version in its name.
+priv fn only_folder_in(folder: str) -> Option<str> needs { std.sys.Fs } {
+    let entries = (try std.sys.Fs.list(folder)).ok()?
+    let folders = entries.filter { entry => entry.kind == .Dir && !entry.name.starts_with("__MACOSX") }
+    if folders.len() != 1 { return .None }
+    .Some("$folder/${folders[0].name}")
+}
+
+priv const CHUNK: u64 = 1_048_576
+
+priv fn checksum(path: str, bytes: u64) -> Option<str> needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat(path)).ok()?.len != bytes { return .None }
+    (try hash_file(path)).ok()
+}
+
+priv fn hash_file(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move file)
+    let hash = std.crypto.Sha256.new()
+    let chunk = std.bytes.Bytes.new()
+    let at: u64 = 0
+    loop {
+        chunk.clear()
+        let count = std.sys.Fs.read_at(file, at, CHUNK, mut chunk)?
+        if count == 0 { break }
+        hash.update(chunk.view_of())
+        at += count
+    }
+    std.enc.hex_32(hash.finish())
+}

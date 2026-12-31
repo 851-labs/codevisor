@@ -1,0 +1,25 @@
+namespace updater.live
+
+/// `BUILD.json` of a server, written by its release.
+@derive(std.Json)
+priv struct Build {
+    @std.Json(rename: "buildNumber") build_number: u64
+}
+
+/// A server of today has it deeper than one in Blood.
+priv const MANIFESTS: Vec<str> = ["BUILD.json", "apps/server/dist/BUILD.json"]
+
+/// An app says its build in `Info.plist`, a server in `BUILD.json`.
+pub fn build_of(folder: str) -> Option<u64> needs { std.sys.Fs, std.sys.Process } {
+    let list = "$folder/Contents/Info.plist"
+    if std.sys.Fs.exists(list) ?? false {
+        let args: Vec<str> = ["-extract", "CFBundleVersion", "raw", "-o", "-", list.clone()]
+        let text = tool("/usr/bin/plutil", args, SHORT_MS)?
+        return (try std.num.parse_u64(text.trim())).ok()
+    }
+    for manifest in MANIFESTS {
+        let .Some(text) = (try std.sys.Fs.read_text("$folder/$manifest")).ok() else { continue }
+        return .Some((try std.json.decode<Build>(text)).ok()?.build_number)
+    }
+    .None
+}

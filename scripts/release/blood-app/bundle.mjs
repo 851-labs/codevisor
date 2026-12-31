@@ -1,0 +1,38 @@
+import { execFileSync } from "node:child_process"
+import { chmodSync, copyFileSync, cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+
+import { infoPlist } from "./identity.mjs"
+
+const repo = join(import.meta.dirname, "../../..")
+const macApp = join(repo, "apps/macos/Codevisor")
+
+export function bundleApp({ folder, program, updater, icons, server, ...about }) {
+  const contents = join(folder, "Contents")
+  const resources = join(contents, "Resources")
+  rmSync(folder, { recursive: true, force: true })
+  addProgram(program, join(contents, "MacOS/Codevisor"))
+  addProgram(updater, join(contents, "Helpers/codevisor-update"))
+  addProgram(
+    join(macApp, "Resources/codevisor-server-agent"),
+    join(resources, "codevisor-server-agent")
+  )
+  const agents = join(contents, "Library/LaunchAgents")
+  cpSync(join(macApp, "LaunchAgents"), agents, { recursive: true })
+  for (const name of ["AppIcon.icns", "Assets.car"])
+    copyFileSync(join(icons, name), join(resources, name))
+  execFileSync("cp", ["-cRp", server, join(resources, "server")])
+  writeFileSync(join(contents, "PkgInfo"), "APPL????")
+  writePlist(join(contents, "Info.plist"), infoPlist(about))
+}
+
+function addProgram(from, to) {
+  mkdirSync(dirname(to), { recursive: true })
+  copyFileSync(from, to)
+  chmodSync(to, 0o755)
+}
+
+function writePlist(path, value) {
+  writeFileSync(path, JSON.stringify(value))
+  execFileSync("plutil", ["-convert", "xml1", path])
+}

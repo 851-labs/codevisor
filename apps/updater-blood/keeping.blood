@@ -1,0 +1,24 @@
+namespace updater
+
+/// How long the way back stays open.
+@derive(Copy)
+pub struct Keeping {
+    pub days: i64 = 7
+    /// With less than this free, the room is worth more than the way back.
+    pub least_free_bytes: u64 = 20_000_000_000
+}
+
+priv const DAY_MS: i64 = 86_400_000
+
+/// Whether the old version should go now. While the new one hasn't shown that it works, the old one always stays.
+pub fn Attempt.should_forget(attempt: Attempt, now_ms: i64, free_bytes: Option<u64>, keeping: Keeping = Keeping {}) -> bool {
+    match attempt.state {
+        .Healthy => {
+            let is_old = now_ms - attempt.since_ms >= keeping.days * DAY_MS
+            let is_tight = if free_bytes is .Some(free) { free < keeping.least_free_bytes } else { false }
+            is_old || is_tight
+        }
+        .NotInstalled { .. } | .Restored { .. } => true
+        .Prepared | .WaitingForExit | .Swapping | .Installed { .. } | .Starting { .. } | .Restoring { .. } | .Reopening { .. } | .RestoreFailed { .. } => false
+    }
+}

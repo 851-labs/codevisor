@@ -2,7 +2,7 @@
 
 The last Swift version of Codevisor updates itself to a version written in Blood, client and server. People keep everything and can go back.
 
-Read from the code at `83c8d7fcc` and Sparkle 2.9.3. Lines marked **to prove** have not been tried yet. The rehearsal answers them.
+Read from the code and from Sparkle 2.9.3, and tried in a virtual Mac: the published app updates itself to the last Swift version, and that one to a stand-in written in Blood. [Results](#what-the-rehearsal-showed) are below. **Not proven** marks what could not be tried yet.
 
 ## The design in short
 
@@ -40,20 +40,24 @@ Today's Blood client uses other ids (`com.851labs.Codevisor.Blood`). It stays a 
 5. The Blood app does its first launch (below) and reports `healthy`.
 6. The guard writes `healthy` and ends.
 
+The appcast item of the Blood version carries `<codevisor:guarded>true</codevisor:guarded>`. Only that mark switches step 3 on, so the hook sleeps in every other update. `update-appcast.mjs --crosses-from <build>` writes the mark and the minimum, and keeps the last Swift version in the feed for good. Without it that version would leave the feed after 40 releases, and older apps could never cross.
+
 If a step before 4 fails, the old app was never touched. It starts its server again and keeps working.
 
-The guard is one Blood program, `codevisor-update`, signed by the same team. It keeps one record with one state:
+The guard is one Blood program, `codevisor-update` (`apps/updater-blood`), signed by the same team. It keeps one record with one state:
 
 ```
-prepared ─▶ installed ─▶ starting ─▶ healthy
-    │                        │
-    ▼                        ▼
-not_installed            restoring ─▶ restored | restore_failed
+prepared ─────────▶ installed ─▶ starting ─▶ healthy
+waiting_for_exit ─▶ swapping ─▶     │  ▲        │ the person goes back
+        │               │           ▼  │        ▼
+        └──▶ not_installed ◀┘   (second start) restoring ─▶ reopening ─▶ restored | restore_failed
 ```
 
+- `prepared` is for Sparkle, which swaps the app itself. `waiting_for_exit` and `swapping` are for our own updater.
 - `not_installed`: the old app is still there. The guard opens it.
-- `starting` turns into `restoring` when the app ends twice without a report, reports `failed`, or shows no progress for 60 seconds.
+- `starting` turns into `restoring` when the app ends twice, reports `failed` or `damaged_data`, or shows no progress for 60 seconds. The guard counts its own waiting, so sleep doesn't count.
 - Quitting by hand isn't a failure. The app reports `closed`, and the next launch continues in `starting`.
+- **The version changes last.** Databases go back first, then the app, in one step. If the power goes in between, the new version still starts and brings the guard back. The old one couldn't.
 
 Only the guard writes this record. The app writes its own report, `first-launch.json`. No file has two writers.
 
@@ -78,7 +82,7 @@ Only the guard writes this record. The app writes its own report, `first-launch.
 | Custom sounds                                                                                          | `~/Library/Application Support/Codevisor/sounds`                                           | Blood client, same place                                                                                  |
 | Alpha or Stable                                                                                        | `~/.codevisor/data/app-update-channel`                                                     | Blood updater, before its first check                                                                     |
 | Login item, server agent                                                                               | macOS, by bundle id                                                                        | Login item stays. The Blood app registers the agent again at launch, as today's app does                  |
-| Accessibility, Screen Recording, Full Disk Access, microphone, notifications, local network            | macOS, by bundle id and requirement                                                        | Nobody. They stay valid if the identity table holds. **To prove**                                         |
+| Accessibility, Screen Recording, Full Disk Access, microphone, notifications, local network            | macOS, by bundle id and requirement                                                        | Nobody. They stay valid because the identity stays. Tried, except local network                           |
 | Keyboard shortcuts                                                                                     | Not stored. The app has a fixed list                                                       | Blood client has the same list                                                                            |
 | Caches                                                                                                 | `~/Library/Caches/Codevisor`                                                               | Rebuilt                                                                                                   |
 
@@ -89,7 +93,7 @@ Values in `client.sqlite` are Swift `JSONEncoder` output. Dates are seconds sinc
 For everyone building the client. In this order:
 
 1. **Take the lock** `Runtime/app-instance-<hash>.lock` as `AppInstanceLease.swift` does. The hand-over releases it when the installed build number is the new one. If another copy runs, show it and quit.
-2. **Report `starting`** in `first-launch.json` with the build number. Report again at each step below.
+2. **Report `starting`** in `~/.codevisor/update/first-launch.json` with the build number and the process, before anything else. Report again at each step below, with a higher `step`. Then, if `update.json` isn't in a final state, start `~/.codevisor/update/codevisor-update watch <record>`. The server does the same at its start. After a power cut nobody else brings the guard back.
 3. **Check the data's age.** The last Swift version leaves a mark in `client.sqlite`. If the file exists without the mark, the person skipped that version (Homebrew, disk image). Install the last Swift version, which upgrades the data and crosses over by itself. Never guess at older formats.
 4. **Open `client.sqlite`.** Don't change its tables. If it can't be read, report `failed` and touch nothing.
 5. **Read preferences and the Keychain** in the main program, without showing a prompt. A refused item means "sign in again" for that item only. Never delete it.
@@ -105,11 +109,10 @@ While the way back is open: no server migrations, no new formats, no removed fil
 
 ## The way back
 
-**What is kept**, in `~/Library/Application Support/Codevisor/Previous`:
+**What is kept**, in `~/.codevisor/update`:
 
 - the old app as an APFS clone, in a folder without `.app` so macOS doesn't see a second Codevisor
-- clones of both databases, taken while the server is stopped
-- the preferences and the small settings and secret files of the server
+- copies of both databases with their journals, taken while the server is stopped
 
 A clone takes no space at first. After the swap the old app takes about 1 GB, and the databases as much as has changed since.
 
@@ -117,24 +120,29 @@ A clone takes no space at first. After the swap the old app takes about 1 GB, an
 
 **Which data the old app gets.** The current data, with all new chats. The database clones are only used if the current file is damaged.
 
-**No loop.** The old app remembers the build it came back from and doesn't install it again.
+**No loop.** The old app reads the guard's record and refuses the build that came back, with a message. A higher build is offered as usual.
 
-**When it ends.** After 14 days, or earlier when the disk is nearly full. From then on Blood may change formats.
+**When it ends.** After 7 days, or as soon as less than 20 GB of the disk is free. From then on Blood may change formats.
 
 **For everyone at once.** Taking the Blood version out of the appcast and the server feeds stops further crossings. Installing the last Swift disk image by hand also works, because the identity and the formats are the same.
 
 ## Servers without the app, other machines, sandboxes
 
-| Where               | How it crosses                                                                                                                                                                            | Way back                                                           |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| Linux servers       | The TypeScript updater installs the Blood archive from `server/{stable,alpha}.json`. The archive already has the files it asks for (`main.js`, `bin/node`)                                | The last TypeScript version keeps `.previous` and starts the guard |
-| Macs, server only   | The same, on Apple silicon                                                                                                                                                                | The same                                                           |
-| Intel Macs, Windows | **They can't cross yet.** Windows x64 builds and passes a local update rehearsal, but the rollback guard and service parity are pending. Our Blood toolchain list has no Intel Mac. They keep getting the TypeScript server under the same version number | Not needed                                                         |
-| Cloud sandboxes     | The cloud picks the runner archive. The runner protocol stays at 1                                                                                                                        | The cloud goes back to the older archive                           |
-| Mac sandboxes       | New ones get an image with the new app. Existing ones update like any Mac                                                                                                                 | As on a Mac                                                        |
-| iPhone app          | No change. It talks to either server                                                                                                                                                      | Not needed                                                         |
+| Where             | How it crosses                                                                                                                                                                                                                                                                                                             | Way back                                                                                        |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Linux servers     | The TypeScript updater installs the Blood archive from `server/{stable,alpha}.json`. The archive already has the files it asks for (`main.js`, `bin/node`)                                                                                                                                                                 | The last TypeScript version keeps `.previous` and starts the guard                              |
+| Macs, server only | The same, on Apple silicon                                                                                                                                                                                                                                                                                                 | The same                                                                                        |
+| Windows servers   | The TypeScript updater unpacks the Blood archive into `server-updates/windows-<build>` and points `windows-build` at it, as in every update today. The archive needs `BUILD.json`, `runtime/node` and the launcher where they are today, and `vcruntime140.dll` beside each Blood program: a fresh Windows doesn't have it | The guard moves the pointer back. The installed version never goes, because it has the launcher |
+| Intel Macs        | **They can't cross yet.** They keep getting the TypeScript server under the same version number. See below                                                                                                                                                                                                                 | Not needed                                                                                      |
+| Cloud sandboxes   | The cloud picks the runner archive. The runner protocol stays at 1                                                                                                                                                                                                                                                         | The cloud goes back to the older archive                                                        |
+| Mac sandboxes     | New ones get an image with the new app. Existing ones update like any Mac                                                                                                                                                                                                                                                  | As on a Mac                                                                                     |
+| iPhone app        | No change. It talks to either server                                                                                                                                                                                                                                                                                       | Not needed                                                                                      |
 
 Machines cross at different times, so both clients must work with both servers.
+
+**Each system crosses once its Blood build exists.** The signed feed lists one package per system. A system without a package stays where it is. `publish-update-artifacts.sh` writes that feed only for the systems named in `BLOOD_SYSTEMS`, and nothing sets it yet.
+
+**Intel Macs** only matter for servers without the app. Blood lists `macos-x64` as cross-compile only, with macOS 15 as the minimum and without continuous tests of its own. It would take Intel builds of our native libraries (terminal, networking, SQLite, QuickJS) and of Node and ffmpeg, a cross-build job and tests of our own on an Intel Mac or under Rosetta.
 
 ## The Blood updater
 
@@ -146,7 +154,7 @@ One package, used by the app and the server, for all versions after the crossing
 - **Swap** in one step. Mac: exchange the two app folders. Linux: rename folders. Windows can't replace a running program, so each version gets its own folder and a pointer moves.
 - **Restart** and watch with the guard. Go back if it doesn't become healthy.
 
-It has one state at a time: `idle`, `checking`, `downloading`, `verifying`, `ready`, `waiting_to_restart`, `swapping`, `starting`, `healthy`, `restoring`, `restored`, `failed` with a reason.
+Fetching and installing are two state machines, because fetching may fail and start over without anybody noticing: `checking`, `downloading`, `verifying`, then `ready`, `up_to_date` or `failed` with a reason. Installing uses the guard's states above.
 
 From miso we take the tools behind an interface with fakes for tests, the check of the app against a requirement, the second check right before the swap and the refusal to update from a read-only place. We add the signed feed, channels, the kept version, the health check, and Linux and Windows.
 
@@ -156,42 +164,60 @@ Today's appcast and server feeds stay as long as anyone runs a Swift or TypeScri
 
 ## Risks
 
-| Risk                                                                                                                                                   | Answer                                                                                                                 |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| Folder access for agents may be stored under the server's program (`node`), not the app. The Blood server is another program, so macOS would ask again | **To prove** first. If true, start the server so that the app is responsible for it, already in the last Swift version |
-| The Keychain asks for a password                                                                                                                       | Same id and team, main program only. **To prove** with items made by the published app                                 |
-| Blood misreads a stored value and writes back less                                                                                                     | Tests with files from the last Swift version. Unknown fields are kept. Clones exist                                    |
-| Blood app starts but is unusable, and reports `healthy`                                                                                                | "Go back" in Settings, and Alpha first                                                                                 |
-| The app folder belongs to an administrator                                                                                                             | Sparkle asks for the password today. The guard needs the same, or says before the update that there is no way back     |
-| Homebrew, disk image and `install.sh` skip the last Swift version and its guard                                                                        | Step 3 of the first launch                                                                                             |
-| A database of many GB makes the crossing slow                                                                                                          | Clones, never byte copies. On a disk without clones, only copy if there is room, otherwise don't cross                 |
-| The new app and an old server, or the reverse, share one data folder                                                                                   | The database lease both servers use. The guard waits until it is free                                                  |
+| Risk                                                                                                                                                                                                                                | Answer                                                                                                                                                          |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Folder access for agents is stored under the server's program (`node`), not the app. The Blood server is another program, so macOS would ask again. Seen in the rehearsal: macOS holds `…/server/darwin-arm64/bin/node` responsible | **Open.** Start the server so that the app is responsible for it, already in the last Swift version, or keep `node` as the program that starts the Blood server |
+| The Keychain asks for a password                                                                                                                                                                                                    | Same id and team, main program only. Tried with the browser's key: no question. **Not proven** for the sign-in, which the rehearsal doesn't have                |
+| After a power cut the new version ends before it can start the guard                                                                                                                                                                | Reporting and starting the guard come first in the launch. The server does it too. If both fail, the old app is still in `~/.codevisor/update/old-version`      |
+| macOS shows "quit unexpectedly" when the new version crashes                                                                                                                                                                        | It stays on the screen beside the old app. Harmless, and we can't take it away                                                                                  |
+| Blood misreads a stored value and writes back less                                                                                                                                                                                  | Tests with files from the last Swift version. Unknown fields are kept. Clones exist                                                                             |
+| Blood app starts but is unusable, and reports `healthy`                                                                                                                                                                             | "Go back" in Settings, and Alpha first                                                                                                                          |
+| The app folder belongs to an administrator                                                                                                                                                                                          | Sparkle asks for the password today. The guard needs the same, or says before the update that there is no way back                                              |
+| Homebrew, disk image and `install.sh` skip the last Swift version and its guard                                                                                                                                                     | Step 3 of the first launch                                                                                                                                      |
+| A database of many GB makes the crossing slow                                                                                                                                                                                       | Clones, never byte copies. On a disk without clones, only copy if there is room, otherwise don't cross                                                          |
+| The new app and an old server, or the reverse, share one data folder                                                                                                                                                                | The database lease both servers use. The guard waits until it is free                                                                                           |
 
 ## Before the switch
 
 - [ ] The Blood client covers [every area](features/README.md), and passes the first-launch list with realistic data
 - [ ] The Blood server passes the conformance suite with no open entry under "Missing" that a Mac user would notice
-- [ ] The rehearsal passes, including a forced failure at each step and a way back
+- [x] The rehearsal passes with the last Swift version's own hook, including failures, a power cut and a way back
+- [ ] The rehearsal passes with the real Blood client and server in place of the stand-in
 - [ ] The Blood app is notarized and stapled, and Gatekeeper accepts it on a Mac that never saw Codevisor
 - [ ] The last Swift version is out on Stable with the guard switched on, and stays in the feed for good
 - [ ] Alpha has crossed first, without lost data or restores we can't explain
-- [ ] Someone decided what happens to Windows and Intel Mac servers
+- [ ] Someone decided what happens to Intel Mac servers
 
 ## The rehearsal
 
-In a macOS virtual machine, never on a Mac in use:
+`apps/update-rehearsal` runs in a macOS virtual machine, never on a Mac in use. One feed offers both versions, as the real one will: the last Swift version to everybody, and the Blood version from that one on. The Swift side is the published app with the code of this repository in it. The Blood side is a stand-in with the same identity that tries every permission and Keychain item. Both are signed with our certificate and not notarized.
 
-1. Install the published app. Create chats, drafts, tabs, settings and a sign-in to a local test cloud. Grant permissions. Turn on menu bar mode and the login item.
-2. Write down checksums of files, database rows, Keychain access, permission rows, login item and agent.
-3. Serve a test appcast inside the VM. The stand-in is a small Blood app with the identity above, signed with our certificate and its own test update key. Sparkle accepts a new key when Apple's signature matches.
-4. Let the published app update itself. Compare everything from step 2, and use each permission and Keychain item from the stand-in.
-5. Repeat with a guard, and break it on purpose: crash at launch, hang, damaged download, wrong team, lower build, full disk, lost power during the swap.
+### What the rehearsal showed
 
-The stand-in isn't notarized until that is approved. Until then the rehearsal can't prove Gatekeeper.
+Before and after are compared by database rows, stored values, preferences, files, Keychain and permissions. **Nothing was lost in any case.**
+
+| Case                                   | What happened                                                                                           |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Published app → last Swift version     | An ordinary update                                                                                      |
+| Works                                  | Blood app 18 seconds after asking for the update, healthy one second later                              |
+| Works, in menu bar mode                | The same, and the setting is still on                                                                   |
+| Crashes at launch                      | Old app back 2 seconds after the second crash                                                           |
+| Damages the data                       | Old app back after 2 seconds, with the kept databases. The damaged one stays beside them                |
+| Hangs                                  | Old app back after 64 seconds                                                                           |
+| Power cut while the new version starts | After the restart the change goes on by itself and ends healthy                                         |
+| Power cut at every other step          | Tested with made-up versions: the disk is copied before each step, and the guard goes on from each copy |
+| Going back from a healthy version      | Old app back after 3 seconds, with everything written since                                             |
+| The same build again after a failure   | Refused, with a message                                                                                 |
+
+Used from the Blood side without a question: Accessibility, Screen Recording, Full Disk Access, Desktop folder, microphone, notifications, the browser's Keychain key, login item, server agent.
+
+**Not proven yet:** Gatekeeper and notarization (needs approval), the Keychain items of the sign-in, and local network, for which this virtual Mac never asks.
 
 ## Order of work
 
-1. Stand-in app, bundle packaging and signing, first crossing in the VM. It answers the **to prove** lines and can still change this plan.
-2. The guard, with every failure above.
-3. The Blood updater: Mac, then Linux, then Windows.
-4. The switched-off hook in the last Swift and TypeScript versions.
+1. ~~Stand-in app, bundle packaging and signing, first crossing.~~
+2. ~~The guard, with the failures above, and the switched-off hook in the Swift app.~~
+3. ~~The Blood updater for Mac, Linux and Windows, and the signed feed.~~ Not used by a client or server yet.
+4. The switched-off hook in the last TypeScript server.
+5. The question of who is responsible for the server's folder access.
+6. The rehearsal again with the real Blood server, then with the real client.

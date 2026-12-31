@@ -1,0 +1,12 @@
+namespace standin
+
+test "every code of the native part has its own answer" {
+    let codes: Vec<i64> = [1, 2, 3, 4]
+    let labels: Vec<str> = [Answer.from_code(code).label() for code in codes]
+    let expected: Vec<str> = ["works", "refused", "not asked", "missing"]
+    assert labels == expected
+}
+
+test "an unknown code is kept" {
+    assert Answer.from_code(-25293).label() == "failed with -25293"
+}

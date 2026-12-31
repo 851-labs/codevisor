@@ -1,0 +1,150 @@
+#include "text.h"
+
+#ifdef _WIN32
+#include <windows.h>
+#include <tlhelp32.h>
+
+static int64_t own_process(void) { return (int64_t)GetCurrentProcessId(); }
+
+int32_t codevisor_is_running(int64_t process) {
+    HANDLE handle = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)process);
+    if (!handle) return GetLastError() == ERROR_ACCESS_DENIED;
+    DWORD state = WaitForSingleObject(handle, 0);
+    CloseHandle(handle);
+    return state == WAIT_TIMEOUT;
+}
+
+int32_t codevisor_end_process(int64_t process, int32_t at_once) {
+    (void)at_once;
+    HANDLE handle = OpenProcess(PROCESS_TERMINATE, FALSE, (DWORD)process);
+    if (!handle) return -1;
+    BOOL ended = TerminateProcess(handle, 1);
+    CloseHandle(handle);
+    return ended ? 0 : -1;
+}
+
+static int program_of(int64_t process, char *path, size_t room) {
+    wchar_t wide[TEXT_ROOM];
+    DWORD length = TEXT_ROOM;
+    HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)process);
+    if (!handle) return -1;
+    BOOL found = QueryFullProcessImageNameW(handle, 0, wide, &length);
+    CloseHandle(handle);
+    if (!found) return -1;
+    return WideCharToMultiByte(CP_UTF8, 0, wide, -1, path, (int)room, NULL, NULL) > 0 ? 0 : -1;
+}
+
+static int same_start(const char *path, const char *folder, size_t length) {
+    return _strnicmp(path, folder, length) == 0 && (path[length] == '\\' || path[length] == '/');
+}
+
+static int64_t next_process(int64_t after, const char *folder, size_t length) {
+    int64_t next = 0;
+    PROCESSENTRY32W entry = {.dwSize = sizeof entry};
+    HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (all == INVALID_HANDLE_VALUE) return 0;
+    for (BOOL more = Process32FirstW(all, &entry); more; more = Process32NextW(all, &entry)) {
+        char path[TEXT_ROOM];
+        int64_t process = entry.th32ProcessID;
+        if (process <= after || process == own_process() || (next && process > next)) continue;
+        if (program_of(process, path, sizeof path) == 0 && same_start(path, folder, length)) next = process;
+    }
+    CloseHandle(all);
+    return next;
+}
+#else
+#include <errno.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+static int64_t own_process(void) { return getpid(); }
+
+int32_t codevisor_end_process(int64_t process, int32_t at_once) {
+    return kill((pid_t)process, at_once ? SIGKILL : SIGTERM);
+}
+
+static int same_start(const char *path, const char *folder, size_t length) {
+    return strncmp(path, folder, length) == 0 && path[length] == '/';
+}
+
+#ifdef __APPLE__
+#include <libproc.h>
+#include <sys/proc.h>
+
+static int is_leftover(int64_t process) {
+    struct proc_bsdinfo info;
+    int size = proc_pidinfo((int)process, PROC_PIDTBSDINFO, 0, &info, sizeof info);
+    return size != sizeof info ? errno == ESRCH : info.pbi_status == SZOMB;
+}
+
+static int program_of(int64_t process, char *path, size_t room) {
+    return proc_pidpath((int)process, path, (uint32_t)room) > 0 ? 0 : -1;
+}
+
+static int64_t next_process(int64_t after, const char *folder, size_t length) {
+    int64_t next = 0;
+    int room = proc_listallpids(NULL, 0) + 256;
+    pid_t *all = calloc((size_t)room, sizeof *all);
+    if (!all) return 0;
+    int count = proc_listallpids(all, room * (int)sizeof *all);
+    for (int i = 0; i < count; i++) {
+        char path[PROC_PIDPATHINFO_MAXSIZE];
+        if (all[i] <= after || all[i] == own_process() || (next && all[i] > next)) continue;
+        if (program_of(all[i], path, sizeof path) == 0 && same_start(path, folder, length)) next = all[i];
+    }
+    free(all);
+    return next;
+}
+#else
+#include <dirent.h>
+#include <stdio.h>
+
+static int is_leftover(int64_t process) {
+    char path[64], line[512];
+    snprintf(path, sizeof path, "/proc/%lld/stat", (long long)process);
+    FILE *file = fopen(path, "r");
+    if (!file) return errno == ENOENT;
+    size_t size = fread(line, 1, sizeof line - 1, file);
+    fclose(file);
+    line[size] = 0;
+    const char *name_end = strrchr(line, ')');
+    return name_end && name_end[1] == ' ' && (name_end[2] == 'Z' || name_end[2] == 'X');
+}
+
+static int program_of(int64_t process, char *path, size_t room) {
+    char link[64];
+    snprintf(link, sizeof link, "/proc/%lld/exe", (long long)process);
+    ssize_t size = readlink(link, path, room - 1);
+    if (size < 0) return -1;
+    path[size] = 0;
+    return 0;
+}
+
+static int64_t next_process(int64_t after, const char *folder, size_t length) {
+    int64_t next = 0;
+    DIR *all = opendir("/proc");
+    if (!all) return 0;
+    for (struct dirent *entry; (entry = readdir(all));) {
+        char path[TEXT_ROOM];
+        int64_t process = strtoll(entry->d_name, NULL, 10);
+        if (process <= after || process == own_process() || (next && process > next)) continue;
+        if (program_of(process, path, sizeof path) == 0 && same_start(path, folder, length)) next = process;
+    }
+    closedir(all);
+    return next;
+}
+#endif
+
+int32_t codevisor_is_running(int64_t process) {
+    if (process <= 0) return 0;
+    if (kill((pid_t)process, 0) != 0 && errno != EPERM) return 0;
+    return !is_leftover(process);
+}
+#endif
+
+int64_t codevisor_next_process_in(const uint8_t *folder, size_t length, int64_t after) {
+    char path[TEXT_ROOM];
+    if (text_from(folder, length, path)) return 0;
+    return next_process(after, path, length);
+}

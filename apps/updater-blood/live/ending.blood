@@ -1,0 +1,41 @@
+namespace updater.live
+
+/// A program gets this long to end by itself.
+priv const POLITE_MS: u64 = 10_000
+priv const HARD_MS: u64 = 5_000
+priv const POLL_MS: u64 = 100
+
+pub fn is_anything_in(folder: str) -> bool needs { Native, std.sys.Fs } { !running_in(real_place(folder)).is_empty() }
+
+/// The system names a program by its real place, without links.
+priv fn real_place(folder: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.resolve(folder)).ok() ?? folder.clone() }
+
+/// Ends every program that runs from this folder. True once none is left.
+pub fn end_all_in(folder: str) -> bool needs { Native, std.sys.Clock, std.sys.Fs } {
+    let real = real_place(folder)
+    end_within(real, false, POLITE_MS) || end_within(real, true, HARD_MS)
+}
+
+priv fn end_within(folder: str, at_once: bool, limit_ms: u64) -> bool needs { Native, std.sys.Clock } {
+    let asked = Set.new<i64>()
+    for _ in 0..limit_ms / POLL_MS {
+        let running = running_in(folder)
+        if running.is_empty() { return true }
+        for process in running {
+            if asked.insert(process) { let _ = Native.end_process(process, if at_once { 1 } else { 0 }) }
+        }
+        std.time.sleep(std.time.millis(100))
+    }
+    running_in(folder).is_empty()
+}
+
+fn running_in(folder: str) -> Vec<i64> needs { Native } {
+    let found = Vec.new<i64>()
+    let last: i64 = 0
+    while true {
+        last = Native.next_process_in(folder, last)
+        if last <= 0 { break }
+        if Native.is_running(last) == 1 { found.push(last) }
+    }
+    found
+}

@@ -1,0 +1,87 @@
+namespace updater
+
+/// Where to look for a newer version. The app or the server that asks fills it in.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Source {
+    /// One address for Stable, and a second one for Alpha when the person wants those too.
+    pub feeds: Vec<str>
+    /// The Ed25519 key that our feeds are signed for, in Base64.
+    pub key: str
+    /// The kind of package this installation needs, like `macos-arm64-app`.
+    pub system: str
+    /// The build that runs now.
+    pub build: u64
+    /// Downloads and unpacked versions go here. It has to be on the disk of the installation.
+    pub folder: str
+    /// `update.json`. A build that had to give its place back isn't fetched again.
+    pub record: str
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Package {
+    pub system: str
+    pub url: str
+    pub bytes: u64
+    /// Hexadecimal, in lower case.
+    pub sha256: str
+}
+
+/// What a feed says about the newest version. A system without a package stays where it is.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Release {
+    pub version: str
+    pub build: u64
+    pub packages: Vec<Package>
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Offer {
+    pub version: str
+    pub build: u64
+    pub package: Package
+}
+
+/// The feed as it is served: the text of a release, and the signature of that text.
+@derive(std.Json)
+priv struct SignedText {
+    payload: str
+    signature: str
+}
+
+/// Goes before what is signed. The same key signs archives, and none of them can pass for a feed.
+priv const SIGNED_AS: str = "codevisor-update-feed-v1\n"
+priv const KEY_BYTES: u64 = 32
+
+/// The release in this feed, or nothing when we didn't write it.
+pub fn Release.read(feed: str, key: str) -> Option<Release> {
+    let signed = (try std.json.decode<SignedText>(feed)).ok()?
+    let payload = from_base64(signed.payload)?
+    let signature = from_base64(signed.signature)?
+    if !is_signed(payload, signature, from_base64(key)?) { return .None }
+    let text = (try std.text.from_utf8(payload)).ok()?
+    (try std.json.decode<Release>(text)).ok()
+}
+
+priv fn is_signed(payload: [u8], signature: [u8], key: [u8]) -> bool {
+    if key.len != KEY_BYTES { return false }
+    let key_bytes: [u8; 32] = [0; 32]
+    for at in 0..KEY_BYTES { key_bytes[at] = key[at] }
+    let message: Vec<u8> = std.bytes.of_str(SIGNED_AS).clone()
+    for byte in payload { message.push(byte) }
+    std.crypto.ed25519_verify_bytes(key_bytes, message, signature) == .Valid
+}
+
+priv fn from_base64(text: str) -> Option<Vec<u8>> {
+    (try std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard)).ok()
+}
+
+/// What this release has for this installation.
+pub fn Release.offer_for(release: Release, source: Source) -> Option<Offer> {
+    if release.build <= source.build { return .None }
+    for package in release.packages {
+        if package.system == source.system {
+            return .Some(Offer { version: release.version.clone(), build: release.build, package: package.clone() })
+        }
+    }
+    .None
+}

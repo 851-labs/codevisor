@@ -1,0 +1,31 @@
+namespace standin
+
+/// What macOS says when the app uses something it was allowed to use before the update.
+@derive(std.Eq)
+pub enum Answer {
+    Works
+    Refused
+    NotAsked
+    Missing
+    Failed { code: i64 }
+}
+
+pub fn Answer.from_code(code: i64) -> Answer {
+    match code {
+        1 => .Works
+        2 => .Refused
+        3 => .NotAsked
+        4 => .Missing
+        _ => Answer.Failed { code }
+    }
+}
+
+pub fn Answer.label(answer: Answer) -> str {
+    match answer {
+        .Works => "works"
+        .Refused => "refused"
+        .NotAsked => "not asked"
+        .Missing => "missing"
+        .Failed { code } => "failed with $code"
+    }
+}

@@ -53,7 +53,7 @@ cp "$3" "$dest"
   )
   writeFileSync(path("curl"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
   const { privateKey, publicKey } = generateKeyPairSync("ed25519")
-  const publish = (channel, version, runner) =>
+  const publish = (channel, version, runner, bloodSystems = "") =>
     execFileSync(
       "bash",
       [
@@ -76,6 +76,7 @@ cp "$3" "$dest"
           AWS_ACCESS_KEY_ID: "test",
           AWS_SECRET_ACCESS_KEY: "test",
           LINUX_RUNNER: String(runner),
+          BLOOD_SYSTEMS: bloodSystems,
           CODEVISOR_SPARKLE_PUBLIC_KEY: publicKey
             .export({ type: "spki", format: "der" })
             .subarray(-32)
@@ -111,6 +112,24 @@ test("only the published channel gets the runner and promotion keeps its bytes",
       assert.deepEqual(artifact("v1.2.3-alpha.42"), artifact("v1.2.3"))
     }
   }
+})
+
+test("a Blood feed is published only for the systems that the release names", (t) => {
+  const { publish, uploaded } = publishFixture(t)
+  publish("stable", "1.2.3", false)
+  assert.equal(existsSync(uploaded("blood")), false)
+
+  publish("stable", "1.2.3", false, "macos-arm64-app linux-x64-server")
+  const { payload } = JSON.parse(readFileSync(uploaded("blood", "stable.json"), "utf8"))
+  const { build, packages } = JSON.parse(Buffer.from(payload, "base64").toString())
+  assert.equal(build, 42)
+  assert.deepEqual(
+    packages.map(({ system, url }) => [system, url.split("/").at(-1)]),
+    [
+      ["macos-arm64-app", "Codevisor-macOS-arm64.zip"],
+      ["linux-x64-server", "codevisor-server-linux-x64.tar.gz"]
+    ]
+  )
 })
 
 test("promoting an older runner keeps clients on the server if either architecture lacks native startup", (t) => {
