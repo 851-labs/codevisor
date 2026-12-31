@@ -16,7 +16,7 @@ import { dirname, join, relative } from "node:path"
 import { dropOthers } from "./keeping.mjs"
 import { OLDEST_MACOS } from "./macos.mjs"
 
-const LIBRARY = "libcodevisor_net_c.a"
+const LIBRARY = process.platform === "win32" ? "codevisor_net_c.lib" : "libcodevisor_net_c.a"
 const CRATE = "codevisor-net-c"
 const MESSAGE_BYTES = 256 * 1024 * 1024
 

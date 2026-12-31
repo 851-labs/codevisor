@@ -1,18 +1,31 @@
-use std::{
-    os::fd::{IntoRawFd, RawFd},
-    time::Duration,
-};
+use std::time::Duration;
 
 use anyhow::{Result, bail};
 use codevisor_net::{MAX_MESSAGE_BYTES, MessageKind, MessageStream, NetConnection};
 use socket2::SockRef;
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{
-        UnixStream,
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+#[cfg(unix)]
+mod local {
+    use std::os::fd::IntoRawFd;
+    pub use std::os::unix::net::UnixStream as Socket;
+    pub use tokio::net::{
+        UnixStream as Stream,
         unix::{OwnedReadHalf, OwnedWriteHalf},
-    },
-};
+    };
+
+    pub fn pair(_: u64) -> std::io::Result<(Socket, Socket)> {
+        Socket::pair()
+    }
+    pub fn detach(socket: Socket) -> i64 {
+        socket.into_raw_fd().into()
+    }
+}
+
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod local;
+use local::{OwnedReadHalf, OwnedWriteHalf, Stream};
 
 const TEXT: u8 = MessageKind::Text as u8;
 const BINARY: u8 = MessageKind::Binary as u8;
@@ -25,23 +38,24 @@ const UNSUPPORTED: u32 = 1;
 const LOCAL_BUFFER_BYTES: usize = 1024 * 1024;
 const OPENING: Duration = Duration::from_secs(10);
 
-pub fn local_end(connection: NetConnection, service: &[u8]) -> Result<RawFd> {
+pub fn local_end(connection: NetConnection, service: &[u8], socket: u64) -> Result<i64> {
     if connection.alpn() != service {
         connection.close(UNSUPPORTED, "unsupported service");
         bail!("unsupported service");
     }
-    let (ours, theirs) = std::os::unix::net::UnixStream::pair()?;
+    let (ours, theirs) = local::pair(socket)?;
     for end in [&ours, &theirs] {
         SockRef::from(end).set_send_buffer_size(LOCAL_BUFFER_BYTES)?;
         SockRef::from(end).set_recv_buffer_size(LOCAL_BUFFER_BYTES)?;
     }
     ours.set_nonblocking(true)?;
-    tokio::spawn(carry(connection, UnixStream::from_std(ours)?));
-    Ok(theirs.into_raw_fd())
+    tokio::spawn(carry(connection, Stream::from_std(ours)?));
+    Ok(local::detach(theirs))
 }
 
-async fn carry(connection: NetConnection, local: UnixStream) {
-    let Ok(Ok(stream)) = tokio::time::timeout(OPENING, connection.accept_message_stream()).await else {
+async fn carry(connection: NetConnection, local: Stream) {
+    let Ok(Ok(stream)) = tokio::time::timeout(OPENING, connection.accept_message_stream()).await
+    else {
         connection.close(BROKEN, "no message stream");
         return;
     };
@@ -61,7 +75,11 @@ async fn send_out(reader: &mut OwnedReadHalf, stream: &MessageStream) -> (u32, S
         if kind == CLOSE {
             return ending_of(&payload);
         }
-        let kind = if kind == TEXT { MessageKind::Text } else { MessageKind::Binary };
+        let kind = if kind == TEXT {
+            MessageKind::Text
+        } else {
+            MessageKind::Binary
+        };
         if stream.send(kind, &payload).await.is_err() {
             return (BROKEN, "send failed".into());
         }
@@ -78,7 +96,9 @@ async fn bring_in(stream: &MessageStream, writer: &mut OwnedWriteHalf) -> (u32, 
         let mut head = [0; HEAD_BYTES];
         head[0] = message.kind as u8;
         head[1..].copy_from_slice(&(message.payload.len() as u32).to_be_bytes());
-        if writer.write_all(&head).await.is_err() || writer.write_all(&message.payload).await.is_err() {
+        if writer.write_all(&head).await.is_err()
+            || writer.write_all(&message.payload).await.is_err()
+        {
             break;
         }
     }

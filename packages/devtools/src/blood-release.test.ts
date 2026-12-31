@@ -24,7 +24,7 @@ async function archive(executable: string, directories: ReadonlyArray<string> = 
   await mkdir(dirname(join(root, executable)), { recursive: true })
   await writeFile(join(root, executable), "tool", { mode: 0o755 })
   const file = join(await folder("packed"), "packed.tar.gz")
-  await run("/usr/bin/tar", ["-czf", file, "."], { cwd: root })
+  await run("tar", ["-czf", file, "."], { cwd: root })
   return readFile(file)
 }
 
@@ -56,12 +56,21 @@ test("the Mac client and the server use the same compiler, and other clients the
   )
 })
 
+test("Windows x64 server tools use zip releases with Windows executables", () => {
+  const compiler = bloodRelease("server", "win32", "x64")
+  const zig = zigRelease("win32", "x64")
+  assert.ok(compiler.url.endsWith("-windows-x86_64.zip"))
+  assert.equal(compiler.executable, "bin/blood.exe")
+  assert.ok(zig.url.endsWith(`/zig-x86_64-windows-${zig.version}.zip`))
+  assert.equal(zig.executable, `zig-x86_64-windows-${zig.version}/zig.exe`)
+})
+
 test("a platform without a pinned archive is refused", () => {
   assert.throws(
-    () => bloodRelease("server", "win32", "x64"),
-    /Unsupported Blood platform: win32-x64/
+    () => bloodRelease("server", "win32", "arm64"),
+    /Unsupported Blood platform: win32-arm64/
   )
-  assert.throws(() => zigRelease("win32", "x64"), /Unsupported Zig platform: win32-x64/)
+  assert.throws(() => zigRelease("win32", "arm64"), /Unsupported Zig platform: win32-arm64/)
 })
 
 test("a compiler is unpacked only when its checksum matches", async () => {
