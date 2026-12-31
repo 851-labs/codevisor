@@ -22,7 +22,7 @@ priv fn size(name: str, limit: f64, least: f64) -> Metric {
 fn metrics() -> Vec<Metric> {
     let all: Vec<Metric> = [time("first_frame_ms", 20.0)]
     for part in ["scroll", "switch", "drag", "type"] {
-        all.push(work("${part}_frame_minstr", 0.2))
+        if std.os.target() != .Windows { all.push(work("${part}_frame_minstr", 0.2)) }
         all.push(time("${part}_p50_ms", 0.1))
         all.push(time("${part}_p95_ms", 0.2))
     }
@@ -76,7 +76,8 @@ priv fn padded(text: str, width: u64) -> str {
 
 /// What was measured, beside the baseline.
 fn table(samples: Vec<Samples>, now: Record, before: Option<Record>, all_runs: bool) -> str {
-    let out = "The client on ${now.chip}, macOS ${now.macos}, Blood ${now.blood}, ${now.commit}\n"
+    let os = if now.macos.is_empty() { "" } else { ", macOS ${now.macos}" }
+    let out = "The client on ${now.chip}$os, Blood ${now.blood}, ${now.commit}\n"
     let head = "${padded("now", 29)}${padded("spread", 9)}"
     if before is .Some(b) { head.push("${padded("baseline", 10)}${padded("change", 8)}  from ${b.commit}, ${b.date}") }
     out.push("$head\n")
@@ -97,7 +98,7 @@ fn table(samples: Vec<Samples>, now: Record, before: Option<Record>, all_runs: b
         if all_runs { out.push("   ${std.text.join([short(v) for v in s.values], " ")}") }
         out.push("\n")
     }
-    if before is .None { out.push("Nothing to compare with: the baseline has nothing from a Mac with this chip.\n") }
+    if before is .None { out.push("Nothing to compare with: the baseline has nothing for this computer.\n") }
     out
 }
 
