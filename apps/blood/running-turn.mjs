@@ -17,6 +17,7 @@ import {
 } from "./delivery-rules.mjs"
 import { off } from "./initial-chat.mjs"
 import { timestamp, validId } from "./records.mjs"
+import { ordinaryWorkspaceRecord, withWorkspaceAgent } from "./workspace-agent.mjs"
 
 export function runningTurn(route, navigation, detail) {
   return identifyTurn(route, navigation, detail, "submit")
@@ -27,7 +28,7 @@ export function stoppableTurn(route, navigation, detail) {
   if (!turn || detail.pendingQuestion) return undefined
   const { items } = detail
   const prompt = items.findLast((item) => item.role === "user")
-  if (!prompt && route.botAgent) return undefined
+  if (!prompt && (route.botAgent || detail.session.createdBy === "agent")) return undefined
   if (
     !prompt &&
     (items.length < 2 || detail.hasMore !== true || detail.nextBefore !== String(items[0].sequence))
@@ -68,6 +69,7 @@ export function stoppableTurn(route, navigation, detail) {
 
 function identifyTurn(route, navigation, detail, action) {
   if (!readyDetail(detail, action)) return undefined
+  route = withWorkspaceAgent(route, navigation, detail)
   const active = activeAssistant(route, navigation, detail, action)
   if (!active) return undefined
   const { membership, location, assistant } = active
@@ -85,6 +87,7 @@ function identifyTurn(route, navigation, detail, action) {
 
 export function progressTurn(route, navigation, detail) {
   if (!snapshot(detail) || detail.hasNewer !== false || !record(detail.session)) return undefined
+  route = withWorkspaceAgent(route, navigation, detail)
   const active = activeAssistant(route, navigation, detail)
   if (!active) return undefined
   const { membership, location, assistant } = active
@@ -191,31 +194,21 @@ function localLocation(route, navigation, { project, pane, checkout }) {
   if (
     ![project, location, workspace, pane, checkout].every(
       (row) =>
-        ordinary(row) && row.forkedFromAgentId == null && row.forkedFromAgentMachineId == null
+        ordinaryWorkspaceRecord(row) &&
+        row.forkedFromAgentId == null &&
+        row.forkedFromAgentMachineId == null
     )
   )
     return undefined
   return location
 }
 
-const protectedLabel = /^codevisor-(?:sandbox|runner|bot|restored-agent-session)(?:-|$)/i
-
-function ordinary(row) {
-  if (!available(row) || row.deletedAt != null || row.retiredAt != null) return false
-  if (!off(row.isArchived) || row.archivedAt != null || !off(row.isDetached)) return false
-  if (row.createdBy !== undefined && row.createdBy !== "user") return false
-  if (row.createdByAgentId != null || row.createdByAgentMachineId != null) return false
-  if (!off(row.isBot) || row.botId != null || row.latestBotMessage != null) return false
-  if (!off(row.isRunner) || !off(row.isSandbox) || row.sandboxId != null) return false
-  if (row.labels === undefined) return true
-  if (!record(row.labels)) return false
-  return Object.entries(row.labels).every(
-    ([key, value]) => !protectedLabel.test(key) && typeof value === "string"
-  )
-}
-
 function workingChat(route, checkout, chat) {
-  if (!activeChat(route, checkout, chat) || (!route.botAgent && !ordinary(chat))) return false
+  if (
+    !activeChat(route, checkout, chat) ||
+    (!route.botAgent && !route.workspaceAgent && !ordinaryWorkspaceRecord(chat))
+  )
+    return false
   if (chat.worktreeId !== undefined && chat.worktreeId !== checkout.worktreeId) return false
   return (
     chat.sidebarState === "inProgress" &&
@@ -263,7 +256,8 @@ function generatingAssistant({ items, conversation, session }, route, action) {
   }
 
   const prompt = items.findLast((item) => item.role === "user")
-  if (prompt && !allowedPrompt(prompt, route.botAgent, action)) return undefined
+  if (prompt && !allowedPrompt(prompt, route.botAgent ?? route.workspaceAgent, action))
+    return undefined
   return tail
 }
 
@@ -357,7 +351,7 @@ function fingerprint(route, { project, checkout, pane, summary }, location, conf
     checkout: [checkout.id, checkout.createdAt, checkout.path],
     worktree: [checkout.worktreeId, checkout.worktreeName],
     pane: pane && [pane.id, pane.createdAt],
-    botAgent: route.botAgent,
+    agentOwner: route.botAgent ?? route.workspaceAgent,
     session: [summary.id, summary.createdAt, summary.agentSessionId, summary.harnessId],
     forkedFrom: summary.forkedFromAgentId,
     configuration,

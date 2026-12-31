@@ -1,4 +1,5 @@
 import { createFork, forkId } from "./fork-fixture.mjs"
+import { additionalChat } from "./remote-chat-fixture.mjs"
 
 export function exampleFork(data) {
   const get = data.get
@@ -14,6 +15,7 @@ export function exampleFork(data) {
     config.sent.push({ route, length })
     const row = createFork(data.nav, source)
     config.copy = row.copy
+    additionalChat(data, row.copy, "I compared the second draft in this fork.")
     config.change?.(row)
     const { status, body } = row.result
     return { status, value: body }

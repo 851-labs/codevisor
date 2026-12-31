@@ -54,6 +54,34 @@ for (const mode of ["projectDirectory", "newWorktree"]) {
     }
   )
 }
+test(
+  "a new message after a fork goes to the new session and leaves the source unchanged",
+  mac,
+  async (t) => {
+    const f = await fixture(t)
+    const original = structuredClone(f.data.page.items)
+    const result = await f.issue()
+    assert.ok(result.ok)
+    const { ticket } = await f.relay(forkId)
+    const input = {
+      session: forkId,
+      ticket,
+      text: "Compare the next draft.",
+      files: [],
+      retry: false
+    }
+    const response = await f.relay("@send:" + JSON.stringify(input))
+    assert.equal(response.delivery, "accepted")
+    assert.equal(f.data.log.at(-1).route, "sessions/" + forkId + "/prompt")
+    const copy = await f.relay(forkId)
+    assert.deepEqual(
+      copy.lines.slice(-3).map((x) => x.text),
+      ["Chat forked", input.text, "I compared the second draft in this fork."]
+    )
+    assert.deepEqual(f.data.page.items, original)
+  }
+)
+
 test("a missing fork command never offers a remote fork", mac, async (t) => {
   const f = await activeOffice(t)
   const source = await f.relay(f.id)

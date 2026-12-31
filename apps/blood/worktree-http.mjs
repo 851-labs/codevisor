@@ -179,7 +179,7 @@ export function sessionWriter(live, stop, checkMachine, current, send) {
             current("bots", signal)
           ])
           requireSyncCheck(validate({ navigation, bots }))
-        } else if (answer && scope !== "bot" && scope !== "plan" && scope !== "agent")
+        } else if (answer && !["bot", "plan", "agent", "workspace-agent"].includes(scope))
           validate(await current(answer[1], signal))
         else {
           const session = answer?.[1] ?? mutation?.session ?? path.slice(0, -"/prompt".length)

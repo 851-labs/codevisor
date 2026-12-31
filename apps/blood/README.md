@@ -181,7 +181,9 @@ At narrow widths, Command-B opens the sidebar in a drawer below 720 points. The 
 
 The inspector opens on Info and remembers the last section you selected in this window. Click or drag across the tabs to switch sections. When a tab has focus, Left and Right select the adjacent section and slide it into view. Use the scroll wheel or the arrows at either edge to reveal more tabs without changing the selection.
 
-In a workspace chat, **Inspector → Info** shows background tasks, parent chats and children when available. Open a task to read or copy its latest output (up to 50 lines and 16 KiB). **Show in Chat** opens the matching tool call when it can be found in loaded activity or the 12 most recent activity sections. In interactive mode, choose **Stop…** and confirm **Stop Task** to end a supported task. Open related chats directly if they have a local tab.
+In a workspace chat, **Inspector → Info** shows background tasks, parent chats and children when available. Open a task to read or copy its latest output (up to 50 lines and 16 KiB). **Show in Chat** opens the matching tool call when it can be found in loaded activity or the 12 most recent activity sections. In interactive mode, choose **Stop…** and confirm **Stop Task** to end a supported task. Select a parent or child to open its conversation. The **Agents** button above the composer also lists children.
+
+On this Mac or a connected machine, opening a child that needs a tab can add it to its creator’s workspace. You can send follow-ups, stop a running turn and answer supported questions there. The **Parent agent** label identifies instructions from the immediate creator. Use the agent’s menu to rename or archive eligible children. In sandboxes, only existing chats in the assigned workspace are available.
 
 In an interactive local session or with `--worktree --live`, press ⌘T and choose **Changes**. Open a split to review alongside a chat or file. Each tab starts with **Branch**. Switch to Uncommitted, Unstaged, Staged or Last Turn, or press ⌘R to refresh. Visible comparisons check for updates while the window is active. Mark Viewed folds a diff until its content changes. Reopening a recent tab restores its comparison and viewed files.
 
@@ -410,7 +412,7 @@ For Codex file edits, review the supplied filename summary. The request can cove
 
 Use the main Codevisor app for other permissions, setup, paused sessions and requests Blood cannot verify. Blood leaves long, multiline, potentially sensitive or abbreviated command requests there.
 
-To continue a conversation, choose an idle local chat with an established session and a completed or cancelled response. If the workspace list is still catching up to the first reply, Blood keeps checking until both views agree on the connected agent. Enter up to 24,000 UTF-8 bytes of plain text and press Return or choose Send. Blood rechecks the machine, workspace, checkout, session, configuration and queue before submitting. A draft stays local if the chat is unavailable, requires approval or cannot be verified. Remote machines and general slash commands are unavailable.
+To continue a conversation, choose an idle chat with an established session and a completed or cancelled response. If the workspace list is still catching up to the first reply, Blood keeps checking until both views agree on the connected agent. Enter up to 24,000 UTF-8 bytes of plain text and press Return or choose Send. Blood rechecks the machine, workspace, checkout, session, configuration and queue before submitting. A draft stays local if the chat is unavailable, requires approval or cannot be verified. Remote machines and general slash commands are unavailable.
 
 In New Chat and Side Chat, select a model and type `/` or `$` at the beginning of a word to find skills for that model and project. In an idle workspace chat, you can also search the agent’s session skills. Blood looks up Codevisor skills on demand. When names match, the agent’s version takes priority.
 
@@ -434,7 +436,7 @@ Review complete Codex and Claude Code plans in the chat. **Request Changes…** 
 
 Choose **Implement Plan…** to inspect permissions, select a mode and confirm. For Codex, **Switch and Send** changes mode and sends “Implement the plan.” followed by any implementation notes. For Claude, **Switch and Respond** changes mode and answers the pending tool request. Claude accepts feedback when requesting changes. If a step fails, check the conversation and agent mode before continuing. Blood never retries the decision automatically. Read-only connections can view the proposal.
 
-If the agent supports forking, choose **Fork Chat…** in the command palette or select `/fork` from the composer. Confirm to copy the current conversation to a new workspace. Both workspaces use the same files. Your original draft stays in the first chat. If Blood can’t verify the new workspace, check the sidebar before trying again. A **Chat forked** divider marks where the conversations diverge.
+If the agent supports forking on this Mac or a connected machine outside a sandbox, choose **Fork Chat…** in the command palette or select `/fork` from the composer. Confirm to copy the current conversation to a new workspace on the same machine. Both workspaces use the same files. Your original draft stays in the first chat. If Blood can’t verify the new workspace, check the sidebar before trying again. A **Chat forked** divider marks where the conversations diverge.
 
 When the agent advertises compaction, select `/compact` to summarize the chat. Blood sends the command by itself, keeping your draft and attachments in the composer. A **Context compacted** marker appears when the server confirms completion.
 

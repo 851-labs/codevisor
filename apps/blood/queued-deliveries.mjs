@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util"
 
 import { editedBody, priorEcho, promptEcho, recordedPrompt } from "./delivery-echo.mjs"
-import { checkoutIdentity, destination } from "./delivery-rules.mjs"
+import { checkoutIdentity, promptDestination as destination } from "./delivery-rules.mjs"
 import { following, queueLimit } from "./prompt-queue.mjs"
 import { sameAttachments } from "./upload-rules.mjs"
 

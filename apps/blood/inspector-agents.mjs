@@ -5,7 +5,7 @@ import { publicSource } from "./conversation-visibility.mjs"
 import { hasHiddenTag } from "./quote-tags.mjs"
 import { timestamp, validId } from "./records.mjs"
 import { relayProfile } from "./remote-checkout.mjs"
-import { projectNavigation, unique } from "./workspaces.mjs"
+import { projectNavigation, unique, verifyTab as sameTab } from "./workspaces.mjs"
 
 const childLimit = 64
 const tableLimit = 16_384
@@ -32,6 +32,27 @@ export function workspaceFamily({ info, routes, verifyTab, decorate }, route, li
   if (!subject) throw unavailable()
 
   return relationRows(subject, parentLinks(chats), available, decorate)
+}
+
+export function workspaceLineage(route, listing) {
+  const info = { id: route.serverId, machineId: listing?.machineId }
+  if (!localChat(info, route, route.id) || !snapshot(info, listing)) return undefined
+  const { routes, workspaces } = projectNavigation(info, listing)
+  if (!currentTab(sameTab, route, routes.get(route.id))) return undefined
+  const chats = visibleChats(info, listing, routes, workspaces)
+  const links = parentLinks(chats)
+  const chain = []
+  let chat = chats.get(route.id.toLowerCase())
+  while (chat && chain.length < childLimit) {
+    const { session } = chat
+    const tab = routes.get(session.id)
+    chain.push({ session, tab })
+    if (session.createdBy !== "agent") return tab ? chain.toReversed() : undefined
+    const link = links.get(chat)
+    if (link?.kind !== "agent" || link.parent.id !== session.createdByAgentId) return undefined
+    chat = link.parent
+  }
+  return undefined
 }
 
 function unavailable() {

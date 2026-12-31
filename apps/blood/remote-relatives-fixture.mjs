@@ -1,4 +1,5 @@
-import { later } from "./delivery-fixture.mjs"
+import { chat, later, mirrorTranscript } from "./delivery-fixture.mjs"
+import { additionalChat } from "./remote-chat-fixture.mjs"
 
 export function exampleRelative(data, attached = false) {
   const nav = data.nav
@@ -20,7 +21,22 @@ export function exampleRelative(data, attached = false) {
   const session = "sessions/" + child.id
   const workspace = source.workspaceId
   const writes = []
-  const controls = { writes }
+  const worker = structuredClone(data.page)
+  const [input, output] = chat().detail.items
+  worker.items = [
+    {
+      ...input,
+      sessionId: child.id,
+      sentByAgentId: source.id,
+      sentByAgentMachineId: source.serverId,
+      text: "Check the labels for contrast."
+    },
+    { ...output, sessionId: child.id, text: "The garden labels need stronger contrast." }
+  ]
+  worker.session = child
+  mirrorTranscript(worker)
+  const controls = { writes, worker }
+  additionalChat(data, worker, "The updated labels have a contrast ratio of 7 to 1.")
   function attach(id) {
     const pane = {
       ...nav.panes[0],
@@ -40,11 +56,8 @@ export function exampleRelative(data, attached = false) {
   const get = data.get
   data.get = async (path) => {
     if (path === session) {
-      const page = structuredClone(data.page)
-      page.session = structuredClone(child)
+      const page = structuredClone(worker)
       page.eventCursor = nav.eventCursor
-      page.items = []
-      page.conversation = []
       return page
     }
     if (path === session + "/queue") return structuredClone(data.queue)

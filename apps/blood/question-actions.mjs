@@ -5,6 +5,7 @@ import { botQuestionView, botWaiting } from "./bot-questions.mjs"
 import { agentStatus, chatMembership, checkoutIdentity, directChat } from "./delivery-rules.mjs"
 import { projectQuestion } from "./question.mjs"
 import { validId } from "./records.mjs"
+import { withWorkspaceAgent } from "./workspace-agent.mjs"
 
 const failure = (reason) => ({ route: "@answer", ok: false, reason })
 const sameSession = ["id", "projectId", "serverId", "workspaceId", "checkoutId", "createdAt"]
@@ -41,7 +42,11 @@ function ownership(route, navigation, page) {
     return undefined
   if (page.session.cwd !== route.root || summary.checkoutId !== route.checkout) return undefined
   if (sameProvider.some((key) => page.session[key] !== summary[key])) return undefined
-  if (route.botAgent && !waitingChild(route, navigation, page, membership)) return undefined
+  if (
+    (route.botAgent || route.workspaceAgent) &&
+    !waitingChild(route, navigation, page, membership)
+  )
+    return undefined
   try {
     return checkoutIdentity(route.root, route)
   } catch {
@@ -75,13 +80,21 @@ export function questionActions({ routes, delivery, check, post, checkedChat, wr
   const attempts = new Map()
   const cursors = new WeakMap()
 
-  function currentOwnership(route, navigation, page) {
-    if (route.botAgent) {
+  function currentOwnership(
+    route,
+    navigation,
+    page,
+    target = withWorkspaceAgent(route, navigation, page)
+  ) {
+    if (route.botAgent || target.workspaceAgent) {
       const cursor = navigation?.eventCursor
       if (!Number.isSafeInteger(cursor) || cursor < (cursors.get(route) ?? 0)) return undefined
       cursors.set(route, cursor)
     }
-    return ownership(route, navigation, page)
+    const checkout = ownership(target, navigation, page)
+    return checkout && target.workspaceAgent
+      ? { checkout, workspaceAgent: target.workspaceAgent }
+      : checkout
   }
 
   async function offerBot(editor, listing, context, active) {
@@ -113,8 +126,9 @@ export function questionActions({ routes, delivery, check, post, checkedChat, wr
     if (!delivery.currentSnapshot(route, page) || routes.get(route.id) !== route) return undefined
     for (const [id, entry] of pending)
       if (entry.bot ? !entry.bot.active() : routes.get(id) !== entry.route) pending.delete(id)
-    const request = page.pendingQuestion && projectQuestion(page, route)
-    const checkout = request && currentOwnership(route, navigation, page)
+    const target = page.pendingQuestion && withWorkspaceAgent(route, navigation, page)
+    const request = target && projectQuestion(page, target)
+    const checkout = request && currentOwnership(route, navigation, page, target)
     if (!checkout) {
       pending.delete(route.id)
       if (
@@ -194,7 +208,9 @@ export function questionActions({ routes, delivery, check, post, checkedChat, wr
       const current = (fresh, listing) => {
         if (pending.get(id) !== entry || !isDeepStrictEqual(route, owner)) return undefined
         if (bot ? !bot.active() : routes.get(id) !== route) return undefined
-        const latest = route.botAgent ? listing?.navigation : navigation
+        const latest = route.botAgent || checkout.workspaceAgent ? listing?.navigation : navigation
+        if (checkout.workspaceAgent && !isDeepStrictEqual(listing?.queue, fresh.promptQueue))
+          return undefined
         const view = bot
           ? botQuestionView(bot.editor, { ...listing, page: fresh })
           : { page: fresh, checkout: currentOwnership(route, latest, fresh) }
@@ -230,6 +246,8 @@ export function questionActions({ routes, delivery, check, post, checkedChat, wr
       const payload = { ...body, clientActionId: randomUUID() }
       let receipt
       if (bot) receipt = await write("POST", path, payload, validate, "bot")
+      else if (checkout.workspaceAgent)
+        receipt = await write("POST", path, payload, validate, "workspace-agent")
       else receipt = await post(path, payload, validate)
       if (receipt?.questionId !== questionId || receipt.outcome !== body.outcome)
         return failure("uncertain")

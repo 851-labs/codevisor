@@ -102,7 +102,7 @@ function matches(state, identity, page, retained = 0) {
     if (
       item.sequence < retained &&
       (known.public !== publicSnapshot(page, i) ||
-        known.parent !== parentVisibility(identity.route, page, i) ||
+        known.parent !== parentVisibility(state.display, page, i) ||
         known.content !== transcriptFingerprint(item))
     )
       return false
@@ -132,7 +132,7 @@ function record(state, source, reply) {
       previous,
       quote: offers.get(item.sequence),
       public: publicSnapshot(source, index),
-      parent: parentVisibility(state.owner.route, source, index),
+      parent: parentVisibility(state.display, source, index),
       content: transcriptFingerprint(item)
     })
     previous = item.sequence
@@ -171,7 +171,7 @@ export class ChatHistory {
     return validWindow(route.id, page, 0)
   }
 
-  latest(route, page, reply, bodies) {
+  latest(route, page, reply, bodies, display = route) {
     if (this.aheadOf(route, page)) throw changed()
     if (reply.history_first === undefined) {
       this.#sessions.delete(route)
@@ -179,10 +179,14 @@ export class ChatHistory {
     }
     const identity = owner(route, page)
     let state = this.#sessions.get(route)
-    if (!matches(state, identity, page, reply.history_first)) {
+    if (
+      !isDeepStrictEqual(display.workspaceAgent, state?.display.workspaceAgent) ||
+      !matches(state, identity, page, reply.history_first)
+    ) {
       state = {
         key: randomUUID(),
         owner: identity,
+        display,
         ids: new Map(),
         items: new Map(),
         first: reply.history_first,
@@ -231,7 +235,7 @@ export class ChatHistory {
       return this.#older(route, state, current, limit, before, false)
     }
     const items = page.items.map((item) =>
-      agreesWithTail(route, item, detail) && agreesWithTail(route, item, current)
+      agreesWithTail(state.display, item, detail) && agreesWithTail(state.display, item, current)
         ? item
         : { ...item, hidden: true }
     )
@@ -329,9 +333,13 @@ export class ChatHistory {
     return { source: page, reply: conversation(route, page, { bodies }) }
   }
 
-  async earlier(route, detail, before) {
+  async earlier(route, detail, before, display = route) {
     const state = this.#sessions.get(route)
-    if (!state?.cursors.has(before)) throw changed()
+    if (
+      !state?.cursors.has(before) ||
+      !isDeepStrictEqual(display.workspaceAgent, state.display.workspaceAgent)
+    )
+      throw changed()
     const load = (page) => this.#older(route, state, page, pageSize, Number(before))
     const source = await load(detail)
     const reload = async () => {
@@ -341,7 +349,7 @@ export class ChatHistory {
     const bodies = await this.answers(route, source, reload, { earlier: true })
     const builds = await iosBuildRows(this.#read, source, route.id)
     if (source.eventCursor < state.cursor) throw changed()
-    const parentPrompt = parentPrompts(route, source)
+    const parentPrompt = parentPrompts(display, source)
     const setups = pluginSetupRows(source, route.id, route.serverId)
     const view = conversation(route, source, {
       positions: true,
