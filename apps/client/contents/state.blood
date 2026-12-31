@@ -52,3 +52,7 @@ pub fn State.review(s: State) -> Option<client.workspaces.Compare> {
 pub fn Msg.loaded(mode: client.workspaces.Compare, move diff: client.workspaces.Diff) -> Msg {
     .Review(.Loaded(mode, move diff))
 }
+
+pub fn State.file(s: State) -> Option<view str> {
+    if s is .Placeholder(.File { path }) { .Some(path) } else { .None }
+}

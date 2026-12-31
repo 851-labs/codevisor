@@ -1,0 +1,9 @@
+/// Part: a checkout and the files found in it.
+Package {
+    name: "client.files"
+    caps: []
+    deps: [
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
+        Dep { name: "client.workspaces" }
+    ]
+}

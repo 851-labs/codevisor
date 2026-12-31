@@ -5,13 +5,31 @@ namespace client.inspector
 priv fn Section.title(s: Section) -> str {
     match s { .Info => "Info", .Media => "Media", .Links => "Links", .Files => "Files" }
 }
-@derive(Copy, Eq) pub enum Msg { Show(Section) }
-@derive(Copy, Eq) pub struct State { priv section: Section = .Info }
-pub fn State.new() -> State { State {} }
-pub fn State.on(mut s: State, m: Msg) {
-    let .Show(section) = m
-    s.section = section
+pub enum Msg { Show(Section), Files(client.files.Msg) }
+pub enum Out { Open(str, bool) }
+pub struct State {
+    priv section: Section = .Info
+    priv files: client.files.State = client.files.State.new()
 }
+pub fn State.new() -> State { State {} }
+pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    match move m {
+        .Show(section) => s.section = section
+        .Files(msg) => {
+            let out = cmds.scope({ (move m: client.files.Msg) -> Msg => .Files(move m) }) { mut c =>
+                s.files.on(move msg, mut c)
+            }
+            if out is .Some(.Open(path, permanent)) { return .Some(.Open(path.clone(), permanent)) }
+        }
+    }
+    .None
+}
+pub fn State.answer(s: State, id: client.workspaces.WorkspaceId) -> Option<Msg> needs { client.workspaces.Files } {
+    if !(s.section is .Files) { return .None }
+    let m = s.files.answer(id) ?? return .None
+    .Some(.Files(move m))
+}
+pub fn State.change_workspace(mut s: State) { s.files = client.files.State.new() }
 
 /// The workspace in the window and the machine it is on, which can be gone from the list.
 @derive(Copy) pub struct Subject {
@@ -33,7 +51,10 @@ pub fn State.draw(s: State, of: Subject, w: f32, page: kit.Palette, mut v: ui.Vi
             .Info => draw_info(of, room, p, mut v)
             .Media => draw_nothing("No Media", p, mut v)
             .Links => draw_nothing("No Links", p, mut v)
-            .Files => draw_nothing("No Files", p, mut v)
+            .Files => v.scope("files", { (move m: client.files.Msg) -> Msg => .Files(move m) }) { mut v =>
+                let h = v.height() - kit.TOOLBAR_HEIGHT - kit.LIST_ROW_HEIGHT - kit.SPACE_L * 2.0
+                s.files.draw(room, h, p, mut v)
+            }
         }
     }
 }

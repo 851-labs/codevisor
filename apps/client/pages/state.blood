@@ -16,7 +16,10 @@ pub enum Msg {
 
 /// What is in one pane.
 struct Leaf { pane: kit.dock.PaneId, title: str, content: client.contents.State }
-struct Tab { id: client.workspaces.TabId, panes: kit.dock.State, leaves: Vec<Leaf> }
+enum Lifetime { Permanent, Preview }
+struct Tab {
+    id: client.workspaces.TabId, panes: kit.dock.State, leaves: Vec<Leaf>, lifetime: Lifetime = .Permanent
+}
 
 pub struct State {
     priv id: client.workspaces.WorkspaceId
@@ -31,7 +34,7 @@ pub struct State {
     priv opened: u64 = 0
 }
 /// A dock starts with one pane, which has the first number.
-priv fn Tab.new(id: client.workspaces.TabId, title: str, content: client.workspaces.TabContent) -> Tab {
+fn Tab.new(id: client.workspaces.TabId, title: str, content: client.workspaces.TabContent) -> Tab {
     let panes = kit.dock.State.new(kit.dock.Tree.new(kit.dock.MIN_PANE_SIZE))
     let first = Leaf { pane: panes.focused(), title: title.clone(), content: client.contents.State.new(content) }
     Tab { id: id.clone(), panes, leaves: [first] }
@@ -52,7 +55,7 @@ fn State.open_tab(mut s: State) {
     kit.reorder.insert_item(mut s.tabs, at, tab)
     s.selected = at
 }
-priv fn Tab.focused_leaf(t: Tab) -> u64 {
+fn Tab.focused_leaf(t: Tab) -> u64 {
     let own = t.panes.focused()
     t.leaves.find_index({ l => l.pane == own }) ?? 0
 }

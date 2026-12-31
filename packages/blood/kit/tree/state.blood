@@ -606,3 +606,6 @@ priv fn State.go_up(mut s: State, row: u64, now: u64) -> KeyResult {
     s.select_row(to, now)
     .Mine(.Some(.SelectionChanged))
 }
+
+/// Whether to show selection actions without copying all selected paths.
+pub fn State.has_selection(s: State) -> bool { s.rows.selection.count() > 0 }

@@ -1,0 +1,24 @@
+namespace client.files
+
+test "a late search cannot replace newer matches or hide either qualification" {
+    let s = State.new()
+    let cmds = ui.Cmds.new<Msg>()
+    let _ = s.on(.Search("a"), mut cmds)
+    let _ = s.on(.Search("ab"), mut cmds)
+    let _ = s.on(.Listed(.Search("a"), .Failed("old")), mut cmds)
+    assert s.status() == "Searching…"
+    let entries: Vec<client.workspaces.Entry> = [client.workspaces.Entry { path: "src/abc", name: "abc" }]
+    let _ = s.on(.Listed(.Search("ab"), .Found(entries, .PartialLimited)), mut cmds)
+    assert s.status() == "Partial results · limit reached"
+    assert s.matches.ids() == ["src/abc"]
+}
+
+test "an unreadable child does not remove its parent" {
+    let s = State.new()
+    let folder = client.workspaces.Entry { path: "src", name: "src", is_folder: true }
+    s.listed(.Directory(.None), .Found([folder], .Complete), 0)
+    s.load = .Waiting(.Directory(.Some("src")))
+    s.listed(.Directory(.Some("src")), .Failed("Access denied"), 0)
+    assert s.status() == "Access denied"
+    assert s.tree.is_folder("src")
+}
