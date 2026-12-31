@@ -1,0 +1,391 @@
+/// Draws a terminal and turns input into messages.
+namespace kit.terminal
+
+/// Where the rows are in this frame: how far they are scrolled, the height of the view, and what is over it.
+@derive(Copy) priv struct Frame { grid: CellGrid, at: f32, h: f32, top: f32 }
+
+/// Draws it in the open container, `w` by `h`. `name` is what a screen reader calls it. Rows that didn't change
+/// since the last frame are taken from there. What is above goes on under a bar that is `top` tall, over the `h`:
+/// draw `kit.scroll.cover` and the bar after it. Every owner says how tall it is, or 0.
+/// `hover` is that of `kit.scroll.bar_hover`.
+pub fn State.draw(
+    s: State, p: kit.Palette, mut v: ui.View<Msg>, name: str, w: f32, h: f32, top: f32, hover: f32 = 0.0
+) {
+    let now = v.now_ns
+    let grid = CellGrid.new(mut v, PAD_X, PAD_Y)
+    let cols = std.num.max(2, ((w - 2.0 * PAD_X) / grid.cell_width).to_u64())
+    let rows = std.num.max(1, ((h - 2.0 * PAD_Y) / grid.line_height).to_u64())
+    let t = s.screen()
+    if s.displayed_size() != (cols, rows) || h != s.scroll.viewport_len { v.tell_first(.Sized { cols, rows, h }) }
+    let colors = colors_of(p)
+    if colors != t.colors() { v.tell(.Colors(colors)) }
+    if s.scroll.is_animating(now) { v.keep_moving() }
+    let f = Frame { grid, at: ui.engine.on_pixels(s.scroll.offset(now)), h, top }
+    let p = if t.modes().inverse { inverted(p) } else { p }
+
+    let g = v.open_stack(
+        "terminal", ui.Box { w: .Fixed(w), h: .Fixed(top + h), style: v.style(ui.Style { clip_children: true }) },
+    )
+    if t.modes().inverse {
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, w, top + h), fill: p.content_background })
+    }
+    let shown = s.shown(f)
+    if t.is_alternate() { s.extend_edge_backgrounds(mut v, p, f, w) }
+    s.draw_rows(mut v, p, f, shown, w)
+    s.draw_cursor(mut v, p, f, w)
+    if s.hover is .Some(range) {
+        for line in std.num.max(range.from.line, shown.0)..std.num.min(range.to.line + 1, shown.1) {
+            let part = part_of(range, line, t.cols())
+            v.cursor_in(grid.rect(s.y_of(f, line), part.from, part.to), .Pointer)
+        }
+    }
+    // The bars lie there.
+    if top > 0.0 { v.cursor_in(ui.Rect.new(0.0, 0.0, w, top), .Default) }
+    if top > 0.0 {
+        kit.scroll.top_edge_effect(mut v, "edge", top, f.at * kit.scroll.EDGE_FADE_IN_DISTANCE / PAD_Y, p, hover)
+    }
+    if s.scroll.vertical_scroller(
+        ui.Rect.new(0.0, top, w, h), h + s.height_above(), f.at, now, v.scrollers_take_room
+    ) is .Some(k) {
+        s.scroll.draw_scroller(mut v, k, p, { (m: kit.scroll.ScrollMsg) -> Msg => .Scroll(m) })
+    }
+    v.end(move g)
+
+    let (from, to) = shown
+    v.describe(0, t.text_between(terminal.Place { line: from, col: 0 }, terminal.Place { line: to, col: 0 }))
+    v.describe_role(.TextArea)
+    v.describe_name(name)
+    v.on_input { move e => s.reply(move e, f) }
+    // An input method opens its window at the cursor.
+    let c = t.cursor()
+    let at = ui.Rect.new(grid.left(c.at.col), s.y_of(f, c.at.line), grid.cell_width, grid.line_height)
+    v.text_input(at, 0, 0, s.selected_text(), s.input_epoch)
+    v.always_tab()
+    // A program that takes the mouse has buttons of its own.
+    if t.modes().mouse != .None { v.cursor(.Default) }
+}
+
+/// Letters and ground change places on the whole screen.
+priv fn inverted(p: kit.Palette) -> kit.Palette {
+    kit.Palette { label: p.content_background, content_background: p.mixed_ink(0.85), ..p }
+}
+
+priv fn colors_of(p: kit.Palette) -> terminal.Colors {
+    let ink = hex(ui.Color.over_srgb(p.content_background, p.label.with_alpha(1.0), p.label.alpha()))
+    terminal.Colors { foreground: ink, background: hex(p.content_background), cursor: ink }
+}
+priv fn hex(c: ui.Color) -> u32 {
+    let (r, g, b) = (ui.linear_to_srgb_u8(c.r), ui.linear_to_srgb_u8(c.g), ui.linear_to_srgb_u8(c.b))
+    (r.to_u32() << 16) | (g.to_u32() << 8) | b.to_u32()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn State.y_of(s: State, f: Frame, line: u64) -> f32 {
+    f.top + PAD_Y + (line - s.screen().first()).to_f32() * f.grid.line_height - f.at
+}
+
+/// The rows that show, from the first to after the last.
+@budget(max_heap_allocs: 0)
+priv fn State.shown(s: State, f: Frame) -> (u64, u64) {
+    let t = s.screen()
+    let first = t.first() + (std.num.max(0.0, f.at - f.top) / f.grid.line_height).to_u64()
+    let last = first + ((f.top + f.h) / f.grid.line_height).ceil().to_u64() + 1
+    (std.num.min(first, t.end() - 1), std.num.min(last, t.end()))
+}
+
+/// A program that has the whole screen has all of the view: the grounds at the ends of its rows go on to the edges, and
+/// those of the first and the last row up and down. No text comes closer to an edge.
+priv fn State.extend_edge_backgrounds(s: State, mut v: ui.View<Msg>, p: kit.Palette, f: Frame, w: f32) {
+    let t = s.screen()
+    let g = v.open_stack("rim", ui.Box { w: .Fixed(w), h: .Fixed(f.top + f.h) })
+    for line in t.top()..t.end() {
+        let strip = s.strip(line)
+        let y = s.y_of(f, line)
+        let from = if line == t.top() { std.num.min(f.top, y) } else { y }
+        let to = if line + 1 == t.end() {
+            std.num.max(f.top + f.h, y + f.grid.line_height)
+        } else { y + f.grid.line_height }
+        let ends = from < y || to > y + f.grid.line_height
+        for piece in strip.runs {
+            let (first, last) = (piece.col == 0, piece.col + piece.cols >= t.cols())
+            if !first && !last && !ends { continue }
+            let .Some(fill) = paint_of(p, t.pool().style(piece.style)).background else { continue }
+            let cells = f.grid.rect(y, piece.col, piece.col + piece.cols)
+            let left = if first { 0.0 } else { cells.x }
+            let right = if last { std.num.max(w, cells.right()) } else { cells.right() }
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left, from, right - left, to - from), fill })
+        }
+    }
+    v.end(move g)
+    v.decorative()
+}
+
+priv fn State.draw_rows(s: State, mut v: ui.View<Msg>, p: kit.Palette, f: Frame, shown: (u64, u64), w: f32) {
+    let (first, end) = shown
+    let t = s.screen()
+    let found = t.find(s.search_text, first, end)
+    let base = palette_stamp(p, f.grid)
+    let list = ui.ListAt {
+        first, end, anchor: first, top: s.y_of(f, first), sticky: .None, count: end
+    }
+    v.list("rows", ui.Box { w: .Fixed(w), h: .Fixed(f.top + f.h) }, list) { mut v =>
+        for line in first..end {
+            let marks = s.highlights_on(line, found)
+            let stamp = ui.stamp_mix(ui.stamp_mix(base, t.revision(line)), marks.stamp(s.is_focused))
+            if v.begin_memo_prefixed("row", line, stamp) is .Some(m) {
+                let row = v.open_stack_ix(line, ui.Box { w: .Fixed(w), h: .Fixed(f.grid.line_height) })
+                s.paint_row(mut v, p, f.grid, line, marks)
+                v.end(move row)
+                v.end_memo(move m)
+            }
+        }
+    }
+    v.decorative()
+}
+
+/// What lies over a row besides its own looks.
+priv struct RowHighlights {
+    selected: terminal.ColRange
+    link: terminal.ColRange
+    matches: Vec<terminal.ColRange>
+}
+priv fn empty_stretch() -> terminal.ColRange { terminal.ColRange { from: 0, to: 0 } }
+
+priv fn State.highlights_on(s: State, line: u64, found: Vec<terminal.Range>) -> RowHighlights {
+    let cols = s.screen().cols()
+    let marks = RowHighlights {
+        selected: match s.selection_drag.selection {
+            .Some(chosen) => chosen.on_line(line, cols), .None => empty_stretch()
+        }
+        link: match s.hover { .Some(range) => part_of(range, line, cols), .None => empty_stretch() }
+        matches: []
+    }
+    for range in found {
+        let part = part_of(range, line, cols)
+        if part.from < part.to { marks.matches.push(part) }
+    }
+    marks
+}
+/// The cells of row `line` that are in `range`.
+priv fn part_of(range: terminal.Range, line: u64, cols: u64) -> terminal.ColRange {
+    if line < range.from.line || line > range.to.line { return empty_stretch() }
+    terminal.ColRange {
+        from: if line == range.from.line { range.from.col } else { 0 }
+        to: if line == range.to.line { range.to.col } else { cols }
+    }
+}
+priv fn RowHighlights.stamp(m: RowHighlights, focused: bool) -> u64 {
+    let out: u64 = if focused { 1 } else { 0 }
+    for part in [m.selected, m.link] { out = ui.stamp_mix(out, (part.from << 32) | part.to) }
+    for part in m.matches { out = ui.stamp_mix(out, (part.from << 32) | part.to) }
+    out
+}
+
+/// Changes with every color and size that rows are drawn with.
+priv fn palette_stamp(p: kit.Palette, grid: CellGrid) -> u64 {
+    let out = grid.cell_width.to_bits().to_u64()
+    for c in [p.label, p.content_background, p.find_highlight, p.selected_text_background(
+        true
+    ), p.selected_text_background(false)] {
+        out = ui.stamp_mix(out, (hex(c).to_u64() << 32) | c.alpha().to_bits().to_u64())
+    }
+    for c in p.ansi { out = ui.stamp_mix(out, c.to_u64()) }
+    out
+}
+
+/// How much of the find color lies behind a match. The letters keep theirs, light or dark.
+priv const MATCH_ALPHA: f32 = 0.4
+
+priv fn State.paint_row(
+    s: State, mut v: ui.View<Msg>, p: kit.Palette, grid: CellGrid, line: u64, marks: RowHighlights
+) {
+    let strip = s.strip(line)
+    let art = RowPainter { strip, pool: s.screen().pool(), p, grid }
+    let at = RowSlice { from: 0, to: s.screen().cols(), y: 0.0 }
+    art.paint_backgrounds(mut v, at)
+    for part in marks.matches {
+        let _ = v.paint_rect(ui.PaintRect {
+            at: grid.rect(0.0, part.from, part.to), fill: p.find_highlight.scale_alpha(MATCH_ALPHA)
+            radius: p.clamped_radius(2.0)
+        })
+    }
+    if marks.selected.from < marks.selected.to {
+        let to = std.num.min(marks.selected.to, at.to)
+        let _ = v.paint_rect(ui.PaintRect {
+            at: grid.rect(0.0, marks.selected.from, to), fill: p.selected_text_background(s.is_focused)
+        })
+    }
+    if marks.link.from < marks.link.to {
+        underline(mut v, grid.rect(0.0, marks.link.from, marks.link.to), p.label)
+    }
+    art.paint_text(mut v, at)
+}
+
+/// The cursor, and over it what an input method is writing.
+priv fn State.draw_cursor(s: State, mut v: ui.View<Msg>, p: kit.Palette, f: Frame, w: f32) {
+    let c = s.screen().cursor()
+    let y = s.y_of(f, c.at.line)
+    let g = v.open_stack("cursor", ui.Box { w: .Fixed(w), h: .Fixed(f.top + f.h) })
+    let cell = f.grid.rect(y, c.at.col, c.at.col + c.cols)
+    if !s.composing_text.is_empty() {
+        let font = TEXT_STYLE.font()
+        let wide = std.num.max(v.measure_text(s.composing_text, font), f.grid.cell_width)
+        let at = cell.with_w(wide)
+        let _ = v.paint_rect(ui.PaintRect { at, fill: p.content_background })
+        underline(mut v, at, p.label)
+        let end = at.offset(wide, 0.0).with_w(CURSOR_BAR_WIDTH)
+        let _ = v.paint_rect(ui.PaintRect { at: end, fill: p.label, beat: s.blink_restarts + 1 })
+        let room = at.with_w(wide + f.grid.cell_width)
+        let _ = v.paint_text(s.composing_text, ui.PaintText { at: room, color: p.label, font })
+    } else if c.shown {
+        s.paint_cursor(mut v, p, f.grid, c, cell)
+    }
+    v.end(move g)
+    v.decorative()
+}
+
+/// The thickness of a cursor that is a line.
+priv const CURSOR_BAR_WIDTH: f32 = 1.5
+
+priv fn State.paint_cursor(
+    s: State, mut v: ui.View<Msg>, p: kit.Palette, grid: CellGrid, c: terminal.Cursor, cell: ui.Rect,
+) {
+    // Also hollow while another window or pane has the keyboard.
+    if !s.is_focused || !v.look().key {
+        let _ = v.paint_rect(ui.PaintRect {
+            at: cell, fill: ui.Color.clear(), border_w: 1.0, border_color: p.secondary
+        })
+        return
+    }
+    let beat = if c.blinks { s.blink_restarts + 1 } else { 0 }
+    match c.shape {
+        .Bar => {
+            let _ = v.paint_rect(
+                ui.PaintRect { at: cell.with_w(CURSOR_BAR_WIDTH), fill: p.label, beat }
+            )
+        }
+        .Underline => {
+            let at = kit.bottom_strip(cell, CURSOR_BAR_WIDTH)
+            let _ = v.paint_rect(ui.PaintRect { at, fill: p.label, beat })
+        }
+        .Block => {
+            // It never blinks: the letter on it has another color than below, and would be gone every other moment.
+            let _ = v.paint_rect(ui.PaintRect { at: cell, fill: p.mixed_ink(0.85) })
+            let letter = s.strip(c.at.line).text_in(c.at.col, c.at.col + c.cols)
+            if !letter.is_empty() {
+                let at = ui.Rect.new(grid.left(c.at.col), cell.y, cell.w + grid.cell_width, cell.h)
+                let _ = v.paint_text(letter, ui.PaintText { at, color: p.content_background, font: TEXT_STYLE.font() })
+            }
+        }
+    }
+}
+
+/// The cell at (`x`, `y`) of the view, or the nearest one.
+priv fn State.spot(s: State, f: Frame, x: f32, y: f32) -> PointerCell {
+    let t = s.screen()
+    let down = std.num.max(0.0, std.num.clamp(y, 0.0, f.top + f.h - 1.0) - f.top + f.at - PAD_Y)
+    let line = std.num.min(t.first() + (down / f.grid.line_height).to_u64(), t.end() - 1)
+    PointerCell {
+        line, col: std.num.min(f.grid.col(x), t.cols() - 1)
+        edge: std.num.min(f.grid.col(x + f.grid.cell_width / 2.0), t.cols())
+    }
+}
+
+priv fn State.reply(s: State, move e: ui.InputEvent, f: Frame) -> ui.Reply<Msg> {
+    let t = s.screen()
+    let mods = e.mods
+    let spot = s.spot(f, e.x, e.y)
+    let (col, row) = (spot.col, spot.line.saturating_sub(t.top()))
+    // Shift keeps the mouse from the program, to select in one that wants all of it.
+    let theirs = t.modes().mouse != .None && !mods.shift
+    let composing = !s.composing_text.is_empty()
+    match move e.kind {
+        .Wheel { dx, dy, precise, phase, momentum } => {
+            if theirs || t.is_alternate() && t.modes().wheel_keys {
+                return if dx.abs() > dy.abs() { .Pass } else { .Send(.Wheel { by: dy, col, row, mods }) }
+            }
+            let again = ui.InputEvent { kind: .Wheel { dx, dy, precise, phase, momentum }, ..e }
+            match s.scroll.input(again) {
+                .Some(.Send(m)) => .Send(.Scroll(m))
+                .Some(.Take) => .Take
+                _ => .Pass
+            }
+        }
+        .Down { button, clicks } => {
+            if theirs {
+                let b: terminal.MouseButton = match button { .Left => .Left, .Right => .Right, _ => .Middle }
+                return .Send(.Mouse { kind: .Press(b), col, row, mods })
+            }
+            if kit.opens_menu(button, mods) { return .Menu(.Menu(spot)) }
+            if !(button is .Left) { return .Pass }
+            if mods.cmd && t.link_at(terminal.Place { line: spot.line, col }) is .Some((_, link)) {
+                return .Send(.Open(link))
+            }
+            .Send(.Press { spot, clicks, extend: mods.shift })
+        }
+        .Move => {
+            if s.reported_button is .Some(b) {
+                let moved = s.reported_cell != .Some((col, row))
+                return if moved { .Send(.Mouse { kind: .Move(.Some(b)), col, row, mods }) } else { .Take }
+            }
+            if s.selection_drag.pressed is .Some(from) {
+                let pull = if e.y < f.top { e.y - f.top } else if e.y > f.top + f.h { e.y - f.top - f.h } else { 0.0 }
+                if spot == from && pull == 0.0 && !s.selection_drag.has_moved { return .Take }
+                return .Send(.Drag { spot, overshoot: pull })
+            }
+            if theirs && t.modes().mouse == .Moves && s.reported_cell != .Some((col, row)) {
+                return .Send(.Mouse { kind: .Move(.None), col, row, mods })
+            }
+            let over: Option<terminal.Range> = .None
+            if mods.cmd && t.link_at(terminal.Place { line: spot.line, col }) is .Some((range, _)) {
+                over = .Some(range)
+            }
+            if over == s.hover { .Take } else { .Send(.Hover(over)) }
+        }
+        .Up { .. } => if s.reported_button is .Some(b) {
+            .Send(.Mouse { kind: .Release(b), col, row, mods })
+        } else {
+            .Send(.Release)
+        }
+        .Cancel => if s.reported_button is .Some(b) {
+            .Send(.Mouse { kind: .Release(b), col, row, mods })
+        } else {
+            .Send(.Release)
+        }
+        .Leave => if s.hover is .None { .Pass } else { .Send(.Hover(.None)) }
+        .Focus => .Send(.Focus(true))
+        .Blur => .Send(.Focus(false))
+        .Key { key, .. } => if composing { .Take } else { s.key(key, mods) }
+        .Text { text } => .Send(.Text(move text))
+        .Paste { text } => if composing { .Take } else { .Send(.Paste(move text)) }
+        .Composing { text, .. } => .Send(.Compose(move text))
+        _ => .Pass
+    }
+}
+
+priv fn State.key(s: State, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
+    if mods.cmd {
+        let ui.KeyIn.Char { ch } = key else { return .Pass }
+        if mods.opt || mods.ctrl || mods.shift { return .Pass }
+        return match ch {
+            'c' => if s.selection_drag.has_text() { .Send(.Copy) } else { .Pass }
+            'a' => .Send(.SelectAll)
+            'k' => if s.clears_on_command_k { .Send(.Clear) } else { .Pass }
+            _ => .Pass
+        }
+    }
+    // Shift turns the pages of what is above the screen, as in Terminal.
+    if mods.shift && !s.screen().is_alternate() {
+        let page = kit.scroll.page_len(s.scroll)
+        match key {
+            .PageUp => return .Send(.Scroll(.Page(0.0 - page)))
+            .PageDown => return .Send(.Scroll(.Page(page)))
+            .Home => return .Send(.Scroll(.Page(0.0 - s.scroll.max_offset())))
+            .End => return .Send(.Scroll(.Page(s.scroll.max_offset())))
+            _ => {}
+        }
+    }
+    // The window goes through its tabs with it.
+    if key is .Tab && mods.ctrl || key_of(key) is .None { return .Pass }
+    .Send(.Key(key, mods))
+}

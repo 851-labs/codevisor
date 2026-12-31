@@ -1,0 +1,22 @@
+/// What makes the window slow in a way that a test can see. ./b speed measures the rest.
+namespace client.window
+
+test "a window that nobody touches draws nothing" {
+    for w in [1280.0f32, 600.0] {
+        let d = open_window(w, client.samples.snapshot())
+        d.click_at(w / 2.0, 400.0)
+        rest(mut d)
+        assert (w, d.scene.wants_frame_now()) == (w, false)
+        if w > 1000.0 { open_workspace(mut d, "Add skin tones to the picker") }
+        rest(mut d)
+        assert (w, d.scene.wants_frame_now()) == (w, false)
+    }
+}
+test "a frame costs the same with ten times as many workspaces" {
+    let few = open_window(1280.0, client.samples.long_snapshot(300))
+    let many = open_window(1280.0, client.samples.long_snapshot(3000))
+    rest(mut few)
+    rest(mut many)
+    // What isn't on screen isn't declared.
+    assert many.scene.node_count() <= few.scene.node_count() + 8
+}

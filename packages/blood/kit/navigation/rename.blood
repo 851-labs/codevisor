@@ -1,0 +1,55 @@
+/// Editing the title of a row in place.
+namespace kit.navigation
+
+/// Edits the title of a row. Return and a click elsewhere keep the new one, Escape doesn't.
+pub fn State.begin_rename(mut s: State, id: str, mut cmds: ui.Cmds<Msg>) {
+    let .Some(item) = s.item(id) else { return }
+    let text = item.title.clone()
+    s.reveal(id, cmds.now())
+    s.rename = .Some(Rename { id: id.clone(), text: move text })
+    cmds.focus(kit.field_id(s.box.child("rename")))
+}
+
+fn State.end_rename(mut s: State, keep: bool, mut cmds: ui.Cmds<Msg>) -> Option<Event> {
+    let .Some(r) = s.rename else { return .None }
+    let id = r.id.clone()
+    let title = r.text.trim()
+    s.rename = .None
+    cmds.focus(s.focus_id())
+    let same = match s.item(id) { .Some(item) => item.title == title, .None => true }
+    if keep && !same && !title.is_empty() { .Some(.Renamed { id: move id, title: move title }) } else { .None }
+}
+
+/// The field over the title, in the list's own box.
+fn State.draw_editor(s: State, mut v: ui.View<Msg>, p: kit.Palette, w: f32, now: u64) {
+    let .Some(r) = s.rename else { return }
+    let .Some(at) = s.rect(r.id, now) else { return }
+    let .Some(item) = s.item(r.id) else { return }
+    let k = s.marks(item, RowMetrics.of(item, s.layout.extra_height), w)
+    let x = s.title_x(item, k) - 3.0
+    let high: f32 = 20.0
+    let y = at.y + k.mid - high / 2.0
+    if y < s.top - high { return }
+    let hold = v.open_stack(
+        "rename", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: std.num.max(0.0, y) } },
+    )
+    let inset: f32 = 5.0
+    let style = v.style(ui.Style {
+        bg: .Some(p.content_background), hover_bg: .Some(p.content_background), pressed_bg: .Some(p.content_background)
+        color: .Some(p.label), caret_ink: .Some(p.accent), font: p.font(.Body)
+        radius: p.metrics.radii.field, border_w: 1.0, border: .Some(p.accent)
+        pad: ui.Insets { left: inset, top: kit.SPACE_XXS, right: inset, bottom: kit.SPACE_XXS }
+    })
+    let id = kit.field_id(v.scope_id())
+    v.field(
+        "field", "Name", r.text,
+        ui.FieldSpec { w: .Fixed(std.num.max(40.0, k.end - x + 2.0)), h: .Fixed(high), style },
+        { (move text: str) -> Msg => .Edit(move text) },
+    )
+    v.on_key(.Enter, ui.Mods {}, .EditDone(true))
+    v.on_key(.Escape, ui.Mods {}, .EditDone(false))
+    let here = v.is_focused(id)
+    if here && !r.had_focus { v.tell(.EditSeen) }
+    if !here && r.had_focus { v.tell(.EditDone(true)) }
+    v.end(move hold)
+}

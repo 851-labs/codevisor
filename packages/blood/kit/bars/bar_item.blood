@@ -1,0 +1,162 @@
+/// The bars around the content of an editor's window: a status bar and the path to what is
+/// open. Each shows the app's own data and says what was picked.
+///
+/// ```blood
+/// let status = kit.bars.StatusBar { label: "Status", items: s.items, w }
+/// kit.bars.status_bar(mut v, "status", status, p) { move m => .Bar(move m) }
+/// // in `on`:
+/// match kit.bars.handle_bar_msg(move m) {
+///     .Some(.Item(id)) => …
+///     .Some(.Overflow(hidden)) => {
+///         cmds.pull_down(kit.bars.steps_overflow_menu(s.steps, hidden) { move id => .Step(move id) })
+///     }
+///     .None => {}
+/// }
+/// ```
+namespace kit.bars
+
+@derive(Eq) pub enum BarMsg {
+    Action(BarAction)
+    /// For `PathMenus.on`.
+    Jump(PathMenusMsg)
+}
+@derive(Eq) pub enum BarAction {
+    Item(str)
+    /// The button for what doesn't fit. Answer with `cmds.pull_down` and a menu of these.
+    Overflow(Vec<str>)
+    /// A right click on an item of a bar that has menus, see `PathBar.has_context_menus`. Answer with
+    /// `cmds.context_menu`.
+    Menu(str)
+}
+
+/// For `on`: gives what was picked.
+pub fn handle_bar_msg(move m: BarMsg) -> Option<BarAction> {
+    match move m { .Action(what) => .Some(move what), .Jump(_) => .None }
+}
+
+priv const ITEM_PADDING: f32 = 7.0
+priv const ICON_GAP: f32 = kit.SPACE_XS
+/// The key of the button for what doesn't fit. No item has it, because theirs start with "item".
+const OVERFLOW_KEY: str = "more"
+
+fn item_key(id: str) -> str { "item $id" }
+
+/// What a part does when it is pressed.
+@derive(Copy, Eq) enum ItemRole { Button, Menu, Nothing }
+
+/// One part of a bar: a symbol, text, or both.
+struct BarItem {
+    /// What VoiceOver says, and what it adds.
+    name: view str
+    help: view str
+    symbol: view kit.Symbol
+    text: view str
+    font: ui.Font
+    /// How large the symbol is.
+    symbol_size: f32 = 13.0
+    w: f32
+    h: f32
+    role: ItemRole = .Button
+    is_on: bool = false
+    /// Tab stops here.
+    is_tab_stop: bool = false
+    color: ui.Color
+    /// The item whose menu a right click asks for.
+    menu: Option<str> = .None
+    /// Its press opens a menu of the path. `open_menu_id` is where one is that the kit draws.
+    menu_press: Option<StepPress> = .None
+    open_menu_id: ui.Id = ui.NO_KEY
+}
+
+/// Where the text of a part starts.
+@budget(max_heap_allocs: 0)
+fn text_inset(symbol: kit.Symbol, size: f32) -> f32 {
+    ITEM_PADDING + if symbol.is_none() { 0.0 } else { symbol.width(size) + ICON_GAP }
+}
+
+/// How wide a part with `symbol` and `words` comes out.
+fn item_width<Msg>(mut v: ui.View<Msg>, symbol: kit.Symbol, words: str, font: ui.Font) -> f32 {
+    let icon = if symbol.is_none() { 0.0 } else { symbol.width(font.size_pt) }
+    let text = if words.is_empty() { 0.0 } else { v.measure_text(words, font) }
+    let gap = if icon > 0.0 && text > 0.0 { ICON_GAP } else { 0.0 }
+    std.f32.ceil(ITEM_PADDING * 2.0 + icon + gap + text)
+}
+
+/// Draws it as the child `key` of the bar `bar`, where the arrow keys go from part to part.
+fn draw_item<Msg: std.Clone>(
+    mut v: ui.View<Msg>, bar: ui.Id, key: str, f: BarItem, p: kit.Palette, move what: BarAction, send: (
+        move BarMsg
+    ) -> Msg
+) {
+    let id = kit.hit_id(bar.child(key))
+    let quiet = f.role is .Nothing
+    let feel = kit.interaction(mut v, id, kit.ControlState { is_enabled: !quiet }, p)
+    let menus = f.role is .Menu || f.menu_press is .Some(_)
+    let open = menus && (v.menu_open(id) || !id.is_none() && f.open_menu_id == id)
+    let look = v.style(ui.Style { radius: p.metrics.radii.control, focus_for: id })
+    let box = v.open_stack(key, ui.Box { w: .Fixed(f.w), h: .Fixed(f.h), style: look })
+    let r = ui.Rect.new(0.0, 0.0, f.w, f.h)
+    let on = ui.clamp01(v.spring("on", kit.bool_to_f32(f.is_on), p.scaled_motion(motion.SNAP)))
+    let press = ui.clamp01(v.spring("press", kit.bool_to_f32(feel.is_pressed || open), p.scaled_motion(kit.PRESS)))
+    // One fill comes as another goes, so that a click never shows the bare bar between them.
+    let hover = if feel.is_hovered { (1.0 - on) * (1.0 - press) } else { 0.0 }
+    for (fill, share) in [(p.fill_strong, on), (p.press, press), (p.hover, hover)] {
+        if share > 0.0 { kit.fill_rounded(mut v, r, p.metrics.radii.control, fill.scale_alpha(share)) }
+    }
+    let icon = if f.symbol.is_none() { 0.0 } else { f.symbol.width(f.symbol_size) }
+    // Words are on the box itself, so they come before its children.
+    if !f.text.is_empty() {
+        let x = text_inset(f.symbol, f.symbol_size)
+        let text = kit.truncate(mut v, "${f.text}", f.font, f.w - x - ITEM_PADDING + 1.0, .Middle)
+        kit.paint_line(mut v, text, x, f.w - x, f.font, f.color)
+    }
+    if quiet {
+        if icon > 0.0 {
+            kit.draw_icon(mut v, "symbol", f.symbol, kit.IconStyle {
+                x: ITEM_PADDING + icon / 2.0, pt: f.symbol_size, color: f.color
+            }, p)
+        }
+        v.end(move box)
+        v.describe_role(.Label)
+        v.describe_help(f.name, f.help)
+        return
+    }
+    let msg = if f.menu_press is .Some(by) { send(.Jump(.Press(by.clone()))) } else { send(.Action(move what)) }
+    let asks = msg.clone()
+    kit.hit_area(mut v, f.name, kit.ControlState { is_tab_stop: f.is_tab_stop }, move msg)
+    if !f.help.is_empty() { v.describe_help(f.name, f.help) }
+    match f.role {
+        .Menu => v.opens_menu(.PullDown, move asks)
+        .Button => if f.menu_press is .Some(_) { v.opens_menu(.PullDown, move asks) }
+        .Nothing => {}
+    }
+    if f.menu is .Some(id) { v.on_menu(send(.Action(.Menu(id.clone())))) }
+    v.walk_in(bar)
+    if icon > 0.0 {
+        let mid = if f.text.is_empty() { f.w / 2.0 } else { ITEM_PADDING + icon / 2.0 }
+        kit.draw_icon(mut v, "symbol", f.symbol, kit.IconStyle { x: mid, pt: f.symbol_size, color: f.color }, p)
+    }
+    v.end(move box)
+}
+
+/// The button for what doesn't fit.
+fn overflow_button<Msg: std.Clone>(
+    mut v: ui.View<Msg>, bar: ui.Id, size: ui.Size, stop: bool, p: kit.Palette, move hidden: Vec<str>,
+    move jump: Option<StepPress>, send: (move BarMsg) -> Msg
+) {
+    let dots = kit.Symbol.Ellipsis
+    let f = BarItem {
+        name: "More", help: "", symbol: dots, text: "", font: p.font(
+            .Body
+        ), w: size.w, h: size.h, role: .Menu, is_tab_stop: stop
+        color: p.secondary, menu_press: move jump
+    }
+    draw_item(mut v, bar, OVERFLOW_KEY, f, p, .Overflow(move hidden), send)
+}
+
+/// The key of the part where Tab stops: the one with the keyboard, `usual`, or the first.
+fn tab_stop<Msg>(mut v: ui.View<Msg>, bar: ui.Id, keys: [str], usual: str = "") -> str {
+    for k in keys { if v.is_focused(kit.hit_id(bar.child(k))) { return k.clone() } }
+    if keys.any({ k => k == usual }) { return usual.clone() }
+    if keys.is_empty() { "" } else { keys[0].clone() }
+}

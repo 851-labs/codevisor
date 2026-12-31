@@ -1,0 +1,65 @@
+/// Codevisor, the window on your agents, projects and machines. ./b client
+namespace client
+
+priv const USAGE: str = """
+Usage: client
+
+--samples shows machines and workspaces that are made up. So do --shot, --script, --pictures and ./b drive.
+--many shows as many of them as after months of work, for ./b speed.
+--open NAME opens a workspace, as in --open $EXAMPLE.
+--light, --dark, --hud, --size, --shot, --script and --pictures are explained in packages/blood/docs/TOOLS.md.
+"""
+priv const EXAMPLE: str = "add-skin-tones-to-the-picker"
+
+pub fn main() -> u8 {
+    // The layers of the platform are chosen here and nowhere else.
+    provide {
+        std.sys.Host, ui.WindowHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.drive.Socket, dev_tools.film.Encoder
+        std.os.Libc
+    } {
+        let args = std.os.args()
+        if dev_tools.start.print_help(args, USAGE) { return 0 }
+        let a = App.from_args(args) catch { ArgumentError { reason } =>
+            return dev_tools.start.print_start_error("client", reason)
+        }
+        if a.window.tools.pictures.is_on { a.window.tools.pictures.begin() }
+        if a.window.tools.open_headless(dev_tools.start.temp_folder()) is .Some(reason) {
+            return dev_tools.start.print_start_error("client", reason)
+        }
+        defer dev_tools.tools.close_headless()
+        let r = dev_tools.start.runner<window.WindowId, window.Msg>(a.window.tools)
+        while r.next(mut a, windows, draw_window, on, { (mut a, _id, mut sh, mut w, move t) -> (bool, u64) =>
+            a.run_turn(mut sh, mut w, t)
+        }) {}
+        r.close()
+        if a.window.tools.pictures.is_on { a.window.tools.pictures.finish(picture_names()) } else { 0 }
+    }
+}
+
+/// The window, and the pictures of it that are still to take.
+struct App { window: window.State, first: Vec<window.Msg> = [], pictures: Vec<(Picture, ui.Appearance)> = [] }
+
+priv fn windows(a: App, mut sh: ui.app.Shell<window.WindowId, window.Msg>) { window.windows(a.window, mut sh) }
+fn draw_window(id: window.WindowId, a: App, mut v: ui.View<window.Msg>) { window.draw_window(id, a.window, mut v) }
+fn on(mut a: App, move m: window.Msg, move cmds: ui.Cmds<window.Msg>) -> ui.Cmds<window.Msg> {
+    window.on(mut a.window, move m, mut cmds)
+    move cmds
+}
+/// After each event and frame.
+priv fn App.run_turn(
+    mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn
+) -> (bool, u64)
+    needs {
+        ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket, std.sys.Process, std.sys.Clock
+        std.sys.Fs, std.sys.Stdio
+    } {
+    let first = std.mem.take(mut a.first)
+    for m in move first { a.send(mut w, move m) }
+    if a.window.tools.pictures.is_on && !a.next_picture(sh) {
+        let _ = sh.post_event(ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
+    }
+    dev_tools.tools.run_after_turn(mut a.window.tools, mut sh, mut w, t)
+}
+fn App.send(mut a: App, mut w: ui.Scene<window.Msg>, move m: window.Msg) {
+    ui.dispatch_with(mut w, mut a, move m, { a, mut v => draw_window(.Main, a, mut v) }, on)
+}

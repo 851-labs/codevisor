@@ -1,0 +1,69 @@
+/// The size of a custom menu and of its parts, as `NSMenu.size` gives them for the same menu on macOS 27.
+namespace kit.menu_size_tests
+
+/// What is in the menu beside a row "Rename".
+@derive(Copy) priv enum Beside { Nothing, Check, Icon, Icons, Submenu, Keys, All, Lines }
+priv struct Page { menu: kit.MenuState = kit.MenuState.new(), has: Beside }
+
+priv fn items(has: Beside) -> ui.Menu<kit.MenuMsg> {
+    let m = ui.Menu.new<kit.MenuMsg>()
+    m.item("Rename", .Dismiss)
+    let all = has is .All
+    if has is .Nothing { return move m }
+    if has is .Lines {
+        m.line()
+        m.line()
+        m.header("Two")
+    }
+    m.item(if has is .Keys || all { "a  ⌘↩" } else { "a" }, .Dismiss)
+    if has is .Check || all { m.checked(true) }
+    if has is .Icon | .Icons || all { m.symbol("folder") }
+    if has is .Icons {
+        m.item("b", .Dismiss)
+        m.symbol("laptopcomputer")
+    }
+    if has is .Submenu || all { m.menu("c") { mut m => m.item("d", .Dismiss) } }
+    move m
+}
+
+impl ui.App<kit.MenuMsg> for Page {
+    fn draw(s: Page, mut v: ui.View<kit.MenuMsg>) {
+        let p = kit.standard_palette(false)
+        v.stack("root", ui.Box { h: .Fill }) { mut v =>
+            v.col("page", ui.Box { h: .Fill, pad: ui.Insets.all(60.0) }) { mut v =>
+                kit.button(mut v, "open", "Open", kit.Button { w: 80.0 }, p, .Toggle(kit.anchor(v, "open")))
+            }
+            kit.custom_menu(mut v, "menu", s.menu, items(s.has).nodes(), kit.CustomMenuStyle {}, p) { m => m }
+        }
+    }
+    fn on(mut s: Page, msg: kit.MenuMsg, mut cmds: ui.Cmds<kit.MenuMsg>) {
+        let _ = s.menu.on(msg, items(s.has).nodes(), mut cmds) { m => m }
+    }
+}
+
+priv fn open(has: Beside) -> kit.testing.TestWindow<Page, kit.MenuMsg> {
+    let d = kit.testing.TestWindow.open(600.0, 400.0, Page { has })
+    d.click("Open")
+    d.draw_frames(4)
+    move d
+}
+priv fn wide(has: Beside) -> f32 { open(has).rect_of("Rename").w }
+
+test "Each column adds the points that AppKit gives it, once for all rows" {
+    let w = wide(.Nothing)
+    assert wide(.Check) == w + 14.0
+    // The widest icon and 6 points.
+    assert wide(.Icon) == w + 21.0 && wide(.Icons) == w + 25.0
+    assert wide(.Submenu) == w + 31.0
+    // 23 points before the shortcut, then 13 for ⌘ and 15 for ↩.
+    assert wide(.Keys) == w + 51.0
+    // Shortcuts and the arrows of submenus share a column.
+    assert wide(.All) == w + 14.0 + 21.0 + 51.0
+}
+
+test "Rows and headers are 24 points high, and every separator is 11, also two in a row" {
+    let d = open(.Lines)
+    let (first, last) = (d.rect_of("Rename"), d.rect_of("a"))
+    assert first.h == 24.0 && last.h == 24.0
+    assert last.y - first.y == 24.0 + 11.0 + 11.0 + 24.0
+}

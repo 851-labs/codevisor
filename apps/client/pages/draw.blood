@@ -1,0 +1,50 @@
+/// The panes of the selected tab, and the tabs in the toolbar.
+namespace client.pages
+
+/// No tab in the toolbar is wider.
+priv const MAX_TAB_WIDTH: f32 = 240.0
+
+/// The page, in the open container of this size.
+pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let tab = s.tabs[s.selected]
+    let several = tab.leaves.len() > 1
+    let look = kit.dock.DockStyle { w: size.w, h: size.h, takes_keys: true }
+    v.scope(tab.id.text, { (move m: Msg) -> Msg => m }) { mut v =>
+        kit.dock.panes(mut v, "panes", tab.panes, look, p, { (move m: kit.dock.Msg) -> Msg => .Panes(m) }, {
+            (id: kit.dock.PaneId) -> str => tab.title_of(id)
+        }) { mut v, move one => tab.draw_leaf(one, several, p, mut v) }
+    }
+}
+priv fn Tab.title_of(t: Tab, id: kit.dock.PaneId) -> str {
+    for l in t.leaves { if l.pane == id { return l.title.clone() } }
+    ""
+}
+priv fn Tab.draw_leaf(t: Tab, one: kit.dock.PaneView, several: bool, p: kit.Palette, mut v: ui.View<Msg>) {
+    let leaf = t.leaves[t.leaves.find_index({ l => l.pane == one.pane }) ?? return]
+    let pane = one.pane
+    v.col("leaf", ui.Box { h: .Fill }) { mut v =>
+        if several {
+            kit.dock.header(mut v, p) { mut v =>
+                let look = ui.Style { font: p.font(.Body), color: .Some(one.header_color(p)) }
+                v.text_box("title", leaf.title, .Fill, .Fixed(p.line_height(.Body)), v.style(look))
+            }
+        }
+        v.stack("content", ui.Box { h: .Fill }) { mut v =>
+            v.scope("part", { (move m: client.contents.Msg) -> Msg => .Content { pane, msg: move m } }) { mut v =>
+                leaf.content.draw(leaf.title, p, mut v)
+            }
+        }
+    }
+}
+/// The tabs, in the open container that is `w` wide and as tall as the buttons of the toolbar.
+pub fn State.draw_tabs(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let bar = kit.tab_bar.TabBar {
+        label: "Tabs", tabs: s.strip, selected: s.tabs[s.selected].id.text, w, max_tab_width_pt: .Some(MAX_TAB_WIDTH)
+    }
+    kit.tab_bar.draw(mut v, "tabs", s.bar, s.drag, bar, p) { move m => .TabBar(move m) }
+}
+/// What is dragged, over everything in the window. Call it at the end of the window's root.
+pub fn State.draw_dragged(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    s.bar.draw_dragged(mut v, s.drag, s.strip, p)
+    s.drag.on_drop_outside(mut v, .Drag(.Cancel)) { move m => .Drag(move m) }
+}

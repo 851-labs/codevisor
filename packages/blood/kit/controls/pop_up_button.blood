@@ -1,0 +1,143 @@
+/// The pop-up button's face. macOS draws its menu.
+namespace kit
+
+pub struct PopUpButton {
+    pub w: f32 = 0.0
+    pub size: Size = .Regular
+    /// An SF Symbol before the title.
+    pub symbol: Symbol = .None
+    /// A menu of things to do, under the button. Otherwise it is a choice, and its menu opens over it.
+    pub is_pull_down: bool = false
+    /// As in a grouped form: only its chevrons have a background, a small circle, until the pointer is on it. Then all
+    /// of it is one button.
+    pub is_borderless: bool = false
+    pub state: ControlState = ControlState {}
+}
+
+/// How wide `pop_up_button` comes out. AppKit makes room for the longest item of the menu: give that one as `value`.
+pub fn pop_up_button_width<Msg>(mut v: ui.View<Msg>, value: str, o: PopUpButton, m: Metrics) -> f32 {
+    let lead = if !o.symbol.is_none() { o.symbol.width(m.type.body) + SYMBOL_GAP } else { 0.0 }
+    let around = lead + o.circle_width() + m.paddings.of(o.size) * 2.0
+    std.f32.ceil(
+        half_up(v.measure_text(value, m.font(.Body))) + around + match o.size {
+            .Mini | .Small => 19.5, .Regular => 23.5, .Large | .ExtraLarge => 27.5
+        }
+    )
+}
+
+/// Shows `value` and chevrons. `msg` asks for its menu: answer with `Cmds.pop_up`, or with
+/// `Cmds.pull_down` for a pull-down. macOS draws the menu.
+pub fn pop_up_button<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, label: str, value: str, o: PopUpButton, p: Palette, move msg: Msg
+) {
+    let h = p.height(o.size)
+    let w = if o.w > 0.0 { o.w } else { pop_up_button_width(mut v, value, o, p.metrics) }
+    let id = hit_id(v.scope_id().child(key))
+    let u = o.state
+    let f = interaction(mut v, id, u, p)
+    let look = v.style(ui.Style { radius: o.corner_radius(p), focus_for: id })
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: look }) { mut v =>
+        // It stays down as long as its menu is open.
+        o.paint(mut v, value, w, f, f.is_pressed || v.menu_open(id), p)
+        let press_msg = msg.clone()
+        hit_area(mut v, label, u, move msg)
+        v.describe_role(.PopUp)
+        v.describe(0, spoken_shortcuts(value))
+        if u.is_enabled { v.opens_menu(if o.is_pull_down { .PullDown } else { .PopUp }, move press_msg) }
+        o.draw_symbols(mut v, w, p)
+    }
+}
+
+/// A capsule in every size, like a push button. AppKit does that only with the large ones.
+@budget(max_heap_allocs: 0)
+fn PopUpButton.corner_radius(o: PopUpButton, p: Palette) -> f32 { p.capsule_radius(p.height(o.size)) }
+
+/// How far the middle of the chevrons is from the end. The circle of a plain one has the same middle.
+@budget(max_heap_allocs: 0)
+priv fn PopUpButton.chevrons_inset(o: PopUpButton) -> f32 {
+    match o.size {
+        .Mini | .Small => 11.5, .Regular => if o.is_pull_down { 13.5 } else { 14.0 }, .Large | .ExtraLarge => 15.5
+    }
+}
+/// The circle is this much lower than the button.
+priv const POP_UP_CIRCLE_SHRINK: f32 = 4.0
+/// How much wider a plain one is, so its value keeps clear of the circle.
+@budget(max_heap_allocs: 0)
+priv fn PopUpButton.circle_width(o: PopUpButton) -> f32 {
+    if !o.is_borderless || o.size is .Mini | .Small { 0.0 } else { 2.5 }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn PopUpButton.symbol_width(o: PopUpButton, p: Palette) -> f32 {
+    if !o.symbol.is_none() { o.symbol.width(p.size(.Body)) + SYMBOL_GAP } else { 0.0 }
+}
+
+/// The fill, the ring and the value on the open container, `w` wide. A combo box has them too. It comes before the
+/// container's first child.
+fn PopUpButton.paint<Msg>(
+    o: PopUpButton, mut v: ui.View<Msg>, value: str, w: f32, f: Interaction, down: bool, p: Palette
+) {
+    let font = p.font(.Body)
+    let r = ui.Rect.new(0.0, 0.0, w, p.height(o.size))
+    let round = o.corner_radius(p)
+    let from = p.metrics.paddings.of(o.size) + o.symbol_width(p)
+    let press = ui.clamp01(v.spring("press", bool_to_f32(down), p.scaled_motion(PRESS)))
+    let on = o.state.is_enabled
+    let fill = if on {
+        p.shade_between(CONTROL_FILL, CONTROL_FILL_PRESSED, press)
+    } else { p.shade(CONTROL_FILL_DISABLED) }
+    if o.is_borderless && !(on && (f.is_hovered || down || press > 0.01)) {
+        let side = r.h - POP_UP_CIRCLE_SHRINK
+        let circle = ui.Rect.new(w - o.chevrons_inset() - side / 2.0, POP_UP_CIRCLE_SHRINK / 2.0, side, side)
+        fill_rounded(mut v, circle, p.capsule_radius(side), fill)
+        outline(mut v, circle, p.capsule_radius(side), p)
+    } else {
+        fill_rounded(mut v, r, round, fill)
+        outline(mut v, r, round, p)
+    }
+    preview_focus_ring(mut v, f, r, round, p)
+    // A set width can be too small for the value. VoiceOver reads all of it.
+    let room = std.num.max(w - from - 24.0, 0.0)
+    paint_line(mut v, truncate(mut v, value, font, room, .Middle), from, room, font, p.control_label(on))
+}
+
+/// The symbol and the chevrons, over what `paint` drew.
+fn PopUpButton.draw_symbols<Msg>(o: PopUpButton, mut v: ui.View<Msg>, w: f32, p: Palette) {
+    let color = p.control_label(o.state.is_enabled)
+    let size = p.size(.Body)
+    if !o.symbol.is_none() {
+        draw_symbol(
+            mut v, "symbol", o.symbol, p.metrics.paddings.of(o.size) + o.symbol.width(size) / 2.0, size, 0, color
+        )
+    }
+    let scale: f32 = match o.size {
+        .Mini | .Small => 0.85, .Regular => 1.0, .Large | .ExtraLarge => 1.3
+    }
+    let at = ui.Rect.new(w - o.chevrons_inset() - 5.0, p.height(o.size) / 2.0 - 6.75, 10.0, 14.0)
+    decoration(mut v, "chevrons", at, ui.Style {}) { mut v =>
+        v.canvas("mark", ui.Size { w: 10.0, h: 14.0 }) { mut c, _ =>
+            if o.is_pull_down { paint_chevron_down(mut c, scale, color) } else { paint_chevrons(mut c, scale, color) }
+        }
+    }
+}
+
+/// `scale` follows the size of the control.
+fn paint_chevrons(mut c: ui.canvas.Ctx, scale: f32, color: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.45, ink: color, caps: ui.CAP_ROUND }
+    for up in [true, false] {
+        let s: f32 = if up { -1.0 } else { 1.0 }
+        let foot = 7.0 + s * 1.7 * scale
+        stroke_corner(
+            mut c, ui.canvas.Pt.new(5.0 - 2.9 * scale, foot), ui.canvas.Pt.new(5.0, 7.0 + s * 4.3 * scale),
+            ui.canvas.Pt.new(5.0 + 2.9 * scale, foot), st
+        )
+    }
+}
+
+priv fn paint_chevron_down(mut c: ui.canvas.Ctx, scale: f32, color: ui.Color) {
+    let top = 7.0 - 1.4 * scale
+    stroke_corner(
+        mut c, ui.canvas.Pt.new(5.0 - 3.1 * scale, top), ui.canvas.Pt.new(5.0, top + 3.1 * scale),
+        ui.canvas.Pt.new(5.0 + 3.1 * scale, top), ui.canvas.StrokeStyle { width: 1.45, ink: color, caps: ui.CAP_ROUND }
+    )
+}

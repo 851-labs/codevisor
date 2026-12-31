@@ -1,0 +1,422 @@
+/// A palette of commands over the content: a search, and the commands that match, those run lately first.
+/// Return runs the highlighted one. Escape or a press beside the palette closes it. The keyboard goes back to who
+/// had it.
+///
+/// Draw it at the end of the window's root, in every draw, open or not:
+///
+/// ```blood
+/// let look = kit.CommandPaletteStyle {}
+/// kit.command_palette(mut v, "palette", s.palette, actions, look, size, p) { move m => .Palette(move m) }
+/// // and in `on`, where `actions` are the same:
+/// let ran = s.palette.on(move m, actions, mut cmds) { move m => .Palette(move m) }
+/// if ran is .Some(id) { … }
+/// ```
+namespace kit
+
+pub enum CommandPaletteMsg {
+    /// Opens it with this search, or starts a new one if it is open.
+    Open { query: str }
+    Dismiss
+    Shown { back: ui.Id, focus: ui.Id, list: ui.Id }
+    Query { text: str, list: ui.Id }
+    Move { by: i32, list: ui.Id }
+    /// The pointer moved onto a row.
+    Hover(str)
+    Run
+    Pick(str)
+    /// Fingers left the list, `y` points down. It comes to rest on a whole row, unless it still coasts.
+    ScrollEnded { list: ui.Id, y: f32, row: f32 }
+    Coasting
+    SnapToRow { list: ui.Id, y: f32, row: f32, turn: u64 }
+    /// One of `CommandPaletteStyle.shortcuts`. It means nothing to the palette, so its owner takes it first.
+    Key(Chord)
+}
+/// Whether a person did something, so not for what the panel does by itself or for where the pointer happens to be.
+pub fn CommandPaletteMsg.is_by_person(m: CommandPaletteMsg) -> bool {
+    match m {
+        .Open { .. } | .Dismiss | .Query { .. } | .Move { .. } | .Run | .Pick(_) | .ScrollEnded { .. } | .Key(_) => true
+        .Shown { .. } | .Hover(_) | .Coasting | .SnapToRow { .. } => false
+    }
+}
+
+/// `back` had the keyboard before it was on screen.
+@derive(Copy, Eq) enum CommandPaletteStage { Closed, Opening, Shown { back: ui.Id } }
+
+/// Whether it is open, its search, and the highlighted command.
+pub struct CommandPalette {
+    priv stage: CommandPaletteStage = .Closed
+    priv query: str = ""
+    /// The highlighted command, by its id. The commands can change while it is open, and Return never runs the
+    /// one that took the place of another. Before anything moved the highlight it is on the first.
+    priv highlighted: Option<str> = .None
+    priv generation: u64 = 0
+    /// Part of a page: Escape is only its own while the keyboard is in it.
+    priv is_embedded: bool = false
+    priv is_presorted: bool = false
+    /// The ids of the commands it ran, the last one first.
+    priv recent: Vec<str> = []
+}
+/// A closed one. Keep it for as long as the window, since it remembers what was run.
+pub fn CommandPalette.new() -> CommandPalette { CommandPalette {} }
+/// One for a list that somebody else has searched already: it shows all of what it gets, in that order. Tell it with
+/// `items_changed` when the list is new.
+pub fn CommandPalette.presorted() -> CommandPalette { CommandPalette { is_presorted: true } }
+/// Whether somebody else searches the list from now on, for one whose next list comes from elsewhere.
+pub fn CommandPalette.set_presorted(mut s: CommandPalette, on: bool) { s.is_presorted = on }
+/// The ids of the commands it ran, the last one first, for an app that keeps them.
+pub fn CommandPalette.recent(s: CommandPalette) -> [str] { s.recent.view_of() }
+/// Takes those from another time.
+pub fn CommandPalette.set_recent(mut s: CommandPalette, recent: [str]) { s.recent = [id.clone() for id in recent] }
+/// How many it remembers.
+priv const MAX_RECENT_COMMANDS: u64 = 20
+/// What is in its search.
+pub fn CommandPalette.query(s: CommandPalette) -> str { s.query.clone() }
+
+pub struct CommandPaletteStyle {
+    pub prompt: str = "Search commands and projects"
+    /// The list's name for VoiceOver.
+    pub label: str = "Commands"
+    pub empty_text: str = "No matching commands"
+    /// How much the content behind it darkens.
+    pub scrim_alpha: f32 = 0.0
+    /// The button that it drops down from, in the space that it is drawn over. Without one it is in the middle.
+    pub anchor: Option<ui.Rect> = .None
+    /// Without its panel of glass, for an `embedded` one that is what a page has to say.
+    pub is_plain: bool = false
+    /// Keys of the window that count while it is open too, such as those that opened it. The rest of the window hears
+    /// none then, only the menu bar does.
+    pub shortcuts: Vec<Chord> = []
+}
+
+/// Its rows are a little taller than those of a menu.
+@budget(max_heap_allocs: 0)
+priv fn Metrics.palette_row(m: Metrics) -> f32 { m.menu_row_height + 3.0 }
+priv const MAX_PALETTE_ROWS: f32 = 8.0
+priv const PALETTE_WIDTH: f32 = 400.0
+/// Under a button.
+priv const ANCHORED_PALETTE_WIDTH: f32 = 320.0
+/// How long to wait for a list to start coasting after the fingers lift.
+priv const COAST_WAIT_MS: i64 = 50
+
+/// One that is open from the start as part of a page, and leaves the keyboard where it is.
+pub fn CommandPalette.embedded(query: str) -> CommandPalette {
+    CommandPalette { stage: .Shown { back: ui.Id.none() }, query: query.clone(), is_embedded: true }
+}
+
+/// Whether it is on screen, to build its commands only then.
+pub fn CommandPalette.is_open(s: CommandPalette) -> bool { !(s.stage is .Closed) }
+
+/// Opens it with a search in its field, and takes the keyboard. `.Open` does the same as a message.
+pub fn CommandPalette.open(mut s: CommandPalette, query: str) {
+    if s.is_open() { return }
+    s = CommandPalette {
+        stage: .Opening, query: query.clone(), generation: s.generation, is_embedded: s.is_embedded
+        is_presorted: s.is_presorted
+        recent: s.recent
+    }
+}
+
+/// Closes it and gives the keyboard back.
+pub fn CommandPalette.dismiss<Msg>(mut s: CommandPalette, mut c: ui.Cmds<Msg>) {
+    if s.stage is .Shown { back } { c.focus_back(back) }
+    s = CommandPalette {
+        generation: s.generation, is_embedded: s.is_embedded, is_presorted: s.is_presorted, recent: s.recent
+    }
+}
+
+/// The id of the command to run, if the message asks for one. It has closed by then, unless that one
+/// `overflow_chevron`.
+pub fn CommandPalette.on<Msg>(
+    mut s: CommandPalette, move m: CommandPaletteMsg, actions: Vec<CommandPaletteItem>, mut c: ui.Cmds<Msg>,
+    send: (move CommandPaletteMsg) -> Msg
+) -> Option<str> {
+    if !s.is_open() && !(m is .Open { .. }) { return .None }
+    match move m {
+        .Open { query } => {
+            let stage: CommandPaletteStage = if s.is_open() { s.stage } else if s.is_embedded {
+                .Shown { back: ui.Id.none() }
+            } else { .Opening }
+            s = CommandPalette {
+                stage, query: move query, generation: s.generation + 1, is_embedded: s.is_embedded
+                is_presorted: s.is_presorted
+                recent: s.recent
+            }
+            s.highlight_first(actions)
+        }
+        .Dismiss => if s.is_embedded {
+            // It stays with its page, without what was typed.
+            s.query = ""
+            s.highlight_first(actions)
+        } else { s.dismiss(mut c) }
+        .Shown { back, focus, list } => {
+            if !(s.stage is .Opening) { return .None }
+            s.stage = .Shown { back }
+            c.focus(focus)
+            // It may have been scrolled when it closed.
+            c.scroll(list, .Start, false)
+        }
+        .Query { text, list } => {
+            if text == s.query { return .None }
+            s.query = move text
+            s.highlight_first(actions)
+            s.generation += 1
+            c.scroll(list, .Start, false)
+        }
+        .Move { by, list } => {
+            let found = s.matching(actions)
+            if found.is_empty() { return .None }
+            let to = match s.highlighted_index(actions, found) {
+                .Some(i) => wrap_index(i, by, found.len())
+                .None => if by > 0 { 0 } else { found.len() - 1 }
+            }
+            let id = actions[found[to]].id.clone()
+            s.generation += 1
+            // The first one with the heading above it.
+            if to == 0 { c.scroll(list, .Start, false) } else {
+                c.scroll(list.child("rows").child(item_key(id)), .Reveal, false)
+            }
+            s.highlighted = .Some(move id)
+        }
+        .Hover(id) => { s.highlighted = .Some(move id) }
+        .Run => {
+            let found = s.matching(actions)
+            if s.highlighted_index(actions, found) is .Some(i) { return s.run(actions[found[i]], mut c) }
+        }
+        .Pick(id) => {
+            let found = s.matching(actions)
+            if found.find_index({ i => actions[i].id == id }) is .Some(k) { return s.run(actions[found[k]], mut c) }
+        }
+        .ScrollEnded { list, y, row } => {
+            s.generation += 1
+            c.after(std.time.millis(COAST_WAIT_MS), send(.SnapToRow { list, y, row, turn: s.generation }))
+        }
+        .Coasting => { s.generation += 1 }
+        .SnapToRow { list, y, row, turn } => {
+            if turn == s.generation && y > 0.0 {
+                c.scroll(list, .To { y: std.f32.round(y / row) * row }, true)
+            }
+        }
+        .Key(_) => {}
+    }
+    .None
+}
+
+priv fn CommandPalette.run<Msg>(mut s: CommandPalette, a: CommandPaletteItem, mut c: ui.Cmds<Msg>) -> Option<str> {
+    let id = a.id.clone()
+    s.dismiss(mut c)
+    let before = std.mem.replace(mut s.recent, [id.clone()])
+    for one in before { if one != id && s.recent.len() < MAX_RECENT_COMMANDS { s.recent.push(one.clone()) } }
+    .Some(id)
+}
+/// The positions of the commands that the search finds, as they are shown.
+priv fn CommandPalette.matching(s: CommandPalette, actions: Vec<CommandPaletteItem>) -> Vec<u64> {
+    if s.is_presorted { [i for i in 0..actions.len()] } else { matching_items(actions, s.query, s.recent.view_of()) }
+}
+/// Whether the search finds something of `actions`.
+pub fn CommandPalette.has_match(s: CommandPalette, actions: Vec<CommandPaletteItem>) -> bool {
+    !s.matching(actions).is_empty()
+}
+/// The list of a presorted one is new. The highlight stays on its command, or goes to the first if that is gone.
+pub fn CommandPalette.items_changed(mut s: CommandPalette, actions: Vec<CommandPaletteItem>) {
+    if s.highlighted is .Some(id) && !actions.any({ a => a.id == id }) { s.highlighted = .None }
+}
+/// Highlights the first command of a search.
+priv fn CommandPalette.highlight_first(mut s: CommandPalette, actions: Vec<CommandPaletteItem>) {
+    // What a ranked one has is still from the last search.
+    if s.is_presorted { return s.highlighted = .None }
+    let found = s.matching(actions)
+    s.highlighted = if found.is_empty() { .None } else { .Some(actions[found[0]].id.clone()) }
+}
+/// The place of the highlight among `found`. A command that is gone leaves nothing highlighted.
+priv fn CommandPalette.highlighted_index(
+    s: CommandPalette, actions: Vec<CommandPaletteItem>, found: Vec<u64>
+) -> Option<u64> {
+    if s.highlighted is .Some(id) { return found.find_index { i => actions[i].id == id } }
+    if found.is_empty() { .None } else { .Some(0) }
+}
+/// What takes the keyboard in the palette that is drawn as `palette`.
+pub fn command_palette_focus_id(palette: ui.Id) -> ui.Id {
+    field_id(palette.child("place").child("panel").child("on").child("head"))
+}
+/// The key of a command's row, for `Cmds.scroll`.
+priv fn item_key(id: str) -> str { "action:$id" }
+
+/// Where the panel is in a space of `room`, and how tall its list of `count` rows is. Filtering never moves the field.
+@budget(max_heap_allocs: 0)
+priv fn palette_frame(
+    room: ui.Size, count: u64, row: f32, anchor: Option<ui.Rect>, is_plain: bool = false
+) -> (ui.Rect, f32) {
+    let widest = if anchor is .Some(_) { ANCHORED_PALETTE_WIDTH } else { PALETTE_WIDTH }
+    let w = std.num.min(widest, std.num.max(1.0, room.w - 28.0))
+    let full = MENU_HEADER_HEIGHT + MAX_PALETTE_ROWS * row + MENU_INSET
+    let (x, y) = match anchor {
+        .Some(at) => (std.num.max(SPACE_S, std.num.min(at.x, room.w - w - SPACE_S)), at.bottom() + SPACE_XS)
+        .None => {
+            let share: f32 = if is_plain { 0.28 } else { 0.19 }
+            let top = std.num.max(SPACE_M, std.num.min(room.h * share, room.h - full - SPACE_M))
+            ((room.w - w) / 2.0, std.f32.round(top))
+        }
+    }
+    let left = std.num.max(0.0, room.h - y - MENU_HEADER_HEIGHT - MENU_INSET - SPACE_M)
+    let most = std.num.min(MAX_PALETTE_ROWS, std.f32.floor(left / row))
+    let list = if count == 0 {
+        std.num.min(left, 52.0)
+    } else {
+        std.num.min(most, count.to_f32()) * row
+    }
+    (ui.Rect.new(x, y, w, list + MENU_HEADER_HEIGHT + MENU_INSET), list)
+}
+
+/// Draws the palette over an area of `room`, from the top left of where it is declared.
+pub fn command_palette<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, s: CommandPalette, actions: Vec<CommandPaletteItem>, o: CommandPaletteStyle
+    room: ui.Size,
+    p: Palette, send: (move CommandPaletteMsg) -> Msg
+) {
+    if !s.is_open() { return }
+    let found = s.matching(actions)
+    let headings: u64 = 0
+    for i in 0..found.len() { if starts_section(actions, found, i) { headings += 1 } }
+    let (r, list_h) = palette_frame(room, found.len() + headings, p.metrics.palette_row(), o.anchor, o.is_plain)
+    let all = v.open_stack(key, ui.Box { w: .Fixed(room.w), h: .Fixed(room.h) })
+    // The rows change with every letter, and the panel follows them.
+    let tall = if o.is_plain { r.h } else { typed_height(mut v, "height", r.h, room.h, p) }
+    // It is there at once and fades out. One that is part of a page goes with it.
+    let fades = !p.reduce_motion && !s.is_embedded
+    let quickly: ui.Transition = if fades { .Curve(p.metrics.spring(QUICK_FADE)) } else { .Inherit }
+    if o.scrim_alpha > 0.0 {
+        let dim = v.style(ui.Style {
+            bg: .Some(p.scrim.with_alpha(o.scrim_alpha)), overlay: true, fade_exit: fades, transition: quickly
+        })
+        v.rect("scrim", ui.Box { h: .Fill, style: dim })
+    }
+    if !s.is_embedded {
+        // A press beside the palette closes it, and nothing beside it goes further.
+        v.col("beside", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut _v => }
+        v.on_input() { move e => if e.kind is .Down { button: .Left, .. } { .Send(send(.Dismiss)) } else { .Pass } }
+        // Escape closes it for the keyboard.
+        v.skip_tab()
+        v.decorative()
+    }
+    let place = v.open_col(
+        "place",
+        ui.Box {
+            h: .Fill,
+            style: v.style(ui.Style {
+                overlay: true, blocks_input: false, fade_exit: fades, exit_group: if fades { POPOVER_GROUP } else { 0 }
+                transition: quickly
+                pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 }
+            })
+        }
+    )
+    let panel = v.open_stack("panel", ui.Box { w: .Fixed(r.w), h: .Fixed(tall) })
+    if !o.is_plain { v.glass("glass", ui.GlassLook { lift: 1.0, ..p.glass(p.menu_radius()) }, .Fill, .Fill) }
+    let on = v.open_stack("on", ui.Box { h: .Fill })
+    let list = kit.scroll.content_id(v.scope_id().child("list place").child("list"))
+    let field = field_id(v.scope_id().child("head"))
+    let under = v.open_col(
+        "list place",
+        ui.Box {
+            h: .Fill, style: v.style(ui.Style { swap_children: true, clip_children: tall != r.h }),
+            pad: ui.Insets { left: 0.0, top: MENU_HEADER_HEIGHT, right: 0.0, bottom: 0.0 }
+        }
+    )
+    if !found.is_empty() {
+        // In a page, Return does nothing before the keyboard is there, so only the row under the pointer lights up.
+        let look = PaletteListStyle {
+            label: o.label.clone(), size: ui.Size { w: r.w, h: list_h }
+            follows_pointer: s.is_embedded && !v.is_focused(field)
+        }
+        palette_list(mut v, s, actions, found, look, p, send)
+    } else {
+        // Over the middle by the inset under the list and as much again.
+        no_results(mut v, o.empty_text, MENU_INSET, MENU_INSET * 2.0, p)
+    }
+    v.end(move under)
+    let head = v.open_stack("head", ui.Box { w: .Fixed(r.w), h: .Fixed(MENU_HEADER_HEIGHT) })
+    palette_search_field(mut v, s.query, o, r.w, list, p, send)
+    if !s.is_embedded { v.key(.Escape, ui.Mods {}, send(.Dismiss)) }
+    for one in o.shortcuts { v.key(one.key, one.mods, send(.Key(one))) }
+    v.end(move head)
+    v.end(move on)
+    v.end(move panel)
+    v.end(move place)
+    v.end(move all)
+    if s.stage is .Opening { v.tell(send(.Shown { back: v.focused_id(), focus: field, list })) }
+}
+
+priv fn palette_search_field<Msg: std.Clone>(
+    mut v: ui.View<Msg>, query: str, o: CommandPaletteStyle, w: f32, list: ui.Id, p: Palette, send: (
+        move CommandPaletteMsg
+    ) -> Msg
+) {
+    let spec = menu_search_field(mut v, query, w, p, !o.is_plain)
+    v.field("field", o.prompt, query, spec) { move text => send(.Query { text: move text, list }) }
+    menu_key_bindings(
+        mut v, "Search ${std.text.lower(o.label)}", send(.Move { by: -1, list }), send(.Move { by: 1, list }),
+        send(.Run), send(.Dismiss)
+    )
+}
+
+priv struct PaletteListStyle {
+    label: str
+    size: ui.Size
+    /// Only the row under the pointer lights up.
+    follows_pointer: bool
+}
+priv fn palette_list<Msg: std.Clone>(
+    mut v: ui.View<Msg>, s: CommandPalette, actions: Vec<CommandPaletteItem>, found: Vec<u64>, o: PaletteListStyle
+    p: Palette, send: (move CommandPaletteMsg) -> Msg
+) {
+    let (w, h) = (o.size.w, o.size.h)
+    let list = kit.scroll.content_id(v.scope_id().child("list"))
+    let top = if v.place_of(list) is .Some(at) { at.rect.y } else { 0.0 }
+    kit.scroll.area(
+        mut v, "list", p, ui.Box { w: .Fixed(w), h: .Fixed(h + MENU_INSET) },
+        kit.scroll.ScrollAreaStyle { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: MENU_INSET } }
+    ) { mut v =>
+        v.col("rows", ui.Box { h: .Hug, style: v.style(ui.Style { swap_children: true }) }) { mut v =>
+            let lit = s.highlighted_index(actions, found)
+            for i in 0..found.len() {
+                let a = actions[found[i]]
+                if starts_section(actions, found, i) {
+                    // As tall as a row, so that the list still comes to rest on whole ones.
+                    let row = MenuRow { title: a.section.clone(), is_heading: true, h: p.metrics.palette_row() }
+                    menu_row(mut v, "heading:${a.section}", row, w, false, p, send(.Coasting), send(.Coasting))
+                }
+                let spoken = if a.hint.is_empty() { a.title.clone() } else if is_shortcut(a.hint) {
+                    tooltip_text(a.title, a.hint)
+                } else { "${a.title}, ${a.hint}" }
+                let is_lit = lit == .Some(i) && (
+                    !o.follows_pointer || v.hover_within(v.scope_id().child(item_key(a.id)))
+                )
+                menu_row(
+                    mut v, item_key(a.id),
+                    MenuRow {
+                        title: a.title.clone(), symbol: a.symbol.clone(), detail: a.hint.clone()
+                        accessibility_label: spoken,
+                        position: .Some((i + 1, found.len())), h: p.metrics.palette_row()
+                    },
+                    w, is_lit, p, send(.Hover(a.id.clone())), send(.Pick(a.id.clone()))
+                )
+            }
+        }
+        v.describe_role(.List)
+        v.describe_name(o.label)
+        v.on_input() { move e =>
+            let .Wheel { phase, momentum, .. } = e.kind else { return .Pass }
+            if momentum is .Began { return .Send(send(.Coasting)) }
+            let lift = CommandPaletteMsg.ScrollEnded { list, y: top - e.rect.y, row: p.metrics.palette_row() }
+            if phase is .Ended || momentum is .Ended { .Send(send(move lift)) } else { .Pass }
+        }
+    }
+}
+test "a palette under a button starts at its edge, and stays in the window" {
+    let room = ui.Size { w: 1000.0, h: 700.0 }
+    let (left, _list) = palette_frame(room, 5, 25.0, .Some(ui.Rect.new(400.0, 14.0, 24.0, 24.0)))
+    assert left.x == 400.0 && left.y == 38.0 + SPACE_XS && left.w == ANCHORED_PALETTE_WIDTH
+    let (right, _list) = palette_frame(room, 5, 25.0, .Some(ui.Rect.new(900.0, 14.0, 24.0, 24.0)))
+    assert right.right() == 1000.0 - SPACE_S
+    let (middle, _list) = palette_frame(room, 5, 25.0, .None)
+    assert middle.x == 300.0 && middle.w == PALETTE_WIDTH
+}

@@ -1,0 +1,7 @@
+/// Composition: ./b tree: every package of the apps with what it says of itself.
+Package {
+    name: "tools.tree"
+    entry: "tools.tree.main"
+    caps: [.Env, .Fs, .Process, .Stdio]
+    deps: [Dep { name: "tools.common", caps: [.Env, .Fs, .Process, .Stdio] }, Dep { name: "tools.regex" }]
+}

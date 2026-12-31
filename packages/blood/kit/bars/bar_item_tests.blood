@@ -1,0 +1,63 @@
+/// The fill of a part of a bar that is switched on and off, as a step that something is dragged over.
+namespace kit.bar_item_tests
+
+priv enum Msg { Toggle, Bar(kit.bars.BarMsg) }
+priv struct Page { is_on: bool = false }
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let steps: Vec<kit.bars.PathStep> = [kit.bars.PathStep { id: "docs", title: "Docs" }]
+        let bar = kit.bars.PathBar { label: "Path", steps, w: 200.0, drop_target: if s.is_on { "docs" } else { "" } }
+        kit.bars.path_bar(mut v, "path", bar, kit.standard_palette(false)) { move m => .Bar(move m) }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) { s.is_on = !s.is_on }
+}
+priv fn desk() -> kit.testing.TestWindow<Page, Msg> {
+    kit.testing.TestWindow.open(200.0, 60.0, Page {}, kit.testing.FRAME_120HZ_NS)
+}
+/// How strong all fills under the step are together.
+priv fn strength(d: kit.testing.TestWindow<Page, Msg>) -> f32 {
+    let fill: f32 = 0.0
+    for m in d.scene.slab.v.decl.paints { fill += m.mark.fill.a }
+    fill
+}
+
+test "the fill of a step fades in, turns around halfway and rests" {
+    let p = kit.standard_palette(false)
+    let d = desk()
+    assert strength(d) == 0.0 && !d.scene.wants_frame_now()
+    d.send_msg(.Toggle)
+    let fill = strength(d)
+    assert fill < p.fill_strong.a * 0.5
+    for _ in 0..5 {
+        d.draw_frames(1)
+        let next = strength(d)
+        assert next >= fill && next - fill < p.fill_strong.a * 0.5
+        fill = next
+    }
+    assert fill > 0.0 && fill < p.fill_strong.a
+    // Off again before it is there.
+    d.send_msg(.Toggle)
+    assert (strength(d) - fill).abs() < p.fill_strong.a * 0.3
+    d.advance_ms(1000)
+    assert strength(d) == 0.0 && !d.scene.wants_frame_now()
+    d.send_msg(.Toggle)
+    d.advance_ms(1000)
+    assert strength(d) == p.fill_strong.a && !d.scene.wants_frame_now()
+}
+test "a click never shows the bar without a fill between the press and the choice" {
+    let d = desk()
+    let r = d.rect_of("Docs")
+    d.send_input(.Move { x: r.x + 5.0, y: r.y + 5.0 })
+    d.advance_ms(500)
+    let least = strength(d)
+    assert least > 0.0
+    d.send_input(.Down { x: r.x + 5.0, y: r.y + 5.0 })
+    d.advance_ms(200)
+    d.send_input(.Up { x: r.x + 5.0, y: r.y + 5.0 })
+    for _ in 0..120 {
+        assert strength(d) >= least
+        d.draw_frames(1)
+    }
+    assert d.page.is_on && strength(d) == kit.standard_palette(false).fill_strong.a && !d.scene.wants_frame_now()
+}

@@ -1,0 +1,77 @@
+/// The rules that are about this client: `states`, `icons`, `platform` and `live`.
+namespace tools.style
+
+/// The structs that could say with several values where something is in its life. Each combination of them that makes
+/// no sense is a mistake that the compiler can't see.
+fn find_hidden_states(path: str, source: str, code: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let flag = tools.regex.Regex.new(r"(\w+): bool\b")
+    let optional = tools.regex.Regex.new(r"(\w+): Option<")
+    let starts = tools.regex.Regex.new(r"(?m)^(?:@\w+(?:\([^)\n]*\))? )*(?:pub |priv )?(?:linear )?struct (\w+)[^{;\n]*\{")
+    for m in starts.find_all(code) {
+        let fields = code[m.end..end_of_block(code, m.end)]
+        let flags = flag.find_groups(fields, 1)
+        let options = optional.find_groups(fields, 1)
+        if flags.is_empty() || flags.len() + options.len() < 2 { continue }
+        let line = tools.regex.line_number(code, m.start)
+        if comment_above(source, line).contains("Independent: ") { continue }
+        let names = flags.clone()
+        names.append_cloned(options)
+        let says = "${m.group(code, 1)} has ${std.text.join(names, ", ")}: one enum, or `// Independent: …` and why"
+        out.push("$path:$line: $says")
+    }
+    out
+}
+/// Where the braces that opened before `start` close.
+priv fn end_of_block(code: str, start: u64) -> u64 {
+    let (i, deep): (u64, i64) = (start, 1)
+    while i < code.len() {
+        deep += match code.byte(i) { '{' => 1, '}' => -1, _ => 0 }
+        if deep == 0 { return i }
+        i += 1
+    }
+    i
+}
+/// The words of the comment right above a line, in one piece.
+priv fn comment_above(text: str, line: u64) -> str {
+    let lines = std.text.split_views(text, "\n")
+    let above = line - 1
+    while above > 0 && std.text.trim_start_view(lines[above - 1]).starts_with("//") { above -= 1 }
+    std.text.join([std.text.trim_view(lines[i]).to_owned() for i in above..line - 1], " ")
+}
+
+/// Symbols of the kit that are chosen by hand.
+fn find_symbols(path: str, code: str) -> Vec<str> {
+    let p = tools.regex.Regex.new(r"\bkit\.Symbol\.[A-Z]\w*|\bsymbol: (?:\.Some\()?\.(?!None\b|Some\b)[A-Z]\w*")
+    [line_message(path, code, m.start, "`${m.group(code, 0)}`: name it in apps/client/icons")
+        for m in p.find_all(code)]
+}
+/// Native code that would be built on every platform.
+fn check_platform_code(files: Vec<str>) -> Vec<tools.common.Violation> {
+    let native = tools.regex.Regex.new(r"\.(?:c|h|m|mm|cc|cpp|hpp|inc|metal|swift|rs)$")
+    let placed = tools.regex.Regex.new(r"/(?:mac|linux|windows)/")
+    [tools.common.violation(CLIENT, "$path belongs into a folder called mac, linux or windows")
+        for path in files if native.matches(path) && !placed.matches(path)]
+}
+
+/// The tests that name something real, without the tag that keeps them out of ./b test.
+fn find_untagged_tests(path: str, source: str, code: str) -> Vec<str> {
+    let start = tools.regex.Regex.new(r#"(?m)^((?:@\w+(?:\([^)\n]*\))?\s+)*)test ""#)
+    let real = tools.regex.Regex.new(
+        r"\bstd\.sys\.(?:Host|FsSys|SystemFs|SystemProcess|\w+\.Live)\b|\bPoolTasks\b|\bstd\.perf\.now_ns\b|\bui\.(?:WindowHost|ProbeHost|PrivateBoard)\b"
+    )
+    let found = start.find_all(source)
+    // What a string says isn't used. A line of the code is where it was in the source.
+    let lines = std.text.split_views(code, "\n")
+    let out: Vec<str> = []
+    for i in 0..found.len() {
+        if found[i].group(source, 1).contains("@tag(\"live\")") { continue }
+        let first = tools.regex.line_number(source, found[i].start) - 1
+        let next = i + 1
+        let end = if next < found.len() { tools.regex.line_number(source, found[next].start) - 1 } else { lines.len() }
+        let body = std.text.join([line.to_owned() for line in lines[first..end]], "\n")
+        let m = real.find(body) ?? continue
+        out.push(line_message(path, source, found[i].start, "this test uses `${m.group(body, 0)}`: tag it as live"))
+    }
+    out
+}

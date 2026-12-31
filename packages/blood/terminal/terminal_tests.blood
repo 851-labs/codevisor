@@ -1,0 +1,347 @@
+namespace terminal
+
+priv fn terminal_with(cols: u64, rows: u64, bytes: [u8]) -> Terminal {
+    let t = Terminal.new(cols, rows, 100)
+    t.feed(bytes)
+    t
+}
+priv fn text_of(t: Terminal, line: u64) -> str {
+    let strip = StyledLine {}
+    t.read(line, mut strip)
+    std.text.trim_end(strip.text)
+}
+/// The rows of the screen, with `|` between them, and `/` for those that go on in the next.
+priv fn shown(t: Terminal) -> str { rows_from(t, t.top()) }
+priv fn rows_from(t: Terminal, from: u64) -> str {
+    let out = ""
+    for line in from..t.end() {
+        if line > from { out.push(if t.is_wrapped(line - 1) { "/" } else { "|" }) }
+        out.push(text_of(t, line))
+    }
+    out
+}
+/// The cursor's column and row on the screen, from 0.
+priv fn cursor(t: Terminal) -> (u64, u64) { (t.cursor().at.col, t.cursor().at.line - t.top()) }
+priv fn replies(mut t: Terminal) -> str { std.text.from_utf8_lossy(t.take_replies().view_of()) }
+
+test "text wraps, and the last column waits for the next letter" {
+    let t = terminal_with(5, 3, b"abcde")
+    assert shown(t) == "abcde||" && cursor(t) == (4, 0)
+    t.feed(b"f")
+    assert shown(t) == "abcde/f|" && cursor(t) == (1, 1)
+    // A line feed after a full row goes to the next row, not to the one after.
+    assert shown(terminal_with(5, 3, b"abcde\r\nf")) == "abcde|f|"
+    assert shown(terminal_with(5, 3, b"\x1b[?7labcdefg")) == "abcdg||"
+}
+
+test "rows that leave the screen are kept, up to the limit" {
+    let t = Terminal.new(10, 3, 4)
+    for i in 0..20 { t.feed("$i\r\n") }
+    assert shown(t) == "18|19|" && rows_from(t, t.first()) == "14|15|16|17|18|19|"
+    assert t.first() == 14 && t.top() == 18 && t.end() == 21
+    t.feed(b"\x1b[3J")
+    assert t.first() == t.top() && shown(t) == "18|19|"
+}
+
+test "the cursor moves and stops at the edges" {
+    let t = terminal_with(10, 5, b"\x1b[3;4H")
+    assert cursor(t) == (3, 2)
+    for (keys, to) in [
+        ("\u{1b}[A", (3u64, 1u64)), ("\u{1b}[9A", (3, 0)), ("\u{1b}[2B", (3, 2)), ("\u{1b}[99C", (9, 2)),
+        ("\u{1b}[2D", (7, 2)), ("\u{1b}[E", (0, 3)), ("\u{1b}[2F", (0, 1)), ("\u{1b}[5G", (4, 1)),
+        ("\u{1b}[4d", (4, 3)), ("\u{1b}[99;99H", (9, 4)), ("\u{8}\u{8}", (7, 4)), ("\u{1b}7\u{1b}[H", (0, 0)),
+        ("\u{1b}8", (7, 4)),
+    ] {
+        t.feed(keys)
+        assert cursor(t) == to
+    }
+}
+
+test "tabs stop every eight columns and where they are set" {
+    let t = terminal_with(30, 2, b"a\tb\t\x1b[5G\x1bH\r\t")
+    assert cursor(t) == (4, 0)
+    t.feed(b"\t\t\t\x1b[Z")
+    assert cursor(t) == (16, 0)
+    t.feed(b"\x1b[3g\r\t")
+    assert cursor(t) == (29, 0)
+}
+
+test "erases parts of a line and of the screen" {
+    let full = "aaaaa\r\nbbbbb\r\nccccc"
+    for (keys, wanted) in [
+        ("\u{1b}[2;3H\u{1b}[K", "aaaaa|bb|ccccc"), ("\u{1b}[2;3H\u{1b}[1K", "aaaaa|   bb|ccccc"),
+        ("\u{1b}[2;3H\u{1b}[2K", "aaaaa||ccccc"), ("\u{1b}[2;3H\u{1b}[J", "aaaaa|bb|"),
+        ("\u{1b}[2;3H\u{1b}[1J", "|   bb|ccccc"), ("\u{1b}[2J", "||"), ("\u{1b}[2;2H\u{1b}[2X", "aaaaa|b  bb|ccccc"),
+    ] {
+        assert shown(terminal_with(5, 3, "$full$keys")) == wanted
+    }
+}
+
+test "an erased cell keeps the background color" {
+    let t = terminal_with(4, 2, b"\x1b[41mab\x1b[K")
+    let strip = StyledLine {}
+    t.read(0, mut strip)
+    assert strip.cols == 4 && t.pool().style(strip.runs[0].style).background == .Indexed(1)
+}
+
+test "inserts and deletes letters and rows" {
+    for (keys, wanted) in [
+        ("\u{1b}[1;2H\u{1b}[2@", "a  bc|fghij|klmno"), ("\u{1b}[1;2H\u{1b}[2P", "ade|fghij|klmno"),
+        ("\u{1b}[2;2H\u{1b}[L", "abcde||fghij"), ("\u{1b}[1;1H\u{1b}[M", "fghij|klmno|"),
+        ("\u{1b}[1;2H\u{1b}[4hXY\u{1b}[4l", "aXYbc|fghij|klmno"), ("\u{1b}[S", "fghij|klmno|"),
+        ("\u{1b}[T", "|abcde|fghij"), ("\u{1b}[H\u{1b}M", "|abcde|fghij"),
+    ] {
+        assert shown(terminal_with(5, 3, "abcde\r\nfghij\r\nklmno$keys")) == wanted
+    }
+}
+
+test "a scroll region leaves the rows around it alone" {
+    let t = terminal_with(5, 5, b"1\r\n2\r\n3\r\n4\r\n5\x1b[2;4r\x1b[4;1H\n")
+    assert shown(t) == "1|3|4||5" && t.first() == t.top()
+    t.feed(b"\x1b[2;1H\x1bM")
+    assert shown(t) == "1||3|4|5"
+    // One that starts at the top keeps what leaves it.
+    let s = terminal_with(5, 4, b"1\r\n2\r\n3\r\nstatu\x1b[1;3r\x1b[3;1H\n\n")
+    assert shown(s) == "3|||statu" && rows_from(s, s.first()) == "1|2|3|||statu"
+    // With origin mode, rows count from the top of the region.
+    let o = terminal_with(5, 5, b"\x1b[2;4r\x1b[?6h\x1b[2;1Hx\x1b[99;1Hy\x1b[6n")
+    assert shown(o) == "||x|y|" && replies(mut o) == "\u{1b}[3;2R"
+}
+
+test "the alternate screen comes and goes, and leaves the main one as it was" {
+    let t = terminal_with(10, 3, b"one\r\ntwo\r\nthree\r\nfour")
+    let before = rows_from(t, t.first())
+    t.feed(b"\x1b[?1049h\x1b[Hvim\r\n\n\n\n\n\n")
+    assert t.is_alternate() && t.first() == t.top()
+    t.feed(b"\x1b[?1049l")
+    assert !t.is_alternate() && rows_from(t, t.first()) == before && cursor(t) == (4, 2)
+}
+
+test "wide letters and joined ones take their cells, wherever output is cut" {
+    let text: str = "a日👩🏾‍💻e\u{301}🇫🇷|"
+    let whole = terminal_with(20, 1, text)
+    assert shown(whole) == text && cursor(whole) == (9, 0)
+    let cut = Terminal.new(20, 1)
+    let bytes: [u8] = text
+    for i in 0..bytes.len() { cut.feed(bytes[i..i + 1]) }
+    assert shown(cut) == text && cursor(cut) == (9, 0)
+    // One that doesn't fit goes to the next row whole.
+    assert shown(terminal_with(4, 2, "abc日")) == "abc/日"
+    // Half of one is none.
+    assert shown(terminal_with(6, 1, "日本\u{1b}[1;2HX")) == " X本"
+    assert shown(terminal_with(6, 1, "日本\u{1b}[1;1H\u{1b}[P")) == " 本"
+}
+
+test "a narrow window wraps lines and a wide one puts them together" {
+    let t = terminal_with(10, 4, b"abcdefghij12345\r\nshort\r\n$ ")
+    assert shown(t) == "abcdefghij/12345|short|$" && cursor(t) == (2, 3)
+    t.resize(5, 4)
+    assert rows_from(t, t.first()) == "abcde/fghij/12345|short|$" && cursor(t) == (2, 3)
+    t.resize(20, 4)
+    assert shown(t) == "abcdefghij12345|short|$|" && cursor(t) == (2, 2)
+    t.feed(b"ls")
+    assert shown(t) == "abcdefghij12345|short|$ ls|"
+}
+
+test "wide letters stay whole in any width" {
+    let t = terminal_with(9, 3, "日本語日本語日本語")
+    for cols in [2u64, 3, 5, 8, 20] {
+        t.resize(cols, 3)
+        assert t.text_between(
+            Place { line: t.first(), col: 0 }, Place { line: t.end(), col: 0 }
+        ).starts_with("日本語日本語日本語")
+    }
+}
+
+test "a cleared screen stays clear when the window changes" {
+    let t = terminal_with(10, 3, b"1\r\n2\r\n3\r\n4\r\n5\x1b[H\x1b[2J$ ")
+    t.resize(12, 3)
+    assert shown(t) == "$||" && cursor(t) == (2, 0)
+    t.resize(12, 5)
+    assert shown(t) == "$||||"
+}
+
+test "the main screen follows the window while the alternate one shows" {
+    let t = terminal_with(10, 3, b"abcdefghij12345\r\n$ \x1b[?1049h\x1b[Hfull")
+    t.resize(5, 2)
+    assert shown(t) == "full|"
+    t.feed(b"\x1b[?1049l")
+    assert rows_from(t, t.first()) == "abcde/fghij/12345|$" && cursor(t) == (2, 1)
+}
+
+test "lines and boxes from before Unicode" {
+    assert shown(terminal_with(10, 1, b"\x1b(0lqk\x1b(Bq\x1b)0\x0ex\x0fx")) == "┌─┐q│x"
+}
+
+test "programs get answers to what they ask" {
+    for (asked, told) in [
+        ("\u{1b}[c", "\u{1b}[?62;22c"), ("\u{1b}[5n", "\u{1b}[0n"), ("\u{1b}[2;3H\u{1b}[6n", "\u{1b}[2;3R"),
+        ("\u{1b}[18t", "\u{1b}[8;4;20t"), ("\u{1b}[?2004h\u{1b}[?2004$$p", "\u{1b}[?2004;1$$y"),
+        ("\u{1b}[?2026$$p", "\u{1b}[?2026;0$$y"), ("\u{1b}]11;?\u{7}", "\u{1b}]11;rgb:1e1e/2020/ffff\u{7}"),
+        ("\u{1b}[1;38;2;1;2;3m\u{1b}P$$qm\u{1b}\\", "\u{1b}P1$$r0;1;38:2::1:2:3m\u{1b}\\"),
+        ("\u{1b}[4 q\u{1b}P$$q q\u{1b}\\", "\u{1b}P1$$r4 q\u{1b}\\"),
+        // The clipboard and the title stay where they are.
+        ("\u{1b}]52;c;?\u{7}", ""), ("\u{1b}]2;x\u{7}\u{1b}[21t", ""),
+    ] {
+        let t = Terminal.new(20, 4)
+        t.set_colors(Colors { background: 0x1E20FF })
+        t.feed(asked)
+        assert replies(mut t) == told
+        assert replies(mut t).is_empty()
+    }
+}
+
+test "a program that never reads its answers can't fill the memory" {
+    let t = Terminal.new(20, 4)
+    for _ in 0..50_000 { t.feed(b"\x1b[c\x07") }
+    assert t.take_replies().len() <= 65_536 && t.take_events().len() <= 256
+}
+
+test "titles, folders, copies and notes come out as events" {
+    let t = terminal_with(
+        20, 2, b"\x1b]0;one\x07\x1b[22t\x1b]2;two\x1b\\\x1b[23t\x1b]7;file://h/tmp\x07\x1b]52;c;aGk=\x07\x1b]9;done\x07\x07"
+    )
+    assert t.title() == "one" && t.take_events() == [
+        .Title("one"), .Title("two"), .Title("one"), .Folder("file://h/tmp"), .Copy("hi"),
+        .Notify { title: "", text: "done" }, .Bell
+    ]
+}
+
+test "a title can't turn the text around it" {
+    let t = terminal_with(20, 2, "\u{1b}]2;a\u{202e}b\u{61c}c\u{9b}d\ne é 灯\u{7}")
+    assert t.title() == "abcde é 灯"
+}
+
+test "links and words are found across rows that wrap" {
+    let t = terminal_with(10, 4, b"go to https://example.com/x now")
+    assert shown(t) == "go to http/s://exampl/e.com/x no/w"
+    let .Some((at, to)) = t.link_at(Place { line: 1, col: 3 }) else {
+        assert false
+        return
+    }
+    assert to == "https://example.com/x"
+    assert at == Range { from: Place { line: 0, col: 6 }, to: Place { line: 2, col: 7 } }
+    assert t.link_at(Place { line: 0, col: 1 }) is .None
+    assert t.find("HTTPS", 0, 4).is_empty() && t.find("https", 1, 4) == [
+        Range { from: Place { line: 0, col: 6 }, to: Place { line: 1, col: 1 } }
+    ]
+}
+
+test "copying joins rows that wrapped and drops spaces at the end" {
+    let t = terminal_with(5, 4, b"abcdefg   \r\nx")
+    assert t.text_between(Place { line: 0, col: 1 }, Place { line: 2, col: 1 }) == "bcdefg\nx"
+}
+
+test "a row that was emptied or moved isn't part of the line before it" {
+    let t = terminal_with(4, 2, b"abcdefghij\x1b[H\x1b[2Jnew")
+    assert rows_from(t, t.first()) == "abcd|new|"
+    // A region scrolls between two halves of a line, up and down.
+    for keys in ["\u{1b}[2;4r\u{1b}[4;1H\n", "\u{1b}[2;4r\u{1b}[2;1H\u{1b}M"] {
+        let s = terminal_with(2, 5, "aabbccddee$keys")
+        assert !s.is_wrapped(0) && !s.is_wrapped(3)
+    }
+    assert shown(terminal_with(4, 3, b"abcdef\r\x1b[2Kx")) == "abcd|x|"
+}
+
+test "a long line is searched once" {
+    let t = Terminal.new(10, 5)
+    for i in 0..300 { t.feed(if i == 100 { "..needle.." } else { ".........." }) }
+    assert t.find("needle", t.first(), t.end()).len() == 1
+}
+
+test "a letter that waits for the next row still does after a resize" {
+    let t = terminal_with(4, 2, b"abcd")
+    t.resize(4, 3)
+    t.feed(b"e")
+    assert shown(t) == "abcd/e|"
+    t = terminal_with(4, 2, b"abcd")
+    t.resize(6, 2)
+    t.feed(b"e")
+    assert shown(t) == "abcde|"
+}
+
+test "only rows that changed have another revision" {
+    let t = terminal_with(10, 3, b"a\r\nb\r\nc")
+    let before = [t.revision(i) for i in 0..3]
+    t.feed(b"\x1b[2;1HB")
+    assert t.revision(0) == before[0] && t.revision(1) != before[1] && t.revision(2) == before[2]
+}
+
+test "keys send what the program asked for" {
+    let t = Terminal.new(80, 24)
+    let none = KeyMods {}
+    assert t.key(.Up, none) == "\u{1b}[A" && t.key(.Up, KeyMods { shift: true }) == "\u{1b}[1;2A"
+    assert t.key(.Delete, KeyMods { ctrl: true }) == "\u{1b}[3;5~" && t.key(.F(1), none) == "\u{1b}OP"
+    assert t.key(.F(5), KeyMods { alt: true }) == "\u{1b}[15;3~" && t.key(.Enter, none) == "\r"
+    assert t.key(.Letter('c'), KeyMods { ctrl: true }) == "\u{3}" && t.key(.Tab, KeyMods { shift: true }) == "\u{1b}[Z"
+    assert t.key(.Letter('b'), KeyMods { alt: true }) == "\u{1b}b" && t.key(.Backspace, none) == "\u{7f}"
+    t.feed(b"\x1b[?1h")
+    assert t.key(.Up, none) == "\u{1b}OA" && t.key(.Home, none) == "\u{1b}OH"
+    assert t.key(.Up, KeyMods { ctrl: true }) == "\u{1b}[1;5A"
+}
+
+test "a paste can't end itself early" {
+    let t = Terminal.new(80, 24)
+    assert t.paste("a\r\nb\nc\u{3}") == "a\rb\rc"
+    t.feed(b"\x1b[?2004h")
+    assert t.paste("rm\u{1b}[201~x\n") == "\u{1b}[200~rm[201~x\r\u{1b}[201~"
+}
+
+test "the mouse is reported only as far as the program asked" {
+    let t = Terminal.new(80, 24)
+    let none = KeyMods {}
+    assert t.mouse(.Press(.Left), 0, 0, none).is_empty() && t.focus(true).is_empty()
+    t.feed(b"\x1b[?1000h")
+    assert t.mouse(.Press(.Left), 0, 1, none) == "\u{1b}[M !\"" && t.mouse(.Release(.Left), 0, 1, none) == "\u{1b}[M#!\""
+    t.feed(b"\x1b[?1006h\x1b[?1004h")
+    assert t.mouse(.Press(.Right), 4, 2, KeyMods { ctrl: true }) == "\u{1b}[<18;5;3M"
+    assert t.mouse(.Release(.Right), 4, 2, none) == "\u{1b}[<2;5;3m" && t.mouse(.WheelUp, 0, 0, none) == "\u{1b}[<64;1;1M"
+    assert t.mouse(.Move(.Some(.Left)), 4, 2, none).is_empty() && t.focus(false) == "\u{1b}[O"
+    t.feed(b"\x1b[?1002h")
+    assert t.mouse(.Move(.Some(.Left)), 4, 2, none) == "\u{1b}[<32;5;3M" && t.mouse(.Move(.None), 4, 2, none).is_empty()
+}
+
+/// What can't go wrong, whatever was written.
+priv fn is_sound(t: Terminal) -> bool {
+    let s = t.screen
+    if s.x >= s.cols || s.y >= s.height() || s.bottom >= s.height() || s.top > s.bottom { return false }
+    if s.grid.len() < s.height() || s.tabs.len() != s.cols { return false }
+    for i in 0..s.grid.len() {
+        let cells = s.grid.row(i).cells
+        if cells.len() > s.cols { return false }
+        for x in 0..cells.len() {
+            if cells[x].is_tail() && (x == 0 || !cells[x - 1].is_wide()) { return false }
+            if cells[x].is_wide() && (x + 1 == cells.len() || !cells[x + 1].is_tail()) { return false }
+        }
+    }
+    true
+}
+
+/// Sequences that move a lot, to meet each other in random order.
+priv const STEPS: [str; 34] = [
+    "abc", "日本", "👩🏾‍💻", "e\u{301}", "\u{200d}", "🇫🇷", "\r\n", "\n", "\u{8}", "\t", "\u{1b}[H", "\u{1b}[2;3H", "\u{1b}[9;9H",
+    "\u{1b}[K", "\u{1b}[1K", "\u{1b}[J", "\u{1b}[1J", "\u{1b}[2@", "\u{1b}[P", "\u{1b}[3X", "\u{1b}[L", "\u{1b}[M", "\u{1b}[2;4r",
+    "\u{1b}[r", "\u{1b}[?1049h", "\u{1b}[?1049l", "\u{1b}[41m", "\u{1b}[m", "\u{1b}[4h", "\u{1b}[4l", "\u{1b}M", "\u{1b}[5b", "\u{1b}[?7l",
+    "\u{1b}[?7h"
+]
+
+test "any output in any window leaves a sound screen, the same however it is cut" {
+    verify.property(seed: 863, trials: 3000) { mut t =>
+        let (cols, rows) = (t.pick(9) + 1, t.pick(6) + 1)
+        let whole = Terminal.new(cols, rows, 5)
+        let cut = Terminal.new(cols, rows, 5)
+        let good = true
+        for _ in 0..t.pick(5) + 1 {
+            let bytes = jumble(mut t)
+            for _ in 0..t.pick(20) { bytes.push_str(STEPS[t.pick(STEPS.len())]) }
+            whole.feed(bytes)
+            for i in 0..bytes.len() { cut.feed(bytes.view_range(i, i + 1)) }
+            good = good && is_sound(whole) && rows_from(whole, whole.first()) == rows_from(cut, cut.first())
+            let (cols, rows) = (t.pick(12) + 1, t.pick(8) + 1)
+            whole.resize(cols, rows)
+            cut.resize(cols, rows)
+            good = good && is_sound(whole) && cursor(whole) == cursor(cut)
+        }
+        good
+    }
+}

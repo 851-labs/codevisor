@@ -1,0 +1,56 @@
+/// What the segments of one control share, as in an NSSegmentedControl: one stop for Tab, arrow keys
+/// that move the focus, and a press that slides from one to the next until it is let go. Buttons
+/// keep the press that began on them.
+namespace kit
+
+/// What the person is doing to each segment. `is_enabled` says which of them are on, and `follows_pointer` whether a
+/// press goes along with the pointer.
+fn segment_interactions<Msg>(
+    mut v: ui.View<Msg>, ids: [ui.Id], is_enabled: [bool], follows_pointer: bool, u: ControlState, p: Palette
+) -> Vec<Interaction> {
+    let held = false
+    for id in ids { held = held || u.preview is .None && v.is_held(id) }
+    let out: Vec<Interaction> = []
+    for i in 0..ids.len() {
+        let f = interaction(mut v, ids[i], ControlState { is_enabled: is_enabled[i], ..u }, p)
+        if held && is_enabled[i] {
+            f.is_hovered = v.is_hovered(ids[i])
+            if follows_pointer { f.is_pressed = f.is_hovered }
+        }
+        out.push(f)
+    }
+    out
+}
+
+/// Which segment has the ring when Tab comes: the one it was moved to, the chosen one, or the first that is on.
+fn segment_tab_stop<Msg>(mut v: ui.View<Msg>, ids: [ui.Id], live: [bool], selected: Option<u64>) -> u64 {
+    for i in 0..ids.len() { if v.is_focused(ids[i]) { return i } }
+    if selected is .Some(i) && i < ids.len() && live[i] { return i }
+    live.find_index({ is_on => is_on }) ?? 0
+}
+
+/// A control of `size` with a segment from each of `xs`. The arrow keys stay in `group`, and Tab stops at `tab_stop`.
+struct SegmentTrack {
+    group: ui.Id, tab_stop: u64, xs: view Vec<f32>, is_enabled: view Vec<bool>, size: ui.Size, follows_pointer: bool
+}
+
+/// Makes the target button segment `i`.
+fn bind_segment_keys<Msg>(mut v: ui.View<Msg>, t: SegmentTrack, i: u64, send: u64 -> Msg) {
+    if i != t.tab_stop { v.skip_tab() }
+    if !t.is_enabled[i] { return }
+    v.walk_in(t.group)
+    if !t.follows_pointer { return }
+    v.on_drag({ (ev: ui.DragEvent) -> Option<Msg> =>
+        if !(ev.kind is .End) { return .None }
+        let (x, y) = (ev.x - ev.rect.x + t.xs[i], ev.y - ev.rect.y)
+        if !ui.Rect.new(0.0, 0.0, t.size.w, t.size.h).contains(x, y) { return .None }
+        let at = segment_at(t.xs[..], x)
+        if t.is_enabled[at] { .Some(send(at)) } else { .None }
+    })
+}
+
+priv fn segment_at(xs: [f32], x: f32) -> u64 {
+    let at: u64 = 0
+    for k in 0..xs.len() { if x >= xs[k] { at = k } }
+    at
+}

@@ -1,0 +1,33 @@
+/// A line between two parts of a page, plain or with words in it.
+namespace kit
+
+/// Where the words of a divider stand.
+@derive(Copy, Eq) pub enum DividerLabelPosition { Center, Start }
+
+/// The least that is left of the line on both sides of the words.
+priv const MIN_DIVIDER_LINE_WIDTH: f32 = 16.0
+
+/// A hairline across its place.
+pub fn divider<Msg>(mut v: ui.View<Msg>, key: str, p: Palette) {
+    let ink = if p.has_increased_contrast { p.tertiary } else { p.separator }
+    v.rect(key, ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink) }) })
+    v.decorative()
+}
+
+/// `label` in a hairline that is `w` wide: "Today", "or". Words that are too long end in an ellipsis. As a `heading`
+/// of that level, from 1, VoiceOver can jump to it.
+pub fn labelled_divider<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, w: f32, at: DividerLabelPosition, p: Palette, heading: u8 = 0
+) {
+    let font = p.centered(.Subheadline, ui.FACE_MEDIUM)
+    let lines = if at is .Center { 2.0 } else { 1.0 }
+    let room = std.num.max(w - (MIN_DIVIDER_LINE_WIDTH + SPACE_S) * lines, 0.0)
+    let wide = std.num.min(std.f32.ceil(v.measure_text(label, font)), room)
+    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(p.line_height(.Subheadline)), gap: SPACE_S, align: .Center }) { mut v =>
+        if at is .Center { divider(mut v, "before", p) }
+        let look = ui.Style { font, color: .Some(p.secondary) }
+        v.text_box("words", label, .Fixed(wide), .Fixed(p.line_height(.Subheadline)), v.style(look))
+        if heading > 0 { v.describe_heading(heading) }
+        divider(mut v, "after", p)
+    }
+}

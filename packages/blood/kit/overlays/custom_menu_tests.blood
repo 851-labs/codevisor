@@ -1,0 +1,174 @@
+/// The menu that the kit draws, by keyboard and pointer.
+namespace kit.custom_menu_tests
+
+priv enum Msg { Menu(kit.MenuMsg), Did(str) }
+priv struct Page { menu: kit.MenuState = kit.MenuState.new(), did: str = "", more: Vec<str> = [], gone: bool = false }
+
+priv fn items(s: Page) -> ui.Menu<Msg> {
+    let m = ui.Menu.new<Msg>()
+    for name in s.more { m.item(name, .Did(name.clone())) }
+    if s.more.contains("Only") { return move m }
+    m.header("Edit")
+    m.item("Rename", .Did("Rename"))
+    m.key(ui.cmd_shift("r"))
+    m.item("Off", .Did("Off"))
+    m.enabled(false)
+    m.line()
+    m.menu("Move to") { mut m =>
+        m.item("Left", .Did("Left"))
+        m.checked(true)
+        m.menu("More") { mut m => m.item("Far", .Did("Far")) }
+    }
+    m.item("Remove  ⌘K ⌘R", .Did("Remove"))
+    m.destructive()
+    move m
+}
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(false)
+        let list = items(s)
+        v.stack("root", ui.Box { h: .Fill }) { mut v =>
+            v.col("page", ui.Box { h: .Fill, pad: ui.Insets.all(60.0) }) { mut v =>
+                if s.gone { return }
+                kit.button(mut v, "open", "Open", kit.Button { w: 80.0 }, p, .Menu(.Toggle(kit.anchor(v, "open"))))
+            }
+            kit.custom_menu(mut v, "menu", s.menu, list.nodes(), kit.CustomMenuStyle {}, p) { m => .Menu(m) }
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) { answer(mut s, msg.clone(), mut cmds) }
+}
+priv fn answer(mut s: Page, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Did(what) => s.did = move what
+        .Menu(m) => {
+            let list = items(s)
+            let picked = s.menu.on(m, list.nodes(), mut cmds) { m => .Menu(m) }
+            if picked is .Some(id) && list.take(id) is .Some(msg) { cmds.send(move msg) }
+        }
+    }
+}
+
+priv fn page() -> kit.testing.TestWindow<Page, Msg> {
+    let d = kit.testing.TestWindow.open(600.0, 400.0, Page {})
+    assert d.tab_to("Open")
+    d.click("Open")
+    d.draw_frames(4)
+    move d
+}
+priv fn over(mut d: kit.testing.TestWindow<Page, Msg>, name: str) {
+    let r = d.rect_of(name)
+    d.send_input(.Move { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 })
+}
+
+test "Control with J and K moves in a menu, as the arrow keys do" {
+    let d = page()
+    for _ in 0..4 { d.key(.Char { ch: 'j' }, ui.Mods { ctrl: true }) }
+    d.key(.Char { ch: 'k' }, ui.Mods { ctrl: true })
+    d.key(.Enter)
+    d.draw_frames(3)
+    let arrows = page()
+    for _ in 0..4 { arrows.key(.Down) }
+    arrows.key(.Up)
+    arrows.key(.Enter)
+    arrows.draw_frames(3)
+    assert !d.page.did.is_empty() && d.page.did == arrows.page.did
+}
+
+test "The arrow keys skip what is off, and Return chooses and gives the keyboard back" {
+    let d = page()
+    assert d.shows("Rename") && d.shows("Remove")
+    for _ in 0..3 { d.key(.Down) }
+    d.key(.Enter)
+    d.draw_frames(3)
+    assert d.page.did == "Remove" && !d.page.menu.is_open() && d.focused_name().starts_with("Open")
+}
+
+test "Right goes into submenus, Left comes back, and Escape closes them all" {
+    let d = page()
+    d.key(.Down)
+    d.key(.Down)
+    d.key(.Right)
+    d.draw_frames(3)
+    assert d.shows("Left")
+    d.key(.Down)
+    d.key(.Right)
+    d.draw_frames(3)
+    assert d.shows("Far")
+    d.key(.Left)
+    d.draw_frames(3)
+    d.advance_ms(400)
+    assert !d.shows("Far") && d.shows("Left")
+    d.key(.Escape)
+    assert !d.page.menu.is_open() && d.page.did == ""
+}
+
+test "Letters go to the row that starts with them" {
+    let d = page()
+    for letter in ["r", "e", "m"] { d.type_text(letter) }
+    d.key(.Enter)
+    assert d.page.did == "Remove"
+}
+
+test "A submenu opens where the pointer rests, and stays while the pointer moves to it" {
+    let d = page()
+    over(mut d, "Move to")
+    assert !d.shows("More")
+    d.advance_ms(200)
+    assert d.shows("More")
+    let (from, to) = (d.rect_of("Move to"), d.rect_of("More"))
+    // Down and across, over the row under it.
+    let (x, y) = (from.right() - 30.0, from.bottom() - 2.0)
+    d.send_input(.Move { x, y })
+    d.send_input(.Move { x: x + 16.0, y: y + 6.0 })
+    d.draw_frames(2)
+    assert d.shows("More")
+    d.send_input(.Move { x: to.x + 30.0, y: to.y - 12.0 })
+    d.advance_ms(400)
+    d.click("Left")
+    assert d.page.did == "Left"
+}
+
+test "A press elsewhere only closes it, and what is off can't be chosen" {
+    let d = page()
+    d.click("Off")
+    assert d.page.menu.is_open() && d.page.did == ""
+    d.click_at(500.0, 350.0)
+    d.draw_frames(3)
+    assert !d.page.menu.is_open() && d.shows("Open")
+}
+
+test "It opens at a point of a node" {
+    let d = page()
+    d.key(.Escape)
+    d.send_msg(.Menu(.OpenAt { id: ui.key("root").child("page"), x: 300.0, y: 100.0 }))
+    d.draw_frames(4)
+    let r = d.rect_of("Rename")
+    assert r.x >= 300.0 && r.x < 320.0 && r.y > 100.0
+}
+
+test "The highlight stays on its row when the menu changes, and goes with it" {
+    let d = page()
+    for _ in 0..3 { d.key(.Down) }
+    d.page.more = ["New"]
+    d.redraw()
+    d.key(.Enter)
+    assert d.page.did == "Remove"
+    let d = page()
+    d.key(.Down)
+    d.key(.Down)
+    d.key(.Right)
+    d.page.more = ["Only"]
+    d.redraw()
+    d.key(.Enter)
+    d.key(.Right)
+    assert d.page.did == "" && d.page.menu.is_open()
+}
+
+test "It closes when what it hangs on goes away" {
+    let d = page()
+    d.page.gone = true
+    d.redraw()
+    d.draw_frames(3)
+    assert !d.page.menu.is_open()
+}

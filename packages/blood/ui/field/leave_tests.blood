@@ -1,0 +1,155 @@
+/// Text of an input method that isn't finished stays when its field of one line is left, whichever way.
+namespace ui.field_leave_tests
+
+@derive(Eq, Show, Copy)
+priv enum Part { First, Second }
+
+@derive(Eq, Show)
+priv enum Msg { Typed { part: Part, text: str }, Close, Menu, Picked }
+
+/// `kept` is what the first field had when its panel closed.
+priv struct Page { first: str = "ab", second: str = "", open: bool = true, kept: str = "", picked: str = "" }
+
+priv fn draw(s: Page, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { w: .Fixed(480.0), h: .Fixed(120.0) }) { mut v =>
+        if s.open {
+            let spec = ui.FieldSpec { w: .Fixed(300.0), h: .Fixed(28.0), ..ui.FieldSpec {} }
+            v.field("first", "First", s.first, spec) { move t => .Typed { part: .First, text: move t } }
+            v.field("second", "Second", s.second, spec) { move t => .Typed { part: .Second, text: move t } }
+        }
+        v.button_box("close", "Close", .Fixed(80.0), .Fixed(24.0), ui.StyleId.none(), .Close)
+    }
+}
+
+priv fn on(mut s: Page, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move m {
+        .Typed { part, text } => if part is .First { s.first = move text } else { s.second = move text }
+        .Close => { s.kept = s.first.clone(); s.open = false }
+        .Menu => {
+            let menu = ui.Menu.new<Msg>()
+            menu.item("Pick", .Picked)
+            cmds.context_menu(move menu)
+        }
+        .Picked => s.picked = s.first.clone()
+    }
+    cmds
+}
+
+priv fn id(key: str) -> ui.Id { ui.key("root").child(key) }
+
+priv struct Rig { page: Page, scene: ui.Scene<Msg>, window: ui.Window }
+
+/// The first field with "ab" and the unfinished "にほ" after it.
+priv fn composing() -> Rig needs { ui.WindowHost } {
+    let scene = ui.Scene.open<Msg>(64u64, 480.0, 120.0)
+    scene.prefer(.Instant)
+    let window = ui.Window.open(480.0, 120.0, "field-leave", .Dark, .Headless {})
+    let r = Rig { page: Page {}, scene: move scene, window: move window }
+    r.step()
+    r.send(.Focus { id: id("first") })
+    r.send(.Key { key: .End })
+    r.send(.Preedit { text: "にほ", cursor_start: 6, cursor_end: 6 })
+    assert r.page.first == "ab" && r.scene.eph.preedit is .Some(_)
+    r
+}
+
+priv fn Rig.step(mut r: Rig) needs { ui.WindowHost } { let _ = r.scene.step_host_with(r.page, mut r.window, draw) }
+
+priv fn Rig.send(mut r: Rig, move i: ui.Input) needs { ui.WindowHost } {
+    r.scene.input_with(mut r.page, i, draw, on)
+    r.step()
+}
+
+/// A press and its release on `key`, `x` points from its left edge.
+priv fn Rig.click(mut r: Rig, key: str, x: f32) needs { ui.WindowHost } {
+    let at = r.scene.rect_of(id(key)) ?? ui.Rect.zero()
+    r.send(.Down { x: at.x + x, y: at.y + 10.0 })
+    r.send(.Up { x: at.x + x, y: at.y + 10.0 })
+}
+
+/// The text went in once, and the input method heard that it has to forget it.
+priv fn Rig.kept(r: Rig) -> bool { r.page.first == "abにほ" && r.scene.eph.preedit is .None }
+
+@tag("live") test "a click in the same field keeps the unfinished text and puts the caret where it was pressed" {
+    provide { ui.WindowHost } {
+        let r = composing()
+        defer r.window.close()
+        r.click("first", 1.0)
+        assert r.kept() && r.scene.eph.caret is .Some(c) && c.at == 0
+        r.send(.Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } })
+        assert r.page.first == "ab"
+        let q = composing()
+        defer q.window.close()
+        q.click("first", 290.0)
+        assert q.kept() && q.scene.eph.caret is .Some(c) && c.at == 8
+    }
+}
+
+@tag("live") test "a click on another field, Tab, Return and VoiceOver keep the unfinished text" {
+    provide { ui.WindowHost } {
+        let ways: [ui.Input; 4] = [
+            .Key { key: .Tab }, .Key { key: .Enter }, .Focus { id: id("second") }, .Activate { id: id("second") }
+        ]
+        for way in ways {
+            let r = composing()
+            defer r.window.close()
+            r.send(way.clone())
+            assert r.kept() && r.page.second == ""
+        }
+        let r = composing()
+        defer r.window.close()
+        r.click("second", 5.0)
+        assert r.kept() && r.scene.eph.focus == id("second")
+        r.send(.Commit { text: "x" })
+        assert r.page.first == "abにほ" && r.page.second == "x"
+    }
+}
+
+@tag("live") test "what closes the panel of a field finds the unfinished text in it" {
+    provide { ui.WindowHost } {
+        let r = composing()
+        defer r.window.close()
+        r.click("close", 5.0)
+        assert !r.page.open && r.page.kept == "abにほ"
+    }
+}
+
+@tag("live") test "a window that is left keeps the unfinished text of its field" {
+    provide { ui.WindowHost } {
+        let r = composing()
+        defer r.window.close()
+        let ev = ui.engine.HostEvent { kind: ui.engine.EV_BLUR, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+        let _ = ui.engine.dispatch_host_event_with(ev, mut r.scene, mut r.page, draw, on)
+        assert r.kept()
+        r.step()
+        assert r.kept()
+    }
+}
+
+@tag("live") test "a command from a menu finds the unfinished text in the field" {
+    provide { ui.WindowHost } {
+        let r = composing()
+        defer r.window.close()
+        ui.dispatch_with(mut r.scene, mut r.page, .Menu, draw, on)
+        r.step()
+        let answer = ui.engine.HostEvent {
+            kind: ui.engine.EV_MENU, mods: ui.engine.ANSWER_POPUP, a: 1, b: r.scene.menus.popup_token.to_i32(), t_ns: 0u64
+        }
+        let _ = ui.engine.dispatch_host_event_with(answer, mut r.scene, mut r.page, draw, on)
+        assert r.page.picked == "abにほ" && r.kept()
+    }
+}
+
+@tag("live") test "moving the pointer and time leave the input method alone" {
+    provide { ui.WindowHost } {
+        let r = composing()
+        defer r.window.close()
+        r.send(.Move { x: 20.0, y: 40.0 })
+        r.send(.Tick { now_ns: 900_000_000 })
+        r.send(.Focus { id: id("first") })
+        assert r.page.first == "ab" && r.scene.eph.preedit is .Some(_)
+        r.send(.Preedit { text: "日本", cursor_start: 6, cursor_end: 6 })
+        r.send(.Commit { text: "日本", composed: true })
+        assert r.page.first == "ab日本"
+    }
+}

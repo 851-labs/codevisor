@@ -1,0 +1,223 @@
+/// Scroll views that look and move like `NSScrollView`: `kit.scroll.area`.
+///
+/// Scrollers float over the content and fade, widen under the pointer, and can be dragged and
+/// clicked. With a mouse, or when the Mac always shows scroll bars, they take room of their own.
+/// The engine moves all of it, so nothing here runs while the content scrolls.
+namespace kit.scroll
+
+@derive(Copy, Eq) pub enum Axes { Vertical, Horizontal, Both }
+
+/// `Opaque` content covers the window's background, as a transcript does. `Clear` content lies on a
+/// sidebar or inspector material, which has to show through.
+@derive(Copy, Eq) pub enum EdgeEffect { None, Opaque, Clear }
+
+@derive(Copy)
+pub struct ScrollAreaStyle {
+    pub axes: Axes = .Vertical
+    /// Space around the content inside the view.
+    pub pad: ui.Insets = ui.Insets.zero()
+    pub gap: f32 = 0.0
+    /// Bars that float over the top and the bottom of the content. The content starts and ends
+    /// clear of them, scrolls under them, and the scroller stays between them.
+    pub top_bar_height: f32 = 0.0
+    pub bottom_bar_height: f32 = 0.0
+    /// Blurs and dims the content under those bars, and ends in a hairline. What is on such a bar has
+    /// to come after the area, or it is blurred too.
+    pub edge: EdgeEffect = .None
+    /// The width over which content that goes on past the right side fades out. It gets transparent, so what is under
+    /// the area shows there.
+    pub fade_right: f32 = 0.0
+    /// The same on the left, once content has gone past that side.
+    pub fade_left: f32 = 0.0
+    /// How round the corners are that cut off the content, for an area in a capsule.
+    pub clip_radius: f32 = 0.0
+    /// No scrollers, also when the Mac always shows them: for a row of tabs, which has no room for one.
+    pub hides_scrollers: bool = false
+}
+
+/// What lies under a bar: the blur of the content with some of the color `ground` it is on, or with Reduce
+/// Transparency only that color. It fades out over its last `fade` points, if any.
+@budget(max_heap_allocs: 0)
+priv fn blur_style(p: kit.Palette, tint: ui.Color, ground: ui.Color, at: ui.BarSide, fade: f32) -> ui.Style {
+    if p.reduce_transparency { return ui.Style { bg: .Some(ground) } }
+    ui.Style { bg: .Some(tint), frost: 1.0, veil: .Bar { dark: p.dark, at, fade } }
+}
+@budget(max_heap_allocs: 0)
+priv fn bar_side(top: bool) -> ui.BarSide { if top { .Top } else { .Bottom } }
+@budget(max_heap_allocs: 0)
+priv fn page_bar_style(
+    p: kit.Palette, at: ui.BarSide
+) -> ui.Style { blur_style(p, p.scroll_edge, p.content_background, at, 0.0)
+}
+@budget(max_heap_allocs: 0)
+priv fn pane_bar_style(p: kit.Palette, top: bool, fade: f32) -> ui.Style {
+    blur_style(p, kit.scroll_edge_tint(p.sidebar_background, p.dark), p.sidebar_background, bar_side(top), fade)
+}
+@budget(max_heap_allocs: 0)
+priv fn bar_style(p: kit.Palette, e: EdgeEffect, top: bool) -> ui.Style {
+    if e is .Opaque { page_bar_style(p, bar_side(top)) } else { pane_bar_style(p, top, 0.0) }
+}
+
+/// The key of the scroll view inside an area, for `Cmds.scroll`.
+pub fn content_id(area: ui.Id) -> ui.Id { area.child("view").child("content") }
+
+/// A scroll view as big as `size` says. `body` declares what scrolls. With `.Horizontal` or `.Both`,
+/// give the content a `.Fixed` width.
+@inline
+pub fn area<Msg>(
+    mut v: ui.View<Msg>, key: str, p: kit.Palette, size: ui.Box, spec: ScrollAreaStyle, body: (mut ui.View<Msg>) -> (),
+) {
+    let g = open_area(mut v, key, size, spec)
+    body(mut v)
+    close_area(mut v, move g, p, spec)
+}
+
+/// What `open_area` opened. A helper that takes a body of its own needs the two halves.
+struct OpenArea { outer: ui.Group, view: ui.Group, inner: ui.Group, right: f32, under: f32 }
+
+fn open_area<Msg>(mut v: ui.View<Msg>, key: str, size: ui.Box, spec: ScrollAreaStyle) -> OpenArea {
+    let outer = v.open_stack(key, size)
+    let room: f32 = if v.scrollers_take_room && !spec.hides_scrollers { ui.engine.BAR_ZONE } else { 0.0 }
+    let right: f32 = if spec.axes is .Horizontal { 0.0 } else { room }
+    let under: f32 = if spec.axes is .Vertical { 0.0 } else { room }
+    let pad = ui.Insets {
+        left: spec.pad.left, top: spec.pad.top + spec.top_bar_height
+        right: spec.pad.right, bottom: spec.pad.bottom + spec.bottom_bar_height
+    }
+    let h: ui.Sizing = if size.h is .Hug { .Hug } else { .Fill }
+    let view = v.open_col("view", ui.Box { w: .Fill, h, pad: ui.Insets { right, bottom: under } })
+    let clip = v.style(ui.Style { radius: spec.clip_radius, squircle: false })
+    let inner = v.open_scroll("content", ui.Box { w: .Fill, h, max_h: size.max_h, gap: spec.gap, pad, style: clip })
+    OpenArea { outer: move outer, view: move view, inner: move inner, right, under }
+}
+
+fn close_area<Msg>(mut v: ui.View<Msg>, move g: OpenArea, p: kit.Palette, spec: ScrollAreaStyle) {
+    let OpenArea { outer, view, inner, right, under } = move g
+    v.end(move inner)
+    v.end(move view)
+    draw_overlays(mut v, p, spec, right, under)
+    v.end(move outer)
+}
+
+/// The edges and the scrollers over the content.
+priv fn draw_overlays<Msg>(mut v: ui.View<Msg>, p: kit.Palette, spec: ScrollAreaStyle, right: f32, under: f32) {
+    if !(spec.edge is .None) {
+        let (top, bottom) = (bar_style(p, spec.edge, true), bar_style(p, spec.edge, false))
+        if spec.top_bar_height > 0.0 {
+            draw_edge_effect(mut v, ui.engine.EDGE_TOP_KEY, spec.top_bar_height, top, p, true, 0.0)
+        }
+        if spec.bottom_bar_height > 0.0 {
+            draw_edge_effect(mut v, ui.engine.EDGE_BOTTOM_KEY, spec.bottom_bar_height, bottom, p, false, 0.0)
+        }
+    }
+    // Nothing of these shows. The engine fades the content over their widths where it goes on past that side.
+    for (key, w) in [(ui.engine.EDGE_LEFT_KEY, spec.fade_left), (ui.engine.EDGE_RIGHT_KEY, spec.fade_right)] {
+        if w > 0.0 { v.rect(key, ui.Box { w: .Fixed(w), style: v.style(ui.Style { blocks_input: false }) }) }
+    }
+    // Two scrollers leave each other the corner.
+    let both: f32 = if spec.axes is .Both { ui.engine.BAR_ZONE } else { 0.0 }
+    if !(spec.axes is .Horizontal) {
+        let bottom = spec.bottom_bar_height + std.num.max(under, both)
+        scroller(mut v, p, spec, true, ui.Insets { top: spec.top_bar_height, bottom })
+    }
+    if !(spec.axes is .Vertical) {
+        scroller(mut v, p, spec, false, ui.Insets { right: std.num.max(right, both), bottom: spec.bottom_bar_height })
+    }
+}
+
+/// How far something scrolls under a bar until its edge shows all of itself.
+pub const EDGE_FADE_IN_DISTANCE: f32 = 16.0
+/// The soft edge under a bar `h` tall, for a list that scrolls itself and has `above` points out of sight there.
+/// What is on the bar has to be on the overlay, as in an `area`. `hover` is that of `bar_hover`.
+pub fn top_edge_effect<Msg>(
+    mut v: ui.View<Msg>, key: str, h: f32, above: f32, p: kit.Palette, hover: f32 = 0.0
+) {
+    let shown = edge_opacity(above, hover)
+    if shown <= 0.0 { return }
+    draw_edge_effect(mut v, key, h, page_bar_style(p, .Top), p, true, shown)
+}
+/// Lies between a page that goes on under bars `h` tall and what is on those bars. It stops clicks and wheels, which
+/// would reach the page, and moves the window as a title bar does. Nothing of it shows: the page draws the blur.
+pub fn cover<Msg>(mut v: ui.View<Msg>, key: str, h: f32) {
+    v.rect(key, ui.Box { h: .Fixed(h), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+    v.on_input({ (move e) -> ui.Reply<Msg> => match e.kind { .Down { .. } | .Wheel { .. } => .Take, _ => .Pass } })
+    v.moves_window()
+    v.skip_tab()
+    v.keep_focus()
+    v.decorative()
+}
+/// The same on the material of a pane, which keeps its own color. `line` ends it with the hairline.
+/// Otherwise it fades out.
+pub fn pane_edge_effect<Msg>(
+    mut v: ui.View<Msg>, key: str, h: f32, above: f32, p: kit.Palette, line: bool, hover: f32 = 0.0
+) {
+    let shown = edge_opacity(above, hover)
+    if shown <= 0.0 { return }
+    if line {
+        draw_edge_effect(mut v, key, h, pane_bar_style(p, true, 0.0), p, true, shown)
+        return
+    }
+    let g = v.open_col(key, ui.Box { h: .Fill, style: v.style(ui.Style { opacity: shown }) })
+    // It fades into the content bit by bit, so no row is cut in two.
+    v.rect("blur", ui.Box { h: .Fixed(h), style: v.style(pane_bar_style(p, true, EDGE_FADE_HEIGHT)) })
+    v.end(move g)
+}
+/// The same along the left of a list, `w` wide, for content that is scrolled sideways by `across`.
+pub fn left_edge_effect<Msg>(mut v: ui.View<Msg>, key: str, w: f32, across: f32, p: kit.Palette) {
+    let shown = std.f32.smoothstep(0.0, EDGE_FADE_IN_DISTANCE, across)
+    if shown <= 0.0 { return }
+    let g = v.open_row(key, ui.Box { h: .Fill, style: v.style(ui.Style { opacity: shown }) })
+    v.rect("blur", ui.Box { w: .Fixed(w), h: .Fill, style: v.style(page_bar_style(p, .Left)) })
+    v.rect("line", ui.Box { w: .Fixed(0.5), h: .Fill, style: v.style(ui.Style { bg: .Some(edge_color(p)) }) })
+    v.end(move g)
+}
+/// How far above its end the blur of a pane begins to fade.
+priv const EDGE_FADE_HEIGHT: f32 = 16.0
+
+/// The hairline that ends a bar.
+@budget(max_heap_allocs: 0)
+priv fn edge_color(p: kit.Palette) -> ui.Color {
+    p.ink(if p.has_increased_contrast { 0.65 } else if p.dark { 0.07 } else { 0.1 })
+}
+/// The blur under a bar and the hairline past it. The engine shows both once content is under them.
+priv fn draw_edge_effect<Msg>(
+    mut v: ui.View<Msg>, key: str, h: f32, under: ui.Style, p: kit.Palette, top: bool, shown: f32
+) {
+    let hidden = v.style(ui.Style { opacity: shown })
+    let line = edge_color(p)
+    let g = v.open_col(key, ui.Box { h: .Fill, justify: if top { .Start } else { .End }, style: hidden })
+    if !top { v.rect("line", ui.Box { h: .Fixed(0.5), style: v.style(ui.Style { bg: .Some(line) }) }) }
+    v.rect("blur", ui.Box { h: .Fixed(h), style: v.style(under) })
+    if top { v.rect("line", ui.Box { h: .Fixed(0.5), style: v.style(ui.Style { bg: .Some(line) }) }) }
+    v.end(move g)
+}
+
+/// NSScroller's own colors on macOS 27.
+@budget(max_heap_allocs: 0)
+pub fn track_color(p: kit.Palette) -> ui.Color { p.ink(0.047) }
+/// For a scroller of your own, with `track_color` under it.
+@budget(max_heap_allocs: 0)
+pub fn thumb_color(p: kit.Palette) -> ui.Color { p.ink(if p.dark { 0.549 } else { 0.498 }) }
+
+/// The strip along an edge with a track and a thumb. The engine places both and shows them.
+priv fn scroller<Msg>(mut v: ui.View<Msg>, p: kit.Palette, spec: ScrollAreaStyle, is_vertical: bool, clear: ui.Insets) {
+    // The engine scrolls a view sideways only if it has a scroller for that. A hidden one has no size.
+    let (track, thumb) = if spec.hides_scrollers {
+        (ui.Color.clear(), ui.Color.clear())
+    } else { (track_color(p), thumb_color(p)) }
+    let track = v.style(ui.Style { radius: p.clamped_radius(5.5), opacity: 0.0, bg: .Some(track) })
+    let thumb = v.style(ui.Style { radius: p.clamped_radius(5.5), opacity: 0.0, bg: .Some(thumb) })
+    let z = if spec.hides_scrollers { 0.0 } else { ui.engine.BAR_ZONE }
+    let bar = if is_vertical {
+        v.open_row(ui.engine.BAR_Y_KEY, ui.Box { h: .Fill, justify: .End, pad: clear })
+    } else {
+        v.open_col(ui.engine.BAR_X_KEY, ui.Box { h: .Fill, justify: .End, pad: clear })
+    }
+    let zone = v.open_stack(
+        "zone", if is_vertical { ui.Box { w: .Fixed(z), h: .Fill } } else { ui.Box { h: .Fixed(z) } }
+    )
+    v.rect("track", ui.Box { w: .Fixed(1.0), h: .Fixed(1.0), style: track })
+    v.rect("knob", ui.Box { w: .Fixed(1.0), h: .Fixed(1.0), style: thumb })
+    v.end(move zone)
+    v.end(move bar)
+}

@@ -1,0 +1,815 @@
+/// A menu that the kit draws itself, with submenus, symbols, shortcuts and check marks. It takes the same `ui.Menu` as
+/// the Mac's own menus. Use those where a Mac app has one, and this one inside a view that has a look of its own.
+///
+/// ```blood
+/// // at the end of the window's root, in every draw
+/// kit.custom_menu(mut v, "actions", s.menu, actions(s).nodes(), kit.CustomMenuStyle {}, p) { m => .Menu(m) }
+/// // and in `on`
+/// .Menu(m) => {
+///     let menu = actions(s)
+///     if s.menu.on(m, menu.nodes(), mut cmds, { m => .Menu(m) }) is .Some(id) && menu.take(id) is .Some(msg) { … }
+/// }
+/// ```
+///
+/// A button opens it with `.Toggle(kit.anchor(v, "its key"))`, and a right click with `.OpenAt`. What macOS carries
+/// out itself, `ui.Menu.standard`, doesn't show in it.
+///
+/// `on` also gives the id of a submenu of `ui.Menu.later` when it opens. The menu stays open then, and shows what its
+/// owner has put into it by the next draw.
+namespace kit
+
+@derive(Copy, Eq) pub enum MenuMsg {
+    /// Opens under this node, or closes.
+    Toggle(ui.Id)
+    /// Opens at a point of this node, from its top left.
+    OpenAt { id: ui.Id, x: f32, y: f32 }
+    /// Opens on the press of this node, as a pop-up button does: the row with the number `row` lies over it, with its
+    /// title on the text that starts `lead` points into the node. Without such a row the menu opens under it.
+    OpenOver { id: ui.Id, lead: f32, row: u32 }
+    /// `down` is how far under the top of the first panel the row belongs that lies over the node. `x` and `y` are
+    /// where the pointer is.
+    Shown { back: ui.Id, layer: ui.Id, down: Option<f32>, x: f32, y: f32 }
+    /// The button of the mouse came up over a node, or beside all of them.
+    Release(Option<(u64, u64)>)
+    Dismiss
+    /// To the next or the last row that can be chosen.
+    Move(i32)
+    First, Last
+    /// Into the submenu and back out.
+    OpenSubmenu, CloseSubmenu
+    Choose
+    /// A click on a node. `name` tells whether it is still the one that was drawn there.
+    Click { node: u64, name: u64 }
+    /// The pointer is over a node, at a place in the window. `next` is the submenu open beside its panel.
+    Hover { level: u64, node: u64, name: u64, x: f32, y: f32, next: Option<ui.Rect> }
+    /// The time is up that began with this turn.
+    SubmenuDelay(u64)
+    Type(u32)
+}
+
+/// Where it is open.
+@derive(Copy, Eq) priv enum MenuAnchor {
+    Closed, Under(ui.Id), At { id: ui.Id, x: f32, y: f32 }, Over { id: ui.Id, lead: f32, row: u32 }
+}
+
+pub struct MenuState {
+    priv place: MenuAnchor = .Closed
+    /// Who had the keyboard before, and the layer that has it now. None before it is on screen.
+    priv return_focus: ui.Id = ui.Id.none()
+    priv layer: ui.Id = ui.Id.none()
+    /// The menu that `open_path`, `highlighted` and `pending_submenu` count in. Its owner can have another one by now.
+    priv nodes: Vec<ui.MenuNode> = []
+    /// The nodes whose submenus are open, from the outside in.
+    priv open_path: Vec<u64> = []
+    /// The highlighted node of the innermost one.
+    priv highlighted: Option<u64> = .None
+    /// The node that the pointer waits on, to open it or to go there.
+    priv pending_submenu: Option<(u64, u64)> = .None
+    /// Where the pointer was last on the row of an open submenu.
+    priv from_x: f32 = 0.0
+    priv from_y: f32 = 0.0
+    priv generation: u64 = 0
+    /// The press that opened it goes on, and a release chooses once the pointer has moved from where it was.
+    priv is_press_drag: bool = false
+    priv first_x: f32 = 0.0
+    priv first_y: f32 = 0.0
+    priv moved: bool = false
+    /// The first letters of a row, as far as they are typed.
+    priv typed: str = ""
+}
+/// A closed one. One is enough for all menus that are never open together.
+pub fn MenuState.new() -> MenuState { MenuState {} }
+/// Whether it is on screen, to keep the look of a pressed button under it.
+pub fn MenuState.is_open(s: MenuState) -> bool { !(s.place is .Closed) }
+/// Whether it belongs to this node.
+pub fn MenuState.is_open_at(s: MenuState, id: ui.Id) -> bool { s.is_open() && s.anchor() == id }
+
+pub struct CustomMenuStyle {
+    /// What VoiceOver calls it.
+    pub name: str = "Menu"
+    pub placement: Placement = Placement {}
+    /// A menu of the Mac is as wide as what is in it, up to the edges of the screen, and so is this one in its window.
+    pub min_w: f32 = 0.0
+    pub max_w: f32 = 10000.0
+    /// The bar over the window's content.
+    pub top_inset: f32 = TOOLBAR_HEIGHT
+}
+
+/// How long the pointer rests on a row before its submenu opens, and how long it may take on its way to one.
+priv const SUBMENU_DELAY_MS: i64 = 120
+priv const SUBMENU_AIM_MS: i64 = 250
+/// A hand that only clicks can slip this far.
+priv const MENU_CLICK_SLOP: f32 = 4.0
+/// The letters of a name belong together for so long.
+priv const MENU_TYPE_AHEAD_TIMEOUT_MS: i64 = 800
+
+// The nodes, which come one after the other with the submenus between them
+
+/// The rows of the submenu that `node` opens, or of the menu itself.
+priv fn menu_rows(nodes: [ui.MenuNode], node: Option<u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let i: u64 = if node is .Some(at) { at + 1 } else { 0 }
+    let depth: u64 = 0
+    while i < nodes.len() {
+        match nodes[i] {
+            .SubmenuStart { .. } => {
+                if depth == 0 { out.push(i) }
+                depth += 1
+            }
+            .SubmenuEnd => {
+                if depth == 0 { return out }
+                depth -= 1
+            }
+            .Standard { .. } => {}
+            _ => if depth == 0 { out.push(i) }
+        }
+        i += 1
+    }
+    out
+}
+
+/// The node with the number that `ui.Menu.take` knows it by.
+@budget(max_heap_allocs: 0)
+priv fn node_of(nodes: [ui.MenuNode], id: u32) -> Option<u64> {
+    if id == 0 { return .None }
+    for i in 0..nodes.len() {
+        match nodes[i] {
+            .Item { id: own, .. } | .SubmenuStart { later: own, .. } => if own == id { return .Some(i) }
+            _ => {}
+        }
+    }
+    .None
+}
+
+/// The submenus around `node`, from the outside in.
+priv fn menu_path(nodes: [ui.MenuNode], node: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..node {
+        if nodes[i] is .SubmenuStart { .. } { out.push(i) }
+        if nodes[i] is .SubmenuEnd { let _ = out.pop() ?? 0 }
+    }
+    out
+}
+
+priv fn is_selectable(node: ui.MenuNode) -> bool {
+    match node { .Item { enabled, .. } => enabled, .SubmenuStart { .. } => true, _ => false }
+}
+priv fn menu_label(node: ui.MenuNode) -> str {
+    match node {
+        .Item { label, .. } => split_tooltip(label).0
+        .SubmenuStart { label, .. } | .Header { label } => label.clone()
+        _ => ""
+    }
+}
+/// As a menu of the Mac writes it: "⇧⌘D".
+priv fn menu_shortcut_of(node: ui.MenuNode) -> str {
+    let .Item { label, chord, .. } = node else { return "" }
+    if chord is .Some(c) { chord_label(c) } else { split_tooltip(label).1 }
+}
+priv fn chord_label(c: ui.KeyChord) -> str {
+    let mods = ui.Mods {
+        shift: has_mod(c, ui.tokens.MOD_SHIFT), opt: has_mod(c, ui.tokens.MOD_ALT)
+        ctrl: has_mod(c, ui.tokens.MOD_CTRL), cmd: has_mod(c, ui.tokens.MOD_SUPER)
+    }
+    for key in NAMED_KEYS {
+        if ui.KeyChord.from_key_in(key, mods) == .Some(c) { return Chord { key, mods }.label() }
+    }
+    Chord { key: .Char { ch: c.key_code }, mods }.label()
+}
+priv fn has_mod(c: ui.KeyChord, mod: u8) -> bool { c.mods & mod.to_u16() != 0 }
+priv const NAMED_KEYS: [ui.KeyIn; 15] = [
+    .Enter, .Tab, .Escape, .Space, .Backspace, .Delete, .Up, .Down, .Left, .Right, .Home, .End, .PageUp, .PageDown
+    .Insert
+]
+
+// What happens
+
+/// The id of what was chosen, for `ui.Menu.take`. The menu has closed by then, or it is open and a submenu of
+/// `ui.Menu.later` has opened.
+pub fn MenuState.on<Msg>(
+    mut s: MenuState, m: MenuMsg, nodes: [ui.MenuNode], mut c: ui.Cmds<Msg>, send: MenuMsg -> Msg
+) -> Option<u32> {
+    s.remap(nodes)
+    let was = s.inner()
+    let chosen = s.handle_msg(m, nodes, mut c, send)
+    if chosen is .Some(_) { return chosen }
+    let .Some(now) = s.inner() else { return .None }
+    if was != .Some(now) && nodes[now] is .SubmenuStart { later, .. } && later != 0 { return .Some(later) }
+    .None
+}
+/// The node of the innermost submenu that is open.
+priv fn MenuState.inner(s: MenuState) -> Option<u64> {
+    if s.open_path.is_empty() { .None } else { .Some(s.open_path[s.open_path.len() - 1]) }
+}
+priv fn MenuState.handle_msg<Msg>(
+    mut s: MenuState, m: MenuMsg, nodes: [ui.MenuNode], mut c: ui.Cmds<Msg>, send: MenuMsg -> Msg
+) -> Option<u32> {
+    let ms: i64 = 0
+    match m {
+        .Toggle(id) => {
+            if s.is_open() { s.close(mut c) } else { s = MenuState { place: .Under(id), generation: s.generation } }
+        }
+        .OpenAt { id, x, y } => { s = MenuState { place: .At { id, x, y }, generation: s.generation } }
+        .OpenOver { id, lead, row } => {
+            s = MenuState { place: .Over {
+                id, lead, row
+            }, highlighted: node_of(nodes, row), generation: s.generation, is_press_drag: true }
+            s.nodes = [n.clone() for n in nodes]
+            // The press goes on in the menu.
+            c.revoke(id)
+        }
+        .Shown { back, layer, down, x, y } => {
+            if !s.layer.is_none() { return .None }
+            s.return_focus = back
+            s.layer = layer
+            s.first_x = x
+            s.first_y = y
+            c.focus(layer.child("keys"))
+            if down is .Some(below) && s.highlighted is .Some(at) {
+                c.scroll(menu_list_id(layer, 0), .Node { node: menu_row_id(layer, 0, at), below }, false)
+            }
+        }
+        .Release(over) => {
+            let chooses = s.is_press_drag && s.moved
+            s.is_press_drag = false
+            if chooses && over is .Some((node, name)) { return s.handle_msg(.Click { node, name }, nodes, mut c, send) }
+        }
+        .Dismiss => s.close(mut c)
+        .Move(by) => s.move_highlight(by, nodes, mut c)
+        .First => { s.highlighted = .None; s.move_highlight(1, nodes, mut c) }
+        .Last => { s.highlighted = .None; s.move_highlight(-1, nodes, mut c) }
+        .OpenSubmenu => s.open_submenu(nodes, mut c)
+        .CloseSubmenu => if !s.open_path.is_empty() {
+            s.highlighted = .Some(s.open_path.pop() ?? 0)
+            s.reveal_highlight(nodes, mut c)
+        }
+        .Choose => {
+            let .Some(at) = s.highlighted else { return .None }
+            if nodes[at] is .SubmenuStart { .. } { s.open_submenu(nodes, mut c) } else {
+                return s.choose(at, nodes, mut c)
+            }
+        }
+        .Click { node, name } => {
+            if !s.is_open() || !is_same_node(nodes, node, name) { return .None }
+            if !(nodes[node] is .SubmenuStart { .. }) { return s.choose(node, nodes, mut c) }
+            s.open_path = menu_path(nodes, node)
+            s.open_path.push(node)
+            s.highlighted = .None
+            s.pending_submenu = .None
+        }
+        .Hover { level, node, name, x, y, next } => {
+            if !is_same_node(nodes, node, name) { return .None }
+            if (x - s.first_x).abs() + (y - s.first_y).abs() > MENU_CLICK_SLOP { s.moved = true }
+            let open = level < s.open_path.len()
+            if open && s.open_path[level] == node {
+                s.open_path.truncate(level + 1)
+                s.highlighted = .None
+                s.pending_submenu = .None
+                s.from_x = x
+                s.from_y = y
+            } else if open && next is .Some(r) && is_heading_to_submenu((s.from_x, s.from_y), (x, y), r) {
+                ms = s.start_submenu_delay(level, node, SUBMENU_AIM_MS)
+            } else { ms = s.hover(level, node, nodes) }
+        }
+        .SubmenuDelay(turn) => {
+            if turn != s.generation { return .None }
+            s.typed = ""
+            let .Some((level, node)) = s.pending_submenu else { return .None }
+            s.pending_submenu = .None
+            if s.open_path.len() == level && s.highlighted == .Some(node) {
+                s.open_path.push(node)
+                s.highlighted = .None
+            } else { ms = s.hover(level, node, nodes) }
+        }
+        .Type(ch) => {
+            s.typed.push(std.text.from_scalar(ch))
+            s.type_ahead(nodes, mut c)
+            s.generation += 1
+            s.pending_submenu = .None
+            ms = MENU_TYPE_AHEAD_TIMEOUT_MS
+        }
+    }
+    // The same clock forgets what was typed and does what the pointer waits for.
+    if ms > 0 { c.after(std.time.millis(ms), send(.SubmenuDelay(s.generation))) }
+    .None
+}
+
+priv fn MenuState.close<Msg>(mut s: MenuState, mut c: ui.Cmds<Msg>) {
+    if !s.return_focus.is_none() { c.focus_back(s.return_focus) }
+    s = MenuState { generation: s.generation + 1 }
+}
+
+priv fn MenuState.choose<Msg>(mut s: MenuState, node: u64, nodes: [ui.MenuNode], mut c: ui.Cmds<Msg>) -> Option<u32> {
+    let .Item { id, enabled, .. } = nodes[node] else { return .None }
+    if !enabled { return .None }
+    s.close(mut c)
+    .Some(id)
+}
+
+/// Whether what was drawn as `node` is still there. `name` is the hash of its label.
+priv fn is_same_node(nodes: [ui.MenuNode], node: u64, name: u64) -> bool {
+    node < nodes.len() && menu_label(nodes[node]).hash() == name
+}
+
+/// Finds the highlight and the open submenus again after the owner changed the menu. What is gone is let go.
+priv fn MenuState.remap(mut s: MenuState, nodes: [ui.MenuNode]) {
+    if s.nodes[..] == nodes { return }
+    let path: Vec<u64> = []
+    let whole = true
+    for i in s.open_path {
+        let to = moved(s.nodes, nodes, i)
+        if to is .Some(at) { path.push(at) } else { whole = false; break }
+    }
+    s.open_path = move path
+    s.highlighted = if whole && s.highlighted is .Some(i) { moved(s.nodes, nodes, i) } else { .None }
+    s.pending_submenu = if whole && s.pending_submenu is .Some((level, i)) {
+        let to = moved(s.nodes, nodes, i)
+        if to is .Some(at) { .Some((level, at)) } else { .None }
+    } else { .None }
+    s.nodes = [n.clone() for n in nodes]
+}
+
+/// Where the node `i` of `old` is in `now`: the same name in the same submenu.
+priv fn moved(old: [ui.MenuNode], now: [ui.MenuNode], i: u64) -> Option<u64> {
+    let way = menu_path(old, i)
+    way.push(i)
+    let from: Option<u64> = .None
+    let to: Option<u64> = .None
+    for step in way {
+        let label = menu_label(old[step])
+        let nth = menu_rows(old, from).count({ k => k < step && menu_label(old[k]) == label })
+        let same = menu_rows(now, to).filter({ k => menu_label(now[k]) == label })
+        if nth >= same.len() { return .None }
+        let opens = old[step] is .SubmenuStart { .. }
+        let found = same[nth]
+        if (now[found] is .SubmenuStart { .. }) != opens { return .None }
+        from = .Some(step)
+        to = .Some(found)
+    }
+    to
+}
+
+/// The rows of the innermost menu that can be chosen.
+priv fn MenuState.choices(s: MenuState, nodes: [ui.MenuNode]) -> Vec<u64> {
+    let inner: Option<u64> = if s.open_path.is_empty() { .None } else { .Some(s.open_path[s.open_path.len() - 1]) }
+    [i for i in menu_rows(nodes, inner) if is_selectable(nodes[i])]
+}
+
+priv fn MenuState.move_highlight<Msg>(mut s: MenuState, by: i32, nodes: [ui.MenuNode], mut c: ui.Cmds<Msg>) {
+    let all = s.choices(nodes)
+    if all.is_empty() { return }
+    let now: Option<u64> = if s.highlighted is .Some(at) { all.find_index { i => i == at } } else { .None }
+    let to: u64 = if now is .Some(i) { wrap_index(i, by, all.len()) } else if by > 0 { 0 } else { all.len() - 1 }
+    s.highlighted = .Some(all[to])
+    s.pending_submenu = .None
+    s.reveal_highlight(nodes, mut c)
+}
+
+/// Opens the submenu that is highlighted, or goes into the one the pointer opened.
+priv fn MenuState.open_submenu<Msg>(mut s: MenuState, nodes: [ui.MenuNode], mut c: ui.Cmds<Msg>) {
+    if s.highlighted is .Some(at) {
+        if !(nodes[at] is .SubmenuStart { .. }) { return }
+        s.open_path.push(at)
+        s.highlighted = .None
+    }
+    s.move_highlight(1, nodes, mut c)
+}
+
+/// Highlights a row under the pointer. A submenu opens once the pointer has rested on it, after the milliseconds
+/// that this says.
+priv fn MenuState.hover(mut s: MenuState, level: u64, node: u64, nodes: [ui.MenuNode]) -> i64 {
+    s.open_path.truncate(level)
+    s.pending_submenu = .None
+    s.highlighted = if is_selectable(nodes[node]) { .Some(node) } else { .None }
+    if nodes[node] is .SubmenuStart { .. } { s.start_submenu_delay(level, node, SUBMENU_DELAY_MS) } else { 0 }
+}
+priv fn MenuState.start_submenu_delay(mut s: MenuState, level: u64, node: u64, ms: i64) -> i64 {
+    s.generation += 1
+    s.pending_submenu = .Some((level, node))
+    ms
+}
+
+/// The row that starts with what was typed. The same letter again goes on to the next one.
+priv fn MenuState.type_ahead<Msg>(mut s: MenuState, nodes: [ui.MenuNode], mut c: ui.Cmds<Msg>) {
+    let all = s.choices(nodes)
+    let want = strip_accents(s.typed)
+    let at: u64 = if s.highlighted is .Some(lit) { all.find_index({ i => i == lit }) ?? 0 } else { 0 }
+    let skip: u64 = if want.len() == 1 && s.highlighted is .Some(_) { 1 } else { 0 }
+    for k in 0..all.len() {
+        let i = all[(at + skip + k) % all.len()]
+        if strip_accents(menu_label(nodes[i])).starts_with(want) {
+            s.highlighted = .Some(i)
+            s.reveal_highlight(nodes, mut c)
+            return
+        }
+    }
+}
+
+/// Scrolls to the highlighted row, and VoiceOver says it.
+priv fn MenuState.reveal_highlight<Msg>(s: MenuState, nodes: [ui.MenuNode], mut c: ui.Cmds<Msg>) {
+    let .Some(at) = s.highlighted else { return }
+    c.scroll(menu_row_id(s.layer, s.open_path.len(), at), .Reveal, false)
+    c.announce(menu_spoken(nodes[at]))
+}
+
+/// Whether the pointer moves from `a` to `b` on its way to the panel `r`: inside the triangle between `a` and the
+/// panel's near edge.
+priv fn is_heading_to_submenu(a: (f32, f32), b: (f32, f32), r: ui.Rect) -> bool {
+    let edge = if r.x + r.w / 2.0 > a.0 { r.x } else { r.right() }
+    let all = edge - a.0
+    if all.abs() < 1.0 { return false }
+    let t = (b.0 - a.0) / all
+    if t <= 0.0 || t > 1.0 { return false }
+    b.1 >= a.1 + t * (r.y - a.1) - 1.0 && b.1 <= a.1 + t * (r.bottom() - a.1) + 1.0
+}
+
+// How it looks
+
+// AppKit's own numbers, from `NSMenu.size` of many menus: every part of a row has whole points.
+priv const MENU_SEPARATOR_HEIGHT: f32 = 11.0
+priv const CUSTOM_MENU_RADIUS: f32 = 12.0
+/// The room between the glass and the rows with their highlight.
+priv const CUSTOM_MENU_INSET: f32 = 5.0
+/// From the panel's edge to the first column, and from the last one to the other edge.
+priv const CUSTOM_MENU_PADDING: f32 = SPACE_L
+/// The column of the check marks, where a row of the panel has one.
+priv const MENU_CHECK_WIDTH: f32 = 14.0
+/// Between the widest icon of the panel and the titles.
+priv const ICON_GAP: f32 = LABEL_GAP
+/// Between the longest title and the widest shortcut or the arrow of a submenu.
+priv const SHORTCUT_GAP: f32 = 23.0
+priv const SUBMENU_ARROW_WIDTH: f32 = 8.0
+
+/// The rows are lower than those of a menu with a search field.
+@budget(max_heap_allocs: 0)
+priv fn menu_item_height(m: Metrics) -> f32 { m.menu_row_height - 4.0 }
+@budget(max_heap_allocs: 0)
+priv fn node_height(node: ui.MenuNode, m: Metrics) -> f32 {
+    match node { .Line => MENU_SEPARATOR_HEIGHT, _ => menu_item_height(m) }
+}
+priv fn icon_of(node: ui.MenuNode) -> ui.MenuIcon {
+    match node {
+        .Item { symbol, tint, under, .. } | .SubmenuStart { symbol, tint, under, .. } => ui.MenuIcon {
+            name: symbol.clone(), tint, under
+        }
+        _ => ui.MenuIcon {}
+    }
+}
+priv fn icon_width(node: ui.MenuNode) -> f32 {
+    let name: view str = match node {
+        .Item { symbol, .. } | .SubmenuStart { symbol, .. } => symbol
+        _ => ""
+    }
+    if name.is_empty() { return 0.0 }
+    if name.starts_with(ui.MENU_PAINTED) { return menu_symbol_width(name[ui.MENU_PAINTED.len()..]) }
+    menu_symbol_width(name)
+}
+priv fn menu_checked(node: ui.MenuNode) -> bool { node is .Item { checked, .. } && checked }
+priv fn menu_spoken(node: ui.MenuNode) -> str {
+    let label = menu_label(node)
+    let keys = menu_shortcut_of(node)
+    if menu_checked(node) { label.push(", checked") }
+    if node is .SubmenuStart { .. } { label.push(", submenu") }
+    if !keys.is_empty() { label.push(", ${spoken_keys(keys)}") }
+    label
+}
+
+/// One panel: its rows, where it is, and where its titles start. `icons` is as wide as its widest icon.
+priv struct MenuPanel { rows: Vec<u64>, at: ui.Rect, check: bool, icons: f32 }
+@budget(max_heap_allocs: 0)
+priv fn MenuPanel.icon_x(m: MenuPanel) -> f32 { CUSTOM_MENU_PADDING + (if m.check { MENU_CHECK_WIDTH } else { 0.0 }) }
+@budget(max_heap_allocs: 0)
+priv fn MenuPanel.title_x(m: MenuPanel) -> f32 { m.icon_x() + (if m.icons > 0.0 { m.icons + ICON_GAP } else { 0.0 }) }
+
+/// The titles share a column, and so do the shortcuts with the arrows of submenus: each is as wide as its widest.
+priv fn menu_panel<Msg>(
+    mut v: ui.View<Msg>, nodes: [ui.MenuNode], node: Option<u64>, o: CustomMenuStyle, p: Palette
+) -> MenuPanel {
+    let rows = menu_rows(nodes, node)
+    let icons: f32 = 0.0
+    let titles: f32 = 0.0
+    let ends: f32 = 0.0
+    let h = CUSTOM_MENU_INSET * 2.0
+    for i in rows {
+        let label = menu_label(nodes[i])
+        let font = if nodes[i] is .Header { .. } { header_font(p) } else { p.font(.Body) }
+        let keys = menu_shortcut_width(mut v, menu_shortcut_of(nodes[i]), p)
+        let end = if nodes[i] is .SubmenuStart { .. } { SUBMENU_ARROW_WIDTH } else { keys }
+        titles = std.num.max(titles, std.f32.ceil(v.measure_text(label, font)))
+        ends = std.num.max(ends, end)
+        icons = std.num.max(icons, icon_width(nodes[i]))
+        h += node_height(nodes[i], p.metrics)
+    }
+    let out = MenuPanel { at: ui.Rect.zero(), check: rows.any { i => menu_checked(nodes[i]) }, icons, rows: move rows }
+    let w = out.title_x() + titles + (if ends > 0.0 { SHORTCUT_GAP + ends } else { 0.0 }) + CUSTOM_MENU_PADDING
+    out.at = ui.Rect.new(0.0, 0.0, std.num.min(std.num.max(w, o.min_w), o.max_w), h)
+    move out
+}
+priv fn header_font(p: Palette) -> ui.Font { p.font_with_face(.Subheadline, ui.FACE_SEMIBOLD) }
+
+/// Where the panel goes whose row lies over the node at `r`. It ends at the edges of `area` and scrolls then.
+@budget(max_heap_allocs: 0)
+priv fn MenuPanel.over(
+    m: MenuPanel, place: MenuAnchor, r: ui.Rect, nodes: [ui.MenuNode], area: ui.Rect, sizes: Metrics
+) -> Option<ui.Rect> {
+    let .Over { lead, row, .. } = place else { return .None }
+    let .Some(node) = node_of(nodes, row) else { return .None }
+    let above = CUSTOM_MENU_INSET
+    for i in m.rows {
+        if i == node { break }
+        above += node_height(nodes[i], sizes)
+    }
+    let want = r.y + (r.h - node_height(nodes[node], sizes)) / 2.0 - above
+    let least = std.num.min(std.num.min(m.at.h, MIN_MENU_HEIGHT), area.h)
+    let y = std.num.max(std.num.min(want, area.bottom() - least), area.y)
+    let x = std.num.max(std.num.min(r.x + lead - m.title_x(), area.right() - m.at.w), area.x)
+    .Some(ui.Rect.new(x, y, m.at.w, std.num.min(m.at.h, area.bottom() - y)))
+}
+/// A panel at the end of the window is no lower than this, unless it holds less.
+priv const MIN_MENU_HEIGHT: f32 = 160.0
+
+/// The panels that are open, each where it goes. None while the window doesn't know where the menu belongs.
+priv fn MenuState.panels<Msg>(
+    s: MenuState, mut v: ui.View<Msg>, nodes: [ui.MenuNode], layer: ui.Id, o: CustomMenuStyle, p: Palette
+) -> Vec<MenuPanel> {
+    let out: Vec<MenuPanel> = []
+    let window = ui.Rect.new(0.0, o.top_inset, v.width(), v.height() - o.top_inset)
+    if !s.is_open() { return out }
+    let anchor = s.anchor()
+    let .Some(place) = v.place_of(anchor) else { return out }
+    if !place.is_seen() { return out }
+    let from = match s.place {
+        .At { x, y, .. } => ui.Rect.new(place.rect.x + x, place.rect.y + y, 1.0, 1.0)
+        _ => place.rect
+    }
+    let first = menu_panel(mut v, nodes, .None, o, p)
+    let size = ui.Size { w: first.at.w, h: first.at.h }
+    let at = if s.place is .At { .. } { Placement { gap: 0.0, ..o.placement } } else { o.placement }
+    let over = first.over(
+        s.place, place.rect, nodes, window.inset(std.num.max(o.placement.window_margin, 0.0)), p.metrics
+    )
+    let placed = if over is .Some(_) { over } else { at.frame(from, window, false, { _ => size }) }
+    let .Some(r) = placed else { return out }
+    first.at = r
+    out.push(move first)
+    for level in 0..s.open_path.len() {
+        if s.open_path[level] >= nodes.len() { return out }
+        let .Some(row) = v.place_of(menu_row_id(layer, level, s.open_path[level])) else { return out }
+        let next = menu_panel(mut v, nodes, .Some(s.open_path[level]), o, p)
+        let size = ui.Size { w: next.at.w, h: next.at.h }
+        // It lies a little over its panel, with the first row beside the one that opened it.
+        let beside = row.rect.inset_xy(SPACE_XS, 0.0).offset(0.0, -CUSTOM_MENU_INSET)
+        let to = Placement { side: .After, gap: 0.0, ..o.placement }
+        let .Some(r) = to.frame(beside, window, false, { _ => size }) else { return out }
+        next.at = r
+        out.push(move next)
+    }
+    out
+}
+
+/// The row of a node in the panel `level`, and what scrolls there. `layer` is the menu's own.
+priv fn menu_row_id(layer: ui.Id, level: u64, node: u64) -> ui.Id {
+    menu_list_id(layer, level).child("rows").child("$node")
+}
+priv fn menu_list_id(layer: ui.Id, level: u64) -> ui.Id {
+    kit.scroll.content_id(layer.child("panel $level").child("at").child("list"))
+}
+
+/// For menus that have to look like the app. Most should be the Mac's own, from `cmds.context_menu`.
+pub fn custom_menu<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, state: MenuState, nodes: [ui.MenuNode], o: CustomMenuStyle, p: Palette,
+    send: MenuMsg -> Msg
+) {
+    let s = state.clone()
+    s.remap(nodes)
+    let holder = v.open_stack(
+        key, ui.Box {
+            h: .Fill, style: v.style(ui.Style { snap_children: p.reduce_motion, blocks_input: false })
+        }
+    )
+    if s.is_open() {
+        let layer = v.scope_id().child("layer")
+        let panels = s.panels(mut v, nodes, layer, o, p)
+        // Everything under it waits, as under a menu of the Mac: a press outside only closes it.
+        v.stack(
+            "layer", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, fade_exit: !p.reduce_motion }) }
+        ) { mut v =>
+            menu_input(mut v, s, nodes, o, send)
+            for level in 0..panels.len() {
+                let next: Option<ui.Rect> = if level + 1 < panels.len() { .Some(panels[level + 1].at) } else { .None }
+                draw_panel(
+                    mut v, s, nodes, panels[level], MenuPanelContext { level, next, drags: s.is_press_drag }, p, send
+                )
+            }
+        }
+        let away = send(.Dismiss)
+        let up: Option<Msg> = if s.is_press_drag { .Some(send(.Release(.None))) } else { .None }
+        v.on_input() { move e =>
+            if e.kind is .Down { .. } { return .Send(away) }
+            if e.kind is .Up { .. } && up is .Some(msg) { .Send(msg) } else { .Pass }
+        }
+        v.skip_tab()
+        v.keep_focus()
+        let place = v.place_of(s.anchor())
+        // A node that was just declared has no place before the next draw.
+        let lost = if place is .Some(at) { !at.is_seen() } else { !s.layer.is_none() }
+        if !p.is_key || lost {
+            v.tell(send(.Dismiss))
+        } else if s.layer.is_none() {
+            let down: Option<f32> = if s.place is .Over { .. } && place is .Some(at) && panels.len() > 0 {
+                .Some(at.rect.y + (at.rect.h - menu_item_height(p.metrics)) / 2.0 - panels[0].at.y)
+            } else { .None }
+            let (x, y) = v.pointer_now()
+            v.tell(send(.Shown { back: v.focused_id(), layer, down, x, y }))
+        }
+    }
+    v.end(move holder)
+}
+fn MenuState.anchor(s: MenuState) -> ui.Id {
+    match s.place { .Closed => ui.Id.none(), .Under(id) | .At { id, .. } | .Over { id, .. } => id }
+}
+
+/// The part that has the keyboard. The rows never do, so that the arrow keys and the pointer share one highlight.
+priv fn menu_input<Msg: std.Clone>(
+    mut v: ui.View<Msg>, s: MenuState, nodes: [ui.MenuNode], o: CustomMenuStyle, send: MenuMsg -> Msg
+) {
+    v.stack("keys", ui.Box { w: .Fixed(1.0), h: .Fixed(1.0) }) { mut v =>
+        v.describe_role(.List)
+        v.describe_name(o.name)
+        if s.highlighted is .Some(at) && at < nodes.len() { v.describe(0, menu_spoken(nodes[at])) }
+    }
+    v.on_input({ (move e: ui.InputEvent) -> ui.Reply<Msg> =>
+        match move e.kind {
+            .Key { key, .. } => match key {
+                .Down => .Send(send(.Move(1)))
+                .Up => .Send(send(.Move(-1)))
+                .Char { ch: 'n' | 'j' } if e.mods.ctrl => .Send(send(.Move(1)))
+                .Char { ch: 'p' | 'k' } if e.mods.ctrl => .Send(send(.Move(-1)))
+                .Home | .PageUp => .Send(send(.First))
+                .End | .PageDown => .Send(send(.Last))
+                .Right => .Send(send(.OpenSubmenu))
+                .Left => .Send(send(.CloseSubmenu))
+                .Enter | .Space => .Send(send(.Choose))
+                .Escape | .Tab => .Send(send(.Dismiss))
+                _ => .Take
+            }
+            .Text { text } => {
+                if text.is_empty() { return .Take }
+                .Send(send(.Type(std.text.decode_char(text, 0).c)))
+            }
+            _ => .Pass
+        }
+    })
+}
+
+/// Which panel it is, and what is open beside it.
+@derive(Copy) priv struct MenuPanelContext { level: u64, next: Option<ui.Rect>, drags: bool }
+
+priv fn draw_panel<Msg: std.Clone>(
+    mut v: ui.View<Msg>, s: MenuState, nodes: [ui.MenuNode], m: MenuPanel, at: MenuPanelContext, p: Palette,
+    send: MenuMsg -> Msg
+) {
+    let box = v.style(ui.Style { overlay: true, radius: p.clamped_radius(CUSTOM_MENU_RADIUS), squircle: true })
+    let g = open_place(mut v, "panel ${at.level}", m.at, box)
+    v.glass("glass", ui.GlassLook { lift: 0.5, ..p.glass(p.clamped_radius(CUSTOM_MENU_RADIUS)) }, .Fill, .Fill)
+    let pad = ui.Insets { left: 0.0, top: CUSTOM_MENU_INSET, right: 0.0, bottom: CUSTOM_MENU_INSET }
+    kit.scroll.area(
+        mut v, "list", p, ui.Box { w: .Fixed(m.at.w), h: .Fixed(m.at.h) }, kit.scroll.ScrollAreaStyle { pad }
+    ) { mut v =>
+        v.col("rows", ui.Box { h: .Hug }) { mut v =>
+            let count = m.rows.count({ i => is_selectable(nodes[i]) })
+            let place: u64 = 0
+            for i in m.rows {
+                let open = s.open_path.len() > at.level && s.open_path[at.level] == i
+                let lit = open || s.open_path.len() == at.level && s.highlighted == .Some(i)
+                if is_selectable(nodes[i]) { place += 1 }
+                let row = MenuRowView {
+                    node: i, lit, open, w: m.at.w, x: m.title_x(), icon_x: m.icon_x() + m.icons / 2.0, place, count
+                }
+                custom_menu_row(mut v, nodes[i], row, at, p, send)
+            }
+        }
+    }
+    close_place(mut v, move g)
+}
+
+/// A row as it is now. `x` is where titles start and `icon_x` the middle of the icons. `place` is its number among the
+/// `count` that can be chosen.
+@derive(Copy) priv struct MenuRowView {
+    node: u64, lit: bool, open: bool, w: f32, x: f32, icon_x: f32, place: u64, count: u64
+}
+
+priv fn custom_menu_row<Msg: std.Clone>(
+    mut v: ui.View<Msg>, node: ui.MenuNode, r: MenuRowView, at: MenuPanelContext, p: Palette, send: MenuMsg -> Msg
+) {
+    let h = node_height(node, p.metrics)
+    let on = is_selectable(node)
+    v.stack("${r.node}", ui.Box { w: .Fixed(r.w), h: .Fixed(h) }) { mut v =>
+        if node is .Line {
+            fill_rounded(
+                mut v, ui.Rect.new(CUSTOM_MENU_PADDING, 5.0, r.w - CUSTOM_MENU_PADDING * 2.0, 1.0), 0.0, p.separator
+            )
+            return
+        }
+        if r.lit {
+            fill_rounded(mut v, ui.Rect.new(
+                CUSTOM_MENU_INSET, 0.0, r.w - CUSTOM_MENU_INSET * 2.0, h
+            ), highlight_radius(p), p.accent)
+        }
+        custom_menu_row_content(mut v, node, r, h, p)
+        if node is .Header { .. } { return }
+        let label = menu_label(node)
+        let pick = send(.Click { node: r.node, name: label.hash() })
+        hit_area(mut v, label, ControlState { is_enabled: on, is_tab_stop: false }, move pick)
+        let keys = menu_shortcut_of(node)
+        if !keys.is_empty() { v.describe_help(menu_label(node), spoken_keys(keys)) }
+        let flags = (if on { 0 } else { ui.DISABLED }) | (if menu_checked(node) { ui.CHECKED } else { 0 })
+        let more = (if r.lit { ui.SELECTED } else { 0 }) | (if r.open { ui.EXPANDED } else { 0 })
+        v.describe(flags | more, "")
+        if on { v.describe_place(r.place, r.count) }
+    }
+    if node is .Header { .. } | .Line { return }
+    let still = r.lit && !r.open && !at.drags
+    let name = menu_label(node).hash()
+    v.on_input({ (move e: ui.InputEvent) -> ui.Reply<Msg> =>
+        if at.drags && e.kind is .Up { .. } { return .Send(send(.Release(.Some((r.node, name))))) }
+        if !(e.kind is .Move) || still { return .Pass }
+        let (x, y) = (e.rect.x + e.x, e.rect.y + e.y)
+        .Send(send(.Hover { level: at.level, node: r.node, name, x, y, next: at.next }))
+    })
+    v.skip_tab()
+    v.keep_focus()
+}
+
+/// The corners of the highlight share a center with those of the panel.
+@budget(max_heap_allocs: 0)
+priv fn highlight_radius(p: Palette) -> f32 {
+    let around = p.clamped_radius(CUSTOM_MENU_RADIUS)
+    if around <= CUSTOM_MENU_INSET { p.metrics.radii.row } else {
+        std.num.min(p.metrics.radii.row, around - CUSTOM_MENU_INSET)
+    }
+}
+
+priv fn custom_menu_row_content<Msg>(mut v: ui.View<Msg>, node: ui.MenuNode, r: MenuRowView, h: f32, p: Palette) {
+    let glass = p.on_glass()
+    if node is .Header { .. } {
+        paint_line(mut v, menu_label(
+            node
+        ), CUSTOM_MENU_PADDING, r.w - CUSTOM_MENU_PADDING * 2.0, header_font(p), glass.secondary)
+        return
+    }
+    let on = is_selectable(node)
+    let red = node is .Item { destructive, .. } && destructive
+    let ink = if !on { glass.tertiary } else if r.lit { p.on_accent } else if red { p.red } else { glass.label }
+    let quiet = if r.lit { p.on_accent } else if on { glass.secondary } else { glass.tertiary }
+    // Text goes before the symbols: what a node paints itself comes before its children.
+    let font = p.font(.Body)
+    let end = r.w - CUSTOM_MENU_PADDING
+    let more = node is .SubmenuStart { .. }
+    let keys = menu_shortcut_of(node)
+    if !keys.is_empty() {
+        end -= menu_shortcut_width(mut v, keys, p) + SHORTCUT_GAP
+    }
+    let room = std.num.max(end - r.x - (if more { SUBMENU_ARROW_WIDTH + SHORTCUT_GAP } else { 0.0 }), 0.0)
+    paint_line(mut v, truncate(mut v, menu_label(node), font, room, .Tail), r.x, room + 2.0, font, ink)
+    if !keys.is_empty() { draw_menu_shortcut(mut v, keys, r.w - CUSTOM_MENU_PADDING, h, quiet, p) }
+    if more { draw_menu_symbol(mut v, "more", Symbol.ChevronForward.name(), end - SUBMENU_ARROW_WIDTH / 2.0, h, quiet) }
+    if menu_checked(node) {
+        draw_menu_symbol(mut v, "check", Symbol.Checkmark.name(), CUSTOM_MENU_PADDING + 6.5, h, ink)
+    }
+    let icon = icon_of(node)
+    if !icon.name.is_empty() {
+        // Its color would be lost on the accent color, so it takes that of the text, as in the lists.
+        if r.lit {
+            icon.tint = .None
+            icon.under = .None
+        }
+        menu_icon(mut v, icon, r.icon_x, h, if red && on { ink } else { quiet })
+    }
+}
+
+/// The icon before a title, in its own colors or in `color`.
+priv fn menu_icon<Msg>(mut v: ui.View<Msg>, icon: ui.MenuIcon, x: f32, h: f32, color: ui.Color) {
+    if (try icon.name.strip_prefix(ui.MENU_PAINTED)) is .Ok(name) {
+        menu_image(mut v, "symbol", name, x, h, .Native { alpha: 1.0 })
+        return
+    }
+    let own = if icon.tint is .Some(t) { ui.Color.srgb(t.r, t.g, t.b, 1.0) } else { color }
+    if icon.under is .Some(t) {
+        draw_menu_symbol(mut v, "back", "${icon.name}.back", x, h, ui.Color.srgb(t.r, t.g, t.b, 1.0))
+        draw_menu_symbol(mut v, "symbol", "${icon.name}.front", x, h, own)
+    } else { draw_menu_symbol(mut v, "symbol", icon.name, x, h, own) }
+}
+
+/// A symbol centered at `x`.
+fn draw_menu_symbol<Msg>(mut v: ui.View<Msg>, key: str, name: str, x: f32, h: f32, color: ui.Color) {
+    menu_image(mut v, key, name, x, h, .Color { color })
+}
+priv fn menu_image<Msg>(mut v: ui.View<Msg>, key: str, name: str, x: f32, h: f32, tint: ui.IconTint) {
+    let at = ui.Rect.new(x - 10.0, (h - 20.0) / 2.0, 20.0, 20.0)
+    // One in its own colors isn't a line that a weight makes bolder.
+    let weight = if tint is .Native { .. } { ui.SYMBOL_REGULAR } else { MENU_SYMBOL }
+    decoration(mut v, key, at, ui.Style {}) { mut v =>
+        v.system_symbol("image", name, 20.0, BODY_FONT_SIZE, weight, tint)
+    }
+}

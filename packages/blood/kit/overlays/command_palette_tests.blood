@@ -1,0 +1,154 @@
+/// The panel of a palette as it follows its rows and as it goes.
+namespace kit.command_palette_tests
+
+priv enum Msg { Palette(kit.CommandPaletteMsg), Under }
+priv struct Page {
+    palette: kit.CommandPalette = kit.CommandPalette.new()
+    ran: u64 = 0
+    under: u64 = 0
+    is_calm: bool = false
+}
+
+priv const TITLES: [str; 5] = ["Alpha", "Beta", "Gamma", "Delta", "Zeta"]
+priv fn actions() -> Vec<kit.CommandPaletteItem> {
+    [kit.CommandPaletteItem { id: t.clone(), title: t.clone(), symbol: .Folder } for t in TITLES]
+}
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let p = kit.Palette { reduce_motion: s.is_calm, ..kit.standard_palette(false) }
+        v.stack("page", ui.Box { h: .Fill }) { mut v =>
+            v.button_box("under", "Under", .Fill, .Fill, ui.StyleId.none(), .Under)
+            let look = kit.CommandPaletteStyle { scrim_alpha: 0.2 }
+            let room = ui.Size { w: v.width(), h: v.height() }
+            kit.command_palette(mut v, "palette", s.palette, actions(), look, room, p) { move m => .Palette(move m) }
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) { answer(mut s, msg.clone(), mut cmds) }
+}
+priv fn answer(mut s: Page, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Palette(m) => {
+            let ran = s.palette.on(move m, actions(), mut cmds) { move m => .Palette(move m) }
+            if ran is .Some(_) { s.ran += 1 }
+        }
+        .Under => s.under += 1
+    }
+}
+priv fn desk(is_calm: bool = false) -> kit.testing.TestWindow<Page, Msg> {
+    let d = kit.testing.TestWindow.open(700.0, 500.0, Page { is_calm }, kit.testing.FRAME_120HZ_NS)
+    if is_calm { d.scene.prefer(.Reduced) }
+    d.send_msg(.Palette(.Open { query: "" }))
+    move d
+}
+priv fn palette() -> ui.Id { ui.key("page").child("palette") }
+priv fn panel_height(d: kit.testing.TestWindow<Page, Msg>) -> f32 {
+    (d.scene.rect_of(palette().child("place").child("panel")) ?? ui.Rect.zero()).h
+}
+/// How much of a part of the palette shows, also while it is on its way out.
+priv fn opacity(d: kit.testing.TestWindow<Page, Msg>, part: str) -> f32 {
+    let id = palette().child(part)
+    let shown: view ui.engine.Shown = d.scene.slab.shown
+    for i in 0..shown.id.len() { if shown.id[i] == id { return shown.alpha[i] } }
+    0.0
+}
+
+priv fn search(mut d: kit.testing.TestWindow<Page, Msg>, text: str) {
+    d.send_msg(.Palette(.Query { text: text.clone(), list: ui.Id.none() }))
+}
+/// How much of the way from one height to another the panel has behind it, in the frame of the key and those after it.
+priv fn progress(mut d: kit.testing.TestWindow<Page, Msg>, text: str, from: f32, to: f32, frames: u64) -> Vec<f32> {
+    search(mut d, text)
+    let out: Vec<f32> = [(panel_height(d) - from) / (to - from)]
+    for _ in 0..frames {
+        d.draw_frames(1)
+        out.push((panel_height(d) - from) / (to - from))
+    }
+    move out
+}
+
+test "the panel follows its rows within a few frames, without a bounce" {
+    let d = desk()
+    d.frame_ns = 16_666_667
+    let rest = panel_height(d)
+    d.advance_ms(500)
+    assert panel_height(d) == rest && !d.scene.wants_frame_now()
+    let low = rest - 4.0 * (kit.standard_palette(false).metrics.menu_row_height + 3.0)
+    for (text, from, to) in [("alpha", rest, low), ("", low, rest)] {
+        let way = progress(mut d, text, from, to, 12)
+        assert d.shows("Beta") == text.is_empty()
+        assert way[0] > 0.35 && way[0] < 0.45
+        assert way[2] > 0.75 && way[2] < 0.85
+        assert way[6] > 0.985
+        for i in 1..way.len() { assert way[i] >= way[i - 1] && way[i] <= 1.0001 }
+        d.advance_ms(300)
+        assert panel_height(d) == to && !d.scene.wants_frame_now()
+    }
+}
+test "the panel turns around on its way, and keeps up with a fast typist" {
+    let d = desk()
+    d.advance_ms(500)
+    let rest = panel_height(d)
+    let low = rest - 4.0 * (kit.standard_palette(false).metrics.menu_row_height + 3.0)
+    search(mut d, "alpha")
+    d.draw_frames(1)
+    let last = panel_height(d)
+    assert last < rest && last > low
+    search(mut d, "")
+    for _ in 0..60 {
+        let now = panel_height(d)
+        assert now >= last && now <= rest + 0.01
+        last = now
+        d.draw_frames(1)
+    }
+    assert last == rest && !d.scene.wants_frame_now()
+    // A key every 80 ms, each with other rows.
+    for text in ["alpha", "", "alpha", "", "alpha"] {
+        search(mut d, text)
+        d.draw_frames(9)
+        let to = if text.is_empty() { rest } else { low }
+        assert (panel_height(d) - to).abs() < (rest - low) * 0.06
+    }
+}
+test "a palette is there at once and fades out quickly, without hearing anything more" {
+    let d = desk()
+    assert opacity(d, "place") == 1.0 && opacity(d, "scrim") == 1.0
+    d.advance_ms(500)
+    let row = d.rect_of("Alpha")
+    d.send_msg(.Palette(.Dismiss))
+    let last: f32 = 1.0
+    for _ in 0..3 {
+        let now = opacity(d, "place")
+        assert now <= last && last - now < 0.5
+        last = now
+        d.draw_frames(1)
+    }
+    assert last > 0.0 && last < 1.0 && opacity(d, "scrim") > 0.0
+    // It opens again on its way.
+    last = opacity(d, "place")
+    d.send_msg(.Palette(.Open { query: "" }))
+    assert opacity(d, "place") >= last
+    d.advance_ms(1000)
+    assert opacity(d, "place") == 1.0 && !d.scene.wants_frame_now()
+    d.send_msg(.Palette(.Dismiss))
+    d.click_at(row.x + row.w / 2.0, row.y + row.h / 2.0)
+    assert d.page.ran == 0 && d.page.under == 1
+    d.advance_ms(100)
+    assert opacity(d, "place") < 0.02 && opacity(d, "scrim") < 0.02
+    d.advance_ms(200)
+    assert opacity(d, "place") == 0.0 && opacity(d, "scrim") == 0.0 && !d.scene.wants_frame_now()
+}
+test "with less motion the panel has its new height and goes at once" {
+    let d = desk(true)
+    d.advance_ms(500)
+    let rest = panel_height(d)
+    d.send_msg(.Palette(.Query { text: "alpha", list: ui.Id.none() }))
+    let low = panel_height(d)
+    assert low < rest - 50.0
+    d.advance_ms(500)
+    assert panel_height(d) == low
+    d.send_msg(.Palette(.Dismiss))
+    assert opacity(d, "place") == 0.0 && opacity(d, "scrim") == 0.0
+    d.draw_frames(2)
+    assert !d.scene.wants_frame_now()
+}

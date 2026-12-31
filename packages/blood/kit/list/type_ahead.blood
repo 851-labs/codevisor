@@ -1,0 +1,32 @@
+/// Letters that are typed to go to a name.
+namespace kit.list
+
+/// This long after a letter, the next one starts a new word.
+priv const TYPE_AHEAD_TIMEOUT_NS: u64 = 700_000_000
+
+pub struct TypeAhead { priv prefix: str = "", priv last_key_ns: u64 = 0 }
+
+/// For a view of your own whose things are found by typing. `Rows` has one already.
+pub fn TypeAhead.new() -> TypeAhead { TypeAhead {} }
+pub fn TypeAhead.clear(mut t: TypeAhead) { t.prefix = "" }
+/// Whether a letter now belongs to the word before it. A space can be part of a name, but no name starts with one.
+pub fn TypeAhead.is_active(t: TypeAhead, now: u64) -> bool {
+    !t.prefix.is_empty() && now <= t.last_key_ns + TYPE_AHEAD_TIMEOUT_NS
+}
+
+/// The next of `count` that starts with what was typed, from the one that has the keyboard. The same letter again
+/// goes to the one after it.
+pub fn TypeAhead.next(
+    mut t: TypeAhead, text: str, now: u64, count: u64, from: Option<u64>, starts: (u64, str) -> bool,
+) -> Option<u64> {
+    if now > t.last_key_ns + TYPE_AHEAD_TIMEOUT_NS { t.prefix = "" }
+    t.last_key_ns = now
+    let letter = std.text.lower(text)
+    if t.prefix != letter { t.prefix.push(letter) }
+    let first = match from { .Some(i) => if t.prefix == letter { i + 1 } else { i }, .None => 0 }
+    for k in 0..count {
+        let i = (first + k) % count
+        if starts(i, t.prefix) { return .Some(i) }
+    }
+    .None
+}

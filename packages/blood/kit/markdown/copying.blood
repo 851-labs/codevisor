@@ -1,0 +1,288 @@
+/// Writes a part of a document as Markdown again, for the clipboard. What was laid out keeps no Markdown, so it is
+/// made from the words and their styles and can differ from the source in its marks, but not in what it says.
+namespace kit.markdown
+
+/// What a copy is made of.
+@derive(Copy, Eq, Show) pub enum CopyKind { Text, Markdown }
+
+/// Bytes `from..to` of the text.
+pub fn Doc.copy_range(d: Doc, from: u64, to: u64, kind: CopyKind) -> str {
+    let end = std.num.min(to, d.text.len())
+    if from >= end { return "" }
+    if kind is .Text { return d.text[from..end].clone() }
+    d.as_markdown(from.to_u32(), end.to_u32())
+}
+
+/// Bytes `from..to` as Markdown. A block that is taken from its start has its mark: a heading, a bullet, a quote.
+/// Part of a single block of code is only that code.
+fn Doc.as_markdown(d: Doc, from: u32, to: u32) -> str {
+    let out = ""
+    // A list that begins further in moves out, or it would read as code.
+    let out_by: Option<u64> = .None
+    let last: Option<u64> = .None
+    for i in 0..d.blocks.len() {
+        let b = d.blocks[i]
+        if !d.overlaps(i, from, to) { continue }
+        if b.depth > 0 && out_by is .None { out_by = .Some(b.depth - 1) }
+        if last is .Some(before) { out.push(break_between(d.blocks[before], b)) }
+        let first = out.is_empty()
+        let whole = b.first == b.last || d.pieces[b.first].start >= from
+        let shows = !b.image.is_empty() && whole && d.pieces[b.first].end <= to
+        let words = if shows {
+            "![${escape_markdown(d.piece_text(d.pieces[b.first]))}](${link_destination(b.image)})"
+        } else { match b.kind {
+            .Prose { .. } => d.prose_source(b, from, to)
+            .Image(_) => ""
+            .Code { language, .. } => d.code_source(b, language, from, to, first)
+            .ToolOutput | .CodeLine => d.text_in(d.pieces[b.first], from, to).to_owned()
+            .Table { columns } => d.table_source(b, columns, from, to)
+            .Rule => "---"
+        } }
+        let deep = b.depth.saturating_sub(out_by ?? 0)
+        let (start, rest) = if whole || !first { d.line_prefixes(b, deep) } else { ("", "") }
+        push_lines(mut out, words, start, rest)
+        last = .Some(i)
+    }
+    move out
+}
+
+/// Whether any of block `i` is in bytes `from..to`. A rule has no text: it goes with what is on both sides.
+priv fn Doc.overlaps(d: Doc, i: u64, from: u32, to: u32) -> bool {
+    let b = d.blocks[i]
+    if b.first == b.last {
+        // The rule over the notes is not in the source.
+        if i + 1 < d.blocks.len() && d.blocks[i + 1].note > 0 { return false }
+        return i > 0 && i + 1 < d.blocks.len() && d.touches(i - 1, from, to) && d.touches(i + 1, from, to)
+    }
+    d.touches(i, from, to)
+}
+priv fn Doc.touches(d: Doc, i: u64, from: u32, to: u32) -> bool {
+    let b = d.blocks[i]
+    b.first < b.last && d.pieces[b.first].start < to && d.pieces[b.last - 1].end > from
+}
+/// What is between a block and the next.
+priv fn break_between(above: Block, below: Block) -> str {
+    if above.depth > 0 && below.depth > 0 && !below.marker.is_empty() { return "\n" }
+    let bars = std.text.repeat("> ", std.num.min(above.quote, below.quote))
+    "\n${std.text.trim_end(bars)}\n"
+}
+/// What stands before the first line of a block, and before the others.
+priv fn Doc.line_prefixes(d: Doc, b: Block, depth: u64) -> (str, str) {
+    if b.note > 0 { return (if d.notes[b.note - 1].piece == b.first { "[^${b.note}]: " } else { "    " }, "    ") }
+    let quote = std.text.repeat("> ", b.quote)
+    if b.heading > 0 { return ("$quote${std.text.repeat("#", b.heading)} ", quote) }
+    if depth == 0 { return (quote.clone(), quote) }
+    let left = std.text.repeat("    ", depth - 1)
+    let mark = match b.marker { "" => "    ", "•" => "- ", "☑" => "- [x] ", "☐" => "- [ ] ", _ => "${b.marker} " }
+    ("$quote$left$mark", "$quote$left    ")
+}
+priv fn push_lines(mut out: str, words: str, start: str, rest: str) {
+    let first = true
+    for line in words.split("\n") {
+        if !first { out.push("\n") }
+        // No space is left hanging at the end of an empty line.
+        let before: view str = if first { start } else { rest }
+        let shown: view str = if line.is_empty() { std.text.trim_end(before) } else { before }
+        out.push(shown)
+        out.push(line)
+        first = false
+    }
+}
+
+/// The part of piece `p` in bytes `from..to`.
+priv fn Doc.text_in(d: Doc, p: Piece, from: u32, to: u32) -> view str {
+    let (a, b) = (std.num.max(p.start, from), std.num.min(p.end, to))
+    if a >= b { "" } else { d.text[a.to_u64()..b.to_u64()] }
+}
+
+priv fn Doc.code_source(d: Doc, b: Block, language: str, from: u32, to: u32, alone: bool) -> str {
+    let p = d.pieces[b.first]
+    let code = d.text_in(p, from, to)
+    if alone && (from > p.start || to < p.end) && to <= p.end { return code.to_owned() }
+    // A fence is longer than any in the code.
+    let fence = std.text.repeat("`", std.num.max(3, longest_run(code) + 1))
+    "$fence$language\n$code\n$fence"
+}
+
+/// The rows that are touched, with the words that are taken. They come with the headings of the table, without which
+/// it isn't one. Words from a single cell are only words.
+priv fn Doc.table_source(d: Doc, b: Block, columns: Vec<text.CellAlignment>, from: u32, to: u32) -> str {
+    let n = columns.len()
+    if n == 0 { return "" }
+    let taken = [p for p in b.first..b.last if d.pieces[p].start < to && d.pieces[p].end > from]
+    if taken.is_empty() { return "" }
+    if taken.len() == 1 { return d.inline_source(d.pieces[taken[0]], b, from, to) }
+    let (low, high) = ((taken[0] - b.first) / n, (taken[taken.len() - 1] - b.first) / n)
+    let out = "|"
+    for c in 0..n { push_cell(mut out, d.inline_source(d.pieces[b.first + c], b, 0, TEXT_END)) }
+    out.push("\n|")
+    for c in columns {
+        out.push(match c { .Unspecified => " --- |", .Left => " :--- |", .Center => " :---: |", .Right => " ---: |" })
+    }
+    for r in std.num.max(low, 1)..high + 1 {
+        out.push("\n|")
+        for c in 0..n { push_cell(mut out, d.inline_source(d.pieces[b.first + r * n + c], b, from, to)) }
+    }
+    move out
+}
+priv fn push_cell(mut out: str, words: str) {
+    out.push(" ")
+    out.push(words.replace("|", "\\|").replace("\n", " "))
+    out.push(" |")
+}
+
+priv fn Doc.prose_source(d: Doc, b: Block, from: u32, to: u32) -> str {
+    // A line break within a paragraph is a hard one.
+    let words = d.inline_source(d.pieces[b.first], b, from, to).replace("\n", "\\\n")
+    if b.heading > 0 { words } else { escape_line_start(words) }
+}
+/// Words that would start a list, a heading or a quote are kept from it.
+priv fn escape_line_start(words: str) -> str {
+    let b: [u8] = words
+    if b.is_empty() { return words.clone() }
+    if b[0] == '#' || b[0] == '>' || (b[0] == '-' || b[0] == '+') && (b.len() == 1 || b[1] == ' ' || b[1] == '-') {
+        return "\\$words"
+    }
+    let digits = std.text.skip_bytes(words, 0, { c => std.text.is_ascii_digit(c) })
+    if digits == 0 || digits >= b.len() || b[digits] != '.' && b[digits] != ')' { return words.clone() }
+    if digits + 1 < b.len() && b[digits + 1] != ' ' { return words.clone() }
+    "${words[0..digits]}\\${words[digits..]}"
+}
+
+/// How a stretch of words is set, from the outside in.
+@derive(Copy, Eq) priv struct InlineStyle {
+    link: Option<u32> = .None, is_struck: bool = false, is_bold: bool = false, is_italic: bool = false
+}
+
+/// The words of a piece in bytes `from..to` with the marks of their styles.
+priv fn Doc.inline_source(d: Doc, p: Piece, b: Block, from: u32, to: u32) -> str {
+    let w = MarkdownWriter {}
+    let at = p.start
+    for span in p.spans {
+        let (a, z) = (std.num.max(at, from), std.num.min(p.start + span.end, to))
+        at = p.start + span.end
+        if a >= z { continue }
+        let link = link_of(span.mark)
+        let note: u64 = match link { .Some(i) => d.note_at(d.links[i.to_u64()]), .None => 0 }
+        if note > 0 {
+            w.change_style(d, InlineStyle {})
+            w.out.push("[^$note]")
+            continue
+        }
+        let words = d.text[a.to_u64()..z.to_u64()].clone().replace(LINK_ICON_SPACE, "")
+        let face = span.font.face
+        // Headings are strong by themselves.
+        let strong = b.heading == 0 && (face == ui.FACE_SEMIBOLD || face == ui.FACE_BOLD_ITALIC)
+            && !(b.kind is .Table { .. })
+        let on = InlineStyle {
+            link, is_struck: span.mark & MARK_STRIKE != 0, is_bold: strong
+            is_italic: face == ui.FACE_ITALIC || face == ui.FACE_BOLD_ITALIC
+        }
+        w.add(d, words, on, span.mark & MARK_CHIP != 0)
+    }
+    w.change_style(d, InlineStyle {})
+    let MarkdownWriter { out, pending_space: space, .. } = move w
+    out.push(space)
+    move out
+}
+
+/// Writes words and opens and closes their marks. Spaces wait, since a mark must touch a word.
+priv struct MarkdownWriter { out: str = "", pending_space: str = "", style: InlineStyle = InlineStyle {} }
+priv fn MarkdownWriter.add(mut w: MarkdownWriter, d: Doc, words: str, on: InlineStyle, code: bool) {
+    let bare = std.text.trim_start(words)
+    if bare.is_empty() {
+        w.pending_space.push(words)
+        return
+    }
+    let body = std.text.trim_end(bare)
+    let before = words.len() - bare.len()
+    w.pending_space.push(words[0..before])
+    w.change_style(d, on)
+    w.out.push(if code { code_span(body) } else { escape_markdown(body) })
+    w.pending_space.push(words[before + body.len()..])
+}
+/// Goes from the marks that are open to those of `style`. An outer one can only change with those inside it closed.
+priv fn MarkdownWriter.change_style(mut w: MarkdownWriter, d: Doc, on: InlineStyle) {
+    let was = w.style
+    let link = was.link != on.link
+    let strike = link || was.is_struck != on.is_struck
+    let strong = strike || was.is_bold != on.is_bold
+    let lean = strong || was.is_italic != on.is_italic
+    if was.is_italic && lean { w.out.push("*") }
+    if was.is_bold && strong { w.out.push("**") }
+    if was.is_struck && strike { w.out.push("~~") }
+    if link && was.link is .Some(i) { w.out.push("](${link_destination(d.links[i.to_u64()])})") }
+    w.out.push(w.pending_space)
+    w.pending_space = ""
+    if link && on.link is .Some(_) { w.out.push("[") }
+    if on.is_struck && strike { w.out.push("~~") }
+    if on.is_bold && strong { w.out.push("**") }
+    if on.is_italic && lean { w.out.push("*") }
+    w.style = on
+}
+priv fn code_span(words: str) -> str {
+    // Its marks are longer than any in it, and a space keeps them from one that it starts or ends with.
+    let marks = std.text.repeat("`", longest_run(words) + 1)
+    if words.starts_with("`") || words.ends_with("`") { "$marks $words $marks" } else { "$marks$words$marks" }
+}
+/// How many backticks there are in a row at most.
+priv fn longest_run(words: str) -> u64 {
+    let max_scroll: u64 = 0
+    let run: u64 = 0
+    let b: [u8] = words
+    for c in b {
+        run = if c == '`' { run + 1 } else { 0 }
+        max_scroll = std.num.max(max_scroll, run)
+    }
+    max_scroll
+}
+/// Where a link goes, for between its brackets. A space or a bracket would end it, unless it is in angle ones.
+priv fn link_destination(to: str) -> str {
+    let b: [u8] = to
+    let out = ""
+    let from: u64 = 0
+    let held = to.is_empty()
+    for i in 0..b.len() {
+        if b[i] <= ' ' || b[i] == '(' || b[i] == ')' { held = true }
+        if b[i] == '\\' || b[i] == '<' || b[i] == '>' || b[i] == '&' && starts_entity(to[i..]) {
+            out.push(to[from..i])
+            out.push("\\")
+            from = i
+        }
+    }
+    out.push(to[from..])
+    if held { "<$out>" } else { out }
+}
+/// Whether `rest`, which starts with "&", would be read as another letter, as "&amp;" is.
+priv fn starts_entity(rest: str) -> bool {
+    let b: [u8] = rest
+    let from: u64 = if b.len() > 1 && b[1] == '#' { 2 } else { 1 }
+    let i = std.text.skip_bytes(rest, from, { c => std.text.is_ascii_alnum(c) })
+    i > from && i < b.len() && b[i] == ';'
+}
+/// Keeps what would be a mark as the letter it is.
+priv fn escape_markdown(words: str) -> str {
+    let b: [u8] = words
+    let out = ""
+    let from: u64 = 0
+    for i in 0..b.len() {
+        let c = b[i]
+        let before = if i > 0 { b[i - 1] } else { ' ' }
+        let after = if i + 1 < b.len() { b[i + 1] } else { ' ' }
+        let needs = match c {
+            '\\' | '`' | '[' | ']' => true
+            '*' | '~' => !(before == ' ' && after == ' ')
+            // Within a word it is only a letter.
+            '_' => before == ' ' || after == ' '
+            '<' => after != ' '
+            '&' => starts_entity(words[i..])
+            _ => false
+        }
+        if !needs { continue }
+        out.push(words[from..i])
+        out.push("\\")
+        from = i
+    }
+    out.push(words[from..])
+    move out
+}

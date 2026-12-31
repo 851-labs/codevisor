@@ -1,0 +1,147 @@
+/// The fill of the chosen action on its way to another.
+namespace kit.toolbar_groups_tests
+
+@derive(Copy) priv enum Msg { Choose(Option<u64>), Resize(f32), Press }
+priv struct Page { chosen: Option<u64> = .Some(0), w: f32 = 120.0, is_calm: bool = false }
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let actions: Vec<kit.ToolbarAction> = [
+            kit.ToolbarAction { symbol: .SquareGrid2x2, label: "Icons", is_selected: s.chosen == .Some(0) }
+            kit.ToolbarAction { symbol: .ListBullet, label: "List", is_selected: s.chosen == .Some(1) }
+            kit.ToolbarAction { symbol: .RectangleSplit3x1, label: "Columns", is_selected: s.chosen == .Some(2) }
+        ]
+        v.col("page", ui.Box { h: .Fill }) { mut v =>
+            let look = kit.ToolbarGroup { w: s.w, has_dividers: true }
+            let p = kit.standard_palette(false)
+            p.reduce_motion = s.is_calm
+            kit.toolbar_group(mut v, "views", "View", actions, look, p) { i => .Choose(.Some(i)) }
+            kit.toolbar_button(mut v, "new", "New", .Plus, kit.ControlState {}, p, .Press)
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg { .Choose(i) => s.chosen = i, .Resize(w) => s.w = w, .Press => {} }
+    }
+}
+priv fn desk(move page: Page) -> kit.testing.TestWindow<Page, Msg> {
+    kit.testing.TestWindow.open(300.0, 80.0, page, kit.testing.FRAME_120HZ_NS)
+}
+/// The fill and how strong it is. It is the only one in the capsule that is as tall as this and as wide as an action.
+priv fn fill(d: kit.testing.TestWindow<Page, Msg>) -> (f32, f32) {
+    let each = d.page.w / 3.0
+    for m in d.scene.slab.v.decl.paints {
+        let r = m.mark.at
+        if r.w > each - 6.0 && r.w < each && r.h > 20.0 && r.h < 34.0 && m.mark.fill.a > 0.0 {
+            return (r.x, m.mark.fill.a)
+        }
+    }
+    (0.0, 0.0)
+}
+
+test "the fill of the choice slides to the next one, turns around and rests" {
+    let d = desk(Page {})
+    let (rest, alpha) = fill(d)
+    assert alpha > 0.0
+    d.send_msg(.Choose(.Some(2)))
+    let last = rest
+    for _ in 0..8 {
+        let (x, a) = fill(d)
+        assert x >= last && x - last < 12.0 && a == alpha
+        last = x
+        d.draw_frames(1)
+    }
+    assert last > rest + 5.0
+    d.send_msg(.Choose(.Some(0)))
+    for _ in 0..120 {
+        let (x, _) = fill(d)
+        assert (x - last).abs() < 12.0
+        last = x
+        d.draw_frames(1)
+    }
+    assert last == rest && !d.scene.wants_frame_now()
+    // In another width it is in its place at once.
+    d.send_msg(.Resize(180.0))
+    let (x, _) = fill(d)
+    d.advance_ms(500)
+    assert x == fill(d).0
+}
+test "without a choice the fill fades where it was, and comes back where the next one is" {
+    let d = desk(Page {})
+    let (rest, alpha) = fill(d)
+    d.send_msg(.Choose(.None))
+    d.draw_frames(4)
+    let (x, a) = fill(d)
+    assert x == rest && a > 0.0 && a < alpha
+    d.advance_ms(1000)
+    assert fill(d).1 == 0.0 && !d.scene.wants_frame_now()
+    d.send_msg(.Choose(.Some(2)))
+    d.draw_frames(3)
+    let (x, a) = fill(d)
+    assert x > rest + 60.0 && a > 0.0 && a < alpha
+    d.advance_ms(1000)
+    assert fill(d) == (x, alpha) && !d.scene.wants_frame_now()
+}
+
+/// How strong the light under the pointer is, on an action and on the button beside the group. The fill of the choice
+/// comes before both, and lines are lower.
+priv fn lights(d: kit.testing.TestWindow<Page, Msg>) -> (f32, f32) {
+    let (on_action, on_button) = (0.0f32, 0.0f32)
+    let has_fill = d.page.chosen is .None
+    for m in d.scene.slab.v.decl.paints {
+        let (r, a) = (m.mark.at, m.mark.fill.a)
+        if a <= 0.0 || r.h <= 20.0 { continue }
+        if r.h > 34.0 { on_button = a } else if has_fill { on_action = a } else { has_fill = true }
+    }
+    (on_action, on_button)
+}
+/// The middle of an action, of the button beside them, and a place without any.
+priv const COLUMNS: ui.Input = .Move { x: 100.0, y: 18.0 }
+priv const BUTTON: ui.Input = .Move { x: 18.0, y: 56.0 }
+priv const NOWHERE: ui.Input = .Move { x: 250.0, y: 18.0 }
+
+test "the light is there in the first frame with the pointer, and gone in the first without it" {
+    let d = desk(Page {})
+    assert lights(d) == (0.0, 0.0)
+    d.send_input(COLUMNS)
+    let (action, _) = lights(d)
+    assert action > 0.0
+    d.send_input(BUTTON)
+    let (left, button) = lights(d)
+    assert left == 0.0 && button > 0.0
+    d.advance_ms(500)
+    assert lights(d) == (0.0, button)
+    d.send_input(NOWHERE)
+    assert lights(d) == (0.0, 0.0)
+    d.send_input(COLUMNS)
+    assert lights(d) == (action, 0.0)
+}
+test "a click takes the light away at once, and it stays away until the pointer has left" {
+    for calm in [false, true] {
+        let d = desk(Page { is_calm: calm })
+        let (_, alpha) = fill(d)
+        d.send_input(COLUMNS)
+        let (hover, _) = lights(d)
+        d.send_input(.Down { x: 100.0, y: 18.0 })
+        d.draw_frames(6)
+        // A press keeps a light, which is weaker in light mode because the whole group glows.
+        assert lights(d).0 > 0.0
+        d.send_input(.Up { x: 100.0, y: 18.0 })
+        assert d.page.chosen == .Some(2)
+        // Only the fill is there, on the way as at its end.
+        for _ in 0..120 {
+            assert lights(d).0 == 0.0 && fill(d).1 == alpha
+            d.draw_frames(1)
+        }
+        assert !d.scene.wants_frame_now()
+        d.send_input(NOWHERE)
+        d.send_input(COLUMNS)
+        assert lights(d).0 == hover
+        // Back on the target while the fill is still on its way, it stays away too.
+        d.send_msg(.Choose(.Some(0)))
+        d.advance_ms(1000)
+        d.send_msg(.Choose(.Some(2)))
+        d.send_input(NOWHERE)
+        d.send_input(COLUMNS)
+        if !calm { assert lights(d).0 == 0.0 }
+    }
+}

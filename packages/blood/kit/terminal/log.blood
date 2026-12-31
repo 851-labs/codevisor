@@ -1,0 +1,204 @@
+/// The output of a command, with its colors: a build, a test run, a log that grows. It wraps long lines, stays at
+/// the end while more arrives unless someone scrolled up, and draws only what shows, however long it is.
+///
+///     s.log.feed(bytes, now)              // as they come, cut anywhere
+///     v.scope("log", OwnerMsg.Log) { mut v => s.log.draw(p, mut v, "Output", w, h) }
+///     if s.log.on(m, mut c) is .Some(.Open(link)) { … }
+namespace kit.terminal
+
+pub struct LogState {
+    priv log: terminal.Log
+    pub wrap: LineWrapIndex = LineWrapIndex {}
+    pub scroll: kit.scroll.ScrollState = kit.scroll.ScrollState.new()
+    /// It shows the end, and stays there while more arrives.
+    pub is_following: bool = true
+    /// Cells in a row.
+    pub columns: u64 = 80
+    pub selection_drag: SelectionDrag = SelectionDrag {}
+    /// The link under the pointer.
+    pub hover: Option<HoverLink> = .None
+    pub is_focused: bool = false
+}
+
+@derive(Copy, Eq) struct HoverLink { line: u64, at: terminal.ColRange }
+
+pub enum LogMsg {
+    /// Draw saw a new size.
+    Sized { columns: u64, h: f32 }
+    Scroll(kit.scroll.ScrollMsg)
+    /// The offset that a key goes to.
+    ScrollTo(f32)
+    Press { spot: PointerCell, clicks: u32, extend: bool }
+    /// The pointer moved with the button down, `overshoot` points past the top or the bottom.
+    Drag { spot: PointerCell, overshoot: f32 }
+    /// Time to scroll on under a drag beyond the edge.
+    AutoScroll(u64)
+    Release(PointerCell)
+    Drop
+    Hover(Option<PointerCell>)
+    Menu(PointerCell)
+    /// From the keyboard, for this link.
+    LinkMenu(Option<str>)
+    Focus(bool)
+    Copy
+    SelectAll
+    OpenLink(str)
+    CopyLink(str)
+}
+
+pub enum LogOut {
+    /// Someone clicked this link. It comes from the program, so look at it before opening it.
+    Open(str)
+}
+
+/// Around the text.
+const PAD_X: f32 = kit.SPACE_M
+const PAD_Y: f32 = kit.SPACE_S
+/// For output that only comes in. A program that reads keys needs a `State`.
+pub fn LogState.new() -> LogState { LogState { log: terminal.Log.new() } }
+
+fn LogState.log(s: LogState) -> view terminal.Log from { s } { s.log }
+
+/// Takes what the command wrote next.
+pub fn LogState.append(mut s: LogState, bytes: [u8], now: u64) {
+    s.log.feed(bytes)
+    let gone = s.wrap.update(s.log, s.columns)
+    // While fingers are on it, it moves by itself only to keep up with lines that went.
+    if s.is_following || gone > 0 {
+        let at = s.scroll.offset(now) - gone.to_f32() * TEXT_STYLE.line_height()
+        s.scroll.content_len = s.height()
+        s.scroll.jump_to(if s.is_following { s.scroll.max_offset() } else { at })
+    } else {
+        s.scroll.content_len = s.height()
+    }
+}
+
+/// The height of all of it.
+priv fn LogState.height(s: LogState) -> f32 { s.wrap.rows().to_f32() * TEXT_STYLE.line_height() + 2.0 * PAD_Y }
+
+/// How many rows it takes, for a place that grows with it.
+pub fn LogState.rows(s: LogState) -> u64 { s.wrap.rows() }
+
+/// Goes back to the end and follows it again.
+pub fn LogState.scroll_to_end(mut s: LogState, now: u64) {
+    s.is_following = true
+    s.scroll.animate_to(s.scroll.max_offset(), now)
+}
+
+fn LogState.selected_text(s: LogState) -> str {
+    let .Some(chosen) = s.selection_drag.selection else { return "" }
+    let (from, to) = chosen.ordered()
+    s.log.text_between(from, to)
+}
+
+fn LogState.strip(s: LogState, line: u64) -> terminal.StyledLine {
+    let out = terminal.StyledLine {}
+    s.log.read(line, mut out)
+    out
+}
+fn LogState.link_at(s: LogState, spot: PointerCell) -> Option<terminal.Link> {
+    s.strip(spot.line).link_at(s.log.pool(), spot.col)
+}
+
+/// Scrolls, selects and copies by itself. Says when a link was clicked.
+pub fn LogState.on(mut s: LogState, move msg: LogMsg, mut cmds: ui.Cmds<LogMsg>) -> Option<LogOut> {
+    let now = cmds.now()
+    match move msg {
+        .Sized { columns: width, h } => {
+            // The line at the top stays there when lines wrap elsewhere.
+            let (line, _) = s.wrap.line_at(
+                (std.num.max(0.0, s.scroll.offset(now) - PAD_Y) / TEXT_STYLE.line_height()).to_u64()
+            )
+            let turned = width != s.columns
+            s.columns = width
+            let _ = s.wrap.update(s.log, width)
+            s.scroll.on(.Sized { viewport_len: h, content_len: s.height() }, now)
+            if s.is_following {
+                s.scroll.jump_to(s.scroll.max_offset())
+            } else if turned {
+                s.scroll.jump_to(s.wrap.row_of(line).to_f32() * TEXT_STYLE.line_height() + PAD_Y)
+            }
+        }
+        .Scroll(m) => {
+            s.scroll.on(m, now)
+            s.update_following()
+        }
+        .ScrollTo(to) => {
+            s.scroll.animate_to(to, now)
+            s.update_following()
+        }
+        .Press { spot, clicks, extend } => s.selection_drag.press(spot, clicks, extend, s.strip(spot.line))
+        .Drag { spot, overshoot: pull } => {
+            s.hover = .None
+            if s.selection_drag.drag(spot, pull, s.strip(spot.line)) is .Some(turn) {
+                cmds.after(AUTOSCROLL_INTERVAL, .AutoScroll(turn))
+            }
+        }
+        .AutoScroll(turn) => if s.selection_drag.autoscroll_step(turn) is .Some(by) {
+            s.scroll.jump_to(s.scroll.offset(now) + by)
+            s.update_following()
+            // The end of the selection goes along with what comes into sight.
+            let edge = s.scroll.offset(now) - PAD_Y + if by < 0.0 { 0.0 } else { s.scroll.viewport_len - 1.0 }
+            let row = std.num.min(
+                (std.num.max(0.0, edge) / TEXT_STYLE.line_height()).to_u64(), s.wrap.rows().saturating_sub(1)
+            )
+            let (line, within) = s.wrap.line_at(row)
+            let col = (within + if by < 0.0 { 0 } else { 1 }) * s.columns
+            s.selection_drag.extend_to(
+                PointerCell { line, col, edge: std.num.min(col, s.log.cols(line)) }, s.strip(line)
+            )
+            cmds.after(AUTOSCROLL_INTERVAL, .AutoScroll(turn))
+        }
+        .Release(spot) => if s.selection_drag.release() && s.link_at(spot) is .Some(link) {
+            return .Some(.Open(link.to))
+        }
+        .Drop => {
+            let _ = s.selection_drag.release()
+        }
+        .Hover(spot) => {
+            s.hover = .None
+            if spot is .Some(at) && s.link_at(at) is .Some(link) {
+                s.hover = .Some(HoverLink { line: at.line, at: link.at })
+            }
+        }
+        .Menu(spot) => {
+            // A right click outside the selection takes the word under it.
+            if !s.selection_drag.contains(spot) { s.selection_drag.select_at(spot, 2, false, s.strip(spot.line)) }
+            cmds.context_menu(s.menu(match s.link_at(spot) { .Some(link) => .Some(link.to), .None => .None }))
+        }
+        .LinkMenu(link) => cmds.context_menu(s.menu(move link))
+        .Focus(on) => s.is_focused = on
+        .Copy => {
+            let chosen = s.selected_text()
+            if !chosen.is_empty() { cmds.copy_text(move chosen) }
+        }
+        .SelectAll => {
+            let last = s.log.end().saturating_sub(1)
+            let from = terminal.Place { line: s.log.first(), col: 0 }
+            let to = terminal.Place { line: last, col: s.log.cols(last) }
+            s.selection_drag.selection = .Some(Selection { from, to, head: to })
+        }
+        .OpenLink(link) => return .Some(.Open(move link))
+        .CopyLink(link) => cmds.copy_text(move link)
+    }
+    .None
+}
+
+priv fn LogState.update_following(mut s: LogState) { s.is_following = s.scroll.target() >= s.scroll.max_offset() - 1.0 }
+
+priv fn LogState.menu(s: LogState, move link: Option<str>) -> ui.Menu<LogMsg> {
+    let m = ui.Menu.new<LogMsg>()
+    if link is .Some(to) {
+        m.item("Open Link", .OpenLink(to.clone()))
+        kit.add_menu_symbol(mut m, .Safari)
+        m.item("Copy Link", .CopyLink(to.clone()))
+        kit.add_menu_symbol(mut m, .Link)
+        m.line()
+    }
+    m.item("Copy", .Copy)
+    kit.add_menu_symbol(mut m, .DocOnDoc)
+    m.enabled(s.selection_drag.has_text())
+    m.item("Select All", .SelectAll)
+    kit.add_menu_symbol(mut m, .SelectionPinInOut)
+    m
+}

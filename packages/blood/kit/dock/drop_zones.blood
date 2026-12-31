@@ -1,0 +1,63 @@
+/// Where a pane goes that is dropped on another.
+namespace kit.dock
+
+@derive(Copy, Eq, Show) pub enum DropZone {
+    /// In its middle: the two trade places.
+    Join
+    /// In that half of it.
+    Split(Side)
+    /// Along a whole side of the dock.
+    DockEdge(Side)
+}
+
+/// The pane where one was dropped, and where in it.
+@derive(Copy, Eq, Show) pub struct DropPosition { pub pane: PaneId, pub zone: DropZone }
+
+/// How far a zone goes in from the edge of a pane, as a part of its size.
+priv const SPLIT_ZONE_SHARE: f32 = 0.25
+/// This close to the edge of the dock, a pane goes along all of it.
+priv const DOCK_EDGE_WIDTH: f32 = 14.0
+/// How much of the dock a pane along a side takes.
+priv const DOCK_EDGE_SHARE: f32 = 0.25
+
+/// The zone under `x` and `y`, for a pane at `r` in a dock at `whole`. A pane that is too small for two of `min_size`
+/// isn't split.
+fn zone_at(x: f32, y: f32, r: ui.Rect, whole: ui.Rect, min_size: ui.Size) -> DropZone {
+    if near_edge(x, y, whole, DOCK_EDGE_WIDTH, DOCK_EDGE_WIDTH) is .Some(side) { return .DockEdge(side) }
+    let w = if r.w >= min_size.w * 2.0 { r.w * SPLIT_ZONE_SHARE } else { 0.0 }
+    let h = if r.h >= min_size.h * 2.0 { r.h * SPLIT_ZONE_SHARE } else { 0.0 }
+    if near_edge(x, y, r, w, h) is .Some(side) { .Split(side) } else { .Join }
+}
+
+/// The edge of `r` that is closest, if it is less than `w` away sideways or `h` up and down. Corners belong to the
+/// edge that is closer in proportion.
+priv fn near_edge(x: f32, y: f32, r: ui.Rect, w: f32, h: f32) -> Option<Side> {
+    let best: Option<Side> = .None
+    let nearest: f32 = 1.0
+    for (side, away, depth) in [
+        (Side.Left, x - r.x, w), (Side.Right, r.right() - x, w)
+        (Side.Top, y - r.y, h), (Side.Bottom, r.bottom() - y, h)
+    ] {
+        if depth <= 0.0 || away / depth >= nearest { continue }
+        best = .Some(side)
+        nearest = away / depth
+    }
+    best
+}
+
+/// What the pane will cover, for the preview.
+@budget(max_heap_allocs: 0)
+pub fn DropZone.rect(z: DropZone, r: ui.Rect, whole: ui.Rect) -> ui.Rect {
+    match z {
+        .Join => r, .Split(side) => part_of(r, side, 0.5), .DockEdge(side) => part_of(whole, side, DOCK_EDGE_SHARE)
+    }
+}
+@budget(max_heap_allocs: 0)
+priv fn part_of(r: ui.Rect, side: Side, share: f32) -> ui.Rect {
+    match side {
+        .Left => r.with_w(r.w * share)
+        .Right => kit.right_strip(r, r.w * share)
+        .Top => r.with_h(r.h * share)
+        .Bottom => kit.bottom_strip(r, r.h * share)
+    }
+}

@@ -1,0 +1,258 @@
+/// Drags from other apps without a window: who takes them, who refuses, and what each node hears.
+namespace ui.drop_tests
+
+@derive(Eq, Show)
+priv enum Msg { Got(Vec<str>), Left(str), Inner }
+
+priv struct State { log: Vec<str> = [], images_only: bool = true, inner: bool = false, limit: u64 = 1024 }
+
+priv const PAGE: ui.Box = ui.Box { w: .Fixed(400.0), h: .Fixed(300.0) }
+priv fn zone() -> ui.Id { ui.key("page").child("zone") }
+priv fn png(name: str, bytes: u64) -> ui.Parcel {
+    ui.Parcel { kind: .Image, source: "file:/$name", name: name.clone(), bytes, width: 4, height: 2 }
+}
+
+priv fn State.takes(s: State, items: Vec<ui.Parcel>) -> bool {
+    for i in items { if s.images_only && !(i.kind is .Image) { return false } }
+    !items.is_empty()
+}
+
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    v.col("page", PAGE) { mut v =>
+        let lit = if v.drop_over(zone()) { ui.Style {}.with_border(2.0, ui.Color.from_rgb(0x007AFF, 1.0)) } else { ui.Style {} }
+        v.col("zone", ui.Box { w: .Fixed(200.0), h: .Fixed(200.0), style: v.style(lit) }) { mut v =>
+            v.row("inner", ui.Box { w: .Fixed(100.0), h: .Fixed(50.0) }) { mut v => () }
+            if s.inner {
+                v.on_drop { move e => match e.phase {
+                    .Leave => .Send(.Left("inner"))
+                    _ => if e.items[0].name == "outer.png" { .Pass } else { .Send(.Inner) }
+                } }
+            }
+        }
+        v.on_drop { move e => match e.phase {
+            .Enter | .Move => if s.takes(e.items) { .Take } else { .Pass }
+            .Leave => .Send(.Left("zone"))
+            .Land => {
+                let names: Vec<str> = []
+                for i in e.items {
+                    names.push(if i.bytes > s.limit { "${i.name} is too large" } else { i.name.clone() })
+                }
+                .Send(.Got(move names))
+            }
+        } }
+    }
+}
+
+priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Got(names) => for n in names { s.log.push(n.clone()) }
+        .Left(who) => s.log.push("left $who")
+        .Inner => s.log.push("inner")
+    }
+    move cmds
+}
+
+priv struct Desk { w: ui.Scene<Msg>, s: State, sh: ui.FakeShell = ui.FakeShell {} }
+priv fn Desk.open(move s: State) -> Desk {
+    let d = Desk { w: ui.Scene.open<Msg>(64, 400.0, 300.0), s: move s }
+    d.step()
+    d
+}
+priv fn Desk.step(mut d: Desk) { let _ = d.w.step_with(d.s, mut d.sh, ui.OutlineText {}, draw) }
+priv fn Desk.drag(mut d: Desk, phase: u32, x: i32, y: i32) {
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_DROP, mods: phase, a: x * 16, b: y * 16, t_ns: 0u64 }
+    let _ = ui.engine.dispatch_host_event_with(ev, mut d.w, mut d.s, draw, on)
+    d.step()
+}
+
+test "a drag lights the node that takes it, and lands with all its files" {
+    let d = Desk.open(State {})
+    d.w.carry([png("a.png", 10), png("b.png", 10)])
+    d.drag(ui.engine.DROP_OVER, 20, 150)
+    assert d.w.drops.over == zone()
+    assert d.w.slab.v.drop_owner == zone()
+    d.drag(ui.engine.DROP_OVER, 21, 150)
+    assert d.s.log.is_empty()
+    d.drag(ui.engine.DROP_LAND, 21, 150)
+    assert d.s.log == ["a.png", "b.png"]
+    assert d.w.drops.over.is_none() && d.w.slab.v.drop_owner.is_none()
+}
+
+test "a drag that no node takes is refused and never lands" {
+    let d = Desk.open(State {})
+    d.w.carry([png("a.png", 10), ui.Parcel { kind: .Folder, source: "file:/b", name: "b" }])
+    d.drag(ui.engine.DROP_OVER, 20, 150)
+    assert d.w.drops.over.is_none()
+    d.drag(ui.engine.DROP_LAND, 20, 150)
+    d.w.carry([png("a.png", 10)])
+    d.drag(ui.engine.DROP_OVER, 300, 150)
+    assert d.w.drops.over.is_none()
+    assert d.s.log.is_empty()
+}
+
+test "the node learns the size when the file lands" {
+    let d = Desk.open(State {})
+    d.w.carry([png("a.png", 4096)])
+    d.drag(ui.engine.DROP_OVER, 20, 150)
+    d.drag(ui.engine.DROP_LAND, 20, 150)
+    assert d.s.log == ["a.png is too large"]
+}
+
+priv fn words(text: str) -> ui.Parcel { ui.Parcel { kind: .Words, source: text.clone(), bytes: text.len } }
+
+/// Two fields of one line, 100 points wide with 5 around the text. The second can only be read.
+priv struct Form { line: ui.TextField = ui.TextField {}, fixed: ui.TextField = ui.TextField { read_only: true } }
+priv enum Edit { Line(ui.FieldChange), Fixed(ui.FieldChange) }
+priv fn draw_form(s: Form, mut v: ui.View<Edit>) {
+    v.col("form", PAGE) { mut v =>
+        let pad = v.style(ui.Style { pad: ui.Insets.all(5.0) })
+        let spec = ui.FieldSpec { w: .Fixed(100.0), h: .Fixed(30.0), style: pad }
+        v.text_field("line", "Name", s.line, spec) { move c => .Line(move c) }
+        v.text_field("fixed", "Fixed", s.fixed, spec) { move c => .Fixed(move c) }
+    }
+}
+priv fn on_form(mut s: Form, move m: Edit, move cmds: ui.Cmds<Edit>) -> ui.Cmds<Edit> {
+    match move m {
+        .Line(c) => { let _ = s.line.apply_change(c) }
+        .Fixed(c) => { let _ = s.fixed.apply_change(c) }
+    }
+    move cmds
+}
+priv struct FormDesk { w: ui.Scene<Edit>, s: Form, sh: ui.FakeShell = ui.FakeShell {} }
+priv fn FormDesk.open(text: str) -> FormDesk {
+    let d = FormDesk { w: ui.Scene.open<Edit>(64, 400.0, 300.0), s: Form {} }
+    d.s.line.set(text)
+    d.step()
+    d
+}
+priv fn FormDesk.step(mut d: FormDesk) { let _ = d.w.step_with(d.s, mut d.sh, ui.OutlineText {}, draw_form) }
+priv fn FormDesk.drag(mut d: FormDesk, phase: u32, x: i32, y: i32) {
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_DROP, mods: phase, a: x * 16, b: y * 16, t_ns: 0u64 }
+    let _ = ui.engine.dispatch_host_event_with(ev, mut d.w, mut d.s, draw_form, on_form)
+    d.step()
+}
+priv fn line() -> ui.Id { ui.key("form").child("line") }
+/// Where the insertion caret is.
+priv fn FormDesk.caret(d: FormDesk) -> Option<f32> {
+    let at: Option<f32> = .None
+    for p in d.w.slab.shown.field_paints { if p.caret_ink { at = .Some(p.mark.at.x) } }
+    at
+}
+
+test "dropped text goes into a field of one line where the pointer is, as one step" {
+    let d = FormDesk.open("abcdef")
+    d.w.carry([words("one\ntwo ")])
+    d.drag(ui.engine.DROP_OVER, 21, 15)
+    assert d.w.drops.over == line() && d.w.eph.focus.is_none()
+    let near = d.caret() ?? -1.0
+    // Between the second letter and the third.
+    assert near > 18.0 && near < 24.0
+    d.drag(ui.engine.DROP_OVER, 1, 15)
+    assert (d.caret() ?? -1.0) < near
+    d.drag(ui.engine.DROP_OVER, 21, 15)
+    d.drag(ui.engine.DROP_LAND, 21, 15)
+    assert d.s.line.value == "abone two cdef"
+    assert d.w.eph.focus == line() && d.w.drops.over.is_none() && d.w.eph.drop is .None
+    let _ = d.s.line.apply_change(ui.FieldChange { operation: .Undo, selection: d.s.line.selection })
+    assert d.s.line.value == "abcdef"
+}
+
+test "a field that can only be read, and one with a file over it, refuse" {
+    let d = FormDesk.open("abc")
+    d.w.carry([words("no")])
+    d.drag(ui.engine.DROP_OVER, 21, 45)
+    assert d.w.drops.over.is_none()
+    d.drag(ui.engine.DROP_LAND, 21, 45)
+    d.w.carry([png("a.png", 1)])
+    d.drag(ui.engine.DROP_OVER, 21, 15)
+    assert d.w.drops.over.is_none()
+    d.drag(ui.engine.DROP_LAND, 21, 15)
+    assert d.s.line.value == "abc" && d.s.fixed.value == ""
+}
+
+test "leaving a field takes the caret away" {
+    let d = FormDesk.open("abc")
+    d.w.carry([words("no")])
+    d.drag(ui.engine.DROP_OVER, 21, 15)
+    assert d.caret() is .Some(_)
+    d.drag(ui.engine.DROP_LEAVE, 0, 0)
+    assert d.caret() is .None && d.w.drops.over.is_none()
+}
+
+test "text held near the end of a long field scrolls it" {
+    let d = FormDesk.open("abcdefghijklmnopqrstuvwxyz")
+    d.w.carry([words("!")])
+    d.drag(ui.engine.DROP_OVER, 93, 15)
+    assert d.w.wants_frame_now()
+    for _ in 0..80 { d.step() }
+    assert !d.w.wants_frame_now()
+    d.drag(ui.engine.DROP_LAND, 93, 15)
+    assert d.s.line.value == "abcdefghijklmnopqrstuvwxyz!"
+}
+
+test "leaving the node and leaving the window both say so once" {
+    let d = Desk.open(State {})
+    d.w.carry([png("a.png", 10)])
+    d.drag(ui.engine.DROP_OVER, 20, 150)
+    d.drag(ui.engine.DROP_OVER, 300, 150)
+    d.drag(ui.engine.DROP_OVER, 301, 150)
+    assert d.s.log == ["left zone"]
+    d.drag(ui.engine.DROP_OVER, 20, 150)
+    d.drag(ui.engine.DROP_LEAVE, 0, 0)
+    d.drag(ui.engine.DROP_LEAVE, 0, 0)
+    assert d.s.log == ["left zone", "left zone"]
+    assert d.w.drops.over.is_none()
+}
+
+test "what a node lent out goes elsewhere in the window, not back" {
+    let d = Desk.open(State { inner: true })
+    d.w.carry([png("a.png", 10)])
+    d.w.drops.lent = zone().child("inner")
+    d.drag(ui.engine.DROP_OVER | ui.engine.DROP_OWN, 20, 150)
+    assert d.w.drops.over.is_none()
+    d.w.drops.lent = ui.key("page")
+    d.drag(ui.engine.DROP_OVER | ui.engine.DROP_OWN, 20, 150)
+    assert d.w.drops.over == zone()
+    // Another app's drag may go where the last one came from.
+    d.w.drops.lent = zone().child("inner")
+    d.drag(ui.engine.DROP_OVER, 20, 151)
+    d.drag(ui.engine.DROP_LAND, 20, 151)
+    assert d.s.log == ["a.png"]
+}
+
+/// What the host says of the promised files with this number.
+priv fn Desk.tell(mut d: Desk, phase: u32, number: i32) {
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_DROP, mods: phase, a: number, b: 0, t_ns: 0u64 }
+    let _ = ui.engine.dispatch_host_event_with(ev, mut d.w, mut d.s, draw, on)
+    d.step()
+}
+
+test "promised files land when they arrive, on the node they were dropped on" {
+    let d = Desk.open(State {})
+    d.w.carry([png("", 0)])
+    d.drag(ui.engine.DROP_OVER, 20, 150)
+    d.tell(ui.engine.DROP_AWAIT, 7)
+    assert d.w.drops.over.is_none() && d.s.log.is_empty()
+    // Another drag goes on in the meantime.
+    d.drag(ui.engine.DROP_OVER, 20, 150)
+    d.w.carry([png("late.png", 10)])
+    d.tell(ui.engine.DROP_ARRIVE, 7)
+    assert d.s.log == ["late.png"] && d.w.drops.over == zone()
+    d.w.carry([ui.Parcel { kind: .Image, source: "held:5" }])
+    d.tell(ui.engine.DROP_ARRIVE, 8)
+    assert d.s.log.len() == 1 && d.w.menus.errands.len() == 1
+}
+
+test "the innermost node comes first, and what it passes goes to the one around it" {
+    let d = Desk.open(State { inner: true })
+    d.w.carry([png("a.png", 10)])
+    d.drag(ui.engine.DROP_OVER, 20, 20)
+    assert d.w.drops.over == zone().child("inner")
+    assert d.s.log == ["inner"]
+    d.drag(ui.engine.DROP_OVER, 20, 150)
+    assert d.w.drops.over == zone()
+    assert d.s.log == ["inner", "left inner"]
+    d.w.carry([png("outer.png", 10)])
+    d.drag(ui.engine.DROP_OVER, 20, 20)
+    assert d.w.drops.over == zone()
+}

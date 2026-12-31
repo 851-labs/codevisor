@@ -1,0 +1,26 @@
+/// The video over the whole window, as QuickTime Player shows it on the whole screen.
+namespace kit.video
+
+/// The video over all of `window`, on black, as large as it fits without losing its shape. Escape sends `done`, as its
+/// last button does.
+pub fn player_sheet<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, video: Video, player: Player, window: ui.Size, p: kit.Palette,
+    send: (move VideoMsg) -> Msg, move done: Msg,
+) {
+    let veil = v.style(ui.Style {
+        bg: .Some(kit.black(1.0)), overlay: true, fade_enter: true, fade_exit: true
+    })
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: veil }) { mut v =>
+        v.describe_dialog()
+        v.describe_name(video.name)
+        v.key(.Escape, ui.Mods {}, done.clone())
+        kit.place(mut v, "place", ui.Rect.new(0.0, 0.0, window.w, window.h)) { mut v =>
+            let look = PlayerLook { size: window, radius: 0.0, is_enlarged: true }
+            video_player(mut v, "player", video, player, look, p, send)
+        }
+    }
+}
+/// What has the keyboard in the `player_sheet` called `key` in the container `parent`.
+pub fn player_sheet_focus_id(parent: ui.Id, key: str) -> ui.Id {
+    kit.hit_id(parent.child(key).child("place").child("at").child("player"))
+}

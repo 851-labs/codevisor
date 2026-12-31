@@ -1,0 +1,148 @@
+/// What a panel beside a control needs: where the control is, to stay beside it while it moves, and
+/// to hear of a press somewhere else before the press lands.
+namespace ui
+
+/// Where a node is on screen, in window points. `seen` is the part no scroll view cuts off. It is
+/// empty when the node is out of sight or gone.
+@derive(Copy, Eq)
+pub struct Place { pub rect: ui.Rect = ui.Rect.zero(), pub seen: ui.Rect = ui.Rect.zero() }
+
+@budget(max_heap_allocs: 0)
+pub fn Place.is_seen(p: Place) -> bool { p.seen.w > 0.0 && p.seen.h > 0.0 }
+
+namespace ui.engine
+
+@derive(Copy, Eq) struct PlaceAt { id: ui.Id, at: ui.Place }
+
+/// Gives a draft what `View.place_of` answers. The draft keeps its room, so an open panel costs no allocation.
+fn copy_places(from: Vec<PlaceAt>, mut to: Vec<PlaceAt>) {
+    to.clear()
+    to.append_copy(from)
+}
+
+/// Node `node` keeps its distance from `to`, which was at (`x`, `y`) when `draw` placed the node.
+@derive(Copy, Eq) struct Pin { node: u32, to: ui.Id, x: f32, y: f32 }
+
+/// The panel that hears of presses outside it and outside `anchor`.
+@derive(Copy, Eq) struct Outside { panel: ui.Id, anchor: ui.Id }
+
+/// How far the anchor of node `i` went since `draw` placed the node.
+@budget(max_heap_allocs: 0)
+fn pinned_shift(decl: Decl, shown: Shown, i: u64) -> (f32, f32) {
+    for pin in decl.pins {
+        if pin.node.to_u64() != i { continue }
+        let .Some(at) = decl.find(pin.to) else { return (0.0, 0.0) }
+        // Only what comes earlier has its place for this frame already.
+        if at.to_u64() >= i || at.to_u64() >= shown.presented.len() { return (0.0, 0.0) }
+        let r = shown.presented[at.to_u64()]
+        return (r.x - pin.x, r.y - pin.y)
+    }
+    (0.0, 0.0)
+}
+
+@budget(max_heap_allocs: 0)
+fn place_in(decl: Decl, shown: Shown, id: ui.Id) -> ui.Place {
+    let .Some(node) = decl.find(id) else { return ui.Place {} }
+    let i = node.to_u64()
+    if i >= shown.presented.len() || shown.id[i] != id { return ui.Place {} }
+    let rect = shown.presented[i]
+    ui.Place { rect, seen: if shown.alpha[i] > 0.0 { clip_to(shown.clip[i], rect) } else { ui.Rect.zero() } }
+}
+
+namespace ui
+
+/// Looks up what the last draw asked `View.place_of` for, and draws again if any of it moved.
+fn Scene.refresh_places<Msg>(mut w: Scene<Msg>) {
+    let n = w.slab.v.decl.asks.len()
+    let same = n == w.places.len()
+    if same {
+        for i in 0..n {
+            let id = w.slab.v.decl.asks[i]
+            let now = ui.engine.place_in(w.slab.v.decl, w.slab.shown, id)
+            if w.places[i].id != id || w.places[i].at != now { same = false }
+        }
+    }
+    if same { return }
+    w.places.clear()
+    for id in w.slab.v.decl.asks { w.places.push(ui.engine.PlaceAt { id, at: ui.engine.place_in(w.slab.v.decl, w.slab.shown, id) }) }
+    if n > 0 { w.pending = w.pending.join(ui.engine.FrameKind.Rebuild { cause: .Motion }) }
+}
+
+/// The panel to tell of a press at (`x`, `y`): the one declared last, if the press is outside it.
+/// A left press on the anchor is the anchor's own.
+@budget(max_heap_allocs: 0)
+fn Scene.pressed_outside<Msg>(w: Scene<Msg>, x: f32, y: f32, left: bool) -> Option<ui.Id> {
+    let n = w.slab.v.decl.outside.len()
+    if n == 0 { return .None }
+    let o = w.slab.v.decl.outside[n - 1]
+    let panel = ui.engine.place_in(w.slab.v.decl, w.slab.shown, o.panel)
+    if !panel.is_seen() || panel.rect.contains(x, y) { return .None }
+    if left && ui.engine.place_in(w.slab.v.decl, w.slab.shown, o.anchor).seen.contains(x, y) { return .None }
+    .Some(o.panel)
+}
+
+/// Whether a panel that watches for presses outside it is open and `focus` isn't in it. Escape is the
+/// panel's then, not the focused control's.
+@budget(max_heap_allocs: 0)
+fn Scene.beside_panel<Msg>(w: Scene<Msg>, focus: ui.Id) -> bool {
+    let n = w.slab.v.decl.outside.len()
+    if n == 0 { return false }
+    let panel = w.slab.v.decl.outside[n - 1].panel
+    let .Some(node) = w.slab.v.decl.find(focus) else { return true }
+    loop (p: u32 = w.slab.v.decl.parent[node.to_u64()]) {
+        if p == ui.NO_NODE { break }
+        if w.slab.v.decl.id[p.to_u64()] == panel { return false }
+        continue(w.slab.v.decl.parent[p.to_u64()])
+    }
+    true
+}
+
+/// Where `id` was in the last frame. `.None` in the first draw that asks: the next one, a frame
+/// later, knows. Drawing runs again whenever the place changes, so ask only while something needs it.
+pub fn View.place_of<Msg>(mut v: ui.View<Msg>, id: ui.Id) -> Option<ui.Place> {
+    v.stop_memo()
+    if !v.decl.asks.contains(id) { v.decl.asks.push(id) }
+    for p in v.decl.places { if p.id == id { return .Some(p.at) } }
+    .None
+}
+
+/// Moves the node just closed along with `id`, for the frame in which a scroll view moved it and
+/// `draw` hasn't run yet. `at` is the place `draw` used. Declare the node after `id`.
+pub fn View.pin_to<Msg>(mut v: ui.View<Msg>, id: ui.Id, at: ui.Place) {
+    let .Some(node) = last_scoped_node(v) else { return }
+    v.stop_memo()
+    v.decl.pins.push(ui.engine.Pin { node, to: id, x: at.rect.x, y: at.rect.y })
+}
+
+/// Sends `InputKind.Outside` to the `on_input` of the node just closed when a button goes down
+/// outside it. What that sends is handled before the press goes on to where it landed. A left press
+/// on `anchor` doesn't count: a button that opened a panel closes it too.
+pub fn View.watch_outside<Msg>(mut v: ui.View<Msg>, anchor: ui.Id) {
+    let .Some(node) = last_scoped_node(v) else { return }
+    v.stop_memo()
+    v.decl.outside.push(ui.engine.Outside { panel: v.decl.id[node.to_u64()], anchor })
+}
+
+/// The node with the keyboard's focus, or `Id.none()`.
+pub fn View.focused_id<Msg>(mut v: ui.View<Msg>) -> ui.Id { reads(mut v).focus }
+
+/// Where the pointer is now. Moving it doesn't draw again. Negative while it is elsewhere.
+@budget(max_heap_allocs: 0)
+pub fn View.pointer_now<Msg>(v: ui.View<Msg>) -> (f32, f32) { (v.decl.pointer_x, v.decl.pointer_y) }
+
+/// Fills `out` with what `id` is in, from the inside out. It reuses `out`, so a frame allocates nothing.
+fn fill_trail(d: ui.engine.Decl, id: ui.Id, mut out: Vec<ui.Id>) {
+    out.clear()
+    if id.is_none() { return }
+    let .Some(node) = d.find(id) else { return }
+    loop (p: u32 = d.parent[node.to_u64()]) {
+        if p == ui.NO_NODE { break }
+        out.push(d.id[p.to_u64()])
+        continue(d.parent[p.to_u64()])
+    }
+}
+
+/// Whether `id` or something in it has the keyboard's focus.
+pub fn View.focus_within<Msg>(mut v: ui.View<Msg>, id: ui.Id) -> bool {
+    !id.is_none() && (reads(mut v).focus == id || v.decl.focus_trail.contains(id))
+}

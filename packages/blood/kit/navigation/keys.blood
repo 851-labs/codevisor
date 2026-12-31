@@ -1,0 +1,188 @@
+/// The list's messages and its keyboard.
+namespace kit.navigation
+
+pub enum Msg {
+    /// Draw saw a new size, place or setting.
+    Sized { box: ui.Id, h: f32, is_motion_reduced: bool, extra_height: f32, duration_scale: f32 }
+    /// A fold is over.
+    Settled
+    Scroll(kit.scroll.ScrollMsg)
+    Press(str), OpenBeside(str)
+    Toggle(str)
+    Action { id: str, action: str }
+    Hover(str)
+    Menu { id: Option<str>, keys: bool }
+    Key(ui.KeyIn)
+    Type(str)
+    Blur
+    Drag { id: str, drag: RowDrag }
+    /// Time to scroll on under a row dragged near an edge.
+    AutoScroll(u64)
+    Drop
+    CancelDrag { keys: bool }
+    /// The row is back in its place.
+    ReturnEnded
+    Edit(str)
+    EditSeen
+    EditDone(bool)
+}
+
+/// Folds, scrolls and drags by itself. Says what the owner has to do, such as show the row that was selected.
+pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Event> {
+    let now = cmds.now()
+    s.settle(now)
+    match move msg {
+        .Sized { box, h, is_motion_reduced: calm, extra_height: more, duration_scale: pace } => {
+            let was = s.scroll.viewport_len
+            s.box = box
+            s.is_motion_reduced = calm
+            s.duration_scale = pace
+            s.scroll.viewport_len = h
+            s.scroll.content_len = s.content_height()
+            if was != h { s.finish() }
+            if s.layout.extra_height != more { s.set_extra_height(more) }
+            if s.pending.clone() is .Some(id) {
+                s.reveal(id, now)
+            } else if s.style is .Menu && was != h && s.selection is .Some(id) && s.layout.index.contains(id) {
+                s.reveal(id, now)
+            } else if s.scroll.roll is .Rest { at } { s.scroll.jump_to(at) }
+        }
+        .Settled => {}
+        .Scroll(m) => {
+            if s.slide is .Some(_) {
+                let at = s.offset(now)
+                s.scroll.jump_to(at)
+                s.slide = .None
+            }
+            s.scroll.on(m, now)
+        }
+        .Press(id) => {
+            s.is_drag_cancelled = false
+            return s.activate(id, false, now, mut cmds)
+        }
+        .OpenBeside(id) => return .Some(.OpenedBeside(move id))
+        .Toggle(id) => return s.toggle(id)
+        .Action { id, action } => if s.row_actions && s.layout.index.contains(id) {
+            return .Some(.ActionPressed { id: move id, action: move action })
+        }
+        .Hover(id) => if s.selection != .Some(id.clone()) && s.layout.index.contains(id) {
+            s.selection = .Some(id.clone())
+            return .Some(.Highlighted(move id))
+        }
+        .Menu { id, keys } => {
+            if keys && id is .Some(row) { s.reveal(row, now) }
+            return .Some(.Menu(move id))
+        }
+        .Key(key) => return s.key(key, now, mut cmds)
+        .Type(text) => return if s.forwards_typing { .Some(.Typed(move text)) } else {
+            s.type_ahead(text, now, mut cmds)
+        }
+        .Blur => s.focus_group = .None
+        .Drag { id, drag: pull } => if !s.is_drag_cancelled { s.drag_to(id, pull, now, mut cmds) }
+        .AutoScroll(turn) => s.auto_scroll(turn, now, mut cmds)
+        .Drop => return s.drop(now)
+        .CancelDrag { keys } => {
+            s.is_drag_cancelled = keys
+            s.cancel_drag(now)
+        }
+        .ReturnEnded => s.drag = .None
+        .Edit(text) => if s.rename is .Some(r) {
+            s.rename = .Some(Rename { id: r.id.clone(), text: move text, had_focus: r.had_focus })
+        }
+        .EditSeen => if s.rename is .Some(r) {
+            s.rename = .Some(Rename { id: r.id.clone(), text: r.text.clone(), had_focus: true })
+        }
+        .EditDone(keep) => return s.end_rename(keep, mut cmds)
+    }
+    .None
+}
+
+/// Selects a row, as a click or Return does. A folder folds instead, and the keyboard stays where it is.
+priv fn State.activate(mut s: State, id: str, keys: bool, now: u64, mut cmds: ui.Cmds<Msg>) -> Option<Event> {
+    let .Some(i) = s.layout.index.get_cloned(id) else { return .None }
+    if !(s.layout.slots[i].item.role is .Item) { return s.toggle(id) }
+    if s.style is .Sidebar { cmds.focus(s.focus_id()) }
+    s.focus_group = .None
+    s.selection = .Some(id.clone())
+    if keys { s.reveal(id, now) }
+    .Some(.Selected { id: id.clone(), keys })
+}
+priv fn State.toggle(s: State, id: str) -> Option<Event> {
+    let .Some(i) = s.layout.index.get_cloned(id) else { return .None }
+    if s.layout.slots[i].item.is_expanded is .None { return .None }
+    .Some(.Toggled(id.clone()))
+}
+
+/// Moves the keyboard to a row. A folder gets it without changing what is selected.
+priv fn State.move_to(mut s: State, i: u64, now: u64, mut cmds: ui.Cmds<Msg>) -> Option<Event> {
+    let id = s.items[i].id
+    if s.items[i].role is .Item { return s.activate(id, true, now, mut cmds) }
+    s.focus_group = .Some(id.clone())
+    s.reveal(id, now)
+    .None
+}
+priv fn State.position(s: State, id: str) -> Option<u64> { s.items.find_index({ i => i.id == id }) }
+
+/// What a key does. `None` is also the answer for keys that only move the list.
+pub fn State.key(mut s: State, key: ui.KeyIn, now: u64, mut cmds: ui.Cmds<Msg>) -> Option<Event> {
+    let current: Option<u64> = match s.focused_id() { .Some(id) => s.position(id), .None => .None }
+    match key {
+        .Down | .Up | .Home | .End | .PageUp | .PageDown => if s.next(key, current) is .Some(to) {
+            return s.move_to(to, now, mut cmds)
+        }
+        .Left | .Right => {
+            let .Some(at) = current else { return .None }
+            let id = s.items[at].id.clone()
+            let right = key is .Right
+            if s.items[at].is_expanded == .Some(!right) { return .Some(.Toggled(move id)) }
+            if right {
+                if s.items.find_index({ i => i.parent == .Some(id.clone()) }) is .Some(child) {
+                    return s.move_to(child, now, mut cmds)
+                }
+            } else if s.items[at].parent.clone() is .Some(to) && s.position(to) is .Some(p) && !s.items[p].is_label() {
+                s.reveal(to, now)
+                s.focus_group = .Some(move to)
+            }
+        }
+        .Enter | .Space => if current is .Some(at) {
+            let id = s.items[at].id
+            return s.activate(id, true, now, mut cmds)
+        }
+        _ => {}
+    }
+    .None
+}
+/// The row that an arrow, a page, Home or End goes to. Plain headings are passed over.
+priv fn State.next(s: State, key: ui.KeyIn, current: Option<u64>) -> Option<u64> {
+    let n = s.items.len().to_i64()
+    let forward = key is .Down | .Home | .PageDown
+    let step: i64 = if forward { 1 } else { -1 }
+    let from: i64 = match current { .Some(i) => i.to_i64(), .None => if forward { -1 } else { n } }
+    let i: i64 = if key is .Home { 0 } else if key is .End { n - 1 } else { from + step }
+    let pages = key is .PageUp | .PageDown
+    let went: f32 = 0.0
+    let found: Option<u64> = .None
+    while i >= 0 && i < n {
+        let item = s.items[i.to_u64()]
+        went += item.height + s.layout.extra_height
+        if !(item.role is .Heading) || s.focuses_headings && item.is_expanded.is_some() {
+            found = .Some(i.to_u64())
+            if !pages || went >= s.scroll.viewport_len - s.top { break }
+        }
+        i += step
+    }
+    found
+}
+
+/// Letters go to the first row whose title starts with them.
+priv fn State.type_ahead(mut s: State, text: str, now: u64, mut cmds: ui.Cmds<Msg>) -> Option<Event> {
+    if now > s.typed_at_ns + TYPE_AHEAD_TIMEOUT_NS { s.typed = "" }
+    s.typed.push(std.text.lower(text))
+    s.typed_at_ns = now
+    for i in 0..s.items.len() {
+        if s.items[i].role is .Item && std.text.lower(s.items[i].title).starts_with(s.typed) {
+            return s.move_to(i, now, mut cmds)
+        }
+    }
+    .None
+}

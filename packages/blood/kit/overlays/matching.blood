@@ -1,0 +1,151 @@
+/// Which entries a search finds, and in what order.
+namespace kit
+
+/// A value of a searchable menu. Ids are unique within a list. `keywords` are searched but never shown.
+@derive(Eq)
+pub struct ComboOption {
+    pub id: str
+    pub title: str
+    pub symbol: Symbol = .None
+    /// The color of the symbol, where the highlight isn't on it. Usually that of the title.
+    pub symbol_color: Option<ui.Color> = .None
+    pub detail: str = ""
+    pub section: str = ""
+    pub keywords: str = ""
+}
+
+/// A command of a palette. Ids are unique within a list. `keywords` are searched but never shown. Those of one
+/// `section` are together under its name.
+@derive(Eq)
+pub struct CommandPaletteItem {
+    pub id: str
+    pub title: str
+    pub symbol: Symbol = .None
+    pub hint: str = ""
+    pub section: str = ""
+    pub keywords: str = ""
+}
+
+/// Accented letters by the letter under the accent.
+priv const ACCENTS: [(str, str); 19] = [
+    ("a", "àáâãäåāăąǎ"), ("c", "çćĉċč"), ("d", "ďđ"), ("e", "èéêëēĕėęěẽ"), ("g", "ĝğġģ"), ("h", "ĥ"), ("i", "ìíîïĩīĭį")
+    ("j", "ĵ"), ("k", "ķ"), ("l", "ĺļľ"), ("n", "ñńņňǹ"), ("o", "òóôõöōŏőǒ"), ("r", "ŕŗř"), ("s", "śŝşšș"),
+    ("t", "ţťț"), ("u", "ùúûüũūŭůűųǔ")
+    ("w", "ŵ"), ("y", "ýÿŷ"), ("z", "źżž")
+]
+
+/// Lowercase letters without their accents, so "cafe" finds "Café".
+fn strip_accents(text: str) -> str {
+    let low = std.text.lower(text)
+    if std.text.is_ascii(low) { return low }
+    let out = ""
+    for c in low.chars() {
+        // Accents of their own go too.
+        if c < 0x300 || c > 0x36F { out.push(std.text.from_scalar(base_letter(c))) }
+    }
+    out
+}
+priv fn base_letter(c: u32) -> u32 {
+    if c < 0xDF { return c }
+    for (letter, accented) in ACCENTS {
+        for each in accented.chars() { if each == c { return letter.byte(0).to_u32() } }
+    }
+    c
+}
+
+priv fn contains_all(text: str, terms: Vec<str>) -> bool {
+    terms.all({ t => text.contains(t) })
+}
+
+/// The positions of the options with every word of `query` in their text, whatever the case and accents.
+fn matching_options(options: Vec<ComboOption>, query: str) -> Vec<u64> {
+    let terms = std.text.split_whitespace(strip_accents(query))
+    let found: Vec<u64> = []
+    for i in 0..options.len() {
+        let o = options[i]
+        if terms.is_empty() || contains_all(strip_accents("${o.title} ${o.detail} ${o.section} ${o.keywords}"), terms) {
+            found.push(i)
+        }
+    }
+    found
+}
+
+/// The positions of the actions that a search finds, the closest titles first. An action has every word of `query` in
+/// its text, or the letters of `query` in its title, in that order: "nt" finds "New Thread". Of those that are as
+/// close, and before there is a search, the ones in `recent` come first, and the rest keep their order. The section
+/// with the closest title is the first one. Without a search, sections keep their order.
+fn matching_items(actions: [CommandPaletteItem], query: str, recent: [str]) -> Vec<u64> {
+    let all = recent_first(actions, recent)
+    let terms = std.text.split_whitespace(strip_accents(query))
+    if terms.is_empty() { return group_by_section(actions, all, [a.section.clone() for a in actions]) }
+    let name = std.text.join(terms, " ")
+    let ranks: Vec<(u64, u64)> = []
+    for at in 0..all.len() {
+        if item_rank(actions[all[at]], terms, name) is .Some(rank) { ranks.push((rank, at)) }
+    }
+    ranks.sort()
+    let found = [all[r.1] for r in ranks]
+    group_by_section(actions, found, [actions[i].section.clone() for i in found])
+}
+/// `found` with the actions of each section together, in the order in which `names` has the sections first.
+priv fn group_by_section(actions: [CommandPaletteItem], found: Vec<u64>, names: Vec<str>) -> Vec<u64> {
+    let seen: Vec<str> = []
+    let out: Vec<u64> = []
+    for name in names {
+        if seen.contains(name) { continue }
+        seen.push(name.clone())
+        for i in found { if actions[i].section == name { out.push(i) } }
+    }
+    out
+}
+/// Whether a heading comes before the action at `at` of `found`.
+fn starts_section(actions: [CommandPaletteItem], found: [u64], at: u64) -> bool {
+    let name: view str = actions[found[at]].section
+    !name.is_empty() && (at == 0 || actions[found[at - 1]].section != name)
+}
+priv fn recent_first(actions: [CommandPaletteItem], recent: [str]) -> Vec<u64> {
+    let all: Vec<u64> = []
+    for id in recent { for i in 0..actions.len { if actions[i].id == id { all.push(i) } } }
+    let used = all.clone()
+    for i in 0..actions.len { if !used.any({ one => one == i }) { all.push(i) } }
+    all
+}
+
+/// 0 for the name itself, then titles that begin with it, contain it, or are only found by other words. After those,
+/// titles with its letters, by how scattered they are.
+priv fn item_rank(a: CommandPaletteItem, terms: Vec<str>, name: str) -> Option<u64> {
+    let title = strip_accents(a.title)
+    if contains_all(strip_accents("${a.title} ${a.hint} ${a.keywords}"), terms) {
+        if title == name { return .Some(0) }
+        return .Some(if title.starts_with(name) { 1 } else if title.contains(name) { 2 } else { 3 })
+    }
+    .Some(3 + fuzzy_score(title, std.text.join(terms, ""))?)
+}
+
+/// How scattered the letters of `letters` are in `title`: each costs nothing beside the one before it, 1 at the start
+/// of a word and 3 elsewhere. Nothing if one is missing or most of them fit nowhere.
+priv fn fuzzy_score(title: str, letters: str) -> Option<u64> {
+    let text: Vec<std.text.Char> = [c for c in title.chars()]
+    // The least it costs to end with each letter of the title.
+    let costs: Vec<u64> = []
+    let count: u64 = 0
+    for want in letters.chars() {
+        let next: Vec<u64> = []
+        // The least cost of the letters so far, with a gap before this one.
+        let before = if count == 0 { 0 } else { WORST_RANK }
+        for i in 0..text.len() {
+            if count > 0 && i > 1 { before = std.num.min(before, costs[i - 2]) }
+            let starts = i == 0 || !is_word_letter(text[i - 1])
+            let beside = if count > 0 && i > 0 { costs[i - 1] } else { WORST_RANK }
+            let cost = std.num.min(beside, before + if starts { 1 } else { 3 })
+            next.push(if text[i] == want { std.num.min(cost, WORST_RANK) } else { WORST_RANK })
+        }
+        costs = move next
+        count += 1
+    }
+    let best = WORST_RANK
+    for c in costs { best = std.num.min(best, c) }
+    if count == 0 || best > count * 2 + 1 { .None } else { .Some(best) }
+}
+priv const WORST_RANK: u64 = 1_000_000
+priv fn is_word_letter(c: std.text.Char) -> bool { c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c >= 0x80 }

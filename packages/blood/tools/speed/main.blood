@@ -1,0 +1,95 @@
+/// ./b speed: measures the client without a window, on made-up data, and compares it with
+/// apps/client/speed/baseline.json.
+///
+/// Only numbers from the same kind of Mac are compared. The file says which chip, macOS, Blood and commit a number is
+/// from, and nothing else about the Mac or its owner: the repository is public.
+namespace tools.speed
+
+priv const HELP: str = """
+Measures how fast and how large the client is, in less than a minute, and compares it with
+apps/client/speed/baseline.json.
+
+  ./b speed [flags]
+
+  --save-baseline   what is measured is the new baseline for this kind of Mac
+  --runs N          how often the script is played, 3 without it
+  --all-runs        print the number of every run too
+
+It ends with 1 when something got clearly slower or larger. While other programs keep the Mac busy, times are shown and
+not compared. packages/blood/docs/TOOLS.md has the rest.
+"""
+
+/// Why nothing can be measured. `status` is 2 for a command that makes no sense.
+@derive(Eq, Show) struct Problem { reason: str, status: u8 = 1 }
+
+/// Independent: one says what is kept, the other what is printed.
+struct Options { save_baseline: bool = false, all_runs: bool = false, runs: u64 = 3 }
+priv fn read_options(words: [str]) -> Options fails { Problem } {
+    let o = Options {}
+    let i = 0
+    while i < words.len {
+        match words[i] {
+            "--save-baseline" => o.save_baseline = true
+            "--all-runs" => o.all_runs = true
+            "--runs" => {
+                i += 1
+                o.runs = if i < words.len { std.num.parse_u64(words[i]) ?? 0 } else { 0 }
+                if o.runs == 0 || o.runs > 100 {
+                    fail Problem { reason: "--runs needs a number from 1 to 100", status: 2 }
+                }
+            }
+            _ => fail Problem { reason: "${words[i]}? See ./b speed --help", status: 2 }
+        }
+        i += 1
+    }
+    o
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let words = tools.common.args()
+        if words.any({ w => w == "--help" || w == "-h" }) {
+            say(HELP)
+            return 0
+        }
+        try { if measure_client(read_options(words)?)? { 0 } else { 1 } } catch { Problem { reason, status } => {
+            std.sys.Stdio.eprintln("speed: $reason")
+            status
+        } }
+    }
+}
+
+/// Nobody reads on when this fails.
+priv fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$text\n") ?? () }
+
+/// Gives whether nothing got worse.
+priv fn measure_client(o: Options) -> bool
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
+    fails { Problem } {
+    let root = tools.common.root()
+    let load = busy_share()?
+    if load > MOST_LOAD {
+        std.sys.Stdio.eprintln("speed: other programs keep ${percent(load)} of this Mac busy, so times say little")
+    }
+    // One that can't be read is told before the measuring.
+    let baseline = read_baseline(root)?
+    let now = this_mac(root, load)?
+    let samples = if load > MOST_LOAD { measure(root, o.runs)? } else { measure_at_full_clock(root, o.runs)? }
+    let is_busy = load > MOST_LOAD
+    now.values = [
+        Value { name: s.metric.name.clone(), value: s.result() } for s in samples if s.metric.steady || !is_busy
+    ]
+    let before = same_mac(baseline, now)
+    say(table(samples, now, before, o.all_runs))
+    if o.save_baseline {
+        replace(mut baseline, now)
+        write_baseline(root, baseline)?
+        say("apps/client/speed/baseline.json has these numbers now${if is_busy {
+            ", but no times: save it again when the Mac is quiet"
+        } else { "" }}")
+        return true
+    }
+    let worse = if before is .Some(b) { compare(now, b) } else { [] }
+    for w in worse { std.sys.Stdio.eprintln("speed: $w") }
+    worse.is_empty()
+}

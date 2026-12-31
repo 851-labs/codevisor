@@ -1,0 +1,454 @@
+/// The text of a file that is open for editing.
+///
+/// It is kept in pieces of a few thousand bytes that know how many lines and UTF-16 units they hold. An edit
+/// copies one piece, and a line is found by adding up the pieces, so both take microseconds in a file of
+/// 100,000 lines. Offsets are bytes, and lines count from 0.
+namespace text
+
+/// Pieces are about this long, and never longer than `MAX_PIECE_BYTES`.
+priv const PIECE_BYTES: u64 = 4096
+priv const MAX_PIECE_BYTES: u64 = 8192
+
+/// How the lines of the file end on disk. In the buffer every line ends with "\n".
+@derive(Copy, Eq, Show) pub enum LineEnding { Lf, Crlf }
+
+priv struct Piece { text: str, breaks: u64, units: u64 }
+priv fn Piece.of(move text: str) -> Piece {
+    Piece { breaks: std.bytes.count_byte(text, '\n'), units: utf16_length(text), text: move text }
+}
+
+pub struct Buffer {
+    priv pieces: Vec<Piece> = []
+    /// The bytes and the line breaks before each piece.
+    priv before: Vec<(u64, u64)> = []
+    priv bytes: u64 = 0
+    priv breaks: u64 = 0
+    priv units: u64 = 0
+    pub ending: LineEnding = .Lf
+    /// The file ended its lines in more than one way, so saving changes more than what was edited.
+    pub had_mixed_endings: bool = false
+}
+
+/// What an edit did to the lines: from `line` on it took out `removed_lines` line breaks and put in `added_lines`.
+/// From byte `offset` on it took out `removed_bytes` and put in `added_bytes`.
+@derive(Copy, Eq, Show) pub struct LineEdit {
+    pub line: u64
+    pub removed_lines: u64
+    pub added_lines: u64
+    pub offset: u64
+    pub removed_bytes: u64
+    pub added_bytes: u64
+}
+
+pub fn Buffer.of(source: str) -> Buffer {
+    let b = Buffer {}
+    let returns = std.bytes.count_byte(source, '\r')
+    if returns > 0 {
+        let pairs = std.text.count(source, "\r\n")
+        let feeds = std.bytes.count_byte(source, '\n')
+        // What most lines end with.
+        if pairs * 2 > feeds { b.ending = .Crlf }
+        b.had_mixed_endings = returns > pairs || feeds > pairs
+        let _ = b.edit(0, 0, normalize_line_endings(source))
+    } else {
+        let _ = b.edit(0, 0, source)
+    }
+    move b
+}
+/// `value` with "\n" at the end of every line, however they ended.
+pub fn normalize_line_endings(value: str) -> str { value.replace("\r\n", "\n").replace("\r", "\n") }
+
+pub fn Buffer.len(b: Buffer) -> u64 { b.bytes }
+/// The length in UTF-16 units.
+fn Buffer.units(b: Buffer) -> u64 { b.units }
+/// An empty file has one line, and so has what follows the last line break.
+@budget(max_heap_allocs: 0)
+pub fn Buffer.line_count(b: Buffer) -> u64 { b.breaks + 1 }
+
+/// The whole text, with "\n" at the end of every line.
+pub fn Buffer.to_str(b: Buffer) -> str { b.slice(0, b.bytes) }
+/// Whether it is `value`. It copies nothing.
+pub fn Buffer.equals(b: Buffer, value: str) -> bool {
+    if b.bytes != value.len() { return false }
+    let bytes: [u8] = value
+    let offset: u64 = 0
+    for p in b.pieces {
+        let piece: [u8] = p.text
+        if piece != bytes[offset..offset + piece.len()] { return false }
+        offset += piece.len()
+    }
+    true
+}
+/// The text as the file has it.
+pub fn Buffer.file_text(b: Buffer) -> str {
+    match b.ending { .Lf => b.to_str(), .Crlf => b.to_str().replace("\n", "\r\n") }
+}
+
+/// The piece that `offset` is in and where that piece starts. Between two pieces it's the first.
+fn Buffer.piece_at(b: Buffer, offset: u64) -> (u64, u64) {
+    if offset > b.bytes || b.pieces.is_empty() { return (b.pieces.len(), b.bytes) }
+    let i = std.slice.partition_point(b.before, { p => p.0 < offset }).saturating_sub(1)
+    (i, b.before[i].0)
+}
+/// Adds up what comes before the pieces from `from` on.
+priv fn Buffer.add_up(mut b: Buffer, from: u64) {
+    b.before.truncate(std.num.min(from, b.before.len()))
+    let (bytes, breaks): (u64, u64) = (0, 0)
+    if from > 0 {
+        let p: view Piece = b.pieces[from - 1]
+        bytes = b.before[from - 1].0 + p.text.len()
+        breaks = b.before[from - 1].1 + p.breaks
+    }
+    for i in from..b.pieces.len() {
+        b.before.push((bytes, breaks))
+        bytes += b.pieces[i].text.len()
+        breaks += b.pieces[i].breaks
+    }
+}
+
+/// What is between two bytes, both at the edge of a character.
+pub fn Buffer.slice(b: Buffer, lo: u64, hi: u64) -> str {
+    let out = ""
+    let (i, base) = b.piece_at(lo)
+    while i < b.pieces.len() && base < hi {
+        let piece = b.pieces[i].text.len()
+        let from = lo.saturating_sub(base)
+        let to = std.num.min(hi, base + piece) - base
+        if from < to { out.push(b.pieces[i].text[from..to]) }
+        base += piece
+        i += 1
+    }
+    move out
+}
+
+/// Where line `line` starts. Past the last one it's the end of the text.
+pub fn Buffer.line_start(b: Buffer, line: u64) -> u64 {
+    if line == 0 { return 0 }
+    if line > b.breaks { return b.bytes }
+    // The last piece with fewer line breaks before it has the one that ends the line above.
+    let i = std.slice.partition_point(b.before, { p => p.1 < line }) - 1
+    let bytes: [u8] = b.pieces[i].text
+    let offset: u64 = 0
+    for _ in b.before[i].1..line { offset = std.bytes.find_byte(bytes, offset, bytes.len(), '\n') + 1 }
+    b.before[i].0 + offset
+}
+/// Where line `line` ends, before its line break.
+pub fn Buffer.line_end(b: Buffer, line: u64) -> u64 {
+    if line >= b.breaks { b.bytes } else { b.line_start(line + 1) - 1 }
+}
+/// Line `line` without its line break.
+pub fn Buffer.line(b: Buffer, line: u64) -> str { b.slice(b.line_start(line), b.line_end(line)) }
+pub fn Buffer.line_of(b: Buffer, offset: u64) -> u64 {
+    let (i, base) = b.piece_at(offset)
+    let line = b.breaks
+    if i < b.pieces.len() {
+        let bytes: [u8] = b.pieces[i].text
+        line = b.before[i].1 + std.bytes.count_byte(bytes[0..std.num.min(offset - base, bytes.len())], '\n')
+    }
+    line
+}
+
+/// How many UTF-16 units come before byte `offset`.
+pub fn Buffer.units_at(b: Buffer, offset: u64) -> u64 {
+    let (i, base) = b.piece_at(offset)
+    let units: u64 = 0
+    for k in 0..i { units += b.pieces[k].units }
+    if i < b.pieces.len() {
+        let bytes: [u8] = b.pieces[i].text
+        units += utf16_length(bytes[0..std.num.min(offset - base, bytes.len())])
+    }
+    units
+}
+/// The byte that `units` UTF-16 units come before.
+pub fn Buffer.byte_at_units(b: Buffer, units: u64) -> u64 {
+    let left = units
+    let base: u64 = 0
+    for p in b.pieces {
+        if left > p.units {
+            left -= p.units
+            base += p.text.len()
+            continue
+        }
+        let bytes: [u8] = p.text
+        let offset: u64 = 0
+        while left > 0 && offset < bytes.len() {
+            left -= std.num.min(left, if bytes[offset] >= 0xf0 { 2 } else { 1 })
+            offset += 1
+            while offset < bytes.len() && bytes[offset] & 0xc0 == 0x80 { offset += 1 }
+        }
+        return base + offset
+    }
+    b.bytes
+}
+
+/// Visits the lines from `from` on, without their line breaks, until `visit` answers false.
+pub fn Buffer.each_line(b: Buffer, from: u64, visit: (u64, view str) -> bool from {}) {
+    if from > b.breaks { return }
+    let line = from
+    let start = b.line_start(from)
+    let (i, base) = b.piece_at(start)
+    // The start of a line that goes on in the next piece.
+    let open = ""
+    while i < b.pieces.len() {
+        let part = b.pieces[i].text
+        let offset = start.saturating_sub(base)
+        base += part.len()
+        i += 1
+        loop {
+            let end = std.bytes.find_byte(part, offset, part.len(), '\n')
+            if end >= part.len() { break }
+            let more = if open.is_empty() {
+                visit(line, part[offset..end])
+            } else {
+                open.push(part[offset..end])
+                visit(line, open)
+            }
+            if !more { return }
+            open = ""
+            line += 1
+            offset = end + 1
+        }
+        open.push(part[offset..part.len()])
+    }
+    let _ = visit(line, open)
+}
+
+/// Puts `with` in place of `lo..hi`. Every line of `with` ends with "\n".
+pub fn Buffer.edit(mut b: Buffer, lo: u64, hi: u64, with: str) -> LineEdit {
+    let line = b.line_of(lo)
+    let (first, base) = b.piece_at(lo)
+    let (last, last_base) = b.piece_at(hi)
+    let merged = ""
+    let end = first
+    if first < b.pieces.len() {
+        merged.push(b.pieces[first].text[0..lo - base])
+        merged.push(with)
+        merged.push(b.pieces[last].text[hi - last_base..b.pieces[last].text.len()])
+        end = last + 1
+    } else {
+        merged.push(with)
+    }
+    // A piece that got short takes in the next, so the text never becomes many tiny pieces.
+    if merged.len() < PIECE_BYTES / 2 && end < b.pieces.len() {
+        merged.push(b.pieces[end].text)
+        end += 1
+    }
+    let old_breaks: u64 = 0
+    for k in first..end {
+        old_breaks += b.pieces[k].breaks
+        b.units -= b.pieces[k].units
+    }
+    let new_pieces = split_into_pieces(move merged)
+    let new_breaks: u64 = 0
+    for p in new_pieces {
+        new_breaks += p.breaks
+        b.units += p.units
+    }
+    b.bytes = b.bytes - (hi - lo) + with.len()
+    let before = b.breaks
+    b.breaks = b.breaks - old_breaks + new_breaks
+    splice(mut b.pieces, first, end, move new_pieces)
+    b.add_up(first)
+    let added = std.bytes.count_byte(with, '\n')
+    LineEdit {
+        line, removed_lines: before + added - b.breaks, added_lines: added, offset: lo, removed_bytes: hi - lo
+        added_bytes: with.len()
+    }
+}
+priv fn split_into_pieces(move value: str) -> Vec<Piece> {
+    if value.is_empty() { return [] }
+    if value.len() <= MAX_PIECE_BYTES { return [Piece.of(move value)] }
+    let out: Vec<Piece> = []
+    let bytes: [u8] = value
+    let offset: u64 = 0
+    while bytes.len() - offset > MAX_PIECE_BYTES {
+        // Most lines are in one piece, so reading them copies nothing.
+        let half = offset + PIECE_BYTES / 2
+        let end = match std.bytes.rfind_byte(bytes[half..offset + PIECE_BYTES], '\n') {
+            .Some(i) => half + i + 1
+            .None => value.floor_char_boundary(offset + PIECE_BYTES)
+        }
+        out.push(Piece.of(value[offset..end].clone()))
+        offset = end
+    }
+    out.push(Piece.of(value[offset..value.len()].clone()))
+    move out
+}
+/// Goes through a buffer once from its start and builds the text with many edits, so that each of them costs no more
+/// than its own bytes. `Buffer.edit` looks for its place every time.
+struct Rewrite {
+    priv old: Vec<Piece>
+    /// Where it is: in piece `i`, after `within` of its bytes.
+    priv i: u64 = 0
+    priv within: u64 = 0
+    priv out: Vec<Piece> = []
+    /// What comes after `out`.
+    priv open: str = ""
+    /// Where it is in the old text and in the new one, and the line there.
+    priv from: u64 = 0
+    priv at: u64 = 0
+    priv line: u64 = 0
+}
+fn Buffer.rewrite(mut b: Buffer) -> Rewrite { Rewrite { old: std.mem.replace(mut b.pieces, []) } }
+/// Keeps all up to byte `offset` of the old text.
+priv fn Rewrite.copy_to(mut r: Rewrite, offset: u64) {
+    while r.from < offset {
+        let size = r.old[r.i].text.len()
+        let left = size - r.within
+        if r.within == 0 && offset - r.from >= size && (r.open.is_empty() || r.open.len() >= PIECE_BYTES / 2) {
+            r.close()
+            let p = std.mem.replace(mut r.old[r.i], Piece { text: "", breaks: 0, units: 0 })
+            r.line += p.breaks
+            r.out.push(move p)
+        } else {
+            let end = r.within + std.num.min(left, offset - r.from)
+            r.line += std.bytes.count_byte(r.old[r.i].text[r.within..end], '\n')
+            r.open.push(r.old[r.i].text[r.within..end])
+            left = end - r.within
+            r.trim()
+        }
+        r.advance(left)
+    }
+}
+priv fn Rewrite.advance(mut r: Rewrite, by: u64) {
+    r.from += by
+    r.at += by
+    r.within += by
+    if r.i < r.old.len() && r.within >= r.old[r.i].text.len() {
+        r.i += 1
+        r.within = 0
+    }
+}
+/// Makes pieces of what is open, once it is long enough.
+priv fn Rewrite.trim(mut r: Rewrite) {
+    if r.open.len() <= MAX_PIECE_BYTES { return }
+    let parts = split_into_pieces(std.mem.replace(mut r.open, ""))
+    if parts.try_pop() is .Some(last) { r.open = last.text }
+    r.out.append_move(move parts)
+}
+priv fn Rewrite.close(mut r: Rewrite) {
+    for p in split_into_pieces(std.mem.replace(mut r.open, "")) { r.out.push(Piece { text: p.text.clone(), ..p }) }
+}
+/// Puts `with` in place of `lo..hi` of the old text, which is past the edits before it. The answer has what was there.
+fn Rewrite.edit(mut r: Rewrite, lo: u64, hi: u64, with: str) -> (LineEdit, str) {
+    r.copy_to(lo)
+    let offset = r.at
+    let old = ""
+    while r.from < hi {
+        let end = r.within + std.num.min(r.old[r.i].text.len() - r.within, hi - r.from)
+        old.push(r.old[r.i].text[r.within..end])
+        r.advance(end - r.within)
+    }
+    r.open.push(with)
+    r.trim()
+    r.at = offset + with.len()
+    let added = std.bytes.count_byte(with, '\n')
+    let removed = std.bytes.count_byte(old, '\n')
+    let e = LineEdit {
+        line: r.line, removed_lines: removed, added_lines: added, offset, removed_bytes: hi - lo
+        added_bytes: with.len()
+    }
+    r.line += added
+    (e, move old)
+}
+fn Buffer.finish_rewrite(mut b: Buffer, move r: Rewrite) {
+    let r = move r
+    r.copy_to(b.bytes)
+    r.close()
+    b.pieces = move r.out
+    b.bytes = 0
+    b.breaks = 0
+    b.units = 0
+    for p in b.pieces {
+        b.bytes += p.text.len()
+        b.breaks += p.breaks
+        b.units += p.units
+    }
+    b.add_up(0)
+}
+
+/// Two edits, the second after the first, as one that spans both.
+priv fn LineEdit.then(a: LineEdit, b: LineEdit) -> LineEdit {
+    let line = std.num.min(a.line, b.line)
+    let lines = std.num.max(a.line + a.added_lines, b.line + b.removed_lines) - line
+    let offset = std.num.min(a.offset, b.offset)
+    let bytes = std.num.max(a.offset + a.added_bytes, b.offset + b.removed_bytes) - offset
+    LineEdit {
+        line, removed_lines: lines - a.added_lines + a.removed_lines
+        added_lines: lines - b.removed_lines + b.added_lines
+        offset, removed_bytes: bytes - a.added_bytes + a.removed_bytes
+        added_bytes: bytes - b.removed_bytes + b.added_bytes
+    }
+}
+/// Edits that follow each other as one that spans them all, for what would take too long with each.
+pub fn merge_edits(lines: Vec<LineEdit>) -> LineEdit {
+    let all = lines[0]
+    for i in 1..lines.len() { all = all.then(lines[i]) }
+    all
+}
+/// Where the edits of one step moved the offsets in a text. Looking one up is quick after any number of edits.
+pub struct PositionMap {
+    /// The edits in the order of the text, each with its offset before all of them. An edit before the one ahead of
+    /// it starts another list.
+    priv runs: Vec<Vec<(u64, LineEdit)>> = []
+}
+pub fn PositionMap.of(lines: Vec<LineEdit>) -> PositionMap {
+    let s = PositionMap {}
+    let end: u64 = 0
+    let added: u64 = 0
+    let removed: u64 = 0
+    for e in lines {
+        if s.runs.is_empty() || e.offset < end {
+            s.runs.push([])
+            added = 0
+            removed = 0
+        }
+        s.runs[s.runs.len() - 1].push((e.offset + removed - added, e))
+        added += e.added_bytes
+        removed += e.removed_bytes
+        end = e.offset + e.added_bytes
+    }
+    move s
+}
+/// Where `offset` is in `b`, the text after the edits. In removed text it is as far into the added one, or at its end,
+/// and never inside a character.
+pub fn PositionMap.map(s: PositionMap, b: Buffer, offset: u64) -> u64 {
+    let offset = offset
+    for run in s.runs {
+        let n = std.slice.partition_point(run, { x => x.0 <= offset })
+        if n == 0 { continue }
+        let (was, e) = run[n - 1]
+        let into = offset - was
+        offset = if into < e.removed_bytes { e.offset + std.num.min(e.added_bytes, into) } else {
+            e.offset + into - e.removed_bytes + e.added_bytes
+        }
+    }
+    b.floor(offset)
+}
+
+/// Where the character starts that byte `offset` is in.
+pub fn Buffer.floor(b: Buffer, offset: u64) -> u64 {
+    let offset = std.num.min(offset, b.len())
+    let (i, base) = b.piece_at(offset)
+    if i < b.pieces.len() { base + b.pieces[i].text.floor_char_boundary(offset - base) } else { offset }
+}
+
+/// Puts `with` in place of `lo..hi` of a list.
+priv fn splice<T: std.Storable>(mut items: Vec<T>, lo: u64, hi: u64, move with: Vec<T>) {
+    if with.len() == hi - lo {
+        let offset = lo
+        for x in move with {
+            items[offset] = move x
+            offset += 1
+        }
+        return
+    }
+    let old = std.mem.replace(mut items, Vec.with_capacity<T>(items.len() + with.len()))
+    let i: u64 = 0
+    for x in move old {
+        if i == lo { items.append_move(move std.mem.replace(mut with, [])) }
+        if i < lo || i >= hi { items.push(move x) }
+        i += 1
+    }
+    items.append_move(move with)
+}

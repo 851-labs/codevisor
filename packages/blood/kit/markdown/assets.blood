@@ -1,0 +1,204 @@
+/// What a text may open. Markdown alone never reaches the network or a file: a link works only
+/// when it goes to the web, or to something the app has granted by name.
+namespace kit.markdown
+
+/// The app grants a few of each, so whoever writes the text can't fill these maps.
+pub struct Assets {
+    /// The text of each granted file, by its path.
+    pub files: Map<str, str> = Map.new()
+    /// The images that can be shown.
+    pub granted_images: Set<str> = Set.new()
+    /// The images that show where a paragraph is nothing but one, by what the text calls their source.
+    pub images: Map<str, kit.images.Image> = Map.new()
+    /// Links to videos on this Mac open, with a whole path or one from this folder. Without it they are plain words.
+    pub video_folder: Option<str> = .None
+}
+
+/// `Video` has the whole path of the file.
+@derive(Eq, Show) pub enum Target { Web(str), File(str), Image(str), Video(str), Note(u64) }
+
+/// How an image stands: one that isn't granted has no pixels.
+pub fn Assets.load_state(a: Assets, id: str) -> kit.images.LoadState {
+    if a.granted_images.contains(id) { .Ready } else { .Missing }
+}
+
+/// How links to granted files and images start.
+priv const FILE_LINK: str = "document:"
+priv const IMAGE_LINK: str = "asset:"
+fn is_image_link(link: str) -> bool { link.starts_with(IMAGE_LINK) }
+
+/// What a link goes to, if it may open.
+pub fn Assets.link_target(a: Assets, link: str) -> Option<Target> {
+    if (try link.strip_prefix(FILE_LINK)) is .Ok(key) {
+        return if a.files.contains(key) { .Some(.File(key)) } else { .None }
+    }
+    if (try link.strip_prefix(IMAGE_LINK)) is .Ok(key) {
+        return if a.granted_images.contains(key) { .Some(.Image(key)) } else { .None }
+    }
+    if a.images.get_cloned(link) is .Some(image) { return .Some(.Image(image.source)) }
+    if note_number(link) is .Some(n) { return .Some(.Note(n)) }
+    if kit.is_web_url(link) { return .Some(.Web(link.clone())) }
+    let folder = a.video_folder ?? return .None
+    if video_path(link, folder) is .Some(path) { .Some(.Video(path)) } else { .None }
+}
+/// The whole path of the video on this Mac that `link` names, which may be from `folder`.
+priv fn video_path(link: str, folder: str) -> Option<str> {
+    let path = ""
+    std.enc.push_percent_decode_lossy(mut path, link.strip_prefix("file://") ?? link.clone())
+    if !text_rules.is_video_path(path) || has_scheme(path) { return .None }
+    if path.starts_with("/") { return .Some(path) }
+    if folder.is_empty() { return .None }
+    let rest = path.strip_prefix("./") ?? path.clone()
+    .Some(if folder.ends_with("/") { "$folder$rest" } else { "$folder/$rest" })
+}
+/// Whether a link begins with a scheme, as in "ftp:", which no path on this Mac has before its first slash.
+priv fn has_scheme(link: str) -> bool {
+    let colon = link.find(":") ?? return false
+    let slash = link.find("/") ?? link.len()
+    colon < slash
+}
+
+/// Room for the small image in front of the words of a link: 12 points and a thin space.
+const LINK_ICON_SPACE: str = "\u{2004}\u{2004}\u{2005}\u{2009}"
+
+/// Markdown whose links do only what `assets` allows. The others are plain words.
+pub fn Doc.from_markdown_with_assets(source: str, assets: Assets) -> Doc {
+    let d = Doc.from_markdown(source)
+    if d.links.is_empty() { return move d }
+    let targets = [d.link_target(link, assets) for link in d.links]
+    for block in d.blocks {
+        let plain = if block.quote > 0 { TextColor.Secondary } else { TextColor.Label }
+        for p in block.first..block.last {
+            for i in 0..d.pieces[p].spans.len() {
+                let mark = d.pieces[p].spans[i].mark
+                if link_of(mark) is .Some(link) && targets[link.to_u64()] is .None {
+                    d.pieces[p].spans[i].mark = (mark & 0xF0) | plain.code()
+                }
+            }
+        }
+    }
+    d.reserve_icon_space(targets)
+    move d
+}
+
+/// The same for a link of this text, which has only so many notes.
+fn Doc.link_target(d: Doc, link: str, assets: Assets) -> Option<Target> {
+    let to = assets.link_target(link)
+    if to is .Some(.Note(n)) && (n == 0 || n > d.notes.len()) { .None } else { to }
+}
+/// Shows the images that `assets` has where a paragraph is nothing but one.
+pub fn Doc.show_images(mut d: Doc, assets: Assets) {
+    if assets.images.is_empty() { return }
+    for i in 0..d.blocks.len() {
+        if d.blocks[i].image.is_empty() { continue }
+        if assets.images.get_cloned(d.blocks[i].image) is .Some(image) {
+            // It opens like a link.
+            d.links.push(d.blocks[i].image.clone())
+            d.blocks[i].kind = .Image(image)
+        }
+    }
+}
+
+/// Puts space before links to images, for their icon.
+priv fn Doc.reserve_icon_space(mut d: Doc, targets: Vec<Option<Target>>) {
+    let places: Vec<u64> = []
+    let seen: Set<u32> = Set.new()
+    let room = LINK_ICON_SPACE.len().to_u32()
+    let shift: u32 = 0
+    for p in 0..d.pieces.len() {
+        let start = d.pieces[p].start
+        let inside: u32 = 0
+        let from: u32 = 0
+        for i in 0..d.pieces[p].spans.len() {
+            let span = d.pieces[p].spans[i]
+            if link_of(span.mark) is .Some(link) && targets[link.to_u64()] is .Some(.Image(_)) && seen.insert(link) {
+                places.push((start + from).to_u64())
+                inside += room
+            }
+            from = span.end
+            d.pieces[p].spans[i].end = span.end + inside
+        }
+        d.pieces[p].start = start + shift
+        shift += inside
+        d.pieces[p].end += shift
+        if inside > 0 { d.pieces[p].hash = std.hash.mix64(d.pieces[p].hash ^ inside.to_u64()) }
+    }
+    if places.is_empty() { return }
+    let out = ""
+    let at: u64 = 0
+    for place in places {
+        out.push(d.text[at..place])
+        out.push(LINK_ICON_SPACE)
+        at = place
+    }
+    out.push(d.text[at..])
+    d.text = move out
+}
+
+/// A quiet line about the conversation.
+pub fn Doc.status_note(value: str) -> Doc {
+    let d = Doc { text: value.clone() }
+    d.push_piece(
+        0, value.len(), [
+            ui.RichSpan { end: value.len().to_u32(), font: plain_font(), mark: TextColor.Secondary.code() }
+        ],
+    )
+    d.blocks.push(Block { kind: .Prose(kit.BODY_FONT_SIZE), first: 0, last: 1 })
+    move d
+}
+
+/// A file in a panel, in the colors of its language.
+pub fn Doc.code_file(name: str, source: str) -> Doc {
+    let d = Doc { text: source.clone() }
+    d.push_piece(0, source.len(), code_spans(source, file_language(name)))
+    d.blocks.push(Block { kind: .Code { title: name.clone() }, first: 0, last: 1 })
+    move d
+}
+
+test "only granted links open" {
+    let a = Assets {}
+    a.files.insert("Notes.txt", "Hello")
+    let _ = a.granted_images.insert("lake")
+    assert a.link_target("document:Notes.txt") == .Some(
+        Target.File("Notes.txt")
+    ) && a.link_target("document:Other.txt") is .None
+    assert a.link_target("asset:lake") == .Some(Target.Image("lake")) && a.link_target("asset:sea") is .None
+    for link in ["https://example.com", "HTTP://example.com/a?b#c", "https://example.com:8080"] {
+        assert a.link_target(link) is .Some(.Web(_))
+    }
+    for link in [
+        "file:///etc/hosts", "javascript:alert(1)", "https://", "https://me@example.com", "https://a:b@example.com/"
+        "https://exa mple.com", "example.com", ""
+    ] {
+        assert a.link_target(link) is .None
+    }
+}
+
+test "a link to a video on this Mac opens once videos may, whole or from the folder" {
+    let a = Assets { video_folder: .Some("/w/chat") }
+    assert a.link_target("out/clip.mp4") == .Some(Target.Video("/w/chat/out/clip.mp4"))
+    assert a.link_target("./My%20Clip.MOV") == .Some(Target.Video("/w/chat/My Clip.MOV"))
+    assert a.link_target("/tmp/a.m4v") == .Some(Target.Video("/tmp/a.m4v"))
+    assert a.link_target("file:///tmp/a.mp4") == .Some(Target.Video("/tmp/a.mp4"))
+    assert a.link_target("https://example.com/a.mp4") == .Some(Target.Web("https://example.com/a.mp4"))
+    for link in ["notes.txt", "ftp:clip.mp4", "javascript:a.mp4", "clip.mp4.txt"] {
+        assert a.link_target(link) is .None
+    }
+    assert Assets {}.link_target("/tmp/a.mp4") is .None
+}
+test "a link nobody granted is plain words, and an image keeps room for its icon" {
+    let a = Assets {}
+    let _ = a.granted_images.insert("lake")
+    let d = Doc.from_markdown_with_assets(
+        "See [one](document:no) and [two](asset:lake), then [three](https://example.com).\n\nEnd", a
+    )
+    assert d.text == "See one and ${LINK_ICON_SPACE}two, then three.\nEnd"
+        || d.text == "See one and ${LINK_ICON_SPACE}two, then three.\n\nEnd"
+    let links: Vec<u32> = []
+    for p in d.pieces {
+        assert p.spans[p.spans.len() - 1].end == p.end - p.start
+        for s in p.spans { if link_of(s.mark) is .Some(link) { links.push(link) } }
+    }
+    assert links == [1, 2]
+    assert d.piece_text(d.pieces[1]) == "End"
+}

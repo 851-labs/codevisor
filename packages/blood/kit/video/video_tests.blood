@@ -1,0 +1,204 @@
+/// The player with a video that is made up: what a click, a key and a drag ask for.
+namespace kit.video
+
+priv struct App { player: Player = Player {}, sizes: u64 = 0, shows: bool = true, top: f32 = 0.0 }
+priv const PATH: str = "/v/film.mp4"
+priv fn film() -> Video { Video { path: PATH, name: "film.mp4", width: 1920, height: 1080, poster: "ridge-3" } }
+impl ui.App<VideoMsg> for App {
+    fn draw(a: App, mut v: ui.View<VideoMsg>) {
+        v.stack("root", ui.Box { h: .Fill, pad: ui.Insets { top: a.top } }) { mut v =>
+            if !a.shows { return }
+            let look = PlayerLook { size: ui.Size { w: 640.0, h: 360.0 } }
+            video_player(mut v, "film", film(), a.player, look, kit.standard_palette(false)) { move m => move m }
+        }
+    }
+    fn on(mut a: App, msg: VideoMsg, mut c: ui.Cmds<VideoMsg>) {
+        if msg is .ToggleSize(_, _) { a.sizes += 1 }
+        a.player.on(msg, mut c) { move m => move m }
+    }
+}
+priv fn open_page() -> kit.testing.TestWindow<App, VideoMsg> { kit.testing.TestWindow.open(700.0, 400.0, App {}) }
+/// What the Mac would say `seconds` into a video of 20 seconds.
+priv fn report(mut d: kit.testing.TestWindow<App, VideoMsg>, seconds: f64, is_seeking: bool = false) {
+    let _ = d.page.player.receive_status(PlayerStatus { is_ready: true, is_seeking, seconds, duration: 20.0 })
+    d.redraw()
+}
+/// Plays the film from 3 seconds on.
+priv fn playing_page() -> kit.testing.TestWindow<App, VideoMsg> {
+    let d = open_page()
+    d.click("Play film.mp4")
+    report(mut d, 3.0)
+    d
+}
+/// What the player does with `msg` when no window is around it.
+priv fn act(mut player: Player, msg: VideoMsg) {
+    let c = ui.Cmds.new<VideoMsg>()
+    player.on(msg, mut c) { move m => move m }
+}
+priv fn toggle() -> VideoMsg { .TogglePlay(PATH, ui.Id.none()) }
+
+test "A click plays it and another one holds it" {
+    let d = open_page()
+    d.click("Play film.mp4")
+    assert d.page.player.phase_of(PATH) is .Loading && d.page.player.should_play()
+    report(mut d, 1.0)
+    assert d.page.player.phase_of(PATH) is .Playing
+    d.click("Pause film.mp4")
+    assert d.page.player.phase_of(PATH) is .Paused && !d.page.player.should_play()
+}
+test "The arrow keys skip, and never past an end" {
+    let d = playing_page()
+    d.key(.Right)
+    assert d.page.player.requested_seek() == .Some((1, 8.0))
+    d.key(.Left)
+    d.key(.Left)
+    assert d.page.player.requested_seek() == .Some((3, 0.0))
+}
+test "The space bar plays and pauses" {
+    let d = playing_page()
+    d.key(.Space)
+    assert d.page.player.phase_of(PATH) is .Paused
+    d.key(.Space)
+    assert d.page.player.phase_of(PATH) is .Playing
+}
+test "Its buttons turn off the sound and fill the window" {
+    let d = playing_page()
+    d.advance_ms(600)
+    d.click("Mute")
+    assert d.page.player.is_muted() && d.shows("Turn Sound On")
+    d.click("Whole Window")
+    assert d.page.sizes == 1 && d.page.player.phase_of(PATH) is .Playing
+}
+test "A press on the bar between its buttons doesn't pause it" {
+    let d = playing_page()
+    d.advance_ms(600)
+    let r = d.rect_of("Mute")
+    d.click_at(r.x - 2.0, r.y + r.h / 2.0)
+    assert d.page.player.phase_of(PATH) is .Playing
+}
+test "The controls go while it plays and the pointer rests, and come back when it moves" {
+    let d = playing_page()
+    d.advance_ms(600)
+    assert d.shows("Mute") && d.shows("Position")
+    d.advance_ms(3_000)
+    assert !d.shows("Mute")
+    let r = d.rect_of("Pause film.mp4")
+    d.send_input(.Move { x: r.x + r.w / 2.0 + 10.0, y: r.y + 40.0 })
+    d.advance_ms(600)
+    assert d.shows("Mute")
+    d.click("Pause film.mp4")
+    d.advance_ms(4_000)
+    assert d.shows("Mute")
+}
+test "The bar follows a drag, holds the video while it is dragged and plays on after it" {
+    let d = playing_page()
+    d.advance_ms(600)
+    let r = d.rect_of("Position")
+    let y = r.y + r.h / 2.0
+    d.send_input(.Down { x: r.x + r.w / 4.0, y })
+    d.send_input(.Move { x: r.x + r.w / 2.0, y })
+    assert d.page.player.phase_of(PATH) is .Paused && d.page.player.is_busy()
+    let (_, seconds) = d.page.player.requested_seek() ?? (0, 0.0)
+    assert (seconds - 10.0).abs() < 0.5
+    // The Mac is still on its way to the first place, which doesn't move the bar back.
+    report(mut d, 5.0, true)
+    assert (d.page.player.progress() - 0.5).abs() < 0.03
+    d.send_input(.Up { x: r.x + r.w / 2.0, y })
+    assert d.page.player.phase_of(PATH) is .Playing
+}
+test "VoiceOver hears the time on the bar" {
+    let d = playing_page()
+    d.advance_ms(600)
+    assert d.tab_to("Position")
+    assert d.focused_name().contains("0:03 of 0:20")
+}
+test "A paused video costs nothing once its frame is there" {
+    let player = Player {}
+    act(mut player, toggle())
+    let _ = player.receive_status(PlayerStatus { is_ready: true, duration: 20.0 })
+    act(mut player, toggle())
+    act(mut player, .Seek(0.5))
+    assert player.is_busy()
+    let _ = player.receive_status(PlayerStatus { is_ready: true, seconds: 10.0, duration: 20.0 })
+    player.receive_frame()
+    assert !player.is_busy()
+}
+test "It stops when the view that plays it goes away, and pauses while that is out of sight" {
+    let d = playing_page()
+    d.page.player.stop_if_hidden(d.scene)
+    assert d.page.player.phase_of(PATH) is .Playing
+    d.page.top = 500.0
+    d.redraw()
+    d.page.player.stop_if_hidden(d.scene)
+    assert d.page.player.phase_of(PATH) is .Paused
+    d.page.shows = false
+    d.redraw()
+    d.page.player.stop_if_hidden(d.scene)
+    assert !d.page.player.is_open(PATH) && !d.page.player.is_busy()
+}
+test "A file that can't be played says so" {
+    let d = playing_page()
+    d.page.player.fail()
+    d.redraw()
+    d.advance_ms(600)
+    assert d.shows("Can’t Play “film.mp4”") && d.shows("Try Again") && !d.shows("Mute")
+    d.click("Try Again")
+    assert d.page.player.phase_of(PATH) is .Loading
+}
+test "While it goes to another place, the slider stays where the person put it" {
+    let player = Player {}
+    act(mut player, toggle())
+    let _ = player.receive_status(PlayerStatus { is_ready: true, duration: 20.0 })
+    act(mut player, .Seek(0.5))
+    let _ = player.receive_status(PlayerStatus { is_ready: true, is_seeking: true, seconds: 1.0, duration: 20.0 })
+    assert player.progress() == 0.5
+}
+test "At its end it stops, and starts over with the next click" {
+    let player = Player {}
+    act(mut player, toggle())
+    let _ = player.receive_status(PlayerStatus { is_ready: true, seconds: 20.0, duration: 20.0 })
+    assert player.phase_of(PATH) is .Playing | .Ended
+    let _ = player.receive_status(PlayerStatus { is_ready: true, seconds: 20.0, duration: 20.0 })
+    assert player.phase_of(PATH) is .Ended && !player.is_busy()
+    act(mut player, toggle())
+    assert player.phase_of(PATH) is .Playing && player.requested_seek() == .Some((1, 0.0))
+}
+test "Another video closes the first one and keeps the sound off" {
+    let player = Player {}
+    act(mut player, toggle())
+    act(mut player, .ToggleSound)
+    player.receive_frame()
+    act(mut player, .TogglePlay("/v/other.mp4", ui.Id.none()))
+    assert !player.is_open(PATH) && player.is_open("/v/other.mp4") && player.is_muted() && !player.has_frame()
+}
+test "A place that is asked for before it is loaded is kept" {
+    let player = Player {}
+    act(mut player, toggle())
+    act(mut player, .Seek(0.25))
+    assert player.requested_seek() is .None
+    let _ = player.receive_status(PlayerStatus { is_ready: true, duration: 20.0 })
+    assert player.requested_seek() == .Some((1, 5.0))
+}
+test "It fits its room and is never blown up, and a picture keeps its shape in any box" {
+    assert film().fit(ui.Size { w: 640.0, h: 640.0 }) == ui.Size { w: 640.0, h: 360.0 }
+    let small = Video { path: PATH, name: "a", width: 320, height: 200 }
+    assert small.fit(ui.Size { w: 640.0, h: 640.0 }) == ui.Size { w: 320.0, h: 200.0 }
+    let wide = ui.Size { w: 1600.0, h: 900.0 }
+    assert fit_inside(wide, ui.Size { w: 800.0, h: 800.0 }) == ui.Rect.new(0.0, 175.0, 800.0, 450.0)
+}
+test "The time gone and the time left make the whole length" {
+    let player = Player {}
+    act(mut player, toggle())
+    let _ = player.receive_status(PlayerStatus { is_ready: true, seconds: 6.4, duration: 12.0 })
+    assert player.elapsed_label() == "0:06" && player.remaining_label() == "-0:06"
+    let _ = player.receive_status(PlayerStatus { is_ready: true, seconds: 11.99, duration: 12.0 })
+    assert player.phase_of(PATH) is .Ended && player.elapsed_label() == "0:12" && player.remaining_label() == "-0:00"
+    assert player.position_text() == "0:12 of 0:12"
+}
+test "While it plays, the time draws it again only when another second shows" {
+    let player = Player {}
+    act(mut player, toggle())
+    assert player.receive_status(PlayerStatus { is_ready: true, seconds: 1.1, duration: 12.0 })
+    assert !player.receive_status(PlayerStatus { is_ready: true, seconds: 1.5, duration: 12.0 })
+    assert player.receive_status(PlayerStatus { is_ready: true, seconds: 2.0, duration: 12.0 })
+}

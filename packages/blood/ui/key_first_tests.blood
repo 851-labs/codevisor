@@ -1,0 +1,101 @@
+/// Keys that the window hears before what has the keyboard: `View.key_first` and `View.any_key`.
+namespace ui.key_first_tests
+
+@derive(Eq, Show) priv enum Msg { Text(str), Prefix, Split, Dropped, Late }
+
+/// A field, or a terminal that takes every key, under a window whose Ctrl-B waits for another key.
+priv struct Page { terminal: bool = false, waits: bool = false, sheet: bool = false, records: bool = false, text: str = "", said: Vec<Msg> = [] }
+
+priv fn draw(s: Page, mut v: ui.View<Msg>) {
+    if s.sheet {
+        v.col("sheet", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
+            v.col("row", ui.Box { h: .Fixed(20.0) }) { mut v => if s.records { v.hold_keys() } }
+        }
+        v.on_click(.Late)
+    }
+    if s.waits {
+        v.any_key(.Dropped)
+        v.key_first(.Char { ch: '%' }, ui.Mods {}, .Split)
+        v.key_first(.Char { ch: '%' }, ui.Mods { shift: true }, .Split)
+    } else {
+        v.key_first(.Char { ch: 'b' }, ui.Mods { ctrl: true }, .Prefix)
+        v.key(.Char { ch: 'x' }, ui.Mods {}, .Late)
+    }
+    if s.terminal {
+        v.col("box", ui.Box { w: .Fixed(80.0), h: .Fixed(20.0) }) { mut _v => }
+        v.on_input() { move e =>
+            match e.kind { .Text { text } => .Send(.Text(text.clone())), .Key { .. } => .Send(.Text("key")), _ => .Pass }
+        }
+    } else {
+        v.field("box", "Box", s.text, ui.FieldSpec {}) { move t => .Text(move t) }
+    }
+}
+priv fn on(mut s: Page, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg { .Prefix => s.waits = true, .Split | .Dropped => s.waits = false, .Text(t) => s.text = t.clone(), .Late => {} }
+    s.said.push(move msg)
+    move cmds
+}
+priv fn scene(mut s: Page) -> ui.Scene<Msg> {
+    let w = ui.Scene.new<Msg>(200.0, 100.0)
+    let _ = w.step_with(s, mut ui.FakeShell {}, ui.OutlineText {}, draw)
+    send(mut w, mut s, .Key { key: .Tab, mods: ui.Mods {} })
+    assert !w.focused().is_none()
+    w
+}
+/// One event and the frame after it, which a window draws before it asks where the next key goes.
+priv fn send(mut w: ui.Scene<Msg>, mut s: Page, e: ui.Input) {
+    w.input_with(mut s, e, draw, on)
+    let _ = w.step_with(s, mut ui.FakeShell {}, ui.OutlineText {}, draw)
+}
+priv fn holds(w: ui.Scene<Msg>) -> bool {
+    let c = ui.engine.ShellCore.new(0u64, ui.tokens.Theme.Dark)
+    c.encode(w.slab.v.decl, w.slab.shown, .Paint)
+    c.ime_cursor.active & ui.IME_HOLDS_KEYS != 0u32
+}
+
+test "a sequence of keys gets past a field and a terminal" {
+    for terminal in [false, true] {
+        let s = Page { terminal }
+        let w = scene(mut s)
+        send(mut w, mut s, .Key { key: .Char { ch: 'b' }, mods: ui.Mods { ctrl: true } })
+        send(mut w, mut s, .Key { key: .Char { ch: '%' }, mods: ui.Mods { shift: true } })
+        assert s.said == [.Prefix, .Split]
+        // The way a letter comes from an editor with an input method.
+        send(mut w, mut s, .Key { key: .Char { ch: 'b' }, mods: ui.Mods { ctrl: true } })
+        send(mut w, mut s, .Commit { text: "%" })
+        assert s.said == [.Prefix, .Split, .Prefix, .Split]
+        assert s.text == ""
+    }
+}
+
+test "while the window waits every key is its own, and afterwards none is" {
+    for terminal in [false, true] {
+        let s = Page { terminal }
+        let w = scene(mut s)
+        assert !holds(w)
+        send(mut w, mut s, .Key { key: .Char { ch: 'b' }, mods: ui.Mods { ctrl: true } })
+        assert holds(w)
+        send(mut w, mut s, .Key { key: .Escape, mods: ui.Mods {} })
+        assert s.said == [.Prefix, .Dropped]
+        assert !holds(w)
+        // An ordinary shortcut still comes after what is typed.
+        send(mut w, mut s, .Key { key: .Char { ch: 'x' }, mods: ui.Mods {} })
+        assert s.said.len() == 3 && s.said[2] is .Text(_)
+    }
+}
+
+test "under a dialog the window waits for no key" {
+    let s = Page {}
+    let w = scene(mut s)
+    send(mut w, mut s, .Key { key: .Char { ch: 'b' }, mods: ui.Mods { ctrl: true } })
+    assert holds(w)
+    s.sheet = true
+    w.invalidate()
+    let _ = w.step_with(s, mut ui.FakeShell {}, ui.OutlineText {}, draw)
+    assert !holds(w)
+    // A shortcut recorder in the dialog does.
+    s.records = true
+    w.invalidate()
+    let _ = w.step_with(s, mut ui.FakeShell {}, ui.OutlineText {}, draw)
+    assert holds(w)
+}

@@ -1,0 +1,375 @@
+/// A terminal: the screen of a program, what went out of it at the top, and the keyboard and mouse for it. It
+/// starts no program. The owner carries bytes in both directions:
+///
+///     send(s.term.feed(bytes, now))       // from the program, and its answers back to it
+///     v.scope("term", OwnerMsg.Term) { mut v => s.term.draw(p, mut v, "Terminal", w, h, 0.0) }
+///     match s.term.on(m, mut c) { .Some(.Send(bytes)) => send(bytes), .Some(.Resize { cols, rows }) => …, … }
+namespace kit.terminal
+
+pub struct State {
+    priv screen: terminal.Terminal
+    pub scroll: kit.scroll.ScrollState = kit.scroll.ScrollState.new()
+    /// It shows the end, and stays there while more arrives.
+    pub is_following: bool = true
+    pub selection_drag: SelectionDrag = SelectionDrag {}
+    pub hover: Option<terminal.Range> = .None
+    pub is_focused: bool = false
+    /// Command-K clears it. Not where the window has something else on these keys.
+    pub clears_on_command_k: bool = true
+    /// Others show the same program, in panes of other sizes. The owner says with `set_size` which size it has, and
+    /// `Out.Resize` only tells how much room there is here.
+    pub is_shared: bool = false
+    /// How many columns and rows there is room for. It is `0, 0` before the first draw.
+    priv available_size: (u64, u64) = no_room()
+    /// What an input method is writing. It isn't sent until it is finished.
+    pub composing_text: str = ""
+    /// The input method has to let go of its text when this changes.
+    pub input_epoch: u32 = 0
+    /// How often the cursor started its blink over.
+    pub blink_restarts: u64 = 0
+    /// What to highlight.
+    pub search_text: str = ""
+    /// The program heard of this button, and the cell it heard of last.
+    pub reported_button: Option<terminal.MouseButton> = .None
+    pub reported_cell: Option<(u64, u64)> = .None
+    /// Less than a row that the wheel has turned.
+    priv wheel_remainder: f32 = 0.0
+}
+
+pub enum Msg {
+    /// Draw saw a new size, or new colors.
+    Sized { cols: u64, rows: u64, h: f32 }
+    Colors(terminal.Colors)
+    Scroll(kit.scroll.ScrollMsg)
+    Press { spot: PointerCell, clicks: u32, extend: bool }
+    Drag { spot: PointerCell, overshoot: f32 }
+    AutoScroll(u64)
+    Release
+    Hover(Option<terminal.Range>)
+    /// The mouse for the program, over a cell of the screen.
+    Mouse { kind: terminal.MouseKind, col: u64, row: u64, mods: ui.Mods }
+    /// The wheel for the program, in points.
+    Wheel { by: f32, col: u64, row: u64, mods: ui.Mods }
+    Key(ui.KeyIn, ui.Mods)
+    Text(str)
+    Paste(str)
+    Compose(str)
+    Focus(bool)
+    Menu(PointerCell)
+    Copy
+    SelectAll
+    Clear
+    Open(str)
+    CopyLink(str)
+}
+
+pub enum Out {
+    /// Bytes for the program.
+    Send(str)
+    /// The program has to hear of its new size.
+    Resize { cols: u64, rows: u64 }
+    /// Someone Command-clicked this link. It comes from the program, so look at it before opening it.
+    Open(str)
+}
+
+priv fn no_room() -> (u64, u64) { (0, 0) }
+
+/// Before the first draw says how much room there is.
+priv const DEFAULT_COLS: u64 = 80
+priv const DEFAULT_ROWS: u64 = 24
+/// How many rows the wheel scrolls at most in one event, for a program that hears of each.
+priv const MAX_WHEEL_ROWS: u64 = 20
+
+/// `history` is how many rows it keeps above the screen.
+pub fn State.new(history: u64 = 10_000) -> State {
+    State { screen: terminal.Terminal.new(DEFAULT_COLS, DEFAULT_ROWS, history) }
+}
+
+/// What the program has drawn, for its title and its text. `append` changes it.
+@budget(max_heap_allocs: 0)
+pub fn State.screen(s: State) -> view terminal.Terminal from { s } { s.screen }
+/// Titles, bells and the like since the last time.
+pub fn State.take_events(mut s: State) -> Vec<terminal.Event> { s.screen.take_events() }
+
+/// Takes what the program wrote next. Answers what it has to get back.
+pub fn State.feed(mut s: State, bytes: [u8], now: u64) -> str {
+    let (first, switches) = (s.screen.first(), s.screen.screen_switches())
+    s.screen.feed(bytes)
+    if switches == s.screen.screen_switches() {
+        s.settle(s.screen.first() - first, now)
+    } else {
+        // Places on one screen mean nothing on the other.
+        s.selection_drag = SelectionDrag {}
+        s.hover = .None
+        s.is_following = true
+        s.settle(0, now)
+    }
+    s.blink_restarts += 1
+    std.text.from_utf8_lossy(s.screen.take_replies().view_of())
+}
+
+/// Shows what another terminal had, `cols` by `rows` cells, as `terminal.Terminal.serialized` says it.
+pub fn State.restore(mut s: State, cols: u64, rows: u64, written: [u8], now: u64) {
+    s.screen = s.screen.restored(cols, rows, written)
+    s.selection_drag = SelectionDrag {}
+    s.hover = .None
+    s.settle(0, now)
+    s.blink_restarts += 1
+}
+
+/// The program has this size now. It is for those that are `is_shared`, in order with what it writes.
+pub fn State.set_size(mut s: State, cols: u64, rows: u64, now: u64) {
+    if (cols, rows) == (s.screen.cols(), s.screen.rows()) { return }
+    s.screen.resize(cols, rows)
+    // Rows have other numbers now.
+    s.selection_drag = SelectionDrag {}
+    s.hover = .None
+    s.settle(0, now)
+    s.scroll.jump_to(s.scroll.offset(now))
+}
+/// How many columns and rows there is room for, or `0, 0` before the first draw.
+pub fn State.available_size(s: State) -> (u64, u64) { s.available_size }
+/// The program has another size than there is room for.
+pub fn State.is_size_mismatched(s: State) -> bool {
+    s.is_shared && s.available_size != (0, 0) && s.available_size != (s.screen.cols(), s.screen.rows())
+}
+
+/// Puts the view where it belongs after rows came, or `gone` rows went at the top.
+priv fn State.settle(mut s: State, gone: u64, now: u64) {
+    let at = s.scroll.offset(now) - gone.to_f32() * TEXT_STYLE.line_height()
+    // A screen that is taller than the view shows its end.
+    let screen = if s.is_shared { s.screen.rows().to_f32() * TEXT_STYLE.line_height() + 2.0 * PAD_Y } else { 0.0 }
+    s.scroll.content_len = std.num.max(s.scroll.viewport_len, screen) + s.height_above()
+    if s.is_following || gone > 0 { s.scroll.jump_to(if s.is_following { s.scroll.max_offset() } else { at }) }
+    // A program that takes the whole screen has nothing above it.
+    if s.scroll.max_offset() == 0.0 {
+        s.is_following = true
+        s.scroll.jump_to(0.0)
+    }
+}
+/// The size that the last draw saw.
+fn State.displayed_size(s: State) -> (u64, u64) {
+    if s.is_shared { s.available_size } else { (s.screen.cols(), s.screen.rows()) }
+}
+/// The height of what is above the screen.
+@budget(max_heap_allocs: 0)
+fn State.height_above(s: State) -> f32 { (s.screen.top() - s.screen.first()).to_f32() * TEXT_STYLE.line_height() }
+
+fn State.selected_text(s: State) -> str {
+    let .Some(chosen) = s.selection_drag.selection else { return "" }
+    let (from, to) = chosen.ordered()
+    s.screen.text_between(from, to)
+}
+
+/// Highlights every place where `search_text` stands. Empty ends it.
+pub fn State.search(mut s: State, words: str) { s.search_text = words.clone() }
+
+/// Lets go of the selection, so that `find_next` begins at the end.
+pub fn State.clear_selection(mut s: State) { s.selection_drag.selection = .None }
+
+/// Selects the next place with the words of `search` below the selection, or above it, and shows it. Goes on at the
+/// other end. Answers which one it is, from 1, and how many there are.
+pub fn State.find_next(mut s: State, down: bool, now: u64) -> Option<(u64, u64)> {
+    let all = s.screen.find(s.search_text, s.screen.first(), s.screen.end())
+    if all.is_empty() { return .None }
+    let n = all.len()
+    // Without a selection it starts at the end, where the newest is.
+    let i = if down { 0 } else { n - 1 }
+    if s.selection_drag.selection is .Some(chosen) {
+        let (from, _) = chosen.ordered()
+        if down {
+            i = all.find_index({ r => from.before(r.from) }) ?? 0
+        } else {
+            let before = all.find_index({ r => !r.from.before(from) }) ?? n
+            i = if before == 0 { n - 1 } else { before - 1 }
+        }
+    }
+    let found = all[i]
+    s.selection_drag.selection = .Some(Selection { from: found.from, to: found.to, head: found.to })
+    let top = (found.from.line - s.screen.first()).to_f32() * TEXT_STYLE.line_height()
+    // In the middle, unless it shows already.
+    let at = s.scroll.target()
+    if top < at || top + TEXT_STYLE.line_height() > at + s.scroll.viewport_len - 2.0 * PAD_Y {
+        s.scroll.animate_to(top - s.scroll.viewport_len / 2.0, now)
+        s.update_following()
+    }
+    .Some((i + 1, n))
+}
+
+fn State.strip(s: State, line: u64) -> terminal.StyledLine {
+    let out = terminal.StyledLine {}
+    s.screen.read(line, mut out)
+    out
+}
+
+/// Says what has to go to the program, such as keys and a new size.
+pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    let now = cmds.now()
+    match move msg {
+        .Sized { cols, rows, h } => {
+            let changed = s.displayed_size() != (cols, rows)
+            s.scroll.viewport_len = h
+            s.available_size = (cols, rows)
+            if changed && !s.is_shared {
+                s.screen.resize(cols, rows)
+                // Rows have other numbers now.
+                s.selection_drag = SelectionDrag {}
+                s.hover = .None
+            }
+            s.settle(0, now)
+            s.scroll.jump_to(s.scroll.offset(now))
+            if changed { return .Some(.Resize { cols, rows }) }
+        }
+        .Colors(colors) => s.screen.set_colors(colors)
+        .Scroll(m) => {
+            s.scroll.on(m, now)
+            s.update_following()
+        }
+        .Press { spot, clicks, extend } => s.selection_drag.press(spot, clicks, extend, s.strip(spot.line))
+        .Drag { spot, overshoot: pull } => {
+            if s.selection_drag.drag(spot, pull, s.strip(spot.line)) is .Some(turn) {
+                cmds.after(AUTOSCROLL_INTERVAL, .AutoScroll(turn))
+            }
+        }
+        .AutoScroll(turn) => if s.selection_drag.autoscroll_step(turn) is .Some(by) {
+            s.scroll.jump_to(s.scroll.offset(now) + by)
+            s.update_following()
+            let down = s.scroll.offset(now) + if by < 0.0 { 0.0 } else { s.scroll.viewport_len - 2.0 * PAD_Y - 1.0 }
+            let line = std.num.min(s.screen.first() + (down / TEXT_STYLE.line_height()).to_u64(), s.screen.end() - 1)
+            let col = if by < 0.0 { 0 } else { s.screen.cols() }
+            s.selection_drag.extend_to(PointerCell { line, col, edge: col }, s.strip(line))
+            cmds.after(AUTOSCROLL_INTERVAL, .AutoScroll(turn))
+        }
+        .Release => if s.selection_drag.release() { s.selection_drag.selection = .None }
+        .Hover(link) => s.hover = link
+        .Mouse { kind, col, row, mods } => {
+            s.reported_button = match kind {
+                .Press(b) => .Some(b), .Release(_) => .None, .Move(_) | .WheelUp | .WheelDown => s.reported_button
+            }
+            s.reported_cell = .Some((col, row))
+            return sent(s.screen.mouse(kind, col, row, mods_of(mods)))
+        }
+        .Wheel { by, col, row, mods } => return s.on_wheel(by, col, row, mods)
+        .Key(key, mods) => if key_of(key) is .Some(k) { return s.send_input(s.screen.key(k, mods_of(mods))) }
+        .Text(text) => {
+            s.composing_text = ""
+            return s.send_input(text)
+        }
+        .Paste(text) => return s.send_input(s.screen.paste(text))
+        .Compose(text) => {
+            s.composing_text = move text
+            s.scroll_to_end(now)
+        }
+        .Focus(on) => {
+            s.is_focused = on
+            s.blink_restarts += 1
+            if !on && !s.composing_text.is_empty() {
+                s.composing_text = ""
+                s.input_epoch += 1
+            }
+            return sent(s.screen.focus(on))
+        }
+        .Menu(spot) => {
+            if !s.selection_drag.contains(spot) { s.selection_drag.select_at(spot, 2, false, s.strip(spot.line)) }
+            cmds.context_menu(s.menu(spot))
+        }
+        .Copy => {
+            let chosen = s.selected_text()
+            if !chosen.is_empty() { cmds.copy_text(move chosen) }
+        }
+        .SelectAll => {
+            let from = terminal.Place { line: s.screen.first(), col: 0 }
+            let to = terminal.Place { line: s.screen.end() - 1, col: s.screen.cols() }
+            s.selection_drag.selection = .Some(Selection { from, to, head: to })
+        }
+        .Clear => {
+            // What is above goes here. For the screen, the program that wrote it is asked, as Control-L does.
+            s.screen.feed(b"\x1b[3J")
+            s.selection_drag = SelectionDrag {}
+            s.is_following = true
+            s.settle(0, now)
+            return .Some(.Send("\u{c}"))
+        }
+        .Open(link) => return .Some(.Open(move link))
+        .CopyLink(link) => cmds.copy_text(move link)
+    }
+    .None
+}
+
+priv fn sent(bytes: str) -> Option<Out> { if bytes.is_empty() { .None } else { .Some(.Send(bytes.clone())) } }
+
+/// Someone typed: that shows the end and lets go of the selection.
+priv fn State.send_input(mut s: State, bytes: str) -> Option<Out> {
+    if bytes.is_empty() { return .None }
+    s.selection_drag.selection = .None
+    s.is_following = true
+    s.scroll.jump_to(s.scroll.max_offset())
+    s.blink_restarts += 1
+    .Some(.Send(bytes.clone()))
+}
+priv fn State.scroll_to_end(mut s: State, now: u64) {
+    s.is_following = true
+    s.scroll.animate_to(s.scroll.max_offset(), now)
+}
+priv fn State.update_following(mut s: State) { s.is_following = s.scroll.target() >= s.scroll.max_offset() - 1.0 }
+
+/// The wheel for a program: as its mouse, or as arrow keys on the alternate screen.
+priv fn State.on_wheel(mut s: State, by: f32, col: u64, row: u64, mods: ui.Mods) -> Option<Out> {
+    // The other way round starts anew.
+    if by * s.wheel_remainder < 0.0 { s.wheel_remainder = 0.0 }
+    s.wheel_remainder += by
+    let n = std.num.min((s.wheel_remainder.abs() / TEXT_STYLE.line_height()).to_u64(), MAX_WHEEL_ROWS)
+    if n == 0 { return .None }
+    let down = s.wheel_remainder > 0.0
+    s.wheel_remainder -= n.to_f32() * TEXT_STYLE.line_height() * if down { 1.0 } else { -1.0 }
+    let one = if s.screen.modes().mouse != .None {
+        s.screen.mouse(if down { .WheelDown } else { .WheelUp }, col, row, mods_of(mods))
+    } else {
+        s.screen.key(if down { .Down } else { .Up }, terminal.KeyMods {})
+    }
+    sent(one.repeat(n))
+}
+
+priv fn mods_of(m: ui.Mods) -> terminal.KeyMods { terminal.KeyMods { shift: m.shift, alt: m.opt, ctrl: m.ctrl } }
+fn key_of(key: ui.KeyIn) -> Option<terminal.Key> {
+    let k: terminal.Key = match key {
+        .Up => .Up
+        .Down => .Down
+        .Left => .Left
+        .Right => .Right
+        .Home => .Home
+        .End => .End
+        .PageUp => .PageUp
+        .PageDown => .PageDown
+        .Insert => .Insert
+        .Delete => .Delete
+        .Backspace => .Backspace
+        .Tab => .Tab
+        .Enter => .Enter
+        .Escape => .Escape
+        .Space => .Space
+        .F { n } => .F(n)
+        .Char { ch } => .Letter(ch)
+        .Hotkey { .. } | .Command { .. } => return .None
+    }
+    .Some(k)
+}
+
+priv fn State.menu(s: State, spot: PointerCell) -> ui.Menu<Msg> {
+    let m = ui.Menu.new<Msg>()
+    if s.screen.link_at(terminal.Place { line: spot.line, col: spot.col }) is .Some((_, link)) {
+        m.item("Open Link", .Open(link.clone()))
+        kit.add_menu_symbol(mut m, .Safari)
+        m.item("Copy Link", .CopyLink(link.clone()))
+        kit.add_menu_symbol(mut m, .Link)
+        m.line()
+    }
+    m.item("Copy", .Copy)
+    kit.add_menu_symbol(mut m, .DocOnDoc)
+    m.enabled(s.selection_drag.has_text())
+    m.item("Select All", .SelectAll)
+    kit.add_menu_symbol(mut m, .SelectionPinInOut)
+    m.line()
+    m.item("Clear", .Clear)
+    m
+}

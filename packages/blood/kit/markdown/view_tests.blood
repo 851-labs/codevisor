@@ -1,0 +1,312 @@
+/// A text on its own in a window.
+namespace kit.markdown
+
+struct Page { view: State, asked: Option<MarkdownOut> = .None }
+impl ui.App<Msg> for Page {
+    fn draw(a: Page, mut v: ui.View<Msg>) {
+        let _ = a.view.draw(kit.standard_palette(false), mut v, "Notes", 600.0)
+        a.view.draw_tooltips(kit.standard_palette(false), mut v)
+    }
+    fn on(mut a: Page, m: Msg, mut c: ui.Cmds<Msg>) {
+        if a.view.on(m.clone(), mut c) is .Some(ask) { a.asked = .Some(ask) }
+    }
+}
+fn desk_of(move view: State) -> kit.testing.TestWindow<Page, Msg> {
+    kit.testing.TestWindow.open(600.0, 700.0, Page { view: move view })
+}
+/// How far along the code or the table at a point is.
+priv fn offset_at(mut d: kit.testing.TestWindow<Page, Msg>, x: f32, y: f32) -> f32 {
+    let (layout, _) = d.page.view.layout(mut d.scene.slab.v, 600.0, kit.Metrics {})
+    let area: Option<kit.scroll.HorizontalArea> = .None
+    if layout.nearest_line(x, y) is .Some((_, i, l)) {
+        area = layout.hit_test(mut d.scene.slab.v, d.page.view.doc, i, l, x, y).scrollable
+    }
+    layout.recycle(mut d.scene.slab.v)
+    let .Some(area) = area else { return 0.0 }
+    d.page.view.scroll_areas.offset(area.key, area.max_offset, d.scene.now_ns)
+}
+const COMMAND: ui.Mods = ui.Mods { cmd: true }
+
+test "a plain text keeps its marks" {
+    let d = desk_of(State.plain("Some **bold** text"))
+    d.click_at(20.0, 10.0)
+    d.send_input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+    assert d.page.view.selected_text() == "Some **bold** text"
+}
+
+test "code by itself extends too, and the end of a line that wraps is not the start of the next" {
+    let d = desk_of(State.code(std.text.repeat("x", 300), ""))
+    d.click_at(1.0, 8.0)
+    d.send_input(.Key { key: .Right, mods: ui.Mods { shift: true, cmd: true } })
+    let line = d.page.view.selected_text().len()
+    assert line > 20 && line < 300
+    d.send_input(.Key { key: .Right, mods: ui.Mods { shift: true, cmd: true } })
+    assert d.page.view.selected_text().len() == line
+    d.send_input(.Key { key: .Down, mods: ui.Mods { shift: true } })
+    assert d.page.view.selected_text().len() == line * 2
+    d.send_input(.Key { key: .Left, mods: ui.Mods { shift: true } })
+    assert d.page.view.selected_text().len() == line * 2 - 1
+}
+
+test "a text that is pressed, dragged and copied gives its words" {
+    let d = desk_of(State.new("Some **bold** words\n\nAnd [a page](https://example.com/a)"))
+    d.send_input(.Move { x: 1.0, y: 10.0 })
+    d.send_input(.Down { x: 1.0, y: 10.0 })
+    d.send_input(.Move { x: 590.0, y: 11.0 })
+    d.send_input(.Up { x: 590.0, y: 11.0 })
+    assert d.page.view.selected_text() == "Some bold words"
+    d.send_input(.Key { key: .Char { ch: 'c' }, mods: COMMAND })
+    assert d.scene.clipboard == "Some bold words"
+    d.click("a page")
+    assert d.page.asked == .Some(MarkdownOut.Open("https://example.com/a"))
+}
+
+test "code in a text copies from its button, and its long lines move sideways or wrap" {
+    let long = std.text.repeat("word ", 60)
+    let d = desk_of(State.new("Before\n\n```\n$long\n```"))
+    d.click("Copy code")
+    assert d.scene.clipboard == long
+    let one = d.page.view.height(mut d.scene.slab.v, 600.0, kit.Metrics {})
+    d.send_input(.Wheel { x: 100.0, y: 110.0, dx: 90.0, dy: 0.0, precise: true })
+    assert offset_at(mut d, 100.0, 110.0) == 90.0
+    d.click("Wrap lines")
+    d.advance_ms(1000)
+    assert offset_at(mut d, 100.0, 110.0) == 0.0 && d.page.view.height(mut d.scene.slab.v, 600.0, kit.Metrics {}) > one
+}
+
+/// A panel of code as it is drawn: how tall it is, where the text after it starts, how much of its wrapped lines shows,
+/// and how far along the long ones are.
+@derive(Copy, Eq) priv struct DrawnCode { h: f32, below: f32, wrapped: f32, scroll_x: f32 }
+priv fn drawn_code(mut d: kit.testing.TestWindow<Page, Msg>) -> DrawnCode {
+    let (layout, _) = d.page.view.layout(mut d.scene.slab.v, 600.0, kit.Metrics {})
+    let panel = layout.panels[0]
+    let new: view LaidText = layout.texts[panel.text]
+    let out = DrawnCode {
+        h: panel.h, below: layout.texts[panel.text + 1].y
+        wrapped: if panel.is_wrapped { new.opacity } else { 1.0 - new.opacity }, scroll_x: new.scroll_x
+    }
+    if panel.fading_text is .Some(i) {
+        let old: view LaidText = layout.fading_texts[i]
+        assert (old.opacity + new.opacity - 1.0).abs() < 0.001
+        if panel.is_wrapped { out.scroll_x = old.scroll_x }
+    }
+    layout.recycle(mut d.scene.slab.v)
+    out
+}
+/// Wraps the lines of the only code, or lets them be long again.
+priv fn toggle_wrap(mut d: kit.testing.TestWindow<Page, Msg>) {
+    let (layout, _) = d.page.view.layout(mut d.scene.slab.v, 600.0, kit.Metrics {})
+    let key = layout.panels[0].key
+    layout.recycle(mut d.scene.slab.v)
+    d.send_msg(.Action(.Wrap(key)))
+}
+
+test "code that wraps opens its panel with what is below and fades, turns around halfway and rests" {
+    let d = desk_of(State.new("Before\n\n```\n${std.text.repeat("word ", 200)}\n```\n\nAfter"))
+    d.send_input(.Wheel { x: 100.0, y: 110.0, dx: 90.0, dy: 0.0, precise: true })
+    d.advance_ms(3000)
+    let long = drawn_code(mut d)
+    assert long.wrapped == 0.0 && long.scroll_x == 90.0 && !d.scene.wants_frame_now()
+    toggle_wrap(mut d)
+    let last = long
+    for _ in 0..5 {
+        let now = drawn_code(mut d)
+        assert now.h >= last.h && now.h - last.h < 40.0
+        assert now.wrapped >= last.wrapped && now.wrapped - last.wrapped < 0.4
+        assert (now.below - now.h - long.below + long.h).abs() <= 1.0
+        assert now.scroll_x <= last.scroll_x && last.scroll_x - now.scroll_x < 30.0
+        last = now
+        d.draw_frames(1)
+    }
+    assert last.h > long.h + 5.0 && last.wrapped > 0.0 && last.wrapped < 1.0
+    // Back again before it is there.
+    let before = drawn_code(mut d)
+    toggle_wrap(mut d)
+    let after = drawn_code(mut d)
+    assert (after.h - before.h).abs() < 1.0 && (after.wrapped - before.wrapped).abs() < 0.05
+    assert (after.scroll_x - before.scroll_x).abs() < 1.0
+    d.advance_ms(1000)
+    assert drawn_code(mut d) == DrawnCode { scroll_x: 0.0, ..long } && !d.scene.wants_frame_now()
+    toggle_wrap(mut d)
+    d.advance_ms(1000)
+    let wrapped = drawn_code(mut d)
+    assert wrapped.h > long.h + 100.0 && wrapped.wrapped == 1.0 && !d.scene.wants_frame_now()
+}
+test "code wraps at once with less motion" {
+    let d = desk_of(State.new("```\n${std.text.repeat("word ", 200)}\n```\n\nAfter"))
+    d.scene.prefer(.Reduced)
+    let long = drawn_code(mut d)
+    toggle_wrap(mut d)
+    let now = drawn_code(mut d)
+    d.advance_ms(1000)
+    assert now.wrapped == 1.0 && now.h > long.h + 100.0 && drawn_code(mut d) == now
+}
+
+test "a table that is too wide moves sideways under the wheel, and one that fits does not" {
+    let many = "Long name of a column | ".repeat(9)
+    let table = "| $many\n|${"---|".repeat(9)}\n| ${"cell | ".repeat(9)}"
+    let d = desk_of(State.new(table))
+    d.send_input(.Wheel { x: 100.0, y: 12.0, dx: 90.0, dy: 0.0, precise: true })
+    assert offset_at(mut d, 100.0, 12.0) == 90.0
+    d.send_input(.Wheel { x: 100.0, y: 12.0, dx: 9000.0, dy: 0.0, precise: true })
+    let most = offset_at(mut d, 100.0, 12.0)
+    assert most > 200.0 && most < 3000.0
+    // Fingers pull it further, and it comes back.
+    d.send_input(.Wheel { x: 100.0, y: 12.0, dx: 0.0, dy: 0.0, precise: true, phase: .Began })
+    d.send_input(.Wheel { x: 100.0, y: 12.0, dx: 400.0, dy: 0.0, precise: true, phase: .Changed })
+    assert offset_at(mut d, 100.0, 12.0) > most + 20.0
+    d.send_input(.Wheel { x: 100.0, y: 12.0, dx: 0.0, dy: 0.0, precise: true, phase: .Ended })
+    d.draw_frames(120)
+    assert offset_at(mut d, 100.0, 12.0) == most && !d.scene.wants_frame()
+    let small = desk_of(State.new("| A | B |\n|---|---|\n| 1 | 2 |"))
+    small.send_input(.Wheel { x: 100.0, y: 12.0, dx: 90.0, dy: 0.0, precise: true })
+    assert offset_at(mut small, 100.0, 12.0) == 0.0
+}
+
+test "the number of a note leads to it, and shows it in a tip" {
+    let d = desk_of(State.new("Said[^a].\n\nMore\n\n[^a]: Because of *this*"))
+    assert d.page.view.selected_text() == "" && d.scene.place_named("Note 1") is .Some(_)
+    d.click("Note 1")
+    assert d.page.asked is .None
+    d.send_msg(.SelectAll)
+    assert d.page.view.selected_text() == "Said¹.\nMore\nBecause of this"
+}
+
+test "a paragraph that is one known image shows it, and opens it" {
+    let lake = kit.images.Image { source: "ridge-0", name: "Lake", width: 560, height: 420 }
+    let assets = Assets {}
+    assets.images.insert("lake.png", lake)
+    let source = "Look:\n\n![A quiet lake](lake.png)\n\n![Unknown](sea.png)\n\n![Inline](lake.png) stays words"
+    let d = desk_of(State.with_assets(source, assets))
+    let at = d.scene.place_named("A quiet lake") ?? ui.Rect.zero()
+    assert at.w == 560.0 && at.h == 420.0 && d.scene.place_named("Unknown") is .None
+    d.click("A quiet lake")
+    assert d.page.asked == .Some(MarkdownOut.Image("ridge-0"))
+}
+
+test "a note without words of its own shows its source" {
+    for note in ["---", "[x]: http://a.b"] {
+        let d = desk_of(State.new("Text[^1] here\n\n[^1]: $note"))
+        d.click("Note 1")
+        d.send_msg(.SelectAll)
+        assert d.page.view.selected_text() == "Text¹ here\n$note"
+    }
+}
+
+test "an answer draws, selects and copies after every letter of it" {
+    let lake = kit.images.Image { source: "ridge-0", name: "Lake", width: 560, height: 420 }
+    let assets = Assets {}
+    assets.images.insert("a.png", lake)
+    let source = """
+    A[^1] `b`[^two].
+
+    ---
+
+    ![](a.png)
+
+    ![x](a.png)
+
+    | A | B[^1] |
+    |:--|--:|
+    | [l](https://a.b) | |
+
+    - [ ] c
+      1. d
+
+    > # e
+
+    ```sh
+    ls
+    ```
+
+    [^1]: ---
+    [^two]: [x]: http://a.b
+
+        ![](a.png)
+
+        | C |
+        |---|
+    """
+    let d = desk_of(State.new(""))
+    let bytes: [u8] = source
+    for end in 1..source.len() + 1 {
+        if end < bytes.len() && bytes[end] & 0xc0 == 0x80 { continue }
+        d.page.view = State.with_assets(source[0..end].clone(), assets.clone())
+        d.redraw()
+        d.send_msg(.SelectAll)
+        d.send_msg(.Copy(.Markdown))
+        d.redraw()
+    }
+    // The last copy has the first and the last thing in it.
+    assert d.scene.clipboard.contains("`b`") && d.scene.clipboard.contains("C")
+}
+
+test "a selection in code has as much room above the letters as below, and the letters stay where they were" {
+    for m in [kit.MAC.metrics, kit.GRID.metrics, kit.CLAY.metrics] {
+        let t = TextTheme.from_metrics(m)
+        let (line, base, size) = (m.type.code_line, t.code_baseline(), t.size(kit.CODE_FONT_SIZE))
+        // Halfway between capitals and small letters, to the nearest point.
+        let middle = base - size * (CAP_HEIGHT + X_HEIGHT) / 4.0
+        assert (middle - line / 2.0).abs() <= 0.5
+        assert t.code_drop() + base == line - 3.0
+    }
+}
+test "a text is set in the theme's type, and Mac type is left as the document has it" {
+    let d = desk_of(State.new("One line\n\n```\nlet a = 1\n```"))
+    let mac = d.page.view.height(mut d.scene.slab.v, 600.0, kit.MAC.metrics)
+    let small = d.page.view.height(mut d.scene.slab.v, 600.0, kit.GRID.metrics)
+    let large = d.page.view.height(mut d.scene.slab.v, 600.0, kit.CLAY.metrics)
+    assert small < mac && mac < large
+    let spans: Vec<ui.RichSpan> = [ui.RichSpan { end: 8, font: plain_font() }]
+    assert TextTheme.from_metrics(kit.MAC.metrics).theme_spans(spans).is_empty()
+    assert TextTheme.from_metrics(kit.CLAY.metrics).theme_spans(spans)[0].font == kit.CLAY.metrics.font(.Body)
+}
+
+test "words have the I-beam, a link the pointing hand on each of its lines, and a button over code the arrow" {
+    let link = "${std.text.repeat("a link that wraps ", 12)}here"
+    let d = desk_of(State.new("Some words\n\n[$link](https://example.com)\n\n```\nlet a = 1\n```"))
+    assert d.cursor_at(20.0, 10.0) is .Text
+    let r = d.rect_of(link)
+    assert d.cursor_at(r.x + 20.0, r.y + r.h / 2.0) is .Pointer
+    assert d.cursor_at(r.x + 20.0, r.y + r.h * 1.5) is .Pointer
+    assert d.cursor_over("Copy code") is .Default
+    let copy = d.rect_of("Copy code")
+    assert d.cursor_at(30.0, copy.y + copy.h / 2.0) is .Default
+    assert d.cursor_at(30.0, copy.bottom() + 20.0) is .Text
+    assert d.cursor_at(30.0, 650.0) is .Default
+}
+
+/// A text in a page that the engine scrolls.
+struct ScrolledPage { view: State }
+impl ui.App<Msg> for ScrolledPage {
+    fn draw(a: ScrolledPage, mut v: ui.View<Msg>) {
+        let page = v.open_scroll("page", ui.Box { w: .Fixed(600.0), h: .Fixed(300.0) })
+        let _ = a.view.draw(kit.standard_palette(false), mut v, "Notes", 600.0)
+        v.end(move page)
+    }
+    fn on(mut a: ScrolledPage, m: Msg, mut c: ui.Cmds<Msg>) { let _ = a.view.on(m.clone(), mut c) }
+}
+
+test "a gesture that went down a page stays with it over code, and one that went sideways stays with the code" {
+    let more = std.text.repeat("A paragraph.\n\n", 40)
+    let d = kit.testing.TestWindow.open(600.0, 300.0, ScrolledPage {
+        view: State.new("Before\n\n```\n${std.text.repeat("word ", 60)}\n```\n\n$more")
+    })
+    let page = ui.Id.root().child("page")
+    let (x, y) = (100.0f32, 110.0f32)
+    d.send_input(.Wheel { x, y, dx: 0.0, dy: 0.0, precise: true, phase: .Began })
+    for _ in 0..3 { d.send_input(.Wheel { x, y, dx: 0.0, dy: 4.0, precise: true, phase: .Changed }) }
+    let down = d.scene.scroll_of(page)
+    for _ in 0..5 { d.send_input(.Wheel { x, y, dx: 6.0, dy: 1.0, precise: true, phase: .Changed }) }
+    assert down > 10.0 && d.scene.scroll_of(page) > down
+    assert d.page.view.scroll_areas.gesture_area() is .None
+    d.send_input(.Wheel { x, y, dx: 0.0, dy: 0.0, precise: true, phase: .Ended })
+    d.advance_ms(1000)
+    let at = d.scene.scroll_of(page)
+    let y = 110.0 - at
+    d.send_input(.Wheel { x, y, dx: 0.0, dy: 0.0, precise: true, phase: .Began })
+    for _ in 0..3 { d.send_input(.Wheel { x, y, dx: 4.0, dy: 0.0, precise: true, phase: .Changed }) }
+    for _ in 0..5 { d.send_input(.Wheel { x, y, dx: 1.0, dy: 6.0, precise: true, phase: .Changed }) }
+    assert d.scene.scroll_of(page) == at && d.page.view.scroll_areas.gesture_area() is .Some(_)
+    d.send_input(.Wheel { x, y, dx: 0.0, dy: 0.0, precise: true, phase: .Ended })
+}

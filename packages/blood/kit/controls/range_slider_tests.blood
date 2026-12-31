@@ -1,0 +1,62 @@
+/// The slider with two thumbs, by its rules and as a person moves it.
+namespace kit.range_slider_tests
+
+priv enum Msg { Price(kit.ValueRange) }
+priv struct Page { price: kit.ValueRange = kit.ValueRange { low: 0.2, high: 0.6 }, enabled: bool = true }
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let look = kit.RangeSlider {
+            w: 220.0, step: 0.1, min_gap: 0.1, state: kit.ControlState { is_enabled: s.enabled }
+        }
+        v.col("page", ui.Box { h: .Fill }) { mut v =>
+            kit.range_slider(mut v, "price", "Price", s.price, look, kit.standard_palette(false)) { r => .Price(r) }
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) { match msg { .Price(r) => { s.price = r } } }
+}
+
+priv fn is_near(r: kit.ValueRange, low: f32, high: f32) -> bool {
+    (r.low - low).abs() < 0.001 && (r.high - high).abs() < 0.001
+}
+
+test "a thumb stops at the other one, a gap away" {
+    let r = kit.ValueRange { low: 0.2, high: 0.6 }
+    assert is_near(r.with_end(.Low, 0.9, 0.1), 0.5, 0.6)
+    assert is_near(r.with_end(.High, 0.0, 0.1), 0.2, 0.3)
+    assert is_near(r.with_end(.Low, -3.0, 0.1), 0.0, 0.6)
+    assert is_near(r.with_end(.High, 3.0, 0.1), 0.2, 1.0)
+}
+
+test "the pointer moves the closer thumb and keeps hold of it where it was grabbed" {
+    let d = kit.testing.TestWindow.open(400.0, 100.0, Page {})
+    // The track is 200 wide between the middles of the thumbs, from 10. They are at 50 and 130.
+    d.send_input(.Down { x: 135.0, y: 8.0 })
+    assert is_near(d.page.price, 0.2, 0.6)
+    d.send_input(.Move { x: 155.0, y: 8.0 })
+    assert is_near(d.page.price, 0.2, 0.7)
+    // It goes on past the middle that was between them, up to the other thumb.
+    d.send_input(.Move { x: 20.0, y: 8.0 })
+    assert is_near(d.page.price, 0.2, 0.3)
+    d.send_input(.Up { x: 20.0, y: 8.0 })
+    d.click_at(10.0, 8.0)
+    assert is_near(d.page.price, 0.0, 0.3)
+}
+
+test "each thumb is a stop with its own name and value" {
+    let d = kit.testing.TestWindow.open(400.0, 100.0, Page {})
+    assert d.tab_to("Price, minimum")
+    assert d.focused_name() == "Price, minimum, slider, 20"
+    d.key(.End)
+    assert is_near(d.page.price, 0.5, 0.6)
+    assert d.tab_to("Price, maximum")
+    d.key(.Right)
+    assert d.focused_name() == "Price, maximum, slider, 70"
+    assert kit.testing.focus_ring_error(d.scene) is .None
+}
+
+test "one that is off stays as it is" {
+    let d = kit.testing.TestWindow.open(400.0, 100.0, Page { enabled: false })
+    d.click_at(200.0, 8.0)
+    assert !d.tab_to("Price") && is_near(d.page.price, 0.2, 0.6)
+}

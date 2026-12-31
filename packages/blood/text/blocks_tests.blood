@@ -1,0 +1,156 @@
+/// The headers of blocks in several languages, and any edits against an answer that reads the whole file.
+namespace text
+
+struct Read { buffer: Buffer, colors: LineColors, blocks: Blocks }
+fn Read.of(source: str, language: str) -> Read {
+    let buffer = Buffer.of(source)
+    let blocks = Blocks.start(language, buffer.line_count())
+    let r = Read { colors: LineColors.start(language), blocks: move blocks, buffer: move buffer }
+    r.go_on(std.u64.MAX, 100_000)
+    move r
+}
+fn Read.go_on(mut r: Read, to: u64, budget: u64) -> bool {
+    r.blocks.read(mut r.colors, r.buffer, to, budget) { _, _ => }
+}
+fn Read.edit(mut r: Read, lo: u64, hi: u64, with: str) {
+    let e = r.buffer.edit(lo, hi, with)
+    r.colors.edited(e)
+    r.blocks.edited(e)
+}
+/// For each line the numbers of the header lines over it, such as "0 2".
+fn heads(source: str, language: str) -> Vec<str> {
+    let r = Read.of(source, language)
+    [std.text.join(["${x.first_line}" for x in r.blocks.around(line)], " ") for line in 0..r.buffer.line_count()]
+}
+
+test "functions, types and blocks, and not what closes them" {
+    assert heads("""
+class A {
+    func b() {
+        if c {
+            d
+        } else {
+            e
+        }
+    }
+
+    let f = [
+        1
+    ]
+}
+g
+""".trim(), "swift") == ["0", "0 1", "0 1 2", "0 1 2", "0 1", "0 1", "0 1", "0", "0", "0 9", "0 9", "0", "", ""]
+}
+test "a header over several lines shows its first" {
+    assert heads("func a(\n    b: Int,\n    c: [Int]\n) -> Int {\n    d\n}\ne", "swift") == ["0", "0", "0", "0", "0", "", ""]
+    assert heads("fn a<T>(b: T) -> C\nwhere\n    T: Show,\n{\n    d\n}", "rust") == ["0", "0", "0", "0", "0", ""]
+    assert heads("void a(int b)\n{\n    if (c)\n    {\n        d;\n    }\n}\n{\n    e;\n}", "c") == [
+        "0", "0", "0 2", "0 2", "0 2", "0", "", "", "", "",
+    ]
+    assert heads("if a &&\n    b {\n    c\n}", "swift") == ["0", "0", "0", ""]
+    assert heads("function A({\n  b,\n}: C) {\n  d\n}", "tsx") == ["0", "0", "0", "0", ""]
+    assert heads("func a(\n    b: B = {\n        c\n    },\n    d: D\n) {\n    e\n}", "swift") == [
+        "0", "0 1", "0 1", "0", "0", "0", "0", "",
+    ]
+    // Two lists of one call are one block.
+    assert heads("a([\n    1\n], [\n    2\n])", "js") == ["0", "0", "0", "0", ""]
+    assert heads("def a(\n    b,\n):\n    c\n\nd", "py") == ["0", "0", "0", "0", "0", ""]
+}
+test "brackets in strings and comments, and a parenthesis that nobody closed" {
+    assert heads("a {\n    \"}\" // }\n    /* }\n } */\n    b\n}\nc", "swift") == ["0", "0", "0", "0", "0", "", ""]
+    assert heads("a {\n    b(\n}\nc {\n    d\n}", "swift") == ["0", "0", "", "3", "3", ""]
+}
+test "indentation, headings and lists" {
+    assert heads("class A:\n    \"\"\"One\n  two\n    \"\"\"\n    def b(self):\n        if c:\n            d\n        else:\n            e\nf", "py")
+        == ["0", "0", "0", "0", "0 4", "0 4 5", "0 4 5", "0 4", "0 4", ""]
+    assert heads("{\n  \"a\": [\n    {\n      \"b\": 1\n    }\n  ],\n  \"c\": {\n    \"d\": 2\n  }\n}", "json")
+        == ["", "1", "1", "1", "1", "", "6", "6", "", ""]
+    assert heads("# A\na\n\n## B\nb\n```sh\n# c\n```\n# C\nd", "md") == [
+        "0", "0", "0", "0 3", "0 3", "0 3", "0 3", "0 3", "8", "8",
+    ]
+    assert heads("[a]\nb = 1\n[c]\nd = 2", "toml") == ["0", "0", "2", "2"]
+    assert heads("a\n  b\n    c\n\n  d\ne", "") == ["0", "0 1", "0 1", "0 1", "0", ""]
+    assert heads("a:\n  - b\n  - c\nd: 1", "yaml") == ["0", "0", "0", ""]
+}
+
+/// The blocks around a line, by going through all lines with a stack.
+priv fn slowly(b: Blocks, line: u64) -> Vec<u64> {
+    // The first line, the one after it, and the line that opens it.
+    let all: Vec<(u64, u64, u64)> = []
+    let len = b.lines.len()
+    if b.layout == .Brackets {
+        let stack: Vec<Option<(u64, u64)>> = []
+        for i in 0..len {
+            let x = b.lines[i]
+            let head: Option<u64> = if x.open_blocks > 0 { b.first_line_of(i) } else { .None }
+            let next: Option<(u64, u64)> = if head is .Some(h) { .Some((h, i)) } else { .None }
+            for _ in 0..x.closed_blocks {
+                if stack.is_empty() { break }
+                let open = stack[stack.len() - 1]
+                stack.truncate(stack.len() - 1)
+                let .Some((head, from)) = open else { continue }
+                // Whatever stays open says so later.
+                let stops = x.start is .Round | .Square | .Curly
+                let goes_on = b.goes_on(i, head) is .Some(_)
+                all.push((head, if stops && !goes_on { i } else { i + 1 }, from))
+            }
+            for _ in 0..x.open_blocks { stack.push(next) }
+        }
+        for open in stack { if open is .Some((head, from)) { all.push((head, len, from)) } }
+    } else {
+        for i in 0..len {
+            if b.lines[i].start == .Nothing { continue }
+            let next = i + 1
+            while next < len && b.lines[next].start == .Nothing { next += 1 }
+            if next == len || b.lines[next].depth <= b.lines[i].depth { continue }
+            let end = next
+            while end < len && (b.lines[end].start == .Nothing || b.lines[end].depth > b.lines[i].depth) { end += 1 }
+            if b.top_of(i) is .Some(head) { all.push((head, end, i)) }
+        }
+    }
+    let heads: Vec<u64> = []
+    for x in all {
+        let far = b.layout == .Brackets && line + MAX_STATEMENT_LINES <= x.2
+        if x.0 <= line && line < x.1 && !far && !heads.contains(x.0) { heads.push(x.0) }
+    }
+    heads.sort()
+    move heads
+}
+priv const PARTS: [str; 22] = [
+    "a {", "}", "    b(", "    c: [", "  ], [", "    ]", "        d", "", "// {", "/*", "*/", "} else {", ") {", "  where", "{"
+    "  e,", "    f {", "        g {", "        }", "# h", "    i:", "\"\"\""
+]
+priv fn some(mut t: std.Tape, most: u64) -> str {
+    std.text.join([PARTS[t.pick(PARTS.len())].clone() for _ in 0..t.pick(most)], "\n")
+}
+test "any edits, read in parts, come out as when the whole file is read with a stack" {
+    let languages = ["swift", "py", "json", "", "md", "rust", "html"]
+    verify.property(seed: 912, trials: 1500) { mut t =>
+        let language = languages[t.pick(languages.len())]
+        // Sometimes long enough for several sums.
+        let filler = std.text.repeat("        d\n", t.pick(3) * 300)
+        let r = Read.of("${some(mut t, 12)}\n$filler${some(mut t, 12)}", language)
+        for _ in 0..t.pick(5) {
+            let lo = t.pick(r.buffer.len() + 1)
+            let hi = std.num.min(r.buffer.len(), lo + t.pick(40))
+            r.edit(lo, hi, some(mut t, 5))
+            if t.bool() { let _ = r.go_on(t.pick(r.buffer.line_count()), 100) }
+        }
+        while !r.go_on(std.u64.MAX, 200) { }
+        let fresh = Read.of(r.buffer.to_str(), language)
+        if fresh.blocks.lines != r.blocks.lines { return false }
+        for _ in 0..12 {
+            let line = t.pick(r.buffer.line_count())
+            let found = [x.first_line for x in r.blocks.around(line)]
+            let right = slowly(r.blocks, line)
+            if found != right {
+                t.show("text", r.buffer.to_str())
+                t.show("line", line)
+                t.show("found", found)
+                t.show("right", right)
+                return false
+            }
+        }
+        true
+    }
+}

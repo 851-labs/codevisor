@@ -1,0 +1,7 @@
+namespace kit
+
+test "every look has a word that leads back to it, and an unknown word is the usual look" {
+    let all: [ui.Appearance; 3] = [.System, .Light, .Dark]
+    assert all.all({ look => appearance_from_id(appearance_id(look)) == look })
+    assert appearance_from_id("") == .System && appearance_options()[0].0 == appearance_id(.System)
+}

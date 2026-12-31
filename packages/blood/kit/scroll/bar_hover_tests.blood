@@ -1,0 +1,13 @@
+namespace kit.scroll
+
+test "content under a bar and the pointer on it are each enough for all of its edge, and never more than that" {
+    assert edge_opacity(0.0, 0.0) == 0.0 && edge_opacity(0.0, 1.0) == 1.0
+    assert edge_opacity(EDGE_FADE_IN_DISTANCE, 0.0) == 1.0 && edge_opacity(900.0, 1.0) == 1.0
+    // It only grows with either of them.
+    let last: f32 = 0.0
+    for i in 0..=16u64 {
+        let now = edge_opacity(i.to_f32(), 0.5)
+        assert now >= last && now >= 0.5 && now <= 1.0 && now >= edge_opacity(i.to_f32(), 0.0)
+        last = now
+    }
+}

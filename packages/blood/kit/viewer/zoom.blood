@@ -1,0 +1,473 @@
+/// Zooming and panning. Keep a `ZoomState` in the state, put its messages through `on`, and draw with `zoomed` and
+/// `on_zoom`. They take any content: a picture, a diagram, a tree of buttons.
+///
+/// Until someone zooms or pans it shows all of the content, also when its room changes. A drag or the wheel pans,
+/// a pinch or the wheel with Command or Control zooms where the pointer is, and a double-click goes between all of
+/// it and its actual size.
+///
+/// The box can be larger than the room that the content fits in (`ZoomArea.bar_insets`), for bars that lie there.
+/// Content grows out of its room to the edges of the box, and can be panned until each of its edges is clear of the
+/// bars.
+namespace kit.viewer
+
+/// How large the content shows, 1 being its own size, and how far its middle is from the middle of the room.
+@derive(Copy, Eq, Show) struct ZoomTransform { scale: f32 = 1.0, x: f32 = 0.0, y: f32 = 0.0 }
+
+/// Whether content smaller than its room grows to fill it.
+@derive(Copy, Eq, Show) pub enum ScaleUp { Never, ToFit }
+
+@derive(Copy) pub struct ZoomState {
+    pub scale_up: ScaleUp = .Never
+    /// The largest scale.
+    pub max_scale: f32 = 8.0
+    priv viewport: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+    priv content: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+    priv target: ZoomTransform = ZoomTransform {}
+    /// Where it moves from, and since when.
+    priv start: ZoomTransform = ZoomTransform {}
+    priv start_ns: u64 = 0
+    priv is_animated: bool = false
+    /// Someone chose what shows.
+    priv is_user_set: bool = false
+    priv pan: Option<PanDrag> = .None
+    /// How far it is pulled past where it can go.
+    priv overscroll_x: Overscroll = Overscroll {}
+    priv overscroll_y: Overscroll = Overscroll {}
+    priv bottom_inset: f32 = 0.0
+    priv is_motion_reduced: bool = false
+}
+/// Where a drag is.
+@derive(Copy) priv struct PanDrag {
+    x: f32, y: f32
+    /// It began beside the content, and has gone nowhere yet.
+    is_outside: bool
+}
+/// The rubber band in one direction, past an end at 0.
+@derive(Copy) priv struct Overscroll {
+    /// How far the drag is past the end. The content follows less and less.
+    raw: f32 = 0.0
+    roll: ui.engine.Roll = .Rest { at: 0.0 }
+    swipe: ui.engine.Swipe = ui.engine.Swipe {}
+}
+
+/// Shows all of the content. With `.ToFit` a small picture grows to its room as well.
+pub fn ZoomState.new(grow: ScaleUp) -> ZoomState { ZoomState { scale_up: grow } }
+
+@derive(Copy) pub enum ZoomMsg {
+    /// Draw saw another size.
+    Sized { viewport: ui.Size, content: ui.Size, bottom_inset: f32, is_motion_reduced: bool }
+    /// Zooms by a factor where the pointer is.
+    ZoomBy { factor: f32, x: f32, y: f32 }
+    Pan { x: f32, y: f32 }
+    /// Fingers on a trackpad, which can pull it past its end, and the momentum after them.
+    Swipe { x: f32, y: f32, phase: ui.ScrollPhase, momentum: ui.ScrollPhase, at_ns: u64 }
+    Down { x: f32, y: f32 }
+    Drag { x: f32, y: f32 }
+    Up
+    /// A click beside the content. It does nothing here. The owner can close what the content is in.
+    ClickOutside
+    /// A double-click.
+    ToggleActualSize { x: f32, y: f32 }
+    In, Out, Fit, Actual
+}
+
+/// One press of a button or a key: twice as large after two.
+priv const ZOOM_STEP_FACTOR: f32 = 1.414_213_6
+priv const ZOOM_DURATION_NS: u64 = 260_000_000
+/// How far an arrow key goes.
+priv const KEY_PAN_STEP: f32 = 60.0
+/// So far a press moves before it is a drag.
+priv const DRAG_THRESHOLD: f32 = 3.0
+
+/// The scale that shows all of it.
+@budget(max_heap_allocs: 0)
+fn ZoomState.fit(z: ZoomState) -> f32 {
+    if z.content.w <= 0.0 || z.content.h <= 0.0 || z.viewport.w <= 0.0 || z.viewport.h <= 0.0 { return 1.0 }
+    let all = std.num.min(z.viewport.w / z.content.w, z.viewport.h / z.content.h)
+    if z.scale_up is .Never { std.num.min(all, 1.0) } else { all }
+}
+/// The scale it is at, or on its way to.
+@budget(max_heap_allocs: 0)
+fn ZoomState.scale(z: ZoomState) -> f32 { z.target.scale }
+/// Whether all of it shows, as large as it goes.
+fn ZoomState.is_fit(z: ZoomState) -> bool { (z.target.scale / z.fit() - 1.0).abs() < 0.001 }
+/// Whether a drag has somewhere to go.
+priv fn ZoomState.can_pan(z: ZoomState) -> bool {
+    let (across, down) = z.spans()
+    across.max - across.min > 0.5 || down.max - down.min > 0.5
+}
+
+/// How far the middle of the content can be from the middle of the room, up or left and down or right.
+@derive(Copy) priv struct PanRange { min: f32, max: f32 }
+@budget(max_heap_allocs: 0)
+priv fn PanRange.clamp(s: PanRange, x: f32) -> f32 { std.num.clamp(x, s.min, s.max) }
+/// Where a zoom can bring content that is `all` long and `fit` as a whole: anywhere over the place it fits in, so
+/// that the point under the pointer stays there, and it is back in that place once it is as small as that.
+priv fn zoom_span(all: f32, fit: f32, foot: f32) -> PanRange {
+    let more = std.num.max(all - fit, 0.0)
+    PanRange { min: 0.0 - more / 2.0 - std.num.min(foot, more), max: more / 2.0 }
+}
+/// Where a drag can bring it from `at`: until its edges are at those of the room, or `bottom_inset` above the lower
+/// one. A zoom may have left it further out. It goes no further, and only comes back.
+@budget(max_heap_allocs: 0)
+priv fn pan_span(all: f32, fit: f32, room: f32, foot: f32, at: f32) -> PanRange {
+    let past = (all - std.num.max(room, fit)) / 2.0
+    let up = past + std.num.min(foot, std.num.max(all - fit, 0.0))
+    PanRange { min: std.num.min(at, std.num.min(0.0 - up, 0.0)), max: std.num.max(at, std.num.max(past, 0.0)) }
+}
+
+/// Keeps the scale in its range, and the content over the place that it fits in.
+priv fn ZoomState.clamped(z: ZoomState, at: ZoomTransform) -> ZoomTransform {
+    let least = z.fit()
+    let scale = std.num.clamp(at.scale, least, std.num.max(z.max_scale, least))
+    let across = zoom_span(z.content.w * scale, z.content.w * least, 0.0)
+    let down = zoom_span(z.content.h * scale, z.content.h * least, z.bottom_inset)
+    ZoomTransform { scale, x: across.clamp(at.x), y: down.clamp(at.y) }
+}
+/// Where a drag can bring it from where it is.
+@budget(max_heap_allocs: 0)
+priv fn ZoomState.spans(z: ZoomState) -> (PanRange, PanRange) {
+    let (fit, scale) = (z.fit(), z.target.scale)
+    let across = pan_span(z.content.w * scale, z.content.w * fit, z.viewport.w, 0.0, z.target.x)
+    (across, pan_span(z.content.h * scale, z.content.h * fit, z.viewport.h, z.bottom_inset, z.target.y))
+}
+/// Where it is in this frame. Going straight between two places keeps the point still that the zoom is about.
+@budget(max_heap_allocs: 0)
+priv fn ZoomState.at(z: ZoomState, now: u64) -> ZoomTransform {
+    if !z.is_moving(now) { return z.target }
+    let t = now.saturating_sub(z.start_ns).to_f32() / ZOOM_DURATION_NS.to_f32()
+    let left = (1.0 - t) * (1.0 - t) * (1.0 - t)
+    ZoomTransform {
+        scale: z.target.scale + (z.start.scale - z.target.scale) * left
+        x: z.target.x + (z.start.x - z.target.x) * left
+        y: z.target.y + (z.start.y - z.target.y) * left
+    }
+}
+@budget(max_heap_allocs: 0)
+priv fn ZoomState.is_moving(z: ZoomState, now: u64) -> bool { z.is_animated && now < z.start_ns + ZOOM_DURATION_NS }
+priv fn ZoomState.is_busy(z: ZoomState, now: u64) -> bool {
+    z.is_moving(now) || z.overscroll_x.roll.busy(now) || z.overscroll_y.roll.busy(now)
+}
+
+@derive(Copy, Eq) enum ZoomAnimation { Instant, Animated }
+priv fn ZoomState.move_to(mut z: ZoomState, at: ZoomTransform, how: ZoomAnimation, now: u64) {
+    z.start = z.at(now)
+    z.target = z.clamped(at)
+    z.start_ns = now
+    z.is_animated = how == .Animated && !z.is_motion_reduced
+}
+/// Moves it, also while it is animated. Gives how far it would have gone past its ends.
+@budget(max_heap_allocs: 0)
+priv fn ZoomState.pan_by(mut z: ZoomState, x: f32, y: f32) -> (f32, f32) {
+    let (across, down) = z.spans()
+    let (to_x, to_y) = (z.target.x + x, z.target.y + y)
+    let (end_x, end_y) = (across.clamp(to_x), down.clamp(to_y))
+    z.start.x += end_x - z.target.x
+    z.start.y += end_y - z.target.y
+    z.target = ZoomTransform { x: end_x, y: end_y, ..z.target }
+    // What has no room to move in one direction stays still there.
+    (
+        if across.max - across.min > 0.5 { to_x - end_x } else { 0.0 },
+        if down.max - down.min > 0.5 { to_y - end_y } else { 0.0 },
+    )
+}
+/// Moves it with a drag, which can pull it past its ends.
+priv fn ZoomState.pan_with_overscroll(mut z: ZoomState, x: f32, y: f32) {
+    let (past_x, past_y) = z.pan_by(x + z.overscroll_x.raw, y + z.overscroll_y.raw)
+    z.overscroll_x.set_distance(past_x, z.viewport.w)
+    z.overscroll_y.set_distance(past_y, z.viewport.h)
+}
+/// The drag ended at `at_ns`.
+priv fn ZoomState.release_pan(mut z: ZoomState, at_ns: u64, now: u64) {
+    z.overscroll_x.release(at_ns, now)
+    z.overscroll_y.release(at_ns, now)
+}
+priv fn Overscroll.set_distance(mut p: Overscroll, raw: f32, room: f32) {
+    p.raw = raw
+    p.roll = if raw == 0.0 { .Rest { at: 0.0 } } else { .Held { at: ui.engine.band(raw, 0.0, room), end: 0.0 } }
+}
+/// Fingers stop it, also on its way back.
+priv fn Overscroll.grab(mut p: Overscroll, room: f32, at_ns: u64, now: u64) {
+    p.swipe = ui.engine.Swipe { down: true, at_ns }
+    p.set_distance(ui.engine.unband(p.roll.at(now).x, 0.0, room), room)
+}
+priv fn Overscroll.release(mut p: Overscroll, at_ns: u64, now: u64) {
+    p.swipe.down = false
+    p.raw = 0.0
+    if !(p.roll is .Held { .. }) { return }
+    p.swipe.spent = true
+    let v = if at_ns > p.swipe.at_ns + ui.engine.STALE_NS { 0.0 } else { p.swipe.v }
+    p.roll = ui.engine.let_go(p.roll.at(now).x, v, 0.0, now)
+}
+/// How much of the momentum `by` there still is. None is left once it came to an end.
+@budget(max_heap_allocs: 0)
+priv fn Overscroll.coasting_delta(p: Overscroll, by: f32) -> f32 { if p.swipe.spent { 0.0 } else { by } }
+/// The momentum came to an end `past` points too early, and goes on a little.
+priv fn Overscroll.bump(mut p: Overscroll, past: f32, now: u64) {
+    if past == 0.0 || p.swipe.spent { return }
+    p.swipe.spent = true
+    p.roll = .Bounce { end: 0.0, out: 0.0, v: if p.swipe.v * past > 0.0 { p.swipe.v } else { 0.0 }, start_ns: now }
+}
+/// `x` and `y` say how the content moves.
+priv fn ZoomState.swipe(
+    mut z: ZoomState, x: f32, y: f32, phase: ui.ScrollPhase, momentum: ui.ScrollPhase, at_ns: u64, now: u64,
+) {
+    if phase is .MayBegin | .Began {
+        z.overscroll_x.grab(z.viewport.w, at_ns, now)
+        z.overscroll_y.grab(z.viewport.h, at_ns, now)
+    }
+    if x != 0.0 { ui.engine.note_speed(mut z.overscroll_x.swipe, x, at_ns) }
+    if y != 0.0 { ui.engine.note_speed(mut z.overscroll_y.swipe, y, at_ns) }
+    if momentum is .None { z.pan_with_overscroll(x, y) } else {
+        let (past_x, past_y) = z.pan_by(z.overscroll_x.coasting_delta(x), z.overscroll_y.coasting_delta(y))
+        z.overscroll_x.bump(past_x, now)
+        z.overscroll_y.bump(past_y, now)
+    }
+    if phase is .Ended | .Cancelled { z.release_pan(at_ns, now) }
+}
+/// Zooms to `scale` with the point at `x` and `y` of the room staying where it is.
+priv fn ZoomState.zoom_to(mut z: ZoomState, scale: f32, x: f32, y: f32, how: ZoomAnimation, now: u64) {
+    // An animation goes on from where it was going, so quick presses add up.
+    let was = if how == .Animated { z.target } else { z.at(now) }
+    let next = z.clamped(ZoomTransform { scale, ..was }).scale
+    let by = next / std.num.max(was.scale, 0.0001)
+    let (ax, ay) = (x - z.viewport.w / 2.0, y - z.viewport.h / 2.0)
+    z.is_user_set = true
+    z.move_to(ZoomTransform { scale: next, x: ax - (ax - was.x) * by, y: ay - (ay - was.y) * by }, how, now)
+    if z.is_fit() { z.is_user_set = false }
+}
+
+/// For all its messages. `now` is `cmds.now()`.
+pub fn ZoomState.on(mut z: ZoomState, m: ZoomMsg, now: u64) {
+    let (mx, my) = (z.viewport.w / 2.0, z.viewport.h / 2.0)
+    match m {
+        .Sized { viewport: room, content, bottom_inset: foot, is_motion_reduced: calm } => {
+            let same = content == z.content
+            z.viewport = room
+            z.content = content
+            z.bottom_inset = foot
+            z.is_motion_reduced = calm
+            if !same { z.is_user_set = false }
+            z.move_to(if z.is_user_set { z.target } else { ZoomTransform { scale: z.fit() } }, .Instant, now)
+        }
+        .ZoomBy { factor, x, y } => z.zoom_to(z.at(now).scale * factor, x, y, .Instant, now)
+        .Pan { x, y } => { let _ = z.pan_by(0.0 - x, 0.0 - y) }
+        .Swipe { x, y, phase, momentum, at_ns } => z.swipe(0.0 - x, 0.0 - y, phase, momentum, at_ns, now)
+        .Down { x, y } => {
+            z.overscroll_x.grab(z.viewport.w, now, now)
+            z.overscroll_y.grab(z.viewport.h, now, now)
+            z.pan = .Some(PanDrag { x, y, is_outside: !z.contains(x, y, now) })
+        }
+        .Drag { x, y } => {
+            let .Some(g) = z.pan else { return }
+            // A click may tremble.
+            if g.is_outside && (x - g.x).abs() < DRAG_THRESHOLD && (y - g.y).abs() < DRAG_THRESHOLD { return }
+            z.pan = .Some(PanDrag { x, y, is_outside: false })
+            z.pan_with_overscroll(x - g.x, y - g.y)
+        }
+        .Up | .ClickOutside => {
+            z.pan = .None
+            z.overscroll_x.swipe.v = 0.0
+            z.overscroll_y.swipe.v = 0.0
+            z.release_pan(now, now)
+        }
+        .ToggleActualSize { x, y } => {
+            z.pan = .None
+            // Its actual size, unless that looks the same.
+            let detail = if z.fit() < 0.67 { 1.0 } else { z.fit() * 2.0 }
+            z.zoom_to(if z.is_fit() { detail } else { z.fit() }, x, y, .Animated, now)
+        }
+        .In => z.zoom_to(z.target.scale * ZOOM_STEP_FACTOR, mx, my, .Animated, now)
+        .Out => z.zoom_to(z.target.scale / ZOOM_STEP_FACTOR, mx, my, .Animated, now)
+        .Fit => z.zoom_to(z.fit(), mx, my, .Animated, now)
+        .Actual => z.zoom_to(1.0, mx, my, .Animated, now)
+    }
+}
+
+/// Where the content is in the room: its left, its top and its scale.
+@budget(max_heap_allocs: 0)
+fn ZoomState.transform(z: ZoomState, now: u64) -> (f32, f32, f32) {
+    let at = z.at(now)
+    (
+        (z.viewport.w - z.content.w * at.scale) / 2.0 + at.x + z.overscroll_x.roll.at(now).x,
+        (z.viewport.h - z.content.h * at.scale) / 2.0 + at.y + z.overscroll_y.roll.at(now).x,
+        at.scale,
+    )
+}
+/// The same as a rectangle.
+@budget(max_heap_allocs: 0)
+pub fn ZoomState.content_rect(z: ZoomState, now: u64) -> ui.Rect {
+    let (x, y, scale) = z.transform(now)
+    ui.Rect.new(x, y, z.content.w * scale, z.content.h * scale)
+}
+priv fn ZoomState.contains(z: ZoomState, x: f32, y: f32, now: u64) -> bool { z.content_rect(now).contains(x, y) }
+
+/// Draws `body`, which is `content` large, in a box of the size `viewport`. The body keeps its own size: the box scales
+/// it, also the places that take the pointer. Follow it with `on_zoom`, so that the box zooms and pans.
+@inline
+pub fn zoomed<Msg>(
+    mut v: ui.View<Msg>, key: str, z: ZoomState, spot: ZoomArea, p: kit.Palette, body: (mut ui.View<Msg>) -> (),
+) {
+    let g = open_zoomed(mut v, key, z, spot, p)
+    body(mut v)
+    close_zoomed(mut v, move g)
+}
+/// Sends what the pointer, the wheel and the keys do in the `zoomed` box before it.
+pub fn on_zoom<Msg>(mut v: ui.View<Msg>, z: ZoomState, spot: ZoomArea, p: kit.Palette, send: ZoomMsg -> Msg) {
+    let now = z.sized(spot, p, v.now_ns)
+    if !z.is_sized_for(spot, p) {
+        v.tell_first(send(spot.sized(p)))
+    }
+    v.on_input { move e =>
+        match now.reply(ui.InputEvent { x: e.x - spot.bar_insets.left, y: e.y - spot.bar_insets.top, ..e }) {
+            .Send(m) => .Send(send(m))
+            .Menu(m) => .Menu(send(m))
+            .Take => .Take
+            .Pass => .Pass
+        }
+    }
+    v.always_tab()
+    v.describe_role(.Group)
+    v.describe_name(spot.name)
+}
+/// The room to fit in, the content's own size, and what VoiceOver calls it. The box takes `bar_insets` more than the
+/// room, for bars that lie there: content that is larger than its room goes on under them, to the edges of the box.
+pub struct ZoomArea {
+    pub name: str, pub viewport: ui.Size, pub content: ui.Size, pub bar_insets: ui.Insets = ui.Insets {}
+    /// What lies over the lower end of the room itself. Content that is zoomed can be moved up that much more.
+    pub bottom_inset: f32 = 0.0
+}
+priv fn ZoomArea.sized(s: ZoomArea, p: kit.Palette) -> ZoomMsg {
+    .Sized {
+        viewport: s.viewport, content: s.content, bottom_inset: s.bottom_inset, is_motion_reduced: p.reduce_motion
+    }
+}
+/// How large the box is.
+@budget(max_heap_allocs: 0)
+fn ZoomArea.box(s: ZoomArea) -> ui.Size {
+    ui.Size {
+        w: s.viewport.w + s.bar_insets.left + s.bar_insets.right
+        h: s.viewport.h + s.bar_insets.top + s.bar_insets.bottom
+    }
+}
+
+priv fn ZoomState.is_sized_for(z: ZoomState, spot: ZoomArea, p: kit.Palette) -> bool {
+    z.viewport == spot.viewport && z.content == spot.content && z.bottom_inset == spot.bottom_inset
+        && z.is_motion_reduced == p.reduce_motion
+}
+/// What to draw. A size that `on` hasn't heard of yet shows right in this frame.
+fn ZoomState.sized(z: ZoomState, spot: ZoomArea, p: kit.Palette, now: u64) -> ZoomState {
+    let next = z
+    if !z.is_sized_for(spot, p) {
+        next.on(spot.sized(p), now)
+    }
+    next
+}
+
+struct Opened { room: ui.Group, place: ui.Group, frame: ui.Group, content: ui.Group }
+priv fn open_zoomed<Msg>(mut v: ui.View<Msg>, key: str, was: ZoomState, spot: ZoomArea, p: kit.Palette) -> Opened {
+    if was.is_busy(v.now_ns) { v.keep_moving() }
+    let z = was.sized(spot, p, v.now_ns)
+    let (x, y, scale) = z.transform(v.now_ns)
+    let (x, y) = (x + spot.bar_insets.left, y + spot.bar_insets.top)
+    // Nothing can be laid out left of its box or above it, but a box can grow to there. So the content is laid out
+    // as large as it fits, and what is more than that grows from a point that brings the corner where it belongs. For
+    // that it has to end left of where the grown one does, and above.
+    let right = std.num.max(x / std.num.max(spot.content.w, 1.0) + scale, 0.001)
+    let bottom = std.num.max(y / std.num.max(spot.content.h, 1.0) + scale, 0.001)
+    let fit = std.num.min(std.num.min(z.fit(), scale), std.num.min(right, bottom))
+    let grown = scale / fit
+    let (w, h) = (spot.content.w * fit, spot.content.h * fit)
+    let clip = v.style(ui.Style { clip_children: true })
+    let box = spot.box()
+    let room = v.open_stack(key, ui.Box { w: .Fixed(box.w), h: .Fixed(box.h), style: clip })
+    let place = kit.open_place_at(mut v, "place", x, y)
+    let frame = v.open_stack("frame", ui.Box {
+        w: .Fixed(w), h: .Fixed(h)
+        style: v.style(ui.Style { scale: grown, anchor_x: pivot(x, w, grown), anchor_y: pivot(y, h, grown) })
+    })
+    let content = v.open_stack("content", ui.Box {
+        w: .Fixed(spot.content.w), h: .Fixed(spot.content.h)
+        style: v.style(ui.Style { scale: fit, anchor_x: 0.0, anchor_y: 0.0 })
+    })
+    Opened { room: move room, place: move place, frame: move frame, content: move content }
+}
+/// The point, as a part of `size`, that a box at 0 grows about for its edge to get to `at`.
+@budget(max_heap_allocs: 0)
+priv fn pivot(at: f32, size: f32, grown: f32) -> f32 {
+    if at >= 0.0 || grown <= 1.0 || size <= 0.0 { 0.0 } else { ui.clamp01(at / (size * (1.0 - grown))) }
+}
+priv fn close_zoomed<Msg>(mut v: ui.View<Msg>, move g: Opened) {
+    let Opened { room, place, frame, content } = move g
+    v.end(move content)
+    v.end(move frame)
+    v.end(move place)
+    v.end(move room)
+}
+
+/// How much of the content is above its room, so under the bars there.
+@budget(max_heap_allocs: 0)
+pub fn ZoomState.height_above(z: ZoomState, now: u64) -> f32 {
+    let (_, y, _) = z.transform(now)
+    std.num.max(0.0 - y, 0.0)
+}
+
+fn ZoomState.reply(z: ZoomState, e: ui.InputEvent) -> ui.Reply<ZoomMsg> {
+    match e.kind {
+        .Down { button, clicks } => {
+            if !(button is .Left) || e.mods.ctrl { return .Pass }
+            .Send(if clicks == 2 { .ToggleActualSize { x: e.x, y: e.y } } else { .Down { x: e.x, y: e.y } })
+        }
+        .Move => if z.pan is .Some(_) { .Send(.Drag { x: e.x, y: e.y }) } else { .Pass }
+        .Up { .. } => if z.pan is .Some(g) { .Send(if g.is_outside { .ClickOutside } else { .Up }) } else { .Pass }
+        .Cancel => if z.pan is .Some(_) { .Send(.Up) } else { .Pass }
+        .Wheel { dx, dy, phase, momentum, .. } => {
+            if e.mods.cmd || e.mods.ctrl {
+                // A notch of a mouse wheel is a step, not a jump.
+                let factor = std.f32.exp(0.0 - std.num.clamp(dy, -30.0, 30.0) / 100.0)
+                return .Send(.ZoomBy { factor, x: e.x, y: e.y })
+            }
+            if phase is .None && momentum is .None {
+                // At the edge a mouse wheel goes on to what is around the box. A swipe stays with the box.
+                let next = z
+                let _ = next.pan_by(0.0 - dx, 0.0 - dy)
+                return if !z.can_pan() || next.target == z.target { .Pass } else { .Send(.Pan { x: dx, y: dy }) }
+            }
+            // The fingers that hold it have to be heard to the end.
+            if !z.can_pan() && !z.overscroll_x.swipe.down && !z.overscroll_y.swipe.down { return .Pass }
+            .Send(.Swipe { x: dx, y: dy, phase, momentum, at_ns: e.time_ns })
+        }
+        .Pinch { by } => .Send(.ZoomBy { factor: std.num.max(1.0 + by, 0.1), x: e.x, y: e.y })
+        .Key { key, .. } => z.key(key, e.mods)
+        .Text { text } => match text {
+            "+" | "=" => .Send(.In)
+            "-" => .Send(.Out)
+            "0" => .Send(.Fit)
+            "1" => .Send(.Actual)
+            _ => .Pass
+        }
+        _ => .Pass
+    }
+}
+priv fn ZoomState.key(z: ZoomState, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<ZoomMsg> {
+    if mods.ctrl || mods.opt { return .Pass }
+    match key {
+        .Char { ch } => {
+            if !mods.cmd { return .Pass }
+            if ch == '+' || ch == '=' { return .Send(.In) }
+            if ch == '-' { return .Send(.Out) }
+            if ch == '0' { return .Send(.Fit) }
+            .Pass
+        }
+        // The first Escape shows all of it, and the next one is for what is around it.
+        .Escape => if z.is_fit() { .Pass } else { .Send(.Fit) }
+        .Left => z.nudge(0.0 - KEY_PAN_STEP, 0.0, mods)
+        .Right => z.nudge(KEY_PAN_STEP, 0.0, mods)
+        .Up => z.nudge(0.0, 0.0 - KEY_PAN_STEP, mods)
+        .Down => z.nudge(0.0, KEY_PAN_STEP, mods)
+        _ => .Pass
+    }
+}
+priv fn ZoomState.nudge(z: ZoomState, x: f32, y: f32, mods: ui.Mods) -> ui.Reply<ZoomMsg> {
+    if mods.cmd || mods.shift || !z.can_pan() { .Pass } else { .Send(.Pan { x, y }) }
+}

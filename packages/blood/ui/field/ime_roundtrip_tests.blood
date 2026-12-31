@@ -1,0 +1,590 @@
+// Regression tests: declarative View.text_field Effect.Focus, end-to-end IME preedit + commit
+// (Window.poll_inputs -> poll_window -> ui.engine.route_event_step, active UTF-16 ImeCursor,
+// spliced preedit text + underline painting on live Metal, and macOS NSTextInputClient roundtrip),
+// plus standard editing shortcuts and WindowHost clipboard sync.
+namespace ui.round21_field_tests
+
+enum Msg { Changed { change: ui.FieldChange }, FocusField, BlurToBtn }
+
+fn changed(move change: ui.FieldChange) -> Msg { .Changed { change: move change } }
+
+struct FieldApp {
+    value: ui.TextField = ui.TextField {}
+    locked: ui.TextField = ui.TextField { read_only: true }
+}
+
+priv fn field_app_draw(s: FieldApp, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { gap: 4.0 }, |mut v| {
+        v.text_field("f", "Name", s.value, ui.FieldSpec {}, changed)
+        v.text_field("ro", "Locked", s.locked, ui.FieldSpec {}, changed)
+        v.button("btn", "Done", Msg.BlurToBtn)
+    })
+}
+
+priv fn field_app_on(mut s: FieldApp, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Changed { change } => { let _ = s.value.apply_change(change) }
+        .FocusField => {
+            let field = ui.key("root").child("f")
+            cmds.focus(field)
+        }
+        .BlurToBtn => {
+            let btn = ui.key("root").child("btn")
+            cmds.focus(btn)
+        }
+    }
+    cmds
+}
+
+priv fn field_id() -> ui.Id { ui.key("root").child("f") }
+
+priv fn cmd_key(ch: u32) -> ui.Input {
+    ui.Input.Key { key: ui.KeyIn.Char { ch }, mods: ui.Mods { cmd: true } }
+}
+
+priv fn cmd_shift_key(ch: u32) -> ui.Input {
+    ui.Input.Key { key: ui.KeyIn.Char { ch }, mods: ui.Mods { cmd: true, shift: true } }
+}
+
+priv fn typed_key(ch: u32) -> ui.Input {
+    ui.Input.Key { key: ui.KeyIn.Char { ch } }
+}
+
+priv fn route_host_cmd(host: u64, ch: i32, t_ns: u64, mut w: ui.Scene<Msg>, mut app: FieldApp) needs { ui.WindowHost } {
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1u32, a: ch, b: 0, t_ns }
+    ui.engine.sync_field_clipboard_in(mut w, host, ev)
+    if ev.input(w.eph.pointer_x, w.eph.pointer_y) is Option.Some(inp) { w.input_with(mut app, inp, field_app_draw, field_app_on) }
+    ui.engine.sync_field_clipboard_out(mut w, host)
+}
+
+priv fn run_cmd(argv: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(argv[0u64])
+    for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i]) }
+    std.sys.Process.run_status(cmd)?
+}
+
+test "Round 21: Effect.Focus on a live View.field initializes caret, activates ImeCursor, and accepts typing" {
+    let app = FieldApp {}
+    let w = ui.Scene.open<Msg>(64, 220.0, 120.0)
+    let sh = ui.Window.headless(ui.tokens.Theme.Dark)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, field_app_draw)
+    assert w.eph.caret is Option.None
+    assert sh.core.ime_cursor.active == 0u32
+    ui.dispatch_with(mut w, mut app, Msg.FocusField, field_app_draw, field_app_on)
+    assert w.eph.focus == field_id()
+    assert w.eph.caret is Option.Some(_)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, field_app_draw)
+    assert sh.core.ime_cursor.active == 1u32
+    w.input_with(mut app, typed_key('a'), field_app_draw, field_app_on)
+    assert app.value.value == "a"
+    w.input_with(mut app, typed_key('b'), field_app_draw, field_app_on)
+    assert app.value.value == "ab"
+}
+
+@tag("live") test "Round 21: end-to-end View.field IME activates UTF-16 ImeCursor, paints spliced preedit + underline, and commits multi-scalar runs" {
+    let app = FieldApp {}
+    app.value.set("😀!")
+    app.value.select(4u64, 4u64)
+    let w = ui.Scene.open<Msg>(64, 240.0, 120.0)
+    w.prefer(.Instant)
+    let sh = ui.Window.headless(ui.tokens.Theme.Dark)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, field_app_draw)
+    assert w.slab.shown.ime_cursor.active == 0u32
+
+    // 1. Focusing reports an active window-space ImeCursor with UTF-16 offset 2 for the 4-byte emoji.
+    w.input_with(mut app, ui.Input.Focus { id: field_id() }, field_app_draw, field_app_on)
+    w.input_with(mut app, ui.Input.Key { key: ui.KeyIn.Left }, field_app_draw, field_app_on)
+    w.input_with(mut app, ui.Input.Key { key: ui.KeyIn.Right }, field_app_draw, field_app_on)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, field_app_draw)
+    let base_cur = sh.core.ime_cursor
+    assert base_cur.active == 1u32
+    assert base_cur.sel_start == 2u32 && base_cur.sel_end == 2u32
+    assert base_cur.w == 1.5 && base_cur.h > 10.0
+
+    // 2. HostEvent(EV_PREEDIT).ime_input("にほん") with active clause 3..6 ("ほ") splices into
+    // shown.field_text ("😀にほん!"), paints clause highlight + underline in shown.field_paints,
+    // encodes FrameBuffers.text, and shifts ime_cursor.x to follow the clause cursor.
+    let pre_ev = ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, mods: 9u32, a: 3, b: 6, t_ns: 10u64 }
+    let .Some(pre_in) = pre_ev.ime_input("にほん") else { assert false; return }
+    w.input_with(mut app, pre_in, field_app_draw, field_app_on)
+    let pre_kind = w.step_with(app, mut sh, ui.OutlineText {}, field_app_draw)
+    assert pre_kind is ui.engine.FrameKind.Paint
+    assert app.value.value == "😀!"
+    assert std.text.from_utf8_lossy(w.slab.shown.field_text.view_of()) == "😀にほん!"
+    assert w.slab.shown.field_paints.len() == 2u64
+    let clause_mark = w.slab.shown.field_paints[0u64].mark
+    let underline_mark = w.slab.shown.field_paints[1u64].mark
+    assert clause_mark.at.w > 4.0 && clause_mark.at.h > 10.0
+    assert underline_mark.at.w > clause_mark.at.w && underline_mark.at.h == 1.5
+    assert sh.core.fb.text.len() > w.slab.v.decl.bytes.len()
+    let pre_cur = sh.core.ime_cursor
+    assert pre_cur.active == 1u32 && pre_cur.x > base_cur.x
+    // AppKit anchors markedRange at the original UTF-16 replacement start (2).
+    assert pre_cur.sel_start == 2u32 && pre_cur.sel_end == 2u32
+
+    // 3. HostEvent(EV_COMMIT).ime_input("日本") commits the whole multi-scalar run ("日本"),
+    // clears preedit + underline, and advances UTF-16 sel_start to 4.
+    let com_ev = ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, mods: 0u32, a: 6, b: 0x65E5, t_ns: 20u64 }
+    let .Some(com_in) = com_ev.ime_input("日本") else { assert false; return }
+    w.input_with(mut app, com_in, field_app_draw, field_app_on)
+    assert app.value.value == "😀日本!"
+    assert w.eph.preedit is Option.None && w.eph.preedit_text().len == 0u64
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, field_app_draw)
+    assert w.slab.shown.field_text.len() == 0u64 && sh.core.fb.text.len() == 0u64
+    assert w.slab.shown.field_paints.len() == 1u64
+    assert sh.core.ime_cursor.active == ui.IME_ON | ui.IME_CAN_UNDO
+    assert sh.core.ime_cursor.sel_start == 4u32 && sh.core.ime_cursor.sel_end == 4u32
+
+    // 4. Blurring to a button deactivates ImeCursor so native IME turns off.
+    ui.dispatch_with(mut w, mut app, Msg.BlurToBtn, field_app_draw, field_app_on)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, field_app_draw)
+    assert sh.core.ime_cursor.active == 0u32
+
+    // 5. Live headless Window check: poll_inputs -> poll_window -> route_event -> Window.input,
+    // set_ime_cursor flush, and real offscreen GPU rendering of preedit text + underline on an empty field.
+    provide { ui.WindowHost } {
+        if !ui.host_capabilities().is_empty() {
+            let live_sh = ui.Window.open(240.0, 120.0, "ime-e2e", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: ui.BackingScale.Scale1x })
+            defer live_sh.close()
+            assert live_sh.is_open()
+            let lapp = FieldApp {}
+            let lw = ui.Scene.open<Msg>(64, 240.0, 120.0)
+            lw.prefer(.Instant)
+            let _ = lw.step_host_with(lapp, mut live_sh, field_app_draw)
+            let fid = field_id()
+            let lo = (fid.bits & 0xFFFFFFFFu64).to_u32().to_i32()
+            let hi = (fid.bits >> 32).to_u32().to_i32()
+            assert live_sh.post_event(ui.engine.EV_A11Y_ACTION, ui.engine.A11Y_ACT_FOCUS, lo, hi)
+            let ev_buf: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(8, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+            let open1 = {
+                let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev_buf, 0u64, 8u64)
+                live_sh.poll_inputs_with(0u64, mut into, mut lw, mut lapp, ui.OutlineText {}, field_app_draw, field_app_on)
+            }
+            assert open1 && lw.eph.focus == fid
+            let fkind = lw.step_host_with(lapp, mut live_sh, field_app_draw)
+            assert live_sh.core.ime_cursor.active == 1u32
+            let _ = live_sh.flush_offscreen(lw.slab.v.decl.bytes.view_of(), fkind, false)
+            assert !live_sh.core.ime_dirty
+
+            // Preedit on an empty field replaces the placeholder with "にほん" + underline in live Metal pixels.
+            lw.input_with(mut lapp, ui.Input.Preedit { text: "にほん", cursor_start: 9u32, cursor_end: 9u32 }, field_app_draw, field_app_on)
+            let pkind = lw.step_host_with(lapp, mut live_sh, field_app_draw)
+            assert live_sh.core.fb.text.len() > 0u64
+            let _ = live_sh.flush_offscreen(lw.slab.v.decl.bytes.view_of(), pkind, false)
+            let psz = live_sh.pixel_size()
+            assert !psz.is_empty()
+            let px: buf<u8> = std.buf.filled<u8>(psz.byte_len(), 0u8)
+            let wrote = {
+                let dst: [u8] = std.buf.slice_u8_mut(mut px, 0u64, psz.byte_len())
+                live_sh.read_pixels(mut dst)
+            }
+            assert wrote == psz.byte_len()
+            let fnode = (lw.slab.v.decl.find(fid) ?? 0u32).to_u64()
+            let frect = lw.slab.shown.presented[fnode]
+            let pw = psz.w.to_u64()
+            let x0 = frect.x.to_u64()
+            let x1 = std.num.min<u64>((frect.x + frect.w).to_u64(), pw)
+            let y0 = frect.y.to_u64()
+            let y1 = std.num.min<u64>((frect.y + frect.h).to_u64(), psz.h.to_u64())
+            let bright: u64 = 0u64
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let off = (y * pw + x) * 4u64
+                    if px.get(off) > 180u8 && px.get(off + 1u64) > 180u8 && px.get(off + 2u64) > 180u8 {
+                        bright += 1u64
+                    }
+                }
+            }
+            assert bright > 30u64
+
+            // Cleared EV_PREEDIT routed through poll_inputs -> poll_window -> route_event clears active composition.
+            assert live_sh.post_event(ui.engine.EV_PREEDIT, 0u32, 0, 0)
+            let open2 = {
+                let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev_buf, 0u64, 8u64)
+                live_sh.poll_inputs_with(0u64, mut into, mut lw, mut lapp, ui.OutlineText {}, field_app_draw, field_app_on)
+            }
+            assert open2 && lw.eph.preedit is Option.None
+        }
+    }
+}
+
+@tag("live") test "Round 21: macOS UiMetalView NSTextInputClient activates from blood_ui_set_ime_cursor and roundtrips setMarkedText + insertText" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let td = std.r#test.TempDir.with_prefix("ui_round21_ime")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let src: str = td.join("round21_ime.m")?
+        let bin: str = td.join("round21_ime.bin")?
+        std.sys.write_text(src, "#import <Cocoa/Cocoa.h>\n#include <stdio.h>\n#include <string.h>\n#include \"ui_abi.h\"\n#include \"../ui_host_abi.h\"\n\n@interface NSView (R21ShellHandle)\n@property (nonatomic, assign) uint64_t shellHandle;\n@end\n\nint main(void) {\n    @autoreleasepool {\n        uint64_t h = blood_ui_open(240, 120, (const uint8_t *)\"ime\", 3, UI_WINDOW_HEADLESS_DAEMON | UI_WINDOW_SCALE_1X);\n        if (!h) return 1;\n        Class cls = NSClassFromString(@\"UiMetalView\");\n        if (!cls) { blood_ui_close(h); return 2; }\n        NSView<NSTextInputClient> *v = [[cls alloc] initWithFrame:NSMakeRect(0, 0, 240, 120)];\n        v.shellHandle = h;\n        UiImeCursor cur = { .x = 42.0f, .y = 18.0f, .w = 1.5f, .h = 16.0f, .sel_start = 2u, .sel_end = 2u, .active = 1u, .pad = 0u };\n        if (blood_ui_set_ime_cursor(h, &cur, 1) != 1u) { blood_ui_close(h); return 3; }\n        NSRect r = [v firstRectForCharacterRange:NSMakeRange(2, 0) actualRange:NULL];\n        if (r.origin.x != 42.0 || r.origin.y != 18.0) { blood_ui_close(h); return 4; }\n        [v setMarkedText:@\"\\u306B\\u307B\\u3093\" selectedRange:NSMakeRange(1, 1) replacementRange:NSMakeRange(NSNotFound, 0)];\n        if (![v hasMarkedText] || [v markedRange].location != 2u || [v markedRange].length != 3u) { blood_ui_close(h); return 5; }\n        HostEvent ev[4] = { 0 };\n        uint64_t n1 = blood_ui_poll(h, 0, ev, 4);\n        uint8_t pre[64] = { 0 };\n        uint64_t plen = blood_ui_ime_preedit(h, pre, sizeof(pre));\n        if (n1 != 1u || ev[0].kind != UI_EV_PREEDIT || ev[0].mods != 9u || ev[0].a != 3 || ev[0].b != 6 || plen != 9u) { blood_ui_close(h); return 6; }\n        [v insertText:@\"\\u65E5\\u672C\" replacementRange:NSMakeRange(NSNotFound, 0)];\n        uint64_t n2 = blood_ui_poll(h, 0, ev, 4);\n        uint8_t com[64] = { 0 };\n        uint64_t clen = blood_ui_ime_commit(h, com, sizeof(com));\n        [v insertText:@\"a\" replacementRange:NSMakeRange(NSNotFound, 0)];\n        HostEvent ev_plain[2] = { 0 };\n        uint64_t n3 = blood_ui_poll(h, 0, ev_plain, 2);\n        uint8_t plain[8] = { 0 };\n        uint64_t alen = blood_ui_ime_commit(h, plain, sizeof(plain));\n        bool ok = (n2 == 2u && ev[0].kind == UI_EV_PREEDIT && ev[0].mods == 0u &&\n                   ev[1].kind == UI_EV_COMMIT && ev[1].mods == UI_COMMIT_COMPOSED &&\n                   clen == 6u && memcmp(com, \"\\xE6\\x97\\xA5\\xE6\\x9C\\xAC\", 6) == 0 &&\n                   n3 == 1u && ev_plain[0].kind == UI_EV_COMMIT && ev_plain[0].mods == 0u &&\n                   alen == 1u && plain[0] == 'a');\n        blood_ui_close(h);\n        printf(\"ime_mac=%d\\n\", ok ? 1 : 0);\n        return ok ? 0 : 7;\n    }\n}\n")?
+        let built = run_cmd([
+            "xcrun", "clang", "-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
+            "-Ipkg/ui/mac", "-Ipkg/ui",
+            src.clone(), "packages/blood/ui/mac/shell_mac.m", "packages/blood/ui/mac/metal_mac.m", "packages/blood/ui/mac/a11y_mac.m", "packages/blood/ui/mac/probe_mac.m", "packages/blood/ui/mac/stacks_mac.c",
+            "-framework", "Cocoa", "-framework", "Metal", "-framework", "QuartzCore", "-framework", "CoreText",
+            "-framework", "ImageIO", "-framework", "UniformTypeIdentifiers", "-framework", "Carbon",
+            "-framework", "CoreVideo", "-framework", "IOSurface", "-framework", "Accessibility", "-o", bin.clone(),
+        ])?
+        assert built.status is std.sys.Exit.Code { code: 0 }
+        let out = run_cmd([bin.clone()])?
+        assert out.stdout.contains("ime_mac=1")
+        assert out.status is std.sys.Exit.Code { code: 0 }
+    }
+}
+
+@tag("live") test "Round 21: macOS IME inbox preserves cancellation clears and pairs composed commits across poll caps" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let td = std.r#test.TempDir.with_prefix("ui_round21_ime_q")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let src: str = td.join("round21_ime_q.m")?
+        let bin: str = td.join("round21_ime_q.bin")?
+        std.sys.write_text(src, "#import <Cocoa/Cocoa.h>\n#include <stdio.h>\n#include <string.h>\n#include \"ui_abi.h\"\n#include \"../ui_host_abi.h\"\n\n@interface NSView (R21QShellHandle)\n@property (nonatomic, assign) uint64_t shellHandle;\n@end\n\nstatic void drain_all(uint64_t h) {\n    HostEvent ev[8]; uint8_t buf[64];\n    while (blood_ui_poll(h, 0, ev, 8) > 0u) {}\n    while (blood_ui_ime_commit(h, buf, sizeof(buf)) > 0u) {}\n}\n\ntypedef struct { __unsafe_unretained NSView<NSTextInputClient> *v; int calls; int post_resize; const char *txt; } LiveCtx;\nstatic uint64_t on_live_resize(uint64_t h, const HostEvent *ev, uint64_t raw) {\n    LiveCtx *c = (LiveCtx *)(uintptr_t)raw;\n    if (ev->kind != 2u) return 0u;\n    c->calls++;\n    if (c->calls == 1 && c->txt) {\n        [c->v insertText:[NSString stringWithUTF8String:c->txt] replacementRange:NSMakeRange(NSNotFound, 0)];\n        if (c->post_resize) blood_ui_post_event(h, 2u, 0u, 320 * 16, 180 * 16);\n    }\n    return 1u;\n}\n\nint main(void) {\n    @autoreleasepool {\n        uint64_t h = blood_ui_open(240, 120, (const uint8_t *)\"imeq\", 4, UI_WINDOW_HEADLESS_DAEMON | UI_WINDOW_SCALE_1X);\n        if (!h) return 1;\n        NSView<NSTextInputClient> *v = [[NSClassFromString(@\"UiMetalView\") alloc] initWithFrame:NSMakeRect(0, 0, 240, 120)];\n        v.shellHandle = h;\n        HostEvent ev[8] = { 0 }; uint8_t buf[64] = { 0 };\n        NSRange none = NSMakeRange(NSNotFound, 0);\n        // 1. setMarkedText:@\"\" -> unmarkText -> insertText:@\"\" must not swallow the queued clear.\n        [v setMarkedText:@\"a\" selectedRange:NSMakeRange(1, 0) replacementRange:none]; drain_all(h);\n        [v setMarkedText:@\"\" selectedRange:NSMakeRange(0, 0) replacementRange:none];\n        [v unmarkText];\n        [v insertText:@\"\" replacementRange:none];\n        if (blood_ui_poll(h, 0, ev, 8) != 1u || ev[0].kind != UI_EV_PREEDIT || ev[0].mods != 0u) { blood_ui_close(h); return 2; }\n        // 2. Cancellation followed by ordinary typing in the same batch preserves PREEDIT(0) before COMMIT(0).\n        [v setMarkedText:@\"a\" selectedRange:NSMakeRange(1, 0) replacementRange:none]; drain_all(h);\n        [v unmarkText];\n        [v insertText:@\"X\" replacementRange:none];\n        if (blood_ui_poll(h, 0, ev, 8) != 2u || ev[0].kind != UI_EV_PREEDIT || ev[0].mods != 0u || ev[1].kind != UI_EV_COMMIT || ev[1].mods != 0u || blood_ui_ime_commit(h, buf, sizeof(buf)) != 1u || buf[0] != 'X') { blood_ui_close(h); return 3; }\n        // 3. Intervening key event keeps an earlier PREEDIT(0) before a later setMarkedText.\n        [v setMarkedText:@\"a\" selectedRange:NSMakeRange(1, 0) replacementRange:none]; drain_all(h);\n        [v unmarkText];\n        blood_ui_post_event(h, 7u, 8u, 'x', 0);\n        [v setMarkedText:@\"b\" selectedRange:NSMakeRange(1, 0) replacementRange:none];\n        if (blood_ui_poll(h, 0, ev, 8) != 3u || ev[0].kind != UI_EV_PREEDIT || ev[0].mods != 0u || ev[1].kind != 7u || ev[2].kind != UI_EV_PREEDIT || ev[2].mods != 1u) { blood_ui_close(h); return 4; }\n        drain_all(h);\n        // 4. 1-event poll coalesces leading clear into COMPOSED commit, but never into uncomposed commit.\n        [v insertText:@\"Y\" replacementRange:none];\n        if (blood_ui_poll(h, 0, ev, 1) != 1u || ev[0].kind != UI_EV_COMMIT || ev[0].mods != UI_COMMIT_COMPOSED || blood_ui_ime_commit(h, buf, sizeof(buf)) != 1u || buf[0] != 'Y') { blood_ui_close(h); return 5; }\n        [v setMarkedText:@\"c\" selectedRange:NSMakeRange(1, 0) replacementRange:none]; drain_all(h);\n        [v unmarkText];\n        [v insertText:@\"X\" replacementRange:none];\n        if (blood_ui_poll(h, 0, ev, 1) != 1u || ev[0].kind != UI_EV_PREEDIT || ev[0].mods != 0u) { blood_ui_close(h); return 6; }\n        if (blood_ui_poll(h, 0, ev, 1) != 1u || ev[0].kind != UI_EV_COMMIT || ev[0].mods != 0u) { blood_ui_close(h); return 7; }\n        drain_all(h);\n        // 5. 2-event poll keeps [PREEDIT(0), COMMIT(COMPOSED)] paired across batch boundary.\n        [v setMarkedText:@\"d\" selectedRange:NSMakeRange(1, 0) replacementRange:none]; drain_all(h);\n        blood_ui_post_event(h, 7u, 0u, 'z', 0);\n        [v insertText:@\"Z\" replacementRange:none];\n        if (blood_ui_poll(h, 0, ev, 2) != 1u || ev[0].kind != 7u) { blood_ui_close(h); return 8; }\n        if (blood_ui_poll(h, 0, ev, 2) != 2u || ev[0].kind != UI_EV_PREEDIT || ev[0].mods != 0u || ev[1].kind != UI_EV_COMMIT || ev[1].mods != UI_COMMIT_COMPOSED) { blood_ui_close(h); return 9; }\n        drain_all(h);\n        // 6. blood_ui_poll_live (ev_cap=2) never splits [PREEDIT(0), COMMIT(COMPOSED)] across remaining==1.\n        [v setMarkedText:@\"e\" selectedRange:NSMakeRange(1, 0) replacementRange:none]; drain_all(h);\n        blood_ui_post_event(h, 2u, 0u, 260 * 16, 140 * 16);\n        blood_ui_post_event(h, UI_EV_PREEDIT, 1u, 1, 0);\n        LiveCtx c6 = { .v = v, .calls = 0, .post_resize = 0, .txt = \"W\" };\n        if (blood_ui_poll_live(h, 0, ev, 2, on_live_resize, (uint64_t)(uintptr_t)&c6) != 0u || c6.calls != 1) { blood_ui_close(h); return 10; }\n        if (blood_ui_poll_live(h, 0, ev, 2, on_live_resize, (uint64_t)(uintptr_t)&c6) != 2u || ev[0].kind != UI_EV_PREEDIT || ev[0].mods != 0u || ev[1].kind != UI_EV_COMMIT || ev[1].mods != UI_COMMIT_COMPOSED) { blood_ui_close(h); return 11; }\n        drain_all(h);\n        // 7. blood_ui_poll_live (ev_cap=1) charges 2 inbox slots when coalescing [clear, composed], deferring a newly posted resize.\n        [v setMarkedText:@\"f\" selectedRange:NSMakeRange(1, 0) replacementRange:none]; drain_all(h);\n        blood_ui_post_event(h, 2u, 0u, 280 * 16, 160 * 16);\n        blood_ui_post_event(h, UI_EV_PREEDIT, 1u, 1, 0);\n        blood_ui_post_event(h, UI_EV_PREEDIT, 1u, 1, 0);\n        LiveCtx c7 = { .v = v, .calls = 0, .post_resize = 1, .txt = \"V\" };\n        if (blood_ui_poll_live(h, 0, ev, 1, on_live_resize, (uint64_t)(uintptr_t)&c7) != 1u || ev[0].kind != UI_EV_COMMIT || ev[0].mods != UI_COMMIT_COMPOSED || c7.calls != 1) { blood_ui_close(h); return 12; }\n        if (blood_ui_poll_live(h, 0, ev, 1, on_live_resize, (uint64_t)(uintptr_t)&c7) != 0u || c7.calls != 2) { blood_ui_close(h); return 13; }\n        drain_all(h);\n        blood_ui_close(h);\n        printf(\"ime_mac_q=1\\n\");\n        return 0;\n    }\n}\n")?
+        let built = run_cmd([
+            "xcrun", "clang", "-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
+            "-Ipkg/ui/mac", "-Ipkg/ui",
+            src.clone(), "packages/blood/ui/mac/shell_mac.m", "packages/blood/ui/mac/metal_mac.m", "packages/blood/ui/mac/a11y_mac.m", "packages/blood/ui/mac/probe_mac.m", "packages/blood/ui/mac/stacks_mac.c",
+            "-framework", "Cocoa", "-framework", "Metal", "-framework", "QuartzCore", "-framework", "CoreText",
+            "-framework", "ImageIO", "-framework", "UniformTypeIdentifiers", "-framework", "Carbon",
+            "-framework", "CoreVideo", "-framework", "IOSurface", "-framework", "Accessibility", "-o", bin.clone(),
+        ])?
+        assert built.status is std.sys.Exit.Code { code: 0 }
+        let out = run_cmd([bin.clone()])?
+        assert out.stdout.contains("ime_mac_q=1")
+        assert out.status is std.sys.Exit.Code { code: 0 }
+    }
+}
+
+@tag("live") test "Round 21: Shift+Space, Cmd+A/C/X/V, Cmd+Z/Shift+Z, and WindowHost clipboard data-loss guards" {
+    provide { ui.WindowHost } {
+        // 1. Windowless Window (host == 0) edits via in-window clipboard.
+        let app = FieldApp {}
+        let w = ui.Scene.open<Msg>(64, 220.0, 120.0)
+        let sh = ui.Window.headless(ui.tokens.Theme.Dark)
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, field_app_draw)
+        w.input_with(mut app, ui.Input.Focus { id: field_id() }, field_app_draw, field_app_on)
+        w.input_with(mut app, typed_key('a'), field_app_draw, field_app_on)
+        w.input_with(mut app, typed_key('b'), field_app_draw, field_app_on)
+        w.input_with(mut app, ui.Input.Key { key: ui.KeyIn.Space, mods: ui.Mods { shift: true } }, field_app_draw, field_app_on)
+        assert app.value.value == "ab "
+
+        w.input_with(mut app, cmd_key('a'), field_app_draw, field_app_on)
+        assert app.value.selection.anchor == 0u64 && app.value.selection.caret == 3u64
+        assert w.eph.selection is Option.Some(sel) && sel.anchor == 0u32 && sel.head == 3u32
+
+        assert sh.route_event_with(ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1u32, a: 99, b: 0, t_ns: 1u64 }, mut w, mut app, field_app_draw, field_app_on)
+        assert w.clipboard == "ab " && app.value.value == "ab "
+
+        assert sh.route_event_with(ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1u32, a: 120, b: 0, t_ns: 2u64 }, mut w, mut app, field_app_draw, field_app_on)
+        assert app.value.value == ""
+        assert sh.route_event_with(ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1u32, a: 118, b: 0, t_ns: 3u64 }, mut w, mut app, field_app_draw, field_app_on)
+        assert app.value.value == "ab "
+
+        w.input_with(mut app, cmd_key('z'), field_app_draw, field_app_on)
+        assert app.value.value == ""
+        w.input_with(mut app, cmd_shift_key('z'), field_app_draw, field_app_on)
+        assert app.value.value == "ab "
+
+        // 2. Native WindowHost data-loss guards (non-zero host handle where clipboard write/read fails or is empty):
+        // Cmd+X MUST check native clipboard write success BEFORE deleting selection (preserving selection on failure);
+        // Cmd+V MUST NOT fall back to pasting stale cached w.clipboard when native read fails or returns empty.
+        w.clipboard = "stale"
+        w.input_with(mut app, cmd_key('a'), field_app_draw, field_app_on)
+        assert app.value.selection.anchor == 0u64 && app.value.selection.caret == 3u64
+
+        route_host_cmd(42u64, 120, 4u64, mut w, mut app)
+        assert app.value.value == "ab "
+        assert app.value.selection.anchor == 0u64 && app.value.selection.caret == 3u64
+        assert w.eph.selection is Option.Some(kept) && kept.anchor == 0u32 && kept.head == 3u32
+        assert w.clipboard == "stale"
+
+        route_host_cmd(42u64, 118, 5u64, mut w, mut app)
+        assert app.value.value == "ab "
+        assert app.value.selection.anchor == 0u64 && app.value.selection.caret == 3u64
+        assert w.clipboard == ""
+
+        w.clipboard = "stale"
+        w.input_with(mut app, ui.Input.Key { key: ui.KeyIn.Right }, field_app_draw, field_app_on)
+        assert w.eph.selection is Option.None && w.eph.caret == .Some(ui.engine.Caret { field: field_id(), at: 3u32 })
+        route_host_cmd(42u64, 118, 6u64, mut w, mut app)
+        assert app.value.value == "ab " && w.clipboard == ""
+
+        if !ui.host_capabilities().is_empty() {
+            let live_sh = ui.Window.open(220.0, 120.0, "clip-headless", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: ui.BackingScale.Scale1x })
+            defer live_sh.close()
+            assert live_sh.is_open()
+            let lapp = FieldApp {}
+            lapp.value.set("keep")
+            let lw = ui.Scene.open<Msg>(64, 220.0, 120.0)
+            let _ = lw.step_host_with(lapp, mut live_sh, field_app_draw)
+            lw.input_with(mut lapp, ui.Input.Focus { id: field_id() }, field_app_draw, field_app_on)
+            lw.input_with(mut lapp, cmd_key('a'), field_app_draw, field_app_on)
+            lw.clipboard = "stale"
+            assert live_sh.route_event_with(ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1u32, a: 120, b: 0, t_ns: 7u64 }, mut lw, mut lapp, field_app_draw, field_app_on)
+            assert lapp.value.value == "keep"
+            assert lapp.value.selection.anchor == 0u64 && lapp.value.selection.caret == 4u64
+            assert lw.eph.selection is Option.Some(lsel) && lsel.anchor == 0u32 && lsel.head == 4u32
+            assert live_sh.route_event_with(ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1u32, a: 118, b: 0, t_ns: 8u64 }, mut lw, mut lapp, field_app_draw, field_app_on)
+            assert lapp.value.value == "keep" && lw.clipboard == ""
+        }
+    }
+}
+
+@derive(Copy)
+struct PropPreeditText {}
+
+priv fn prop_span_width(font: ui.Font, bytes: Vec<u8>, at: u32, len: u32) -> f32 {
+    let sc = font.effective_scale()
+    let from = at.to_u64()
+    let to = std.num.min<u64>(from + len.to_u64(), bytes.len())
+    let w: f32 = 0.0
+    for k in from..to {
+        let b = bytes[k]
+        if b == 'i' || b == 'l' { w += 3.5 * sc }
+        else if b == 'W' || b == 'M' { w += 13.0 * sc }
+        else if ui.utf8_is_lead(b) { w += 7.5 * sc }
+    }
+    w
+}
+
+impl ui.engine.TextSystem for PropPreeditText {
+    fn line(_t: PropPreeditText, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32) -> ui.engine.GlyphMetrics {
+        let sc = font.effective_scale()
+        ui.engine.GlyphMetrics { w: prop_span_width(font, bytes, at, len), h: 16.0 * sc, base: 12.0 * sc }
+    }
+    fn wrap(_t: PropPreeditText, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32, _width: f32) -> ui.engine.GlyphMetrics {
+        let sc = font.effective_scale()
+        ui.engine.GlyphMetrics { w: prop_span_width(font, bytes, at, len), h: 16.0 * sc, base: 12.0 * sc }
+    }
+    fn empty(_t: PropPreeditText, font: ui.Font) -> ui.engine.GlyphMetrics {
+        let sc = font.effective_scale()
+        ui.engine.GlyphMetrics { w: 0.0, h: 16.0 * sc, base: 12.0 * sc }
+    }
+}
+
+@tag("live") test "Round 21: shaped preedit measures proportional glyph advances so WWWW ime_cursor, underline, and scroll exceed iiii" {
+    let app = FieldApp {}
+    let w = ui.Scene.open<Msg>(64, 80.0, 120.0)
+    w.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let pt = PropPreeditText {}
+    let _ = w.step_with(app, mut sh, pt, field_app_draw)
+    w.input_with(mut app, ui.Input.Focus { id: field_id() }, field_app_draw, field_app_on)
+    let _ = w.step_with(app, mut sh, pt, field_app_draw)
+    let base_x = sh.core.ime_cursor.x
+
+    w.input_with(mut app, ui.Input.Preedit { text: "iiii", cursor_start: 4u32, cursor_end: 4u32 }, field_app_draw, field_app_on)
+    let _ = w.step_with(app, mut sh, pt, field_app_draw)
+    let adv_i = sh.core.ime_cursor.x - base_x
+    let ul_i = w.slab.shown.field_paints[0u64].mark.at.w
+
+    w.input_with(mut app, ui.Input.Preedit { text: "WWWW", cursor_start: 4u32, cursor_end: 4u32 }, field_app_draw, field_app_on)
+    let _ = w.step_with(app, mut sh, pt, field_app_draw)
+    let adv_w = sh.core.ime_cursor.x - base_x
+    let ul_w = w.slab.shown.field_paints[0u64].mark.at.w
+    assert adv_i > 0.0 && adv_w > adv_i
+    assert ul_i > 0.0 && ul_w > ul_i
+
+    // Narrow viewport scroll uses shaped width: 8 narrow 'i' glyphs fit un-scrolled while 8 wide 'W' glyphs scroll.
+    w.input_with(mut app, ui.Input.Preedit { text: "iiiiiiii", cursor_start: 8u32, cursor_end: 8u32 }, field_app_draw, field_app_on)
+    let _ = w.step_with(app, mut sh, pt, field_app_draw)
+    assert w.slab.shown.field_slides[0u64].dx == 0.0
+    w.input_with(mut app, ui.Input.Preedit { text: "WWWWWWWW", cursor_start: 8u32, cursor_end: 8u32 }, field_app_draw, field_app_on)
+    let _ = w.step_with(app, mut sh, pt, field_app_draw)
+    assert w.slab.shown.field_slides[0u64].dx < 0.0 && w.slab.shown.field_slides[0u64].min_w > 80.0
+
+    // Live HostText shaping check on platforms with a native font engine (CoreText / HarfBuzz / DirectWrite).
+    provide { ui.WindowHost } {
+        if !ui.host_capabilities().is_empty() {
+            let live_sh = ui.Window.open(240.0, 120.0, "ime-prop", .Dark, .Headless { scale: .Scale1x })
+            defer live_sh.close()
+            assert live_sh.is_open()
+            let lapp = FieldApp {}
+            let lw = ui.Scene.open<Msg>(64, 240.0, 120.0)
+            lw.prefer(.Instant)
+            let _ = lw.step_host_with(lapp, mut live_sh, field_app_draw)
+            lw.input_with(mut lapp, ui.Input.Focus { id: field_id() }, field_app_draw, field_app_on)
+            let _ = lw.step_host_with(lapp, mut live_sh, field_app_draw)
+            let lbase_x = live_sh.core.ime_cursor.x
+
+            lw.input_with(mut lapp, ui.Input.Preedit { text: "iiii", cursor_start: 4u32, cursor_end: 4u32 }, field_app_draw, field_app_on)
+            let _ = lw.step_host_with(lapp, mut live_sh, field_app_draw)
+            let ladv_i = live_sh.core.ime_cursor.x - lbase_x
+            let lul_i = lw.slab.shown.field_paints[0u64].mark.at.w
+
+            lw.input_with(mut lapp, ui.Input.Preedit { text: "WWWW", cursor_start: 4u32, cursor_end: 4u32 }, field_app_draw, field_app_on)
+            let _ = lw.step_host_with(lapp, mut live_sh, field_app_draw)
+            let ladv_w = live_sh.core.ime_cursor.x - lbase_x
+            let lul_w = lw.slab.shown.field_paints[0u64].mark.at.w
+            assert ladv_i > 0.0 && ladv_w > ladv_i
+            assert lul_i > 0.0 && lul_w > lul_i
+
+            // Warm preedit Paint frame (refresh_field_chrome + HostText shaping + encode_gpu) makes zero heap allocations.
+            lw.input_with(mut lapp, ui.Input.Preedit { text: "iiii", cursor_start: 4u32, cursor_end: 4u32 }, field_app_draw, field_app_on)
+            let a0 = std.perf.heap_allocs()
+            let _ = lw.step_host_with(lapp, mut live_sh, field_app_draw)
+            assert std.perf.heap_allocs() == a0
+        }
+    }
+}
+
+@tag("live") test "Round 21: single-grapheme IME commit breaks undo coalescing while ordinary EV_COMMIT typing coalesces" {
+    let app = FieldApp {}
+    let w = ui.Scene.open<Msg>(64, 220.0, 120.0)
+    w.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, field_app_draw)
+    w.input_with(mut app, ui.Input.Focus { id: field_id() }, field_app_draw, field_app_on)
+
+    // 1. Ordinary macOS printable typing arrives via insertText: -> EV_COMMIT (mods = 0) with no
+    // active preedit: "a", "b", "c" must coalesce into ONE undo step just like Input.Key(Char).
+    let .Some(in_a) = (ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, mods: 0u32, a: 1, b: 97, t_ns: 10u64 }).ime_input("a") else { assert false; return }
+    let .Some(in_b) = (ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, mods: 0u32, a: 1, b: 98, t_ns: 20u64 }).ime_input("b") else { assert false; return }
+    let .Some(in_c) = (ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, mods: 0u32, a: 1, b: 99, t_ns: 30u64 }).ime_input("c") else { assert false; return }
+    w.input_with(mut app, in_a, field_app_draw, field_app_on)
+    w.input_with(mut app, in_b, field_app_draw, field_app_on)
+    w.input_with(mut app, in_c, field_app_draw, field_app_on)
+    assert app.value.value == "abc"
+    w.input_with(mut app, cmd_key('z'), field_app_draw, field_app_on)
+    assert app.value.value == ""
+    w.input_with(mut app, cmd_shift_key('z'), field_app_draw, field_app_on)
+    assert app.value.value == "abc"
+    w.input_with(mut app, cmd_key('z'), field_app_draw, field_app_on)
+    assert app.value.value == ""
+
+    // 2. Genuine IME composition ("a", then EV_PREEDIT, then EV_COMMIT("b")) breaks undo coalescing:
+    // Cmd+Z undoes only "b", leaving "a", and a second Cmd+Z undoes "a".
+    let .Some(type_a) = (ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, mods: 0u32, a: 1, b: 97, t_ns: 40u64 }).ime_input("a") else { assert false; return }
+    let .Some(pre_b) = (ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, mods: 1u32, a: 1, b: 1, t_ns: 50u64 }).ime_input("b") else { assert false; return }
+    let .Some(com_b) = (ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, mods: 0u32, a: 1, b: 98, t_ns: 60u64 }).ime_input("b") else { assert false; return }
+    w.input_with(mut app, type_a, field_app_draw, field_app_on)
+    w.input_with(mut app, pre_b, field_app_draw, field_app_on)
+    w.input_with(mut app, com_b, field_app_draw, field_app_on)
+    assert app.value.value == "ab"
+    w.input_with(mut app, cmd_key('z'), field_app_draw, field_app_on)
+    assert app.value.value == "a"
+
+    // Redoing "b" and immediately typing "c", "d" via EV_COMMIT keeps "b" separate while coalescing "cd".
+    w.input_with(mut app, cmd_shift_key('z'), field_app_draw, field_app_on)
+    assert app.value.value == "ab"
+    let .Some(post_c) = (ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, mods: 0u32, a: 1, b: 99, t_ns: 70u64 }).ime_input("c") else { assert false; return }
+    let .Some(post_d) = (ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, mods: 0u32, a: 1, b: 100, t_ns: 80u64 }).ime_input("d") else { assert false; return }
+    w.input_with(mut app, post_c, field_app_draw, field_app_on)
+    w.input_with(mut app, post_d, field_app_draw, field_app_on)
+    assert app.value.value == "abcd"
+    w.input_with(mut app, cmd_key('z'), field_app_draw, field_app_on)
+    assert app.value.value == "ab"
+    w.input_with(mut app, cmd_key('z'), field_app_draw, field_app_on)
+    assert app.value.value == "a"
+    w.input_with(mut app, cmd_key('z'), field_app_draw, field_app_on)
+    assert app.value.value == ""
+
+    // 3. AppKit insertText: order (EV_PREEDIT("b") -> EV_PREEDIT("") clear -> EV_COMMIT("b", COMMIT_COMPOSED)),
+    // including same-batch snapshot clear where COMMIT_COMPOSED carries the preedit bit directly.
+    let .Some(mac_a) = (ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, mods: 0u32, a: 1, b: 97, t_ns: 90u64 }).ime_input("a") else { assert false; return }
+    let .Some(mac_pre) = (ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, mods: 1u32, a: 1, b: 1, t_ns: 100u64 }).ime_input("b") else { assert false; return }
+    let .Some(mac_clr) = (ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, mods: 0u32, a: 0, b: 0, t_ns: 110u64 }).ime_input("") else { assert false; return }
+    let .Some(mac_com) = (ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, mods: ui.engine.COMMIT_COMPOSED, a: 1, b: 98, t_ns: 110u64 }).ime_input("b") else { assert false; return }
+    w.input_with(mut app, mac_a, field_app_draw, field_app_on)
+    w.input_with(mut app, mac_pre, field_app_draw, field_app_on)
+    w.input_with(mut app, mac_clr, field_app_draw, field_app_on)
+    w.input_with(mut app, mac_com, field_app_draw, field_app_on)
+    assert app.value.value == "ab"
+    w.input_with(mut app, cmd_key('z'), field_app_draw, field_app_on)
+    assert app.value.value == "a"
+    let .Some(batch_com) = (ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, mods: ui.engine.COMMIT_COMPOSED, a: 1, b: 98, t_ns: 120u64 }).ime_input("b") else { assert false; return }
+    w.input_with(mut app, batch_com, field_app_draw, field_app_on)
+    assert app.value.value == "ab"
+    w.input_with(mut app, cmd_key('z'), field_app_draw, field_app_on)
+    assert app.value.value == "a"
+    w.input_with(mut app, cmd_key('z'), field_app_draw, field_app_on)
+    assert app.value.value == ""
+
+    // 4. IME cancellation (preedit -> clear/cancel -> ordinary "a", "b" -> undo leaves "") must not
+    // retain ended_preedit, so subsequent ordinary commits coalesce into ONE undo step.
+    let .Some(can_pre) = (ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, mods: 3u32, a: 3, b: 3, t_ns: 130u64 }).ime_input("に") else { assert false; return }
+    let .Some(can_clr) = (ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, mods: 0u32, a: 0, b: 0, t_ns: 140u64 }).ime_input("") else { assert false; return }
+    let .Some(ord_a1) = (ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, mods: 0u32, a: 1, b: 97, t_ns: 150u64 }).ime_input("a") else { assert false; return }
+    let .Some(ord_b1) = (ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, mods: 0u32, a: 1, b: 98, t_ns: 160u64 }).ime_input("b") else { assert false; return }
+    w.input_with(mut app, can_pre, field_app_draw, field_app_on)
+    assert w.eph.preedit is Option.Some(_)
+    w.input_with(mut app, can_clr, field_app_draw, field_app_on)
+    assert w.eph.preedit is Option.None && app.value.value == ""
+    w.input_with(mut app, ord_a1, field_app_draw, field_app_on)
+    w.input_with(mut app, ord_b1, field_app_draw, field_app_on)
+    assert app.value.value == "ab"
+    w.input_with(mut app, cmd_key('z'), field_app_draw, field_app_on)
+    assert app.value.value == ""
+
+    let .Some(can_pre2) = (ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, mods: 3u32, a: 3, b: 3, t_ns: 170u64 }).ime_input("に") else { assert false; return }
+    let .Some(ord_a2) = (ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, mods: 0u32, a: 1, b: 97, t_ns: 180u64 }).ime_input("a") else { assert false; return }
+    let .Some(ord_b2) = (ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, mods: 0u32, a: 1, b: 98, t_ns: 190u64 }).ime_input("b") else { assert false; return }
+    w.input_with(mut app, can_pre2, field_app_draw, field_app_on)
+    assert w.eph.cancel_preedit()
+    w.input_with(mut app, ord_a2, field_app_draw, field_app_on)
+    w.input_with(mut app, ord_b2, field_app_draw, field_app_on)
+    assert app.value.value == "ab"
+    w.input_with(mut app, cmd_key('z'), field_app_draw, field_app_on)
+    assert app.value.value == ""
+
+    // 5. TextField.handle host empty-preedit cancellation clears ended_preedit so ordinary "a", "b"
+    // coalesces (undo leaves "", not "a"), while genuine commits after a clear use COMMIT_COMPOSED.
+    provide { ui.WindowHost } {
+        let tf = ui.TextField {}
+        tf.preedit("に")
+        assert tf.handle(0u64, ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, mods: 0u32, a: 0, b: 0, t_ns: 200u64 }) is .Handled
+        assert tf.handle(0u64, ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0u32, a: 0, b: 'a', t_ns: 210u64 }) is .Changed
+        assert tf.handle(0u64, ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0u32, a: 0, b: 'b', t_ns: 220u64 }) is .Changed
+        assert tf.value == "ab"
+        assert tf.handle(0u64, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1u32, a: 'z', b: 0, t_ns: 230u64 }) is .Changed
+        assert tf.value == ""
+
+        tf.preedit("に")
+        assert tf.handle(0u64, ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, mods: 0u32, a: 0, b: 0, t_ns: 240u64 }) is .Handled
+        assert tf.commit("a", 250u64) is .Changed
+        assert tf.commit("b", 260u64) is .Changed
+        assert tf.value == "ab"
+        assert tf.handle(0u64, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1u32, a: 'z', b: 0, t_ns: 270u64 }) is .Changed
+        assert tf.value == ""
+
+        tf.preedit("に")
+        assert tf.handle(0u64, ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, mods: 0u32, a: 0, b: 0, t_ns: 280u64 }) is .Handled
+        assert tf.commit_ime("日", 290u64) is .Changed
+        assert tf.commit("x", 300u64) is .Changed
+        assert tf.handle(0u64, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1u32, a: 'z', b: 0, t_ns: 310u64 }) is .Changed
+        assert tf.value == "日"
+        assert tf.handle(0u64, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1u32, a: 'z', b: 0, t_ns: 320u64 }) is .Changed
+        assert tf.value == ""
+    }
+}
+
+@tag("live") test "sync_field_clipboard_out clears clipboard_dirty even when a non-zero host rejects the write" {
+    provide { ui.WindowHost } {
+        let w = ui.Scene.open<Msg>(16u64, 220.0, 120.0)
+
+        // Rejected non-zero host handle still clears dirty (single-attempt) while keeping local text.
+        w.clipboard = "hello"
+        w.clipboard_dirty = true
+        w.host_clip = .Wrote
+        assert !ui.engine.host_clipboard_write(42u64, w.clipboard)
+        ui.engine.sync_field_clipboard_out(mut w, 42u64)
+        assert !w.clipboard_dirty
+        assert w.host_clip is .Local
+        assert w.clipboard == "hello"
+
+        // Zero host handle (windowless) clears dirty without attempting a host write.
+        w.clipboard_dirty = true
+        ui.engine.sync_field_clipboard_out(mut w, 0u64)
+        assert !w.clipboard_dirty
+
+        // Empty clipboard clears dirty even when host is non-zero.
+        w.clipboard = ""
+        w.clipboard_dirty = true
+        ui.engine.sync_field_clipboard_out(mut w, 42u64)
+        assert !w.clipboard_dirty
+
+        // Clean scene stays clean and still resets host_clip.
+        w.host_clip = .Rejected
+        ui.engine.sync_field_clipboard_out(mut w, 42u64)
+        assert !w.clipboard_dirty && w.host_clip is .Local
+    }
+}

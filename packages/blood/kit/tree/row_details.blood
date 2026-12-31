@@ -1,0 +1,58 @@
+/// What a row can have besides its name: a number at its end, quiet words, and a part of the name that stands out.
+namespace kit.tree
+
+/// The words after a name need this much room to say anything.
+priv const MIN_DETAIL_WIDTH: f32 = 24.0
+/// How much of the row the words before a highlight take at most, when not all of the name fits.
+priv const MAX_LEAD_SHARE: f32 = 0.35
+
+/// Returns where the room for the name ends.
+fn draw_count(mut v: ui.View<Msg>, r: kit.list.RowView, count: u64, p: kit.Palette) -> f32 {
+    let font = p.font(.Subheadline)
+    let words = "$count"
+    let w = std.f32.ceil(v.measure_text(words, font))
+    let line = p.line_height(.Subheadline)
+    let x = r.w - ROW_PADDING - kit.SPACE_XS - w
+    kit.place_decorative_text(
+        mut v, "count", words, ui.Rect.new(x, (r.h - line) / 2.0, w + 1.0, line), font, r.color(p, p.secondary)
+    )
+    x
+}
+/// The words from `x` on, up to `end`.
+fn draw_detail(mut v: ui.View<Msg>, r: kit.list.RowView, detail: str, x: f32, end: f32, p: kit.Palette) {
+    let from = x + kit.SPACE_XS + kit.SPACE_XXS
+    let room = end - from - kit.SPACE_XS
+    if room < MIN_DETAIL_WIDTH { return }
+    let font = p.font(.Subheadline)
+    let line = p.line_height(.Subheadline)
+    let short = kit.truncate(mut v, detail, font, room, .Middle)
+    let at = ui.Rect.new(from, (r.h - line) / 2.0, room, line)
+    kit.place_decorative_text(mut v, "detail", short, at, font, r.color(p, p.secondary))
+}
+
+/// Marks a part of the name at `x`, and returns the name as it fits there. Its start is cut if the part wouldn't show.
+fn draw_highlight(
+    mut v: ui.View<Msg>, r: kit.list.RowView, name: str, range: (u64, u64), x: f32, room: f32, p: kit.Palette
+) -> str {
+    let font = p.font(.Body)
+    let hi = std.num.min(range.1, name.len())
+    let lo = std.num.min(range.0, hi)
+    let lead = name[..lo].clone()
+    if v.measure_text(name[..hi], font) > room {
+        lead = kit.truncate(mut v, lead, font, room * MAX_LEAD_SHARE, .Head)
+    }
+    let shown = kit.truncate(mut v, "$lead${name[lo..]}", font, room, .Tail)
+    let from = v.measure_text(lead, font)
+    let end = std.num.min(v.measure_text("$lead${name[lo..hi]}", font), room)
+    let line = p.line_height(.Body)
+    let color = if r.is_selected && r.is_list_focused {
+        p.selected_color(true, p.label).with_alpha(0.3)
+    } else { p.yellow.with_alpha(if p.dark { 0.35 } else { 0.45 }) }
+    if end > from {
+        kit.decoration(
+            mut v, "highlight", ui.Rect.new(x + from - 1.0, (r.h - line) / 2.0, end - from + 2.0, line)
+            ui.Style { bg: .Some(color), radius: p.clamped_radius(3.0) }
+        ) { mut _v => }
+    }
+    shown
+}

@@ -1,0 +1,343 @@
+/// Paragraphs that mix fonts. `View.wrap_rich` breaks one into lines and tells where every piece
+/// goes; the caller draws the pieces with `paint_text`. Laid out paragraphs can stay in the view, so a
+/// long page only pays for what is new.
+namespace ui
+
+/// Text up to byte `end` in one font. `mark` is the caller's, to find its colors again.
+/// `pad` is empty room on both sides, also of each part when lines break it. The caller may paint there. No run counts it.
+@derive(Copy, Eq) pub struct RichSpan { pub end: u32, pub font: ui.Font, pub mark: u32 = 0, pub pad: f32 = 0.0 }
+
+/// Bytes `start..end` drawn together. `x` counts from the start of the line.
+@derive(Copy, Eq) pub struct RichRun { pub start: u32, pub end: u32, pub span: u32, pub line: u32, pub x: f32, pub w: f32 }
+
+/// One line: its bytes, without the space or newline it broke at, and its runs.
+@derive(Copy, Eq) pub struct RichLine { pub start: u32, pub end: u32, pub first: u32, pub last: u32, pub w: f32 }
+
+pub struct RichText {
+    pub runs: Vec<ui.RichRun> = []
+    pub lines: Vec<ui.RichLine> = []
+    /// The longest line.
+    pub width: f32 = 0.0
+    /// Numbers the caller keeps with the text, such as the widths of table columns.
+    pub extra: Vec<f32> = []
+    /// False when a width was a guess, because the host has not measured a word yet.
+    pub exact: bool = true
+}
+
+namespace ui.engine
+
+struct RichKept { text: ui.RichText, frame: u32 }
+/// Laid out paragraphs by key, oldest dropped first.
+struct RichBook { kept: Map<u64, RichKept> = Map.new() }
+const MAX_RICH: u64 = 6000
+
+fn RichBook.trim(mut b: RichBook, frame: u32) {
+    if b.kept.len() < MAX_RICH { return }
+    let recent = if frame > 240 { frame - 240 } else { 0 }
+    b.kept.retain { _, k => k.frame >= recent }
+    if b.kept.len() >= MAX_RICH { b.kept = Map.new() }
+}
+
+namespace ui
+
+/// Takes the paragraph kept under `key`. Give it back with `keep_rich` when it is drawn.
+pub fn View.take_rich<Msg>(mut v: ui.View<Msg>, key: u64) -> Option<ui.RichText> {
+    v.reads_measure = true
+    match v.measure.rich.kept.remove(key) {
+        .Some(k) => .Some(k.text)
+        .None => .None
+    }
+}
+
+/// Keeps a paragraph for the next draw. One with guessed widths is dropped, so it is measured again.
+pub fn View.keep_rich<Msg>(mut v: ui.View<Msg>, key: u64, move text: ui.RichText) {
+    if !text.exact { return }
+    let frame = v.measure.frame_id
+    v.measure.rich.trim(frame)
+    v.measure.rich.kept.insert(key, ui.engine.RichKept { text: move text, frame })
+}
+
+/// The width of `text`, and whether the host has measured it.
+pub fn View.measure_known<Msg>(mut v: ui.View<Msg>, text: [u8], font: ui.Font) -> (f32, bool) {
+    let missed = v.measure_miss
+    v.measure_miss = false
+    let w = v.measure_bytes(text, font)
+    let known = !v.measure_miss
+    v.measure_miss = missed || !known
+    (w, known)
+}
+
+@budget(max_heap_allocs: 0)
+fn scalar_at(b: [u8], i: u64) -> (u32, u64) {
+    let a = b[i].to_u32()
+    if a < 0x80 { return (a, 1) }
+    let n: u64 = if a >= 0xF0 { 4 } else if a >= 0xE0 { 3 } else { 2 }
+    if i + n > b.len { return (a, b.len - i) }
+    let c = if n == 4 { a & 7 } else if n == 3 { a & 15 } else { a & 31 }
+    for k in 1..n { c = (c << 6) | (b[i + k].to_u32() & 63) }
+    (c, n)
+}
+
+/// What is left of the line being filled.
+struct RichPen {
+    x: f32 = 0.0, line_start: u32 = 0, first: u32 = 0, end: u32 = 0, end_x: f32 = 0.0
+    /// The room after the span placed last, which it takes if the line ends inside of it.
+    tail: f32 = 0.0
+}
+
+/// The room that the line keeps after what was placed last.
+fn RichPen.leave(mut pen: RichPen, pad: f32) {
+    pen.x += pad
+    pen.end_x = pen.x
+    pen.tail = 0.0
+}
+/// The room before more of span `s`: where it starts, and where a line goes on with it.
+@budget(max_heap_allocs: 0)
+priv fn RichText.lead(t: ui.RichText, pen: RichPen, spans: [ui.RichSpan], s: u64) -> f32 {
+    let n = t.runs.len()
+    if n > pen.first.to_u64() && t.runs[n - 1].span.to_u64() == s { 0.0 } else { spans[s].pad }
+}
+
+fn RichText.close_line(mut t: ui.RichText, mut pen: RichPen, next: u32) {
+    let last = t.runs.len().to_u32()
+    let w = pen.end_x + pen.tail
+    t.lines.push(ui.RichLine { start: pen.line_start, end: pen.end, first: pen.first, last, w })
+    if w > t.width { t.width = w }
+    pen = RichPen { line_start: next, end: next, first: last }
+}
+
+/// Adds a piece at the pen, joining it to the run before it when nothing changed.
+fn RichText.place(mut t: ui.RichText, mut pen: RichPen, start: u32, end: u32, span: u32, w: f32) {
+    let n = t.runs.len()
+    if n > pen.first.to_u64() && t.runs[n - 1].span == span && t.runs[n - 1].end <= start {
+        t.runs[n - 1].end = end
+        t.runs[n - 1].w = pen.x + w - t.runs[n - 1].x
+    } else {
+        t.runs.push(ui.RichRun { start, end, span, line: t.lines.len().to_u32(), x: pen.x, w })
+    }
+    pen.x += w
+    pen.end = end
+    pen.end_x = pen.x
+}
+
+/// Breaks `text` into lines no wider than `width`. `spans` cover it in order. A newline always ends a
+/// line; spaces at the end of a line hang past the edge.
+pub fn View.wrap_rich<Msg>(mut v: ui.View<Msg>, text: str, spans: [ui.RichSpan], width: f32) -> ui.RichText {
+    let b: [u8] = text
+    let t = ui.RichText {}
+    let pen = RichPen {}
+    let span: u64 = 0
+    let i: u64 = 0
+    while i < b.len && span < spans.len {
+        if b[i] == '\n' { t.close_line(mut pen, i.to_u32() + 1); i += 1; continue }
+        // A word runs until a break, and may cross spans.
+        let stop = word_end(b, i)
+        let w = v.word_width(mut t, pen, b, spans, span, i, stop)
+        if pen.x > 0.0 && pen.x + w > width + 0.01 {
+            t.close_line(mut pen, i.to_u32())
+            w = v.word_width(mut t, pen, b, spans, span, i, stop)
+        }
+        if w > width && w > 0.0 { v.break_word(mut t, mut pen, b, spans, mut span, i, stop, width) }
+        else { v.place_word(mut t, mut pen, b, spans, mut span, i, stop) }
+        i = stop
+        // Spaces move the pen and stay out of the line's width.
+        let from = i
+        while i < b.len && (b[i] == ' ' || b[i] == '\t') {
+            while span < spans.len && spans[span].end.to_u64() <= i { span += 1 }
+            if span >= spans.len { break }
+            let (space, known) = v.measure_known(SPACE_BYTES, spans[span].font)
+            if !known { t.exact = false }
+            pen.x += if b[i] == '\t' { space * 4.0 } else { space }
+            i += 1
+        }
+        if i > from && pen.first.to_u64() == t.runs.len() { pen.end = i.to_u32() }
+    }
+    t.close_line(mut pen, b.len.to_u32())
+    move t
+}
+priv const SPACE_BYTES: [u8; 1] = [' ']
+
+@budget(max_heap_allocs: 0)
+priv fn word_end(b: [u8], from: u64) -> u64 {
+    let i = from
+    let opens = false
+    // The hyphens that open a word stay with it, as in `--force`.
+    let dashes = true
+    while i < b.len {
+        if b[i] == ' ' || b[i] == '\t' || b[i] == '\n' {
+            // The word after "{ " stays with it.
+            let next = i
+            while next < b.len && b[next] == ' ' { next += 1 }
+            if next == i || !opens || next == b.len || b[next] == '\t' || b[next] == '\n' { return i }
+            i = next
+        }
+        let (c, _) = scalar_at(b, i)
+        // Whole characters, or a line could end inside an emoji.
+        opens = holds_right(c)
+        dashes = dashes && c == '-'
+        i = if b[i] < 128 && (i + 1 >= b.len || b[i + 1] < 128) { i + 1 } else { std.text.next_grapheme_bytes(b, i) }
+        if i < b.len && b[i] != '\n' && !dashes { let (d, _) = scalar_at(b, i); if breaks_between(c, d) { return i } }
+    }
+    b.len
+}
+
+/// How much room a word takes at the pen, also if the line ends after it.
+priv fn View.word_width<Msg>(mut v: ui.View<Msg>, mut t: ui.RichText, pen: RichPen, b: [u8], spans: [ui.RichSpan], first: u64, from: u64, to: u64) -> f32 {
+    let total: f32 = 0.0
+    let s = first
+    let i = from
+    while i < to {
+        while s < spans.len && spans[s].end.to_u64() <= i { s += 1 }
+        if s >= spans.len { break }
+        let end = std.num.min(to, spans[s].end.to_u64())
+        let (w, known) = v.measure_known(b[i..end], spans[s].font)
+        if !known { t.exact = false }
+        total += w + spans[s].pad + if i == from { t.lead(pen, spans, s) } else { spans[s].pad }
+        i = end
+    }
+    total
+}
+
+priv fn View.place_word<Msg>(mut v: ui.View<Msg>, mut t: ui.RichText, mut pen: RichPen, b: [u8], spans: [ui.RichSpan], mut span: u64, from: u64, to: u64) {
+    let i = from
+    while i < to {
+        while span < spans.len && spans[span].end.to_u64() <= i { span += 1 }
+        if span >= spans.len { return }
+        let end = std.num.min(to, spans[span].end.to_u64())
+        let w = v.measure_bytes(b[i..end], spans[span].font)
+        pen.x += t.lead(pen, spans, span)
+        t.place(mut pen, i.to_u32(), end.to_u32(), span.to_u32(), w)
+        if end == spans[span].end.to_u64() { pen.leave(spans[span].pad) } else { pen.tail = spans[span].pad }
+        i = end
+    }
+}
+
+/// A word wider than the line breaks between any two characters a person sees.
+priv fn View.break_word<Msg>(mut v: ui.View<Msg>, mut t: ui.RichText, mut pen: RichPen, b: [u8], spans: [ui.RichSpan], mut span: u64, from: u64, to: u64, width: f32) {
+    let i = from
+    while i < to {
+        while span < spans.len && spans[span].end.to_u64() <= i { span += 1 }
+        if span >= spans.len { return }
+        let n = std.num.min(std.text.next_grapheme_bytes(b, i), std.num.min(to, spans[span].end.to_u64())) - i
+        let (w, known) = v.measure_known(b[i..i + n], spans[span].font)
+        if !known { t.exact = false }
+        let pad = spans[span].pad
+        if pen.x > 0.0 && pen.x + t.lead(pen, spans, span) + w + pad > width { t.close_line(mut pen, i.to_u32()) }
+        pen.x += t.lead(pen, spans, span)
+        t.place(mut pen, i.to_u32(), (i + n).to_u32(), span.to_u32(), w)
+        if i + n == spans[span].end.to_u64() { pen.leave(pad) } else { pen.tail = pad }
+        i += n
+    }
+}
+
+/// How far `offset` is from the start of its line, from the widths of single characters fitted to the run.
+pub fn View.rich_x<Msg>(mut v: ui.View<Msg>, t: ui.RichText, text: str, spans: [ui.RichSpan], line: ui.RichLine, offset: u32) -> f32 {
+    let b: [u8] = text
+    let x: f32 = 0.0
+    for r in line.first.to_u64()..line.last.to_u64() {
+        let run = t.runs[r]
+        if offset <= run.start { return if offset == run.start { run.x } else { std.f32.min(run.x, x) } }
+        if offset < run.end {
+            let font = spans[run.span.to_u64()].font
+            let part = v.chars_width(b, run.start.to_u64(), offset.to_u64(), font)
+            let all = v.chars_width(b, run.start.to_u64(), run.end.to_u64(), font)
+            return run.x + if all > 0.0 { part * run.w / all } else { 0.0 }
+        }
+        x = run.x + run.w
+    }
+    // Past the runs there are only spaces.
+    x
+}
+
+/// The offset nearest to `x` on `line`.
+pub fn View.rich_offset<Msg>(mut v: ui.View<Msg>, t: ui.RichText, text: str, spans: [ui.RichSpan], line: ui.RichLine, x: f32) -> u32 {
+    let b: [u8] = text
+    let before = line.start
+    for r in line.first.to_u64()..line.last.to_u64() {
+        let run = t.runs[r]
+        if x < run.x { return if r == line.first.to_u64() { run.start } else { run.start } }
+        if x < run.x + run.w {
+            let font = spans[run.span.to_u64()].font
+            let all = v.chars_width(b, run.start.to_u64(), run.end.to_u64(), font)
+            let fit = if all > 0.0 { run.w / all } else { 1.0 }
+            let at = run.x
+            let i = run.start.to_u64()
+            while i < run.end.to_u64() {
+                let n = std.num.min(std.text.next_grapheme_bytes(b, i), run.end.to_u64()) - i
+                let w = v.measure_bytes(b[i..i + n], font) * fit
+                if x < at + w / 2.0 { return i.to_u32() }
+                at += w
+                i += n
+            }
+        }
+        before = run.end
+    }
+    before
+}
+
+priv fn View.chars_width<Msg>(mut v: ui.View<Msg>, b: [u8], from: u64, to: u64, font: ui.Font) -> f32 {
+    let total: f32 = 0.0
+    let i = from
+    while i < to {
+        let n = std.num.min(std.text.next_grapheme_bytes(b, i), to) - i
+        total += v.measure_bytes(b[i..i + n], font)
+        i += n
+    }
+    total
+}
+
+/// Draws again on the next frame, for motion that `draw` reads from `now_ns` itself.
+pub fn View.keep_moving<Msg>(mut v: ui.View<Msg>) {
+    v.memo.recording = .None
+    v.memo_poisoned = true
+    v.springs.held = true
+}
+
+/// Sends `msg` once this draw is on screen, for what only layout can know, such as that the end of a
+/// list came into view. `draw` must stop asking when the message has been handled.
+pub fn View.tell<Msg>(mut v: ui.View<Msg>, move msg: Msg) {
+    if v.is_probe || v.input_request is .Some(_) { return }
+    v.memo.recording = .None
+    v.memo_poisoned = true
+    v.told.push(move msg)
+    v.told_first.push(false)
+}
+
+/// `View.tell` for what the page has to know before it can be right, such as the size it is drawn at now. It is
+/// answered before this draw shows, and the page is drawn again: nobody sees a frame made for the old size. A page
+/// drawn by `Scene.step` alone hears of it one frame later.
+pub fn View.tell_first<Msg>(mut v: ui.View<Msg>, move msg: Msg) {
+    let n = v.told.len()
+    v.tell(move msg)
+    if v.told.len() > n { v.told_first[n] = true }
+}
+
+/// Takes out the first message that has to be answered before the draw shows.
+fn View.take_first<Msg>(mut v: ui.View<Msg>) -> Option<Msg> {
+    let i = v.told_first.find_index({ first => first })?
+    let _ = v.told_first.remove(i) catch { std.NotFound {} => return .None }
+    let msg = v.told.remove(i) catch { std.NotFound {} => return .None }
+    .Some(move msg)
+}
+
+/// Puts `text` on the clipboard.
+pub fn Cmds.copy_text<Msg>(mut c: ui.Cmds<Msg>, move text: str) {
+    c.copied = move text
+    c.taken.clear()
+}
+/// Puts `text` on the clipboard, and sends `taken` once it is there. If macOS refuses it, nothing is sent, so an app
+/// that takes the text out only then can't lose it.
+pub fn Cmds.cut_text<Msg>(mut c: ui.Cmds<Msg>, move text: str, move taken: Msg) {
+    c.copied = move text
+    c.taken.clear()
+    c.taken.push(move taken)
+}
+/// Reads the text on the clipboard, and then sends `ready`, before the next input. `Cmds.clipboard_text` has the text
+/// while that message is handled. Only for what a person asks for: macOS tells them when an app reads by itself.
+pub fn Cmds.read_clipboard<Msg>(mut c: ui.Cmds<Msg>, move ready: Msg) { c.wanted.push(move ready) }
+/// The text that `Cmds.read_clipboard` asked for, once. "" if the clipboard has none.
+pub fn Cmds.clipboard_text<Msg>(mut c: ui.Cmds<Msg>) -> str { std.mem.replace(mut c.pasted, "") }
+
+/// The scene's clock when this message arrived, the one `draw` reads as `now_ns`.
+@budget(max_heap_allocs: 0)
+pub fn Cmds.now<Msg>(c: ui.Cmds<Msg>) -> u64 { c.now_ns }

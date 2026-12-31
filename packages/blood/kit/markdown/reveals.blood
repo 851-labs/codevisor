@@ -1,0 +1,69 @@
+/// When each word of an answer appeared, so that new ones can fade in.
+///
+/// A row keeps a short list of reveals. Each one says that the text from the reveal before it up to byte `end`
+/// appeared at `time_ns`, so the list is in order and covers the whole text. An answer comes in lumps:
+/// `schedule_reveals` spreads the words of a lump over a moment in the future, and `appeared` keeps back those whose
+/// time hasn't come. Every lump makes the document again from its Markdown, which can also change text above the end,
+/// and `remap_reveals` moves the reveals along so that words already there never fade in twice.
+namespace kit.markdown
+
+/// Text up to byte `end` appeared at `time_ns`, and fades in from there.
+@derive(Copy, Eq) pub struct TextReveal { pub end: u32, pub time_ns: u64 }
+
+const FADE_NS: u64 = 360_000_000
+/// New words appear within this time.
+const MAX_REVEAL_NS: u64 = 250_000_000
+/// Moves the times words appeared at to the text that `moves` leads to.
+pub fn remap_reveals(reveals: Vec<TextReveal>, moves: TextDiffMap) -> Vec<TextReveal> {
+    let out: Vec<TextReveal> = []
+    let last: u32 = 0
+    for b in reveals {
+        let end = moves.reveal_end(b.end)
+        if end > last {
+            last = end
+            out.push(TextReveal { end, time_ns: b.time_ns })
+        }
+    }
+    move out
+}
+
+/// Gives every word after byte `kept_len` its own moment, close together when many came at once.
+pub fn schedule_reveals(mut reveals: Vec<TextReveal>, value: str, kept: u64, now: u64) {
+    // Words that have settled become one stretch that is simply there.
+    let done: u64 = 0
+    while done < reveals.len() && reveals[done].time_ns + FADE_NS <= now { done += 1 }
+    if done > 0 {
+        reveals[0] = TextReveal { end: reveals[done - 1].end, time_ns: 0 }
+        reveals.retain { b => b.time_ns == 0 || b.time_ns + FADE_NS > now }
+    }
+    let b: [u8] = value
+    let ends: Vec<u64> = []
+    for i in kept..b.len() { if b[i] == ' ' || b[i] == '\n' || i + 1 == b.len() { ends.push(i + 1) } }
+    if ends.is_empty() { return }
+    // Text before the new words is already there.
+    if reveals.is_empty() && kept > 0 { reveals.push(TextReveal { end: kept.to_u32(), time_ns: 0 }) }
+    // However much arrives, all of it has appeared soon after.
+    let at = if reveals.is_empty() { now } else { std.num.max(now, reveals[reveals.len() - 1].time_ns) }
+    let step = std.num.clamp((now + MAX_REVEAL_NS).saturating_sub(at) / ends.len(), 500_000, 30_000_000)
+    for end in ends {
+        at += step
+        reveals.push(TextReveal { end: end.to_u32(), time_ns: at })
+    }
+}
+
+/// Whether a word still has to come or fades in, so that the next frame looks different.
+pub fn is_revealing(reveals: [TextReveal], now: u64) -> bool {
+    let n = reveals.len()
+    n > 0 && reveals[n - 1].time_ns + FADE_NS > now
+}
+
+test "words stay when a link far above gets its address" {
+    let a = "See [the notes][note] for the latest results. One two three."
+    let b = "See the notes for the latest results. One two three. Ready."
+    let moves = TextDiffMap.from_texts(a, b)
+    let births = remap_reveals(
+        [TextReveal { end: 21, time_ns: 5 }, TextReveal { end: a.len().to_u32(), time_ns: 7 }], moves
+    )
+    assert b[moves.kept_len..b.len()] == " Ready."
+    assert births[births.len() - 1] == TextReveal { end: moves.kept_len.to_u32(), time_ns: 7 }
+}

@@ -1,0 +1,515 @@
+/// The rules of the tree, and the tree as a person uses it.
+namespace kit.tree
+
+const W: f32 = 260.0
+const H: f32 = 300.0
+
+fn files(names: [str]) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for n in names {
+        if (try n.strip_suffix("/")) is .Ok(name) {
+            out.push(Node.folder(n, name))
+        } else { out.push(Node.file(n, n)) }
+    }
+    out
+}
+priv fn rows(s: NodeStore) -> Vec<str> { [if l.node == NEW_NODE { "" } else { s.name(l) } for l in s.rows] }
+
+test "folders come first, and numbers in names count as numbers" {
+    let n = NodeStore.new(false)
+    n.set_children(ROOT, files(["file10", "b/", "File2", "a", "file02", "A1/", "é"]))
+    n.update_rows()
+    assert rows(n) == ["A1", "b", "a", "File2", "file02", "file10", "é"]
+}
+
+test "a folder that is read again keeps what is still there, open and all" {
+    let n = NodeStore.new(false)
+    n.set_children(ROOT, files(["src/", "x"]))
+    let src = n.find("src/") ?? ROOT
+    n.set_children(src, files(["lib/", "main"]))
+    let lib = n.find("lib/") ?? ROOT
+    n.set_children(lib, files(["deep"]))
+    n.open_all(src, true)
+    n.update_rows()
+    assert rows(n) == ["src", "lib", "deep", "main", "x"]
+    n.set_children(src, files(["lib/", "other"]))
+    n.update_rows()
+    assert rows(n) == ["src", "lib", "deep", "other", "x"] && n.find("main") is .None
+    n.set_children(ROOT, files(["x"]))
+    n.update_rows()
+    // What was below it is forgotten too, and its places are used again.
+    assert rows(n) == ["x"] && n.count() == 1 && n.removed.len() == 5
+    n.free_removed()
+    n.set_children(ROOT, files(["x", "y"]))
+    assert n.free.len() == 4
+}
+
+test "a file that became a folder stays, and so does one that is told in its new folder first" {
+    let n = NodeStore.new(false)
+    n.set_children(ROOT, files(["p/", "q/", "x"]))
+    n.set_children(ROOT, [Node.folder("p/", "p"), Node.folder("q/", "q"), Node.folder("x", "x")])
+    assert n.count() == 3 && n.entries[n.find("x") ?? ROOT].node.is_folder
+    let (p, q) = (n.find("p/") ?? ROOT, n.find("q/") ?? ROOT)
+    n.set_children(p, files(["y"]))
+    n.set_children(q, files(["y"]))
+    n.set_children(p, [])
+    assert n.count() == 4 && n.entries[n.find("y") ?? ROOT].parent == q
+}
+
+test "a folder counts the changed files below it wherever they go" {
+    let n = NodeStore.new(false)
+    n.set_children(ROOT, files(["a/", "b/"]))
+    let (a, b) = (n.find("a/") ?? ROOT, n.find("b/") ?? ROOT)
+    n.set_children(
+        a, [Node { status: .Added, ..Node.file("one", "one") }, Node { status: .Ignored, ..Node.file("two", "two") }]
+    )
+    assert n.entries[a].changed_count == 1 && n.entries[ROOT].changed_count == 1
+    n.move_to([n.find("one") ?? ROOT], b)
+    assert n.entries[a].changed_count == 0 && n.entries[b].changed_count == 1 && n.entries[ROOT].changed_count == 1
+    n.move_to([b], a)
+    assert n.entries[a].changed_count == 1
+    // A folder can't go into what it holds.
+    n.move_to([a], b)
+    assert n.entries[a].parent == ROOT
+    n.remove([b])
+    assert n.entries[a].changed_count == 0 && n.entries[ROOT].changed_count == 0
+}
+
+test "folders that hold one folder share its row" {
+    let n = NodeStore.new(true)
+    n.set_children(ROOT, files(["src/"]))
+    n.set_children(n.find("src/") ?? ROOT, files(["main/"]))
+    n.set_children(n.find("main/") ?? ROOT, files(["java/"]))
+    n.set_children(n.find("java/") ?? ROOT, files(["App", "Bed"]))
+    n.update_rows()
+    assert rows(n) == ["src/main/java"] && n.row_of(n.find("main/") ?? ROOT) == .Some(0)
+    n.reveal(n.find("App") ?? ROOT)
+    n.update_rows()
+    assert rows(n) == ["src/main/java", "App", "Bed"] && n.rows[1].depth == 1 && n.parent_row(2) == .Some(0)
+}
+
+enum PageMsg { Tree(Msg), Carry(kit.reorder.DragMsg), NewIn(str), NewFolder, Beside }
+struct Page {
+    tree: State
+    carry: kit.reorder.DragSession = kit.reorder.DragSession.new()
+    said: Vec<str> = []
+    over: f32 = 0.0
+    icons: IconProvider = default_icons()
+}
+impl ui.App<PageMsg> for Page {
+    fn draw(s: Page, mut v: ui.View<PageMsg>) {
+        v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            // Under the tree, where only the keyboard finds it.
+            v.button_box("beside", "Beside", .Fixed(80.0), .Fixed(24.0), ui.StyleId.none(), .Beside)
+            v.scope("tree", { (move m: Msg) -> PageMsg => .Tree(move m) }) { mut v =>
+                let p = kit.standard_palette(false)
+                let (w, h) = (v.width(), v.height())
+                s.tree.draw_with(s.icons, s.carry, p, mut v, w, h - s.over, kit.scroll.TopBars { height: s.over })
+            }
+            s.carry.on_drop_outside(mut v, .Carry(.Cancel)) { move m => .Carry(move m) }
+        }
+    }
+    fn on(mut s: Page, msg: PageMsg, mut c: ui.Cmds<PageMsg>) {
+        match msg {
+            .Carry(m) => s.carry.on(m.clone(), mut c)
+            .Beside => {}
+            .NewIn(id) => c.scope({ (move m: Msg) -> PageMsg => .Tree(move m) }) { mut c =>
+                s.tree.begin_create(.Some(id.clone()), false, mut c)
+            }
+            .NewFolder => c.scope({ (move m: Msg) -> PageMsg => .Tree(move m) }) { mut c =>
+                s.tree.begin_create(.None, true, mut c)
+            }
+            .Tree(m) => {
+                let out = c.scope({ (move m: Msg) -> PageMsg => .Tree(move m) }) { mut c =>
+                    s.tree.on(m.clone(), mut c)
+                }
+                match out {
+                    .Some(.Drag(m)) => s.carry.on(m, mut c)
+                    .Some(.Dropped { to }) => {
+                        let _ = s.carry.take_dropped()
+                        s.said.push("drop ${to ?? "top"}")
+                    }
+                    .Some(.Opened { id, is_permanent: keep }) => s.said.push(if keep { "keep $id" } else { "open $id" })
+                    .Some(.Load(id)) => s.said.push("load $id")
+                    .Some(.Renamed { id, name }) => s.said.push("$id is $name")
+                    .Some(.Created { parent, name, .. }) => s.said.push("make $name in ${parent ?? "top"}")
+                    .Some(.Remove) => s.said.push("remove")
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+/// `src` with two files and an empty folder nobody has read, and two files beside it.
+fn project(move o: Options) -> kit.testing.TestWindow<Page, PageMsg> {
+    let s = State.new("Files", move o)
+    s.set_children(.None, files(["src/", "notes.txt", "zoo.md"]))
+    s.set_children(.Some("src/"), files(["lib/", "a.ts", "b.ts"]))
+    kit.testing.TestWindow.open(W, H, Page { tree: move s })
+}
+fn shown(d: kit.testing.TestWindow<Page, PageMsg>) -> Vec<str> { rows(d.page.tree.nodes) }
+
+test "the side arrows open, go in, go out and close, and an unread folder is asked for once" {
+    let d = project(Options {})
+    assert d.tab_to("Files")
+    d.key(.Down)
+    d.key(.Right)
+    assert shown(d) == ["src", "lib", "a.ts", "b.ts", "notes.txt", "zoo.md"] && d.page.said == []
+    d.key(.Right)
+    assert d.page.tree.selected_ids() == ["lib/"]
+    d.key(.Right)
+    d.key(.Left)
+    d.key(.Right)
+    assert d.page.said == ["load lib/"]
+    d.page.tree.set_children(.Some("lib/"), files(["deep"]))
+    d.redraw()
+    d.key(.Right)
+    assert d.page.tree.selected_ids() == ["deep"]
+    for _ in 0..3 { d.key(.Left) }
+    assert d.page.tree.selected_ids() == ["src/"]
+    d.key(.Left)
+    assert shown(d) == ["src", "notes.txt", "zoo.md"]
+    d.type_text("z")
+    // Until then a space belongs to the name.
+    d.advance_ms(1200)
+    d.key(.Space)
+    d.key(.Down, ui.Mods { cmd: true })
+    assert d.page.said == ["load lib/", "open zoo.md", "keep zoo.md"]
+    d.key(.Backspace, ui.Mods { cmd: true })
+    assert d.page.said[3] == "remove"
+}
+
+test "a click opens in an editor and only selects in a finder, and closing a folder selects it for what it hides" {
+    let d = project(Options {})
+    d.click("src")
+    d.advance_ms(500)
+    d.click("b.ts")
+    assert d.page.said == ["open b.ts"]
+    d.click("Close src")
+    assert d.page.tree.selected_ids() == ["src/"] && !d.shows("b.ts")
+    let f = project(Options { click_action: .Select })
+    f.click("notes.txt")
+    f.click("src")
+    assert f.page.said == [] && !f.shows("a.ts") && f.page.tree.selected_ids() == ["src/"]
+    f.advance_ms(1000)
+    for _ in 0..2 { f.click("notes.txt") }
+    assert f.page.said == ["keep notes.txt"]
+}
+
+test "each of several quick clicks on a folder opens or closes it" {
+    let d = project(Options {})
+    for i in 0..5 {
+        d.click("src")
+        assert d.page.tree.is_open("src/") == (i % 2 == 0)
+        d.advance_ms(100)
+    }
+    assert d.page.said == []
+    let f = project(Options { click_action: .Select })
+    for _ in 0..2 { f.click("src") }
+    assert f.page.tree.is_open("src/")
+}
+
+test "Return edits a name without its ending, a name that is taken stays, and Escape keeps the old one" {
+    let d = project(Options {})
+    d.click("notes.txt")
+    d.key(.Enter)
+    assert d.focused_name().contains("Name")
+    d.type_text("zoo")
+    d.key(.Enter)
+    assert d.page.said[1] == "notes.txt is zoo.txt" && shown(d) == ["src", "zoo.md", "zoo.txt"]
+    d.key(.Enter)
+    d.key(.Char { ch: 'a' }, ui.Mods { cmd: true })
+    d.type_text("ZOO.md")
+    d.key(.Enter)
+    assert d.shows("“ZOO.md” is already here.") && d.page.said.len() == 2
+    d.key(.Escape)
+    assert d.focused_name().starts_with("Files") && shown(d) == ["src", "zoo.md", "zoo.txt"]
+}
+
+test "something new gets its name in its folder, and nothing is made without one" {
+    let d = project(Options {})
+    d.send_msg(.NewIn("src/"))
+    d.draw_frames(2)
+    assert d.page.tree.nodes.rows[1].node == NEW_NODE && d.focused_name().contains("File name")
+    d.type_text("new.ts")
+    d.key(.Enter)
+    assert d.page.said == ["make new.ts in src/"] && d.page.tree.nodes.row_of(NEW_NODE) is .None
+    d.send_msg(.NewFolder)
+    d.draw_frames(2)
+    assert d.focused_name().contains("Folder name")
+    d.click("zoo.md")
+    d.draw_frames(2)
+    assert d.page.tree.nodes.row_of(NEW_NODE) is .None && d.page.said == ["make new.ts in src/", "open zoo.md"]
+}
+
+/// A tree longer than its window, scrolled down, where something new is about to get its name in sight.
+priv fn scrolling_to_new() -> kit.testing.TestWindow<Page, PageMsg> {
+    let d = project(Options {})
+    d.page.tree.set_children(.None, files(["n${100 + i}" for i in 0..60]))
+    d.redraw()
+    d.send_input(.Wheel { x: 80.0, y: 100.0, dy: 600.0, precise: true })
+    d.advance_ms(1000)
+    d.send_msg(.NewFolder)
+    d.draw_frames(3)
+    assert d.page.tree.is_editing_name() && !d.focused_name().contains("Folder name")
+    d
+}
+/// The name in the row at the height `y` of the window.
+priv fn name_at(d: kit.testing.TestWindow<Page, PageMsg>, y: f32) -> str {
+    let all = files(["n${100 + i}" for i in 0..60])
+    for n in all {
+        if d.shows(n.name) && d.rect_of(n.name).y <= y && d.rect_of(n.name).bottom() > y { return n.name.clone() }
+    }
+    ""
+}
+test "a press before the field for a new name has the keyboard is about the row under the pointer" {
+    let d = scrolling_to_new()
+    let name = name_at(d, 150.0)
+    assert !name.is_empty()
+    d.click_at(80.0, 150.0)
+    assert std.text.join(d.page.said, " ") == "open $name"
+    assert d.page.tree.selected_ids() == [name] && !d.page.tree.is_editing_name()
+    let d = scrolling_to_new()
+    let name = name_at(d, 150.0)
+    d.right_click_at(80.0, 150.0)
+    assert d.page.tree.selected_ids() == [name] && !d.page.tree.is_editing_name()
+}
+test "a press that ends a new name is about the row that was pressed, though the name moves the rows" {
+    let s = State.new("Files")
+    s.set_children(.None, files(["src/", "notes.txt", "zoo.md"]))
+    let sink = ui.Cmds.new<Msg>()
+    s.begin_rename("notes.txt", mut sink)
+    let _ = s.on(.Rows(.Type("zz")), mut sink)
+    assert s.on(.Rows(.AccessibilityPress(2)), mut sink) is .Some(.Renamed { .. })
+    assert rows(s.nodes) == ["src", "zoo.md", "zz.txt"] && s.selected_ids() == ["zoo.md"]
+    // The row for the name itself is gone then.
+    s.begin_create(.None, false, mut sink)
+    let _ = s.on(.Rows(.AccessibilityPress(0)), mut sink)
+    assert !s.is_editing_name() && s.selected_ids() == ["zoo.md"]
+}
+
+test "what is selected or renamed never passes to another node that takes its place" {
+    let s = State.new("Files")
+    s.set_children(.None, files(["a/"]))
+    s.set_children(.Some("a/"), files(["x"]))
+    s.set_open("a/", true)
+    let _ = s.select("a/", 0)
+    let old = s.nodes.ref(s.nodes.find("a/") ?? ROOT)
+    let sink = ui.Cmds.new<Msg>()
+    s.begin_rename("a/", mut sink)
+    s.set_children(.None, [Node.file("a/", "a"), Node.file("b", "b"), Node.file("z", "z")])
+    assert s.selected_ids() == [] && s.edit is .None && s.nodes.at(old) is .None
+    s.set_children(.None, files(["b", "c", "d", "e"]))
+    assert s.selected_ids() == [] && s.nodes.at(old) is .None && s.count() == 4
+}
+
+test "a name being typed goes with its row, and asks for what its folder holds" {
+    let d = project(Options { compacts_folders: true })
+    d.page.tree.set_children(.Some("lib/"), files(["deep/"]))
+    d.send_msg(.NewIn("lib/"))
+    d.draw_frames(2)
+    // The folder in the middle of "lib/deep" has a row of its own for this.
+    assert shown(d) == ["src", "lib", "", "deep", "a.ts", "b.ts", "notes.txt", "zoo.md"]
+    d.type_text("half")
+    let at = d.rect_of("New file")
+    d.right_click_at(20.0, at.y + 12.0)
+    d.click("Close src")
+    d.click("Open src")
+    d.draw_frames(2)
+    assert d.page.said == [] && d.page.tree.edit is .None
+    d.send_msg(.NewIn("deep/"))
+    d.draw_frames(2)
+    assert d.page.said == ["load deep/"]
+    d.page.tree.set_children(.Some("deep/"), files(["one"]))
+    d.type_text("ONE")
+    assert d.shows("“ONE” is already here.")
+    let sink = ui.Cmds.new<Msg>()
+    d.page.tree.begin_rename("a.ts", mut sink)
+    assert d.page.tree.nodes.new_item_folder is .None && d.page.tree.nodes.row_of(NEW_NODE) is .None
+}
+
+test "a file dragged over a closed folder opens it and goes in, but not where it is already" {
+    let d = project(Options {})
+    let (from, to) = (d.rect_of("notes.txt"), d.rect_of("src"))
+    d.send_input(.Move { x: 80.0, y: from.y + 12.0 })
+    d.send_input(.Down { x: 80.0, y: from.y + 12.0 })
+    d.send_input(.Move { x: 80.0, y: from.y + 30.0 })
+    d.draw_frames(3)
+    // Beside its neighbors it would stay in the same folder.
+    assert d.page.carry.is_dragging("notes.txt") && d.page.tree.drop_target is .None
+    d.send_input(.Move { x: 80.0, y: to.y + 12.0 })
+    d.advance_ms(900)
+    assert d.shows("a.ts")
+    d.send_input(.Up { x: 80.0, y: to.y + 12.0 })
+    d.draw_frames(3)
+    assert d.page.said == ["drop src/"] && d.page.carry.item() is .None
+    d.page.tree.move_nodes(d.page.tree.dragged_ids(), .Some("src/"))
+    assert shown(d) == ["src", "lib", "a.ts", "b.ts", "notes.txt", "zoo.md"]
+        && d.page.tree.parent_of("notes.txt") == .Some("src/") && d.page.tree.selected_ids() == ["notes.txt"]
+    // A folder can't go into itself.
+    d.page.tree.set_children(.Some("lib/"), files(["deep"]))
+    let _ = d.page.tree.select("src/", 0)
+    assert !d.page.tree.accepts("src/", d.page.tree.nodes.find("lib/") ?? ROOT)
+}
+
+test "what is selected stays selected while folders above it open, and a folder takes what is in it along" {
+    let s = State.new("Files")
+    s.set_children(.None, files(["a/", "b/", "c"]))
+    s.set_children(.Some("a/"), files(["one", "two"]))
+    s.set_children(.Some("b/"), files(["three"]))
+    s.set_open("b/", true)
+    let _ = s.select("three", 0)
+    s.set_open("a/", true)
+    assert s.selected_ids() == ["three"]
+    s.rows.selection.select_only(0)
+    s.rows.selection.extend_to(4)
+    assert s.selected_ids() == ["a/", "one", "two", "b/", "three"] && s.dragged_ids() == ["a/", "b/"]
+    s.remove(s.dragged_ids())
+    assert s.selected_ids() == [] && s.count() == 1 && s.rows.selection.focused_row() == .Some(0)
+}
+
+test "a name being typed is judged again when a file with that name arrives" {
+    let d = project(Options {})
+    d.send_msg(.NewIn("src/"))
+    d.draw_frames(2)
+    d.type_text("new.ts")
+    d.page.tree.add(.Some("src/"), Node.file("other", "new.ts"))
+    d.redraw()
+    assert d.shows("“new.ts” is already here.")
+    d.key(.Enter)
+    assert d.page.said == []
+    // Moving it away frees the name.
+    d.page.tree.move_nodes(["other"], .None)
+    d.key(.Enter)
+    assert d.page.said == ["make new.ts in src/"]
+}
+
+test "the file on screen stays marked beside the selected row, and VoiceOver says so" {
+    let d = project(Options {})
+    let rows = ui.key("page").child("tree").child("box").child("rows")
+    for path in ["notes.txt", "", "src/"] {
+        d.page.tree.mark_current(path)
+        d.click("src")
+        d.draw_frames(4)
+        let said = [d.scene.a11y.speak(rows.child("row").index(id.hash())) for id in ["notes.txt", "src/"]]
+        assert said[0].contains("notes.txt") && said[0].contains("shown, ") == (path == "notes.txt")
+        // The selected row looks selected, and no more.
+        assert said[1].contains("selected") && !said[1].contains("shown, ")
+    }
+}
+
+test "another path for a folder keeps what is open and selected in it, and the next row is selected after a deletion" {
+    let s = State.new("Files", Options { allows_multiple: false })
+    s.set_children(.None, files(["a/", "c", "d"]))
+    s.set_children(.Some("a/"), [Node.folder("a/in", "in"), Node.file("a/x", "x")])
+    s.set_children(.Some("a/in"), files(["a/in/deep"]))
+    s.set_open("a/", true)
+    s.set_open("a/in", true)
+    let _ = s.select("a/in/deep", 0)
+    s.rename("a/", "z") { id => "z/${id[2..id.len()]}" }
+    assert s.selected_ids() == ["z/in/deep"] && s.name_of("z/") == .Some("z") && s.find_all() == [
+        "z/", "z/in", "z/in/deep", "z/x"
+    ]
+    s.rename("c", "d2") { _ => "d" }
+    assert s.count() == 5 && s.name_of("d") == .Some("d2")
+    s.remove(["z/in"])
+    assert s.selected_ids() == ["z/x"]
+    s.remove(["d"])
+    s.remove(["z/x"])
+    assert s.selected_ids() == ["z/"]
+}
+priv fn State.find_all(s: State) -> Vec<str> {
+    [s.nodes.entries[l.node].node.id.clone() for l in s.nodes.rows if s.nodes.entries[l.node].node.id.starts_with("z")]
+}
+test "a new name can have folders, an old one can't, and nothing isn't a name" {
+    let d = project(Options { allows_paths: true })
+    d.send_msg(.NewIn("src/"))
+    d.draw_frames(2)
+    d.type_text("b.ts/")
+    assert d.shows("“b.ts/” can’t be a path.")
+    d.type_text("c.ts")
+    d.key(.Enter)
+    assert d.page.said == ["make b.ts/c.ts in src/"]
+    d.click("notes.txt")
+    d.key(.Enter)
+    d.key(.Char { ch: 'a' }, ui.Mods { cmd: true })
+    d.key(.Backspace)
+    assert d.shows("It needs a name.")
+    d.type_text("a/b")
+    assert d.shows("A name can’t have a slash.")
+    d.key(.Escape)
+    assert d.page.said.len() == 2
+}
+/// A deep and long name in the smallest width that a side bar has, in the last row or in the first.
+priv fn wrong_name(at: str) -> kit.testing.TestWindow<Page, PageMsg> {
+    let s = State.new("Files", Options {})
+    let long = "a-name-that-no-narrow-side-bar-has-room-for"
+    s.set_children(.None, files(["a", long.clone(), "z"]))
+    let d = kit.testing.TestWindow.open(170.0, 3.0 * 24.0, Page { tree: move s })
+    d.click(at)
+    d.key(.Enter)
+    d.key(.Char { ch: 'a' }, ui.Mods { cmd: true })
+    d.type_text(long)
+    d.key(.Enter)
+    d.draw_frames(4)
+    move d
+}
+test "what is wrong with a long name stays in sight next to its row, in the first and in the last" {
+    for (at, below) in [("a", true), ("z", false)] {
+        let d = wrong_name(at)
+        let r = d.rect_of("This name is already here.")
+        assert r.x >= 0.0 && r.x + r.w <= 170.0 && r.y >= 0.0 && r.y + r.h <= 72.0
+        // Its row isn't covered.
+        assert if below { r.y >= 24.0 } else { r.y + r.h <= 48.0 }
+    }
+}
+
+test "one that is named twice, or beside its folder, goes once, and moves once" {
+    let n = NodeStore.new(false)
+    n.set_children(ROOT, files(["a/", "b/"]))
+    let (a, b) = (n.find("a/") ?? ROOT, n.find("b/") ?? ROOT)
+    n.set_children(
+        a, [Node { status: .Added, ..Node.file("one", "one") }, Node { status: .Added, ..Node.file("two", "two") }]
+    )
+    let (one, two) = (n.find("one") ?? ROOT, n.find("two") ?? ROOT)
+    n.move_to([one, one, two], b)
+    assert n.entries[b].children == [
+        one, two
+    ] && n.entries[b].changed_count == 2 && n.entries[a].changed_count == 0 && n.entries[ROOT].changed_count == 2
+    n.remove([one, b, two, b, ROOT])
+    assert n.count() == 1 && n.entries[ROOT].children == [a] && n.entries[ROOT].changed_count == 0
+}
+@tag("live") test "many files are taken away, put elsewhere and named together in as long as there are files" {
+    let away = kit.testing.growth_factor(500) { n =>
+        let s = State.new("Files")
+        let ids = [ "f$i" for i in 0..n ]
+        s.set_children(.None, [Node.file(id, id) for id in ids])
+        let from = std.perf.now_ns()
+        s.remove(ids)
+        assert s.count() == 0
+        std.perf.now_ns() - from
+    }
+    let put = kit.testing.growth_factor(500) { n =>
+        let s = State.new("Files")
+        let ids = [ "f$i" for i in 0..n ]
+        s.set_children(.None, [Node.file(id, id) for id in ids])
+        s.add(.None, Node.folder("to", "to"))
+        let from = std.perf.now_ns()
+        s.move_nodes(ids, .Some("to"))
+        assert s.count() == n + 1
+        std.perf.now_ns() - from
+    }
+    assert away < kit.testing.MAX_LINEAR_GROWTH && put < kit.testing.MAX_LINEAR_GROWTH
+}
+test "a folder shows a change that the tree doesn't know, and says so" {
+    let d = project(Options {})
+    assert d.page.tree.ids().len() == 6
+    let i = d.page.tree.nodes.find("lib/") ?? ROOT
+    assert !d.page.tree.nodes.entries[i].shows_changes()
+    d.page.tree.set_has_changes("lib/", true)
+    assert d.page.tree.nodes.entries[i].shows_changes()
+    d.page.tree.set_has_changes("lib/", false)
+    d.page.tree.set_status("a.ts", .Modified)
+    let src = d.page.tree.nodes.find("src/") ?? ROOT
+    assert d.page.tree.nodes.entries[src].shows_changes() && !d.page.tree.nodes.entries[i].shows_changes()
+}

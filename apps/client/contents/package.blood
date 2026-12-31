@@ -1,0 +1,10 @@
+/// Composition: what a pane shows. Each kind of tab is a part of its own, and this is the one place that knows them.
+Package {
+    name: "client.contents"
+    caps: []
+    deps: [
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
+        Dep { name: "client.icons", allow_ffi: true }, Dep { name: "client.workspaces" }
+        Dep { name: "client.new_tab", allow_ffi: true }
+    ]
+}

@@ -1,0 +1,229 @@
+/// One row: its fill, its parts that can be pressed, and what the pointer does to it. `row_content.blood` draws
+/// the words and the symbols.
+namespace kit.navigation
+
+/// The place of one button of a row, and the button in it.
+const ACTION_STEP: f32 = 24.0
+priv const ACTION_SIZE: f32 = 22.0
+
+/// How a row is drawn. A row in the air keeps its selection.
+struct RowStyle {
+    item: view Item
+    metrics: RowMetrics
+    w: f32
+    is_selected: bool = false
+    /// The list has the keyboard, so a selected row has the accent.
+    is_list_focused: bool = false
+    is_hovered: bool = false
+    /// The buttons show.
+    shows_actions: bool = false
+    /// The last row of the list.
+    is_last: bool = false
+    folder_animation: Option<fn(str, f32) -> kit.Symbol> = .None
+}
+/// What all rows of a frame share.
+@derive(Copy) struct FrameContext {
+    w: f32, now: u64, is_motion_reduced: bool, is_list_focused: bool, folder_animation: Option<fn(
+        str, f32
+    ) -> kit.Symbol>
+}
+
+/// Where things are in a row: its left edge, the middle of its words, and the edge its end parts share.
+@derive(Copy) struct RowGuides { x: f32, mid: f32, end: f32 }
+fn State.marks(s: State, item: Item, m: RowMetrics, w: f32) -> RowGuides {
+    let h = m.content_height
+    let mid = if item.role is .Heading { h - if s.is_compact { 8.0 } else { 12.0 } } else { (h - 1.0) / 2.0 }
+    RowGuides { x: s.padding() + (if s.is_compact { 9.0 } else { 10.0 }) + m.indent, mid, end: w - s.padding() - 10.0 }
+}
+
+fn State.draw_row(s: State, mut v: ui.View<Msg>, p: kit.Palette, row: PlacedRow, f: FrameContext) {
+    let slot: view RowSlot = s.layout.slots[row.slot]
+    let item: view Item = slot.item
+    let key = "row${slot.key}"
+    let live = !slot.is_removing()
+    let height = ui.engine.on_pixels(row.y + row.metrics.height) - ui.engine.on_pixels(row.y)
+    let answers = live && !s.is_dragging() && !item.is_label() && s.style is .Sidebar
+    let hovered = answers && v.hover_within(v.scope_id().child(key))
+    let cut = height < row.metrics.content_height
+    // With Reduce Motion a new row is in its place at once and only fades in.
+    let alpha = if f.is_motion_reduced && s.transition.is_some() && slot.from.opacity < 1.0 {
+        s.transition_progress(f.now)
+    } else { row.metrics.opacity }
+    let editing = match s.rename { .Some(r) => r.id == item.id, .None => false }
+    let points = hovered || s.shows_actions_beside_detail && f.is_list_focused && live && s.is_focused(item)
+    let l = RowStyle {
+        item, metrics: row.metrics, w: f.w, is_selected: live && s.is_focused(
+            item
+        ), is_list_focused: f.is_list_focused, is_hovered: hovered
+        shows_actions: points && !editing && s.row_actions && !item.actions.is_empty()
+        is_last: row.slot + 1 == s.layout.slots.len(), folder_animation: f.folder_animation
+    }
+    let style = if cut || alpha < 1.0 {
+        v.style(ui.Style { opacity: alpha, clip_children: cut })
+    } else {
+        ui.StyleId.none()
+    }
+    let g = v.open_stack(key, ui.Box { w: .Fixed(f.w), h: .Fixed(height), style })
+    s.draw_background(mut v, p, l)
+    s.draw_insertion_point(mut v, p, l)
+    // A row that folds keeps its height and is cut off.
+    let face = v.open_stack("face", ui.Box { w: .Fixed(f.w), h: .Fixed(row.metrics.content_height) })
+    s.draw_content(mut v, p, l, f.now)
+    if live && !editing { s.draw_buttons(mut v, p, l) }
+    v.end(move face)
+    v.end(move g)
+    if !live {
+        v.decorative()
+        return
+    }
+    v.describe_name(item.spoken())
+    let carried = s.is_dragging() && s.drag is .Some(d) && d.id == item.id
+    let moves = if item.role is .Item { !item.is_fixed } else { item.can_move }
+    if carried || s.can_drag_rows && moves && !editing {
+        // A press left over from a drag whose list went away.
+        let stale = s.is_drag_cancelled || s.is_dragging()
+        v.on_drag({ (e: ui.DragEvent) -> Option<Msg> => drag_msg(item.id, e, stale) })
+    }
+    if item.is_label() {
+        v.describe_heading(2)
+        // The pointer has to find it for its tooltip.
+        if !item.tooltip.is_empty() {
+            v.on_input({ (move _e) -> ui.Reply<Msg> => .Pass })
+            v.skip_tab()
+        }
+        return
+    }
+    let open: u8 = match item.is_expanded { .Some(true) => ui.EXPANDED, .Some(false) => ui.COLLAPSED, .None => 0 }
+    v.describe(open | if l.is_selected { ui.SELECTED } else { 0 }, "")
+    if editing { return }
+    v.on_click(.Press(item.id.clone()))
+    if s.opens_beside && item.role is .Item {
+        v.on_input { move e => s.open_beside_reply(item.id, move e) }
+    }
+    v.skip_tab()
+    v.keep_focus()
+}
+
+/// A row that hears the pointer keeps it from the list, so it also does what the list would do.
+priv fn State.open_beside_reply(s: State, id: str, move e: ui.InputEvent) -> ui.Reply<Msg> {
+    if e.kind is .Wheel { .. } && s.scroll.input(e) is .Some(r) {
+        return match r { .Send(m) => .Send(.Scroll(m)), .Menu(m) => .Menu(.Scroll(m)), .Take => .Take, .Pass => .Pass }
+    }
+    if e.kind is .Down { button, .. } {
+        if kit.opens_menu(button, e.mods) {
+            return .Menu(.Menu { id: .Some(id.clone()), keys: false })
+        }
+        // Taken, it is neither a click nor the start of a drag.
+        return if button is .Left && e.mods.cmd && !e.mods.shift && !e.mods.opt { .Take } else { .Pass }
+    }
+    if !(e.kind is .Up { button: .Left }) { return .Pass }
+    if ui.Rect.new(0.0, 0.0, e.rect.w, e.rect.h).contains(e.x, e.y) { .Send(.OpenBeside(id.clone())) } else { .Take }
+}
+/// What a press that moves on the row `id` asks for.
+priv fn drag_msg(id: str, e: ui.DragEvent, stale: bool) -> Option<Msg> {
+    if e.kind is .Cancel || e.kind is .Start && stale { return .Some(.CancelDrag { keys: false }) }
+    if e.strayed < DRAG_THRESHOLD {
+        // The engine leaves the click of a row that can be dragged to it.
+        return if e.kind is .End && e.rect.contains(e.x, e.y) { .Some(.Press(id.clone())) } else { .None }
+    }
+    if e.kind is .End { return .Some(.Drop) }
+    let out = e.x < e.rect.x || e.x >= e.rect.right()
+    .Some(.Drag {
+        id: id.clone(), drag: RowDrag { row: e.rect, grab: e.start_y - e.rect.y, dx: e.dx, dy: e.dy, is_outside: out }
+    })
+}
+
+/// The line where something dragged between two rows would be dropped.
+priv fn State.draw_insertion_point(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle) {
+    let y: f32 = match s.insertion_point {
+        .Some(.Before(id)) => if id == l.item.id { 0.0 } else { return }
+        .Some(.After(id)) => if id == l.item.id { l.metrics.content_height - INSERTION_LINE_HEIGHT } else { return }
+        .None => return
+    }
+    let style = ui.Style { bg: .Some(p.accent), radius: 1.0 }
+    kit.decoration(
+        mut v, "gap", ui.Rect.new(s.padding(), y, l.w - s.padding() * 2.0, INSERTION_LINE_HEIGHT), style
+    ) { mut _v => }
+}
+
+/// The color for something on the row, which is `rest` unless the row has the accent.
+/// Whether the row is filled with the accent color, where an indicator gives up its own.
+fn State.is_highlighted(s: State, p: kit.Palette, l: RowStyle) -> bool {
+    l.is_selected && (s.style is .Menu || l.is_list_focused && p.is_key)
+}
+@budget(max_heap_allocs: 0)
+fn State.content_color(s: State, p: kit.Palette, l: RowStyle, rest: ui.Color) -> ui.Color {
+    if !l.is_selected { rest } else if s.style is .Menu { p.on_accent } else {
+        p.selected_color(l.is_list_focused, rest)
+    }
+}
+/// Selection and hover follow the input at once, also while rows move.
+fn State.draw_background(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle) {
+    let menu = s.style is .Menu
+    let fill = if l.item.id == s.drop_target {
+        p.accent
+    } else if menu {
+        if !l.is_selected { return }
+        p.accent
+    } else if l.is_selected {
+        p.selection(l.is_list_focused).fill
+    } else if l.is_hovered && !(l.item.role is .Heading) {
+        p.fill
+    } else {
+        return
+    }
+    // The row at the bottom of a menu follows the corners of its panel. A short list doesn't reach them.
+    let low = menu && l.is_last && s.corner > 0.0 && s.top + s.layout.height() + s.padding() >= s.scroll.viewport_len
+    let round = if low { s.corner } else { p.metrics.radii.row }
+    let radii = ui.CornerRadii.new(p.metrics.radii.row, p.metrics.radii.row, round, round)
+    let h = l.metrics.content_height - if low { 0.0 } else { 1.0 }
+    let style = ui.Style { bg: .Some(fill), radii: .Some(radii), squircle: true }
+    kit.decoration(mut v, "fill", ui.Rect.new(s.padding(), 0.0, l.w - s.padding() * 2.0, h), style) { mut _v => }
+}
+
+/// The chevron of a branch and the row's own buttons. The buttons are there for a screen reader too, and
+/// drawn only under the pointer.
+priv fn State.draw_buttons(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle) {
+    let item = l.item
+    let k = s.marks(item, l.metrics, l.w)
+    if item.is_branch() {
+        let verb = if item.is_expanded == .Some(true) { "Collapse" } else { "Expand" }
+        let r = ui.Rect.new(k.x - 19.0, 0.0, 20.0, l.metrics.content_height)
+        draw_toggle(mut v, "$verb ${item.title}", r, item.is_expanded == .Some(true), .Toggle(item.id.clone()))
+    }
+    if !s.row_actions || !(s.style is .Sidebar) { return }
+    let folds = l.is_hovered && item.role is .Heading && item.is_expanded.is_some()
+    let x = k.end + 2.0 - ACTION_STEP * item.actions.len().to_f32() - if folds { HEADING_CHEVRON } else { 0.0 }
+    for i in 0..item.actions.len() {
+        let a: view Action = item.actions[i]
+        let pad = ui.Insets { left: x + ACTION_STEP * i.to_f32(), top: k.mid - ACTION_SIZE / 2.0 }
+        let hold = v.open_stack("action$i", ui.Box { w: .Fill, h: .Fill, pad })
+        let id = v.scope_id().child("button")
+        let button = v.open_stack("button", ui.Box { w: .Fixed(ACTION_SIZE), h: .Fixed(ACTION_SIZE) })
+        if l.shows_actions {
+            let color = s.content_color(p, l, if v.is_held(id) { p.label } else { p.secondary })
+            v.system_symbol("image", a.symbol.name(), ACTION_SIZE, 12.0, 0, .Color { color })
+        }
+        v.end(move button)
+        v.describe_name(a.label)
+        v.on_click(.Action { id: item.id.clone(), action: a.label.clone() })
+        v.skip_tab()
+        v.keep_focus()
+        v.end(move hold)
+    }
+}
+/// The button over a chevron.
+priv fn draw_toggle(mut v: ui.View<Msg>, label: str, r: ui.Rect, open: bool, move msg: Msg) {
+    let hold = v.open_stack(
+        "disclosure", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: std.num.max(0.0, r.x), top: r.y } },
+    )
+    let area = v.open_stack("button", ui.Box { w: .Fixed(r.w + std.num.min(0.0, r.x)), h: .Fixed(r.h) })
+    v.end(move area)
+    v.describe_role(.Disclosure)
+    v.describe_name(label)
+    v.describe(if open { ui.EXPANDED } else { ui.COLLAPSED }, "")
+    v.on_click(move msg)
+    v.skip_tab()
+    v.keep_focus()
+    v.end(move hold)
+}

@@ -1,0 +1,268 @@
+/// Where the rows of a navigation list are while they fold, move and change height.
+namespace kit.navigation
+
+@derive(Copy, Eq) struct RowMetrics {
+    height: f32
+    content_height: f32
+    opacity: f32
+    indent: f32
+    subtitle: f32
+    disclosure: f32
+}
+/// `extra_height` is what the theme adds to the height of a row.
+pub fn RowMetrics.of(item: Item, more: f32) -> RowMetrics {
+    let height = item.height + more
+    RowMetrics {
+        height, content_height: height, opacity: 1.0, indent: item.indentation
+        subtitle: if item.subtitle.is_empty() { 0.0 } else { 1.0 }
+        disclosure: if item.is_expanded ?? false { 1.0 } else { 0.0 }
+    }
+}
+priv fn RowMetrics.collapsed(m: RowMetrics) -> RowMetrics { RowMetrics { height: 0.0, opacity: 0.0, ..m } }
+@budget(max_heap_allocs: 0)
+priv fn RowMetrics.toward(m: RowMetrics, end: RowMetrics, progress: f32) -> RowMetrics {
+    if progress >= 1.0 { return end }
+    if progress <= 0.0 || m == end { return m }
+    RowMetrics {
+        height: mix(m.height, end.height, progress)
+        content_height: mix(m.content_height, end.content_height, progress)
+        opacity: mix(m.opacity, end.opacity, progress)
+        indent: mix(m.indent, end.indent, progress)
+        subtitle: mix(m.subtitle, end.subtitle, progress)
+        disclosure: mix(m.disclosure, end.disclosure, progress)
+    }
+}
+@budget(max_heap_allocs: 0)
+priv fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// One slot stays in the layout until it has shrunk away. Moving a row closes its old slot and
+/// opens a new one. Other rows never cross or overlap.
+struct RowSlot {
+    key: u64
+    item: Item
+    origin: f32 = 0.0
+    from: RowMetrics
+    current: RowMetrics
+    target: RowMetrics
+    start: f32 = 0.0
+    end: f32 = 1.0
+}
+fn RowSlot.is_removing(s: RowSlot) -> bool { s.target.height == 0.0 }
+@budget(max_heap_allocs: 0)
+fn RowSlot.bottom(s: RowSlot) -> f32 { s.origin + s.current.height }
+priv fn RowSlot.update(mut s: RowSlot, progress: f32, origin: f32) {
+    s.origin = origin
+    s.current = s.metrics_at(progress)
+}
+
+struct Layout {
+    slots: Vec<RowSlot> = []
+    /// The slot of every item that is staying.
+    index: std.BTreeMap<str, u64> = std.BTreeMap.new<str, u64>()
+    serial: u64 = 0
+    /// How much taller than its item says each row is in this theme.
+    extra_height: f32 = 0.0
+    /// The row under the pointer. It keeps its key wherever it goes, since the engine ends a drag whose node goes.
+    dragged_id: Option<str> = .None
+}
+@budget(max_heap_allocs: 0)
+fn Layout.height(l: Layout) -> f32 { if l.slots.is_empty() { 0.0 } else { l.slots[l.slots.len() - 1].bottom() } }
+
+/// `top` and `height` are the visible part, which gets most of a long fold's time.
+fn Layout.set(mut l: Layout, items: Vec<Item>, animated: bool, top: f32, height: f32) {
+    if l.same_order(items) {
+        // A status or title change leaves the row order and the index intact.
+        for i in 0..items.len() {
+            l.slots[i].item = items[i].clone()
+            l.slots[i].from = l.slots[i].current
+            l.slots[i].target = RowMetrics.of(items[i], l.extra_height)
+            l.slots[i].start = 0.0
+            l.slots[i].end = 1.0
+        }
+    } else {
+        l.reorder(items, animated)
+        l.rebuild_index()
+    }
+    if animated { l.schedule_folds(top, height) }
+    l.advance(if animated { 0.0 } else { 1.0 })
+}
+/// A fold in flight can have outgoing slots, so check both counts.
+priv fn Layout.same_order(l: Layout, items: Vec<Item>) -> bool {
+    if l.slots.len() != items.len() || l.index.len() != items.len() { return false }
+    for i in 0..items.len() {
+        if items[i].height <= 0.0 || l.slots[i].item.id != items[i].id { return false }
+    }
+    true
+}
+
+/// The slot each item can keep, or `NOWHERE`. Departing slots count too, so a reversed fold resumes at the previous
+/// height, and so do those of a moving row, which can own both an arriving and a departing one.
+priv fn Layout.retained_slots(l: Layout, items: Vec<Item>) -> Vec<u64> {
+    let destination = std.BTreeMap.new<str, u64>()
+    for i in 0..items.len() { destination.insert(items[i].id.clone(), i) }
+    kit.reorder.kept_places([
+        kit.reorder.OldPlace { to: destination.get_cloned(s.item.id), visible: s.current.height } for s in l.slots
+    ], items.len())
+}
+
+priv fn Layout.reorder(mut l: Layout, items: Vec<Item>, animated: bool) {
+    let matches = l.retained_slots(items)
+    let held: Option<u64> = .None
+    if l.dragged_id is .Some(id) && l.index.get_cloned(id) is .Some(i) { held = .Some(l.slots[i].key) }
+    let result: Vec<RowSlot> = []
+    let old: u64 = 0
+    let next: u64 = 0
+    while old < l.slots.len() || next < items.len() {
+        if next == items.len() || (matches[next] != kit.reorder.NOWHERE && matches[next] > old) {
+            if animated && l.slots[old].current.height > 0.0 {
+                let from = l.slots[old].current
+                let key = l.slots[old].key
+                if held == .Some(key) {
+                    l.serial += 1
+                    key = l.serial
+                }
+                let gone = l.slots[old].clone()
+                result.push(RowSlot { key, from, target: from.collapsed(), start: 0.0, end: 1.0, ..gone })
+            }
+            old += 1
+            continue
+        }
+        let end = RowMetrics.of(items[next], l.extra_height)
+        let start = end.collapsed()
+        let key = l.serial + 1
+        if matches[next] == kit.reorder.NOWHERE {
+            l.serial += 1
+        } else {
+            key = l.slots[old].key
+            start = l.slots[old].current
+            old += 1
+        }
+        // While its last move runs, the row can have two slots, and may go on from the one that leaves.
+        if held is .Some(k) && l.dragged_id == .Some(items[next].id.clone()) { key = k }
+        result.push(RowSlot { key, item: items[next].clone(), from: start, current: start, target: end })
+        next += 1
+    }
+    l.slots = move result
+}
+
+/// Gives a contiguous group one moving edge. The remaining travel is allocated in order, so the
+/// edge clips only one row at a time. Using deltas from the last frame also works if the
+/// direction changes midway through a row.
+priv fn Layout.schedule_folds(mut l: Layout, view_top: f32, view_height: f32) {
+    let y = 0.0
+    let first: u64 = 0
+    while first < l.slots.len() {
+        let closing = l.slots[first].is_removing()
+        if !l.slots[first].is_folding(closing) {
+            y += l.slots[first].from.height
+            first += 1
+            continue
+        }
+        let top = y
+        let end = first
+        let distance = 0.0
+        while end < l.slots.len() && l.slots[end].is_folding(closing) {
+            distance += l.slots[end].height_change()
+            y += l.slots[end].from.height
+            end += 1
+        }
+        if distance > 0.0 && end > first + 1 {
+            let visible = if top >= view_top && top < view_top + view_height { view_height } else { distance }
+            let spent = 0.0
+            for i in first..end {
+                let begin = fold_fraction(spent, distance, visible)
+                spent += l.slots[i].height_change()
+                let finish = fold_fraction(spent, distance, visible)
+                l.slots[i].start = if closing { 1.0 - finish } else { begin }
+                l.slots[i].end = if closing { 1.0 - begin } else { finish }
+            }
+        }
+        first = end
+    }
+}
+priv fn RowSlot.is_folding(s: RowSlot, closing: bool) -> bool {
+    s.is_removing() == closing && (closing || s.from.opacity < 1.0)
+}
+@budget(max_heap_allocs: 0)
+priv fn RowSlot.height_change(s: RowSlot) -> f32 { (s.target.height - s.from.height).abs() }
+/// A long section can be many screens tall. Keep most of the interval for the first screen
+/// instead of creating every visible control on the first display tick.
+@budget(max_heap_allocs: 0)
+priv fn fold_fraction(offset: f32, distance: f32, visible: f32) -> f32 {
+    if distance <= visible { return offset / distance }
+    0.9 * (offset / visible).min(1.0) + 0.1 * offset / distance
+}
+
+fn Layout.advance(mut l: Layout, progress: f32) {
+    if progress >= 1.0 && l.slots.len() != l.index.len() {
+        l.slots.retain { s => !s.is_removing() }
+        l.rebuild_index()
+    }
+    let y = 0.0
+    for slot in mut l.slots {
+        slot.update(progress, y)
+        y += slot.current.height
+    }
+}
+priv fn Layout.rebuild_index(mut l: Layout) {
+    l.index.clear()
+    for i in 0..l.slots.len() {
+        if !l.slots[i].is_removing() { l.index.insert(l.slots[i].item.id.clone(), i) }
+    }
+}
+fn Layout.is_moving(l: Layout) -> bool { l.slots.any { s => s.current != s.target } }
+/// Where a row's top ends up once everything has settled.
+@budget(max_heap_allocs: 0)
+fn Layout.target_origin(l: Layout, index: u64) -> f32 {
+    let y = 0.0
+    for i in 0..index { y += l.slots[i].target.height }
+    y
+}
+
+/// The slots from `start` up to `content_height` that touch `top..bottom`.
+@derive(Copy, Eq) struct SlotRange { start: u64, end: u64 }
+fn Layout.visible(l: Layout, top: f32, bottom: f32) -> SlotRange {
+    let start = std.slice.partition_point(l.slots, { slot => slot.bottom() <= top })
+    let end = start
+    while end < l.slots.len() && l.slots[end].origin < bottom { end += 1 }
+    SlotRange { start, end }
+}
+
+/// One slot as it is drawn: its top and its size at this moment.
+@derive(Copy) struct PlacedRow { slot: u64, y: f32, metrics: RowMetrics }
+
+@budget(max_heap_allocs: 0)
+fn RowSlot.metrics_at(s: RowSlot, progress: f32) -> RowMetrics {
+    if progress <= s.start {
+        s.from
+    } else if progress >= s.end {
+        s.target
+    } else {
+        s.from.toward(s.target, (progress - s.start) / (s.end - s.start))
+    }
+}
+/// The slots that touch `top..bottom` at `progress`, without moving anything: `draw` can't change state.
+fn Layout.placed(l: Layout, progress: f32, top: f32, bottom: f32) -> Vec<PlacedRow> {
+    let out: Vec<PlacedRow> = []
+    let y: f32 = 0.0
+    for i in 0..l.slots.len() {
+        let m = l.slots[i].metrics_at(progress)
+        if m.height > 0.0 && y + m.height > top && y < bottom { out.push(PlacedRow { slot: i, y, metrics: m }) }
+        y += m.height
+        if y >= bottom { break }
+    }
+    out
+}
+@budget(max_heap_allocs: 0)
+fn Layout.height_at(l: Layout, progress: f32) -> f32 {
+    let y: f32 = 0.0
+    for s in l.slots { y += s.metrics_at(progress).height }
+    y
+}
+/// The same as `placed` for a list at rest. It only reads the rows it returns.
+fn Layout.resting(l: Layout, top: f32, bottom: f32) -> Vec<PlacedRow> {
+    let out: Vec<PlacedRow> = []
+    let r = l.visible(top, bottom)
+    for i in r.start..r.end { out.push(PlacedRow { slot: i, y: l.slots[i].origin, metrics: l.slots[i].current }) }
+    out
+}

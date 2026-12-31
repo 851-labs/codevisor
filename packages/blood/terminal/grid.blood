@@ -1,0 +1,222 @@
+/// The rows of a terminal: those on the screen, and above them those that went out of it.
+namespace terminal
+
+struct Row {
+    /// Up to the last cell that was written.
+    cells: Vec<Cell> = []
+    /// It was full, and its text goes on in the next row.
+    is_wrapped: bool = false
+    /// When it changed last, by `Grid.clock`.
+    changed: u64 = 0
+}
+
+/// Rows in a ring, so that a new one at the end costs the same however many there are.
+struct Grid {
+    priv rows: Vec<Row>
+    /// Where the oldest row is in `write_rows`. Not 0 only when the ring is full.
+    priv start: u64
+    /// Rows that went for good. Added to the place of a row, this numbers it for as long as it lives.
+    dropped: u64
+    height: u64
+    /// How many rows above the screen it keeps.
+    priv max_history_rows: u64
+    /// Goes up with every piece of output.
+    clock: u64
+}
+
+fn Grid.new(height: u64, history: u64) -> Grid {
+    let rows: Vec<Row> = []
+    for _ in 0..height { rows.push(Row { changed: 1 }) }
+    Grid { rows: move rows, start: 0, dropped: 0, height, max_history_rows: history, clock: 1 }
+}
+
+@budget(max_heap_allocs: 0)
+fn Grid.len(g: Grid) -> u64 { g.rows.len() }
+/// The rows above the screen.
+@budget(max_heap_allocs: 0)
+fn Grid.history_len(g: Grid) -> u64 { g.rows.len() - g.height }
+
+priv fn Grid.slot(g: Grid, i: u64) -> u64 {
+    let k = g.start + i
+    if k >= g.rows.len() { k - g.rows.len() } else { k }
+}
+/// Row `i` from the oldest on.
+pub fn Grid.row(g: Grid, i: u64) -> view Row from { g } { g.rows[g.slot(i)] }
+/// Where row `y` of the screen is in `write_rows`.
+priv fn Grid.slot_of_screen_row(g: Grid, y: u64) -> u64 { g.slot(g.history_len() + y) }
+
+/// Whether row `y` of the screen goes on in the next.
+fn Grid.set_wrapped(mut g: Grid, y: u64, on: bool) {
+    let k = g.slot_of_screen_row(y)
+    g.rows[k].is_wrapped = on
+}
+
+/// Hands out the cells of row `y` of the screen for a change. `set_cells` stores them again.
+fn Grid.take_cells(mut g: Grid, y: u64) -> Vec<Cell> {
+    let k = g.slot_of_screen_row(y)
+    g.rows[k].changed = g.clock
+    std.mem.replace(mut g.rows[k].cells, [])
+}
+fn Grid.set_cells(mut g: Grid, y: u64, move cells: Vec<Cell>) {
+    let k = g.slot_of_screen_row(y)
+    g.rows[k].cells = move cells
+}
+
+/// Whether the row before row `y` of the screen goes on in it. That can be the last one above the screen.
+fn Grid.set_wrapped_above(mut g: Grid, y: u64, on: bool) {
+    let i = g.history_len() + y
+    if i == 0 { return }
+    let k = g.slot(i - 1)
+    g.rows[k].is_wrapped = on
+}
+
+/// Empties row `y` of the screen, so the row before it goes on no longer. `blank` has only a background, and fills
+/// `cols` cells if that is a color.
+fn Grid.clear(mut g: Grid, y: u64, blank: Cell, cols: u64) {
+    g.set_wrapped_above(y, false)
+    let k = g.slot_of_screen_row(y)
+    g.rows[k].is_wrapped = false
+    g.rows[k].changed = g.clock
+    g.rows[k].cells.clear()
+    if blank.background != 0 { for _ in 0..cols { g.rows[k].cells.push(blank) } }
+}
+
+/// Moves the screen down by one row, whose cells stay what they were for the caller to clear.
+pub fn Grid.push_row(mut g: Grid) {
+    if g.rows.len() < g.height + g.max_history_rows {
+        g.rows.push(Row { changed: g.clock })
+        return
+    }
+    g.start = g.slot(1)
+    g.dropped += 1
+}
+
+/// Turns rows `top..=bottom` of the screen by one: up, the first becomes the last, and down the last the first.
+fn Grid.rotate_rows(mut g: Grid, top: u64, bottom: u64, up: bool) {
+    for n in top..bottom {
+        let y = if up { n } else { bottom - 1 - (n - top) }
+        let (a, b) = (g.slot_of_screen_row(y), g.slot_of_screen_row(y + 1))
+        g.rows.swap(a, b)
+        g.rows[a].changed = g.clock
+        g.rows[b].changed = g.clock
+    }
+    // At both edges, rows have other neighbors than those they went on in.
+    g.set_wrapped_above(top, false)
+    g.set_wrapped(bottom, false)
+}
+
+/// Forgets the rows above the screen.
+fn Grid.clear_history(mut g: Grid) {
+    let gone = g.history_len()
+    g.rows = [g.row(i).to_owned() for i in gone..g.len()]
+    g.start = 0
+    g.dropped += gone
+}
+
+/// Another size without moving text to other rows, for the alternate screen: programs draw it again. `y` is the
+/// cursor's row, which stays on the screen. Answers its new row.
+fn Grid.resize_without_reflow(mut g: Grid, cols: u64, height: u64, y: u64) -> u64 {
+    // Rows go at the top only as far as the cursor would be below the end.
+    let gone = g.history_len() + if y >= height { y + 1 - height } else { 0 }
+    let rows: Vec<Row> = []
+    for i in gone..std.num.min(gone + height, g.len()) {
+        let row = g.row(i).to_owned()
+        clear_split_letters(mut row.cells, cols, cols)
+        if row.cells.len() > cols {
+            // The first half of a wide letter whose second is beyond the edge.
+            if row.cells[cols].is_tail() || row.cells[cols - 1].is_wide() { row.cells[cols - 1] = Cell {} }
+            row.cells.truncate(cols)
+        }
+        row.is_wrapped = false
+        row.changed = g.clock
+        rows.push(move row)
+    }
+    while rows.len() < height { rows.push(Row { changed: g.clock }) }
+    g.rows = move rows
+    g.start = 0
+    g.dropped += gone
+    g.height = height
+    if y >= height { height - 1 } else { y }
+}
+
+/// A place on the screen that has to stay at its letter.
+@derive(Copy, Eq)
+struct Point { x: u64, y: u64 }
+
+/// Where the cursor comes out. `is_wrap_pending`: it waits after the last cell of a full row.
+@derive(Copy, Eq)
+struct Reflowed { at: Point, is_wrap_pending: bool }
+
+/// Another size, with the text of each line set anew. A `cursor` after the last cell of a full row has that many
+/// columns as its `x`.
+///
+/// A screen that was full keeps its last row at the bottom. One with room left keeps its first at the top.
+fn Grid.reflow(mut g: Grid, cols: u64, height: u64, cursor: Point) -> Reflowed {
+    let (above, here) = (g.history_len(), g.history_len() + cursor.y)
+    let used = g.len()
+    while used > here + 1 && g.row(used - 1).cells.is_empty() { used -= 1 }
+    let full = used == g.len()
+    let rows: Vec<Row> = []
+    let (top, at) = (0u64, Point { x: 0, y: 0 })
+    let waits = false
+    let i: u64 = 0
+    while i < used {
+        // One line of text, from row `i` until a row that isn't full.
+        let line: Vec<Cell> = []
+        let (top_at, cursor_at): (Option<u64>, Option<u64>) = (.None, .None)
+        while i < used {
+            let row = g.row(i)
+            if i == above { top_at = .Some(line.len()) }
+            if i == here { cursor_at = .Some(line.len() + cursor.x) }
+            line.append_copy(row.cells)
+            i += 1
+            if !row.is_wrapped { break }
+        }
+        let first = rows.len()
+        let starts = set_line(line, cols, g.clock, mut rows)
+        if top_at is .Some(offset) { top = first + point_in_line(starts, offset).y }
+        if cursor_at is .Some(offset) {
+            let p = point_in_line(starts, offset)
+            waits = p.x == cols && offset == line.len()
+            at = Point { x: std.num.min(p.x, cols - 1), y: first + p.y }
+        }
+    }
+    let end = rows.len()
+    top = if full || end > top + height { end.saturating_sub(height) } else { top }
+    // What is below the cursor goes before the cursor does.
+    top = std.num.min(top, at.y)
+    if end > top + height { rows.truncate(top + height) }
+    while rows.len() < top + height { rows.push(Row { changed: g.clock }) }
+    // Rows have other numbers now, unless nothing moved, so views draw all of them again.
+    let gone = top.saturating_sub(g.max_history_rows)
+    if gone > 0 { rows = [rows[k].clone() for k in gone..rows.len()] }
+    g.rows = move rows
+    g.start = 0
+    g.dropped += gone
+    g.height = height
+    Reflowed { at: Point { x: at.x, y: at.y - top }, is_wrap_pending: waits }
+}
+
+/// Adds the rows of one line, `cols` wide. Answers the place in `line` where each of them starts.
+priv fn set_line(line: [Cell], cols: u64, clock: u64, mut rows: Vec<Row>) -> Vec<u64> {
+    let starts: Vec<u64> = []
+    let from: u64 = 0
+    while from < line.len() || starts.is_empty() {
+        let to = std.num.min(from + cols, line.len())
+        // A wide letter that doesn't fit goes to the next row whole.
+        if to < line.len() && line[to].is_tail() && to > from + 1 { to -= 1 }
+        let row = Row { is_wrapped: to < line.len(), changed: clock }
+        for k in from..to { row.cells.push(line[k]) }
+        rows.push(move row)
+        starts.push(from)
+        from = to
+    }
+    starts
+}
+
+/// The row and the column of place `offset` in a line whose rows start at `row_starts`.
+priv fn point_in_line(starts: [u64], offset: u64) -> Point {
+    let y = starts.len() - 1
+    while y > 0 && starts[y] > offset { y -= 1 }
+    Point { x: offset - starts[y], y }
+}

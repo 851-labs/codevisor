@@ -1,0 +1,225 @@
+/// How toasts look and move. Every place is worked out here from a few springs for each toast, and what lies under a
+/// toast carries it. So a push, a fall and a swipe can overlap, and everything keeps its speed.
+namespace kit
+
+priv const TOAST_WIDTH: f32 = 340.0
+/// Between two of them.
+priv const TOAST_GAP: f32 = SPACE_S
+priv const TOAST_PADDING: f32 = 14.0
+priv const TOAST_RADIUS: f32 = 20.0
+priv const TOAST_SYMBOL_SIZE: f32 = 18.0
+/// The button that closes it.
+priv const TOAST_CLOSE_SIZE: f32 = 20.0
+/// A swipe that ends this far to the right dismisses the toast.
+priv const SWIPE_DISMISS_DISTANCE: f32 = 60.0
+/// How little a swipe to the left moves it, where it can't go.
+priv const SWIPE_RESISTANCE: f32 = 0.18
+/// How far the pointer goes before it is a swipe and not a press.
+priv const SWIPE_THRESHOLD: f32 = 4.0
+/// One comes in and pushes, or goes and lets the others fall.
+priv const TOAST_MOVE: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.42, bounce: 0.16 }, exit: motion.Spring { duration: 0.42, bounce: 0.12 }
+}
+priv const TOAST_FADE: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.25, bounce: 0.0 }, exit: motion.Spring { duration: 0.28, bounce: 0.0 }
+}
+
+/// Where a toast is in this draw, how tall it is and how much of it is there.
+@derive(Copy) struct ToastFrame { x: f32, y: f32, w: f32, h: f32, visibility: f32 }
+
+/// Goes at the end of the window's root, in every draw. Presses beside the toasts go through it.
+pub fn toast_layer<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: ToastState, p: Palette, send: ToastMsg -> Msg) {
+    let layer = v.open_stack(
+        key, ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }
+    )
+    let id = v.scope_id()
+    let (spots, top) = toast_frames(mut v, s, p, send)
+    // One that leaves goes behind the others, which may already be on their way to its place.
+    for leaving in [true, false] {
+        for i in 0..s.entries.len() {
+            let o: view ToastEntry = s.entries[i]
+            if o.is_leaving != leaving || spots[i].visibility <= 0.0 { continue }
+            if s.swipe_offset(o.id) is .Some(_) {
+                // Fingers on the trackpad swipe on where the pointer is, also when the toast is no longer under it.
+                let at = ui.Rect.new(v.width() - SPACE_L - spots[i].w, spots[i].y, spots[i].w + SPACE_L, spots[i].h)
+                let hold = open_place_at(mut v, "under", at.x, at.y)
+                v.rect("hand", ui.Box { w: .Fixed(at.w), h: .Fixed(at.h) })
+                v.decorative()
+                toast_swipe(mut v, s, o.id, send)
+                v.end(move hold)
+            }
+            toast_card(mut v, s, o, spots[i], p, send)
+        }
+    }
+    let shown = std.num.min(s.count(), MAX_VISIBLE_TOASTS)
+    // The text over them stays out of the way of a toast that fades there.
+    let clear: f32 = 1.0
+    for i in 0..s.entries.len() {
+        if s.entries[i].is_leaving { continue }
+        let half = 1.0 - 4.0 * spots[i].visibility * (1.0 - spots[i].visibility)
+        clear *= half * half
+    }
+    hidden_toast_count(mut v, s.count() - shown, top, clear, p)
+    v.end(move layer)
+    let over = shown > 0 && (s.swiped is .Some(_) || v.hover_within(id) || v.focus_within(id))
+    if over != s.is_paused { v.tell(send(.Pause(over))) }
+}
+
+/// The place of each toast, and where the highest one that shows starts.
+priv fn toast_frames<Msg>(
+    mut v: ui.View<Msg>, s: ToastState, p: Palette, send: ToastMsg -> Msg
+) -> (Vec<ToastFrame>, f32) {
+    let vp = ui.Size { w: v.width(), h: v.height() }
+    let w = std.num.min(TOAST_WIDTH, vp.w - SPACE_L * 2.0)
+    let shows = s.visible()
+    let (glide, fade) = (p.scaled_motion(TOAST_MOVE), p.scaled_motion(TOAST_FADE))
+    let spots: Vec<ToastFrame> = []
+    for _ in s.entries { spots.push(ToastFrame { x: 0.0, y: 0.0, w, h: 0.0, visibility: 0.0 }) }
+    // From the newest at the bottom up. `foot` is where the next one ends.
+    let foot = vp.h - SPACE_L
+    let top = foot
+    for n in 0..s.entries.len() {
+        let i = s.entries.len() - 1 - n
+        let o: view ToastEntry = s.entries[i]
+        let post = o.id
+        let came = post <= s.last_appeared
+        // The first draw only sets the springs to their start.
+        if !came && n == 0 { v.tell(send(.Appeared(post))) }
+        // A new text can make it taller while it is here.
+        let h = v.spring("h$post", toast_height(mut v, o.toast, w, p), glide, w)
+        // How far it has come up from under the window's edge, and how much room it takes from those above it.
+        let up = v.spring("up$post", bool_to_f32(came), glide)
+        let room = v.spring("room$post", bool_to_f32(came && !o.is_leaving), glide)
+        let seen = ui.clamp01(v.spring("seen$post", bool_to_f32(came && shows[i]), fade))
+        let hand: Option<f32> = match s.swipe_offset(post) {
+            .Some(x) => .Some(if x < 0.0 { x * SWIPE_RESISTANCE } else { x }), .None => .None
+        }
+        // It leaves over the edge, at the speed of the hand that threw it.
+        let slide = v.spring_held("slide$post", if o.is_leaving { w + SPACE_L * 2.0 } else { 0.0 }, hand, glide, w)
+        spots[i] = ToastFrame {
+            x: vp.w - SPACE_L - w + slide, y: foot - h + (h + TOAST_GAP) * (1.0 - up), w, h, visibility: seen
+        }
+        foot -= (h + TOAST_GAP) * room
+        top -= (h + TOAST_GAP) * room * if o.is_leaving { 1.0 } else { seen }
+        if o.is_leaving && seen <= 0.0 && room == 0.0 { v.tell(send(.Removed(post))) }
+    }
+    (move spots, top)
+}
+
+/// How many wait for room, over the highest one.
+priv fn hidden_toast_count<Msg>(mut v: ui.View<Msg>, n: u64, top: f32, clear: f32, p: Palette) {
+    let seen = ui.clamp01(v.spring("waiting", bool_to_f32(n > 0), p.scaled_motion(TOAST_FADE)))
+    if seen <= 0.0 { return }
+    let look = v.style(ui.Style { font: p.centered(.Subheadline), color: .Some(p.secondary), opacity: seen * clear })
+    let h = p.line_height(.Subheadline)
+    let at = v.open_col("more", ui.Box {
+        h: .Fill, align: .End, pad: ui.Insets { left: 0.0, top: std.num.max(top - h, 0.0), right: SPACE_L, bottom: 0.0 }
+    })
+    v.text_box("words", "${std.num.max(n, 1)} more", .Fixed(
+        std.num.min(TOAST_WIDTH, v.width() - SPACE_L * 2.0)
+    ), .Fixed(h), look)
+    v.end(move at)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ToastKind.symbol_and_color(n: ToastKind, p: Palette) -> (Symbol, ui.Color) {
+    match n {
+        .Info => (.InfoCircle, p.secondary), .Success => (.CheckmarkCircleFill, p.green)
+        .Warning => (.ExclamationmarkTriangleFill, p.orange), .Error => (.XmarkCircleFill, p.red)
+    }
+}
+
+/// What is left for the text between the symbol and the button.
+@budget(max_heap_allocs: 0)
+priv fn toast_text_width(w: f32) -> f32 {
+    w - TOAST_PADDING * 2.0 - TOAST_SYMBOL_SIZE - TOAST_CLOSE_SIZE - SPACE_S * 2.0
+}
+/// How tall a toast `w` wide is, before anything is laid out.
+priv fn toast_height<Msg>(mut v: ui.View<Msg>, t: Toast, w: f32, p: Palette) -> f32 {
+    let room = toast_text_width(w)
+    let h = 1.0 + text_height(mut v, t.text, p.font_with_face(.Body, ui.FACE_MEDIUM), p.line_height(.Body), room)
+    if !t.detail.is_empty() {
+        h += SPACE_XXS + text_height(mut v, t.detail, p.font(.Callout), p.line_height(.Callout), room)
+    }
+    if !t.action.is_empty() { h += SPACE_XXS + SPACE_XS + p.height(.Regular) }
+    std.num.max(h, TOAST_CLOSE_SIZE) + TOAST_PADDING * 2.0
+}
+
+priv fn toast_card<Msg: std.Clone>(
+    mut v: ui.View<Msg>, s: ToastState, o: ToastEntry, at: ToastFrame, p: Palette, send: ToastMsg -> Msg
+) {
+    // A row and a column let it stick out of the window, where a stack would cut it to what fits.
+    let down = v.open_col("toast-${o.id}", ui.Box { h: .Fill, pad: ui.Insets { top: std.num.max(at.y, 0.0) } })
+    let across = v.open_row("across", ui.Box { h: .Hug, pad: ui.Insets { left: std.num.max(at.x, 0.0) } })
+    let look = ui.Style {
+        overlay: true, opacity: at.visibility, radius: p.clamped_radius(TOAST_RADIUS), squircle: true
+    }
+    // With Reduce Motion the springs jump, so the box fades by itself.
+    let fades = if p.reduce_motion { p.motion().fade(look) } else { look }
+    let card = v.open_stack("card", ui.Box { w: .Fixed(at.w), h: .Fixed(at.h), style: v.style(fades) })
+    v.describe_name(o.toast.text)
+    if o.is_leaving { v.decorative() }
+    v.glass("glass", ui.GlassLook { lift: 0.5, ..p.glass(p.clamped_radius(TOAST_RADIUS)) }, .Fill, .Fill)
+    toast_content(mut v, o, at.w, p.on_glass(), send)
+    v.end(move card)
+    if !o.is_leaving {
+        toast_swipe(mut v, s, o.id, send)
+        v.skip_tab()
+        v.keep_focus()
+    }
+    v.end(move across)
+    v.end(move down)
+}
+
+/// Lets the pointer drag the box just closed, and two fingers swipe it.
+priv fn toast_swipe<Msg>(mut v: ui.View<Msg>, s: ToastState, post: u64, send: ToastMsg -> Msg) {
+    let now = s.swipe_offset(post)
+    let let_go: ToastMsg = if (now ?? 0.0) > SWIPE_DISMISS_DISTANCE { .Close(post) } else { .EndSwipe }
+    v.on_drag({ (e: ui.DragEvent) -> Option<Msg> => match e.kind {
+        .Start => .None
+        .Move => if now is .Some(_) || e.strayed >= SWIPE_THRESHOLD {
+            .Some(send(.Swipe { post, x: e.dx }))
+        } else { .None }
+        .End => if now is .Some(_) { .Some(send(let_go)) } else { .None }
+        .Cancel => if now is .Some(_) { .Some(send(.EndSwipe)) } else { .None }
+    } })
+    v.on_input() { move e =>
+        let .Wheel { dx, dy, phase, .. } = e.kind else { return .Pass }
+        let across = now is .Some(_) || std.f32.abs(dx) > std.f32.abs(dy)
+        match phase {
+            .Began | .Changed if across => .Send(send(.Swipe { post, x: (now ?? 0.0) - dx }))
+            .Ended if now is .Some(_) => .Send(send(let_go))
+            .Cancelled if now is .Some(_) => .Send(send(.EndSwipe))
+            _ => .Pass
+        }
+    }
+}
+
+/// What is on the glass.
+priv fn toast_content<Msg: std.Clone>(mut v: ui.View<Msg>, o: ToastEntry, w: f32, p: Palette, send: ToastMsg -> Msg) {
+    let t: view Toast = o.toast
+    let (symbol, ink) = t.kind.symbol_and_color(p)
+    v.row("face", ui.Box { w: .Fixed(w), h: .Hug, gap: SPACE_S, pad: ui.Insets.all(TOAST_PADDING) }) { mut v =>
+        v.system_symbol("symbol", symbol.name(), TOAST_SYMBOL_SIZE, 14.0, 0, .Color { color: ink })
+        v.decorative()
+        let words = ui.Box { w: .Fixed(toast_text_width(w)), h: .Hug, gap: SPACE_XXS, pad: ui.Insets { top: 1.0 } }
+        v.col("words", words) { mut v =>
+            let title = v.style(ui.Style { font: p.font_with_face(.Body, ui.FACE_MEDIUM), color: .Some(p.label) })
+            v.text_box("text", t.text, .Fill, .Hug, title)
+            if !t.detail.is_empty() {
+                let quiet = v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) })
+                v.text_box("detail", t.detail, .Fill, .Hug, quiet)
+            }
+            if !t.action.is_empty() {
+                v.row("action", ui.Box { h: .Hug, pad: ui.Insets { top: SPACE_XS } }) { mut v =>
+                    button(mut v, "act", t.action, Button {}, p, send(.PressAction(o.id)))
+                    v.on_key(.Escape, ui.Mods {}, send(.Close(o.id)))
+                }
+            }
+        }
+        let b = IconButton { role: .Ghost, side: TOAST_CLOSE_SIZE, symbol_size: 10.0 }
+        v.stack("close", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            icon_button(mut v, "button", "Close", .Xmark, b, p, send(.Close(o.id)))
+        }
+    }
+}

@@ -1,0 +1,22 @@
+/// Ranges count UTF-16 units, as AppKit does.
+namespace text
+
+/// A stretch of text in UTF-16 units.
+@derive(Copy, Eq, Show) pub struct Range { pub start: u64, pub length: u64 }
+
+pub fn Range.end(r: Range) -> u64 { r.start + r.length }
+
+/// The UTF-16 length of UTF-8 bytes.
+fn utf16_length(bytes: [u8]) -> u64 {
+    let units: u64 = 0
+    for b in bytes {
+        if b & 0xc0 != 0x80 { units += 1 }
+        if b >= 0xf0 { units += 1 }
+    }
+    units
+}
+
+test "Characters outside the basic plane count twice" {
+    assert utf16_length("a…b") == 3
+    assert utf16_length("🎉x") == 3
+}

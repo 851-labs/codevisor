@@ -1,0 +1,32 @@
+/// Prints ./b help.
+namespace tools.help
+
+/// The part of each line that starts at ./b, and what it does. What isn't in `b` goes to the compiler.
+priv const HELP: str = """
+The code:
+  ./b check [--all|PATH ...]                  type-check the client and the tools, or the engine too
+  ./b test [PATH ...] [--live|--all]          run the tests in a package, a folder or a file, or of everything
+  ./b style                                   the rules for our code, --help lists them
+  ./b tree [FOLDER]                           what each package of the client is
+  ./b speed [--save-baseline]                 how fast and how large the client is, against the baseline
+  ./b upstream status | add | merge           follow the releases of Miso and Blood, see packages/blood/docs/ENGINE.md
+  ./b headers                                 write the headers that C and Metal share with Blood
+  ./b lint, map, show, build                  the compiler's own; the rest is in ./b --help
+
+The client:
+  ./b client [--light|--dark] [...]           build it and open its window
+  ./b client --shot OUT.png                   a picture of its first page, without a window
+  ./b client --script FILE [--bench]          play a script, and report every frame of it
+  ./b drive start [...]                       run it without a window and use it from here: tree, do, shot, film
+  ./b pictures [NAME ...] [--approve]         compare its pages with the approved pictures
+
+packages/blood/docs/TOOLS.md has the rest, and apps/client/AGENTS.md says how to add a feature.
+"""
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        // Whoever closed the other end wants no more of it.
+        std.sys.Stdio.write_out(HELP) ?? ()
+        0
+    }
+}

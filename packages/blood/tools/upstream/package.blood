@@ -1,0 +1,7 @@
+/// Composition: ./b upstream: follows the releases of Miso and Blood in the packages that came from there.
+Package {
+    name: "tools.upstream"
+    entry: "tools.upstream.main"
+    caps: [.Env, .Fs, .Process, .Stdio]
+    deps: [Dep { name: "tools.common", caps: [.Env, .Fs, .Process, .Stdio] }, Dep { name: "tools.regex" }]
+}

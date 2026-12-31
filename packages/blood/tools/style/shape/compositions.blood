@@ -1,0 +1,118 @@
+/// The rule `parts`: what a composition has beside the flows that belong to it, and what its `State` remembers.
+namespace tools.style.shape
+
+priv const MAX_STATE_FIELDS: u64 = 30
+/// With the fields of the structs of the composition that its State holds, which so can't hide any from
+/// MAX_STATE_FIELDS.
+priv const MAX_NESTED_FIELDS: u64 = 60
+priv const MAX_FLOWS: u64 = 3
+/// The files that a composition has beside its flows. The last five are those of a whole app.
+priv const COMPOSITION_FILES: [str; 14] = [
+    "state", "update", "window", "draw", "commands", "menus", "settings", "layout", "main", "args", "ending", "quitting"
+    "pictures", "quit"
+]
+priv const STATE_PATTERN: str = r"(?ms)^pub struct State \{(.*?)^\}"
+
+/// The files of a composition that are neither its own, nor of a part, nor a flow in its place, and a State that has
+/// too much.
+pub fn check_compositions(sources: Map<str, str>, manifests: Map<str, str>) -> Vec<tools.common.Violation> {
+    let (state, field) = (tools.regex.Regex.new(STATE_PATTERN), tools.regex.Regex.new(r"(?m)^    (?:pub |priv )?\w+: "))
+    let out: Vec<tools.common.Violation> = []
+    let files = files_by_package(sources, manifests)
+    for i in 0..manifests.len() {
+        let home = manifests.keys_view()[i]
+        if !in_app(home) || kind(manifests.values_view()[i]) != .Some("Composition") { continue }
+        let allowed = [n.clone() for n in COMPOSITION_FILES]
+        for other in manifests.keys_view() {
+            if other.starts_with("$home/") { allowed.push(text_before(other[home.len() + 1..], "/").replace("-", "_")) }
+        }
+        let codes = [sources.values_view()[at].clone() for at in files.get_cloned(home) ?? []]
+        let flows: Vec<str> = []
+        let held: Vec<str> = []
+        for at in 0..sources.len() {
+            let (folder, name) = split_path(sources.keys_view()[at])
+            if folder != home { continue }
+            if name != "package.blood" && !is_test(name) && !allowed.contains(name.replace(".blood", "")) {
+                flows.push(name.clone())
+            }
+            let code = sources.values_view()[at]
+            let m = state.find(code) ?? continue
+            let fields = m.group(code, 1)
+            let own = field.find_all(fields).len()
+            if own > MAX_STATE_FIELDS { held.push("$home/$name: State has $own fields, more than $MAX_STATE_FIELDS") }
+            let all = own
+            for one in structs_in(fields) { all += fields_of(one, codes) }
+            if all > MAX_NESTED_FIELDS {
+                held.push(
+                    "$home/$name: State holds $all fields with those of its own structs, more than $MAX_NESTED_FIELDS"
+                )
+            }
+        }
+        if flows.len() > MAX_FLOWS {
+            flows.sort()
+            let names = std.text.join(flows, ", ")
+            let says = "$home has ${flows.len()} flows beside its own files: put them in flows/ ($names)"
+            out.push(tools.common.violation(home, says))
+        }
+        for says in held { out.push(tools.common.violation(home, says.clone())) }
+    }
+    out
+}
+/// The structs of the same package that the fields of a State are made of, each once.
+priv fn structs_in(fields: str) -> Vec<str> {
+    let p = tools.regex.Regex.new(r"(?m)^    (?:pub |priv )?\w+: (?:\w+<)*([A-Z]\w+)\b(?!\.)")
+    let out = p.find_groups(fields, 1)
+    out.sort()
+    out.dedup()
+    out
+}
+priv fn fields_of(name: str, codes: [str]) -> u64 {
+    let start = r"(?ms)^(?:@\w+(?:\([^)]*\))? )*(?:pub |priv )?struct "
+    let p = tools.regex.Regex.new("$start$name ${r"\{(.*?)\}$"}")
+    for code in codes {
+        let m = p.find(code) ?? continue
+        let fields = tools.regex.Regex.new(r"//.*").replace(m.group(code, 1).to_owned(), "")
+        return tools.regex.Regex.new(r"(?:^|[,\n])\s*(?:pub |priv )?\w+: ").find_all(fields).len()
+    }
+    0
+}
+/// Lines of a composition that write into the state of a part, which only the part may change: once for each field and
+/// file.
+pub fn check_part_writes(sources: Map<str, str>, manifests: Map<str, str>) -> Vec<tools.common.Violation> {
+    let state = tools.regex.Regex.new(STATE_PATTERN)
+    let field = tools.regex.Regex.new(r"(?m)^    (?:pub |priv )?(\w+): ([\w.]+)\.State\b")
+    let out: Vec<tools.common.Violation> = []
+    let kinds = Map.new<str, str>()
+    for i in 0..manifests.len() {
+        if !in_app(manifests.keys_view()[i]) { continue }
+        let manifest = manifests.values_view()[i]
+        kinds.insert(package_name(manifest), kind(manifest) ?? "")
+    }
+    let files = files_by_package(sources, manifests)
+    for i in 0..manifests.len() {
+        let home = manifests.keys_view()[i]
+        if !in_app(home) || kind(manifests.values_view()[i]) != .Some("Composition") { continue }
+        let mine = package_name(manifests.values_view()[i])
+        let own = files.get_cloned(home) ?? []
+        let all = std.text.join([sources.values_view()[at].clone() for at in own], "\n")
+        let m = state.find(all) ?? continue
+        let fields = m.group(all, 1)
+        for f in field.find_all(fields) {
+            let (name, theirs) = (f.group(fields, 1), f.group(fields, 2))
+            let whose = kinds.get_cloned(theirs) ?? ""
+            if whose.is_empty() { whose = kinds.get_cloned("$mine.$theirs") ?? "" }
+            if whose.is_empty() || whose == "Composition" { continue }
+            let writes = tools.regex.Regex.new("${r"(?<![\w.])s\."}$name${r"\.([\w.]+) [-+*/]?= "}")
+            for at in own {
+                let written = writes.find_groups(sources.values_view()[at], 1)
+                written.sort()
+                written.dedup()
+                for w in written {
+                    let says = "a part changes its own state, so give it a method that says what is meant"
+                    out.push(tools.common.violation(home, "${sources.keys_view()[at]} writes `$name.$w`: $says"))
+                }
+            }
+        }
+    }
+    out
+}

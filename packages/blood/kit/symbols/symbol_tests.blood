@@ -1,0 +1,133 @@
+/// Where symbols are in what the graphics card drew.
+namespace kit
+
+priv const CELL: f32 = 30.0
+priv const CELL_PX: u64 = 60
+priv const COLUMNS: u64 = 16
+/// Nobody sees a seventh of a pixel, and the levels of a color are no finer at a soft edge.
+priv const MAX_ERROR_PX: f32 = 0.15
+
+priv enum NoMsg { Nothing }
+@derive(Copy) priv struct Drawn { size: f32, weight: u8 }
+
+/// Those of buttons that stand alone, and one of each shape. None ends in a tip that is thinner than a pixel, such as
+/// `Pin`: its end can't be measured in the picture.
+priv fn tested_symbols() -> Vec<Symbol> {
+    [
+        .Plus, .Minus, .Xmark, .XmarkCircleFill, .Checkmark, .ChevronRight, .ChevronDown, .ChevronBackward
+        .ChevronForward, .ArrowUp, .ArrowDown, .ArrowClockwise, .ArrowCounterclockwise, .Ellipsis, .Gearshape
+        .Magnifyingglass, .SidebarLeft, .SidebarRight, .SquareAndPencil, .StopFill, .Trash
+        .Folder, .Doc, .Terminal, .Paperclip, .Clock, .BubbleLeft, .Eye, .Bold, .Link
+    ]
+}
+/// The symbols on black, each in the middle of its cell.
+priv fn draw_cells(s: Drawn, mut v: ui.View<NoMsg>) {
+    let back = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 1.0)) })
+    let all = v.open_stack("all", ui.Box { w: .Fill, h: .Fill, style: back })
+    let symbols = tested_symbols()
+    for i in 0..symbols.len() {
+        let r = ui.Rect.new((i % COLUMNS).to_f32() * CELL, (i / COLUMNS).to_f32() * CELL, CELL, CELL)
+        place(mut v, "cell $i", r) { mut v =>
+            draw_symbol(mut v, "s", symbols[i], CELL / 2.0, s.size, s.weight, ui.Color.from_rgb(0xFF_FFFF, 1.0))
+        }
+    }
+    v.end(move all)
+}
+/// The middle between the first and the last ink of a line, where a pixel counts as far as it is covered.
+priv fn ink_middle(line: [f32]) -> f32 {
+    let first = line.find_index({ c => c > 0.02 }) ?? 0
+    let last = first
+    for i in 0..line.len() { if line[i] > 0.02 { last = i } }
+    (first.to_f32() + 1.0 - line[first] + last.to_f32() + line[last]) / 2.0
+}
+priv fn coverage(level: u8) -> f32 { ui.Color.srgb(level, level, level, 1.0).g }
+
+/// What `draw` shows in a dark window of `w` by `h` pixels, two for each point.
+priv fn draw_pixels<S>(s: S, w: u64, h: u64, draw: (S, mut ui.View<NoMsg>) -> ()) -> buf<u8> needs { ui.WindowHost } {
+    let size = ui.Size { w: w.to_f32() / 2.0, h: h.to_f32() / 2.0 }
+    let window = ui.Window.open(
+        size.w, size.h, "test", .Dark, ui.SurfaceMode.Headless { scale: ui.BackingScale.Retina2x }
+    )
+    defer window.close()
+    let scene = ui.Scene.new<NoMsg>(size.w, size.h)
+    let kind = scene.step_host_with(s, mut window, draw)
+    let _ = window.present_offscreen(mut scene, kind, false)
+    let px: buf<u8> = std.buf.filled<u8>(w * h * 4, 0)
+    {
+        let out: [u8] = std.buf.slice_mut<u8>(mut px, 0, w * h * 4)
+        assert window.read_pixels(mut out) == w * h * 4
+    }
+    px
+}
+
+@tag("live") test "every symbol is in the exact middle of its place, at each size and weight" {
+    provide { ui.WindowHost } {
+        let off: Vec<str> = []
+        let symbols = tested_symbols()
+        let w = COLUMNS * CELL_PX
+        let h = (symbols.len() + COLUMNS - 1) / COLUMNS * CELL_PX
+        for look in [
+            Drawn { size: 11.0, weight: ui.SYMBOL_REGULAR }, Drawn { size: 13.0, weight: ui.SYMBOL_REGULAR }
+            Drawn { size: 13.0, weight: ui.SYMBOL_SEMIBOLD }, Drawn { size: 14.0, weight: ui.SYMBOL_REGULAR }
+            Drawn { size: 15.0, weight: ui.SYMBOL_MEDIUM | ui.SYMBOL_LARGE }
+        ] {
+            let px = draw_pixels(look, w, h, draw_cells)
+            for i in 0..symbols.len() {
+                let symbol: view Symbol = symbols[i]
+                let (left, top) = (i % COLUMNS * CELL_PX, i / COLUMNS * CELL_PX)
+                let across: Vec<f32> = Vec.filled(CELL_PX, 0.0)
+                let down: Vec<f32> = Vec.filled(CELL_PX, 0.0)
+                for y in 0..CELL_PX {
+                    for x in 0..CELL_PX {
+                        let c = coverage(px.get(((top + y) * w + left + x) * 4 + 1))
+                        across[x] = std.num.max(across[x], c)
+                        down[y] = std.num.max(down[y], c)
+                    }
+                }
+                let (dx, dy) = (ink_middle(across) - CELL, ink_middle(down) - CELL)
+                if dx.abs() > MAX_ERROR_PX || dy.abs() > MAX_ERROR_PX {
+                    off.push("${symbol.name()} at ${look.size}, weight ${look.weight}: $dx right, $dy down")
+                }
+            }
+        }
+        assert std.text.join(off, "; ") == ""
+    }
+}
+
+priv const ROW_WIDTH: f32 = 200.0
+priv const ROW_WIDTH_PX: u64 = 400
+priv const ROW_HEIGHT_PX: u64 = 62
+
+/// A row of a menu whose title and detail are the same letter, with straight ends.
+priv fn draw_row(_s: Drawn, mut v: ui.View<NoMsg>) {
+    let p = standard_palette(true)
+    let back = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 1.0)) })
+    let all = v.open_stack("all", ui.Box { w: .Fill, h: .Fill, style: back })
+    let row = MenuRow { title: "H", detail: "H", h: ROW_HEIGHT_PX.to_f32() / 2.0 }
+    menu_row(mut v, "row", row, ROW_WIDTH, false, p, .Nothing, .Nothing)
+    v.end(move all)
+}
+/// The middle of the ink between two columns, down from the top.
+priv fn ink_middle_down(px: buf<u8>, from: u64, to: u64) -> f32 {
+    let down: Vec<f32> = Vec.filled(ROW_HEIGHT_PX, 0.0)
+    let back = coverage(px.get(1))
+    for y in 0..ROW_HEIGHT_PX {
+        for x in from..to {
+            let c = coverage(px.get((y * ROW_WIDTH_PX + x) * 4 + 1)) - back
+            down[y] = std.num.max(down[y], c)
+        }
+    }
+    let most: f32 = 0.0
+    for c in down { most = std.num.max(most, c) }
+    ink_middle(down.map { c => c / most })
+}
+
+@tag("live") test "the small text at the end of a row has the same middle as its title" {
+    provide { ui.WindowHost } {
+        let px = draw_pixels(Drawn { size: 0.0, weight: 0 }, ROW_WIDTH_PX, ROW_HEIGHT_PX, draw_row)
+        let (title, detail) = (ink_middle_down(px, 0, 200), ink_middle_down(px, 200, ROW_WIDTH_PX))
+        // Text is on whole points, so half a point is as near as it gets.
+        assert (title - detail).abs() <= 1.0
+        assert title > 20.0 && title < 42.0
+    }
+}

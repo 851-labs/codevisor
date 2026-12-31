@@ -1,0 +1,34 @@
+/// The window every gallery opens.
+namespace dev_tools.window
+
+priv const MIN_SIZE: ui.Size = ui.Size { w: 820.0, h: 550.0 }
+pub const WINDOW_MODE: ui.SurfaceMode = .Standard { unified_toolbar: true, min_w_pt: 820.0, min_h_pt: 550.0 }
+priv const HIDDEN_WINDOW_MODE: ui.SurfaceMode = .Standard {
+    start_hidden: true, unified_toolbar: true, min_w_pt: 820.0, min_h_pt: 550.0
+}
+
+pub fn theme(look: ui.Appearance) -> ui.tokens.Theme { if look is .Light { .Light } else { .Dark } }
+
+/// Opens the window of a gallery where it was, or in the middle of the display as large as `wanted` if that
+/// fits. Gives the size it has.
+pub fn open(title: str, wanted: ui.Size, look: ui.Appearance) -> Option<(ui.Window, ui.Size)> needs { ui.WindowHost } {
+    let sh = ui.Window.open(wanted.w, wanted.h, title, theme(look), HIDDEN_WINDOW_MODE)
+    if !sh.is_open() { return .None }
+    let _ = sh.set_appearance(look)
+    let size = sh.settle_place(title, wanted, MIN_SIZE)
+    sh.set_visible(true)
+    .Some((move sh, size))
+}
+
+/// The window of `--pictures` and `--headless`, which has no screen.
+pub fn open_headless(
+    title: str, size: ui.Size, look: ui.Appearance, scale: ui.BackingScale
+) -> Option<(ui.Window, ui.Size)> needs { ui.WindowHost } {
+    let sh = ui.Window.open(size.w, size.h, title, theme(look), .Headless { scale })
+    if sh.is_open() { .Some((move sh, size)) } else { .None }
+}
+
+/// The same window for `ui.app.Runner`.
+pub fn spec(kind: str, size: ui.Size, look: ui.Appearance) -> ui.app.WindowSpec {
+    ui.app.WindowSpec { size, least: MIN_SIZE, look, kind: kind.clone() }
+}

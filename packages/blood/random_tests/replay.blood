@@ -1,0 +1,7 @@
+namespace random_tests
+
+/// The token of the failure to take again. `b` puts that of MISO_REPLAY here for as long as it runs the tests. In the
+/// environment it would keep Blood from caching a verdict of any random test.
+priv const REPLAY_TOKEN: str = ""
+/// Whoever replays a failure wants to see that it ran, also when all is well. `b` lets it say so meanwhile.
+priv fn report_passed_replay(_name: str) {}

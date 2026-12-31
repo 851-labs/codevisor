@@ -1,0 +1,84 @@
+/// Folders that come in batches, as the results of a search do, and what their rows show.
+namespace kit.tree.folder_batches_tests
+
+priv enum Msg { Tree(kit.tree.Msg) }
+priv struct Page { tree: kit.tree.State, opened: Vec<str> = [] }
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let carry = kit.reorder.DragSession.new()
+        v.scope("files", Msg.Tree) { mut v =>
+            let (p, bars) = (kit.standard_palette(false), kit.scroll.TopBars { height: 40.0 })
+            s.tree.draw_with(kit.tree.default_icons(), carry, p, mut v, 240.0, 200.0, bars)
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        let .Tree(m) = msg.clone()
+        let out = cmds.scope(Msg.Tree) { mut c => s.tree.on(move m, mut c) }
+        if out is .Some(.Opened { id, .. }) { s.opened.push(id) }
+    }
+}
+priv fn folder(name: str, lines: u64) -> kit.tree.FolderContents {
+    kit.tree.FolderContents {
+        folder: kit.tree.Node { detail: "in $name", count: lines, ..kit.tree.Node.folder(name, name) }
+        children: [
+            kit.tree.Node { has_symbol: false, highlight: .Some((0, 4)), ..kit.tree.Node.file("$name $i", "line $i") }
+            for i in 0..lines
+        ]
+    }
+}
+priv fn page() -> kit.testing.TestWindow<Page, Msg> {
+    let tree = kit.tree.State.new(
+        "Results", kit.tree.Options { allows_multiple: false, keeps_order: true, can_rename: false, can_drag: false }
+    )
+    let d = kit.testing.TestWindow.open<Page, Msg>(240.0, 240.0, Page { tree: move tree })
+    d.page.tree.add_folders([folder("z", 3), folder("b", 12)])
+    d.page.tree.add_folders([folder("a", 12)])
+    d.redraw()
+    d
+}
+
+test "Folders come after those before, open, in the order that they are given" {
+    let d = page()
+    let (z, b) = (d.rect_of("z"), d.rect_of("b"))
+    assert z.y < d.rect_of("line 0").y && b.y == z.y + kit.LIST_ROW_HEIGHT * 4.0
+    d.click("line 0")
+    assert d.page.opened == ["z 0"]
+}
+
+test "What is in sight stays where it is when rows come and go above it" {
+    let d = page()
+    assert d.page.tree.select("b 9", d.scene.now_ns)
+    d.advance_ms(800)
+    let before = d.page.tree.top_of_id("b 9", d.scene.now_ns)
+    d.page.tree.replace_folders([folder("0", 7), folder("z", 1), folder("b", 12), folder("a", 2)], d.scene.now_ns)
+    d.redraw()
+    assert before is .Some(_) && d.page.tree.top_of_id("b 9", d.scene.now_ns) == before
+    assert d.page.tree.selected_ids() == ["b 9"]
+    // A folder that was closed stays closed.
+    d.page.tree.set_open("a", false)
+    d.page.tree.replace_folders([folder("b", 12), folder("a", 2)], d.scene.now_ns)
+    d.redraw()
+    assert !d.page.tree.is_open("a") && d.page.tree.is_open("b")
+    assert d.page.tree.top_of_id("b 9", d.scene.now_ns) == before
+}
+
+test "An empty tree starts at the top again" {
+    let d = page()
+    assert d.page.tree.select("a 9", d.scene.now_ns)
+    d.advance_ms(800)
+    d.page.tree.clear()
+    d.page.tree.add_folders([folder("q", 12)])
+    d.redraw()
+    assert d.page.tree.selected_ids().is_empty() && d.page.tree.top_of_id("q", d.scene.now_ns) == .Some(kit.SPACE_XS)
+}
+test "When nothing in sight is left, the nearest row above it is at the top" {
+    let d = page()
+    assert d.page.tree.select("a 11", d.scene.now_ns)
+    d.advance_ms(800)
+    d.page.tree.replace_folders([folder("z", 3), folder("q", 12)], d.scene.now_ns)
+    d.redraw()
+    assert (d.page.tree.top_of_id("z 2", d.scene.now_ns) ?? -99.0) == 0.0
+    d.page.tree.replace_folders([folder("x", 12)], d.scene.now_ns)
+    d.redraw()
+    assert d.page.tree.top_of_id("x", d.scene.now_ns) == .Some(kit.SPACE_XS)
+}

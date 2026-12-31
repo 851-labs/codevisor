@@ -1,0 +1,111 @@
+namespace tools.drive
+
+/// Where the running clients are, and whose this is. Each has a lock, a socket, notes and a log there.
+struct DriveFolder { folder: str, root: str }
+
+/// What `start` writes about an app. `root` is the checkout that it came from.
+@derive(std.Json) struct RunningAppFile { root: str = "", arguments: Vec<str> = [], started: i64 = 0 }
+struct RunningApp { name: str, notes: RunningAppFile }
+
+fn DriveFolder.new() -> DriveFolder needs { std.sys.Env, std.sys.Fs } {
+    let root = tools.common.root()
+    // With another path for the same checkout only `list` says more than it has to.
+    let root = std.sys.Fs.resolve(root) ?? root
+    let temporary = std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"
+    DriveFolder { folder: std.path.join(temporary, "miso-drive"), root }
+}
+fn DriveFolder.file(p: DriveFolder, name: str, end: str) -> str { "${p.folder}/$name.$end" }
+
+/// The process that holds the name. A lock goes with its process, whatever happens to that.
+fn DriveFolder.running_pid(p: DriveFolder, name: str) -> Option<u64> needs { std.sys.Fs } {
+    let path = p.file(name, "lock")
+    // Without a lock nothing runs.
+    let lock = std.sys.Fs.open(path, .Read) ?? return .None
+    defer std.sys.Fs.close_quiet(move lock)
+    if (try std.sys.Fs.lock(lock, .SharedNonBlocking)) is .Ok(_) { return .None }
+    let pid = std.num.parse_u64((tools.common.read_text(path) ?? return .None).trim()) ?? return .None
+    if pid == 0 { .None } else { .Some(pid) }
+}
+fn DriveFolder.remove_files(p: DriveFolder, name: str) needs { std.sys.Fs } {
+    for end in ["sock", "lock", "json"] {
+        // What isn't there needs no removing.
+        let _ = try std.sys.Fs.remove(p.file(name, end))
+    }
+}
+/// The apps that drive started and that still run. The files of the others go.
+fn DriveFolder.running(p: DriveFolder) -> Vec<RunningApp> needs { std.sys.Fs } {
+    // Without the folder nothing runs.
+    let files = [e.name.clone() for e in std.sys.Fs.list(p.folder) ?? [] if e.name.ends_with(".json")]
+    files.sort()
+    let out: Vec<RunningApp> = []
+    for file in files {
+        let name = file[0..file.len() - ".json".len()].clone()
+        if p.running_pid(name) is .None {
+            p.remove_files(name)
+            continue
+        }
+        let text = tools.common.read_text(p.file(name, "json")) ?? ""
+        // Then somebody else started it, and it only has a name.
+        let notes = std.json.decode<RunningAppFile>(text) ?? RunningAppFile {}
+        out.push(RunningApp { name, notes })
+    }
+    out
+}
+fn DriveFolder.own_apps(p: DriveFolder) -> Vec<str> needs { std.sys.Fs } {
+    [a.name.clone() for a in p.running() if a.notes.root == p.root]
+}
+/// The app that a command means.
+fn DriveFolder.choose_app(p: DriveFolder, name: Option<str>) -> str needs { std.sys.Fs } fails { DriveError } {
+    if name is .Some(n) {
+        if p.running_pid(n) is .None { fail DriveError { reason: "no app called $n is running" } }
+        return n.clone()
+    }
+    let names = p.own_apps()
+    if names.is_empty() { fail DriveError { reason: "no app is running, see start" } }
+    if names.len() > 1 { fail DriveError { reason: "say which one with --name: ${std.text.join(names, ", ")}" } }
+    names[0].clone()
+}
+
+/// Files as `start` leaves them, and the lock of an app that runs.
+priv fn DriveFolder.write_app(p: DriveFolder, name: str, root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(p.file(name, "json"), std.json.encode(RunningAppFile { root: root.clone() }))?
+    std.sys.write_text(p.file(name, "lock"), "42\n")?
+}
+priv fn DriveFolder.lock(p: DriveFolder, name: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lock = std.sys.Fs.open(p.file(name, "lock"), .ReadWrite)?
+    errdefer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+    lock
+}
+@tag("live") test "an app is alive while its process holds the lock, and the files of others go" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("drive")?
+        defer std.r#test.TempDir.close(move t)?
+        let p = DriveFolder { folder: t.path(), root: "/here" }
+        p.write_app("a", "/here")?
+        p.write_app("b", "/there")?
+        p.write_app("gone", "/here")?
+        let a = p.lock("a")?
+        defer std.sys.Fs.close_quiet(move a)
+        let b = p.lock("b")?
+        defer std.sys.Fs.close_quiet(move b)
+        assert p.running_pid("a") == .Some(42)
+        assert p.running_pid("gone") == .None && p.running_pid("never") == .None
+        assert [r.name.clone() for r in p.running()] == ["a", "b"]
+        assert !std.sys.Fs.exists(p.file("gone", "json"))?
+        assert p.choose_app(.None)? == "a"
+    }
+}
+@tag("live") test "without a name only an app of this checkout is meant" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("drive")?
+        defer std.r#test.TempDir.close(move t)?
+        let p = DriveFolder { folder: t.path(), root: "/here" }
+        p.write_app("b", "/there")?
+        let b = p.lock("b")?
+        defer std.sys.Fs.close_quiet(move b)
+        assert (try p.choose_app(.None)) is .Err(e) && e.reason == "no app is running, see start"
+        assert p.choose_app(.Some("b"))? == "b"
+        assert (try p.choose_app(.Some("a"))) is .Err(_)
+    }
+}

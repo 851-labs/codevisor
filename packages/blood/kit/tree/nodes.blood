@@ -1,0 +1,435 @@
+/// The files and folders of a tree, and which of them show. It holds what the owner gave it, in one flat store:
+/// a node is a number there, and keeps it while it exists. Nothing here draws.
+namespace kit.tree
+
+/// Something that sits in a folder, as the owner tells it.
+pub struct Node {
+    /// Stays the same while the node exists. For files that is their path.
+    pub id: str
+    pub name: str
+    pub is_folder: bool = false
+    pub status: FileStatus = .None
+    /// Something in this folder changed, also when the tree doesn't know it: it is gone, or nobody opened the folder.
+    pub has_changes: bool = false
+    /// In place of the symbol that its name gives it.
+    pub symbol: kit.Symbol = .None
+    /// Without one the name starts where the arrow of a folder would be, for a line of text in a file.
+    pub has_symbol: bool = true
+    /// The bytes of the name that stand out, such as what was searched for. What comes before them is cut before they
+    /// are.
+    pub highlight: Option<(u64, u64)> = .None
+    /// Quiet words after the name, such as the folder that a file is in.
+    pub detail: str = ""
+    /// A number at the end of the row, such as how much was found in a file. 0 shows none.
+    pub count: u64 = 0
+}
+/// Its symbol comes from its name. `status` and `symbol` can be set after it.
+pub fn Node.file(id: str, name: str) -> Node { Node { id: id.clone(), name: name.clone() } }
+/// A closed one. The tree asks for what is in it when it is opened, with `Out.Load`.
+pub fn Node.folder(id: str, name: str) -> Node { Node { id: id.clone(), name: name.clone(), is_folder: true } }
+
+/// What an icon in the tree stands for.
+@derive(Copy, Eq, Show, std.Variants) pub enum Kind { File, Folder, OpenFolder }
+
+/// What happened to a file. A folder shows that something in it changed.
+@derive(Copy, Eq, std.Variants) pub enum FileStatus { None, Added, Modified, Renamed, Deleted, Conflict, Ignored }
+/// The letter at the end of the row, as Git and editors have it.
+fn FileStatus.letter(m: FileStatus) -> view str {
+    match m {
+        .None | .Ignored => "", .Added => "U", .Modified => "M", .Renamed => "R", .Deleted => "D", .Conflict => "!"
+    }
+}
+fn FileStatus.label(m: FileStatus) -> view str {
+    match m {
+        .None => "", .Added => "New", .Modified => "Changed", .Renamed => "Renamed", .Deleted => "Deleted"
+        .Conflict => "In conflict", .Ignored => "Ignored"
+    }
+}
+fn FileStatus.is_change(m: FileStatus) -> bool {
+    match m { .None | .Ignored => false, .Added | .Modified | .Renamed | .Deleted | .Conflict => true }
+}
+
+/// What a folder holds: nobody asked, the owner was asked, or it is here.
+@derive(Copy, Eq) enum LoadState { NotLoaded, Loading { at: u64 }, Loaded }
+
+struct NodeEntry {
+    node: Node
+    /// `ROOT` for the top level, and for a place that is free.
+    parent: u64
+    children: Vec<u64> = []
+    is_open: bool = false
+    load_state: LoadState = .NotLoaded
+    /// Marked nodes below it.
+    changed_count: u64 = 0
+    /// Where it shows, or `HIDDEN`.
+    row: u64 = HIDDEN
+    is_live: bool = true
+    /// Tells it from whatever had its place before.
+    generation: u64 = 0
+}
+/// Whether a folder shows that something in it changed.
+fn NodeEntry.shows_changes(e: NodeEntry) -> bool { e.node.is_folder && (e.node.has_changes || e.changed_count > 0) }
+/// A node for a message, which can arrive after the node is gone and its place has another.
+@derive(Copy, Eq) struct NodeRef { node: u64, generation: u64 }
+const ROOT: u64 = 0
+priv const HIDDEN: u64 = 0xFFFF_FFFF
+/// Stands for something new that has no name yet.
+const NEW_NODE: u64 = HIDDEN
+
+/// A row: a node, and how deep it is. Folders that hold nothing but one folder share its row, so `top` is where
+/// the row's name begins and `node` what it stands for.
+@derive(Copy, Eq) struct TreeRow { node: u64, top: u64, depth: u64 }
+
+struct NodeStore {
+    /// The first is the root, which doesn't show.
+    entries: Vec<NodeEntry>
+    free: Vec<u64> = []
+    /// Places of nodes that went. They are free once nothing stands for the old nodes: see `NodeStore.free_removed`.
+    removed: Vec<u64> = []
+    next_generation: u64 = 0
+    index_by_id: std.BTreeMap<str, u64> = std.BTreeMap.new<str, u64>()
+    rows: Vec<TreeRow> = []
+    /// A chain of folders shows as one row, "a/b/c".
+    compacts_folders: bool = false
+    /// Nodes stay in the order in which the owner gives them.
+    keeps_order: bool = false
+    /// The folder where a row waits for the name of something new.
+    new_item_folder: Option<u64> = .None
+}
+
+/// The store of an empty tree. With `compacts_folders`, folders that hold nothing but a folder share a row.
+pub fn NodeStore.new(joins: bool) -> NodeStore {
+    let root = NodeEntry { node: Node.folder("", ""), parent: ROOT, is_open: true }
+    NodeStore { entries: [move root], compacts_folders: joins }
+}
+fn NodeStore.find(s: NodeStore, id: str) -> Option<u64> { s.index_by_id.get_cloned(id) }
+fn NodeStore.ref(s: NodeStore, node: u64) -> NodeRef { NodeRef { node, generation: s.entries[node].generation } }
+fn NodeStore.at(s: NodeStore, r: NodeRef) -> Option<u64> {
+    if s.entries[r.node].is_live && s.entries[r.node].generation == r.generation { .Some(r.node) } else { .None }
+}
+/// Rows, choices and names were compared with what there was before, so old places can be used again.
+fn NodeStore.free_removed(mut s: NodeStore) { s.free.append_copy(std.mem.take(mut s.removed)) }
+fn NodeStore.count(s: NodeStore) -> u64 { s.index_by_id.len() }
+
+/// Gives a folder what is in it. What was there and still is stays open and keeps what it holds.
+fn NodeStore.set_children(mut s: NodeStore, parent: u64, move nodes: Vec<Node>) {
+    let old = std.mem.take(mut s.entries[parent].children)
+    let kept = std.Set.with_capacity<u64>(nodes.len())
+    let children = Vec.with_capacity<u64>(nodes.len())
+    for n in move nodes {
+        let was = s.find(n.id)
+        if was is .Some(i) && !kept.contains(i) && s.entries[i].parent == parent
+            && s.entries[i].node.is_folder == n.is_folder {
+            s.set_status(i, n.status)
+            s.entries[i].node = move n
+            let _ = kept.insert(i)
+            children.push(i)
+            continue
+        }
+        if was is .Some(i) {
+            // An id that comes a second time would make two rows of one thing, and a folder can't be in itself.
+            if kept.contains(i) || s.contains(i, parent) { continue }
+            // It was a file and is a folder now, or it was somewhere else.
+            if s.entries[i].parent == parent {
+                old.retain({ k => k != i })
+                s.drop(i)
+            } else { s.remove([i]) }
+        }
+        let i = s.add(parent, move n)
+        let _ = kept.insert(i)
+        children.push(i)
+    }
+    for i in old { if !kept.contains(i) { s.drop(i) } }
+    s.sort(mut children)
+    s.entries[parent].children = move children
+    s.entries[parent].load_state = .Loaded
+}
+/// Puts one more node into a folder. One that is in the tree already stays where it is.
+fn NodeStore.insert(mut s: NodeStore, parent: u64, move n: Node) {
+    if s.find(n.id) is .Some(_) { return }
+    let i = s.add(parent, move n)
+    let children = std.mem.take(mut s.entries[parent].children)
+    children.push(i)
+    s.sort(mut children)
+    s.entries[parent].children = move children
+}
+priv fn NodeStore.add(mut s: NodeStore, parent: u64, move n: Node) -> u64 {
+    let id = n.id.clone()
+    let mark = n.status
+    n.status = .None
+    s.next_generation += 1
+    let e = NodeEntry { node: move n, parent, generation: s.next_generation }
+    let i = match s.free.try_pop() {
+        .Some(i) => {
+            s.entries[i] = move e
+            i
+        }
+        .None => {
+            s.entries.push(move e)
+            s.entries.len() - 1
+        }
+    }
+    s.index_by_id.insert(move id, i)
+    s.set_status(i, mark)
+    i
+}
+/// Forgets a node and what is below it. Its parent forgets it by itself.
+priv fn NodeStore.drop(mut s: NodeStore, node: u64) {
+    s.set_status(node, .None)
+    let left: Vec<u64> = [node]
+    let up = s.entries[node].changed_count
+    s.update_changed_count(s.entries[node].parent, 0, up)
+    while left.try_pop() is .Some(i) {
+        left.append_copy(s.entries[i].children)
+        let _ = s.index_by_id.remove(s.entries[i].node.id)
+        s.entries[i] = NodeEntry { node: Node.file("", ""), parent: ROOT, is_live: false }
+        s.removed.push(i)
+    }
+}
+/// Takes nodes out, with what is in them.
+fn NodeStore.remove(mut s: NodeStore, nodes: [u64]) {
+    let gone: Set<u64> = Set.new()
+    let each = [node for node in nodes if node != ROOT && gone.insert(node)]
+    // What is in another one goes with it.
+    let tops = [node for node in each if !s.is_below(node, gone)]
+    s.take_out(tops, gone)
+    for node in tops { s.drop(node) }
+}
+priv fn NodeStore.is_below(s: NodeStore, node: u64, folders: Set<u64>) -> bool {
+    let i = s.entries[node].parent
+    while i != ROOT {
+        if folders.contains(i) { return true }
+        i = s.entries[i].parent
+    }
+    false
+}
+/// Puts nodes into another folder. They stay what they are, and open.
+fn NodeStore.move_to(mut s: NodeStore, nodes: [u64], to: u64) {
+    let come: Vec<u64> = []
+    let gone: Set<u64> = Set.new()
+    for node in nodes {
+        if node == ROOT || s.entries[node].parent == to || s.contains(node, to) { continue }
+        if gone.insert(node) { come.push(node) }
+    }
+    if come.is_empty() { return }
+    s.take_out(come, gone)
+    let children = std.mem.take(mut s.entries[to].children)
+    for node in come {
+        let marks = s.entries[node].changed_count + if s.entries[node].node.status.is_change() { 1 } else { 0 }
+        let from = s.entries[node].parent
+        s.update_changed_count(from, 0, marks)
+        s.update_changed_count(to, marks, 0)
+        s.entries[node].parent = to
+        children.push(node)
+    }
+    s.sort(mut children)
+    s.entries[to].children = move children
+}
+/// The folders of `nodes`, which are all in `closing_rows`, forget them. Each is gone through once, however many it
+/// loses.
+priv fn NodeStore.take_out(mut s: NodeStore, nodes: [u64], gone: Set<u64>) {
+    let folders: Set<u64> = Set.new()
+    for node in nodes {
+        let from = s.entries[node].parent
+        if folders.insert(from) { s.entries[from].children.retain({ k => !gone.contains(k) }) }
+    }
+}
+/// Whether `node` is `other` or a folder that `other` is in.
+fn NodeStore.contains(s: NodeStore, node: u64, other: u64) -> bool {
+    let i = other
+    while i != ROOT {
+        if i == node { return true }
+        i = s.entries[i].parent
+    }
+    node == ROOT
+}
+
+fn NodeStore.set_status(mut s: NodeStore, node: u64, mark: FileStatus) {
+    let was = s.entries[node].node.status
+    s.entries[node].node.status = mark
+    if was.is_change() == mark.is_change() { return }
+    s.update_changed_count(
+        s.entries[node].parent, if mark.is_change() { 1 } else { 0 }, if mark.is_change() { 0 } else { 1 }
+    )
+}
+/// Tells every folder from `node` up that so many changed files came and went.
+priv fn NodeStore.update_changed_count(mut s: NodeStore, node: u64, more: u64, less: u64) {
+    if more == less { return }
+    let i = node
+    loop {
+        s.entries[i].changed_count = s.entries[i].changed_count + more - less
+        if i == ROOT { break }
+        i = s.entries[i].parent
+    }
+}
+
+priv fn NodeStore.sort(s: NodeStore, mut children: Vec<u64>) {
+    if s.keeps_order { return }
+    let all: view Vec<NodeEntry> = s.entries
+    children.sort_by({ a, b => compare_nodes(all[a].node, all[b].node) })
+}
+/// Puts them in the order of the tree.
+pub fn sort_nodes(mut nodes: Vec<Node>) { nodes.sort_by({ a, b => compare_nodes(a, b) }) }
+/// Folders first, and names as people sort them.
+priv fn compare_nodes(a: Node, b: Node) -> std.Ordering {
+    if a.is_folder != b.is_folder { return if a.is_folder { .Less } else { .Greater } }
+    compare_names(a.name, b.name)
+}
+/// `file2` before `file10`, and `Makefile` between `lib` and `node`.
+pub fn compare_names(a: str, b: str) -> std.Ordering {
+    let i: u64 = 0
+    let k: u64 = 0
+    while i < a.len() && k < b.len() {
+        let x = std.text.ascii_lower(a.byte(i))
+        let y = std.text.ascii_lower(b.byte(k))
+        if std.text.is_ascii_digit(x) && std.text.is_ascii_digit(y) {
+            let (from, end) = digits(a, i)
+            let (other, stop) = digits(b, k)
+            let long = (end - from).cmp(stop - other)
+            if long != .Equal { return long }
+            for n in 0..end - from {
+                let same = a.byte(from + n).cmp(b.byte(other + n))
+                if same != .Equal { return same }
+            }
+            i = end
+            k = stop
+            continue
+        }
+        if x != y { return x.cmp(y) }
+        i += 1
+        k += 1
+    }
+    let rest = (a.len() - i).cmp(b.len() - k)
+    if rest == .Equal { a.cmp(b) } else { rest }
+}
+/// The digits of the number at `at`, without zeros in front.
+priv fn digits(s: str, at: u64) -> (u64, u64) {
+    let from = std.text.skip_bytes(s, at, { c => c == '0' })
+    (from, std.text.skip_bytes(s, from, { c => std.text.is_ascii_digit(c) }))
+}
+
+/// Works out the rows again. Call it after anything that opens, closes, comes or goes.
+fn NodeStore.update_rows(mut s: NodeStore) {
+    for l in s.rows { if l.node != NEW_NODE { s.entries[l.node].row = HIDDEN } }
+    let lines = std.mem.take(mut s.rows)
+    lines.truncate(0)
+    // Folders whose children are being gone through: the folder, the next child, and how deep that is.
+    let way: Vec<(u64, u64)> = [(ROOT, 0)]
+    let drafted = false
+    while !way.is_empty() {
+        let depth = way.len() - 1
+        let (folder, next) = way[depth]
+        if next == 0 && s.new_item_folder == .Some(folder) && !drafted {
+            drafted = true
+            lines.push(TreeRow { node: NEW_NODE, top: NEW_NODE, depth })
+        }
+        if next >= s.entries[folder].children.len() {
+            way.truncate(depth)
+            continue
+        }
+        way[depth] = (folder, next + 1)
+        let top = s.entries[folder].children[next]
+        let node = s.end_of_chain(top)
+        s.entries[node].row = lines.len()
+        lines.push(TreeRow { node, top, depth })
+        if s.entries[node].is_open { way.push((node, 0)) }
+    }
+    s.rows = move lines
+}
+/// The last of the folders that share a row with `top`.
+fn NodeStore.end_of_chain(s: NodeStore, top: u64) -> u64 {
+    let i = top
+    if !s.compacts_folders { return i }
+    // The row for something new comes right below its folder, so that one ends the chain.
+    while s.new_item_folder != .Some(i) && s.entries[i].node.is_folder && s.entries[i].children.len() == 1
+        && s.entries[s.entries[i].children[0]].node.is_folder {
+        i = s.entries[i].children[0]
+    }
+    i
+}
+/// The row where `node` shows. In a chain of folders that is the row of the chain.
+fn NodeStore.row_of(s: NodeStore, node: u64) -> Option<u64> {
+    if node == NEW_NODE { return s.rows.find_index({ l => l.node == NEW_NODE }) }
+    let i = node
+    loop {
+        if s.entries[i].row != HIDDEN { return .Some(s.entries[i].row) }
+        if !s.compacts_folders || s.entries[i].children.len() != 1 || !s.entries[
+            s.entries[i].children[0]
+        ].node.is_folder { return .None }
+        i = s.entries[i].children[0]
+    }
+}
+/// The row of `node`, or of the closest folder around it that shows.
+fn NodeStore.visible_row_near(s: NodeStore, node: u64) -> Option<u64> {
+    let i = node
+    while i != ROOT {
+        if s.row_of(i) is .Some(r) { return .Some(r) }
+        i = s.entries[i].parent
+    }
+    .None
+}
+/// The row of the folder that a row is in.
+fn NodeStore.parent_row(s: NodeStore, row: u64) -> Option<u64> { s.visible_row_near(s.folder_of(row)) }
+/// The folder that a row is in.
+fn NodeStore.folder_of(s: NodeStore, row: u64) -> u64 {
+    let top = s.rows[row].top
+    if top == NEW_NODE { s.new_item_folder ?? ROOT } else { s.entries[top].parent }
+}
+/// The rows below a row, as `(first, end)`.
+fn NodeStore.below(s: NodeStore, row: u64) -> (u64, u64) {
+    let end = row + 1
+    while end < s.rows.len() && s.rows[end].depth > s.rows[row].depth { end += 1 }
+    (row + 1, end)
+}
+/// What a row says: the name, or those of a chain.
+pub fn NodeStore.name(s: NodeStore, l: TreeRow) -> str {
+    let out = s.entries[l.top].node.name.clone()
+    let i = l.top
+    while i != l.node {
+        i = s.entries[i].children[0]
+        out.push("/")
+        out.push(s.entries[i].node.name)
+    }
+    out
+}
+/// Opens every folder around `node`.
+fn NodeStore.reveal(mut s: NodeStore, node: u64) {
+    let i = s.entries[node].parent
+    while i != ROOT {
+        s.entries[i].is_open = true
+        i = s.entries[i].parent
+    }
+}
+/// Opens or closes a folder and every folder in it whose content is here.
+fn NodeStore.open_all(mut s: NodeStore, node: u64, open: bool) {
+    let left: Vec<u64> = [node]
+    while left.try_pop() is .Some(i) {
+        if !s.entries[i].node.is_folder { continue }
+        if i != ROOT && (i == node || !open || s.entries[i].load_state is .Loaded) { s.entries[i].is_open = open }
+        left.append_copy(s.entries[i].children)
+    }
+}
+/// Other ids for a node and what is below it.
+fn NodeStore.change_ids(mut s: NodeStore, node: u64, ids: str -> str) {
+    let all: Vec<u64> = []
+    let left: Vec<u64> = [node]
+    while left.try_pop() is .Some(i) {
+        all.push(i)
+        left.append_copy(s.entries[i].children)
+    }
+    for i in all { let _ = s.index_by_id.remove(s.entries[i].node.id) }
+    for i in all {
+        let id = ids(s.entries[i].node.id)
+        // The owner said so of the one here, so another one is out of date. It can't be a folder around it.
+        if s.index_by_id.get_cloned(id) is .Some(old) && !s.contains(old, node) { s.remove([old]) }
+        s.entries[i].node.id = id.clone()
+        s.index_by_id.insert(move id, i)
+    }
+}
+fn NodeStore.rename(mut s: NodeStore, node: u64, name: str) {
+    s.entries[node].node.name = name.clone()
+    let parent = s.entries[node].parent
+    let children = std.mem.take(mut s.entries[parent].children)
+    s.sort(mut children)
+    s.entries[parent].children = move children
+}

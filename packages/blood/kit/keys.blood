@@ -1,0 +1,179 @@
+/// Keys as a person presses them, one at a time or in a sequence, and how they are written: "⌘K ⌘S" to read, and
+/// "cmd+k cmd+s" to save.
+namespace kit
+
+/// A key with its modifiers.
+@derive(Copy, Eq, Show) pub struct Chord { pub key: ui.KeyIn, pub mods: ui.Mods = ui.Mods {} }
+
+/// A press in the one form that names it: a letter is small, with Shift beside it, and a sign such as "%" has its
+/// Shift in it.
+fn Chord.normalized(key: ui.KeyIn, mods: ui.Mods) -> Chord {
+    let .Char { ch } = key else { return Chord { key, mods } }
+    if ch == ' ' { return Chord { key: .Space, mods } }
+    if ch >= 'A' && ch <= 'Z' {
+        return Chord { key: .Char { ch: ch - 'A' + 'a' }, mods: ui.Mods { shift: true, ..mods } }
+    }
+    if is_letter(ch) || mods.cmd || mods.ctrl || mods.opt { return Chord { key, mods } }
+    Chord { key, mods: ui.Mods {} }
+}
+priv fn is_letter(ch: u32) -> bool { ch >= 'a' && ch <= 'z' || ch >= 0xDF }
+
+/// As macOS writes it, such as "⇧⌘D".
+pub fn Chord.label(c: Chord) -> str { "${mods_label(c.mods)}${key_label(c.key)}" }
+/// For a menu.
+pub fn Chord.to_menu_keys(c: Chord) -> ui.KeyChord { ui.keys(c.key, c.mods) }
+/// Whether an app can have it: with ⌘ or ⌃, or a function key. The rest is for typing and moving around.
+fn Chord.is_shortcut(c: Chord) -> bool {
+    match c.key {
+        .Hotkey { .. } | .Command { .. } => false
+        .F { .. } => true
+        _ => c.mods.cmd || c.mods.ctrl
+    }
+}
+/// How a window may hear of the press: a sign with Shift or without, and a capital letter as such.
+fn Chord.equivalent_presses(c: Chord) -> [(ui.KeyIn, ui.Mods); 3] {
+    let same = (c.key, c.mods)
+    let .Char { ch } = c.key else { return [same, same, same] }
+    if c.mods.cmd || c.mods.ctrl || c.mods.opt { return [same, same, same] }
+    if !is_letter(ch) { return [same, (c.key, ui.Mods { shift: true }), same] }
+    if !c.mods.shift || ch > 'z' { return [same, same, same] }
+    let capital = ui.KeyIn.Char { ch: ch - 'a' + 'A' }
+    [same, (capital, c.mods), (capital, ui.Mods {})]
+}
+
+/// In Apple's order: "⌃⌥⇧⌘".
+fn mods_label(m: ui.Mods) -> str {
+    let out = ""
+    if m.ctrl { out.push("⌃") }
+    if m.opt { out.push("⌥") }
+    if m.shift { out.push("⇧") }
+    if m.cmd { out.push("⌘") }
+    out
+}
+priv fn key_label(key: ui.KeyIn) -> str {
+    match key {
+        .Char { ch } => std.text.from_scalar(if ch >= 'a' && ch <= 'z' { ch - 'a' + 'A' } else { ch })
+        .Enter => "↩", .Tab => "Tab", .Escape => "Esc", .Space => "Space", .Backspace => "⌫", .Delete => "⌦"
+        .Up => "↑", .Down => "↓", .Left => "←", .Right => "→"
+        .Home => "↖", .End => "↘", .PageUp => "⇞", .PageDown => "⇟", .Insert => "Insert"
+        .F { n } => "F$n", .Hotkey { .. } | .Command { .. } => ""
+    }
+}
+
+/// What it is saved as, such as "cmd+shift+d".
+pub fn Chord.to_config(c: Chord) -> str {
+    let out = ""
+    if c.mods.ctrl { out.push("ctrl+") }
+    if c.mods.opt { out.push("opt+") }
+    if c.mods.shift { out.push("shift+") }
+    if c.mods.cmd { out.push("cmd+") }
+    out.push(key_name(c.key))
+    out
+}
+priv const KEY_NAMES: [(str, ui.KeyIn); 15] = [
+    ("enter", .Enter), ("tab", .Tab), ("escape", .Escape), ("space", .Space), ("backspace", .Backspace)
+    ("delete", .Delete), ("up", .Up), ("down", .Down), ("left", .Left), ("right", .Right), ("home", .Home)
+    ("end", .End), ("pageup", .PageUp), ("pagedown", .PageDown), ("insert", .Insert)
+]
+priv fn key_name(key: ui.KeyIn) -> str {
+    match key {
+        .Char { ch } => std.text.from_scalar(ch), .F { n } => "f$n"
+        _ => {
+            for (name, one) in KEY_NAMES { if one == key { return name.clone() } }
+            ""
+        }
+    }
+}
+priv fn key_from_name(name: str) -> Option<ui.KeyIn> {
+    for (one, key) in KEY_NAMES { if one == name { return .Some(key) } }
+    for n in 1u8..13 { if "f$n" == name { return .Some(.F { n }) } }
+    let found: Option<ui.KeyIn> = .None
+    for ch in name.chars() {
+        if found is .Some(_) { return .None }
+        found = .Some(.Char { ch })
+    }
+    found
+}
+
+/// Reads what `Chord.to_config` writes, with the modifiers in any order.
+pub fn Chord.parse(text: str) -> Option<Chord> {
+    let mods = ui.Mods {}
+    let rest: view str = text
+    loop {
+        if rest.starts_with("cmd+") {
+            mods.cmd = true
+            rest = rest[4..]
+        } else if rest.starts_with("ctrl+") {
+            mods.ctrl = true
+            rest = rest[5..]
+        } else if rest.starts_with("opt+") {
+            mods.opt = true
+            rest = rest[4..]
+        } else if rest.starts_with("shift+") {
+            mods.shift = true
+            rest = rest[6..]
+        } else { break }
+    }
+    .Some(Chord.normalized(key_from_name(rest)?, mods))
+}
+
+/// Keys as `Chord.to_config` writes them, in signs for a sentence or a menu: "⌘↩" for "cmd+enter".
+pub fn key_symbols(text: str) -> str { match Shortcut.parse(text) { .Some(keys) => keys.label(), .None => "" } }
+
+/// One chord, or several to press one after the other.
+@derive(Eq, Show) pub struct Shortcut { priv all: Vec<Chord> }
+pub fn Shortcut.new(all: [Chord]) -> Shortcut { Shortcut { all: [Chord.normalized(c.key, c.mods) for c in all] } }
+/// One after the other, for a control that draws each in a box of its own.
+pub fn Shortcut.chords(k: Shortcut) -> [Chord] { k.all.view_of() }
+/// Whether there is more than one to press. A menu of macOS can't show those.
+pub fn Shortcut.is_sequence(k: Shortcut) -> bool { k.all.len() > 1 }
+/// Whether they are `typed`, or go on from there.
+fn Shortcut.begins_with(k: Shortcut, typed: [Chord]) -> bool {
+    if typed.len > k.all.len() { return false }
+    for i in 0..typed.len { if k.all[i] != typed[i] { return false } }
+    true
+}
+
+/// To read, such as "⌃B %".
+pub fn Shortcut.label(k: Shortcut) -> str { std.text.join([c.label() for c in k.all], " ") }
+/// To save, such as "ctrl+b %".
+pub fn Shortcut.to_config(k: Shortcut) -> str { std.text.join([c.to_config() for c in k.all], " ") }
+/// Reads what `Shortcut.to_config` writes. Nothing if a part is no key.
+pub fn Shortcut.parse(text: str) -> Option<Shortcut> {
+    let all: Vec<Chord> = []
+    for one in std.text.split_whitespace(text) { all.push(Chord.parse(one)?) }
+    if all.is_empty() { .None } else { .Some(Shortcut { all }) }
+}
+
+const MODIFIERS: [str; 4] = ["⌃", "⌥", "⇧", "⌘"]
+/// What VoiceOver says for a text with the signs of keys: "With ⌘↩" is "With Command-Return". An arrow alone is no key.
+pub fn spoken_shortcuts(text: str) -> str {
+    let out = ""
+    let run: Vec<str> = []
+    for c in text.chars() {
+        let one = std.text.from_scalar(c)
+        let after = !run.is_empty() && is_modifier(run[run.len() - 1])
+        if spoken_key(one) != one && c > 0x7F || after && c != ' ' { run.push(move one) } else {
+            push_spoken_keys(mut out, mut run)
+            out.push(one)
+        }
+    }
+    push_spoken_keys(mut out, mut run)
+    out
+}
+priv fn is_modifier(symbol: str) -> bool { MODIFIERS.any { one => one == symbol } }
+priv fn push_spoken_keys(mut out: str, mut run: Vec<str>) {
+    let is_key = run.any({ one => is_modifier(one) || one == "↩" })
+    out.push(if is_key { std.text.join([spoken_key(one) for one in run], "-") } else { std.text.join(run, "") })
+    run.clear()
+}
+fn spoken_key(key: str) -> str {
+    for (sign, word) in SPOKEN_KEYS { if sign == key { return word.clone() } }
+    key.clone()
+}
+priv const SPOKEN_KEYS: [(str, str); 22] = [
+    ("⌃", "Control"), ("⌥", "Option"), ("⇧", "Shift"), ("⌘", "Command"), ("↩", "Return"), ("⌤", "Enter"), ("⇥", "Tab")
+    ("⌫", "Delete"), ("⌦", "Forward Delete"), ("Esc", "Escape"), ("⎋", "Escape"), ("↑", "Up Arrow")
+    ("↓", "Down Arrow"), ("←", "Left Arrow"), ("→", "Right Arrow"), ("↖", "Home"), ("↘", "End"), ("⇞", "Page Up")
+    ("⇟", "Page Down"), (",", "Comma"), (".", "Period"), ("-", "Minus")
+]

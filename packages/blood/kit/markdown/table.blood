@@ -1,0 +1,158 @@
+/// Lays out tables.
+namespace kit.markdown
+
+/// A cell never asks for more than this.
+priv const MAX_CELL_WIDTH: f32 = 736.0
+/// Between two columns, unless the table is tight.
+priv const COLUMN_GAP: f32 = 22.0
+
+/// The narrowest and the best width of each column, in pairs.
+priv fn measure_columns<Msg>(mut v: ui.View<Msg>, doc: Doc, b: Block, n: u64, theme: TextTheme) -> ui.RichText {
+    let kept = ui.RichText { extra: Vec.filled(n * 2, 44.0) }
+    for c in 0..n { kept.extra[c * 2 + 1] = 80.0 }
+    for p in b.first..b.last {
+        let c = (p - b.first) % n
+        let piece = doc.pieces[p]
+        let value = doc.piece_text(piece)
+        let own = theme.theme_spans(piece.spans)
+        let spans: view [ui.RichSpan] = if own.is_empty() { piece.spans[0..] } else { own[0..] }
+        let line = v.wrap_rich(value, spans, 1.0e8)
+        if !line.exact { kept.exact = false }
+        let wide = std.f32.ceil(line.width) + 1.0
+        kept.extra[c * 2 + 1] = std.num.max(kept.extra[c * 2 + 1], std.num.min(MAX_CELL_WIDTH, wide))
+        let short = wide
+        if p >= b.first + n && value.contains(" ") {
+            // The longest word has to fit.
+            let words = v.wrap_rich(value, spans, 1.0)
+            let longest: f32 = 0.0
+            for word in std.text.split_whitespace(value) {
+                longest = std.num.max(longest, v.measure_text(word, spans[0].font))
+            }
+            if !words.exact { kept.exact = false }
+            short = std.f32.ceil(longest) + 2.0
+        }
+        kept.extra[c * 2] = std.num.max(kept.extra[c * 2], std.num.min(128.0, short))
+    }
+    move kept
+}
+
+/// The width a table is laid out in: the room there is, or more when even the narrowest columns don't fit.
+/// Then it moves sideways.
+@budget(max_heap_allocs: 0)
+priv fn width_for(sizes: [f32], room: f32) -> f32 {
+    let n = sizes.len() / 2
+    let min: f32 = 0.0
+    for c in 0..n { min += sizes[c * 2] }
+    let gaps = (n - 1).to_f32()
+    let tight = std.f32.floor(room * std.num.min(0.03 * gaps, 0.18))
+    if min + std.num.min(COLUMN_GAP * gaps, tight) <= room { room } else { std.f32.ceil(min + COLUMN_GAP * gaps) }
+}
+
+/// Shares `width` between columns: everyone gets its narrowest width first, and what is left goes where
+/// it saves lines. Answers a width and the gap after it, in pairs.
+fn fit_columns(sizes: [f32], width: f32) -> Vec<f32> {
+    let n = sizes.len() / 2
+    let spaces = (n - 1).to_f32()
+    let gaps = std.num.min(COLUMN_GAP * spaces, std.f32.floor(width * std.num.min(0.03 * spaces, 0.18)))
+    let room = std.num.max(1.0, std.f32.floor(width) - gaps)
+    let min: f32 = 0.0
+    let best: f32 = 0.0
+    for c in 0..n {
+        min += sizes[c * 2]
+        best += sizes[c * 2 + 1]
+    }
+    let out: Vec<f32> = []
+    for c in 0..n {
+        if c + 1 == n {
+            out.push(room)
+            out.push(0.0)
+            break
+        }
+        let left = (n - c).to_f32()
+        let gap = std.f32.ceil(gaps / (left - 1.0))
+        let low = sizes[c * 2]
+        let high = sizes[c * 2 + 1]
+        let size = if room >= best {
+            high + (room - best) / left
+        } else if room <= min {
+            low * room / min
+        } else {
+            low + (high - low) * (room - min) / (best - min)
+        }
+        let given = std.num.max(1.0, std.f32.floor(size))
+        out.push(given)
+        out.push(gap)
+        gaps -= gap
+        room -= given
+        min -= low
+        best -= high
+    }
+    move out
+}
+
+fn layout_table<Msg>(
+    mut v: ui.View<Msg>, options: TextOptions, mut layout: DocLayout, c: TextColumn, i: u64, key: u64, columns: [
+        text.CellAlignment
+    ],
+    y: f32,
+) -> f32 {
+    let b = c.doc.blocks[i]
+    let n = columns.len()
+    if n == 0 { return y }
+    let hash = c.theme.key(key)
+    for p in b.first..b.last { hash = mix(hash, c.doc.pieces[p].hash) }
+    let sizes = v.take_rich(hash) ?? measure_columns(mut v, c.doc, b, n, c.theme)
+    let wide = if options.tables is .Scroll { width_for(sizes.extra.view_of(), c.w) } else { c.w }
+    let fit = fit_columns(sizes.extra.view_of(), wide)
+    v.keep_rich(hash, move sizes)
+    let rows = (b.last - b.first) / n
+    let size = c.theme.size(kit.BODY_FONT_SIZE)
+    let pitch = c.theme.line(size)
+    let max_scroll = wide - c.w
+    let slide = options.scroll_areas.offset(key, max_scroll, v.now_ns)
+    let start = layout.texts.len()
+    let at = y
+    for r in 0..rows {
+        let first = b.first + r * n
+        if r > 0 && c.doc.pieces[first].start >= c.visible_bytes { break }
+        if r > 0 { at += kit.SPACE_S }
+        let left = c.x - slide
+        let tall = pitch
+        for k in 0..n {
+            let (piece, w) = (first + k, fit[k * 2])
+            let (cell, t) = wrap_piece(mut v, c.doc, mix(key, piece), piece, w, c.theme)
+            let align: f32 = match columns[k] { .Center => 0.5, .Right => 1.0, _ => 0.0 }
+            // The first row and the first column are headings.
+            let weight: LineWeight = if r == 0 || k == 0 { .Heading } else { .Plain }
+            let lines = t.lines.len()
+            let body = LaidText {
+                block: i, piece, key: cell, x: left, y: at, w, line_height: pitch, baseline: c.theme.baseline(
+                    size
+                ), align
+                is_clipped: max_scroll > 0.0
+                tall_lines: find_tall_lines(
+                    t, c.doc.pieces[piece], lines, weight, c.theme
+                ), extra_height: rounding_height(size)
+                visible_lines: lines, text: move t, theme_spans: c.theme.theme_spans(c.doc.pieces[piece].spans)
+            }
+            tall = std.num.max(tall, body.height())
+            layout.texts.push(move body)
+            left += w + fit[k * 2 + 1]
+        }
+        at += tall
+        if r > 0 { at += 9.0 }
+        if r + 1 < rows {
+            layout.rules.push(Rule { x: c.x, y: at, w: c.w, h: 1.0, is_faint: r > 0 })
+            at += 1.0
+        }
+    }
+    if max_scroll <= 0.0 { return at }
+    // The scroller has a place of its own under the last row.
+    at += ui.engine.BAR_ZONE
+    layout.tables.push(
+        ScrollingTable {
+            block: i, from: start, to: layout.texts.len(), y, w: c.w, h: at - y, key, max_scroll, scroll_x: slide
+        }
+    )
+    at
+}

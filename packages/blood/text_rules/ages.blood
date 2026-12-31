@@ -1,0 +1,96 @@
+namespace text_rules
+
+/// "now", "5m", "3h", "2d", "4w", "7mo", "2y": how long ago, for a narrow column. Both are seconds since 1970.
+pub fn short_age(then: i64, now: i64) -> str {
+    let s = std.num.max(now - then, 0)
+    let (minute, hour, day): (i64, i64, i64) = (60, 3600, 86400)
+    if s < minute { "now" }
+        else if s < hour { "${s / minute}m" }
+        else if s < day { "${s / hour}h" }
+        else if s < 14 * day { "${s / day}d" }
+        else if s < 60 * day { "${s / (7 * day)}w" }
+        else if s < 365 * day { "${s / (30 * day)}mo" }
+        else { "${s / (365 * day)}y" }
+}
+
+priv const MINUTE_S: i64 = 60
+priv const HOUR_S: i64 = 3600
+priv const DAY_S: i64 = 86_400
+/// For so long it is hours, also when they began yesterday.
+priv const MAX_HOURS_OVER_MIDNIGHT: i64 = 6
+
+/// "Just now", "2 minutes ago", "3 hours ago", "Yesterday at 14:05", "12 Dec at 14:05", and with the year when it is
+/// another one. `then` and `now` are seconds since 1970, and each has its own offset from UTC, as summer time may have
+/// begun in between.
+pub fn long_age(then: i64, now: i64, then_offset_seconds: i64, now_offset_seconds: i64, is_24h: bool) -> str {
+    let s = std.num.max(now - then, 0)
+    if s < MINUTE_S { return "Just now" }
+    if s < HOUR_S { return "${text_rules.count_text((s / MINUTE_S).to_u64(), "minute")} ago" }
+    let (day, today) = (day_number(then + then_offset_seconds), day_number(now + now_offset_seconds))
+    if day == today || s < MAX_HOURS_OVER_MIDNIGHT * HOUR_S {
+        return "${text_rules.count_text((s / HOUR_S).to_u64(), "hour")} ago"
+    }
+    let time = clock_time(then + then_offset_seconds, is_24h)
+    if day == today - 1 { return "Yesterday at $time" }
+    let (date, year) = (std.time.civil_from_days(day), std.time.civil_from_days(today).year)
+    let month = std.time.month_short(date.month)
+    if date.year == year { "${date.day.to_i64()} $month at $time" } else {
+        "${date.day.to_i64()} $month ${date.year} at $time"
+    }
+}
+/// "Saturday, 12 December 2026 at 14:05". `then` are seconds since 1970.
+pub fn full_date_time(then: i64, offset_seconds: i64, is_24h: bool) -> str {
+    let day = day_number(then + offset_seconds)
+    let date = std.time.civil_from_days(day)
+    let weekday = std.time.weekday_long(std.time.weekday(date))
+    let month = std.time.month_long(date.month)
+    "$weekday, ${date.day.to_i64()} $month ${date.year} at ${clock_time(then + offset_seconds, is_24h)}"
+}
+/// Days since 1970 there, from the seconds that a clock there shows.
+priv fn day_number(local_seconds: i64) -> i64 { std.i64.div_floor(local_seconds, DAY_S) }
+/// "14:05", or "2:05 PM".
+priv fn clock_time(local_seconds: i64, is_24h: bool) -> str {
+    let minutes = std.i64.rem_floor(local_seconds, DAY_S) / MINUTE_S
+    let (hour, minute) = (minutes / 60, minutes % 60)
+    let two_digits = if minute < 10 { "0$minute" } else { "$minute" }
+    if is_24h { return "${if hour < 10 { "0" } else { "" }}$hour:$two_digits" }
+    "${(hour + 11) % 12 + 1}:$two_digits ${if hour < 12 { "AM" } else { "PM" }}"
+}
+
+test "an age in words says when it was once that is long ago" {
+    // Sunday, 27 December 2026, 10:00 in UTC.
+    let now: i64 = 1_798_365_600
+    let ages: [(i64, str); 13] = [
+        (-90, "Just now"), (59, "Just now"), (60, "1 minute ago"), (3599, "59 minutes ago"), (3600, "1 hour ago")
+        (10 * HOUR_S, "10 hours ago"), (10 * HOUR_S + 60, "Yesterday at 23:59"), (25 * HOUR_S, "Yesterday at 09:00")
+        (34 * HOUR_S, "Yesterday at 00:00"), (34 * HOUR_S + 60, "25 Dec at 23:59")
+        (14 * DAY_S + 20 * HOUR_S + 55 * 60, "12 Dec at 13:05"), (360 * DAY_S, "1 Jan at 10:00")
+        (361 * DAY_S, "31 Dec 2025 at 10:00")
+    ]
+    for (ago, words) in ages { assert long_age(now - ago, now, 0, 0, true) == words }
+    // Soon after midnight it is still hours.
+    let night = now - 9 * HOUR_S
+    assert long_age(night - 2 * HOUR_S, night, 0, 0, true) == "2 hours ago"
+    assert long_age(night - 6 * HOUR_S, night, 0, 0, true) == "Yesterday at 19:00"
+}
+test "the day and the hour are those of the place, also when summer time began since" {
+    let now: i64 = 1_798_365_600
+    // It is 03:00 the next day in New Zealand's winter time, so this morning in UTC is yesterday there.
+    assert long_age(now + 5 * HOUR_S - 8 * HOUR_S, now + 5 * HOUR_S, 12 * HOUR_S, 12 * HOUR_S, true)
+        == "Yesterday at 19:00"
+    assert long_age(now - 6 * HOUR_S, now, 0 - 5 * HOUR_S, 0 - 5 * HOUR_S, false) == "Yesterday at 11:00 PM"
+    // 12:00 in UTC on 28 March 2026 was 13:00 in Berlin. A day later the clocks there are an hour further.
+    let march: i64 = 1_774_699_200
+    assert long_age(march, march + DAY_S, HOUR_S, 2 * HOUR_S, true) == "Yesterday at 13:00"
+    assert long_age(march, march + 9 * DAY_S, HOUR_S, 2 * HOUR_S, false) == "28 Mar at 1:00 PM"
+}
+test "a full date has its weekday" {
+    assert full_date_time(1_798_365_600, 3600, true) == "Sunday, 27 December 2026 at 11:00"
+    assert full_date_time(1_798_365_600 - 10 * HOUR_S, 0, false) == "Sunday, 27 December 2026 at 12:00 AM"
+    assert full_date_time(0, 0, true) == "Thursday, 1 January 1970 at 00:00"
+}
+
+test "how long ago something was has one unit" {
+    let waits: [i64; 9] = [-5, 30, 300, 7200, 2 * 86400, 10 * 86400, 21 * 86400, 100 * 86400, 800 * 86400]
+    assert [short_age(0, s) for s in waits] == ["now", "now", "5m", "2h", "2d", "10d", "3w", "3mo", "2y"]
+}

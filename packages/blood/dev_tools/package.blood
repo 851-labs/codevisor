@@ -1,0 +1,16 @@
+/// What every app has for trying and measuring it: the frame HUD, scripted input, pictures and the bench report.
+Package {
+    name: "dev_tools"
+    caps: []
+    test_caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+    deps: [
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.tokens" }, Dep { name: "kit", allow_ffi: true }
+        Dep { name: "charts", allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["dlopen", "dlsym", "dev_tools_socket_*", "dev_tools_film_*", "@indirect"]
+        macos: Link {
+            c_sources: ["capture.m", "socket.c", "film.m"], c_flags: ["-std=c23", "-fobjc-arc"], frameworks: ["AppKit", "CoreVideo"]
+        }
+    }
+}

@@ -47,7 +47,8 @@ test("the client and the server share one compiler and one cache", async () => {
   assert.deepEqual(server.environment, {
     BLOOD_BIN: server.tool,
     BLOOD_CACHE_DIR: join(root, "cache"),
-    BLOOD_CACHE_MAX_GB: "10"
+    BLOOD_CACHE_MAX_GB: "10",
+    BLOOD_TOOLCHAIN: "local"
   })
 })
 
@@ -59,6 +60,17 @@ test("every use trims the shared cache first", async () => {
 
   const trimmed = `${join(root, "cache")} cache prune --max-gb 10\n`
   assert.equal(await readFile(join(toolchain(root, "server"), "calls"), "utf8"), trimmed.repeat(2))
+})
+
+test("the pinned compiler is used whatever version the workspace names", async () => {
+  const { root, ensure } = await machine({
+    script: '#!/bin/sh\necho "$BLOOD_TOOLCHAIN" >> "$(dirname "$0")/calls"\n'
+  })
+
+  const blood = await ensure("server")
+
+  assert.equal(await readFile(join(toolchain(root, "server"), "calls"), "utf8"), "local\n")
+  assert.equal(blood.environment.BLOOD_TOOLCHAIN, "local")
 })
 
 test("a cache that can't be trimmed doesn't stop the build", async () => {

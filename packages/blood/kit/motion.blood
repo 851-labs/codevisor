@@ -1,0 +1,201 @@
+/// How everything moves. One spring moves all layout: rows, cards, panes and what they push aside.
+/// Springs of one shape add up, so edges that touch stay touching through any interruption, and a
+/// new target keeps the place and speed of what was already moving.
+///
+/// ```blood
+/// let m = kit.Motion {}
+/// let row = v.style(m.row(ui.Style { bg: .Some(p.fill) }))
+/// ```
+namespace kit
+
+/// Rows, cards and panes. The same way in and out: that is what keeps edges together.
+const LAYOUT: motion.Spring = motion.Spring { duration: 0.32, bounce: 0.0 }
+/// One box becoming another somewhere else, with a small bounce at the end.
+const MORPH: motion.Spring = motion.Spring { duration: 0.38, bounce: 0.1 }
+/// Text and icons that appear and go.
+pub const FADE: motion.Spring = motion.Spring { duration: 0.2, bounce: 0.0 }
+/// A capsule that grows under a press and springs back: stiffness 540, damping 34 and 24.
+pub const CAPSULE_PRESS: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.2704, bounce: 0.2684 },
+    exit: motion.Spring { duration: 0.2704, bounce: 0.4836 }
+}
+/// Down at once, back with a small bounce.
+pub const PRESS: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.12, bounce: 0.0 }, exit: motion.Spring { duration: 0.38, bounce: 0.35 }
+}
+/// A thumb on its way to a new place.
+pub const THUMB_JUMP: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.32, bounce: 0.18 }, exit: motion.Spring { duration: 0.32, bounce: 0.18 }
+}
+/// A thumb under the pointer.
+pub const THUMB_DRAG: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.05, bounce: 0.0 }, exit: motion.Spring { duration: 0.05, bounce: 0.0 }
+}
+/// The fill under a row: there at once, gone softly.
+pub const HIGHLIGHT: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.02, bounce: 0.0 }, exit: motion.Spring { duration: 0.25, bounce: 0.0 }
+}
+/// A panel that grows and shrinks with its text.
+pub const PANEL_RESIZE: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.34, bounce: 0.18 }, exit: motion.Spring { duration: 0.32, bounce: 0.08 }
+}
+/// A panel that follows what is typed: nearly there after three frames of a 60 Hz display, and without a bounce.
+priv const TYPED_RESIZE: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.13, bounce: 0.0 }, exit: motion.Spring { duration: 0.13, bounce: 0.0 }
+}
+/// It is this far ahead of its spring, so two fifths of the way are in the frame that answers the key.
+priv const TYPED_RESIZE_LEAD_S: f32 = 0.0285
+/// The height of such a panel on its way to `to`. `room` is as for `View.spring`.
+fn typed_height<Msg>(mut v: ui.View<Msg>, name: str, to: f32, room: f32, p: Palette) -> f32 {
+    if p.reduce_motion { return to }
+    let token = p.scaled_motion(TYPED_RESIZE)
+    let _ = v.spring(name, to, token, room)
+    let .Some(now) = v.spring_state(name) else { return to }
+    let lead = TYPED_RESIZE_LEAD_S * p.metrics.duration_scale
+    motion.sample(token.enter, now.pose.x, now.pose.v, to, lead).x
+}
+/// A panel that was only there for a moment and gets out of the way.
+const QUICK_FADE: motion.Spring = motion.Spring { duration: 0.09, bounce: 0.0 }
+/// One symbol taking another's place in a button.
+pub const SYMBOL_REPLACE: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.36, bounce: 0.24 }, exit: motion.Spring { duration: 0.32, bounce: 0.16 }
+}
+/// A large piece of glass taking another shape.
+pub const GLASS_MORPH: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.5, bounce: 0.18 }, exit: motion.Spring { duration: 0.5, bounce: 0.18 }
+}
+/// The wait between two neighbors of a staggered reveal, and how many wait at most.
+priv const STAGGER_DELAY_S: f32 = 0.03
+priv const MAX_STAGGERED_ROWS: u64 = 8
+/// Everything that opens and closes in its place: the chats of a folder, the files of one, the steps of an agent.
+/// What is below moves by the same spring, both ways alike.
+pub const EXPAND: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.26, bounce: 0.0 }, exit: motion.Spring { duration: 0.26, bounce: 0.0 }
+}
+/// The first part of what expands is in the frame that answers the click.
+priv const EXPAND_LEAD_NS: u64 = 8_333_333
+/// That spring for a number that is kept in the state, from where it is and as fast as it was. It is over `near`
+/// its end. `duration_scale` is the theme's.
+fn expand_track(from: motion.Pose, to: f32, duration_scale: f32, now: u64, near: f32) -> ui.motion.Track {
+    let t = ui.motion.Track.rest(from.x)
+    t.start_from(
+        from, to, .Spring(scale_spring(EXPAND.enter, duration_scale, 1.0)), now.saturating_sub(EXPAND_LEAD_NS), near
+    )
+    t
+}
+/// The shadow of what moves over its neighbors: a row that moves past others, a card on its way.
+pub const LIFTED_SHADOW_ALPHA: f32 = 0.35
+/// How many times longer everything takes in slow motion. A spring has to rest within
+/// `motion.MAX_SETTLE`, or the engine gives long ones a quicker spring and rows move apart.
+priv const SLOW_MOTION_FACTOR: f32 = 4.0
+
+/// The motion of one view. `p.motion()` is the theme's. With `is_reduced`, for Reduce Motion, nothing travels:
+/// things fade where they are.
+@derive(Copy, Eq)
+pub struct Motion {
+    pub is_slow: bool = false
+    pub is_reduced: bool = false
+    /// How long it takes and how much it bounces, as a part of the numbers above.
+    pub duration_scale: f32 = 1.0
+    pub bounce_scale: f32 = 1.0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn Motion.duration_factor(m: Motion) -> f32 { m.duration_scale * if m.is_slow { SLOW_MOTION_FACTOR } else { 1.0 } }
+
+@budget(max_heap_allocs: 0)
+fn Motion.spring(m: Motion, s: motion.Spring) -> motion.Spring { scale_spring(s, m.duration_factor(), m.bounce_scale) }
+
+/// The layout spring for a number `draw` works out itself with `v.spring`.
+@budget(max_heap_allocs: 0)
+pub fn Motion.token(m: Motion) -> motion.Token {
+    let s = if m.is_reduced { motion.Spring { duration: 0.001, bounce: 0.0 } } else { m.spring(LAYOUT) }
+    motion.Token { enter: s, exit: s }
+}
+
+/// `EXPAND` for a number of `v.spring`.
+@budget(max_heap_allocs: 0)
+pub fn Motion.expand(m: Motion) -> motion.Token {
+    if m.is_reduced { return m.token() }
+    motion.Token { enter: m.spring(EXPAND.enter), exit: m.spring(EXPAND.exit) }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn Motion.animate_layout(m: Motion, s: ui.Style, spring: motion.Spring) -> ui.Style {
+    ui.Style { animate: !m.is_reduced, transition: if m.is_reduced { .Inherit } else { .Curve(m.spring(spring)) }, ..s }
+}
+
+/// Slides to its new place whenever a message moves it.
+@budget(max_heap_allocs: 0)
+pub fn Motion.animate_position(m: Motion, s: ui.Style) -> ui.Style { m.animate_layout(s, LAYOUT) }
+
+/// A card whose height follows what is in it.
+@budget(max_heap_allocs: 0)
+pub fn Motion.card(m: Motion, s: ui.Style) -> ui.Style {
+    ui.Style { resize: if m.is_reduced { .None } else { .Height }, ..m.animate_position(s) }
+}
+
+/// A row of a column. It opens and closes between its neighbors, slides when they move, and grows
+/// with its content. When rows change places, the ones that jump past others rise above them, so
+/// give rows an opaque background and set `lift_bg` to `elevated_fill`. Every row of the column needs it,
+/// and the column needs `card` if it has a background or something below it.
+@budget(max_heap_allocs: 0)
+pub fn Motion.row(m: Motion, s: ui.Style) -> ui.Style {
+    if m.is_reduced { return m.appear(s) }
+    // Its content waits until there is room for it, or thin slices of it would show.
+    ui.Style {
+        fold: true, fade_enter: true, opacity_window: ui.OpacityWindow {
+            start: 0.7, end: 1.0
+        }, lift: LIFTED_SHADOW_ALPHA,
+        ..m.card(s)
+    }
+}
+
+/// The fill of something that is lifted. Shadows barely show in dark mode; there, what is closer is lighter.
+@budget(max_heap_allocs: 0)
+pub fn elevated_fill(p: Palette, fill: ui.Color) -> ui.Color {
+    if p.dark { ui.Color.over_srgb(fill, p.foreground, 0.09) } else { fill }
+}
+
+/// Fades in where it is, also inside something that is itself new, and fades out.
+@budget(max_heap_allocs: 0)
+priv fn Motion.appear(m: Motion, s: ui.Style) -> ui.Style {
+    ui.Style { fade_enter: true, fade_exit: true, enter_after: 0.001, ..s }
+}
+
+/// The box behind `v.shared(tag)`: it moves from the last box with the tag to this one, taking
+/// size, corners and fill along. Give it `lift` if it moves over others.
+@budget(max_heap_allocs: 0)
+pub fn Motion.shared(m: Motion, s: ui.Style) -> ui.Style {
+    if m.is_reduced { return m.appear(s) }
+    ui.Style { resize: .Both, ..m.animate_layout(s, MORPH) }
+}
+
+/// Content that fades in and out where it is. In a shared box it moves along.
+@budget(max_heap_allocs: 0)
+pub fn Motion.fade(m: Motion, s: ui.Style) -> ui.Style {
+    if m.is_reduced { return m.appear(s) }
+    ui.Style { transition: .Curve(m.spring(FADE)), ..m.appear(s) }
+}
+
+/// Item `i` of a reveal: it rises and fades in a moment after the one before it. All of them fade
+/// out together.
+@budget(max_heap_allocs: 0)
+pub fn Motion.reveal(m: Motion, i: u64, s: ui.Style) -> ui.Style {
+    let position = std.num.min(i, MAX_STAGGERED_ROWS).to_f32()
+    let after = 0.001 + if m.is_reduced { 0.0 } else { STAGGER_DELAY_S * position * m.duration_factor() }
+    ui.Style {
+        enter_dy: if m.is_reduced { 0.0 } else { 8.0 }, enter_after: after, ..m.appear(m.animate_layout(s, LAYOUT))
+    }
+}
+
+/// The width to lay a pane out with now, on its way to `to` or, with `dragged`, under the pointer. In half points, the
+/// pixels of a Retina display, so the pane's material, its content and the text beside it move by the same pixels.
+pub fn pane_width<Msg>(mut v: ui.View<Msg>, name: str, to: f32, dragged: Option<f32>, m: Motion) -> f32 {
+    (v.spring_held(name, to, dragged, m.token()) * 2.0).round() * 0.5
+}
+
+/// Marks the box just drawn as the one with `tag`. With less motion it stays put and fades instead.
+pub fn mark_shared<Msg>(mut v: ui.View<Msg>, tag: str, m: Motion) {
+    if !m.is_reduced { v.shared(tag) }
+}

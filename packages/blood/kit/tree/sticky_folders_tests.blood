@@ -1,0 +1,175 @@
+/// The folders that stay in view.
+namespace kit.tree
+
+/// Above the first row.
+priv const PAD_TOP: f32 = 4.0
+
+/// `src` holds `lib` with 40 files and then 40 files of its own.
+priv fn long() -> kit.testing.TestWindow<Page, PageMsg> {
+    let d = project(Options {})
+    let more: Vec<str> = ["l${10 + i}" for i in 0..40]
+    d.page.tree.set_children(.Some("lib/"), files(more))
+    let names: Vec<str> = ["lib/"]
+    for i in 0..40 { names.push("s${10 + i}") }
+    d.page.tree.set_children(.Some("src/"), files(names))
+    d.page.tree.set_open("src/", true)
+    d.page.tree.set_open("lib/", true)
+    d.redraw()
+    d.draw_frames(2)
+    d
+}
+priv fn at_top(d: kit.testing.TestWindow<Page, PageMsg>) -> Vec<(u64, f32)> {
+    [(k.row, k.y) for k in d.page.tree.sticky_rows(d.scene.now_ns)]
+}
+priv fn wheel(mut d: kit.testing.TestWindow<Page, PageMsg>, dy: f32) {
+    // Over the folders that stay, which scroll the tree like its rows.
+    d.send_input(.Move { x: 80.0, y: 12.0 })
+    d.send_input(.Wheel { x: 80.0, y: 12.0, dy, precise: true })
+    d.draw_frames(2)
+}
+
+test "the folders around the first row stay, and the last is pushed out where it ends" {
+    let d = long()
+    assert at_top(d) == []
+    wheel(mut d, 10.0)
+    assert at_top(d) == [(0, 0.0), (1, 24.0)]
+    wheel(mut d, 470.0)
+    assert at_top(d) == [(0, 0.0), (1, 24.0)]
+    // `lib` is rows 1 to 41. Row 41 ends 10 points into the place of `lib`.
+    wheel(mut d, PAD_TOP + 42.0 * ROW_HEIGHT - 34.0 - 480.0)
+    assert at_top(d) == [(0, 0.0), (1, 10.0)]
+    wheel(mut d, 20.0)
+    assert at_top(d) == [(0, 0.0)]
+    d.page.tree.options.has_sticky_folders = false
+    assert at_top(d) == []
+}
+
+test "a press on a folder that stays goes to it, and its arrow closes it in sight" {
+    let d = long()
+    wheel(mut d, 400.0)
+    d.click_at(150.0, 36.0)
+    d.advance_ms(500)
+    assert d.page.tree.selected_ids() == ["lib/"] && d.page.tree.rows.top(1, d.scene.now_ns) == ROW_HEIGHT + PAD_TOP
+    assert d.scene.focused() == d.page.tree.focus_id()
+    wheel(mut d, 400.0)
+    d.click_at(left_of(1) + ARROW_WIDTH / 2.0, 36.0)
+    d.advance_ms(500)
+    assert !d.page.tree.is_open("lib/") && d.page.tree.rows.top(1, d.scene.now_ns) >= 24.0
+}
+
+test "a row that the keyboard goes to is never under the folders that stay" {
+    let d = long()
+    d.click("l10")
+    d.key(.End)
+    d.advance_ms(500)
+    for _ in 0..60 {
+        d.key(.Up)
+        d.advance_ms(300)
+        let now = d.scene.now_ns
+        let row = d.page.tree.rows.selection.focused_row() ?? 0
+        let above = ROW_HEIGHT * d.page.tree.nodes.rows[row].depth.to_f32()
+        assert d.page.tree.rows.top(row, now) >= above - 0.5 && d.page.tree.top_of(row, now) < H
+    }
+}
+
+test "a name typed while its row still scrolls into sight arrives whole" {
+    let d = long()
+    wheel(mut d, 1500.0)
+    d.send_msg(.NewIn("src/"))
+    for letter in ["n", "e", "x"] { d.send_input(.Commit { text: letter.clone() }) }
+    d.send_input(.Key { key: .Backspace, mods: ui.Mods {} })
+    d.advance_ms(1000)
+    assert d.focused_name().contains("File name")
+    d.type_text("w")
+    d.key(.Enter)
+    assert d.page.said == ["make new in src/"]
+}
+
+test "a name keeps what was typed and leaves the keyboard alone when somebody goes elsewhere first" {
+    let d = long()
+    wheel(mut d, 1500.0)
+    d.send_msg(.NewIn("src/"))
+    d.send_input(.Commit { text: "new" })
+    d.key(.Tab)
+    d.advance_ms(1000)
+    assert d.focused_name().contains("Beside") && d.page.said == ["make new in src/"]
+}
+
+priv struct Ground { tree: State, look: ui.Look, theme: u64, pane: bool }
+
+/// A tree that is scrolled into a folder, on a sidebar or on a page.
+priv fn grounded(s: Ground, mut v: ui.View<PageMsg>) {
+    let p = kit.THEMES[s.theme].palette(s.look)
+    v.stack("all", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(p.content_background) }) }) { mut v =>
+        if s.pane { v.material("material", .Sidebar, ui.CornerRadii {}) }
+        v.scope("tree", { (move m: Msg) -> PageMsg => .Tree(move m) }) { mut v =>
+            s.tree.draw(kit.reorder.DragSession.new(), if s.pane { p.on_pane() } else { p }, mut v, W, H)
+        }
+    }
+}
+/// Scrolled until a long name is under the folder that stays.
+priv fn long_names() -> kit.testing.TestWindow<Page, PageMsg> {
+    let d = project(Options {})
+    let names: Vec<str> = ["a name that goes on until the other end of the tree and further ${10 + i}" for i in 0..40]
+    d.page.tree.set_children(.Some("src/"), files(names))
+    d.page.tree.set_open("src/", true)
+    d.redraw()
+    d.draw_frames(2)
+    wheel(mut d, 100.0)
+    d
+}
+@tag("live") test "folders that stay have the ground of what the tree lies on, and nothing shines through" {
+    provide { ui.WindowHost } {
+        let across = (W * 4.0).to_u64()
+        for n in 0..kit.THEMES.len() * 8 {
+            let (theme, dark, active, pane) = (n / 8, n % 2 == 1, n / 2 % 2 == 1, n / 4 % 2 == 1)
+            let d = long_names()
+            let tree = std.mem.replace(mut d.page.tree, State.new("Files", Options {}))
+            let kind: ui.tokens.Theme = if dark { .Dark } else { .Light }
+            let sh = ui.Window.open(W, H, "tree", kind, .Headless { scale: .Scale1x })
+            defer sh.close()
+            let w = ui.Scene.headless<PageMsg>(W, H)
+            w.set_dress(kit.THEMES[theme].engine_colors())
+            let look = ui.Look {
+                key: active, active, dress: kit.THEMES[theme].engine_colors(), ..ui.Look.standard(dark)
+            }
+            w.set_look(look)
+            let s = Ground { tree: move tree, look, theme, pane }
+            for _ in 0..3 {
+                let drawn = w.step_host_with(s, mut sh, grounded)
+                let _ = sh.present_offscreen(mut w, drawn, false)
+            }
+            assert s.tree.sticky_rows(w.now_ns).len() == 1
+            let size = across * H.to_u64()
+            let px: buf<u8> = std.buf.filled<u8>(size, 0)
+            { let dst: [u8] = std.buf.slice_mut<u8>(mut px, 0, size); assert sh.read_pixels(mut dst) == size }
+            // Right of the word "src" there is only ground, the same as at the edge of the rows below.
+            let ground = across * 150 + 4
+            for y in 2..22 { for x in 80..W.to_u64() - 20 { for c in 0..3 {
+                assert px.get(across * y + x * 4 + c) == px.get(ground + c)
+            } } }
+        }
+    }
+}
+
+test "under bars the rows start below them, and what went under can't be pressed there" {
+    let d = long()
+    d.page.over = 52.0
+    d.redraw()
+    d.draw_frames(3)
+    assert d.rect_of("src").y == 52.0 + PAD_TOP && d.blur_passes() == 0
+    d.send_input(.Move { x: 80.0, y: 100.0 })
+    d.send_input(.Wheel { x: 80.0, y: 100.0, dy: 470.0, precise: true })
+    d.draw_frames(2)
+    assert at_top(d) == [(0, 0.0), (1, 24.0)] && d.blur_passes() == 1
+    let (said, from) = (d.page.said.len(), d.page.tree.rows.scroll.target())
+    d.click_at(80.0, 40.0)
+    assert d.page.said.len() == said && d.page.tree.rows.scroll.target() == from
+    // The row in the third place, and then the second folder that stays.
+    let .Some(row) = d.page.tree.rows.row_at(60.0, d.scene.now_ns) else { assert false; return }
+    d.click_at(80.0, 52.0 + 60.0)
+    assert d.page.tree.rows.selection.contains(row)
+    d.click_at(80.0, 52.0 + 36.0)
+    d.advance_ms(600)
+    assert d.page.tree.rows.scroll.target() < from
+}

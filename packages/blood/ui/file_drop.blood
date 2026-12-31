@@ -1,0 +1,118 @@
+/// Files that are dragged onto a node by their paths, for a browser of files. Unlike `View.on_drop` it hears of the keys,
+/// says whether it copies, moves or links, gets every path however many there are, and nothing reads a file.
+///
+///     v.on_file_drop { move e =>
+///         let how: ui.DropHow = if e.keys.opt { .Copy } else { .Move }
+///         match e.phase {
+///             .Enter | .Move => (how, .Take)
+///             .Land => (how, .Send(.Bring(e.paths, how)))
+///             .Leave => (how, .Pass)
+///         }
+///     }
+namespace ui
+
+@derive(Copy, Eq, Show) pub enum DropHow { Copy, Move, Link }
+
+pub struct FileDrop {
+    pub phase: ui.DropPhase
+    /// Until the files land these are the first ones of another app, or all of this window.
+    pub paths: Vec<str>
+    /// The other app writes them once they are dropped. They land later, in a temporary folder, where they stay until
+    /// the app moves them away.
+    pub promised: bool = false
+    /// They come from this window.
+    pub own: bool = false
+    /// What whoever drags them allows with these keys. The pointer refuses anything else, and it never lands.
+    pub may_move: bool = true
+    pub may_link: bool = true
+    pub keys: ui.Mods = ui.Mods {}
+    /// In points from the top left of `rect`, the node.
+    pub x: f32
+    pub y: f32
+    pub rect: ui.Rect
+}
+
+/// Lets the person drop files on the node just closed, and nothing else. `send` answers as in `View.on_drop`, and with
+/// what happens there, which the pointer shows.
+@inline
+pub fn View.on_file_drop<Msg>(mut v: ui.View<Msg>, send: |move ui.FileDrop| -> (ui.DropHow, ui.Reply<Msg>)) {
+    if !ui.engine.mark_drop_last(mut v) { return }
+    let .Some(drop) = ui.engine.take_file_drop(mut v) else { return }
+    let (how, reply) = send(move drop)
+    let way = ui.engine.reply_way(how)
+    match move reply {
+        .Send(msg) | .Menu(msg) => {
+            v.reply = .Some(move msg)
+            v.input_reply = ui.engine.INPUT_REPLY_SEND | way
+        }
+        .Take => { v.input_reply = ui.engine.INPUT_REPLY_TAKE | way }
+        .Pass => { v.input_reply = ui.engine.INPUT_REPLY_PASS }
+    }
+}
+
+namespace ui.engine
+
+/// The part of a reply that says what becomes of the event. The rest is how a drag of files is taken.
+const INPUT_REPLY_KIND: u8 = 15
+priv const REPLY_PATHS: u8 = 64
+priv const REPLY_MOVE: u8 = 16
+priv const REPLY_LINK: u8 = 32
+
+pub fn reply_way(how: ui.DropHow) -> u8 {
+    REPLY_PATHS | (match how { .Copy => 0, .Move => REPLY_MOVE, .Link => REPLY_LINK })
+}
+/// What the host hears of a reply.
+fn takes_of(reply: u8) -> u64 {
+    if (reply & REPLY_PATHS) == 0 { return TAKES_COPY }
+    TAKES_PATHS | (if (reply & REPLY_MOVE) != 0 { TAKES_MOVE } else if (reply & REPLY_LINK) != 0 { TAKES_LINK } else { TAKES_COPY })
+}
+
+/// What is known of a drag besides what it carries.
+@derive(Copy, Eq, Show)
+pub struct DropWay { own: bool = false, promised: bool = false, copies: bool = false, links: bool = false, keys: ui.Mods = ui.Mods {} }
+fn DropWay.read(mods: u32) -> DropWay {
+    DropWay {
+        own: (mods & DROP_OWN) != 0
+        promised: (mods & DROP_PROMISED) != 0
+        copies: (mods & DROP_COPY) != 0
+        links: (mods & DROP_LINKS) != 0
+        keys: ui.Mods { opt: (mods & DROP_OPT) != 0, cmd: (mods & DROP_CMD) != 0, ctrl: (mods & DROP_CTRL) != 0 }
+    }
+}
+
+pub fn take_file_drop<Msg>(mut v: ui.View<Msg>) -> Option<ui.FileDrop> {
+    let .Some(req) = v.input_request else { return .None }
+    let way = match req.event.kind { .Drop { way, .. } => way, _ => return .None }
+    let .Some(e) = take_drop_event(mut v) else { return .None }
+    let paths: Vec<str> = []
+    for i in e.items { if i.source.starts_with("file:") { paths.push(i.source[5..i.source.len()].clone()) } }
+    // Text, a picture without a file, or files that never came.
+    if paths.is_empty() && !(way.promised && !(e.phase is .Land)) && !(e.phase is .Leave) {
+        v.input_reply = INPUT_REPLY_PASS
+        return .None
+    }
+    .Some(ui.FileDrop {
+        phase: e.phase, paths: move paths, promised: way.promised, own: way.own, may_move: !way.copies, may_link: way.links
+        keys: way.keys, x: e.x, y: e.y, rect: e.rect
+    })
+}
+
+/// A file in the message of `lend_wire`: its place, its picture or 0, and how long its path is, which comes after it.
+@repr(C, nopad) @derive(abi.C, Copy, Eq)
+struct LentFile { x: f32, y: f32, w: f32, h: f32, picture: u32, path_bytes: u32 }
+fn LentFile.put(f: LentFile, mut out: std.bytes.Bytes) {
+    let LentFile { x, y, w, h, picture, path_bytes } = f
+    for side in [x, y, w, h] { out.push_u32_le(side.to_bits()) }
+    for n in [picture, path_bytes] { out.push_u32_le(n) }
+}
+
+/// How many files, a `u32`, and then for each a `LentFile` and its path, for `WindowHost.lend_files`.
+pub fn lend_wire(files: [(str, ui.Rect, u32)]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_le(files.len().to_u32())
+    for (path, r, picture) in files {
+        LentFile { x: r.x, y: r.y, w: r.w, h: r.h, picture, path_bytes: path.len().to_u32() }.put(mut out)
+        out.push_str(path)
+    }
+    out
+}

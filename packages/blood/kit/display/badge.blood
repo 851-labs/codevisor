@@ -1,0 +1,104 @@
+/// Short words and counts in a capsule, and dots.
+namespace kit
+
+/// `Solid` calls for attention, `Soft` only colors, `Outline` stays in the background.
+@derive(Copy, Eq) pub enum BadgeStyle { Solid, Soft, Outline }
+
+pub struct Badge {
+    pub tone: Tone = .Neutral
+    pub style: BadgeStyle = .Solid
+    /// Before the words.
+    pub symbol: Symbol = .None
+    /// What VoiceOver says when the words alone aren't clear: "8 unread".
+    pub accessibility_label: str = ""
+    pub state: ControlState = ControlState {}
+}
+
+/// At both ends of the words.
+priv const BADGE_PADDING: f32 = 5.0
+priv const BADGE_SYMBOL: f32 = 9.0
+priv const BADGE_GAP: f32 = 3.0
+
+priv fn badge_font(m: Metrics) -> ui.Font { ui.Font { align: .Center, ..m.font(.Subheadline, ui.FACE_MEDIUM) } }
+@budget(max_heap_allocs: 0)
+priv fn Badge.symbol_width(b: Badge) -> f32 {
+    if b.symbol.is_none() { 0.0 } else { b.symbol.width(BADGE_SYMBOL) + BADGE_GAP }
+}
+
+/// How wide `badge` comes out. It is never narrower than a circle.
+priv fn badge_width<Msg>(mut v: ui.View<Msg>, text: str, b: Badge, m: Metrics) -> f32 {
+    std.num.max(
+        m.badge_height, std.f32.ceil(v.measure_text(text, badge_font(m)) + b.symbol_width()) + BADGE_PADDING * 2.0
+    )
+}
+
+/// Words or a number in a capsule. It widens with them on a spring.
+pub fn badge<Msg>(mut v: ui.View<Msg>, key: str, text: str, b: Badge, p: Palette) {
+    let u = b.state
+    // A window behind others shows no accent, and neither does what is off.
+    let live = interaction(mut v, ui.Id.none(), u, p).is_window_active && u.is_enabled
+    let tone: Tone = if live { b.tone } else { .Neutral }
+    let want = badge_width(mut v, text, b, p.metrics)
+    let solid = b.style is .Solid && !(tone is .Neutral)
+    let color = if !u.is_enabled {
+        p.shade(DISABLED_LABEL)
+    } else if solid { label_color_on(tone.color(p)) } else { tone.text_color(p) }
+    v.stack(key, ui.Box { w: .Fixed(want), h: .Fixed(p.metrics.badge_height) }) { mut v =>
+        let w = v.spring("w", want, p.scaled_motion(motion.POP))
+        let at = ui.Rect.new((want - w) / 2.0, 0.0, w, p.metrics.badge_height)
+        match b.style {
+            .Outline => stroke(mut v, at, p.capsule_radius(p.metrics.badge_height), 1.0, color.scale_alpha(0.5))
+            _ => fill_rounded(
+                mut v, at, p.capsule_radius(p.metrics.badge_height), if solid { tone.color(p) } else {
+                    tone.background(p)
+                }
+            )
+        }
+        let beside = b.symbol_width()
+        if beside > 0.0 {
+            let mid = BADGE_PADDING + (beside - BADGE_GAP) / 2.0
+            draw_symbol(mut v, "symbol", b.symbol, mid, BADGE_SYMBOL, ui.SYMBOL_SEMIBOLD, color)
+        }
+        let pad = ui.Insets { left: beside, top: 1.0, right: 0.0, bottom: 1.0 }
+        v.text_box(
+            "text", text, .Fill, .Fill, v.style(ui.Style { font: badge_font(p.metrics), color: .Some(color), pad })
+        )
+        if !b.accessibility_label.is_empty() { v.describe_name(b.accessibility_label) }
+    }
+}
+
+/// The highest number that a count shows in full.
+const MAX_COUNT: u64 = 99
+
+/// What a count of `n` says: nothing for none, and "99+" past `max`.
+fn count_text(n: u64, max: u64 = MAX_COUNT) -> str {
+    if n == 0 { "" } else if n > max { "$max+" } else { "$n" }
+}
+
+/// How many of `what` there are: "unread", "files changed". Nothing for none. VoiceOver hears the whole number.
+pub fn count<Msg>(mut v: ui.View<Msg>, key: str, n: u64, what: str, b: Badge, p: Palette) {
+    if n == 0 { return }
+    badge(mut v, key, count_text(n), Badge { accessibility_label: "$n $what", symbol: .None, ..b }, p)
+}
+
+/// The side of a dot, and the size of the symbol that takes its place.
+priv const STATUS_DOT: f32 = 8.0
+priv const STATUS_SYMBOL: f32 = 9.0
+
+/// How something is doing, as a dot with a name for VoiceOver. With Differentiate Without Color it is a symbol. One
+/// tone fades into the next.
+pub fn status_dot<Msg>(mut v: ui.View<Msg>, key: str, label: str, tone: Tone, p: Palette) {
+    let color = if tone is .Neutral { p.tertiary } else { tone.color(p) }
+    v.stack(key, ui.Box { w: .Fixed(STATUS_DOT), h: .Fixed(STATUS_DOT) }) { mut v =>
+        v.describe_role(.Image)
+        v.describe_name(label)
+        if p.differentiate_without_color {
+            draw_changing_symbol(
+                mut v, "symbol", tone.symbol(), STATUS_DOT / 2.0, STATUS_SYMBOL, ui.SYMBOL_REGULAR, color
+            )
+        } else {
+            let look = ui.Style { corners: .Circle, bg: .Some(color), fade_enter: true, fade_exit: true }
+            v.stack("$tone", ui.Box { h: .Fill, style: v.style(look) }) { mut _v => }
+        }
+    }
+}

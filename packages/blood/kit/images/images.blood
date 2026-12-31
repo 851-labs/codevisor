@@ -1,0 +1,129 @@
+/// Images: what one is, the samples, and a single one with what stands in for it.
+///
+/// An image is a name that something can paint: a sample, or `file:` and a path. Its pixels live with the
+/// renderer, see `ui.Picture`.
+namespace kit.images
+
+/// `Loading` has no pixels yet, `Missing` never gets any.
+@derive(Copy, Eq, Show) pub enum LoadState { Ready, Loading, Missing }
+
+/// An image. Its size in pixels is known before its pixels.
+@derive(Eq) pub struct Image {
+    pub source: str, pub name: str, pub width: u64, pub height: u64, pub load_state: LoadState = .Ready
+}
+
+priv const LAKE_WIDTHS: [u64; 8] = [560, 890, 420, 610, 270, 540, 680, 430]
+priv const STUDY_HEIGHT: u64 = 420
+
+/// 48 landscapes, "ridge-0" and on.
+pub fn sample_landscapes() -> Vec<Image> {
+    [Image {
+        source: "ridge-$i", name: "Lake study ${i + 1}", width: LAKE_WIDTHS[i % 8], height: STUDY_HEIGHT
+    } for i in 0..48]
+}
+
+/// The image `source` stretched over the open container, which is `w` by `h`.
+pub fn paint<Msg>(mut v: ui.View<Msg>, source: str, w: f32, h: f32) {
+    v.picture("picture", ui.Size { w, h }, ui.Picture { name: source.clone() }, ui.StyleId.none())
+}
+
+/// The largest size with the image's shape that fits in `room`. It scales up too.
+@budget(max_heap_allocs: 0)
+fn Image.fit(i: Image, room: ui.Size) -> ui.Size {
+    if i.width == 0 || i.height == 0 { return room }
+    let (w, h) = (i.width.to_f32(), i.height.to_f32())
+    let scale = std.num.min(room.w / w, room.h / h)
+    ui.Size { w: std.f32.round(w * scale), h: std.f32.round(h * scale) }
+}
+
+/// The smallest size with the image's shape that covers `room`, in whole points like `fit`. A fraction would blur a
+/// small image, and by how much would depend on how far down a page it is.
+@budget(max_heap_allocs: 0)
+fn Image.cover(i: Image, room: ui.Size) -> ui.Size {
+    if i.width == 0 || i.height == 0 { return room }
+    let (w, h) = (i.width.to_f32(), i.height.to_f32())
+    let scale = std.num.max(room.w / w, room.h / h)
+    ui.Size { w: std.num.max(room.w, std.f32.round(w * scale)), h: std.num.max(room.h, std.f32.round(h * scale)) }
+}
+
+/// What VoiceOver says about an image: its name, and why there is nothing to see.
+pub fn Image.spoken(i: Image) -> str { "${i.name}${i.load_state.status_text()}" }
+/// Why there is nothing to see, to follow a name.
+fn LoadState.status_text(l: LoadState) -> view str from {} {
+    match l { .Ready => "", .Loading => ", loading", .Missing => ", preview unavailable" }
+}
+
+/// The fill, the image or what stands in for it, and the edge. It fills the open container, which is `size`. The
+/// image is `full` large, and what is more than `size` is cut off on both sides.
+fn draw_image<Msg>(mut v: ui.View<Msg>, i: Image, size: ui.Size, full: ui.Size, radius: f32, dim: f32, p: kit.Palette) {
+    let whole = ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }
+    let hold = v.style(ui.Style { radius, clip_children: true, bg: .Some(p.quaternary) })
+    v.stack("face", ui.Box { style: hold, ..whole }) { mut v =>
+        let middle = ui.Box { align: .Center, justify: .Center, ..whole }
+        match i.load_state {
+            .Ready => {
+                let fade = v.style(ui.Style { opacity: dim })
+                let picture = ui.Picture { name: i.source.clone() }
+                if full == size { v.picture("picture", size, picture, fade) } else {
+                    v.col("middle", middle) { mut v => v.picture("picture", full, picture, fade) }
+                }
+            }
+            .Loading => v.col("middle", middle) { mut v => kit.spinner(mut v, "spinner", "Loading", 16.0, p) }
+            .Missing => v.col("middle", middle) { mut v =>
+                let ink = ui.IconTint.Color { color: p.secondary }
+                v.system_symbol("photo", kit.Symbol.Photo.name(), 26.0, 14.5, ui.SYMBOL_REGULAR, ink)
+            }
+        }
+        // The image starts half a point in, and the edge lies half on the page.
+        let page_edge = v.style(ui.Style { radius, border: .Some(p.content_background), border_w: 0.5 })
+        v.rect("page edge", ui.Box { style: page_edge, ..whole })
+        let edge = v.style(ui.Style { radius, border: .Some(p.separator), border_w: 1.0 })
+        v.rect("edge", ui.Box { style: edge, ..whole })
+    }
+    v.decorative()
+}
+
+/// What a larger view shows for an image without pixels. It fills the open container, which is `size`.
+fn placeholder<Msg>(mut v: ui.View<Msg>, i: Image, size: ui.Size, p: kit.Palette) {
+    draw_image(mut v, i, size, size, p.clamped_radius(THUMB_RADIUS), 1.0, p)
+}
+
+/// A rounded image of this size that opens. It dims under a press. One without pixels can't be pressed.
+pub fn thumbnail<Msg>(mut v: ui.View<Msg>, key: str, i: Image, size: ui.Size, p: kit.Palette, move open: Msg) {
+    thumbnail_with(mut v, key, Thumbnail { image: i, size, spoken: i.spoken() }, p, move open) { mut _v => }
+}
+
+/// An image and what VoiceOver calls it there.
+struct Thumbnail { image: view Image, size: ui.Size, spoken: str }
+/// The same with `more` for the part that has the focus, such as keys of its own.
+@inline
+fn thumbnail_with<Msg>(
+    mut v: ui.View<Msg>, key: str, t: Thumbnail, p: kit.Palette, move open: Msg, more: (mut ui.View<Msg>) -> (),
+) {
+    let id = kit.hit_id(v.scope_id().child(key))
+    let style = v.style(ui.Style { radius: p.clamped_radius(THUMB_RADIUS), focus_for: id })
+    v.stack(key, ui.Box { w: .Fixed(t.size.w), h: .Fixed(t.size.h), style }) { mut v =>
+        let live = t.image.load_state is .Ready
+        let dim: f32 = if live && v.is_pressed(id) { 0.65 } else { 1.0 }
+        draw_image(mut v, t.image, t.size, t.size, p.clamped_radius(THUMB_RADIUS), dim, p)
+        kit.hit_area(mut v, t.spoken, kit.ControlState { is_enabled: live }, move open)
+        more(mut v)
+    }
+}
+const THUMB_RADIUS: f32 = 10.5
+
+test "The samples match the ones in Swift" {
+    let lakes = sample_landscapes()
+    assert lakes.len() == 48
+    assert lakes[9] == Image { source: "ridge-9", name: "Lake study 10", width: 890, height: 420 }
+}
+test "An image fits its room both ways" {
+    let i = Image { source: "a", name: "A", width: 200, height: 100 }
+    assert i.fit(ui.Size { w: 720.0, h: 466.0 }) == ui.Size { w: 720.0, h: 360.0 }
+    assert i.fit(ui.Size { w: 720.0, h: 50.0 }) == ui.Size { w: 100.0, h: 50.0 }
+    assert i.cover(ui.Size { w: 101.0, h: 50.0 }) == ui.Size { w: 101.0, h: 51.0 }
+    assert i.cover(ui.Size { w: 100.4, h: 50.0 }) == ui.Size { w: 100.4, h: 50.0 }
+    assert Image {
+        source: "a", name: "A", width: 0, height: 0
+    }.fit(ui.Size { w: 7.0, h: 5.0 }) == ui.Size { w: 7.0, h: 5.0 }
+}

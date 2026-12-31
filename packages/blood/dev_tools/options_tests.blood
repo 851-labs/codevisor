@@ -1,0 +1,90 @@
+/// The options that the galleries share.
+namespace dev_tools.options
+
+/// Reads a command line for an app with the options `--probe` and `--wide N`, and with `--odd N`, which
+/// likes no value.
+priv fn given(args: [str]) -> Result<(Options, dev_tools.tools.DevTools), str> needs { std.sys.Fs } {
+    let k = dev_tools.tools.DevTools.new()
+    let read = try parse(mut k, args) { option, _value =>
+        match option { "--probe" => .Flag, "--wide" => .Value, "--odd" => .InvalidValue, _ => .Unknown }
+    }
+    match move read { .Ok(o) => .Ok((move o, move k)), .Err(problem) => .Err(problem.message()) }
+}
+
+@tag("live") test "names come with --page or alone, and an app's own options keep their values" {
+    provide { std.sys.Host } {
+        let .Ok((o, k)) = given(["--dark", "--page", "menus", "--wide", "900", "--probe", "glass", "--calm"]) else {
+            assert false
+            return
+        }
+        assert o.look == .Dark && o.names == ["menus", "glass"] && !o.bench
+        assert k.has_reduced_motion && !k.is_slow && !k.is_hud_on
+    }
+}
+
+@tag("live") test "an unknown option and a script that isn't there are named" {
+    provide { std.sys.Host } {
+        assert given(["--nothing"]) is .Err(why) && why == "no option is called --nothing"
+        assert given(["--script", "no/such/file"]) is .Err(why) && why == "can't read no/such/file"
+    }
+}
+
+@tag("live") test "a bench plays its own script under its name, without the HUD" {
+    provide { std.sys.Host } {
+        let .Ok((o, k)) = given(["--bench", "--hud"]) else {
+            assert false
+            return
+        }
+        assert (try o.start_script(mut k, "panels", "0 settle\n1 press Go\n")) is .Ok(_)
+        assert k.bench == "panels" && !k.is_hud_on && k.steps.len() > 1
+        assert (
+            try o.start_script(mut k, "panels", "0 settle\n1 jump\n")
+        ) is .Err(.Script(why)) && why.contains("line 2")
+    }
+}
+
+@tag("live") test "an app without a window takes a size, a scale and a name, and only that one does" {
+    provide { std.sys.Host } {
+        let .Ok((_o, k)) = given(["--headless", "--size", "900x600", "--scale", "2", "--listen", "code-1"]) else {
+            assert false
+            return
+        }
+        assert k.headless.is_on && k.headless.scale is .Retina2x && k.drive_name == "code-1"
+        assert k.headless.size is .Some(size) && size.w == 900.0 && size.h == 600.0
+        assert given(["--listen", "code-1"]) is .Err(why) && why.contains("need --headless")
+        assert given(["--headless", "--size", "900"]) is .Err(_) && given(["--headless", "--scale", "3"]) is .Err(_)
+        assert given(["--headless", "--listen", "../x"]) is .Err(why) && why.contains("no name")
+    }
+}
+
+@tag("live") test "a bench doesn't wait for pictures, unless it takes some of the window" {
+    provide { std.sys.Host } {
+        for (args, script, late) in [
+            (["--headless", "--bench"], "0 settle\n1 wheel 0 -90 1\n", true)
+            (
+                ["--headless", "--bench"], "0 settle\n1 shot end\n", false
+            ), (["--headless", "--calm"], "0 settle\n", false)
+        ] {
+            let .Ok((o, k)) = given(args) else { assert false; return }
+            assert (try o.start_script(mut k, "panels", script)) is .Ok(_) && k.can_skip_waiting() == late
+        }
+    }
+}
+
+@tag("live") test "an option without its value ends the start, and no other option is taken for the value" {
+    provide { std.sys.Host } {
+        for option in [
+            "--listen", "--size", "--scale", "--page", "--theme", "--hot", "--session",
+            "--out", "--shot", "--script", "--wide"
+            "--odd"
+        ] {
+            let all: [Vec<str>; 3] = [
+                [option.clone()], [option.clone(), "--headless"], [option.clone(), "", "--headless"]
+            ]
+            for args in all {
+                assert given(args) is .Err(why) && why == "$option needs something after it"
+            }
+        }
+        assert given(["--odd", "abc"]) is .Err(why) && why == "--odd can't be abc"
+    }
+}

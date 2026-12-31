@@ -1,0 +1,40 @@
+/// A row of buttons that is one stop for Tab, where the left and right arrow keys move the keyboard's
+/// place from one to the next and around the ends.
+namespace ui
+
+/// Puts the target control in the row `group`. Leave all but one out of Tab's order with `View.skip_tab`.
+pub fn View.walk_in<Msg>(mut v: ui.View<Msg>, group: ui.Id) {
+    let .Some(node) = last_scoped_node(v) else { return }
+    ui.engine.insert_mark_sorted(mut v.decl, ui.engine.Mark { node, walks: .Some(group), flags: 0, value_at: 0, value_len: 0 })
+    v.memo_edit(node.to_u64())
+}
+
+/// Moves the focus along its row for `key`. None when the focused control is in no row.
+fn walk_key<Msg>(mut w: ui.Scene<Msg>, key: ui.KeyIn, mods: ui.Mods) -> Option<ui.engine.FrameKind> {
+    if !(key is .Left | .Right) || mods.shift || mods.cmd || mods.ctrl || mods.opt { return .None }
+    let to = walk_target(w, key is .Right)
+    if to.is_none() { return .None }
+    .Some(paint_if(focus_button(mut w.eph, to)))
+}
+
+@budget(max_heap_allocs: 0)
+priv fn walk_target<Msg>(w: ui.Scene<Msg>, right: bool) -> ui.Id {
+    let none = ui.Id.none()
+    if w.eph.focus.is_none() { return none }
+    let d = w.slab.v.decl
+    let row = Option<ui.Id>.None
+    for m in d.marks { if m.walks is .Some(g) && d.id[m.node.to_u64()] == w.eph.focus { row = .Some(g) } }
+    let .Some(group) = row else { return none }
+    let (first, last, before, after) = (none, none, none, none)
+    let past = false
+    for m in d.marks {
+        if m.walks != .Some(group) { continue }
+        let id = d.id[m.node.to_u64()]
+        if id == w.eph.focus { past = true; continue }
+        if w.control(id) is .None { continue }
+        if first.is_none() { first = id }
+        last = id
+        if !past { before = id } else if after.is_none() { after = id }
+    }
+    if right { if after.is_none() { first } else { after } } else if before.is_none() { last } else { before }
+}

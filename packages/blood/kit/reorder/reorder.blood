@@ -1,0 +1,308 @@
+/// Dragging something to another place: a row in its list, a tab in its tab bar, a tab into another tab bar or pane.
+///
+/// The rules are plain functions over `ItemSpan`s, for a list that lays itself out. `DragSession` is what the hand
+/// holds, one for all the places in a window that things can be dragged between. Nobody keeps a list of those places:
+/// while something is dragged, each asks `hover_rect` in its own `draw`, shows where it would go, and calls `on_drop`
+/// with the message to send if it is dropped there.
+///
+/// ```blood
+/// // On an item, after its box is closed:
+/// kit.reorder.draggable(mut v, node, s.drag, item.id, .Click(.Open(item.id.clone()))) { move m => .Drag(move m) }
+/// // In each place that takes items, `id` being its own box:
+/// if s.drag.hover_rect(mut v, id) is .Some(at) {
+///     let to = kit.reorder.drop_index(spans, from, at.lead(.Down), at.lead(.Down) + h)
+///     s.drag.on_drop(mut v, .Moved { to })
+/// }
+/// // At the end of the window's root, for a drop in none of them:
+/// s.drag.on_drop_outside(mut v, .Drag(.Cancel)) { move m => .Drag(move m) }
+/// // In `on`, `.Moved` calls `s.drag.take_dropped()` and `kit.reorder.move_item`.
+/// ```
+namespace kit.reorder
+
+/// The way a list runs.
+@derive(Copy, Eq) pub enum Axis { Horizontal, Vertical }
+
+/// Where an item is along its list while nothing is dragged.
+@derive(Copy, Eq, Show) pub struct ItemSpan { pub start: f32, pub len: f32 }
+@budget(max_heap_allocs: 0)
+fn ItemSpan.end(s: ItemSpan) -> f32 { s.start + s.len }
+@budget(max_heap_allocs: 0)
+priv fn ItemSpan.middle(s: ItemSpan) -> f32 { s.start + s.len / 2.0 }
+
+/// The index an item is dropped at, among the others: 0 is before all of them. `start` and `end` are the edges of
+/// what is dragged, and `from` is its own index if it comes from this list. An item steps aside once the edge
+/// that comes at it has passed its middle, so a long item can go past a short one at the very end too.
+pub fn drop_index(slots: [ItemSpan], from: Option<u64>, start: f32, end: f32) -> u64 {
+    let to: u64 = 0
+    for i in 0..slots.len() {
+        let passed = match from {
+            .Some(own) => {
+                if i == own { continue }
+                if i < own { start >= slots[i].middle() } else { end > slots[i].middle() }
+            }
+            .None => (start + end) / 2.0 > slots[i].middle()
+        }
+        if passed { to += 1 }
+    }
+    to
+}
+
+/// How far item `i` steps aside for one that takes `space` points, its gap included, and would be dropped at `to`.
+@budget(max_heap_allocs: 0)
+fn displacement(i: u64, from: Option<u64>, to: u64, space: f32) -> f32 {
+    let .Some(own) = from else { return if i >= to { space } else { 0.0 } }
+    if i > own && i <= to { return -space }
+    if i < own && i >= to { return space }
+    0.0
+}
+
+/// Takes the item at `from` out and puts it back at `to`, an index among the others.
+pub fn move_item<T>(mut items: Vec<T>, from: u64, to: u64) {
+    let one = items.remove(from) catch { std.NotFound { .. } => return }
+    insert_item(mut items, to, move one)
+}
+
+/// Puts `one` at `to`, or last if the list isn't that long.
+pub fn insert_item<T>(mut items: Vec<T>, to: u64, move one: T) {
+    items.push(move one)
+    let at = items.len() - 1
+    while at > to {
+        items.swap(at, at - 1)
+        at -= 1
+    }
+}
+
+/// This close to an end, a list scrolls under what is dragged.
+priv const AUTOSCROLL_MARGIN: f32 = 28.0
+/// Points a second at the very end.
+priv const MAX_AUTOSCROLL_SPEED: f32 = 720.0
+/// How fast a list whose view goes from `start` to `end` scrolls with the pointer at `at`: back below 0.
+@budget(max_heap_allocs: 0)
+pub fn autoscroll_speed(at: f32, start: f32, end: f32) -> f32 {
+    let margin = std.num.min(AUTOSCROLL_MARGIN, (end - start) / 4.0)
+    if margin <= 0.0 { return 0.0 }
+    let before = ui.clamp01((start + margin - at) / margin)
+    let after = ui.clamp01((at - end + margin) / margin)
+    (after - before) * MAX_AUTOSCROLL_SPEED
+}
+
+/// A press that moves this far is a drag.
+pub const DRAG_THRESHOLD: f32 = 4.0
+
+/// What is dragged, in window points.
+@derive(Eq) pub struct DraggedItem {
+    pub id: str
+    /// Where the item was when the drag began.
+    pub from: ui.Rect
+    /// The pointer, from the item's top left.
+    pub grab_x: f32
+    pub grab_y: f32
+    pub x: f32
+    pub y: f32
+}
+/// Where the item is under the pointer.
+@budget(max_heap_allocs: 0)
+pub fn DraggedItem.rect(h: DraggedItem) -> ui.Rect { ui.Rect.new(h.x - h.grab_x, h.y - h.grab_y, h.from.w, h.from.h) }
+
+@derive(Eq) pub struct DragSession {
+    priv item: Option<DraggedItem> = .None
+    /// The button was released, and the next frame says over what.
+    priv is_dropped: bool = false
+    /// Escape put this item back, and the button is still down.
+    priv cancelled_id: Option<str> = .None
+    /// The node with the press. Without it nobody would hear the button go up. `ui.NO_KEY` for a source that
+    /// watches over its press itself, as a list does.
+    priv node: ui.Id = ui.NO_KEY
+    /// When a list last scrolled under it.
+    priv last_scroll_ns: u64 = 0
+}
+/// One for each window, so that a thing can go from one view to another.
+pub fn DragSession.new() -> DragSession { DragSession {} }
+
+@derive(Eq) pub enum DragMsg {
+    Start { id: str, node: ui.Id, from: ui.Rect, start_x: f32, start_y: f32, x: f32, y: f32 }
+    Move { x: f32, y: f32 }
+    Drop { x: f32, y: f32 }
+    Cancel
+    /// Escape: puts it back while the button is still down.
+    Revert
+    AutoScroll { scroll: ui.Id, axis: Axis, offset: f32, speed: f32, now: u64 }
+}
+
+/// For every message about a drag, whichever view it comes from.
+pub fn DragSession.on<Msg>(mut c: DragSession, move m: DragMsg, mut cmds: ui.Cmds<Msg>) {
+    match move m {
+        .Start { id, node, from, start_x, start_y, x, y } => {
+            c.is_dropped = false
+            c.cancelled_id = .None
+            c.node = node
+            c.item = .Some(DraggedItem { id: move id, from, grab_x: start_x - from.x, grab_y: start_y - from.y, x, y })
+        }
+        .Move { x, y } => c.move_to(x, y)
+        .Drop { x, y } => {
+            c.move_to(x, y)
+            c.is_dropped = c.item is .Some(_)
+        }
+        .Cancel => {
+            c.cancelled_id = .None
+            let _ = c.take_dropped()
+        }
+        .Revert => if c.take_dropped() is .Some(h) { c.cancelled_id = .Some(h.id) }
+        .AutoScroll { scroll, axis, offset, speed: pull, now } => {
+            let since = now.saturating_sub(c.last_scroll_ns)
+            c.last_scroll_ns = now
+            // The first frame near the edge only starts the clock.
+            if since > AUTOSCROLL_MAX_GAP_NS { return }
+            let to = offset + pull * since.to_f32() / 1.0e9
+            cmds.scroll(scroll, if axis is .Vertical { .To { y: to } } else { .To { y: 0.0, x: to } }, false)
+        }
+    }
+}
+priv const AUTOSCROLL_MAX_GAP_NS: u64 = 100_000_000
+priv fn DragSession.move_to(mut c: DragSession, x: f32, y: f32) {
+    if c.is_dropped { return }
+    let .Some(h) = std.mem.replace(mut c.item, .None) else { return }
+    c.item = .Some(DraggedItem { x, y, ..move h })
+}
+
+/// What is under the pointer. It stays there for the frame after the drop, in which its place says where it went.
+pub fn DragSession.item(c: DragSession) -> Option<view DraggedItem> from { c } {
+    match c.item { .Some(h) => .Some(h), .None => .None }
+}
+/// Whether this is what is dragged, to leave its place empty while it is away.
+pub fn DragSession.is_dragging(c: DragSession, id: str) -> bool {
+    match c.item { .Some(h) => h.id == id, .None => false }
+}
+
+/// Ends the drag and gives what was dropped. Call it when an `on_drop` message comes. `.None`: it was cancelled, or
+/// another place was first.
+pub fn DragSession.take_dropped(mut c: DragSession) -> Option<DraggedItem> {
+    c.is_dropped = false
+    std.mem.replace(mut c.item, .None)
+}
+
+/// The box `id` if something is dragged over it.
+pub fn DragSession.hover_rect<Msg>(c: DragSession, mut v: ui.View<Msg>, id: ui.Id) -> Option<ui.Rect> {
+    let .Some(h) = c.item else { return .None }
+    let .Some(place) = v.place_of(id) else { return .None }
+    if place.seen.contains(h.x, h.y) { .Some(place.rect) } else { .None }
+}
+
+/// Sends `msg` if it was dropped. For the place that `hover_rect` said it is over.
+pub fn DragSession.on_drop<Msg>(c: DragSession, mut v: ui.View<Msg>, move msg: Msg) {
+    if c.is_dropped { v.tell(move msg) }
+}
+
+/// Sends `msg` if it was dropped in none of the places, and lets Escape put it back. Draw it after them all.
+/// The item has to stay in the tree while it is dragged, also out of sight: when it goes, the drag ends.
+pub fn DragSession.on_drop_outside<Msg>(
+    c: DragSession, mut v: ui.View<Msg>, move msg: Msg, send: (move DragMsg) -> Msg
+) {
+    if c.item is .None && c.cancelled_id is .None { return }
+    let is_over = if c.node == ui.NO_KEY { c.item is .None } else { !v.is_held(c.node) }
+    if !c.is_dropped && is_over {
+        v.tell(send(.Cancel))
+        return
+    }
+    // First, because a terminal with the keyboard would take Escape for itself.
+    if c.item is .Some(_) { v.key_first(.Escape, ui.Mods {}, send(.Revert)) }
+    c.on_drop(mut v, move msg)
+}
+
+/// Scrolls a list while something is dragged near an end of it. `scroll` is the scroll view and `inner` the only box
+/// in it. Call it while `hover_rect` says the pointer is there.
+fn DragSession.auto_scroll<Msg>(
+    c: DragSession, mut v: ui.View<Msg>, scroll: ui.Id, inner: ui.Id, axis: Axis, send: (move DragMsg) -> Msg
+) {
+    let .Some(h) = c.item else { return }
+    let .Some(view) = v.place_of(scroll) else { return }
+    let .Some(all) = v.place_of(inner) else { return }
+    let (r, a) = (view.rect, all.rect)
+    let (at, start, end, first, last) = if axis is .Vertical {
+        (h.y, r.y, r.bottom(), a.y, a.bottom())
+    } else {
+        (h.x, r.x, r.right(), a.x, a.right())
+    }
+    let by = autoscroll_speed(at, start, end)
+    if by < 0.0 && first < start - 0.5 || by > 0.0 && last > end + 0.5 {
+        v.tell(send(.AutoScroll { scroll, axis, offset: start - first, speed: by, now: v.now_ns }))
+    }
+}
+
+/// What a press on something that can be dragged does. `Press` comes as the button goes down, `Click` when
+/// it goes up and nothing was dragged.
+pub enum PressAction<Msg> { Press(Msg), Click(Msg), Nothing }
+
+/// Lets `node`, which was just closed, be dragged as `id`. Give it `on_click` too, for the keyboard and VoiceOver.
+pub fn draggable<Msg: std.Clone>(
+    mut v: ui.View<Msg>, node: ui.Id, c: DragSession, id: str, action: PressAction<Msg>, send: (move DragMsg) -> Msg
+) {
+    v.on_drag({ (e: ui.DragEvent) -> Option<Msg> =>
+        if c.drag_msg(node, id, e) is .Some(m) { return .Some(send(move m)) }
+        let acts = match action {
+            .Press(_) => e.kind is .Start
+            .Click(_) => e.kind is .End && !c.is_dragging(id) && !c.was_cancelled(id) && e.rect.contains(e.x, e.y)
+            .Nothing => false
+        }
+        if !acts { return .None }
+        match action { .Press(m) | .Click(m) => .Some(m.clone()), .Nothing => .None }
+    })
+}
+
+priv fn DragSession.was_cancelled(c: DragSession, id: str) -> bool {
+    match c.cancelled_id { .Some(s) => s == id, .None => false }
+}
+/// What a move of the pointer means for the drag of `id`.
+priv fn DragSession.drag_msg(c: DragSession, node: ui.Id, id: str, e: ui.DragEvent) -> Option<DragMsg> {
+    let is_dragging = c.is_dragging(id)
+    let was_cancelled = c.was_cancelled(id)
+    match e.kind {
+        .Start => .None
+        .Move => if is_dragging {
+            .Some(.Move { x: e.x, y: e.y })
+        } else if e.strayed >= DRAG_THRESHOLD && !was_cancelled {
+            let (start_x, start_y) = (e.start_x, e.start_y)
+            .Some(.Start { id: id.clone(), node, from: e.rect, start_x, start_y, x: e.x, y: e.y })
+        } else { .None }
+        .End => if is_dragging {
+            .Some(.Drop { x: e.x, y: e.y })
+        } else if was_cancelled { .Some(.Cancel) } else { .None }
+        .Cancel => if is_dragging || was_cancelled { .Some(.Cancel) } else { .None }
+    }
+}
+
+// Which items stay where they are when others move
+
+/// Says that an item can keep no old place.
+pub const NOWHERE: u64 = 0xffff_ffff
+/// Where the item at an old place goes, if it is still there, and how much of it shows.
+@derive(Copy) pub struct OldPlace { pub to: Option<u64>, pub visible: f32 }
+@derive(Copy) priv struct SequenceTail { to: u64, place: u64 }
+
+/// The old place that each of `count` items can keep, or `NOWHERE` for one that is new or moves past others.
+///
+/// In the old order, the longest increasing subsequence of the new places is exactly the set of items that can stay.
+/// An item can have two old places while it moves, and keeps the one that shows more if either would fit. Moving
+/// everything takes O(n log n) time.
+pub fn kept_places(old: [OldPlace], count: u64) -> Vec<u64> {
+    let kept: Vec<u64> = [NOWHERE for _ in 0..count]
+    let tails: Vec<SequenceTail> = []
+    let previous: Vec<u64> = []
+    for i in 0..old.len() {
+        previous.push(NOWHERE)
+        let .Some(to) = old[i].to else { continue }
+        let at = std.slice.partition_point(tails, { t => t.to < to })
+        if at > 0 { previous[i] = tails[at - 1].place }
+        if at == tails.len() {
+            tails.push(SequenceTail { to, place: i })
+        } else if tails[at].to != to || old[tails[at].place].visible < old[i].visible {
+            tails[at] = SequenceTail { to, place: i }
+        }
+    }
+    let i = if tails.is_empty() { NOWHERE } else { tails[tails.len() - 1].place }
+    while i != NOWHERE {
+        if old[i].to is .Some(to) { kept[to] = i }
+        i = previous[i]
+    }
+    kept
+}

@@ -1,0 +1,216 @@
+/// Lays out the blocks of a document: prose and code. Tables are in `table.blood`.
+namespace kit.markdown
+
+/// Where blocks go in a row, and the document they are from. Text past byte `visible_bytes` has not appeared.
+pub struct TextColumn {
+    pub doc: view Doc, pub x: f32 = 0.0, pub w: f32, pub visible_bytes: u32 = TEXT_END, pub theme: TextTheme
+}
+
+@derive(Copy) enum LineWeight { Plain, Heading }
+/// Which of the first `count` lines of `t` come out taller: all of them in a heading's font, or those with
+/// code in them. One that another script made taller already is not among them.
+fn find_tall_lines(t: ui.RichText, piece: Piece, count: u64, weight: LineWeight, theme: TextTheme) -> u64 {
+    let out: u64 = 0
+    // An empty cell of a table has no spans, and no lines to ask about.
+    if piece.spans.is_empty() { return out }
+    let default_height = theme.line(theme.size(piece.spans[0].font.size_pt)) + 0.01
+    for l in 0..std.num.min(64, count) {
+        let line = t.lines[l]
+        if !t.extra.is_empty() && t.extra[l * 2 + 2] - t.extra[l * 2] > default_height { continue }
+        let runs = t.runs[line.first.to_u64()..line.last.to_u64()]
+        if weight is .Heading || runs.any({ r => piece.spans[r.span.to_u64()].mark & MARK_CHIP != 0 }) { out |= 1 << l }
+    }
+    out
+}
+
+/// Takes a wrapped piece from the view, or wraps it.
+pub fn wrap_piece<Msg>(
+    mut v: ui.View<Msg>, doc: Doc, key: u64, piece: u64, width: f32, theme: TextTheme
+) -> (u64, ui.RichText) {
+    let p = doc.pieces[piece]
+    let k = theme.key(mix(mix(key, p.hash), width.to_bits().to_u64()))
+    if v.take_rich(k) is .Some(t) { return (k, move t) }
+    let own = theme.theme_spans(p.spans)
+    let spans: view [ui.RichSpan] = if own.is_empty() { p.spans[0..] } else { own[0..] }
+    let t = v.wrap_rich(doc.piece_text(p), spans, width)
+    align_script_lines(mut t, doc.piece_text(p), spans, theme.metrics.type.leading)
+    (k, move t)
+}
+
+/// How many lines start before byte `visible_bytes` of the document.
+priv fn count_visible_lines(t: ui.RichText, start: u32, limit: u32) -> u64 {
+    if limit == TEXT_END { return t.lines.len() }
+    let n: u64 = 0
+    while n < t.lines.len() && (n == 0 || t.lines[n].start + start < limit) { n += 1 }
+    n
+}
+
+/// What the owner of a text says about how it is laid out. `is_wrapped` and `scroll_areas` go by the keys of its
+/// panels and tables.
+pub struct TextOptions {
+    /// Tells the text from every other one in the window.
+    pub id: u64
+    pub wrapped: view Set<u64>
+    /// Code breaks its lines from the start, and `is_wrapped` has the panels that don't.
+    pub wraps_code: bool = false
+    pub scroll_areas: view kit.scroll.HorizontalAreas
+    /// Code as an alert shows it.
+    pub is_compact: bool = false
+    /// Panels move to a new height.
+    pub animates_height: bool = false
+    pub tables: TableFit = .Scroll
+}
+/// What a table does that is wider than its room: it scrolls sideways, or its columns get too narrow.
+@derive(Copy) enum TableFit { Scroll, Shrink }
+
+/// Lays out blocks `from..to` below `y`, and answers where they end.
+pub fn layout_blocks<Msg>(
+    mut v: ui.View<Msg>, options: TextOptions, mut layout: DocLayout, c: TextColumn, from: u64, to: u64, y: f32,
+) -> f32 {
+    let at = y
+    for i in from..to {
+        let b = c.doc.blocks[i]
+        if i > from && b.first < b.last && c.doc.pieces[b.first].start >= c.visible_bytes { break }
+        // Panels start on whole points.
+        if b.before == CODE_MARGIN { at = std.f32.ceil(at) }
+        if i > from { at += b.before }
+        let key = mix(options.id, i)
+        match b.kind {
+            .Prose { size } => {
+                // The text goes on up to the next panel of code.
+                let ends = i + 1 == to || c.doc.blocks[i + 1].kind is .Code { .. }
+                let body = layout_prose(mut v, c, i, key, size, ends)
+                body.y = at
+                at += body.height()
+                layout.texts.push(move body)
+            }
+            .ToolOutput => {
+                let (k, t) = wrap_piece(mut v, c.doc, key, b.first, c.w, c.theme)
+                let body = LaidText {
+                    block: i, piece: b.first, key: k, x: c.x, y: at + 3.0 + c.theme.code_drop(), w: c.w
+                    line_height: c.theme.metrics.type.code_line, baseline: c.theme.code_baseline()
+                    visible_lines: t.lines.len()
+                    text: move t, theme_spans: c.theme.theme_spans(c.doc.pieces[b.first].spans)
+                }
+                at += body.height() + 9.0
+                layout.texts.push(move body)
+            }
+            .CodeLine => {
+                let body = layout_code_line(mut v, c, i, key, options.is_compact)
+                body.y = if options.is_compact { at } else { at + c.theme.code_drop() }
+                at += std.num.max(1, body.visible_lines).to_f32() * body.line_height
+                layout.texts.push(move body)
+            }
+            .Code { .. } => { at = layout_code(mut v, options, mut layout, c, i, key, at) }
+            .Table { columns } => { at = layout_table(mut v, options, mut layout, c, i, key, columns.view_of(), at) }
+            .Image(image) => {
+                // Never larger than it is, and never so tall that nothing else fits in the window.
+                let own = ui.Size { w: image.width.to_f32(), h: image.height.to_f32() }
+                let room = ui.Size { w: std.num.min(c.w - b.indent, own.w), h: std.num.min(MAX_IMAGE_HEIGHT, own.h) }
+                let size = image.fit(room)
+                layout.images.push(ImageFrame { block: i, rect: ui.Rect.new(c.x + b.indent, at, size.w, size.h) })
+                at += size.h
+            }
+            .Rule => {
+                let line = c.theme.line(c.theme.size(kit.BODY_FONT_SIZE))
+                layout.rules.push(Rule {
+                    x: c.x + b.indent, y: std.f32.floor(at + line / 2.0), w: c.w - b.indent, h: 1.0
+                })
+                at += line
+            }
+        }
+    }
+    at
+}
+
+priv const MAX_IMAGE_HEIGHT: f32 = 420.0
+
+/// A block of prose. `ordered` is whether its last line is the last of the text.
+priv fn layout_prose<Msg>(mut v: ui.View<Msg>, c: TextColumn, i: u64, key: u64, size: f32, ends: bool) -> LaidText {
+    let b = c.doc.blocks[i]
+    let piece = c.doc.pieces[b.first]
+    let w = c.w - b.indent
+    let (k, t) = wrap_piece(mut v, c.doc, key, b.first, w, c.theme)
+    let count = t.lines.len() - if ends { 1 } else { 0 }
+    let size = c.theme.size(size)
+    LaidText {
+        block: i, piece: b.first, key: k, x: c.x + b.indent, y: 0.0, w
+        line_height: c.theme.line(size), baseline: c.theme.baseline(size), extra_height: rounding_height(size)
+        tall_lines: find_tall_lines(t, piece, count, if b.heading > 0 { .Heading } else { .Plain }, c.theme)
+        visible_lines: count_visible_lines(
+            t, piece.start, c.visible_bytes
+        ), text: move t, theme_spans: c.theme.theme_spans(piece.spans)
+    }
+}
+/// A block of what a command printed. Lines that go on are indented a little more, unless it is `is_compact`.
+priv fn layout_code_line<Msg>(mut v: ui.View<Msg>, c: TextColumn, i: u64, key: u64, small: bool) -> LaidText {
+    let piece = c.doc.blocks[i].first
+    let (k, t) = wrap_piece(mut v, c.doc, key, piece, c.w, c.theme)
+    let hang: f32 = if t.lines.len() > 1 && !small { WRAP_INDENT } else { 0.0 }
+    if hang > 0.0 {
+        v.keep_rich(k, move t)
+        let (narrow, parts) = wrap_piece(mut v, c.doc, key, piece, c.w - WRAP_INDENT, c.theme)
+        k = narrow
+        t = move parts
+    }
+    let (pitch, baseline) = if small {
+        (c.theme.size(COMPACT_LINE_HEIGHT), c.theme.size(COMPACT_BASELINE))
+    } else {
+        (c.theme.metrics.type.code_line, c.theme.code_baseline())
+    }
+    LaidText {
+        block: i, piece, key: k, x: c.x, y: 0.0, w: c.w, line_height: pitch, baseline, hanging_indent: hang
+        visible_lines: t.lines.len(), text: move t
+        theme_spans: c.theme.theme_spans(c.doc.pieces[piece].spans)
+    }
+}
+
+/// Code whose lines break one way fades into the same code with the other, as fast as other text.
+priv const WRAP_FADE: motion.Token = motion.Token { enter: kit.FADE, exit: kit.FADE }
+
+priv fn layout_code<Msg>(
+    mut v: ui.View<Msg>, options: TextOptions, mut layout: DocLayout, c: TextColumn, i: u64, key: u64, y: f32
+) -> f32 {
+    let wrapped = options.wrapped.contains(key) != options.wraps_code
+    let body = layout_code_text(mut v, options, c, i, key, y, wrapped)
+    let max_scroll = std.num.max(0.0, body.text.width - body.w)
+    let h = body.height() + PANEL_HEADER_HEIGHT + 14.0
+    // Wrapping opens the panel.
+    let opens = options.animates_height && (wrapped || max_scroll > 0.0)
+    let sprung = if opens { v.spring("code$key", h, c.theme.metrics.scaled_motion(motion.REFLOW), c.w) } else { h }
+    let goal: f32 = if wrapped { 1.0 } else { 0.0 }
+    let share = if opens {
+        ui.clamp01(v.spring("wrap$key", goal, c.theme.metrics.scaled_motion(WRAP_FADE)))
+    } else { goal }
+    let fading_text: Option<u64> = .None
+    if share != goal {
+        body.opacity = 1.0 - (share - goal).abs()
+        let old = layout_code_text(mut v, options, c, i, key, y, !wrapped)
+        old.opacity = 1.0 - body.opacity
+        fading_text = .Some(layout.fading_texts.len())
+        layout.fading_texts.push(move old)
+    }
+    if (sprung - h).abs() > 0.1 || share != goal { layout.is_animating = true }
+    layout.panels.push(CodePanel {
+        block: i, text: layout.texts.len(), y, h: sprung, key, is_wrapped: wrapped, max_scroll, fading_text
+    })
+    layout.texts.push(move body)
+    y + sprung
+}
+/// The code of a panel at `y`, with its lines broken at the edge or as long as they are.
+priv fn layout_code_text<Msg>(
+    mut v: ui.View<Msg>, options: TextOptions, c: TextColumn, i: u64, key: u64, y: f32, wraps: bool
+) -> LaidText {
+    let piece = c.doc.blocks[i].first
+    let room = c.w - 40.0
+    let (k, t) = wrap_piece(mut v, c.doc, key, piece, if wraps { room } else { 1.0e8 }, c.theme)
+    let max_scroll = if wraps { 0.0 } else { std.num.max(0.0, t.width - room) }
+    LaidText {
+        block: i, piece, key: k, x: c.x + 20.0, y: y + PANEL_HEADER_HEIGHT + c.theme.code_drop(), w: room
+        scroll_x: options.scroll_areas.offset(key, max_scroll, v.now_ns), is_clipped: true
+        line_height: c.theme.metrics.type.code_line, baseline: c.theme.code_baseline()
+        visible_lines: count_visible_lines(t, c.doc.pieces[piece].start, c.visible_bytes)
+        text: move t
+        theme_spans: c.theme.theme_spans(c.doc.pieces[piece].spans)
+    }
+}

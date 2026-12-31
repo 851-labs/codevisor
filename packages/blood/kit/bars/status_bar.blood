@@ -1,0 +1,62 @@
+/// The line at the bottom of a window: what is going on, at the start, and details about what is open, at the end.
+namespace kit.bars
+
+pub const STATUS_BAR_HEIGHT: f32 = 24.0
+priv const STATUS_ITEM_HEIGHT: f32 = 20.0
+
+@derive(Copy, Eq) pub enum StatusAlignment { Start, End }
+
+pub struct StatusItem {
+    pub id: str
+    pub text: str = ""
+    pub symbol: kit.Symbol = .None
+    pub alignment: StatusAlignment = .Start
+    /// Colors the symbol and the text. `.Quiet` is the usual gray.
+    pub tone: kit.Tone = .Neutral
+    /// With `false` it only says something.
+    pub is_button: bool = true
+    /// Those with less go first when the window is narrow.
+    pub priority: u8 = 0
+    /// What VoiceOver calls it instead of `text`, and what it adds.
+    pub label: str = ""
+    pub help: str = ""
+}
+priv fn StatusItem.spoken(i: StatusItem) -> str { if i.label.is_empty() { i.text.clone() } else { i.label.clone() } }
+
+pub struct StatusBar { pub label: view str, pub items: view Vec<StatusItem>, pub w: f32 }
+
+/// Goes under everything else in the window. Items with the least `priority` go when there is no room.
+pub fn status_bar<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, b: StatusBar, p: kit.Palette, send: (move BarMsg) -> Msg
+) {
+    let bar = v.scope_id().child(key)
+    let items = b.items.view_of()
+    let font = p.font(.Callout)
+    let wants = [item_width(mut v, i.symbol, i.text, font) for i in items]
+    let shows = visible_items(wants, [i.priority for i in items], 0.0, b.w - ITEM_PADDING * 2.0, 0.0)
+    let keys: Vec<str> = []
+    for i in 0..items.len() { if shows[i] && items[i].is_button { keys.push(item_key(items[i].id)) } }
+    let stop = tab_stop(mut v, bar, keys)
+    let pad = ui.Insets { left: ITEM_PADDING, right: ITEM_PADDING }
+    let row = v.open_row(key, ui.Box { w: .Fixed(b.w), h: .Fixed(STATUS_BAR_HEIGHT), pad, align: .Center })
+    for side in [StatusAlignment.Start, StatusAlignment.End] {
+        if side is .End { v.rect("space", ui.Box { w: .Fill, h: .Fixed(1.0) }) }
+        for i in 0..items.len() {
+            let item: view StatusItem = items[i]
+            if !shows[i] || item.alignment != side { continue }
+            let own = item_key(item.id)
+            let f = BarItem {
+                name: item.spoken(), help: item.help, symbol: item.symbol, text: item.text, font
+                symbol_size: font.size_pt
+                w: wants[i], h: STATUS_ITEM_HEIGHT, role: if item.is_button { .Button } else {
+                    .Nothing
+                }, is_tab_stop: own == stop
+                color: item.tone.text_color(p)
+            }
+            draw_item(mut v, bar, own, f, p, .Item(item.id.clone()), send)
+        }
+    }
+    v.end(move row)
+    v.describe_role(.Group)
+    v.describe_name(b.label)
+}

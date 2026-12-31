@@ -1,0 +1,39 @@
+/// A new kind of tab gets a case in `State` and `Msg` here, and a line in each `match` of this package. Nothing else
+/// changes for it: `client.pages` only knows that a pane shows something.
+namespace client.contents
+
+/// One case for each kind, with the state of its part.
+pub enum State {
+    NewTab(client.new_tab.State)
+    /// A kind that has no part of its own yet.
+    Placeholder(client.workspaces.TabContent)
+}
+pub enum Msg { NewTab(client.new_tab.Msg) }
+pub enum Out {
+    /// The pane shows something else from now on.
+    Becomes { title: str, content: client.workspaces.TabContent }
+}
+
+pub fn State.new(content: client.workspaces.TabContent) -> State {
+    match content {
+        .Empty => .NewTab(client.new_tab.State {})
+        .Chat { .. } | .Terminal | .Browser { .. } | .File { .. } | .Changes => .Placeholder(content.clone())
+    }
+}
+pub fn State.symbol(s: State) -> kit.Symbol {
+    let icon = match s {
+        .NewTab(_) => client.icons.Icon.EmptyTab, .Placeholder(content) => client.icons.for_tab(content)
+    }
+    icon.symbol()
+}
+/// A message for a part that the pane doesn't show any more is late, and nothing happens.
+pub fn State.on(mut s: State, move m: Msg) -> Option<Out> {
+    match (s, move m) {
+        (.NewTab(part), .NewTab(m)) => {
+            let .Chosen { title, content } = part.on(m)
+            s = State.new(content)
+            .Some(.Becomes { title, content })
+        }
+        (.Placeholder(_), .NewTab(_)) => .None
+    }
+}

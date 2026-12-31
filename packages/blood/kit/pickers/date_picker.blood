@@ -1,0 +1,291 @@
+/// Choosing a day: from a month, or in a field that takes a typed date and opens the month beside it.
+///
+/// ```blood
+/// kit.date_field(mut v, "due", "Due", s.picker, s.calendar, look, p) { m => .Due(m) }
+/// // at the end of the window's root:
+/// kit.date_popover(mut v, "due-month", "Due", s.picker, s.calendar, look, p) { m => .Due(m) }
+/// // and in `on`:
+/// .Due(m) => { if s.picker.on(m, s.calendar, look.limits, mut cmds) { … s.picker.date … } }
+/// ```
+namespace kit
+
+/// The days that can be chosen, with both ends.
+@derive(Copy) pub struct DateRange {
+    pub min: Date = MIN_DATE
+    pub max: Date = MAX_DATE
+    /// There can be no date: an emptied field takes it away.
+    pub allows_empty: bool = false
+}
+
+priv fn DateRange.contains(l: DateRange, d: Date) -> bool { !d.is_before(l.min) && !l.max.is_before(d) }
+priv fn DateRange.clamp(l: DateRange, d: Date) -> Date {
+    if d.is_before(l.min) { l.min } else if l.max.is_before(d) { l.max } else { d }
+}
+
+/// The date and what a picker remembers between draws.
+pub struct DatePicker {
+    pub date: Option<Date> = .None
+    pub popover: PopoverState = .Closed
+    /// Where the arrow keys are, in the month that shows. `.None` is at the date, or today without one.
+    pub focused_day: Option<Date> = .None
+    /// The text while a person types it, and whether it was no date that can be chosen.
+    pub draft: Option<str> = .None
+    pub is_invalid: bool = false
+}
+
+pub enum DateMsg {
+    Edit(str)
+    /// Takes the typed text, or lets go of it.
+    Commit
+    Revert
+    /// So many days on.
+    Step(i64)
+    Popover(PopoverMsg)
+    /// Shows this day without choosing it. In `grid` the keyboard follows.
+    ShowDay { to: Date, grid: Option<ui.Id> }
+    Pick(Date)
+}
+
+/// Says whether the person changed the date.
+pub fn DatePicker.on<Msg>(
+    mut s: DatePicker, move m: DateMsg, c: CalendarFormat, limits: DateRange, mut cmds: ui.Cmds<Msg>
+) -> bool {
+    match move m {
+        .Edit(text) => {
+            s.draft = .Some(text)
+            s.is_invalid = false
+        }
+        .Commit => {
+            let .Some(text) = s.draft else { return false }
+            if text.trim().is_empty() {
+                s.draft = .None
+                if !limits.allows_empty || s.date is .None { return false }
+                s.date = .None
+                return true
+            }
+            if c.parse_date(text) is .Some(d) && limits.contains(d) { return s.set_date(d) }
+            s.is_invalid = true
+        }
+        .Revert => {
+            s.draft = .None
+            s.is_invalid = false
+        }
+        .Step(days) => {
+            // What is typed so far counts, if it is a date.
+            let typed: Option<Date> = match s.draft { .Some(text) => c.parse_date(text), .None => .None }
+            let from = if typed is .Some(_) { typed } else { s.date }
+            return s.set_date(limits.clamp(match from { .Some(d) => d.add_days(days), .None => c.today }))
+        }
+        .Popover(pop) => {
+            if pop is .Toggle(_) { s.focused_day = .None }
+            s.popover.on(pop, mut cmds)
+        }
+        .ShowDay { to, grid } => {
+            let day = limits.clamp(to)
+            s.focused_day = .Some(day)
+            if grid is .Some(id) { cmds.focus(day_id(id, day)) }
+        }
+        .Pick(d) => {
+            s.popover.dismiss(mut cmds)
+            return s.set_date(d)
+        }
+    }
+    false
+}
+priv fn DatePicker.set_date(mut s: DatePicker, d: Date) -> bool {
+    s.draft = .None
+    s.is_invalid = false
+    s.focused_day = .Some(d)
+    let changes = s.date != .Some(d)
+    s.date = .Some(d)
+    changes
+}
+
+@derive(Copy) pub struct DateField {
+    pub w: f32 = 130.0
+    pub limits: DateRange = DateRange {}
+    pub use: ControlState = ControlState {}
+}
+
+/// Beside the text, for the button that opens the month.
+priv const MONTH_BUTTON: f32 = 22.0
+
+/// A field for a date in the order of the country. Up and Down go a day on, Return takes the text, Escape brings
+/// the date back, and leaving the field takes the text too. ⌥↓ opens the month, as in a combo box.
+pub fn date_field<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, label: str, s: DatePicker, c: CalendarFormat, o: DateField,
+    p: Palette, send: (move DateMsg) -> Msg
+) {
+    let anchor = v.scope_id().child(key)
+    let h = p.height(.Regular)
+    let box = v.style(ui.Style { radius: p.metrics.radii.field, focus_for: field_id(anchor) })
+    let written = match s.date { .Some(d) => c.format(d, c.short_date), .None => "" }
+    v.stack(key, ui.Box { w: .Fixed(o.w), h: .Fixed(h), style: box }) { mut v =>
+        // The prompt shows how a date is written here.
+        let look = DraftFieldStyle {
+            w: o.w, right: MONTH_BUTTON, prompt: c.format(
+                c.today, c.short_date
+            ), typing: s.draft is .Some(_), state: o.use
+            error: if s.is_invalid { "Not a date that can be chosen" } else { "" }
+        }
+        let text: view str = match s.draft { .Some(draft) => draft, .None => written }
+        draft_field(mut v, label, text, look, p, { move t => send(.Edit(move t)) }, send(.Commit), send(.Revert))
+        if o.use.is_enabled {
+            v.on_key(.Up, ui.Mods {}, send(.Step(1)))
+            v.on_key(.Down, ui.Mods {}, send(.Step(-1)))
+            v.on_key(.Down, ui.Mods { opt: true }, send(.Popover(.Toggle(anchor))))
+        }
+        place(mut v, "open", ui.Rect.new(o.w - MONTH_BUTTON, (h - 20.0) / 2.0, 20.0, 20.0)) { mut v =>
+            let look = IconButton {
+                role: .Ghost, side: 20.0, symbol_size: 12.0, is_tab_stop: false,
+                state: ControlState { is_enabled: o.use.is_enabled, is_expanded: s.popover.is_open() }
+            }
+            icon_button(
+                mut v, "button", "Show Month for $label", .Calendar, look, Palette { label: p.secondary, ..p },
+                send(.Popover(.Toggle(anchor)))
+            )
+        }
+    }
+}
+
+/// The month beside the field, over everything else.
+pub fn date_popover<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, label: str, s: DatePicker, c: CalendarFormat, o: DateField,
+    p: Palette, send: (move DateMsg) -> Msg
+) {
+    let size = ui.Size { w: MONTH_WIDTH + SPACE_M * 2.0, h: MONTH_HEIGHT + SPACE_M * 2.0 }
+    let grid = popover_id(v, key).child("in").child("month").child("days")
+    let look = PopoverStyle { focus: day_id(grid, s.shown(c, o.limits)) }
+    popover(mut v, key, s.popover, size, look, p, { (m: PopoverMsg) -> Msg => send(.Popover(m)) }) { mut v, _w, _h =>
+        v.col("in", ui.Box { pad: ui.Insets.all(SPACE_M) }) { mut v =>
+            month_grid(mut v, "month", label, s, c, o.limits, p.on_glass(), send)
+        }
+    }
+}
+
+priv const DAY_WIDTH: f32 = 32.0
+priv const DAY_HEIGHT: f32 = 28.0
+priv const MONTH_HEADER_HEIGHT: f32 = 28.0
+priv const WEEKDAY_ROW_HEIGHT: f32 = 20.0
+priv const MONTH_WIDTH: f32 = DAY_WIDTH * 7.0
+priv const MONTH_HEIGHT: f32 = MONTH_HEADER_HEIGHT + WEEKDAY_ROW_HEIGHT + DAY_HEIGHT * 6.0
+
+/// The day the keyboard is at.
+priv fn DatePicker.shown(s: DatePicker, c: CalendarFormat, limits: DateRange) -> Date {
+    limits.clamp(s.focused_day ?? s.date ?? c.today)
+}
+/// What takes the clicks and the keyboard for `d` in the days `grid`.
+priv fn day_id(grid: ui.Id, d: Date) -> ui.Id { hit_id(grid.child("d${d.day_number()}").child("at")) }
+
+/// A month to choose a day from, six weeks tall so that nothing moves. The days are one Tab stop: arrows go by
+/// days and weeks, Home and End to the ends of a week, Page Up and Page Down by months, with ⇧ by years.
+pub fn month_grid<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, label: str, s: DatePicker, c: CalendarFormat, limits: DateRange,
+    p: Palette, send: (move DateMsg) -> Msg
+) {
+    let at = s.shown(c, limits)
+    v.col(key, ui.Box { w: .Fixed(MONTH_WIDTH), h: .Fixed(MONTH_HEIGHT) }) { mut v =>
+        let grid = v.scope_id().child("days")
+        let follow: Option<ui.Id> = if v.focus_within(grid) { .Some(grid) } else { .None }
+        v.stack("head", ui.Box { h: .Fixed(MONTH_HEADER_HEIGHT) }) { mut v =>
+            let title = ui.Rect.new(
+                SPACE_S, (MONTH_HEADER_HEIGHT - p.line_height(.Body)) / 2.0, MONTH_WIDTH - 88.0, p.line_height(.Body)
+            )
+            let font = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
+            let words = truncate(mut v, c.format(at, c.heading), font, title.w, .Tail)
+            place_text(mut v, "title", words, title, font, p.label, 2)
+            let steps: [(str, Symbol, Date, f32); 3] = [
+                ("Previous Month", .ChevronBackward, at.add_months(-1), 11.0), ("Today", .CircleFill, c.today, 6.0)
+                ("Next Month", .ChevronForward, at.add_months(1), 11.0)
+            ]
+            for i in 0..3 {
+                let (name, symbol, to, pt) = steps[i]
+                // A month can be shown when one of its days can be chosen.
+                let enabled = limits.clamp(to).is_in_month(to)
+                let look = IconButton {
+                    role: .Ghost, side: 24.0, symbol_size: pt, state: ControlState { is_enabled: enabled }
+                }
+                place(mut v, name, ui.Rect.new(MONTH_WIDTH - 24.0 * (3 - i).to_f32(), 2.0, 24.0, 24.0)) { mut v =>
+                    icon_button(mut v, "button", name, symbol, look, p, send(.ShowDay { to, grid: follow }))
+                }
+            }
+        }
+        v.stack("letters", ui.Box { h: .Fixed(WEEKDAY_ROW_HEIGHT) }) { mut v =>
+            for i in 0..7 {
+                let letter = c.weekday_letters[(i + c.first_weekday.to_u64()) % 7]
+                let r = ui.Rect.new(i.to_f32() * DAY_WIDTH, SPACE_XXS, DAY_WIDTH, p.line_height(.Subheadline))
+                place_decorative_text(
+                    mut v, "letter $i", letter, r, p.centered(.Subheadline, ui.FACE_MEDIUM), p.secondary
+                )
+            }
+        }
+        v.stack("days", ui.Box { h: .Fixed(DAY_HEIGHT * 6.0) }) { mut v =>
+            v.describe_role(.Group)
+            v.describe_name(label)
+            let start = Date { day: 1, ..at }
+            let first = start.day_number() - start.days_into_week(c.first_weekday)
+            for i in 0..42 {
+                let n = first + i.to_i64()
+                // The calendar has a first and a last day.
+                if n < 0 || n > MAX_DATE.day_number() { continue }
+                let d = Date.from_number(n)
+                let r = ui.Rect.new((i % 7).to_f32() * DAY_WIDTH, (i / 7).to_f32() * DAY_HEIGHT, DAY_WIDTH, DAY_HEIGHT)
+                let look = Day { grid, chosen: s.date == .Some(d), at: d == at, month: at, enabled: limits.contains(d) }
+                day(mut v, d, r, look, c, p, send)
+            }
+        }
+    }
+}
+
+@derive(Copy) priv struct Day { grid: ui.Id, chosen: bool, at: bool, month: Date, enabled: bool }
+
+priv fn day<Msg>(
+    mut v: ui.View<Msg>, d: Date, r: ui.Rect, o: Day, c: CalendarFormat, p: Palette, send: (move DateMsg) -> Msg
+) {
+    let id = day_id(o.grid, d)
+    let side: f32 = 26.0
+    let disc = ui.Rect.new((DAY_WIDTH - side) / 2.0, 1.0, side, side)
+    place_styled(
+        mut v, "d${d.day_number()}", r, ui.Style { radius: p.capsule_radius(DAY_HEIGHT), focus_for: id }
+    ) { mut v =>
+        let u = ControlState { is_enabled: o.enabled, is_tab_stop: o.at }
+        let f = interaction(mut v, id, u, p)
+        let today = d == c.today
+        if o.chosen {
+            let fill = if f.is_window_active { p.accent } else { p.shade(TRACK_FILL_INACTIVE) }
+            fill_rounded(
+                mut v, disc, p.capsule_radius(disc.h), if f.is_pressed { p.pressed_fill(fill, 1.0) } else { fill }
+            )
+        } else if f.is_hovered || f.is_pressed {
+            fill_rounded(
+                mut v, disc, p.capsule_radius(disc.h), p.shade(if f.is_pressed { TRACK_FILL } else { CONTROL_FILL })
+            )
+        }
+        hit_area(mut v, c.format(d, c.long_date), u, send(.Pick(d)))
+        let flags = (if o.enabled { 0 } else { ui.DISABLED }) | (if o.chosen { ui.SELECTED } else { 0 })
+        v.describe(flags, if today { "today" } else { "" })
+        if o.at {
+            for (k, mods, to) in moves(d, c.first_weekday) {
+                v.on_key(k, mods, send(.ShowDay { to, grid: .Some(o.grid) }))
+            }
+        }
+
+        let ink = if o.chosen { if f.is_window_active { p.on_accent } else { p.label } } else if !o.enabled {
+            p.shade(DISABLED_LABEL)
+        } else if today { p.accent } else if d.is_in_month(o.month) { p.label } else { p.tertiary }
+        let font = p.centered(.Body, if today || o.chosen { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+        let words = ui.Rect.new(0.0, (DAY_HEIGHT - p.line_height(.Body)) / 2.0, DAY_WIDTH, p.line_height(.Body))
+        place_decorative_text(mut v, "words", "${d.day}", words, font, ink)
+    }
+}
+
+/// Where each key goes from `d`.
+priv fn moves(d: Date, first: i64) -> [(ui.KeyIn, ui.Mods, Date); 10] {
+    let (no, shift) = (ui.Mods {}, ui.Mods { shift: true })
+    let start = d.week_start(first)
+    [
+        (.Left, no, d.add_days(-1)), (.Right, no, d.add_days(1)), (.Up, no, d.add_days(-7)), (.Down, no, d.add_days(7))
+        (.Home, no, start), (.End, no, start.add_days(6)), (.PageUp, no, d.add_months(-1))
+        (.PageDown, no, d.add_months(1)), (.PageUp, shift, d.add_months(-12)), (.PageDown, shift, d.add_months(12))
+    ]
+}

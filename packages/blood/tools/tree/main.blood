@@ -1,0 +1,50 @@
+/// Prints ./b tree: every package of the client with the first line of its package.blood, which begins with its kind.
+/// Usage: ./b tree [FOLDER]
+namespace tools.tree
+
+priv fn folder_of(manifest: str) -> str { manifest.replace("/package.blood", "") }
+priv fn tree(root: str, top: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all = tools.common.files("$root/$top", "/package.blood")
+    let found = [path[root.len() + 1..].clone() for path in all]
+    // By the names of the folders, so that what is in a folder comes right after it.
+    found.sort_by_key { p => folder_of(p).replace("/", "\0") }
+    let told = Set.new<str>()
+    let sentence = tools.regex.Regex.new(r"(?<=[.!?]) (?=[A-Z])")
+    let out = ""
+    for path in found {
+        let parts = folder_of(path).split("/")
+        // A folder that only holds others, such as `shared`, has no line of its own.
+        for n in 2..parts.len() {
+            let above = std.text.join(parts.slice(0, n), "/")
+            if told.contains(above) || std.sys.Fs.exists("$root/$above/package.blood")? { continue }
+            out.push("${"  ".repeat(n - 2)}${parts[n - 1]}/\n")
+            let _ = told.insert(above)
+        }
+        let words: Vec<str> = []
+        for line in (tools.common.read_text("$root/$path") ?? "").lines() {
+            if !line.starts_with("///") { break }
+            words.push(line.trim_bytes({ b => b == '/' || b == ' ' }))
+        }
+        let says = sentence.split(std.text.join(words, " "))[0]
+        let name = "${"  ".repeat(parts.len().saturating_sub(2))}${parts[parts.len() - 1]}"
+        std.text.push_pad_end(mut out, name, 26, std.text.Char(' '))
+        out.push("$says\n")
+    }
+    out
+}
+priv fn print(root: str, folder: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(tree(root, folder)?)?
+}
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let root = tools.common.root()
+        let folder = tools.common.args().get_cloned(0) ?? "apps/client"
+        if (try std.sys.Fs.list("$root/$folder")) is .Err(_) {
+            return tools.common.print_error("tree: there is no $folder")
+        }
+        match try print(root, folder) {
+            .Ok(_) => 0
+            .Err(e) => tools.common.print_error("${e.path}: ${e.kind}")
+        }
+    }
+}

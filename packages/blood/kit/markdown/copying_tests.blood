@@ -1,0 +1,69 @@
+/// Copying as Markdown.
+namespace kit.markdown
+
+priv const ALL: str = """
+# Title
+
+Some **bold**, *lean*, ***both***, ~~gone~~ and `code` with [a **strong** link](https://example.com/a).
+
+- One
+- Two
+    1. Inner
+    2. More
+- [x] Done
+- [ ] Open
+
+> Said
+>
+> > Deeper
+
+| Left | Mid | Right |
+| :--- | :---: | ---: |
+| a | *b* | c |
+
+```swift
+let a = 1
+
+let b = 2
+```
+
+---
+
+2\\. not a list, 3 * 4, snake_case and \\*stars\\*
+"""
+
+test "a whole text comes back as the Markdown it was" {
+    let d = Doc.from_markdown(ALL)
+    assert d.as_markdown(0, TEXT_END) == ALL.trim()
+}
+
+test "what is copied reads as the same text again" {
+    for source in [
+        ALL, "a <b> \\[x\\] \\`y\\`", "**a *b* c** d", "- One\n\n    Its second paragraph\n- Two", "`` a`b ``"
+        "````\na\n```\nb\n````", "a \\\\# b", "| a\\|b | `x\\|y` |\n|---|---|\n| 1 | c\\|d |"
+        "one\\\ntwo", "1) x\n2) y", "````` a```b ````` and `` `c` ``", "[x](<a b.html>) [y](<a)b>) [z](https://e.com/w_(q))", "&amp;amp; &amp;#35; a & b"
+        "[q](https://e.com/?a&amp;lt;)", "One[^1] and two[^2].\n\n[^1]: First\n\n    Again\n\n[^2]: Second", "![A lake](lake.png)\n\nText", "\\# no heading\n\n\\- no list\n\n\\> no quote"
+    ] {
+        let d = Doc.from_markdown(source)
+        let again = Doc.from_markdown(d.as_markdown(0, TEXT_END))
+        assert again.text == d.text && again.blocks == d.blocks && again.links == d.links
+        assert [p.spans.clone() for p in again.pieces] == [p.spans.clone() for p in d.pieces]
+    }
+}
+
+/// Copies `words` out of `source`.
+priv fn part(source: str, words: str) -> str {
+    let d = Doc.from_markdown(source)
+    let from = (d.text.find(words) ?? 0).to_u32()
+    d.as_markdown(from, from + words.len().to_u32())
+}
+test "part of a text has the marks of what was taken" {
+    assert part("Some **bold words** here", "bold w") == "**bold w**"
+    assert part("Some **bold words** here", "bold ") == "**bold** "
+    assert part("## A title", "title") == "title"
+    assert part("## A title\n\nText", "title\nTe") == "title\n\nTe"
+    assert part("```\nlet a = 1\n```", "a = 1") == "a = 1"
+    assert part("- a\n    - b\n    - c", "b\nc") == "- b\n- c"
+    assert part("| A | B |\n|---|---|\n| 1 | 2 |", "1") == "1"
+    assert part("| A | B |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |", "3\t4") == "| A | B |\n| --- | --- |\n| 3 | 4 |"
+}

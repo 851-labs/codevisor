@@ -1,0 +1,101 @@
+/// How pictures are kept and compared.
+namespace dev_tools.pictures
+
+priv fn flat(w: u64, h: u64, c: u32) -> dev_tools.png.Image {
+    dev_tools.png.Image { w, h, pixels: Vec.filled(w * h, c) }
+}
+
+test "a picture survives its file, with few colors and with many" {
+    let noise: Vec<u32> = Vec.from_fn(31 * 29, { i => (i * 7919 & 0xFF_FFFF).to_u32() })
+    let many = dev_tools.png.Image { w: 31, h: 29, pixels: move noise }
+    let few = dev_tools.png.Image { w: 40, h: 9, pixels: Vec.from_fn(360, { i => (i % 5 * 0x10_2030).to_u32() }) }
+    for p in [many, few, flat(1, 1, 0xFF_FFFF)] {
+        let file = dev_tools.png.encode(p)
+        assert dev_tools.png.decode(file)? == p
+        let half = file.view_of()[0..file.len() / 2]
+        assert try { let _ = dev_tools.png.decode(half)?; false } catch {
+            dev_tools.png.DecodeError { reason: why } => !why.is_empty()
+        }
+    }
+}
+
+test "rounding is no difference, but a hairline, a new tint and another size are" {
+    let old = flat(100, 50, 0x40_4040)
+    let near = flat(100, 50, 0x42_4040)
+    assert difference(old, near) is .None
+    assert difference(old, flat(100, 50, 0x43_4040)) is .Some(_)
+    assert difference(old, flat(100, 51, 0x40_4040)) is .Some(what) && what.contains("100 × 51")
+    let line = old.clone()
+    for y in 0..12 { line.pixels[y * 100 + 7] = 0x50_4040 }
+    assert difference(old, line) is .Some(what) && what.starts_with("12 pixels")
+    let dot = old.clone()
+    dot.pixels[0] = 0xFF_4040
+    assert difference(old, dot) is .Some(_)
+}
+
+test "the comparison shows both pictures and marks what changed, also where only one of them has pixels" {
+    let new = flat(4, 3, 0)
+    new.pixels[5] = 0xFF_FFFF
+    let both = side_by_side(flat(4, 2, 0), new)
+    assert both.w == 4 * 3 + 32 && both.h == 3
+    assert both.pixels.count({ c => c == 0xFF_0000 }) == 5
+}
+
+test "the empty end of a page is left out" {
+    let p = flat(50, 400, 0xFF_FFFF)
+    p.pixels[50 * 99 + 3] = 0
+    trim_bottom(mut p)
+    assert p.h == 112 && p.pixels.len() == 50 * 112
+}
+
+test "what shows through is the background behind the window" {
+    assert blend_over(0xFF12_3456, 0xFF_FFFF) == 0x12_3456
+    assert blend_over(0, 0x1E_1E1E) == 0x1E_1E1E
+    assert blend_over(0x8040_4040, 0xFF_FFFF) == 0xBF_BFBF
+}
+
+@tag("live") test "a page that draws nothing fails, also when pictures are approved" {
+    provide { std.sys.MemFs, std.sys.SystemStdio, ui.WindowHost, ui.ProbeHost } {
+        let a = PictureCheck.new("x", .Named, true)
+        a.check_picture(ui.Window.headless(.Dark), .None, "one-dark", true)
+        assert a.finish(["one"]) == 1
+    }
+}
+
+test "a change fails until it is approved, and a new picture is only listed" {
+    provide { std.sys.MemFs, std.sys.SystemStdio } {
+        let approve = PictureCheck.new("x", .Every, true)
+        approve.compare("one-light", flat(9, 9, 0))
+        assert approve.finish(["one"]) == 0
+
+        let again = PictureCheck.new("x", .Every, false)
+        again.compare("one-light", flat(9, 9, 0))
+        again.compare("two-light", flat(9, 9, 0))
+        assert again.finish(["one", "two"]) == 0
+        assert !std.sys.Fs.exists("build/pictures/x/one-light.png")?
+        assert std.sys.Fs.exists("build/pictures/x/two-light.png")?
+
+        let changed = PictureCheck.new("x", .Every, false)
+        changed.compare("one-light", flat(9, 9, 0xFF_FFFF))
+        assert changed.finish(["one"]) == 1
+        assert dev_tools.png.decode(std.sys.Fs.read("apps/x/pictures/one-light.png")?)? == flat(9, 9, 0)
+        assert std.sys.Fs.exists("build/pictures/x/one-light.diff.png")?
+
+        // The page is gone, and its picture with the next approval.
+        let gone = PictureCheck.new("x", .Every, false)
+        assert gone.finish(["two"]) == 1
+        let removed = PictureCheck.new("x", .Every, true)
+        assert removed.finish(["two"]) == 0
+        assert !std.sys.Fs.exists("apps/x/pictures/one-light.png")?
+    }
+}
+
+test "a picture that can’t be saved is no approved one" {
+    provide { std.sys.MemFs, std.sys.SystemStdio } {
+        // Nothing can be in a folder that is a file.
+        std.sys.Fs.write("apps", [1])?
+        let a = PictureCheck.new("x", .Named, true)
+        a.compare("one-light", flat(9, 9, 0))
+        assert a.finish(["one"]) == 1
+    }
+}

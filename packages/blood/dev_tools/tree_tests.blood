@@ -1,0 +1,75 @@
+/// What the tree says about a window, and how somebody names a control in it.
+namespace dev_tools.tree
+
+priv fn one(id: u64, depth: u64, role: ui.engine.Role, name: str, flags: u8 = 0) -> ui.Found {
+    let y = id.to_f32() * 30.0
+    ui.Found {
+        id, depth, role, name: name.clone(), hint: "", value: "", flags, focused: false
+        place: ui.Rect.new(10.0, y, 100.0, 24.0)
+    }
+}
+
+test "a tree has a line for each control that says something, and nests without the others" {
+    let all: Vec<ui.Found> = [
+        one(1, 0, .Group, ""), one(2, 1, .Group, "Bar"), one(3, 2, .Group, ""), one(4, 3, .Button, "Save", ui.DISABLED)
+        one(5, 0, .TextField, "Name")
+    ]
+    all[4].value = "Ünal \"x\"\n"
+    all[4].hint = "Optional"
+    all[4].focused = true
+    let n = ControlNumbers.new()
+    assert text(all, mut n, false) == """
+        #1 group "Bar" 10,60 100x24
+          #2 button "Save" (disabled) 10,120 100x24
+        #3 text field "Name" = "Ünal \\"x\\"\\n" hint "Optional" (focused) 10,150 100x24
+
+        """
+    // The numbers stay, also when others come before them.
+    all.insert(0, one(9, 0, .Button, "New"))?
+    assert text(all, mut n, false).starts_with("#4 button \"New\" 10,270 100x24\n#1 group")
+    let rows = json(all, mut n)
+    assert rows.starts_with("[{\"id\": 4, \"depth\": 0, \"role\": \"button\", \"name\": \"New\"")
+        && rows.contains("\"state\": [\"disabled\"]")
+}
+
+test "long texts are cut between letters, and what is secret is never told" {
+    let long = one(1, 0, .TextArea, "Text")
+    for _ in 0..200 { long.value.push("ü") }
+    let secret = one(2, 0, .SecretField, "Password")
+    secret.value = "hunter2"
+    let all: Vec<ui.Found> = [long, secret]
+    let n = ControlNumbers.new()
+    let short = text(all, mut n, false)
+    assert short.contains("ü\"… (400 bytes)") && short.contains("= \"hidden\"") && !short.contains("hunter")
+    let full = text(all, mut n, true)
+    assert !full.contains("…") && !full.contains("hunter") && !json(all, mut n).contains("hunter")
+}
+
+test "a control is found by its name or its number, and a wrong one gets the nearest names" {
+    let all: Vec<ui.Found> = [one(1, 0, .Button, "Save"), one(2, 0, .Button, "Save As…"), one(3, 0, .Button, "Save")]
+    let n = ControlNumbers.new()
+    let _ = text(all, mut n, false)
+    assert find_control(all, n, "Save") is .Ok(f) && f.id == 1 && same_name_ids(all, f) == [3]
+    assert find_control(all, n, "#3") is .Ok(f) && f.id == 3
+    assert find_control(all, n, "#4") is .Err(why) && why.contains("never had")
+    assert find_control(all, n, "save as") is .Err(why) && why.contains("but there is \"Save As…\"")
+    assert find_control(all, n, "Quit") is .Err(why) && !why.contains("but")
+    let _ = all.pop()?
+    assert find_control(all, n, "#3") is .Err(why) && why.contains("gone")
+}
+
+test "a control that is scrolled away or outside the window is out of sight" {
+    let list = one(1, 0, .List, "List")
+    list.place = ui.Rect.new(0.0, 0.0, 200.0, 100.0)
+    let all: Vec<ui.Found> = [
+        list, one(2, 1, .ListItem, "In"), one(4, 1, .ListItem, "Out"), one(5, 0, .Button, "Below")
+    ]
+    assert !is_out_of_sight(all, all[1], 300.0, 170.0) && is_out_of_sight(all, all[2], 300.0, 170.0)
+    assert !is_out_of_sight(all, all[3], 300.0, 170.0) && is_out_of_sight(all, all[3], 300.0, 150.0)
+}
+
+test "a menu tells its numbers, and only what is there can be picked" {
+    let menu = ui.Native.Alert { title: "Delete?", text: "", buttons: ["Delete", "Cancel"] }
+    assert dialog_text(menu).contains("1 \"Delete\"") && dialog_text(menu).contains("2 \"Cancel\"")
+    assert can_pick(menu, 0) && can_pick(menu, 2) && !can_pick(menu, 3)
+}

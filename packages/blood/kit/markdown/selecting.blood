@@ -1,0 +1,60 @@
+/// What is selected.
+namespace kit.markdown
+
+/// A place: a byte of a text. `row` says which of them, for an owner that has many, and is 0 for one alone.
+@derive(Copy, Eq, Show) pub struct Pos { pub text_index: u64, pub byte: u32 }
+/// The end of a text, however much it grows. No text is that long, so places before it compare as numbers do.
+pub const TEXT_END: u32 = std.u32.MAX
+/// The end of the text in row `row`.
+pub fn Pos.end_of(row: u64) -> Pos { Pos { text_index: row, byte: TEXT_END } }
+pub fn Pos.is_end(p: Pos) -> bool { p.byte == TEXT_END }
+fn Pos.before(a: Pos, b: Pos) -> bool { a.text_index < b.text_index || a.text_index == b.text_index && a.byte < b.byte }
+@derive(Copy, Eq, Show) enum Unit { Char, Word, Paragraph }
+/// A press takes `from..to`, which is one place, a word or a paragraph. A drag moves `head` and leaves those
+/// two alone, so it always keeps all of what was pressed, whichever way it goes. `ordered` puts them in order.
+/// A row and a byte of its text name a place, so it stays when rows come and go below it or fold.
+@derive(Copy, Eq) pub struct Selection {
+    pub from: Pos, pub to: Pos, pub head: Pos, priv unit: Unit = .Char
+    /// For the arrow keys: `head` is at the end of a line that wraps, and the x that Up and Down keep to.
+    priv at_line_end: bool = false, priv target_x: Option<f32> = .None
+}
+/// Where the selection starts and ends, in reading order.
+pub fn Selection.ordered(s: Selection) -> (Pos, Pos) {
+    if s.head.before(s.from) { (s.head, s.to) } else if s.to.before(s.head) { (s.from, s.head) } else { (s.from, s.to) }
+}
+pub fn Selection.contains(s: Selection, pos: Pos) -> bool {
+    let (a, b) = s.ordered()
+    a != b && !pos.before(a) && !b.before(pos)
+}
+/// Whether there is nothing to copy: a click leaves a selection with both ends in one place.
+pub fn Selection.is_empty(s: Selection) -> bool {
+    let (a, b) = s.ordered()
+    a == b
+}
+
+/// What a press at `pos` takes. `value` is the text there.
+pub fn Selection.from_click(value: str, pos: Pos, clicks: u32) -> Selection {
+    let unit: Unit = if clicks >= 3 { .Paragraph } else if clicks == 2 { .Word } else { .Char }
+    let (a, b) = unit_range(value, pos.byte, unit)
+    let to = Pos { text_index: pos.text_index, byte: b }
+    Selection { from: Pos { text_index: pos.text_index, byte: a }, to, head: to, unit }
+}
+/// The same with its other end at `pos`. It goes on by what the press took: letters, words or paragraphs.
+pub fn Selection.extended_to(s: Selection, value: str, pos: Pos) -> Selection {
+    if s.unit is .Char { return Selection { head: pos, at_line_end: false, target_x: .None, ..s } }
+    let (a, b) = unit_range(value, pos.byte, s.unit)
+    let at = if pos.before(s.from) { a } else { b }
+    Selection { head: Pos { text_index: pos.text_index, byte: at }, at_line_end: false, target_x: .None, ..s }
+}
+/// The same selection between other places, for when texts come and go.
+pub fn Selection.with_range(s: Selection, from: Pos, to: Pos, head: Pos) -> Selection {
+    Selection { from, to, head, ..s }
+}
+/// Everything from the start of the first text to `end`.
+pub fn Selection.all(end: Pos) -> Selection { Selection { from: Pos { text_index: 0, byte: 0 }, to: end, head: end } }
+/// The bytes of text `row` that it takes. What is past the end stands for the last line break.
+pub fn Selection.bytes(s: Selection, row: u64) -> Option<(u32, u32)> {
+    let (a, b) = s.ordered()
+    if a == b || row < a.text_index || row > b.text_index { return .None }
+    .Some((if row == a.text_index { a.byte } else { 0 }, if row == b.text_index { b.byte } else { TEXT_END }))
+}

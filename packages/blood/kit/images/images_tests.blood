@@ -1,0 +1,140 @@
+/// A strip and the preview it opens, used with the keyboard alone.
+namespace kit.images
+
+priv enum Msg { Strip(StripMsg), Zoom(kit.viewer.ZoomMsg), Done }
+priv struct App {
+    open: Option<(
+        u64, ui.Id
+    )> = .None, zoom: kit.viewer.ZoomState = kit.viewer.ZoomState.new(.ToFit), lent: Vec<StripMsg> = []
+}
+
+priv fn images() -> Vec<Image> {
+    let all = sample_landscapes()
+    all[1].load_state = .Missing
+    move all
+}
+impl ui.App<Msg> for App {
+    fn draw(a: App, mut v: ui.View<Msg>) {
+        v.stack("root", ui.Box { h: .Fill }) { mut v =>
+            let (p, all) = (kit.standard_palette(false), images())
+            let box = ui.Box { w: .Fixed(400.0), h: .Fixed(STRIP_HEIGHT) }
+            kit.scroll.area(mut v, "strip", p, box, kit.scroll.ScrollAreaStyle { axes: .Horizontal }) { mut v =>
+                tiles(mut v, all, 0..all.len(), p) { m => .Strip(m) }
+            }
+            if a.open is .Some((i, _)) {
+                let window = ui.Size { w: 900.0, h: 700.0 }
+                let i = images()[i]
+                kit.viewer.preview_sheet(
+                    mut v, "sheet", a.zoom, i, window, kit.standard_palette(false), { (m) -> Msg => .Zoom(m) }, .Done
+                )
+            }
+        }
+    }
+    fn on(mut a: App, msg: Msg, mut c: ui.Cmds<Msg>) {
+        match msg {
+            .Strip(.Open { index, tile }) => {
+                a.open = .Some((index, tile))
+                c.focus(kit.viewer.preview_done_id(ui.key("root"), "sheet"))
+            }
+            .Strip(.MoveFocus { tile, .. }) => focus_tile(mut c, tile)
+            .Strip(m) => { a.lent.push(m); export_images(mut c, images(), m) }
+            .Zoom(m) => a.zoom.on(m, c.now_ns)
+            .Done => {
+                if a.open is .Some((_, tile)) { c.focus(tile) }
+                a.open = .None
+            }
+        }
+    }
+}
+priv fn desk() -> kit.testing.TestWindow<App, Msg> { kit.testing.TestWindow.open(900.0, 700.0, App {}) }
+/// An event, and the time in which the sheet fades in or out and the keyboard goes to what shows.
+priv fn act(mut d: kit.testing.TestWindow<App, Msg>, e: ui.Input) {
+    d.send_input(e)
+    d.advance_ms(1000)
+}
+priv fn shown(d: kit.testing.TestWindow<App, Msg>) -> u64 { match d.page.open { .Some((i, _)) => i, .None => 999 } }
+
+test "Keys go through a strip, open the preview and come back to the same tile" {
+    let d = desk()
+    act(mut d, .Key { key: .Tab })
+    act(mut d, .Key { key: .Enter })
+    assert shown(d) == 0
+    act(mut d, .Key { key: .Escape })
+    assert shown(d) == 999
+    act(mut d, .Key { key: .End })
+    act(mut d, .Key { key: .Left })
+    act(mut d, .Key { key: .Enter })
+    assert shown(d) == 46
+    // "Done" has the keyboard, and gives it back.
+    act(mut d, .Key { key: .Enter })
+    assert shown(d) == 999
+    act(mut d, .Key { key: .Home })
+    act(mut d, .Key { key: .Enter })
+    assert shown(d) == 0
+}
+
+/// How far the strip is scrolled.
+priv fn strip_at(d: kit.testing.TestWindow<App, Msg>) -> f32 {
+    let far: f32 = 0.0
+    for s in d.scene.eph.scroll { far = std.num.max(far, d.scene.eph.roll_of(s.id, .X).target()) }
+    far
+}
+
+test "keys and wheels leave the strip behind an open preview where it is" {
+    let d = desk()
+    act(mut d, .Key { key: .Tab })
+    act(mut d, .Key { key: .End })
+    act(mut d, .Key { key: .Left })
+    let at = strip_at(d)
+    assert at > 0.0
+    act(mut d, .Key { key: .Enter })
+    assert shown(d) == 46
+    for key in [ui.KeyIn.Left, .Right, .Home, .End, .PageUp, .PageDown] { act(mut d, .Key { key }) }
+    act(mut d, .Key { key: .Left, mods: ui.Mods { cmd: true } })
+    act(mut d, .Wheel { x: 40.0, y: 20.0, dy: 0.0, dx: -200.0 })
+    act(mut d, .Key { key: .Escape })
+    assert shown(d) == 999 && strip_at(d) == at
+}
+
+test "a press opens an image, a pointer that moves drags it out, and Command-C copies it" {
+    let d = desk()
+    let tile = d.scene.place_named("Lake study 1, 1 of 48") ?? ui.Rect.zero()
+    let (x, y) = (tile.x + 20.0, tile.y + 20.0)
+    act(mut d, .Down { x, y })
+    act(mut d, .Move { x: x + 2.0, y })
+    act(mut d, .Up { x: x + 2.0, y })
+    assert shown(d) == 0 && d.page.lent.is_empty()
+    act(mut d, .Key { key: .Enter })
+    act(mut d, .Down { x, y })
+    act(mut d, .Move { x: x + 9.0, y })
+    act(mut d, .Up { x: x + 9.0, y })
+    assert shown(d) == 999
+    assert d.page.lent.len() == 1 && d.page.lent[0] is .Drag { index: 0, .. }
+    assert d.scene.menus.errands.len() == 1 && d.scene.menus.errands[0] is .DragOut { .. }
+    act(mut d, .Key { key: .Home })
+    act(mut d, .Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } })
+    assert d.page.lent.len() == 2 && d.page.lent[1] == .Copy { index: 0 }
+    // One without pixels has nothing to give.
+    act(mut d, .Key { key: .Right })
+    act(mut d, .Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } })
+    assert d.page.lent.len() == 2
+}
+
+test "the symbol for a missing image is in a label's color, which follows dark mode" {
+    let icons = desk().scene.slab.v.decl.icons
+    let secondary = kit.standard_palette(false).secondary
+    assert icons.any({ i => i.spec.tint is .Color { color } && color == secondary })
+}
+
+test "Escape shows all of a zoomed image, and then closes the preview" {
+    let d = desk()
+    act(mut d, .Key { key: .Tab })
+    act(mut d, .Key { key: .Enter })
+    assert d.tab_to("Lake study 1")
+    act(mut d, .Key { key: .Char { ch: '=' }, mods: ui.Mods { cmd: true } })
+    assert !d.page.zoom.is_fit()
+    act(mut d, .Key { key: .Escape })
+    assert d.page.zoom.is_fit() && shown(d) == 0
+    act(mut d, .Key { key: .Escape })
+    assert shown(d) == 999
+}

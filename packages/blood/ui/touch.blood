@@ -1,0 +1,101 @@
+/// What the person is doing to the window: the pressed control and the keyboard's focus. `draw`
+/// reads these to spring a press.
+namespace ui.engine
+
+@derive(Copy, Eq)
+pub struct Touch {
+    press: ui.Id = ui.Id.none()
+    since: u64 = 0
+    focus: ui.Id = ui.Id.none()
+    /// The control Space or Return just pressed. It looks pressed for a moment.
+    tap: ui.Id = ui.Id.none()
+    /// How far right of its start a drag is, and the farthest it has been from there.
+    slide: f32 = 0.0
+    strayed: f32 = 0.0
+}
+
+/// How long a control looks pressed after a key pressed it.
+const TAP_NS: u64 = 110_000_000
+
+@budget(max_heap_allocs: 0)
+fn Ephemera.touch(e: Ephemera) -> Touch {
+    let (slide, strayed): (f32, f32) = if e.drag is .Some(d) { (e.pointer_x - d.start_x, d.strayed) } else { (0.0, 0.0) }
+    Touch { press: e.press, since: e.press_since, focus: e.focus, tap: e.tap, slide, strayed }
+}
+
+/// Lets a key's press up again. True when there was one to let up.
+@budget(max_heap_allocs: 0)
+fn Ephemera.end_tap(mut e: Ephemera, now_ns: u64) -> bool {
+    if e.tap.is_none() || now_ns < e.tap_until { return false }
+    e.tap = ui.Id.none()
+    true
+}
+
+/// The drag after the pointer went to (`x`, `y`).
+@budget(max_heap_allocs: 0)
+fn DragGrip.stray(d: DragGrip, x: f32, y: f32) -> DragGrip {
+    let (dx, dy) = (x - d.start_x, y - d.start_y)
+    DragGrip { strayed: std.num.max<f32>(d.strayed, (dx * dx + dy * dy).sqrt()), ..d }
+}
+
+/// What a control asks of a press on it: to leave the focus alone, and the value its drag starts from.
+@budget(max_heap_allocs: 0)
+fn Decl.press_marks(d: Decl, id: ui.Id) -> (bool, f32) {
+    let .Some(node) = d.find(id) else { return (false, 0.0) }
+    let (keep, from): (bool, f32) = (false, 0.0)
+    loop (i: u64 = first_mark(d, node)) {
+        if i < d.marks.len() && d.marks[i].node == node {
+            keep = keep || d.marks[i].keeps_focus
+            if d.marks[i].drag_from is .Some(x) { from = x }
+            continue(i + 1)
+        } else { break () }
+    }
+    (keep, from)
+}
+
+namespace ui
+
+/// Whether the last draw read something that has changed since.
+@budget(max_heap_allocs: 0)
+fn View.touch_stale<Msg>(v: ui.View<Msg>, e: ui.engine.Ephemera) -> bool { v.reads_touch && v.touch != e.touch() }
+
+/// A memo can't hold what changes with a press.
+fn reads<Msg>(mut v: ui.View<Msg>) -> ui.engine.Touch {
+    v.reads_touch = true
+    v.stop_memo()
+    v.touch
+}
+
+/// Whether `id` is held down with the pointer still over it, or a key pressed it a moment ago.
+pub fn View.is_pressed<Msg>(mut v: ui.View<Msg>, id: ui.Id) -> bool {
+    let t = reads(mut v)
+    let over = v.is_hovered(id)
+    !id.is_none() && (t.tap == id || over && t.press == id)
+}
+
+/// How far right of its start a drag on `id` is. It stays 0 until the pointer has been `slop` away.
+pub fn View.dragged<Msg>(mut v: ui.View<Msg>, id: ui.Id, slop: f32) -> f32 {
+    let t = reads(mut v)
+    if t.press == id && !id.is_none() && t.strayed >= slop { t.slide } else { 0.0 }
+}
+
+/// Whether the pointer has moved since it pressed `id`.
+pub fn View.is_dragged<Msg>(mut v: ui.View<Msg>, id: ui.Id) -> bool {
+    let t = reads(mut v)
+    t.press == id && !id.is_none() && t.strayed > 0.0
+}
+
+/// Whether `id` is held down, wherever the pointer went since: a slider's thumb during a drag.
+pub fn View.is_held<Msg>(mut v: ui.View<Msg>, id: ui.Id) -> bool { reads(mut v).press == id && !id.is_none() }
+
+/// Whether `id` has been held down for `ns`. It draws again until then, so that a control can open its menu.
+pub fn View.is_held_for<Msg>(mut v: ui.View<Msg>, id: ui.Id, ns: u64) -> bool {
+    if !v.is_held(id) { return false }
+    let long = v.now_ns >= v.touch.since + ns
+    if !long { v.keep_moving() }
+    long
+}
+
+/// Whether `id` has the focus, from a click or from the keyboard.
+pub fn View.is_focused<Msg>(mut v: ui.View<Msg>, id: ui.Id) -> bool { reads(mut v).focus == id && !id.is_none() }
+

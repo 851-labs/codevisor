@@ -1,0 +1,644 @@
+/// What wheels, trackpads, keys and the mouse on a scroller do to scroll views.
+///
+/// macOS sends the momentum of a trackpad itself, as more wheel events after the fingers lift.
+/// This file adds what `NSScrollView` does around it: a gesture keeps the view and the axis it
+/// settles on, content pulled past an end resists and comes back, and momentum that hits an end
+/// turns into a bounce with the speed it had.
+namespace ui.engine
+
+/// A hand that rested longer than this has no speed left.
+pub const STALE_NS: u64 = 200_000_000
+/// A gesture keeps its axis once it went this far after its first movement, until it rests for `UNLOCK_NS`.
+pub const LOCK_WAY: f32 = 8.0
+pub const UNLOCK_NS: u64 = 575_000_000
+/// Wheel steps closer together than this belong to the view the first one moved.
+const NOTCHES_NS: u64 = 400_000_000
+/// How often a spinner is drawn: enough to look smooth, and a quarter of the frames of a fast display.
+pub const FADE_STEP_NS: u64 = 33_000_000
+
+@budget(max_heap_allocs: 0)
+fn paints(moved: bool) -> FrameKind { if moved { .Paint } else { .Idle } }
+
+/// The view a gesture along `axis` moves: the innermost under the pointer with anything to scroll
+/// that way. With nothing to scroll at all, the outermost still gives a little, like a Mac window. One that only goes
+/// sideways, such as a row of tabs, doesn't give up or down.
+@budget(max_heap_allocs: 0)
+fn swipe_target<Msg>(w: ui.Scene<Msg>, x: f32, y: f32, axis: ScrollAxis) -> ui.Id {
+    let cursor = w.pointer_routes_len()
+    let last = ui.Id.none()
+    loop {
+        let .Some((s, ix)) = w.scroll_range_below(x, y, cursor) else { break }
+        let id = ui.Id { bits: s.key }
+        if (if axis is .Y { s.most } else { s.most_x }) > 0.0 { return id }
+        if axis is .Y && !only_goes_sideways(w, id) { last = id }
+        cursor = ix
+    }
+    last
+}
+
+@budget(max_heap_allocs: 0)
+fn only_goes_sideways<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> bool {
+    let .Some(node) = w.slab.v.decl.find(id) else { return false }
+    let i = node.to_u64()
+    bar_zone(w.slab.v.decl, i, .X) is .Some(_) && bar_zone(w.slab.v.decl, i, .Y) is .None
+}
+
+/// How far `id` can move on `axis`, and how much of it shows.
+@budget(max_heap_allocs: 0)
+fn reach<Msg>(w: ui.Scene<Msg>, id: ui.Id, axis: ScrollAxis) -> Option<(f32, f32)> {
+    let s = w.scroll_range_for(id.bits)?
+    .Some(if axis is .Y { (s.most, s.height) } else { (s.most_x, s.width) })
+}
+
+@budget(max_heap_allocs: 0)
+fn roll_to<Msg>(mut w: ui.Scene<Msg>, id: ui.Id, axis: ScrollAxis, r: Roll) -> bool {
+    let moved = w.eph.scroll_set(id, axis, if w.motion.pref is .Instant { Roll.Rest { at: r.target() } } else { r }, w.now_ns)
+    if moved { w.scroll_moved = true }
+    moved
+}
+
+/// Shows the scroller of a view that has one and can scroll that way. Its fade needs frames, so a
+/// plain `View.scroll` and scrollers that always show stay out of the list.
+@budget(max_heap_allocs: 0)
+fn show_bar<Msg>(mut w: ui.Scene<Msg>, id: ui.Id, axis: ScrollAxis, stay: bool) {
+    w.eph.drop_faded_bars(w.now_ns)
+    if w.eph.legacy_bars { return }
+    let .Some(node) = w.slab.v.decl.find(id) else { return }
+    if bar_zone(w.slab.v.decl, node.to_u64(), axis) is .None { return }
+    if reach(w, id, axis) is .Some((most, _)) && most > 0.0 { w.eph.bar_show(id, axis, w.now_ns, false, stay) }
+}
+
+@budget(max_heap_allocs: 0)
+fn on_wheel<Msg>(mut w: ui.Scene<Msg>, x: f32, y: f32, dx: f32, dy: f32, phase: ui.ScrollPhase, momentum: ui.ScrollPhase, precise: bool) -> FrameKind {
+    w.eph.pointer_x = x
+    w.eph.pointer_y = y
+    if !std.f32.is_finite(dx) || !std.f32.is_finite(dy) { return .Idle }
+    let need = if phase is .None && momentum is .None {
+        if precise { loose_scroll(mut w, x, y, dx, dy) } else { on_notch(mut w, x, y, dx, dy) }
+    } else { on_swipe(mut w, x, y, dx, dy, phase, momentum) }
+    if free_held(mut w) { .Paint } else { need }
+}
+
+/// Whether fingers on the trackpad move a scroll view, and went so far that the gesture stays with it.
+@budget(max_heap_allocs: 0)
+pub fn is_swipe_locked<Msg>(w: ui.Scene<Msg>) -> bool {
+    let s = w.eph.swipe
+    s.down && !s.id.is_none() && s.way >= LOCK_WAY && w.eph.input_ns <= s.at_ns + UNLOCK_NS
+}
+
+/// Lets go of stretched content that no finger holds. A gesture can catch a bounce and then turn
+/// to another view or another axis, or end somewhere else.
+@budget(max_heap_allocs: 0)
+fn free_held<Msg>(mut w: ui.Scene<Msg>) -> bool {
+    let s = w.eph.swipe
+    let freed = false
+    // Backwards: content that is back at the start leaves the list.
+    let i = w.eph.scroll.len()
+    while i > 0 {
+        i -= 1
+        if i >= w.eph.scroll.len() { continue }
+        let id = w.eph.scroll[i].id
+        for axis in [ScrollAxis.Y, .X] {
+            let r = w.eph.roll_of(id, axis)
+            if !(r is .Held { .. }) || (s.down && s.id == id && s.axis == axis) { continue }
+            let next = if reach(w, id, axis) is .Some((most, _)) { let_go(r.at(w.now_ns).x, 0.0, most, w.now_ns) } else { Roll.Rest { at: r.target() } }
+            freed = roll_to(mut w, id, axis, next) || freed
+        }
+    }
+    freed
+}
+
+/// One event of a trackpad gesture or of the momentum after it.
+@budget(max_heap_allocs: 0)
+fn on_swipe<Msg>(mut w: ui.Scene<Msg>, x: f32, y: f32, dx: f32, dy: f32, phase: ui.ScrollPhase, momentum: ui.ScrollPhase) -> FrameKind {
+    match phase {
+        .MayBegin | .Began => {
+            // Fingers landing on content that is still on its way catch it.
+            let caught = catch_swipe(mut w, x, y)
+            let hand = Swipe { down: true, at_ns: w.eph.input_ns }
+            w.eph.swipe = if caught { Swipe { id: w.eph.swipe.id, axis: w.eph.swipe.axis, ..hand } } else { hand }
+            if phase is .MayBegin {
+                if !caught { w.eph.swipe.id = swipe_target(w, x, y, .Y) }
+                if !w.eph.swipe.id.is_none() { show_bar(mut w, w.eph.swipe.id, w.eph.swipe.axis, true) }
+                return paints(caught)
+            }
+            paints(pull(mut w, x, y, dx, dy, true) || caught)
+        }
+        .Changed | .Stationary => {
+            w.eph.swipe.down = true
+            paints(pull(mut w, x, y, dx, dy, false))
+        }
+        .Ended | .Cancelled => {
+            let moved = pull(mut w, x, y, dx, dy, false)
+            paints(release(mut w) || moved)
+        }
+        .None => match momentum {
+            .Ended | .Cancelled => {
+                let s = w.eph.swipe
+                if !s.id.is_none() { show_bar(mut w, s.id, s.axis, false) }
+                w.eph.swipe = Swipe {}
+                .Idle
+            }
+            _ => paints(coast(mut w, dx, dy))
+        }
+    }
+}
+
+/// Stops the swiped view where it is shown, if the fingers landed on it. A stretched one stays
+/// stretched in the hand.
+@budget(max_heap_allocs: 0)
+fn catch_swipe<Msg>(mut w: ui.Scene<Msg>, x: f32, y: f32) -> bool {
+    let s = w.eph.swipe
+    if s.id.is_none() || swipe_target(w, x, y, s.axis) != s.id { return false }
+    let r = w.eph.roll_of(s.id, s.axis)
+    if !r.busy(w.now_ns) { return false }
+    let at = r.at(w.now_ns).x
+    let .Some((most, _)) = reach(w, s.id, s.axis) else { return false }
+    let end = clamp(at, most)
+    roll_to(mut w, s.id, s.axis, if at == end { Roll.Rest { at } } else { Roll.Held { at, end } })
+}
+
+/// Keeps the speed of a gesture or of its momentum. Momentum is smooth, so a short mean does. For
+/// fingers it is `NSScrollView`'s own rule: a mean that starts at nothing and takes a fifth of every
+/// movement, however far apart they are, and starts over when they turn around.
+@budget(max_heap_allocs: 0)
+pub fn note_speed(mut s: Swipe, d: f32, now: u64) {
+    let gap = if now > s.at_ns && s.at_ns != 0 { now - s.at_ns } else { 0 }
+    if gap > STALE_NS { s.v = 0.0 }
+    else if gap > 500_000 {
+        let v = d / (gap.to_f64() / 1_000_000_000.0).to_f32()
+        if s.down { s.v = (if s.v * v < 0.0 { 0.0 } else { s.v * 0.8 }) + v * 0.2 }
+        else { s.v = if s.v == 0.0 { v } else { s.v * 0.4 + v * 0.6 } }
+    }
+    if now > s.at_ns { s.at_ns = now }
+}
+
+/// Fingers moved the content by `(dx, dy)`, for the first time in this gesture or again.
+@budget(max_heap_allocs: 0)
+fn pull<Msg>(mut w: ui.Scene<Msg>, x: f32, y: f32, dx: f32, dy: f32, first: bool) -> bool {
+    if dx == 0.0 && dy == 0.0 { return false }
+    if w.eph.input_ns > w.eph.swipe.at_ns && w.eph.input_ns - w.eph.swipe.at_ns > UNLOCK_NS { w.eph.swipe.way = 0.0 }
+    if w.eph.swipe.id.is_none() || w.eph.swipe.way < LOCK_WAY {
+        // The first points of a gesture often lean the wrong way. Down and up win a tie.
+        let axis: ScrollAxis = if dy.abs() >= dx.abs() { .Y } else { .X }
+        let shown = w.eph.swipe.id
+        let id = swipe_target(w, x, y, axis)
+        // Resting fingers showed the scroller of the view they were on.
+        if !shown.is_none() && (shown != id || axis != w.eph.swipe.axis) { show_bar(mut w, shown, w.eph.swipe.axis, false) }
+        // Speed along the other axis is not for this one.
+        if axis != w.eph.swipe.axis { w.eph.swipe.v = 0.0 }
+        w.eph.swipe.id = id
+        w.eph.swipe.axis = axis
+        if !first { w.eph.swipe.way += std.f32.max(dx.abs(), dy.abs()) }
+    }
+    let s = w.eph.swipe
+    if s.id.is_none() { return false }
+    let .Some((most, view)) = reach(w, s.id, s.axis) else { return false }
+    let d = if s.axis is .Y { dy } else { dx }
+    note_speed(mut w.eph.swipe, d, w.eph.input_ns)
+    w.eph.last_scroll = s.id
+    let at = w.eph.roll_of(s.id, s.axis).at(w.now_ns).x
+    let to = band(unband(at, most, view) + d, most, view)
+    let end = clamp(to, most)
+    show_bar(mut w, s.id, s.axis, true)
+    if d == 0.0 { return false }
+    if w.motion.pref is .Instant { return roll_to(mut w, s.id, s.axis, .Rest { at: end }) }
+    roll_to(mut w, s.id, s.axis, if to == end { Roll.Rest { at: to } } else { Roll.Held { at: to, end } })
+}
+
+/// Fingers left the trackpad. Stretched content comes back, and any momentum that follows is not
+/// for it.
+@budget(max_heap_allocs: 0)
+fn release<Msg>(mut w: ui.Scene<Msg>) -> bool {
+    let s = w.eph.swipe
+    w.eph.swipe.down = false
+    if s.id.is_none() { return false }
+    show_bar(mut w, s.id, s.axis, false)
+    let r = w.eph.roll_of(s.id, s.axis)
+    if !(r is .Held { .. }) { return false }
+    let .Some((most, _)) = reach(w, s.id, s.axis) else { return false }
+    let v = if w.eph.input_ns > s.at_ns && w.eph.input_ns - s.at_ns > STALE_NS { 0.0 } else { s.v }
+    w.eph.swipe.spent = true
+    roll_to(mut w, s.id, s.axis, let_go(r.at(w.now_ns).x, v, most, w.now_ns))
+}
+
+/// One momentum event. At an end the rest of the momentum becomes a bounce.
+@budget(max_heap_allocs: 0)
+fn coast<Msg>(mut w: ui.Scene<Msg>, dx: f32, dy: f32) -> bool {
+    let s = w.eph.swipe
+    if s.id.is_none() || s.spent { return false }
+    let d = if s.axis is .Y { dy } else { dx }
+    if d == 0.0 { return false }
+    let .Some((most, _)) = reach(w, s.id, s.axis) else { return false }
+    note_speed(mut w.eph.swipe, d, w.eph.input_ns)
+    show_bar(mut w, s.id, s.axis, true)
+    let to = w.eph.roll_of(s.id, s.axis).at(w.now_ns).x + d
+    let end = clamp(to, most)
+    if to == end { return roll_to(mut w, s.id, s.axis, .Rest { at: to }) }
+    w.eph.swipe.spent = true
+    show_bar(mut w, s.id, s.axis, false)
+    let v = w.eph.swipe.v
+    roll_to(mut w, s.id, s.axis, .Bounce { end, out: 0.0, v: if v * d > 0.0 { v } else { 0.0 }, start_ns: w.now_ns })
+}
+
+/// Precise scrolling without phases, as some mice send it: the content just follows.
+@budget(max_heap_allocs: 0)
+fn loose_scroll<Msg>(mut w: ui.Scene<Msg>, x: f32, y: f32, dx: f32, dy: f32) -> FrameKind {
+    let axis: ScrollAxis = if dy.abs() >= dx.abs() { .Y } else { .X }
+    wheel_by(mut w, x, y, axis, if axis is .Y { dy } else { dx }, 0)
+}
+
+/// One step of a mouse wheel. AppKit jumps; the content eases here, and steps add up.
+@budget(max_heap_allocs: 0)
+fn on_notch<Msg>(mut w: ui.Scene<Msg>, x: f32, y: f32, dx: f32, dy: f32) -> FrameKind {
+    let axis: ScrollAxis = if dy.abs() >= dx.abs() { .Y } else { .X }
+    wheel_by(mut w, x, y, axis, if axis is .Y { dy } else { dx }, if w.motion.pref is .Full { NOTCH_NS } else { 0 })
+}
+
+/// Moves the innermost view that can still go that way. While steps keep coming they stay with
+/// the view the first one moved, so a page doesn't take off when a list in it reaches its end.
+@budget(max_heap_allocs: 0)
+fn wheel_by<Msg>(mut w: ui.Scene<Msg>, x: f32, y: f32, axis: ScrollAxis, d: f32, ease_ns: u64) -> FrameKind {
+    if d == 0.0 { return .Idle }
+    let now = w.eph.input_ns
+    let s = w.eph.swipe
+    let same = !s.id.is_none() && s.axis == axis && now >= s.at_ns && now - s.at_ns < NOTCHES_NS && swipe_target(w, x, y, axis) == s.id
+    let cursor = w.pointer_routes_len()
+    loop {
+        let .Some((range, ix)) = w.scroll_range_below(x, y, cursor) else { break }
+        cursor = ix
+        let id = ui.Id { bits: range.key }
+        let most = if axis is .Y { range.most } else { range.most_x }
+        if most <= 0.0 || (same && id != s.id) { continue }
+        let r = w.eph.roll_of(id, axis)
+        let to = clamp(r.target() + d, most)
+        if to == r.target() && !same { continue }
+        w.eph.swipe = Swipe { id, axis, at_ns: now }
+        w.eph.last_scroll = id
+        show_bar(mut w, id, axis, false)
+        let _ = roll_to(mut w, id, axis, r.glide(to, w.now_ns, ease_ns))
+        return .Paint
+    }
+    .Idle
+}
+
+@budget(max_heap_allocs: 0)
+fn on_pan<Msg>(mut w: ui.Scene<Msg>, x: f32, y: f32, dy: f32) -> FrameKind {
+    w.eph.pointer_x = x
+    w.eph.pointer_y = y
+    let .Some(s) = w.scroll_range(x, y) else { return .Idle }
+    let moved = w.eph.pan(ui.Id { bits: s.key }, dy, s.most, s.height, w.now_ns, w.motion.pref is .Full)
+    if moved { w.scroll_moved = true }
+    paints(moved)
+}
+
+/// Whether a sheet covers node `i`, so that keys don't reach it, as a wheel over the sheet's backdrop doesn't. A view
+/// that the sheet itself is in, or that goes on past the window's edge, isn't covered whole and counts too.
+@budget(max_heap_allocs: 0)
+priv fn behind_sheet<Msg>(w: ui.Scene<Msg>, i: u64) -> bool {
+    let d = w.slab.v.decl
+    let shown = w.slab.shown
+    if !d.has_overlay || i >= shown.style.len() { return false }
+    if w.routing.displayed.top_modal is .Some(top) && (i < top.to_u64() || !shown.style[i].overlay) { return true }
+    focus_occluded(d, shown, d.id[i])
+}
+
+/// The view that keys scroll along `axis`: the innermost around the focused control or the view
+/// moved last that has anything to scroll that way, else the largest in the window. With a sheet open, only
+/// what is in the sheet or over it.
+@budget(max_heap_allocs: 0)
+fn key_scroll<Msg>(w: ui.Scene<Msg>, axis: ScrollAxis) -> ui.Id {
+    let d = w.slab.v.decl
+    for from in [w.eph.focus, w.eph.last_scroll] {
+        if from.is_none() { continue }
+        let .Some(node) = d.find(from) else { continue }
+        loop (p: u32 = node) {
+            if p == ui.NO_NODE { break }
+            let i = p.to_u64()
+            if d.kind[i] is .Scroll && reach(w, d.id[i], axis) is .Some((most, _)) && most > 0.0 && !behind_sheet(w, i) {
+                return d.id[i]
+            }
+            continue(d.parent[i])
+        }
+    }
+    let best = ui.Id.none()
+    let size: f32 = 0.0
+    for i in 0..d.len() {
+        if !(d.kind[i] is .Scroll) { continue }
+        let .Some((most, view)) = reach(w, d.id[i], axis) else { continue }
+        if most > 0.0 && view > size && !behind_sheet(w, i) {
+            best = d.id[i]
+            size = view
+        }
+    }
+    best
+}
+
+/// Arrows, Page Up and Down, Space, Home and End, when no control or shortcut took the key.
+@budget(max_heap_allocs: 0)
+fn scroll_key<Msg>(mut w: ui.Scene<Msg>, key: ui.KeyIn, mods: ui.Mods) -> FrameKind {
+    if focused_single_field(w) is .Some(_) || mods.ctrl { return .Idle }
+    let axis: ScrollAxis = if key is .Left | .Right { .X } else { .Y }
+    let id = key_scroll(w, axis)
+    if id.is_none() { return .Idle }
+    let .Some((most, view)) = reach(w, id, axis) else { return .Idle }
+    if most <= 0.0 { return .Idle }
+    let page = std.f32.max(view - PAGE_KEEP, LINE)
+    let r = w.eph.roll_of(id, axis)
+    let at = r.target()
+    let to = match key {
+        .Up | .Left => if mods.cmd { 0.0 } else { at - if mods.opt { page } else { LINE } }
+        .Down | .Right => if mods.cmd { most } else { at + if mods.opt { page } else { LINE } }
+        .PageUp => at - page
+        .PageDown => at + page
+        .Space => at + if mods.shift { 0.0 - page } else { page }
+        .Home => 0.0
+        .End => most
+        _ => return .Idle
+    }
+    if (key is .Space || key is .Left || key is .Right) && !w.eph.focus.is_none() { return .Idle }
+    w.eph.last_scroll = id
+    show_bar(mut w, id, axis, false)
+    let _ = glide_to(mut w, id, axis, clamp(to, most), true)
+    .Paint
+}
+
+@budget(max_heap_allocs: 0)
+fn glide_to<Msg>(mut w: ui.Scene<Msg>, id: ui.Id, axis: ScrollAxis, to: f32, animated: bool) -> bool {
+    let r = w.eph.roll_of(id, axis)
+    // Reduce Motion and a plain jump both land at once.
+    roll_to(mut w, id, axis, r.glide(to, w.now_ns, if animated && w.motion.pref is .Full { GLIDE_NS } else { 0 }))
+}
+
+/// `Cmds.scroll` waits here for the layout of the state its handler left behind.
+@budget(max_heap_allocs: 0)
+fn ask_scroll<Msg>(mut w: ui.Scene<Msg>, key: ui.Id, goal: ui.ScrollGoal, animated: bool) {
+    if w.eph.scroll_asks.len() == ASKS { return }
+    w.eph.scroll_asks.push(ScrollAsk { key, goal, animated })
+    w.pending = w.pending.join(.Paint)
+}
+
+/// Runs what `Cmds.scroll` asked for, once the new layout is there.
+@budget(max_heap_allocs: 0)
+fn run_scroll_asks<Msg>(mut w: ui.Scene<Msg>) {
+    for i in 0..w.eph.scroll_asks.len() {
+        let a = w.eph.scroll_asks[i]
+        let _ = scroll_to(mut w, a.key, a.goal, a.animated)
+    }
+    w.eph.scroll_asks.clear()
+}
+
+/// Moves a scroll view, or the ones around a node, in the layout as it is. True when anything moves.
+@budget(max_heap_allocs: 0)
+fn scroll_to<Msg>(mut w: ui.Scene<Msg>, key: ui.Id, goal: ui.ScrollGoal, animated: bool) -> bool {
+    let .Some(node) = w.slab.v.decl.find(key) else { return false }
+    let i = node.to_u64()
+    if i >= w.slab.laid.target.len() { return false }
+    if goal is .Reveal { return reveal(mut w, i, animated) }
+    if !(w.slab.v.decl.kind[i] is .Scroll) { return false }
+    let s = laid_scroll_range(w.slab.v.decl, w.slab.laid, i, key)
+    if goal is .Node { node, below } {
+        let .Some(at) = w.slab.v.decl.find(node) else { return false }
+        let y = w.slab.laid.target[at.to_u64()].y - w.slab.laid.target[i].y - below
+        return glide_to(mut w, key, .Y, clamp(y, s.most), animated)
+    }
+    let (y, x): (f32, f32) = match goal { .End => (s.most, w.eph.roll_of(key, .X).target()), .To { y, x } => (y, x), _ => (0.0, 0.0) }
+    let down = glide_to(mut w, key, .Y, clamp(y, s.most), animated)
+    let across = glide_to(mut w, key, .X, clamp(x, s.most_x), animated)
+    down || across
+}
+
+/// The least a view must move for `from..from + len` to show between its paddings.
+@budget(max_heap_allocs: 0)
+pub fn reveal_offset(at: f32, from: f32, len: f32, view: f32, before: f32, after: f32, most: f32) -> f32 {
+    let top = from - before
+    let bottom = from + len + after - view
+    // Something taller than the view shows its start.
+    let to = if top < at || len > view - before - after { top } else if bottom > at { bottom } else { at }
+    clamp(to, most)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn reveal<Msg>(mut w: ui.Scene<Msg>, node: u64, animated: bool) -> bool {
+    let moved = false
+    let r = w.slab.laid.target[node]
+    loop (p: u32 = w.slab.v.decl.parent[node]) {
+        if p == ui.NO_NODE { break }
+        let i = p.to_u64()
+        if w.slab.v.decl.kind[i] is .Scroll {
+            let id = w.slab.v.decl.id[i]
+            let s = laid_scroll_range(w.slab.v.decl, w.slab.laid, i, id)
+            let box = w.slab.laid.target[i]
+            let pad = pad_of(w.slab.v.decl, i)
+            let at = w.eph.roll_of(id, .Y).target()
+            let y = reveal_offset(at, r.y - box.y, r.h, s.height, ui.nonneg_f32(pad.top), ui.nonneg_f32(pad.bottom), s.most)
+            if y != at { show_bar(mut w, id, .Y, false); moved = glide_to(mut w, id, .Y, y, animated) || moved }
+            if s.most_x > 0.0 {
+                let ax = w.eph.roll_of(id, .X).target()
+                let x = reveal_offset(ax, r.x - box.x, r.w, s.width, ui.nonneg_f32(pad.left), ui.nonneg_f32(pad.right), s.most_x)
+                if x != ax { show_bar(mut w, id, .X, false); moved = glide_to(mut w, id, .X, x, animated) || moved }
+            }
+            // The next view out has to show this one's part of it.
+            r = ui.Rect { x: std.f32.max(r.x - w.eph.roll_of(id, .X).target(), box.x), y: std.f32.max(r.y - w.eph.roll_of(id, .Y).target(), box.y), w: std.f32.min(r.w, box.w), h: std.f32.min(r.h, box.h) }
+        }
+        continue(w.slab.v.decl.parent[i])
+    }
+    moved
+}
+
+// The mouse on a scroller.
+
+/// The strip of `id`'s scroller on the screen, when it has one there.
+@budget(max_heap_allocs: 0)
+fn shown_zone<Msg>(w: ui.Scene<Msg>, id: ui.Id, axis: ScrollAxis) -> Option<ui.Rect> {
+    let node = w.slab.v.decl.find(id)?
+    if w.slab.shown.id.len() < w.slab.v.decl.len() { return .None }
+    let z = bar_zone(w.slab.v.decl, node.to_u64(), axis)?
+    .Some(clear_corners(w.eph, w.slab.shown.presented[z], axis))
+}
+
+/// Whether something drawn over the scroller strip at node `z` covers `(x, y)`: a control, a panel
+/// that blocks clicks, or anything with a surface.
+@budget(max_heap_allocs: 0)
+priv fn covered(d: Decl, shown: Shown, z: u64, x: f32, y: f32) -> bool {
+    let after = d.end[z].to_u64()
+    let floats = shown.style[z].overlay
+    for j in 0..d.len() {
+        let st = shown.style[j]
+        // Later nodes lie on top, and the overlay lies on all of the rest.
+        if !(if floats == st.overlay { j >= after } else { st.overlay }) { continue }
+        if !(shown.alpha[j] > 0.01) || !shown.presented[j].contains(x, y) { continue }
+        if !is_no_clip(shown.clip[j]) && !shown.clip[j].contains(x, y) { continue }
+        let filled = st.bg is .Some(c) && c.alpha() > 0.0
+        if filled || st.gradient is .Some(_) || st.frost > 0.0 || is_glass_style(st) || d.kind[j] is .Surface { .. }
+            || is_clickable(d, j, d.kind[j]) || is_modal_backdrop(d, j) { return true }
+    }
+    false
+}
+
+/// The scroller under `(x, y)`. An overlay scroller is only there while it shows. One that always
+/// shows lies beside its view, so whatever covers the nearest point of the view covers it too.
+@budget(max_heap_allocs: 0)
+fn bar_under<Msg>(w: ui.Scene<Msg>, x: f32, y: f32) -> Option<(ui.Id, ScrollAxis)> {
+    if !w.eph.legacy_bars && w.eph.bars.is_empty() { return .None }
+    let d = w.slab.v.decl
+    if w.slab.shown.id.len() < d.len() { return .None }
+    let i = d.len()
+    while i > 0 {
+        i -= 1
+        if !(d.kind[i] is .Scroll) { continue }
+        let id = d.id[i]
+        for axis in [ScrollAxis.Y, .X] {
+            let there = w.eph.legacy_bars || w.eph.bar(id, axis) is .Some(b) && b.alpha(w.now_ns) > 0.0
+            if !there { continue }
+            let .Some(z) = bar_zone(d, i, axis) else { continue }
+            let clip = w.slab.shown.clip[z]
+            if !w.slab.shown.presented[z].contains(x, y) || !(is_no_clip(clip) || clip.contains(x, y)) { continue }
+            let view = w.slab.shown.presented[i]
+            if covered(d, w.slab.shown, z, x, y) { continue }
+            if over_view(w, id, axis, std.f32.min(x, view.x + view.w - 1.0), std.f32.min(y, view.y + view.h - 1.0)) { return .Some((id, axis)) }
+        }
+    }
+    .None
+}
+
+/// Whether a wheel at `(x, y)` could reach `id`, and it has somewhere to go along `axis`.
+@budget(max_heap_allocs: 0)
+priv fn over_view<Msg>(w: ui.Scene<Msg>, id: ui.Id, axis: ScrollAxis, x: f32, y: f32) -> bool {
+    let cursor = w.pointer_routes_len()
+    loop {
+        let .Some((s, ix)) = w.scroll_range_below(x, y, cursor) else { break }
+        if s.key == id.bits { return (if axis is .Y { s.most } else { s.most_x }) > 0.0 }
+        cursor = ix
+    }
+    false
+}
+
+/// Widens the scroller under the pointer and lets the one it left fade. True over a scroller.
+@budget(max_heap_allocs: 0)
+fn bar_hover<Msg>(mut w: ui.Scene<Msg>, x: f32, y: f32) -> bool {
+    let now = w.now_ns
+    let under = bar_under(w, x, y)
+    let changed = false
+    for i in 0..w.eph.bars.len() {
+        let b = w.eph.bars[i]
+        let on = under is .Some((id, axis)) && id == b.id && axis == b.axis
+        if on == b.over { continue }
+        changed = true
+        w.eph.bars[i] = if on {
+            Bar { over: true, leave_ns: 0, wide: true, wide_ns: if b.wide { b.wide_ns } else { now }, ..b }
+        } else {
+            Bar { over: false, leave_ns: if w.eph.swipe.down { 0 } else { now + BAR_STAY_NS }, ..b }
+        }
+    }
+    if changed { w.eph.scroll_clock = w.eph.scroll_clock.wrapping_add(1) }
+    under is .Some(_)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn bar_spot(axis: ScrollAxis, r: ui.Rect, x: f32, y: f32) -> (f32, f32) { if axis is .Y { (y - r.y, r.h) } else { (x - r.x, r.w) } }
+
+/// Presses the knob to drag it, or the track to page toward the pointer.
+@budget(max_heap_allocs: 0)
+fn bar_down<Msg>(mut w: ui.Scene<Msg>, x: f32, y: f32) -> bool {
+    let .Some((id, axis)) = bar_under(w, x, y) else { return false }
+    let (.Some(zone), .Some((most, view))) = (shown_zone(w, id, axis), reach(w, id, axis)) else { return false }
+    let (spot, len) = bar_spot(axis, bar_track(zone, axis, BAR_WIDE), x, y)
+    let at = w.eph.roll_of(id, axis).at(w.now_ns).x
+    let (from, size) = knob(len, view, view + most, at, bar_min(w))
+    w.eph.last_scroll = id
+    if spot >= from && spot < from + size {
+        w.eph.bar_grab = .Some(BarGrab { id, axis, grip: spot - from })
+        let _ = roll_to(mut w, id, axis, .Rest { at: clamp(at, most) })
+    } else if w.eph.bar_jumps {
+        w.eph.bar_grab = .Some(BarGrab { id, axis, grip: size / 2.0 })
+        let _ = drag_bar(mut w, x, y)
+    } else {
+        w.eph.bar_grab = .Some(BarGrab { id, axis, grip: 0.0, paging: true, spot, again_ns: w.now_ns + PAGE_WAIT_NS })
+        let _ = page_bar(mut w)
+    }
+    if w.eph.bar(id, axis) is .Some(_) { w.eph.bar_show(id, axis, w.now_ns, false, true) }
+    true
+}
+
+@budget(max_heap_allocs: 0)
+fn bar_min<Msg>(w: ui.Scene<Msg>) -> f32 { if w.eph.legacy_bars { BAR_MIN_LEGACY } else { BAR_MIN } }
+
+@budget(max_heap_allocs: 0)
+fn drag_bar<Msg>(mut w: ui.Scene<Msg>, x: f32, y: f32) -> bool {
+    let .Some(g) = w.eph.bar_grab else { return false }
+    let (.Some(zone), .Some((most, view))) = (shown_zone(w, g.id, g.axis), reach(w, g.id, g.axis)) else { return false }
+    let (spot, len) = bar_spot(g.axis, bar_track(zone, g.axis, BAR_WIDE), x, y)
+    roll_to(mut w, g.id, g.axis, .Rest { at: knob_offset(len, view, view + most, spot - g.grip, bar_min(w)) })
+}
+
+/// One page toward the pressed spot, unless the knob is already there.
+@budget(max_heap_allocs: 0)
+fn page_bar<Msg>(mut w: ui.Scene<Msg>) -> bool {
+    let .Some(g) = w.eph.bar_grab else { return false }
+    let (.Some(zone), .Some((most, view))) = (shown_zone(w, g.id, g.axis), reach(w, g.id, g.axis)) else { return false }
+    let track = bar_track(zone, g.axis, BAR_WIDE)
+    let at = w.eph.roll_of(g.id, g.axis).target()
+    let (from, size) = knob(if g.axis is .Y { track.h } else { track.w }, view, view + most, at, bar_min(w))
+    let page = std.f32.max(view - PAGE_KEEP, LINE)
+    let d = if g.spot < from { 0.0 - page } else if g.spot >= from + size { page } else { return false }
+    glide_to(mut w, g.id, g.axis, clamp(at + d, most), true)
+}
+
+@budget(max_heap_allocs: 0)
+fn bar_move<Msg>(mut w: ui.Scene<Msg>, x: f32, y: f32) -> bool {
+    let .Some(g) = w.eph.bar_grab else { return false }
+    if g.paging {
+        if shown_zone(w, g.id, g.axis) is .Some(zone) {
+            let (spot, _) = bar_spot(g.axis, bar_track(zone, g.axis, BAR_WIDE), x, y)
+            w.eph.bar_grab = .Some(BarGrab { spot, ..g })
+        }
+    } else { let _ = drag_bar(mut w, x, y) }
+    true
+}
+
+@budget(max_heap_allocs: 0)
+fn bar_up<Msg>(mut w: ui.Scene<Msg>) -> bool {
+    let .Some(g) = w.eph.bar_grab else { return false }
+    w.eph.bar_grab = .None
+    let over = bar_hover(mut w, w.eph.pointer_x, w.eph.pointer_y)
+    if !over && w.eph.bar(g.id, g.axis) is .Some(_) { w.eph.bar_show(g.id, g.axis, w.now_ns, false, false) }
+    true
+}
+
+/// The window lost the pointer: nothing holds a scroller or stretched content any more.
+@budget(max_heap_allocs: 0)
+fn scroll_cancel<Msg>(mut w: ui.Scene<Msg>) {
+    let _ = bar_up(mut w)
+    let _ = release(mut w)
+    w.eph.swipe = Swipe {}
+    let _ = free_held(mut w)
+    let _ = bar_hover(mut w, -1.0, -1.0)
+}
+
+/// Asks for a frame once a scroller starts to fade, or when a spinner is due for its next step, and pages again under a held button.
+@budget(max_heap_allocs: 0)
+fn scroll_tick<Msg>(mut w: ui.Scene<Msg>) {
+    let now = w.now_ns
+    if w.eph.bar_deadline(w.shown_ns) is .Some(due) && now >= due { w.eph.scroll_clock = w.eph.scroll_clock.wrapping_add(1) }
+    if w.slab.shown.drifting is .Fades && now >= w.shown_ns + FADE_STEP_NS { w.eph.scroll_clock = w.eph.scroll_clock.wrapping_add(1) }
+    if w.eph.bar_grab is .Some(g) && g.paging && now >= g.again_ns {
+        w.eph.bar_grab = .Some(BarGrab { again_ns: now + PAGE_AGAIN_NS, ..g })
+        let _ = page_bar(mut w)
+    }
+}
+
+namespace ui
+
+/// Follows the Mac's "Show scroll bars" and "Click in the scroll bar to" settings. Scrollers that
+/// always show take room, so changing that draws the window anew.
+pub fn Scene.prefer_scrollers<Msg>(mut w: ui.Scene<Msg>, always: bool, jump: bool) {
+    w.eph.bar_jumps = jump
+    if w.eph.legacy_bars == always { return }
+    w.eph.legacy_bars = always
+    w.eph.bars.clear()
+    w.eph.bar_grab = .None
+    w.slab.v.scrollers_take_room = always
+    w.draft.scrollers_take_room = always
+    w.invalidate()
+}

@@ -1,0 +1,199 @@
+/// Tests for `ui.ScrollPhase` and `EV_SCROLL` high-bit packing inside `HostEvent.mods`
+/// (`WHEEL_PHASE_*`, `WHEEL_PHASE_SHIFT`, `WHEEL_MOMENTUM_SHIFT`, `WHEEL_PRECISE`).
+namespace ui.scroll_phase_tests
+
+@derive(Eq, Show, Copy)
+pub enum ScrollMsg { Noop }
+
+@derive(Copy)
+pub struct ScrollApp {}
+
+priv fn scroll_app_draw(_s: ScrollApp, mut v: ui.View<ScrollMsg>) {
+    v.col("root", ui.Box {}, |mut v| {
+        v.scroll("list", ui.Box { w: .Fixed { pt: 160.0 }, h: .Fixed { pt: 80.0 } }, |mut v| {
+            v.spacer("tall", ui.Sizing.Fixed { pt: 10.0 }, ui.Sizing.Fixed { pt: 400.0 })
+        })
+    })
+}
+
+priv fn scroll_app_on(mut _s: ScrollApp, move _msg: ScrollMsg, move cmds: ui.Cmds<ScrollMsg>) -> ui.Cmds<ScrollMsg> {
+    cmds
+}
+
+priv fn all_phases() -> [ui.ScrollPhase; 7] {
+    [
+        ui.ScrollPhase.None,
+        ui.ScrollPhase.MayBegin,
+        ui.ScrollPhase.Began,
+        ui.ScrollPhase.Changed,
+        ui.ScrollPhase.Stationary,
+        ui.ScrollPhase.Ended,
+        ui.ScrollPhase.Cancelled,
+    ]
+}
+
+priv fn expect_wheel(
+    ev: ui.engine.HostEvent,
+    px: f32,
+    py: f32,
+    want_dx: f32,
+    want_dy: f32,
+    want_phase: ui.ScrollPhase,
+    want_momentum: ui.ScrollPhase,
+    want_precise: bool,
+) -> bool {
+    let .Some(input) = ev.input(px, py) else { return false }
+    match input {
+        ui.Input.Wheel { x, y, dy, dx, phase, momentum_phase, precise } => {
+            x == px && y == py && dx == want_dx && dy == want_dy
+                && phase == want_phase && momentum_phase == want_momentum && precise == want_precise
+        }
+        _ => false
+    }
+}
+
+test "EV_SCROLL zero bits and legacy Wheel literals default phase, momentum_phase, and precise" {
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: 0u32, a: -16, b: 48, t_ns: 7u64 }
+    assert expect_wheel(ev, 12.0, 24.0, 1.0, -3.0, .None, .None, false)
+    let zero_ev = ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: 0u32, a: 0, b: 0, t_ns: 8u64 }
+    assert match zero_ev.input(0.0, 0.0) {
+        .Some(ui.Input.Wheel { dx, dy, .. }) => dx.to_bits() == 0u32 && dy.to_bits() == 0u32
+        _ => false
+    }
+    let min_ev = ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: 0u32, a: -2147483648, b: -2147483648, t_ns: 9u64 }
+    assert expect_wheel(min_ev, 0.0, 0.0, 134217728.0, 134217728.0, .None, .None, false)
+    assert ui.engine.mac_mods(ev.mods) == ui.Mods {}
+    assert ui.engine.wheel_phase(0u32) == ui.ScrollPhase.None
+    assert ui.engine.wheel_momentum_phase(0u32) == ui.ScrollPhase.None
+    assert !ui.engine.wheel_precise(0u32)
+
+    let legacy = ui.Input.Wheel { x: 5.0, y: 6.0, dy: 9.0 }
+    let ok = match legacy {
+        ui.Input.Wheel { x, y, dy, dx, phase, momentum_phase, precise } => {
+            x == 5.0 && y == 6.0 && dy == 9.0 && dx == 0.0
+                && phase == ui.ScrollPhase.None
+                && momentum_phase == ui.ScrollPhase.None
+                && !precise
+        }
+        _ => false
+    }
+    assert ok
+}
+
+test "pack_wheel_mods and HostEvent.input round-trip every phase, momentum_phase, precise flag, and Mods combination without cross-pollution" {
+    let mod_mask = 15u32
+    let wheel_mask = ui.engine.WHEEL_PHASE_MASK | ui.engine.WHEEL_MOMENTUM_MASK | ui.engine.WHEEL_PRECISE
+    assert (ui.engine.WHEEL_PHASE_MASK & ui.engine.WHEEL_MOMENTUM_MASK) == 0u32
+    assert (ui.engine.WHEEL_PHASE_MASK & ui.engine.WHEEL_PRECISE) == 0u32
+    assert (ui.engine.WHEEL_MOMENTUM_MASK & ui.engine.WHEEL_PRECISE) == 0u32
+    assert (wheel_mask & mod_mask) == 0u32
+
+    let phases = all_phases()
+    for pi in 0..7u64 {
+        let p = phases[pi]
+        assert ui.engine.wheel_phase_raw(p) == pi.to_u32()
+        for mi in 0..7u64 {
+            let m = phases[mi]
+            for prec_i in 0..2u64 {
+                let precise = prec_i == 1u64
+                for mb: u32 in 0u32..16u32 {
+                    let mods = ui.engine.mac_mods(mb)
+                    let packed = ui.engine.pack_wheel_mods(mods, p, m, precise)
+                    assert (packed & (wheel_mask | mod_mask)) == packed
+                    assert (packed & mod_mask) == mb
+                    assert ui.engine.mac_mods(packed) == mods
+                    assert ui.engine.wheel_phase(packed) == p
+                    assert ui.engine.wheel_momentum_phase(packed) == m
+                    assert ui.engine.wheel_precise(packed) == precise
+                    let ev = ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: packed, a: 8, b: -24, t_ns: 1u64 }
+                    assert expect_wheel(ev, 2.0, 4.0, -0.5, 1.5, p, m, precise)
+                }
+            }
+        }
+    }
+
+    // Reserved 3-bit code 7 and unrelated upper bits decode safely to None while keeping Mods and precise intact.
+    assert ui.engine.wheel_phase_from_raw(7u32) == ui.ScrollPhase.None
+    assert ui.engine.wheel_phase_from_raw(99u32) == ui.ScrollPhase.None
+    let reserved = (7u32 << ui.engine.WHEEL_PHASE_SHIFT)
+        | (7u32 << ui.engine.WHEEL_MOMENTUM_SHIFT)
+        | ui.engine.WHEEL_PRECISE
+        | ui.engine.mac_mod_bits(ui.Mods { cmd: true, shift: true })
+        | 0x80000000u32
+    assert ui.engine.mac_mods(reserved) == ui.Mods { cmd: true, shift: true }
+    assert ui.engine.wheel_phase(reserved) == ui.ScrollPhase.None
+    assert ui.engine.wheel_momentum_phase(reserved) == ui.ScrollPhase.None
+    assert ui.engine.wheel_precise(reserved)
+
+    // Non-scroll key events ignore upper wheel bits when decoding Mods.
+    let key_ev = ui.engine.HostEvent {
+        kind: ui.engine.EV_KEY
+        mods: ui.engine.pack_wheel_mods(ui.Mods { cmd: true, shift: true }, .Changed, .Began, true)
+        a: ui.engine.HOST_KEY_TAB
+        b: 0
+        t_ns: 2u64
+    }
+    let key_ok = match key_ev.input(0.0, 0.0) {
+        Option.Some { value: ui.Input.Key { key, mods } } => key == ui.KeyIn.Tab && mods == ui.Mods { cmd: true, shift: true }
+        _ => false
+    }
+    assert key_ok
+}
+
+test "trackpad scroll gesture lifecycle preserves existing Scene scroll offset and keeps zero-delta boundary events idle" {
+    let app = ScrollApp {}
+    let w = ui.Scene.open<ScrollMsg>(32, 200.0, 120.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, scroll_app_draw)
+    let list_id = ui.key("root").child("list")
+    let held = ui.Mods { cmd: true, shift: true }
+
+    let steps: [(i32, ui.ScrollPhase, ui.ScrollPhase, bool, f32); 9] = [
+        (0, .MayBegin, .None, true, 0.0),
+        (-12 * 16, .Began, .None, true, 12.0),
+        (-20 * 16, .Changed, .None, true, 32.0),
+        (0, .Stationary, .None, true, 32.0),
+        (0, .Ended, .None, true, 32.0),
+        (-10 * 16, .None, .Began, true, 42.0),
+        (-6 * 16, .None, .Changed, true, 48.0),
+        (0, .None, .Ended, true, 48.0),
+        (0, .Cancelled, .None, true, 48.0),
+    ]
+
+    for i in 0..9u64 {
+        let (raw_dy, phase, mom, precise, want_off) = steps[i]
+        let packed = ui.engine.pack_wheel_mods(held, phase, mom, precise)
+        let ev = ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: packed, a: 0, b: raw_dy, t_ns: (i + 1u64) * 16_000_000u64 }
+        assert ui.engine.mac_mods(ev.mods) == held
+        let .Some(input) = ev.input(40.0, 40.0) else { assert false; return }
+        assert expect_wheel(ev, 40.0, 40.0, 0.0, 0.0 - raw_dy.to_f32() / 16.0, phase, mom, precise)
+        w.input_with(mut app, input, scroll_app_draw, scroll_app_on)
+        assert w.eph.scroll_of(list_id) == want_off
+        if raw_dy == 0 {
+            assert w.pending is ui.engine.FrameKind.Idle
+        } else {
+            let _ = w.step_with(app, mut sh, ui.OutlineText {}, scroll_app_draw)
+        }
+    }
+}
+
+@derive(Copy)
+priv struct FillScrollApp { use_fill: bool = true }
+
+priv fn fill_scroll_app_draw(s: FillScrollApp, mut v: ui.View<ScrollMsg>) {
+    v.col("root", ui.Box {}, |mut v| {
+        v.scroll("list", ui.Box { w: .Fixed { pt: 160.0 }, h: .Fixed { pt: 80.0 } }, |mut v| {
+            if s.use_fill {
+                v.col("inner", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+                    v.spacer("tall", ui.Sizing.Fixed { pt: 10.0 }, ui.Sizing.Fixed { pt: 300.0 })
+                })
+            } else {
+                v.spacer("tall", ui.Sizing.Fixed { pt: 10.0 }, ui.Sizing.Fixed { pt: 300.0 })
+            }
+        })
+    })
+}
+
+priv fn fill_scroll_app_on(mut _s: FillScrollApp, move _msg: ScrollMsg, move cmds: ui.Cmds<ScrollMsg>) -> ui.Cmds<ScrollMsg> {
+    cmds
+}

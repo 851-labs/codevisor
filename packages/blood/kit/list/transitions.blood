@@ -1,0 +1,190 @@
+/// How rows of a list come, go and change places. The rows are those of afterwards at once. One that goes stays as a
+/// picture that fades while the rows below cover it, and one that moves closes at its old place and opens at the new
+/// one, as in `kit.navigation`.
+namespace kit.list
+
+/// With more places than this where rows come and go, it is done at once.
+priv const MAX_ANIMATED_PLACES: u64 = 64
+
+/// A row on its way out, as it looked.
+struct ClosingItem {
+    /// The expansion that it closes with.
+    key: u64
+    item: Item
+    /// Its top in what closes, how much of it showed when that began, and how tall it was.
+    y: f32
+    visible_height: f32
+    height: f32
+    is_selected: bool
+    joins_above: bool
+    joins_below: bool
+}
+
+/// A row as it is now: an item of the list, or one that is on its way out.
+@derive(Copy) priv struct ShownRow {
+    /// The number of the item, or in `State.closing_items`.
+    index: u64
+    is_closing: bool
+    height: f32
+    /// How much of it shows, and how fast that changes.
+    visible_height: f32
+    speed: f32
+}
+/// A row whose top is at `y` of something that shows as far as `edge`.
+priv fn ShownRow.cut(index: u64, is_closing: bool, y: f32, height: f32, edge: motion.Pose) -> ShownRow {
+    let is_at_edge = edge.x >= y && edge.x < y + height
+    ShownRow {
+        index, is_closing, height, visible_height: std.num.clamp(edge.x - y, 0.0, height)
+        speed: if is_at_edge { edge.v } else { 0.0 }
+    }
+}
+priv fn State.shown_rows(s: State, now: u64) -> Vec<ShownRow> {
+    let heights: view Heights = s.rows.heights
+    let out = Vec.with_capacity<ShownRow>(s.items.len() + s.closing_items.len())
+    let row: u64 = 0
+    let whole = motion.Pose { x: std.f32.INFINITY, v: 0.0 }
+    for f in s.rows.expansions() {
+        if !f.progress.is_active(now) { continue }
+        while row < f.first_row {
+            out.push(ShownRow.cut(row, false, 0.0, heights.height(row), whole))
+            row += 1
+        }
+        let edge = f.progress.sample(now)
+        if f.is_closing {
+            for i in 0..s.closing_items.len() {
+                let c: view ClosingItem = s.closing_items[i]
+                if c.key == f.key { out.push(ShownRow.cut(i, true, c.y, c.visible_height, edge)) }
+            }
+            continue
+        }
+        let top = heights.top(f.first_row)
+        while row < f.first_row + f.count {
+            out.push(ShownRow.cut(row, false, heights.top(row) - top, heights.height(row), edge))
+            row += 1
+        }
+    }
+    while row < s.items.len() {
+        out.push(ShownRow.cut(row, false, 0.0, heights.height(row), whole))
+        row += 1
+    }
+    out
+}
+
+/// What opens and closes on the way to `items`, from the top. `place_of` says where an item goes, by its id. It also
+/// remembers how the rows that go look.
+fn State.start_transitions(mut s: State, items: [Item], place_of: str -> Option<u64>, now: u64) -> Vec<RowExpansion> {
+    if now == 0 || !s.rows.can_animate() || s.items.is_empty() || items.is_empty() {
+        s.closing_items = []
+        return []
+    }
+    let shown = s.shown_rows(now)
+    let kept = kit.reorder.kept_places([
+        kit.reorder.OldPlace {
+            to: place_of(if r.is_closing { s.closing_items[r.index].item.id } else { s.items[r.index].id })
+            visible: r.visible_height
+        } for r in shown
+    ], items.len())
+    let view = s.rows.viewport_height()
+    let extra = s.rows.extra_height()
+    let y = s.rows.top(0, now)
+    let folds: Vec<RowExpansion> = []
+    let closing: Vec<ClosingItem> = []
+    let (old, next): (u64, u64) = (0, 0)
+    while old < shown.len() || next < items.len() {
+        let key = folds.len()
+        let first = next
+        // Neighbors go together, and so do those that come: one edge moves, and cuts off one row at a time.
+        let (from, to, speed): (f32, f32, f32) = (0.0, 0.0, 0.0)
+        let is_closing = next == items.len() || kept[next] != kit.reorder.NOWHERE && kept[next] > old
+        if is_closing {
+            let end = if next == items.len() { shown.len() } else { kept[next] }
+            for r in shown[old..end] {
+                let top = y + from
+                if r.visible_height > 0.0 && top < view && top + r.visible_height > 0.0 {
+                    closing.push(s.closing_item(r, key, from))
+                }
+                from += r.visible_height
+                speed += r.speed
+            }
+            old = end
+        } else {
+            to = items[next].height() + extra
+            if kept[next] != kit.reorder.NOWHERE {
+                let r = shown[old]
+                old += 1
+                // One that only gets another height has it at once.
+                from = if r.visible_height >= r.height { to } else { std.num.min(r.visible_height, to) }
+                speed = r.speed
+            }
+            next += 1
+            if from >= to {
+                y += to
+                continue
+            }
+            while next < items.len() {
+                if kept[next] != kit.reorder.NOWHERE {
+                    if kept[next] != old || shown[old].visible_height > 0.0 { break }
+                    old += 1
+                }
+                to += items[next].height() + extra
+                next += 1
+            }
+        }
+        if y < view && (!is_closing || from > 0.0) {
+            // It goes only as far as the list is in sight.
+            let start = std.num.min(from, view - y)
+            let end = if is_closing { 0.0 } else { std.num.min(to, view - y) }
+            folds.push(RowExpansion {
+                key, first_row: first, count: next - first, is_closing, scrolled_by: 0.0, is_flat: true
+                progress: s.rows.expansion_track(motion.Pose { x: start, v: speed }, end, now), start_height: start
+            })
+        }
+        y += from
+    }
+    if folds.len() > MAX_ANIMATED_PLACES {
+        folds = []
+        closing = []
+    }
+    s.closing_items = move closing
+    folds
+}
+priv fn State.closing_item(s: State, r: ShownRow, key: u64, y: f32) -> ClosingItem {
+    if r.is_closing {
+        return ClosingItem { key, y, visible_height: r.visible_height, ..s.closing_items[r.index].clone() }
+    }
+    let i = r.index
+    let is_selected = s.is_selected(i)
+    ClosingItem {
+        key, item: s.items[i].clone(), y, visible_height: r.visible_height, height: r.height, is_selected
+        joins_above: is_selected && i > 0 && s.is_selected(i - 1)
+        joins_below: is_selected && i + 1 < s.items.len() && s.is_selected(i + 1)
+    }
+}
+priv fn State.is_selected(s: State, row: u64) -> bool { s.items[row].kind is .Item && s.rows.selection.contains(row) }
+
+/// What is left of the rows that go with `key`, `h` points of it.
+fn State.draw_closing_items(
+    s: State, mut v: ui.View<Msg>, p: kit.Palette, key: u64, h: f32, rows_view: RowsView, is_list_focused: bool
+) {
+    let w = rows_view.w
+    let box = v.open_stack("gone $key", ui.Box {
+        w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { clip_children: true })
+    })
+    for i in 0..s.closing_items.len() {
+        let c: view ClosingItem = s.closing_items[i]
+        let left = std.num.min(h - c.y, c.visible_height)
+        if c.key != key || left <= 0.0 { continue }
+        let look = ui.Style { opacity: left / c.height, clip_children: true }
+        kit.place_styled(mut v, "row $i", ui.Rect.new(0.0, c.y, w, left), look) { mut v =>
+            kit.place(mut v, "whole", ui.Rect.new(0.0, 0.0, w, c.height)) { mut v =>
+                draw_item(mut v, p, c.item, RowView {
+                    row: 0, w, h: c.height, y: c.y, is_selected: c.is_selected, is_list_focused, is_hovered: false
+                    has_focus_ring: false, joins_above: c.joins_above, joins_below: c.joins_below
+                })
+            }
+        }
+    }
+    s.rows.draw_closing_cover(mut v, rows_view) { move a => .Rows(move a) }
+    v.end(move box)
+    v.decorative()
+}

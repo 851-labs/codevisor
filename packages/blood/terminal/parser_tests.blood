@@ -1,0 +1,179 @@
+namespace terminal
+
+/// Writes down what a parser hands over, one word for each.
+priv struct Notes { out: str }
+
+impl Sink for Notes {
+    fn text(mut s: Self, run: [u8]) {
+        assert std.bytes.is_valid_utf8(run)
+        // Text may come in any number of pieces.
+        if (try s.out.strip_suffix("\"")) is .Ok(open) { s.out = open } else { s.out.push(" \"") }
+        s.out.push(std.text.from_utf8_lossy(run))
+        s.out.push("\"")
+    }
+    fn control(mut s: Self, code: u8) { s.out.push(" ^${code}") }
+    fn escape(mut s: Self, middle: u8, last: u8) { s.out.push(" esc:${middle}:${last}") }
+    fn csi(mut s: Self, c: Csi) {
+        s.out.push(" csi:")
+        s.head(c)
+    }
+    fn osc(mut s: Self, body: [u8], end: StringEnd) {
+        s.out.push(" osc:")
+        s.out.push(std.text.from_utf8_lossy(body))
+        s.out.push(if end == .Bell { "." } else { ";" })
+    }
+    fn dcs(mut s: Self, head: Csi, body: [u8]) {
+        s.out.push(" dcs:")
+        s.head(head)
+        s.out.push("=")
+        s.out.push(std.text.from_utf8_lossy(body))
+    }
+}
+
+priv fn Notes.letter(mut s: Notes, b: u8) {
+    if b != 0 { s.out.push(std.text.from_utf8_lossy([b])) }
+}
+
+priv fn Notes.head(mut s: Notes, c: Csi) {
+    s.letter(c.prefix)
+    for i in 0..c.len() {
+        if i > 0 { s.out.push(if c.group_end(i - 1) > i { ":" } else { ";" }) }
+        let n = c.number(i, 99_999)
+        if n == 99_999 { s.out.push("-") } else { s.out.push_u64(n) }
+    }
+    s.letter(c.intermediate)
+    s.letter(c.final_byte)
+}
+
+priv fn notes(bytes: [u8]) -> str { notes_in_pieces(bytes, 0) }
+
+priv fn notes_in_pieces(bytes: [u8], size: u64) -> str {
+    let p = Parser.new()
+    let n = Notes { out: "" }
+    if size == 0 { p.feed(bytes, mut n) }
+    let i: u64 = 0
+    while size > 0 && i < bytes.len() {
+        let end = std.num.min(i + size, bytes.len())
+        p.feed(bytes[i..end], mut n)
+        i = end
+    }
+    p.finish(mut n)
+    n.out.trim()
+}
+
+test "text, control characters and sequences come in order" {
+    assert notes(b"hi\r\n\x1b[1;31mred\x1b[m\x1b7") == "\"hi\" ^13 ^10 csi:1;31m \"red\" csi:-m esc:0:55"
+    assert notes(b"\x1b(0q\x1b)B") == "esc:40:48 \"q\" esc:41:66"
+    assert notes(b"\x1b[?1049h\x1b[>c\x1b[2 q\x1b[!p") == "csi:?1049h csi:>-c csi:2 q csi:-!p"
+    assert notes(b"\x1b[38:2::1:2:3;4:3m") == "csi:38:2:-:1:2:3;4:3m"
+    assert notes(b"\x1b[;5H") == "csi:-;5H"
+}
+
+test "a control character works inside a sequence, and CAN and ESC end one" {
+    assert notes(b"\x1b[1\n2A") == "^10 csi:12A"
+    assert notes(b"\x1b[1\x18A") == "\"A\""
+    assert notes(b"\x1b[1\x1b[2A") == "csi:2A"
+    assert notes(b"\x1b[1?2Ax") == "\"x\""
+}
+
+test "strings end with a bell, an escape, or not at all" {
+    assert notes(b"\x1b]0;title\x07a") == "osc:0;title. \"a\""
+    assert notes(b"\x1b]8;;https://a.b\x1b\\a") == "osc:8;;https://a.b; \"a\""
+    assert notes(b"\x1b]0;lost\x18a") == "\"a\""
+    assert notes(b"\x1bP$qm\x1b\\a") == "dcs:-$$q=m \"a\""
+    assert notes(b"\x1b_Gsecret\x07\x1b\\a") == "\"a\""
+}
+
+test "a string that is too long is dropped and the text after it stays" {
+    let long: Vec<u8> = b"\x1b]0;"
+    for _ in 0..MAX_STRING_BYTES { long.push('x') }
+    long.append_copy(b"\x07after")
+    assert notes(long) == "\"after\""
+}
+
+test "wrong UTF-8 becomes U+FFFD, as few as Unicode asks for" {
+    assert notes(b"a\xffb") == "\"a\u{fffd}b\""
+    assert notes(b"\xe2\x82") == "\"\u{fffd}\""
+    assert notes(b"\xe2\x82x") == "\"\u{fffd}x\""
+    // A half of a pair from UTF-16, and more than Unicode has.
+    assert notes(b"\xed\xa0\x80") == "\"\u{fffd}\u{fffd}\u{fffd}\""
+    assert notes(b"\xf5\x80") == "\"\u{fffd}\u{fffd}\""
+    // The control characters above 127, spelled in UTF-8.
+    assert notes(b"a\xc2\x9bb\xc2\xa0") == "\"ab\u{a0}\""
+}
+
+priv const PIECES: [str; 24] = [
+    "plain", "é", "日本", "👩🏾‍💻", "e\u{301}", "\r\n", "\t", "\u{8}", "\u{1b}", "\u{1b}[", "\u{1b}]", "\u{1b}P", "\u{1b}\\", "\u{7}",
+    "38;5;200m", "38:2::9:8:7m", "?1049h", ";", "8;;https://a.b", "\u{18}", "99999999999", "$$q", "\u{9b}", " q",
+]
+
+fn jumble(mut t: std.Tape) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for _ in 0..t.pick(60) {
+        match t.pick(6) {
+            0 => out.push_byte(t.pick(256).to_u8())
+            1 => out.push_byte((t.pick(64) + 0xC0).to_u8())
+            _ => out.push_str(PIECES[t.pick(PIECES.len())])
+        }
+    }
+    out
+}
+
+test "any bytes give the same, wherever they are cut" {
+    verify.property(seed: 861, trials: 2000) { mut t =>
+        let bytes = jumble(mut t)
+        let whole = notes(bytes)
+        notes_in_pieces(bytes, 1) == whole && notes_in_pieces(bytes, 3) == whole
+    }
+}
+
+priv fn styled(sequence: [u8]) -> Style {
+    let p = Parser.new()
+    let s = Painter { style: Style {} }
+    p.feed(sequence, mut s)
+    s.style
+}
+
+priv struct Painter { style: Style }
+
+impl Sink for Painter {
+    fn text(mut _s: Self, _run: [u8]) {}
+    fn control(mut _s: Self, _code: u8) {}
+    fn escape(mut _s: Self, _middle: u8, _last: u8) {}
+    fn csi(mut s: Self, c: Csi) { s.style.apply(c) }
+    fn osc(mut _s: Self, _body: [u8], _end: StringEnd) {}
+    fn dcs(mut _s: Self, _head: Csi, _body: [u8]) {}
+}
+
+test "colors in every spelling" {
+    assert styled(b"\x1b[31m").foreground == .Indexed(1)
+    assert styled(b"\x1b[97;104m") == Style { foreground: .Indexed(15), background: .Indexed(12) }
+    assert styled(b"\x1b[38;5;200;1m") == Style { foreground: .Indexed(200), attributes: BOLD }
+    assert styled(b"\x1b[48;2;1;2;3;3m") == Style { background: .Rgb(1, 2, 3), attributes: ITALIC }
+    assert styled(b"\x1b[38:2::1:2:3m").foreground == .Rgb(1, 2, 3)
+    assert styled(b"\x1b[38:2:1:2:3m").foreground == .Rgb(1, 2, 3)
+    assert styled(b"\x1b[38:5:9;58:5:4m") == Style { foreground: .Indexed(9), underline_color: .Indexed(4) }
+    // Out of range, or cut off: nothing changes.
+    assert styled(b"\x1b[38;5;256m\x1b[38;2;1;2m\x1b[38m") == Style {}
+    assert styled(b"\x1b[38;5m\x1b[48;5m\x1b[38:5m") == Style {}
+}
+
+test "marks go on and off, and nothing written means a reset" {
+    assert styled(b"\x1b[1;2;3;4;7;9m\x1b[22;23;27;29m") == Style { underline: .Single }
+    assert styled(b"\x1b[4:3m").underline == .Curly
+    assert styled(b"\x1b[4:0;21m").underline == .Double
+    assert styled(b"\x1b[1;31m\x1b[m") == Style {}
+    assert styled(b"\x1b[1;;4m") == Style { underline: .Single }
+}
+
+test "sequences about the keyboard that end in m change no looks" {
+    assert styled(b"\x1b[>4;2m\x1b[?4m\x1b[1 m") == Style {}
+}
+
+test "packed colors come back as they were" {
+    for ink in [Color.Default, .Indexed(0), .Indexed(255), .Rgb(0, 0, 0), .Rgb(255, 254, 1)] {
+        assert Color.unpacked(ink.packed()) == ink
+    }
+    assert cube_color(16) == (0, 0, 0) && cube_color(231) == (255, 255, 255) && cube_color(196) == (255, 0, 0)
+    assert cube_color(232) == (8, 8, 8) && cube_color(255) == (238, 238, 238)
+}

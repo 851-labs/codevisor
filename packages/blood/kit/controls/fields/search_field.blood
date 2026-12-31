@@ -1,0 +1,86 @@
+/// The search field.
+namespace kit
+
+pub struct SearchField {
+    pub w: f32 = 200.0
+    pub size: Size = .Large
+    pub prompt: str = "Search"
+    /// What VoiceOver calls it. The prompt, without one.
+    pub accessibility_label: str = ""
+    /// Escape clears the text. Without this the owner handles it.
+    pub clears_on_escape: bool = true
+    pub state: ControlState = ControlState {}
+}
+
+/// A search field. The engine edits the text; the clear button springs in with the first letter.
+/// Escape clears it too. The caret stays.
+pub fn search_field<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, value: str, o: SearchField, p: Palette, send: (move str) -> Msg
+) {
+    let h = p.height(o.size)
+    let round = p.capsule_radius(h)
+    let w = o.w
+    let u = o.state
+    let id = field_id(v.scope_id().child(key))
+    let f = interaction(mut v, id, u, p)
+    v.stack(
+        key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { radius: round, focus_for: id }) }
+    ) { mut v =>
+        let r = ui.Rect.new(0.0, 0.0, w, h)
+        stroke(mut v, r.inset(-1.0), round + 1.0, 1.0, p.field_edge(if p.dark { 0.09 } else { 0.078 }))
+        fill_rounded(mut v, r, round, p.field_background.with_alpha(0.976))
+        outline(mut v, r.inset(-1.0), round + 1.0, p)
+        preview_focus_ring(mut v, f, r, round, p)
+        let lead: f32 = if o.size is .Large { 28.0 } else { 24.0 }
+        search_field_content(mut v, value, o, h, lead, p, send)
+    }
+}
+/// The room at the end for the button that clears it.
+priv const CLEAR_BUTTON_SLOT: f32 = 24.0
+/// What is in a search field `h` high, whatever is drawn under it: the words from `lead`, and the symbols beside them.
+fn search_field_content<Msg: std.Clone>(
+    mut v: ui.View<Msg>, value: str, o: SearchField, h: f32, lead: f32, p: Palette, send: (move str) -> Msg
+) {
+    let text = p.line_height(.Body)
+    let (w, u) = (o.w, o.state)
+    if u.is_enabled {
+        let pad = ui.Insets { left: lead, top: (h - text) / 2.0, right: CLEAR_BUTTON_SLOT, bottom: (h - text) / 2.0 }
+        let st = unstyled_field(mut v, if value.is_empty() { p.secondary } else { p.label }, pad, p)
+        v.field("field", o.prompt, value, ui.FieldSpec { w: .Fill, h: .Fill, style: st }, send)
+        v.describe_role(.SearchField)
+        if !o.accessibility_label.is_empty() { v.describe_name(o.accessibility_label) }
+        if !value.is_empty() && o.clears_on_escape { v.on_key(.Escape, ui.Mods {}, send("")) }
+    } else {
+        v.stack("field", ui.Box { h: .Fill }) { mut v =>
+            let words: view str = if value.is_empty() { o.prompt } else { value }
+            paint_line(
+                mut v, words, lead, w - lead - SPACE_S, p.font(.Body),
+                p.shade(DISABLED_LABEL)
+            )
+            v.describe_role(.SearchField)
+            let name: view str = if o.accessibility_label.is_empty() { o.prompt } else { o.accessibility_label }
+            v.describe_name(name)
+            v.describe(ui.DISABLED, value)
+        }
+    }
+    decoration(mut v, "glass", ui.Rect.new(lead - 18.0, (h - 16.0) / 2.0, 16.0, 16.0), ui.Style {}) { mut v =>
+        v.system_symbol(
+            "image", Symbol.Magnifyingglass.name(), 16.0, 13.0, 0,
+            .Color { color: if u.is_enabled { p.secondary } else { p.shade(DISABLED_LABEL) } }
+        )
+    }
+    let shown = v.spring("clear", bool_to_f32(!value.is_empty() && u.is_enabled), p.scaled_motion(motion.POP))
+    if !value.is_empty() && u.is_enabled || shown > 0.01 {
+        let hold = v.style(ui.Style {
+            pad: ui.Insets { left: w - 22.0 + 6.0 * (1.0 - shown), top: (h - 18.0) / 2.0, right: 0.0, bottom: 0.0 },
+            opacity: ui.clamp01(shown)
+        })
+        v.col("clear", ui.Box { w: .Hug, h: .Fill, style: hold }) { mut v =>
+            icon_button(
+                mut v, "button", "Clear", .XmarkCircleFill,
+                IconButton { role: .Ghost, side: 18.0, symbol_size: 12.0, is_tab_stop: false },
+                Palette { label: p.secondary, ..p }, send("")
+            )
+        }
+    }
+}

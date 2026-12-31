@@ -1,0 +1,338 @@
+/// The output of a command as lines, without a width: a finished build, a test run, a log that grows. It keeps text
+/// and colors in a few bytes for each letter. A program that draws a whole screen needs a `Terminal`.
+///
+/// The last line can still change, as a progress bar does with a carriage return. The lines above it can't: going
+/// up does nothing.
+namespace terminal
+
+pub struct Log {
+    priv parser: Parser
+    priv lines: LogLines
+}
+
+/// A place in a log or a terminal. Lines keep their number when old ones are dropped.
+@derive(Copy, Eq, Show)
+pub struct Place {
+    pub line: u64
+    pub col: u64
+}
+
+pub fn Place.before(a: Place, b: Place) -> bool { a.line < b.line || a.line == b.line && a.col < b.col }
+
+@derive(Copy)
+priv struct Line {
+    /// Where its letters start in `LogLines.text`, and its colors in `LogLines.spans`.
+    text_start: u64
+    span_start: u64
+    cols: u32
+    /// It was too long and goes on in the next one.
+    is_wrapped: bool
+}
+
+/// The look of a line's letters up to byte `end`.
+@derive(Copy)
+priv struct Span {
+    end: u32
+    style: Cell
+}
+
+priv struct LogLines {
+    pool: CellPool
+    /// The letters of all finished lines, in UTF-8.
+    text: std.bytes.Bytes
+    lines: Vec<Line>
+    spans: Vec<Span>
+    /// How many lines were dropped to stay under `max_bytes`.
+    dropped: u64
+    max_bytes: u64
+    /// The line that is still being written.
+    open_line: Vec<Cell>
+    col: u64
+    style: Style
+    link: str
+    style_cell: Cell
+}
+
+/// In cells. A longer line is cut, and `text_between` puts it together again.
+priv const MAX_LINE_COLS: u64 = 4000
+priv const LOG_TAB_WIDTH: u64 = 8
+/// What a line costs beside its letters, for the limit.
+priv const LINE_OVERHEAD_BYTES: u64 = 48
+/// The same for each change of color.
+priv const SPAN_OVERHEAD_BYTES: u64 = 24
+
+/// Keeps about `max_bytes` bytes. Past that, the oldest quarter goes.
+pub fn Log.new(max_bytes: u64 = 64_000_000) -> Log {
+    Log {
+        parser: Parser.new()
+        lines: LogLines {
+            pool: CellPool.new()
+            text: std.bytes.Bytes.new()
+            lines: []
+            spans: []
+            dropped: 0
+            max_bytes
+            open_line: []
+            col: 0
+            style: Style {}
+            link: ""
+            style_cell: Cell {}
+        }
+    }
+}
+
+pub fn Log.feed(mut l: Log, bytes: [u8]) { l.parser.feed(bytes, mut l.lines) }
+
+pub fn Log.pool(l: Log) -> view CellPool from { l } { l.lines.pool }
+
+/// The lines there are: `first_row()..end()`. The unfinished one counts once something is in it.
+pub fn Log.first(l: Log) -> u64 { l.lines.dropped }
+pub fn Log.end(l: Log) -> u64 { l.finished() + if l.lines.open_line.is_empty() { 0 } else { 1 } }
+/// The lines before this one don't change any more.
+pub fn Log.finished(l: Log) -> u64 { l.lines.dropped + l.lines.lines.len() }
+
+/// How many cells wide line `line` is.
+pub fn Log.cols(l: Log, line: u64) -> u64 {
+    if line < l.first() || line >= l.end() { return 0 }
+    if line == l.finished() { return l.lines.open_line.len() }
+    l.lines.lines[line - l.first()].cols.to_u64()
+}
+
+/// Puts line `line` in `out`, which can be used again and again.
+pub fn Log.read(l: Log, line: u64, mut out: StyledLine) {
+    out.clear()
+    if line < l.first() || line >= l.end() { return }
+    if line == l.finished() {
+        out.add_cells(l.lines.open_line, l.lines.pool)
+        return
+    }
+    l.lines.read(line - l.first(), mut out)
+}
+
+/// Adds finished line `i` to `out`.
+priv fn LogLines.read(b: LogLines, i: u64, mut out: StyledLine) {
+    let here = b.lines[i]
+    let (text_end, spans_end) = b.ends(i)
+    let bytes = b.text.view_range(here.text_start, text_end)
+    let from: u64 = 0
+    for k in here.span_start..spans_end {
+        let span = b.spans[k]
+        let to = span.end.to_u64()
+        read_span(bytes[from..to], span.style, mut out)
+        from = to
+    }
+}
+
+/// Adds letters of one look, which are valid UTF-8.
+priv fn read_span(bytes: [u8], look: Cell, mut out: StyledLine) {
+    let text = std.text.from_utf8_lossy(bytes)
+    let i: u64 = 0
+    while i < bytes.len() {
+        // An accent can follow the last plain letter.
+        let plain = std.bytes.find_non_ascii(bytes, i, bytes.len())
+        if plain < bytes.len() && plain > i { plain -= 1 }
+        if plain > i { out.add_ascii(text[i..plain], look) }
+        i = plain
+        while i < bytes.len() && (bytes[i] >= 0x80 || i + 1 < bytes.len() && bytes[i + 1] >= 0x80) {
+            let end = std.text.next_grapheme(text, i)
+            let letter: view str = text[i..end]
+            out.add(letter, std.num.max(std.text.grapheme_width(letter), 1), look)
+            i = end
+        }
+    }
+}
+
+/// The text from `from` to `to`, with a line break between lines and none where a long one was cut.
+pub fn Log.text_between(l: Log, from: Place, to: Place) -> str {
+    let out = ""
+    let strip = StyledLine {}
+    let last = std.num.min(to.line + 1, l.end())
+    for line in std.num.max(from.line, l.first())..std.num.max(last, l.first()) {
+        l.read(line, mut strip)
+        let start = if line == from.line { from.col } else { 0 }
+        out.push(strip.text_in(start, if line == to.line { to.col } else { std.u64.MAX }))
+        if line < to.line && !l.is_wrapped(line) { out.push("\n") }
+    }
+    out
+}
+
+priv fn Log.is_wrapped(l: Log, line: u64) -> bool {
+    line < l.finished() && l.lines.lines[line - l.first()].is_wrapped
+}
+
+/// Where the letters and the colors of line `i` end.
+priv fn LogLines.ends(b: LogLines, i: u64) -> (u64, u64) {
+    if i + 1 < b.lines.len() { return (b.lines[i + 1].text_start, b.lines[i + 1].span_start) }
+    (b.text.len(), b.spans.len())
+}
+
+impl Sink for LogLines {
+    fn text(mut s: Self, run: [u8]) {
+        let i: u64 = 0
+        while i < run.len() {
+            if run[i] < 0x80 {
+                s.put_letter(run[i].to_u32(), 1)
+                i += 1
+                continue
+            }
+            let (c, len) = scalar_at(run, i)
+            i += len
+            let cols = char_cols(c)
+            if !s.join(c, cols) && cols > 0 { s.put_letter(c, cols) }
+        }
+    }
+    fn control(mut s: Self, code: u8) {
+        match code {
+            '\n' => s.finish_line(false)
+            '\r' => s.col = 0
+            '\t' => s.col = std.num.min((s.col / LOG_TAB_WIDTH + 1) * LOG_TAB_WIDTH, MAX_LINE_COLS)
+            8 => if s.col > 0 { s.col -= 1 }
+            _ => {}
+        }
+    }
+    fn escape(mut s: Self, _middle: u8, last: u8) {
+        if last != 'c' { return }
+        s.style = Style {}
+        s.link = ""
+        s.style_cell = Cell {}
+    }
+    fn csi(mut s: Self, c: Csi) {
+        if c.prefix != 0 || c.intermediate != 0 { return }
+        match c.final_byte {
+            'm' => {
+                s.style.apply(c)
+                s.style_cell = s.pool.cell_for_style(s.style, s.link)
+            }
+            'K' => s.erase(c.number(0, 0))
+            'C' => s.col = std.num.min(s.col + c.distance(0), MAX_LINE_COLS)
+            'D' => s.col -= std.num.min(c.distance(0), s.col)
+            'G' | '`' => s.col = std.num.min(c.distance(0) - 1, MAX_LINE_COLS)
+            _ => {}
+        }
+    }
+    fn osc(mut s: Self, body: [u8], _end: StringEnd) {
+        if link_in(body) is .Some(link) {
+            s.link = link
+            s.style_cell = s.pool.cell_for_style(s.style, s.link)
+        }
+    }
+    fn dcs(mut _s: Self, _head: Csi, _body: [u8]) {}
+}
+
+/// The address in `8;parameters;address`, which is empty where a link ends.
+fn link_in(body: [u8]) -> Option<str> {
+    if !body.starts_with(b"8;") { return .None }
+    let rest = body[2..]
+    let at = std.bytes.find_byte_opt(rest, ';') ?? return .None
+    .Some(std.text.from_utf8_lossy(rest[at + 1..]))
+}
+
+priv fn LogLines.put_letter(mut s: LogLines, glyph: u32, cols: u64) {
+    if s.col + cols > MAX_LINE_COLS { s.finish_line(true) }
+    let letter = s.style_cell.with_letter(glyph)
+    if cols == 1 && s.col == s.open_line.len() {
+        s.open_line.push(letter)
+        s.col += 1
+        return
+    }
+    let end = s.col + cols
+    while s.open_line.len() < end { s.open_line.push(Cell {}) }
+    clear_split_letters(mut s.open_line, s.col, end)
+    s.open_line[s.col] = letter
+    if cols == 2 { widen(mut s.open_line, s.col) }
+    s.col = end
+}
+
+/// Whether `c` now belongs to the letter before the cursor.
+priv fn LogLines.join(mut s: LogLines, c: u32, cols: u64) -> bool {
+    if s.col == 0 || s.col > s.open_line.len() { return false }
+    let at = if s.open_line[s.col - 1].is_tail() && s.col > 1 { s.col - 2 } else { s.col - 1 }
+    match s.pool.join(mut s.open_line[at], c, cols) {
+        .Separate => false
+        .Joined => true
+        .JoinedWide => {
+            if s.open_line.len() == s.col { s.open_line.push(Cell {}) }
+            clear_split_letters(mut s.open_line, s.col, s.col + 1)
+            widen(mut s.open_line, at)
+            s.col += 1
+            true
+        }
+    }
+}
+
+/// Empties the line from the cursor on, up to it, or whole.
+priv fn LogLines.erase(mut s: LogLines, what: u64) {
+    let had = s.open_line.len()
+    match what {
+        0 => {
+            clear_split_letters(mut s.open_line, s.col, had)
+            s.open_line.truncate(s.col)
+        }
+        1 => {
+            let end = std.num.min(s.col + 1, had)
+            clear_split_letters(mut s.open_line, 0, end)
+            for i in 0..end { s.open_line[i] = Cell {} }
+        }
+        2 => s.open_line.clear()
+        _ => {}
+    }
+}
+
+/// Packs the open line and starts the next one.
+priv fn LogLines.finish_line(mut s: LogLines, goes_on: bool) {
+    let len = s.open_line.len()
+    while !goes_on && len > 0 && s.open_line[len - 1].is_blank() { len -= 1 }
+    s.lines.push(Line { text_start: s.text.len(), span_start: s.spans.len(), cols: len.to_u32(), is_wrapped: goes_on })
+    let start = s.text.len()
+    let i: u64 = 0
+    while i < len {
+        let look = s.open_line[i].style_only()
+        while i < len && s.open_line[i].style_only() == look {
+            let c = s.open_line[i]
+            i += 1
+            if c.glyph != 0 && c.glyph < 0x80 {
+                s.text.push_byte(c.glyph.to_u8())
+            } else {
+                let letter = ""
+                s.pool.push_letter(c, mut letter)
+                s.text.push_str(letter)
+            }
+        }
+        s.spans.push(Span { end: (s.text.len() - start).to_u32(), style: look })
+    }
+    if s.text.len() - start != len {
+        // Letters that were written apart can be one when they are read together, such as the halves of a flag.
+        let strip = StyledLine {}
+        s.read(s.lines.len() - 1, mut strip)
+        s.lines[s.lines.len() - 1].cols = strip.cols.to_u32()
+    }
+    s.open_line.clear()
+    s.col = 0
+    if s.text.len() + s.lines.len() * LINE_OVERHEAD_BYTES + s.spans.len() * SPAN_OVERHEAD_BYTES > s.max_bytes {
+        s.drop_oldest()
+    }
+}
+
+/// Dropping a quarter at once keeps the work for each line small.
+priv fn LogLines.drop_oldest(mut s: LogLines) {
+    let gone = s.lines.len() / 4 + 1
+    if gone >= s.lines.len() {
+        s.dropped += s.lines.len()
+        s.lines.clear()
+        s.spans.clear()
+        s.text.clear()
+        return
+    }
+    let (text_from, spans_from) = (s.lines[gone].text_start, s.lines[gone].span_start)
+    let text = std.bytes.Bytes.with_capacity(s.text.len())
+    text.push_bytes(s.text.view_range(text_from, s.text.len()))
+    s.text = move text
+    s.spans = [s.spans[k] for k in spans_from..s.spans.len()]
+    let lines: Vec<Line> = []
+    for k in gone..s.lines.len() {
+        let line = s.lines[k]
+        lines.push(Line { text_start: line.text_start - text_from, span_start: line.span_start - spans_from, ..line })
+    }
+    s.lines = move lines
+    s.dropped += gone
+}

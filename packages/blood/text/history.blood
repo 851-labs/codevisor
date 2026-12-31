@@ -1,0 +1,269 @@
+/// Edits at several places at once, and taking them back.
+namespace text
+
+/// A caret, or a selection from `anchor` to where the caret is.
+@derive(Copy, Eq, Show) pub struct Caret { pub anchor: u64, pub head: u64 }
+pub fn Caret.at(offset: u64) -> Caret { Caret { anchor: offset, head: offset } }
+pub fn Caret.lo(c: Caret) -> u64 { std.num.min(c.anchor, c.head) }
+pub fn Caret.hi(c: Caret) -> u64 { std.num.max(c.anchor, c.head) }
+pub fn Caret.is_empty(c: Caret) -> bool { c.anchor == c.head }
+
+/// `with` in place of `lo..hi`.
+pub struct Edit { pub lo: u64, pub hi: u64, pub with: str }
+
+/// Edits of one kind that follow each other undo together. `Other` never joins another.
+@derive(Copy, Eq, Show) pub enum EditKind { Other, Typing, Deleting }
+
+/// One thing a person did. The edits are in order, don't overlap, and count from the text before the first of
+/// them. `before` and `after` are the carets.
+pub struct Transaction {
+    pub edits: Vec<Edit>, pub before: Vec<Caret>, pub after: Vec<Caret>, pub kind: EditKind = .Other
+}
+
+/// What one edit replaced, at the offset it had after the edits before it. Those of a step stay in the order of the
+/// text and never overlap, also when another step joined it.
+priv struct AppliedEdit { offset: u64, removed: str, added: str }
+priv struct UndoStep {
+    edits: Vec<AppliedEdit>, before: Vec<Caret>, after: Vec<Caret>, kind: EditKind, id: u64, follows: bool
+}
+
+pub struct History {
+    priv undo_steps: Vec<UndoStep> = []
+    priv redo_steps: Vec<UndoStep> = []
+    /// The bytes that `undo_steps` hold.
+    priv undo_bytes: u64 = 0
+    priv next: u64 = 1
+    /// The step that led to the text before the first of `undo_steps`: 0 as the file was opened, or the last one
+    /// dropped.
+    priv base: u64 = 0
+    /// Steps go together until this ends. `.Some(true)` once there is one.
+    priv group: Option<bool> = .None
+    /// The step the file on disk has. No number is given twice, so it matches nothing once that text can't come back.
+    priv saved_id: u64 = 0
+}
+
+pub fn History.new() -> History { History {} }
+
+/// From so many edits on it is quicker to go through the whole text once.
+priv const REWRITE_MIN_EDITS: u64 = 16
+
+/// How many steps can be undone, and how many bytes they may hold. The last one always can.
+priv const MAX_UNDO_STEPS: u64 = 2000
+priv const MAX_UNDO_BYTES: u64 = 64 * 1024 * 1024
+
+pub fn History.can_undo(h: History) -> bool { !h.undo_steps.is_empty() }
+pub fn History.can_redo(h: History) -> bool { !h.redo_steps.is_empty() }
+priv fn History.top(h: History) -> u64 {
+    if h.undo_steps.is_empty() { h.base } else { h.undo_steps[h.undo_steps.len() - 1].id }
+}
+/// The file on disk has the text as it is now.
+fn History.mark_current_saved(mut h: History) {
+    let now = h.version()
+    h.mark_saved(now)
+}
+/// Names the text as it is now, for `mark_saved`. The next edit starts a step of its own.
+pub fn History.version(mut h: History) -> u64 {
+    h.end_step()
+    h.top()
+}
+/// The file on disk has the text that had this version. There can be edits since.
+pub fn History.mark_saved(mut h: History, version: u64) { h.saved_id = version }
+pub fn History.is_changed(h: History) -> bool { h.saved_id != h.top() }
+/// The next edit starts a step of its own, as after the caret moved.
+pub fn History.end_step(mut h: History) {
+    if !h.undo_steps.is_empty() { h.undo_steps[h.undo_steps.len() - 1].kind = .Other }
+}
+
+/// The steps from here to `end_group` are taken back and done again as one.
+pub fn History.begin_group(mut h: History) { if h.group is .None { h.group = .Some(false) } }
+pub fn History.end_group(mut h: History) {
+    h.group = .None
+    h.end_step()
+}
+
+/// Applies `transaction` to `b`. The answer says what happened to the lines, in order, each after those before it.
+pub fn History.apply(mut h: History, mut b: Buffer, move transaction: Transaction) -> Vec<LineEdit> {
+    let Transaction { edits, before, after, kind } = move transaction
+    let changes: Vec<AppliedEdit> = []
+    let lines: Vec<LineEdit> = []
+    let added: u64 = 0
+    let removed: u64 = 0
+    if edits.len() >= REWRITE_MIN_EDITS {
+        let r = b.rewrite()
+        for e in move edits {
+            let Edit { lo, hi, with } = move e
+            let (line, old) = r.edit(lo, hi, with)
+            added += with.len()
+            removed += hi - lo
+            changes.push(AppliedEdit { offset: line.offset, removed: move old, added: move with })
+            lines.push(line)
+        }
+        b.finish_rewrite(move r)
+    } else {
+        for e in move edits {
+            let Edit { lo, hi, with } = move e
+            let offset = lo + added - removed
+            let old = b.slice(offset, offset + (hi - lo))
+            lines.push(b.edit(offset, offset + (hi - lo), with))
+            added += with.len()
+            removed += hi - lo
+            changes.push(AppliedEdit { offset, removed: move old, added: move with })
+        }
+    }
+    if changes.is_empty() { return move lines }
+    h.redo_steps.clear()
+    h.undo_bytes += added + removed
+    let last = h.undo_steps.len()
+    let joins = last > 0 && kind != .Other && h.undo_steps[
+        last - 1
+    ].kind == kind && h.undo_steps[last - 1].after == before
+        && h.saved_id != h.undo_steps[last - 1].id && joins_all(h.undo_steps[last - 1].edits, changes)
+    if joins {
+        let i: u64 = 0
+        // What the edits of this step before it took away.
+        let shift: u64 = 0
+        for c in move changes {
+            let removed = c.removed.len()
+            join_change(mut h.undo_steps[last - 1].edits[i], move c, shift)
+            shift += removed
+            i += 1
+        }
+        h.undo_steps[last - 1].after = move after
+        return move lines
+    }
+    let follows = h.group == .Some(true)
+    h.undo_steps.push(
+        UndoStep { edits: move changes, before: move before, after: move after, kind, id: h.next, follows }
+    )
+    if h.group is .Some(_) { h.group = .Some(true) }
+    h.next += 1
+    h.trim()
+    move lines
+}
+priv fn byte_count(changes: Vec<AppliedEdit>) -> u64 {
+    let sum: u64 = 0
+    for c in changes { sum += c.removed.len() + c.added.len() }
+    sum
+}
+priv fn History.trim(mut h: History) {
+    let drop: u64 = 0
+    while h.undo_steps.len() - drop > 1 && (
+        h.undo_steps.len() - drop > MAX_UNDO_STEPS || h.undo_bytes > MAX_UNDO_BYTES
+    ) {
+        h.undo_bytes -= byte_count(h.undo_steps[drop].edits)
+        h.base = h.undo_steps[drop].id
+        drop += 1
+    }
+    if drop > 0 { h.undo_steps.drop_front(drop) }
+}
+
+/// Whether every edit goes on where the same one of the step before stopped.
+priv fn joins_all(old: Vec<AppliedEdit>, new: Vec<AppliedEdit>) -> bool {
+    if old.len() != new.len() { return false }
+    // The places in `new` count the edits before them, and those in `old` don't.
+    let added: u64 = 0
+    let removed: u64 = 0
+    for i in 0..old.len() {
+        let a = old[i]
+        let b = new[i]
+        let offset = b.offset + removed - added
+        let follows = if b.removed.is_empty() {
+            offset == a.offset + a.added.len() && !b.added.contains("\n")
+        } else {
+            b.added.is_empty() && a.added.is_empty() && (offset == a.offset || offset + b.removed.len() == a.offset)
+        }
+        if !follows { return false }
+        added += b.added.len()
+        removed += b.removed.len()
+    }
+    true
+}
+priv fn join_change(mut a: AppliedEdit, move b: AppliedEdit, shift: u64) {
+    if b.removed.is_empty() {
+        a.offset = b.offset - a.added.len()
+        a.added.push(b.added)
+        return
+    }
+    // Backspace takes what was before, and Delete what came after.
+    if a.offset == b.offset + shift + b.removed.len() {
+        let removed = move b.removed
+        removed.push(a.removed)
+        a.removed = move removed
+    } else {
+        a.removed.push(b.removed)
+    }
+    a.offset = b.offset
+}
+
+/// What to show after a step was taken back or done again.
+pub struct HistoryChange { pub lines: Vec<LineEdit>, pub carets: Vec<Caret> }
+
+pub fn History.undo(mut h: History, mut b: Buffer) -> Option<HistoryChange> {
+    h.end_group()
+    let lines: Vec<LineEdit> = []
+    let carets: Vec<Caret> = []
+    loop {
+        let .Some(p) = h.undo_steps.try_pop() else { break }
+        let more = p.follows
+        carets = h.undo_step(mut b, move p, mut lines)
+        if !more { return .Some(HistoryChange { lines: move lines, carets: move carets }) }
+    }
+    if lines.is_empty() { .None } else { .Some(HistoryChange { lines: move lines, carets: move carets }) }
+}
+priv fn History.undo_step(mut h: History, mut b: Buffer, move p: UndoStep, mut lines: Vec<LineEdit>) -> Vec<Caret> {
+    revert_edits(mut b, p.edits, mut lines)
+    h.undo_bytes -= byte_count(p.edits)
+    let carets = p.before.clone()
+    p.kind = .Other
+    h.redo_steps.push(move p)
+    h.end_step()
+    move carets
+}
+/// Undoes the edits. The last ones go first, so that every offset is the one the edit had.
+priv fn revert_edits(mut b: Buffer, changes: Vec<AppliedEdit>, mut lines: Vec<LineEdit>) {
+    if changes.len() < REWRITE_MIN_EDITS {
+        let k = changes.len()
+        while k > 0 {
+            k -= 1
+            lines.push(b.edit(changes[k].offset, changes[k].offset + changes[k].added.len(), changes[k].removed))
+        }
+        return
+    }
+    // All of them are still there and in the order of the text, so their places are those in the text as it is.
+    let r = b.rewrite()
+    for c in changes { lines.push(r.edit(c.offset, c.offset + c.added.len(), c.removed).0) }
+    b.finish_rewrite(move r)
+}
+priv fn reapply_edits(mut b: Buffer, changes: Vec<AppliedEdit>, mut lines: Vec<LineEdit>) {
+    if changes.len() < REWRITE_MIN_EDITS {
+        for c in changes { lines.push(b.edit(c.offset, c.offset + c.removed.len(), c.added)) }
+        return
+    }
+    let r = b.rewrite()
+    let added: u64 = 0
+    let removed: u64 = 0
+    for c in changes {
+        let lo = c.offset + removed - added
+        lines.push(r.edit(lo, lo + c.removed.len(), c.added).0)
+        added += c.added.len()
+        removed += c.removed.len()
+    }
+    b.finish_rewrite(move r)
+}
+/// The carets before the step that would be done again.
+pub fn History.next_carets(h: History) -> Option<Vec<Caret>> {
+    if h.redo_steps.is_empty() { .None } else { .Some(h.redo_steps[h.redo_steps.len() - 1].before.clone()) }
+}
+pub fn History.redo(mut h: History, mut b: Buffer) -> Option<HistoryChange> {
+    h.end_group()
+    let lines: Vec<LineEdit> = []
+    let carets: Vec<Caret> = []
+    while !h.redo_steps.is_empty() && (lines.is_empty() || h.redo_steps[h.redo_steps.len() - 1].follows) {
+        let .Some(p) = h.redo_steps.try_pop() else { break }
+        reapply_edits(mut b, p.edits, mut lines)
+        h.undo_bytes += byte_count(p.edits)
+        carets = p.after.clone()
+        h.undo_steps.push(move p)
+    }
+    if lines.is_empty() { .None } else { .Some(HistoryChange { lines: move lines, carets: move carets }) }
+}

@@ -1,0 +1,7 @@
+/// Composition: the workspace without its tests, as the build of an app loads it, for ./b check.
+Package {
+    name: "tools.without_tests"
+    entry: "tools.without_tests.main"
+    caps: [.Env, .Fs, .Process, .Stdio]
+    deps: [Dep { name: "tools.common", caps: [.Env, .Fs, .Process, .Stdio] }]
+}

@@ -1,0 +1,8 @@
+/// Part: what is known about the open workspace, beside the page.
+Package {
+    name: "client.inspector"
+    caps: []
+    deps: [
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }, Dep { name: "client.workspaces" }
+    ]
+}

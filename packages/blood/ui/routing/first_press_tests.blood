@@ -1,0 +1,35 @@
+/// Presses on a window that did not have the keyboard.
+namespace ui.first_press_tests
+
+struct App { pressed: u64 = 0, dragged: u64 = 0 }
+enum Msg { Press, Drag }
+fn draw(_s: App, mut v: ui.View<Msg>) {
+    v.row("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.button_box("button", "Send", .Fixed(100.0), .Fixed(100.0), ui.StyleId.none(), .Press)
+        v.button_box("edge", "Resize", .Fixed(100.0), .Fixed(100.0), ui.StyleId.none(), .Drag)
+        v.describe_role(.Splitter)
+    }
+}
+fn on(mut s: App, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match m { .Press => s.pressed += 1, .Drag => s.dragged += 1 }
+    cmds
+}
+fn click(mut w: ui.Scene<Msg>, mut s: App, x: i32, y: i32, mods: u32) {
+    for (kind, bits) in [(ui.engine.EV_MOVE, 0u32), (ui.engine.EV_DOWN, mods), (ui.engine.EV_UP, 0u32)] {
+        let e = ui.engine.HostEvent { kind, mods: bits, a: x * 16, b: y * 16, t_ns: w.now_ns }
+        let _ = ui.engine.dispatch_host_event_with(e, mut w, mut s, draw, on)
+    }
+}
+
+test "a press that brings a window forward presses the edge of a pane, but no button" {
+    let w = ui.Scene.new<Msg>(300.0, 100.0)
+    let s = App {}
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+    click(mut w, mut s, 50, 50, ui.engine.FIRST_PRESS)
+    assert s.pressed == 0
+    click(mut w, mut s, 50, 50, 0)
+    assert s.pressed == 1
+    click(mut w, mut s, 150, 50, ui.engine.FIRST_PRESS)
+    assert s.dragged == 1
+}

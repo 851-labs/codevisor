@@ -1,0 +1,5 @@
+/// Model: what the tools of this repository share: where it is, its files, and other programs.
+Package {
+    name: "tools.common"
+    caps: [.Env, .Fs, .Process, .Stdio]
+}

@@ -1,0 +1,184 @@
+/// What a field of one line selects when it gets the keyboard.
+namespace ui.field_enter_tests
+
+@derive(Eq, Show, Copy)
+priv enum Part { First, Second, Panel }
+
+@derive(Eq, Show)
+priv enum Msg { Typed { part: Part, text: str }, Ask(Part), Open, Close, Late, Replace }
+
+priv struct Page { first: str = "one two", second: str = "three", panel: str = "", open: bool = false }
+
+priv fn draw(s: Page, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { w: .Fixed(480.0), h: .Fixed(160.0) }) { mut v =>
+        let spec = ui.FieldSpec { w: .Fixed(300.0), h: .Fixed(28.0), ..ui.FieldSpec {} }
+        v.field("first", "First", s.first, spec) { move t => .Typed { part: .First, text: move t } }
+        v.field("second", "Second", s.second, spec) { move t => .Typed { part: .Second, text: move t } }
+        v.button_box("button", "Button", .Fixed(80.0), .Fixed(24.0), ui.StyleId.none(), .Open)
+        if s.open { v.field("panel", "Panel", s.panel, spec) { move t => .Typed { part: .Panel, text: move t } } }
+    }
+}
+
+priv fn on(mut s: Page, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move m {
+        .Typed { part, text } => match part {
+            .First => s.first = move text
+            .Second => s.second = move text
+            .Panel => s.panel = move text
+        }
+        .Ask(part) => cmds.focus(id(part))
+        .Open => {
+            s.open = true
+            cmds.focus(id(.Panel))
+        }
+        .Close => {
+            s.open = false
+            cmds.focus_back(id(.First))
+        }
+        .Late => cmds.after(std.time.millis(1), .Ask(.Second))
+        .Replace => {
+            s.first = "a longer name"
+            cmds.focus(id(.First))
+        }
+    }
+    cmds
+}
+
+priv fn id(part: Part) -> ui.Id {
+    ui.key("root").child(match part { .First => "first", .Second => "second", .Panel => "panel" })
+}
+
+priv struct Rig { page: Page, scene: ui.Scene<Msg>, window: ui.Window }
+
+priv fn rig() -> Rig needs { ui.WindowHost } {
+    let scene = ui.Scene.open<Msg>(64u64, 480.0, 160.0)
+    scene.prefer(.Instant)
+    let window = ui.Window.open(480.0, 160.0, "field-enter", .Dark, .Headless {})
+    let r = Rig { page: Page {}, scene: move scene, window: move window }
+    r.step()
+    r
+}
+
+priv fn Rig.step(mut r: Rig) needs { ui.WindowHost } { let _ = r.scene.step_host_with(r.page, mut r.window, draw) }
+
+priv fn Rig.send(mut r: Rig, move i: ui.Input) needs { ui.WindowHost } {
+    r.scene.input_with(mut r.page, i, draw, on)
+    r.step()
+}
+
+priv fn Rig.say(mut r: Rig, move m: Msg) needs { ui.WindowHost } {
+    ui.dispatch_with(mut r.scene, mut r.page, move m, draw, on)
+    r.step()
+    r.step()
+}
+
+priv fn Rig.click(mut r: Rig, part: Part, x: f32) needs { ui.WindowHost } {
+    let at = r.scene.rect_of(id(part)) ?? ui.Rect.zero()
+    r.send(.Down { x: at.x + x, y: at.y + 10.0 })
+    r.send(.Up { x: at.x + x, y: at.y + 10.0 })
+}
+
+/// The selected range of `part`, both ends the same for a caret.
+priv fn Rig.chosen(r: Rig, part: Part) -> Option<(u32, u32)> {
+    let c = r.scene.eph.caret?
+    if c.field != id(part) || r.scene.eph.focus != id(part) { return .None }
+    if r.scene.eph.selection is .Some(s) { return .Some((s.anchor, s.head)) }
+    .Some((c.at, c.at))
+}
+
+@tag("live") test "Tab selects the text of the field it comes to, also when it was there before" {
+    provide { ui.WindowHost } {
+        let r = rig()
+        defer r.window.close()
+        r.click(.First, 290.0)
+        assert r.chosen(.First) == .Some((7u32, 7u32))
+        r.send(.Key { key: .Tab })
+        assert r.chosen(.Second) == .Some((0u32, 5u32))
+        r.send(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+        assert r.chosen(.First) == .Some((0u32, 7u32))
+        r.send(.Commit { text: "x" })
+        assert r.page.first == "x"
+    }
+}
+
+@tag("live") test "the app and assistive apps select the text of the field they give the keyboard" {
+    provide { ui.WindowHost } {
+        let r = rig()
+        defer r.window.close()
+        r.say(.Ask(.Second))
+        assert r.chosen(.Second) == .Some((0u32, 5u32))
+        r.send(.Focus { id: id(.First) })
+        assert r.chosen(.First) == .Some((0u32, 7u32))
+        r.send(.Key { key: .Left })
+        r.send(.Focus { id: id(.First) })
+        assert r.chosen(.First) == .Some((0u32, 0u32))
+        r.say(.Replace)
+        assert r.chosen(.First) == .Some((0u32, 13u32))
+    }
+}
+
+@tag("live") test "a click puts the caret where it is and selects nothing" {
+    provide { ui.WindowHost } {
+        let r = rig()
+        defer r.window.close()
+        r.click(.Second, 290.0)
+        assert r.chosen(.Second) == .Some((5u32, 5u32))
+        r.click(.First, 1.0)
+        assert r.chosen(.First) == .Some((0u32, 0u32))
+    }
+}
+
+@tag("live") test "a field has its selection again when a panel gives the keyboard back" {
+    provide { ui.WindowHost } {
+        let r = rig()
+        defer r.window.close()
+        r.click(.First, 1.0)
+        for _ in 0u64..3u64 { r.send(.Key { key: .Right, mods: ui.Mods { shift: true } }) }
+        assert r.chosen(.First) == .Some((0u32, 3u32))
+        r.say(.Open)
+        assert r.scene.eph.focus == id(.Panel)
+        r.send(.Commit { text: "x" })
+        r.say(.Close)
+        assert r.page.panel == "x" && r.chosen(.First) == .Some((0u32, 3u32))
+        // A caret too.
+        r.send(.Key { key: .Right })
+        r.say(.Open)
+        r.say(.Close)
+        assert r.chosen(.First) == .Some((3u32, 3u32))
+    }
+}
+
+@tag("live") test "another app in front changes nothing about the selection" {
+    provide { ui.WindowHost } {
+        let r = rig()
+        defer r.window.close()
+        r.click(.First, 1.0)
+        r.send(.Key { key: .Right, mods: ui.Mods { shift: true } })
+        for kind in [ui.engine.EV_BLUR, ui.engine.EV_FOCUS] {
+            let ev = ui.engine.HostEvent { kind, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+            let _ = ui.engine.dispatch_host_event_with(ev, mut r.scene, mut r.page, draw, on)
+            r.step()
+        }
+        assert r.chosen(.First) == .Some((0u32, 1u32))
+    }
+}
+
+@tag("live") test "the app takes the keyboard from a field only when its unfinished text is in it" {
+    provide { ui.WindowHost } {
+        let r = rig()
+        defer r.window.close()
+        r.click(.First, 290.0)
+        r.send(.Preedit { text: "に", cursor_start: 3, cursor_end: 3 })
+        r.say(.Ask(.Second))
+        assert r.page.first == "one twoに" && r.scene.eph.preedit is .None
+        assert r.chosen(.Second) == .Some((0u32, 5u32))
+        r.click(.First, 290.0)
+        r.send(.Key { key: .End })
+        r.send(.Preedit { text: "ほ", cursor_start: 3, cursor_end: 3 })
+        r.say(.Late)
+        r.send(.Tick { now_ns: 2_000_000_000 })
+        r.step()
+        assert r.page.first == "one twoにほ" && r.page.second == "three"
+        assert r.chosen(.Second) == .Some((0u32, 5u32))
+    }
+}

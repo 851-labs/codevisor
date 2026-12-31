@@ -1,0 +1,9 @@
+{
+  "repository": "https://github.com/851-labs/miso",
+  "commit": "b1c3fa98",
+  "blood": "v0.0.28",
+  "packages": [
+    "abi", "appkit", "charts", "core", "dev_tools", "kit", "random_tests", "terminal", "text", "text_rules", "ui",
+    "window_wake", "worker"
+  ]
+}

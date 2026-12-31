@@ -1,0 +1,364 @@
+/// A bar that finds text in the view it belongs to, and replaces it. The owner looks for the text: the kit knows
+/// what is asked for, and shows how many places there are.
+///
+/// ```blood
+/// v.scope("find", Msg.Find) { mut v => kit.find_bar(mut v, "bar", s.find, look, p) }
+/// // and in `on`
+/// .Find(m) => match s.find.on(move m) {
+///     .Search => s.found = buffer.find(s.find.to_query().query(), 0, 1000)
+///     .Next => …
+/// }
+/// ```
+namespace kit
+
+/// What is looked for.
+pub struct FindQuery { pub text: str, pub options: FindOptions = FindOptions {} }
+
+/// For a search in a `text.Buffer`, which knows no expressions.
+pub fn FindQuery.query(w: FindQuery) -> text.Query {
+    text.Query { text: w.text.clone(), is_case_sensitive: w.options.case, is_whole_word: w.options.word }
+}
+
+/// The switches in the field.
+@derive(Copy, Eq, Show) pub struct FindOptions {
+    pub case: bool = false, pub word: bool = false, pub regex: bool = false
+}
+
+@derive(Copy, Eq, Show) pub enum FindOption { Case, Word, Regex }
+
+/// The state of a bar. It keeps what was typed while it is closed.
+pub struct FindState {
+    priv query: ui.TextField = ui.TextField {}
+    priv replacement: ui.TextField = ui.TextField {}
+    priv options: FindOptions = FindOptions {}
+    priv is_replacing: bool = false
+}
+/// An empty one. Keep it while the bar is closed, so that it opens with what was looked for last.
+pub fn FindState.new() -> FindState { FindState {} }
+/// What to look for now. Ask after `.Search`, and when the text under the bar changed.
+pub fn FindState.to_query(s: FindState) -> FindQuery { FindQuery { text: s.query.value.clone(), options: s.options } }
+/// What goes in the place of what was found.
+pub fn FindState.replacement(s: FindState) -> str { s.replacement.value.clone() }
+/// Opens it with `text`, such as the selection, or with what it had if that is empty.
+pub fn FindState.start(mut s: FindState, text: str, is_replacing: bool) {
+    s.is_replacing = is_replacing
+    if !text.is_empty() { s.query.set(text) }
+    s.query.select_all()
+}
+
+pub enum FindMsg {
+    Query(
+        ui.FieldChange
+    ), Replacement(ui.FieldChange), ToggleOption(FindOption), ToggleReplace, Next, Previous, Replace, ReplaceAll, Close
+}
+
+/// What the owner has to do. `Search` is a new text or another option.
+@derive(Copy, Eq, Show) pub enum FindOut { Nothing, Search, Next, Previous, Replace, ReplaceAll, Close }
+
+/// The bar only keeps its fields: the owner does what this says.
+pub fn FindState.on(mut s: FindState, move m: FindMsg) -> FindOut {
+    match move m {
+        .Query(c) => if s.query.apply_change(c) is .Changed { .Search } else { .Nothing }
+        .Replacement(c) => { let _ = s.replacement.apply_change(c); .Nothing }
+        .ToggleOption(which) => {
+            match which {
+                .Case => s.options.case = !s.options.case
+                .Word => s.options.word = !s.options.word
+                .Regex => s.options.regex = !s.options.regex
+            }
+            .Search
+        }
+        .ToggleReplace => { s.is_replacing = !s.is_replacing; .Nothing }
+        .Next => .Next
+        .Previous => .Previous
+        .Replace => .Replace
+        .ReplaceAll => .ReplaceAll
+        .Close => .Close
+    }
+}
+
+/// What the owner found.
+pub enum FindResult {
+    None
+    /// The one that is shown, from 1, of how many. 0 shows none of them.
+    Matches { index: u64, count: u64 }
+    /// The expression can't be read.
+    Error(str)
+}
+
+pub struct FindBar {
+    pub w: f32 = 420.0
+    pub result: FindResult = .None
+    /// Whether the text can be changed. Without it there is no row to replace.
+    pub can_replace: bool = true
+    /// Whether the owner understands regular expressions.
+    pub has_regex: bool = false
+    /// The switches in the field, for an owner that can match case and whole words.
+    pub has_options: bool = true
+}
+
+priv const FIND_PADDING: f32 = 6.0
+priv const FIND_ROW_HEIGHT: f32 = 26.0
+/// The circles of the switches in the field and of the arrows and the cross beside it.
+const FIND_BUTTON_SIZE: f32 = 22.0
+/// What is left around a switch, over and under it and at the end of the field, whose corner it follows.
+priv const FIND_OPTION_INSET: f32 = (FIND_ROW_HEIGHT - FIND_BUTTON_SIZE) / 2.0
+/// Between two switches.
+priv const FIND_OPTION_GAP: f32 = SPACE_XXS
+/// The arrow that opens the second row.
+priv const FIND_TOGGLE_SIZE: f32 = 20.0
+/// The room for "1234 of 5678".
+priv const FIND_COUNT_WIDTH: f32 = 84.0
+/// A field with less room than this for its text takes the room of the count too.
+priv const FIND_TEXT_MIN_WIDTH: f32 = 76.0
+
+@budget(max_heap_allocs: 0)
+priv fn FindBar.option_count(o: FindBar) -> f32 { if !o.has_options { 0.0 } else if o.has_regex { 3.0 } else { 2.0 } }
+/// The room that the switches take at the end of the field, or what is empty there without any.
+@budget(max_heap_allocs: 0)
+priv fn FindBar.options_width(o: FindBar) -> f32 {
+    if o.option_count() == 0.0 { return SPACE_XS }
+    FIND_OPTION_INSET + (FIND_BUTTON_SIZE + FIND_OPTION_GAP) * o.option_count()
+}
+
+/// The words in a capsule keep away from its round end.
+@budget(max_heap_allocs: 0)
+priv fn capsule_field_insets(p: Palette) -> ui.Insets {
+    let pad = p.field_insets(FIND_ROW_HEIGHT)
+    ui.Insets { left: std.num.max(pad.left, p.metrics.radii.field - 2.0), ..pad }
+}
+/// How high it is once its second row has opened or closed, for the layout around it.
+@budget(max_heap_allocs: 0)
+pub fn find_bar_height(s: FindState, o: FindBar) -> f32 {
+    let rows: f32 = if o.can_replace && s.is_replacing { 2.0 } else { 1.0 }
+    FIND_PADDING + (FIND_ROW_HEIGHT + FIND_PADDING) * rows
+}
+
+/// Where its first field takes the keyboard. `at` is the bar.
+pub fn find_field_id(at: ui.Id) -> ui.Id { at.child("rows").child("find").child("query").child("field") }
+
+/// Its fields are capsules that let the glass through, inside the corners of the bar.
+priv fn Palette.on_find_bar(p: Palette) -> Palette {
+    let radii = Radii { field: p.capsule_radius(FIND_ROW_HEIGHT), ..p.metrics.radii }
+    Palette { metrics: Metrics { radii, ..p.metrics }, field_background: p.ink(
+        if p.dark { 0.02 } else { 0.0 }
+    ), ..p.on_glass() }
+}
+/// As heavy as the symbol of the arrow, and how fast they take each other's place: over a sixteenth of the turn.
+priv const ARROW_LINE_WIDTH: f32 = 1.3
+priv const ARROW_LINES_FADE: f32 = 16.0
+/// A piece of glass over what it searches. Return goes to the next place, Shift Return to the one before, and Escape
+/// closes it. In the second field Return replaces, and Command Return replaces all.
+pub fn find_bar(mut v: ui.View<FindMsg>, key: str, s: FindState, o: FindBar, p: Palette) {
+    let replaces = o.can_replace && s.is_replacing
+    let shown = ui.clamp01(v.spring("$key replace", bool_to_f32(replaces), p.motion().expand()))
+    let h = FIND_PADDING * 2.0 + FIND_ROW_HEIGHT + (FIND_ROW_HEIGHT + FIND_PADDING) * shown
+    // A capsule while it has one row, and as round with two.
+    let round = p.capsule_radius(FIND_ROW_HEIGHT + FIND_PADDING * 2.0)
+    let look = v.style(ui.Style { radius: round })
+    v.stack(key, ui.Box { w: .Fixed(o.w), h: .Fixed(h), style: look }) { mut v =>
+        v.glass("glass", ui.GlassLook { lift: 0.5, ..p.glass(round) }, .Fixed(o.w), .Fixed(h))
+        let p = p.on_find_bar()
+        v.describe_role(.Group)
+        v.describe_name("Find")
+        // Another view in the window can have a bar of its own.
+        if v.focus_within(v.scope_id()) { v.key(.Escape, ui.Mods {}, FindMsg.Close) }
+        let lead: f32 = if o.can_replace { FIND_TOGGLE_SIZE } else { 0.0 }
+        // The same width in both rows, with the count and three buttons after the first.
+        let room = std.num.max(o.w - FIND_PADDING * 2.0 - lead - SPACE_S - FIND_BUTTON_SIZE * 3.0, 60.0)
+        let field = std.num.max(room - FIND_COUNT_WIDTH, 60.0)
+        let shows_count = field - o.options_width() >= FIND_TEXT_MIN_WIDTH
+        // On its way the second row shows as far as the bar reaches.
+        let clip = v.style(ui.Style { radius: round, clip_children: shown > 0.0 && shown < 1.0 })
+        v.col(
+            "rows", ui.Box { h: .Fixed(h), gap: FIND_PADDING, pad: ui.Insets.all(FIND_PADDING), style: clip }
+        ) { mut v =>
+            v.row("find", ui.Box { h: .Fixed(FIND_ROW_HEIGHT), align: .Center }) { mut v =>
+                if o.can_replace {
+                    let name = if s.is_replacing { "Hide Replace" } else { "Show Replace" }
+                    let small = IconButton { role: .Ghost, side: FIND_TOGGLE_SIZE, radius: find_button_radius(p) }
+                    v.stack("toggle", ui.Box { w: .Fixed(FIND_TOGGLE_SIZE), h: .Fixed(FIND_TOGGLE_SIZE) }) { mut v =>
+                        let f = interaction(mut v, hit_id(v.scope_id().child("row")), ControlState {}, p)
+                        icon_button(mut v, "row", name, .None, small, p, FindMsg.ToggleReplace)
+                        let r = ui.Rect.new(0.0, 0.0, FIND_TOGGLE_SIZE, FIND_TOGGLE_SIZE).inset(2.0)
+                        let color = button_label_color(.Ghost, f, true, p)
+                        // At rest it is a symbol, as heavy as the others. That can't turn, so lines take its place on
+                        // the way.
+                        let turning = ui.clamp01(std.num.min(shown, 1.0 - shown) * ARROW_LINES_FADE)
+                        if turning < 1.0 {
+                            let mark: Symbol = if shown < 0.5 { .ChevronForward } else { .ChevronDown }
+                            let ink = color.scale_alpha(1.0 - turning)
+                            draw_symbol(mut v, "symbol", mark, FIND_TOGGLE_SIZE / 2.0, 9.0, ui.SYMBOL_SEMIBOLD, ink)
+                        }
+                        if turning > 0.0 {
+                            place(mut v, "arrow", r) { mut v =>
+                                chevron(mut v, shown, r.w, color.scale_alpha(turning), ARROW_LINE_WIDTH)
+                            }
+                        }
+                    }
+                }
+                find_query(mut v, "Find", s, o, if shows_count { field } else { room }, false, p)
+                if shows_count { find_count(mut v, s, o, p) } else {
+                    v.stack("gap", ui.Box { w: .Fixed(SPACE_S), h: .Fill }) { _ => }
+                }
+                let some = o.result is .Matches { count: of, .. } && of > 0
+                let step = IconButton {
+                    role: .Ghost, side: FIND_BUTTON_SIZE, symbol_size: 11.0
+                    symbol_weight: ui.SYMBOL_SEMIBOLD, radius: p.metrics.radii.field - 1.0
+                    state: ControlState { is_enabled: some }
+                }
+                icon_button(mut v, "back", "Previous Match", .ArrowUp, step, p, FindMsg.Previous)
+                icon_button(mut v, "next", "Next Match", .ArrowDown, step, p, FindMsg.Next)
+                icon_button(
+                    mut v, "close", "Close", .Xmark, IconButton { state: ControlState {}, ..step }, p, FindMsg.Close
+                )
+            }
+            if shown > 0.0 { find_replacement(mut v, s, o, lead, field, shown, p) }
+        }
+    }
+}
+
+/// The field of the bar with its switches and nothing around it, for a list of all that was found. It takes the
+/// keyboard at `find_field_focus_id`. Return and the down arrow are `Next`, which goes to the list, and Escape is
+/// `Close`. `label` is what it says while it is empty.
+pub fn find_field(mut v: ui.View<FindMsg>, key: str, label: str, s: FindState, w: f32, p: Palette) {
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(FIND_ROW_HEIGHT) }) { mut v =>
+        find_query(mut v, label, s, FindBar {}, w, true, p)
+    }
+}
+pub const FIND_FIELD_HEIGHT: f32 = FIND_ROW_HEIGHT
+/// Where `find_field` takes the keyboard. `at` is the field.
+pub fn find_field_focus_id(at: ui.Id) -> ui.Id { field_id(at.child("query")) }
+
+/// One that is `alone` has no bar around it: the down arrow is `Next`, and no key goes back.
+priv fn find_query(
+    mut v: ui.View<FindMsg>, label: str, s: FindState, o: FindBar, w: f32, alone: bool, p: Palette
+) {
+    let id = field_id(v.scope_id().child("query"))
+    let f = interaction(mut v, id, ControlState {}, p)
+    let problem: view str = if o.result is .Error(why) { why } else { "" }
+    let marks: Vec<(FindOption, str, str)> = [
+        (.Case, "Match Case", "Aa"), (.Word, "Match Whole Word", "ab"), (.Regex, "Use Regular Expression", ".*")
+    ]
+    let box = v.style(ui.Style { radius: p.metrics.radii.field, focus_for: id })
+    v.stack("query", ui.Box { w: .Fixed(w), h: .Fixed(FIND_ROW_HEIGHT), style: box }) { mut v =>
+        field_background(mut v, f, w, FIND_ROW_HEIGHT, p)
+        field_error_border(mut v, problem, w, FIND_ROW_HEIGHT, p)
+        let insets = if alone { p.field_insets(FIND_ROW_HEIGHT) } else { capsule_field_insets(p) }
+        let pad = ui.Insets { right: o.options_width(), ..insets }
+        let look = unstyled_field(mut v, if s.query.value.is_empty() { p.secondary } else { p.label }, pad, p)
+        v.text_field("field", label, s.query, ui.FieldSpec { w: .Fill, h: .Fill, style: look }) { move c =>
+            .Query(move c)
+        }
+        v.on_key(.Enter, ui.Mods {}, FindMsg.Next)
+        if alone { v.on_key(.Down, ui.Mods {}, FindMsg.Next) } else {
+            v.on_key(.Enter, ui.Mods { shift: true }, FindMsg.Previous)
+        }
+        v.on_key(.Escape, ui.Mods {}, FindMsg.Close)
+        v.describe_role(.SearchField)
+        if !problem.is_empty() { v.describe_help(label, problem) }
+        for i in 0..marks.len() {
+            let (which, name, sign) = marks[i]
+            if !o.has_options || which is .Regex && !o.has_regex { continue }
+            let x = w - o.options_width() + FIND_OPTION_GAP + (FIND_BUTTON_SIZE + FIND_OPTION_GAP) * i.to_f32()
+            place(mut v, name, ui.Rect.new(x, FIND_OPTION_INSET, FIND_BUTTON_SIZE, FIND_BUTTON_SIZE)) { mut v =>
+                find_option_button(mut v, name, sign, s.options.has(which), p, .ToggleOption(which))
+            }
+        }
+    }
+}
+priv fn FindOptions.has(m: FindOptions, which: FindOption) -> bool {
+    match which { .Case => m.case, .Word => m.word, .Regex => m.regex }
+}
+
+/// The corners of the small buttons, which follow those of the field around them.
+@budget(max_heap_allocs: 0)
+priv fn find_button_radius(p: Palette) -> f32 { p.metrics.radii.field - FIND_OPTION_INSET }
+
+/// A small switch with a sign of letters.
+priv fn find_option_button(mut v: ui.View<FindMsg>, name: str, sign: str, on: bool, p: Palette, move msg: FindMsg) {
+    let id = hit_id(v.scope_id().child("switch"))
+    let f = interaction(mut v, id, ControlState {}, p)
+    let round = find_button_radius(p)
+    let box = v.style(ui.Style { radius: round, focus_for: id })
+    v.stack("switch", ui.Box { w: .Fixed(FIND_BUTTON_SIZE), h: .Fixed(FIND_BUTTON_SIZE), style: box }) { mut v =>
+        let r = ui.Rect.new(0.0, 0.0, FIND_BUTTON_SIZE, FIND_BUTTON_SIZE)
+        let lit = ui.clamp01(v.spring("on", bool_to_f32(on), p.scaled_motion(motion.SNAP)))
+        let press = ui.clamp01(v.spring("press", bool_to_f32(f.is_pressed), p.scaled_motion(PRESS)))
+        // The gray of the pointer goes as the accent comes.
+        let hover = if f.is_hovered { p.ink_alpha(CONTROL_FILL) } else { 0.0 }
+        let gray = lerp(hover, p.ink_alpha(CONTROL_FILL_PRESSED), press) * (1.0 - lit)
+        if gray > 0.0 { fill_rounded(mut v, r, round, p.ink(gray)) }
+        if lit > 0.0 { fill_rounded(mut v, r, round, p.accent.with_alpha(lerp(0.24, 0.4, press) * lit)) }
+        preview_focus_ring(mut v, f, r, round, p)
+        let font = p.font_with_face(.Subheadline, ui.FACE_MEDIUM)
+        let w = v.measure_text(sign, font)
+        let x = std.f32.round(FIND_BUTTON_SIZE - w) / 2.0
+        // Two inks, because on glass one is light added to it and the other isn't: no color is between them.
+        for (ink, share) in [(p.secondary, 1.0 - lit), (p.label, lit)] {
+            if share <= 0.0 { continue }
+            let color = ink.scale_alpha(share)
+            paint_line(mut v, sign, x, w + 4.0, font, color)
+            // A line under both letters, as the whole of a word.
+            if name == "Match Whole Word" {
+                fill_rounded(mut v, ui.Rect.new(x, FIND_BUTTON_SIZE / 2.0 + 5.5, w, 1.0), 0.5, color)
+            }
+        }
+        hit_area(mut v, name, ControlState {}, move msg)
+        v.describe_switch(on)
+    }
+}
+
+priv fn find_count(mut v: ui.View<FindMsg>, s: FindState, o: FindBar, p: Palette) {
+    let (words, bad) = match o.result {
+        .None => ("", false)
+        .Error(_) => ("Not valid", true)
+        .Matches { index: at, count: of } => {
+            if s.query.value.is_empty() { ("", false) }
+            else if of == 0 { ("No matches", true) }
+            else if at == 0 { (if of == 1 { "1 match" } else { "$of matches" }, false) }
+            else { ("$at of $of", false) }
+        }
+    }
+    v.stack("count", ui.Box { w: .Fixed(FIND_COUNT_WIDTH + SPACE_S), h: .Fill }) { mut v =>
+        if words.is_empty() { return }
+        paint_line(mut v, words, SPACE_S, FIND_COUNT_WIDTH, p.font(.Callout), if bad { p.red } else { p.secondary })
+        v.describe_role(.Label)
+        v.describe_name(words)
+    }
+}
+
+/// The second row, of which `shown` shows. While it goes, its keys do nothing more.
+priv fn find_replacement(
+    mut v: ui.View<FindMsg>, s: FindState, o: FindBar, lead: f32, w: f32, shown: f32, p: Palette
+) {
+    let some = o.result is .Matches { count: of, .. } && of > 0
+    let fade = v.style(ui.Style { opacity: shown })
+    v.row("replace", ui.Box { h: .Fixed(FIND_ROW_HEIGHT), align: .Center, style: fade }) { mut v =>
+        v.stack("lead", ui.Box { w: .Fixed(lead), h: .Fill }) { _ => }
+        let id = field_id(v.scope_id().child("with"))
+        let f = interaction(mut v, id, ControlState {}, p)
+        let box = v.style(ui.Style { radius: p.metrics.radii.field, focus_for: id })
+        v.stack("with", ui.Box { w: .Fixed(w), h: .Fixed(FIND_ROW_HEIGHT), style: box }) { mut v =>
+            field_background(mut v, f, w, FIND_ROW_HEIGHT, p)
+            let pad = capsule_field_insets(p)
+            let look = unstyled_field(mut v, if s.replacement.value.is_empty() { p.secondary } else { p.label }, pad, p)
+            v.text_field(
+                "field", "Replace", s.replacement, ui.FieldSpec { w: .Fill, h: .Fill, style: look }
+            ) { move c =>
+                .Replacement(move c)
+            }
+            if some && s.is_replacing {
+                v.on_key(.Enter, ui.Mods {}, FindMsg.Replace)
+                v.on_key(.Enter, ui.Mods { cmd: true }, FindMsg.ReplaceAll)
+            }
+            v.on_key(.Escape, ui.Mods {}, FindMsg.Close)
+        }
+        v.stack("gap", ui.Box { w: .Fixed(SPACE_S), h: .Fill }) { _ => }
+        let b = Button { size: .Small, state: ControlState { is_enabled: some } }
+        v.row("buttons", ui.Box { h: .Hug, gap: SPACE_XS }) { mut v =>
+            button(mut v, "one", "Replace", b, p, FindMsg.Replace)
+            button(mut v, "all", "All", Button { accessibility_label: "Replace All", ..b }, p, FindMsg.ReplaceAll)
+        }
+    }
+}

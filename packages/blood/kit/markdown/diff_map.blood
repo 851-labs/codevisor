@@ -1,0 +1,132 @@
+/// What points into a text, when the text gets another: a selection and the times its words came keep to
+/// the same words.
+namespace kit.markdown
+
+/// Bytes that both texts have, from `a` in the old one and from `b` in the new one.
+@derive(Copy) priv struct SharedRange { a: u64, b: u64, len: u64 }
+/// Which bytes of a text are where in the text that replaces it.
+pub struct TextDiffMap {
+    priv shared: Vec<SharedRange> = []
+    /// How much of the old text was looked through. What is after that is gone.
+    priv compared_len: u64 = 0
+    /// How much of the new text was there before.
+    pub kept_len: u64 = 0
+}
+/// Nothing of the old text is left.
+pub fn TextDiffMap.empty() -> TextDiffMap { TextDiffMap {} }
+pub fn TextDiffMap.from_texts(a: str, b: str) -> TextDiffMap {
+    let x: [u8] = a
+    let y: [u8] = b
+    let m = TextDiffMap {}
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < x.len() && j < y.len() {
+        if x[i] == y[j] {
+            let from = SharedRange { a: i, b: j, len: 0 }
+            while i < x.len() && j < y.len() && x[i] == y[j] {
+                i += 1
+                j += 1
+            }
+            m.shared.push(SharedRange { len: i - from.a, ..from })
+        } else if is_markup(x[i]) {
+            i += 1
+        } else if y[j] == ' ' || y[j] == '\t' || y[j] == '\n' {
+            j += 1
+        } else {
+            let .Some((after_x, after_y)) = next_match(x, y, i, j) else { break }
+            i = after_x
+            j = after_y
+        }
+    }
+    i = std.text.skip_bytes(a, i, { c => is_markup(c) })
+    m.compared_len = i
+    m.kept_len = b.floor_char_boundary(j)
+    move m
+}
+/// Where both texts go on alike after a few bytes that only one of them has. A link whose address comes at the
+/// end of an answer loses its label far above, and the words after it stay.
+priv fn next_match(x: [u8], y: [u8], i: u64, j: u64) -> Option<(u64, u64)> {
+    for skip in 1u64..513 {
+        if matches_at(x, y, i + skip, j) { return .Some((i + skip, j)) }
+        if matches_at(x, y, i, j + skip) { return .Some((i, j + skip)) }
+    }
+    .None
+}
+priv fn matches_at(x: [u8], y: [u8], i: u64, j: u64) -> bool {
+    if i + 16 > x.len() || j + 16 > y.len() { return false }
+    for k in 0u64..16 { if x[i + k] != y[j + k] { return false } }
+    true
+}
+priv fn is_markup(c: u8) -> bool {
+    match c {
+        ' ' | '\n' | '!' | '#' | '(' | ')' | '*' | '-' | ':' | '>' | '[' | ']' | '_' | '`' | '|' | '~' => true
+        _ => false
+    }
+}
+/// Where words that ended at `at` end now. Those that are gone end with the last that was there before.
+fn TextDiffMap.reveal_end(m: TextDiffMap, at: u32) -> u32 {
+    let p = at.to_u64()
+    for s in m.shared { if p <= s.a + s.len { return (if p > s.a { s.b + p - s.a } else { s.b }).to_u32() } }
+    m.kept_len.to_u32()
+}
+/// Which side of a place the selected words are on.
+@derive(Copy, Eq) priv enum Edge { Start, End }
+/// Where the edge of a selection is now. The start and the end of the whole text stay what they are.
+priv fn TextDiffMap.map_edge(m: TextDiffMap, at: u32, edge: Edge) -> Option<u32> {
+    if at == 0 || at == TEXT_END { return .Some(at) }
+    let p = at.to_u64()
+    if p > m.compared_len { return .None }
+    let found: Option<u64> = .None
+    for s in m.shared {
+        if edge is .Start && p < s.a + s.len { return .Some((if p > s.a { s.b + p - s.a } else { s.b }).to_u32()) }
+        if p > s.a { found = .Some(s.b + std.num.min(p - s.a, s.len)) }
+    }
+    .Some((found ?? 0).to_u32())
+}
+/// The same for a place that may be in row `row`, whose text is `text` now.
+priv fn TextDiffMap.map_position(m: TextDiffMap, text: str, row: u64, p: Pos, edge: Edge) -> Option<Pos> {
+    if p.text_index != row { return .Some(p) }
+    let at = m.map_edge(p.byte, edge) ?? return .None
+    // Letters can share their first bytes.
+    if at != TEXT_END && text.floor_char_boundary(at.to_u64()) != at.to_u64() { return .None }
+    .Some(Pos { text_index: row, byte: at })
+}
+/// Whether two texts say the same, whatever marks and spaces are between the words.
+priv fn same_words(a: str, b: str) -> bool {
+    let x: [u8] = a
+    let y: [u8] = b
+    let i: u64 = 0
+    let j: u64 = 0
+    while true {
+        i = std.text.skip_bytes(a, i, { c => is_markup(c) })
+        j = std.text.skip_bytes(b, j, { c => is_markup(c) })
+        if i == x.len() || j == y.len() { return i == x.len() && j == y.len() }
+        if x[i] != y[j] { return false }
+        i += 1
+        j += 1
+    }
+    true
+}
+/// The same words in row `row` after its text went from `a` to `b`, or nothing when they are gone.
+pub fn Selection.remapped(s: Selection, row: u64, moves: TextDiffMap, a: str, b: str) -> Option<Selection> {
+    if s.from.text_index != row && s.to.text_index != row && s.head.text_index != row { return .Some(s) }
+    // A press at one place is the start of what a drag selects after it, and the end of what is before it.
+    let press: Edge = if s.from.before(s.head) { .Start } else { .End }
+    let from = moves.map_position(b, row, s.from, if s.from == s.to { press } else { .Start }) ?? return .None
+    let to = moves.map_position(b, row, s.to, if s.from == s.to { press } else { .End }) ?? return .None
+    let head = moves.map_position(b, row, s.head, if s.head.before(s.from) { .Start } else { .End }) ?? return .None
+    let new = Selection { from, to, head, ..s }
+    if s.is_empty() { return .Some(new) }
+    if to.before(from) || new.is_empty() { return .None }
+    let (low, high) = s.ordered()
+    // A selection that goes to the end of the row takes what comes there too.
+    if high.text_index != row || high.is_end() { return .Some(new) }
+    let (start, end) = new.ordered()
+    let was = a[(if low.text_index == row { low.byte.to_u64() } else { 0 })..high.byte.to_u64()]
+    let first: u64 = if start.text_index == row { start.byte.to_u64() } else { 0 }
+    if first > end.byte.to_u64() || !same_words(was, b[first..end.byte.to_u64()]) { return .None }
+    .Some(new)
+}
+pub fn Selection.has_end_in(s: Selection, row: u64) -> bool {
+    s.from.text_index == row || s.to.text_index == row || s.head.text_index == row
+}

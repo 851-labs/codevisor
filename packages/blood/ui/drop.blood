@@ -1,0 +1,590 @@
+/// Files, pictures and text from other apps: dropped on a node with `View.on_drop`, or pasted into an editor as
+/// `InputKind.PasteItems`. The host is `mac/drag_mac.inc`. It reads only what the person dropped or pasted.
+///
+///     v.col("composer", box) { mut v => … }
+///     v.on_drop { move e =>
+///         match e.phase {
+///             .Enter | .Move => .Take                  // or .Pass, and the drag springs back
+///             .Land => .Send(.Attach(e.items))
+///             .Leave => .Pass
+///         }
+///     }
+///
+/// Every editor takes dragged text without this, and a secret field takes none.
+namespace ui
+
+@derive(Copy, Eq, Show)
+pub enum ParcelKind {
+    Image
+    /// A file of text.
+    Text
+    Folder
+    Other
+    /// Dragged text, or the address of a dragged link. It comes alone.
+    Words
+}
+
+@derive(Copy, Eq, Show)
+pub enum ParcelState {
+    /// Still over the window. Only its name and kind are known.
+    Listed
+    Ready
+    /// Larger than the host reads.
+    TooLarge
+    /// It is gone, not allowed, damaged, or not on this Mac yet.
+    Unreadable
+}
+
+/// One file, picture or text that came from another app.
+@derive(Eq, Show)
+pub struct Parcel {
+    pub kind: ui.ParcelKind
+    pub state: ui.ParcelState = ui.ParcelState.Ready
+    /// `file:` and a path, or `held:` and a number for the bytes of what has no file, or none that stays. `ui.Picture` draws
+    /// both. Give a held one back with `Cmds.release_parcel`. For `.Words` it is the text itself.
+    pub source: str
+    /// The name of the file. A picture without one has no name.
+    pub name: str = ""
+    pub bytes: u64 = 0
+    /// In pixels, for a picture.
+    pub width: u32 = 0
+    pub height: u32 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub enum DropPhase {
+    /// The drag came over the node, or the node took it for the first time.
+    Enter
+    Move
+    /// It left, or another node took it.
+    Leave
+    /// The person let go. The items are read now. Files that the other app has yet to write, as Photos does,
+    /// land when they are here, and the node hears nothing until then.
+    Land
+}
+
+pub struct DropEvent {
+    pub phase: ui.DropPhase
+    pub items: Vec<ui.Parcel>
+    /// The text came from this very node and Option isn't held, so it moves rather than being copied.
+    pub moves: bool = false
+    /// In points from the top left of `rect`, the node.
+    pub x: f32
+    pub y: f32
+    pub rect: ui.Rect
+}
+
+/// Lets the person drop files and pictures on the node just closed. `Send` and `Take` accept the drag where it
+/// is. `Pass` leaves it to the node below, and where no node accepts it the drag springs back.
+@inline
+pub fn View.on_drop<Msg>(mut v: ui.View<Msg>, send: |move ui.DropEvent| -> ui.Reply<Msg>) {
+    if !ui.engine.mark_drop_last(mut v) { return }
+    let .Some(ev) = ui.engine.take_drop_event(mut v) else { return }
+    match send(move ev) {
+        .Send(msg) | .Menu(msg) => {
+            v.reply = .Some(move msg)
+            v.input_reply = ui.engine.INPUT_REPLY_SEND
+        }
+        .Take => { v.input_reply = ui.engine.INPUT_REPLY_TAKE }
+        .Pass => { v.input_reply = ui.engine.INPUT_REPLY_PASS }
+    }
+}
+
+/// Whether node `id` would take the drag that is over the window, so it can light up.
+pub fn View.drop_over<Msg>(mut v: ui.View<Msg>, id: ui.Id) -> bool {
+    // It changes without a message, so a memo must not keep the answer.
+    v.memo_poisoned = true
+    !id.is_none() && v.drop_owner == id
+}
+
+/// Puts `p` on the clipboard: its file if it has one, and its picture as a PNG. Its `source` can be any
+/// `ui.Picture`. The Mac beeps when it is gone.
+pub fn Cmds.copy_parcel<Msg>(mut c: ui.Cmds<Msg>, p: ui.Parcel) { c.send_parcel(p, .Copy) }
+
+/// Drags `p` out of the window, for the message of a `View.on_drag` whose pointer has strayed. The node `at`
+/// follows the pointer, its corners `radius` round. No node around `at` takes it back. A picture without a file becomes one where it is dropped.
+pub fn Cmds.drag_out<Msg>(mut c: ui.Cmds<Msg>, p: ui.Parcel, at: ui.Id, radius: f32) {
+    c.send_parcel(p, .DragOut { at, radius })
+}
+
+/// Drags `text` out of the window, for a press on a selection. `lines` are what it covers of the node `at`.
+/// Dropped back on that node it moves there (`DropEvent.moves`).
+pub fn Cmds.drag_text<Msg>(mut c: ui.Cmds<Msg>, text: str, at: ui.Id, lines: [ui.Rect]) {
+    let wire = ui.engine.parcel_wire(ui.Parcel { kind: .Words, source: text.clone() })
+    wire.push_u32_le(lines.len().to_u32())
+    for r in lines { ui.engine.DraggedLine { x: r.x, y: r.y, w: r.w, h: r.h }.put(mut wire) }
+    c.asks.push(ui.HostAsk { kind: .DragOut { at, radius: 0.0 }, wire: move wire, choices: ui.engine.Choices {} })
+}
+
+priv fn Cmds.send_parcel<Msg>(mut c: ui.Cmds<Msg>, p: ui.Parcel, kind: ui.AskKind) {
+    let wire = ui.engine.parcel_wire(p)
+    c.asks.push(ui.HostAsk { kind, wire: move wire, choices: ui.engine.Choices {} })
+}
+
+/// Writes the picture of a held parcel to the file `path` as a PNG, before anything that the person does next. The
+/// folder is made if it isn't there, for this person alone. Nothing happens to a parcel that is a file.
+pub fn Cmds.save_parcel<Msg>(mut c: ui.Cmds<Msg>, source: str, path: str) {
+    let .Some(id) = ui.engine.held_id(source) else { return }
+    let wire = std.bytes.Bytes.new()
+    wire.push_str(path)
+    c.asks.push(ui.HostAsk { kind: .Save(id), wire: move wire, choices: ui.engine.Choices {} })
+}
+
+/// Forgets the pixels of a parcel that nothing shows any more. One that is a file stays where it is.
+pub fn Cmds.release_parcel<Msg>(mut c: ui.Cmds<Msg>, source: str) {
+    let .Some(id) = ui.engine.held_id(source) else { return }
+    let ask = ui.HostAsk { kind: .Release(id), wire: std.bytes.Bytes.new(), choices: ui.engine.Choices {} }
+    c.asks.push(move ask)
+}
+
+/// Says what the next drop event carries, as the host does. For tests.
+pub fn Scene.carry<Msg>(mut w: ui.Scene<Msg>, move items: Vec<ui.Parcel>) { w.drops.items = move items }
+
+/// The clipboard and drags of tests. The first `put` gives the program a board of its own, and from then on
+/// it never sees the person's clipboard.
+pub extern service PrivateBoard {
+    /// Puts `bytes` on the board as a `kind` such as `public.png`. Clears the board first, unless there is
+    /// `more`. Without a `kind` the board goes away.
+    fn put(kind: [u8], bytes: [u8], more: u64) -> u64 = "blood_ui_private_board"
+    /// Drags the board over a window: `ui.engine.DROP_*`. Returns whether the app takes it there.
+    fn drag(host: u64, phase: u64, x: f32, y: f32) -> u64 = "blood_ui_drag_private"
+    /// Puts on the board what a drag of a picture without a file carries, a wire of `parcel_wire`.
+    fn promise(parcel: [u8]) -> u64 = "blood_ui_promise_private"
+    /// Lets promised files arrive for up to `wait_ms`. Returns whether their folder is gone again.
+    fn arrive(wait_ms: u64) -> u64 = "blood_ui_arrive_private"
+}
+
+namespace ui.engine
+
+/// Something from another app is over the window or was dropped on it: `mods` = `DROP_*`, `a` and `b` = where.
+pub const EV_DROP: u32 = 1026
+pub const DROP_OVER: u32 = 1
+pub const DROP_LEAVE: u32 = 2
+pub const DROP_LAND: u32 = 3
+/// It landed, but its files are still being written. `a` is their number, and `DROP_ARRIVE` brings them.
+pub const DROP_AWAIT: u32 = 4
+pub const DROP_ARRIVE: u32 = 5
+/// A drag of files out of this window began.
+pub const DROP_LENT: u32 = 6
+/// Added when the drag began in the same window.
+pub const DROP_OWN: u32 = 8
+/// Added when it can only be copied, as with Option.
+pub const DROP_COPY: u32 = 16
+/// Added for the keys that are held.
+pub const DROP_OPT: u32 = 32
+pub const DROP_CMD: u32 = 64
+pub const DROP_CTRL: u32 = 128
+/// Added when files come that the other app has yet to write, and when an alias can be made.
+pub const DROP_PROMISED: u32 = 256
+pub const DROP_LINKS: u32 = 512
+
+/// How `WindowHost.answer_drop` takes a drag.
+const TAKES_NOT: u64 = 0
+pub const TAKES_COPY: u64 = 1
+pub const TAKES_MOVE: u64 = 2
+pub const TAKES_LINK: u64 = 3
+/// Added when it wants every path, and no file read.
+const TAKES_PATHS: u64 = 16
+/// Only of a drag that ended: the Trash in the Dock took the files, and leaves the work to the app.
+pub const LENT_DELETE: u64 = 4
+
+/// Where `WindowHost.parcels` reads.
+const PARCELS_CLIPBOARD: u64 = 1
+const PARCELS_OVER: u64 = 2
+const PARCELS_LANDED: u64 = 3
+/// The low byte, below the number of an arrival.
+const PARCELS_ARRIVED: u64 = 4
+
+/// The number of a picture that the host holds.
+fn held_id(source: str) -> Option<u64> {
+    try { .Some(std.num.parse_u64(source.strip_prefix("held:")?)?) } catch {
+        std.NotFound { .. } | std.Overflow { .. } | std.Malformed { .. } => .None
+    }
+}
+
+/// What `put_parcel` in `drag_mac.inc` says of a parcel before its source and its name.
+@repr(C, nopad) @derive(abi.C, Copy, Eq)
+struct ParcelHead { kind: u32, state: u32, width: u32, height: u32, bytes: u32 }
+/// The one at `at`, where all of its bytes have to be.
+fn ParcelHead.read(from: [u8], at: u64) -> ParcelHead {
+    ParcelHead {
+        kind: std.bytes.load_u32_le(from, at), state: std.bytes.load_u32_le(from, at + 4)
+        width: std.bytes.load_u32_le(from, at + 8), height: std.bytes.load_u32_le(from, at + 12)
+        bytes: std.bytes.load_u32_le(from, at + 16)
+    }
+}
+
+/// What `parcel_wire` says of a parcel before its source and its name.
+@repr(C, nopad) @derive(abi.C, Copy, Eq)
+struct CarriedHead { kind: u32, width: u32, height: u32 }
+fn CarriedHead.put(c: CarriedHead, mut out: std.bytes.Bytes) {
+    let CarriedHead { kind, width, height } = c
+    for n in [kind, width, height] { out.push_u32_le(n) }
+}
+/// The place of a line of dragged text, after the parcel and how many lines there are.
+@repr(C, nopad) @derive(abi.C, Copy, Eq)
+struct DraggedLine { x: f32, y: f32, w: f32, h: f32 }
+fn DraggedLine.put(l: DraggedLine, mut out: std.bytes.Bytes) {
+    let DraggedLine { x, y, w, h } = l
+    for side in [x, y, w, h] { out.push_u32_le(side.to_bits()) }
+}
+
+/// Reads the wire of `put_parcel` in `drag_mac.inc`. Stops at a damaged one.
+fn read_parcels(bytes: [u8]) -> Vec<ui.Parcel> {
+    let out: Vec<ui.Parcel> = []
+    let at: u64 = 0
+    let head_bytes = std.mem.size_of<ParcelHead>()
+    while bytes.len() - at >= head_bytes {
+        let head = ParcelHead.read(bytes, at)
+        let kind: ui.ParcelKind = match head.kind {
+            PARCEL_IMAGE => .Image
+            PARCEL_TEXT => .Text
+            PARCEL_FOLDER => .Folder
+            PARCEL_WORDS => .Words
+            PARCEL_OTHER => .Other
+            _ => .Other
+        }
+        let state: ui.ParcelState = match head.state {
+            PARCEL_LISTED => .Listed
+            PARCEL_READY => .Ready
+            PARCEL_TOO_LARGE => .TooLarge
+            PARCEL_UNREADABLE => .Unreadable
+            _ => .Unreadable
+        }
+        at += head_bytes
+        let .Some((source, after)) = read_parcel_text(bytes, at) else { break }
+        let .Some((name, end)) = read_parcel_text(bytes, after) else { break }
+        at = end
+        out.push(ui.Parcel {
+            kind, state, source: move source, name: move name, bytes: head.bytes.to_u64(), width: head.width, height: head.height
+        })
+    }
+    out
+}
+priv const PARCEL_IMAGE: u32 = 0
+priv const PARCEL_TEXT: u32 = 1
+priv const PARCEL_FOLDER: u32 = 2
+priv const PARCEL_OTHER: u32 = 3
+priv const PARCEL_WORDS: u32 = 4
+priv const PARCEL_LISTED: u32 = 0
+priv const PARCEL_READY: u32 = 1
+priv const PARCEL_TOO_LARGE: u32 = 2
+priv const PARCEL_UNREADABLE: u32 = 3
+
+/// A `CarriedHead`, the source and the name, both texts after their length.
+fn parcel_wire(p: ui.Parcel) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let kind = match p.kind {
+        .Image => PARCEL_IMAGE
+        .Text => PARCEL_TEXT
+        .Folder => PARCEL_FOLDER
+        .Other => PARCEL_OTHER
+        .Words => PARCEL_WORDS
+    }
+    CarriedHead { kind, width: p.width, height: p.height }.put(mut out)
+    put_menu_text(mut out, p.source)
+    put_menu_text(mut out, p.name)
+    out
+}
+
+/// Ends the press that began a drag out of the window. macOS has the pointer now, and keeps the release.
+fn end_press<Msg>(mut w: ui.Scene<Msg>) {
+    w.eph.grip = .None
+    w.eph.drag = .None
+    w.eph.input_grip = .None
+    if w.eph.press_to(ui.Id.none()) { w.invalidate() }
+}
+
+/// The text at `at`, after its length, and where the next one starts.
+priv fn read_parcel_text(bytes: [u8], at: u64) -> Option<(str, u64)> {
+    if bytes.len() - at < 4 { return .None }
+    let from = at + 4
+    let len = std.bytes.load_u32_le(bytes, at).to_u64()
+    if bytes.len() - from < len { return .None }
+    .Some((std.text.from_utf8_lossy(bytes[from..from + len]), from + len))
+}
+
+/// Asks the host for the parcels of `from`.
+fn fetch_parcels(host: u64, from: u64) -> Vec<ui.Parcel> needs { ui.WindowHost } {
+    let none: buf<u8> = std.buf.filled<u8>(1, 0)
+    let need = ui.WindowHost.parcels(host, from, mut std.buf.slice_mut<u8>(mut none, 0, 0))
+    if need == 0 { return [] }
+    let bytes: buf<u8> = std.buf.filled<u8>(need, 0)
+    let got = ui.WindowHost.parcels(host, from, mut std.buf.slice_mut<u8>(mut bytes, 0, need))
+    if got != need { return [] }
+    read_parcels(std.buf.slice<u8>(bytes, 0, need))
+}
+
+fn drop_phase(ev: HostEvent) -> u32 { ev.mods & 7 }
+
+/// Fetches what the drag of an `EV_DROP` carries.
+fn fetch_drop<Msg>(mut w: ui.Scene<Msg>, host: u64, ev: HostEvent) needs { ui.WindowHost } {
+    let phase = drop_phase(ev)
+    w.drops.asked = phase == DROP_OVER
+    match phase {
+        DROP_OVER => w.drops.items = fetch_parcels(host, PARCELS_OVER)
+        DROP_LAND => w.drops.items = fetch_parcels(host, PARCELS_LANDED)
+        DROP_ARRIVE => w.drops.items = fetch_parcels(host, PARCELS_ARRIVED | (ev.a.to_u64() << 8))
+        _ => ()
+    }
+}
+
+/// Tells the host how a node takes the drag, once all of them heard about it.
+fn answer_drop<Msg>(mut w: ui.Scene<Msg>, host: u64) needs { ui.WindowHost } {
+    if !w.drops.asked { return }
+    w.drops.asked = false
+    let takes = if w.drops.over.is_none() { TAKES_NOT } else if text_moves(w, w.drops.over) { TAKES_MOVE } else { w.drops.takes }
+    let _ = ui.WindowHost.answer_drop(host, takes)
+}
+
+/// The drag over one window.
+struct DropDesk {
+    items: Vec<ui.Parcel> = []
+    /// The node that takes it.
+    over: ui.Id = ui.Id.none()
+    /// Another node took it from this one, which hears about it next.
+    left: ui.Id = ui.Id.none()
+    /// The node that the last drag out of the window came from, and whether that one is over it now.
+    lent: ui.Id = ui.Id.none()
+    own: bool = false
+    /// It can only be copied.
+    copies: bool = false
+    way: DropWay = DropWay {}
+    /// How `over` takes it.
+    takes: u64 = TAKES_COPY
+    /// Where the drag was last.
+    x: f32 = 0.0
+    y: f32 = 0.0
+    /// What waits for promised files.
+    awaits: Vec<Awaited> = []
+    /// The host waits to hear whether something takes it.
+    asked: bool = false
+    /// What Command-V brings to an editor when it isn't text.
+    pasted: Vec<ui.Parcel> = []
+}
+
+/// The node that waits for an arrival by its number, and where in it they were dropped.
+@derive(Copy) struct Awaited { number: i32, id: ui.Id, x: f32, y: f32 }
+
+/// A node that the drag is offered to. Those above it passed.
+@derive(Copy, Eq)
+struct DropOffer { id: ui.Id, node: u32, x: f32, y: f32 }
+
+fn mark_drop_last<Msg>(mut v: ui.View<Msg>) -> bool {
+    if v.last_closed == ui.NO_NODE { return false }
+    let ix = v.last_closed.to_u64()
+    if ix < v.msg_floor || ix >= v.decl.len() || v.decl.id[ix].is_none() { return false }
+    let mark = Mark { node: v.last_closed, takes_drop: true, flags: 0, value_at: 0, value_len: 0 }
+    insert_mark_sorted(mut v.decl, mark)
+    v.memo_edit(ix)
+    true
+}
+
+fn take_drop_event<Msg>(mut v: ui.View<Msg>) -> Option<ui.DropEvent> {
+    let .Some(req) = v.input_request else { return .None }
+    if !(req.event.kind is .Drop { .. }) || v.decl.id[v.last_closed.to_u64()].bits != req.key { return .None }
+    let .Some(taken) = std.mem.replace(mut v.input_request, .None) else { return .None }
+    v.request_consumed = true
+    let ui.InputEvent { kind, x, y, rect, .. } = taken.event
+    match move kind {
+        .Drop { phase, items, moves, .. } => .Some(ui.DropEvent { phase, items: move items, moves, x, y, rect })
+        _ => .None
+    }
+}
+
+priv fn carries_text(d: DropDesk) -> bool { !d.items.is_empty() && d.items[0].kind is .Words }
+
+/// Whether the dragged text would leave its place for another one in the same node.
+priv fn text_moves<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> bool {
+    w.drops.own && !w.drops.copies && w.drops.lent == id && carries_text(w.drops)
+}
+
+/// Whether what is dragged came out of the node at `ix`, which doesn't take it back. Text can go to another place there.
+priv fn lent_from<Msg>(w: ui.Scene<Msg>, ix: u32) -> bool {
+    if !w.drops.own || carries_text(w.drops) { return false }
+    let d = w.slab.v.decl
+    let at = d.find(w.drops.lent) ?? ui.NO_NODE
+    // A parent comes before its children.
+    while at != ui.NO_NODE && at > ix { at = d.parent[at.to_u64()] }
+    at == ix
+}
+
+/// The topmost node under the point that takes drops, of those declared before `below`.
+priv fn drop_target<Msg>(w: ui.Scene<Msg>, x: f32, y: f32, below: u32) -> Option<DropOffer> {
+    let best: Option<DropOffer> = .None
+    for m in w.slab.v.decl.marks {
+        if m.node >= below { break }
+        if !m.takes_drop || lent_from(w, m.node) { continue }
+        let u = m.node.to_u64()
+        let id = w.slab.v.decl.id[u]
+        let .Some(r) = w.rect_of(id) else { continue }
+        if !clip_to(w.slab.shown.clip[u], r).contains(x, y) || w.routing.displayed.is_occluded(id) { continue }
+        best = .Some(DropOffer { id, node: m.node, x, y })
+    }
+    best
+}
+
+priv fn offer_drop<Msg>(
+    mut d: InputDriver,
+    mut w: ui.Scene<Msg>,
+    at: DropOffer,
+    phase: ui.DropPhase,
+    role: ProbeRole,
+) -> Pump<Msg> {
+    let rect = w.rect_of(at.id) ?? ui.Rect.zero()
+    let items = w.drops.items.clone()
+    let event = ui.InputEvent {
+        kind: .Drop { phase, items: move items, moves: text_moves(w, at.id), way: w.drops.way }
+        x: at.x - rect.x
+        y: at.y - rect.y
+        rect
+        mods: d.input_meta.mods
+        time_ns: d.input_meta.time_ns
+    }
+    start_probe(mut d, mut w, at.id.bits, role, move event)
+}
+
+/// Makes `id` the node that takes the drag. The one that had it hears about it next.
+fn drop_goes_to<Msg>(mut w: ui.Scene<Msg>, id: ui.Id) {
+    let field = match w.eph.drop { .Some(d) => d.field, .None => ui.Id.none() }
+    if field != id { w.eph.drop = .None }
+    if w.drops.over == id { return }
+    // The engine edits such a field itself, so nobody else has to hear that the drag left it.
+    w.drops.left = if w.drops.over == field { ui.Id.none() } else { w.drops.over }
+    w.drops.over = id
+    w.invalidate()
+}
+
+/// The topmost field of one line under the point that takes dragged text, if it lies over `other`.
+priv fn drop_field<Msg>(w: ui.Scene<Msg>, x: f32, y: f32, below: u32, other: Option<DropOffer>) -> Option<FieldBinding> {
+    if !carries_text(w.drops) { return .None }
+    let best: Option<FieldBinding> = .None
+    for f in w.slab.v.fields {
+        if f.node >= below || (other is .Some(o) && f.node <= o.node) { continue }
+        if !(f.kind is .SingleLine) || f.read_only || !(f.input_owner is .Scene) { continue }
+        let .Some(r) = w.rect_of(f.id) else { continue }
+        if !clip_to(w.slab.shown.clip[f.node.to_u64()], r).contains(x, y) || w.routing.displayed.is_occluded(f.id) { continue }
+        best = .Some(f)
+    }
+    best
+}
+
+/// Shows where the text would go. The field stays scrolled as it is until the drag nears an end of it.
+priv fn drop_over_field<Msg>(mut w: ui.Scene<Msg>, f: FieldBinding, x: f32) {
+    let seen: u64 = 0
+    let slide = match w.eph.drop {
+        .Some(d) if d.field == f.id => d.slide
+        _ => 0.0 - field_slide_info(w.slab.shown, f.node.to_u64(), mut seen).0
+    }
+    drop_goes_to(mut w, f.id)
+    w.eph.drop = .Some(FieldDrop { field: f.id, x, slide })
+    ui.clear_hover_only_paint(mut w)
+    w.pending = w.pending.join(.Paint)
+}
+
+/// Puts the dropped text where it was let go, and the keyboard there too.
+priv fn drop_into_field<Msg>(mut w: ui.Scene<Msg>, field: ui.Id, x: f32) -> Option<PendingField> {
+    let text = w.drops.items[0].source.clone()
+    if text.len == 0 || w.control(field) is .None { return .None }
+    let moves = text_moves(w, field) && w.eph.focus == field
+    ui.clear_pending_focus(mut w)
+    // A new focus forgets the selection, which is what moves.
+    if !moves { let _ = ui.focus_button(mut w.eph, field) }
+    w.eph.pointer_focus = true
+    // Text that moves is still the selection. Any other goes to where the caret is now.
+    if !moves { let _ = place_field_hit(mut w, field, x, .None) }
+    let f = current_field(w, field)?
+    let to = if displayed_spot(w, f, x) is .Some((spot, _)) { spot.at.to_u64() } else { input_selection(w, field, f).caret }
+    field_change(mut w, field, .Drop { to, moves }, move text)
+}
+
+/// Offers the drag to the topmost node under it that was declared before `below`.
+fn next_drop_offer<Msg>(mut d: InputDriver, mut w: ui.Scene<Msg>, x: f32, y: f32, below: u32) -> Option<Pump<Msg>> {
+    let target = drop_target(w, x, y, below)
+    if drop_field(w, x, y, below, target) is .Some(f) {
+        drop_over_field(mut w, f, x)
+        return .None
+    }
+    let .Some(at) = target else {
+        drop_goes_to(mut w, ui.Id.none())
+        return .None
+    }
+    let phase: ui.DropPhase = if at.id == w.drops.over { .Move } else { .Enter }
+    .Some(offer_drop(mut d, mut w, at, phase, .DropOver { at }))
+}
+
+/// Tells the node that the drag left.
+fn next_drop_leave<Msg>(mut d: InputDriver, mut w: ui.Scene<Msg>) -> Option<Pump<Msg>> {
+    let id = w.drops.left
+    w.drops.left = ui.Id.none()
+    if id.is_none() || w.rect_of(id) is .None { return .None }
+    .Some(offer_drop(mut d, mut w, DropOffer { id, node: 0, x: 0.0, y: 0.0 }, .Leave, .NotifyOnly))
+}
+
+/// Hands files that were promised to the node they were dropped on, or forgets them if it is gone.
+priv fn arrive<Msg>(mut d: InputDriver, mut w: ui.Scene<Msg>, number: i32) -> Option<Pump<Msg>> {
+    let to: Option<Awaited> = .None
+    let rest: Vec<Awaited> = []
+    for a in w.drops.awaits { if a.number == number { to = .Some(a) } else { rest.push(a) } }
+    w.drops.awaits = move rest
+    if to is .Some(a) && w.rect_of(a.id) is .Some(r) {
+        let at = DropOffer { id: a.id, node: 0, x: r.x + a.x, y: r.y + a.y }
+        return .Some(offer_drop(mut d, mut w, at, .Land, .NotifyOnly))
+    }
+    for i in w.drops.items {
+        if held_id(i.source) is .Some(parcel) { w.menus.errands.push(.Release { parcel }) }
+    }
+    .None
+}
+
+fn InputDriver.begin_drop<Msg>(mut w: ui.Scene<Msg>, ev: HostEvent, time_ns: u64) -> (InputDriver, Pump<Msg>) {
+    let d = InputDriver { floor: w.cmd_pending.len(), input_meta: InputMeta { time_ns } }
+    let x = ev.a.to_f32() / 16.0
+    let y = ev.b.to_f32() / 16.0
+    w.drops.own = (ev.mods & DROP_OWN) != 0
+    w.drops.copies = (ev.mods & DROP_COPY) != 0
+    if drop_phase(ev) is DROP_OVER | DROP_LAND {
+        w.drops.way = DropWay.read(ev.mods)
+        w.drops.x = x
+        w.drops.y = y
+    }
+    let pump: Option<Pump<Msg>> = match drop_phase(ev) {
+        DROP_OVER => next_drop_offer(mut d, mut w, x, y, std.u32.MAX)
+        DROP_LAND => {
+            let id = w.drops.over
+            let field = w.eph.drop
+            w.drops.over = ui.Id.none()
+            w.eph.drop = .None
+            w.invalidate()
+            let at = DropOffer { id, node: 0, x, y }
+            if field is .Some(f) {
+                match drop_into_field(mut w, f.field, x) {
+                    .Some(p) => .Some(land_in_field(mut d, mut w, move p))
+                    .None => .None
+                }
+            } else if id.is_none() { .None } else { .Some(offer_drop(mut d, mut w, at, .Land, .NotifyOnly)) }
+        }
+        DROP_AWAIT => {
+            let r = w.rect_of(w.drops.over) ?? ui.Rect.zero()
+            let at = Awaited { number: ev.a, id: w.drops.over, x: w.drops.x - r.x, y: w.drops.y - r.y }
+            w.drops.awaits.push(at)
+            w.drops.over = ui.Id.none()
+            w.eph.drop = .None
+            w.invalidate()
+            .None
+        }
+        DROP_ARRIVE => arrive(mut d, mut w, ev.a)
+        DROP_LENT => {
+            // Any place in the window can take them, also the one they came from.
+            w.drops.lent = ui.Id.none()
+            end_press(mut w)
+            .None
+        }
+        _ => {
+            drop_goes_to(mut w, ui.Id.none())
+            .None
+        }
+    }
+    let next = pump ?? next_drop_leave(mut d, mut w) ?? .Done
+    (move d, move next)
+}

@@ -1,0 +1,98 @@
+/// Lines that hold other scripts. AppKit borrows a font for them, and a borrowed font can make its
+/// line taller and sit higher or lower in it than San Francisco does.
+namespace kit.markdown
+
+/// What AppKit knows of a font, per point of size. `mark` is a quarter of its capitals and small letters.
+@derive(Copy, Eq) struct ScriptMetrics { ascent: f32, descent: f32, mark: f32 }
+priv const PLAIN: ScriptMetrics = ScriptMetrics {
+    ascent: kit.ASCENT, descent: kit.DESCENT, mark: (CAP_HEIGHT + X_HEIGHT) / 4.0
+}
+priv const HEBREW: ScriptMetrics = ScriptMetrics {
+    ascent: 0.952_148_4, descent: 0.241_210_94, mark: (CAP_HEIGHT + X_HEIGHT) / 4.0
+}
+priv const ARABIC: ScriptMetrics = ScriptMetrics { ascent: 1.000_976_6, descent: 0.241_210_94, mark: 0.280_395_5 }
+priv const DEVANAGARI: ScriptMetrics = ScriptMetrics { ascent: 1.083_002_2, descent: 0.451_000_9, mark: 0.29 }
+priv const THAI: ScriptMetrics = ScriptMetrics { ascent: 1.081_634_5, descent: 0.228_118_9, mark: 0.325_781_25 }
+priv const HAN: ScriptMetrics = ScriptMetrics { ascent: kit.ASCENT, descent: kit.DESCENT, mark: 0.355_058_37 }
+priv const KANA: ScriptMetrics = ScriptMetrics { ascent: kit.ASCENT, descent: kit.DESCENT, mark: 0.318_953_7 }
+priv const HANGUL: ScriptMetrics = ScriptMetrics { ascent: 0.860_001_74, descent: 0.140_000_28, mark: 0.300_5 }
+priv const EMOJI: ScriptMetrics = ScriptMetrics { ascent: 0.966_247_6, descent: 0.211_242_67, mark: 0.445_312_5 }
+
+/// The font that draws `c`, or nothing when San Francisco does.
+priv fn fallback_metrics(c: u32) -> Option<ScriptMetrics> {
+    if c < 0x0590 { return .None }
+    if c < 0x0600 { return .Some(HEBREW) }
+    if c < 0x0780 { return .Some(ARABIC) }
+    if c >= 0x0900 && c < 0x0980 { return .Some(DEVANAGARI) }
+    if c >= 0x0E00 && c < 0x0E80 { return .Some(THAI) }
+    if c >= 0x3000 && c < 0x3100 { return .Some(KANA) }
+    if c >= 0x3400 && c < 0xA000 || c >= 0xF900 && c < 0xFB00 { return .Some(HAN) }
+    if c >= 0xAC00 && c < 0xD7B0 { return .Some(HANGUL) }
+    if c >= 0x1F000 && c < 0x20000 || c == 0x2B50 { return .Some(EMOJI) }
+    .None
+}
+
+/// Notes in `t` where each line starts and has its baseline, when they aren't all alike.
+fn align_script_lines(mut t: ui.RichText, value: str, spans: [ui.RichSpan], leading: f32) {
+    if spans.is_empty() || spans[0].font.face == ui.FACE_MONO { return }
+    // Latin, Greek and Cyrillic are in the font itself, and start with smaller bytes.
+    if !has_byte(value, 0xD6) { return }
+    let size = spans[0].font.size_pt
+    let n = t.lines.len()
+    let top: f32 = 0.0
+    let plain = true
+    for l in 0..n {
+        let from = t.lines[l].start.to_u64()
+        let first: Option<ScriptMetrics> = .None
+        let ascent: f32 = 0.0
+        let descent: f32 = 0.0
+        let lent = false
+        for c in value[from..t.lines[l].end.to_u64()].chars() {
+            let other = fallback_metrics(c)
+            if other is .Some(_) { lent = true }
+            let m = other ?? PLAIN
+            if first is .None { first = .Some(m) }
+            ascent = std.num.max(ascent, std.f32.round(m.ascent * size))
+            descent = std.num.max(descent, std.f32.round(m.descent * size))
+        }
+        let m = first.unwrap_or(PLAIN)
+        let own = (m.ascent + m.descent) * size + leading
+        // The space between lines counts towards a line that another follows.
+        let tall = if lent && l + 1 < n { std.num.max(own, ascent + descent + leading) } else { own }
+        if lent { plain = false }
+        t.extra.push(top)
+        t.extra.push(tall / 2.0 + m.mark * size)
+        top += tall
+    }
+    t.extra.push(top)
+    if plain { t.extra.clear() }
+}
+
+/// Where line `l` starts, below the text's top. The line after the last one starts where it ends.
+@budget(max_heap_allocs: 0)
+pub fn LaidText.line_top(b: LaidText, l: u64) -> f32 {
+    let before = if l >= 64 { b.tall_lines } else { b.tall_lines & ((1 << l) - 1) }
+    before.popcount().to_f32() * b.extra_height + if b.text.extra.is_empty() {
+        l.to_f32() * b.line_height
+    } else {
+        b.text.extra[l * 2]
+    }
+}
+@budget(max_heap_allocs: 0)
+pub fn LaidText.line_height_at(b: LaidText, l: u64) -> f32 { b.line_top(l + 1) - b.line_top(l) }
+/// Where the baseline of line `l` is, below that line's top.
+@budget(max_heap_allocs: 0)
+pub fn LaidText.baseline_in_line(b: LaidText, l: u64) -> f32 {
+    let more = if l < 64 && (b.tall_lines >> l) & 1 == 1 { b.extra_height / 2.0 } else { 0.0 }
+    more + if b.text.extra.is_empty() { b.baseline } else { b.text.extra[l * 2 + 1] }
+}
+/// The line at `y` below the text's top, or the nearest one.
+pub fn LaidText.line_at(b: LaidText, y: f32) -> u64 {
+    if b.visible_lines == 0 || y <= 0.0 { return 0 }
+    // Without other scripts no line is shorter than the default one.
+    let l = if b.text.extra.is_empty() {
+        std.num.min((y / b.line_height).to_u64(), b.visible_lines - 1)
+    } else { b.visible_lines - 1 }
+    while l > 0 && b.line_top(l) > y { l -= 1 }
+    l
+}

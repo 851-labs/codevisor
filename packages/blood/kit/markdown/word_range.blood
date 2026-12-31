@@ -1,0 +1,17 @@
+/// Finds the word or paragraph around a byte.
+namespace kit.markdown
+
+/// The part of `value` a double or triple click at `at` takes. A word is what the engine's editor says it is.
+pub fn unit_range(value: str, at: u32, unit: Unit) -> (u32, u32) {
+    let b: [u8] = value
+    let i = std.num.min(at.to_u64(), b.len())
+    if unit is .Char { return (at, at) }
+    let start = if std.bytes.rfind_byte(b[..i], '\n') is .Some(before) { before + 1 } else { 0 }
+    let end = std.bytes.find_byte(b, i, b.len(), '\n')
+    if unit is .Word {
+        let (from, to) = ui.edit_run(b, start, end - start, i - start)
+        end = start + to
+        start += from
+    }
+    (start.to_u32(), end.to_u32())
+}

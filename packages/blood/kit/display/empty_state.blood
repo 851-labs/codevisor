@@ -1,0 +1,67 @@
+/// What stands where there is nothing yet: why, and what to do about it.
+namespace kit
+
+pub struct EmptyState {
+    pub symbol: Symbol = .None
+    pub title: str
+    pub text: str = ""
+    /// The title of the button that starts something, and of a quieter one beside it.
+    pub action: str = ""
+    pub secondary_action: str = ""
+    pub state: ControlState = ControlState {}
+}
+
+priv const EMPTY_SYMBOL: f32 = 34.0
+priv const EMPTY_SYMBOL_ROOM: f32 = 44.0
+/// Between the symbol, the words and the buttons. The two lines of words are closer together.
+priv const EMPTY_GAP: f32 = SPACE_M
+/// Longer lines are hard to read in the middle of nothing.
+priv const MAX_EMPTY_WIDTH: f32 = 320.0
+/// It looks centered a little above the middle.
+priv const EMPTY_OFFSET_Y: f32 = 24.0
+
+/// Fills its place and stands in the middle of it. `act` and `secondary_action` are what the buttons send.
+pub fn empty_state<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, e: EmptyState, p: Palette, move act: Option<Msg>, move secondary_action: Option<Msg>
+) {
+    let pad = ui.Insets { left: SPACE_L, right: SPACE_L, bottom: EMPTY_OFFSET_Y }
+    v.col(key, ui.Box { h: .Fill, align: .Center, justify: .Center, pad }) { mut v =>
+        // Around a title alone, the name would only be said twice.
+        if !e.text.is_empty() || act is .Some(_) || secondary_action is .Some(_) { v.describe_name(e.title) }
+        v.col("all", ui.Box { w: .Hug, max_w: MAX_EMPTY_WIDTH, gap: EMPTY_GAP, align: .Center }) { mut v =>
+            if !e.symbol.is_none() {
+                let ink = ui.IconTint.Color { color: p.tertiary }
+                v.system_symbol("symbol", e.symbol.name(), EMPTY_SYMBOL_ROOM, EMPTY_SYMBOL, ui.SYMBOL_REGULAR, ink)
+                v.decorative()
+            }
+            v.col("words", ui.Box { w: .Hug, max_w: MAX_EMPTY_WIDTH, gap: SPACE_XS, align: .Center }) { mut v =>
+                let title = ui.Style { font: p.centered(.Title3, ui.FACE_SEMIBOLD), color: .Some(p.label) }
+                v.text("title", e.title, v.style(title))
+                v.describe_heading(2)
+                if !e.text.is_empty() {
+                    let quiet = ui.Style { font: p.centered(.Body), color: .Some(p.secondary) }
+                    v.text("text", e.text, v.style(quiet))
+                }
+            }
+            if act is .Some(_) || secondary_action is .Some(_) {
+                v.row("buttons", ui.Box { w: .Hug, gap: SPACE_S }) { mut v =>
+                    if secondary_action is .Some(msg) {
+                        button(mut v, "other", e.secondary_action, Button { state: e.state }, p, msg)
+                    }
+                    if act is .Some(msg) {
+                        button(mut v, "act", e.action, Button { role: .Primary, state: e.state }, p, msg)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One line in the middle of a list on glass that found nothing. `sides` and `below` move the middle.
+fn no_results<Msg>(mut v: ui.View<Msg>, words: str, sides: f32, below: f32, p: Palette) {
+    let pad = ui.Insets { left: sides, right: sides, bottom: below }
+    v.col("none", ui.Box { h: .Fill, justify: .Center, pad }) { mut v =>
+        let look = v.style(ui.Style { font: p.centered(.Body), color: .Some(p.on_glass().secondary) })
+        v.text_box("text", words, .Fill, .Fixed(p.line_height(.Body)), look)
+    }
+}

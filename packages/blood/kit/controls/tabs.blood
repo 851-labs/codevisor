@@ -1,0 +1,306 @@
+/// Tabs: a glassy thumb that slides between titles on a track. For choosing what a pane shows. A value in a
+/// form is `segmented_control`.
+namespace kit
+
+priv const TAB_TRACK_PADDING: f32 = SPACE_XXS
+/// Without a track the thumb is as tall as the control.
+@budget(max_heap_allocs: 0)
+priv fn Tabs.track_padding(s: Tabs) -> f32 { if s.is_borderless { 0.0 } else { TAB_TRACK_PADDING } }
+@budget(max_heap_allocs: 0)
+fn Tabs.height(s: Tabs, m: Metrics) -> f32 { if s.is_borderless { TAB_ROW_HEIGHT } else { m.heights.of(s.size) } }
+priv const TAB_TITLE_GAP: f32 = 5.0
+/// Beside the titles without a track.
+priv const TAB_TITLE_PADDING: f32 = 10.0
+
+@derive(Copy) pub struct Tabs {
+    pub size: Size = .Large
+    /// No track: the thumb of glass is all there is around the titles, as in the details of a chat in Messages. They
+    /// are as tall as `TAB_ROW_HEIGHT` in every size. `ScrollingTabs` scrolls those that need more room than there is.
+    pub is_borderless: bool = false
+    /// Wider than the titles need: the room is shared out evenly.
+    pub min_w: f32 = 0.0
+    pub state: ControlState = ControlState {}
+}
+
+/// The room for a symbol before a title on a track.
+priv const TAB_SYMBOL_WIDTH: f32 = 19.5
+/// Either all of them have a symbol or none has, and the same goes for titles.
+@budget(max_heap_allocs: 0)
+priv fn tab_symbol_width(items: [Segment], is_borderless: bool) -> f32 {
+    if items.is_empty() || items[0].symbol.is_none() { return 0.0 }
+    if !is_borderless { return TAB_SYMBOL_WIDTH }
+    TAB_ICON_SLOT + if items[0].title.is_empty() { 0.0 } else { TAB_ICON_GAP }
+}
+
+/// Where the thumb goes for each title, and the control's width.
+fn tab_rects<Msg>(mut v: ui.View<Msg>, items: [Segment], s: Tabs, m: Metrics) -> (Vec<ui.Rect>, f32) {
+    let extra = if s.is_borderless { TAB_TITLE_PADDING } else {
+        m.paddings.of(s.size)
+    } * 2.0 + tab_symbol_width(items, s.is_borderless)
+    let gap = if s.is_borderless { 0.0 } else { TAB_TITLE_GAP }
+    // Without a track the chosen title is bold, and any of them can be it.
+    let font = if s.is_borderless { m.font(.Body, ui.FACE_SEMIBOLD) } else { m.font(.Body) }
+    let widths = [std.f32.ceil(v.measure_text(g.title, font) * 2.0) / 2.0 + extra for g in items]
+    let all = s.track_padding() * 2.0 - gap
+    for w in widths { all += w + gap }
+    let spare = std.num.max(0.0, s.min_w - all) / items.len().to_f32()
+    let out: Vec<ui.Rect> = []
+    let x = s.track_padding()
+    for one in widths {
+        let w = one + spare
+        out.push(ui.Rect.new(x, s.track_padding(), w, s.height(m) - s.track_padding() * 2.0))
+        x += w + gap
+    }
+    // The whole is a round number of points, and the last title gets the rest.
+    let w = std.f32.ceil(x - gap + s.track_padding())
+    if !out.is_empty() {
+        let last = out.len() - 1; out[last] = out[last].with_w(w - s.track_padding() - out[last].x)
+    }
+    (move out, w)
+}
+
+/// The segment under `x`. The space between two belongs to the nearer one.
+fn tab_index_at(rects: [ui.Rect], x: f32) -> u64 {
+    let n = rects.len()
+    for i in 0..n { if i + 1 == n || x < (rects[i].right() + rects[i + 1].x) / 2.0 { return i } }
+    0
+}
+
+/// `send` gets the index to select. The pointer can press anywhere and drag, and chooses where it is let go.
+/// Tab stops once, the arrow keys go from title to title and Space chooses.
+pub fn tabs<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, items: [Segment], selected: u64, s: Tabs, p: Palette,
+    send: u64 -> Msg
+) {
+    let n = items.len()
+    if n == 0 { return }
+    let selected_index = std.num.min(selected, n - 1)
+    let lead = tab_symbol_width(items, s.is_borderless)
+    let (rects, w) = tab_rects(mut v, items, s, p.metrics)
+    let h = s.height(p.metrics)
+    // AppKit rounds only the large one all the way.
+    let round = if s.size.is_round() || s.is_borderless { p.capsule_radius(h) } else { p.metrics.radii.control }
+    // The thumb shares the center of its corners with the track, down to a hint of one.
+    let inner = std.num.max(round - s.track_padding(), std.num.min(round, 1.0))
+    let u = s.state
+    let id = v.scope_id().child(key)
+    let f = interaction(mut v, hit_id(id), u, p)
+    let ids: Vec<ui.Id> = []
+    let live: Vec<bool> = []
+    for i in 0..n { ids.push(id.child("segment-${i}").child("face").child("choose")); live.push(u.is_enabled) }
+    let stop = segment_tab_stop(mut v, ids, live, .Some(selected_index))
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        let drag = thumb_drag(mut v, hit_id(id), rects, selected_index, u)
+        let under = if drag is .Some(g) { g.target } else { selected_index }
+        // While it is held the thumb is the one of the title it was pressed on, wherever it goes.
+        let to = rects[if drag is .Some(g) { g.from } else { selected_index }]
+        let still = drag is .Some(g) && g.from == selected_index
+        // Its way to rest is longer when it was dragged. This number is there until then.
+        let dragged: Option<f32> = if v.is_dragged(hit_id(id)) { .Some(1.0) } else { .None }
+        let was_dragged = v.spring_held(
+            "dragged", 0.0, dragged, motion.Token { enter: TAB_DROP, exit: TAB_DROP }
+        ) > 0.01
+        let (goes, falls) = if was_dragged { (TAB_DROP, TAB_DROP) } else { (TAB_SELECT, TAB_LENS_GROW) }
+        if drag is .Some(_) { goes = TAB_DRAG }
+        let way = p.scaled_motion(motion.Token { enter: goes, exit: goes })
+        let slide = if drag is .Some(g) { g.slide } else { 0.0 }
+        // Pressed beside the chosen title, it comes to the pointer. From there it is under it.
+        let from = v.spring("from", to.x + to.w / 2.0, way, s.min_w)
+        let hand: Option<f32> = if drag is .Some(g) { .Some(g.clamp_center(from + slide, to.w)) } else { .None }
+        let middle = v.spring_held("middle", to.x + to.w / 2.0, hand, way, s.min_w)
+        let wide = v.spring("wide", to.w, way, s.min_w)
+        if !s.is_borderless {
+            fill_rounded(mut v, ui.Rect.new(0.0, 0.0, w, h), round, p.shade(CONTROL_FILL))
+            outline(mut v, ui.Rect.new(0.0, 0.0, w, h), round, p)
+        }
+        let swell = p.scaled_motion(motion.Token { enter: if still { TAB_LENS_GROW } else { TAB_DRAG }, exit: falls })
+        let clear = drag is .Some(_) && !v.look().reduce_transparency
+        let lit = ui.clamp01(v.spring("lens", bool_to_f32(clear), swell))
+        let tall = h - s.track_padding() * 2.0
+        let stretch = lens_stretch(mut v, slide, p) * if slide < 0.0 { -1.0 } else { 1.0 }
+        let thumb = lens_rect(
+            middle, h / 2.0, wide + (tall / 2.0 + LENS_GROWTH_X) * lit
+            tall + (tall / 2.0 + LENS_GROWTH_Y) * lit, if drag is .Some(_) { stretch } else { 0.0 }
+        )
+        let look = TabTitles {
+            selected: under, symbol_width: lead, is_borderless: s.is_borderless, is_enabled: u.is_enabled
+            padding: p.metrics.paddings.of(s.size)
+        }
+        let ends = if inner >= tall / 2.0 { p.capsule_radius(thumb.h) } else { inner }
+        if lit > 0.0 && !s.is_borderless {
+            // First the glass draws in the track, then what is left of the thumb and the words come on it.
+            let look = ui.GlassLook { radius: ends, lens: .Some(.Under(lit)) }
+            glass_around(mut v, "track", ui.Size { w, h }, thumb, look, GlassShare {}, p)
+        }
+        if lit < 1.0 {
+            let glass = if s.is_borderless { thumb_glass(ends, p) } else { track_glass(ends, p) }
+            glass_around(mut v, "thumb", ui.Size { w, h }, thumb, glass, GlassShare { glass: 1.0 - lit }, p)
+        }
+        preview_focus_ring(mut v, f, rects[selected_index], inner, p)
+        if lit <= 0.0 || s.is_borderless {
+            // Glass covers what its own box has drawn.
+            decoration(mut v, "titles", ui.Rect.new(0.0, 0.0, w, h), ui.Style {}) { mut v =>
+                // On a pane at night it has more light in it than glass on a page.
+                if p.dark && s.is_borderless { fill_rounded(mut v, thumb, inner, white(0.14 * (1.0 - lit))) }
+                if lit <= 0.0 { paint_tab_titles(mut v, items, rects, look, 0.0, 1.0, p) }
+            }
+        }
+        if lit > 0.0 {
+            // The words are larger under the glass, up to its edge. So each side of it has its own.
+            let (a, b) = (ui.clamp01(thumb.x / w) * w, ui.clamp01(thumb.right() / w) * w)
+            let parts: [(str, f32, f32, f32); 3] = [
+                ("before", 0.0, a, 1.0), ("after", b, w, 1.0), ("under", a, b, 1.0 + LENS_TEXT_GROWTH * lit)
+            ]
+            for (key, x, to, by) in parts {
+                if to <= x { continue }
+                decoration(mut v, key, ui.Rect.new(x, 0.0, to - x, h), ui.Style { clip_children: true }) { mut v =>
+                    paint_tab_titles(mut v, items, rects, look, x, by, p)
+                }
+            }
+        }
+        if lead > 0.0 {
+            for i in 0..n {
+                let r = rects[i]
+                let (x, pt): (f32, f32) = if s.is_borderless {
+                    // It grows under the lens with the words, around the same middle.
+                    let by = if i == under { 1.0 + LENS_TEXT_GROWTH * lit } else { 1.0 }
+                    let mid = r.x + r.w / 2.0
+                    (mid + (
+                        look.symbol_x(mut v, items[i], r, i, p) + TAB_ICON_SLOT / 2.0 - mid
+                    ) * by, TAB_ICON_SIZE * by)
+                } else { (r.x + look.padding + 9.0, p.size(.Body)) }
+                draw_symbol(mut v, "symbol-${i}", items[i].symbol, x, pt, look.symbol_weight(i), look.color(i, p))
+            }
+        }
+        if lit > 0.0 {
+            lens_over(mut v, ui.Size { w, h }, thumb, Lens { radius: ends, shown: lit, part: .Rim }, p)
+        }
+        for i in 0..n {
+            tab_button(
+                mut v, items[i].label(), rects[i], inner,
+                TabButton {
+                    row: id, index: i, is_selected: i == selected_index, is_tab_stop: i == stop
+                    is_enabled: u.is_enabled
+                }, send(i)
+            )
+        }
+        hit_area(mut v, label, u, send(selected_index))
+        v.skip_tab()
+        v.describe_role(.RadioGroup)
+        v.describe(0, items[selected_index].label())
+        if u.is_enabled {
+            v.on_drag({ (ev: ui.DragEvent) -> Option<Msg> =>
+                // It counts where it is let go. Outside, the choice stays as it was.
+                if !(ev.kind is .End) || !ev.rect.contains(ev.x, ev.y) { return .None }
+                let i = tab_index_at(rects, ev.x - ev.rect.x)
+                if i == selected_index { .None } else { .Some(send(i)) }
+            })
+        }
+    }
+}
+
+/// The glass of the chosen title on a track. AppKit's is as plain as this.
+priv fn track_glass(round: f32, p: Palette) -> ui.GlassLook { ui.GlassLook { lens: .Some(.Sharp), ..p.glass(round) } }
+
+/// The glass of a selected tab on a pane.
+pub fn thumb_glass(round: f32, p: Palette) -> ui.GlassLook { p.glass(round) }
+
+/// How much wider and taller a lens is than the thumb it was, besides half the thumb's height.
+priv const LENS_GROWTH_X: f32 = 4.0
+priv const LENS_GROWTH_Y: f32 = 2.0
+/// How much larger the words under a lens are.
+priv const LENS_TEXT_GROWTH: f32 = 0.1
+
+/// The thumb becomes a lens and one again, goes to a title that is held, and to one that was clicked or let go on.
+priv const TAB_LENS_GROW: motion.Spring = motion.Spring { duration: 0.25, bounce: 0.0 }
+priv const TAB_DRAG: motion.Spring = motion.Spring { duration: 0.35, bounce: 0.0 }
+priv const TAB_SELECT: motion.Spring = motion.Spring { duration: 0.3, bounce: 0.0 }
+/// It does both when it was dragged and is let go.
+priv const TAB_DROP: motion.Spring = motion.Spring { duration: 0.4, bounce: 0.0 }
+
+/// While the control is held: the title it was pressed on, the one under the pointer, how far the pointer has gone,
+/// and the outer edges of the first and the last thumb.
+@derive(Copy) struct TabDrag { from: u64, target: u64, slide: f32, left: f32, right: f32 }
+
+/// Where the middle of a thumb `w` wide can be.
+@budget(max_heap_allocs: 0)
+priv fn TabDrag.clamp_center(g: TabDrag, x: f32, w: f32) -> f32 {
+    std.num.min(std.num.max(x, g.left + w / 2.0), g.right - w / 2.0)
+}
+
+/// What all the titles of a control share.
+@derive(Copy) struct TabTitles { selected: u64, symbol_width: f32, is_borderless: bool, is_enabled: bool, padding: f32 }
+priv fn TabTitles.face(t: TabTitles, i: u64) -> u8 {
+    if !t.is_borderless { ui.FACE_REGULAR } else if i == t.selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
+}
+/// The symbol is as bold as its title.
+priv fn TabTitles.symbol_weight(t: TabTitles, i: u64) -> u8 {
+    if !t.is_borderless { ui.SYMBOL_REGULAR } else if i == t.selected { ui.SYMBOL_SEMIBOLD } else { ui.SYMBOL_MEDIUM }
+}
+@budget(max_heap_allocs: 0)
+priv fn TabTitles.color(t: TabTitles, i: u64, p: Palette) -> ui.Color {
+    if t.is_borderless && i != t.selected && t.is_enabled { p.secondary } else { p.control_label(t.is_enabled) }
+}
+/// Where the symbol of title `i` begins without a track. Both together are in the middle of `r`.
+priv fn TabTitles.symbol_x<Msg>(t: TabTitles, mut v: ui.View<Msg>, g: Segment, r: ui.Rect, i: u64, p: Palette) -> f32 {
+    let text = v.measure_text(g.title, p.metrics.font(.Body, t.face(i)))
+    r.x + std.f32.round((r.w - t.symbol_width - text) / 2.0 * 2.0) / 2.0
+}
+
+/// The titles in a box that starts at `x`, `by` times as large around their middles.
+priv fn paint_tab_titles<Msg>(
+    mut v: ui.View<Msg>, items: [Segment], rects: [ui.Rect], t: TabTitles, x: f32, by: f32, p: Palette
+) {
+    for i in 0..items.len() {
+        let ink = t.color(i, p)
+        let font = ui.Font.aligned(p.size(.Body) * by, p.metrics.type.face(t.face(i)), .Center)
+        let r = rects[i]
+        // Its room grows as well, or it would be cut.
+        let more = r.w * (by - 1.0)
+        paint_line(mut v, items[i].title, r.x - x + t.symbol_width - more / 2.0, r.w - t.symbol_width + more, font, ink)
+    }
+}
+
+/// The lens starts at the title that was pressed and moves with the pointer, from the first title to the last.
+priv fn thumb_drag<Msg>(
+    mut v: ui.View<Msg>, hit_id: ui.Id, rects: [ui.Rect], at_ix: u64, u: ControlState
+) -> Option<TabDrag> {
+    if !u.is_enabled || !v.is_held(hit_id) { return .None }
+    let .Some(place) = v.place_of(hit_id) else { return .None }
+    let (px, _) = v.pointer_now()
+    let slide = v.dragged(hit_id, CLICK_SLOP / 2.0)
+    let x = px - place.rect.x
+    .Some(TabDrag {
+        from: tab_index_at(rects, x - slide), target: tab_index_at(rects, x), slide
+        left: rects[0].x, right: rects[rects.len() - 1].right()
+    })
+}
+
+/// Title `index` of the control `row`. Tab stops at the one with `is_tab_stop`.
+@derive(Copy) struct TabButton { row: ui.Id, index: u64, is_selected: bool, is_tab_stop: bool, is_enabled: bool }
+
+/// What the keyboard and VoiceOver step through. The pointer never gets here: `touch` lies over it.
+priv fn tab_button<Msg>(mut v: ui.View<Msg>, label: str, r: ui.Rect, round: f32, c: TabButton, move msg: Msg) {
+    let hold = v.style(ui.Style { pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } })
+    let clear = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), font: HIDDEN_FONT, pad: ui.Insets.zero()
+    })
+    v.col("segment-${c.index}", ui.Box { h: .Fill, style: hold }) { mut v =>
+        let ring = v.style(ui.Style { radius: round, focus_for: v.scope_id().child("face").child("choose") })
+        v.stack("face", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h), style: ring }) { mut v =>
+            v.button_box("choose", label, .Fill, .Fill, clear, move msg)
+            if !c.is_tab_stop { v.skip_tab() }
+            if c.is_enabled { v.walk_in(c.row) }
+            v.describe_role(.Radio)
+            v.describe(
+                (if c.is_selected { ui.CHECKED } else { 0 }) | (if c.is_enabled { 0 } else { ui.DISABLED }), ""
+            )
+        }
+    }
+}
+
+/// How wide `tabs` comes out, for the panel under it.
+pub fn tabs_width<Msg>(mut v: ui.View<Msg>, items: [Segment], s: Tabs, m: Metrics) -> f32 {
+    let (_, w) = tab_rects(mut v, items, s, m)
+    w
+}

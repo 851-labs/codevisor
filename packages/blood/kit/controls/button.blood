@@ -1,0 +1,202 @@
+/// Push buttons and symbol buttons.
+namespace kit
+
+/// `Ghost` has no fill until the pointer comes, and its title is quieter until then: AppKit's accessory bar button.
+@derive(Copy, Eq) pub enum ButtonRole { Plain, Primary, Destructive, Ghost }
+
+pub struct Button {
+    pub role: ButtonRole = .Plain
+    pub size: Size = .Regular
+    /// An SF Symbol before the title, or after it with `symbol_after`.
+    pub symbol: Symbol = .None
+    pub symbol_after: bool = false
+    /// 0 is as wide as the title needs, and as tall as the size.
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    /// What VoiceOver says when the title alone isn't clear: "Connect Work on This Mac".
+    pub accessibility_label: str = ""
+    /// What VoiceOver adds to the name.
+    pub help: str = ""
+    /// Its own type, for a main button larger than any size, such as "Get Started".
+    pub font: Option<ui.Font> = .None
+    /// At least this wide.
+    pub min_w: f32 = 0.0
+    /// At most this wide, if it isn't 0. A title that is too long gets an ellipsis, here and with `w`.
+    pub max_w: f32 = 0.0
+    pub state: ControlState = ControlState {}
+}
+
+/// The contrast of a main button's title while it is off. AppKit's has less, but here it still says what is to come.
+const MIN_DISABLED_TITLE_CONTRAST: f32 = 3.0
+
+/// Whether a main button that is off is gray, as AppKit's default button is. Other themes keep a faded color.
+@budget(max_heap_allocs: 0)
+priv fn is_gray_when_disabled(role: ButtonRole, enabled: bool, p: Palette) -> bool {
+    role is .Primary | .Destructive && !enabled && p.metrics.min_disabled_contrast <= 0.0
+}
+
+@budget(max_heap_allocs: 0)
+fn button_fill(role: ButtonRole, f: Interaction, press: f32, enabled: bool, p: Palette) -> ui.Color {
+    let quiet = if enabled {
+        p.shade_between(CONTROL_FILL, CONTROL_FILL_PRESSED, press)
+    } else { p.shade(CONTROL_FILL_DISABLED) }
+    if role is .Ghost { return if f.is_hovered || press > 0.01 { quiet } else { ui.Color.clear() } }
+    if role is .Plain || !f.is_window_active || is_gray_when_disabled(role, enabled, p) { return quiet }
+    let c = if role is .Primary { p.accent } else { p.red }
+    if enabled { p.pressed_fill(c, press) } else { disabled_accent(c) }
+}
+
+@budget(max_heap_allocs: 0)
+fn button_label_color(role: ButtonRole, f: Interaction, enabled: bool, p: Palette) -> ui.Color {
+    if is_gray_when_disabled(role, enabled, p) {
+        return p.with_min_contrast(
+            p.ink(1.0), p.shade(CONTROL_FILL_DISABLED), p.ink_alpha(DISABLED_LABEL), MIN_DISABLED_TITLE_CONTRAST
+        )
+    }
+    if role is .Primary | .Destructive && f.is_window_active {
+        let on = if role is .Primary { p.on_accent } else { p.on_red }
+        return if enabled { on } else { p.disabled_label(on, button_fill(role, f, 0.0, false, p), 0.15) }
+    }
+    if role is .Ghost && enabled && !f.is_hovered && !f.is_pressed { return p.secondary }
+    p.control_label(enabled)
+}
+
+priv fn Button.title_font(b: Button, m: Metrics) -> ui.Font { b.font ?? m.title_font(b.size) }
+
+/// How wide `button` comes out. `m` is the theme's, `p.m`.
+pub fn button_width<Msg>(mut v: ui.View<Msg>, label: str, b: Button, m: Metrics) -> f32 {
+    if b.w > 0.0 { return b.w }
+    let text = v.measure_text(label, b.title_font(m))
+    let w = std.num.max(b.min_w, half_up(text) + (m.paddings.of(b.size) * 2.0 + b.symbol_width(m)))
+    if b.max_w > 0.0 { std.num.min(w, b.max_w) } else { w }
+}
+/// The room for the symbol beside a title.
+@budget(max_heap_allocs: 0)
+priv fn Button.symbol_width(b: Button, m: Metrics) -> f32 {
+    if !b.symbol.is_none() { b.symbol.width(m.title_size(b.size)) + SYMBOL_GAP } else { 0.0 }
+}
+
+/// A capsule with a title, or with only a symbol: then give it a `w` and an `accessibility_label`.
+pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, b: Button, p: Palette, move msg: Msg) {
+    let h = if b.h > 0.0 { b.h } else if b.size is .Mini { p.height(.Mini) - 3.0 } else { p.height(b.size) }
+    let w = button_width(mut v, label, b, p.metrics)
+    let round = p.capsule_radius(h)
+    let id = hit_id(v.scope_id().child(key))
+    let f = interaction(mut v, id, b.state, p)
+    v.stack(
+        key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { radius: round, focus_for: id }) }
+    ) { mut v =>
+        let press = ui.clamp01(v.spring("press", bool_to_f32(f.is_pressed), p.scaled_motion(PRESS)))
+        let r = ui.Rect.new(0.0, 0.0, w, h)
+        fill_rounded(mut v, r, round, button_fill(b.role, f, press, b.state.is_enabled, p))
+        if !(b.role is .Ghost) { outline(mut v, r, round, p) }
+        preview_focus_ring(mut v, f, r, round, p)
+        let color = button_label_color(b.role, f, b.state.is_enabled, p)
+        let beside = b.symbol_width(p.metrics)
+        let lead = if b.symbol_after { 0.0 - beside } else { beside }
+        let pad = p.metrics.paddings.of(b.size)
+        let font = b.title_font(p.metrics)
+        // A set width may be a little tight: a title takes some of the room at the ends before it is shortened.
+        let room = std.num.max(w - pad * 2.0 - beside, 0.0)
+        let fits = v.measure_text(label, font) <= room + pad
+        let short: view str = if fits { label } else { truncate(mut v, label, font, room, .Middle) }
+        let text = v.measure_text(short, font)
+        // AppKit puts a centered title on the nearest pixel.
+        paint_line(mut v, short, std.f32.round(w - text + lead) / 2.0, text + 4.0, font, color)
+        let name: view str = if !b.accessibility_label.is_empty() { b.accessibility_label } else { label }
+        hit_area(mut v, name, b.state, move msg)
+        if !b.help.is_empty() && b.state.is_enabled { v.describe_help(name, b.help) }
+        if !b.symbol.is_none() {
+            let half = (beside - SYMBOL_GAP) / 2.0
+            draw_symbol(
+                mut v, "symbol", b.symbol,
+                if label.is_empty() { w / 2.0 } else if b.symbol_after { w - pad - half } else { pad + half },
+                p.metrics.title_size(b.size), 0, color
+            )
+        }
+    }
+}
+
+@derive(Copy) pub struct IconButton {
+    pub role: ButtonRole = .Plain
+    /// The circle's side.
+    pub side: f32 = 28.0
+    pub symbol_size: f32 = 13.0
+    /// One of the `ui.SYMBOL_*`. Small symbols look thin in the regular one.
+    pub symbol_weight: u8 = ui.SYMBOL_REGULAR
+    /// The corner's radius. 0 makes it round, or as round as the theme's buttons are.
+    pub radius: f32 = 0.0
+    /// A toggle that is on keeps its pressed fill.
+    pub is_on: bool = false
+    /// Opens a menu as it goes down. Answer `msg` with `Cmds.pull_down`.
+    pub opens_menu: bool = false
+    /// Tab stops here. Not for a button inside another control.
+    pub is_tab_stop: bool = true
+    pub state: ControlState = ControlState {}
+}
+
+/// A round button with an SF Symbol. `label` is what VoiceOver says.
+pub fn icon_button<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, label: str, symbol: Symbol, b: IconButton, p: Palette, move msg: Msg
+) {
+    let side = b.side
+    let round = if b.radius > 0.0 { std.num.min(b.radius, p.metrics.radii.max_capsule) } else { p.capsule_radius(side) }
+    let id = hit_id(v.scope_id().child(key))
+    let f = interaction(mut v, id, b.state, p)
+    v.stack(
+        key, ui.Box { w: .Fixed(side), h: .Fixed(side), style: v.style(ui.Style { radius: round, focus_for: id }) }
+    ) { mut v =>
+        let press = ui.clamp01(
+            v.spring("press", bool_to_f32(f.is_pressed || b.opens_menu && v.menu_open(id)), p.scaled_motion(PRESS))
+        )
+        let on = v.spring("on", bool_to_f32(b.is_on), p.scaled_motion(motion.SNAP))
+        let r = ui.Rect.new(0.0, 0.0, side, side)
+        fill_rounded(mut v, r, round, button_fill(b.role, f, press, b.state.is_enabled, p))
+        if !(b.role is .Ghost) { outline(mut v, r, round, p) }
+        if on > 0.0 { fill_rounded(mut v, r, round, p.shade(CONTROL_FILL).scale_alpha(on)) }
+        preview_focus_ring(mut v, f, r, round, p)
+        let asks = msg.clone()
+        hit_area(mut v, label, b.state, move msg)
+        if b.opens_menu && b.state.is_enabled { v.opens_menu(.PullDown, move asks) }
+        if !b.is_tab_stop { v.skip_tab() }
+        if b.is_on { v.describe(ui.CHECKED, "") }
+        let color = button_label_color(b.role, f, b.state.is_enabled, p)
+        draw_changing_symbol(mut v, "symbol", symbol, side / 2.0, b.symbol_size, b.symbol_weight, color)
+    }
+}
+
+/// Text that acts. It has a line under it while the pointer is there, at once, as on a web page.
+pub fn link<Msg>(mut v: ui.View<Msg>, key: str, label: str, u: ControlState, p: Palette, move msg: Msg) {
+    let font = p.font(.Body)
+    let h = p.line_height(.Body)
+    let w = std.f32.ceil(v.measure_text(label, font))
+    let id = hit_id(v.scope_id().child(key))
+    let f = interaction(mut v, id, u, p)
+    v.stack(
+        key, ui.Box {
+            w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { radius: p.clamped_radius(3.0), focus_for: id })
+        }
+    ) { mut v =>
+        let press = ui.clamp01(v.spring("press", bool_to_f32(f.is_pressed), p.scaled_motion(PRESS)))
+        let color = if !u.is_enabled { p.shade(DISABLED_LABEL) } else { p.link.with_alpha(1.0 - 0.4 * press) }
+        if f.is_hovered { fill_rounded(mut v, ui.Rect.new(0.0, h - 1.5, w, 1.0), 0.5, color) }
+        preview_focus_ring(mut v, f, ui.Rect.new(0.0, 0.0, w, h), p.clamped_radius(3.0), p)
+        paint_line(mut v, label, 0.0, w + 4.0, font, color)
+        hit_area(mut v, label, u, move msg)
+        v.describe_role(.Link)
+    }
+}
+
+/// A link that leaves the app: an arrow follows the words, and `to`, where it goes, is its help.
+pub fn web_link<Msg>(mut v: ui.View<Msg>, key: str, label: str, to: str, u: ControlState, p: Palette, move msg: Msg) {
+    v.row(key, ui.Box { w: .Hug, gap: SPACE_XXS, align: .Center }) { mut v =>
+        link(mut v, "link", label, u, p, move msg)
+        v.describe_help(label, to)
+        v.stack("arrow", ui.Box { w: .Fixed(12.0), h: .Fixed(16.0) }) { mut v =>
+            draw_symbol(mut v, "symbol", .ArrowUpRight, 6.0, 9.0, 0, if u.is_enabled { p.link } else {
+                p.shade(DISABLED_LABEL)
+            })
+        }
+        v.decorative()
+    }
+}

@@ -1,0 +1,327 @@
+/// Replays: a text file of moments and what happens at each, sent to the window as real events.
+/// One line is `SECONDS ACTION ...`; `#` starts a comment. Points are in the window, from the top left.
+///
+///     0.2 press Motion              click what VoiceOver calls "Motion", or a number of `./b drive tree` as #12
+///     0.5 move 400 300 | click 400 300 | down 400 300 | up 400 300
+///     0.6 rightclick 400 300
+///     0.8 glide 100 100 900 500 0.6    move the pointer for 0.6 s
+///     1.2 with cmd click 400 300    any of these with the pointer, and cmd, shift, opt or ctrl held
+///     1.4 hold cmd                  only the key goes down, or up again with `hold none`
+///     1.6 drag 300 200 600 200 0.4     the same with the button held
+///     2.2 wheel 0 -600 0.5             scroll as fingers on a trackpad do
+///     2.9 key cmd+shift+p | key escape
+///     3.0 type hello
+///     3.0 pick 2                    choose the second item of the open menu, or close it with 0
+///     3.0 choose /Projects/lamp     answer an open file dialog, only without a window; pick 0 cancels it
+///     3.2 settle                    wait until nothing moves, 3 s at most
+///     3.2 mark scroll               in the report of --bench, what follows is a part with this name
+///     3.2 shot after-press          capture the window; time stands still meanwhile
+///     3.3 size 900 600              resize the window, as far as it and the screen allow
+///     3.3 side press Accounts       any of these but quit, in the window beside the main one
+///     3.4 quit                      otherwise it quits half a second after the last line
+namespace dev_tools.script
+
+@derive(Eq) pub enum Action {
+    Event { kind: u32, mods: u32, a: i32, b: i32 }
+    /// Presses or lets go of what a screen reader calls `label`.
+    PressLabel { label: str, down: bool }
+    /// Chooses an item of the open menu by its number, or none for 0.
+    PickMenuItem { item: u32 }
+    /// Answers a file dialog.
+    ChooseFile { path: str }
+    Settle
+    Screenshot { name: str }
+    /// What follows counts as a part of its own in the report.
+    Mark { name: str }
+    ResizeWindow { w: u32, h: u32 }
+    Quit
+}
+@derive(Eq) pub struct Step { pub at_ms: u64, pub action: Action, pub is_side_window: bool = false }
+
+/// Events for a movement come at this distance, twice for each frame of a 120 Hz display.
+priv const MOVE_EVENT_INTERVAL_MS: u64 = 4
+
+/// A number that makes sense for a point, a distance or a time.
+priv fn number(word: str) -> f64 fails { std.Malformed } {
+    let x = std.num.parse_f64(word)?
+    if !(x >= -100000.0 && x <= 100000.0) { fail std.Malformed { at: 0 } }
+    x
+}
+/// Seconds from 0 to 600.
+priv fn seconds(word: str) -> f64 fails { std.Malformed } {
+    let x = number(word)?
+    if x < 0.0 || x > 600.0 { fail std.Malformed { at: 0 } }
+    x
+}
+/// How many events a movement of `length` seconds takes, at least one.
+priv fn events_in(length: f64) -> u64 {
+    let n = (length * 1000.0).to_u64() / MOVE_EVENT_INTERVAL_MS
+    if n == 0 { 1 } else { n }
+}
+priv fn fixed(points: f64) -> i32 { (points * 16.0).round().to_i32() }
+priv fn pointer(kind: u32, x: f64, y: f64) -> Action { .Event { kind, mods: 0, a: fixed(x), b: fixed(y) } }
+
+/// The host's code for a key's name.
+priv fn key_code(name: str) -> i32 fails { std.Malformed } {
+    match name {
+        "tab" => ui.engine.HOST_KEY_TAB, "enter" => ui.engine.HOST_KEY_ENTER, "escape" => ui.engine.HOST_KEY_ESCAPE
+        "space" => ui.engine.HOST_KEY_SPACE, "backspace" => ui.engine.HOST_KEY_BACKSPACE
+        "up" => ui.engine.HOST_KEY_UP, "down" => ui.engine.HOST_KEY_DOWN
+        "left" => ui.engine.HOST_KEY_LEFT, "right" => ui.engine.HOST_KEY_RIGHT
+        "delete" => ui.engine.HOST_KEY_DELETE, "home" => ui.engine.HOST_KEY_HOME, "end" => ui.engine.HOST_KEY_END
+        "pageup" => ui.engine.HOST_KEY_PAGE_UP, "pagedown" => ui.engine.HOST_KEY_PAGE_DOWN
+        _ => {
+            if name.len() > 1 && name.starts_with("f") {
+                let n = std.num.parse_u64(name[1..]) catch {
+                    std.Malformed { .. } | std.Overflow {} => fail std.Malformed { at: 0 }
+                }
+                if n < 1 || n > 12 { fail std.Malformed { at: 0 } }
+                return ui.engine.HOST_KEY_F1 + n.to_i32() - 1
+            }
+            if name.len() != 1 { fail std.Malformed { at: 0 } }
+            name.byte(0).to_i32()
+        }
+    }
+}
+
+/// The bit of a key that is held, or 0.
+priv fn modifier_bit(name: str) -> u32 {
+    match name { "cmd" => 1, "shift" => 2, "opt" => 4, "ctrl" => 8, _ => 0 }
+}
+priv fn modifier_bits(chord: str) -> u32 fails { std.Malformed } {
+    let mods: u32 = 0
+    for part in chord.split("+") {
+        if modifier_bit(part) == 0 { fail std.Malformed { at: 0 } }
+        mods |= modifier_bit(part)
+    }
+    mods
+}
+
+priv fn key(chord: str) -> Action fails { std.Malformed } {
+    let mods: u32 = 0
+    let code: i32 = 0
+    for part in chord.split("+") {
+        let bit = modifier_bit(part)
+        if bit != 0 { mods |= bit } else { code = key_code(part)? }
+    }
+    .Event { kind: ui.engine.EV_KEY, mods, a: code, b: 0 }
+}
+
+/// How far along an eased movement is at `t` from 0 to 1.
+priv fn eased(t: f64) -> f64 { t * t * (3.0 - 2.0 * t) }
+
+priv fn glide(mut out: Vec<Step>, at: u64, from_x: f64, from_y: f64, to_x: f64, to_y: f64, length: f64) {
+    let n = events_in(length)
+    for i in 1..n + 1 {
+        let t = eased(i.to_f64() / n.to_f64())
+        out.push(Step {
+            at_ms: at + i * MOVE_EVENT_INTERVAL_MS
+            action: pointer(ui.engine.EV_MOVE, std.f64.lerp(from_x, to_x, t), std.f64.lerp(from_y, to_y, t))
+        })
+    }
+}
+
+priv fn wheel(mut out: Vec<Step>, at: u64, dx: f64, dy: f64, length: f64) {
+    let n = events_in(length)
+    let sent_x: i32 = 0
+    let sent_y: i32 = 0
+    for i in 0..n + 1 {
+        let t = eased(i.to_f64() / n.to_f64())
+        let phase = if i == 0 {
+            ui.engine.WHEEL_PHASE_BEGAN
+        } else if i == n {
+            ui.engine.WHEEL_PHASE_ENDED
+        } else {
+            ui.engine.WHEEL_PHASE_CHANGED
+        }
+        let x = fixed(dx * t)
+        let y = fixed(dy * t)
+        out.push(Step {
+            at_ms: at + i * MOVE_EVENT_INTERVAL_MS
+            action: .Event {
+                kind: ui.engine.EV_SCROLL
+                mods: ui.engine.WHEEL_PRECISE | (phase << ui.engine.WHEEL_PHASE_SHIFT), a: x - sent_x, b: y - sent_y
+            }
+        })
+        sent_x = x
+        sent_y = y
+    }
+}
+
+/// The word after the time of a line, which says what happens.
+@derive(Copy, Eq) enum Verb {
+    Move, Down, Up, Click, RightClick, Glide, Drag, Wheel, Press, Key, Type, Pick, Choose, Settle
+    Shot, Mark, Size, Side, With, Hold, Quit
+}
+priv fn Verb.parse(word: str) -> Option<Verb> {
+    .Some(match word {
+        "move" => .Move, "down" => .Down, "up" => .Up, "click" => .Click, "rightclick" => .RightClick
+        "glide" => .Glide, "drag" => .Drag, "wheel" => .Wheel, "press" => .Press, "key" => .Key, "type" => .Type
+        "pick" => .Pick, "choose" => .Choose, "settle" => .Settle, "shot" => .Shot, "mark" => .Mark, "size" => .Size
+        "side" => .Side
+        "with" => .With, "hold" => .Hold, "quit" => .Quit
+        _ => return .None
+    })
+}
+/// What follows a verb on its line.
+@derive(Copy) enum ArgumentKind { Nothing, Words, Numbers(u64) }
+priv fn Verb.argument_kind(v: Verb) -> ArgumentKind {
+    match v {
+        .Move | .Down | .Up | .Click | .RightClick | .Size => .Numbers(2)
+        // The last number of these is how long they take.
+        .Glide | .Drag => .Numbers(5)
+        .Wheel => .Numbers(3)
+        .Pick => .Numbers(1)
+        .Press | .Key | .Type | .Choose | .Shot | .Mark | .Side | .With | .Hold => .Words
+        .Settle | .Quit => .Nothing
+    }
+}
+
+priv fn add_line(mut out: Vec<Step>, line: str) fails { std.Malformed } {
+    let words: Vec<str> = []
+    for w in move line.split(" ") { if !w.is_empty() { words.push(move w) } }
+    if words.len() < 2 { fail std.Malformed { at: 0 } }
+    let at = (seconds(words[0])? * 1000.0).round().to_u64()
+    let after = line[words[0].len()..line.len()].trim()
+    let rest = after[words[1].len()..after.len()].trim()
+    let verb = Verb.parse(words[1]) ?? fail std.Malformed { at: 0 }
+    let n: Vec<f64> = []
+    match verb.argument_kind() {
+        .Nothing => {}
+        .Words => if rest.is_empty() { fail std.Malformed { at: 0 } }
+        .Numbers(wanted) => {
+            if words.len() != wanted + 2 { fail std.Malformed { at: 0 } }
+            for i in 0..wanted { n.push(number(words[i + 2])?) }
+            if verb is .Glide | .Drag | .Wheel { let _ = seconds(words[wanted + 1])? }
+        }
+    }
+    match verb {
+        .Move => out.push(Step { at_ms: at, action: pointer(ui.engine.EV_MOVE, n[0], n[1]) })
+        .Down => out.push(Step { at_ms: at, action: pointer(ui.engine.EV_DOWN, n[0], n[1]) })
+        .Up => out.push(Step { at_ms: at, action: pointer(ui.engine.EV_UP, n[0], n[1]) })
+        .Click => {
+            out.push(Step { at_ms: at, action: pointer(ui.engine.EV_MOVE, n[0], n[1]) })
+            out.push(Step { at_ms: at + 16, action: pointer(ui.engine.EV_DOWN, n[0], n[1]) })
+            out.push(Step { at_ms: at + 80, action: pointer(ui.engine.EV_UP, n[0], n[1]) })
+        }
+        .RightClick => {
+            let right = 1 << ui.engine.BUTTON_SHIFT
+            out.push(Step { at_ms: at, action: pointer(ui.engine.EV_MOVE, n[0], n[1]) })
+            out.push(Step {
+                at_ms: at + 16, action: .Event { kind: ui.engine.EV_DOWN, mods: right, a: fixed(n[0]), b: fixed(n[1]) }
+            })
+            out.push(Step {
+                at_ms: at + 80
+                action: .Event { kind: ui.engine.EV_UP, mods: right, a: fixed(n[0]), b: fixed(n[1]) }
+            })
+        }
+        .Press => {
+            out.push(Step { at_ms: at, action: .PressLabel { label: rest.clone(), down: true } })
+            out.push(Step { at_ms: at + 64, action: .PressLabel { label: rest.clone(), down: false } })
+        }
+        .Glide => glide(mut out, at, n[0], n[1], n[2], n[3], n[4])
+        .Drag => {
+            out.push(Step { at_ms: at, action: pointer(ui.engine.EV_DOWN, n[0], n[1]) })
+            glide(mut out, at, n[0], n[1], n[2], n[3], n[4])
+            out.push(Step {
+                at_ms: at + (n[4] * 1000.0).to_u64() + MOVE_EVENT_INTERVAL_MS, action: pointer(
+                    ui.engine.EV_UP, n[2], n[3]
+                )
+            })
+        }
+        .Wheel => wheel(mut out, at, n[0], n[1], n[2])
+        .Key => out.push(Step { at_ms: at, action: key(rest)? })
+        .Type => {
+            let i: u64 = 0
+            for c in rest.chars() {
+                out.push(Step {
+                    at_ms: at + i * 30, action: .Event { kind: ui.engine.EV_TEXT, mods: 0, a: 0, b: c.to_i32() }
+                })
+                i += 1
+            }
+        }
+        .Pick => {
+            if n[0] < 0.0 { fail std.Malformed { at: 0 } }
+            out.push(Step { at_ms: at, action: .PickMenuItem { item: n[0].to_u32() } })
+        }
+        .Choose => out.push(Step { at_ms: at, action: .ChooseFile { path: rest } })
+        .Settle => out.push(Step { at_ms: at, action: .Settle })
+        .Shot => out.push(Step { at_ms: at, action: .Screenshot { name: rest } })
+        .Mark => out.push(Step { at_ms: at, action: .Mark { name: rest } })
+        .Size => {
+            if n[0] < 10.0 || n[1] < 10.0 { fail std.Malformed { at: 0 } }
+            out.push(Step { at_ms: at, action: .ResizeWindow { w: n[0].to_u32(), h: n[1].to_u32() } })
+        }
+        .Side => {
+            let from = out.len()
+            if Verb.parse(words[2]) is .Some(.Side) | .Some(.Mark) | .Some(.Quit) { fail std.Malformed { at: 0 } }
+            add_line(mut out, "${words[0]} $rest")?
+            for i in from..out.len() { out[i].is_side_window = true }
+        }
+        .With => {
+            let from = out.len()
+            let mods = modifier_bits(words[2])?
+            add_line(mut out, "${words[0]} ${rest[words[2].len()..].trim()}")?
+            for i in from..out.len() {
+                let .Event { kind, mods: own, a, b } = out[i].action else { fail std.Malformed { at: 0 } }
+                let at_pointer = kind is ui.engine.EV_MOVE | ui.engine.EV_DOWN | ui.engine.EV_UP | ui.engine.EV_SCROLL
+                if !at_pointer { fail std.Malformed { at: 0 } }
+                out[i].action = .Event { kind, mods: own | mods, a, b }
+            }
+        }
+        .Hold => out.push(Step {
+            at_ms: at
+            action: .Event {
+                kind: ui.engine.EV_MODS, mods: if rest == "none" { 0 } else { modifier_bits(rest)? }, a: 0, b: 0
+            }
+        })
+        .Quit => out.push(Step { at_ms: at, action: .Quit })
+    }
+}
+
+/// The steps of a script in the order they happen, or the number of the line that makes no sense.
+fn parse(text: str) -> Result<Vec<Step>, u64> {
+    let out: Vec<Step> = []
+    let number: u64 = 0
+    for raw in text.lines() {
+        number += 1
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        try { add_line(mut out, line)? } catch { std.Malformed { .. } => return .Err(number) }
+    }
+    // The sort is stable: lines of the same moment stay in order.
+    out.sort_by { a, b => a.at_ms.cmp(b.at_ms) }
+    .Ok(move out)
+}
+
+/// The steps of one line that has no time, because it starts now.
+fn parse_line(line: str) -> Option<Vec<Step>> {
+    let out: Vec<Step> = []
+    try { add_line(mut out, "0 ${line.trim()}")? } catch { std.Malformed { .. } => return .None }
+    // Nobody watches these letters come in.
+    let typed: u64 = 0
+    for s in mut out {
+        if s.action is .Event { kind, .. } && kind == ui.engine.EV_TEXT {
+            s.at_ms = typed / 4
+            typed += 1
+        }
+    }
+    .Some(move out)
+}
+
+/// What the bench does on a page that has no script of its own in the app's `bench` folder: hover, scroll,
+/// a drag and a few clicks over the whole page.
+pub const DEFAULT_BENCH_SCRIPT: str = """
+    0.0 glide 300 100 1100 700 1.0
+    1.0 glide 1100 700 300 700 0.8
+    1.9 move 700 400
+    2.0 wheel 0 -1200 1.0
+    3.1 wheel 0 1200 1.0
+    4.2 wheel 0 -3000 0.4
+    4.8 wheel 0 3000 0.4
+    5.4 click 700 200
+    5.8 click 700 400
+    6.2 click 700 600
+    6.6 drag 500 300 900 500 0.8
+    7.6 glide 900 500 100 200 0.5
+    """

@@ -1,0 +1,6 @@
+/// Composition: ./b help.
+Package {
+    name: "tools.help"
+    entry: "tools.help.main"
+    caps: [.Stdio]
+}

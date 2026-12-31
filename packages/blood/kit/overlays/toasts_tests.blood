@@ -1,0 +1,119 @@
+/// How toasts move, frame by frame.
+namespace kit.toasts_tests
+
+priv enum Msg { Toast(kit.ToastMsg), Show(str) }
+priv struct Page { toasts: kit.ToastState = kit.ToastState.new() }
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        v.stack("root", ui.Box { h: .Fill }) { mut v =>
+            kit.toast_layer(mut v, "toasts", s.toasts, kit.standard_palette(false)) { m => .Toast(m) }
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) { answer(mut s, msg.clone(), mut cmds) }
+}
+priv fn answer(mut s: Page, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Toast(m) => { let _ = s.toasts.on(m, mut cmds, { m => .Toast(m) }) }
+        .Show(text) => {
+            let t = kit.Toast { text: move text, is_persistent: true }
+            s.toasts.show(move t, mut cmds) { m => .Toast(m) }
+        }
+    }
+}
+priv fn page(names: Vec<str>) -> kit.testing.TestWindow<Page, Msg> {
+    let d = kit.testing.TestWindow.open(600.0, 400.0, Page {}, kit.testing.FRAME_120HZ_NS)
+    for name in names { d.send_msg(.Show(name.clone())) }
+    d.advance_ms(1500)
+    move d
+}
+/// The distance from one toast to the next at rest: its height with the space between two.
+priv const STEP: f32 = 20.0 + 14.0 * 2.0 + 8.0
+
+/// Watches `name` for a second. It never moves more than a small step in a frame. Gives its first and last place and
+/// the farthest it went up.
+priv fn watch(mut d: kit.testing.TestWindow<Page, Msg>, name: str) -> (f32, f32, f32) {
+    let first = d.rect_of(name).y
+    let (last, least) = (first, first)
+    for _ in 0..120 {
+        d.draw_frames(1)
+        let now = d.rect_of(name).y
+        assert (now - last).abs() < 6.0
+        last = now
+        least = std.num.min(least, now)
+    }
+    (first, last, least)
+}
+
+test "a new toast pushes the others up, and never lies on them" {
+    let d = page(["A", "B"])
+    let (a, b) = (d.rect_of("A"), d.rect_of("B"))
+    assert b.y - a.y == STEP
+    d.send_msg(.Show("C"))
+    let last = b.y
+    for _ in 0..120 {
+        d.draw_frames(1)
+        let now = d.rect_of("B").y
+        assert (now - last).abs() < 6.0
+        assert (now - d.rect_of("A").y - STEP).abs() < 0.6
+        if d.shows("C") { assert (d.rect_of("C").y - now - STEP).abs() < 0.6 }
+        last = now
+    }
+    assert last == b.y - STEP && d.rect_of("C").y == b.y
+}
+test "the ones above fall when one in the middle goes, and the one below stays" {
+    let d = page(["A", "B", "C"])
+    let (b, c) = (d.rect_of("B").y, d.rect_of("C").y)
+    d.send_msg(.Toast(.Close(2)))
+    let (from, to, _) = watch(mut d, "A")
+    assert (from - (b - STEP)).abs() < 1.0 && to == b
+    assert d.rect_of("C").y == c && !d.shows("B") && d.page.toasts.entries.len() == 2
+}
+test "a toast that comes while another falls turns it around without a jump" {
+    let d = page(["A", "B"])
+    d.send_msg(.Toast(.Close(2)))
+    d.draw_frames(12)
+    let last = d.rect_of("A").y
+    d.send_msg(.Show("C"))
+    for _ in 0..150 {
+        let now = d.rect_of("A").y
+        assert (now - last).abs() < 6.0
+        last = now
+        d.draw_frames(1)
+    }
+    assert last == d.rect_of("C").y - STEP
+}
+test "a hand takes a toast along, and it springs back or goes" {
+    let d = page(["A"])
+    let r = d.rect_of("A")
+    let y = r.y + 4.0
+    let pulls: [(f32, bool); 2] = [(30.0, true), (120.0, false)]
+    for (far, stays) in pulls {
+        d.send_input(.Down { x: r.x + 4.0, y })
+        for i in 1..11 { d.send_input(.Move { x: r.x + 4.0 + far * i.to_f32() / 10.0, y }) }
+        assert (d.rect_of("A").x - r.x - far).abs() < 1.0
+        d.send_input(.Up { x: r.x + 4.0 + far, y })
+        d.draw_frames(3)
+        // It goes on from where the swipe left it.
+        if !stays { assert !d.page.toasts.entries.is_empty() }
+        d.advance_ms(1200)
+        assert d.shows("A") == stays
+        if stays { assert d.rect_of("A").x == r.x }
+    }
+    assert d.page.toasts.entries.is_empty()
+}
+test "two fingers swipe a toast away" {
+    let d = page(["A"])
+    let r = d.rect_of("A")
+    let (x, y) = (r.x + 4.0, r.y + 4.0)
+    d.send_input(.Move { x, y })
+    for i in 0..8 {
+        let phase: ui.ScrollPhase = if i == 0 { .Began } else { .Changed }
+        d.send_input(.Wheel { x, y, dx: -12.0, dy: 0.0, phase, momentum_phase: .None, precise: true })
+    }
+    // The toast is no longer under the pointer, and goes on all the same.
+    assert (d.rect_of("A").x - r.x - 96.0).abs() < 1.0
+    d.send_input(.Wheel { x, y, dx: 0.0, dy: 0.0, phase: .Ended, momentum_phase: .None, precise: true })
+    d.advance_ms(1200)
+    assert !d.shows("A") && d.page.toasts.entries.is_empty()
+}

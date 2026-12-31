@@ -1,0 +1,79 @@
+/// What happens with the tabs and panes of a page.
+namespace client.pages
+
+pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    let out: Option<Out> = .None
+    match move m {
+        .TabBar(m) => {
+            match s.bar.on(mut s.drag, move m, mut cmds) {
+                .Some(.Select(id)) => if s.index_of(id) is .Some(i) { s.selected = i }
+                .Some(.Close(id)) => if s.index_of(id) is .Some(i) { out = s.close_tab(i) }
+                .Some(.Move { id, to }) => if s.index_of(id) is .Some(from) { s.move_tab(from, to) }
+                // A menu for tabs comes with renaming them.
+                .Some(.Menu(_)) | .None => {}
+            }
+        }
+        .Drag(m) => s.drag.on(move m, mut cmds)
+        .Panes(m) => out = s.on_panes(m, mut cmds)
+        .Content { pane, msg } => s.on_content(pane, move msg)
+    }
+    s.refresh_strip()
+    out
+}
+priv fn State.index_of(s: State, id: str) -> Option<u64> { s.tabs.find_index({ t => t.id.text == id }) }
+
+/// The new pane is empty until the person says what it becomes.
+priv fn State.on_panes(mut s: State, m: kit.dock.Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    let i = s.selected
+    match s.tabs[i].panes.on(m, mut cmds) {
+        .Some(.Opened(pane)) => s.tabs[i].leaves.push(
+            Leaf { pane, title: NEW_TAB_TITLE.clone(), content: client.contents.State.new(.Empty) }
+        )
+        .Some(.Closed(pane)) => s.tabs[i].leaves.retain { l => l.pane != pane }
+        .Some(.CloseLast(_)) => return s.close_tab(i)
+        .Some(.Focused(_)) | .None => {}
+    }
+    .None
+}
+/// Every tab numbers its panes by itself, and only the one that shows sends messages.
+priv fn State.on_content(mut s: State, pane: kit.dock.PaneId, move m: client.contents.Msg) {
+    let i = s.selected
+    let j = s.tabs[i].leaves.find_index({ l => l.pane == pane }) ?? return
+    if s.tabs[i].leaves[j].content.on(move m) is .Some(.Becomes { title, .. }) { s.tabs[i].leaves[j].title = title }
+}
+/// The tab after it is selected when it was the one that showed, or else the one before.
+priv fn State.close_tab(mut s: State, i: u64) -> Option<Out> {
+    if s.tabs.len() == 1 { return .Some(.ClosedLast) }
+    let id = s.tabs[i].id.clone()
+    s.tabs.retain { t => t.id != id }
+    if s.selected > i || s.selected == s.tabs.len() { s.selected -= 1 }
+    .None
+}
+priv fn State.move_tab(mut s: State, from: u64, to: u64) {
+    let shown = s.tabs[s.selected].id.text.clone()
+    kit.reorder.move_item(mut s.tabs, from, to)
+    s.selected = s.index_of(shown) ?? 0
+}
+
+pub fn State.run(mut s: State, a: Action, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    let count = s.tabs.len()
+    match a {
+        .SplitRight => s.command(.Split(.Right), mut cmds), .SplitDown => s.command(.Split(.Bottom), mut cmds)
+        .NextPane => s.command(.Next, mut cmds), .PreviousPane => s.command(.Previous, mut cmds)
+        .Close => s.command(.Close, mut cmds)
+        .NewTab => {
+            s.open_tab()
+            s.refresh_strip()
+            .None
+        }
+        .NextTab => s.select((s.selected + 1) % count), .PreviousTab => s.select((s.selected + count - 1) % count)
+    }
+}
+priv fn State.command(mut s: State, c: kit.dock.PaneCommand, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    s.on(.Panes(.Command(c)), mut cmds)
+}
+priv fn State.select(mut s: State, i: u64) -> Option<Out> {
+    s.selected = i
+    s.refresh_strip()
+    .None
+}

@@ -1,0 +1,437 @@
+/// The app's loop over its windows. Every window is an equal: it has a surface, a scene, focus, menus and
+/// accessibility of its own, and the app's state says which there are. A small take on Blood's own
+/// `ui.app.Runner`, with the same names.
+///
+///     let r = ui.app.Runner.new<WinId, Msg>()
+///     while r.next(mut state, windows, draw, on, turn) {}
+///     r.close()
+///
+/// Closing a window sends its message, and the window goes once the state stops asking for it. Asking again
+/// opens it where it was. The app ends when it asks for no window, on ⌘Q, and on `Cmds.quit` from any window.
+/// With `Shell.on_quit` it is asked first.
+namespace ui.app
+
+/// How a window opens and what it may do.
+pub struct WindowSpec {
+    size: ui.Size
+    least: ui.Size
+    look: ui.Appearance = .System
+    /// Windows of one kind open where the last one was.
+    kind: str
+    /// It can't be minimized or become a tab, like Settings.
+    auxiliary: bool = false
+    /// Command chords that it answers itself, although the menu bar has items with the same keys.
+    own_keys: Vec<ui.KeyChord> = []
+    faces: Vec<ui.WindowFace> = []
+}
+
+struct Wanted<WinId, Msg> {
+    id: WinId
+    title: str
+    spec: WindowSpec
+    closes: Msg
+    opens: Option<Msg> = .None
+    keyed: Option<Msg> = .None
+    raised: u64 = 0
+    revision: Option<u64> = .None
+}
+
+/// The windows that the state asks for. The app fills it before every turn.
+pub struct Shell<WinId, Msg> {
+    priv wanted: Vec<Wanted<WinId, Msg>> = []
+    priv quits: Option<Msg> = .None
+    priv deciding: bool = false
+}
+
+/// Asks for a window. The person closing it sends `closes`.
+pub fn Shell.window<WinId: std.Copy, Msg>(
+    mut sh: Shell<WinId, Msg>, id: WinId, title: str, move spec: WindowSpec, move closes: Msg
+) {
+    sh.wanted.push(Wanted<WinId, Msg> { id, title: title.clone(), spec: move spec, closes: move closes })
+}
+/// The window just asked for gets `msg` before its first frame.
+pub fn Shell.on_open<WinId, Msg>(mut sh: Shell<WinId, Msg>, move msg: Msg) {
+    let n = sh.wanted.len()
+    if n > 0 { sh.wanted[n - 1].opens = .Some(move msg) }
+}
+/// It gets `msg` when it becomes the window with the keyboard.
+pub fn Shell.on_key<WinId, Msg>(mut sh: Shell<WinId, Msg>, move msg: Msg) {
+    let n = sh.wanted.len()
+    if n > 0 { sh.wanted[n - 1].keyed = .Some(move msg) }
+}
+/// It comes to the front whenever `count` changes.
+pub fn Shell.raised<WinId, Msg>(mut sh: Shell<WinId, Msg>, count: u64) {
+    let n = sh.wanted.len()
+    if n > 0 { sh.wanted[n - 1].raised = count }
+}
+/// It shows nothing of the state that changes without `revision`. Other windows draw again after every
+/// message that one beside them got.
+pub fn Shell.shows<WinId, Msg>(mut sh: Shell<WinId, Msg>, revision: u64) {
+    let n = sh.wanted.len()
+    if n > 0 { sh.wanted[n - 1].revision = .Some(revision) }
+}
+
+/// ⌘Q, the Dock and logging out send `msg` instead of ending the app, to the window in front. The app answers with
+/// `Cmds.quit`, now or later. While it has yet to decide, `deciding` is true and macOS waits. Once it is false without
+/// a `Cmds.quit`, the app goes on and logging out stops.
+pub fn Shell.on_quit<WinId, Msg>(mut sh: Shell<WinId, Msg>, move msg: Msg, deciding: bool) {
+    sh.quits = .Some(move msg)
+    sh.deciding = deciding
+}
+
+struct Open<WinId, Msg> {
+    id: WinId
+    sh: ui.Window
+    scene: ui.Scene<Msg>
+    drv: Option<ui.engine.RunDriver> = .None
+    title: str
+    look: ui.Appearance
+    closes: Msg
+    opens: Option<Msg>
+    keyed: Option<Msg>
+    raised: u64
+    revision: Option<u64>
+    /// On screen. A new window is drawn first.
+    shown: bool = false
+    timed: bool = false
+    wait_ms: u64 = 0
+    /// Messages that it got in this turn.
+    heard: u64 = 0
+}
+
+/// The menu bar, which all windows share. A command goes to the window with the keyboard.
+struct Bar<Msg> { token: u32, wire: std.bytes.Bytes, offer: ui.engine.Offer<Msg> }
+
+pub struct Runner<WinId, Msg> {
+    priv open: Vec<Open<WinId, Msg>> = []
+    priv bar: Option<Bar<Msg>> = .None
+    priv key: Option<WinId> = .None
+    priv pool: ui.LiveRelayoutPool
+    /// Its windows have no screen, and this many pixels for a point.
+    priv headless: Option<ui.BackingScale> = .None
+    priv quit: bool = false
+    /// What a quit sends, and whether one waits for the app's answer.
+    priv quits: Option<Msg> = .None
+    priv asked: bool = false
+    /// Something changed that the windows have yet to show, so the next turn comes at once.
+    priv hurry: bool = true
+    priv rested: u64 = 0
+    priv woken: u64 = 0
+}
+
+pub fn Runner.new<WinId, Msg>() -> Runner<WinId, Msg> { Runner<WinId, Msg> { pool: ui.LiveRelayoutPool.empty() } }
+/// For tests and pictures: its windows have no screen, and it never waits.
+pub fn Runner.headless<WinId, Msg>(scale: ui.BackingScale = .Retina2x) -> Runner<WinId, Msg> {
+    Runner<WinId, Msg> { pool: ui.LiveRelayoutPool.empty(), headless: .Some(scale) }
+}
+
+priv fn Runner.at<WinId: std.Eq, Msg>(r: Runner<WinId, Msg>, id: WinId) -> Option<u64> {
+    r.open.find_index({ w => w.id == id })
+}
+
+pub fn Runner.count<WinId, Msg>(r: Runner<WinId, Msg>) -> u64 { r.open.len() }
+pub fn Runner.is_open<WinId: std.Eq, Msg>(r: Runner<WinId, Msg>, id: WinId) -> bool { r.at(id) is .Some(_) }
+/// The scene of an open window, for tests.
+pub fn Runner.scene<WinId: std.Eq, Msg>(r: Runner<WinId, Msg>, id: WinId) -> Option<view ui.Scene<Msg>> {
+    let .Some(i) = r.at(id) else { return .None }
+    .Some(r.open[i].scene)
+}
+/// Its host, or 0.
+pub fn Runner.host<WinId: std.Eq, Msg>(r: Runner<WinId, Msg>, id: WinId) -> u64 {
+    if r.at(id) is .Some(i) { r.open[i].sh.host_handle() } else { 0 }
+}
+
+/// Goes on with a window that is already on screen, for hot reload.
+pub fn Runner.adopt<WinId: std.Copy, Msg>(
+    mut r: Runner<WinId, Msg>, id: WinId, move sh: ui.Window, size: ui.Size, look: ui.Appearance, move closes: Msg
+) {
+    r.open.push(Open<WinId, Msg> {
+        id, sh: move sh, scene: ui.Scene.new<Msg>(size.w, size.h), title: "", look, closes: move closes
+        opens: .None, keyed: .None, raised: 0, revision: .None, shown: true
+    })
+}
+/// Takes a window out without closing it, for hot reload.
+pub fn Runner.take<WinId: std.Eq, Msg>(mut r: Runner<WinId, Msg>, id: WinId) -> Option<ui.Window> {
+    let .Some(i) = r.at(id) else { return .None }
+    let w = r.open.remove(i) catch { std.NotFound {} => return .None }
+    let Open { sh, .. } = move w
+    .Some(move sh)
+}
+/// Closes what is still open.
+pub fn Runner.close<WinId, Msg>(mut r: Runner<WinId, Msg>) needs { ui.WindowHost } {
+    for i in 0..r.open.len() { r.open[i].sh.close() }
+    r.open.clear()
+    r.pool.close()
+}
+
+/// Opens, closes, names and raises windows until they are what the state asks for.
+priv fn Runner.settle<WinId: std.Eq + std.Copy, Msg: std.Clone>(
+    mut r: Runner<WinId, Msg>, move shell: Shell<WinId, Msg>
+) needs { ui.WindowHost } {
+    let Shell { wanted, quits, deciding } = move shell
+    let going = r.open.any({ w => w.scene.quit })
+    if r.asked && !deciding && !going {
+        r.asked = false
+        let _ = ui.WindowHost.refuse_quit()
+    }
+    r.quits = move quits
+    let i: u64 = 0
+    while i < r.open.len() {
+        if wanted.any({ w => w.id == r.open[i].id }) { i += 1; continue }
+        r.open[i].sh.close()
+        let _ = r.open.remove(i) catch { std.NotFound {} => break }
+        r.hurry = true
+    }
+    for want in move wanted {
+        let Wanted { id, title, spec, closes, opens, keyed, raised, revision } = move want
+        let at = match r.at(id) {
+            .Some(at) => at
+            .None => {
+                r.open_window(id, title, spec, closes.clone(), move opens, raised, revision)
+                r.hurry = true
+                continue
+            }
+        }
+        r.open[at].closes = move closes
+        r.open[at].keyed = move keyed
+        if r.open[at].title != title {
+            let _ = r.open[at].sh.set_title(title)
+            r.open[at].title = move title
+        }
+        if r.open[at].look != spec.look {
+            let _ = r.open[at].sh.set_appearance(spec.look)
+            r.open[at].look = spec.look
+        }
+        if r.open[at].raised != raised {
+            r.open[at].raised = raised
+            if r.open[at].shown { r.open[at].sh.set_visible(true) }
+        }
+        if r.open[at].revision != revision {
+            r.open[at].revision = revision
+            r.open[at].scene.invalidate()
+            r.hurry = true
+        }
+    }
+}
+
+priv fn Runner.open_window<WinId: std.Copy, Msg: std.Clone>(
+    mut r: Runner<WinId, Msg>, id: WinId, title: str, spec: WindowSpec, move closes: Msg,
+    move opens: Option<Msg>, raised: u64, revision: Option<u64>
+) needs { ui.WindowHost } {
+    let mode: ui.SurfaceMode = if r.headless is .Some(scale) { .Headless { scale } } else {
+        .Standard {
+            start_hidden: true, unified_toolbar: true, auxiliary: spec.auxiliary
+            min_w_pt: spec.least.w, min_h_pt: spec.least.h
+        }
+    }
+    let sh = ui.Window.open(spec.size.w, spec.size.h, title, if spec.look is .Light { .Light } else { .Dark }, mode)
+    let size = spec.size
+    if sh.is_open() { for f in spec.faces { let _ = sh.font(f.face, f.spec, f.weight) } }
+    if r.headless is .None && sh.is_open() {
+        let _ = sh.set_appearance(spec.look)
+        size = sh.settle_place(spec.kind, spec.size, spec.least)
+        let _ = sh.set_own_keys(spec.own_keys)
+    }
+    let w = Open<WinId, Msg> {
+        id, sh: move sh, scene: ui.Scene.new<Msg>(size.w, size.h), title: title.clone(), look: spec.look
+        closes: move closes, opens: move opens, keyed: .None, raised, revision
+    }
+    if r.bar is .Some(b) { w.scene.menus.take_bar(b.token, b.wire, b.offer) }
+    r.open.push(move w)
+}
+
+/// Gives every window the menu bar that one of them set last.
+priv fn Runner.share_bar<WinId, Msg: std.Clone>(mut r: Runner<WinId, Msg>, from: u64) {
+    let token = r.open[from].scene.menus.bar_token
+    if token == 0 || r.bar is .Some(b) && b.token == token { return }
+    let bar = match r.open[from].scene.menus.bar {
+        .Some(offer) => Bar<Msg> { token, wire: r.open[from].scene.menus.bar_wire.clone(), offer: offer.copied() }
+        .None => return
+    }
+    for i in 0..r.open.len() { if i != from { r.open[i].scene.menus.take_bar(token, bar.wire, bar.offer) } }
+    r.bar = .Some(move bar)
+}
+
+/// The window that has the keyboard now, if another one had it before.
+priv fn Runner.new_key<WinId: std.Eq + std.Copy, Msg>(mut r: Runner<WinId, Msg>) -> Option<u64> {
+    let last: Option<u64> = .None
+    for i in 0..r.open.len() {
+        if !r.open[i].shown || !r.open[i].scene.slab.v.look.key { continue }
+        if r.key is .Some(k) && k == r.open[i].id { return .None }
+        last = .Some(i)
+    }
+    if last is .Some(i) { r.key = .Some(r.open[i].id) }
+    last
+}
+
+/// Lets macOS go on until something happens or a window has to draw. All windows are parked meanwhile, so
+/// that the one being resized can follow its edge from inside the system's own loop.
+priv fn Runner.rest<WinId, Msg>(mut r: Runner<WinId, Msg>) needs { ui.WindowHost } {
+    let wait: u64 = if r.hurry { 0 } else { LONGEST_REST_MS }
+    for i in 0..r.open.len() {
+        ui.engine.run_errands(r.open[i].sh.host_handle(), mut r.open[i].scene)
+        if !r.hurry { wait = std.num.min(wait, ui.engine.rest_ms(r.open[i].sh, r.open[i].scene, r.open[i].wait_ms)) }
+    }
+    r.hurry = false
+    if r.headless is .Some(_) { return }
+    let host = r.open[0].sh.host_handle()
+    let parked: Vec<u64> = []
+    for i in 0..r.open.len() {
+        if r.pool.park(mut r.open[i].sh, mut r.open[i].scene, true, r.open.len()) { parked.push(i) }
+    }
+    r.rested = ui.WindowHost.now_ns()
+    ui.engine.pump_host(host, wait, r.pool.box_id())
+    r.woken = ui.WindowHost.now_ns()
+    for k in 0..parked.len() {
+        let i = parked[parked.len() - 1 - k]
+        r.pool.unpark_last(mut r.open[i].sh, mut r.open[i].scene)
+    }
+}
+const LONGEST_REST_MS: u64 = 60_000
+
+/// One turn: opens and closes windows, waits for something to happen, and lets each window answer its events
+/// and draw. After each window's frame `turn` says whether to time its next one, and how many milliseconds
+/// the app may sleep. Gives whether the app goes on. If it doesn't, call `close`.
+@inline
+pub fn Runner.next<WinId: std.Eq + std.Copy + std.Storable, S: std.Storable, Msg: std.Clone + std.Storable>(
+    mut r: Runner<WinId, Msg>,
+    mut state: S,
+    shell: |S, mut Shell<WinId, Msg>| -> () from { shell },
+    draw: |WinId, S, mut ui.View<Msg>| -> () from { draw },
+    on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { r, on },
+    turn: |mut S, WinId, mut ui.Window, mut ui.Scene<Msg>, move ui.Turn| -> (bool, u64) from {},
+) -> bool needs { ui.WindowHost, ui.ProbeHost } {
+    if r.quit { return false }
+    let wanted = Shell<WinId, Msg> {}
+    shell(state, mut wanted)
+    r.settle(move wanted)
+    if r.open.is_empty() { return false }
+    r.rest()
+    let key = r.new_key()
+    let said: u64 = 0
+    for i in 0..r.open.len() {
+        // The host had no room for it.
+        if !r.open[i].sh.is_open() { r.quit = true; return false }
+        let id = r.open[i].id
+        r.open[i].scene.woken_ns = ui.WindowHost.now_ns()
+        let frames = if r.open[i].timed { ui.ProbeHost.count() } else { 0 }
+        let drv = ui.engine.RunDriver.idle()
+        let pump: ui.engine.Pump<Msg> = .Draw
+        // The app's own word for the window, before anything that happened in it.
+        let news = r.open[i].opens.clone()
+        r.open[i].opens = .None
+        if news is .None && key == .Some(i) { news = r.open[i].keyed.clone() }
+        let starts = true
+        r.open[i].heard = 0
+        let done = false
+        defer { if !done { drv.abort(mut r.open[i].scene) } }
+        loop {
+            if starts {
+                let first = move news
+                news = .None
+                if move first is .Some(m) { pump = .On { msg: move m } } else {
+                    starts = false
+                    let (d, p) = match std.mem.replace(mut r.open[i].drv, .None) {
+                        .Some(d) => {
+                            let d = move d
+                            d.rested = r.rested
+                            d.woken = r.woken
+                            ui.engine.RunDriver.after_draw(move d, mut r.open[i].sh, mut r.open[i].scene, 0)
+                        }
+                        .None => ui.engine.RunDriver.begin_side(mut r.open[i].sh, mut r.open[i].scene)
+                    }
+                    drv = move d
+                    pump = move p
+                }
+            }
+            match move pump {
+                .Done => {
+                    // The person closes one window. ⌘Q and `Cmds.quit` end them all.
+                    if r.open[i].scene.quit || drv.ended_by is .App && r.quits is .None { r.quit = true; break }
+                    if drv.ended_by is .App {
+                        drv.ended_by = .Nothing
+                        r.hurry = true
+                        // Every window hears of it, and one of them asks.
+                        if r.asked || !r.asks(i) { break }
+                        r.asked = true
+                        if r.quits.clone() is .Some(m) { pump = .On { msg: move m }; continue }
+                        break
+                    }
+                    if drv.ended_by is .Window {
+                        drv.ended_by = .Nothing
+                        pump = .On { msg: r.open[i].closes.clone() }
+                    } else { break }
+                }
+                .Draw => {
+                    if starts || drv.is_over() {
+                        // No event carries this message, so what it was answered with runs here.
+                        let next = ui.pop_next_send(mut r.open[i].scene, 0)
+                        if r.open[i].scene.quit { r.quit = true; break }
+                        if starts {
+                            news = move next
+                            pump = .Draw
+                            continue
+                        }
+                        let .Some(m) = move next else { break }
+                        pump = .On { msg: move m }
+                        continue
+                    }
+                    if drv.at_turn() {
+                        // The frame before it may have taken long.
+                        r.open[i].scene.woken_ns = ui.WindowHost.now_ns()
+                        let t = if drv.timed { ui.turn_of(drv, r.open[i].scene, frames) } else { ui.Turn {} }
+                        let (timed, wait) = turn(mut state, id, mut r.open[i].sh, mut r.open[i].scene, move t)
+                        if timed != drv.timed { ui.ProbeHost.enable(if timed { 1 } else { 0 }) }
+                        drv.timed = timed
+                        r.open[i].timed = timed
+                        r.open[i].wait_ms = wait
+                        r.open[i].drv = .Some(std.mem.replace(mut drv, ui.engine.RunDriver.idle()))
+                        break
+                    }
+                    draw(id, state, mut r.open[i].scene.draft)
+                    let (d, p) = ui.engine.RunDriver.after_draw(move drv, mut r.open[i].sh, mut r.open[i].scene, 0)
+                    drv = move d
+                    pump = move p
+                }
+                .On { msg } => {
+                    let sink = ui.dispatch_prepare(mut r.open[i].scene)
+                    let sink2 = on(mut state, move msg, move sink)
+                    ui.dispatch_enqueue(mut r.open[i].scene, move sink2)
+                    r.open[i].heard += 1
+                    pump = drv.after_on(mut r.open[i].scene)
+                }
+            }
+        }
+        done = true
+        said += r.open[i].heard
+        if r.quit { return false }
+        r.share_bar(i)
+        r.show(i)
+    }
+    if said > 0 { r.spread(said) }
+    true
+}
+
+/// Whether window `i` is the one that hears of a quit: the last one with the keyboard, or the first.
+priv fn Runner.asks<WinId: std.Eq, Msg>(r: Runner<WinId, Msg>, i: u64) -> bool {
+    let at: u64 = if r.key is .Some(k) { r.at(k) ?? 0 } else { 0 }
+    i == at
+}
+
+/// Puts a new window on screen once its second frame, which has what the first one asked for, is ready.
+priv fn Runner.show<WinId, Msg>(mut r: Runner<WinId, Msg>, i: u64) needs { ui.WindowHost } {
+    if r.open[i].shown { return }
+    r.hurry = true
+    if r.open[i].scene.frames < 2 { r.open[i].scene.invalidate(); return }
+    r.open[i].sh.set_visible(true)
+    r.open[i].shown = true
+}
+
+/// What one window heard may show in the others.
+priv fn Runner.spread<WinId, Msg>(mut r: Runner<WinId, Msg>, said: u64) {
+    for i in 0..r.open.len() {
+        if r.open[i].heard == said || r.open[i].revision is .Some(_) { continue }
+        r.open[i].scene.invalidate()
+        r.hurry = true
+    }
+}

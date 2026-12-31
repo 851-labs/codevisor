@@ -1,0 +1,206 @@
+/// `./b drive film`: what the window draws, as a film, and as a sheet of its frames for whoever can't watch one.
+///
+/// While it runs, every clock of the app goes on by one frame of the film in each turn, as in `./b pictures`. So the
+/// film is smooth however busy the computer is, and no frame is missing. What comes from outside, such as words from a
+/// server, still comes in real time: a turn never takes less than its frame lasts.
+namespace dev_tools.film
+
+/// Writes the film. Each platform has its own: film.m on the Mac.
+pub extern service Encoder {
+    /// A film of `w` by `h` pixels, both even, with `rate` frames a second. It takes the place of the file.
+    fn open(path: [u8], w: u64, h: u64, rate: u64) -> u64 = "dev_tools_film_open"
+    /// What the window shows from frame number `frame` on, as 0xRRGGBB in rows of `w`.
+    fn add(pixels: [u32], w: u64, frame: u64) -> u64 = "dev_tools_film_add"
+    /// The film ends with frame number `end`.
+    fn close(end: u64) -> u64 = "dev_tools_film_close"
+}
+priv const FINE: u64 = 0
+priv const NO_ENCODER: u64 = 1
+priv const NO_FILE: u64 = 2
+
+/// Frames in a second.
+const RATE: u64 = 60
+priv const FRAME_NS: u64 = 1_000_000_000 / RATE
+/// A film that everybody forgot stops growing after a minute.
+priv const MAX_FRAMES: u64 = 60 * RATE
+
+@derive(Eq, Show) pub enum FilmError { NoEncoder, NoFile { path: str }, NothingDrawn, EncoderFailed }
+fn FilmError.message(e: FilmError) -> str {
+    match e {
+        .NoEncoder => "this computer can't write films"
+        .NoFile { path } => "can't write a film to $path"
+        .NothingDrawn => "the window has drawn nothing yet"
+        .EncoderFailed => "the encoder gave up, so the film isn't whole"
+    }
+}
+priv fn check(answer: u64, path: str) fails { FilmError } {
+    match answer {
+        FINE => {}
+        NO_ENCODER => fail FilmError.NoEncoder
+        NO_FILE => fail FilmError.NoFile { path: path.clone() }
+        _ => fail FilmError.EncoderFailed
+    }
+}
+
+pub enum Film { Off, On(Recording) }
+fn Film.is_on(f: Film) -> bool { f is .On(_) }
+
+struct Recording {
+    path: str
+    /// What the app's clocks show, and when the last turn began by the clock on the wall.
+    priv clock_ns: u64
+    priv turn_began_ns: u64
+    /// The number of the frame that comes next, and after which one the film is to end.
+    priv next: u64 = 0
+    ends_after: Option<u64> = .None
+    /// How many frames the window had drawn when the last one was taken.
+    priv drawn: u64
+    priv sheet: Sheet = Sheet {}
+    priv failure: Option<FilmError> = .None
+}
+fn Recording.is_over(r: Recording) -> bool { r.ends_after is .Some(n) && r.next >= n }
+/// The film goes on for this long, and then `is_over` says so.
+fn Recording.end_after(mut r: Recording, seconds: f64) {
+    r.ends_after = .Some(std.num.min(r.next + (seconds * RATE.to_f64()).round().to_u64(), MAX_FRAMES))
+}
+
+/// Starts with what the window shows now.
+fn start(path: str, host: u64, dark: bool) -> Recording
+    needs { ui.WindowHost, ui.ProbeHost, Encoder, std.sys.Clock } fails { FilmError } {
+    let first = dev_tools.pictures.read_window(host, .None, dark)
+    if first.pixels.is_empty() { fail FilmError.NothingDrawn }
+    check(Encoder.open(path, first.w / 2 * 2, first.h / 2 * 2, RATE), path)?
+    ui.ProbeHost.enable(1)
+    let clock_ns = ui.ProbeHost.clock()
+    let r = Recording {
+        path: path.clone(), clock_ns, turn_began_ns: std.sys.Clock.now(), drawn: ui.ProbeHost.count()
+    }
+    r.take(move first)
+    r.go_on(host)
+    r
+}
+/// After each turn of the app: takes what it drew, and lets one frame of time go by.
+fn Recording.run_turn(mut r: Recording, host: u64, dark: bool)
+    needs { ui.WindowHost, ui.ProbeHost, Encoder, std.sys.Clock } {
+    let drawn = ui.ProbeHost.count()
+    if drawn != r.drawn {
+        r.drawn = drawn
+        r.take(dev_tools.pictures.read_window(host, .None, dark))
+    }
+    r.go_on(host)
+}
+priv fn Recording.take(mut r: Recording, move p: dev_tools.png.Image) needs { Encoder } {
+    if r.next >= MAX_FRAMES || r.failure is .Some(_) || p.pixels.is_empty() { return }
+    r.failure = (try check(Encoder.add(p.pixels, p.w, r.next), r.path)).err()
+    r.sheet.add(r.next, move p)
+}
+priv fn Recording.go_on(mut r: Recording, host: u64) needs { ui.WindowHost, ui.ProbeHost, std.sys.Clock } {
+    let took = std.sys.Clock.now() - r.turn_began_ns
+    if took < FRAME_NS { std.sys.Clock.sleep(std.time.nanos(FRAME_NS - took)) }
+    r.turn_began_ns = std.sys.Clock.now()
+    r.next += 1
+    r.clock_ns += FRAME_NS
+    ui.ProbeHost.stop_clock(r.clock_ns)
+    let _ = ui.WindowHost.post_event(host, ui.engine.EV_TICK.to_u64(), 0, 0, 0)
+}
+/// Lets the clocks go on, and gives the sheet with what there is to say about the film. The app has yet to be told
+/// that it missed the time since `clock_ns`.
+fn Recording.finish(move r: Recording) -> Finished needs { ui.ProbeHost, Encoder } fails { FilmError } {
+    ui.ProbeHost.stop_clock(0)
+    let end = std.num.min(r.next, MAX_FRAMES)
+    // Many players end with the last frame that they get, so what stood still at the end comes once more.
+    if r.sheet.last is .Some(one) && one.0 + 1 < end && r.failure is .None {
+        r.failure = (try check(Encoder.add(one.1.pixels, one.1.w, end - 1), r.path)).err()
+    }
+    let closed = try check(Encoder.close(end), r.path)
+    if r.failure is .Some(e) { fail e.clone() }
+    let _ = closed?
+    let seconds = std.text.fmt_f64_fixed(end.to_f64() / RATE.to_f64(), 1)
+    let cut = if r.next > MAX_FRAMES { ", and no longer" } else { "" }
+    let Recording { sheet, .. } = move r
+    let changes = sheet.changes
+    let (picture, frames) = move sheet.finish()
+    let times = std.text.join([std.text.fmt_f64_fixed(n.to_f64() / RATE.to_f64(), 2) for n in frames], " ")
+    Finished { sheet: move picture, says: "$seconds s$cut, $changes frames drawn; the sheet has those at $times s" }
+}
+struct Finished { sheet: dev_tools.png.Image, says: str }
+
+/// How wide a frame is on the sheet at most, how many there are, and how they stand.
+priv const THUMBNAIL_WIDTH: u64 = 640
+priv const MAX_THUMBNAILS: u64 = 12
+priv const COLUMNS: u64 = 3
+priv const GAP: u64 = 8
+priv const SHEET_COLOR: u32 = 0x80_8080
+
+/// Some of the frames that the window drew: evenly chosen from all that were different, with the first and the last.
+struct Sheet {
+    priv kept: Vec<(u64, dev_tools.png.Image)> = []
+    /// Every how many frames one is kept.
+    priv stride: u64 = 1
+    changes: u64 = 0
+    priv last: Option<(u64, dev_tools.png.Image)> = .None
+}
+fn Sheet.add(mut s: Sheet, frame: u64, move p: dev_tools.png.Image) {
+    if s.changes % s.stride == 0 {
+        s.kept.push((frame, smaller(p, THUMBNAIL_WIDTH)))
+        if s.kept.len() > MAX_THUMBNAILS {
+            // Half of them, as if the stride had been twice as long from the start.
+            let all = std.mem.take(mut s.kept)
+            let i = 0u64
+            for one in move all {
+                if i % 2 == 0 { s.kept.push(move one) }
+                i += 1
+            }
+            s.stride *= 2
+        }
+    }
+    s.changes += 1
+    s.last = .Some((frame, move p))
+}
+/// The sheet, and the numbers of the frames on it.
+fn Sheet.finish(move s: Sheet) -> (dev_tools.png.Image, Vec<u64>) {
+    let Sheet { kept, last, .. } = move s
+    if last is .Some(end) && !kept.any({ one => one.0 == end.0 }) {
+        if kept.len() == MAX_THUMBNAILS { kept.truncate(MAX_THUMBNAILS - 1) }
+        kept.push((end.0, smaller(end.1, THUMBNAIL_WIDTH)))
+    }
+    let (w, h) = (1u64, 1u64)
+    for (_, p) in kept {
+        w = std.num.max(w, p.w)
+        h = std.num.max(h, p.h)
+    }
+    let columns = std.num.clamp(kept.len(), 1, COLUMNS)
+    let rows = (kept.len() + columns - 1) / columns
+    let (wide, high) = (columns * (w + GAP) + GAP, rows * (h + GAP) + GAP)
+    let out = dev_tools.png.Image { w: wide, h: high, pixels: Vec.filled(wide * high, SHEET_COLOR) }
+    for i in 0..kept.len() {
+        let p: view dev_tools.png.Image = kept[i].1
+        let (left, top) = (GAP + i % columns * (w + GAP), GAP + i / columns * (h + GAP))
+        for y in 0..p.h {
+            for x in 0..p.w { out.pixels[(top + y) * wide + left + x] = p.pixels[y * p.w + x] }
+        }
+    }
+    (move out, [one.0 for one in kept])
+}
+/// The picture at a whole part of its size, so that it is `w` wide at most. Each pixel is the mean of those it covers.
+fn smaller(p: dev_tools.png.Image, w: u64) -> dev_tools.png.Image {
+    let k = std.num.max((p.w + w - 1) / w, 1)
+    if k == 1 { return p.clone() }
+    let out = dev_tools.png.Image { w: p.w / k, h: std.num.max(p.h / k, 1), pixels: [] }
+    for y in 0..out.h {
+        for x in 0..out.w {
+            let (r, g, b, n) = (0u32, 0u32, 0u32, 0u32)
+            for at_y in y * k..std.num.min((y + 1) * k, p.h) {
+                for at_x in x * k..(x + 1) * k {
+                    let c = p.pixels[at_y * p.w + at_x]
+                    r += c >> 16 & 255
+                    g += c >> 8 & 255
+                    b += c & 255
+                    n += 1
+                }
+            }
+            out.pixels.push(r / n << 16 | g / n << 8 | b / n)
+        }
+    }
+    out
+}

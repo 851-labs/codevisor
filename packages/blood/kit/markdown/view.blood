@@ -1,0 +1,335 @@
+/// A text on its own: Markdown, plain words or code. It is as tall as its words need, so the page around it scrolls.
+/// Its text can be selected with the pointer and the keyboard and copied as words or as Markdown, its links open what
+/// `assets` allows, and code has a panel with a button that copies it.
+///
+/// ```blood
+/// let s = kit.markdown.State.new("# Hello")
+/// let tall = s.draw(p, mut v, "Notes", 640.0)
+/// ```
+namespace kit.markdown
+
+/// The pointer moves this far before a press selects text.
+pub const SELECTION_SLOP: f32 = 3.0
+
+pub struct State {
+    priv doc: Doc = Doc {}
+    priv assets: Assets = Assets {}
+    /// Whether it was Markdown, or words as they are.
+    priv source_kind: CopyKind = .Text
+    priv selection: Option<Selection> = .None
+    /// Where a press began, and whether it has become a drag.
+    priv pressed: Option<(f32, f32)> = .None
+    priv is_dragging: bool = false
+    priv hover: HoverTarget = .Nothing
+    priv is_focused: bool = false
+    priv wrapped: Set<u64> = Set.new()
+    /// Its code and tables that move sideways.
+    priv scroll_areas: kit.scroll.HorizontalAreas = kit.scroll.HorizontalAreas.new()
+    /// The code that was just copied.
+    priv copied_block: Option<u64> = .None
+    priv tooltips: kit.TooltipState = kit.TooltipState.new()
+}
+
+pub enum Msg {
+    Press { byte: u32, clicks: u32, extend: bool, x: f32, y: f32 }
+    /// The pointer selects up to here.
+    Drag(u32)
+    /// The press ended, on a link or beside one. `root` is the container that the parts of the text are in.
+    Release { link: Option<u32>, root: ui.Id }
+    CancelPress
+    Hover(HoverTarget)
+    Focus(bool)
+    /// A key made the selection this.
+    Extend(Selection)
+    ScrollArea(kit.scroll.AreaWheel)
+    Action(DocAction)
+    /// A right click, on a link or beside one.
+    Menu { byte: u32, link: Option<u32> }
+    CopyLink(str)
+    Copy(CopyKind)
+    SelectAll
+    /// The button has said for long enough that it copied.
+    Copied(u64)
+}
+
+/// What the owner has to open.
+@derive(Eq, Show) pub enum MarkdownOut { Open(str), File(str), Image(str) }
+
+/// Markdown. Its links open pages of the web.
+pub fn State.new(markdown: str) -> State { State.with_assets(markdown, Assets {}) }
+/// Markdown that may also open what `assets` has.
+pub fn State.with_assets(markdown: str, move assets: Assets) -> State {
+    let doc = Doc.from_markdown_with_assets(markdown, assets)
+    doc.show_images(assets)
+    State { doc: move doc, assets: move assets, source_kind: .Markdown }
+}
+/// Words as they are, without reading any Markdown in them.
+pub fn State.plain(value: str) -> State { State { doc: Doc.plain(value) } }
+/// `source` in the code font, colored for `language`. Long lines wrap.
+pub fn State.code(source: str, language: str) -> State {
+    State { doc: Doc.code_block(source, code_spans(source, language)) }
+}
+/// Lines of code with nothing around them.
+priv fn Doc.code_block(source: str, move spans: Vec<ui.RichSpan>) -> Doc {
+    let d = Doc { text: source.clone() }
+    d.push_piece(0, source.len(), move spans)
+    d.blocks.push(Block { kind: .ToolOutput, first: 0, last: 1 })
+    move d
+}
+
+/// The words that are selected.
+fn State.selected_text(s: State) -> str { s.selected_as(.Text) }
+priv fn State.selected_as(s: State, kind: CopyKind) -> str {
+    let .Some(chosen) = s.selection else { return "" }
+    let (a, b) = chosen.bytes(0) ?? return ""
+    s.doc.copy_range(a.to_u64(), b.to_u64(), kind)
+}
+/// Copies and selects by itself. Says when a link or an image should open.
+pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<MarkdownOut> {
+    match move msg {
+        .Press { byte: at, clicks, extend, x, y } => {
+            s.pressed = .Some((x, y))
+            s.press(at, clicks, extend)
+        }
+        .Drag(at) => {
+            s.is_dragging = true
+            s.hover = .Text
+            if s.selection is .Some(chosen) {
+                s.selection = .Some(chosen.extended_to(s.doc.text, Pos { text_index: 0, byte: at }))
+            }
+        }
+        .Release { link, root } => {
+            let click = !s.is_dragging
+            s.cancel_press()
+            if click && link is .Some(i) && i.to_u64() < s.doc.links.len() {
+                let to = s.doc.links[i.to_u64()]
+                return s.open_link(to, note_id(root, s.doc.note_at(to)), mut cmds)
+            }
+        }
+        .CancelPress => s.cancel_press()
+        .Hover(what) => { s.hover = what }
+        .Focus(on) => { s.is_focused = on }
+        .Extend(selection) => { s.selection = .Some(selection) }
+        .ScrollArea(wheel) => s.scroll_areas.on_wheel_of_area(wheel, cmds.now())
+        .Action(.Wrap(code)) => {
+            if !s.wrapped.remove(code) { let _ = s.wrapped.insert(code) }
+            s.scroll_areas.remove(code, cmds.now())
+        }
+        .Action(.Copy { block, button }) => if s.doc.code_of_block(block) is .Some(code) {
+            cmds.copy_text(code)
+            s.copied_block = .Some(button)
+            cmds.after(std.time.millis(1000), .Copied(button))
+        }
+        .Action(.OpenLink { to, source_id: me }) => return s.open_link(to, me, mut cmds)
+        .Action(.Tip(m)) => s.tooltips.on(move m, mut cmds) { move m => .Action(.Tip(move m)) }
+        .Menu { byte: at, link } => {
+            // A right click outside the selection takes the word under it.
+            let kept = s.selection is .Some(chosen) && chosen.contains(Pos { text_index: 0, byte: at })
+            if !kept { s.press(at, 2, false) }
+            cmds.context_menu(s.menu(link))
+        }
+        .CopyLink(to) => cmds.copy_text(move to)
+        .Copy(kind) => {
+            let words = s.selected_as(kind)
+            if !words.is_empty() { cmds.copy_text(move words) }
+        }
+        .SelectAll => { s.selection = .Some(Selection.all(.end_of(0))) }
+        .Copied(button) => if s.copied_block == .Some(button) { s.copied_block = .None }
+    }
+    .None
+}
+priv fn State.press(mut s: State, at: u32, clicks: u32, extend: bool) {
+    let pos = Pos { text_index: 0, byte: at }
+    s.is_focused = true
+    s.selection = .Some(if extend && s.selection is .Some(chosen) {
+        chosen.extended_to(s.doc.text, pos)
+    } else {
+        Selection.from_click(s.doc.text, pos, clicks)
+    })
+}
+priv fn State.cancel_press(mut s: State) {
+    s.pressed = .None
+    s.is_dragging = false
+}
+/// Follows a link. One to a note scrolls to `me`, which is the note.
+priv fn State.open_link(s: State, link: str, me: ui.Id, mut cmds: ui.Cmds<Msg>) -> Option<MarkdownOut> {
+    match s.doc.link_target(link, s.assets) {
+        .Some(.Note(_)) => {
+            cmds.scroll(me, .Reveal, true)
+            .None
+        }
+        .Some(.Web(page)) => .Some(.Open(page))
+        .Some(.File(key)) => .Some(.File(key))
+        // Only an owner that lets videos open has them, by their whole path.
+        .Some(.Video(path)) => .Some(.File(path))
+        .Some(.Image(id)) => .Some(.Image(id))
+        .None => .None
+    }
+}
+/// The menu over the text. macOS draws it.
+priv fn State.menu(s: State, link: Option<u32>) -> ui.Menu<Msg> {
+    let m = ui.Menu.new<Msg>()
+    if link is .Some(i) && i.to_u64() < s.doc.links.len() && s.doc.note_at(s.doc.links[i.to_u64()]) == 0 {
+        let to = s.doc.links[i.to_u64()].clone()
+        m.item("Open Link", .Action(.OpenLink { to: to.clone(), source_id: ui.Id.none() }))
+        kit.add_menu_symbol(mut m, .Safari)
+        m.item("Copy Link", .CopyLink(to))
+        kit.add_menu_symbol(mut m, .Link)
+        m.line()
+    }
+    m.item("Copy", .Copy(.Text))
+    kit.add_menu_symbol(mut m, .DocOnDoc)
+    m.enabled(!s.selected_text().is_empty())
+    if s.source_kind is .Markdown {
+        m.item("Copy as Markdown", .Copy(.Markdown))
+        kit.add_menu_symbol(mut m, .DocOnDoc)
+        m.enabled(!s.selected_text().is_empty())
+    }
+    m.item("Select All", .SelectAll)
+    kit.add_menu_symbol(mut m, .SelectionPinInOut)
+    m
+}
+/// The code in block `code_block`.
+pub fn Doc.code_of_block(d: Doc, block: u64) -> Option<str> {
+    if block >= d.blocks.len() || d.blocks[block].first >= d.pieces.len() { return .None }
+    .Some(d.piece_text(d.pieces[d.blocks[block].first]).to_owned())
+}
+
+/// Lays it out `w` wide, and answers how tall it is.
+fn State.layout<Msg>(s: State, mut v: ui.View<Msg>, w: f32, m: kit.Metrics) -> (DocLayout, f32) {
+    let layout = DocLayout {}
+    // Wrapped text goes by its words and width, so texts that say the same may share it.
+    let options = TextOptions { id: 0, wrapped: s.wrapped, scroll_areas: s.scroll_areas, animates_height: true }
+    let end = layout_blocks(mut v, options, mut layout, TextColumn {
+        doc: s.doc, w, theme: TextTheme.from_metrics(m)
+    }, 0, s.doc.blocks.len(), 0.0)
+    if s.doc.blocks.len() == 1 && s.doc.blocks[0].kind is .ToolOutput {
+        // Code alone has no space around it.
+        layout.texts[0].y = 0.0
+        end = layout.texts[0].height()
+    }
+    (move layout, std.f32.ceil(end))
+}
+/// How tall `draw` comes out with the theme's type, `p.m`.
+pub fn State.height(s: State, mut v: ui.View<Msg>, w: f32, m: kit.Metrics) -> f32 {
+    let (layout, h) = s.layout(mut v, w, m)
+    layout.recycle(mut v)
+    h
+}
+
+/// Draws the text `w` wide at the top left of the open stack and answers how tall it is. `name` is what VoiceOver
+/// calls it.
+pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>, name: str, w: f32) -> f32 {
+    let (layout, h) = s.layout(mut v, w, p.metrics)
+    let a = DocPainter {
+        doc: s.doc, layout, x: 0.0, y: 0.0, visible_top: 0.0 - 1.0e9, visible_bottom: 1.0e9, w, p, now: v.now_ns
+        is_animated: false
+        selected_bytes: match s.selection { .Some(chosen) => chosen.bytes(0), .None => .None }
+        selection_color: p.selected_text_background(
+            s.is_focused
+        ), hovered_link: if s.hover is .Link(i) { .Some(i) } else { .None }
+        reveals: [], copied_block: s.copied_block, scroll_areas: s.scroll_areas, tooltips: s.tooltips
+    }
+    let box = v.open_stack("text", ui.Box { w: .Fixed(w), h: .Fixed(h) })
+    v.describe_name(name)
+    let root = ui.Id.none()
+    v.describe(
+        ui.READ_ONLY, s.doc.text[0..s.doc.text.floor_char_boundary(std.num.min(s.doc.text.len(), MAX_SPOKEN_BYTES))]
+    )
+    a.paint(mut v)
+    if a.has_controls() {
+        root = v.scope_id()
+        a.draw_controls(mut v) { move act => .Action(move act) }
+        for panel in layout.panels { describe_panel(mut v, a, panel) }
+    }
+    v.end(move box)
+    let (on, keys) = s.hit_and_keys(mut v, layout, h)
+    let moving: Option<kit.scroll.HorizontalArea> = match s.scroll_areas.gesture_area() {
+        .Some(key) => layout.area_with_key(key), .None => .None
+    }
+    v.on_input { move e => s.reply(e, on, moving, keys, root) }
+    v.always_tab()
+    // A selection can start beside the words.
+    if s.is_dragging { v.cursor(.Text) }
+    layout.recycle(mut v)
+    h
+}
+/// A very long text is cut for the screen reader.
+priv const MAX_SPOKEN_BYTES: u64 = 4000
+
+/// The name of a file that is cut short says all of itself in a tip.
+priv fn describe_panel(mut v: ui.View<Msg>, a: DocPainter, panel: CodePanel) {
+    let .Code { title, .. } = a.doc.blocks[panel.block].kind else { return }
+    if title.is_empty() { return }
+    let at = a.title_at(panel)
+    kit.place_at(mut v, "title${panel.block}", at.x, at.y) { mut v =>
+        v.stack("name", ui.Box { w: .Fixed(at.w), h: .Fixed(at.h) }) { mut _v => }
+        v.on_input { move _e => .Pass }
+        v.skip_tab()
+        let me = v.scope_id().child("name")
+        kit.tooltip_for(mut v, me, a.tooltips, title) { move m => .Action(.Tip(move m)) }
+    }
+}
+/// Draws the tooltip that is due. Call it at the end of the window's root, where nothing cuts it off.
+pub fn State.draw_tooltips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    kit.tooltip_layer(mut v, s.tooltips, p) { move m => .Action(.Tip(move m)) }
+}
+
+/// What is at the pointer of an input, and what a key makes of the selection.
+priv fn State.hit_and_keys(
+    s: State, mut v: ui.View<Msg>, layout: DocLayout, h: f32
+) -> (Option<HitResult>, Option<Selection>) {
+    let .Some(asked) = v.input_request else { return (.None, .None) }
+    let e = asked.event
+    if e.kind is .Key { key, .. } {
+        let .Some(chosen) = s.selection else { return (.None, .None) }
+        return (.None, layout.extend_selection(mut v, s.doc, chosen, key, e.mods))
+    }
+    let y = std.num.clamp(e.y, 0.0, h)
+    let (_, body, line) = layout.nearest_line(e.x, y) ?? return (.None, .None)
+    (.Some(layout.hit_test(mut v, s.doc, body, line, e.x, y)), .None)
+}
+priv fn State.reply(
+    s: State, e: ui.InputEvent, on: Option<HitResult>, moving: Option<kit.scroll.HorizontalArea>
+    keys: Option<Selection>, root: ui.Id,
+) -> ui.Reply<Msg> {
+    let over: HoverTarget = if on is .Some(t) { t.over } else { .Nothing }
+    let link: Option<u32> = if over is .Link(i) { .Some(i) } else { .None }
+    match e.kind {
+        // The page scrolls. Only a long line of code moves by itself, sideways.
+        .Wheel { .. } => {
+            let under: Option<kit.scroll.HorizontalArea> = match on { .Some(t) => t.scrollable, .None => .None }
+            let wheel = kit.scroll.AreaWheel.from_event(e, under, moving) ?? return .Pass
+            if s.scroll_areas.takes(wheel) { .Send(.ScrollArea(wheel)) } else { .Pass }
+        }
+        .Down { button, clicks } => {
+            let .Some(t) = on else { return .Pass }
+            if kit.opens_menu(button, e.mods) { return .Menu(.Menu { byte: t.byte, link }) }
+            if !(button is .Left) { return .Pass }
+            .Send(.Press { byte: t.byte, clicks, extend: e.mods.shift, x: e.x, y: e.y })
+        }
+        .Move => {
+            if s.pressed is .Some((x, from)) {
+                let .Some(t) = on else { return .Take }
+                if !s.is_dragging && (e.x - x).abs() < SELECTION_SLOP && (e.y - from).abs() < SELECTION_SLOP {
+                    return .Take
+                }
+                return .Send(.Drag(t.byte))
+            }
+            if over == s.hover { .Take } else { .Send(.Hover(over)) }
+        }
+        .Up { .. } => .Send(.Release { link, root })
+        .Cancel => .Send(.CancelPress)
+        .Leave => if s.hover is .Nothing { .Pass } else { .Send(.Hover(.Nothing)) }
+        .Focus => .Send(.Focus(true))
+        .Blur => .Send(.Focus(false))
+        .Key { key, .. } => {
+            if key is .Char { ch } && e.mods.cmd {
+                if ch == 'c' && !s.selected_text().is_empty() { return .Send(.Copy(.Text)) }
+                if ch == 'a' { return .Send(.SelectAll) }
+            }
+            match keys { .Some(new) => .Send(.Extend(new)), .None => .Pass }
+        }
+        _ => .Pass
+    }
+}

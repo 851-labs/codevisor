@@ -1,0 +1,128 @@
+/// The sides of bars are sharp from top to bottom, on displays with one and with two pixels for a point.
+namespace charts.bar_edges_tests
+
+priv enum Msg { Show(f64) }
+/// `factor` makes the values larger, and with them the ticks wider.
+priv struct Page { kind: charts.ChartKind, factor: f64 = 1.0 }
+
+priv const WINDOW: ui.Size = ui.Size { w: 500.0, h: 240.0 }
+priv const SERIES: u64 = 3
+priv const PLACES: u64 = 7
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        v.row("page", ui.Box { h: .Fill }) { mut v =>
+            let c = charts.Chart { kind: s.kind, series: [charts.Series {
+                name: "A", values: [(20 + (i * 5 + k * 3) % 11).to_f64() * s.factor for i in 0..PLACES]
+            } for k in 0..SERIES] }
+            charts.chart(mut v, "chart", "Builds", c, 467.0, .None, kit.standard_palette(false)) { _ => .Show(1.0) }
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) { match msg { .Show(factor) => s.factor = factor } }
+}
+
+/// What shows of a shape: the flat end of a round bar is where its box cuts it off.
+fn visible_rect(q: ui.engine.QuadInst) -> ui.Rect {
+    let (r, clip) = (std.simd.f32x4.to_array(q.rect), std.simd.f32x4.to_array(q.clip))
+    if clip[3] <= 0.0 { return ui.Rect.new(r[0], r[1], r[2], r[3]) }
+    let (top, bottom) = (std.num.max(r[1], clip[1]), std.num.min(r[1] + r[3], clip[1] + clip[3]))
+    ui.Rect.new(r[0], top, r[2], bottom - top)
+}
+/// The shapes that are as large as a bar, in the order in which they are drawn.
+priv fn bars(window: ui.Window) -> Vec<ui.Rect> {
+    let out: Vec<ui.Rect> = []
+    for q in window.core.fb.quads {
+        let r = visible_rect(q)
+        // Not the legend, the lines of the grid or what lies under all of it.
+        if r.w > 9.0 && r.w < 40.0 && r.h > 12.0 { out.push(r) }
+    }
+    out
+}
+priv fn bars_of(mut d: kit.testing.TestWindow<Page, Msg>) -> Vec<ui.Rect> {
+    let window = ui.Window.headless(.Light)
+    d.scene.invalidate()
+    let _ = d.scene.step(d.page, mut window, ui.OutlineText {})
+    bars(window)
+}
+priv fn is_whole(x: f32) -> bool { x == x.floor() }
+
+test "at rest every bar is one shape on whole points, with one width and one gap" {
+    for kind in [charts.ChartKind.Bar, .Stacked] {
+        let d = kit.testing.TestWindow.open(WINDOW.w, WINDOW.h, Page { kind })
+        let all = bars_of(mut d)
+        assert all.len() == SERIES * PLACES
+        for r in all { assert is_whole(r.x) && is_whole(r.w) && r.w == all[0].w }
+        for i in 0..all.len() {
+            // Those of one place stand beside each other, or on each other.
+            if kind is .Stacked { assert all.count({ r => r.x == all[i].x }) == SERIES } else if i % SERIES > 0 {
+                assert all[i].x - all[i - 1].x == all[0].w + 2.0
+            }
+        }
+    }
+}
+test "bars glide aside for wider ticks without a jump, and come to rest on whole points" {
+    for kind in [charts.ChartKind.Bar, .Stacked] {
+        let d = kit.testing.TestWindow.open(WINDOW.w, WINDOW.h, Page { kind }, kit.testing.FRAME_120HZ_NS)
+        let first = bars_of(mut d)
+        d.send_msg(.Show(1000.0))
+        let last = bars_of(mut d)
+        assert last[0].x == first[0].x
+        let step: f32 = 0.0
+        for _ in 0..120 {
+            d.draw_frames(1)
+            let now = bars_of(mut d)
+            assert now.len() == SERIES * PLACES
+            step = 0.0
+            for i in 0..now.len() { step = std.num.max(step, (now[i].x - last[i].x).abs()) }
+            assert step < 1.5
+            // The last of the way is the slowest.
+            if now.all({ r => is_whole(r.x) }) { assert step < 0.05 || now[0].x == first[0].x }
+            last = now
+        }
+        assert step == 0.0 && last[0].x > first[0].x + 4.0
+        for r in last { assert is_whole(r.x) && is_whole(r.w) }
+        assert !d.scene.wants_frame_now()
+    }
+}
+
+/// The pixels of a chart, and its bars.
+priv struct Picture { px: buf<u8>, columns: u64, bars: Vec<ui.Rect> }
+priv fn picture(kind: charts.ChartKind, scale: ui.BackingScale, by: u64) -> Picture needs { ui.WindowHost } {
+    let window = ui.Window.open(WINDOW.w, WINDOW.h, "bars", .Light, ui.SurfaceMode.Headless { scale })
+    defer window.close()
+    let scene = ui.Scene.new<Msg>(WINDOW.w, WINDOW.h)
+    let page = Page { kind }
+    let drawn = scene.step_host_with(page, mut window) { s, mut v => s.draw(mut v) }
+    let all = bars(window)
+    let _ = window.present_offscreen(mut scene, drawn, false)
+    let columns = WINDOW.w.to_u64() * by
+    let bytes = columns * WINDOW.h.to_u64() * by * 4
+    let px: buf<u8> = std.buf.filled<u8>(bytes, 0)
+    { let out: [u8] = std.buf.slice_mut<u8>(mut px, 0, bytes); assert window.read_pixels(mut out) == bytes }
+    Picture { px: move px, columns, bars: move all }
+}
+priv fn Picture.color(s: Picture, x: u64, y: u64) -> (u8, u8, u8) {
+    let at = (y * s.columns + x) * 4
+    (s.px.get(at), s.px.get(at + 1), s.px.get(at + 2))
+}
+
+@tag("live") test "the upper and the lower part of a bar have the same sharp edges at 1x and at 2x" {
+    provide { ui.WindowHost } {
+        for (scale, by) in [(ui.BackingScale.Scale1x, 1u64), (.Retina2x, 2)] {
+            for kind in [charts.ChartKind.Bar, .Stacked] {
+                let s = picture(kind, scale, by)
+                assert s.bars.len() == SERIES * PLACES
+                for r in s.bars {
+                    let (left, right) = (r.x.to_u64() * by, r.right().to_u64() * by)
+                    // Below the round corners down to the line that bars stand on.
+                    let (top, bottom) = ((r.y + 8.0).to_u64() * by, (r.bottom() - 1.0).to_u64() * by)
+                    let ink = s.color((left + right) / 2, top)
+                    for y in top..bottom {
+                        assert s.color(left, y) == ink && s.color(right - 1, y) == ink
+                        assert s.color(left - 1, y) != ink && s.color(right, y) != ink
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,49 @@
+/// Finding words in a whole file, for a list of the lines that have them. It makes no buffer, so it is fast enough for
+/// thousands of files.
+namespace text
+
+/// A match with the line that it is in. `line` counts from 0. `start` and `end` are bytes of the whole line, and
+/// `excerpt_start` and `excerpt_end` the same place in `excerpt`.
+@derive(Eq, bind.Pack) pub struct LineMatch {
+    pub line: u64, pub start: u64, pub end: u64, pub excerpt: str, pub excerpt_start: u64, pub excerpt_end: u64
+}
+/// How much of a line an excerpt has at most, in bytes, and how much of that before the match.
+priv const MAX_EXCERPT_BYTES: u64 = 240
+priv const MAX_BYTES_BEFORE_MATCH: u64 = 40
+
+/// The first `limit` matches in `value`, as `Buffer.find` finds them. One that goes over several lines is left out.
+pub fn find_lines(value: str, q: Query, limit: u64) -> Vec<LineMatch> {
+    let out: Vec<LineMatch> = []
+    let needle: Vec<std.text.Char> = [c for c in folded(q.text, q.is_case_sensitive).chars()]
+    if needle.is_empty() || q.text.contains("\n") { return out }
+    let search = Search { q: q.clone(), needle: move needle, to: value.len(), limit }
+    let progress = SearchProgress { offset: 0, before: 0, out: [] }
+    if limit > 0 { search.search_window(value, 0, value.len(), mut progress) }
+    let bytes: [u8] = value
+    let line: u64 = 0
+    let line_start: u64 = 0
+    let line_end = std.bytes.find_byte(bytes, 0, bytes.len(), '\n')
+    for m in progress.out {
+        while line_end < m.lo {
+            line += 1
+            line_start = line_end + 1
+            line_end = std.bytes.find_byte(bytes, line_start, bytes.len(), '\n')
+        }
+        out.push(line_match(value[line_start..line_end], line, m.lo - line_start, m.hi - line_start))
+    }
+    out
+}
+/// Without the spaces before the text, and without what is far from the match.
+priv fn line_match(whole: str, line: u64, start: u64, end: u64) -> LineMatch {
+    let bytes: [u8] = whole
+    let from: u64 = 0
+    while from < start && (bytes[from] == ' ' || bytes[from] == '\t') { from += 1 }
+    if start - from > MAX_BYTES_BEFORE_MATCH { from = whole.floor_char_boundary(start - MAX_BYTES_BEFORE_MATCH) }
+    let to = std.num.min(whole.len(), from + MAX_EXCERPT_BYTES)
+    if to < whole.len() { to = whole.floor_char_boundary(to) }
+    while to > end && (bytes[to - 1] == ' ' || bytes[to - 1] == '\t' || bytes[to - 1] == '\r') { to -= 1 }
+    LineMatch {
+        line, start, end, excerpt: whole[from..to].clone()
+        excerpt_start: start - from, excerpt_end: std.num.min(end, to) - from
+    }
+}

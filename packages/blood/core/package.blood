@@ -1,0 +1,2 @@
+/// What the services of every app share: the numbers of requests, and how long quitting waits.
+Package { name: "core", caps: [] }

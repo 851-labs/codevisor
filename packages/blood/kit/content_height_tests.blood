@@ -1,0 +1,81 @@
+/// A box that glides to the height of what is in it.
+namespace kit.content_height_tests
+
+@derive(Copy) priv enum Msg { Show(u64), Press }
+/// What is in the box, by its height.
+priv struct Page { tall: u64, fades: bool, presses: u64 = 0 }
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(false)
+        v.col("page", ui.Box { h: .Fill }) { mut v =>
+            kit.glide_height(mut v, "box", s.tall, 300.0, s.fades, p) { mut v =>
+                if s.tall > 0 {
+                    v.col("inside", ui.Box { h: .Fixed(s.tall.to_f32()) }) { mut v =>
+                        kit.button(mut v, "press", "Press", kit.Button {}, p, .Press)
+                    }
+                }
+            }
+            v.rect("below", ui.Box { h: .Fixed(10.0) })
+            v.describe_name("Below")
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg { .Show(tall) => s.tall = tall, .Press => s.presses += 1 }
+    }
+}
+priv fn desk(tall: u64, fades: bool) -> kit.testing.TestWindow<Page, Msg> {
+    kit.testing.TestWindow.open(300.0, 500.0, Page { tall, fades }, kit.testing.FRAME_120HZ_NS)
+}
+
+test "what is below glides to the new height, turns around halfway without a jump, and rests" {
+    for fades in [false, true] {
+        for (from, to) in [(0u64, 120u64), (120, 0), (40, 200), (200, 40)] {
+            let d = desk(from, fades)
+            assert d.rect_of("Below").y == from.to_f32()
+            let last = from.to_f32()
+            d.send_msg(.Show(to))
+            assert d.rect_of("Below").y == last
+            for _ in 0..12 {
+                d.draw_frames(1)
+                let now = d.rect_of("Below").y
+                assert (now - last).abs() < 20.0 && (now - last) * (to.to_f32() - from.to_f32()) >= 0.0
+                last = now
+            }
+            assert (last - from.to_f32()).abs() > 10.0 && (last - to.to_f32()).abs() > 5.0
+            d.send_msg(.Show(from))
+            for _ in 0..120 {
+                let now = d.rect_of("Below").y
+                assert (now - last).abs() < 20.0
+                last = now
+                d.draw_frames(1)
+            }
+            assert last == from.to_f32()
+            assert !d.scene.wants_frame_now() && d.scene.exiting_count() == 0
+            d.send_msg(.Show(to))
+            d.advance_ms(1000)
+            assert d.rect_of("Below").y == to.to_f32() && !d.scene.wants_frame_now()
+        }
+    }
+}
+test "what goes can't be pressed any more" {
+    let d = desk(120, true)
+    let at = d.rect_of("Press")
+    d.send_msg(.Show(0))
+    d.draw_frames(3)
+    d.click_at(at.x + at.w / 2.0, at.y + at.h / 2.0)
+    assert d.page.presses == 0
+}
+
+test "what goes fades while the box closes" {
+    let d = desk(120, true)
+    for _ in 0..2 {
+        d.send_msg(.Show(0))
+        d.draw_frames(3)
+        assert d.scene.exiting_count() > 0
+        d.advance_ms(1000)
+        assert d.scene.exiting_count() == 0
+        d.send_msg(.Show(120))
+        d.advance_ms(1000)
+    }
+}

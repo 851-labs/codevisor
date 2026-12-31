@@ -1,0 +1,238 @@
+/// A question or a form over the window: a title, text, anything under them, and its buttons. While it is
+/// open, the window under it hears neither the pointer nor the keyboard, and Tab stays inside. Escape is the
+/// button that cancels and Return the one that confirms. The keyboard then goes back to who had it.
+///
+/// Draw it at the end of the window's root, in every draw, open or not:
+///
+/// ```blood
+/// let o = kit.Dialog { title: "Delete “main.rs”?", confirm_title: "Delete", is_destructive: true }
+/// kit.dialog(mut v, "delete", s.delete, o, p, { (m: kit.DialogMsg) -> Msg => .Delete(m) }) { mut v, w => … }
+/// // to open it
+/// s.delete.open()
+/// // and in `on`:
+/// .Delete(m) => if s.delete.on(m, mut cmds) is .Some(.Confirm) { … }
+/// ```
+namespace kit
+
+/// The button that closed a dialog.
+@derive(Copy, Eq, Show) pub enum DialogResult { Confirm, Alternate, Cancel }
+
+@derive(Copy, Eq)
+pub enum DialogMsg {
+    /// It is on screen. `back` had the keyboard before.
+    Shown { back: ui.Id, focus: ui.Id }
+    Close(DialogResult)
+}
+
+@derive(Copy, Eq) priv enum DialogStage { Closed, Opening, Shown { back: ui.Id } }
+
+/// Whether a dialog is open, and who had the keyboard before.
+@derive(Copy, Eq) pub struct DialogState { priv stage: DialogStage = .Closed }
+pub fn DialogState.new() -> DialogState { DialogState {} }
+/// Whether the window waits for an answer. Its commands should do nothing then.
+pub fn DialogState.is_open(s: DialogState) -> bool { !(s.stage is .Closed) }
+/// Shows it from the next draw on. The keyboard goes to it by itself.
+pub fn DialogState.open(mut s: DialogState) { if !s.is_open() { s.stage = .Opening } }
+
+/// Closes it and gives the keyboard back.
+pub fn DialogState.close<Msg>(mut s: DialogState, mut c: ui.Cmds<Msg>) {
+    if s.stage is .Shown { back } && !back.is_none() { c.focus_back(back) }
+    s.stage = .Closed
+}
+
+/// The answer, once there is one. The dialog has closed by then.
+pub fn DialogState.on<Msg>(mut s: DialogState, m: DialogMsg, mut c: ui.Cmds<Msg>) -> Option<DialogResult> {
+    match m {
+        .Shown { back, focus } => {
+            if s.stage is .Opening {
+                s.stage = .Shown { back }
+                c.focus(focus)
+            }
+            .None
+        }
+        .Close(answer) => {
+            if !s.is_open() { return .None }
+            s.close(mut c)
+            .Some(answer)
+        }
+    }
+}
+
+/// `Center` is for a question. `Top` hangs from the top of the window like a sheet, for a task with more in it.
+@derive(Copy, Eq) pub enum DialogPosition { Center, Top }
+
+pub struct Dialog {
+    pub title: str
+    /// Under the title. A long one scrolls together with the body.
+    pub text: str = ""
+    /// Beside the title, such as a warning sign.
+    pub symbol: Symbol = .None
+    pub confirm_title: str = "OK"
+    /// Empty leaves the button out, for something that only has to be read. Escape still answers `.Cancel`.
+    pub cancel_title: str = "Cancel"
+    /// A third choice at the leading edge, such as "Don't Save".
+    pub alternate_title: str = ""
+    /// Confirming loses something. The button is red, and Return doesn't press it unless it has the keyboard.
+    pub is_destructive: bool = false
+    /// Whether it can be confirmed now, for a form that isn't complete.
+    pub can_confirm: bool = true
+    pub position: DialogPosition = .Center
+    pub w: f32 = 420.0
+    /// What takes the keyboard first: a path of keys in the body, such as `["name", "field"]`. Without one it
+    /// is the safest button.
+    pub focus: Vec<str> = []
+}
+
+/// The room a dialog keeps to the edges of its window.
+priv const DIALOG_MARGIN: f32 = SPACE_XL
+priv const DIALOG_PADDING: f32 = 20.0
+priv const MIN_DIALOG_BUTTON_WIDTH: f32 = 84.0
+priv const DIALOG_SYMBOL_SIZE: f32 = 20.0
+/// The body keeps this much in a window too low for it.
+priv const MIN_DIALOG_BODY_HEIGHT: f32 = 40.0
+/// That of a system alert.
+priv const DIALOG_RADIUS: f32 = 26.0
+/// The buttons with the room over and under them.
+@budget(max_heap_allocs: 0)
+priv fn dialog_footer_height(p: Palette) -> f32 { p.height(.Large) + DIALOG_PADDING * 2.0 }
+
+/// `body` gets a column under the text and its width. Leave it empty for a question.
+@inline
+pub fn dialog<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, s: DialogState, o: Dialog, p: Palette, send: DialogMsg -> Msg,
+    body: (mut ui.View<Msg>, f32) -> ()
+) {
+    if !s.is_open() { return }
+    let shown = DialogMsg.Shown {
+        back: v.focused_id(), focus: dialog_focus(v.scope_id().child(key).child("panel").child("on"), o)
+    }
+    let says: Vec<Msg> = []
+    for m in [DialogMsg.Close(.Confirm), .Close(.Alternate), .Close(.Cancel), shown] { says.push(send(m)) }
+    let g = open_dialog(mut v, key, o, p)
+    body(mut v, g.w)
+    close_dialog(mut v, move g, o, p, says)
+    if s.stage is .Opening { v.tell(says[3].clone()) }
+}
+
+struct OpenDialog {
+    scrim: ui.Group, panel: ui.Group, on: ui.Group, area: kit.scroll.OpenArea, body: ui.Group
+    /// The width of the body.
+    w: f32
+}
+priv const DIALOG_SCROLL: kit.scroll.ScrollAreaStyle = kit.scroll.ScrollAreaStyle {
+    pad: ui.Insets { left: DIALOG_PADDING, top: 0.0, right: DIALOG_PADDING, bottom: 0.0 }
+}
+
+/// Everything over the body, and the open column for it.
+priv fn open_dialog<Msg>(mut v: ui.View<Msg>, key: str, o: Dialog, p: Palette) -> OpenDialog {
+    let at = dialog_frame(mut v, o)
+    let veil = dialog_scrim(mut v, key, o, at, p)
+    let panel = v.open_stack("panel", ui.Box { w: .Fixed(at.w), h: .Hug, style: v.style(dialog_motion(o, p)) })
+    // Glass, as a system alert is. Reduce Transparency makes it solid.
+    v.glass("glass", ui.GlassLook { lift: 1.0, ..p.glass(p.clamped_radius(DIALOG_RADIUS)) }, .Fill, .Fill)
+    let on = v.open_col("on", ui.Box { h: .Hug })
+    let w = at.w - DIALOG_PADDING * 2.0
+    let head = dialog_title(mut v, o, w, p)
+    let most = std.num.max(at.h - head - dialog_footer_height(p), MIN_DIALOG_BODY_HEIGHT)
+    let area = kit.scroll.open_area(mut v, "inside", ui.Box { h: .Hug, max_h: most }, DIALOG_SCROLL)
+    if !o.text.is_empty() {
+        let look = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
+        v.text_box("text", o.text, .Fill, .Hug, look)
+    }
+    // The view cuts off a focus ring that has no room around it.
+    let top: f32 = if o.text.is_empty() { SPACE_XS } else { SPACE_M }
+    let body = v.open_col("body", ui.Box { h: .Hug, pad: ui.Insets { top, bottom: SPACE_XS } })
+    OpenDialog { scrim: move veil, panel: move panel, on: move on, area: move area, body: move body, w }
+}
+
+/// `says` are the messages of the buttons: confirm, other, cancel.
+priv fn close_dialog<Msg: std.Clone>(
+    mut v: ui.View<Msg>, move g: OpenDialog, o: Dialog, p: Palette, says: [Msg]
+) {
+    let OpenDialog { scrim: veil, panel, on, area, body, .. } = move g
+    v.end(move body)
+    kit.scroll.close_area(mut v, move area, p, DIALOG_SCROLL)
+    dialog_buttons(mut v, o, p, says)
+    v.end(move on)
+    v.end(move panel)
+    v.end(move veil)
+}
+
+/// What takes the keyboard when the dialog with this `on`, all that is on its glass, opens.
+priv fn dialog_focus(on: ui.Id, o: Dialog) -> ui.Id {
+    if o.focus.is_empty() {
+        let safe = (o.is_destructive || !o.can_confirm) && !o.cancel_title.is_empty()
+        return hit_id(on.child("buttons").child(if safe { "cancel" } else { "confirm" }))
+    }
+    let at = kit.scroll.content_id(on.child("inside")).child("body")
+    for key in o.focus { at = at.child(key) }
+    at
+}
+
+/// How wide it is, how far from the top, and how tall it may get.
+@budget(max_heap_allocs: 0)
+priv fn dialog_frame<Msg>(mut v: ui.View<Msg>, o: Dialog) -> ui.Rect {
+    let y = if o.position is .Top { TOOLBAR_HEIGHT + SPACE_S } else { DIALOG_MARGIN }
+    let w = std.num.max(std.num.min(o.w, v.width() - DIALOG_MARGIN * 2.0), 1.0)
+    ui.Rect.new(0.0, y, w, v.height() - y - DIALOG_MARGIN)
+}
+
+/// Covers the window, which makes the dialog the only thing that hears anything.
+priv fn dialog_scrim<Msg>(mut v: ui.View<Msg>, key: str, o: Dialog, at: ui.Rect, p: Palette) -> ui.Group {
+    let style = v.style(ui.Style {
+        bg: .Some(p.scrim), overlay: true, fade_enter: true, fade_exit: !p.reduce_motion
+        pad: ui.Insets { left: 0.0, top: at.y, right: 0.0, bottom: DIALOG_MARGIN }
+    })
+    let justify: ui.Justify = if o.position is .Top { .Start } else { .Center }
+    let g = v.open_col(key, ui.Box { h: .Fill, align: .Center, justify, style })
+    v.describe_dialog()
+    if o.text.is_empty() { v.describe_name(o.title) } else { v.describe_name("${o.title}\n${o.text}") }
+    move g
+}
+
+@budget(max_heap_allocs: 0)
+priv fn dialog_motion(o: Dialog, p: Palette) -> ui.Style {
+    ui.Style {
+        enter_dy: if p.reduce_motion { 0.0 } else if o.position is .Top {
+            -16.0
+        } else { 10.0 }, transition: .Curve(FADE)
+    }
+}
+
+/// The title with its symbol, in as many lines as it needs. Returns how tall that is.
+priv fn dialog_title<Msg>(mut v: ui.View<Msg>, o: Dialog, w: f32, p: Palette) -> f32 {
+    let font = p.font_with_face(.Large, ui.FACE_SEMIBOLD)
+    let lead: f32 = if o.symbol.is_none() { 0.0 } else { DIALOG_SYMBOL_SIZE + SPACE_S }
+    let lines = v.wrap_rich(o.title, [ui.RichSpan { end: o.title.len().to_u32(), font }], w - lead).lines.len()
+    let h = DIALOG_PADDING + std.num.max(lines, 1).to_f32() * p.line_height(.Large) + SPACE_S
+    let pad = ui.Insets { left: DIALOG_PADDING, top: DIALOG_PADDING, right: DIALOG_PADDING, bottom: 0.0 }
+    v.row("head", ui.Box { h: .Fixed(h), gap: SPACE_S, pad }) { mut v =>
+        if !o.symbol.is_none() {
+            let ink = if o.is_destructive { p.red } else { p.accent }
+            v.system_symbol("symbol", o.symbol.name(), DIALOG_SYMBOL_SIZE, 15.0, ui.SYMBOL_LARGE, .Color { color: ink })
+            v.decorative()
+        }
+        v.text_box("title", o.title, .Fixed(w - lead), .Hug, v.style(ui.Style { font, color: .Some(p.label) }))
+        v.describe_heading(1)
+    }
+    h
+}
+
+priv fn dialog_buttons<Msg: std.Clone>(
+    mut v: ui.View<Msg>, o: Dialog, p: Palette, says: [Msg]
+) {
+    let b = Button { size: .Large, min_w: MIN_DIALOG_BUTTON_WIDTH }
+    v.row(
+        "buttons", ui.Box { h: .Fixed(dialog_footer_height(p)), gap: SPACE_S, pad: ui.Insets.all(DIALOG_PADDING) }
+    ) { mut v =>
+        if !o.alternate_title.is_empty() { button(mut v, "other", o.alternate_title, b, p, says[1].clone()) }
+        v.space()
+        if !o.cancel_title.is_empty() { button(mut v, "cancel", o.cancel_title, b, p, says[2].clone()) }
+        let role: ButtonRole = if o.is_destructive { .Destructive } else { .Primary }
+        button(mut v, "confirm", o.confirm_title, Button {
+            role, state: ControlState { is_enabled: o.can_confirm }, ..b
+        }, p, says[0].clone())
+        v.key(.Escape, ui.Mods {}, says[2].clone())
+        if o.can_confirm && !o.is_destructive { v.key(.Enter, ui.Mods {}, says[0].clone()) }
+    }
+}

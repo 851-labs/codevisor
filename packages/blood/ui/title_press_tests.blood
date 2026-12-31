@@ -1,0 +1,45 @@
+/// Which presses the engine hands back to macOS, to move the window by its title bar.
+namespace ui.title_press_tests
+
+@derive(Copy, Eq) enum Msg { Tab, Off, Dismiss }
+
+fn draw(sheet: bool, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("bar", ui.Box { w: .Fill, h: .Fixed(52.0) }) { mut v =>
+            v.button_box("tab", "Tab", .Fixed(100.0), .Fixed(52.0), ui.StyleId.none(), .Tab)
+            v.rect("off", ui.Box { w: .Fixed(50.0), h: .Fixed(52.0) })
+            v.describe(ui.DISABLED, "Off")
+            v.rect("held", ui.Box { w: .Fixed(50.0), h: .Fixed(52.0) })
+            v.on_input { move e => if e.kind is .Down { .. } { .Take } else { .Pass } }
+            v.rect("cover", ui.Box { w: .Fixed(50.0), h: .Fixed(52.0) })
+            v.on_input { move _e => .Take }
+            v.moves_window()
+            v.text("title", "Title", ui.StyleId.none())
+        }
+        if sheet {
+            v.rect("scrim", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(.Dismiss)
+        }
+    }
+}
+fn scene(sheet: bool) -> ui.Scene<Msg> {
+    let w = ui.Scene.open<Msg>(64, 400.0, 300.0)
+    let sh = ui.FakeShell {}
+    for _ in 0..2 { let _ = w.step_with(sheet, mut sh, ui.OutlineText {}, draw) }
+    w
+}
+fn is_free(w: ui.Scene<Msg>, x: i32, mods: u32) -> bool {
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods, a: x * 16, b: 20 * 16, t_ns: 0 }
+    ui.engine.press_is_free(w, ev)
+}
+
+test "only a press beside everything that takes the mouse moves the window, also in a window behind" {
+    let w = scene(false)
+    for mods in [0u32, ui.engine.FIRST_PRESS] {
+        assert !is_free(w, 50, mods) && !is_free(w, 125, mods) && !is_free(w, 175, mods)
+        // What covers the rows of a list under the bar, and the words of a title.
+        assert is_free(w, 225, mods) && is_free(w, 255, mods) && is_free(w, 390, mods)
+    }
+    let covered = scene(true)
+    assert !is_free(covered, 390, 0)
+}

@@ -1,0 +1,94 @@
+/// Colors of a file that is edited come out as if it was read from the start.
+namespace text
+
+priv fn from_the_start(b: Buffer, language: str) -> Vec<Vec<LineSpan>> {
+    let lexer = LineLexer.start(language)
+    let spans: Vec<LineSpan> = []
+    let out: Vec<Vec<LineSpan>> = []
+    b.each_line(0) { _, words =>
+        lexer.line(words, mut spans)
+        out.push(spans.clone())
+        true
+    }
+    move out
+}
+priv fn LineColors.goes_on(mut c: LineColors, b: Buffer, to: u64, budget: u64) -> bool {
+    c.read(b, to, budget) { _, _, _ => }
+}
+priv fn right(c: LineColors, b: Buffer, language: str, from: u64) -> bool {
+    let all = from_the_start(b, language)
+    let good = true
+    let n: u64 = 0
+    c.each(b, from) { line, _, spans =>
+        good = good && spans == all[line]
+        n += 1
+        good && n < 50
+    }
+    good && n > 0
+}
+priv fn code(lines: u64) -> str {
+    let out = ""
+    for i in 0..lines { out.push(if i % 9 == 4 { "/* a */ let b = \"c\"\n" } else { "let row$i = value(12) // one\n" }) }
+    out
+}
+
+test "lines keep a comment or a long string that an earlier line opened" {
+    for language in ["swift", "ts", "py", "rs"] {
+        let open = if language == "py" { "\"\"\"" } else { "/*" }
+        let b = Buffer.of(code(700))
+        let c = LineColors.start(language)
+        assert c.goes_on(b, 699, 10_000) && right(c, b, language, 650)
+        c.edited(b.edit(0, 0, "$open\n"))
+        assert c.goes_on(b, 700, 10_000) && right(c, b, language, 650) && right(c, b, language, 0)
+        c.edited(b.edit(0, 1, ""))
+        assert c.goes_on(b, 700, 10_000) && right(c, b, language, 650)
+    }
+}
+test "an edit that changes only its line is read only up to the next checkpoint" {
+    let b = Buffer.of(code(5000))
+    let c = LineColors.start("swift")
+    while !c.goes_on(b, 4999, 300) { }
+    assert c.valid_checkpoints == c.checkpoints.len() && c.valid_checkpoints > 70
+    c.edited(b.edit(b.line_start(1000), b.line_start(1000), "let more = 1\nlet x\n"))
+    assert c.valid_checkpoints < 20
+    // From the checkpoint before the edit to the one after it, and not to the end.
+    assert c.goes_on(b, 5001, 200) && c.valid_checkpoints == c.checkpoints.len()
+    assert right(c, b, "swift", 4900) && right(c, b, "swift", 980)
+}
+test "any edits, read at any time, end with the right colors" {
+    let words: [str; 6] = ["/*", "*/", "\n\n\n", "\"\"\"", "x", ""]
+    let t: u64 = 7
+    let b = Buffer.of(code(1500))
+    let c = LineColors.start("swift")
+    for round in 0..120u64 {
+        t = std.hash.mix64(t + round)
+        let lo = b.line_start(t % b.line_count())
+        let hi = if round % 5 == 0 { b.line_start(b.line_of(lo) + (t >> 30) % 200) } else { lo }
+        c.edited(b.edit(lo, hi, words[(t >> 13) % 6]))
+        if round % 3 == 0 { let _ = c.goes_on(b, (t >> 5) % b.line_count(), 100) }
+        if round % 10 == 0 {
+            while !c.goes_on(b, b.line_count() - 1, 400) { }
+            for from in [0u64, b.line_count() / 2, b.line_count() - 1] { assert right(c, b, "swift", from) }
+        }
+    }
+    while !c.goes_on(b, b.line_count() - 1, 400) { }
+    assert right(c, b, "swift", 0)
+}
+test "any edit in any language leaves the colors of a file read from the start" {
+    verify.property(seed: 855, trials: 600) { mut t =>
+        let languages = Language.values()
+        let language = languages[t.pick(languages.len())].name()
+        let b = Buffer.of(normalize_line_endings(code_jumble(mut t)))
+        let c = LineColors.start(language)
+        for _ in 0..t.uint_span(1, 6) {
+            // Lines enough for several checkpoints.
+            let filler = std.text.repeat("x\n", t.pick(3) * 70)
+            let lo = b.to_str().floor_char_boundary(t.pick(b.len() + 1))
+            let hi = b.to_str().floor_char_boundary(t.uint_span(lo, b.len()))
+            c.edited(b.edit(lo, hi, "${normalize_line_endings(code_jumble(mut t))}$filler"))
+            if t.pick(2) == 0 { let _ = c.goes_on(b, t.pick(b.line_count()), 100) }
+        }
+        while !c.goes_on(b, b.line_count() - 1, 400) { }
+        right(c, b, language, 0) && right(c, b, language, t.pick(b.line_count()))
+    }
+}

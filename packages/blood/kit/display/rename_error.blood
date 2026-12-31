@@ -1,0 +1,35 @@
+/// Why a name that is typed in its place can't be the name: for a tree, a grid, columns and a gallery.
+namespace kit
+
+/// What is wrong keeps this much room beside its field, and is never wider than the other.
+priv const MIN_ERROR_WIDTH: f32 = 158.0
+priv const MAX_ERROR_WIDTH: f32 = 280.0
+priv const ERROR_WINDOW_MARGIN: f32 = 6.0
+
+/// Says what is wrong with a name, under its field, or over it when there is no room below. `field` is where the
+/// field is in the open stack, which is as large as `size`. Draw it last. It isn't cut off with what is scrolled,
+/// so it goes when its field is out of sight.
+pub fn rename_error<Msg>(mut v: ui.View<Msg>, error: str, field: ui.Rect, size: ui.Size, p: Palette) {
+    if error.is_empty() || field.bottom() <= 0.0 || field.y >= size.h { return }
+    if field.right() <= 0.0 || field.x >= size.w { return }
+    let x = std.num.max(std.num.min(field.x, size.w - ERROR_WINDOW_MARGIN - MIN_ERROR_WIDTH), ERROR_WINDOW_MARGIN)
+    let room = std.num.clamp(size.w - x - ERROR_WINDOW_MARGIN, 40.0, MAX_ERROR_WIDTH)
+    let two = p.line_height(.Subheadline) * 2.0 + SPACE_XS * 2.0
+    let above = size.h - field.bottom() < two && field.y >= two
+    // Over the other names, which must not show through.
+    let box = v.style(ui.Style {
+        overlay: true, bg: .Some(
+            elevated_fill(p, p.window_background)
+        ), border_w: 1.0, border: .Some(p.red), radius: p.metrics.radii.field
+        pad: ui.Insets.all(SPACE_XS)
+    })
+    let hold = open_place_at(mut v, "problem", x, if above { 0.0 } else { std.num.max(field.bottom(), 0.0) })
+    let tall: ui.Sizing = if above { .Fixed(field.y) } else { .Hug }
+    let side = v.open_col("side", ui.Box { w: .Fixed(room), h: tall, justify: if above { .End } else { .Start } })
+    let plate = v.open_stack("plate", ui.Box { w: .Fixed(room), h: .Hug, style: box })
+    let ink = Tone.Error.text_color(p)
+    v.text_box("words", error, .Fill, .Hug, v.style(ui.Style { color: .Some(ink), font: p.font(.Subheadline) }))
+    v.end(move plate)
+    v.end(move side)
+    v.end(move hold)
+}

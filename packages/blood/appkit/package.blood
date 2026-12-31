@@ -1,0 +1,13 @@
+/// What AppKit answers for its colors and fonts, for the kit's tests. No app links it.
+Package {
+    name: "appkit"
+    caps: []
+    ffi: Ffi {
+        symbols: ["appkit_colors", "appkit_fonts"]
+        macos: Link {
+            c_sources: ["appkit.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AppKit"]
+        }
+    }
+}

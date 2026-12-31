@@ -1,0 +1,175 @@
+/// A sheet over the page: a cover of the whole window that blocks clicks, with a panel on it. Nothing a person does
+/// reaches the page behind it.
+namespace ui.sheet_input_tests
+
+enum Msg { Heard, Shortcut, Sheet }
+
+/// A sheet `scrolls` when it has a text to scroll. A page of `page_w` can go on past the window's edge.
+struct App { open: bool = false, scrolls: bool = false, page_w: f32 = W, heard: u64 = 0, shortcuts: u64 = 0, sheet: u64 = 0 }
+
+const W: f32 = 400.0
+const H: f32 = 300.0
+
+fn cover(s: App, mut v: ui.View<Msg>) {
+    let look = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.3)) })
+    v.col("cover", ui.Box { w: .Fixed(W), h: .Fixed(H), style: look, align: .Center, justify: .Center }) { mut v =>
+        v.button("done", "Done", .Sheet)
+        if s.scrolls {
+            v.scroll("text", ui.Box { w: .Fixed(100.0), h: .Fixed(80.0) }) { mut v =>
+                v.spacer("tall", .Fixed(100.0), .Fixed(1000.0))
+            }
+        }
+        v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Sheet)
+    }
+}
+
+impl ui.App<Msg> for App {
+    fn draw(s: App, mut v: ui.View<Msg>) {
+        v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Shortcut)
+        v.stack("root", ui.Box { w: .Fixed(W), h: .Fixed(H) }) { mut v =>
+            v.scroll("page", ui.Box { w: .Fixed(s.page_w), h: .Fixed(H) }) { mut v =>
+                // A list that answers arrows and finds rows by what is typed.
+                v.col("list", ui.Box { w: .Fixed(W), h: .Fixed(2000.0) }) { mut v =>
+                    v.spacer("rows", .Fixed(W), .Fixed(2000.0))
+                }
+                v.on_input { move e => if e.kind is .Key { .. } | .Text { .. } | .Wheel { .. } { .Send(.Heard) } else { .Pass } }
+                v.always_tab()
+            }
+            if s.open { cover(s, mut v) }
+        }
+    }
+    fn on(mut s: App, msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+        match msg {
+            .Heard => s.heard += 1
+            .Shortcut => s.shortcuts += 1
+            .Sheet => s.sheet += 1
+        }
+    }
+}
+
+struct Room { app: App, scene: ui.Scene<Msg>, shell: ui.FakeShell }
+
+fn room(page_w: f32 = W) -> Room {
+    let r = Room { app: App { page_w }, scene: ui.Scene.new<Msg>(W, H), shell: ui.FakeShell {} }
+    r.rest()
+    move r
+}
+fn Room.send(mut r: Room, e: ui.Input) {
+    r.scene.input(mut r.app, e)
+    let _ = r.scene.step(r.app, mut r.shell, ui.OutlineText {})
+}
+fn Room.rest(mut r: Room) { for _ in 0..40 { r.send(.Tick { now_ns: r.scene.now_ns + 16_000_000 }) } }
+fn Room.show(mut r: Room, open: bool, scrolls: bool) {
+    r.app.open = open
+    r.app.scrolls = scrolls
+    r.scene.invalidate()
+    r.rest()
+}
+fn Room.page(r: Room) -> f32 { r.scene.eph.roll_of(page_id(), .Y).target() }
+fn Room.text(r: Room) -> f32 { r.scene.eph.roll_of(ui.key("root").child("cover").child("text"), .Y).target() }
+fn page_id() -> ui.Id { ui.key("root").child("page") }
+
+const KEYS: [ui.KeyIn; 7] = [.PageDown, .End, .Down, .Space, .Up, .PageUp, .Home]
+
+test "keys don't scroll the page behind a sheet" {
+    for page_w in [W, W + 50.0] {
+        let r = room(page_w)
+        // The page is the one moved last, which keys go back to.
+        r.send(.Key { key: .PageDown })
+        r.rest()
+        let at = r.page()
+        assert at > 0.0
+        r.show(true, false)
+        for key in KEYS {
+            r.send(.Key { key })
+            r.rest()
+            assert r.page() == at
+        }
+        for key in [ui.KeyIn.Up, .Down] {
+            r.send(.Key { key, mods: ui.Mods { cmd: true } })
+            r.rest()
+            assert r.page() == at
+        }
+        // With the keyboard on the sheet's button too.
+        r.send(.Key { key: .Tab })
+        assert !r.scene.eph.focus.is_none()
+        for key in [ui.KeyIn.PageUp, .End, .Down] { r.send(.Key { key }) }
+        r.rest()
+        assert r.page() == at
+        r.show(false, false)
+        r.send(.Key { key: .Home })
+        r.rest()
+        assert r.page() == 0.0
+    }
+}
+
+test "keys scroll what is in the sheet, though the page is larger and moved last" {
+    let r = room()
+    r.send(.Key { key: .PageDown })
+    let at = r.page()
+    r.show(true, true)
+    r.send(.Key { key: .PageDown })
+    r.rest()
+    assert r.text() > 0.0 && r.page() == at
+    r.send(.Key { key: .End })
+    r.rest()
+    assert r.text() == 920.0 && r.page() == at
+}
+
+test "a wheel or a trackpad over a sheet leaves the page alone" {
+    for page_w in [W, W + 50.0] {
+        let r = room(page_w)
+        r.show(true, true)
+        // Over the cover, and over the sheet's text, which soon is at its end.
+        for (x, y) in [(20.0f32, 20.0f32), (200.0, 160.0)] {
+            for _ in 0..30 { r.send(.Wheel { x, y, dy: 100.0, dx: 0.0 }) }
+            r.rest()
+            r.send(.Wheel { x, y, dy: 40.0, dx: 0.0, phase: .Began, precise: true })
+            for _ in 0..30 { r.send(.Wheel { x, y, dy: 40.0, dx: 0.0, phase: .Changed, precise: true }) }
+            r.send(.Wheel { x, y, dy: 0.0, dx: 0.0, phase: .Ended, precise: true })
+            r.send(.Wheel { x, y, dy: 40.0, dx: 0.0, momentum_phase: .Began, precise: true })
+            r.send(.Wheel { x, y, dy: 40.0, dx: 0.0, momentum_phase: .Changed, precise: true })
+            r.send(.Pan { x, y, dy: 40.0 })
+            r.rest()
+            assert r.page() == 0.0 && r.app.heard == 0
+        }
+    }
+}
+
+test "the scroller of the page can't be dragged through a sheet" {
+    let r = room()
+    r.scene.eph.legacy_bars = true
+    r.show(true, false)
+    r.send(.Move { x: W - 4.0, y: 200.0 })
+    r.send(.Down { x: W - 4.0, y: 200.0 })
+    r.send(.Move { x: W - 4.0, y: 280.0 })
+    r.send(.Up { x: W - 4.0, y: 280.0 })
+    r.rest()
+    assert r.page() == 0.0
+}
+
+test "arrows, typing and shortcuts don't reach a list behind a sheet" {
+    for page_w in [W, W + 50.0] {
+        let r = room(page_w)
+        r.send(.Focus { id: page_id().child("list") })
+        r.send(.Key { key: .Down })
+        r.send(.Commit { text: "a" })
+        r.send(.Key { key: .Char { ch: 'n' }, mods: ui.Mods { cmd: true } })
+        let (heard, shortcuts) = (r.app.heard, r.app.shortcuts)
+        assert heard >= 2
+        // The app forgot to move the keyboard to the sheet.
+        r.show(true, false)
+        for key in KEYS { r.send(.Key { key }) }
+        r.send(.Key { key: .Enter })
+        r.send(.Commit { text: "a" })
+        r.send(.Key { key: .Char { ch: 'n' }, mods: ui.Mods { cmd: true } })
+        assert r.app.heard == heard && r.app.shortcuts == shortcuts
+        r.send(.Key { key: .Char { ch: 's' }, mods: ui.Mods { cmd: true } })
+        assert r.app.sheet == 1
+        // Nor does Tab find it.
+        for _ in 0..4 {
+            r.send(.Key { key: .Tab })
+            assert r.scene.eph.focus != page_id().child("list")
+        }
+    }
+}

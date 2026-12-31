@@ -1,0 +1,33 @@
+/// What stays the same between two snapshots of a streaming reply.
+namespace text
+
+/// How many blocks at the start are unchanged, and how many inline spans belong to them.
+@derive(Copy, Eq, Show) pub struct SharedPrefix { pub blocks: u64, pub spans: u64 }
+
+/// Compares text, blocks and inline styles, so that a view can keep what it already shows. A late
+/// reference definition can restyle a paragraph whose text did not change.
+pub fn MarkdownDocument.shared_prefix(d: MarkdownDocument, previous: MarkdownDocument) -> SharedPrefix {
+    let end = shared_length(d.text, previous.text)
+    let shared = SharedPrefix { blocks: 0, spans: 0 }
+    for i in 0..std.num.min(d.blocks.len(), previous.blocks.len()) {
+        let limit = d.blocks[i].range.end()
+        if limit > end || d.blocks[i] != previous.blocks[i] { return shared }
+        let next = spans_before(d.inlines, shared.spans, limit)
+        if next != spans_before(previous.inlines, shared.spans, limit) { return shared }
+        for s in shared.spans..next {
+            if d.inlines[s] != previous.inlines[s] { return shared }
+        }
+        shared = SharedPrefix { blocks: i + 1, spans: next }
+    }
+    shared
+}
+priv fn spans_before(inlines: Vec<MarkdownInline>, from: u64, limit: u64) -> u64 {
+    let i = from
+    while i < inlines.len() && inlines[i].range.start < limit { i += 1 }
+    i
+}
+/// The UTF-16 length of what two texts start with. The first different byte can sit inside a
+/// character, so this backs up to where that starts.
+priv fn shared_length(text: str, previous: str) -> u64 {
+    utf16_length(text[..text.floor_char_boundary(std.bytes.common_prefix_len(text, previous))])
+}

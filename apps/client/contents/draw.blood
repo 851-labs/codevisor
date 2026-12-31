@@ -1,0 +1,20 @@
+/// Draws what a pane shows, in the open container.
+namespace client.contents
+
+pub fn State.draw(s: State, title: str, p: kit.Palette, mut v: ui.View<Msg>) {
+    match s {
+        .NewTab(part) => v.scope("new tab", { (move m: client.new_tab.Msg) -> Msg => .NewTab(m) }) { mut v =>
+            part.draw(p, mut v)
+        }
+        .Placeholder(content) => {
+            let page = kit.EmptyState { symbol: s.symbol(), title: title.clone(), text: placeholder_text(content) }
+            kit.empty_state(mut v, "placeholder", page, p, .None, .None)
+        }
+    }
+}
+priv fn placeholder_text(content: client.workspaces.TabContent) -> str {
+    match content {
+        .Empty | .Terminal | .Changes => "", .Chat { .. } => "Nothing has been said here yet."
+        .Browser { address } => address.clone(), .File { path } => path.clone()
+    }
+}

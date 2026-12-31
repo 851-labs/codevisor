@@ -1,0 +1,196 @@
+/// The words and the symbols of a row.
+namespace kit.navigation
+
+/// What the chevron of a heading takes at its end.
+const HEADING_CHEVRON: f32 = 22.0
+/// The side of a symbol at the end of a row, and what it takes with the gap before it.
+priv const END_SYMBOL: f32 = 16.0
+priv const TRAILING_STEP: f32 = 23.0
+priv const INDICATOR_STEP: f32 = 21.0
+/// A line of small words.
+priv const SMALL_LINE_HEIGHT: f32 = 14.0
+
+/// The end of a row is laid out first, from right to left, and the title gets the rest. Words are painted
+/// into the open container, which only works before it has children: symbols come last.
+fn State.draw_content(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle, now: u64) {
+    let item = l.item
+    let menu = s.style is .Menu
+    let heading = item.role is .Heading
+    let quiet = s.content_color(p, l, p.secondary)
+    let k = s.marks(item, l.metrics, l.w)
+    // The words and the symbol share a middle, also when it is half a point.
+    let line = k.mid
+    // What the row showed a moment ago is mixed out.
+    let old = s.old_item_of(item.id, now)
+    let was: view Item = match old { .Some(i) => s.fading_items[i], .None => item }
+    let t = if old.is_some() { ui.clamp01(since(s.fade_start_ns, now) / CONTENT_FADE_NS.to_f32()) } else { 1.0 }
+
+    let opens = item.is_branch() || l.is_hovered && item.is_expanded.is_some()
+    let end = k.end
+    if opens && heading { end -= HEADING_CHEVRON }
+    if l.shows_actions { end -= ACTION_STEP * item.actions.len().to_f32() }
+    let trailing_x = end - END_SYMBOL
+    let trails = !item.trailing_symbol.is_none() && !l.shows_actions
+    if trails { end -= TRAILING_STEP }
+    let indicator_x = end - END_SYMBOL
+    let indicates = !(item.indicator is .None) && !l.shows_actions
+    if indicates { end -= INDICATOR_STEP }
+
+    let font = if heading {
+        p.font_with_face(.Subheadline, ui.FACE_SEMIBOLD)
+    } else if s.is_compact && l.is_selected {
+        p.font_with_face(.Body, ui.FACE_SEMIBOLD)
+    } else {
+        p.font(.Body)
+    }
+    let small = p.font(.Subheadline)
+    let start = s.title_x(item, k)
+    if !item.detail.is_empty() && (!l.shows_actions || s.shows_actions_beside_detail) {
+        let full = std.f32.ceil(v.measure_text(item.detail, small)) + kit.TEXT_FIELD_INSET * 4.0
+        let wide = if menu { std.num.min(full, std.num.max(0.0, (end - start) * 0.55)) } else { full }
+        let taken = wide + 7.0
+        // A symbol at the end says enough when the title needs the room.
+        let fits = !trails || v.measure_text(item.title, font) + kit.TEXT_FIELD_INSET * 2.0 <= end - start - taken
+        if fits {
+            let turned = was.detail != item.detail
+            let at = TextLine {
+                x: end - kit.TEXT_FIELD_INSET, y: line - 8.0 + p.small_line_offset(), h: SMALL_LINE_HEIGHT, font: small
+                color: quiet, side: .End
+            }
+            at.faded(if turned { t } else { 1.0 }).write(mut v, item.detail, wide - kit.TEXT_FIELD_INSET * 2.0, .Tail)
+            if turned { at.faded(1.0 - t).write(mut v, was.detail, 1.0e9, .Tail) }
+            end -= taken
+        }
+    }
+
+    let room = end - start - kit.TEXT_FIELD_INSET * 2.0
+    let tall: f32 = if heading { SMALL_LINE_HEIGHT } else { 16.0 }
+    let title = TextLine {
+        x: start + kit.TEXT_FIELD_INSET, y: line - tall / 2.0 - l.metrics.subtitle * 8.0 - if heading {
+            0.5
+        } else { 0.0 }
+        h: tall, font
+        color: s.content_color(
+            p, l, if heading { heading_color(p) } else if item.is_secondary { p.secondary } else { p.label }
+        )
+    }
+    // A heading has to be legible in the first frame.
+    let turned = !heading && was.title != item.title
+    title.faded(if turned { t } else { 1.0 }).write(mut v, item.title, room, item.cut())
+    if turned { title.faded(1.0 - t).write(mut v, was.title, room, was.cut()) }
+    if l.metrics.subtitle > 0.0 {
+        let mixes = was.subtitle != item.subtitle && !was.subtitle.is_empty() && !item.subtitle.is_empty()
+        let at = TextLine {
+            x: start + kit.TEXT_FIELD_INSET, y: line + 0.5, h: SMALL_LINE_HEIGHT, font: small, color: quiet
+        }
+        let seen = at.faded(l.metrics.subtitle * if mixes { t } else { 1.0 })
+        if item.subtitle.is_empty() {
+            seen.write(mut v, was.subtitle, room, .Tail)
+        } else {
+            seen.write(mut v, item.subtitle, room, .Tail)
+        }
+    }
+
+    let spot = SymbolSpot { x: trailing_x, mid: k.mid, box: END_SYMBOL, size_pt: 12.0, color: quiet }
+    if trails { spot.draw(mut v, "trailing", item.trailing_symbol) }
+    if indicates {
+        let ink = s.content_color(p, l, item.indicator.tint().color(p))
+        SymbolSpot {
+            x: indicator_x, size_pt: item.indicator.size(), color: ink, ..spot
+        }.draw(mut v, "indicator", item.indicator.symbol())
+    }
+    if !item.symbol.is_none() && !(opens && item.role is .Group) {
+        let own = if item.symbol_tint is .Accent { p.sidebar_symbol } else { item.symbol_tint.color(p) }
+        let rest = item.symbol_color ?? item.symbol.color(own, p)
+        let ink = if l.is_selected && !(s.style is .Menu) { p.selected_symbol_color(l.is_list_focused, rest) } else {
+            s.content_color(p, l, rest)
+        }
+        let room: f32 = if item.symbol_size == kit.BODY_FONT_SIZE { 2.0 } else { 12.0 }
+        // As in the Finder, which has it a point closer to the words.
+        let x = k.x + if s.is_compact { 1.0 } else { 0.0 }
+        SymbolSpot {
+            x, mid: k.mid, box: 18.0, size_pt: item.symbol_size, color: ink, room, plain: s.is_highlighted(p, l)
+        }.draw(mut v, "icon", if item.role is .Group && l.folder_animation is .Some(way) {
+            way(item.title, ui.clamp01(l.metrics.disclosure))
+        } else { item.symbol })
+    }
+    if opens {
+        let x = if heading { k.end - 16.0 } else if item.is_branch() { k.x - 17.0 } else { k.x + 1.0 }
+        kit.decoration(mut v, "chevron", ui.Rect.new(x, k.mid - 8.0, 16.0, 16.0), ui.Style {}) { mut v =>
+            chevron(mut v, l.metrics.disclosure, quiet)
+        }
+    }
+}
+/// On dark the Finder's headings are a little quieter than other secondary words of its side bar.
+@budget(max_heap_allocs: 0)
+priv fn heading_color(p: kit.Palette) -> ui.Color {
+    let is_plain = p.has_increased_contrast || p.reduce_transparency
+    if p.dark && !is_plain { p.secondary.scale_alpha(0.94) } else { p.secondary }
+}
+/// Where the title starts.
+@budget(max_heap_allocs: 0)
+fn State.title_x(s: State, item: Item, k: RowGuides) -> f32 {
+    if item.role is .Heading { return k.x + if s.is_compact { -5.0 } else { 2.0 } }
+    k.x + if item.symbol.is_none() { 0.0 } else { 25.0 }
+}
+/// The old content of a row while it is mixed out.
+priv fn State.old_item_of(s: State, id: str, now: u64) -> Option<u64> {
+    if now >= s.fade_start_ns + CONTENT_FADE_NS { return .None }
+    s.fading_items.find_index({ one => one.id == id })
+}
+@budget(max_heap_allocs: 0)
+priv fn since(start: u64, now: u64) -> f32 { if now > start { (now - start).to_f32() } else { 0.0 } }
+
+/// `chevron.right` at 10 points, turned `generation` quarters clockwise. It is lighter than the ones of buttons.
+priv fn chevron(mut v: ui.View<Msg>, turn: f32, ink: ui.Color) {
+    v.canvas("chevron", ui.Size { w: 16.0, h: 16.0 }) { mut c, _ =>
+        let mid = ui.canvas.Pt.new(8.0, 8.0)
+        let a = turn * motion.TAU / 4.0
+        // The symbol sits half a point off the middle that it turns around.
+        let tip = ui.canvas.Pt.new(10.4, 7.75).rotate(mid, a)
+        let st = ui.canvas.StrokeStyle { width: 1.05, ink, caps: ui.CAP_ROUND }
+        kit.stroke_corner(
+            mut c, ui.canvas.Pt.new(6.6, 4.05).rotate(mid, a), tip, ui.canvas.Pt.new(6.6, 11.45).rotate(mid, a), st,
+        )
+    }
+    v.decorative()
+}
+
+/// A symbol in a square of `box`, around the middle `mid` of the row's words.
+@derive(Copy) priv struct SymbolSpot {
+    x: f32, mid: f32, box: f32, size_pt: f32, color: ui.Color, room: f32 = 2.0
+    /// All in `color`.
+    plain: bool = false
+}
+priv fn SymbolSpot.draw(m: SymbolSpot, mut v: ui.View<Msg>, key: str, symbol: kit.Symbol) {
+    // The host keeps a margin of 4 % on every side of a symbol, which must not make it smaller.
+    let side = std.num.min(m.box + m.room, m.mid * 2.0)
+    let r = ui.Rect.new(m.x + (m.box - side) / 2.0, m.mid - side / 2.0, side, side)
+    kit.decoration(mut v, key, r, ui.Style {}) { mut v =>
+        v.system_symbol("image", symbol.name(), side, m.size_pt, 0, symbol.tint(m.color, m.plain))
+    }
+}
+
+priv fn Item.cut(i: Item) -> kit.Truncation { if i.truncates_middle { .Middle } else { .Tail } }
+
+/// One line of words. `x` is where it starts, or where it ends for a `side` of `.End`.
+@derive(Copy) priv struct TextLine { x: f32, y: f32, h: f32, font: ui.Font, color: ui.Color, side: Side = .Start }
+@derive(Copy) priv enum Side { Start, End }
+priv fn TextLine.faded(w: TextLine, alpha: f32) -> TextLine { TextLine { color: w.color.scale_alpha(alpha), ..w } }
+
+/// Paints `words`, cut with an ellipsis if they need more than `room`.
+priv fn TextLine.write(w: TextLine, mut v: ui.View<Msg>, words: str, room: f32, cut: kit.Truncation) {
+    if w.color.alpha() <= 0.0 || words.is_empty() { return }
+    let wide = v.measure_text(words, w.font)
+    if wide <= room {
+        w.paint(mut v, words, wide)
+        return
+    }
+    let short = kit.truncate(mut v, words, w.font, room, cut)
+    let left = v.measure_text(short, w.font)
+    w.paint(mut v, short, left)
+}
+priv fn TextLine.paint(w: TextLine, mut v: ui.View<Msg>, words: str, wide: f32) {
+    let x = if w.side is .End { w.x - wide } else { w.x }
+    let _ = v.paint_text(words, ui.PaintText { at: ui.Rect.new(x, w.y, wide + 6.0, w.h), color: w.color, font: w.font })
+}

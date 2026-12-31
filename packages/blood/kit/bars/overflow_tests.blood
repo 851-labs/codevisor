@@ -1,0 +1,24 @@
+/// What stays when a bar gets narrow.
+namespace kit.bars
+
+test "the least important parts go first, and of equals the last" {
+    let wants: [f32; 4] = [50.0, 50.0, 50.0, 50.0]
+    let keep: [u8; 4] = [1, 0, 0, 2]
+    assert visible_items(wants, keep, 0.0, 200.0, 30.0) == [true, true, true, true]
+    // The button for the rest takes room as well.
+    assert visible_items(wants, keep, 0.0, 199.0, 30.0) == [true, true, false, true]
+    assert visible_items(wants, keep, 0.0, 179.0, 30.0) == [true, false, false, true]
+    assert visible_items(wants, keep, 0.0, 80.0, 30.0) == [false, false, false, true]
+    assert visible_items(wants, keep, 0.0, 10.0, 30.0) == [false, false, false, false]
+}
+
+test "a long path folds between its first step and the nearest ones" {
+    let wants: [f32; 5] = [40.0, 40.0, 40.0, 40.0, 40.0]
+    assert collapse_steps(wants, 10.0, 240.0, 20.0) == CollapsedSteps { from: 0, to: 0 }
+    assert collapse_steps(wants, 10.0, 239.0, 20.0) == CollapsedSteps { from: 1, to: 2 }
+    assert collapse_steps(wants, 10.0, 180.0, 20.0) == CollapsedSteps { from: 1, to: 3 }
+    assert collapse_steps(wants, 10.0, 125.0, 20.0) == CollapsedSteps { from: 1, to: 4 }
+    // With no room for the first one, everything but the last is behind the button.
+    assert collapse_steps(wants, 10.0, 90.0, 20.0) == CollapsedSteps { from: 0, to: 4 }
+    assert collapse_steps([40.0], 10.0, 5.0, 20.0) == CollapsedSteps { from: 0, to: 0 }
+}

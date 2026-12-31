@@ -1,0 +1,241 @@
+/// The lines, areas and bars of a chart, and the dots on what is looked at.
+namespace charts
+
+priv const LINE_W: f32 = 2.0
+/// How many segments go on one canvas, below what it can hold.
+priv const MAX_CANVAS_SEGMENTS: u64 = 240
+priv const DOT_SIDE: f32 = 8.0
+/// The ring in the color of the page that keeps a dot apart from lines under it.
+priv const DOT_RING: f32 = 2.0
+
+/// The points of one series that are drawn, in stretches without a missing value.
+priv fn runs(marks: Vec<Mark>, f: PlotArea) -> Vec<Vec<ui.canvas.Pt>> {
+    line_segments([m.end.to_f64() for m in marks], f.rect.w) { i, share =>
+        ui.canvas.Pt { x: f.x(i), y: f.share_y(share.to_f32()) }
+    }
+}
+/// The same for any place of a value, over a width of `w`.
+@inline
+fn line_segments(values: Vec<f64>, w: f32, put: (u64, f64) -> ui.canvas.Pt) -> Vec<Vec<ui.canvas.Pt>> {
+    let out: Vec<Vec<ui.canvas.Pt>> = []
+    let open = false
+    // More than one point on each point of the screen can't be told apart.
+    for i in downsample(values, w.to_u64()) {
+        if !std.f64.is_finite(values[i]) {
+            open = false
+            continue
+        }
+        if !open { out.push([]) }
+        open = true
+        out[out.len() - 1].push(put(i, values[i]))
+    }
+    out
+}
+
+fn lines<Msg>(mut v: ui.View<Msg>, m: Marks, f: PlotArea, filled: bool, marked: bool, p: kit.Palette) {
+    let whole = ui.Size { w: f.rect.right(), h: f.rect.bottom() + LINE_W }
+    for k in 0..m.series.len() {
+        // The first series is the one that matters most, so it is drawn last.
+        let nth = m.series.len() - 1 - k
+        let ink = series_color(nth, p)
+        let all = runs(m.series[nth], f)
+        if filled { draw_area(mut v, "wash $nth", all, f.share_y(m.base), area_color(ink, p)) }
+        let parts: Vec<Vec<ui.canvas.Pt>> = []
+        for run in all { for one in dashed(run, if marked { nth } else { 0 }) { parts.push(one.clone()) } }
+        strokes(mut v, "line $nth", parts, whole, ink)
+    }
+}
+
+/// Lines through the points, on as many canvases as they need.
+fn strokes<Msg>(mut v: ui.View<Msg>, key: str, all: Vec<Vec<ui.canvas.Pt>>, whole: ui.Size, ink: ui.Color) {
+    let parts: Vec<(ui.canvas.Pt, ui.canvas.Pt)> = []
+    for run in all {
+        // A value alone between missing ones is a dot.
+        if run.len() == 1 { parts.push((run[0], run[0].translate(0.01, 0.0))) }
+        for i in 1..run.len() { parts.push((run[i - 1], run[i])) }
+    }
+    let from: u64 = 0
+    while from < parts.len() {
+        let to = std.num.min(from + MAX_CANVAS_SEGMENTS, parts.len())
+        v.canvas_static("$key $from", whole) { mut g =>
+            let look = ui.canvas.StrokeStyle { width: LINE_W, ink, caps: ui.CAP_ROUND }
+            for i in from..to { g.line(parts[i].0, parts[i].1, look) }
+        }
+        from = to
+    }
+}
+
+/// The color of a line for the area under it.
+@budget(max_heap_allocs: 0)
+fn area_color(ink: ui.Color, p: kit.Palette) -> ui.Color { ink.with_alpha(if p.dark { 0.2 } else { 0.12 }) }
+
+/// What is between a line and the base, as triangles. Their shared edges are sharp, or a seam would show through.
+fn draw_area<Msg>(mut v: ui.View<Msg>, key: str, all: Vec<Vec<ui.canvas.Pt>>, base: f32, ink: ui.Color) {
+    let sharp = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+    let out: Vec<ui.engine.TriInst> = []
+    for run in all {
+        for i in 1..run.len() {
+            for (a, b) in area_strips(run[i - 1], run[i], base) {
+                out.push(ui.engine.tri_solid(a.x, a.y, b.x, b.y, a.x, base, ink, 1.0, ui.engine.NO_CLIP, sharp))
+                out.push(ui.engine.tri_solid(b.x, b.y, b.x, base, a.x, base, ink, 1.0, ui.engine.NO_CLIP, sharp))
+            }
+        }
+    }
+    v.stack(key, ui.Box { h: .Fill }) { mut v => v.tris(out) }
+}
+/// A segment, in two where it crosses the base.
+fn area_strips(a: ui.canvas.Pt, b: ui.canvas.Pt, base: f32) -> Vec<(ui.canvas.Pt, ui.canvas.Pt)> {
+    if (a.y - base) * (b.y - base) >= 0.0 { return [(a, b)] }
+    let t = (base - a.y) / (b.y - a.y)
+    let mid = ui.canvas.Pt { x: a.x + (b.x - a.x) * t, y: base }
+    [(a, mid), (mid, b)]
+}
+
+/// Dots on the lines at the place `i`.
+fn markers<Msg>(mut v: ui.View<Msg>, m: Marks, f: PlotArea, i: u64, p: kit.Palette) {
+    let side = DOT_SIDE + DOT_RING * 2.0
+    // In the order of the lines, the first on top.
+    for back in 0..m.series.len() {
+        let k = m.series.len() - 1 - back
+        let share = m.series[k][i].end
+        if !std.f32.is_finite(share) { continue }
+        let r = ui.Rect.new(f.x(i) - side / 2.0, f.share_y(share) - side / 2.0, side, side)
+        let look = ui.Style {
+            corners: .Circle, bg: .Some(series_color(k, p)), border: .Some(p.content_background), border_w: DOT_RING
+        }
+        kit.place_styled(mut v, "dot $k", r, look) { mut _v => }
+    }
+}
+
+priv const MAX_BAR_WIDTH: f32 = 24.0
+/// Between bars that touch otherwise, and between the parts of a stacked one.
+priv const BAR_GAP: f32 = kit.SPACE_XXS
+/// The part of a place that its bars take.
+priv const BAR_SHARE: f32 = 0.72
+/// So that a cut leaves an edge at the round end of a bar.
+priv const CUT_RADIUS: f32 = 2.5
+
+/// The left edge of the first of `n` bars around `x` in a place `slot` wide, and how wide each is and how far apart.
+/// All are whole points, so that a bar has sharp sides on every display. Hairs have no room for that.
+@budget(max_heap_allocs: 0)
+fn bar_places(x: f32, slot: f32, n: u64) -> (f32, f32, f32) {
+    let many = std.num.max(n, 1).to_f32()
+    let room = slot * BAR_SHARE
+    // Where bars are only hairs, gaps would eat them.
+    let gap = if room / many >= BAR_GAP * 3.0 { BAR_GAP } else { 0.0 }
+    let w = std.num.min((room - gap * (many - 1.0)) / many, MAX_BAR_WIDTH)
+    if w < 1.0 { return (x - w * many / 2.0, w, gap) }
+    let w = std.f32.floor(w)
+    (std.f32.round(x - (w * many + gap * (many - 1.0)) / 2.0), w, gap)
+}
+
+/// Where the bars of every place are, `n` beside each other.
+struct BarColumns { lefts: Vec<f32>, w: f32, gap: f32 }
+
+/// The columns on their way from whole points to whole points, as the plot makes room for longer ticks. Call it in the
+/// box of the marks.
+priv fn bar_columns<Msg>(mut v: ui.View<Msg>, f: PlotArea, n: u64, p: kit.Palette) -> BarColumns {
+    let token = p.motion().token()
+    let is_gliding = f.category_count <= MAX_GLIDING_PLACES
+    let right = f.rect.right()
+    let slot = (right - f.rest_x) / std.num.max(f.category_count, 1).to_f32()
+    let (_, wide, gap) = bar_places(0.0, slot, n)
+    let lefts: Vec<f32> = []
+    for i in 0..f.category_count {
+        let (left, _, _) = bar_places(f.rest_x + (i.to_f32() + 0.5) * slot, slot, n)
+        lefts.push(if is_gliding { v.spring("left $i of $n", left, token, right) } else { left })
+    }
+    let w = if is_gliding { v.spring("width of $n", wide, token, right) } else { wide }
+    BarColumns { lefts: move lefts, w, gap }
+}
+
+/// Where a bar is: from `base` to `end`. A round one is flat where it stands.
+@derive(Copy) priv struct Bar { x: f32, w: f32, base: f32, end: f32, round: bool, series: u64 }
+@budget(max_heap_allocs: 0)
+priv fn Bar.rect(b: Bar) -> ui.Rect {
+    // What is there but tiny still shows.
+    let h = std.num.max((b.end - b.base).abs(), 1.0)
+    let y = if b.end <= b.base { b.base - h } else { b.base }
+    if b.w < 1.0 { ui.Rect.new(std.f32.round(b.x), y, 1.0, h) } else { ui.Rect.new(b.x, y, b.w, h) }
+}
+/// The room around the sides and the round end of a bar for their soft edges.
+priv const SOFT_EDGE: f32 = 1.0
+/// Narrower bars have no room for round corners.
+priv const MIN_ROUND_BAR_WIDTH: f32 = 2.0
+@budget(max_heap_allocs: 0)
+priv fn Bar.has_corners(b: Bar) -> bool { b.round && b.w >= MIN_ROUND_BAR_WIDTH }
+
+/// Each bar is one shape, so both halves of a side are on the same pixels. `marked` cuts its pattern out of it.
+priv fn draw_bars<Msg>(mut v: ui.View<Msg>, bars: Vec<Bar>, marked: bool, p: kit.Palette) {
+    // What is painted on the box itself comes before the boxes in it.
+    for b in bars {
+        if b.has_corners() { continue }
+        let whole = b.rect()
+        kit.fill_rounded(mut v, whole, 0.0, series_color(b.series, p))
+        if marked { cut_pattern(mut v, whole, b, p) }
+    }
+    for i in 0..bars.len() {
+        let b = bars[i]
+        if !b.has_corners() { continue }
+        let whole = b.rect()
+        let r = std.num.min(p.metrics.radii.small, std.num.min(whole.w, whole.h) / 2.0)
+        // The shape is round at both ends. It goes on past the flat one, where its box cuts it off, as sharply as the
+        // square parts of a stacked bar end.
+        let is_up = b.end <= b.base
+        let hidden = r * 2.0
+        let room = ui.Rect.new(
+            whole.x - SOFT_EDGE, whole.y - if is_up { SOFT_EDGE } else { 0.0 }, whole.w + SOFT_EDGE * 2.0
+            whole.h + SOFT_EDGE
+        )
+        let at = whole.offset(-room.x, -room.y)
+        let shape = at.offset(0.0, if is_up { 0.0 } else { -hidden }).with_h(at.h + hidden)
+        kit.place_styled(mut v, "bar $i", room, ui.Style { clip_children: true, blocks_input: false }) { mut v =>
+            kit.fill_rounded(mut v, shape, r, series_color(b.series, p))
+            if marked { cut_pattern(mut v, at, b, p) }
+        }
+    }
+}
+priv fn cut_pattern<Msg>(mut v: ui.View<Msg>, at: ui.Rect, b: Bar, p: kit.Palette) {
+    for r in pattern_cutouts(at, b.series, b.end > b.base) {
+        kit.fill_rounded(mut v, r, if b.round { p.clamped_radius(CUT_RADIUS) } else { 0.0 }, p.content_background)
+    }
+}
+
+fn grouped_bars<Msg>(mut v: ui.View<Msg>, m: Marks, f: PlotArea, marked: bool, p: kit.Palette) {
+    let c = bar_columns(mut v, f, m.series.len(), p)
+    let bars: Vec<Bar> = []
+    for i in 0..f.category_count {
+        for k in 0..m.series.len() {
+            let one = m.series[k][i]
+            if one.base == one.end { continue }
+            let x = c.lefts[i] + k.to_f32() * (c.w + c.gap)
+            bars.push(Bar { x, w: c.w, base: f.share_y(one.base), end: f.share_y(one.end), round: true, series: k })
+        }
+    }
+    draw_bars(mut v, bars, marked, p)
+}
+
+fn stacked_bars<Msg>(mut v: ui.View<Msg>, m: Marks, f: PlotArea, marked: bool, p: kit.Palette) {
+    let c = bar_columns(mut v, f, 1, p)
+    let bars: Vec<Bar> = []
+    for i in 0..f.category_count {
+        let (low, high) = (m.base, m.base)
+        for one in m.series {
+            low = std.num.min(low, one[i].end)
+            high = std.num.max(high, one[i].end)
+        }
+        for k in 0..m.series.len() {
+            let one = m.series[k][i]
+            if one.base == one.end { continue }
+            let (a, b) = (f.share_y(one.base), f.share_y(one.end))
+            // The gap comes off the side that lies on the part before.
+            let room = std.num.max((b - a).abs() - 1.0, 0.0)
+            let cut = if one.base == m.base { 0.0 } else { std.num.min(BAR_GAP, room) }
+            bars.push(Bar {
+                x: c.lefts[i], w: c.w, base: if b <= a { a - cut } else { a + cut }, end: b
+                round: one.end == low || one.end == high, series: k
+            })
+        }
+    }
+    draw_bars(mut v, bars, marked, p)
+}

@@ -1,0 +1,370 @@
+/// A vertical scroll position for content that draws only what shows, such as a list of thousands of
+/// rows. An engine scroll view doesn't call `draw` as it moves; this does, with the same motion.
+///
+/// Keep a `ScrollState` in the state, put its messages through `on`, and place the content `offset(now)` points up.
+namespace kit.scroll
+
+@derive(Copy) pub struct ScrollState {
+    priv roll: ui.engine.Roll = .Rest { at: 0.0 }
+    /// Where the fingers have pulled the content, before the rubber band.
+    priv overscroll_raw: f32 = 0.0
+    priv swipe: ui.engine.Swipe = ui.engine.Swipe {}
+    priv bar: Option<ui.engine.Bar> = .None
+    /// The thumb is under the pointer, grabbed this far below its top.
+    priv thumb_grab: Option<f32> = .None
+    /// When a step of a mouse wheel last moved it.
+    priv stepped_ns: Option<u64> = .None
+    /// The window's height, and the content's.
+    pub viewport_len: f32 = 0.0
+    pub content_len: f32 = 0.0
+}
+
+@derive(Copy, Eq) pub enum ScrollMsg {
+    Wheel { by: f32, precise: bool, phase: ui.ScrollPhase, momentum: ui.ScrollPhase, at_ns: u64 }
+    StartThumbDrag(f32)
+    /// Puts the content at this offset, for a thumb under the pointer.
+    ScrollTo(f32)
+    /// Turns a page toward the pointer.
+    Page(f32)
+    Drop
+    /// The pointer is over the scroller, or has left it.
+    HoverScroller(bool)
+    Sized { viewport_len: f32, content_len: f32 }
+}
+/// Whether a person did something, so not for a size or for where the pointer happens to be.
+pub fn ScrollMsg.is_by_person(m: ScrollMsg) -> bool {
+    match m { .Wheel {
+        ..
+    } | .StartThumbDrag(_) | .ScrollTo(_) | .Page(_) | .Drop => true, .HoverScroller(_) | .Sized { .. } => false }
+}
+
+/// At the top. It learns the sizes from the first draw.
+pub fn ScrollState.new() -> ScrollState { ScrollState {} }
+/// Stays at `y`, also past an end, until something moves it.
+fn ScrollState.hold_at(mut h: ScrollState, y: f32) { h.roll = .Rest { at: y } }
+@budget(max_heap_allocs: 0)
+pub fn ScrollState.max_offset(h: ScrollState) -> f32 { std.num.max(0.0, h.content_len - h.viewport_len) }
+@budget(max_heap_allocs: 0)
+pub fn ScrollState.offset(h: ScrollState, now: u64) -> f32 { h.roll.at(now).x }
+/// `offset` in content that ends elsewhere for now, as while rows open or close: `most` is its largest offset. A
+/// stretch past the end stays what it is.
+@budget(max_heap_allocs: 0)
+pub fn ScrollState.offset_within(h: ScrollState, now: u64, most: f32) -> f32 {
+    let at = h.offset(now)
+    let end = match h.roll {
+        .Held { .. } | .Bounce { .. } => h.roll.target()
+        // A step of a mouse wheel in the middle of a bounce starts past the end.
+        .Glide { .. } => std.num.clamp(at, 0.0, h.max_offset())
+        .Rest { .. } => at
+    }
+    std.num.clamp(end, 0.0, most) + at - end
+}
+/// Whether nothing moves or holds the content. A bounce or an ease that is over counts as rest.
+pub fn ScrollState.is_at_rest(h: ScrollState, now: u64) -> bool { !(h.roll is .Held { .. }) && !h.roll.busy(now) }
+@budget(max_heap_allocs: 0)
+pub fn ScrollState.target(h: ScrollState) -> f32 { std.num.clamp(h.roll.target(), 0.0, h.max_offset()) }
+/// Where it rests or goes, also past an end, as after the content got shorter.
+@budget(max_heap_allocs: 0)
+pub fn ScrollState.unbounded_target(h: ScrollState) -> f32 { h.roll.target() }
+/// Whether the content itself moves. `is_animating` is also about the scroller.
+pub fn ScrollState.is_moving(h: ScrollState, now: u64) -> bool { h.roll.busy(now) }
+pub fn ScrollState.is_animating(h: ScrollState, now: u64) -> bool {
+    h.roll.busy(now) || (match h.bar { .Some(b) => b.leave_ns != 0 && !b.gone(now) || b.busy(now), .None => false })
+}
+
+/// Puts the content at `y` at once.
+pub fn ScrollState.jump_to(mut h: ScrollState, y: f32) { h.roll = .Rest { at: std.num.clamp(y, 0.0, h.max_offset()) } }
+/// The content above grew by `by`: what is in sight stays there, and what moves goes on.
+pub fn ScrollState.shift_by(mut h: ScrollState, by: f32) {
+    h.roll = match h.roll {
+        .Rest { at } => .Rest { at: std.num.clamp(at + by, 0.0, h.max_offset()) }
+        .Glide { from, v, to, start_ns, dur_ns } => {
+            .Glide { from: from + by, v, to: std.num.clamp(to + by, 0.0, h.max_offset()), start_ns, dur_ns }
+        }
+        // Past an end nothing is above that could grow in sight.
+        .Held { .. } | .Bounce { .. } => h.roll
+    }
+}
+/// Eases to `y`, as a page or a reveal does.
+pub fn ScrollState.animate_to(mut h: ScrollState, y: f32, now: u64) {
+    h.roll = h.roll.glide(std.num.clamp(y, 0.0, h.max_offset()), now, ui.engine.GLIDE_NS)
+    h.show_scroller(now)
+}
+/// Eases just far enough that `top..bottom` shows.
+pub fn ScrollState.reveal(mut h: ScrollState, top: f32, bottom: f32, now: u64) {
+    let from = h.target()
+    let to = std.num.min(top, std.num.max(from, bottom - h.viewport_len))
+    if to != from { h.animate_to(to, now) }
+}
+
+pub fn ScrollState.on(mut h: ScrollState, m: ScrollMsg, now: u64) {
+    match m {
+        .Wheel { by, precise, phase, momentum, at_ns } => h.wheel(by, precise, phase, momentum, at_ns, now)
+        .StartThumbDrag(at) => {
+            h.thumb_grab = .Some(at)
+            h.jump_to(h.offset(now))
+            h.show_scroller(now)
+        }
+        .ScrollTo(y) => h.jump_to(y)
+        .Page(by) => h.animate_to(h.target() + by, now)
+        .Drop => {
+            h.thumb_grab = .None
+            h.show_scroller(now)
+        }
+        .HoverScroller(on) => h.set_scroller_hover(on, now)
+        .Sized { viewport_len: view, content_len: all } => {
+            let shown = h.offset_within(now, std.num.max(0.0, all - view))
+            h.viewport_len = view
+            h.content_len = all
+            // Past an end, the stretch stays as it shows.
+            if h.roll is .Held { .. } {
+                h.overscroll(ui.engine.unband(shown, h.max_offset(), view))
+            } else if h.roll is .Bounce { out, v, start_ns, .. } {
+                h.roll = .Bounce { end: h.target(), out, v, start_ns }
+            }
+            if !h.swipe.down && !h.is_animating(now) { h.jump_to(h.offset(now)) }
+        }
+    }
+}
+
+/// How long the steps of a mouse wheel stay with content that has come to its end, so that the page around it
+/// doesn't take off.
+priv const WHEEL_HOLD_NS: u64 = 400_000_000
+
+/// Whether a wheel event is for what is around the box: a step of a mouse wheel that finds the content at its end,
+/// a moment after the last one that moved it. A swipe stays with the box and stretches it.
+priv fn ScrollState.passes_wheel_on(
+    h: ScrollState, by: f32, phase: ui.ScrollPhase, momentum: ui.ScrollPhase, at_ns: u64
+) -> bool {
+    if !(phase is .None && momentum is .None) || h.would_move(by) { return false }
+    match h.stepped_ns { .Some(last) => at_ns >= last + WHEEL_HOLD_NS, .None => true }
+}
+priv fn ScrollState.would_move(h: ScrollState, by: f32) -> bool {
+    std.num.clamp(h.target() + by, 0.0, h.max_offset()) != h.target()
+}
+
+/// Whether a wheel event is for a box that scrolls both ways, `vertical` and `horizontal`. A swipe that has moved the
+/// box stays with it until the fingers lift. That event has no movement, so its direction says nothing.
+pub fn takes_wheel(vertical: ScrollState, horizontal: ScrollState, e: ui.InputEvent) -> bool {
+    let .Wheel { dx, dy, phase, momentum, .. } = e.kind else { return false }
+    let goes_on = phase is .Changed | .Stationary | .Ended | .Cancelled
+    if goes_on && (vertical.swipe.down || horizontal.swipe.down) { return true }
+    if dy.abs() >= dx.abs() { vertical.can_take(dy, phase, momentum, e.time_ns) }
+    else { horizontal.can_take(dx, phase, momentum, e.time_ns) }
+}
+priv fn ScrollState.can_take(
+    h: ScrollState, by: f32, phase: ui.ScrollPhase, momentum: ui.ScrollPhase, at_ns: u64
+) -> bool {
+    (h.max_offset() > 0.0 || h.is_animating(at_ns)) && !h.passes_wheel_on(by, phase, momentum, at_ns)
+}
+
+/// One event of a trackpad or a wheel, by the rules of the engine's own scroll views.
+priv fn ScrollState.wheel(
+    mut h: ScrollState, by: f32, precise: bool, phase: ui.ScrollPhase, momentum: ui.ScrollPhase, at_ns: u64, now: u64,
+) {
+    if phase is .None && momentum is .None && h.would_move(by) { h.stepped_ns = .Some(at_ns) }
+    if !precise && phase is .None && momentum is .None {
+        // A step of a mouse wheel eases, and steps add up.
+        h.roll = h.roll.glide(std.num.clamp(h.target() + by, 0.0, h.max_offset()), now, ui.engine.NOTCH_NS)
+        h.show_scroller(now)
+        return
+    }
+    if phase is .MayBegin | .Began {
+        // Fingers stop what still moves, also in the middle of a bounce.
+        h.swipe = ui.engine.Swipe { down: true, at_ns }
+        h.overscroll(ui.engine.unband(h.offset(now), h.max_offset(), h.viewport_len))
+    }
+    if phase is .Changed | .Stationary { h.swipe.down = true }
+    let coasts = !(momentum is .None)
+    if coasts && h.swipe.spent {
+        if momentum is .Ended | .Cancelled { h.swipe = ui.engine.Swipe {} }
+        return
+    }
+    if by != 0.0 {
+        ui.engine.note_speed(mut h.swipe, by, at_ns)
+        let from = if h.roll is .Held { .. } { h.overscroll_raw } else { h.offset(now) }
+        // Only fingers hold the content past its end.
+        let to = from + by
+        let end = std.num.clamp(to, 0.0, h.max_offset())
+        if h.swipe.down {
+            h.overscroll(to)
+        } else if coasts && to != end {
+            h.swipe.spent = true
+            let v = if h.swipe.v * by > 0.0 { h.swipe.v } else { 0.0 }
+            h.roll = .Bounce { end, out: 0.0, v, start_ns: now }
+        } else {
+            h.jump_to(to)
+        }
+    }
+    if phase is .Ended | .Cancelled {
+        h.swipe.down = false
+        if h.roll is .Held { .. } {
+            h.swipe.spent = true
+            let v = if at_ns > h.swipe.at_ns + ui.engine.STALE_NS { 0.0 } else { h.swipe.v }
+            h.roll = ui.engine.let_go(h.offset(now), v, h.max_offset(), now)
+        }
+    }
+    h.show_scroller(now)
+}
+priv fn ScrollState.overscroll(mut h: ScrollState, raw: f32) {
+    let end = std.num.clamp(raw, 0.0, h.max_offset())
+    h.overscroll_raw = raw
+    h.roll = if raw == end { .Rest { at: raw } } else {
+        .Held { at: ui.engine.band(raw, h.max_offset(), h.viewport_len), end }
+    }
+}
+
+/// Shows the scroller. It fades a moment later, unless a finger or the pointer is on it.
+priv fn ScrollState.show_scroller(mut h: ScrollState, now: u64) {
+    h.bar = scroller_visible(h.bar, h.swipe.down || h.thumb_grab is .Some(_), now)
+}
+priv fn ScrollState.set_scroller_hover(mut h: ScrollState, on: bool, now: u64) {
+    if !hover_changes_scroller(h.bar, on, now) { return }
+    h.bar = hover_scroller(h.bar, on, now)
+    h.show_scroller(now)
+}
+/// The scroller `bar` once something moved: it stays while the pointer is on it or it is `is_dragged`, and fades a
+/// moment later otherwise.
+pub fn scroller_visible(bar: Option<ui.engine.Bar>, is_dragged: bool, now: u64) -> Option<ui.engine.Bar> {
+    let new_bar = ui.engine.Bar { id: ui.Id.none(), axis: .Y }
+    let b = match bar { .Some(b) => if b.gone(now) { new_bar } else { b }, .None => new_bar }
+    .Some(ui.engine.Bar { leave_ns: if b.over || is_dragged { 0 } else { now + ui.engine.BAR_STAY_NS }, ..b })
+}
+/// Whether the pointer that came to it (`on`) or left it changes the scroller.
+pub fn hover_changes_scroller(bar: Option<ui.engine.Bar>, on: bool, now: u64) -> bool {
+    match bar { .Some(b) => b.over != on && !b.gone(now), .None => false }
+}
+/// It widens under the pointer, and stays wide until it has faded.
+pub fn hover_scroller(bar: Option<ui.engine.Bar>, on: bool, now: u64) -> Option<ui.engine.Bar> {
+    let .Some(b) = bar else { return .None }
+    .Some(ui.engine.Bar { over: on, wide: true, wide_ns: if b.wide { b.wide_ns } else { now }, ..b })
+}
+priv fn ScrollState.is_scroller_hovered(h: ScrollState) -> bool { match h.bar { .Some(b) => b.over, .None => false } }
+
+/// The scroller as it is drawn: the strip that takes the pointer, its track, and the thumb from `thumb_y`, `thumb_len`.
+/// When it is `is_horizontal`, x and y have changed places in all of them.
+@derive(Copy) pub struct ScrollerFrame {
+    priv is_horizontal: bool = false
+    pub hit_area: ui.Rect
+    pub track: ui.Rect
+    pub thumb_y: f32
+    pub thumb_len: f32
+    priv min_thumb_len: f32
+    priv alpha: f32
+    priv wide: f32
+}
+
+/// The scroller at the right edge of `zone`, if it shows. `content_len` is the content's height in this draw.
+pub fn ScrollState.vertical_scroller(
+    h: ScrollState, zone: ui.Rect, content_len: f32, at: f32, now: u64, always: bool
+) -> Option<ScrollerFrame> {
+    let hit_area = kit.right_strip(zone, ui.engine.BAR_ZONE)
+    ScrollerFrame.of(h.bar, hit_area, ScrollExtent { viewport_len: zone.h, content_len, offset: at }, now, always)
+}
+/// The scroller at the bottom edge of `zone`, for a `ScrollState` that moves its content sideways.
+pub fn ScrollState.horizontal_scroller(
+    h: ScrollState, zone: ui.Rect, content_len: f32, at: f32, now: u64, always: bool
+) -> Option<ScrollerFrame> {
+    // It ends before the other scroller.
+    let long = zone.w - ui.engine.BAR_ZONE
+    let hit_area = ui.Rect.new(zone.bottom() - ui.engine.BAR_ZONE, zone.x, ui.engine.BAR_ZONE, long)
+    let k = ScrollerFrame.of(
+        h.bar, hit_area, ScrollExtent { viewport_len: zone.w, content_len, offset: at }, now, always
+    )
+    if k is .Some(k) { .Some(ScrollerFrame { is_horizontal: true, ..k }) } else { .None }
+}
+/// Which part of the content shows: `viewport_len` points of `content_len`, from `offset` on.
+@derive(Copy) pub struct ScrollExtent { pub viewport_len: f32, pub content_len: f32, pub offset: f32 }
+/// The scroller `bar` in its `zone`. It shows `always` for a mouse, or when the Mac says so.
+pub fn ScrollerFrame.of(
+    bar: Option<ui.engine.Bar>, zone: ui.Rect, a: ScrollExtent, now: u64, always: bool
+) -> Option<ScrollerFrame> {
+    if a.content_len - a.viewport_len < 1.0 { return .None }
+    let b: ui.engine.Bar = match bar {
+        .Some(b) => b
+        .None => if always { ui.engine.Bar { id: ui.Id.none(), axis: .Y } } else { return .None }
+    }
+    if !always && b.gone(now) { return .None }
+    let w = if always { ui.engine.BAR_WIDE } else { b.width(now) }
+    let track = ui.engine.bar_track(zone, .Y, w)
+    let min_thumb_len = if always { ui.engine.BAR_MIN_LEGACY } else { ui.engine.BAR_MIN }
+    let (from, long) = ui.engine.knob(track.h, a.viewport_len, a.content_len, a.offset, min_thumb_len)
+    .Some(ScrollerFrame {
+        hit_area: zone, track, thumb_y: track.y + from, thumb_len: long, min_thumb_len, alpha: if always { 1.0 } else {
+            b.alpha(now)
+        }
+        wide: (w - ui.engine.BAR_THIN) / (ui.engine.BAR_WIDE - ui.engine.BAR_THIN)
+    })
+}
+fn ScrollerFrame.thumb_contains(k: ScrollerFrame, y: f32) -> bool { y >= k.thumb_y && y <= k.thumb_y + k.thumb_len }
+@budget(max_heap_allocs: 0)
+priv fn ScrollerFrame.transposed(k: ScrollerFrame, r: ui.Rect) -> ui.Rect {
+    if k.is_horizontal { ui.Rect.new(r.y, r.x, r.h, r.w) } else { r }
+}
+/// Paints the track and the thumb, in a container that starts at (`x`, `y`).
+pub fn ScrollerFrame.paint<Msg>(k: ScrollerFrame, mut v: ui.View<Msg>, x: f32, y: f32, p: kit.Palette) {
+    let track = k.transposed(k.track.offset(-x, -y))
+    let thumb = k.transposed(ui.Rect.new(k.track.x - x, k.thumb_y - y, k.track.w, k.thumb_len))
+    let radius = k.track.w / 2.0
+    let _ = v.paint_rect(ui.PaintRect { at: track, fill: track_color(p).scale_alpha(k.alpha * k.wide), radius })
+    let _ = v.paint_rect(ui.PaintRect { at: thumb, fill: thumb_color(p).scale_alpha(k.alpha), radius })
+}
+
+/// What a wheel event of the box around the content does. Content that fits passes it on to what is
+/// around the box, and so does content at its end (see `passes_wheel_on`). `.None` is for events that aren't about
+/// scrolling.
+pub fn ScrollState.input(h: ScrollState, e: ui.InputEvent) -> Option<ui.Reply<ScrollMsg>> {
+    let ui.InputKind.Wheel { dx, dy, precise, phase, momentum } = e.kind else { return .None }
+    if h.max_offset() <= 0.0 && !(h.roll is .Held { .. }) || dx.abs() > dy.abs() { return .Some(.Pass) }
+    if h.passes_wheel_on(dy, phase, momentum, e.time_ns) { return .Some(.Pass) }
+    .Some(.Send(.Wheel { by: dy, precise, phase, momentum, at_ns: e.time_ns }))
+}
+
+/// What the pointer does on the scroller's strip.
+priv fn ScrollState.scroller_input(h: ScrollState, e: ui.InputEvent, k: ScrollerFrame) -> ui.Reply<ScrollMsg> {
+    let y = (if k.is_horizontal { e.x } else { e.y }) + k.hit_area.y
+    match e.kind {
+        .Down { button, .. } => {
+            if !(button is .Left) { return .Pass }
+            if k.thumb_contains(y) { return .Send(.StartThumbDrag(y - k.thumb_y)) }
+            .Send(.Page(if y < k.thumb_y { 0.0 - page_len(h) } else { page_len(h) }))
+        }
+        .Move => {
+            if h.thumb_grab is .Some(thumb_grab) {
+                return .Send(.ScrollTo(ui.engine.knob_offset(
+                    k.track.h, h.viewport_len, h.content_len, y - thumb_grab - k.track.y, k.min_thumb_len
+                )))
+            }
+            if h.is_scroller_hovered() { .Take } else { .Send(.HoverScroller(true)) }
+        }
+        .Up { .. } | .Cancel => .Send(.Drop)
+        .Leave => if h.is_scroller_hovered() { .Send(.HoverScroller(false)) } else { .Pass }
+        _ => h.input(e) ?? .Pass
+    }
+}
+@budget(max_heap_allocs: 0)
+fn page_len(h: ScrollState) -> f32 { std.num.max(h.viewport_len - ui.engine.PAGE_KEEP, h.viewport_len / 2.0) }
+
+/// Draws the scroller over what the open stack holds, and takes the pointer there.
+pub fn ScrollState.draw_scroller<Msg>(
+    h: ScrollState, mut v: ui.View<Msg>, k: ScrollerFrame, p: kit.Palette, send: ScrollMsg -> Msg from {}
+) {
+    let zone = k.transposed(k.hit_area)
+    let key = if k.is_horizontal { "scroller across" } else { "scroller" }
+    let g = v.open_stack(key, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: zone.x, top: zone.y } })
+    let hit_box = v.open_stack("strip", ui.Box { w: .Fixed(zone.w), h: .Fixed(zone.h) })
+    k.paint(mut v, k.hit_area.x, k.hit_area.y, p)
+    v.end(move hit_box)
+    v.on_input { move e =>
+        match h.scroller_input(e, k) {
+            .Send(m) => .Send(send(m))
+            .Menu(m) => .Menu(send(m))
+            .Take => .Take
+            .Pass => .Pass
+        }
+    }
+    v.skip_tab()
+    v.keep_focus()
+    v.decorative()
+    v.end(move g)
+}

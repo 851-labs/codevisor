@@ -1,0 +1,144 @@
+/// How panes get to new places. Every edge has a place where the layout puts it and a drift, which is how far it still
+/// is from there. A change only sets offsets, and a spring takes each to zero. So a window that is made larger or a
+/// divider under the pointer moves at once, and a change in the middle of another goes on from what shows, at its
+/// speed.
+namespace kit.dock
+
+/// The edges of a pane, each with its place or drift and how fast that changes.
+@derive(Copy) struct EdgeOffsets { left: motion.Pose, top: motion.Pose, right: motion.Pose, bottom: motion.Pose }
+
+priv const ZERO_POSE: motion.Pose = motion.Pose { x: 0.0, v: 0.0 }
+const ZERO_OFFSETS: EdgeOffsets = EdgeOffsets { left: ZERO_POSE, top: ZERO_POSE, right: ZERO_POSE, bottom: ZERO_POSE }
+
+@budget(max_heap_allocs: 0)
+priv fn EdgeOffsets.each(e: EdgeOffsets, of: motion.Pose -> motion.Pose) -> EdgeOffsets {
+    EdgeOffsets { left: of(e.left), top: of(e.top), right: of(e.right), bottom: of(e.bottom) }
+}
+priv fn EdgeOffsets.is_zero(e: EdgeOffsets) -> bool {
+    ![e.left, e.top, e.right, e.bottom].any({ p => p.x.abs() > 0.01 || p.v.abs() > 0.01 })
+}
+/// The drift that has a pane at `at` show where the edges say.
+priv fn EdgeOffsets.relative_to(e: EdgeOffsets, at: ui.Rect) -> EdgeOffsets {
+    EdgeOffsets {
+        left: motion.Pose { x: e.left.x - at.x, ..e.left }, top: motion.Pose { x: e.top.x - at.y, ..e.top }
+        right: motion.Pose { x: e.right.x - at.right(), ..e.right }
+        bottom: motion.Pose { x: e.bottom.x - at.bottom(), ..e.bottom }
+    }
+}
+/// Where the edges of a pane at `at` show with this drift.
+@budget(max_heap_allocs: 0)
+priv fn EdgeOffsets.positions_at(e: EdgeOffsets, at: ui.Rect) -> EdgeOffsets {
+    EdgeOffsets {
+        left: motion.Pose { x: e.left.x + at.x, ..e.left }, top: motion.Pose { x: e.top.x + at.y, ..e.top }
+        right: motion.Pose { x: e.right.x + at.right(), ..e.right }
+        bottom: motion.Pose { x: e.bottom.x + at.bottom(), ..e.bottom }
+    }
+}
+/// The rect, on half points: the pixels of a Retina display, so panes that touch move by the same ones.
+@budget(max_heap_allocs: 0)
+pub fn EdgeOffsets.rect(e: EdgeOffsets, at: ui.Rect) -> ui.Rect {
+    let to = e.positions_at(at)
+    let (x, y) = (half(to.left.x), half(to.top.x))
+    ui.Rect.new(x, y, std.num.max(half(to.right.x) - x, 0.0), std.num.max(half(to.bottom.x) - y, 0.0))
+}
+@budget(max_heap_allocs: 0)
+fn half(x: f32) -> f32 { (x * 2.0).round() / 2.0 }
+
+@derive(Copy) struct PaneOffset { pane: PaneId, edges: EdgeOffsets }
+
+/// The drifts of the last change, as they were when it came.
+struct PaneTransition { all: Vec<PaneOffset> = [], ring: EdgeOffsets = ZERO_OFFSETS, start: u64 = 0 }
+
+/// A drift is over when it is less than half a pixel.
+priv const SETTLED_DISTANCE: f32 = 0.25
+/// The frame that answers a key already has the first bit of the way. A new pane needs some width there to get the
+/// keyboard.
+priv const FIRST_FRAME_NS: u64 = 8_333_333
+/// The spring has no bounce, so all of them rest by then.
+priv const MAX_TRANSITION_NS: u64 = 700_000_000
+
+fn PaneTransition.is_animating(d: PaneTransition, now: u64) -> bool {
+    (!d.all.is_empty() || !d.ring.is_zero()) && now < d.start + MAX_TRANSITION_NS
+}
+@budget(max_heap_allocs: 0)
+priv fn PaneTransition.at(d: PaneTransition, e: EdgeOffsets, now: u64) -> EdgeOffsets {
+    if now >= d.start + MAX_TRANSITION_NS { return ZERO_OFFSETS }
+    let t = now.saturating_sub(d.start).to_f32() / 1.0e9
+    let spring = kit.Motion {}.token().enter
+    e.each { p => motion.sample(spring, p.x, p.v, 0.0, t) }
+}
+@budget(max_heap_allocs: 0)
+fn PaneTransition.pane_offsets(d: PaneTransition, id: PaneId, now: u64) -> EdgeOffsets {
+    for one in d.all { if one.pane == id { return d.at(one.edges, now) } }
+    ZERO_OFFSETS
+}
+@budget(max_heap_allocs: 0)
+fn PaneTransition.ring_offsets(d: PaneTransition, now: u64) -> EdgeOffsets { d.at(d.ring, now) }
+
+/// The panes and the one with the keyboard, before a change or after it.
+struct PaneSnapshot { panes: Vec<PaneFrame>, focus: PaneId }
+@budget(max_heap_allocs: 0)
+priv fn PaneSnapshot.pane_rect(s: PaneSnapshot, id: PaneId) -> Option<ui.Rect> {
+    for one in s.panes { if one.pane == id { return .Some(one.rect) } }
+    .None
+}
+
+/// The drifts for a change at `now`: every pane starts from where it shows. A new one grows out of the edge between it
+/// and the pane it was split from.
+fn PaneTransition.retarget(
+    d: PaneTransition, was: PaneSnapshot, to: PaneSnapshot, area: DockArea, now: u64
+) -> PaneTransition {
+    let out = PaneTransition { start: now.saturating_sub(FIRST_FRAME_NS) }
+    for one in to.panes {
+        let edges = match was.pane_rect(one.pane) {
+            .Some(old) => d.pane_offsets(one.pane, now).positions_at(old).relative_to(one.rect)
+            .None => d.new_pane_offsets(one.rect, was, to, area, now)
+        }
+        if !edges.is_zero() { out.all.push(PaneOffset { pane: one.pane, edges }) }
+    }
+    if was.pane_rect(was.focus) is .Some(old) && to.pane_rect(to.focus) is .Some(new) {
+        // The ring is around the pane, wherever that shows, and has its own way there on top.
+        let shown = if d.ring.is_zero() { d.pane_offsets(was.focus, now) } else { d.ring_offsets(now) }
+        out.ring = shown.positions_at(old).relative_to(new)
+    }
+    move out
+}
+
+priv fn PaneTransition.new_pane_offsets(
+    d: PaneTransition, new: ui.Rect, was: PaneSnapshot, to: PaneSnapshot, area: DockArea, now: u64
+) -> EdgeOffsets {
+    for old in was.panes {
+        let r = old.rect
+        if new.x < r.x - SETTLED_DISTANCE || new.y < r.y - SETTLED_DISTANCE { continue }
+        if new.right() > r.right() + SETTLED_DISTANCE || new.bottom() > r.bottom() + SETTLED_DISTANCE { continue }
+        let .Some(side) = side_in(new, r) else { continue }
+        let .Some(left) = to.pane_rect(old.pane) else { continue }
+        // The outer edges are those the old pane had. The inner one goes along with the pane that makes room.
+        let own = d.pane_offsets(old.pane, now)
+        let e = own.positions_at(r).relative_to(left)
+        return match side {
+            .Left => EdgeOffsets { right: e.left, ..own }
+            .Right => EdgeOffsets { left: e.right, ..own }
+            .Top => EdgeOffsets { bottom: e.top, ..own }
+            .Bottom => EdgeOffsets { top: e.bottom, ..own }
+        }
+    }
+    let (w, h) = (new.w + area.gap, new.h + area.gap)
+    match side_in(new, area.rect) {
+        .Some(.Left) => EdgeOffsets { right: motion.Pose { x: -w, v: 0.0 }, ..ZERO_OFFSETS }
+        .Some(.Right) => EdgeOffsets { left: motion.Pose { x: w, v: 0.0 }, ..ZERO_OFFSETS }
+        .Some(.Top) => EdgeOffsets { bottom: motion.Pose { x: -h, v: 0.0 }, ..ZERO_OFFSETS }
+        .Some(.Bottom) => EdgeOffsets { top: motion.Pose { x: h, v: 0.0 }, ..ZERO_OFFSETS }
+        .None => ZERO_OFFSETS
+    }
+}
+/// The side of `edge_pane` that `r` lies along, if it is one part of a row or column that fills `edge_pane`.
+priv fn side_in(r: ui.Rect, outer: ui.Rect) -> Option<Side> {
+    let left = (r.x - outer.x).abs() < SETTLED_DISTANCE
+    let right = (r.right() - outer.right()).abs() < SETTLED_DISTANCE
+    let top = (r.y - outer.y).abs() < SETTLED_DISTANCE
+    let bottom = (r.bottom() - outer.bottom()).abs() < SETTLED_DISTANCE
+    if top && bottom && left != right { return .Some(if left { .Left } else { .Right }) }
+    if left && right && top != bottom { return .Some(if top { .Top } else { .Bottom }) }
+    .None
+}

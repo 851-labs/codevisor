@@ -1,0 +1,81 @@
+/// Only what changed in a line of text animates.
+namespace kit.text_transition_tests
+
+priv enum Msg { Say(str) }
+priv struct Page { words: kit.TextTransition, now: u64 = 0 }
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        v.row("page", ui.Box { h: .Fill }) { mut v =>
+            kit.animated_text(
+                mut v, "line", s.words, kit.RollingNumberStyle { text: .Body }, kit.standard_palette(false)
+            )
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg { .Say(text) => s.words.set_text(text, cmds.now()) }
+    }
+}
+priv fn desk(text: str) -> kit.testing.TestWindow<Page, Msg> {
+    kit.testing.TestWindow.open(600.0, 100.0, Page { words: kit.TextTransition.of(text) }, kit.testing.FRAME_120HZ_NS)
+}
+/// What is painted now: each piece of text, and how clear it is.
+priv fn marks(d: kit.testing.TestWindow<Page, Msg>) -> Vec<(str, f32)> {
+    let out: Vec<(str, f32)> = []
+    for it in d.scene.slab.v.decl.paint_texts {
+        let from = it.byte_off.to_u64()
+        let bytes = d.scene.slab.v.decl.bytes.view_of()
+        out.push((std.text.from_utf8_lossy(bytes[from..from + it.byte_len.to_u64()]), it.color_a))
+    }
+    out
+}
+/// The words that animated on the way from one line to the other.
+priv fn turned(from: str, to: str) -> Vec<str> {
+    let d = desk(from)
+    d.send_msg(.Say(to.clone()))
+    d.draw_frames(8)
+    let whole = marks(d)
+    d.advance_ms(1000)
+    // At rest it is one piece again.
+    let rest = marks(d)
+    assert rest.len() == 1 && rest[0].0 == to && !d.scene.wants_frame()
+    [m.0.clone() for m in whole]
+}
+
+test "only the number animates" {
+    let all = turned("Ran 5 commands", "Ran 6 commands")
+    assert all.contains("Ran") && all.contains("commands")
+    assert all.len() <= 4
+}
+test "a number keeps the digits that are the same" {
+    let all = turned("Read 12 files", "Read 13 files")
+    // The 1 is still beside the words before it.
+    assert all.any({ t => t.starts_with("Read") && t.ends_with("1") })
+}
+test "a word that got longer keeps its beginning" {
+    let all = turned("Ran 1 command", "Ran 2 commands")
+    assert all.contains("command") && !all.contains("c")
+}
+test "what comes behind the words leaves them alone" {
+    let all = turned("Ran 5 commands", "Ran 5 commands, 1 call failed")
+    assert all[0] == "Ran 5 commands"
+}
+test "every character animates when nothing is the same" {
+    let all = turned("Thinking", "Done")
+    for one in all { assert one.len() == 1 }
+}
+test "words that change again on the way never jump" {
+    let d = desk("Ran 5 commands, 1 call running")
+    let id = ui.key("page").child("line")
+    let before = d.scene.rect_of(id).get()?.w
+    for text in ["Ran 6 commands", "Ran 6 commands, 1 call running", "Read 2 files", "Ran 16 commands"] {
+        d.send_msg(.Say(text.clone()))
+        for _ in 0..9 {
+            d.draw_frames(1)
+            let w = d.scene.rect_of(id).get()?.w
+            assert (w - before).abs() < 24.0
+            before = w
+        }
+    }
+    d.advance_ms(1000)
+    assert marks(d).len() == 1
+}

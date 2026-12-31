@@ -1,0 +1,487 @@
+/// Segments, fields and forms driven the way a window drives them.
+namespace kit.forms_tests
+
+priv enum Msg { One(u64), Any(u64), Now(u64), Typed(str), Secret(kit.SecretMsg), Tool(u64), Move(i32), Menu }
+
+priv struct Page {
+    one: u64 = 0
+    any: Vec<u64> = [1]
+    now: u64 = 0
+    typed: str = ""
+    secret: kit.SecretState = kit.SecretState.new()
+    submits: u64 = 0
+    tool: u64 = 9
+    place: i32 = 0
+    menus: u64 = 0
+    enabled: bool = true
+}
+
+impl ui.App<Msg> for Page {
+    /// Each on its own line, 40 apart.
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(false)
+        let use = kit.ControlState { is_enabled: s.enabled }
+        let hosts = kit.title_segments(["This Mac", "Remote", "Cloud"])
+        hosts[1].is_enabled = false
+        let marks: [kit.Segment; 3] = [
+            kit.Segment { symbol: .Bold, accessibility_label: "Bold" }, kit.Segment {
+                symbol: .Italic, accessibility_label: "Italic"
+            },
+            kit.Segment { symbol: .Underline, accessibility_label: "Underline" }
+        ]
+        let none: [u64] = []
+        v.col("page", ui.Box { h: .Fill }) { mut v =>
+            v.row("0", ui.Box { h: .Fixed(40.0) }) { mut v =>
+                kit.segmented_control(mut v, "one", "Host", hosts, [s.one], kit.Segmented { state: use }, p) { i =>
+                    .One(i)
+                }
+            }
+            v.row("1", ui.Box { h: .Fixed(40.0) }) { mut v =>
+                kit.segmented_control(
+                    mut v, "any", "Style", marks, s.any, kit.Segmented {
+                        size: .Large, selection_mode: .Any, state: use
+                    }, p
+                ) { i =>
+                    .Any(i)
+                }
+            }
+            v.row("2", ui.Box { h: .Fixed(40.0) }) { mut v =>
+                kit.segmented_control(
+                    mut v, "now", "Zoom", marks, none, kit.Segmented {
+                        size: .Large, selection_mode: .Momentary, state: use
+                    }, p
+                ) { i =>
+                    .Now(i)
+                }
+            }
+            v.row("3", ui.Box { h: .Fixed(40.0) }) { mut v =>
+                let look = kit.TextField { prompt: "openai/model-id", state: use }
+                kit.text_field(mut v, "model", "Model", s.typed, look, p) { move t => .Typed(move t) }
+            }
+            v.row("4", ui.Box { h: .Fixed(40.0) }) { mut v =>
+                v.scope("scope", { (move m: kit.SecretMsg) -> Msg => .Secret(move m) }) { mut v =>
+                    kit.secure_field(
+                        mut v, "key", "OpenAI API key", s.secret,
+                        kit.TextField { w: 230.0, h: 30.0, prompt: "Enter your API key", state: use }, p
+                    )
+                }
+            }
+            v.row("5", ui.Box { h: .Fixed(40.0) }) { mut v =>
+                let two: [kit.ToolbarAction; 2] = [
+                    kit.ToolbarAction { symbol: .Magnifyingglass, label: "Search" },
+                    kit.ToolbarAction { symbol: .SquareAndPencil, label: "New thread", is_enabled: false }
+                ]
+                kit.toolbar_group(
+                    mut v, "tools", "Thread actions", two, kit.ToolbarGroup { state: use }, p
+                ) { i =>
+                    .Tool(i)
+                }
+            }
+            v.row("6", ui.Box { h: .Fixed(40.0) }) { mut v =>
+                kit.toolbar_history(
+                    mut v, "history", "Navigation", kit.ToolbarHistory { can_go_back: s.enabled }, p
+                ) { by =>
+                    .Move(by)
+                }
+            }
+            v.row("7", ui.Box { h: .Fixed(40.0) }) { mut v =>
+                kit.toolbar_picker(mut v, "scene", "Scene", "Mixed", kit.ToolbarPicker { use }, p, .Menu)
+            }
+            kit.form_group(mut v, "form", "New thread", "", 300.0, p) { mut v =>
+                kit.form_value(mut v, "host", kit.FormRow { title: "Host", is_first: true, w: 300.0 }, "This Mac", p)
+                kit.form_value(mut v, "project", kit.FormRow { title: "Project", w: 300.0 }, "Notes", p)
+            }
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg.clone() {
+            .One(i) => { s.one = i }
+            .Any(i) => {
+                let left: Vec<u64> = []
+                let had = false
+                for x in s.any { if x == i { had = true } else { left.push(x) } }
+                if !had { left.push(i) }
+                s.any = move left
+            }
+            .Now(i) => { s.now += i + 1 }
+            .Typed(t) => { s.typed = t.clone() }
+            .Secret(m) => if s.secret.on(move m) == .Submit { s.submits += 1 }
+            .Tool(i) => { s.tool = i }
+            .Move(by) => { s.place += by }
+            .Menu => { s.menus += 1 }
+        }
+    }
+}
+
+priv fn bench(move s: Page) -> kit.testing.TestWindow<Page, Msg> {
+    kit.testing.TestWindow.open(400.0, 500.0, move s, kit.testing.FRAME_120HZ_NS)
+}
+priv fn write(mut b: kit.testing.TestWindow<Page, Msg>, text: str) { for ch in text.chars() { b.key(.Char { ch }) } }
+
+/// The touch of segment `i` of the control `name` on `row`.
+priv fn seg(row: str, name: str, i: u64) -> ui.Id {
+    ui.key("page").child(row).child(name).child("segment-${i}").child("face").child("touch")
+}
+priv fn drag(mut b: kit.testing.TestWindow<Page, Msg>, x: f32, y: f32, to_x: f32, to_y: f32) {
+    b.send_input(.Down { x, y })
+    b.draw_frames(2)
+    b.send_input(.Move { x: to_x, y: to_y })
+    b.draw_frames(2)
+    b.send_input(.Up { x: to_x, y: to_y })
+    b.draw_frames(1)
+}
+
+test "one of several: a click chooses, the arrows move the ring past one that is off and around, and Space chooses" {
+    let b = bench(Page {})
+    b.click_at(180.0, 12.0)
+    assert b.page.one == 2
+    b.click_at(110.0, 12.0)
+    assert b.page.one == 2
+    b.key(.Tab)
+    assert b.scene.eph.focus == seg("0", "one", 2)
+    b.key(.Left)
+    assert b.scene.eph.focus == seg("0", "one", 0) && b.page.one == 2
+    b.key(.Left)
+    assert b.scene.eph.focus == seg("0", "one", 2)
+    b.key(.Right)
+    b.key(.Space)
+    assert b.page.one == 0
+}
+
+test "any of several toggles each, momentary segments only press, and each control is one stop" {
+    let b = bench(Page {})
+    b.click_at(14.0, 54.0)
+    assert b.page.any.len() == 2
+    b.click_at(42.0, 54.0)
+    assert b.page.any.len() == 1 && b.page.any[0] == 0
+    b.click_at(70.0, 94.0)
+    assert b.page.now == 3
+    let b = bench(Page {})
+    b.key(.Tab)
+    b.key(.Tab)
+    assert b.scene.eph.focus == seg("1", "any", 1)
+    b.key(.Tab)
+    assert b.scene.eph.focus == seg("2", "now", 0)
+    b.key(.Right)
+    b.key(.Space)
+    assert b.page.now == 2
+}
+
+test "a press slides from segment to segment and counts where it is let go" {
+    let b = bench(Page {})
+    drag(mut b, 14.0, 12.0, 180.0, 12.0)
+    assert b.page.one == 2
+    drag(mut b, 14.0, 12.0, 110.0, 12.0)
+    assert b.page.one == 2
+    drag(mut b, 14.0, 12.0, 14.0, 400.0)
+    assert b.page.one == 2
+    // A button doesn't count unless the pointer is let go on it, and nor does the one it went to.
+    drag(mut b, 14.0, 94.0, 70.0, 94.0)
+    assert b.page.now == 0
+    b.send_input(.Down { x: 14.0, y: 94.0 })
+    b.send_input(.Move { x: 70.0, y: 94.0 })
+    b.send_input(.Move { x: 14.0, y: 94.0 })
+    b.send_input(.Up { x: 14.0, y: 94.0 })
+    assert b.page.now == 1
+}
+
+test "nothing answers while it is off" {
+    let b = bench(Page { enabled: false })
+    for y in [12.0f32, 54.0, 94.0, 132.0, 174.0, 218.0, 258.0, 298.0] { b.click_at(14.0, y); b.click_at(180.0, y) }
+    assert b.page.one == 0 && b.page.any.len() == 1 && b.page.now == 0 && b.page.tool == 9
+    assert b.page.place == 0 && b.page.menus == 0 && !b.page.secret.is_focused
+}
+
+test "the toolbar's actions and history send which one, and one that is off sends nothing" {
+    let b = bench(Page {})
+    b.click_at(18.0, 218.0)
+    assert b.page.tool == 0
+    b.click_at(50.0, 218.0)
+    assert b.page.tool == 0
+    b.click_at(18.0, 258.0)
+    assert b.page.place == -1
+    b.click_at(55.0, 258.0)
+    assert b.page.place == -1
+}
+
+test "typing in a text field sends the text" {
+    let b = bench(Page {})
+    b.click_at(50.0, 132.0)
+    write(mut b, "gpt")
+    assert b.page.typed == "gpt"
+}
+
+test "a secret takes text, a paste, the caret keys and Return, and gives itself up once" {
+    let b = bench(Page {})
+    b.click_at(50.0, 175.0)
+    assert b.page.secret.is_focused
+    b.send_input(.Commit { text: "abc" })
+    b.key(.Left)
+    b.send_input(.Commit { text: "é" })
+    b.key(.Backspace)
+    b.send_input(.Commit { text: "X" })
+    b.key(.Enter)
+    assert b.page.submits == 1
+    assert b.page.secret.count() == 4
+    assert b.page.secret.take() == "abXc"
+    assert b.page.secret.is_empty()
+}
+
+test "an assistive app replaces a whole secret, and nothing says where its dots are" {
+    let b = bench(Page {})
+    b.click_at(50.0, 175.0)
+    b.send_input(.Commit { text: "abc" })
+    b.draw_frames(2)
+    assert b.scene.slab.shown.field_spots.is_empty() && b.scene.slab.v.decl.text_spots.is_empty()
+    b.send_input(.Select { lo: 0, hi: 3 })
+    b.send_input(.Commit { text: "xy" })
+    assert b.page.secret.take() == "xy"
+}
+
+test "the mouse selects dots of a secret or all of them, and never drags them out" {
+    let b = bench(Page {})
+    let at: fn(u32, i32) -> ui.engine.HostEvent = { kind, x =>
+        ui.engine.HostEvent { kind, mods: 0, a: x * 16, b: 175 * 16, t_ns: 0 }
+    }
+    b.click_at(50.0, 175.0)
+    b.send_input(.Commit { text: "one two" })
+    b.draw_frames(1)
+    b.send_host_event(at(ui.engine.EV_DOWN, 150))
+    b.send_host_event(at(ui.engine.EV_MOVE, 0))
+    b.send_host_event(at(ui.engine.EV_UP, 0))
+    assert b.page.secret.anchor == 7 && b.page.secret.head == 0
+    // On the selection too a press only selects.
+    b.send_host_event(at(ui.engine.EV_DOWN, 40))
+    b.send_host_event(at(ui.engine.EV_MOVE, 150))
+    assert b.page.secret.head == 7 && b.scene.menus.errands.is_empty()
+    b.send_host_event(at(ui.engine.EV_UP, 150))
+    for _ in 0..2 {
+        b.send_host_event(at(ui.engine.EV_DOWN, 150))
+        b.send_host_event(at(ui.engine.EV_UP, 150))
+    }
+    assert b.page.secret.anchor == 0 && b.page.secret.head == 7
+}
+
+test "what is typed in a secret is nowhere in what is drawn or said" {
+    let b = bench(Page {})
+    b.click_at(50.0, 175.0)
+    b.send_input(.Commit { text: "zqzqzq" })
+    b.draw_frames(2)
+    let all = std.text.from_utf8_lossy(b.scene.slab.v.decl.bytes[..])
+    assert !all.contains("zq")
+    assert b.scene.spoken(.SecretField, "OpenAI API key") == .Some("••••••")
+}
+
+test "text can be dropped on a field and never on a secret" {
+    let b = bench(Page {})
+    b.scene.carry([ui.Parcel { kind: .Words, source: "zqzq" }])
+    let rows: [(i32, bool); 2] = [(132, true), (175, false)]
+    for (y, takes) in rows {
+        for phase in [ui.engine.DROP_OVER, ui.engine.DROP_LAND] {
+            b.send_host_event(ui.engine.HostEvent { kind: ui.engine.EV_DROP, mods: phase, a: 800, b: y * 16, t_ns: 0 })
+            if phase == ui.engine.DROP_OVER { assert !b.scene.drops.over.is_none() == takes }
+        }
+    }
+    assert b.page.typed == "zqzq" && b.page.secret.is_empty()
+}
+
+test "a secret with the keyboard draws nothing while nobody types" {
+    let b = bench(Page {})
+    b.click_at(50.0, 175.0)
+    b.send_input(.Commit { text: "abc" })
+    b.draw_frames(60)
+    let quiet = b.shell.presented
+    b.draw_frames(120)
+    assert b.page.secret.is_focused && b.shell.presented == quiet
+    assert b.scene.next_deadline_ns() is .None
+}
+
+test "forms, fields and glass that nobody touches draw nothing" {
+    let b = bench(Page {})
+    b.draw_frames(60)
+    let quiet = b.shell.presented
+    b.draw_frames(60)
+    assert b.shell.presented == quiet
+}
+
+test "a paste goes into a secret, and nothing can be copied out" {
+    let b = bench(Page {})
+    b.click_at(50.0, 175.0)
+    b.scene.clipboard = "zqkey"
+    b.send_input(.Key { key: .Char { ch: 'v' }, mods: ui.Mods { cmd: true } })
+    b.draw_frames(1)
+    assert b.page.secret.count() == 5
+    b.scene.clipboard = "before"
+    b.send_input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+    b.draw_frames(1)
+    b.send_input(.Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } })
+    b.draw_frames(1)
+    assert b.scene.clipboard == "before" && b.page.secret.count() == 5
+}
+
+test "an actions control in a toolbar is one stop" {
+    let b = bench(Page {})
+    let search = kit.action_id(ui.key("page").child("5").child("tools"), 0)
+    for _ in 0..9 { if b.scene.eph.focus != search { b.key(.Tab) } }
+    assert b.scene.eph.focus == search
+    // The other is off, so the arrow stays.
+    b.key(.Right)
+    assert b.scene.eph.focus == search
+    b.key(.Space)
+    assert b.page.tool == 0
+}
+
+/// Where the pressed plate of the zoom control is, or -1.
+priv fn pressed_at(b: kit.testing.TestWindow<Page, Msg>) -> f32 {
+    let d = b.scene.slab.v.decl
+    let .Some(node) = d.find(ui.key("page").child("2").child("now")) else { return -2.0 }
+    let (n, x): (u64, f32) = (0, -1.0)
+    // The first plate is the control itself, and lines are one point wide.
+    for m in d.paints { if m.node == node { if n > 0 && m.mark.at.w > 2.0 { x = m.mark.at.x }; n += 1 } }
+    x
+}
+
+test "a pressed button segment lets up when the pointer leaves it" {
+    let b = bench(Page {})
+    assert pressed_at(b) == -1.0
+    b.send_input(.Move { x: 14.0, y: 94.0 })
+    b.send_input(.Down { x: 14.0, y: 94.0 })
+    b.draw_frames(40)
+    assert pressed_at(b) == 0.0
+    b.send_input(.Move { x: 42.0, y: 94.0 })
+    b.draw_frames(200)
+    assert pressed_at(b) == -1.0
+    b.send_input(.Up { x: 42.0, y: 94.0 })
+    assert b.page.now == 0
+}
+
+const HOST: str = "build-mac-mini-in-the-server-room-on-the-second-floor.example.com"
+const TEAM: str = "An account of the whole team, whose name somebody made much too long"
+
+priv struct Long {}
+impl ui.App<Msg> for Long {
+    fn draw(_s: Long, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(false)
+        v.col("page", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+            kit.form_group(mut v, "form", "Thread", "", 300.0, p) { mut v =>
+                kit.form_value(mut v, "host", kit.FormRow { title: "Host", is_first: true, w: 300.0 }, HOST, p)
+                kit.form_row(mut v, "account", kit.FormRow { title: "Account", w: 300.0 }, p) { mut v =>
+                    let look = kit.Button {
+                        symbol: .ChevronForward, symbol_after: true, max_w: kit.max_form_control_width(300.0)
+                    }
+                    kit.button(mut v, "manage", TEAM, look, p, .Menu)
+                }
+            }
+            kit.button(mut v, "set", "$TEAM, again", kit.Button { w: 120.0 }, p, .Menu)
+            kit.pop_up_button(mut v, "popup", "Accounts", TEAM, kit.PopUpButton { w: 120.0 }, p, .Menu)
+            kit.button(mut v, "fits", "Reload", kit.Button { w: 120.0 }, p, .Menu)
+        }
+    }
+    fn on(mut s: Long, _msg: Msg, mut cmds: ui.Cmds<Msg>) {}
+}
+
+test "what is at the end of a row leaves the title its room, and a long name is shortened but said in full" {
+    let b = kit.testing.TestWindow.open(400.0, 500.0, Long {}, kit.testing.FRAME_120HZ_NS)
+    let most = kit.max_form_control_width(300.0)
+    assert most == 154.0
+    for name in [HOST, TEAM] {
+        let r = b.rect_of(name)
+        assert r.w <= most && r.right() <= 290.0 && r.x >= 135.0
+    }
+    // The titles stay on one line.
+    for title in ["Host", "Account"] { assert b.rect_of(title).w > 100.0 && b.rect_of(title).h <= 17.0 }
+    assert b.rect_of("$TEAM, again").w == 120.0
+    let drawn = std.text.from_utf8_lossy(b.scene.slab.v.decl.bytes[..])
+    // The host's name, and the titles of two buttons and the popup.
+    assert std.text.count(drawn, "…") == 4 && drawn.contains("Reload")
+}
+
+@derive(Copy) priv enum NoteMsg { Say(bool), Below }
+priv struct Noted { note: str }
+impl ui.App<NoteMsg> for Noted {
+    fn draw(s: Noted, mut v: ui.View<NoteMsg>) {
+        let p = kit.standard_palette(false)
+        v.col("page", ui.Box { h: .Fill }) { mut v =>
+            kit.text_field(
+                mut v, "field", "Name", "x", kit.TextField { error: s.note.clone() }, p, { move _t => .Below }
+            )
+            kit.field_error(mut v, "note", s.note, 200.0, p)
+            kit.button(mut v, "below", "Below", kit.Button {}, p, .Below)
+        }
+    }
+    fn on(mut s: Noted, msg: NoteMsg, mut cmds: ui.Cmds<NoteMsg>) {
+        if msg is .Say(yes) { s.note = if yes { LONG_NOTE } else { "" } }
+    }
+}
+
+priv const LONG_NOTE: str =
+    "The server didn't accept this name. Use letters, digits and dashes, and start with a letter."
+
+/// Where the button under a note is, from the end of the field.
+priv fn below(note: str) -> f32 {
+    let d = kit.testing.TestWindow.open(400.0, 300.0, Noted { note: note.clone() })
+    d.rect_of("Below").y - d.rect_of("Name").bottom()
+}
+
+test "a note under a field keeps one line free, and a long one is there in full" {
+    let one = below("")
+    assert one == 18.0 && below("Give it a name.") == one
+    assert below(LONG_NOTE) > one * 2.0
+}
+
+priv fn note_desk(note: str) -> kit.testing.TestWindow<Noted, NoteMsg> {
+    kit.testing.TestWindow.open(400.0, 300.0, Noted { note: note.clone() }, kit.testing.FRAME_120HZ_NS)
+}
+/// How much of the words of a note shows, also while they are on their way out.
+priv fn note_opacity(d: kit.testing.TestWindow<Noted, NoteMsg>) -> f32 {
+    let id = ui.key("page").child("note").child("words")
+    let shown: view ui.engine.Shown = d.scene.slab.shown
+    for i in 0..shown.id.len() { if shown.id[i] == id { return shown.alpha[i] } }
+    0.0
+}
+/// How strong the red edge around the field is.
+priv fn red_edge_opacity(d: kit.testing.TestWindow<Noted, NoteMsg>) -> f32 {
+    let red = kit.standard_palette(false).red
+    for m in d.scene.slab.v.decl.paints {
+        let c = m.mark.border_color
+        if m.mark.border_w > 0.0 && c.a > 0.0 && c.r == red.r && c.g == red.g { return c.a }
+    }
+    0.0
+}
+
+test "a long note opens and closes with what is under it, and turns around without a jump" {
+    let d = note_desk("")
+    let short = d.rect_of("Below").y
+    let tall = note_desk(LONG_NOTE).rect_of("Below").y
+    assert tall > short + 20.0 && note_opacity(d) == 0.0 && !d.scene.wants_frame_now()
+    let (y, ink, edge): (f32, f32, f32) = (short, 0.0, 0.0)
+    assert red_edge_opacity(d) == 0.0
+    d.send_msg(.Say(true))
+    for _ in 0..7 {
+        d.draw_frames(1)
+        let (now, seen) = (d.rect_of("Below").y, note_opacity(d))
+        assert now >= y && now - y < 6.0 && seen >= ink && seen - ink < 0.3
+        y = now
+        ink = seen
+        let red = red_edge_opacity(d)
+        assert red >= edge && red - edge < 0.3
+        edge = red
+    }
+    assert edge > 0.0 && edge < 1.0
+    assert y > short && y < tall && ink > 0.0 && ink < 1.0
+    // Back before it is open, and the words that go are still there.
+    d.send_msg(.Say(false))
+    assert (d.rect_of("Below").y - y).abs() < 6.0 && (note_opacity(d) - ink).abs() < 0.3 && note_opacity(d) > 0.0
+    assert (red_edge_opacity(d) - edge).abs() < 0.3
+    for _ in 0..120 {
+        let before = d.rect_of("Below").y
+        d.draw_frames(1)
+        assert (d.rect_of("Below").y - before).abs() < 6.0
+    }
+    assert d.rect_of("Below").y == short && note_opacity(d) == 0.0 && red_edge_opacity(d) == 0.0
+    assert !d.scene.wants_frame_now()
+    d.send_msg(.Say(true))
+    d.advance_ms(1000)
+    assert d.rect_of("Below").y == tall && note_opacity(d) == 1.0 && red_edge_opacity(d) == 1.0
+    assert !d.scene.wants_frame_now()
+}

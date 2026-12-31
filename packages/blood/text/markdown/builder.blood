@@ -1,0 +1,231 @@
+/// Turns the parser's events into display text and ranges.
+namespace text
+
+struct Builder {
+    text: std.bytes.Bytes
+    blocks: Vec<MarkdownBlock> = []
+    inlines: Vec<MarkdownInline> = []
+    /// UTF-16 units in `text`.
+    offset: u64 = 0
+    block_start: u64 = 0
+    quote_depth: u64 = 0
+    list_depth: u64 = 0
+    /// The marker and checkbox of an item that has no block yet.
+    marker: ListMarker = .None
+    checked: Option<bool> = .None
+    open_spans: Vec<u64> = []
+}
+
+priv fn build_document(source: str) -> MarkdownDocument {
+    let b = Builder { text: std.bytes.Bytes.with_capacity(source.len()) }
+    md.parse_events(source, .Gfm, { batch, mut inlines =>
+        for i in 0..batch.events.len() { b.add(batch, i, source, mut inlines) }
+    })
+    MarkdownDocument { text: b.text.to_str() ?? "", blocks: move b.blocks, inlines: move b.inlines }
+}
+
+priv fn Builder.add(mut b: Builder, batch: md.Batch, at: u64, source: str, mut inlines: md.Inlines) {
+    match batch.events[at] {
+        .Quote { count } => b.quote_depth += count
+        .EndQuote { count } => b.quote_depth -= count
+        .Item { kind, position, task } => {
+            // A list inside an item that has no text of its own.
+            b.finish_empty_item()
+            if position is .First { .. } { b.list_depth += 1 }
+            b.marker = match kind {
+                .Bullet => .Bullet
+                .Ordered { start } => .Number("$start${ordered_delimiter(source, batch.sources[at].start)}")
+            }
+            b.checked = match task {
+                .None => .None
+                .Checked => .Some(true)
+                .Unchecked => .Some(false)
+            }
+        }
+        .EndItem => b.finish_empty_item()
+        .EndList { count, .. } => {
+            b.finish_empty_item()
+            b.list_depth -= count
+        }
+        .Heading { level, text } => {
+            b.begin()
+            b.append_inlines(text.slice(batch.text), mut inlines)
+            b.end(.Heading { level })
+        }
+        .Para { text, .. } => b.paragraph(text.slice(batch.text), mut inlines)
+        .Rule => {
+            b.begin()
+            b.end(.ThematicBreak)
+        }
+        .Code { info, text } => b.code(info.slice(batch.text), text.slice(batch.text))
+        .Raw { text } => b.literal_html(text.slice(batch.text), mut inlines)
+        .Table { text, layout } => b.table(batch, text.slice(batch.text), layout, mut inlines)
+    }
+}
+
+/// "." or ")", whichever ends the number at the start of a list item.
+priv fn ordered_delimiter(source: str, start: u64) -> str {
+    let bytes: [u8] = source
+    for i in start..bytes.len() {
+        if bytes[i] == ')' { return ")" }
+        if bytes[i] == '.' || bytes[i] == '\n' { return "." }
+    }
+    "."
+}
+
+priv fn Builder.begin(mut b: Builder) {
+    if !b.blocks.is_empty() { b.append("\n") }
+    b.block_start = b.offset
+}
+priv fn Builder.end(mut b: Builder, move kind: BlockKind) {
+    let marker = std.mem.replace(mut b.marker, .None)
+    b.blocks.push(MarkdownBlock {
+        kind: move kind
+        range: Range { start: b.block_start, length: b.offset - b.block_start }
+        quote_depth: b.quote_depth
+        list_depth: b.list_depth
+        list_marker: move marker
+        task_checked: b.checked
+    })
+    b.checked = .None
+}
+priv fn Builder.finish_empty_item(mut b: Builder) {
+    if b.marker is .None { return }
+    b.begin()
+    b.end(.Paragraph)
+}
+
+priv fn Builder.paragraph(mut b: Builder, text: [u8], mut inlines: md.Inlines) {
+    b.begin()
+    b.append_inlines(text, mut inlines)
+    b.end(.Paragraph)
+}
+priv fn Builder.code(mut b: Builder, info: [u8], text: [u8]) {
+    b.begin()
+    // The parser ends every code line with a newline, even at an open fence.
+    let end = if !text.is_empty() && text[text.len() - 1] == '\n' { text.len() - 1 } else { text.len() }
+    b.append_bytes(text[0..end])
+    let all = std.text.from_utf8_lossy(info).trim()
+    let words = std.text.split_whitespace(all)
+    b.end(.Code { language: if !words.is_empty() { words[0].clone() } else { "" }, info: move all })
+}
+/// Replies never run HTML. Show it as the text it is, one paragraph per run of lines.
+priv fn Builder.literal_html(mut b: Builder, text: [u8], mut inlines: md.Inlines) {
+    let run: str = ""
+    for line in std.text.from_utf8_lossy(text).lines() {
+        let words = line.trim()
+        if !words.is_empty() {
+            if !run.is_empty() { run.push("\n") }
+            run.push(words)
+        } else if !run.is_empty() {
+            b.paragraph(run, mut inlines)
+            run = ""
+        }
+    }
+    if !run.is_empty() { b.paragraph(run, mut inlines) }
+}
+
+priv fn Builder.table(mut b: Builder, batch: md.Batch, table: [u8], layout: md.TableLayout, mut inlines: md.Inlines) {
+    let columns = batch.columns[layout.start..layout.end]
+    let spans: Vec<md.Span> = []
+    for c in columns { spans.push(c.cell) }
+    b.row(true, table, spans, columns, mut inlines)
+    let at = layout.body
+    while at < table.len() {
+        let end = std.bytes.find_byte(table, at, table.len(), '\n')
+        let row = table[at..end]
+        md.split_table_row(row, mut spans)
+        b.row(false, row, spans, columns, mut inlines)
+        at = end + 1
+    }
+}
+/// A short row gets empty cells. Cells beyond the header are left out.
+priv fn Builder.row(
+    mut b: Builder, header: bool, row: [u8], spans: Vec<md.Span>, columns: [md.TableColumn], mut inlines: md.Inlines,
+) {
+    b.begin()
+    let cells: Vec<MarkdownCell> = []
+    for i in 0..columns.len() {
+        if i > 0 { b.append("\t") }
+        let start = b.offset
+        if i < spans.len() { b.append_cell(spans[i].slice(row), mut inlines) }
+        cells.push(MarkdownCell {
+            range: Range { start, length: b.offset - start }
+            alignment: match columns[i].align {
+                .None => .Unspecified
+                .Left => .Left
+                .Center => .Center
+                .Right => .Right
+            }
+        })
+    }
+    b.end(.TableRow { header, cells: move cells })
+}
+
+priv fn Builder.append_inlines(mut b: Builder, text: [u8], mut inlines: md.Inlines) {
+    inlines.parse(text) { event => b.inline(event) }
+}
+priv fn Builder.append_cell(mut b: Builder, text: [u8], mut inlines: md.Inlines) {
+    inlines.parse_cell(text) { event => b.inline(event) }
+}
+
+priv fn Builder.inline(mut b: Builder, event: md.Inline) {
+    match event {
+        .Text { text } => b.append_bytes(text)
+        .Html { text } => b.append_bytes(text)
+        .Code { text } => {
+            b.open(.Code)
+            b.append_bytes(text)
+            b.close()
+        }
+        .Autolink { kind, text, .. } => {
+            let address = std.text.from_utf8_lossy(text)
+            b.open(.Link { destination: match kind {
+                .Email => "mailto:$address"
+                .Www => "http://$address"
+                _ => move address
+            } })
+            b.append_bytes(text)
+            b.close()
+        }
+        .Open { tag } => b.open(match tag {
+            .Em => .Emphasis
+            .Strong => .Strong
+            .Del => .Strikethrough
+        })
+        .Close { .. } => b.close()
+        .Link { dest, .. } => b.open(.Link { destination: std.text.from_utf8_lossy(dest) })
+        .EndLink => b.close()
+        // An image contributes its description to the text.
+        .Image { dest, .. } => b.open(.Image { source: std.text.from_utf8_lossy(dest) })
+        .EndImage => b.close()
+        .Break { kind } => b.append(if kind is .Hard { "\n" } else { " " })
+    }
+}
+priv fn Builder.open(mut b: Builder, move kind: InlineKind) {
+    b.open_spans.push(b.inlines.len())
+    b.inlines.push(MarkdownInline { kind: move kind, range: Range { start: b.offset, length: 0 } })
+}
+priv fn Builder.close(mut b: Builder) {
+    let last = b.open_spans.len()
+    if last == 0 { return }
+    let i = b.open_spans[last - 1]
+    b.open_spans.truncate(last - 1)
+    b.inlines[i].range.length = b.offset - b.inlines[i].range.start
+}
+
+priv fn Builder.append(mut b: Builder, text: str) {
+    b.text.push_str(text)
+    b.offset += utf16_length(text)
+}
+/// The parser leaves NUL bytes to its caller.
+priv fn Builder.append_bytes(mut b: Builder, bytes: [u8]) {
+    let start: u64 = 0
+    while start < bytes.len() {
+        let end = std.bytes.find_byte(bytes, start, bytes.len(), '\0')
+        b.text.push_bytes(bytes[start..end])
+        b.offset += utf16_length(bytes[start..end])
+        if end < bytes.len() { b.append("\u{fffd}") }
+        start = end + 1
+    }
+}

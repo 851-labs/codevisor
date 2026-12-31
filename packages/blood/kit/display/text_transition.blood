@@ -1,0 +1,296 @@
+/// A line of words that changes one character at a time, as numbers do in SwiftUI: what stays only moves over, what
+/// goes leaves at the top, and what is new comes up from below. From "Ran 5 commands" to "Ran 6 commands" only the 5
+/// animates. For a number that counts like an odometer there is `RollingNumber`.
+namespace kit
+
+/// What the app keeps. Call `set_text` when the words change; they can change again on the way.
+@derive(Eq) pub struct TextTransition {
+    pub text: str = ""
+    /// What it said before, oldest first, and when it stopped saying so.
+    priv previous: Vec<(str, u64)> = []
+}
+pub fn TextTransition.of(text: str) -> TextTransition { TextTransition { text: text.clone() } }
+
+/// So long until everything stands still.
+priv const TEXT_TRANSITION_NS: u64 = 520_000_000
+/// The time of the spring, the wait from one character to the next, and the longest wait of all of them.
+priv const TEXT_TRANSITION_DURATION_S: f32 = 0.34
+priv const TEXT_TRANSITION_STAGGER_S: f32 = 0.007
+priv const MAX_TEXT_TRANSITION_STAGGER_S: f32 = 0.1
+/// A word that would go further than this fades out and in instead.
+priv const MAX_LETTER_MOVE_DISTANCE: f32 = 120.0
+
+pub fn TextTransition.set_text(mut f: TextTransition, text: str, now: u64) {
+    if f.text == text { return }
+    f.previous.retain { one => now < one.1 + TEXT_TRANSITION_NS }
+    // More than a few at once only blur.
+    if f.previous.len() > 3 { let _ = f.previous.try_remove(0) }
+    f.previous.push((std.mem.replace(mut f.text, text.clone()), now))
+}
+pub fn TextTransition.is_animating(f: TextTransition, now: u64) -> bool {
+    let n = f.previous.len()
+    n > 0 && now < f.previous[n - 1].1 + TEXT_TRANSITION_NS
+}
+
+/// Where the words are in one frame.
+pub struct TextTransitionFrame {
+    /// What it says now, as far as there is room.
+    pub text: str
+    /// How wide it is on the way from the old words to the new ones.
+    pub w: f32
+    priv text_width: f32
+    priv glyphs: Vec<TransitionGlyph> = []
+}
+/// Characters that move alike.
+priv struct TransitionGlyph { text: str, x: f32, w: f32, up: f32, alpha: f32, scale: f32 }
+
+/// A character of one version, and the one of the version before that it was.
+@derive(Copy) priv struct TransitionChar { from: u64, to: u64, x: f32, w: f32, previous: Option<u64> = .None }
+priv struct TextVersion { text: str, chars: Vec<TransitionChar>, w: f32, falls: bool = false }
+/// A word, a number or one other sign, by its characters.
+@derive(Copy) priv struct TransitionWord { from: u64, to: u64, kind: TransitionWordKind }
+@derive(Copy, Eq) priv enum TransitionWordKind { Letters, Digits, Sign }
+
+/// Works out the frame that is drawn now, with an ellipsis for what is wider than `room`.
+pub fn TextTransition.layout<Msg>(
+    f: TextTransition, mut v: ui.View<Msg>, font: ui.Font, room: f32
+) -> TextTransitionFrame {
+    let short = kit.truncate_if_needed(mut v, f.text, font, room, .Tail)
+    let text = kit.truncated_or_full(short, f.text).to_owned()
+    let wide = v.measure_text(text, font)
+    if !f.is_animating(v.now_ns) || !(v.springs.pref is .Full) {
+        return TextTransitionFrame { text, w: wide, text_width: wide }
+    }
+    v.keep_moving()
+    let ats: Vec<u64> = []
+    let all: Vec<TextVersion> = []
+    for (old, at) in f.previous {
+        if v.now_ns >= at + TEXT_TRANSITION_NS { continue }
+        let cut = kit.truncate_if_needed(mut v, old, font, room, .Tail)
+        let said = kit.truncated_or_full(cut, old).to_owned()
+        all.push(transition_chars(mut v, said, font))
+        ats.push(at)
+    }
+    all.push(transition_chars(mut v, text, font))
+    for k in 1..all.len() {
+        let (was, falls) = match_chars(all[k - 1], all[k])
+        for i in 0..was.len() { all[k].chars[i].previous = was[i] }
+        all[k].falls = falls
+    }
+    let out = TextTransitionFrame { text, w: all[0].w, text_width: wide }
+    for k in 1..all.len() { out.w += (all[k].w - out.w) * transition_progress(ats[k - 1], v.now_ns, 0) }
+    transition_glyphs(all, ats, v.now_ns, font.size_pt, mut out.glyphs)
+    move out
+}
+
+/// Paints it from `x` on, with its baseline at `baseline`. Like all paint it has to come before the container's
+/// children.
+pub fn TextTransitionFrame.paint<Msg>(
+    f: TextTransitionFrame, mut v: ui.View<Msg>, x: f32, baseline: f32, font: ui.Font, color: ui.Color
+) {
+    if f.glyphs.is_empty() { return kit.paint_text(mut v, f.text, x, baseline, f.text_width, font, color) }
+    let h = std.f32.ceil(font.size_pt * 1.25)
+    for m in f.glyphs {
+        let at = ui.Rect.new(x + m.x, text_box_top(baseline, font.size_pt, h) + m.up, m.w + 6.0, h)
+        let _ = v.paint_text(m.text, ui.PaintText { at, color: color.scale_alpha(m.alpha), font, scale: m.scale })
+    }
+}
+
+/// The words as an element of a page. VoiceOver says what they are now.
+pub fn animated_text<Msg>(
+    mut v: ui.View<Msg>, key: str, f: TextTransition, style: RollingNumberStyle, p: Palette, room: f32 = 1.0e6
+) {
+    let font = p.font(style.text)
+    let frame = f.layout(mut v, font, room)
+    let h = p.line_height(style.text)
+    v.stack(key, ui.Box { w: .Fixed(std.f32.ceil(frame.w)), h: .Fixed(h) }) { mut v =>
+        let baseline = std.f32.round((h + font.size_pt * (ASCENT - DESCENT)) / 2.0)
+        frame.paint(mut v, 0.0, baseline, font, style.color ?? p.label)
+        v.describe_role(.Label)
+        v.describe_name(f.text)
+    }
+}
+
+/// How far a character is, 0 to 1, when `waits` others go before it.
+@budget(max_heap_allocs: 0)
+priv fn transition_progress(at: u64, now: u64, waits: u64) -> f32 {
+    let wait = std.num.min(waits.to_f32() * TEXT_TRANSITION_STAGGER_S, MAX_TEXT_TRANSITION_STAGGER_S)
+    let t = now.saturating_sub(at).to_f32() / 1.0e9 - wait
+    if t <= 0.0 { return 0.0 }
+    let a = t * motion.TAU / TEXT_TRANSITION_DURATION_S
+    1.0 - (1.0 + a) * std.f32.exp(0.0 - a)
+}
+
+/// Every chain of characters that is one and the same through the versions becomes a glyph run, and neighbors that stay
+/// the whole time become one, so that their letters keep their distance.
+priv fn transition_glyphs(all: Vec<TextVersion>, ats: Vec<u64>, now: u64, size: f32, mut out: Vec<TransitionGlyph>) {
+    let last = all.len() - 1
+    for k in 0..all.len() {
+        let goes_on = [false for _ in all[k].chars]
+        if k < last { for c in all[k + 1].chars { if c.previous is .Some(i) { goes_on[i] = true } } }
+        let i: u64 = 0
+        while i < all[k].chars.len() {
+            if goes_on[i] {
+                i += 1
+                continue
+            }
+            let (born, x) = transition_origin(all, ats, now, k, i)
+            let end = i + 1
+            if k == last && born == 0 {
+                while end < all[k].chars.len() && stays_adjacent(all, k, end) { end += 1 }
+            }
+            let (from, to) = (all[k].chars[i], all[k].chars[end - 1])
+            let come = if born == 0 { 1.0 } else { transition_progress(ats[born - 1], now, i) }
+            let gone = if k == last { 0.0 } else { transition_progress(ats[k], now, i) }
+            let below: f32 = if born > 0 && all[born].falls { -1.0 } else { 1.0 }
+            let above: f32 = if k < last && all[k + 1].falls { 1.0 } else { -1.0 }
+            let alpha = ui.clamp01(come * 1.25 - 0.25) * ui.clamp01(1.0 - gone * 1.5)
+            if alpha > 0.0 {
+                out.push(TransitionGlyph {
+                    text: all[k].text[from.from..to.to].clone(), x, w: to.x + to.w - from.x
+                    up: size * 0.6 * (below * (1.0 - come) + above * gone), alpha
+                    scale: (0.6 + 0.4 * come) * (1.0 - 0.4 * gone)
+                })
+            }
+            i = end
+        }
+    }
+}
+/// The version that character `i` of version `k` came with, and where it is now.
+@budget(max_heap_allocs: 0)
+priv fn transition_origin(all: Vec<TextVersion>, ats: Vec<u64>, now: u64, k: u64, i: u64) -> (u64, f32) {
+    let cell = all[k].chars[i]
+    let .Some(before) = cell.previous else { return (k, cell.x) }
+    let (born, x) = transition_origin(all, ats, now, k - 1, before)
+    (born, x + (cell.x - x) * transition_progress(ats[k - 1], now, 0))
+}
+/// Whether the character was there from the first version on, always right behind the one before it.
+priv fn stays_adjacent(all: Vec<TextVersion>, k: u64, i: u64) -> bool {
+    let (at, version) = (i, k)
+    while version > 0 {
+        let .Some(was) = all[version].chars[at].previous else { return false }
+        if all[version].chars[at - 1].previous != .Some(was.saturating_sub(1)) || was == 0 { return false }
+        at = was
+        version -= 1
+    }
+    true
+}
+
+priv fn transition_chars<Msg>(mut v: ui.View<Msg>, text: str, font: ui.Font) -> TextVersion {
+    let cells: Vec<TransitionChar> = []
+    let bytes: [u8] = text
+    let (at, x): (u64, f32) = (0, 0.0)
+    while at < bytes.len() {
+        let to = std.text.next_grapheme(text, at)
+        // From the start, so that pairs of letters are as close as in the whole line.
+        let end = v.measure_text(text[0..to], font)
+        if bytes[at] != ' ' { cells.push(TransitionChar { from: at, to, x, w: end - x }) }
+        x = end
+        at = to
+    }
+    TextVersion { text: text.clone(), chars: move cells, w: x }
+}
+priv fn TextVersion.split_words(f: TextVersion) -> Vec<TransitionWord> {
+    let out: Vec<TransitionWord> = []
+    let bytes: [u8] = f.text
+    for i in 0..f.chars.len() {
+        let c = f.chars[i]
+        let b = bytes[c.from]
+        let kind: TransitionWordKind = if std.text.is_ascii_digit(b) { .Digits }
+            else if b >= 128 || std.text.is_ascii_alpha(b) { .Letters }
+            else { .Sign }
+        let n = out.len()
+        let joins = n > 0 && !(kind is .Sign) && out[n - 1].kind == kind && f.chars[i - 1].to == c.from
+        if joins { out[n - 1].to = i + 1 } else { out.push(TransitionWord { from: i, to: i + 1, kind }) }
+    }
+    out
+}
+priv fn TextVersion.word_text(f: TextVersion, w: TransitionWord) -> view str {
+    f.text[f.chars[w.from].from..f.chars[w.to - 1].to]
+}
+priv fn TextVersion.char_text(f: TextVersion, i: u64) -> view str { f.text[f.chars[i].from..f.chars[i].to] }
+
+/// Which character of `old` each one of `new` was, and whether a number in it got smaller.
+priv fn match_chars(old: TextVersion, new: TextVersion) -> (Vec<Option<u64>>, bool) {
+    let out: Vec<Option<u64>> = [.None for _ in new.chars]
+    let (a, b) = (old.split_words(), new.split_words())
+    let same = match_words(old, new, a, b)
+    let falls = false
+    let (i, j): (u64, u64) = (0, 0)
+    loop {
+        // The words up to the next one that stays took the place of each other, one by one.
+        let (to_i, to_j) = (a.len(), b.len())
+        for k in j..b.len() {
+            if same[k] is .Some(at) {
+                to_i = at
+                to_j = k
+                break
+            }
+        }
+        for n in 0..std.num.min(to_i - i, to_j - j) {
+            if match_replaced_word(old, new, a[i + n], b[j + n], mut out) { falls = true }
+        }
+        if to_j >= b.len() { break }
+        for n in 0..b[to_j].to - b[to_j].from { out[b[to_j].from + n] = .Some(a[to_i].from + n) }
+        i = to_i + 1
+        j = to_j + 1
+    }
+    (move out, falls)
+}
+/// For each word of `b` the same one of `a`, in order and as many as there are.
+priv fn match_words(
+    old: TextVersion, new: TextVersion, a: Vec<TransitionWord>, b: Vec<TransitionWord>
+) -> Vec<Option<u64>> {
+    let out: Vec<Option<u64>> = [.None for _ in b]
+    let wide = b.len() + 1
+    let best: Vec<u32> = [0 for _ in 0..(a.len() + 1) * wide]
+    let i = a.len()
+    while i > 0 {
+        i -= 1
+        let j = b.len()
+        while j > 0 {
+            j -= 1
+            best[i * wide + j] = if is_same_word(old, new, a[i], b[j]) {
+                best[(i + 1) * wide + j + 1] + 1
+            } else {
+                std.num.max(best[(i + 1) * wide + j], best[i * wide + j + 1])
+            }
+        }
+    }
+    let (x, y): (u64, u64) = (0, 0)
+    while x < a.len() && y < b.len() {
+        if is_same_word(old, new, a[x], b[y]) {
+            // A comma goes with its word.
+            let behind = x > 0 && y > 0 && out[y - 1] == .Some(x - 1)
+            if !(b[y].kind is .Sign) || behind || x == 0 && y == 0 { out[y] = .Some(x) }
+            x += 1
+            y += 1
+        } else if best[(x + 1) * wide + y] >= best[x * wide + y + 1] { x += 1 } else { y += 1 }
+    }
+    out
+}
+priv fn is_same_word(old: TextVersion, new: TextVersion, a: TransitionWord, b: TransitionWord) -> bool {
+    a.kind == b.kind && a.to - a.from == b.to - b.from && old.word_text(a) == new.word_text(b)
+        && (old.chars[a.from].x - new.chars[b.from].x).abs() < MAX_LETTER_MOVE_DISTANCE
+}
+/// A word that took the place of another keeps the beginning they share, and a number its same digits. Answers
+/// whether that is a smaller number.
+priv fn match_replaced_word(
+    old: TextVersion, new: TextVersion, a: TransitionWord, b: TransitionWord, mut out: Vec<Option<u64>>
+) -> bool {
+    if a.kind != b.kind || (old.chars[a.from].x - new.chars[b.from].x).abs() >= MAX_LETTER_MOVE_DISTANCE {
+        return false
+    }
+    let (n, m) = (a.to - a.from, b.to - b.from)
+    let both = std.num.min(n, m)
+    if a.kind is .Digits {
+        for i in 1..both + 1 {
+            if old.char_text(a.to - i) == new.char_text(b.to - i) { out[b.to - i] = .Some(a.to - i) }
+        }
+        return m < n || m == n && new.word_text(b) < old.word_text(a)
+    }
+    let shared: u64 = 0
+    while shared < both && old.char_text(a.from + shared) == new.char_text(b.from + shared) { shared += 1 }
+    if shared >= 3 { for i in 0..shared { out[b.from + i] = .Some(a.from + i) } }
+    false
+}

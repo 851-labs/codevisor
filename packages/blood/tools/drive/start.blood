@@ -1,0 +1,148 @@
+namespace tools.drive
+
+priv const START_TIMEOUT_S: u64 = 30
+/// How long an app has to end by itself.
+priv const STOP_TIMEOUT_S: u64 = 8
+priv const POLL_MS: i64 = 10
+priv const KILL: i32 = 9
+
+/// The same as in packages/blood/dev_tools/drive.blood: letters, digits and dashes.
+priv fn is_name(name: str) -> bool {
+    !name.is_empty() && name.len() <= 32 && !name.starts_with("-")
+        && std.bytes.of_str(name).all { c => std.text.is_ascii_alnum(c) || c == '-' }
+}
+priv fn seconds() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000_000 }
+
+/// The program of the client, as `b` builds it.
+priv const PROGRAM: str = "build/client"
+
+/// `w.rest` is what the client gets.
+fn DriveFolder.start(p: DriveFolder, w: Arguments) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
+    std.sys.Unix
+} fails { DriveError } {
+    // The app refuses a folder that others can open.
+    if (try std.sys.Fs.create_dir_mode(p.folder, 0o700)) is .Err(e) && e.kind != .Exists {
+        fail DriveError { reason: "can't make ${p.folder}: ${e.kind}" }
+    }
+    // This also takes away what those that have ended left.
+    let _ = p.running()
+    let name = w.name ?? p.free_name()
+    if !is_name(name) { fail DriveError { reason: "$name is no name of letters, digits and dashes, 32 at most" } }
+    if p.running_pid(name) is .Some(_) { fail DriveError { reason: "an app called $name is running already" } }
+    let child = p.spawn(w.rest, name) catch {
+        std.sys.IoError { kind, .. } => fail DriveError { reason: "the client can't run: $kind" }
+    }
+    let line = p.wait_until_ready(mut child, name) catch {
+        DriveError { reason: why, .. } => {
+            std.sys.IoChild.abort(move child)
+            // Another one can have taken the name in the meantime, and then these are its files.
+            if p.running_pid(name) is .None { p.remove_files(name) }
+            fail DriveError { reason: why }
+        }
+    }
+    defer Connection.close(move line)
+    // From here on it runs without this program.
+    if move std.sys.IoChild.detach(move child) is .Err(e) {
+        // Only Windows has this.
+        let std.sys.IoDetachError { child, .. } = move e
+        std.sys.IoChild.abort(move child)
+    }
+    // Only now, because `list` takes the files of a name away that nobody holds.
+    let notes = RunningAppFile {
+        root: p.root.clone(), arguments: w.rest.clone(), started: std.sys.Clock.wall().ns / 1_000_000_000
+    }
+    std.sys.write_text(p.file(name, "json"), std.json.encode(notes)) catch {
+        std.sys.IoError { kind, .. } => fail DriveError { reason: "can't write about $name: $kind" }
+    }
+    if (try line.send_request("wait")) is .Err(problem) {
+        if p.running_pid(name) is .None { fail problem }
+        std.sys.Stdio.eprintln("drive: $name runs, but is ${problem.reason}")
+    }
+    print_line(name)
+}
+priv fn DriveFolder.free_name(p: DriveFolder) -> str needs { std.sys.Fs } {
+    let number = 1u64
+    while p.running_pid("client-$number") is .Some(_) { number += 1 }
+    "client-$number"
+}
+/// The app gets a session of its own, and its words go to the log.
+priv fn DriveFolder.spawn(p: DriveFolder, given: [str], name: str) -> std.sys.IoChild
+    needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let c = std.sys.command("${p.root}/$PROGRAM")
+    for a in given { c.args.push(a.clone()) }
+    c.args.append_cloned(["--headless", "--listen", name.clone()])
+    // MISO_BACKGROUND keeps voices quiet, and everything else that a replay may not do.
+    let env = ["$key=$value" for (key, value) in std.sys.Env.vars() if !(key is "MISO_BACKGROUND" | "MISO_ROOT")]
+    env.push("MISO_BACKGROUND=1")
+    c.env = .Some(env)
+    std.sys.spawn_io(c, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .File { path: p.file(name, "log") }, stderr: .MergeStdout
+        own_group: true, reset_sigpipe: true, detached: true
+    })?
+}
+priv fn exit_text(exit: std.sys.Exit) -> str {
+    match exit {
+        .Code(n) => "exit $n"
+        .Signal(n) => "signal $n"
+        .Unknown => "nobody knows why"
+    }
+}
+/// The first connection to a new app. Control-C ends the wait, and the app with it.
+priv fn DriveFolder.wait_until_ready(p: DriveFolder, mut child: std.sys.IoChild, name: str) -> Connection
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Unix } fails { DriveError } {
+    let watch = std.sys.Signals.open([.Int]) catch { std.sys.IoError { kind, .. } =>
+        fail DriveError { reason: "can't wait for control-C: $kind" }
+    }
+    // The watch ends with this program at the latest.
+    defer { let _ = try std.sys.Signals.close(move watch) }
+    let deadline_s = seconds() + START_TIMEOUT_S
+    loop {
+        // A failure to tell comes again until the time is over.
+        if (child.try_wait() ?? .None) is .Some(exit) {
+            // Without a log its end says enough.
+            let said = std.text.from_utf8_lossy(std.sys.Fs.read(p.file(name, "log")) ?? []).trim()
+            fail DriveError { reason: "the client didn't start: ${if said.is_empty() { exit_text(exit) } else { said }}" }
+        }
+        if move (try p.connect(name)) is .Ok(line) { return move line }
+        if seconds() > deadline_s { fail DriveError { reason: "the client didn't open its socket in $START_TIMEOUT_S s" } }
+        // As with the child.
+        if (std.sys.Signals.try_recv(watch) ?? .None) is .Some(_) { fail DriveError { reason: "stopped" } }
+        std.sys.Clock.sleep(std.time.millis(POLL_MS))
+        continue
+    }
+}
+
+fn DriveFolder.stop(p: DriveFolder, names: Vec<str>, all: bool) needs {
+    std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Unix
+} fails { DriveError } {
+    let running = p.running()
+    let chosen = if all { p.own_apps() } else { names.clone() }
+    if !all && names.is_empty() { chosen.push(p.choose_app(.None)?) }
+    for name in chosen {
+        if !(running.any({ a => a.name == name })) { fail DriveError { reason: "drive started no app called $name" } }
+        let pid = p.running_pid(name)
+        // One that hangs or has just ended gives no answer.
+        if move (try p.connect(name)) is .Ok(line) {
+            let _ = try line.send_request("stop")
+            line.close()
+        }
+        let deadline_s = seconds() + STOP_TIMEOUT_S
+        while p.running_pid(name) is .Some(_) && seconds() < deadline_s {
+            std.sys.Clock.sleep(std.time.millis(POLL_MS))
+        }
+        // It holds the lock, so the number is still its own.
+        if pid is .Some(n) && p.running_pid(name) == pid {
+            let _ = try std.sys.Process.kill(n, KILL)
+            std.sys.Stdio.eprintln("drive: $name didn't stop by itself, so it was killed")
+            std.sys.Clock.sleep(std.time.millis(100))
+        }
+        p.remove_files(name)
+        print_line("$name stopped")
+    }
+}
+
+test "a name is letters, digits and dashes, and no option" {
+    for good in ["a", "text-1", "A9"] { assert is_name(good) }
+    for bad in ["", "-a", "a b", "a/b", "é", "123456789012345678901234567890123"] { assert !is_name(bad) }
+}

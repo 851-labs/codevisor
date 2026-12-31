@@ -1,0 +1,193 @@
+/// A page in a window that nobody sees, for the tests of the kit and of every screen. A test gives it what it
+/// draws and how that answers, and then does what a person does:
+///
+///     let d = kit.testing.TestWindow.open(620.0, 400.0, Page { .. })
+///     d.type_text("Hello")
+///     d.key(.Enter)
+///     d.click("Check again")
+///     assert d.page.out == Out.Sent
+namespace kit.testing
+
+/// `Page` is the state behind the page, with what the test wants to know about it.
+pub struct TestWindow<Page, Msg> {
+    pub scene: ui.Scene<Msg>
+    pub page: Page
+    pub shell: ui.FakeShell = ui.FakeShell {}
+    /// How long a frame takes, in nanoseconds.
+    pub frame_ns: u64 = FRAME_NS
+}
+
+priv const FRAME_NS: u64 = 16_000_000
+/// A frame of a 120 Hz display.
+pub const FRAME_120HZ_NS: u64 = 8_333_333
+
+/// Opens it `w` by `h` and lets what it says about itself arrive.
+pub fn TestWindow.open<Page: ui.App<Msg>, Msg: std.Clone>(
+    w: f32, h: f32, move page: Page, frame_ns: u64 = FRAME_NS,
+) -> TestWindow<Page, Msg> {
+    let d = TestWindow { scene: ui.Scene.headless<Msg>(w, h), page: move page, frame_ns }
+    d.draw_frames(3)
+    move d
+}
+
+/// Draws a frame. What is painted on a container after its first child doesn't show, so no page may do that.
+priv fn TestWindow.show<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>) {
+    let _ = d.scene.show(mut d.page, mut d.shell, ui.OutlineText {})
+    assert d.scene.slab.v.lost_paints == 0
+}
+
+/// One event of the Mac, and the frame after it.
+pub fn TestWindow.send_input<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>, e: ui.Input) {
+    d.scene.input(mut d.page, e)
+    d.show()
+}
+/// An event as the window's host reports it, for what `ui.Input` can't say, and the frame after it.
+pub fn TestWindow.send_host_event<Page: ui.App<Msg>, Msg: std.Clone>(
+    mut d: TestWindow<Page, Msg>, e: ui.engine.HostEvent
+) {
+    let _ = ui.engine.dispatch_host_event(e, mut d.scene, mut d.page)
+    d.show()
+}
+/// The next frame, `ns` after the last.
+pub fn TestWindow.advance_ns<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>, ns: u64) {
+    d.send_input(.Tick { now_ns: d.scene.now_ns + ns })
+}
+/// Draws the page again, after a test changed its state.
+pub fn TestWindow.redraw<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>) {
+    d.scene.invalidate()
+    d.show()
+}
+/// A message, as if a control had sent it.
+pub fn TestWindow.send_msg<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>, msg: Msg) {
+    ui.dispatch(mut d.scene, mut d.page, msg)
+    d.show()
+}
+/// Draws `n` frames, for a test that counts them. To let time go by use `advance_ms`.
+pub fn TestWindow.draw_frames<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>, n: u64) {
+    for _ in 0..n { d.advance_ns(d.frame_ns) }
+}
+/// Lets this much time go by, frame by frame, for motion and for what comes after a delay.
+pub fn TestWindow.advance_ms<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>, ms: u64) {
+    d.draw_frames((ms * 1_000_000 + d.frame_ns - 1) / d.frame_ns)
+}
+
+/// One key for what has the keyboard, with the modifiers held. For text use `type_text`.
+pub fn TestWindow.key<Page: ui.App<Msg>, Msg: std.Clone>(
+    mut d: TestWindow<Page, Msg>, key: ui.KeyIn, mods: ui.Mods = ui.Mods {}
+) {
+    d.send_input(.Key { key, mods })
+    d.draw_frames(2)
+}
+/// Types a text at once, as an input method does.
+pub fn TestWindow.type_text<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>, text: str) {
+    d.send_input(.Commit { text: text.clone() })
+    d.draw_frames(2)
+}
+
+/// For a place without a name, such as one in a drawing. Otherwise use `click`.
+pub fn TestWindow.click_at<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>, x: f32, y: f32) {
+    d.send_input(.Move { x, y })
+    d.send_input(.Down { x, y })
+    d.send_input(.Up { x, y })
+    d.draw_frames(2)
+}
+/// Asks for the menu at this place.
+pub fn TestWindow.right_click_at<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>, x: f32, y: f32) {
+    d.send_host_event(ui.engine.HostEvent {
+        kind: ui.engine.EV_DOWN, mods: 1 << ui.engine.BUTTON_SHIFT, t_ns: d.scene.now_ns
+        a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32()
+    })
+}
+/// The cursor that shows when the pointer comes to this place and rests there.
+pub fn TestWindow.cursor_at<Page: ui.App<Msg>, Msg: std.Clone>(
+    mut d: TestWindow<Page, Msg>, x: f32, y: f32,
+) -> ui.PointerCursor {
+    d.send_input(.Move { x, y })
+    d.cursor()
+}
+/// The same for the middle of what a screen reader calls `name`.
+pub fn TestWindow.cursor_over<Page: ui.App<Msg>, Msg: std.Clone>(
+    mut d: TestWindow<Page, Msg>, name: str
+) -> ui.PointerCursor {
+    let r = d.rect_of(name)
+    d.cursor_at(r.x + r.w / 2.0, r.y + r.h / 2.0)
+}
+/// The cursor that the window has now, where the pointer is.
+pub fn TestWindow.cursor<Page: ui.App<Msg>, Msg: std.Clone>(d: TestWindow<Page, Msg>) -> ui.PointerCursor {
+    d.scene.cursor()
+}
+/// Clicks the control that a screen reader calls `name`. There has to be one.
+pub fn TestWindow.click<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>, name: str) {
+    let r = d.rect_of(name)
+    d.click_at(r.x + r.w / 2.0, r.y + r.h / 2.0)
+}
+/// Where the first control or text is that a screen reader calls `name`.
+pub fn TestWindow.rect_of<Page: ui.App<Msg>, Msg: std.Clone>(d: TestWindow<Page, Msg>, name: str) -> ui.Rect {
+    let found = d.scene.place_named(name)
+    let missing = if found is .None { name } else { "" }
+    assert missing == ""
+    found ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+}
+/// Whether the screen has a control or a text with this name.
+pub fn TestWindow.shows<Page: ui.App<Msg>, Msg: std.Clone>(d: TestWindow<Page, Msg>, name: str) -> bool {
+    d.scene.place_named(name) is .Some(_)
+}
+/// What a screen reader says about what has the keyboard.
+pub fn TestWindow.focused_name<Page: ui.App<Msg>, Msg: std.Clone>(d: TestWindow<Page, Msg>) -> str {
+    d.scene.a11y.speak(d.scene.focused())
+}
+/// Tabs to the control whose words start with `name`. Says whether there is one.
+pub fn TestWindow.tab_to<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>, name: str) -> bool {
+    for _ in 0..60 {
+        if d.focused_name().starts_with(name) { return true }
+        d.key(.Tab)
+    }
+    false
+}
+/// Tabs to a control and presses Space, for one that shares its name with the words beside it.
+pub fn TestWindow.press_with_keyboard<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>, name: str) {
+    assert d.tab_to(name)
+    d.key(.Space)
+}
+
+/// How often the frame stops to blur what it drew so far: once for each level of blurs and glass that lie over
+/// something. More than six in a window blur again in every frame, see `GLASS_CUTS` in `packages/blood/ui/mac/metal_mac.m`.
+pub fn TestWindow.blur_passes<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>) -> u64 {
+    let seen: Vec<u32> = []
+    for (level, _) in d.blurs() { if !seen.contains(level) { seen.push(level) } }
+    seen.len()
+}
+/// The blurs and the glass in the window, each with its level.
+pub fn TestWindow.blurs<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>) -> Vec<(u32, ui.Rect)> {
+    let window = ui.Window.headless(.Light)
+    d.scene.invalidate()
+    let _ = d.scene.step(d.page, mut window, ui.OutlineText {})
+    let out: Vec<(u32, ui.Rect)> = []
+    for q in window.core.fb.quads {
+        if q.kind != ui.engine.QUAD_LIQUID && (q.flags & ui.engine.QUAD_FROST) == 0 { continue }
+        let r = std.simd.f32x4.to_array(q.rect)
+        out.push((q.flags & (0xFF00 | ui.engine.QUAD_OVERLAY), ui.Rect.new(r[0], r[1], r[2], r[3])))
+    }
+    out
+}
+/// How much of the blur of `kit.scroll` shows at (`x`, `y`): 1 for all of it, and more where two lie over each other.
+pub fn TestWindow.edge_opacity_at<Page: ui.App<Msg>, Msg: std.Clone>(d: TestWindow<Page, Msg>, x: f32, y: f32) -> f32 {
+    let shown: view ui.engine.Shown = d.scene.slab.shown
+    let sum: f32 = 0.0
+    for i in 0..shown.style.len() {
+        let style = shown.style[i]
+        if style.veil is .Bar { .. } && style.frost > 0.0 && shown.presented[i].contains(x, y) { sum += shown.alpha[i] }
+    }
+    sum
+}
+/// Turns the wheel over the page under the bars that lie in `bars`, and says whether one blur is behind all of them
+/// then. Every window with bars over a page asks this in a test, so that their bars all look the same.
+pub fn TestWindow.blurs_under<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>, bars: ui.Rect) -> bool {
+    // Far enough for the blur to be all there.
+    d.send_input(.Wheel { x: bars.x + bars.w / 2.0, y: bars.bottom() + 60.0, dy: 120.0, precise: true })
+    d.advance_ms(400)
+    d.blurs().any { one =>
+        let r = one.1
+        r.x <= bars.x && r.y <= bars.y && r.right() >= bars.right() && r.bottom() >= bars.bottom()
+    }
+}

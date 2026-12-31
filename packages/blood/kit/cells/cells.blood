@@ -1,0 +1,195 @@
+/// Columns of code in a font whose letters are all as wide. They decide where long lines wrap and where the caret
+/// lands on another line. Where letters really are comes from the text system while drawing.
+namespace kit.cells
+
+/// The widest character of a script that takes two columns.
+priv fn is_wide(cp: u32) -> bool {
+    (cp >= 0x1100 && cp <= 0x115F) || (cp >= 0x2E80 && cp <= 0xA4CF) || (cp >= 0xAC00 && cp <= 0xD7A3)
+        || (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFE30 && cp <= 0xFE6F) || (cp >= 0xFF00 && cp <= 0xFF60)
+        || (cp >= 0x1F300 && cp <= 0x1FAFF) || (cp >= 0x20000 && cp <= 0x3FFFD)
+}
+pub fn is_blank(b: u8) -> bool { b == ' ' || b == '\t' }
+
+/// One character of a line: its bytes and its columns.
+@derive(Copy) struct CharCell { at: u64, end: u64, col: u64, wide: u64 }
+/// The character at byte `at`, which starts in column `col`.
+priv fn cell(line: [u8], at: u64, col: u64, tab: u64) -> CharCell {
+    let b = line[at]
+    if b == '\t' { return CharCell { at, end: at + 1, col, wide: tab - col % tab } }
+    if b < 0x80 && (at + 1 == line.len() || line[at + 1] < 0x80) { return CharCell { at, end: at + 1, col, wide: 1 } }
+    let (cp, n) = ui.utf8_scalar(line, at, line.len())
+    let end = ui.next_utf8_cluster(line, at, line.len())
+    let wide: u64 = if is_hidden(cp) && is_marked(line, at, col) {
+        mark_columns(cp)
+    } else if is_wide(cp) { 2 } else { 1 }
+    // What belongs to a letter and can't be seen has a mark after it.
+    let i = at + n
+    while i < end {
+        let (c, n) = ui.utf8_scalar(line, i, end)
+        if is_hidden(c) && is_marked(line, i, col) { wide += mark_columns(c) }
+        i += n
+    }
+    CharCell { at, end, col, wide }
+}
+
+/// The column that byte `at` starts in.
+pub fn column_of(line: [u8], at: u64, tab: u64) -> u64 { column_from(line, 0, 0, at, tab) }
+/// The same, when byte `from` is known to start in column `col`.
+priv fn column_from(line: [u8], from: u64, col: u64, at: u64, tab: u64) -> u64 {
+    let c = CharCell { at: from, end: from, col, wide: 0 }
+    while c.end < at && c.end < line.len() { c = cell(line, c.end, c.col + c.wide, tab) }
+    c.col + c.wide
+}
+/// The byte in `lo..=hi` nearest `col`, counted from the column `lo` starts in.
+pub fn byte_at_column(line: [u8], lo: u64, hi: u64, col: u64, tab: u64) -> u64 {
+    let from = column_of(line, lo, tab)
+    stop_near(line, ColumnMark { byte: lo, column: from }, hi, from + col, tab).byte
+}
+/// A place between two characters, and the column there.
+@derive(Copy, Eq, Show) pub struct ColumnMark { pub byte: u64, pub column: u64 }
+/// The place from `from` to `hi` nearest column `col`.
+priv fn stop_near(line: [u8], from: ColumnMark, hi: u64, col: u64, tab: u64) -> ColumnMark {
+    let c = CharCell { at: from.byte, end: from.byte, col: from.column, wide: 0 }
+    while c.end < hi {
+        let next = cell(line, c.end, c.col + c.wide, tab)
+        if next.col + (next.wide + 1) / 2 > col { break }
+        c = next
+    }
+    ColumnMark { byte: c.end, column: c.col + c.wide }
+}
+/// How many bytes of blanks a line starts with.
+pub fn indent_bytes(line: [u8]) -> u64 {
+    let at: u64 = 0
+    while at < line.len() && is_blank(line[at]) { at += 1 }
+    at
+}
+
+/// Where the rows of a line start when no row is wider than `cols`. Rows after the first hang by `hanging_indent`
+/// columns.
+pub struct LineWrap { pub starts: Vec<ColumnMark>, pub hanging_indent: u64 = 0 }
+/// The row that holds byte `at`. Where a row ends and the next one starts, `up` means the one that ends.
+pub fn LineWrap.row_of(w: LineWrap, at: u64, up: bool) -> u64 {
+    std.slice.partition_point(w.starts, { s => s.byte < at || !up && s.byte == at }).saturating_sub(1)
+}
+pub fn LineWrap.end(w: LineWrap, row: u64, len: u64) -> u64 {
+    if row + 1 < w.starts.len() { w.starts[row + 1].byte } else { len }
+}
+/// The columns that a row is moved in by.
+pub fn LineWrap.indent(w: LineWrap, row: u64) -> u64 { if row > 0 { w.hanging_indent } else { 0 } }
+
+/// Whether a row may end between two characters.
+priv fn may_break(a: u8, b: u8) -> bool {
+    if is_blank(b) { return false }
+    if is_blank(a) { return true }
+    if a >= 0xE0 || b >= 0xE0 { return true }
+    a == ',' || a == ';' || a == '(' || a == '[' || a == '{' || a == '|' || a == '&' || a == '/'
+}
+/// Wraps a line, and without `cols` leaves it as it is.
+pub fn wrap(line: [u8], cols: Option<u64>, tab: u64) -> LineWrap {
+    let first = ColumnMark { byte: 0, column: 0 }
+    let .Some(most) = cols else { return LineWrap { starts: [first] } }
+    if fits(line, most) { return LineWrap { starts: [first] } }
+    let indent = column_of(line, indent_bytes(line), tab)
+    let hang = if indent > most / 2 { 0 } else { indent }
+    let starts: Vec<ColumnMark> = [first]
+    // Where the row could end last.
+    let last = first
+    let c = CharCell { at: 0, end: 0, col: 0, wide: 0 }
+    while c.end < line.len() {
+        let next = cell(line, c.end, c.col + c.wide, tab)
+        let here = ColumnMark { byte: next.at, column: next.col }
+        let row = starts[starts.len() - 1]
+        if next.at > row.byte && may_break(line[next.at - 1], line[next.at]) { last = here }
+        let room = if starts.len() > 1 { most - hang } else { most }
+        // Blanks hang over the edge, so a row never starts with the space after a word.
+        if next.col + next.wide - row.column > room && next.at > row.byte && !is_blank(line[next.at]) {
+            if last.byte <= row.byte { last = here }
+            starts.push(last)
+        }
+        c = next
+    }
+    LineWrap { starts: move starts, hanging_indent: hang }
+}
+/// Whether a line surely needs one row.
+priv fn fits(line: [u8], cols: u64) -> bool { std.bytes.count_byte(line, '\t') == 0 && max_columns(line, 1) <= cols }
+/// At least as many columns as a line has, without going through its characters.
+pub fn max_columns(line: [u8], tab: u64) -> u64 {
+    let n = line.len() + std.bytes.count_byte(line, '\t') * (tab - 1)
+    // Only a mark is wider than the bytes it stands for, at most three times.
+    if has_wide_marks(line) { n + 2 * line.len() } else { n }
+}
+
+/// A character that is drawn as something else: its bytes in the stretch, and those of what is drawn.
+@derive(Copy) struct Replacement {
+    from: u64
+    to: u64
+    text_from: u64
+    text_to: u64
+    /// What a caret steps over at once: the character, and the one it belongs to.
+    caret_span: (u64, u64)
+    /// It is a mark for a character that can't be seen, not a tab.
+    is_hidden_mark: bool
+}
+/// A stretch of a line as it is drawn: tabs are spaces, and characters that can't be seen have a mark.
+struct DisplayText { text: str, jumps: Vec<Replacement> = [] }
+/// `line[lo..hi]` as it is drawn. The stretch starts in column `col`.
+fn display_text(line: str, lo: u64, hi: u64, col: u64, tab: u64) -> DisplayText {
+    let bytes: [u8] = line
+    let d = DisplayText { text: "" }
+    let from = lo
+    // The last place whose column is known.
+    let known = ColumnMark { byte: lo, column: col }
+    for at in lo..hi {
+        let b = bytes[at]
+        if b >= 0x20 && b < 0x7f || b != '\t' && !(
+            may_be_hidden(b) && is_marked(bytes[lo..hi], at - lo, col)
+        ) { continue }
+        d.text.push(line[from..at])
+        let text_from = d.text.len()
+        let to = at + 1
+        let whole = (at - lo, to - lo)
+        if b == '\t' {
+            let here = column_from(bytes, known.byte, known.column, at, tab)
+            let wide = tab - here % tab
+            for _ in 0..wide { d.text.push(" ") }
+            known = ColumnMark { byte: to, column: here + wide }
+        } else {
+            let (c, n) = ui.utf8_scalar(bytes, at, hi)
+            to = at + n
+            d.text.push(hidden_mark(c))
+            let n = d.jumps.len()
+            if n > 0 && d.jumps[n - 1].caret_span.1 >= to - lo { whole = d.jumps[n - 1].caret_span } else {
+                let start = ui.prev_utf8_cluster(bytes, lo, to)
+                whole = (start - lo, ui.next_utf8_cluster(bytes, start, hi) - lo)
+            }
+        }
+        from = to
+        d.jumps.push(Replacement {
+            from: at - lo, to: to - lo, text_from, text_to: d.text.len(), caret_span: whole, is_hidden_mark: b != '\t'
+        })
+    }
+    d.text.push(line[from..hi])
+    move d
+}
+/// A letter as it is drawn alone.
+pub fn display_letter(letter: str) -> str { display_text(letter, 0, letter.len(), 1, 1).text }
+/// The byte of `text` for a byte of the stretch, and back. Inside a character that was replaced it's the nearer side.
+@budget(max_heap_allocs: 0)
+fn DisplayText.to_source(d: DisplayText, at: u64) -> u64 {
+    let n = std.slice.partition_point(d.jumps, { j => j.to <= at })
+    if n == 0 { at } else { d.jumps[n - 1].text_to + (at - d.jumps[n - 1].to) }
+}
+fn DisplayText.from_source(d: DisplayText, at: u64) -> u64 {
+    let n = std.slice.partition_point(d.jumps, { j => j.text_to <= at })
+    let out = if n == 0 { at } else { d.jumps[n - 1].to + (at - d.jumps[n - 1].text_to) }
+    if n < d.jumps.len() && at > d.jumps[n].text_from {
+        let j = d.jumps[n]
+        out = if (at - j.text_from) * 2 >= j.text_to - j.text_from { j.to } else { j.from }
+    }
+    // A caret never stands between a letter and a mark that belongs to it.
+    for i in std.num.max(n, 1) - 1..std.num.min(n + 1, d.jumps.len()) {
+        let (lo, hi) = d.jumps[i].caret_span
+        if lo < out && out < hi { return if at - d.to_source(lo) < d.to_source(hi) - at { lo } else { hi } }
+    }
+    out
+}

@@ -1,0 +1,48 @@
+/// The widths of the symbols in a menu, to the point as AppKit measures them. They are smaller and bolder there than
+/// beside other text: 13 points, semibold, at the small scale.
+namespace kit
+
+const MENU_SYMBOL: u8 = ui.SYMBOL_SEMIBOLD | ui.SYMBOL_SMALL
+
+/// The width of the image. One that isn't here, such as an icon of a theme, is as wide as most.
+fn menu_symbol_width(name: str) -> f32 {
+    for (w, names) in MENU_WIDTHS {
+        for one in names.split(" ") { if one == name { return w } }
+    }
+    14.0
+}
+
+priv const MENU_WIDTHS: [(f32, str); 32] = [
+    (8.0, "chevron.backward chevron.forward chevron.right")
+    (9.0, "italic")
+    (10.0, "bold key play play.fill plusminus underline")
+    (11.0, "arrow.down arrow.down.to.line arrow.up arrow.up.right chevron.up.chevron.down lock pencil")
+    (11.0, "speaker.fill xmark")
+    (12.0, "arrow.clockwise arrow.counterclockwise checkmark.shield doc doc.text ellipsis magnifyingglass")
+    (12.0, "minus person.fill plus plus.magnifyingglass selection.pin.in.out sparkles stop stop.fill")
+    (12.0, "strikethrough")
+    (13.0, "arrow.triangle.branch arrow.turn.down.left arrow.up.right.square arrow.uturn.backward")
+    (13.0, "bolt.circle checkmark checkmark.circle.fill chevron.down circle.fill circle.lefthalf.filled")
+    (13.0, "circle.square clock command exclamationmark.circle exclamationmark.triangle")
+    (13.0, "exclamationmark.triangle.fill gauge.with.dots.needle.50percent gauge.with.dots.needle.67percent")
+    (13.0, "hand.raised info.circle info.circle.fill minus.circle minus.circle.fill paperclip")
+    (13.0, "person.crop.circle person.crop.circle.fill pin pin.fill pin.slash plus.circle.fill")
+    (13.0, "plus.forwardslash.minus plusminus.circle point.topleft.down.to.point.bottomright.curvepath")
+    (13.0, "safari speedometer square.and.arrow.up square.and.pencil square.grid.2x2 stop.circle switch.2")
+    (13.0, "trash waveform xmark.circle.fill")
+    (14.0, "archivebox calendar character.cursor.ibeam cpu doc.on.doc gearshape link list.bullet")
+    (14.0, "list.triangle lock.open note.text rectangle.stack shippingbox slider.horizontal.3")
+    (14.0, "square.stack.3d.up tag text.alignleft")
+    (15.0, "book bubble.left bubble.middle.bottom chart.xyaxis.line exclamationmark.bubble")
+    (15.0, "filemenu.and.selection folder list.bullet.rectangle macwindow menubar.rectangle paintpalette")
+    (15.0, "person.bubble photo play.rectangle plus.square.on.square questionmark.bubble rectangle.slash")
+    (15.0, "rectangle.split.2x1 rectangle.split.2x2 rectangle.split.3x1 scroll server.rack sidebar.left")
+    (15.0, "sidebar.right square.on.square.dashed star.square.on.square terminal text.bubble")
+    (15.0, "text.bubble.fill tray tray.and.arrow.up wrench wrench.and.screwdriver")
+    (16.0, "button.horizontal desktopcomputer display eye eye.slash folder.badge.plus keyboard")
+    (16.0, "photo.on.rectangle rectangle.on.rectangle speaker.wave.2 textformat")
+    (17.0, "list.bullet.indent macmini")
+    (18.0, "chevron.left.forwardslash.chevron.right puzzlepiece rectangle.3.group speaker.wave.3.fill")
+    (19.0, "laptopcomputer")
+    (20.0, "textformat.123")
+]

@@ -1,0 +1,135 @@
+/// Dockerfiles and makefiles: lines of their own that hold lines of shell.
+namespace text
+
+/// What a line that ends with a backslash goes on with.
+@derive(Copy, Eq) enum BuildState { Fresh, Shell, Words }
+
+fn lex_build(mut state: BuildState, language: Language, mut inner: Lexer, text: str, mut out: Vec<LineSpan>) {
+    let s: [u8] = text
+    let start = skip_blank(s, 0)
+    let is_comment = byte_at(s, start) == '#' && (state != .Shell || language == .Dockerfile)
+    if is_comment {
+        paint(mut out, start, s.len(), .Comment)
+        // Docker takes comments out before it joins lines.
+        if language == .Make { state = .Fresh }
+        return
+    }
+    let was = state
+    let from = start
+    if was == .Fresh {
+        inner = .Nothing
+        from = if language == .Make {
+            make_start(mut state, s, mut out)
+        } else {
+            docker_start(mut state, s, start, mut out)
+        }
+    }
+    if state == .Shell {
+        if inner == .Nothing { inner = lexer_of(.Shell) }
+        lex_part(mut inner, text, from, s.len(), mut out)
+    } else {
+        lex_words(s, from, mut out)
+    }
+    let last = s.len()
+    while last > 0 && is_blank(s[last - 1]) { last -= 1 }
+    if last == 0 || s[last - 1] != '\\' {
+        state = .Fresh
+        inner = .Nothing
+    }
+}
+/// Paints the instruction, and says what follows it.
+priv fn docker_start(mut state: BuildState, s: [u8], start: u64, mut out: Vec<LineSpan>) -> u64 {
+    let end = skip_name(s, start)
+    paint(mut out, start, end, .Keyword)
+    let word = s[start..end]
+    let is_shell = is_same_word(word, "run") || is_same_word(word, "cmd") || is_same_word(word, "entrypoint")
+    let from = skip_blank(s, end)
+    // `RUN ["a", "b"]` is a list.
+    state = if is_shell && byte_at(s, from) != '[' { .Shell } else { .Words }
+    from
+}
+/// Paints a target, a directive or the name of a variable, and says what follows it.
+priv fn make_start(mut state: BuildState, s: [u8], mut out: Vec<LineSpan>) -> u64 {
+    if byte_at(s, 0) == '\t' {
+        state = .Shell
+        // `@`, `-` and `+` tell make how to run the line.
+        let at = skip_blank(s, 0)
+        let from = at
+        while byte_at(s, from) is '@' | '-' | '+' { from += 1 }
+        paint(mut out, at, from, .Operator)
+        return from
+    }
+    state = .Words
+    let start = skip_blank(s, 0)
+    let end = skip_word(s, start)
+    if contains_word(MAKE_KEYWORDS, s[start..end]) {
+        paint(mut out, start, end, .Keyword)
+        return end
+    }
+    let at = start
+    while at < s.len() && !(s[at] is ':' | '=' | '#' | '$') { at += 1 }
+    if at >= s.len() || s[at] == '#' || s[at] == '$' { return start }
+    let assigns = s[at] == '=' || byte_at(s, at + 1) == '=' || std.bytes.starts_with(s[at..], b"::=")
+    if !assigns {
+        paint(mut out, start, at, .Call)
+        paint(mut out, at, at + 1, .Punctuation)
+        return at + 1
+    }
+    // `NAME ?= value`
+    let name = at
+    while name > start && (is_blank(s[name - 1]) || s[name - 1] is '?' | '+' | '!') { name -= 1 }
+    let value = std.bytes.find_byte(s, at, s.len(), '=') + 1
+    paint(mut out, start, name, .Variable)
+    paint(mut out, name, value, .Operator)
+    value
+}
+/// Words with quotes, variables and options among them.
+priv fn lex_words(s: [u8], from: u64, mut out: Vec<LineSpan>) {
+    let at = from
+    while at < s.len() {
+        let start = at
+        let next = byte_at(s, at + 1)
+        let role: HighlightRole = match s[at] {
+            '"' | '\'' => {
+                at = end_of_quote(s, at)
+                .String
+            }
+            '$' if next == '(' || next == '{' => {
+                at += 2
+                while at < s.len() && !(s[at] is ')' | '}' | '$' | ' ') { at += 1 }
+                if byte_at(s, at) is ')' | '}' { at += 1 }
+                .Variable
+            }
+            '$' => {
+                at = std.num.max(skip_name(s, at + 1), end_of_character(s, at + 2))
+                .Variable
+            }
+            '[' | ']' | '(' | ')' | '{' | '}' | ',' => {
+                at += 1
+                .Punctuation
+            }
+            '=' => {
+                at += 1
+                .Operator
+            }
+            '#' if start > 0 && is_blank(s[start - 1]) => {
+                at = s.len()
+                .Comment
+            }
+            _ => {
+                at = std.num.max(skip_word(s, at), at + 1)
+                let word = s[start..at]
+                if is_same_word(word, "as") { .Keyword } else if is_number(word) { .Number } else { .Plain }
+            }
+        }
+        paint(mut out, start, at, role)
+    }
+}
+priv fn is_number(word: [u8]) -> bool {
+    !word.is_empty() && word.all({ b => std.text.is_ascii_digit(b) })
+}
+
+priv const MAKE_KEYWORDS: [str; 16] = [
+    "-include", "define", "else", "endef", "endif", "export", "ifdef", "ifeq", "ifndef", "ifneq", "include",
+    "override", "private", "undefine", "unexport", "vpath",
+]

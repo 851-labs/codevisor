@@ -1,0 +1,7 @@
+/// Composition: `./b test` without a path: all tests, in groups side by side.
+Package {
+    name: "tools.test_all"
+    entry: "tools.test_all.main"
+    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+    deps: [Dep { name: "tools.common", caps: [.Env, .Fs, .Process, .Stdio] }]
+}

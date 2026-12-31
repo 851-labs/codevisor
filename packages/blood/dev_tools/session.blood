@@ -1,0 +1,30 @@
+/// `--session FILE`: what was open when an app quit. `./b dev` starts an app again after every change, and it goes on
+/// where it was. Each app has a type of its own for that.
+namespace dev_tools.session
+
+/// Nothing without the option, on the first start, and when the file is of another version.
+pub fn read<T: std.Json>(k: dev_tools.tools.DevTools) -> Option<T> needs { std.sys.Fs } {
+    if k.session_file.is_empty() { return .None }
+    let text: Option<str> = try std.sys.Fs.read_text(k.session_file)
+    let session: Option<T> = try std.json.decode<T>(text?)
+    session
+}
+/// For the end of the app.
+pub fn write<T: std.Json>(k: dev_tools.tools.DevTools, session: T) needs { std.sys.Fs, std.sys.Stdio } {
+    if k.session_file.is_empty() { return }
+    if (try std.sys.write_text(k.session_file, std.json.encode(session))) is .Err(e) {
+        std.sys.Stdio.eprintln("${k.session_file} can’t be written, so the next start is a new one: ${e.kind}")
+    }
+}
+
+test "a session comes back, and nothing without the option or from a file of another kind" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        let k = dev_tools.tools.DevTools.new()
+        write<Vec<str>>(k, ["a"])
+        assert read<Vec<str>>(k) is .None
+        k.session_file = "/session.json"
+        assert read<Vec<str>>(k) is .None
+        write<Vec<str>>(k, ["a", "b"])
+        assert read<Vec<str>>(k) == .Some(["a", "b"]) && read<u64>(k) is .None
+    }
+}

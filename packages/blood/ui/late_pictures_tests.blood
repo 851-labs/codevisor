@@ -1,0 +1,121 @@
+/// Pictures that aren't there yet: those of a source (`mac/picture_sources_mac.inc`), and those of a shader whose frame
+/// was dropped.
+namespace ui.late_pictures_tests
+
+// The window asks for one picture while it makes a frame. Its source answers after a while, or when it is told to.
+priv const PROGRAM: str = "#include \"packages/blood/ui/mac/metal_mac.m\"
+#include \"packages/blood/ui/mac/ui_pictures.h\"
+static UiPictureJob asked;
+static bool by_itself;
+static dispatch_semaphore_t told;
+static void answer(UiPictureJob job) {
+    CGContextRef c = ui_picture_context(8, 8);
+    ui_picture_give(job, c);
+    CGContextRelease(c);
+    ui_picture_end(job);
+}
+static void ask(UiPictureJob job, const char *name, uint32_t w, uint32_t h, float scale) {
+    (void)name; (void)w; (void)h; (void)scale;
+    asked = job;
+    if (!by_itself) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{ answer(job); });
+}
+static void arrived(void *ctx) { (void)ctx; dispatch_semaphore_signal(told); }
+static const char shader[] = \"#include <metal_stdlib>\\nusing namespace metal;\\n\"
+    \"vertex float4 pictureVertex(uint i [[vertex_id]]) { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }\\n\"
+    \"fragment float4 pictureFragment(constant float4 &a [[buffer(0)]]) { return float4(a.z, 0, 0, 1); }\";
+// Asks for the shader's picture with the number `v`, and draws it in a frame that is dropped or not.
+static bool drawn(UiMetal *m, int v, bool dropped) {
+    char text[64];
+    uint32_t n = (uint32_t)snprintf(text, sizeof text, \"picture 9 8 8 0 0.%d 0 0 0 0 0 dots\", v);
+    IconRun run = { .byte_len = n, .kind = UI_ICON_PREWARM };
+    pictures_collect(m, &run, 1, (const uint8_t *)text, n);
+    (void)dispatch_semaphore_wait(m->inflight, DISPATCH_TIME_FOREVER);
+    m->frame_ix++;
+    id<MTLCommandBuffer> cb = [m->queue commandBuffer];
+    pictures_encode(m, cb);
+    bool drew = m->pictures_drew;
+    if (dropped) { drop_frame(m); return drew; }
+    m->pictures_drew = false;
+    [cb commit];
+    [cb waitUntilCompleted];
+    dispatch_semaphore_signal(m->inflight);
+    return drew;
+}
+static int check_shader(void) {
+    uint32_t texels = 0u;
+    atomic_store(&g_ui_pictures_late, false);
+    ui_picture_shader(\"dots\", shader, sizeof shader - 1);
+    UiMetal *m = ui_metal_create(NULL, 8, 8, 1, true);
+    // Its first frame was dropped: its texture holds nothing yet.
+    if (!m || !drawn(m, 1, true) || picture_texture(m, 9, &texels)) return 4;
+    if (!drawn(m, 1, false) || !picture_texture(m, 9, &texels) || drawn(m, 1, false)) return 5;
+    // A later one was: the old picture stays, and the new one is still to come.
+    if (!drawn(m, 2, true) || !picture_texture(m, 9, &texels)) return 6;
+    if (!drawn(m, 2, false) || drawn(m, 2, false)) return 7;
+    // Dropped before anything was drawn.
+    (void)dispatch_semaphore_wait(m->inflight, DISPATCH_TIME_FOREVER);
+    drop_frame(m);
+    if (drawn(m, 2, false)) return 8;
+    if (ui_metal_picture_image(m, 9)) return 9;
+    ui_metal_destroy(m);
+    return 0;
+}
+static UiMetal *frame(void) {
+    UiMetal *m = ui_metal_create(NULL, 8, 8, 1, true);
+    if (!m) return NULL;
+    ui_metal_set_icon_ready_cb(m, arrived, NULL);
+    static const char text[] = \"picture 7 8 8 0 0 0 0 0 0 0 test:one\";
+    IconRun run = { .byte_len = sizeof text - 1, .kind = UI_ICON_PREWARM };
+    pictures_collect(m, &run, 1, (const uint8_t *)text, sizeof text - 1);
+    return m;
+}
+UI_PICTURE_SOURCE(test_source, \"test:\", ask);
+int main(void) { @autoreleasepool {
+    uint32_t texels = 0u;
+    told = dispatch_semaphore_create(0);
+    by_itself = true;
+    UiMetal *m = frame();
+    if (!m || !picture_texture(m, 7, &texels)) return 1;
+    ui_metal_destroy(m);
+    by_itself = false;
+    atomic_store(&g_ui_pictures_late, true);
+    uint64_t from = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    m = frame();
+    // Nobody has answered. Waiting would take ten seconds.
+    if (!m || picture_texture(m, 7, &texels) || clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - from > 5 * NSEC_PER_SEC) return 2;
+    answer(asked);
+    // It asks for a frame, which has the picture.
+    if (dispatch_semaphore_wait(told, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) != 0 || !picture_texture(m, 7, &texels)) return 3;
+    ui_metal_destroy(m);
+    return check_shader();
+} }
+"
+
+@tag("live") test "a window without a screen waits for pictures, but not in a bench, and one of a dropped frame is drawn again" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let folder = std.r#test.TempDir.with_prefix("late_pictures")?
+        defer std.r#test.TempDir.close_quiet(move folder)
+        let source: str = folder.join("late.m")?
+        let program: str = folder.join("late.bin")?
+        std.sys.write_text(source, PROGRAM)?
+        let cmd = std.sys.command("xcrun")
+        cmd.args = [
+            "clang", "-std=c23", "-fobjc-arc", "-Ipkg/ui/mac", "-Ipkg/ui", "-I.", source.clone()
+            "packages/blood/ui/mac/probe_mac.m", "packages/blood/ui/mac/stacks_mac.c"
+        ]
+        for name in [
+            "Cocoa", "Metal", "QuartzCore", "CoreText", "ImageIO", "UniformTypeIdentifiers", "IOSurface", "Accessibility"
+        ] {
+            cmd.args.push("-framework")
+            cmd.args.push(name.clone())
+        }
+        cmd.args.push("-o")
+        cmd.args.push(program.clone())
+        let built = std.sys.Process.run_status(cmd)?
+        assert built.status is std.sys.Exit.Code { code: 0 }
+        let ran = std.sys.Process.run_status(std.sys.command(program))?
+        assert ran.status is std.sys.Exit.Code { code: 0 }
+    }
+}

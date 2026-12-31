@@ -1,0 +1,34 @@
+/// The icons by what they mean, and the one place that says how each is drawn. Another set of icons is another
+/// `Icon.symbol`, and no screen changes for it. The kit draws the arrows and crosses of its own controls from
+/// `kit.Symbol`, whose `info` is the same place for those.
+namespace client.icons
+
+@derive(Copy, Eq, Show, std.Variants) pub enum Icon {
+    NewChat, Search, ShowSidebar, ShowInspector, NewTab
+    Laptop, Desktop, Server, Sandbox
+    EmptyTab, Chat, Terminal, Browser, File, Changes
+    Project, Working, Disconnected
+}
+pub fn Icon.symbol(i: Icon) -> kit.Symbol {
+    match i {
+        .NewChat => .SquareAndPencil, .Search => .Magnifyingglass, .ShowSidebar => .SidebarLeft
+        .ShowInspector => .SidebarRight, .NewTab => .Plus
+        .Laptop => .Laptopcomputer, .Desktop => .Macmini, .Server => .ServerRack, .Sandbox => .Shippingbox
+        .EmptyTab => .SquareGrid2x2, .Chat => .BubbleLeft, .Terminal => .Terminal, .Browser => .Globe, .File => .Doc
+        .Changes => .PlusForwardslashMinus
+        .Project => .Folder, .Working => .Ellipsis, .Disconnected => .ExclamationmarkTriangle
+    }
+}
+pub fn for_machine(kind: client.workspaces.MachineKind) -> Icon {
+    match kind { .Laptop => .Laptop, .Desktop => .Desktop, .Server => .Server, .Sandbox => .Sandbox }
+}
+pub fn for_tab(content: client.workspaces.TabContent) -> Icon {
+    match content {
+        .Empty => .EmptyTab, .Chat { .. } => .Chat, .Terminal => .Terminal, .Browser { .. } => .Browser
+        .File { .. } => .File, .Changes => .Changes
+    }
+}
+
+test "every icon is drawn" {
+    for i in Icon.values() { assert !i.symbol().is_none() }
+}

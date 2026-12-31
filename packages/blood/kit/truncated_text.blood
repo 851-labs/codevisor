@@ -1,0 +1,14 @@
+/// Text that may be too wide for its place, without a copy of what fits.
+namespace kit
+
+/// `value` cut to `room`, or `None` when all of it fits.
+pub fn truncate_if_needed<Msg>(
+    mut v: ui.View<Msg>, value: str, font: ui.Font, room: f32, truncation: kit.Truncation
+) -> Option<str> {
+    if v.measure_text(value, font) <= room { .None } else { .Some(kit.truncate(mut v, value, font, room, truncation)) }
+}
+/// The text to show: the truncated one, or all of it when it fits.
+pub fn truncated_or_full(truncated: Option<str>, full: str) -> view str {
+    if truncated is .Some(t) { return t }
+    full
+}

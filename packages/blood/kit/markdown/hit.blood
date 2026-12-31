@@ -1,0 +1,67 @@
+/// What of a laid out text is at a point.
+namespace kit.markdown
+
+/// What the pointer is on: words, a link by its number, or neither.
+@derive(Copy, Eq, Show) pub enum HoverTarget { Nothing, Text, Link(u32) }
+
+/// What is at a point: the nearest byte, what the point is right on, and the code or table that would move sideways
+/// there.
+@derive(Copy) struct HitResult { byte: u32, over: HoverTarget, scrollable: Option<kit.scroll.HorizontalArea> }
+
+/// The text and the line under or nearest to a point, after how far away they are.
+pub fn DocLayout.nearest_line(layout: DocLayout, x: f32, y: f32) -> Option<(f32, u64, u64)> {
+    let best: Option<(f32, u64, u64)> = .None
+    let score: f32 = 1.0e9
+    for i in 0..layout.texts.len() {
+        let b = layout.texts[i]
+        if b.visible_lines == 0 || b.y > b.clip_bottom { continue }
+        let dy = std.num.max(0.0, std.num.max(b.y - y, y - b.y - b.height()))
+        let dx = std.num.max(0.0, std.num.max(b.x - x, x - b.x - b.w))
+        let d = dy * 1000.0 + dx
+        if d < score {
+            score = d
+            best = .Some((d, i, b.line_at(y - b.y)))
+        }
+    }
+    best
+}
+/// What is at a point whose nearest line is `l` of text `i`.
+pub fn DocLayout.hit_test<Msg>(
+    layout: DocLayout, mut v: ui.View<Msg>, doc: Doc, i: u64, l: u64, x: f32, y: f32
+) -> HitResult {
+    let b = layout.texts[i]
+    let piece = doc.pieces[b.piece]
+    let line = b.text.lines[l]
+    let left = b.x - b.scroll_x + b.line_inset(l)
+    let at = v.rich_offset(b.text, doc.piece_text(piece), b.spans(piece)[0..], line, x - left)
+    let top = b.y + b.line_top(l)
+    let inside = ui.Rect.new(left - 2.0, top, line.w + 4.0, b.line_height_at(l)).contains(x, y)
+    let over: HoverTarget = if inside { .Text } else { .Nothing }
+    if inside {
+        for r in line.first.to_u64()..line.last.to_u64() {
+            let run = b.text.runs[r]
+            if x < left + run.x || x >= left + run.x + run.w { continue }
+            if link_of(piece.spans[run.span.to_u64()].mark) is .Some(link) { over = .Link(link) }
+        }
+    }
+    let scrollable: Option<kit.scroll.HorizontalArea> = .None
+    for p in layout.panels {
+        if y >= p.y && y < p.y + p.h && p.max_scroll > 0.0 { scrollable = .Some(layout.panel_area(p)) }
+    }
+    for t in layout.tables { if y >= t.y && y < t.y + t.h { scrollable = .Some(t.area()) } }
+    HitResult { byte: piece.start + at, over, scrollable }
+}
+priv fn DocLayout.panel_area(layout: DocLayout, p: CodePanel) -> kit.scroll.HorizontalArea {
+    // Lines that wrap can come out a little wider than their room.
+    let max_offset = if p.is_wrapped { 0.0 } else { p.max_scroll }
+    kit.scroll.HorizontalArea { key: p.key, viewport_len: layout.texts[p.text].w, max_offset }
+}
+priv fn ScrollingTable.area(t: ScrollingTable) -> kit.scroll.HorizontalArea {
+    kit.scroll.HorizontalArea { key: t.key, viewport_len: t.w, max_offset: t.max_scroll }
+}
+/// The code or the table with this key, as it is laid out.
+pub fn DocLayout.area_with_key(layout: DocLayout, key: u64) -> Option<kit.scroll.HorizontalArea> {
+    for p in layout.panels { if p.key == key { return .Some(layout.panel_area(p)) } }
+    for t in layout.tables { if t.key == key { return .Some(t.area()) } }
+    .None
+}

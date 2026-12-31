@@ -1,0 +1,154 @@
+/// A title that opens what is under it, alone or in an accordion with others.
+namespace kit
+
+pub struct Collapsible {
+    pub is_open: bool = false
+    /// Before the title.
+    pub symbol: Symbol = .None
+    /// Secondary text at the end of the line: how many there are, or what is chosen inside.
+    pub detail: str = ""
+    pub state: ControlState = ControlState {}
+}
+
+priv const COLLAPSIBLE_HEADER_HEIGHT: f32 = 32.0
+priv const COLLAPSIBLE_CHEVRON_WIDTH: f32 = 16.0
+priv const COLLAPSIBLE_SYMBOL_WIDTH: f32 = 20.0
+priv const COLLAPSIBLE_GAP: f32 = LABEL_GAP
+
+/// The title is one button over the whole line. The right arrow key opens and the left one closes, as in a Mac
+/// outline. `body` is drawn only while some of it shows; what is under it moves along as the page opens, and a press
+/// on the way turns it around with the speed it has.
+@inline
+pub fn collapsible<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, title: str, c: Collapsible, p: Palette, move msg: Msg,
+    body: (mut ui.View<Msg>) -> ()
+) {
+    let all = v.open_col(key, ui.Box {})
+    collapsible_header(mut v, title, c, p, move msg)
+    // How much of the body shows, from 0 to 1.
+    let shown = ui.clamp01(v.spring("shown", bool_to_f32(c.is_open), p.motion().token()))
+    if shown > 0.0 {
+        let g = open_collapsible_body(mut v, shown, c, p)
+        body(mut v)
+        close_collapsible_body(mut v, move g)
+    }
+    v.end(move all)
+}
+
+priv fn collapsible_header<Msg: std.Clone>(mut v: ui.View<Msg>, title: str, c: Collapsible, p: Palette, move msg: Msg) {
+    let id = hit_id(v.scope_id().child("head"))
+    let f = interaction(mut v, id, c.state, p)
+    let look = ui.Style {
+        radius: p.metrics.radii.control, squircle: true, focus_for: id
+        bg: .Some(if f.is_pressed { p.press } else if f.is_hovered { p.hover } else { ui.Color.clear() })
+    }
+    v.stack("head", ui.Box { h: .Fixed(COLLAPSIBLE_HEADER_HEIGHT), style: v.style(look) }) { mut v =>
+        let turn = v.spring("turn", bool_to_f32(c.is_open), THUMB_JUMP)
+        let other = msg.clone()
+        hit_area(mut v, title, c.state, move msg)
+        v.describe_role(.Disclosure)
+        let state = if c.is_open { ui.EXPANDED } else { ui.COLLAPSED }
+        v.describe(state | (if c.state.is_enabled { 0 } else { ui.DISABLED }), c.detail)
+        if c.state.is_enabled { v.on_key(if c.is_open { .Left } else { .Right }, ui.Mods {}, move other) }
+        let pad = ui.Insets.xy(SPACE_S, 0.0)
+        v.row("line", ui.Box { h: .Fill, gap: COLLAPSIBLE_GAP, align: .Center, pad }) { mut v =>
+            v.stack(
+                "arrow", ui.Box { w: .Fixed(COLLAPSIBLE_CHEVRON_WIDTH), h: .Fixed(COLLAPSIBLE_CHEVRON_WIDTH) }
+            ) { mut v =>
+                chevron(mut v, turn, COLLAPSIBLE_CHEVRON_WIDTH, p.secondary)
+            }
+            if !c.symbol.is_none() {
+                v.stack("symbol", ui.Box { w: .Fixed(COLLAPSIBLE_SYMBOL_WIDTH), h: .Fill }) { mut v =>
+                    draw_symbol(mut v, "s", c.symbol, 10.0, BODY_FONT_SIZE, ui.SYMBOL_REGULAR, p.secondary)
+                }
+            }
+            let font = p.font_with_face(.Body, ui.FACE_MEDIUM)
+            let words = v.style(ui.Style { font, color: .Some(p.control_label(c.state.is_enabled)) })
+            v.text_box("title", title, .Fill, .Fixed(p.line_height(.Body)), words)
+            if !c.detail.is_empty() {
+                let quiet = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
+                v.text_box("detail", c.detail, .Hug, .Fixed(p.line_height(.Body)), quiet)
+            }
+        }
+        v.decorative()
+    }
+}
+
+priv struct CollapsibleBody { outer: ui.Group, inner: ui.Group }
+
+priv fn open_collapsible_body<Msg>(mut v: ui.View<Msg>, shown: f32, c: Collapsible, p: Palette) -> CollapsibleBody {
+    let hold = open_fold(mut v, "body", shown, c.is_open, p)
+    // It lines up with the title.
+    let left = SPACE_S + COLLAPSIBLE_CHEVRON_WIDTH + COLLAPSIBLE_GAP + if c.symbol.is_none() { 0.0 } else {
+        COLLAPSIBLE_SYMBOL_WIDTH + COLLAPSIBLE_GAP
+    }
+    let pad = ui.Insets { left, top: SPACE_XXS, right: SPACE_S, bottom: SPACE_M }
+    CollapsibleBody { outer: move hold, inner: v.open_col("body", ui.Box { pad }) }
+}
+
+/// The window "fold" for its child `body`, as tall as what shows of it, from 0 to 1. At rest it is as tall as the body
+/// wants to be, so that can grow and shrink by itself. What is under it moves along.
+fn open_fold<Msg>(mut v: ui.View<Msg>, body: str, shown: f32, opens: bool, p: Palette) -> ui.Group {
+    let inside = v.scope_id().child("fold").child(body)
+    let look = ui.Style { clip_children: shown < 1.0, opacity: shown }
+    let h: ui.Sizing = if shown >= 1.0 { .Hug } else if v.place_of(inside) is .Some(at) {
+        .Fixed(shown * at.rect.h)
+    } else if opens {
+        // The first frame on the way doesn't know yet how tall the body is. One that opens has nothing to show.
+        .Fixed(0.0)
+    } else {
+        // One that closes was all there a frame ago, and stays so for this one.
+        .Hug
+    }
+    let fades = if p.reduce_motion { p.motion().fade(look) } else { look }
+    // A column leaves the body its whole height, where a stack would cut it to what shows and measure that.
+    let hold = v.open_col("fold", ui.Box { h, style: v.style(fades) })
+    // On its way out it can't be read or reached any more.
+    if !opens { v.decorative() }
+    move hold
+}
+
+priv fn close_collapsible_body<Msg>(mut v: ui.View<Msg>, move g: CollapsibleBody) {
+    let CollapsibleBody { outer: hold, inner: body } = move g
+    v.end(move body)
+    v.end(move hold)
+}
+
+/// Which parts of an accordion are open, by a key of the app's own.
+pub struct ExpandedKeys<Key> {
+    /// Opening one closes the others.
+    pub is_exclusive: bool = false
+    priv open: Vec<Key> = []
+}
+
+/// With `is_exclusive`, opening a part closes the others. `open` are those that are open from the start.
+pub fn ExpandedKeys.new<Key>(is_exclusive: bool, move open: Vec<Key>) -> ExpandedKeys<Key> {
+    ExpandedKeys { is_exclusive, open: move open }
+}
+/// Whether a part is open, for the `is_open` of its `Collapsible`.
+pub fn ExpandedKeys.is_expanded<Key: std.Eq>(f: ExpandedKeys<Key>, key: Key) -> bool { f.open.contains(key) }
+/// For the message of a part's title.
+pub fn ExpandedKeys.toggle<Key: std.Eq>(mut f: ExpandedKeys<Key>, move key: Key) {
+    if f.open.contains(key) {
+        f.open.retain { k => k != key }
+        return
+    }
+    if f.is_exclusive { f.open.clear() }
+    f.open.push(move key)
+}
+
+/// Collapsibles on the panel of a form, with a line between them. Start every one but the first with
+/// `accordion_divider`.
+@inline
+pub fn accordion<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, b: ui.Box, p: Palette, body: (mut ui.View<Msg>) -> ()
+) {
+    let g = v.open_col(key, ui.Box { pad: ui.Insets.all(SPACE_XS), style: v.style(group_box(p)), ..b })
+    v.describe_name(label)
+    body(mut v)
+    v.end(move g)
+}
+/// Goes before every part of an `accordion` but the first.
+pub fn accordion_divider<Msg>(mut v: ui.View<Msg>, key: str, p: Palette) {
+    v.col(key, ui.Box { pad: ui.Insets.xy(SPACE_S, 1.5) }) { mut v => divider(mut v, "ink", p) }
+}

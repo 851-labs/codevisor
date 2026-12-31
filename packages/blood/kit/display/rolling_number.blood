@@ -1,0 +1,229 @@
+/// A number whose digits roll to their new values, like an odometer.
+namespace kit
+
+/// What the app keeps. Set it when the number changes. Everything that isn't a digit stands still, so it takes
+/// money, percents and units too: "$1,204", "38.5 %".
+@derive(Eq) pub struct RollingNumber {
+    pub text: str = ""
+    /// For each character from the right, where its wheel stands. A wheel counts on past 9 and below 0, so that it
+    /// always turns the way the number went.
+    pub wheels: Vec<i64> = []
+    priv last: i64 = 0
+}
+
+/// To start with a whole number. It stands there at once, and rolls from the next `set_value` on.
+pub fn RollingNumber.of(n: i64) -> RollingNumber {
+    let r = RollingNumber {}
+    r.set_value(n)
+    r
+}
+
+/// To start with a text that isn't a whole number.
+pub fn RollingNumber.from_text(text: str) -> RollingNumber {
+    let r = RollingNumber {}
+    r.set_text(text, true)
+    r
+}
+
+/// The whole number `n`, with commas between thousands.
+pub fn RollingNumber.set_value(mut r: RollingNumber, n: i64) {
+    let up = n >= r.last
+    r.last = n
+    r.set_text(format_thousands(n), up)
+}
+
+/// The last whole number it was given with `set_value`, to count on from.
+pub fn RollingNumber.value(r: RollingNumber) -> i64 { r.last }
+
+/// Any text with digits in it. They roll upwards, or downwards when the number fell. Places count from the right,
+/// so keep the same number of decimals.
+pub fn RollingNumber.set_text(mut r: RollingNumber, text: str, up: bool) {
+    let old = move r.wheels
+    let was: [u8] = r.text
+    let bytes: [u8] = text
+    let wheels: Vec<i64> = []
+    for i in 0..bytes.len {
+        let at = digit(bytes[bytes.len - 1 - i])
+        let before = if i < was.len { digit(was[was.len - 1 - i]) } else { -1 }
+        wheels.push(if at < 0 { 0 } else if before < 0 { at } else { wheel_target(old[i], before, at, up) })
+    }
+    r.wheels = move wheels
+    r.text = text.clone()
+}
+
+/// The digit a byte stands for, or -1.
+priv fn digit(b: u8) -> i64 { if std.text.is_ascii_digit(b) { (b - '0').to_i64() } else { -1 } }
+
+/// Turns a wheel that shows `from` on to `to` in one direction, by less than a whole turn.
+fn wheel_target(wheel: i64, from: i64, to: i64, up: bool) -> i64 {
+    if up { wheel + (to - from + 10) % 10 } else { wheel - (from - to + 10) % 10 }
+}
+
+/// "-1,204,000"
+pub fn format_thousands(n: i64) -> str {
+    let digits = "$n"
+    let sign = if n < 0 { "-" } else { "" }
+    let bare = digits.strip_prefix("-") ?? digits.clone()
+    let out = ""
+    for i in 0..bare.len {
+        if i > 0 && (bare.len - i) % 3 == 0 { out = "$out," }
+        out = "$out${bare[i..i + 1]}"
+    }
+    "$sign$out"
+}
+
+@derive(Copy) pub struct RollingNumberStyle { pub text: TextStyle = .Title, pub color: Option<ui.Color> = .None }
+
+/// VoiceOver says the number as it is now, and never the digits on their way.
+pub fn rolling_number<Msg>(mut v: ui.View<Msg>, key: str, r: RollingNumber, style: RollingNumberStyle, p: Palette) {
+    let font = p.font_with_face(style.text, ui.FACE_TABULAR_MONO)
+    let ink = v.style(ui.Style { font, color: .Some(style.color ?? p.label) })
+    let h = p.line_height(style.text)
+    let wide = std.f32.ceil(v.measure_text("0", font))
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(h) }) { mut v =>
+        v.describe_role(.Label)
+        v.describe_name(r.text)
+        v.row("places", ui.Box { w: .Hug, h: .Fill }) { mut v =>
+            let bytes: [u8] = r.text
+            let at: u64 = 0
+            while at < bytes.len {
+                let end = std.text.next_grapheme(r.text, at)
+                // A place keeps its wheel when the number gets longer.
+                let place = bytes.len - end
+                if digit(bytes[at]) < 0 { v.text("still $place", r.text[at..end], ink) } else {
+                    wheel(mut v, "wheel $place", r.wheels[place], ui.Size { w: wide, h }, ink, p)
+                }
+                at = end
+            }
+        }
+        v.decorative()
+    }
+}
+
+/// The digit that leaves over the one that comes, in a window as tall as one of them.
+priv fn wheel<Msg>(mut v: ui.View<Msg>, key: str, target: i64, size: ui.Size, text_style: ui.StyleId, p: Palette) {
+    let window = v.style(ui.Style { clip_children: true })
+    v.col(key, ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), justify: .End, style: window }) { mut v =>
+        wheel_digits(mut v, v.spring("turn", target.to_f32(), p.motion().token()), size, text_style)
+    }
+}
+/// What shows of a wheel that stands at `at`, from the top of the open column to its bottom. With `hides_zero` the 0
+/// stays blank.
+priv fn wheel_digits<Msg>(
+    mut v: ui.View<Msg>, at: f32, size: ui.Size, text_style: ui.StyleId, hides_zero: bool = false
+) {
+    let low = std.f32.floor(at)
+    let part = at - low
+    let first = std.i64.rem_floor(low.to_i64(), 10)
+    if first == 0 && hides_zero { v.spacer("blank a", .Fill, .Fixed(size.h)) } else {
+        v.text_box("a", "$first", .Fill, .Fixed(size.h), text_style)
+    }
+    if part <= 0.0 { return }
+    // The column ends at the bottom, so what shows of this one pushes the other out at the top.
+    let next = std.i64.rem_floor(first + 1, 10)
+    if next == 0 && hides_zero { v.spacer("blank b", .Fill, .Fixed(size.h * part)) } else {
+        v.text_box("b", "$next", .Fill, .Fixed(size.h * part), text_style)
+    }
+}
+
+/// A count in the middle of a small shape, such as "+5" in a circle or "12" in a capsule.
+pub struct RollingCount {
+    pub n: u64
+    /// Past it the text is "99+".
+    pub max: u64 = MAX_COUNT
+    /// In front of the digits. It doesn't roll.
+    pub sign: str = ""
+    pub font: ui.Font
+    pub color: ui.Color
+}
+priv fn RollingCount.text(c: RollingCount) -> str { if c.n > c.max { "${c.max}+" } else { "${c.sign}${c.n}" } }
+
+/// `rolling_number` for a count without a `RollingNumber`: it remembers itself where its wheels stand. The digits have
+/// their natural widths, so that it rests exactly as plain text in the middle of `size` does. When the text gets longer
+/// or its font another size, everything glides to its new place from the middle, also while `size.w` changes. Nothing
+/// shows outside of a capsule of that size. To and from "99+", and with Reduce Motion, it fades instead.
+pub fn rolling_count<Msg>(mut v: ui.View<Msg>, key: str, c: RollingCount, size: ui.Size, p: Palette) {
+    let text = c.text()
+    let clip = v.style(ui.Style { corners: .Capsule, clip_children: true })
+    v.stack(key, ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: clip }) { mut v =>
+        let fades = p.reduce_motion || c.n > c.max
+        let one: view str = if fades { text } else { "count" }
+        // At rest it is one text. What takes its place on the way does so at once.
+        let look = v.style(ui.Style { fade_enter: true, fade_exit: true, swap_children: true })
+        v.col(one, ui.Box { h: .Fill, justify: .Center, style: look }) { mut v =>
+            if !fades && roll_count(mut v, c, text, size, p) { return }
+            let font = ui.Font { align: .Center, ..c.font }
+            v.text_box("text", text, .Fill, .Hug, v.style(ui.Style { font, color: .Some(c.color) }))
+        }
+    }
+}
+
+/// A digit on its way: where its wheel stands, and its left edge from the middle.
+@derive(Copy) priv struct CountDigit { turn: f32, x: f32 }
+
+/// Draws the count while something in it moves, and says whether it did.
+priv fn roll_count<Msg>(mut v: ui.View<Msg>, c: RollingCount, text: str, size: ui.Size, p: Palette) -> bool {
+    let token = p.motion().token()
+    let pt = c.font.effective_pt()
+    // In a shape of another height all is in its place at once.
+    let room = size.h
+    let last: Option<f32> = .None
+    if v.spring_state("last") is .Some(s) { last = .Some(s.target) }
+    let up = c.n.to_f32() >= (last ?? 0.0)
+    let _ = v.spring_held("last", c.n.to_f32(), .Some(c.n.to_f32()), token)
+    let bytes: [u8] = text
+    let is_moving = false
+    let digits = text.len - c.sign.len
+    let half = v.measure_text(text, c.font) / 2.0
+    let digit_w = v.measure_text("0", c.font)
+    let wheels: Vec<CountDigit> = []
+    // From the right. A place that the number has no more rolls to a blank, and one it didn't have comes from there.
+    let k: u64 = 0
+    while k < digits || v.spring_state("turn $k") is .Some(_) {
+        let end = text.len - std.num.min(k, digits - 1)
+        let edge = v.measure_text(text[..end], c.font) - v.measure_text(text[end - 1..end], c.font) - half
+        let to = if k < digits { digit(bytes[end - 1]) } else { 0 }
+        let x = if k < digits { edge } else { edge - digit_w / 2.0 }
+        let old: i64 = if v.spring_state("turn $k") is .Some(s) {
+            s.target.to_i64()
+        } else if last is .None { to } else { 0 }
+        let turn = wheel_target(old, std.i64.rem_floor(old, 10), to, up).to_f32()
+        let from: Option<motion.Pose> = .None
+        let from_x: Option<motion.Pose> = .None
+        if last is .Some(_) && k > 0 && v.spring_state("turn $k") is .None {
+            from = .Some(motion.Pose { x: 0.0, v: 0.0 })
+            from_x = .Some(motion.Pose { x: wheels[k - 1].x - digit_w / 2.0, v: 0.0 })
+        }
+        let one = CountDigit {
+            turn: v.spring_held("turn $k", turn, .None, token, room, from)
+            x: v.spring_held("x $k", x, .None, token, room, from_x)
+        }
+        if one.turn != turn || one.x != x { is_moving = true }
+        wheels.push(one)
+        k += 1
+    }
+    let sign_x = v.spring("sign", -half, token, room)
+    let now_pt = v.spring("pt", pt, token, room)
+    if !is_moving && sign_x == -half && now_pt == pt { return false }
+    let font = ui.Font.aligned(now_pt, c.font.face, .Left)
+    let ink = v.style(ui.Style { font, color: .Some(c.color) })
+    let h = line_height(pt)
+    let y = (size.h - h) / 2.0
+    let window = v.style(ui.Style { clip_children: true })
+    v.stack("rolling", ui.Box { h: .Fill }) { mut v =>
+        if !c.sign.is_empty() {
+            place_at(mut v, "sign", size.w / 2.0 + sign_x, y) { mut v =>
+                v.text_box("text", c.sign, .Fill, .Fixed(h), ink)
+            }
+        }
+        for k in 0..wheels.len() {
+            let at = open_place_at(mut v, "place $k", size.w / 2.0 + wheels[k].x, y)
+            let column = v.open_col("wheel", ui.Box { w: .Fixed(pt), h: .Fixed(h), justify: .End, style: window })
+            // The first digit of a number is never 0 at rest.
+            wheel_digits(mut v, wheels[k].turn, ui.Size { w: pt, h }, ink, k > 0 && k + 1 >= digits)
+            v.end(move column)
+            v.end(move at)
+        }
+    }
+    true
+}

@@ -1,0 +1,17 @@
+/// Which links lead to the web. Agents, programs in a terminal and texts from elsewhere can write any link.
+namespace kit
+
+/// Whether `link` is the address of a web page that says openly where it leads: it names its host, carries no user or
+/// password, which could pass for one, and has nothing in it that a reader can't see.
+pub fn is_web_url(link: str) -> bool {
+    for c in link.chars() { if c == ' ' || std.text.is_term_hazard(c) { return false } }
+    let b: [u8] = link
+    let low = std.text.lower(link)
+    let from: u64 = if low.starts_with("https://") { 8 } else if low.starts_with("http://") { 7 } else { return false }
+    let end = from
+    while end < b.len() && b[end] != '/' && b[end] != '?' && b[end] != '#' {
+        if b[end] == '@' { return false }
+        end += 1
+    }
+    end > from && b[from] != ':'
+}

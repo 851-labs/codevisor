@@ -1,0 +1,500 @@
+/// Wrapped text for editors: where every line starts, and the x of every grapheme on it.
+/// `View.text_flow` answers during `draw`. A paragraph seen for the first time is shaped by the
+/// host between draw passes, so the frame that is shown always has real positions.
+namespace ui.engine
+
+/// One shaped paragraph or line, kept while draws keep asking for it.
+priv struct Shape {
+    hash: u64
+    size_bits: u32
+    /// `Font.measure_key`.
+    face: u32
+    last_frame: u32
+    /// Holds right-to-left letters, so a wrapped line has to be shaped alone.
+    mixed: bool
+    /// Its first strong letter is right-to-left.
+    rtl: bool
+    text: Vec<u8>
+    at: Vec<u64>
+    xs: Vec<f32>
+    /// The edges of every grapheme if the text is `mixed`.
+    cells: Vec<(f32, f32)>
+}
+
+/// Shapes and what is waiting to be shaped, inside `TextMeasureCache`.
+struct ShapeCache {
+    priv done: Vec<Shape> = []
+    priv buckets: Vec<u32> = []
+    priv waiting: Vec<Shape> = []
+    priv prune_at: u64 = 256
+}
+
+const NO_SHAPE: u32 = std.u32.MAX
+
+@budget(max_heap_allocs: 0)
+fn ShapeCache.pending_len(c: ShapeCache) -> u64 { c.waiting.len() }
+
+fn ShapeCache.clear(mut c: ShapeCache) {
+    c.done.clear()
+    c.buckets.clear()
+    c.waiting.clear()
+}
+
+@budget(max_heap_allocs: 0)
+fn ShapeCache.drop_waiting(mut c: ShapeCache) { c.waiting.clear() }
+
+@budget(max_heap_allocs: 0)
+fn ShapeCache.is_empty(c: ShapeCache) -> bool { c.done.len() == 0 && c.waiting.len() == 0 }
+
+@budget(max_heap_allocs: 0)
+fn ShapeCache.restamp(mut c: ShapeCache) { for s in mut c.done { s.last_frame = 0 } }
+
+priv fn shape_hash(size_bits: u32, face: u32, text: [u8]) -> u64 {
+    let meta: u64 = size_bits.to_u64() | (face.to_u64() << 32)
+    std.hash.mix64(std.hash.fnv1a_from(std.hash.FNV_BASIS, text) ^ std.hash.mix64(meta))
+}
+
+@budget(max_heap_allocs: 0)
+priv fn shape_is(s: Shape, hash: u64, size_bits: u32, face: u32, text: [u8]) -> bool {
+    s.hash == hash && s.size_bits == size_bits && s.face == face && s.text.len() == text.len()
+        && std.bytes.eq(s.text.view_of(), text)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn find_shape(c: ShapeCache, hash: u64, size_bits: u32, face: u32, text: [u8]) -> Option<u64> {
+    if c.buckets.len() == 0 { return .None }
+    let mask = c.buckets.len() - 1
+    let b = hash & mask
+    while c.buckets[b] != NO_SHAPE {
+        let i = c.buckets[b].to_u64()
+        if shape_is(c.done[i], hash, size_bits, face, text) { return .Some(i) }
+        b = (b + 1) & mask
+    }
+    .None
+}
+
+priv fn index_shapes(mut c: ShapeCache) {
+    let size = next_pow2_from(64, c.done.len() * 2 + 2)
+    c.buckets = Vec.filled(size, NO_SHAPE)
+    let mask = size - 1
+    for i in 0..c.done.len() {
+        let b = c.done[i].hash & mask
+        while c.buckets[b] != NO_SHAPE { b = (b + 1) & mask }
+        c.buckets[b] = i.to_u32()
+    }
+}
+
+priv fn keep_shape(mut c: ShapeCache, move s: Shape, frame: u32) {
+    if c.done.len() >= c.prune_at {
+        let old = std.mem.replace(mut c.done, [])
+        for item in move old {
+            if item.last_frame == frame { c.done.push(move item) }
+        }
+        c.prune_at = c.done.len() * 2 + 256
+        index_shapes(mut c)
+    }
+    let hash = s.hash
+    c.done.push(move s)
+    if c.done.len() * 2 > c.buckets.len() { index_shapes(mut c); return }
+    let mask = c.buckets.len() - 1
+    let b = hash & mask
+    while c.buckets[b] != NO_SHAPE { b = (b + 1) & mask }
+    c.buckets[b] = (c.done.len() - 1).to_u32()
+}
+
+/// Every grapheme stop of `text`, and its direction. Positions are left empty.
+priv fn blank_shape(hash: u64, size_bits: u32, face: u32, frame: u32, text: [u8]) -> Shape {
+    let at: Vec<u64> = Vec.with_capacity<u64>(text.len + 1)
+    at.push(0)
+    let p: u64 = 0
+    while p < text.len {
+        p = ui.next_utf8_cluster(text, p, text.len)
+        at.push(p)
+    }
+    let mixed = false
+    let rtl = false
+    let strong = false
+    let q: u64 = 0
+    while q < text.len {
+        let (cp, step) = ui.utf8_scalar(text, q, text.len)
+        if cp >= 0x590 {
+            let class = ui.bidi_class(cp)
+            if class == ui.tokens.BIDI_R || class == ui.tokens.BIDI_AL {
+                mixed = true
+                if !strong { rtl = true; strong = true }
+            } else if class == ui.tokens.BIDI_AN { mixed = true }
+            else if class == ui.tokens.BIDI_L { strong = true }
+        } else if !strong && ui.bidi_class(cp) == ui.tokens.BIDI_L { strong = true }
+        q += if step > 0 { step } else { 1 }
+    }
+    let own: Vec<u8> = Vec.with_capacity<u8>(text.len)
+    own.push_bytes(text)
+    Shape { hash, size_bits, face, last_frame: frame, mixed, rtl, text: move own, at: move at, xs: [], cells: [] }
+}
+
+/// The deterministic positions used without a host, and for one pass before a host answers.
+priv fn guess_xs(mut s: Shape, adv: f32, sc: f32) {
+    s.xs.clear()
+    let x: f32 = 0.0
+    s.xs.push(0.0)
+    let bytes: [u8] = s.text.view_of()
+    for i in 1..s.at.len() {
+        x += host_fallback_width(adv, sc, bytes[s.at[i - 1]..s.at[i]], s.face)
+        s.xs.push(x)
+    }
+}
+
+/// The shape of `text`, and whether it is a guess the host still has to replace.
+fn TextMeasureCache.shape(mut c: TextMeasureCache, text: [u8], size_pt: f32, sc: f32, face: u32) -> (Shape, bool) {
+    let size_bits = size_pt.to_bits()
+    let hash = shape_hash(size_bits, face, text)
+    if find_shape(c.shapes, hash, size_bits, face, text) is .Some(i) {
+        c.shapes.done[i].last_frame = c.frame_id
+        return (c.shapes.done[i].clone(), false)
+    }
+    let s = blank_shape(hash, size_bits, face, c.frame_id, text)
+    guess_xs(mut s, c.fallback_adv, sc)
+    if c.handle == 0 || text.len == 0 { return (move s, false) }
+    for w in c.shapes.waiting { if shape_is(w, hash, size_bits, face, text) { return (move s, true) } }
+    c.shapes.waiting.push(s.clone())
+    bump_seq(mut c)
+    (move s, true)
+}
+
+priv fn set_xs(mut s: Shape, move xs: Vec<f32>) {
+    s.xs = move xs
+    if s.mixed { s.cells = ui.bidi_cells(s.text, s.at, s.xs, s.rtl) }
+}
+
+priv fn push_stops(s: Shape, mut out: Vec<ui.authority.GlyphStop>) {
+    let last = s.at.len() - 1
+    for i in 0..s.at.len() {
+        let (lo, hi) = if i == last { (s.xs[i], s.xs[i]) }
+            else if i < s.cells.len() { s.cells[i] }
+            else { (s.xs[i], s.xs[i + 1]) }
+        out.push(ui.authority.GlyphStop { byte: s.at[i], x: s.xs[i], lo, hi })
+    }
+}
+
+/// Adds the stops of `text` on one line to `out`, as `shape` finds them, and says whether they are a
+/// guess that the host still has to replace. Allocates only for a line it has not seen.
+fn TextMeasureCache.line_stops(mut c: TextMeasureCache, text: [u8], font: ui.Font, mut out: Vec<ui.authority.GlyphStop>) -> bool {
+    let (size_bits, face) = (font.effective_pt().to_bits(), font.measure_key())
+    let hash = shape_hash(size_bits, face, text)
+    if find_shape(c.shapes, hash, size_bits, face, text) is .Some(i) {
+        c.shapes.done[i].last_frame = c.frame_id
+        push_stops(c.shapes.done[i], mut out)
+        return false
+    }
+    let x: f32 = 0.0
+    let p: u64 = 0
+    while p < text.len {
+        let next = ui.next_utf8_cluster(text, p, text.len)
+        let to = x + host_fallback_width(c.fallback_adv, font.effective_scale(), text[p..next], face)
+        out.push(ui.authority.GlyphStop { byte: p, x, lo: x, hi: to })
+        p = next
+        x = to
+    }
+    out.push(ui.authority.GlyphStop { byte: p, x, lo: x, hi: x })
+    if c.handle == 0 { return false }
+    for w in c.shapes.waiting { if shape_is(w, hash, size_bits, face, text) { return true } }
+    c.shapes.waiting.push(blank_shape(hash, size_bits, face, c.frame_id, text))
+    bump_seq(mut c)
+    true
+}
+
+/// The same for text that no draw has seen, such as an input method's, measured right away.
+fn TextMeasureCache.line_stops_now<T: ui.engine.TextSystem>(mut c: TextMeasureCache, sys: T, text: Vec<u8>, font: ui.Font, mut out: Vec<ui.authority.GlyphStop>) needs { HostTextOps } {
+    let (size_bits, face) = (font.effective_pt().to_bits(), font.measure_key())
+    let bytes: [u8] = text.view_of()
+    let hash = shape_hash(size_bits, face, bytes)
+    if find_shape(c.shapes, hash, size_bits, face, bytes) is .Some(i) {
+        c.shapes.done[i].last_frame = c.frame_id
+        push_stops(c.shapes.done[i], mut out)
+        return
+    }
+    let s = blank_shape(hash, size_bits, face, c.frame_id, bytes)
+    let xs: Vec<f32> = []
+    if HostTextOps.offsets(font, text, s.at, mut xs) {
+        set_xs(mut s, move xs)
+        push_stops(s, mut out)
+        keep_shape(mut c.shapes, move s, c.frame_id)
+        return
+    }
+    for at in s.at { s.xs.push(if at == 0 { 0.0 } else { ui.nonneg_f32(text_line(sys, font, text, 0, at.to_u32()).w) }) }
+    push_stops(s, mut out)
+}
+
+/// Shapes what the last draw asked for. Returns how many it shaped.
+fn ShapeCache.resolve(mut c: ShapeCache, handle: u64, adv: f32, frame: u32) -> u64 needs { MeasureTextHost } {
+    let list = std.mem.replace(mut c.waiting, [])
+    let n: u64 = 0
+    for s in move list {
+        let pt = std.f32.from_bits(s.size_bits)
+        let xs: Vec<f32> = []
+        let got = MeasureTextHost.offsets(handle, s.text, pt, s.face, s.at, mut xs)
+        if got == s.at.len() && xs.len() == s.at.len() { set_xs(mut s, move xs) }
+        else { guess_xs(mut s, adv, pt / 13.0) }
+        s.last_frame = frame
+        keep_shape(mut c, move s, frame)
+        n += 1
+    }
+    n
+}
+
+namespace ui
+
+/// One line of a `TextFlow`. `end` leaves out the line break that ended it.
+@derive(Copy) pub struct FlowLine {
+    pub start: u64
+    pub end: u64
+    first: u64
+    count: u64
+    /// Where its ink begins and how wide it is, without the spaces hanging past the edge.
+    pub x: f32
+    pub w: f32
+    /// Ends with a line break or the end of the text, not a wrap.
+    pub hard: bool
+    /// Has tabs this flow placed itself, so the text between them has to be drawn piece by piece.
+    tabs: bool = false
+}
+
+/// `text` wrapped at `width`, with the x of every grapheme.
+pub struct TextFlow {
+    pub width: f32
+    pub line_h: f32
+    pub lines: Vec<ui.FlowLine>
+    at: Vec<u64>
+    xs: Vec<f32>
+}
+
+/// A place in a flow. `up` keeps the caret at the end of a wrapped line instead of the start of
+/// the next, which is the same byte.
+@derive(Eq, Show, Copy) pub struct FlowSpot { pub at: u64, pub up: bool = false }
+
+@budget(max_heap_allocs: 0)
+pub fn TextFlow.height(f: TextFlow) -> f32 { f.lines.len().to_f32() * f.line_h }
+
+/// The line `spot` is on.
+@budget(max_heap_allocs: 0)
+pub fn TextFlow.line_of(f: TextFlow, spot: ui.FlowSpot) -> u64 {
+    let lo: u64 = 0
+    let hi = f.lines.len()
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2
+        if f.lines[mid].start <= spot.at { lo = mid } else { hi = mid }
+    }
+    if spot.up && lo > 0 && f.lines[lo].start == spot.at && !f.lines[lo - 1].hard { lo - 1 } else { lo }
+}
+
+/// The x of byte `at` on line `line`.
+@budget(max_heap_allocs: 0)
+pub fn TextFlow.x_on(f: TextFlow, line: u64, at: u64) -> f32 {
+    let l = f.lines[line]
+    let lo = l.first
+    let hi = l.first + l.count
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2
+        if f.at[mid] <= at { lo = mid } else { hi = mid }
+    }
+    std.num.min<f32>(std.num.max<f32>(f.xs[lo], 0.0), f.width)
+}
+
+/// The top left of the caret at `spot`.
+@budget(max_heap_allocs: 0)
+pub fn TextFlow.caret(f: TextFlow, spot: ui.FlowSpot) -> (f32, f32) {
+    let line = f.line_of(spot)
+    (f.x_on(line, spot.at), line.to_f32() * f.line_h)
+}
+
+/// The spot on `line` nearest `x`.
+pub fn TextFlow.on_line(f: TextFlow, line: u64, x: f32) -> ui.FlowSpot {
+    let l = f.lines[line]
+    let best = l.first
+    let gap = std.f32.MAX
+    for i in l.first..l.first + l.count {
+        let d = (f.xs[i] - x).abs()
+        if d < gap { gap = d; best = i }
+    }
+    let at = f.at[best]
+    ui.FlowSpot { at, up: !l.hard && at == l.end && at > l.start }
+}
+
+/// The spot nearest a point. Above the first line is the start, below the last is the end.
+pub fn TextFlow.hit(f: TextFlow, x: f32, y: f32) -> ui.FlowSpot {
+    if y < 0.0 { return ui.FlowSpot { at: 0 } }
+    let line = (y / f.line_h).to_u64()
+    if line >= f.lines.len() { return ui.FlowSpot { at: f.lines[f.lines.len() - 1].end } }
+    f.on_line(line, x)
+}
+
+/// The byte of the grapheme under a point, for a double click.
+pub fn TextFlow.under(f: TextFlow, x: f32, y: f32) -> u64 {
+    let row = if y > 0.0 { (y / f.line_h).to_u64() } else { 0 }
+    let line = if row >= f.lines.len() { f.lines.len() - 1 } else { row }
+    let l = f.lines[line]
+    for i in l.first..l.first + l.count - 1 {
+        let a = f.xs[i]
+        let b = f.xs[i + 1]
+        if x >= std.num.min<f32>(a, b) && x < std.num.max<f32>(a, b) { return f.at[i] }
+    }
+    f.on_line(line, x).at
+}
+
+priv fn is_wide_break(cp: u32) -> bool {
+    (cp >= 0x2E80 && cp <= 0x9FFF) || (cp >= 0xAC00 && cp <= 0xD7AF) || (cp >= 0xF900 && cp <= 0xFAFF)
+        || (cp >= 0xFF00 && cp <= 0xFFEF) || (cp >= 0x1F300 && cp <= 0x1FAFF) || (cp >= 0x20000 && cp <= 0x3FFFD)
+}
+
+/// Marks that never start a line.
+priv fn holds_left(cp: u32) -> bool {
+    cp == 0x3001 || cp == 0x3002 || cp == 0xFF0C || cp == 0xFF0E || cp == 0xFF01 || cp == 0xFF1F
+        || cp == 0x300D || cp == 0x300F || cp == 0xFF09 || cp == 0x3011 || cp == 0x30FC
+        || cp == ',' || cp == '.' || cp == ')' || cp == '!' || cp == '?' || cp == ':' || cp == ';'
+}
+
+/// Marks that never end a line, not even with spaces after them.
+fn holds_right(cp: u32) -> bool {
+    cp == 0x300C || cp == 0x300E || cp == 0xFF08 || cp == 0x3010 || cp == '(' || cp == '[' || cp == '{'
+}
+
+priv fn is_blank(cp: u32) -> bool { cp == ' ' || cp == '\t' || cp == 0x3000 }
+
+/// Whether a line may end between the graphemes starting with `a` and `b`.
+@budget(max_heap_allocs: 0)
+fn breaks_between(a: u32, b: u32) -> bool {
+    if is_blank(b) { return false }
+    if is_blank(a) { return true }
+    if holds_left(b) || holds_right(a) { return false }
+    if a == '-' { return !(b >= '0' && b <= '9') }
+    if a == '/' || a == '?' || a == '!' || a == 0x2013 || a == 0x2014 { return true }
+    is_wide_break(a) || is_wide_break(b)
+}
+
+/// Whether only spaces are between `i` and a mark that never ends a line.
+@budget(max_heap_allocs: 0)
+priv fn opened(heads: [u32], start: u64, i: u64) -> bool {
+    let k = i
+    while k > start && heads[k - 1] == ' ' { k -= 1 }
+    k < i && k > start && holds_right(heads[k - 1])
+}
+
+/// The Mac's text view has twelve tab stops, 28 points apart whatever the font.
+const TAB: f32 = 28.0
+const TAB_LAST: f32 = 336.0
+
+/// The stop a tab at `x` reaches. Past the last one it goes to the next line, as does a tab whose
+/// stop is beyond the edge.
+priv fn tab_stop(x: f32, width: f32) -> Option<f32> {
+    let next = (std.f32.floor((x + 0.01) / TAB) + 1.0) * TAB
+    if next > TAB_LAST + 0.01 || next > width + 0.01 { .None } else { .Some(next) }
+}
+
+/// Puts the paragraph `text[from..to]` into `flow`.
+priv fn flow_paragraph(mut c: ui.engine.TextMeasureCache, mut flow: TextFlow, mut missed: bool, text: [u8], from: u64, to: u64, size_pt: f32, sc: f32, face: u32) {
+    let (whole, miss) = c.shape(text[from..to], size_pt, sc, face)
+    if miss { missed = true }
+    let n = whole.at.len() - 1
+    if n == 0 {
+        let first = flow.at.len()
+        flow.at.push(from)
+        flow.xs.push(0.0)
+        flow.lines.push(FlowLine { start: from, end: from, first, count: 1, x: 0.0, w: 0.0, hard: true })
+        return
+    }
+    let limit = flow.width + 0.01
+    let heads: Vec<u32> = Vec.with_capacity<u32>(n)
+    let own: [u8] = text[from..to]
+    // Lines with right-to-left letters keep the host's own tabs.
+    let tabs = false
+    for i in 0..n {
+        let (cp, _) = ui.utf8_scalar(own, whole.at[i], own.len)
+        if cp == '\t' && !whole.mixed { tabs = true }
+        heads.push(cp)
+    }
+    let start: u64 = 0
+    while start < n {
+        // Greedy: the last break that fits, or the last grapheme when a word is wider than a line.
+        let used: f32 = 0.0
+        let stop = n
+        let last: u64 = 0
+        let i = start
+        while i < n {
+            let step = (whole.xs[i + 1] - whole.xs[i]).abs()
+            let adv = if whole.mixed { std.num.min<f32>(step, size_pt * 3.0) } else { step }
+            if i > start && breaks_between(heads[i - 1], heads[i]) && !opened(heads, start, i) { last = i }
+            if tabs && heads[i] == '\t' {
+                let stop_x = tab_stop(used, flow.width)
+                if stop_x is .None && i > start { stop = i; break }
+                used = stop_x ?? std.num.min<f32>(TAB, flow.width)
+                i += 1
+                continue
+            }
+            if used + adv > limit && i > start && !is_blank(heads[i]) {
+                stop = if last > start { last } else { i }
+                break
+            }
+            used += adv
+            i += 1
+        }
+        let hard = stop == n
+        let first = flow.at.len()
+        let ink = stop
+        while ink > start && is_blank(heads[ink - 1]) { ink -= 1 }
+        if whole.mixed {
+            let xs: Vec<f32> = []
+            if hard && start == 0 { xs.append_copy(whole.xs) }
+            else {
+                let (line, line_miss) = c.shape(own[whole.at[start]..whole.at[stop]], size_pt, sc, face)
+                if line_miss { missed = true }
+                xs = move line.xs
+            }
+            let wide: f32 = 0.0
+            for x in xs { wide = std.num.max<f32>(wide, x) }
+            let dx = if whole.rtl { std.num.max<f32>(flow.width - wide, 0.0) } else { 0.0 }
+            for k in 0..stop - start + 1 {
+                flow.at.push(from + whole.at[start + k])
+                flow.xs.push(dx + (if k < xs.len() { xs[k] } else { wide }))
+            }
+            flow.lines.push(FlowLine { start: from + whole.at[start], end: from + whole.at[stop], first, count: stop - start + 1, x: dx, w: wide, hard })
+        } else if tabs {
+            let x: f32 = 0.0
+            let wide: f32 = 0.0
+            for k in start..stop + 1 {
+                if k == ink { wide = x }
+                flow.at.push(from + whole.at[k])
+                flow.xs.push(x)
+                if k == stop { break }
+                x = if heads[k] == '\t' { tab_stop(x, flow.width) ?? std.num.min<f32>(TAB, flow.width) } else { x + (whole.xs[k + 1] - whole.xs[k]) }
+            }
+            flow.lines.push(FlowLine { start: from + whole.at[start], end: from + whole.at[stop], first, count: stop - start + 1, x: 0.0, w: wide, hard, tabs: true })
+        } else {
+            let base = whole.xs[start]
+            for k in start..stop + 1 {
+                flow.at.push(from + whole.at[k])
+                flow.xs.push(whole.xs[k] - base)
+            }
+            flow.lines.push(FlowLine { start: from + whole.at[start], end: from + whole.at[stop], first, count: stop - start + 1, x: 0.0, w: whole.xs[ink] - base, hard })
+        }
+        start = stop
+    }
+}
+
+/// Wraps `text` at `width` points with lines `line_h` apart.
+pub fn View.text_flow<Msg>(mut v: ui.View<Msg>, text: str, font: ui.Font, line_h: f32, width: f32) -> ui.TextFlow {
+    let sc = font.effective_scale()
+    let size_pt = font.effective_pt()
+    let bytes: [u8] = text
+    let flow = TextFlow { width: std.num.max<f32>(width, 1.0), line_h, lines: [], at: [], xs: [] }
+    let missed = false
+    v.reads_measure = true
+    let from: u64 = 0
+    loop {
+        let to = std.bytes.find_byte(bytes, from, bytes.len, '\n')
+        flow_paragraph(mut v.measure, mut flow, mut missed, bytes, from, to, size_pt, sc, font.measure_key())
+        if to >= bytes.len { break }
+        from = to + 1
+    }
+    if missed { v.measure_miss = true }
+    move flow
+}

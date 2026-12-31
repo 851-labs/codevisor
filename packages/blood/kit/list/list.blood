@@ -1,0 +1,277 @@
+/// A list with a title in each row: any number of them, under headers if they have groups. For rows of your own
+/// use `Rows`, which this is built on.
+namespace kit.list
+
+pub const ROW_HEIGHT: f32 = kit.LIST_ROW_HEIGHT
+/// With a second line.
+priv const TWO_LINE_ROW_HEIGHT: f32 = 40.0
+priv const HEADER_HEIGHT: f32 = 28.0
+/// Between a selected row's fill and the list's edge.
+pub const SELECTION_INSET: f32 = 6.0
+/// Between the list's edge and the words of a row. What is over a list starts there too.
+pub const TEXT_INSET: f32 = SELECTION_INSET + kit.SPACE_S
+/// The room a symbol gets, so that titles line up.
+priv const ICON_SLOT: f32 = 22.0
+
+pub struct Item {
+    /// Stays the same while the item exists.
+    pub id: str
+    pub title: str
+    /// Beside the title at the end of the row.
+    pub detail: str = ""
+    /// A second line under the title.
+    pub subtitle: str = ""
+    pub symbol: kit.Symbol = .None
+    pub kind: Kind = .Item
+}
+@derive(Copy, Eq) pub enum Kind { Item, Header, Disabled }
+
+/// A row that can be selected. Set `detail` and `subtitle` after it.
+pub fn Item.new(id: str, title: str, move symbol: kit.Symbol = .None) -> Item {
+    Item { id: id.clone(), title: title.clone(), symbol }
+}
+/// The title of a group. It can't be selected, and the arrow keys pass it.
+pub fn Item.header(id: str, title: str) -> Item {
+    Item { id: id.clone(), title: title.clone(), kind: .Header }
+}
+@budget(max_heap_allocs: 0)
+fn Item.height(i: Item) -> f32 {
+    if i.kind is .Header { HEADER_HEIGHT } else if i.subtitle.is_empty() { ROW_HEIGHT } else { TWO_LINE_ROW_HEIGHT }
+}
+
+pub struct State {
+    priv rows: Rows
+    priv items: Vec<Item> = []
+    /// Where the headers are.
+    priv headers: Vec<u64> = []
+    priv name: str
+    priv empty: str
+    priv open_on: OpenTrigger
+    /// Rows on their way out.
+    priv closing_items: Vec<ClosingItem> = []
+}
+
+pub enum Msg { Rows(RowsMsg), Drop(u64) }
+
+/// What the owner should know. Items are named by their `id`.
+pub enum Out {
+    /// See `State.selected_ids`.
+    SelectionChanged { source: InputSource }
+    /// A double click, Return or Space.
+    Opened(str)
+    /// Answer with `cmds.context_menu`. Without a row it is the list's own menu. The row is selected by then.
+    Menu(Option<str>)
+    /// For the window's `kit.reorder.DragSession`.
+    Drag(kit.reorder.DragMsg)
+    /// What the pointer dragged was dropped before this item, or at the end. `DragSession.take_dropped` says what it
+    /// was, and if it came from here, `selected_ids` go with it.
+    Dropped { before: Option<str> }
+}
+
+pub struct Options {
+    /// More than one item can be selected.
+    pub allows_multiple: bool = false
+    /// What the list says when there is nothing in it.
+    pub empty: str = "No Items"
+    /// Items can be dragged: to another place here with `draw_drop_targets`, and to other places of the window.
+    pub can_drag: bool = false
+    pub open_on: OpenTrigger = .DoubleClick
+}
+/// How many clicks open an item.
+@derive(Copy, Eq) pub enum OpenTrigger { SingleClick, DoubleClick }
+pub fn State.new(name: str, o: Options = Options {}) -> State {
+    State {
+        rows: Rows.new(
+            allows_multiple: o.allows_multiple, can_drag: o.can_drag, padding: SELECTION_INSET
+        ), name: name.clone(), empty: o.empty.clone()
+        open_on: o.open_on
+    }
+}
+
+/// Shows these. What was selected stays so where it still exists. With the time, rows that go fade while the others
+/// close the gap, and rows that come or move open at their new place. Without it, all of that is done at once.
+pub fn State.set_items(mut s: State, move items: Vec<Item>, now: u64 = 0) {
+    let places = std.Map.with_capacity<str, u64>(items.len())
+    let heights = Vec.with_capacity<f32>(items.len())
+    s.headers = []
+    for i in 0..items.len() {
+        places.insert(items[i].id.clone(), i)
+        heights.push(items[i].height())
+        if items[i].kind is .Header { s.headers.push(i) }
+    }
+    let folds = s.start_transitions(items, { id => places.lookup(id) }, now)
+    let old = std.mem.replace(mut s.items, move items)
+    s.rows.set_layout_animated(.of(heights), move folds, .None, now) { i => places.lookup(old[i].id) }
+}
+
+/// The ids of what is selected, from the top. Ask after `Out.SelectionChanged`.
+pub fn State.selected_ids(s: State) -> Vec<str> {
+    [s.items[i].id.clone() for i in s.rows.selection.rows() if s.items[i].kind is .Item]
+}
+/// What takes the keyboard, for `cmds.focus`.
+pub fn State.focus_id(s: State) -> ui.Id { s.rows.focus_id() }
+/// Selects an item and scrolls to it.
+pub fn State.select(mut s: State, id: str, now: u64) {
+    let .Some(i) = s.items.find_index({ item => item.id == id }) else { return }
+    s.rows.selection.select_only(i)
+    s.rows.reveal(i, now)
+}
+
+priv fn row_info(items: [Item], i: u64) -> Row {
+    Row { key: items[i].id.hash(), is_selectable: items[i].kind is .Item }
+}
+
+/// What is selected has changed already when this says so.
+pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    let msg = match move m {
+        .Rows(a) => move a
+        .Drop(i) => {
+            let before: Option<str> = if i < s.items.len() { .Some(s.items[i].id.clone()) } else { .None }
+            return .Some(.Dropped { before })
+        }
+    }
+    let items = s.items.view_of()
+    let e = s.rows.on(
+        move msg, mut cmds, { i => row_info(items, i) }, { i, letters => has_prefix(items[i].title, letters) }
+    )
+    if s.rows.expansions().is_empty() { s.closing_items = [] }
+    let .Some(what) = move e else { return .None }
+    match move what {
+        .SelectionChanged(how) => .Some(.SelectionChanged { source: how })
+        .Clicked { row, deselected_others } => if s.open_on is .SingleClick {
+            .Some(.Opened(s.items[row].id.clone()))
+        } else if deselected_others { .Some(.SelectionChanged { source: .Pointer }) } else { .None }
+        .Opened { row, .. } => .Some(.Opened(s.items[row].id.clone()))
+        .Menu(row) => {
+            let named = row is .Some(i) && s.items[i].kind is .Item
+            .Some(.Menu(if named { .Some(s.items[row ?? 0].id.clone()) } else { .None }))
+        }
+        .DragStarted { row, start: how } => .Some(.Drag(how.drag_msg(s.items[row].id)))
+        .DragMoved(m) => .Some(.Drag(move m))
+        .Key { .. } => .None
+    }
+}
+
+/// Draws the list, `w` by `h`, in the open stack.
+pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let items = s.items.view_of()
+    let space = RowsView { w, h, name: s.name.clone() }
+    let o = s.rows.open(mut v, p, space) { move a => .Rows(move a) }
+    for run in o.runs {
+        if run.closing_key is .Some(key) { s.draw_closing_items(mut v, p, key, run.h, space, o.is_list_focused) }
+        for i in run.from..run.to {
+            let (r, own) = s.rows.open_row(mut v, o, space, i, { i => row_info(items, i) })
+            draw_item(mut v, p, items[i], r)
+            s.rows.close_row(mut v, move own, r, space, row_info(items, i)) { move a => .Rows(move a) }
+        }
+    }
+    s.rows.close(mut v, move o, p, space) { move a => .Rows(move a) }
+    if s.items.is_empty() {
+        let line = p.line_height(.Body)
+        kit.place(mut v, "empty", ui.Rect.new(0.0, (h - line) / 2.0, w, line)) { mut v =>
+            v.text_box("words", s.empty, .Fill, .Hug, v.style(ui.Style {
+                font: p.centered(.Body), color: .Some(p.secondary)
+            }))
+        }
+    }
+    s.draw_pinned(mut v, p, w)
+}
+
+/// Lets things be dropped between the rows. Call it right after `draw`, with the same size.
+pub fn State.draw_drop_targets(s: State, c: kit.reorder.DragSession, p: kit.Palette, mut v: ui.View<Msg>, w: f32) {
+    let y = s.rows.drag_y(mut v, c, { (move a: RowsMsg) -> Msg => .Rows(move a) }) ?? return
+    let (row, line) = s.rows.drop_gap(y, v.now_ns)
+    draw_drop_line(mut v, p, SELECTION_INSET, line, w - SELECTION_INSET * 2.0)
+    c.on_drop(mut v, .Drop(row))
+}
+/// The items under the pointer, over everything in the window.
+pub fn State.draw_dragged(s: State, c: kit.reorder.DragSession, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Some(h) = c.item() else { return }
+    let .Some(item) = s.items.find({ i => i.id == h.id }) else { return }
+    draw_drag_badge(mut v, p, c, item.title, item.symbol, s.selected_ids().len())
+}
+
+/// The header of the first row in sight stays at the top. The next one pushes it out.
+priv fn State.draw_pinned(s: State, mut v: ui.View<Msg>, p: kit.Palette, w: f32) {
+    if s.headers.is_empty() || s.items.is_empty() { return }
+    let now = v.now_ns
+    let at: Option<u64> = .None
+    let tall = HEADER_HEIGHT + s.rows.extra_height()
+    let next = tall
+    for i in s.headers {
+        let y = s.rows.top(i, now)
+        if y < 0.0 {
+            at = .Some(i)
+        } else {
+            next = y
+            break
+        }
+    }
+    let .Some(i) = at else { return }
+    let y = std.num.min(0.0, next - tall)
+    let room = v.open_stack(
+        "pinned", ui.Box {
+            w: .Fixed(w), h: .Fixed(tall + y)
+            style: v.style(ui.Style { clip_children: true, bg: .Some(p.content_background) })
+        }
+    )
+    // The words sit at the bottom, so they leave through the top.
+    let title = kit.truncate(mut v, s.items[i].title, header_font(p), w - TEXT_INSET * 2.0, .Tail)
+    let _ = v.paint_text(title, ui.PaintText {
+        at: ui.Rect.new(
+            TEXT_INSET, y, w, tall
+        ), color: p.secondary, font: header_font(p), pin_y: .Center
+    })
+    v.end(move room)
+    v.decorative()
+}
+priv fn header_font(p: kit.Palette) -> ui.Font { p.font_with_face(.Subheadline, ui.FACE_SEMIBOLD) }
+
+fn draw_item<M>(mut v: ui.View<M>, p: kit.Palette, item: Item, r: RowView) {
+    let left = TEXT_INSET
+    if item.kind is .Header {
+        v.describe_name(item.title)
+        v.describe_heading(2)
+        let title = kit.truncate(mut v, item.title, header_font(p), r.w - left * 2.0, .Tail)
+        let whole = r.open_whole(mut v)
+        kit.paint_line(mut v, title, left, r.w - left, header_font(p), p.secondary)
+        close_whole(mut v, move whole)
+        return
+    }
+    let off = item.kind is .Disabled
+    let with_detail = if item.detail.is_empty() { "" } else { "${item.title}, ${item.detail}" }
+    let words: view str = if item.detail.is_empty() { item.title } else { with_detail }
+    r.describe(mut v, words, item.subtitle, if off { ui.DISABLED } else { 0 })
+    r.draw_background(mut v, p, SELECTION_INSET)
+    let font = p.font(.Body)
+    let small = p.font(.Subheadline)
+    let x = left
+    let end = r.w - left
+    let middle = r.h / 2.0
+    let faint = if off { p.disabled } else { p.secondary }
+    if !item.symbol.is_none() {
+        let color = if off { r.color(p, faint) } else { r.symbol_color(p, faint) }
+        let whole = r.open_whole(mut v)
+        kit.draw_symbol(mut v, "symbol", item.symbol, x + ICON_SLOT / 2.0 - 2.0, kit.BODY_FONT_SIZE, 0, color)
+        close_whole(mut v, move whole)
+        x += ICON_SLOT
+    }
+    if !item.detail.is_empty() {
+        let wide = std.f32.ceil(v.measure_text(item.detail, small)) + 1.0
+        end -= wide
+        let line = p.line_height(.Subheadline)
+        kit.place_decorative_text(
+            mut v, "detail", item.detail, ui.Rect.new(end, middle - line / 2.0, wide, line), small, r.color(p, faint)
+        )
+        end -= kit.SPACE_S
+    }
+    let line = p.line_height(.Body)
+    let top = if item.subtitle.is_empty() { middle - line / 2.0 } else { 4.0 + (r.h - TWO_LINE_ROW_HEIGHT) / 2.0 }
+    let color = r.color(p, if off { p.disabled } else { p.label })
+    let title = kit.truncate(mut v, item.title, font, end - x, .Tail)
+    kit.place_decorative_text(mut v, "title", title, ui.Rect.new(x, top, end - x, line), font, color)
+    if item.subtitle.is_empty() { return }
+    let note = kit.truncate(mut v, item.subtitle, small, end - x, .Tail)
+    let at = ui.Rect.new(x, top + line, end - x, p.line_height(.Subheadline))
+    kit.place_decorative_text(mut v, "note", note, at, small, r.color(p, faint))
+}

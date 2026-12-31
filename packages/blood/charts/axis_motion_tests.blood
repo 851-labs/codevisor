@@ -1,0 +1,166 @@
+/// The axis of a chart on its way to another scale: at every moment it is an axis that could be real.
+namespace charts.axis_motion_tests
+
+priv enum Msg { Show(Vec<Vec<f64>>) }
+priv struct Page { kind: charts.ChartKind, values: Vec<Vec<f64>>, is_reduced: bool = false }
+
+priv fn chart_of(kind: charts.ChartKind, values: Vec<Vec<f64>>) -> charts.Chart {
+    charts.Chart { kind, series: [charts.Series { name: "A", values: one.clone() } for one in values] }
+}
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let p = kit.Palette { reduce_motion: s.is_reduced, ..kit.standard_palette(false) }
+        v.row("page", ui.Box { h: .Fill }) { mut v =>
+            charts.chart(mut v, "chart", "Builds", chart_of(s.kind, s.values), 400.0, .None, p) { _ => .Show([]) }
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) { match msg { .Show(values) => s.values = values.clone() } }
+}
+priv fn desk(kind: charts.ChartKind, values: Vec<Vec<f64>>) -> kit.testing.TestWindow<Page, Msg> {
+    kit.testing.TestWindow.open(500.0, 300.0, Page { kind, values: values.clone() }, kit.testing.FRAME_120HZ_NS)
+}
+
+@derive(Copy) priv struct Label { value: f64, y: f32, alpha: f32 }
+
+/// The labels of the ticks that are there, of whole tens from −100 to 100, from the bottom up.
+priv fn labels(d: kit.testing.TestWindow<Page, Msg>) -> Vec<Label> {
+    let ink = ui.key("page").child("chart").child("plot").child("ink")
+    let out: Vec<Label> = []
+    for i in 0..21 {
+        let value = (i.to_i64() - 10).to_f64() * 10.0
+        let .Some(node) = d.scene.slab.v.decl.find(ink.child("tick $value").child("at")) else { continue }
+        let r = d.scene.slab.shown.presented[node.to_u64()]
+        out.push(Label { value, y: r.y + r.h / 2.0, alpha: d.scene.slab.shown.alpha[node.to_u64()] })
+    }
+    out
+}
+priv fn label(d: kit.testing.TestWindow<Page, Msg>, value: f64) -> Option<Label> {
+    for one in labels(d) { if one.value == value { return .Some(one) } }
+    .None
+}
+/// One axis for all: in order, no two so close that one is printed over the other, and evenly in the plot. Past its
+/// ends a label only waits until it is gone.
+priv fn is_real_axis(all: Vec<Label>) -> bool {
+    for i in 1..all.len() { if all[i - 1].y - all[i].y < 12.0 { return false } }
+    let inside = [one for one in all if one.y > 7.5 && one.y < 185.0]
+    for i in 2..inside.len() {
+        let (a, b, c) = (inside[i - 2], inside[i - 1], inside[i])
+        let want = a.y + (c.y - a.y) * ((b.value - a.value) / (c.value - a.value)).to_f32()
+        if (b.y - want).abs() > 1.5 { return false }
+    }
+    true
+}
+
+test "ticks that go and ticks that come share one axis, fade, and never lie over each other" {
+    // Other ends, a finer scale, a coarser one, and one with nothing in common, with how far a label goes and how much
+    // it fades in a frame at most. Over several heights of the plot it is past the end too fast to fade.
+    let changes: [([f64; 2], [f64; 2], f32, f32); 4] = [
+        ([5.0, 78.0], [-55.0, 38.0], 16.0, 0.75), ([5.0, 78.0], [4.0, 31.0], 16.0, 0.75)
+        ([4.0, 31.0], [5.0, 98.0], 16.0, 0.75)
+        ([-95.0, -62.0], [70.0, 91.0], 80.0, 1.01)
+    ]
+    for (from, to, furthest, faint) in changes {
+        for kind in [charts.ChartKind.Line, .Bar] {
+            let d = desk(kind, [[from[0], from[1]]])
+            let start = labels(d)
+            assert start.all({ one => one.alpha == 1.0 }) && is_real_axis(start)
+            let last = start
+            for i in 0..140 {
+                // Halfway it turns around, and then goes there after all.
+                if i == 0 || i == 16 { d.send_msg(.Show([[to[0], to[1]]])) }
+                if i == 8 { d.send_msg(.Show([[from[0], from[1]]])) }
+                d.draw_frames(1)
+                let now = labels(d)
+                assert is_real_axis(now)
+                for one in now {
+                    // One that wasn't there begins faintly, and nothing jumps.
+                    let before = last.find({ b => b.value == one.value })
+                    if before is .Some(b) {
+                        assert (one.y - b.y).abs() < furthest && (one.alpha - b.alpha).abs() < faint
+                    } else { assert one.alpha < faint }
+                }
+                last = now
+            }
+            assert last.all({ one => one.alpha == 1.0 })
+            let rested = desk(kind, [[to[0], to[1]]])
+            let want = labels(rested)
+            assert last.len() == want.len()
+            for i in 0..want.len() { assert last[i].value == want[i].value && last[i].y == want[i].y }
+            d.draw_frames(2)
+            assert !d.scene.wants_frame_now()
+        }
+    }
+}
+test "a tick that only the last scale has is still there after the first frames" {
+    let d = desk(.Line, [[5.0, 78.0]])
+    d.send_msg(.Show([[-55.0, 38.0]]))
+    d.draw_frames(2)
+    for value in [60.0f64, 80.0] {
+        let one = label(d, value) ?? Label { value, y: 0.0, alpha: 0.0 }
+        assert one.alpha > 0.2 && one.alpha < 1.0
+    }
+    assert label(d, -40.0) is .None
+}
+
+/// The parts of the stacked bar at the left, from the top down.
+priv fn parts(mut d: kit.testing.TestWindow<Page, Msg>) -> Vec<ui.Rect> {
+    let window = ui.Window.headless(.Light)
+    d.scene.invalidate()
+    let _ = d.scene.step(d.page, mut window, ui.OutlineText {})
+    let out: Vec<ui.Rect> = []
+    for q in window.core.fb.quads {
+        let one = charts.bar_edges_tests.visible_rect(q)
+        if one.w == 24.0 && one.x <= 200.0 { out.push(one) }
+    }
+    out.sort_by({ a, b => if a.y < b.y { .Less } else if a.y > b.y { .Greater } else { .Equal } })
+    out
+}
+test "the parts of a stacked bar touch at every moment, also while one goes below zero" {
+    let d = desk(.Stacked, [[30.0, 10.0], [20.0, 10.0], [10.0, 10.0]])
+    let next: Vec<Vec<Vec<f64>>> = [
+        [[4.0, 10.0], [-30.0, 10.0], [60.0, 10.0]], [[30.0, 10.0], [20.0, 10.0], [10.0, 10.0]]
+        [[-9.0, -90.0], [-20.0, 10.0], [-30.0, 10.0]], [[8.0, 10.0], [50.0, 10.0], [-5.0, 10.0]]
+    ]
+    for values in next {
+        d.send_msg(.Show(values.clone()))
+        for i in 0..80 {
+            // The second half of the changes comes before the first has rested.
+            if i == 12 && values[0][0] < 0.0 { break }
+            d.draw_frames(1)
+            let all = parts(mut d)
+            assert all.len() >= 2
+            for k in 1..all.len() {
+                let gap = all[k].y - all[k - 1].bottom()
+                assert gap > -1.01 && gap < 2.01
+            }
+        }
+    }
+    d.draw_frames(2)
+    assert !d.scene.wants_frame_now()
+}
+test "with less motion the new chart is there at once" {
+    let to: Vec<Vec<f64>> = [[-9.0, -90.0], [-20.0, 10.0], [-30.0, 10.0]]
+    let rested = desk(.Stacked, to)
+    let want = labels(rested)
+    let bars = parts(mut rested)
+    let d = desk(.Stacked, [[30.0, 10.0], [20.0, 10.0], [10.0, 10.0]])
+    d.page.is_reduced = true
+    d.scene.prefer(.Reduced)
+    d.redraw()
+    d.send_msg(.Show(to))
+    for _ in 0..3 {
+        let now = labels(d)
+        assert now.len() == want.len() && parts(mut d) == bars
+        for i in 0..want.len() { assert now[i].y == want[i].y && now[i].alpha == 1.0 }
+        d.draw_frames(1)
+    }
+    assert !d.scene.wants_frame_now()
+}
+test "a scale comes back from the numbers that springs remember" {
+    for (lo, size) in [
+        (0.0f64, 80.0f64), (-55.0, 93.0), (1.7e9, 12.0), (-1.7e9, 12.0), (0.000_1, 0.000_3), (0.0, 4.0e12)
+    ] {
+        let s = charts.Scale.of([lo, lo + size], false, 5)
+        assert charts.Scale.from_numbers(s.numbers()) == s
+    }
+}

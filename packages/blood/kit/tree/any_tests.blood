@@ -1,0 +1,229 @@
+/// The tree under an owner and a person who do anything in any order.
+namespace kit.tree
+
+priv const NAMES: [str; 9] = ["a", "b", "c", "d", "e2", "e10", "F", "g.ts", "é"]
+
+/// Some nodes for a folder. Ids are few, so the same one turns up in other folders and as another kind of thing.
+priv fn some(mut t: std.Tape) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for _ in 0..t.pick(6) {
+        let name = NAMES[t.pick(NAMES.len())]
+        let mark: FileStatus = match t.pick(5) { 0 => .Modified, 1 => .Ignored, _ => .None }
+        out.push(Node { status: mark, is_folder: t.pick(5) < 3, ..Node.file(name, name) })
+    }
+    out
+}
+priv fn any_id(mut t: std.Tape) -> str { NAMES[t.pick(NAMES.len())].clone() }
+priv fn any_folder(mut t: std.Tape, s: State) -> Option<str> {
+    let all = [e.node.id.clone() for e in s.nodes.entries if e.is_live && e.node.is_folder && !e.node.id.is_empty()]
+    let i = t.pick(all.len() + 1)
+    if i == 0 { .None } else { .Some(all[i - 1].clone()) }
+}
+
+/// How many in this folder have the name.
+priv fn has(s: State, folder: Option<str>, name: str) -> u64 {
+    let at = match folder { .Some(id) => s.nodes.find(id) ?? ROOT, .None => ROOT }
+    [k for k in s.nodes.entries[at].children if s.nodes.entries[k].node.name == name].len()
+}
+
+/// What is wrong with it, or "".
+priv fn fault(s: State) -> str {
+    let n: view NodeStore = s.nodes
+    let live: u64 = 0
+    for i in 0..n.entries.len() {
+        let e: view NodeEntry = n.entries[i]
+        if !e.is_live { continue }
+        live += 1
+        if i != ROOT {
+            if n.find(e.node.id) != .Some(i) { return "place: ${e.node.id}" }
+            let up: view NodeEntry = n.entries[e.parent]
+            if !up.is_live || !up.node.is_folder { return "parent: ${e.node.id}" }
+            if [k for k in up.children if k == i].len() != 1 { return "kids: ${e.node.id}" }
+        }
+        let marks: u64 = 0
+        for k in e.children {
+            if n.entries[k].parent != i { return "kid: ${e.node.id}" }
+            marks += n.entries[k].changed_count + if n.entries[k].node.status.is_change() { 1 } else { 0 }
+        }
+        if marks != e.changed_count { return "marks: ${e.node.id}" }
+    }
+    if n.count() + 1 != live || live + n.free.len() + n.removed.len() != n.entries.len() { return "places" }
+    if s.rows.count() != n.rows.len() { return "rows" }
+    let seen: Set<u64> = Set.new()
+    for i in 0..n.rows.len() {
+        let l = n.rows[i]
+        if l.node != NEW_NODE && n.entries[l.node].row != i { return "place of a row: $i" }
+        if !seen.insert(s.row_info(i).key) { return "key of a row: $i" }
+    }
+    for i in s.rows.selection.rows() { if i >= n.rows.len() { return "pick" } }
+    if s.rows.selection.focused_row() is .Some(i) && i >= n.rows.len() { return "cursor" }
+    match s.edit {
+        .Some(e) => {
+            if n.row_of(e.node()) is .None { return "edit without a row" }
+            if (e.kind is .Create { .. }) != (n.new_item_folder is .Some(_)) { return "draft" }
+        }
+        .None => if n.new_item_folder is .Some(_) { return "draft without an edit" }
+    }
+    let _ = s.dragged_ids()
+    ""
+}
+
+test "the tree fits together whatever is filled, moved, renamed and taken away, and choices keep to their nodes" {
+    provide { std.sys.SystemEnv } {
+        random_tests.check_trials(name: "tree", seed: 872, trials: 3000) { mut t =>
+            let joins = t.pick(3) == 0
+            let s = State.new("Files", Options { compacts_folders: joins })
+            let cmds = ui.Cmds.new<Msg>()
+            let double = false
+            s.set_children(.None, some(mut t))
+            let wrong = random_tests.run_steps(mut t, 30) { mut t =>
+                let before = s.selected_ids()
+                let does = t.pick(15)
+                t.show("did", "${["fill", "fill", "fill", "add", "remove", "put", "open or close", "mark", "begin a rename", "begin a new one", "write a name", "leave the name", "key", "change an id", "press a row"][does]}")
+                match does {
+                    0 | 1 | 2 => s.set_children(any_folder(mut t, s), some(mut t))
+                    3 => {
+                        let to = any_folder(mut t, s)
+                        for one in some(mut t) { s.add(to, one.clone()) }
+                    }
+                    4 => s.remove([any_id(mut t) for _ in 0..t.pick(4)])
+                    5 => s.move_nodes([any_id(mut t) for _ in 0..t.pick(5)], any_folder(mut t, s))
+                    6 => s.set_open(any_id(mut t), t.bool())
+                    13 => {
+                        let (from, to) = (any_id(mut t), any_id(mut t))
+                        let inside = s.nodes.find(from) is .Some(i) && s.nodes.find(to) is .Some(k)
+                            && (s.nodes.contains(i, k) || s.nodes.contains(k, i))
+                        if !inside {
+                            s.rename(from, any_id(mut t)) { id => if id == from { to.clone() } else { id.clone() } }
+                        }
+                    }
+                    7 => s.set_status(any_id(mut t), if t.bool() { .Added } else { .None })
+                    8 => s.begin_rename(any_id(mut t), mut cmds)
+                    9 => s.begin_create(any_folder(mut t, s), t.bool(), mut cmds)
+                    10 => if s.edit is .Some(e) {
+                        let selection = ui.doc.Selection { anchor: 0, caret: e.field.value.len() }
+                        let change = ui.FieldChange { operation: .Paste, selection, text: any_id(mut t) }
+                        let _ = s.on(.Name(.Edit(move change)), mut cmds)
+                    }
+                    11 => match s.on(if t.bool() { .NameFieldBlurred } else { .Name(.Enter) }, mut cmds) {
+                        .Some(.Created { parent, name, .. }) => if has(s, parent, name) > 0 { double = true }
+                        _ => {}
+                    }
+                    12 => {
+                        let keys: [ui.KeyIn; 8] = [.Up, .Down, .Left, .Right, .Enter, .Home, .End, .Escape]
+                        let key = keys[t.pick(8)]
+                        let mods = ui.Mods { shift: t.pick(3) == 0, opt: t.pick(3) == 0, cmd: t.pick(4) == 0 }
+                        let _ = s.on(.Rows(.Key { key, mods }), mut cmds)
+                    }
+                    _ => if !s.nodes.rows.is_empty() {
+                        let row = t.pick(s.nodes.rows.len())
+                        let mods = ui.Mods { shift: t.pick(3) == 0, cmd: t.pick(3) == 0 }
+                        if s.row_info(row).is_selectable { s.rows.selection.press(row, mods) }
+                    }
+                }
+                let wrong = if double { "made a name twice" } else { fault(s) }
+                if does < 5 && !joins && s.selected_ids().any({ id => !before.contains(id) }) { wrong = "chosen" }
+                wrong
+            }
+            wrong
+        }
+    }
+}
+
+/// What is wrong with the rows while some of them open and close, or "". Those that show touch each other and are in
+/// order, and every place of the tree finds the row that is there.
+priv fn fold_fault(s: State, now: u64) -> str {
+    if s.rows.expansions().is_empty() { return if s.closing_rows.is_empty() { "" } else { "left over" } }
+    let y: f32 = 0.0
+    let row: u64 = 0
+    let top = s.rows.top(0, now)
+    let all: Vec<kit.list.VisibleRun> = []
+    let end = s.rows.each_run(now) { p => all.push(p) }
+    if !all.is_empty() && (all[all.len() - 1].y + all[all.len() - 1].h - end).abs() > 0.01 { return "end" }
+    for p in all {
+        if (p.y - y).abs() > 0.01 || p.from < row || p.h < 0.0 { return "pieces" }
+        y = p.y + p.h
+        row = p.to
+        if p.h < 1.0 { continue }
+        let found = s.rows.row_at(top + p.y + 0.5, now)
+        if top + p.y >= 0.0 && found != .Some(if p.closing_key is .Some(_) { p.from - 1 } else { p.from }) {
+            return "under"
+        }
+        if p.closing_key is .None && (s.rows.top(p.from, now) - top - p.y).abs() > 0.01 { return "top" }
+    }
+    for f in s.rows.expansions() {
+        let e: view NodeEntry = s.nodes.entries[f.key]
+        if !e.is_live || e.is_open == f.is_closing || s.nodes.row_of(f.key) != .Some(f.first_row - 1) { return "fold" }
+    }
+    ""
+}
+
+test "a drawn tree fits together while it is scrolled, dragged, renamed and filled" {
+    provide { std.sys.SystemEnv } {
+        random_tests.check_trials(name: "drawn-tree", seed: 874, trials: 200) { mut t =>
+            let d = project(Options { compacts_folders: t.pick(3) == 0 })
+            for id in ["a", "b", "c"] {
+                d.page.tree.set_children(any_folder(mut t, d.page.tree), [
+                    Node {
+                        is_folder: true, ..Node.file(id, id)
+                    }, Node.file("$id 1", "$id 1"), Node.file("$id 2", "$id 2")
+                    Node.file("$id 3", "$id 3"), Node.file("$id 4", "$id 4"), Node.file("$id 5", "$id 5")
+                ])
+                d.page.tree.set_open(id, true)
+            }
+            d.redraw()
+            let down = false
+            let wrong = random_tests.run_steps(mut t, 30) { mut t =>
+                let (x, y) = (t.pick(W.to_u64()).to_f32(), t.pick(H.to_u64()).to_f32())
+                let does = t.pick(12)
+                t.show("did", "${["fill", "remove", "open or close", "wheel", "wheel", "press", "move", "let go", "key", "type", "click", "wait"][does]} at $x, $y")
+                match does {
+                    0 => d.page.tree.set_children(any_folder(mut t, d.page.tree), some(mut t), d.scene.now_ns)
+                    1 => d.page.tree.remove([any_id(mut t)])
+                    2 => if t.pick(6) == 0 { d.page.tree.collapse_all(d.scene.now_ns) } else {
+                        d.page.tree.set_open(any_id(mut t), t.bool(), d.scene.now_ns)
+                    }
+                    3 | 4 => d.send_input(.Wheel { x: 80.0, y, dy: t.pick(400).to_f32() - 150.0, precise: true })
+                    5 => if !down {
+                        d.send_input(.Down { x, y })
+                        d.send_input(.Move { x: x + 9.0, y: y + 2.0 })
+                        down = true
+                    }
+                    6 => d.send_input(.Move { x, y })
+                    7 => if down {
+                        d.send_input(.Up { x, y })
+                        down = false
+                    }
+                    8 => {
+                        let keys: [ui.KeyIn; 7] = [.Up, .Down, .Left, .Right, .Enter, .End, .Escape]
+                        d.key(keys[t.pick(7)])
+                    }
+                    9 => d.type_text(any_id(mut t))
+                    10 => if !down { d.click_at(x, y) }
+                    _ => d.advance_ms(t.pick(400))
+                }
+                if t.bool() { d.redraw() }
+                let s: view State = d.page.tree
+                let wrong = fault(s)
+                let last = -1.0f32
+                for k in s.sticky_rows(d.scene.now_ns) {
+                    if k.row >= s.nodes.rows.len() || k.y <= last - ROW_HEIGHT { wrong = "kept" }
+                    last = k.y
+                }
+                if wrong.is_empty() { wrong = fold_fault(s, d.scene.now_ns) }
+                wrong
+            }
+            if !wrong.is_empty() { return wrong }
+            if down { d.send_input(.Up { x: 1.0, y: 1.0 }) }
+            d.key(.Escape)
+            d.advance_ms(1500)
+            // Only a folder that waits for what it holds may turn its spinner.
+            let waits = d.page.tree.nodes.rows.any({ l =>
+                let e: view NodeEntry = d.page.tree.nodes.entries[l.node]
+                e.node.is_folder && e.is_open && e.load_state is .Loading { .. }
+            })
+            if !(d.page.carry.item() is .None) { "a row stays in the hand" }
+            else if !waits && d.scene.wants_frame() { "it doesn't come to rest" } else { "" }
+        }
+    }
+}

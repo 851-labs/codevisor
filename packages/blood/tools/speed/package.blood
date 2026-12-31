@@ -1,0 +1,7 @@
+/// Composition: ./b speed: how fast and how large the client is, against the baseline.
+Package {
+    name: "tools.speed"
+    entry: "tools.speed.main"
+    caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
+    deps: [Dep { name: "tools.common", caps: [.Env, .Fs, .Process, .Stdio] }]
+}

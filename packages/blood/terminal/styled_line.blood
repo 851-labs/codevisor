@@ -1,0 +1,243 @@
+/// A line of a terminal ready to draw, to copy from and to search: its text, and where each part of it stands.
+namespace terminal
+
+/// Letters beside each other that look the same. Letters that take one cell each and are ASCII come together. Any
+/// other has a run of its own, since a font may draw it wider or narrower than its cells.
+@derive(Copy)
+pub struct StyledRun {
+    pub col: u64
+    pub cols: u64
+    /// Bytes `from..to` of `StyledLine.text`.
+    pub from: u64
+    pub to: u64
+    /// For `CellPool.style` and `CellPool.link`.
+    pub style: Cell
+    /// One ASCII character for each cell, so a byte is a cell.
+    pub is_ascii: bool
+}
+
+pub struct StyledLine {
+    pub text: str = ""
+    pub runs: Vec<StyledRun> = []
+    /// How many cells it has.
+    pub cols: u64 = 0
+}
+
+/// Cells `from..to` of a line.
+@derive(Copy, Eq)
+pub struct ColRange {
+    pub from: u64
+    pub to: u64
+}
+
+fn StyledLine.clear(mut s: StyledLine) {
+    // `clear` would keep its memory, but Blood runs every test that reaches it each time.
+    s.text = ""
+    s.runs.clear()
+    s.cols = 0
+}
+
+/// Adds letter `write_letter`, which takes `cols` cells.
+fn StyledLine.add(mut s: StyledLine, letter: str, cols: u64, look: Cell) {
+    let from = s.text.len()
+    s.text.push(letter)
+    s.push_run(from, cols, look, letter.len() == 1)
+}
+
+/// Adds letters of one ASCII character each.
+fn StyledLine.add_ascii(mut s: StyledLine, letters: str, look: Cell) {
+    let from = s.text.len()
+    s.text.push(letters)
+    s.push_run(from, letters.len(), look, true)
+}
+
+priv fn StyledLine.push_run(mut s: StyledLine, from: u64, cols: u64, look: Cell, ascii: bool) {
+    let to = s.text.len()
+    if to == from { return }
+    let n = s.runs.len()
+    if ascii && n > 0 && s.runs[n - 1].is_ascii && s.runs[n - 1].style == look {
+        s.runs[n - 1].to = to
+        s.runs[n - 1].cols += cols
+    } else {
+        s.runs.push(StyledRun { col: s.cols, cols, from, to, style: look, is_ascii: ascii })
+    }
+    s.cols += cols
+}
+
+fn StyledLine.add_cells(mut s: StyledLine, cells: [Cell], pool: CellPool) {
+    for c in cells {
+        if c.is_tail() { continue }
+        let from = s.text.len()
+        pool.push_letter(c, mut s.text)
+        s.push_run(from, if c.is_wide() { 2 } else { 1 }, c.style_only(), c.glyph < 128)
+    }
+}
+
+/// The run over cell `col`.
+priv fn StyledLine.run_at(s: StyledLine, col: u64) -> Option<StyledRun> {
+    let i = std.slice.partition_point(s.runs, { p => p.col + p.cols <= col })
+    if i < s.runs.len() && s.runs[i].col <= col { .Some(s.runs[i]) } else { .None }
+}
+
+/// The byte that the letter over cell `col` starts at.
+priv fn StyledLine.byte_at(s: StyledLine, col: u64) -> u64 {
+    match s.run_at(col) {
+        .Some(p) => if p.is_ascii { p.from + (col - p.col) } else { p.from }
+        .None => s.text.len()
+    }
+}
+
+/// The cell that the letter with byte `slot_of_screen_row` starts in.
+priv fn StyledLine.col_at(s: StyledLine, at: u64) -> u64 {
+    let i = std.slice.partition_point(s.runs, { p => p.to <= at })
+    if i == s.runs.len() { return s.cols }
+    let p = s.runs[i]
+    if p.is_ascii { p.col + (at - p.from) } else { p.col }
+}
+
+/// Where the letter over cell `col` starts and ends, so that nothing takes half of a wide one.
+pub fn StyledLine.letter_at(s: StyledLine, col: u64) -> ColRange {
+    match s.run_at(col) {
+        .Some(p) => if p.is_ascii {
+            ColRange { from: col, to: col + 1 }
+        } else {
+            ColRange { from: p.col, to: p.col + p.cols }
+        }
+        .None => ColRange { from: col, to: col }
+    }
+}
+
+/// The text of cells `from..to`. A wide letter counts when its first cell does.
+pub fn StyledLine.text_in(s: StyledLine, from: u64, to: u64) -> str {
+    let end = std.num.min(to, s.cols)
+    if from >= end { return "" }
+    // From the second cell of a wide letter, the next one is the first.
+    let first = if s.letter_at(from).from < from { s.letter_at(from).to } else { from }
+    let last = if s.letter_at(end).from < end { s.letter_at(end).to } else { end }
+    if first >= last { return "" }
+    s.text[s.byte_at(first)..s.byte_at(last)].clone()
+}
+
+/// What belongs to a word for a double click: what file names and addresses are made of, too.
+priv fn in_word(letter: str) -> bool {
+    if letter.len() > 1 { return true }
+    let b = letter.byte(0)
+    std.text.is_ascii_alnum(b) || "_-./~+@%#?&=:".contains(letter)
+}
+
+priv fn StyledLine.is_word(s: StyledLine, col: u64) -> bool {
+    let at = s.byte_at(col)
+    at < s.text.len() && in_word(s.text[at..std.text.next_grapheme(s.text, at)])
+}
+
+/// The word over cell `col`, or the one letter there that is part of none.
+pub fn StyledLine.word_at(s: StyledLine, col: u64) -> ColRange {
+    let here = s.letter_at(col)
+    if !s.is_word(col) { return here }
+    let (from, to) = (here.from, here.to)
+    while from > 0 && s.is_word(from - 1) { from = s.letter_at(from - 1).from }
+    while to < s.cols && s.is_word(to) { to = s.letter_at(to).to }
+    // The point that ends a sentence, or the colon after a file name.
+    while to > here.to {
+        let last = s.letter_at(to - 1)
+        if !".:?".contains(s.text_in(last.from, last.to)) { break }
+        to = last.from
+    }
+    ColRange { from, to }
+}
+
+/// Every place where `words` stands, without regard to case unless it has a capital letter.
+fn StyledLine.find(s: StyledLine, words: str) -> Vec<ColRange> {
+    let out: Vec<ColRange> = []
+    if words.is_empty() { return out }
+    let exact = has_capital(words)
+    let lowered = if exact { "" } else { std.text.ascii_lower_str(s.text) }
+    let text: view str = if exact { s.text } else { lowered }
+    let at: u64 = 0
+    while (try text.find_from(words, at)).ok() is .Some(i) {
+        let from = s.col_at(i)
+        // Half of a letter that several characters make up counts whole.
+        let to = std.num.max(s.col_at(i + words.len()), s.letter_at(from).to)
+        out.push(ColRange { from, to })
+        at = i + words.len()
+    }
+    out
+}
+
+priv fn has_capital(words: str) -> bool {
+    let b: [u8] = words
+    b.any({ c => std.text.is_ascii_upper(c) })
+}
+
+/// A link in the line: where it stands and where it leads.
+pub struct Link {
+    pub at: ColRange
+    pub to: str
+}
+
+priv const SCHEMES: [str; 3] = ["https://", "http://", "file://"]
+
+/// The link over cell `col`: one the program made, or an address in the text.
+pub fn StyledLine.link_at(s: StyledLine, pool: CellPool, col: u64) -> Option<Link> {
+    let piece = s.run_at(col) ?? return .None
+    let made: view str = pool.link(piece.style)
+    if !made.is_empty() {
+        let (from, to) = (piece.col, piece.col + piece.cols)
+        // It can change its colors on the way.
+        while from > 0 && s.has_link(pool, from - 1, made) { from = s.letter_at(from - 1).from }
+        while to < s.cols && s.has_link(pool, to, made) { to = s.letter_at(to).to }
+        return .Some(Link { at: ColRange { from, to }, to: made.to_owned() })
+    }
+    let at = s.byte_at(col)
+    for scheme in SCHEMES {
+        let from: u64 = 0
+        while (try s.text.find_from(scheme, from)).ok() is .Some(i) {
+            if i > at { break }
+            let end = address_end(s.text, i)
+            if at < end && end > i + scheme.len() {
+                let stretch = ColRange { from: s.col_at(i), to: s.col_at(end) }
+                return .Some(Link { at: stretch, to: s.text[i..end].clone() })
+            }
+            from = i + scheme.len()
+        }
+    }
+    .None
+}
+
+/// All links in the line, from left to right.
+pub fn StyledLine.links(s: StyledLine, pool: CellPool) -> Vec<Link> {
+    let out: Vec<Link> = []
+    let col: u64 = 0
+    while col < s.cols {
+        if s.link_at(pool, col) is .Some(link) {
+            col = std.num.max(link.at.to, col + 1)
+            out.push(link)
+        } else {
+            col = std.num.max(s.letter_at(col).to, col + 1)
+        }
+    }
+    out
+}
+
+priv fn StyledLine.has_link(s: StyledLine, pool: CellPool, col: u64, link: str) -> bool {
+    match s.run_at(col) { .Some(p) => pool.link(p.style) == link, .None => false }
+}
+
+/// Where the address from `from` on ends. The marks after it belong to the sentence around it, and a bracket only
+/// if the address opened it.
+priv fn address_end(text: str, from: u64) -> u64 {
+    let b: [u8] = text
+    let end = std.text.skip_bytes(text, from, { c => c > ' ' && !(c is '"' | '<' | '>' | '`') })
+    while end > from {
+        let last = b[end - 1]
+        let open: u8 = match last { ')' => '(', ']' => '[', '}' => '{', _ => 0 }
+        let loose = if open != 0 {
+            std.bytes.count_byte(b[from..end], open) < std.bytes.count_byte(b[from..end], last)
+        } else {
+            last == '.' || last == ',' || last == ';' || last == ':' || last == '!' || last == '?' || last == '\''
+        }
+        if !loose { break }
+        end -= 1
+    }
+    end
+}

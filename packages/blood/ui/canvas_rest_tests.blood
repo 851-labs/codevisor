@@ -1,0 +1,60 @@
+/// A canvas that moves by itself asks for frames only while it shows.
+namespace ui.canvas_rest_tests
+
+@derive(Copy) struct Page { drift: ui.canvas.Drift, hidden: bool = false }
+@derive(Copy, Eq) enum Msg { Hide }
+impl ui.App<Msg> for Page {
+    fn draw(s: Self, mut v: ui.View<Msg>) {
+        v.scroll("page", ui.Box { w: .Fixed(100.0), h: .Fixed(100.0) }) { mut v =>
+            v.spacer("above", .Fill, .Fixed(300.0))
+            let st = ui.Style { opacity: if s.hidden { 0.0 } else { 1.0 } }
+            v.stack("box", ui.Box { style: v.style(st) }) { mut v =>
+                v.canvas("wheel", ui.Size { w: 20.0, h: 20.0 }) { mut c, _ =>
+                    let ink = ui.Color.srgb(255, 255, 255, 1.0)
+                    let from = ui.canvas.Pt.new(2.0, 10.0)
+                    c.line(from, ui.canvas.Pt.new(18.0, 10.0), ui.canvas.StrokeStyle { width: 2.0, ink, drift: s.drift })
+                }
+            }
+            v.spacer("below", .Fill, .Fixed(300.0))
+        }
+    }
+    fn on(mut s: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) { s.hidden = true }
+}
+priv const FADE: ui.canvas.Drift = .Fade { period_ns: 900_000_000, low: 0.1, turn: 0.0 }
+priv const SLIDE: ui.canvas.Drift = .Slide { period_ns: 900_000_000 }
+priv const FILL: ui.canvas.Drift = .Fill { period_ns: 900_000_000 }
+
+test "a canvas that moves asks for frames only while it is scrolled into view" {
+    for drift in [FADE, SLIDE, FILL] {
+        let s = Page { drift }
+        let w = ui.Scene.new<Msg>(100.0, 100.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step(s, mut shell, ui.OutlineText {})
+        rest(mut w, mut s, mut shell)
+        assert !w.wants_frame()
+        wheel(mut w, mut s, 260.0)
+        rest(mut w, mut s, mut shell)
+        assert w.wants_frame()
+        // All of it is drawn frame by frame, and a spinner a step at a time.
+        assert w.wants_frame_now() == (drift != FADE)
+        wheel(mut w, mut s, 240.0)
+        rest(mut w, mut s, mut shell)
+        assert !w.wants_frame()
+        wheel(mut w, mut s, -240.0)
+        rest(mut w, mut s, mut shell)
+        assert w.wants_frame()
+        ui.dispatch(mut w, mut s, .Hide)
+        rest(mut w, mut s, mut shell)
+        assert !w.wants_frame()
+    }
+}
+priv fn wheel(mut w: ui.Scene<Msg>, mut s: Page, dy: f32) {
+    w.input(mut s, .Wheel { x: 50.0, y: 50.0, dy, precise: true })
+}
+/// Long enough for a scroller to fade.
+priv fn rest(mut w: ui.Scene<Msg>, mut s: Page, mut shell: ui.FakeShell) {
+    for _ in 0..300 {
+        w.input(mut s, .Tick { now_ns: w.now_ns + 16_000_000 })
+        let _ = w.step(s, mut shell, ui.OutlineText {})
+    }
+}

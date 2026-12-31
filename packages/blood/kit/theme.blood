@@ -1,0 +1,478 @@
+/// A design language as one value: colors for light and dark, shapes, sizes, type and motion.
+/// `theme.palette(v.look())` makes the `Palette` of a frame from it, and controls ask that for everything:
+/// `p.label`, `p.font(.Body)`, `p.metrics.radii.row`, `p.height(.Regular)`, `p.scaled_motion(PRESS)`.
+///
+/// Every field has the Mac's value until a theme says something else, so a theme lists only what is its own:
+///
+/// ```blood
+/// const PAPER: kit.Theme = kit.Theme { name: "Paper", light: kit.Colors { content_background: .Some(0xFFFDF5) } }
+/// ```
+namespace kit
+
+pub struct Theme {
+    pub name: str
+    pub light: Colors = Colors {}
+    pub dark: Colors = Colors {}
+    pub metrics: Metrics = Metrics {}
+}
+
+/// Colors as 0xRRGGBB. `.None` is the system's, or follows from `foreground` and `content_background` where a theme has
+/// those. How strong the quieter labels, fills and lines are always comes from the system, so Increase Contrast works
+/// with any `foreground`. The accent does too: a theme that sets one ignores the person's.
+@derive(Copy)
+pub struct Colors {
+    /// What words are written in, and what every quiet fill and line is mixed from. The Mac's is black or white.
+    pub foreground: Option<u32> = .None
+    /// Secondary labels are at least this strong.
+    pub min_secondary_alpha: f32 = 0.0
+    pub content_background: Option<u32> = .None
+    /// Also the background of sidebars, instead of the Mac's material.
+    pub window_background: Option<u32> = .None
+    pub under_page_background: Option<u32> = .None
+    /// The background of a text field.
+    pub field_background: Option<u32> = .None
+    /// The background of a tooltip.
+    pub tooltip_background: Option<u32> = .None
+    pub accent: Option<u32> = .None
+    /// Text on the accent.
+    pub on_accent: Option<u32> = .None
+    pub link: Option<u32> = .None
+    pub focus: Option<u32> = .None
+    pub red: Option<u32> = .None
+    pub orange: Option<u32> = .None
+    pub yellow: Option<u32> = .None
+    pub green: Option<u32> = .None
+    pub blue: Option<u32> = .None
+    pub pink: Option<u32> = .None
+    pub cyan: Option<u32> = .None
+    pub purple: Option<u32> = .None
+    /// What dims the window behind a dialog, and how much.
+    pub scrim: u32 = 0x000000
+    pub scrim_alpha: f32 = 0.2
+    /// Eight colors for people and the series of a chart, in the order of `Hue`.
+    pub hues: Option<[u32; 8]> = .None
+    /// Mixed into glass.
+    pub glass_tint: Option<u32> = .None
+    /// Source code. `.None` takes the colors above, as Xcode does.
+    pub code: Option<SyntaxTheme> = .None
+    /// The 16 colors of a terminal, from black to bright white.
+    pub ansi: Option<[u32; 16]> = .None
+}
+
+@derive(Copy)
+pub struct SyntaxTheme {
+    pub keyword: u32
+    pub string: u32
+    pub number: u32
+    pub type_name: u32
+    pub function: u32
+    pub comment: u32
+}
+
+/// The colors of source code in a frame: `p.code`.
+@derive(Copy)
+pub struct SyntaxColors {
+    pub keyword: ui.Color
+    pub string: ui.Color
+    pub number: ui.Color
+    /// The name of a type.
+    pub type_name: ui.Color
+    pub function: ui.Color
+    pub comment: ui.Color
+}
+
+/// Everything of a theme that isn't a color: `p.metrics`.
+@derive(Copy)
+pub struct Metrics {
+    pub radii: Radii = Radii {}
+    pub type: Typography = Typography {}
+    /// How tall controls are, and the room at both ends of their titles.
+    pub heights: SizeScale = SizeScale { mini: 16.0, small: 20.0, regular: 24.0, large: 28.0, extra_large: 36.0 }
+    pub paddings: SizeScale = SizeScale { mini: 8.0, small: 10.0, regular: 12.0, large: 14.0, extra_large: 18.0 }
+    /// The least height of a row in a form, and of one in a menu with a search field. Those of other menus follow it.
+    pub form_row_height: f32 = 38.0
+    pub menu_row_height: f32 = MENU_ROW_HEIGHT
+    /// The height of a plain row in a sidebar, and of one in a list, a file tree or a table. Rows that their owner
+    /// makes taller or lower grow by as much as these do.
+    pub nav_row_height: f32 = SIDEBAR_ROW_HEIGHT
+    pub list_row_height: f32 = LIST_ROW_HEIGHT
+    /// The height of buttons, groups and pickers in a toolbar. The bar itself is as tall as the window's own.
+    pub toolbar_control_height: f32 = TOOLBAR_CONTROL_HEIGHT
+    /// The side of a checkbox and of a radio button.
+    pub checkbox_size: f32 = CHECKBOX_SIZE
+    /// The height of a slider's thumb, which is a little wider. The track follows it.
+    pub slider_height: f32 = 16.0
+    pub badge_height: f32 = 16.0
+    /// A line around controls that have a fill. The Mac has none.
+    pub outline_width: f32 = 0.0
+    /// The focus ring, outside of the control. At most 3 points.
+    pub focus_ring_width: f32 = 3.0
+    /// How strong the fills of controls and the shadows are, as a part of the Mac's.
+    pub fill_strength: f32 = 1.0
+    pub shadow_strength: f32 = 1.0
+    /// How frosted glass is: 1 as the Mac's regular glass, 0 as its clear one.
+    pub glass_frost: f32 = 1.0
+    /// Whether small pieces of glass, such as the buttons of a toolbar, take the light or the dark look by what lies
+    /// under them. This is our choice: Apple's keep the look of the window, and words on them can be hard to read.
+    pub glass_adapts: bool = true
+    /// Whether frosted glass dims bright things under it, and lights up dark ones, more than Apple's does, so that
+    /// words on it can be read over any color. With Increase Contrast it always does.
+    pub has_legible_glass: bool = false
+    /// The light along the edge of glass, 1 as on the Mac.
+    pub glass_edge_strength: f32 = 1.0
+    /// The least contrast of words on a colored control that is off, 3 for one that can still be read. The Mac asks
+    /// for none: its main buttons lose their color, and the words on a chosen segment get faint.
+    pub min_disabled_contrast: f32 = 0.0
+    /// Whether the kit draws the menus that it can, in the look of the theme, in place of the Mac's own.
+    pub has_custom_menus: bool = false
+    /// How long motion takes and how much it bounces, as a part of the Mac's.
+    pub duration_scale: f32 = 1.0
+    pub bounce_scale: f32 = 1.0
+}
+
+/// One number for each `Size` of a control.
+@derive(Copy)
+pub struct SizeScale { pub mini: f32, pub small: f32, pub regular: f32, pub large: f32, pub extra_large: f32 }
+
+@derive(Copy)
+pub struct Radii {
+    /// Small controls and marks inside a row.
+    pub small: f32 = RADIUS_SMALL
+    /// The box of a check mark.
+    pub checkbox: f32 = 4.75
+    /// Text fields and tips.
+    pub field: f32 = RADIUS_FIELD
+    /// Segments and pop-up buttons.
+    pub control: f32 = RADIUS_CONTROL
+    pub row: f32 = RADIUS_ROW
+    /// The panel around a group of rows.
+    pub group: f32 = RADIUS_GROUP
+    pub panel: f32 = RADIUS_PANEL
+    /// The most that a capsule is rounded: push buttons, switches, badges, search fields. See `Palette.capsule_radius`.
+    pub max_capsule: f32 = 1000.0
+}
+
+/// Sizes in points, and the face for each weight.
+@derive(Copy, Eq)
+pub struct Typography {
+    pub large_title: f32 = 26.0
+    pub title: f32 = 22.0
+    pub title2: f32 = 17.0
+    pub title3: f32 = 15.0
+    pub large: f32 = 14.0
+    pub body: f32 = BODY_FONT_SIZE
+    pub callout: f32 = 12.0
+    pub subheadline: f32 = 11.0
+    pub caption: f32 = 10.0
+    /// Added under every line of a text for reading, and the height of a line of code in it.
+    pub leading: f32 = 7.0
+    pub code_line: f32 = 20.0
+    pub regular: u8 = ui.FACE_REGULAR
+    pub medium: u8 = ui.FACE_MEDIUM
+    pub semibold: u8 = ui.FACE_SEMIBOLD
+    pub bold: u8 = ui.FACE_BOLD
+    pub mono: u8 = ui.FACE_MONO
+}
+
+@budget(max_heap_allocs: 0)
+fn Typography.size(y: Typography, t: TextStyle) -> f32 {
+    match t {
+        .LargeTitle => y.large_title, .Title => y.title, .Title2 => y.title2, .Title3 => y.title3, .Large => y.large
+        .Headline | .Body | .Mono => y.body
+        .Callout | .MonoSmall => y.callout, .Subheadline => y.subheadline, .Caption | .CaptionStrong => y.caption
+    }
+}
+
+/// The theme's face for one of the engine's weights.
+pub fn Typography.face(y: Typography, face: u8) -> u8 {
+    if face == ui.FACE_REGULAR {
+        y.regular
+    } else if face == ui.FACE_MEDIUM {
+        y.medium
+    } else if face == ui.FACE_SEMIBOLD {
+        y.semibold
+    } else if face == ui.FACE_BOLD { y.bold } else if face == ui.FACE_MONO { y.mono } else { face }
+}
+
+/// How tall AppKit makes a line of San Francisco at `size`.
+@budget(max_heap_allocs: 0)
+pub fn line_height(size: f32) -> f32 { std.f32.round(size * 0.966_796_88) + std.f32.round(size * 0.210_937_5) }
+
+// What controls ask the palette of a frame
+
+@budget(max_heap_allocs: 0)
+pub fn Palette.size(p: Palette, t: TextStyle) -> f32 { p.metrics.type.size(t) }
+/// The height of one line.
+@budget(max_heap_allocs: 0)
+pub fn Palette.line_height(p: Palette, t: TextStyle) -> f32 { line_height(p.size(t)) }
+/// How much lower than a line of `.Body` one of `.Subheadline` beside it starts, so that both have the same middle. On
+/// whole points, as AppKit puts lines of text.
+@budget(max_heap_allocs: 0)
+pub fn Palette.small_line_offset(p: Palette) -> f32 {
+    std.f32.floor((p.line_height(.Body) - p.line_height(.Subheadline)) / 2.0)
+}
+/// The font for most text. The theme decides its size.
+pub fn Palette.font(p: Palette, t: TextStyle) -> ui.Font { p.font_with_face(t, t.face()) }
+/// The same size in another weight: `p.font_with_face(.Body, ui.FACE_MEDIUM)`.
+pub fn Palette.font_with_face(p: Palette, t: TextStyle, face: u8) -> ui.Font { p.metrics.font(t, face) }
+/// The style on the middle of its box.
+pub fn Palette.centered(p: Palette, t: TextStyle, face: u8 = ui.FACE_REGULAR) -> ui.Font {
+    ui.Font.aligned(p.size(t), p.metrics.type.face(face), .Center)
+}
+/// For what is measured without a palette.
+pub fn Metrics.font(m: Metrics, t: TextStyle, face: u8 = ui.FACE_REGULAR) -> ui.Font {
+    ui.Font.sized(m.type.size(t), m.type.face(face))
+}
+
+/// The corner of what is a capsule on the Mac, `h` tall.
+@budget(max_heap_allocs: 0)
+pub fn Palette.capsule_radius(p: Palette, h: f32) -> f32 { p.clamped_radius(h / 2.0) }
+/// A corner of its own size, `r` on the Mac: no rounder than the theme lets a capsule be.
+@budget(max_heap_allocs: 0)
+pub fn Palette.clamped_radius(p: Palette, r: f32) -> f32 { std.num.min(r, p.metrics.radii.max_capsule) }
+
+/// The text color `on` a colored control that is off, with the `fill` it has then. `default_alpha` is its strength on
+/// the Mac. Where the theme asks for more contrast, it is the color that reads best, no stronger than it takes.
+@budget(max_heap_allocs: 0)
+pub fn Palette.disabled_label(p: Palette, on: ui.Color, fill: ui.Color, default_alpha: f32) -> ui.Color {
+    if p.metrics.min_disabled_contrast <= 0.0 { return on.scale_alpha(default_alpha) }
+    let background = ui.Color.over_srgb(p.content_background, fill, fill.alpha())
+    let best = on
+    for c in [p.foreground, p.content_background] {
+        if contrast(c, background) > contrast(best, background) { best = c }
+    }
+    p.with_min_contrast(best, fill, default_alpha, p.metrics.min_disabled_contrast)
+}
+/// `color` at the strength `default_alpha`, or at what it takes for `min_contrast` with `fill` on the page.
+@budget(max_heap_allocs: 0)
+fn Palette.with_min_contrast(
+    p: Palette, color: ui.Color, fill: ui.Color, default_alpha: f32, min_contrast: f32
+) -> ui.Color {
+    let background = ui.Color.over_srgb(p.content_background, fill, fill.alpha())
+    let a = default_alpha
+    while a < 1.0 && contrast(ui.Color.over_srgb(background, color, a), background) < min_contrast { a += 0.05 }
+    color.scale_alpha(std.num.min(a, 1.0))
+}
+
+/// A shadow's strength in this theme: `shadow_alpha: p.shadow(0.2)`.
+@budget(max_heap_allocs: 0)
+pub fn Palette.shadow(p: Palette, alpha: f32) -> f32 { ui.clamp01(alpha * p.metrics.shadow_strength) }
+
+/// Glass as this theme has it: `ui.GlassLook { lift: 1.0, ..p.glass(radius) }`.
+pub fn Palette.glass(p: Palette, radius: f32) -> ui.GlassLook {
+    ui.GlassLook {
+        radius, frost: p.metrics.glass_frost, tint: p.glass_tint, shadow: p.metrics.shadow_strength
+        rim: p.metrics.glass_edge_strength
+        legible: p.metrics.has_legible_glass || p.has_increased_contrast
+    }
+}
+
+/// What the engine draws by itself in this theme: the focus ring, selected text and text without a color. Give it
+/// to the scene when the window opens and when its theme changes: `w.set_dress(theme.engine_colors())`.
+pub fn Theme.engine_colors(t: Theme) -> ui.Dress {
+    ui.Dress { name: name_hash(
+        t.name
+    ), light: t.engine_inks(false), dark: t.engine_inks(true), ring_w: t.metrics.focus_ring_width }
+}
+/// Tells two themes apart that give the engine the same colors.
+priv fn name_hash(name: str) -> u64 {
+    let code: u64 = 0
+    let bytes: [u8] = name
+    for b in bytes { code = code.wrapping_mul(31).wrapping_add(b.to_u64()) }
+    code
+}
+priv fn Theme.engine_inks(t: Theme, dark: bool) -> ui.DressInks {
+    let own = if dark { t.dark } else { t.light }
+    let p = t.palette(ui.Look.standard(dark))
+    ui.DressInks {
+        text: solid(own.foreground), focus: solid(if own.focus is .Some(_) { own.focus } else { own.accent })
+        selection: if own.accent is .Some(_) { .Some(p.text_selection) } else { .None }
+        selection_quiet: if own.has_custom_base() { .Some(p.text_selection_inactive) } else { .None }
+        window: solid(own.window_background), pane: if own.has_custom_base() { .Some(p.sidebar_background) } else {
+            solid(own.under_page_background)
+        }
+    }
+}
+/// Whether the system's opaque grays don't fit this theme.
+priv fn Colors.has_custom_base(c: Colors) -> bool { c.foreground is .Some(_) || c.content_background is .Some(_) }
+@budget(max_heap_allocs: 0)
+priv fn solid(rgb: Option<u32>) -> Option<ui.Color> {
+    rgb.map({ move c => ui.Color.from_rgb(c, 1.0) })
+}
+
+/// How the theme moves: `m.row(…)`, `m.animate_position(…)` and so on.
+pub fn Palette.motion(p: Palette) -> Motion {
+    Motion {
+        is_reduced: p.reduce_motion, duration_scale: p.metrics.duration_scale, bounce_scale: p.metrics.bounce_scale
+    }
+}
+/// One of the springs in motion.blood at the theme's speed.
+pub fn Palette.scaled_motion(p: Palette, t: motion.Token) -> motion.Token { p.metrics.scaled_motion(t) }
+/// For what is laid out without a palette.
+pub fn Metrics.scaled_motion(m: Metrics, t: motion.Token) -> motion.Token {
+    if m.duration_scale == 1.0 && m.bounce_scale == 1.0 { return t }
+    motion.Token { enter: m.spring(t.enter), exit: m.spring(t.exit) }
+}
+/// One of the kit's springs at the theme's speed, for a motion of your own.
+pub fn Metrics.spring(m: Metrics, s: motion.Spring) -> motion.Spring {
+    scale_spring(s, m.duration_scale, m.bounce_scale)
+}
+@budget(max_heap_allocs: 0)
+fn scale_spring(s: motion.Spring, duration_scale: f32, bounce_scale: f32) -> motion.Spring {
+    motion.Spring { duration: s.duration * duration_scale, bounce: std.num.min(s.bounce * bounce_scale, 0.6) }
+}
+
+/// One of the terminal's 16 colors.
+@budget(max_heap_allocs: 0)
+pub fn Palette.ansi_color(p: Palette, i: u64) -> ui.Color { ui.Color.from_rgb(p.ansi[i & 15], 1.0) }
+
+// From a theme to a palette
+
+@budget(max_heap_allocs: 0)
+priv fn color(rgb: Option<u32>, or: ui.Color) -> ui.Color {
+    match rgb { .Some(c) => ui.Color.from_rgb(c, 1.0), .None => or }
+}
+/// A system color that is black or white at some strength, in the theme's `foreground`.
+@budget(max_heap_allocs: 0)
+priv fn recolor(c: ui.Color, foreground: Option<u32>) -> ui.Color { color(foreground, c).with_alpha(c.alpha()) }
+
+/// How strong a selection is in a list or a window without the keyboard.
+priv const INACTIVE_SELECTION_ALPHA: f32 = 0.2
+
+/// What the system has as an opaque gray. A theme with its own `foreground` or `content_background` mixes it from
+/// those.
+@budget(max_heap_allocs: 0)
+priv fn mix_gray(base: Option<(ui.Color, ui.Color)>, system: ui.Color, ink_alpha: f32) -> ui.Color {
+    match base { .Some((content, full)) => ui.Color.over_srgb(content, full, ink_alpha), .None => system }
+}
+
+/// What a scroll edge mixes into the content it blurs: the color that the content is on, a little grayer, as
+/// AppKit's does on macOS 27.
+@budget(max_heap_allocs: 0)
+pub fn scroll_edge_tint(background: ui.Color, dark: bool) -> ui.Color {
+    let (r, g, b) = (
+        ui.linear_to_srgb_u8(background.r), ui.linear_to_srgb_u8(background.g), ui.linear_to_srgb_u8(background.b)
+    )
+    let light = (r.to_f32() * 0.2126 + g.to_f32() * 0.7152 + b.to_f32() * 0.0722).round().to_u8()
+    let gray = ui.Color.srgb(light, light, light, 1.0)
+    background.mix_srgb(gray, if dark { 0.1667 } else { 0.25 }).with_alpha(if dark { 0.6 } else { 0.5 })
+}
+
+/// White, or the dark `other` where that reads better on `c`.
+@budget(max_heap_allocs: 0)
+priv fn readable_on(c: ui.Color, other: ui.Color) -> ui.Color {
+    let (light, dark) = (luminance(c) + 0.05, luminance(other) + 0.05)
+    if light / dark > 1.05 / light { other } else { white(1.0) }
+}
+/// WCAG's contrast of two opaque colors, from 1 to 21.
+@budget(max_heap_allocs: 0)
+fn contrast(a: ui.Color, b: ui.Color) -> f32 {
+    let (x, y) = (luminance(a) + 0.05, luminance(b) + 0.05)
+    std.num.max(x, y) / std.num.min(x, y)
+}
+/// How light an opaque color is, from 0 to 1, as WCAG counts it.
+@budget(max_heap_allocs: 0)
+fn luminance(c: ui.Color) -> f32 { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+
+/// The colors and sizes for one window. Make it once in each draw, since the look can change.
+pub fn Theme.palette(t: Theme, look: ui.Look) -> Palette {
+    let dark = look.dark
+    let own = if dark { t.dark } else { t.light }
+    let other = if dark { t.light } else { t.dark }
+    let c = look.colors
+    let full = color(own.foreground, ui.Color.from_rgb(if dark { 0xFFFFFF } else { 0x000000 }, 1.0))
+    let content = color(own.content_background, c.text_background)
+    let has_custom_base = own.has_custom_base()
+    let base: Option<(ui.Color, ui.Color)> = if has_custom_base { .Some((content, full)) } else { .None }
+    let secondary = recolor(c.secondary_label, own.foreground)
+    let accent = color(own.accent, c.accent)
+    let red = color(own.red, c.red)
+    let blue = color(own.blue, c.blue)
+    let pink = ui.Color.from_rgb(own.pink ?? if dark { 0xFF375F } else { 0xFF2D55 }, 1.0)
+    let cyan = ui.Color.from_rgb(own.cyan ?? if dark { 0x00D2E0 } else { 0x00C3D0 }, 1.0)
+    let purple = ui.Color.from_rgb(own.purple ?? if dark { 0xDB34F2 } else { 0xCB30E0 }, 1.0)
+    let has_own_accent = own.accent is .Some(_)
+    Palette {
+        dark, foreground: full
+        label: recolor(c.label, own.foreground), secondary: secondary.with_alpha(
+            std.num.max(secondary.alpha(), own.min_secondary_alpha)
+        )
+        tertiary: recolor(c.tertiary_label, own.foreground), quaternary: recolor(c.quaternary_label, own.foreground)
+        placeholder: recolor(c.placeholder_text, own.foreground), disabled: recolor(
+            c.disabled_control_text, own.foreground
+        )
+        link: color(own.link, if has_own_accent { accent } else { c.link })
+        content_background: content, window_background: color(
+            own.window_background, if has_custom_base { content } else { c.window_background }
+        )
+        under_page_background: color(own.under_page_background, mix_gray(base, c.under_page_background, 0.04))
+        sidebar_background: color(
+            own.under_page_background, mix_gray(base, look.material(.Sidebar), 0.04)
+        ), background: content
+        separator: recolor(c.separator, own.foreground)
+        fill: recolor(c.tertiary_system_fill, own.foreground), fill_strong: recolor(c.system_fill, own.foreground)
+        fill_weak: recolor(c.quaternary_system_fill, own.foreground)
+        hover: recolor(c.text, own.foreground).with_alpha(if dark { 0.10 } else { 0.07 })
+        press: recolor(c.text, own.foreground).with_alpha(if dark { 0.14 } else { 0.10 })
+        control: if has_custom_base && !dark { content } else { c.control }
+        accent, sidebar_symbol: if dark && is_default_accent(accent) { c.blue } else { accent }
+        on_accent: color(own.on_accent, c.alternate_selected_control_text)
+        selected: if has_own_accent { accent } else { c.selected_content_background }
+        on_selected: color(own.on_accent, c.alternate_selected_control_text)
+        selected_inactive: mix_gray(base, c.unemphasized_selected_content_background, INACTIVE_SELECTION_ALPHA)
+        text_selection: if has_own_accent {
+            ui.Color.over_srgb(content, accent, if dark { 0.45 } else { 0.3 })
+        } else {
+            c.selected_text_background
+        }
+        text_selection_inactive: mix_gray(base, c.unemphasized_selected_text_background, INACTIVE_SELECTION_ALPHA)
+        focus: color(own.focus, if has_own_accent { accent } else { c.keyboard_focus_indicator })
+            .with_alpha(c.keyboard_focus_indicator.alpha())
+        find_highlight: c.find_highlight
+        red, on_red: if own.red is .Some(_) { readable_on(red, content) } else { white(1.0) }
+        orange: color(own.orange, c.orange), yellow: color(own.yellow, c.yellow)
+        green: color(own.green, c.green), blue, pink, cyan, purple
+        field_background: color(own.field_background, if own.content_background is .Some(_) && !dark {
+            content
+        } else {
+            ui.Color.from_rgb(if !dark { 0xFFFFFF } else if look.contrast { 0x0D0D0D } else { 0x171717 }, 1.0)
+        })
+        tooltip_background: color(
+            own.tooltip_background, mix_gray(base, ui.Color.from_rgb(if dark { 0x2D2D2D } else { 0xF3F3F3 }, 1.0), 0.06)
+        )
+        page_background: solid(own.content_background)
+        scroll_edge: scroll_edge_tint(content, dark)
+        scrim: ui.Color.from_rgb(own.scrim, own.scrim_alpha)
+        inactive_progress: mix_gray(base, ui.Color.from_rgb(0xAAAAAA, 1.0), 0.35)
+        hues: own.hues ?? if dark { HUES_DARK } else { HUES_LIGHT }
+        glass_tint: solid(own.glass_tint)
+        opposite: OppositeAppearance {
+            foreground: color(other.foreground, ui.Color.from_rgb(if dark { 0x000000 } else { 0xFFFFFF }, 1.0))
+            glass_tint: solid(other.glass_tint)
+        }
+        code: match own.code {
+            .Some(k) => SyntaxColors {
+                keyword: ui.Color.from_rgb(k.keyword, 1.0), string: ui.Color.from_rgb(k.string, 1.0)
+                number: ui.Color.from_rgb(k.number, 1.0), type_name: ui.Color.from_rgb(k.type_name, 1.0)
+                function: ui.Color.from_rgb(k.function, 1.0), comment: ui.Color.from_rgb(k.comment, 1.0)
+            }
+            .None => SyntaxColors {
+                keyword: pink, string: red, number: blue, type_name: cyan, function: purple
+                comment: ui.Color.over_srgb(content, full, if dark { 0.55 } else { 0.5 })
+            }
+        }
+        ansi: own.ansi ?? if dark { ANSI_DARK } else { ANSI_LIGHT }
+        metrics: t.metrics
+        is_key: look.key, is_active: look.active, has_increased_contrast: look.contrast
+        reduce_motion: look.reduce_motion, reduce_transparency: look.reduce_transparency
+        differentiate_without_color: look.differentiate, overlay_scrollers: look.overlay_scrollers
+    }
+}
+
+/// `controlAccentColor` for a person who chose no other.
+/// AppKit's own numbers are a little beside those of the hex.
+priv fn is_default_accent(c: ui.Color) -> bool {
+    let blue = ui.Color.from_rgb(0x007AFF, 1.0)
+    let distance = std.num.max((c.r - blue.r).abs(), std.num.max((c.g - blue.g).abs(), (c.b - blue.b).abs()))
+    distance < 0.01
+}

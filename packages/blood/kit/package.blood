@@ -1,0 +1,24 @@
+/// Miso's controls, drawn by Metal to look like the Mac's. `ffi` paints the sample images and says how the Mac
+/// writes dates.
+Package {
+    name: "kit"
+    caps: []
+    test_caps: [.Env, .Fs, .Stdio]
+    deps: [
+        Dep { name: "abi" }, Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.tokens" }, Dep { name: "text" }, Dep { name: "terminal" }
+        Dep { name: "text_rules" }
+        Dep { name: "motion", source: .Blood }
+    ]
+    test_deps: [
+        Dep { name: "verify", source: .Blood }, Dep { name: "random_tests" }, Dep { name: "ui.doc" }
+        Dep { name: "appkit", allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["kit_calendar_facts", "kit_clock_is_24h", "kit_utc_offsets"]
+        macos: Link {
+            c_sources: ["images/sample_images.m", "pickers/mac_calendar.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AppKit", "CoreGraphics", "Foundation"]
+        }
+    }
+}

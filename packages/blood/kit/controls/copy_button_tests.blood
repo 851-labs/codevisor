@@ -1,0 +1,63 @@
+/// The symbol of a button that changes, from the two squares to the check and back.
+namespace kit.copy_button_tests
+
+priv enum Msg { Copies(kit.CopyMsg) }
+priv struct Page { copies: kit.CopyFeedback = kit.CopyFeedback.new(), is_gone: bool = false }
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        v.col("page", ui.Box { h: .Fill }) { mut v =>
+            if s.is_gone { return }
+            kit.copy_button(
+                mut v, "copy", "Copy", "text", s.copies, kit.IconButton {}, kit.standard_palette(false)
+            ) { move m => .Copies(move m) }
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) { answer(mut s, msg.clone(), mut cmds) }
+}
+priv fn answer(mut s: Page, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg { .Copies(m) => s.copies.on(move m, mut cmds) { move m => .Copies(move m) } }
+}
+
+priv fn desk() -> kit.testing.TestWindow<Page, Msg> {
+    kit.testing.TestWindow.open(100.0, 60.0, Page {}, kit.testing.FRAME_120HZ_NS)
+}
+/// How much of `symbol` shows, also while it is on its way out.
+priv fn opacity(d: kit.testing.TestWindow<Page, Msg>, symbol: kit.Symbol) -> f32 {
+    let id = ui.key("page").child("copy").child("symbol").child(symbol.name())
+    let shown: view ui.engine.Shown = d.scene.slab.shown
+    for i in 0..shown.id.len() { if shown.id[i] == id { return shown.alpha[i] } }
+    0.0
+}
+priv fn copy(mut d: kit.testing.TestWindow<Page, Msg>) {
+    d.send_msg(.Copies(.Copy { id: ui.key("page").child("copy"), text: "text" }))
+}
+
+test "one symbol fades into the other, turns around halfway and rests" {
+    let d = desk()
+    assert opacity(d, .DocOnDoc) == 1.0 && !d.scene.wants_frame_now()
+    copy(mut d)
+    let (old, new): (f32, f32) = (1.0, 0.0)
+    for _ in 0..8 {
+        let (a, b) = (opacity(d, .DocOnDoc), opacity(d, .Checkmark))
+        assert a <= old && b >= new && old - a < 0.4 && b - new < 0.4
+        old = a
+        new = b
+        d.draw_frames(1)
+    }
+    assert old > 0.0 && old < 1.0 && new > 0.0 && new < 1.0
+    // Back again before it is there.
+    let before = (opacity(d, .DocOnDoc), opacity(d, .Checkmark))
+    d.send_msg(.Copies(.Reset(1)))
+    assert (opacity(d, .DocOnDoc) - before.0).abs() < 0.2 && (opacity(d, .Checkmark) - before.1).abs() < 0.2
+    d.advance_ms(1000)
+    assert opacity(d, .DocOnDoc) == 1.0 && opacity(d, .Checkmark) == 0.0 && !d.scene.wants_frame_now()
+}
+test "a button that goes takes its symbol along at once" {
+    let d = desk()
+    copy(mut d)
+    d.draw_frames(3)
+    d.page.is_gone = true
+    d.redraw()
+    assert opacity(d, .DocOnDoc) == 0.0 && opacity(d, .Checkmark) == 0.0
+}

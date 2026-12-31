@@ -1,0 +1,206 @@
+/// Rows that open and close between the others. The rows are laid out as they will be, so numbers, choices and the
+/// keyboard are right at once, and only where they show runs behind. A frame costs as much as what is in sight.
+namespace kit.list
+
+/// The rows below one that is opened or closed, on their way.
+@derive(Copy) pub struct RowExpansion {
+    /// The owner's number for what opens or closes.
+    pub key: u64
+    /// The first row in it, or what follows when it closes, and how many rows it has. One that closes has none.
+    pub first_row: u64
+    pub count: u64
+    pub is_closing: bool
+    /// How far its content had scrolled up under the row that closes it.
+    pub scrolled_by: f32
+    /// How much of it shows, in points. It goes only as far as the list is in sight, however long it is.
+    pub progress: ui.motion.Track
+    /// What showed of it when it turned.
+    pub start_height: f32
+    /// It holds no expansion itself, so one that begins where it ends comes after it. Its rows fade.
+    pub is_flat: bool = false
+}
+/// Neighbors in the list as it looks now: rows `first_row..to`, of which the last can be cut off, or what is left of
+/// one that closes. `y` is where they begin.
+@derive(Copy) pub struct VisibleRun {
+    pub from: u64
+    pub to: u64
+    pub y: f32
+    pub h: f32
+    /// The key of the row that closes here.
+    pub closing_key: Option<u64> = .None
+    /// A row that is cut off is as faint as it is low.
+    pub fades: bool = false
+}
+@budget(max_heap_allocs: 0)
+priv fn VisibleRun.bottom(p: VisibleRun) -> f32 { p.y + p.h }
+
+/// Opens or closes from `start_height` to `to` points, as everything does that expands.
+pub fn Rows.expansion_track(r: Rows, from: motion.Pose, to: f32, now: u64) -> ui.motion.Track {
+    kit.expand_track(from, to, r.duration_scale, now, 0.25)
+}
+/// The expansion that moves for this key.
+pub fn Rows.expansion_of(r: Rows, key: u64) -> Option<RowExpansion> { r.expansions.find({ f => f.key == key }) }
+/// Those that are on their way.
+pub fn Rows.expansions(r: Rows) -> [RowExpansion] { r.expansions.view_of() }
+/// Whether motion shows at all: the list was drawn, and nobody asked for less of it.
+pub fn Rows.can_animate(r: Rows) -> bool { !r.is_motion_reduced && r.scroll.viewport_len > 0.0 }
+
+/// `set_layout` with rows that open and close, in order. The list keeps its place until they are done. `place` puts it
+/// elsewhere, in the same breath.
+pub fn Rows.set_layout_animated(
+    mut r: Rows, move heights: Heights, move expansions: Vec<RowExpansion>, place: Option<f32>, now: u64
+    to: u64 -> Option<u64>
+) {
+    r.remap_layout(move heights, to)
+    r.expansions = move expansions
+    if r.scroll.viewport_len <= 0.0 { return }
+    if place is .Some(y) {
+        r.scroll.hold_at(std.num.clamp(y, 0.0, std.num.max(0.0, r.current_height(now) - r.scroll.viewport_len)))
+    } else if r.expansions.is_empty() { r.clamp() }
+    // More rows may have come into one that opens.
+    if now > 0 { r.extend_to_new_end(now) }
+}
+/// Ends the expansions that have arrived.
+fn Rows.finish_expansions(mut r: Rows, now: u64) {
+    if r.expansions.is_empty() { return }
+    let at = r.offset(now, r.scroll.viewport_len)
+    r.expansions.retain { f => f.progress.is_active(now) }
+    if !r.expansions.is_empty() { return }
+    r.scroll.content_len = r.final_height()
+    if r.scroll.is_at_rest(now) { r.scroll.jump_to(at) } else { r.clamp() }
+}
+/// Before a person scrolls: the content ends where it looks like it.
+fn Rows.clamp_to_visible_end(mut r: Rows, now: u64) {
+    if r.expansions.is_empty() { return }
+    let at = r.offset(now, r.scroll.viewport_len)
+    r.scroll.content_len = r.current_height(now)
+    if r.scroll.is_at_rest(now) { r.scroll.jump_to(at) }
+}
+/// After it: what opens goes on to the new end of the window.
+fn Rows.extend_to_new_end(mut r: Rows, now: u64) {
+    for i in 0..r.expansions.len() {
+        let f = r.expansions[i]
+        if f.is_closing { continue }
+        let sight = r.scroll.viewport_len - r.top(f.first_row, now) + r.heights.height(f.first_row)
+        let to = std.num.min(r.heights.top(f.first_row + f.count) - r.heights.top(f.first_row), sight)
+        if to > f.progress.target() + 1.0 {
+            r.expansions[i].progress = r.expansion_track(f.progress.sample(now), to, now)
+        }
+    }
+}
+
+/// How tall everything is once it rests, and now.
+@budget(max_heap_allocs: 0)
+fn Rows.final_height(r: Rows) -> f32 { r.heights.total() + r.padding * 2.0 }
+@budget(max_heap_allocs: 0)
+fn Rows.current_height(r: Rows, now: u64) -> f32 {
+    if r.expansions.is_empty() { return r.final_height() }
+    r.each_run(now, { _ => }) + r.padding * 2.0
+}
+
+/// Calls `visit` with each run of the whole list as it looks now, from 0. Answers where the last one ends.
+fn Rows.each_run(r: Rows, now: u64, visit: VisibleRun -> ()) -> f32 {
+    let next: u64 = 0
+    r.each_run_between(mut next, 0, r.count(), 0.0, std.f32.INFINITY, now, visit)
+}
+/// Rows `from..to` with the expansions in them, from the `next` one on. Nothing shows from `limit` on. Answers where
+/// they end without that limit.
+priv fn Rows.each_run_between(
+    r: Rows, mut next: u64, from: u64, to: u64, y: f32, limit: f32, now: u64, visit: VisibleRun -> ()
+) -> f32 {
+    let row = from
+    let end = y
+    while next < r.expansions.len() && r.expansions[next].first_row <= to {
+        let f = r.expansions[next]
+        next += 1
+        end = r.visit_rows(row, f.first_row, end, limit, visit)
+        let open = ui.engine.on_pixels(std.num.max(f.progress.sample(now).x, 0.0))
+        if f.is_closing {
+            let run = VisibleRun { from: f.first_row, to: f.first_row, y: end, h: open, closing_key: .Some(f.key) }
+            visit_above(run, limit, visit)
+            end += open
+            row = f.first_row
+            continue
+        }
+        let own_limit = if f.progress.is_active(now) { end + open } else { std.f32.INFINITY }
+        let run_limit = std.num.min(limit, own_limit)
+        let bottom = if f.is_flat {
+            r.visit_rows(f.first_row, f.first_row + f.count, end, run_limit, visit, true)
+        } else {
+            r.each_run_between(mut next, f.first_row, f.first_row + f.count, end, run_limit, now, visit)
+        }
+        end = std.num.min(bottom, own_limit)
+        row = f.first_row + f.count
+    }
+    r.visit_rows(row, to, end, limit, visit)
+}
+priv fn Rows.visit_rows(
+    r: Rows, from: u64, to: u64, y: f32, limit: f32, visit: VisibleRun -> (), fades: bool = false
+) -> f32 {
+    if to <= from { return y }
+    let h = r.heights.top(to) - r.heights.top(from)
+    visit_above(VisibleRun { from, to, y, h, fades }, limit, visit)
+    y + h
+}
+/// The part of a run above `limit`, if there is one.
+priv fn visit_above(run: VisibleRun, limit: f32, visit: VisibleRun -> ()) {
+    if run.y < limit { visit(VisibleRun { h: std.num.min(run.h, limit - run.y), ..run }) }
+}
+
+/// The top of a row in the content as it looks now. A row that doesn't show yet is where its expansion ends.
+@budget(max_heap_allocs: 0)
+fn Rows.top_in_runs(r: Rows, row: u64, now: u64) -> f32 {
+    let found: Option<f32> = .None
+    let end = r.each_run(now) { p =>
+        if found is .None && row < p.to {
+            found = .Some(if row < p.from { p.y } else {
+                p.y + std.num.min(r.heights.top(row) - r.heights.top(p.from), p.h)
+            })
+        }
+    }
+    found ?? end
+}
+/// The row at `y` of the content as it looks now. What closes counts as the row that closes it.
+@budget(max_heap_allocs: 0)
+fn Rows.row_in_runs(r: Rows, y: f32, now: u64) -> Option<u64> {
+    if y < 0.0 { return .None }
+    let found: Option<u64> = .None
+    let _ = r.each_run(now) { p =>
+        if found is .None && y < p.bottom() {
+            found = .Some(if p.closing_key is .Some(_) { p.from.saturating_sub(1) } else {
+                std.num.clamp(r.heights.row_at(r.heights.top(p.from) + y - p.y), p.from, p.to - 1)
+            })
+        }
+    }
+    found
+}
+/// The next row that shows after this one, or how many there are.
+@budget(max_heap_allocs: 0)
+pub fn Rows.next_visible_row(r: Rows, row: u64, now: u64) -> u64 {
+    if r.expansions.is_empty() { return row + 1 }
+    let found: Option<u64> = .None
+    let _ = r.each_run(now) { p =>
+        let next = std.num.max(p.from, row + 1)
+        if found is .None && next < p.to && r.heights.top(next) - r.heights.top(p.from) < p.h { found = .Some(next) }
+    }
+    found ?? r.count()
+}
+/// What shows between `low` and `high` of the list's box, with `y` from the top of the box.
+pub fn Rows.visible_runs(r: Rows, low: f32, high: f32, offset: f32, now: u64) -> Vec<VisibleRun> {
+    let out: Vec<VisibleRun> = []
+    let _ = r.each_run(now) { p =>
+        let y = p.y + r.padding - offset
+        if y + p.h <= low || y >= high || p.h <= 0.0 { return }
+        if p.closing_key is .Some(_) {
+            out.push(VisibleRun { y, ..p })
+            return
+        }
+        let base = r.heights.top(p.from)
+        let from = std.num.clamp(r.heights.row_at(base + low - y), p.from, p.to - 1)
+        let end = std.num.clamp(r.heights.row_at(base + std.num.min(high - y, p.h - 0.01)) + 1, from + 1, p.to)
+        let top = r.heights.top(from) - base
+        let bottom = std.num.min(r.heights.top(end) - base, p.h)
+        out.push(VisibleRun { from, to: end, y: y + top, h: bottom - top, ..p })
+    }
+    out
+}

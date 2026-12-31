@@ -1,0 +1,223 @@
+/// Panes on a page: what a person sees while they move, and what the pointer and the keyboard do.
+namespace kit.dock.view_tests
+
+priv const W: f32 = 801.0
+priv const H: f32 = 401.0
+
+struct Page {
+    dock: kit.dock.State
+    outs: Vec<kit.dock.Out> = []
+    calm: bool = false
+    w: f32 = W
+    carry: kit.reorder.DragSession = kit.reorder.DragSession.new()
+}
+priv enum Msg { Dock(kit.dock.Msg), Carry(kit.reorder.DragMsg), Land(kit.dock.DropPosition) }
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let p = kit.Palette { reduce_motion: s.calm, ..kit.standard_palette(true) }
+        v.stack("page", ui.Box { h: .Fill }) { mut v =>
+            kit.dock.panes(
+                mut v, "dock", s.dock, kit.dock.DockStyle { w: s.w, h: H, takes_keys: true }, p,
+                { (move m) -> Msg => .Dock(m) }, { (id) -> str => "Pane ${id.n}" }
+            ) { mut v, move one =>
+                v.col("body", ui.Box { w: .Fixed(one.final_size.w), h: .Fixed(one.final_size.h) }) { mut v =>
+                    v.col("head", ui.Box { w: .Fill }) { mut v =>
+                        kit.dock.header(mut v, p) { mut v => v.label("Title ${one.pane.n}") }
+                    }
+                    let head = v.scope_id().child("head")
+                    s.dock.make_draggable(mut v, head, one.pane, s.carry, .Dock(.Press(one.pane))) { move m =>
+                        .Carry(move m)
+                    }
+                }
+            }
+            let look = kit.dock.DockStyle { w: s.w, h: H, takes_keys: true }
+            s.dock.draw_drop_preview(mut v, "dock", s.carry, look, p) { move to => .Land(to) }
+        }
+        s.carry.on_drop_outside(mut v, .Carry(.Cancel)) { move m => .Carry(move m) }
+    }
+    fn on(mut s: Page, msg: Msg, mut c: ui.Cmds<Msg>) {
+        let out = match msg.clone() {
+            .Dock(m) => s.dock.on(m, mut c)
+            .Land(to) => s.dock.drop_pane(mut s.carry, to, mut c)
+            .Carry(m) => {
+                s.carry.on(move m, mut c)
+                Option<kit.dock.Out>.None
+            }
+        }
+        if out is .Some(out) { s.outs.push(out) }
+    }
+}
+
+priv fn desk(calm: bool = false) -> kit.testing.TestWindow<Page, Msg> {
+    let tree = kit.dock.Tree.new(kit.dock.MIN_PANE_SIZE)
+    kit.testing.TestWindow.open(900.0, 500.0, Page { dock: kit.dock.State.new(move tree), calm })
+}
+priv fn at(d: kit.testing.TestWindow<Page, Msg>, n: u64) -> ui.Rect {
+    let id = ui.key("page").child("dock").child("pane-$n").child("box")
+    d.scene.rect_of(id) ?? ui.Rect.zero()
+}
+priv fn grip(d: kit.testing.TestWindow<Page, Msg>) -> ui.Rect { d.rect_of("Resize columns") }
+priv const CMD: ui.Mods = ui.Mods { cmd: true }
+priv const FOCUS: ui.Mods = ui.Mods { cmd: true, opt: true }
+
+test "a new pane grows beside the old one, and the two touch on every frame" {
+    let d = desk()
+    d.click_at(400.0, 200.0)
+    d.send_input(.Key { key: .Char { ch: 'd' }, mods: CMD })
+    let last = 0.0f32
+    for _ in 0..40 {
+        let (a, b) = (at(d, 1), at(d, 2))
+        assert (b.x - a.right() - 1.0).abs() < 0.51 && (b.right() - W).abs() < 1.01 && b.w >= last - 0.01
+        last = b.w
+        d.draw_frames(1)
+    }
+    assert at(d, 1).w == 400.0 && at(d, 2).w == 400.0
+    assert d.page.dock.focused().n == 2 && d.focused_name().contains("Pane 2")
+    assert d.page.outs.contains(.Opened(kit.dock.PaneId { n: 2 }))
+}
+
+test "a pane that closes while it opens turns around without a jump" {
+    let d = desk()
+    d.send_msg(.Dock(.Command(.Split(.Right))))
+    d.draw_frames(6)
+    let was = at(d, 1)
+    d.send_msg(.Dock(.Command(.Close)))
+    assert (at(d, 1).w - was.w).abs() < 30.0 && at(d, 1).w < W - 5.0
+    d.draw_frames(60)
+    assert at(d, 1).w == W && d.page.dock.focused().n == 1
+}
+
+test "with less motion everything is in its place at once" {
+    let d = desk(true)
+    d.send_msg(.Dock(.Command(.Split(.Bottom))))
+    d.draw_frames(1)
+    assert at(d, 1).h == 200.0 && at(d, 2).y == 201.0
+}
+
+test "a divider follows the pointer from a few points beside it, and a double-click resets it" {
+    let d = desk()
+    d.send_msg(.Dock(.Command(.Split(.Right))))
+    d.draw_frames(60)
+    let r = grip(d)
+    assert r.w >= 8.0
+    let (x, y) = (r.x + 1.5, 200.0f32)
+    d.send_input(.Down { x, y })
+    d.send_input(.Move { x: x + 100.0, y })
+    d.draw_frames(1)
+    assert at(d, 1).w == 500.0
+    d.send_input(.Move { x: x + 900.0, y })
+    d.draw_frames(1)
+    assert at(d, 2).w == kit.dock.MIN_PANE_SIZE.w
+    d.send_input(.Up { x: x + 900.0, y })
+    d.draw_frames(60)
+    let r = grip(d)
+    d.click_at(r.x + 4.0, y)
+    d.click_at(r.x + 4.0, y)
+    d.draw_frames(60)
+    assert at(d, 1).w == 400.0
+}
+
+test "the arrow keys move a divider that has the keyboard" {
+    let d = desk()
+    d.send_msg(.Dock(.Command(.Split(.Right))))
+    d.draw_frames(60)
+    assert d.tab_to("Resize columns")
+    d.key(.Right)
+    d.key(.Left, ui.Mods { shift: true })
+    d.draw_frames(60)
+    assert at(d, 1).w == 360.0
+    d.key(.Home)
+    d.draw_frames(60)
+    assert at(d, 1).w == kit.dock.MIN_PANE_SIZE.w
+    d.key(.Enter)
+    d.draw_frames(60)
+    assert at(d, 1).w == 400.0
+}
+
+test "a pane can be selected with the pointer and with keys, and covers the others when zoomed" {
+    let d = desk()
+    d.send_msg(.Dock(.Command(.Split(.Right))))
+    d.draw_frames(60)
+    d.click_at(100.0, 200.0)
+    assert d.page.dock.focused().n == 1
+    d.key(.Right, FOCUS)
+    assert d.page.dock.focused().n == 2
+    d.key(.Enter, ui.Mods { cmd: true, shift: true })
+    d.draw_frames(60)
+    assert at(d, 2).w == W && !d.shows("Pane 1")
+    d.key(.Left, FOCUS)
+    d.draw_frames(60)
+    assert at(d, 1).w == 400.0 && d.page.dock.focused().n == 1
+    d.key(.Right, ui.Mods { cmd: true, ctrl: true })
+    d.draw_frames(60)
+    assert at(d, 1).w == 410.0
+}
+
+test "a larger window moves the panes at once" {
+    let d = desk()
+    d.send_msg(.Dock(.Command(.Split(.Right))))
+    d.draw_frames(60)
+    d.page.w = 601.0
+    d.redraw()
+    assert at(d, 1).w == 300.0 && at(d, 2).right() == 601.0
+}
+
+test "a divider that goes away while it is dragged ends the drag" {
+    for act in [kit.dock.PaneCommand.Close, .Zoom] {
+        let d = desk()
+        d.send_msg(.Dock(.Command(.Split(.Right))))
+        d.draw_frames(60)
+        let x = grip(d).x + 4.0
+        d.send_input(.Down { x, y: 200.0 })
+        d.send_input(.Move { x: x + 50.0, y: 200.0 })
+        d.send_msg(.Dock(.Command(act)))
+        d.draw_frames(60)
+        d.send_input(.Up { x: x + 50.0, y: 200.0 })
+        d.send_msg(.Dock(.Command(if act is .Zoom { .Zoom } else { .Split(.Right) })))
+        d.draw_frames(60)
+        let was = at(d, 1).w
+        let x = grip(d).x + 4.0
+        d.send_input(.Move { x, y: 200.0 })
+        d.send_input(.Move { x: x + 3.0, y: 200.0 })
+        d.draw_frames(60)
+        assert at(d, 1).w == was
+        // It can be taken again.
+        d.send_input(.Down { x, y: 200.0 })
+        d.send_input(.Move { x: x - 40.0, y: 200.0 })
+        d.draw_frames(1)
+        assert at(d, 1).w == was - 40.0
+        d.send_input(.Up { x: x - 40.0, y: 200.0 })
+    }
+}
+
+/// Drags the pane at the top left by its header.
+priv fn pull(mut d: kit.testing.TestWindow<Page, Msg>, x: f32, y: f32) {
+    d.send_input(.Down { x: 200.0, y: 14.0 })
+    d.send_input(.Move { x: 210.0, y: 14.0 })
+    d.draw_frames(2)
+    d.send_input(.Move { x, y })
+    d.draw_frames(2)
+    d.send_input(.Up { x, y })
+    d.draw_frames(60)
+}
+
+test "a pane is dragged by its header, to trade places or to an edge" {
+    let d = desk()
+    d.send_msg(.Dock(.Command(.Split(.Right))))
+    d.draw_frames(60)
+    pull(mut d, 600.0, 200.0)
+    assert at(d, 2).x == 0.0 && at(d, 1).x == 401.0 && d.page.dock.focused().n == 1
+    pull(mut d, 600.0, 380.0)
+    assert at(d, 2).y == 201.0 && at(d, 1).y == 0.0 && at(d, 1).w == W
+    // A press alone still selects the pane.
+    d.click_at(200.0, 14.0)
+    assert d.page.dock.focused().n == 1 && d.page.carry.item() is .None
+}
+
+test "the line between two panes has the cursor of a divider" {
+    let d = desk(true)
+    d.send_msg(.Dock(.Command(.Split(.Right))))
+    d.draw_frames(30)
+    assert d.cursor_over("Resize columns") is .ResizeEW && d.cursor_at(100.0, 200.0) is .Default
+}

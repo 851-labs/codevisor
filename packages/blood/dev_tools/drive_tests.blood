@@ -1,0 +1,224 @@
+/// A small app without a window and its real socket. The client is on the app's thread and lets it take its turns
+/// while it waits for an answer.
+namespace dev_tools.drive_tests
+
+@derive(Copy, Eq) enum WindowId { Main }
+@derive(Copy) enum Msg { Save, Typed, Ask, Delete, Shut }
+struct App {
+    tools: dev_tools.tools.DevTools
+    saves: u64 = 0
+    keys: u64 = 0
+    deleted: bool = false
+    open: bool = true
+}
+
+fn windows(s: App, mut sh: ui.app.Shell<WindowId, Msg>) {
+    if !s.open { return }
+    let size = ui.Size { w: 300.0, h: 300.0 }
+    sh.window(.Main, "Test", ui.app.WindowSpec { size, least: size, kind: "Test" }, .Shut)
+}
+fn draw(_id: WindowId, s: App, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { h: .Fill }) { mut v =>
+        v.button_box("one", "Save", .Fixed(100.0), .Fixed(40.0), ui.StyleId.none(), .Save)
+        v.button_box("two", "Save", .Fixed(100.0), .Fixed(40.0), ui.StyleId.none(), .Save)
+        v.button_box("ask", "Delete", .Fixed(100.0), .Fixed(40.0), ui.StyleId.none(), .Ask)
+        v.field("name", "Name", "", ui.FieldSpec {}, { (move _t: str) -> Msg => .Typed })
+        v.label("${s.saves} saves, ${s.keys} keys${if s.deleted { ", deleted" } else { "" }}")
+    }
+}
+fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Save => s.saves += 1
+        .Typed => s.keys += 1
+        .Ask => {
+            let a = ui.Alert.new<Msg>("Delete it?", "")
+            a.button("Delete", .Destructive, .Delete)
+            a.cancel("Cancel")
+            cmds.alert(move a)
+        }
+        .Delete => s.deleted = true
+        .Shut => s.open = false
+    }
+    move cmds
+}
+
+/// Under a name of its own, because another checkout can run the same tests.
+fn start(kind: str) -> App needs { ui.PrivateBoard, ui.ProbeHost, dev_tools.drive.Socket, std.sys.Stdio } {
+    let s = App { tools: dev_tools.tools.DevTools.new() }
+    s.tools.headless.is_on = true
+    s.tools.drive_name = "$kind-${std.perf.now_ns() % 1_000_000_000}"
+    if s.tools.open_headless(FOLDER) is .Some(why) { std.sys.Stdio.eprintln(why); assert false }
+    s
+}
+/// The folder for a test has a path that is too long for a socket.
+const FOLDER: str = "/tmp"
+/// A new client, as the plain number of its socket. The end of the test closes it.
+fn client(name: str) -> i32 needs { std.os.Libc } {
+    match try std.os.unix_connect("$FOLDER/miso-drive/$name.sock") {
+        .Ok(fd) => std.os.into_raw(move fd)
+        .Err(_) => -1
+    }
+}
+/// Gives whether all of it went out. The app has to read before a socket takes more.
+fn print_error(raw: i32, text: str) -> bool needs { std.os.Libc } {
+    let fd = std.os.from_raw(raw)
+    let sent = try std.os.send_all(fd, std.bytes.of_str(text))
+    let _ = std.os.into_raw(move fd)
+    sent is .Ok(_)
+}
+/// Adds what came in. Gives whether the answer is whole, or the line was closed.
+fn hear(raw: i32, mut got: str) -> bool needs { std.os.Libc } {
+    let fd = std.os.from_raw(raw)
+    let part = std.buf.filled<u8>(16384, 0)
+    let n = try {
+        std.os.set_nonblocking(fd)?
+        let into: [u8] = std.buf.slice_u8_mut(mut part, 0, 16384)
+        std.os.recv(fd, mut into)?
+    }
+    let _ = std.os.into_raw(move fd)
+    let .Ok(n) = n else { return false }
+    got.push(std.text.from_utf8_lossy(std.buf.slice_u8(part, 0, n)))
+    n == 0 || got.ends_with("\n")
+}
+
+/// Each request with a part of its answer.
+const SESSION: [(str, str); 28] = [
+    ("wait", "{\"ok\": true, \"text\": \"\"}\n")
+    ("tree", "window main 300x300\\n#1 button \\\"Save\\\"")
+    ("do type ab", "nothing has the keyboard")
+    // Of two with one name, a number says which one.
+    ("do press Save", "\"text\": \"pressed #1, the first \\\"Save\\\"; the others are #2\"")
+    ("do press #2", "{\"ok\": true, \"text\": \"\"}")
+    ("tree json", "\"name\": \"2 saves, 0 keys\"")
+    ("do press Name", "\"ok\": true")
+    ("do type ab", "\"ok\": true")
+    ("tree", "2 saves, 2 keys")
+    ("do press Safe", "but there is \\\"Save\\\"")
+    ("do pick 1", "no menu or dialog is open")
+    ("do press Delete", "\"ok\": true")
+    ("tree", "alert \\\"Delete it?\\\", waits for `pick N`")
+    ("do press Save", "a dialog is open")
+    ("do pick 3", "there is no 3 to pick")
+    ("do choose /tmp", "no file dialog")
+    ("do pick 1", "\"ok\": true")
+    ("tree", "2 saves, 2 keys, deleted")
+    ("do dance", "makes no sense")
+    ("", "a request is wait")
+    ("tree fast", "json or full")
+    ("shot a.png", "the whole path")
+    ("shot /tmp/miso-drive/NAME.png", "\"ok\": true")
+    ("film /tmp/miso-drive/NAME.png", "a film needs the whole path of its .mp4 file")
+    ("cut 0", "no film is running")
+    ("film /tmp/miso-drive/NAME-film.mp4", "\"ok\": true")
+    ("do press #2", "\"ok\": true")
+    ("cut 0.2", "frames drawn; the sheet has those at 0.00 ")
+]
+
+@tag("live") test "a client reads the tree, presses, types, answers a dialog, takes a picture and stops the app" {
+    provide {
+        std.sys.Host, std.os.Libc, ui.WindowHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.drive.Socket
+        dev_tools.film.Encoder
+    } {
+        let s = start("session")
+        defer dev_tools.tools.close_headless()
+        let r = ui.app.Runner.headless<WindowId, Msg>(.Scale1x)
+        let fd = client(s.tools.drive_name)
+        for (request, expected) in SESSION {
+            let line = std.text.replace(request, "NAME", s.tools.drive_name)
+            assert print_error(fd, "$line\n")
+            let got = ""
+            for _ in 0..4000 {
+                if hear(fd, mut got) { break }
+                assert r.next(mut s, windows, draw, on, { (mut s, _id, mut sh, mut w, move t) -> (bool, u64) =>
+                    dev_tools.tools.run_after_turn(mut s.tools, mut sh, mut w, t)
+                })
+            }
+            if !got.contains(expected) { assert "$request: $got" == expected }
+        }
+        let path = "$FOLDER/miso-drive/${s.tools.drive_name}.png"
+        assert dev_tools.png.decode(std.sys.Fs.read(path)?)?.w == 300
+        std.sys.Fs.remove(path)?
+        let film = "$FOLDER/miso-drive/${s.tools.drive_name}-film"
+        assert std.text.from_utf8_lossy(std.sys.Fs.read("$film.mp4")?).contains("ftyp")
+        assert dev_tools.png.decode(std.sys.Fs.read("$film.png")?)?.w > 300
+        std.sys.Fs.remove("$film.mp4")?
+        std.sys.Fs.remove("$film.png")?
+
+        assert print_error(fd, "stop\n")
+        let ended = false
+        for _ in 0..200 {
+            ended = !r.next(mut s, windows, draw, on, { (mut s, _id, mut sh, mut w, move t) -> (bool, u64) =>
+                dev_tools.tools.run_after_turn(mut s.tools, mut sh, mut w, t)
+            })
+            if ended { break }
+        }
+        let got = ""
+        assert ended && hear(fd, mut got) && got.contains("true")
+        r.close()
+    }
+}
+
+@tag("live") test "half a line, a line without an end and clients that leave don't disturb the app" {
+    provide {
+        std.sys.Host, std.os.Libc, ui.WindowHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.drive.Socket
+        dev_tools.film.Encoder
+    } {
+        let s = start("faults")
+        defer dev_tools.tools.close_headless()
+        let r = ui.app.Runner.headless<WindowId, Msg>(.Scale1x)
+        let half = client(s.tools.drive_name)
+        assert print_error(half, "tr")
+        // They ask and go before their answers.
+        for _ in 0..3 {
+            let gone = client(s.tools.drive_name)
+            assert print_error(gone, "tree\nwait\n")
+            std.os.close(std.os.from_raw(gone))?
+        }
+        // The length of a line that the app takes, without its end.
+        let huge = client(s.tools.drive_name)
+        let fine = client(s.tools.drive_name)
+        let much = "do type "
+        for _ in 0..16382 { much.push("long") }
+        let sent: u64 = 0
+        let (first, second, third) = ("", "", "")
+        for turn in 0..4000 {
+            if sent < much.len {
+                let end = std.num.min<u64>(sent + 1024, much.len)
+                if print_error(huge, much[sent..end]) { sent = end }
+            }
+            if turn == 100 { assert print_error(half, "ee\n") }
+            if turn == 200 { assert print_error(fine, "wait\n") }
+            let _ = hear(half, mut first)
+            let _ = hear(huge, mut second)
+            let _ = hear(fine, mut third)
+            if first.ends_with("\n") && second.ends_with("\n") && third.ends_with("\n") { break }
+            assert r.next(mut s, windows, draw, on, { (mut s, _id, mut sh, mut w, move t) -> (bool, u64) =>
+                dev_tools.tools.run_after_turn(mut s.tools, mut sh, mut w, t)
+            })
+        }
+        assert first.contains("window main") && second.contains("64 KB at most") && third.contains("\"ok\": true")
+        r.close()
+    }
+}
+
+@tag("live") test "a socket that somebody left behind is not in the way, and a second one is refused" {
+    provide { std.sys.Host, std.os.Libc, ui.PrivateBoard, ui.ProbeHost, dev_tools.drive.Socket } {
+        let s = start("stale")
+        dev_tools.tools.close_headless()
+        let socket = "$FOLDER/miso-drive/${s.tools.drive_name}.sock"
+        assert !(std.sys.Fs.exists(socket)?)
+        // As after a crash.
+        std.sys.Fs.write(socket, b"old")?
+        assert s.tools.open_headless(FOLDER) is .None
+        let fd = client(s.tools.drive_name)
+        assert print_error(fd, "wait\n")
+        std.os.close(std.os.from_raw(fd))?
+        assert s.tools.open_headless(FOLDER) is .Some(_)
+        dev_tools.tools.close_headless()
+
+        let deep = FOLDER
+        for _ in 0..12 { deep.push("/a-long-name") }
+        assert s.tools.open_headless(deep) is .Some(why) && why.contains("can't be as long")
+        assert dev_tools.drive.is_name("code-1") && !dev_tools.drive.is_name("../x") && !dev_tools.drive.is_name("-n")
+    }
+}

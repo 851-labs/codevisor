@@ -1,0 +1,70 @@
+/// Shortening a failure, tried on a machine that is broken on purpose, in two ways.
+namespace random_tests
+
+priv const ALL: str = "abcdef"
+
+/// Two steps are enough for `pair`: an a after an a. `three` takes one more: a c after two times b.
+/// A search for smaller numbers makes an a of every b, so it gets from `three` to `pair` if it may.
+priv fn buggy_trial(mut t: std.Tape) -> str {
+    let did = ""
+    run_steps(mut t, 40) { mut t =>
+        let i = t.pick(ALL.len())
+        did.push(ALL[i..i + 1])
+        t.show("did", ALL[i..i + 1])
+        if did.split("a").len() > 2 && did.ends_with("a") { return "pair: after ${did.len()}" }
+        if did.split("b").len() > 2 && did.ends_with("c") { return "three: after ${did.len()}" }
+        ""
+    }
+}
+priv fn report_for(seed: u64, replay: str, tries: u64) -> str {
+    run_trials(Options { name: "broken", seed, trials: 50, max_shrink_runs: tries }, replay) { mut t =>
+        buggy_trial(mut t)
+    }
+}
+priv fn token_in(story: str) -> str { story[story.find("bt1_") ?? story.len()..story.len()].clone() }
+
+test "each failure gets as short as it can be, and doesn't turn into the other one" {
+    let (pairs, threes): (u64, u64) = (0, 0)
+    for seed in 1..60 {
+        let story = report_for(seed, "", 1500)
+        if story.starts_with("broken: pair: after 2\n    did: a\n    did: a\n    seed $seed, with 3 of ") { pairs += 1 }
+        if story.starts_with("broken: three: after 3\n    did: b\n    did: b\n    did: c\n    seed $seed, with 4 of ") {
+            threes += 1
+        }
+    }
+    assert pairs + threes == 59 && pairs > 5 && threes > 5
+}
+test "a token brings back the same steps, and only in the test that it is of" {
+    let story = report_for(1, "", 1500)
+    let token = token_in(story)
+    let again = report_for(999, token, 1500)
+    assert token_in(again) == token
+    assert again[0..again.find("MISO") ?? 0] == story[0..story.find("seed") ?? 0]
+    assert token_for("broken", token) == token && token_for("another", token) == ""
+    assert token_for("broken", "") == ""
+    let named = token_in(run_trials(Options { name: "two words", seed: 1, trials: 1 }, "") { mut _t => "always" })
+    assert !named.contains(" ") && token_for("two words", named) == named
+    let damaged = token_for("another", "bt1_nonsense")
+    assert report_for(1, damaged, 1500).contains("nothing was tried")
+}
+test "the search for a shorter one ends after as many tries as it may have" {
+    let runs: u64 = 0
+    let story = run_trials(Options { name: "broken", seed: 1, trials: 1, max_shrink_runs: 7 }, "") { mut t =>
+        runs += 1
+        for _ in 0..200 { let _ = t.pick(1000) }
+        "always"
+    }
+    // The first, those that look for a shorter one, and the last, which takes the notes.
+    assert runs <= 9 && story.contains("maybe fewer would do")
+}
+test "the same seed takes the same steps, with or without a mark around each" {
+    let (a, b): (Vec<u64>, Vec<u64>) = ([], [])
+    let first = std.tape.fresh(5)
+    let _ = run_steps(mut first, 30) { mut t =>
+        a.push(t.pick(100))
+        ""
+    }
+    let second = std.tape.fresh(5)
+    for _ in 0..second.pick(30) { b.push(second.pick(100)) }
+    assert a == b && !a.is_empty()
+}

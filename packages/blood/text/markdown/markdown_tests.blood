@@ -1,0 +1,191 @@
+namespace text
+
+/// The text of a range. It walks from the start.
+fn MarkdownDocument.substring(d: MarkdownDocument, range: Range) -> str {
+    let bytes: [u8] = d.text
+    let start = utf8_offset(bytes, range.start)
+    d.text[start..start + utf8_offset(bytes[start..], range.length)].clone()
+}
+/// The byte that starts UTF-16 unit `unit`.
+priv fn utf8_offset(bytes: [u8], unit: u64) -> u64 {
+    let units: u64 = 0
+    for i in 0..bytes.len() {
+        if bytes[i] & 0xc0 == 0x80 { continue }
+        if units >= unit { return i }
+        units += if bytes[i] >= 0xf0 { 2 } else { 1 }
+    }
+    bytes.len()
+}
+
+priv fn lines(d: MarkdownDocument) -> Vec<str> { substrings(d, [b.range for b in d.blocks]) }
+priv fn styled(d: MarkdownDocument) -> Vec<str> { substrings(d, [s.range for s in d.inlines]) }
+priv fn substrings(d: MarkdownDocument, ranges: Vec<Range>) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in ranges { out.push(d.substring(r)) }
+    out
+}
+priv fn kinds(d: MarkdownDocument) -> Vec<InlineKind> { [s.kind.clone() for s in d.inlines] }
+priv fn image(source: str) -> InlineKind { .Image { source: source.clone() } }
+priv fn link(destination: str) -> InlineKind { .Link { destination: destination.clone() } }
+
+test "a mixed reply" {
+    let d = MarkdownDocument.parse(
+        "## Changes\n\nFirst **bold** and *italic*, ~~old~~ and `new`.\nNext line\\\nHard break.\n\n---\n\n> A quote\n>\n> > Nested"
+    )
+    assert lines(d) == [
+        "Changes", "First bold and italic, old and new. Next line\nHard break.", "", "A quote", "Nested",
+    ]
+    assert d.blocks[0].kind == BlockKind.Heading { level: 2 }
+    assert d.blocks[1].kind == BlockKind.Paragraph
+    assert d.blocks[2].kind == BlockKind.ThematicBreak
+    assert [b.quote_depth for b in d.blocks] == [0, 0, 0, 1, 2]
+    assert kinds(d) == [InlineKind.Strong, InlineKind.Emphasis, InlineKind.Strikethrough, InlineKind.Code]
+    assert styled(d) == ["bold", "italic", "old", "new"]
+}
+
+test "ranges count UTF-16 units" {
+    let d = MarkdownDocument.parse("👩🏾‍💻\n===\n\n🇳🇿 **e\u{301} *💡*** [文](https://example.com/?a=1&amp;b=2)")
+    assert d.text == "👩🏾‍💻\n🇳🇿 e\u{301} 💡 文"
+    assert [b.range for b in d.blocks] == [Range { start: 0, length: 7 }, Range { start: 8, length: 12 }]
+    assert [s.range for s in d.inlines] == [
+        Range { start: 13, length: 5 }, Range { start: 16, length: 2 }, Range { start: 19, length: 1 },
+    ]
+    assert kinds(d) == [InlineKind.Strong, InlineKind.Emphasis, link("https://example.com/?a=1&b=2")]
+    assert styled(d) == ["e\u{301} 💡", "💡", "文"]
+}
+
+test "nested, tight and loose lists" {
+    let d = MarkdownDocument.parse(
+        "> 3) **Start**\n>    - [x] ship 🚢\n>    - [ ] review\n> 4) finish\n\n- first\n\n  second paragraph\n\n- third"
+    )
+    assert lines(d) == ["Start", "ship 🚢", "review", "finish", "first", "second paragraph", "third"]
+    assert [b.list_depth for b in d.blocks] == [1, 2, 2, 1, 1, 1, 1]
+    assert [b.quote_depth for b in d.blocks] == [1, 1, 1, 1, 0, 0, 0]
+    assert [b.marker() for b in d.blocks] == ["3)", "☑", "☐", "4)", "•", "", "•"]
+    assert d.blocks[0].list_marker == ListMarker.Number("3)") && d.blocks[1].list_marker == ListMarker.Bullet
+    assert d.blocks[0].task_checked.is_none() && d.blocks[3].task_checked.is_none()
+    assert d.blocks[1].task_checked == .Some(true) && d.blocks[2].task_checked == .Some(false)
+}
+
+test "empty list items keep their marker" {
+    let d = MarkdownDocument.parse("\n- \n- - end")
+    assert lines(d) == ["", "", "end"]
+    assert [b.marker() for b in d.blocks] == ["•", "•", "•"]
+}
+
+test "table cells use offsets into the whole text" {
+    let d = MarkdownDocument.parse(
+        "Intro 🐯\n\n| Kind | A | B | C |\n| --- | :--- | :---: | ---: |\n| x | **🐘** | | z |"
+    )
+    assert lines(d) == ["Intro 🐯", "Kind\tA\tB\tC", "x\t🐘\t\tz"]
+    let .TableRow { header, cells } = d.blocks[2].kind else { fail std.NotFound {} }
+    assert !header
+    assert [c.alignment for c in cells] == [
+        CellAlignment.Unspecified, CellAlignment.Left, CellAlignment.Center, CellAlignment.Right,
+    ]
+    assert [d.substring(c.range) for c in cells] == ["x", "🐘", "", "z"]
+    assert d.inlines[0].range == cells[1].range
+    let .TableRow { header: first, cells: titles } = d.blocks[1].kind else { fail std.NotFound {} }
+    assert first
+    assert [d.substring(c.range) for c in titles] == ["Kind", "A", "B", "C"]
+}
+
+test "code keeps its whitespace and info string" {
+    let d = MarkdownDocument.parse(
+        "```swift title=\"🐣\"\nlet a = \"**bold**\"\n  run()\n\n```\n~~~python\nprint(42)\n~~~\n\n    indented"
+    )
+    assert lines(d) == ["let a = \"**bold**\"\n  run()\n", "print(42)", "indented"]
+    assert d.blocks[0].kind == BlockKind.Code { language: "swift", info: "swift title=\"🐣\"" }
+    assert d.blocks[1].kind == BlockKind.Code { language: "python", info: "python" }
+    assert d.blocks[2].kind == BlockKind.Code { language: "", info: "" }
+    assert d.inlines.is_empty()
+    assert MarkdownDocument.parse("```sh\tlogin\nls").blocks[0].kind == BlockKind.Code {
+        language: "sh", info: "sh\tlogin"
+    }
+}
+
+test "an unfinished reply" {
+    let source = "Before\n\n```swift\n"
+    assert lines(MarkdownDocument.parse(source)) == ["Before", ""]
+    source.push("let 🎲 = ")
+    let partial = MarkdownDocument.parse(source)
+    assert lines(partial) == ["Before", "let 🎲 = "]
+    source.push("42\r\n```\n\n**Done")
+    assert lines(MarkdownDocument.parse(source)) == ["Before", "let 🎲 = 42", "**Done"]
+    source.push("**")
+    let finished = MarkdownDocument.parse(source)
+    assert lines(finished) == ["Before", "let 🎲 = 42", "Done"]
+    assert kinds(finished) == [InlineKind.Strong]
+    assert partial.blocks[0] == finished.blocks[0]
+}
+
+test "HTML stays text, images show their description and entities are decoded" {
+    let d = MarkdownDocument.parse("<b>raw</b> ![alt](https://example.org/a) &lt; &#x1F680; &amp; &unknown; a\0b")
+    assert d.text == "<b>raw</b> alt < 🚀 & &unknown; a\u{fffd}b"
+    assert kinds(d) == [image("https://example.org/a")] && styled(d) == ["alt"]
+    assert d.blocks[0].range.length == utf16_length(d.text)
+    assert lines(
+        MarkdownDocument.parse("<em>Plain text</em>\nnext\n\n<div>\nblock")
+    ) == ["<em>Plain text</em> next", "<div> block"]
+}
+
+test "a later reference definition updates earlier links" {
+    let reply = "[**Read** ![*alt*](image)][id]"
+    assert kinds(MarkdownDocument.parse(reply)) == [InlineKind.Strong, image("image"), InlineKind.Emphasis]
+    let resolved = MarkdownDocument.parse("$reply\n\n[id]: /help")
+    assert resolved.text == "Read alt"
+    assert kinds(resolved) == [link("/help"), InlineKind.Strong, image("image"), InlineKind.Emphasis]
+    assert styled(resolved) == ["Read alt", "Read", "alt", "alt"]
+}
+
+test "automatic links" {
+    let d = MarkdownDocument.parse("https://example.org/river, www.example.org and <a@example.org>")
+    assert kinds(d) == [link("https://example.org/river"), link("http://www.example.org"), link("mailto:a@example.org")]
+}
+
+test "partial input keeps blocks in order and spans in bounds" {
+    let cases = [
+        "", " \n  ", "[]()", "[broken](\0", "###", "**unclosed `\r\n> ~~x", "\u{301}**👨‍👩‍👧‍👦**",
+        "\n- \n- - end", "~~\n~~~~~\r\n\r\n", "[a][x]\n\n[x]: /ok", "🐶\n\n|a|b|\n|-|-|\n||🐶|",
+        "```\n\0abc\r\ndef\n```", "&#0; &#xD800; &#xFFFFFF; &lt; \u{202e}a",
+    ]
+    for input in cases {
+        for cut in 0..=input.len() {
+            if input.is_char_boundary(cut) { check_bounds(input[0..cut]) }
+        }
+        check_bounds(input)
+    }
+}
+priv fn check_bounds(source: str) {
+    let d = MarkdownDocument.parse(source)
+    let count = utf16_length(d.text)
+    let next: u64 = 0
+    for b in d.blocks {
+        assert b.range.start == next
+        assert b.range.end() <= count
+        next = b.range.end() + 1
+    }
+    for s in d.inlines { assert s.range.end() <= count }
+    // Nothing of the text is outside of the blocks.
+    assert if d.blocks.is_empty() { count == 0 } else { next == count + 1 }
+}
+
+test "the shared prefix stops before changed formatting" {
+    let lead = "**α🌳**\n\n"
+    let original = MarkdownDocument.parse("$lead[guide][ref]\n\n[ref]: https://example.org/a")
+    for change in ["guide", "**guide**", "[guide][ref]\n\n[ref]: https://example.org/b", "## guide"] {
+        let revised = MarkdownDocument.parse("$lead$change")
+        assert revised.text == original.text
+        assert revised.shared_prefix(original) == SharedPrefix { blocks: 1, spans: 1 }
+        assert original.shared_prefix(revised).blocks == 1
+    }
+    let longer = MarkdownDocument.parse("$lead[guide][ref]\n\n~~~swift\nlet n = 1\n~~~\n\n[ref]: https://example.org/a")
+    assert longer.shared_prefix(original) == SharedPrefix { blocks: 2, spans: 2 }
+}
+
+test "the shared prefix compares exact characters" {
+    for pair in [("Å", "\u{212B}"), ("[name](document:Å)", "[name](document:\u{212B})"), ("~~~Å\nx\n~~~", "~~~\u{212B}\nx\n~~~")] {
+        assert MarkdownDocument.parse(pair.0).shared_prefix(MarkdownDocument.parse(pair.1)).blocks == 0
+    }
+    assert MarkdownDocument.parse("🌅\n\nβ").shared_prefix(MarkdownDocument.parse("🌅\n\nα")).blocks == 1
+}

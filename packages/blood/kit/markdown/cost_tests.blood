@@ -1,0 +1,48 @@
+/// What it costs to read a reply again, as each part of it that comes in does.
+namespace kit.markdown
+
+@tag("live") test "a reply that is twice as long takes twice as long" {
+    let grew = kit.testing.growth_factor(500) { n =>
+        let words = std.text.repeat("Some **bold** text and `code` with a few more words in it.\n\n", n)
+        let from = std.perf.now_ns()
+        assert Doc.from_markdown(words).blocks.len() == n
+        std.perf.now_ns() - from
+    }
+    assert grew < kit.testing.MAX_LINEAR_GROWTH
+}
+
+/// How much longer a reply of one line takes that has eight times as many of `part`.
+priv fn growth_of(before: str, part: str, after: str) -> u64 {
+    kit.testing.growth_factor(500) { n =>
+        let words = "$before${std.text.repeat(part, n)}$after"
+        let from = std.perf.now_ns()
+        let _ = Doc.from_markdown(words)
+        std.perf.now_ns() - from
+    }
+}
+@tag("live") test "a paragraph with many styles, links or notes takes as long as it is" {
+    let note = "\n\n[^a]: b"
+    let grew = [
+        growth_of("", "[one](https://a.example) ", ""), growth_of("", "`one` ", ""), growth_of("", "**one *two*** ", "")
+        growth_of("**all ", "`one` ", "**"), growth_of("", "[^", note), growth_of("", "x[^a] ", note), growth_of("", "`` ` ", note)
+    ]
+    assert grew.all({ g => g < kit.testing.MAX_LINEAR_GROWTH })
+}
+@tag("live") test "many notes take as long as there are notes" {
+    let grew = kit.testing.growth_factor(600) { n =>
+        let names = std.text.join(["x[^$i]" for i in 0..n], "\n\n")
+        let notes = std.text.join(["[^$i]: note" for i in 0..n], "\n\n")
+        let from = std.perf.now_ns()
+        assert (extract_notes("$names\n\n$notes") ?? ExtractedNotes { text: "", notes: [] }).notes.len() == n
+        std.perf.now_ns() - from
+    }
+    assert grew < kit.testing.MAX_LINEAR_GROWTH
+}
+
+test "an image is found wherever it is in a reply" {
+    let line = "[a](b) **c**\n\n"
+    let d = Doc.from_markdown(
+        "$line![x](one.png)\n\n$line> ![y](two.png)\n\n$line- ![z](three.png)\n\n![no](four.png) text"
+    )
+    assert [b.image.clone() for b in d.blocks if !b.image.is_empty()] == ["one.png", "two.png", "three.png"]
+}

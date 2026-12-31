@@ -1,0 +1,76 @@
+/// What the kit draws with Reduce Transparency and with Differentiate Without Color.
+namespace kit.look_options_tests
+
+priv struct Page { look: ui.Look }
+
+const SIDE: f32 = 80.0
+
+/// A red page that a bar as tall as the window lies over.
+priv fn covered(s: Page, mut v: ui.View<bool>) {
+    let p = kit.palette_of(s.look)
+    v.stack(
+        "all", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xFF0000, 1.0)) }) }
+    ) { mut v =>
+        kit.scroll.top_edge_effect(mut v, "edge", SIDE, 100.0, p)
+    }
+}
+
+/// Blue, green and red in the middle of the bar.
+priv fn seen(look: ui.Look) -> [u8; 3] needs { ui.WindowHost } {
+    let theme: ui.tokens.Theme = if look.dark { .Dark } else { .Light }
+    let sh = ui.Window.open(SIDE, SIDE, "bar", theme, ui.SurfaceMode.Headless { scale: ui.BackingScale.Scale1x })
+    defer sh.close()
+    let w = ui.Scene.headless<bool>(SIDE, SIDE)
+    w.set_look(look)
+    let kind = w.step_host_with(Page { look }, mut sh, covered)
+    let _ = sh.present_offscreen(mut w, kind, false)
+    let px: buf<u8> = std.buf.filled<u8>(80 * 80 * 4, 0)
+    { let dst: [u8] = std.buf.slice_mut<u8>(mut px, 0, 25600); assert sh.read_pixels(mut dst) == 25600 }
+    let at: u64 = (40 * 80 + 40) * 4
+    [px.get(at), px.get(at + 1), px.get(at + 2)]
+}
+
+@tag("live") test "With Reduce Transparency nothing of the page shows through a bar" {
+    provide { ui.WindowHost } {
+        for dark in [false, true] {
+            let look = ui.Look.standard(dark)
+            let clear = seen(look)
+            assert clear[2] != clear[1]
+            let solid = seen(ui.Look { reduce_transparency: true, ..look })
+            assert solid[0] == solid[1] && solid[1] == solid[2]
+            assert solid[0] == if dark { 0x1E } else { 0xFF }
+        }
+    }
+}
+
+test "Labels on an opaque pane are the ones for opaque content" {
+    let p = kit.palette_of(ui.Look { reduce_transparency: true, ..ui.Look.standard(true) })
+    assert p.on_pane().secondary == p.secondary && p.on_material().tertiary == p.tertiary
+}
+
+priv struct Toggle { on: bool, differentiate: bool }
+priv fn toggle(s: Toggle, mut v: ui.View<bool>) {
+    let p = kit.palette_of(ui.Look { differentiate: s.differentiate, ..ui.Look.standard(true) })
+    kit.switch(mut v, "sync", "Sync", s.on, kit.Switch {}, p) { on => on }
+}
+
+/// The marks on the switch that can be seen: how many plates it paints beyond its two fills, and where.
+priv fn marks(on: bool, differentiate: bool) -> Vec<ui.Rect> {
+    let w = ui.Scene.headless<bool>(100.0, 40.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(Toggle { on, differentiate }, mut sh, ui.OutlineText {}, toggle)
+    let d = w.slab.v.decl
+    let out: Vec<ui.Rect> = []
+    let .Some(node) = d.find(ui.key("sync")) else { return move out }
+    for m in d.paints {
+        if m.node == node && m.mark.at.w < 54.0 && m.mark.fill.a + m.mark.border_color.a > 0.0 { out.push(m.mark.at) }
+    }
+    move out
+}
+
+test "Differentiate Without Color marks a switch on the side its thumb leaves free" {
+    assert marks(true, false).is_empty() && marks(false, false).is_empty()
+    let (on, off) = (marks(true, true), marks(false, true))
+    assert on.len() == 1 && on[0].right() < 20.0 && on[0].h > on[0].w * 4.0
+    assert off.len() == 1 && off[0].x > 34.0 && off[0].w == off[0].h
+}

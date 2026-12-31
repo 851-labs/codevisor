@@ -1,0 +1,53 @@
+/// The rule `dropped`: what a person would never hear of.
+namespace tools.style
+
+/// The failures that turn into nothing without a reason beside them.
+fn find_dropped_errors(path: str, source: str, code: str) -> Vec<str> {
+    // What can fail outside the app.
+    let fallible = tools.regex.Regex.new(
+        r"\b(?:std\.sys\.(?:Fs|Net|Poll|Process|Random)\.\w+|std\.sys\.(?:(?:read|write)_|spawn)\w*|private_files\.\w+|std\.json\.decode(?:<[^()]*?>)?)\("
+    )
+    // What comes after `??` or `=>` and still says what happened.
+    let said = tools.regex.Regex.new(r"\s*(?:fail\b|return (?:\.Err\b|\.(?!None\b)[A-Z])|\.(?!None\b)[A-Z]|\{|\?)")
+    let falls = tools.regex.Regex.new(r"\s*\)*\s*\?\?")
+    let empty = tools.regex.Regex.new("\\s*return \"\"")
+    let sentence = tools.regex.Regex.new(r#"\?\? return "\w"#)
+    let lines = std.text.split_views(source, "\n")
+    let places = [m.start for m in tools.regex.Regex.new(r"\blet _ = \(?try\b|\?\? \(\)").find_all(code)]
+    for m in tools.regex.Regex.new(r"\b(?:IoError|Nonzero) \{[^{}]*\} =>").find_all(code) {
+        if said.match_at(code, m.end) is .None { places.push(m.start) }
+    }
+    for m in fallible.find_all(code) {
+        let (end, deep): (u64, i64) = (m.end, 1)
+        while end < code.len() && deep > 0 {
+            if code.byte(end) == '(' { deep += 1 }
+            if code.byte(end) == ')' { deep -= 1 }
+            end += 1
+        }
+        let after = falls.match_at(code, end) ?? continue
+        if said.match_at(code, after.end) is .Some(_) { continue }
+        // A sentence is told.
+        let line = tools.regex.line_number(code, end) - 1
+        if empty.match_at(code, after.end) is .Some(_) && sentence.matches(lines[line]) { continue }
+        if starts(code, after.end, " return tools.common.print_error(") { continue }
+        // Text that can't be read as JSON gives nothing: that is what such a function is for.
+        if m.group(code, 0).starts_with("std.json") && starts(code, after.end, " return .None") { continue }
+        places.push(after.end)
+    }
+    let numbers = [tools.regex.line_number(code, place) for place in places]
+    numbers.sort()
+    numbers.dedup()
+    [
+        "$path:$n: a failure is dropped: tell it, handle it, or say in a comment why nothing is lost"
+        for n in numbers if !has_reason(lines, n - 1)
+    ]
+}
+/// Whether a comment in words is on line n, counted from 0, or on one of the two above.
+priv fn has_reason(lines: Vec<view str>, n: u64) -> bool {
+    let comment = tools.regex.Regex.new(r"(?:^\s*|\s)//+(.*)")
+    let words = tools.regex.Regex.new("[A-Za-z’']+,? [A-Za-z’']+,? [A-Za-z’']+")
+    for i in n.saturating_sub(2)..n + 1 {
+        if comment.find(lines[i]) is .Some(m) { if words.matches(m.group(lines[i], 1)) { return true } }
+    }
+    false
+}

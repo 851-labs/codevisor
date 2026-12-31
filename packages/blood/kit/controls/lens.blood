@@ -1,0 +1,75 @@
+/// The clear glass that a thumb turns into while it is held. The numbers of the switch and the tabs are those
+/// of the layers of an NSSwitch and of an NSSegmentedControl whose role is tabs, frame by frame, on macOS 27.
+namespace kit
+
+/// How far around its control a lens can reach.
+priv const LENS_MARGIN: f32 = 20.0
+/// How far the thumb of a switch has grown. It eases both ways in 0.2 s: this spring is within 1.5 % of that curve
+/// until it gets there, and `clamp01` takes the rest.
+priv const LENS_GROW: motion.Spring = motion.Spring { duration: 0.42, bounce: 0.48 }
+
+/// `leaves` is how it goes when the thumb travels as well. It shrinks on the way then.
+fn lens_spring(leaves: Option<motion.Spring>, p: Palette) -> motion.Token {
+    p.scaled_motion(motion.Token { enter: LENS_GROW, exit: leaves ?? LENS_GROW })
+}
+
+/// The glass stretches: it gets longer and flatter as it sets off and the other way around as it stops. That goes by
+/// how the speed changes, which is what two springs after the same place differ by.
+priv const STRETCH_SLOW: motion.Spring = motion.Spring { duration: 0.35, bounce: 0.15 }
+priv const STRETCH_FAST: motion.Spring = motion.Spring { duration: 0.3, bounce: 0.0 }
+priv const STRETCH: f32 = 0.061
+priv const MAX_STRETCH: f32 = 0.05
+
+/// How much longer a lens is at `at`, as a part of its length, on its way to the right.
+fn lens_stretch<Msg>(mut v: ui.View<Msg>, at: f32, p: Palette) -> f32 {
+    let slow = v.spring("give-slow", at, p.scaled_motion(motion.Token { enter: STRETCH_SLOW, exit: STRETCH_SLOW }))
+    let fast = v.spring("give-fast", at, p.scaled_motion(motion.Token { enter: STRETCH_FAST, exit: STRETCH_FAST }))
+    std.num.clamp((fast - slow) * STRETCH, -MAX_STRETCH, MAX_STRETCH)
+}
+
+/// `w` by `h` around a middle, longer by `stretch`. It gets flatter by a little more than that.
+@budget(max_heap_allocs: 0)
+fn lens_rect(x: f32, y: f32, w: f32, h: f32, stretch: f32) -> ui.Rect {
+    let (w, h) = (w * (1.0 + stretch), h * (1.0 - stretch * 1.28))
+    ui.Rect.new(x - w / 2.0, y - h / 2.0, w, h)
+}
+
+/// How much of a lens there is. With `is_thumb`, what is left of a white thumb lies on it.
+@derive(Copy) struct Lens { radius: f32, shown: f32, is_thumb: bool = false, part: ui.Lens = .Whole }
+
+fn lens_over<Msg>(mut v: ui.View<Msg>, size: ui.Size, r: ui.Rect, l: Lens, p: Palette) {
+    let look = ui.GlassLook {
+        radius: l.radius, lens: .Some(l.part), shadow: p.metrics.shadow_strength, rim: p.metrics.glass_edge_strength
+    }
+    glass_around(mut v, "lens", size, r, look, GlassShare {
+        glass: l.shown, white: if l.is_thumb { 1.0 - l.shown } else { 0.0 }
+    }, p)
+}
+
+/// How much there is of a piece of glass, and of the white thumb on it.
+@derive(Copy) struct GlassShare { glass: f32 = 1.0, white: f32 = 0.0 }
+
+/// Glass at `r` that may reach past a control of `size` on all sides.
+fn glass_around<Msg>(
+    mut v: ui.View<Msg>, key: str, size: ui.Size, r: ui.Rect, look: ui.GlassLook, s: GlassShare, p: Palette
+) {
+    // What is wider than its room and centered sticks out on both sides. A place left of its group or above it
+    // would be moved into it.
+    let room = v.open_col(key, ui.Box { h: .Fill, align: .Center, justify: .Center })
+    v.decorative()
+    let wide = ui.Box {
+        w: .Fixed(size.w + LENS_MARGIN * 2.0), h: .Fixed(size.h + LENS_MARGIN * 2.0), style: v.style(ui.Style {})
+    }
+    let field = v.open_stack("field", wide)
+    let at = r.offset(LENS_MARGIN, LENS_MARGIN)
+    decoration(mut v, "drop", at, ui.Style { opacity: s.glass }) { mut v =>
+        v.glass("glass", look, .Fixed(r.w), .Fixed(r.h))
+    }
+    if s.white > 0.0 {
+        decoration(mut v, "thumb", at, ui.Style { opacity: s.white }) { mut v =>
+            draw_thumb(mut v, ui.Rect.new(0.0, 0.0, r.w, r.h), true, p)
+        }
+    }
+    v.end(move field)
+    v.end(move room)
+}

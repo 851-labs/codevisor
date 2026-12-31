@@ -1,0 +1,386 @@
+/// Small Mac programs in `mac_tests/` that press keys and quit as macOS would, on windows behind all others.
+namespace ui.mac_program_tests
+
+/// Builds `mac_tests/NAME.m` with the shell and runs it. It says what went wrong itself.
+priv fn passes(name: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } fails {
+    std.sys.IoError, std.Malformed
+} { passes_with(name, [])? }
+
+/// The same with arguments. With `MISO_SHOW_NATIVE` set, what it prints is shown.
+priv fn passes_with(name: str, args: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } fails {
+    std.sys.IoError, std.Malformed
+} {
+    let folder = std.r#test.TempDir.with_prefix("ui_mac_program")?
+    defer std.r#test.TempDir.close_quiet(move folder)
+    let program = folder.join(name)?
+    let build = std.sys.command("xcrun")
+    build.args = [
+        "clang", "-std=gnu23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-DUI_METAL_TEST", "-Ipkg/ui/mac"
+        "-Ipkg/ui", "packages/blood/ui/mac_tests/$name.m"
+    ]
+    // One that tests what a file keeps to itself has that file in it.
+    let text = std.sys.Fs.read_text("packages/blood/ui/mac_tests/$name.m")?
+    for file in ["shell_mac.m", "metal_mac.m", "a11y_mac.m", "probe_mac.m", "stacks_mac.c"] {
+        if !text.contains("#include \"$file\"") { build.args.push("packages/blood/ui/mac/$file") }
+    }
+    for framework in [
+        "Cocoa", "Metal", "QuartzCore", "CoreText", "ImageIO", "UniformTypeIdentifiers", "Carbon", "CoreVideo"
+        "IOSurface", "Accessibility"
+    ] {
+        build.args.push("-framework")
+        build.args.push(framework.clone())
+    }
+    build.args.push("-o")
+    build.args.push(program.clone())
+    let built = std.sys.Process.run_status(build)?
+    if !(built.status is .Code { code: 0 }) {
+        std.sys.Stdio.eprintln(built.stderr)
+        return false
+    }
+    let run = std.sys.command(program)
+    run.args = args.clone()
+    let ran = std.sys.Process.run_status(run)?
+    if std.sys.Env.var("MISO_SHOW_NATIVE") is .Some(_) { std.sys.Stdio.eprintln(ran.stdout) }
+    if !(ran.status is .Code { code: 0 }) { std.sys.Stdio.eprintln(ran.stderr) }
+    ran.status is .Code { code: 0 } && ran.stdout.ends_with("ok\n")
+}
+
+@tag("live") test "Command shortcuts are Latin letters on Russian, Greek, Hebrew and Dvorak-QWERTY keyboards" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("layouts")?
+    }
+}
+
+@tag("live") test "The menu bar and the system see shortcuts without Command too, but never the editing keys" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("shortcuts")?
+    }
+}
+
+@tag("live") test "An input method gets Control keys while it composes" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("composing")?
+    }
+}
+
+@tag("live") test "A replaced word is selected and written, or neither when the app can't take more events" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("replacing")?
+    }
+}
+
+@tag("live") test "A window that closes while its edge is dragged leaves the others their context menus" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("closed_resize")?
+    }
+}
+
+@tag("live") test "Each window gets the files that were chosen in its own panel" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("answers")?
+    }
+}
+
+@tag("live") test "Photos that were chosen are copied as images that everybody reads, and the app hears once they are there" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("photos")?
+    }
+}
+
+@tag("live") test "An app that is asked to quit can say no, and says yes once it has saved and closed its windows, also to SIGTERM" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("quitting")?
+    }
+}
+
+@tag("live") test "The Edit menu offers Undo, Redo and Cut only when they would do something" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("edit_menu")?
+    }
+}
+
+@tag("live") test "A press on a window behind says that it was the first" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("first_press")?
+    }
+}
+
+@tag("live") test "A press on the title bar moves the window only once the app says that nothing is there" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("title_press")?
+    }
+}
+
+@tag("live") test "A window draws every step while it zooms and while its edge is dragged" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("window_follows")?
+    }
+}
+
+@tag("live") test "An editor follows the key bindings a person made for text" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("bindings")?
+    }
+}
+
+@tag("live") test "The menu bar has the menus of the app in the pane with the keyboard, and Miso Blocks' shortcuts win" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("pane_menus")?
+    }
+}
+
+@tag("live") test "Files, words and promised pictures are dragged over panes, between their apps and out of them" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("pane_drops")?
+    }
+}
+
+@tag("live") test "The window shows the share sheet and Quick Look for the apps in its panes" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("pane_panels")?
+    }
+}
+
+@tag("live") test "VoiceOver reads and uses the apps in panes, and hears the one with the keyboard" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("pane_access")?
+    }
+}
+
+@tag("live") test "Hide and Quit name the app, not its first window" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("app_name")?
+    }
+}
+
+@tag("live") test "A row in a menu has symbols side by side, each in its own color" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("menu_rows")?
+    }
+}
+
+@tag("live") test "A submenu asks for its items as it opens, and an open menu takes them" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("menu_later")?
+    }
+}
+
+@tag("live") test "An input method hears when the caret moves on the screen" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("caret_moves")?
+    }
+}
+
+@tag("live") test "A covered window with a motion that never ends wakes the app less and less" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("covered")?
+    }
+}
+
+@tag("live") test "A window goes on while it has no display, and draws once when displays change or wake" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("displays")?
+    }
+}
+
+@tag("live") test "Behind a sheet only the app's own commands work, from the menu bar and by key" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("sheet_keys")?
+    }
+}
+
+@tag("live") test "Input methods hear of modifier keys, and the app hears once" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("modifiers")?
+    }
+}
+
+@tag("live") test "Glass blurs what is under it only when that changed" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("glass")?
+    }
+}
+
+priv fn put(mut out: Vec<str>, x: f32) { out.push("$x") }
+/// The numbers of a quad and how AppKit has the same thing, as `mac_tests/native.m` reads them.
+priv fn native_case(mut out: Vec<str>, name: str, sort: u32, dark: bool, active: bool, q: ui.engine.QuadInst) {
+    out.push(name.clone())
+    put(mut out, sort.to_f32())
+    put(mut out, if dark { 1.0 } else { 0.0 })
+    put(mut out, if active { 1.0 } else { 0.0 })
+    put(mut out, q.kind.to_f32())
+    put(mut out, q.flags.to_f32())
+    for x in std.simd.f32x4.to_array(q.rect) { put(mut out, x) }
+    put(mut out, std.simd.f16x4.to_array(q.radii)[0].to_f32())
+    for lane in [q.border, q.fill, q.second_ink] {
+        for x in std.simd.f16x4.to_array(lane) { put(mut out, x.to_f32()) }
+    }
+    let shadow = std.simd.f16x4.to_array(q.shadow)
+    for i in 0..4 { put(mut out, shadow[i].to_f32()) }
+}
+
+/// The quad of a box with `st`, as the encoder makes it.
+priv fn native_quad(at: ui.Rect, st: ui.Style) -> ui.engine.QuadInst {
+    let clear = ui.Color.clear()
+    let q = ui.engine.quad(at, ui.Rect.zero(), ui.engine.QUAD_RECT, 0u32, 0.0, 0.0, st.bg ?? clear, clear, 0.0, 0.0, 0.0, 1.0)
+    if st.frost > 0.0 { ui.engine.frosted(q, st.frost, st.veil) } else { q }
+}
+
+@tag("live") test "bars and materials look as AppKit draws them, over text, colors, hard edges and single dots" {
+    if std.os.target_os() != 1u8 { return }
+    let sorts: [(str, u32, ui.Material); 14] = [
+        ("titlebar", 3, .Titlebar), ("selection", 4, .Selection), ("menu", 5, .Menu), ("popover", 6, .Popover)
+        ("sidebar", 7, .Sidebar), ("headerView", 10, .HeaderView), ("sheet", 11, .Sheet)
+        ("windowBackground", 12, .WindowBackground), ("hudWindow", 13, .HudWindow), ("fullScreenUI", 15, .FullScreenUi)
+        ("toolTip", 17, .ToolTip), ("contentBackground", 18, .ContentBackground)
+        ("underWindowBackground", 21, .UnderWindowBackground), ("underPageBackground", 22, .UnderPageBackground)
+    ]
+    let args: Vec<str> = []
+    for dark in [true, false] {
+        for active in [true, false] {
+            let look = ui.Look { active, ..ui.Look.standard(dark) }
+            let paper = look.colors.window_background.with_alpha(if dark { 0.6 } else { 0.5 })
+            let bar = ui.Style { bg: .Some(paper), frost: 1.0, veil: .Bar { dark, at: .Top, fade: 0.0 } }
+            native_case(mut args, "scroll edge", 1000, dark, active, native_quad(ui.Rect.new(0.0, 0.0, 1000.0, 66.0), bar))
+            for i in 0..14 {
+                let (name, sort, m) = sorts[i]
+                // A dark sheet lies on a sheet of the desktop's tint, which only the window server has. It is opaque.
+                if dark && m is .Sheet { continue }
+                let at = ui.Rect.new((i % 4).to_f32() * 250.0 + 8.0, (i / 4).to_f32() * 175.0 + 8.0, 232.0, 160.0)
+                native_case(mut args, name, sort, dark, active, native_quad(at, look.material_within(m)))
+            }
+            // Glass without what we add for its words. Ours looks the same in a window that isn't active.
+            if !active { continue }
+            let glass: [(str, u32, f32, ui.Rect); 6] = [
+                ("glass, card", 2000, 24.0, ui.Rect.new(40.0, 200.0, 240.0, 160.0))
+                ("glass, button", 2000, 18.0, ui.Rect.new(640.0, 200.0, 120.0, 36.0))
+                ("glass, tab", 2000, 12.0, ui.Rect.new(640.0, 280.0, 110.0, 24.0))
+                ("clear glass, card", 2001, 24.0, ui.Rect.new(360.0, 200.0, 240.0, 160.0))
+                ("clear glass, button", 2001, 18.0, ui.Rect.new(820.0, 200.0, 120.0, 36.0))
+                ("clear glass, tab", 2001, 12.0, ui.Rect.new(820.0, 280.0, 110.0, 24.0))
+            ]
+            for (name, sort, radius, at) in glass {
+                let frost = if sort == 2000 { 1.0f32 } else { 0.0f32 }
+                // Only large frosted glass has a shadow, as if it floated.
+                let lift = if name == "glass, card" { 0.5f32 } else { 0.0f32 }
+                let g = ui.GlassLook { frost, radius, lift, legible: false }.pack()
+                let tone = if dark { ui.engine.LIQUID_DARK } else { 0u32 }
+                let q = ui.engine.liquid_quad(at, ui.Rect.zero(), 0u32, radius, g, ui.Color.clear(), ui.Color.clear(), tone, 1.0)
+                native_case(mut args, name, sort, dark, active, q)
+            }
+        }
+    }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes_with("native", args)?
+    }
+}
+
+@tag("live") test "An input method is offered every key without Command, and none acts twice" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("offered_keys")?
+    }
+}
+
+@tag("live") test "The cursor of the Mac follows what the window says, whoever else sets it" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("cursor")?
+    }
+}
+
+@tag("live") test "The pointer hides while a person types into an editor" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("pointer_hides")?
+    }
+}
+
+@tag("live") test "An input method learns where every letter is, also of the text it is composing" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("letter_places")?
+    }
+}
+
+@tag("live") test "An assistive app reads and changes a field of one line" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("field_access")?
+    }
+}
+
+@tag("live") test "Lengths that lie, too little room and displays that are gone do no harm, and a promise nobody keeps ends" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("borders")?
+    }
+}
+
+@tag("live") test "Requests for pictures of any length and size are safe, and closing waits for whoever paints" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("picture_requests")?
+    }
+}
+
+@tag("live") test "Display P3 in pictures, icons and panes reaches the screen, and all else stays as it was" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("wide_color")?
+    }
+}
+
+@tag("live") test "The window's own shortcuts reach its app while a pane has the keyboard" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("pane_keys")?
+    }
+}
+
+@tag("live") test "The pointer, the keys and composed text go to the pane they are meant for" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("pane_input")?
+    }
+}
+
+@tag("live") test "Apps in panes hang, crash and close in any order, and their window goes on" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("pane_life")?
+    }
+}
+
+@tag("live") test "An app in a pane that lies or floods does its window no harm" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("pane_rogue")?
+    }
+}

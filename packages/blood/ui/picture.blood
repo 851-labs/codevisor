@@ -1,0 +1,91 @@
+/// Pictures by name: `View.picture`. Something the program registered in C paints each one, `ui_pictures.h` says
+/// how, or it is a file. The renderer keeps the pixels, so a view names a picture and holds nothing.
+namespace ui.engine
+
+/// The bit of `ImageInst.image` that makes the rest name a picture (`UI_IMAGE_PICTURE` in `ui_host_abi.h`).
+const IMAGE_PICTURE: u32 = 1073741824
+/// The longest side a picture is painted at, in pixels (`PICTURE_SIDE`).
+const PICTURE_SIDE: f32 = 4096.0
+/// How far outside of what shows a picture is painted already.
+const PICTURE_NEAR: f32 = 120.0
+
+namespace ui
+
+/// What to paint. `file:` and a path names a picture on disk; anything else is the program's.
+pub struct Picture {
+    name: str
+    /// How large it is painted, in points, if not as large as it is shown.
+    detail: Option<ui.Size> = .None
+    /// Four numbers for a shader. It draws again when one changes.
+    numbers: [f32; 4] = [0.0f32, 0.0, 0.0, 0.0]
+    /// Boxes that show the same picture share its pixels. One with numbers of its own needs its own.
+    own: bool = false
+    /// Keeps what a shader drew last, whatever the numbers say.
+    hold: bool = false
+    /// The name of a picture that shows until this one is there. Best one that many share.
+    until: str = ""
+    /// The same number for each picture of one thing, which may change its name when the thing does. The one before
+    /// then shows until the new one is there. 0 is none.
+    same: u64 = 0
+}
+
+/// The pixels a picture of `s` points is painted with. Everything is painted for a Retina display.
+fn picture_pixels(s: ui.Size) -> (u32, u32) {
+    let w = std.num.max<f32>(s.w * 2.0, 1.0)
+    let h = std.num.max<f32>(s.h * 2.0, 1.0)
+    let fit = std.num.min<f32>(1.0, ui.engine.PICTURE_SIDE / std.num.max<f32>(w, h))
+    (std.num.max<f32>(std.f32.round(w * fit), 1.0).to_u32(), std.num.max<f32>(std.f32.round(h * fit), 1.0).to_u32())
+}
+
+/// The number under which the renderer keeps what `View.picture` shows at this size, unless it is `own`. For drags.
+pub fn Picture.number(p: ui.Picture, size: ui.Size) -> u32 {
+    let (w, h) = picture_pixels(p.detail ?? size)
+    picture_id(0, w, h, p.name)
+}
+
+/// The number of a picture for the renderer, or 0 without a name. `whose` is 0 for one that boxes share.
+priv fn picture_id(whose: u64, w: u32, h: u32, name: str) -> u32 {
+    if name.is_empty() { return 0 }
+    sized_id(std.hash.fnv1a_from(std.hash.FNV_BASIS ^ std.hash.mix64(whose), name), w, h)
+}
+priv fn sized_id(name: u64, w: u32, h: u32) -> u32 {
+    let hash = std.hash.mix64(name ^ std.hash.mix64(w.to_u64() << 32 | h.to_u64()))
+    ((hash ^ (hash >> 30)) & 0x3FFFFFFF).to_u32()
+}
+
+/// A box `size` points large with a picture stretched over it. Until the picture is there the box is empty, so
+/// draw what stands in for it underneath. `style` can round and clip it.
+pub fn View.picture<Msg>(mut v: ui.View<Msg>, key: str, size: ui.Size, p: ui.Picture, style: ui.StyleId) {
+    let (w, h) = picture_pixels(p.detail ?? size)
+    let until = picture_id(0, w, h, p.until)
+    let same = if p.same == 0 { 0 } else { sized_id(std.hash.mix64(p.same), w, h) }
+    let id = picture_id(if p.own { v.scope_id().child(key).hash() } else { 0 }, w, h, p.name)
+    let hold: u32 = if p.hold { 1 } else { 0 }
+    let outer = v.open_stack(key, ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style })
+    v.decorative()
+    v.image("image", size, ui.ImageId { raw: ui.engine.IMAGE_PICTURE | id })
+    let n = p.numbers
+    if until != 0 { ask(mut v, "until", size, p.until, ["picture ", "$until ", "$w $h ", "0 0 0 0 0 0 0 "]) }
+    ask(mut v, "ask", size, p.name, [
+        "picture ", "$id ", "$w $h $hold ", "${n[0]} ", "${n[1]} ", "${n[2]} ", "${n[3]} ", "$until ", "$same "
+    ])
+    v.end(move outer)
+}
+
+/// Asks the renderer for the picture `name`, after `numbers`. They go straight to the declaration, as a folder asks
+/// for hundreds in every frame. Texts as short as these numbers take no memory of their own.
+priv fn ask<Msg>(mut v: ui.View<Msg>, key: str, size: ui.Size, name: str, numbers: [str]) {
+    v.icon(key, "", size, ui.IconSpec { kind: .Prewarm })
+    let node = v.decl.len() - 1
+    let from = v.decl.bytes.len()
+    for part in numbers { v.decl.bytes.push_bytes(part) }
+    v.decl.bytes.push_bytes(name)
+    v.decl.text_at[node] = from.to_u32()
+    v.decl.text_len[node] = (v.decl.bytes.len() - from).to_u32()
+}
+
+test "A picture is painted with two pixels a point, up to a limit" {
+    assert picture_pixels(ui.Size { w: 82.0, h: 40.5 }) == (164, 81)
+    assert picture_pixels(ui.Size { w: 4096.0, h: 1024.0 }) == (4096, 1024)
+    assert picture_pixels(ui.Size { w: 0.0, h: 0.0 }) == (1, 1)
+}

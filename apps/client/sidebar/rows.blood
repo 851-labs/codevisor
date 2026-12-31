@@ -1,0 +1,84 @@
+/// The rows of the list, made from what is known.
+namespace client.sidebar
+
+const MACHINE_PREFIX: str = "machine:"
+priv const WORKSPACE_PREFIX: str = "workspace:"
+priv const NEW_CHAT_ROW: str = "new-chat"
+/// A row with the name of the project under its title.
+priv const TWO_LINES: f32 = 44.0
+priv const WORKSPACE_INDENTATION: f32 = 8.0
+
+fn Selection.row_id(s: Selection) -> str {
+    match s { .NewChat => NEW_CHAT_ROW.clone(), .Workspace(id) => "$WORKSPACE_PREFIX${id.text}" }
+}
+/// What the row opens, or nothing for the row of a machine.
+fn Selection.of_row(id: str) -> Option<Selection> {
+    if id == NEW_CHAT_ROW { return .Some(.NewChat) }
+    if !id.starts_with(WORKSPACE_PREFIX) { return .None }
+    .Some(.Workspace(client.workspaces.WorkspaceId { text: id[WORKSPACE_PREFIX.len()..].clone() }))
+}
+
+fn State.rows(s: State, known: client.workspaces.Snapshot) -> Vec<kit.navigation.Item> {
+    let out = [kit.navigation.Item.new(NEW_CHAT_ROW, "New Chat", client.icons.Icon.NewChat.symbol())]
+    for m in known.machines {
+        let is_folded = s.folded.contains(m.id)
+        out.push(machine_row(m, is_folded))
+        if is_folded { continue }
+        for w in known.workspaces { if w.machine == m.id { out.push(workspace_row(w)) } }
+    }
+    out
+}
+priv fn machine_row(m: client.workspaces.Machine, is_folded: bool) -> kit.navigation.Item {
+    let row = kit.navigation.Item.new(
+        "$MACHINE_PREFIX${m.id.text}", m.name, client.icons.for_machine(m.kind).symbol()
+    )
+    row.role = .Group
+    row.is_expanded = .Some(!is_folded)
+    if m.reach is .Offline { reason } {
+        row.is_secondary = true
+        row.tooltip = reason.clone()
+        row.indicator = .Symbol { symbol: client.icons.Icon.Disconnected.symbol(), tint: .Secondary }
+    }
+    row
+}
+priv fn workspace_row(w: client.workspaces.Workspace) -> kit.navigation.Item {
+    let row = kit.navigation.Item.new(Selection.Workspace(w.id.clone()).row_id(), w.title, .None)
+    row.parent = .Some("$MACHINE_PREFIX${w.machine.text}")
+    row.indentation = WORKSPACE_INDENTATION
+    row.subtitle = w.project.clone()
+    if !w.project.is_empty() { row.height = TWO_LINES }
+    let (indicator, said) = attention_mark(w.attention())
+    row.indicator = indicator
+    if !said.is_empty() { row.accessibility_label = "${w.title}, $said" }
+    row
+}
+/// How a row says what its chats need, for the eye and for VoiceOver.
+priv fn attention_mark(a: client.workspaces.Attention) -> (kit.navigation.Indicator, str) {
+    match a {
+        .None => (.None, "")
+        .Working => (.Symbol { symbol: client.icons.Icon.Working.symbol(), tint: .Secondary }, "working")
+        .Question => (.Dot(.Orange), "waits for your answer")
+        .Unread => (.Dot(.Accent), "unread")
+        .Failed { reason } => (.Dot(.Red), "failed: $reason")
+    }
+}
+
+test "folded machines keep their row and hide their workspaces" {
+    let home = client.workspaces.MachineId { text: "m" }
+    let known = client.workspaces.Snapshot {
+        machines: [client.workspaces.Machine { id: home.clone(), name: "This Mac", kind: .Laptop, reach: .Online }]
+        workspaces: [client.workspaces.Workspace {
+            id: client.workspaces.WorkspaceId { text: "w" }, title: "Fix it", machine: home.clone(), project: "notes"
+        }]
+    }
+    let s = State.new()
+    assert [r.id.clone() for r in s.rows(known)] == ["new-chat", "machine:m", "workspace:w"]
+    s.folded.push(home)
+    assert [r.id.clone() for r in s.rows(known)] == ["new-chat", "machine:m"]
+}
+test "a row opens what it was made for" {
+    let one = Selection.Workspace(client.workspaces.WorkspaceId { text: "a:b" })
+    assert Selection.of_row(one.row_id()) == .Some(one)
+    assert Selection.of_row(Selection.NewChat.row_id()) == .Some(Selection.NewChat)
+    assert Selection.of_row("machine:m") is .None
+}

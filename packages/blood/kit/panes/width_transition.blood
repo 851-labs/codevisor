@@ -1,0 +1,55 @@
+/// The widths of the panes on both sides of a window, on one eased timeline, so that one can make room
+/// for the other without squeezing what is between them.
+namespace kit.panes
+
+@derive(Copy, Eq) pub struct PaneWidths { pub left: f32 = 0.0, pub right: f32 = 0.0 }
+
+pub struct WidthTransition {
+    priv from: PaneWidths = PaneWidths {}
+    priv to: PaneWidths = PaneWidths {}
+    priv start_ns: u64 = 0
+    priv duration_ns: u64 = 0
+}
+/// Both panes closed. `at_rest` starts with other widths.
+pub fn WidthTransition.new() -> WidthTransition { WidthTransition {} }
+/// The first slice of a slide is in the frame that answers the click.
+const FIRST_FRAME_NS: u64 = 8_333_333
+
+/// Starts with these widths, such as the ones from last time, without a motion.
+pub fn WidthTransition.at_rest(w: PaneWidths) -> WidthTransition { WidthTransition { from: w, to: w } }
+/// The widths it goes to or has, which are the ones to save.
+pub fn WidthTransition.target(s: WidthTransition) -> PaneWidths { s.to }
+
+/// Moves to `to` from what shows now. A short way takes less time.
+pub fn WidthTransition.animate_to(mut s: WidthTransition, to: PaneWidths, now: u64) {
+    if s.to == to { return }
+    let from = s.widths_at(now)
+    let far = std.num.max((to.left - from.left).abs(), (to.right - from.right).abs())
+    s.from = from
+    s.to = to
+    s.start_ns = now.saturating_sub(FIRST_FRAME_NS)
+    s.duration_ns = (std.num.max(0.10, 0.245 * std.num.min(1.0, far / 240.0)) * 1_000_000_000.0).to_u64()
+}
+/// Puts both at `to` at once, as in a drag.
+pub fn WidthTransition.jump_to(mut s: WidthTransition, to: PaneWidths) { s = WidthTransition.at_rest(to) }
+/// Whether it still moves, and the window needs another frame.
+pub fn WidthTransition.is_animating(s: WidthTransition, now: u64) -> bool {
+    s.from != s.to && now < s.start_ns + s.duration_ns
+}
+
+fn WidthTransition.widths_at(s: WidthTransition, now: u64) -> PaneWidths {
+    if !s.is_animating(now) { return s.to }
+    let t = if now > s.start_ns { (now - s.start_ns).to_f32() / s.duration_ns.to_f32() } else { 0.0 }
+    let e = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
+    PaneWidths {
+        left: s.from.left + (s.to.left - s.from.left) * e, right: s.from.right + (s.to.right - s.from.right) * e
+    }
+}
+/// What to lay out with in this draw, on whole pixels. It asks for the next frame while it moves. With
+/// Reduce Motion the panes are in their new places at once.
+pub fn WidthTransition.widths<Msg>(s: WidthTransition, mut v: ui.View<Msg>, p: kit.Palette) -> PaneWidths {
+    let calm = p.reduce_motion || !(v.springs.pref is .Full)
+    if s.is_animating(v.now_ns) && !calm { v.keep_moving() }
+    let w = if calm { s.to } else { s.widths_at(v.now_ns) }
+    PaneWidths { left: (w.left * 2.0).round() / 2.0, right: (w.right * 2.0).round() / 2.0 }
+}

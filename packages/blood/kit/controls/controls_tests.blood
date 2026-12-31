@@ -1,0 +1,638 @@
+/// The controls driven the way a window drives them: pointer, keys, focus and time.
+namespace kit.controls_tests
+
+@derive(Eq, Show) priv enum Msg { Press, Sync(bool), Tab(u64), Level(f32), Check, Font, Theme(u64), Find(str) }
+
+priv struct Prefs {
+    presses: u64 = 0
+    sync: bool = false
+    flips: u64 = 0
+    tab: u64 = 0
+    tabs: u64 = 0
+    level: f32 = 0.5
+    check: kit.CheckState = .Off
+    theme: u64 = 0
+    find: str = ""
+    /// Draws what never rests.
+    busy: bool = false
+    enabled: bool = true
+}
+
+const NAMES: [str; 3] = ["Chat", "Diff", "Terminal"]
+const THEMES: [str; 3] = ["Automatic", "Light", "Dark"]
+
+impl ui.App<Msg> for Prefs {
+    /// Each control sits on its own line, 40 apart, from the top left.
+    fn draw(s: Prefs, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(true)
+        let use = kit.ControlState { is_enabled: s.enabled }
+        v.col("page", ui.Box { h: .Fill }) { mut v =>
+            v.row("0", ui.Box { h: .Fixed(40.0) }) { mut v =>
+                kit.button(mut v, "go", "Cancel", kit.Button { state: use }, p, .Press)
+            }
+            v.row("1", ui.Box { h: .Fixed(40.0) }) { mut v =>
+                kit.switch(mut v, "sync", "Sync", s.sync, kit.Switch { state: use }, p) { on => .Sync(on) }
+            }
+            v.row("2", ui.Box { h: .Fixed(40.0) }) { mut v =>
+                kit.tabs(mut v, "tabs", "View", kit.title_segments(NAMES), s.tab, kit.Tabs { state: use }, p) { i =>
+                    .Tab(i)
+                }
+            }
+            v.row("3", ui.Box { h: .Fixed(40.0) }) { mut v =>
+                kit.slider(mut v, "level", "Volume", s.level, kit.Slider { w: 220.0, step: 0.1, state: use }, p) { x =>
+                    .Level(x)
+                }
+            }
+            v.row("4", ui.Box { h: .Fixed(40.0) }) { mut v =>
+                kit.checkbox(mut v, "check", "Tests", s.check, kit.CheckboxStyle { state: use }, p, .Check)
+            }
+            v.row("5", ui.Box { h: .Fixed(40.0) }) { mut v =>
+                kit.pop_up_button(mut v, "font", "Font", "Menlo", kit.PopUpButton { state: use }, p, .Font)
+            }
+            v.row("6", ui.Box { h: .Fixed(80.0) }) { mut v =>
+                kit.radios(mut v, "theme", "Appearance", THEMES, s.theme, kit.CheckboxStyle { state: use }, p) { i =>
+                    .Theme(i)
+                }
+            }
+            v.row("7", ui.Box { h: .Fixed(40.0) }) { mut v =>
+                kit.search_field(mut v, "find", s.find, kit.SearchField { state: use }, p) { move t => .Find(move t) }
+            }
+            v.row("8", ui.Box { h: .Fixed(40.0) }) { mut v =>
+                kit.progress(mut v, "some", "Indexing", .Some(0.6), kit.Progress { w: 100.0, state: use }, p)
+                if !s.busy { return }
+                kit.progress(mut v, "none", "Working", .None, kit.Progress { w: 100.0, state: use }, p)
+                kit.spinner(mut v, "spin", "Loading", 16.0, p)
+            }
+        }
+    }
+    fn on(mut s: Prefs, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg {
+            .Press => { s.presses += 1 }
+            .Sync(to) => { s.sync = to; s.flips += 1 }
+            .Tab(i) => { s.tab = i; s.tabs += 1 }
+            .Level(x) => { s.level = x }
+            .Check => { s.check = .On }
+            .Font => { s.presses += 100 }
+            .Theme(i) => { s.theme = i }
+            .Find(t) => { s.find = t.clone() }
+        }
+    }
+}
+
+priv fn bench(move s: Prefs) -> kit.testing.TestWindow<Prefs, Msg> {
+    kit.testing.TestWindow.open(400.0, 500.0, move s, kit.testing.FRAME_120HZ_NS)
+}
+priv fn id(row: str, name: str) -> ui.Id { ui.key("page").child(row).child(name).child("touch") }
+
+/// How strong the fill of the first button is.
+priv fn fill(b: kit.testing.TestWindow<Prefs, Msg>) -> f32 {
+    let d = b.scene.slab.v.decl
+    let .Some(node) = d.find(ui.key("page").child("0").child("go")) else { return -1.0 }
+    for m in d.paints { if m.node == node { return m.mark.fill.a } }
+    -1.0
+}
+
+/// The plate `nth` of a control.
+priv fn plate(b: kit.testing.TestWindow<Prefs, Msg>, row: str, name: str, nth: u64) -> ui.Rect {
+    let d = b.scene.slab.v.decl
+    let .Some(node) = d.find(ui.key("page").child(row).child(name)) else { return ui.Rect.zero() }
+    let seen: u64 = 0
+    for m in d.paints { if m.node == node { if seen == nth { return m.mark.at }; seen += 1 } }
+    ui.Rect.zero()
+}
+
+/// Where the glass of the chosen tab is. It isn't there while it is a lens.
+priv fn glass_of(tabs: ui.Id, part: str) -> ui.Id { tabs.child(part).child("field").child("drop").child("at") }
+priv fn thumb(b: kit.testing.TestWindow<Prefs, Msg>) -> ui.Rect {
+    b.scene.rect_of(glass_of(ui.key("page").child("2").child("tabs"), "thumb")) ?? ui.Rect.zero()
+}
+
+test "a press darkens the button, a release sends once and the button settles into silence" {
+    let b = bench(Prefs {})
+    let (rest, r) = (fill(b), plate(b, "0", "go", 0))
+    b.send_input(.Move { x: 20.0, y: 12.0 })
+    b.send_input(.Down { x: 20.0, y: 12.0 })
+    b.draw_frames(12)
+    assert fill(b) > rest + 0.08 && b.page.presses == 0
+    // AppKit's push buttons keep their size.
+    assert plate(b, "0", "go", 0) == r
+    b.send_input(.Up { x: 20.0, y: 12.0 })
+    assert b.page.presses == 1
+    b.draw_frames(90)
+    assert fill(b) == rest
+    let quiet = b.shell.presented
+    b.draw_frames(10)
+    assert b.shell.presented == quiet
+}
+
+test "leaving a pressed button lets it up, and coming back presses it again" {
+    let b = bench(Prefs {})
+    let rest = fill(b)
+    b.send_input(.Move { x: 20.0, y: 12.0 })
+    b.send_input(.Down { x: 20.0, y: 12.0 })
+    b.draw_frames(20)
+    b.send_input(.Move { x: 300.0, y: 280.0 })
+    b.draw_frames(80)
+    assert (fill(b) - rest).abs() < 0.005
+    b.send_input(.Move { x: 20.0, y: 12.0 })
+    b.draw_frames(20)
+    assert fill(b) > rest + 0.08
+    b.send_input(.Move { x: 300.0, y: 280.0 })
+    b.send_input(.Up { x: 300.0, y: 280.0 })
+    assert b.page.presses == 0
+}
+
+/// Presses at the first of `path`, visits the rest a frame apart and lets go at the last.
+priv fn drag(mut b: kit.testing.TestWindow<Prefs, Msg>, path: [(f32, f32)]) {
+    b.send_input(.Down { x: path[0].0, y: path[0].1 })
+    b.draw_frames(1)
+    for (x, y) in path { b.send_input(.Move { x, y }); b.draw_frames(1) }
+    let (x, y) = path[path.len() - 1]
+    b.send_input(.Up { x, y })
+    b.draw_frames(1)
+}
+
+test "a switch flips on a click, on Space and on a click that slips" {
+    let b = bench(Prefs {})
+    b.click_at(10.0, 52.0)
+    assert b.page.sync && b.page.flips == 1
+    b.key(.Tab)
+    b.key(.Tab)
+    b.key(.Space)
+    assert !b.page.sync && b.page.flips == 2
+    drag(mut b, [(10.0, 52.0), (13.0, 52.0)])
+    assert b.page.sync && b.page.flips == 3
+}
+
+test "a dragged switch goes to the side it is let go on" {
+    let b = bench(Prefs { sync: true })
+    // Toward the end it is at, up and away, and out and back: none of them change it.
+    drag(mut b, [(20.0, 52.0), (32.0, 52.0)])
+    drag(mut b, [(40.0, 52.0), (40.0, 252.0)])
+    drag(mut b, [(40.0, 52.0), (20.0, 52.0), (39.0, 52.0)])
+    assert b.page.sync && b.page.flips == 0
+    drag(mut b, [(40.0, 52.0), (20.0, 52.0)])
+    assert !b.page.sync && b.page.flips == 1
+}
+
+test "a held switch has a lens that crosses with the pointer" {
+    let b = bench(Prefs {})
+    let sync = ui.key("page").child("1").child("sync")
+    let drop = sync.child("lens").child("field").child("drop").child("at")
+    assert b.scene.rect_of(drop) is .None
+    b.send_input(.Down { x: 12.0, y: 52.0 })
+    b.draw_frames(30)
+    let .Some(near) = b.scene.rect_of(drop) else { assert false; return }
+    // The thumb has turned into it.
+    assert b.scene.rect_of(sync.child("knob").child("at")) is .None
+    b.send_input(.Move { x: 20.0, y: 52.0 })
+    b.draw_frames(60)
+    assert b.scene.rect_of(drop) is .Some(r) && r == near
+    b.send_input(.Move { x: 30.0, y: 52.0 })
+    b.draw_frames(60)
+    assert b.scene.rect_of(drop) is .Some(r) && r.x > near.x + 15.0 && b.page.flips == 0
+    b.send_input(.Up { x: 30.0, y: 52.0 })
+    assert b.page.sync && b.page.flips == 1
+    b.draw_frames(60)
+    assert b.scene.rect_of(drop) is .None
+}
+
+/// The sizes and the middles of an NSSwitch's thumb, frame by frame at 60 Hz: pressed, taken across while it is held,
+/// and pressed and let go. AppKit puts everything on hundredths of a point.
+test "a switch moves as an NSSwitch does" {
+    let grows: [f32; 12] = [32.24, 33.01, 34.32, 36.17, 38.46, 41.0, 43.54, 45.83, 47.68, 48.99, 49.76, 50.0]
+    let crosses: [(f32, f32); 24] = [
+        (18.11, 50.08), (18.88, 50.01), (20.17, 50.05), (21.77, 50.15), (23.52, 50.32), (25.3, 50.54)
+        (27.03, 50.77), (28.64, 50.98), (30.12, 51.14), (31.44, 51.22), (32.6, 51.22), (33.61, 51.13)
+        (34.45, 50.97), (35.14, 50.75), (35.7, 50.49), (36.15, 50.22), (36.49, 49.94), (36.73, 49.68)
+        (36.89, 49.45), (36.98, 49.27), (37.02, 49.12), (37.01, 49.02), (36.97, 48.97), (36.91, 48.97)
+    ]
+    let settles: [(f32, f32); 12] = [
+        (18.34, 49.67), (19.34, 48.65), (20.8, 47.19), (22.54, 45.47), (24.37, 43.63), (26.21, 41.8)
+        (27.97, 40.04), (29.59, 38.41), (31.05, 36.95), (32.32, 35.68), (33.4, 34.6), (34.3, 33.7)
+    ]
+    let sync = ui.key("page").child("1").child("sync")
+    let drop = sync.child("lens").child("field").child("drop").child("at")
+    let b = bench(Prefs {})
+    let .Some(home) = b.scene.rect_of(sync) else { assert false; return }
+    b.send_input(.Down { x: 12.0, y: 52.0 })
+    // The bench has 120 frames a second.
+    b.draw_frames(1)
+    let off: f32 = 0.0
+    for w in grows {
+        let .Some(r) = b.scene.rect_of(drop) else { assert false; return }
+        off = std.num.max(off, (r.w - w).abs())
+        b.draw_frames(2)
+    }
+    assert off < 0.9
+    off = 0.0
+    b.draw_frames(60)
+    b.send_input(.Move { x: 30.0, y: 52.0 })
+    for (x, w) in crosses {
+        b.draw_frames(2)
+        let .Some(r) = b.scene.rect_of(drop) else { assert false; return }
+        off = std.num.max(off, std.num.max((r.x - home.x + r.w / 2.0 - x).abs(), (r.w - w).abs()))
+    }
+    assert off < 0.9
+    b.send_input(.Up { x: 30.0, y: 52.0 })
+    b.draw_frames(90)
+    let b = bench(Prefs {})
+    b.send_input(.Down { x: 12.0, y: 52.0 })
+    b.draw_frames(60)
+    b.send_input(.Up { x: 12.0, y: 52.0 })
+    off = 0.0
+    for (x, w) in settles {
+        b.draw_frames(2)
+        let .Some(r) = b.scene.rect_of(drop) else { assert false; return }
+        off = std.num.max(off, std.num.max((r.x - home.x + r.w / 2.0 - x).abs(), (r.w - w).abs()))
+    }
+    assert off < 0.9
+}
+
+test "a held slider has a lens in place of its thumb, unless Reduce Transparency is on" {
+    for plain in [false, true] {
+        let b = bench(Prefs {})
+        b.scene.set_look(ui.Look { reduce_transparency: plain, ..ui.Look.standard(true) })
+        let level = ui.key("page").child("3").child("level")
+        let drop = level.child("lens").child("field").child("drop").child("at")
+        b.send_input(.Down { x: 110.0, y: 130.0 })
+        b.draw_frames(30)
+        assert b.scene.rect_of(drop) is .Some(_) != plain
+        // AppKit's: a quarter larger than the white one of 20 by 16.
+        if b.scene.rect_of(drop) is .Some(r) { assert (r.w - 25.0).abs() < 0.1 && (r.h - 20.0).abs() < 0.1 }
+        assert b.scene.rect_of(level.child("knob").child("at")) is .Some(_) == plain
+        b.send_input(.Up { x: 110.0, y: 130.0 })
+        b.draw_frames(60)
+        assert b.scene.rect_of(drop) is .None && b.scene.rect_of(level.child("knob").child("at")) is .Some(_)
+    }
+}
+
+test "a slider's thumb stretches as it sets off and stops, and a drag takes over one that is on its way" {
+    let b = bench(Prefs { level: 0.0 })
+    let level = ui.key("page").child("3").child("level")
+    let drop = level.child("lens").child("field").child("drop").child("at")
+    b.send_input(.Down { x: 200.0, y: 128.0 })
+    let (last, widest, least): (f32, f32, f32) = (0.0, 0.0, 100.0)
+    for i in 0..90 {
+        if i == 6 { b.send_input(.Move { x: 190.0, y: 128.0 }) }
+        b.draw_frames(1)
+        if b.scene.rect_of(drop) is .Some(r) {
+            let middle = r.x + r.w / 2.0
+            // It never turns around on its way, although the pointer did.
+            if i < 12 && i != 6 && i != 7 { assert middle > last }
+            last = middle
+            widest = std.num.max(widest, r.w - r.h)
+            if i > 20 { least = std.num.min(least, r.w - r.h) }
+        }
+    }
+    assert widest > 7.0 && least < 3.0
+}
+
+test "a key shows its press for a moment, then the window rests" {
+    let b = bench(Prefs {})
+    let rest = fill(b)
+    b.key(.Tab)
+    b.key(.Space)
+    assert b.page.presses == 1
+    let most = rest
+    for _ in 0..20 { b.draw_frames(1); most = std.num.max(most, fill(b)) }
+    assert most > rest + 0.05
+    b.draw_frames(100)
+    assert fill(b) == rest && b.scene.eph.tap.is_none()
+}
+
+test "a click leaves the focus in the text field" {
+    let b = bench(Prefs { find: "abc" })
+    let field = ui.key("page").child("7").child("find").child("field")
+    b.click_at(60.0, 334.0)
+    assert b.scene.eph.focus == field
+    b.click_at(20.0, 12.0)
+    assert b.page.presses == 1 && b.scene.eph.focus == field && b.scene.eph.caret is .Some(_)
+}
+
+test "clearing a search, by its button or by Escape, keeps the caret" {
+    let b = bench(Prefs { find: "abc" })
+    let field = ui.key("page").child("7").child("find").child("field")
+    b.click_at(60.0, 334.0)
+    b.click_at(187.0, 334.0)
+    assert b.page.find.is_empty() && b.scene.eph.focus == field && b.scene.eph.caret is .Some(_)
+    b.key(.Char { ch: 'd' })
+    b.key(.Char { ch: 'e' })
+    assert b.page.find == "de"
+    b.key(.Escape)
+    assert b.page.find.is_empty() && b.scene.eph.focus == field
+    b.key(.Char { ch: 'f' })
+    assert b.page.find == "f"
+}
+
+test "radio buttons are one Tab stop and the arrows move the choice" {
+    let b = bench(Prefs {})
+    for _ in 0..7 { b.key(.Tab) }
+    assert b.scene.eph.focus == id("6", "theme")
+    b.key(.Down)
+    b.key(.Right)
+    b.key(.Down)
+    assert b.page.theme == 2
+    b.key(.Up)
+    assert b.page.theme == 1
+    b.key(.Home)
+    b.key(.Space)
+    assert b.page.theme == 0
+    // The second button, then the space under it.
+    b.click_at(8.0, 270.0)
+    assert b.page.theme == 1
+    b.click_at(8.0, 281.0)
+    assert b.page.theme == 1 && b.scene.eph.focus == id("6", "theme")
+}
+
+test "a slider's thumb stays where it was grabbed, and Space leaves its value alone" {
+    let b = bench(Prefs {})
+    // The thumb's middle is at 110.
+    b.send_input(.Down { x: 117.0, y: 128.0 })
+    b.draw_frames(2)
+    assert b.page.level == 0.5
+    b.send_input(.Move { x: 137.0, y: 128.0 })
+    b.draw_frames(2)
+    assert (b.page.level - 0.6).abs() < 0.001
+    b.send_input(.Move { x: 900.0, y: 128.0 })
+    assert b.page.level == 1.0
+    b.send_input(.Move { x: 117.0, y: 128.0 })
+    assert (b.page.level - 0.5).abs() < 0.001
+    b.send_input(.Up { x: 117.0, y: 128.0 })
+    for _ in 0..4 { b.key(.Tab) }
+    b.key(.Space)
+    assert b.scene.eph.focus == id("3", "level") && (b.page.level - 0.5).abs() < 0.001
+}
+
+test "a thumb turned around midway keeps its speed" {
+    let b = bench(Prefs {})
+    b.click_at(150.0, 92.0)
+    assert b.page.tab == 2
+    b.draw_frames(6)
+    let before = thumb(b).x
+    b.draw_frames(1)
+    let a = thumb(b).x
+    let speed = a - before
+    assert speed > 1.0
+    b.send_input(.Down { x: 10.0, y: 92.0 })
+    b.send_input(.Up { x: 10.0, y: 92.0 })
+    assert b.page.tab == 0
+    b.draw_frames(1)
+    let on = thumb(b).x - a
+    assert on > 0.0 && on < speed
+    b.draw_frames(150)
+    assert thumb(b).x == 2.0
+}
+
+test "the thumb takes the width of the next title on its way there" {
+    let b = bench(Prefs {})
+    let first = thumb(b).w
+    b.click_at(180.0, 92.0)
+    let was = first
+    for _ in 0..60 {
+        b.draw_frames(1)
+        let now = thumb(b).w
+        assert now >= was - 0.01
+        was = now
+    }
+    b.draw_frames(100)
+    assert thumb(b).w > first && (thumb(b).w - was).abs() < 0.1
+}
+
+test "a drag along the tabs counts where it is let go" {
+    let b = bench(Prefs {})
+    let drop = glass_of(ui.key("page").child("2").child("tabs"), "lens")
+    b.send_input(.Down { x: 10.0, y: 92.0 })
+    b.draw_frames(60)
+    let .Some(first) = b.scene.rect_of(drop) else { assert false; return }
+    b.send_input(.Move { x: 20.0, y: 92.0 })
+    b.draw_frames(2)
+    // The lens goes along, as far as the last title. It gives a little.
+    assert b.scene.rect_of(drop) is .Some(r) && (r.x + r.w / 2.0 - first.x - first.w / 2.0 - 10.0).abs() < 0.01
+    assert b.scene.rect_of(drop) is .Some(r) && r.w > first.w && r.w < first.w * 1.06 && r.h < first.h
+    b.send_input(.Move { x: 390.0, y: 92.0 })
+    b.draw_frames(2)
+    assert b.scene.rect_of(drop) is .Some(r) && r.x > first.x + 60.0 && r.x < 200.0
+    assert b.page.tab == 0
+    b.send_input(.Move { x: 90.0, y: 92.0 })
+    b.send_input(.Up { x: 90.0, y: 92.0 })
+    assert b.page.tab == 1 && b.page.tabs == 1
+    // Outside the control, the choice stays as it was.
+    b.send_input(.Down { x: 10.0, y: 92.0 })
+    b.send_input(.Move { x: 10.0, y: 192.0 })
+    b.send_input(.Up { x: 10.0, y: 192.0 })
+    assert b.page.tab == 1 && b.page.tabs == 1
+    b.draw_frames(100)
+    assert b.scene.rect_of(drop) is .None
+}
+
+priv fn title(i: u64) -> ui.Id {
+    ui.key("page").child("2").child("tabs").child("segment-${i}").child("face").child("choose")
+}
+
+test "Tab stops once at each control and the arrows work where it stops" {
+    let b = bench(Prefs {})
+    let stops = [
+        id("0", "go"), id("1", "sync"), title(0), id("3", "level"), id("4", "check"), id("5", "font"), id("6", "theme"),
+        ui.key("page").child("7").child("find").child("field"), id("0", "go")
+    ]
+    for stop in stops { b.key(.Tab); assert b.scene.eph.focus == stop }
+    b.key(.Tab)
+    b.key(.Tab)
+    b.key(.Right)
+    assert b.scene.eph.focus == title(1) && b.page.tab == 0
+    b.key(.Space)
+    assert b.page.tab == 1
+    b.key(.Right)
+    b.key(.Right)
+    b.key(.Space)
+    assert b.page.tab == 0
+    b.key(.Tab)
+    b.key(.Right)
+    assert (b.page.level - 0.6).abs() < 0.001
+    b.key(.End)
+    assert b.page.level == 1.0
+    b.key(.Tab)
+    b.key(.Space)
+    assert b.page.check is .On
+    b.key(.Tab)
+    b.key(.Down)
+    assert b.page.presses == 100
+}
+
+test "a slider puts its thumb under the pointer and follows past the ends" {
+    let b = bench(Prefs {})
+    b.send_input(.Down { x: 60.0, y: 128.0 })
+    assert (b.page.level - 0.25).abs() < 0.001
+    b.send_input(.Move { x: 110.0, y: 128.0 })
+    assert (b.page.level - 0.5).abs() < 0.001
+    b.send_input(.Move { x: 900.0, y: 10.0 })
+    assert b.page.level == 1.0
+    b.send_input(.Up { x: 900.0, y: 10.0 })
+    assert b.page.level == 1.0
+}
+
+priv fn role(b: kit.testing.TestWindow<Prefs, Msg>, who: ui.Id) -> Option<ui.engine.Role> {
+    match b.scene.a11y.node(who) { .Some(n) => .Some(n.role), .None => .None }
+}
+
+test "VoiceOver hears each control's kind, name and state" {
+    let b = bench(Prefs { sync: true, check: .Mixed })
+    assert role(b, id("0", "go")) == .Some(ui.engine.Role.Button)
+    assert role(b, id("1", "sync")) == .Some(ui.engine.Role.Switch)
+    assert role(b, id("2", "tabs")) == .Some(ui.engine.Role.RadioGroup)
+    assert role(b, id("3", "level")) == .Some(ui.engine.Role.Slider)
+    assert role(b, id("4", "check")) == .Some(ui.engine.Role.CheckBox)
+    assert role(b, id("5", "font")) == .Some(ui.engine.Role.PopUp)
+    let .Some(sync) = b.scene.a11y.node(id("1", "sync")) else { assert false; return }
+    assert (sync.flags & ui.CHECKED) != 0 && sync.label_len == 4
+    let .Some(level) = b.scene.a11y.node(id("3", "level")) else { assert false; return }
+    assert level.value_len == 2
+    let .Some(mixed) = b.scene.a11y.node(id("4", "check")) else { assert false; return }
+    assert mixed.value_len == 5
+    let second = ui.key("page").child("2").child("tabs").child("segment-1").child("face").child("choose")
+    assert role(b, second) == .Some(ui.engine.Role.Radio)
+    b.send_input(.Activate { id: second })
+    assert b.page.tab == 1
+}
+
+priv fn at(row: str, name: str) -> ui.Id { ui.key("page").child(row).child(name) }
+
+test "VoiceOver hears the name of a progress bar, a spinner and a search" {
+    let (b, off) = (bench(Prefs { busy: true }), bench(Prefs { enabled: false, find: "abc" }))
+    assert b.scene.a11y.speak(at("8", "some")) == "Indexing, progress indicator, 60"
+    assert b.scene.a11y.speak(at("8", "none")) == "Working, progress indicator"
+    assert b.scene.a11y.speak(at("8", "spin")) == "Loading, progress indicator"
+    assert b.scene.a11y.speak(at("6", "theme").child("touch")) == "Appearance, radio group, Automatic"
+    assert b.scene.a11y.speak(at("7", "find").child("field")) == "Search, search text field"
+    assert off.scene.a11y.speak(at("7", "find").child("field")) == "Search, search text field, abc, dimmed"
+}
+
+test "a control that is off keeps its kind and value for VoiceOver" {
+    let b = bench(Prefs { enabled: false, sync: true, check: .Mixed })
+    assert b.scene.a11y.speak(id("0", "go")) == "Cancel, button, dimmed"
+    assert b.scene.a11y.speak(id("1", "sync")) == "Sync, switch, checked, dimmed"
+    assert b.scene.a11y.speak(id("2", "tabs")) == "View, radio group, Chat, dimmed"
+    assert b.scene.a11y.speak(id("3", "level")) == "Volume, slider, 50, dimmed"
+    assert b.scene.a11y.speak(id("4", "check")) == "Tests, check box, mixed, dimmed"
+    assert b.scene.a11y.speak(id("5", "font")) == "Font, pop up button, Menlo, dimmed"
+    assert b.scene.a11y.speak(at("6", "theme").child("touch")) == "Appearance, radio group, Automatic, dimmed"
+}
+
+test "a disabled control takes no pointer, no key and no focus" {
+    let b = bench(Prefs { enabled: false })
+    for y in [12.0f32, 52.0, 92.0, 128.0, 168.0, 212.0, 270.0, 334.0, 420.0] { b.click_at(12.0, y) }
+    b.key(.Tab)
+    b.key(.Space)
+    assert b.page.presses == 0 && b.page.flips == 0 && b.page.tabs == 0 && b.page.level == 0.5
+    assert b.page.check is .Off && b.page.theme == 0
+    assert b.scene.eph.focus.is_none()
+}
+
+test "a window that goes behind others is drawn again, once" {
+    let b = bench(Prefs { sync: true })
+    b.draw_frames(5)
+    let before = b.shell.presented
+    for _ in 0..2 { b.scene.set_look(ui.Look { key: false, ..ui.Look.standard(true) }); b.draw_frames(5) }
+    assert b.shell.presented == before + 1
+}
+
+test "reduced motion goes straight to the end" {
+    let b = bench(Prefs {})
+    b.scene.motion.pref = .Reduced
+    b.click_at(180.0, 92.0)
+    let a = thumb(b)
+    b.draw_frames(30)
+    assert b.page.tab == 2 && thumb(b).x == a.x
+}
+
+test "the space between two titles belongs to the nearer one" {
+    let rects: [ui.Rect; 3] = [
+        ui.Rect.new(2.0, 2.0, 50.0, 20.0), ui.Rect.new(56.0, 2.0, 40.0, 20.0), ui.Rect.new(100.0, 2.0, 60.0, 20.0)
+    ]
+    assert kit.tab_index_at(rects, -40.0) == 0 && kit.tab_index_at(rects, 53.0) == 0
+    assert kit.tab_index_at(rects, 55.0) == 1 && kit.tab_index_at(rects, 97.0) == 1
+    assert kit.tab_index_at(rects, 99.0) == 2 && kit.tab_index_at(rects, 900.0) == 2
+}
+
+const LONG: str = "Keep every message, attachment and setting from the other Mac, and ask me before anything is replaced"
+
+priv struct Long { theme: u64 = 1, checks: u64 = 0 }
+impl ui.App<Msg> for Long {
+    fn draw(s: Long, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(true)
+        let c = kit.CheckboxStyle { max_w: 200.0 }
+        v.col("page", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+            kit.checkbox(mut v, "check", LONG, .Off, c, p, .Check)
+            kit.radio(mut v, "radio", "$LONG, once", false, c, p, .Theme(5))
+            kit.radios(mut v, "theme", "Keep", [LONG, "Nothing"], s.theme, c, p) { i => .Theme(i) }
+            kit.checkbox(mut v, "short", "Tests", .Off, c, p, .Font)
+        }
+    }
+    fn on(mut s: Long, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg { .Check => { s.checks += 1 }, .Theme(i) => { s.theme = i }, _ => {} }
+    }
+}
+
+test "a long title wraps in the width it gets, the mark stays on the first line, and every line answers a click" {
+    let b = kit.testing.TestWindow.open(400.0, 500.0, Long {}, kit.testing.FRAME_120HZ_NS)
+    let (check, radio, short) = (b.rect_of(LONG), b.rect_of("$LONG, once"), b.rect_of("Tests"))
+    for r in [check, radio] { assert r.w <= 200.0 && r.h >= 48.0 }
+    assert radio.y >= check.bottom() + 8.0
+    // A short one is only as wide as its title, on one line.
+    assert short.w < 80.0 && short.h == 16.0
+    let d = b.scene.slab.v.decl
+    let mark = d.find(ui.key("page").child("check"))
+    for m in d.paints { if mark == .Some(m.node) { assert m.mark.at.y >= 0.0 && m.mark.at.bottom() <= 16.0 } }
+    b.click_at(check.x + 40.0, check.bottom() - 4.0)
+    assert b.page.checks == 1
+    b.click_at(radio.x + 40.0, radio.bottom() - 4.0)
+    assert b.page.theme == 5
+}
+
+/// Tabs that share out a width evenly, as at the top of an inspector.
+@derive(Copy) priv struct Sharing { w: f32 = 300.0, tab: u64 = 0, size: kit.Size = .Large, bare: bool = false }
+impl ui.App<Msg> for Sharing {
+    fn draw(s: Sharing, mut v: ui.View<Msg>) {
+        let look = kit.Tabs { size: s.size, is_borderless: s.bare, min_w: s.w }
+        kit.tabs(mut v, "tabs", "View", kit.title_segments(NAMES), s.tab, look, kit.standard_palette(true)) { i =>
+            .Tab(i)
+        }
+    }
+    fn on(mut s: Sharing, msg: Msg, mut _cmds: ui.Cmds<Msg>) { if msg is .Tab(i) { s.tab = i } }
+}
+priv fn sharing(s: Sharing) -> kit.testing.TestWindow<Sharing, Msg> { kit.testing.TestWindow.open(900.0, 60.0, s) }
+priv fn share(mut d: kit.testing.TestWindow<Sharing, Msg>, w: f32) {
+    d.page.w = w
+    d.redraw()
+}
+/// The middle of the thumb, from the left of the control.
+priv fn thumb_x(d: kit.testing.TestWindow<Sharing, Msg>) -> f32 {
+    let r = d.scene.rect_of(glass_of(ui.key("tabs"), "thumb")) ?? ui.Rect.zero()
+    r.x + r.w / 2.0 - (900.0 - d.page.w) / 2.0
+}
+
+test "the thumb of tabs is under its title in every frame of a resize" {
+    for tab in 0..NAMES.len() {
+        for bare in [false, true] {
+            let start = Sharing { tab, bare }
+            kit.testing.check_follows_resize({ => sharing(start) }, [298.0, 290.0, 340.0, 420.0, 700.0, 300.0], share)
+        }
+    }
+}
+test "a thumb on its way goes on from the same part of it when the tabs get another width" {
+    let (d, same) = (sharing(Sharing {}), sharing(Sharing {}))
+    let start = thumb_x(d)
+    d.send_msg(.Tab(1))
+    same.send_msg(.Tab(1))
+    d.draw_frames(3)
+    same.draw_frames(3)
+    let part = thumb_x(same) / 300.0
+    assert thumb_x(same) > start
+    share(mut d, 450.0)
+    // The titles don't grow with the track, so the parts differ by a little.
+    assert (thumb_x(d) / 450.0 - part).abs() < 0.03
+    d.advance_ms(1000)
+    same.advance_ms(1000)
+    assert thumb_x(same) / 300.0 > part && (thumb_x(d) / 450.0 - thumb_x(same) / 300.0).abs() < 0.03
+}

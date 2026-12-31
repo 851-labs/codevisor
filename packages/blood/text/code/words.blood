@@ -1,0 +1,207 @@
+/// The words that languages keep for themselves. Every list is sorted by its bytes, because `contains_word` needs that.
+namespace text
+
+fn Words.has(w: Words, word: [u8]) -> bool {
+    match w {
+        .None => false
+        .BloodWords => contains_word(BLOOD_KEYWORDS, word)
+        .KotlinWords => contains_word(KOTLIN_KEYWORDS, word)
+        .JavaScriptWords => contains_word(JAVASCRIPT_KEYWORDS, word)
+        .SwiftWords => contains_word(SWIFT_KEYWORDS, word)
+        .GoWords => contains_word(GO_KEYWORDS, word)
+        .JavaWords => contains_word(JAVA_KEYWORDS, word)
+        .CSharpWords => contains_word(CSHARP_KEYWORDS, word)
+        .RubyWords => contains_word(RUBY_KEYWORDS, word)
+        .PhpWords => contains_word(PHP_KEYWORDS, word)
+        .DartWords => contains_word(DART_KEYWORDS, word)
+        .LuaWords => contains_word(LUA_KEYWORDS, word)
+        .ScalaWords => contains_word(SCALA_KEYWORDS, word)
+        .ZigWords => contains_word(ZIG_KEYWORDS, word)
+        .ProtobufWords => contains_word(PROTO_KEYWORDS, word)
+        .GraphQlWords => contains_word(GRAPHQL_KEYWORDS, word)
+        .BloodTypes => contains_word(BLOOD_TYPES, word)
+        .GoTypes => contains_word(GO_TYPES, word)
+        .JavaTypes => contains_word(JAVA_TYPES, word)
+        .CSharpTypes => contains_word(CSHARP_TYPES, word)
+        .PhpTypes => contains_word(PHP_TYPES, word)
+        .DartTypes => contains_word(DART_TYPES, word)
+        .ZigTypes => contains_word(ZIG_TYPES, word)
+        .ProtobufTypes => contains_word(PROTO_TYPES, word)
+    }
+}
+/// Whether `word` is a value that has a name of its own.
+fn Constants.has(c: Constants, word: [u8]) -> bool {
+    match c {
+        .Default => contains_word(CONSTANTS, word)
+        .AnyCase => contains_word(CONSTANTS, std.text.lower(std.text.from_utf8_slice(word) ?? ""))
+        .Nil => std.bytes.eq(word, b"nil")
+    }
+}
+priv const CONSTANTS: [str; 8] = [
+    "Infinity", "NaN", "false", "iota", "nil", "null", "true", "undefined",
+]
+
+priv const BLOOD_KEYWORDS: [str; 50] = [
+    "as", "break", "catch", "const", "continue", "defer", "else", "ensures", "enum", "errdefer", "extern",
+    "fail", "fails", "false", "fn", "for", "fork", "from", "if", "impl", "in", "is", "layer", "let", "linear",
+    "loop", "match", "move", "mut", "namespace", "needs", "priv", "provide", "pub", "recur", "region",
+    "requires", "return", "self", "service", "struct", "test", "trait", "true", "try", "type", "view", "where",
+    "while", "with",
+]
+
+priv const KOTLIN_KEYWORDS: [str; 68] = [
+    "abstract", "actual", "annotation", "as", "break", "by", "catch", "class", "companion", "const",
+    "constructor", "continue", "crossinline", "data", "delegate", "do", "dynamic", "else", "enum", "expect",
+    "external", "field", "final", "finally", "for", "fun", "get", "if", "import", "in", "infix", "init",
+    "inline", "inner", "interface", "internal", "is", "it", "lateinit", "noinline", "object", "open",
+    "operator", "out", "override", "package", "private", "protected", "public", "reified", "return", "sealed",
+    "set", "super", "suspend", "tailrec", "this", "throw", "try", "typealias", "typeof", "val", "value", "var",
+    "vararg", "when", "where", "while",
+]
+
+priv const JAVASCRIPT_KEYWORDS: [str; 76] = [
+    "abstract", "accessor", "any", "as", "asserts", "async", "await", "bigint", "boolean", "break", "case",
+    "catch", "class", "const", "constructor", "continue", "debugger", "declare", "default", "delete", "do",
+    "else", "enum", "export", "extends", "finally", "for", "from", "function", "get", "if", "implements",
+    "import", "in", "infer", "instanceof", "interface", "is", "keyof", "let", "module", "namespace", "never",
+    "new", "number", "object", "of", "out", "override", "package", "private", "protected", "public", "readonly",
+    "require", "return", "satisfies", "set", "static", "string", "super", "switch", "symbol", "this", "throw",
+    "try", "type", "typeof", "unique", "unknown", "using", "var", "void", "while", "with", "yield",
+]
+
+priv const SWIFT_KEYWORDS: [str; 84] = [
+    "actor", "any", "as", "associatedtype", "async", "await", "borrowing", "break", "case", "catch", "class",
+    "consuming", "continue", "convenience", "default", "defer", "deinit", "didSet", "distributed", "do",
+    "dynamic", "else", "enum", "extension", "fallthrough", "false", "fileprivate", "final", "for", "func",
+    "get", "guard", "if", "import", "in", "indirect", "infix", "init", "inout", "internal", "is", "isolated",
+    "lazy", "let", "macro", "mutating", "nonisolated", "nonmutating", "open", "operator", "optional",
+    "override", "package", "postfix", "precedencegroup", "prefix", "private", "protocol", "public", "repeat",
+    "required", "rethrows", "return", "sending", "set", "some", "static", "struct", "subscript", "super",
+    "switch", "then", "throw", "throws", "true", "try", "typealias", "unowned", "var", "weak", "where", "while",
+    "willSet", "yield",
+]
+
+priv const GO_KEYWORDS: [str; 25] = [
+    "break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough", "for", "func",
+    "go", "goto", "if", "import", "interface", "map", "package", "range", "return", "select", "struct",
+    "switch", "type", "var",
+]
+
+priv const JAVA_KEYWORDS: [str; 56] = [
+    "abstract", "assert", "break", "case", "catch", "class", "continue", "default", "do", "else", "enum",
+    "exports", "extends", "final", "finally", "for", "goto", "if", "implements", "import", "instanceof",
+    "interface", "module", "native", "new", "non-sealed", "opens", "package", "permits", "private", "protected",
+    "provides", "public", "record", "requires", "return", "sealed", "static", "strictfp", "super", "switch",
+    "synchronized", "this", "throw", "throws", "to", "transient", "transitive", "try", "uses", "var",
+    "volatile", "when", "while", "with", "yield",
+]
+
+priv const CSHARP_KEYWORDS: [str; 97] = [
+    "abstract", "add", "alias", "and", "as", "ascending", "async", "await", "base", "break", "by", "case",
+    "catch", "checked", "class", "const", "continue", "default", "delegate", "descending", "do", "else", "enum",
+    "equals", "event", "explicit", "extern", "file", "finally", "fixed", "for", "foreach", "from", "get",
+    "global", "goto", "group", "if", "implicit", "in", "init", "interface", "internal", "into", "is", "join",
+    "let", "lock", "managed", "nameof", "namespace", "new", "not", "notnull", "on", "operator", "or", "orderby",
+    "out", "override", "params", "partial", "private", "protected", "public", "readonly", "record", "ref",
+    "remove", "required", "return", "scoped", "sealed", "select", "set", "sizeof", "stackalloc", "static",
+    "struct", "switch", "this", "throw", "try", "typeof", "unchecked", "unmanaged", "unsafe", "using", "value",
+    "var", "virtual", "volatile", "when", "where", "while", "with", "yield",
+]
+
+priv const RUBY_KEYWORDS: [str; 51] = [
+    "BEGIN", "END", "__FILE__", "__LINE__", "__method__", "alias", "and", "attr_accessor", "attr_reader",
+    "attr_writer", "begin", "break", "case", "class", "def", "defined", "do", "else", "elsif", "end", "ensure",
+    "extend", "for", "if", "in", "include", "loop", "module", "next", "not", "or", "prepend", "private",
+    "protected", "public", "raise", "redo", "require", "require_relative", "rescue", "retry", "return", "self",
+    "super", "then", "undef", "unless", "until", "when", "while", "yield",
+]
+
+priv const PHP_KEYWORDS: [str; 71] = [
+    "abstract", "and", "array", "as", "break", "callable", "case", "catch", "class", "clone", "const",
+    "continue", "declare", "default", "do", "echo", "else", "elseif", "empty", "enddeclare", "endfor",
+    "endforeach", "endif", "endswitch", "endwhile", "enum", "exit", "extends", "final", "finally", "fn", "for",
+    "foreach", "from", "function", "global", "goto", "if", "implements", "include", "include_once",
+    "instanceof", "insteadof", "interface", "isset", "list", "match", "namespace", "new", "or", "parent",
+    "print", "private", "protected", "public", "readonly", "require", "require_once", "return", "self",
+    "static", "switch", "throw", "trait", "try", "unset", "use", "var", "while", "xor", "yield",
+]
+
+priv const DART_KEYWORDS: [str; 62] = [
+    "abstract", "as", "assert", "async", "await", "base", "break", "case", "catch", "class", "const",
+    "continue", "covariant", "default", "deferred", "do", "dynamic", "else", "enum", "export", "extends",
+    "extension", "external", "factory", "final", "finally", "for", "get", "hide", "if", "implements", "import",
+    "in", "interface", "is", "late", "library", "mixin", "new", "of", "on", "operator", "part", "required",
+    "rethrow", "return", "sealed", "set", "show", "static", "super", "switch", "sync", "this", "throw", "try",
+    "typedef", "var", "when", "while", "with", "yield",
+]
+
+priv const LUA_KEYWORDS: [str; 20] = [
+    "and", "break", "do", "else", "elseif", "end", "for", "function", "goto", "if", "in", "local", "not", "or",
+    "repeat", "return", "self", "then", "until", "while",
+]
+
+priv const SCALA_KEYWORDS: [str; 51] = [
+    "abstract", "as", "case", "catch", "class", "def", "derives", "do", "else", "end", "enum", "export",
+    "extends", "extension", "final", "finally", "for", "forSome", "given", "if", "implicit", "import", "infix",
+    "inline", "lazy", "macro", "match", "new", "object", "opaque", "open", "override", "package", "private",
+    "protected", "return", "sealed", "super", "then", "this", "throw", "trait", "transparent", "try", "type",
+    "using", "val", "var", "while", "with", "yield",
+]
+
+priv const ZIG_KEYWORDS: [str; 49] = [
+    "addrspace", "align", "allowzero", "and", "anyframe", "anytype", "asm", "async", "await", "break",
+    "callconv", "catch", "comptime", "const", "continue", "defer", "else", "enum", "errdefer", "error",
+    "export", "extern", "fn", "for", "if", "inline", "linksection", "noalias", "noinline", "nosuspend",
+    "opaque", "or", "orelse", "packed", "pub", "resume", "return", "struct", "suspend", "switch", "test",
+    "threadlocal", "try", "union", "unreachable", "usingnamespace", "var", "volatile", "while",
+]
+
+priv const PROTO_KEYWORDS: [str; 23] = [
+    "edition", "enum", "extend", "extensions", "import", "map", "max", "message", "oneof", "option", "optional",
+    "package", "public", "repeated", "required", "reserved", "returns", "rpc", "service", "stream", "syntax",
+    "to", "weak",
+]
+
+priv const GRAPHQL_KEYWORDS: [str; 16] = [
+    "directive", "enum", "extend", "fragment", "implements", "input", "interface", "mutation", "on", "query",
+    "repeatable", "scalar", "schema", "subscription", "type", "union",
+]
+
+priv const BLOOD_TYPES: [str; 19] = [
+    "Box", "Map", "Option", "Result", "Set", "Vec", "bool", "buf", "f32", "f64", "i16", "i32", "i64", "i8",
+    "str", "u16", "u32", "u64", "u8",
+]
+
+priv const GO_TYPES: [str; 22] = [
+    "any", "bool", "byte", "comparable", "complex128", "complex64", "error", "float32", "float64", "int",
+    "int16", "int32", "int64", "int8", "rune", "string", "uint", "uint16", "uint32", "uint64", "uint8",
+    "uintptr",
+]
+
+priv const JAVA_TYPES: [str; 9] = [
+    "boolean", "byte", "char", "double", "float", "int", "long", "short", "void",
+]
+
+priv const CSHARP_TYPES: [str; 19] = [
+    "bool", "byte", "char", "decimal", "double", "dynamic", "float", "int", "long", "nint", "nuint", "object",
+    "sbyte", "short", "string", "uint", "ulong", "ushort", "void",
+]
+
+priv const PHP_TYPES: [str; 9] = [
+    "bool", "float", "int", "iterable", "mixed", "never", "object", "string", "void",
+]
+
+priv const DART_TYPES: [str; 5] = [
+    "bool", "double", "int", "num", "void",
+]
+
+priv const ZIG_TYPES: [str; 32] = [
+    "anyerror", "anyopaque", "bool", "comptime_float", "comptime_int", "f128", "f16", "f32", "f64", "f80",
+    "i128", "i16", "i32", "i64", "i8", "isize", "noreturn", "type", "u1", "u128", "u16", "u2", "u3", "u32",
+    "u4", "u5", "u6", "u64", "u7", "u8", "usize", "void",
+]
+
+priv const PROTO_TYPES: [str; 15] = [
+    "bool", "bytes", "double", "fixed32", "fixed64", "float", "int32", "int64", "sfixed32", "sfixed64",
+    "sint32", "sint64", "string", "uint32", "uint64",
+]

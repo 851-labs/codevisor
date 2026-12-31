@@ -1,0 +1,159 @@
+/// What flies above its neighbours. A box on its way to a new holder of its shared tag, and a row
+/// that jumps past others, are drawn over the rest of their layer with a shadow until they land.
+namespace ui.engine
+
+/// The most rows of one container that are put in order, and the most boxes in the air at once.
+/// Rows past this still move, without rising.
+pub const MAX_LIFTS: u64 = 512
+/// The speed, in points a second, at which a box has its full shadow.
+priv const LIFT_SPEED: f32 = 120.0
+const LIFT_PROPS: [ui.Prop; 4] = [ui.Prop.X, ui.Prop.Y, ui.Prop.OffsetW, ui.Prop.OffsetH]
+
+/// The boxes in the air, and room to work out which rows have to be.
+pub struct Lifts {
+    ids: Vec<ui.Id>
+    index: ui.engine.IdIndex
+    /// The rows of one container in their new order, and where each was among the old ones.
+    nodes: Vec<u32>
+    was: Vec<u32>
+    /// The last row of the best run of each length, and the row before each row in its run.
+    tails: Vec<u32>
+    back: Vec<u32>
+}
+
+pub fn Lifts.new(cap: u64) -> ui.engine.Lifts {
+    let n: u64 = if cap == 0 { 0 } else { MAX_LIFTS }
+    ui.engine.Lifts {
+        ids: Vec.with_capacity<ui.Id>(n)
+        index: ui.engine.IdIndex.new(n)
+        nodes: Vec.with_capacity<u32>(n)
+        was: Vec.with_capacity<u32>(n)
+        tails: Vec.with_capacity<u32>(n)
+        back: Vec.with_capacity<u32>(n)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+fn Lifts.has(l: ui.engine.Lifts, id: ui.Id) -> bool {
+    l.ids.len() > 0 && l.index.find(l.ids, id) is .Some(_)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn Lifts.add(mut l: ui.engine.Lifts, id: ui.Id) {
+    if l.has(id) || l.ids.len() >= MAX_LIFTS { return }
+    l.ids.push(id)
+    l.index.fill(l.ids)
+}
+
+/// Whether `id` is in the air at `t_ns`.
+@budget(max_heap_allocs: 0)
+fn is_aloft(t: ui.engine.Tracks, id: ui.Id, t_ns: u64) -> bool {
+    if !t.lifts.has(id) { return false }
+    LIFT_PROPS.any({ p =>
+        let k = slot(t, id, p)
+        k < t.items.len() && t.items[k].s.busy(t_ns)
+    })
+}
+
+/// How far up a box in the air is, from 0 to 1. It follows the speed, which has no steps, so the
+/// shadow comes and goes smoothly through any interruption.
+@budget(max_heap_allocs: 0)
+fn lift_height(t: ui.engine.Tracks, id: ui.Id, t_ns: u64) -> f32 {
+    let speed: f32 = 0.0
+    for p in LIFT_PROPS { speed = std.num.max<f32>(speed, t.at(id, p, t_ns).v.abs()) }
+    let k = ui.clamp01(speed / LIFT_SPEED)
+    k * k * (3.0 - 2.0 * k)
+}
+
+/// Finds what takes off with a message's new layout: boxes that took over a tag, and the fewest
+/// rows of each column that leave the others in their old order.
+@budget(max_heap_allocs: 0)
+fn take_off(decl: ui.engine.Decl, prev: ui.engine.Shown, mut t: ui.engine.Tracks) {
+    if !(t.pref is .Full) { return }
+    if !decl.styles.any({ s => s.lift > 0.0 }) { return }
+    for s in t.seeds {
+        let i = s.node.to_u64()
+        if decl.style_of(i).lift > 0.0 { t.lifts.add(decl.id[i]) }
+    }
+    for p in 0..decl.len() {
+        if !(runs_across(decl.kind[p]) is .Some(_)) || decl.snaps_children(p) { continue }
+        t.lifts.nodes.clear()
+        t.lifts.was.clear()
+        let end = decl.end[p].to_u64()
+        let c = p + 1
+        let last: u32 = 0
+        let crossed = false
+        while c < end && t.lifts.nodes.len() < MAX_LIFTS {
+            let st = decl.style_of(c)
+            if st.lift > 0.0 && st.animate && !(st.transition is .Snap) {
+                if t.was.find(prev.id, decl.id[c]) is .Some(j) {
+                    // Rows of the old frame are in tree order. One that was leaving counts as new.
+                    if j < prev.exiting_from.to_u64() {
+                        t.lifts.nodes.push(c.to_u32())
+                        t.lifts.was.push(j.to_u32())
+                        if j.to_u32() < last { crossed = true }
+                        last = j.to_u32()
+                    }
+                }
+            }
+            c = std.num.max<u64>(decl.end[c].to_u64(), c + 1)
+        }
+        if crossed { t.lifts.jump(decl) }
+    }
+}
+
+/// Lifts every gathered row outside the longest run that kept its order.
+@budget(max_heap_allocs: 0)
+priv fn Lifts.jump(mut l: ui.engine.Lifts, decl: ui.engine.Decl) {
+    l.tails.clear()
+    l.back.clear()
+    let n = l.nodes.len()
+    for k in 0..n {
+        let lo: u64 = 0
+        let hi = l.tails.len()
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if l.was[l.tails[mid].to_u64()] < l.was[k] { lo = mid + 1 } else { hi = mid }
+        }
+        l.back.push(if lo > 0 { l.tails[lo - 1] } else { ui.NO_NODE })
+        if lo == l.tails.len() { l.tails.push(k.to_u32()) } else { l.tails[lo] = k.to_u32() }
+    }
+    let stays = if l.tails.len() > 0 { l.tails[l.tails.len() - 1] } else { ui.NO_NODE }
+    let k = n
+    while k > 0 {
+        k -= 1
+        if stays == k.to_u32() { stays = l.back[k] }
+        else { l.add(decl.id[l.nodes[k].to_u64()]) }
+    }
+}
+
+/// Puts down what stopped moving.
+@budget(max_heap_allocs: 0)
+fn land(mut t: ui.engine.Tracks) {
+    if t.lifts.ids.len() == 0 { return }
+    let kept: u64 = 0
+    for k in 0..t.lifts.ids.len() {
+        let id = t.lifts.ids[k]
+        if LIFT_PROPS.any({ p => t.has_track(id, p) && !t.is_pinned(id, p) }) { t.lifts.ids[kept] = id; kept += 1 }
+    }
+    if kept < t.lifts.ids.len() {
+        t.lifts.ids.truncate(kept)
+        t.lifts.index.fill(t.lifts.ids)
+    }
+}
+
+/// Whether row `i` is drawn over the rest of its layer.
+@inline(always)
+@budget(max_heap_allocs: 0)
+pub fn Shown.is_raised(s: ui.engine.Shown, i: u64) -> bool { i < s.raised.len() && s.raised[i] }
+
+@inline(always)
+@budget(max_heap_allocs: 0)
+fn Shown.lift_at(s: ui.engine.Shown, i: u64) -> f32 { if i < s.lift.len() { s.lift[i] } else { 0.0 } }
+
+/// The shadow of a box in the air, and how far past the box it reaches.
+const LIFT_BLUR: f32 = 14.0
+const LIFT_DROP: f32 = 5.0
+const LIFT_REACH: f32 = 42.0
+/// A box this large casts the whole shadow. A smaller one casts a smaller one.
+const LIFT_WHOLE: f32 = 80.0

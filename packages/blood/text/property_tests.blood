@@ -1,0 +1,160 @@
+/// What holds for any text: nothing traps, every range lies on characters inside the text, and no word
+/// is lost. A failing case prints a token to replay.
+namespace text
+
+/// Pieces that open, close and break Markdown and code, in any order.
+priv const PIECES: [str; 60] = [
+    "word", "Näive", "日本語", "👩🏾‍💻", "e\u{301}", "\u{202e}", "\0", " ", "  ", "    ", "\t", "\n", "\n\n", "\r\n", "\\", "\\\n",
+    "*", "**", "_", "~~", "`", "``", "```", "```swift\n", "~~~~", "~~~sh\n", "#", "## ", "> ", "- ", "+ ", "12) ", "3. ",
+    "- [ ] ", "- [x] ", "[", "](", ")", "![", "[a][b]", "\n[b]: /to\n", "<", ">", "<div>", "&amp;", "&#x1F680;", "|", "\n|-|:-:|\n",
+    "---", "===", "https://example.com/a", "\"", "\"\"\"", "#\"", "\\(", "'", "f\"{", "}", "/*", "//",
+]
+fn jumble(mut t: std.Tape) -> str {
+    let out = ""
+    for _ in 0..t.pick(40) {
+        if t.pick(12) == 0 { out.push(t.utf8(6)) } else { out.push(PIECES[t.pick(PIECES.len())]) }
+    }
+    out
+}
+
+/// Whether both ends of a range start a character of `value`, not the second half of one.
+priv fn on_characters(starts: Set<u64>, r: Range) -> bool { starts.contains(r.start) && starts.contains(r.end()) }
+/// The UTF-16 units that characters start at, and the end.
+priv fn starts_of(value: str) -> Set<u64> {
+    let out: Set<u64> = Set.new()
+    let unit: u64 = 0
+    for c in value.chars() {
+        let _ = out.insert(unit)
+        unit += if c >= 0x10000 { 2 } else { 1 }
+    }
+    let _ = out.insert(unit)
+    out
+}
+
+/// Blocks follow each other with one character between them and cover the text. Styles, cells and links
+/// lie inside a block.
+priv fn is_sound(d: MarkdownDocument) -> bool {
+    let starts = starts_of(d.text)
+    let next: u64 = 0
+    for b in d.blocks {
+        if b.range.start != next || !on_characters(starts, b.range) { return false }
+        next = b.range.end() + 1
+        let .TableRow { cells, .. } = b.kind else { continue }
+        let from = b.range.start
+        for c in cells {
+            if c.range.start != from || c.range.end() > b.range.end() || !on_characters(starts, c.range) {
+                return false
+            }
+            from = c.range.end() + 1
+        }
+    }
+    if !d.blocks.is_empty() && next != utf16_length(d.text) + 1 { return false }
+    d.inlines.all({ s =>
+        on_characters(starts, s.range)
+            && d.blocks.any({ b => s.range.start >= b.range.start && s.range.end() <= b.range.end() })
+    })
+}
+/// Colored stretches come in order, never hold the end of a line, and are never plain.
+priv fn is_ordered(value: str, spans: Vec<Highlight>) -> bool {
+    let starts = starts_of(value)
+    let breaks: Set<u64> = Set.new()
+    let unit: u64 = 0
+    for c in value.chars() {
+        if c == '\n' { let _ = breaks.insert(unit) }
+        unit += if c >= 0x10000 { 2 } else { 1 }
+    }
+    let end: u64 = 0
+    for s in spans {
+        if s.range.start < end || s.range.length == 0 || s.role == .Plain || !on_characters(starts, s.range) {
+            return false
+        }
+        end = s.range.end()
+        for i in s.range.start..end { if breaks.contains(i) { return false } }
+    }
+    true
+}
+
+test "any Markdown gives blocks that cover its text and styles inside them" {
+    verify.property(seed: 851, trials: 2000) { mut t => is_sound(MarkdownDocument.parse(jumble(mut t))) }
+}
+
+test "a reply can stop anywhere, and what it shares with the next one is really the same" {
+    verify.property(seed: 852, trials: 2000) { mut t =>
+        let whole = jumble(mut t)
+        let cut = whole.floor_char_boundary(t.uint_span(0, whole.len()))
+        let now = MarkdownDocument.parse(whole[0..cut].clone())
+        let next = MarkdownDocument.parse(whole)
+        let shared = next.shared_prefix(now)
+        let same = shared.blocks <= now.blocks.len() && shared.spans <= now.inlines.len()
+        same && is_sound(now) && next.blocks[0..shared.blocks].eq(now.blocks[0..shared.blocks])
+            && next.inlines[0..shared.spans].eq(now.inlines[0..shared.spans])
+    }
+}
+
+/// A block of Markdown with `words` in it, the way people write them.
+priv fn dressed(mut t: std.Tape, words: Vec<str>) -> str {
+    let styled: Vec<str> = []
+    for w in words {
+        styled.push(match t.pick(8) {
+            0 => "**$w**"
+            1 => "*$w*"
+            2 => "`$w`"
+            3 => "~~$w~~"
+            4 => "[$w](https://example.com)"
+            5 => "***$w***"
+            _ => w.clone()
+        })
+    }
+    let line = std.text.join(styled, " ")
+    match t.pick(8) {
+        0 => "# $line"
+        1 => "- $line"
+        2 => "2. $line"
+        3 => "> $line"
+        4 => "- [x] $line"
+        5 => "```swift\n${std.text.join(words, " ")}\n```"
+        6 => "| ${std.text.join(styled, " | ")} |\n|${std.text.repeat("---|", words.len())}"
+        _ => line
+    }
+}
+
+test "every word of a reply is in its text, in order, and a style covers its word" {
+    verify.property(seed: 853, trials: 2000) { mut t =>
+        let words: Vec<str> = []
+        let parts: Vec<str> = []
+        for _ in 0..t.uint_span(1, 6) {
+            let mine: Vec<str> = []
+            for _ in 0..t.uint_span(1, 5) {
+                mine.push("${["w", "ä", "文", "🌊"][t.pick(4)]}${words.len() + mine.len()}")
+            }
+            parts.push(dressed(mut t, mine))
+            words.append_move(move mine)
+        }
+        let d = MarkdownDocument.parse(std.text.join(parts, "\n\n"))
+        for s in d.inlines { if !words.contains(d.substring(s.range)) { return false } }
+        is_sound(d) && std.text.split_whitespace(d.text) == words
+    }
+}
+
+/// Pieces that open and close strings, comments, values, tags and texts in all the languages.
+priv const CODE_PIECES: [str; 43] = [
+    "`", "$${", "#{", "{$$", "\\(", "$$\"", "@\"", "r#\"", "f'", "%w[", "]", "'''", "=begin\n", "\n=end", "<<~A\n",
+    "\nA\n", "<<<A\n", "--[[", "]==]", "]]", "/*", "*/", "<!--", "-->", "<script>", "</script>", "<style>",
+    "<?php ", "?>", "<a b=\"", ">", "@media ", "{\n", "}", ";", ":", "\t@", "RUN a \\\n", "$$(", "/", "\\", "\\\\",
+    "###",
+]
+fn code_jumble(mut t: std.Tape) -> str {
+    let out = ""
+    for _ in 0..t.pick(30) {
+        if t.pick(3) == 0 { out.push(jumble(mut t)) } else { out.push(CODE_PIECES[t.pick(CODE_PIECES.len())]) }
+    }
+    out
+}
+
+test "any code in any language is colored inside its lines" {
+    let languages = Language.values()
+    verify.property(seed: 854, trials: 4000) { mut t =>
+        let source = code_jumble(mut t)
+        is_ordered(source, highlight(source, languages[t.pick(languages.len())].name()))
+    }
+}

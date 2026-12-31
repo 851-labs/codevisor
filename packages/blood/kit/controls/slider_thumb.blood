@@ -1,0 +1,85 @@
+/// The thumb of a slider: white, and clear glass while it is held. The numbers are those of an NSSlider frame by frame
+/// on macOS 27: how it is pressed, dragged and let go, on plain colors, stripes and ramps.
+namespace kit
+
+/// Held, a thumb is this much of its size larger. Everything about it goes by one spring, both ways alike.
+priv const HELD_THUMB_GROWTH: f32 = 0.25
+priv const THUMB_HOLD: motion.Spring = motion.Spring { duration: 0.2565, bounce: 0.3 }
+
+/// A press on the track moves the thumb there.
+const THUMB_JUMP_TO_CLICK: motion.Spring = motion.Spring { duration: 0.2835, bounce: -0.057 }
+/// Under the pointer it is this part of the way behind in the first frame, and there after the fifth.
+priv const DRAG_LAG: f32 = 0.455
+priv const THUMB_UNDER_POINTER: motion.Spring = motion.Spring { duration: 0.0288, bounce: 0.0 }
+
+/// The glass stretches: it gets longer when it speeds up, and shorter and taller when it slows down. That goes by a
+/// spring after its place (stiffness and damping of `THUMB_CATCH_UP`), at most so many points for a thumb 16 points
+/// tall.
+priv const THUMB_CATCH_UP: motion.Spring = motion.Spring { duration: 0.2256, bounce: 0.1424 }
+priv const THUMB_CATCH_UP_OMEGA: f32 = 27.85
+priv const THUMB_CATCH_UP_ZETA: f32 = 0.8576
+priv const THUMB_STRETCH: motion.Spring = motion.Spring { duration: 0.4066, bounce: 0.349 }
+priv const STRETCH_PER_SPEED: f32 = 0.0012
+priv const MAX_STRETCH_X: f32 = 2.757
+priv const MAX_STRETCH_Y: f32 = 3.432
+
+fn spring_token(s: motion.Spring) -> motion.Token { motion.Token { enter: s, exit: s } }
+
+/// Where a thumb's left edge is, how much of it is glass, how much longer it is and how far its middle moves with that.
+@derive(Copy) struct ThumbMotion { x: f32, press_progress: f32 = 0.0, stretch: f32 = 0.0, stretch_offset: f32 = 0.0 }
+
+/// The thumb `name` of a slider with `room` for it to move, on its way to `now`.
+fn slider_thumb_motion<Msg>(
+    mut v: ui.View<Msg>, name: str, now: f32, room: f32, id: ui.Id, f: Interaction, p: Palette
+) -> ThumbMotion {
+    let by = if v.is_dragged(id) { 1 } else { 0 }
+    let thrown = p.scaled_motion(if f.is_held { spring_token(THUMB_JUMP_TO_CLICK) } else { motion.SNAP })
+    let left = v.spring_lanes(name, now, by, [thrown, spring_token(THUMB_UNDER_POINTER)])
+    let x = (now - left[0] - left[1] * DRAG_LAG) * room
+    let held = ui.clamp01(v.spring("held $name", bool_to_f32(f.is_held), p.scaled_motion(spring_token(THUMB_HOLD))))
+    let size = p.metrics.slider_height / 16.0
+    let chase = "chase $name"
+    let away = x - v.spring(chase, x, spring_token(THUMB_CATCH_UP))
+    let speed = v.spring_speed(chase)
+    let push = (
+        away * THUMB_CATCH_UP_OMEGA - speed * 2.0 * THUMB_CATCH_UP_ZETA
+    ) * THUMB_CATCH_UP_OMEGA * STRETCH_PER_SPEED / size
+    let ahead: f32 = if speed + away < 0.0 { -1.0 } else { 1.0 }
+    let give = if held > 0.0 { std.num.clamp(push * ahead, -MAX_STRETCH_Y, MAX_STRETCH_X) } else { 0.0 }
+    let long = v.spring("long $name", give, spring_token(THUMB_STRETCH)) * size
+    ThumbMotion { x, press_progress: held, stretch: long, stretch_offset: v.spring(
+        "lean $name", give * ahead, spring_token(THUMB_STRETCH)
+    ) * size * -0.45 }
+}
+
+/// A thumb of a slider `w` wide, with the focus ring of `id`. With Reduce Transparency it stays white.
+fn slider_thumb<Msg>(
+    mut v: ui.View<Msg>, w: f32, t: ThumbMotion, id: ui.Id, f: Interaction, u: ControlState, p: Palette
+) {
+    let (kw, h) = (p.metrics.slider_thumb_width(), p.metrics.slider_height)
+    let (by, tall) = (1.0 + HELD_THUMB_GROWTH * t.press_progress, std.num.max(
+        h * (1.0 + HELD_THUMB_GROWTH * t.press_progress) - t.stretch, 1.0
+    ))
+    let wide = std.num.max(kw * by + t.stretch, 1.0)
+    let r = ui.Rect.new(t.x + kw / 2.0 + t.stretch_offset - wide / 2.0, (h - tall) / 2.0, wide, tall)
+    thumb_ring(mut v, r, id, f, p)
+    // The glass is whole at once, and the white on it goes.
+    let clear = if v.look().reduce_transparency { 0.0 } else { t.press_progress * (1.25 - 0.25 * t.press_progress) }
+    if clear <= 0.0 { return draw_thumb(mut v, r, u.is_enabled, p) }
+    let look = ui.GlassLook {
+        radius: p.capsule_radius(h * by) * r.w / (kw * by), lens: .Some(
+            .Clear(clear)
+        ), shadow: p.metrics.shadow_strength, rim: p.metrics.glass_edge_strength
+    }
+    glass_around(mut v, "lens", ui.Size { w, h }, r, look, GlassShare { white: 1.0 - clear }, p)
+}
+
+/// The focus ring of `id` around its thumb at `r`.
+fn thumb_ring<Msg>(mut v: ui.View<Msg>, r: ui.Rect, id: ui.Id, f: Interaction, p: Palette) {
+    if f.has_focus_ring {
+        decoration(mut v, "pinned", r, ui.Style {}) { mut v =>
+            preview_focus_ring(mut v, f, ui.Rect.new(0.0, 0.0, r.w, r.h), p.capsule_radius(r.h), p)
+        }
+    }
+    decoration(mut v, "ring", r, ui.Style { radius: p.capsule_radius(r.h), focus_for: id }) { mut _v => }
+}

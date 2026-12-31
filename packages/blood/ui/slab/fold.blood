@@ -1,0 +1,478 @@
+/// Rows that open and close, and boxes that carry their content across a handover.
+///
+/// Every edge here is an offset on the same spring as the rows around it. Springs of one shape add
+/// up, so a row's bottom stays on the next row's top however often the motion is interrupted.
+namespace ui.engine
+
+/// Siblings looked at to find where a new row opens. Past this a row opens in its own place.
+const FOLD_REACH: u64 = 512
+
+/// Why a ghost moves: it closes with the rows around it, sits inside one that does, or rides on
+/// the box that took over its container's shared tag.
+@derive(Copy)
+pub struct Fold {
+    id: ui.Id
+    /// The closing row, or the live box it rides on. A closing row is its own root.
+    root: ui.Id
+    /// For a closing row, the container it leaves and the sibling it closes up behind.
+    parent: ui.Id = ui.NO_KEY
+    anchor: ui.Id = ui.NO_KEY
+    /// From the anchor's end to the row, or the first row's place when there is no anchor.
+    gap: f32 = 0.0
+    /// Where it was laid, from its container for a row and from the root for the rest.
+    laid_x: f32 = 0.0
+    laid_y: f32 = 0.0
+    /// Where it was shown and clipped, from its root. An empty clip adds nothing to the root's.
+    dx: f32 = 0.0
+    dy: f32 = 0.0
+    clip: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    rides: bool = false
+    across: bool = false
+}
+
+/// A node that took over a shared tag, the row of `prev` that had it, and that row's box now.
+@derive(Copy)
+pub struct Seed { node: u32, from: u32, box: [f32; 4], v: [f32; 4] }
+
+@inline(always)
+@budget(max_heap_allocs: 0)
+fn stretches(k: ui.engine.Kind) -> bool { !(k is .Text | .Icon | .Button) }
+
+/// `.Some(true)` when the children of kind `k` run across, `.Some(false)` when they run down.
+@inline(always)
+@budget(max_heap_allocs: 0)
+fn runs_across(k: ui.engine.Kind) -> Option<bool> {
+    match k { .Row { .. } => .Some(true), .Col { .. } => .Some(false), _ => .None }
+}
+
+@inline(always)
+@budget(max_heap_allocs: 0)
+fn along(r: ui.Rect, across: bool) -> f32 { if across { r.x } else { r.y } }
+
+@inline(always)
+@budget(max_heap_allocs: 0)
+fn extent(r: ui.Rect, across: bool) -> f32 { if across { r.w } else { r.h } }
+
+@inline(always)
+@budget(max_heap_allocs: 0)
+fn place_prop(across: bool) -> ui.Prop { if across { .X } else { .Y } }
+
+@inline(always)
+@budget(max_heap_allocs: 0)
+fn size_prop(across: bool) -> ui.Prop { if across { .OffsetW } else { .OffsetH } }
+
+@budget(max_heap_allocs: 0)
+fn Shown.parent_of(s: ui.engine.Shown, j: u64) -> u32 {
+    if j < s.parent.len() { s.parent[j] } else { ui.NO_NODE }
+}
+
+/// Where row `j` of `prev` starts and ends inside its container at `t_ns`. A sibling before `i`
+/// has its new offset already, which counts from its new place.
+@budget(max_heap_allocs: 0)
+priv fn sibling_now(decl: ui.engine.Decl, laid: ui.engine.Laid, prev: ui.engine.Shown, t: ui.engine.Tracks,
+    j: u64, pp: u64, i: u64, across: bool, t_ns: u64) -> (motion.Pose, motion.Pose) {
+    let id = prev.id[j]
+    let at = along(prev.laid[j], across) - along(prev.laid[pp], across)
+    let size = extent(prev.laid[j], across)
+    if t.now.find(decl.id, id) is .Some(k) {
+        if k < i && decl.parent[k] == decl.parent[i] {
+            at = along(laid.target[k], across) - along(laid.target[decl.parent[k].to_u64()], across)
+            size = extent(laid.target[k], across)
+        }
+    }
+    let p = t.at(id, place_prop(across), t_ns)
+    let s = t.at(id, size_prop(across), t_ns)
+    let from = motion.Pose { x: at + p.x, v: p.v }
+    (from, motion.Pose { x: from.x + size + s.x, v: p.v + s.v })
+}
+
+/// The offset new node `i` opens from: the top of the next row that was already there, else the end
+/// of what the container showed. Zero in a container that showed nothing.
+@budget(max_heap_allocs: 0)
+fn fold_from(decl: ui.engine.Decl, laid: ui.engine.Laid, prev: ui.engine.Shown, t: ui.engine.Tracks,
+    i: u64, pp: u64, across: bool, t_ns: u64) -> motion.Pose {
+    let p = decl.parent[i].to_u64()
+    let own = along(laid.target[i], across) - along(laid.target[p], across)
+    let end = decl.end[p].to_u64()
+    let k = decl.end[i].to_u64()
+    let steps: u64 = 0
+    while k < end && steps < FOLD_REACH {
+        if t.was.find(prev.id, decl.id[k]) is .Some(j) {
+            let here = prev.parent_of(j) == pp.to_u32()
+            if !here { for f in prev.folds { if f.id == prev.id[j] && f.parent == prev.id[pp] { here = true; break } } }
+            if here {
+                let (from, _) = sibling_now(decl, laid, prev, t, j, pp, i, across, t_ns)
+                return motion.Pose { x: from.x - own, v: from.v }
+            }
+        }
+        k = decl.end[k].to_u64()
+        steps += 1
+    }
+    if k < end { return motion.Pose { x: 0.0, v: 0.0 } }
+    // Nothing follows: it opens where the old content ends, a gap further.
+    let found = false
+    let last = motion.Pose { x: 0.0, v: 0.0 }
+    let j = pp + 1
+    let prev_end = if pp < prev.end.len() { prev.end[pp].to_u64() } else { j }
+    while j < prev_end {
+        let (_, to) = sibling_now(decl, laid, prev, t, j, pp, i, across, t_ns)
+        if !found || to.x > last.x { last = to; found = true }
+        j = std.num.max<u64>(prev.end[j].to_u64(), j + 1)
+    }
+    for f in prev.folds {
+        if f.parent != prev.id[pp] || f.rides { continue }
+        let .Some(g) = t.was.find(prev.id, f.id) else { continue }
+        let (_, to) = sibling_now(decl, laid, prev, t, g, pp, i, across, t_ns)
+        if !found || to.x > last.x { last = to; found = true }
+    }
+    if !found { return motion.Pose { x: 0.0, v: 0.0 } }
+    let gap: f32 = 0.0
+    let b = p + 1
+    while b < i {
+        let next = decl.end[b].to_u64()
+        if next == i { gap = own - (along(laid.target[b], across) - along(laid.target[p], across)) - extent(laid.target[b], across) }
+        b = std.num.max<u64>(next, b + 1)
+    }
+    motion.Pose { x: last.x + gap - own, v: last.v }
+}
+
+/// Opens new node `i` from nothing where the rows around it are parting.
+@budget(max_heap_allocs: 0)
+fn fold_open(decl: ui.engine.Decl, laid: ui.engine.Laid, prev: ui.engine.Shown, mut t: ui.engine.Tracks,
+    i: u64, pp: u64, across: bool, transition: ui.Transition, t_ns: u64) {
+    let id = decl.id[i]
+    let place = place_prop(across)
+    let size = size_prop(across)
+    if t.is_pinned(id, place) || t.is_pinned(id, size) { return }
+    let from = fold_from(decl, laid, prev, t, i, pp, across, t_ns)
+    if from.x != 0.0 || from.v != 0.0 { t.transition(id, place, from, 0.0, t_ns, transition) }
+    t.transition(id, size, motion.Pose { x: -extent(laid.target[i], across), v: 0.0 }, 0.0, t_ns, transition)
+}
+
+/// Finds the rows of `prev` whose shared tag moved to a node that also moves its size, and samples
+/// their boxes before any track of the new layout starts.
+@budget(max_heap_allocs: 0)
+fn seed_shared(decl: ui.engine.Decl, prev: ui.engine.Shown, mut t: ui.engine.Tracks, t_ns: u64) {
+    t.seeds.clear()
+    if prev.tags.len() == 0 { return }
+    for s in decl.shares {
+        let i = s.node.to_u64()
+        let st = decl.style_of(i)
+        if s.tag.is_none() || !(st.resize is .Both) || st.transition is .Snap { continue }
+        if !(t.pref is .Full) || t.was.find(prev.id, decl.id[i]) is .Some(_) { continue }
+        for old in prev.tags {
+            let j = old.node.to_u64()
+            if old.tag != s.tag || j >= prev.id.len() || prev.id[j] == decl.id[i] { continue }
+            let id = prev.id[j]
+            let r = prev.presented[j]
+            let w = t.at(id, .OffsetW, t_ns)
+            let h = t.at(id, .OffsetH, t_ns)
+            let box: [f32; 4] = [r.x, r.y,
+                r.w + w.x - t.at(id, .OffsetW, prev.at_ns).x, r.h + h.x - t.at(id, .OffsetH, prev.at_ns).x]
+            let v: [f32; 4] = [0.0, 0.0, w.v, h.v]
+            let up = j.to_u32()
+            while up != ui.NO_NODE {
+                let own = prev.id[up.to_u64()]
+                let x = t.at(own, .X, t_ns)
+                let y = t.at(own, .Y, t_ns)
+                box[0] += x.x - t.at(own, .X, prev.at_ns).x
+                box[1] += y.x - t.at(own, .Y, prev.at_ns).x
+                v[0] += x.v
+                v[1] += y.v
+                up = prev.parent_of(up.to_u64())
+            }
+            if t.seeds.len() < MAX_SEEDS { t.seeds.push(ui.engine.Seed { node: s.node, from: old.node, box, v }) }
+            break
+        }
+    }
+}
+
+/// Shared tags handed over in one message. More than this and the rest just appear.
+pub const MAX_SEEDS: u64 = 64
+
+/// Starts node `i` from the box, speed and surface its shared tag had, once its container's place
+/// this frame is known.
+@budget(max_heap_allocs: 0)
+fn grow_seed(decl: ui.engine.Decl, eph: ui.engine.Ephemera, prev: ui.engine.Shown, mut t: ui.engine.Tracks,
+    i: u64, l: ui.Rect, dx: f32, dy: f32, alpha: f32, t_ns: u64) {
+    for s in t.seeds {
+        if s.node.to_u64() != i { continue }
+        let id = decl.id[i]
+        let j = s.from.to_u64()
+        let style = decl.style_of(i)
+        let up = inherited(t, eph, decl, i, t_ns)
+        let how = style.transition
+        t.toward(id, .X, s.box[0] - (l.x + dx), s.v[0] - up[2], 0.0, t_ns, how)
+        t.toward(id, .Y, s.box[1] - (l.y + dy), s.v[1] - up[3], 0.0, t_ns, how)
+        t.toward(id, .OffsetW, s.box[2] - l.w, s.v[2], 0.0, t_ns, how)
+        t.toward(id, .OffsetH, s.box[3] - l.h, s.v[3], 0.0, t_ns, how)
+        let was = prev.id[j]
+        let old = prev.style[j]
+        t.surface_at(was, mut old, t_ns)
+        let speed = ui.handoff.StyleTarget {
+            radius: t.at(was, .Radius, t_ns).v
+            border_w: t.at(was, .Border, t_ns).v
+            fill_rgba: t.fill_velocity_at(was, old.bg ?? ui.Color.clear(), t_ns)
+            alpha: 0.0
+        }
+        t.surface_to(id, style_target(old), speed, style, t_ns)
+        let seen = if alpha > 0.0001 { ui.clamp01(prev.alpha[j] / alpha) } else { 1.0 }
+        t.toward(id, .Alpha, seen, 0.0, ui.clamp01(style.opacity), t_ns, how)
+        return
+    }
+}
+
+/// The outermost removed row above `j`, if it folds: the row that closes and takes `j` with it.
+@budget(max_heap_allocs: 0)
+priv fn closing_root(decl: ui.engine.Decl, prev: ui.engine.Shown, t: ui.engine.Tracks, j: u64) -> Option<u64> {
+    loop (cur: u64 = j) {
+        let up = prev.parent_of(cur)
+        if up == ui.NO_NODE { break .None }
+        let p = up.to_u64()
+        if t.now.find(decl.id, prev.id[p]) is .Some(k) {
+            let folds = prev.style[cur].fold && !(prev.style[cur].transition is .Snap)
+                && !decl.snaps_children(k) && runs_across(decl.kind[k]) is .Some(_)
+            break if folds { .Some(cur) } else { .None }
+        }
+        continue(p)
+    }
+}
+
+/// The live box that took over the shared tag of `j` or of the nearest container above it.
+@budget(max_heap_allocs: 0)
+priv fn ridden(decl: ui.engine.Decl, prev: ui.engine.Shown, t: ui.engine.Tracks, j: u64) -> Option<(u64, u64)> {
+    if t.seeds.len() == 0 { return .None }
+    loop (cur: u64 = j) {
+        for s in t.seeds { if s.from.to_u64() == cur { return .Some((cur, s.node.to_u64())) } }
+        let up = prev.parent_of(cur)
+        if up == ui.NO_NODE { break .None }
+        continue(up.to_u64())
+    }
+}
+
+/// What to do with removed row `j`: `.None` drops it, otherwise it stays as a ghost and moves by
+/// the fold when there is one.
+@budget(max_heap_allocs: 0)
+fn fold_of(decl: ui.engine.Decl, prev: ui.engine.Shown, t: ui.engine.Tracks, j: u64) -> (bool, Option<ui.engine.Fold>) {
+    let r = prev.presented[j]
+    if closing_root(decl, prev, t, j) is .Some(root) {
+        // With geometry off the rows around it land at once and it fades out over them.
+        if !(t.pref is .Full) { return (true, .None) }
+        let f = ui.engine.Fold { id: prev.id[j], root: prev.id[root] }
+        if j != root {
+            let o = prev.presented[root]
+            f.laid_x = prev.laid[j].x - prev.laid[root].x
+            f.laid_y = prev.laid[j].y - prev.laid[root].y
+            f.dx = r.x - o.x
+            f.dy = r.y - o.y
+            let c = prev.clip[j]
+            if !is_no_clip(c) && c != prev.clip[root] { f.clip = ui.Rect { x: c.x - o.x, y: c.y - o.y, w: c.w, h: c.h } }
+            return (true, .Some(f))
+        }
+        let p = prev.parent_of(root).to_u64()
+        f.parent = prev.id[p]
+        f.across = prev.kind[p] is .Row { .. }
+        f.laid_x = prev.laid[j].x - prev.laid[p].x
+        f.laid_y = prev.laid[j].y - prev.laid[p].y
+        // The nearest sibling before it that is still around, live or closing.
+        let own = along(prev.laid[j], f.across)
+        f.gap = own - along(prev.laid[p], f.across)
+        let first = true
+        let k = p + 1
+        while k < j {
+            let next = std.num.max<u64>(prev.end[k].to_u64(), k + 1)
+            if first { f.gap = along(prev.laid[k], f.across) - along(prev.laid[p], f.across); first = false }
+            if next >= j { f.gap = own - along(prev.laid[k], f.across) - extent(prev.laid[k], f.across) }
+            let stays = t.now.find(decl.id, prev.id[k]) is .Some(_)
+            if stays || prev.style[k].fold { f.anchor = prev.id[k] }
+            k = next
+        }
+        return (true, .Some(f))
+    }
+    if ridden(decl, prev, t, j) is .Some(pair) {
+        let (from, node) = pair
+        let o = prev.presented[from]
+        return (true, .Some(ui.engine.Fold {
+            id: prev.id[j], root: decl.id[node], rides: true
+            laid_x: prev.laid[j].x - prev.laid[from].x, laid_y: prev.laid[j].y - prev.laid[from].y
+            dx: r.x - o.x, dy: r.y - o.y
+        }))
+    }
+    (true, .None)
+}
+
+/// A closing row before `f` that came back takes over as what `f` closes up behind.
+@budget(max_heap_allocs: 0)
+fn reanchor(decl: ui.engine.Decl, prev: ui.engine.Shown, t: ui.engine.Tracks, shown: ui.engine.Shown,
+    live_now: u64, move f: ui.engine.Fold, animate: bool) -> ui.engine.Fold {
+    // One that closed for good leaves its own anchor to those behind it. It may open again
+    // elsewhere under the same id.
+    for _ in 0..prev.folds.len() {
+        if ghost_alive(shown, live_now, f.anchor) || t.now.find(decl.id, f.anchor) is .Some(_) { break }
+        let next = for o in prev.folds { if o.id == f.anchor && !o.rides { break Option<ui.engine.Fold>.Some(o) } } else { Option<ui.engine.Fold>.None }
+        let .Some(o) = next else { break }
+        f.anchor = o.anchor
+        f.gap = o.gap
+    }
+    if !animate { return f }
+    let .Some(p) = t.now.find(decl.id, f.parent) else { return f }
+    let .Some(own) = t.was.find(prev.id, f.id) else { return f }
+    let best = f
+    let from: f32 = if t.was.find(prev.id, f.anchor) is .Some(a) { along(prev.presented[a], f.across) } else { std.f32.NEG_INFINITY }
+    for o in prev.folds {
+        if o.rides || o.root != o.id || o.parent != f.parent || o.id == f.id { continue }
+        let .Some(k) = t.now.find(decl.id, o.id) else { continue }
+        let .Some(j) = t.was.find(prev.id, o.id) else { continue }
+        let at = along(prev.presented[j], f.across)
+        if decl.parent[k] == p.to_u32() && at >= from && at < along(prev.presented[own], f.across) {
+            from = at
+            best.anchor = o.id
+            best.gap = decl.gap[p]
+        }
+    }
+    best
+}
+
+/// Whether ghost `j` of `prev` has closed, or lost the row it was closing inside.
+@budget(max_heap_allocs: 0)
+fn fold_done(prev: ui.engine.Shown, t: ui.engine.Tracks, id: ui.Id, t_ns: u64) -> bool {
+    for f in prev.folds {
+        if f.id != id { continue }
+        if f.rides { return false }
+        for r in prev.folds {
+            if r.id != f.root { continue }
+            let k = slot(t, r.id, size_prop(r.across))
+            return k >= t.items.len() || !t.items[k].s.busy(t_ns)
+        }
+        return true
+    }
+    false
+}
+
+/// Where a closing row ends up inside its container: behind its anchor, or behind whatever a
+/// closing anchor ends up behind.
+@budget(max_heap_allocs: 0)
+priv fn fold_target(decl: ui.engine.Decl, shown: ui.engine.Shown, t: ui.engine.Tracks, f: ui.engine.Fold, p: u64) -> f32 {
+    loop (at: ui.engine.Fold = f, gap: f32 = f.gap, hops: u64 = 0) {
+        if at.anchor.is_none() || hops > shown.folds.len() { break at.gap }
+        if t.now.find(decl.id, at.anchor) is .Some(k) {
+            if decl.parent[k] != p.to_u32() { break if f.across { f.laid_x } else { f.laid_y } }
+            break along(shown.laid[k], f.across) + extent(shown.laid[k], f.across)
+                - along(shown.laid[p], f.across) + gap
+        }
+        let next = for o in shown.folds { if o.id == at.anchor && !o.rides { break Option<ui.engine.Fold>.Some(o) } } else { Option<ui.engine.Fold>.None }
+        let .Some(o) = next else { break if f.across { f.laid_x } else { f.laid_y } }
+        continue(o, o.gap, hops + 1)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ghost_row(shown: ui.engine.Shown, live_now: u64, id: ui.Id, mut from: u64) -> Option<u64> {
+    let n = shown.id.len()
+    let count = n - live_now
+    for k in 0..count {
+        let at = live_now + (from + k) % count
+        if shown.id[at] == id { from = at - live_now + 1; return .Some(at) }
+    }
+    .None
+}
+
+/// The fade of a closing row. It is gone before the row is a sliver, so no slices of text or
+/// buttons are left between its neighbours.
+@budget(max_heap_allocs: 0)
+fn closing_fade(how: ui.Transition) -> ui.Transition {
+    match how {
+        .Curve(s) => .Curve(motion.Spring { duration: s.duration * 0.35, bounce: 0.0 })
+        _ => .Curve(motion.Spring { duration: motion.REFLOW.enter.duration * 0.35, bounce: 0.0 })
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn raise_row(mut rows: Vec<bool>, i: u64, yes: bool) { rows[i] = yes }
+
+@budget(max_heap_allocs: 0)
+priv fn set_row(mut rows: Vec<ui.Rect>, i: u64, r: ui.Rect) { rows[i] = r }
+
+/// Puts each folding ghost where its row or the box it rides on is this frame.
+@budget(max_heap_allocs: 0)
+fn move_folds(decl: ui.engine.Decl, live_now: u64, mut t: ui.engine.Tracks, animate: bool, t_ns: u64, mut shown: ui.engine.Shown) {
+    if shown.folds.len() == 0 || shown.id.len() == live_now { return }
+    let from: u64 = 0
+    let open = ui.Rect.zero()
+    let square = ui.engine.ClipCorners {}
+    for x in 0..shown.folds.len() {
+        let f = shown.folds[x]
+        if f.root != f.id || f.rides { continue }
+        let .Some(g) = ghost_row(shown, live_now, f.id, mut from) else { continue }
+        let .Some(p) = t.now.find(decl.id, f.parent) else { continue }
+        let place = place_prop(f.across)
+        let size = size_prop(f.across)
+        let how = shown.style[g].transition
+        let full = extent(shown.laid[g], f.across)
+        if animate {
+            let to = fold_target(decl, shown, t, f, p) - (if f.across { f.laid_x } else { f.laid_y })
+            let at = t.at(f.id, place, t_ns)
+            let k = slot(t, f.id, place)
+            if (k >= t.items.len() && to != 0.0) || (k < t.items.len() && t.items[k].s.seg.target != to) {
+                t.transition(f.id, place, at, to, t_ns, how)
+            }
+            let s = slot(t, f.id, size)
+            if s >= t.items.len() || t.items[s].s.seg.target != -full {
+                t.transition(f.id, size, t.at(f.id, size, t_ns), -full, t_ns, how)
+            }
+        }
+        let base = shown.laid[p]
+        let box = shown.presented[p]
+        let l = ui.Rect { x: base.x + f.laid_x, y: base.y + f.laid_y, w: shown.laid[g].w, h: shown.laid[g].h }
+        let r = ui.Rect {
+            x: box.x + f.laid_x + t.at(f.id, .X, t_ns).x
+            y: box.y + f.laid_y + t.at(f.id, .Y, t_ns).x
+            w: ui.nonneg_f32(l.w + t.at(f.id, .OffsetW, t_ns).x)
+            h: ui.nonneg_f32(l.h + t.at(f.id, .OffsetH, t_ns).x)
+        }
+        set_row(mut shown.laid, g, l)
+        set_row(mut shown.presented, g, r)
+        // One that goes while it is in the air stays there.
+        raise_row(mut shown.raised, g, is_aloft(t, f.id, t_ns) || shown.is_raised(p))
+        let (clip, radii) = if decl.clips_children(p) || shown.style[p].clip_children {
+            let (inner, own) = inner_clip_box(shown.style[p], box)
+            clip_rounded_to(shown.clip[p], shown.clip_radii_at(p), inner, own)
+        } else { (shown.clip[p], shown.clip_radii_at(p)) }
+        set_row(mut shown.clip, g, clip)
+        shown.clip_radii[g] = radii
+    }
+    from = 0
+    for x in 0..shown.folds.len() {
+        let f = shown.folds[x]
+        if f.root == f.id && !f.rides { continue }
+        let .Some(g) = ghost_row(shown, live_now, f.id, mut from) else { continue }
+        let at: Option<u64> = if f.rides { t.now.find(decl.id, f.root) } else {
+            let any: u64 = 0
+            ghost_row(shown, live_now, f.root, mut any)
+        }
+        let .Some(root) = at else { continue }
+        let o = shown.presented[root]
+        raise_row(mut shown.raised, g, shown.is_raised(root))
+        let l = shown.laid[root]
+        let size = shown.presented[g]
+        set_row(mut shown.laid, g, ui.Rect { x: l.x + f.laid_x, y: l.y + f.laid_y, w: shown.laid[g].w, h: shown.laid[g].h })
+        set_row(mut shown.presented, g, ui.Rect { x: o.x + f.dx, y: o.y + f.dy, w: size.w, h: size.h })
+        let (clip, radii) = clip_rounded_to(shown.clip[root], shown.clip_radii_at(root), o,
+            if f.rides { resolve_clip_corners(shown.style[root], o) } else { square })
+        if !same_rect_bits(f.clip, open) {
+            let c = ui.Rect { x: o.x + f.clip.x, y: o.y + f.clip.y, w: f.clip.w, h: f.clip.h }
+            let (nc, nr) = clip_rounded_to(clip, radii, c, square)
+            clip = nc
+            radii = nr
+        }
+        set_row(mut shown.clip, g, clip)
+        shown.clip_radii[g] = radii
+    }
+}
+
+/// Whether `id` is a row still closing, whose offsets have to outlive its node.
+@budget(max_heap_allocs: 0)
+fn is_closing(shown: ui.engine.Shown, id: ui.Id) -> bool {
+    for f in shown.folds { if f.id == id { return !f.rides && f.root == id } }
+    false
+}

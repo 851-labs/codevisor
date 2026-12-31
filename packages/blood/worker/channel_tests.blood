@@ -1,0 +1,128 @@
+/// A queue whose worker can't keep up: what finds no room is refused aloud, and what must arrive waits.
+namespace worker
+
+/// `Ask` has an answer, `Say` has none and only the newest of a `kind` counts, `Last` is for `flush`.
+priv enum Job { Ask(u64), Say { kind: u64, n: u64 }, Last(u64) }
+priv enum Event { Done(u64), Refused(u64), News(u64) }
+
+priv fn ClientEndState.asks(mut n: ClientEndState<Job, Event>, i: u64) {
+    n.send(.Ask(i), { late => .Refused(if late is .Ask(i) { i } else { 0 }) })
+}
+priv fn ClientEndState.says(mut n: ClientEndState<Job, Event>, kind: u64, i: u64) {
+    n.send_latest(.Say { kind, n: i }, { old => old is .Say { kind: k, .. } && k == kind })
+}
+priv fn Job.words(j: Job) -> str {
+    match j { .Ask(i) => "ask $i", .Say { kind, n } => "say $kind $n", .Last(id) => "last $id" }
+}
+priv fn Event.words(e: Event) -> str {
+    match e { .Done(i) => "done $i", .Refused(i) => "refused $i", .News(i) => "news $i" }
+}
+
+priv fn both_ends() -> (ClientEndState<Job, Event>, WorkerEnd<Job, Event>) fails { std.NotFound } {
+    let (near, worker_end) = open_ends<Job, Event>()
+    let far = try worker_end.recv()
+    close_worker_end<Job, Event>(move worker_end)
+    match move far {
+        .Ok(far) => (move near, move far)
+        .Err(_) => {
+            ClientEndState.release<Job, Event>(move near)
+            fail std.NotFound {}
+        }
+    }
+}
+
+test "a full queue refuses at once, and what must arrive waits in its order" {
+    let (near, far) = both_ends()?
+    for i in 0..MAX_QUEUED_JOBS { near.asks(i) }
+    assert near.take_events_if({ _ => true }).is_empty()
+    near.says(1, 1)
+    near.says(2, 2)
+    near.says(1, 3)
+    near.asks(MAX_QUEUED_JOBS)
+    assert [e.words() for e in near.take_events_if({ _ => true })] == ["refused $MAX_QUEUED_JOBS"]
+    // With one place free the older word goes first, and nothing overtakes the other.
+    assert far.next() is .Some(.Ask(0))
+    near.asks(MAX_QUEUED_JOBS + 1)
+    assert [e.words() for e in near.take_events_if({ _ => true })] == ["refused ${MAX_QUEUED_JOBS + 1}"]
+    for i in 1..MAX_QUEUED_JOBS { assert far.next() is .Some(.Ask(n)) && n == i }
+    // The app's next look at the answers sends the rest.
+    assert near.take_events_if({ _ => true }).is_empty()
+    near.asks(7)
+    let rest: Vec<str> = []
+    while far.try_next() is .Some(job) { rest.push(job.words()) }
+    assert rest == ["say 2 2", "say 1 3", "ask 7"]
+    WorkerEnd.release<Job, Event>(move far)
+    near.asks(8)
+    assert [e.words() for e in near.take_events_if({ _ => true })] == ["refused 8"]
+    ClientEndState.release<Job, Event>(move near)
+}
+
+test "news that the app hasn’t heard join the newer ones, and answers stay" {
+    provide { Wake.Silent } {
+        let (near, far) = both_ends()?
+        let (jobs, shared) = WorkerEnd.split<Job, Event, u64>(move far, 0)
+        shared.with { l => l.post(.Done(1)) }
+        for i in 1..5u64 {
+            shared.with { l =>
+                l.post_merged(.News(i), { old, new =>
+                    let .News(a) = old else { return false }
+                    let .News(b) = new else { return false }
+                    new = .News(a * 10 + b)
+                    true
+                })
+                if i == 2 { l.post(.Done(2)) }
+            }
+        }
+        assert [e.words() for e in near.take_events_if({ _ => true })] == ["done 1", "done 2", "news 1234"]
+        release_state<u64, Event>(move shared)
+        JobReceiver.release<Job, Event>(move jobs)
+        ClientEndState.release<Job, Event>(move near)
+    }
+}
+
+/// Answers what comes, once `gate` opened.
+priv fn serve(worker_end: std.sync.Channel<WorkerEnd<Job, Event>>, gate: std.sync.Semaphore) needs { Wake } {
+    let far = worker_end.recv() ?? return
+    gate.acquire(1)
+    while far.next() is .Some(job) {
+        match job {
+            .Ask(i) => far.post(.Done(i))
+            .Say { n, .. } => far.post(.News(n))
+            .Last(id) => far.mark_flushed(id)
+        }
+    }
+    WorkerEnd.release<Job, Event>(move far)
+}
+@tag("live") test "on two threads every job has one answer, and quitting waits for room in a full queue" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Wake.Silent } {
+        let (near, worker_end) = open_ends<Job, Event>()
+        let gate = std.sync.Semaphore.new(0)
+        let all = MAX_QUEUED_JOBS * 3
+        scope {
+            let work = fork { serve(worker_end, gate) }
+            defer std.tasks.Task.cancel(move work)
+            for i in 0..MAX_QUEUED_JOBS + 5 { near.asks(i) }
+            near.says(1, all)
+            // Nothing moves yet, so the last job doesn't even get into the queue.
+            assert !near.flush(now_ms() + 30, { id => .Last(id) })
+            gate.release(1)
+            for i in MAX_QUEUED_JOBS + 5..all { near.asks(i) }
+            assert near.flush(now_ms() + 20_000, { id => .Last(id) })
+        }
+        let answers = [0u64 for _ in 0..all]
+        let (news, refused): (u64, u64) = (0, 0)
+        for e in near.take_events_if({ _ => true }) {
+            match e {
+                .Done(i) => answers[i] += 1
+                .Refused(i) => {
+                    answers[i] += 1
+                    refused += 1
+                }
+                .News(_) => news += 1
+            }
+        }
+        assert news == 1 && refused >= 5 && answers.all({ n => n == 1 })
+        ClientEndState.release<Job, Event>(move near)
+        close_worker_end<Job, Event>(move worker_end)
+    }
+}

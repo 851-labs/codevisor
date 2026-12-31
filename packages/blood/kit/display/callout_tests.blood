@@ -1,0 +1,72 @@
+/// Callouts in a narrow place and with their buttons.
+namespace kit.callout_tests
+
+@derive(Copy) priv enum Msg { Act, Close, Open(bool) }
+priv struct Page { acted: u64 = 0, closed: u64 = 0, below: bool = false, is_open: bool = true }
+
+priv const LONG: str = "The disk of this Mac has less than a gigabyte left, so new recordings will stop soon."
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(false)
+        v.col("page", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets { right: 100.0 } }) { mut v =>
+            let full = kit.Callout {
+                kind: .Warning, title: "Almost full", text: LONG, action: "Free Up", has_action_below: s.below
+                is_open: s.is_open
+            }
+            kit.callout(mut v, "full", full, p, .Some(.Act), .Some(.Close))
+            kit.callout(mut v, "plain", kit.Callout { text: "Saved" }, p, .None, .None)
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg { .Act => s.acted += 1, .Close => s.closed += 1, .Open(yes) => s.is_open = yes }
+    }
+}
+test "a callout wraps its words, keeps its buttons in sight and says its kind" {
+    for below in [false, true] {
+        let d = kit.testing.TestWindow.open(400.0, 400.0, Page { below })
+        let box = d.rect_of("Warning")
+        assert box.w == 300.0
+        assert d.rect_of(LONG).h >= 32.0
+        for name in ["Free Up", "Dismiss"] {
+            let r = d.rect_of(name)
+            assert r.x >= box.x && r.right() <= box.right() && r.bottom() <= box.bottom()
+        }
+        assert d.shows("Note") && d.shows("Saved")
+        d.click("Free Up")
+        d.press_with_keyboard("Dismiss")
+        assert d.page.acted == 1 && d.page.closed == 1
+    }
+}
+
+test "a callout closes and opens with what is under it, and turns around without a jump" {
+    let d = kit.testing.TestWindow.open(400.0, 400.0, Page {}, kit.testing.FRAME_120HZ_NS)
+    let rest = d.rect_of("Note").y
+    let act = d.rect_of("Free Up")
+    let last = rest
+    d.send_msg(.Open(false))
+    for i in 0..30 {
+        let now = d.rect_of("Note").y
+        assert now <= last && last - now < 8.0
+        last = now
+        if i == 6 { break }
+        d.draw_frames(1)
+    }
+    // It is still in sight, but does nothing more.
+    d.click_at(act.x + act.w / 2.0, act.y + act.h / 2.0)
+    last = d.rect_of("Note").y
+    assert d.page.acted == 0 && last > 1.0 && last < rest
+    d.send_msg(.Open(true))
+    for _ in 0..120 {
+        let now = d.rect_of("Note").y
+        assert (now - last).abs() < 8.0
+        last = now
+        d.draw_frames(1)
+    }
+    assert last == rest && !d.scene.wants_frame_now()
+    d.click("Free Up")
+    assert d.page.acted == 1
+    d.send_msg(.Open(false))
+    d.advance_ms(1000)
+    assert !d.shows("Warning") && d.rect_of("Note").y < rest && !d.scene.wants_frame_now()
+}

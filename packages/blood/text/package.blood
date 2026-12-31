@@ -1,0 +1,7 @@
+/// Markdown and source highlighting, without AppKit.
+Package {
+    name: "text"
+    caps: []
+    deps: [Dep { name: "md", source: .Blood }, Dep { name: "syntax", source: .Blood }]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

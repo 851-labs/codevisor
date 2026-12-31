@@ -1,0 +1,422 @@
+/// Ergonomic `Window` presentation and standard desktop event loop helpers.
+/// Existing `poll_window`, `poll_inputs`, `step_host`, `flush`, and `flush_offscreen` APIs stay intact.
+namespace ui
+
+priv fn present_needs_sync<Msg>(sh: ui.Window, w: ui.Scene<Msg>, kind: ui.engine.FrameKind) -> bool {
+    (!(kind is ui.engine.FrameKind.Idle) && w.surfaces_changed())
+        || (sh.core.pending_onscreen.pending && sh.core.pending_onscreen.sync_surfaces)
+}
+
+/// Submits `sh`'s encoded frame for `w`, forwarding `w.slab.v.decl.bytes` and automatically
+/// setting `ui.PRESENT_SYNC_TX` whenever any `View.surface` slot appeared, disappeared, or moved
+/// by more than `ui.engine.SURFACE_DELTA_EPS` (`0.001` pt). Stays async when surfaces are unchanged.
+priv fn present_with_anim<Msg>(
+    mut sh: ui.Window,
+    mut w: ui.Scene<Msg>,
+    kind: ui.engine.FrameKind,
+    active: bool,
+    animating: bool,
+) -> u64 needs { ui.WindowHost } {
+    let sync = present_needs_sync(sh, w, kind)
+    if sync { sh.place_surfaces(w) }
+    let bytes = w.slab.v.decl.bytes.view_of()
+    sh.flush_with_anim(bytes, kind, active, animating, if sync { ui.PRESENT_SYNC_TX } else { 0u64 })
+}
+
+pub fn Window.present<Msg>(
+    mut sh: ui.Window,
+    mut w: ui.Scene<Msg>,
+    kind: ui.engine.FrameKind,
+    active: bool,
+) -> u64 needs { ui.WindowHost } {
+    let sync = present_needs_sync(sh, w, kind)
+    if sync { sh.place_surfaces(w) }
+    let bytes = w.slab.v.decl.bytes.view_of()
+    if sync {
+        sh.flush_sync(bytes, kind, active)
+    } else {
+        sh.flush(bytes, kind, active)
+    }
+}
+
+/// Submits `sh`'s encoded frame for `w` offscreen (`ui.PRESENT_OFFSCREEN`) without acquiring a
+/// swapchain drawable or setting `ui.PRESENT_SYNC_TX`, forwarding `w.slab.v.decl.bytes` to
+/// `Window.flush_offscreen` and leaving any pending onscreen submission intact.
+pub fn Window.present_offscreen<Msg>(
+    mut sh: ui.Window,
+    mut w: ui.Scene<Msg>,
+    kind: ui.engine.FrameKind,
+    active: bool,
+) -> u64 needs { ui.WindowHost } {
+    let bytes = w.slab.v.decl.bytes.view_of()
+    sh.flush_offscreen(bytes, kind, active)
+}
+
+namespace ui.engine
+
+const NO_EVENT: HostEvent = HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+
+@derive(Copy, Eq)
+priv enum RunStage {
+    Done
+    /// A turn is over and `RunDriver.marks` is complete. Only loops that ask for it stop here.
+    Turn
+    StepDraw
+    RouteEvent
+}
+
+/// Drives the standard desktop event loop (`poll_inputs` -> `step_host` -> `present`) as a
+/// sans-I/O state machine so `Window.run_with` and `ui.run` each keep a single `draw` and `on`
+/// call site when spliced inline.
+struct RunDriver {
+    ev: buf<HostEvent>
+    route: RouteDriver = RouteDriver.idle()
+    step_ctx: ui.StepCtx = ui.StepCtx {}
+    step_text: HostText = HostText.headless()
+    stage: RunStage = .Done
+    measure_passes: u8 = 0u8
+    poll_i: u64 = 0u64
+    poll_n: u64 = 0u64
+    /// The loop wants to be called between a frame and the wait for the next events.
+    stops: bool = false
+    /// `ui.app.Runner` lets macOS go on for all windows, so this one only takes its own events.
+    drains: bool = false
+    /// When the runner began to wait and woke up.
+    rested: u64 = 0u64
+    woken: u64 = 0u64
+    ended_by: EndedBy = .Nothing
+    timed: bool = false
+    marks: RunMarks = RunMarks {}
+}
+
+/// What a person closed with `EV_QUIT`.
+@derive(Copy, Eq)
+enum EndedBy { Nothing, Window, App }
+
+/// When each part of a turn began, on `ui.WindowHost.now_ns`. Zeros while `RunDriver.timed` is off.
+@derive(Copy)
+struct RunMarks {
+    rest: u64 = 0u64
+    woke: u64 = 0u64
+    step: u64 = 0u64
+    drawn: u64 = 0u64
+    laid: u64 = 0u64
+    rebuilt: bool = false
+}
+
+pub fn RunDriver.after_on<Msg>(mut d: RunDriver, mut w: ui.Scene<Msg>) -> ui.engine.Pump<Msg> {
+    d.route.after_on(mut w)
+}
+
+priv fn RunDriver.now(d: RunDriver) -> u64 needs { ui.WindowHost } { if d.timed { ui.WindowHost.now_ns() } else { 0u64 } }
+/// One that has nothing to run.
+fn RunDriver.idle() -> RunDriver { RunDriver { ev: std.buf.filled<HostEvent>(0u64, NO_EVENT) } }
+fn RunDriver.is_over(d: RunDriver) -> bool { d.stage is .Done }
+fn RunDriver.at_turn(d: RunDriver) -> bool { d.stage is .Turn }
+
+priv fn run_present<Msg>(mut sh: ui.Window, mut w: ui.Scene<Msg>, kind: FrameKind) needs { ui.WindowHost } {
+    let _ = sh.set_cursor(w.cursor())
+    // A window that only waits for a timer rests until then (see `rest_ms`).
+    let active = if sh.mode is ui.SurfaceMode.Headless { w.wants_frame() } else { w.wants_frame_now() }
+    if !(kind is FrameKind.Idle) || sh.has_pending_submit() || sh.needs_active_disarm(active) {
+        let _ = ui.present_with_anim(mut sh, mut w, kind, active, w.wants_frame_now())
+    }
+}
+
+/// How long to wait for events: `wait_ms`, or less when a timer is due before then. Not at all for a frame that an app
+/// asked for between two turns while the display link rests, since no refresh would wake the loop for it.
+@budget(max_heap_allocs: 0)
+fn rest_ms<Msg>(sh: ui.Window, w: ui.Scene<Msg>, wait_ms: u64) -> u64 needs { ui.WindowHost } {
+    if sh.mode is ui.SurfaceMode.Headless { return wait_ms }
+    if !(w.pending is FrameKind.Idle) && !sh.last_onscreen_active { return 0u64 }
+    if w.wants_frame_now() { return wait_ms }
+    let .Some(due) = w.next_deadline_ns() else { return wait_ms }
+    let now = ui.WindowHost.now_ns()
+    if due <= now { 0u64 } else { std.num.min<u64>(wait_ms, (due - now) / 1_000_000u64 + 1u64) }
+}
+
+/// The tick that no display link sends while the window rests, once a timer is due.
+priv fn timer_tick<Msg>(sh: ui.Window, w: ui.Scene<Msg>) -> Option<HostEvent> needs { ui.WindowHost } {
+    if sh.mode is ui.SurfaceMode.Headless || w.wants_frame_now() { return .None }
+    let .Some(due) = w.next_deadline_ns() else { return .None }
+    let now = ui.WindowHost.now_ns()
+    if due > now { return .None }
+    .Some(HostEvent { kind: EV_TICK, mods: 0u32, a: 0, b: 0, t_ns: std.num.max<u64>(now, w.now_ns) })
+}
+
+priv fn run_advance<Msg: std.Clone>(
+    move d: RunDriver,
+    mut sh: ui.Window,
+    mut w: ui.Scene<Msg>,
+    wait_ms: u64,
+    need_step: bool,
+) -> (RunDriver, Pump<Msg>) needs { ui.WindowHost, MeasureTextHost } {
+    let text = ui.OutlineText {}
+    let do_step = need_step
+    loop {
+        if do_step {
+            d.marks.step = d.now()
+            sync_field_clipboard_out(mut w, sh.host_handle())
+            let ht = w.slab.laid.begin_host(sh)
+            ui.prepare_host_measure(mut w, ht)
+            let ctx = ui.step_begin(mut w, mut sh)
+            if (ctx.flags & ui.STEP_FLAG_NEED_DRAW) != 0u8 {
+                ui.swap_draw_target(mut w)
+                d.step_text = ht
+                d.step_ctx = ctx
+                d.stage = .StepDraw
+                d.measure_passes = 0u8
+                return (move d, .Draw)
+            }
+            d.marks.drawn = d.now()
+            let kind = step_finish_host(mut w, mut sh, ht, ctx)
+            w.slab.laid.end_host()
+            d.marks.laid = d.now()
+            run_present(mut sh, mut w, kind)
+            do_step = false
+        }
+        if w.quit {
+            d.stage = .Done
+            return (move d, .Done)
+        }
+        if d.stops && d.poll_i >= d.poll_n && !(d.stage is .Turn) {
+            d.stage = .Turn
+            return (move d, .Draw)
+        }
+        if d.poll_i >= d.poll_n {
+            run_errands(sh.host_handle(), mut w)
+            d.poll_i = 0u64
+            d.poll_n = {
+                let into: [HostEvent] = std.buf.slice_mut<HostEvent>(mut d.ev, 0u64, 32u64)
+                if d.drains { sh.drain(mut into) } else { sh.poll_window(rest_ms(sh, w, wait_ms), mut into, mut w, text) }
+            }
+            if d.poll_n == 0u64 && timer_tick(sh, w) is .Some(tick) {
+                d.ev.set(0u64, tick)
+                d.poll_n = 1u64
+            }
+            d.marks.woke = if d.drains && d.timed { d.woken } else { d.now() }
+            d.stage = .Done
+        }
+        while d.poll_i < d.poll_n {
+            let cur_ev = d.ev.get(d.poll_i)
+            d.poll_i = d.poll_i + 1u64
+            if cur_ev.kind == EV_LOOK { sync_look(mut sh, mut w) }
+            if cur_ev.kind == EV_GLASS { w.glass_seen(cur_ev.a.to_u32(), cur_ev.b != 0) }
+            let (rd, pump) = RouteDriver.begin_step_measured(mut sh, cur_ev, mut w)
+            if !(pump is .Done) {
+                d.route = move rd
+                d.stage = .RouteEvent
+                return (move d, move pump)
+            }
+            if !rd.alive() {
+                if cur_ev.kind == EV_QUIT { d.ended_by = if (cur_ev.mods & ui.QUIT_APP) != 0 { .App } else { .Window } }
+                d.stage = .Done
+                return (move d, .Done)
+            }
+        }
+        do_step = true
+    }
+}
+
+fn RunDriver.begin_measured<Msg: std.Clone>(mut sh: ui.Window, mut w: ui.Scene<Msg>, wait_ms: u64) -> (RunDriver, Pump<Msg>) needs { ui.WindowHost, MeasureTextHost } {
+    let d = RunDriver { ev: std.buf.filled<HostEvent>(32u64, NO_EVENT) }
+    sync_look(mut sh, mut w)
+    run_advance(move d, mut sh, mut w, wait_ms, true)
+}
+
+/// Starts a window of `ui.app.Runner`. It stops after every turn.
+fn RunDriver.begin_side<Msg: std.Clone>(mut sh: ui.Window, mut w: ui.Scene<Msg>) -> (RunDriver, Pump<Msg>) needs { ui.WindowHost } {
+    let d = RunDriver { ev: std.buf.filled<HostEvent>(32u64, NO_EVENT), stops: true, drains: true }
+    sync_look(mut sh, mut w)
+    provide { LiveMeasureTextHost } { run_advance(move d, mut sh, mut w, 0u64, true) }
+}
+
+/// Lets macOS go on for up to `wait_ms`, or until something happens in any window. Takes no events. `box_id`
+/// has the windows that can follow their edge meanwhile (`LiveRelayoutPool`).
+fn pump_host(host: u64, wait_ms: u64, box_id: u64) needs { ui.WindowHost } {
+    let none: buf<HostEvent> = std.buf.filled<HostEvent>(1u64, NO_EVENT)
+    let into: [HostEvent] = std.buf.slice_mut<HostEvent>(mut none, 0u64, 0u64)
+    if box_id == 0u64 {
+        let _ = ui.WindowHost.poll(host, wait_ms, mut into)
+        return
+    }
+    let callback = Option<std.ffi.CFn<ui.LiveEventCAbi>>.Some { value: ui.WindowHost.live_relayout_sym() }
+    let _ = ui.WindowHost.poll_live(host, wait_ms, mut into, callback, box_id)
+}
+
+fn RunDriver.begin<Msg: std.Clone>(mut sh: ui.Window, mut w: ui.Scene<Msg>, wait_ms: u64) -> (RunDriver, Pump<Msg>) needs { ui.WindowHost } {
+    provide { LiveMeasureTextHost } { RunDriver.begin_measured(mut sh, mut w, wait_ms) }
+}
+
+fn RunDriver.after_draw_measured<Msg: std.Clone>(move d: RunDriver, mut sh: ui.Window, mut w: ui.Scene<Msg>, wait_ms: u64) -> (RunDriver, Pump<Msg>) needs { ui.WindowHost, MeasureTextHost } {
+    match d.stage {
+        .Done => (move d, .Done)
+        .Turn => {
+            d.marks = RunMarks { rest: if d.drains && d.timed { d.rested } else { d.now() } }
+            run_advance(move d, mut sh, mut w, wait_ms, false)
+        }
+        .StepDraw => {
+            if ui.finish_or_retry_measure_draw(mut w.draft, d.measure_passes) {
+                d.measure_passes = d.measure_passes + 1u8
+                return (move d, .Draw)
+            }
+            d.measure_passes = 0u8
+            ui.swap_draw_target(mut w)
+            if ui.step_pop_first(mut w, d.step_ctx.kind) is .Some(msg) {
+                w.slab.laid.end_host()
+                d.route = RouteDriver.answering(w)
+                d.stage = .RouteEvent
+                return (move d, .On { msg: move msg })
+            }
+            ui.step_end_draw(mut w, d.step_ctx.kind)
+            d.marks.drawn = d.now()
+            d.marks.rebuilt = true
+            let kind = step_finish_host(mut w, mut sh, d.step_text, d.step_ctx)
+            w.slab.laid.end_host()
+            d.marks.laid = d.now()
+            run_present(mut sh, mut w, kind)
+            run_advance(move d, mut sh, mut w, wait_ms, false)
+        }
+        .RouteEvent => {
+            let (rd, pump) = RouteDriver.after_step_draw_measured(move d.route, mut sh, mut w)
+            d.route = move rd
+            if !(pump is .Done) { return (move d, move pump) }
+            if !d.route.alive() {
+                d.stage = .Done
+                return (move d, .Done)
+            }
+            let finished_batch = d.poll_i >= d.poll_n
+            run_advance(move d, mut sh, mut w, wait_ms, finished_batch)
+        }
+    }
+}
+
+fn RunDriver.after_draw<Msg: std.Clone>(move d: RunDriver, mut sh: ui.Window, mut w: ui.Scene<Msg>, wait_ms: u64) -> (RunDriver, Pump<Msg>) needs { ui.WindowHost } {
+    provide { LiveMeasureTextHost } { RunDriver.after_draw_measured(move d, mut sh, mut w, wait_ms) }
+}
+
+/// Internal to `packages/blood/ui`: unwinds the active frame step or routed event when an inline `draw`
+/// or `on` fails inside `Window.run_with` or `ui.run`.
+fn RunDriver.abort<Msg>(mut d: RunDriver, mut w: ui.Scene<Msg>) {
+    match d.stage {
+        .Done | .Turn => ()
+        .StepDraw => {
+            ui.step_abort_draw(mut w, d.step_ctx.kind)
+            w.slab.laid.end_host()
+        }
+        .RouteEvent => d.route.abort(mut w)
+    }
+    d.stage = .Done
+    d.measure_passes = 0u8
+}
+
+namespace ui
+
+/// Runs the standard event loop (`poll_inputs_with` -> `step_host_with` -> `present`) using
+/// `draw` and `on` until the window closes, receives `EV_QUIT`, or `on` emits `Effect.Quit`.
+/// Handles `EV_RESIZE` (including synchronous live-resize via `poll_window`), IME, and clipboard
+/// sync automatically.
+@inline
+pub fn Window.run_with<S, Msg: std.Clone + std.Storable>(
+    mut sh: ui.Window,
+    mut w: ui.Scene<Msg>,
+    mut state: S,
+    wait_ms: u64,
+    draw: |S, mut ui.View<Msg>| -> () from { draw },
+    on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on },
+) needs { ui.WindowHost } {
+    if !sh.is_open() { return }
+    let (drv, pump) = ui.engine.RunDriver.begin(mut sh, mut w, wait_ms)
+    let done = false
+    defer { if !done { drv.abort(mut w) } }
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => {
+                draw(state, mut w.draft)
+                let (next_d, next_p) = ui.engine.RunDriver.after_draw(move drv, mut sh, mut w, wait_ms)
+                drv = move next_d
+                pump = move next_p
+            }
+            .On { msg } => {
+                let sink = dispatch_prepare(mut w)
+                let sink2 = on(mut state, move msg, move sink)
+                dispatch_enqueue(mut w, move sink2)
+                pump = drv.after_on(mut w)
+            }
+        }
+    }
+    done = true
+}
+
+/// Runs the standard event loop (`poll_inputs` -> `step_host` -> `present`) until the window
+/// closes, receives `EV_QUIT`, or `App.on` emits `Effect.Quit`. Handles `EV_RESIZE` (including
+/// synchronous live-resize via `poll_window`), IME, and clipboard sync automatically.
+pub fn Window.run_app<A: ui.App<Msg>, Msg: std.Clone>(
+    mut sh: ui.Window,
+    mut w: ui.Scene<Msg>,
+    mut app: A,
+    wait_ms: u64,
+) needs { ui.WindowHost } {
+    if !sh.is_open() { return }
+    let (drv, pump) = ui.engine.RunDriver.begin(mut sh, mut w, wait_ms)
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => {
+                ui.App.draw(app, mut w.draft)
+                let (next_d, next_p) = ui.engine.RunDriver.after_draw(move drv, mut sh, mut w, wait_ms)
+                drv = move next_d
+                pump = move next_p
+            }
+            .On { msg } => {
+                let sink = dispatch_prepare(mut w)
+                ui.App.on(mut app, msg, mut sink)
+                dispatch_enqueue(mut w, move sink)
+                pump = drv.after_on(mut w)
+            }
+        }
+    }
+}
+
+/// Opens a dark `SurfaceMode.Standard` window titled `title` (`w` by `h` logical points), runs
+/// `draw` and `on` via `RunDriver` (16 ms poll wait, default scene capacity 64), closes the
+/// window on exit, and returns `0` (`2` if the window could not be opened). Pass `state` inline
+/// (`Counter {}`) or via `move`. For custom themes, surface modes, initial capacity, or reading
+/// `state` after exit, open a `Window` and `Scene` and call `Window.run_with`.
+@inline
+pub fn run<S, Msg: std.Clone + std.Storable>(
+    title: str,
+    w: f32,
+    h: f32,
+    move state: S,
+    draw: |S, mut ui.View<Msg>| -> () from { draw },
+    on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
+) -> u8 needs { ui.WindowHost } {
+    let sh = ui.Window.open(w, h, title, ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    let scene = ui.Scene.new<Msg>(w, h)
+    let (drv, pump) = ui.engine.RunDriver.begin(mut sh, mut scene, 16u64)
+    let done = false
+    defer { if !done { drv.abort(mut scene) } }
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => {
+                draw(state, mut scene.draft)
+                let (next_d, next_p) = ui.engine.RunDriver.after_draw(move drv, mut sh, mut scene, 16u64)
+                drv = move next_d
+                pump = move next_p
+            }
+            .On { msg } => {
+                let sink = dispatch_prepare(mut scene)
+                let sink2 = on(mut state, move msg, move sink)
+                dispatch_enqueue(mut scene, move sink2)
+                pump = drv.after_on(mut scene)
+            }
+        }
+    }
+    done = true
+    0u8
+}

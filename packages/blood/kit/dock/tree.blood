@@ -1,0 +1,397 @@
+/// The layout of a window full of panes, as plain data: splits in splits, with a pane at every end. It draws nothing
+/// and knows nothing about what is in a pane, so an editor and a terminal can both keep their windows in one.
+///
+/// ```blood
+/// let t = kit.dock.Tree.new(kit.dock.MIN_PANE_SIZE)
+/// let right = t.split(t.focused(), .Right)
+/// let f = t.layout(kit.dock.DockArea { rect, gap: 1.0 })
+/// ```
+///
+/// Whatever is done to it, these hold: there is a pane, every split has two parts or more, and a split in a split goes
+/// the other way.
+namespace kit.dock
+
+/// A pane. It keeps its ID wherever it goes.
+@derive(Copy, Eq, Hash, Show) pub struct PaneId { pub n: u64 }
+
+/// A row has its parts side by side, a column one over the other.
+@derive(Copy, Eq, Show, std.Variants) pub enum Axis { Row, Column }
+@derive(Copy, Eq, Show, std.Variants) pub enum Side { Left, Right, Top, Bottom }
+
+fn Side.axis(s: Side) -> Axis { if s is .Left | .Right { .Row } else { .Column } }
+/// Whether it comes first in its row or column.
+fn Side.is_first(s: Side) -> bool { s is .Left | .Top }
+
+/// Where a pane goes: next to another one, or along a whole side of the window.
+@derive(Copy, Eq, Show) pub enum PanePosition { Beside(PaneId, Side), Edge(Side) }
+
+/// A size for a pane that a person can still use.
+pub const MIN_PANE_SIZE: ui.Size = ui.Size { w: 120.0, h: 60.0 }
+
+/// A new pane. Without a size it takes half of the one beside it, or an even part of the window at an edge.
+@derive(Copy) pub struct NewPane { pub min_size: ui.Size = MIN_PANE_SIZE, pub size: Option<Size> = .None }
+
+/// The divider after part `at` of a split.
+@derive(Copy, Eq, Hash, Show) pub struct DividerId { pub split: u64, pub index: u64 }
+
+/// A split, or a pane when it has no parts.
+struct Node {
+    id: u64
+    size: Size = .Share(1.0)
+    /// Of a pane. What a split needs comes from its parts.
+    min_size: ui.Size = MIN_PANE_SIZE
+    axis: Axis = .Row
+    parts: Vec<Node> = []
+}
+
+pub struct Tree {
+    priv root: Node
+    priv next: u64
+    priv focus: PaneId
+    priv zoom: Option<PaneId> = .None
+}
+
+/// One pane that fills everything.
+pub fn Tree.new(least: ui.Size) -> Tree {
+    Tree { root: Node { id: 1, min_size: least }, next: 2, focus: PaneId { n: 1 } }
+}
+
+// Reading it
+
+/// The panes from the top left on, as Tab would go through them.
+pub fn Tree.panes(t: Tree) -> Vec<PaneId> {
+    let out: Vec<PaneId> = []
+    t.root.list(mut out)
+    move out
+}
+fn Tree.has(t: Tree, id: PaneId) -> bool { t.path_to(id) is .Some(_) }
+/// The pane that has the keyboard. There is always one.
+pub fn Tree.focused(t: Tree) -> PaneId { t.focus }
+/// The pane that covers all the others for now.
+fn Tree.zoomed(t: Tree) -> Option<PaneId> { t.zoom }
+
+@budget(max_heap_allocs: 0)
+fn Node.is_pane(n: Node) -> bool { n.parts.is_empty() }
+priv fn Node.list(n: Node, mut out: Vec<PaneId>) {
+    if n.is_pane() { out.push(PaneId { n: n.id }) }
+    for part in n.parts { part.list(mut out) }
+}
+/// The way down to a pane: which part to take in each split.
+fn Tree.path_to(t: Tree, id: PaneId) -> Option<Vec<u64>> {
+    let out: Vec<u64> = []
+    if t.root.find(id.n, mut out) { .Some(move out) } else { .None }
+}
+priv fn Node.find(n: Node, id: u64, mut path: Vec<u64>) -> bool {
+    if n.is_pane() { return n.id == id }
+    for i in 0..n.parts.len() {
+        path.push(i)
+        if n.parts[i].find(id, mut path) { return true }
+        path.truncate(path.len() - 1)
+    }
+    false
+}
+
+// Focus
+
+/// Gives a pane the keyboard. Another pane than the zoomed one brings the others back.
+pub fn Tree.focus_on(mut t: Tree, id: PaneId) -> bool {
+    if !t.has(id) { return false }
+    t.focus = id
+    if t.zoom != .Some(id) { t.zoom = .None }
+    true
+}
+/// The next pane in reading order, or the one before, and around at the end.
+fn Tree.focus_next(mut t: Tree, back: bool = false) {
+    let all = t.panes()
+    let n = all.len()
+    let at = all.find_index({ p => p == t.focus }) ?? 0
+    let _ = t.focus_on(all[(at + if back { n - 1 } else { 1 }) % n])
+}
+/// Lets a pane cover all the others, or brings them back.
+fn Tree.toggle_zoom(mut t: Tree, id: PaneId) {
+    if t.zoom == .Some(id) || !t.has(id) || t.root.is_pane() {
+        t.zoom = .None
+        return
+    }
+    t.focus = id
+    t.zoom = .Some(id)
+}
+
+// Opening, closing and moving
+
+/// Splits a pane in halves and gives the new one the keyboard. `.None` when there is no such pane.
+pub fn Tree.split(mut t: Tree, id: PaneId, side: Side) -> Option<PaneId> {
+    t.open(.Beside(id, side), NewPane { min_size: t.min_size_of(id) ?? MIN_PANE_SIZE })
+}
+
+/// Opens a pane and gives it the keyboard.
+pub fn Tree.open(mut t: Tree, at: PanePosition, f: NewPane) -> Option<PaneId> {
+    let id = t.new_id()
+    if !t.insert(at, Node { id, min_size: f.min_size }, f.size) { return .None }
+    t.zoom = .None
+    t.focus = PaneId { n: id }
+    .Some(t.focus)
+}
+
+/// Closes a pane. Its neighbor takes the space, and the keyboard if the pane had it. The last pane stays, so ask
+/// `panes` first if closing it means something else, such as closing the window.
+pub fn Tree.close(mut t: Tree, id: PaneId) -> bool {
+    let .Some(path) = t.path_to(id) else { return false }
+    if path.is_empty() { return false }
+    let next_focus = t.root.next_focus(path, 0)
+    let _ = t.root.remove(path, 0)
+    t.normalize()
+    if t.focus == id { t.focus = next_focus }
+    if t.zoom == .Some(id) { t.zoom = .None }
+    true
+}
+
+/// Moves a pane. False when it is there already, or can't go there.
+fn Tree.move_to(mut t: Tree, id: PaneId, to: PanePosition) -> bool {
+    let .Some(path) = t.path_to(id) else { return false }
+    if path.is_empty() || t.is_at(id, path, to) { return false }
+    if to is .Beside(other, _) && !t.has(other) { return false }
+    let .Some((gone, axis)) = t.root.remove(path, 0) else { return false }
+    t.normalize()
+    // A side panel that goes to another edge stays as wide as it was.
+    let stays = to is .Edge(side) && side.axis() == axis && !gone.size.is_share()
+    let size = if stays { Option.Some(gone.size) } else { Option<Size>.None }
+    let _ = t.insert(to, move gone, size)
+    t.zoom = .None
+    t.focus = id
+    true
+}
+
+/// Two panes trade places. The places keep their sizes.
+fn Tree.swap(mut t: Tree, a: PaneId, b: PaneId) -> bool {
+    let (Some(one), Some(two)) = (t.min_size_of(a), t.min_size_of(b)) else { return false }
+    if a == b { return false }
+    t.root.rename((a.n, one), (b.n, two))
+    t.zoom = .None
+    true
+}
+priv fn Node.rename(mut n: Node, a: (u64, ui.Size), b: (u64, ui.Size)) {
+    if n.is_pane() {
+        let to = if n.id == a.0 { b } else if n.id == b.0 { a } else { return }
+        n.id = to.0
+        n.min_size = to.1
+    }
+    for part in mut n.parts { part.rename(a, b) }
+}
+
+@budget(max_heap_allocs: 0)
+fn Tree.min_size_of(t: Tree, id: PaneId) -> Option<ui.Size> { t.root.min_size_of(id.n) }
+@budget(max_heap_allocs: 0)
+priv fn Node.min_size_of(n: Node, id: u64) -> Option<ui.Size> {
+    if n.is_pane() && n.id == id { return .Some(n.min_size) }
+    for part in n.parts { if part.min_size_of(id) is .Some(l) { return .Some(l) } }
+    .None
+}
+
+priv fn Tree.new_id(mut t: Tree) -> u64 {
+    let id = t.next
+    t.next += 1
+    id
+}
+
+/// Whether the pane at `path` is where `to` says.
+priv fn Tree.is_at(t: Tree, id: PaneId, path: [u64], to: PanePosition) -> bool {
+    let i = path[path.len() - 1]
+    match to {
+        .Beside(other, side) => {
+            if other == id { return true }
+            let .Some(there) = t.path_to(other) else { return false }
+            let d = path.len() - 1
+            if there.len() != path.len() || !there[0..d].eq(path[0..d]) { return false }
+            if t.axis_at(path) != side.axis() { return false }
+            if side.is_first() { i + 1 == there[d] } else { i == there[d] + 1 }
+        }
+        .Edge(side) => path.len() == 1 && t.root.axis == side.axis()
+            && i == if side.is_first() { 0 } else { t.root.parts.len() - 1 }
+    }
+}
+/// Which way the split goes that the node at `path` is in.
+priv fn Tree.axis_at(t: Tree, path: [u64]) -> Axis {
+    // Splits alternate on the way down.
+    if path.len() % 2 == 1 { t.root.axis } else if t.root.axis is .Row { .Column } else { .Row }
+}
+
+/// Puts a node into the tree. False when the pane to put it beside isn't there.
+priv fn Tree.insert(mut t: Tree, at: PanePosition, move node: Node, size: Option<Size>) -> bool {
+    let split = t.new_id()
+    match at {
+        .Beside(id, side) => {
+            let .Some(path) = t.path_to(id) else { return false }
+            t.root.insert_beside(path, 0, side, move node, size, split)
+        }
+        .Edge(side) => {
+            if t.root.is_pane() || t.root.axis != side.axis() {
+                t.root.split(side, move node, size, split)
+            } else {
+                let n = t.root.parts.len()
+                let to = size ?? .Share(1.0 / (n + 1).to_f32())
+                if to is .Share(s) {
+                    // The others make room, each its part of it.
+                    for part in mut t.root.parts { if part.size.is_share() { part.size = part.size.scaled(1.0 - s) } }
+                }
+                node.size = to
+                kit.reorder.insert_item(mut t.root.parts, if side.is_first() { 0 } else { n }, move node)
+            }
+        }
+    }
+    t.normalize()
+    true
+}
+
+priv fn Node.insert_beside(
+    mut n: Node, path: [u64], depth: u64, side: Side, move node: Node, size: Option<Size>, split: u64
+) {
+    if depth == path.len() {
+        n.split(side, move node, size, split)
+        return
+    }
+    let i = path[depth]
+    if depth + 1 < path.len() || n.axis != side.axis() {
+        n.parts[i].insert_beside(path, depth + 1, side, move node, size, split)
+        return
+    }
+    let whole = n.parts[i].size
+    let (old, new) = match size ?? .Share(0.5) {
+        .Share(s) => (whole.scaled(1.0 - s), whole.scaled(s))
+        .Points { now, default: usual } => (whole, Size.Points { now, default: usual })
+    }
+    n.parts[i].size = old
+    node.size = new
+    kit.reorder.insert_item(mut n.parts, if side.is_first() { i } else { i + 1 }, move node)
+}
+
+/// Turns the node into a split of itself and `fresh`.
+priv fn Node.split(mut n: Node, side: Side, move node: Node, size: Option<Size>, split: u64) {
+    let to = size ?? .Share(0.5)
+    let old = std.mem.replace(mut n, Node { id: split, axis: side.axis() })
+    n.size = old.size
+    old.size = .Share(if to is .Share(s) { 1.0 - s } else { 1.0 })
+    node.size = to
+    if side.is_first() {
+        n.parts.push(move node)
+        n.parts.push(move old)
+    } else {
+        n.parts.push(move old)
+        n.parts.push(move node)
+    }
+}
+
+/// Takes the node at `path` out and gives its share to the one beside it. A part in points leaves its room to those
+/// with a share. Says which way its split went.
+priv fn Node.remove(mut n: Node, path: [u64], depth: u64) -> Option<(Node, Axis)> {
+    let i = path[depth]
+    if depth + 1 < path.len() { return n.parts[i].remove(path, depth + 1) }
+    let .Some(gone) = n.parts.try_remove(i) else { return .None }
+    let to = if i > 0 && n.parts[i - 1].size.is_share() { i - 1 } else { i }
+    if gone.size is .Share(s) && to < n.parts.len() && n.parts[to].size is .Share(had) {
+        n.parts[to].size = .Share(had + s)
+    }
+    .Some((move gone, n.axis))
+}
+/// The pane that comes after the one at `path` when that closes: the nearest one in the part beside it.
+priv fn Node.next_focus(n: Node, path: [u64], depth: u64) -> PaneId {
+    let i = path[depth]
+    if depth + 1 < path.len() { return n.parts[i].next_focus(path, depth + 1) }
+    if i > 0 && (n.parts[i - 1].size.is_share() || i + 1 == n.parts.len()) {
+        n.parts[i - 1].edge_pane(true)
+    } else {
+        n.parts[i + 1].edge_pane(false)
+    }
+}
+priv fn Node.edge_pane(n: Node, last: bool) -> PaneId {
+    if n.is_pane() { return PaneId { n: n.id } }
+    n.parts[if last { n.parts.len() - 1 } else { 0 }].edge_pane(last)
+}
+
+// Keeping it in shape
+
+fn Tree.normalize(mut t: Tree) {
+    t.root.normalize()
+    t.root.size = .Share(1.0)
+}
+
+/// Brings the node into the shape this file promises. A split of one part becomes that part. A split that goes the way
+/// of the one it is in becomes part of that one, with every pane as large as it was. Shares add up to 1.
+priv fn Node.normalize(mut n: Node) {
+    let parts = std.mem.take(mut n.parts)
+    for part in move parts {
+        part.normalize()
+        if !part.is_pane() && part.axis == n.axis {
+            let all: f32 = 0.0
+            let fixed: f32 = 0.0
+            for kid in part.parts {
+                match kid.size { .Share(_) => all += kid.size.share(), .Points { now, .. } => fixed += now }
+            }
+            let size = part.size
+            for kid in move part.parts {
+                kid.size = merged(kid.size, size, all, fixed)
+                n.parts.push(move kid)
+            }
+        } else {
+            n.parts.push(move part)
+        }
+    }
+    if n.parts.len() == 1 {
+        let .Some(only) = n.parts.try_remove(0) else { return }
+        only.size = n.size
+        n = move only
+        return
+    }
+    let all: f32 = 0.0
+    for part in n.parts { all += part.size.share() }
+    for part in mut n.parts { if part.size.is_share() { part.size = .Share(part.size.share() / all) } }
+}
+
+/// The size of a part in the split around its own, which had the size `whole`. The shares there add up to `all`,
+/// and the parts in points to `fixed`.
+priv fn merged(kid: Size, whole: Size, all: f32, fixed: f32) -> Size {
+    match (kid, whole) {
+        (.Share(_), .Share(_)) => whole.scaled(kid.share() / all)
+        (.Share(_), .Points { now, .. }) => Size.points(std.num.max(now - fixed, 0.0) * kid.share() / all)
+        // Without a share beside them, parts in points filled their split.
+        (.Points { now, .. }, .Share(_)) => if all > 0.0 || fixed <= 0.0 { kid } else { whole.scaled(now / fixed) }
+        (.Points { .. }, .Points { .. }) => kid
+    }
+}
+
+/// Gives all shares of a split the same size, in every split. Side panels get their default one.
+fn Tree.equalize(mut t: Tree) {
+    t.root.equalize()
+    t.normalize()
+}
+priv fn Node.equalize(mut n: Node) {
+    for part in mut n.parts {
+        part.size = part.size.default()
+        part.equalize()
+    }
+}
+@budget(max_heap_allocs: 0)
+priv fn Size.default(s: Size) -> Size {
+    match s { .Share(_) => .Share(1.0), .Points { default: usual, .. } => Size.points(usual) }
+}
+
+/// What a double-click on a divider does: a side panel gets its default size, and two shares become the same.
+fn Tree.reset(mut t: Tree, g: DividerId) -> bool { t.root.reset(g) }
+priv fn Node.reset(mut n: Node, g: DividerId) -> bool {
+    if n.id != g.split {
+        for part in mut n.parts { if part.reset(g) { return true } }
+        return false
+    }
+    if g.index + 1 >= n.parts.len() { return false }
+    let (a, b) = (n.parts[g.index].size, n.parts[g.index + 1].size)
+    if a.is_share() && b.is_share() {
+        let half = Size.Share((a.share() + b.share()) / 2.0)
+        n.parts[g.index].size = half
+        n.parts[g.index + 1].size = half
+    } else {
+        for i in g.index..g.index + 2 {
+            if !n.parts[i].size.is_share() { n.parts[i].size = n.parts[i].size.default() }
+        }
+    }
+    true
+}

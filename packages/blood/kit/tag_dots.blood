@@ -1,0 +1,48 @@
+/// Small round dots beside a name, for what it belongs to: the tags of a file, the labels of a message.
+namespace kit
+
+pub struct TagDots {
+    pub colors: Vec<ui.Color> = []
+    /// What VoiceOver says of them.
+    pub label: str = ""
+}
+priv const TAG_DOT_DIAMETER: f32 = 9.0
+/// The dots lie over each other, each with a thin ring that parts it from the one below.
+priv const TAG_DOT_SPACING: f32 = 5.0
+priv const TAG_DOT_BORDER_WIDTH: f32 = 1.0
+/// As many as the Finder shows. All of them are in the label.
+priv const MAX_TAG_DOTS: u64 = 3
+
+/// How wide they are, 0 without any.
+@budget(max_heap_allocs: 0)
+pub fn TagDots.width(m: TagDots) -> f32 {
+    let n = std.num.min(m.colors.len(), MAX_TAG_DOTS)
+    if n == 0 { 0.0 } else { TAG_DOT_DIAMETER + TAG_DOT_SPACING * (n - 1).to_f32() }
+}
+/// Draws them from `x` on, around the height `middle`. `background` is the color that they lie on.
+pub fn TagDots.draw<M>(m: TagDots, mut v: ui.View<M>, x: f32, middle: f32, background: ui.Color, opacity: f32 = 1.0) {
+    let n = std.num.min(m.colors.len(), MAX_TAG_DOTS)
+    if n == 0 { return }
+    let tall = TAG_DOT_DIAMETER + TAG_DOT_BORDER_WIDTH * 2.0
+    let at = ui.Rect.new(x - TAG_DOT_BORDER_WIDTH, middle - tall / 2.0, m.width() + TAG_DOT_BORDER_WIDTH * 2.0, tall)
+    place(mut v, "marks", at) { mut v =>
+        for i in 0..n {
+            let left = TAG_DOT_SPACING * i.to_f32()
+            if i > 0 {
+                let ring = ui.Rect.new(left, 0.0, tall, tall)
+                let _ = v.paint_rect(ui.PaintRect { at: ring, fill: background, radius: tall / 2.0 })
+            }
+            let r = ui.Rect.new(left + TAG_DOT_BORDER_WIDTH, TAG_DOT_BORDER_WIDTH, TAG_DOT_DIAMETER, TAG_DOT_DIAMETER)
+            let _ = v.paint_rect(
+                ui.PaintRect { at: r, fill: m.colors[i].scale_alpha(opacity), radius: TAG_DOT_DIAMETER / 2.0 }
+            )
+        }
+    }
+    v.decorative()
+}
+
+test "three dots at most are drawn, and none take no room" {
+    let one = ui.Color.clear()
+    assert TagDots {}.width() == 0.0 && TagDots { colors: [one] }.width() == TAG_DOT_DIAMETER
+    assert TagDots { colors: [one for _ in 0..7] }.width() == TagDots { colors: [one for _ in 0..3] }.width()
+}

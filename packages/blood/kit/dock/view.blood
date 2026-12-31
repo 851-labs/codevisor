@@ -1,0 +1,249 @@
+/// Draws the panes of a dock with their dividers. What is in a pane, and over it, is up to the caller.
+namespace kit.dock
+
+/// How a dock looks, in a box of `w` by `h`.
+@derive(Copy) pub struct DockStyle {
+    pub w: f32
+    pub h: f32
+    /// What is left free between two panes. The divider's line is in the middle of it.
+    pub gap: f32 = 1.0
+    /// Draws a ring around the pane with the keyboard when there are several.
+    pub has_focus_ring: bool = true
+    /// The panes take the keyboard themselves, and the keys of `command_for_key`. Leave it off when there is an editor
+    /// or a terminal in them that takes keys, and ask `command_for_key` there.
+    pub takes_keys: bool = false
+}
+
+/// A pane as it shows in this frame.
+@derive(Copy) pub struct PaneView {
+    pub pane: PaneId
+    /// Its size now.
+    pub w: f32
+    pub h: f32
+    /// Its size once nothing moves. Lay out with this what is costly to lay out in every frame. The pane cuts it off.
+    pub final_size: ui.Size
+    pub is_focused: bool
+    pub is_zoomed: bool
+}
+/// The color for the words of a pane's header.
+@budget(max_heap_allocs: 0)
+pub fn PaneView.header_color(s: PaneView, p: kit.Palette) -> ui.Color {
+    if s.is_focused { p.label } else { p.secondary }
+}
+
+pub const HEADER_HEIGHT: f32 = 28.0
+/// How wide the part of a divider is that the pointer can take, over the panes beside it.
+priv const DIVIDER_HIT_WIDTH: f32 = 9.0
+/// The line of a divider that the pointer is over or drags.
+priv const DIVIDER_HOVER_WIDTH: f32 = 3.0
+priv const FOCUS_RING_WIDTH: f32 = 2.0
+
+/// The dock. `name` says what VoiceOver calls a pane, and `body` draws one into a box of its size, usually with
+/// `header` first. While a pane is zoomed, the others are not drawn.
+pub fn panes<Msg2: std.Storable>(
+    mut v: ui.View<Msg2>, key: str, s: State, dock_style: DockStyle, p: kit.Palette, send: (move Msg) -> Msg2 from {},
+    name: PaneId -> str, body: (mut ui.View<Msg2>, move PaneView) -> ()
+) {
+    let area = DockArea { rect: ui.Rect.new(0.0, 0.0, dock_style.w, dock_style.h), gap: dock_style.gap }
+    let is_motion_reduced = p.reduce_motion || !(v.springs.pref is .Full)
+    let at = v.scope_id().child(key)
+    if s.area.rect != area.rect || s.area.gap != area.gap
+        || s.is_motion_reduced != is_motion_reduced || s.takes_keys != dock_style.takes_keys || s.dock_id != at {
+        v.tell_first(send(.Sized { dock_id: at, area, is_motion_reduced, takes_keys: dock_style.takes_keys }))
+    }
+    let now = v.now_ns
+    let is_animating = !is_motion_reduced && s.transition.is_animating(now)
+    if is_animating { v.keep_moving() }
+    let snapshot = s.snapshot(area)
+    let zoomed = s.tree.zoomed()
+    let several = snapshot.panes.len() > 1
+    // What moves over the others comes last.
+    let order: Vec<PaneFrame> = []
+    let last: Option<PaneFrame> = .None
+    for one in snapshot.panes {
+        if zoomed is .Some(z) && one.pane != z && !is_animating { continue }
+        if is_animating && s.raised_pane == .Some(one.pane) || zoomed == .Some(one.pane) {
+            last = .Some(one)
+        } else { order.push(one) }
+    }
+    if last is .Some(one) { order.push(one) }
+
+    let ground = v.style(ui.Style { bg: .Some(p.window_background), clip_children: true })
+    let whole = v.open_stack(key, ui.Box { w: .Fixed(dock_style.w), h: .Fixed(dock_style.h), style: ground })
+    let plain = ui.Style { bg: .Some(p.content_background), clip_children: true }
+    // With less motion a new pane fades in where it is.
+    let style = v.style(
+        if is_motion_reduced { kit.Motion { is_reduced: is_motion_reduced, ..p.motion() }.fade(plain) } else { plain }
+    )
+    let inside: Option<PaneId> = .None
+    for one in order {
+        let r = if is_animating {
+            s.transition.pane_offsets(one.pane, now).rect(one.rect)
+        } else { ZERO_OFFSETS.rect(one.rect) }
+        let shown = PaneView {
+            pane: one.pane, w: r.w, h: r.h, final_size: ui.Size { w: one.rect.w, h: one.rect.h }
+            is_focused: one.pane == s.focused(), is_zoomed: zoomed == .Some(one.pane)
+        }
+        if v.focus_within(at.child(one.pane.key()).child("box")) { inside = .Some(one.pane) }
+        draw_pane(mut v, shown, r, dock_style, style, name(one.pane), send, body)
+    }
+    if inside != s.focused_within { v.tell(send(.FocusWithin(inside))) }
+    if zoomed is .None {
+        for g in s.tree.layout(area).dividers {
+            draw_divider(mut v, g, if is_animating { s.divider_rect(g, snapshot, now) } else { g.rect }, s, p, send)
+        }
+    }
+    if dock_style.has_focus_ring && several && zoomed is .None {
+        for one in snapshot.panes {
+            if one.pane != s.focused() { continue }
+            draw_focus_ring(mut v, if is_animating {
+                s.transition.ring_offsets(now).rect(one.rect)
+            } else { ZERO_OFFSETS.rect(one.rect) }, p)
+        }
+    }
+    v.end(move whole)
+}
+
+priv fn draw_pane<Msg2>(
+    mut v: ui.View<Msg2>, move s: PaneView, r: ui.Rect, dock_style: DockStyle, style: ui.StyleId, name: str,
+    send: (move Msg) -> Msg2 from {}, body: (mut ui.View<Msg2>, move PaneView) -> ()
+) {
+    let hold = kit.open_place_at(mut v, s.pane.key(), r.x, r.y)
+    v.stack("box", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h), style }) { mut v =>
+        // There is nothing to see of it yet.
+        if r.w >= 1.0 && r.h >= 1.0 { body(mut v, s) }
+    }
+    v.describe_role(.Group)
+    v.describe_name(name)
+    v.on_input { move e =>
+        match e.kind {
+            .Down { button: .Left, .. } => .Send(send(.Press(s.pane)))
+            .Key { key, .. } if dock_style.takes_keys => match command_for_key(key, e.mods) {
+                .Some(act) => .Send(send(.Command(act)))
+                .None => .Pass
+            }
+            _ => .Pass
+        }
+    }
+    // Tab goes to the pane that has the keyboard, and from there on to what is in it.
+    if !dock_style.takes_keys { v.keep_focus() }
+    if !dock_style.takes_keys || !s.is_focused { v.skip_tab() }
+    v.end(move hold)
+}
+
+/// Where a divider shows while the panes beside it move: on the edge of the one before it.
+@budget(max_heap_allocs: 0)
+priv fn State.divider_rect(s: State, g: DividerFrame, snapshot: PaneSnapshot, now: u64) -> ui.Rect {
+    let r = g.rect
+    let (first, last): (EdgeOffsets, EdgeOffsets) = (ZERO_OFFSETS, ZERO_OFFSETS)
+    for one in snapshot.panes {
+        let q = one.rect
+        let (touches, from, to) = if g.axis is .Row {
+            ((q.right() - r.x).abs() < 0.1, (q.y - r.y).abs() < 0.1, (q.bottom() - r.bottom()).abs() < 0.1)
+        } else {
+            ((q.bottom() - r.y).abs() < 0.1, (q.x - r.x).abs() < 0.1, (q.right() - r.right()).abs() < 0.1)
+        }
+        if touches && from { first = s.transition.pane_offsets(one.pane, now) }
+        if touches && to { last = s.transition.pane_offsets(one.pane, now) }
+    }
+    if g.axis is .Row {
+        let (x, y) = (r.x + first.right.x, r.y + first.top.x)
+        ui.Rect.new(x, y, r.w, std.num.max(r.bottom() + last.bottom.x - y, 0.0))
+    } else {
+        let (x, y) = (r.x + first.left.x, r.y + first.bottom.x)
+        ui.Rect.new(x, y, std.num.max(r.right() + last.right.x - x, 0.0), r.h)
+    }
+}
+
+/// The divider lies over the panes beside it. Its line is a hairline that gets wide and blue under the pointer.
+priv fn draw_divider<Msg2>(
+    mut v: ui.View<Msg2>, g: DividerFrame, r: ui.Rect, s: State, p: kit.Palette, send: (move Msg) -> Msg2
+) {
+    let row = g.axis is .Row
+    let hit_width = std.num.max(DIVIDER_HIT_WIDTH, if row { r.w } else { r.h })
+    let (x, y) = if row { (r.x + r.w / 2.0 - hit_width / 2.0, r.y) } else { (r.x, r.y + r.h / 2.0 - hit_width / 2.0) }
+    // At the very edge of the window the divider is cut off instead of moved.
+    let hold = kit.open_place_at(mut v, g.divider.key(), half(x), half(y))
+    let id = v.scope_id().child("grab")
+    let is_dragging = s.divider_drag is .Some(h) && h.divider == g.divider
+    let over = is_dragging || s.divider_drag is .None && v.is_hovered(id)
+    let highlight = v.spring("lit", if over { 1.0 } else { 0.0 }, p.scaled_motion(kit.HIGHLIGHT))
+    let b = if row {
+        ui.Box { w: .Fixed(hit_width), h: .Fixed(half(r.h)), align: .Center, justify: .Center }
+    } else {
+        ui.Box { w: .Fixed(half(r.w)), h: .Fixed(hit_width), align: .Center, justify: .Center }
+    }
+    let box = v.open_col("grab", b)
+    // With the keyboard on the divider, the focus ring is around the line.
+    let line = v.style(ui.Style { bg: .Some(p.separator), focus_for: id })
+    if row {
+        v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fill, style: line })
+    } else {
+        v.rect("line", ui.Box { w: .Fill, h: .Fixed(1.0), style: line })
+    }
+    v.end(move box)
+    v.describe_role(.Splitter)
+    v.describe_name(if row { "Resize columns" } else { "Resize rows" })
+    v.describe_u64(0, std.num.max(g.before_len, 0.0).round().to_u64())
+    v.cursor(kit.panes.resize_cursor(!row, g.before_len > g.min, g.before_len < g.max))
+    let before = g.before_len + if row { r.x - g.rect.x } else { r.y - g.rect.y }
+    v.on_input { move e =>
+        let at = if row { e.rect.x + e.x } else { e.rect.y + e.y }
+        match e.kind {
+            .Down { button, clicks } => if !(button is .Left) { .Pass } else if clicks == 2 {
+                .Send(send(.ResetDivider(g.divider)))
+            } else {
+                .Send(send(.StartResize { divider: g.divider, at, before_len: before }))
+            }
+            .Move => if is_dragging { .Send(send(.Resize { at })) } else { .Pass }
+            .Up { .. } | .Cancel => if is_dragging { .Send(send(.EndResize)) } else { .Pass }
+            .Key { key, .. } => {
+                if e.mods.cmd || e.mods.ctrl || e.mods.opt { return .Pass }
+                let step = if e.mods.shift { DIVIDER_LARGE_STEP } else { DIVIDER_STEP }
+                let to = match key {
+                    .Left if row => g.before_len - step
+                    .Right if row => g.before_len + step
+                    // Up and Down are also VoiceOver's more and less, and in a row there is nothing else they could be.
+                    .Up => if row { g.before_len + step } else { g.before_len - step }
+                    .Down => if row { g.before_len - step } else { g.before_len + step }
+                    .Home => g.min
+                    .End => g.max
+                    .Enter | .Space => return .Send(send(.ResetDivider(g.divider)))
+                    _ => return .Pass
+                }
+                .Send(send(.SetDivider { divider: g.divider, to }))
+            }
+            _ => .Pass
+        }
+    }
+    v.keep_focus()
+    if highlight > 0.0 {
+        let wide = v.style(ui.Style { bg: .Some(p.accent.with_alpha(highlight)), radius: DIVIDER_HOVER_WIDTH / 2.0 })
+        let off = (hit_width - DIVIDER_HOVER_WIDTH) / 2.0
+        let r = if row {
+            ui.Rect.new(off, 0.0, DIVIDER_HOVER_WIDTH, r.h)
+        } else { ui.Rect.new(0.0, off, r.w, DIVIDER_HOVER_WIDTH) }
+        kit.place(mut v, "lit", r) { mut v => v.rect("ink", ui.Box { h: .Fill, style: wide }) }
+    }
+    v.end(move hold)
+}
+
+priv fn draw_focus_ring<Msg2>(mut v: ui.View<Msg2>, r: ui.Rect, p: kit.Palette) {
+    let ink = if p.is_key { p.accent } else { p.tertiary }
+    let look = v.style(ui.Style { border: .Some(ink), border_w: FOCUS_RING_WIDTH })
+    kit.place(mut v, "ring", r) { mut v => v.rect("ink", ui.Box { h: .Fill, style: look }) }
+    v.decorative()
+}
+
+/// A bar along the top of a pane, for its title and buttons. `body` gets an open row.
+@inline
+pub fn header<Msg2>(mut v: ui.View<Msg2>, p: kit.Palette, body: (mut ui.View<Msg2>) -> ()) {
+    let pad = ui.Insets { left: kit.SPACE_S, top: 0.0, right: kit.SPACE_XS, bottom: 0.0 }
+    let look = v.style(ui.Style { bg: .Some(p.fill_weak) })
+    let bar = v.open_row(
+        "header", ui.Box { h: .Fixed(HEADER_HEIGHT), gap: kit.SPACE_XS, align: .Center, pad, style: look }
+    )
+    body(mut v)
+    v.end(move bar)
+    v.rect("under", ui.Box { h: .Fixed(0.5), style: v.style(ui.Style { bg: .Some(p.separator) }) })
+}

@@ -1,0 +1,157 @@
+/// The log view in a window nobody sees.
+namespace kit.terminal
+
+priv const W: f32 = 400.0
+priv const H: f32 = 200.0
+
+priv struct Page { view: LogState = LogState.new(), opened: str = "", asked: str = "" }
+impl ui.App<LogMsg> for Page {
+    fn draw(a: Page, mut v: ui.View<LogMsg>) {
+        v.stack("root", ui.Box { w: .Fixed(W), h: .Fixed(H) }) { mut v =>
+            a.view.draw(kit.standard_palette(true), mut v, "Output", W, H)
+        }
+    }
+    fn on(mut a: Page, m: LogMsg, mut c: ui.Cmds<LogMsg>) {
+        if m is .LinkMenu(.Some(link)) { a.asked = link.clone() }
+        if a.view.on(m.clone(), mut c) is .Some(.Open(link)) { a.opened = move link }
+    }
+}
+
+priv fn desk_with(bytes: [u8]) -> kit.testing.TestWindow<Page, LogMsg> {
+    let d = kit.testing.TestWindow.open(W, H, Page {})
+    feed(mut d, bytes)
+    move d
+}
+priv fn feed(mut d: kit.testing.TestWindow<Page, LogMsg>, bytes: [u8]) {
+    d.page.view.append(bytes, d.scene.now_ns)
+    d.redraw()
+}
+priv fn lines(from: u64, to: u64) -> str {
+    let out = ""
+    for i in from..to { out.push("line $i\n") }
+    out
+}
+priv fn at(d: kit.testing.TestWindow<Page, LogMsg>) -> f32 { d.page.view.scroll.offset(d.scene.now_ns) }
+/// Presses at the left edge of a cell, moves to that of another and lets go.
+priv fn drag(mut d: kit.testing.TestWindow<Page, LogMsg>, from: (u64, u64), to: (u64, u64)) {
+    let (x0, y0) = point(mut d, from)
+    let (x1, y1) = point(mut d, to)
+    d.send_input(.Down { x: x0, y: y0 })
+    d.send_input(.Move { x: x1, y: y1 })
+    d.send_input(.Up { x: x1, y: y1 })
+}
+/// Just right of the left edge of a cell that shows, by row and column.
+priv fn point(mut d: kit.testing.TestWindow<Page, LogMsg>, cell: (u64, u64)) -> (f32, f32) {
+    let (row, col) = cell
+    let grid = CellGrid.new(mut d.scene.slab.v, PAD_X, PAD_Y)
+    (grid.left(col) + 1.0, PAD_Y + row.to_f32() * grid.line_height + 5.0)
+}
+
+test "a log stays at the end while more arrives" {
+    let d = desk_with(lines(0, 100))
+    assert at(d) == d.page.view.scroll.max_offset() && d.page.view.scroll.max_offset() > 1000.0
+    feed(mut d, lines(100, 200))
+    assert at(d) == d.page.view.scroll.max_offset() && d.page.view.scroll.max_offset() > 2500.0
+}
+
+test "scrolling up holds the log where it is until the end shows again" {
+    let d = desk_with(lines(0, 100))
+    d.send_input(.Wheel { x: 50.0, y: 50.0, dy: -300.0, precise: true })
+    let held = at(d)
+    feed(mut d, lines(100, 200))
+    assert at(d) == held && !d.page.view.is_following
+    d.click_at(50.0, 50.0)
+    d.key(.End)
+    d.advance_ms(1000)
+    feed(mut d, lines(200, 300))
+    assert d.page.view.is_following && at(d) == d.page.view.scroll.max_offset()
+}
+
+test "only the rows in sight are painted, however long the log is" {
+    let d = desk_with(lines(0, 100_000))
+    assert d.scene.slab.v.decl.paint_texts.len() < 20
+}
+
+test "a drag selects, and Command-C copies it without colors" {
+    let d = desk_with(b"\x1b[31mred\x1b[m line\nsecond line\nthird\n")
+    drag(mut d, (0, 4), (1, 6))
+    assert d.page.view.selected_text() == "line\nsecond"
+    d.key(.Char { ch: 'c' }, ui.Mods { cmd: true })
+    assert d.scene.clipboard == "line\nsecond"
+    drag(mut d, (1, 6), (0, 4))
+    assert d.page.view.selected_text() == "line\nsecond"
+    d.key(.Char { ch: 'a' }, ui.Mods { cmd: true })
+    assert d.page.view.selected_text() == "red line\nsecond line\nthird"
+}
+
+test "a long line wraps and is copied as one" {
+    let long = "0123456789".repeat(12)
+    let d = desk_with("$long\nend\n")
+    let width = d.page.view.columns
+    assert width > 20 && width < 120
+    assert d.page.view.rows() == (120 + width - 1) / width + 1
+    drag(mut d, (0, 0), (1, 5))
+    assert d.page.view.selected_text() == long[0..width + 5]
+}
+
+test "a double click takes a word, and a third press the line" {
+    let d = desk_with("see src/main.rs now\n")
+    let (x, y) = point(mut d, (0, 8))
+    d.send_input(.Down { x, y })
+    d.send_input(.Up { x, y })
+    d.send_input(.Down { x, y })
+    d.send_input(.Up { x, y })
+    assert d.page.view.selected_text() == "src/main.rs"
+    d.send_input(.Down { x, y })
+    d.send_input(.Up { x, y })
+    assert d.page.view.selected_text() == "see src/main.rs now"
+}
+
+test "a click opens a link, and a drag over it doesn't" {
+    let d = desk_with("see https://example.com/a now\n")
+    drag(mut d, (0, 6), (0, 12))
+    assert d.page.opened.is_empty() && !d.page.view.selected_text().is_empty()
+    let (x, y) = point(mut d, (0, 8))
+    d.send_input(.Move { x, y })
+    assert d.page.view.hover is .Some(_)
+    d.advance_ms(1000)
+    d.click_at(x, y)
+    assert d.page.opened == "https://example.com/a"
+}
+
+test "the keyboard gets to the last link that shows" {
+    let d = desk_with(b"https://example.com/a and https://example.com/b\nend\n")
+    let _ = d.tab_to("Output")
+    d.key(.F { n: 10 }, ui.Mods { shift: true })
+    assert d.page.asked == "https://example.com/b"
+}
+
+test "output shows before its first line ends" {
+    let d = desk_with(b"")
+    assert d.page.view.rows() == 0
+    feed(mut d, b"abc")
+    assert d.page.view.rows() == 1
+    // Also when it takes several rows, alone and below a finished line.
+    feed(mut d, "x".repeat(200))
+    let rows = d.page.view.rows()
+    assert rows > 1
+    feed(mut d, b"\nmore")
+    assert d.page.view.rows() == rows + 1
+    d.click_at(50.0, 10.0)
+    d.key(.Char { ch: 'a' }, ui.Mods { cmd: true })
+    assert d.page.view.selected_text() == "abc${"x".repeat(200)}\nmore"
+}
+
+test "a screen reader hears the lines that show" {
+    let d = desk_with(lines(0, 100))
+    assert d.shows("Output")
+    let _ = d.tab_to("Output")
+    assert d.focused_name().contains("line 99") && !d.focused_name().contains("line 50\n")
+}
+
+test "a log has the I-beam, and a link in it the pointing hand" {
+    let d = desk_with(b"see https://example.com now\n")
+    let (x, y) = point(mut d, (0, 1))
+    let (link, _) = point(mut d, (0, 8))
+    assert d.cursor_at(x, y) is .Text && d.cursor_at(link, y) is .Pointer && d.cursor_at(x, y) is .Text
+}

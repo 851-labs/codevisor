@@ -1,0 +1,354 @@
+/// Public color, glass, corner, text-alignment, stroke-cap, font-face, and image-handle types.
+namespace ui
+
+/// Linear sRGB RGBA color (straight alpha on input; premultiplied when encoded to GPU).
+@derive(Hash, Copy)
+pub struct Color {
+    r: f32
+    g: f32
+    b: f32
+    /// From 0 to 1, or 2 more in vibrant ink: every node on screen has a dozen colors in its style, and a field
+    /// of its own would make each half as large again. Read it with `alpha`.
+    a: f32
+}
+
+priv const VIBRANT: f32 = 2.0
+
+impl std.Eq for Color {
+    @inline(always)
+    fn eq(a: Color, b: Color) -> bool { a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a }
+}
+
+/// For words and symbols on glass: a light ink is added to what is under it and a dark one taken away, `alpha` of
+/// it, so both keep their distance from any color. Everything else draws the color as usual.
+@budget(max_heap_allocs: 0)
+pub fn Color.vibrant(c: ui.Color) -> ui.Color { ui.Color { a: VIBRANT + clamp01(c.alpha()), ..c } }
+
+@inline(always)
+@budget(max_heap_allocs: 0)
+pub fn Color.is_vibrant(c: ui.Color) -> bool { c.a >= VIBRANT }
+
+/// How strong the color is, vibrant or not.
+@inline(always)
+@budget(max_heap_allocs: 0)
+pub fn Color.alpha(c: ui.Color) -> f32 { if c.a >= VIBRANT { c.a - VIBRANT } else { c.a } }
+
+@inline(always)
+pub fn Color.clear() -> ui.Color { ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } }
+
+/// Convert linear float (0..1) to sRGB 0..255 byte, inverting `color.from_srgb_u8`.
+/// Clamps with `clamp01` before calling `color.to_srgb_u8`, so `+Inf` maps to `255u8`
+/// (whereas `color.to_srgb_u8(+Inf)` returns `0u8`; see #6508); `-Inf` and `NaN` map to `0u8`.
+@budget(max_heap_allocs: 0)
+pub fn linear_to_srgb_u8(v: f32) -> u8 {
+    color.to_srgb_u8(clamp01(v))
+}
+
+/// Convenience sRGB constructor (0..255, alpha 0..1) storing linear sRGB floats.
+@budget(max_heap_allocs: 0)
+pub fn Color.srgb(r: u8, g: u8, b: u8, a: f32) -> ui.Color {
+    ui.Color {
+        r: color.from_srgb_u8(r),
+        g: color.from_srgb_u8(g),
+        b: color.from_srgb_u8(b),
+        a,
+    }
+}
+
+@inline(always)
+@budget(max_heap_allocs: 0)
+pub fn rgb_bytes(rgb: u32) -> [u8; 3] {
+    [((rgb >> 16) & 255u32).to_u8(), ((rgb >> 8) & 255u32).to_u8(), (rgb & 255u32).to_u8()]
+}
+
+/// Converts a packed `0xRRGGBB` theme sRGB color and alpha into linear sRGB floats.
+@budget(max_heap_allocs: 0)
+pub fn Color.from_rgb(rgb: u32, a: f32) -> ui.Color {
+    ui.Color {
+        r: color.from_srgb_u8(((rgb >> 16) & 255u32).to_u8()),
+        g: color.from_srgb_u8(((rgb >> 8) & 255u32).to_u8()),
+        b: color.from_srgb_u8((rgb & 255u32).to_u8()),
+        a,
+    }
+}
+
+@inline(always)
+@budget(max_heap_allocs: 0)
+priv fn blend_srgb_channel(bg_lin: f32, fg_lin: f32, t: f32) -> u8 {
+    let inv: f32 = 1.0 - t
+    let mixed: f32 = linear_to_srgb_u8(bg_lin).to_f32() * inv + linear_to_srgb_u8(fg_lin).to_f32() * t
+    if mixed <= 0.0 { return 0u8 }
+    if mixed >= 255.0 { return 255u8 }
+    (mixed + 0.5).to_u8()
+}
+
+/// Blends `fg` over `bg` at `alpha` (clamped 0..1) in encoded sRGB with per-channel 255 rounding,
+/// preserving `bg.a` (matches CSS/desktop encoded-sRGB compositing without linear wash-out).
+@budget(max_heap_allocs: 0)
+pub fn Color.over_srgb(bg: ui.Color, fg: ui.Color, alpha: f32) -> ui.Color {
+    let t: f32 = clamp01(alpha)
+    ui.Color {
+        r: color.from_srgb_u8(blend_srgb_channel(bg.r, fg.r, t)),
+        g: color.from_srgb_u8(blend_srgb_channel(bg.g, fg.g, t)),
+        b: color.from_srgb_u8(blend_srgb_channel(bg.b, fg.b, t)),
+        a: bg.alpha(),
+    }
+}
+
+/// Interpolates `a` toward `b` at `t` (clamped 0..1) in encoded sRGB with per-channel 255 rounding
+/// and linear alpha interpolation.
+@budget(max_heap_allocs: 0)
+pub fn Color.mix_srgb(a: ui.Color, b: ui.Color, t: f32) -> ui.Color {
+    let u: f32 = clamp01(t)
+    let rgb = ui.Color.over_srgb(a, b, u)
+    let alpha = if u == 0.0 { a.alpha() } else if u == 1.0 { b.alpha() } else { a.alpha() * (1.0 - u) + b.alpha() * u }
+    ui.Color { r: rgb.r, g: rgb.g, b: rgb.b, a: alpha }
+}
+
+/// Returns `c` with its alpha replaced by `a`, preserving linear RGB channels. Vibrant ink stays vibrant.
+@inline(always)
+@budget(max_heap_allocs: 0)
+pub fn Color.with_alpha(c: ui.Color, a: f32) -> ui.Color {
+    if c.is_vibrant() { ui.Color { a: VIBRANT + clamp01(a), ..c } } else { ui.Color { a, ..c } }
+}
+
+/// Returns `c` with its alpha scaled by `factor` clamped to `[0, 1]` (matching `ui.canvas.scale_alpha`).
+@inline(always)
+@budget(max_heap_allocs: 0)
+pub fn Color.scale_alpha(c: ui.Color, factor: f32) -> ui.Color {
+    let f: f32 = clamp01(factor)
+    c.with_alpha(if f == 0.0 { 0.0 } else { c.alpha() * f })
+}
+
+
+/// How a box's surface is shaded: flat, a glass surface, a glass pill (`QUAD_GLASS*`), or glass that shows
+/// what lies under it (`QUAD_LIQUID`). The box's `bg` tints the last one.
+@derive(Eq, Show, Hash, Copy)
+pub enum Glass { Flat, Surface, Pill, Liquid(ui.Liquid) }
+
+/// The bits of an `f16`, which can't be compared or hashed itself.
+@derive(Eq, Show, Hash, Copy)
+pub struct Half { bits: u16 }
+
+@inline(always)
+@budget(max_heap_allocs: 0)
+fn Half.of(v: f32) -> ui.Half { ui.Half { bits: v.to_f16().to_bits() } }
+
+@inline(always)
+@budget(max_heap_allocs: 0)
+fn Half.value(h: ui.Half) -> f16 { std.f16.from_bits(h.bits) }
+
+/// A `ui.GlassLook` as the renderer reads it. It lies in the style of every node, glass or not, so it is small.
+@derive(Eq, Show, Hash, Copy)
+pub struct Liquid {
+    frost: ui.Half
+    press: ui.Half
+    lift: ui.Half
+    shadow: ui.Half
+    rim: ui.Half
+    /// Below 0 for the window's look.
+    night: ui.Half
+    /// `ui.Ripple`, if `kinds` has `LIQUID_RIPPLE`.
+    x: ui.Half
+    y: ui.Half
+    age: ui.Half
+    /// `LIQUID_LENS`, `LIQUID_RIPPLE`, and above them the slot of a watched piece.
+    kinds: u16
+    /// The group, above it what the watched piece lies over: 1 something bright, 2 something dark, and `LIQUID_PLAIN`.
+    ground: u16
+}
+
+/// A piece of glass that is told whether it lies over something dark or bright: `View.glass_watch`.
+@derive(Eq, Show, Hash, Copy)
+pub struct GlassWatch {
+    /// 1 to 63, or 0 when nobody asks.
+    slot: u32 = 0u32
+    /// `.None` until the renderer has looked.
+    pub over_dark: Option<bool> = .None
+    stale: bool = false
+}
+
+/// A wave that runs out from a point of the glass and sways the light at its rim.
+@derive(Eq, Show, Hash, Copy)
+pub struct Ripple {
+    /// From the middle of the piece, in points.
+    x: f32
+    y: f32
+    /// How long it has been running, in seconds. It is gone after 1.8.
+    age: f32
+}
+
+/// How a box's corners are shaped when encoded to GPU quads.
+@derive(Eq, Show, Hash, Copy)
+pub enum CornerShape {
+    /// Axis-aligned sharp corners (radius 0).
+    Sharp
+    /// Standard rounded corners using `Style.radius` (and `Style.squircle` if set).
+    Rounded
+    /// Continuous-curvature Apple squircle corners (`QUAD_SQUIRCLE`) of `Style.radius`.
+    Squircle
+    /// Full pill ends: radius = `min(w, h) * 0.5` with true circular caps.
+    Capsule
+    /// True circle: radius = `min(w, h) * 0.5` (exact disc on square boxes).
+    Circle
+}
+
+/// The side of a view that a bar is along.
+@derive(Eq, Hash, Copy) pub enum BarSide { Top, Bottom, Left }
+
+/// What a frosted box (`Style.frost`) does with what lies under it. Its `bg` is mixed in on the way.
+@derive(Eq, Hash, Copy)
+pub enum Veil {
+    /// A blur of 29 points, stronger in color by `saturation` (0 is as it was), under the fill. `tone` is
+    /// the lightest it gets if it is below 0, and otherwise the darkest.
+    Material { saturation: f32, tone: f32 }
+    /// The scroll edge under a bar along one side of a view. Over the last `fade` points it goes away.
+    Bar { dark: bool, at: BarSide, fade: f32 }
+    /// No blur: a part of what is there, and `add` more or less light in encoded sRGB.
+    Vibrant { keep: f32, add: f32 }
+}
+
+/// Horizontal text alignment inside a laid-out `TextRun` box.
+@derive(Eq, Show, Hash, Copy)
+pub enum TextAlign { Left, Center, Right }
+
+/// Vertical metric box used to center a single-line `TextRun` inside its rect.
+/// `Cap` trims ascent diacritic headroom and descent (like CSS `text-box-trim: trim-both; text-box-edge: cap alphabetic`).
+@derive(Eq, Show, Hash, Copy)
+pub enum TextTrim { None, Cap }
+
+/// Two-stop linear gradient quad specification (`QUAD_GRADIENT`).
+@derive(Eq, Hash, Copy)
+pub struct Gradient {
+    from: ui.Color
+    to: ui.Color
+    vertical: bool = false
+    rim_alpha: f32 = 0.0
+    /// Metal only: a grid of 1.6 pt dots in `from`, 18 pt apart, instead of a ramp.
+    dots: bool = false
+}
+
+/// The light a glass quad catches: its inner rim line's width in points, how far its Fresnel edge
+/// glow reaches in (points) and how bright it is, optional chromatic prism dispersion (packed in
+/// `border.w` when not frosted), the top sheen and corner catch-light on the rim, and the top-down
+/// wash over its fill. `glow` and `wash` are additive linear-sRGB (default `0.0`, so glass is flat
+/// inside its rim); small values lift dark fills far more than light ones. `wash`'s top-down
+/// falloff e-fold caps at `6.0` pt so tall sheets are lit no deeper than buttons.
+@derive(Eq, Hash, Copy)
+pub struct GlassRim {
+    width: f32 = 0.5
+    glow_spread: f32 = 4.0
+    glow: f32 = 0.0
+    prism: f32 = 0.0
+    sheen: f32 = 0.6
+    corner: f32 = 0.5
+    wash: f32 = 0.0
+}
+
+/// `meta.z`: round caps/joins (`CAP_ROUND`), and dashed strokes (`CAP_DASH`, matching `shaders.metal.inc`).
+pub const CAP_ROUND: u32 = 1u32
+pub const CAP_DASH: u32 = 16u32
+
+@inline(always)
+@budget(max_heap_allocs: 0)
+pub fn has_clip_radii(r: [f32; 4]) -> bool {
+    max_clip_radius(r) > 0.01
+}
+
+/// Per-corner radii `[tl, tr, br, bl]` in points.
+@derive(Eq, Hash, Copy)
+pub struct CornerRadii {
+    tl: f32 = 0.0
+    tr: f32 = 0.0
+    br: f32 = 0.0
+    bl: f32 = 0.0
+}
+
+@budget(max_heap_allocs: 0)
+pub fn CornerRadii.new(tl: f32, tr: f32, br: f32, bl: f32) -> ui.CornerRadii {
+    ui.CornerRadii { tl, tr, br, bl }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn CornerRadii.zero() -> ui.CornerRadii { ui.CornerRadii {} }
+
+@budget(max_heap_allocs: 0)
+pub fn CornerRadii.from_array(a: [f32; 4]) -> ui.CornerRadii {
+    ui.CornerRadii { tl: a[0u64], tr: a[1u64], br: a[2u64], bl: a[3u64] }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn CornerRadii.to_array(c: ui.CornerRadii) -> [f32; 4] { [c.tl, c.tr, c.br, c.bl] }
+
+/// Largest corner radius in `r` after `ui.nonneg_f32` (negative, `NaN`, and `+/-Inf` lanes become
+/// `0.0`, and finite values clamp to `ui.MAX_LAYOUT_F32`).
+@inline(always)
+@budget(max_heap_allocs: 0)
+pub fn max_clip_radius(r: [f32; 4]) -> f32 {
+    let r0 = ui.nonneg_f32(r[0u64])
+    let r1 = ui.nonneg_f32(r[1u64])
+    let r2 = ui.nonneg_f32(r[2u64])
+    let r3 = ui.nonneg_f32(r[3u64])
+    let m0 = if r0 > r1 { r0 } else { r1 }
+    let m1 = if r2 > r3 { r2 } else { r3 }
+    if m0 > m1 { m0 } else { m1 }
+}
+
+/// Built-in system UI/mono face slots and `FACE_USER` (app-registered faces via `Window.font`).
+pub const FACE_REGULAR: u8 = 0u8
+pub const FACE_MEDIUM: u8 = 1u8
+pub const FACE_SEMIBOLD: u8 = 2u8
+pub const FACE_BOLD: u8 = 3u8
+pub const FACE_MONO: u8 = 4u8
+pub const FACE_LIGHT: u8 = 5u8
+pub const FACE_TABULAR_MONO: u8 = 6u8
+/// The system face leaning, regular and bold, for emphasis.
+pub const FACE_ITALIC: u8 = 7u8
+pub const FACE_BOLD_ITALIC: u8 = 8u8
+pub const FACE_USER: u8 = 16u8
+
+/// An image the renderer holds, uploaded with `MacShell.upload_image`, or an external texture slot
+/// (`ImageId.external`); `0` names none.
+@derive(Eq, Show, Copy)
+pub struct ImageId { raw: u32 }
+
+pub fn ImageId.none() -> ui.ImageId { ui.ImageId { raw: 0u32 } }
+
+pub fn ImageId.is_none(id: ui.ImageId) -> bool { id.raw == 0u32 }
+
+/// The bit an `ImageInst.image` sets to name external texture slot `image & 0x7FFFFFFF` rather
+/// than an uploaded image (`UI_IMAGE_EXTERNAL` in `ui_host_abi.h`).
+pub const IMAGE_EXTERNAL: u32 = 2147483648u32
+
+/// External texture slots are 1 through this (`UI_MAX_EXTERNAL` in `ui_host_abi.h`).
+pub const MAX_EXTERNAL: u32 = 64u32
+
+/// A numbered slot for a live texture. An image box names it with `ImageId.external`;
+/// an unbound slot draws nothing. Use `Window.upload_external` for pixels or, on macOS,
+/// `Window.bind_external` for an `id<MTLTexture>`, `CVPixelBufferRef` or `IOSurfaceRef`.
+/// Calling `blood_mac_set_external_texture` directly bypasses the window's render queue.
+@derive(Eq, Show, Copy)
+pub struct ExternalSlot { raw: u32 }
+
+/// Slot `n` (1 through `MAX_EXTERNAL`), or none when `n` is out of range.
+pub fn ExternalSlot.new(n: u32) -> Option<ui.ExternalSlot> {
+    if n == 0u32 || n > ui.MAX_EXTERNAL { Option<ui.ExternalSlot>.None } else { Option<ui.ExternalSlot>.Some { value: ui.ExternalSlot { raw: n } } }
+}
+
+/// The image an image box names to sample external slot `slot`.
+pub fn ImageId.external(slot: ui.ExternalSlot) -> ui.ImageId { ui.ImageId { raw: ui.IMAGE_EXTERNAL | slot.raw } }
+
+pub fn ImageId.is_external(id: ui.ImageId) -> bool { (id.raw & ui.IMAGE_EXTERNAL) != 0u32 }
+
+/// What a native handle bound to an external slot is (`blood_mac_set_external_texture`'s `kind`).
+@repr(u32) @derive(Eq, Show, abi.C, Copy)
+pub enum ExternalSource { MetalTexture, PixelBuffer, Surface }
+
+/// The byte order of pixels uploaded to an external slot.
+@repr(u32) @derive(Eq, Show, abi.C, Copy)
+pub enum PixelOrder { Rgba8, Bgra8 }
+
+/// Clamps `x` to `[0.0, 1.0]`, mapping `NaN` and `-0.0` to `0.0`.
+@inline(always)
+@budget(max_heap_allocs: 0)
+pub fn clamp01(x: f32) -> f32 { if !(x > 0.0) { 0.0 } else if x >= 1.0 { 1.0 } else { x } }

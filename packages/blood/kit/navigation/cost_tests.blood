@@ -1,0 +1,35 @@
+/// What a frame of a list at rest costs.
+namespace kit.navigation
+
+/// The heap allocations of one redraw once the caches are warm.
+priv fn redraw_cost(mut d: kit.testing.TestWindow<Model, Msg>) -> u64 {
+    for _ in 0..3 {
+        d.scene.invalidate()
+        d.advance_ms(1)
+    }
+    let before = std.perf.heap_allocs()
+    d.scene.invalidate()
+    let _ = d.scene.step(d.page, mut d.shell, ui.OutlineText {})
+    std.perf.heap_allocs() - before
+}
+/// A row with everything a row can show. Its id is too long for a string without heap memory.
+priv fn full_row(i: u64) -> Item {
+    Item {
+        subtitle: "A subtitle that needs the heap", detail: "3 min", height: 40.0, indicator: .Dot(.Accent)
+        actions: [Action { symbol: .Archivebox, label: "Archive this conversation" }]
+        ..Item.new("a conversation with a long id $i", "Title $i", .BubbleLeft)
+    }
+}
+
+test "drawing a row again allocates only for the ids in its messages" {
+    let plain = desk(listed(rows_of(1000, 27.0), "3"))
+    let base = redraw_cost(mut plain)
+    assert base <= 4
+    let d = desk(listed([full_row(i) for i in 0..1000], ""))
+    let cost = redraw_cost(mut d)
+    // The messages of each row's click and button carry its id.
+    let rows: u64 = 0
+    for i in 0..1000 { if d.scene.rect_of(row_id(d, "a conversation with a long id $i")) is .Some(_) { rows += 1 } }
+    assert rows > 5
+    assert cost <= base + rows * 4
+}

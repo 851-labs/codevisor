@@ -1,0 +1,47 @@
+/// A long line of which only a part is looked at comes out as if all of it was.
+namespace kit.cells
+
+priv const BITS: [str; 18] = [
+    "a", "word ", "x = 1;", "\t", "é", "日本", "שלום ", "مرحبا", "e\u{301}", "👩🏾‍💻", "\u{1}", "    ", "\u{200d}", "\u{202e}", "\u{feff}", "🏴\u{e0067}\u{e007f}", "\u{e0041}", "{\"key\":12},"
+]
+priv fn any_line(mut t: std.Tape, most: u64) -> str {
+    let out = ""
+    // Mostly one kind, as in a file, and then all kinds.
+    let kind = t.pick(BITS.len)
+    for _ in 0..t.pick(most) { out.push(BITS[if t.pick(4) == 0 { t.pick(BITS.len) } else { kind }]) }
+    out
+}
+
+test "a part of a long line is laid out where it is in the whole" {
+    verify.property(seed: 5103, trials: 400) { mut t =>
+        let line = any_line(mut t, 3000)
+        let cols: Option<u64> = if t.bool() { .Some(20 + t.pick(3000)) } else { .None }
+        let tab = 1 + t.pick(8)
+        let known = LineLayout.of(line, cols, tab)
+        let plain = LineLayout { rows: wrap(line, cols, tab), len: line.len(), tab_width: tab, stops: [] }
+        for _ in 0..12 {
+            let i = t.pick(known.rows.starts.len())
+            let seen = Viewport {
+                scroll_x: t.pick(40_000).to_f32(), w: 50.0 + t.pick(2_000).to_f32(), char_width: 8.0, tab_width: tab
+            }
+            let (p, q) = (known.visible_part(i, seen), plain.visible_part(i, seen))
+            let (a, b) = (
+                VisibleSlice.of(line[p.from.byte..p.to], p, seen), VisibleSlice.of(line[q.from.byte..q.to], q, seen)
+            )
+            if (a.lo, a.hi, a.x) != (b.lo, b.hi, b.x) || a.drawn.text != b.drawn.text { return false }
+            let col = t.pick(5_000)
+            let (p, q) = (known.part_around_column(i, col), plain.part_around_column(i, col))
+            let at = known.byte_near(line[p.from.byte..p.to], p)
+            if at != plain.byte_near(line[q.from.byte..q.to], q) { return false }
+            let from = known.mark_before(at)
+            if known.column(line[from.byte..at], from, at) != column_of(line, at, tab) { return false }
+        }
+        true
+    }
+}
+test "only what shows of a long line is needed, and what is near it" {
+    let line = std.text.repeat("{\"key\":12},", 100_000)
+    let m = LineLayout.of(line, .None, 4)
+    let p = m.visible_part(0, Viewport { scroll_x: 4_000_000.0, w: 900.0, char_width: 8.0, tab_width: 4 })
+    assert p.from.byte > 498_000 && p.to - p.from.byte < 4_096
+}

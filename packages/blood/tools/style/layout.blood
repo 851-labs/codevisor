@@ -1,0 +1,113 @@
+/// The rules about package.blood: `layout` and `caps`.
+namespace tools.style
+
+priv fn without_comments(text: str) -> str { tools.regex.Regex.new(r"//.*").replace(text, "") }
+
+/// The packages of this workspace that a package.blood names in `field`. The parts of ui count as ui.
+fn declared_packages(manifest: str, field: str) -> Vec<str> {
+    let code = "${without_comments(manifest)}\n"
+    // A dependency can have a list of its own, such as `caps: [.Clock]`.
+    let list = tools.regex.Regex.new(
+        "(?s)\\b(?<!_)$field: \\[((?:[^\\[\\]]|\\[[^\\[\\]]*\\])*)\\]"
+    )
+    let listed = list.find(code) ?? return []
+    let out = Set.new<str>()
+    for dep in tools.regex.Regex.new(r"Dep \{([^{}]*)\}").find_groups(listed.group(code, 0), 1) {
+        if dep.contains("source:") { continue }
+        let name = tools.regex.Regex.new(r#"name: "([\w.]+)"#).find_groups(dep, 1)
+        if name.is_empty() { continue }
+        out.insert(if name[0].starts_with("ui.") { "ui" } else { name[0].clone() })
+    }
+    let names = out.items()
+    names.sort()
+    names
+}
+
+test "a dependency with a list of its own doesn't end the list of dependencies" {
+    let deps = "deps: [\n    Dep { name: \"b\", caps: [.Clock] }\n    Dep { name: \"a\" }\n]"
+    let manifest = "Package { $deps, test_deps: [Dep { name: \"c\" }] }"
+    assert declared_packages(manifest, "deps") == ["a", "b"] && declared_packages(manifest, "test_deps") == ["c"]
+}
+
+/// The packages that have another name than their folder, and the code that is in none.
+fn Repo.check_layout(r: Repo) -> Vec<tools.common.Violation> {
+    let out: Vec<tools.common.Violation> = []
+    for where in r.manifests.keys_view() {
+        if !r.is_ours(where) { continue }
+        let called = tools.style.shape.package_name(r.manifests.get_view(where) ?? continue)
+        let name = expected_name(where)
+        if called != name {
+            out.push(tools.common.violation(where, "$where is called `$called`: its path makes it `$name`"))
+        }
+    }
+    for path in r.sources.keys_view() {
+        let home = r.package(path)
+        if !r.manifests.contains(home) { out.push(tools.common.violation(home, "$path is in no package")) }
+    }
+    out
+}
+/// What the code of a package that needs a capability names. `std.sys.Host` is all of the system but the network.
+priv fn capability_pattern(cap: str) -> str {
+    match cap {
+        "Clock" => r"\bstd\.sys\.(?:\w*Clock|Host)\b"
+        "Env" => r"\bstd\.sys\.(?:\w*Env|Host)\b"
+        "Fs" => r"\bstd\.sys\.(?:\w*Fs|FsSys|Host)\b"
+        "Net" => r"\bstd\.sys\.\w*Net\b|\bhttp\."
+        "Process" => r"\bstd\.sys\.(?:\w*Process|Host)\b"
+        "Random" => r"\bstd\.sys\.\w*Random\b"
+        "Scheduler" => r"\bstd\.tasks\b|\bScheduler\b"
+        "Stdio" => r"\bstd\.sys\.(?:\w*Stdio|Host)\b|\bdbg\("
+        // One that nobody here knows is never named.
+        _ => r"(?!)"
+    }
+}
+/// The capabilities in the first `caps` of a text.
+priv fn granted_capabilities(text: str) -> Option<Vec<str>> {
+    let m = tools.regex.Regex.new(r"(?<!_)\bcaps: \[([^\]]*)\]").find(text) ?? return .None
+    let caps = tools.regex.Regex.new(r"\.(\w+)").find_groups(m.group(text, 1), 1)
+    caps.sort()
+    caps.dedup()
+    .Some(caps)
+}
+/// What is wrong with the capabilities in each package.blood.
+fn Repo.check_capabilities(r: Repo) -> Vec<tools.common.Violation> {
+    let dep = tools.regex.Regex.new(r"\bDep \{([^{}]*)\}")
+    let own = Map.new<str, Vec<str>>()
+    for where in r.manifests.keys_view() {
+        let text = without_comments(r.manifests.get_cloned(where) ?? continue)
+        own.insert(tools.style.shape.package_name(text), granted_capabilities(dep.replace(text, "")) ?? [])
+    }
+    let code_of = Map.new<str, Vec<str>>()
+    for path in r.sources.keys_view() { if !is_tests(path) { code_of.push_entry(r.package(path), path.clone()) } }
+    let out: Vec<tools.common.Violation> = []
+    for where in r.manifests.keys_view() {
+        if !r.is_ours(where) { continue }
+        let text = without_comments(r.manifests.get_cloned(where) ?? continue)
+        let .Some(caps) = granted_capabilities(dep.replace(text, "")) else {
+            out.push(
+                tools.common.violation(where, "$where/package.blood has no `caps`: say what it may do, or `caps: []`")
+            )
+            continue
+        }
+        let passed: Vec<str> = []
+        for one in dep.find_groups(tools.regex.Regex.new(r"\btest_deps: \[").split(text)[0], 1) {
+            let name = tools.regex.Regex.new(r#"name: "([\w.]+)""#).find_groups(one, 1)
+            for cap in granted_capabilities(one) ?? [] {
+                passed.push(cap.clone())
+                let theirs = own.get_view(name[0]) ?? continue
+                if theirs.contains(cap) { continue }
+                let says = "$where/package.blood gives `${name[0]}` .$cap, which that one doesn't ask for"
+                out.push(tools.common.violation(where, says))
+            }
+        }
+        for cap in caps {
+            if passed.contains(cap) { continue }
+            let named = tools.regex.Regex.new(capability_pattern(cap))
+            let paths = code_of.get_cloned(where) ?? []
+            if !paths.any({ path => named.matches(r.sources.get_cloned(path) ?? "") }) {
+                out.push(tools.common.violation(where, "$where/package.blood has .$cap, which nothing in it uses"))
+            }
+        }
+    }
+    out
+}

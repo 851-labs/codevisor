@@ -1,0 +1,92 @@
+/// A callout: a tinted box that says something about the page around it, with something to do about it.
+namespace kit
+
+@derive(Copy, Eq, Show, std.Variants) pub enum CalloutKind { Note, Success, Warning, Error }
+
+priv fn CalloutKind.tone(k: CalloutKind) -> Tone {
+    match k { .Note => .Accent, .Success => .Success, .Warning => .Warning, .Error => .Error }
+}
+/// VoiceOver says this first, because it can't see the color.
+priv fn CalloutKind.name(k: CalloutKind) -> str {
+    match k { .Note => "Note", .Success => "Done", .Warning => "Warning", .Error => "Error" }
+}
+
+pub struct Callout {
+    pub kind: CalloutKind = .Note
+    /// Either can be left out.
+    pub title: str = ""
+    pub text: str = ""
+    /// The title of the button. Under the text with `has_action_below`, for a narrow place or a long title.
+    pub action: str = ""
+    pub has_action_below: bool = false
+    /// Another symbol than that of its kind.
+    pub symbol: Symbol = .None
+    /// Without it the callout closes, and what is under it moves up. Go on drawing it, in a column without a gap.
+    pub is_open: bool = true
+    pub state: ControlState = ControlState {}
+}
+
+priv const CALLOUT_SYMBOL: f32 = 15.0
+priv const CALLOUT_LINE_HEIGHT: f32 = 20.0
+
+/// As wide as its place, and as tall as its words. `act` is what its button sends, and `close` what the cross in
+/// its corner does. Without them there is no button and no cross.
+pub fn callout<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, c: Callout, p: Palette, move act: Option<Msg>, move close: Option<Msg>
+) {
+    let shown = ui.clamp01(v.spring("$key shown", bool_to_f32(c.is_open), p.motion().token()))
+    if shown <= 0.0 { return }
+    let all = v.open_col(key, ui.Box {})
+    let hold = open_fold(mut v, "box", shown, c.is_open, p)
+    draw_callout(mut v, c, p, move act, move close)
+    v.end(move hold)
+    v.end(move all)
+}
+
+priv fn draw_callout<Msg: std.Clone>(
+    mut v: ui.View<Msg>, c: Callout, p: Palette, move act: Option<Msg>, move close: Option<Msg>
+) {
+    let state = ControlState { is_leaving: !c.is_open, ..c.state }
+    let tone = c.kind.tone()
+    let edge = tone.color(p).with_alpha(if p.has_increased_contrast { 1.0 } else { 0.3 })
+    let look = v.style(ui.Style {
+        radius: p.metrics.radii.group, squircle: true, bg: .Some(tone.background(p)), border: .Some(edge), border_w: 1.0
+    })
+    let pad = ui.Insets.xy(SPACE_M, SPACE_S)
+    v.row("box", ui.Box { gap: SPACE_S, pad, style: look }) { mut v =>
+        v.describe_name(c.kind.name())
+        // All of them are as tall as a small button, so that the first line stands beside its title.
+        v.stack("symbol", ui.Box { w: .Fixed(18.0), h: .Fixed(CALLOUT_LINE_HEIGHT) }) { mut v =>
+            let symbol: view Symbol = if c.symbol.is_none() { tone.symbol() } else { c.symbol }
+            draw_symbol(mut v, "s", symbol, 9.0, CALLOUT_SYMBOL, ui.SYMBOL_REGULAR, tone.color(p))
+        }
+        v.decorative()
+        v.col(
+            "words", ui.Box {
+                gap: SPACE_XXS, pad: ui.Insets.xy(0.0, (CALLOUT_LINE_HEIGHT - p.line_height(.Body)) / 2.0)
+            }
+        ) { mut v =>
+            if !c.title.is_empty() {
+                let ink = ui.Style { font: p.font_with_face(.Body, ui.FACE_SEMIBOLD), color: .Some(p.label) }
+                v.text_box("title", c.title, .Fill, .Hug, v.style(ink))
+            }
+            if !c.text.is_empty() {
+                let quiet = !c.title.is_empty()
+                let ink = ui.Style { font: p.font(.Body), color: .Some(if quiet { p.secondary } else { p.label }) }
+                v.text_box("text", c.text, .Fill, .Hug, v.style(ink))
+            }
+            if c.has_action_below && act is .Some(msg) {
+                v.col("act", ui.Box { pad: ui.Insets { top: SPACE_XS } }) { mut v =>
+                    button(mut v, "button", c.action, Button { state }, p, msg.clone())
+                }
+            }
+        }
+        if !c.has_action_below && act is .Some(msg) {
+            button(mut v, "act", c.action, Button { size: .Small, state }, p, msg)
+        }
+        if close is .Some(msg) {
+            let look = IconButton { role: .Ghost, side: CALLOUT_LINE_HEIGHT, symbol_size: 9.0, state }
+            icon_button(mut v, "close", "Dismiss", .Xmark, look, p, msg)
+        }
+    }
+}

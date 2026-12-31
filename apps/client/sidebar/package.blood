@@ -1,0 +1,9 @@
+/// Part: the workspaces of every machine beside the page, and the row that starts a chat.
+Package {
+    name: "client.sidebar"
+    caps: []
+    deps: [
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
+        Dep { name: "client.icons", allow_ffi: true }, Dep { name: "client.workspaces" }
+    ]
+}

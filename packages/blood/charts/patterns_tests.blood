@@ -1,0 +1,46 @@
+/// Series that can be told apart without their colors.
+namespace charts.patterns_tests
+
+priv fn long(run: Vec<ui.canvas.Pt>) -> f32 {
+    let sum: f32 = 0.0
+    for i in 1..run.len() { sum += run[i - 1].dist(run[i]) }
+    sum
+}
+test "dashes are the same on a straight line and on one of many short pieces" {
+    for mark in 1..charts.PATTERN_COUNT {
+        let whole: Vec<ui.canvas.Pt> = [ui.canvas.Pt { x: 0.0, y: 0.0 }, ui.canvas.Pt { x: 100.0, y: 0.0 }]
+        let pieces: Vec<ui.canvas.Pt> = [ui.canvas.Pt { x: i.to_f32() * 0.5, y: 0.0 } for i in 0..201]
+        let (a, b) = (charts.dashed(whole, mark), charts.dashed(pieces, mark))
+        assert a.len() == b.len() && a.len() > 4
+        for i in 0..a.len() {
+            assert (a[i][0].x - b[i][0].x).abs() < 0.01
+            assert (long(a[i]) - long(b[i])).abs() < 0.01
+        }
+    }
+}
+test "the first line is whole, and no two series have the same dashes or the same pattern" {
+    let line: Vec<ui.canvas.Pt> = [ui.canvas.Pt { x: 0.0, y: 0.0 }, ui.canvas.Pt { x: 60.0, y: 0.0 }]
+    assert charts.dashed(line, 0).len() == 1
+    let bar = ui.Rect.new(0.0, 0.0, 12.0, 40.0)
+    assert charts.pattern_cutouts(bar, 0, false).is_empty()
+    for a in 0..charts.PATTERN_COUNT {
+        for b in 0..a {
+            assert charts.dashed(line, a) != charts.dashed(line, b)
+            assert charts.pattern_cutouts(bar, a, false) != charts.pattern_cutouts(bar, b, false)
+        }
+    }
+    // What has no color of its own any more looks like the rest of its kind.
+    assert charts.dashed(line, 20) == charts.dashed(line, 8)
+}
+test "a pattern stays inside its bar, and a thin bar has none" {
+    for mark in 0..charts.PATTERN_COUNT {
+        for h in [1.0f32, 3.5, 4.0, 77.0] {
+            let bar = ui.Rect.new(10.0, 20.0, 9.0, h)
+            for r in charts.pattern_cutouts(bar, mark, true) {
+                assert r.x > bar.x && r.right() < bar.right() && r.y > bar.y && r.bottom() < bar.bottom()
+                assert r.w > 0.0 && r.h > 0.0
+            }
+        }
+        assert charts.pattern_cutouts(ui.Rect.new(0.0, 0.0, 3.0, 50.0), mark, true).is_empty()
+    }
+}

@@ -1,0 +1,84 @@
+/// The shortcut at the end of a row of a menu, as AppKit writes it: each modifier and each key with a sign is a
+/// symbol like the icons of the rows, and each part has a place of whole points.
+namespace kit
+
+/// A symbol, or the text of a key, `w` points wide.
+priv struct ShortcutPart { symbol: str = "", text: str = "", w: f32 }
+
+/// The sign, its symbol if it has one, and how wide its place is.
+priv const KEY_SYMBOLS: [(str, str, f32); 17] = [
+    ("⌃", "control", 13.0), ("⌥", "option", 14.0), ("⇧", "shift", 14.0), ("⌘", "command", 13.0), ("↩", "return", 15.0)
+    ("⇥", "arrow.right.to.line", 13.0), ("⎋", "escape", 13.0), ("⌫", "delete.left", 14.0), ("⌦", "delete.right", 14.0)
+    ("↑", "arrow.up", 11.0), ("↓", "arrow.down", 11.0), ("←", "arrow.left", 11.0), ("→", "arrow.right", 11.0)
+    ("↖", "arrow.up.left", 11.0), ("↘", "arrow.down.right", 11.0), ("⇞", "", 11.0), ("⇟", "", 11.0)
+]
+/// Between two presses that come one after the other, which AppKit doesn't have.
+priv const KEY_PRESS_GAP: f32 = 5.0
+/// How much wider the letters of the Mac's font for keys are than those of its menus. Its signs are as wide as there.
+priv const KEY_LETTER_SCALE: f32 = 1.0356
+
+priv fn shortcut_parts<Msg>(mut v: ui.View<Msg>, keys: str, p: Palette) -> Vec<ShortcutPart> {
+    let out: Vec<ShortcutPart> = []
+    for press in keys.split(" ") {
+        if press.is_empty() { continue }
+        if !out.is_empty() { out.push(ShortcutPart { w: KEY_PRESS_GAP }) }
+        let word = ""
+        for c in press.replace("Tab", "⇥").replace("Esc", "⎋").chars() {
+            let one = std.text.from_scalar(c)
+            let sign = KEY_SYMBOLS.find_index { k => k.0 == one }
+            if sign is .Some(i) {
+                let (_, symbol, w) = KEY_SYMBOLS[i]
+                out.push(ShortcutPart { text: if symbol.is_empty() { one } else { "" }, symbol: move symbol, w })
+            } else { word.push(one) }
+        }
+        if !word.is_empty() {
+            let w = key_width(word, v.measure_text(word, p.font(.Body)))
+            out.push(ShortcutPart { text: move word, w })
+        }
+    }
+    out
+}
+
+/// The place of a key whose text is `w` wide in a menu. The digits are all as wide as the widest, and an I is wider
+/// than in words, so that nobody takes it for a line.
+priv fn key_width(text: str, w: f32) -> f32 {
+    let first = std.text.decode_char(text, 0).c
+    if text.len() == 1 {
+        if first >= '0' && first <= '9' || first == '-' { return 9.0 }
+        if first == 'I' { return 5.0 }
+        if first == '+' { return 10.0 }
+    }
+    let letter = first >= 'A' && first <= 'Z' || first >= 0xC0
+    std.f32.ceil(if letter { w * KEY_LETTER_SCALE } else { w })
+}
+
+/// The shortcut `keys`, with its end at `end`. Its texts go under its symbols.
+fn draw_menu_shortcut<Msg>(mut v: ui.View<Msg>, keys: str, end: f32, h: f32, color: ui.Color, p: Palette) {
+    let font = p.font(.Body)
+    let parts = shortcut_parts(mut v, keys, p)
+    let start = end - shortcut_parts_width(parts)
+    let x = start
+    for one in parts {
+        if !one.text.is_empty() {
+            let w = v.measure_text(one.text, font)
+            paint_line(mut v, one.text, x + (one.w - w) / 2.0, w + 2.0, font, color)
+        }
+        x += one.w
+    }
+    x = start
+    for i in 0..parts.len() {
+        let one = parts[i]
+        if !one.symbol.is_empty() { draw_menu_symbol(mut v, "key $i", one.symbol, x + one.w / 2.0, h, color) }
+        x += one.w
+    }
+}
+fn menu_shortcut_width<Msg>(mut v: ui.View<Msg>, keys: str, p: Palette) -> f32 {
+    if keys.is_empty() { return 0.0 }
+    shortcut_parts_width(shortcut_parts(mut v, keys, p))
+}
+@budget(max_heap_allocs: 0)
+priv fn shortcut_parts_width(parts: [ShortcutPart]) -> f32 {
+    let w: f32 = 0.0
+    for one in parts { w += one.w }
+    w
+}

@@ -1,0 +1,50 @@
+/// What VoiceOver says about a chart, for people who can't see its shape.
+namespace charts
+
+/// Naming more series than this takes longer than anyone wants to listen.
+priv const MAX_SPOKEN_SERIES: u64 = 4
+
+/// How each series starts and ends, and where it is lowest and highest.
+fn Chart.summary(c: Chart) -> str {
+    let kind = match c.kind { .Line => "Line chart", .Area => "Area chart", .Bar => "Bar chart", .Stacked => "Stacked bar chart" }
+    if c.is_empty() { return "$kind. No data." }
+    let out = "$kind."
+    for i in 0..std.num.min(c.series.len(), MAX_SPOKEN_SERIES) { out = "$out ${c.describe_series(c.series[i])}" }
+    if c.series.len() > MAX_SPOKEN_SERIES { out = "$out ${c.series.len() - MAX_SPOKEN_SERIES} more series." }
+    out
+}
+
+fn Chart.describe_series(c: Chart, s: Series) -> str {
+    let (first, last, low, high): (Option<u64>, u64, u64, u64) = (.None, 0, 0, 0)
+    for i in 0..s.values.len() {
+        let x = s.values[i]
+        if !std.f64.is_finite(x) { continue }
+        if first is .None {
+            first = .Some(i)
+            low = i
+            high = i
+        }
+        last = i
+        if x < s.values[low] { low = i }
+        if x > s.values[high] { high = i }
+    }
+    let .Some(from) = first else { return "${s.name}: no data." }
+    if from == last { return "${s.name}: ${c.value_phrase(s, from)}." }
+    if s.values[low] == s.values[high] { return "${s.name}: ${value_text(s.values[from], c.unit)} throughout." }
+    "${s.name}: from ${c.value_phrase(
+        s, from
+    )} to ${c.value_phrase(s, last)}, lowest ${c.value_phrase(s, low)}, highest ${c.value_phrase(s, high)}."
+}
+/// "12 ms at March"
+priv fn Chart.value_phrase(c: Chart, s: Series, i: u64) -> str {
+    let label = c.label(i)
+    let value = value_text(s.values[i], c.unit)
+    if label.is_empty() { value } else { "$value at $label" }
+}
+
+/// All values of one place: "March: Requests 12, Errors 3".
+fn Chart.describe_category(c: Chart, i: u64) -> str {
+    let all = std.text.join(["${s.name} ${value_text(s.value(i), c.unit)}" for s in c.series], ", ")
+    let label = c.label(i)
+    if label.is_empty() { all } else { "$label: $all" }
+}

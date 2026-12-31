@@ -1,0 +1,105 @@
+/// What an editor has to know about a language beyond its colors: its comments, its pairs and its blocks.
+namespace text
+
+/// How to comment out code. A language can lack either way, or both.
+@derive(Eq, Show) pub struct CommentMarks { pub line: Option<str> = .None, pub block: Option<(str, str)> = .None }
+
+pub fn Language.comment_marks(l: Language) -> CommentMarks {
+    match l {
+        .C | .Cpp | .CSharp | .Dart | .Go | .Java | .JavaScript | .Jsx | .Kotlin | .ObjectiveC | .Php | .Protobuf
+        | .Rust | .Scala | .Scss | .Swift | .Tsx | .TypeScript => {
+            CommentMarks { line: .Some("//"), block: .Some(("/*", "*/")) }
+        }
+        .Blood | .Json | .Zig => CommentMarks { line: .Some("//") }
+        .Dockerfile | .GraphQl | .Ini | .Make | .Python | .Ruby | .Shell | .Toml | .Yaml => {
+            CommentMarks { line: .Some("#") }
+        }
+        .Lua => CommentMarks { line: .Some("--"), block: .Some(("--[[", "]]")) }
+        .Sql => CommentMarks { line: .Some("--"), block: .Some(("/*", "*/")) }
+        .Css => CommentMarks { block: .Some(("/*", "*/")) }
+        .Html | .Markdown | .Xml => CommentMarks { block: .Some(("<!--", "-->")) }
+        .Diff | .Plain => CommentMarks {}
+    }
+}
+
+/// The marks that come in pairs, as opening and closing bytes. Quotes close with what opened them.
+pub fn Language.pairs(l: Language) -> Vec<(u8, u8)> {
+    let out: Vec<(u8, u8)> = [('(', ')'), ('[', ']'), ('{', '}')]
+    let quotes: [u8] = match l {
+        // An apostrophe is more often a part of a word here, or the name of a lifetime.
+        .Plain | .Diff => b""
+        .Markdown => b"`"
+        .Blood | .C | .Cpp | .CSharp | .GraphQl | .Java | .Json | .ObjectiveC | .Protobuf | .Rust | .Swift | .Zig => b"\""
+        .Go | .JavaScript | .Jsx | .Php | .Ruby | .Scala | .Shell | .Sql | .Tsx | .TypeScript => b"\"'`"
+        .Css | .Dart | .Dockerfile | .Html | .Ini | .Kotlin | .Lua | .Make | .Python | .Scss | .Toml | .Xml | .Yaml => {
+            b"\"'"
+        }
+    }
+    for q in quotes { out.push((q, q)) }
+    move out
+}
+
+/// Whether the line after `text` belongs one step deeper for a reason other than an open bracket: a colon in Python,
+/// or `do` in Ruby. `spans` are the colors of `text`.
+pub fn Language.opens_block(l: Language, text: str, spans: [LineSpan]) -> bool {
+    let s: [u8] = text
+    let end = code_end(s, spans)
+    if end == 0 { return false }
+    match l.rules().nesting {
+        .Colon | .Python => s[end - 1] == ':'
+        .Rules => s[0] != '\t' && std.bytes.find_byte(s, 0, end, ':') < end && byte_at(s, end) != '='
+            && std.bytes.find_byte(s, 0, end, '=') >= end
+        .Shell => {
+            let last = last_word(s, end)
+            std.bytes.eq(last, b"then") || std.bytes.eq(last, b"do") || std.bytes.eq(last, b"else")
+        }
+        .Lua => {
+            let last = last_word(s, end)
+            if has_word(s, spans, b"end") { return false }
+            std.bytes.eq(last, b"then") || std.bytes.eq(last, b"do") || std.bytes.eq(last, b"else")
+                || std.bytes.eq(last, b"repeat") || has_word(s, spans, b"function")
+        }
+        .Ruby => {
+            if has_word(s, spans, b"end") { return false }
+            let from = skip_blank(s, 0)
+            let first = s[from..skip_name(s, from)]
+            // `do |x|`
+            contains_word(RUBY_BLOCKS, first) || std.bytes.eq(last_word(s, end), b"do")
+                || (s[end - 1] == '|' && has_word(s, spans, b"do"))
+        }
+        .Brackets => false
+    }
+}
+/// Whether a line that starts with `text` belongs one step less deep than the block it ends, as `end` does.
+pub fn Language.closes_block(l: Language, text: str) -> bool {
+    let s: [u8] = text
+    let from = skip_blank(s, 0)
+    let first = s[from..skip_name(s, from)]
+    match l.rules().nesting {
+        .Python => contains_word(["elif", "else", "except", "finally"], first)
+        .Lua => contains_word(["else", "elseif", "end", "until"], first)
+        .Ruby => contains_word(["else", "elsif", "end", "ensure", "rescue", "when"], first)
+        .Shell => contains_word(["done", "elif", "else", "esac", "fi"], first)
+        .Brackets | .Colon | .Rules => false
+    }
+}
+priv const RUBY_BLOCKS: [str; 15] = [
+    "begin", "case", "class", "def", "else", "elsif", "ensure", "for", "if", "module", "rescue", "unless", "until",
+    "when", "while",
+]
+
+/// Where the code of a line ends, before blanks and a last comment.
+fn code_end(s: [u8], spans: [LineSpan]) -> u64 {
+    let end = s.len()
+    if spans.len() > 0 && spans[spans.len() - 1].role == .Comment { end = spans[spans.len() - 1].start }
+    while end > 0 && is_blank(s[end - 1]) { end -= 1 }
+    end
+}
+priv fn last_word(s: [u8], end: u64) -> [u8] {
+    let start = end
+    while start > 0 && is_name(s[start - 1]) { start -= 1 }
+    s[start..end]
+}
+priv fn has_word(s: [u8], spans: [LineSpan], word: [u8]) -> bool {
+    spans.any({ span => span.role == .Keyword && std.bytes.eq(s[span.start..span.end], word) })
+}

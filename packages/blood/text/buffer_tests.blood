@@ -1,0 +1,376 @@
+/// The buffer of an editor against a plain string, and taking edits back.
+namespace text
+
+/// Lines of many lengths, some with characters of several bytes.
+priv fn long_text(lines: u64) -> str {
+    let out = ""
+    for i in 0..lines {
+        out.push("let row$i = \"é🎉\"")
+        for _ in 0..i % 7 { out.push(" + value") }
+        if i + 1 < lines { out.push("\n") }
+    }
+    out
+}
+priv fn agrees(b: Buffer, plain: str) -> bool {
+    let bytes: [u8] = plain
+    if b.to_str() != plain || b.len() != plain.len() || !b.equals(plain) || b.equals("${plain}a") { return false }
+    if b.line_count() != std.bytes.count_byte(bytes, '\n') + 1 || b.units() != utf16_length(bytes) { return false }
+    let at: u64 = 0
+    let line: u64 = 0
+    let good = true
+    b.each_line(0) { n, words =>
+        let end = std.bytes.find_byte(bytes, at, bytes.len(), '\n')
+        good = good && n == line && words == plain[at..end]
+        line += 1
+        at = end + 1
+        good
+    }
+    good && line == b.line_count()
+}
+
+test "a buffer finds lines, places and units" {
+    let plain = long_text(3000)
+    let b = Buffer.of(plain)
+    assert agrees(b, plain) && b.pieces.len() > 10
+    let at: u64 = 0
+    let units: u64 = 0
+    for line in 0..b.line_count() {
+        assert b.line_start(line) == at
+        let words = b.line(line)
+        if line % 97 == 0 {
+            assert b.line_of(at) == line && b.line_of(at + words.len()) == line
+            assert b.units_at(at) == units && b.byte_at_units(units) == at
+        }
+        at += words.len() + 1
+        units += utf16_length(words) + 1
+    }
+    assert b.line_start(b.line_count()) == b.len() && b.line_end(2999) == b.len()
+    let first = ""
+    b.each_line(2998) { n, words =>
+        first = words.to_owned()
+        n < 2998
+    }
+    assert first == b.line(2998)
+}
+test "an empty buffer has one empty line" {
+    assert Buffer.of("").equals("") && !Buffer.of("ab").equals("ac") && !Buffer.of("ab").equals("")
+    let b = Buffer.of("")
+    assert b.line_count() == 1 && b.line(0) == "" && b.line_of(0) == 0 && b.len() == 0
+    assert b.edit(0, 0, "a\nb") == LineEdit {
+        line: 0, removed_lines: 0, added_lines: 1, offset: 0, removed_bytes: 0, added_bytes: 3
+    }
+    assert b.edit(0, 3, "") == LineEdit {
+        line: 0, removed_lines: 1, added_lines: 0, offset: 0, removed_bytes: 3, added_bytes: 0
+    }
+    assert agrees(b, "") && b.pieces.is_empty()
+}
+test "a file keeps the ends of its lines" {
+    let b = Buffer.of("a\r\nb\r\n")
+    assert b.to_str() == "a\nb\n" && b.file_text() == "a\r\nb\r\n"
+    assert Buffer.of("a\nb").file_text() == "a\nb" && !Buffer.of("a\r\nb").had_mixed_endings
+    let stray = Buffer.of("a\nb\r\nc\n")
+    assert stray.file_text() == "a\nb\nc\n" && stray.had_mixed_endings && Buffer.of("a\rb").had_mixed_endings
+}
+test "any edits leave what the same edits leave of a string, and undo takes them back" {
+    let source = long_text(900)
+    let words: [str; 7] = ["x", "", "\n", "é", "one\ntwo\nthree", "🎉", "\n\n"]
+    for seed in 0..6u64 {
+        let t = std.hash.mix64(seed + 11)
+        let b = Buffer.of(source)
+        let h = History {}
+        let plain = source.clone()
+        let versions: Vec<str> = []
+        for round in 0..40u64 {
+            versions.push(plain.clone())
+            t = std.hash.mix64(t + round)
+            // Two edits at once, in order.
+            let lo = plain.floor_char_boundary(t % (plain.len() / 2))
+            let hi = plain.floor_char_boundary(lo + (t >> 20) % (if round % 9 == 0 { 9000 } else { 12 }))
+            let far = std.num.min(plain.len(), std.num.max(hi, plain.len() - (t >> 40) % 50))
+            far = std.num.max(hi, plain.floor_char_boundary(far))
+            let with = if round % 13 == 5 { long_text(400) } else { words[(t >> 9) % 7].clone() }
+            let next = ""
+            next.push(plain[0..lo])
+            next.push(with)
+            next.push(plain[hi..far])
+            next.push("end")
+            next.push(plain[far..plain.len()])
+            let edits: Vec<Edit> = [Edit { lo, hi, with: move with }, Edit { lo: far, hi: far, with: "end" }]
+            let lines = h.apply(mut b, Transaction { edits: move edits, before: [Caret.at(lo)], after: [Caret.at(hi)] })
+            assert lines.len() == 2
+            plain = move next
+            assert agrees(b, plain)
+        }
+        let last = plain
+        let i = versions.len()
+        while h.undo(mut b) is .Some(_) {
+            i -= 1
+            assert b.to_str() == versions[i]
+        }
+        assert i == 0 && agrees(b, source) && !h.can_undo()
+        while h.redo(mut b) is .Some(_) { i += 1 }
+        assert i == versions.len() && agrees(b, last)
+    }
+}
+/// Every place of a text by the slow way, against what the buffer looks up.
+priv fn finds_all(b: Buffer) -> bool {
+    let at: u64 = 0
+    let line: u64 = 0
+    let good = true
+    b.each_line(0) { _, words =>
+        good = good && b.line_start(line) == at && b.line_of(at) == line && b.line_of(at + words.len()) == line
+        line += 1
+        at += words.len() + 1
+        good
+    }
+    good
+}
+test "many edits at once leave what they leave one after another" {
+    verify.property(seed: 853, trials: 150) { mut t =>
+        let source = long_text(t.pick(900))
+        // Edits that touch leave more than one good place for what was between them.
+        let apart = t.bool()
+        let words: [str; 7] = ["x", "", "\n", "é", "one\ntwo\nthree", "🎉", "\n\n"]
+        let long = long_text(300)
+        let b = Buffer.of(source)
+        let h = History {}
+        let one = Buffer.of(source)
+        let plain = source.clone()
+        for round in 0..3u64 {
+            let before = plain.clone()
+            let edits: Vec<Edit> = []
+            let next = ""
+            let end: u64 = 0
+            let step = plain.len() / 20 + 2
+            let slow: Vec<LineEdit> = []
+            for _ in 0..16 + t.pick(60) {
+                let lo = std.num.max(end, plain.floor_char_boundary(std.num.min(plain.len(), end + t.pick(step))))
+                if apart && !edits.is_empty() && lo < end + 4 {
+                    if plain.len() < end + 8 { break }
+                    lo = plain.floor_char_boundary(end + 7)
+                }
+                let far = lo + t.pick(if t.pick(20) == 0 { 12000 } else { 9 })
+                let hi = std.num.max(lo, plain.floor_char_boundary(std.num.min(plain.len(), far)))
+                let with = if t.pick(40) == 0 { long.clone() } else { words[t.pick(7)].clone() }
+                next.push(plain[end..lo])
+                slow.push(one.edit(next.len(), next.len() + hi - lo, with))
+                next.push(with)
+                end = hi
+                edits.push(Edit { lo, hi, with: move with })
+            }
+            next.push(plain[end..plain.len()])
+            plain = move next
+            let lines = h.apply(mut b, Transaction { edits: move edits, before: [Caret.at(0)], after: [Caret.at(0)] })
+            if lines != slow || !agrees(b, plain) || !finds_all(b) {
+                t.show("wrong", "edits")
+                return false
+            }
+            // Together they span all that changed.
+            let all = merge_edits(lines)
+            if before[0..all.offset] != plain[0..all.offset] { return false }
+            if before[
+                all.offset + all.removed_bytes..before.len()
+            ] != plain[all.offset + all.added_bytes..plain.len()] { return false }
+            if b.line_of(all.offset) != all.line { return false }
+            if std.bytes.count_byte(plain[all.offset..all.offset + all.added_bytes], '\n') > all.added_lines {
+                return false
+            }
+            // A place moves as it does with one edit after another.
+            if !apart { continue }
+            let shift = PositionMap.of(lines)
+            for _ in 0..20 {
+                let from = t.pick(before.len() + 1)
+                let at = from
+                for e in lines {
+                    if at < e.offset { continue }
+                    at = if at < e.offset + e.removed_bytes {
+                        e.offset + std.num.min(e.added_bytes, at - e.offset)
+                    } else { at - e.removed_bytes + e.added_bytes }
+                }
+                if shift.map(b, from) != b.floor(at) {
+                    t.show("place", "$from")
+                    return false
+                }
+            }
+        }
+        while h.undo(mut b) is .Some(_) { if !finds_all(b) { return false } }
+        if !agrees(b, source) { return false }
+        while h.redo(mut b) is .Some(_) { if !finds_all(b) { return false } }
+        agrees(b, plain)
+    }
+}
+
+/// Types `with` at every caret, as one step.
+priv fn type_at(mut h: History, mut b: Buffer, carets: Vec<Caret>, with: str) -> Vec<Caret> {
+    let after: Vec<Caret> = []
+    let edits: Vec<Edit> = []
+    for c in carets {
+        after.push(Caret.at(c.head + with.len() * (after.len() + 1)))
+        edits.push(Edit { lo: c.head, hi: c.head, with: with.clone() })
+    }
+    let _ = h.apply(
+        mut b, Transaction { edits: move edits, before: carets.clone(), after: after.clone(), kind: .Typing }
+    )
+    move after
+}
+priv fn erase_at(mut h: History, mut b: Buffer, carets: Vec<Caret>, forward: bool) -> Vec<Caret> {
+    let after: Vec<Caret> = []
+    let edits: Vec<Edit> = []
+    for c in carets {
+        let lo = if forward { c.head } else { c.head - 1 }
+        after.push(Caret.at(lo - after.len()))
+        edits.push(Edit { lo, hi: lo + 1, with: "" })
+    }
+    let _ = h.apply(
+        mut b, Transaction { edits: move edits, before: carets.clone(), after: after.clone(), kind: .Deleting }
+    )
+    move after
+}
+test "typing at several carets undoes as one step until the caret moves or a line ends" {
+    let b = Buffer.of("one\ntwo\n")
+    let h = History {}
+    let carets: Vec<Caret> = [Caret.at(3), Caret.at(7)]
+    for letter in ["a", "b", "é"] { carets = type_at(mut h, mut b, carets, letter) }
+    assert b.to_str() == "oneabé\ntwoabé\n"
+    carets = type_at(mut h, mut b, carets, "\n")
+    assert h.undo(mut b) is .Some(_) && b.to_str() == "oneabé\ntwoabé\n"
+    let .Some(back) = h.undo(mut b) else { assert false }
+    assert b.to_str() == "one\ntwo\n" && back.carets == [Caret.at(3), Caret.at(7)]
+    let .Some(again) = h.redo(mut b) else { assert false }
+    assert b.to_str() == "oneabé\ntwoabé\n" && again.carets.len() == 2
+    h.end_step()
+    let _ = type_at(mut h, mut b, again.carets, "x")
+    let _ = h.undo(mut b)
+    assert b.to_str() == "oneabé\ntwoabé\n"
+}
+test "typing at many carets undoes as one step and comes again" {
+    let source = long_text(60)
+    let b = Buffer.of(source)
+    let h = History {}
+    let carets = [Caret.at(b.line_start(line)) for line in 0..60u64]
+    for words in ["a", "é", "c"] { carets = type_at(mut h, mut b, carets, words) }
+    let typed = b.to_str()
+    assert h.undo(mut b) is .Some(_) && agrees(b, source) && !h.can_undo()
+    assert h.redo(mut b) is .Some(_) && agrees(b, typed)
+    assert b.line(59).starts_with("aéclet")
+}
+test "erasing both ways joins, and typing after it doesn't" {
+    let b = Buffer.of("abcdef\nabcdef")
+    let h = History {}
+    let carets: Vec<Caret> = [Caret.at(4), Caret.at(11)]
+    carets = erase_at(mut h, mut b, carets, false)
+    carets = erase_at(mut h, mut b, carets, false)
+    carets = erase_at(mut h, mut b, carets, true)
+    assert b.to_str() == "abf\nabf"
+    carets = type_at(mut h, mut b, carets, "Z")
+    assert b.to_str() == "abZf\nabZf"
+    let _ = h.undo(mut b)
+    assert b.to_str() == "abf\nabf"
+    let _ = h.undo(mut b)
+    assert b.to_str() == "abcdef\nabcdef" && !h.can_undo()
+}
+test "edits as one span all that changed" {
+    verify.property(seed: 854, trials: 1000) { mut t =>
+        let source = long_text(12)
+        let b = Buffer.of(source)
+        let all: Vec<LineEdit> = []
+        for _ in 0..1 + t.pick(4) {
+            let lo = b.floor(t.pick(b.len() + 1))
+            let hi = b.floor(std.num.min(lo + t.pick(60), b.len()))
+            all.push(b.edit(lo, std.num.max(lo, hi), ["", "x", "é\n", "a\nb\nc"][t.pick(4)]))
+        }
+        let s = merge_edits(all)
+        let now = b.to_str()
+        t.show("now", now)
+        let (old, new) = (source.split("\n"), now.split("\n"))
+        source[0..s.offset] == now[0..s.offset] && source[
+            s.offset + s.removed_bytes..
+        ] == now[s.offset + s.added_bytes..]
+            && old[0..s.line] == new[0..s.line] && old[
+                s.line + s.removed_lines + 1..
+            ] == new[s.line + s.added_lines + 1..]
+    }
+}
+test "typing after an undo is a step of its own" {
+    let b = Buffer.of("")
+    let h = History {}
+    let carets = type_at(mut h, mut b, [Caret.at(0)], "a")
+    let _ = type_at(mut h, mut b, carets, "\n")
+    let _ = h.undo(mut b)
+    let _ = type_at(mut h, mut b, carets, "b")
+    assert b.to_str() == "ab" && !h.can_redo()
+    let _ = h.undo(mut b)
+    assert b.to_str() == "a"
+}
+test "the last step can be undone however large it is" {
+    let b = Buffer.of("a")
+    let h = History {}
+    let _ = type_at(mut h, mut b, [Caret.at(1)], "b")
+    let all = std.text.repeat("x", MAX_UNDO_BYTES + 1)
+    let _ = h.apply(mut b, Transaction { edits: [Edit { lo: 0, hi: 2, with: move all }], before: [], after: [] })
+    assert b.len() == MAX_UNDO_BYTES + 1
+    let _ = h.undo(mut b)
+    assert b.to_str() == "ab" && !h.can_undo()
+}
+test "a group of steps goes back and comes again as one" {
+    let b = Buffer.of("one\n")
+    let h = History {}
+    let _ = type_at(mut h, mut b, [Caret.at(3)], "x")
+    h.begin_group()
+    assert h.undo(mut b) is .Some(_) && b.to_str() == "one\n"
+    let _ = h.redo(mut b)
+    h.begin_group()
+    let carets = erase_at(mut h, mut b, [Caret.at(1)], false)
+    carets = type_at(mut h, mut b, carets, "a")
+    // Beginning again changes nothing.
+    h.begin_group()
+    let _ = type_at(mut h, mut b, carets, "\n")
+    h.end_group()
+    let _ = type_at(mut h, mut b, [Caret.at(0)], "z")
+    assert b.to_str() == "za\nnex\n"
+    let _ = h.undo(mut b)
+    assert b.to_str() == "a\nnex\n"
+    let .Some(back) = h.undo(mut b) else { assert false }
+    assert b.to_str() == "onex\n" && back.carets == [Caret.at(1)] && back.lines.len() == 3
+    assert h.next_carets() == .Some([Caret.at(1)])
+    let .Some(again) = h.redo(mut b) else { assert false }
+    assert b.to_str() == "a\nnex\n" && again.carets == [Caret.at(2)] && again.lines.len() == 3
+    let _ = h.undo(mut b)
+    let _ = h.undo(mut b)
+    assert b.to_str() == "one\n" && !h.can_undo() && !h.is_changed()
+}
+test "a file is unchanged again once its edits are undone" {
+    let b = Buffer.of("a")
+    let h = History {}
+    assert !h.is_changed()
+    let carets = type_at(mut h, mut b, [Caret.at(1)], "b")
+    assert h.is_changed()
+    h.mark_current_saved()
+    carets = type_at(mut h, mut b, carets, "c")
+    assert h.is_changed()
+    let _ = h.undo(mut b)
+    assert !h.is_changed() && b.to_str() == "ab"
+    let _ = h.undo(mut b)
+    assert h.is_changed()
+    let _ = type_at(mut h, mut b, [Caret.at(1)], "d")
+    let _ = h.undo(mut b)
+    // What was saved can't come back.
+    assert h.is_changed()
+}
+test "a saved text stays known when the steps before it are forgotten" {
+    let b = Buffer.of("")
+    let h = History {}
+    for i in 0..MAX_UNDO_STEPS + 5 {
+        let _ = h.apply(mut b, Transaction { edits: [Edit { lo: i, hi: i, with: "x" }], before: [], after: [] })
+        if i == 4 { h.mark_current_saved() }
+    }
+    while h.undo(mut b) is .Some(_) { }
+    assert b.len() == 5 && !h.is_changed()
+}
+test "a place that an edit moves never ends up inside a character" {
+    let b = Buffer.of("abcd ef")
+    let h = History {}
+    let edits: Vec<Edit> = [Edit { lo: 0, hi: 4, with: "é日🎉" }]
+    let shift = PositionMap.of(h.apply(mut b, Transaction { edits: move edits, before: [], after: [] }))
+    assert [shift.map(b, at) for at in 0..8u64] == [0, 0, 2, 2, 9, 10, 11, 12]
+}

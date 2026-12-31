@@ -1,0 +1,108 @@
+/// What the Mac tells VoiceOver about a node: `mac/access_probe_mac.m` prints it.
+namespace ui.mac_access_tests
+
+priv fn run(argv: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(argv[0])
+    for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i]) }
+    std.sys.Process.run_status(cmd)?
+}
+
+/// What the probe says when it is built with `define`.
+priv fn heard(bin: str, define: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let built = run([
+        "xcrun", "clang", "-std=c23", "-fobjc-arc", "-mmacosx-version-min=15.0", "-Wall", "-Wextra", "-Werror",
+        "-Ipkg/ui/mac", "-Ipkg/ui", define.clone(), "packages/blood/ui/mac/access_probe_mac.m", "-framework", "Cocoa",
+        "-o", bin.clone()
+    ])?
+    assert built.status is std.sys.Exit.Code { code: 0 }
+    let out = run([bin.clone()])?
+    assert out.status is std.sys.Exit.Code { code: 0 }
+    out.stdout
+}
+
+/// NSTableView has a cell in each row and one column. The place is in the row and the cell, the words in the cell.
+@tag("live") test "a list with numbered rows is the table that NSTableView shows VoiceOver" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let td = std.r#test.TempDir.with_prefix("ui_mac_access")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let out = heard(td.join("probe")?, "-DUI_A11Y_TEST")?
+        assert out.contains(
+            "1: AXTable kind=table label=Threads rows=10 holds=25.row,2,11,20,1.column has=25.row,2,20 selected=2\n"
+        )
+        assert out.contains("2: AXRow sub=AXTableRow kind=table row index=2 press holds=2.cell\n")
+        assert out.contains("2.cell: AXCell kind=cell label=Fix the map press at={2, 1}\n")
+        assert out.contains("1.column: AXColumn kind=column index=0 has=25.cell,2.cell,20.cell\n")
+        // A heading among the rows is one of them, and is still a heading.
+        assert out.contains("25.row: AXRow sub=AXTableRow kind=table row index=1 holds=25.cell\n")
+        assert out.contains("25.cell: AXCell kind=cell at={1, 1} holds=25\n")
+        assert out.contains("25: AXHeading kind=heading label=Pinned\n")
+        assert out.contains("1 heard AXSelectedRowsChanged\n")
+        assert !out.contains("has another parent")
+        // The rows of a menu stay a list of buttons.
+        assert out.contains("3: AXList kind=list label=Models rows=4 holds=4,5,6\n")
+        // A button has no index. Its value is free unless it is checked, then its help says the place.
+        assert out.contains("4: AXButton kind=button title=Standard value=2 of 4 press\n")
+        assert out.contains("5: AXButton kind=button title=Fast value=1 help=3 of 4 press\n")
+        assert out.contains("6: AXButton kind=button title=Large value=1 help=Slower, 4 of 4 press\n")
+    }
+}
+
+@tag("live") test "a heading has its own kind and its level on every macOS" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let td = std.r#test.TempDir.with_prefix("ui_mac_access_heading")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        // Before macOS 26 the level is the value, as in WebKit.
+        let old = heard(td.join("old")?, "-DUI_A11Y_TEST_OLD_HEADINGS")?
+        assert old.contains("7: AXHeading kind=heading label=Changes value=2\n")
+        assert old.contains("8: AXHeading kind=heading label=Today index=0\n")
+        let now = heard(td.join("now")?, "-DUI_A11Y_TEST")?
+        assert now.contains("7: AXHeading kind=heading label=Changes level=2\n")
+            || now.contains("7: AXHeading kind=heading label=Changes value=2\n")
+    }
+}
+
+@tag("live") test "only what opens says whether it is open, and says when that changes" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let td = std.r#test.TempDir.with_prefix("ui_mac_access_open")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let out = heard(td.join("probe")?, "-DUI_A11Y_TEST")?
+        assert out.contains("9: AXButton kind=button title=Worked for 12s open=0 press\n")
+        assert out.contains("10: AXDisclosureTriangle kind=disclosure triangle label=Expand Maps value=0 open=0 press\n")
+        assert out.contains("9 heard AXExpandedChanged\n10 heard AXValueChanged\n11 heard AXRowExpanded\n")
+    }
+}
+
+@tag("live") test "a search, a secret and a plain field are told apart, and keep their names" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let td = std.r#test.TempDir.with_prefix("ui_mac_access_field")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let out = heard(td.join("probe")?, "-DUI_A11Y_TEST")?
+        assert out.contains("12: AXTextField sub=AXSearchField kind=search text field label=Search text press\n")
+        assert out.contains("13: AXTextField sub=AXSecureTextField kind=secure text field label=API key value=•••")
+        assert out.contains(" value=••• placeholder=Enter your key text press\n")
+        assert out.contains("14: AXTextField kind=text field label=Name value=Name text press\n")
+    }
+}
+
+@tag("live") test "each kind has only the actions and states that are its own" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let td = std.r#test.TempDir.with_prefix("ui_mac_access_actions")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let out = heard(td.join("probe")?, "-DUI_A11Y_TEST")?
+        assert out.contains("15: AXStaticText kind=text value=Plain words\n")
+        assert out.contains("16: AXSlider kind=slider label=Volume value=60 step\n")
+        assert out.contains("17: AXSplitter kind=splitter label=Resize sidebar value=254 step\n")
+        assert out.contains("18: AXGroup sub=AXDialog kind=dialog label=Preview modal=1\n")
+        assert out.contains("19: AXLink kind=link label=Notes press\n")
+        // It has its own words once, and the others.
+        assert out.contains("21: AXButton kind=button title=New Thread press holds=24\n")
+        // A row that does nothing says so.
+        assert out.contains("20: AXRow sub=AXTableRow kind=table row index=4 holds=20.cell\n")
+        assert out.contains("20.cell: AXCell kind=cell label=Answer value=Done. at={4, 1}\n")
+    }
+}

@@ -1,0 +1,19 @@
+/// The colors of code, wherever it is shown.
+namespace kit
+
+@budget(max_heap_allocs: 0)
+fn code_color(role: text.HighlightRole, p: Palette) -> ui.Color {
+    match role {
+        // Code is read, so it's a little stronger than labels.
+        .Plain | .Variable | .Strong | .Emphasis => p.ink(1.0)
+        .Keyword | .Operator | .Tag | .Heading => p.code.keyword
+        .String | .Escape => p.code.string
+        .Removed => p.red
+        .Number | .Constant => p.code.number
+        .Type => p.code.type_name
+        .Call | .Property | .Attribute => p.code.function
+        .Comment | .Punctuation => p.code.comment
+        .Link => p.link
+        .Added => p.green
+    }
+}

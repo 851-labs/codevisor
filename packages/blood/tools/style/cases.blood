@@ -1,0 +1,145 @@
+/// The rule `cases`: places that would hide a new case of an enum.
+namespace tools.style
+
+/// The enums of a file, each with its cases.
+fn enums(code: str) -> Vec<(str, Vec<str>)> {
+    let b: [u8] = code
+    let out: Vec<(str, Vec<str>)> = []
+    for m in tools.regex.Regex.new(r"\benum (\w+)[^{;\n]*\{").find_all(code) {
+        let (cases, deep, i): (Vec<str>, i64, u64) = ([], 0, m.end)
+        while i < b.len() && (deep != 0 || b[i] != '}') {
+            if deep == 0 && std.text.is_ascii_upper(b[i]) && !std.text.is_ascii_alnum(b[i - 1]) {
+                let start = i
+                i = std.text.skip_bytes(code, i, { c => std.text.is_ascii_alnum(c) || c == '_' })
+                cases.push(code[start..i].clone())
+                continue
+            }
+            deep += nesting(b[i])
+            i += 1
+        }
+        out.push((m.group(code, 1).to_owned(), cases))
+    }
+    out
+}
+/// Enums of which a place picks a few, like numbers or words: a new one changes nothing for the others.
+priv const PARTIAL_ENUMS: [str; 2] = ["Icon", "Key"]
+fn set_of(names: Vec<str>) -> Set<str> {
+    let out = Set.new<str>()
+    for n in names { out.insert(n.clone()) }
+    out
+}
+
+struct MatchArm { at: u64, pattern: str }
+/// The arms of each `match`: where a pattern starts, and the pattern.
+priv fn matches(code: str) -> Vec<Vec<MatchArm>> {
+    let b: [u8] = code
+    let goes_on = tools.regex.Regex.new(r"\s*\|(?!\|)")
+    let out: Vec<Vec<MatchArm>> = []
+    for m in tools.regex.Regex.new(r"\bmatch\b(?! *[:=,)])").find_all(code) {
+        let (deep, i): (i64, u64) = (0, m.end)
+        while i < b.len() && (deep != 0 || b[i] != '{') {
+            if b[i] != '{' && b[i] != '}' { deep += nesting(b[i]) }
+            i += 1
+        }
+        let (arms, start): (Vec<MatchArm>, u64) = ([], i + 1)
+        i += 1
+        while i < b.len() && (deep != 0 || b[i] != '}') {
+            let c = b[i]
+            if deep == 0 && c == '=' && starts(b, i, "=>") {
+                let text = std.text.trim_start_view(code[start..i])
+                arms.push(MatchArm { at: i - text.len(), pattern: text.trim() })
+                i += 2
+                continue
+            }
+            // A pattern goes on in a line that starts with `|`.
+            if deep == 0 && (c == ',' || c == '\n') && goes_on.match_at(code, i + 1) is .None { start = i + 1 }
+            deep += nesting(c)
+            i += 1
+        }
+        out.push(arms)
+    }
+    out
+}
+/// A pattern without what is inside its brackets.
+priv fn flat(pattern: str) -> str {
+    let brackets = tools.regex.Regex.new(r"\([^()]*\)|\{[^{}]*\}|\[[^\[\]]*\]")
+    let out = pattern.clone()
+    while true {
+        let less = brackets.replace(out, "")
+        if less == out { break }
+        out = less
+    }
+    out
+}
+
+/// `known` has the cases of each of our enums, `foreign` those of the engine's and of the language. A `match` that fits
+/// one of those is left alone, and so are pairs.
+fn find_hidden_cases(path: str, code: str, known: Vec<(str, Set<str>)>, foreign: Vec<Set<str>>) -> Vec<str> {
+    let out: Vec<str> = []
+    let several = tools.regex.Regex.new(r"!\([^()]* is \.\w+(?:\([^()]*\))?(?: \|(?!\|)|(?: \|\|) [^()]* is \.)")
+    let n: u64 = 0
+    for line in std.text.split_views(code, "\n") {
+        n += 1
+        if line.contains("!(") && several.matches(line) {
+            out.push("$path:$n: a `!` before several cases: match them all")
+        }
+    }
+    let case = tools.regex.Regex.new(r"(?:^|\| *|\s)\.([A-Z]\w*)")
+    let rest = tools.regex.Regex.new(r"(?:move |mut )?(?:_|[a-z]\w*)")
+    for arms in matches(code) {
+        if !arms.any({ a => rest.matches_whole(a.pattern) }) { continue }
+        let named = Set.new<str>()
+        for a in arms { for one in case.find_groups(flat(a.pattern).split(" if ")[0], 1) { named.insert(one.clone()) } }
+        if named.is_empty() || foreign.any({ cases => named.is_subset(cases) }) { continue }
+        let fits: Vec<str> = []
+        for (name, cases) in known {
+            if !PARTIAL_ENUMS.any({ one => one == name }) && named.is_subset(cases) { fits.push(name.clone()) }
+        }
+        fits.sort()
+        fits.dedup()
+        if fits.is_empty() { continue }
+        fits.truncate(3)
+        for a in arms {
+            if rest.matches_whole(a.pattern) {
+                out.push(line_message(
+                    path, code, a.at, "`${a.pattern}` stands for cases of ${std.text.join(fits, " or ")}: name them"
+                ))
+            }
+        }
+    }
+    out
+}
+
+/// The lists that a new case of an enum would be missing from.
+fn Repo.check_listed_cases(r: Repo) -> Vec<tools.common.Violation> {
+    let enums = Map.new<str, str>()
+    for code in r.sources.values_view() {
+        for m in tools.regex.Regex.new(r"\benum (\w+) \{([^{}()]*)\}").find_all(code) {
+            let cases = tools.regex.Regex.new(r"\w+").find_groups(m.group(code, 2), 0)
+            cases.sort()
+            cases.dedup()
+            if cases.len() > 2 { enums.insert(std.text.join(cases, " "), m.group(code, 1).to_owned()) }
+        }
+    }
+    let out: Vec<tools.common.Violation> = []
+    let list = tools.regex.Regex.new(r"\[([\w.,\s]+)\]")
+    for path in r.sources.keys_view() {
+        let home = r.package(path)
+        if home == CLIENT || is_tests(path) { continue }
+        let code = r.sources.get_view(path) ?? continue
+        for m in list.find_all(code) {
+            let cases: Vec<str> = []
+            for name in tools.regex.Regex.new(r"[\w.]+").find_groups(m.group(code, 1), 0) {
+                let parts = name.split(".")
+                cases.push(parts[parts.len() - 1].clone())
+            }
+            cases.sort()
+            // With one of them twice, the key is another.
+            let name = enums.get_cloned(std.text.join(cases, " ")) ?? continue
+            out.push(tools.common.violation(
+                home, line_message(path, code, m.start, "a list of all cases of $name: use `$name.values()`")
+            ))
+        }
+    }
+    out
+}

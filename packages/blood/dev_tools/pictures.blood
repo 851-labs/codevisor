@@ -1,0 +1,277 @@
+/// `./b pictures`: what a gallery draws, compared with the pictures that were approved. The window has no screen
+/// and its clock moves by the same step in every turn, so the same code gives the same pixels.
+namespace dev_tools.pictures
+
+/// What is new or changed goes here.
+priv const OUTPUT_FOLDER: str = "build/pictures"
+
+/// The clock moves this far between two turns. More than a spinner waits for its next step
+/// (`ui.engine.FADE_STEP_NS`), so that every turn draws it, and a picture never shows the step before.
+priv const FRAME_NS: u64 = 50 * dev_tools.tools.NS_PER_MS
+/// Every picture starts at a multiple of this, so that what never rests looks the same whatever came before it:
+/// spinners and the like turn a whole number of times in it, at 0.7, 0.8, 0.9, 1.1, 1.2, 1.4 or 1.6 s and many more.
+priv const PICTURE_INTERVAL_NS: u64 = 27_720_000 * dev_tools.tools.NS_PER_MS
+/// How long after that it is taken. Pages have come to rest by then, and what never does is always as far.
+priv const CAPTURE_DELAY_NS: u64 = 2000 * dev_tools.tools.NS_PER_MS
+
+/// GPUs round differently: steps of a channel that nobody sees, and a few pixels that may be further off.
+priv const MAX_CHANNEL_DIFFERENCE: u32 = 2
+priv const MAX_DIFFERENT_PIXELS: u64 = 8
+priv const MAX_OUTLIER_DIFFERENCE: u32 = 24
+/// Around the part of the window that a picture shows.
+priv const MARGIN: f32 = 12.0
+
+/// The pictures of one app. `app` is its folder in apps/.
+pub struct PictureCheck {
+    /// Pictures are what this run is for.
+    pub is_on: bool = false
+    priv app: str = ""
+    pub should_approve: bool = false
+    /// All of them are wanted, so one without a page is out of date.
+    priv covers_all: bool = false
+    priv clock_ns: u64 = PICTURE_INTERVAL_NS
+    priv unchanged_count: u64 = 0
+    priv new_names: Vec<str> = []
+    priv changed_count: u64 = 0
+    /// Approved ones without a page.
+    priv removed_count: u64 = 0
+    /// Pages that drew nothing, which nobody can approve, and pictures that can't be read, saved or removed.
+    priv failure_count: u64 = 0
+}
+
+/// Which pages a run goes through.
+@derive(Copy, Eq) pub enum Pages { Every, Named }
+
+/// Approved pictures are part of the repository, each in the folder of its app.
+priv fn PictureCheck.approved_folder(a: PictureCheck) -> str { "apps/${a.app}/pictures" }
+
+fn PictureCheck.none() -> PictureCheck { PictureCheck {} }
+pub fn PictureCheck.new(app: str, pages: Pages, approve: bool) -> PictureCheck {
+    PictureCheck { is_on: true, app: app.clone(), covers_all: pages is .Every, should_approve: approve }
+}
+
+/// Stops the clock where the first picture starts. Before the window opens.
+pub fn PictureCheck.begin(a: PictureCheck) needs { ui.ProbeHost } { ui.ProbeHost.stop_clock(a.clock_ns) }
+
+/// The refresh of the screen that isn't there.
+fn PictureCheck.advance_clock(mut a: PictureCheck, sh: ui.Window) needs { ui.WindowHost, ui.ProbeHost } {
+    a.clock_ns += FRAME_NS
+    a.refresh(sh)
+}
+priv fn PictureCheck.refresh(a: PictureCheck, sh: ui.Window) needs { ui.WindowHost, ui.ProbeHost } {
+    ui.ProbeHost.stop_clock(a.clock_ns)
+    let _ = ui.WindowHost.post_event(sh.host_handle(), ui.engine.EV_TICK.to_u64(), 0, 0, 0)
+}
+
+/// What macOS draws behind the window's content (textBackgroundColor), in light and in dark.
+priv const WINDOW_BACKGROUND: (u32, u32) = (0xFF_FFFF, 0x1E_1E1E)
+
+/// A premultiplied pixel of the window over what is behind it.
+fn blend_over(c: u32, behind: u32) -> u32 {
+    let through = 255 - (c >> 24)
+    if through == 0 { return c & 0xFF_FFFF }
+    let out: u32 = 0
+    for shift in [0u32, 8, 16] {
+        let sum = (c >> shift & 255) + ((behind >> shift & 255) * through + 127) / 255
+        out |= std.num.min<u32>(sum, 255) << shift
+    }
+    out
+}
+
+/// The last frame of the window with this host as a person would see it, or the pixels of it around `part`.
+/// Empty if there is none.
+fn read_window(host: u64, part: Option<ui.Rect>, dark: bool) -> dev_tools.png.Image needs { ui.WindowHost } {
+    let behind = if dark { WINDOW_BACKGROUND.1 } else { WINDOW_BACKGROUND.0 }
+    let none: buf<u8> = std.buf.new<u8>()
+    let size = ui.PixelSize.unpack(ui.WindowHost.read_pixels(host, mut std.buf.slice_u8_mut(mut none, 0, 0)))
+    if size.byte_len() == 0 { return dev_tools.png.Image {} }
+    let bytes = std.buf.filled<u8>(size.byte_len(), 0)
+    let got = {
+        let into: [u8] = std.buf.slice_u8_mut(mut bytes, 0, size.byte_len())
+        ui.WindowHost.read_pixels(host, mut into)
+    }
+    if got == 0 { return dev_tools.png.Image {} }
+    let (wide, high) = (size.w.to_f32(), size.h.to_f32())
+    let part = part ?? ui.Rect.new(0.0, 0.0, wide, high)
+    let x0 = std.f32.max(0.0, (part.x - MARGIN).floor()).to_u64()
+    let y0 = std.f32.max(0.0, (part.y - MARGIN).floor()).to_u64()
+    let x1 = std.f32.min(wide, (part.right() + MARGIN).ceil()).to_u64()
+    let y1 = std.f32.min(high, (part.bottom() + MARGIN).ceil()).to_u64()
+    if x1 <= x0 || y1 <= y0 { return dev_tools.png.Image {} }
+    let p = dev_tools.png.Image { w: x1 - x0, h: y1 - y0, pixels: Vec.with_capacity((x1 - x0) * (y1 - y0)) }
+    let from: [u8] = std.buf.slice_u8(bytes, 0, size.byte_len())
+    for y in y0..y1 {
+        for x in x0..x1 {
+            p.pixels.push(blend_over(std.bytes.load_u32_le(from, (y * size.w.to_u64() + x) * 4), behind))
+        }
+    }
+    p
+}
+
+/// Takes off the rows at the end that are all of one color, but for a margin.
+fn trim_bottom(mut p: dev_tools.png.Image) {
+    if p.pixels.is_empty() { return }
+    let empty = p.pixels[p.pixels.len() - 1]
+    let end = p.pixels.len()
+    while end > 0 && p.pixels[end - 1] == empty { end -= 1 }
+    p.h = std.num.min(p.h, (end + p.w - 1) / p.w + MARGIN.to_u64())
+    p.pixels.truncate(p.w * p.h)
+}
+
+/// How far apart two colors are, in the channel where they differ most.
+priv fn color_distance(a: u32, b: u32) -> u32 {
+    if a == b { return 0 }
+    let most: u32 = 0
+    for shift in [0u32, 8, 16] {
+        let (x, y) = (a >> shift & 255, b >> shift & 255)
+        most = std.num.max(most, if x > y { x - y } else { y - x })
+    }
+    most
+}
+
+/// What is different, in words, or nothing when only rounding is.
+fn difference(old: dev_tools.png.Image, new: dev_tools.png.Image) -> Option<str> {
+    if old.w != new.w || old.h != new.h { return .Some("was ${old.w} × ${old.h}, is ${new.w} × ${new.h}") }
+    let off: u64 = 0
+    let worst: u32 = 0
+    for i in 0..new.pixels.len() {
+        let by = color_distance(old.pixels[i], new.pixels[i])
+        if by > MAX_CHANNEL_DIFFERENCE { off += 1 }
+        worst = std.num.max(worst, by)
+    }
+    if off <= MAX_DIFFERENT_PIXELS && worst <= MAX_OUTLIER_DIFFERENCE { return .None }
+    .Some("$off pixels differ, by up to $worst of 255")
+}
+
+priv fn pixel(p: dev_tools.png.Image, x: u64, y: u64) -> Option<u32> {
+    if x < p.w && y < p.h { .Some(p.pixels[y * p.w + x]) } else { .None }
+}
+/// The approved picture, the new one, and the new one faded with what changed in red.
+fn side_by_side(old: dev_tools.png.Image, new: dev_tools.png.Image) -> dev_tools.png.Image {
+    let gap: u64 = 16
+    let w = std.num.max(old.w, new.w)
+    let h = std.num.max(old.h, new.h)
+    let out = dev_tools.png.Image { w: w * 3 + gap * 2, h, pixels: Vec.with_capacity((w * 3 + gap * 2) * h) }
+    let around: u32 = 0x80_8080
+    for y in 0..h {
+        for x in 0..w { out.pixels.push(pixel(old, x, y) ?? around) }
+        for _ in 0..gap { out.pixels.push(around) }
+        for x in 0..w { out.pixels.push(pixel(new, x, y) ?? around) }
+        for _ in 0..gap { out.pixels.push(around) }
+        for x in 0..w {
+            let (a, b) = (pixel(old, x, y), pixel(new, x, y))
+            out.pixels.push(match (a, b) {
+                (.None, .None) => around
+                (.Some(a), .Some(b)) => if color_distance(a, b) > MAX_CHANNEL_DIFFERENCE { 0xFF_0000 } else { faded(b) }
+                _ => 0xFF_0000
+            })
+        }
+    }
+    out
+}
+/// A light gray version, so that red stands out in both looks.
+priv fn faded(c: u32) -> u32 {
+    let gray = ((c >> 16 & 255) * 3 + (c >> 8 & 255) * 6 + (c & 255)) / 10
+    (170 + gray / 3) * 0x01_0101
+}
+
+priv fn PictureCheck.save(mut a: PictureCheck, path: str, p: dev_tools.png.Image) needs { std.sys.Fs, std.sys.Stdio } {
+    let made = try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        std.sys.Fs.write(path, dev_tools.png.encode(p))?
+    }
+    if made is .Err(_) { a.report_failure(path, "written") }
+}
+priv fn PictureCheck.discard(mut a: PictureCheck, path: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let gone = try { if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? } }
+    if gone is .Err(_) { a.report_failure(path, "removed") }
+}
+/// Without this the run would pass, and nobody would look.
+priv fn PictureCheck.report_failure(mut a: PictureCheck, path: str, what: str) needs { std.sys.Stdio } {
+    a.failure_count += 1
+    dev_tools.tools.print("FAILED   $path can't be $what\n")
+}
+
+fn PictureCheck.is_capture_due(a: PictureCheck) -> bool { a.clock_ns % PICTURE_INTERVAL_NS >= CAPTURE_DELAY_NS }
+
+/// Compares the part of the window that `part` covers with the approved picture called `name`.
+fn PictureCheck.check_picture(mut a: PictureCheck, sh: ui.Window, part: Option<ui.Rect>, name: str, dark: bool)
+    needs { ui.WindowHost, ui.ProbeHost, std.sys.Fs, std.sys.Stdio } {
+    let new = if part is .Some(_) { read_window(sh.host_handle(), part, dark) } else { dev_tools.png.Image {} }
+    trim_bottom(mut new)
+    if new.pixels.is_empty() {
+        a.failure_count += 1
+        dev_tools.tools.print("FAILED   ${a.app}/$name: nothing was drawn\n")
+    } else { a.compare(name, new) }
+    // The next one starts like the first.
+    a.clock_ns = (a.clock_ns / PICTURE_INTERVAL_NS + 1) * PICTURE_INTERVAL_NS
+    a.refresh(sh)
+}
+
+fn PictureCheck.compare(mut a: PictureCheck, name: str, new: dev_tools.png.Image) needs { std.sys.Fs, std.sys.Stdio } {
+    let id = "${a.app}/$name"
+    let approved = "${a.approved_folder()}/$name.png"
+    let out = "$OUTPUT_FOLDER/$id.png"
+    let both = "$OUTPUT_FOLDER/$id.diff.png"
+    a.discard(out)
+    a.discard(both)
+    let is_there = std.sys.Fs.exists(approved) ?? {
+        a.report_failure(approved, "read")
+        return
+    }
+    if !is_there {
+        a.new_names.push(name.clone())
+        a.save(if a.should_approve { approved } else { out }, new)
+        return
+    }
+    let old = try { dev_tools.png.decode(std.sys.Fs.read(approved)?)? } catch {
+        dev_tools.png.DecodeError { reason: why } => {
+            dev_tools.tools.print("$approved: $why\n"); dev_tools.png.Image {}
+        }
+        std.sys.IoError { .. } => { dev_tools.tools.print("$approved: can't be read\n"); dev_tools.png.Image {} }
+    }
+    let .Some(what) = difference(old, new) else { a.unchanged_count += 1; return }
+    a.changed_count += 1
+    if a.should_approve {
+        a.save(approved, new)
+        dev_tools.tools.print("approved $id: $what\n")
+        return
+    }
+    a.save(out, new)
+    a.save(both, side_by_side(old, new))
+    dev_tools.tools.print("CHANGED  $id: $what, see $both\n")
+}
+
+/// Prints what is left to say, `known` being the pages that there are. Gives the exit code of the app.
+pub fn PictureCheck.finish(mut a: PictureCheck, known: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if !a.new_names.is_empty() {
+        let names = std.text.join(a.new_names, " ")
+        let what = if a.should_approve { "approved, new" } else { "not approved yet, see $OUTPUT_FOLDER/${a.app}" }
+        dev_tools.tools.print("${a.app}: ${a.new_names.len()} $what: $names\n")
+    }
+    if a.covers_all {
+        for name in a.approved() {
+            let page = name[0..std.text.rfind(name, "-") catch { std.NotFound {} => name.len }]
+            if known.contains(page) { continue }
+            if a.should_approve { a.discard("${a.approved_folder()}/$name.png") } else { a.removed_count += 1 }
+            dev_tools.tools.print("${if a.should_approve { "removed " } else { "GONE    " }} ${a.app}/$name\n")
+        }
+    }
+    dev_tools.tools.print(
+        "${a.app}: ${a.unchanged_count} the same, ${a.changed_count} changed, ${a.new_names.len()} new\n"
+    )
+    let bad = a.failure_count + a.removed_count + if a.should_approve { 0 } else { a.changed_count }
+    if bad == 0 { 0 } else { 1 }
+}
+/// The names of the approved pictures.
+priv fn PictureCheck.approved(mut a: PictureCheck) -> Vec<str> needs { std.sys.Fs, std.sys.Stdio } {
+    let folder = a.approved_folder()
+    let found = try { if std.sys.Fs.exists(folder)? { std.sys.Fs.list(folder)? } else { [] } }
+    match found {
+        .Ok(all) => [e.name[0..e.name.len - 4].clone() for e in all if e.name.ends_with(".png")]
+        .Err(_) => {
+            a.report_failure(folder, "read")
+            []
+        }
+    }
+}

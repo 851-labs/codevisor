@@ -1,0 +1,177 @@
+/// The cursor belongs to what lies under the pointer, in every frame, without a draw of its own.
+namespace ui.cursor_tests
+
+@derive(Copy) struct App {
+    /// The code is there. Otherwise its place is empty.
+    open: bool = true
+    /// A sheet lies over the code, a quiet one lets the pointer through.
+    sheet: bool = false
+    quiet: bool = false
+    /// How far the code is scrolled.
+    down: f32 = 0.0
+    /// The line can't go further to the left.
+    least: bool = false
+    /// Text is being selected on the page.
+    selects: bool = false
+}
+@derive(Copy) enum Msg { Hit }
+
+const SIDE: f32 = 100.0
+fn box() -> ui.Box { ui.Box { w: .Fixed(SIDE), h: .Fixed(SIDE) } }
+
+/// From left to right, each 100 wide: a button, code, a splitter, a link, a field that is off, and nothing.
+fn draw(s: App, mut v: ui.View<Msg>) {
+    let page = v.open_stack("page", ui.Box { w: .Fill, h: .Fill })
+    v.row("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.button_box("button", "Send", .Fixed(SIDE), .Fixed(SIDE), ui.StyleId.none(), .Hit)
+        if s.open { draw_code(mut v, s) } else { v.stack("empty", box()) { mut _v => } }
+        v.stack("line", ui.Box { w: .Fixed(SIDE), h: .Fixed(200.0) }) { mut _v => }
+        v.describe_role(.Splitter)
+        if s.least { v.cursor(.ResizeRight) }
+        v.on_input { move _e => .Take }
+        v.button_box("link", "Read more", .Fixed(SIDE), .Fixed(SIDE), ui.StyleId.none(), .Hit)
+        v.describe_role(.Link)
+        v.stack("words", box()) { mut _v => }
+        v.cursor(.Text)
+    }
+    if s.sheet {
+        let look = ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)) }
+        v.stack("sheet", ui.Box { w: .Fixed(200.0), h: .Fixed(50.0), style: v.style(look) }) { mut _v => }
+    }
+    if s.quiet {
+        let look = ui.Style { overlay: true, blocks_input: false }
+        v.stack("quiet", ui.Box { w: .Fixed(200.0), h: .Fixed(50.0), style: v.style(look) }) { mut _v => }
+    }
+    v.end(move page)
+    v.on_input { move _e => .Take }
+    if s.selects { v.cursor(.Text) }
+}
+/// Its numbers are 20 wide. A name in it is a link, and a button lies over its corner.
+fn draw_code(mut v: ui.View<Msg>, s: App) {
+    let clip = v.style(ui.Style { clip_children: true })
+    let code = v.open_stack("code", ui.Box { style: clip, ..box() })
+    v.cursor_in(ui.Rect.new(20.0, 0.0, 80.0, SIDE), .Text)
+    v.cursor_in(ui.Rect.new(40.0, 50.0 - s.down, 20.0, 10.0), .Pointer)
+    v.button_box("copy", "Copy", .Fixed(30.0), .Fixed(20.0), ui.StyleId.none(), .Hit)
+    v.end(move code)
+}
+
+struct Rig { scene: ui.Scene<Msg>, app: App = App {}, shell: ui.FakeShell = ui.FakeShell {} }
+fn rig() -> Rig {
+    let r = Rig { scene: ui.Scene.new<Msg>(600.0, 200.0) }
+    r.frame()
+    move r
+}
+fn Rig.frame(mut r: Rig) {
+    let _ = r.scene.step_with(r.app, mut r.shell, ui.OutlineText {}, draw)
+}
+fn Rig.send(mut r: Rig, e: ui.Input) {
+    r.scene.input_with(mut r.app, e, draw, { mut _s, move _m, move c => c })
+    r.frame()
+}
+/// Where the pointer rests from now on, and the cursor there.
+fn Rig.over(mut r: Rig, x: f32, y: f32) -> ui.PointerCursor {
+    r.send(.Move { x, y })
+    r.scene.cursor()
+}
+/// The app changes under a pointer that rests.
+fn Rig.turn(mut r: Rig, app: App) -> ui.PointerCursor {
+    r.app = app
+    r.scene.invalidate()
+    r.frame()
+    r.scene.cursor()
+}
+
+test "each thing has its own cursor, and the rest has the arrow" {
+    let r = rig()
+    assert r.over(50.0, 50.0) is .Default
+    assert r.over(180.0, 80.0) is .Text
+    assert r.over(250.0, 50.0) is .ResizeEW
+    assert r.over(350.0, 50.0) is .Pointer
+    assert r.over(450.0, 50.0) is .Text
+    assert r.over(550.0, 50.0) is .Default
+    assert r.over(180.0, 150.0) is .Default
+}
+test "places in a node have their own, the last one first, and a button over them has the arrow" {
+    let r = rig()
+    assert r.over(110.0, 80.0) is .Default
+    assert r.over(130.0, 80.0) is .Text
+    assert r.over(150.0, 55.0) is .Pointer
+    assert r.over(125.0, 10.0) is .Default
+    assert r.over(135.0, 10.0) is .Text
+}
+test "the I-beam doesn't stay when what had it closes or moves under a pointer that rests" {
+    let r = rig()
+    assert r.over(150.0, 55.0) is .Pointer
+    assert r.turn(App { down: 30.0 }) is .Text
+    assert r.turn(App { open: false }) is .Default
+    assert r.turn(App {}) is .Pointer
+}
+test "what lies on top wins, and what lets the pointer through doesn't" {
+    let r = rig()
+    assert r.over(180.0, 30.0) is .Text
+    assert r.turn(App { sheet: true }) is .Default
+    assert r.over(180.0, 80.0) is .Text
+    assert r.over(180.0, 30.0) is .Default
+    assert r.turn(App { quiet: true }) is .Text
+}
+test "a press keeps its cursor until its button is up, wherever the pointer goes" {
+    let r = rig()
+    assert r.over(250.0, 50.0) is .ResizeEW
+    r.send(.Down { x: 250.0, y: 50.0 })
+    assert r.over(180.0, 80.0) is .ResizeEW
+    assert r.over(-40.0, 900.0) is .ResizeEW
+    // The line came to its end.
+    assert r.turn(App { least: true }) is .ResizeRight
+    assert r.turn(App {}) is .ResizeEW
+    assert r.over(180.0, 80.0) is .ResizeEW
+    r.send(.Up { x: 180.0, y: 80.0 })
+    assert r.scene.cursor() is .Text
+    r.send(.Down { x: 180.0, y: 80.0 })
+    assert r.over(50.0, 50.0) is .Text
+    // Nothing is there any more to say another one.
+    assert r.turn(App { open: false }) is .Text
+    r.send(.Cancel)
+    assert r.scene.cursor() is .Default
+}
+test "a selection from beside the words has the I-beam, and a button that is held doesn't get it" {
+    let r = rig()
+    r.send(.Down { x: 550.0, y: 50.0 })
+    assert r.scene.cursor() is .Default
+    assert r.turn(App { selects: true }) is .Text
+    r.send(.Up { x: 550.0, y: 50.0 })
+    assert r.turn(App {}) is .Default
+    r.send(.Down { x: 50.0, y: 50.0 })
+    assert r.turn(App { selects: true }) is .Default
+}
+test "a pointer that left the window has the arrow" {
+    let r = rig()
+    assert r.over(180.0, 80.0) is .Text
+    r.send(.Move { x: -1.0, y: -1.0 })
+    assert r.scene.cursor() is .Default
+}
+
+fn draw_kept(_s: App, mut v: ui.View<Msg>) {
+    v.memo("kept", 1u64) { mut v, _n =>
+        v.stack("code", box()) { mut v => v.cursor_in(ui.Rect.new(0.0, 0.0, 50.0, SIDE), .Text) }
+        v.stack("words", box()) { mut _v => }
+        v.cursor(.Text)
+    }
+}
+test "a part that is kept from the last draw keeps its cursors" {
+    let w = ui.Scene.new<Msg>(300.0, 300.0)
+    let shell = ui.FakeShell {}
+    for _i in 0..4 {
+        let _ = w.step_with(App {}, mut shell, ui.OutlineText {}, draw_kept)
+        assert w.cursor_at(25.0, 50.0) is .Text && w.cursor_at(75.0, 50.0) is .Default
+        assert w.slab.v.decl.cursors.len() == 2
+        w.invalidate()
+    }
+}
+test "asking for the cursor takes no memory" {
+    let r = rig()
+    let _ = r.over(150.0, 55.0)
+    let before = std.perf.heap_allocs()
+    assert r.scene.cursor() is .Pointer
+    assert std.perf.heap_allocs() == before
+}

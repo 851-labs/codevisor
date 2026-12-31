@@ -1,0 +1,297 @@
+/// Scrollers and scroll gestures, as `NSScrollView` has them.
+///
+/// `kit.scroll.area` declares a scroll view with its scrollers and edges beside it. The app
+/// declares them once. Where the knob is and how visible it is follows the scroll offset in
+/// `commit`, so scrolling never runs `draw`.
+namespace ui.engine
+
+@derive(Copy, Eq) pub enum ScrollAxis { Y, X }
+
+/// `NSScroller`'s sizes and times on macOS 27.
+pub const BAR_ZONE: f32 = 17.0
+pub const BAR_INSET: f32 = 3.0
+pub const BAR_THIN: f32 = 6.0
+pub const BAR_WIDE: f32 = 11.0
+pub const BAR_MIN: f32 = 26.0
+pub const BAR_MIN_LEGACY: f32 = 20.0
+pub const BAR_STAY_NS: u64 = 500_000_000
+const BAR_FADE_NS: u64 = 250_000_000
+const BAR_FLASH_NS: u64 = 450_000_000
+const BAR_WIDEN_NS: u64 = 180_000_000
+const PAGE_WAIT_NS: u64 = 400_000_000
+const PAGE_AGAIN_NS: u64 = 100_000_000
+/// How many scrollers can show at once.
+const BARS: u64 = 16
+/// A page leaves this much of the last one in view. A line is what an arrow key or a wheel step moves.
+pub const PAGE_KEEP: f32 = 10.0
+pub const LINE: f32 = 10.0
+/// The distance over which a scroll edge comes in.
+const EDGE_RAMP: f32 = 16.0
+/// Scrollers end this far before a rounded corner of the window.
+pub const CORNER_CLEAR: f32 = 7.5
+/// How many `Cmds.scroll` one update can send.
+const ASKS: u64 = 8
+
+/// The keys `kit.scroll.area` gives its parts, siblings of the box around the scroll view.
+pub const BAR_Y_KEY: str = "scroller y"
+pub const BAR_X_KEY: str = "scroller x"
+pub const EDGE_TOP_KEY: str = "scroll edge top"
+pub const EDGE_BOTTOM_KEY: str = "scroll edge bottom"
+pub const EDGE_RIGHT_KEY: str = "scroll edge right"
+pub const EDGE_LEFT_KEY: str = "scroll edge left"
+
+/// A scroller that shows. It leaves the list once it has faded.
+@derive(Copy)
+pub struct Bar {
+    id: ui.Id
+    axis: ScrollAxis
+    /// Fades in from here; 0 shows it at once.
+    came_ns: u64 = 0
+    /// Starts to fade here; 0 keeps it, as under a resting finger or the pointer.
+    leave_ns: u64 = 0
+    over: bool = false
+    /// Since when it is wide. It stays wide until it has faded.
+    wide_ns: u64 = 0
+    wide: bool = false
+}
+
+@budget(max_heap_allocs: 0)
+priv fn part(start: u64, len: u64, now: u64) -> f32 {
+    if now <= start { 0.0 } else if now - start >= len { 1.0 } else { std.f32.smoothstep(0.0, 1.0, ((now - start).to_f64() / len.to_f64()).to_f32()) }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Bar.alpha(b: Bar, now: u64) -> f32 {
+    let come = if b.came_ns == 0 { 1.0 } else { part(b.came_ns, BAR_FLASH_NS, now) }
+    if b.leave_ns == 0 { come } else { come * (1.0 - part(b.leave_ns, BAR_FADE_NS, now)) }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Bar.width(b: Bar, now: u64) -> f32 {
+    if !b.wide { BAR_THIN } else { BAR_THIN + (BAR_WIDE - BAR_THIN) * part(b.wide_ns, BAR_WIDEN_NS, now) }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Bar.gone(b: Bar, now: u64) -> bool { b.leave_ns != 0 && now >= b.leave_ns && now - b.leave_ns >= BAR_FADE_NS }
+
+@budget(max_heap_allocs: 0)
+pub fn Bar.busy(b: Bar, now: u64) -> bool {
+    (b.came_ns != 0 && now < b.came_ns + BAR_FLASH_NS) || (b.wide && now < b.wide_ns + BAR_WIDEN_NS)
+        || (b.leave_ns != 0 && now >= b.leave_ns && !b.gone(now))
+}
+
+/// A scroller the mouse holds: by its knob, `grip` points from the knob's start, or beside it.
+@derive(Copy)
+pub struct BarGrab { id: ui.Id, axis: ScrollAxis, grip: f32, paging: bool = false, spot: f32 = 0.0, again_ns: u64 = 0 }
+
+/// A `Cmds.scroll` that waits for the next layout.
+@derive(Copy)
+pub struct ScrollAsk { key: ui.Id, goal: ui.ScrollGoal, animated: bool }
+
+/// One trackpad gesture with its momentum. It keeps the view and the axis it settles on.
+@derive(Copy)
+pub struct Swipe {
+    id: ui.Id = ui.Id.none()
+    axis: ScrollAxis = .Y
+    /// Fingers are on the trackpad.
+    down: bool = false
+    /// How far it went after its first movement. Until that is `LOCK_WAY` every movement picks the
+    /// view and the axis anew.
+    way: f32 = 0.0
+    /// The content reached an end by itself, so what is left of the momentum does nothing.
+    spent: bool = false
+    /// The hand's speed in points a second, and when it last moved.
+    v: f32 = 0.0
+    at_ns: u64 = 0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn bar_slot(e: Ephemera, id: ui.Id, axis: ScrollAxis) -> u64 {
+    loop (i: u64 = 0) {
+        if i >= e.bars.len() { break i } else if e.bars[i].id == id && e.bars[i].axis == axis { break i } else { continue(i + 1) }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Ephemera.bar(e: Ephemera, id: ui.Id, axis: ScrollAxis) -> Option<Bar> {
+    let i = bar_slot(e, id, axis)
+    if i < e.bars.len() { .Some(e.bars[i]) } else { .None }
+}
+
+@budget(max_heap_allocs: 0)
+fn Ephemera.bars_busy(e: Ephemera, now: u64) -> bool {
+    e.bars.any({ b => b.busy(now) })
+}
+
+/// When the next scroller starts to fade, or pages again under a held mouse button.
+@budget(max_heap_allocs: 0)
+fn Ephemera.bar_deadline(e: Ephemera, now: u64) -> Option<u64> {
+    let best: u64 = std.u64.MAX
+    for b in e.bars { if b.leave_ns > now && b.leave_ns < best { best = b.leave_ns } }
+    if e.bar_grab is .Some(g) && g.paging && g.again_ns < best { best = g.again_ns }
+    if best == std.u64.MAX { .None } else { .Some(best) }
+}
+
+/// Shows a scroller: at once when it moves, softly for a `flash`. It fades `BAR_STAY_NS` later
+/// unless `stay`.
+@budget(max_heap_allocs: 0)
+fn Ephemera.bar_show(mut e: Ephemera, id: ui.Id, axis: ScrollAxis, now: u64, flash: bool, stay: bool) {
+    let i = bar_slot(e, id, axis)
+    let old = if i < e.bars.len() && !e.bars[i].gone(now) { e.bars[i] } else { Bar { id, axis, came_ns: if flash { now } else { 0 } } }
+    let next = Bar { came_ns: if flash { old.came_ns } else { 0 }, leave_ns: if stay || old.over { 0 } else { now + BAR_STAY_NS + if flash { BAR_FLASH_NS } else { 0 } }, ..old }
+    e.scroll_clock = e.scroll_clock.wrapping_add(1)
+    if i < e.bars.len() { e.bars[i] = next }
+    else if e.bars.len() < BARS { e.bars.push(next) }
+    else { e.bars[0] = next }
+}
+
+@budget(max_heap_allocs: 0)
+fn Ephemera.drop_faded_bars(mut e: Ephemera, now: u64) {
+    let kept: u64 = 0
+    for i in 0..e.bars.len() {
+        let b = e.bars[i]
+        if !b.gone(now) { e.bars[kept] = b; kept += 1 }
+    }
+    e.bars.truncate(kept)
+}
+
+/// The part `kit.scroll.area` declared under `key` for scroll node `i`. The scroll view lies in a box
+/// that keeps it clear of scrollers with room of their own, and the parts are that box's siblings.
+@budget(max_heap_allocs: 0)
+fn scroll_part(d: Decl, i: u64, key: str) -> Option<u64> {
+    let box = d.parent[i]
+    if box == ui.NO_NODE { return .None }
+    let p = d.parent[box.to_u64()]
+    if p == ui.NO_NODE || !(d.kind[p.to_u64()] is .Stack) { return .None }
+    let id = d.id[p.to_u64()].child(key)
+    let end = d.end[p.to_u64()].to_u64()
+    loop (j: u64 = d.end[box.to_u64()].to_u64()) {
+        if j >= end { break .None } else if d.id[j] == id { break .Some(j) } else { continue(d.end[j].to_u64()) }
+    }
+}
+
+/// The strip scroll node `i`'s scroller lies in: a box with the track and then the knob in it.
+@budget(max_heap_allocs: 0)
+fn bar_zone(d: Decl, i: u64, axis: ScrollAxis) -> Option<u64> {
+    let bar = scroll_part(d, i, if axis is .Y { BAR_Y_KEY } else { BAR_X_KEY })?
+    if bar + 3 < d.len() { .Some(bar + 1) } else { .None }
+}
+
+/// The laid width of a scroll view's widest child with its padding.
+@budget(max_heap_allocs: 0)
+fn content_w_laid(d: Decl, i: u64, target: Vec<ui.Rect>) -> f32 {
+    let end = d.end[i].to_u64()
+    let right: f32 = target[i].x
+    loop (j: u64 = i + 1) {
+        if j >= end { break () } else {
+            right = std.f32.max(right, target[j].x + target[j].w)
+            continue(d.end[j].to_u64())
+        }
+    }
+    right - target[i].x + ui.nonneg_f32(pad_of(d, i).right)
+}
+
+/// A knob in a track `track` long, for `extent` points of content seen through `view`, scrolled to
+/// `at`. Pulled past an end it gets shorter and stays at that end. Returns its start and length.
+@budget(max_heap_allocs: 0)
+pub fn knob(track: f32, view: f32, extent: f32, at: f32, min: f32) -> (f32, f32) {
+    let most = extent - view
+    if !(track > 0.0) || !(extent > 0.0) { return (0.0, 0.0) }
+    let over = if at < 0.0 { 0.0 - at } else if at > most { at - ui.nonneg_f32(most) } else { 0.0 }
+    let len = std.f32.min(track, std.f32.max(min, track * ui.nonneg_f32(std.f32.min(view, extent) - over) / extent))
+    let way = if most > 0.0 { ui.clamp01(at / most) } else { 0.0 }
+    ((track - len) * way, len)
+}
+
+/// Where the content must be for the knob to start at `start`: `knob`'s inverse.
+@budget(max_heap_allocs: 0)
+pub fn knob_offset(track: f32, view: f32, extent: f32, start: f32, min: f32) -> f32 {
+    let (_, len) = knob(track, view, extent, 0.0, min)
+    let room = track - len
+    if room > 0.0 { ui.clamp01(start / room) * ui.nonneg_f32(extent - view) } else { 0.0 }
+}
+
+/// The offset a scroll view is drawn at: on whole device pixels, so text stays sharp.
+@budget(max_heap_allocs: 0)
+pub fn on_pixels(at: f32) -> f32 { (at * 2.0).round() / 2.0 }
+
+@budget(max_heap_allocs: 0)
+priv fn show_part(d: Decl, j: u64, alpha: f32, mut shown: Shown) {
+    let p = d.parent[j]
+    let base: f32 = if p == ui.NO_NODE { 1.0 } else { shown.alpha[p.to_u64()] }
+    for k in j..d.end[j].to_u64() { shown.alpha[k] = base * alpha }
+}
+
+/// A scroller's strip without what the window's rounded corners cut off.
+@budget(max_heap_allocs: 0)
+fn clear_corners(e: Ephemera, zone: ui.Rect, axis: ScrollAxis) -> ui.Rect {
+    let near: f32 = 2.0
+    if !(e.win_w > 0.0) { return zone }
+    if axis is .Y {
+        if zone.x + zone.w < e.win_w - near { return zone }
+        let top: f32 = if zone.y <= near { CORNER_CLEAR } else { 0.0 }
+        let bottom: f32 = if zone.y + zone.h >= e.win_h - near { CORNER_CLEAR } else { 0.0 }
+        return ui.Rect { y: zone.y + top, h: ui.nonneg_f32(zone.h - top - bottom), ..zone }
+    }
+    if zone.y + zone.h < e.win_h - near { return zone }
+    let left: f32 = if zone.x <= near { CORNER_CLEAR } else { 0.0 }
+    let right: f32 = if zone.x + zone.w >= e.win_w - near { CORNER_CLEAR } else { 0.0 }
+    ui.Rect { x: zone.x + left, w: ui.nonneg_f32(zone.w - left - right), ..zone }
+}
+
+/// Where the content of scroll view `i`, clipped to `view`, fades out: `ClipCorners.fade`. As wide as the boxes at
+/// `EDGE_LEFT_KEY` and `EDGE_RIGHT_KEY`, and no wider than what goes on past that side, so it comes and goes with it.
+@budget(max_heap_allocs: 0)
+fn side_fade(d: Decl, laid: Laid, eph: Ephemera, i: u64, view: ui.Rect, now: u64) -> [f32; 4] {
+    let (left, right) = (scroll_part(d, i, EDGE_LEFT_KEY), scroll_part(d, i, EDGE_RIGHT_KEY))
+    if left is .None && right is .None { return [0.0, 0.0, 0.0, 0.0] }
+    let x = eph.scroll_x_at(d.id[i], now).x
+    let past = laid_scroll_range(d, laid, i, d.id[i]).most_x - x
+    let before = if left is .Some(j) { std.num.min<f32>(laid.target[j].w, ui.nonneg_f32(x)) } else { 0.0 }
+    let after = if right is .Some(j) { std.num.min<f32>(laid.target[j].w, ui.nonneg_f32(past)) } else { 0.0 }
+    [view.x, before, view.x + view.w, after]
+}
+
+/// Puts the scrollers and the scroll edges of every scroll view where its offset at `now` has them.
+@budget(max_heap_allocs: 0)
+fn place_scrollers(d: Decl, laid: Laid, eph: Ephemera, now: u64, mut shown: Shown) {
+    if !d.has_routes { return }
+    for i in 0..d.len() {
+        if !(d.kind[i] is .Scroll) { continue }
+        let range = laid_scroll_range(d, laid, i, d.id[i])
+        let y = eph.scroll_at(d.id[i], now).x
+        if scroll_part(d, i, EDGE_TOP_KEY) is .Some(j) {
+            show_part(d, j, std.f32.smoothstep(0.0, EDGE_RAMP, y), mut shown)
+        }
+        if scroll_part(d, i, EDGE_BOTTOM_KEY) is .Some(j) { show_part(d, j, std.f32.smoothstep(0.0, EDGE_RAMP, range.most - y), mut shown) }
+        let x = eph.scroll_x_at(d.id[i], now).x
+        place_bar(d, eph, i, .Y, range.height, range.most, y, now, mut shown)
+        place_bar(d, eph, i, .X, range.width, range.most_x, x, now, mut shown)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn place_bar(d: Decl, eph: Ephemera, i: u64, axis: ScrollAxis, view: f32, most: f32, at: f32, now: u64, mut shown: Shown) {
+    let bar = eph.bar(d.id[i], axis)
+    let legacy = eph.legacy_bars && most > 0.0
+    if !legacy && (bar is .None || most <= 0.0) { return }
+    let .Some(z) = bar_zone(d, i, axis) else { return }
+    let zone = clear_corners(eph, shown.presented[z], axis)
+    let b = bar ?? Bar { id: d.id[i], axis }
+    let a: f32 = if legacy { 1.0 } else { b.alpha(now) }
+    let w = if legacy { BAR_WIDE } else { b.width(now) }
+    let track = bar_track(zone, axis, w)
+    let len = if axis is .Y { track.h } else { track.w }
+    let (from, size) = knob(len, view, view + most, at, if legacy { BAR_MIN_LEGACY } else { BAR_MIN })
+    shown.presented[z + 1] = track
+    shown.presented[z + 2] = if axis is .Y { ui.Rect { x: track.x, y: track.y + from, w, h: size } } else { ui.Rect { x: track.x + from, y: track.y, w: size, h: w } }
+    shown.alpha[z + 1] = if legacy { shown.alpha[z] } else { shown.alpha[z] * a * ui.clamp01((w - BAR_THIN) / (BAR_WIDE - BAR_THIN)) }
+    shown.alpha[z + 2] = shown.alpha[z] * a
+}
+
+/// The track in a scroller's strip. It keeps to the outer edge and widens inward.
+@budget(max_heap_allocs: 0)
+pub fn bar_track(zone: ui.Rect, axis: ScrollAxis, w: f32) -> ui.Rect {
+    if axis is .Y { ui.Rect { x: zone.x + zone.w - BAR_INSET - w, y: zone.y + BAR_INSET, w, h: ui.nonneg_f32(zone.h - 2.0 * BAR_INSET) } }
+    else { ui.Rect { x: zone.x + BAR_INSET, y: zone.y + zone.h - BAR_INSET - w, w: ui.nonneg_f32(zone.w - 2.0 * BAR_INSET), h: w } }
+}

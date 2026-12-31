@@ -1,0 +1,145 @@
+/// The themes there are. `MAC` is the default, and is what every token stands for.
+namespace kit
+
+const MAC: Theme = Theme { name: "Mac" }
+
+/// Dense, square and quick, for an editor or a terminal.
+const GRID: Theme = Theme {
+    name: "Grid"
+    light: Colors {
+        foreground: .Some(
+            0x161B22
+        ), min_secondary_alpha: 0.66, content_background: .Some(0xFAFBFC), window_background: .Some(0xF1F3F5)
+        under_page_background: .Some(
+            0xE8EBEE
+        ), field_background: .Some(0xFFFFFF), tooltip_background: .Some(0xFFFFFF), link: .Some(0x0B5CAD)
+        red: .Some(0xC4302B), orange: .Some(0xB25A00), yellow: .Some(0x8F6B00), green: .Some(0x1F7A3D)
+        blue: .Some(0x0B5CAD), pink: .Some(0xB02A6F), cyan: .Some(0x00707F), purple: .Some(0x6F42C1)
+        code: .Some(SyntaxTheme {
+            keyword: 0x6F42C1, string: 0x1F6F3A, number: 0xA34A00, type_name: 0x00677A, function: 0x0B5CAD
+            comment: 0x5F6B7A
+        })
+        ansi: .Some([
+            0x161B22, 0xC4302B, 0x1F7A3D, 0x8F6B00, 0x0B5CAD, 0xA02C8C, 0x00707F, 0x6B7683
+            0x4A5563, 0xD0403A, 0x2A8A4A, 0x9A7300, 0x1F6FC4, 0xB23A9D, 0x0A7F8F, 0x9AA4AF
+        ])
+    }
+    dark: Colors {
+        foreground: .Some(
+            0xDDE3EA
+        ), min_secondary_alpha: 0.66, content_background: .Some(0x14171C), window_background: .Some(0x1A1E24)
+        under_page_background: .Some(
+            0x0F1115
+        ), field_background: .Some(0x0D0F13), tooltip_background: .Some(0x262B33), link: .Some(0x6CB6FF)
+        red: .Some(0xF47067), orange: .Some(0xF69D50), yellow: .Some(0xDAAA3F), green: .Some(0x57AB5A)
+        blue: .Some(0x539BF5), pink: .Some(0xFC8DC7), cyan: .Some(0x56C2D0), purple: .Some(0xB58CF0)
+        code: .Some(SyntaxTheme {
+            keyword: 0xB58CF0, string: 0x8CCB7E, number: 0xF69D50, type_name: 0x56C2D0, function: 0x6CB6FF
+            comment: 0x8592A1
+        })
+        glass_tint: .Some(0x2A313B)
+        ansi: .Some([
+            0x2B313A, 0xF47067, 0x57AB5A, 0xDAAA3F, 0x539BF5, 0xD66FC0, 0x56C2D0, 0xB8C0CA
+            0x66707D, 0xFF938A, 0x7CC97F, 0xEAC55F, 0x7DB4FA, 0xE695D5, 0x7FD6E1, 0xF0F3F6
+        ])
+    }
+    metrics: Metrics {
+        has_custom_menus: true, has_legible_glass: true
+        radii: Radii {
+            small: 1.0, checkbox: 1.0, field: 2.0, control: 2.0, row: 2.0, group: 2.0, panel: 4.0, max_capsule: 2.0
+        }
+        type: Typography {
+            large_title: 22.0, title: 18.0, title2: 15.0, title3: 14.0, large: 13.0, body: 12.0, callout: 11.0
+            subheadline: 10.5, leading: 5.0, code_line: 18.0
+        }
+        heights: SizeScale { mini: 14.0, small: 18.0, regular: 21.0, large: 24.0, extra_large: 30.0 }
+        paddings: SizeScale { mini: 6.0, small: 7.0, regular: 9.0, large: 10.0, extra_large: 14.0 }
+        form_row_height: 30.0, menu_row_height: 23.0, nav_row_height: 23.0, list_row_height: 20.0
+        toolbar_control_height: 28.0
+        outline_width: 1.0, focus_ring_width: 2.0, shadow_strength: 0.6, glass_frost: 0.85
+        checkbox_size: 14.0, slider_height: 14.0, badge_height: 14.0
+        min_disabled_contrast: 3.0, duration_scale: 0.6, bounce_scale: 0.0
+    }
+}
+
+/// Warm, large and round, with an accent of its own.
+const CLAY: Theme = Theme {
+    name: "Clay"
+    light: Colors {
+        foreground: .Some(
+            0x3A2618
+        ), min_secondary_alpha: 0.72, content_background: .Some(0xFBF4E9), window_background: .Some(0xF5EBDC)
+        under_page_background: .Some(
+            0xEFE2CF
+        ), field_background: .Some(0xFFFCF6), tooltip_background: .Some(0xFFF9EE), link: .Some(0x9A4A1C)
+        accent: .Some(0x1F6E6A), on_accent: .Some(0xFFFFFF)
+        red: .Some(0xB5382A), orange: .Some(0xB35A14), yellow: .Some(0x916800), green: .Some(0x4F7328)
+        blue: .Some(0x2F6690), pink: .Some(0xB03A5B), cyan: .Some(0x1F7470), purple: .Some(0x7D4A8C)
+        code: .Some(SyntaxTheme {
+            keyword: 0xA8391F, string: 0x4F6E22, number: 0x8A5200, type_name: 0x1F6E6A, function: 0x7D4A8C
+            comment: 0x7A6555
+        })
+        scrim: 0x3A2618, scrim_alpha: 0.28
+        hues: .Some([0x3B76A3, 0xC8692A, 0x2A8F86, 0xC08A1C, 0xC45F85, 0x5C8230, 0x8A5AA0, 0xB5382A])
+        ansi: .Some([
+            0x3A2618, 0xB5382A, 0x4F7328, 0x916800, 0x2F6690, 0x9C3F78, 0x1F7470, 0x8A7564
+            0x6B5443, 0xC54A3A, 0x5C8230, 0x9C7208, 0x3B76A3, 0xAC4D88, 0x2A827E, 0xB8A492
+        ])
+    }
+    dark: Colors {
+        foreground: .Some(
+            0xF6E9D8
+        ), min_secondary_alpha: 0.68, content_background: .Some(0x261C15), window_background: .Some(0x2E2219)
+        under_page_background: .Some(
+            0x1D150F
+        ), field_background: .Some(0x1C140E), tooltip_background: .Some(0x43332A), link: .Some(0xF2A66E)
+        accent: .Some(0x2B7F78), on_accent: .Some(0xFFFFFF), focus: .Some(0x5FBDB2)
+        red: .Some(0xF0806E), orange: .Some(0xF0A35E), yellow: .Some(0xE8C266), green: .Some(0xA3C46C)
+        blue: .Some(0x86B6DC), pink: .Some(0xF08FA8), cyan: .Some(0x7CC7BE), purple: .Some(0xCF9FDC)
+        code: .Some(SyntaxTheme {
+            keyword: 0xF0906E, string: 0xB4CC78, number: 0xE8C266, type_name: 0x7CC7BE, function: 0xCF9FDC
+            comment: 0xAE9883
+        })
+        scrim: 0x0F0906, scrim_alpha: 0.45
+        hues: .Some([0x6A9FCB, 0xD98246, 0x4FA89F, 0xCFA03C, 0xD27A98, 0x86A84F, 0xB082C2, 0xE0705E])
+        glass_tint: .Some(0x4A3729)
+        ansi: .Some([
+            0x4A3A2E, 0xF0806E, 0xA3C46C, 0xE8C266, 0x86B6DC, 0xDD93C0, 0x7CC7BE, 0xD8C7B2
+            0x8C7663, 0xFF9F8F, 0xBBD88A, 0xF5D588, 0xA5CCEC, 0xEDB0D4, 0x9ADCD4, 0xFBF1E4
+        ])
+    }
+    metrics: Metrics {
+        has_custom_menus: true, has_legible_glass: true
+        radii: Radii { small: 7.0, checkbox: 6.5, field: 11.0, control: 12.0, row: 13.0, group: 20.0, panel: 22.0 }
+        type: Typography {
+            large_title: 28.0, title: 24.0, title2: 19.0, title3: 16.0, large: 15.0, body: 14.0, callout: 13.0
+            subheadline: 12.0, caption: 11.0, leading: 8.5, code_line: 22.0
+            regular: FACE_ROUNDED, medium: FACE_ROUNDED_MEDIUM, semibold: FACE_ROUNDED_SEMIBOLD, bold: FACE_ROUNDED_BOLD
+        }
+        heights: SizeScale { mini: 18.0, small: 24.0, regular: 30.0, large: 34.0, extra_large: 42.0 }
+        paddings: SizeScale { mini: 9.0, small: 12.0, regular: 16.0, large: 18.0, extra_large: 22.0 }
+        form_row_height: 46.0, menu_row_height: 32.0, nav_row_height: 32.0, list_row_height: 28.0
+        toolbar_control_height: 40.0
+        fill_strength: 1.15, shadow_strength: 1.4, glass_frost: 0.7
+        checkbox_size: 18.0, slider_height: 20.0, badge_height: 18.0
+        min_disabled_contrast: 3.0, duration_scale: 1.2, bounce_scale: 1.5
+    }
+}
+
+/// All of them, for a switch.
+pub const THEMES: [Theme; 3] = [MAC, GRID, CLAY]
+
+// Neighbors stay apart for people who don't see all colors. See `Hue`.
+const HUES_LIGHT: [u32; 8] = [0x257DE0, 0xF47230, 0x00B894, 0xF2A600, 0xEE7FAC, 0x008A17, 0x6A4CE2, 0xEC4647]
+const HUES_DARK: [u32; 8] = [0x338CED, 0xE76624, 0x00A888, 0xD28E05, 0xE24D8B, 0x0AAC23, 0x9887EF, 0xEB6263]
+
+// The Mac has no colors for a terminal in both appearances, so these are ours: the system's hues, dark enough
+// to read on white and light enough on dark.
+const ANSI_LIGHT: [u32; 16] = [
+    0x000000, 0xC41A16, 0x1E7B34, 0x8A6A00, 0x0B4FCB, 0xA3269B, 0x00747F, 0x737373
+    0x4D4D4D, 0xD93025, 0x268A3E, 0x977300, 0x2F6BE0, 0xB93BB0, 0x0A828E, 0xA6A6A6
+]
+const ANSI_DARK: [u32; 16] = [
+    0x3A3A3A, 0xFF6B66, 0x4CD070, 0xF5C93B, 0x5AA9FF, 0xE57BEB, 0x4DD3DE, 0xC7C7C7
+    0x7D7D7D, 0xFF8F8A, 0x7BE394, 0xFFDC6B, 0x86C1FF, 0xF0A0F4, 0x85E5EC, 0xFFFFFF
+]

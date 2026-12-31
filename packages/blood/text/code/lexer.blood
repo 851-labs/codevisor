@@ -1,0 +1,379 @@
+/// One lexer for languages with names, numbers, brackets and quotes. It knows enough grammar to color code, not to
+/// parse it. What differs between languages is in `language_rules.blood`.
+namespace text
+
+/// How deep values inside strings nest. Below that, a value has the color of its string.
+priv const MAX_NESTING: u64 = 6
+
+@derive(Copy, Eq) struct CodeState {
+    /// Block comments that are still open.
+    comments: u16 = 0
+    /// The string we are in. `quote.mark` is 0 outside of one.
+    quote: Quote = Quote {}
+    /// How many strings around this one have a value open, such as Swift's `\(…)`.
+    depth: u8 = 0
+    /// Those strings, and the brackets their values still have to close.
+    strings: [Quote; 6] = [Quote {}; 6]
+    brackets: [u16; 6] = [0; 6]
+    after: After = .Nothing
+    /// The text that begins after this line, such as Ruby's `<<~SQL`, and what the word that ends it hashes to.
+    pending: Quote = Quote {}
+    ending: u32 = 0
+}
+/// What the last word or sign says about the next name.
+@derive(Copy, Eq) enum After { Nothing, Dot, Function }
+
+priv struct CodeLexer {
+    at: u64 = 0
+    state: CodeState
+    language: Language
+    grammar: Grammar
+    /// Whether the last token ended a value, so that a slash after it divides.
+    ends_value: bool = false
+    /// Whether no regular expression ends in the rest of the line.
+    divides: bool = false
+    /// Whether the next name is that of a tag in JSX.
+    names_tag: bool = false
+}
+
+/// JavaScript and what is built on it.
+priv fn Language.is_script(l: Language) -> bool { l is .JavaScript | .Jsx | .Tsx | .TypeScript }
+
+fn lex_code(mut state: CodeState, language: Language, line: [u8], mut out: Vec<LineSpan>) {
+    let .Some(grammar) = language.rules().grammar else { return }
+    let l = CodeLexer { state, language, grammar }
+    l.start_line(line, mut out)
+    while l.at < line.len() {
+        let start = l.at
+        let role = l.token(line)
+        // Every token takes at least one byte, so any text ends.
+        l.at = std.num.clamp(l.at, start + 1, line.len())
+        paint(mut out, start, l.at, role)
+        if !is_blank(line[start]) { l.ends_value = role.ends_value(line[l.at - 1]) }
+    }
+    l.end_line()
+    state = l.state
+}
+/// Whether a token of this role that ends with `last` can stand before a division.
+priv fn HighlightRole.ends_value(r: HighlightRole, last: u8) -> bool {
+    match r {
+        .Keyword | .Operator | .Comment => false
+        .Punctuation => last == ')' || last == ']' || last == '}'
+        _ => true
+    }
+}
+/// What only counts at the start of a line: the end of a text that goes on until a word, and Ruby's comments.
+priv fn CodeLexer.start_line(mut l: CodeLexer, s: [u8], mut out: Vec<LineSpan>) {
+    if l.state.quote.mark == HEREDOC_MARK {
+        let start = skip_blank(s, 0)
+        let end = skip_name(s, start)
+        if end > start && std.hash.fnv1a32(s[start..end]) == l.state.ending {
+            paint(mut out, start, end, .String)
+            l.at = end
+            l.state.quote = Quote {}
+            l.state.ending = 0
+        }
+        return
+    }
+    if l.language != .Ruby || l.state.quote.mark != 0 || s.is_empty() || s[0] != '=' { return }
+    if std.bytes.starts_with(s, b"=begin") { l.state.comments = 1 }
+    if l.state.comments > 0 && std.bytes.starts_with(s, b"=end") {
+        l.state.comments = 0
+        l.at = s.len()
+        paint(mut out, 0, l.at, .Comment)
+    }
+}
+/// A string of one line ends with it, and so does a value inside, so that what is still being typed doesn't color
+/// the rest of the document.
+priv fn CodeLexer.end_line(mut l: CodeLexer) {
+    if l.state.comments > 0 { return }
+    if l.state.pending.mark != 0 {
+        // The text begins on the next line, whatever this one left open.
+        while l.state.depth > 0 { let _ = l.close_value() }
+        l.state.quote = l.state.pending
+        l.state.pending = Quote {}
+        return
+    }
+    for i in 0..l.state.depth.to_u64() {
+        if l.state.strings[i].is_multiline { continue }
+        while l.state.depth.to_u64() > i { let _ = l.close_value() }
+        l.state.quote = Quote {}
+        return
+    }
+    if !l.state.quote.is_multiline { l.state.quote = Quote {} }
+}
+
+priv fn CodeLexer.token(mut l: CodeLexer, s: [u8]) -> HighlightRole {
+    if l.state.comments > 0 { return l.block_comment(s) }
+    if l.state.quote.mark != 0 { return l.string(s) }
+    let b = s[l.at]
+    if is_blank(b) {
+        l.at = skip_blank(s, l.at)
+        return .Plain
+    }
+    let after = l.state.after
+    l.state.after = .Nothing
+    match comment_at(l.grammar.comments, s, l.at) {
+        .None => {}
+        .Line => {
+            l.at = s.len()
+            return .Comment
+        }
+        .Block => return l.block_comment(s)
+    }
+    // After a value a `%` is a sign, not Ruby's `%w[…]`.
+    if (b != '%' || !l.ends_value) && quote_at(l.grammar.quotes, s, l.at) is .Some(opened) {
+        if l.language == .Json && is_key(s, l.at + 1) {
+            l.at = end_of_string(s, l.at + 1)
+            return .Property
+        }
+        l.at += opened.0
+        l.state.quote = opened.1
+        // The marks and the text after them are one stretch.
+        return if l.at < s.len() { l.string_start(s) } else { opened.1.role }
+    }
+    if heredoc_at(l.grammar.heredoc, s, l.at) is .Some(heredoc) {
+        l.at = heredoc.end
+        l.state.pending = heredoc.quote
+        l.state.ending = heredoc.ending
+        return .String
+    }
+    if b == '/' && (l.language == .Ruby || l.language.is_script()) && !l.ends_value && !l.divides {
+        if l.expression(s) { return .String }
+        l.divides = true
+    }
+    if b == '<' && l.language is .Jsx | .Tsx && l.opens_tag(s) {
+        l.at += 1 + count_of(s, l.at + 1, '/', 1)
+        l.names_tag = true
+        return .Punctuation
+    }
+    if l.sign(s, b, after) is .Some(role) { return role }
+    if std.text.is_ascii_digit(b) {
+        l.number(s)
+        return .Number
+    }
+    if is_name(b) || (b == '`' && l.language is .Swift | .Kotlin | .Scala) { return l.name(s, after) }
+    l.at += 1
+    if is_operator(b) {
+        while is_operator(byte_at(s, l.at)) && comment_at(l.grammar.comments, s, l.at) == .None { l.at += 1 }
+        return .Operator
+    }
+    if b == '.' {
+        // A range such as 0..<4 is an operator. One dot leads to a member.
+        if byte_at(s, l.at) == '.' {
+            while byte_at(s, l.at) == '.' || byte_at(s, l.at) == '<' { l.at += 1 }
+            return .Operator
+        }
+        // Ruby's `def self.name` declares a name after a dot.
+        l.state.after = if after == .Function { .Function } else { .Dot }
+        return .Punctuation
+    }
+    if b == '\\' { return .Plain }
+    l.bracket(b)
+}
+/// The names that begin with a sign: directives, attributes, variables and Ruby's symbols.
+priv fn CodeLexer.sign(mut l: CodeLexer, s: [u8], b: u8, after: After) -> Option<HighlightRole> {
+    let start = l.at
+    match b {
+        '@' if l.language == .Php => {
+            l.at = start + 1
+            .Some(.Operator)
+        }
+        '#' | '@' => {
+            let end = skip_name(s, start + count_of(s, start, b, s.len()))
+            l.at = end
+            let word = s[start..end]
+            if std.bytes.eq(word, b"#available") { return .Some(.Plain) }
+            if b == '#' { return .Some(if l.language == .Php { .Attribute } else { .Keyword }) }
+            // Zig's `@import(…)` is built in.
+            .Some(if l.language == .Ruby { .Variable } else if l.language == .Zig { .Call } else { .Attribute })
+        }
+        '$' => {
+            l.at = skip_name(s, start + 1)
+            .Some(if l.language is .Php | .Ruby | .GraphQl { .Variable } else { .Plain })
+        }
+        ':' if l.language == .Ruby && is_name(byte_at(s, start + 1)) && !std.text.is_ascii_digit(s[start + 1])
+            && !l.ends_value => {
+            l.at = skip_name(s, start + 1)
+            .Some(.Constant)
+        }
+        '-' | '?' | ':' if l.language == .Php => {
+            // `->`, `?->` and `::` lead to a member.
+            let from = if b == '?' { start + 1 } else { start }
+            let next = byte_at(s, from + 1)
+            let leads = if b == ':' { next == ':' } else { byte_at(s, from) == '-' && next == '>' }
+            if !leads { return .None }
+            l.at = from + 2
+            l.state.after = .Dot
+            .Some(.Punctuation)
+        }
+        _ => .None
+    }
+}
+/// Whether a tag starts here, and not a comparison or a list of types.
+priv fn CodeLexer.opens_tag(l: CodeLexer, s: [u8]) -> bool {
+    let next = byte_at(s, l.at + 1)
+    if next == '/' { return true }
+    if next != '>' && (!is_name(next) || std.text.is_ascii_digit(next)) { return false }
+    !l.ends_value || is_blank(s[l.at - 1]) || s[l.at - 1] == '}'
+}
+/// Reads a regular expression that ends on its line.
+priv fn CodeLexer.expression(mut l: CodeLexer, s: [u8]) -> bool {
+    let at = l.at + 1
+    if at >= s.len() || is_blank(s[at]) || s[at] == '=' { return false }
+    // A slash in `[…]` doesn't end it.
+    let in_set = false
+    while at < s.len() && (s[at] != '/' || in_set) {
+        if s[at] == '[' { in_set = true }
+        if s[at] == ']' { in_set = false }
+        at += if s[at] == '\\' { 2 } else { 1 }
+    }
+    if at >= s.len() { return false }
+    l.at = skip_name(s, at + 1)
+    true
+}
+priv fn is_operator(b: u8) -> bool {
+    match b {
+        '=' | '+' | '-' | '*' | '/' | '%' | '<' | '>' | '!' | '&' | '|' | '^' | '~' | '?' => true
+        _ => false
+    }
+}
+/// Punctuation. The bracket that ends a value returns to the string around it.
+priv fn CodeLexer.bracket(mut l: CodeLexer, b: u8) -> HighlightRole {
+    if l.state.depth == 0 { return .Punctuation }
+    let last = l.state.depth.to_u64() - 1
+    let open = l.state.brackets[last]
+    let (opening, closing) = l.state.strings[last].values.brackets()
+    if b == opening && open < std.u16.MAX { l.state.brackets[last] = open + 1 }
+    if b != closing { return .Punctuation }
+    if open > 1 {
+        l.state.brackets[last] = open - 1
+        return .Punctuation
+    }
+    l.state.quote = l.close_value()
+    // Xcode shows `\(` and `)` as a part of the string.
+    if closing == ')' { .String } else { .Punctuation }
+}
+/// Forgets the innermost value, and returns the string around it.
+priv fn CodeLexer.close_value(mut l: CodeLexer) -> Quote {
+    let last = l.state.depth.to_u64() - 1
+    let quote = l.state.strings[last]
+    // Equal states have to be equal in every byte.
+    l.state.strings[last] = Quote {}
+    l.state.brackets[last] = 0
+    l.state.depth = last.to_u8()
+    quote
+}
+
+priv fn CodeLexer.block_comment(mut l: CodeLexer, s: [u8]) -> HighlightRole {
+    if l.language == .Ruby {
+        l.at = s.len()
+        return .Comment
+    }
+    let nests = l.grammar.comments == .NestedSlashes
+    while l.at < s.len() {
+        let next = byte_at(s, l.at + 1)
+        if s[l.at] == '/' && next == '*' && (nests || l.state.comments == 0) {
+            if l.state.comments < std.u16.MAX { l.state.comments += 1 }
+            l.at += 2
+        } else if s[l.at] == '*' && next == '/' {
+            l.state.comments -= 1
+            l.at += 2
+            if l.state.comments == 0 { break }
+        } else {
+            l.at += 1
+        }
+    }
+    .Comment
+}
+
+/// The first stretch after the opening marks. An escape or a value there is a stretch of its own.
+priv fn CodeLexer.string_start(mut l: CodeLexer, s: [u8]) -> HighlightRole {
+    let quote = l.state.quote
+    if quote.escape_end(s, l.at).is_some() || quote.value_at(s, l.at).is_some() { return quote.role }
+    l.string(s)
+}
+/// Reads up to the closing marks, the next escape or the next value.
+priv fn CodeLexer.string(mut l: CodeLexer, s: [u8]) -> HighlightRole {
+    let quote = l.state.quote
+    let start = l.at
+    while l.at < s.len() {
+        if !quote.stops_at(s[l.at]) {
+            l.at += 1
+            continue
+        }
+        // Two marks in a row can stand for one, so escapes come first.
+        if quote.escape_end(s, l.at) is .Some(end) {
+            if l.at > start { return quote.role }
+            l.at = end
+            return .Escape
+        }
+        if quote.close_end(s, l.at) is .Some(end) {
+            l.at = end
+            l.state.quote = Quote {}
+            return quote.role
+        }
+        let depth = l.state.depth.to_u64()
+        if depth < MAX_NESTING && quote.value_at(s, l.at) is .Some(end) {
+            let is_quiet = quote.values == .SlashParenthesis
+            if !is_quiet && l.at > start { return quote.role }
+            l.at = end
+            l.state.strings[depth] = quote
+            l.state.brackets[depth] = 1
+            l.state.depth += 1
+            l.state.quote = Quote {}
+            return if is_quiet { quote.role } else { .Punctuation }
+        }
+        l.at += 1
+    }
+    quote.role
+}
+
+priv fn CodeLexer.number(mut l: CodeLexer, s: [u8]) {
+    while l.at < s.len() {
+        let b = s[l.at]
+        let exponent = (b == '+' || b == '-') && (s[l.at - 1] == 'e' || s[l.at - 1] == 'E')
+        if !is_name(b) && !exponent && !(b == '.' && std.text.is_ascii_digit(byte_at(s, l.at + 1))) { return }
+        l.at += 1
+    }
+}
+
+priv fn CodeLexer.name(mut l: CodeLexer, s: [u8], after: After) -> HighlightRole {
+    if l.names_tag {
+        l.names_tag = false
+        // `<Menu.Item>`
+        while is_name(byte_at(s, l.at)) || byte_at(s, l.at) is '-' | '.' { l.at += 1 }
+        return .Tag
+    }
+    let quoted = s[l.at] == '`'
+    let start = if quoted { l.at + 1 } else { l.at }
+    l.at = skip_name(s, start)
+    let word = s[start..l.at]
+    if quoted && byte_at(s, l.at) == '`' { l.at += 1 }
+    let next = byte_at(s, l.at)
+    // Ruby's `empty?` and `save!`.
+    if l.language == .Ruby && (next == '?' || next == '!') && byte_at(s, l.at + 1) != '=' { l.at += 1 }
+    let calls = next == '('
+    if l.language is .Jsx | .Tsx && after == .Nothing && next == '=' && byte_at(s, l.at + 1) is '"' | '{' {
+        return .Attribute
+    }
+    if after == .Dot { return if calls || next == '{' { .Call } else { .Property } }
+    if !quoted && l.grammar.keywords.has(word) {
+        // `self` in `def self.name` keeps waiting for the name.
+        if declares_function(word) || (after == .Function && next == '.') { l.state.after = .Function }
+        return .Keyword
+    }
+    if after == .Function { return .Call }
+    if l.grammar.constants.has(word) { return .Constant }
+    if l.grammar.types.has(word) { return .Type }
+    // The start of a call looks alike, whether it names a type or not.
+    if calls { return .Call }
+    // Ruby's `name: value`, and the fields of a schema.
+    let labels = next == ':' && byte_at(s, l.at + 1) != ':'
+    if labels && (l.language is .Ruby | .GraphQl || (l.language.is_script() && !l.ends_value)) { return .Property }
+    if !word.is_empty() && std.text.is_ascii_upper(word[0]) { .Type } else { .Plain }
+}
+priv fn declares_function(word: [u8]) -> bool {
+    std.bytes.eq(word, b"func") || std.bytes.eq(word, b"def") || std.bytes.eq(word, b"function")
+        || std.bytes.eq(word, b"fn") || std.bytes.eq(word, b"rpc") || std.bytes.eq(word, b"fun")
+}

@@ -1,0 +1,156 @@
+/// From the tree of a pattern to the steps that look for it.
+namespace tools.regex
+
+@derive(Copy) enum Instruction {
+    /// This very byte.
+    Byte(u8)
+    /// A character of a set.
+    Char(u64)
+    /// Characters of a set, as many as there are or as few as it takes.
+    Repeat { set: u64, min: u64, max: u64, is_greedy: bool }
+    /// Goes on at `one`, and at `other` when that leads nowhere.
+    Split { one: u64, other: u64 }
+    Jump(u64)
+    /// Keeps the place in a slot.
+    Save(u64)
+    /// Only goes on when the place isn't the one in a slot, so that a loop around nothing ends.
+    RequireProgress(u64)
+    Assertion(Assertion)
+    /// The steps until `after` have to lead to `Found` or not, `back` characters before here.
+    Lookaround { holds: bool, back: u64, after: u64 }
+    Found
+}
+struct Compiler { ops: Vec<Instruction>, slots: u64 }
+
+fn Compiler.compile(mut w: Compiler, tree: Node, sets: Vec<CharSet>) {
+    match tree {
+        .Set(n) => w.ops.push(single_byte(sets[n]) ?? .Char(n))
+        .Assertion(e) => w.ops.push(.Assertion(e))
+        .Sequence(all) => { for one in all { w.compile(one, sets) } }
+        .Group { what, n } => {
+            w.ops.push(.Save(n * 2))
+            w.compile(what, sets)
+            w.ops.push(.Save(n * 2 + 1))
+        }
+        .Alternatives(all) => {
+            let ends: Vec<u64> = []
+            for i in 0..all.len() {
+                let split = w.ops.len()
+                let is_last = i + 1 == all.len()
+                if !is_last { w.ops.push(.Found) }
+                w.compile(all[i], sets)
+                if !is_last {
+                    ends.push(w.ops.len())
+                    w.ops.push(.Found)
+                    w.ops[split] = .Split { one: split + 1, other: w.ops.len() }
+                }
+            }
+            for at in ends { w.ops[at] = .Jump(w.ops.len()) }
+        }
+        .Lookaround { what, is_ahead, holds } => {
+            let at = w.ops.len()
+            w.ops.push(.Found)
+            w.compile(what, sets)
+            w.ops.push(.Found)
+            // Like Python's, a look behind has to know how far.
+            let back: u64 = if is_ahead { 0 } else { fixed_width(what) ?? NO_INDEX }
+            assert back != NO_INDEX
+            w.ops[at] = .Lookaround { holds, back, after: w.ops.len() }
+        }
+        .Repeat { what, min, max, is_greedy } => {
+            if what is .Set(set) { w.ops.push(.Repeat { set, min, max, is_greedy }); return }
+            for _ in 0..min { w.compile(what, sets) }
+            if max == NO_INDEX {
+                let split = w.ops.len()
+                let slot = w.slots
+                w.slots += 1
+                w.ops.push(.Found)
+                w.ops.push(.Save(slot))
+                w.compile(what, sets)
+                w.ops.push(.RequireProgress(slot))
+                w.ops.push(.Jump(split))
+                w.ops[split] = new_split(split + 1, w.ops.len(), is_greedy)
+                return
+            }
+            let splits: Vec<u64> = []
+            for _ in min..max {
+                splits.push(w.ops.len())
+                w.ops.push(.Found)
+                w.compile(what, sets)
+            }
+            for at in splits { w.ops[at] = new_split(at + 1, w.ops.len(), is_greedy) }
+        }
+    }
+}
+priv fn new_split(inside: u64, after: u64, is_greedy: bool) -> Instruction {
+    if is_greedy { .Split { one: inside, other: after } } else { .Split { one: after, other: inside } }
+}
+/// The step for a set of a single byte.
+priv fn single_byte(s: CharSet) -> Option<Instruction> {
+    if s.may_have_non_ascii() { return .None }
+    let only: Option<Instruction> = .None
+    for c in 0u8..128 {
+        if s.has_ascii(c) {
+            if only is .Some(_) { return .None }
+            only = .Some(.Byte(c))
+        }
+    }
+    only
+}
+/// How many characters it takes, when that is always the same.
+priv fn fixed_width(tree: Node) -> Option<u64> {
+    match tree {
+        .Set(_) => .Some(1)
+        .Assertion(_) | .Lookaround { .. } => .Some(0)
+        .Group { what, .. } => fixed_width(what)
+        .Repeat { what, min, max, .. } => {
+            if min != max { return .None }
+            .Some((fixed_width(what) ?? return .None) * min)
+        }
+        .Sequence(all) => {
+            let sum: u64 = 0
+            for one in all { sum += fixed_width(one) ?? return .None }
+            .Some(sum)
+        }
+        .Alternatives(all) => {
+            let first = fixed_width(all[0])
+            for one in all { if fixed_width(one) != first { return .None } }
+            first
+        }
+    }
+}
+/// Marks the bytes that it can begin with, and says whether it can also be empty.
+fn first_bytes(tree: Node, sets: Vec<CharSet>, mut first: Vec<bool>) -> bool {
+    match tree {
+        .Set(n) => {
+            for c in 0u8..128 { if sets[n].has_ascii(c) { first[c.to_u64()] = true } }
+            if sets[n].may_have_non_ascii() { for c in 128..256 { first[c] = true } }
+            false
+        }
+        .Assertion(_) | .Lookaround { .. } => true
+        .Group { what, .. } => first_bytes(what, sets, mut first)
+        .Repeat { what, min, .. } => first_bytes(what, sets, mut first) || min == 0
+        .Sequence(all) => {
+            all.all({ one => first_bytes(one, sets, mut first) })
+        }
+        .Alternatives(all) => {
+            let is_empty = false
+            for one in all { if first_bytes(one, sets, mut first) { is_empty = true } }
+            is_empty
+        }
+    }
+}
+/// The bytes that every match begins with.
+fn literal_prefix(ops: Vec<Instruction>) -> str {
+    let out = ""
+    for op in ops {
+        match op {
+            .Byte(b) => { if b < 128 { out.push_byte(b) } }
+            .Save(_) | .Assertion(_) => {}
+            .Char(_) | .Repeat {
+                ..
+            } | .Split { .. } | .Jump(_) | .RequireProgress(_) | .Lookaround { .. } | .Found => break
+        }
+    }
+    out
+}

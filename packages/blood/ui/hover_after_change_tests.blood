@@ -1,0 +1,37 @@
+/// What is under a pointer that rests is looked up again once the content under it changed.
+namespace ui.hover_after_change_tests
+
+@derive(Copy, Eq) struct Page { page: u8 = 0 }
+@derive(Copy, Eq) enum Msg { Go(u8), Click }
+impl ui.App<Msg> for Page {
+    fn draw(s: Self, mut v: ui.View<Msg>) {
+        v.col("root", ui.Box { w: .Fixed(300.0), h: .Fixed(400.0) }) { mut v =>
+            // Each page has a bar of its own at the top, and nothing to click under it.
+            v.rect(if s.page == 0 { "first bar" } else { "second bar" }, ui.Box { h: .Fixed(40.0) })
+            v.on_click(.Click)
+            v.spacer("rest", .Fill, .Fill)
+        }
+    }
+    fn on(mut s: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        if msg is .Go(page) { s.page = page }
+    }
+}
+
+test "a pointer that rests is on the next page's control in the frame after the page changed, and then on nothing" {
+    let s = Page {}
+    let w = ui.Scene.headless<Msg>(300.0, 400.0)
+    let shell = ui.FakeShell {}
+    let _ = w.show(mut s, mut shell, ui.OutlineText {})
+    w.input(mut s, .Move { x: 100.0, y: 10.0 })
+    let _ = w.show(mut s, mut shell, ui.OutlineText {})
+    assert w.hovered() == ui.key("root").child("first bar")
+    ui.dispatch(mut w, mut s, Msg.Go(1))
+    let _ = w.show(mut s, mut shell, ui.OutlineText {})
+    w.input(mut s, .Tick { now_ns: w.now_ns + 16_000_000 })
+    let _ = w.show(mut s, mut shell, ui.OutlineText {})
+    assert w.hovered() == ui.key("root").child("second bar")
+    // Onto a place without a control: the window hears that it left the bar.
+    w.input(mut s, .Move { x: 100.0, y: 300.0 })
+    let _ = w.show(mut s, mut shell, ui.OutlineText {})
+    assert w.hovered().is_none()
+}

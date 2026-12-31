@@ -1,0 +1,56 @@
+/// The list beside the page: a row for a new chat, then each machine with its workspaces.
+namespace client.sidebar
+
+pub enum Msg { List(kit.navigation.Msg) }
+/// As a click on its row.
+pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg {
+    .List(.Press(Selection.Workspace(id.clone()).row_id()))
+}
+pub enum Out { NewChat, Open(client.workspaces.WorkspaceId) }
+
+/// What is open in the window, which the list shows selected.
+@derive(Eq, Show) pub enum Selection { NewChat, Workspace(client.workspaces.WorkspaceId) }
+
+pub struct State {
+    priv list: kit.navigation.State
+    /// The machines whose workspaces are folded away.
+    priv folded: Vec<client.workspaces.MachineId> = []
+}
+pub fn State.new() -> State {
+    State { list: kit.navigation.State.new("Workspaces", kit.navigation.Options { top: kit.TOOLBAR_HEIGHT }) }
+}
+/// Shows what is known now. `now` is the time of the frame, for the rows that move.
+pub fn State.show(mut s: State, known: client.workspaces.Snapshot, selection: Selection, now: u64) {
+    let selected = selection.row_id()
+    s.list.apply(s.rows(known), .Some(selected.clone()), .Some(selected), now)
+}
+pub fn State.on(
+    mut s: State, move m: Msg, known: client.workspaces.Snapshot, selection: Selection, mut cmds: ui.Cmds<Msg>
+) -> Option<Out> {
+    let .List(m) = move m
+    let event = cmds.scope({ (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut c =>
+        s.list.on(move m, mut c)
+    }
+    match move event {
+        .Some(.Selected { id, .. }) => return Selection.of_row(id).map({ move one => match move one {
+            .NewChat => Out.NewChat, .Workspace(id) => Out.Open(id)
+        } })
+        .Some(.Toggled(id)) => {
+            let machine = client.workspaces.MachineId { text: id[MACHINE_PREFIX.len()..].clone() }
+            if s.folded.contains(machine) { s.folded.retain { one => one != machine } } else { s.folded.push(machine) }
+            s.show(known, selection, cmds.now())
+        }
+        _ => {}
+    }
+    .None
+}
+/// The pane, `w` by `h`.
+pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Msg>) {
+    let p = page.on_pane()
+    v.stack("all", ui.Box { h: .Fill }) { mut v =>
+        v.scope("list", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
+            s.list.draw(p, mut v, w, h)
+        }
+        kit.scroll.pane_edge_effect(mut v, "edge", kit.TOOLBAR_HEIGHT, s.list.offset(v.now_ns), p, false)
+    }
+}

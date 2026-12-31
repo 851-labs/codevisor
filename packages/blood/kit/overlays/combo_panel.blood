@@ -1,0 +1,327 @@
+/// A searchable list of values: a field and the options that match. The keyboard stays in the field.
+/// Up and Down move the highlight, Return chooses it. `kit.combo_box` opens one as a menu; it can also
+/// be part of a page.
+///
+/// ```blood
+/// let look = kit.ComboPanel { prompt: "Search branches…" }
+/// kit.combo_panel(mut v, "branches", s.panel, list, look, size, p) { move m => .Panel(move m) }
+/// // and in `on`, where `list` is the same `ComboMenu`:
+/// .Panel(m) => if s.panel.on(move m, list, mut cmds) is .Some(pick) { s.branch = pick.id }
+/// ```
+namespace kit
+
+/// What a menu offers. An option with a page of the same id opens that page in its place. With `checked` several can be
+/// checked, and the menu stays open for the next one.
+pub struct ComboMenu {
+    pub options: Vec<ComboOption>, pub selected: str = "", pub pages: Vec<ComboPage> = []
+    pub checked: Option<Vec<str>> = .None
+}
+
+/// A second level. Choosing there keeps the menu open, so a page can hold several switches.
+/// Close it with `ComboBox.dismiss`. `help` is for VoiceOver.
+pub struct ComboPage { pub id: str, pub title: str, pub options: Vec<ComboOption>, pub help: str = "" }
+
+/// What was chosen, and on which page.
+@derive(Eq, Show) pub struct ComboChoice { pub id: str, pub page: str = "" }
+
+/// What is done in the list.
+pub enum ComboPanelMsg {
+    Query { text: str, list: ui.Id }
+    Move { by: i32, list: ui.Id }
+    /// The pointer moved onto an option.
+    Hover(str)
+    Choose
+    Pick(str)
+    /// Escape. It clears the search of a panel in a page.
+    Escape
+}
+
+/// The search, the highlight and the page.
+pub struct ComboPanelState {
+    priv query: str = ""
+    priv page: str = ""
+    /// The option the highlight was put on, while the menu was `options_hash`. Without one it is on the
+    /// selected option, or on the first of a search.
+    priv highlighted: Option<str> = .None
+    priv options_hash: u64 = 0
+}
+/// For a panel in a page. A `ComboBox` has one already.
+pub fn ComboPanelState.new() -> ComboPanelState { ComboPanelState {} }
+/// One with a search already in its field.
+pub fn ComboPanelState.with_query(query: str) -> ComboPanelState { ComboPanelState { query: query.clone() } }
+
+/// A longer list than `max_rows`, with its headings, scrolls.
+pub struct ComboPanel { pub prompt: str, pub max_w: f32 = 300.0, pub max_rows: u64 = MAX_COMBO_ROWS }
+
+const MAX_COMBO_ROWS: u64 = 10
+
+fn ComboMenu.options_on(m: ComboMenu, page: str) -> view Vec<ComboOption> from { m } {
+    for i in 0..m.pages.len() { if m.pages[i].id == page { return m.pages[i].options } }
+    m.options
+}
+fn ComboMenu.has_option(m: ComboMenu, id: str) -> bool { m.options.any { o => o.id == id } }
+fn ComboMenu.has_page(m: ComboMenu, id: str) -> bool { m.pages.any { g => g.id == id } }
+/// What VoiceOver calls the list: a page by its title.
+priv fn ComboMenu.page_name(m: ComboMenu, page: str) -> str {
+    for g in m.pages { if g.id == page { return g.title.clone() } }
+    "Options"
+}
+priv fn ComboMenu.page_help(m: ComboMenu, page: str) -> str {
+    for g in m.pages { if g.id == page { return g.help.clone() } }
+    ""
+}
+/// The checked option. A page has none.
+priv fn ComboMenu.selected_on(m: ComboMenu, page: str) -> str { if page.is_empty() { m.selected.clone() } else { "" } }
+
+/// Whether `id` has a check on this page.
+priv fn ComboMenu.is_checked(m: ComboMenu, page: str, id: str) -> bool {
+    if id.is_empty() || !page.is_empty() { return false }
+    if m.checked is .Some(all) { all.contains(id) } else { id == m.selected }
+}
+
+/// Tells one set of options from another.
+priv fn hash_options(options: Vec<ComboOption>, selected: str) -> u64 {
+    let stamp = selected.hash()
+    for o in options {
+        for part in [o.id.hash(), o.title.hash(), o.detail.hash(), o.section.hash()] {
+            stamp = std.hash.mix64(stamp ^ part)
+        }
+    }
+    stamp
+}
+
+/// The place of the highlight among `found`.
+priv fn ComboPanelState.highlighted_index(
+    s: ComboPanelState, options: Vec<ComboOption>, selected: str, found: [u64]
+) -> u64 {
+    let plain_list = std.text.trim(s.query).is_empty()
+    // New options or a new choice start again from the choice, but a search keeps its place.
+    let kept = !plain_list || s.options_hash == hash_options(options, selected)
+    let wanted: view str = if kept && s.highlighted is .Some(id) { id } else if plain_list {
+        selected
+    } else { return 0 }
+    found.find_index({ i => options[i].id == wanted }) ?? 0
+}
+
+/// The key of an option's row, for `Cmds.scroll`.
+priv fn option_key(id: str) -> str { "option:$id" }
+
+/// What the message chose, if it chose something. Give it the menu that was drawn.
+pub fn ComboPanelState.on<Msg>(
+    mut s: ComboPanelState, move m: ComboPanelMsg, menu: ComboMenu, mut c: ui.Cmds<Msg>
+) -> Option<ComboChoice> {
+    let options = menu.options_on(s.page)
+    let selected = menu.selected_on(s.page)
+    let found = matching_options(options, s.query)
+    match move m {
+        .Query { text, list } => {
+            if text == s.query { return .None }
+            s.query = move text
+            s.highlighted = .None
+            let now = matching_options(options, s.query)
+            // Return takes this one, or nothing if it goes before that.
+            if !now.is_empty() && !std.text.trim(s.query).is_empty() {
+                s.highlighted = .Some(options[now[0]].id.clone())
+            }
+            s.scroll_to_row(options, now[..], s.highlighted_index(options, selected, now[..]), list, mut c)
+        }
+        .Move { by, list } => {
+            if found.is_empty() { return .None }
+            let to = wrap_index(s.highlighted_index(options, selected, found[..]), by, found.len())
+            s.highlighted = .Some(options[found[to]].id.clone())
+            s.options_hash = hash_options(options, selected)
+            s.scroll_to_row(options, found[..], to, list, mut c)
+        }
+        .Hover(id) => { s.highlighted = .Some(move id); s.options_hash = hash_options(options, selected) }
+        .Choose => {
+            if s.highlighted is .Some(id) && !found.any({ i => options[i].id == id }) {
+                // It went away under the highlight. Return doesn't choose the one that took its place.
+                s.highlighted = .None
+                return .None
+            }
+            if !found.is_empty() {
+                return .Some(ComboChoice {
+                    id: options[
+                        found[s.highlighted_index(options, selected, found[..])]
+                    ].id.clone(), page: s.page.clone()
+                })
+            }
+        }
+        .Pick(id) => {
+            if options.any({ o => o.id == id }) { return .Some(ComboChoice { id: move id, page: s.page.clone() }) }
+        }
+        .Escape => { s.query = ""; s.highlighted = .None }
+    }
+    .None
+}
+
+/// Scrolls to the selected option of a list that has just opened.
+pub fn ComboPanelState.scroll_to_selected<Msg>(s: ComboPanelState, menu: ComboMenu, list: ui.Id, mut c: ui.Cmds<Msg>) {
+    let options = menu.options_on(s.page)
+    let found = matching_options(options, s.query)
+    s.scroll_to_row(options, found[..], s.highlighted_index(options, menu.selected_on(s.page), found[..]), list, mut c)
+}
+
+/// Scrolls just enough to show row `i`, and the heading above the first one.
+priv fn ComboPanelState.scroll_to_row<Msg>(
+    s: ComboPanelState, options: Vec<ComboOption>, found: [u64], i: u64, list: ui.Id, mut c: ui.Cmds<Msg>
+) {
+    if i == 0 {
+        c.scroll(list, .Start, false)
+    } else if i < found.len() {
+        c.scroll(list.child("rows").child(option_key(options[found[i]].id)), .Reveal, false)
+    }
+}
+
+/// The size for all of its options, so that a search never moves the field.
+pub fn combo_panel_size<Msg>(
+    mut v: ui.View<Msg>, options: Vec<ComboOption>, o: ComboPanel, m: Metrics
+) -> ui.Size {
+    let normal = m.font(.Body)
+    let small = m.font(.Subheadline)
+    let margins = 2.0 * MENU_ROW_INSET
+    let w = std.num.max(194.0, std.f32.ceil(v.measure_text(o.prompt, normal)) + 58.0)
+    let rows = options.len()
+    let lines: f32 = 0.0
+    let section: view str = ""
+    for x in options {
+        if x.section != section && !x.section.is_empty() {
+            if rows > options.len() { lines += HEADING_LINE_SPACE }
+            rows += 1
+            w = std.num.max(w, margins + 8.0 + std.f32.ceil(v.measure_text(x.section, small)))
+        }
+        section = x.section
+        if w >= o.max_w { continue }
+        let icon: f32 = if x.symbol.is_none() { 0.0 } else { MENU_SYMBOL_SPACE }
+        let detail = if x.detail.is_empty() { 0.0 } else { std.f32.ceil(v.measure_text(x.detail, small)) + 11.0 }
+        let title = std.f32.ceil(v.measure_text(x.title, normal)) + 4.0
+        w = std.num.max(w, margins + icon + title + detail + MENU_CHECK_SPACE)
+    }
+    let n = std.num.max(1, std.num.min(o.max_rows, rows))
+    if n < rows { lines = 0.0 }
+    ui.Size {
+        w: std.num.min(o.max_w, w), h: MENU_HEADER_HEIGHT + n.to_f32() * m.menu_row_height + lines + MENU_INSET
+    }
+}
+
+/// The options and the headings over them.
+priv fn count_rows(options: Vec<ComboOption>, found: [u64]) -> u64 {
+    let n = found.len()
+    let section: view str = ""
+    for i in found {
+        if options[i].section != section && !options[i].section.is_empty() { n += 1 }
+        section = options[i].section
+    }
+    n
+}
+
+/// `size` cut to whole rows for the room there is. Nothing if not even one fits.
+@budget(max_heap_allocs: 0)
+fn fit_combo_panel(size: ui.Size, room: ui.Size, m: Metrics) -> ui.Size {
+    let fixed = MENU_HEADER_HEIGHT + MENU_INSET
+    let rows = std.f32.floor((room.h - fixed) / m.menu_row_height)
+    if rows < 1.0 { return ui.Size { w: 0.0, h: 0.0 } }
+    ui.Size { w: std.num.min(size.w, room.w), h: std.num.min(size.h, fixed + rows * m.menu_row_height) }
+}
+
+/// Draws the list on glass of its own, as large as `size`: `kit.combo_panel_size`.
+pub fn combo_panel<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, s: ComboPanelState, menu: ComboMenu, o: ComboPanel, size: ui.Size, p: Palette,
+    send: (move ComboPanelMsg) -> Msg
+) {
+    let look = ui.GlassLook { lift: 0.5, ..p.glass(p.menu_radius()) }
+    v.glass_box(key, look, ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
+        combo_panel_content(mut v, s, menu, o, size.w, size.h, p, send)
+    }
+}
+
+fn combo_panel_content<Msg: std.Clone>(
+    mut v: ui.View<Msg>, s: ComboPanelState, menu: ComboMenu, o: ComboPanel, w: f32, h: f32, p: Palette,
+    send: (move ComboPanelMsg) -> Msg
+) {
+    let options = menu.options_on(s.page)
+    let selected = menu.selected_on(s.page)
+    let found = matching_options(options, s.query)
+    let lit = s.highlighted_index(options, selected, found[..])
+    let all = v.open_stack("menu", ui.Box { h: .Fill })
+    let list = kit.scroll.content_id(v.scope_id().child("list place").child("list"))
+    let under = v.open_col(
+        "list place",
+        ui.Box {
+            h: .Fill, style: v.style(ui.Style { swap_children: true }),
+            pad: ui.Insets { left: 0.0, top: MENU_HEADER_HEIGHT, right: 0.0, bottom: 0.0 }
+        }
+    )
+    if !found.is_empty() {
+        kit.scroll.area(
+            mut v, "list", p, ui.Box { w: .Fixed(w), h: .Fixed(h - MENU_HEADER_HEIGHT) },
+            kit.scroll.ScrollAreaStyle { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: MENU_INSET } }
+        ) { mut v =>
+            v.col("rows", ui.Box { h: .Hug, style: v.style(ui.Style { swap_children: true }) }) { mut v =>
+                let room = ui.Size { w, h: h - MENU_HEADER_HEIGHT - MENU_INSET }
+                combo_rows(mut v, menu, s.page, found[..], lit, room, p, send)
+            }
+            v.describe_role(.List)
+            v.describe_help(menu.page_name(s.page), menu.page_help(s.page))
+        }
+    } else {
+        // Two points over the middle.
+        no_results(mut v, "No results", SPACE_M, SPACE_XS, p)
+    }
+    v.end(move under)
+    let head = v.open_stack(
+        "head", ui.Box { style: v.style(ui.Style { swap_children: true }), w: .Fixed(w), h: .Fixed(MENU_HEADER_HEIGHT) }
+    )
+    combo_head(mut v, s.query, o, w, list, p, send)
+    v.end(move head)
+    v.end(move all)
+}
+
+priv fn combo_head<Msg: std.Clone>(
+    mut v: ui.View<Msg>, query: str, o: ComboPanel, w: f32, list: ui.Id, p: Palette, send: (move ComboPanelMsg) -> Msg
+) {
+    let spec = menu_search_field(mut v, query, w, p)
+    v.field("field", o.prompt, query, spec) { move text => send(.Query { text: move text, list }) }
+    menu_key_bindings(
+        mut v, o.prompt, send(.Move { by: -1, list }), send(.Move { by: 1, list }), send(.Choose), send(.Escape)
+    )
+    if !query.is_empty() { menu_clear_button(mut v, p, send(.Query { text: "", list })) }
+}
+
+priv fn combo_rows<Msg: std.Clone>(
+    mut v: ui.View<Msg>, menu: ComboMenu, page: str, found: [u64], lit: u64, room: ui.Size, p: Palette,
+    send: (move ComboPanelMsg) -> Msg
+) {
+    let options = menu.options_on(page)
+    // A search can leave room under the last row. Then it doesn't touch the glass.
+    let full = count_rows(options, found).to_f32() * p.metrics.menu_row_height >= room.h
+    let section = ""
+    for i in 0..found.len() {
+        let x = options[found[i]]
+        if x.section != section && !x.section.is_empty() {
+            let extra = if i > 0 { HEADING_LINE_SPACE } else { 0.0 }
+            menu_row(
+                mut v, "heading:${x.id}", MenuRow {
+                    title: x.section.clone(), is_heading: true, has_line: i > 0, h: p.metrics.menu_row_height + extra
+                }, room.w, false,
+                p, send(.Choose), send(.Choose)
+            )
+        }
+        section = x.section.clone()
+        let checked = menu.is_checked(page, x.id)
+        let spoken = x.title.clone()
+        if !x.detail.is_empty() { spoken.push(", ${x.detail}") }
+        if checked { spoken.push(", Current value") }
+        let row = MenuRow {
+            title: x.title.clone(), symbol: x.symbol.clone(), symbol_color: x.symbol_color, has_strong_symbol: true
+            detail: x.detail.clone()
+            is_checked: checked, truncates_middle: true, accessibility_label: spoken, position: .Some(
+                (i + 1, found.len())
+            ), h: p.metrics.menu_row_height
+            is_last: full && i + 1 == found.len()
+        }
+        menu_row(
+            mut v, option_key(x.id), row, room.w, i == lit, p, send(.Hover(x.id.clone())), send(.Pick(x.id.clone()))
+        )
+    }
+}

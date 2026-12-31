@@ -1,0 +1,76 @@
+/// Follows Miso and Blood in the packages that packages/blood/upstream.json names: ./b upstream
+///
+/// A copy of a package differs from upstream in two ways: its paths say packages/blood where upstream says pkg, and we
+/// change some of it. The first is done again for each version here, so only what we changed can be in the way of a
+/// merge. packages/blood/docs/ENGINE.md has the procedure.
+namespace tools.upstream
+
+priv const HELP: str = """
+  ./b upstream status                    what we changed since the version that we follow
+  ./b upstream merge miso COMMIT         which files a newer Miso would change, and where it is in the way of ours
+  ./b upstream merge blood TAG           the same for a release of Blood, for ui and abi
+  ./b upstream add PACKAGE               takes one more package from Miso, at the version that we follow
+
+merge writes nothing without --write. With it, conflicts stand in the files as diff3 marks them.
+"""
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let words = tools.common.args()
+        let does_write = words.contains("--write")
+        let given = [w.clone() for w in words if w != "--write"]
+        let task: Task = match given.len() {
+            1 if given[0] == "status" => .Status
+            2 if given[0] == "add" => .Add(given[1].clone())
+            3 if given[0] == "merge" && given[1] == "miso" => .Merge(.Miso, given[2].clone(), does_write)
+            3 if given[0] == "merge" && given[1] == "blood" => .Merge(.Blood, given[2].clone(), does_write)
+            _ => {
+                std.sys.Stdio.eprintln(HELP)
+                return if words.contains("--help") { 0 } else { 2 }
+            }
+        }
+        let temp = std.r#test.TempDir.with_prefix("upstream") catch { e => return tools.common.print_error("$e") }
+        let result = try run(task, tools.common.root(), temp.path())
+        // What stays of it is in a folder that the system clears.
+        let _ = try temp.close()
+        if result is .Err(e) { return tools.common.print_error("upstream: ${e.reason}") }
+        0
+    }
+}
+enum Task { Status, Add(str), Merge(Origin, str, bool) }
+
+priv fn run(task: Task, root: str, temp: str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { UpstreamError } {
+    let known = read_versions(root)?
+    match task {
+        .Status => {
+            let source = Source.open(root, .Miso, known)?
+            let theirs = source.export(known.commit, known.packages, "$temp/theirs")?
+            for line in compare_with_ours(root, theirs, known.packages)? { print_line(line)? }
+        }
+        .Add(name) => {
+            if known.packages.contains(name) { fail UpstreamError { reason: "we have $name already" } }
+            let source = Source.open(root, .Miso, known)?
+            let theirs = source.export(known.commit, [name.clone()], "$temp/theirs")?
+            if theirs.paths.is_empty() { fail UpstreamError { reason: "Miso has no package $name" } }
+            for path in theirs.paths { copy("${theirs.folder}/$path", "$root/$path")? }
+            let now = known.clone()
+            now.packages.push(name.clone())
+            now.packages.sort()
+            write_versions(root, now)?
+            print_line("${theirs.paths.len()} files. ./b check says which packages it needs, and THIRD_PARTY_NOTICES.md may need a part")?
+        }
+        .Merge(origin, version, does_write) => {
+            let source = Source.open(root, origin, known)?
+            source.merge(root, temp, version, does_write)?
+            if does_write {
+                let now = known.clone()
+                match origin { .Miso => now.commit = source.commit_of(version)?, .Blood => now.blood = version.clone() }
+                write_versions(root, now)?
+            }
+        }
+    }
+}
+fn print_line(line: str) needs { std.sys.Stdio } fails { UpstreamError } {
+    std.sys.Stdio.write_out("$line\n") catch { e => fail UpstreamError { reason: "$e" } }
+}

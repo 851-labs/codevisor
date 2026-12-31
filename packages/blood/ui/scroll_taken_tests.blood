@@ -1,0 +1,41 @@
+/// A trackpad gesture that ends in a place whose `View.on_input` takes the wheel.
+namespace ui.scroll_taken_tests
+
+@derive(Copy)
+struct App { taken: bool = false }
+
+priv fn draw(s: App, mut v: ui.View<u64>) {
+    let taken = s.taken
+    v.col("root", ui.Box {}) { mut v =>
+        v.scroll("list", ui.Box { w: .Fixed(160.0), h: .Fixed(80.0) }) { mut v =>
+            v.col("tall", ui.Box { w: .Fixed(160.0), h: .Fixed(400.0) }) { mut v =>
+                v.spacer("room", .Fixed(10.0), .Fixed(400.0))
+            }
+            v.on_input { move e =>
+                if taken && e.kind is .Wheel { .. } { .Take } else { .Pass }
+            }
+        }
+    }
+}
+
+priv fn on(mut _s: App, move _msg: u64, move cmds: ui.Cmds<u64>) -> ui.Cmds<u64> { cmds }
+
+priv fn pull(mut w: ui.Scene<u64>, mut app: App, dy: f32, phase: ui.ScrollPhase) {
+    w.input_with(mut app, .Wheel { x: 40.0, y: 40.0, dy, dx: 0.0, phase, precise: true }, draw, on)
+}
+
+test "stretched content comes back when a handler takes the end of the gesture" {
+    let app = App {}
+    let w = ui.Scene.open<u64>(16, 200.0, 120.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(app, mut shell, ui.OutlineText {}, draw)
+    let list = ui.key("root").child("list")
+
+    pull(mut w, mut app, 0.0 - 1.0, .Began)
+    for _ in 0..20 { pull(mut w, mut app, 0.0 - 20.0, .Changed) }
+    assert w.eph.roll_of(list, .Y) is .Held { .. }
+
+    app.taken = true
+    pull(mut w, mut app, 0.0, .Ended)
+    assert !(w.eph.roll_of(list, .Y) is .Held { .. })
+}

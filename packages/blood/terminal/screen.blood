@@ -1,0 +1,470 @@
+/// The screen of a terminal and what the program did to it. `commands.blood` says which sequence does what.
+namespace terminal
+
+/// What the program asked for. The numbers are those of `ESC [ ? … h`.
+@derive(Copy, Eq)
+pub struct Modes {
+    /// 1: arrow keys send `ESC O`.
+    pub app_cursor: bool = false
+    /// 2004: a paste is marked as one.
+    pub bracketed_paste: bool = false
+    /// 1004: the program is told when the terminal gets or loses the keyboard.
+    pub focus: bool = false
+    /// 1007: on the alternate screen the wheel sends arrow keys.
+    pub wheel_keys: bool = true
+    pub mouse: Mouse = .None
+    /// 1006. Without it, positions past column 95 can't be sent.
+    pub mouse_sgr: bool = false
+    /// 5: the whole screen has text and background colors swapped.
+    pub inverse: bool = false
+    /// 25.
+    pub cursor_shown: bool = true
+    /// 7: text goes on in the next row.
+    pub wrap: bool = true
+    /// 6: rows count from the top of the scroll region.
+    pub origin: bool = false
+    /// `ESC [ 4 h`: letters push what is right of them away.
+    pub insert: bool = false
+    /// `ESC [ 20 h`: a line feed goes to the start of the line, and Return sends one.
+    pub line_feed: bool = false
+}
+
+/// What the program wants to get of the mouse.
+@derive(Copy, Eq, Show)
+pub enum Mouse {
+    None
+    /// 9: presses only.
+    Presses
+    /// 1000: presses and releases.
+    Buttons
+    /// 1002: moves with a button down too.
+    Drags
+    /// 1003: every move.
+    Moves
+}
+
+@derive(Copy, Eq, Show)
+pub enum CursorShape { Block, Underline, Bar }
+
+/// What happened that isn't on the screen.
+@derive(Eq, Show)
+pub enum Event {
+    Bell
+    Title(str)
+    /// The folder a shell is in, as it said it: usually `file://host/path`.
+    Folder(str)
+    /// The program wants this on the clipboard. It can't read the clipboard.
+    Copy(str)
+    Notify { title: str, text: str }
+}
+
+@derive(Copy, Eq) enum Charset { Ascii, LineDrawing }
+
+/// What `ESC 7` keeps.
+@derive(Copy)
+struct SavedCursor {
+    at: Point = Point { x: 0, y: 0 }
+    style: Style = Style {}
+    charsets: [Charset; 2] = [.Ascii, .Ascii]
+    uses_second_charset: bool = false
+    pub origin: bool = false
+}
+
+/// The main screen while a program has the alternate one.
+struct HiddenMainScreen { grid: Grid, cursor: Point, saved: SavedCursor }
+
+struct Screen {
+    grid: Grid
+    main_screen: Option<HiddenMainScreen> = .None
+    /// How often it went to the alternate screen or back.
+    screen_switches: u64 = 0
+    pool: CellPool = CellPool.new()
+    cols: u64
+    x: u64 = 0
+    y: u64 = 0
+    /// The last cell of a row was written. The next letter goes to the next row, and until then the cursor waits.
+    is_wrap_pending: bool = false
+    /// The scroll region, both included.
+    top: u64 = 0
+    bottom: u64
+    style: Style = Style {}
+    link: str = ""
+    style_cell: Cell = Cell {}
+    /// The last letter, for `ESC [ b`.
+    last_char: u32 = 0
+    tabs: Vec<bool>
+    charsets: [Charset; 2] = [.Ascii, .Ascii]
+    uses_second_charset: bool = false
+    saved: SavedCursor = SavedCursor {}
+    modes: Modes = Modes {}
+    shape: CursorShape = .Block
+    blinks: bool = true
+    title: str = ""
+    titles: Vec<str> = []
+    colors: Colors = Colors {}
+    events: Vec<Event> = []
+    replies: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+/// What to say when a program asks, as 0xRRGGBB: many choose light or dark by the background.
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct Colors {
+    pub foreground: u32 = 0xFFFFFF
+    pub background: u32 = 0
+    pub cursor: u32 = 0xFFFFFF
+}
+
+priv const TAB_WIDTH: u64 = 8
+/// Until someone takes them, more than this many are dropped, and so are answers past `MAX_REPLY_BYTES` bytes: a
+/// program that never reads can't fill the memory.
+priv const MAX_EVENTS: u64 = 256
+priv const MAX_REPLY_BYTES: u64 = 65_536
+
+fn tab_stops(cols: u64) -> Vec<bool> { [i % TAB_WIDTH == 0 for i in 0..cols] }
+
+fn Screen.height(s: Screen) -> u64 { s.grid.height }
+
+fn Screen.push_event(mut s: Screen, move e: Event) { if s.events.len() < MAX_EVENTS { s.events.push(move e) } }
+fn Screen.push_reply(mut s: Screen, text: str) {
+    if s.replies.len() + text.len() <= MAX_REPLY_BYTES { s.replies.push_str(text) }
+}
+
+fn Screen.update_style_cell(mut s: Screen) { s.style_cell = s.pool.cell_for_style(s.style, s.link) }
+
+// The cursor
+
+/// Row `y` and column `x`, or the nearest there is.
+fn Screen.move_to(mut s: Screen, x: u64, y: u64) {
+    s.x = std.num.min(x, s.cols - 1)
+    s.y = std.num.min(y, s.height() - 1)
+    s.is_wrap_pending = false
+}
+/// The same with rows as the program counts them.
+fn Screen.move_to_in_region(mut s: Screen, x: u64, y: u64) {
+    if s.modes.origin { s.move_to(x, std.num.min(s.top + y, s.bottom)) } else { s.move_to(x, y) }
+}
+/// Up or down by `cols_used`, no further than the edge of the region it is in.
+fn Screen.move_rows(mut s: Screen, n: u64, up: bool) {
+    let y = if up {
+        let least = if s.y >= s.top { s.top } else { 0 }
+        std.num.max(s.y.saturating_sub(n), least)
+    } else {
+        let most = if s.y <= s.bottom { s.bottom } else { s.height() - 1 }
+        std.num.min(s.y + n, most)
+    }
+    s.move_to(s.x, y)
+}
+fn Screen.line_feed(mut s: Screen) {
+    s.is_wrap_pending = false
+    if s.y == s.bottom { s.scroll(1, true) } else if s.y + 1 < s.height() { s.y += 1 }
+}
+fn Screen.reverse_feed(mut s: Screen) {
+    s.is_wrap_pending = false
+    if s.y == s.top { s.scroll(1, false) } else if s.y > 0 { s.y -= 1 }
+}
+fn Screen.move_tabs(mut s: Screen, n: u64, back: bool) {
+    let x = s.x
+    for _ in 0..std.num.min(n, s.cols) {
+        if back {
+            if x > 0 { x -= 1 }
+            while x > 0 && !s.tabs[x] { x -= 1 }
+        } else {
+            if x + 1 < s.cols { x += 1 }
+            while x + 1 < s.cols && !s.tabs[x] { x += 1 }
+        }
+    }
+    s.move_to(x, s.y)
+}
+fn Screen.save(mut s: Screen) {
+    s.saved = SavedCursor {
+        at: Point {
+            x: s.x, y: s.y
+        }, style: s.style, charsets: s.charsets, uses_second_charset: s.uses_second_charset, origin: s.modes.origin
+    }
+}
+fn Screen.restore(mut s: Screen) {
+    let was = s.saved
+    s.style = was.style
+    s.charsets = was.charsets
+    s.uses_second_charset = was.uses_second_charset
+    s.modes.origin = was.origin
+    s.update_style_cell()
+    s.move_to(was.at.x, was.at.y)
+}
+
+// Letters
+
+/// One letter that takes `wide` cells.
+fn Screen.put_letter(mut s: Screen, glyph: u32, wide: u64) {
+    s.last_char = glyph
+    if s.is_wrap_pending || s.x + wide > s.cols {
+        if s.modes.wrap {
+            let moves = s.y == s.bottom || s.y + 1 < s.height()
+            s.line_feed()
+            if moves { s.grid.set_wrapped_above(s.y, true) }
+            s.x = 0
+        } else {
+            s.x = s.cols - wide
+        }
+        s.is_wrap_pending = false
+    }
+    let (x, cols, pen, insert) = (s.x, s.cols, s.style_cell, s.modes.insert)
+    let cells = s.grid.take_cells(s.y)
+    if insert { insert_blanks(mut cells, x, wide, cols, pen.erased()) }
+    extend_to(mut cells, x + wide)
+    clear_split_letters(mut cells, x, x + wide)
+    cells[x] = pen.with_letter(glyph)
+    if wide == 2 { widen(mut cells, x) }
+    s.grid.set_cells(s.y, move cells)
+    s.advance(wide)
+}
+priv fn Screen.advance(mut s: Screen, n: u64) {
+    s.x += n
+    if s.x >= s.cols {
+        s.x = s.cols - 1
+        s.is_wrap_pending = true
+        s.grid.set_wrapped(s.y, false)
+    }
+}
+
+/// Letters of one ASCII character each. This is where most of the time goes with much output.
+fn Screen.put_ascii(mut s: Screen, run: [u8]) {
+    let from: u64 = 0
+    while from < run.len() {
+        // One goes the long way at the end of a row, and with everything unusual.
+        if s.is_wrap_pending || s.modes.insert || s.charsets[active_charset(s)] != .Ascii {
+            let c = run[from].to_u32()
+            s.put_letter(s.translate(c), 1)
+            from += 1
+            continue
+        }
+        let n = std.num.min(run.len() - from, s.cols - s.x)
+        let (x, pen) = (s.x, s.style_cell)
+        let part = run[from..from + n]
+        let cells = s.grid.take_cells(s.y)
+        extend_to(mut cells, x)
+        clear_split_letters(mut cells, x, x + n)
+        let over = std.num.min(n, cells.len() - x)
+        for i in 0..over { cells[x + i] = pen.with_letter(part[i].to_u32()) }
+        for i in over..n { cells.push(pen.with_letter(part[i].to_u32())) }
+        s.grid.set_cells(s.y, move cells)
+        s.last_char = part[n - 1].to_u32()
+        s.advance(n)
+        from += n
+    }
+}
+
+priv fn active_charset(s: Screen) -> u64 { if s.uses_second_charset { 1 } else { 0 } }
+
+/// The characters that lines and boxes were drawn with before Unicode, from ` to ~.
+priv const LINE_DRAWING_CHARS: [u32; 31] = [
+    0x25C6, 0x2592, 0x2409, 0x240C, 0x240D, 0x240A, 0x00B0, 0x00B1, 0x2424, 0x240B, 0x2518, 0x2510, 0x250C, 0x2514,
+    0x253C, 0x23BA, 0x23BB, 0x2500, 0x23BC, 0x23BD, 0x251C, 0x2524, 0x2534, 0x252C, 0x2502, 0x2264, 0x2265, 0x03C0,
+    0x2260, 0x00A3, 0x00B7
+]
+priv fn Screen.translate(s: Screen, c: u32) -> u32 {
+    if s.charsets[active_charset(s)] == .LineDrawing && c >= '`' && c <= '~' {
+        LINE_DRAWING_CHARS[(c - '`').to_u64()]
+    } else { c }
+}
+
+/// Cell `x` of the cursor's row, if it was written.
+priv fn Screen.cell(s: Screen, x: u64) -> Option<Cell> {
+    let row = s.grid.row(s.grid.history_len() + s.y)
+    row.cells.get_cloned(x)
+}
+
+/// Whether `c` now belongs to the letter before the cursor.
+fn Screen.join(mut s: Screen, c: u32, wide: u64) -> bool {
+    if s.x == 0 && !s.is_wrap_pending { return false }
+    let at = if s.is_wrap_pending { s.x } else { s.x - 1 }
+    let .Some(here) = s.cell(at) else { return false }
+    if here.is_tail() && at > 0 { at -= 1 }
+    let cell = s.cell(at) ?? here
+    let joined = s.pool.join(mut cell, c, wide)
+    if joined == .Separate { return false }
+    // At the edge there is no second cell for it, and it stays as narrow as it was.
+    let wider = joined == .JoinedWide && at + 1 < s.cols
+    let cells = s.grid.take_cells(s.y)
+    cells[at] = cell
+    if wider {
+        extend_to(mut cells, at + 2)
+        clear_split_letters(mut cells, at + 1, at + 2)
+        widen(mut cells, at)
+    }
+    s.grid.set_cells(s.y, move cells)
+    if wider { s.advance(1) }
+    true
+}
+
+/// Makes the row at least `len` cells long.
+priv fn extend_to(mut cells: Vec<Cell>, len: u64) { while cells.len() < len { cells.push(Cell {}) } }
+
+// Taking away and moving
+
+/// Empties cells `from..to` of row `y`.
+fn Screen.erase(mut s: Screen, y: u64, from: u64, to: u64) {
+    let (blank, cols) = (s.style_cell.erased(), s.cols)
+    let end = std.num.min(to, cols)
+    if from >= end { return }
+    if end == cols {
+        s.grid.set_wrapped(y, false)
+        if from == 0 { s.grid.set_wrapped_above(y, false) }
+    }
+    let cells = s.grid.take_cells(y)
+    clear_split_letters(mut cells, from, end)
+    if blank.background == 0 && end >= cells.len() {
+        cells.truncate(from)
+    } else {
+        extend_to(mut cells, end)
+        for i in from..end { cells[i] = blank }
+    }
+    s.grid.set_cells(y, move cells)
+}
+/// Empties rows `from..to`.
+fn Screen.erase_rows(mut s: Screen, from: u64, to: u64) {
+    for y in from..to { s.grid.clear(y, s.style_cell.erased(), s.cols) }
+}
+
+priv fn insert_blanks(mut cells: Vec<Cell>, x: u64, n: u64, cols: u64, blank: Cell) {
+    if x >= cells.len() { return }
+    clear_split_letters(mut cells, x, x)
+    let count = std.num.min(n, cols - x)
+    let had = cells.len()
+    extend_to(mut cells, std.num.min(had + count, cols))
+    let len = cells.len()
+    let i = len
+    while i > x + count {
+        i -= 1
+        cells[i] = cells[i - count]
+    }
+    for k in x..std.num.min(x + count, len) { cells[k] = blank }
+    // A wide letter that was pushed halfway over the edge.
+    if cells[len - 1].is_wide() { cells[len - 1] = blank }
+}
+fn Screen.insert_cells(mut s: Screen, n: u64) {
+    let (x, cols, blank) = (s.x, s.cols, s.style_cell.erased())
+    s.is_wrap_pending = false
+    s.grid.set_wrapped(s.y, false)
+    let cells = s.grid.take_cells(s.y)
+    insert_blanks(mut cells, x, n, cols, blank)
+    s.grid.set_cells(s.y, move cells)
+}
+fn Screen.delete_cells(mut s: Screen, n: u64) {
+    let (x, cols, blank) = (s.x, s.cols, s.style_cell.erased())
+    s.is_wrap_pending = false
+    s.grid.set_wrapped(s.y, false)
+    let cells = s.grid.take_cells(s.y)
+    if x < cells.len() {
+        let count = std.num.min(n, cells.len() - x)
+        clear_split_letters(mut cells, x, x + count)
+        for i in x..cells.len() - count { cells[i] = cells[i + count] }
+        cells.truncate(cells.len() - count)
+        if blank.background != 0 { while cells.len() < cols { cells.push(blank) } }
+    }
+    s.grid.set_cells(s.y, move cells)
+}
+
+/// Moves the region by `cols_used` rows. Rows that leave the main screen at the top are kept above it.
+fn Screen.scroll(mut s: Screen, n: u64, up: bool) { s.scroll_part(s.top, n, up) }
+
+priv fn Screen.scroll_part(mut s: Screen, top: u64, n: u64, up: bool) {
+    let last = s.height() - 1
+    for _ in 0..std.num.min(n, s.bottom - top + 1) {
+        if up && top == 0 && s.main_screen is .None {
+            s.grid.push_row()
+            // What is below the region stays where it is.
+            s.grid.rotate_rows(s.bottom, last, false)
+            s.grid.clear(s.bottom, s.style_cell.erased(), s.cols)
+        } else {
+            s.grid.rotate_rows(top, s.bottom, up)
+            s.grid.clear(if up { s.bottom } else { top }, s.style_cell.erased(), s.cols)
+        }
+    }
+}
+/// Inserts or deletes rows at the cursor, inside the region.
+fn Screen.shift_rows(mut s: Screen, n: u64, insert: bool) {
+    if s.y < s.top || s.y > s.bottom { return }
+    s.is_wrap_pending = false
+    s.x = 0
+    if insert || s.y > 0 || s.main_screen is .Some(_) {
+        s.scroll_part(s.y, n, !insert)
+        return
+    }
+    // Deleted rows aren't kept, also from the first row on.
+    for _ in 0..std.num.min(n, s.bottom + 1) {
+        s.grid.rotate_rows(0, s.bottom, true)
+        s.grid.clear(s.bottom, s.style_cell.erased(), s.cols)
+    }
+}
+
+// Whole screens
+
+fn Screen.reset(mut s: Screen) {
+    s.leave_alternate()
+    s.modes = Modes {}
+    s.style = Style {}
+    s.link = ""
+    s.style_cell = Cell {}
+    s.charsets = [.Ascii, .Ascii]
+    s.uses_second_charset = false
+    s.saved = SavedCursor {}
+    s.top = 0
+    s.bottom = s.height() - 1
+    s.tabs = tab_stops(s.cols)
+    s.shape = .Block
+    s.blinks = true
+    s.titles.clear()
+    s.erase_rows(0, s.height())
+    s.move_to(0, 0)
+}
+
+fn Screen.enter_alternate(mut s: Screen) {
+    if s.main_screen is .Some(_) { return }
+    let blank = Grid.new(s.height(), 0)
+    s.screen_switches += 1
+    // Rows of the two can share a number, but never with the same revision.
+    blank.clock = s.grid.clock + 1
+    blank.dropped = s.grid.dropped + s.grid.len()
+    for y in 0..blank.height { blank.clear(y, Cell {}, s.cols) }
+    let main = std.mem.replace(mut s.grid, move blank)
+    s.main_screen = .Some(HiddenMainScreen { grid: move main, cursor: Point { x: s.x, y: s.y }, saved: s.saved })
+    s.is_wrap_pending = false
+}
+
+fn Screen.leave_alternate(mut s: Screen) {
+    let was: Option<HiddenMainScreen> = std.mem.replace(mut s.main_screen, .None)
+    let .Some(main) = was else { return }
+    s.screen_switches += 1
+    let clock = s.grid.clock + 1
+    let HiddenMainScreen { grid, cursor, saved } = move main
+    s.grid = move grid
+    s.grid.clock = clock
+    s.saved = saved
+    s.move_to(cursor.x, cursor.y)
+}
+
+fn Screen.resize(mut s: Screen, cols: u64, height: u64) {
+    if cols == s.cols && height == s.height() { return }
+    s.grid.clock += 1
+    let at = Point { x: s.x + if s.is_wrap_pending { 1 } else { 0 }, y: s.y }
+    let was: Option<HiddenMainScreen> = std.mem.replace(mut s.main_screen, .None)
+    if was is .Some(main) {
+        let HiddenMainScreen { grid, cursor, saved } = move main
+        grid.clock = s.grid.clock
+        let back = grid.reflow(cols, height, cursor).at
+        s.main_screen = .Some(HiddenMainScreen { grid: move grid, cursor: back, saved })
+        s.y = s.grid.resize_without_reflow(cols, height, s.y)
+        s.x = std.num.min(s.x, cols - 1)
+        s.is_wrap_pending = s.is_wrap_pending && cols == s.cols
+    } else {
+        let to = s.grid.reflow(cols, height, at)
+        s.x = to.at.x
+        s.y = to.at.y
+        s.is_wrap_pending = to.is_wrap_pending
+    }
+    s.cols = cols
+    s.top = 0
+    s.bottom = height - 1
+    s.tabs = tab_stops(cols)
+}

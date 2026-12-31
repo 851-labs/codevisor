@@ -1,0 +1,58 @@
+/// What a screen reader finds in the last frame, as data for tools: who is there, in which state, and where.
+namespace ui
+
+@derive(Eq)
+pub struct Found {
+    /// Belongs to the control for as long as it is there, wherever it moves.
+    pub id: u64
+    /// How many of the others hold it.
+    pub depth: u64
+    pub role: ui.engine.Role
+    pub name: str
+    /// Its help, or the placeholder of a field.
+    pub hint: str
+    pub value: str
+    /// `ui.CHECKED`, `ui.DISABLED` and the others.
+    pub flags: u8
+    pub focused: bool
+    /// In the window, also where a scroll view hides it.
+    pub place: ui.Rect
+}
+pub fn Found.has(f: Found, flag: u8) -> bool { (f.flags & flag) != 0 }
+
+/// All of them, each before what it holds.
+pub fn Scene.outline<Msg>(w: ui.Scene<Msg>) -> Vec<Found> {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let gone: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let focus = w.a11y.pack_full(mut nodes, mut gone, mut bytes) ?? ui.Id.none()
+    let out: Vec<Found> = Vec.with_capacity(nodes.len())
+    // The ones around the next node, the innermost last.
+    let around: Vec<u64> = []
+    for n in nodes {
+        while around.len() > 0 && out[around[around.len() - 1]].id != n.parent { around.truncate(around.len() - 1) }
+        let place = ui.Rect.new(n.x, n.y, n.w, n.h)
+        // Bounds are relative to the parent.
+        if around.len() > 0 {
+            let p = out[around[around.len() - 1]].place
+            place.x += p.x
+            place.y += p.y
+        }
+        let label = text_at(bytes, n.label_at, n.label_len)
+        // Help comes after 0x1F, and a placeholder after a line break.
+        let end = std.text.skip_bytes(label, 0, { c => !(c is 0x1F | '\n') })
+        let id = ui.Id { bits: n.id }
+        let role = if w.a11y.node(id) is .Some(s) { s.role } else { ui.engine.Role.Group }
+        let hint: str = if end < label.len { label[end + 1..label.len].clone() } else { "" }
+        out.push(Found {
+            id: n.id, depth: around.len(), role, name: label[0..end].clone(), hint: move hint
+            value: text_at(bytes, n.value_at, n.value_len), flags: n.flags, focused: id == focus, place
+        })
+        around.push(out.len() - 1)
+    }
+    out
+}
+
+priv fn text_at(bytes: Vec<u8>, at: u32, len: u32) -> str {
+    std.text.from_utf8_lossy(bytes.view_of()[at.to_u64()..(at + len).to_u64()])
+}

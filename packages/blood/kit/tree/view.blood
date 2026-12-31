@@ -1,0 +1,405 @@
+/// Draws the rows of the tree, and where something dragged would go.
+namespace kit.tree
+
+const ROW_HEIGHT: f32 = kit.LIST_ROW_HEIGHT
+/// The height of a row in the theme the tree was last drawn in.
+@budget(max_heap_allocs: 0)
+fn State.row_height(s: State) -> f32 { ROW_HEIGHT + s.rows.extra_height() }
+/// How much further in each level starts.
+priv const INDENT: f32 = 14.0
+/// Before the arrow of the top level, and at the end of a row.
+priv const ROW_PADDING: f32 = 6.0
+priv const ARROW_WIDTH: f32 = 16.0
+priv const ICON_WIDTH: f32 = 23.0
+/// The room of the letter or the dot at the end.
+priv const STATUS_WIDTH: f32 = 16.0
+priv const NAME_FIELD_HEIGHT: f32 = 20.0
+/// From the edge of that field to the name. The default one would put the edge over the icon.
+priv const NAME_FIELD_PADDING: f32 = kit.SPACE_XXS
+
+/// The symbol for a file with this name.
+pub fn file_symbol(name: str) -> kit.Symbol {
+    let dot: u64 = 0
+    for i in 0..name.len() { if name.byte(i) == '.' { dot = i + 1 } }
+    let ending = std.text.lower(name[dot..])
+    match ending {
+        "blood" | "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "py" | "go" | "swift" | "c" | "h" | "cc" | "cpp" | "hpp"
+        | "m" | "mm" | "java" | "kt" | "rb" | "php" | "cs" | "zig" | "lua" | "metal" | "html" | "css" | "scss" | "vue"
+        | "svelte" | "sql" | "hs" | "ml" | "scala" | "dart" | "ex" => .ChevronLeftForwardslashChevronRight
+        "sh" | "bash" | "zsh" | "fish" => .Terminal
+        "md" | "mdx" | "txt" | "rst" | "pdf" | "csv" | "log" => .DocText
+        "json" | "jsonc" | "toml" | "yaml" | "yml" | "xml" | "ini" | "conf" | "plist" => .ListBulletIndent
+        "lock" => .Lock
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "ico" | "heic" | "tiff" => .Photo
+        "zip" | "gz" | "tar" | "xz" | "dmg" => .Archivebox
+        _ => .Doc
+    }
+}
+
+/// The icon for a name. A node that brings a symbol has that one.
+@derive(Copy) pub struct IconProvider {
+    pub icon_for: fn(str, Kind) -> kit.Symbol
+    /// The folder with this name between closed and open, for a set that can draw one: 0 is its closed folder and 1
+    /// its open one. In the other sets it switches at once.
+    pub folder_animation: Option<fn(str, f32) -> kit.Symbol> = .None
+}
+/// Plain symbols, which a tree has unless it is told otherwise.
+pub fn default_icons() -> IconProvider {
+    IconProvider { icon_for: { name, kind => if kind is .File { file_symbol(name) } else { .Folder } } }
+}
+fn IconProvider.of(all: IconProvider, n: Node, open: bool) -> kit.Symbol {
+    if !n.symbol.is_none() { return n.symbol.clone() }
+    let icon = all.icon_for
+    icon(n.name.clone(), if !n.is_folder { .File } else if open { .OpenFolder } else { .Folder }).clone()
+}
+
+/// The same for a row, whose arrow has turned by `turn`.
+fn IconProvider.of_row(all: IconProvider, n: Node, open: bool, turn: f32) -> kit.Symbol {
+    // Also at the ends: in the frame that answers a click the folder is open already and the arrow hasn't moved.
+    if n.is_folder && n.symbol.is_none() && all.folder_animation is .Some(way) {
+        return way(n.name.clone(), turn).clone()
+    }
+    all.of(n, open)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn FileStatus.color(m: FileStatus, p: kit.Palette) -> ui.Color {
+    match m {
+        .None => p.label, .Ignored => p.secondary, .Added => kit.Tone.Success.text_color(p)
+        .Modified => kit.Tone.Warning.text_color(p), .Renamed => kit.Tone.Accent.text_color(p)
+        .Deleted | .Conflict => kit.Tone.Error.text_color(p)
+    }
+}
+
+/// What all rows of a frame share.
+struct FrameContext {
+    p: kit.Palette
+    now: u64
+    /// The guide of the folder that the keyboard is in: its rows, and its depth.
+    within: Option<(u64, u64, u64)>
+    /// The rows that are dragged look different.
+    is_dragged: bool
+    /// This is a folder that stays in view, not the row itself.
+    is_sticky: bool
+    space: kit.list.RowsView
+    icons: IconProvider
+    /// How tall the bars over the tree are.
+    top_inset: f32
+}
+
+/// Draws the tree, `w` by `h`, in the open stack. `drag` is what is dragged in the window. A tree that isn't dragged
+/// from or into gets an empty one.
+pub fn State.draw(s: State, c: kit.reorder.DragSession, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32) {
+    s.draw_with(default_icons(), c, p, mut v, w, h)
+}
+/// The same with icons of the owner's. With `bars` it takes their height more room above, for bars that lie there:
+/// the rows scroll on under them, and one blur reaches from their top to the end of the folders that stay. Draw the
+/// bars after it. The tree lies on a pane then.
+pub fn State.draw_with(
+    s: State, icons: IconProvider, c: kit.reorder.DragSession, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32
+    bars: kit.scroll.TopBars = kit.scroll.TopBars {}
+) {
+    let over = bars.height
+    let within: Option<(u64, u64, u64)> = match s.rows.selection.focused_row() {
+        .Some(row) => if row < s.nodes.rows.len() && s.nodes.parent_row(row) is .Some(up) {
+            let (first, end) = s.nodes.below(up)
+            .Some((first, end, s.nodes.rows[up].depth))
+        } else { .None }
+        .None => .None
+    }
+    let held = c.item() is .Some(one) && s.nodes.find(one.id) is .Some(_)
+    let space = kit.list.RowsView {
+        w, h, name: s.name.clone(), has_hover: true, keys: .All, is_editing: s.edit is .Some(_), top_inset: over
+    }
+    let f = FrameContext {
+        p, now: v.now_ns, within, is_dragged: held, is_sticky: false, space: space.clone(), icons, top_inset: over
+    }
+    let front = FrameContext {
+        p, now: v.now_ns, within, is_dragged: held, is_sticky: true, space: space.clone(), icons, top_inset: over
+    }
+    let o = s.rows.open(mut v, p, space) { move a => .Rows(move a) }
+    for piece in o.runs {
+        if piece.closing_key is .Some(key) { s.draw_closing_rows(mut v, f, key, piece.h) }
+        for i in piece.from..piece.to {
+            let (r, own) = s.rows.open_row(mut v, o, space, i, { i => s.row_info(i) })
+            s.draw_row(mut v, f, r)
+            s.rows.close_row(mut v, move own, r, space, s.row_info(i)) { move a => .Rows(move a) }
+        }
+    }
+    s.rows.close(mut v, move o, p, space) { move a => .Rows(move a) }
+    if s.nodes.rows.is_empty() {
+        let line = p.line_height(.Body)
+        kit.place(mut v, "empty", ui.Rect.new(0.0, over + (h - line) / 2.0, w, line)) { mut v =>
+            v.text_box("words", s.options.empty_text, .Fill, .Hug, v.style(ui.Style {
+                font: p.centered(.Body), color: .Some(p.secondary)
+            }))
+        }
+    }
+    let kept = s.sticky_rows(v.now_ns)
+    if over > 0.0 {
+        let covered = if kept.is_empty() { 0.0 } else { kept[kept.len() - 1].y + s.row_height() }
+        kit.scroll.pane_edge_effect(mut v, "edge", over + covered, s.above(v.now_ns), p, true, bars.hover)
+        // What has scrolled under the bars can't be pressed there.
+        let cover = v.open_stack("cover", ui.Box { w: .Fill, h: .Fixed(over) })
+        v.end(move cover)
+        v.on_input { move _e => .Take }
+        v.moves_window()
+        v.skip_tab()
+        v.keep_focus()
+        v.decorative()
+    }
+    s.draw_sticky_rows(mut v, kept, front, w)
+    s.draw_error(mut v, p, w, h, over)
+    s.draw_target(mut v, c, p, w, h, over)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn left_of(depth: u64) -> f32 { ROW_PADDING + INDENT * depth.to_f32() }
+
+fn State.draw_row(s: State, mut v: ui.View<Msg>, f: FrameContext, r: kit.list.RowView) {
+    let l = s.nodes.rows[r.row]
+    let p = f.p
+    let x = left_of(l.depth)
+    if l.node == NEW_NODE {
+        let folder = match s.edit { .Some(e) => e.kind == .Create { is_folder: true }, .None => false }
+        v.describe_name(if folder { "New folder" } else { "New file" })
+        draw_guides(mut v, f, r, l.depth)
+        let typed = match s.edit { .Some(e) => e.field.value.clone(), .None => "" }
+        let symbol = f.icons.of(if folder { Node.folder("", typed) } else { Node.file("", typed) }, false)
+        draw_symbol(
+            mut v, r, symbol, kit.IconStyle { x: x + ARROW_WIDTH + ICON_WIDTH / 2.0 - 1.0, color: p.secondary }, p
+        )
+        s.draw_field(mut v, p, x + ARROW_WIDTH + ICON_WIDTH, r)
+        return
+    }
+    s.draw_node(mut v, f, r, l, s.nodes.name(l))
+}
+/// A row for a node, which may be on its way out.
+fn State.draw_node(s: State, mut v: ui.View<Msg>, f: FrameContext, r: kit.list.RowView, l: TreeRow, name: str) {
+    let p = f.p
+    let x = left_of(l.depth)
+    let e: view NodeEntry = s.nodes.entries[l.node]
+    let n: view Node = e.node
+    let flags = if !n.is_folder { 0 } else if e.is_open { ui.EXPANDED } else { ui.COLLAPSED }
+    let words = if n.status is .None && e.shows_changes() { "Has changes" } else { n.status.label().to_owned() }
+    let level = "level ${l.depth + 1}"
+    let current = !r.is_selected && !s.current.is_empty() && n.id == s.current
+    let said = if words.is_empty() { level } else { "$words, $level" }
+    if n.count > 0 { said = "${n.count}, $said" }
+    if !n.detail.is_empty() { said = "${n.detail}, $said" }
+    // Its menu has everything that can be done to a node, also for VoiceOver.
+    r.describe(
+        mut v, name, if current { "shown, $said" } else { said }
+        flags | if s.options.can_rename { ui.HAS_MENU } else { 0 }
+    )
+    if current {
+        let look = ui.Style { bg: .Some(p.fill), radius: p.metrics.radii.control }
+        kit.decoration(
+            mut v, "current", ui.Rect.new(kit.SPACE_XS, 0.0, r.w - kit.SPACE_XS * 2.0, r.h), look
+        ) { mut _v => }
+    }
+    r.draw_background(mut v, p, kit.SPACE_XS)
+    if r.is_selected || r.is_hovered || r.has_focus_ring || current {
+        // They lie over the fill, which is a box of its own.
+        let over = v.open_stack("guides", ui.Box { w: .Fill, h: .Fill })
+        draw_guides(mut v, f, r, l.depth)
+        v.end(move over)
+        v.decorative()
+    } else { draw_guides(mut v, f, r, l.depth) }
+    // One spring for the arrow and the icon, with the shape of the one that moves the rows.
+    let turn = if n.is_folder {
+        draw_arrow(mut v, r, p, x, s.nodes.ref(l.node), e.is_open, name, s.turned(l.node, f.now))
+    } else { 0.0 }
+    let quiet = if n.status is .Ignored { r.color(p, p.tertiary) } else { r.symbol_color(p, p.secondary) }
+    let symbol = f.icons.of_row(n, e.is_open, turn)
+    let taken = f.is_dragged && r.is_selected
+    let faint: f32 = if taken { 0.45 } else { 1.0 }
+    // A color says as little as the gray of the name that Git ignores.
+    let fade = if n.status is .Ignored && symbol.has_colors() { faint * 0.5 } else { faint }
+    let look = kit.IconStyle {
+        x: x + ARROW_WIDTH + ICON_WIDTH / 2.0 - 1.0, color: quiet, is_monochrome: r.is_selected && r.is_list_focused
+        opacity: fade
+    }
+    if n.has_symbol { draw_symbol(mut v, r, symbol, look, p) }
+    let from = x + if n.has_symbol { ARROW_WIDTH + ICON_WIDTH } else { kit.SPACE_XS }
+    if !f.is_sticky && s.edit is .Some(edit) && edit.kind == .Rename(l.node) {
+        s.draw_field(mut v, p, from, r)
+        return
+    }
+    let end = r.w - ROW_PADDING - STATUS_WIDTH
+    if e.load_state is .Loading { at } && e.is_open {
+        if f.now >= at + SPINNER_DELAY_MS.to_u64() * 1_000_000 {
+            kit.place(mut v, "wait", ui.Rect.new(end, (r.h - 14.0) / 2.0, 14.0, 14.0)) { mut v =>
+                kit.spinner(mut v, "spinner", "Loading", 14.0, p)
+            }
+        }
+    } else if !n.status.letter().is_empty() {
+        let font = p.centered(.Subheadline, ui.FACE_SEMIBOLD)
+        let line = p.line_height(.Subheadline)
+        let ink = r.color(p, n.status.color(p))
+        let at = ui.Rect.new(end, (r.h - line) / 2.0, STATUS_WIDTH, line)
+        kit.place_decorative_text(mut v, "mark", n.status.letter(), at, font, ink)
+    } else if e.shows_changes() {
+        let look = ui.Style { bg: .Some(r.color(p, kit.Tone.Warning.color(p)).scale_alpha(0.8)), corners: .Circle }
+        kit.decoration(
+            mut v, "dot", ui.Rect.new(end + STATUS_WIDTH / 2.0 - 3.0, r.h / 2.0 - 3.0, 6.0, 6.0), look
+        ) { mut _v => }
+    } else if n.count > 0 { end = draw_count(mut v, r, n.count, p) }
+    else if !n.has_symbol { end = r.w - ROW_PADDING - kit.SPACE_XS }
+    let font = p.font(.Body)
+    let line = p.line_height(.Body)
+    let room = std.num.max(end - from - kit.SPACE_XS, 0.0)
+    let short = if n.highlight is .Some(range) { draw_highlight(mut v, r, name, range, from, room, p) } else {
+        kit.truncate(mut v, name, font, room, .Tail)
+    }
+    let ink = r.color(
+        p, if e.shows_changes() && n.status is .None { FileStatus.Modified.color(p) } else { n.status.color(p) }
+    )
+    let at = ui.Rect.new(from, (r.h - line) / 2.0, room, line)
+    kit.place_decorative_text(mut v, "name", short, at, font, ink.scale_alpha(faint))
+    if !n.detail.is_empty() { draw_detail(mut v, r, n.detail, from + v.measure_text(short, font), end, p) }
+}
+
+/// The symbol goes in the middle of the whole row, like the words, also while only a part of the row shows.
+priv fn draw_symbol(mut v: ui.View<Msg>, r: kit.list.RowView, symbol: kit.Symbol, look: kit.IconStyle, p: kit.Palette) {
+    if !r.is_clipped { kit.draw_icon(mut v, "symbol", symbol, look, p) } else {
+        kit.place(mut v, "whole", ui.Rect.new(0.0, 0.0, r.w, r.h)) { mut v =>
+            kit.draw_icon(mut v, "symbol", symbol, look, p)
+        }
+    }
+}
+
+/// A line down from every folder that the row is in. The one the keyboard is in stands out.
+priv fn draw_guides(mut v: ui.View<Msg>, f: FrameContext, r: kit.list.RowView, depth: u64) {
+    for d in 0..depth {
+        let own = f.within is .Some((first, end, at)) && d == at && r.row >= first && r.row < end
+        let ink = if own { f.p.tertiary } else { f.p.separator }
+        let at = ui.Rect.new(left_of(d) + ARROW_WIDTH / 2.0 - 0.5, 0.0, 1.0, r.h)
+        let _ = v.paint_rect(ui.PaintRect { at, fill: ink })
+    }
+}
+
+/// How open the arrow of a folder is that closes from the top of the tree. Its own row is new in sight, and goes on
+/// where the one that stayed there was.
+priv fn State.turned(s: State, node: u64, now: u64) -> Option<f32> {
+    let f = s.rows.expansion_of(node)?
+    if !f.is_closing || f.scrolled_by <= 0.0 || f.start_height <= 0.0 { return .None }
+    .Some(ui.clamp01(f.progress.sample(now).x / f.start_height))
+}
+/// Returns how far it has turned.
+priv fn draw_arrow(
+    mut v: ui.View<Msg>, r: kit.list.RowView, p: kit.Palette, x: f32, node: NodeRef, open: bool, name: str
+    held: Option<f32>
+) -> f32 {
+    let hold = kit.open_place_at(mut v, "arrow", x, 0.0)
+    let arrow = v.open_stack("press", ui.Box { w: .Fixed(ARROW_WIDTH), h: .Fixed(r.h), justify: .Center })
+    let turn = v.spring_held("turn", if open { 1.0 } else { 0.0 }, held, p.motion().expand())
+    let g = kit.open_place_at(mut v, "mid", 0.0, (r.h - ARROW_WIDTH) / 2.0)
+    kit.chevron(mut v, turn, ARROW_WIDTH, r.color(p, p.secondary))
+    v.end(move g)
+    v.end(move arrow)
+    v.describe_name(if open { "Close $name" } else { "Open $name" })
+    v.describe_role(.Disclosure)
+    v.on_click(.Toggle(node))
+    v.skip_tab()
+    v.keep_focus()
+    v.end(move hold)
+    turn
+}
+
+/// The field for a name, from `x` to the end of the row.
+priv fn State.draw_field(s: State, mut v: ui.View<Msg>, p: kit.Palette, x: f32, r: kit.list.RowView) {
+    let .Some(e) = s.edit else { return }
+    // The words stay where the name was.
+    let left = x - NAME_FIELD_PADDING
+    let wide = std.num.max(r.w - left - ROW_PADDING, 40.0)
+    let label = match e.kind {
+        .Rename(_) => "Name", .Create { is_folder: folder } => if folder { "Folder name" } else { "File name" }
+    }
+    kit.place(mut v, "edit", ui.Rect.new(left, (r.h - NAME_FIELD_HEIGHT) / 2.0, wide, NAME_FIELD_HEIGHT)) { mut v =>
+        let id = kit.field_id(v.scope_id().child("name"))
+        let look = kit.TextField { w: wide, h: NAME_FIELD_HEIGHT, padding: NAME_FIELD_PADDING, error: s.shown_error() }
+        kit.text_field_with_state(mut v, "name", label, e.field, look, p) { move c => .Name(move c) }
+        let here = v.is_focused(id)
+        // Until it stands still in sight the tree keeps the keyboard and passes on what is typed.
+        if !here && !e.had_focus && s.nodes.row_of(e.node()) is .Some(row) && s.rows.is_row_settled(row, v.now_ns) {
+            // Somebody may have gone elsewhere in the meantime.
+            v.tell(if s.rows.can_take_focus(mut v) { .NameFieldReady } else { .NameFieldBlurred })
+        }
+        if here && !e.had_focus { v.tell(.NameFieldFocused) }
+        if !here && e.had_focus { v.tell(.NameFieldBlurred) }
+    }
+}
+/// What is wrong with a name, under its row, or over it at the bottom.
+priv fn State.draw_error(s: State, mut v: ui.View<Msg>, p: kit.Palette, w: f32, h: f32, over: f32) {
+    let words = s.shown_error()
+    let .Some(e) = s.edit else { return }
+    if words.is_empty() { return }
+    let .Some(row) = s.nodes.row_of(match e.kind { .Rename(i) => i, .Create { .. } => NEW_NODE }) else { return }
+    let top = s.rows.top(row, v.now_ns) + over
+    let left = left_of(s.nodes.rows[row].depth) + ARROW_WIDTH + ICON_WIDTH - NAME_FIELD_PADDING
+    let at = ui.Rect.new(left, top, std.num.max(w - left, 1.0), s.row_height())
+    kit.rename_error(mut v, words, at, ui.Size { w, h: h + over }, p)
+}
+
+// Dragging
+
+/// The folder that something at `y` of the box goes into.
+priv fn State.folder_at(s: State, y: f32, now: u64) -> u64 {
+    let .Some(row) = s.row_at(y, now) else { return ROOT }
+    let node = s.nodes.rows[row].node
+    if node != NEW_NODE && s.nodes.entries[node].node.is_folder { node } else { s.nodes.folder_of(row) }
+}
+/// Whether what is dragged can go there. A folder can't go into itself, and what is there already doesn't move.
+fn State.accepts(s: State, id: str, folder: u64) -> bool {
+    if s.nodes.find(id) is .None { return true }
+    let taken = s.dragged_nodes()
+    !taken.any({ i => s.nodes.contains(i, folder) }) && taken.any({ i => s.nodes.entries[i].parent != folder })
+}
+
+priv fn State.draw_target(
+    s: State, mut v: ui.View<Msg>, c: kit.reorder.DragSession, p: kit.Palette, w: f32, h: f32, over: f32
+) {
+    let to: Option<u64> = if c.item() is .Some(one) && s.rows.drag_y(mut v, c, { (move a: kit.list.RowsMsg) -> Msg =>
+        .Rows(move a)
+    }, over) is .Some(y) {
+        let folder = s.folder_at(y, v.now_ns)
+        if s.accepts(one.id, folder) { .Some(folder) } else { .None }
+    } else { .None }
+    let closed = match to { .Some(i) => i != ROOT && !s.nodes.entries[i].is_open, .None => false }
+    let aim: Option<NodeRef> = if closed && to is .Some(i) { .Some(s.nodes.ref(i)) } else { .None }
+    if aim != s.drop_target { v.tell(.HoverFolder(aim)) }
+    let .Some(folder) = to else { return }
+    let top: f32 = 1.0
+    let bottom = h - 1.0
+    if s.nodes.row_of(folder) is .Some(row) && folder != ROOT {
+        let y = s.top_of(row, v.now_ns)
+        let below = s.rows.top(row, v.now_ns)
+        let (first, end) = s.nodes.below(row)
+        top = std.num.max(y, top)
+        bottom = std.num.min(std.num.max(s.rows.top(end, v.now_ns), below + s.row_height()), bottom)
+    }
+    if bottom > top {
+        let look = ui.Style {
+            bg: .Some(
+                p.accent.with_alpha(0.12)
+            ), border_w: 1.5, border: .Some(p.accent), radius: p.metrics.radii.control
+        }
+        let at = ui.Rect.new(0.0, over + top, w, bottom - top).inset_xy(kit.SPACE_XXS, 0.0)
+        kit.decoration(mut v, "target", at, look) { mut _v => }
+    }
+    c.on_drop(mut v, .Drop(s.nodes.ref(folder)))
+}
+
+/// What is dragged from this tree, over everything in the window.
+pub fn State.draw_dragged<M>(s: State, c: kit.reorder.DragSession, p: kit.Palette, mut v: ui.View<M>) {
+    s.draw_dragged_with(default_icons(), c, p, mut v)
+}
+priv fn State.draw_dragged_with<M>(
+    s: State, icons: IconProvider, c: kit.reorder.DragSession, p: kit.Palette, mut v: ui.View<M>
+) {
+    let .Some(h) = c.item() else { return }
+    let .Some(i) = s.nodes.find(h.id) else { return }
+    let n: view Node = s.nodes.entries[i].node
+    kit.list.draw_drag_badge(mut v, p, c, n.name, icons.of(n, false), s.dragged_nodes().len())
+}

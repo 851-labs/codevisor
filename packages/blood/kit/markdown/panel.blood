@@ -1,0 +1,109 @@
+/// The panel around code, and what can be done with it.
+namespace kit.markdown
+
+/// What the parts of a text ask for. A block goes by its number, and code by the key of its panel.
+pub enum DocAction {
+    Wrap(u64)
+    Copy { block: u64, button: u64 }
+    /// `me` is the control that had the click, for the keyboard to come back to.
+    OpenLink { to: str, source_id: ui.Id }
+    Tip(kit.TooltipMsg)
+}
+
+/// A ghost button beside text, in the color of that text until the pointer comes.
+pub struct ToolButton {
+    pub key: str, pub label: str, pub symbol: kit.Symbol, pub size: f32, pub color: ui.Color, pub is_menu: bool = false
+    /// It keeps `color` under the pointer, such as the accent of a choice that is on.
+    pub on: bool = false
+}
+pub fn ToolButton.draw<Msg: std.Clone>(
+    t: ToolButton, mut v: ui.View<Msg>, p: kit.Palette, tips: kit.TooltipState, move msg: Msg, tip: (
+        move kit.TooltipMsg
+    ) -> Msg,
+) {
+    let look = kit.IconButton {
+        role: .Ghost, side: t.size, radius: p.clamped_radius(7.0), opens_menu: t.is_menu }
+    let inks = kit.Palette { label: if t.on { t.color } else { p.label }, secondary: t.color, ..p }
+    kit.icon_button(mut v, t.key, t.label, t.symbol, look, inks, move msg)
+    kit.tooltip(mut v, t.key, tips, t.label, tip)
+}
+/// A button that copies, and says so for a moment.
+pub fn copy_button_for(done: bool, label: str, side: f32, color: ui.Color) -> ToolButton {
+    ToolButton {
+        key: "copy", label: if done { "Copied" } else { label.clone() }, size: side, color
+        symbol: if done { .Checkmark } else { .DocOnDoc }
+    }
+}
+/// The bar over a panel of code: its file, and what can be done with it.
+const PANEL_HEADER_HEIGHT: f32 = 48.0
+priv fn draw_panel<M: std.Clone>(mut v: ui.View<M>, a: DocPainter, panel: CodePanel, send: (move DocAction) -> M) {
+    let group = v.open_stack("panel${panel.block}", ui.Box { w: .Fill, h: .Fill })
+    draw_panel_bar(mut v, a, panel, send)
+    // Long lines run out under the edges of the panel, on either side.
+    let b: view LaidText = a.layout.texts[panel.text]
+    let y = a.y + b.y
+    // It ends a little above the panel's edge.
+    let tall = std.num.max(0.0, panel.y + panel.h - b.y - 2.0)
+    let at = kit.open_place_at(mut v, "at", a.x, y)
+    let size = ui.Box { w: .Fixed(a.w), h: .Fixed(tall) }
+    let code = v.open_stack("code", ui.Box { style: v.style(ui.Style { clip_children: true }), ..size })
+    let inside = DocPainter { visible_top: a.visible_top - y, visible_bottom: a.visible_bottom - y, ..a }
+    // The scroller belongs to the lines that don't wrap, and fades with them.
+    let lines: view LaidText = b
+    let max_scroll = if panel.is_wrapped { 0.0 } else { panel.max_scroll }
+    if panel.fading_text is .Some(i) {
+        let old: view LaidText = a.layout.fading_texts[i]
+        paint_body(mut v, inside, old, old.x - old.scroll_x, 0.0)
+        if panel.is_wrapped {
+            lines = old
+            max_scroll = std.num.max(0.0, old.text.width - old.w)
+        }
+    }
+    paint_body(mut v, inside, b, b.x - b.scroll_x, 0.0)
+    v.end(move code)
+    v.end(move at)
+    // Clear of the last line.
+    let under = kit.open_place_at(mut v, "scroller", a.x + b.x, y)
+    HorizontalScroller {
+        owner: panel.key, viewport_len: b.w, max_scroll, offset: lines.scroll_x, opacity: lines.opacity
+    }.draw(mut v, a.scroll_areas, a.p, tall)
+    v.end(move under)
+    v.end(move group)
+}
+priv fn draw_panel_bar<M: std.Clone>(mut v: ui.View<M>, a: DocPainter, panel: CodePanel, send: (move DocAction) -> M) {
+    let top = a.y + panel.y
+    let color = a.p.mixed_ink(0.85)
+    if a.doc.blocks[panel.block].kind is .Code { title, .. } && !title.is_empty() {
+        let at = a.title_at(panel)
+        let font = a.p.font_with_face(.Body, ui.FACE_MEDIUM)
+        let room = at.w - 4.0
+        let short = kit.truncate_if_needed(mut v, title, font, room, .Middle)
+        let words = kit.truncated_or_full(short, title)
+        kit.paint_text(mut v, words, at.x + 2.0, top + 28.0, room, font, TextColor.Label.color(a.p))
+    }
+    // In a box of 28 points, so that it isn’t scaled down to fit.
+    let code = kit.Symbol.ChevronLeftForwardslashChevronRight
+    kit.Glyph { symbol: code, side: 28.0, size: 10.75, color }.draw(mut v, "icon", a.x + 15.0, top + 10.0)
+    let at = kit.open_place_at(mut v, "tools", a.x, top)
+    let pad = ui.Insets { right: 11.0 }
+    let tools = v.open_row(
+        "row", ui.Box { w: .Fixed(a.w), h: .Fixed(PANEL_HEADER_HEIGHT), gap: 9.0, pad, align: .Center, justify: .End },
+    )
+    let wrap = ToolButton {
+        key: "wrap", label: if panel.is_wrapped { "Scroll long lines" } else { "Wrap lines" }
+        symbol: .ArrowTurnDownLeft, size: 28.0, color: if panel.is_wrapped { a.p.accent } else { color }
+        on: panel.is_wrapped
+    }
+    wrap.draw(mut v, a.p, a.tooltips, send(.Wrap(panel.key))) { move m => send(.Tip(move m)) }
+    let copy = copy_button_for(a.copied_block == .Some(panel.key), "Copy code", 28.0, color)
+    let copies: DocAction = .Copy { block: panel.block, button: panel.key }
+    copy.draw(mut v, a.p, a.tooltips, send(move copies)) { move m => send(.Tip(move m)) }
+    v.end(move tools)
+    v.end(move at)
+}
+/// Where the name over a panel of code is, beside the symbol and clear of the buttons. The owner
+/// makes it something the pointer can rest on, since only that knows what the wheel does there.
+@budget(max_heap_allocs: 0)
+pub fn DocPainter.title_at(a: DocPainter, panel: CodePanel) -> ui.Rect {
+    ui.Rect.new(a.x + 48.0, a.y + panel.y + 15.0, a.w - 132.0, 20.0)
+}

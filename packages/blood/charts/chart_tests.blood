@@ -1,0 +1,127 @@
+/// Charts under the pointer, the keyboard and VoiceOver.
+namespace charts.chart_tests
+
+priv enum Msg { Look(Option<u64>) }
+priv struct Page { chart: charts.Chart, at: Option<u64> = .None }
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        v.row("page", ui.Box { h: .Fill }) { mut v =>
+            charts.chart(mut v, "chart", "Builds", s.chart, 400.0, s.at, kit.standard_palette(false)) { at =>
+                .Look(at)
+            }
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) { match msg { .Look(at) => s.at = at } }
+}
+priv fn week(kind: charts.ChartKind) -> charts.Chart {
+    charts.Chart {
+        kind, labels: ["Mon", "Tue", "Wed", "Thu"], unit: charts.Unit { after: " s" }
+        series: [
+            charts.Series { name: "Debug", values: [4.0, 9.0, std.f64.NAN, 6.0] }
+            charts.Series { name: "Release", values: [-2.0, 3.0, 5.0] }
+        ]
+    }
+}
+priv fn desk(move c: charts.Chart) -> kit.testing.TestWindow<Page, Msg> {
+    kit.testing.TestWindow.open(500.0, 300.0, Page { chart: move c })
+}
+priv fn heard(d: kit.testing.TestWindow<Page, Msg>) -> str {
+    d.scene.a11y.speak(ui.key("page").child("chart").child("plot").child("touch"))
+}
+
+test "the pointer looks at the place under it, and at nothing outside" {
+    for kind in charts.ChartKind.values() {
+        let d = desk(week(kind))
+        let plot = d.rect_of("Builds")
+        d.send_input(.Move { x: plot.right() - 5.0, y: plot.y + 60.0 })
+        assert d.page.at == .Some(3)
+        d.send_input(.Move { x: plot.x + plot.w * 0.6, y: plot.y + 60.0 })
+        assert d.page.at == .Some(2)
+        d.send_input(.Move { x: plot.x + 1.0, y: plot.y + 60.0 })
+        assert d.page.at is .None
+        d.send_input(.Move { x: plot.right() - 5.0, y: plot.y + 60.0 })
+        d.send_input(.Move { x: 490.0, y: 290.0 })
+        assert d.page.at is .None
+    }
+}
+test "the arrow keys walk over the places and Escape lets go" {
+    let d = desk(week(.Line))
+    assert d.tab_to("Builds")
+    for (key, want) in [
+        (ui.KeyIn.Right, 0u64), (.Right, 1), (.End, 3), (.Right, 3), (.Left, 2), (.Home, 0), (.Left, 0)
+    ] {
+        d.key(key)
+        assert d.page.at == .Some(want)
+    }
+    d.key(.Escape)
+    assert d.page.at is .None
+    d.key(.Left)
+    assert d.page.at == .Some(3)
+}
+test "VoiceOver hears a summary, and the values of a place that is looked at" {
+    let c = week(.Bar)
+    let debug = "Debug: from 4 s at Mon to 6 s at Thu, lowest 4 s at Mon, highest 9 s at Tue."
+    let release = "Release: from −2 s at Mon to 5 s at Wed, lowest −2 s at Mon, highest 5 s at Wed."
+    assert c.summary() == "Bar chart. $debug $release"
+    let d = desk(move c)
+    assert heard(d).contains("lowest 4 s at Mon")
+    d.send_msg(.Look(.Some(2)))
+    assert heard(d).contains("Wed: Debug no value, Release 5 s")
+}
+test "the summary of nothing, of one value and of equal ones is short" {
+    let said: [(Vec<f64>, str); 4] = [
+        ([], "Line chart. No data."), ([std.f64.NAN], "Line chart. No data."), ([7.0], "Line chart. A: 7.")
+        ([7.0, 7.0, 7.0], "Line chart. A: 7 throughout.")
+    ]
+    for (values, want) in said {
+        let c = charts.Chart { series: [charts.Series { name: "A", values: values.clone() }] }
+        assert c.summary() == want
+        let d = desk(move c)
+        d.draw_frames(2)
+        assert heard(d).contains(want)
+    }
+}
+test "the values stay inside the chart" {
+    assert charts.card_x(100.0, 80.0, 400.0) == 110.0
+    assert charts.card_x(350.0, 80.0, 400.0) == 260.0
+    assert charts.card_x(40.0, 390.0, 400.0) == 0.0
+}
+test "bars fit their place, and gaps go before the bars do" {
+    for n in [1u64, 2, 5, 40] {
+        for slot in [3.0f32, 20.0, 90.0] {
+            let (left, w, gap) = charts.bar_places(50.0, slot, n)
+            let all = w * n.to_f32() + gap * (n - 1).to_f32()
+            assert w > 0.0 && w <= 24.0 && all <= slot * 0.73
+            assert (left + all / 2.0 - 50.0).abs() <= 0.51
+            assert w < 1.0 || w == w.floor() && left == left.floor()
+        }
+    }
+}
+test "an area splits where it crosses zero" {
+    let (a, b) = (ui.canvas.Pt { x: 0.0, y: 10.0 }, ui.canvas.Pt { x: 10.0, y: 30.0 })
+    assert charts.area_strips(a, b, 5.0).len() == 1
+    let two = charts.area_strips(a, b, 20.0)
+    assert two.len() == 2 && two[0].1 == ui.canvas.Pt { x: 5.0, y: 20.0 }
+}
+test "a sparkline of equal values is in the middle, and its words say what it shows" {
+    assert charts.spark_fraction(3.0, 3.0, 3.0) == 0.5
+    assert charts.spark_fraction(3.0, 1.0, 3.0) == 1.0 && charts.spark_fraction(1.0, 1.0, 3.0) == 0.0
+    let ms = charts.Unit { after: " ms" }
+    assert charts.describe_sparkline("Latency", [], ms) == "Latency: no data."
+    assert charts.describe_sparkline("Latency", [4.0, 9.0, 5.0], ms)
+        == "Latency: from 4 ms to 5 ms, lowest 4 ms, highest 9 ms."
+}
+/// Where the axis of a chart with these series starts.
+priv fn start_of(kind: charts.ChartKind, values: Vec<Vec<f64>>) -> f64 {
+    let c = charts.Chart { kind, series: [charts.Series { name: "A", values: one.clone() } for one in values] }
+    c.scale(180.0).low()
+}
+test "bars start at zero, stacked too, unless a value is below it" {
+    for kind in [charts.ChartKind.Bar, .Stacked, .Area] {
+        assert start_of(kind, [[40.0, 0.0, 61.0], [0.1, 0.2, 98.0], [std.f64.NAN, 3.0, 7.0]]) == 0.0
+        assert start_of(kind, [[40.0, 0.0, 61.0], [0.1, -0.2, 98.0]]) < 0.0
+        // What is left when sums don't come out even is no value.
+        assert start_of(kind, [[40.0, 0.1 + 0.2 - 0.3, 61.0], [3.0, 0.3 - 0.1 - 0.2, 2.0]]) == 0.0
+    }
+}

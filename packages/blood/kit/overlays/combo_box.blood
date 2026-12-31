@@ -1,0 +1,249 @@
+/// A button for a searchable list of values, which looks like a pop-up button. Click it, or press Return, Up or
+/// Down on it, to open the list beside it. A `is_borderless` one, for a bar, is quiet until the pointer is over it.
+///
+/// The button goes where it belongs. Its menu goes at the end of the window's root, in every draw:
+///
+/// ```blood
+/// let look = kit.ComboButton { label: "Branch" }
+/// kit.combo_button(mut v, "branch", s.branch, list, look, p) { move m => .Branch(move m) }
+/// let menu = kit.ComboMenuStyle { prompt: "Search branches…" }
+/// kit.combo_menu(mut v, "branch menu", s.branch, list, menu, p) { move m => .Branch(move m) }
+/// // and in `on`, where `list` is the same `ComboMenu`:
+/// .Branch(m) => if s.branch.on(move m, list, mut cmds) is .Some(pick) { s.current = pick.id }
+/// ```
+namespace kit
+
+pub struct ComboBox { priv list: ComboPanelState = ComboPanelState {}, priv popover: PopoverState = .Closed }
+/// A closed one. What is selected is in the owner's `ComboMenu`, not here.
+pub fn ComboBox.new() -> ComboBox { ComboBox {} }
+
+pub struct ComboMenuStyle {
+    pub prompt: str
+    pub placement: Placement = Placement {}
+    /// The widest the menu gets.
+    pub max_w: f32 = 300.0
+    /// The most rows without scrolling.
+    pub max_rows: u64 = MAX_COMBO_ROWS
+    /// The bar over the window's content.
+    pub top_inset: f32 = TOOLBAR_HEIGHT
+    /// The second shadow of a combo box's menu.
+    pub has_second_shadow: bool = true
+}
+
+pub struct ComboButton {
+    /// What it is for: its name for VoiceOver, and its title while nothing is selected.
+    pub label: str
+    /// Shown in place of the selected title.
+    pub title: str = ""
+    /// Only the title and the symbol until the pointer comes, without arrows: for a bar or a panel, whose own surface
+    /// says that it can be pressed.
+    pub is_borderless: bool = false
+    /// 0 fits the title. A narrower button cuts it.
+    pub w: f32 = 0.0
+    pub state: ControlState = ControlState {}
+}
+
+/// The height of a `is_borderless` one.
+pub const COMBO_HEIGHT: f32 = 26.0
+/// How tall `combo_button` comes out.
+@budget(max_heap_allocs: 0)
+priv fn combo_height(b: ComboButton, m: Metrics) -> f32 {
+    if b.is_borderless { COMBO_HEIGHT } else { m.heights.of(.Regular) }
+}
+
+/// What is in its search.
+pub fn ComboBox.query(s: ComboBox) -> str { s.list.query.clone() }
+/// Whether the menu is open, to fill it only when somebody looks.
+pub fn ComboBox.is_open(s: ComboBox) -> bool { s.popover.is_open() }
+
+/// Closes the menu and gives the keyboard back.
+pub fn ComboBox.dismiss<Msg>(mut s: ComboBox, mut c: ui.Cmds<Msg>) {
+    s.popover.dismiss(mut c)
+    s.list = ComboPanelState {}
+}
+
+pub enum ComboMsg {
+    /// The menu opens and closes. `list` is what scrolls in it.
+    Popover { to: PopoverMsg, list: ui.Id }
+    /// In the open menu.
+    List(ComboPanelMsg)
+}
+
+/// What the message chose, if it chose something. The menu has closed by then, unless a page is open.
+pub fn ComboBox.on<Msg>(
+    mut s: ComboBox, move m: ComboMsg, menu: ComboMenu, mut c: ui.Cmds<Msg>
+) -> Option<ComboChoice> {
+    let inner = match move m {
+        .Popover { to, list } => {
+            s.popover.on(to, mut c)
+            if to is .Shown { .. } { s.list.scroll_to_selected(menu, list, mut c) } else { s.list = ComboPanelState {} }
+            return .None
+        }
+        .List(inner) => inner
+    }
+    // What a menu sent before it closed is void.
+    if !s.popover.is_open() { return .None }
+    if inner is .Escape { s.dismiss(mut c); return .None }
+    let pick = s.list.on(move inner, menu, mut c)?
+    if !pick.page.is_empty() { return .Some(move pick) }
+    if menu.has_page(pick.id) {
+        s.list = ComboPanelState { page: move pick.id }
+        return .None
+    }
+    if menu.checked is .None { s.dismiss(mut c) }
+    .Some(move pick)
+}
+
+/// What the button shows.
+priv struct ComboLabel { title: str, symbol: Symbol = .None }
+priv fn combo_label(menu: ComboMenu, b: ComboButton) -> ComboLabel {
+    let out = ComboLabel { title: b.label.clone() }
+    for o in menu.options {
+        if o.id == menu.selected {
+            out = ComboLabel { title: o.title.clone(), symbol: o.symbol.clone() }
+        }
+    }
+    if !b.title.is_empty() { out.title = b.title.clone() }
+    out
+}
+/// The pop-up button that it looks like.
+priv fn ComboLabel.pop_up_button(f: ComboLabel, w: f32, u: ControlState) -> PopUpButton {
+    PopUpButton { w, symbol: f.symbol.clone(), state: u }
+}
+priv fn combo_label_width<Msg>(mut v: ui.View<Msg>, f: ComboLabel, m: Metrics) -> f32 {
+    std.f32.ceil(v.measure_text(f.title, m.font(.Body))) + SPACE_M * 2.0 + if f.symbol.is_none() { 0.0 } else {
+        f.symbol.width() + SPACE_XXS
+    }
+}
+
+/// How wide `combo_button` comes out.
+priv fn combo_width<Msg>(mut v: ui.View<Msg>, menu: ComboMenu, b: ComboButton, m: Metrics) -> f32 {
+    if b.w > 0.0 { return b.w }
+    let face = combo_label(menu, b)
+    if b.is_borderless { combo_label_width(mut v, face, m) } else {
+        pop_up_button_width(mut v, face.title, face.pop_up_button(0.0, b.state), m)
+    }
+}
+
+/// For one of many values, which a search finds. For a few that everybody knows use a pop-up button.
+pub fn combo_button<Msg>(
+    mut v: ui.View<Msg>, key: str, s: ComboBox, menu: ComboMenu, b: ComboButton, p: Palette,
+    send: (move ComboMsg) -> Msg
+) {
+    let face = combo_label(menu, b)
+    let w = combo_width(mut v, menu, b, p.metrics)
+    let me = anchor(v, key)
+    let id = hit_id(me)
+    let u = b.state
+    let f = interaction(mut v, id, u, p)
+    let toggle = PopoverMsg.Toggle(me)
+    // A button that is switched off closes its menu.
+    if s.popover.anchor() == .Some(me) && !u.is_enabled {
+        v.tell(send(.Popover { to: .Dismiss { restore: true }, list: ui.Id.none() }))
+    }
+    let open = s.popover.anchor() == .Some(me)
+    let like = face.pop_up_button(w, u)
+    let round = if b.is_borderless { p.capsule_radius(COMBO_HEIGHT) } else { like.corner_radius(p) }
+    let look = v.style(ui.Style { radius: round, focus_for: id })
+    let g = v.open_stack(key, ui.Box { w: .Fixed(w), h: .Fixed(combo_height(b, p.metrics)), style: look })
+    // One that looks like a pop-up button stays down as long as its menu is open.
+    if b.is_borderless { draw_borderless(mut v, w, f, p) } else {
+        like.paint(mut v, face.title, w, f, f.is_pressed || open, p)
+    }
+    hit_area(mut v, b.label, u, send(.Popover { to: toggle, list: ui.Id.none() }))
+    v.describe_role(.PopUp)
+    let value: view str = if menu.has_option(menu.selected) { face.title } else { "" }
+    v.describe(if open { ui.EXPANDED } else { 0 }, value)
+    if u.is_enabled {
+        for k in [ui.KeyIn.Enter, ui.KeyIn.Up, ui.KeyIn.Down] {
+            v.on_key(k, ui.Mods {}, send(.Popover { to: toggle, list: ui.Id.none() }))
+        }
+    }
+    if b.is_borderless {
+        draw_borderless_label(mut v, face, w, f, u.is_enabled, p)
+    } else { like.draw_symbols(mut v, w, p) }
+    v.end(move g)
+}
+
+priv fn draw_borderless<Msg>(mut v: ui.View<Msg>, w: f32, f: Interaction, p: Palette) {
+    let r = ui.Rect.new(0.0, 0.0, w, COMBO_HEIGHT)
+    if f.is_hovered || f.is_pressed {
+        fill_rounded(mut v, r, COMBO_HEIGHT, p.shade(if f.is_pressed { CONTROL_FILL_PRESSED } else { CONTROL_FILL }))
+    }
+    preview_focus_ring(mut v, f, r, COMBO_HEIGHT, p)
+}
+priv fn draw_borderless_label<Msg>(
+    mut v: ui.View<Msg>, face: ComboLabel, w: f32, f: Interaction, enabled: bool, p: Palette
+) {
+    let ink = if !enabled {
+        p.shade(DISABLED_LABEL)
+    } else if f.is_hovered || f.is_pressed { p.label } else { p.secondary }
+    let x = SPACE_M
+    if !face.symbol.is_none() {
+        let sw = face.symbol.width()
+        decoration(
+            mut v, "symbol", ui.Rect.new(x + sw / 2.0 - 12.0 + 0.25, COMBO_HEIGHT / 2.0 - 12.0, 24.0, 24.0), ui.Style {}
+        ) { mut v =>
+            v.system_symbol("image", face.symbol.name(), 24.0, 13.0, 0, .Color { color: ink })
+        }
+        x += sw + SPACE_XXS
+    }
+    place_decorative_text(
+        mut v, "title", face.title,
+        ui.Rect.new(x, COMBO_HEIGHT / 2.0 - 8.0, std.num.max(w - x - SPACE_M, 0.0) + 1.0, 16.0), p.font(.Body), ink
+    )
+}
+
+/// What VoiceOver hears of a button that opens a menu.
+pub struct ComboAccessibility { pub name: str, pub value: str, pub help: str = "", pub is_enabled: bool = true }
+
+/// Makes the open container a `combo_button` that its owner draws. Call it before the container's contents,
+/// and draw the `combo_menu` as usual.
+pub fn make_combo_button<Msg>(
+    mut v: ui.View<Msg>, s: ComboBox, says: ComboAccessibility, send: (move ComboMsg) -> Msg
+) {
+    let me = v.scope_id()
+    let open = s.popover.anchor() == .Some(me)
+    let toggle = PopoverMsg.Toggle(me)
+    if says.is_enabled {
+        v.on_click(send(.Popover { to: toggle, list: ui.Id.none() }))
+        v.keep_focus()
+        for k in [ui.KeyIn.Enter, ui.KeyIn.Up, ui.KeyIn.Down] {
+            v.on_key(k, ui.Mods {}, send(.Popover { to: toggle, list: ui.Id.none() }))
+        }
+    } else if open { v.tell(send(.Popover { to: .Dismiss { restore: true }, list: ui.Id.none() })) }
+    v.describe_role(.PopUp)
+    v.describe_help(says.name, says.help)
+    v.describe(if !says.is_enabled { ui.DISABLED } else if open { ui.EXPANDED } else { 0 }, says.value)
+}
+
+/// The menu of a `combo_button`, beside it while it is open.
+pub fn combo_menu<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, s: ComboBox, menu: ComboMenu, o: ComboMenuStyle, p: Palette, send: (
+        move ComboMsg
+    ) -> Msg
+) {
+    let look = ComboPanel { prompt: o.prompt.clone(), max_w: o.max_w, max_rows: o.max_rows }
+    let size = if s.popover.is_open() {
+        combo_panel_size(mut v, menu.options_on(s.list.page), look, p.metrics)
+    } else {
+        ui.Size { w: 0.0, h: 0.0 }
+    }
+    let id = popover_id(v, key)
+    let on = id.child("menu")
+    let list = kit.scroll.content_id(on.child("list place").child("list"))
+    let pop = PopoverStyle {
+        placement: o.placement, radius: p.menu_radius(), has_second_shadow: o.has_second_shadow, top_inset: o.top_inset
+        focus: field_id(
+            on.child("head")
+        )
+    }
+    let a = popover_frame(mut v, s.popover, pop) { room => fit_combo_panel(size, room, p.metrics) }
+    let g = open_popover(mut v, key, s.popover, a, pop, p)
+    if a.rect is .Some(r) {
+        combo_panel_content(mut v, s.list, menu, look, r.w, r.h, p) { move m => send(.List(move m)) }
+    }
+    let says: Vec<Msg> = []
+    for to in popover_messages(mut v, id, s.popover, a, pop, p) { says.push(send(.Popover { to, list })) }
+    close_popover(mut v, s.popover, a, move g, says)
+}

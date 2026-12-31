@@ -1,0 +1,290 @@
+/// The terminal in a window nobody sees.
+namespace kit.terminal
+
+priv const TERM_W: f32 = 500.0
+priv const TERM_H: f32 = 211.0
+
+priv struct Room { term: State, size: (u64, u64), sent: str = "", opened: str = "", w: f32 = TERM_W, h: f32 = TERM_H }
+impl ui.App<Msg> for Room {
+    fn draw(a: Room, mut v: ui.View<Msg>) {
+        v.stack("root", ui.Box { w: .Fixed(TERM_W), h: .Fixed(TERM_H) }) { mut v =>
+            a.term.draw(kit.standard_palette(true), mut v, "Shell", a.w, a.h, 0.0)
+        }
+    }
+    fn on(mut a: Room, m: Msg, mut c: ui.Cmds<Msg>) {
+        match a.term.on(m.clone(), mut c) {
+            .Some(.Send(bytes)) => a.sent.push(bytes)
+            .Some(.Resize { cols, rows }) => a.size = (cols, rows)
+            .Some(.Open(link)) => a.opened = link
+            .None => {}
+        }
+    }
+}
+
+priv fn room_with(bytes: [u8]) -> kit.testing.TestWindow<Room, Msg> {
+    let d = kit.testing.TestWindow.open(TERM_W, TERM_H, Room { term: State.new(), size: (0, 0) })
+    write(mut d, bytes)
+    move d
+}
+priv fn write(mut d: kit.testing.TestWindow<Room, Msg>, bytes: [u8]) {
+    d.page.sent.push(d.page.term.feed(bytes, d.scene.now_ns))
+    d.redraw()
+}
+/// Just right of the left edge of a cell of the view.
+priv fn cell_at(mut d: kit.testing.TestWindow<Room, Msg>, col: u64, row: u64) -> (f32, f32) {
+    let grid = CellGrid.new(mut d.scene.slab.v, PAD_X, PAD_Y)
+    (grid.left(col) + 1.0, PAD_Y + row.to_f32() * grid.line_height + 5.0)
+}
+priv fn heard(mut d: kit.testing.TestWindow<Room, Msg>) -> str { std.mem.replace(mut d.page.sent, "") }
+
+test "the program hears how much room there is" {
+    let d = room_with(b"")
+    let (cols, rows) = d.page.size
+    assert rows == 13 && cols > 40 && cols < 100
+    assert d.page.term.screen().cols() == cols && d.page.term.screen().rows() == rows
+}
+
+test "one that others show too has the size that its owner says, and shows the end of it" {
+    let d = room_with(b"")
+    d.page.term = State { is_shared: true, ..State.new() }
+    d.redraw()
+    let (cols, rows) = d.page.size
+    assert (cols, rows) == d.page.term.available_size() && d.page.term.is_size_mismatched()
+    assert (d.page.term.screen().cols(), d.page.term.screen().rows()) == (DEFAULT_COLS, DEFAULT_ROWS)
+    // It doesn't ask again.
+    d.page.size = (0, 0)
+    for i in 0..DEFAULT_ROWS - 1 { write(mut d, "$i\r\n") }
+    assert d.page.size == (0, 0)
+    let (x, y) = cell_at(mut d, 0, 0)
+    d.click_at(x, y)
+    d.click_at(x, y)
+    // The one at the top is not the first of the screen.
+    assert (std.text.parse_u64(d.page.term.selected_text()) ?? 0) >= DEFAULT_ROWS - rows - 1
+    d.page.term.set_size(cols, rows, d.scene.now_ns)
+    d.redraw()
+    assert !d.page.term.is_size_mismatched() && d.page.size == (0, 0)
+}
+
+test "typing goes to the program" {
+    let d = room_with(b"$ ")
+    d.click_at(50.0, 50.0)
+    d.type_text("ls")
+    d.key(.Space)
+    d.key(.Enter)
+    d.key(.Tab)
+    d.key(.Up)
+    d.key(.Char { ch: 'c' }, ui.Mods { ctrl: true })
+    d.key(.Left, ui.Mods { opt: true })
+    assert heard(mut d) == "ls \r\t\u{1b}[A\u{3}\u{1b}[1;3D"
+    write(mut d, b"\x1b[?1h")
+    d.key(.Up)
+    assert heard(mut d) == "\u{1b}OA"
+}
+
+test "a paste arrives as one" {
+    let d = room_with(b"\x1b[?2004h")
+    d.click_at(50.0, 50.0)
+    d.scene.clipboard = "a\nb"
+    d.key(.Char { ch: 'v' }, ui.Mods { cmd: true })
+    assert heard(mut d) == "\u{1b}[200~a\rb\u{1b}[201~"
+}
+
+test "answers go back to the program" {
+    let d = room_with(b"\x1b[6n")
+    assert heard(mut d) == "\u{1b}[1;1R"
+}
+
+test "a drag selects and copies, and typing lets go of it" {
+    let d = room_with(b"one two\r\nthree")
+    let (x0, y0) = cell_at(mut d, 4, 0)
+    let (x1, y1) = cell_at(mut d, 3, 1)
+    d.send_input(.Down { x: x0, y: y0 })
+    d.send_input(.Move { x: x1, y: y1 })
+    d.send_input(.Up { x: x1, y: y1 })
+    assert d.page.term.selected_text() == "two\nthr"
+    d.key(.Char { ch: 'c' }, ui.Mods { cmd: true })
+    assert d.scene.clipboard == "two\nthr" && heard(mut d).is_empty()
+    d.type_text("x")
+    assert d.page.term.selected_text().is_empty()
+}
+
+test "a program that wants the mouse gets it, and Shift keeps it" {
+    let d = room_with(b"word\x1b[?1002h\x1b[?1006h")
+    let (x, y) = cell_at(mut d, 2, 0)
+    let (x1, y1) = cell_at(mut d, 3, 1)
+    d.send_input(.Down { x, y })
+    d.send_input(.Move { x: x1, y: y1 })
+    d.send_input(.Up { x: x1, y: y1 })
+    assert heard(mut d) == "\u{1b}[<0;3;1M\u{1b}[<32;4;2M\u{1b}[<0;4;2m"
+    d.send_input(.Wheel { x, y, dy: 31.0, precise: true })
+    assert heard(mut d) == "\u{1b}[<65;3;1M\u{1b}[<65;3;1M"
+    assert d.page.term.selected_text().is_empty()
+}
+
+test "the wheel shows what is above, and typing comes back to the end" {
+    let d = room_with(b"")
+    for i in 0..100 { write(mut d, "line $i\r\n") }
+    let end = d.page.term.scroll.max_offset()
+    assert end > 1000.0 && d.page.term.scroll.offset(d.scene.now_ns) == end
+    d.send_input(.Wheel { x: 50.0, y: 50.0, dy: -300.0, precise: true })
+    assert d.page.term.scroll.offset(d.scene.now_ns) == end - 300.0
+    write(mut d, b"more\r\n")
+    assert d.page.term.scroll.offset(d.scene.now_ns) == end - 300.0
+    d.click_at(50.0, 50.0)
+    d.type_text("x")
+    assert d.page.term.scroll.offset(d.scene.now_ns) == d.page.term.scroll.max_offset()
+}
+
+test "on the alternate screen the wheel sends arrow keys" {
+    let d = room_with(b"\x1b[?1049h")
+    d.send_input(.Wheel { x: 50.0, y: 50.0, dy: -45.0, precise: true })
+    assert heard(mut d) == "\u{1b}[A\u{1b}[A\u{1b}[A"
+}
+
+test "another screen starts without a selection, whatever happened to the one before" {
+    let d = room_with(b"")
+    for _ in 0..60 { write(mut d, "a line that takes two rows of the terminal ".repeat(3)) }
+    write(mut d, b"\x1b[?1049h")
+    d.send_msg(.SelectAll)
+    assert d.page.term.selection_drag.selection is .Some(_)
+    d.send_msg(.Sized { cols: 200, rows: 13, h: TERM_H })
+    d.send_msg(.SelectAll)
+    write(mut d, b"\x1b[?1049l\x1b[?1049hnew")
+    assert d.page.term.selection_drag.selection is .None && d.page.term.screen().is_alternate()
+}
+
+/// The Command key, as the host reports it.
+priv const COMMAND: u32 = 1
+
+test "Command-click opens a link" {
+    let d = room_with(b"see https://example.com/a")
+    let (x, y) = cell_at(mut d, 8, 0)
+    d.click_at(x, y)
+    assert d.page.opened.is_empty()
+    d.advance_ms(1000)
+    d.send_host_event(ui.engine.HostEvent {
+        kind: ui.engine.EV_DOWN, mods: COMMAND, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: d.scene.now_ns
+    })
+    d.send_input(.Up { x, y })
+    assert d.page.opened == "https://example.com/a"
+}
+
+test "finds from the newest up, and goes around" {
+    let d = room_with(b"")
+    for i in 0..60 { write(mut d, if i % 20 == 5 { "a lamp $i\r\n" } else { "line\r\n" }) }
+    d.page.term.search("lamp")
+    assert d.page.term.find_next(false, d.scene.now_ns) == .Some((3, 3))
+    assert d.page.term.selected_text() == "lamp"
+    assert d.page.term.find_next(false, d.scene.now_ns) == .Some((2, 3))
+    assert d.page.term.find_next(true, d.scene.now_ns) == .Some((3, 3))
+    assert d.page.term.find_next(true, d.scene.now_ns) == .Some((1, 3))
+    d.page.term.search("nothing")
+    assert d.page.term.find_next(true, d.scene.now_ns) is .None
+}
+
+test "an input method writes at the cursor, and only what is finished is sent" {
+    let d = room_with(b"$ ")
+    d.click_at(50.0, 50.0)
+    d.send_input(.Preedit { text: "に", cursor_start: 3, cursor_end: 3 })
+    assert d.page.term.composing_text == "に" && heard(mut d).is_empty()
+    d.type_text("日")
+    assert d.page.term.composing_text.is_empty() && heard(mut d) == "日"
+}
+
+test "lines and blocks are drawn without gaps" {
+    let d = room_with("│\r\n│\r\n█")
+    let tall = d.scene.slab.v.decl.paints.view_of().to_vec()
+    let lines = [q.mark.at.h for q in tall if q.mark.at.w == 1.0 && q.mark.at.h > 5.0]
+    assert lines.len() == 4 && lines[0] + lines[1] >= 15.0
+}
+
+/// Every line and pixel of one that row `row` paints. A row paints from its own top.
+priv fn thin(d: kit.testing.TestWindow<Room, Msg>, row: u64) -> Vec<ui.Rect> {
+    let nodes: Vec<u32> = []
+    let out: Vec<ui.Rect> = []
+    for q in d.scene.slab.v.decl.paints {
+        if q.mark.at.w > 1.0 && q.mark.at.h > 1.0 { continue }
+        if nodes.is_empty() || nodes[nodes.len() - 1] != q.node { nodes.push(q.node) }
+        if nodes.len() == row + 1 { out.push(q.mark.at) }
+    }
+    out
+}
+
+test "round corners meet the lines beside, over and under them" {
+    for (letters, row, col, right, down) in [
+        ("╭─\r\n│", 0u64, 0u64, true, true), ("─╮\r\n │", 0, 1, false, true)
+        ("│\r\n╰─", 1, 0, true, false), (" │\r\n─╯", 1, 1, false, false)
+    ] {
+        let d = room_with(letters)
+        let grid = CellGrid.new(mut d.scene.slab.v, PAD_X, PAD_Y)
+        let cell = grid.rect(0.0, col, col + 1)
+        let (own, other) = (thin(d, row), thin(d, 1 - row))
+        let flat = [r for r in own if r.h == 1.0]
+        let tall = [r for r in own if r.w == 1.0 && r.h > 1.0]
+        assert flat.len() >= 2 && tall.len() == 1 && other.len() == 2
+        // On one line with its neighbors, and up to the edge of the cell.
+        assert flat.all({ r => r.y == flat[0].y }) && other.all({ r => r.x == tall[0].x })
+        let edge = if right { cell.right() } else { cell.x }
+        assert own.any({ r => r.x >= cell.x && r.right() <= cell.right() && (r.x == edge || r.right() == edge) })
+        assert if down { tall[0].bottom() == cell.bottom() } else { tall[0].y == cell.y }
+    }
+}
+
+test "dashes stay in their cell and leave gaps" {
+    for (letter, n) in [("┄", 3u64), ("┆", 3), ("┈", 4), ("┊", 4), ("╌", 2), ("╎", 2)] {
+        let d = room_with(letter)
+        let cell = CellGrid.new(mut d.scene.slab.v, PAD_X, PAD_Y).rect(0.0, 0, 1)
+        let dashes = thin(d, 0)
+        assert dashes.len() == n
+        for r in dashes {
+            assert r.x >= cell.x && r.right() <= cell.right() && r.y >= cell.y && r.bottom() <= cell.bottom()
+        }
+        for i in 1..n {
+            let (a, b) = (dashes[i - 1], dashes[i])
+            assert b.x > a.right() || b.y > a.bottom()
+        }
+    }
+}
+
+/// What all that is painted takes up. Rows paint from their own top, and what is around them from that of the view.
+priv fn reach(d: kit.testing.TestWindow<Room, Msg>) -> ui.Rect {
+    let (x, y, right, bottom) = (TERM_W, TERM_H, 0.0f32, 0.0f32)
+    for q in d.scene.slab.v.decl.paints {
+        let r = q.mark.at
+        x = std.num.min(x, r.x)
+        y = std.num.min(y, r.y)
+        right = std.num.max(right, r.right())
+        bottom = std.num.max(bottom, r.bottom())
+    }
+    ui.Rect.new(x, y, right - x, bottom - y)
+}
+test "a program that has the whole screen fills it to the edges, and others keep to the cells" {
+    // All of it in blue.
+    let blue = "\u{1b}[44m\u{1b}[2J\u{1b}[H\u{1b}[?25l"
+    let whole = room_with("\u{1b}[?1049h$blue")
+    assert reach(whole) == ui.Rect.new(0.0, 0.0, TERM_W, TERM_H)
+    let usual = reach(room_with(blue))
+    assert usual.x == PAD_X && usual.right() < TERM_W
+}
+
+test "a screen reader hears the screen" {
+    let d = room_with(b"hello\r\nworld")
+    let _ = d.tab_to("Shell")
+    assert d.focused_name().contains("hello\nworld")
+}
+
+test "a terminal has the I-beam, a link in it the pointing hand with Command, and a program with the mouse the arrow" {
+    let d = room_with(b"see https://example.com now")
+    let (x, y) = cell_at(mut d, 8, 0)
+    assert d.cursor_at(x, y) is .Text
+    d.send_host_event(ui.engine.HostEvent {
+        kind: ui.engine.EV_MOVE, mods: ui.engine.mac_mod_bits(ui.Mods { cmd: true }), t_ns: d.scene.now_ns
+        a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32()
+    })
+    d.draw_frames(1)
+    assert d.cursor() is .Pointer
+    let (after, _) = cell_at(mut d, 25, 0)
+    assert d.scene.cursor_at(after, y) is .Text
+    write(mut d, b"\x1b[?1000h")
+    assert d.cursor_at(after, y) is .Default
+}

@@ -1,0 +1,214 @@
+/// Which cursor the pointer has. What lies under it says so: a node by its role or with `View.cursor`, and a place in
+/// a node with `View.cursor_in`. The frame on screen is asked each time, so nothing is kept that could get stale when
+/// content moves, opens or closes under a pointer that rests.
+///
+/// Editable text has the I-beam, a link the pointing hand and a splitter the resize shapes without being told.
+/// Everything else that can be pressed has the arrow, also when it lies over text.
+namespace ui
+
+/// The cursor over the target node, and over what is in it and says nothing itself.
+pub fn View.cursor<Msg>(mut v: ui.View<Msg>, shape: ui.PointerCursor) {
+    if last_scoped_node(v) is .Some(node) { v.add_cursor(node, shape, .None) }
+}
+
+/// The cursor over `area` of the open container, in the points that `View.paint_rect` paints in, before or after
+/// its children. Where areas overlap the last one wins. The rest of the container has the cursor of `View.cursor`, if there is one.
+pub fn View.cursor_in<Msg>(mut v: ui.View<Msg>, area: ui.Rect, shape: ui.PointerCursor) {
+    let depth = v.open.len()
+    if depth > 0 && v.open[depth - 1].to_u64() >= v.msg_floor { v.add_cursor(v.open[depth - 1], shape, .Some(area)) }
+}
+
+priv fn View.add_cursor<Msg>(mut v: ui.View<Msg>, node: u32, shape: ui.PointerCursor, area: Option<ui.Rect>) {
+    // In the order of the nodes, each with its areas in the order they came.
+    let i = v.decl.cursors.len()
+    v.decl.cursors.push(ui.engine.CursorAt { node, shape, area })
+    while i > 0 && v.decl.cursors[i - 1].node > node {
+        v.decl.cursors[i] = v.decl.cursors[i - 1]
+        i -= 1
+    }
+    v.decl.cursors[i] = ui.engine.CursorAt { node, shape, area }
+    v.memo_edit(node.to_u64())
+}
+
+/// The cursor of the pointer now. While the left button holds something, it stays the one from the press.
+@budget(max_heap_allocs: 0)
+pub fn Scene.cursor<Msg>(w: ui.Scene<Msg>) -> ui.PointerCursor {
+    if w.eph.held_cursor is .Some(held) {
+        return ui.engine.cursor_held(w, held)
+    }
+    if w.eph.pointer is .Away { return .Default }
+    w.cursor_at(w.eph.pointer_x, w.eph.pointer_y)
+}
+
+/// The cursor that a pointer without a pressed button has at a point of the window.
+@budget(max_heap_allocs: 0)
+pub fn Scene.cursor_at<Msg>(w: ui.Scene<Msg>, x: f32, y: f32) -> ui.PointerCursor {
+    ui.engine.cursor_under(w, x, y).shape
+}
+
+namespace ui.engine
+
+/// One use of `View.cursor`, or of `View.cursor_in` with its `area`.
+@derive(Copy) pub struct CursorAt { node: u32, shape: ui.PointerCursor, area: Option<ui.Rect> = .None }
+
+/// The cursor at a point, and the node it is from. With `area` it is only from a place in it.
+@derive(Copy, Eq) pub struct CursorFrom { node: ui.Id, shape: ui.PointerCursor, area: bool = false }
+
+/// Keeps the cursor of a press until its button is up again. `free` is a move while no button is down: a menu or a
+/// drag to another app can keep the release.
+@budget(max_heap_allocs: 0)
+fn hold_cursor<Msg>(mut w: ui.Scene<Msg>, ev: ui.Input, button: ui.Button, free: bool) {
+    match ev {
+        .Down { x, y } => if button is .Left { w.eph.held_cursor = .Some(cursor_under(w, x, y)) }
+        .Up { .. } => if button is .Left { w.eph.held_cursor = .None }
+        .Move { .. } => if free { w.eph.held_cursor = .None }
+        .Cancel => w.eph.held_cursor = .None
+        _ => ()
+    }
+}
+
+/// The cursor of a press that goes on. What was pressed can still change it: a divider that only goes one way from
+/// here, or a text that is selected from beside its words.
+@budget(max_heap_allocs: 0)
+fn cursor_held<Msg>(w: ui.Scene<Msg>, held: CursorFrom) -> ui.PointerCursor {
+    let d = w.slab.v.decl
+    let .Some(at) = d.find(held.node) else { return held.shape }
+    let i = at.to_u64()
+    let area = held.area
+    loop {
+        if !area && cursor_of(w, i) is .Some(shape) { return shape }
+        area = false
+        if is_clickable(d, i, d.kind[i]) || d.parent[i] == ui.NO_NODE { return held.shape }
+        i = d.parent[i].to_u64()
+    }
+}
+
+@budget(max_heap_allocs: 0)
+fn cursor_under<Msg>(w: ui.Scene<Msg>, x: f32, y: f32) -> CursorFrom {
+    let none = CursorFrom { node: ui.Id.none(), shape: .Default }
+    if bar_under(w, x, y) is .Some(_) { return none }
+    let d = w.slab.v.decl
+    let .Some(top) = top_at(w, x, y) else { return none }
+    if has_any_disabled(d) && is_disabled_node(d, top) { return none }
+    let i = top
+    loop {
+        let id = d.id[i]
+        if area_cursor(w, i, x, y) is .Some(shape) { return CursorFrom { node: id, shape, area: true } }
+        if cursor_of(w, i) is .Some(shape) { return CursorFrom { node: id, shape } }
+        if is_clickable(d, i, d.kind[i]) || is_modal_backdrop(d, i) { return CursorFrom { node: id, shape: .Default } }
+        let up = d.parent[i]
+        // What floats has nothing of what it was declared in.
+        if up == ui.NO_NODE || is_afloat(w, i) && !is_afloat(w, up.to_u64()) { return none }
+        i = up.to_u64()
+    }
+}
+
+@inline(always)
+@budget(max_heap_allocs: 0)
+priv fn is_afloat<Msg>(w: ui.Scene<Msg>, i: u64) -> bool { w.slab.v.decl.has_overlay && w.slab.shown.style[i].overlay }
+
+/// The front-most node at a point that a cursor can come from. Text and boxes without a color let the pointer
+/// through to what they lie on.
+@budget(max_heap_allocs: 0)
+priv fn top_at<Msg>(w: ui.Scene<Msg>, x: f32, y: f32) -> Option<u64> {
+    let d = w.slab.v.decl
+    let s = w.slab.shown
+    if s.id.len() < d.len() || !std.f32.is_finite(x) || !std.f32.is_finite(y) { return .None }
+    let most: u8 = if d.has_overlay { 3 } else if s.raised.is_empty() { 1 } else { 2 }
+    let found: Option<u64> = .None
+    let best: u8 = 0
+    let i = d.len()
+    while i > 0 && best < most {
+        i -= 1
+        if !shows_at(s, i, x, y) { continue }
+        let layer: u8 = if is_afloat(w, i) { 3 } else if s.is_raised(i) { 2 } else { 1 }
+        if layer <= best || !stops_pointer(w, i, x, y) { continue }
+        found = .Some(i)
+        best = layer
+    }
+    found
+}
+
+/// Whether the node has a part of the screen at this point, cut the same way as for a click.
+@inline(always)
+@budget(max_heap_allocs: 0)
+priv fn shows_at(s: Shown, i: u64, x: f32, y: f32) -> bool {
+    let turned = i >= s.rotation_from && i < s.rotation_end
+    if !turned && !s.presented[i].contains(x, y) || !(s.alpha[i] > 0.0) { return false }
+    let at = clip_to(s.clip[i], s.presented[i])
+    if !(at.w > 0.0 && at.h > 0.0) || !turned && !at.contains(x, y) { return false }
+    let corners = s.clip_radii_at(i)
+    if !turned && !corners.any() { return true }
+    let radii = if corners.any() { ui.CornerRadii.from_array(corners.radii) } else { ui.CornerRadii.zero() }
+    ui.authority.rect_holds(region_of(s, i, at, s.clip[i], radii), x, y)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn stops_pointer<Msg>(w: ui.Scene<Msg>, i: u64, x: f32, y: f32) -> bool {
+    let d = w.slab.v.decl
+    let st = w.slab.shown.style[i]
+    let filled = st.bg is .Some(c) && c.alpha() >= SOLID || st.frost > 0.0 || is_glass_style(st)
+    filled && w.slab.shown.alpha[i] >= SOLID || is_clickable(d, i, d.kind[i]) || is_modal_backdrop(d, i)
+        || d.kind[i] is .Surface { .. } || cursor_of(w, i) is .Some(_) || area_cursor(w, i, x, y) is .Some(_)
+}
+/// A color that is weaker than this only tints what is under it.
+priv const SOLID: f32 = 0.5
+
+/// What the node says for all of itself, with `View.cursor` or by what it is.
+@budget(max_heap_allocs: 0)
+fn cursor_of<Msg>(w: ui.Scene<Msg>, i: u64) -> Option<ui.PointerCursor> {
+    let d = w.slab.v.decl
+    let node = i.to_u32()
+    let said: Option<ui.PointerCursor> = .None
+    let c = first_cursor(d, node)
+    while c < d.cursors.len() && d.cursors[c].node == node {
+        if d.cursors[c].area is .None { said = .Some(d.cursors[c].shape) }
+        c += 1
+    }
+    if said is .Some(_) { return said }
+    for f in w.slab.v.fields { if f.node == node { return .Some(if f.read_only { .Default } else { .Text }) } }
+    let m = first_mark(d, node)
+    while m < d.marks.len() && d.marks[m].node == node {
+        match d.marks[m].role {
+            .Some(.TextField | .TextArea | .SearchField | .SecretField) => return .Some(.Text)
+            .Some(.Link) => return .Some(.Pointer)
+            .Some(.Splitter) => {
+                let at = w.slab.shown.presented[i]
+                return .Some(if at.w > at.h { .ResizeNS } else { .ResizeEW })
+            }
+            _ => ()
+        }
+        m += 1
+    }
+    .None
+}
+
+/// What the node says for a point in it with `View.cursor_in`.
+@budget(max_heap_allocs: 0)
+priv fn area_cursor<Msg>(w: ui.Scene<Msg>, i: u64, x: f32, y: f32) -> Option<ui.PointerCursor> {
+    let d = w.slab.v.decl
+    let c = first_cursor(d, i.to_u32())
+    let said: Option<ui.PointerCursor> = .None
+    let box = w.slab.shown.presented[i]
+    let scale = w.slab.shown.scale_at(i)
+    while c < d.cursors.len() && d.cursors[c].node == i.to_u32() {
+        if d.cursors[c].area is .Some(a) {
+            let shown = ui.Rect.new(box.x + a.x * scale, box.y + a.y * scale, a.w * scale, a.h * scale)
+            if shown.contains(x, y) { said = .Some(d.cursors[c].shape) }
+        }
+        c += 1
+    }
+    said
+}
+
+/// Where the cursors of `node` begin.
+@budget(max_heap_allocs: 0)
+priv fn first_cursor(d: Decl, node: u32) -> u64 {
+    let lo: u64 = 0
+    let hi = d.cursors.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if d.cursors[mid].node < node { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}

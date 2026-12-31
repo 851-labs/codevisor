@@ -1,0 +1,34 @@
+/// What a press on a window does besides pressing.
+///
+/// The one that brings a window forward: as in AppKit it presses nothing else, except a scroller or the edge of a
+/// pane, which a person takes to see more of a window beside the one they work in.
+namespace ui.engine
+
+/// In the `mods` of an `EV_DOWN` whose window did not have the keyboard. `UI_PRESS_FIRST` in C.
+pub const FIRST_PRESS: u32 = 0x00040000
+
+/// Whether the press `ev` only brought its window forward.
+@budget(max_heap_allocs: 0)
+fn only_raises<Msg>(w: ui.Scene<Msg>, ev: HostEvent) -> bool {
+    if ev.kind != EV_DOWN || (ev.mods & FIRST_PRESS) == 0 { return false }
+    let (x, y) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
+    if bar_under(w, x, y) is .Some(_) { return false }
+    let .Some(hit) = w.pick(.Control, x, y) else { return true }
+    let d = w.slab.v.decl
+    !d.marks.any({ m => m.role is .Some(.Splitter) && d.id[m.node.to_u64()].bits == hit.target.owner.key })
+}
+
+/// Whether the press `ev` is on nothing that takes the mouse, so that on the title bar it may move the window. A
+/// control that is off takes it too, or the window would move from under a person who tries it.
+@budget(max_heap_allocs: 0)
+fn press_is_free<Msg>(w: ui.Scene<Msg>, ev: HostEvent) -> bool {
+    let (x, y) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
+    if bar_under(w, x, y) is .Some(_) { return false }
+    let d = w.slab.v.decl
+    if w.pick(.Control, x, y) is .Some(hit) {
+        return d.marks.any({ m => m.moves_window && d.id[m.node.to_u64()].bits == hit.target.owner.key })
+    }
+    !d.marks.any({ m =>
+        (m.flags & ui.DISABLED) != 0 && w.rect_of(d.id[m.node.to_u64()]) is .Some(r) && r.contains(x, y)
+    })
+}

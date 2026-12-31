@@ -1,0 +1,10 @@
+/// Composition: ./b style: the rules for our code that the compiler doesn't check.
+Package {
+    name: "tools.style"
+    entry: "tools.style.main"
+    caps: [.Env, .Fs, .Process, .Stdio]
+    deps: [
+        Dep { name: "tools.common", caps: [.Env, .Fs, .Process, .Stdio] }, Dep { name: "tools.regex" }
+        Dep { name: "tools.style.shape", caps: [.Env, .Fs, .Process, .Stdio] }
+    ]
+}

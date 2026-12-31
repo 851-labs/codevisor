@@ -9,6 +9,7 @@ const thirdParty = [
   /(^|\/)node_modules\//,
   /(^|\/)Vendor\//,
   /(^|\/)Generated\//,
+  /^packages\/blood\//,
   /^packages\/swift\/CodeHighlighter\/Resources\//,
   /^packages\/terminal\/resources\/shell-integration\//,
   /^packages\/terminal\/resources\/terminfo\//

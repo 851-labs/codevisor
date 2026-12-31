@@ -1,0 +1,114 @@
+/// Which way the wheels of a number turn.
+namespace kit.rolling_number_tests
+
+priv fn wheels(r: kit.RollingNumber) -> Vec<i64> { r.wheels.clone() }
+
+test "thousands have commas" {
+    let cases: [(i64, str); 6] = [
+        (0, "0"), (999, "999"), (1000, "1,000"), (-1204, "-1,204"), (-100, "-100"), (12345678, "12,345,678")
+    ]
+    for (n, want) in cases { assert kit.format_thousands(n) == want }
+}
+test "wheels turn on past 9 when a number grows, and back when it falls" {
+    let r = kit.RollingNumber.of(8)
+    r.set_value(11)
+    assert wheels(r) == [11, 1]
+    r.set_value(9)
+    assert wheels(r) == [9]
+    r.set_value(9)
+    assert wheels(r) == [9]
+    r.set_value(-1)
+    assert wheels(r) == [1, 0]
+}
+test "a wheel never goes round more than once" {
+    for from in 0..10i64 {
+        for to in 0..10i64 {
+            let up = kit.wheel_target(from, from, to, true)
+            let down = kit.wheel_target(from, from, to, false)
+            assert up - from >= 0 && up - from < 10 && (up - to) % 10 == 0
+            assert from - down >= 0 && from - down < 10 && (down - to) % 10 == 0
+        }
+    }
+}
+
+@derive(Copy) priv enum Msg { To(i64) }
+priv struct Page { n: kit.RollingNumber }
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        v.row("page", ui.Box { h: .Fill }) { mut v =>
+            kit.rolling_number(mut v, "n", s.n, kit.RollingNumberStyle {}, kit.standard_palette(false))
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) { match msg { .To(n) => s.n.set_value(n) } }
+}
+test "VoiceOver hears the new number while the digits still roll" {
+    let d = kit.testing.TestWindow.open(300.0, 100.0, Page { n: kit.RollingNumber.of(98) }, kit.testing.FRAME_120HZ_NS)
+    d.send_msg(.To(1204))
+    d.draw_frames(3)
+    assert d.shows("1,204") && !d.shows("98")
+    let window = ui.key("page").child("n").child("places").child("wheel 0")
+    // Both digits are there on the way, and only the new one at the end.
+    assert d.scene.rect_of(window.child("b")) is .Some(_)
+    d.advance_ms(1500)
+    assert d.scene.rect_of(window.child("b")) is .None
+    let (box, digit) = (d.scene.rect_of(window).get()?, d.scene.rect_of(window.child("a")).get()?)
+    assert box == digit
+}
+
+/// The same count twice: rolling, and as the plain text that it has to rest as.
+priv struct CountPage { n: u64, w: f32 = 32.0 }
+priv const SIZE: f32 = 13.0
+impl ui.App<Msg> for CountPage {
+    fn draw(s: CountPage, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(false)
+        let font = ui.Font.aligned(if s.n > 9 { 11.0 } else { SIZE }, ui.FACE_SEMIBOLD, .Center)
+        v.col("page", ui.Box { h: .Fill }) { mut v =>
+            let c = kit.RollingCount { n: s.n, sign: "+", font, color: p.label }
+            kit.rolling_count(mut v, "n", c, ui.Size { w: s.w, h: 32.0 }, p)
+        }
+    }
+    fn on(mut s: CountPage, msg: Msg, mut cmds: ui.Cmds<Msg>) { match msg { .To(n) => s.n = n.to_u64() } }
+}
+priv fn count_desk(n: u64) -> kit.testing.TestWindow<CountPage, Msg> {
+    kit.testing.TestWindow.open(300.0, 100.0, CountPage { n }, kit.testing.FRAME_120HZ_NS)
+}
+priv fn count_box() -> ui.Id { ui.key("page").child("n").child("count") }
+priv fn place_of(k: u64) -> ui.Id { count_box().child("rolling").child("place $k").child("wheel") }
+/// How far down the lower of the two digits of place `k` starts, or 0 where there is none.
+priv fn lower(d: kit.testing.TestWindow<CountPage, Msg>, k: u64) -> f32 {
+    (d.scene.rect_of(place_of(k).child("b")) ?? ui.Rect.zero()).y
+}
+
+test "a count rolls up when it grows, turns around, and rests as one text" {
+    let d = count_desk(3)
+    let rest = d.scene.rect_of(count_box().child("text")).get()?
+    d.send_msg(.To(4))
+    d.draw_frames(3)
+    assert d.scene.rect_of(count_box().child("text")) is .None
+    let last = lower(d, 0)
+    assert last > 0.0
+    for _ in 0..4 {
+        d.draw_frames(1)
+        assert lower(d, 0) <= last && last - lower(d, 0) < 4.0
+        last = lower(d, 0)
+    }
+    d.send_msg(.To(3))
+    assert (lower(d, 0) - last).abs() < 4.0
+    d.advance_ms(800)
+    assert d.scene.rect_of(count_box().child("text")).get()? == rest && !d.scene.wants_frame_now()
+}
+test "from 9 to 10 the count makes room for another digit, and back" {
+    let d = count_desk(9)
+    for n in [10i64, 9] {
+        d.send_msg(.To(n))
+        let x = d.scene.rect_of(place_of(0)).get()?.x
+        for _ in 0..8 {
+            d.draw_frames(1)
+            let (ones, tens) = (d.scene.rect_of(place_of(0)).get()?, d.scene.rect_of(place_of(1)).get()?)
+            assert (ones.x - x).abs() < 1.0 && (if n == 10 { ones.x >= x } else { ones.x <= x }) && tens.x < ones.x
+            x = ones.x
+        }
+        d.advance_ms(800)
+        assert d.scene.rect_of(count_box().child("rolling")) is .None && !d.scene.wants_frame_now()
+    }
+}

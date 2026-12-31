@@ -1,0 +1,128 @@
+/// The rules that look at one file at a time: `long`, `params`, `pipes`, `worded`, `marks` for fields and `layers`.
+namespace tools.style
+
+priv const MAX_LINE_CHARS: u64 = 120
+priv const MAX_PARAMETERS: u64 = 8
+
+/// A finding at a place of a file.
+fn line_message(path: str, code: str, place: u64, says: str) -> str {
+    "$path:${tools.regex.line_number(code, place)}: $says"
+}
+
+/// Lines that are too long. Prose is left out: a line that fits once the words in its strings are out.
+fn find_long_lines(path: str, source: str, code: str, prose: Set<u64>) -> Vec<str> {
+    let out: Vec<str> = []
+    let bare = std.text.split_views(code, "\n")
+    let n: u64 = 0
+    for line in std.text.split_views(source, "\n") {
+        n += 1
+        if line.len() <= MAX_LINE_CHARS { continue }
+        let count = std.text.char_count(line)
+        if count <= MAX_LINE_CHARS || prose.contains(n) { continue }
+        if std.text.trim_start_view(line).starts_with("//") || std.text.char_count(bare[n - 1]) > MAX_LINE_CHARS {
+            out.push("$path:$n: $count characters")
+        }
+    }
+    out
+}
+
+fn find_long_parameter_lists(path: str, code: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for (name, place, count) in parameters(code) {
+        if count > MAX_PARAMETERS { out.push(line_message(path, code, place, "$name takes $count parameters")) }
+    }
+    out
+}
+/// Each function with its place and how many parameters it takes. The ones of a closure type don't count.
+priv fn parameters(code: str) -> Vec<(str, u64, u64)> {
+    let function = tools.regex.Regex.new(r"(?m)^[ \t]*(?:@\w+(?:\([^)\n]*\))? )*(?:pub |priv )?fn ([\w.]+)")
+    let b: [u8] = code
+    let out: Vec<(str, u64, u64)> = []
+    for m in function.find_all(code) {
+        let (i, angle): (u64, i64) = (m.end, 0)
+        while i < b.len() && (angle > 0 || b[i] != '(') {
+            if b[i] == '<' { angle += 1 }
+            if b[i] == '>' { angle -= 1 }
+            i += 1
+        }
+        let (deep, count, is_start, in_closure): (i64, u64, bool, bool) = (0, 0, true, false)
+        while i < b.len() {
+            let c = b[i]
+            deep += nesting(c)
+            if deep == 0 { break }
+            if c == '|' && deep == 1 { in_closure = !in_closure }
+            if !in_closure && deep == 1 {
+                if c == ',' || c == '\n' || c == '(' { is_start = true }
+                else if is_start && !std.text.is_ascii_space(c) { count += 1; is_start = false }
+            }
+            i += 1
+        }
+        out.push((m.group(code, 1).to_owned(), m.start, count))
+    }
+    out
+}
+/// How much deeper in brackets it is after this byte.
+fn nesting(c: u8) -> i64 {
+    match c {
+        '(' | '[' | '{' => 1
+        ')' | ']' | '}' => -1
+        _ => 0
+    }
+}
+
+/// The closures and closure types between pipes. Where a value or a type can start, a pipe is nothing else.
+fn find_pipes(path: str, code: str) -> Vec<str> {
+    let word = tools.regex.Regex.new(r"[-=]>$|\b(?:return|move)$")
+    let out: Vec<str> = []
+    for m in tools.regex.Regex.new(r"(?<!\|)\|").find_all(code) {
+        let text = std.text.trim_end_view(code[..m.start])
+        let before = text[text.floor_char_boundary(text.len().saturating_sub(8))..]
+        let is_first = match if before.is_empty() { ' ' } else { before.byte(before.len() - 1) } {
+            '(' | ',' | '=' | ':' | '{' | '[' | '<' | ';' => true
+            _ => false
+        }
+        if !is_first && !word.matches(before) { continue }
+        let end = code.find_from("|", m.end) ?? continue
+        let words = std.text.join(std.text.split_whitespace(code[m.start..end + 1]), " ")
+        out.push(line_message(path, code, m.start, "write $words with an arrow"))
+    }
+    out
+}
+
+fn find_worded_conditions(path: str, code: str) -> Vec<str> {
+    [line_message(path, code, m.start, "an error that is only a sentence: use an enum")
+        for m in tools.regex.Regex.new(r"\bResult<[^;{}\n]*, str>").find_all(code)]
+}
+
+/// The fields of public structs that don't say whether other packages may use them.
+fn find_unmarked_fields(path: str, source: str) -> Vec<str> {
+    let code = source.replace("->", "  ")
+    let b: [u8] = code
+    let field = tools.regex.Regex.new(r"(\w+):")
+    let out: Vec<str> = []
+    for m in tools.regex.Regex.new(r"\bpub struct (\w+)[^{;\n]*\{").find_all(code) {
+        let (deep, is_start, i): (i64, bool, u64) = (0, true, m.end)
+        while i < b.len() && (deep != 0 || b[i] != '}') {
+            let c = b[i]
+            if is_start && deep == 0 && (std.text.is_ascii_alnum(c) || c == '_') {
+                if field.match_at(code, i) is .Some(f) {
+                    let name = "${m.group(code, 1)}.${f.group(code, 1)}"
+                    out.push(line_message(path, code, i, "$name is open to every package: make it `pub` or `priv`"))
+                }
+                is_start = false
+            }
+            deep += nesting(c) + if c == '<' { 1 } else if c == '>' { -1 } else { 0 }
+            if deep == 0 && (c == ',' || c == '\n') { is_start = true }
+            i += 1
+        }
+    }
+    out
+}
+
+/// The words that reach files, processes or the network. Only the live part may have them.
+fn find_outside_access(path: str, code: str) -> Vec<str> {
+    let p = tools.regex.Regex.new(
+        r"\bstd\.sys\.(?:\w*(?:Clock|Env|Fs|Net|Process|Random|Stdio)|FsSys|Host|command|(?:read|write|spawn)\w*)\b|\bstd\.(?:process|tasks)\b|\bhttp\.\w+"
+    )
+    [line_message(path, code, m.start, "`${m.group(code, 0)}` belongs to an adapter") for m in p.find_all(code)]
+}

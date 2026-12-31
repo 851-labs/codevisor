@@ -1,0 +1,110 @@
+/// A terminal that is written down and read again is the same one, also for what comes after.
+namespace terminal
+
+/// All that a person or the program can see of it.
+priv fn seen(t: Terminal) -> str {
+    let out = "${t.cols()}x${t.rows()} above ${t.top() - t.first()} alternate ${t.is_alternate()} '${t.title()}'"
+    for line in t.first()..t.end() {
+        out.push("\n")
+        let strip = StyledLine {}
+        t.read(line, mut strip)
+        let end = std.text.trim_end(strip.text).len()
+        let is_full = letters(strip.text[..end]) == t.cols()
+        for piece in strip.runs {
+            let look = t.pool().style(piece.style)
+            // Nothing is drawn for spaces at the end without a background or a line.
+            let bare = look.background == .Default && look.attributes == 0 && look.underline == .None
+            let to = if bare { std.num.min(piece.to, end) } else { piece.to }
+            if piece.from < to {
+                out.push("[${look.sgr_codes()} ${t.pool().link(piece.style)}]${strip.text[piece.from..to]}")
+            }
+        }
+        // One that something was taken out of doesn't go on by itself, nor into an empty one. Nobody sees that.
+        t.read(line + 1, mut strip)
+        let goes_on = t.is_wrapped(line) && !strip.text.is_empty()
+        if goes_on && is_full { out.push("/") }
+    }
+    let (c, m) = (t.cursor(), t.modes())
+    out.push("\n${c.at.line - t.top()},${c.at.col} ${c.shape} ${c.blinks} ${c.shown} ${m.mouse}")
+    for on in [m.app_cursor, m.bracketed_paste, m.focus, m.wheel_keys, m.mouse_sgr, m.inverse, m.wrap, m.origin
+        m.insert, m.line_feed] { out.push(if on { "+" } else { "-" }) }
+    out
+}
+priv fn letters(text: str) -> u64 { text.char_count() }
+priv fn again(t: Terminal) -> Terminal {
+    let other = Terminal.new(t.cols(), t.rows(), 100)
+    other.feed(t.serialized().view_of())
+    other
+}
+/// Empty if `bytes` come back as they were, and `after` does the same to both.
+priv fn fault(cols: u64, rows: u64, bytes: str, after: str) -> str {
+    let t = Terminal.new(cols, rows, 100)
+    t.feed(bytes)
+    let other = again(t)
+    if seen(other) != seen(t) { return "${first_fault(seen(t), seen(other))} after $bytes" }
+    t.feed(after)
+    other.feed(after)
+    if seen(other) != seen(t) { "${first_fault(seen(t), seen(other))} after $bytes and then $after" } else { "" }
+}
+priv fn first_fault(was: str, is_now: str) -> str {
+    let (a, b) = (was.split("\n"), is_now.split("\n"))
+    for i in 0..std.num.min(a.len(), b.len()) { if a[i] != b[i] { return "row $i was ${a[i]} and is ${b[i]}" } }
+    "${a.len()} rows were there and ${b.len()} are"
+}
+
+test "a screen with colors, wrapped lines and rows above it comes back as it was" {
+    assert fault(10, 3, "one\r\n\u{1b}[31;1mred\u{1b}[0m and a long line that wraps\r\nlast ", "x\r\ny") == ""
+    assert fault(10, 3, "\u{1b}[44mblue ground that wraps\u{1b}[K\u{1b}[0m\r\nshort", "x") == ""
+    assert fault(5, 3, "abcde", "f") == ""
+    assert fault(5, 3, "\u{1b}[41mabcde", "f") == ""
+    assert fault(5, 3, "abcd漢字e\u{301}x👩‍👩‍👧", "漢") == ""
+    assert fault(20, 3, "\u{1b}]8;;https://a.b\u{1b}\\link\u{1b}]8;;\u{1b}\\ \u{1b}[4:3;58:2::1:2:3mcurly", " on") == ""
+    assert fault(10, 3, "a\r\n\r\n\r\n\u{1b}[H\u{1b}[2J", "b") == ""
+}
+test "an editor's screen comes back, and the shell's behind it" {
+    let open = "$$ ls\r\na  b\r\n\u{1b}[32m$$ \u{1b}[0mvi\u{1b}[?1049h\u{1b}[2;4r\u{1b}[?1h\u{1b}[?1002h\u{1b}[?1006h"
+    assert fault(
+        12, 5, "$open\u{1b}[H\u{1b}[7mtitle\u{1b}[0m\u{1b}[5 q\u{1b}[3;4Hhere", "\r\n\r\n\r\nx\u{1b}[?1049l done\r\n"
+    ) == ""
+}
+test "what was set stays set" {
+    assert fault(
+        20, 4, "\u{1b}]0;name\u{7}\u{1b}[?2004h\u{1b}[?1004h\u{1b}[?25l\u{1b}[?7l\u{1b}[2;3r\u{1b}[?6h\u{1b}[2;5Hx"
+        "abc\u{1b}[H-"
+    ) == ""
+    assert fault(20, 4, "ab\u{1b}[3;3H\u{1b}[35m\u{1b}7\u{1b}[H\u{1b}[0m\u{1b}[4h", "Z\u{1b}8Q") == ""
+    assert fault(20, 4, "\u{1b}[3g\u{1b}[1;4H\u{1b}H\u{1b}[H\u{1b}(0qq", "\tq\u{1b}(Bq") == ""
+    assert fault(20, 4, "\u{1b}[20h\u{1b})0\u{e}lk", "\nq") == ""
+}
+test "what was cut in the middle goes on" {
+    for whole in ["\u{1b}[38:2::9:8:7;4mx", "\u{1b}]0;a name\u{7}x", "\u{1b}(0q", "é漢x", "\u{1b}[?1;0;;25lx", "\u{1b}[1 q"
+        "\u{1b}P$$qm\u{1b}\\x", "\u{1b}_none\u{1b}\\x", "\u{1b}[1<2mx"] {
+        let bytes = std.bytes.of_str(whole)
+        for cut in 0..bytes.len() {
+            let t = Terminal.new(20, 3, 100)
+            t.feed(bytes.view_of()[..cut])
+            let other = again(t)
+            t.feed(bytes.view_of()[cut..])
+            other.feed(bytes.view_of()[cut..])
+            assert seen(other) == seen(t)
+        }
+    }
+}
+test "whatever a program writes comes back as it was" {
+    let parts = [
+        "word ", "\r\n", "\u{1b}[31m", "\u{1b}[45m", "\u{1b}[0m", "a longer piece of text ", "\u{1b}[2;3H", "\u{1b}[K"
+        "\u{1b}[J", "\u{1b}[1L", "\u{1b}[2M", "\u{1b}[2;4r", "\u{1b}[r", "漢字", "\u{1b}[3P", "\u{1b}[2@", "\t", "\u{8}"
+        "\u{1b}[?1049h", "\u{1b}[?1049l", "\u{1b}7", "\u{1b}8", "\u{1b}M", "\u{1b}[5X", "e\u{301}", "\u{1b}[1J"
+        "\u{1b}[7m"
+    ]
+    let seed: u64 = 7
+    // Short ones first, which say more when they fail.
+    for n in 0..600 {
+        let words = ""
+        for _ in 0..2 + n / 15 {
+            seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+            words.push(parts[(seed / 65_536) % parts.len()])
+        }
+        assert fault(11, 5, words, "\r\nmore\u{1b}[?1049l and more") == ""
+    }
+}

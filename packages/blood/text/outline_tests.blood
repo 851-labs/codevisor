@@ -1,0 +1,122 @@
+namespace text
+
+/// Each symbol as "depth kind name".
+fn symbols(language: str, source: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in outline(Buffer.of(source), language) {
+        let kind = "${s.kind}".split(".")
+        out.push("${s.depth} ${kind[kind.len() - 1]} ${s.name}")
+    }
+    move out
+}
+
+test "functions and types, inside each other" {
+    assert symbols("swift", """
+public final class A: B {
+    init(a: Int) {
+    class func make<T>(_ x: T) {
+        let y = func2("struct no")
+    // func no()
+}
+extension A.C: Show { }
+@MainActor func go() async {
+""") == ["0 Class A", "1 Function init", "1 Function make", "0 Extension A.C: Show", "0 Function go"]
+    assert symbols("rust", "pub(crate) struct A;\nimpl<T> Show for A<T> {\n    pub fn f(&self) {\n}\nmod b {") == [
+        "0 Struct A", "0 Extension Show for A<T>", "1 Function f", "0 Module b",
+    ]
+    assert symbols("go", "func (s *Server) Run(n int) error {\ntype A struct {\nfunc main() {") == [
+        "0 Function Run", "0 Struct A", "0 Function main",
+    ]
+    assert symbols("py", "class A(B):\n    async def f(self):\n        return if_def()\ndef g(): pass") == [
+        "0 Class A", "1 Function f", "0 Function g",
+    ]
+    assert symbols("ruby", "module M\n  class A < B\n    def self.empty?(a)") == [
+        "0 Module M", "1 Class A", "2 Function self.empty?",
+    ]
+    assert symbols("blood", "pub struct A { }\npub fn A.f(a: A) {\ntest \"it works\" {") == [
+        "0 Struct A", "0 Function A.f", "0 Test it works",
+    ]
+}
+test "a declaration that stops in the middle of its line" {
+    assert symbols("rust", "impl<\n    T: Show,\n> A for B<T> {\n").is_empty()
+    assert symbols("rust", "impl // x\n").is_empty() && symbols("rust", "impl<T> // x").is_empty()
+    assert symbols("go", "func (\nfunc (s *A\nfunc (s A) // x").is_empty()
+}
+test "functions without a keyword, but not calls" {
+    assert symbols("java", "class A {\n  public static void main(String[] args) {\n    run(a);\n    if (b(c)) {\n  A(int b) {") == [
+        "0 Class A", "1 Function main", "1 Function A",
+    ]
+    assert symbols("c", "static int *f(int a) {\nstruct p q;\nstruct p {\n  x = f(1);\n  g(2)") == [
+        "0 Function f", "0 Struct p",
+    ]
+    assert symbols("ts", """
+export const f = async (a: number) => {
+const g = list.map((x) => x)
+export default function h() {
+class A {
+  private async m(a: string): Promise<void> {
+    if (a) {
+    call(a, {
+    items.each(() => {
+import type { B } from 'b'
+""") == ["0 Function f", "0 Function h", "0 Class A", "1 Function m"]
+}
+test "headings, rules, targets and tables" {
+    assert symbols("md", "# A\n## B ##\n```sh\n# no\n```\n# C") == ["0 Section A", "1 Section B", "0 Section C"]
+    assert symbols("css", "a, .b {\n  color: red;\n}\n@media x {\n  c {") == ["0 Section a, .b", "0 Section @media x", "1 Section c"]
+    assert symbols("makefile", "A = b\nall: x\n\techo") == ["0 Section all"]
+    assert symbols("toml", "[a.b]\nc = [1]\n[[d]]") == ["0 Section a.b", "0 Section d"]
+    assert symbols("sql", "CREATE TABLE IF NOT EXISTS users (\nselect 1") == ["0 Struct users"]
+    assert symbols("sh", "go() {\n  ls\n}\nfunction b {") == ["0 Function go", "0 Function b"]
+}
+test "an outline of anything names text that is there" {
+    let languages = Language.values()
+    verify.property(seed: 856, trials: 1500) { mut t =>
+        let words = ["class ", "fn ", "impl", "impl<", " // x\n", "\n", "<", "(", ")", "func (", "test \"", "{", "[", "# ", "create table ", "FROM "]
+        let source = ""
+        for _ in 0..t.pick(12) {
+            if t.pick(3) == 0 { source.push(code_jumble(mut t)) } else { source.push(words[t.pick(words.len())]) }
+        }
+        let b = Buffer.of(source)
+        let language = languages[t.pick(languages.len())]
+        let depth: u32 = 0
+        for s in outline(b, language.name()) {
+            if s.name.is_empty() || b.line(s.line)[s.start..s.end] != s.name || s.depth > depth { return false }
+            depth = s.depth + 1
+        }
+        let lexer = LineLexer.start(language.name())
+        let spans: Vec<LineSpan> = []
+        b.each_line(0) { _, line =>
+            lexer.line(line, mut spans)
+            let _ = language.opens_block(line, spans)
+            let _ = language.closes_block(line)
+            true
+        }
+        true
+    }
+}
+
+priv fn opens(language: Language, words: str) -> bool {
+    let lexer = LineLexer.start(language.name())
+    let spans: Vec<LineSpan> = []
+    lexer.line(words, mut spans)
+    language.opens_block(words, spans)
+}
+test "blocks that no bracket opens" {
+    assert opens(.Python, "if a: # b") && !opens(.Python, "a = b # c:")
+    assert opens(.Ruby, "a.each do |b|") && opens(.Ruby, "def f") && !opens(.Ruby, "def f = 1; end")
+    assert opens(.Lua, "local function f(a)") && opens(.Shell, "if a; then") && !opens(.Swift, "case a:")
+    assert Language.Ruby.closes_block("  end") && Language.Python.closes_block("else:") && !Language.C.closes_block("end")
+}
+test "comment marks color what they comment out" {
+    for l in Language.values() {
+        let marks = l.comment_marks()
+        if marks.line is .Some(mark) { assert colors("$mark a", l.name()) == ["Comment $mark a"] }
+        if marks.block is .Some(marks) {
+            let line = "${marks.0} a ${marks.1}"
+            // The snippet of PHP has to be code already.
+            assert colors(line, l.name()) == ["Comment $line"]
+        }
+        for pair in l.pairs() { assert pair.0 < 0x80 && pair.1 < 0x80 }
+    }
+}

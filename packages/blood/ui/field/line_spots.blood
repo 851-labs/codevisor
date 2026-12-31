@@ -1,0 +1,30 @@
+/// Where the letters of a field of one line are, which input methods and assistive apps ask for in UTF-16 units.
+namespace ui.engine
+
+/// The part of a line that shows, and what takes a place in it to one from the caret.
+@derive(Copy) struct LineView { from: f32, to: f32, dx: f32 }
+
+/// The letters of `text` in sight and the end of the last one, each with its place in `stops`.
+fn place_spots(mut out: Vec<TextSpot>, text: [u8], stops: [ui.authority.GlyphStop], part: LineView) {
+    let units: u32 = 0
+    let before: u64 = 0
+    for s in stops {
+        units += ui.edit_utf16(text, before, s.byte - before, s.byte - before)
+        before = s.byte
+        if s.x < part.from - 0.5 || s.x > part.to + 0.5 { continue }
+        out.push(TextSpot { at: units, x: s.x + part.dx, y: 0.0 })
+    }
+}
+
+/// Selects what an input method or an assistive app asks for in the field with the keyboard. Marked text keeps its
+/// place, as in the composer.
+@budget(max_heap_allocs: 0)
+fn select_units<Msg>(mut w: ui.Scene<Msg>, lo: u32, hi: u32) -> bool {
+    let .Some(f) = focused_single_field(w) else { return false }
+    if w.eph.preedit is .Some(_) { return false }
+    let .Some((at, len)) = current_span(w, f.id) else { return false }
+    let bytes: [u8] = if w.staged { w.draft.decl.bytes.view_of() } else { w.slab.v.decl.bytes.view_of() }
+    let text = bytes[at.to_u64()..at.to_u64() + field_span_avail(bytes, at, len).to_u64()]
+    let wanted = ui.doc.Selection { anchor: ui.byte_of(text, lo), caret: ui.byte_of(text, hi) }
+    sync_field_eph(mut w, f.id, clamp_field_selection(w, f.id, wanted))
+}

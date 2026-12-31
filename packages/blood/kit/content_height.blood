@@ -1,0 +1,73 @@
+/// A box that glides to the height of what is in it, for words and rows that change by themselves.
+namespace kit
+
+/// As tall as `body`, `w` wide. When `content` changes, a number that stands for what is in it, the box goes from the
+/// height it has to the new one, and what is below moves along. With `fades` the old and the new fade into each other;
+/// without, the new is there at once, as fits words that change often.
+///
+/// What the body does for another reason, as when it wraps in another width, the box follows at once.
+@inline
+pub fn glide_height<Msg>(
+    mut v: ui.View<Msg>, key: str, content: u64, w: f32, fades: bool, p: Palette, body: (mut ui.View<Msg>) -> ()
+) {
+    let g = open_gliding_height(mut v, key, content, w, fades, p)
+    body(mut v)
+    close_gliding_height(mut v, move g)
+}
+
+priv struct GlidingHeight { outer: ui.Group, body: ui.Group }
+
+/// A number that fits a spring exactly, and is never 0.
+priv const CONTENT_RANGE: u64 = 0x80_0000
+
+/// The height of the body is only known a frame after it was drawn. So the springs remember the one at rest, and new
+/// content gets that until its own is known. At rest nothing asks for a place: that would draw in every scroll.
+priv fn open_gliding_height<Msg>(
+    mut v: ui.View<Msg>, key: str, content: u64, w: f32, fades: bool, p: Palette
+) -> GlidingHeight {
+    let inside = "body $content"
+    let id = v.scope_id().child(key).child(inside)
+    let (glide, rest, shown, wide) = ("$key glide", "$key height", "$key content", "$key width")
+    let now = (content % CONTENT_RANGE + 1).to_f32()
+    let was = v.spring_state(rest)
+    let gliding = v.spring_state(glide)
+    let shown_content = if was is .Some(_) && v.spring_state(shown) is .Some(s) { s.target } else { now }
+    let width = if v.spring_state(wide) is .Some(s) { s.target } else { -1.0 }
+    let last = if was is .Some(s) { s.target } else { 0.0 }
+    // One that landed isn't asked for again, and so forgotten.
+    let is_gliding = shown_content != now
+        || gliding is .Some(s) && (s.pose.x != s.target || s.pose.v != 0.0)
+    let measured: Option<f32> = .None
+    if is_gliding || width != w { if v.place_of(id) is .Some(at) { measured = .Some(at.rect.h) } }
+
+    let token = p.motion().token()
+    let look = ui.Style {}
+    let h: ui.Sizing = .Hug
+    if is_gliding {
+        let to = measured ?? (if gliding is .Some(s) { s.target } else { last })
+        let tall = v.spring_held(glide, to, .None, token, 0.0, .Some(motion.Pose { x: last, v: 0.0 }))
+        look.clip_children = true
+        h = .Fixed(std.num.max(tall, 0.0))
+        if measured == .Some(tall) && v.spring_speed(glide) == 0.0 {
+            shown_content = now
+            last = tall
+        }
+    } else if measured is .Some(tall) {
+        // The first answer may still be for the last width.
+        if tall == last { width = w }
+        last = tall
+    }
+    if was is .Some(_) || measured is .Some(_) { let _ = v.spring_held(rest, last, .Some(last), token) }
+    let _ = v.spring_held(shown, shown_content, .Some(shown_content), token)
+    let _ = v.spring_held(wide, width, .Some(width), token)
+    let outer = v.open_col(key, ui.Box { h, style: v.style(look) })
+    // In a box that is itself new, all of it is there at once.
+    let fade = if fades { ui.Style { enter_after: 0.0, ..p.motion().fade(ui.Style {}) } } else { ui.Style {} }
+    let body = v.open_col(inside, ui.Box { style: v.style(fade) })
+    GlidingHeight { outer: move outer, body: move body }
+}
+priv fn close_gliding_height<Msg>(mut v: ui.View<Msg>, move g: GlidingHeight) {
+    let GlidingHeight { outer, body } = move g
+    v.end(move body)
+    v.end(move outer)
+}

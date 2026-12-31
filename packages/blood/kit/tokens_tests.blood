@@ -1,0 +1,198 @@
+/// The colors and type held against AppKit itself, and what one pixel of them comes out as.
+namespace kit.tokens_tests
+
+/// In the order of `appkit.SystemStyle.colors`.
+priv fn ours(p: kit.Palette) -> Vec<ui.Color> {
+    [
+        p.label, p.secondary, p.tertiary, p.quaternary, p.placeholder, p.disabled, p.link, p.content_background
+        p.window_background,
+        p.under_page_background
+        p.separator, p.fill, p.fill_strong, p.fill_weak, p.control, p.accent, p.on_accent, p.selected
+        p.selected_inactive
+        p.text_selection, p.text_selection_inactive, p.focus, p.find_highlight, p.red, p.orange, p.yellow, p.green
+        p.blue
+    ]
+}
+priv fn encoded(l: f32) -> f64 {
+    let x = l.to_f64()
+    if x <= 0.0031308 { x * 12.92 } else { 1.055 * x.pow(1.0 / 2.4) - 0.055 }
+}
+priv fn near(a: f64, b: f64, by: f64) -> bool { (a - b).abs() <= by }
+
+priv fn off_by(dark: bool) -> f64 needs { appkit.SystemStyle, ui.WindowHost } {
+    let sh = ui.Window.open(
+        64.0, 64.0, "look", if dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }, ui.SurfaceMode.Headless {}
+    )
+    defer sh.close()
+    let look = sh.look()
+    assert look.dark == dark
+    let want: [f64; 112] = [0.0; 112]
+    let got = ours(kit.palette_of(look))
+    assert appkit.SystemStyle.colors(dark, mut want) == 112 && got.len() == 28
+    let worst = 0.0
+    for i in 0..got.len() {
+        let c = got[i]
+        for (channel, value) in [(0u64, encoded(c.r)), (1, encoded(c.g)), (2, encoded(c.b)), (3, c.a.to_f64())] {
+            worst = worst.max((want[i * 4 + channel] - value).abs())
+        }
+    }
+    worst
+}
+@tag("live") test "The palette is what NSColor resolves to in each appearance" {
+    provide { appkit.SystemStyle, ui.WindowHost } {
+        assert off_by(true) < 0.0005
+        assert off_by(false) < 0.0005
+    }
+}
+
+@derive(Copy) priv struct Nothing {}
+/// Three stripes of a translucent color over the content.
+priv fn swatches(_s: Nothing, mut v: ui.View<Nothing>) {
+    let p = kit.palette_of(v.look())
+    v.row("all", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(p.content_background) }) }) { mut v =>
+        for (key, c) in [("label", p.label), ("separator", p.separator), ("fill", p.fill_strong)] {
+            v.stack(key, ui.Box { w: .Fixed(20.0), h: .Fill, style: v.style(ui.Style { bg: .Some(c) }) }) { mut _v => }
+        }
+    }
+}
+/// Each channel must be `under * (1 - alpha) + over * alpha` of the encoded values, as in AppKit.
+priv fn blends(dark: bool) -> bool needs { ui.WindowHost } {
+    let sh = ui.Window.open(
+        60.0, 20.0, "blend", if dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light },
+        ui.SurfaceMode.Headless { scale: ui.BackingScale.Scale1x }
+    )
+    defer sh.close()
+    let w = ui.Scene.headless<Nothing>(60.0, 20.0)
+    let look = sh.look()
+    w.set_look(look)
+    let kind = w.step_host_with(Nothing {}, mut sh, swatches)
+    let _ = sh.present_offscreen(mut w, kind, false)
+    let px: buf<u8> = std.buf.filled<u8>(60 * 20 * 4, 0)
+    { let dst: [u8] = std.buf.slice_mut<u8>(mut px, 0, 4800); assert sh.read_pixels(mut dst) == 4800 }
+    let p = kit.palette_of(look)
+    for (x, c) in [(10u64, p.label), (30, p.separator), (50, p.fill_strong)] {
+        let a = c.a.to_f64()
+        let want = 255.0 * (encoded(p.content_background.g) * (1.0 - a) + encoded(c.g) * a)
+        let got = px.get((10 * 60 + x) * 4 + 1).to_f64()
+        if !near(got, want, 1.01) { return false }
+    }
+    true
+}
+@tag("live") test "Translucent system colors blend as they do in AppKit" {
+    provide { ui.WindowHost } {
+        assert blends(true)
+        assert blends(false)
+    }
+}
+
+/// The sizes of AppKit's preferred fonts, and the lines of its system font at those sizes.
+priv fn type_matches() -> bool needs { appkit.SystemStyle, ui.WindowHost } {
+    let sh = ui.Window.open(64.0, 64.0, "type", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {})
+    defer sh.close()
+    let want: [f64; 20] = [0.0; 20]
+    assert appkit.SystemStyle.fonts(mut want) == 20
+    let styles = [
+        kit.TextStyle.LargeTitle, kit.TextStyle.Title, kit.TextStyle.Title2, kit.TextStyle.Title3
+        kit.TextStyle.Headline
+        kit.TextStyle.Body, kit.TextStyle.Callout, kit.TextStyle.Subheadline, kit.TextStyle.Caption
+        kit.TextStyle.CaptionStrong
+    ]
+    for i in 0..styles.len() {
+        let t = styles[i]
+        let (size, line) = (want[i * 2], want[i * 2 + 1])
+        let .Some(m) = sh.font_metrics(t.size(), t.face()) else { return false }
+        let engine = (m.ascent + m.descent + m.leading).to_f64()
+        if !near(size, t.size().to_f64(), 0.01) || !near(line, t.line_height().to_f64(), 0.01) { return false }
+        if !near(engine, line, 0.01) { return false }
+    }
+    true
+}
+@tag("live") test "Text styles have the size and line height of AppKit's" {
+    provide { appkit.SystemStyle, ui.WindowHost } { assert type_matches() }
+}
+
+test "A selection is gray unless its list and window have the keyboard" {
+    let p = kit.standard_palette(true)
+    assert p.selection(true).fill == p.selected && p.selection(false).fill == p.selected_inactive
+    let behind = kit.palette_of(ui.Look { key: false, ..ui.Look.standard(true) })
+    assert behind.selection(
+        true
+    ).fill == p.selected_inactive && behind.selected_text_background(true) == p.text_selection_inactive
+}
+test "Increase Contrast makes the fill of every control stronger" {
+    let fills = [
+        kit.CONTROL_FILL, kit.CONTROL_FILL_PRESSED, kit.CONTROL_FILL_DISABLED, kit.TRACK_FILL, kit.TRACK_FILL_PRESSED
+        kit.TRACK_FILL_DISABLED, kit.DISABLED_LABEL
+    ]
+    for dark in [false, true] {
+        let usual = kit.standard_palette(dark)
+        let strong = kit.palette_of(ui.Look { contrast: true, ..ui.Look.standard(dark) })
+        for f in fills { assert strong.shade(f).a > usual.shade(f).a * 1.8 }
+        assert strong.field_edge(0.05).a > usual.field_edge(0.05).a
+    }
+}
+/// Pixels of AppKit's own labels, read from captures on macOS 27: the material, then label to quaternary.
+test "Labels on materials land on AppKit's pixels" {
+    let pane: [(bool, [f64; 5]); 2] = [
+        (true, [39.0, 233.0, 116.0, 90.0, 77.0]), (false, [237.0, 59.0, 135.0, 160.0, 173.0])
+    ]
+    let effect: [(bool, [f64; 5]); 2] = [
+        (true, [75.0, 237.0, 199.0, 140.0, 110.0]), (false, [230.0, 69.0, 103.0, 166.0, 205.0])
+    ]
+    for (dark, want) in pane { assert lands(kit.standard_palette(dark).on_pane(), want) }
+    for (dark, want) in effect { assert lands(kit.standard_palette(dark).on_material(), want) }
+}
+priv fn lands(p: kit.Palette, want: [f64]) -> bool {
+    let labels = [p.label, p.secondary, p.tertiary, p.quaternary]
+    for i in 0..labels.len() {
+        let a = labels[i].a.to_f64()
+        if !near(want[0] * (1.0 - a) + 255.0 * encoded(labels[i].g) * a, want[i + 1], 3.0) { return false }
+    }
+    true
+}
+
+priv fn frosted(_s: Nothing, mut v: ui.View<Nothing>) {
+    v.row(
+        "all", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(v.look().colors.text_background) }) }
+    ) { mut v =>
+        v.stack(
+            "panel", ui.Box { w: .Fixed(80.0), h: .Fixed(80.0), style: v.style(ui.Style { overlay: true, frost: 1.0 }) }
+        ) { mut _v => }
+    }
+}
+/// The middle of a frosted panel over the content.
+priv fn frost_at(dark: bool) -> f64 needs { ui.WindowHost } {
+    let sh = ui.Window.open(
+        80.0, 80.0, "frost", if dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light },
+        ui.SurfaceMode.Headless { scale: ui.BackingScale.Scale1x }
+    )
+    defer sh.close()
+    let w = ui.Scene.headless<Nothing>(80.0, 80.0)
+    w.set_look(ui.Look.standard(dark))
+    let kind = w.step_host_with(Nothing {}, mut sh, frosted)
+    let _ = sh.present_offscreen(mut w, kind, false)
+    let px: buf<u8> = std.buf.filled<u8>(80 * 80 * 4, 0)
+    { let dst: [u8] = std.buf.slice_mut<u8>(mut px, 0, 25600); assert sh.read_pixels(mut dst) == 25600 }
+    px.get((40 * 80 + 40) * 4 + 1).to_f64()
+}
+@tag("live") test "Frosted glass over a plain page keeps the color of the page" {
+    provide { ui.WindowHost } {
+        assert near(frost_at(true), 30.0, 1.5)
+        assert near(frost_at(false), 255.0, 1.5)
+    }
+}
+
+test "a selection has the accent only with the keyboard and in the window in front" {
+    let p = kit.standard_palette(false)
+    assert p.selection(true).fill == p.selected && p.selection(false).fill == p.selected_inactive
+    assert p.selected_color(true, p.red) == p.on_selected && p.selected_color(false, p.red) == p.red
+    for dark in [false, true] {
+        let p = kit.standard_palette(dark)
+        assert p.selected_color(true, p.label).alpha() == 1.0
+        assert p.selected_symbol_color(true, p.secondary).alpha() == 1.0
+        let (faint, name) = (p.selected_color(true, p.secondary).alpha(), p.selected_color(true, p.label).alpha())
+        assert faint >= 0.7 && faint < name && p.selected_symbol_color(false, p.secondary) == p.secondary
+    }
+    let behind = kit.Palette { is_key: false, ..p }
+    assert behind.selection(true).fill == p.selected_inactive && behind.selected_color(true, p.red) == p.red
+}

@@ -1,0 +1,176 @@
+/// The color picker as a person uses it.
+namespace kit.color_picker_tests
+
+priv enum Msg { Tint(kit.ColorMsg), Other }
+priv struct Page { tint: kit.ColorPicker = kit.ColorPicker.of(0x3478F6) }
+priv const LOOK: kit.ColorWell = kit.ColorWell {}
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(false)
+        v.stack("page", ui.Box { h: .Fill }) { mut v =>
+            v.col("wells", ui.Box { pad: ui.Insets.all(50.0), gap: 10.0 }) { mut v =>
+                kit.color_well(mut v, "tint", "Tint", s.tint, LOOK, p) { move m => .Tint(move m) }
+            }
+            kit.color_popover(mut v, "panel", "Tint", s.tint, LOOK, p) { move m => .Tint(move m) }
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg { .Tint(m) => { let _ = s.tint.on(m.clone(), mut cmds) }, .Other => () }
+    }
+}
+priv fn open() -> kit.testing.TestWindow<Page, Msg> {
+    let d = kit.testing.TestWindow.open(500.0, 500.0, Page {})
+    d.click("Tint")
+    d.advance_ms(400)
+    move d
+}
+
+test "the well opens the panel, with the keyboard in the area" {
+    let d = open()
+    assert d.focused_name() == "Tint, saturation and brightness, slider, 79% saturation, 96% brightness"
+    assert kit.testing.focus_ring_error(d.scene) is .None
+    d.key(.Right)
+    d.key(.Down, ui.Mods { shift: true })
+    assert d.focused_name() == "Tint, saturation and brightness, slider, 81% saturation, 86% brightness"
+}
+
+test "a press in the area goes there, and a drag stops at its edges" {
+    let d = open()
+    let r = d.rect_of("Tint, saturation and brightness")
+    d.click_at(r.x + r.w / 2.0, r.y + r.h / 4.0)
+    let c = d.page.tint.color
+    assert (c.saturation - 0.5).abs() < 0.01 && (c.brightness - 0.75).abs() < 0.01
+    d.send_input(.Down { x: r.x + 20.0, y: r.y + 20.0 })
+    d.send_input(.Move { x: r.x + 900.0, y: r.y + 900.0 })
+    d.send_input(.Up { x: r.x + 900.0, y: r.y + 900.0 })
+    assert d.page.tint.color.saturation == 1.0 && d.page.tint.color.brightness == 0.0
+    // Black still knows its hue.
+    assert d.page.tint.color.hue == c.hue
+}
+
+test "hue and opacity are sliders, and hex can be typed" {
+    let d = open()
+    assert d.tab_to("Tint, hue")
+    d.key(.Home)
+    assert d.page.tint.color.hue == 0.0 && kit.testing.focus_ring_error(d.scene) is .None
+    assert d.tab_to("Tint, opacity")
+    d.key(.PageDown)
+    assert d.focused_name() == "Tint, opacity, slider, 92%"
+    assert d.tab_to("Tint, hex")
+    d.type_text("#0f0")
+    d.key(.Enter)
+    assert d.page.tint.color.rgb() == 0x00FF00 && !d.page.tint.is_invalid
+    d.key(.Char { ch: 'a' }, ui.Mods { cmd: true })
+    d.type_text("green")
+    d.key(.Enter)
+    assert d.page.tint.is_invalid && d.page.tint.color.rgb() == 0x00FF00
+}
+
+test "a color that was chosen is there the next time, once" {
+    let d = open()
+    d.key(.Right)
+    let chosen = d.page.tint.color
+    d.key(.Escape)
+    assert !d.page.tint.popover.is_open() && d.page.tint.recent.len() == 1
+    d.click("Tint")
+    d.advance_ms(400)
+    d.key(.Left)
+    d.click("Recent color ${chosen.hex()}")
+    assert d.page.tint.color == chosen
+    d.key(.Escape)
+    assert d.page.tint.recent.len() == 1
+}
+
+test "a click beside the panel takes the hex that was typed, and Escape doesn't" {
+    for (leaves, rgb) in [(true, 0x00FF00u32), (false, 0x3478F6)] {
+        let d = open()
+        assert d.tab_to("Tint, hex")
+        d.key(.Char { ch: 'a' }, ui.Mods { cmd: true })
+        d.type_text("#0f0")
+        if !leaves { d.key(.Escape) }
+        d.click_at(480.0, 480.0)
+        assert !d.page.tint.popover.is_open() && d.page.tint.color.rgb() == rgb
+        assert d.page.tint.recent.len() == (if leaves { 1 } else { 0 })
+    }
+}
+
+test "a picker without opacity stays opaque when one is typed" {
+    let tint = kit.ColorPicker { color: kit.Hsv.from_rgb(0x3478F6, 1.0), has_opacity: false }
+    let d = kit.testing.TestWindow.open(500.0, 500.0, Page { tint })
+    d.send_msg(.Tint(.Edit("#FF950080")))
+    d.send_msg(.Tint(.Commit))
+    assert d.page.tint.color.hex() == "#FF9500"
+}
+
+/// The middle of what is drawn as `part` in the row `row` of the panel.
+priv fn center(d: kit.testing.TestWindow<Page, Msg>, row: str, part: str) -> ui.canvas.Pt {
+    let panel = ui.key("page").child("panel").child("side").child("panel").child("on").child("in").child("panel")
+    let r = d.scene.rect_of(panel.child(row).child(part).child("at")) ?? ui.Rect.zero()
+    ui.canvas.Pt.new(r.x + r.w / 2.0, r.y + r.h / 2.0)
+}
+/// Where each thumb is: across and down in the area, then across on the sliders for the hue and the opacity.
+priv fn thumb_centers(d: kit.testing.TestWindow<Page, Msg>) -> [f32; 4] {
+    let area = center(d, "area", "thumb")
+    [area.x, area.y, center(d, "hue", "knob").x, center(d, "opacity", "knob").x]
+}
+priv const FAR: kit.Hsv = kit.Hsv { hue: 0.1, saturation: 0.2, brightness: 0.3, alpha: 0.4 }
+priv const NEAR: kit.Hsv = kit.Hsv { hue: 0.8, saturation: 0.8, brightness: 0.8, alpha: 0.9 }
+
+test "the thumbs glide to a color that is chosen elsewhere, turn around without a jump and rest there" {
+    let d = open()
+    d.send_msg(.Tint(.PickRecent(FAR)))
+    d.advance_ms(1000)
+    let start = thumb_centers(d)
+    d.send_msg(.Tint(.PickRecent(NEAR)))
+    d.advance_ms(1000)
+    let end = thumb_centers(d)
+    d.send_msg(.Tint(.PickRecent(FAR)))
+    d.advance_ms(1000)
+    assert thumb_centers(d) == start && !d.scene.wants_frame_now()
+    d.send_msg(.Tint(.PickRecent(NEAR)))
+    let last = thumb_centers(d)
+    for _ in 0..6 {
+        d.draw_frames(1)
+        let now = thumb_centers(d)
+        for i in 0..4 {
+            let part = (now[i] - last[i]) / (end[i] - start[i])
+            assert part >= 0.0 && part < 0.35
+        }
+        last = now
+    }
+    for i in 0..4 { assert (last[i] - start[i]).abs() > 5.0 && (end[i] - last[i]).abs() > 1.0 }
+    d.send_msg(.Tint(.PickRecent(FAR)))
+    for _ in 0..90 {
+        d.draw_frames(1)
+        let now = thumb_centers(d)
+        for i in 0..4 { assert ((now[i] - last[i]) / (end[i] - start[i])).abs() < 0.35 }
+        last = now
+    }
+    assert last == start && !d.scene.wants_frame_now()
+}
+
+test "a press sends the thumb there, and a drag holds it exactly under the pointer" {
+    let d = open()
+    let area = d.rect_of("Tint, saturation and brightness")
+    let before = thumb_centers(d)
+    let (x, y) = (area.x + 40.0, area.y + 100.0)
+    d.send_input(.Down { x, y })
+    assert (thumb_centers(d)[0] - before[0]).abs() < 60.0
+    d.advance_ms(1000)
+    for i in 1..20 {
+        let by = i.to_f32() * 5.0
+        d.send_input(.Move { x: x + by, y: y - by / 2.0 })
+        let now = thumb_centers(d)
+        assert (now[0] - x - by).abs() < 0.01 && (now[1] - y + by / 2.0).abs() < 0.01
+    }
+    d.send_input(.Up { x: x + 95.0, y: y - 47.5 })
+    d.advance_ms(1000)
+    let hue = d.rect_of("Tint, hue")
+    let grabbed = thumb_centers(d)[2]
+    d.send_input(.Down { x: grabbed, y: hue.y + 8.0 })
+    for i in 1..20 {
+        d.send_input(.Move { x: grabbed - i.to_f32() * 4.0, y: hue.y + 8.0 })
+        assert (thumb_centers(d)[2] - grabbed + i.to_f32() * 4.0).abs() < 0.01
+    }
+}

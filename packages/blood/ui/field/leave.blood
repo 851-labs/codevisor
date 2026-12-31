@@ -1,0 +1,112 @@
+/// Leaving a field of one line with text of an input method that isn't finished. The Mac keeps such text, so
+/// it goes into the field first, and what was about to happen follows.
+namespace ui.engine
+
+/// What waits until the marked text is in its field.
+enum AfterMarked {
+    Input { ev: ui.Input, meta: InputMeta, serial: u64, clip: ui.HostClip }
+    /// The answer of a menu, or something let go of over the window.
+    Host { ev: HostEvent }
+    /// The app gives the keyboard to something else.
+    Focus { key: ui.Id, entry: FieldEntry }
+}
+
+/// Where a press at window `x` was in the line with its marked text, which no frame has shown as the field's own yet.
+@derive(Copy) struct AimedSpot { field: ui.Id, x: f32, spot: LineSpot, slide: f32 }
+
+/// The unfinished text of the field with the keyboard.
+priv fn marked_text<Msg>(w: ui.Scene<Msg>) -> Option<(str, FieldBinding)> {
+    let p = w.eph.preedit?
+    let f = focused_single_field(w)?
+    if p.field != f.id || !(f.input_owner is .Scene) { return .None }
+    .Some((std.text.from_utf8_lossy(w.eph.preedit_text()), f))
+}
+
+/// Whether `ev` may take the keyboard from `field`, close what it is in or act on its text. The input method
+/// keeps the keys it can use, so those that arrive here are for the window.
+priv fn leaves(ev: ui.Input, field: ui.Id) -> bool {
+    match ev {
+        .Down { .. } | .Activate { .. } | .Cancel => true
+        .Focus { id } => id != field
+        .Key { key, mods } => mods.cmd || key is .Tab || key is .Enter
+        _ => false
+    }
+}
+
+/// Where a press at window `x` is in the line as it was drawn, marked text and all.
+@budget(max_heap_allocs: 0)
+priv fn composed_spot<Msg>(w: ui.Scene<Msg>, f: FieldBinding, x: f32) -> Option<AimedSpot> {
+    let i = f.node.to_u64()
+    let shown = w.slab.shown
+    if shown.field_preedit_node != f.node || i >= shown.presented.len() || i >= shown.style.len() { return .None }
+    let count = shown.field_stops.len().to_u32()
+    if !field_stops_valid(shown.field_stops.view_of(), 0, count) { return .None }
+    let st = shown.style[i]
+    let tr = button_text_rect_in(shown.presented[i], st.pad, w.slab.laid.is_cell_medium())
+    let line_w = field_stops_width(shown.field_stops.view_of(), 0, count)
+    let cursor: u64 = 0
+    let (dx, min_w) = field_slide_info(shown, i, mut cursor)
+    let from = tr.x + field_align_offset(field_text_align(st, w.slab.v.decl.font[i]), tr.w, line_w, min_w > tr.w)
+    .Some(AimedSpot { field: f.id, x, spot: line_spot(shown.field_stops.view_of(), x - from - dx), slide: 0.0 - dx })
+}
+
+/// Starts putting the marked text in its field if `ev` leaves it. `ev` waits in `Scene.after_marked`.
+fn finish_marked<Msg: std.Clone>(mut w: ui.Scene<Msg>, ev: ui.Input, serial: u64, meta: InputMeta) -> Option<(InputDriver, Pump<Msg>)> {
+    let (text, f) = marked_text(w)?
+    if !leaves(ev, f.id) { return .None }
+    if ev is .Down { x, y } && w.pick(.Control, x, y) is .Some(p) && p.target.owner.key == f.id.bits {
+        w.eph.aimed = composed_spot(w, f, x)
+    }
+    w.after_marked = .Some(.Input { ev: clone_input(ev), meta, serial, clip: w.host_clip })
+    .Some(take_marked(mut w, move text))
+}
+
+/// The same for an event of the host that is no input.
+fn finish_marked_for<Msg: std.Clone>(mut w: ui.Scene<Msg>, ev: HostEvent) -> Option<(InputDriver, Pump<Msg>)> {
+    let (text, _) = marked_text(w)?
+    w.after_marked = .Some(.Host { ev })
+    .Some(take_marked(mut w, move text))
+}
+
+priv fn take_marked<Msg: std.Clone>(mut w: ui.Scene<Msg>, move text: str) -> (InputDriver, Pump<Msg>) {
+    let (d, pump) = InputDriver.start_input(mut w, .Commit { text: move text, composed: true }, 0, InputMeta { time_ns: w.now_ns })
+    // The input method lets go of what the field has now.
+    w.eph.cancel_ime = true
+    let next = d.follow(mut w, move pump)
+    (move d, move next)
+}
+
+/// Whether the focus that the app asks for has to wait for the marked text of the field that it leaves.
+fn focus_waits<Msg>(mut w: ui.Scene<Msg>, key: ui.Id, entry: FieldEntry) -> bool {
+    if marked_text(w) is .Some((_, f)) && f.id != key {
+        w.after_marked = .Some(.Focus { key, entry })
+        return true
+    }
+    false
+}
+
+/// Goes on with what waited for the marked text once that is done.
+fn InputDriver.follow<Msg: std.Clone>(mut d: InputDriver, mut w: ui.Scene<Msg>, move pump: Pump<Msg>) -> Pump<Msg> {
+    if !(pump is .Done) || awaits_key_clipboard(d) { return move pump }
+    if w.after_marked is .Some(.Focus { .. }) && marked_text(w) is .Some((text, _)) {
+        let (n, p) = take_marked(mut w, move text)
+        d = move n
+        return move p
+    }
+    let waiting = std.mem.replace(mut w.after_marked, .None)
+    let .Some(next) = move waiting else { w.eph.aimed = .None; return .Done }
+    let (n, p) = match move next {
+        .Input { ev, meta, serial, clip } => {
+            w.host_clip = clip
+            InputDriver.start_input(mut w, ev, serial, meta)
+        }
+        .Host { ev } => InputDriver.start_host(mut w, ev)
+        .Focus { key, entry } => {
+            ask_focus(mut w, key, entry)
+            return .Done
+        }
+    }
+    d = move n
+    if p is .Done && !awaits_key_clipboard(d) { w.eph.aimed = .None }
+    move p
+}

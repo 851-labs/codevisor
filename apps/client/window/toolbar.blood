@@ -1,0 +1,60 @@
+/// The bar over the window: the buttons of the panes, and between them the title of the page or its tabs.
+namespace client.window
+
+/// What the three buttons of the window take.
+priv const WINDOW_BUTTONS_WIDTH: f32 = 90.0
+/// A title with less room isn't worth reading.
+priv const MIN_TITLE_WIDTH: f32 = 24.0
+
+fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let side = p.metrics.toolbar_control_height
+    let y = (kit.TOOLBAR_HEIGHT - side) / 2.0
+    let buttons = if v.look().window_buttons { WINDOW_BUTTONS_WIDTH } else { kit.SPACE_S }
+    // The button goes along with the edge of the sidebar, and stops at those of the window.
+    let lead = std.num.max(buttons, f.left - side - kit.SPACE_S)
+    let at = ui.Rect.new(lead, y, side, side)
+    // A drawer has the button on itself, because it covers this one.
+    if !(s.panes.placement(.Sidebar) is .Drawer) {
+        s.draw_pane_button("sidebar button", .ToggleSidebar, .ShowSidebar, at, p, mut v)
+    }
+    let .Some(i) = s.page_index() else { return }
+    let end = w - side - kit.SPACE_S
+    let at = ui.Rect.new(end, y, side, side)
+    if !(s.panes.placement(.Inspector) is .Drawer) {
+        s.draw_pane_button("inspector button", .ToggleInspector, .ShowInspector, at, p, mut v)
+    }
+    let x = std.num.max(lead + side + kit.SPACE_M, f.left + kit.SPACE_L)
+    let room = std.num.min(end - kit.SPACE_M, w - f.right - kit.SPACE_L) - x
+    if room < MIN_TITLE_WIDTH { return }
+    if s.pages[i].has_tab_bar() {
+        kit.place(mut v, "tabs", ui.Rect.new(x, y, room, side)) { mut v =>
+            let id = s.pages[i].id().to_owned()
+            v.scope("tabs", { (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut v =>
+                s.pages[i].draw_tabs(room, p, mut v)
+            }
+        }
+        return
+    }
+    let (font, line) = (p.font_with_face(.Large, ui.FACE_MEDIUM), p.line_height(.Large))
+    let title = kit.truncate(mut v, s.pages[i].title().to_owned(), font, room, .Tail)
+    // AppKit sets a title a little above the middle of its bar.
+    let at = ui.Rect.new(x, ((kit.TOOLBAR_HEIGHT - line) / 2.0 - 1.5).round(), room, line)
+    kit.place_text(mut v, "title", title, at, font, p.label, 1)
+}
+/// The same button at the end of a drawer that is `w` wide.
+fn State.draw_drawer_button(
+    s: State, c: Command, icon: client.icons.Icon, w: f32, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    let side = p.metrics.toolbar_control_height
+    let at = ui.Rect.new(w - side - kit.SPACE_S, (kit.TOOLBAR_HEIGHT - side) / 2.0, side, side)
+    s.draw_pane_button("drawer button", c, icon, at, p, mut v)
+}
+priv fn State.draw_pane_button(
+    s: State, key: str, c: Command, icon: client.icons.Icon, at: ui.Rect, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    let name = s.commands.keymap.tooltip(c.id(), c.for_kit().title)
+    kit.place(mut v, key, at) { mut v =>
+        kit.toolbar_button(mut v, "button", name, icon.symbol(), kit.ControlState {}, p, .Run(c.id()))
+        kit.tooltip(mut v, "button", s.tooltips, name) { move m => .Tooltip(move m) }
+    }
+}

@@ -1,0 +1,438 @@
+/// A text ready to lay out: its plain words, and blocks of styled pieces that point into them.
+/// Making one needs no view, so a message handler can prepare texts before they are seen.
+namespace kit.markdown
+
+/// Bytes `start..end` of the document, wrapped together: a paragraph, a table cell or a code block.
+pub struct Piece { pub start: u32, pub end: u32, pub spans: Vec<ui.RichSpan> = [], pub hash: u64 = 0 }
+
+@derive(Eq) enum BlockKind {
+    Prose { size: f32 }
+    /// `language` is what its fence says, or a file's.
+    Code { title: str, language: str = "" }
+    /// What a tool printed.
+    ToolOutput
+    /// One line of a patch or a file. What wraps goes on further in.
+    CodeLine
+    Table { columns: Vec<text.CellAlignment> }
+    Rule
+    /// The image that its paragraph was. Its piece is the description.
+    Image(kit.images.Image)
+}
+@derive(Eq) struct Block {
+    kind: BlockKind
+    /// Its pieces, `first..last` of the document's. A table has one per cell, row by row.
+    first: u64
+    last: u64
+    before: f32 = 0.0
+    indent: f32 = 0.0
+    quote: u64 = 0
+    /// How many lists it is in.
+    depth: u64 = 0
+    /// The level of a heading, or 0.
+    heading: u64 = 0
+    marker: str = ""
+    marker_x: f32 = 0.0
+    /// The footnote it belongs to, or 0.
+    note: u64 = 0
+    /// Where the image is from that is all there is in the paragraph.
+    image: str = ""
+}
+
+pub struct Doc {
+    pub text: str = ""
+    pub blocks: Vec<Block> = []
+    pub pieces: Vec<Piece> = []
+    pub links: Vec<str> = []
+    pub notes: Vec<Footnote> = []
+}
+/// The piece that a footnote starts with, and the number it shows. Those of each text start at 1, also when a
+/// document has more than one text.
+@derive(Copy) struct Footnote { piece: u64, number: u64 }
+
+/// Where UTF-16 units, which the Markdown parser counts in, fall in the bytes. Plain ASCII needs no table.
+pub struct Utf16Index { priv byte_offsets: Vec<u32> = [] }
+/// For the text `b`. Make it once for a text and ask it for each place.
+pub fn Utf16Index.of(b: [u8]) -> Utf16Index {
+    if !has_byte(b, 0x80) { return Utf16Index {} }
+    let u = Utf16Index { byte_offsets: Vec.with_capacity<u32>(b.len() + 1) }
+    for i in 0..b.len() {
+        if b[i] & 0xc0 != 0x80 { u.byte_offsets.push(i.to_u32()) }
+        if b[i] >= 0xf0 { u.byte_offsets.push(i.to_u32()) }
+    }
+    u.byte_offsets.push(b.len().to_u32())
+    move u
+}
+/// Whether a byte of `b` is `min` or more.
+fn has_byte(b: [u8], min: u8) -> bool {
+    b.any({ c => c >= min })
+}
+/// The byte where unit `unit` starts, or the end of the text.
+pub fn Utf16Index.byte(u: Utf16Index, unit: u64) -> u64 {
+    if u.byte_offsets.is_empty() { return unit }
+    u.byte_offsets[std.num.min(unit, u.byte_offsets.len() - 1)].to_u64()
+}
+
+/// The look a block gives its text before inline styles.
+@derive(Copy) struct TextBase { size: f32 = kit.BODY_FONT_SIZE, face: u8 = ui.FACE_REGULAR, color: TextColor = .Label }
+
+/// Builds a document from Markdown.
+struct DocBuilder {
+    units: Utf16Index
+    doc: Doc = Doc {}
+    /// Inline styles before this one end before the current block.
+    first_open_style: u64 = 0
+    /// The inline style the last link came from. Two links next to each other may go to one place.
+    last_link: Option<u64> = .None
+    /// The color of what has none of its own.
+    color: TextColor = .Label
+}
+
+pub fn Doc.from_markdown(source: str) -> Doc {
+    let d = with_notes(source)
+    // An address can be written like a link to a note. One without its note leads nowhere, also once
+    // other texts with notes are added.
+    for i in 0..d.links.len() { if note_number(d.links[i]) is .Some(n) && n > d.notes.len() { d.links[i] = "note:0" } }
+    move d
+}
+priv fn with_notes(source: str) -> Doc {
+    let .Some(ExtractedNotes { text, notes }) = extract_notes(source) else { return read_markdown(source, .Label) }
+    let d = read_markdown(text, .Label)
+    d.blocks.push(Block { kind: .Rule, first: d.pieces.len(), last: d.pieces.len(), before: BLOCK_GAP })
+    for i in 0..notes.len() {
+        let note = read_markdown(notes[i], .Secondary)
+        // A rule or the address of a link leaves no words. Such a note shows its source, so each has a piece.
+        if note.pieces.is_empty() { note = Doc.status_note(notes[i]) }
+        for b in 0..note.blocks.len() {
+            note.blocks[b].note = i + 1
+            note.blocks[b].indent += NOTE_INDENT
+            note.blocks[b].marker_x += NOTE_INDENT
+        }
+        if !note.blocks.is_empty() {
+            note.blocks[0].before = if i == 0 { 7.0 } else { 0.0 }
+            if note.blocks[0].marker.is_empty() {
+                note.blocks[0].marker = "${i + 1}."
+                note.blocks[0].marker_x = 1.0
+            }
+        }
+        d.notes.push(Footnote { piece: d.pieces.len(), number: i + 1 })
+        d.append(move note, 0)
+    }
+    move d
+}
+/// How far in a footnote is, as in a list with numbers.
+priv const NOTE_INDENT: f32 = 28.0
+
+priv fn read_markdown(source: str, color: TextColor) -> Doc {
+    let parsed = text.MarkdownDocument.parse(source)
+    let r = DocBuilder { units: Utf16Index.of(parsed.text), color }
+    r.doc.text = parsed.text.clone()
+    let i: u64 = 0
+    while i < parsed.blocks.len() {
+        let before = space_before(parsed.blocks, i)
+        if parsed.blocks[i].kind is .TableRow { header, cells } {
+            i = r.table(parsed, i, before)
+            continue
+        }
+        r.block(parsed, i, before)
+        i += 1
+    }
+    let DocBuilder { doc, .. } = move r
+    move doc
+}
+
+/// Text without any markup, such as what a person sent.
+pub fn Doc.plain(value: str) -> Doc {
+    let d = Doc { text: value.clone() }
+    d.push_piece(0, value.len(), [ui.RichSpan { end: value.len().to_u32(), font: plain_font() }])
+    d.blocks.push(Block { kind: .Prose(kit.BODY_FONT_SIZE), first: 0, last: 1 })
+    move d
+}
+
+/// Adds what a tool printed, on its own lines after the text so far.
+pub fn Doc.add_tool_output(mut d: Doc, value: str) {
+    if !d.text.is_empty() { d.text.push("\n") }
+    let start = d.text.len()
+    d.text.push(value)
+    let first = d.pieces.len()
+    d.push_piece(
+        start, d.text.len(),
+        [ui.RichSpan { end: value.len().to_u32(), font: code_font(), mark: TextColor.Secondary.code() }],
+    )
+    d.blocks.push(Block { kind: .ToolOutput, first, last: first + 1 })
+}
+
+/// Appends another document's blocks after the text so far. Its footnotes come after those that are there.
+pub fn Doc.add(mut d: Doc, move other: Doc) {
+    let notes = [Footnote { piece: n.piece + d.pieces.len(), ..n } for n in other.notes]
+    d.append(move other, d.notes.len())
+    d.notes.append_copy(notes)
+}
+/// The same without its footnotes. The links to them and their blocks count from `notes` on.
+priv fn Doc.append(mut d: Doc, move other: Doc, notes: u64) {
+    if !d.text.is_empty() { d.text.push("\n") }
+    let shift = d.text.len().to_u32()
+    let first = d.pieces.len()
+    let links = d.links.len().to_u32()
+    let own = other.notes.len()
+    d.text.push(other.text)
+    for piece in move other.pieces {
+        let spans = [if s.mark >= MARK_LINK {
+            ui.RichSpan { mark: s.mark + links * MARK_LINK, ..s }
+        } else { s } for s in piece.spans]
+        d.pieces.push(Piece { start: piece.start + shift, end: piece.end + shift, spans, hash: piece.hash })
+    }
+    for block in move other.blocks {
+        let note = if block.note > 0 { block.note + notes } else { 0 }
+        d.blocks.push(Block { first: block.first + first, last: block.last + first, note, ..block })
+    }
+    for link in move other.links {
+        let n = note_number(link) ?? 0
+        d.links.push(if n > 0 && n <= own { "note:${n + notes}" } else { link })
+    }
+}
+
+fn Doc.push_piece(mut d: Doc, start: u64, end: u64, move spans: Vec<ui.RichSpan>) {
+    let bytes: [u8] = d.text
+    let hash = std.hash.fnv1a_from(std.hash.FNV_BASIS, bytes[start..end])
+    for s in spans {
+        hash = std.hash.mix64(
+            hash ^ (s.end.to_u64() << 32) ^ (s.font.face.to_u64() << 24) ^ s.font.size_pt.to_bits().to_u64()
+        )
+    }
+    d.pieces.push(Piece { start: start.to_u32(), end: end.to_u32(), spans, hash })
+}
+
+pub fn Doc.piece_text(d: Doc, p: Piece) -> view str { d.text[p.start.to_u64()..p.end.to_u64()] }
+
+/// The space between a code block of a reply and what is beside it.
+pub const CODE_MARGIN: f32 = 18.0
+/// Between two blocks of words.
+pub const BLOCK_GAP: f32 = 14.0
+/// How far each level of a quote moves its words in.
+const QUOTE_INDENT: f32 = 14.0
+
+/// How far each list goes in from the one around it.
+priv const LIST_INDENT: f32 = 28.0
+/// The space above block `i`. A code block is a panel with its own margins.
+@budget(max_heap_allocs: 0)
+priv fn space_before(blocks: Vec<text.MarkdownBlock>, i: u64) -> f32 {
+    if i == 0 { return 0.0 }
+    let block = blocks[i]
+    let previous = blocks[i - 1]
+    if block.kind is .Code { .. } || previous.kind is .Code { .. } { return CODE_MARGIN }
+    if block.kind is .Heading { .. } { return kit.SPACE_L }
+    if block.list_depth > 0 && previous.list_depth > 0 { return 0.0 }
+    if block.kind is .TableRow { .. } && previous.list_depth > 0 { return BLOCK_GAP }
+    if block.list_depth == 0 && previous.list_depth > 0 { return 7.0 }
+    if previous.kind is .Heading { .. } { kit.SPACE_XS } else { BLOCK_GAP }
+}
+
+priv fn DocBuilder.block(mut r: DocBuilder, parsed: text.MarkdownDocument, i: u64, before: f32) {
+    let source = parsed.blocks[i]
+    let quote = std.num.min(4, source.quote_depth)
+    let edge = quote.to_f32() * QUOTE_INDENT
+    let block = Block { kind: .Rule, first: r.doc.pieces.len(), last: r.doc.pieces.len(), before, indent: edge, quote
+        depth: source.list_depth }
+    let base = TextBase { color: if source.quote_depth > 0 { .Secondary } else { r.color } }
+    match source.kind {
+        .Heading { level } => {
+            base.size = heading_size(level)
+            base.face = if level == 6 { ui.FACE_MEDIUM } else { ui.FACE_SEMIBOLD }
+            block.kind = .Prose(base.size)
+            block.heading = level
+        }
+        .Paragraph => {
+            block.kind = .Prose(kit.BODY_FONT_SIZE)
+            block.image = r.only_image(parsed, source.range)
+        }
+        .Code { language, info } => {
+            block.kind = .Code { title: code_title(language), language: language.clone() }
+            r.code(source.range, code_language(language))
+            block.last = r.doc.pieces.len()
+            r.doc.blocks.push(move block)
+            return
+        }
+        .ThematicBreak => {
+            r.doc.blocks.push(move block)
+            return
+        }
+        .TableRow { .. } => return
+    }
+    if source.list_depth > 0 {
+        let offset = edge + (std.num.min(5, source.list_depth) - 1).to_f32() * LIST_INDENT
+        block.indent = offset + LIST_INDENT
+        if !(source.list_marker is .None) {
+            block.marker_x = offset + if source.list_marker is .Bullet { 9.0 } else { 1.0 }
+            block.marker = source.marker()
+        }
+    }
+    r.styled(parsed, source.range, base)
+    block.last = r.doc.pieces.len()
+    r.doc.blocks.push(move block)
+}
+
+/// Where the image is from that a paragraph consists of, or "".
+priv fn DocBuilder.only_image(r: DocBuilder, parsed: text.MarkdownDocument, range: text.Range) -> str {
+    // They are in the order they start in, and those before `low` ended before this paragraph.
+    for i in r.first_open_style..parsed.inlines.len() {
+        let one: view text.MarkdownInline = parsed.inlines[i]
+        if one.range.start > range.start { break }
+        if one.range == range && one.kind is .Image { source } { return source.clone() }
+    }
+    ""
+}
+
+/// Reads the rows of a table from block `from`, and answers the block after it.
+priv fn DocBuilder.table(mut r: DocBuilder, parsed: text.MarkdownDocument, from: u64, before: f32) -> u64 {
+    let first = r.doc.pieces.len()
+    let columns: Vec<text.CellAlignment> = []
+    let i = from
+    while i < parsed.blocks.len() {
+        let .TableRow { header, cells } = parsed.blocks[i].kind else { break }
+        if header && i > from { break }
+        if columns.is_empty() { columns = [c.alignment for c in cells] }
+        for c in 0..columns.len() {
+            let strong = header || c == 0
+            let base = TextBase { face: if strong { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR } }
+            let range = if c < cells.len() {
+                cells[c].range
+            } else {
+                text.Range { start: parsed.blocks[i].range.end(), length: 0 }
+            }
+            r.styled(parsed, range, base)
+        }
+        i += 1
+    }
+    r.doc.blocks.push(Block { kind: .Table(columns), first, last: r.doc.pieces.len(), before })
+    i
+}
+
+/// Adds one piece, cut where inline styles start and end.
+priv fn DocBuilder.styled(mut r: DocBuilder, parsed: text.MarkdownDocument, range: text.Range, base: TextBase) {
+    let end = range.end()
+    while r.first_open_style < parsed.inlines.len() && parsed.inlines[r.first_open_style].range.end() <= range.start {
+        r.first_open_style += 1
+    }
+    let cuts: Vec<u64> = [end]
+    let high = r.first_open_style
+    while high < parsed.inlines.len() && parsed.inlines[high].range.start < end {
+        let span = parsed.inlines[high].range
+        if span.end() > range.start {
+            if span.start > range.start { cuts.push(span.start) }
+            if span.end() < end { cuts.push(span.end()) }
+        }
+        high += 1
+    }
+    cuts.sort()
+    let start = r.units.byte(range.start)
+    let spans: Vec<ui.RichSpan> = []
+    let at = range.start
+    // The styles at `at`, in the order they start in, and the first one that starts later.
+    let covers: Vec<u64> = []
+    let later = r.first_open_style
+    for cut in cuts {
+        if cut <= at { continue }
+        covers.retain({ i => parsed.inlines[i].range.end() > at })
+        while later < high && parsed.inlines[later].range.start <= at {
+            if parsed.inlines[later].range.end() > at { covers.push(later) }
+            later += 1
+        }
+        let (font, mark) = r.style(parsed, covers, base)
+        let pad: f32 = if mark & MARK_CHIP != 0 { CHIP_PADDING } else { 0.0 }
+        spans.push(ui.RichSpan { end: (r.units.byte(cut) - start).to_u32(), font, mark, pad })
+        at = cut
+    }
+    r.doc.push_piece(start, r.units.byte(end), move spans)
+}
+
+/// The font and mark where the inline styles `covers` are.
+priv fn DocBuilder.style(
+    mut r: DocBuilder, parsed: text.MarkdownDocument, covers: Vec<u64>, base: TextBase,
+) -> (ui.Font, u32) {
+    let strong = false
+    let lean = false
+    let code = false
+    let mark = base.color.code()
+    for i in covers {
+        let inline: view text.MarkdownInline = parsed.inlines[i]
+        match inline.kind {
+            .Emphasis => { lean = true }
+            .Strong => { strong = true }
+            .Code => { code = true }
+            .Image { .. } => {}
+            .Strikethrough => { mark = mark | MARK_STRIKE }
+            .Link { destination } => {
+                if r.last_link != .Some(i) {
+                    r.last_link = .Some(i)
+                    r.doc.links.push(destination.clone())
+                }
+                mark = (mark & 0xF0) | TextColor.Link.code() | r.doc.links.len().to_u32() * MARK_LINK
+            }
+        }
+    }
+    if code { return (code_font(), mark | MARK_CHIP) }
+    let heavy = strong || base.face != ui.FACE_REGULAR
+    let face = if lean {
+        if heavy { ui.FACE_BOLD_ITALIC } else { ui.FACE_ITALIC }
+    } else if strong {
+        ui.FACE_SEMIBOLD
+    } else {
+        base.face
+    }
+    (ui.Font.sized(base.size, face), mark)
+}
+
+priv fn DocBuilder.code(mut r: DocBuilder, range: text.Range, language: str) {
+    let start = r.units.byte(range.start)
+    let end = r.units.byte(range.end())
+    let source = r.doc.text[start..end]
+    r.doc.push_piece(start, end, code_spans(source, language))
+}
+/// Code in its font, with the colors for `language`.
+fn code_spans(source: str, language: str) -> Vec<ui.RichSpan> {
+    let units = Utf16Index.of(source)
+    let spans: Vec<ui.RichSpan> = []
+    let at: u64 = 0
+    for h in text.highlight(source, language) {
+        let from = units.byte(h.range.start)
+        let to = units.byte(h.range.end())
+        if from > at { spans.push(ui.RichSpan { end: from.to_u32(), font: code_font() }) }
+        spans.push(ui.RichSpan { end: to.to_u32(), font: code_font(), mark: highlight_color(h.role).code() })
+        at = to
+    }
+    if at < source.len() { spans.push(ui.RichSpan { end: source.len().to_u32(), font: code_font() }) }
+    move spans
+}
+
+priv fn highlight_color(role: text.HighlightRole) -> TextColor {
+    match role {
+        .Plain | .Variable | .Strong | .Emphasis => .Label
+        .Keyword | .Operator | .Tag | .Heading => .Keyword
+        .String | .Escape => .String
+        .Number | .Constant => .Number
+        .Type => .Type
+        .Call | .Property | .Attribute => .Function
+        .Comment | .Punctuation => .Secondary
+        .Link => .Link
+        .Added => .Added
+        .Removed => .Removed
+    }
+}
+
+priv fn code_title(language: str) -> str {
+    // A file keeps its name.
+    if language.contains(".") { return language.clone() }
+    let name = std.text.lower(language)
+    if name.is_empty() || name == "plain" || name == "txt" || name == "text" { return "Plain text" }
+    if name == "js" || name == "javascript" { return "JavaScript" }
+    if name == "ts" || name == "typescript" { return "TypeScript" }
+    if name == "json" || name == "css" || name == "html" || name == "sql" { return std.text.upper(name) }
+    // The name may start with any letter.
+    let end = std.text.next_grapheme(name, 0)
+    let first = std.text.upper(name[0..end])
+    "$first${name[end..]}"
+}
+/// What to color code as, from what its fence says: a language, or the name of a file.
+fn code_language(name: str) -> str { if name.contains(".") { file_language(name) } else { name.clone() } }
+/// A file whose name says nothing gets no colors.
+pub fn file_language(path: str) -> str { text.Language.of_file(path).name() }

@@ -1,0 +1,468 @@
+/// The rows of anything long: what shows, what is selected, and what the pointer and the keyboard do to them.
+/// It draws only the rows in sight, so thousands cost no more than a screenful. The list, the file tree and
+/// the table of the File Explorer are built on it. Rows are numbers here. The owner says what each is, and draws it.
+namespace kit.list
+
+/// Rows are ready this far beyond the edges.
+priv const OVERSCAN: f32 = 60.0
+/// The row under the pointer is drawn while the list scrolls on, up to this many rows away: it holds the pointer.
+priv const MAX_DRAGGED_ROW_DISTANCE: u64 = 400
+
+/// What a row is, for its keyboard and its pointer.
+@derive(Copy) pub struct Row {
+    /// Tells it from every other row for as long as it exists, also when its number changes.
+    pub key: u64
+    /// It can be selected. A header can't.
+    pub is_selectable: bool = true
+    /// Something in it has the pointer and the keyboard, such as a field for its name.
+    pub is_editing: bool = false
+}
+
+pub struct Rows {
+    pub selection: RowSelection = RowSelection {}
+    priv heights: Heights = .Uniform { h: 24.0, count: 0 }
+    /// How much taller the theme makes each row than its owner says.
+    priv extra_height: f32 = 0.0
+    /// How long the theme takes for what moves.
+    priv duration_scale: f32 = 1.0
+    /// Rows that open and close, from the top.
+    priv expansions: Vec<RowExpansion> = []
+    priv padding: f32 = 0.0
+    priv can_drag: bool = false
+    priv scroll: kit.scroll.ScrollState = kit.scroll.ScrollState.new()
+    priv box: ui.Id = ui.Id.none()
+    priv is_motion_reduced: bool = false
+    /// To come into sight once the size is known.
+    priv pending: Option<u64> = .None
+    /// When the list last scrolled under something dragged.
+    priv last_autoscroll_ns: u64 = 0
+    priv type_ahead: TypeAhead = TypeAhead {}
+    priv press: Option<RowPress> = .None
+}
+/// The row under the button of the mouse.
+@derive(Copy) struct RowPress {
+    row: u64
+    /// Where it was taken, in the window.
+    x: f32
+    y: f32
+    /// Neither Shift nor Command was held.
+    has_no_modifiers: bool
+    /// It was selected among others, and is selected alone unless this becomes a drag.
+    deselects_others_on_release: bool = false
+    has_moved: bool = false
+    /// The row went away under the pointer.
+    is_removed: bool = false
+}
+
+/// `Beside`: a double click with Command, for something that opens in a tab.
+@derive(Copy, Eq) pub enum InputSource { Pointer, Keyboard, PointerWithCommand }
+
+pub enum RowsMsg {
+    /// Draw saw a new size or setting.
+    Sized { box: ui.Id, h: f32, is_motion_reduced: bool, extra_height: f32, duration_scale: f32 }
+    Scroll(kit.scroll.ScrollMsg)
+    /// The pointer is at `x` and `y` of the window, and `inside` is how far into the row that is.
+    Press { row: u64, clicks: u32, mods: ui.Mods, x: f32, y: f32, inside: f32 }
+    /// Fingers went sideways, or are off. Only for `RowsView.scrolls_sideways`: its owner scrolls with it, and gives it
+    /// to `Rows.on` too.
+    ScrollSideways(kit.scroll.ScrollMsg)
+    /// The pointer moves with the button down. `row` is where the pressed row is in the window, and `list` how
+    /// far down the list the pointer is.
+    Drag { x: f32, y: f32, row: ui.Rect, list: f32 }
+    Release { x: f32, y: f32 }
+    /// Something took the press away.
+    Cancel
+    /// Something is dragged near an end of the list, which scrolls this many points a second.
+    AutoScroll { speed: f32, now: u64 }
+    /// A press beside the rows.
+    PressEmpty
+    /// VoiceOver pressed the row.
+    AccessibilityPress(u64)
+    Menu { row: Option<u64>, source: InputSource }
+    Key { key: ui.KeyIn, mods: ui.Mods }
+    Type(str)
+    /// Only for `RowsView.cells`, whose owner takes it.
+    Paste(str)
+}
+/// Whether a person did something, so not for a size or for where the pointer happens to be.
+pub fn RowsMsg.is_by_person(a: RowsMsg) -> bool {
+    match a {
+        .Scroll(m) | .ScrollSideways(m) => m.is_by_person()
+        .Press { .. } | .Drag {
+            ..
+        } | .Release { .. } | .AutoScroll { .. } | .PressEmpty | .AccessibilityPress(_) | .Menu { .. } | .Key { .. }
+        | .Type(_) | .Paste(_) => true
+        .Sized { .. } | .Cancel => false
+    }
+}
+
+pub enum RowsOut {
+    /// Other rows are selected: see `selection`.
+    SelectionChanged(InputSource)
+    /// The button of the mouse went up again over the row, with no key held and without a drag. The row alone is
+    /// selected now, and wasn't before if `deselected_others`.
+    Clicked { row: u64, deselected_others: bool }
+    /// A double click, or Return or Space.
+    Opened { row: u64, source: InputSource }
+    /// Somebody asks for the menu of a row, or of the list itself. The row is selected.
+    Menu(Option<u64>)
+    /// A row is dragged. What is selected goes with it. Give both to the window's `kit.reorder.DragSession`.
+    DragStarted { row: u64, start: DragStart }
+    DragMoved(kit.reorder.DragMsg)
+    /// A key for the owner. See `RowsView.keys`.
+    Key { key: ui.KeyIn, mods: ui.Mods }
+}
+
+@derive(Copy) pub struct RowsOptions {
+    /// More than one row can be selected.
+    pub allows_multiple: bool = false
+    /// Moving a pressed row drags it. Otherwise it selects the rows it passes.
+    pub can_drag: bool = false
+    /// Room over the first row and under the last.
+    pub padding: f32 = 0.0
+}
+/// Where a dragged row was, and where the pointer took it, in the window.
+@derive(Copy) pub struct DragStart {
+    priv from: ui.Rect, priv start_x: f32, priv start_y: f32, priv x: f32, priv y: f32
+}
+/// The message for the window's `Drag`, in which the row is called `id`.
+pub fn DragStart.drag_msg(l: DragStart, id: str) -> kit.reorder.DragMsg {
+    .Start { id: id.clone(), node: ui.NO_KEY, from: l.from, start_x: l.start_x, start_y: l.start_y, x: l.x, y: l.y }
+}
+
+/// Empty until `set_layout` says how many rows there are and how tall.
+pub fn Rows.new(h: RowsOptions) -> Rows {
+    Rows { selection: RowSelection.new(h.allows_multiple), can_drag: h.can_drag, padding: h.padding }
+}
+/// What takes the keyboard, for `cmds.focus`.
+pub fn Rows.focus_id(r: Rows) -> ui.Id { r.box.child("rows") }
+/// The row with this key, for a menu beside it.
+pub fn Rows.row_id(r: Rows, key: u64) -> ui.Id { r.focus_id().child("row").index(key) }
+pub fn Rows.count(r: Rows) -> u64 { r.heights.count() }
+
+/// Whether a row of it is dragged. The list has to be drawn until that ends, because the row has the pointer.
+pub fn Rows.is_dragging(r: Rows) -> bool { r.can_drag && r.press is .Some(g) && g.has_moved }
+
+/// Whether `set_layout` will ask where any row went: one is selected, pressed or about to come into sight.
+pub fn Rows.needs_row_mapping(r: Rows) -> bool {
+    !r.selection.is_empty() || r.pending is .Some(_) || r.press is .Some(_)
+}
+
+/// Other rows, or other heights. `to` says which number an old row has now, or that it is gone: what is selected
+/// and what is dragged go along.
+pub fn Rows.set_layout(mut r: Rows, move heights: Heights, to: u64 -> Option<u64>) {
+    r.remap_layout(move heights, to)
+    r.expansions = []
+    r.clamp()
+}
+fn Rows.remap_layout(mut r: Rows, move heights: Heights, to: u64 -> Option<u64>) {
+    r.selection.remap(to)
+    if r.pending is .Some(i) { r.pending = to(i) }
+    if r.press is .Some(g) && !g.is_removed {
+        r.press = .Some(
+            match to(g.row) { .Some(row) => RowPress { row, ..g }, .None => RowPress { is_removed: true, ..g } }
+        )
+    }
+    r.heights = heights.with_extra_height(r.extra_height)
+    r.scroll.content_len = r.final_height()
+}
+/// A shorter list can't stay where the longer one was.
+fn Rows.clamp(mut r: Rows) {
+    if r.scroll.viewport_len > 0.0 && r.scroll.roll.target() > r.scroll.max_offset() {
+        r.scroll.jump_to(r.scroll.max_offset())
+    }
+}
+
+/// How much taller each row is in this theme than its owner said.
+@budget(max_heap_allocs: 0)
+pub fn Rows.extra_height(r: Rows) -> f32 { r.extra_height }
+priv fn Rows.set_extra_height(mut r: Rows, more: f32) {
+    let was = r.scroll.content_len
+    let at = r.scroll.target()
+    let old = std.mem.replace(mut r.heights, .Uniform { h: 0.0, count: 0 })
+    r.heights = old.with_extra_height(more - r.extra_height)
+    r.extra_height = more
+    r.expansions = []
+    r.scroll.content_len = r.final_height()
+    // What was in sight stays near where it was.
+    if at > 0.0 && was > 0.0 { r.scroll.jump_to(at * r.scroll.content_len / was) }
+}
+
+/// Scrolls just far enough that the row shows. Something may cover the top of the list, `cover` tall.
+pub fn Rows.reveal(mut r: Rows, row: u64, now: u64, cover: f32 = 0.0) {
+    if row >= r.count() { return }
+    if r.scroll.viewport_len <= 0.0 {
+        r.pending = .Some(row)
+        return
+    }
+    r.scroll.content_len = r.final_height()
+    let bottom = r.heights.top(row) + r.heights.height(row) + r.padding * 2.0
+    let top = std.num.max(r.heights.top(row) - cover, 0.0)
+    if !r.is_motion_reduced { return r.scroll.reveal(top, bottom, now) }
+    let from = r.scroll.target()
+    r.scroll.jump_to(std.num.min(top, std.num.max(from, bottom - r.scroll.viewport_len)))
+}
+/// Where the content stands in a window `h` tall. A row that waits for the first size starts in the middle.
+@budget(max_heap_allocs: 0)
+fn Rows.offset(r: Rows, now: u64, h: f32) -> f32 {
+    if r.pending is .Some(i) {
+        let mid = r.padding + r.heights.top(i) + r.heights.height(i) / 2.0
+        return std.num.clamp(mid - h / 2.0, 0.0, std.num.max(0.0, r.scroll.content_len - h))
+    }
+    // What closes takes the end of the list along.
+    if r.expansions.is_empty() { r.scroll.offset(now) } else {
+        r.scroll.offset_within(now, std.num.max(0.0, r.current_height(now) - h))
+    }
+}
+/// Whether all of a row shows and the list doesn't move, so that a field in it can take the keyboard.
+pub fn Rows.is_row_settled(r: Rows, row: u64, now: u64) -> bool {
+    let top = r.top(row, now)
+    r.expansions.is_empty() && !r.scroll.is_animating(now) && top >= 0.0
+        && top + r.heights.height(row) <= r.scroll.viewport_len
+}
+/// Whether nothing outside the list has the keyboard, so that a field in it may take it.
+pub fn Rows.can_take_focus<M>(r: Rows, mut v: ui.View<M>) -> bool {
+    let at = v.focused_id()
+    at.is_none() || at == r.focus_id()
+}
+/// How tall the list was when it was last drawn.
+@budget(max_heap_allocs: 0)
+pub fn Rows.viewport_height(r: Rows) -> f32 { r.scroll.viewport_len }
+/// The room over the first row.
+@budget(max_heap_allocs: 0)
+fn Rows.padding(r: Rows) -> f32 { r.padding }
+/// Where a row is in the list's box.
+@budget(max_heap_allocs: 0)
+pub fn Rows.top(r: Rows, row: u64, now: u64) -> f32 {
+    let y = if r.expansions.is_empty() { r.heights.top(row) } else { r.top_in_runs(row, now) }
+    r.padding + y - ui.engine.on_pixels(r.offset(now, r.scroll.viewport_len))
+}
+/// The row under `y` of the box.
+@budget(max_heap_allocs: 0)
+pub fn Rows.row_at(r: Rows, y: f32, now: u64) -> Option<u64> {
+    let to = y - r.top(0, now)
+    if !r.expansions.is_empty() { return if y < 0.0 { .None } else { r.row_in_runs(to, now) } }
+    if r.count() == 0 || y < 0.0 || to < 0.0 || to >= r.heights.total() { .None } else { .Some(r.heights.row_at(to)) }
+}
+
+/// `row_info` says what a row is, and `starts` whether its name begins with some letters. They are small.
+pub fn Rows.on<M>(
+    mut r: Rows, move msg: RowsMsg, mut cmds: ui.Cmds<M>, row_info: u64 -> Row, starts: (u64, str) -> bool,
+) -> Option<RowsOut> {
+    let now = cmds.now()
+    r.finish_expansions(now)
+    match move msg {
+        .Sized { box, h, is_motion_reduced: calm, extra_height: more, duration_scale: pace } => {
+            if more != r.extra_height { r.set_extra_height(more) }
+            let at = r.offset(now, h)
+            r.box = box
+            r.is_motion_reduced = calm
+            r.duration_scale = pace
+            if r.scroll.viewport_len != h || calm {
+                r.expansions = []
+                r.scroll.content_len = r.final_height()
+            }
+            r.scroll.viewport_len = h
+            if r.pending is .Some(_) || r.scroll.is_at_rest(now) { r.scroll.jump_to(at) }
+            r.pending = .None
+        }
+        .Scroll(m) => {
+            r.clamp_to_visible_end(now)
+            r.scroll.on(m, now)
+            r.extend_to_new_end(now)
+        }
+        .ScrollSideways(m) => if m is .Wheel { phase, momentum, at_ns, .. } && is_scroll_end(phase, momentum) {
+            r.scroll.on(.Wheel { by: 0.0, precise: true, phase, momentum, at_ns }, now)
+        }
+        .Press { row, clicks, mods, x, y, .. } => {
+            cmds.focus(r.focus_id())
+            r.type_ahead.clear()
+            if row >= r.count() { return .None }
+            let plain = !mods.cmd && !mods.shift
+            let deselects_others = plain && clicks < 2 && r.selection.contains(row) && r.selection.count() > 1
+            r.press = .Some(
+                RowPress { row, x, y, has_no_modifiers: plain, deselects_others_on_release: deselects_others }
+            )
+            if clicks == 2 && mods.cmd && !mods.shift {
+                // The first click may have taken it out.
+                r.selection.select_only(row)
+                return .Some(.Opened { row, source: .PointerWithCommand })
+            }
+            if clicks == 2 && plain {
+                // Letting go of it isn't a click of its own.
+                r.press = .Some(RowPress { row, x, y, has_no_modifiers: false })
+                return .Some(.Opened { row, source: .Pointer })
+            }
+            if deselects_others { return .None }
+            r.selection.press(row, mods)
+            return .Some(.SelectionChanged(.Pointer))
+        }
+        .Drag { x, y, row, list } => return r.on_drag(x, y, row, list, now, row_info)
+        .Release { x, y } => {
+            let .Some(g) = r.press else { return .None }
+            r.press = .None
+            if g.has_moved && r.can_drag { return .Some(.DragMoved(.Drop { x, y })) }
+            if g.has_moved || !g.has_no_modifiers { return .None }
+            if g.deselects_others_on_release { r.selection.select_only(g.row) }
+            return .Some(.Clicked { row: g.row, deselected_others: g.deselects_others_on_release })
+        }
+        .Cancel => {
+            let .Some(g) = r.press else { return .None }
+            r.press = .None
+            if g.has_moved && r.can_drag { return .Some(.DragMoved(.Cancel)) }
+        }
+        .AutoScroll { speed, now: at } => {
+            let since = at.saturating_sub(r.last_autoscroll_ns)
+            r.last_autoscroll_ns = at
+            r.clamp_to_visible_end(now)
+            // The first frame near an end only starts the clock.
+            if since < AUTOSCROLL_MAX_GAP_NS { r.scroll.jump_to(r.scroll.offset(now) + speed * since.to_f32() / 1.0e9) }
+        }
+        .PressEmpty => {
+            cmds.focus(r.focus_id())
+            if r.selection.allows_multiple && r.selection.count() > 0 {
+                r.selection.clear()
+                return .Some(.SelectionChanged(.Pointer))
+            }
+        }
+        .AccessibilityPress(row) => {
+            cmds.focus(r.focus_id())
+            r.selection.select_only(row)
+            return .Some(.SelectionChanged(.Pointer))
+        }
+        .Menu { row, source: how } => {
+            if row is .Some(i) {
+                if how is .Keyboard { r.reveal(i, now) }
+                if !r.selection.contains(i) && row_info(i).is_selectable { r.selection.select_only(i) }
+            }
+            return .Some(.Menu(row))
+        }
+        .Key { key, mods } => return r.on_key(key, mods, now, row_info, starts)
+        .Type(text) => return r.type_ahead(text, now, row_info, starts)
+        .Paste(_) => {}
+    }
+    .None
+}
+
+/// The fingers left the trackpad, or the content came to rest.
+fn is_scroll_end(phase: ui.ScrollPhase, momentum: ui.ScrollPhase) -> bool {
+    match phase { .Ended | .Cancelled => true, _ => match momentum { .Ended | .Cancelled => true, _ => false } }
+}
+
+priv const AUTOSCROLL_MAX_GAP_NS: u64 = 100_000_000
+
+/// The pointer took the pressed row along.
+priv fn Rows.on_drag(
+    mut r: Rows, x: f32, y: f32, row: ui.Rect, list: f32, now: u64, row_info: u64 -> Row,
+) -> Option<RowsOut> {
+    let .Some(g) = r.press else { return .None }
+    let threshold = kit.reorder.DRAG_THRESHOLD
+    if !g.has_moved && (x - g.x).abs() < threshold && (y - g.y).abs() < threshold { return .None }
+    r.press = .Some(RowPress { has_moved: true, deselects_others_on_release: false, ..g })
+    if r.can_drag {
+        if g.has_moved { return .Some(.DragMoved(.Move { x, y })) }
+        // Command took the row out with this press.
+        if !r.selection.contains(g.row) {
+            r.press = .None
+            return .None
+        }
+        return .Some(.DragStarted { row: g.row, start: DragStart { from: row, start_x: g.x, start_y: g.y, x, y } })
+    }
+    if r.count() == 0 || !r.selection.allows_multiple { return .None }
+    let to = r.heights.row_at(list - r.top(0, now))
+    if !row_info(to).is_selectable || r.selection.focused_row() == .Some(to) { return .None }
+    r.selection.extend_to(to)
+    r.reveal(to, now)
+    .Some(.SelectionChanged(.Pointer))
+}
+
+priv fn Rows.on_key(
+    mut r: Rows, key: ui.KeyIn, mods: ui.Mods, now: u64, row_info: u64 -> Row, starts: (u64, str) -> bool,
+) -> Option<RowsOut> {
+    match key {
+        .Down | .Up | .Home | .End | .PageUp | .PageDown => {
+            let .Some(to) = r.next(key, row_info) else { return .None }
+            if mods.shift { r.selection.extend_to(to) } else { r.selection.select_only(to) }
+            r.reveal(to, now)
+            return .Some(.SelectionChanged(.Keyboard))
+        }
+        .Escape => if r.press is .Some(g) {
+            r.press = .None
+            return if g.has_moved && r.can_drag { .Some(.DragMoved(.Cancel)) } else { .None }
+        }
+        .Enter => if r.selection.focused_row() is .Some(i) && row_info(i).is_selectable {
+            return .Some(.Opened { row: i, source: .Keyboard })
+        }
+        // A space can be part of a name, but no name starts with one.
+        .Space => {
+            if r.type_ahead.is_active(now) { return r.type_ahead(" ", now, row_info, starts) }
+            if r.selection.focused_row() is .Some(i) && row_info(i).is_selectable {
+                return .Some(.Opened { row: i, source: .Keyboard })
+            }
+        }
+        .Char { ch } => if ch == SELECT_ALL && mods.cmd && r.selection.allows_multiple {
+            let first = r.next(.Home, row_info) ?? return .None
+            r.selection.select_all(r.count(), first)
+            return .Some(.SelectionChanged(.Keyboard))
+        }
+        _ => {}
+    }
+    .Some(.Key { key, mods })
+}
+priv const SELECT_ALL: u32 = 'a'
+
+/// The row an arrow, a page, Home or End goes to. Headers are passed over.
+priv fn Rows.next(r: Rows, key: ui.KeyIn, row_info: u64 -> Row) -> Option<u64> {
+    let n = r.count()
+    if n == 0 { return .None }
+    let down = key is .Down | .Home | .PageDown
+    let pages = key is .PageUp | .PageDown
+    let start: Option<u64> = if key is .Home | .End { .None } else { r.selection.focused_row() }
+    // The first row to look at, and how far a page goes.
+    let i = match start {
+        .None => if down { 0 } else { n - 1 }
+        .Some(at) => {
+            let top = r.heights.top(at)
+            let page = std.num.max(r.scroll.viewport_len - r.heights.height(at), 1.0)
+            let to = if !pages { at } else if down {
+                r.heights.row_at(top + page)
+            } else { r.heights.row_at(top - page) }
+            if to != at { to } else if down { at + 1 } else { at.saturating_sub(1) }
+        }
+    }
+    let first = i
+    while i < n {
+        if row_info(i).is_selectable { return .Some(i) }
+        if down { i += 1 } else if i == 0 { break } else { i -= 1 }
+    }
+    // Only headers are left on this side. A page that ended among them turns back to the last row before.
+    if !pages { return .None }
+    i = first
+    while i < n {
+        if row_info(i).is_selectable { return .Some(i) }
+        if !down { i += 1 } else if i == 0 { break } else { i -= 1 }
+    }
+    .None
+}
+
+/// Whether the letters of a name are being typed, so that a space may be one of them.
+pub fn Rows.is_typing(r: Rows, now: u64) -> bool { r.type_ahead.is_active(now) }
+
+/// Letters go to the next row that starts with them.
+priv fn Rows.type_ahead(
+    mut r: Rows, text: str, now: u64, row_info: u64 -> Row, starts: (u64, str) -> bool,
+) -> Option<RowsOut> {
+    let i = r.type_ahead.next(text, now, r.count(), r.selection.focused_row()) { i, letters =>
+        row_info(i).is_selectable && starts(i, letters)
+    }?
+    r.selection.select_only(i)
+    r.reveal(i, now)
+    .Some(.SelectionChanged(.Keyboard))
+}
+/// Whether `name` begins with `prefix`, which are small already.
+pub fn has_prefix(name: str, letters: str) -> bool {
+    if name.is_ascii() {
+        return name.len() >= letters.len() && std.bytes.eq_ignore_ascii_case(name, 0, letters.len(), letters)
+    }
+    std.text.lower(name).starts_with(letters)
+}

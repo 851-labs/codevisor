@@ -1,0 +1,143 @@
+/// The bench's report.
+namespace dev_tools.report
+
+@derive(Copy) pub struct IdleStats {
+    pub ms: u64
+    /// Frames presented while nothing happened. It must be 0.
+    pub frames: u64
+    /// Times the loop woke up.
+    pub wakeups: u64
+    /// Whether the page came to rest by itself.
+    pub is_settled: bool
+}
+
+/// What a script does from one `mark` to the next.
+pub struct Part {
+    pub name: str
+    /// The last frame before it.
+    pub from: u64
+    /// When it began and when something last moved, in nanoseconds.
+    pub began: u64
+    pub rested: u64
+    /// Whether each `settle` in it was over because nothing moved anymore, and not because it took too long.
+    pub is_settled: bool = true
+    /// What the program had run when it began, and when it last moved.
+    pub ran_before: u64 = 0
+    pub ran: u64 = 0
+}
+
+struct BenchRun {
+    page: str
+    refresh_hz: u64
+    duration_ns: u64
+    /// It ended before its time.
+    was_cut_short: bool
+    /// There was no window at all.
+    headless: bool
+    /// When the first frame was there, in nanoseconds since 1970.
+    first_frame_ns: i64
+    parts: Vec<Part>
+}
+
+priv fn num(x: f64) -> str { std.text.fmt_f64_fixed(x, 3) }
+
+/// A line of the report, without its indentation.
+priv fn stats_line(name: str, values: Vec<f64>) -> str {
+    let sum = 0.0
+    for x in values { sum += x }
+    let mean = if values.is_empty() { 0.0 } else { sum / values.len().to_f64() }
+    let line = "\"$name\": {\"mean\": ${num(mean)}"
+    for (key, per_mille) in [("p50", 500u64), ("p95", 950), ("p99", 990), ("max", 1000)] {
+        line.push(", \"$key\": ${num(dev_tools.hud.percentile(values, per_mille))}")
+    }
+    line.push("}")
+    line
+}
+
+/// The parts of the script, each with how long it took to come to rest and the CPU times of its frames.
+priv fn parts(all: [Part], log: dev_tools.hud.FrameLog) -> str {
+    let out: Vec<str> = []
+    for i in 0..all.len {
+        let end = if i + 1 < all.len { all[i + 1].from } else { std.u64.MAX }
+        let cpu = [s.cpu() for s in log.samples if s.seq > all[i].from && s.seq <= end]
+        let sum = 0.0
+        for x in cpu { sum += x }
+        let took = (all[i].rested - all[i].began).to_f64() / 1000000.0
+        let ran = (all[i].ran - all[i].ran_before).to_f64() / 1000000.0
+        let head = "\"name\": ${std.json.encode<str>(
+            all[i].name
+        )}, \"ms\": ${num(took)}, \"came_to_rest\": ${all[i].is_settled}"
+        let work = "\"frames\": ${cpu.len()}, \"million_instructions\": ${num(ran)}, \"cpu_sum\": ${num(sum)}"
+        out.push("{$head, $work, ${stats_line("cpu_ms", cpu)}}")
+    }
+    std.text.join(out, ",\n    ")
+}
+
+/// Everything in milliseconds. A gap counts as over a limit when it is over by more than 1 ms, so that
+/// frames right on time at 120 or 60 Hz don't count.
+/// macOS gives no display time for a window that others cover. Such frames are timed when they are submitted.
+fn json(run: BenchRun, log: dev_tools.hud.FrameLog, idle: IdleStats) -> str {
+    let input: Vec<f64> = []
+    let draw: Vec<f64> = []
+    let layout: Vec<f64> = []
+    let present: Vec<f64> = []
+    let cpu: Vec<f64> = []
+    let gpu: Vec<f64> = []
+    let gaps: Vec<f64> = []
+    let draws: Vec<f64> = []
+    let (over8, over16, slow, dropped, shown): (u64, u64, u64, u64, u64) = (0, 0, 0, 0, 0)
+    for s in log.samples {
+        input.push(s.input)
+        draw.push(s.draw)
+        layout.push(s.layout)
+        present.push(s.present)
+        cpu.push(s.cpu())
+        gpu.push(s.gpu)
+        draws.push(s.draws.to_f64())
+        if s.gap > 0.0 { gaps.push(s.gap) }
+        if s.gap > 9.333 { over8 += 1 }
+        if s.gap > 17.667 { over16 += 1 }
+        if s.cpu() > log.refresh_ms { slow += 1 }
+        dropped += s.dropped
+        if s.shown { shown += 1 }
+    }
+    let phases = std.text.join(
+        [
+            stats_line("input", input), stats_line("draw", draw), stats_line("layout", layout), stats_line(
+                "present", present
+            )
+            stats_line("total", cpu)
+        ],
+        ",\n    "
+    )
+    let left_out = if run.headless {
+        "\n  \"headless\": \"no display and no window server: gaps come from a timer, and wakeups are the app looking for news\","
+    } else { "" }
+    """
+    {$left_out
+      "page": "${run.page}",
+      "first_frame_at_ns": ${run.first_frame_ns},
+      "seconds": ${num(run.duration_ns.to_f64() / 1000000000.0)},
+      "cut_short": ${run.was_cut_short},
+      "refresh_hz": ${run.refresh_hz},
+      "frames": {"presented": ${log.samples.len()}, "with_a_gap": ${gaps.len()}, "confirmed_by_display": $shown, "dropped": $dropped},
+      "gaps_timed_by": "${if shown == log.samples.len() { "display" } else if shown == 0 { "submission" } else { "both" }}",
+      "gaps_over_8_3_ms": $over8,
+      "gaps_over_16_7_ms": $over16,
+      "frames_with_too_much_work": $slow,
+      "cpu_ms": {
+        $phases
+      },
+      ${stats_line("gap_ms", gaps)},
+      ${stats_line("gpu_ms", gpu)},
+      ${stats_line("draw_calls", draws)},
+      "parts": [
+        ${parts(run.parts, log)}
+      ],
+      "idle": {
+          "ms": ${idle.ms}, "frames": ${idle.frames}, "wakeups": ${idle.wakeups}, "came_to_rest": ${idle.is_settled}
+      }
+    }
+
+    """
+}

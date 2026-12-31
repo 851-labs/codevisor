@@ -1,0 +1,71 @@
+/// Small glass turns to the look that can be read over what is under it, and its words turn with it.
+namespace kit.adaptive_glass_tests
+
+const W: f32 = 120.0
+const H: f32 = 40.0
+
+priv struct Page { p: kit.Palette }
+
+priv fn draw(s: Page, mut v: ui.View<bool>) {
+    let yellow = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xFFFF00, 1.0)) })
+    v.stack("page", ui.Box { h: .Fill, style: yellow }) { mut v =>
+        kit.glass_button(mut v, "button", "MMMM", kit.GlassButton { w: W, h: H }, s.p, true)
+    }
+}
+
+/// The green of the glass beside the words, and the least and the most of it across them.
+@derive(Copy) priv struct Seen { face: u8, least: u8, most: u8 }
+
+priv struct Shot { look: ui.Look, turns: bool }
+
+/// A button over yellow in a dark window, after each of `turned` was told.
+priv fn shown(s: Shot, turned: [bool]) -> Seen needs { ui.WindowHost } {
+    // Dimmed, so that dark glass over yellow is clearly dark.
+    let metrics = kit.Metrics { glass_adapts: s.turns, has_legible_glass: true, ..kit.MAC.metrics }
+    let p = kit.Theme { metrics, ..kit.MAC }.palette(s.look)
+    let sh = ui.Window.open(W, H, "turn", .Dark, ui.SurfaceMode.Headless { scale: ui.BackingScale.Scale1x })
+    defer sh.close()
+    let w = ui.Scene.headless<bool>(W, H)
+    w.set_look(s.look)
+    let kind = w.step_host_with(Page { p }, mut sh, draw)
+    let _ = sh.present_offscreen(mut w, kind, false)
+    for dark in turned {
+        w.glass_seen(1, dark)
+        let kind = w.step_host_with(Page { p }, mut sh, draw)
+        let _ = sh.present_offscreen(mut w, kind, false)
+    }
+    let bytes: u64 = 120 * 40 * 4
+    let px: buf<u8> = std.buf.filled<u8>(bytes, 0)
+    { let dst: [u8] = std.buf.slice_mut<u8>(mut px, 0, bytes); assert sh.read_pixels(mut dst) == bytes }
+    let (least, most): (u8, u8) = (255, 0)
+    for y in 12..28 {
+        for x in 40..80 {
+            let g = px.get((y * 120 + x) * 4 + 1)
+            least = std.num.min(least, g)
+            most = std.num.max(most, g)
+        }
+    }
+    Seen { face: px.get((20 * 120 + 24) * 4 + 1), least, most }
+}
+
+@tag("live") test "A button in a dark window turns light over something bright, with dark words, in one frame" {
+    provide { ui.WindowHost } {
+        let look = ui.Look.standard(true)
+        let before = shown(Shot { look, turns: true }, [])
+        assert before.face < 130 && before.most > 200
+        let after = shown(Shot { look, turns: true }, [false])
+        assert after.face > 200 && after.least < 80
+        let off = shown(Shot { look, turns: false }, [false])
+        assert off.face == before.face && off.most == before.most
+    }
+}
+
+@tag("live") test "Glass fades from one look to the other, and doesn't with Reduce Motion" {
+    provide { ui.WindowHost } {
+        let look = ui.Look.standard(true)
+        // The first frame after the turn is still where the fade starts.
+        assert shown(Shot { look, turns: true }, [false, true]).face > 200
+        let still = ui.Look { reduce_motion: true, ..look }
+        assert shown(Shot { look: still, turns: true }, [false, true]).face < 130
+    }
+}

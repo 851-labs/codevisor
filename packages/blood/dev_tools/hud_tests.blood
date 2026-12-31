@@ -1,0 +1,114 @@
+/// What the frame log makes of turns and receipts.
+namespace dev_tools.hud
+
+const NS_PER_MS: u64 = 1000000
+
+fn turn(seq: u64, moving: bool) -> ui.Turn {
+    ui.Turn {
+        seq, moving, input_ns: 1 * NS_PER_MS, draw_ns: 2 * NS_PER_MS, layout_ns: 3 * NS_PER_MS
+        present_ns: 6 * NS_PER_MS
+    }
+}
+fn receipt(seq: u64, shown_ms: u64) -> ui.FrameReceipt {
+    ui.FrameReceipt {
+        seq, submit_ns: shown_ms * NS_PER_MS, shown_ns: shown_ms * NS_PER_MS, wait_ns: 2 * NS_PER_MS, gpu_ns: NS_PER_MS
+        draws: 7
+    }
+}
+
+test "a frame's work leaves out the time it waited" {
+    let l = FrameLog.new(0, 100)
+    l.add_turn(turn(1, false))
+    l.add_receipt(receipt(1, 50))
+    assert l.samples.len() == 1
+    assert l.samples[0].present == 4.0
+    assert l.samples[0].cpu() == 10.0
+    assert l.samples[0].draws == 7
+}
+
+/// A turn that woke at `woke_ms` for an event, after the loop slept for `slept_ms`.
+fn answer(seq: u64, woke_ms: u64, slept_ms: u64) -> ui.Turn {
+    let t = turn(seq, false)
+    t.events = 1; t.woke_ns = woke_ms * NS_PER_MS; t.slept_ns = slept_ms * NS_PER_MS
+    t
+}
+
+test "a stall while events stream in is a gap" {
+    let l = FrameLog.new(0, 100)
+    // Every frame of a scroll is an answer to a wheel event; none of them says that something moves.
+    for t in [answer(1, 98, 900), answer(2, 104, 4), answer(3, 114, 4), answer(4, 180, 4)] { l.add_turn(t) }
+    for r in [receipt(1, 100), receipt(2, 110), receipt(3, 170), receipt(4, 182)] { l.add_receipt(r) }
+    assert l.samples[0].gap == 0.0
+    assert l.samples[1].gap == 10.0
+    assert l.samples[2].gap == 60.0 && l.samples[2].dropped == 5
+    assert l.samples[3].gap == 12.0 && l.samples[3].dropped == 0
+}
+
+test "a pause of the hand is no gap, a late answer after it is" {
+    let l = FrameLog.new(0, 100)
+    for t in [answer(1, 98, 900), answer(2, 300, 200), answer(3, 500, 190)] { l.add_turn(t) }
+    // Two milliseconds of each are spent waiting for the display.
+    for r in [receipt(1, 100), receipt(2, 308), receipt(3, 542)] { l.add_receipt(r) }
+    assert l.samples[1].gap == 0.0
+    assert l.samples[2].gap == 40.0 && l.samples[2].dropped == 3
+}
+
+test "after an event that changes nothing, the next frame starts afresh" {
+    let l = FrameLog.new(0, 100)
+    l.add_turn(answer(1, 98, 900))
+    let nothing = answer(0, 104, 4)
+    nothing.present_ns = 0
+    l.add_turn(nothing)
+    l.add_turn(answer(2, 118, 4))
+    for r in [receipt(1, 100), receipt(2, 121)] { l.add_receipt(r) }
+    assert l.samples[1].gap == 0.0
+}
+
+test "gaps count only while something moves" {
+    let l = FrameLog.new(0, 100)
+    for t in [turn(1, true), turn(2, true), turn(3, false), turn(4, false)] { l.add_turn(t) }
+    for r in [receipt(1, 100), receipt(2, 110), receipt(3, 140), receipt(4, 900)] { l.add_receipt(r) }
+    assert l.samples[0].gap == 0.0
+    assert l.samples[1].gap == 10.0 && l.samples[1].dropped == 0
+    assert l.samples[2].gap == 30.0 && l.samples[2].dropped == 2
+    assert l.samples[3].gap == 0.0
+}
+
+test "the HUD's own frames are left out, unless something moves" {
+    let l = FrameLog.new(0, 100)
+    l.add_turn(turn(1, false)); l.add_turn(turn(2, true))
+    l.skip_frame(1); l.skip_frame(2)
+    l.add_receipt(receipt(1, 100)); l.add_receipt(receipt(2, 200))
+    assert l.samples.len() == 1 && l.samples[0].seq == 2
+}
+
+test "a capture doesn't count as a gap" {
+    let l = FrameLog.new(0, 100)
+    l.add_turn(turn(1, true)); l.add_turn(turn(2, true))
+    l.interrupt(1)
+    l.add_turn(turn(3, true))
+    for r in [receipt(1, 100), receipt(2, 700), receipt(3, 710)] { l.add_receipt(r) }
+    assert l.samples[1].gap == 0.0
+    assert l.samples[2].gap == 10.0
+}
+
+test "input without a frame is charged to the next one" {
+    let l = FrameLog.new(0, 100)
+    l.add_turn(ui.Turn { input_ns: 5 * NS_PER_MS })
+    l.add_turn(turn(1, false))
+    l.add_receipt(receipt(1, 100))
+    assert l.samples[0].input == 6.0
+}
+
+test "a log keeps its newest frames" {
+    let l = FrameLog.new(2, 100)
+    for i in 1..5 { l.add_turn(turn(i, false)); l.add_receipt(receipt(i, i * 100)) }
+    assert l.samples.len() == 2 && l.samples[0].seq == 3
+}
+
+test "percentiles use the nearest rank" {
+    let values: Vec<f64> = [4.0, 1.0, 3.0, 2.0]
+    assert percentile(values, 500) == 2.0
+    assert percentile(values, 950) == 4.0
+    assert percentile([], 500) == 0.0
+}

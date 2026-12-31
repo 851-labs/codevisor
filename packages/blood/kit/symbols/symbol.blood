@@ -1,0 +1,418 @@
+/// The symbols of controls and menus: what each is called and how much room AppKit gives it. Asking for one
+/// that isn't here doesn't compile, so none is drawn as nothing or with a guessed width.
+namespace kit
+
+/// An SF Symbol by its name in CamelCase, a symbol of your own, or none. Add what you need here and to
+/// `info`, with the width that `swift scripts/symbol-width.swift chevron.up` prints.
+@derive(Eq, Show) pub enum Symbol {
+    None
+    AntennaRadiowavesLeftAndRight
+    Archivebox, ArrowClockwise, ArrowCounterclockwise, ArrowDown, ArrowDownCircle, ArrowDownRightAndArrowUpLeft
+    ArrowDownToLine, ArrowRightToLine
+    ArrowTriangleBranch
+    ArrowTurnDownLeft, ArrowUp, ArrowUpAndDownTextHorizontal, ArrowUpLeftAndArrowDownRight
+    ArrowUpRight, ArrowUpRightSquare, ArrowUturnBackward, Bold, Bolt, BoltCircle, Book
+    BubbleLeft
+    BubbleMiddleBottom, ButtonHorizontal, CharacterCursorIbeam, ChartXyaxisLine, Checkmark, CheckmarkCircleFill
+    Calendar, CheckmarkShield, ChevronBackward, ChevronDown, ChevronForward, ChevronLeftForwardslashChevronRight
+    ChevronRight, ChevronUpChevronDown, CircleFill, CircleLefthalfFilled, CircleSquare
+    Clock, Command, Cpu, Curlybraces, Desktopcomputer, Display, Doc, DocOnDoc, DocText, Ellipsis
+    ExclamationmarkBubble
+    ExclamationmarkCircle, ExclamationmarkTriangle, ExclamationmarkTriangleFill, Eye, EyeSlash
+    FilemenuAndSelection, Folder, FolderBadgePlus, GaugeWithDotsNeedle50percent
+    GaugeWithDotsNeedle67percent, Gearshape, Globe, HandRaised, Highlighter, InfoCircle
+    InfoCircleFill, Italic, Key, Keyboard, Laptopcomputer
+    Link, ListBullet, ListBulletIndent, ListBulletRectangle, ListNumber
+    ListTriangle, Lock, LockOpen, Macmini, Macwindow, Magnifyingglass
+    MenubarRectangle, Minus, MinusCircle, MinusCircleFill, NoteText
+    Paintpalette, Paperclip, PauseFill, Pencil, PersonBubble, PersonCropCircle, PersonCropCircleFill, PersonFill, Photo
+    PhotoOnRectangle, Pin, PinFill, PinSlash, Play, PlayFill, PlayRectangle, Plus, PlusCircleFill
+    PlusForwardslashMinus
+    PlusMagnifyingglass, Plusminus, PlusminusCircle, PlusSquareOnSquare, PointTopleftDownToPointBottomrightCurvepath
+    Puzzlepiece, QuestionmarkBubble, Rectangle3Group, RectangleOnRectangle
+    RectangleCompressVertical, RectangleSlash, RectangleSplit2x1, RectangleSplit2x2, RectangleSplit3x1, RectangleStack
+    Return, Safari, Scroll
+    SelectionPinInOut, ServerRack, Shippingbox, SidebarLeft, SidebarRight, SliderHorizontal3, Sparkles, SpeakerFill
+    SpeakerSlashFill, SpeakerWave2, SpeakerWave2Fill, SpeakerWave3Fill, Speedometer
+    SquareAndArrowUp, SquareAndPencil, SquareGrid2x2
+    SquareOnSquareDashed, SquareStack3dUp, StarSquareOnSquare, Stop, StopCircle, StopFill
+    Strikethrough, Switch2, Tag, Terminal, TextAlignleft, TextBubble, TextBubbleFill, Textformat
+    Textformat123, TextformatSize, Trash
+    Tray, TrayAndArrowUp, Underline, Waveform, Wrench, WrenchAndScrewdriver, Xmark, XmarkCircleFill
+    /// One that `View.system_symbol` knows by `name`, `width` wide at 13 points.
+    Custom { name: str, width: f32 }
+    /// The same for one that is drawn on whole pixels at 13 points, such as the logo of a company. Tabs show it at
+    /// that size, as they do those with colors.
+    Logo { name: str, width: f32 }
+    /// One with a color of its own, such as the icon of a file. `name` is all of it, for where it takes the color of
+    /// the words. With `under` it has a second color: then `draw_icon` draws "NAME.back" in that one, and "NAME.front"
+    /// over it.
+    Colored { name: str, width: f32, color: LightDarkColor, under: Option<LightDarkColor> }
+    /// One that is a small picture in any number of colors: an outline with `inks` of its own. With `has_light_version`
+    /// there is another, "NAME.light", for a light background. It keeps its colors on a filled row too, since most of
+    /// these would be a blot in one color.
+    Multicolor { name: str, width: f32, has_light_version: bool }
+    /// A logo with a gradient: an outline with `fades` of its own. It is in the color of the words
+    /// on a filled row, as one with a single color is.
+    Gradient { name: str, width: f32 }
+}
+/// A color as 0xRRGGBB, for a light background and for a dark one.
+@derive(Copy, Eq, Show) pub struct LightDarkColor { pub light: u32, pub dark: u32 }
+@budget(max_heap_allocs: 0)
+priv fn LightDarkColor.color(s: LightDarkColor, p: Palette) -> ui.Color {
+    ui.Color.from_rgb(if p.dark { s.dark } else { s.light }, 1.0)
+}
+
+/// Between a symbol and the title beside it.
+const SYMBOL_GAP: f32 = SPACE_XXS
+/// A symbol is drawn in a wider square, so that none is scaled down to fit.
+priv const SYMBOL_BOX: f32 = 28.0
+
+/// The name for the engine, and the width of the image at 13 points.
+@budget(max_heap_allocs: 0)
+priv fn Symbol.info(s: Symbol) -> (view str, f32) from { s } {
+    match s {
+        .None => ("", 0.0)
+        .AntennaRadiowavesLeftAndRight => ("antenna.radiowaves.left.and.right", 16.0)
+        .Archivebox => ("archivebox", 16.0)
+        .ArrowClockwise => ("arrow.clockwise", 14.0)
+        .ArrowCounterclockwise => ("arrow.counterclockwise", 14.0)
+        .ArrowDown => ("arrow.down", 13.0)
+        .ArrowDownCircle => ("arrow.down.circle", 15.0)
+        .ArrowDownToLine => ("arrow.down.to.line", 13.0)
+        .ArrowRightToLine => ("arrow.right.to.line", 17.0)
+        .ArrowTriangleBranch => ("arrow.triangle.branch", 15.0)
+        .ArrowTurnDownLeft => ("arrow.turn.down.left", 15.0)
+        .ArrowUp => ("arrow.up", 13.0)
+        .ArrowUpAndDownTextHorizontal => ("arrow.up.and.down.text.horizontal", 20.0)
+        .ArrowUpLeftAndArrowDownRight => ("arrow.up.left.and.arrow.down.right", 16.0)
+        .ArrowDownRightAndArrowUpLeft => ("arrow.down.right.and.arrow.up.left", 16.0)
+        .ArrowUpRight => ("arrow.up.right", 13.0)
+        .ArrowUpRightSquare => ("arrow.up.right.square", 15.0)
+        .ArrowUturnBackward => ("arrow.uturn.backward", 15.0)
+        .Bold => ("bold", 11.0)
+        .Bolt => ("bolt", 13.0)
+        .BoltCircle => ("bolt.circle", 15.0)
+        .Book => ("book", 18.0)
+        .BubbleLeft => ("bubble.left", 17.0)
+        .BubbleMiddleBottom => ("bubble.middle.bottom", 17.0)
+        .Calendar => ("calendar", 16.0)
+        .ButtonHorizontal => ("button.horizontal", 18.0)
+        .CharacterCursorIbeam => ("character.cursor.ibeam", 16.0)
+        .ChartXyaxisLine => ("chart.xyaxis.line", 17.0)
+        .Checkmark => ("checkmark", 14.0)
+        .CheckmarkCircleFill => ("checkmark.circle.fill", 15.0)
+        .CheckmarkShield => ("checkmark.shield", 14.0)
+        .ChevronBackward => ("chevron.backward", 10.0)
+        .ChevronDown => ("chevron.down", 15.0)
+        .ChevronForward => ("chevron.forward", 10.0)
+        .ChevronLeftForwardslashChevronRight => ("chevron.left.forwardslash.chevron.right", 21.0)
+        .ChevronRight => ("chevron.right", 10.0)
+        .ChevronUpChevronDown => ("chevron.up.chevron.down", 12.0)
+        .CircleFill => ("circle.fill", 15.0)
+        .CircleLefthalfFilled => ("circle.lefthalf.filled", 15.0)
+        .CircleSquare => ("circle.square", 15.0)
+        .Clock => ("clock", 15.0)
+        .Command => ("command", 15.0)
+        .Cpu => ("cpu", 16.0)
+        .Curlybraces => ("curlybraces", 15.0)
+        .Desktopcomputer => ("desktopcomputer", 19.0)
+        .Display => ("display", 19.0)
+        .Doc => ("doc", 14.0)
+        .DocOnDoc => ("doc.on.doc", 16.0)
+        .DocText => ("doc.text", 14.0)
+        .Ellipsis => ("ellipsis", 14.0)
+        .ExclamationmarkBubble => ("exclamationmark.bubble", 17.0)
+        .ExclamationmarkCircle => ("exclamationmark.circle", 15.0)
+        .ExclamationmarkTriangle => ("exclamationmark.triangle", 17.0)
+        .ExclamationmarkTriangleFill => ("exclamationmark.triangle.fill", 17.0)
+        .Eye => ("eye", 21.0)
+        .EyeSlash => ("eye.slash", 21.0)
+        .FilemenuAndSelection => ("filemenu.and.selection", 18.0)
+        .Folder => ("folder", 18.0)
+        .FolderBadgePlus => ("folder.badge.plus", 20.0)
+        .GaugeWithDotsNeedle50percent => ("gauge.with.dots.needle.50percent", 15.0)
+        .GaugeWithDotsNeedle67percent => ("gauge.with.dots.needle.67percent", 15.0)
+        .Gearshape => ("gearshape", 16.0)
+        .Globe => ("globe", 15.0)
+        .HandRaised => ("hand.raised", 16.0)
+        .Highlighter => ("highlighter", 17.0)
+        .InfoCircle => ("info.circle", 15.0)
+        .InfoCircleFill => ("info.circle.fill", 15.0)
+        .Italic => ("italic", 10.0)
+        .Key => ("key", 12.0)
+        .Keyboard => ("keyboard", 19.0)
+        .Laptopcomputer => ("laptopcomputer", 22.0)
+        .Link => ("link", 17.0)
+        .ListBullet => ("list.bullet", 16.0)
+        .ListBulletIndent => ("list.bullet.indent", 19.0)
+        .ListBulletRectangle => ("list.bullet.rectangle", 18.0)
+        .ListTriangle => ("list.triangle", 16.0)
+        .ListNumber => ("list.number", 16.0)
+        .Lock => ("lock", 13.0)
+        .LockOpen => ("lock.open", 17.0)
+        .Macmini => ("macmini", 20.0)
+        .Macwindow => ("macwindow", 18.0)
+        .Magnifyingglass => ("magnifyingglass", 16.0)
+        .MenubarRectangle => ("menubar.rectangle", 18.0)
+        .Minus => ("minus", 14.0)
+        .MinusCircle => ("minus.circle", 15.0)
+        .MinusCircleFill => ("minus.circle.fill", 15.0)
+        .NoteText => ("note.text", 16.0)
+        .Paintpalette => ("paintpalette", 18.0)
+        .Paperclip => ("paperclip", 15.0)
+        .PauseFill => ("pause.fill", 11.0)
+        .Pencil => ("pencil", 14.0)
+        .PersonBubble => ("person.bubble", 17.0)
+        .PersonCropCircle => ("person.crop.circle", 15.0)
+        .PersonCropCircleFill => ("person.crop.circle.fill", 15.0)
+        .PersonFill => ("person.fill", 14.0)
+        .Photo => ("photo", 18.0)
+        .PhotoOnRectangle => ("photo.on.rectangle", 19.0)
+        .Pin => ("pin", 15.0)
+        .PinFill => ("pin.fill", 15.0)
+        .PinSlash => ("pin.slash", 15.0)
+        .Play => ("play", 12.0)
+        .PlayFill => ("play.fill", 12.0)
+        .PlayRectangle => ("play.rectangle", 18.0)
+        .Plus => ("plus", 14.0)
+        .PlusForwardslashMinus => ("plus.forwardslash.minus", 16.0)
+        .PlusMagnifyingglass => ("plus.magnifyingglass", 16.0)
+        .Plusminus => ("plusminus", 11.0)
+        .PlusminusCircle => ("plusminus.circle", 15.0)
+        .PlusSquareOnSquare => ("plus.square.on.square", 17.0)
+        .PointTopleftDownToPointBottomrightCurvepath => ("point.topleft.down.to.point.bottomright.curvepath", 15.0)
+        .Puzzlepiece => ("puzzlepiece", 22.0)
+        .QuestionmarkBubble => ("questionmark.bubble", 17.0)
+        .Rectangle3Group => ("rectangle.3.group", 21.0)
+        .RectangleOnRectangle => ("rectangle.on.rectangle", 19.0)
+        .RectangleCompressVertical => ("rectangle.compress.vertical", 17.0)
+        .RectangleSlash => ("rectangle.slash", 19.0)
+        .RectangleSplit2x1 => ("rectangle.split.2x1", 18.0)
+        .RectangleSplit2x2 => ("rectangle.split.2x2", 18.0)
+        .RectangleSplit3x1 => ("rectangle.split.3x1", 18.0)
+        .RectangleStack => ("rectangle.stack", 17.0)
+        .Return => ("return", 17.0)
+        .Safari => ("safari", 15.0)
+        .Scroll => ("scroll", 17.0)
+        .SelectionPinInOut => ("selection.pin.in.out", 14.0)
+        .ServerRack => ("server.rack", 18.0)
+        .Shippingbox => ("shippingbox", 16.0)
+        .SidebarLeft => ("sidebar.left", 18.0)
+        .SidebarRight => ("sidebar.right", 18.0)
+        .SliderHorizontal3 => ("slider.horizontal.3", 16.0)
+        .Sparkles => ("sparkles", 15.0)
+        .SpeakerFill => ("speaker.fill", 14.0)
+        .SpeakerSlashFill => ("speaker.slash.fill", 14.0)
+        .SpeakerWave2 => ("speaker.wave.2", 19.0)
+        .SpeakerWave2Fill => ("speaker.wave.2.fill", 19.0)
+        .SpeakerWave3Fill => ("speaker.wave.3.fill", 22.0)
+        .Speedometer => ("speedometer", 15.0)
+        .SquareAndArrowUp => ("square.and.arrow.up", 15.0)
+        .SquareAndPencil => ("square.and.pencil", 17.0)
+        .SquareGrid2x2 => ("square.grid.2x2", 15.0)
+        .SquareOnSquareDashed => ("square.on.square.dashed", 17.0)
+        .SquareStack3dUp => ("square.stack.3d.up", 16.0)
+        .StarSquareOnSquare => ("star.square.on.square", 17.0)
+        .Stop => ("stop", 14.0)
+        .StopCircle => ("stop.circle", 15.0)
+        .StopFill => ("stop.fill", 14.0)
+        .Strikethrough => ("strikethrough", 14.0)
+        .Switch2 => ("switch.2", 16.0)
+        .Tag => ("tag", 17.0)
+        .Terminal => ("terminal", 18.0)
+        .TextAlignleft => ("text.alignleft", 16.0)
+        .TextBubble => ("text.bubble", 17.0)
+        .TextBubbleFill => ("text.bubble.fill", 17.0)
+        .Textformat => ("textformat", 18.0)
+        .Textformat123 => ("textformat.123", 23.0)
+        .TextformatSize => ("textformat.size", 18.0)
+        .Trash => ("trash", 15.0)
+        .Tray => ("tray", 18.0)
+        .TrayAndArrowUp => ("tray.and.arrow.up", 18.0)
+        .Underline => ("underline", 11.0)
+        .Waveform => ("waveform", 15.0)
+        .Wrench => ("wrench", 18.0)
+        .WrenchAndScrewdriver => ("wrench.and.screwdriver", 19.0)
+        .Xmark => ("xmark", 14.0)
+        .XmarkCircleFill => ("xmark.circle.fill", 15.0)
+        .PlusCircleFill => ("plus.circle.fill", 15.0)
+        .Custom { name, width } | .Logo { name, width } => (name, width)
+        .Colored { name, width, .. } | .Multicolor { name, width, .. } | .Gradient { name, width } => (name, width)
+    }
+}
+
+/// Whether to leave out the room for it.
+@budget(max_heap_allocs: 0)
+pub fn Symbol.is_none(s: Symbol) -> bool { s is .None }
+/// Whether `draw_icon` gives it colors of its own.
+@budget(max_heap_allocs: 0)
+pub fn Symbol.has_colors(s: Symbol) -> bool {
+    s is .Colored { .. } || s is .Multicolor { .. } || s is .Gradient { .. }
+}
+/// How large it is in a tab.
+@budget(max_heap_allocs: 0)
+pub fn Symbol.tab_size(s: Symbol) -> f32 {
+    // One with colors is drawn on a grid that is sharp at the size of controls.
+    if s.has_colors() || s is .Logo { .. } { BODY_FONT_SIZE } else { TAB_ICON_SIZE }
+}
+/// Its own color if it has a single one, the color of the text for a logo, and `rest` otherwise. For whoever draws
+/// it without `draw_icon`.
+@budget(max_heap_allocs: 0)
+pub fn Symbol.color(s: Symbol, rest: ui.Color, p: Palette) -> ui.Color {
+    match s { .Colored { color: ink, under: .None, .. } => ink.color(p), .Logo { .. } => p.label, _ => rest }
+}
+/// How to tint it, for whoever draws it without `draw_icon`: in the colors that are in its outline, or in `color`. All
+/// of it is in `color` for an `is_monochrome` one, on a row that is filled with the accent color.
+@budget(max_heap_allocs: 0)
+pub fn Symbol.tint(s: Symbol, color: ui.Color, is_monochrome: bool, opacity: f32 = 1.0) -> ui.IconTint {
+    if s is .Multicolor { .. } || s is .Gradient { .. } && !is_monochrome { return .Native { alpha: opacity } }
+    .Color { color: color.scale_alpha(opacity) }
+}
+/// The name to pass to `View.system_symbol`.
+pub fn Symbol.name(s: Symbol) -> view str from { s } { s.info().0 }
+
+/// The width of its image at `pt` points: how much room it takes beside a title in a control.
+@budget(max_heap_allocs: 0)
+pub fn Symbol.width(s: Symbol, pt: f32 = BODY_FONT_SIZE) -> f32 {
+    let w = s.info().1
+    if pt == BODY_FONT_SIZE { w } else { std.f32.ceil(w * pt / BODY_FONT_SIZE) }
+}
+
+/// How wide it is in a toolbar, where symbols are larger and heavier. Those that were not measured take their image.
+@budget(max_heap_allocs: 0)
+fn Symbol.toolbar_width(s: Symbol) -> f32 {
+    match s { .SidebarLeft | .SidebarRight => 20.0, .Magnifyingglass => 16.5, _ => s.info().1 }
+}
+
+/// Its width at 13 points without the margins of the image, for a title that comes close to it.
+@budget(max_heap_allocs: 0)
+pub fn Symbol.glyph_width(s: Symbol) -> f32 {
+    // Round ones and logos fill more of their image.
+    let margins: f32 = match s {
+        .None => 0.0
+        .ExclamationmarkCircle | .PersonCropCircle | .MinusCircle | .InfoCircle => 2.0
+        .Custom { .. } | .Logo { .. } | .Colored { .. } | .Multicolor { .. } | .Gradient { .. } => 2.0
+        _ => 3.0
+    }
+    s.width() - margins
+}
+
+/// How far right of the middle a symbol goes at `pt` points. The engine puts the ink of each in the exact middle, which
+/// is right for all but a triangle: there it looks too far left. Never use this for one that merely looks off.
+@budget(max_heap_allocs: 0)
+priv fn Symbol.optical_shift(s: Symbol, pt: f32) -> f32 { if s is .PlayFill | .Play { pt / 26.0 } else { 0.0 } }
+
+/// An ornament: the symbol with the middle of its image at `x` across the open group and halfway down
+/// it. `weight` is one of the `ui.SYMBOL_*`.
+pub fn draw_symbol<Msg>(mut v: ui.View<Msg>, key: str, symbol: Symbol, x: f32, pt: f32, weight: u8, color: ui.Color) {
+    tinted_at(mut v, key, symbol, x, pt, weight, .Color { color })
+}
+/// `draw_symbol` for a control that keeps its place while its symbol changes, such as Play and Pause: one fades out as
+/// the other fades in over it, and turns around on the way. The first one is there at once.
+fn draw_changing_symbol<Msg>(
+    mut v: ui.View<Msg>, key: str, symbol: Symbol, x: f32, pt: f32, weight: u8, color: ui.Color
+) {
+    tinted_at(mut v, key, symbol, x, pt, weight, .Color { color }, true)
+}
+priv fn tinted_at<Msg>(
+    mut v: ui.View<Msg>, key: str, symbol: Symbol, x: f32, pt: f32, weight: u8, tint: ui.IconTint
+    fades: bool = false
+) {
+    let mid = x + symbol.optical_shift(pt)
+    // Padding can't start left of the group, so near its edge the square is smaller. Above and below it goes past a low
+    // group.
+    let side = std.num.min(std.num.max(SYMBOL_BOX, symbol.width(pt)), mid * 2.0)
+    let pad = ui.Insets { left: mid - side / 2.0 }
+    v.col(key, ui.Box { h: .Fill, justify: .Center, style: v.style(ui.Style { pad }) }) { mut v =>
+        v.decorative()
+        let style = if fades { v.style(ui.Style { fade_enter: true, fade_exit: true }) } else { ui.StyleId.none() }
+        let image_key: view str = if fades { symbol.name() } else { "image" }
+        v.system_symbol_styled(image_key, symbol.name(), side, pt, weight, tint, style)
+    }
+}
+
+/// Where a symbol goes that may have colors of its own, and how.
+@derive(Copy) pub struct IconStyle {
+    /// Its middle across the open group.
+    pub x: f32
+    pub pt: f32 = BODY_FONT_SIZE
+    /// For symbols without colors.
+    pub color: ui.Color
+    /// All in `color`, for a row that is filled with the accent color.
+    pub is_monochrome: bool = false
+    /// Less than 1 for what is cut or ignored.
+    pub opacity: f32 = 1.0
+}
+/// `draw_symbol` for a symbol that may have colors of its own.
+pub fn draw_icon<Msg>(mut v: ui.View<Msg>, key: str, symbol: Symbol, l: IconStyle, p: Palette) {
+    if symbol is .Multicolor { name, width, has_light_version: pale } {
+        let tint = symbol.tint(l.color, l.is_monochrome, l.opacity)
+        if pale && !p.dark {
+            tinted_at(mut v, key, .Custom { name: "$name.light", width }, l.x, l.pt, 0, tint)
+        } else { tinted_at(mut v, key, symbol, l.x, l.pt, 0, tint) }
+        return
+    }
+    if !l.is_monochrome && symbol is .Colored { name, width, color: ink, under } {
+        let front = ink.color(p).scale_alpha(l.opacity)
+        if under is .Some(back) {
+            let all = v.open_stack(key, ui.Box { w: .Fill, h: .Fill })
+            let (low, high): (Symbol, Symbol) = (
+                .Custom { name: "$name.back", width }, .Custom { name: "$name.front", width }
+            )
+            draw_symbol(mut v, "back", low, l.x, l.pt, 0, back.color(p).scale_alpha(l.opacity))
+            draw_symbol(mut v, "front", high, l.x, l.pt, 0, front)
+            v.end(move all)
+        } else { draw_symbol(mut v, key, symbol, l.x, l.pt, 0, front) }
+        return
+    }
+    tinted_at(mut v, key, symbol, l.x, l.pt, 0, symbol.tint(l.color, l.is_monochrome, l.opacity))
+}
+
+/// The symbol for a menu, with its colors for a `dark` one or a light one.
+pub fn Symbol.menu_icon(s: Symbol, dark: bool) -> ui.MenuIcon {
+    match s {
+        .Multicolor {
+            name, has_light_version: pale, ..
+        } => ui.MenuIcon.painted(if pale && !dark { "$name.light" } else { name.clone() })
+        .Colored { name, color: ink, under, .. } => ui.MenuIcon {
+            name: name.clone(), tint: .Some(ink.menu_tint(dark))
+            under: if under is .Some(back) { .Some(back.menu_tint(dark)) } else { .None }
+        }
+        _ => ui.MenuIcon { name: s.name().to_owned() }
+    }
+}
+priv fn LightDarkColor.menu_tint(s: LightDarkColor, dark: bool) -> ui.MenuTint {
+    ui.MenuTint.of(ui.Color.from_rgb(if dark { s.dark } else { s.light }, 1.0))
+}
+
+/// Puts `symbol` before the item of a native menu that was added last.
+pub fn add_menu_symbol<Msg>(mut m: ui.Menu<Msg>, symbol: Symbol) {
+    let name = symbol.name().to_owned()
+    m.symbol(name)
+}
+/// A menu inside a native menu, with a symbol before its name.
+pub fn submenu<Msg>(mut m: ui.Menu<Msg>, label: str, symbol: Symbol, body: (mut ui.Menu<Msg>) -> ()) {
+    let name = symbol.name()
+    m.menu_with(label, name, body)
+}
+
+test "A symbol is wider at a larger size, and a custom one brings its own width" {
+    assert Symbol.Folder.width() == 18.0 && Symbol.Folder.width(26.0) == 36.0
+    assert Symbol.Lock.glyph_width() == 10.0 && Symbol.None.glyph_width() == 0.0
+    let mark: Symbol = .Custom { name: "Mark", width: 16.0 }
+    assert mark.name() == "Mark" && mark.width() == 16.0 && !mark.is_none()
+    assert mark.tab_size() == TAB_ICON_SIZE && Symbol.Logo { name: "Mark", width: 16.0 }.tab_size() == BODY_FONT_SIZE
+}
+
+test "colors that run into one another give way on a filled row, and those of a small picture stay" {
+    let white = ui.Color.from_rgb(0xFFFFFF, 1.0)
+    let mark: Symbol = .Gradient { name: "Mark", width: 16.0 }
+    assert mark.has_colors() && mark.tab_size() == BODY_FONT_SIZE && mark.glyph_width() == 14.0
+    assert mark.tint(white, false, 0.5) == .Native { alpha: 0.5 }
+    assert mark.tint(white, true) == .Color { color: white }
+    assert Symbol.Multicolor {
+        name: "Picture", width: 16.0, has_light_version: false
+    }.tint(white, true) == .Native { alpha: 1.0 }
+    assert Symbol.Folder.tint(white, false) == .Color { color: white }
+}

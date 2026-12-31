@@ -1,0 +1,129 @@
+/// The app gives the keyboard to what can't be seen yet.
+namespace ui.focus_wait_tests
+
+@derive(Eq, Show, Copy)
+priv enum Late { No, Clipped, Shown, Slides }
+
+@derive(Eq, Show)
+priv enum Msg { Typed(str), Ask, Pressed }
+
+priv struct Page { late: Late = .No, first: str = "one", pressed: u32 = 0 }
+
+priv fn draw(s: Page, mut v: ui.View<Msg>) {
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col("root", ui.Box { w: .Fixed(400.0), h: .Fixed(200.0), style: clip }) { mut v =>
+        let spec = ui.FieldSpec { w: .Fixed(300.0), h: .Fixed(28.0), ..ui.FieldSpec {} }
+        v.field("first", "First", s.first, spec) { move t => .Typed(move t) }
+        // As a page that slides in: past the edge first, then in its place.
+        let gap = v.spring("gap", if s.late is .Slides | .Shown { 0.0 } else { 400.0 }, motion.SETTLE)
+        if s.late is .Clipped { gap = 400.0 }
+        if s.late is .Shown { gap = 0.0 }
+        v.spacer("space", .Fixed(10.0), .Fixed(gap))
+        if !(s.late is .No) {
+            v.button_box("late", "Late", .Fixed(80.0), .Fixed(24.0), ui.StyleId.none(), .Pressed)
+        }
+    }
+}
+
+priv fn on(mut s: Page, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move m {
+        .Typed(text) => s.first = move text
+        .Ask => cmds.focus(late())
+        .Pressed => s.pressed = s.pressed + 1
+    }
+    cmds
+}
+
+priv fn late() -> ui.Id { ui.key("root").child("late") }
+priv fn first() -> ui.Id { ui.key("root").child("first") }
+
+priv struct Rig { page: Page, scene: ui.Scene<Msg>, shell: ui.FakeShell = ui.FakeShell {} }
+
+priv fn rig(late: Late) -> Rig {
+    let r = Rig { page: Page { late }, scene: ui.Scene.open<Msg>(64u64, 400.0, 200.0) }
+    for _ in 0u64..3u64 { let _ = r.tick(16) }
+    move r
+}
+
+priv fn Rig.step(mut r: Rig) -> ui.engine.FrameKind { r.scene.step_with(r.page, mut r.shell, ui.OutlineText {}, draw) }
+
+priv fn Rig.send(mut r: Rig, move i: ui.Input) -> ui.engine.FrameKind {
+    r.scene.input_with(mut r.page, i, draw, on)
+    r.step()
+}
+
+priv fn Rig.tick(mut r: Rig, ms: u64) -> ui.engine.FrameKind {
+    r.send(.Tick { now_ns: r.scene.now_ns + ms * 1_000_000 })
+}
+
+priv fn Rig.ask(mut r: Rig) {
+    ui.dispatch_with(mut r.scene, mut r.page, .Ask, draw, on)
+    let _ = r.step()
+}
+
+priv fn Rig.put(mut r: Rig, late: Late) {
+    r.page.late = late
+    r.scene.invalidate()
+    let _ = r.step()
+}
+
+test "a control that slides in gets the keyboard" {
+    let r = rig(.No)
+    r.page.late = .Slides
+    r.ask()
+    assert r.scene.focused().is_none()
+    for _ in 0u64..25u64 { let _ = r.tick(16) }
+    assert r.scene.focused() == late()
+    let _ = r.send(.Key { key: .Enter })
+    assert r.page.pressed == 1
+}
+
+test "a control that is drawn some frames later gets the keyboard" {
+    let r = rig(.No)
+    let _ = r.send(.Focus { id: first() })
+    r.ask()
+    for _ in 0u64..5u64 { let _ = r.tick(16) }
+    assert r.scene.focused().is_none()
+    r.put(.Shown)
+    assert r.scene.focused() == late()
+}
+
+test "a click elsewhere wins over a control that isn't there yet" {
+    for from in [Late.No, Late.Clipped] {
+        let r = rig(from)
+        r.ask()
+        let _ = r.tick(16)
+        let at = r.scene.rect_of(first()) ?? ui.Rect.zero()
+        let _ = r.send(.Down { x: at.x + 10.0, y: at.y + 10.0 })
+        let _ = r.send(.Up { x: at.x + 10.0, y: at.y + 10.0 })
+        r.put(.Shown)
+        for _ in 0u64..3u64 { let _ = r.tick(16) }
+        assert r.scene.focused() == first()
+    }
+}
+
+test "a control that never comes into sight lets go of the keyboard, and draws nothing meanwhile" {
+    for from in [Late.No, Late.Clipped] {
+        let r = rig(from)
+        // The window rested, so its clock is behind when the app asks.
+        r.ask()
+        let _ = r.tick(9000)
+        let _ = r.tick(16)
+        assert !r.scene.wants_frame_now() && r.scene.next_deadline_ns() is .Some(_)
+        for _ in 0u64..20u64 { assert r.tick(16) is .Idle }
+        assert r.scene.next_deadline_ns() is .Some(_)
+        assert r.tick(300) is .Idle
+        assert r.scene.next_deadline_ns() is .None
+        r.put(.Shown)
+        assert r.scene.focused().is_none()
+    }
+}
+
+test "a control that went away and came back doesn't get the keyboard" {
+    let r = rig(.Clipped)
+    r.ask()
+    let _ = r.tick(16)
+    r.put(.No)
+    r.put(.Shown)
+    assert r.scene.focused().is_none()
+}

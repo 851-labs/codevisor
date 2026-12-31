@@ -1,0 +1,105 @@
+namespace kit.markdown
+
+const SAMPLE: str = "Hello **bold** and `code`.\n\n- One\n- Two\n\n```swift\nlet a = 1\n```\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n[site](https://example.com)"
+
+test "a reply becomes blocks" {
+    let d = Doc.from_markdown(SAMPLE)
+    assert d.blocks.len() == 6
+    assert d.blocks[3].kind is .Code { .. }
+    assert d.blocks[4].kind is .Table { .. }
+    assert d.links == ["https://example.com"]
+    assert d.piece_text(d.pieces[d.blocks[0].first]) == "Hello bold and code."
+    assert d.blocks[4].last - d.blocks[4].first == 4
+}
+
+test "spans cover each piece and keep to character edges" {
+    let d = Doc.from_markdown("👩🏾‍💻 **e\u{301}** [文](https://example.com) and `ü`")
+    for p in d.pieces {
+        assert p.spans[p.spans.len() - 1].end == p.end - p.start
+        let before: u32 = 0
+        for s in p.spans {
+            assert s.end > before
+            assert d.text.is_char_boundary((p.start + s.end).to_u64())
+            before = s.end
+        }
+    }
+}
+
+test "a cut off reply still reads" {
+    let whole: [u8] = SAMPLE
+    for n in 0..whole.len() {
+        let part = SAMPLE[0..SAMPLE.floor_char_boundary(n)]
+        assert Doc.from_markdown(part).text.len() <= n
+    }
+}
+
+test "columns fill the table" {
+    let fit = fit_columns([20.0, 40.0, 30.0, 600.0, 20.0, 900.0], 736.0)
+    let sum: f32 = 0.0
+    for x in fit { sum += x }
+    assert (sum - 736.0).abs() < 1.0
+    assert fit[4] > fit[2] && fit[2] > fit[0]
+}
+
+test "clicks select words and paragraphs" {
+    assert unit_range("one two_2 three", 5, .Word) == (4, 9)
+    assert unit_range("one\ntwo words\nend", 6, .Paragraph) == (4, 13)
+    assert unit_range("one", 1, .Char) == (1, 1)
+    assert unit_range("", 0, .Word) == (0, 0)
+}
+
+test "new words appear in order and soon" {
+    let births: Vec<TextReveal> = []
+    schedule_reveals(mut births, "one two three", 4, 1_000_000_000)
+    assert births.len() == 3
+    assert births[0].end == 4 && births[0].time_ns == 0
+    assert births[2].end == 13
+    let long = ""
+    for _ in 0..500 { long.push("word ") }
+    births = []
+    schedule_reveals(mut births, long, 0, 1_000_000_000)
+    for i in 1..births.len() { assert births[i].time_ns >= births[i - 1].time_ns }
+    assert births[births.len() - 1].time_ns <= 1_000_000_000 + MAX_REVEAL_NS
+}
+
+test "a code block may name its language in any script" {
+    for (name, title) in [("été", "Été"), ("日本", "日本"), ("🦀", "🦀"), ("rust", "Rust"), ("", "Plain text")] {
+        let d = Doc.from_markdown("```$name\nx\n```")
+        assert d.blocks[0].kind is .Code { title: shown, .. } && shown == title
+    }
+}
+
+test "links side by side stay two links" {
+    let d = Doc.from_markdown("[one](https://example.com)[two](https://example.com)")
+    assert d.links.len() == 2
+    let p = d.pieces[0]
+    assert link_words(d, p, 0) == "one" && link_words(d, p, 1) == "two"
+}
+
+test "a double click follows the shape of words" {
+    let t = "He said “hello there” and don't—stop, c’est l'été 3x"
+    for (at, word) in [
+        ("hello", "hello"), ("there", "there"), ("don", "don't"), ("stop", "stop"), ("est", "c’est")
+        ("té", "l'été"), ("3x", "3x"), ("“", "“")
+    ] {
+        let i = t.find(at) ?? 0
+        let (a, b) = unit_range(t, i.to_u32(), .Word)
+        assert t[a.to_u64()..b.to_u64()] == word
+    }
+    let (a, b) = unit_range(t, t.len().to_u32(), .Word)
+    assert t[a.to_u64()..b.to_u64()] == "3x"
+}
+
+test "a file has the colors of the language its name ends with, and a bare name has none" {
+    for (name, colored) in [("Sources/Map.swift", true), ("swift", false), ("LICENSE", false)] {
+        assert (Doc.code_file(name, "let a = 1").pieces[0].spans.len() > 1) == colored
+    }
+    assert code_language("swift") == "swift" && code_language("Map.swift") == "swift"
+}
+
+test "an address written like a link to a note leads to no other text's note" {
+    let d = Doc.from_markdown("One[^a].\n\n[^a]: First")
+    d.add(Doc.from_markdown("[x](note:18446744073709551615) and [y](note:1)"))
+    d.add(Doc.from_markdown("Two[^b].\n\n[^b]: Second"))
+    assert [d.note_at(l) for l in d.links] == [1, 0, 0, 2]
+}

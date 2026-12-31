@@ -1,0 +1,73 @@
+/// Names for what is copied or made where its name is taken, as the Finder gives them.
+namespace text_rules
+
+/// "a.txt" is "a" and ".txt". ".env" and "a" have no extension, and ".tar.gz" is one of two parts.
+pub fn split_name(name: str) -> (str, str) {
+    let index = match try name.rfind(".") { .Ok(index) => index, .Err(_) => 0 }
+    if index == 0 || index + 1 == name.len() || name[index..name.len()].contains(" ") { return (name.clone(), "") }
+    if name[0..index].ends_with(".tar") && index > 4 { index -= 4 }
+    (name[0..index].clone(), name[index..name.len()].clone())
+}
+
+/// What a new thing wants to be called when its first name is taken.
+@derive(Copy, Eq, Show) pub enum CopyNaming {
+    /// "a 2.txt", for Keep Both and for new folders. After "a 2.txt" comes "a 3.txt".
+    Numbered
+    /// "a copy.txt" and "a copy 2.txt", also from the first on.
+    Copy
+    /// "a.txt alias" and "a.txt alias 2".
+    Alias
+}
+/// The first name of its kind that `is_taken` says no to.
+pub fn free_name(name: str, how: CopyNaming, is_taken: str -> bool) -> str {
+    let (stem, ending) = if how is .Alias { (name.clone(), "") } else { split_name(name) }
+    let (base, count) = numbered(stem)
+    let (start, n): (str, u64) = match how {
+        .Numbered => {
+            if !is_taken(name) { return name.clone() }
+            (base, count + 1)
+        }
+        // A copy of a copy counts on.
+        .Copy => if base.ends_with(" copy") { (base, count + 1) } else if stem.ends_with(" copy") { (stem, 2) } else {
+            ("$stem copy", 1)
+        }
+        .Alias => ("$stem alias", 1)
+    }
+    loop {
+        let next = "$start${if n == 1 { "" } else { " $n" }}$ending"
+        if !is_taken(next) { return next }
+        n += 1
+    }
+}
+/// "a 2" is "a" and 2, "a" is itself and 1.
+priv fn numbered(stem: str) -> (str, u64) {
+    if (try stem.rfind(" ")) is .Ok(at) && at > 0 {
+        let end = stem[at + 1..stem.len()]
+        // A year or a long number is a part of the name.
+        if !end.is_empty() && end.len() < 4 && !end.starts_with("0") {
+            let n: Option<u64> = try std.num.parse_u64(end)
+            if n is .Some(n) && n > 1 { return (stem[0..at].clone(), n) }
+        }
+    }
+    (stem.clone(), 1)
+}
+
+test "endings are what is after the last dot" {
+    for (name, stem, ending) in [
+        ("a.txt", "a", ".txt"), (".env", ".env", ""), ("a", "a", ""), ("a.tar.gz", "a", ".tar.gz"), ("a.", "a.", "")
+        ("v1. final", "v1. final", ""), (".tar.gz", ".tar", ".gz")
+    ] { assert split_name(name) == (stem.clone(), ending.clone()) }
+}
+priv fn next(name: str, how: CopyNaming) -> str {
+    let taken: Vec<str> = ["a.txt", "a 2.txt", "b copy.txt", "c", "c alias", "Trip 2024"]
+    free_name(name, how) { n => taken.any({ t => std.text.lower(t) == std.text.lower(n) }) }
+}
+test "new names count on as the Finder's do" {
+    assert next("A.txt", .Numbered) == "A 3.txt" && next(
+        "a 2.txt", .Numbered
+    ) == "a 3.txt" && next("z", .Numbered) == "z"
+    assert next("a.txt", .Copy) == "a copy.txt" && next("b.txt", .Copy) == "b copy 2.txt"
+    assert next("b copy.txt", .Copy) == "b copy 2.txt" && next("b copy 2.txt", .Copy) == "b copy 3.txt"
+    assert next("c", .Alias) == "c alias 2" && next("a.txt", .Alias) == "a.txt alias"
+    assert next("Trip 2024", .Numbered) == "Trip 2024 2"
+}

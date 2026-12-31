@@ -5,7 +5,7 @@ import { access, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { promisify } from "node:util"
 
-export type BloodUse = "mac" | "portable" | "server"
+export type BloodUse = "client" | "mac" | "portable" | "server"
 
 export interface BloodRelease {
   readonly version: string

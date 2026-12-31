@@ -1,0 +1,273 @@
+/// The app's loop over its windows: each is an equal, with its own events, frames and end.
+namespace ui.runner_tests
+
+@derive(Copy, Eq) enum WinId { Note(u64), Settings }
+@derive(Copy) enum Msg { Press(WinId), Shut(WinId), Opened(WinId), Keyed(WinId), Quit, Bar, Picked, Leave, Stay, Waited }
+
+struct App {
+    open: Vec<WinId>
+    presses: Vec<WinId> = []
+    opened: Vec<WinId> = []
+    keyed: Vec<WinId> = []
+    raised: u64 = 0
+    revision: u64 = 0
+    /// It keeps a window that the person wants to close, like one with unsaved work.
+    refuses: bool = false
+    /// And looks again after this long, if it is more than 0.
+    wait_ms: i64 = 0
+    waited: u64 = 0
+    picked: u64 = 0
+    /// It is asked before the app quits, and may take its time.
+    asks: bool = false
+    slow: bool = false
+    /// It has nothing to ask, and quits at once.
+    ready: bool = false
+    leaving: bool = false
+    asked: u64 = 0
+    drawn: std.cell.Cell<(u64, u64)>
+    wide: std.cell.Cell<f32>
+}
+fn App.with(open: Vec<WinId>) -> App {
+    App { open: open.clone(), drawn: std.cell.Cell.new((0u64, 0u64)), wide: std.cell.Cell.new(0.0f32) }
+}
+const ONE: WinId = .Note(1)
+const TWO: WinId = .Note(2)
+
+fn windows(s: App, mut sh: ui.app.Shell<WinId, Msg>) {
+    for id in s.open {
+        let size = ui.Size { w: 300.0, h: 200.0 }
+        sh.window(id, "Window", ui.app.WindowSpec { size, least: size, kind: "Test" }, .Shut(id))
+        sh.on_open(.Opened(id))
+        sh.on_key(.Keyed(id))
+        sh.raised(s.raised)
+        if id is .Settings { sh.shows(s.revision) }
+    }
+    if s.asks { sh.on_quit(.Leave, s.leaving) }
+}
+fn draw(id: WinId, s: App, mut v: ui.View<Msg>) {
+    let (one, two) = s.drawn.get()
+    s.drawn.set(if id == ONE { (one + 1, two) } else { (one, two + 1) })
+    if id == TWO { s.wide.set(v.width()) }
+    v.key(.Escape, ui.Mods {}, .Shut(id))
+    v.key(.Char { ch: 'q' }, ui.Mods {}, .Quit)
+    v.key(.Char { ch: 'b' }, ui.Mods {}, .Bar)
+    v.key(.Char { ch: 's' }, ui.Mods {}, .Stay)
+    v.col("root", ui.Box { h: .Fill }) { mut v =>
+        v.button_box("press", "Press", .Fixed(100.0), .Fixed(40.0), ui.StyleId.none(), .Press(id))
+    }
+}
+fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Press(id) => s.presses.push(id)
+        .Shut(id) => {
+            if !s.refuses { s.open.retain { w => w != id } }
+            if s.wait_ms > 0 { cmds.after(std.time.millis(s.wait_ms), .Waited) }
+        }
+        .Opened(id) => s.opened.push(id)
+        .Keyed(id) => s.keyed.push(id)
+        .Quit => cmds.quit()
+        .Bar => {
+            let m = ui.Menu.new<Msg>()
+            m.menu("App") { mut a => a.item("Pick", .Picked) }
+            cmds.menu_bar(move m)
+        }
+        .Picked => s.picked += 1
+        .Leave => { s.asked += 1; s.leaving = s.slow; if s.ready { cmds.quit() } }
+        .Stay => s.leaving = false
+        .Waited => s.waited += 1
+    }
+    cmds
+}
+fn rest(
+    mut _s: App, _id: WinId, mut _sh: ui.Window, mut _w: ui.Scene<Msg>, move _t: ui.Turn
+) -> (bool, u64) {
+    (false, 1000)
+}
+
+fn turns(mut r: ui.app.Runner<WinId, Msg>, mut s: App, n: u64) -> bool needs { ui.WindowHost, ui.ProbeHost } {
+    for _ in 0..n { if !r.next(mut s, windows, draw, on, rest) { return false } }
+    true
+}
+fn post(r: ui.app.Runner<WinId, Msg>, id: WinId, kind: u32, mods: u32, a: i32, b: i32) needs { ui.WindowHost } {
+    assert ui.WindowHost.post_event(r.host(id), kind.to_u64(), mods.to_u64(), a.to_i64(), b.to_i64()) != 0
+}
+fn click(r: ui.app.Runner<WinId, Msg>, id: WinId) needs { ui.WindowHost } {
+    post(r, id, ui.engine.EV_DOWN, 0, 160, 160)
+    post(r, id, ui.engine.EV_UP, 0, 160, 160)
+}
+
+@tag("live") test "Two equal windows have their own events, focus and size, and either can go first" {
+    provide { ui.WindowHost, ui.ProbeHost } {
+        let s = App.with([ONE, TWO])
+        let r = ui.app.Runner.headless<WinId, Msg>()
+        assert turns(mut r, mut s, 4) && r.count() == 2 && s.opened == [ONE, TWO]
+        click(r, TWO)
+        assert turns(mut r, mut s, 2) && s.presses == [TWO]
+        post(r, TWO, ui.engine.EV_KEY, 0, 9, 0)
+        assert turns(mut r, mut s, 2)
+        assert r.scene(ONE) is .Some(one) && one.focused().is_none()
+        assert r.scene(TWO) is .Some(two) && !two.focused().is_none()
+        post(r, TWO, ui.engine.EV_RESIZE, 0, 400 * 16, 250 * 16)
+        assert turns(mut r, mut s, 2) && s.wide.get() == 400.0
+        assert r.scene(ONE) is .Some(one) && one.slab.v.vw == 300.0
+
+        // The first one goes, and the second one works on.
+        post(r, ONE, ui.engine.EV_QUIT, 0, 0, 0)
+        assert turns(mut r, mut s, 2) && !r.is_open(ONE) && r.is_open(TWO)
+        click(r, TWO)
+        assert turns(mut r, mut s, 2) && s.presses == [TWO, TWO]
+        // It comes back as a new window beside the other.
+        s.open.push(ONE)
+        assert turns(mut r, mut s, 4) && r.count() == 2 && s.opened == [ONE, TWO, ONE]
+        click(r, ONE)
+        assert turns(mut r, mut s, 2) && s.presses == [TWO, TWO, ONE]
+        r.close()
+    }
+}
+@tag("live") test "The app ends with its last window, on Command-Q and when a window says so" {
+    provide { ui.WindowHost, ui.ProbeHost } {
+        for way in 0..3u64 {
+            let s = App.with([ONE, TWO])
+            let r = ui.app.Runner.headless<WinId, Msg>()
+            assert turns(mut r, mut s, 4)
+            match way {
+                0 => {
+                    post(r, TWO, ui.engine.EV_KEY, 0, 27, 0)
+                    assert turns(mut r, mut s, 2) && r.count() == 1
+                    post(r, ONE, ui.engine.EV_QUIT, 0, 0, 0)
+                }
+                1 => post(r, TWO, ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
+                _ => post(r, TWO, ui.engine.EV_KEY, 0, 113, 0)
+            }
+            assert !turns(mut r, mut s, 2)
+            assert !turns(mut r, mut s, 1)
+            r.close()
+        }
+    }
+}
+@tag("live") test "An app that wants to be asked decides whether a quit goes on" {
+    provide { ui.WindowHost, ui.ProbeHost } {
+        let s = App.with([ONE, TWO])
+        s.asks = true
+        s.slow = true
+        let r = ui.app.Runner.headless<WinId, Msg>()
+        assert turns(mut r, mut s, 4)
+        // Every window hears of it, and the app once. A second quit meanwhile asks nothing new.
+        for _ in 0..2u64 {
+            post(r, ONE, ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
+            post(r, TWO, ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
+            assert turns(mut r, mut s, 3) && s.asked == 1 && s.leaving && r.count() == 2
+        }
+        // It stays, and works on.
+        post(r, ONE, ui.engine.EV_KEY, 0, 115, 0)
+        assert turns(mut r, mut s, 3) && !s.leaving
+        click(r, TWO)
+        assert turns(mut r, mut s, 2) && s.presses == [TWO]
+        // The next one asks again, and this time it goes.
+        post(r, ONE, ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
+        post(r, TWO, ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
+        assert turns(mut r, mut s, 3) && s.asked == 2
+        post(r, TWO, ui.engine.EV_KEY, 0, 113, 0)
+        assert !turns(mut r, mut s, 2)
+        r.close()
+    }
+}
+@tag("live") test "An app with nothing to decide quits in the same turn" {
+    provide { ui.WindowHost, ui.ProbeHost } {
+        let s = App.with([ONE, TWO])
+        s.asks = true
+        s.ready = true
+        let r = ui.app.Runner.headless<WinId, Msg>()
+        assert turns(mut r, mut s, 4)
+        post(r, ONE, ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
+        post(r, TWO, ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
+        assert !turns(mut r, mut s, 1) && s.asked == 1
+        r.close()
+    }
+}
+@tag("live") test "The app may keep a window that the person wants to close" {
+    provide { ui.WindowHost, ui.ProbeHost } {
+        let s = App.with([ONE])
+        s.refuses = true
+        let r = ui.app.Runner.headless<WinId, Msg>()
+        assert turns(mut r, mut s, 4)
+        post(r, ONE, ui.engine.EV_QUIT, 0, 0, 0)
+        assert turns(mut r, mut s, 3) && r.is_open(ONE)
+        click(r, ONE)
+        assert turns(mut r, mut s, 2) && s.presses == [ONE]
+        r.close()
+    }
+}
+@tag("live") test "A window draws when something happens in it or beside it, and otherwise rests" {
+    provide { ui.WindowHost, ui.ProbeHost } {
+        let s = App.with([ONE, .Settings])
+        let r = ui.app.Runner.headless<WinId, Msg>()
+        assert turns(mut r, mut s, 6)
+        let (one, settings) = s.drawn.get()
+        assert turns(mut r, mut s, 5) && s.drawn.get() == (one, settings)
+        // Settings says what it shows, so a message elsewhere leaves it alone.
+        click(r, ONE)
+        assert turns(mut r, mut s, 3)
+        let (_, same) = s.drawn.get()
+        assert same == settings
+        s.revision += 1
+        assert turns(mut r, mut s, 2) && s.drawn.get().1 > settings
+        let (before, _) = s.drawn.get()
+        click(r, .Settings)
+        assert turns(mut r, mut s, 3) && s.drawn.get().0 > before
+        r.close()
+    }
+}
+@tag("live") test "All windows answer the menu bar that one of them set" {
+    provide { ui.WindowHost, ui.ProbeHost } {
+        let s = App.with([ONE, TWO])
+        let r = ui.app.Runner.headless<WinId, Msg>()
+        assert turns(mut r, mut s, 4)
+        post(r, ONE, ui.engine.EV_KEY, 0, 98, 0)
+        assert turns(mut r, mut s, 2)
+        let token = if r.scene(ONE) is .Some(w) { w.menus.bar_token } else { 0u32 }
+        assert token != 0
+        post(r, TWO, ui.engine.EV_MENU, ui.engine.ANSWER_BAR, 1, token.to_i32())
+        assert turns(mut r, mut s, 2) && s.picked == 1
+        // It outlives the window that set it, and a new one has it too.
+        s.open = [TWO, .Note(3)]
+        assert turns(mut r, mut s, 4)
+        post(r, .Note(3), ui.engine.EV_MENU, ui.engine.ANSWER_BAR, 1, token.to_i32())
+        assert turns(mut r, mut s, 2) && s.picked == 2
+        r.close()
+    }
+}
+@tag("live") test "Many windows after one another leave none behind" {
+    provide { ui.WindowHost, ui.ProbeHost } {
+        let s = App.with([ONE])
+        let r = ui.app.Runner.headless<WinId, Msg>()
+        // The host has room for 16.
+        for i in 10..50u64 {
+            s.open = [ONE, .Note(i)]
+            assert turns(mut r, mut s, 2) && r.count() == 2 && r.host(.Note(i)) != 0
+        }
+        r.close()
+        r.close()
+    }
+}
+@tag("live") test "What an app does after a delay comes after all of it, also when its window rested for longer" {
+    provide { std.sys.Clock.Live, ui.WindowHost, ui.ProbeHost } {
+        let s = App.with([ONE])
+        s.refuses = true
+        s.wait_ms = 200
+        let r = ui.app.Runner.headless<WinId, Msg>()
+        assert turns(mut r, mut s, 4)
+        click(r, ONE)
+        assert turns(mut r, mut s, 2)
+        std.sys.Clock.sleep(std.time.millis(300))
+        post(r, ONE, ui.engine.EV_QUIT, 0, 0, 0)
+        assert turns(mut r, mut s, 2)
+        // Any event shows what is due.
+        click(r, ONE)
+        assert turns(mut r, mut s, 2) && s.waited == 0
+        std.sys.Clock.sleep(std.time.millis(250))
+        click(r, ONE)
+        assert turns(mut r, mut s, 2) && s.waited == 1
+        r.close()
+    }
+}

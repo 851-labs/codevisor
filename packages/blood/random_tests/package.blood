@@ -1,0 +1,6 @@
+/// For tests: random steps, and when they break something, the few that do, which anybody can take again.
+Package {
+    name: "random_tests"
+    caps: []
+    deps: [Dep { name: "verify", source: .Blood }]
+}

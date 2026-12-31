@@ -1,0 +1,498 @@
+/// The tabs of an editor or a terminal: they close, scroll, can be pinned and dragged to another place, into
+/// another tab bar, or anywhere else that takes them. The arrow keys go from tab to tab.
+///
+/// A tab bar shows the app's own tabs and says what the person wants done with them. What is dragged is in a
+/// `kit.reorder.DragSession` that all tab bars of a window share, so a dock can take a tab as well: its panes ask the
+/// same `DragSession` whether something is over them.
+///
+/// ```blood
+/// let bar = kit.tab_bar.TabBar { label: "Editors", tabs: s.tabs, selected: s.selected, w }
+/// kit.tab_bar.draw(mut v, "tabs", s.tab_bar, s.drag, bar, p) { move m => .TabBar(move m) }
+/// // over the whole window, at the end of its root:
+/// s.tab_bar.draw_dragged(mut v, s.drag, tabs, p)
+/// s.drag.on_drop_outside(mut v, .Nowhere) { move m => .Drag(move m) }
+/// // in `on`:
+/// match s.tab_bar.on(mut s.drag, move m, mut cmds) {
+///     .Some(.Select(id)) => …
+///     .Some(.Move { id, to }) => …  // here, from wherever it is now
+/// }
+/// ```
+namespace kit.tab_bar
+
+/// How tall a tab bar is, and a tab in it.
+pub const HEIGHT: f32 = 36.0
+const CLOSE_BUTTON_SIZE: f32 = 18.0
+/// Of the plus for a new tab, which an app draws beside its tabs. It goes with the cross that closes one.
+pub const NEW_TAB_SYMBOL_WEIGHT: u8 = ui.SYMBOL_SEMIBOLD
+/// How the tabs of a tab bar look.
+@derive(Copy, Eq) pub enum TabStyle {
+    /// Each as wide as its title, for files.
+    Plain
+    /// All in one capsule and equally wide, each with its symbol on a tile: for the few large things of a window.
+    Pills
+    /// They share all of a capsule, with the title in the middle and the selected one of glass, as in Safari, Xcode and
+    /// the Finder. Its `TabBarPlace` says how tall it is.
+    Glass
+}
+/// Where a tab bar of glass is, which decides how tall it is.
+@derive(Copy, Eq) pub enum TabBarPlace {
+    /// A row of its own under a toolbar, `kit.TAB_ROW_HEIGHT` tall.
+    Row
+    /// In a toolbar beside its buttons, and as tall as they are: `Metrics.toolbar_control_height`.
+    Toolbar
+}
+/// How tall the tab bar is.
+@budget(max_heap_allocs: 0)
+pub fn TabBarState.height(s: TabBarState, m: kit.Metrics) -> f32 {
+    if !(s.style is .Glass) { return HEIGHT }
+    if s.place is .Toolbar { m.toolbar_control_height } else { kit.TAB_ROW_HEIGHT }
+}
+/// How tall a tab in it is: the selected one, and the light under the pointer.
+@budget(max_heap_allocs: 0)
+pub fn TabBarState.tab_height(s: TabBarState, m: kit.Metrics) -> f32 { s.metrics(m).h }
+/// The corner of a container that has the tab bar right inside it, so that both bend around the same point. `gap` is
+/// from its edge to the first tab, or to the capsule of glass, and has to be the same beside it and above it.
+@budget(max_heap_allocs: 0)
+pub fn TabBarState.container_radius(s: TabBarState, gap: f32, m: kit.Metrics) -> f32 {
+    let own = s.metrics(m).radius
+    gap + if s.style is .Glass { std.num.min(m.radii.max_capsule, s.height(m) / 2.0) } else { own }
+}
+/// Between a capsule of glass and the tabs in it: 2 points in one 28 tall, and more in a taller one, to half a point.
+@budget(max_heap_allocs: 0)
+fn glass_inset(high: f32) -> f32 { std.f32.round(high * GLASS_INSET_SHARE * 2.0) / 2.0 }
+priv const GLASS_INSET_SHARE: f32 = 2.0 / 28.0
+/// The capsule is a little lighter than that of a control at night, as measured in Xcode.
+priv fn track(p: kit.Palette) -> kit.InkStrength {
+    kit.InkStrength { normal: if p.dark { 0.12 } else { 0.078 }, ..kit.CONTROL_FILL }
+}
+/// On both sides of a title in the middle, so that it is in the middle with a close button too.
+const TITLE_SIDE_PADDING: f32 = 26.0
+/// The measures of a style. `close_padding` is from the close button to the end of the tab.
+@derive(Copy) struct TabMetrics {
+    style: TabStyle, h: f32, top: f32, radius: f32, padding: f32, icon: f32, close_padding: f32
+}
+@budget(max_heap_allocs: 0)
+priv fn TabBarState.metrics(s: TabBarState, p: kit.Metrics) -> TabMetrics {
+    let (l, plain_height) = (s.style, 28.0f32)
+    match l {
+        .Plain => TabMetrics {
+            style: l, h: plain_height, top: (HEIGHT - plain_height) / 2.0, radius: p.radii.control, padding: 10.0
+            icon: 16.0, close_padding: 5.0
+        }
+        .Pills => TabMetrics {
+            style: l, h: HEIGHT, top: 0.0, radius: std.num.min(p.radii.max_capsule, HEIGHT / 2.0), padding: 9.0
+            icon: 22.0, close_padding: 10.0
+        }
+        .Glass => {
+            let high = s.height(p)
+            let inset = glass_inset(high)
+            // Its corners go around those of the capsule at the same distance.
+            let radius = std.num.max(std.num.min(p.radii.max_capsule, high / 2.0) - inset, 0.0)
+            TabMetrics {
+                style: l, h: high - inset * 2.0, top: inset, radius, padding: TITLE_SIDE_PADDING
+                icon: kit.TAB_ICON_SLOT, close_padding: kit.SPACE_XXS
+            }
+        }
+    }
+}
+@budget(max_heap_allocs: 0)
+fn TabMetrics.gap(k: TabMetrics) -> f32 { if k.style is .Pills { kit.SPACE_S } else { kit.TAB_ICON_GAP } }
+/// How wide every pill is when there is room.
+priv const IDEAL_PILL_WIDTH: f32 = 240.0
+/// So much of a title can always be read: about eight letters, whichever they are, and what stands for the rest.
+priv const MIN_TITLE_SAMPLE: str = "document…"
+/// Over which tabs that go on past an end fade out.
+priv const FADE_WIDTH: f32 = 24.0
+
+/// How far a tab can be dragged.
+@derive(Copy, Eq) pub enum DragArea {
+    /// Anywhere in the window, for one with other tab bars or panes that take tabs.
+    Window
+    /// Only along its own tab bar, wherever the pointer goes. The tab bar needs a `DragSession` of its own then.
+    TabBar
+}
+
+/// What one tab bar remembers.
+@derive(Eq) pub struct TabBarState {
+    pub style: TabStyle = .Plain
+    pub drag_area: DragArea = .Window
+    /// Where a tab bar of glass is. The others are always as tall.
+    pub place: TabBarPlace = .Row
+    /// What was last brought into sight.
+    priv revealed: Option<RevealedTab> = .None
+    /// The person moved a tab, and it hasn't been brought into sight since.
+    priv was_moved: bool = false
+    /// The tab bar in the window, from the last press on one of its tabs.
+    priv strip_id: ui.Id = ui.NO_KEY
+    /// The row that was last drawn and its tabs, for the ones that close.
+    priv shown_row: ui.Id = ui.NO_KEY
+    priv shown_tabs: Vec<ShownTab> = []
+}
+/// One for each tab bar. The tabs and the selected one are the owner's.
+pub fn TabBarState.new() -> TabBarState { TabBarState {} }
+pub fn TabBarState.pills() -> TabBarState { TabBarState { style: .Pills } }
+pub fn TabBarState.glass() -> TabBarState { TabBarState { style: .Glass } }
+/// Of glass in a toolbar, as tall as its buttons.
+pub fn TabBarState.glass_in_toolbar() -> TabBarState { TabBarState { style: .Glass, place: .Toolbar } }
+
+/// Whether `shown_tabs` are of this row.
+@budget(max_heap_allocs: 0)
+priv fn TabBarState.has_shown(s: TabBarState, row: ui.Id) -> bool { s.shown_row == row }
+
+/// The selected tab, and where it starts in the row.
+@derive(Eq) pub struct RevealedTab { priv id: str, priv start: f32 }
+
+@derive(Eq) pub enum TabMsg {
+    Press { id: str, strip: ui.Id }
+    /// The keyboard goes along to `at`.
+    MoveFocus { id: str, at: ui.Id }
+    /// Closed with the keyboard, which goes on to `next`.
+    Close { id: str, next: ui.Id }
+    Menu(str)
+    /// Moved with the keyboard, which stays on it.
+    MoveTab { id: str, to: u64 }
+    Drag(kit.reorder.DragMsg)
+    Drop { to: u64 }
+    /// Scrolls to `at`, if it is something.
+    Reveal { what: RevealedTab, at: ui.Id }
+    /// The first time it is simply there, `x` along in `view`. What is around the tab bar stays where it is.
+    StartAt { what: RevealedTab, view: ui.Id, x: f32 }
+    /// The row now has these tabs, with the closing ones between them.
+    Show { row: ui.Id, tabs: Vec<ShownTab> }
+}
+
+/// What the person wants.
+@derive(Eq) pub enum Event {
+    Select(str)
+    Close(str)
+    /// Answer with `cmds.context_menu`.
+    Menu(str)
+    /// Put it at `to` among the others of this tab bar. It may come from another one.
+    Move { id: str, to: u64 }
+}
+
+/// Says what the person wants. No tab changes until the owner does it.
+pub fn TabBarState.on<Msg>(
+    mut s: TabBarState, mut drag: kit.reorder.DragSession, move m: TabMsg, mut cmds: ui.Cmds<Msg>
+) -> Option<Event> {
+    match move m {
+        .Press { id, strip } => {
+            s.strip_id = strip
+            .Some(.Select(move id))
+        }
+        .MoveFocus { id, at } => {
+            cmds.focus(at)
+            .Some(.Select(move id))
+        }
+        .Close { id, next } => {
+            if next != ui.NO_KEY { cmds.focus(next) }
+            .Some(.Close(move id))
+        }
+        .Menu(id) => .Some(.Menu(move id))
+        .MoveTab { id, to } => {
+            s.was_moved = true
+            .Some(.Move { id: move id, to })
+        }
+        .Drag(m) => {
+            drag.on(move m, mut cmds)
+            .None
+        }
+        .Drop { to } => match drag.take_dropped() {
+            .Some(h) => {
+                s.was_moved = true
+                .Some(.Move { id: h.id, to })
+            }
+            .None => .None
+        }
+        .Reveal { what, at } => {
+            if at != ui.NO_KEY { cmds.scroll(at, .Reveal, true) }
+            s.revealed = .Some(move what)
+            s.was_moved = false
+            .None
+        }
+        .StartAt { what, view, x } => {
+            cmds.scroll(view, .To { y: 0.0, x }, false)
+            s.revealed = .Some(move what)
+            s.was_moved = false
+            .None
+        }
+        .Show { row, tabs } => {
+            s.shown_row = row
+            s.shown_tabs = move tabs
+            .None
+        }
+    }
+}
+
+/// What a tab bar shows, `w` points wide. `label` is what VoiceOver calls all of it.
+pub struct TabBar {
+    pub label: str
+    pub tabs: view Vec<Tab>
+    pub selected: view str
+    pub w: f32
+    /// Files are dragged over this tab, which would take them. No tab for "".
+    pub drop_target: str = ""
+    /// No tab of glass is wider, in points. The tab bar then takes only as much of `w` as its tabs need, and its
+    /// capsule grows and shrinks with them. The rest stays free for what is under it, such as a title bar that moves
+    /// the window, and still takes a tab that is dropped there. `.None`: they share all of `w`. Other styles have
+    /// widths of their own.
+    pub max_tab_width_pt: Option<f32> = .None
+}
+/// The greatest width of a tab, if it has one and is of glass.
+@budget(max_heap_allocs: 0)
+fn TabBar.glass_limit(b: TabBar, style: TabStyle) -> Option<f32> {
+    if style is .Glass { b.max_tab_width_pt } else { .None }
+}
+
+/// The scroll view of a tab bar, and the row of tabs in it.
+priv fn view_id(strip: ui.Id) -> ui.Id { kit.scroll.content_id(strip.child("scroll")) }
+fn row_id(strip: ui.Id) -> ui.Id { view_id(strip).child("row") }
+priv fn drop_target_id(row: ui.Id) -> ui.Id { row.child("aim").child("at") }
+fn content_id(row: ui.Id, id: str) -> ui.Id { row.child(id).child("face") }
+/// The box of tab `id` of the tab bar `tab bar`, for `v.place_of`: to tell which tab is under dragged files.
+pub fn tab_frame_id(strip: ui.Id, id: str) -> ui.Id { content_id(row_id(strip), id) }
+/// What has the keyboard in tab `id` of the tab bar `tab bar`, for `cmds.focus`.
+pub fn tab_id(strip: ui.Id, id: str) -> ui.Id { focus_id(row_id(strip), id) }
+fn focus_id(row: ui.Id, id: str) -> ui.Id { kit.hit_id(content_id(row, id)) }
+
+/// How wide each tab is, with what a row has before the first one and after the last.
+priv fn tab_widths<Msg>(mut v: ui.View<Msg>, b: TabBar, k: TabMetrics, m: kit.Metrics) -> (Vec<f32>, f32) {
+    let tabs = b.tabs.view_of()
+    let lead = if k.style is .Glass { k.top } else { 0.0 }
+    let most = match k.style { .Plain => MAX_TAB_WIDTH, .Pills => IDEAL_PILL_WIDTH, .Glass => b.w }
+    if b.glass_limit(k.style) is .Some(limit) { most = std.num.min(most, limit) }
+    let wants = [if k.style is .Plain { ideal_width(mut v, t, k, m) } else { most } for t in tabs]
+    (widths(tabs, wants, min_tab_width(mut v, tabs, k, m), b.w - lead * 2.0, most), lead)
+}
+/// Where the last tab ends in this frame, or the tab bar if they go on past it: for a button that follows the tabs.
+/// `key` is that of `draw`.
+pub fn content_width<Msg>(mut v: ui.View<Msg>, key: str, s: TabBarState, b: TabBar, p: kit.Palette) -> f32 {
+    let (wide, lead) = tab_widths(mut v, b, s.metrics(p.metrics), p.metrics)
+    let slots = tab_spans(wide, lead)
+    let end = if slots.is_empty() { 0.0 } else { slots[slots.len() - 1].end() + lead }
+    std.num.min(v.spring("$key end", end, p.motion().token(), b.w), b.w)
+}
+/// Goes over what the tabs open. A few fixed options are a segmented control instead.
+pub fn draw<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, s: TabBarState, drag: kit.reorder.DragSession, b: TabBar, p: kit.Palette,
+    send: (move TabMsg) -> Msg
+) {
+    let id = v.scope_id().child(key)
+    let tabs = b.tabs.view_of()
+    let row = row_id(id)
+    let k = s.metrics(p.metrics)
+    let (pills, glass, high) = (k.style is .Pills, k.style is .Glass, s.height(p.metrics))
+    let (wide, lead) = tab_widths(mut v, b, k, p.metrics)
+    let slots = tab_spans(wide, lead)
+    let all = if slots.is_empty() { 0.0 } else { slots[slots.len() - 1].end() + lead }
+    let at = b.selected
+    let selected = tabs.find_index({ t => t.id == at })
+    // During a drag the tab bar only scrolls at its ends.
+    if selected is .Some(i) && drag.item() is .None {
+        let what = RevealedTab { id: tabs[i].id.clone(), start: slots[i].start }
+        // Tabs before it that come, go or change push it along. Someone who scrolled away from it stays there.
+        let follow = s.was_moved || is_visible(mut v, id) || match s.revealed {
+            .Some(was) => was.id != what.id, .None => true
+        }
+        let same = match s.revealed { .Some(was) => was == what, .None => false }
+        if s.revealed is .None && !s.has_shown(row) {
+            let r = around_tab(slots[i], all)
+            let x = ui.engine.reveal_offset(0.0, r.0, r.1, b.w, 0.0, 0.0, std.num.max(all - b.w, 0.0))
+            v.tell_first(send(.StartAt { what: move what, view: view_id(id), x }))
+        } else if !same || s.was_moved {
+            v.tell(send(.Reveal { what: move what, at: if follow { drop_target_id(row) } else { ui.NO_KEY } }))
+        }
+    }
+    let held: Option<u64> = match drag.item() { .Some(h) => tabs.find_index({ t => t.id == h.id }), .None => .None }
+    let drop = drop_preview(mut v, b, s.drag_area, drag, id, row, slots, held)
+    if drop is .Some(d) { on_drop(mut v, drag, id, d.to, send) }
+    // One stop for Tab: where the keyboard is, or the selected one.
+    let stop = tabs.find_index({ t => v.is_focused(focus_id(row, t.id)) }) ?? selected ?? 0
+    let outer = v.open_stack(key, ui.Box { w: .Fixed(b.w), h: .Fixed(high) })
+    let spec = kit.scroll.ScrollAreaStyle {
+        axes: .Horizontal, hides_scrollers: true, fade_left: FADE_WIDTH, fade_right: FADE_WIDTH
+        clip_radius: if glass { p.capsule_radius(high) } else { 0.0 }
+    }
+    // A row that wasn't there a moment ago comes with its tabs.
+    let is_new = !s.has_shown(row) || v.place_of(row) is .None
+    let m = RowMotion { token: p.motion().token(), room: b.w, starts_at_rest: is_new }
+    if drop is .Some(d) && held is .None && drag.item() is .Some(h) {
+        // It has its room here already, so once it is dropped it only has to settle in it.
+        m.hold(mut v, h.id, d.x, d.w + TAB_GAP)
+    }
+    let (entries, places) = place_tabs(mut v, m, s, b, slots, lead, held, drop)
+    let now = lead
+    for at in places { now = std.num.max(now, at.end()) }
+    let final_length = all + if drop is .Some(d) && held is .None { d.w + TAB_GAP } else { 0.0 }
+    // It has room for a new tab at once, to scroll there, and gives it back little by little, or it would jump back.
+    let shrink = motion.Token { enter: motion.Spring { duration: 0.001, bounce: 0.0 }, exit: p.motion().token().exit }
+    let shrunk = v.spring("row length", final_length, shrink, b.w)
+    let reaches = std.num.max(std.num.max(final_length, shrunk), now + lead)
+    // Only as wide as the tabs are now: a press beside it is on what is under the tab bar.
+    let (capsule, room) = if b.glass_limit(k.style) is .Some(_) {
+        let away: Option<u64> = if drop is .None { held } else { .None }
+        let edge = capsule_edge(mut v, m, entries, places, away, lead, all > b.w + 0.5)
+        (edge, std.num.min(std.num.max(edge, reaches), b.w))
+    } else { (b.w, b.w) }
+    if glass {
+        v.stack("capsule", ui.Box { w: .Fixed(capsule), h: .Fixed(high) }) { mut v =>
+            kit.fill_rounded(mut v, ui.Rect.new(0.0, 0.0, capsule, high), p.capsule_radius(high), p.shade(track(p)))
+        }
+    }
+    let scroll = kit.scroll.open_area(mut v, "scroll", ui.Box { w: .Fixed(room), h: .Fixed(high) }, spec)
+    let long = std.num.max(reaches, room)
+    let line = v.open_stack("row", ui.Box { w: .Fixed(long), h: .Fixed(high) })
+    if pills && now > 0.0 { kit.fill_rounded(mut v, ui.Rect.new(0.0, 0.0, now, HEIGHT), k.radius, p.fill_weak) }
+    if glass { draw_separators(mut v, entries, places, row, selected, drag.item() is .Some(_), k, p) }
+    // Where the selected tab will be, clear of the fades. The tab itself may still be on its way.
+    if selected is .Some(i) {
+        let (from, long) = around_tab(slots[i], all)
+        let r = ui.Rect.new(from, k.top, long, k.h)
+        kit.decoration(mut v, "aim", r, ui.Style { blocks_input: false, stays_in_sight: true }) { mut _v => }
+    }
+    // Those that close are under the others, and what is dragged is over them.
+    for layer in 0u64..3 {
+        for i in 0..entries.len() {
+            let index = entries[i].index
+            let own = index is .Some(_) && index == held
+            if layer != (if index is .None { 0 } else if own { 2 } else { 1 }) { continue }
+            let spot = TabFrame {
+                i: index ?? 0, n: tabs.len(), place: places[i], is_selected: index is .Some(_) && index == selected
+                is_tab_stop: index == .Some(stop), is_hidden: own && drop is .None || entries[i].is_hidden
+                is_lifted: own, metrics: k
+            }
+            draw_tab(mut v, b, entries[i].tab, drag, id, spot, p, send)
+        }
+    }
+    let shown = [
+        ShownTab {
+            tab: e.tab.clone(), is_closing: e.index is .None, replaced_id: e.replaced_id.clone()
+            is_hidden: e.is_hidden || e.index is .Some(_) && e.index == held && drop is .None
+        } for e in entries
+    ]
+    // Before this draw shows: whatever changes next has to find the tabs as they are on the screen.
+    if s.shown_row != row || s.shown_tabs != shown { v.tell_first(send(.Show { row, tabs: move shown })) }
+    v.end(move line)
+    kit.scroll.close_area(mut v, move scroll, p, spec)
+    v.end(move outer)
+    v.describe_role(.RadioGroup)
+    v.describe_name(b.label)
+}
+
+/// The lines between tabs that lie side by side. The selected one needs none, those of the one under the pointer fade,
+/// and they go while a tab is dragged. A line goes along with the tab after it, and comes and goes with it.
+/// From the ends of a line between tabs to those of a tab: 5 points in one 24 tall.
+priv const SEPARATOR_INSET_SHARE: f32 = 5.0 / 24.0
+priv fn draw_separators<Msg>(
+    mut v: ui.View<Msg>, entries: [RowTab], places: [TabPlace], row: ui.Id, selected: Option<u64>, held: bool
+    k: TabMetrics, p: kit.Palette
+) {
+    let inset = std.f32.round(k.h * SEPARATOR_INSET_SHARE)
+    let before: Option<u64> = .None
+    for i in 0..entries.len() {
+        let is_hovered = false
+        let shows = false
+        if entries[i].index is .Some(own) {
+            if before is .Some(b) {
+                is_hovered = [b, i].any({ j => v.hover_within(content_id(row, entries[j].tab.id)) })
+                shows = selected != .Some(own) && selected != entries[b].index
+            }
+            before = .Some(i)
+        }
+        let to: f32 = if shows && !held && !is_hovered { 1.0 } else { 0.0 }
+        let line = ui.clamp01(v.spring("line-${entries[i].tab.id}", to, p.scaled_motion(kit.HIGHLIGHT)))
+        let opacity = line * places[i].share()
+        if i == 0 || opacity <= 0.0 { continue }
+        let r = ui.Rect.new(places[i].x - TAB_GAP / 2.0 - 0.5, k.top + inset, 1.0, k.h - inset * 2.0)
+        kit.fill_rounded(mut v, r, 0.0, p.separator.with_alpha(p.separator.a * opacity))
+    }
+}
+/// Where a tab and the fades beside it start in a row `all` points long, and how long that is.
+@budget(max_heap_allocs: 0)
+priv fn around_tab(s: kit.reorder.ItemSpan, all: f32) -> (f32, f32) {
+    let from = std.num.max(s.start - FADE_WIDTH, 0.0)
+    (from, std.num.min(s.end() + FADE_WIDTH, all) - from)
+}
+/// Whether the selected tab showed in the last frame.
+priv fn is_visible<Msg>(mut v: ui.View<Msg>, strip: ui.Id) -> bool {
+    let .Some(view) = v.place_of(view_id(strip)) else { return false }
+    let .Some(at) = v.place_of(drop_target_id(row_id(strip))) else { return false }
+    at.rect.right() - FADE_WIDTH > view.rect.x && at.rect.x + FADE_WIDTH < view.rect.right()
+}
+
+priv fn ideal_width<Msg>(mut v: ui.View<Msg>, t: Tab, k: TabMetrics, m: kit.Metrics) -> f32 {
+    chrome_width(t, k) + std.f32.ceil(v.measure_text(t.title, t.font(m)))
+}
+/// What a tab has beside its title.
+@budget(max_heap_allocs: 0)
+priv fn chrome_width(t: Tab, k: TabMetrics) -> f32 { title_inset(t, k) + 6.0 + CLOSE_BUTTON_SIZE + k.close_padding }
+/// Where its title starts.
+@budget(max_heap_allocs: 0)
+fn title_inset(t: Tab, k: TabMetrics) -> f32 {
+    k.padding + if t.symbol.is_none() { 0.0 } else { k.icon + k.gap() }
+}
+/// The width that no tab shrinks below: the same for all of a tab bar, so that they stay alike.
+priv fn min_tab_width<Msg>(mut v: ui.View<Msg>, tabs: [Tab], k: TabMetrics, m: kit.Metrics) -> f32 {
+    let title = std.f32.ceil(v.measure_text(MIN_TITLE_SAMPLE, m.font(.Body, ui.FACE_REGULAR)))
+    let out = MIN_TAB_WIDTH
+    for t in tabs { if !t.is_pinned { out = std.num.max(out, chrome_width(t, k) + title) } }
+    out
+}
+
+/// Where what is dragged over this tab bar would be dropped, how much room it takes, and where it is in the row now.
+@derive(Copy) struct DropPreview { to: u64, w: f32, x: f32 }
+
+priv fn drop_preview<Msg>(
+    mut v: ui.View<Msg>, b: TabBar, area: DragArea, drag: kit.reorder.DragSession, strip: ui.Id, row: ui.Id
+    slots: [kit.reorder.ItemSpan], held: Option<u64>
+) -> Option<DropPreview> {
+    let stays = area is .TabBar && held is .Some(_)
+    if !stays && drag.hover_rect(mut v, strip) is .None { return .None }
+    let .Some(h) = drag.item() else { return .None }
+    let .Some(place) = v.place_of(row) else { return .None }
+    let w = match held { .Some(i) => slots[i].len, .None => std.num.min(h.from.w, IDEAL_PILL_WIDTH) }
+    let end = if slots.is_empty() { 0.0 } else { slots[slots.len() - 1].end() }
+    // Its own tab can't leave the row at the ends.
+    let last = if held is .Some(_) { end - w } else { end + TAB_GAP }
+    let first = if slots.is_empty() { 0.0 } else { slots[0].start }
+    let x = std.num.max(first, std.num.min(h.rect().x - place.rect.x, last))
+    let to = allowed_index(b.tabs.view_of(), held, kit.reorder.drop_index(slots, held, x, x + w))
+    .Some(DropPreview { to, w, x })
+}
+
+priv fn on_drop<Msg>(
+    mut v: ui.View<Msg>, drag: kit.reorder.DragSession, strip: ui.Id, to: u64, send: (move TabMsg) -> Msg
+) {
+    drag.on_drop(mut v, send(.Drop { to }))
+    drag.auto_scroll(mut v, view_id(strip), row_id(strip), .Horizontal) { move m => send(.Drag(move m)) }
+}
+
+/// The tab under the pointer while it is over something other than its own tab bar. Draw it over the whole window, for
+/// every tab bar. `tabs` are those of the tab bar.
+pub fn TabBarState.draw_dragged<Msg>(
+    s: TabBarState, mut v: ui.View<Msg>, drag: kit.reorder.DragSession, tabs: [Tab], p: kit.Palette
+) {
+    if s.drag_area is .TabBar { return }
+    let .Some(h) = drag.item() else { return }
+    let .Some(i) = tabs.find_index({ t => t.id == h.id }) else { return }
+    if drag.hover_rect(mut v, s.strip_id) is .Some(_) { return }
+    let r = h.rect()
+    let sky = v.open_stack(
+        "carried ${h.id}", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }
+    )
+    let k = s.metrics(p.metrics)
+    let look = ui.Style {
+        bg: .Some(kit.elevated_fill(p, p.content_background)), radius: k.radius, opacity: 0.92, shadow_blur: 12.0
+        shadow_dy: 4.0, shadow_alpha: p.shadow(kit.LIFTED_SHADOW_ALPHA), border: .Some(p.separator), border_w: 0.5
+    }
+    kit.decoration(mut v, "tab", r.with_h(k.h), look) { mut v =>
+        let spot = TabFrame {
+            i, n: tabs.len(), place: TabPlace.at_rest(r.w), is_selected: true, is_tab_stop: false, is_hidden: false
+            is_lifted: true, metrics: k
+        }
+        paint(mut v, tabs[i], spot, p, false)
+        draw_symbol(mut v, tabs[i], spot, p, false)
+    }
+    v.end(move sky)
+    v.decorative()
+}

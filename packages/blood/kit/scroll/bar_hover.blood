@@ -1,0 +1,43 @@
+/// A bar over a page turns solid while the pointer is on it, as a toolbar of AppKit does: it gets the blur and the
+/// hairline that it has once something went under it.
+///
+/// ```blood
+/// let at = kit.scroll.pointer_over(mut v, [root.child("panes"), root.child("bar")])
+/// let is_over = at is .Some((x, y)) && x >= left && y < kit.TOOLBAR_HEIGHT
+/// let hover = kit.scroll.bar_hover(mut v, "toolbar hover", is_over, p)
+/// // where the page draws its edge:
+/// kit.scroll.top_edge_effect(mut v, "edge", kit.TOOLBAR_HEIGHT, above, p, hover)
+/// ```
+namespace kit.scroll
+
+/// Also how soon it shows that the pointer was only on its way across.
+priv const BAR_HOVER: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.22, bounce: 0.0 }, exit: motion.Spring { duration: 0.35, bounce: 0.0 }
+}
+
+/// Where the pointer is in the window, unless it is on something other than what `parts` hold, such as a menu that
+/// lies over them. Compare it with the place of the bar, and what is on the bar makes no difference: a button or a tab
+/// takes the pointer from what is under it, but not from that place. Draw `cover` under the bar, so that
+/// the window hears when the pointer comes and goes.
+pub fn pointer_over<Msg>(mut v: ui.View<Msg>, parts: [ui.Id]) -> Option<(f32, f32)> {
+    let (x, y) = v.pointer_now()
+    let is_on_part = v.hovered().is_none() || parts.any({ id => v.hover_within(id) })
+    if x >= 0.0 && y >= 0.0 && is_on_part { .Some((x, y)) } else { .None }
+}
+
+/// The bars that lie over a page that goes on under them: how tall they are, and how solid the pointer makes them, as
+/// `bar_hover` says. Without bars both are 0.
+@derive(Copy) pub struct TopBars { pub height: f32 = 0.0, pub hover: f32 = 0.0 }
+
+/// How solid a bar is because of the pointer, from 0 to 1. Give it to the edge effect of the page. Ask in a
+/// place that stays while pages under the bar change, so that it doesn't begin anew with each of them.
+pub fn bar_hover<Msg>(mut v: ui.View<Msg>, key: str, is_over: bool, p: kit.Palette) -> f32 {
+    ui.clamp01(v.spring(key, if is_over { 1.0 } else { 0.0 }, p.scaled_motion(BAR_HOVER)))
+}
+
+/// How much of an edge shows with `above` points of the page under the bar and the pointer on it by `hover`.
+/// Either is enough for all of it, and together they are no more than that.
+@budget(max_heap_allocs: 0)
+fn edge_opacity(above: f32, hover: f32) -> f32 {
+    1.0 - (1.0 - std.f32.smoothstep(0.0, EDGE_FADE_IN_DISTANCE, above)) * (1.0 - hover)
+}

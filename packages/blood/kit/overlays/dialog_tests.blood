@@ -1,0 +1,99 @@
+/// Dialogs driven the way a window drives them.
+namespace kit.dialog_tests
+
+priv enum Msg { Ask(kit.DialogMsg), Open, Name(str), Under }
+priv struct Page {
+    ask: kit.DialogState = kit.DialogState.new()
+    look: kit.Dialog
+    name: str = ""
+    under: u64 = 0
+    log: Vec<kit.DialogResult> = []
+}
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(false)
+        v.stack("root", ui.Box { h: .Fill }) { mut v =>
+            v.col("page", ui.Box { h: .Fill }) { mut v =>
+                kit.button(mut v, "open", "Open", kit.Button {}, p, .Open)
+                kit.button(mut v, "under", "Under", kit.Button {}, p, .Under)
+            }
+            v.key(.Enter, ui.Mods {}, .Under)
+            kit.dialog(mut v, "ask", s.ask, s.look, p, { (m: kit.DialogMsg) -> Msg => .Ask(m) }) { mut v, w =>
+                kit.text_field(
+                    mut v, "name", "Name", s.name, kit.TextField { w }, p, { (move t: str) -> Msg => .Name(move t) }
+                )
+            }
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg {
+            .Ask(m) => if s.ask.on(m, mut cmds) is .Some(answer) { s.log.push(answer) }
+            .Open => s.ask.open()
+            .Name(t) => { s.name = t.clone(); s.look.can_confirm = !t.is_empty() }
+            .Under => s.under += 1
+        }
+    }
+}
+priv fn opened(move look: kit.Dialog) -> kit.testing.TestWindow<Page, Msg> {
+    let d = kit.testing.TestWindow.open(600.0, 400.0, Page { look: move look })
+    d.press_with_keyboard("Open")
+    d.advance_ms(600)
+    move d
+}
+
+test "Return confirms, Escape cancels, and the keyboard goes back" {
+    let d = opened(kit.Dialog { title: "Save?", alternate_title: "Don't Save" })
+    assert d.focused_name().starts_with("OK")
+    d.key(.Enter)
+    assert d.page.log == [kit.DialogResult.Confirm] && !d.page.ask.is_open() && d.page.under == 0
+    assert d.focused_name().starts_with("Open")
+    d.press_with_keyboard("Open")
+    d.advance_ms(600)
+    d.key(.Escape)
+    assert d.page.log == [kit.DialogResult.Confirm, .Cancel]
+    d.press_with_keyboard("Open")
+    d.advance_ms(600)
+    d.click("Don't Save")
+    assert d.page.log == [kit.DialogResult.Confirm, .Cancel, .Alternate]
+}
+
+test "Tab stays inside, and nothing under it can be pressed" {
+    let d = kit.testing.TestWindow.open(600.0, 400.0, Page { look: kit.Dialog { title: "Save?" } })
+    let r = d.rect_of("Under")
+    d.press_with_keyboard("Open")
+    d.advance_ms(600)
+    // VoiceOver doesn't find it either.
+    assert !d.shows("Under")
+    d.click_at(r.x + 4.0, r.y + 4.0)
+    assert d.page.under == 0 && d.page.ask.is_open()
+    for _ in 0..8 {
+        d.key(.Tab)
+        assert !d.focused_name().starts_with("Open") && !d.focused_name().starts_with("Under")
+    }
+}
+
+test "A dialog that deletes something starts on Cancel" {
+    let d = opened(kit.Dialog { title: "Delete?", confirm_title: "Delete", is_destructive: true })
+    assert d.focused_name().starts_with("Cancel")
+    d.key(.Enter)
+    assert d.page.log == [kit.DialogResult.Cancel]
+}
+
+test "A form starts in its field and can't be confirmed before it is complete" {
+    let d = opened(kit.Dialog { title: "Rename", can_confirm: false, focus: ["name", "field"] })
+    assert d.focused_name().starts_with("Name")
+    d.key(.Enter)
+    assert d.page.log.is_empty() && d.page.under == 0
+    d.type_text("main")
+    d.key(.Enter)
+    assert d.page.name == "main" && d.page.log == [kit.DialogResult.Confirm]
+}
+
+test "A long text scrolls between the title and the buttons, inside the window" {
+    let d = opened(
+        kit.Dialog { title: "Licenses", text: "Words, words and words. ".repeat(200), confirm_title: "Done" }
+    )
+    let done = d.rect_of("Done")
+    assert done.y > 300.0 && done.bottom() <= 376.0
+}

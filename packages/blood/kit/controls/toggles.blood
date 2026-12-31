@@ -1,0 +1,325 @@
+/// Switch, checkbox and radio buttons.
+namespace kit
+
+/// How far the pointer can slip and still flip a switch.
+priv const SWITCH_CLICK_SLOP: f32 = 4.0
+
+@derive(Copy) pub struct Switch { pub size: Size = .Regular, pub state: ControlState = ControlState {} }
+
+/// How the thumb crosses: while it is held, and when it is let go.
+priv const SWITCH_THUMB: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.49, bounce: 0.3 }, exit: motion.Spring { duration: 0.49, bounce: 0.3 }
+}
+priv const SWITCH_SETTLE: motion.Spring = motion.Spring { duration: 0.45, bounce: 0.28 }
+
+/// `send` gets the value to change to. A click flips it. A drag turns it to the side the pointer is on,
+/// which counts when it is let go. The thumb is a lens while it is held.
+pub fn switch<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, on: bool, s: Switch, p: Palette, send: bool -> Msg
+) {
+    let u = s.state
+    // The track, how wide the thumb is, and the size of the lens.
+    let (w, h, kw, lw, lh): (f32, f32, f32, f32, f32) = match s.size {
+        .Mini => (36.0, 16.0, 20.5, 33.0, 20.0), .Small => (44.0, 20.0, 26.0, 40.0, 25.0)
+        .Regular => (54.0, 24.0, 32.0, 50.0, 31.0), .Large | .ExtraLarge => (64.0, 28.0, 38.0, 59.0, 37.0)
+    }
+    let by = p.height(s.size) / MAC.metrics.heights.of(s.size)
+    let (w, h, kw, lw, lh) = (w * by, h * by, kw * by, lw * by, lh * by)
+    // The thumb keeps this far from the edge of the track.
+    let inset: f32 = 2.0
+    let (thumb_height, travel) = (h - inset * 2.0, w - inset * 2.0 - kw)
+    let round = p.capsule_radius(h)
+    let id = hit_id(v.scope_id().child(key))
+    let f = interaction(mut v, id, u, p)
+    v.stack(
+        key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { radius: round, focus_for: id }) }
+    ) { mut v =>
+        let turned = if v.dragged(id, SWITCH_CLICK_SLOP) != 0.0 { switch_side(mut v, id, w) ?? on } else { on }
+        let settles = motion.Token { enter: SWITCH_SETTLE, exit: SWITCH_SETTLE }
+        let pos = v.spring("pos", bool_to_f32(turned), p.scaled_motion(if f.is_held { SWITCH_THUMB } else { settles }))
+        // Let go where it is, it shrinks as it grew.
+        let leaves: Option<motion.Spring> = if (pos - bool_to_f32(turned)).abs() > 0.01 {
+            .Some(SWITCH_SETTLE)
+        } else { .None }
+        let press = ui.clamp01(v.spring("press", bool_to_f32(f.is_held || f.is_pressed), lens_spring(leaves, p)))
+        // A key only darkens the track. With Reduce Transparency the thumb stays one.
+        let clear = f.is_held && !v.look().reduce_transparency
+        let lit = ui.clamp01(v.spring("lens", bool_to_f32(clear), lens_spring(leaves, p)))
+        let stretch = lens_stretch(mut v, pos * travel, p) * if turned { 1.0 } else { -1.0 }
+        let t = ui.clamp01(pos)
+        let off = track_fill(u, press, p).scale_alpha(1.0 - t)
+        let full = if !f.is_window_active {
+            p.shade(TRACK_FILL_INACTIVE).scale_alpha(t)
+        } else {
+            p.pressed_fill(
+                p.tinted(if u.is_enabled { p.accent } else { disabled_accent(p.accent) }), press
+            ).scale_alpha(t)
+        }
+        fill_rounded(mut v, ui.Rect.new(0.0, 0.0, w, h), round, off)
+        fill_rounded(mut v, ui.Rect.new(0.0, 0.0, w, h), round, full)
+        if !u.is_enabled || t < 0.5 { outline(mut v, ui.Rect.new(0.0, 0.0, w, h), round, p) }
+        if p.differentiate_without_color {
+            switch_marks(mut v, ui.Size { w, h }, kw, t, if f.is_window_active { p.on_accent } else { p.label }, p)
+        }
+        preview_focus_ring(mut v, f, ui.Rect.new(0.0, 0.0, w, h), round, p)
+        hit_area(mut v, label, u, send(!on))
+        v.describe_switch(on)
+        if u.is_enabled { v.on_drag({ (ev: ui.DragEvent) -> Option<Msg> =>
+            if !(ev.kind is .End) { return .None }
+            if ev.strayed < SWITCH_CLICK_SLOP || (ev.x - ev.rect.x > w / 2.0) != on { .Some(send(!on)) } else { .None }
+        }) }
+        let middle = inset + pos * travel + kw / 2.0
+        if lit <= 0.0 {
+            draw_thumb(mut v, ui.Rect.new(middle - kw / 2.0, inset, kw, thumb_height), u.is_enabled, p)
+        } else {
+            // White turns into glass as the thumb grows.
+            let drop = lens_rect(
+                middle, h / 2.0, lerp(kw, lw, lit), lerp(thumb_height, lh, lit), if f.is_held { stretch } else { 0.0 }
+            )
+            lens_over(
+                mut v, ui.Size { w, h }, drop, Lens { radius: p.capsule_radius(drop.h), shown: lit, is_thumb: true }, p
+            )
+        }
+    }
+}
+
+/// A line on the side the thumb leaves free when it is on, and a ring when it is off, as macOS draws them.
+priv fn switch_marks<Msg>(mut v: ui.View<Msg>, size: ui.Size, thumb: f32, on: f32, color: ui.Color, p: Palette) {
+    let free = size.w - thumb - 2.0
+    let tall = size.h * 0.4
+    let top = (size.h - tall) / 2.0
+    fill_rounded(mut v, ui.Rect.new(
+        (free - SWITCH_MARK_WIDTH) / 2.0, top, SWITCH_MARK_WIDTH, tall
+    ), SWITCH_MARK_WIDTH, color.scale_alpha(on))
+    let ring = ui.Rect.new(size.w - (free + tall) / 2.0, top, tall, tall)
+    stroke(mut v, ring, tall, SWITCH_MARK_WIDTH, p.secondary.scale_alpha(1.0 - on))
+}
+priv const SWITCH_MARK_WIDTH: f32 = 1.5
+
+/// Whether the pointer is on the right half of the switch.
+priv fn switch_side<Msg>(mut v: ui.View<Msg>, id: ui.Id, w: f32) -> Option<bool> {
+    let .Some(place) = v.place_of(id) else { return .None }
+    let (x, _) = v.pointer_now()
+    .Some(x - place.rect.x > w / 2.0)
+}
+
+@derive(Copy, Eq) pub enum CheckState { Off, On, Mixed }
+
+/// How a checkbox or a radio button is drawn.
+@derive(Copy) pub struct CheckboxStyle {
+    /// The widest it gets, with its title. A longer title goes on in more lines. 0 keeps it on one.
+    pub max_w: f32 = 0.0
+    pub state: ControlState = ControlState {}
+    /// Another color for the title, such as that of the quiet buttons beside it.
+    pub title_color: Option<ui.Color> = .None
+}
+
+/// Between a title and the words under it.
+priv const DETAIL_GAP: f32 = SPACE_XS
+
+/// The room of a mark with its title: as wide as the title, and as tall as its lines.
+priv fn CheckboxStyle.box(c: CheckboxStyle, side: f32) -> ui.Box {
+    ui.Box { w: .Hug, h: .Hug, min_w: side, min_h: side, max_w: c.max_w }
+}
+
+/// The title beside a mark, which stays on the first line.
+priv fn toggle_title<Msg>(mut v: ui.View<Msg>, label: str, c: CheckboxStyle, p: Palette) {
+    if label.is_empty() { return }
+    let side = p.metrics.checkbox_size
+    let pad = ui.Insets { left: side + LABEL_GAP, top: std.num.max(0.0, (side - p.line_height(.Body)) / 2.0) }
+    v.text_box("title", label, .Hug, .Hug, v.style(ui.Style {
+        font: p.font(.Body), color: .Some(c.title_color ?? p.control_label(c.state.is_enabled)), pad
+    }))
+    v.decorative()
+}
+
+/// The track of a switch, and the box of a mark that isn't chosen.
+@budget(max_heap_allocs: 0)
+priv fn track_fill(u: ControlState, press: f32, p: Palette) -> ui.Color {
+    if u.is_enabled { p.shade_between(TRACK_FILL, TRACK_FILL_PRESSED, press) } else { p.shade(TRACK_FILL_DISABLED) }
+}
+/// The box of a mark that is chosen and off.
+priv const SELECTED_DISABLED_FILL: InkStrength = InkStrength {
+    normal: 0.075, high_contrast_light: 0.239, high_contrast_dark: 0.213
+}
+/// A check or a dot in a window behind others, and in a box that is off.
+priv const CHECK_INACTIVE: InkStrength = InkStrength { normal: 0.85, high_contrast_light: 1.0, high_contrast_dark: 1.0 }
+priv const CHECK_DISABLED: InkStrength = InkStrength {
+    normal: 0.31, high_contrast_light: 0.557, high_contrast_dark: 0.497
+}
+
+priv fn draw_mark_box<Msg>(
+    mut v: ui.View<Msg>, t: f32, press: f32, f: Interaction, u: ControlState, radius: f32, p: Palette
+) {
+    let r = ui.Rect.new(0.0, 0.0, p.metrics.checkbox_size, p.metrics.checkbox_size)
+    fill_rounded(mut v, r, radius, track_fill(u, press, p).scale_alpha(1.0 - t))
+    let on = if !u.is_enabled {
+        p.shade(SELECTED_DISABLED_FILL)
+    } else if !f.is_window_active {
+        p.shade(TRACK_FILL_INACTIVE)
+    } else {
+        p.pressed_fill(p.accent, press)
+    }
+    fill_rounded(mut v, r, radius, on.scale_alpha(t))
+    if t < 0.5 || !u.is_enabled { outline(mut v, r, radius, p) }
+    preview_focus_ring(mut v, f, r, radius, p)
+}
+
+/// The color mixed with the box under it. The strokes of a check overlap, which would show in a clear color.
+@budget(max_heap_allocs: 0)
+priv fn mark_color(f: Interaction, u: ControlState, p: Palette) -> ui.Color {
+    if u.is_enabled && f.is_window_active { return p.on_accent }
+    let color = p.ink(1.0)
+    let box = ui.Color.over_srgb(p.content_background, color, p.ink_alpha(
+        if u.is_enabled { TRACK_FILL_INACTIVE } else { SELECTED_DISABLED_FILL }
+    ))
+    ui.Color.over_srgb(box, color, p.ink_alpha(if u.is_enabled { CHECK_INACTIVE } else { CHECK_DISABLED }))
+}
+
+/// A square that draws its check on, stroke by stroke, with its title beside it.
+pub fn checkbox<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, state: CheckState, c: CheckboxStyle, p: Palette, move msg: Msg
+) {
+    let u = c.state
+    let side = p.metrics.checkbox_size
+    let id = hit_id(v.scope_id().child(key))
+    let f = interaction(mut v, id, u, p)
+    v.stack(key, c.box(p.metrics.checkbox_size)) { mut v =>
+        let filled = v.spring("filled", bool_to_f32(!(state is .Off)), p.scaled_motion(motion.SNAP))
+        let check = v.spring("check", bool_to_f32(state is .On), p.scaled_motion(motion.SETTLE))
+        let dash = v.spring("dash", bool_to_f32(state is .Mixed), p.scaled_motion(motion.SETTLE))
+        let press = ui.clamp01(v.spring("press", bool_to_f32(f.is_pressed), p.scaled_motion(PRESS)))
+        draw_mark_box(mut v, ui.clamp01(filled), press, f, u, p.metrics.radii.checkbox, p)
+        toggle_title(mut v, label, c, p)
+        hit_area(mut v, label, u, move msg)
+        v.describe_role(.CheckBox)
+        v.describe(if state is .On { ui.CHECKED } else { 0 }, if state is .Mixed { "mixed" } else { "" })
+        decoration(
+            mut v, "ring", ui.Rect.new(0.0, 0.0, side, side), ui.Style {
+                radius: p.metrics.radii.checkbox, focus_for: id
+            }
+        ) { mut v =>
+            let color = mark_color(f, u, p)
+            v.canvas("mark", ui.Size { w: side, h: side }) { mut c, _ =>
+                paint_mark(mut c, ui.clamp01(check), ui.clamp01(dash), color, side / CHECKBOX_SIZE)
+            }
+        }
+    }
+}
+
+/// The check runs down the short arm and up the long one. It is `scale` times as large as the Mac's.
+priv fn paint_mark(mut c: ui.canvas.Ctx, check: f32, dash: f32, color: ui.Color, scale: f32) {
+    let st = ui.canvas.StrokeStyle { width: 1.9 * scale, ink: color, caps: ui.CAP_ROUND }
+    let a = ui.canvas.Pt.new(4.0 * scale, 8.9 * scale)
+    let b = ui.canvas.Pt.new(6.9 * scale, 12.0 * scale)
+    let d = ui.canvas.Pt.new(12.1 * scale, 4.5 * scale)
+    let bend: f32 = 0.32
+    let down = ui.clamp01(check / bend)
+    let up = ui.clamp01((check - bend) / (1.0 - bend))
+    let on_way = ui.canvas.Pt.new(lerp(a.x, b.x, down), lerp(a.y, b.y, down))
+    if up > 0.0 {
+        stroke_corner(mut c, a, b, ui.canvas.Pt.new(lerp(b.x, d.x, up), lerp(b.y, d.y, up)), st)
+    } else if down > 0.0 {
+        c.line(a, on_way, st)
+    }
+    let (mid, half) = (8.0 * scale, 2.4 * scale * dash)
+    if dash > 0.0 { c.line(ui.canvas.Pt.new(mid - half, mid), ui.canvas.Pt.new(mid + half, mid), st) }
+}
+
+/// One choice of several, with its title beside it. `radios` makes a whole group of them.
+pub fn radio<Msg>(mut v: ui.View<Msg>, key: str, label: str, on: bool, c: CheckboxStyle, p: Palette, move msg: Msg) {
+    radio_in(mut v, key, label, on, c, .None, p, move msg)
+}
+
+/// `group` is the control that has the keyboard for this one, and whether its ring goes here.
+priv fn radio_in<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, on: bool, c: CheckboxStyle, group: Option<(ui.Id, bool)>, p: Palette,
+    move msg: Msg
+) {
+    let u = c.state
+    let side = p.metrics.checkbox_size
+    let id = hit_id(v.scope_id().child(key))
+    let f = interaction(mut v, id, u, p)
+    let (ring, tapped) = match group {
+        .Some((who, true)) => (who, u.is_enabled && v.is_pressed(who))
+        .Some((_, false)) => (ui.Id.none(), false)
+        .None => (id, false)
+    }
+    v.stack(key, c.box(p.metrics.checkbox_size)) { mut v =>
+        let t = v.spring("on", bool_to_f32(on), p.scaled_motion(THUMB_JUMP))
+        let press = ui.clamp01(v.spring("press", bool_to_f32(f.is_pressed || tapped), p.scaled_motion(PRESS)))
+        draw_mark_box(mut v, ui.clamp01(t), press, f, u, side, p)
+        let dot = std.num.max(0.0, side * 5.0 / 16.0 * t)
+        fill_rounded(mut v, ui.Rect.new((side - dot) / 2.0, (side - dot) / 2.0, dot, dot), dot, mark_color(f, u, p))
+        toggle_title(mut v, label, c, p)
+        hit_area(mut v, label, u, move msg)
+        if group is .Some(_) { v.skip_tab() }
+        v.describe_role(.Radio)
+        if on { v.describe(ui.CHECKED, "") }
+        decoration(
+            mut v, "ring", ui.Rect.new(0.0, 0.0, side, side), ui.Style { corners: .Capsule, focus_for: ring }
+        ) { mut _v => }
+    }
+}
+
+priv const RADIO_GAP: f32 = 6.0
+
+/// A column of radio buttons. Tab stops at the group once and the arrow keys move the choice.
+/// `send` gets the index to select.
+pub fn radios<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, labels: [str], selected: u64, c: CheckboxStyle, p: Palette
+    send: u64 -> Msg
+) {
+    let all = [RadioChoice { label: l.clone() } for l in labels]
+    radios_with_details(mut v, key, label, all, selected, c, p, send)
+}
+
+/// A choice of `radios_with_details`. `detail` says what it means, in a smaller line under it.
+pub struct RadioChoice { pub label: str, pub detail: str = "" }
+
+/// `radios` whose choices can have an explanation. Nothing is chosen while `selected` is past the last.
+pub fn radios_with_details<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, choices: [RadioChoice], selected: u64, c: CheckboxStyle, p: Palette,
+    send: u64 -> Msg
+) {
+    let n = choices.len()
+    if n == 0 { return }
+    let u = c.state
+    let id = hit_id(v.scope_id().child(key))
+    // Without a choice the keyboard starts at the first.
+    let now = if selected < n { selected } else { 0 }
+    v.stack(key, c.box(p.metrics.checkbox_size)) { mut v =>
+        hit_area(mut v, label, u, send(now))
+        v.describe_role(.RadioGroup)
+        if selected < n { v.describe(0, choices[now].label) }
+        if u.is_enabled {
+            // The space between the buttons is nothing to click.
+            v.on_drag({ (_: ui.DragEvent) -> Option<Msg> => .None })
+            bind_choice_keys(mut v, selected, n, send)
+        }
+        v.col("choices", ui.Box { w: .Hug, h: .Hug, max_w: c.max_w, gap: RADIO_GAP }) { mut v =>
+            for i in 0..n {
+                let one = choices[i]
+                v.col("choice-$i", ui.Box { w: .Hug, h: .Hug, max_w: c.max_w, gap: SPACE_XS }) { mut v =>
+                    radio_in(mut v, "radio", one.label, i == selected, c, .Some((id, i == now)), p, send(i))
+                    if !one.detail.trim().is_empty() {
+                        let pad = ui.Insets { left: p.metrics.checkbox_size + DETAIL_GAP }
+                        let look = ui.Style { font: p.font(.Subheadline), color: .Some(p.secondary), pad }
+                        v.text_box("about", one.detail, .Hug, .Hug, v.style(look))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The keys that walk a row or a column of choices. While nothing is chosen they all begin at an end.
+priv fn bind_choice_keys<Msg>(mut v: ui.View<Msg>, now: u64, n: u64, send: u64 -> Msg) {
+    let none = ui.Mods {}
+    let back = if now >= n { n - 1 } else if now > 0 { now - 1 } else { 0 }
+    let next = if now >= n { 0 } else { std.num.min(now + 1, n - 1) }
+    for key in [ui.KeyIn.Left, ui.KeyIn.Up] { v.on_key(key, none, send(back)) }
+    for key in [ui.KeyIn.Right, ui.KeyIn.Down] { v.on_key(key, none, send(next)) }
+    v.on_key(.Home, none, send(0))
+    v.on_key(.End, none, send(n - 1))
+}

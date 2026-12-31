@@ -1,0 +1,25 @@
+/// For the tests of every package with a worker.
+namespace worker
+
+/// Lets the test's thread wait for the background tasks.
+shareable service WakeSignal { fn wait() }
+layer SemaphoreWake: Wake, WakeSignal {
+    let signals: std.sync.Semaphore = std.sync.Semaphore.new(0)
+    fn notify() { signals.release(1) }
+    fn wait() { let _ = signals.acquire_timeout(1, std.time.seconds(5)) }
+}
+/// For a test that looks by itself.
+pub layer Wake.Silent: Wake { fn notify() {} }
+/// For a test in virtual time: other tasks can come first at each turn, or not. The scheduler of such a test changes
+/// tasks only where one waits, so without this it never tries what happens between two turns. The same seed gives the
+/// same order.
+pub layer Wake.RandomDelays(seed: u64): Wake needs { std.tasks.Tasks } {
+    let turns: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn notify() {}
+    fn before_lock() {
+        let rng = std.rand.seeded(seed * 1000 + turns.fetch_add(1, .SeqCst))
+        let wait = rng.below(4)
+        // A cancelled task doesn't wait.
+        if wait > 0 { std.tasks.sleep(std.time.millis(wait.to_i64())) ?? () }
+    }
+}

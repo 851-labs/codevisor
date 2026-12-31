@@ -1,0 +1,308 @@
+/// Rows that open, close, move and grow together, whatever interrupts them.
+namespace ui.fold_tests
+
+const MS: u64 = 1_000_000u64
+const FINE: u64 = 250_000u64
+const SPRING: motion.Spring = motion.Spring { duration: 0.4, bounce: 0.0 }
+
+@derive(Copy)
+enum Msg { Show(u32, bool), Swap(u64, u64), Grow(u32, bool), All }
+
+struct App {
+    /// Rows in order, and whether each is in the list and grown.
+    order: Vec<u32>
+    on: Vec<bool>
+    grown: Vec<bool>
+}
+
+priv fn app(n: u32) -> App {
+    let a = App { order: [], on: [], grown: [] }
+    for i in 0u32..n { a.order.push(i); a.on.push(true); a.grown.push(false) }
+    a
+}
+
+priv fn moving() -> ui.Style { ui.Style { animate: true, transition: .Curve(SPRING) } }
+
+priv fn row(s: App, k: u32, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { fold: true, fade_enter: true, resize: .Height, lift: 0.3, bg: .Some(ui.Color.srgb(40u8, 40u8, 44u8, 1.0)), ..moving() })
+    let g = v.open_col_ix(k.to_u64(), ui.Box { style: st })
+    v.row("line", ui.Box { h: .Fixed(30.0) }, |mut v| { v.text("t", "Row", ui.StyleId.none()) })
+    if s.grown[k.to_u64()] {
+        let inner = v.style(ui.Style { fold: true, fade_enter: true, ..moving() })
+        v.col("more", ui.Box { style: inner, h: .Fixed(50.0) }, |mut v| { v.text("d", "Detail", ui.StyleId.none()) })
+    }
+    v.end(move g)
+}
+
+priv fn draw(s: App, mut v: ui.View<Msg>) {
+    let card = v.style(ui.Style { resize: .Height, ..moving() })
+    let foot = v.style(moving())
+    v.col("root", ui.Box { w: .Fixed(300.0), gap: 10.0 }, |mut v| {
+        v.col("card", ui.Box { style: card, gap: 4.0 }, |mut v| {
+            for k in s.order { if s.on[k.to_u64()] { row(s, k, mut v) } }
+        })
+        v.row("foot", ui.Box { style: foot, h: .Fixed(20.0) }, |mut v| { v.text("f", "Foot", ui.StyleId.none()) })
+    })
+}
+
+priv fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Show(k, yes) => { s.on[k.to_u64()] = yes }
+        .Swap(a, b) => { let x = s.order[a]; s.order[a] = s.order[b]; s.order[b] = x }
+        .All => { for g in mut s.grown { g = !g } }
+        .Grow(k, yes) => { s.grown[k.to_u64()] = yes }
+    }
+    cmds
+}
+
+/// Ends the test and shows the numbers.
+priv fn stop(why: str) { assert why == "" }
+
+struct Rig { w: ui.Scene<Msg>, sh: ui.Window, app: App, now: u64 }
+
+priv fn rig(n: u32) -> Rig {
+    let r = Rig { w: ui.Scene.open<Msg>(256u64, 400.0, 900.0), sh: ui.Window.headless(.Dark), app: app(n), now: 1000u64 * MS }
+    r.frame(0u64)
+    r
+}
+
+priv fn Rig.frame(mut r: Rig, later: u64) {
+    r.now += later
+    r.w.input_with(mut r.app, .Tick { now_ns: r.now }, draw, on)
+    let _ = r.w.step_with(r.app, mut r.sh, ui.OutlineText {}, draw)
+}
+
+priv fn Rig.send(mut r: Rig, msg: Msg) {
+    ui.dispatch_with(mut r.w, mut r.app, msg, draw, on)
+    r.frame(0u64)
+}
+
+priv fn row_id(k: u32) -> ui.Id { ui.key("root").child("card").index(k.to_u64()) }
+
+priv fn Rig.box(r: Rig, id: ui.Id) -> Option<ui.Rect> {
+    match r.w.slab.shown.find(id) { .Some(i) => .Some(r.w.slab.shown.presented[i]), .None => .None }
+}
+
+/// Every row on screen, leaving ones too, from the top: where it starts and ends.
+priv fn Rig.edges(r: Rig, n: u32) -> Vec<(f32, f32)> {
+    let out: Vec<(f32, f32)> = []
+    for k in 0u32..n {
+        let .Some(b) = r.box(row_id(k)) else { continue }
+        let at = out.len()
+        out.push((b.y, b.y + b.h))
+        while at > 0u64 && (out[at - 1u64].0 > b.y || (out[at - 1u64].0 == b.y && out[at - 1u64].1 > b.y + b.h)) {
+            out[at] = out[at - 1u64]
+            at -= 1u64
+        }
+        out[at] = (b.y, b.y + b.h)
+    }
+    out
+}
+
+/// Rows never cover each other and part by little more than the gap they
+/// are laid out with, where a row faded out before its space closed.
+priv fn Rig.assert_joined(r: Rig, n: u32) {
+    let e = r.edges(n)
+    for i in 1u64..e.len() {
+        let between = e[i].0 - e[i - 1u64].1
+        if !(between > -0.05 && between < 12.0) { stop("row ${i} of ${e.len()}: ${e[i - 1u64].0}..${e[i - 1u64].1} then ${e[i].0}..${e[i].1}") }
+    }
+    let .Some(card) = r.box(ui.key("root").child("card")) else { assert false; return }
+    let .Some(foot) = r.box(ui.key("root").child("foot")) else { assert false; return }
+    assert (foot.y - card.y - card.h - 10.0).abs() < 0.05
+    if e.len() > 0u64 {
+        let past = card.y + card.h - e[e.len() - 1u64].1
+        // Rows closing at the end each keep part of a gap; the card clips what passes it.
+        if past >= 4.05 || past <= -12.2 { stop("the card ends ${past} past its last row") }
+    }
+}
+
+/// Sends `msg` and checks that nothing on screen jumps or changes speed as it lands.
+priv fn Rig.send_smoothly(mut r: Rig, n: u32, msg: Msg) {
+    let before: Vec<Option<ui.Rect>> = []
+    let mid: Vec<Option<ui.Rect>> = []
+    for k in 0u32..n { before.push(r.box(row_id(k))) }
+    r.frame(FINE)
+    for k in 0u32..n { mid.push(r.box(row_id(k))) }
+    r.send(msg)
+    let now: Vec<Option<ui.Rect>> = []
+    for k in 0u32..n { now.push(r.box(row_id(k))) }
+    r.frame(FINE)
+    for k in 0u32..n {
+        let i = k.to_u64()
+        let (.Some(a), .Some(b), .Some(c), .Some(d)) = (before[i], mid[i], now[i], r.box(row_id(k))) else { continue }
+        if !((c.y - b.y).abs() < 0.01 && (c.h - b.h).abs() < 0.01) { stop("row ${k} jumped: ${b.y} ${b.h} to ${c.y} ${c.h}") }
+        let per_s: f32 = 4000.0
+        let turn = ((d.y - c.y) - (b.y - a.y)).abs() * per_s
+        let grow = ((d.h - c.h) - (b.h - a.h)).abs() * per_s
+        // Far rows start harder, and floats are coarser there.
+        if !(turn < 40.0 + b.y * 0.1 && grow < 40.0) { stop("row ${k} kicked: ${turn} ${grow}") }
+    }
+}
+
+test "a removed row closes between its neighbours and a new one opens there" {
+    let r = rig(5u32)
+    r.frame(700u64 * MS)
+    r.send_smoothly(5u32, .Show(2u32, false))
+    for _ in 0..8 { r.frame(16u64 * MS); r.assert_joined(5u32) }
+    let .Some(gone) = r.box(row_id(2u32)) else { assert false; return }
+    assert gone.h > 1.0 && gone.h < 29.0
+    r.send_smoothly(5u32, .Show(2u32, true))
+    for _ in 0..60 { r.frame(16u64 * MS); r.assert_joined(5u32) }
+    assert r.box(row_id(2u32)) is .Some(back) && back.h == 30.0 && back.y == 68.0
+    assert !r.w.wants_frame()
+}
+
+test "rows stay joined and smooth through any run of interruptions" {
+    for from in 1u64..9u64 { interrupt(from * 9301u64) }
+}
+
+priv fn interrupt(first: u64) {
+    let n = 7u32
+    let r = rig(n)
+    let seed = first
+    let moved: Vec<u64> = []
+    for _ in 0u32..n { moved.push(0u64) }
+    for step in 0u64..160u64 {
+        seed = std.hash.mix64(seed ^ step)
+        let k = (seed % n.to_u64()).to_u32()
+        let kind = (seed >> 16u64) % 5u64
+        let msg: Msg = if kind == 4u64 { .Grow(k, !r.app.grown[k.to_u64()]) } else { .Show(k, !r.app.on[k.to_u64()]) }
+        if msg is .Show(_, yes) {
+            // A closing row that comes back has to pass any row that opened below it since, as in
+            // a reorder. The rows here keep their order, so they stay joined.
+            let passes = false
+            for j in 0u64..n.to_u64() { if r.app.on[j] && moved[j] > moved[k.to_u64()] { passes = true } }
+            if yes && passes && r.box(row_id(k)) is .Some(_) { continue }
+            moved[k.to_u64()] = step + 1u64
+        }
+        r.send_smoothly(n, msg)
+        for _ in 0u64..(seed >> 24u64) % 9u64 {
+            r.frame(8u64 * MS)
+            r.assert_joined(n)
+        }
+    }
+    for _ in 0..80 { r.frame(16u64 * MS) }
+    r.assert_joined(n)
+    assert !r.w.wants_frame()
+    assert r.w.slab.shown.folds.len() == 0u64
+}
+
+test "every row can open at once" {
+    let n = 40u32
+    let r = rig(n)
+    r.frame(700u64 * MS)
+    for _ in 0..5 {
+        r.send_smoothly(n, .All)
+        for _ in 0..6 { r.frame(16u64 * MS); r.assert_joined(n) }
+    }
+}
+
+test "a swap crosses rows without a jump" {
+    let r = rig(4u32)
+    for _ in 0..6 {
+        r.send_smoothly(4u32, .Swap(0u64, 3u64))
+        r.frame(70u64 * MS)
+    }
+    for _ in 0..60 { r.frame(16u64 * MS) }
+    r.assert_joined(4u32)
+}
+
+test "with less motion rows land at once, and one that comes or goes fades" {
+    let r = rig(4u32)
+    r.w.prefer(.Reduced)
+    r.frame(700u64 * MS)
+    r.send(.Show(1u32, false))
+    r.frame(60u64 * MS)
+    let .Some(g) = r.w.slab.shown.find(row_id(1u32)) else { assert false; return }
+    assert r.w.slab.shown.alpha[g] > 0.1 && r.w.slab.shown.alpha[g] < 1.0 && r.w.slab.shown.presented[g].y == 34.0
+    assert r.box(row_id(2u32)) is .Some(up) && up.y == 34.0
+    r.frame(700u64 * MS)
+    assert r.box(row_id(1u32)) is .None
+    r.send(.Show(1u32, true))
+    let .Some(i) = r.w.slab.shown.find(row_id(1u32)) else { assert false; return }
+    assert r.w.slab.shown.presented[i].h == 30.0 && r.w.slab.shown.alpha[i] == 0.0
+    r.frame(60u64 * MS)
+    let .Some(j) = r.w.slab.shown.find(row_id(1u32)) else { assert false; return }
+    assert r.w.slab.shown.alpha[j] > 0.1 && r.w.slab.shown.alpha[j] < 1.0
+}
+
+test "moving text keeps its resting pixels and carries the exact distance" {
+    let r = rig(3u32)
+    r.frame(700u64 * MS)
+    r.send(.Show(0u32, false))
+    r.frame(60u64 * MS)
+    let .Some(i) = r.w.slab.shown.find(row_id(1u32).child("line").child("t")) else { assert false; return }
+    let rest = r.w.slab.shown.rest[i]
+    let at = r.w.slab.shown.presented[i]
+    assert at.y > rest[1u64] + 1.0
+    let found = false
+    for run in r.sh.core.fb.runs {
+        let box = std.simd.f32x4.to_array(run.rect)
+        let shift = std.simd.f32x2.to_array(run.shift)
+        if box[1u64] == rest[1u64] && (shift[1u64] - (at.y - rest[1u64])).abs() < 0.001 { found = true }
+    }
+    assert found
+}
+
+/// The rows in the air, by number.
+priv fn Rig.up(r: Rig, n: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for k in 0u32..n { if r.w.slab.shown.find(row_id(k)) is .Some(i) && r.w.slab.shown.is_raised(i) { out.push(k) } }
+    out
+}
+
+test "the fewest rows rise when rows change places, and they come down" {
+    let r = rig(6u32)
+    r.frame(600u64 * MS)
+    // 0 1 2 3 4 5 becomes 0 4 2 3 1 5. Two rows stay in order between the others, two jump.
+    r.send(.Swap(1u64, 4u64))
+    r.frame(60u64 * MS)
+    assert r.up(6u32) == [1u32, 4u32]
+    // Whatever stays down never overlaps.
+    let a = r.box(row_id(2u32)) ?? ui.Rect.zero()
+    let b = r.box(row_id(3u32)) ?? ui.Rect.zero()
+    assert a.y + a.h <= b.y + 0.05
+    r.frame(900u64 * MS)
+    assert r.up(6u32).len() == 0u64
+    r.frame(16u64 * MS)
+    assert !r.w.wants_frame()
+    // Growing moves rows without any jump.
+    r.send(.Grow(0u32, true))
+    r.frame(60u64 * MS)
+    assert r.up(6u32).len() == 0u64
+}
+
+test "a row in the air is drawn after everything else" {
+    let r = rig(4u32)
+    r.frame(600u64 * MS)
+    r.send(.Swap(0u64, 3u64))
+    r.frame(60u64 * MS)
+    let fb = ui.engine.FrameBuffers.new()
+    ui.engine.encode_gpu(r.w.slab.v.decl, r.w.slab.shown, .Dark, mut fb)
+    let low: u32 = 0u32
+    let high: u32 = 0u32
+    for q in fb.quads {
+        let band = (q.flags & ui.engine.QUAD_DRAW_BAND_MASK) >> ui.engine.QUAD_DRAW_BAND_SHIFT
+        if band >= 128u32 { high += 1u32 } else { low += 1u32 }
+    }
+    assert high == 2u32 && low > 0u32
+}
+
+test "a row that comes back after it faded out fades in again from nothing" {
+    let r = rig(4u32)
+    r.frame(700u64 * MS)
+    for wait in [40u64, 120u64, 300u64, 360u64] {
+        r.send(.Show(1u32, false))
+        r.frame(wait * MS)
+        let .Some(g) = r.w.slab.shown.find(row_id(1u32)) else { assert false; return }
+        let was = r.w.slab.shown.alpha[g]
+        r.send(.Show(1u32, true))
+        let .Some(i) = r.w.slab.shown.find(row_id(1u32)) else { assert false; return }
+        assert (r.w.slab.shown.alpha[i] - was).abs() < 0.02
+        r.assert_joined(4u32)
+        r.frame(900u64 * MS)
+        let .Some(j) = r.w.slab.shown.find(row_id(1u32)) else { assert false; return }
+        assert r.w.slab.shown.alpha[j] == 1.0
+    }
+}

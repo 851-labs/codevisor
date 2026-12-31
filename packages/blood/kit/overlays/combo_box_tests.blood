@@ -1,0 +1,97 @@
+/// That a combo box looks like the pop-up button beside it, and that a bare one stays bare.
+namespace kit.combo_box_tests
+
+priv enum Msg { Box(kit.ComboMsg), Ask }
+priv struct Page {
+    box: kit.ComboBox = kit.ComboBox.new(), use: kit.ControlState = kit.ControlState {}, dark: bool = false
+}
+
+priv fn list() -> kit.ComboMenu {
+    let main = kit.ComboOption { id: "a", title: "Main", symbol: .Tag }
+    kit.ComboMenu { selected: "a", options: [move main, kit.ComboOption { id: "b", title: "Release" }] }
+}
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(s.dark)
+        v.col("root", ui.Box { h: .Fill, pad: ui.Insets.all(20.0), gap: 20.0 }) { mut v =>
+            let look = kit.PopUpButton { symbol: .Tag, state: s.use }
+            kit.pop_up_button(mut v, "popup", "Pop-up", "Main", look, p, .Ask)
+            let look = kit.ComboButton { label: "Branch", state: s.use }
+            kit.combo_button(mut v, "faced", s.box, list(), look, p) { move m => .Box(move m) }
+            kit.pop_up_button(
+                mut v, "plain", "Plain", "Main", kit.PopUpButton { is_borderless: true, state: s.use }, p, .Ask
+            )
+            let look = kit.ComboButton { label: "Bare", is_borderless: true, state: s.use }
+            kit.combo_button(mut v, "bare", s.box, list(), look, p) { move m => .Box(move m) }
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        if msg is .Box(m) { let _ = s.box.on(m.clone(), list(), mut cmds) }
+    }
+}
+
+priv fn open(use: kit.ControlState, dark: bool = false) -> kit.testing.TestWindow<Page, Msg> {
+    kit.testing.TestWindow.open(400.0, 300.0, Page { use, dark }, kit.testing.FRAME_120HZ_NS)
+}
+priv fn at(name: str) -> ui.Id { ui.key("root").child(name) }
+
+/// The fills and borders of a button, each with its frame, its corner and its colors.
+priv fn face(d: kit.testing.TestWindow<Page, Msg>, name: str) -> Vec<str> {
+    let all = d.scene.slab.v.decl
+    let .Some(node) = all.find(at(name)) else { return ["$name is missing"] }
+    [
+        "${m.mark.at.w} ${m.mark.at.h} ${m.mark.radius} ${m.mark.fill.a} ${m.mark.fill.r} ${m.mark.border_w}"
+        for m in all.paints if m.node == node
+    ]
+}
+priv fn has_arrows(d: kit.testing.TestWindow<Page, Msg>, name: str) -> bool {
+    d.scene.slab.v.decl.find(at(name).child("chevrons")) is .Some(_)
+}
+
+test "A plain pop-up button has a circle under its arrows, and a ground under all of it with the pointer on it" {
+    for (pose, whole) in [(kit.PreviewState.None, false), (.Hovered, true), (.Pressed, true)] {
+        let d = open(kit.ControlState { preview: pose })
+        d.draw_frames(60)
+        let w = d.rect_of("Plain").w
+        assert w > 40.0 && face(d, "plain")[0].starts_with(if whole { "$w 24.0 " } else { "20.0 20.0 10.0 " })
+        assert has_arrows(d, "plain")
+    }
+}
+
+test "A combo box has the face, the size and the arrows of a pop-up button in every state" {
+    for dark in [false, true] {
+        for use in [
+            kit.ControlState {}, kit.ControlState {
+                is_enabled: false
+            }, kit.ControlState { preview: .Hovered }, kit.ControlState { preview: .Pressed }
+            kit.ControlState { preview: .Focused }, kit.ControlState { preview: .Inactive }
+        ] {
+            let d = open(use, dark)
+            d.draw_frames(60)
+            let like = face(d, "popup")
+            assert !like.is_empty() && face(d, "faced") == like
+            assert has_arrows(d, "popup") && has_arrows(d, "faced")
+        }
+    }
+}
+
+test "A combo box stays down while its menu is open" {
+    let d = open(kit.ControlState {})
+    let rest = face(d, "faced")
+    let r = d.scene.rect_of(at("faced")) ?? ui.Rect.zero()
+    d.click_at(r.x + 10.0, r.y + 10.0)
+    d.send_input(.Move { x: 390.0, y: 290.0 })
+    d.draw_frames(60)
+    assert d.page.box.is_open() && face(d, "faced") != rest
+}
+
+test "A bare combo box shows a fill only under the pointer, and no arrows" {
+    let d = open(kit.ControlState {})
+    assert face(d, "bare").is_empty() && !has_arrows(d, "bare")
+    let r = d.scene.rect_of(at("bare")) ?? ui.Rect.zero()
+    assert r.h == kit.COMBO_HEIGHT
+    d.send_input(.Move { x: r.x + 10.0, y: r.y + 10.0 })
+    d.draw_frames(5)
+    assert face(d, "bare").len() == 1
+}

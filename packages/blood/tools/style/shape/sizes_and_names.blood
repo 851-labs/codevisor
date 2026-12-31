@@ -1,0 +1,95 @@
+/// The rules `room` and `near`: how much is in one folder and one file, and names of a package below in
+/// full.
+namespace tools.style.shape
+
+priv const MAX_FILES_PER_FOLDER: u64 = 10
+priv const MAX_FILE_LINES: u64 = 400
+
+/// The folders with too many files side by side, and the files that are too long. Tests are counted apart. `package`
+/// says to which package a path belongs.
+pub fn check_sizes(sources: Map<str, str>, package: str -> str) -> Vec<tools.common.Violation> {
+    let out: Vec<tools.common.Violation> = []
+    let (beside, tests) = (Map.new<str, u64>(), Map.new<str, u64>())
+    for i in 0..sources.len() {
+        let path = sources.keys_view()[i]
+        let (folder, name) = split_path(path)
+        if is_test(name) { tests.insert(folder.clone(), (tests.get_cloned(folder) ?? 0) + 1) }
+        if is_test(name) || name == "package.blood" { continue }
+        beside.insert(folder.clone(), (beside.get_cloned(folder) ?? 0) + 1)
+        let lines = sources.values_view()[i].count("\n")
+        if lines > MAX_FILE_LINES {
+            out.push(tools.common.violation(package(path), "$path has $lines lines, more than $MAX_FILE_LINES"))
+        }
+    }
+    let folders = beside.keys()
+    folders.sort()
+    for folder in folders {
+        let (n, t) = (beside.get_cloned(folder) ?? 0, tests.get_cloned(folder) ?? 0)
+        if n > MAX_FILES_PER_FOLDER {
+            let says = "$folder has $n files side by side, more than $MAX_FILES_PER_FOLDER"
+            out.push(tools.common.violation(package("$folder/x"), says))
+        } else if split_path(folder).1 != "tests" && t > 3 && n + t > MAX_FILES_PER_FOLDER {
+            let says = "$folder has $t files of tests among the others: put them in tests/"
+            out.push(tools.common.violation(package("$folder/x"), says))
+        }
+    }
+    out
+}
+
+/// The namespace of a file, and where the line that says it ends.
+priv fn namespace_of(code: str, p: tools.regex.Regex) -> Option<(str, u64)> {
+    let m = p.find(code) ?? return .None
+    .Some((m.group(code, 1).to_owned(), m.end))
+}
+priv const NAMESPACE_PATTERN: str = r"(?m)^namespace ([\w.]+)"
+
+/// The near names of the packages below a namespace, sorted.
+priv fn packages_below(space: str, names: [str]) -> Vec<str> {
+    let out = [text_before(n[space.len() + 1..], ".") for n in names if n.starts_with("$space.")]
+    out.sort()
+    out.dedup()
+    out
+}
+/// Names of a package below that are written in full, once for each file. In tests a local value often has
+/// the short name.
+pub fn check_full_names(
+    sources: Map<str, str>, manifests: Map<str, str>, package: str -> str
+) -> Vec<tools.common.Violation> {
+    let names: Vec<str> = []
+    for i in 0..manifests.len() {
+        if in_app(manifests.keys_view()[i]) { names.push(package_name(manifests.values_view()[i])) }
+    }
+    let out: Vec<tools.common.Violation> = []
+    let p = tools.regex.Regex.new(NAMESPACE_PATTERN)
+    for i in 0..sources.len() {
+        let path = sources.keys_view()[i]
+        if !in_app(path) || is_test(path) { continue }
+        let code = sources.values_view()[i]
+        let (mine, end) = namespace_of(code, p) ?? continue
+        let near = packages_below(mine, names)
+        if near.is_empty() { continue }
+        let any = std.text.join(near, "|")
+        let far = tools.regex.Regex.new("${r"(?<![\w.])"}${tools.regex.escape(mine)}${r"\.("}$any${r")\.(?=\w)"}")
+        let rest = code[end..]
+        let m = far.find(rest) ?? continue
+        let line = tools.regex.line_number(code, end + m.start)
+        let full = rest[m.start..m.end - 1]
+        out.push(tools.common.violation(package(path), "$path:$line: `$full` is `${m.group(rest, 1)}` here"))
+    }
+    out
+}
+/// The code with the near names of packages written in full, for rules that look for full names.
+pub fn expand_names(sources: Map<str, str>, names: [str]) -> Map<str, str> {
+    let out = Map.new<str, str>()
+    let p = tools.regex.Regex.new(NAMESPACE_PATTERN)
+    for i in 0..sources.len() {
+        let code = sources.values_view()[i].clone()
+        if namespace_of(code, p) is .Some((mine, _)) {
+            for one in packages_below(mine, names) {
+                code = tools.regex.Regex.new("${r"(?<![\w.])"}$one${r"\.(?=[A-Za-z_])"}").replace(code, "$mine.$one.")
+            }
+        }
+        out.insert(sources.keys_view()[i].clone(), code)
+    }
+    out
+}

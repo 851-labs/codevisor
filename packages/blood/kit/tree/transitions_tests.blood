@@ -1,0 +1,407 @@
+/// Folders in the middle of opening and closing.
+namespace kit.tree
+
+/// `src` holds `lib`, `a.ts` and `b.ts`, which is what shows when it is open. `lib` nobody has read.
+priv fn quick(move o: Options = Options {}) -> kit.testing.TestWindow<Page, PageMsg> {
+    let d = project(move o)
+    d.frame_ns = kit.testing.FRAME_120HZ_NS
+    d
+}
+/// The top of a row as it is drawn, or nothing where it isn't.
+priv fn drawn(d: kit.testing.TestWindow<Page, PageMsg>, id: str) -> Option<ui.Rect> {
+    d.scene.rect_of(d.page.tree.rows.row_id(id.hash()))
+}
+priv fn y_of(d: kit.testing.TestWindow<Page, PageMsg>, id: str) -> f32 {
+    (drawn(d, id) ?? ui.Rect.new(0.0, -1.0, 0.0, 0.0)).y
+}
+priv fn press(mut d: kit.testing.TestWindow<Page, PageMsg>, x: f32, y: f32) {
+    d.send_input(.Move { x, y })
+    d.send_input(.Down { x, y })
+    d.send_input(.Up { x, y })
+}
+/// Presses a row and draws no more than what answers that.
+priv fn tap(mut d: kit.testing.TestWindow<Page, PageMsg>, id: str) { press(mut d, 80.0, y_of(d, id) + 12.0) }
+
+test "a folder pushes the rows below it down, shows what is in it bit by bit, and rests exactly" {
+    let d = quick()
+    let shut = y_of(d, "notes.txt")
+    tap(mut d, "src/")
+    // The rows are those of afterwards at once, and the first slice shows.
+    assert shown(d) == ["src", "lib", "a.ts", "b.ts", "notes.txt", "zoo.md"]
+    assert y_of(d, "notes.txt") > shut && y_of(d, "notes.txt") < shut + 10.0
+    let last = shut
+    let cuts: u64 = 0
+    while d.page.tree.rows.expansions().len() > 0 {
+        d.draw_frames(1)
+        let y = y_of(d, "notes.txt")
+        assert y >= last && y <= shut + 3.0 * ROW_HEIGHT
+        last = y
+        // What shows of the folder ends where the next row begins, and nothing moves with that edge.
+        let inside = [r for id in ["lib/", "a.ts", "b.ts"] if drawn(d, id) is .Some(r)]
+        assert !inside.is_empty() && inside[0].y == shut
+        assert (inside[inside.len() - 1].bottom() - y).abs() < 0.01
+        assert y_of(d, "zoo.md") == y + ROW_HEIGHT
+        if inside[inside.len() - 1].h < ROW_HEIGHT { cuts += 1 }
+    }
+    assert cuts > 5 && last == shut + 3.0 * ROW_HEIGHT
+    d.advance_ms(1200)
+    assert !d.scene.wants_frame()
+}
+
+test "what a folder holds stays until the rows below cover it, but nobody can press or hear it" {
+    let d = quick()
+    d.page.tree.set_open("src/", true)
+    d.redraw()
+    let open = y_of(d, "notes.txt")
+    tap(mut d, "src/")
+    assert shown(d) == ["src", "notes.txt", "zoo.md"] && !d.shows("a.ts") && d.page.tree.closing_rows.len() == 3
+    d.draw_frames(4)
+    let y = y_of(d, "notes.txt")
+    assert y < open && y > open - 3.0 * ROW_HEIGHT
+    // A press on what is left does nothing, and one on a row that moves is for that row.
+    let said = d.page.said.len()
+    press(mut d, 80.0, y_of(d, "src/") + ROW_HEIGHT + 4.0)
+    assert d.page.said.len() == said && d.page.tree.selected_ids() == ["src/"]
+    tap(mut d, "notes.txt")
+    assert d.page.said[said] == "open notes.txt" && d.page.tree.selected_ids() == ["notes.txt"]
+    d.advance_ms(500)
+    assert y_of(d, "notes.txt") == open - 3.0 * ROW_HEIGHT && d.page.tree.closing_rows.is_empty()
+}
+
+test "a folder turns around where it is, as fast as it was" {
+    let d = quick()
+    tap(mut d, "src/")
+    d.draw_frames(8)
+    let steps: Vec<f32> = [y_of(d, "notes.txt")]
+    d.draw_frames(1)
+    steps.push(y_of(d, "notes.txt"))
+    // By the keyboard, which is on the folder.
+    d.send_input(.Key { key: .Left, mods: ui.Mods {} })
+    for _ in 0..60 {
+        steps.push(y_of(d, "notes.txt"))
+        d.draw_frames(1)
+    }
+    // No frame moves it further than the spring did before, or back in one jump.
+    let most = steps[1] - steps[0]
+    assert most > 1.0
+    for i in 1..steps.len() { assert (steps[i] - steps[i - 1]).abs() <= most + 1.0 }
+    assert y_of(d, "notes.txt") == y_of(d, "src/") + ROW_HEIGHT
+    d.send_input(.Key { key: .Right, mods: ui.Mods {} })
+    d.draw_frames(5)
+    let mid = y_of(d, "notes.txt")
+    d.send_input(.Key { key: .Left, mods: ui.Mods {} })
+    d.send_input(.Key { key: .Right, mods: ui.Mods {} })
+    assert (y_of(d, "notes.txt") - mid).abs() < 12.0
+    d.advance_ms(500)
+    assert y_of(d, "notes.txt") == y_of(d, "src/") + 4.0 * ROW_HEIGHT
+}
+
+test "rows that come a moment after the click open then, also in a folder that is still opening" {
+    let d = quick()
+    tap(mut d, "src/")
+    d.draw_frames(6)
+    tap(mut d, "lib/")
+    assert d.page.said == ["load lib/"]
+    d.draw_frames(3)
+    let before = y_of(d, "notes.txt")
+    d.page.tree.set_children(.Some("lib/"), files(["x", "y"]), d.scene.now_ns)
+    d.redraw()
+    assert (y_of(d, "notes.txt") - before).abs() < 8.0 && d.page.tree.rows.expansions().len() == 2
+    let last = before
+    for _ in 0..60 {
+        d.draw_frames(1)
+        assert y_of(d, "notes.txt") >= last && y_of(d, "notes.txt") - last < 20.0
+        last = y_of(d, "notes.txt")
+    }
+    assert last == y_of(d, "src/") + 6.0 * ROW_HEIGHT
+    // Read again, it has no reason to move.
+    d.page.tree.set_children(.Some("lib/"), files(["x", "y", "z"]), d.scene.now_ns)
+    d.redraw()
+    assert y_of(d, "notes.txt") == last + ROW_HEIGHT
+}
+
+/// `src` with 40 files, and `lib` in it with as many.
+priv fn nested() -> kit.testing.TestWindow<Page, PageMsg> {
+    let d = quick()
+    let more: Vec<str> = ["l${10 + i}" for i in 0..40]
+    d.page.tree.set_children(.Some("lib/"), files(more))
+    let names: Vec<str> = ["lib/"]
+    for i in 0..40 { names.push("s${10 + i}") }
+    d.page.tree.set_children(.Some("src/"), files(names))
+    d.page.tree.set_open("src/", true)
+    d.page.tree.set_open("lib/", true)
+    d.redraw()
+    d.send_input(.Move { x: 80.0, y: 200.0 })
+    d
+}
+priv fn roll(mut d: kit.testing.TestWindow<Page, PageMsg>, dy: f32) {
+    d.send_input(.Wheel { x: 80.0, y: 200.0, dy, precise: true })
+    d.draw_frames(1)
+}
+
+test "a folder that stays at the top closes under itself, and opens again as it was" {
+    let d = nested()
+    roll(mut d, 400.0)
+    // `src` and `lib` stay, and the rest is what `lib` holds.
+    assert [k.row for k in d.page.tree.sticky_rows(d.scene.now_ns)] == [0, 1]
+    let row = "l35"
+    let was = y_of(d, row)
+    assert was > 60.0
+    press(mut d, left_of(1) + ARROW_WIDTH / 2.0, 36.0)
+    let first = y_of(d, "s10")
+    assert !d.page.tree.is_open("lib/") && y_of(d, "lib/") == ROW_HEIGHT && first > H - 2.0 * ROW_HEIGHT
+    // `src` has come down to its own place, at the very top.
+    assert y_of(d, "src/") == 0.0 && d.page.tree.sticky_rows(d.scene.now_ns).is_empty()
+    // Its picture is where the rows were.
+    assert d.page.tree.closing_rows.any({ g => g.name == row && g.y + 2.0 * ROW_HEIGHT == was })
+    let last = first
+    for _ in 0..8 {
+        d.draw_frames(1)
+        assert y_of(d, "lib/") == ROW_HEIGHT && y_of(d, "s10") <= last
+        last = y_of(d, "s10")
+    }
+    // Halfway back, the same rows are in the same place.
+    press(mut d, left_of(1) + ARROW_WIDTH / 2.0, 36.0)
+    let now = d.scene.now_ns
+    let at = d.page.tree.nodes.row_of(d.page.tree.nodes.find(row) ?? ROOT) ?? 0
+    // Its row may not show yet, and is where the folder ends until then.
+    assert d.page.tree.rows.top(at, now) <= was && at > 0
+    assert [k.row for k in d.page.tree.sticky_rows(now)] == [0, 1]
+    d.advance_ms(600)
+    assert y_of(d, row) == was
+    press(mut d, left_of(1) + ARROW_WIDTH / 2.0, 36.0)
+    d.advance_ms(600)
+    assert y_of(d, "lib/") == ROW_HEIGHT && y_of(d, "s10") == 2.0 * ROW_HEIGHT
+}
+
+test "a folder that opens or closes above what is in sight moves nothing there" {
+    let d = nested()
+    d.page.tree.options.has_sticky_folders = false
+    d.page.tree.set_open("lib/", false)
+    roll(mut d, 300.0)
+    let was = y_of(d, "s25")
+    for open in [true, false] {
+        d.page.tree.set_open("lib/", open, d.scene.now_ns)
+        for _ in 0..4 {
+            d.redraw()
+            d.draw_frames(1)
+            assert y_of(d, "s25") == was
+        }
+    }
+}
+
+test "a chain of folders in one row slides too when all folders close, and when something in it is selected" {
+    let d = quick(Options { compacts_folders: true })
+    d.page.tree.set_children(.Some("src/"), files(["lib/"]))
+    d.page.tree.set_children(.Some("lib/"), files(["l1", "l2", "l3"]))
+    d.redraw()
+    let shut = y_of(d, "notes.txt")
+    let open = shut + 3.0 * ROW_HEIGHT
+    // A press opens only the last folder of the chain, and what is selected opens all of them.
+    for selects in [false, true] {
+        if selects { let _ = d.page.tree.select("l1", d.scene.now_ns) } else {
+            d.page.tree.set_open("lib/", true, d.scene.now_ns)
+        }
+        d.redraw()
+        assert y_of(d, "notes.txt") < shut + 10.0
+        d.advance_ms(1000)
+        assert y_of(d, "notes.txt") == open
+        d.page.tree.collapse_all(d.scene.now_ns)
+        d.redraw()
+        assert y_of(d, "notes.txt") > open - 10.0
+        d.advance_ms(1000)
+        assert y_of(d, "notes.txt") == shut
+    }
+}
+test "a list that gets too short comes down with what closes" {
+    let d = nested()
+    roll(mut d, 5000.0)
+    d.advance_ms(1500)
+    d.page.tree.set_open("lib/", false, d.scene.now_ns)
+    d.advance_ms(600)
+    d.send_input(.Key { key: .End, mods: ui.Mods {} })
+    let y = y_of(d, "zoo.md")
+    d.page.tree.collapse_all(d.scene.now_ns)
+    d.redraw()
+    assert (y_of(d, "zoo.md") - y).abs() < 12.0
+    let last = y_of(d, "zoo.md")
+    for _ in 0..60 {
+        d.draw_frames(1)
+        assert y_of(d, "zoo.md") <= last && last - y_of(d, "zoo.md") < 40.0
+        last = y_of(d, "zoo.md")
+    }
+    assert y_of(d, "src/") == kit.SPACE_XS && last == kit.SPACE_XS + 2.0 * ROW_HEIGHT
+}
+
+/// One event of fingers on a trackpad.
+priv fn swipe(mut d: kit.testing.TestWindow<Page, PageMsg>, dy: f32, phase: ui.ScrollPhase) {
+    d.send_input(.Wheel { x: 80.0, y: 200.0, dy, precise: true, phase })
+    d.draw_frames(1)
+}
+test "a list that bounced at its end comes down with what closes too, without a jump when that is done" {
+    // Also while it still bounces, and long after.
+    for wait in [100u64, 2500] {
+        let d = nested()
+        let id = "zoo.md"
+        // The last folder, with all of it and what follows in sight.
+        d.page.tree.set_children(.None, [
+            Node.folder("src/", "src"), Node.folder("tail/", "tail"), Node.file(id, id)
+        ])
+        d.page.tree.set_children(.Some("tail/"), files(["t1", "t2", "t3", "t4", "t5", "t6", "t7"]))
+        d.page.tree.set_open("tail/", true)
+        d.redraw()
+        roll(mut d, 5000.0)
+        swipe(mut d, 0.0, .Began)
+        for _ in 0..4 { swipe(mut d, 20.0, .Changed) }
+        swipe(mut d, 0.0, .Ended)
+        d.advance_ms(wait)
+        let last = y_of(d, id)
+        assert last > 0.0
+        d.page.tree.set_open("tail/", false, d.scene.now_ns)
+        d.redraw()
+        for _ in 0..90 {
+            d.draw_frames(1)
+            let y = y_of(d, id)
+            // It stays at the end of the list, which is all that moves.
+            assert (last - y).abs() < 10.0
+            last = y
+        }
+        assert last == 300.0 - kit.SPACE_XS - ROW_HEIGHT
+    }
+}
+
+test "the wheel goes on while a folder opens, and the rest of it is there" {
+    let d = nested()
+    d.page.tree.set_open("src/", false)
+    d.redraw()
+    tap(mut d, "src/")
+    let before = d.page.tree.rows.top(0, d.scene.now_ns)
+    for _ in 0..12 {
+        roll(mut d, 20.0)
+        let top = d.page.tree.rows.top(0, d.scene.now_ns)
+        assert top <= before
+        before = top
+    }
+    d.advance_ms(500)
+    assert (d.page.tree.rows.top(0, d.scene.now_ns) - before).abs() < 1.0
+}
+
+test "a file that is held stays that is dragged while the folder under it opens" {
+    let d = quick()
+    let from = y_of(d, "notes.txt") + 12.0
+    let to = y_of(d, "src/") + 12.0
+    d.send_input(.Move { x: 80.0, y: from })
+    d.send_input(.Down { x: 80.0, y: from })
+    d.send_input(.Move { x: 80.0, y: from - 10.0 })
+    d.send_input(.Move { x: 80.0, y: to })
+    while d.page.tree.rows.expansions().is_empty() { d.draw_frames(1) }
+    d.draw_frames(5)
+    assert d.page.carry.is_dragging("notes.txt")
+    // It is dropped on the row that is under it right now.
+    d.send_input(.Move { x: 80.0, y: to + ROW_HEIGHT })
+    d.send_input(.Up { x: 80.0, y: to + ROW_HEIGHT })
+    d.draw_frames(2)
+    assert d.page.said == ["drop lib/"]
+}
+
+test "VoiceOver counts the rows as they will be" {
+    let d = quick()
+    let all: Vec<str> = ["f${1000 + i}" for i in 0..2000]
+    d.page.tree.set_children(.Some("src/"), files(all))
+    d.redraw()
+    tap(mut d, "src/")
+    d.draw_frames(3)
+    let said = d.scene.a11y.speak(d.page.tree.rows.row_id("notes.txt".hash()))
+    assert said.contains("2002 of 2003")
+}
+
+test "with less motion a folder is open at once" {
+    let d = quick()
+    d.scene.prefer(.Reduced)
+    d.redraw()
+    d.draw_frames(3)
+    let y = y_of(d, "src/")
+    tap(mut d, "src/")
+    assert y_of(d, "notes.txt") == y + 4.0 * ROW_HEIGHT && d.page.tree.rows.expansions().is_empty()
+    // Not a double click.
+    d.advance_ms(600)
+    tap(mut d, "src/")
+    assert y_of(d, "notes.txt") == y + ROW_HEIGHT && d.page.tree.closing_rows.is_empty()
+    d.advance_ms(1200)
+    assert !d.scene.wants_frame()
+}
+
+test "a frame of a folder that opens or closes costs what is in sight, however much it holds" {
+    let costs: Vec<u64> = []
+    for n in [100u64, 50_000] {
+        let d = quick()
+        d.page.tree.set_children(.Some("src/"), files(["f$i" for i in 0..n]))
+        d.redraw()
+        for _ in 0..2 {
+            tap(mut d, "src/")
+            let least: u64 = 0xFFFF_FFFF
+            for _ in 0..8 {
+                d.scene.invalidate()
+                let before = std.perf.heap_allocs()
+                d.draw_frames(1)
+                least = std.num.min(least, std.perf.heap_allocs() - before)
+                assert d.scene.node_count() < 1200
+            }
+            assert d.page.tree.rows.expansions().len() == 1 && d.page.tree.closing_rows.len() < 20
+            costs.push(least)
+            d.advance_ms(600)
+        }
+    }
+    assert costs[2] <= costs[0] + 40 && costs[3] <= costs[1] + 40
+}
+
+/// The middle of a row's symbol, below the top of the row.
+priv fn symbol_in(d: kit.testing.TestWindow<Page, PageMsg>, id: str) -> Option<f32> {
+    let row = d.page.tree.rows.row_id(id.hash())
+    let r = d.scene.rect_of(row)?
+    let whole = d.scene.rect_of(row.child("whole").child("at").child("symbol"))
+    let image = whole ?? d.scene.rect_of(row.child("symbol"))?
+    .Some(image.y + image.h / 2.0 - r.y)
+}
+test "the symbol of a row that shows in part stands where it will rest, beside the name" {
+    let d = quick()
+    let rest = symbol_in(d, "notes.txt") ?? 0.0
+    assert rest > 0.0
+    tap(mut d, "src/")
+    let parts: u64 = 0
+    while d.page.tree.rows.expansions().len() > 0 {
+        d.draw_frames(1)
+        for id in ["lib/", "a.ts", "b.ts"] {
+            let .Some(r) = drawn(d, id) else { continue }
+            assert symbol_in(d, id) is .Some(y) && (y - rest).abs() < 0.01
+            if r.h < ROW_HEIGHT { parts += 1 }
+        }
+    }
+    assert parts > 5
+}
+
+test "under bars a folder slides as it does elsewhere, only lower" {
+    let (plain, under) = (quick(), quick())
+    under.page.over = 52.0
+    under.redraw()
+    plain.draw_frames(3)
+    under.draw_frames(3)
+    tap(mut plain, "src/")
+    tap(mut under, "src/")
+    // Open, and then shut again before all of it shows.
+    for turn in 0..2 {
+        for _ in 0..6 {
+            plain.draw_frames(1)
+            under.draw_frames(1)
+            for id in ["src/", "lib/", "a.ts", "b.ts", "notes.txt", "zoo.md"] {
+                let (a, b) = (drawn(plain, id), drawn(under, id))
+                assert a.is_some() == b.is_some()
+                if a is .Some(a) && b is .Some(b) { assert (b.y - a.y - 52.0).abs() < 0.01 && (b.h - a.h).abs() < 0.01 }
+            }
+        }
+        if turn == 0 {
+            tap(mut plain, "src/")
+            tap(mut under, "src/")
+        }
+    }
+}

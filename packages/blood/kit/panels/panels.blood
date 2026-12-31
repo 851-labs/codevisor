@@ -1,0 +1,276 @@
+/// The panels of an editor's side bar. Each has a title that opens and closes it, the open ones share the height, and
+/// a title between two open ones can be dragged. For a title in a page that grows there is `kit.collapsible`.
+///
+/// ```blood
+/// let side = kit.panels.Side { label: "Files", panels: s.parts, w, h }
+/// kit.panels.draw(mut v, "side", s.panels, side, p, { move m => .Side(move m) }) { mut v, i, tall => … }
+/// // in `on`:
+/// if s.panels.on(move m, mut cmds) is .Some(e) { … e.panel … e.action … }
+/// ```
+namespace kit.panels
+
+pub struct Panel {
+    pub id: str
+    pub title: str
+    /// Quiet, after the title.
+    pub detail: str = ""
+    /// At the end of the title while it is open.
+    pub actions: Vec<Action> = []
+}
+pub struct Action { pub id: str, pub label: str, pub symbol: kit.Symbol }
+
+/// An action that was pressed.
+@derive(Eq) pub struct PanelAction { pub panel: str, pub action: str }
+
+/// Which panels are open, and how they share the height.
+pub struct Panels {
+    priv open: Vec<OpenPanel>
+    priv resize: Option<PanelResize> = .None
+}
+pub struct OpenPanel { priv id: str, priv share: f32 }
+/// The title under the pointer, and how the panels were when it was pressed.
+pub struct PanelResize {
+    priv i: u64, priv y: f32, priv ids: Vec<str>, priv body_heights: Vec<f32>, priv pair: (u64, u64)
+}
+
+/// `is_open` are the ids of those that are open from the start. They share the height.
+pub fn Panels.new(open: Vec<str>) -> Panels {
+    Panels { open: [OpenPanel { id: id.clone(), share: 0.0 } for id in open] }
+}
+/// Whether a panel is open, to work out what is in it only then.
+pub fn Panels.is_open(s: Panels, id: str) -> bool { s.open.any({ o => o.id == id }) }
+priv fn Panels.share(s: Panels, id: str) -> f32 {
+    match s.open.find_index({ o => o.id == id }) { .Some(i) => s.open[i].share, .None => 0.0 }
+}
+/// Opens or closes a panel for a command. Its title does it by itself.
+pub fn Panels.toggle(mut s: Panels, id: str) {
+    // The title under the pointer may go away with it, and then nobody hears the button go up.
+    s.resize = .None
+    if s.is_open(id) { s.open.retain({ o => o.id != id }) } else {
+        s.open.push(OpenPanel { id: id.clone(), share: 0.0 })
+    }
+}
+priv fn Panels.store_shares(mut s: Panels, ids: [str], bodies: [f32]) {
+    for i in 0..ids.len() {
+        let id = ids[i]
+        if s.open.find_index({ o => o.id == id }) is .Some(k) { s.open[k].share = bodies[i] }
+    }
+}
+
+pub enum PanelMsg {
+    Toggle(str)
+    MoveFocus(ui.Id)
+    Action(PanelAction)
+    StartResize(PanelResize)
+    /// The pointer is at this height in the window.
+    Drag(f32)
+    Drop
+    /// Moved with the keyboard.
+    ResizeBy { resize: PanelResize, by: f32 }
+}
+
+/// Opens, closes and resizes by itself. Gives an action that was pressed in a title.
+pub fn Panels.on<Msg>(mut s: Panels, move m: PanelMsg, mut cmds: ui.Cmds<Msg>) -> Option<PanelAction> {
+    match move m {
+        .Toggle(id) => s.toggle(id)
+        .MoveFocus(at) => cmds.focus(at)
+        .Action(e) => return .Some(move e)
+        .StartResize(h) => s.resize = .Some(move h)
+        .Drag(y) => {
+            let .Some(h) = s.resize else { return .None }
+            let (to, ids) = (resize_pair(h.body_heights, h.pair, y - h.y), h.ids.clone())
+            s.store_shares(ids, to)
+        }
+        .Drop => s.resize = .None
+        .ResizeBy { resize: hold, by } => s.store_shares(hold.ids, resize_pair(hold.body_heights, hold.pair, by))
+    }
+    .None
+}
+
+pub struct PanelGroup { pub label: view str, pub panels: view Vec<Panel>, pub w: f32, pub h: f32 }
+
+/// How tall the bodies are now, and where they are going.
+struct PanelLayout { heights: Vec<f32>, target_heights: Vec<f32>, is_open: Vec<bool>, bar: ui.Id }
+/// How tall body `i` is laid out: what it is going to have, so that nothing in it moves on the way.
+@budget(max_heap_allocs: 0)
+priv fn PanelLayout.height(l: PanelLayout, i: u64) -> f32 { std.num.max(l.heights[i], l.target_heights[i]) }
+
+/// `body` draws panel `i` in a box as wide as the side bar and as tall as its last argument.
+pub fn draw<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>, key: str, s: Panels, b: PanelGroup, p: kit.Palette, send: (move PanelMsg) -> Msg,
+    body: (mut ui.View<Msg>, u64, f32) -> ()
+) {
+    let bar = v.scope_id().child(key)
+    let all = v.open_stack(key, ui.Box { w: .Fixed(b.w), h: .Fixed(b.h), style: clips(mut v) })
+    let layout = layout(mut v, s, b, bar, p)
+    let col = v.open_col("panels", ui.Box { w: .Fixed(b.w), h: .Fixed(b.h) })
+    for i in 0..layout.heights.len() {
+        header(mut v, b, layout, i, p, send)
+        if layout.heights[i] > 0.0 {
+            let g = open_body(mut v, b, layout, i)
+            body(mut v, i, layout.height(i))
+            close_body(mut v, move g)
+        }
+    }
+    v.end(move col)
+    resize_handles(mut v, s, b, layout, p, send)
+    v.end(move all)
+    v.describe_role(.Group)
+    v.describe_name(b.label)
+}
+
+priv fn clips<Msg>(mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { clip_children: true }) }
+
+priv fn layout<Msg>(mut v: ui.View<Msg>, s: Panels, b: PanelGroup, bar: ui.Id, p: kit.Palette) -> PanelLayout {
+    let panels = b.panels.view_of()
+    let open = [s.is_open(x.id) for x in panels]
+    let to = body_heights(open, [s.share(x.id) for x in panels], b.h - HEADER_HEIGHT * panels.len().to_f32())
+    let token = p.motion().token()
+    let now: Vec<f32> = []
+    for i in 0..panels.len() {
+        // In a drag they are exactly where the pointer is.
+        let held: Option<f32> = if s.resize is .Some(_) { .Some(to[i]) } else { .None }
+        now.push(std.num.max(0.0, v.spring_held("body ${panels[i].id}", to[i], held, token, b.h)))
+    }
+    PanelLayout { heights: move now, target_heights: move to, is_open: move open, bar }
+}
+
+priv fn header_key(id: str) -> str { "head $id" }
+/// What has the keyboard in the title of panel `id`, for `cmds.focus`.
+priv fn header_id(side: ui.Id, id: str) -> ui.Id { kit.hit_id(side.child("panels").child(header_key(id))) }
+
+priv fn header<Msg: std.Clone>(
+    mut v: ui.View<Msg>, b: PanelGroup, layout: PanelLayout, i: u64, p: kit.Palette, send: (move PanelMsg) -> Msg
+) {
+    let one: view Panel = b.panels[i]
+    let open = layout.is_open[i]
+    let id = header_id(layout.bar, one.id)
+    let feel = kit.interaction(mut v, id, kit.ControlState {}, p)
+    let font = p.font_with_face(.Subheadline, ui.FACE_SEMIBOLD)
+    let look = v.style(ui.Style { focus_for: id })
+    let box = v.open_stack(header_key(one.id), ui.Box { w: .Fixed(b.w), h: .Fixed(HEADER_HEIGHT), style: look })
+    let fill = if feel.is_pressed { p.press } else if feel.is_hovered { p.hover } else { p.fill_weak }
+    kit.fill_rounded(mut v, ui.Rect.new(0.0, 0.0, b.w, HEADER_HEIGHT), 0.0, fill)
+    if i > 0 { kit.fill_rounded(mut v, ui.Rect.new(0.0, 0.0, b.w, 0.5), 0.0, p.separator) }
+    let turn = v.spring("turn", kit.bool_to_f32(open), p.motion().token())
+    // The buttons come and go with the turn of the arrow. The words leave them their room until they are gone.
+    let shows_actions = open || turn > 0.0
+    let actions = if shows_actions { one.actions.len().to_f32() * ACTION_SIZE } else { 0.0 }
+    let room = b.w - TITLE_X - kit.SPACE_S - actions
+    let title = kit.truncate(mut v, one.title, font, room, .Tail)
+    let wide = v.measure_text(title, font)
+    kit.paint_line(mut v, title, TITLE_X, room + 2.0, font, p.label)
+    let detail_offset = wide + 6.0
+    let left = room - detail_offset
+    if !one.detail.is_empty() && left > 24.0 {
+        let quiet = p.font(.Subheadline)
+        let detail = kit.truncate(mut v, one.detail, quiet, left, .Tail)
+        kit.paint_line(mut v, detail, TITLE_X + detail_offset, left + 2.0, quiet, p.secondary)
+    }
+    let turns = send(.Toggle(one.id.clone()))
+    kit.hit_area(mut v, one.title, kit.ControlState {}, turns.clone())
+    v.describe_role(.Disclosure)
+    v.describe(if open { ui.EXPANDED } else { ui.COLLAPSED }, one.detail)
+    v.on_key(if open { .Left } else { .Right }, ui.Mods {}, move turns)
+    if i > 0 { v.on_key(.Up, ui.Mods {}, send(.MoveFocus(header_id(layout.bar, b.panels[i - 1].id)))) }
+    if i + 1 < b.panels.len() {
+        v.on_key(.Down, ui.Mods {}, send(.MoveFocus(header_id(layout.bar, b.panels[i + 1].id))))
+    }
+    let arrow = kit.open_place_at(mut v, "arrow", kit.SPACE_XS, (HEADER_HEIGHT - 16.0) / 2.0)
+    kit.chevron(mut v, turn, 16.0, p.secondary)
+    v.end(move arrow)
+    if shows_actions { action_buttons(mut v, one, b.w - kit.SPACE_XS - actions, open, turn, p, send) }
+    v.end(move box)
+}
+priv const TITLE_X: f32 = 22.0
+priv const ACTION_SIZE: f32 = 22.0
+
+/// `shown` of them shows, from 0 to 1. While the panel closes they keep their look and do nothing more.
+priv fn action_buttons<Msg: std.Clone>(
+    mut v: ui.View<Msg>, one: Panel, x: f32, open: bool, shown: f32, p: kit.Palette, send: (move PanelMsg) -> Msg
+) {
+    let state = kit.ControlState { is_leaving: !open }
+    let fade = v.style(ui.Style { opacity: ui.clamp01(shown) })
+    for k in 0..one.actions.len() {
+        let a: view Action = one.actions[k]
+        let hold = kit.open_place_at(mut v, "at ${a.id}", x + ACTION_SIZE * k.to_f32(), (HEADER_HEIGHT - 20.0) / 2.0)
+        let look = kit.IconButton { role: .Ghost, side: 20.0, symbol_size: 11.0, radius: p.metrics.radii.small, state }
+        v.stack("fade", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style: fade }) { mut v =>
+            kit.icon_button(
+                mut v, "act", a.label, a.symbol, look, p,
+                send(.Action(PanelAction { panel: one.id.clone(), action: a.id.clone() }))
+            )
+        }
+        // On its way out it can't be read or reached any more.
+        if !open { v.decorative() }
+        v.end(move hold)
+    }
+}
+
+struct Body { clip: ui.Group, page: ui.Group }
+
+/// The body keeps the height it is going to have, and what doesn't show yet is cut off.
+priv fn open_body<Msg>(mut v: ui.View<Msg>, b: PanelGroup, layout: PanelLayout, i: u64) -> Body {
+    let clip = v.open_col(
+        "body ${b.panels[i].id}", ui.Box { w: .Fixed(b.w), h: .Fixed(layout.heights[i]), style: clips(mut v) }
+    )
+    // On its way out it can't be read or reached any more.
+    if !layout.is_open[i] { v.decorative() }
+    Body { clip: move clip, page: v.open_stack("page", ui.Box { w: .Fixed(b.w), h: .Fixed(layout.height(i)) }) }
+}
+priv fn close_body<Msg>(mut v: ui.View<Msg>, move g: Body) {
+    let Body { clip, page } = move g
+    v.end(move page)
+    v.end(move clip)
+}
+
+priv const RESIZE_HANDLE_HEIGHT: f32 = 6.0
+priv const KEY_RESIZE_STEP: f32 = 10.0
+
+/// Over the upper edge of each title that has an open panel over it and one under it.
+priv fn resize_handles<Msg>(
+    mut v: ui.View<Msg>, s: Panels, b: PanelGroup, layout: PanelLayout, p: kit.Palette, send: (move PanelMsg) -> Msg
+) {
+    let y: f32 = 0.0
+    for i in 0..layout.heights.len() {
+        if resized_pair(layout.is_open, i) is .Some(pair) { resize_handle(mut v, s, b, layout, i, pair, y, send) }
+        y += HEADER_HEIGHT + layout.heights[i]
+    }
+}
+
+priv fn resize_handle<Msg>(
+    mut v: ui.View<Msg>, s: Panels, b: PanelGroup, layout: PanelLayout, i: u64, pair: (u64, u64), y: f32,
+    send: (move PanelMsg) -> Msg
+) {
+    let name = "grip ${b.panels[i].id}"
+    let hold = kit.open_place_at(mut v, name, 0.0, y - RESIZE_HANDLE_HEIGHT / 2.0)
+    let id = v.scope_id().child("line")
+    v.rect(
+        "line", ui.Box { w: .Fixed(b.w), h: .Fixed(RESIZE_HANDLE_HEIGHT), style: v.style(ui.Style { focus_for: id }) }
+    )
+    v.describe_role(.Splitter)
+    v.describe_name("Resize ${b.panels[pair.0].title}")
+    v.describe_u64(0, std.f32.round(layout.target_heights[pair.0]).to_u64())
+    let held = match s.resize { .Some(h) => h.i == i, .None => false }
+    let ids = [x.id.clone() for x in b.panels.view_of()]
+    let to = layout.target_heights
+    v.on_input { move e =>
+        let at = e.rect.y + e.y
+        match e.kind {
+            .Down { button: .Left, .. } => {
+                let hold = PanelResize { i, y: at, ids: ids.clone(), body_heights: to.clone(), pair }
+                .Send(send(.StartResize(move hold)))
+            }
+            .Move => if held { .Send(send(.Drag(at))) } else { .Pass }
+            .Up { .. } | .Cancel => if held { .Send(send(.Drop)) } else { .Pass }
+            .Key { key, .. } => {
+                let by = match key { .Up => 0.0 - KEY_RESIZE_STEP, .Down => KEY_RESIZE_STEP, _ => return .Pass }
+                let hold = PanelResize { i, y: 0.0, ids: ids.clone(), body_heights: to.clone(), pair }
+                .Send(send(.ResizeBy { resize: move hold, by }))
+            }
+            _ => .Pass
+        }
+    }
+    v.keep_focus()
+    v.end(move hold)
+}

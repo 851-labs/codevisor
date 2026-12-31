@@ -1,0 +1,87 @@
+/// Keeping the reading position while a scroll view changes its size and what is in it reflows.
+namespace ui.engine
+
+/// `node` stands `below` points under the top of `view`, which is `w` by `h`.
+@derive(Copy, Eq) pub struct ScrollHold { view: ui.Id, node: ui.Id, below: f32, w: f32, h: f32 }
+
+/// After a layout that gave the view another size, scrolls it so that the held node is back in its
+/// place in the same frame. True when the scroll changed.
+@budget(max_heap_allocs: 0)
+fn keep_held<Msg>(mut w: ui.Scene<Msg>) -> bool {
+    let .Some(hold) = w.eph.scroll_hold else { return false }
+    let d = w.slab.v.decl
+    let .Some(view) = d.find(hold.view) else { return false }
+    let .Some(node) = d.find(hold.node) else { return false }
+    let i = view.to_u64()
+    let box = w.slab.laid.target[i]
+    if (box.w - hold.w).abs() < 0.01 && (box.h - hold.h).abs() < 0.01 { return false }
+    let range = laid_scroll_range(d, w.slab.laid, i, hold.view)
+    let to = clamp(w.slab.laid.target[node.to_u64()].y - box.y - hold.below, range.most)
+    w.eph.scroll_hold = .Some(ScrollHold { w: box.w, h: box.h, ..hold })
+    w.eph.scroll_set(hold.view, .Y, .Rest { at: to }, w.now_ns)
+}
+
+/// After a layout that gave a scroll view another size, scrolls it no farther than what `stays_in_sight` needs, if
+/// that showed before. `Shown` still has the last frame. True when a scroll changed.
+@budget(max_heap_allocs: 0)
+fn keep_in_sight<Msg>(mut w: ui.Scene<Msg>) -> bool {
+    let moved = false
+    for node in 0..w.slab.v.decl.len() {
+        if !w.slab.v.decl.styles[w.slab.v.decl.style[node].to_u64()].stays_in_sight { continue }
+        let .Some(i) = scroll_around(w.slab.v.decl, node) else { continue }
+        let id = w.slab.v.decl.id[i]
+        let .Some(old) = w.slab.shown.find(id) else { continue }
+        let (was, now) = (w.slab.shown.laid[old], w.slab.laid.target[i])
+        if (was.w - now.w).abs() < 0.01 && (was.h - now.h).abs() < 0.01 { continue }
+        let .Some(before) = w.slab.shown.find(w.slab.v.decl.id[node]) else { continue }
+        let r = w.slab.shown.laid[before]
+        let (x, y) = (w.eph.roll_of(id, .X), w.eph.roll_of(id, .Y))
+        let (left, top) = (r.x + r.w / 2.0 - x.target() - was.x, r.y + r.h / 2.0 - y.target() - was.y)
+        if left < 0.0 || left > was.w || top < 0.0 || top > was.h { continue }
+        let at = w.slab.laid.target[node]
+        let s = laid_scroll_range(w.slab.v.decl, w.slab.laid, i, id)
+        let pad = pad_of(w.slab.v.decl, i)
+        if s.most_x > 0.0 {
+            let (a, b) = (ui.nonneg_f32(pad.left), ui.nonneg_f32(pad.right))
+            let to = reveal_offset(x.target(), at.x - now.x, at.w, s.width, a, b, s.most_x)
+            if to != x.target() { moved = w.eph.scroll_set(id, .X, x.moved(to - x.target()), w.now_ns) || moved }
+        }
+        if s.most > 0.0 {
+            let (a, b) = (ui.nonneg_f32(pad.top), ui.nonneg_f32(pad.bottom))
+            let to = reveal_offset(y.target(), at.y - now.y, at.h, s.height, a, b, s.most)
+            if to != y.target() { moved = w.eph.scroll_set(id, .Y, y.moved(to - y.target()), w.now_ns) || moved }
+        }
+    }
+    moved
+}
+@budget(max_heap_allocs: 0)
+priv fn scroll_around(d: Decl, node: u64) -> Option<u64> {
+    loop (p: u32 = d.parent[node]) {
+        if p == ui.NO_NODE { return .None }
+        if d.kind[p.to_u64()] is .Scroll { return .Some(p.to_u64()) }
+        continue(d.parent[p.to_u64()])
+    }
+}
+/// The whole way `by` farther along, so that what is under way goes on.
+@budget(max_heap_allocs: 0)
+priv fn Roll.moved(r: Roll, by: f32) -> Roll {
+    match r {
+        .Glide { from, v, to, start_ns, dur_ns } => .Glide { from: from + by, v, to: to + by, start_ns, dur_ns }
+        _ => .Rest { at: r.target() + by }
+    }
+}
+
+namespace ui
+
+/// From now on `node`, which scrolls in `view`, stays where it is on the screen whenever `view`
+/// changes its size: when a pane beside it slides, or with the window. Call it after every frame with
+/// what the person is reading. It holds one view at a time, and nothing after `Scene.drop_scroll_hold`.
+@budget(max_heap_allocs: 0)
+pub fn Scene.hold_scroll<Msg>(mut w: ui.Scene<Msg>, view: ui.Id, node: ui.Id) {
+    let .Some(box) = w.rect_of(view) else { return }
+    let .Some(at) = w.rect_of(node) else { return }
+    w.eph.scroll_hold = .Some(ui.engine.ScrollHold { view, node, below: at.y - box.y, w: box.w, h: box.h })
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Scene.drop_scroll_hold<Msg>(mut w: ui.Scene<Msg>) { w.eph.scroll_hold = .None }

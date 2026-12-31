@@ -1,0 +1,770 @@
+/// What `--hud`, `--script`, `--shot` and `--bench` do after every turn of the window's loop.
+namespace dev_tools.tools
+
+const NS_PER_MS: u64 = 1000000
+/// The window gets this long to appear before a script starts.
+priv const WARM_UP_NS: u64 = 400 * NS_PER_MS
+priv const MAX_SETTLE_NS: u64 = 3000 * NS_PER_MS
+/// The same for somebody who asked for nothing but rest.
+priv const MAX_WAIT_NS: u64 = 10_000 * NS_PER_MS
+/// An app that was told to stop may finish what it does for this long.
+priv const MAX_STOP_NS: u64 = 3000 * NS_PER_MS
+/// A bench's script stops here, whatever it waits for. With the rest around it a bench stays under 20 s.
+priv const MAX_BENCH_MS: u64 = 14000
+/// How often the HUD draws itself while frames arrive.
+priv const HUD_INTERVAL_NS: u64 = 200 * NS_PER_MS
+/// Where pictures go when nobody says.
+priv const SCREENSHOT_FOLDER: str = "build/shots"
+/// How long the bench watches an idle window.
+priv const IDLE_NS: u64 = 1500 * NS_PER_MS
+/// Long sleeps are fine: every event and every frame of a motion wakes the loop.
+priv const SLEEP_MS: u64 = 1000
+
+pub struct DevTools {
+    /// Where `./b hot` puts newer images, the number of the next one, and whether it is there.
+    pub hot_folder: str = ""
+    pub next_image: u64 = 1
+    pub should_reload: bool = false
+
+    /// `--session`: where the app keeps what is open. Empty without it.
+    pub session_file: str = ""
+
+    /// `--slow`: everything takes four times as long. `slowed_ns` is when the app's clock was last held back.
+    pub is_slow: bool = false
+    priv slowed_ns: u64 = 0
+    /// `--calm`: Reduce Motion for this window alone.
+    pub has_reduced_motion: bool = false
+
+    /// Which of `kit.THEMES` the app has, `--theme` for the first.
+    pub theme: u64 = 0
+
+    pub is_hud_on: bool = false
+    priv log: dev_tools.hud.FrameLog = dev_tools.hud.FrameLog.new(0, 0)
+    priv hud_drawn: u64 = 0
+    priv hud_seq: u64 = 0
+
+    /// A script is running.
+    priv is_running: bool = false
+    /// `--pictures`: what a picture shows is compared instead of saved. `picture_part` is the node it shows.
+    pub pictures: dev_tools.pictures.PictureCheck = dev_tools.pictures.PictureCheck.none()
+    priv picture_part: ui.Id = ui.Id.none()
+    pub steps: Vec<dev_tools.script.Step> = []
+    /// Where pictures go, from `--out`. Empty until somebody says.
+    pub folder: str = ""
+    priv next_step: u64 = 0
+    priv start_ns: u64 = 0
+    priv pointer: Option<(f32, f32)> = .None
+    priv last_change_ns: u64 = 0
+    priv settle_start_ns: u64 = 0
+    /// The window beside the main one, for the steps that name it. The owner calls `run_side_window` before every
+    /// `run_after_turn`.
+    pub side_window: Option<SideWindow> = .None
+
+    /// The page being measured, or empty.
+    pub bench: str = ""
+    priv idle_start_ns: u64 = 0
+    priv idle_seq: u64 = 0
+    priv idle_turns: u64 = 0
+    priv is_settled: bool = true
+    /// When the script began, how long it took and whether it had to stop early.
+    priv script_start_ns: u64 = 0
+    priv ran_ns: u64 = 0
+    priv was_cut_short: bool = false
+    /// When the first frame was there, in nanoseconds since 1970: whoever started the app has that clock too.
+    priv first_frame_ns: i64 = 0
+    priv parts: Vec<dev_tools.report.Part> = []
+
+    /// `--headless`.
+    pub headless: dev_tools.headless.Headless = dev_tools.headless.Headless.off()
+    /// The app waits for something outside, such as a file, so it isn't at rest. Its owner says so before every
+    /// `run_after_turn`.
+    pub is_waiting: bool = false
+    /// `--listen`: the app's name for others.
+    pub drive_name: str = ""
+    /// The request that the app works on, and what went wrong or is worth knowing about it.
+    priv drive_request: Option<dev_tools.drive.Request> = .None
+    priv errors: Vec<str> = []
+    priv notes: Vec<str> = []
+    priv numbers: dev_tools.tree.ControlNumbers
+    /// The trees of the windows, until all of them have had their turn.
+    priv trees: Vec<str> = []
+    /// The answer to a menu or dialog of the other window.
+    priv side_answer: Option<(u32, Vec<str>)> = .None
+    /// What `./b drive film` records.
+    priv film: dev_tools.film.Film = .Off
+    /// When the app was told to stop.
+    priv stop_requested_ns: u64 = 0
+}
+pub fn DevTools.new() -> DevTools { DevTools { numbers: dev_tools.tree.ControlNumbers.new() } }
+
+/// A second window as a script sees it: its host, whether it moves, what macOS would show over it, and where the
+/// control is that the next step wants in it, or why there is none.
+pub struct SideWindow {
+    priv host: u64
+    priv is_moving: bool
+    priv native: Option<ui.Native>
+    priv target: Option<Result<ui.Rect, str>>
+}
+
+/// Takes part in the turn of a window beside the main one. The first of them is the one that scripts know.
+pub fn DevTools.run_side_window<Msg>(mut k: DevTools, sh: ui.Window, mut w: ui.Scene<Msg>) needs { ui.WindowHost } {
+    let host = sh.host_handle()
+    if k.headless.is_on {
+        w.keep_natives()
+        k.headless.request_side_frame(host, w)
+        if k.drive_request is .Some(.Tree(form)) { k.describe("beside", w, form) }
+    }
+    if k.side_window is .Some(_) { return }
+    if move std.mem.replace(mut k.side_answer, .None) is .Some((choice, paths)) {
+        w.answer_native(host, choice, move paths)
+    }
+    let at: Option<Result<ui.Rect, str>> = .None
+    if k.is_running && k.next_step < k.steps.len() && k.steps[
+        k.next_step
+    ].is_side_window && k.steps[k.next_step].action is .PressLabel {
+        label, ..
+    } {
+        at = .Some(k.locate(w, label))
+    }
+    k.side_window = .Some(SideWindow { host, is_moving: w.wants_frame_now(), native: w.native(), target: move at })
+}
+
+/// Where `press` finds what somebody calls `label`.
+priv fn DevTools.locate<Msg>(mut k: DevTools, w: ui.Scene<Msg>, label: str) -> Result<ui.Rect, str> {
+    let all = w.outline()
+    let f = match move dev_tools.tree.find_control(all, k.numbers, label) {
+        .Ok(f) => move f
+        .Err(why) => return .Err(move why)
+    }
+    let same = if label.starts_with("#") { [] } else { dev_tools.tree.same_name_ids(all, f) }
+    let those = if same.is_empty() { "" } else {
+        "; the others are ${std.text.join(["#${k.numbers.of(id)}" for id in same], " ")}"
+    }
+    let who = if same.is_empty() { "\"${f.name}\"" } else { "#${k.numbers.of(f.id)}, the first \"${f.name}\"" }
+    // A script says where it presses, whatever is there.
+    if k.drive_request is .None { return .Ok(f.place) }
+    if f.has(ui.DISABLED) { return .Err("$who is disabled$those") }
+    if dev_tools.tree.is_out_of_sight(all, f, w.vp().w, w.vp().h) {
+        return .Err("$who is out of sight, so scroll to it first, as with move and wheel$those")
+    }
+    if !same.is_empty() { k.notes.push("pressed $who$those") }
+    .Ok(f.place)
+}
+
+pub fn DevTools.toggle_hud(mut k: DevTools) {
+    k.is_hud_on = !k.is_hud_on
+    k.hud_drawn = 0
+    k.hud_seq = 0
+    if k.bench.is_empty() { k.log = dev_tools.hud.FrameLog.new(0, 0) }
+}
+
+/// Checks the steps and runs them from the next turn on. Gives what is wrong with them, if anything is.
+pub fn DevTools.start_script(mut k: DevTools) -> Option<str> {
+    let n = k.steps.len()
+    if n == 0 { return .Some("the script has no steps") }
+    if !k.bench.is_empty() {
+        if k.steps[n - 1].at_ms > MAX_BENCH_MS {
+            return .Some("a bench may take ${MAX_BENCH_MS / 1000} seconds at most")
+        }
+    } else if k.steps[n - 1].action != dev_tools.script.Action.Quit {
+        k.steps.push(dev_tools.script.Step { at_ms: k.steps[n - 1].at_ms + 500, action: .Quit })
+    }
+    k.is_running = true
+    .None
+}
+
+/// Takes one picture when the window rests, for a program that changes what it shows between them.
+/// `is_picture_done` says when the next one can be asked for. In a picture check it shows `part` alone.
+pub fn DevTools.take_picture(mut k: DevTools, name: str, part: ui.Id = ui.Id.none()) needs { ui.ProbeHost } {
+    k.picture_part = part
+    k.steps = [
+        dev_tools.script.Step { at_ms: 0, action: .Settle }
+        dev_tools.script.Step { at_ms: 0, action: .Screenshot { name: name.clone() } }
+    ]
+    k.next_step = 0
+    k.settle_start_ns = 0
+    k.last_change_ns = 0
+    if k.start_ns != 0 { k.start_ns = ui.ProbeHost.clock() }
+    k.is_running = true
+}
+/// Makes a window without a screen this large, from the next turn on.
+pub fn resize_window(sh: ui.Window, size: ui.Size) needs { ui.WindowHost } {
+    let host = sh.host_handle()
+    ui.WindowHost.set_logical_size(host, size.w.to_u32(), size.h.to_u32())
+    post(host, ui.engine.EV_RESIZE, 0, (size.w * 16.0).to_i32(), (size.h * 16.0).to_i32())
+}
+pub fn DevTools.is_picture_done(k: DevTools) -> bool { k.next_step >= k.steps.len() }
+
+/// The palette for this window in its theme, with less motion for `--calm`.
+pub fn DevTools.palette(k: DevTools, look: ui.Look) -> kit.Palette {
+    let p = kit.THEMES[k.theme].palette(look)
+    if k.has_reduced_motion { p.reduce_motion = true }
+    p
+}
+
+/// Slow motion hides three quarters of the time that passes from the app, so that every spring and timer
+/// slows down by itself.
+priv fn DevTools.slow_clock<Msg>(mut k: DevTools, mut w: ui.Scene<Msg>) needs { ui.ProbeHost } {
+    if k.has_reduced_motion { w.prefer(.Reduced) }
+    if !k.is_slow { return }
+    let now = ui.ProbeHost.clock()
+    if k.slowed_ns != 0 { ui.ProbeHost.hide_time((now - k.slowed_ns) / 4 * 3) }
+    k.slowed_ns = now
+}
+
+/// The content of a gallery's window, with the frame HUD over it. Control-Command-P sends `toggle`.
+@inline
+pub fn DevTools.frame<Msg: std.Clone>(
+    k: DevTools, move toggle: Msg, mut v: ui.View<Msg>, content: (mut ui.View<Msg>) -> ()
+) {
+    v.key(.Char { ch: 'p' }, ui.Mods { cmd: true, ctrl: true }, move toggle)
+    v.stack("window", ui.Box { h: .Fill }) { mut v =>
+        content(mut v)
+        if k.is_hud_on { dev_tools.hud.overlay(k.log, mut v) }
+    }
+}
+
+/// Writes to the terminal. A reader that went away, like `head`, doesn't stop the app.
+pub fn print(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(text) ?? () }
+priv fn print_error(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
+/// A step that couldn't be done. Who asked for it hears of it, and otherwise the terminal does.
+priv fn DevTools.report_error(mut k: DevTools, reason: str) needs { std.sys.Stdio } {
+    if k.drive_request is .None {
+        print_error("replay: $reason")
+    } else if !k.errors.contains(reason) { k.errors.push(reason.clone()) }
+}
+
+/// Whether nothing has moved for a moment. Gives up after a while: some pages never rest.
+priv fn is_settled(mut k: DevTools, now: u64) -> bool {
+    if k.settle_start_ns == 0 { k.settle_start_ns = now }
+    k.is_settled = now - k.last_change_ns > 80 * NS_PER_MS && now - k.settle_start_ns > 80 * NS_PER_MS
+    if k.pictures.is_on { return k.pictures.is_capture_due() }
+    k.is_settled || now - k.settle_start_ns > (
+        if k.drive_request is .Some(.Wait) { MAX_WAIT_NS } else { MAX_SETTLE_NS }
+    )
+}
+
+/// Hides the time since `from` from the app, because a picture took it.
+priv fn DevTools.hide_capture_time(mut k: DevTools, from: u64) needs { ui.ProbeHost } {
+    let took = ui.ProbeHost.clock() - from
+    ui.ProbeHost.hide_time(took)
+    k.start_ns += took
+    k.slowed_ns += took
+    k.last_change_ns += took
+    k.log.interrupt(ui.ProbeHost.count())
+}
+/// The file for a picture called `name`, which can also be a whole path.
+priv fn DevTools.file_of(k: DevTools, name: str) -> str {
+    let file = if name.ends_with(".png") { name.clone() } else { "$name.png" }
+    if name.starts_with("/") { return file }
+    let folder: view str = if k.folder.is_empty() { SCREENSHOT_FOLDER } else { k.folder }
+    "$folder/$file"
+}
+/// Saves the last frame of a window without a screen.
+priv fn capture_headless(mut k: DevTools, host: u64, name: str, dark: bool)
+    needs { ui.WindowHost, ui.ProbeHost, std.sys.Fs, std.sys.Stdio } {
+    let from = ui.ProbeHost.clock()
+    let path = k.file_of(name)
+    let p = dev_tools.pictures.read_window(host, .None, dark)
+    let made = try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        std.sys.Fs.write(path, dev_tools.png.encode(p, dev_tools.png.FAST_COMPRESSION))?
+    }
+    if p.pixels.is_empty() || made is .Err(_) { k.report_error("can't save a picture as $path") }
+    k.hide_capture_time(from)
+}
+
+/// Saves the window as the screen shows it. The app's clock stands still.
+priv fn capture_window(mut k: DevTools, host: u64, name: str)
+    needs { ui.ProbeHost, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let from = ui.ProbeHost.clock()
+    // The frame that was just presented needs a moment to reach the screen.
+    std.sys.Clock.sleep(std.time.millis(34))
+    let path = k.file_of(name)
+    let folder = std.path.parent(path) ?? "."
+    if (try std.sys.Fs.make_dir_all(folder)) is .Err(_) { print_error("replay: could not make the folder $folder") }
+    let c = std.sys.command("/usr/sbin/screencapture")
+    c.args = ["-x", "-o", "-l", "${ui.ProbeHost.window_number(host)}", path.clone()]
+    // macOS updates a window that others cover only when somebody looks at it. The first capture gets
+    // the frame before and makes it catch up, the second one gets this frame.
+    for _ in 0..2 {
+        let ran: Option<std.sys.Output> = try std.sys.Process.run(c)
+        if !(ran is .Some(out) && out.status is .Code { code: 0 }) { print_error("replay: could not capture $path") }
+    }
+    k.hide_capture_time(from)
+}
+
+/// Whether a menu or a dialog that macOS would show is in the way of a step. Then it is told, or left out when it is
+/// only the end of the press that opened it.
+priv fn DevTools.is_blocked(mut k: DevTools, act: dev_tools.script.Action, native: Option<ui.Native>) -> bool
+    needs { std.sys.Stdio } {
+    let begins = match act {
+        .Event { kind, .. } => !(kind == ui.engine.EV_MOVE || kind == ui.engine.EV_UP)
+        .PressLabel { down, .. } => down
+        .PickMenuItem { .. } | .ChooseFile {
+            ..
+        } | .Settle | .Screenshot { .. } | .Mark { .. } | .ResizeWindow { .. } | .Quit => return false
+    }
+    if native is .None { return false }
+    if begins { k.report_error("a menu or a dialog is open: see the tree, and answer it with pick or choose") }
+    true
+}
+/// Whether what is open takes this answer.
+priv fn DevTools.can_answer(mut k: DevTools, native: Option<ui.Native>, choice: u32, path: str) -> bool
+    needs { std.sys.Fs, std.sys.Stdio } {
+    let why = match native {
+        .None => "no menu or dialog is open"
+        .Some(n) => if path.is_empty() {
+            if dev_tools.tree.can_pick(n, choice) { return true }
+            "there is no $choice to pick, see the tree"
+        } else if n is .Files { save, .. } {
+            if !path.starts_with("/") { "a file dialog needs the whole path" }
+            else if !save && !(std.sys.Fs.exists(path) ?? {
+                k.report_error("nobody can look at $path")
+                return false
+            }) {
+                "there is no $path"
+            }
+            else { return true }
+        } else if n is .Photos { .. } {
+            if !path.starts_with("/") { "the photo picker needs the whole path of an image" } else { return true }
+        } else { "what is open is no file dialog" }
+    }
+    k.report_error(why)
+    false
+}
+
+priv fn post(host: u64, kind: u32, mods: u32, a: i32, b: i32) needs { ui.WindowHost } {
+    let _ = ui.WindowHost.post_event(host, kind.to_u64(), mods.to_u64(), a.to_i64(), b.to_i64())
+}
+
+/// Sends every event that is due. Gives how many milliseconds the next one is away.
+priv fn run_due_steps<Msg>(mut k: DevTools, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> u64
+    needs { ui.WindowHost, ui.ProbeHost, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let posted = false
+    while k.next_step < k.steps.len() {
+        let now = ui.ProbeHost.clock()
+        let due = k.start_ns + k.steps[k.next_step].at_ms * NS_PER_MS
+        if now < due { return if posted { 0 } else { (due - now) / NS_PER_MS } }
+        let side = k.steps[k.next_step].is_side_window
+        // A window that an earlier step opened comes with the next turn.
+        if side && posted { return 0 }
+        if side && k.side_window is .None {
+            k.report_error("there is no window beside the main one")
+            k.next_step += 1
+            continue
+        }
+        let host = if side && k.side_window is .Some(o) { o.host } else { sh.host_handle() }
+        let act = k.steps[k.next_step].action
+        let native: Option<ui.Native> = if side && k.side_window is .Some(o) { o.native.clone() } else { w.native() }
+        // What an earlier step opened, and what is open, come with the next turn.
+        if k.headless.is_on && posted && act is .PickMenuItem { .. } | .ChooseFile { .. } { return 0 }
+        if k.is_blocked(act, native) {
+            k.next_step += 1
+            continue
+        }
+        match act {
+            .Event { kind, mods, a, b } => {
+                if kind == ui.engine.EV_TEXT && !side && k.headless.is_on && w.focused().is_none() {
+                    k.report_error("nothing has the keyboard, so nobody hears the text")
+                }
+                post(host, kind, mods, a, b)
+                posted = true
+            }
+            .PressLabel { label, down } => {
+                if down {
+                    // What earlier events change must be on screen before a name is looked up.
+                    if posted { return 0 }
+                    let place: Result<ui.Rect, str> = if !side {
+                        k.locate(w, label)
+                    } else if k.side_window is .Some(o) && o.target is .Some(at) {
+                        at.clone()
+                    } else {
+                        // The other window has yet to look for it.
+                        return 0
+                    }
+                    k.pointer = .None
+                    match move place {
+                        .Ok(r) => k.pointer = .Some((r.x + r.w / 2.0, r.y + r.h / 2.0))
+                        .Err(why) => k.report_error(why)
+                    }
+                }
+                if k.pointer is .Some(at) {
+                    let (x, y) = ((at.0 * 16.0).to_i32(), (at.1 * 16.0).to_i32())
+                    if down { post(host, ui.engine.EV_MOVE, 0, x, y) }
+                    post(host, if down { ui.engine.EV_DOWN } else { ui.engine.EV_UP }, 0, x, y)
+                    posted = true
+                }
+            }
+            .PickMenuItem { item } if k.headless.is_on => {
+                if k.can_answer(native, item, "") {
+                    if side { k.side_answer = .Some((item, [])) } else { w.answer_native(host, item, []) }
+                    posted = true
+                }
+            }
+            .ChooseFile { path } => {
+                if !k.headless.is_on {
+                    k.report_error("only an app without a window takes choose")
+                } else if k.can_answer(native, 0, path) {
+                    if side {
+                        k.side_answer = .Some((1, [path.clone()]))
+                    } else { w.answer_native(host, 1, [path.clone()]) }
+                    posted = true
+                }
+            }
+            .PickMenuItem { item } => {
+                let _ = ui.WindowHost.pick_menu_item(host, item.to_u64())
+                posted = true
+            }
+            .Settle => {
+                if posted { return 0 }
+                if !is_settled(mut k, now) { return 20 }
+                let n = k.parts.len()
+                if n > 0 && !k.is_settled { k.parts[n - 1].is_settled = false }
+                k.start_ns += now - k.settle_start_ns
+                k.settle_start_ns = 0
+            }
+            .Screenshot { name } => {
+                if posted { return 0 }
+                let file = name.clone()
+                if k.pictures.is_on {
+                    k.pictures.check_picture(sh, w.rect_of(k.picture_part), file, w.slab.v.look.dark)
+                } else if k.headless.is_on {
+                    capture_headless(mut k, host, file, w.slab.v.look.dark)
+                } else { capture_window(mut k, host, file) }
+            }
+            .Mark { name } => {
+                if posted { return 0 }
+                let ran = ui.ProbeHost.instructions()
+                k.parts.push(dev_tools.report.Part {
+                    name: name.clone(), from: ui.ProbeHost.count(), began: now, rested: now
+                    ran_before: ran, ran
+                })
+            }
+            .ResizeWindow { w, h } => {
+                ui.WindowHost.set_logical_size(host, w, h)
+                // A window has a least size, and AppKit keeps it on its screen.
+                let is = ui.ProbeHost.content_size(host)
+                let (is_w, is_h) = if k.headless.is_on { (w, h) } else {
+                    ((is >> 32).to_u32(), (is & 0xFFFF_FFFF).to_u32())
+                }
+                if (is_w, is_h) != (w, h) {
+                    print_error("replay: the window can't be $w by $h here, so it is $is_w by $is_h")
+                }
+                post(host, ui.engine.EV_RESIZE, 0, is_w.to_i32() * 16, is_h.to_i32() * 16)
+                posted = true
+            }
+            .Quit => {
+                let _ = sh.post_event(ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
+                posted = true
+            }
+        }
+        k.next_step += 1
+    }
+    if posted { 0 } else { SLEEP_MS }
+}
+
+priv fn read_receipts(mut k: DevTools) needs { ui.ProbeHost } {
+    let got = std.buf.filled<ui.FrameReceipt>(32, ui.FrameReceipt.empty())
+    loop {
+        let n = {
+            let into: [ui.FrameReceipt] = std.buf.slice_mut<ui.FrameReceipt>(mut got, 0, 32)
+            ui.ProbeHost.read(mut into)
+        }
+        for i in 0..n { k.log.add_receipt(got.get(i)) }
+        if n < 32 { return }
+    }
+}
+
+/// After the script: waits until the page rests, watches it do nothing, prints the report and quits.
+priv fn measure_idle(mut k: DevTools, sh: ui.Window) -> u64 needs { ui.WindowHost, ui.ProbeHost, std.sys.Stdio } {
+    let now = ui.ProbeHost.clock()
+    if k.idle_start_ns == 0 {
+        if k.ran_ns == 0 { k.ran_ns = now - k.script_start_ns }
+        if !is_settled(mut k, now) { return 20 }
+        k.idle_start_ns = now
+        k.idle_seq = ui.ProbeHost.count()
+        k.idle_turns = 0
+        return (IDLE_NS / NS_PER_MS)
+    }
+    k.idle_turns += 1
+    if now - k.idle_start_ns < IDLE_NS { return (IDLE_NS - (now - k.idle_start_ns)) / NS_PER_MS + 1 }
+    let idle = dev_tools.report.IdleStats {
+        ms: IDLE_NS / NS_PER_MS, frames: ui.ProbeHost.count() - k.idle_seq, wakeups: k.idle_turns
+        is_settled: k.is_settled
+    }
+    let json = dev_tools.report.json(
+        dev_tools.report.BenchRun {
+            page: k.bench, refresh_hz: k.refresh_hz(sh), duration_ns: k.ran_ns, was_cut_short: k.was_cut_short
+            headless: k.headless.is_on, first_frame_ns: k.first_frame_ns, parts: k.parts.clone()
+        }
+        k.log, idle
+    )
+    print(json)
+    let _ = sh.post_event(ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
+    k.bench = ""
+    0
+}
+
+priv fn DevTools.refresh_hz(k: DevTools, sh: ui.Window) -> u64 needs { ui.ProbeHost } {
+    if k.headless.is_on { dev_tools.headless.REFRESH_HZ } else { ui.ProbeHost.refresh_hz(sh.host_handle()) }
+}
+
+/// Whether pictures may come after their frame. A bench measures the app and not the wait for them, unless it also
+/// takes pictures of the window: those have to be complete.
+fn DevTools.can_skip_waiting(k: DevTools) -> bool {
+    !k.bench.is_empty() && !k.steps.any({ s => s.action is .Screenshot { .. } })
+}
+
+/// Prepares an app without a window, before that window opens. It copies and pastes on a clipboard of its own, and
+/// listens in a folder of `temp_folder` if it has a name. Gives what is wrong, if anything is.
+pub fn DevTools.open_headless(k: DevTools, temporary: str) -> Option<str>
+    needs { ui.PrivateBoard, ui.ProbeHost, dev_tools.drive.Socket } {
+    if !k.headless.is_on { return .None }
+    if k.can_skip_waiting() { ui.ProbeHost.late_pictures(1) }
+    // A kind that nothing pastes, so the clipboard is empty.
+    let _ = ui.PrivateBoard.put(b"dev.codevisor.nothing", [], 0)
+    if k.drive_name.is_empty() { .None } else { dev_tools.drive.listen(k.drive_name, temporary) }
+}
+/// Gives back what `open_headless` took, if it took anything.
+pub fn close_headless() needs { ui.PrivateBoard, dev_tools.drive.Socket } {
+    let _ = ui.PrivateBoard.put([], [], 0)
+    dev_tools.drive.Socket.close()
+}
+
+/// Adds the tree of one window to the answer.
+priv fn DevTools.describe<Msg>(mut k: DevTools, name: str, w: ui.Scene<Msg>, form: dev_tools.drive.TreeForm) {
+    let all = w.outline()
+    let waits = if w.native() is .Some(n) { dev_tools.tree.dialog_text(n) } else { "" }
+    let (wide, high) = (w.vp().w.to_u64(), w.vp().h.to_u64())
+    let moving = w.wants_frame_now() || k.is_waiting
+    k.trees.push(if form is .Json {
+        let head = "\"window\": \"$name\", \"size\": [$wide, $high], \"moving\": $moving"
+        let elements = dev_tools.tree.json(all, mut k.numbers)
+        "{$head, \"waiting\": ${std.json.encode<str>(waits)}, \"elements\": $elements}"
+    } else {
+        "window $name ${wide}x$high${if moving {
+            ", still moving"
+        } else { "" }}\n$waits${dev_tools.tree.text(all, mut k.numbers, form is .Full)}"
+    })
+}
+
+/// Begins a film, or says why it can't.
+priv fn DevTools.start_film(mut k: DevTools, path: str, host: u64, dark: bool)
+    needs { ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket, std.sys.Clock } {
+    if k.film.is_on() { return dev_tools.drive.send_error("a film is running already") }
+    match try dev_tools.film.start(path, host, dark) {
+        .Ok(r) => {
+            k.film = .On(move r)
+            dev_tools.drive.send_text("")
+        }
+        .Err(e) => dev_tools.drive.send_error(e.message())
+    }
+}
+/// Ends the film, if there is one, and writes its sheet beside it. The app goes on where the film ended.
+priv fn DevTools.finish_film(mut k: DevTools) -> Result<str, str>
+    needs { ui.ProbeHost, dev_tools.film.Encoder, std.sys.Fs } {
+    let .On(r) = move std.mem.replace(mut k.film, .Off) else { return .Err("no film is running") }
+    let from = ui.ProbeHost.clock()
+    let path = r.path.clone()
+    let film = try { move r.finish()? }
+    k.hide_capture_time(from)
+    match move film {
+        .Err(e) => .Err(e.message())
+        .Ok(film) => {
+            let sheet = "${path[..path.len() - ".mp4".len()]}.png"
+            let file = dev_tools.png.encode(film.sheet, dev_tools.png.FAST_COMPRESSION)
+            if (try std.sys.Fs.write(sheet, file)) is .Err(e) { return .Err("can't write the sheet to $sheet: ${e.kind}") }
+            .Ok(film.says)
+        }
+    }
+}
+
+/// Answers the request that is done, and starts on the next one.
+priv fn DevTools.answer_requests<Msg>(mut k: DevTools, mut sh: ui.Window, w: ui.Scene<Msg>)
+    needs {
+        ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket, std.sys.Process, std.sys.Clock
+        std.sys.Fs, std.sys.Stdio
+    } {
+    let now = ui.ProbeHost.clock()
+    if k.stop_requested_ns != 0 {
+        if now - k.stop_requested_ns < MAX_STOP_NS { return }
+        print_error("drive: the app wanted an answer before it stops, so it ended without one")
+        dev_tools.drive.Socket.close()
+        std.sys.Process.exit(0)
+    }
+    if k.drive_request is .Some(job) {
+        if job is .Tree(form) {
+            if form is .Json { dev_tools.drive.send_text("", ", \"windows\": [${std.text.join(k.trees, ", ")}]") }
+            else { dev_tools.drive.send_text(std.text.join(k.trees, "\n")) }
+        } else if job is .Cut(_) {
+            if k.film is .On(r) && !r.is_over() { return }
+            match k.finish_film() {
+                .Ok(says) => dev_tools.drive.send_text(says), .Err(why) => dev_tools.drive.send_error(why)
+            }
+        } else {
+            if !k.is_picture_done() { return }
+            k.is_running = false
+            if !k.errors.is_empty() { dev_tools.drive.send_error(std.text.join(k.errors, "; ")) }
+            else if job is .Wait && !k.is_settled {
+                dev_tools.drive.send_error("still busy after ${MAX_WAIT_NS / NS_PER_MS / 1000} s")
+            }
+            else {
+                if !k.is_settled { k.notes.push("still moving after ${MAX_SETTLE_NS / NS_PER_MS / 1000} s") }
+                dev_tools.drive.send_text(std.text.join(k.notes, "\n"))
+            }
+        }
+        k.drive_request = .None
+    }
+    let .Some(asked) = dev_tools.drive.next_request() else { return }
+    let asked = match move asked {
+        .Ok(asked) => move asked
+        .Err(why) => { dev_tools.drive.send_error(why); return }
+    }
+    let steps: Vec<dev_tools.script.Step> = []
+    match asked {
+        .Wait => {}
+        .Tree(form) => {
+            k.trees.clear()
+            k.describe("main", w, form)
+            k.drive_request = .Some(move asked)
+            return
+        }
+        .Run(line) => {
+            let .Some(all) = dev_tools.script.parse_line(line) else {
+                dev_tools.drive.send_error("\"$line\" makes no sense, see packages/blood/dev_tools/script.blood")
+                return
+            }
+            steps = move all
+        }
+        .Screenshot(path) => {
+            steps.push(dev_tools.script.Step { at_ms: 0, action: .Settle })
+            steps.push(dev_tools.script.Step { at_ms: 0, action: .Screenshot { name: path.clone() } })
+        }
+        .Film(path) => return k.start_film(path, sh.host_handle(), w.slab.v.look.dark)
+        .Cut(seconds) => {
+            if move std.mem.replace(mut k.film, .Off) is .On(r) {
+                let r = move r
+                r.end_after(seconds)
+                k.film = .On(move r)
+            }
+            k.drive_request = .Some(move asked)
+            return
+        }
+        .Stop => {
+            // A film that nobody cut is whole, too. Without one there is nothing to say.
+            if k.film.is_on() && k.finish_film() is .Err(why) { print_error("drive: $why") }
+        }
+    }
+    if asked is .Stop || steps.any({ s => s.action is .Quit }) {
+        dev_tools.drive.send_text("")
+        k.stop_requested_ns = now
+        let _ = sh.post_event(ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
+        return
+    }
+    // What the last step does is done once everything rests again.
+    if !(asked is .Screenshot(_)) {
+        let end = if steps.is_empty() { 0 } else { steps[steps.len() - 1].at_ms }
+        steps.push(dev_tools.script.Step { at_ms: end, action: .Settle })
+    }
+    k.steps = move steps
+    k.next_step = 0
+    k.start_ns = now
+    k.settle_start_ns = 0
+    k.last_change_ns = 0
+    k.errors.clear()
+    k.notes.clear()
+    k.is_running = true
+    k.drive_request = .Some(move asked)
+}
+
+/// Runs after every turn. Gives whether to time the next one, and how long it may sleep.
+pub fn run_after_turn<Msg>(mut k: DevTools, mut sh: ui.Window, mut w: ui.Scene<Msg>, t: ui.Turn) -> (bool, u64)
+    needs {
+        ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket, std.sys.Process, std.sys.Clock
+        std.sys.Fs, std.sys.Stdio
+    } {
+    if !k.headless.is_on { return run_tools(mut k, mut sh, mut w, t) }
+    w.keep_natives()
+    k.answer_requests(mut sh, w)
+    let (timed, wait) = run_tools(mut k, mut sh, mut w, t)
+    if move std.mem.replace(mut k.film, .Off) is .On(r) {
+        let r = move r
+        r.run_turn(sh.host_handle(), w.slab.v.look.dark)
+        k.film = .On(move r)
+        return (true, 0)
+    }
+    let answers = k.drive_request is .Some(.Tree(_)) || k.drive_request is .Some(_) && k.is_picture_done()
+    let moves = k.side_window is .Some(o) && o.is_moving
+    k.headless.sleep(sh.host_handle(), w, if answers { 0 } else { wait }, moves, k.is_waiting)
+    (timed, 0)
+}
+
+priv fn run_tools<Msg>(mut k: DevTools, mut sh: ui.Window, mut w: ui.Scene<Msg>, t: ui.Turn) -> (bool, u64)
+    needs { ui.WindowHost, ui.ProbeHost, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let sleep = SLEEP_MS
+    w.set_dress(kit.THEMES[k.theme].engine_colors())
+    k.slow_clock(mut w)
+    if !k.hot_folder.is_empty() {
+        sleep = 50
+        // It is looked for again in the next turn.
+        if !k.should_reload && (std.sys.Fs.exists("${k.hot_folder}/${k.next_image}.dylib") ?? false) {
+            k.should_reload = true
+            let _ = sh.post_event(ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
+        }
+    }
+    if k.pictures.is_on {
+        k.pictures.advance_clock(sh)
+        sleep = 0
+    }
+    if !k.is_hud_on && !k.is_running { return (false, sleep) }
+    let now = ui.ProbeHost.clock()
+    if t.seq != 0 || t.moving || w.wants_frame_now() || k.is_waiting || k.side_window is .Some(o) && o.is_moving {
+        k.last_change_ns = now
+        let n = k.parts.len()
+        if n > 0 {
+            k.parts[n - 1].rested = now
+            k.parts[n - 1].ran = ui.ProbeHost.instructions()
+        }
+    }
+    if k.log.max_samples == 0 && k.log.samples.is_empty() {
+        k.log.refresh_ms = 1000.0 / k.refresh_hz(sh).to_f64()
+        if k.bench.is_empty() { k.log.max_samples = dev_tools.hud.HUD_FRAMES }
+    }
+    k.log.add_turn(t)
+    read_receipts(mut k)
+    let wait = sleep
+    if k.is_hud_on {
+        let seen = if k.log.samples.is_empty() { 0 } else { k.log.samples[k.log.samples.len() - 1].seq }
+        if seen != k.hud_seq && now - k.hud_drawn >= HUD_INTERVAL_NS {
+            k.hud_seq = seen
+            k.hud_drawn = now
+            k.log.skip_frame(ui.ProbeHost.count() + 1)
+            w.invalidate()
+            wait = 0
+        } else if seen != k.hud_seq || t.seq != 0 {
+            wait = HUD_INTERVAL_NS / NS_PER_MS
+        }
+    }
+    if k.is_running {
+        if k.start_ns == 0 {
+            k.start_ns = now + WARM_UP_NS
+            k.script_start_ns = k.start_ns
+            k.first_frame_ns = std.sys.Clock.wall().ns
+        }
+        if !k.bench.is_empty() && k.next_step < k.steps.len() && now > k.script_start_ns + MAX_BENCH_MS * NS_PER_MS {
+            k.next_step = k.steps.len()
+            k.settle_start_ns = 0
+            k.was_cut_short = true
+        }
+        let next = if k.next_step < k.steps.len() {
+            run_due_steps(mut k, mut sh, mut w)
+        } else if !k.bench.is_empty() {
+            measure_idle(mut k, sh)
+        } else {
+            SLEEP_MS
+        }
+        if next < wait { wait = next }
+    }
+    (true, wait)
+}

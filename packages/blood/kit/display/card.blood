@@ -1,0 +1,115 @@
+/// Cards: a surface for what belongs together. A quieter panel with a title over it is `group`.
+namespace kit
+
+/// `Raised` lies over the page with a shadow, `Outlined` is only its edge, and `Filled` is the panel of a form.
+@derive(Copy, Eq) pub enum CardStyle { Raised, Outlined, Filled }
+
+pub struct Card {
+    pub style: CardStyle = .Raised
+    /// The room it takes, and how what is in it is laid out. Without a `pad` it keeps `SPACE_L` all around.
+    pub box: ui.Box = ui.Box { gap: SPACE_S }
+    /// One of several, and the one that was picked. It has an edge in the accent.
+    pub is_selected: bool = false
+    pub state: ControlState = ControlState {}
+}
+
+/// The edge of the card that was picked.
+priv const SELECTED_BORDER_WIDTH: f32 = 2.0
+/// In light mode only: on dark, what is closer is lighter.
+priv const CARD_SHADOW: f32 = 0.1
+
+@budget(max_heap_allocs: 0)
+priv fn Card.style(c: Card, f: Interaction, press: f32, p: Palette) -> ui.Style {
+    let hover: f32 = if f.is_hovered { 0.03 } else { 0.0 }
+    let veil = hover + 0.05 * press
+    let fill = match c.style {
+        .Raised => ui.Color.over_srgb(elevated_fill(p, p.content_background), p.ink(1.0), veil)
+        .Outlined => p.ink(veil)
+        .Filled => p.ink(0.031 + veil)
+    }
+    let edge: Option<ui.Color> = if c.is_selected { .Some(p.accent) }
+    else if c.style is .Filled { .None } else { .Some(p.separator) }
+    let lifts = c.style is .Raised && !p.dark
+    ui.Style {
+        bg: .Some(fill), border: edge
+        border_w: if c.is_selected { SELECTED_BORDER_WIDTH } else if edge is .None { 0.0 } else { 1.0 }
+        shadow_alpha: if lifts { p.shadow(CARD_SHADOW) } else { 0.0 }, shadow_blur: if lifts { 6.0 } else { 0.0 }
+        shadow_dy: if lifts { 1.0 } else { 0.0 }, ..group_box(p)
+    }
+}
+
+priv fn Card.inner(c: Card) -> ui.Box {
+    ui.Box {
+        w: if c.box.w is .Hug { .Hug } else { .Fill }, h: if c.box.h is .Hug { .Hug } else { .Fill }
+        gap: c.box.gap, align: c.box.align, justify: c.box.justify
+        pad: if c.box.pad.specified { c.box.pad } else { ui.Insets.all(SPACE_L) }
+    }
+}
+
+/// A card that only holds things, as a column. Give `body` controls or text.
+@inline
+pub fn card<Msg>(mut v: ui.View<Msg>, key: str, c: Card, p: Palette, body: (mut ui.View<Msg>) -> ()) {
+    let still = Interaction {
+        is_hovered: false, is_pressed: false, is_held: false, has_focus_ring: false, is_window_active: true
+    }
+    let look = v.style(c.style(still, 0.0, p))
+    let g = v.open_col(key, ui.Box { style: look, pad: c.inner().pad, ..c.box })
+    body(mut v)
+    v.end(move g)
+}
+
+/// A card that is one large button. `label` is all that VoiceOver says of it, so it has to say what `body` shows:
+/// `CardHeader.label` does for a header, which then leaves `is_accessible` off. Controls in `body` still get their own
+/// clicks.
+@inline
+pub fn card_button<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, c: Card, p: Palette, move msg: Msg, body: (mut ui.View<Msg>) -> ()
+) {
+    let id = hit_id(v.scope_id().child(key))
+    let f = interaction(mut v, id, c.state, p)
+    let press = ui.clamp01(v.spring("$key press", bool_to_f32(f.is_pressed), p.scaled_motion(PRESS)))
+    let look = ui.Style { focus_for: id, opacity: if c.state.is_enabled { 1.0 } else { 0.5 }, ..c.style(f, press, p) }
+    let g = v.open_stack(key, ui.Box { style: v.style(look), pad: ui.Insets.zero(), ..c.box })
+    hit_area(mut v, label, c.state, move msg)
+    if c.is_selected { v.describe(ui.SELECTED, "") }
+    let inner = v.open_col("in", c.inner())
+    body(mut v)
+    v.end(move inner)
+    v.end(move g)
+}
+
+/// What a card says first: a symbol in the accent, a title and a quieter line. Leave out what it doesn't have.
+pub struct CardHeader {
+    pub symbol: Symbol = .None
+    pub title: str = ""
+    pub detail: str = ""
+    /// Off in a `card_button`, whose own label says it.
+    pub is_accessible: bool = true
+}
+
+/// The text of the header for the `label` of a `card_button`.
+pub fn CardHeader.label(h: CardHeader) -> str {
+    if h.detail.is_empty() { h.title.clone() } else { "${h.title}, ${h.detail}" }
+}
+
+/// The first thing in a card, so that all cards begin alike.
+pub fn card_header<Msg>(mut v: ui.View<Msg>, key: str, h: CardHeader, p: Palette) {
+    v.row(key, ui.Box { gap: SPACE_S, align: .Center }) { mut v =>
+        if !h.symbol.is_none() {
+            v.system_symbol("symbol", h.symbol.name(), 24.0, 17.0, ui.SYMBOL_MEDIUM, .Color { color: p.accent })
+            v.decorative()
+        }
+        v.col("words", ui.Box { gap: SPACE_XXS }) { mut v =>
+            if !h.title.is_empty() {
+                let look = ui.Style { font: p.font_with_face(.Body, ui.FACE_SEMIBOLD), color: .Some(p.label) }
+                v.text_box("title", h.title, .Fill, .Hug, v.style(look))
+                v.describe_heading(3)
+            }
+            if !h.detail.is_empty() {
+                let look = ui.Style { font: p.font(.Subheadline), color: .Some(p.secondary) }
+                v.text_box("detail", h.detail, .Fill, .Hug, v.style(look))
+            }
+        }
+    }
+    if !h.is_accessible { v.decorative() }
+}

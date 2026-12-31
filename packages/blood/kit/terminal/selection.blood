@@ -1,0 +1,63 @@
+/// What is selected in lines of cells. A log and a terminal share it.
+namespace kit.terminal
+
+@derive(Copy, Eq, Show) enum Unit { Char, Word, Line }
+
+/// Where the pointer is: over cell `col`, and nearest to the left edge of cell `edge`.
+@derive(Copy, Eq, Show) pub struct PointerCell { priv line: u64, priv col: u64, priv edge: u64 }
+
+/// A press takes `from..to`, which is one place, a word or a line. A drag moves `head` and leaves those two alone,
+/// so it always keeps all of what was pressed, whichever way it goes.
+@derive(Copy, Eq) struct Selection {
+    from: terminal.Place, to: terminal.Place, head: terminal.Place, unit: Unit = .Char
+}
+
+/// A press with `clicks` on a line that reads `strip`.
+pub fn Selection.start(spot: PointerCell, clicks: u32, strip: terminal.StyledLine) -> Selection {
+    let unit: Unit = if clicks >= 3 { .Line } else if clicks == 2 { .Word } else { .Char }
+    let (from, to) = unit_at(spot, unit, strip)
+    Selection { from, to, head: to, unit }
+}
+
+priv fn unit_at(spot: PointerCell, unit: Unit, strip: terminal.StyledLine) -> (terminal.Place, terminal.Place) {
+    let at: terminal.ColRange = match unit {
+        .Char => {
+            // Never between the halves of a wide letter.
+            let letter = strip.letter_at(spot.edge)
+            let col = if spot.edge > letter.from { letter.to } else { spot.edge }
+            terminal.ColRange { from: col, to: col }
+        }
+        .Word => strip.word_at(spot.col)
+        .Line => terminal.ColRange { from: 0, to: strip.cols }
+    }
+    (terminal.Place { line: spot.line, col: at.from }, terminal.Place { line: spot.line, col: at.to })
+}
+
+/// Moves its end to the pointer, over a line that reads `strip`.
+fn Selection.extend_to(mut s: Selection, spot: PointerCell, strip: terminal.StyledLine) {
+    let (from, to) = unit_at(spot, s.unit, strip)
+    s.head = if from.before(s.from) { from } else { to }
+}
+
+/// Where it starts and ends, in reading order.
+fn Selection.ordered(s: Selection) -> (terminal.Place, terminal.Place) {
+    if s.head.before(s.from) { (s.head, s.to) } else if s.to.before(s.head) { (s.from, s.head) } else { (s.from, s.to) }
+}
+pub fn Selection.is_empty(s: Selection) -> bool {
+    let (a, b) = s.ordered()
+    a == b
+}
+fn Selection.contains(s: Selection, spot: PointerCell) -> bool {
+    let (a, b) = s.ordered()
+    let at = terminal.Place { line: spot.line, col: spot.col }
+    a != b && !at.before(a) && at.before(b)
+}
+/// The cells of line `line` in it. The end of a line counts as a cell when the selection goes on in the next.
+fn Selection.on_line(s: Selection, line: u64, cols: u64) -> terminal.ColRange {
+    let (a, b) = s.ordered()
+    if line < a.line || line > b.line { return terminal.ColRange { from: 0, to: 0 } }
+    terminal.ColRange {
+        from: if line == a.line { a.col } else { 0 }
+        to: if line == b.line { std.num.min(b.col, cols) } else { cols + 1 }
+    }
+}

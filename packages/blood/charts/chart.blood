@@ -1,0 +1,340 @@
+/// Lines, areas and bars over places with names, on one axis.
+///
+/// The app keeps which place is looked at. The pointer picks it, and so do the arrow keys, Home and End once the
+/// chart has the keyboard; Escape lets go.
+///
+/// ```blood
+/// let c = charts.Chart { kind: .Bar, labels: days, series: [charts.Series { name: "Builds", values }] }
+/// charts.chart(mut v, "builds", "Builds a day", c, w, s.at, p) { at => .Look(at) }
+/// ```
+namespace charts
+
+/// Areas and bars always reach down to 0. Lines show only the stretch that the values are in.
+@derive(Copy, Eq, Show, std.Variants) pub enum ChartKind { Line, Area, Bar, Stacked }
+
+/// A value that isn't finite is missing: a line breaks there.
+pub struct Series { pub name: str, pub values: Vec<f64> }
+@budget(max_heap_allocs: 0)
+fn Series.value(s: Series, i: u64) -> f64 { if i < s.values.len() { s.values[i] } else { std.f64.NAN } }
+
+pub struct Chart {
+    pub kind: ChartKind = .Line
+    /// The names of the places, from left to right. Where they don't all fit, some are left out.
+    pub labels: Vec<str> = []
+    /// Colors go by this order, so keep a series in its place. The first eight have a color of their own.
+    pub series: Vec<Series>
+    pub unit: Unit = Unit {}
+    /// Without the legend, which only shows for two series or more.
+    pub h: f32 = 200.0
+}
+
+fn Chart.label(c: Chart, i: u64) -> str { if i < c.labels.len() { c.labels[i].clone() } else { "" } }
+/// How many places there are.
+fn Chart.category_count(c: Chart) -> u64 {
+    let n = c.labels.len()
+    for s in c.series { n = std.num.max(n, s.values.len()) }
+    n
+}
+fn Chart.is_empty(c: Chart) -> bool {
+    !c.series.any({ s => span(s.values) is .Some(_) })
+}
+
+/// How far apart ticks are at least, and how many an axis has at most.
+priv const MIN_TICK_SPACING: f32 = 36.0
+priv const MAX_TICKS: u64 = 6
+
+fn Chart.scale(c: Chart, h: f32) -> Scale {
+    let all: Vec<f64> = []
+    if c.kind is .Stacked {
+        for i in 0..c.category_count() { for (_, to) in stack_values([s.value(i) for s in c.series]) { all.push(to) } }
+    } else { for s in c.series { all.append_copy(s.values) } }
+    Scale.of(all, !(c.kind is .Line), std.num.min((h / MIN_TICK_SPACING).to_u64(), MAX_TICKS))
+}
+
+/// The color of the series at `i`, or gray from the ninth on.
+@budget(max_heap_allocs: 0)
+fn series_color(i: u64, p: kit.Palette) -> ui.Color {
+    if i < p.hues.len() { ui.Color.from_rgb(p.hues[i], 1.0) } else { p.secondary }
+}
+
+/// Where the marks go inside the chart, and how values become points.
+@derive(Copy) struct PlotArea {
+    rect: ui.Rect, category_count: u64, scale: Scale
+    /// Where the left edge of `rect` is once it rests.
+    rest_x: f32
+}
+@budget(max_heap_allocs: 0)
+priv fn PlotArea.category_width(f: PlotArea) -> f32 { f.rect.w / std.num.max(f.category_count, 1).to_f32() }
+@budget(max_heap_allocs: 0)
+fn PlotArea.x(f: PlotArea, i: u64) -> f32 { f.rect.x + (i.to_f32() + 0.5) * f.category_width() }
+/// Where a part of the height is, as in `Mark`.
+@budget(max_heap_allocs: 0)
+fn PlotArea.share_y(f: PlotArea, share: f32) -> f32 { f.rect.y + (1.0 - share) * f.rect.h }
+/// On a whole point where the tick belongs, and between them on the way there.
+@budget(max_heap_allocs: 0)
+fn PlotArea.tick_y(f: PlotArea, t: Tick) -> f32 {
+    let y = f.rect.y + t.y
+    let rest = f.rect.y + (1.0 - f.scale.share(t.value).to_f32()) * f.rect.h
+    let off = (y - rest).abs()
+    if off < 0.001 { std.f32.round(rest) } else { y + (std.f32.round(rest) - rest) * ui.clamp01(1.0 - off) }
+}
+
+priv fn axis_font(align: ui.TextAlign, p: kit.Palette) -> ui.Font {
+    ui.Font.aligned(p.size(.Subheadline), p.font_with_face(.Subheadline, ui.FACE_TABULAR_MONO).face, align)
+}
+
+/// The next place after a key: from the first or the last when none was looked at.
+priv fn step_index(at: Option<u64>, by: i64, n: u64) -> u64 {
+    let last = n.saturating_sub(1)
+    let .Some(i) = at else { return if by > 0 { 0 } else { last } }
+    if by > 0 { std.num.min(i + 1, last) } else { i.saturating_sub(1) }
+}
+
+/// `w` wide, and `c.h` tall under its legend. `label` says what the chart is about; VoiceOver follows it with a
+/// summary, or with the values of the place that is looked at.
+pub fn chart<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, label: str, c: Chart, w: f32, at: Option<u64>, p: kit.Palette,
+    send: Option<u64> -> Msg
+) {
+    v.col(key, ui.Box { w: .Fixed(w), gap: kit.SPACE_S }) { mut v =>
+        if c.series.len() > 1 { legend(mut v, c, w, p) }
+        let f = plot_area(mut v, c, w, p)
+        let at = if at is .Some(i) && i < f.category_count { at } else { Option<u64>.None }
+        let id = kit.hit_id(v.scope_id().child("plot"))
+        v.stack("plot", ui.Box { w: .Fixed(w), h: .Fixed(c.h) }) { mut v =>
+            kit.hit_area(mut v, label, kit.ControlState {}, send(at))
+            v.describe_role(.Image)
+            v.describe(0, if at is .Some(i) { c.describe_category(i) } else { c.summary() })
+            if !c.is_empty() {
+                v.on_key(.Left, ui.Mods {}, send(.Some(step_index(at, -1, f.category_count))))
+                v.on_key(.Right, ui.Mods {}, send(.Some(step_index(at, 1, f.category_count))))
+                v.on_key(.Home, ui.Mods {}, send(.Some(0)))
+                v.on_key(.End, ui.Mods {}, send(.Some(f.category_count - 1)))
+                if at is .Some(_) { v.on_key(.Escape, ui.Mods {}, send(.None)) }
+            }
+            v.stack("ink", ui.Box { h: .Fill }) { mut v => draw_content(mut v, c, f, w, at, p) }
+            v.decorative()
+            let whole = ui.Rect.new(0.0, 0.0, w, c.h)
+            kit.decoration(
+                mut v, "ring", whole, ui.Style { radius: p.metrics.radii.control, focus_for: id }
+            ) { mut _v =>
+                
+            }
+        }
+        v.on_input() { move e =>
+            let to: Option<u64> = match e.kind {
+                .Move if !c.is_empty() => category_at(e.x - f.rect.x, f.rect.w, f.category_count)
+                .Leave => .None
+                _ => at
+            }
+            if to == at { .Pass } else { .Send(send(to)) }
+        }
+        v.skip_tab()
+    }
+}
+
+/// The ticks take the room they need on the left, half a line over the top one, and a line for labels below.
+priv fn plot_area<Msg>(mut v: ui.View<Msg>, c: Chart, w: f32, p: kit.Palette) -> PlotArea {
+    let line = p.line_height(.Subheadline)
+    let top = std.f32.ceil(line / 2.0)
+    let below = if c.labels.is_empty() { top } else { line + kit.SPACE_XS }
+    let h = std.num.max(c.h - top - below, 1.0)
+    let scale = c.scale(h)
+    let wide: f32 = 0.0
+    for x in scale.ticks() {
+        wide = std.num.max(wide, v.measure_text(scale.tick(x, c.unit), axis_font(.Right, p)))
+    }
+    let left = std.f32.ceil(wide) + kit.SPACE_S
+    let x = v.spring("left", left, p.motion().token(), w)
+    let rect = ui.Rect.new(x, top, std.num.max(w - x, 1.0), h)
+    PlotArea { rect, category_count: c.category_count(), scale, rest_x: left }
+}
+
+/// All that is seen. The keyboard and VoiceOver have the plot.
+priv fn draw_content<Msg>(mut v: ui.View<Msg>, c: Chart, f: PlotArea, w: f32, at: Option<u64>, p: kit.Palette) {
+    let axis = axis_motion(mut v, f.scale, p)
+    grid(mut v, c, f, axis, p)
+    let change = shape_change(mut v, c, p)
+    if change.last is .Some((places, series)) {
+        v.stack("marks $places $series", ui.Box { h: .Fill, style: v.style(ui.Style { opacity: 1.0 - change.shown }) }) { mut v =>
+            let was = PlotArea { category_count: places, ..f }
+            let m = last_marks(mut v, c.kind, places, series, p)
+            draw_marks(mut v, c, m, was, p)
+        }
+    }
+    if c.is_empty() {
+        let line = p.line_height(.Body)
+        let r = f.rect.offset(0.0, (f.rect.h - line) / 2.0).with_h(line)
+        kit.place_styled(mut v, "none", r, chart_fade(p)) { mut v =>
+            v.text_box("t", "No data", .Fill, .Hug, v.style(ui.Style { font: p.centered(.Body), color: .Some(p.secondary) }))
+        }
+        return
+    }
+    draw_labels(mut v, c, f, w, p)
+    let bars = c.kind is .Bar | .Stacked
+    if at is .Some(i) {
+        let ink = p.ink(if p.has_increased_contrast { 0.5 } else if bars { 0.06 } else { 0.25 })
+        let r = if bars {
+            f.rect.offset(i.to_f32() * f.category_width(), 0.0).with_w(f.category_width())
+        } else {
+            ui.Rect.new(f.x(i) - 0.5, f.rect.y, 1.0, f.rect.h)
+        }
+        v.stack("place", ui.Box { h: .Fill }) { mut v =>
+            kit.fill_rounded(mut v, r, if bars { p.metrics.radii.small } else { 0.0 }, ink)
+        }
+    }
+    let (places, series) = (f.category_count, c.series.len())
+    v.stack("marks $places $series", ui.Box { h: .Fill, style: v.style(ui.Style { opacity: change.shown }) }) { mut v =>
+        let m = glide(mut v, c.mark_values(f.scale), c.kind, p)
+        draw_marks(mut v, c, m, f, p)
+        if at is .Some(i) && !bars { markers(mut v, m, f, i, p) }
+    }
+    if at is .Some(i) { value_card(mut v, c, f, w, i, p) }
+}
+
+priv fn draw_marks<Msg>(mut v: ui.View<Msg>, c: Chart, m: Marks, f: PlotArea, p: kit.Palette) {
+    let marked = c.legend_swatch(p).has_pattern
+    match c.kind {
+        .Line => lines(mut v, m, f, false, marked, p)
+        .Area => lines(mut v, m, f, true, marked, p)
+        .Bar => grouped_bars(mut v, m, f, marked, p)
+        .Stacked => stacked_bars(mut v, m, f, marked, p)
+    }
+}
+
+/// For what comes and goes in a chart. In one that is itself new, all of it is there at once.
+priv fn chart_fade(p: kit.Palette) -> ui.Style { ui.Style { enter_after: 0.0, ..p.motion().fade(ui.Style {}) } }
+
+priv fn grid<Msg>(mut v: ui.View<Msg>, c: Chart, f: PlotArea, axis: AxisMotion, p: kit.Palette) {
+    let line = p.line_height(.Subheadline)
+    let font = axis_font(.Right, p)
+    let ink = v.style(ui.Style { font, color: .Some(p.secondary) })
+    for one in axis.ticks(f.rect.h, line, c.unit) {
+        // The line that bars stand on is the one to compare with.
+        let strong = one.value == 0.0 && !(c.kind is .Line) || p.has_increased_contrast
+        let look = ui.Style { bg: .Some(if strong { p.ink(0.3) } else { p.separator }) }
+        place_tick(mut v, "line ${one.value}", f.rect.right(), line, f.tick_y(one), one.alpha) { mut v =>
+            kit.place_styled(mut v, "rule", ui.Rect.new(f.rect.x, line / 2.0 - 0.5, f.rect.w, 1.0), look) { mut _v => }
+        }
+        // A long one doesn't wait until the plot has made room.
+        let wide = std.num.max(f.rect.x - kit.SPACE_S, std.f32.ceil(v.measure_text(one.text, font)))
+        place_tick(mut v, "tick ${one.value}", wide, line, f.tick_y(one), one.alpha) { mut v =>
+            v.text_box("t", one.text, .Fill, .Hug, ink)
+        }
+    }
+}
+/// A box from the left edge, `w` wide and `h` tall, with its middle at `y`. It hangs from its bottom, because one that
+/// goes past the top starts above the chart, where `kit.place` can't put it.
+@inline
+priv fn place_tick<Msg>(
+    mut v: ui.View<Msg>, key: str, w: f32, h: f32, y: f32, alpha: f32, body: (mut ui.View<Msg>) -> ()
+) {
+    let look = v.style(ui.Style { opacity: alpha })
+    v.row(key, ui.Box { h: .Fixed(std.num.max(y + h / 2.0, 0.0)), align: .End }) { mut v =>
+        v.stack("at", ui.Box { w: .Fixed(w), h: .Fixed(h), style: look }) { mut v => body(mut v) }
+    }
+}
+
+/// The names of the places, as many as fit beside one another.
+priv fn draw_labels<Msg>(mut v: ui.View<Msg>, c: Chart, f: PlotArea, w: f32, p: kit.Palette) {
+    let font = axis_font(.Center, p)
+    let ink = v.style(ui.Style { font, color: .Some(p.secondary) })
+    let fades = chart_fade(p)
+    let widest: f32 = 0.0
+    for one in c.labels { widest = std.num.max(widest, v.measure_text(one, font)) }
+    let stride = label_stride(widest, kit.SPACE_M, f.category_width())
+    for i in 0..c.labels.len() {
+        if i % stride != 0 { continue }
+        let wide = std.f32.ceil(v.measure_text(c.labels[i], font))
+        // The first and the last stay inside the chart.
+        let x = std.num.max(std.num.min(f.x(i) - wide / 2.0, w - wide), 0.0)
+        let r = ui.Rect.new(x, f.rect.bottom() + kit.SPACE_XS, wide, p.line_height(.Subheadline))
+        kit.place_styled(mut v, "name $i of ${c.labels.len()}", r, fades) { mut v =>
+            v.text_box("t", c.labels[i], .Fill, .Hug, ink)
+        }
+    }
+}
+
+priv const SWATCH_GAP: f32 = kit.LABEL_GAP
+
+/// What each color is, in as many lines as it takes.
+priv fn legend<Msg>(mut v: ui.View<Msg>, c: Chart, w: f32, p: kit.Palette) {
+    let font = p.font(.Subheadline)
+    let sample = c.legend_swatch(p)
+    let own = std.num.min(c.series.len(), p.hues.len())
+    let items = [c.series[i].name.clone() for i in 0..own]
+    if c.series.len() > own { items.push("${c.series.len() - own} more") }
+    let rows: Vec<Vec<u64>> = [[]]
+    let used: f32 = 0.0
+    for i in 0..items.len() {
+        let wide = sample.size().w + SWATCH_GAP + std.f32.ceil(v.measure_text(items[i], font))
+        if used > 0.0 && used + kit.SPACE_M + wide > w {
+            rows.push([])
+            used = 0.0
+        }
+        used += wide + if used > 0.0 { kit.SPACE_M } else { 0.0 }
+        rows[rows.len() - 1].push(i)
+    }
+    let ink = v.style(ui.Style { font, color: .Some(p.secondary) })
+    v.col("legend", ui.Box { gap: kit.SPACE_XS }) { mut v =>
+        for r in 0..rows.len() {
+            v.row_ix(r, ui.Box { w: .Hug, gap: kit.SPACE_M }) { mut v =>
+                for i in rows[r] {
+                    v.row_ix(i, ui.Box { w: .Hug, gap: SWATCH_GAP, align: .Center }) { mut v =>
+                        swatch(mut v, i, sample, p.content_background, p)
+                        v.text("name", items[i], ink)
+                    }
+                }
+            }
+        }
+    }
+    // The summary names them too.
+    v.decorative()
+}
+/// How far the values stand from the place they belong to.
+priv const VALUE_CARD_OFFSET: f32 = 10.0
+
+/// The left edge of a card `wide` beside `x`: on the right while it fits, else on the left.
+@budget(max_heap_allocs: 0)
+fn card_x(x: f32, wide: f32, w: f32) -> f32 {
+    if x + VALUE_CARD_OFFSET + wide <= w { x + VALUE_CARD_OFFSET } else {
+        std.num.max(x - VALUE_CARD_OFFSET - wide, 0.0)
+    }
+}
+
+/// All values of the place at `i`, on a card beside it.
+priv fn value_card<Msg>(mut v: ui.View<Msg>, c: Chart, f: PlotArea, w: f32, i: u64, p: kit.Palette) {
+    let (quiet, strong) = (p.font(.Subheadline), p.font_with_face(.Subheadline, ui.FACE_TABULAR_MONO))
+    let title = c.label(i)
+    let words = p.font_with_face(.Subheadline, ui.FACE_SEMIBOLD)
+    let sample = c.legend_swatch(p)
+    let ground = kit.elevated_fill(p, p.content_background)
+    let wide = v.measure_text(title, words)
+    for s in c.series {
+        let name = v.measure_text(s.name, quiet)
+        let value = v.measure_text(value_text(s.value(i), c.unit), strong)
+        wide = std.num.max(wide, sample.size().w + SWATCH_GAP + name + kit.SPACE_M + value)
+    }
+    let wide = std.f32.ceil(wide) + kit.SPACE_S * 2.0
+    let look = v.style(ui.Style {
+        radius: p.metrics.radii.control, squircle: true, bg: .Some(ground), border: .Some(p.separator)
+        border_w: 1.0, shadow_blur: 10.0, shadow_dy: 2.0, shadow_alpha: p.shadow(0.16), blocks_input: false
+    })
+    kit.place_at(mut v, "values", card_x(f.x(i), wide, w), f.rect.y) { mut v =>
+        let pad = ui.Insets.xy(kit.SPACE_S, 6.0)
+        v.col("card", ui.Box { w: .Fixed(wide), gap: kit.SPACE_XXS, pad, style: look }) { mut v =>
+            if !title.is_empty() {
+                v.text_box("title", title, .Fill, .Hug, v.style(ui.Style { font: words, color: .Some(p.label) }))
+            }
+            for k in 0..c.series.len() {
+                v.row_ix(k, ui.Box { gap: SWATCH_GAP, align: .Center }) { mut v =>
+                    swatch(mut v, k, sample, ground, p)
+                    let name = ui.Style { font: quiet, color: .Some(p.secondary) }
+                    v.text_box("name", c.series[k].name, .Fill, .Hug, v.style(name))
+                    let value = ui.Style { font: strong, color: .Some(p.label) }
+                    v.text("value", value_text(c.series[k].value(i), c.unit), v.style(value))
+                }
+            }
+        }
+    }
+}

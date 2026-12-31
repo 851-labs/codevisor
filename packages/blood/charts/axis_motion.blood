@@ -1,0 +1,140 @@
+/// How the axis of a chart gets from one scale to the next. The ticks of both sit on one axis that glides, so they
+/// stay in order and as far apart as their values say. Those that only the last scale has fade out before those that
+/// only the new one has fade in.
+///
+/// `draw` can't keep the last scale, so springs remember it, as those of the marks do.
+namespace charts
+
+/// The ticks of one scale. Places are parts of the plot's height from its bottom, as in `Mark`.
+@derive(Copy) priv struct TickSet {
+    slot: u64, scale: Scale
+    /// How much of it shows. All sets together have 1.
+    shown: f32 = 0.0
+    /// Where the ends of the scale are now, and where they belong on the axis of now.
+    low: motion.Pose = motion.Pose { x: 0.0, v: 0.0 }, high: motion.Pose = motion.Pose { x: 1.0, v: 0.0 }
+    low_target: f32 = 0.0, high_target: f32 = 1.0
+}
+/// Where a part of this scale's height is now.
+@budget(max_heap_allocs: 0)
+priv fn TickSet.pose(s: TickSet, share: f64) -> motion.Pose {
+    motion.Pose { x: mix(s.low.x, s.high.x, share), v: mix(s.low.v, s.high.v, share) }
+}
+@budget(max_heap_allocs: 0)
+priv fn mix(a: f32, b: f32, t: f64) -> f32 { (a.to_f64() + (b.to_f64() - a.to_f64()) * t).to_f32() }
+
+struct AxisMotion {
+    priv now: TickSet
+    /// The scales of before, while they are on their way out.
+    priv last: Vec<TickSet>
+}
+
+/// How many scales there can be at once when values change faster than the axis glides.
+priv const MAX_TICK_SETS: u64 = 4
+/// How far a tick gets past the end of the plot: not as far as the names of the places.
+priv const EDGE_REACH_PT: f32 = kit.SPACE_XS
+/// Over how many points ticks fade as they get too close to each other for their labels.
+priv const CROWDED_FADE_PT: f32 = 6.0
+
+/// The scale that the springs of `slot` remember, unless it has gone.
+priv fn tick_set<Msg>(v: ui.View<Msg>, slot: u64) -> Option<TickSet> {
+    let shown = v.spring_state("shown $slot")?
+    if shown.target == 0.0 && shown.pose.x == 0.0 && shown.pose.v == 0.0 { return .None }
+    let numbers = [spring_pose(v, "scale a $slot").x, spring_pose(v, "scale b $slot").x, spring_pose(v, "scale c $slot").x]
+    .Some(TickSet {
+        slot, scale: Scale.from_numbers(numbers), shown: shown.pose.x
+        low: spring_pose(v, "low $slot"), high: spring_pose(v, "high $slot")
+    })
+}
+priv fn spring_pose<Msg>(v: ui.View<Msg>, name: str) -> motion.Pose {
+    if v.spring_state(name) is .Some(s) { s.pose } else { motion.Pose { x: 0.0, v: 0.0 } }
+}
+
+/// The axis on its way to `to`. Call it in the box of all that is drawn on the axis.
+fn axis_motion<Msg>(mut v: ui.View<Msg>, to: Scale, p: kit.Palette) -> AxisMotion {
+    let sets: Vec<TickSet> = []
+    for slot in 0..MAX_TICK_SETS { if tick_set(v, slot) is .Some(one) { sets.push(one) } }
+    if !sets.any({ one => one.scale == to }) {
+        let next = TickSet { slot: 0, scale: to, shown: if sets.is_empty() { 1.0 } else { 0.0 } }
+        if !sets.is_empty() {
+            // It sets out from where its values are on the axis that shows.
+            let from = sets[0]
+            next.low = from.pose(from.scale.share(to.low()))
+            next.high = from.pose(from.scale.share(to.high()))
+            let least = from
+            for one in sets { if one.shown < least.shown { least = one } }
+            if sets.len() == MAX_TICK_SETS { sets.retain { one => one.slot != least.slot } }
+            while sets.any({ one => one.slot == next.slot }) { next.slot += 1 }
+        }
+        sets.push(next)
+    }
+    let glide = p.motion().token()
+    let out = AxisMotion { now: sets[0], last: [] }
+    for one in sets {
+        let k = one.slot
+        let is_now = one.scale == to
+        let numbers = one.scale.numbers()
+        for (name, x) in [("a", numbers[0]), ("b", numbers[1]), ("c", numbers[2])] {
+            let _ = v.spring_held("scale $name $k", x, .Some(x), glide)
+        }
+        let s = one
+        let start = motion.Pose { x: s.shown, v: 0.0 }
+        s.shown = v.spring_held("shown $k", if is_now { 1.0 } else { 0.0 }, .None, glide, 0.0, .Some(start))
+        s.low_target = to.share(s.scale.low()).to_f32()
+        s.high_target = to.share(s.scale.high()).to_f32()
+        s.low.x = v.spring_held("low $k", s.low_target, .None, glide, 0.0, .Some(s.low))
+        s.high.x = v.spring_held("high $k", s.high_target, .None, glide, 0.0, .Some(s.high))
+        if is_now { out.now = s } else { out.last.push(s) }
+    }
+    out
+}
+
+/// A tick that shows: how far down it is in the plot, and what it says.
+struct Tick { value: f64, y: f32, alpha: f32, text: str }
+
+/// How far down a tick is in a plot `h` tall. Past the end it slows down, so that it can fade before it reaches what is
+/// beside the plot.
+@budget(max_heap_allocs: 0)
+priv fn tick_y(share: f32, h: f32) -> f32 {
+    let y = (1.0 - share) * h
+    let beyond = std.num.max(-y, y - h)
+    if beyond <= 0.0 { return y }
+    let reach = beyond / (1.0 + beyond / EDGE_REACH_PT)
+    if y < 0.0 { -reach } else { h + reach }
+}
+
+/// All ticks that show in a plot `h` tall with labels `line` tall.
+fn AxisMotion.ticks(a: AxisMotion, h: f32, line: f32, unit: Unit) -> Vec<Tick> {
+    let out: Vec<Tick> = []
+    // How much room each has beside its neighbors, from 0 to 1.
+    let rooms: Vec<f32> = []
+    let sets: Vec<TickSet> = [a.now]
+    sets.append_copy(a.last)
+    for s in sets {
+        let ticks = s.scale.ticks()
+        let steps = ticks.len() - 1
+        let enough = std.num.min(line + CROWDED_FADE_PT, h / steps.to_f32())
+        let ys = [tick_y(s.pose(i.to_f64() / steps.to_f64()).x, h) for i in 0..steps + 1]
+        for i in 0..ticks.len() {
+            let x = ticks[i]
+            // Of two that are too close, the one nearer to the middle of the plot stays longer.
+            let inner = if ys[i] < h / 2.0 { std.num.max(i, 1) - 1 } else { std.num.min(i + 1, steps) }
+            // At rest it is as wide as that, but for what rounding leaves.
+            let gap = 0.01 + if inner == i { enough } else { (ys[i] - ys[inner]).abs() }
+            let room = ui.clamp01(1.0 + (gap - enough) / CROWDED_FADE_PT)
+            let known = false
+            for k in 0..out.len() {
+                if out[k].value != x { continue }
+                known = true
+                out[k].alpha += s.shown
+                rooms[k] = std.num.max(rooms[k], room)
+            }
+            if known { continue }
+            out.push(Tick { value: x, y: ys[i], alpha: s.shown, text: s.scale.tick(x, unit) })
+            rooms.push(room)
+        }
+    }
+    // The ones that go are gone when the others begin to come: labels never lie over each other.
+    for k in 0..out.len() { out[k].alpha = ui.clamp01(out[k].alpha * 2.0 - 1.0) * rooms[k] }
+    out.retain { one => one.alpha > 0.0 }
+    out
+}

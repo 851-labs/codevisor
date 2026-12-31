@@ -1,0 +1,191 @@
+/// Which rows of a long list are selected, by the rules of the Finder. A row is only a number here, and what is
+/// selected is kept as runs of them, so selecting all of 50,000 rows costs no more than selecting one.
+namespace kit.list
+
+/// Rows from `start_height` up to `to`, without `to`.
+@derive(Copy, Eq) pub struct RowRange { pub from: u64, pub to: u64 }
+
+pub struct RowSelection {
+    /// More than one row can be selected.
+    priv allows_multiple: bool = false
+    /// In order, and none touches the next.
+    priv runs: Vec<RowRange> = []
+    /// What stays selected while Shift stretches a run from `anchor`.
+    priv base_runs: Vec<RowRange> = []
+    priv anchor: Option<u64> = .None
+    /// Where the arrow keys go on from.
+    priv cursor: Option<u64> = .None
+}
+
+/// For a view of your own with rows or cells. `Rows` has one already.
+pub fn RowSelection.new(many: bool) -> RowSelection { RowSelection { allows_multiple: many } }
+/// Whether a row is selected. This and `count` copy nothing, so a view can ask in every frame.
+@budget(max_heap_allocs: 0)
+pub fn RowSelection.contains(s: RowSelection, row: u64) -> bool {
+    // A rubber band over a grid leaves a run in each of its lines.
+    let i = std.slice.partition_point(s.runs, { r => r.to <= row })
+    i < s.runs.len() && s.runs[i].from <= row
+}
+/// Nothing is selected, and the keyboard is on no row.
+pub fn RowSelection.is_empty(s: RowSelection) -> bool { s.runs.is_empty() && s.anchor is .None && s.cursor is .None }
+/// How many rows are selected. Headers in the middle of a run count too.
+pub fn RowSelection.count(s: RowSelection) -> u64 {
+    let n: u64 = 0
+    for r in s.runs { n += r.to - r.from }
+    n
+}
+/// The row that the keyboard is on, for the ring around it and for keys that act on one row.
+@budget(max_heap_allocs: 0)
+pub fn RowSelection.focused_row(s: RowSelection) -> Option<u64> { s.cursor }
+/// The first selected row.
+@budget(max_heap_allocs: 0)
+pub fn RowSelection.first(s: RowSelection) -> Option<u64> {
+    if s.runs.is_empty() { .None } else { .Some(s.runs[0].from) }
+}
+/// The selected rows, from the top.
+pub fn RowSelection.rows(s: RowSelection) -> Vec<u64> {
+    let out = Vec.with_capacity<u64>(s.count())
+    for r in s.runs { for i in r.from..r.to { out.push(i) } }
+    out
+}
+
+/// Selects `row` and nothing else.
+pub fn RowSelection.select_only(mut s: RowSelection, row: u64) {
+    s.runs = [RowRange { from: row, to: row + 1 }]
+    s.base_runs = []
+    s.anchor = .Some(row)
+    s.cursor = .Some(row)
+}
+/// Moves the keyboard to `row` without selecting it.
+pub fn RowSelection.focus_row(mut s: RowSelection, row: u64) { s.cursor = .Some(row) }
+pub fn RowSelection.clear(mut s: RowSelection) {
+    s.runs = []
+    s.base_runs = []
+    s.anchor = .None
+}
+/// Selects all `count` rows. `first` is the first of them that isn't a header.
+pub fn RowSelection.select_all(mut s: RowSelection, count: u64, first: u64) {
+    s.runs = [RowRange { from: 0, to: count }]
+    s.base_runs = []
+    s.anchor = .Some(first)
+    if s.cursor is .None { s.cursor = .Some(first) }
+}
+/// Adds the row or takes it out, as Command does.
+priv fn RowSelection.toggle(mut s: RowSelection, row: u64) {
+    let had = s.contains(row)
+    let one = RowRange { from: row, to: row + 1 }
+    s.base_runs = without(s.runs, one)
+    s.runs = if had { without(s.runs, one) } else { with(s.runs, one) }
+    s.anchor = .Some(row)
+    s.cursor = .Some(row)
+}
+/// Selects everything between the anchor and `row`, as Shift does. Going back lets go of what it had taken.
+pub fn RowSelection.extend_to(mut s: RowSelection, row: u64) {
+    if !s.allows_multiple { return s.select_only(row) }
+    let from = s.anchor ?? s.cursor ?? row
+    s.anchor = .Some(from)
+    s.runs = with(s.base_runs, RowRange { from: std.num.min(from, row), to: std.num.max(from, row) + 1 })
+    s.cursor = .Some(row)
+}
+/// What a press with `mods` does.
+pub fn RowSelection.press(mut s: RowSelection, row: u64, mods: ui.Mods) {
+    if s.allows_multiple && mods.shift {
+        s.extend_to(row)
+    } else if s.allows_multiple && mods.cmd { s.toggle(row) } else { s.select_only(row) }
+}
+
+/// Selects these, which are in order, and leaves the keyboard on the first.
+pub fn RowSelection.select_rows(mut s: RowSelection, rows: [u64]) {
+    s.clear()
+    s.runs = runs_of(rows)
+    if !rows.is_empty() {
+        s.anchor = .Some(rows[0])
+        s.cursor = .Some(rows[0])
+    }
+}
+/// What a selection rectangle does with the rows it lies over, which are in order. `was` is what was selected before
+/// it. With `toggles` it lets go of those that were selected, as with Command. Says whether other rows are selected
+/// now.
+pub fn RowSelection.select_with_marquee(mut s: RowSelection, was: [RowRange], over: [RowRange], toggles: bool) -> bool {
+    let all: Vec<RowRange> = []
+    // Both are in order, so one walk through the ends of all runs does it.
+    let (i, k, at): (u64, u64, u64) = (0, 0, 0)
+    loop {
+        let a = if i < was.len() { was[i] } else { NO_RUN }
+        let b = if k < over.len() { over[k] } else { NO_RUN }
+        if a.from == NO_RUN.from && b.from == NO_RUN.from { break }
+        let (in_a, in_b) = (at >= a.from, at >= b.from)
+        let end = std.num.min(if in_a { a.to } else { a.from }, if in_b { b.to } else { b.from })
+        if end > at && (if toggles { in_a != in_b } else { in_a || in_b }) {
+            let n = all.len()
+            if n > 0 && all[n - 1].to == at { all[n - 1].to = end } else { all.push(RowRange { from: at, to: end }) }
+        }
+        at = end
+        if at >= a.to { i += 1 }
+        if at >= b.to { k += 1 }
+    }
+    s.base_runs = []
+    if all == s.runs { return false }
+    // The arrows and Shift go on from the first.
+    let first: Option<u64> = if all.is_empty() { .None } else { .Some(all[0].from) }
+    s.anchor = first
+    s.cursor = first
+    s.runs = move all
+    true
+}
+/// What is selected now, for `select_with_marquee`.
+pub fn RowSelection.runs(s: RowSelection) -> Vec<RowRange> { s.runs.clone() }
+priv const NO_RUN: RowRange = RowRange { from: 0xFFFF_FFFF_FFFF, to: 0xFFFF_FFFF_FFFF }
+
+/// The rows have other numbers now: `to` says which, or that a row is gone.
+pub fn RowSelection.remap(mut s: RowSelection, to: u64 -> Option<u64>) {
+    s.runs = remap_runs(s.runs, to)
+    s.base_runs = remap_runs(s.base_runs, to)
+    s.anchor = match s.anchor { .Some(i) => to(i), .None => .None }
+    s.cursor = match s.cursor { .Some(i) => to(i), .None => .None }
+}
+priv fn remap_runs(runs: [RowRange], to: u64 -> Option<u64>) -> Vec<RowRange> {
+    let rows: Vec<u64> = []
+    for r in runs { for i in r.from..r.to { if to(i) is .Some(k) { rows.push(k) } } }
+    rows.sort()
+    runs_of(rows)
+}
+priv fn runs_of(rows: [u64]) -> Vec<RowRange> {
+    let out: Vec<RowRange> = []
+    for i in rows {
+        let n = out.len()
+        if n > 0 && out[n - 1].to >= i { out[n - 1].to = i + 1 } else { out.push(RowRange { from: i, to: i + 1 }) }
+    }
+    out
+}
+
+priv fn with(runs: [RowRange], more: RowRange) -> Vec<RowRange> {
+    let out: Vec<RowRange> = []
+    let new = more
+    let placed = false
+    for r in runs {
+        if r.to < new.from {
+            out.push(r)
+        } else if r.from > new.to {
+            if !placed { out.push(new) }
+            placed = true
+            out.push(r)
+        } else {
+            new = RowRange { from: std.num.min(r.from, new.from), to: std.num.max(r.to, new.to) }
+        }
+    }
+    if !placed { out.push(new) }
+    out
+}
+priv fn without(runs: [RowRange], less: RowRange) -> Vec<RowRange> {
+    let out: Vec<RowRange> = []
+    for r in runs {
+        if r.to <= less.from || r.from >= less.to {
+            out.push(r)
+            continue
+        }
+        if r.from < less.from { out.push(RowRange { from: r.from, to: less.from }) }
+        if r.to > less.to { out.push(RowRange { from: less.to, to: r.to }) }
+    }
+    out
+}

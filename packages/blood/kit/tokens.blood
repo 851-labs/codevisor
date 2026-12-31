@@ -1,0 +1,306 @@
+/// Colors, type, spacing and motion. A view never writes a number that is one of these.
+/// The constants are the Mac's values. A control takes what its theme says from the palette instead: see theme.blood.
+namespace kit
+
+/// What the theme's opposite appearance, dark for light and light for dark, has on glass.
+@derive(Copy)
+pub struct OppositeAppearance { pub foreground: ui.Color, pub glass_tint: Option<ui.Color> }
+
+/// The colors of one frame. `kit.palette_of(v.look())` follows the Mac: its appearance, accent and
+/// contrast. The names say what a color is for; the comments name the system color behind it.
+@derive(Copy)
+pub struct Palette {
+    pub dark: bool
+    /// The color that labels, fills and lines are mixed from, at full strength. See `Palette.ink`.
+    pub foreground: ui.Color
+    /// labelColor and the three weaker ones.
+    pub label: ui.Color
+    pub secondary: ui.Color
+    pub tertiary: ui.Color
+    pub quaternary: ui.Color
+    pub placeholder: ui.Color
+    /// The label of a control that is off.
+    pub disabled: ui.Color
+    pub link: ui.Color
+    /// The opaque background of the content between the panes (textBackgroundColor).
+    pub content_background: ui.Color
+    pub window_background: ui.Color
+    /// Behind a page or an image that doesn't fill its space (underPageBackgroundColor).
+    pub under_page_background: ui.Color
+    /// The sidebar and the inspector.
+    pub sidebar_background: ui.Color
+    /// The opaque color that the view lies on: `content`, or `pane` after `on_pane`. For what covers a part of it.
+    pub background: ui.Color
+    pub separator: ui.Color
+    /// A weak fill: a control at rest, a hovered row (tertiarySystemFill).
+    pub fill: ui.Color
+    /// systemFill.
+    pub fill_strong: ui.Color
+    /// quaternarySystemFill, for large areas.
+    pub fill_weak: ui.Color
+    /// The toolbar's highlight under the pointer, and under a press.
+    pub hover: ui.Color
+    pub press: ui.Color
+    /// The face of a standard control (controlColor).
+    pub control: ui.Color
+    pub accent: ui.Color
+    /// The symbols of the places in a side bar. AppKit draws them in the accent, but in dark the Mac's own blue is the
+    /// brighter `systemBlue` there.
+    pub sidebar_symbol: ui.Color
+    pub on_accent: ui.Color
+    /// A selected row in the list that has the keyboard, and in one that doesn't. See `Palette.selection`.
+    pub selected: ui.Color
+    pub on_selected: ui.Color
+    pub selected_inactive: ui.Color
+    /// Behind selected text, and behind it in a window that doesn't have the keyboard.
+    pub text_selection: ui.Color
+    pub text_selection_inactive: ui.Color
+    /// The ring around the control that has the keyboard.
+    pub focus: ui.Color
+    pub find_highlight: ui.Color
+    pub red: ui.Color
+    /// Text on red.
+    pub on_red: ui.Color
+    pub orange: ui.Color
+    pub yellow: ui.Color
+    pub green: ui.Color
+    pub blue: ui.Color
+    /// For code: with red and blue, what Xcode colors with.
+    pub pink: ui.Color
+    pub cyan: ui.Color
+    pub purple: ui.Color
+    /// The background of a text field, and of a tooltip.
+    pub field_background: ui.Color
+    pub tooltip_background: ui.Color
+    /// What a page draws behind itself in a theme with its own `content`: the window has the Mac's.
+    pub page_background: Option<ui.Color>
+    /// What content fades into where it scrolls under a bar.
+    pub scroll_edge: ui.Color
+    /// Over the window behind a dialog.
+    pub scrim: ui.Color
+    /// What fills a bar or a ring in a window behind others.
+    pub inactive_progress: ui.Color
+    /// See `Hue`.
+    pub hues: [u32; 8]
+    /// Mixed into glass, if the theme has a color for that.
+    pub glass_tint: Option<ui.Color>
+    /// For glass that turned away from the window's look: `Palette.for_opposite_glass`.
+    pub opposite: OppositeAppearance
+    pub code: SyntaxColors
+    /// The terminal's colors as 0xRRGGBB. See `Palette.ansi_color`.
+    pub ansi: [u32; 16]
+    /// Radii, type, sizes and motion.
+    pub metrics: Metrics
+    /// The window has the keyboard.
+    pub is_key: bool = true
+    /// The window looks active, as its title bar does.
+    pub is_active: bool = true
+    pub has_increased_contrast: bool = false
+    pub reduce_motion: bool = false
+    pub reduce_transparency: bool = false
+    /// Say with a shape too what a color says.
+    pub differentiate_without_color: bool = false
+    pub overlay_scrollers: bool = true
+}
+
+/// The colors for how the Mac looks now, in the Mac's own theme: `kit.palette_of(v.look())`.
+pub fn palette_of(look: ui.Look) -> Palette { MAC.palette(look) }
+
+/// The colors of a plain Mac with the blue accent, for tests. An app uses `palette_of`.
+pub fn standard_palette(dark: bool) -> Palette { palette_of(ui.Look.standard(dark)) }
+
+/// The theme's `foreground` at `a`: how macOS mixes every weak fill. The Mac's is black on light and white on dark.
+@budget(max_heap_allocs: 0)
+pub fn Palette.ink(p: Palette, a: f32) -> ui.Color { p.foreground.with_alpha(a) }
+/// `ink` already mixed into the content, for shapes that overlap.
+@budget(max_heap_allocs: 0)
+pub fn Palette.mixed_ink(p: Palette, a: f32) -> ui.Color { ui.Color.over_srgb(p.content_background, p.ink(1.0), a) }
+@budget(max_heap_allocs: 0)
+pub fn white(a: f32) -> ui.Color { ui.Color.from_rgb(0xFFFFFF, a) }
+@budget(max_heap_allocs: 0)
+pub fn black(a: f32) -> ui.Color { ui.Color.from_rgb(0x000000, a) }
+
+/// The labels for text that sits on a system material instead of the content. There AppKit adds
+/// light to the material, or takes it away in light mode, so the weaker labels keep their distance
+/// from whatever shows through. A flat color can do that for one brightness, so these are exact
+/// over a typical sidebar and close elsewhere.
+priv fn Palette.with_label_alphas(p: Palette, first: f32, second: f32, third: f32, fourth: f32) -> Palette {
+    // Increase Contrast and Reduce Transparency make materials opaque, and the plain labels are meant for that.
+    if p.has_increased_contrast || p.reduce_transparency { return p }
+    let ink = p.label.with_alpha(1.0)
+    Palette {
+        label: ink.with_alpha(first), secondary: ink.with_alpha(second), tertiary: ink.with_alpha(third),
+        quaternary: ink.with_alpha(fourth), ..p
+    }
+}
+/// For the sidebar and the inspector: `let p = p.on_pane()`.
+pub fn Palette.on_pane(p: Palette) -> Palette {
+    let p = Palette { background: p.sidebar_background, ..p }
+    if p.dark { p.with_label_alphas(0.9, 0.36, 0.235, 0.175) } else { p.with_label_alphas(0.75, 0.43, 0.325, 0.27) }
+}
+/// For glass, where the weaker labels light up what is under them, or darken it in light mode. They do so as
+/// much as AppKit's, but secondary text goes further: it has a contrast of 4.5 over the pages of the theme.
+pub fn Palette.on_glass(p: Palette) -> Palette {
+    let full = p.label.vibrant()
+    // How bright `foreground` is, from 0 to 1 as sRGB has it. Less than white or black needs more strength.
+    let ink = std.f32.sqrt(luminance(full))
+    let secondary = full.with_alpha(if p.dark { 0.5 / ink } else { 0.56 / (1.0 - ink) })
+    // The usual label lets some of bright glass through.
+    if p.has_increased_contrast { return Palette { label: p.foreground, secondary, ..p } }
+    if p.reduce_transparency { return Palette { secondary, ..p } }
+    if p.dark {
+        // Added to light glass, a full label would lose its color. AppKit lays it over the glass, and so does this.
+        Palette {
+            label: p.label.with_alpha(0.9), secondary, tertiary: full.with_alpha(0.21)
+            quaternary: full.with_alpha(0.15), ..p
+        }
+    } else {
+        Palette {
+            label: full.with_alpha(0.7 / (1.0 - ink)), secondary, tertiary: full.with_alpha(0.29)
+            quaternary: full.with_alpha(0.22), ..p
+        }
+    }
+}
+/// For what is on a small piece of glass that has the other look than the window: `adaptive_glass`.
+fn Palette.for_opposite_glass(p: Palette) -> Palette {
+    let ink = p.opposite.foreground
+    let (second, third): (f32, f32) = if p.dark { (0.5, 0.26) } else { (0.55, 0.25) }
+    Palette {
+        dark: !p.dark, foreground: ink, label: ink.with_alpha(0.85), secondary: ink.with_alpha(second)
+        tertiary: ink.with_alpha(third), quaternary: ink.with_alpha(0.1), glass_tint: p.opposite.glass_tint
+        opposite: OppositeAppearance { foreground: p.foreground, glass_tint: p.glass_tint }, ..p
+    }
+}
+/// For visual effect materials.
+pub fn Palette.on_material(p: Palette) -> Palette {
+    if p.dark { p.with_label_alphas(0.9, 0.68, 0.355, 0.19) } else { p.with_label_alphas(0.7, 0.555, 0.28, 0.11) }
+}
+
+@derive(Copy, Eq) pub struct Selection { pub fill: ui.Color, pub label: ui.Color }
+
+/// A selected row: the accent while its list has the keyboard and the window is in front, gray otherwise.
+@budget(max_heap_allocs: 0)
+pub fn Palette.selection(p: Palette, focused: bool) -> Selection {
+    if focused && p.is_key {
+        Selection { fill: p.selected, label: p.on_selected }
+    } else {
+        Selection { fill: p.selected_inactive, label: p.label }
+    }
+}
+/// The color for something on such a row that is `unselected` elsewhere: a detail, a dot. A name is as bright as in a
+/// menu, and what is fainter than a name elsewhere is so here too, though never hard to read.
+@budget(max_heap_allocs: 0)
+pub fn Palette.selected_color(p: Palette, focused: bool, unselected: ui.Color) -> ui.Color {
+    if !focused || !p.is_key { return unselected }
+    let alpha = std.num.min(unselected.alpha() / std.num.max(p.label.alpha(), 0.01), 1.0)
+    p.on_selected.with_alpha(std.num.max(alpha, 0.7))
+}
+/// The color for the symbol beside the name on such a row, which is as bright as the name.
+@budget(max_heap_allocs: 0)
+pub fn Palette.selected_symbol_color(p: Palette, focused: bool, unselected: ui.Color) -> ui.Color {
+    p.selected_color(focused, if focused && p.is_key { p.label } else { unselected })
+}
+
+/// The background of selected text.
+@budget(max_heap_allocs: 0)
+pub fn Palette.selected_text_background(p: Palette, focused: bool) -> ui.Color {
+    if focused && p.is_key { p.text_selection } else { p.text_selection_inactive }
+}
+
+// Type
+
+/// The Mac's text styles. San Francisco picks its optical size and spacing from the point size,
+/// and a line is as tall as one of the system font in AppKit, so text needs nothing but `TextStyle.font`.
+@derive(Copy, Eq, Show)
+pub enum TextStyle {
+    LargeTitle, Title, Title2, Title3
+    /// 14. The title of a card, a sheet or the toolbar, between the Mac's own steps.
+    Large
+    /// 13 bold.
+    Headline
+    /// 13, and what controls use.
+    Body
+    Callout
+    /// 11. AppKit's small system font: secondary lines and section headings.
+    Subheadline
+    /// 10.
+    Caption
+    /// 10 medium: caption 2.
+    CaptionStrong
+    /// Code, as large as the text around it.
+    Mono
+    /// 12. Code in a dense place, such as a diff.
+    MonoSmall
+}
+
+/// The Mac's size. A control that has a palette takes `p.size(t)`, and `p.font(t)` for the font.
+@budget(max_heap_allocs: 0)
+pub fn TextStyle.size(t: TextStyle) -> f32 { (Typography {}).size(t) }
+/// The height of one line, which is what the engine lays it out with.
+@budget(max_heap_allocs: 0)
+pub fn TextStyle.line_height(t: TextStyle) -> f32 { line_height(t.size()) }
+/// The weight that belongs to the style, for `TextStyle.font_with_face` and its kind.
+pub fn TextStyle.face(t: TextStyle) -> u8 {
+    match t {
+        .Headline => ui.FACE_BOLD, .CaptionStrong => ui.FACE_MEDIUM, .Mono | .MonoSmall => ui.FACE_MONO
+        .LargeTitle | .Title | .Title2 | .Title3 | .Large | .Body | .Callout | .Subheadline
+        | .Caption => ui.FACE_REGULAR
+    }
+}
+/// For what is drawn without a palette. Otherwise use `p.font(t)`, which follows the theme.
+pub fn TextStyle.font(t: TextStyle) -> ui.Font { ui.Font.sized(t.size(), t.face()) }
+/// The same size in another weight: `kit.TextStyle.Body.font_with_face(ui.FACE_MEDIUM)`.
+pub fn TextStyle.font_with_face(t: TextStyle, face: u8) -> ui.Font { ui.Font.sized(t.size(), face) }
+/// The style on the middle of its box, in the regular weight or another.
+pub fn TextStyle.centered(t: TextStyle, face: u8 = ui.FACE_REGULAR) -> ui.Font {
+    ui.Font.aligned(t.size(), face, .Center)
+}
+
+/// What controls write in, for sizes of symbols and widths. Text itself takes `Text.Body.font()`.
+pub const BODY_FONT_SIZE: f32 = 13.0
+/// The usual size of code, in texts, files and changes.
+pub const CODE_FONT_SIZE: f32 = 12.0
+/// For a button that covers something drawn by hand: its title is read aloud and not seen.
+const HIDDEN_FONT: ui.Font = ui.Font { size_pt: 0.0, scale: 0.0, explicit_face: true }
+
+// Space
+
+/// Between things and around them: steps of 4, with 2 for what belongs together.
+/// A length copied from an AppKit control that is off these steps gets a constant of its own.
+pub const SPACE_XXS: f32 = 2.0
+pub const SPACE_XS: f32 = 4.0
+pub const SPACE_S: f32 = 8.0
+pub const SPACE_M: f32 = 12.0
+pub const SPACE_L: f32 = 16.0
+pub const SPACE_XL: f32 = 24.0
+/// Between a mark, a swatch or a symbol and its words.
+pub const LABEL_GAP: f32 = 6.0
+
+pub const TOOLBAR_HEIGHT: f32 = 52.0
+/// How tall tabs are in a row of their own under a toolbar: a `kit.tab_bar` of glass, and `kit.tabs` without a track.
+/// So those of two panes are in line.
+pub const TAB_ROW_HEIGHT: f32 = 28.0
+/// Such a tab has its symbol in the middle of so much room, this large and this far from the title.
+pub const TAB_ICON_SLOT: f32 = 16.0
+pub const TAB_ICON_SIZE: f32 = 12.0
+pub const TAB_ICON_GAP: f32 = 4.0
+const SIDEBAR_ROW_HEIGHT: f32 = 27.0
+pub const LIST_ROW_HEIGHT: f32 = 24.0
+/// The height of what is in a toolbar on the Mac. In a theme it is `p.metrics.toolbar_control_height`.
+pub const TOOLBAR_CONTROL_HEIGHT: f32 = 36.0
+const CHECKBOX_SIZE: f32 = 16.0
+const MENU_ROW_HEIGHT: f32 = 28.0
+pub const READING_WIDTH: f32 = 736.0
+
+// Corners. All of them bend like those of macOS, as every round corner does.
+
+/// Small controls and marks inside a row.
+const RADIUS_SMALL: f32 = 4.0
+/// Text fields and tips.
+const RADIUS_FIELD: f32 = 5.0
+/// Segments and pop-up buttons.
+const RADIUS_CONTROL: f32 = 6.0
+pub const RADIUS_ROW: f32 = 8.0
+/// The panel around a group of rows.
+pub const RADIUS_GROUP: f32 = 12.0
+pub const RADIUS_PANEL: f32 = 14.0

@@ -1,0 +1,334 @@
+/// The rules of selecting, and the list as a person uses it.
+namespace kit.list
+
+const W: f32 = 240.0
+const H: f32 = 230.0
+
+test "Shift stretches from the anchor and lets go again, and Command adds and takes out" {
+    let s = RowSelection.new(true)
+    s.select_only(5)
+    s.extend_to(8)
+    assert s.rows() == [5, 6, 7, 8]
+    s.extend_to(3)
+    assert s.rows() == [3, 4, 5]
+    s.press(9, ui.Mods { cmd: true })
+    s.press(10, ui.Mods { cmd: true })
+    assert s.rows() == [3, 4, 5, 9, 10] && s.runs.len() == 2
+    s.press(12, ui.Mods { shift: true })
+    assert s.rows() == [3, 4, 5, 9, 10, 11, 12]
+    s.press(4, ui.Mods { cmd: true })
+    assert s.rows() == [3, 5, 9, 10, 11, 12] && !s.contains(4) && s.focused_row() == .Some(4)
+    // One row at a time, whatever is held.
+    let one = RowSelection.new(false)
+    one.select_only(1)
+    one.press(4, ui.Mods { shift: true })
+    assert one.rows() == [4]
+}
+
+test "what is selected follows its rows to other places, and goes with them" {
+    let s = RowSelection.new(true)
+    s.select_only(1)
+    s.extend_to(4)
+    s.remap({ i => if i == 2 { .None } else { .Some(10 - i) } })
+    assert s.rows() == [6, 7, 9] && s.focused_row() == .Some(6)
+}
+
+test "rows of any height are found by their place" {
+    let all = Heights.of([28.0, 24.0, 40.0, 24.0])
+    assert all.count() == 4 && all.total() == 116.0
+    assert all.row_at(
+        -5.0
+    ) == 0 && all.row_at(27.0) == 0 && all.row_at(28.0) == 1 && all.row_at(91.0) == 2 && all.row_at(500.0) == 3
+    assert Heights.Uniform { h: 20.0, count: 50_000 }.row_at(999_999.0) == 49_999
+}
+
+struct Page { list: State, said: Vec<str> = [] }
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            s.list.draw(kit.standard_palette(false), mut v, W, H)
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut c: ui.Cmds<Msg>) {
+        match s.list.on(msg.clone(), mut c) {
+            .Some(.Opened(id)) => s.said.push("open $id")
+            .Some(.Menu(id)) => s.said.push("menu ${id ?? "-"}")
+            _ => {}
+        }
+    }
+}
+priv fn fruit(many: bool) -> kit.testing.TestWindow<Page, Msg> {
+    let s = State.new("Fruit", allows_multiple: many)
+    s.set_items([
+        Item.header("a", "First"), Item.new("apple", "Apple"), Item.new("apricot", "Apricot")
+        Item.new("banana", "Banana"), Item.header("b", "Second"), Item { kind: .Disabled, ..Item.new("fig", "Fig") }
+        Item.new("cherry", "Cherry"), Item.new("aronia", "Ärger")
+    ])
+    kit.testing.TestWindow.open(W, H, Page { list: move s })
+}
+
+test "the arrow keys pass over headers and rows that are off, and Shift takes rows along" {
+    let d = fruit(true)
+    assert d.tab_to("Fruit")
+    d.key(.Down)
+    assert d.page.list.selected_ids() == ["apple"]
+    d.key(.End)
+    assert d.page.list.selected_ids() == ["aronia"]
+    d.key(.Up)
+    d.key(.Up, ui.Mods { shift: true })
+    assert d.page.list.selected_ids() == ["banana", "cherry"]
+    d.key(.Char { ch: 'a' }, ui.Mods { cmd: true })
+    assert d.page.list.selected_ids().len() == 5
+    d.key(.Home)
+    d.key(.Up)
+    assert d.page.list.selected_ids() == ["apple"]
+    d.key(.Enter)
+    assert d.page.said == ["open apple"]
+}
+
+test "an item opens with a double click, or with one when the list says so" {
+    let d = fruit(false)
+    let at = d.rect_of("Apple")
+    d.click_at(at.x + 20.0, at.y + 10.0)
+    assert d.page.said.is_empty() && d.page.list.selected_ids() == ["apple"]
+    d.page.list.open_on = .SingleClick
+    // Also the one that is selected.
+    d.advance_ms(1000)
+    d.click_at(at.x + 20.0, at.y + 10.0)
+    let at = d.rect_of("Banana")
+    d.click_at(at.x + 20.0, at.y + 10.0)
+    assert d.page.said == ["open apple", "open banana"]
+}
+
+test "letters go to the next name that starts with them, also when they come one by one" {
+    let d = fruit(false)
+    assert d.tab_to("Fruit")
+    d.type_text("a")
+    assert d.page.list.selected_ids() == ["apple"]
+    d.type_text("a")
+    assert d.page.list.selected_ids() == ["apricot"]
+    d.advance_ms(800)
+    d.type_text("b")
+    d.type_text("a")
+    assert d.page.list.selected_ids() == ["banana"]
+    d.advance_ms(800)
+    d.type_text("Ä")
+    assert d.page.list.selected_ids() == ["aronia"]
+}
+
+test "a click selects, a double click opens, and a right click selects what it asks about" {
+    let d = fruit(true)
+    d.click("Apple")
+    assert d.page.list.selected_ids() == ["apple"] && d.focused_name().starts_with("Fruit")
+    let r = d.rect_of("Banana")
+    d.right_click_at(r.x + 20.0, r.y + 5.0)
+    assert d.page.list.selected_ids() == ["banana"] && d.page.said == ["menu banana"]
+    d.advance_ms(1000)
+    for _ in 0..2 { d.click("Cherry") }
+    assert d.page.said == ["menu banana", "open cherry"]
+    // Beside the rows nothing is selected.
+    d.click_at(50.0, H - 2.0)
+    assert d.page.list.selected_ids() == []
+}
+
+test "a press that moves over the rows selects them, and a screen reader can press one" {
+    let d = fruit(true)
+    let (a, b) = (d.rect_of("Apple"), d.rect_of("Banana"))
+    d.send_input(.Move { x: 40.0, y: a.y + 5.0 })
+    d.send_input(.Down { x: 40.0, y: a.y + 5.0 })
+    d.send_input(.Move { x: 40.0, y: b.y + 5.0 })
+    assert d.page.list.selected_ids() == ["apple", "apricot", "banana"]
+    d.send_input(.Up { x: 40.0, y: b.y + 5.0 })
+    d.draw_frames(2)
+    // A plain click on one of several takes it alone, when the button is released.
+    d.click("Apricot")
+    assert d.page.list.selected_ids() == ["apricot"]
+    d.send_input(.Activate { id: d.page.list.rows.row_id("cherry".hash()) })
+    assert d.page.list.selected_ids() == ["cherry"]
+}
+
+test "of 50,000 rows only those in sight are drawn, and what is selected survives new rows" {
+    let s = State.new("Numbers", allows_multiple: true)
+    s.set_items([Item.new("$i", "Row $i") for i in 0..50_000])
+    let d = kit.testing.TestWindow.open(W, H, Page { list: move s })
+    assert d.tab_to("Numbers")
+    d.key(.End)
+    d.advance_ms(600)
+    assert d.page.list.selected_ids() == ["49999"] && d.shows("Row 49999") && !d.shows("Row 40000")
+    d.page.list.set_items([Item.new("$i", "Row $i") for i in 49_990..50_010])
+    d.redraw()
+    d.draw_frames(2)
+    assert d.page.list.selected_ids() == ["49999"] && d.shows("Row 49999")
+}
+
+priv enum HandMsg { List(Msg), Carry(kit.reorder.DragMsg) }
+priv struct Shelf { list: State, carry: kit.reorder.DragSession = kit.reorder.DragSession.new(), before: Vec<str> = [] }
+impl ui.App<HandMsg> for Shelf {
+    fn draw(s: Shelf, mut v: ui.View<HandMsg>) {
+        v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.scope("list", { (move m: Msg) -> HandMsg => .List(move m) }) { mut v =>
+                s.list.draw(kit.standard_palette(false), mut v, W, H)
+                s.list.draw_drop_targets(s.carry, kit.standard_palette(false), mut v, W)
+                s.list.draw_dragged(s.carry, kit.standard_palette(false), mut v)
+            }
+            s.carry.on_drop_outside(mut v, .Carry(.Cancel)) { move m => .Carry(move m) }
+        }
+    }
+    fn on(mut s: Shelf, msg: HandMsg, mut c: ui.Cmds<HandMsg>) {
+        match msg {
+            .Carry(m) => s.carry.on(m.clone(), mut c)
+            .List(m) => {
+                let out = c.scope({ (move m: Msg) -> HandMsg => .List(move m) }) { mut c =>
+                    s.list.on(m.clone(), mut c)
+                }
+                match out {
+                    .Some(.Drag(m)) => s.carry.on(m, mut c)
+                    .Some(.Dropped { before }) => {
+                        let _ = s.carry.take_dropped()
+                        s.before.push(before ?? "the end")
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+test "selected rows are dragged together, the list scrolls near its end, and Escape puts them back" {
+    let s = State.new("Numbers", allows_multiple: true, can_drag: true)
+    s.set_items([Item.new("$i", "Row $i") for i in 0..1000])
+    let d = kit.testing.TestWindow.open(W, H, Shelf { list: move s })
+    d.click("Row 1")
+    d.send_input(.Move { x: 50.0, y: 40.0 })
+    d.send_input(.Down { x: 50.0, y: 40.0 })
+    d.send_input(.Move { x: 50.0, y: 110.0 })
+    d.draw_frames(3)
+    assert d.page.carry.item() is .Some(h) && h.id == "1" && d.shows("Row 3")
+    d.send_input(.Up { x: 50.0, y: 110.0 })
+    d.draw_frames(3)
+    // Rows start 6 points down and are 24 tall: 110 is in the upper half of the fifth.
+    assert d.page.before == ["4"] && d.page.carry.item() is .None && d.page.list.selected_ids() == ["1"]
+
+    d.send_input(.Down { x: 50.0, y: 40.0 })
+    d.send_input(.Move { x: 50.0, y: H - 2.0 })
+    d.advance_ms(1000)
+    let went = d.page.list.rows.scroll.offset(d.scene.now_ns)
+    // The row it began on is far out of sight, and still holds the pointer.
+    assert went > 300.0 && d.page.carry.item() is .Some(_)
+    d.key(.Escape)
+    d.send_input(.Up { x: 50.0, y: H - 2.0 })
+    d.draw_frames(3)
+    assert d.page.carry.item() is .None && d.page.before.len() == 1
+}
+
+priv fn named(ids: [str]) -> Vec<Item> { [Item.new(i, "Row $i") for i in ids] }
+
+test "what is selected keeps its rows when the row of the keyboard goes away" {
+    let s = State.new("Letters", allows_multiple: true)
+    s.set_items(named(["a", "b", "c"]))
+    s.rows.selection.select_only(0)
+    s.rows.selection.extend_to(2)
+    s.set_items(named(["a", "b"]))
+    s.set_items(named(["x", "a", "b"]))
+    assert s.selected_ids() == ["a", "b"]
+    s.set_items([])
+    assert s.selected_ids() == []
+}
+
+test "a dragged row keeps the pointer when rows come before it, and is let go when it is gone" {
+    let s = State.new("Letters", can_drag: true)
+    s.set_items(named(["a", "b", "c"]))
+    let d = kit.testing.TestWindow.open(W, H, Shelf { list: move s })
+    d.send_input(.Move { x: 50.0, y: 40.0 })
+    d.send_input(.Down { x: 50.0, y: 40.0 })
+    d.send_input(.Move { x: 50.0, y: 60.0 })
+    assert d.page.carry.is_dragging("b")
+    d.page.list.set_items(named(["new", "a", "b", "c"]))
+    d.redraw()
+    d.send_input(.Move { x: 50.0, y: 100.0 })
+    assert d.page.carry.item() is .Some(h) && h.y == 100.0
+    d.page.list.set_items(named(["new", "a", "c"]))
+    d.redraw()
+    d.draw_frames(2)
+    assert d.page.carry.item() is .None && d.page.list.rows.press is .None
+    d.send_input(.Up { x: 50.0, y: 100.0 })
+    d.draw_frames(2)
+    assert d.page.before == []
+}
+
+test "Command-A leaves the keyboard on a row that can be selected" {
+    let d = fruit(true)
+    assert d.tab_to("Fruit")
+    d.key(.Char { ch: 'a' }, ui.Mods { cmd: true })
+    d.key(.Enter)
+    assert d.page.said == ["open apple"]
+    d.key(.Up)
+    assert d.page.list.rows.selection.focused_row() == .Some(1)
+}
+
+test "fingers over a row scroll the list" {
+    let s = State.new("Numbers")
+    s.set_items([Item.new("$i", "Row $i") for i in 0..1000])
+    let d = kit.testing.TestWindow.open(W, H, Shelf { list: move s })
+    d.send_input(.Wheel { x: 50.0, y: 40.0, dy: 2400.0, precise: true })
+    d.draw_frames(2)
+    assert d.shows("Row 101") && !d.shows("Row 1")
+}
+
+priv struct Tall { list: State }
+impl ui.App<Msg> for Tall {
+    fn draw(s: Tall, mut v: ui.View<Msg>) {
+        v.scroll("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            s.list.draw(kit.standard_palette(false), mut v, W, H)
+            v.spacer("rest", .Fixed(1.0), .Fixed(5000.0))
+        }
+    }
+    fn on(mut s: Tall, msg: Msg, mut c: ui.Cmds<Msg>) { let _ = s.list.on(msg.clone(), mut c) }
+}
+
+test "events of a fast scroll that come before the next frame don't move the page around the list" {
+    let s = State.new("Numbers")
+    s.set_items([Item.new("$i", "Row $i") for i in 0..1000])
+    let d = kit.testing.TestWindow.open(W, H, Tall { list: move s })
+    let at = d.rect_of("Row 0").y
+    d.send_input(.Move { x: 50.0, y: 40.0 })
+    for _ in 0..4 { d.scene.input(mut d.page, .Wheel { x: 50.0, y: 40.0, dy: 600.0, precise: true }) }
+    d.draw_frames(2)
+    assert d.shows("Row 101") && d.rect_of("Row 100").y == at
+}
+
+priv fn sized(more: f32) -> RowsMsg {
+    .Sized { box: ui.Id.none(), h: 240.0, is_motion_reduced: true, extra_height: more, duration_scale: 1.0 }
+}
+test "a theme's rows grow under a list that is scrolled, and shrink back" {
+    let r = Rows.new(RowsOptions {})
+    r.set_layout(.Uniform { h: 24.0, count: 100 }, { i => .Some(i) })
+    let cmds = ui.Cmds.new<RowsMsg>()
+    let _ = r.on(sized(0.0), mut cmds, { i => Row { key: i } }, { _, _ => false })
+    r.scroll.jump_to(1200.0)
+    let _ = r.on(sized(4.0), mut cmds, { i => Row { key: i } }, { _, _ => false })
+    assert r.scroll.content_len == 2800.0 && r.top(50, 0) == 0.0
+    // The owner still counts in its own heights.
+    r.set_layout(.Uniform { h: 24.0, count: 50 }, { i => .Some(i) })
+    assert r.scroll.content_len == 1400.0
+    let _ = r.on(sized(0.0), mut cmds, { i => Row { key: i } }, { _, _ => false })
+    assert r.scroll.content_len == 1200.0
+    assert Heights.of([28.0, 24.0]).with_extra_height(4.0).top(2) == 60.0
+}
+
+test "a mouse wheel goes on with the page once the list has been at its end for a moment" {
+    let s = State.new("Numbers")
+    s.set_items([Item.new("$i", "Row $i") for i in 0..20])
+    let d = kit.testing.TestWindow.open(W, H, Tall { list: move s })
+    let page = ui.key("page")
+    d.send_input(.Move { x: 50.0, y: 40.0 })
+    d.send_input(.Wheel { x: 50.0, y: 40.0, dy: 2000.0 })
+    d.advance_ms(200)
+    assert d.shows("Row 19") && d.scene.scroll_of(page) == 0.0
+    d.send_input(.Wheel { x: 50.0, y: 40.0, dy: 20.0 })
+    d.advance_ms(300)
+    assert d.scene.scroll_of(page) == 0.0
+    d.send_input(.Wheel { x: 50.0, y: 40.0, dy: 20.0 })
+    d.advance_ms(300)
+    assert d.scene.scroll_of(page) == 20.0
+}

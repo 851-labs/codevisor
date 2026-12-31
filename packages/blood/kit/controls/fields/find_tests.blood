@@ -1,0 +1,208 @@
+/// The find bar by keyboard and pointer, and what it finds in a text.
+namespace kit.find_tests
+
+priv enum Msg { Find(kit.FindMsg) }
+
+priv struct Page {
+    find: kit.FindState = kit.FindState.new(), acts: Vec<kit.FindOut> = [], problem: str = "", w: f32 = 420.0
+}
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let found = kit.FindResult.Matches { index: 1, count: 3 }
+        if !s.problem.is_empty() { found = .Error(s.problem.clone()) }
+        v.scope("find", Msg.Find) { mut v =>
+            let look = kit.FindBar { w: s.w, result: move found, has_regex: true }
+            kit.find_bar(mut v, "bar", s.find, look, kit.standard_palette(false))
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg.clone() { .Find(m) => { let act = s.find.on(move m); if !(act is .Nothing) { s.acts.push(act) } } }
+    }
+}
+
+priv fn page() -> kit.testing.TestWindow<Page, Msg> { kit.testing.TestWindow.open(500.0, 200.0, Page {}) }
+
+test "Return steps through the places, with Shift backwards, and Escape closes" {
+    let d = page()
+    assert d.tab_to("Find")
+    d.type_text("a")
+    d.key(.Enter)
+    d.key(.Enter, ui.Mods { shift: true })
+    d.key(.Escape)
+    assert d.page.find.to_query().text == "a" && d.page.acts == [.Search, .Next, .Previous, .Close]
+    assert d.shows("1 of 3")
+}
+
+test "The switches are named, and each asks for another search" {
+    let d = page()
+    for name in ["Match Case", "Match Whole Word", "Use Regular Expression"] { d.click(name) }
+    let how = d.page.find.to_query().options
+    assert how == kit.FindOptions { case: true, word: true, regex: true } && d.page.acts.len() == 3
+    d.click("Match Case")
+    assert !d.page.find.to_query().options.case
+}
+
+test "The second row replaces one or all of them" {
+    let d = page()
+    assert !d.shows("Replace All")
+    d.click("Show Replace")
+    assert d.tab_to("Replace")
+    d.type_text("b")
+    d.key(.Enter)
+    d.key(.Enter, ui.Mods { cmd: true })
+    d.click("Replace All")
+    assert d.page.find.replacement() == "b" && d.page.acts == [.Replace, .ReplaceAll, .ReplaceAll]
+}
+
+test "The second row opens and closes with the bar, and its keys stop at once" {
+    let d = page()
+    let bar = ui.Id.root().child("find").child("bar").child("rows")
+    let height: f32 = 38.0
+    assert d.scene.rect_of(bar) is .Some(r) && r.h == height
+    for (name, to) in [("Show Replace", 70.0f32), ("Hide Replace", 38.0), ("Show Replace", 70.0)] {
+        let from = height
+        d.click(name)
+        let last = from
+        for _ in 0..60 {
+            let h = (d.scene.rect_of(bar) ?? ui.Rect.zero()).h
+            // Always on its way to the end, and never there in one step.
+            assert (to - h).abs() <= (to - last).abs() && (h - last).abs() < 12.0
+            last = h
+            d.draw_frames(1)
+        }
+        assert last == to && !d.scene.wants_frame_now()
+        height = last
+    }
+    assert d.tab_to("Replace")
+    d.click("Hide Replace")
+    d.key(.Enter)
+    assert !d.page.acts.any({ a => a is .Replace })
+}
+
+/// How strong the accent is under the switches. The bar has no other accent of this size.
+priv fn switch_fill(d: kit.testing.TestWindow<Page, Msg>) -> f32 {
+    let accent = kit.standard_palette(false).accent
+    let sum: f32 = 0.0
+    for m in d.scene.slab.v.decl.paints {
+        let c = m.mark.fill
+        if m.mark.at.w == kit.FIND_BUTTON_SIZE && c.r == accent.r && c.g == accent.g && c.b == accent.b { sum += c.a }
+    }
+    sum
+}
+
+test "The fill and the ink of a switch fade in, turn around halfway and rest" {
+    let d = page()
+    let full: f32 = 0.24
+    let texts = d.scene.slab.v.decl.paint_texts.len()
+    assert switch_fill(d) == 0.0
+    d.send_msg(.Find(.ToggleOption(.Case)))
+    let last = switch_fill(d)
+    assert last < full * 0.6
+    for _ in 0..3 {
+        d.draw_frames(1)
+        let fill = switch_fill(d)
+        assert fill >= last && fill - last < full * 0.7
+        last = fill
+    }
+    // One ink over the other.
+    assert last > 0.0 && last < full && d.scene.slab.v.decl.paint_texts.len() == texts + 1
+    d.send_msg(.Find(.ToggleOption(.Case)))
+    assert (switch_fill(d) - last).abs() < full * 0.5
+    d.advance_ms(1000)
+    assert switch_fill(d) == 0.0 && !d.scene.wants_frame_now()
+    d.send_msg(.Find(.ToggleOption(.Case)))
+    d.advance_ms(1000)
+    assert switch_fill(d) == full && d.scene.slab.v.decl.paint_texts.len() == texts && !d.scene.wants_frame_now()
+}
+
+test "The arrow is a symbol at rest, and lines only while it turns" {
+    let d = page()
+    let toggle = ui.Id.root().child("find").child("bar").child("rows").child("find").child("toggle")
+    for name in ["Show Replace", "Hide Replace"] {
+        assert d.scene.rect_of(toggle.child("symbol")) is .Some(_) && d.scene.rect_of(toggle.child("arrow")) is .None
+        d.click(name)
+        d.advance_ms(60)
+        assert d.scene.rect_of(toggle.child("symbol")) is .None && d.scene.rect_of(toggle.child("arrow")) is .Some(_)
+        d.advance_ms(1000)
+    }
+    assert d.scene.rect_of(toggle.child("symbol")) is .Some(_) && d.scene.rect_of(toggle.child("arrow")) is .None
+    assert !d.scene.wants_frame_now()
+}
+
+test "Steps are off while nothing can be found" {
+    let d = page()
+    d.page.problem = "A bracket is open"
+    d.redraw()
+    d.click("Next Match")
+    assert d.page.acts.is_empty() && d.shows("Not valid")
+}
+
+test "A narrow bar has no count, and all of it stays inside" {
+    let d = page()
+    d.type_text("a")
+    for w in [420.0f32, 310.0, 248.0, 188.0] {
+        d.page.w = w
+        d.redraw()
+        let (field, close) = (d.rect_of("Find"), d.rect_of("Close"))
+        assert field.x >= 0.0 && field.right() <= d.rect_of("Previous Match").x && close.right() <= w
+    }
+    assert !d.shows("1 of 3")
+}
+
+test "The switches are as large as the buttons beside the field, and as far from its end as from its edges" {
+    let d = page()
+    for w in [420.0f32, 248.0] {
+        d.page.w = w
+        d.redraw()
+        let (arrow, field) = (d.rect_of("Next Match"), d.rect_of("Find"))
+        let last = d.rect_of("Use Regular Expression")
+        let left = field.x
+        for name in ["Match Case", "Match Whole Word", "Use Regular Expression"] {
+            let at = d.rect_of(name)
+            assert at.w == arrow.w && at.h == arrow.h && at.y == arrow.y && at.x > left
+            left = at.right()
+        }
+        let end = field.right() - last.right()
+        assert end > 0.0 && last.y - field.y == end && field.bottom() - last.bottom() == end
+    }
+}
+
+test "Escape is the window's while the keyboard is elsewhere" {
+    let d = page()
+    d.key(.Escape)
+    assert d.page.acts.is_empty()
+    assert d.tab_to("Next Match")
+    d.key(.Escape)
+    assert d.page.acts == [.Close]
+}
+
+test "What is wanted becomes a search in a buffer" {
+    let b = text.Buffer.of("port Port report port_1 port")
+    let w = kit.FindQuery { text: "port", options: kit.FindOptions { word: true } }
+    assert b.find(w.query(), 0, 10).len() == 3
+}
+
+priv struct Lone { find: kit.FindState = kit.FindState.new(), acts: Vec<kit.FindOut> = [] }
+
+impl ui.App<Msg> for Lone {
+    fn draw(s: Lone, mut v: ui.View<Msg>) {
+        v.scope("find", Msg.Find) { mut v =>
+            kit.find_field(mut v, "all", "Find", s.find, 220.0, kit.standard_palette(false))
+        }
+    }
+    fn on(mut s: Lone, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg.clone() { .Find(m) => { let act = s.find.on(move m); if !(act is .Nothing) { s.acts.push(act) } } }
+    }
+}
+
+test "The field by itself goes on to what was found with Return and the down arrow" {
+    let d = kit.testing.TestWindow.open<Lone, Msg>(300.0, 60.0, Lone {})
+    assert d.tab_to("Find")
+    d.type_text("a")
+    d.key(.Down)
+    d.key(.Enter)
+    assert d.scene.focused() == kit.find_field_focus_id(ui.Id.root().child("find").child("all"))
+    d.click("Match Whole Word")
+    assert d.page.find.to_query().options.word && d.page.acts == [.Search, .Next, .Next, .Search]
+}

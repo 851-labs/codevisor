@@ -1,0 +1,77 @@
+/// What a person has on their machines: workspaces, each with the tabs that are open in it. Every screen takes these
+/// words, and only the server decides what they say.
+namespace client.workspaces
+
+@derive(Eq, Hash, Show) pub struct MachineId { pub text: str }
+@derive(Eq, Hash, Show) pub struct WorkspaceId { pub text: str }
+@derive(Eq, Hash, Show) pub struct TabId { pub text: str }
+
+@derive(Copy, Eq, Show, std.Variants) pub enum MachineKind { Laptop, Desktop, Server, Sandbox }
+/// Whether a machine answers. What was seen of it last stays while it doesn't.
+@derive(Eq, Show) pub enum Reach { Online, Connecting, Offline { reason: str } }
+@derive(Eq, Show) pub struct Machine { pub id: MachineId, pub name: str, pub kind: MachineKind, pub reach: Reach }
+
+/// What a chat needs from the person, from nothing to an answer.
+@derive(Eq, Show) pub enum Attention {
+    None
+    Working
+    /// The agent asked something and waits.
+    Question
+    /// It ended, and nobody has looked since.
+    Unread
+    Failed { reason: str }
+}
+/// What a tab shows.
+@derive(Eq, Show) pub enum TabContent {
+    /// Nothing yet: the person chooses what it becomes.
+    Empty
+    Chat { attention: Attention }
+    Terminal
+    Browser { address: str }
+    File { path: str }
+    Changes
+}
+@derive(Eq, Show) pub struct Tab { pub id: TabId, pub title: str, pub content: TabContent }
+
+/// `project` is the name of its repository or folder, or empty when it has none.
+@derive(Eq, Show) pub struct Workspace {
+    pub id: WorkspaceId
+    pub title: str
+    pub machine: MachineId
+    pub project: str = ""
+    pub tabs: Vec<Tab> = []
+}
+/// The most urgent of what its chats need. The order of urgency is that of `Attention.urgency`.
+pub fn Workspace.attention(w: Workspace) -> Attention {
+    let out: Attention = .None
+    for t in w.tabs { if t.content is .Chat { attention: a } && a.urgency() > out.urgency() { out = a.clone() } }
+    out
+}
+@budget(max_heap_allocs: 0)
+priv fn Attention.urgency(a: Attention) -> u8 {
+    match a { .None => 0, .Working => 1, .Unread => 2, .Failed { .. } => 3, .Question => 4 }
+}
+
+/// All that is known, in the order in which it shows.
+@derive(Eq, Show) pub struct Snapshot { pub machines: Vec<Machine> = [], pub workspaces: Vec<Workspace> = [] }
+pub fn Snapshot.workspace(s: Snapshot, id: WorkspaceId) -> Option<view Workspace> {
+    for w in s.workspaces { if w.id == id { return .Some(w) } }
+    .None
+}
+pub fn Snapshot.machine(s: Snapshot, id: MachineId) -> Option<view Machine> {
+    for m in s.machines { if m.id == id { return .Some(m) } }
+    .None
+}
+
+priv fn sample_chat(id: str, attention: Attention) -> Tab {
+    Tab { id: TabId { text: id.clone() }, title: id.clone(), content: .Chat { attention: attention.clone() } }
+}
+test "a workspace shows the most urgent of its chats" {
+    let w = Workspace {
+        id: WorkspaceId { text: "w" }, title: "w", machine: MachineId { text: "m" }
+        tabs: [sample_chat("a", .Working), sample_chat("b", .Question), sample_chat("c", .Unread)]
+    }
+    assert w.attention() == Attention.Question
+    w.tabs = [Tab { id: TabId { text: "t" }, title: "t", content: .Terminal }]
+    assert w.attention() == Attention.None
+}

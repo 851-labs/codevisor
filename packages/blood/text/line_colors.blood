@@ -1,0 +1,175 @@
+/// The colors of a file that is being edited, worked out only where somebody looks and only as far as needed.
+///
+/// A line's colors depend on the lines before it. `LineColors` keeps the lexer at a checkpoint every few lines, so
+/// any line is a short way from one. An edit leaves the checkpoints before it as they are. Those after it are checked
+/// again one by one, and as soon as one comes out as it was, so do all the rest.
+namespace text
+
+priv const CHECKPOINT_LINES: u64 = 64
+/// A line longer than this starts with a checkpoint, so that somebody who keeps its colors can tell whether they hold.
+pub const LONG_LINE_BYTES: u64 = 1024
+/// How many bytes are between two checkpoints, but for a line that has more.
+priv const CHECKPOINT_BYTES: u64 = 16 * 1024
+
+/// The lexer that line `line` starts with.
+priv struct Checkpoint { line: u64, lexer: LineLexer }
+
+pub struct LineColors {
+    /// In order. There is always one for line 0.
+    priv checkpoints: Vec<Checkpoint>
+    /// The first `valid_checkpoints` of them are right.
+    priv valid_checkpoints: u64 = 1
+    /// From this one on the checkpoints follow from each other, so if it is right, they all are.
+    priv chain_start: u64 = 0
+    /// The lines before `colored_lines` were read as they are now. Those before `once_colored_lines` were read at some
+    /// time, and are right too once a checkpoint comes out as it was.
+    priv colored_lines: u64 = 0
+    priv once_colored_lines: u64 = 0
+    /// Without colors no line depends on another, so only those before this one are read again.
+    priv edited: u64 = 0
+}
+
+pub fn LineColors.start(language: str) -> LineColors {
+    LineColors { checkpoints: [Checkpoint { line: 0, lexer: LineLexer.start(language) }] }
+}
+priv fn LineColors.is_plain(c: LineColors) -> bool { c.checkpoints[0].lexer.is_plain() }
+
+/// The buffer was edited.
+pub fn LineColors.edited(mut c: LineColors, e: LineEdit) {
+    let first = c.checkpoint_after(e.line)
+    if e.removed_lines > 0 {
+        let end = c.checkpoint_after(e.line + e.removed_lines)
+        if end > first {
+            let old = std.mem.replace(mut c.checkpoints, [])
+            let i: u64 = 0
+            for s in move old {
+                if i < first || i >= end { c.checkpoints.push(move s) }
+                i += 1
+            }
+            if c.chain_start >= end {
+                c.chain_start -= end - first
+            } else if c.chain_start > first { c.chain_start = first }
+        }
+    }
+    for i in first..c.checkpoints.len() {
+        c.checkpoints[i].line = c.checkpoints[i].line + e.added_lines - e.removed_lines
+    }
+    c.valid_checkpoints = std.num.min(c.valid_checkpoints, first)
+    c.chain_start = std.num.max(c.chain_start, first)
+    c.once_colored_lines = if c.once_colored_lines > e.line + e.removed_lines {
+        c.once_colored_lines + e.added_lines - e.removed_lines
+    } else { std.num.min(c.once_colored_lines, e.line) }
+    let last = if c.colored_lines >= c.edited { 0 } else if c.edited > e.line + e.removed_lines {
+        c.edited + e.added_lines - e.removed_lines
+    } else { 0 }
+    c.edited = std.num.max(last, e.line + e.added_lines + 1)
+    c.colored_lines = std.num.min(c.colored_lines, e.line)
+}
+/// Whether the lines up to `line` were read as they are now.
+pub fn LineColors.has_read(c: LineColors, line: u64) -> bool { c.colored_lines > line }
+/// The first checkpoint past line `line`.
+priv fn LineColors.checkpoint_after(c: LineColors, line: u64) -> u64 {
+    std.slice.partition_point(c.checkpoints, { s => s.line <= line })
+}
+
+/// Reads on toward line `to`, at most `budget` lines of the usual length, and visits all that it reads. False if there
+/// is more to read.
+fn LineColors.read(
+    mut c: LineColors, b: Buffer, to: u64, budget: u64, visit: (u64, view str, Vec<LineSpan>) -> (),
+) -> bool {
+    let to = std.num.min(to, b.line_count() - 1)
+    if c.colored_lines > to { return true }
+    let Checkpoint { line: from, lexer } = c.checkpoints[c.valid_checkpoints - 1]
+    if c.is_plain() { from = c.colored_lines }
+    let end = from + budget
+    // Since the last checkpoint, and in all.
+    let (since, work): (u64, u64) = (0, 0)
+    let spans: Vec<LineSpan> = []
+    b.each_line(from) { line, text =>
+        if line > from {
+            let valid = c.valid_checkpoints
+            if c.update_checkpoint(line, lexer, text.len() > LONG_LINE_BYTES || since + text.len() > CHECKPOINT_BYTES) {
+                return false
+            }
+            if c.valid_checkpoints > valid { since = 0 }
+            // It goes on from a checkpoint, so only there it can leave off early.
+            if line >= end || work > budget * TYPICAL_LINE_BYTES && since == 0 || c.colored_lines > to { return false }
+        }
+        since += text.len()
+        work += text.len()
+        lexer.line(text, mut spans)
+        visit(line, text, spans)
+        c.colored_lines = std.num.max(c.colored_lines, line + 1)
+        true
+    }
+    // Past the last checkpoint nothing tells whether the lines after it are right.
+    if c.valid_checkpoints == c.checkpoints.len() { c.chain_start = 0 }
+    c.once_colored_lines = if c.valid_checkpoints == c.checkpoints.len() && !c.is_plain() { c.colored_lines } else {
+        std.num.max(c.once_colored_lines, c.colored_lines)
+    }
+    c.colored_lines > to
+}
+/// The bytes of a line that isn't short.
+priv const TYPICAL_LINE_BYTES: u64 = 80
+/// The lexer came to line `line`. True if it is as it was there before, and so are all the lines after it.
+/// `needs_checkpoint` puts one here, however near the last one is.
+priv fn LineColors.update_checkpoint(mut c: LineColors, line: u64, lexer: LineLexer, needs_checkpoint: bool) -> bool {
+    if c.is_plain() {
+        if line < c.edited || line >= c.once_colored_lines { return false }
+        c.colored_lines = c.once_colored_lines
+        return true
+    }
+    let known = c.valid_checkpoints < c.checkpoints.len() && c.checkpoints[c.valid_checkpoints].line == line
+    if known {
+        let same = c.checkpoints[c.valid_checkpoints].lexer == lexer
+        if !same { c.checkpoints[c.valid_checkpoints].lexer = lexer }
+        c.valid_checkpoints += 1
+        if same && c.valid_checkpoints > c.chain_start {
+            c.valid_checkpoints = c.checkpoints.len()
+            c.colored_lines = std.num.max(c.colored_lines, c.once_colored_lines)
+            return true
+        }
+        if !same { c.chain_start = std.num.max(c.chain_start, c.valid_checkpoints) }
+    } else if needs_checkpoint || line >= c.checkpoints[c.valid_checkpoints - 1].line + CHECKPOINT_LINES {
+        let placed = try c.checkpoints.insert(c.valid_checkpoints, Checkpoint { line, lexer })
+        if placed.is_ok() {
+            if c.chain_start >= c.valid_checkpoints { c.chain_start += 1 }
+            c.valid_checkpoints += 1
+        }
+    }
+    false
+}
+
+/// What line `line` starts with, if that is known. It decides the colors of the line together with its text.
+pub fn LineColors.lexer_at(c: LineColors, line: u64) -> Option<LineLexer> {
+    if c.is_plain() { return .Some(c.checkpoints[0].lexer) }
+    let i = c.checkpoint_after(line) - 1
+    if c.checkpoints[i].line == line { .Some(c.checkpoints[i].lexer) } else { .None }
+}
+
+/// Visits the lines from `from` on with their colors, until `visit` answers false. Far past what was read the
+/// colors are a guess.
+pub fn LineColors.each(
+    c: LineColors, b: Buffer, from: u64, visit: (u64, view str, Vec<LineSpan>) -> bool from {},
+) { c.each_to(b, from, b.line_count(), visit) }
+/// The same for the lines `from..to`. It doesn't look at line `to`, which may be a long one.
+pub fn LineColors.each_to(
+    c: LineColors, b: Buffer, from: u64, to: u64, visit: (u64, view str, Vec<LineSpan>) -> bool from {},
+) {
+    let near = std.num.min(c.checkpoint_after(from), c.valid_checkpoints) - 1
+    // A checkpoint that wasn't checked yet is still the best guess.
+    if c.checkpoints[near].line + 4 * CHECKPOINT_LINES < from { near = c.checkpoint_after(from) - 1 }
+    let start = c.checkpoints[near].line
+    let lexer = c.checkpoints[near].lexer
+    // Without colors no line depends on another.
+    let far = start + 4 * CHECKPOINT_LINES < from || b.line_start(from) - b.line_start(start) > 4 * CHECKPOINT_BYTES
+    if far || c.is_plain() {
+        start = from
+        lexer = c.checkpoints[0].lexer
+    }
+    let spans: Vec<LineSpan> = []
+    b.each_line(start) { line, text =>
+        lexer.line(text, mut spans)
+        (line < from || visit(line, text, spans)) && line + 1 < to
+    }
+}

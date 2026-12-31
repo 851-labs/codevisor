@@ -1,0 +1,60 @@
+/// Line numbers beside code, with a mark at the edge for a line that changed.
+namespace kit
+
+/// `Removed` is a mark above the line, where others are gone, and `RemovedBelow` one below the last line.
+@derive(Copy, Eq, Show) pub enum GutterMark { None, Added, Changed, Removed, RemovedBelow }
+
+/// One line's part of a gutter, in points from the open group. The number ends `pad` before the right edge.
+@derive(Copy) pub struct GutterRow {
+    pub x: f32 = 0.0
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    pub pad: f32 = 0.0
+    pub number: Option<u64> = .None
+    pub font: ui.Font
+    pub color: ui.Color
+    pub mark: GutterMark = .None
+}
+
+priv const GUTTER_MARK_WIDTH: f32 = 3.0
+
+/// Paints it on the open group. Two columns of numbers are two calls.
+pub fn gutter_row<Msg>(mut v: ui.View<Msg>, r: GutterRow, p: Palette) {
+    if r.number is .Some(n) {
+        let digits = "$n"
+        let wide = v.measure_text(digits, r.font)
+        let at = ui.Rect.new(r.x + r.w - r.pad - wide, r.y, wide + 8.0, r.h)
+        let _ = v.paint_text(digits, ui.PaintText { at, color: r.color, font: r.font })
+    }
+    let (at, fill) = match r.mark {
+        .None => return
+        .Added => (ui.Rect.new(r.x, r.y, GUTTER_MARK_WIDTH, r.h), p.green)
+        .Changed => (ui.Rect.new(r.x, r.y, GUTTER_MARK_WIDTH, r.h), p.blue)
+        .Removed => (removed_mark(r.x, r.y), p.red)
+        .RemovedBelow => (removed_mark(r.x, r.y + r.h), p.red)
+    }
+    let is_removed = r.mark is .Removed | .RemovedBelow
+    let _ = v.paint_rect(
+        ui.PaintRect { at, fill, radius: if is_removed { GUTTER_MARK_WIDTH / 2.0 } else { 0.0 } }
+    )
+}
+
+/// Between two lines, at `y`.
+@budget(max_heap_allocs: 0)
+priv fn removed_mark(x: f32, y: f32) -> ui.Rect {
+    ui.Rect.new(x, y - GUTTER_MARK_WIDTH / 2.0, GUTTER_MARK_WIDTH * 2.0, GUTTER_MARK_WIDTH)
+}
+
+/// How wide a column for the numbers up to `lines` is, without anything around them. It never gets narrower
+/// than two digits, so a file that grows doesn't move at line 10.
+@budget(max_heap_allocs: 0)
+pub fn gutter_digits(lines: u64) -> u64 {
+    let n = lines
+    let digits: u64 = 1
+    while n >= 10 {
+        n /= 10
+        digits += 1
+    }
+    std.num.max(digits, 2)
+}

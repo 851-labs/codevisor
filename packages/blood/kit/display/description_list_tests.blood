@@ -1,0 +1,29 @@
+/// How descriptions share the width, and what VoiceOver hears.
+namespace kit.description_list_tests
+
+test "terms take what they need, up to their share, and none in a narrow place" {
+    assert kit.terms_width(80.2, 400.0, 0.45) == 81.0
+    assert kit.terms_width(300.0, 400.0, 0.45) == 180.0
+    assert kit.terms_width(80.0, 180.0, 0.45) == 0.0
+}
+
+priv const PATH: str = "A long value that takes more than a single line in a place as narrow as this one is"
+@derive(Copy) priv struct Page { w: f32 }
+priv fn draw(s: Page, mut v: ui.View<u8>) {
+    let facts: Vec<kit.Description> = [kit.Description {
+        term: "Kind", value: "Folder"
+    }, kit.Description { term: "Where", value: PATH }
+        kit.Description { term: "Tags", value: "" }]
+    kit.description_list(mut v, "facts", "About", facts, s.w, kit.DescriptionList {}, kit.standard_palette(false))
+}
+test "a long value wraps beside its term, or under it" {
+    for (width, lines) in [(300.0f32, 2.0f32), (160.0, 3.0)] {
+        let (w, shell) = (ui.Scene.headless<u8>(400.0, 400.0), ui.FakeShell {})
+        let _ = w.step_with(Page { w: width }, mut shell, ui.OutlineText {}, draw)
+        let kind = w.place_named("Kind: Folder").get()?
+        let path = w.place_named("Where: $PATH").get()?
+        let tags = w.place_named("Tags: –").get()?
+        assert path.h >= kit.TextStyle.Body.line_height() * lines
+        assert kind.bottom() < path.y && path.bottom() < tags.y
+    }
+}
