@@ -14,7 +14,7 @@ const lib = await relayLibraries()
 const mac = { skip: process.platform === "win32", timeout: 60000 }
 const choice = { harness: "codex", model: "large", project: "project" }
 
-async function fixture(t, overrides = {}) {
+async function fixture(t, overrides = {}, assets = {}) {
   const f = await remoteFixture(lib, { git: true, echo: true })
   const { context, account, pair } = f
   t.after(() => pair.controller.abort())
@@ -29,6 +29,7 @@ async function fixture(t, overrides = {}) {
     mode: "interactive",
     live: true,
     async checkedRead(path) {
+      if (path === "feature-flags" && f.data.localFeedFlags) return f.data.localFeedFlags()
       if (path === "sandboxes") return []
       assert.equal(path, "machines")
       return { machines: structuredClone(machines) }
@@ -40,7 +41,7 @@ async function fixture(t, overrides = {}) {
   }
   const snapshot = { connection: "interactive", workspaces: [] }
   const images = inspectorImages({ signal: context.signal })
-  const fleet = machineReader(api, snapshot, { retain: images.retain })
+  const fleet = machineReader(api, snapshot, { retain: images.retain, ...assets })
   const local = []
   const options = { profiles: () => () => ({}), palette: { files: [] }, interactive: true }
   const client = {
@@ -110,8 +111,8 @@ async function prepared(next, key, selection = choice) {
   return relay
 }
 
-async function activeOffice(t, runLocation) {
-  const f = await fixture(t)
+async function activeOffice(t, runLocation, assets) {
+  const f = await fixture(t, {}, assets)
   const { machine_page: page } = await f.join()
   const relay = await prepared(f.next, page.key)
   const fields = {

@@ -4,6 +4,7 @@ import { relativeMutation } from "./relative-menu.mjs"
 import { archiveMutation } from "./remote-archive-request.mjs"
 import { remoteCheckouts } from "./remote-checkout.mjs"
 import { directoryWrite } from "./remote-directories.mjs"
+import { remoteFeedRoute } from "./remote-feed-route.mjs"
 import { matchMachine } from "./remote-machine.mjs"
 import { remoteRoute, remoteUploadLimit } from "./remote-routes.mjs"
 import { remoteSession } from "./remote-side.mjs"
@@ -92,15 +93,18 @@ export async function remoteTransport(
 
   async function send(path, options) {
     requireLive()
-    requireCurrent(
-      remoteRoute(
-        path,
-        options.method,
-        target.origin,
-        options.remoteFolders === true,
-        options.restoreFrom
+    if (options.remoteFeed) {
+      requireCurrent(!sandbox && remoteFeedRoute(path, options.method))
+    } else
+      requireCurrent(
+        remoteRoute(
+          path,
+          options.method,
+          target.origin,
+          options.remoteFolders === true,
+          options.restoreFrom
+        )
       )
-    )
     if (
       path === "sessions/wait" ||
       (path.startsWith("workspaces/") && (options.method === "PATCH" || path.endsWith("/archive")))
@@ -140,12 +144,13 @@ export async function remoteTransport(
     return response
   }
 
-  async function read(path, limit, deadline, folders = false) {
+  async function read(path, limit, deadline, folders = false, remoteFeed = false) {
     const signals = deadline ? [signal, deadline] : [signal]
     const response = await send(path, {
       method: "GET",
       signal: AbortSignal.any(signals),
-      ...(folders && { remoteFolders: true })
+      ...(folders && { remoteFolders: true }),
+      ...(remoteFeed && { remoteFeed: true })
     })
     if (response.status !== 200) {
       await response.body?.cancel()
@@ -166,7 +171,8 @@ export async function remoteTransport(
     { signal },
     checkMachine,
     (path, deadline) => read(path, undefined, deadline),
-    send
+    (path, request) =>
+      send(path, path.startsWith("feed/") ? { ...request, remoteFeed: true } : request)
   )
   async function checkedChat(id) {
     const connection = peer
@@ -228,6 +234,7 @@ export async function remoteTransport(
           signal,
           checkMachine
         ),
+    feedGet: (path) => read(path, undefined, AbortSignal.timeout(12000), false, true),
     async restoreStream(from) {
       requireCurrent(!sandbox && Number.isSafeInteger(from) && from >= 0)
       await checkMachine()

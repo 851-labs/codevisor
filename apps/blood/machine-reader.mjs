@@ -210,6 +210,7 @@ export function machineReader(
       change.apply()
       room.name = choice.summary.name
     } else {
+      const key = randomUUID()
       const context = {
         info,
         storage,
@@ -218,11 +219,11 @@ export function machineReader(
         signal,
         verifyLocal: verify,
         keys: authority,
-        assets,
+        assets: { ...assets, feedLocal: checkedRead, feedRelay: key, feedName: () => room?.name },
         sandbox
       }
       const client = await remoteChats(context, trusted)
-      room = { key: randomUUID(), name: choice.summary.name, target: trusted, client, sandbox }
+      room = { key, name: choice.summary.name, target: trusted, client, sandbox }
       try {
         compatible(rooms, room.key, client.snapshot().workspaces, view.workspaces)
         rooms.set(room.key, room)
@@ -328,5 +329,6 @@ export function machineReader(
     (key, rows) => compatible(rooms, key, rows, view.workspaces),
     signal
   )
-  return { open, sidebar, resolve: (key) => rooms.get(key)?.client }
+  const feeds = () => Array.from(rooms.values(), (room) => room.client.feed).filter(Boolean)
+  return { open, sidebar, feeds, resolve: (key) => rooms.get(key)?.client }
 }

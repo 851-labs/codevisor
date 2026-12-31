@@ -1,5 +1,6 @@
 import { samePost } from "./feed-actions.mjs"
 import { feedPage, feedThread } from "./feed-records.mjs"
+import { FeedUnavailable } from "./feed-replicas.mjs"
 import { feedWindow } from "./feed-window.mjs"
 
 const batch = 20
@@ -30,7 +31,7 @@ function index(threads, previous, removed) {
   return posts
 }
 
-export function feedTimeline(get) {
+export function feedTimeline(get, fleet) {
   let history = []
   let loaded = []
   let known = new Map()
@@ -106,6 +107,25 @@ export function feedTimeline(get) {
       tail += 60
       return
     }
+    if (fleet?.active && !(focus && task === "refresh")) {
+      const older = task === "older"
+      if (older && !before) throw new Error("No more posts")
+      const target = length + (older ? batch : 0)
+      const existing = new Set(history.map((row) => row.rootId))
+      const keep = stay || timeline.newer
+      const result = await fleet.refresh(target, older, false, keep ? existing : undefined)
+      commit(result.threads, result.more, older || stay || timeline.newer)
+      if (older) {
+        for (const thread of result.threads) {
+          if (existing.has(thread.rootId) || loaded.includes(thread.rootId)) continue
+          loaded.push(thread.rootId)
+          pending.delete(thread.rootId)
+        }
+      }
+      length = Math.max(result.threads.length, target)
+      focus = undefined
+      return
+    }
     if (task === "older") {
       if (!before) throw new Error("No more posts")
       const page = await fetchPage(before)
@@ -122,6 +142,12 @@ export function feedTimeline(get) {
       try {
         await open(focus.rootId, false)
       } catch (error) {
+        if (error instanceof FeedUnavailable) {
+          const selected = focus.rootId
+          await load("home", stay)
+          if (known.has(selected)) await open(selected)
+          return
+        }
         if (error?.status !== 404) throw error
         remove(focus.posts[0])
       }
@@ -152,7 +178,9 @@ export function feedTimeline(get) {
 
   async function open(key, first = true) {
     const expected = first ? lookup(key) : focus.posts[0]
-    const row = feedThread(await get("feed/posts/" + key))
+    let row
+    if (fleet?.tracking) row = await fleet.open(expected)
+    else row = feedThread(await get("feed/posts/" + key))
     if (
       !samePost(
         row.posts.find((item) => item.id === key),
@@ -253,6 +281,7 @@ export function feedTimeline(get) {
       return focus?.rootId ?? ""
     },
     async peek() {
+      if (fleet?.active) return fleet.peek()
       const page = await fetchPage()
       let time = 0
       for (const { posts } of page.threads)

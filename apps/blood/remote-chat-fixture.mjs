@@ -33,7 +33,15 @@ export async function remoteFixture(lib, options = {}) {
     const route = path.slice(4)
     let value,
       status = 200
-    if (data.cloneProject && route.startsWith("projects/from-git")) {
+    if (data.feed && (route === "feature-flags" || route.startsWith("feed"))) {
+      const result = await data.feed(
+        method,
+        route,
+        body?.length ? JSON.parse(body.toString()) : undefined
+      )
+      status = result.status
+      value = result.value
+    } else if (data.cloneProject && route.startsWith("projects/from-git")) {
       const response = await data.cloneProject(
         method,
         route,

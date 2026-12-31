@@ -76,7 +76,9 @@ export class ChatPictures {
   }
 
   owns(token) {
-    return this.#views.some((view) => view.handles.has(token))
+    return (
+      this.#views.some((view) => view.handles.has(token)) || this.#botMedia?.has?.(token) === true
+    )
   }
 
   read(token) {

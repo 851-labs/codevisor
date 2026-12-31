@@ -13,7 +13,7 @@ priv fn visit_feed_author(mut s: State, post: str, key: str, mut cmds: ui.Cmds<M
     let .Some(item) = page.item(post) else { return }
     let .Some(person) = feed_link(item, key) else { return }
     if person.kind == "user" || person.session.is_empty() { return }
-    if !person.bot.is_empty() && can_browse_bots(s) {
+    if person.relay.is_empty() && !person.bot.is_empty() && can_browse_bots(s) {
         let owner = person.bot.clone()
         if !s.bots { switch_mode(mut s, true, mut cmds) }
         if s.directory.phase == .Loading {
@@ -28,14 +28,14 @@ priv fn visit_feed_author(mut s: State, post: str, key: str, mut cmds: ui.Cmds<M
     }
     for i in 0..s.navigation.workspaces.len() {
         let w = s.navigation.workspaces[i]
-        if w.archived { continue }
-        if w.home is .Some(home) && home.id == person.session {
+        if w.archived || w.relay_missing || w.relay != person.relay { continue }
+        if w.home is .Some(home) && !home.relay_missing && home.id == person.session {
             s.bots = false
             show_workspace(mut s, i, .None)
             return
         }
         for j in 0..w.tabs.len() {
-            if w.tabs[j].kind == "chat" && w.tabs[j].id == person.session {
+            if w.tabs[j].kind == "chat" && !w.tabs[j].relay_missing && w.tabs[j].id == person.session {
                 s.bots = false
                 show_workspace(mut s, i, .Some(j))
                 return

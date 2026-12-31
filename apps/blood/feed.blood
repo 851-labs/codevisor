@@ -7,12 +7,15 @@ namespace codevisor
     name: str
     bot: str = ""
     session: str = ""
+    relay: str = ""
     harness: str = ""
 }
 
 @derive(std.Json) struct FeedPost {
     key: str
     parent: str = ""
+    machine: str = ""
+    reply_via: str = ""
     at_ms: i64
     author: FeedPerson
     content: str
@@ -39,6 +42,7 @@ namespace codevisor
     newer: bool = false
     shifted: bool = false
     new_count: u64 = 0
+    computers: u64 = 0
     writable: bool = false
     notice: str = ""
 }
