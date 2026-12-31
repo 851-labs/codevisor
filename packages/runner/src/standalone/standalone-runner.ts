@@ -24,7 +24,12 @@ import {
   prepareMachineTunnel
 } from "@codevisor/cloud-client/node-tunnel"
 import type { MachineSessionRoutes, ServedMachineRoutes } from "@codevisor/machine-routes"
-import { makeFleet, type FleetCloud, type SkillEntry } from "@codevisor/mcp/gateway-core"
+import {
+  makeFleet,
+  type FeedGate,
+  type FleetCloud,
+  type SkillEntry
+} from "@codevisor/mcp/gateway-core"
 
 import { openEventJournal } from "../event-journal.js"
 import { makeEventDelivery } from "../runner-events.js"
@@ -36,6 +41,7 @@ import { syncProjectBranch } from "./branch-sync.js"
 import { openChatBindings } from "./chat-bindings.js"
 import { makeChatCommands } from "./chat-commands.js"
 import { chatInbox, runnerKeys } from "./chat-inbox.js"
+import { chatNotifier, type NotifyChat } from "./chat-notices.js"
 import { chatRecoveryClient } from "./chat-recovery.js"
 import { uploadChatEvents, type ChatUploads } from "./chat-uploads.js"
 import { claudeInstaller, codexInstaller } from "./claude-install.js"
@@ -44,7 +50,7 @@ import { managedProject, runnerVersion } from "./managed-project.js"
 import { managedRequest } from "./managed-request.js"
 import { withRunnerArtifacts } from "./runner-artifacts.js"
 import { makeRunnerFiles } from "./runner-files.js"
-import { runnerGateway } from "./runner-gateway.js"
+import { runnerGateway, type AnswerMachineCall } from "./runner-gateway.js"
 import { withGeneratedImages } from "./runner-generated-images.js"
 import { runnerMachineTools } from "./runner-machine-tools.js"
 import type { ProjectNavigation } from "./runner-navigation.js"
@@ -59,6 +65,8 @@ import {
   STANDALONE_CONFIG_FILE
 } from "./standalone-config.js"
 
+export type { ChatNotice, NotifyChat } from "./chat-notices.js"
+
 export interface ManagedMachine {
   readonly machine: { id: string; name: string }
   readonly dataDir: string
@@ -66,6 +74,7 @@ export interface ManagedMachine {
   readonly project?: Project | undefined
   readonly sandboxId?: string | undefined
   readonly sessions: MachineSessionRoutes
+  readonly notifyChat?: NotifyChat | undefined
   readonly cwd: (id: string) => string | undefined
   readonly secretKey: string
   readonly ack: (ids: readonly string[], results: readonly InboxOAuthResult[]) => void
@@ -84,6 +93,8 @@ export interface ManagedRoutes extends ServedMachineRoutes {
   readonly projectNavigation: ProjectNavigation
   readonly localPlugin: LocalPluginSource
   readonly skills: () => Promise<ReadonlyArray<SkillEntry>>
+  readonly feed: FeedGate
+  readonly answerMachineCall: AnswerMachineCall
   readonly connected: () => Promise<void>
   readonly receive: (frame: HubInboxItem) => void
 }
@@ -143,7 +154,8 @@ export const startStandaloneRunner = async (
       const names = new Set(local.map((entry) => entry.name))
       return [...local, ...saved.filter((entry) => !names.has(entry.name))]
     })
-  const skillRoutes = savedSkills && runnerSkillRoutes(savedSkills)
+  const feed: FeedGate = { enabled: () => routes.feed.enabled() }
+  const skillRoutes = savedSkills && runnerSkillRoutes(savedSkills, feed)
   const fleetCloud: FleetCloud = {
     machines: () => connection?.machines(),
     request: (id, body, signal) =>
@@ -195,6 +207,7 @@ export const startStandaloneRunner = async (
     savedSkills &&
     runnerMachineTools({
       savedSkills,
+      feed,
       plugins,
       shell,
       bindings,
@@ -211,6 +224,7 @@ export const startStandaloneRunner = async (
       local: machineTools?.invoke,
       project: managed?.project,
       savedSkills,
+      feed,
       cloud: fleetCloud,
       plugins,
       onEvent,
@@ -278,6 +292,15 @@ export const startStandaloneRunner = async (
     services,
     project: managed?.project,
     sandboxId: project?.sandboxId,
+    notifyChat:
+      project &&
+      files &&
+      chatNotifier({
+        projectId: project.id,
+        request: sessions.agentRequest,
+        save: files.save,
+        log
+      }),
     cwd: (id) => bindings.cwdOf(id),
     secretKey: config.secretKey,
     ack: (ids, results) => connection?.ackInboxItems(ids, results),
@@ -302,6 +325,7 @@ export const startStandaloneRunner = async (
   if (machineTools)
     channelHandlers[GATEWAY_CHANNEL_TYPE] = runnerGateway(
       machineTools.invoke,
+      routes.answerMachineCall,
       () => connection?.machines(),
       log
     )

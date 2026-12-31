@@ -1,7 +1,9 @@
 export { cloudExecuteSkill, CLOUD_SKILL_NAMES } from "./gateway-cloud-skill.js"
+export { assertFeedAvailable, feedEnabled, type FeedGate } from "./feed-gate.js"
 export {
   cloudExecuteDescription,
   executeToolDescription,
+  FEED_CAPABILITY,
   type ExternalClient
 } from "./gateway-descriptions.js"
 export { gatewayToolError } from "./gateway-tool-error.js"

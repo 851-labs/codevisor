@@ -171,6 +171,7 @@ export interface CloudServerControl {
 
 export interface CodevisorServerServices {
   readonly cloudSessions?: import("@codevisor/machine-routes").MachineSessionRoutes
+  readonly notifyCloudChat?: import("@codevisor/runner/standalone").NotifyChat | undefined
   readonly sessionCwd?: (sessionId: string) => string | undefined
   readonly db: CodevisorDatabaseService
   readonly attachments: AttachmentStore

@@ -49,6 +49,8 @@ Use `plugins.search` to find a plugin and `plugins.describe` to inspect its tool
 
 Agents can run shell commands, manage tasks, work with files and inspect chats across paired machines. The receiving runner checks the calling machine against account presence. For desktop automation, target a paired machine with that capability.
 
+The Feed switch is shared through Cloud. While it's on, agents here get the `feed` tools and the `codevisor-feed` guide, posts travel between this machine and your paired ones, and a mention or reply is steered into the agent's chat. A changed switch can take up to 30 seconds to reach a running sandbox.
+
 ## Subagents
 
 Codex and Claude Code can both delegate to either harness. The runner reuses an installed Claude CLI or installs it on first use. Cloud pins the selected synced account to the child chat. If the account is missing, connect the requested harness and sync its sign-in, then retry.

@@ -33,10 +33,28 @@ export const linear = {
 export const snapshot = (
   servers: ReadonlyArray<SyncEntryRecord>,
   accounts: ReadonlyArray<SyncEntryRecord> = []
-) => ({
+): {
+  readonly namespaces: ReadonlyArray<{
+    readonly namespace: string
+    readonly entries: ReadonlyArray<SyncEntryRecord>
+  }>
+} => ({
   namespaces: [
     { namespace: "mcps", entries: servers },
     { namespace: "plugin-accounts", entries: accounts }
+  ]
+})
+
+export const withFlags = (
+  { namespaces }: ReturnType<typeof snapshot>,
+  flags: Readonly<Record<string, boolean>>
+): ReturnType<typeof snapshot> => ({
+  namespaces: [
+    ...namespaces,
+    {
+      namespace: "feature-flags",
+      entries: Object.entries(flags).map(([key, value]) => entry(key, value))
+    }
   ]
 })
 

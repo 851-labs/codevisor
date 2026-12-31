@@ -1,8 +1,15 @@
-import type { FeedPerson, FeedPost, SessionSummary } from "@codevisor/api"
+import type { AttachmentRef, FeedPerson, FeedPost, SessionSummary } from "@codevisor/api"
+import type { ChatNotice } from "@codevisor/runner/standalone"
 
 import { drainPromptQueue } from "../routes/prompt-queue.js"
 import { attribute } from "../routes/session-event-messages.js"
-import { HttpFailure, run, sessionIsArchived, swallowError } from "../server-context.js"
+import {
+  HttpFailure,
+  run,
+  sessionIsArchived,
+  swallowError,
+  type CodevisorServerServices
+} from "../server-context.js"
 import { mediaAttachments } from "./feed-media.js"
 import { samePerson, type FeedHost } from "./feed-people.js"
 
@@ -30,18 +37,38 @@ export const pingAgentsHere = async (
   if (here.length === 0) return
 
   const text = feedEvent(post, parent)
-  const attachments = await mediaAttachments(services, post)
+  const media = await mediaAttachments(services, post)
   for (const person of here) {
     const chat = await listeningChat(host, person.agentId)
     if (chat === undefined) continue
-    await run(
-      services.db.createPromptQueueItem(chat.id, text, attachments, undefined, undefined, "system")
-    )
-    void drainPromptQueue(services, host.fanout, host.routeState, config.id, chat.id).catch(
-      swallowError
-    )
+    if (services.notifyCloudChat === undefined) await queueEvent(host, chat.id, text, media)
+    else await services.notifyCloudChat(chat.id, cloudNotice(services, post, text))
   }
 }
+
+const queueEvent = async (
+  { services, fanout, routeState, config }: FeedHost,
+  chatId: string,
+  text: string,
+  media: ReadonlyArray<AttachmentRef>
+): Promise<void> => {
+  await run(services.db.createPromptQueueItem(chatId, text, media, undefined, undefined, "system"))
+  void drainPromptQueue(services, fanout, routeState, config.id, chatId).catch(swallowError)
+}
+
+const cloudNotice = (
+  { attachments }: CodevisorServerServices,
+  { id, media }: FeedPost,
+  text: string
+): ChatNotice => ({
+  id: `feed-${id}`,
+  text,
+  files: media.map(({ name, mimeType, sha256 }) => ({
+    name,
+    mimeType,
+    path: attachments.objectPath(sha256)
+  }))
+})
 
 const listeningChat = async (
   { services, config }: FeedHost,

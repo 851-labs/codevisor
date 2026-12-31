@@ -5,40 +5,46 @@ import {
   AUTOMATION_SKILLS,
   composerSkills,
   executeSkill,
+  feedEnabled,
   packagedSkill,
   skillEntries,
+  type FeedGate,
   type SkillEntry
 } from "@codevisor/mcp/gateway-core"
 
 import type { RunnerSkills } from "./runner-skills.js"
 
-export const runnerGuides = () =>
-  skillEntries(
-    [
-      executeSkill,
-      ...AUTOMATION_SKILLS.filter((skill) => skill.gate === "codevisor").map((skill) =>
-        packagedSkill({
-          ...skill,
-          path: () =>
-            fileURLToPath(
-              new URL(
-                "../../../automation/resources/automation-skills/" + skill.name + "/SKILL.md",
-                import.meta.url
-              )
-            )
-        })
-      )
-    ],
-    { enabledIds: new Set(["codevisor"]) },
-    undefined
-  )
+export const runnerGuides = (hasFeed: boolean): Promise<ReadonlyArray<SkillEntry>> =>
+  skillEntries(guides, { enabledIds: hasFeed ? feedGates : commonGates }, undefined)
 
-export const runnerSkillRoutes = (saved: RunnerSkills): MachineSessionRoutes["request"] => {
-  const guides = runnerGuides()
-  return async (req, res, url) => {
+const commonGates = new Set(["codevisor"])
+const feedGates = new Set([...commonGates, "feed"])
+
+const guides = [
+  executeSkill,
+  ...AUTOMATION_SKILLS.map((skill) =>
+    packagedSkill(
+      {
+        ...skill,
+        path: () =>
+          fileURLToPath(
+            new URL(
+              "../../../automation/resources/automation-skills/" + skill.name + "/SKILL.md",
+              import.meta.url
+            )
+          )
+      },
+      skill.gate
+    )
+  )
+]
+
+export const runnerSkillRoutes =
+  (saved: RunnerSkills, feed?: FeedGate): MachineSessionRoutes["request"] =>
+  async (req, res, url) => {
     if (req.method !== "GET") return false
     if (url.pathname === "/v1/composer-skills") {
-      const entries = [...(await guides), ...(await saved())]
+      const entries = [...(await runnerGuides(await feedEnabled(feed))), ...(await saved())]
       writeJson(res, 200, { skills: composerSkills(entries) })
       return true
     }
@@ -55,7 +61,7 @@ export const runnerSkillRoutes = (saved: RunnerSkills): MachineSessionRoutes["re
     writeJson(res, 200, { content })
     return true
   }
-}
+
 const summary = (entry: SkillEntry) => ({
   name: entry.name,
   directoryName: entry.name,

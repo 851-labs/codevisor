@@ -2,10 +2,16 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { GATEWAY_CHANNEL_TYPE, type Project } from "@codevisor/api"
+import {
+  FLEET_FEED_MEDIA_PATH,
+  FLEET_FEED_PATH,
+  GATEWAY_CHANNEL_TYPE,
+  type Project
+} from "@codevisor/api"
 import { codevisorToolNames, makeCodevisorProvider } from "@codevisor/automation/code-execution"
 import type { ChannelPeer, IncomingChannel } from "@codevisor/cloud-client"
 import { HttpFailure } from "@codevisor/machine-routes"
+import type { FeedGate } from "@codevisor/mcp/gateway-core"
 import { makeLocalCheckouts } from "@codevisor/worktrees"
 import { Schema } from "effect"
 import { expect, it, onTestFinished } from "vitest"
@@ -52,8 +58,9 @@ const read = Schema.decodeUnknownSync(
     status: Schema.optional(Schema.Number)
   })
 )
-const setup = () => {
+const setup = (feed?: FeedGate) => {
   const calls: unknown[] = []
+  const answered: unknown[] = []
   const request: ReturnType<typeof sessionRequest> = async (chat, action, query, body) => {
     calls.push({ chat, action, query, body })
     if (action === "plugin-events") return { subscriptions: [] }
@@ -120,6 +127,7 @@ const setup = () => {
     machine: { id: "runner", name: "Sandbox" },
     baseUrl: () => "http://localhost",
     savedSkills: async () => [],
+    feed,
     plugins: (chat) => runnerPlugins(request, chat),
     checkouts: makeLocalCheckouts({
       gitEnvironment: async () => process.env,
@@ -128,6 +136,10 @@ const setup = () => {
   })
   const handle = runnerGateway(
     tools.invoke,
+    async (body, _signal, from) => {
+      answered.push({ path: JSON.parse(body).path, from })
+      return { status: 200, body: JSON.stringify({ result: "stored" }) }
+    },
     () => [presence],
     () => undefined
   )
@@ -163,7 +175,7 @@ const setup = () => {
       {
         kind: "chunk",
         data: JSON.stringify({
-          path: tool === "search" ? tool : "codevisor." + tool,
+          path: tool === "search" || tool.startsWith("fleet.") ? tool : "codevisor." + tool,
           args,
           origin: { machineId, sessionId: "source", machineName: "Mac" }
         })
@@ -173,7 +185,7 @@ const setup = () => {
     channel.onData!({ kind: "end" }, 0)
     return answer.promise
   }
-  return { calls, call, invoke: tools.invoke }
+  return { calls, answered, call, invoke: tools.invoke }
 }
 
 it("binds remote agent calls to the authenticated machine and rejects arbitrary routes", async () => {
@@ -300,4 +312,52 @@ it("routes subscriptions through the calling Cloud chat and refuses a forged pee
   ])
   expect((await call("events.subscriptions", { sessionId: id })).status).toBe(403)
   expect(calls).toHaveLength(1)
+})
+
+const chatHere = { machineId: "runner", machineName: "Sandbox", sessionId: id }
+const running = new AbortController().signal
+
+it("offers the feed to its own chats only while the feed is on", async () => {
+  let on = false
+  const { invoke } = setup({ enabled: async () => on })
+  const found = async () =>
+    JSON.stringify(await invoke("search", { query: "feed post", limit: 20 }, chatHere, running))
+  const guide = () => invoke("describe.skill", { name: "codevisor-feed" }, chatHere, running)
+
+  expect(await found()).not.toContain("feed.post")
+  expect(await guide()).toMatchObject({ isError: true })
+  await expect(invoke("codevisor.feed.post", { text: "Hi" }, chatHere, running)).rejects.toThrow(
+    "turned off"
+  )
+
+  on = true
+  expect(await found()).toContain("feed.post")
+  expect(await guide()).toMatchObject({ text: expect.stringContaining("feed.post") })
+  expect(await invoke("describe.tool", { path: "feed.post" }, chatHere, running)).toMatchObject({
+    name: "feed.post"
+  })
+})
+
+it("keeps the feed tools from other machines even while the feed is on", async () => {
+  const { call } = setup({ enabled: async () => true })
+
+  expect(JSON.stringify(await call("search", { query: "feed post", limit: 20 }))).not.toContain(
+    "feed.post"
+  )
+  expect((await call("feed.post", { text: "Hi" })).status).toBe(403)
+})
+
+it("hands other machines' feed changes to this sandbox's server, from paired machines only", async () => {
+  const { answered, call } = setup()
+
+  expect((await call(FLEET_FEED_PATH, {}, { ...peer, publicKey: "fake" })).status).toBe(403)
+  expect((await call(FLEET_FEED_PATH, {}, peer, "other")).status).toBe(403)
+  expect(answered).toEqual([])
+
+  expect(await call(FLEET_FEED_PATH)).toEqual({ status: 200, result: { result: "stored" } })
+  await call(FLEET_FEED_MEDIA_PATH)
+  expect(answered).toEqual([
+    { path: FLEET_FEED_PATH, from: peer },
+    { path: FLEET_FEED_MEDIA_PATH, from: peer }
+  ])
 })

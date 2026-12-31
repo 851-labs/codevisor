@@ -1,4 +1,9 @@
-import { PluginAccount, SyncDocument, type McpServer } from "@codevisor/api"
+import {
+  FEATURE_FLAGS_NAMESPACE,
+  PluginAccount,
+  SyncDocument,
+  type McpServer
+} from "@codevisor/api"
 import type { CodevisorDatabaseService } from "@codevisor/db"
 import { credentialPointer, isCloudCredential } from "@codevisor/harness-manager"
 import { CATALOG_STDIO_COMMAND, type McpManager } from "@codevisor/mcp"
@@ -35,6 +40,7 @@ export interface ManagedPluginSync {
 interface Snapshot {
   readonly servers: ReadonlyMap<string, SyncedMcpValue>
   readonly accounts: ReadonlyMap<string, unknown>
+  readonly flags?: ReadonlyMap<string, unknown>
 }
 
 const emptySnapshot: Snapshot = { servers: new Map(), accounts: new Map() }
@@ -79,7 +85,7 @@ const fetchSnapshot = async (
   rejected: Set<string>
 ): Promise<Snapshot> => {
   const { request, pluginCatalog } = options
-  const path = `/api/machine/sandboxes/${encodeURIComponent(sandboxId)}/environment`
+  const path = `/api/machine/sandboxes/${encodeURIComponent(sandboxId)}/environment?include=${FEATURE_FLAGS_NAMESPACE}`
   try {
     const response = await request("GET", path, undefined, signal)
     return readSnapshot(response, pluginCatalog, rejected)
@@ -100,13 +106,14 @@ const environmentEntries = (raw: unknown) => {
   const { namespaces } = decoded.value
   const definitions = namespaces.find((document) => document.namespace === MCPS_SYNC_NAMESPACE)
   const linked = namespaces.find((document) => document.namespace === PLUGIN_ACCOUNTS_NAMESPACE)
-  if (namespaces.length !== 2 || !definitions || !linked)
+  if (!definitions || !linked)
     throw new Error("Expected plugin definitions and accounts from Cloud")
-  return { definitions: definitions.entries, linked: linked.entries }
+  const flags = namespaces.find((document) => document.namespace === FEATURE_FLAGS_NAMESPACE)
+  return { definitions: definitions.entries, linked: linked.entries, flags: flags?.entries }
 }
 
 const readSnapshot = (raw: unknown, catalog: PluginCatalog, rejected: Set<string>): Snapshot => {
-  const { definitions, linked } = environmentEntries(raw)
+  const { definitions, linked, flags } = environmentEntries(raw)
   const servers = new Map<string, SyncedMcpValue>()
   const plugins = new Set<string>()
   const credentials = new Set<string>()
@@ -130,8 +137,12 @@ const readSnapshot = (raw: unknown, catalog: PluginCatalog, rejected: Set<string
   for (const id of rejected) {
     if (!credentials.has(id)) rejected.delete(id)
   }
-  return { servers, accounts }
+  if (flags === undefined) return { servers, accounts }
+  return { servers, accounts, flags: currentValues(flags) }
 }
+
+const currentValues = (entries: ReadonlyArray<SyncEntryRecord>): ReadonlyMap<string, unknown> =>
+  new Map(entries.filter((entry) => !entry.deleted).map(({ key, value }) => [key, value]))
 
 const managedServer = (
   entry: SyncEntryRecord,
@@ -200,6 +211,7 @@ const applySnapshot = async (
       replaceNamespace(options, PLUGIN_ACCOUNTS_NAMESPACE, snapshot.accounts)
       replaceNamespace(options, MCPS_SYNC_NAMESPACE, snapshot.servers)
       replaceNamespace(options, appliedNamespace, applied)
+      if (snapshot.flags) replaceNamespace(options, FEATURE_FLAGS_NAMESPACE, snapshot.flags)
     })
   )
   await reconcileMcps(options)
