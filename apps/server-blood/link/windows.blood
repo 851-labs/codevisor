@@ -1,0 +1,24 @@
+namespace server.link
+
+fn Keeper.serve_windows(keeper: Keeper) needs { LinkHost } {
+    let .Start { words, env } = keeper.way else {
+        std.sys.Stdio.eprintln("[runner] A Unix runner socket cannot be used on Windows")
+        return
+    }
+    if words.len() == 0 { return }
+    let command = std.sys.command(words[0])
+    command.args = words[1..].to_vec()
+    command.env = .Some(env.entries())
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Inherit, own_group: true, reset_sigpipe: true }
+    let .Ok(process) = move try std.sys.spawn_io(command, options) else {
+        std.sys.Stdio.eprintln("[runner] Couldn't start the Windows runner")
+        return
+    }
+    let pid = process.pid().to_i32()
+    let (child, outgoing) = server.wire.open_child_link(move process)
+    keeper.greet(outgoing)
+    let _: Option<()> = try keeper.link.receive(outgoing) { mut reader => child.fill(mut reader) }
+    server.wire.Outgoing.close(move outgoing)
+    server.wire.ChildLink.finish(move child)
+    keeper.reap(pid)
+}

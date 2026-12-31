@@ -31,14 +31,14 @@ pub fn Records.binding(records: Records, chat: str) -> Option<server.values.Valu
 
 pub fn Records.all(records: Records) -> Vec<Record> { records.state.with_mutex({ mut stored => [Record { chat: chat.clone(), binding: stored.chats.lookup(chat) ?? server.values.object() } for chat in [known.clone() for known in stored.chats.keys_view()]] }) }
 
-pub fn Records.keep(records: Records, chat: str, binding: server.values.Value) needs { Keeping } {
+pub fn Records.keep(records: Records, chat: str, binding: server.values.Value) needs { server.files.Access, Keeping } {
     records.state.with_mutex({ mut stored =>
         stored.chats.insert(chat.clone(), binding.clone())
         stored.save()
     })
 }
 
-pub fn Records.amend(records: Records, chat: str, change: (mut server.values.Value) -> bool) -> bool needs { Keeping } {
+pub fn Records.amend(records: Records, chat: str, change: (mut server.values.Value) -> bool) -> bool needs { server.files.Access, Keeping } {
     records.state.with_mutex({ mut stored =>
         let .Some(known) = stored.chats.lookup(chat) else { return false }
         let binding = known.clone()
@@ -49,7 +49,7 @@ pub fn Records.amend(records: Records, chat: str, change: (mut server.values.Val
     })
 }
 
-pub fn Records.drop(records: Records, chat: str) needs { Keeping } {
+pub fn Records.drop(records: Records, chat: str) needs { server.files.Access, Keeping } {
     records.state.with_mutex({ mut stored => if stored.chats.remove(chat) is .Some(_) { stored.save() } })
 }
 
@@ -64,7 +64,7 @@ pub fn Records.folder_of(records: Records, session: str) -> Option<str> {
 
 pub fn Records.sealed_key(records: Records, chat: str) -> Option<str> { records.state.with_mutex({ mut stored => stored.keys.lookup(chat) }) }
 
-pub fn Records.keep_key(records: Records, chat: str, sealed: str) needs { Keeping } {
+pub fn Records.keep_key(records: Records, chat: str, sealed: str) needs { server.files.Access, Keeping } {
     records.state.with_mutex({ mut stored =>
         stored.keys.insert(chat.clone(), sealed.clone())
         stored.save()
@@ -73,7 +73,7 @@ pub fn Records.keep_key(records: Records, chat: str, sealed: str) needs { Keepin
 
 pub fn Records.is_handled(records: Records, command: str) -> bool { records.state.with_mutex({ mut stored => stored.handled.contains(command) }) }
 
-pub fn Records.mark_handled(records: Records, command: str) needs { Keeping } {
+pub fn Records.mark_handled(records: Records, command: str) needs { server.files.Access, Keeping } {
     records.state.with_mutex({ mut stored =>
         if !stored.handled.contains(command) { stored.handled.push(command.clone()) }
         stored.handled = newest(stored.handled, MOST_HANDLED)
@@ -83,7 +83,7 @@ pub fn Records.mark_handled(records: Records, command: str) needs { Keeping } {
 
 pub fn Records.was_swallowed(records: Records, mark: str) -> bool { records.state.with_mutex({ mut stored => stored.swallowed.contains(mark) }) }
 
-pub fn Records.swallow(records: Records, mark: str) needs { Keeping } {
+pub fn Records.swallow(records: Records, mark: str) needs { server.files.Access, Keeping } {
     records.state.with_mutex({ mut stored =>
         stored.swallowed.push(mark.clone())
         stored.swallowed = newest(stored.swallowed, MOST_SWALLOWED)
@@ -110,7 +110,7 @@ priv fn stored_in(path: str) -> Stored needs { std.sys.Fs } {
 
 priv fn is_binding(binding: server.values.Value) -> bool { binding.owned("harnessId") is .Some(_) && binding.owned("cwd") is .Some(_) }
 
-priv fn Stored.save(stored: Stored) needs { Keeping } {
+priv fn Stored.save(stored: Stored) needs { server.files.Access, Keeping } {
     let keys = server.values.object()
     for chat in stored.keys.keys_view() { keys.put(chat, server.values.text(stored.keys.lookup(chat) ?? "")) }
     let chats = server.values.object()

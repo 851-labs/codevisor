@@ -1,6 +1,6 @@
 namespace server.boot
 
-pub fn write_state(path: str, state: server.values.Value) needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails { server.thrown.Thrown } {
+pub fn write_state(path: str, state: server.values.Value) needs { server.files.Access, std.sys.Fs, std.os.Libc, std.sys.Random } fails { server.thrown.Thrown } {
     server.files.create_folders(server.files.folder_of(path))?
     server.files.write_privately(path, "${state.to_json()}\n")?
 }

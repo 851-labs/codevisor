@@ -57,7 +57,7 @@ priv fn chosen_program(host: server.harness.Host, definition: server.harness.Def
     if flavour_of(definition.id) == .OpenCode { server.opencode.newest_program(host.memory, env) } else { program_of(definition, env) }
 }
 
-priv fn write_launch_files(host: server.harness.Host, definition: server.harness.Definition) -> Vec<str> needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails { server.harness.Failure } {
+priv fn write_launch_files(host: server.harness.Host, definition: server.harness.Definition) -> Vec<str> needs { server.files.Access, std.sys.Fs, std.os.Libc, std.sys.Random } fails { server.harness.Failure } {
     let args: Vec<str> = []
     for file in definition.launch.files {
         args.push(file.flag.clone())

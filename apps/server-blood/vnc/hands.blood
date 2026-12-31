@@ -27,8 +27,8 @@ fn Hands.release(move hands: Hands) needs { std.os.Libc } {
 fn Hands.read(hands: Hands, mut chunk: Vec<u8>) -> Option<u64> needs { std.sys.Poll, std.os.Libc } {
     loop {
         if !is_ready(hands.raw, std.os.POLLIN, FOREVER) { return .None }
-        match try std.os.Libc.read(hands.raw, mut chunk) {
-            .Ok(count) => return .Some(std.num.max(count, 0).to_u64()),
+        match hands.held.with_mutex({ mut grip => try std.os.recv(grip.fd, mut chunk) }) {
+            .Ok(count) => return .Some(count),
             .Err(errno) => if errno.code != std.os.EINTR && errno.code != std.os.EAGAIN { return .None },
         }
     }

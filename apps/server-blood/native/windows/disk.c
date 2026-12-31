@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-static wchar_t *wide_path(const char *path) {
+wchar_t *codevisor_wide_path(const char *path) {
   int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
   if (!count) return NULL;
   wchar_t *wide = malloc((size_t)count * sizeof(*wide));
@@ -15,7 +15,7 @@ static wchar_t *wide_path(const char *path) {
 }
 
 static uint64_t space(const char *path, ULARGE_INTEGER *available, ULARGE_INTEGER *total) {
-  wchar_t *folder = wide_path(path);
+  wchar_t *folder = codevisor_wide_path(path);
   if (!folder) return 0;
   BOOL found = GetDiskFreeSpaceExW(folder, available, total, NULL);
   free(folder);
@@ -34,7 +34,7 @@ uint64_t codevisor_disk_total_bytes(const char *path) {
 }
 
 uint64_t codevisor_disk_inode(const char *path) {
-  wchar_t *wide = wide_path(path);
+  wchar_t *wide = codevisor_wide_path(path);
   if (!wide) return 0;
   HANDLE file = CreateFileW(wide, FILE_READ_ATTRIBUTES,
       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
@@ -49,7 +49,7 @@ uint64_t codevisor_disk_inode(const char *path) {
 }
 
 int32_t codevisor_disk_allows(const char *path, int32_t mode) {
-  wchar_t *wide = wide_path(path);
+  wchar_t *wide = codevisor_wide_path(path);
   if (!wide) return -1;
   DWORD access = 0;
   if (mode & 1) access |= FILE_EXECUTE;
@@ -61,4 +61,13 @@ int32_t codevisor_disk_allows(const char *path, int32_t mode) {
   if (item == INVALID_HANDLE_VALUE) return -1;
   CloseHandle(item);
   return 0;
+}
+
+int32_t codevisor_disk_parent_gone(void) {
+  HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+  if (GetFileType(input) != FILE_TYPE_PIPE) return 0;
+  DWORD waiting;
+  if (PeekNamedPipe(input, NULL, 0, NULL, &waiting, NULL)) return 0;
+  DWORD error = GetLastError();
+  return error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED;
 }

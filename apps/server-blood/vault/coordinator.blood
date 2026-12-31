@@ -41,7 +41,7 @@ fn credential_path(data: str, id: str) -> str fails { Refusal } {
     server.files.join(server.files.join(data, FOLDER), "$id.json")
 }
 
-fn save(path: str, value: server.values.Value) needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails { Refusal } { checked(try server.files.write_privately(path, value.to_pretty_json()))? }
+fn save(path: str, value: server.values.Value) needs { server.files.Access, std.sys.Fs, std.os.Libc, std.sys.Random } fails { Refusal } { checked(try server.files.write_privately(path, value.to_pretty_json()))? }
 
 pub fn checked<T: ?Discard>(move outcome: Result<T, server.thrown.Thrown>) -> T fails { Refusal } {
     match move outcome {

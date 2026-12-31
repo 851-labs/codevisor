@@ -38,7 +38,11 @@ priv fn do_job(words: Vec<str>) -> u64 needs { WalkHost, std.sys.Stdio, std.sys.
 
 priv fn say(bytes: u64) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out(std.bytes.of_str("$bytes\n")) }
 
-pub fn leave_if_abandoned() needs { std.sys.Stdio, std.sys.Process, std.os.Libc } {
+pub fn leave_if_abandoned() needs { server.files.Access, std.sys.Stdio, std.sys.Process, std.os.Libc } {
+    if std.os.target() == .Windows {
+        if server.files.Access.parent_gone() != 0 { std.sys.Process.exit(1) }
+        return
+    }
     let watched = std.os.poll_batch(0, READABLE)
     if (std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(1), 0) ?? 0) <= 0 { return }
     let heard = std.bytes.Bytes.new()

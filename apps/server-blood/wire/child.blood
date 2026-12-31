@@ -1,0 +1,47 @@
+namespace server.wire
+
+pub linear struct ChildLink { process: std.sys.IoChild, letters: std.sync.Channel<Letter> }
+
+priv const READ_TURN_NS: u64 = 10000000
+priv const WRITE_TURN: u64 = 64
+priv const EXIT_NS: u64 = 15000000000
+
+pub fn open_child_link(move process: std.sys.IoChild) -> (ChildLink, Outgoing) {
+    let letters = std.sync.Channel.unbounded<Letter>()
+    let outgoing = Outgoing { letters: letters.sink() }
+    (ChildLink { process: move process, letters: move letters }, move outgoing)
+}
+
+pub fn ChildLink.finish(move link: ChildLink) needs { std.sys.Process } {
+    let ChildLink { process, letters } = move link
+    std.sync.Channel.close_drain(move letters, { move letter => Letter.drop(move letter) })
+    process.close_stdin()
+    if (process.wait_within(EXIT_NS) ?? .None) is .Some(_) {
+        let _ = try std.sys.IoChild.wait(move process)
+    } else {
+        std.sys.IoChild.abort(move process)
+    }
+}
+
+pub fn ChildLink.fill(mut link: ChildLink, mut reader: FrameReader) -> bool {
+    if (try reader.prepare()) is .Err(_) { return false }
+    while link.send_waiting() {
+        match try link.process.read_stdout_within(mut reader.buffered, READ_TURN_NS) {
+            .Ok(count) => return count > 0,
+            .Err(error) => if !(error.kind is .TimedOut) { return false },
+        }
+    }
+    false
+}
+
+priv fn ChildLink.send_waiting(mut link: ChildLink) -> bool {
+    for _ in 0..WRITE_TURN {
+        match move link.letters.try_recv() {
+            .Ok(.Message { frame }) => if (try link.process.write_all(frame.bytes())) is .Err(_) { return false },
+            .Ok(.Marker { reached }) => reach(move reached),
+            .Ok(.End) | .Err(.Closed) => return false,
+            .Err(.Empty) => return true,
+        }
+    }
+    true
+}

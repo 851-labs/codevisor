@@ -58,6 +58,7 @@ pub fn Keeper.run(keeper: Keeper) needs { LinkHost } {
 }
 
 priv fn Keeper.serve_once(keeper: Keeper) needs { LinkHost } {
+    if std.os.target() == .Windows { return keeper.serve_windows() }
     match keeper.way {
         .Dial { path } => match try std.os.unix_connect(path) {
             .Ok(fd) => keeper.serve(move fd),
@@ -105,11 +106,15 @@ priv fn Keeper.serve(keeper: Keeper, move fd: std.os.Fd) needs { LinkHost } {
 }
 
 priv fn Keeper.converse(keeper: Keeper, incoming: server.wire.Incoming, outgoing: server.wire.Outgoing) needs { LinkHost } {
+    keeper.greet(outgoing)
+    let _: Option<()> = try keeper.link.receive(outgoing) { mut reader => incoming.fill(mut reader) ?? false }
+    outgoing.finish()
+}
+
+fn Keeper.greet(keeper: Keeper, outgoing: server.wire.Outgoing) needs { LinkHost } {
     outgoing.send(hello_message(server.db.new_id()))
     keeper.link.attach(outgoing.share())
     if keeper.link.is_shut() || keeper.link.is_held() { outgoing.finish() }
-    let _: Option<()> = try keeper.link.receive(incoming, outgoing)
-    outgoing.finish()
 }
 
 priv fn Keeper.wait_for_exit(keeper: Keeper, pid: i32) needs { LinkHost } {
@@ -128,7 +133,7 @@ priv fn Keeper.wait_for_exit(keeper: Keeper, pid: i32) needs { LinkHost } {
     keeper.reap(pid)
 }
 
-priv fn Keeper.reap(keeper: Keeper, runner: i32) needs { LinkHost } {
+fn Keeper.reap(keeper: Keeper, runner: i32) needs { LinkHost } {
     let owned = keeper.link.state.with_mutex({ mut state => std.mem.replace(mut state.owned, []) })
     let left: Vec<server.processes.Process> = []
     for process in server.processes.list_processes() {

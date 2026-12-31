@@ -58,7 +58,7 @@ fn RefreshLocks.give(locks: RefreshLocks) needs { std.sys.Fs } {
     locks.current.give()
 }
 
-priv fn strip_file(path: str) needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails { server.vault.Refusal } {
+priv fn strip_file(path: str) needs { server.files.Access, std.sys.Fs, std.os.Libc, std.sys.Random } fails { server.vault.Refusal } {
     let document = document_at(path)? ?? return
     if !document.has(SIGN_IN) { return }
     let rest = document.without(SIGN_IN)

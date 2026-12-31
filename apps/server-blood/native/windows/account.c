@@ -30,20 +30,17 @@ uint64_t codevisor_account_name(uint8_t *out, size_t capacity) {
   return copy_text(name, out, capacity);
 }
 
+extern TOKEN_USER *codevisor_current_user(void);
+
 uint32_t codevisor_account_id(void) {
-  HANDLE token;
-  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return UINT32_MAX;
-  DWORD size = 0;
-  GetTokenInformation(token, TokenUser, NULL, 0, &size);
-  TOKEN_USER *user = malloc(size);
+  TOKEN_USER *user = codevisor_current_user();
   uint32_t tag = UINT32_MAX;
-  if (user && GetTokenInformation(token, TokenUser, user, size, &size)) {
+  if (user) {
     const BYTE *bytes = user->User.Sid;
     DWORD length = GetLengthSid(user->User.Sid);
     tag = 2166136261u;
     for (DWORD i = 0; i < length; i++) tag = (tag ^ bytes[i]) * 16777619u;
   }
   free(user);
-  CloseHandle(token);
   return tag ? tag : UINT32_MAX;
 }

@@ -1,0 +1,38 @@
+namespace server.link
+
+@tag("live")
+test "Windows starts the runner, reads its home and shuts it down" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, std.sys.Threads.Live, std.sys.ProcSys, std.os.Libc, server.processes.ProcessTable, RunnerStarter, server.wire.SocketControl } {
+        let .Some(runner) = std.sys.Env.var("CODEVISOR_BLOOD_RUNNER") else { return }
+        let home = server.files.make_temporary_folder("blood-link-")?
+        defer server.files.remove_tree_quietly(home)
+        let env = server.environment.Environment.of(["USERPROFILE=$home", "HOME=$home", "TEMP=$home", "TMP=$home"])
+        env.set("SystemRoot", std.sys.Env.var("SystemRoot") ?? "")
+        env.set("PATH", std.sys.Env.var("PATH") ?? "")
+        let way = Way.Start { words: [runner, "--data-dir", home.clone()], env }
+        let (link, keeper, asks, news) = open_link(way)
+        defer Link.release(move link)
+        defer std.sync.Channel.release(move asks)
+        defer std.sync.Channel.release(move news)
+        match move std.sys.Thread.spawn<Keeper, ()>(move keeper, std.sys.Thread.Options {}, |move keeper| {
+            keeper.run()
+            Keeper.release(move keeper)
+        }) {
+            .Ok(thread) => {
+                let request = Request { method: "files.homeDirectory", params: server.values.object().with("args", server.values.list([])) }
+                let call = link.begin(request, 0)
+                let reply = call.next_within(10000000000)
+                Call.close(move call)
+                link.shut()
+                std.sys.Thread.join(move thread)
+                let .Some(.Answered { result }) = reply else { assert false; return }
+                assert result.to_json() == server.values.text(home).to_json()
+            },
+            .Err(refused) => {
+                Keeper.release(move refused.arg)
+                assert false
+            },
+        }
+    }
+}

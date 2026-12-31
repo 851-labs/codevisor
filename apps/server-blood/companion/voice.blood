@@ -1,28 +1,28 @@
 namespace server.companion
 
 pub linear enum Voice {
-    Socket { out: std.sync.Shared<std.sync.Mutex<std.os.Fd>>, cutter: std.sync.Shared<std.sync.Mutex<std.os.Fd>> },
+    Socket { out: std.sync.Shared<std.sync.Mutex<()>>, socket: std.sync.Shared<std.os.Fd> },
     Program { child: server.processes.Child },
 }
 
 priv const SHUT_BOTH: i32 = 2
 
-fn voice_over(move out: std.os.Fd, move cutter: std.os.Fd) -> Voice {
-    .Socket { out: std.sync.Shared.new_mutex(move out), cutter: std.sync.Shared.new_mutex(move cutter) }
+fn voice_over(move socket: std.sync.Shared<std.os.Fd>) -> Voice {
+    .Socket { out: std.sync.Shared.new_mutex(()), socket: move socket }
 }
 
 fn Voice.share(voice: Voice) -> Voice {
     match voice {
-        .Socket { out, cutter } => .Socket { out: out.share(), cutter: cutter.share() },
+        .Socket { out, socket } => .Socket { out: out.share(), socket: socket.share() },
         .Program { child } => .Program { child: child.share() },
     }
 }
 
 fn Voice.release(move voice: Voice) needs { std.os.Libc } {
     match move voice {
-        .Socket { out, cutter } => {
-            std.sync.Shared.release_mutex_with(move out, { move fd => std.os.close_quiet(move fd) })
-            std.sync.Shared.release_mutex_with(move cutter, { move fd => std.os.close_quiet(move fd) })
+        .Socket { out, socket } => {
+            std.sync.Shared.release_mutex(move out)
+            std.sync.Shared.release_with(move socket, { move fd => std.os.close_quiet(move fd) })
         },
         .Program { child } => server.processes.Child.release(move child),
     }
@@ -30,14 +30,14 @@ fn Voice.release(move voice: Voice) needs { std.os.Libc } {
 
 fn Voice.say(voice: Voice, bytes: Vec<u8>) needs { std.sys.Net } {
     match voice {
-        .Socket { out, .. } => out.with_mutex({ mut fd => let _ = try std.sys.Net.send(fd, bytes) }),
+        .Socket { out, socket } => out.with_mutex({ mut _guard => socket.with { fd => let _ = try std.sys.Net.send(fd, bytes) } }),
         .Program { child } => child.write(bytes.clone()),
     }
 }
 
 fn Voice.stop(voice: Voice) needs { std.sys.Process, server.wire.SocketControl, std.os.Libc, std.sys.ProcSys } {
     match voice {
-        .Socket { cutter, .. } => cutter.with_mutex({ mut fd => server.wire.shut_down(fd.borrow().raw_fd(), SHUT_BOTH) }),
+        .Socket { socket, .. } => socket.with({ fd => server.wire.shut_down(fd.borrow().raw_fd(), SHUT_BOTH) }),
         .Program { child } => {
             child.end_input()
             child.signal(std.sys.Signal.Term.number())
