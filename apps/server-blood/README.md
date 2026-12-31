@@ -59,8 +59,7 @@ what it's made from changes:
   agent-code sandbox (`native/sandbox-programs.mjs`) and the mascot (`native/mascot-art.mjs`).
 
 Don't add a `package.json` here. A workspace gets a `node_modules` folder of links, and Blood refuses
-a package folder that has links in it. The tests that compare this server with the Node one need
-packages, so they live in a folder of their own, `apps/server-conformance`.
+a package folder that has links in it. That's why the tests live in `apps/server-conformance`.
 
 ### Generated files
 
@@ -198,9 +197,7 @@ the cloud sends it, keeps the runner as a child, and stores what the cloud hasn'
 
 ## Try it
 
-The dev scripts can't start this server yet. That change touches files the Node server uses, so it
-isn't on main. Once it is, this runs the app on this server, from the repo's root and with
-development builds in place:
+From the repo's root, with development builds in place:
 
 ```sh
 CODEVISOR_BLOOD_SERVER=$PWD/tmp/blood-server/bin/codevisor-server-dev bun run dev
@@ -217,8 +214,7 @@ first.
 
 `dev.mjs test` runs the unit tests, which are the `*_tests.blood` files. `apps/server-conformance`
 runs the Node server's own test suites against these programs and compares both runners on the same
-input. It isn't on main yet, because adding a package changes `bun.lock`, and that deploys the
-cloud. A feature counts as ported when those tests cover it.
+input. A feature counts as ported when those tests cover it.
 
 ## Package it
 
@@ -227,8 +223,7 @@ node release/stage.mjs 1.2.3 dist/runtime          # a folder that runs on its o
 node release/stage.mjs 1.2.3 dist/runtime linux-x64  # names the target, which must be this machine's
 ```
 
-The release scripts package the Node server and know nothing about this one yet. Once their change
-is on main, with `CODEVISOR_SERVER_LANGUAGE=blood`,
+The release scripts still package the Node server. With `CODEVISOR_SERVER_LANGUAGE=blood`,
 `scripts/release/build-server-runtime.sh` packages this one instead, and so do the Mac app and the
 archives that are built from it. `build-runner-archive.mjs` sees which one it was given.
 

@@ -18,6 +18,10 @@ The bundled Node must share .node-version's major version; CI installs that
 exact release on every runner, so all targets ship the same Node.
 
 Optional environment:
+  CODEVISOR_SERVER_LANGUAGE     Set to "blood" to package the Blood server from
+                                apps/server-blood instead of the Node one.
+  CODEVISOR_BLOOD_SERVER        With CODEVISOR_BLOOD_RUNNER, the Blood programs to
+                                package. Both are built when they're not set.
   CODEVISOR_RELEASE_NODE        Node executable to bundle (default: node on PATH).
   CODEVISOR_PREBUILT_SERVER_JS  Archive from package-server-js.sh for this same
                                 source revision. Skips the TypeScript build: the
@@ -63,6 +67,10 @@ fi
 if [[ "$target" != "$host_target" ]]; then
   echo "error: cannot build $target runtime on $host_target. Use a native $target runner." >&2
   exit 1
+fi
+
+if [[ "${CODEVISOR_SERVER_LANGUAGE:-node}" == "blood" ]]; then
+  exec node "$repo_root/apps/server-blood/release/stage.mjs" "$version" "$runtime_dir" "$target"
 fi
 
 rm -rf "$repo_root/apps/server/dist" "$repo_root/apps/server/tsconfig.tsbuildinfo"

@@ -43,6 +43,9 @@ const videoEncoder = async (): Promise<string> => {
   return ffmpeg
 }
 
+export const bundledVideoTool = (): Promise<string | undefined> =>
+  videoEncoder().catch(() => undefined)
+
 const videoFrame = async (path: string, output: string): Promise<void> => {
   const ffmpeg = await videoEncoder()
   return new Promise((resolve, reject) => {

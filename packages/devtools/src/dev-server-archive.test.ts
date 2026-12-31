@@ -63,6 +63,30 @@ describe("ensureDevServerArchive", () => {
     )
   })
 
+  it("packages the Blood programs it's given, and again when one changes", async () => {
+    const repoRoot = await releaseRepo()
+    const home = await fakeHome()
+    const node = join(home, ".codevisor-development/artifacts/node/node-v24.0.0-darwin-arm64")
+    await mkdir(join(node, "bin"), { recursive: true })
+    await writeFile(join(node, "bin/node"), "")
+    await mkdir(join(repoRoot, "plugins/linear"), { recursive: true })
+    await script(
+      join(repoRoot, "scripts/release/build-server-archive.sh"),
+      'echo "$CODEVISOR_SERVER_LANGUAGE $(cat "$CODEVISOR_BLOOD_SERVER" "$CODEVISOR_BLOOD_RUNNER")" > "$2/codevisor-server-$3.tar.gz"'
+    )
+    const programs = { server: join(repoRoot, "server"), runner: join(repoRoot, "runner") }
+    await writeFile(programs.server, "one ")
+    await writeFile(programs.runner, "runner")
+    const options = { repoRoot, archiveRoot: join(repoRoot, "archives"), programs }
+
+    const archive = await ensureDevServerArchive(options)
+    expect((await readFile(archive, "utf8")).trim()).toBe("blood one runner")
+
+    await writeFile(programs.server, "two ")
+    await ensureDevServerArchive(options)
+    expect((await readFile(archive, "utf8")).trim()).toBe("blood two runner")
+  })
+
   it("downloads and verifies the release Node when it's missing", async () => {
     const repoRoot = await releaseRepo()
     const home = await fakeHome()

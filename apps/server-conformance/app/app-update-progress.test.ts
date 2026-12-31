@@ -1,0 +1,55 @@
+import type { UpdateApplyState } from "@codevisor/api"
+import type { CodevisorServerUpdater } from "@codevisor/server/src/server-context-types.js"
+import { jsonRequest, makeServices, startWithApp } from "@codevisor/server/src/test-support.js"
+import { expect, test, vi } from "vitest"
+
+import { shaped } from "./reading.js"
+import { PATIENCE } from "./tool-machine.js"
+
+const LONG_AGO = "2000-01-01T00:00:00.000Z"
+
+const appThatReports = () => {
+  const said: { lastApply?: UpdateApplyState } = {}
+  const updater: CodevisorServerUpdater = {
+    apply: async () => undefined,
+    check: async () => ({
+      channel: "stable",
+      checkedAt: "2026-06-30T00:00:00.000Z",
+      currentVersion: "0.1.0",
+      currentBuildNumber: 100,
+      latestVersion: "0.2.0",
+      latestBuildNumber: 200,
+      migrationState: "idle",
+      updateAvailable: true,
+      ...said
+    })
+  }
+  return { said, updater }
+}
+
+test("shows how far the app is with an update, and ignores an old report", async () => {
+  const { services } = await makeServices("server-progress")
+  const { said, updater } = appThatReports()
+  const server = await startWithApp(services, undefined, { updater })
+  const shownProgress = async () =>
+    shaped<{ lastApply?: UpdateApplyState }>((await jsonRequest(server, "/v1/update")).body)
+      .lastApply
+  await jsonRequest(server, "/v1/update/apply", { method: "POST" })
+  await vi.waitFor(
+    async () => expect(await shownProgress()).toMatchObject({ state: "installing" }),
+    PATIENCE
+  )
+
+  const at = new Date(Date.now() + 1_000).toISOString()
+  for (const progress of [0.42, 0.75]) {
+    said.lastApply = { state: "installing", message: "Downloading…", progress, at }
+    await vi.waitFor(async () => expect(await shownProgress()).toEqual(said.lastApply), PATIENCE)
+  }
+
+  said.lastApply = { state: "installing", message: "Downloading…", progress: 0.9, at: LONG_AGO }
+  await vi.waitFor(
+    async () => expect((await shownProgress())?.message).toBe("Restarting to install the update"),
+    PATIENCE
+  )
+  expect((await shownProgress())?.progress).toBeUndefined()
+})

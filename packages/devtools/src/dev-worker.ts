@@ -44,6 +44,7 @@ import { devNetCaPem, devNetEnvironment, launchDevNet, prepareDevNet } from "./d
 import { buildBundledPlugins } from "./dev-plugins.ts"
 import { launchDevRemoteServer, type RemoteServerHandle } from "./dev-remote-server.ts"
 import { ensureDevServerArchive } from "./dev-server-archive.ts"
+import { bloodProgramsFor, devServerCommand } from "./dev-server-command.ts"
 import { claimedServerPort, shutdownDevServers, waitForHealth } from "./dev-servers.ts"
 import { offerDevelopmentSignIn, type SignInTicketApp } from "./dev-sign-in-ticket.ts"
 import { resolveDevelopmentSigning, signLocalDevelopmentApp } from "./dev-signing.ts"
@@ -170,7 +171,11 @@ export async function runDevelopmentWorker(
   const ephemeralArchive =
     vmHost === undefined
       ? undefined
-      : ensureDevServerArchive({ repoRoot, archiveRoot: ephemeralArchiveRoot }).catch((error) => {
+      : ensureDevServerArchive({
+          repoRoot,
+          archiveRoot: ephemeralArchiveRoot,
+          programs: bloodProgramsFor(repoRoot, process.env)
+        }).catch((error) => {
           console.warn(
             `Tart VMs won't get this build's server (${error instanceof Error ? error.message : error}).`
           )
@@ -292,10 +297,11 @@ export async function runDevelopmentWorker(
     cloudReady ? offerDevelopmentSignIn({ root: layout.runtime.signIn, app, device }) : undefined
   const macSignInTicket = await offerSignIn("macos", "mac")
 
+  const serverCommand = devServerCommand(repoRoot, sharedEnvironment)
   const server = spawn(
-    "node",
+    serverCommand.program,
     [
-      join(repoRoot, "apps/server/dist/main.js"),
+      serverCommand.entry,
       "serve",
       "--host",
       "0.0.0.0",
@@ -314,7 +320,10 @@ export async function runDevelopmentWorker(
     ],
     {
       cwd: repoRoot,
-      env: { ...withoutCloudToken(sharedEnvironment), CODEVISOR_NET_PATH_POLICY: "relay-only" },
+      env: {
+        ...withoutCloudToken(serverCommand.environment),
+        CODEVISOR_NET_PATH_POLICY: "relay-only"
+      },
       stdio: "inherit"
     }
   )
@@ -408,7 +417,7 @@ export async function runDevelopmentWorker(
     const launchEnvironment = Object.entries({
       ...withoutCloudToken(sharedEnvironment),
       CODEVISOR_DEV_SIGN_IN_TICKET: macSignInTicket,
-      CODEVISOR_SERVER_ENTRYPOINT: join(repoRoot, "apps/server/dist/main.js")
+      CODEVISOR_SERVER_ENTRYPOINT: serverCommand.entry
     }).filter(
       ([key, value]) =>
         value !== undefined &&

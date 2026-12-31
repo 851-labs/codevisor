@@ -69,7 +69,7 @@ if [[ "${LINUX_RUNNER:-false}" == true ]]; then
       runner_protocol=null
       break
     fi
-    if ! tar -tzf "$artifact_dir/codevisor-runner-linux-$arch.tar.gz" | grep -Fx './modules/managed-server.js' >/dev/null; then
+    if ! tar -tzf "$artifact_dir/codevisor-runner-linux-$arch.tar.gz" | grep -Fx -e './modules/managed-server.js' -e './bin/codevisor-server' >/dev/null; then
       managed_server=false
     fi
   done
