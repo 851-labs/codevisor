@@ -48,7 +48,7 @@ fn terminal_id(s: State) -> view str from { s } {
     let w = s.navigation.workspaces[i]
     if w.archived || j >= w.tabs.len() { return "" }
     let tab = w.tabs[j]
-    if !tab.terminal_access || tab.unsupported || tab.kind != "terminal" || !tab.id.starts_with("terminal:") { return "" }
+    if w.relay_missing || tab.relay_missing || !tab.terminal_access || tab.unsupported || tab.kind != "terminal" || !tab.id.starts_with("terminal:") { return "" }
     tab.id
 }
 
@@ -115,7 +115,7 @@ fn terminal_frame(mut s: State, requests: std.sync.Channel<str>, replies: std.sy
     let id = terminal_id(s)
     if id.is_empty() { return false }
     let route = if s.terminal.screen is .None { "@${id}" } else { "@terminal-refresh:${id[9..id.len()]}" }
-    if requests.try_send(route.clone()) is .Ok {
+    if requests.try_send(machine_query(current_relay(s), route.clone())) is .Ok {
         s.terminal.visit = .Some(s.generation)
         s.terminal.pending = move route
     }

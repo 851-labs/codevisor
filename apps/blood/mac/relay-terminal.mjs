@@ -6,7 +6,8 @@ import {
 } from "../../../packages/cloud-client/src/cloud-proxy.ts"
 
 const maximum = 8 * 1024 * 1024 + 9
-const terminalPath = /^\/v1\/terminals\/[A-Za-z0-9_-]{1,128}\/socket\?protocol=2&lastOutputSeq=0$/
+const terminalPath =
+  /^\/v1\/terminals\/[A-Za-z0-9_-]{1,128}\/socket\?protocol=2&lastOutputSeq=(?:0|[1-9][0-9]{0,15})$/
 
 function check(ok) {
   if (!ok) throw new Error("Remote terminal unavailable.")
@@ -47,7 +48,11 @@ function output() {
 }
 
 export function relayTerminal(opener, target, path, buffered) {
-  check(typeof path === "string" && terminalPath.test(path))
+  check(
+    typeof path === "string" &&
+      terminalPath.test(path) &&
+      Number.isSafeInteger(Number(path.slice(path.lastIndexOf("=") + 1)))
+  )
   const channel = opener.open(target, WS_CHANNEL_TYPE, { path })
   const socket = new EventTarget()
   const receive = output()

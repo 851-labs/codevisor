@@ -91,12 +91,23 @@ function members(listing, box, workspace) {
   }
   const local = new Set()
   const other = new Set()
+  const terminals = new Map()
   for (const row of listing.panes) {
     const mine = same(row?.workspaceId, workspaceId)
     if (row?.resourceKind === "session" && typeof row.resourceId === "string")
       ensure(ids.has(row.resourceId.toLowerCase()) === mine)
     if (typeof row?.id !== "string") continue
     const id = row.id.toLowerCase()
+    if (row.paneType === "terminal" || row.resourceKind === "terminal") {
+      const key = row.resourceId ?? row.id
+      if (typeof key === "string") {
+        const canonical = key.toLowerCase()
+        const used = terminals.get(canonical)
+        ensure(used === undefined || (!mine && !used))
+        terminals.set(canonical, mine)
+        if (canonical[36] === ":" && ids.has(canonical.slice(0, 36))) ensure(mine)
+      }
+    }
     if (!mine) {
       other.add(id)
       continue

@@ -1,5 +1,6 @@
 import { matchMachine } from "./remote-machine.mjs"
 import { remoteRoute, remoteUploadLimit } from "./remote-routes.mjs"
+import { terminalMutation, terminalPaneRoute } from "./remote-terminal.mjs"
 import { sandboxNavigation } from "./sandbox-navigation.mjs"
 import { readChat, readJson, sessionWriter } from "./worktree-http.mjs"
 
@@ -84,6 +85,8 @@ export async function remoteTransport(
   async function send(path, options) {
     requireLive()
     requireCurrent(remoteRoute(path, options.method, target.origin))
+    if (path === "terminals" || terminalPaneRoute(path))
+      requireCurrent(terminalMutation(path, options, sandbox))
     if (sandbox && path === "sessions") {
       const body = JSON.parse(options.body)
       requireCurrent(
@@ -179,6 +182,10 @@ export async function remoteTransport(
     get,
     read,
     write,
+    terminal(path) {
+      requireLive()
+      return peer.terminal(path)
+    },
     image(path, size) {
       requireCurrent(
         path.startsWith("fs/file?") &&

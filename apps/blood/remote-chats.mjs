@@ -17,6 +17,7 @@ import { remoteTransport } from "./remote-transport.mjs"
 import { remoteTree, treeRead } from "./remote-tree.mjs"
 import { steeringCatalog } from "./steering.mjs"
 import { subagentViews } from "./subagent-views.mjs"
+import { terminalScreens } from "./terminal-screens.mjs"
 import { TurnProgress } from "./turn-progress.mjs"
 import { projectNavigation, verifyTab } from "./workspaces.mjs"
 import { worktreeModels } from "./worktree-models.mjs"
@@ -29,7 +30,9 @@ function workspaceReader(scope) {
   return (info, listing) => {
     const visible = {
       ...listing,
-      panes: listing.panes.filter((p) => p?.paneType === "chat" && p.providerId === "codevisor")
+      panes: listing.panes.filter(
+        (p) => ["chat", "terminal"].includes(p?.paneType) && p.providerId === "codevisor"
+      )
     }
     const data = projectNavigation(info, visible)
     const { routes } = data
@@ -39,7 +42,7 @@ function workspaceReader(scope) {
     }
     data.workspaces = data.workspaces.filter((row) => validId(row.id) && routes.has(row.home?.id))
     for (const row of data.workspaces) {
-      row.tabs = row.tabs.filter((tab) => routes.has(tab.id))
+      row.tabs = row.tabs.filter((tab) => tab.kind === "terminal" || routes.has(tab.id))
       const owner = routes.get(row.home.id)
       row.browser_disabled = true
       row.project_group = owner.projectId
@@ -97,7 +100,25 @@ async function room(transport, target, storage, assets) {
     projects: { settings },
     defaults
   })
+  const terminal = terminalScreens(
+    {
+      info,
+      navigation,
+      view,
+      routes,
+      project,
+      terminalAdded: (...args) => registry.terminalAdded(...args)
+    },
+    get,
+    write,
+    {
+      signal: transport.signal,
+      terminal: transport.terminal,
+      checkInput: transport.checkMachine
+    }
+  )
   const registry = machineRegistry({
+    terminal,
     tree,
     transport,
     info,
@@ -156,6 +177,7 @@ async function room(transport, target, storage, assets) {
   const { delivery } = actions
 
   async function open(route) {
+    if (route.startsWith("@terminal")) return terminal(route)
     if (route.startsWith("@workspace-picture:"))
       return tree.picture(route.slice("@workspace-picture:".length))
     if (

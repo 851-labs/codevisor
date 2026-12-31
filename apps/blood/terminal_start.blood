@@ -9,7 +9,7 @@ struct TerminalReview {
 
 fn can_start_terminal(s: State, w: Workspace) -> bool {
     !s.bots && !s.demonstration && !browsing(s) && s.settings.server.connected &&
-        (s.split is .None || (s.console.enabled && split_peer(s) is .Some)) && w.new_terminal && !w.archived && !w.id.is_empty()
+        (s.split is .None || (s.console.enabled && split_peer(s) is .Some)) && w.new_terminal && !w.relay_missing && !w.archived && !w.id.is_empty()
 }
 
 fn accept_terminal_review(mut page: TabPage, reply: Reply) {
@@ -89,7 +89,11 @@ fn terminal_review(s: State, page: TabPage, passive: bool, width: f32, mut v: ui
                 } else if plan.ticket.is_empty() {
                     label(mut v, "loading", "Checking workspace folder…", 13.0, ui.FACE_REGULAR, c.secondary_label)
                 } else {
-                    question_text(mut v, "prompt", "Start your default shell in this folder?", width, 13.0, ui.FACE_REGULAR, c.primary)
+                    let prompt = if s.workspace is .Some(i) && !current_relay(s).is_empty() {
+                        let machine = s.navigation.workspaces[i].remote_name
+                        "Start the default shell on ${machine} in this folder?"
+                    } else { "Start your default shell in this folder?" }
+                    question_text(mut v, "prompt", prompt, width, 13.0, ui.FACE_REGULAR, c.primary)
                     question_text(mut v, "folder", plan.path, width, 12.0, ui.FACE_MONO, c.primary)
                     question_text(mut v, "scope", "The terminal is saved to this workspace. Closing the tab in Blood leaves the shell running.", width, 12.0, ui.FACE_REGULAR, c.secondary_label)
                 }

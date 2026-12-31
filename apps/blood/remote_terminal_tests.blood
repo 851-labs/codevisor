@@ -1,0 +1,105 @@
+namespace codevisor
+
+priv const TEST_SHELL_ROOM: str = "63caf18f-b10b-413c-ade3-38d7cc42d398"
+
+priv fn shell_workspace() -> MachinePage {
+    let row = Workspace {
+        id: "peer", name: "Garden", project: "Studio", new_terminal: true
+        home: .Some(Tab { id: "conversation", title: "Review", harness: "a" })
+        tabs: [Tab { id: "terminal:worker", kind: "terminal", title: "Worker", terminal_access: true }]
+    }
+    MachinePage {
+        key: TEST_SHELL_ROOM.clone(), name: "Upstairs", symbol: "desktopcomputer"
+        launch: "63580d10-205a-4c29-b9ad-526b09f05cc1", workspaces: [move row]
+    }
+}
+
+test "remote terminal discovery keeps verified shells and refresh revokes stale tabs" {
+    let page = shell_workspace()
+    let s = State { navigation: Navigation { connection: "interactive" } }
+    s.settings.server.connected = true
+    assert accept_machine_page(s, page)
+    install_machine_rows(mut s, page)
+    s.workspace = .Some(0)
+    s.tab = .Some(0)
+    assert can_start_terminal(s, s.navigation.workspaces[0])
+    assert terminal_id(s) == "terminal:worker"
+    let owner = pane_owner(s.navigation, 0, 0)
+    assert owner.valid(s.navigation)
+    page.workspaces[0].tabs[0].title = "New title"
+    install_machine_rows(mut s, page)
+    assert s.navigation.workspaces[0].tabs.len() == 1
+    assert s.navigation.workspaces[0].tabs[0].title == "New title"
+    assert owner.valid(s.navigation)
+    page.workspaces[0].tabs = []
+    page.workspaces[0].new_terminal = false
+    install_machine_rows(mut s, page)
+    assert !owner.valid(s.navigation) && terminal_id(s).is_empty()
+    assert !can_start_terminal(s, s.navigation.workspaces[0])
+    assert s.navigation.workspaces[0].tabs[0].relay_missing
+    install_machine_rows(mut s, shell_workspace())
+    assert owner.valid(s.navigation) && terminal_id(s) == "terminal:worker"
+    page.workspaces = []
+    install_machine_rows(mut s, page)
+    assert !owner.valid(s.navigation) && terminal_id(s).is_empty()
+    assert !can_start_terminal(s, s.navigation.workspaces[0])
+}
+
+test "remote terminal discovery rejects missing access and malformed shell identities" {
+    let page = shell_workspace()
+    let s = State {}
+    page.workspaces[0].tabs[0].terminal_access = false
+    assert !accept_machine_page(s, page)
+    page.workspaces[0].tabs[0].terminal_access = true
+    page.workspaces[0].tabs[0].id = "worker"
+    assert !accept_machine_page(s, page)
+    page.workspaces[0].tabs[0].id = "terminal:"
+    assert !accept_machine_page(s, page)
+}
+
+test "remote terminal streams use their own connection after returning to a local workspace" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.app.state.console.enabled = true
+        t.app.state.navigation.workspaces[0].relay = TEST_SHELL_ROOM.clone()
+        assert !t.console_tick()
+        let prefix = "@peer:${TEST_SHELL_ROOM}:@terminal-live:"
+        assert t.requests.try_recv() is .Ok(q) && q.starts_with(prefix) && q.contains("\"action\":\"open\"")
+        t.answer_console()
+        assert t.console_tick()
+        assert t.app.scene.surface(CONSOLE_SLOT) is .Some(slot) && slot.visible
+        t.app.state.console.attached = true
+        assert park_console(mut t.app.state, 0)
+        t.app.state.navigation.workspaces.push(Workspace { id: "local", name: "Here", project: "App" })
+        t.app.state.workspace = .Some(1)
+        t.app.state.tab = .None
+        assert current_relay(t.app.state).is_empty()
+        assert poll_console(mut t.app.state, t.requests, 9000)
+        assert t.requests.try_recv() is .Ok(q) && q.starts_with(prefix) && q.contains("\"action\":\"poll\"")
+        assert t.app.state.terminal.pending == CONSOLE_ROUTE
+    }
+}
+
+test "remote terminal snapshots and reviewed input use the selected machine" {
+    let t = terminal_scene()
+    defer close_terminal_test(move t)
+    t.app.state.navigation.workspaces[0].relay = TEST_SHELL_ROOM.clone()
+    t.click(center_id().child("details").child("open"))
+    assert t.app.state.terminal.open
+    assert !terminal_frame(mut t.app.state, t.requests, t.replies, 1, true)
+    assert t.requests.try_recv() is .Ok(q) && q == "@peer:${TEST_SHELL_ROOM}:@terminal:sh"
+    let screen = TerminalScreen { text: "Shell ready" }
+    assert t.replies.try_send(Reply { route: "@terminal:sh", ok: true, terminal: .Some(move screen) }) is .Ok
+    assert terminal_frame(mut t.app.state, t.requests, t.replies, 2, true)
+    t.app.state.terminal.entry.preparing = true
+    assert !dispatch_terminal_entry(mut t.app.state, t.requests)
+    assert t.requests.try_recv() is .Ok(q) && q == "@peer:${TEST_SHELL_ROOM}:@terminal-compose:sh"
+    let review = TerminalScreen { text: "Reviewed", input_ticket: "one" }
+    assert t.replies.try_send(Reply { route: "@terminal-compose:sh", ok: true, terminal: .Some(move review) }) is .Ok
+    assert terminal_frame(mut t.app.state, t.requests, t.replies, 3, true)
+    t.app.state.terminal.entry.text = "pwd"
+    t.app.state.terminal.entry.queued = true
+    let _ = dispatch_terminal_entry(mut t.app.state, t.requests)
+    assert t.requests.try_recv() is .Ok(q) && q.starts_with("@peer:${TEST_SHELL_ROOM}:@terminal-input:") && q.contains("\"ticket\":\"one\"")
+}

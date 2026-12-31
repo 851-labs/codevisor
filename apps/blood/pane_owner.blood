@@ -49,6 +49,6 @@ fn PaneOwner.valid(owner: PaneOwner, nav: Navigation) -> bool {
         pane_home_id(w) != owner.home || pane_home_folder(w) != owner.home_folder || owner.home == owner.tab { return false }
     if tab.kind != owner.kind || tab.folder != owner.folder { return false }
     if tab.kind == "plugin" { return w.plugin_access && tab.plugin_access && tab.detail == owner.detail }
-    if tab.kind == "terminal" { return tab.terminal_access }
+    if tab.kind == "terminal" { return !w.relay_missing && !tab.relay_missing && tab.terminal_access }
     tab.detail == owner.detail
 }

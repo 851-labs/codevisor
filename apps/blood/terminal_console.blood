@@ -26,6 +26,7 @@ const CONSOLE_ROUTE: str = "@terminal-live"
 
 struct ConsolePane {
     owner: Option<PaneOwner> = .None
+    relay: str = ""
     enabled: bool = false
     attached: bool = false
     tab: str = ""
@@ -204,7 +205,7 @@ fn ConsolePane.issue(mut p: ConsolePane, requests: std.sync.Channel<str>, action
     let body = ConsoleMessage { action: action.clone(), tab: p.tab.clone(), visit: p.visit,
         serial, key: p.key.clone(), cols: p.cols, rows: p.rows, focused, input: move input }
     let data = std.json.encode<ConsoleMessage>(body)
-    if !(requests.try_send("@terminal-live:${data}") is .Ok) { return false }
+    if !(requests.try_send(machine_query(p.relay, "@terminal-live:${data}")) is .Ok) { return false }
     p.sending = !body.input.is_empty()
     p.serial = serial
     p.sent_focus = focused
@@ -299,6 +300,7 @@ fn console_step(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
         s.console.drop(host)
         s.console.restart()
         s.console.tab = terminal_id(s).to_owned()
+        s.console.relay = current_relay(s).to_owned()
         s.console.owner = .Some(move owner)
         s.console.generation = s.generation
         s.consoles.serial += 1

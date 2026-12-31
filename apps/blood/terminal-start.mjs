@@ -5,9 +5,9 @@ import { checkoutIdentity } from "./delivery-rules.mjs"
 import { localPaneSource as localSource, samePane } from "./workspace-pane.mjs"
 import { projectNavigation, workspaceTabLimit } from "./workspaces.mjs"
 
-export function terminalStart({ info, navigation, view, routes }, get, write, bind) {
-  const starts = new Map()
-  for (const workspace of view.workspaces) {
+function startable(workspaces, navigation, routes) {
+  const eligible = new Map()
+  for (const workspace of workspaces) {
     const home = routes.get(workspace.home?.id)
     const source = localSource(home, navigation)
     if (
@@ -17,9 +17,19 @@ export function terminalStart({ info, navigation, view, routes }, get, write, bi
       workspace.tabs.length >= workspaceTabLimit
     )
       continue
-    starts.set(workspace.id, source)
+    eligible.set(workspace.id, source)
     workspace.new_terminal = true
   }
+  return eligible
+}
+
+export function terminalStart(
+  { info, navigation, view, routes, project = projectNavigation },
+  get,
+  write,
+  bind
+) {
+  const starts = startable(view.workspaces, navigation, routes)
   let offer
   let busy = false
 
@@ -28,26 +38,27 @@ export function terminalStart({ info, navigation, view, routes }, get, write, bi
     requireCurrent(original)
     const listing = await get("navigation")
     requireCurrent(Number.isSafeInteger(listing.eventCursor) && listing.eventCursor >= floor)
-    const fresh = projectNavigation(info, listing)
+    const fresh = project(info, listing)
     const current = fresh.workspaces.find((w) => w.id === workspace)
     requireCurrent(current && (saved || current.tabs.length < workspaceTabLimit))
     const home = fresh.routes.get(current.home?.id)
     requireCurrent(isDeepStrictEqual(localSource(home, listing), original))
-    return { listing, checkout: checkoutIdentity(home.root), home, current }
+    return { listing, checkout: checkoutIdentity(home.root, info), home, current, original }
   }
 
   async function plan(route, workspace) {
     offer = undefined
-    const { listing, checkout, home } = await inspect(workspace, navigation.eventCursor)
+    const { listing, checkout, home, original } = await inspect(workspace, navigation.eventCursor)
     const ticket = randomUUID()
-    offer = { ticket, workspace, checkout, cursor: listing.eventCursor }
+    offer = { ticket, workspace, checkout, original, cursor: listing.eventCursor }
     return { route, ok: true, ticket, name: home.root }
   }
 
   async function start(route, ticket) {
     requireCurrent(offer && offer.ticket === ticket)
-    const { checkout, workspace, cursor } = offer
+    const { checkout, workspace, cursor, original } = offer
     offer = undefined
+    requireCurrent(isDeepStrictEqual(original, starts.get(workspace)))
     const { listing, home } = await inspect(workspace, cursor)
     const pane = newPane(ticket, home)
     requireCurrent(
@@ -57,7 +68,7 @@ export function terminalStart({ info, navigation, view, routes }, get, write, bi
           row?.resourceId?.toLowerCase() === pane.resourceId.toLowerCase()
       )
     )
-    requireCurrent(isDeepStrictEqual(checkoutIdentity(home.root), checkout))
+    requireCurrent(isDeepStrictEqual(checkoutIdentity(home.root, info), checkout))
     const path = "workspaces/" + workspace + "/panes/" + ticket
     const saved = await write("PUT", path, pane)
     requireCurrent(samePane(saved, workspace, pane))
@@ -82,7 +93,7 @@ export function terminalStart({ info, navigation, view, routes }, get, write, bi
     return { route, ok: true, entries: [entry] }
   }
 
-  return async function handle(route) {
+  async function handle(route) {
     const match = /^@terminal-(plan|create):([a-zA-Z0-9_-]{1,128})$/.exec(route)
     requireCurrent(match && !busy)
     busy = true
@@ -93,6 +104,15 @@ export function terminalStart({ info, navigation, view, routes }, get, write, bi
       busy = false
     }
   }
+
+  handle.stage = (workspaces, listing, map, append) => {
+    const next = startable(workspaces, listing, map)
+    return () => {
+      if (!append) starts.clear()
+      for (const [id, source] of next) starts.set(id, source)
+    }
+  }
+  return handle
 }
 
 function newPane(id, home) {

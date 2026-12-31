@@ -8,9 +8,12 @@ import { fleetSidebar } from "./remote-navigation.mjs"
 import { sandboxLauncher } from "./sandbox-launcher.mjs"
 import { sandboxChoices, sandboxVerifier } from "./sandbox-machines.mjs"
 import { machineRoster } from "./settings-machines.mjs"
+import { liveRequest } from "./terminal-live.mjs"
 
 const failure = () => new Error("The machine list changed.")
 const peerActions = new Set([
+  "@terminal-live",
+  "@terminal-input",
   "@save-document",
   "@send",
   "@draft",
@@ -33,6 +36,12 @@ const peerReads = new Set([
   "@idle",
   "@subagent",
   "review",
+  "@terminal",
+  "@terminal-compose",
+  "@terminal-keys",
+  "@terminal-refresh",
+  "@terminal-plan",
+  "@terminal-create",
   "@folder",
   "@source",
   "work",
@@ -49,6 +58,7 @@ export async function peerReply(line, resolve, reply) {
     return peer ? reply(route, peer.open, peer.callbacks) : [Buffer.alloc(4)]
   }
   const name = route.split(":", 1)[0]
+  if (name === "@terminal-live" && !liveRequest(route)) return invalid
   if (!peerActions.has(name) && !peerReads.has(name) && !validId(route)) return invalid
   const peer = resolve?.(key)
   if (!peer)
