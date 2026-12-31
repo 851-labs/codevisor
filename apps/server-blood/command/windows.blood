@@ -1,0 +1,20 @@
+namespace server.command
+
+const WINDOWS_START_ATTEMPTS: u64 = 360
+const WINDOWS_UPDATE_ATTEMPTS: u64 = 1800
+
+fn request_windows_stop(port: u64, pid: u64) -> bool needs { server.https.Https } {
+    let .Some(health) = heard_as(ask(port, Question { path: "/v1/health" }), 200) else { return false }
+    if health.number_of("processId") != .Some(pid.to_f64()) { return false }
+    let _ = ask(port, Question { path: "/v1/shutdown", method: "POST" })
+    true
+}
+
+fn windows_logs(desk: Desk, path: str, follow: bool) -> u8 needs { std.sys.Process } {
+    let env = desk.env.clone()
+    env.set("CODEVISOR_LOG_FILE", path)
+    let program = server.files.join(env.filled("SystemRoot") ?? "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe")
+    let read = "Get-Content -LiteralPath $$env:CODEVISOR_LOG_FILE -Encoding UTF8 -Tail 100"
+    let script = if follow { "$read -Wait" } else { read.clone() }
+    run_here([program, "-NoProfile", "-NonInteractive", "-Command", script], .Some(env.entries()))
+}
