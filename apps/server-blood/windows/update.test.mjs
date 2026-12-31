@@ -10,10 +10,12 @@ import {
   writeFileSync
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import { test } from "node:test"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath, pathToFileURL } from "node:url"
+
+import { buildSync } from "esbuild"
 
 import { stageWindowsBlood } from "./stage.mjs"
 
@@ -25,12 +27,15 @@ function launcher(stage) {
   const dist = join(stage, "apps/server/dist")
   mkdirSync(dist, { recursive: true })
   writeFileSync(join(dist, "package.json"), JSON.stringify({ type: "module" }))
-  copyFileSync(join(built, "windows-launcher.js"), join(dist, "windows-launcher.js"))
-  for (const file of ["cli-deps.js", "cli/support.js", "infra/data-dir.js", "windows-release.js"]) {
-    const source = pathToFileURL(join(built, file)).href
-    mkdirSync(dirname(join(dist, file)), { recursive: true })
-    writeFileSync(join(dist, file), "export * from " + JSON.stringify(source))
-  }
+  buildSync({
+    entryPoints: [join(built, "windows-launcher.js")],
+    outfile: join(dist, "windows-launcher.js"),
+    bundle: true,
+    platform: "node",
+    target: "node24",
+    format: "esm",
+    banner: { js: 'import {createRequire as _createRequire} from "node:module"; const require = _createRequire(import.meta.url);' }
+  })
   return dist
 }
 
@@ -143,6 +148,24 @@ test(
           return error.code === "ESRCH"
         }
       })
+    }
+    const command = (name) =>
+      run(process.execPath, [join(old, "windows-launcher.js"), "cli", name, "--port", String(port)])
+    try {
+      command("start")
+      const started = await (await fetch(url + "/v1/health")).json()
+      assert.equal(started.version, "0.2.0")
+      assert.equal(Number(read(pid)), started.processId)
+      assert.notEqual(started.processId, health.processId)
+      command("restart")
+      const restarted = await (await fetch(url + "/v1/health")).json()
+      assert.equal(restarted.version, "0.2.0")
+      assert.notEqual(restarted.processId, started.processId)
+      assert.equal(Number(read(pid)), restarted.processId)
+      command("stop")
+      await waitFor(() => !existsSync(pid))
+    } finally {
+      await fetch(url + "/v1/shutdown", { method: "POST" }).catch(() => undefined)
     }
   }
 )
