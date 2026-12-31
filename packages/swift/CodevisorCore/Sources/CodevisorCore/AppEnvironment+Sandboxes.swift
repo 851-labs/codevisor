@@ -12,6 +12,11 @@ extension AppEnvironment {
     }
   }
 
+  public func removeFailedSandbox(_ agent: SandboxAgentInSetup, startedFrom machineId: String) async throws {
+    try await sandboxClient(onMachine: machineId).destroySandbox(id: agent.sandboxId)
+    await machines.loadSandboxMachineProfiles()
+  }
+
   public func sandboxClient(onMachine machineId: String) -> any SandboxClienting {
     let machine = machines.availability(for: machineId) == .ready ? machines.chatMachine(for: machineId) : nil
     guard let machine else { return RoutedSandboxClient(cloud: cloud.sandboxClient, machine: nil) }

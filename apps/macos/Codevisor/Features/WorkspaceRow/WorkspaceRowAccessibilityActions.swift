@@ -13,6 +13,8 @@ struct WorkspaceRowAccessibilityActions: View {
       Button("Archive", action: actions.archive)
     case .fixed:
       EmptyView()
+    case let .removable(onRemove):
+      Button("Remove", action: onRemove)
     case let .archived(onRestore):
       Button("Restore", action: onRestore)
     }

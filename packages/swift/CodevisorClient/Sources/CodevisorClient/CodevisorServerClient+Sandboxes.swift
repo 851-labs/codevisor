@@ -32,6 +32,7 @@ public struct ServerSandbox: Decodable, Equatable, Sendable, Identifiable {
   public var error: String?
   public var restoresWorkspace: Bool?
   public var projectId: String?
+  public var projectName: String?
   public var workspaceName: String?
   public var keptInCloud: Bool?
   public var cloudRecovery: Bool?
@@ -40,6 +41,19 @@ public struct ServerSandbox: Decodable, Equatable, Sendable, Identifiable {
     public let projectId: String
   }
   public var runner: Runner?
+  public struct Agent: Decodable, Equatable, Sendable {
+    public let title: String
+    public let harness: String
+    public let createdByAgentId: String?
+
+    public init(title: String, harness: String, createdByAgentId: String? = nil) {
+      self.title = title
+      self.harness = harness
+      self.createdByAgentId = createdByAgentId
+    }
+  }
+  public var agent: Agent?
+  public var agentId: String?
   public struct ArchiveMigration: Decodable, Equatable, Sendable {
     public let state: String
   }
@@ -52,7 +66,7 @@ public struct ServerSandbox: Decodable, Equatable, Sendable, Identifiable {
   private enum CodingKeys: String, CodingKey {
     case id, name, state, profileId, profileName, accountId, deviceId, remoteProjectId, workspaceId, plan, steps
     case cloneProgress, power, error, restoresWorkspace, projectId, workspaceName, keptInCloud, destroyWaitsForDevice
-    case createdOn, archiveMigration, createdAt, archivedAt
+    case createdOn, archiveMigration, createdAt, archivedAt, projectName, agent, agentId
     case harnessId, runner, cloudRecovery, backupError
     case vendor = "provider"
   }
@@ -77,7 +91,10 @@ public struct ServerSandbox: Decodable, Equatable, Sendable, Identifiable {
     workspaceName: String? = nil,
     keptInCloud: Bool? = nil,
     createdAt: String? = nil,
-    archivedAt: String? = nil
+    archivedAt: String? = nil,
+    projectName: String? = nil,
+    agent: Agent? = nil,
+    agentId: String? = nil
   ) {
     self.id = id
     self.vendor = vendor
@@ -99,6 +116,9 @@ public struct ServerSandbox: Decodable, Equatable, Sendable, Identifiable {
     self.keptInCloud = keptInCloud
     self.createdAt = createdAt
     self.archivedAt = archivedAt
+    self.projectName = projectName
+    self.agent = agent
+    self.agentId = agentId
   }
 
   public var resolvedState: ServerSandboxState { .init(rawValue: state) }

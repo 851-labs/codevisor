@@ -69,10 +69,10 @@ import { makeSavedChatsStore } from "./infra/sandbox-saved-chats-store.js"
 import { makeSavedWorkStore } from "./infra/sandbox-saved-work.js"
 import { makeSandboxSettings } from "./infra/sandbox-settings.js"
 import {
+  announceSandboxRecords,
   awaitingHandoff,
   makeSandboxRecordStore,
-  managedHere,
-  SANDBOX_RECORDS_NAMESPACE
+  managedHere
 } from "./infra/sandbox-store.js"
 import { pushOneWaySync } from "./infra/sandbox-sync.js"
 import { makeSandboxes, type SandboxDeps } from "./infra/sandboxes.js"
@@ -101,14 +101,10 @@ export const startSandboxes = (
 ): SandboxesService & { readonly start: () => void } => {
   const events: SandboxEvents = { publish: () => Promise.resolve() }
   let environmentUpload: { readonly nudge: () => void } | undefined
+  const recordsChanged = announceSandboxRecords(events)
   const records = makeSandboxRecordStore(options.db, {
     serverId: options.serverId,
-    changed: (entries) => {
-      void events.publish("sync.changed", SANDBOX_RECORDS_NAMESPACE, {
-        namespace: SANDBOX_RECORDS_NAMESPACE,
-        entries
-      })
-    }
+    changed: recordsChanged
   })
   const settings = makeSandboxSettings(options.db, options.serverId)
   const adapters = makeSandboxAdapters(
@@ -228,6 +224,7 @@ export const startSandboxes = (
     cloud: cloudSandboxes,
     remoteTools,
     serverId: options.serverId,
+    changed: recordsChanged,
     log: (line) => console.log(line)
   })
   return {

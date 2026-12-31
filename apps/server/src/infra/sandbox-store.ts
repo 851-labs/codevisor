@@ -4,6 +4,7 @@ import { latestSyncTimestamp, nextSyncTimestamp, type SyncEntryRecord } from "@c
 import { Option, Schema } from "effect"
 
 import { HttpFailure, run } from "../server-context.js"
+import type { SandboxEvents } from "./sandbox-local-workspaces.js"
 
 export interface SandboxRecordStore {
   readonly list: () => Promise<ReadonlyArray<Sandbox>>
@@ -26,6 +27,15 @@ type RecordsDatabase = Pick<
 >
 
 export const SANDBOX_RECORDS_NAMESPACE = "sandbox-records"
+
+export const announceSandboxRecords =
+  (events: SandboxEvents) =>
+  (entries: ReadonlyArray<SyncEntryRecord> = []): void => {
+    void events.publish("sync.changed", SANDBOX_RECORDS_NAMESPACE, {
+      namespace: SANDBOX_RECORDS_NAMESPACE,
+      entries
+    })
+  }
 
 const legacyRecordsKey = "ephemeral-machines"
 const decodeLegacyRecords = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(Sandbox)))

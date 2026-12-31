@@ -35,7 +35,7 @@ struct SidebarWorkspaceLeadingIcon: View {
         iconSize: SidebarRowIcon.size, isQuiet: isQuiet
       )
       .foregroundStyle(color)
-    case .workingTerminal:
+    case .workingTerminal, .agentInSetup:
       AgentStatusIndicator(status: .working, activityColor: color)
         .frame(width: 18)
     case .workspace:

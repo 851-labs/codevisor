@@ -27,9 +27,11 @@ const harness = (sandboxes: ReadonlyArray<Sandbox>, waits: ReadonlyArray<Sandbox
   const toolCalls: Array<{ machineId: string; tool: string; args: unknown; sessionId?: string }> =
     []
   const queued = [...waits]
+  const announced: Array<number> = []
   const agents = makeCloudSandboxAgents({
     serverId: "machine-mac",
     log: () => undefined,
+    changed: () => announced.push(requests.length),
     cloud: {
       request: async (method, path, body) => {
         requests.push({ method, path, body })
@@ -45,7 +47,7 @@ const harness = (sandboxes: ReadonlyArray<Sandbox>, waits: ReadonlyArray<Sandbox
       }
     }
   })
-  return { agents, requests, toolCalls }
+  return { agents, announced, requests, toolCalls }
 }
 
 describe("starting a cloud sandbox's agent from the machine of the agent that asked for it", () => {
@@ -91,6 +93,16 @@ describe("starting a cloud sandbox's agent from the machine of the agent that as
 
     agents.startWhenReady("sbx-1")
     await expect.poll(() => toolCalls.length).toBe(1)
+  })
+
+  it("announces the sandbox as soon as it is asked for, and again once its agent is recorded", async () => {
+    const { agents, announced, requests } = harness([], [waiting()])
+
+    agents.startWhenReady("sbx-1")
+    expect(announced).toEqual([0])
+
+    await expect.poll(() => announced.at(-1)).toBe(2)
+    expect(requests.at(-1)?.path).toBe("/api/sandboxes/sbx-1/agent")
   })
 
   it("stops following a sandbox that failed", async () => {

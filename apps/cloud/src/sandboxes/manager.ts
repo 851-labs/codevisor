@@ -184,7 +184,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       ...(request.workspaceId === undefined
         ? {}
         : { workspaceId: request.workspaceId.toLowerCase() }),
-      ...(request.defersWorkspace === true ? { defersWorkspace: true } : {}),
+      ...(request.defersWorkspace || request.agent ? { defersWorkspace: true } : {}),
       ...(request.harnessId === undefined ? {} : { harnessId: request.harnessId }),
       ...(request.agent === undefined || replacing ? {} : { agent: request.agent }),
       ...(replacing ? { replacingDevice: replacing } : {}),

@@ -9,6 +9,7 @@ export interface CloudSandboxAgentsDeps {
   readonly cloud: Pick<CloudSandboxClient, "request">
   readonly remoteTools: SandboxDeps["remoteTools"]
   readonly serverId: string
+  readonly changed: () => void
   readonly log: (line: string) => void
 }
 
@@ -55,6 +56,7 @@ export const makeCloudSandboxAgents = (deps: CloudSandboxAgentsDeps): CloudSandb
       deps.log(`Starting ${agent.title} on ${sandbox.name} failed: ${messageOf(cause)}`)
     } finally {
       starting.delete(sandbox.id)
+      deps.changed()
     }
   }
 
@@ -67,8 +69,10 @@ export const makeCloudSandboxAgents = (deps: CloudSandboxAgentsDeps): CloudSandb
   const startWhenReady = (sandboxId: string): void => {
     const path = `/api/sandboxes/${encodeURIComponent(sandboxId)}/wait`
     const follow = async () => {
+      deps.changed()
       for (let attempt = 0; attempt < WAITS; attempt += 1) {
         const waited = decodeSandbox(await deps.cloud.request("POST", path, { timeoutMs: WAIT_MS }))
+        deps.changed()
         if (waited._tag === "None") return
         if (waited.value.state === "failed" || waited.value.state === "archived") return
         if (waited.value.state === "ready") {

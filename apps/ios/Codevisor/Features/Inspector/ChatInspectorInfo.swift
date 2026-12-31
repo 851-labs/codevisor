@@ -11,8 +11,6 @@ struct ChatInspectorInfo: View {
   @State private var subscriptionRemovalFailed = false
   @State private var remoteTasks: [ServerRemoteExecTask] = []
 
-  private var projects: ProjectListModel { subject.environment.projectList }
-
   var body: some View {
     List {
       details
@@ -97,17 +95,32 @@ struct ChatInspectorInfo: View {
 
   @ViewBuilder private var agents: some View {
     if let chat = subject.session {
-      let children = projects.children(of: chat)
+      let children = IOSChatAgent.all(startedBy: chat, in: subject.environment)
       if !children.isEmpty {
         Section("Children") {
           ForEach(children) { child in
-            NavigationLink {
-              AgentChatScreen(serverId: child.serverId, sessionId: child.id)
-            } label: {
-              Label(child.title, systemImage: "person.crop.circle")
-            }
+            agentRow(child)
           }
         }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func agentRow(_ agent: IOSChatAgent) -> some View {
+    switch agent {
+    case let .started(chat):
+      NavigationLink {
+        AgentChatScreen(serverId: chat.serverId, sessionId: chat.id)
+      } label: {
+        Label(chat.title, systemImage: "person.crop.circle")
+      }
+    case let .inSetup(agent, _):
+      Label {
+        Text(agent.title)
+        if let detail = agent.detail { Text(detail) }
+      } icon: {
+        Image(systemName: "person.crop.circle")
       }
     }
   }

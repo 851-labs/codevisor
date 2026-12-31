@@ -13,6 +13,11 @@ struct WorkspaceRowMenu: View {
       if let unreadChat {
         ChatSessionUnreadMenuItem(session: unreadChat)
       }
+    case let .removable(onRemove):
+      Button(role: .destructive, action: onRemove) {
+        Label("Remove", systemImage: "trash")
+          .labelStyle(.titleAndIcon)
+      }
     case let .archived(onRestore):
       Button(action: onRestore) {
         Label("Restore", systemImage: "arrow.uturn.backward")

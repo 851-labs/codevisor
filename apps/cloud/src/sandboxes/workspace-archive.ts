@@ -1,23 +1,26 @@
 import type { Sandbox } from "@codevisor/api"
 
+import { agentIsArchived } from "./agent-workspace.js"
 import { connectFor, type ManagerDeps } from "./manager-deps.js"
 import { field, sandboxReach, type SandboxReach } from "./sandbox-reach.js"
 
-export const workspaceIsArchived = async (
-  deps: ManagerDeps,
-  sandbox: Sandbox
-): Promise<boolean> => {
+export const workIsArchived = async (deps: ManagerDeps, sandbox: Sandbox): Promise<boolean> => {
   if (sandbox.providerMachineId === undefined) return false
   const { provider } = await connectFor(deps, sandbox)
-  return linkedWorkspaceArchived(sandboxReach(provider, sandbox), sandbox)
+  return linkedWorkArchived(sandboxReach(provider, sandbox), sandbox)
 }
 
-export const linkedWorkspaceArchived = async (
+export const linkedWorkArchived = async (
   reach: SandboxReach,
-  sandbox: Sandbox
+  { deviceId, workspaceId, agentId }: Sandbox
 ): Promise<boolean> => {
-  const id = sandbox.workspaceId?.toLowerCase()
-  if (!id || !sandbox.deviceId) return false
+  if (!deviceId) return false
+  if (workspaceId) return workspaceIsArchived(reach, workspaceId.toLowerCase())
+  if (agentId) return agentIsArchived(reach, agentId)
+  return false
+}
+
+const workspaceIsArchived = async (reach: SandboxReach, id: string): Promise<boolean> => {
   const workspaces = await reach.request("GET", "/v1/workspaces")
   if (!Array.isArray(workspaces)) throw new Error("The sandbox didn't list its workspaces")
   return workspaces.some((workspace: unknown) => {

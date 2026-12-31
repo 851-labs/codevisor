@@ -8,8 +8,10 @@ import { makeCloudSandboxAgents } from "./infra/cloud-sandbox-agents.js"
 import type { CloudSandboxClient } from "./infra/cloud-sandbox-client.js"
 import type { SandboxCatalogDeps } from "./infra/sandbox-catalog.js"
 import { makeSandboxAdapters, makeSandboxConnections } from "./infra/sandbox-connections.js"
+import type { SandboxEvents } from "./infra/sandbox-local-workspaces.js"
 import { wakeLocalSandbox } from "./infra/sandbox-peers.js"
 import type { SandboxSettings } from "./infra/sandbox-settings.js"
+import { announceSandboxRecords } from "./infra/sandbox-store.js"
 import type { Sandboxes } from "./infra/sandboxes.js"
 import type { CloudSandboxes, SandboxesService } from "./routes/sandboxes.js"
 import { HttpFailure } from "./server-context.js"
@@ -20,15 +22,25 @@ type SandboxHost = Pick<ManagedMachine, "machine" | "fleet" | "project">
 
 const retryPath = /^\/api\/sandboxes\/[^/]+\/retry$/
 
-export const managedSandboxes = (request: RequestCloud, host?: SandboxHost): SandboxesService => ({
-  sandboxes: noLocalSandboxes(),
-  catalog: noLocalProviders(host?.machine.id),
-  cloud: cloudSandboxes(request, host),
-  wakeMachine: (machineId) => wakeLocalSandbox(cloudMachines(request), machineId)
-})
+export const managedSandboxes = (request: RequestCloud, host?: SandboxHost): SandboxesService => {
+  const events: SandboxEvents = { publish: () => Promise.resolve() }
+  return {
+    sandboxes: noLocalSandboxes(),
+    catalog: noLocalProviders(host?.machine.id),
+    cloud: cloudSandboxes(request, events, host),
+    wakeMachine: (machineId) => wakeLocalSandbox(cloudMachines(request), machineId),
+    bindEvents: (publish) => {
+      events.publish = publish
+    }
+  }
+}
 
-const cloudSandboxes = (request: RequestCloud, host?: SandboxHost): CloudSandboxes => {
-  const agents = host && sandboxAgents(request, host)
+const cloudSandboxes = (
+  request: RequestCloud,
+  events: SandboxEvents,
+  host?: SandboxHost
+): CloudSandboxes => {
+  const agents = host && sandboxAgents(request, events, host)
   return {
     awaitingHandoff: async () => [],
     restore: (workspaceId, sandboxId) => restoreArchived(request, workspaceId, sandboxId),
@@ -86,7 +98,11 @@ const restoreArchived = async (request: RequestCloud, workspaceId: string, sandb
   })
 }
 
-const sandboxAgents = (request: RequestCloud, { machine, fleet }: SandboxHost) => {
+const sandboxAgents = (
+  request: RequestCloud,
+  events: SandboxEvents,
+  { machine, fleet }: SandboxHost
+) => {
   const targets = makeFleet({
     cloud: fleet,
     now: Date.now,
@@ -95,6 +111,7 @@ const sandboxAgents = (request: RequestCloud, { machine, fleet }: SandboxHost) =
   const agents = makeCloudSandboxAgents({
     cloud: { request },
     serverId: machine.id,
+    changed: announceSandboxRecords(events),
     log: (line) => console.error(line),
     remoteTools: {
       call: async (machineId, tool, args, sessionId) => {

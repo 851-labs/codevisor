@@ -5,7 +5,7 @@ import SwiftUI
 struct WorkspaceChildAgentsEnvironment: ViewModifier {
   @Environment(AppEnvironment.self) private var environment
   @ClientPreference(SidebarPreferenceKey.pinnedWorkspaces, default: []) private var pinnedWorkspaceIDs: [String]
-  @State private var archiveError: String?
+  @State private var alert: ChildAgentAlert?
   @State private var renamingWorkspace: Workspace?
   @State private var renamingChat: ChatSession?
   @State private var sectionPrompt: SectionPrompt?
@@ -17,12 +17,12 @@ struct WorkspaceChildAgentsEnvironment: ViewModifier {
     content
       .environment(\.workspaceChildAgents, childAgents)
       .alert(
-        "Couldn’t archive agent",
-        isPresented: Binding(get: { archiveError != nil }, set: { if !$0 { archiveError = nil } })
+        alert?.title ?? "",
+        isPresented: Binding(get: { alert != nil }, set: { if !$0 { alert = nil } })
       ) {
-        Button("OK") { archiveError = nil }
+        Button("OK") { alert = nil }
       } message: {
-        Text(archiveError ?? "")
+        Text(alert?.message ?? "")
       }
       .modifier(WorkspaceRenamePrompt(request: $renamingWorkspace))
       .modifier(AgentRenamePrompt(request: $renamingChat))
@@ -33,7 +33,7 @@ struct WorkspaceChildAgentsEnvironment: ViewModifier {
     guard let store else { return nil }
     return WorkspaceChildAgents(
       environment: environment, store: store, commands: commands, renameChat: { renamingChat = $0 },
-      reportArchiveError: { archiveError = $0 }, selection: $selection, revealRequest: revealRequest)
+      report: { alert = $0 }, selection: $selection, revealRequest: revealRequest)
   }
 
   private var commands: WorkspaceRowCommands {
