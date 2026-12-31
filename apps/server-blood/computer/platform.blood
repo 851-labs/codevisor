@@ -10,6 +10,7 @@ priv const PYTHON: str = "python3"
 pub fn missing_part(app: server.app.App) -> Option<str> needs { server.app.AppHost } {
     match std.os.target() {
         .MacOs => if server.companion.is_app_open(app) { .None } else { .Some(NEEDS_APP.clone()) },
+        .Windows => windows_problem(app),
         .Linux => if has_helper(app) { .None } else { .Some(NEEDS_PACKAGES.clone()) },
         _ => .Some("Computer Use is unavailable on this server"),
     }
@@ -18,6 +19,7 @@ pub fn missing_part(app: server.app.App) -> Option<str> needs { server.app.AppHo
 fn has_own_lines() -> bool { std.os.target() != .Linux }
 
 fn new_line(app: server.app.App) -> server.companion.Line needs { server.app.AppHost } fails { server.companion.Refusal } {
+    if std.os.target() == .Windows { return windows_line(app)? }
     if has_own_lines() { return server.companion.line_to_app(app)? }
     let script = server.files.join(app.settings.data, HELPER_FILE)
     server.files.write_privately(script, helper_source()) catch { thrown => fail server.companion.Refusal { message: thrown.message } }
