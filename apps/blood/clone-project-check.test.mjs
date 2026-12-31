@@ -341,11 +341,13 @@ test("a second local location cannot disambiguate a clone by its Git flag", () =
   reject(input)
 })
 
-test("a selected project must fit in the visible catalog", () => {
+test("a clone past the first catalog page keeps its exact identity and rejects competing claims", () => {
   const input = fixture()
   for (let index = 0; index < 127; index++) input.navigation.projects.push(other("p" + index))
   assert.equal(cloneResult(input).project, id)
   input.navigation.projects.push(other("last"))
+  assert.equal(cloneResult(input).project, id)
+  input.navigation.projects.at(-1).locations[0].folderPath = path
   reject(input)
 })
 

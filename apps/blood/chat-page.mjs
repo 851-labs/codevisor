@@ -3,7 +3,9 @@ import { displayedSequence } from "./attention.mjs"
 import { parentPrompts } from "./bot-parent-prompt.mjs"
 import { conversation, verifiedSession } from "./conversation.mjs"
 import { displayedGoal } from "./goal-actions.mjs"
+import { iosBuildRows } from "./ios-builds.mjs"
 import { displayedPlan } from "./plan-review.mjs"
+import { pluginSetupRows } from "./plugin-setup-cards.mjs"
 import { following, queueLimit, queueView, readQueue } from "./prompt-queue.mjs"
 
 export async function chatPage(
@@ -19,13 +21,14 @@ export async function chatPage(
   if (positions) bodies = await history.newestAnswers(route, page)
   else bodies = await history.answers(route, page)
   let queue = []
-  let activity
+  let activity, builds
   if (!frame) {
     const results = await Promise.all([
       readQueue(route, page, read),
+      iosBuildRows(read, page, route.id),
       progress?.latest(route, listing, page, { streaming, agents })
     ])
-    ;[queue, activity] = results
+    ;[queue, builds, activity] = results
   }
   await checkMachine()
   const prompts = queueView(queue)
@@ -87,6 +90,8 @@ export async function chatPage(
   if (fields.skills) reserved += Buffer.byteLength(JSON.stringify(fields.skills))
   if (current && actions?.retries && page.session.lastTurnFailure) reserved += 256
   const reply = conversation(route, page, {
+    builds: current ? builds : undefined,
+    setups: !frame && current ? pluginSetupRows(page, route.id, route.serverId) : undefined,
     parentPrompt: !frame && current ? parentPrompts(route, page) : undefined,
     streaming: streaming && current,
     provisional,
@@ -141,6 +146,7 @@ export async function readChatPage(route, listing, page, options) {
       await checkMachine()
       return { route: route.id, ok: false, history_floor: newer }
     }
+    await checkMachine()
     pictures.offer(route, result.source, result.reply)
     return { ...result.reply, links: inspector.links(route, result.reply.lines) }
   }

@@ -46,7 +46,7 @@ export function catalogReadKind(path) {
   }
 }
 
-export function pluginCatalog(context) {
+export function pluginCatalog(context, target) {
   const { get, inventory, status, details, interactive, back } = context
 
   function policy(entry) {
@@ -143,12 +143,12 @@ export function pluginCatalog(context) {
     return [{ title: "Open", run }]
   }
 
-  async function inspect(entry, parent, check) {
+  async function inspect(entry, parent, check, initial) {
     const reload = () => inspect(entry, parent)
     try {
       policy(entry)
       const path = entryPath(entry.id)
-      const item = await get(path)
+      const item = initial ?? (await get(path))
       if (!sameEntry(entry, summary(item))) return changed(parent)
       const { byCatalogId } = await inventory()
       policy(entry)
@@ -214,7 +214,44 @@ export function pluginCatalog(context) {
     return undefined
   }
 
-  return browse()
+  async function openSetup() {
+    try {
+      const { server } = target
+      const publisher = publisherOf(target.catalog)
+      if (target.catalog && !publisher) return changed(back)
+      const check = () => policy(publisher ? { publisher } : undefined)
+      check()
+      const { plugins, byCatalogId } = await inventory()
+      check()
+      const plugin = server
+        ? plugins.find((entry) => entry.id === server)
+        : byCatalogId.get(target.catalog)
+      if (plugin) {
+        if (
+          plugin.builtin ||
+          plugin.title !== target.title ||
+          (plugin.identity.catalogId ?? "") !== target.catalog ||
+          (target.catalog && byCatalogId.get(target.catalog) !== plugin)
+        )
+          return changed(back)
+        return details(plugin, back, target.catalog ? check : undefined)
+      }
+      if (server || byCatalogId.has(target.catalog)) return changed(back)
+      const item = await get(entryPath(target.catalog))
+      check()
+      const entry = summary(item)
+      if (!entry || entry.id !== target.catalog || entry.name !== target.title) return changed(back)
+      return inspect(entry, back, undefined, item)
+    } catch {
+      return failure(
+        back,
+        openSetup,
+        "Couldn’t verify this plugin. Check your plugin settings and try again."
+      )
+    }
+  }
+
+  return target ? openSetup() : browse()
 }
 
 function searchFields(value) {

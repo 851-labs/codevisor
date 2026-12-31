@@ -42,20 +42,31 @@ fn project_option(nav: Navigation, id: str) -> Option<ProjectOption> {
 fn ordered_projects(nav: Navigation, raw: str) -> ProjectRows {
     let query = PickerSearch.new(std.text.trim(raw))
     let choices = Vec.new<ProjectOption>()
-    for id in nav.project_stars {
-        let .Some(choice) = project_option(nav, id) else { continue }
-        if query.matches(choice.title(nav)) && !choices.contains(choice) { choices.push(choice) }
+    let favorites = std.Set.new<str>()
+    if !nav.project_stars.is_empty() {
+        let index = project_positions(nav)
+        for id in nav.project_stars {
+            if favorites.contains_str(id) { continue }
+            let choice = ProjectOption { index: .None }
+            if !id.is_empty() {
+                let .Some(i) = index.get_cloned(id) else { continue }
+                if i >= nav.projects.len() { continue }
+                choice.index = .Some(i)
+            }
+            let _ = favorites.insert_str_view(id)
+            if query.matches(choice.title(nav)) { choices.push(choice) }
+        }
     }
-    let favorites = choices.len()
-    if !has_pin(nav.project_stars, "") && query.matches("No project") {
+    let count = choices.len()
+    if !favorites.contains_str("") && query.matches("No project") {
         choices.push(ProjectOption { index: .None })
     }
     for i in 0..nav.projects.len() {
         let p = nav.projects[i]
-        if p.unavailable || !query.matches(p.name) || has_pin(nav.project_stars, p.id) { continue }
+        if p.unavailable || !query.matches(p.name) || favorites.contains_str(p.id) { continue }
         choices.push(ProjectOption { index: .Some(i) })
     }
-    ProjectRows { choices: move choices, favorites }
+    ProjectRows { choices: move choices, favorites: count }
 }
 
 fn ProjectRows.keys(rows: ProjectRows, s: State) -> ProjectKeys {
@@ -81,7 +92,9 @@ fn project_keys(mut v: ui.View<Msg>, s: State, rows: ProjectKeys) {
 
 fn follow_project(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     if s.menu == .AddProject { return reveal_project_folder(mut s.project_form, mut scene) }
-    if s.menu != .Projects || !s.picker.reveal { return false }
+    if s.menu != .Projects { return false }
+    let port = project_port(s.query)
+    if !s.picker.reveal { return follow_project_rows(mut s, port, false, mut scene) }
     s.picker.reveal = false
     let rows = ordered_projects(s.navigation, s.query)
     for i in 0..rows.choices.len() {
@@ -89,7 +102,8 @@ fn follow_project(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
         if s.picker.active is .Some(j) {
             if j != i { continue }
         } else if choice.index != s.project { continue }
-        return reveal_row(project_port(s.query), choice.key(s.navigation), 0.0, i == 0, mut scene) ?? false
+        let changed = show_project_row(port, i, rows.favorites, mut scene)
+        return follow_project_rows(mut s, port, changed, mut scene)
     }
-    false
+    follow_project_rows(mut s, port, false, mut scene)
 }

@@ -13,7 +13,9 @@ fn packet(limit: u64) -> str needs { std.sys.Stdio } fails { std.sys.IoError, st
 fn query(route: str) -> Reply needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let bytes = std.bytes.of_str("${route}\n")
     std.sys.Stdio.write_out(bytes)?
-    std.json.decode<Reply>(packet(1048576)?)?
+    let reply = std.json.decode<Reply>(packet(1048576)?)?
+    if !project_response(mut reply)? { return Reply { route: move reply.route, ok: false, reason: "unconfirmed" } }
+    move reply
 }
 
 const STAGE_PNG: str = "@stage-png"

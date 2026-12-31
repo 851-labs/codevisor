@@ -1,6 +1,7 @@
 import { generalPreferences } from "./general-preferences.mjs"
 import { modelFavorites } from "./model-favorites.mjs"
 import { pickerSettings } from "./picker-settings.mjs"
+import { projectPackets, projectRoute } from "./project-packets.mjs"
 
 export function readerSession(
   client,
@@ -20,21 +21,23 @@ export function readerSession(
     image_art: palette.imageArt,
     pages
   }
+  const packets = projectPackets()
   async function open(route) {
+    if (projectRoute(route)) return packets.take(route)
     const reply = await client.open(route)
     if (route === "@bots") client.memory?.offer(reply)
     picker.models(reply)
     if (reply.entries) palette.decorate(reply.entries)
     if (reply.links) palette.decorate(reply.links.map((link) => link.tab))
-    return reply
+    return interactive ? packets.pack(reply) : reply
   }
   if (!interactive) return { navigation, open }
   const settings = generalPreferences(profiles)
-  const options = { navigation, ...settings.load() }
+  const options = { navigation: packets.launch(navigation), ...settings.load() }
   if (!client) return { options, callbacks: { preferences: settings.change, offline: true } }
 
   const markup = browsing ? undefined : client.markup
-  if (markup && client.files) navigation.can_markup = true
+  if (markup && client.files) options.navigation.can_markup = true
   return {
     options,
     open,
@@ -49,8 +52,8 @@ export function readerSession(
       workspaceOriginal: client.workspaceOriginal,
       close: client.close,
       call: browsing ? undefined : client.call,
-      botForm: client.botForm,
-      addProject: client.addProject,
+      botForm: packets.wrap(client.botForm),
+      addProject: packets.wrap(client.addProject),
       submit: client.submit,
       dismissBot: browsing ? undefined : client.dismissBot,
       draft: browsing ? undefined : client.draft,
@@ -72,7 +75,7 @@ export function readerSession(
       favorite: picker.change,
       pin: client.pin,
       section: client.section,
-      star: client.star,
+      star: packets.wrap(client.star),
       rename: client.rename,
       attention: client.attention,
       botRead: client.botRead,

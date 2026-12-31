@@ -24,6 +24,8 @@ namespace codevisor
     assistant_files: bool = false
     quotes: Vec<QuoteMark> = []
     apps: Vec<PluginLabel> = []
+    builds: Vec<IPhoneBuild> = []
+    setups: Vec<PluginSetupCard> = []
 }
 
 @derive(std.Json, Eq) struct QueueReceipt {
@@ -76,6 +78,7 @@ namespace codevisor
     updates: Option<UpdateReport> = .None
     panel: Option<SettingsPanel> = .None
     server: Option<ServerPreferences> = .None
+    project_next: str = ""
     project_rows: Option<Vec<ProjectInfo>> = .None
     clone_folder: str = ""
     storage: Option<StorageSummary> = .None

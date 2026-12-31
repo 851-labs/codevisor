@@ -18,6 +18,7 @@ fn run_client(move launch: Launch, session: ClientSession, capture: str, move ex
     let dark = !headless && settings_appearance(settings, SystemAppearance.dark() == 1)
     let live = session == .Connected
     let sample = session == .Preview
+    if !launch_projects(mut launch.navigation, live) { return 2u8 }
     let browse = live && launch.navigation.connection == "read-only"
     let title = if sample { "Codevisor Blood Preview" } else if browse { "Codevisor Blood — Read-only" } else { "Codevisor Blood" }
     let prepared = existing is .Some

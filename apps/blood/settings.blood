@@ -91,6 +91,8 @@ struct SettingsState {
     windows_caption: bool = false
     add_project: bool = false
     project_query: str = ""
+    project_offset: f32 = 0.0
+    project_height: f32 = 0.0
     project_search: bool = false
 }
 

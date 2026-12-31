@@ -251,6 +251,8 @@ fn bot_title(colors: Palette, name: str, layout: BotHeading, voice: bool, mut v:
 }
 
 fn bot_message(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: str, row: u64) {
+    if !line.setups.is_empty() { plugin_setup_cards(s, line, route, row, width, false, mut v); return }
+    if has_build_cards(s, line) { ios_cards(s, line, width, false, mut v); return }
     if !line.marker.is_empty() {
         bot_marker(s.colors, mut v, line, width, route)
         return

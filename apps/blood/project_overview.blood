@@ -74,10 +74,15 @@ fn settings_projects(s: State, width: f32, mut v: ui.View<Msg>) {
                     announce_change(mut v)
                 }
             }
-            for i in 0..results.rows.len() {
+            let range = project_range(results.rows.len(), s.settings.project_offset, s.settings.project_height, 55.0)
+            if range.first > 0 { v.spacer("earlier", .Fill, .Fixed(range.first.to_f32() * 55.0 - 1.0)) }
+            for i in range.first..range.end {
                 if i > 0 { project_rule(c, "divider-${i}", mut v) }
                 let item = results.rows[i]
                 overview_row(c, s.navigation.projects[item.index], item.subtitle, width, mut v)
+            }
+            if range.end < results.rows.len() {
+                v.spacer("later", .Fill, .Fixed((results.rows.len() - range.end).to_f32() * 55.0))
             }
         }
         if !s.settings.project_query.is_empty() && results.total > 0 {

@@ -42,6 +42,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
     state.settings.server.connected = live
     state.settings.reset.available = live && SettingsHost.device_reset(0) == 1
     state.settings.server.feed_enabled = live && state.navigation.feed_enabled
+    state.settings.server.ios_distribution = live && state.navigation.ios_distribution
     state.settings.server.voice_enabled = live && state.navigation.voice_enabled
     state.settings.server.inline_privacy = live && state.navigation.settings_write && !browsing(state)
     state.transfers.native = live && SystemAppearance.file_actions() == 1
@@ -165,6 +166,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             scene.invalidate()
         }
         if live && sidebar_tick(mut state, requests, replies, now / 1000000) { scene.invalidate() }
+        if live && refresh_build_art(mut state, mut window) { scene.invalidate() }
         login_tick(mut state, now / 1000000)
         notices_tick(mut state, mut scene, now / 1000000, requests, replies, host)
         voice_tick(mut state, now / 1000000)
@@ -363,5 +365,6 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
     }
     HtmlHost.call_stop(host, state.call.token)
     chat_preview_close(host, state.transfers.chat.panel)
+    release_build_art(mut state.build_art, mut window)
     release_preview_textures(mut state.section_icons.photos, mut window)
 }

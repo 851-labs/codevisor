@@ -107,6 +107,7 @@ fn profile_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
     } else if s.settings.server.pending || (s.settings.server.queued && !profile_pending(s)) {
         server_tick(mut s.settings, requests, replies, tick, mut cmds)
         finish_project_removal(mut s, mut cmds)
+        reload_plugin_setups(mut s)
     } else if s.project_star is .Some(star) && (star.pending || !profile_pending(s)) {
         project_star_tick(mut s, requests, replies, tick, mut cmds)
     } else if s.updates.pending || (updates_queued(s) && !profile_pending(s)) {

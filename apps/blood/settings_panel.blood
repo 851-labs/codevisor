@@ -56,6 +56,7 @@ namespace codevisor
     watch_ms: u64 = 0
     storage_progress: Option<u64> = .None
     feed_enabled: bool = false
+    ios_distribution: bool = false
     voice_enabled: bool = false
     tab: str
     token: str
@@ -72,6 +73,7 @@ namespace codevisor
     tab: str
     @std.Json(omit_empty) harness: str = ""
     @std.Json(omit_empty) project: str = ""
+    @std.Json(omit_empty) setup: Option<PluginSetupTarget> = .None
     token: str = ""
     action: u64 = 0
     confirmed: bool = false
@@ -147,7 +149,10 @@ fn reset_settings_panel(mut server: ServerRead) {
 }
 
 fn install_settings_panel(mut settings: SettingsState, move page: SettingsPanel) {
-    if page.tab == "developer" { settings.server.feed_enabled = page.feed_enabled }
+    if page.tab == "developer" {
+        settings.server.feed_enabled = page.feed_enabled
+        settings.server.ios_distribution = page.ios_distribution
+    }
     if page.tab == "developer" || (page.tab == "privacy" && !page.back) {
         set_voice_available(mut settings, page.voice_enabled)
     }
@@ -334,6 +339,9 @@ fn panel_result(mut settings: SettingsState, move reply: Reply, mut cmds: ui.Cmd
         if !reply.voice_clip.is_empty() && settings.history.current == .Voice && settings.server.flow.writing &&
             settings.server.voice_enabled && reply.voice_clip.len() <= 960060 {
             settings.voice.clip = move reply.voice_clip
+        }
+        if page.tab == "plugins" && (settings.server.flow.writing || (settings.server.flow.watch.running && page.watch_ms == 0)) {
+            settings.server.check_setups = true
         }
         install_settings_panel(mut settings, page.clone())
         settings.server.flow.guide_link = move login

@@ -1,4 +1,5 @@
 import { chatMembership, directChat } from "./delivery-rules.mjs"
+import { sidebarPacket } from "./project-packets.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
 import { workspaceTabLimit } from "./workspaces.mjs"
 
@@ -111,7 +112,7 @@ export function publishArrivals(reply, plan) {
   const { additions, tabs, projects } = plan
   let space = 990_000 - size(reply.sidebar)
   if (projects) {
-    space -= size(projects)
+    space -= size(sidebarPacket({ project_page: projects }))
     if (space < 0) throw new Error("Project list too large")
     reply.project_page = projects
   }

@@ -121,7 +121,7 @@ fn project_setup(mut s: State, generation: u64, action: ProjectFormAction, mut c
 }
 
 fn accept_project(mut s: State, move page: ProjectPage, mut cmds: ui.Cmds<Msg>) -> bool {
-    if page.selected.is_empty() || page.projects.len() > 128 { return false }
+    if page.selected.is_empty() { return false }
     let next: Option<u64> = .None
     let previous: Option<u64> = .None
     for i in 0..page.projects.len() {

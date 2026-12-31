@@ -186,6 +186,7 @@ function prepare(tab, page, editable, secureFields, authEnabled) {
     panel.voice_enabled = true
   if (tab === "developer" && typeof page.feed_enabled === "boolean")
     panel.feed_enabled = page.feed_enabled
+  if (tab === "developer" && page.ios_distribution === true) panel.ios_distribution = true
   if (tab === "deleteProject" && page.impact) panel.impact = page.impact
   if (tab === "storage" && page.storageProgress !== undefined) {
     const done = page.storageProgress
@@ -315,7 +316,7 @@ export function settingsService(factories, context) {
           })
           return { route, ok: true, waiting: true, key }
         }
-        invoke = () => factories[tab](context, input.harness ?? input.project)
+        invoke = () => factories[tab](context, input.harness ?? input.project ?? input.setup)
       } else {
         if (current?.pending && job) return no
         if (current?.panel.token !== token || current.panel.tab !== tab) return no
@@ -462,7 +463,9 @@ export function settingsService(factories, context) {
     try {
       const input = JSON.parse(line.slice(route.length + 1))
       if (
-        (input?.harness !== undefined || input?.project !== undefined) &&
+        (input?.harness !== undefined ||
+          input?.project !== undefined ||
+          input?.setup !== undefined) &&
         !acceptsTarget(input, context, editable)
       )
         return no

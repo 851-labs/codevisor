@@ -1,6 +1,7 @@
 import { sidebarAttention } from "./attention.mjs"
 import { noticeSnapshot } from "./chat-notices.mjs"
 import { pinPanel } from "./pin-panel.mjs"
+import { sidebarPacket } from "./project-packets.mjs"
 import { sectionPanel } from "./section-panel.mjs"
 import { sharedSidebar } from "./shared-sidebar.mjs"
 import { completeListing, publishArrivals } from "./sidebar-arrivals.mjs"
@@ -412,7 +413,7 @@ export function watchSidebar({
       if (complete) notices.publish(reply)
       if (extra) {
         const update = { ...reply, ...extra }
-        if (Buffer.byteLength(JSON.stringify(update)) + 1 < 2 ** 20) return update
+        if (Buffer.byteLength(JSON.stringify(sidebarPacket(update))) + 1 < 2 ** 20) return update
       }
       return reply
     } catch {

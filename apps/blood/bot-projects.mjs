@@ -96,7 +96,6 @@ export function botProjects({ info, bot, readCurrent, unchanged, write }) {
     const rows = []
     let included = 0
     for (const target of [...choices.values()].toSorted(sort)) {
-      if (rows.length === 128) break
       const token = randomUUID()
       const { name, folder, checkout } = target
       targets.set(token, target)
@@ -104,7 +103,7 @@ export function botProjects({ info, bot, readCurrent, unchanged, write }) {
       rows.push({ name, token, folder: folder.path, attached: !!checkout })
     }
     offered = { targets, linked }
-    return { rows, incomplete: included !== linked.size || rows.length < choices.size }
+    return { rows, incomplete: included !== linked.size }
   }
 
   async function list() {

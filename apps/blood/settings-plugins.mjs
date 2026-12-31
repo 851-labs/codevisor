@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util"
 
 import { disabledNames } from "./plugin-overlays.mjs"
+import { validSetupTarget } from "./plugin-setup-cards.mjs"
 import { timestamp } from "./records.mjs"
 import { customPlugin } from "./settings-custom-plugins.mjs"
 import { customDefinition, editPlugin } from "./settings-edit-plugin.mjs"
@@ -36,7 +37,8 @@ export async function pluginsPanel({
   blockedPublishers,
   consent,
   signInPort,
-  secureFields
+  secureFields,
+  setup
 }) {
   const { id, machineId, version } = info
   const local = () =>
@@ -54,24 +56,28 @@ export async function pluginsPanel({
     return installed(servers, disabledNames(overlays, info.id))
   }
 
+  const browse = (back, target) =>
+    pluginCatalog(
+      {
+        get,
+        local,
+        blockedPublishers,
+        inventory,
+        status,
+        details,
+        consent,
+        secureFields,
+        write: interactive ? send : undefined,
+        interactive,
+        back
+      },
+      target
+    )
+
   async function home(offset = 0) {
     try {
       const { plugins, incomplete } = await inventory()
       const back = () => home(offset)
-      const browse = () =>
-        pluginCatalog({
-          get,
-          local,
-          blockedPublishers,
-          inventory,
-          status,
-          details,
-          consent,
-          secureFields,
-          write: interactive ? send : undefined,
-          interactive,
-          back
-        })
       const group = (title, entries, empty) => {
         const rows = entries.map((plugin) => ({
           title: plugin.title,
@@ -94,7 +100,7 @@ export async function pluginsPanel({
       ]
       const page = listPage("Plugins", groups, offset, home)
       page.actions ??= []
-      page.actions.push({ title: "Browse Plugins", run: browse })
+      page.actions.push({ title: "Browse Plugins", run: () => browse(back) })
       if (interactive && secureFields === true && typeof consent?.recordCustom === "function")
         page.actions.push({
           title: "Add MCP…",
@@ -211,6 +217,10 @@ export async function pluginsPanel({
     throw new Error(stale)
   }
 
+  if (setup !== undefined) {
+    if (!interactive || !local() || !validSetupTarget(setup, id)) throw new Error(stale)
+    return browse(() => home(), setup)
+  }
   return home()
 }
 

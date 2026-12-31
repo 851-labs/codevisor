@@ -303,17 +303,17 @@ test("worktree requires the primary's local Git flag and exact newWorktree defau
   ])
 })
 
-test("the 128 choice limit applies after ranking and finding primaries in the full list", () => {
+test("rank and select primaries across every project page", () => {
   const projects = Array.from({ length: 129 }, (_, index) => project("p" + index, 3))
   projects.unshift(project("mirror", 4, { repoKey }))
   projects.push(project("primary", 1, { repoKey }))
   const workspaces = [workspace("last", "p128", 10)]
 
   const choices = localProjects(info, { projects, workspaces })
-  assert.equal(choices.length, 128)
+  assert.equal(choices.length, 130)
   assert.deepEqual(choices.slice(0, 2), [
     { id: "p128", name: "p128", git: false, locations: 1, worktree: false },
     { id: "primary", name: "primary", git: false, locations: 2, worktree: false }
   ])
-  assert.equal(choices.at(-1).id, "p125")
+  assert.equal(choices.at(-1).id, "p127")
 })

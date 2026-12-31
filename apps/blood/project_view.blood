@@ -4,6 +4,7 @@ fn project_size(nav: Navigation, mut v: ui.View<Msg>) -> ui.Size {
     let font = ui.Font.sized(13.0, ui.FACE_REGULAR)
     let width = v.measure_text("Manage projects…", font)
     let rows = ordered_projects(nav, "")
+    if rows.choices.len() > 128 { width = 288.0 }
     for choice in rows.choices {
         width = std.num.max(width, v.measure_text(choice.title(nav), font))
         if width >= 288.0 { break }
@@ -40,10 +41,17 @@ fn project_menu(s: State, rect: ui.Rect, mut v: ui.View<Msg>) {
             }
         } else {
             v.scroll("results:${s.query}", ui.Box { h: .Fill }) { mut v =>
-                for i in 0..rows.choices.len() {
+                let offset = if s.picker.port == project_port(s.query) { s.picker.offset } else { 0.0 }
+                let range = project_range(rows.choices.len(), offset, rect.h, 24.0)
+                if range.first > 0 { v.spacer("earlier", .Fill, .Fixed(picker_height(range.first, rows.favorites))) }
+                for i in range.first..range.end {
                     if i > 0 && i == rows.favorites { choice_divider(i, s.colors, mut v) }
                     let active = s.picker.active == .Some(i)
                     project_item(s, rows.choices[i], active, i < rows.favorites, rect.w, mut v)
+                }
+                if range.end < rows.choices.len() {
+                    let rest = picker_height(rows.choices.len(), rows.favorites) - picker_height(range.end, rows.favorites)
+                    v.spacer("later", .Fill, .Fixed(rest))
                 }
             }
         }

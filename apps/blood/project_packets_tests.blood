@@ -1,0 +1,165 @@
+namespace codevisor
+
+priv const CHOICE_FIRST: str = "ed221990-2a05-41d2-a3db-8831972898b1"
+priv const CHOICE_LAST: str = "050872ad-8205-4028-bbdd-66f9168a57d3"
+
+priv fn catalog_part(next: str, first: u64, end: u64, after: str = "") -> ProjectBlock {
+    let part = ProjectBlock { route: "@project-page:${next}", ok: true, project_next: after.clone() }
+    for i in first..end { part.choices.push(Project { id: "p-${i}", name: "Project ${i}" }) }
+    move part
+}
+
+test "project pages replace the catalog once while selecting the registration on the final page" {
+    let batch = ProjectBlocks { list: .Choices, next: CHOICE_FIRST }
+    let reply = Reply {
+        route: "@add-project", ok: true, project_next: CHOICE_FIRST
+        project_page: .Some(ProjectPage { selected: "p-128", projects: [], can_star_projects: true })
+    }
+    assert batch.include(catalog_part(CHOICE_FIRST, 0, 128, CHOICE_LAST))
+    assert batch.next == CHOICE_LAST && batch.choices.len() == 128
+    assert batch.include(catalog_part(CHOICE_LAST, 128, 129, "fd1f580e-df53-4670-aca2-d5c1cd0d927c"))
+    let route = "@project-page:${batch.next}"
+    assert batch.include(ProjectBlock { route: move route, ok: true, stars: ["p-128", ""] })
+    assert complete_projects(mut reply, move batch) && reply.project_next.is_empty()
+    let .Some(page) = move reply.project_page else { assert false; return }
+    assert page.projects.len() == 129 && page.selected == "p-128"
+    assert page.projects[128].id == page.selected && page.can_star_projects
+    let s = picker_sample()
+    let cmds = ui.Cmds.new<Msg>()
+    assert accept_project(mut s, move page, mut cmds)
+    assert s.project == .Some(128) && s.navigation.project_stars == ["p-128", ""]
+    let rows = ordered_projects(s.navigation, "")
+    assert rows.choices.len() == 130 && rows.favorites == 2
+    assert rows.choices[0].index == .Some(128) && rows.choices[1].index is .None
+}
+
+test "project pages refuse stale mixed and empty packets without installing partial state" {
+    let batch = ProjectBlocks { list: .Choices, next: CHOICE_FIRST }
+    let route = "@project-page:${CHOICE_FIRST}"
+    assert !batch.include(catalog_part(CHOICE_LAST, 0, 3))
+    assert !batch.include(catalog_part(CHOICE_FIRST, 0, 1, CHOICE_FIRST))
+    assert !batch.include(catalog_part(CHOICE_FIRST, 0, 1, "bad"))
+    assert !batch.include(catalog_part(CHOICE_FIRST, 0, 129))
+    assert !batch.include(catalog_part(CHOICE_FIRST, 1, 1))
+    assert !batch.include(ProjectBlock { route: route.clone(), ok: false, stars: [""] })
+    assert !batch.include(ProjectBlock { route: route.clone(), ok: true, rows: [ProjectInfo { id: "wrong" }] })
+    let mixed = catalog_part(CHOICE_FIRST, 0, 1)
+    mixed.stars = ["p-0"]
+    assert !batch.include(move mixed)
+    assert batch.next == CHOICE_FIRST && batch.choices.is_empty()
+    assert batch.include(catalog_part(CHOICE_FIRST, 0, 2, CHOICE_LAST))
+    assert !batch.include(catalog_part(CHOICE_FIRST, 2, 6))
+    let reply = Reply {
+        route: "@sidebar", ok: true, project_next: CHOICE_FIRST
+        project_page: .Some(ProjectPage { selected: "", projects: [] })
+    }
+    assert !complete_projects(mut reply, move batch)
+    assert reply.project_next == CHOICE_FIRST && reply.project_page is .Some(page) && page.projects.is_empty()
+}
+
+test "project pages extend only the preceding verified group and retain paths for search" {
+    let batch = ProjectBlocks { list: .Settings, next: CHOICE_FIRST }
+    let entry = ProjectInfo { id: "primary", repository: "site" }
+    for i in 0..128 { entry.locations.push("/src/${i}") }
+    let start = ProjectBlock {
+        route: "@project-page:${CHOICE_FIRST}", ok: true, project_next: CHOICE_LAST, rows: [move entry]
+    }
+    assert batch.include(move start)
+    let extra = ProjectBlock { route: "@project-page:${CHOICE_LAST}", ok: true, owner: "alien", locations: ["/work/遠足"] }
+    assert !batch.include(extra.clone())
+    extra.owner = "primary"
+    assert batch.include(move extra)
+    assert valid_project_info(batch.rows) && batch.rows[0].locations.len() == 129
+    let reply = Reply { route: "@settings-projects", ok: true, project_next: CHOICE_FIRST, project_rows: .Some([]) }
+    assert complete_projects(mut reply, move batch)
+    let s = State { navigation: Navigation { projects: [Project { id: "primary", name: "Project" }] } }
+    s.settings.server.projects = move reply.project_rows
+    s.settings.project_query = "遠足"
+    assert settings_results(s).rows.len() == 1
+}
+
+test "project pages keep bot checkout tokens separate from registration and star results" {
+    let batch = ProjectBlocks { list: .Bots, next: CHOICE_FIRST }
+    let choices = BotProjectChoice { name: "Sample", token: "token", folder: "/src", attached: true }
+    assert !batch.include(catalog_part(CHOICE_FIRST, 0, 1))
+    assert batch.include(ProjectBlock { route: "@project-page:${CHOICE_FIRST}", ok: true, bots: [move choices] })
+    let reply = Reply {
+        route: "@bot-form", ok: true, project_next: CHOICE_FIRST
+        bot_projects: .Some(BotProjects { incomplete: true })
+    }
+    assert complete_projects(mut reply, move batch)
+    let .Some(page) = move reply.bot_projects else { assert false; return }
+    assert page.incomplete && page.rows.len() == 1 && page.rows[0].token == "token" && page.rows[0].attached
+    let stars = ProjectBlocks { list: .Stars, next: CHOICE_FIRST }
+    assert !stars.include(catalog_part(CHOICE_FIRST, 0, 1))
+    assert stars.include(ProjectBlock { route: "@project-page:${CHOICE_FIRST}", ok: true, stars: ["p-42", ""] })
+    let confirmed = Reply { route: "@project-star", ok: true, project_next: CHOICE_FIRST, key: "p-42", enabled: .Some(true) }
+    assert complete_projects(mut confirmed, move stars)
+    assert confirmed.project_stars == ["p-42", ""] && confirmed.key == "p-42" && confirmed.enabled == .Some(true)
+}
+
+test "project pages merge sidebar arrivals beyond the original catalog while preserving selection" {
+    let app = panel_scene(State {})
+    for i in 0..148 { app.state.navigation.projects.push(Project { id: "p-${i}", name: "Existing ${i}" }) }
+    app.state.project = .Some(130)
+    let reply = arrival_reply(11, "guide", "Docs")?
+    let .Some(page) = std.mem.replace(mut reply.project_page, .None) else { assert false; return }
+    for i in 0..131 { page.projects.push(Project { id: "new-${i}", name: "New ${i}" }) }
+    page.projects.push(Project { id: "P-130", name: "Other" })
+    page.projects.push(Project { id: "p-147", name: "Renamed" })
+    reply.project_page = .Some(move page)
+    assert app.poll_arrivals(move reply)
+    let list = app.state.navigation.projects
+    assert list.len() == 280 && list[147].name == "Renamed" && list[279].id == "new-130"
+    assert app.state.project == .Some(130) && list[130].name == "Existing 130"
+}
+
+test "project choices reveal the last item through favorites and keyboard navigation without drawing every row" {
+    let s = picker_sample()
+    s.navigation.projects = []
+    for i in 0..333 { s.navigation.projects.push(Project { id: "p-${i}", name: "Project ${i}" }) }
+    s.navigation.project_stars = ["p-0", "p-1"]
+    s.project = .Some(332)
+    let shell = ui.FakeShell {}
+    let scene = ui.Scene.new<Msg>(420.0, 320.0)
+    scene.prefer(.Instant)
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Activate { id: picker_anchor(.Projects) }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    let port = project_port("")
+    let .Some(rect) = scene.rect_of(port) else { assert false; return }
+    let .Some(last) = scene.rect_of(port.child("project:p-332")) else { assert false; return }
+    assert last.y >= rect.y && last.bottom() <= rect.bottom() + 0.5
+    assert scene.rect_of(port.child("project:p-10")) is .None
+    s.picker.active = .Some(1)
+    s.picker.reveal = true
+    assert follow_project(mut s, mut scene)
+    picker_step(mut s, mut scene, mut shell)
+    let .Some(first) = scene.rect_of(port.child("project:p-1")) else { assert false; return }
+    assert first.y >= rect.y && first.bottom() <= rect.bottom() + 0.5
+    assert scene.rect_of(port.child("project:p-332")) is .None
+    assert s.project == .Some(332) && s.draft.value() == "Keep this"
+}
+
+test "project settings can move from first to last and filter without losing the storage section" {
+    let s = State { navigation: Navigation {} }
+    for i in 0..300 { s.navigation.projects.push(Project { id: "p-${i}", name: "Sample ${i}" }) }
+    s.settings.visible = true
+    s.settings.history.current = .Projects
+    let scene = ui.Scene.new<Msg>(980.0, 540.0)
+    scene.prefer(.Instant)
+    settings_nav_render(s, mut scene)
+    let list = settings_detail().child("scroll").child("form").child("projects").child("list")
+    assert scene.rect_of(list.child("project-p-0")) is .Some
+    assert scene.rect_of(list.child("project-p-299")) is .None
+    s.settings.scroll = .Some(.End)
+    assert scroll_settings(mut s, mut scene)
+    assert settings_project_rows(mut s, mut scene)
+    settings_nav_render(s, mut scene)
+    assert scene.rect_of(list.child("project-p-299")) is .Some
+    assert scene.rect_of(list.child("project-p-0")) is .None
+    s.settings.project_query = "Sample 199"
+    scene.invalidate()
+    settings_nav_render(s, mut scene)
+    assert scene.rect_of(list.child("project-p-199")) is .Some
+}

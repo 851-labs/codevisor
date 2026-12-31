@@ -168,7 +168,6 @@ export function projectNavigation(info, navigation) {
         : "desktopcomputer",
     projects: [...projects.values()]
       .filter((p) => !p.scratch)
-      .slice(0, 128)
       .map(({ id, name }) => ({ id, name })),
     workspaces
   }

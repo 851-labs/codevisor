@@ -100,6 +100,7 @@ namespace codevisor
     bot_calls: bool = false
     voice_enabled: bool = false
     feed_enabled: bool = false
+    ios_distribution: bool = false
     bot_edit: bool = false
     bot_access: bool = false
     project_access: bool = false
@@ -117,6 +118,7 @@ namespace codevisor
     section_error: bool = false
     has_sandbox_choices: bool = false
     symbol: str = "desktopcomputer"
+    project_next: str = ""
     projects: Vec<Project> = []
     project_stars: Vec<str> = []
     project_star_error: bool = false

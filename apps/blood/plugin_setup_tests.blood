@@ -1,0 +1,133 @@
+namespace codevisor
+
+priv fn sample_setup_card(connected: bool = false) -> PluginSetupCard {
+    let target = PluginSetupTarget { machine: "local", catalog: "dev.example/issues", server: "", title: "Issues" }
+    PluginSetupCard {
+        id: "plugin-setup:42000000-bbbb-4000-8000-012345678901"
+        title: "Issues", summary: "Track issues.", connected
+        target: if connected { .None } else { .Some(move target) }
+    }
+}
+
+priv fn setup_card_state(connected: bool = false) -> State {
+    let s = State {}
+    s.navigation.connection = "interactive"
+    s.navigation.settings_write = true
+    s.settings.server.connected = true
+    s.generation = 11
+    s.reader.wanted = "chat"
+    let line = Line { user: false, text: "", setups: [sample_setup_card(connected)] }
+    s.reader.reply = .Some(Reply { route: "chat", ok: true, lines: [move line] })
+    s.draft.insert("Keep these notes")
+    move s
+}
+
+priv fn display_setup_card(s: State, mut v: ui.View<Msg>) {
+    let .Some(page) = s.reader.reply else { return }
+    let width = v.width()
+    if s.bots { bot_message(s, mut v, page.lines[0], width, "chat", 0) }
+    else { message_row(s, mut v, page.lines[0], width, "chat", 0) }
+}
+
+priv fn setup_card_id(bot: bool) -> ui.Id {
+    let cards = if bot { ui.key("plugin-setups") } else { ui.key("answer").child("plugin-setups") }
+    cards.index(0)
+}
+
+test "Plugin setup cards open verified plugin settings without touching a draft in chats or bots" {
+    for bot in [false, true] {
+        let s = setup_card_state()
+        s.bots = bot
+        let scene = ui.Scene.new<Msg>(680.0, 450.0)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, display_setup_card)
+        let card = setup_card_id(bot)
+        assert scene.rect_of(card) is .Some(rect) && rect.w == 520.0
+        assert declared_text(scene, card.child("labels").child("title")) == "Issues"
+        assert declared_text(scene, card.child("labels").child("summary")) == "Track issues."
+        let id = card.child("connect")
+        assert scene.control(id) is .Some
+        scene.input_with(mut s, .Activate { id }, display_setup_card, on)
+        assert s.settings.requested && s.settings.history.current == .Plugins
+        assert s.settings.server.queued && s.settings.server.target == .Plugins
+        let expected = std.json.encode<PageRequest>(PageRequest { tab: "plugins", setup: sample_setup_card().target })
+        assert s.settings.server.flow.request == "@settings-panel:${expected}"
+        assert s.draft.value() == "Keep these notes"
+    }
+}
+
+test "Plugin setup cards in narrow splits stack the action below the summary" {
+    let s = setup_card_state()
+    let scene = ui.Scene.new<Msg>(196.0, 450.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, display_setup_card)
+    let card = setup_card_id(false)
+    assert scene.rect_of(card.child("badge")) is .None
+    let info = card.child("labels")
+    let summary = work_rect(scene, info.child("summary"))
+    let button = work_rect(scene, info.child("connect"))
+    assert button.y >= summary.bottom()
+    assert button.right() <= 196.0
+}
+
+test "Plugin setup cards with a completed connection or read-only access stay inert" {
+    for connected in [true, false] {
+        let s = setup_card_state(connected)
+        if !connected { s.navigation.connection = "read-only" }
+        let scene = ui.Scene.new<Msg>(600.0, 450.0)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, display_setup_card)
+        let card = setup_card_id(false)
+        assert scene.control(card.child("connect")) is .None
+        let status = if connected { "Connected" } else { "Read-only" }
+        assert declared_text(scene, card.child("status")) == status
+        visit_setup(mut s, 11, "chat", 0, sample_setup_card())
+        assert !s.settings.requested && !s.settings.server.queued
+    }
+}
+
+test "Plugin setup ignores late actions after a switch, resolved connection, changed target or permission loss" {
+    for i in 0..11 {
+        let s = setup_card_state(i == 0)
+        let card = sample_setup_card()
+        if i == 1 { s.generation += 1 }
+        if i == 2 { s.reader.wanted = "another" }
+        if i == 3 { card.id = "old" }
+        if i == 4 { s.settings.server.connected = false }
+        if i == 5 { s.preediting = true }
+        if i == 6 { s.navigation.settings_write = false }
+        if i == 7 { s.reader.reply = .None }
+        if i == 8 { card.target = .None }
+        if i == 9 { s.settings.locked = true }
+        visit_setup(mut s, 11, "chat", if i == 10 { 1 } else { 0 }, card)
+        assert !s.settings.requested && !s.settings.server.queued
+        assert s.settings.server.flow.request.is_empty()
+    }
+}
+
+test "Plugin setup refreshes a pending conversation once after an install receipt even when the chat is covered" {
+    for i in 0..6 {
+        let s = setup_card_state(i == 1)
+        s.settings.history.current = .Plugins
+        s.settings.server.target = .Plugins
+        s.settings.server.pending = true
+        s.settings.server.flow.task = "job"
+        s.settings.server.flow.request = "@settings-panel:poll"
+        s.settings.server.flow.writing = i != 2
+        if i == 3 { s.reader.wanted = "another" }
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        let page = SettingsPanel { tab: "plugins", token: "checked", title: "Issues" }
+        let receipt = Reply { route: "@settings-panel", key: if i == 4 { "other" } else { "job" }, ok: i != 5, panel: .Some(move page) }
+        assert replies.try_send(move receipt) is .Ok
+        let cmds = ui.Cmds.new<Msg>()
+        profile_tick(mut s, requests, replies, true, mut cmds)
+        assert !s.settings.server.pending && !s.settings.server.check_setups
+        assert s.reader.refresh == (i == 0)
+        s.reader.refresh = false
+        reload_plugin_setups(mut s)
+        assert !s.reader.refresh && s.draft.value() == "Keep these notes"
+    }
+}
