@@ -14,7 +14,10 @@ struct BotCallToolbarItem: ToolbarContent {
   }
 
   private var shownBot: Bot? {
-    guard !appIsCovered, case let .bot(serverId, botId) = selection else { return nil }
-    return environment.bots.bot(serverId: serverId, id: botId)
+    guard !appIsCovered, case let .bot(serverId, botId) = selection,
+      let bot = environment.bots.bot(serverId: serverId, id: botId),
+      environment.botPages.showsConversation(of: bot)
+    else { return nil }
+    return bot
   }
 }
