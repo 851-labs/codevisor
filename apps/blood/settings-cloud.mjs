@@ -136,7 +136,7 @@ export function cloudPanels({ mode, cloud, record, storage, checkMachine, signal
 
   const account = () =>
     accountPanel({ ...context, personal: (back) => personalAccount(accountRequest, back) })
-  const machines = () => machinesPanel({ ...context, cloud: native })
+  const machines = () => machinesPanel({ ...context, cloud: native, storage })
   const sandboxes = () => sandboxConsentPanel(context, native)
   return { account, plugins, machines, sandboxes }
 }

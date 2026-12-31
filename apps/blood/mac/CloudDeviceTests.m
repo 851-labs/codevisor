@@ -77,10 +77,30 @@ static void CheckUpdates(void) {
     CheckReplaced(identity, @"updateMachine", payload, @[Update(both)], OtherAccount());
 }
 
+static void CheckKeys(void) {
+    TestIdentity *identity = SignedIn();
+    NSDictionary *invalid = @{@"ok": @NO};
+    NSMutableDictionary *device = [Device() mutableCopy];
+    device[@"publicKey"] = @"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    NSDictionary *expected = @{@"userId": @"person-1", @"machines": @[device.copy]};
+    device[@"tunnel"] = @{@"endpoint": @"private-address"};
+    Check(identity, @"machineKeys", @{}, @[Session(HeaderToken), Roster(@[device])], expected);
+    Check(identity, @"machines", @{}, @[Roster(@[device])], @{@"userId": @"person-1", @"machines": @[Device()]});
+    Check([TestIdentity new], @"machineKeys", @{}, @[], @{@"userId": NSNull.null, @"machines": @[]});
+    Check(identity, @"machineKeys", @{@"userId": @"person-1"}, @[], invalid);
+    Check(identity, @"machineKeys", @{}, @[Expect(@"session", nil, HeaderToken, 401, @{})], invalid);
+    CheckReplaced(SignedIn(), @"machineKeys", @{}, @[Session(HeaderToken), Roster(@[device])], OtherAccount());
+    for (id value in @[@1, NSNull.null, @"", @"private-token"]) {
+        device[@"publicKey"] = value;
+        Check(identity, @"machineKeys", @{}, @[Session(HeaderToken), Roster(@[device])], invalid);
+    }
+}
+
 int main(void) {
     @autoreleasepool {
         CheckMachines();
         CheckUpdates();
+        CheckKeys();
     }
     return 0;
 }

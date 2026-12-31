@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util"
 import { plainText } from "./question-fields.mjs"
 import { timestamp, validId } from "./records.mjs"
 import { editMachine, machineIcon } from "./settings-machine-editor.mjs"
+import { machineKeyPage } from "./settings-machine-key.mjs"
 import { savedNetworkGroup } from "./settings-network.mjs"
 
 const remotePageSize = 198
@@ -16,7 +17,7 @@ const platforms = new Map([
   ["freebsd", "FreeBSD"]
 ])
 
-export async function machinesPanel({ get, write, info, refresh, cloud, network }) {
+export async function machinesPanel({ get, write, info, refresh, cloud, network, storage }) {
   const server = { id: info?.id, machineId: info?.machineId, cloudDeviceId: info?.cloudDeviceId }
   const interactive = typeof write === "function"
   const canEdit = interactive && typeof cloud === "function" && validId(server.cloudDeviceId)
@@ -87,7 +88,14 @@ export async function machinesPanel({ get, write, info, refresh, cloud, network 
   function machineRow(machine, snapshot, back) {
     function details() {
       const page = machineDetails(machine, info, back)
-      if (canEdit) page.actions = [{ title: "Edit…", run: beginEdit }]
+      if (canEdit) {
+        page.actions = [{ title: "Edit…", run: beginEdit }]
+        if (storage && !machine.isCurrent && machine.label)
+          page.actions.push({
+            title: "Machine Key…",
+            run: () => machineKeyPage({ machine, info, storage, cloud, verifyLocal, back: details })
+          })
+      }
       return page
     }
 

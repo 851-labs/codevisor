@@ -338,9 +338,9 @@ static NSDictionary *EmailBody(NSString *operation, NSDictionary *fields) {
     return [self session:record newToken:nil email:nil];
 }
 
-- (NSDictionary *)devices:(NSDictionary *)record {
+- (NSDictionary *)devices:(NSDictionary *)record keys:(BOOL)keys {
     if (!record) return @{@"userId": NSNull.null, @"machines": @[]};
-    if (!SessionToken(record[@"token"])) return Failure();
+    if (!SessionToken(record[@"token"]) || (keys && ![self verifiedSession:record])) return Failure();
     BloodCloudReply *reply = [self send:@"machines" body:nil token:record[@"token"]];
     if (reply.status != 200 || ![reply.payload isKindOfClass:NSDictionary.class] || ![self unchanged:record])
         return Failure();
@@ -362,6 +362,11 @@ static NSDictionary *EmailBody(NSString *operation, NSDictionary *fields) {
             if (!device[field]) continue;
             if (!Text(device[field], 256)) return Failure();
             row[field] = device[field];
+        }
+        if (keys && device[@"publicKey"]) {
+            NSString *value = device[@"publicKey"];
+            if (!Text(value, 43) || value.length != 43 || [value isEqual:record[@"token"]]) return Failure();
+            row[@"publicKey"] = value;
         }
         [verified addObject:row];
     }
@@ -435,7 +440,8 @@ static NSDictionary *EmailBody(NSString *operation, NSDictionary *fields) {
         if (error) return @{@"reason": @"storageFailed"};
         if ([operation isEqual:@"sandboxConsent"] || [operation isEqual:@"enableSandboxes"])
             return [self sandboxConsent:operation fields:fields record:record];
-        if ([operation isEqual:@"machines"]) return fields.count ? Failure() : [self devices:record];
+        if ([operation isEqual:@"machines"] || [operation isEqual:@"machineKeys"])
+            return fields.count ? Failure() : [self devices:record keys:[operation isEqual:@"machineKeys"]];
         if ([operation isEqual:@"updateMachine"]) return [self updateDevice:fields record:record];
         if ([operation isEqual:@"connectedAgents"] || [operation isEqual:@"disconnectAgent"])
             return [self agents:operation fields:fields record:record];
