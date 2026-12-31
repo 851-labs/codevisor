@@ -69,6 +69,7 @@ priv fn update_machine_tab(mut tab: Tab, fresh: Workspace) {
 priv fn merge_machine_row(mut row: Workspace, fresh: Workspace) {
     row.relay_missing = false
     row.rename = fresh.rename
+    row.archive_control = fresh.archive_control
     row.remote_name = fresh.remote_name.clone()
     row.upload_limit = fresh.upload_limit
     row.new_terminal = fresh.new_terminal
@@ -94,8 +95,12 @@ fn install_machine_rows(mut s: State, page: MachinePage) {
         present.insert(workspace.id.clone(), true)
         let row = machine_workspace(workspace, page.key, page.name, page.upload_limit)
         row.sandbox = !page.sandbox_project.is_empty()
-        row.side_launch = page.launch.clone()
-        if active_workspace_index(s.navigation, workspace.id) is .Some(i) {
+        if !row.archived { row.side_launch = page.launch.clone() }
+        if machine_index(s.navigation, workspace.id) is .Some(i) {
+            if row.archived || s.navigation.workspaces[i].archived {
+                install_machine_archive(mut s, i, move row)
+                continue
+            }
             merge_machine_row(mut s.navigation.workspaces[i], row)
             refresh_arriving_chats(mut s, workspace.id)
         } else {
@@ -105,12 +110,16 @@ fn install_machine_rows(mut s: State, page: MachinePage) {
     for i in 0..s.navigation.workspaces.len() {
         let row = s.navigation.workspaces[i]
         if row.relay != page.key || present.contains(row.id) { continue }
+        let withdraw = row.archived && !row.relay_missing && !s.bots && s.workspace == .Some(i)
         s.navigation.workspaces[i].relay_missing = true
         s.navigation.workspaces[i].rename = false
+        s.navigation.workspaces[i].archive_control = false
         s.navigation.workspaces[i].mark = ""
         s.navigation.workspaces[i].status = ""
         s.navigation.workspaces[i].working_since_ms = 0
+        if withdraw { request(mut s) }
     }
+    number_archives(mut s.navigation)
 }
 
 fn refresh_machine_page(mut s: State, reply: Reply) -> bool {

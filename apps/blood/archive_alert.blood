@@ -43,7 +43,7 @@ priv fn archive_notice(a: ArchiveDialog) -> ArchiveNotice {
         }
         .Unknown => ArchiveNotice {
             title: if a.archived { "Restore Unconfirmed" } else { "Archive Unconfirmed" }
-            body: "The server didn’t confirm the change. Check the workspace on this machine before trying again."
+            body: "The server didn’t confirm the change. Check the workspace on the selected machine before trying again."
         }
         .Incomplete => ArchiveNotice {
             title: "Incomplete Restore"
@@ -84,7 +84,8 @@ priv fn archive_review(a: ArchiveDialog) -> ArchiveNotice {
             title: "Restore Workspace?", dismiss: "Cancel", approve: "Restore"
             body: if a.worktree {
                 "This reopens the workspace. Git-ignored files from a removed worktree won’t be restored."
-            } else { "This reopens the workspace on this machine." }
+            } else if a.relay.is_empty() { "This reopens the workspace on this machine." }
+            else { "This reopens the workspace on the selected machine." }
         }
     }
 

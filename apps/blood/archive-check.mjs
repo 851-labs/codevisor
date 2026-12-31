@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util"
 
 import { archiveScope } from "./archive-scope.mjs"
 import { checkoutIdentity } from "./delivery-rules.mjs"
+import { relayProfile } from "./remote-checkout.mjs"
 import { display, unique } from "./workspaces.mjs"
 
 export function ensure(condition) {
@@ -111,31 +112,37 @@ function vacant(path) {
   throw new Error("Worktree location not vacant")
 }
 
-function folders(repo, scope, target, rows) {
+export function archiveTree(scope, target, rows) {
   ensure(Array.isArray(rows))
-  const project = checkoutIdentity(target.owner.folder)
   const local = rows.filter((r) => r.serverId === scope.serverId)
   const matching = local.filter((r) => r.path === scope.root)
   if (!scope.worktree) {
     ensure(matching.length === 0)
-    return { project }
+    return undefined
   }
-  ensure(outside(scope.root, repo) && outside(scope.root, target.owner.folder))
   const named = local.filter(
     (r) => r.id === scope.worktree || r.name === target.checkout.worktreeName
   )
   if (scope.archived && !matching.length) {
     ensure(!named.length)
-    return { project, parent: vacant(scope.root) }
+    return undefined
   }
   ensure(matching.length === 1 && named.length === 1 && matching[0] === named[0])
   const [record] = matching
   ensure(record.projectId === scope.projectId && record.id === scope.worktree)
   ensure(record.name === target.checkout.worktreeName && record.createdAt && record.branch)
+  return record
+}
+
+function folders(repo, scope, target, record) {
+  const project = checkoutIdentity(target.owner.folder)
+  if (!scope.worktree) return { project }
+  ensure(outside(scope.root, repo) && outside(scope.root, target.owner.folder))
+  if (!record) return { project, parent: vacant(scope.root) }
   return { project, root: checkoutIdentity(scope.root), record }
 }
 
-export async function checkArchive({ info, repo, get }, target, request) {
+export async function checkArchive({ info, repo, get, remoteStorage }, target, request) {
   const listing = await get("navigation")
   const { id, name, archived } = request
   const current = archiveTargets(info, listing)(id)
@@ -143,12 +150,20 @@ export async function checkArchive({ info, repo, get }, target, request) {
   const scope = archiveScope(info, listing, id, archived)
   ensure(scope.name === name && scope.sessionIds.length <= 64)
   const trees = await get("projects/" + encodeURIComponent(scope.projectId) + "/worktrees")
-  const storage = folders(repo, scope, current, trees)
+  const record = archiveTree(scope, current, trees)
+  let storage,
+    latest = listing
+  if (relayProfile(info)) {
+    storage = await remoteStorage(scope, current, record)
+    latest = await get("navigation")
+    ensure(registrationMatches(current, archiveTargets(info, latest)(id)))
+    ensure(isDeepStrictEqual(scope, archiveScope(info, latest, id, archived)))
+  } else storage = folders(repo, scope, current, record)
   return {
     scope,
     storage,
-    cursor: listing.eventCursor,
-    workspace: listing.workspaces.find((w) => w.id === id)
+    cursor: latest.eventCursor,
+    workspace: latest.workspaces.find((w) => w.id === id)
   }
 }
 

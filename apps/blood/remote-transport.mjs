@@ -1,6 +1,7 @@
 import { validAttentionChange } from "./attention.mjs"
 import { cloneRequests } from "./clone-http.mjs"
 import { relativeMutation } from "./relative-menu.mjs"
+import { archiveMutation } from "./remote-archive-request.mjs"
 import { remoteCheckouts } from "./remote-checkout.mjs"
 import { directoryWrite } from "./remote-directories.mjs"
 import { matchMachine } from "./remote-machine.mjs"
@@ -91,11 +92,26 @@ export async function remoteTransport(
 
   async function send(path, options) {
     requireLive()
-    requireCurrent(remoteRoute(path, options.method, target.origin, options.remoteFolders === true))
-    if (options.method === "PATCH" && path.startsWith("workspaces/"))
-      requireCurrent(
-        !sandbox && workspaceNameChange(options.method, path, JSON.parse(options.body))
+    requireCurrent(
+      remoteRoute(
+        path,
+        options.method,
+        target.origin,
+        options.remoteFolders === true,
+        options.restoreFrom
       )
+    )
+    if (
+      path === "sessions/wait" ||
+      (path.startsWith("workspaces/") && (options.method === "PATCH" || path.endsWith("/archive")))
+    ) {
+      const body = JSON.parse(options.body)
+      requireCurrent(
+        !sandbox &&
+          (workspaceNameChange(options.method, path, body) ||
+            archiveMutation(options.method, path, body))
+      )
+    }
     if (/^sessions\/[\w-]+\/(unread|read)$/.test(path))
       requireCurrent(validAttentionChange(options.method, path, JSON.parse(options.body)))
     if (options.method !== "GET" && (path === "projects" || path === "fs/mkdir")) {
@@ -212,6 +228,15 @@ export async function remoteTransport(
           signal,
           checkMachine
         ),
+    async restoreStream(from) {
+      requireCurrent(!sandbox && Number.isSafeInteger(from) && from >= 0)
+      await checkMachine()
+      return send("events?since=" + from, {
+        method: "GET",
+        restoreFrom: from,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(5000)])
+      })
+    },
     folderListing: (path) => read(path, undefined, undefined, true),
     write,
     terminal(path) {

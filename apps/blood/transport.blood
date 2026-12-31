@@ -165,7 +165,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
         if live && extra_panes(state) && update_extra_panes(mut state, requests, replies, now / 1000000, SystemAppearance.visible(host) != 0) {
             scene.invalidate()
         }
-        if live && sidebar_tick(mut state, requests, replies, now / 1000000) { scene.invalidate() }
+        if live && read_sidebar_frame(mut state, mut scene, requests, replies, now / 1000000) { scene.invalidate() }
         if live && refresh_build_art(mut state, mut window) { scene.invalidate() }
         login_tick(mut state, now / 1000000)
         notices_tick(mut state, mut scene, now / 1000000, requests, replies, host)

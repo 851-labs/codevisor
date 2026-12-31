@@ -27,6 +27,7 @@ function unique(list) {
 }
 
 export function machineRegistry({
+  archives,
   rename,
   sides,
   terminal,
@@ -47,6 +48,7 @@ export function machineRegistry({
   const known = new Map(routes)
   let through = cursor(navigation)
   let revision = 0
+  let unpublished = false
   let active
   const attention = sidebarAttention({
     info,
@@ -60,6 +62,7 @@ export function machineRegistry({
     }
   })
   attention.project(navigation, view.workspaces, routes, true)
+  archives.stage(navigation, view.workspaces).apply()
   const notices = remoteNotices(info)
   notices.stage(navigation, view.workspaces, routes).register()
 
@@ -72,10 +75,10 @@ export function machineRegistry({
     return updatePreferences?.(listing, projects)
   }
 
-  async function prepare(select) {
+  async function prepare(select, snapshot) {
     const previous = revision
     await transport.ready()
-    const listing = await transport.get("navigation")
+    const listing = snapshot ?? (await transport.get("navigation"))
     const at = cursor(listing)
     requireCurrent(at >= through)
     for (const group of ["workspaces", "projects", "sessions", "panes", "checkouts"])
@@ -95,7 +98,12 @@ export function machineRegistry({
     const applyAttention = attention.stage(listing, visible, fresh.routes, members)
     requireCurrent(applyAttention)
     const events = notices.stage(listing, visible, members)
-    const changed = events.changed || !isDeepStrictEqual(view.workspaces, visible)
+    const archived = archives.stage(listing, visible)
+    const changed =
+      unpublished ||
+      archived.changed ||
+      events.changed ||
+      !isDeepStrictEqual(view.workspaces, visible)
     let projects, next
     if (select) {
       projects = connectedProjects(info, listing, transport.sandbox)
@@ -119,10 +127,12 @@ export function machineRegistry({
       applyNames?.()
       applyAttention()
       events.apply()
+      archived.apply()
       view.workspaces = visible
+      unpublished = !select && snapshot !== undefined
       if (select) installProjects(listing, projects, next)
     }
-    return { visible, changed, apply, publish: notices.publish }
+    return { visible: [...visible, ...archived.rows], changed, apply, publish: notices.publish }
   }
   return {
     prepare,
@@ -166,6 +176,7 @@ export function machineRegistry({
       terminal.stage([row], listing, routes, true)()
       sides.register(row, listing)
       rename?.register(row, listing)
+      archives.actions?.register(row, listing)
       attention.project(listing, [row], routes, true)
       notices.stage(listing, [row], routes).register()
       view.workspaces.unshift(row)

@@ -72,7 +72,7 @@ function collision(a, b) {
   return a.normalize("NFC").toLowerCase() === b.normalize("NFC").toLowerCase()
 }
 
-async function inspect(transport, path) {
+export async function verifyDirectory(transport, path, vacant = false) {
   const segments = path.split("/").slice(1)
   ensure(segments.length <= 64)
   let parent = "/"
@@ -85,6 +85,10 @@ async function inspect(transport, path) {
     const claims = entries.entries.filter(
       (e) => typeof e?.name === "string" && collision(e.name, name)
     )
+    if (vacant && target === path) {
+      ensure(claims.length === 0)
+      return
+    }
     ensure(claims.length === 1)
     const entry = claims[0]
     ensure(
@@ -95,6 +99,7 @@ async function inspect(transport, path) {
     )
     parent = target
   }
+  ensure(!vacant && parent === path)
 }
 
 function projectAt(info, listing, path, at = 0) {
@@ -129,7 +134,7 @@ export function remoteProjects(info, transport, registry) {
       transport: transport.clone,
       confirm: async (evidence) => {
         const before = connectedClone({ ...evidence, info })
-        await inspect(transport, before.path)
+        await verifyDirectory(transport, before.path)
         const after = await navigation()
         ensure(after.eventCursor >= evidence.navigation.eventCursor)
         const latest = connectedClone({ ...evidence, navigation: after, info })
@@ -194,14 +199,14 @@ export function remoteProjects(info, transport, registry) {
     ensure(directoryName(name) && name.trim() === name)
     const path = joinDirectory(folder.path, name)
     const validate = async () => {
-      if (folder.path !== "/") await inspect(transport, folder.path)
+      if (folder.path !== "/") await verifyDirectory(transport, folder.path)
       const now = await read(folder.path, true)
       ensure(!now.entries.some((entry) => collision(entry.name, name)))
       await transport.checkMachine()
     }
     const receipt = await transport.write("POST", "fs/mkdir", { path }, validate, "remote-project")
     ensure(receipt?.path === path)
-    await inspect(transport, path)
+    await verifyDirectory(transport, path)
     return page(path, folder.hidden)
   }
 
@@ -214,7 +219,7 @@ export function remoteProjects(info, transport, registry) {
       attempt = { baseline: { eventCursor: listing.eventCursor }, existing: found?.folder }
       if (!found) {
         const validate = async () => {
-          await inspect(transport, path)
+          await verifyDirectory(transport, path)
           await read(path, false)
           const latest = await navigation()
           ensure(latest.eventCursor >= listing.eventCursor && !projectAt(info, latest, path))
@@ -249,7 +254,7 @@ export function remoteProjects(info, transport, registry) {
       }
     }
     ensure(!attempt.conflict)
-    await inspect(transport, path)
+    await verifyDirectory(transport, path)
     const after = await navigation()
     const first = attempt.baseline.eventCursor + (attempt.existing ? 0 : 1)
     const result = projectAt(info, after, path, first)
@@ -299,7 +304,7 @@ export function remoteProjects(info, transport, registry) {
       if (op === "refresh") return suggestions(folder)
       ensure(op === "child" && Number.isInteger(index) && index >= 0 && index < entries.length)
       const target = entries[index].location
-      await inspect(transport, target)
+      await verifyDirectory(transport, target)
       return page(target, hidden)
     }
     if (op === "hidden") return page(path, !hidden)

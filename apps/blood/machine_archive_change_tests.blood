@@ -1,0 +1,116 @@
+namespace codevisor
+
+priv fn active_archive_app() -> ContinuityPicker {
+    let app = joined_app()
+    app.models_reply(Reply { route: "@models-refresh", ok: true })
+    app.state.navigation.workspaces[1].archive_control = true
+    app.state.archive_limit = 10
+    select_destination(mut app.state, "peer", .Some("details"))
+    assert app.state.workspace == .Some(1)
+    move app
+}
+
+priv fn machine_receipt(s: State, saved: bool) -> Reply {
+    let archived = s.archive.archived
+    let result = Reply {
+        route: "@archive", ok: true, key: "peer", name: "Review", archived
+        delivery: "review", ticket: "confirmed"
+    }
+    if !saved { return move result }
+    result.delivery = "complete"
+    result.ticket = ""
+    result.pin_error = true
+    let row = Workspace {
+        id: "peer", name: "Review", project: "Lake Studio", project_group: "lake", archive_control: true
+    }
+    if !archived {
+        row.archived = true
+        row.archive_stamp = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        row.section = "archived"
+        row.home = .Some(Tab { id: "archive:one", title: "Review" })
+        row.tabs.push(Tab { id: "archive:two", title: "Details", previous: "details" })
+    } else {
+        row.side_launch = s.machines.remote.launch.clone()
+        row.home = .Some(Tab { id: "conversation", title: "Review" })
+        row.tabs.push(Tab { id: "details", title: "Details", previous: "archive:two" })
+    }
+    result.workspace = .Some(move row)
+    move result
+}
+
+test "connected machine archive and restore require separate scoped confirmations and preserve the selected chat" {
+    let app = active_archive_app()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let relay = app.state.machines.key.clone()
+    let pins = app.state.navigation.pin_error
+    for archived in [false, true] {
+        begin_archive(mut app.state, "peer", archived, ui.Id.none(), mut cmds)
+        assert app.state.menu == .Archive && app.state.archive.machine == "Upstairs" && app.state.archive.relay == relay
+        for save in [false, true] {
+            if save { confirm_archive(mut app.state, mut cmds) }
+            archive_tick(mut app.state, requests, replies, false, mut cmds)
+            let token = if save { "confirmed" } else { "" }
+            let payload = std.json.encode<ArchiveRequest>(ArchiveRequest { id: "peer", name: "Review", archived, ticket: token })
+            assert requests.try_recv() is .Ok(txt) && txt == "@peer:${relay}:@archive:${payload}"
+            archive_tick(mut app.state, requests, replies, false, mut cmds)
+            assert requests.try_recv() is .Err
+            assert replies.try_send(machine_receipt(app.state, save)) is .Ok
+            archive_tick(mut app.state, requests, replies, true, mut cmds)
+            if !save { assert app.state.archive.phase == .Review }
+        }
+        assert app.state.menu == .Closed
+        assert app.state.navigation.workspaces.len() == 2 && app.state.workspace == .Some(1) && app.state.tab == .Some(0)
+        assert is_archive(app.state) != archived && current_relay(app.state) == relay
+        assert app.state.navigation.pin_error == pins && app.state.navigation.workspaces[1].archive_control
+        let expected = if archived { "details" } else { "archive:two" }
+        assert app.state.reader.target() == expected
+        if archived { assert !app.state.navigation.workspaces[1].side_launch.is_empty() }
+        else { assert app.state.active_draft is .None && app.state.navigation.workspaces[1].archive_rank == 1 }
+    }
+}
+
+test "a machine archive review expires when the owner changes even with matching machine names" {
+    let app = active_archive_app()
+    let cmds = ui.Cmds.new<Msg>()
+    begin_archive(mut app.state, "peer", false, ui.Id.none(), mut cmds)
+    let review = machine_receipt(app.state, false)
+    install_archive_reply(mut app.state, move review, mut cmds)
+    assert app.state.archive.phase == .Review
+    app.state.navigation.workspaces[1].relay = "0cfd30da-b0d4-47c8-93d3-400deab7b6ff"
+    confirm_archive(mut app.state, mut cmds)
+    assert app.state.archive.phase == .Rejected && !archive_queued(app.state)
+}
+
+test "a connected machine cannot archive a missing, sandboxed or read-only workspace" {
+    let app = active_archive_app()
+    let cmds = ui.Cmds.new<Msg>()
+    app.state.navigation.workspaces[1].relay_missing = true
+    begin_archive(mut app.state, "peer", false, ui.Id.none(), mut cmds)
+    assert app.state.menu == .Closed
+    app.state.navigation.workspaces[1].relay_missing = false
+    app.state.navigation.workspaces[1].sandbox = true
+    begin_archive(mut app.state, "peer", false, ui.Id.none(), mut cmds)
+    assert app.state.menu == .Closed
+    app.state.navigation.workspaces[1].sandbox = false
+    app.state.navigation.connection = "read-only"
+    begin_archive(mut app.state, "peer", false, ui.Id.none(), mut cmds)
+    assert app.state.menu == .Closed
+}
+
+test "a connected archive refusal leaves the local draft and its owning machine intact" {
+    let app = active_archive_app()
+    let cmds = ui.Cmds.new<Msg>()
+    let .Some(i) = app.state.active_draft else { assert false; return }
+    app.state.drafts[i].field.insert("Keep this draft")
+    begin_archive(mut app.state, "peer", false, ui.Id.none(), mut cmds)
+    assert app.state.archive.phase == .Draft
+    confirm_archive(mut app.state, mut cmds)
+    assert !archive_queued(app.state)
+    dismiss_archive(mut app.state, mut cmds)
+    assert app.state.menu == .Closed && app.state.drafts[i].field.value() == "Keep this draft"
+    assert current_relay(app.state) == app.state.machines.key
+}

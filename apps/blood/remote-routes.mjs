@@ -58,7 +58,17 @@ const creates = [
   /^sessions\/[\w-]{1,128}\/(?:prompt|mode|connect|config|cancel|goal|read|unread)$/,
   /^sessions\/[\w-]{1,128}\/queue\/[\w-]{1,128}\/send-now$/
 ]
-export function remoteRoute(path, method, sandbox, folders = false) {
+export function remoteRoute(path, method, sandbox, folders = false, restoreFrom) {
+  if (restoreFrom !== undefined) {
+    return (
+      !sandbox &&
+      !folders &&
+      method === "GET" &&
+      Number.isSafeInteger(restoreFrom) &&
+      restoreFrom >= 0 &&
+      path === "events?since=" + restoreFrom
+    )
+  }
   if (typeof path !== "string" || path.length > 16384 || /[\p{Cc}#\\]/u.test(path)) return false
   if (folders && !sandbox) {
     if (method === "POST" && path === "projects/from-git?background=1") return true
@@ -83,6 +93,11 @@ export function remoteRoute(path, method, sandbox, folders = false) {
       return terminalPaneRoute(path) || (path.startsWith("fs/document?") && treePath(path))
     case "POST":
       if (path === "projects" || path === "fs/mkdir") return folders && !sandbox
+      if (
+        !sandbox &&
+        (path === "sessions/wait" || /^workspaces\/[\w-]{1,128}\/archive$/.test(path))
+      )
+        return true
       if (!sandbox && /^sessions\/[\w-]{1,128}\/fork$/.test(path)) return true
       if (
         sandbox &&

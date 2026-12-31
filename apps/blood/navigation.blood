@@ -66,6 +66,7 @@ namespace codevisor
     working_since_ms: i64 = 0
     archived: bool = false
     archive_rank: u64 = 0
+    archive_stamp: str = ""
     pinnable: bool = false
     rename: bool = false
     archive_control: bool = false
@@ -413,6 +414,9 @@ priv struct WorkspaceCaption { status: str, text: str }
 priv fn workspace_caption(s: State, i: u64, details: SidebarDetails) -> WorkspaceCaption {
     let w = s.navigation.workspaces[i]
     let status = if details.status { status_text(w, s.navigation.observed_ms) } else { "" }
+    if w.archived && !w.relay.is_empty() {
+        return WorkspaceCaption { status: move status, text: "${w.remote_name} · ${w.project}" }
+    }
     let grouped = sidebar_grouping(s) == .Project && !w.archived && workspace_section(s.navigation, i) != "pinned"
     WorkspaceCaption { status: move status, text: subtitle(w, grouped, details) }
 }

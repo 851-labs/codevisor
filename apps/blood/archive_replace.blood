@@ -12,7 +12,7 @@ fn remove_workspace(mut nav: Navigation, i: u64) {
     }
 }
 
-priv fn next_archive_tab(s: State, row: Workspace) -> Option<u64> {
+fn next_archive_tab(s: State, row: Workspace) -> Option<u64> {
     let .Some(i) = s.workspace else { return .None }
     let .Some(j) = s.tab else { return .None }
     if j >= s.navigation.workspaces[i].tabs.len() { return .None }
@@ -34,6 +34,7 @@ fn replace_archived_workspace(mut s: State, reply: Reply) -> bool {
     if row.id != s.archive.id || row.name != s.archive.name || row.project != s.archive.project || row.archived == s.archive.archived { return false }
     if row.archived != (row.section == "archived") || row.id == reply.before { return false }
 
+    if !s.archive.relay.is_empty() { return replace_machine_archive(mut s, i, row) }
     let active = s.workspace == .Some(i)
     let selected: Option<u64> = if active { next_archive_tab(s, row) } else { .None }
     s.browser.forget(row.id, "")
@@ -56,14 +57,18 @@ fn replace_archived_workspace(mut s: State, reply: Reply) -> bool {
     true
 }
 
-priv fn update_archive_sidebar(mut nav: Navigation, reply: Reply) {
+fn number_archives(mut nav: Navigation) {
     let rank = 0u64
     for j in 0..nav.workspaces.len() {
-        if nav.workspaces[j].archived {
+        if nav.workspaces[j].archived && !nav.workspaces[j].relay_missing {
             rank += 1
             nav.workspaces[j].archive_rank = rank
         }
     }
+}
+
+priv fn update_archive_sidebar(mut nav: Navigation, reply: Reply) {
+    number_archives(mut nav)
     if reply.pin_error || !valid_pins(nav, reply.pinned) { nav.pin_error = true }
     else {
         nav.pinned = reply.pinned.clone()

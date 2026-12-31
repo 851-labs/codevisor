@@ -64,7 +64,7 @@ async function outcome(options, target, check, receipt) {
   }
   const clear = receipt && !archived && options.retire
   const cleared = !clear || (await options.retire(updated))
-  const changes = replace(id, listing, !archived)
+  const changes = await replace(id, listing, !archived)
   if (!cleared) changes.pinned = undefined
   return { delivery, target: updated, ...changes }
 }
