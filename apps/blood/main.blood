@@ -115,6 +115,7 @@ enum Msg {
     ConfirmHarness { revision: str }
     Project { index: Option<u64> }
     ChooseMachine { key: str }
+    Sandbox { action: SandboxAction }
     ChooseLocation { project: str, worktree: bool }
     ProjectStar { id: str, favorite: bool }
     FocusProjectStar
@@ -331,6 +332,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .ProjectStar { id, favorite } => change_project_star(mut s, id, favorite, mut cmds)
         .FocusProjectStar => focus_project_star(s, mut cmds)
         .ChooseMachine { key } => choose_machine(mut s, key, mut cmds)
+        .Sandbox { action } => sandbox_action(mut s, move action, mut cmds)
         .ChooseLocation { project, worktree } => choose_location(mut s, project, worktree, mut cmds)
         .ManageProjects => manage_project(mut s, mut cmds)
         .FilterProjects | .InspectProject => {}

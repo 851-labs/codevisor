@@ -21,7 +21,7 @@ priv fn machines_sample() -> State {
     move s
 }
 
-priv fn machine_app() -> ContinuityPicker {
+fn machine_app() -> ContinuityPicker {
     let app = ContinuityPicker { state: machines_sample(), scene: ui.Scene.new<Msg>(920.0, 620.0) }
     app.scene.prefer(.Instant)
     picker_step(mut app.state, mut app.scene, mut app.shell)
@@ -30,7 +30,7 @@ priv fn machine_app() -> ContinuityPicker {
     move app
 }
 
-priv fn machine_list() -> Reply {
+fn machine_list() -> Reply {
     Reply {
         route: "@machines", ok: true
         machine_choices: [
@@ -47,7 +47,7 @@ priv fn machine_row(id: str = "peer") -> Workspace {
     }
 }
 
-priv fn machine_join() -> Reply {
+fn machine_join() -> Reply {
     let page = MachinePage {
         key: OFFICE_ROOM.clone(), name: "Upstairs", symbol: "desktopcomputer", launch: OFFICE_START.clone()
         workspaces: [machine_row()]
@@ -56,7 +56,7 @@ priv fn machine_join() -> Reply {
     Reply { route: "@join:${OFFICE_CHOICE}", ok: true, machine_page: .Some(move page), project_page: .Some(move projects) }
 }
 
-priv fn ContinuityPicker.machine_reply(mut app: ContinuityPicker, move reply: Reply) {
+fn ContinuityPicker.machine_reply(mut app: ContinuityPicker, move reply: Reply) {
     request_machines(mut app.state)
     assert app.state.reader.target() == reply.route
     app.state.reader.reply = .Some(move reply)

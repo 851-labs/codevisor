@@ -1,0 +1,139 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum BoxStage { Idle, Profiles, Confirm, Preparing, Uncertain, Ended, Ready }
+
+struct SandboxSetup {
+    stage: BoxStage = .Idle
+    ticket: str = ""
+    project: str = ""
+    harness: str = ""
+    status: str = ""
+    offer: Option<MachineChoice> = .None
+}
+
+enum SandboxAction {
+    List
+    Back
+    Confirm { key: str }
+    Check { key: str }
+}
+
+fn sandbox_source(s: State) -> view str from { s } {
+    if remote_start(s) || !machine_target_available(s) { return "" }
+    let .Some(i) = s.project else { return "" }
+    if i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable { return "" }
+    s.navigation.projects[i].id
+}
+
+fn sandbox_eligible(s: State) -> bool {
+    !remote_start(s) && machine_target_available(s) && (s.project is .None || !sandbox_source(s).is_empty())
+}
+
+priv fn sandbox_harness(s: State) -> view str from { s } {
+    if s.model is .Some(choice) && choice.provider < s.navigation.catalog.len() {
+        return s.navigation.catalog[choice.provider].id
+    }
+    ""
+}
+
+fn sandbox_dialog(s: State) -> bool {
+    let stage = s.machines.setup.stage
+    stage == .Confirm || stage == .Preparing || stage == .Uncertain || stage == .Ended
+}
+
+priv fn sandbox_queue(mut s: State, move route: str, mut cmds: ui.Cmds<Msg>) {
+    s.query = ""
+    s.picker.active = .None
+    s.machines.query = move route
+    s.machines.failure = ""
+    s.machines.status = .Listing
+    s.machines.choices.clear()
+    cmds.after(std.time.millis(0), .Poll)
+}
+
+fn sandbox_review(mut s: State, row: MachineChoice, mut cmds: ui.Cmds<Msg>) {
+    if s.machines.setup.stage != .Profiles || !row.online || !row.reason.is_empty() { return }
+    if !sandbox_eligible(s) || s.machines.setup.project != sandbox_source(s) || s.machines.setup.harness != sandbox_harness(s) { return }
+    s.machines.setup.offer = .Some(row.clone())
+    s.machines.setup.stage = .Confirm
+    s.picker.active = .None
+    cmds.focus(form_target(picker_id().child("machines").child("actions").child("back")))
+}
+
+fn sandbox_action(mut s: State, move action: SandboxAction, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Machines || !machine_target_available(s) || !s.machines.query.is_empty() { return }
+    let stage = s.machines.setup.stage
+    match action {
+        .List => {
+            if stage != .Idle || s.machines.status != .Ready || !sandbox_eligible(s) { return }
+            if !s.machines.setup.ticket.is_empty() || preparing_files(s, .None) { return }
+            let project = sandbox_source(s).to_owned()
+            let harness = sandbox_harness(s).to_owned()
+            let route = "@sandbox-profiles:${project}:${harness}"
+            s.machines.setup = SandboxSetup { stage: .Profiles, project: move project, harness: move harness }
+            sandbox_queue(mut s, move route, mut cmds)
+            cmds.focus(machine_search())
+        }
+        .Back => {
+            if stage == .Confirm {
+                s.machines.setup.stage = .Profiles
+                s.machines.setup.offer = .None
+                highlight_picker(mut s, .None)
+                cmds.focus(machine_search())
+            } else {
+                begin_machines(mut s, mut cmds)
+            }
+        }
+        .Confirm { key } => {
+            if stage != .Confirm || !valid_reader_ticket(key) || preparing_files(s, .None) { return }
+            let .Some(row) = s.machines.setup.offer else { return }
+            if key != row.key || !row.provision || !row.online || !row.reason.is_empty() { return }
+            if !sandbox_eligible(s) || s.machines.setup.project != sandbox_source(s) || s.machines.setup.harness != sandbox_harness(s) {
+                begin_machines(mut s, mut cmds)
+                return
+            }
+            s.machines.setup.stage = .Preparing
+            s.machines.setup.offer = .None
+            sandbox_queue(mut s, "@sandbox-start:${key}", mut cmds)
+        }
+        .Check { key } => {
+            if !valid_reader_ticket(key) || key != s.machines.setup.ticket { return }
+            if stage != .Idle && stage != .Preparing && stage != .Uncertain { return }
+            s.machines.setup.stage = .Preparing
+            sandbox_queue(mut s, "@sandbox-check:${key}", mut cmds)
+        }
+    }
+}
+
+fn sandbox_reply(mut s: State, move reply: Reply, mut cmds: ui.Cmds<Msg>) {
+    let status = reply.sandbox_status.clone()
+    let key = reply.sandbox_ticket.clone()
+    let stage = s.machines.setup.stage
+    s.machines.status = .Ready
+    if reply.ok && (status == "profiles" || status == "ready") && valid_machine_choices(reply.machine_choices) {
+        let profiles = status == "profiles"
+        let allowed = for row in reply.machine_choices {
+            if profiles != row.provision || row.sandbox == profiles { break false }
+        } else { true }
+        if allowed && ((profiles && stage == .Profiles) || (!profiles && reply.machine_choices.len() == 1)) {
+            s.machines.setup.ticket = ""
+            s.machines.setup.stage = if profiles { .Profiles } else { .Ready }
+            s.machines.choices = move reply.machine_choices
+            highlight_picker(mut s, .None)
+            cmds.focus(machine_search())
+            return
+        }
+    }
+    let pending = s.machines.setup.ticket
+    if reply.ok && valid_reader_ticket(key) && (pending.is_empty() || pending == key) {
+        s.machines.setup.ticket = key.clone()
+        s.machines.setup.stage = .Preparing
+        s.machines.setup.status = status.clone()
+        if status == "creating" || status == "bootstrapping" || status == "cloning" || status == "syncing" || status == "connecting" {
+            cmds.after(std.time.millis(2000), .Sandbox { action: .Check { key: move key } })
+        } else { s.machines.setup.stage = .Uncertain }
+        return
+    }
+    s.machines.setup.status = if status == "failed" { "failed" } else if stage == .Profiles { "profiles" } else { "unknown" }
+    s.machines.setup.stage = .Ended
+}

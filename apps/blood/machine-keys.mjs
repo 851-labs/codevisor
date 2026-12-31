@@ -93,12 +93,20 @@ export function machineKeys({ info, cloud, storage, sandbox = false }) {
 
   async function roster() {
     verify()
-    const account = await cloud(sandbox ? "sandboxKeys" : "machineKeys", {})
+    const listing = await cloud(sandbox ? "sandboxKeys" : "machineKeys", {})
     verify()
-    const peers = machineIndex(account, server, sandbox)
+    const peers = machineIndex(listing, server, sandbox)
     const { profile } = preferences(storage)
     for (const peer of peers.values()) peer.saved = profile[peer.pin]
     return peers
+  }
+
+  async function account() {
+    verify()
+    const listing = await cloud(sandbox ? "sandboxKeys" : "machineKeys", {})
+    verify()
+    machineIndex(listing, server, sandbox)
+    return listing.userId
   }
 
   async function inspect(id) {
@@ -132,5 +140,5 @@ export function machineKeys({ info, cloud, storage, sandbox = false }) {
     return current
   }
 
-  return { roster, inspect, accept, connected }
+  return { roster, inspect, accept, connected, account }
 }

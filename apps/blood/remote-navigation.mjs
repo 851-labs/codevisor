@@ -58,8 +58,10 @@ export function machineRegistry({
     const changed = !isDeepStrictEqual(view.workspaces, visible)
     let projects, next
     if (select) {
-      projects = machineProjectGroups(info.id, listing).map((group) => group.choice)
-      next = launchProjects(projects, info.id, listing)
+      projects = machineProjectGroups(info.id, listing, transport.sandbox).map(
+        (group) => group.choice
+      )
+      next = launchProjects(projects, info.id, listing, transport.sandbox)
     }
     await transport.checkMachine()
     function apply() {

@@ -40,7 +40,9 @@ function workspaceReader(scope) {
       const owner = routes.get(row.home.id)
       row.browser_disabled = true
       row.project_group = owner.projectId
-      row.no_project = listing.projects.some((p) => p.id === owner.projectId && p.scratch === true)
+      row.no_project = listing.projects.some(
+        (p) => p.id === owner.projectId && p.isScratch === true
+      )
       row.branch = ""
     }
     return data
@@ -61,7 +63,9 @@ async function room(transport, target, storage, assets) {
   const project = workspaceReader(scope)
   const navigation = await get("navigation")
   const { routes, ...view } = project(info, navigation)
-  view.projects = machineProjectGroups(info.id, navigation).map((group) => group.choice)
+  view.projects = machineProjectGroups(info.id, navigation, transport.sandbox).map(
+    (group) => group.choice
+  )
   const maximum = info.maxUploadBytes
   const limit =
     assets?.files && Number.isSafeInteger(maximum) && maximum > 0
@@ -69,7 +73,7 @@ async function room(transport, target, storage, assets) {
       : 0
   view.upload_limit = limit
   const files = limit ? assets.files.destination(transport.upload, limit) : undefined
-  const folders = launchProjects(view.projects, info.id, navigation)
+  const folders = launchProjects(view.projects, info.id, navigation, transport.sandbox)
   const defaults = modelDefaults({ storage, info })
   const settings = modelScope({ info, navigation, projects: view.projects, get, defaults })
   const models = worktreeModels({

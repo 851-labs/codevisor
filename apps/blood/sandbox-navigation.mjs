@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 
-import { localFolder } from "./launch-project.mjs"
+import { launchFolder } from "./launch-project.mjs"
 import { timestamp, validId } from "./records.mjs"
 
 function ensure(value) {
@@ -32,7 +32,7 @@ function scopeOf(listing, box) {
   ensure(
     !workspaces.some((row) => row !== workspace && same(row?.labels?.["codevisor-sandbox"], box.id))
   )
-  const folder = localFolder(projects, machineId, remoteProjectId, false)
+  const folder = launchFolder(projects, machineId, remoteProjectId, box)
   ensure(!workspace.rootDirectory || workspace.rootDirectory === folder.path)
   const identity = { ...folder, createdWorkspace: workspace.createdAt }
   return { workspace, project, identity }

@@ -1,0 +1,160 @@
+namespace codevisor
+
+priv const BOX_PROFILE: str = "0ff04949-e63f-4487-8738-0b68818b458a"
+priv const BOX_JOB: str = "7fa329d0-4c60-4b14-9d7a-735b25c1eb18"
+
+priv fn box_button(key: str, group: str = "actions") -> ui.Id {
+    form_target(picker_id().child("machines").child(group).child(key))
+}
+
+priv fn profile_picker(reason: str = "") -> ContinuityPicker {
+    let app = machine_app()
+    app.machine_reply(machine_list())
+    app.input(.Activate { id: box_button("profiles", "setup") })
+    assert app.state.machines.setup.stage == .Profiles && app.state.machines.choices.is_empty()
+    let reply = Reply {
+        ok: true, route: "@sandbox-profiles:garden:a", sandbox_status: "profiles"
+        machine_choices: [MachineChoice {
+            key: BOX_PROFILE.clone(), name: "Design Lab", online: reason.is_empty()
+            provision: true, provider: "daytona", hosted: true, clones: true, reason: reason.clone()
+        }]
+    }
+    app.machine_reply(move reply)
+    assert app.state.menu == .Machines && app.scene.focused() == machine_search()
+    assert machine_results(app.state).len() == 1
+    move app
+}
+
+priv fn confirm_profile() -> ContinuityPicker {
+    let app = profile_picker()
+    app.input(.Commit { text: "DAYTO" })
+    assert app.state.picker.active == .Some(0)
+    app.input(.Key { key: .Enter })
+    assert app.state.machines.setup.stage == .Confirm
+    assert app.state.machines.query.is_empty() && app.state.machines.key.is_empty()
+    assert app.state.draft.value() == "Keep this"
+    move app
+}
+
+priv fn start_profile() -> ContinuityPicker {
+    let app = confirm_profile()
+    app.input(.Activate { id: box_button("start") })
+    assert app.state.machines.setup.stage == .Preparing
+    assert app.state.machines.query == "@sandbox-start:${BOX_PROFILE}"
+    let reply = Reply {
+        route: "@sandbox-start:${BOX_PROFILE}", ok: true
+        sandbox_ticket: BOX_JOB.clone(), sandbox_status: "creating"
+    }
+    app.machine_reply(move reply)
+    assert app.state.machines.query.is_empty() && app.state.machines.setup.ticket == BOX_JOB
+    move app
+}
+
+test "sandbox picker searches provider names and focuses Cancel before spending" {
+    let app = confirm_profile()
+    assert app.scene.focused() == box_button("back")
+    app.input(.Activate { id: box_button("back") })
+    assert app.state.machines.setup.stage == .Profiles && app.state.machines.query.is_empty()
+    app.input(.Activate { id: box_button("all", "setup") })
+    assert app.state.machines.query == "@machines"
+    assert app.state.machines.setup.stage == .Idle && app.state.draft.value() == "Keep this"
+}
+
+test "sandbox picker blocks a disabled or capacity limited profile and retains the reason" {
+    for reason in ["unavailable", "full", "unknown", "consent"] {
+        let app = profile_picker(reason)
+        app.input(.Commit { text: "Lab" })
+        app.input(.Key { key: .Enter })
+        assert app.state.machines.setup.stage == .Profiles
+        assert app.state.machines.query.is_empty() && app.state.machines.setup.offer is .None
+        assert sandbox_availability(app.state.machines.choices[0]) != "Daytona"
+    }
+}
+
+test "sandbox picker requires the same project harness and review ticket at confirmation" {
+    let app = confirm_profile()
+    ui.dispatch_with(mut app.scene, mut app.state, .Sandbox { action: .Confirm { key: BOX_JOB.clone() } }, draw, on)
+    assert app.state.machines.query.is_empty()
+    app.state.project = .None
+    app.input(.Activate { id: box_button("start") })
+    assert app.state.machines.query == "@machines"
+    let changed = confirm_profile()
+    changed.state.model = .None
+    changed.input(.Activate { id: box_button("start") })
+    assert changed.state.machines.query == "@machines"
+}
+
+test "sandbox picker hides setup while preserving the ticket and waits for explicit connection" {
+    let app = start_profile()
+    app.input(.Activate { id: box_button("hide") })
+    assert app.state.menu == .Closed && app.state.draft.value() == "Keep this"
+    ui.dispatch_with(mut app.scene, mut app.state, .Sandbox { action: .Check { key: BOX_JOB.clone() } }, draw, on)
+    assert app.state.machines.query.is_empty()
+    app.input(.Activate { id: picker_anchor(.Machines) })
+    let machines = machine_list()
+    machines.sandbox_ticket = BOX_JOB.clone()
+    app.machine_reply(move machines)
+    app.input(.Activate { id: box_button("check", "setup") })
+    let ready = machine_list()
+    ready.route = "@sandbox-check:${BOX_JOB}"
+    ready.sandbox_status = "ready"
+    ready.machine_choices[0].sandbox = true
+    app.machine_reply(move ready)
+    assert app.state.machines.setup.stage == .Ready && app.state.machines.query.is_empty()
+    assert !remote_start(app.state) && machine_results(app.state).len() == 1
+    let joined = machine_join()
+    app.input(.Commit { text: "Up" })
+    app.input(.Key { key: .Enter })
+    assert app.state.machines.query == joined.route
+    assert app.state.draft.value() == "Keep this"
+}
+
+test "sandbox picker checks the original job after an uncertain receipt without resubmitting" {
+    let app = start_profile()
+    ui.dispatch_with(mut app.scene, mut app.state, .Sandbox { action: .Confirm { key: BOX_PROFILE.clone() } }, draw, on)
+    ui.dispatch_with(mut app.scene, mut app.state, .Sandbox { action: .Check { key: BOX_PROFILE.clone() } }, draw, on)
+    assert app.state.machines.query.is_empty()
+    ui.dispatch_with(mut app.scene, mut app.state, .Sandbox { action: .Check { key: BOX_JOB.clone() } }, draw, on)
+    let check = "@sandbox-check:${BOX_JOB}"
+    app.machine_reply(Reply { ok: true, route: check.clone(), sandbox_status: "unknown", sandbox_ticket: BOX_JOB.clone() })
+    assert app.state.machines.setup.stage == .Uncertain
+    app.input(.Activate { id: box_button("check") })
+    assert app.state.machines.query == check
+    app.machine_reply(Reply { ok: true, route: check.clone(), sandbox_status: "failed" })
+    assert app.state.machines.setup.stage == .Ended
+    app.input(.Activate { id: box_button("back") })
+    assert app.state.machines.query == "@machines" && app.state.machines.setup.ticket.is_empty()
+}
+
+test "sandbox picker blocks profile requests without interactive project ownership" {
+    let app = machine_app()
+    app.machine_reply(machine_list())
+    app.state.navigation.connection = "read-only"
+    ui.dispatch_with(mut app.scene, mut app.state, .Sandbox { action: .List }, draw, on)
+    assert app.state.machines.query.is_empty()
+    app.state.navigation.connection = "interactive"
+    app.state.navigation.projects[0].unavailable = true
+    ui.dispatch_with(mut app.scene, mut app.state, .Sandbox { action: .List }, draw, on)
+    assert app.state.machines.query.is_empty() && !sandbox_footer(app.state)
+}
+
+test "sandbox picker can start empty and cancels if a project is chosen during review" {
+    let app = machine_app()
+    app.state.project = .None
+    app.state.model = .None
+    app.machine_reply(machine_list())
+    app.input(.Activate { id: box_button("profiles", "setup") })
+    app.machine_reply(Reply {
+        ok: true, route: "@sandbox-profiles::", sandbox_status: "profiles"
+        machine_choices: [MachineChoice {
+            key: BOX_PROFILE.clone(), name: "Design Lab", online: true
+            provision: true, provider: "daytona", hosted: true
+        }]
+    })
+    app.input(.Commit { text: "Lab" })
+    app.input(.Key { key: .Enter })
+    assert app.state.machines.setup.stage == .Confirm
+    app.state.project = .Some(0)
+    app.input(.Activate { id: box_button("start") })
+    assert app.state.machines.query == "@machines"
+}

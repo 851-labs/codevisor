@@ -7,6 +7,12 @@ import { timestamp, validId } from "./records.mjs"
 const hosted = new Set(["daytona", "e2b", "instabox", "runpod", "vercel", "modal"])
 const native = new Set(["tart", "tart-orchard", "apple-container"])
 
+export function sandboxHost(provider) {
+  if (hosted.has(provider)) return "cloud"
+  if (native.has(provider)) return "mac"
+  return undefined
+}
+
 function unique(rows, field) {
   const count = new Map()
   for (const row of rows) {

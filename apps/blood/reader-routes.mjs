@@ -6,6 +6,7 @@ import { idleTarget } from "./idle-chat.mjs"
 import { inspectorRoute } from "./inspector-activity.mjs"
 import { pluginRoute } from "./plugin-launch.mjs"
 import { projectRoute } from "./project-packets.mjs"
+import { sandboxRoute } from "./sandbox-request.mjs"
 import { savedBrowserRoute } from "./saved-browser.mjs"
 import { workspaceLinkRoute } from "./workspace-links.mjs"
 import { workspaceMediaRoute } from "./workspace-media.mjs"
@@ -50,6 +51,7 @@ export function openRoute(route) {
     /^bot-history:bot:[a-z0-9_-]{1,128}:[a-f0-9-]{36}$/i.test(route) ||
     /^bot:[a-z0-9_-]{1,128}(?::[a-z0-9_-]{1,128}(?::[1-9]\d{0,15})?)?$/i.test(route) ||
     route === "@machines" ||
+    sandboxRoute(route) ||
     /^@join:[a-f0-9-]{36}$/.test(route) ||
     route === "@models" ||
     route === "@models-refresh" ||

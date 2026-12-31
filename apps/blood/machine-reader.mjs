@@ -5,6 +5,7 @@ import { machineKeys } from "./machine-keys.mjs"
 import { validId } from "./records.mjs"
 import { remoteChats } from "./remote-chats.mjs"
 import { fleetSidebar } from "./remote-navigation.mjs"
+import { sandboxLauncher } from "./sandbox-launcher.mjs"
 import { sandboxChoices, sandboxVerifier } from "./sandbox-machines.mjs"
 import { machineRoster } from "./settings-machines.mjs"
 
@@ -87,7 +88,7 @@ function compatible(rooms, key, workspace, local) {
 }
 
 export function machineReader(
-  { mode, live, cloud, connect, storage, info, signal, checkedRead, checkMachine },
+  { mode, live, cloud, connect, storage, info, signal, checkedRead, checkMachine, write },
   view,
   assets
 ) {
@@ -195,13 +196,53 @@ export function machineReader(
     }
   }
 
+  const start = sandboxLauncher({
+    info,
+    cloud,
+    keys: temporary,
+    signal,
+    verifyLocal,
+    get: checkedRead,
+    write,
+    async ready(item) {
+      const available = await sandboxChoices({ info, checkedRead, keys: temporary }, rooms)
+      const results = [...available].filter(([, choice]) => {
+        const box = choice.sandbox
+        return (
+          box.id === item.id &&
+          box.workspaceId === item.workspaceId &&
+          box.createdAt === item.createdAt &&
+          box.projectId === item.projectId &&
+          box.provider === item.provider &&
+          box.machineId === item.machineId &&
+          box.deviceId === item.deviceId &&
+          box.remoteProjectId === item.remoteProjectId
+        )
+      })
+      if (results.length !== 1) return undefined
+      const [key, row] = results[0]
+      choices.clear()
+      choices.set(key, row)
+      return row.summary
+    }
+  })
   async function open(route) {
     try {
       signal.throwIfAborted()
+      if (route.startsWith("@sandbox-")) {
+        if (!route.startsWith("@sandbox-check:")) choices.clear()
+        return await start.open(route)
+      }
+      start.clear()
       if (route === "@machines") {
         choices = new Map()
         choices = await list()
-        return { route, ok: true, machine_choices: [...choices.values()].map((c) => c.summary) }
+        return {
+          route,
+          ok: true,
+          machine_choices: [...choices.values()].map((c) => c.summary),
+          ...(start.pending && { sandbox_ticket: start.pending })
+        }
       }
       const choice = choices.get(route.slice("@join:".length))
       choices.clear()

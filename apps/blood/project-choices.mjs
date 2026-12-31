@@ -1,4 +1,4 @@
-import { localFolder } from "./launch-project.mjs"
+import { launchFolder } from "./launch-project.mjs"
 import { validId } from "./records.mjs"
 import { validRepository } from "./repository-key.mjs"
 import { display, unique } from "./workspaces.mjs"
@@ -13,12 +13,12 @@ export function localProjectGroups(info, navigation) {
   return machineProjectGroups(info.id, navigation)
 }
 
-export function machineProjectGroups(id, navigation) {
+export function machineProjectGroups(id, navigation, sandbox) {
   if (!validId(id) || !snapshot(navigation)) return []
   const index = projectIndex(id, navigation)
   const projects = []
   for (const project of unique(navigation.projects)) {
-    const member = localMember(project, index)
+    const member = localMember(project, index, sandbox)
     if (member) projects.push(member)
   }
 
@@ -88,7 +88,7 @@ function workspaceDates(server, workspaces) {
   return latest
 }
 
-function localMember(project, index) {
+function localMember(project, index, sandbox) {
   if (
     !activeProject(project, index) ||
     (project.repoKey != null && !validRepository(project.repoKey))
@@ -98,7 +98,7 @@ function localMember(project, index) {
   const created = millis(project.createdAt)
   if (!name || created === undefined) return undefined
 
-  const registration = localRegistration(project, index)
+  const registration = localRegistration(project, index, sandbox)
   if (!registration) return undefined
 
   const git = registration.location.isGitRepository === true
@@ -122,10 +122,10 @@ function activeProject(project, index) {
   return project.origin === "codevisor" || project.origin === "herdman"
 }
 
-function localRegistration(project, index) {
+function localRegistration(project, index, sandbox) {
   let folder
   try {
-    folder = localFolder([project], index.server, project.id, false)
+    folder = launchFolder([project], index.server, project.id, sandbox)
   } catch {
     return undefined
   }
