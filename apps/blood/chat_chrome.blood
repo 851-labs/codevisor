@@ -245,7 +245,7 @@ fn glass_dock(s: State, route: str, available: f32, top: f32, mut v: ui.View<Msg
         let pad = ui.Insets { left: edge, right: edge, bottom: d.bottom }
         dock_fade(s, available, d.layout, d.bottom, d.passive, mut v)
         v.col("draft-${d.index}", ui.Box { h: .Fill, justify: .End, pad }) { mut v =>
-            prompt_queue(s, route, d, mut v)
+            dock_controls(s, route, d, mut v)
             composer(s, s.drafts[d.index].field, d.layout, mut v, d.passive, .Glass)
         }
     }
@@ -262,6 +262,7 @@ fn chat_viewport(s: State, scene: ui.Scene<Msg>, bounds: ui.Rect) -> ui.Rect {
         top += CHAT_FIND_SPACE
     }
     let bottom = if scene.rect_of(leaf.child("links").child("link")) is .Some(row) && row.y >= top { row.y }
+        else if s.active_draft is .Some(i) && scene.rect_of(leaf.child("draft-${i}").child("child-agents")) is .Some(row) { row.y }
         else if s.active_draft is .Some(i) && scene.rect_of(leaf.child("draft-${i}").child("queue")) is .Some(queue) { queue.y }
         else if s.active_draft is .Some(i) && scene.rect_of(leaf.child("draft-${i}").child("card")) is .Some(card) { card.y }
         else { bounds.bottom() }

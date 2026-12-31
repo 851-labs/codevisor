@@ -179,6 +179,12 @@ namespace codevisor
     auth_url: str = ""
     plugin_port: u64 = 0
     bot_scope: str = ""
+    agent_id: str = ""
+    agent_workspace: str = ""
+    agent_tab: Option<Tab> = .None
+    agent_name: str = ""
+    agent_archived: bool = false
+    family: Option<ChatOverview> = .None
     bot_agents: Option<BotAgents> = .None
     bot_slots: Vec<str> = []
     bot_retired: Vec<str> = []

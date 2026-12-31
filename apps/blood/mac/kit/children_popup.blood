@@ -58,7 +58,7 @@ fn children_button(s: State, mut v: ui.View<Msg>) {
     let generation = s.generation
     v.stack("children", ui.Box { w: .Fixed(width), h: .Fixed(CHILDREN_HEIGHT) }) { mut v =>
         gift_glass(s, mut v, "glass", CHILDREN_HEIGHT * 0.5)
-        children_label(s, title, working > 0, mut v)
+        children_label(s, title, working > 0, shared_harness(s, children), mut v)
         let origin = kit.anchor(v, "button")
         button_target(mut v, name, children_message(generation, .Open { origin }), .Some(s.colors.label))
         v.always_tab()
@@ -120,11 +120,12 @@ priv fn dismiss_children(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.children_popup.pop = .Closed
 }
 
-priv fn children_label(s: State, title: str, working: bool, mut v: ui.View<Msg>) {
+priv fn children_label(s: State, title: str, working: bool, icon: Option<u64>, mut v: ui.View<Msg>) {
     let pad = ui.Insets { left: 6.0, right: 10.0 }
     v.row("label", ui.Box { h: .Fill, align: .Center, gap: 4.0, pad }) { mut v =>
         let tint = ink(s.colors.secondary_label)
         if working { working_mark(s, tint, mut v) }
+        else if icon is .Some(index) { v.image("harness", ui.Size { w: 18.0, h: 18.0 }, s.icons[index]) }
         else {
             v.row("mark", ui.Box { w: .Fixed(18.0), h: .Fill, align: .Center, justify: .Center }) { mut v =>
                 let style = v.style(ui.Style { radius: 3.0, bg: .Some(tint) })
@@ -186,6 +187,7 @@ priv fn child_row(s: State, chat: RelatedChat, width: f32, mut v: ui.View<Msg>) 
     }
     let box = ui.Box { h: .Fixed(CHILD_ROW_HEIGHT), pad: ui.Insets.xy(10.0, 0.0), gap: 8.0, align: .Center, style: v.style(style) }
     v.row(chat.id, box) { mut v =>
+        relative_context(s, chat, mut v)
         if chat.available {
             v.on_click(children_message(s.generation, .Visit { id: chat.id.clone() }))
             describe_workspace_row(mut v, chat.title, detail, "", false)
@@ -195,12 +197,14 @@ priv fn child_row(s: State, chat: RelatedChat, width: f32, mut v: ui.View<Msg>) 
             action_name(mut v, chat.title)
         }
         if !indicator(s, chat.status, mut v) { symbol(mut v, "icon", "bubble.left", 13.0, 18.0, c.secondary_label) }
-        let room = std.num.max(1.0f32, width - 68.0)
+        let manage = can_manage_relative(s, chat)
+        let room = std.num.max(1.0f32, width - if manage { 78.0 } else { 68.0 })
         v.col("labels", ui.Box { w: .Fixed(room), h: .Hug, gap: 1.0 }) { mut v =>
             single_line(mut v, "title", chat.title, 13.0, room, if chat.available { c.label } else { c.secondary_label })
             single_line(mut v, "status", detail, 11.0, room, c.secondary_label)
         }
         v.decorative()
-        if chat.available { symbol(mut v, "arrow", "chevron.right", 10.0, 14.0, c.muted) }
+        if manage { relative_options(s, chat, mut v) }
+        else if chat.available { symbol(mut v, "arrow", "chevron.right", 10.0, 14.0, c.muted) }
     }
 }

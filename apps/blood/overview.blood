@@ -5,6 +5,10 @@ namespace codevisor
     title: str
     kind: str
     status: str = ""
+    agent_key: str = ""
+    attach: bool = false
+    manage: bool = false
+    harness: str = ""
     available: bool = false
 }
 
@@ -200,9 +204,7 @@ priv fn visit_related(mut s: State, id: str) {
     }
     if !found || id == s.reader.wanted { return }
     if s.bots { visit_child(mut s, id); return }
-    let .Some(target) = notice_target(s.navigation, id) else { return }
-    dismiss_drawer(mut s)
-    select_destination(mut s, target.owner, target.tab)
+    visit_agent_tab(mut s, id)
 }
 
 fn dismiss_task(mut s: State, restore: bool, mut cmds: ui.Cmds<Msg>) {

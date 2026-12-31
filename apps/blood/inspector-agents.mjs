@@ -17,9 +17,12 @@ export async function agentRelations({ info, routes, get, verifyTab }, route) {
 
   const listing = await get("navigation")
   if (routes.get(route) !== issued || !isDeepStrictEqual(issued, expected)) throw unavailable()
-  if (!snapshot(info, listing)) throw unavailable()
+  return workspaceFamily({ info, routes, verifyTab }, route, listing)
+}
 
-  const fresh = projectNavigation(info, listing)
+export function workspaceFamily({ info, routes, verifyTab, decorate }, route, listing, verified) {
+  if (!localChat(info, routes.get(route), route) || !snapshot(info, listing)) throw unavailable()
+  const fresh = verified ?? projectNavigation(info, listing)
   const available = (id) => currentTab(verifyTab, routes.get(id), fresh.routes.get(id))
   if (!available(route)) throw unavailable()
 
@@ -27,7 +30,7 @@ export async function agentRelations({ info, routes, get, verifyTab }, route) {
   const subject = chats.get(route.toLowerCase())
   if (!subject) throw unavailable()
 
-  return relationRows(subject, parentLinks(chats), available)
+  return relationRows(subject, parentLinks(chats), available, decorate)
 }
 
 function unavailable() {
@@ -267,14 +270,15 @@ function removeCycles(links) {
   }
 }
 
-function relationRows(subject, links, available) {
+function relationRows(subject, links, available, decorate) {
   const busy = busyOwners(links)
   const row = (chat, kind) => ({
     id: chat.id,
     title: title(chat),
     kind,
     status: status(chat, busy),
-    available: available(chat.id)
+    available: available(chat.id),
+    ...decorate?.(chat, subject, links)
   })
 
   const children = childrenOf(subject, links).map((child) => row(child, links.get(child).kind))

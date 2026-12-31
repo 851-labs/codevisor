@@ -28,6 +28,7 @@ fn queue_height(s: State, route: str, room: f32) -> f32 {
 }
 
 fn ChatDock.queue_space(dock: ChatDock) -> f32 {
+    if dock.children { return CHILD_PILL_HEIGHT }
     if dock.layout.skills is .Some(menu) { return menu.height() + QUEUE_GAP }
     if dock.queue > 0.0 { dock.queue + QUEUE_GAP } else { 0.0 }
 }

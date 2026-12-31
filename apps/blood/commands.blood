@@ -47,6 +47,7 @@ fn dialog_allows(menu: Menu, m: Msg) -> bool {
         .Changes => m is .Changes || m is .Dismiss || m is .ResizePanels || m is .Poll || m is .ClearFenceCopy || m is .ClearHighlight
         .Agent => m is .Agent || (!(m is .Commands) && command_allows(m))
         .TaskInfo => m is .Overview || m is .CopyCode || (!(m is .Commands) && command_allows(m))
+        .ManageAgent => m is .Relative || m is .Dismiss || m is .ResizePanels || m is .Poll || m is .ClearFenceCopy || m is .ClearHighlight
         .Fork => m is .ConfirmFork || m is .Dismiss || m is .ResizePanels || m is .Poll || m is .ClearFenceCopy || m is .ClearHighlight
         .Conflict => m is .ReviewFile || m is .Dismiss || m is .ResizePanels || m is .Poll || m is .ClearFenceCopy || m is .ClearHighlight
         .Archive => archive_allows(m)

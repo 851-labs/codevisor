@@ -2,6 +2,7 @@ import { readBotSources } from "./bot-quotes.mjs"
 import { fieldId, parameterText } from "./capability-fields.mjs"
 import { pluginMutation } from "./plugin-launch.mjs"
 import { validId } from "./records.mjs"
+import { relativeMutation } from "./relative-menu.mjs"
 import { MissingAttachment, validAttachments } from "./upload-rules.mjs"
 import { voiceMutation } from "./voice-calls.mjs"
 import { publicStep } from "./working-plan.mjs"
@@ -90,7 +91,11 @@ export function worktreeWriter(record, live, stop, checkMachine) {
 
     let mutation
     const remove = method === "DELETE" && /^bots\/[a-z0-9_-]{1,128}$/i.test(path)
-    if (scope === "bot-delete" || remove) {
+    const relative = scope === "relative"
+    if (relative) {
+      if (live !== true || typeof validate !== "function") throw new Error("Invalid agent request")
+      mutation = relativeMutation(method, path, body)
+    } else if (scope === "bot-delete" || remove) {
       if (
         !remove ||
         scope !== "bot-delete" ||
@@ -135,7 +140,8 @@ export function worktreeWriter(record, live, stop, checkMachine) {
       if (validate) {
         if (!prompt && !answer && !mutation) throw new Error("Invalid chat action")
         const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(7000)])
-        if (remove) {
+        if (relative) await validate()
+        else if (remove) {
           const [navigation, bots] = await Promise.all([
             read(record.port, "navigation", undefined, signal),
             read(record.port, "bots", undefined, signal)

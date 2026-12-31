@@ -85,6 +85,7 @@ fn dock_padding(s: State, target: Option<u64>, extra: f32) -> ui.Insets {
 
 struct ChatDock {
     layout: DraftLayout
+    children: bool = false
     queue: f32 = 0.0
     index: u64
     bottom: f32
@@ -117,15 +118,21 @@ fn chat_dock_layout(s: State, route: str, width: f32, mut v: ui.View<Msg>, tiled
     if !passive && queue == 0.0 && layout.width >= 192.0 {
         layout.skills = skill_menu(s, index, room)
     }
-    .Some(ChatDock { index, layout: move layout, bottom, passive, queue })
+    let children = !passive && route == s.reader.wanted && queue == 0.0 && layout.skills is .None &&
+        room >= CHILD_PILL_HEIGHT && layout.width >= 120.0 && children_pill(s)
+    .Some(ChatDock { index, layout: move layout, bottom, passive, queue, children })
+}
+
+fn dock_controls(s: State, route: str, d: ChatDock, mut v: ui.View<Msg>) {
+    if d.children { child_button_row(s, d.layout.width, mut v) }
+    prompt_queue(s, route, d, mut v)
 }
 
 fn chat_dock(s: State, route: str, dock: Option<ChatDock>, mut v: ui.View<Msg>) {
     let .Some(d) = dock else { return }
     let pad = ui.Insets { bottom: d.bottom }
     v.col("draft-${d.index}", ui.Box { w: .Fixed(d.layout.width), h: .Hug, pad }) { mut v =>
-        if agent_page(s) && d.queue == 0.0 && d.layout.skills is .None { child_button_row(s, d.layout.width, mut v) }
-        prompt_queue(s, route, d, mut v)
+        dock_controls(s, route, d, mut v)
         composer(s, s.drafts[d.index].field, d.layout, mut v, d.passive)
     }
 }

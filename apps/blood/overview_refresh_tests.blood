@@ -62,6 +62,24 @@ test "task inspector redraws elapsed time while the sidebar is hidden and skips 
     assert !overview_clock_changed(s, 35000)
 }
 
+test "Info loads the selected chat family before visibility polling starts" {
+    let s = info_session()
+    fill_details(mut s, WorkspaceDetails { project: "Garden" })
+    s.navigation.inspect_activity = true
+    s.reader.reply = .Some(Reply { route: "chat", ok: true })
+    assert prepare_overview(mut s, 200, false)
+    assert s.files_panel.read.wanted == "@overview:chat"
+    task_response(mut s, Reply { route: "@overview:chat", ok: true, waiting: true })
+    assert !prepare_overview(mut s, 249, false)
+    assert prepare_overview(mut s, 250, false)
+    let parent = RelatedChat { id: "owner", title: "Elevation", kind: "agent", available: true }
+    let data = ChatOverview { parent: .Some(move parent) }
+    task_response(mut s, Reply { route: "@overview:chat", ok: true, overview: .Some(move data) })
+    assert current_overview(s) && s.files_panel.overview.page is .Some(p) && p.parent is .Some
+    assert !prepare_overview(mut s, 6000, false)
+    assert prepare_overview(mut s, 6001, true)
+}
+
 test "task inspector polls the visible overview once every five seconds and yields to foreground work" {
     let s = observed_chat()
     assert !prepare_overview(mut s, 4999, true)

@@ -64,6 +64,7 @@ export function readerSession(
       retry: browsing ? undefined : client.retry,
       config: client.config,
       plan: browsing ? undefined : client.plan,
+      relative: browsing ? undefined : client.relative,
       fork: browsing ? undefined : client.fork,
       mode: browsing ? undefined : client.mode,
       start: client.start,

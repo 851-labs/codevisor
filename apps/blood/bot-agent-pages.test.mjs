@@ -33,7 +33,16 @@ test("opening a bot's agent verifies ancestry, follows a nested agent and reopen
   const s = await sample(t)
   assert.deepEqual(s.page.bot_agents, {
     owner: "fern",
-    children: [{ id: childId, title: "Sidebar review", kind: "agent", status: "", available: true }]
+    children: [
+      {
+        id: childId,
+        title: "Sidebar review",
+        kind: "agent",
+        status: "",
+        available: true,
+        harness: "codex"
+      }
+    ]
   })
   const page = await s.client.open(childId)
   assert.equal(page.route, childId)

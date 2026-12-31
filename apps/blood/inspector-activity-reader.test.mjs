@@ -130,7 +130,8 @@ test("opening the child pane links back to the selected home chat", local, async
       title: "Review compact labels",
       kind: "agent",
       status: "working",
-      available: true
+      available: true,
+      harness: "codex"
     }
   ])
 
@@ -145,7 +146,8 @@ test("opening the child pane links back to the selected home chat", local, async
       title: "Elevation profile",
       kind: "agent",
       status: "waiting",
-      available: true
+      available: true,
+      harness: "codex"
     },
     children: [],
     tasks: []

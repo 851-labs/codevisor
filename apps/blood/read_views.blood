@@ -16,6 +16,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     if drain_skills(mut s, replies, tick, mut cmds) { return }
     if drain_goal(mut s, replies, tick, mut cmds) { return }
     if drain_plan(mut s, replies, tick, mut cmds) { return }
+    if drain_relative(mut s, replies, tick, mut cmds) { return }
     if drain_fork(mut s, replies, tick, mut cmds) { return }
     if drain_config(mut s, replies, tick, mut cmds) { return }
     if drain_turn_job(mut s, replies, tick, mut cmds) { return }
@@ -138,6 +139,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         if source_tick(mut s, requests, replies, false, mut cmds) { return }
         if start_goal(mut s, requests, mut cmds) { return }
         if start_plan(mut s, requests, mut cmds) { return }
+        if start_relative(mut s, requests, mut cmds) { return }
         if start_fork(mut s, requests, mut cmds) { return }
         if start_config(mut s, requests, mut cmds) { return }
         if start_turn_job(mut s, requests, mut cmds) { return }

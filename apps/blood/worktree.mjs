@@ -299,7 +299,17 @@ async function openClient(
   const tree = treeActions(treeContext, checkedRead, interactive && write, verifyTab)
   if (tree.canImport) view.can_import = true
   if (tree.canTrash) view.can_trash = true
-  const overview = !frame && inspectorActivity(context, checkedRead, interactive && post, verifyTab)
+  const setup = {
+    info: after,
+    get: checkedRead,
+    directory: bots,
+    write: live ? write : undefined,
+    post
+  }
+  const activity = { ...context, registry, sidebar }
+  const overview =
+    !frame &&
+    inspectorActivity(activity, checkedRead, interactive && post, verifyTab, interactive && write)
   const links = !frame && workspaceLinks(context, checkedRead)
   const pane = interactive && workspacePanes(context, checkedRead, write, socket, managedEditing)
   view.bot_access = true
@@ -419,8 +429,8 @@ async function openClient(
     bots.leave()
     await checkMachine()
     const listing = await read(record.port, "navigation")
-    const fresh = projectNavigation(after, listing).routes.get(id)
-    verifyTab(expected, fresh)
+    const fresh = projectNavigation(after, listing)
+    verifyTab(expected, fresh.routes.get(id))
     if (expected.path) {
       if (earlier) throw new Error("Expected a chat")
       const file = await read(record.port, documentRequest(expected))
@@ -430,7 +440,7 @@ async function openClient(
     }
     const page = await read(record.port, "sessions/" + id)
     const reply = await readChatPage(expected, listing, page, options)
-    if (overview && !detail && !earlier) overview.offer(expected, listing, page, reply)
+    if (overview && !detail && !earlier) overview.offer(expected, listing, page, reply, fresh)
     return reply
   }
   async function favicon(reference) {
@@ -455,16 +465,7 @@ async function openClient(
     open: drafts ? drafts.conversations(open) : open,
     draft: drafts ? drafts.request : undefined,
     favicon: mode ? undefined : favicon,
-    botForm:
-      frame || browsing
-        ? undefined
-        : botSetup({
-            info: after,
-            get: checkedRead,
-            directory: bots,
-            write: live ? write : undefined,
-            post
-          }),
+    botForm: frame || browsing ? undefined : botSetup(setup),
     submit: delivery?.submit.bind(delivery),
     dismissBot: interactive ? delivery.dismissBot.bind(delivery) : undefined,
     answer: actions?.questions.answer,
@@ -482,6 +483,7 @@ async function openClient(
     attention: browsing ? undefined : sidebar?.attention,
     botRead: bots.read,
     call: calls?.request,
+    relative: overview?.action,
     rename: live ? rename.change : undefined,
     pin: frame ? undefined : (line) => pins.change(line, groups.pinContext),
     section: frame ? undefined : groups.change,

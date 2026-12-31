@@ -13,7 +13,8 @@ function changed() {
 }
 
 function card({ session, title, status, kind }) {
-  return { id: session.id, title, status, kind, available: true }
+  const badge = validId(session.harnessId) ? { harness: session.harnessId } : {}
+  return { id: session.id, title, status, kind, available: true, ...badge }
 }
 
 export function botAgentPages(info, get, routes) {

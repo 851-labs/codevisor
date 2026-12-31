@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import { chat, createdAt, later, sessionId } from "./delivery-fixture.mjs"
+import { inspectorActivity } from "./inspector-activity.mjs"
 import { agentRelations } from "./inspector-agents.mjs"
 import { projectNavigation, verifyTab } from "./workspaces.mjs"
 
@@ -403,4 +404,51 @@ test("the parent and oldest 64 children fit in 64 KiB at maximum ID and title wi
   assert.equal(result.children[0].id, first.id)
   assert.equal(result.children.at(-1).title, "界".repeat(256))
   assert.ok(Buffer.byteLength(JSON.stringify(result)) < 64 * 1024)
+})
+
+test("the composer uses the verified chat snapshot without requesting an inspector refresh", () => {
+  const { add, attach, navigation, issue } = family()
+  const child = add("design", { ...agentOf(sessionId), ...working, harnessId: "codex" })
+  attach(child)
+  add("review", { ...forkOf(sessionId), harnessId: "invalid/value" })
+  add("hidden", { ...agentOf(sessionId), private: true })
+  const { context, reads, routes } = issue()
+  const activity = inspectorActivity(context, context.get, undefined, verifyTab)
+  const owner = routes.get(sessionId)
+  const reply = { route: sessionId, ok: true }
+  activity.offer(owner, navigation, chat().detail, reply, projectNavigation(info, navigation))
+  assert.deepEqual(reply.family, {
+    children: [
+      {
+        id: "design",
+        title: "design",
+        kind: "agent",
+        status: "working",
+        available: true,
+        harness: "codex"
+      },
+      { id: "review", title: "review", kind: "fork", status: "", available: false }
+    ]
+  })
+  assert.deepEqual(reads, [])
+})
+
+test("stale and invalid family data never breaks reading the current chat", () => {
+  const { add, navigation, issue } = family()
+  add("design", agentOf(sessionId))
+  const { context, routes } = issue()
+  const activity = inspectorActivity(context, context.get, undefined, verifyTab)
+  const owner = routes.get(sessionId)
+  const fresh = projectNavigation(info, navigation)
+  const check = (data, fields) => {
+    const reply = { route: sessionId, ok: true, ...fields }
+    activity.offer(owner, data, chat().detail, reply, fresh)
+    assert.equal(reply.family, undefined)
+  }
+  check(navigation, { ok: false })
+  check(navigation, { route: "other" })
+  check({ ...navigation, hasNewer: true })
+  check({ ...navigation, private: true })
+  routes.set(sessionId, { ...owner })
+  check(navigation)
 })

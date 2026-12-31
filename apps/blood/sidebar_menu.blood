@@ -84,7 +84,7 @@ fn change_grouping(mut s: State, by: SidebarGrouping) {
     set_preference(mut s.settings, .Group { by })
 }
 
-priv fn sidebar_press(ev: ui.InputEvent) -> bool {
+fn sidebar_press(ev: ui.InputEvent) -> bool {
     if ev.kind is .Down { button: .Right, .. } { return true }
     std.os.macos() && ev.mods.ctrl && ev.kind is .Down { button: .Left, .. }
 }

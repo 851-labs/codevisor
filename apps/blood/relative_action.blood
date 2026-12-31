@@ -1,0 +1,252 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum RelativeOperation { Menu, Rename, Archive, Open }
+@derive(Copy, Eq) enum RelativeStep { Review, Queued, Pending, Failed }
+
+enum RelativeAction {
+    Workspace { id: str, target: SidebarTarget, x: f32, y: f32 }
+    Options { id: str }
+    Rename
+    Archive
+    Edit { change: ui.FieldChange }
+    Confirm
+}
+
+struct RelativePanel {
+    generation: u64 = 0
+    source: str = ""
+    key: str = ""
+    id: str = ""
+    title: str = ""
+    op: RelativeOperation = .Menu
+    step: RelativeStep = .Review
+    input: ui.TextField = ui.TextField {}
+}
+
+@derive(std.Json) struct AgentTabRequest {
+    source: str
+    id: str
+    key: str
+    op: str = "open"
+}
+
+@derive(std.Json) struct AgentTitleRequest {
+    source: str
+    id: str
+    key: str
+    op: str = "rename"
+    name: str
+}
+
+@derive(std.Json) struct AgentArchiveRequest {
+    source: str
+    id: str
+    key: str
+    op: str = "archive"
+    confirmed: bool = true
+}
+
+fn relative_busy(s: State) -> bool {
+    s.relative.step == .Queued || s.relative.step == .Pending
+}
+
+fn workspace_relation(s: State, id: str) -> Option<RelatedChat> {
+    if id.is_empty() || s.bots || is_archive(s) || s.reader.superseded || s.reader.wanted == id { return .None }
+    let inspector = current_overview(s) && s.files_panel.overview.page is .Some
+    let data = if inspector { s.files_panel.overview.page.clone() } else { composer_family(s) }
+    let .Some(page) = data else { return .None }
+    if page.parent is .Some(row) && row.id == id { return .Some(row.clone()) }
+    for child in page.children { if child.id == id { return .Some(child.clone()) } }
+    .None
+}
+
+fn composer_family(s: State) -> Option<ChatOverview> {
+    let .Some(page) = s.reader.reply else { return .None }
+    if !page.ok || page.archived || page.route != s.reader.wanted { return .None }
+    page.family.clone()
+}
+
+fn relative_current(s: State) -> bool {
+    let p = s.relative
+    if s.menu != .ManageAgent || browsing(s) || s.demonstration || s.preediting || p.source.is_empty() ||
+        p.generation != s.generation || s.reader.wanted != p.source || p.key.is_empty() { return false }
+    let .Some(chat) = workspace_relation(s, p.id) else { return false }
+    if p.key != chat.agent_key || p.title != chat.title { return false }
+    if p.op == .Open { return chat.attach && chat.available }
+    if p.op == .Archive && agent_unsent(s, p.id) { return false }
+    chat.manage
+}
+
+fn rename_relative_ready(s: State) -> bool {
+    if !relative_current(s) || s.relative.op != .Rename || !s.relative.input.marked_line.is_empty() { return false }
+    let name = std.text.trim(s.relative.input.value)
+    valid_name(name) && name != s.relative.title
+}
+
+fn dismiss_relative(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .ManageAgent || relative_busy(s) { return }
+    s.menu = .Closed
+    s.relative = RelativePanel {}
+    focus_edit(mut cmds, draft_id(s.active_draft))
+}
+
+fn relative_cancel() -> ui.Id {
+    ui.key("root").child("agent-action").child("sheet").child("actions").child("cancel")
+}
+
+priv fn begin_relative(mut s: State, chat: RelatedChat, op: RelativeOperation) {
+    if browsing(s) || s.demonstration || s.bots || s.menu != .Closed || s.preediting || chat.agent_key.is_empty() || relative_busy(s) { return }
+    let step = if op == .Open { RelativeStep.Queued } else { RelativeStep.Review }
+    s.relative = RelativePanel {
+        generation: s.generation, source: s.reader.wanted.clone(), key: chat.agent_key.clone()
+        id: chat.id.clone(), title: chat.title.clone(), op, step
+    }
+    s.children_popup = ChildrenPopup {}
+    s.menu = .ManageAgent
+}
+
+fn open_relative(mut s: State, id: str) {
+    let .Some(chat) = workspace_relation(s, id) else { return }
+    if !chat.attach || !chat.available || s.reader.pending { return }
+    begin_relative(mut s, chat, .Open)
+}
+
+fn relative_action(mut s: State, generation: u64, key: str, move action: RelativeAction, mut cmds: ui.Cmds<Msg>) {
+    if generation != s.generation || key.is_empty() || relative_busy(s) { return }
+    if action is .Workspace { id, target, x, y } {
+        if s.menu != .Closed || s.preediting || browsing(s) || s.bots || s.demonstration { return }
+        let .Some(chat) = workspace_relation(s, id) else { return }
+        let .Some(place) = notice_target(s.navigation, id) else { return }
+        if !chat.available || chat.attach || key != target.owner || place.owner != target.owner || place.tab is .Some || !sidebar_target_current(s, target) { return }
+        s.children_popup = ChildrenPopup {}
+        sidebar_action(mut s, .Target { x, y, heading: "", workspace: target.owner.clone() }, mut cmds)
+        return
+    }
+    if action is .Options { id } {
+        let .Some(chat) = workspace_relation(s, id) else { return }
+        if !chat.manage || chat.agent_key != key || s.menu != .Closed { return }
+        begin_relative(mut s, chat, .Menu)
+        if s.menu == .ManageAgent { cmds.focus(relative_cancel()) }
+        return
+    }
+    if key != s.relative.key || s.relative.step != .Review || !relative_current(s) { return }
+    match move action {
+        .Options { .. } | .Workspace { .. } => {}
+        .Rename => if s.relative.op == .Menu {
+            s.relative.op = .Rename
+            s.relative.input.set(s.relative.title)
+            s.relative.input.select_all()
+            cmds.focus(ui.key("root").child("agent-name").child("place").child("sheet").child("entry").child("name"))
+        }
+        .Edit { change } => if s.relative.op == .Rename { let _ = s.relative.input.apply_change(change) }
+        .Archive => if s.relative.op == .Menu {
+            s.relative.op = .Archive
+            cmds.focus(relative_cancel())
+        }
+        .Confirm => if s.relative.op == .Archive || rename_relative_ready(s) {
+            s.relative.step = .Queued
+            s.relative.input.read_only = true
+        }
+    }
+}
+
+fn relative_request(p: RelativePanel) -> str {
+    let source = p.source.clone()
+    let id = p.id.clone()
+    let key = p.key.clone()
+    match p.op {
+        .Open => std.json.encode<AgentTabRequest>(AgentTabRequest { source: move source, id: move id, key: move key })
+        .Rename => {
+            let name = std.text.trim(p.input.value).clone()
+            std.json.encode<AgentTitleRequest>(AgentTitleRequest { source: move source, id: move id, key: move key, name: move name })
+        }
+        .Archive => std.json.encode<AgentArchiveRequest>(AgentArchiveRequest { source: move source, id: move id, key: move key })
+        .Menu => ""
+    }
+}
+
+fn start_relative(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) -> bool {
+    if s.relative.step != .Queued { return false }
+    if relative_current(s) {
+        let data = relative_request(s.relative)
+        if !data.is_empty() && requests.try_send("@relative:${data}") is .Ok {
+            s.relative.step = .Pending
+            cmds.after(std.time.millis(32), .Poll)
+            return true
+        }
+    }
+    s.relative.step = .Failed
+    cmds.focus(relative_cancel())
+    false
+}
+
+fn agent_unsent(s: State, id: str) -> bool {
+    for i in 0..s.drafts.len() {
+        let d = s.drafts[i]
+        if d.route != id { continue }
+        if d.editing is .Some || d.field.doc.len() > 0 || d.field.cards() > 0 || d.delivery is .Some ||
+            !d.queued.is_empty() || preparing_files(s, .Some(i)) { return true }
+    }
+    false
+}
+
+priv fn update_agent_tab(mut s: State, reply: Reply, mut cmds: ui.Cmds<Msg>) {
+    let id = reply.agent_id.clone()
+    let .Some(place) = notice_target(s.navigation, id) else { return }
+    if place.tab is .None { return }
+    let .Some(i) = active_workspace_index(s.navigation, place.owner) else { return }
+    for j in 0..s.navigation.workspaces[i].tabs.len() {
+        if s.navigation.workspaces[i].tabs[j].id != id { continue }
+        if s.relative.op == .Rename {
+            s.navigation.workspaces[i].tabs[j].title = reply.agent_name.clone()
+        } else if s.relative.op == .Archive {
+            remove_document_tab(mut s, place.owner, id, i, j, mut cmds, false)
+            forget_closed(mut s.navigation.workspaces[i], id)
+        }
+        return
+    }
+}
+
+priv fn install_relative_tab(mut s: State, reply: Reply) -> bool {
+    let .Some(tab) = reply.agent_tab else { return false }
+    let .Some(i) = active_workspace_index(s.navigation, reply.agent_workspace) else { return false }
+    if tab.kind != "chat" || tab.id != s.relative.id || tab.folder.is_empty() || tab.temporary { return false }
+    if occupied_tab(s.navigation, tab.id) { return false }
+    s.navigation.workspaces[i].tabs.push(tab.clone())
+    refresh_arriving_chats(mut s, reply.agent_workspace)
+    dismiss_drawer(mut s)
+    select_destination(mut s, reply.agent_workspace, .Some(tab.id.clone()))
+    true
+}
+
+fn drain_relative(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    if s.relative.step != .Pending { return false }
+    if !tick { return true }
+    let .Ok(r) = replies.try_recv() else {
+        cmds.after(std.time.millis(32), .Poll)
+        return true
+    }
+    let ok = r.route == "@relative" && r.ok && r.ticket == s.relative.key && r.agent_id == s.relative.id && relative_current(s)
+    let opened = s.relative.op == .Open
+    if ok {
+        ok = match s.relative.op {
+            .Open => install_relative_tab(mut s, r)
+            .Rename => r.agent_name == std.text.trim(s.relative.input.value)
+            .Archive => r.agent_archived
+            .Menu => false
+        }
+    }
+    if ok && !opened { update_agent_tab(mut s, r, mut cmds) }
+    if !opened || !ok {
+        s.reader.refresh = true
+        s.files_panel.overview.refresh = 0
+    }
+    if ok || s.menu != .ManageAgent {
+        s.relative = RelativePanel {}
+        if s.menu == .ManageAgent { dismiss_relative(mut s, mut cmds) }
+    } else {
+        s.relative.step = .Failed
+        cmds.focus(relative_cancel())
+    }
+    false
+}

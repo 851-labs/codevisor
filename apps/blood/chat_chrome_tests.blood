@@ -24,6 +24,28 @@ priv fn chrome_card() -> ui.Id {
     center_id().child("draft-0").child("card")
 }
 
+test "workspace child agents appear above the glass composer and reserve reading room" {
+    let app = ChromeTest { s: long_chat() }
+    app.s.navigation.connection = "interactive"
+    let .Some(page) = std.mem.replace(mut app.s.reader.reply, .None) else { assert false; return }
+    page.family = .Some(ChatOverview { children: [
+        RelatedChat { id: "agent", title: "Check labels", kind: "agent", available: true }
+    ] })
+    app.s.reader.reply = .Some(move page)
+    app.draw_page()
+    let id = center_id().child("draft-0").child("child-agents")
+    let row = app.bounds(id)
+    let card = app.bounds(chrome_card())
+    let history = history_id("chat")
+    assert row.h == CHILD_PILL_HEIGHT && row.bottom() == card.y
+    assert app.bounds(history.index(23)).bottom() == row.y - 80.0
+    assert chat_viewport(app.s, app.scene, app.bounds(history)).bottom() == row.y
+    app.s.navigation.connection = "read-only"
+    app.draw_page()
+    assert app.scene.rect_of(id) is .None
+    assert app.bounds(chrome_card()) == card
+}
+
 test "Chat glass spans both edges without changing the resting row or composer gap" {
     let app = ChromeTest { s: long_chat() }
     app.draw_page()
