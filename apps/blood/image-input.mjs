@@ -1,5 +1,6 @@
 import { crc32 } from "node:zlib"
 
+export const previewByteLimit = 1024 * 1024
 export const imageByteLimit = 32 * 1024 * 1024
 const imagePixelLimit = 48_000_000
 const sourceEdge = 32768

@@ -124,7 +124,7 @@ fn reload_files(mut p: FilesPanel) {
 }
 
 fn select_section(mut p: FilesPanel, section: Section) {
-    if !p.visible || (p.root.starts_with("@folder:") && !section.on_machine()) { return }
+    if !p.visible { return }
     clear_usage(mut p)
     clear_machine_stats(mut p)
     p.overview = OverviewPanel {}
@@ -218,7 +218,7 @@ fn finish_files(mut p: FilesPanel) {
             receive_overview(mut p.overview, reply)
         } else if reply.route.starts_with("@usage:") {
             receive_usage(mut p.usage, reply)
-        } else if p.section == .Media && (reply.route.starts_with("@media-") || reply.route.starts_with("media:tree:") && reply.waiting) {
+        } else if p.section == .Media && (reply.route.starts_with("@media-") || reply.route == "media:${p.root}" && reply.waiting) {
             receive_media(mut p)
         } else if reply.route.starts_with("@machine-stats:") {
             receive_machine_stats(mut p.stats, reply)

@@ -3,6 +3,7 @@ import {
   MAX_CHUNK_BYTES,
   parseHttpRequestFrame
 } from "../../../packages/cloud-client/src/cloud-proxy.ts"
+import { previewByteLimit } from "../image-input.mjs"
 import { downloadPath } from "../remote-routes.mjs"
 
 const unavailable = () => new Error("Remote attachment unavailable.")
@@ -50,14 +51,18 @@ export async function relayAttachment(
   requireValid(
     method === "GET" && downloadPath(path) && content === undefined && upload === undefined
   )
-  requireValid(Number.isSafeInteger(download) && download >= 0 && download <= maximum)
+  const preview = download === "preview"
+  if (preview) requireValid(/^files\/[a-z0-9_-]{1,128}$/i.test(path))
+  else requireValid(Number.isSafeInteger(download) && download >= 0 && download <= maximum)
   signal.throwIfAborted()
   const channel = opener.open(target, HTTP_CHANNEL_TYPE, {
     method,
-    path: "/v1/" + path,
+    path: "/v1/" + path + (preview ? "?preview=1" : ""),
     headers: { accept: "*/*" }
   })
-  let remaining = download
+  const poster = preview ? new Uint8Array(previewByteLimit) : undefined
+  let previewHead
+  let remaining = preview ? previewByteLimit : download
   let done = false
   let stream
   let timer
@@ -75,7 +80,20 @@ export async function relayAttachment(
     } catch {
       success = false
     }
-    if (success) stream.close()
+    if (success && preview) {
+      try {
+        const size = previewByteLimit - remaining
+        const headers = responseHeaders(previewHead, size)
+        requireValid(
+          size > 0 &&
+            headers.get("content-type") === "image/png" &&
+            !headers.has("content-disposition")
+        )
+        resolve(new Response(poster.subarray(0, size), { headers }))
+      } catch {
+        reject(unavailable())
+      }
+    } else if (success) stream.close()
     else {
       const error = unavailable()
       stream?.error(error)
@@ -96,7 +114,12 @@ export async function relayAttachment(
     if (done) return
     try {
       arm()
-      if (!stream) {
+      if (!stream && !previewHead) {
+        if (preview) {
+          requireValid(value?.kind === "head" && value.status === 200)
+          previewHead = value
+          return
+        }
         const headers = responseHeaders(value, download)
         const body = new ReadableStream(
           {
@@ -116,11 +139,14 @@ export async function relayAttachment(
         requireValid(
           bytes.length > 0 && bytes.length <= MAX_CHUNK_BYTES && bytes.length <= remaining
         )
-        requireValid(stream.desiredSize >= bytes.length)
+        if (preview) poster.set(bytes, previewByteLimit - remaining)
+        else {
+          requireValid(stream.desiredSize >= bytes.length)
+          stream.enqueue(bytes)
+        }
         remaining -= bytes.length
-        stream.enqueue(bytes)
       } else {
-        requireValid(frame?.kind === "end" && remaining === 0)
+        requireValid(frame?.kind === "end" && (preview || remaining === 0))
         finish(true)
       }
     } catch {

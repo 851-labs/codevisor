@@ -9,15 +9,14 @@ import { hasHiddenTag } from "./quote-tags.mjs"
 import { timestamp, validId } from "./records.mjs"
 import { decodeMediaTile } from "./staging.mjs"
 import { videoChannel } from "./video-wire.mjs"
-import { gallerySnapshot, publicRow } from "./workspace-gallery.mjs"
+import { galleryRoot, gallerySnapshot, publicRow } from "./workspace-gallery.mjs"
 
-const first = /^media:(tree:\d{1,4})$/
 const next =
   /^@media-(page|more|tile):([a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12})$/
 const mediaLimit = 2048
 
 export function workspaceMediaRoute(line) {
-  return typeof line === "string" && (first.test(line) || next.test(line))
+  return typeof line === "string" && (!!galleryRoot(line, "media") || next.test(line))
 }
 
 function clean(item) {
@@ -235,7 +234,7 @@ export function workspaceMedia(context, get, download, chatVideo) {
   function open(route) {
     const denied = { route, ok: false }
     try {
-      const root = first.exec(route)?.[1]
+      const root = galleryRoot(route, "media")
       if (root) {
         video.close()
         const owner = context.inspector.owner(root, context.routes)

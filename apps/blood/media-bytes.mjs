@@ -1,8 +1,7 @@
 import { originalBytes } from "./chat-pictures.mjs"
-import { imageByteLimit, rasterType } from "./image-input.mjs"
+import { imageByteLimit, previewByteLimit, rasterType } from "./image-input.mjs"
 import { validId } from "./records.mjs"
 
-const previewByteLimit = 1024 * 1024
 const imageTypes = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"])
 
 export async function mediaBytes({ download, attachment, preview, requireCurrent, deadline }) {
@@ -11,7 +10,7 @@ export async function mediaBytes({ download, attachment, preview, requireCurrent
   const source = { ...attachment }
   if (!eligibleMedia(source, preview)) throw unavailable()
 
-  const response = await download(source.fileId, preview, deadline)
+  const response = await download(source.fileId, preview, deadline, source.sizeBytes)
   let identity = source
   if (preview) identity = previewIdentity(response)
   const bytes = await originalBytes(response, identity, requireCurrent, deadline)

@@ -19,7 +19,7 @@ struct MediaPanel {
 fn media_visible(s: State) -> bool {
     let p = s.files_panel
     if s.bots || s.demonstration || !s.settings.server.connected || !p.visible ||
-        p.section != .Media || !p.root.starts_with("tree:") || shown_section(s) != .Media { return false }
+        p.section != .Media || !current_gallery(s) || shown_section(s) != .Media { return false }
     let .Some(i) = s.workspace else { return false }
     i < s.navigation.workspaces.len() && !s.navigation.workspaces[i].archived && selected_root(s) == p.root
 }

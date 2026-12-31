@@ -170,3 +170,38 @@ test "workspace media releases tiles beyond the scroll window and when the inspe
     retire_thumbnails(mut app.state)
     assert app.state.attachments.thumbnails.is_empty()
 }
+
+test "workspace media follows a connected folder through polling and lightbox dismissal" {
+    let s = media_fixture(false)
+    s.navigation.workspaces[0].relay = MEDIA_MOVIE
+    s.navigation.workspaces[0].home = .Some(Tab { id: "chat", title: "Trails", folder: "@folder:${MEDIA_DESERT}" })
+    sync_files(mut s)
+    show_section(mut s, .Media)
+    let route = "media:@folder:${MEDIA_DESERT}"
+    assert s.files_panel.read.wanted == route && media_visible(s)
+    media_reply(mut s.files_panel, Reply { route, ok: true, waiting: true, media_poll: MEDIA_TASK })
+    assert s.files_panel.media.poll == MEDIA_TASK
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    assert prepare_media(mut app.state, app.scene, 501, true)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let relay = current_relay(app.state).to_owned()
+    pump(mut app.state.files_panel.read, requests, replies, false, mut cmds, relay)
+    assert requests.try_recv() is .Ok(query) && query == "@peer:${MEDIA_MOVIE}:@media-page:${MEDIA_TASK}"
+    let page = Reply { route: "@media-page:${MEDIA_TASK}", ok: true, entries: [media_sunset(MEDIA_SUNRISE, "Sky.png")] }
+    assert replies.try_send(move page) is .Ok
+    pump(mut app.state.files_panel.read, requests, replies, true, mut cmds, relay)
+    finish_files(mut app.state.files_panel)
+    app.scene.invalidate()
+    app.redraw()
+    app.press(preview_tile_id(app.state, MEDIA_SUNRISE))
+    assert showing_picture(app.state) && app.state.lightbox.items[0].key == MEDIA_SUNRISE
+    app.state.navigation.workspaces[0].relay = ""
+    check_picture(mut app.state)
+    assert !media_visible(app.state) && !showing_picture(app.state)
+}

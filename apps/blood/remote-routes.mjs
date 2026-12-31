@@ -35,7 +35,7 @@ function questionPath(path) {
 const reads = [
   /^machine\/stats$/,
   /^workspaces\/[\w-]{1,128}\/(size|exec-tasks)$/,
-  /^workspaces\/[\w-]{1,128}\/links\?limit=60(?:&before=[\w-]{1,2048})?$/,
+  /^workspaces\/[\w-]{1,128}\/(links|media)\?limit=60(?:&before=[\w-]{1,2048})?$/,
   /^sessions\/[\w-]{1,128}\/(context|usage-limits)$/,
   /^harnesses\/[\w-]{1,128}\/accounts$/,
   /^terminals\/[A-Za-z0-9_-]{1,128}\/screen\?format=text$/,

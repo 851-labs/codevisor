@@ -23,6 +23,7 @@ import { subagentViews } from "./subagent-views.mjs"
 import { terminalScreens } from "./terminal-screens.mjs"
 import { TurnProgress } from "./turn-progress.mjs"
 import { workspaceLinks, workspaceLinkRoute } from "./workspace-links.mjs"
+import { workspaceMediaRoute } from "./workspace-media.mjs"
 import { projectNavigation, verifyTab } from "./workspaces.mjs"
 import { worktreeModels } from "./worktree-models.mjs"
 
@@ -164,6 +165,7 @@ async function room(transport, target, storage, assets) {
       await transport.checkMachine()
       return history.picture(expected, locator, routes)
     },
+    gallery: { context: gallery, get },
     download: transport.download
   }) ?? { offer() {} }
   const progress = new TurnProgress((path) => read(path, 256 * 1024, AbortSignal.timeout(2000)))
@@ -226,6 +228,7 @@ async function room(transport, target, storage, assets) {
     if (reviewRoute(route)) return review(route)
     if (inspectorRoute(route)) return overview.poll(route)
     if (workspaceLinkRoute(route)) return links(route)
+    if (workspaceMediaRoute(route)) return pictures.media?.open(route) ?? { route, ok: false }
     if (treeInfo(route))
       return verifiedDetails(route, get, async () => {
         const listing = await get("navigation")

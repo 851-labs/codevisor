@@ -26,7 +26,7 @@ test "remote tree shares the selected machine with its inspector and opens tempo
     let s = tree_peer()
     assert s.files_panel.root == TREE_BOX && shown_section(s) == .Files
     assert Section.Files.available(s) && Section.Links.available(s) && Section.Info.available(s)
-    assert Section.Machine.available(s) && Section.Harness.available(s) && !Section.Media.available(s)
+    assert Section.Machine.available(s) && Section.Harness.available(s) && Section.Media.available(s)
     assert s.files_panel.read.wanted == TREE_BOX
     s.files_panel.read.reply = .Some(Reply { route: TREE_BOX, ok: true, entries: [remote_doc()] })
     finish_files(mut s.files_panel)
@@ -55,7 +55,7 @@ test "remote tree restores local inspector state without dispatching local actio
     show_section(mut s, .Links)
     assert s.files_panel.section == .Links && s.files_panel.read.wanted == "links:${TREE_BOX}"
     show_section(mut s, .Media)
-    assert s.files_panel.section == .Links
+    assert s.files_panel.section == .Media && s.files_panel.read.wanted == "media:${TREE_BOX}"
     s.navigation.workspaces[0].relay = ""
     s.navigation.workspaces[0].home = .Some(Tab { id: "local", title: "Local", folder: "tree:1" })
     sync_files(mut s)
