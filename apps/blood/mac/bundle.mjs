@@ -16,7 +16,8 @@ async function link(repo, outfile) {
   const result = await build({
     absWorkingDir: repo,
     inject: [join(target, "loopback.mjs"), join(target, "terminal-socket.mjs")],
-    alias: { ws: socket },
+    conditions: ["@codevisor/source"],
+    alias: { ws: socket, "@codevisor/api": join(target, "relay-api.mjs") },
     define: { "process.env.WS_NO_BUFFER_UTIL": "true", "process.env.WS_NO_UTF_8_VALIDATE": "true" },
     banner: { js: "const require = process.getBuiltinModule;" },
     entryPoints: [join(target, "helper.mjs")],
@@ -55,7 +56,13 @@ export async function bundleReader({ runtime, repo, scratch, output }) {
   mkdirSync(scratch)
   const main = join(scratch, "reader.mjs")
   const modules = await link(repo, main)
-  const notices = standaloneNotices({ repo, license: runtime.license, modules, terminal: true })
+  const notices = standaloneNotices({
+    repo,
+    license: runtime.license,
+    modules,
+    terminal: true,
+    relay: true
+  })
   const { crew, ...art } = await buildArtwork(repo)
   const assets = { icons: join(scratch, "icons.json"), crew: join(scratch, "crew.rgba") }
   writeFileSync(assets.icons, JSON.stringify(art))

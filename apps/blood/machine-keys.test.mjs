@@ -8,7 +8,7 @@ import { settingsService } from "./settings-service.mjs"
 
 const secret = /account-id|peer-id|local-id|server-home|server-office|private-value/
 const key = (n) => Buffer.alloc(32, n).toString("base64url")
-function fixture() {
+function fixture(options = {}) {
   const info = { id: "server-home", cloudDeviceId: "local-id", machineId: "machine", kind: "local" }
   const home = {
     name: "Laptop",
@@ -37,6 +37,7 @@ function fixture() {
     }))
   }
   const api = {
+    ...options,
     info,
     storage(name) {
       assert.equal(name, "machine-keys")
@@ -230,4 +231,128 @@ test("read-only connections, offline local accounts and the local machine never 
   const f = fixture()
   const local = (await machinesPanel(f.api)).groups[0].rows[0]
   assert.ok(!(await action(local, "Details").run()).actions.some((a) => a.title === "Machine Key…"))
+})
+
+function checkFixture(hook = () => {}) {
+  const calls = []
+  const controller = new AbortController()
+  const f = fixture({
+    signal: controller.signal,
+    connect({ target, signal }) {
+      assert.equal(signal, controller.signal)
+      assert.deepEqual(target.serverId, f.peer.serverId)
+      calls.push("open")
+      return {
+        async get(path) {
+          calls.push(path)
+          const server = {
+            kind: "local",
+            machineId: "remote",
+            cloudDeviceId: f.peer.deviceId,
+            id: f.peer.serverId,
+            platform: "linux",
+            version: "1.4.2-alpha.19",
+            name: "private-value"
+          }
+          hook({ f, server, controller })
+          return server
+        },
+        close() {
+          calls.push("close")
+        }
+      }
+    }
+  })
+  return { ...f, calls, controller }
+}
+
+test("checking a connected machine is explicit, closes the connection and projects safe fields only", async () => {
+  const f = checkFixture()
+  const page = await trust(f)
+  assert.deepEqual(f.calls, [])
+  const input = click(page, action(page, "Check Connection").id)
+  const result = await load(f.service, input)
+  assert.deepEqual(f.calls, ["open", "info", "close"])
+  assert.equal(f.state.saved, 1)
+  assert.deepEqual(
+    result.groups[1].rows.map((r) => r.value),
+    ["Verified", "Linux", "1.4.2-alpha.19"]
+  )
+  assert.doesNotMatch(JSON.stringify(result), secret)
+  assert.deepEqual(f.service(line(input)), rejected)
+  assert.equal(f.calls.length, 3)
+})
+
+test("checking is hidden while offline and while a replacement key awaits confirmation", async () => {
+  const f = checkFixture()
+  await trust(f)
+  f.peer.online = f.state.local[1].online = false
+  assert.equal(action(await review(f), "Check Connection"), undefined)
+  f.peer.online = f.state.local[1].online = true
+  f.peer.publicKey = key(7)
+  assert.equal(action(await review(f), "Check Connection"), undefined)
+  assert.deepEqual(f.calls, [])
+})
+
+test("a stale key or roster never opens a socket", async () => {
+  for (const change of [
+    (f) => {
+      f.state.local.pop()
+    },
+    (f) => {
+      f.peer.publicKey = key(5)
+    },
+    (f) => {
+      f.state.account.userId = "other"
+    },
+    (f) => f.controller.abort()
+  ]) {
+    const f = checkFixture()
+    const page = await trust(f)
+    change(f)
+    const checked = await load(f.service, click(page, action(page, "Check Connection").id))
+    assert.deepEqual(checked.groups, [])
+    assert.deepEqual(f.calls, [])
+  }
+})
+
+test("a server or account switch during the check cannot surface an old success", async () => {
+  for (const hook of [
+    ({ server }) => {
+      server.cloudDeviceId = "foreign"
+    },
+    ({ server }) => {
+      server.id = "different"
+    },
+    ({ server }) => {
+      server.machineId = "machine"
+    },
+    ({ server }) => {
+      delete server.machineId
+    },
+    ({ server }) => {
+      server.kind = "invalid"
+    },
+    ({ f }) => {
+      f.peer.publicKey = key(4)
+    },
+    ({ f }) => {
+      f.state.local.pop()
+    },
+    ({ f }) => {
+      f.state.account.userId = "new-account"
+    },
+    ({ controller }) => controller.abort(),
+    () => {
+      throw new Error("private-value")
+    }
+  ]) {
+    const f = checkFixture(hook)
+    const page = await trust(f)
+    const checked = await load(f.service, click(page, action(page, "Check Connection").id))
+    assert.deepEqual(checked.groups, [])
+    assert.deepEqual(f.calls, ["open", "info", "close"])
+    assert.doesNotMatch(JSON.stringify(checked), secret)
+    assert.ok(action(checked, "Try Again"))
+  }
 })

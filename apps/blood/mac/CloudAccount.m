@@ -338,6 +338,21 @@ static NSDictionary *EmailBody(NSString *operation, NSDictionary *fields) {
     return [self session:record newToken:nil email:nil];
 }
 
+- (NSDictionary *)relay:(NSDictionary *)record fields:(NSDictionary *)fields {
+    NSString *user = record[@"userId"];
+    NSString *token = record[@"token"];
+    if (fields.count != 1 || !TrimmedText(user, 256) || ![user isEqual:fields[@"userId"]] ||
+        !SessionToken(token) || [user containsString:token] || ![self verifiedSession:record]) return Failure();
+    BloodCloudReply *reply = [self send:@"relayTicket" body:nil token:token];
+    if (reply.status != 200 || ![reply.payload isKindOfClass:NSDictionary.class] || ![self unchanged:record])
+        return Failure();
+    NSString *ticket = reply.payload[@"ticket"];
+    NSString *expiry = reply.payload[@"expiresAt"];
+    if (!SessionToken(ticket) || [ticket containsString:token] || !TrimmedText(expiry, 32) ||
+        [expiry containsString:token]) return Failure();
+    return @{@"userId": user, @"ticket": ticket, @"expiresAt": expiry};
+}
+
 - (NSDictionary *)devices:(NSDictionary *)record keys:(BOOL)keys {
     if (!record) return @{@"userId": NSNull.null, @"machines": @[]};
     if (!SessionToken(record[@"token"]) || (keys && ![self verifiedSession:record])) return Failure();
@@ -440,6 +455,7 @@ static NSDictionary *EmailBody(NSString *operation, NSDictionary *fields) {
         if (error) return @{@"reason": @"storageFailed"};
         if ([operation isEqual:@"sandboxConsent"] || [operation isEqual:@"enableSandboxes"])
             return [self sandboxConsent:operation fields:fields record:record];
+        if ([operation isEqual:@"relayTicket"]) return [self relay:record fields:fields];
         if ([operation isEqual:@"machines"] || [operation isEqual:@"machineKeys"])
             return fields.count ? Failure() : [self devices:record keys:[operation isEqual:@"machineKeys"]];
         if ([operation isEqual:@"updateMachine"]) return [self updateDevice:fields record:record];

@@ -68,6 +68,14 @@ function preferences(storage) {
   return { profile, save }
 }
 
+export function confirmedMachine(target) {
+  requireMatch(identifier(target?.userId) && validId(target.deviceId) && validId(target.serverId))
+  requireMatch(target.online === true && target.id === target.serverId)
+  requireMatch(
+    target.saved === target.fingerprint && target.fingerprint === fingerprint(target.publicKey)
+  )
+}
+
 export function machineKeys({ info, cloud, storage }) {
   const server = { id: info.id, cloudDeviceId: info.cloudDeviceId, machineId: info.machineId }
   function verify() {
@@ -111,7 +119,7 @@ export function machineKeys({ info, cloud, storage }) {
   }
 
   async function connected(target) {
-    requireMatch(target.online && target.serverId && target.saved === target.fingerprint)
+    confirmedMachine(target)
     const current = await inspect(target.id)
     requireMatch(isDeepStrictEqual(current, target))
     return current

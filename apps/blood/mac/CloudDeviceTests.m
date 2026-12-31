@@ -96,11 +96,34 @@ static void CheckKeys(void) {
     }
 }
 
+static void CheckRelayTicket(void) {
+    NSDictionary *fields = @{@"userId": @"person-1"};
+    NSDictionary *invalid = @{@"ok": @NO};
+    NSString *expiry = @"2026-11-11T10:00:00.000Z";
+    NSDictionary *issued = @{@"ticket": @"example-ticket", @"expiresAt": expiry, @"hint": @"private-data"};
+    Exchange *ok = Expect(@"relayTicket", nil, HeaderToken, 200, issued);
+    TestIdentity *identity = SignedIn();
+    Check(identity, @"relayTicket", fields, @[Session(HeaderToken), ok],
+          @{@"userId":@"person-1", @"ticket":@"example-ticket", @"expiresAt":expiry});
+    Check(identity, @"relayTicket", @{}, @[], invalid);
+    Check(identity, @"relayTicket", @{@"userId":@"person-2"}, @[], invalid);
+    Check([TestIdentity new], @"relayTicket", fields, @[], invalid);
+    Check(identity, @"relayTicket", fields, @[Expect(@"session", nil, HeaderToken, 401, @{})], invalid);
+    CheckReplaced(SignedIn(), @"relayTicket", fields, @[Session(HeaderToken), ok], OtherAccount());
+    for (id value in @[HeaderToken, @"", NSNull.null, @"not\na header", @1]) {
+        NSDictionary *bad = @{@"ticket":value, @"expiresAt":expiry};
+        Check(identity, @"relayTicket", fields,
+              @[Session(HeaderToken), Expect(@"relayTicket", nil, HeaderToken, 200, bad)], invalid);
+    }
+    assert(!identity.clears && !identity.saves);
+}
+
 int main(void) {
     @autoreleasepool {
         CheckMachines();
         CheckUpdates();
         CheckKeys();
+        CheckRelayTicket();
     }
     return 0;
 }

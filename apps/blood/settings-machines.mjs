@@ -17,7 +17,17 @@ const platforms = new Map([
   ["freebsd", "FreeBSD"]
 ])
 
-export async function machinesPanel({ get, write, info, refresh, cloud, network, storage }) {
+export async function machinesPanel({
+  get,
+  write,
+  info,
+  refresh,
+  cloud,
+  network,
+  storage,
+  connect,
+  signal
+}) {
   const server = { id: info?.id, machineId: info?.machineId, cloudDeviceId: info?.cloudDeviceId }
   const interactive = typeof write === "function"
   const canEdit = interactive && typeof cloud === "function" && validId(server.cloudDeviceId)
@@ -93,7 +103,18 @@ export async function machinesPanel({ get, write, info, refresh, cloud, network,
         if (storage && !machine.isCurrent && machine.label)
           page.actions.push({
             title: "Machine Key…",
-            run: () => machineKeyPage({ machine, info, storage, cloud, verifyLocal, back: details })
+            run: () =>
+              machineKeyPage({
+                machine,
+                info,
+                storage,
+                cloud,
+                verifyLocal,
+                back: details,
+                connect,
+                signal,
+                platforms
+              })
           })
       }
       return page
