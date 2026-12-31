@@ -64,10 +64,10 @@ fn TabPage.filter(mut page: TabPage, move text: str) {
     }
 }
 
-fn TabPage.refreshed(page: TabPage, w: Workspace, companion: str, browser: bool = false, changes: bool = false, plans: Vec<SplitTab> = []) -> TabPage {
+fn TabPage.refreshed(page: TabPage, w: Workspace, companion: str, browser: bool = false, changes: bool = false, plans: Vec<SplitTab> = [], surfaces: SurfaceChoices = SurfaceChoices {}) -> TabPage {
     let next = TabPage { folder: page.folder.clone(), stage: page.stage, version: page.version }
     if page.stage == .Options {
-        next.choices = tab_options(w, page.folder, companion, browser, changes, plans)
+        next.choices = tab_options(w, page.folder, companion, browser, changes, plans, surfaces)
     } else {
         next.choices = tab_targets(w, page.stage, page.folder, companion, plans)
     }
@@ -129,31 +129,31 @@ fn TabPage.step(mut page: TabPage, next: bool) {
     page.reveal = true
 }
 
-fn new_tab_page(w: Workspace, folder: str, companion: str, browser: bool = false, changes: bool = false, plans: Vec<SplitTab> = []) -> TabPage {
+fn new_tab_page(w: Workspace, folder: str, companion: str, browser: bool = false, changes: bool = false, plans: Vec<SplitTab> = [], surfaces: SurfaceChoices = SurfaceChoices {}) -> TabPage {
     let page = TabPage { folder: folder.clone() }
     if w.archived { return move page }
-    page.choices = tab_options(w, folder, companion, browser, changes, plans)
+    page.choices = tab_options(w, folder, companion, browser, changes, plans, surfaces)
     page.filter("")
     move page
 }
 
-priv fn tab_options(w: Workspace, folder: str, companion: str, browser: bool, changes: bool, plans: Vec<SplitTab>) -> Vec<TabOption> {
+priv fn tab_options(w: Workspace, folder: str, companion: str, browser: bool, changes: bool, plans: Vec<SplitTab>, surfaces: SurfaceChoices) -> Vec<TabOption> {
     let rows = Vec.new<TabOption>()
     if side_available(w, folder) {
         rows.push(TabOption { stage: .Side, title: "Side Chat", glyph: "text.bubble", alias: "New Chat" })
     }
     let chats = !tab_targets(w, .Chats, folder, companion, plans).is_empty()
     rows.push(TabOption { stage: .Chats, title: "Open Chat", glyph: "text.bubble", alias: "Chat", available: chats })
-    if browser && companion.is_empty() {
+    if browser && (companion.is_empty() || surfaces.browser) {
         rows.push(TabOption { stage: .PrivateBrowser, title: "New Private Browser", glyph: "globe", alias: "New Browser" })
     }
-    if !tab_targets(w, .Browser, folder, companion).is_empty() {
+    if (companion.is_empty() || surfaces.browser) && !tab_targets(w, .Browser, folder, companion, plans).is_empty() {
         rows.push(TabOption { stage: .Browser, title: "Browser", glyph: "globe" })
     }
-    if w.new_terminal && companion.is_empty() {
+    if w.new_terminal && (companion.is_empty() || surfaces.terminal) {
         rows.push(TabOption { stage: .NewTerminal, title: "New Terminal…", glyph: "terminal", alias: "Shell" })
     }
-    if !tab_targets(w, .Terminal, folder, companion).is_empty() {
+    if (companion.is_empty() || surfaces.terminal) && !tab_targets(w, .Terminal, folder, companion, plans).is_empty() {
         rows.push(TabOption { stage: .Terminal, title: "Terminal", glyph: "terminal" })
     }
     if !folder.is_empty() {
@@ -199,7 +199,11 @@ priv fn seated_tab(w: Workspace, plans: Vec<SplitTab>, id: str) -> bool {
 
 fn saved_tab_choice(tab: Tab, folder: str, companion: str) -> bool {
     if !saved_kind(tab.kind) || tab.id.is_empty() || tab.id.starts_with("archive:") || tab.unsupported || tab.temporary { return false }
-    companion.is_empty() || (tab.kind == "chat" && tab.id != companion && tab.folder == folder)
+    if companion.is_empty() { return true }
+    if tab.id == companion { return false }
+    if tab.kind == "chat" { return tab.folder == folder }
+    if !surface_tab(tab) || (!tab.folder.is_empty() && tab.folder != folder) { return false }
+    if tab.kind == "browser" { !tab.browser_disabled } else { tab.terminal_access }
 }
 
 priv fn open_tab_route(w: Workspace, route: str) -> bool {
@@ -215,7 +219,7 @@ priv fn sidebar_tab_origin(s: State, w: Workspace) -> bool {
     if s.tab is .Some(j) {
         let tab = w.tabs[j]
         if tab.unsupported || tab.id.is_empty() { return false }
-        if tab.kind == "browser" || tab.kind == "terminal" || tab.kind == "plugin" { return s.reader.wanted.is_empty() }
+        if tab.kind == "plugin" { return s.reader.wanted.is_empty() }
         return tab.id == s.reader.wanted
     }
     if w.home is .Some(home) { return !home.unsupported && home.id == s.reader.wanted }
@@ -280,7 +284,7 @@ fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cm
                 s.reader.superseded = s.reader.pending
             } else if page.stage != .Options {
                 let version = page.version + 1
-                page = new_tab_page(w, page.folder, peer, can_start_browser(s), can_offer_changes(s), s.layouts)
+                page = new_tab_page(w, page.folder, peer, can_start_browser(s), can_offer_changes(s), s.layouts, split_surfaces(s))
                 page.version = version
                 s.reader.superseded = s.reader.pending
             }

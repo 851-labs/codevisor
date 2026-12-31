@@ -85,6 +85,7 @@ const terminalSources = [
   "terminal_ghostty.m",
   "terminal_keyboard.m",
   "terminal_surface.m",
+  "terminal_drop.m",
   "terminal_host.m"
 ]
 const terminalFiles = new Set([...terminalSources, "terminal_surface.h"])

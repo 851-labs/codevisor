@@ -91,7 +91,7 @@ test "browser pane can start with no saved site through Command T and Return" {
     assert app.state.navigation.workspaces[0].tabs.len() == 1
     let tab = app.state.navigation.workspaces[0].tabs[0]
     assert tab.kind == "browser" && tab.id.starts_with("browser:private:") && tab.detail.is_empty()
-    assert app.state.reader.wanted.is_empty() && app.state.active_draft is .None
+    assert app.state.reader.wanted == tab.id && app.state.reader.target().is_empty() && app.state.active_draft is .None
 }
 
 test "browser pane creation stays local and rechecks capability after the picker opens" {

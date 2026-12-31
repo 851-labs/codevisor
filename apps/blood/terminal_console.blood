@@ -41,12 +41,15 @@ struct ConsolePane {
     sent_focus: bool = false
     link_failure: Option<u64> = .None
     sending: bool = false
+    launch: bool = false
+    restart_requested: bool = false
     discarding: bool = false
     due: u64 = 0
 }
 
 fn console_wanted(s: State) -> bool {
-    s.console.enabled && !s.terminal.open && s.reader.wanted.is_empty() && !terminal_id(s).is_empty()
+    let route = terminal_id(s)
+    s.console.enabled && !s.terminal.open && !route.is_empty() && (s.reader.wanted.is_empty() || s.reader.wanted == route)
 }
 
 fn console_current(s: State) -> bool {
@@ -57,9 +60,19 @@ fn ConsolePane.restart(mut p: ConsolePane) {
     p = ConsolePane { enabled: p.enabled, visit: p.visit, attached: p.attached }
 }
 
+fn ConsolePane.uncertain(p: ConsolePane) -> bool {
+    p.status == "unconfirmed" || p.status == "unknown"
+}
+
+fn can_launch_shell(p: ConsolePane) -> bool {
+    !p.discarding && !p.launch && (p.status == "exited" || p.status == "failed")
+}
+
 fn ConsolePane.fail(mut p: ConsolePane) -> bool {
     if p.status == "ready" { p.discarding = true }
-    p.status = if p.sending { "unconfirmed" } else { "failed" }
+    p.status = if p.status == "restarting" || p.status == "launching" { "unknown" } else if p.sending { "unconfirmed" } else { "failed" }
+    p.restart_requested = false
+    p.launch = false
     p.sending = false
     p.data = ""
     true
@@ -76,23 +89,40 @@ fn console_view(s: State, mut v: ui.View<Msg>) {
                     let message = if status == "exited" { "Session ended" } else { "Couldn’t open this link in your browser." }
                     label(mut v, "ended", message, 13.0, ui.FACE_REGULAR, s.colors.secondary)
                     announce_change(mut v)
+                    if can_launch_shell(s.console) {
+                        v.space()
+                        terminal_button(s, "start", "Start Terminal", 126.0, .Launch { visit: s.console.visit }, mut v)
+                    }
                 }
             }
             return
         }
         v.col("status", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+            if status == "restarting" || status == "launching" {
+                let text = if status == "restarting" { "Restarting terminal…" } else { "Starting terminal…" }
+                label(mut v, "progress", text, 13.0, ui.FACE_REGULAR, s.colors.secondary)
+                announce_change(mut v)
+                return
+            }
             if !current || status == "opening" || status == "closing" {
                 let limit = !current && s.consoles.full() && parked_console(s) is .None
                 let note = if limit { "Close another terminal tab to connect." } else { "Connecting to terminal…" }
                 label(mut v, "waiting", note, 13.0, ui.FACE_REGULAR, s.colors.secondary)
                 return
             }
-            let failed = if status == "unconfirmed" { "Input couldn’t be confirmed" } else { "Terminal disconnected" }
+            let failed = if status == "unknown" { "Shell start couldn’t be confirmed" }
+                else if status == "unconfirmed" { "Input couldn’t be confirmed" } else { "Terminal disconnected" }
             label(mut v, "error", failed, 14.0, ui.FACE_SEMIBOLD, s.colors.label)
             if status == "unconfirmed" {
                 label(mut v, "check", "Check the output before typing again.", 12.0, ui.FACE_REGULAR, s.colors.secondary)
             }
+            if status == "unknown" {
+                label(mut v, "check", "Reconnect to check this tab before starting another shell.", 12.0, ui.FACE_REGULAR, s.colors.secondary)
+            }
             terminal_button(s, "reconnect", "Reconnect", 106.0, .Reconnect, mut v)
+            if can_launch_shell(s.console) {
+                terminal_button(s, "start", "Start Terminal", 126.0, .Launch { visit: s.console.visit }, mut v)
+            }
             terminal_entry(s, mut v)
         }
     }
@@ -101,6 +131,7 @@ fn console_view(s: State, mut v: ui.View<Msg>) {
 fn sync_console(mut s: State, window: ui.Window, scene: ui.Scene<Msg>) -> bool needs { HtmlHost, ui.WindowHost } {
     if !s.console.enabled { return false }
     let host = window.host_handle()
+    sync_console_peers(s, host, scene, window.ui_scale())
     if s.console.status != "ready" && s.console.status != "exited" {
         s.console.drop(host)
         return false
@@ -144,7 +175,7 @@ fn sync_console(mut s: State, window: ui.Window, scene: ui.Scene<Msg>) -> bool n
 fn ConsolePane.accept(mut p: ConsolePane, move reply: Reply, now: u64) -> bool {
     if p.status == "closing" { p.restart(); return true }
     if p.discarding { return false }
-    if p.status != "opening" && p.status != "ready" { return false }
+    if p.status != "opening" && p.status != "ready" && p.status != "launching" && p.status != "restarting" { return false }
     if reply.route != CONSOLE_ROUTE || !reply.ok {
         let changed = p.fail()
         p.discarding = false
@@ -152,8 +183,13 @@ fn ConsolePane.accept(mut p: ConsolePane, move reply: Reply, now: u64) -> bool {
     }
     let .Some(frame) = move reply.console else { return p.fail() }
     if frame.visit != p.visit || frame.serial != p.serial || frame.key.is_empty() || frame.key.len() > 64 ||
-        (!p.key.is_empty() && p.key != frame.key) || frame.data.len() > 262144 ||
-        (frame.status != "ready" && frame.status != "exited") { return p.fail() }
+        (!p.key.is_empty() && p.key != frame.key) || frame.data.len() > 262144 { return p.fail() }
+    if p.status == "restarting" {
+        if frame.status != "restarted" || !frame.data.is_empty() || frame.more { return p.fail() }
+        p.restart()
+        return true
+    }
+    if frame.status != "ready" && frame.status != "exited" { return p.fail() }
     let changed = p.status != frame.status
     p.key = move frame.key
     p.status = move frame.status
@@ -173,6 +209,8 @@ fn ConsolePane.issue(mut p: ConsolePane, requests: std.sync.Channel<str>, action
     p.serial = serial
     p.sent_focus = focused
     if action == "close" { p.status = "closing" }
+    if action == "launch" { p.status = "launching" }
+    if action == "restart" { p.status = "restarting" }
     true
 }
 
@@ -180,11 +218,15 @@ fn console_dispatch(mut s: State, requests: std.sync.Channel<str>, action: str, 
     if !s.console.issue(requests, action, focused, move input) { return s.console.fail() }
     s.consoles.yield_to_front = false
     s.terminal.pending = CONSOLE_ROUTE
-    false
+    action == "restart" || action == "launch"
 }
 
 fn console_step(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, now: u64, visible: bool,
-    host: u64, mut out: [u8]) -> bool needs { HtmlHost, ui.desktop.Host } {
+    host: u64, mut out: [u8], covered: bool = false) -> bool needs { HtmlHost, ui.desktop.Host } {
+    if (s.console.launch || s.console.restart_requested) && (!visible || !console_current(s) || !html_preview_interactive(s)) {
+        s.console.restart_requested = false
+        if std.mem.replace(mut s.console.launch, false) { return true }
+    }
     if s.terminal.pending == CONSOLE_ROUTE {
         let .Ok(reply) = replies.try_recv() else { return false }
         s.terminal.pending = ""
@@ -195,7 +237,7 @@ fn console_step(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
         return s.console.accept(move reply, now)
     }
     if !s.terminal.pending.is_empty() { return terminal_frame(mut s, requests, replies, now, visible) }
-    let suspended = s.consoles.suspended(now, visible)
+    let suspended = s.consoles.suspended(now, visible || covered)
     if retire_consoles(mut s, requests, host) { return false }
     if suspended && s.console.status == "ready" {
         if !can_background_read(s) { return false }
@@ -219,9 +261,9 @@ fn console_step(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
             }
             if s.console.discarding { return true }
             s.console.restart()
-        }
+        } else if s.split is .Some { return true }
     }
-    if !visible {
+    if !visible && !covered {
         if s.console.status == "ready" && s.console.sent_focus && can_background_read(s) {
             return console_dispatch(mut s, requests, "poll", false, "")
         }
@@ -239,8 +281,9 @@ fn console_step(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
         return false
     }
     if !can_background_read(s) { return false }
-    if s.console.tab.is_empty() {
-        if resume_console(mut s) { return true }
+    let launch = std.mem.replace(mut s.console.launch, false) && can_launch_shell(s.console)
+    if s.console.tab.is_empty() || launch {
+        if !launch && resume_console(mut s) { return true }
         if !html_preview_interactive(s) {
             let _ = poll_console(mut s, requests, now)
             return false
@@ -254,11 +297,13 @@ fn console_step(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
             return false
         }
         s.console.drop(host)
+        s.console.restart()
         s.console.tab = terminal_id(s).to_owned()
         s.console.owner = .Some(move owner)
         s.console.generation = s.generation
         s.consoles.serial += 1
         s.console.visit = s.consoles.serial
+        if launch { return console_dispatch(mut s, requests, "launch", true, "") }
         s.console.status = "opening"
         return console_dispatch(mut s, requests, "open", false, "")
     }
@@ -267,9 +312,17 @@ fn console_step(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
         return false
     }
     if !s.consoles.yield_to_front && now >= CONSOLE_FAIR_MS && poll_console(mut s, requests, now - CONSOLE_FAIR_MS) { return false }
-    let focused = s.console.focused && html_preview_interactive(s)
-    let code = if focused { HtmlHost.console_take(host, s.console.visit, mut out) } else { 0u64 }
+    let focused = visible && s.console.focused && html_preview_interactive(s)
+    if !focused { s.console.restart_requested = false }
+    let code = if focused && !s.console.restart_requested { HtmlHost.console_take(host, s.console.visit, mut out) } else { 0u64 }
     let count = code & 4294967295u64
+    if (code >> 32) == 5 || s.console.restart_requested {
+        return request_console_restart(mut s, requests, focused, count)
+    }
+    if (code >> 32) == 4 {
+        if !focused || count != 0 { return false }
+        return console_dispatch(mut s, requests, "clear", true, "")
+    }
     if (code >> 32) == 3 {
         if count == 0 || count > out.len() || count > 8192 { return false }
         let link = std.bytes.to_str(out[0..count]) ?? ""
@@ -289,11 +342,23 @@ fn console_step(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
     console_dispatch(mut s, requests, action, focused, move input)
 }
 
+fn request_console_restart(mut s: State, requests: std.sync.Channel<str>, focused: bool, count: u64) -> bool {
+    s.console.restart_requested = false
+    if !focused || count != 0 || !s.console.focused || !s.console.attached || !console_current(s) ||
+        !html_preview_interactive(s) || !s.terminal.pending.is_empty() || s.console.status != "ready" || s.console.discarding { return false }
+    if !s.console.sent_focus {
+        s.console.restart_requested = true
+        return console_dispatch(mut s, requests, "poll", true, "")
+    }
+    console_dispatch(mut s, requests, "restart", true, "")
+}
+
 fn terminal_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>,
     host: u64, now: u64, mut out: [u8]) -> bool needs { HtmlHost, SystemAppearance, ui.desktop.Host } {
     if s.terminal.pending.is_empty() && s.console.tab.is_empty() && s.consoles.parked.is_empty() && !s.terminal.open && !console_wanted(s) { return false }
     let visible = SystemAppearance.visible(host) != 0
-    let changed = console_step(mut s, requests, replies, now, visible, host, mut out)
+    let covered = !visible && SystemAppearance.can_present(host) != 0
+    let changed = console_step(mut s, requests, replies, now, visible, host, mut out, covered)
     if s.console.link_failure is .Some(start) && now >= start && now - start >= 3000 {
         s.console.link_failure = .None
         return true

@@ -78,6 +78,7 @@ namespace codevisor
     server: Option<ServerPreferences> = .None
     project_rows: Option<Vec<ProjectInfo>> = .None
     clone_folder: str = ""
+    storage: Option<StorageSummary> = .None
     preferences: Option<GeneralPreferences> = .None
     key: str = ""
     draft_text: str = ""

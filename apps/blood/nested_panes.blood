@@ -17,7 +17,7 @@ fn PaneNode.holds(node: PaneNode, route: str) -> bool {
 fn PaneNode.resolves_in(node: PaneNode, w: Workspace, folder: str) -> bool {
     if !node.route.is_empty() {
         let .Some(stop) = split_index(w, node.route) else { return false }
-        if stop.tab is .Some(j) { return w.tabs[j].folder == folder }
+        if stop.tab is .Some(j) { return placement_folder(w, w.tabs[j]) == folder }
         return w.home is .Some(home) && home.folder == folder
     }
     if node.children.len() < 2 || node.shares.len() != node.children.len() { return false }
@@ -32,7 +32,7 @@ fn pane_reader(s: State, w: Workspace, folder: str, active: str, route: str) -> 
         if tab.id == route { break tab.raster }
     } else { false }
     let blank: Option<TabPage> = if route.starts_with("new-tab:") {
-        .Some(new_tab_page(w, folder, active, false, can_offer_changes(s), s.layouts))
+        .Some(new_tab_page(w, folder, active, can_start_browser(s), can_offer_changes(s), s.layouts, split_surfaces(s)))
     } else { .None }
     Reader { wanted: route.clone(), blank, raster }
 }

@@ -13,6 +13,27 @@ priv fn new_terminal_picker() -> State {
     move s
 }
 
+test "surface split creates a reviewed terminal once and retains the chat when the shell is selected" {
+    let s = picker_workspace()
+    s.console.enabled = true
+    s.settings.server.connected = true
+    s.navigation.connection = "interactive"
+    s.navigation.workspaces[0].new_terminal = true
+    assert add_new_tab(mut s, .Below)
+    refresh_tab_choices(mut s)
+    pick_visible(mut s, "New Terminal…")
+    terminal_tab_reply(mut s, review_terminal_reply())
+    start_terminal_test(mut s)
+    terminal_tab_reply(mut s, started_terminal_reply())
+    assert finish_terminal_start(mut s) && !finish_terminal_start(mut s)
+    assert !s.terminal.open && console_wanted(s)
+    assert s.reader.wanted == "terminal:${NEW_SHELL}" && s.reader.target().is_empty()
+    assert s.split is .Some(pair) && pair.peer.wanted == "home" && pair.axis == .Down
+    assert s.layouts.len() == 1 && s.layouts[0].contains("terminal:${NEW_SHELL}")
+    assert focus_other(mut s, false)
+    assert s.reader.wanted == "home" && s.drafts[0].field.value() == "Unsent draft"
+}
+
 priv fn review_terminal_reply() -> Reply {
     Reply { route: "@terminal-plan:workspace", ok: true, ticket: NEW_SHELL, name: "/Code/Aurora" }
 }
@@ -48,7 +69,7 @@ test "new terminal needs a reviewed folder and the current ticket" {
     assert s.reader.blank is .Some(ready) && ready.terminal.starting && ready.loading == "@terminal-create:${NEW_SHELL}"
     terminal_tab_reply(mut s, started_terminal_reply())
     assert finish_terminal_start(mut s)
-    assert s.terminal.open && !choosing_tab(s) && s.reader.wanted.is_empty()
+    assert s.terminal.open && !choosing_tab(s) && s.reader.wanted == "terminal:${NEW_SHELL}" && s.reader.target().is_empty()
     assert s.navigation.workspaces[0].tabs.len() == 5
     assert s.navigation.workspaces[0].tabs[4].id == "terminal:${NEW_SHELL}"
     assert s.drafts[0].field.value() == "Unsent draft" && !finish_terminal_start(mut s)

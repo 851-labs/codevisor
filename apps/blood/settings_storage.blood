@@ -1,0 +1,52 @@
+namespace codevisor
+
+@derive(std.Json) struct StorageSummary {
+    name: str
+    folder: str
+    detail: str
+    failure: str = ""
+    moving: bool = false
+}
+
+fn valid_storage_summary(disk: StorageSummary) -> bool {
+    !disk.name.is_empty() && disk.name.len() <= 256 && disk.folder.starts_with("/") &&
+        disk.folder.len() <= 4096 && !disk.detail.is_empty() && disk.detail.len() <= 256 &&
+        disk.failure.len() <= 1024
+}
+
+fn watch_storage(mut s: State, now: u64, visible: bool) {
+    let due = s.settings.server.flow.watch.due
+    if due == 0 {
+        s.settings.server.flow.watch.due = now + 2000
+        return
+    }
+    if !visible || now < due || !background_available(s) { return }
+    s.settings.server.flow.watch.due = 0
+    s.settings.server.queued = true
+    s.settings.server.dispatch = true
+}
+
+fn workspace_storage(s: State, disk: StorageSummary, width: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let card = project_card(c, mut v)
+    let editable = s.navigation.settings_write && !browsing(s)
+    let loading = s.settings.server.pending || s.settings.server.queued
+    v.col("storage", ui.Box { gap: 9.0 }) { mut v =>
+        form_title(c, "Storage", mut v)
+        v.col("card", card) { mut v =>
+            v.col("disk", ui.Box { gap: 5.0, pad: ui.Insets.all(10.0) }) { mut v =>
+                v.row("location", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    let machine = project_machine(s, width, mut v)
+                    v.space()
+                    truncated(mut v, "name", disk.name, 13.0, ui.FACE_MEDIUM, width - machine - 62.0, c.primary)
+                }
+                middle_label(mut v, "path", disk.folder, 12.0, ui.FACE_REGULAR, width - 24.0, c.secondary)
+                form_note(c, disk.detail, width - 24.0, mut v)
+            }
+        }
+        if !disk.failure.is_empty() { form_note(c, disk.failure, width, mut v) }
+        form_note(c, "Workspaces and cloned projects use this disk. Folders you added yourself stay where they are.", width, mut v)
+        let title = if disk.moving { "View Progress…" } else if editable { "Choose Disk…" } else { "View Disks…" }
+        form_button(c, "disks", title, 144.0, .ToggleSubpage { tab: .Projects }, mut v, !loading)
+    }
+}

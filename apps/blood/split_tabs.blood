@@ -28,7 +28,7 @@ fn SplitTab.resolves(plan: SplitTab, w: Workspace) -> bool {
     let .Some(other) = split_index(w, plan.companion) else { return false }
     let .Some(j) = other.tab else { return false }
     let peer = w.tabs[j]
-    peer.folder == plan.folder && split_tab(w, anchor) is .Some(tab) && tab.folder == plan.folder
+    placement_folder(w, peer) == plan.folder && split_tab(w, anchor) is .Some(tab) && placement_folder(w, tab) == plan.folder
 }
 
 fn split_plan(s: State, w: Workspace, route: str) -> Option<u64> {

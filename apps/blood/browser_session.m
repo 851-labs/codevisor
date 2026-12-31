@@ -130,7 +130,8 @@ static NSString *browserOrigin(NSURL *url) {
 - (void)cancel {
     [super cancel];
     [_upload cancel];
-    [_download cancelSheet];
+    if (self.passive) [_download cancelPending];
+    else [_download cancelSheet];
 }
 
 - (void)stop {
@@ -175,7 +176,7 @@ static NSString *browserOrigin(NSURL *url) {
 }
 
 - (BOOL)canPresent {
-    return _browser && !_browser.hiddenOrHasHiddenAncestor && !_browser.window.attachedSheet &&
+    return !self.passive && _browser && !_browser.hiddenOrHasHiddenAncestor && !_browser.window.attachedSheet &&
         _browser.window.isVisible && !_browser.window.isMiniaturized && !NSIsEmptyRect(_browser.visibleRect);
 }
 
@@ -289,12 +290,12 @@ static NSString *browserOrigin(NSURL *url) {
 }
 
 - (void)webView:(WKWebView *)web navigationAction:(WKNavigationAction *)action didBecomeDownload:(WKDownload *)download {
-    if (web == _browser) [_download start:download];
+    if (web == _browser && !self.passive) [_download start:download];
     else [download cancel:nil];
 }
 
 - (void)webView:(WKWebView *)web navigationResponse:(WKNavigationResponse *)response didBecomeDownload:(WKDownload *)download {
-    if (web == _browser) [_download start:download];
+    if (web == _browser && !self.passive) [_download start:download];
     else [download cancel:nil];
 }
 
@@ -337,6 +338,7 @@ static NSString *browserOrigin(NSURL *url) {
 - (void)webView:(WKWebView *)web runOpenPanelWithParameters:(WKOpenPanelParameters *)parameters
         initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(NSArray<NSURL *> *))reply {
     if (!web || web != _browser) { reply(nil); return; }
+    if (self.passive) { reply(nil); return; }
     [_upload webView:web runOpenPanelWithParameters:parameters initiatedByFrame:frame completionHandler:reply];
 }
 

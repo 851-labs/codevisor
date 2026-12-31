@@ -49,7 +49,7 @@ export function inputs(frames) {
 
 export function success(reply, request, { status = "ready", data = "", more = false } = {}) {
   const { serial, visit } = request
-  const key = request.action === "open" ? reply.console?.key : request.key
+  const key = ["open", "launch"].includes(request.action) ? reply.console?.key : request.key
   assert.match(key, /\S/)
   assert.deepEqual(reply, { route, ok: true, console: { serial, visit, key, status, more, data } })
   return key
@@ -68,11 +68,11 @@ export function failure(reply, request, status) {
   })
 }
 
-export async function fixture(t, { before, onInput, ...options } = {}) {
-  return trackedSockets(t, await setup(t, options), before, onInput)
+export async function fixture(t, { before, onInput, onTerminate, ...options } = {}) {
+  return trackedSockets(t, await setup(t, options), before, onInput, onTerminate)
 }
 
-export function trackedSockets(t, server, before, onInput) {
+export function trackedSockets(t, server, before, onInput, onTerminate) {
   const sockets = []
   const frames = []
   const capture = captureSocket(t, {
@@ -86,6 +86,7 @@ export function trackedSockets(t, server, before, onInput) {
       if (frame.type === "ping") return socket.frame({ type: "pong", seq: 0, t: frame.t })
       socket.frames.push(frame)
       frames.push(frame)
+      if (frame.type === "close" && onTerminate) return onTerminate(socket, frame)
       if (frame.type === "input" && onInput) return onInput(socket, frame)
       return socket.frame({ type: "ack", seq: 0, clientSeq: frame.clientSeq })
     }

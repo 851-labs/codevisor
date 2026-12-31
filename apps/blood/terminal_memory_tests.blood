@@ -212,6 +212,38 @@ test "terminal hidden window releases viewers without input and reconnects only 
     }
 }
 
+test "terminal behind another window receives output without stealing focus or restarting" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.app.state.console.enabled = true
+        t.app.scene.invalidate()
+        t.app.redraw()
+        assert !t.console_tick(1, false, true)
+        t.expect_transfer("open", 1, 1, "")
+        t.answer_console()
+        assert t.console_tick(2, false, true)
+        t.app.state.console.attached = true
+        t.app.state.console.focused = true
+        t.app.state.console.sent_focus = true
+        t.app.state.console.restart_requested = true
+        assert !t.console_tick(200, false, true)
+        assert !t.app.state.console.restart_requested
+        t.expect_transfer("poll", 1, 2, "unique")
+        t.answer_console(2)
+        let _ = t.console_tick(201, false, true)
+        let time = CONSOLE_IDLE_MS + 500
+        assert !t.console_tick(time, false, true)
+        t.expect_transfer("poll", 1, 3, "unique")
+        assert t.app.state.consoles.suspend_at == 0
+        t.answer_console(3)
+        let _ = t.console_tick(time + 1, false, true)
+        assert !t.console_tick(time + 2, false)
+        assert !t.console_tick(time + 2 + CONSOLE_IDLE_MS, false)
+        t.expect_transfer("close", 1, 4, "unique")
+    }
+}
+
 test "terminal returns from brief occlusion without reopening the stream" {
     provide { HtmlHost } {
         let t = terminal_scene()

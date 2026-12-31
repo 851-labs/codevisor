@@ -89,7 +89,17 @@ fn settings_projects(s: State, width: f32, mut v: ui.View<Msg>) {
         }
     }
     if s.settings.server.connected && !s.navigation.machine.is_empty() {
-        clone_location_section(s, width, mut v)
+        if s.settings.server.storage is .Some(disk) { workspace_storage(s, disk, width, mut v) }
+        else if !s.settings.server.clone_folder.is_empty() { clone_location_section(s, width, mut v) }
+        else {
+            let loading = s.settings.server.pending || s.settings.server.queued
+            v.col("storage", ui.Box { gap: 8.0 }) { mut v =>
+                form_title(c, "Storage", mut v)
+                let keys = display_keys("⌘R")
+                let message = if loading { "Loading…" } else { "Disk information is unavailable. Press ${keys} to refresh." }
+                form_note(c, message, width, mut v)
+            }
+        }
         v.col("base-branches", ui.Box { gap: 8.0 }) { mut v =>
             form_title(c, "New Worktrees", mut v)
             form_button(c, "branches", "Base Branches…", 145.0, .ToggleSubpage { tab: .Projects, branches: true }, mut v, !s.settings.server.pending)

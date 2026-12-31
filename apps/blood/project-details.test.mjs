@@ -9,6 +9,7 @@ const route = "@settings-projects"
 async function connected(t, { frame, settings } = {}) {
   const reads = []
   const routes = {
+    "GET /v1/storage": () => ({ status: 404, body: {} }),
     "GET /v1/projects/clone-settings"(_, context) {
       reads.push("clone-settings")
       if (settings) return settings(context)

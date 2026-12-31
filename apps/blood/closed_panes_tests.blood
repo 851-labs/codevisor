@@ -142,7 +142,7 @@ test "Closed panes never record a new tab placeholder or a not-yet-started side 
     assert s.navigation.workspaces[0].tabs.len() == 1 && reopen_target(s).is_empty()
 }
 
-test "Closed panes keyboard cycle addresses browser and terminal summaries by id when their reader is empty" {
+test "Closed panes keyboard cycle selects browser and terminal routes without requesting chat data" {
     let app = sidebar_test()
     for kind in ["browser", "terminal"] {
         let id = "${kind}:test"
@@ -150,12 +150,13 @@ test "Closed panes keyboard cycle addresses browser and terminal summaries by id
         select_destination(mut app.state, "a", .Some(id.clone()))
         app.scene.invalidate()
         app.redraw()
-        assert app.state.reader.wanted.is_empty()
+        assert app.state.reader.wanted == id && app.state.reader.target().is_empty()
         app.input(command_close())
         assert app.state.reader.wanted == "side" && reopen_target(app.state) == id
         app.input(command_reopen())
         let .Some(j) = app.state.tab else { assert false; return }
-        assert app.state.navigation.workspaces[0].tabs[j].id == id && app.state.reader.wanted.is_empty()
+        assert app.state.navigation.workspaces[0].tabs[j].id == id
+        assert app.state.reader.wanted == id && app.state.reader.target().is_empty()
         app.input(command_close())
     }
 }

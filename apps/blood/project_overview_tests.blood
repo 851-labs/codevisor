@@ -238,3 +238,58 @@ test "Projects copies the machine clone folder only from the root page" {
     assert !current_project_copy(s, .CopyFence { target, text: "/Library/Clones" })
     assert !profile_queued(s)
 }
+
+test "Projects offers the current storage disk for inspection and keeps the legacy path field out" {
+    for mode in ["interactive", "read-only"] {
+        let s = overview_sample()
+        s.navigation.connection = mode.clone()
+        s.navigation.settings_write = mode == "interactive"
+        s.settings.server.target = .Projects
+        s.settings.server.connected = true
+        s.settings.server.storage = .Some(StorageSummary { name: "Studio", folder: "/Volumes/Studio/codevisor", detail: "1 TB free" })
+        let scene = project_scene(s, 900.0, 730.0)
+        let card = project_form_id().child("storage")
+        assert declared_text(scene, card.child("heading").child("name")) == "Storage"
+        assert declared_text(scene, card.child("card").child("disk").child("path")) == "/Volumes/Studio/codevisor"
+        let title = if mode == "interactive" { "Choose Disk…" } else { "View Disks…" }
+        let button = settings_button_named(scene, title)
+        assert !button.is_none()
+        assert scene.a11y.node(button) is .Some(node) && node.flags & ui.DISABLED == 0
+        assert scene.rect_of(project_form_id().child("clone-location")) is .None
+        settings_nav_input(mut s, mut scene, .Activate { id: button })
+        assert panel_route(s.settings) == "storage" && s.settings.server.flow.request.contains("storage")
+        assert !can_choose_clone_folder(s) && s.settings.write is .None
+    }
+}
+
+test "Projects polls only visible moves without removing the last verified disk" {
+    let s = overview_sample()
+    s.settings.server.connected = true
+    s.settings.server.target = .Projects
+    s.settings.server.storage = .Some(StorageSummary {
+        name: "Studio", folder: "/Volumes/Studio/codevisor", detail: "Getting ready to move…", moving: true
+    })
+    watch_settings(mut s, 10, true)
+    watch_settings(mut s, 2009, true)
+    watch_settings(mut s, 2010, false)
+    assert !profile_queued(s)
+    watch_settings(mut s, 2020, true)
+    assert profile_queued(s) && s.settings.server.storage is .Some(disk) && disk.name == "Studio"
+    let cmds = ui.Cmds.new<Msg>()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    server_tick(mut s.settings, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(route) && route == "@settings-projects"
+    let done = Reply {
+        ok: true, route: "@settings-projects", project_rows: .Some([]), clone_folder: "/stale"
+        storage: .Some(StorageSummary { name: "Studio", folder: "/Volumes/Studio/codevisor", detail: "1 TB free" })
+    }
+    assert replies.try_send(move done) is .Ok
+    server_tick(mut s.settings, requests, replies, true, mut cmds)
+    assert s.settings.server.clone_folder.is_empty() && s.settings.server.storage is .Some(next) && !next.moving
+    watch_settings(mut s, 3000, true)
+    watch_settings(mut s, 9000, true)
+    assert !profile_queued(s)
+}

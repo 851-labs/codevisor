@@ -97,7 +97,7 @@ fn request(mut s: State, feed: bool = false) {
     }
     if s.tab is .Some(j) {
         let tab = s.navigation.workspaces[i].tabs[j]
-        if tab.kind == "file" || tab.kind == "chat" || tab.kind == "new-tab" || tab.kind == "side" || tab.kind == "review" || tab.kind == "agent" {
+        if tab.kind == "file" || tab.kind == "chat" || tab.kind == "new-tab" || tab.kind == "side" || tab.kind == "review" || tab.kind == "agent" || surface_tab(tab) {
             s.reader.wanted = tab.id.clone()
             s.reader.raster = tab.kind == "file" && tab.raster
             if tab.kind == "new-tab" { install_tab_page(mut s) }

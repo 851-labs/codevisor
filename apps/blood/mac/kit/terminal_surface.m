@@ -93,13 +93,17 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
 }
 
 - (void)receiveBytes:(NSData *)data replay:(BOOL)replay {
-    [_terminal receiveBytes:data replay:replay || self.hiddenOrHasHiddenAncestor];
+    [_terminal receiveBytes:data replay:replay || self.passive || self.hiddenOrHasHiddenAncestor];
 }
 
 - (BOOL)hasLinkFocus {
     return _visibility == VisibilityFocused && NSApp.isActive && self.acceptsFirstResponder &&
         self.window.isKeyWindow && self.window.firstResponder == self;
 }
+
+- (BOOL)capturesMouse { return _terminal.surface && ghostty_surface_mouse_captured(_terminal.surface); }
+
+- (BOOL)takeClear { return self.hasLinkFocus && [_terminal takeClear]; }
 
 - (NSData *)takeLink {
     NSData *link = [_terminal takeLink];
@@ -235,6 +239,7 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
 }
 
 - (void)resetInteraction {
+    [_terminal cancelClear];
     [_terminal takeLink];
     [self releaseButtons];
     [_keyboard reset];
@@ -256,7 +261,7 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
     NSWindow *window = self.window;
     BOOL visible = !_closed && (window.occlusionState & NSWindowOcclusionStateVisible) &&
         !self.hiddenOrHasHiddenAncestor && !NSIsEmptyRect(self.visibleRect) && _pixels.width > 0;
-    BOOL focused = visible && NSApp.isActive && window.isKeyWindow && responder;
+    BOOL focused = visible && NSApp.isActive && window.isKeyWindow && !self.passive && responder;
     BloodTerminalVisibility next = visible ? VisibilityInactive : VisibilityHidden;
     if (focused) next = VisibilityFocused;
     if (next == _visibility) return;
@@ -268,7 +273,7 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
 }
 
 - (BOOL)acceptsFirstResponder {
-    return !_closed && _terminal.surface && self.window && !self.hiddenOrHasHiddenAncestor;
+    return !self.passive && !_closed && _terminal.surface && self.window && !self.hiddenOrHasHiddenAncestor;
 }
 
 - (NSView *)hitTest:(NSPoint)point {
@@ -419,7 +424,7 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
 
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
     if (!self.acceptsFirstResponder || event.type != NSEventTypeKeyDown || ![self ownsKeyEvent:event]) return NO;
-    if (_host && !_keyboard.hasMarkedText && CodevisorPostPaneShortcut(_host, event)) return YES;
+    if (_host && !_keyboard.hasMarkedText && ([_terminal clearShortcut:event] || CodevisorPostPaneShortcut(_host, event))) return YES;
     _lastInput = NSProcessInfo.processInfo.systemUptime;
     return [_keyboard performKeyEquivalent:event];
 }
@@ -427,7 +432,7 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
 - (void)keyDown:(NSEvent *)event {
     if (!self.acceptsFirstResponder) return;
     if ([self ownsKeyEvent:event]) {
-        if (_host && !_keyboard.hasMarkedText && CodevisorPostPaneShortcut(_host, event)) return;
+        if (_host && !_keyboard.hasMarkedText && ([_terminal clearShortcut:event] || CodevisorPostPaneShortcut(_host, event))) return;
         _lastInput = NSProcessInfo.processInfo.systemUptime;
         if ([_keyboard handleKeyDown:event]) return;
     }

@@ -49,7 +49,7 @@ fn workspace_pane(s: State, main_width: f32, mut v: ui.View<Msg>) {
     } else if s.tab is .Some(j) && viewing_file(s) {
         if find_open(s) { file_find_bar(s, main_width, mut v) }
         document_view(s, s.navigation.workspaces[index].tabs[j], main_width, mut v)
-    } else if s.tab is .Some(j) && s.reader.wanted.is_empty() {
+    } else if s.tab is .Some(j) && (s.reader.wanted.is_empty() || surface_route(s.reader.wanted)) {
         pane_details(s.navigation.workspaces[index].tabs[j], s, main_width, mut v)
     } else if s.reader.wanted.is_empty() {
         workspace_view(s.colors, s.navigation.workspaces[index], mut v)

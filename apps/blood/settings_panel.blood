@@ -54,6 +54,7 @@ namespace codevisor
     removal: Option<ProjectImpact> = .None
     auth_pending: bool = false
     watch_ms: u64 = 0
+    storage_progress: Option<u64> = .None
     feed_enabled: bool = false
     voice_enabled: bool = false
     tab: str
@@ -78,7 +79,7 @@ namespace codevisor
 }
 @derive(std.Json) struct PagePoll { task: str }
 
-@derive(Copy, Eq) enum SettingsSubpage { Root, Clone, Branches, DeleteProject }
+@derive(Copy, Eq) enum SettingsSubpage { Root, Clone, Storage, Branches, DeleteProject }
 
 struct PanelFlow {
     sign_in_host: str = ""
@@ -121,6 +122,7 @@ fn panel_route(settings: SettingsState) -> str {
     let page = settings.server.flow.subpage
     if tab == .General && settings.server.inline_privacy { return "privacy" }
     if tab == .Projects && page == .Clone { return "clone" }
+    if tab == .Projects && page == .Storage { return "storage" }
     if tab == .Projects && page == .Branches { return "branches" }
     if tab == .Projects && page == .DeleteProject { return "deleteProject" }
     settings_panel_name(tab)

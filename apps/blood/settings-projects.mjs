@@ -27,7 +27,7 @@ export function settingsProjects(info, navigation, projects) {
 }
 
 export function safeProjectPath(path) {
-  if (!safeText(path, maxPathBytes) || !isAbsolute(path)) return false
+  if (!safeProjectText(path, maxPathBytes) || !isAbsolute(path)) return false
   if (path.endsWith("/") || normalize(path) !== path) return false
   if (/[\\:@?=]|%[a-f\d]{2}/i.test(path)) return false
   return path
@@ -108,7 +108,7 @@ function projectRow({ primary }) {
   const { id, project, folder, repoKey } = primary
   return {
     id,
-    repository: safeText(repoKey, maxLabelBytes) ? repoKey : "",
+    repository: safeProjectText(repoKey, maxLabelBytes) ? repoKey : "",
     locations: safeProjectPath(folder.path) ? [folder.path] : [],
     base_branch: baseBranch(project.worktreeBase)
   }
@@ -121,7 +121,7 @@ function jsonBytes(value) {
 export function baseBranch(base) {
   if (!base || typeof base !== "object" || Array.isArray(base)) return ""
   const { remote, branch } = base
-  if (!safeText(remote, maxLabelBytes) || !safeText(branch, maxLabelBytes)) return ""
+  if (!safeProjectText(remote, maxLabelBytes) || !safeProjectText(branch, maxLabelBytes)) return ""
   if (!refPart(remote) || !branch.split("/").every(refPart)) return ""
   const value = remote + "/" + branch
   return Buffer.byteLength(value) <= maxLabelBytes ? value : ""
@@ -132,7 +132,7 @@ export function refPart(part) {
   return /^[\p{L}\p{N}_+][\p{L}\p{M}\p{N}._+-]*$/u.test(part)
 }
 
-function safeText(value, limit) {
+export function safeProjectText(value, limit) {
   return (
     typeof value === "string" &&
     value.length > 0 &&
@@ -149,17 +149,4 @@ const accessKey = /\b(?:(?:AKIA|ASIA)[A-Z0-9]{16}|sk_(?:test|live)_[\w-]+)/i
 
 function sensitive(value) {
   return credential.test(value) || token.test(value) || accessKey.test(value)
-}
-
-export async function readProjectSettings(route, projects, get) {
-  const folder = await get("projects/clone-settings")
-    .then((data) => data?.baseFolder)
-    .catch(() => undefined)
-  const rows = await projects.inspectProjects()
-  return {
-    ok: true,
-    route,
-    project_rows: rows,
-    clone_folder: safeProjectPath(folder) ? folder : ""
-  }
 }

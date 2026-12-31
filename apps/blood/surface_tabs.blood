@@ -1,0 +1,63 @@
+namespace codevisor
+
+struct SurfaceChoices {
+    terminal: bool = false
+    browser: bool = false
+}
+
+fn split_surfaces(s: State) -> SurfaceChoices {
+    SurfaceChoices { browser: can_visit_browser(s), terminal: console_authorized(s) }
+}
+
+fn surface_route(route: str) -> bool {
+    route.starts_with("browser:") || route.starts_with("terminal:")
+}
+
+fn surface_tab(tab: Tab) -> bool {
+    (tab.kind == "browser" && tab.id.starts_with("browser:")) ||
+        (tab.kind == "terminal" && tab.id.starts_with("terminal:"))
+}
+
+fn surface_allowed(s: State, tab: Tab) -> bool {
+    if !surface_tab(tab) || s.bots || tab.unsupported || tab.temporary { return false }
+    if tab.kind == "terminal" { return tab.terminal_access && console_authorized(s) }
+    if !browser_access(s) || tab.browser_disabled { return false }
+    let .Some(i) = s.workspace else { return false }
+    i < s.navigation.workspaces.len() && !s.navigation.workspaces[i].browser_disabled
+}
+
+fn placement_folder(w: Workspace, tab: Tab) -> str {
+    if !tab.folder.is_empty() || !surface_tab(tab) { return tab.folder.clone() }
+    if w.home is .Some(home) && !home.folder.is_empty() { return home.folder.clone() }
+    for other in w.tabs {
+        if !other.folder.is_empty() && !surface_tab(other) { return other.folder.clone() }
+    }
+    ""
+}
+
+fn replace_surface_tab(mut s: State, i: u64, j: u64, move tab: Tab) -> bool {
+    let w = s.navigation.workspaces[i]
+    let id = w.tabs[j].id.clone()
+    if !choosing_tab(s) || s.reader.wanted != id || w.archived || !surface_tab(tab) { return false }
+    if s.split is .Some(pair) {
+        if !surface_allowed(s, tab) || split_peer(s) is .None || placement_folder(w, tab) != pair.folder { return false }
+    }
+    let route = tab.id.clone()
+    let previous = std.mem.replace(mut s.split, .None)
+    forget_split(mut s.layouts, w.id, id)
+    s.navigation.workspaces[i].tabs[j] = move tab
+    request(mut s)
+    restore_tab_split(mut s, move previous, id, route)
+    true
+}
+
+fn restore_tab_split(mut s: State, move previous: Option<PanePair>, route: str, selected: str) {
+    if previous is .Some(pair) {
+        rename_pane(mut pair.tree, route, selected)
+        if pair.anchor == route { pair.anchor = selected.clone() }
+        pair.selected = selected.clone()
+        s.split = .Some(move pair)
+        if split_peer(s) is .Some { record_split(mut s) }
+        else { leave_split(mut s) }
+    }
+}

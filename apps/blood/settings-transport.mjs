@@ -18,6 +18,7 @@ import { sandboxesPanel } from "./settings-sandboxes.mjs"
 import { settingsService } from "./settings-service.mjs"
 import { providerStatus, signInWrite } from "./settings-sign-in.mjs"
 import { skillsPanel } from "./settings-skills.mjs"
+import { storageId, storagePanel } from "./settings-storage.mjs"
 import { updatesPanel } from "./settings-updates.mjs"
 import { voicePanel } from "./settings-voice.mjs"
 import { read, readJson } from "./worktree-http.mjs"
@@ -58,6 +59,7 @@ export function worktreeHarnesses({
 }
 
 const reads = [
+  "storage",
   "navigation",
   "feature-flags",
   "voice/settings",
@@ -208,6 +210,7 @@ export function settingsTransport(options) {
     {
       skills: skillsPanel,
       clone: clonePanel,
+      storage: storagePanel,
       ...projectPanels(options),
       sandboxes: sandboxesPanel,
       ...cloudPanels(options, context),
@@ -271,7 +274,8 @@ function matchesPart(key, part) {
 
 async function readSettings(port, path, stop) {
   const signal = AbortSignal.any([stop, AbortSignal.timeout(7000)])
-  const limit = path === "sync/settings" ? requestLimit : 16 * 1024 * 1024
+  let limit = path === "sync/settings" ? requestLimit : 16 * 1024 * 1024
+  if (path === "storage") limit = 512 * 1024
   const response = await fetch("http://127.0.0.1:" + port + "/v1/" + path, {
     signal,
     redirect: "error"
@@ -290,6 +294,13 @@ function settingsWriter(
   authAvailable
 ) {
   function permitted(method, path, status) {
+    if (path === "storage" || path === "storage/move")
+      return (
+        status === 200 &&
+        confirmationScope.getStore() === true &&
+        ((method === "PUT" && path === "storage") ||
+          (method === "DELETE" && path === "storage/move"))
+      )
     if (method === "DELETE" && typeof path === "string" && path.startsWith("projects/"))
       return (
         status === 204 &&
@@ -362,6 +373,8 @@ function settingsWriter(
 }
 
 function jsonPayload(method, path, body) {
+  if (path === "storage" && (!storageId(body?.diskId) || Object.keys(body).length !== 1))
+    throw new Error("Invalid storage destination")
   const empty =
     method === "DELETE" ||
     (method === "POST" &&

@@ -3,6 +3,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @interface CodevisorBrowserPrompts : NSObject <WKUIDelegate>
+@property(nonatomic) BOOL passive;
 - (instancetype)init NS_UNAVAILABLE;
 - (instancetype)initWithWebView:(WKWebView *)web;
 - (void)cancel;

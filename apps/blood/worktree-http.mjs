@@ -18,6 +18,7 @@ export async function checkedData(port, path, stop, bodyDeadline) {
   let limit = 16 * 1024 * 1024
   if (path === "sync/settings") limit = 1024 * 1024
   if (path === "projects/clone-settings") limit = 16384
+  if (path === "storage") return read(port, path, 512 * 1024, signal, true)
   return read(port, path, limit, signal)
 }
 
@@ -36,7 +37,7 @@ export async function read(
   if (!response.ok || ((exact || setup) && response.status !== 200)) {
     await response.body?.cancel()
     const error = new Error("Worktree request failed")
-    if (setup || route === "updates/run" || route.startsWith("feed/posts/"))
+    if (setup || route === "storage" || route === "updates/run" || route.startsWith("feed/posts/"))
       error.status = response.status
     throw error
   }

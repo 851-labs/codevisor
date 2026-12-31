@@ -18,7 +18,7 @@ priv fn general_preview() -> State {
     move s
 }
 
-priv fn general_button(scene: ui.Scene<Msg>, name: str) -> ui.Id {
+fn settings_button_named(scene: ui.Scene<Msg>, name: str) -> ui.Id {
     for id in scene.slab.v.decl.id {
         let .Some(node) = scene.a11y.node(id) else { continue }
         if node.role != .Button { continue }
@@ -36,7 +36,7 @@ test "General settings offer retention alongside local preferences and preserve 
     let form = settings_detail().child("scroll").child("form")
     assert scene.rect_of(form.child("general")) is .Some
     assert scene.rect_of(form.child("archive")) is .None
-    let choose = general_button(scene, "Choose…")
+    let choose = settings_button_named(scene, "Choose…")
     assert !choose.is_none() && settings_available(s, .Voice)
     settings_nav_input(mut s, mut scene, .Activate { id: choose })
     assert s.settings.server.flow.request.contains("privacy") && !s.settings.server.flow.writing
@@ -46,7 +46,7 @@ test "General settings offer retention alongside local preferences and preserve 
     scene.invalidate()
     settings_nav_render(s, mut scene)
     assert scene.rect_of(form.child("general")) is .None && settings_available(s, .Voice)
-    assert general_button(scene, "Choose…").is_none()
+    assert settings_button_named(scene, "Choose…").is_none()
 }
 
 test "General settings protect inline reporting changes and tapping Escape restores the form" {
@@ -57,7 +57,7 @@ test "General settings protect inline reporting changes and tapping Escape resto
     settings_nav_render(s, mut scene)
     let form = settings_detail().child("scroll").child("form")
     assert scene.rect_of(form.child("general")) is .None
-    assert !general_button(scene, "Turn On").is_none() && !profile_queued(s)
+    assert !settings_button_named(scene, "Turn On").is_none() && !profile_queued(s)
     settings_nav_input(mut s, mut scene, .Key { key: .Escape })
     assert scene.rect_of(form.child("general")) is .Some && !profile_queued(s)
     s.navigation.connection = "read-only"

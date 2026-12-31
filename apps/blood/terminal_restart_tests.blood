@@ -1,0 +1,141 @@
+namespace codevisor
+
+priv fn TerminalTest.prepare_restart(mut t: TerminalTest, sent: bool) needs { HtmlHost } {
+    t.activate()
+    t.answer_console()
+    assert t.console_tick()
+    t.app.state.console.attached = true
+    t.app.state.console.focused = true
+    t.app.state.console.sent_focus = sent
+}
+
+priv fn TerminalTest.restart_action(mut t: TerminalTest) -> bool {
+    request_console_restart(mut t.app.state, t.requests, true, 0)
+}
+
+test "terminal restart waits for a matching receipt and opens a fresh visit without old input" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.prepare_restart(true)
+        assert t.restart_action()
+        assert t.app.state.console.status == "restarting"
+        assert !t.restart_action()
+        assert t.requests.try_recv() is .Ok(q) && q.contains("\"action\":\"restart\"") && q.contains("\"key\":\"unique\"") &&
+            q.contains("\"serial\":2") && q.contains("\"focused\":true") && q.contains("\"input\":\"\"")
+        assert !t.console_tick(5000) && t.requests.try_recv() is .Err
+        t.answer_console(2, "restarted")
+        assert t.console_tick(6000)
+        assert t.app.state.console.tab.is_empty() && t.app.state.console.key.is_empty()
+        assert !t.console_tick(6100)
+        assert t.requests.try_recv() is .Ok(next) && next.contains("\"action\":\"open\"") && next.contains("\"visit\":2") &&
+            next.contains("\"serial\":1") && next.contains("\"key\":\"\"")
+    }
+}
+
+test "terminal restart reclaims foreground before asking to stop and cancels on loss of focus" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.prepare_restart(false)
+        assert !t.restart_action()
+        assert t.app.state.console.restart_requested
+        assert t.requests.try_recv() is .Ok(q) && q.contains("\"action\":\"poll\"") && q.contains("\"focused\":true")
+        t.answer_console(2)
+        assert !t.console_tick()
+        t.app.state.console.focused = false
+        assert !t.console_tick()
+        assert !t.app.state.console.restart_requested
+        assert t.requests.try_recv() is .Ok(hide) && hide.contains("\"action\":\"poll\"") && hide.contains("\"focused\":false")
+        t.answer_console(3)
+        assert !t.console_tick()
+        assert !t.restart_action() && t.requests.try_recv() is .Err
+    }
+}
+
+test "terminal restart rejects hidden inactive and malformed requests" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.prepare_restart(true)
+        assert !request_console_restart(mut t.app.state, t.requests, false, 0)
+        assert !request_console_restart(mut t.app.state, t.requests, true, 7)
+        t.app.state.console.attached = false
+        assert !t.restart_action()
+        t.app.state.console.attached = true
+        t.app.state.navigation.connection = "read-only"
+        assert !t.restart_action()
+        t.app.state.navigation.connection = "interactive"
+        request(mut t.app.state)
+        assert !t.restart_action()
+        assert t.requests.try_recv() is .Err
+    }
+}
+
+test "terminal restart never replays after a lost or wrong receipt" {
+    provide { HtmlHost } {
+        for outcome in 0..4 {
+            let t = terminal_scene()
+            defer close_terminal_test(move t)
+            t.prepare_restart(true)
+            assert t.restart_action()
+            assert t.requests.try_recv() is .Ok
+            if outcome == 0 { assert t.replies.try_send(Reply { route: CONSOLE_ROUTE, ok: false }) is .Ok }
+            else if outcome == 1 { t.answer_console(2, "restarted", 1, "foreign") }
+            else if outcome == 2 { t.answer_console(2, "ready") }
+            else { t.answer_console(2, "restarted", 1, "unique", "YWJj") }
+            assert t.console_tick(2000)
+            assert t.app.state.console.status == "unknown"
+            assert !t.console_tick(9000) && t.requests.try_recv() is .Err
+            t.click(center_id().child("console").child("status").child("reconnect"))
+            assert !t.console_tick(10000)
+            assert t.requests.try_recv() is .Ok(next) && next.contains("\"action\":\"open\"") && next.contains("\"visit\":2")
+        }
+    }
+}
+
+test "terminal ended offers Start Terminal and sends a single new launch on click" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.activate()
+        t.answer_console(1, "exited")
+        assert t.console_tick()
+        assert !t.console_tick(9000) && t.requests.try_recv() is .Err
+        t.click(center_id().child("console").child("end").child("start"))
+        assert t.console_tick(9010)
+        assert t.app.state.console.status == "launching"
+        assert t.requests.try_recv() is .Ok(q) && q.contains("\"action\":\"launch\"") && q.contains("\"visit\":2") &&
+            q.contains("\"serial\":1") && q.contains("\"key\":\"\"") && q.contains("\"focused\":true")
+        assert !t.console_tick(9050) && t.requests.try_recv() is .Err
+        t.answer_console(1, "ready", 2, "second")
+        assert t.console_tick(9100)
+        assert t.app.state.console.key == "second"
+        assert t.app.scene.surface(CONSOLE_SLOT) is .Some
+    }
+}
+
+test "terminal failed connection launch is tied to the visible visit and leaves no retry on uncertainty" {
+    provide { HtmlHost } {
+        let t = terminal_scene()
+        defer close_terminal_test(move t)
+        t.activate()
+        assert t.replies.try_send(Reply { route: CONSOLE_ROUTE, ok: false }) is .Ok
+        assert t.console_tick()
+        let generation = t.app.state.generation
+        terminal_action(mut t.app.state, generation, "terminal:sh", .Launch { visit: 5 })
+        assert !t.console_tick(950) && t.requests.try_recv() is .Err
+        let button = center_id().child("console").child("status").child("start")
+        t.click(button)
+        assert t.console_tick(1000, false) && t.requests.try_recv() is .Err
+        assert !t.app.state.console.launch
+        assert !t.console_tick(1200) && t.requests.try_recv() is .Err
+        t.click(button)
+        assert t.console_tick(1210)
+        assert t.requests.try_recv() is .Ok(q) && q.contains("\"action\":\"launch\"")
+        assert t.replies.try_send(Reply { route: CONSOLE_ROUTE, ok: false }) is .Ok
+        assert t.console_tick(1220)
+        assert t.app.state.console.status == "unknown"
+        assert !t.console_tick(9000) && t.requests.try_recv() is .Err
+    }
+}

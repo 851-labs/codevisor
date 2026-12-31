@@ -4,7 +4,9 @@
 
 @interface BloodTerminalSurface : NSView <NSTextInputClient>
 @property(nonatomic) uint64_t host;
+@property(nonatomic) BOOL passive;
 @property(nonatomic, readonly) BOOL recentInput;
+@property(nonatomic, readonly) BOOL capturesMouse;
 + (BOOL)prepare;
 - (BOOL)attachDark:(BOOL)dark;
 - (void)layoutTerminal;
@@ -15,7 +17,12 @@
 @property(nonatomic, readonly) BOOL overflow;
 - (void)finishInput;
 - (NSData *)takeLink;
+- (BOOL)takeClear;
 - (NSData *)takeInput:(NSUInteger)limit;
+@end
+
+@interface BloodDropTerminal : BloodTerminalSurface
+- (BOOL)takeRestart;
 @end
 
 #ifdef BLOOD_TERMINAL_INTERNAL
@@ -32,6 +39,9 @@
 - (void)setDark:(BOOL)dark;
 - (void)releaseCommandClick:(ghostty_input_mods_e)mods;
 - (NSData *)takeLink;
+- (BOOL)clearShortcut:(NSEvent *)event;
+- (void)cancelClear;
+- (BOOL)takeClear;
 - (void)pasteText:(NSString *)text;
 - (void)receiveBytes:(NSData *)data replay:(BOOL)replay;
 - (void)finishInput;

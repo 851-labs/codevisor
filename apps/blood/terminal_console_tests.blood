@@ -1,11 +1,11 @@
 namespace codevisor
 
-fn TerminalTest.console_tick(mut t: TerminalTest, now: u64 = 1, visible: bool = true) -> bool needs { HtmlHost } {
+fn TerminalTest.console_tick(mut t: TerminalTest, now: u64 = 1, visible: bool = true, covered: bool = false) -> bool needs { HtmlHost } {
     let buffer = std.buf.filled<u8>(64, 0u8)
     let out = std.buf.slice_mut<u8>(mut buffer, 0, 64)
     let changed = false
     provide { ui.desktop.Host.Memory } {
-        changed = console_step(mut t.app.state, t.requests, t.replies, now, visible, 0, mut out)
+        changed = console_step(mut t.app.state, t.requests, t.replies, now, visible, 0, mut out, covered)
     }
     if changed { t.app.scene.invalidate(); t.app.redraw() }
     changed

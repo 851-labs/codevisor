@@ -32,6 +32,7 @@ export function terminalStream({ port, signal }, { terminalId, nextOutputSeq = 0
   let exit
   let size
   let focused
+  let shuttingDown = false
 
   async function connect() {
     if (connection) return connection.promise
@@ -73,10 +74,10 @@ export function terminalStream({ port, signal }, { terminalId, nextOutputSeq = 0
   }
 
   function receive({ data }) {
-    if (!connected() || exit) return fail()
+    if (!connected()) return fail()
     try {
       if (typeof data !== "string") {
-        if (!acceptsOutput()) return fail()
+        if (exit || !acceptsOutput()) return fail()
         output.append(data)
         return
       }
@@ -88,6 +89,7 @@ export function terminalStream({ port, signal }, { terminalId, nextOutputSeq = 0
   }
 
   function control(frame) {
+    if (exit && (!shuttingDown || !["ack", "pong"].includes(frame.type))) return fail()
     if (frame.type === "exit") return receiveExit(frame)
     if (frame.seq !== 0) return fail()
     if (state === "opening") {
@@ -105,7 +107,7 @@ export function terminalStream({ port, signal }, { terminalId, nextOutputSeq = 0
   function receiveExit(frame) {
     if (!acceptsOutput() || !output.validExit(frame)) return fail()
     exit = frame
-    if (state === "ready") stop("exited")
+    if (state === "ready" && !shuttingDown) stop("exited")
   }
 
   function receiveSize({ cols, rows }) {
@@ -152,12 +154,19 @@ export function terminalStream({ port, signal }, { terminalId, nextOutputSeq = 0
   }
 
   async function send(bytes, claim = true) {
-    if (state !== "ready" || !Buffer.isBuffer(bytes)) return "changed"
+    if (state !== "ready" || shuttingDown || !Buffer.isBuffer(bytes)) return "changed"
     if (!positive(bytes.length) || bytes.length > maxInput || !isUtf8(bytes)) return "changed"
     const result = Promise.withResolvers()
     const frame = { type: "input", data: bytes.toString("utf8") }
     if (!claim) frame.claim = false
     enqueue(frame, bytes.length, result.resolve)
+    return result.promise
+  }
+
+  async function command(type) {
+    if (state !== "ready" || shuttingDown || !focused) return "changed"
+    const result = Promise.withResolvers()
+    enqueue({ type }, 0, result.resolve)
     return result.promise
   }
 
@@ -191,10 +200,12 @@ export function terminalStream({ port, signal }, { terminalId, nextOutputSeq = 0
   async function dispatch() {
     while (queue.length) {
       const item = queue[0]
-      if (item.frame.type === "input") await verify()
+      if (item.resolve) await verify()
+      if (shuttingDown || (item.frame.type !== "input" && item.resolve && !focused)) return fail()
       if (!writable()) return fail()
       queue.shift()
       clientSeq++
+      if (item.frame.type === "close") shuttingDown = true
       pending.set(clientSeq, item)
       transmit({ ...item.frame, clientId, clientSeq })
     }
@@ -207,6 +218,7 @@ export function terminalStream({ port, signal }, { terminalId, nextOutputSeq = 0
     pendingBytes -= item.bytes
     clearTimeout(item.timeout)
     item.resolve?.("sent")
+    if (item.frame.type === "close") stop("closed")
   }
 
   function drain(maxBytes = 131072) {
@@ -254,7 +266,16 @@ export function terminalStream({ port, signal }, { terminalId, nextOutputSeq = 0
     pendingBytes = 0
   }
 
-  return { connect, send, resize, focus, drain, close }
+  return {
+    connect,
+    send,
+    clear: () => command("clear"),
+    terminate: () => command("close"),
+    resize,
+    focus,
+    drain,
+    close
+  }
 }
 
 function positive(value) {
