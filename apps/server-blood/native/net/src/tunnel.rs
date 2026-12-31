@@ -131,6 +131,7 @@ pub unsafe extern "C" fn codevisor_net_is_reachable(tunnel: u64, patience_ms: u6
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn codevisor_net_accept(
     tunnel: u64,
+    socket: u64,
     remote: *mut u8,
     remote_length: usize,
     problem: *mut u8,
@@ -142,13 +143,13 @@ pub unsafe extern "C" fn codevisor_net_accept(
     let accepted = runtime.block_on(async {
         let Some(connection) = tunnel.endpoint.accept().await? else { return Ok(None) };
         let remote_id = connection.remote_id();
-        let end = bridge::local_end(connection, &tunnel.service)?;
+        let end = bridge::local_end(connection, &tunnel.service, socket)?;
         anyhow::Ok(Some((remote_id, end)))
     });
     match accepted {
         Ok(Some((remote_id, end))) => {
             put(&remote_id, unsafe { wanted(remote, remote_length) });
-            end.into()
+            end
         }
         Ok(None) => ENDED,
         Err(error) => {
