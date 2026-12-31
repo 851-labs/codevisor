@@ -80,14 +80,15 @@ describe("snapshots", { concurrency: true }, () => {
   })
 
   it("leave out files that are too large", async () => {
+    const odd = process.platform === "win32" ? "odd [1]!# \u00e9.bin" : "odd *?[1]!#\\ é.bin"
     const { value } = await same(
-      all(project, large("large.bin"), large("odd *?[1]!#\\ é.bin")),
+      all(project, large("large.bin"), large(odd)),
       async (files, root) => {
         const first = await snapshot(files, root)
         return [first, await snapshot(files, root, first.commit)]
       }
     )
-    assert.deepEqual(value[1].skipped.toSorted(), ["large.bin", "odd *?[1]!#\\ é.bin"].toSorted())
+    assert.deepEqual(value[1].skipped.toSorted(), ["large.bin", odd].toSorted())
   })
 
   it("fail the same way", async () => {

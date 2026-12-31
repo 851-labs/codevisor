@@ -1,0 +1,21 @@
+namespace server.environment
+
+fn windows_environment(base: Environment) -> Environment needs { Account } {
+    let home = base.filled("HOME") ?? base.filled("USERPROFILE") ?? account_home() ?? ""
+    let folders = search_folders(base.get("PATH") ?? "")
+    if base.filled("npm_config_prefix") is .Some(prefix) && std.path.is_fully_qualified_win(prefix) {
+        add_folder(mut folders, prefix)
+    }
+    let roaming = base.filled("APPDATA") ?? server.files.join(home, "AppData/Roaming")
+    add_folder(mut folders, server.files.join(roaming, "npm"))
+    add_folder(mut folders, server.files.join(home, ".local/bin"))
+    let environment = base.clone()
+    environment.set("HOME", home)
+    environment.set("PATH", std.text.join(folders, ";"))
+    environment
+}
+
+priv fn add_folder(mut folders: Vec<str>, path: str) {
+    let key = std.text.ascii_lower_str(path)
+    if !folders.any({ known => std.text.ascii_lower_str(known) == key }) { folders.push(path.clone()) }
+}

@@ -12,7 +12,7 @@ import { runnerPart } from "./runner-parts.mjs"
 const { describeThrown, reviveThrown } = await runnerPart("thrown-errors")
 
 const randomNames =
-  /[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|tmp_pack_\w+|(?<=codevisor-saved-work-)[^/]+/g
+  /[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|tmp_pack_\w+|(?<=codevisor-saved-work-)[^/\\]+/g
 
 export const nothing = () => undefined
 export const file =
@@ -20,7 +20,8 @@ export const file =
   (root) =>
     fs.writeFileSync(join(root, name), content)
 export const folder = (name) => (root) => fs.mkdirSync(join(root, name), { recursive: true })
-export const link = (to, name) => (root) => fs.symlinkSync(join(root, to), join(root, name))
+export const link = (to, name, type) => (root) =>
+  fs.symlinkSync(join(root, to), join(root, name), type)
 export const hardLink = (to, name) => (root) => fs.linkSync(join(root, to), join(root, name))
 export const mode = (name, bits) => (root) => fs.chmodSync(join(root, name), bits)
 export const timed = (name) => (root) =>
@@ -33,6 +34,12 @@ export const all =
 
 const acrossTheWire = (cause) => reviveThrown(describeThrown(cause))
 
+const withoutRoot = (text, root) =>
+  text
+    .replaceAll(JSON.stringify(root).slice(1, -1), "<root>")
+    .replaceAll(root, "<root>")
+    .replaceAll(root.replaceAll("\\", "/"), "<root>")
+
 const outcomeOf = async (work, root) => {
   const outcome = await work.then(
     (value) => ({ value }),
@@ -42,24 +49,19 @@ const outcomeOf = async (work, root) => {
     }
   )
   return JSON.parse(
-    JSON.stringify(outcome)
-      .replaceAll(root, "<root>")
+    withoutRoot(JSON.stringify(outcome), root)
       .replaceAll(basename(root), "<case>")
       .replace(randomNames, "<random>")
   )
 }
 
 const contentOf = (path, root) =>
-  fs
-    .readFileSync(path, "latin1")
-    .replaceAll(root, "<root>")
-    .replace(randomNames, "<random>")
-    .slice(0, 400)
+  withoutRoot(fs.readFileSync(path, "latin1"), root).replace(randomNames, "<random>").slice(0, 400)
 
 const treeOf = (root) =>
   fs
     .readdirSync(root, { recursive: true })
-    .filter((path) => !/(^|\/)index$/.test(path))
+    .filter((path) => basename(path) !== "index")
     .toSorted((left, right) => left.localeCompare(right))
     .map((path) => {
       const info = fs.lstatSync(join(root, path))

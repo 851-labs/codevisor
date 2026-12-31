@@ -27,6 +27,7 @@ pub fn FolderSizes.of(sizes: FolderSizes, folder: str) -> Option<u64> needs { se
 }
 
 priv fn measure(folder: str) -> Option<u64> needs { server.git.GitHost } {
+    if std.os.target() == .Windows { return windows_size(folder) }
     let (program, args) = server.git.prioritized("du", ["-sk", folder.clone()], .Utility)
     let .Ok(output) = try server.processes.Launch { program, args }.output() else { return .None }
     let lines = server.git.lines_of(output.stdout)

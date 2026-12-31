@@ -40,5 +40,15 @@ jobs:
           node apps/server-blood/dev.mjs programs codevisor-runner codevisor-desk codevisor-server
       - name: Exercise a terminal and restart the runner
         run: node apps/server-conformance/run.mjs runner windows
+      - name: Compare local Git operations with the TypeScript runner
+        env:
+          GIT_ALLOW_PROTOCOL: file
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_TERMINAL_PROMPT: "0"
+          HOME: ${{ runner.temp }}\git-home
+          USERPROFILE: ${{ runner.temp }}\git-home
+        run: |
+          New-Item -ItemType Directory -Force $env:HOME
+          node apps/server-conformance/run.mjs runner mirrors repositories worktrees
       - name: Serve, stop and restart on Windows
         run: node apps/server-conformance/run.mjs app serve.test.ts -t "starts from an empty|keeps its identity|refuses a second|moves to the next|leaves with its app"

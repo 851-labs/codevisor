@@ -79,7 +79,8 @@ const named = (paths, root) => paths.map((path) => join(root, path))
 
 describe("folders", () => {
   it("are found, made and removed alike", async () => {
-    const some = all(folder("a/b"), file("f"), link("a", "l"), link("gone", "broken"))
+    const type = process.platform === "win32" ? "junction" : "dir"
+    const some = all(folder("a/b"), file("f"), link("a", "l", type), link("gone", "broken", type))
     const paths = ["a", "f", "l", "broken", "gone", "a/b"]
     await same(some, async (checkouts, root) => [
       await checkouts.existingDirectories(named(paths, root)),
@@ -126,6 +127,15 @@ describe("the shell environment", () => {
   })
 
   it("follows a folder in the background and starts over when it's refreshed", async () => {
+    if (process.platform === "win32") {
+      const checkouts = started.runner.checkouts
+      const before = await checkouts.gitEnvironment(started.base)
+      await Effect.runPromise(started.runner.agents.refreshEnvironment)
+      const after = await checkouts.gitEnvironment(started.base)
+      assert.equal(after.PATH, before.PATH)
+      assert.equal(after.PATH, (await checkouts.gitEnvironment()).PATH)
+      return
+    }
     const shell = join(started.base, "shell")
     const extra = join(started.base, "extra")
     writeFileSync(extra, "/first")
