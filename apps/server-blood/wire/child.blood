@@ -23,8 +23,6 @@ pub fn ChildLink.finish(move link: ChildLink) needs { std.sys.Process } {
     }
 }
 
-// IoChild drains stdout while writing. Give queued frames and replies a turn
-// even when the other direction is continuously busy.
 pub fn ChildLink.fill(mut link: ChildLink, mut reader: FrameReader) -> bool {
     if (try reader.prepare()) is .Err(_) { return false }
     while link.send_waiting() {

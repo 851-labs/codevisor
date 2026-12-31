@@ -65,8 +65,6 @@ static BOOL protected_item(HANDLE file, PSID owner) {
   return ok;
 }
 
-// CREATE_NEW and a protected DACL leave no interval in which another account
-// can open the file before it is secured. Check the filesystem honored it.
 int32_t codevisor_disk_private_file(const WCHAR *path, size_t units, const BYTE *bytes, size_t length) {
   if (!units || path[units - 1]) return -1;
   Privacy privacy = {0};
