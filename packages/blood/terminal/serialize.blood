@@ -62,6 +62,7 @@ priv fn Writer.write_saved_cursor(mut w: Writer, saved: SavedCursor, at: Point, 
 fn serialize(s: Screen, unfinished_input: std.bytes.Bytes) -> std.bytes.Bytes {
     let w = Writer {}
     if s.main_screen is .Some(main) {
+        w.write(s.main_keyboard.sequence())
         w.write_rows(main.grid, s.cols, s.pool)
         w.write_saved_cursor(main.saved, main.cursor, "\u{1b}[?1049h")
         w.write("\u{1b}[H")
@@ -77,6 +78,7 @@ fn serialize(s: Screen, unfinished_input: std.bytes.Bytes) -> std.bytes.Bytes {
             w.write("\u{1b}H")
         }
     }
+    w.write(s.keyboard.sequence())
     w.write_modes(s)
     // The cursor waits after the last letter of a full row only where that was written.
     let y = if s.modes.origin { s.y.saturating_sub(s.top) } else { s.y }
@@ -105,7 +107,7 @@ priv fn Writer.write_modes(mut w: Writer, s: Screen) {
         (1u64, m.app_cursor, usual.app_cursor), (5, m.inverse, usual.inverse), (7, m.wrap, usual.wrap)
         (25, m.cursor_shown, usual.cursor_shown), (1004, m.focus, usual.focus)
         (1006, m.mouse_sgr, usual.mouse_sgr), (1007, m.wheel_keys, usual.wheel_keys)
-        (2004, m.bracketed_paste, usual.bracketed_paste)
+        (2004, m.bracketed_paste, usual.bracketed_paste), (2026, m.synchronized, usual.synchronized)
     ] { if on != before { w.write("\u{1b}[?$number${if on { "h" } else { "l" }}") } }
     w.write("\u{1b}[${s.cursor_number()} q")
     if s.top > 0 || s.bottom + 1 < s.height() { w.write("\u{1b}[${s.top + 1};${s.bottom + 1}r") }

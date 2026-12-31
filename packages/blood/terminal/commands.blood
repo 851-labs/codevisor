@@ -57,6 +57,7 @@ impl Sink for Screen {
         }
     }
     fn csi(mut s: Self, c: Csi) {
+        if c.final_byte == 'u' && c.intermediate == 0 && c.prefix != 0 { return s.keyboard_mode(c) }
         match (c.prefix, c.intermediate) {
             (0, 0) => s.plain_csi(c)
             ('?', 0) => match c.final_byte {
@@ -100,6 +101,7 @@ impl Sink for Screen {
             "7" => s.push_event(.Folder(sanitized_title(rest)))
             // `9;4;…` is how far something is, and no message.
             "9" => if !rest.starts_with(b"4;") { s.push_event(.Notify { title: "", text: sanitized_title(rest) }) }
+            "133" => if shell_mark(rest) is .Some(mark) { s.push_event(.Shell(mark)) }
             "777" => s.notify(rest)
             "10" => s.reply_color(rest, 10, s.colors.foreground, end)
             "11" => s.reply_color(rest, 11, s.colors.background, end)
@@ -317,6 +319,7 @@ priv fn Screen.set_mode(mut s: Screen, n: u64, on: bool) {
             s.move_to(at.x, at.y)
         }
         2004 => s.modes.bracketed_paste = on
+        2026 => s.modes.synchronized = on
         _ => {}
     }
 }
@@ -324,7 +327,7 @@ priv fn Screen.set_mouse(mut s: Screen, what: Mouse, on: bool) {
     if on { s.modes.mouse = what } else if s.modes.mouse == what { s.modes.mouse = .None }
 }
 
-/// For DECRQM: 1 is on, 2 is off, and 0 says that it is no mode here. Synchronized output (2026) is among those.
+/// For DECRQM: 1 is on, 2 is off, and 0 says that it is no mode here.
 priv fn Screen.mode(s: Screen, n: u64) -> u64 {
     let m = s.modes
     let on: Option<bool> = match n {
@@ -343,6 +346,7 @@ priv fn Screen.mode(s: Screen, n: u64) -> u64 {
         1006 => .Some(m.mouse_sgr)
         1007 => .Some(m.wheel_keys)
         2004 => .Some(m.bracketed_paste)
+        2026 => .Some(m.synchronized)
         _ => .None
     }
     mode_reply(on)

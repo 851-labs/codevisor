@@ -1,0 +1,24 @@
+namespace terminal
+
+test "keyboard negotiation survives a screen switch and restoration" {
+    let t = Terminal.new(40, 8)
+    t.feed(b"\x1b[>1u\x1b[?1049h\x1b[>11u\x1b[?u")
+    assert t.take_replies().view_of() == b"\x1b[?11u"
+    assert t.key(.Enter, KeyMods {}) == "\u{1b}[13u"
+    assert t.key_event(.Up, KeyMods {}, .Release, "") == "\u{1b}[1;1:3A"
+    let bytes = t.serialized()
+    let back = Terminal.restored(t, 40, 8, bytes.view_of())
+    back.feed(b"\x1b[?1049l")
+    assert back.key(.Letter('a'), KeyMods { ctrl: true }) == "\u{1b}[97;5u"
+    back.feed(b"\x1b[<u")
+    assert back.key(.Letter('a'), KeyMods { ctrl: true }) == "\u{1}"
+}
+test "synchronization and shell boundaries survive arbitrary input chunks" {
+    let t = Terminal.new(40, 8)
+    t.feed(b"\x1b[?20")
+    t.feed(b"26h\x1b]133;A\x07\x1b]133;B\x07")
+    assert t.modes().synchronized
+    t.feed(b"\x1b]133;C\x07\x1b]133;D;2\x07\x1b[?2026l")
+    assert !t.modes().synchronized
+    assert t.take_events() == [Event.Shell(.Prompt), .Shell(.Input), .Shell(.Running), .Shell(.Finished(.Some(2)))]
+}

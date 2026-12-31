@@ -1,0 +1,7 @@
+/// Composition: output and typing in the terminal without a window.
+Package {
+    name: "tools.terminal_speed"
+    entry: "tools.terminal_speed.main"
+    caps: [.Clock, .Stdio]
+    deps: [Dep { name: "terminal" }]
+}

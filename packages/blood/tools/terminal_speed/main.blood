@@ -1,0 +1,30 @@
+/// The same stream as the Ghostty VT comparison. No shell or user data.
+namespace tools.terminal_speed
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let t = terminal.Terminal.new(120, 36)
+        let text = ""
+        for _ in 0..256 { text.push("src/picker.ts:18  compiling filter and generating the search index\r\n") }
+        let color = ""
+        for _ in 0..256 { color.push("\u{1b}[32mPASS\u{1b}[0m  src/picker.ts  (12 tests)  38 ms\r\n") }
+        for chunk in [text, color] {
+            let start = std.sys.Clock.now()
+            for _ in 0..200 { t.feed(chunk) }
+            let elapsed = std.sys.Clock.now() - start
+            std.sys.Stdio.eprintln("${chunk.len() * 200} bytes, $elapsed ns, ${t.end() - t.first()} rows")
+        }
+        let samples: Vec<u64> = []
+        let strip = terminal.StyledLine {}
+        for _ in 0..1000 {
+            let start = std.sys.Clock.now()
+            let key = t.key(.Letter('x'), terminal.KeyMods {})
+            t.feed(key)
+            t.read(t.cursor().at.line, mut strip)
+            samples.push(std.sys.Clock.now() - start)
+        }
+        samples.sort()
+        std.sys.Stdio.eprintln("key, echo and read, ns p50 ${samples[500]} p95 ${samples[950]}")
+    }
+    0
+}

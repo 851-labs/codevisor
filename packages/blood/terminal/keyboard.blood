@@ -1,0 +1,89 @@
+/// Kitty progressive keyboard enhancement. Each screen owns its own stack.
+namespace terminal
+
+@derive(Copy, Eq, Show) pub enum KeyPhase { Press, Repeat, Release }
+@derive(Copy, Eq, Show) pub enum ShellMark { Prompt, Input, Running, Finished(Option<u64>) }
+
+fn shell_mark(body: [u8]) -> Option<ShellMark> {
+    if body.is_empty() || body.len() > 1 && body[1] != ';' { return .None }
+    match body[0] {
+        'A' => .Some(.Prompt), 'B' => .Some(.Input), 'C' => .Some(.Running)
+        'D' => {
+            let status: Option<u64> = .None
+            if body.len() > 2 {
+                let code = std.text.from_utf8_lossy(body[2..std.num.min(body.len(), 18)])
+                if (try std.text.parse_u64(code.split(";")[0])) is .Ok(n) { status = .Some(n) }
+            }
+            .Some(.Finished(status))
+        }
+        _ => .None
+    }
+}
+
+struct Keyboard { flags: u64 = 0, stack: Vec<u64> = [] }
+fn Screen.keyboard_mode(mut s: Screen, c: Csi) {
+    let flags = c.number(0, 0) & 31
+    let old = s.keyboard.flags
+    match c.prefix {
+        '?' => s.push_reply("\u{1b}[?${old}u")
+        '>' => {
+            if s.keyboard.stack.len() == 16 { let _ = s.keyboard.stack.remove(0) catch { std.NotFound => return } }
+            s.keyboard.stack.push(old)
+            s.keyboard.flags = flags
+        }
+        '<' => for _ in 0..std.num.min(c.distance(0), 17) {
+            s.keyboard.flags = s.keyboard.stack.pop() ?? 0
+        }
+        '=' => s.keyboard.flags = match c.number(1, 1) {
+            1 => flags, 2 => old | flags, 3 => old & ~flags, _ => old
+        }
+        _ => {}
+    }
+}
+fn Keyboard.sequence(k: Keyboard) -> str {
+    if k.flags == 0 && k.stack.is_empty() { return "" }
+    let out = "\u{1b}[="
+    for flags in k.stack { out.push("${flags}u\u{1b}[>") }
+    out.push("${k.flags}u")
+    out
+}
+pub fn Terminal.key_event(t: Terminal, key: Key, mods: KeyMods, phase: KeyPhase, text: str) -> str {
+    if t.screen.keyboard.encode(key, mods, phase, text) is .Some(code) { return code }
+    if phase is .Release { return "" }
+    if text.is_empty() { t.legacy(key, mods) } else { text.clone() }
+}
+fn Keyboard.encode(k: Keyboard, key: Key, mods: KeyMods, phase: KeyPhase, text: str) -> Option<str> {
+    let events = k.flags & 2 != 0
+    let all = k.flags & 8 != 0
+    let disambiguate = k.flags & 1 != 0 || all
+    if phase is .Release && !events { return .Some("") }
+    if k.flags == 0 { return .None }
+    let (number, end): (u64, str) = match key {
+        .Letter(c) => (c.to_u64(), "u"), .Space => (32, "u"), .Escape => (27, "u")
+        .Enter => (13, "u"), .Tab => (9, "u"), .Backspace => (127, "u")
+        .Up => (1, "A"), .Down => (1, "B"), .Right => (1, "C"), .Left => (1, "D")
+        .Home => (1, "H"), .End => (1, "F"), .Insert => (2, "~"), .Delete => (3, "~")
+        .PageUp => (5, "~"), .PageDown => (6, "~")
+        .F(n) => match n {
+            1 => (1, "P"), 2 => (1, "Q"), 3 => (13, "~"), 4 => (1, "S")
+            _ => if n >= 5 && n <= 20 { (FUNCTION_KEY_CODES[n.to_u64() - 5], "~") } else { return .None }
+        }
+    }
+    if end == "u" && !all {
+        if !disambiguate { return .None }
+        if !mods.ctrl && !mods.alt && !(key is .Escape) {
+            if !mods.shift || key is .Letter(_) | .Space { return .None }
+        }
+    }
+    let action = if events { match phase { .Press => "", .Repeat => ":2", .Release => ":3" } } else { "" }
+    let content = ""
+    if all && k.flags & 16 != 0 && !(phase is .Release) {
+        for ch in text.chars() { content.push(if content.is_empty() { ";$ch" } else { ":$ch" }) }
+    }
+    let modifier = mods.number()
+    if modifier == 1 && action.is_empty() && content.is_empty() {
+        if number == 1 && end != "u" { return .Some("\u{1b}[$end") }
+        return .Some("\u{1b}[$number$end")
+    }
+    .Some("\u{1b}[$number;$modifier$action$content$end")
+}
