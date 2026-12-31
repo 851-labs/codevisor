@@ -5,6 +5,7 @@
 // frame can be taken at any time, and the window is free to have whatever format and corners it wants.
 //
 // All windows share one device (Gpu). Everything runs on the thread of the window.
+#define _CRT_SECURE_NO_WARNINGS // Microsoft's names for getenv and fopen exist nowhere else.
 #include "../ui_renderer.h"
 #include "../ui_clips.h"
 #include "shaders_wgsl.h"

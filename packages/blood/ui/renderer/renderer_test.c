@@ -2,6 +2,7 @@
 //
 //     renderer_test            all checks on the GPU that UI_GPU asks for
 //     renderer_test FILE.ppm   a frame with everything in it, to look at
+#define _CRT_SECURE_NO_WARNINGS // Microsoft's names for getenv and fopen exist nowhere else.
 #include "../ui_renderer.h"
 #include "../ui_clips.h"
 #include <stdio.h>
