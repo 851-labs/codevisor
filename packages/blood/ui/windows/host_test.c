@@ -10,6 +10,33 @@ extern uint64_t blood_ui_private_board(const uint8_t *, uint64_t, const uint8_t 
 #include "files_win.h"
 #include "caret_win.h"
 
+#include "touch_win.h"
+static void test_touch(void) {
+    WinTouch t = {0};
+    Contact at = {1, 16, 32}, moved = {1, 16, 192};
+    move_touch(&t, WM_POINTERDOWN, at, 0, 1);
+    TouchEvents tap = move_touch(&t, WM_POINTERUP, at, 0, 2);
+    assert(tap.count == 2 && tap.events[0].kind == UI_INBOX_EV_DOWN && tap.events[1].kind == UI_INBOX_EV_UP);
+    move_touch(&t, WM_POINTERDOWN, at, 0, 1);
+    TouchEvents pan = move_touch(&t, WM_POINTERUPDATE, moved, 0, 2);
+    assert(pan.count == 1 && pan.events[0].kind == UI_INBOX_EV_SCROLL && pan.events[0].b == 160);
+    move_touch(&t, WM_POINTERDOWN, (Contact){2, 16, 352}, 0, 3);
+    TouchEvents zoom = move_touch(&t, WM_POINTERUPDATE, (Contact){2, 16, 432}, 0, 4);
+    assert(zoom.count == 2 && zoom.events[1].kind == UI_EV_PINCH && zoom.events[1].a == 32768);
+    move_touch(&t, WM_POINTERUP, moved, 0, 5);
+    assert(!move_touch(&t, WM_POINTERUP, (Contact){2}, 0, 6).count && t.kind == NO_TOUCH);
+    move_touch(&t, WM_POINTERDOWN, at, 0, 1);
+    assert(move_touch(&t, WM_TIMER, at, 0, 2).events[0].kind == UI_INBOX_EV_DOWN);
+    assert(move_touch(&t, WM_POINTERUPDATE, moved, 0, 3).events[0].kind == UI_INBOX_EV_MOVE);
+    assert(move_touch(&t, WM_POINTERCAPTURECHANGED, moved, 0, 4).events[0].kind == UI_INBOX_EV_UP);
+    assert(t.kind == NO_TOUCH);
+    assert(!ui_win_mapvk_char_to_scalar(0x80000000u | '~'));
+    assert(ui_win_should_accept_char(UI_MOD_CMD | UI_MOD_OPT, true));
+    assert(!ui_win_should_accept_char(UI_MOD_CMD | UI_MOD_OPT, false));
+    uint16_t high = 0;
+    assert(!ui_win_decode_wm_char(&high, 0xd83d));
+    assert(ui_win_decode_wm_char(&high, 0xde00) == 0x1f600 && !high);
+}
 static void test_caret(void) {
     QuadInst q[3] = {0};
     assert(last_caret(q, 3) == UINT32_MAX);
@@ -178,6 +205,7 @@ static LRESULT CALLBACK menu_hook(int code, WPARAM wp, LPARAM lp) {
 
 int main(void) {
     test_caret();
+    test_touch();
     uint64_t host = blood_ui_open(640, 400, (void *)"Window", 6, UI_WINDOW_HEADLESS_DAEMON | UI_WINDOW_SCALE_1X);
     assert(host);
     assert(!ui_win_hwnd_for_host(host));
