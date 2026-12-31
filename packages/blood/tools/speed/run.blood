@@ -38,7 +38,8 @@ priv fn spin(stop: std.sync.Atomic<bool>) { while !stop.load(.Relaxed) {} }
 fn measure(root: str, runs: u64) -> Vec<Samples>
     needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Problem } {
     // The path of a socket in it can't be long, and that of the usual folder for temporary files is.
-    let folder = "/tmp/codevisor-speed-${std.sys.Process.pid()}"
+    let base = if std.os.target() == .Windows { "$root/build" } else { "/tmp" }
+    let folder = "$base/codevisor-speed-${std.sys.Process.pid()}"
     // Only this user can open it, and one that is there already belongs to somebody else.
     std.sys.Fs.create_dir_mode(folder, 0o700) catch { e =>
         fail Problem { reason: "can't make a folder for the trial: $e" }
@@ -60,10 +61,21 @@ fn measure(root: str, runs: u64) -> Vec<Samples>
     all
 }
 
+priv fn executable(path: str) -> str {
+    if std.os.target() == .Windows { "$path.exe" } else { path.clone() }
+}
+
 struct Trial { root: str, folder: str }
 
 /// Nothing of the person gets to the app: no home, no shell of theirs, no settings of the terminal.
 priv fn Trial.environment(t: Trial) -> Vec<str> {
+    if std.os.target() == .Windows {
+        let home = "${t.folder}/home"
+        return [
+            "HOME=$home", "USERPROFILE=$home", "MISO_PERSON_HOME=$home", "APPDATA=$home", "LOCALAPPDATA=$home"
+            "TMPDIR=${t.folder}", "TEMP=${t.folder}", "TMP=${t.folder}", "MISO_BACKGROUND=1", "MISO_ROOT=${t.root}"
+        ]
+    }
     [
         "HOME=${t.folder}/home", "MISO_PERSON_HOME=${t.folder}/home", "TMPDIR=${t.folder}", "SHELL=/bin/sh"
         "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LANG=en_US.UTF-8", "MISO_BACKGROUND=1", "MISO_ROOT=${t.root}"
@@ -73,7 +85,7 @@ priv fn Trial.environment(t: Trial) -> Vec<str> {
 priv fn Trial.play(t: Trial, script: str) -> Report
     needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Problem } {
     let (out, err) = ("${t.folder}/report.json", "${t.folder}/errors.txt")
-    let c = std.sys.command("${t.root}/build/client")
+    let c = std.sys.command(executable("${t.root}/build/client"))
     c.args = ["--many", "--light", "--headless", "--bench", "--script", script.clone()]
     c.env = .Some(t.environment())
     // The app says when its first frame was there, and only this clock is the same in two programs.
@@ -147,7 +159,7 @@ priv fn Trial.run(t: Trial, program: str, args: [str]) -> str needs { std.sys.Pr
 /// The memory at rest after the start, with a few workspaces and with very many.
 priv fn Trial.add_memory(t: Trial, mut all: Vec<Samples>)
     needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Problem } {
-    let drive = "${t.root}/build/tools/drive"
+    let drive = executable("${t.root}/build/tools/drive")
     // They end by themselves later when nobody asks them for anything.
     defer { let _ = try t.run(drive, ["stop", FEW, MANY]) }
     let _ = t.run(drive, ["start", "--samples", "--light", "--name", FEW.clone()])?
@@ -164,6 +176,10 @@ priv fn Trial.memory(t: Trial, name: str) -> f64 needs { std.sys.Fs, std.sys.Pro
         reason: "the app has ended"
     }
     let first = std.num.parse_u64(lock.trim()) ?? fail Problem { reason: "the app has no number" }
+    if std.os.target() == .Windows {
+        let bytes = windows("(Get-Process -Id $first).PrivateMemorySize64")?
+        return (std.num.parse_u64(bytes) ?? fail Problem { reason: "can't read private bytes" }).to_f64() / 1_000_000.0
+    }
     let sum = 0.0
     for pid in family(t.run("ps", ["-axo", "pid=,ppid="])?, first) {
         let bytes = footprint_bytes(t.run("footprint", ["-f", "bytes", "--noCategories", "$pid"]) ?? "")
@@ -194,7 +210,7 @@ priv fn footprint_bytes(said: str) -> Option<u64> {
     bytes
 }
 priv fn program_bytes(root: str) -> u64 needs { std.sys.Fs } fails { Problem } {
-    let info = std.sys.Fs.stat("$root/build/client") catch { e => fail Problem { reason: "it isn't built: $e" } }
+    let info = std.sys.Fs.stat(executable("$root/build/client")) catch { e => fail Problem { reason: "it isn't built: $e" } }
     info.len
 }
 

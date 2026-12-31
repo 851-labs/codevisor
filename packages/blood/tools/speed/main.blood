@@ -1,8 +1,8 @@
 /// ./b speed: measures the client without a window, on made-up data, and compares it with
 /// apps/client/speed/baseline.json.
 ///
-/// Only numbers from the same kind of Mac are compared. The file says which chip, macOS, Blood and commit a number is
-/// from, and nothing else about the Mac or its owner: the repository is public.
+/// Only numbers from the same kind of computer are compared. The file says which chip, OS, Blood and commit a number is
+/// from, and nothing else about the computer or its owner: the repository is public.
 namespace tools.speed
 
 priv const HELP: str = """
@@ -11,11 +11,11 @@ apps/client/speed/baseline.json.
 
   ./b speed [flags]
 
-  --save-baseline   what is measured is the new baseline for this kind of Mac
+  --save-baseline   what is measured is the new baseline for this kind of computer
   --runs N          how often the script is played, 3 without it
   --all-runs        print the number of every run too
 
-It ends with 1 when something got clearly slower or larger. While other programs keep the Mac busy, times are shown and
+It ends with 1 when something got clearly slower or larger. While other programs keep the computer busy, times are shown and
 not compared. packages/blood/docs/TOOLS.md has the rest.
 """
 
@@ -69,23 +69,25 @@ priv fn measure_client(o: Options) -> bool
     let root = tools.common.root()
     let load = busy_share()?
     if load > MOST_LOAD {
-        std.sys.Stdio.eprintln("speed: other programs keep ${percent(load)} of this Mac busy, so times say little")
+        std.sys.Stdio.eprintln("speed: other programs keep ${percent(load)} of this computer busy, so times say little")
     }
     // One that can't be read is told before the measuring.
     let baseline = read_baseline(root)?
-    let now = this_mac(root, load)?
-    let samples = if load > MOST_LOAD { measure(root, o.runs)? } else { measure_at_full_clock(root, o.runs)? }
+    let now = machine(root, load)?
+    let samples = if std.os.target() == .Windows || load > MOST_LOAD {
+        measure(root, o.runs)?
+    } else { measure_at_full_clock(root, o.runs)? }
     let is_busy = load > MOST_LOAD
     now.values = [
         Value { name: s.metric.name.clone(), value: s.result() } for s in samples if s.metric.steady || !is_busy
     ]
-    let before = same_mac(baseline, now)
+    let before = same_machine(baseline, now)
     say(table(samples, now, before, o.all_runs))
     if o.save_baseline {
         replace(mut baseline, now)
         write_baseline(root, baseline)?
         say("apps/client/speed/baseline.json has these numbers now${if is_busy {
-            ", but no times: save it again when the Mac is quiet"
+            ", but no times: save it again when the computer is quiet"
         } else { "" }}")
         return true
     }

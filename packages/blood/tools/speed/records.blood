@@ -24,6 +24,11 @@ const MOST_LOAD: f64 = 0.3
 /// The share of the cores that other programs use, over two seconds. The load average still has the build in it that
 /// ends right before this.
 fn busy_share() -> f64 needs { std.sys.Process } fails { Problem } {
+    if std.os.target() == .Windows {
+        let query = "Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter \"Name='_Total'\""
+        let load = windows("Start-Sleep 2; ($query).PercentProcessorTime")?
+        return (std.num.parse_u64(load) ?? fail Problem { reason: "can't read CPU use" }).to_f64() / 100.0
+    }
     // The first of the two samples is about the time since the Mac started.
     idle_share(said("top", ["-l", "2", "-s", "2", "-n", "0"])?).map({ move idle => 1.0 - idle })
         ?? fail Problem { reason: "top doesn't say how busy this Mac is" }
@@ -43,18 +48,34 @@ priv fn idle_share(top: str) -> Option<f64> {
     found
 }
 /// Where and with what it is measured. Never add a name of the Mac or of a person.
-fn this_mac(root: str, load: f64) -> Record needs { std.sys.Process, std.sys.Fs } fails { Problem } {
+fn machine(root: str, load: f64) -> Record needs { std.sys.Process, std.sys.Fs } fails { Problem } {
     let workspace = tools.common.read_text("$root/workspace.blood") ?? fail Problem { reason: "no workspace.blood" }
     let changed = said("git", ["-C", root.clone(), "status", "--porcelain", "--untracked-files=no", "--", ".", ":!apps/client/speed"])?
+    let win = std.os.target() == .Windows
+    let day = if win { windows("[DateTime]::UtcNow.ToString('yyyy-MM-dd')")? } else {
+        said("date", ["-u", "+%Y-%m-%d"])?
+    }
+    let processor = if win {
+        let cpu = windows("(Get-CimInstance Win32_Processor | Select-Object -First 1).Name")?
+        let cores = windows("[Environment]::ProcessorCount")?
+        let version = windows("[Environment]::OSVersion.Version.ToString()")?
+        "$cpu, $cores cores, Windows $version"
+    } else {
+        "${said("sysctl", ["-n", "machdep.cpu.brand_string"])?}, ${said("sysctl", ["-n", "hw.ncpu"])?} cores"
+    }
     Record {
-        date: said("date", ["-u", "+%Y-%m-%d"])?
+        date: day
         commit: "${said("git", ["-C", root.clone(), "rev-parse", "--short=9", "HEAD"])?}${if changed.is_empty() { "" } else { "+" }}"
-        chip: "${said("sysctl", ["-n", "machdep.cpu.brand_string"])?}, ${said("sysctl", ["-n", "hw.ncpu"])?} cores"
-        macos: said("sw_vers", ["-productVersion"])?
+        chip: processor
+        macos: if win { "" } else { said("sw_vers", ["-productVersion"])? }
         blood: (workspace.split("toolchain: \"").get_cloned(1) ?? "").split("\"")[0].clone()
         load: (load * 100.0).round() / 100.0
     }
 }
+fn windows(query: str) -> str needs { std.sys.Process } fails { Problem } {
+    said("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", query.clone()])?
+}
+
 /// What a small program prints, without the end of its line.
 priv fn said(program: str, args: [str]) -> str needs { std.sys.Process } fails { Problem } {
     let r = tools.common.run(program, args)
@@ -74,8 +95,8 @@ fn write_baseline(root: str, all: Vec<Record>) needs { std.sys.Fs } fails { Prob
     let text = std.json.encode_pretty_with(all, std.json.PrettyOptions { indent: 2 })
     std.sys.write_text(speed_file(root, "baseline.json"), "$text\n") catch { e => fail Problem { reason: "$e" } }
 }
-/// The baseline from this kind of Mac.
-fn same_mac(all: Vec<Record>, now: Record) -> Option<Record> {
+/// The baseline from this kind of computer.
+fn same_machine(all: Vec<Record>, now: Record) -> Option<Record> {
     all.find({ r => r.chip == now.chip })
 }
 fn replace(mut all: Vec<Record>, now: Record) {
@@ -89,13 +110,13 @@ test "the last sample of top counts" {
     assert idle_share("Processes: 9\n$first\nCPU usage: 6.0% user, 19.0% sys, 75.0% idle\n") == .Some(0.75)
     assert idle_share("nothing") is .None
 }
-test "a baseline has one record for each kind of Mac" {
+test "a baseline has one record for each kind of computer" {
     let all: Vec<Record> = []
     replace(mut all, Record { chip: "M4", commit: "1" })
     replace(mut all, Record { chip: "M2", commit: "2" })
     replace(mut all, Record { chip: "M4", commit: "3" })
     assert all.len() == 2
-    assert same_mac(all, Record { chip: "M4" }) is .Some(r) && r.commit == "3"
-    assert same_mac(all, Record { chip: "M1" }) is .None
+    assert same_machine(all, Record { chip: "M4" }) is .Some(r) && r.commit == "3"
+    assert same_machine(all, Record { chip: "M1" }) is .None
     assert std.json.decode<Vec<Record>>(std.json.encode(all))? == all
 }
