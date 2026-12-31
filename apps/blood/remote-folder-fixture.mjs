@@ -54,6 +54,9 @@ export function folderOffice(data) {
     const options = new URLSearchParams(params)
     if (method === "GET") {
       reads.push(route)
+      if (route === "projects/recommendations?limit=12") {
+        return { status: 200, value: fixture.recent ?? [] }
+      }
       const path = options.get("path") ?? home
       if (!folders.has(path)) return { status: 404, value: {} }
       const value = list(path, options.get("showHidden") === "true")

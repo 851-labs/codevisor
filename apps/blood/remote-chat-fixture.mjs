@@ -43,7 +43,8 @@ export async function remoteFixture(lib, options = {}) {
       value = response.value
     } else if (
       data.directories &&
-      (route.startsWith("fs/list") ||
+      (route === "projects/recommendations?limit=12" ||
+        route.startsWith("fs/list") ||
         route.startsWith("fs/entries?") ||
         route === "fs/mkdir" ||
         (method === "POST" && route === "projects"))

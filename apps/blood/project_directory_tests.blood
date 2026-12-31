@@ -208,3 +208,52 @@ test "connected repository rejects late replies after switching machines" {
     app.input(.Key { key: .Escape })
     assert !app.state.project_form.repository.visible
 }
+
+
+priv fn suggested_projects() -> ContinuityPicker {
+    let app = listed_directory_app()
+    app.input(.Activate { id: directory_sheet_id().child("path").child("suggestions") })
+    assert app.state.project_form.loading && !app.state.project_form.saving
+    assert app.state.project_link.jobs[0].payload.contains("\"op\":\"suggestions\"")
+    let page = DirectoryPage {
+        key: DIRECTORY_TWO.clone(), path: "/srv/a studio", total: 2, suggestions: true
+        entries: [
+            HostFolder { name: "Atlas", location: "/work/Atlas", git: false }
+            HostFolder { name: "Atlas", location: "/study/Atlas", git: false }
+        ]
+    }
+    directory_reply(mut app, Reply { route: "@directory", ok: true, key: DIRECTORY_ONE.clone(), directory: .Some(move page) })
+    assert app.state.project_form.directory.page.suggestions
+    assert app.scene.rect_of(directory_sheet_id().child("buttons").child("choose")) is .None
+    assert app.scene.rect_of(directory_sheet_id().child("buttons").child("create")) is .None
+    move app
+}
+
+test "connected project suggestions choose an exact folder before offering registration" {
+    let app = suggested_projects()
+    let use = app.state.project_form.folder_message(.Request { op: "use" })
+    let _ = on(mut app.state, move use, ui.Cmds.new<Msg>())
+    assert app.state.project_link.jobs.is_empty()
+    app.input(.Key { key: .Down })
+    assert app.state.project_form.directory.cursor == 1
+    app.input(.Key { key: .Enter })
+    assert !app.state.project_form.saving && app.state.project_link.jobs.len() == 1
+    let request = app.state.project_link.jobs[0].payload
+    assert request.contains("\"op\":\"child\"") && request.contains("\"index\":1") && !request.contains("Atlas")
+    let page = DirectoryPage { key: DIRECTORY_ONE.clone(), path: "/study/Atlas" }
+    directory_reply(mut app, Reply { route: "@directory", ok: true, key: DIRECTORY_TWO.clone(), directory: .Some(move page) })
+    assert !app.state.project_form.directory.page.suggestions
+    assert app.scene.rect_of(directory_sheet_id().child("buttons").child("choose")) is .Some
+    assert app.state.project_link.jobs.is_empty() && app.state.draft.value() == "Keep this"
+}
+
+test "remote project suggestions support returning to the folder browser and stale row rejection" {
+    let app = suggested_projects()
+    let stale = app.state.project_form.folder_message(.Visit { index: 1 })
+    app.input(.Key { key: .Left })
+    assert app.state.project_link.jobs[0].payload.contains("\"op\":\"back\"")
+    let page = DirectoryPage { key: DIRECTORY_ONE.clone(), path: "/srv/a studio" }
+    directory_reply(mut app, Reply { route: "@directory", ok: true, key: DIRECTORY_TWO.clone(), directory: .Some(move page) })
+    let _ = on(mut app.state, move stale, ui.Cmds.new<Msg>())
+    assert !app.state.project_form.directory.page.suggestions && app.state.project_link.jobs.is_empty()
+}

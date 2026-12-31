@@ -11,6 +11,7 @@ import {
   directoryName,
   directoryRequest,
   joinDirectory,
+  suggestedDirectories,
   typedDirectory
 } from "./remote-directories.mjs"
 
@@ -51,6 +52,8 @@ function request(line) {
     next: ["key"],
     previous: ["key"],
     refresh: ["key"],
+    suggestions: ["key"],
+    back: ["key"],
     go: ["key", "value"],
     child: ["key", "index"],
     create: ["key", "value", "confirmed"],
@@ -163,6 +166,24 @@ export function remoteProjects(info, transport, registry) {
     return { directory, ...clones?.resume() }
   }
 
+  async function suggestions(folder) {
+    const recent = await transport.folderListing("projects/recommendations?limit=12")
+    const { projects } = await navigation()
+    const entries = suggestedDirectories(info.id, projects, recent)
+    await transport.checkMachine()
+    const directory = {
+      key: randomUUID(),
+      path: folder.path,
+      hidden: folder.hidden,
+      suggestions: true,
+      offset: 0,
+      total: entries.length,
+      entries
+    }
+    current = { ...directory, previous: folder.previous ?? folder.offset }
+    return { directory, ...clones?.resume() }
+  }
+
   async function navigation() {
     const listing = await transport.get("navigation")
     registry.checkProjects(listing)
@@ -272,6 +293,15 @@ export function remoteProjects(info, transport, registry) {
       return result
     }
     if (op === "home") return page(undefined, hidden)
+    if (op === "suggestions") return suggestions(folder)
+    if (folder.suggestions) {
+      if (op === "back") return page(path, hidden, folder.previous)
+      if (op === "refresh") return suggestions(folder)
+      ensure(op === "child" && Number.isInteger(index) && index >= 0 && index < entries.length)
+      const target = entries[index].location
+      await inspect(transport, target)
+      return page(target, hidden)
+    }
     if (op === "hidden") return page(path, !hidden)
     if (op === "refresh") return page(path, hidden, offset)
     if (op === "go") return page(typedDirectory(value, home), hidden)

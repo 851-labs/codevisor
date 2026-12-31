@@ -42,6 +42,7 @@ export function directoryRequest(path, hidden) {
 }
 
 export function directoryRead(route) {
+  if (route === "projects/recommendations?limit=12") return true
   if (route === "fs/entries?path=%2F&showHidden=true") return true
   if (typeof route !== "string" || !route.startsWith("fs/list")) return false
   const params = new URLSearchParams(route.slice("fs/list".length))
@@ -75,6 +76,25 @@ export function directoryListing(value, path, hidden) {
     if (hidden || !row.name.startsWith(".")) entries.push({ name: row.name, git: row.isGitRepo })
   }
   return { path: value.path, parent: value.parent, hidden, entries }
+}
+
+export function suggestedDirectories(server, projects, recent) {
+  ensure(Array.isArray(recent) && recent.length <= 12)
+  const seen = new Set(
+    projects.flatMap((p) =>
+      (p.locations ?? []).filter((l) => l.serverId === server).map((l) => l.folderPath)
+    )
+  )
+  const entries = []
+  for (const item of recent) {
+    const location = item?.path
+    if (!directoryPath(location) || location === "/" || seen.has(location)) continue
+    const name = posix.basename(location)
+    if (item.name !== name) continue
+    seen.add(location)
+    entries.push({ name, location, git: false })
+  }
+  return entries
 }
 
 export function typedDirectory(value, home) {
