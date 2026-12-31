@@ -22,6 +22,7 @@ Miso merges each release of Blood, so this usually brings both.
 
 Besides the paths, which `./b upstream` takes care of. Say here what and why.
 
+- `ui/windows/text_win.c`, `text_win.h` and `dwrite_c.h` come directly from Blood v0.0.28, `pkg/ui/win`. Keep the DirectWrite color layers, the text-only header and `text_test.c` when taking a newer version.
 - `ui/mac/glass_mac.inc` puts `packages/blood/THIRD_PARTY_NOTICES.md` into the program. Miso has that file one folder higher.
 - `dev_tools/film.*` is ours, and `drive.blood` and `tools.blood` know its two requests: `./b drive film`.
 - `dev_tools/tools.blood` has a name of ours for the clipboard type that nothing pastes.

@@ -1,0 +1,58 @@
+#include "text_win.h"
+#include <assert.h>
+#include <stdio.h>
+
+// Accent and emoji have more than one byte. Only the grapheme boundaries are caret stops.
+static const uint8_t sample[] = "Cafe\xcc\x81 \xf0\x9f\x98\x80";
+static const uint64_t stops[] = { 0, 1, 2, 3, 6, 7, 11 };
+
+static uint32_t draw(UiText *text, uint32_t capacity) {
+    TextRun run = {
+        .rect = { 0, 0, 300, 40 }, .rgba = { 255, 255, 255, 255 },
+        .size_milli = 16 * 64, .byte_len = sizeof(sample) - 1
+    };
+    GlyphInst glyphs[40];
+    ClipRect clips[8];
+    uint32_t count = 0;
+    ui_text_begin_frame(text);
+    uint32_t n = ui_text_shape(text, &run, 1, sample, sizeof(sample) - 1, false, glyphs, 0, capacity, clips, &count, 8, 0);
+    if (capacity == 5) {
+        assert(n == 5);
+        return n;
+    }
+    bool has_color = false;
+    for (uint32_t i = 0; i < n; i++) {
+        uint16_t rgba[4];
+        memcpy(rgba, &glyphs[i].color, sizeof(rgba));
+        if (rgba[0] != rgba[2] && rgba[3] != 0) has_color = true;
+    }
+    assert(has_color);
+    return n;
+}
+
+int main(void) {
+    UiText *text = ui_text_create(1);
+    assert(text);
+    float initial = 0;
+    for (int step = 4; step <= 8; step++) {
+        float scale = step / 4.f;
+        ui_text_set_scale(text, scale);
+        float width = ui_text_measure(text, scale, sample, sizeof(sample) - 1, 16, 0, NULL, 0);
+        if (step == 4) initial = width;
+        assert(width > 0 && fabsf(width - initial) < 0.1f);
+        float offsets[7];
+        assert(ui_text_field_offsets(text, scale, sample, sizeof(sample) - 1, 16, 0, stops, 7, offsets, 7) == 7);
+        assert(offsets[0] == 0 && fabsf(offsets[6] - width) < 0.1f);
+        for (int i = 1; i < 7; i++) assert(offsets[i] > offsets[i - 1]);
+
+        uint32_t n = draw(text, 40);
+        uint32_t top, bottom;
+        assert(ui_text_take_dirty(text, &top, &bottom) && bottom > top);
+        assert(draw(text, 40) == n);
+        assert(!ui_text_take_dirty(text, &top, &bottom));
+        // With room for only one more glyph, keep the whole emoji as a monochrome outline.
+        draw(text, 5);
+        printf("%.2f scale, %.2f points, %u glyph instances\n", scale, width, n);
+    }
+    ui_text_destroy(text);
+}
