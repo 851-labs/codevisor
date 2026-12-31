@@ -15,3 +15,7 @@ Baseline [cd7dff35b](../../../apps/macos/Codevisor) and [shared Swift](../../../
 | [Bots, mascots and threads](bots.md)                         | L    | Projects, sessions, sandboxes, layout, voice    |
 | [Feed, posts and replies](feed.md)                           | M    | Machines, file transfers, agents, preferences   |
 | [Inspector, agents, tasks and automations](inspector.md)     | L    | Layout, sessions, machines, files, plugins      |
+| [File tree, search and transfers](files.md)                  | M    | Inspector, machines, editor                     |
+| [Editor, drafts and conflicts](editor.md)                    | M    | Files, layout, previews                         |
+| [Lightbox, media, markup and downloads](previews.md)         | L    | Files, composer, browser                        |
+| [Git changes and diff review](review.md)                     | M    | Files, layout, projects                         |

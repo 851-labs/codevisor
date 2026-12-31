@@ -1,0 +1,22 @@
+# Git changes and diff review
+
+## Compare
+
+- Open Changes from New Tab or the workspace’s changes control. Review Options selects Branch (default), Uncommitted (staged and unstaged), Staged, Unstaged or Last Turn (since latest agent turn started). Choose a base, search local and remote branches, retry after refs change.
+- Distinguish loading branches from empty, no matches and unavailable. Show loading changes, non-Git checkout, offline/error with Try Again, missing branch with Choose Branch and no agent turns with Show Uncommitted Changes. Tailor the empty result to the comparison.
+- Expand or collapse files independently. Show added, deleted, renamed, changed lines, hidden context and Show next lines. Preserve line positions and horizontal scroll for long lines. Distinguish binary, too large, rename-only, empty creation/deletion and no content changes. Review is read-only. Mark as Viewed or Not Viewed. No dedicated default shortcut.
+
+## State and service
+
+Pane preferences keep comparison mode, base and viewed path-to-fingerprint mapping. Changed fingerprints invalidate viewed marks. Prune absent paths when updating marks. GET `/v1/fs/git/diff` with path, mode, optional base and revision, `/v1/fs/git/refs`, `/v1/fs/git/pull-request` and `/v1/workspaces/{id}/git?pullRequest=true`. Refresh current comparison as checkout or session changes. No separate diff socket.
+
+**Reconsider** An unrenderable diff must still count as a changed file. Don’t let a binary or size placeholder resemble a clean comparison.
+
+## Swift references
+
+- `apps/macos/Codevisor/Features/Panes` — [ReviewPane.swift](../../../apps/macos/Codevisor/Features/Panes/ReviewPane.swift)
+- `packages/swift/CodevisorUI/Sources/CodevisorUI/Review` — [ReviewPaneToolbar.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Review/ReviewPaneToolbar.swift), [ReviewPaneModel.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Review/ReviewPaneModel.swift), [ReviewPaneView.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Review/ReviewPaneView.swift), [ReviewBranchSheet.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Review/ReviewBranchSheet.swift), [ReviewBaseAutocomplete.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Review/ReviewBaseAutocomplete.swift), [ReviewFileBody.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Review/ReviewFileBody.swift), [ReviewDiffSegment.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Review/ReviewDiffSegment.swift), [ReviewSurface.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Review/ReviewSurface.swift), [ServerGitDiffMode+Presentation.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Review/ServerGitDiffMode+Presentation.swift)
+- `packages/swift/CodevisorCore/Sources/CodevisorCore/Panes` — [ReviewPanePreferences.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Panes/ReviewPanePreferences.swift)
+- `packages/swift/CodevisorClient/Sources/CodevisorClient` — [CodevisorServerClient+GitReview.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+GitReview.swift)
+
+[All areas](README.md)
