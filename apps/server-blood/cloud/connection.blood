@@ -333,5 +333,5 @@ priv fn random_part() -> f64 needs { std.sys.Random } {
 
 priv fn take_item(app: server.app.App, frame: server.values.Value) needs { server.app.AppHost } {
     if server.managed.is_managed(app) && frame.is_text("kind", server.managed.CHAT_COMMAND) { return server.managed.take_command(app, frame) }
-    app.later(.TakeInboxItem, frame)
+    queue_inbox_item(app, frame)
 }

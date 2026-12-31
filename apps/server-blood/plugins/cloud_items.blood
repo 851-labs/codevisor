@@ -2,7 +2,9 @@ namespace server.plugins
 
 priv const LONGEST_REASON: u64 = 300
 
-pub fn take_webhook(app: server.app.App, payload: server.values.Value) needs { server.app.AppHost } { server.plugins.events.take_webhook(app, payload) }
+pub fn take_signed_webhook(app: server.app.App, payload: server.values.Value) needs { server.app.AppHost } { server.plugins.events.take_signed_webhook(app, payload) }
+
+pub fn pass_on_webhook(app: server.app.App, payload: server.values.Value) needs { server.app.AppHost } { server.plugins.events.pass_on_webhook(app, payload) }
 
 pub fn finish_relayed_sign_in(app: server.app.App, callback: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
     let .Err(refused) = try finish_relayed(app, callback) else { return server.values.object().with_flag("ok", true) }

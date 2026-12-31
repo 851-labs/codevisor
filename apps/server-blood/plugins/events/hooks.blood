@@ -8,16 +8,16 @@ priv const HASH_LENGTH: u64 = 16
 priv const MOST_SEEN: u64 = 2000
 priv const SECRETS_GROUP: str = "local.plugin-webhook-secrets"
 
-pub fn take_webhook(app: server.app.App, request: server.values.Value) needs { server.app.AppHost } {
-    let inbox = request.said("inboxId")
-    if app.watching.routes.get(inbox) is .Some(route) {
-        let told = try deliver_to_ingress(app, route, request)
-        if told is .Err(trouble) { log_source_trouble(trouble.message) }
-    }
-    if app.watching.hooks.get(inbox) is .Some(hook) {
-        let taken = try take_signed(app, hook, request)
-        if taken is .Err(trouble) { log_source_trouble(trouble.message) }
-    }
+pub fn take_signed_webhook(app: server.app.App, request: server.values.Value) needs { server.app.AppHost } {
+    let hook = app.watching.hooks.get(request.said("inboxId")) ?? return
+    let taken = try take_signed(app, hook, request)
+    if taken is .Err(trouble) { log_source_trouble(trouble.message) }
+}
+
+pub fn pass_on_webhook(app: server.app.App, request: server.values.Value) needs { server.app.AppHost } {
+    let route = app.watching.routes.get(request.said("inboxId")) ?? return
+    let told = try deliver_to_ingress(app, route, request)
+    if told is .Err(trouble) { log_source_trouble(trouble.message) }
 }
 
 fn Worker.hold_webhook(worker: Worker, type: server.values.Value) -> f64 needs { server.app.AppHost } fails { Trouble } {

@@ -6,6 +6,7 @@
 #include <signal.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 enum { STREAMS = 3, READ_END = 0, WRITE_END = 1, HIGHEST_STANDARD_FD = 2, START_FAILED = 127 };
@@ -87,6 +88,18 @@ static int reported_failure(int reading) {
   return length == sizeof failure ? failure : 0;
 }
 
+static void collect(pid_t pid) {
+  while (waitpid(pid, NULL, 0) == -1 && errno == EINTR) {
+  }
+}
+
+static int outcome_of(pid_t pid, int reading) {
+  if (pid == -1) return errno;
+  int failure = reported_failure(reading);
+  if (failure != 0) collect(pid);
+  return failure;
+}
+
 static pid_t start_program(const struct pipes *pipes, const char *folder, char **argv, char **env, int leads) {
   if (argv == NULL || env == NULL || argv[0] == NULL) {
     errno = EINVAL;
@@ -96,9 +109,10 @@ static pid_t start_program(const struct pipes *pipes, const char *folder, char *
   int report = -1;
   if (open_pipe(&reading, &report) != 0) return -1;
   pid_t pid = fork_program(pipes, report, folder, argv, env, leads);
-  int failure = pid == -1 ? errno : 0;
+  int refused = errno;
   close(report);
-  if (pid != -1) failure = reported_failure(reading);
+  errno = refused;
+  int failure = outcome_of(pid, reading);
   close(reading);
   errno = failure;
   return failure == 0 ? pid : -1;
@@ -152,9 +166,10 @@ int32_t codevisor_child_start_linked(const uint8_t *args, size_t args_length, co
     pid = fork();
     if (pid == 0) become_runner(link, report, argv, variables);
   }
-  int failure = pid == -1 ? errno : 0;
+  int refused = errno;
   if (report != -1) close(report);
-  if (pid != -1) failure = reported_failure(reading);
+  errno = refused;
+  int failure = outcome_of(pid, reading);
   if (reading != -1) close(reading);
   free(argv);
   free(variables);

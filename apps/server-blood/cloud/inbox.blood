@@ -1,15 +1,47 @@
 namespace server.cloud
 
 priv const MOST_REMEMBERED: u64 = 2000
+priv const WEBHOOKS: str = "webhooks"
 priv const MALFORMED: str = "The sign-in callback was malformed"
 
+pub fn queue_inbox_item(app: server.app.App, item: server.values.Value) needs { server.app.AppHost } {
+    if !is_webhook(item) { return app.later(.TakeInboxItem, item) }
+    app.later(.TakeInboxItem, item.clone().with_number("ticket", app.lanes.join(WEBHOOKS)))
+}
+
 pub fn take_inbox_item(app: server.app.App, item: server.values.Value) needs { server.app.AppHost } {
-    let id = item.said("itemId")
-    if id == "" || app.cloud.seen_items.has(id) { return acknowledge(app, id, .None) }
-    let .Some(member) = app.cloud.member() else { return }
-    let .Ok(payload) = try opened_item(member.secret_key, item) else { return }
+    if is_webhook(item) { return take_webhook(app, item) }
+    let payload = new_payload(app, item) ?? return
     let outcome = if item.is_text("kind", "oauth") { Option<server.values.Value>.Some(finish_sign_in(app, payload)) } else { Option<server.values.Value>.None }
-    if item.is_text("kind", "webhook") { server.plugins.take_webhook(app, payload) }
+    settle(app, item, outcome)
+}
+
+priv fn take_webhook(app: server.app.App, item: server.values.Value) needs { server.app.AppHost } {
+    let ticket = (item.number_of("ticket") ?? 0.0).to_u64()
+    let opened: Option<server.values.Value> = app.in_turn(WEBHOOKS, ticket, { =>
+        let payload = new_payload(app, item) ?? return .None
+        server.plugins.take_signed_webhook(app, payload)
+        .Some(payload)
+    })
+    let payload = opened ?? return
+    server.plugins.pass_on_webhook(app, payload)
+    settle(app, item, .None)
+}
+
+priv fn is_webhook(item: server.values.Value) -> bool { item.is_text("kind", "webhook") }
+
+priv fn new_payload(app: server.app.App, item: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } {
+    let id = item.said("itemId")
+    if id == "" || app.cloud.seen_items.has(id) {
+        acknowledge(app, id, .None)
+        return .None
+    }
+    let member = app.cloud.member() ?? return .None
+    try opened_item(member.secret_key, item)
+}
+
+priv fn settle(app: server.app.App, item: server.values.Value, outcome: Option<server.values.Value>) {
+    let id = item.said("itemId")
     remember(app, id)
     acknowledge(app, id, outcome)
 }

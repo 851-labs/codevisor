@@ -121,9 +121,9 @@ pub fn Sampler.release(move sampler: Sampler) {
 }
 
 priv fn Trees.sample(trees: Trees) -> bool needs { ProcessTable, std.sys.Clock } {
-    let table = list_processes()
     let now = std.sys.Clock.now()
     std.sync.Shared.with_mutex(trees.state, { mut state =>
+        let table = list_processes()
         for at in 0..state.list.len() { if state.list[at].is_sampled { state.list[at].capture(table, now) } }
         state.report()
         state.list.any { tree => tree.is_sampled }
