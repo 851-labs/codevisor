@@ -26,8 +26,14 @@ export function cloudPanels({ mode, cloud, record, storage, checkMachine, signal
       ? pluginConsent(() => localProfile(storage, "plugin-consent")())
       : undefined
   const port = secure ? record.port : undefined
-  const legacy = () =>
-    pluginsPanel({ ...context, signInPort: port, blockedPublishers: () => [], consent: queue })
+  const legacy = (_, setup) =>
+    pluginsPanel({
+      ...context,
+      setup,
+      signInPort: port,
+      blockedPublishers: () => [],
+      consent: queue
+    })
   if (!personal) return { account: accountPanel, plugins: legacy, machines: machinesPanel }
 
   async function native(op, fields = {}) {
@@ -83,17 +89,17 @@ export function cloudPanels({ mode, cloud, record, storage, checkMachine, signal
     }
   }
 
-  async function plugins() {
+  async function plugins(_, setup) {
     const policy = await preferences().catch(() => undefined)
     if (!policy) {
       return {
         title: "Plugins",
         note: "Couldn’t verify Cloud plugin preferences. Check your connection or open Account to refresh your sign-in.",
-        actions: [{ title: "Try Again", run: plugins }]
+        actions: [{ title: "Try Again", run: () => plugins(undefined, setup) }]
       }
     }
     const { userId, account, blockedPublishers } = policy
-    await flush(userId).catch(() => undefined)
+    if (!setup) await flush(userId).catch(() => undefined)
     const active = async () => {
       if (!isDeepStrictEqual(policy, await preferences()))
         throw new Error("Cloud account or publisher settings changed")
@@ -108,6 +114,7 @@ export function cloudPanels({ mode, cloud, record, storage, checkMachine, signal
 
     return pluginsPanel({
       ...context,
+      setup,
       get: async (path) => {
         if (path.endsWith("/sign-in")) await active()
         const result = await context.get(path)

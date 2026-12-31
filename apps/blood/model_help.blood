@@ -66,13 +66,5 @@ fn visit_model_settings(mut s: State, provider: ModelHelp, generation: u64, mut 
     if generation != s.generation || s.settings.dismiss || s.settings.locked || s.settings.prompt != .None { return }
     if !model_settings(s, s.query).contains(provider) { return }
     dismiss_menu(mut s, mut cmds)
-    settings_main(mut s, .Open)
-    if !s.settings.requested { return }
-    let flow = s.settings.server.flow
-    if flow.writing || flow.ask is .Some || flow.choosing || !flow.editors.is_empty() { return }
-    if s.settings.visible { settings_navigate(mut s.settings.history, .Harnesses) }
-    else { s.settings.history = SettingsHistory { current: .Harnesses } }
-    retire_server_read(mut s.settings.server)
-    s.settings.scroll = .Some(.Start)
-    refresh_server(mut s.settings, provider.id)
+    visit_settings_page(mut s, .Harnesses, provider.id)
 }

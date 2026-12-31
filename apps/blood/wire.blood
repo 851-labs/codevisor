@@ -25,6 +25,7 @@ namespace codevisor
     quotes: Vec<QuoteMark> = []
     apps: Vec<PluginLabel> = []
     builds: Vec<IPhoneBuild> = []
+    setups: Vec<PluginSetupCard> = []
 }
 
 @derive(std.Json, Eq) struct QueueReceipt {

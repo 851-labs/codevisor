@@ -107,6 +107,7 @@ enum Msg {
     FocusFavorite
     FocusTerminal { generation: u64, draft: u64 }
     ManageHarnesses
+    PluginSetup { generation: u64, route: str, row: u64, card: PluginSetupCard }
     ModelSettings { provider: ModelHelp, generation: u64 }
     RefreshHarnesses
     FilterHarnesses { query: str }
@@ -303,6 +304,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Favorite { choice, harness, model, favorite } => save_favorite(mut s, choice, harness, model, favorite, mut cmds)
         .FocusFavorite => focus_favorite(s, mut cmds)
         .ManageHarnesses => manage_harnesses(mut s, mut cmds)
+        .PluginSetup { generation, route, row, card } => visit_setup(mut s, generation, route, row, card)
         .ModelSettings { provider, generation } => visit_model_settings(mut s, provider, generation, mut cmds)
         .ChangeHarness { id, revision } => {
             change_harness(mut s, id, revision)

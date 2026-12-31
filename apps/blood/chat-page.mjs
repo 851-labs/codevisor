@@ -5,6 +5,7 @@ import { conversation, verifiedSession } from "./conversation.mjs"
 import { displayedGoal } from "./goal-actions.mjs"
 import { iosBuildRows } from "./ios-builds.mjs"
 import { displayedPlan } from "./plan-review.mjs"
+import { pluginSetupRows } from "./plugin-setup-cards.mjs"
 import { following, queueLimit, queueView, readQueue } from "./prompt-queue.mjs"
 
 export async function chatPage(
@@ -90,6 +91,7 @@ export async function chatPage(
   if (current && actions?.retries && page.session.lastTurnFailure) reserved += 256
   const reply = conversation(route, page, {
     builds: current ? builds : undefined,
+    setups: !frame && current ? pluginSetupRows(page, route.id, route.serverId) : undefined,
     parentPrompt: !frame && current ? parentPrompts(route, page) : undefined,
     streaming: streaming && current,
     provisional,

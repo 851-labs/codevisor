@@ -73,6 +73,7 @@ namespace codevisor
     tab: str
     @std.Json(omit_empty) harness: str = ""
     @std.Json(omit_empty) project: str = ""
+    @std.Json(omit_empty) setup: Option<PluginSetupTarget> = .None
     token: str = ""
     action: u64 = 0
     confirmed: bool = false
@@ -338,6 +339,9 @@ fn panel_result(mut settings: SettingsState, move reply: Reply, mut cmds: ui.Cmd
         if !reply.voice_clip.is_empty() && settings.history.current == .Voice && settings.server.flow.writing &&
             settings.server.voice_enabled && reply.voice_clip.len() <= 960060 {
             settings.voice.clip = move reply.voice_clip
+        }
+        if page.tab == "plugins" && (settings.server.flow.writing || (settings.server.flow.watch.running && page.watch_ms == 0)) {
+            settings.server.check_setups = true
         }
         install_settings_panel(mut settings, page.clone())
         settings.server.flow.guide_link = move login

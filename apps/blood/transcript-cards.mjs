@@ -1,4 +1,5 @@
 import { publicSource } from "./conversation-visibility.mjs"
+import { matchingBuilds } from "./ios-builds.mjs"
 import { hasHiddenTag } from "./quote-tags.mjs"
 
 function label(value) {
@@ -21,4 +22,11 @@ export function pluginLabels(item) {
     result.push({ view, title, tool: label(app.toolName) })
   }
   return result
+}
+
+export function transcriptCards(options, page, index) {
+  const builds = matchingBuilds(options.builds, page, index)
+  const setups = options.setups?.get(page.items[index])
+  if (builds || setups) return { ...(builds && { builds }), ...(setups && { setups }) }
+  return undefined
 }

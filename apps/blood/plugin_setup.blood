@@ -1,0 +1,96 @@
+namespace codevisor
+
+@derive(std.Json, Eq) struct PluginSetupTarget {
+    machine: str
+    server: str
+    catalog: str
+    title: str
+}
+
+@derive(std.Json, Eq) struct PluginSetupCard {
+    id: str
+    title: str
+    summary: str
+    connected: bool = false
+    target: Option<PluginSetupTarget> = .None
+}
+
+priv fn can_open_setup(s: State, route: str) -> bool {
+    s.navigation.connection == "interactive" && s.navigation.settings_write && s.settings.server.connected &&
+        !s.demonstration && !s.preediting && s.reader.wanted == route && !route.is_empty() &&
+        !s.settings.dismiss && !s.settings.locked && s.settings.prompt == .None && s.menu == .Closed &&
+        !showing_picture(s)
+}
+
+fn visit_setup(mut s: State, generation: u64, route: str, row: u64, card: PluginSetupCard) {
+    if generation != s.generation || !can_open_setup(s, route) || card.connected || card.id.is_empty() || card.target.is_none() { return }
+    let .Some(reply) = s.reader.reply else { return }
+    if !reply.ok || reply.route != route || row >= reply.lines.len() || reply.lines[row].user || !reply.lines[row].setups.contains(card) { return }
+    visit_settings_page(mut s, .Plugins, "", card.target)
+}
+
+fn reload_plugin_setups(mut s: State) {
+    if !std.mem.replace(mut s.settings.server.check_setups, false) { return }
+    if s.reader.pending || s.reader.superseded || !s.reader.earlier.is_empty() || s.reader.wanted.is_empty() { return }
+    let .Some(page) = s.reader.reply else { return }
+    if !page.ok || page.route != s.reader.wanted || page.archived { return }
+    for line in page.lines {
+        if line.user || line.notice { continue }
+        for setup in line.setups {
+            if !setup.connected && setup.target is .Some {
+                s.reader.refresh = true
+                return
+            }
+        }
+    }
+}
+
+fn plugin_setup_cards(s: State, line: Line, route: str, row: u64, width: f32, preceding: bool, mut v: ui.View<Msg>) {
+    if line.setups.is_empty() || width < 60.0 { return }
+    let cap = std.num.min(520.0, width)
+    let c = s.colors
+    let style = v.style(ui.Style {
+        bg: .Some(ink(c.card)), radius: 14.0, squircle: true
+        border_w: 1.0, border: .Some(ink(c.rule)), clip_children: true
+    })
+    let icon = cap >= 310.0
+    let accessory = cap >= 220.0
+    let limit = cap - 24.0 - (if icon { 50.0 } else { 0.0 }) - (if accessory { 96.0 } else { 0.0 })
+    let pad = ui.Insets { top: if preceding { 12.0 } else { 0.0 } }
+    let enabled = can_open_setup(s, route)
+    v.col("plugin-setups", ui.Box { w: .Fixed(cap), gap: 10.0, pad }) { mut v =>
+        for i in 0..line.setups.len() {
+            let card = line.setups[i]
+            v.row_ix(i, ui.Box { w: .Fixed(cap), align: .Center, gap: 12.0, pad: ui.Insets.all(12.0), style }) { mut v =>
+                if icon {
+                    let bg = v.style(ui.Style { bg: .Some(ink(0xaf52de)), radius: 10.0, squircle: true })
+                    v.row("badge", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0), align: .Center, justify: .Center, style: bg }) { mut v =>
+                        symbol(mut v, "glyph", "puzzlepiece.fill", 19.0, 23.0, 0xffffff)
+                        v.decorative()
+                    }
+                }
+                v.col("labels", ui.Box { w: .Fixed(limit), gap: 3.0 }) { mut v =>
+                    compact(mut v, "title", card.title, 14.0, ui.FACE_SEMIBOLD, limit, c.label)
+                    if !card.summary.is_empty() {
+                        let font = ui.Font { line_height: 16.0, trim_line_height: false, ..ui.Font.sized(12.0, ui.FACE_REGULAR) }
+                        let paint = v.style(ui.Style { font, color: .Some(ink(c.secondary_label)) })
+                        v.text_box("summary", card.summary, .Fill, .Hug, paint)
+                    }
+                    if !accessory { setup_control(s, card, route, row, enabled, std.num.min(84.0, limit), mut v) }
+                }
+                if accessory { setup_control(s, card, route, row, enabled, 84.0, mut v) }
+            }
+        }
+    }
+}
+
+priv fn setup_control(s: State, card: PluginSetupCard, route: str, row: u64, enabled: bool, width: f32, mut v: ui.View<Msg>) {
+    if card.connected || browsing(s) || card.target.is_none() {
+        let label_text = if card.connected { "Connected" } else if browsing(s) { "Read-only" } else { "Unavailable" }
+        compact(mut v, "status", label_text, 12.0, ui.FACE_MEDIUM, width, s.colors.secondary_label)
+        return
+    }
+    let action = Msg.PluginSetup { generation: s.generation, route: route.clone(), row, card: card.clone() }
+    sheet_pill(s.colors, "connect", "Connect", width, .Primary, enabled, move action, mut v)
+    action_name(mut v, "Connect ${card.title}")
+}

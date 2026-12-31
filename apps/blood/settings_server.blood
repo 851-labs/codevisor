@@ -11,6 +11,7 @@ namespace codevisor
 
 struct ServerRead {
     models_changed: bool = false
+    check_setups: bool = false
     inline_privacy: bool = false
     feed_enabled: bool = false
     ios_distribution: bool = false
@@ -44,7 +45,7 @@ fn settings_can_refresh(settings: SettingsState) -> bool {
         !panel_route(settings).is_empty())
 }
 
-fn refresh_server(mut settings: SettingsState, harness: str = "") {
+fn refresh_server(mut settings: SettingsState, harness: str = "", setup: Option<PluginSetupTarget> = .None) {
     if !settings_can_refresh(settings) {
         retire_server_read(mut settings.server)
         return
@@ -58,7 +59,7 @@ fn refresh_server(mut settings: SettingsState, harness: str = "") {
     if !page.is_empty() {
         if !settings.server.flow.task.is_empty() { return }
         let project = if page == "branches" || page == "deleteProject" { settings.history.project.clone() } else { "" }
-        let data = std.json.encode<PageRequest>(PageRequest { tab: page.clone(), harness: harness.clone(), project: move project })
+        let data = std.json.encode<PageRequest>(PageRequest { tab: page.clone(), harness: harness.clone(), project: move project, setup: setup.clone() })
         let subpage = settings.server.flow.subpage
         reset_settings_panel(mut settings.server)
         settings.server.flow.subpage = subpage
@@ -196,4 +197,16 @@ fn privacy_section(s: State, width: f32, mut v: ui.View<Msg>) {
             form_note(s.colors, "Connect to a worktree server to see its saved privacy choices.", width, mut v)
         }
     }
+}
+
+fn visit_settings_page(mut s: State, tab: SettingsTab, harness: str = "", setup: Option<PluginSetupTarget> = .None) {
+    settings_main(mut s, .Open)
+    if !s.settings.requested { return }
+    let flow = s.settings.server.flow
+    if flow.writing || flow.ask is .Some || flow.choosing || !flow.editors.is_empty() { return }
+    if s.settings.visible { settings_navigate(mut s.settings.history, tab) }
+    else { s.settings.history = SettingsHistory { current: tab } }
+    retire_server_read(mut s.settings.server)
+    s.settings.scroll = .Some(.Start)
+    refresh_server(mut s.settings, harness, setup)
 }

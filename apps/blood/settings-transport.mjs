@@ -202,6 +202,7 @@ export function settingsTransport(options) {
       secureFields: process.platform === "darwin",
       authAvailable,
       projectTargets: !!options.projects,
+      setupTargets: installed,
       harnessTargets: installed && management,
       write: settingsWriter(options, management, authAvailable)
     }

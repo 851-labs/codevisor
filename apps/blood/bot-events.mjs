@@ -1,5 +1,6 @@
 import { publicSource } from "./conversation-visibility.mjs"
 import { addBotBuilds, iosBuildRows } from "./ios-builds.mjs"
+import { pluginSetupRows } from "./plugin-setup-cards.mjs"
 import { validId } from "./records.mjs"
 
 const voice = "5ca11ed0-0000-4000-8000-000000000001"
@@ -38,7 +39,14 @@ export async function botActivity(owner, context, get) {
   const items = verifiedItems(owner, context)
   if (!items.length) return events
   const rows = await iosBuildRows(get, context, owner.session)
-  return rows.size ? addBotBuilds(events, items, rows) : events
+  const setups = pluginSetupRows(context, owner.session, owner.server)
+  for (const [item, cards] of setups) {
+    const at = Date.parse(item.createdAt)
+    if (Number.isFinite(at))
+      events.push({ at, sequence: item.sequence, message: "setup:" + item.id, setups: cards })
+  }
+  if (rows.size) return addBotBuilds(events, items, rows)
+  return setups.size ? events.toSorted((a, b) => a.at - b.at || a.sequence - b.sequence) : events
 }
 
 export function botEvents(owner, context) {
@@ -122,6 +130,11 @@ export function insertBotEvents(events, lines, messages, clipped) {
   let index = 0
   let pending
   function append(event) {
+    if (event.setups) {
+      flush()
+      rows.push({ message: event.message, user: false, text: "", setups: event.setups })
+      return
+    }
     if (event.builds) {
       flush()
       rows.push({ message: event.message, user: false, text: "", builds: event.builds })

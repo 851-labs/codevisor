@@ -10,12 +10,11 @@ import {
   userFork
 } from "./conversation-visibility.mjs"
 import { completedPlan } from "./delivery-turn.mjs"
-import { matchingBuilds } from "./ios-builds.mjs"
 import { ambiguousLinks, answerLabels, linkLabels } from "./markdown-links.mjs"
 import { maxPromptBytes } from "./prompt-input.mjs"
 import { confirmedAnswer, safeDraft, unrestricted } from "./provisional-answer.mjs"
 import { createQuoteBinder, hasHiddenTag, isMessageUuid, quotedPrompt } from "./quote-tags.mjs"
-import { pluginLabels } from "./transcript-cards.mjs"
+import { pluginLabels, transcriptCards } from "./transcript-cards.mjs"
 import { validAttachments } from "./upload-rules.mjs"
 
 const messageLimit = 32
@@ -43,9 +42,9 @@ export function conversation(expected, page, options = {}) {
   let answer = streamingAnswer(expected, page, streaming, provisional)
   const index = page.items.length - 1
   const item = page.items[index]
-  const builds = matchingBuilds(options.builds, page, index)
+  const cards = transcriptCards(options, page, index)
   if (
-    builds &&
+    cards &&
     generatingAssistant(item) &&
     page.hasNewer !== true &&
     publicSnapshot(page, index) &&
@@ -53,7 +52,7 @@ export function conversation(expected, page, options = {}) {
     publicStream(page, item)
   ) {
     answer ??= { line: { user: false, text: "", streaming: true }, bytes: 0 }
-    answer.line.builds = builds
+    Object.assign(answer.line, cards)
   }
   const { rows, truncated, start } = settledRows(page, "live", { ...options, answer })
   bindQuotes(rows)
@@ -172,9 +171,9 @@ function settledRows(page, mode, options) {
       else truncated = true
       break
     }
-    const builds = matchingBuilds(options.builds, page, index)
+    const cards = transcriptCards(options, page, index)
     const row =
-      parentPrompt?.(index) ?? settledRow(page, index, mode, budget, positions, body, builds)
+      parentPrompt?.(index) ?? settledRow(page, index, mode, budget, positions, body, cards)
     if (!row) continue
 
     if (positions) row.line.position = item.sequence
@@ -196,7 +195,7 @@ function wireSize(value) {
   return Buffer.byteLength(JSON.stringify(value)) + 1
 }
 
-function settledRow(page, index, mode, budget, positions, body, builds) {
+function settledRow(page, index, mode, budget, positions, body, cards) {
   const item = page.items[index]
   if (
     item.origin === "fork" &&
@@ -235,12 +234,12 @@ function settledRow(page, index, mode, budget, positions, body, builds) {
   }
   const files = prompt.media ? displayFiles(prompt.media) : userFiles(item)
   const apps = pluginLabels(item)
-  if (!prompt.text.trim() && !files.length && !apps.length && !builds) return undefined
+  if (!prompt.text.trim() && !files.length && !apps.length && !cards) return undefined
 
   const text = apps.length && !prompt.text.trim() ? "" : prompt.text
   const line = { user: item.role === "user", text, seconds: elapsed(item) }
   if (prompt.quotes.length) line.quotes = prompt.quotes.map(({ mark }) => mark)
-  if (builds) line.builds = builds
+  if (cards) Object.assign(line, cards)
   if (apps.length) line.apps = apps.map(({ title, tool }) => ({ title, tool }))
   if (mode === "live") addLiveFields(line, item, files)
   else if (files.length) line.files = files.map(({ name }) => ({ id: "", name, image: false }))

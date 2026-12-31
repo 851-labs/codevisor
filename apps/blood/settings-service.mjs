@@ -316,7 +316,7 @@ export function settingsService(factories, context) {
           })
           return { route, ok: true, waiting: true, key }
         }
-        invoke = () => factories[tab](context, input.harness ?? input.project)
+        invoke = () => factories[tab](context, input.harness ?? input.project ?? input.setup)
       } else {
         if (current?.pending && job) return no
         if (current?.panel.token !== token || current.panel.tab !== tab) return no
@@ -463,7 +463,9 @@ export function settingsService(factories, context) {
     try {
       const input = JSON.parse(line.slice(route.length + 1))
       if (
-        (input?.harness !== undefined || input?.project !== undefined) &&
+        (input?.harness !== undefined ||
+          input?.project !== undefined ||
+          input?.setup !== undefined) &&
         !acceptsTarget(input, context, editable)
       )
         return no
