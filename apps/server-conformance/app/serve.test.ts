@@ -1,4 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
+import { once } from "node:events"
 import {
   existsSync,
   mkdirSync,
@@ -8,7 +9,7 @@ import {
   symlinkSync,
   writeFileSync
 } from "node:fs"
-import { createServer, type Server } from "node:net"
+import { createConnection, createServer, type Server } from "node:net"
 import { join, resolve } from "node:path"
 
 import { expect, onTestFinished, test, vi } from "vitest"
@@ -195,6 +196,12 @@ test.runIf(process.platform === "win32")(
     expect(() => run("stop", "--port", String(port))).toThrow(/Cannot verify/)
     expect(readFileSync(pidFile, "utf8")).toBe(String(stale.pid))
     expect(stale.exitCode).toBeNull()
+    const idle = createConnection({ host: "127.0.0.1", port })
+    onTestFinished(() => {
+      idle.destroy()
+    })
+    idle.write("GET /v1/health HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n")
+    await once(idle, "data")
     writeFileSync(pidFile, String(served.child.pid))
     expect(run("stop", "--port", String(port))).toContain("server stopped")
     expect(await served.exit).toBe(0)

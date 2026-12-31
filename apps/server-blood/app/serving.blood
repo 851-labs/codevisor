@@ -27,7 +27,7 @@ priv fn App.welcome(app: App, listener: server.http.Listener) needs { AppHost } 
         let visit = Visit { app: app.share(), connection: server.http.Connection.new(move fd) }
         app.crew.keep(std.sys.Thread.spawn<Visit, ()>(move visit, std.sys.Thread.Options { stack_bytes: .Some(VISIT_STACK) }, |move visit| {
             let Visit { app, connection } = move visit
-            app.lines.watch_connection(connection)
+            app.lines.watch_connection(mut connection)
             connection.serve({ request, mut connection => app.answer(request, mut connection) })
             app.lines.forget_connection(connection)
             server.http.Connection.close(move connection)

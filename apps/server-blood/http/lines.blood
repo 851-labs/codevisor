@@ -23,7 +23,15 @@ pub fn Lines.watch(lines: Lines, fd: std.os.Fd) needs { server.wire.SocketContro
     })
 }
 
-pub fn Lines.watch_connection(lines: Lines, connection: Connection) needs { server.wire.SocketControl, std.os.Libc } { lines.watch(connection.fd) }
+pub fn Lines.watch_connection(lines: Lines, mut connection: Connection) needs { server.wire.SocketControl, std.os.Libc } {
+    if std.os.target() == .Windows {
+        let old = std.mem.replace(mut connection.watching, .Some(lines.share()))
+        if move old is .Some(previous) { Lines.release(move previous) }
+    }
+    lines.watch(connection.fd)
+}
+
+fn Lines.is_cut(lines: Lines) -> bool { lines.known.with_mutex({ mut known => known.is_cut }) }
 
 pub fn Lines.forget_connection(lines: Lines, connection: Connection) { lines.forget(connection.fd) }
 
