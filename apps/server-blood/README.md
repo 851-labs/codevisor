@@ -57,7 +57,7 @@ input and output on Windows. Build the runner with `node dev.mjs programs codevi
 Build the server with `node dev.mjs programs codevisor-server`. This also compiles
 `bin/codevisor-desktop.exe` with the .NET Framework x64 compiler. Computer Use
 requires `CODEVISOR_WINDOWS_DESKTOP=1` in a signed-in, unlocked session. Add
-`bin/ffmpeg.exe` or set `CODEVISOR_VIDEO_TOOL` for recording.
+`bin/ffmpeg.exe` or set `CODEVISOR_VIDEO_TOOL` for recording and shared desktop audio.
 Keep packaging the TypeScript runtime on Windows while the
 remaining services and update path are being ported.
 
@@ -70,11 +70,16 @@ needs that launcher and its bundled Node runtime.
 Run `node --test apps/server-blood/windows/update.test.mjs` on Windows after
 building the dev server, runner and TypeScript server. It stages a local archive
 and runs the TypeScript install, link and restart code against a temporary data
-folder. The old launcher follows the selected build to Blood for `cli status`.
+folder. Both launchers are bundled into their own installations. After the handoff,
+the old launcher runs status, stop, start and restart through the selected Blood
+build. Bind the rehearsal to port zero and check its private port record and PID
+before stopping. Windows can let a loopback listener share a port with a wildcard
+listener, so a port alone does not identify the test server.
+
 `windows/stage.mjs` adds the native programs and compatibility entry points to
-a disposable staging directory. The rehearsal imports the launcher's TypeScript
-dependencies from the local build. It does not exercise a standalone distribution,
-the update feed, a rollback guard or the sign-in startup task. Keep the published
+a disposable staging directory. The rehearsal exercises the transition with local
+artifacts. It does not exercise the full release package, update feed, rollback
+guard or the sandbox bootstrap's temporary scheduled task. Keep the published
 Windows package on TypeScript until those paths and the remaining services pass.
 
 ConPTY uses synchronous pipes. Separate workers with one slot each let the console

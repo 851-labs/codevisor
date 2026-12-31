@@ -10,10 +10,12 @@ import {
   writeFileSync
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import { test } from "node:test"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath, pathToFileURL } from "node:url"
+
+import { buildSync } from "esbuild"
 
 import { stageWindowsBlood } from "./stage.mjs"
 
@@ -25,12 +27,17 @@ function launcher(stage) {
   const dist = join(stage, "apps/server/dist")
   mkdirSync(dist, { recursive: true })
   writeFileSync(join(dist, "package.json"), JSON.stringify({ type: "module" }))
-  copyFileSync(join(built, "windows-launcher.js"), join(dist, "windows-launcher.js"))
-  for (const file of ["cli-deps.js", "cli/support.js", "infra/data-dir.js", "windows-release.js"]) {
-    const source = pathToFileURL(join(built, file)).href
-    mkdirSync(dirname(join(dist, file)), { recursive: true })
-    writeFileSync(join(dist, file), "export * from " + JSON.stringify(source))
-  }
+  buildSync({
+    entryPoints: [join(built, "windows-launcher.js")],
+    outfile: join(dist, "windows-launcher.js"),
+    bundle: true,
+    platform: "node",
+    target: "node24",
+    format: "esm",
+    banner: {
+      js: 'import {createRequire as _createRequire} from "node:module"; const require = _createRequire(import.meta.url);'
+    }
+  })
   return dist
 }
 
@@ -100,7 +107,7 @@ test(
       "const [root,archive,data,pid,db]=process.argv.slice(1)",
       "writeFileSync(pid,String(process.pid))",
       "await installWindowsUpdate(root,archive,42)",
-      "await startWindowsUpdate(root,data,['--host','127.0.0.1','--db',db,'--boot-id','handoff'])"
+      "await startWindowsUpdate(root,data,['--host','127.0.0.1','--port','0','--db',db,'--boot-id','handoff'])"
     ].join("\n")
     run(process.execPath, ["--input-type=module", "-e", start, root, archive, data, pid, database])
     const portFile = join(data, "server-port.json")
@@ -112,37 +119,46 @@ test(
     )
     const { port } = JSON.parse(read(portFile))
     const url = "http://127.0.0.1:" + port
-    const health = await (await fetch(url + "/v1/health")).json()
-    assert.equal(health.bootId, "handoff")
+    const command = (name) =>
+      run(process.execPath, [join(old, "windows-launcher.js"), "cli", name, "--port", String(port)])
+    const ownedServer = async () => {
+      const record = JSON.parse(read(portFile))
+      const health = await (
+        await fetch(url + "/v1/health", {
+          headers: { connection: "close" },
+          signal: AbortSignal.timeout(4000)
+        })
+      ).json()
+      assert.equal(record.port, port)
+      assert.equal(health.processId, record.pid)
+      assert.equal(health.processId, Number(read(pid)))
+      assert.equal(health.bootId, record.bootId)
+      return health
+    }
     try {
+      const health = await ownedServer()
+      assert.equal(health.bootId, "handoff")
       assert.equal(health.version, "0.2.0")
       assert.equal(read(selection), "42")
-      assert.equal(Number(read(pid)), health.processId)
-      assert.match(
-        run(process.execPath, [
-          join(old, "windows-launcher.js"),
-          "cli",
-          "status",
-          "--port",
-          String(port)
-        ]),
-        new RegExp(String(port))
-      )
+      assert.match(command("status"), new RegExp(String(port)))
+      await ownedServer()
+      command("stop")
+      await waitFor(() => !existsSync(pid))
+      command("start")
+      const started = await ownedServer()
+      assert.equal(started.version, "0.2.0")
+      assert.notEqual(started.processId, health.processId)
+      command("restart")
+      const restarted = await ownedServer()
+      assert.equal(restarted.version, "0.2.0")
+      assert.notEqual(restarted.processId, started.processId)
+      command("stop")
+      await waitFor(() => !existsSync(pid))
     } finally {
-      const response = await fetch(url + "/v1/shutdown", {
-        method: "POST",
-        headers: { connection: "close" }
-      })
-      assert.equal(response.status, 202)
-      await response.text()
-      await waitFor(() => {
-        try {
-          process.kill(health.processId, 0)
-          return false
-        } catch (error) {
-          return error.code === "ESRCH"
-        }
-      })
+      if (existsSync(pid)) {
+        await ownedServer()
+        command("stop")
+      }
     }
   }
 )
