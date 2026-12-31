@@ -31,7 +31,11 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
     let bar = ui.Box { h: .Fixed(BAR_HEIGHT), gap: kit.SPACE_XS, align: .Center, pad }
     v.col("comparison", ui.Box { h: .Fill }) { mut v =>
         v.row("options", bar) { mut v =>
+            let note = kit.field_id(v.scope_id().child("note"))
+            if s.note != note { v.tell_first(.Note(note)) }
             if s.draft is .Some(c) {
+                v.key(.Enter, ui.Mods {}, .Save)
+                v.key(.Escape, ui.Mods {}, .Cancel)
                 let button = kit.Button { size: .Small }
                 let field = kit.TextField { w: std.num.max(size.w - 160.0, 60.0), prompt: "Line comment" }
                 kit.text_field(mut v, "note", "Comment", c.body, field, p, { move t => .Type(move t) })

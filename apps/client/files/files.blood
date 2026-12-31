@@ -14,7 +14,8 @@ pub struct State {
     priv query: str = ""
 }
 pub enum Msg {
-    Tree(kit.tree.Msg), Search(str), Refresh, Menu, Drop(ui.DropPhase, Vec<ui.Parcel>), Upload, Chosen, Download, CopyPath, Dismiss
+    Tree(kit.tree.Msg), Search(str), Refresh, Menu, Drop(ui.DropPhase, Vec<ui.Parcel>)
+    Upload, Chosen, Download, CopyPath, Dismiss
     Listed(client.workspaces.Listing, client.workspaces.Entries), Transferred(client.workspaces.Result)
 }
 pub enum Out { Open(str, bool) }
@@ -187,7 +188,7 @@ priv fn State.menu(s: State, mut cmds: ui.Cmds<Msg>) {
 }
 priv fn State.drop(mut s: State, phase: ui.DropPhase, items: Vec<ui.Parcel>, mut cmds: ui.Cmds<Msg>) {
     match phase {
-        .Enter | .Move => if !(s.transfer is .Dragging(_) | .Choosing(_) | .Sending(_)) {
+        .Enter | .Move => if s.transfer is .Idle | .Status(_) {
             s.transfer = .Dragging(s.destination())
         }
         .Leave => if s.transfer is .Dragging(_) { s.transfer = .Idle }

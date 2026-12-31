@@ -51,7 +51,8 @@ fn Command.for_kit(c: Command) -> kit.commands.Command {
         .Comment => ("review.comment", "Line Comment", "shift+cmd+l")
         .Quit => ("quit", "Quit Codevisor", "cmd+q")
     }
-    kit.commands.Command.new(id, title).keys(keys)
+    let place = if id.starts_with("editor.") { "editor" } else if id.starts_with("review.") { "review" } else { "" }
+    kit.commands.Command.new(id, title).keys_in(place, keys)
 }
 fn Command.id(c: Command) -> str { c.for_kit().id }
 fn command_named(id: str) -> Option<Command> { Command.values().find({ c => c.id() == id }) }
@@ -168,4 +169,11 @@ priv fn State.menu_bar(s: State) -> ui.Menu<Msg> {
         w.standard(.BringAllToFront)
     }
     m
+}
+
+fn State.places(s: State) -> Vec<str> {
+    let i = s.page_index() ?? return []
+    if s.pages[i].allows(.Save) { return ["editor"] }
+    if s.pages[i].allows(.Next) { return ["review"] }
+    []
 }

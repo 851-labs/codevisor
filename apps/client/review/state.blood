@@ -22,6 +22,7 @@ pub struct State {
     priv folded: Vec<str> = []
     priv viewed: Vec<Revision> = []
     priv comments: Vec<Comment> = []
+    priv note: ui.Id = ui.Id.none()
     priv draft: Option<Comment> = .None
     priv left: f32 = 0.0
 }
@@ -29,7 +30,7 @@ pub enum Msg {
     Loaded(client.workspaces.Compare, client.workspaces.Diff)
     Compare(client.workspaces.Compare), Switch, Rows(kit.list.RowsMsg), Next, Previous, Viewed
     Scope, Files, Jump(u64), Toggle(u64), Mark(u64), Tip(kit.TooltipMsg)
-    Comment, Type(str), Save, Cancel
+    Note(ui.Id), Comment, Type(str), Save, Cancel
 }
 pub fn State.new() -> State { State {} }
 pub fn State.request(s: State) -> Option<client.workspaces.Compare> {
@@ -55,7 +56,7 @@ fn State.select(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
     s.rows.reveal(i, cmds.now(), HEADER_HEIGHT)
     cmds.focus(s.rows.focus_id())
 }
-priv fn State.open(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) {
+fn State.open(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) {
     if row >= s.rows.count() { return }
     let b = s.block(row)
     let .Ready(files) = s.load else { return }
@@ -81,6 +82,7 @@ priv fn State.open(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) {
             let body = ""
             for c in s.comments { if c.at == at { body = c.body.clone() } }
             s.draft = .Some(Comment { at, body })
+            cmds.focus(s.note)
         }
     }
 }
@@ -88,6 +90,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let row = s.rows.selection.focused_row() ?? 0
     let forward = m is .Next
     match move m {
+        .Note(id) => s.note = id
         .Tip(m) => s.tips.on(move m, mut cmds) { move t => .Tip(move t) }
         .Scope => {
             let menu = ui.Menu.new<Msg>()
@@ -141,6 +144,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Rows(m) => {
             if m is .ScrollSideways(.Wheel { by, .. }) { s.left = std.num.max(0.0, s.left + by) }
             let out = s.rows.on(move m, mut cmds, row_info, { _, _ => false })
+            if out is .Some(.SelectionChanged(.Keyboard)) && s.rows.selection.focused_row() is .Some(i) {
+                s.rows.reveal(i, cmds.now(), HEADER_HEIGHT)
+            }
             if out is .Some(.Key { key: .Right, .. }) { s.on(.Next, mut cmds) }
             if out is .Some(.Key { key: .Left, .. }) { s.on(.Previous, mut cmds) }
             if out is .Some(.Opened { row, .. }) { s.open(row, mut cmds) }
@@ -167,9 +173,10 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.draft = .Some(Comment { at: c.at, body })
         }
         .Save => if std.mem.take(mut s.draft) is .Some(c) {
+            cmds.focus(s.rows.focus_id())
             s.comments.retain { old => old.at != c.at }
             if !c.body.is_empty() { s.comments.push(move c) }
         }
-        .Cancel => s.draft = .None
+        .Cancel => { s.draft = .None; cmds.focus(s.rows.focus_id()) }
     }
 }

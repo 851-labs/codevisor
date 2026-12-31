@@ -17,7 +17,8 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Run(id) => if command_named(id) is .Some(c) { s.run(c, mut cmds) }
         .Keys(m) => {
-            let ran = s.commands.strokes.on(m, s.commands.keymap, [], mut cmds) { move m => .Keys(m) }
+            let places = s.places()
+            let ran = s.commands.strokes.on(m, s.commands.keymap, places, mut cmds) { move m => .Keys(m) }
             if ran is .Some(r) && command_named(r.command) is .Some(c) { s.run(c, mut cmds) }
         }
         .Palette(m) => {
