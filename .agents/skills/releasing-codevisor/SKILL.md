@@ -11,10 +11,13 @@ Stable is a promotion, never a rebuild. Three workflows produce every release:
   (`ci.yml`) first, then builds and signs the app, server, and iOS artifacts
   only if they pass. While one Build runs, later pushes wait and only the
   newest one runs next, covering every commit since the last Build that
-  passed. Build never contacts Apple's distribution services.
+  passed. It starts by tagging its commit `vVERSION-alpha.BUILD`: GitHub lets a
+  workflow tag a commit only while main has the same workflow files, which is
+  no longer sure when the build ends. A tag without a release is a build that
+  was never published. Build never contacts Apple's distribution services.
 - `Release alpha` (`release-alpha.yml`) runs every 30 minutes or on dispatch
   and ships the newest successful build: it notarizes the app, publishes the
-  Alpha Sparkle and server feeds, then creates the `vVERSION-alpha.BUILD`
+  Alpha Sparkle and server feeds, then turns the build's tag into the
   prerelease with every artifact plus `release-provenance.json`. That
   prerelease is the release record. Its TestFlight job then uploads iOS to the
   internal group and, once Apple has the build in testing, attaches
@@ -36,6 +39,13 @@ Public iOS TestFlight publication uses the separate, manually triggered
 macOS/server release; submit an iOS beta only when requested.
 
 Do not create, move, or push a version tag manually. The workflow owns the tag.
+The one exception is a Stable release whose Alpha is older than a change to
+main's workflow files. `Release stable` then stops before publishing anything
+and names the tag to push:
+
+```sh
+git push origin "${source_sha}:refs/tags/vVERSION"
+```
 
 ## Prepare
 

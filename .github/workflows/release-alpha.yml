@@ -136,7 +136,7 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release delete "$TAG" --yes
           fi
-          gh release create "$TAG" dist/release/* --draft --target "$SOURCE_SHA" --prerelease \
+          gh release create "$TAG" dist/release/* --draft --verify-tag --prerelease \
             --latest=false --title "$TAG" --notes-file dist/RELEASE_NOTES.md
           gh release edit "$TAG" --draft=false
           tagged="$(git ls-remote origin "refs/tags/$TAG" | cut -f1)"

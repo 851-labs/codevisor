@@ -107,6 +107,13 @@ export function parseRemoteTags(output) {
   return tags
 }
 
+export function alphaTagStep(tags, identity) {
+  const tagCommit = tags.get(identity.tag)
+  if (!tagCommit) return "create"
+  if (tagCommit === identity.source_sha) return "keep"
+  throw new Error(`${identity.tag} points to ${tagCommit}, not ${identity.source_sha}.`)
+}
+
 export function newestAlphaTag(tags) {
   const builds = tags
     .map((tag) => ALPHA_TAG.exec(tag))
@@ -186,10 +193,30 @@ function downloadAlphaProvenance(publishedTag, runId, directory) {
   ])
 }
 
-function assertAlphaTagIdentity(tags, identity) {
-  const tagCommit = tags.get(identity.tag)
-  if (tagCommit && tagCommit !== identity.source_sha)
-    throw new Error(`${identity.tag} points to ${tagCommit}, not ${identity.source_sha}.`)
+function remoteTags() {
+  return parseRemoteTags(run("git", ["ls-remote", "--tags", "origin"]))
+}
+
+function tagRefusal(repository, { tag, source_sha }) {
+  const fields = ["-f", `ref=refs/tags/${tag}`, "-f", `sha=${source_sha}`]
+  const result = spawnSync("gh", ["api", `repos/${repository}/git/refs`, ...fields], {
+    encoding: "utf8",
+    timeout: 60_000
+  })
+  if (result.status === 0) return undefined
+  return result.stderr?.trim() || "no answer"
+}
+
+async function tagBuild(repository, version, build, sourceSha) {
+  const identity = { tag: alphaTag({ version, build }), source_sha: sourceSha }
+  if (alphaTagStep(remoteTags(), identity) === "keep") return
+
+  const refusal = tagRefusal(repository, identity)
+  if (!refusal) return summarize(`Tagged ${sourceSha} as ${identity.tag}.`)
+
+  await summarize(
+    `GitHub did not create ${identity.tag} (${refusal}), so this build cannot become an Alpha. That is expected when main's workflow files changed since ${sourceSha}.`
+  )
 }
 
 async function next(repository) {
@@ -206,7 +233,7 @@ async function next(repository) {
   }
   const runId = String(latest.id)
   const build = String(alphaBuildNumber(latest.run_number))
-  const tags = parseRemoteTags(run("git", ["ls-remote", "--tags", "origin"]))
+  const tags = remoteTags()
   const publishedTag = [...tags.keys()].find((name) => ALPHA_TAG.exec(name)?.[2] === build)
   const directory = await mkdtemp(join(tmpdir(), "codevisor-alpha-"))
   try {
@@ -220,10 +247,11 @@ async function next(repository) {
       await summarize(`Stable v${identity.version} exists; Alpha ${identity.tag} is not published.`)
       return writeOutputs(nothing)
     }
-    assertAlphaTagIdentity(tags, identity)
-    let release
-    if (tags.has(identity.tag)) release = releaseView(identity.tag)
-    const pending = pendingPublication(release, identity)
+    if (alphaTagStep(tags, identity) === "create") {
+      await summarize(`Build run ${runId} has no tag ${identity.tag}, so it is not published.`)
+      return writeOutputs(nothing)
+    }
+    const pending = pendingPublication(releaseView(identity.tag), identity)
     if (!pending.macos && !pending.ios) {
       await summarize(`Newest Alpha ${identity.tag} is already published.`)
       return writeOutputs(nothing)
@@ -285,12 +313,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [command, ...args] = process.argv.slice(2)
   if (command === "build-number" && /^[1-9]\d*$/.test(args[0] ?? ""))
     console.log(alphaBuildNumber(args[0]))
+  else if (command === "tag" && args.length === 3) await tagBuild(repository, ...args)
   else if (command === "next") await next(repository)
   else if (command === "verify" && args[0] === "--commit" && args[1])
     await verify(repository, { commit: args[1] }, args[2])
   else if (command === "verify" && args[0]) await verify(repository, { tag: args[0] }, args[1])
   else
     throw new Error(
-      "Usage: alpha-release.mjs build-number <run> | next | verify <alpha-tag | --commit SHA> [directory]"
+      "Usage: alpha-release.mjs build-number <run> | tag <version> <build> <sha> | next | verify <alpha-tag | --commit SHA> [directory]"
     )
 }
