@@ -1,0 +1,24 @@
+namespace server.http
+
+@tag("live")
+test "Windows dial exchanges bytes with a local server" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, std.os.Libc, server.wire.SocketControl, Dialler } {
+        let listener = std.os.tcp_listen(0x7f00_0001u32, 0, 1)?
+        defer std.os.close_quiet(move listener)
+        let port = std.os.port_of(listener)?
+        let address = "http://127.0.0.1:$port"
+        let fd = windows_bridge(address, true, 3000, "", "")?
+        defer std.os.close_quiet(move fd)
+        assert server.wire.wait_for_socket(listener.borrow().raw_fd(), std.os.POLLIN, 5000)
+        let remote = std.os.accept(listener)?
+        defer std.os.close_quiet(move remote)
+        std.os.send_all(fd, b"a")?
+        let byte: Vec<u8> = [0]
+        assert server.wire.wait_for_socket(remote.borrow().raw_fd(), std.os.POLLIN, 5000)
+        assert std.os.recv(remote, mut byte)? == 1 && byte[0] == 97
+        std.os.send_all(remote, b"b")?
+        assert server.wire.wait_for_socket(fd.borrow().raw_fd(), std.os.POLLIN, 5000)
+        assert std.os.recv(fd, mut byte)? == 1 && byte[0] == 98
+    }
+}

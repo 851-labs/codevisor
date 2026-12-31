@@ -1,0 +1,23 @@
+namespace server.http
+
+fn windows_dial(address: str, is_local: bool, patience_ms: u64, certificate: str, through: str) -> Connection needs { Wire, Dialler } fails { Gone } {
+    let result: Option<std.os.Fd> = try windows_bridge(address, is_local, patience_ms, certificate, through)
+    let .Some(fd) = move result else { fail Gone {} }
+    Connection.new(move fd)
+}
+
+fn windows_bridge(address: str, is_local: bool, patience_ms: u64, certificate: str, through: str) -> std.os.Fd needs { Wire, Dialler } fails { std.os.Errno, Gone } {
+    let loopback = 0x7f00_0001u32
+    let listener = std.os.tcp_listen(loopback, 0, 1)?
+    defer std.os.close_quiet(move listener)
+    let client = std.os.tcp_connect(loopback, std.os.port_of(listener)?, .None)?
+    errdefer std.os.close_quiet(move client)
+    let peer = std.os.accept(listener)?
+    defer std.os.close_quiet(move peer)
+    let port = std.os.port_of(client)?
+    let started = std.os.with_win32_socket(peer.borrow(), { socket =>
+        Dialler.bridge(socket, port, std.bytes.of_str(address), if is_local { 1 } else { 0 }, patience_ms, std.bytes.of_str(certificate), std.bytes.of_str(through))
+    })
+    if !(started is .Some(0)) { fail Gone {} }
+    move client
+}
