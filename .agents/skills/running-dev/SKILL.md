@@ -493,7 +493,8 @@ Rust library ask it for cores by themselves. You don't need to do anything.
   has them as a mask. A suite that
   mostly sleeps doesn't hold up others. A build that just started counts in
   full for 10 seconds. At most 6 run at once, or half as many as
-  there are usable cores. Two always may.
+  there are usable cores. Two always may, and
+  one that has run for 10 minutes no longer counts as one of these.
 - When macOS warns that memory is short, only one build runs. While the chip
   is above 85 °C, no long command starts. That needs the optional
   `~/.codevisor-development/bin/mac-sensors`; `mac-sensors TPDX` reads it.
