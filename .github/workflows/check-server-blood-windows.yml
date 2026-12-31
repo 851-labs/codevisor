@@ -51,4 +51,4 @@ jobs:
           New-Item -ItemType Directory -Force $env:HOME
           node apps/server-conformance/run.mjs runner mirrors repositories worktrees
       - name: Serve, stop and restart on Windows
-        run: node apps/server-conformance/run.mjs app serve.test.ts -t "starts from an empty|keeps its identity|refuses a second|moves to the next|leaves with its app|connects the Windows"
+        run: node apps/server-conformance/run.mjs app serve.test.ts -t "starts from an empty|keeps its identity|refuses a second|moves to the next|leaves with its app|connects the Windows|verifies the Windows"

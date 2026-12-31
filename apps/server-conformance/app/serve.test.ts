@@ -166,6 +166,52 @@ test.runIf(process.platform === "win32")(
   }
 )
 
+test.runIf(process.platform === "win32")(
+  "verifies the Windows server PID before stopping and reads its logs",
+  async () => {
+    const home = homeWithTmp()
+    const port = await freePort()
+    const served = serve(home, ["--preferred-port", String(port)])
+    await ready(home, served)
+    const data = join(home, "data")
+    const logs = join(home, "logs [test]")
+    const env = {
+      ...serverEnvironment(home),
+      HOME: home,
+      CODEVISOR_DATA_DIR: data,
+      CODEVISOR_LOGS_DIR: logs
+    }
+    const run = (...args: string[]) =>
+      execFileSync(binary, ["cli", ...args], {
+        env,
+        encoding: "utf8",
+        timeout: 20000,
+        stdio: "pipe"
+      })
+    mkdirSync(logs)
+    writeFileSync(
+      join(logs, "server.log"),
+      Array.from({ length: 110 }, (_, i) => "entry-" + i).join("\n")
+    )
+    expect(run("logs").trim().split(/\r?\n/)).toEqual(
+      Array.from({ length: 100 }, (_, i) => "entry-" + (i + 10))
+    )
+    const stale = spawn(process.execPath, ["-e", "process.stdin.resume()"], { env })
+    onTestFinished(() => {
+      stale.kill()
+    })
+    const pidFile = join(data, "server.pid")
+    writeFileSync(pidFile, String(stale.pid))
+    expect(() => run("stop", "--port", String(port))).toThrow(/Cannot verify/)
+    expect(readFileSync(pidFile, "utf8")).toBe(String(stale.pid))
+    expect(stale.exitCode).toBeNull()
+    writeFileSync(pidFile, String(served.child.pid))
+    expect(run("stop", "--port", String(port))).toContain("server stopped")
+    expect(await served.exit).toBe(0)
+    expect(existsSync(pidFile)).toBe(false)
+  }
+)
+
 test("starts from an empty folder, says so in its status files, and stops cleanly", async () => {
   const home = homeWithTmp()
   const port = await freePort()

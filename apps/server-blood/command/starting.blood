@@ -5,6 +5,8 @@ priv const STOP_ATTEMPTS: u64 = 20
 priv const PID_FILE: str = "server.pid"
 priv const LOG_FILE: str = "server.log"
 
+priv fn startup_attempts() -> u64 { if std.os.target() == .Windows { WINDOWS_START_ATTEMPTS } else { ATTEMPTS } }
+
 pub fn start(desk: Desk, given: Option<u64>) -> u8 needs { server.app.AppHost } {
     let service = found_service()
     let pinned = pinned_port(desk, given, service)
@@ -12,7 +14,7 @@ pub fn start(desk: Desk, given: Option<u64>) -> u8 needs { server.app.AppHost } 
     if service.keeper != .PidFile { return started_by_service(service, "start", port) }
 
     if is_answering(port) {
-        if !waited_for(ATTEMPTS, { => is_healthy(port) }) { return refuse("Server on port $port did not finish starting; see ${log_file(desk)}") }
+        if !waited_for(startup_attempts(), { => is_healthy(port) }) { return refuse("Server on port $port did not finish starting; see ${log_file(desk)}") }
         say("Codevisor server is already running on port $port")
         return OK
     }
@@ -28,7 +30,7 @@ pub fn stop(desk: Desk, given: Option<u64>) -> u8 needs { server.app.AppHost } {
     if service.keeper != .PidFile { return service.order("stop") }
 
     let port = pinned_port(desk, given, service) ?? last_port(desk)
-    if known_pid(desk) is .Some(pid) && server.processes.is_running(pid) { return stop_process(desk, pid) }
+    if known_pid(desk) is .Some(pid) && server.processes.is_running(pid) { return stop_process(desk, pid, port) }
     if !is_answering(port) {
         say("Codevisor server is not running")
         return OK
@@ -54,7 +56,7 @@ priv fn pid_file(desk: Desk) -> str { server.files.join(desk.data, PID_FILE) }
 priv fn started_by_service(service: Service, verb: str, port: u64) -> u8 needs { server.app.AppHost } {
     let code = service.order(verb)
     if code != OK { return code }
-    if !waited_for(ATTEMPTS, { => is_healthy(port) }) { return refuse("Server did not become healthy on port $port; check: codevisor logs") }
+    if !waited_for(startup_attempts(), { => is_healthy(port) }) { return refuse("Server did not become healthy on port $port; check: codevisor logs") }
     say("Codevisor server is running on port $port")
     OK
 }
@@ -62,7 +64,7 @@ priv fn started_by_service(service: Service, verb: str, port: u64) -> u8 needs {
 priv fn start_own(desk: Desk, pinned: Option<u64>) -> u8 needs { server.app.AppHost } {
     let started = try start_detached(desk, pinned)
     let .Ok(pid) = started else { return refuse("The server couldn't be started: ${if started is .Err(thrown) { thrown.message.clone() } else { "" }}") }
-    let is_ready = waited_for(ATTEMPTS, { => is_healthy(pinned ?? last_port(desk)) })
+    let is_ready = waited_for(startup_attempts(), { => is_healthy(pinned ?? last_port(desk)) })
     let port = pinned ?? last_port(desk)
     if !is_ready { return refuse("Server did not become healthy on port $port; see ${log_file(desk)}") }
     say("Codevisor server is running on port $port (pid $pid)")
@@ -83,8 +85,12 @@ priv fn start_detached(desk: Desk, pinned: Option<u64>) -> u64 needs { server.ap
     pid
 }
 
-priv fn stop_process(desk: Desk, pid: u64) -> u8 needs { server.app.AppHost } {
-    let _ = try std.sys.Process.kill(pid, std.os.SIGTERM)
+priv fn stop_process(desk: Desk, pid: u64, port: u64) -> u8 needs { server.app.AppHost } {
+    if std.os.target() == .Windows {
+        if !request_windows_stop(port, pid) { return refuse("Cannot verify the server on port $port is process $pid. Check codevisor status.") }
+    } else {
+        let _ = try std.sys.Process.kill(pid, std.os.SIGTERM)
+    }
     if !waited_for(STOP_ATTEMPTS, { => !server.processes.is_running(pid) }) { return refuse("Server (pid $pid) did not exit after the stop request") }
     server.files.remove_quietly(pid_file(desk))
     say("Codevisor server stopped")

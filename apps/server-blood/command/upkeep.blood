@@ -23,6 +23,7 @@ pub fn logs(desk: Desk, is_following: bool) -> u8 needs { server.app.AppHost } {
     }
     let path = log_file(desk)
     if !server.files.can_read(path) { return refuse("No log file at $path") }
+    if std.os.target() == .Windows { return windows_logs(desk, path, is_following) }
     args.push(path)
     become(desk, "tail", args)
 }
@@ -44,7 +45,8 @@ pub fn update(desk: Desk, given: Option<u64>, takes_alpha: bool) -> u8 needs { s
     let applied = ask(port, Question { path: "/v1/update/apply${if takes_alpha { "?channel=alpha" } else { "" }}", method: "POST" })
     let is_accepted = applied is .Some(answer) && answer.body.is_on("accepted")
     if !is_accepted { return refuse("Server declined the update (a chat may be mid-turn); retry shortly") }
-    if !waited_for(UPDATE_ATTEMPTS, { => has_updated(port, offer, former_boot, look) }) { return refuse("Timed out waiting for the updated server; check: codevisor logs") }
+    let attempts = if std.os.target() == .Windows { WINDOWS_UPDATE_ATTEMPTS } else { UPDATE_ATTEMPTS }
+    if !waited_for(attempts, { => has_updated(port, offer, former_boot, look) }) { return refuse("Timed out waiting for the updated server; check: codevisor logs") }
     say("Codevisor server updated to ${offer.owned("latestVersion") ?? "the latest release"}")
     OK
 }
