@@ -1,11 +1,20 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs"
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 
 import { bundleApp } from "./blood-app/bundle.mjs"
+import { unsignedPrograms } from "./blood-app/sign.mjs"
 
 const onMac = { skip: process.platform === "darwin" ? false : "needs the tools of macOS" }
 
@@ -60,4 +69,12 @@ test("the server's agent finds everything where it was", onMac, (t) => {
   assert.ok(existsSync(join(contents, "Resources/server/darwin-arm64/bin")))
   for (const program of ["MacOS/Codevisor", "Helpers/codevisor-update"])
     assert.equal(statSync(join(contents, program)).mode & 0o777, 0o755)
+})
+
+test("every program of the server that has no signature of ours gets one", onMac, (t) => {
+  const server = join(bundled(t), "Resources/server/darwin-arm64")
+  copyFileSync("/bin/ls", join(server, "bin/codevisor-server"))
+  writeFileSync(join(server, "bin/codevisor"), "#!/bin/sh\n")
+  writeFileSync(join(server, "main.js"), "")
+  assert.deepEqual(unsignedPrograms(server), [join(server, "bin/codevisor-server")])
 })

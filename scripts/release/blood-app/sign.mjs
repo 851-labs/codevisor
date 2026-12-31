@@ -1,9 +1,11 @@
-import { execFileSync } from "node:child_process"
-import { join } from "node:path"
+import { execFileSync, spawnSync } from "node:child_process"
+import { closeSync, openSync, readdirSync, readSync } from "node:fs"
+import { basename, join } from "node:path"
 
 import { DESIGNATED_REQUIREMENT, IDENTITY } from "./identity.mjs"
 
 const release = join(import.meta.dirname, "..")
+const MACH_O = new Set(["cffaedfe", "cafebabe"])
 
 export function signApp(folder, { identity = ourCertificate() } = {}) {
   const sign = (path, ...more) =>
@@ -12,6 +14,10 @@ export function signApp(folder, { identity = ourCertificate() } = {}) {
       ["--force", "--options", "runtime", "--timestamp", "--sign", identity, ...more, path],
       { stdio: "inherit", timeout: 120_000 }
     )
+  for (const program of unsignedPrograms(join(folder, "Contents/Resources/server"))) {
+    const isNode = basename(program) === "node"
+    sign(program, ...(isNode ? ["--entitlements", join(release, "node-entitlements.plist")] : []))
+  }
   sign(
     join(folder, "Contents/Helpers/codevisor-update"),
     "--identifier",
@@ -19,6 +25,26 @@ export function signApp(folder, { identity = ourCertificate() } = {}) {
   )
   sign(folder, "--entitlements", join(release, "app-entitlements.plist"))
   checkApp(folder)
+}
+
+export function unsignedPrograms(folder) {
+  return readdirSync(folder, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name))
+    .filter((path) => isMachO(path) && !isOurs(path))
+}
+
+function isMachO(path) {
+  const file = openSync(path, "r")
+  const start = Buffer.alloc(4)
+  readSync(file, start, 0, 4, 0)
+  closeSync(file)
+  return MACH_O.has(start.toString("hex"))
+}
+
+function isOurs(path) {
+  const requirement = `=anchor apple generic and certificate leaf[subject.OU] = ${IDENTITY.team}`
+  return spawnSync("codesign", ["--verify", "--strict", `-R${requirement}`, path]).status === 0
 }
 
 function ourCertificate() {

@@ -3,9 +3,11 @@ import { join } from "node:path"
 import { bundleApp } from "../../../scripts/release/blood-app/bundle.mjs"
 import { designatedRequirement, signApp } from "../../../scripts/release/blood-app/sign.mjs"
 
-const [published, programs, folder, publicKey] = process.argv.slice(2)
+const [published, programs, folder, publicKey, bloodServer] = process.argv.slice(2)
 if (publicKey === undefined) {
-  throw new Error("usage: make-standin.mjs <published app> <programs> <signed folder> <public key>")
+  throw new Error(
+    "usage: make-standin.mjs <published app> <programs> <signed folder> <public key> [<Blood server>]"
+  )
 }
 if (folder.endsWith(".app"))
   throw new Error("macOS would list it as a second Codevisor: leave out .app")
@@ -16,7 +18,7 @@ bundleApp({
   program: join(programs, "standin"),
   updater: join(programs, "codevisor-update"),
   icons: resources,
-  server: join(resources, "server"),
+  server: bloodServer ?? join(resources, "server"),
   version: "1.0.0",
   build: 900_000,
   publicKey
