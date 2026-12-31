@@ -27,9 +27,11 @@ export async function updatesPanel({ get, write, info, refresh }) {
   }
 
   let current
+  const interactive = typeof write === "function"
+  const statusNow = () => readStatus(get, server.id, interactive)
 
   async function load(result = {}) {
-    const status = await readStatus(get, server.id)
+    const status = await statusNow()
     if (!isDeepStrictEqual(identity(info), server)) throw new Error(changed)
 
     const same = isDeepStrictEqual(result.status, status)
@@ -39,7 +41,7 @@ export async function updatesPanel({ get, write, info, refresh }) {
     const model = {
       status,
       version: version(server.version) || "Connected",
-      interactive: typeof write === "function",
+      interactive,
       notice:
         result.check && !check
           ? "Local status changed. Check for updates again when ready."
@@ -49,17 +51,18 @@ export async function updatesPanel({ get, write, info, refresh }) {
         if (current !== model || !canChange(model)) return load()
         return load({ status, check })
       },
-      submit: (request) => submit(model, request),
+      submit: (request) => submit(model, request, canChange),
+      cancel: () => submit(model, (send) => cancelRun(send, get, status.run), canCancel),
       items
     }
     current = model
     return page(model)
   }
 
-  async function submit(model, request) {
-    if (current !== model || !canChange(model)) throw new Error(changed)
+  async function submit(model, request, eligible) {
+    if (current !== model || !eligible(model)) throw new Error(changed)
     current = undefined
-    const fresh = await readStatus(get, server.id)
+    const fresh = await statusNow()
     if (!isDeepStrictEqual(identity(info), server)) throw new Error(changed)
     if (!isDeepStrictEqual(fresh, model.status)) throw new Error(changed)
 
@@ -80,9 +83,54 @@ function identity(info) {
   return { id: info.id, machineId: info.machineId, version: info.version }
 }
 
-async function readStatus(get, serverId) {
+async function readStatus(get, serverId, interactive) {
   const [run, report] = await Promise.allSettled([readRun(get), readReport(get, serverId)])
-  return { run: run.value, report: report.value }
+  const status = { run: run.value, report: report.value }
+  if (interactive && harnessPause(status)) {
+    status.pause = await readPause(get, status.run).catch(() => undefined)
+  }
+  return status
+}
+
+function harnessPause({ run, report }) {
+  if (!report || run?.state !== "pausing" || !run.harnessIds.length || run.pausing === 0)
+    return false
+  const known = new Set(report.rows.map(({ id }) => id))
+  return run.harnessIds.every((id) => known.has(id))
+}
+
+async function readPause(get, run) {
+  const drain = await get("restart/drain")
+  ensure(drain?.state === "draining" && timestamp(drain.startedAt))
+  ensure(drain.remaining === run.pausing)
+  ensure(isDeepStrictEqual(drain.harnessIds, run.harnessIds.toSorted()))
+  return drain.startedAt
+}
+
+function canCancel({ interactive, status }) {
+  return interactive && !!status.pause
+}
+
+async function cancelRun(write, get, run) {
+  const receipt = validateRun(await write("DELETE", "updates/run", undefined, 200))
+  if (receipt.state !== "idle") {
+    ensure(receipt.state === "pausing" && receipt.startedAt === run.startedAt)
+    ensure(isDeepStrictEqual(receipt.harnessIds, run.harnessIds))
+  }
+  ensure((await readRun(get)).state === "idle")
+  return { notice: "Update cancelled. Paused chats will resume." }
+}
+
+function cancelAction(model) {
+  const ids = new Set(model.status.run.harnessIds)
+  const names = model.items.filter((item) => ids.has(item.id)).map((item) => item.name)
+  const affected =
+    names.length > 4 ? names.length + " harnesses" : new Intl.ListFormat("en").format(names)
+  return {
+    title: "Stop Update",
+    confirm: "Stop the update for " + affected + " on this Mac? Paused chats will resume.",
+    change: model.cancel
+  }
 }
 
 async function readRun(get) {
@@ -310,6 +358,7 @@ function pageActions(model, offset, visible, editable) {
     const batch = visible.filter((item) => item.latest && !item.major)
     if (batch.length > 1) actions.push(batchAction(model, batch))
   }
+  if (canCancel(model)) actions.push(cancelAction(model))
   actions.push({ title: "Refresh Status", run: model.reload })
   if (offset + pageSize < model.items.length) {
     actions.push({ title: "More", run: () => page(model, offset + pageSize) })

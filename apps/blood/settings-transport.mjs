@@ -94,6 +94,7 @@ const interactiveReads = [
   "sandbox-accounts/:id/maximums"
 ]
 const managementReads = [
+  "restart/drain",
   "harnesses?include=lifecycle",
   "harnesses/codex/bundled-app",
   "harnesses/:harness/accounts",
@@ -140,6 +141,7 @@ const managementChanges = [
   ["POST", "harnesses/:harness/install", 202],
   ["POST", "harnesses/:harness/update", 202],
   ["POST", "harnesses/codex/bundled-app/update", 202],
+  ["DELETE", "updates/run", 200],
   ["POST", "updates/run", 202]
 ]
 
