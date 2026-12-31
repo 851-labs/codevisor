@@ -538,6 +538,8 @@ typedef struct WinShell {
     uint64_t          self_handle;
     DWORD             owner_tid;
     HWND              hwnd;
+    HMENU             bar;
+    uint32_t          bar_token;
     HANDLE            wake_event;
     HANDLE            hires_timer;
     bool              hires_timer_tried;
@@ -1926,6 +1928,7 @@ static void dispatch_live_resize(WinShell *s, HostEvent ev) {
 // -----------------------------------------------------------------------------
 // Win32 Window Procedure
 // -----------------------------------------------------------------------------
+#include "menu.inc"
 static inline LRESULT def_window_proc_unborrowed(
     UiHostBorrow *wb, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
 ) {
@@ -2162,6 +2165,8 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         case WM_SYSCOMMAND:
             // Suppress menu-less Alt modal freeze while preserving Alt+Space (system menu) and Alt+F4.
             if ((wp & 0xFFF0u) == SC_KEYMENU && lp != (LPARAM)L' ') {
+                HMENU menu = s->bar ? bar_menu(s, (WCHAR)lp) : NULL;
+                if (menu) show_bar(s, menu);
                 return 0;
             }
             return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
@@ -2567,6 +2572,17 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                         win_clear_pending_char(s);
                         return msg == WM_SYSKEYDOWN ? def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp) : 0;
                     }
+                }
+            }
+            if (s->bar && vk == VK_F10 && !mods) {
+                if (!is_repeat) show_bar(s, s->bar);
+                return 0;
+            }
+            if (s->bar && win_is_bare_alt(mods, altgr) && vk >= 'A' && vk <= 'Z') {
+                HMENU sub = bar_menu(s, (WCHAR)vk);
+                if (sub) {
+                    if (!is_repeat) show_bar(s, sub);
+                    return 0;
                 }
             }
             int32_t named = ui_win_vk_to_key(vk);
@@ -3311,6 +3327,7 @@ static void destroy_shell(WinShell *s, bool save_png) {
     free(s->icon_clips);
     ui_ime_buf_free(&s->ime_preedit);
     ui_ime_commit_queue_free(&s->ime_commits);
+    if (s->bar) DestroyMenu(s->bar);
     free(s->spots);
     free(s);
 }
@@ -6038,9 +6055,7 @@ uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t l
 #include "host.inc"
 uint64_t blood_ui_set_own_keys(uint64_t host, const uint32_t *keys_ptr, uint64_t keys_len) { return 0; }
 uint64_t blood_ui_look(uint64_t host, float *colors_ptr, uint64_t colors_len) { return 0; }
-uint64_t blood_ui_popup_menu(uint64_t host, uint64_t token, uint64_t style, float x, float y, float w, float h, const uint8_t *menu_ptr, uint64_t menu_len) { return 0; }
 uint64_t blood_ui_pick_menu_item(uint64_t host, uint64_t id) { return 0; }
-uint64_t blood_ui_ask(uint64_t host, uint64_t kind, uint64_t token, const uint8_t *wire_ptr, uint64_t wire_len) { return 0; }
 uint64_t blood_ui_answers(uint64_t host, uint64_t token, uint8_t *out_ptr, uint64_t out_len) { return 0; }
 uint64_t blood_ui_parcels(uint64_t host, uint64_t from, uint8_t *out_ptr, uint64_t out_len) { return 0; }
 uint64_t blood_ui_look_at(const uint8_t *paths_ptr, uint64_t paths_len, uint8_t *out_ptr, uint64_t out_len) { return 0; }

@@ -6,6 +6,25 @@
 #include "ui_win.h"
 extern uint64_t blood_ui_private_board(const uint8_t *, uint64_t, const uint8_t *, uint64_t, uint64_t);
 
+static unsigned opened;
+static LRESULT CALLBACK menu_hook(int code, WPARAM wp, LPARAM lp) {
+    if (code >= 0) {
+        const CWPSTRUCT *msg = (const CWPSTRUCT *)lp;
+        if (msg->message == WM_INITMENUPOPUP) {
+            HMENU root = (HMENU)msg->wParam;
+            HMENU file = GetSubMenu(root, 0);
+            if (opened)
+                file = root;
+            assert(file && GetMenuItemID(file, 0) == 42);
+            WCHAR label[32];
+            assert(GetMenuStringW(file, 0, label, 32, MF_BYPOSITION));
+            assert(!wcscmp(label, L"New\tCtrl+N"));
+            opened++;
+        }
+    }
+    return CallNextHookEx(NULL, code, wp, lp);
+}
+
 int main(void) {
     uint64_t host = blood_ui_open(640, 400, (void *)"Window", 6, UI_WINDOW_HEADLESS_DAEMON | UI_WINDOW_SCALE_1X);
     assert(host);
@@ -37,6 +56,19 @@ int main(void) {
         ClientToScreen(hwnd, &pt);
         assert(SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(pt.x, pt.y)) == hits[i]);
     }
+    const uint8_t bar[] = {2, 3, 4, 0, 'F', 'i', 'l', 'e', 0, 0, 1, 5, 42, 0,
+                           0, 0, 3, 0, 'N', 'e', 'w', 'n', 0, 0, 0, 8, 0,  4};
+    for (size_t size = 2; size < sizeof bar; ++size)
+        assert(!blood_ui_ask(host, 1, 22, bar, size));
+    assert(blood_ui_ask(host, 1, 22, bar, sizeof bar));
+    HHOOK hook = SetWindowsHookExW(WH_CALLWNDPROC, menu_hook, NULL, GetCurrentThreadId());
+    assert(hook);
+    PostMessageW(hwnd, WM_KEYDOWN, VK_ESCAPE, 1);
+    SendMessageW(hwnd, WM_KEYDOWN, VK_F10, 1);
+    PostMessageW(hwnd, WM_KEYDOWN, VK_ESCAPE, 1);
+    SendMessageW(hwnd, WM_SYSCOMMAND, SC_KEYMENU, 'f');
+    UnhookWindowsHookEx(hook);
+    assert(opened == 2);
     IUnknown *root = ui_win_a11y_root_for_host(host);
     assert(root);
     IUnknown_Release(root);
