@@ -60,7 +60,7 @@ priv fn App.run_turn(
     let first = std.mem.take(mut a.first)
     for m in move first { a.send(mut w, move m) }
     for m in move a.window.take_news() { a.send(mut w, move m) }
-    if a.window.tools.pictures.is_on && !a.next_picture(sh) {
+    if a.window.tools.pictures.is_on && !a.next_picture(sh, mut w) {
         let _ = sh.post_event(ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
     }
     dev_tools.tools.run_after_turn(mut a.window.tools, mut sh, mut w, t)

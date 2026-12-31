@@ -45,9 +45,13 @@ fn App.start_pictures(mut a: App, names: Vec<str>, approve: bool) fails { Argume
     a.window.tools.pictures = dev_tools.pictures.PictureCheck.new("client", pages, approve)
 }
 /// Goes on to the next picture when one is taken. False after the last.
-fn App.next_picture(mut a: App, sh: ui.Window) -> bool needs { ui.WindowHost, ui.ProbeHost } {
+fn App.next_picture(
+    mut a: App, sh: ui.Window, mut w: ui.Scene<window.Msg>
+) -> bool needs { ui.WindowHost, ui.ProbeHost } {
     if !a.window.tools.is_picture_done() { return true }
     let (picture, look) = a.pictures.pop() ?? return false
+    // With nothing drawn, the focus and all motion of the last one are gone. So its place in the row doesn't matter.
+    ui.dispatch_with(mut w, mut a, .Start, { _a, mut _v => {} }, on)
     let tools = std.mem.replace(mut a.window.tools, dev_tools.tools.DevTools.new())
     a.window = window.State.new(samples.snapshot())
     a.window.tools = move tools
