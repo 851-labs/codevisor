@@ -8,6 +8,8 @@ priv struct Wanted { name: str, hash: str }
 
 priv linear struct Fetching { app: server.app.App, wanted: Vec<Wanted>, until_ns: u64, found: std.sync.Sink<CloudSkill> }
 
+priv const COMMON_GATES: [str; 1] = ["codevisor"]
+priv const FEED_GATES: [str; 2] = ["codevisor", server.settings.FEED_FLAG]
 priv const SKILLS_MS: u64 = 5000
 priv const FETCHERS: u64 = 6
 priv const SKILL_NS_PER_MS: u64 = 1000000
@@ -24,7 +26,7 @@ pub fn SkillShelf.release(move shelf: SkillShelf) {
     std.sync.Shared.release_mutex(move kept)
 }
 
-pub fn guides(app: server.app.App) -> Vec<server.gateway.SkillEntry> { server.gateway.guides_for(app, ["codevisor"]) }
+pub fn guides(app: server.app.App, has_feed: bool) -> Vec<server.gateway.SkillEntry> { server.gateway.guides_for(app, if has_feed { FEED_GATES.to_vec() } else { COMMON_GATES.to_vec() }) }
 
 pub fn saved_skills(app: server.app.App) -> Vec<server.gateway.SkillEntry> needs { server.app.AppHost } {
     let skills = server.gateway.saved_skills(app)
@@ -32,16 +34,16 @@ pub fn saved_skills(app: server.app.App) -> Vec<server.gateway.SkillEntry> needs
     skills
 }
 
-pub fn all_skills(app: server.app.App) -> Vec<server.gateway.SkillEntry> needs { server.app.AppHost } {
-    let skills = guides(app)
+pub fn all_skills(app: server.app.App, has_feed: bool) -> Vec<server.gateway.SkillEntry> needs { server.app.AppHost } {
+    let skills = guides(app, has_feed)
     skills.append_cloned(saved_skills(app))
     skills
 }
 
-pub fn skills_for_reading(app: server.app.App, name: Option<str>) -> Vec<server.gateway.SkillEntry> needs { server.app.AppHost } {
-    let known = guides(app)
+pub fn skills_for_reading(app: server.app.App, name: Option<str>, has_feed: bool) -> Vec<server.gateway.SkillEntry> needs { server.app.AppHost } {
+    let known = guides(app, has_feed)
     if name is .Some(wanted) { if known.any({ guide => guide.name == std.text.trim(wanted) }) { return known } }
-    all_skills(app)
+    all_skills(app, has_feed)
 }
 
 priv fn cloud_skills(app: server.app.App) -> Vec<CloudSkill> needs { server.app.AppHost } {

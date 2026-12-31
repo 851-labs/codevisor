@@ -2,7 +2,7 @@ namespace server.managed
 
 priv const CHILD_EVENTS: [str; 4] = ["agents.detach", "agents.subscribe", "agents.subscriptions", "agents.unsubscribe"]
 priv const LOCAL_TOOLS: [str; 1] = ["plugins.request_setup"]
-priv const LOCAL_GROUPS: [str; 6] = ["ios", "context", "events", "jobs", "messages", "bot"]
+priv const LOCAL_GROUPS: [str; 6] = ["context", "events", "jobs", "messages", "bot", "feed"]
 priv const SHELL: str = "shell."
 priv const EVENTS: str = "events."
 const FORBIDDEN: u16 = 403
@@ -11,9 +11,9 @@ priv const UNKNOWN: u16 = 404
 fn machine_answer(run: server.gateway.Run, path: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
     let app = run.app
     match path {
-        "describe.skills" => return server.gateway.listed_skills(all_skills(app)),
-        "describe.skill" => return server.gateway.skill_told(app, skills_for_reading(app, args.owned("name")), args),
-        "describe.tool" => if own_tool(app, args.said("path")) is .Some(tool) { return tool },
+        "describe.skills" => return server.gateway.listed_skills(all_skills(app, offers_feed(run))),
+        "describe.skill" => return server.gateway.skill_told(app, skills_for_reading(app, args.owned("name"), offers_feed(run)), args),
+        "describe.tool" => if tool_named(own_tools(app, offers_feed(run)), tool_name(app, args.said("path"))) is .Some(tool) { return tool },
         _ => {},
     }
     if is_plugin_path(path) { return plugin_answer(run, path, args)? }
@@ -22,7 +22,7 @@ fn machine_answer(run: server.gateway.Run, path: str, args: server.values.Value)
     if tool == "agents.wait" { return waited(run, .Chats, args)? }
     if tool.starts_with(SHELL) { return shell_answer(run, tool, args)? }
     if agent_request(run, tool, args)? is .Some(answer) { return answer }
-    if app.toolbox.tool_of("codevisor", tool) is .None { fail refused_call(UNKNOWN, "Unknown machine operation") }
+    if tool_named(own_tools(app, true), tool) is .None { fail refused_call(UNKNOWN, "Unknown machine operation") }
 
     let is_local = run.remote is .None
     if !is_local && needs_local_chat(tool) { fail refused_call(FORBIDDEN, "This operation requires a local chat") }
@@ -64,7 +64,15 @@ fn main_chat(app: server.app.App) -> str needs { server.app.AppHost } fails { Tr
     fail trouble(UNKNOWN, "No active chat for this workspace")
 }
 
-priv fn own_tool(app: server.app.App, path: str) -> Option<server.values.Value> { app.toolbox.tool_of("codevisor", tool_name(app, path)) }
+fn offers_feed(run: server.gateway.Run) -> bool needs { server.app.AppHost } { run.remote is .None && server.feeddesk.is_on(run.app) }
+
+fn own_tools(app: server.app.App, has_feed: bool) -> Vec<server.values.Value> {
+    let tools = app.toolbox.codevisor_tools()
+    if has_feed { tools.append_cloned(app.toolbox.feed_tools()) }
+    tools
+}
+
+priv fn tool_named(tools: Vec<server.values.Value>, name: str) -> Option<server.values.Value> { tools.find({ tool => tool.is_text("name", name) }) }
 
 priv fn needs_local_chat(tool: str) -> bool { LOCAL_TOOLS.to_vec().contains(tool) || LOCAL_GROUPS.to_vec().contains(std.text.split(tool, ".")[0]) }
 

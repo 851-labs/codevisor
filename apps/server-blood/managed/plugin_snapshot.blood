@@ -1,17 +1,18 @@
 namespace server.managed
 
-struct PluginSnapshot { servers: Map<str, server.values.Value>, accounts: Map<str, server.values.Value> }
+struct PluginSnapshot { servers: Map<str, server.values.Value>, accounts: Map<str, server.values.Value>, flags: Option<Map<str, server.values.Value>> = .None }
 
 priv const SERVER_GROUP: str = "mcps"
 priv const ACCOUNT_GROUP: str = "plugin-accounts"
+priv const NOT_COMPLETE: str = "Expected plugin definitions and accounts from Cloud"
 
 fn no_plugins() -> PluginSnapshot { PluginSnapshot { servers: Map.new<str, server.values.Value>(), accounts: Map.new<str, server.values.Value>() } }
 
 fn snapshot_in(app: server.app.App, environment: server.values.Value) -> PluginSnapshot fails { Trouble } {
-    let documents = environment.items_of("namespaces")
-    if documents.len != 2 { fail trouble(502, "Expected plugin definitions and accounts from Cloud") }
-    let definitions = document_of(environment, SERVER_GROUP)?
-    let linked = document_of(environment, ACCOUNT_GROUP)?
+    let documents = environment.items_of("namespaces").to_vec()
+    if !environment.has("namespaces") || !documents.all({ document => server.shapes.matches("SyncDocument", document) }) { fail trouble(502, "Invalid Cloud plugin environment") }
+    let definitions = document_of(documents, SERVER_GROUP) ?? fail trouble(502, NOT_COMPLETE)
+    let linked = document_of(documents, ACCOUNT_GROUP) ?? fail trouble(502, NOT_COMPLETE)
 
     let rejected = app.managed.plugins.rejected()
     let snapshot = no_plugins()
@@ -32,14 +33,16 @@ fn snapshot_in(app: server.app.App, environment: server.values.Value) -> PluginS
         if !rejected.contains(credential) { snapshot.accounts.insert(entry.said("key"), account.clone()) }
     }
     app.managed.plugins.keep_rejected(known)
+    if document_of(documents, server.settings.FLAGS_GROUP) is .Some(flags) { snapshot.flags = .Some(current_values(flags)) }
     snapshot
 }
 
-priv fn document_of(environment: server.values.Value, group: str) -> server.values.Value fails { Trouble } {
-    for document in environment.items_of("namespaces") {
-        if document.is_text("namespace", group) && server.shapes.matches("SyncDocument", document) { return document.clone() }
-    }
-    fail trouble(502, "Invalid Cloud plugin environment")
+priv fn document_of(documents: Vec<server.values.Value>, group: str) -> Option<server.values.Value> { documents.find({ document => document.is_text("namespace", group) }) }
+
+priv fn current_values(document: server.values.Value) -> Map<str, server.values.Value> {
+    let values = Map.new<str, server.values.Value>()
+    for entry in document.items_of("entries") { if !entry.is_on("deleted") { values.insert(entry.said("key"), entry.part("value") ?? server.values.null()) } }
+    values
 }
 
 priv fn has_accounts(app: server.app.App, id: str) -> bool { if app.catalog.entry(id) is .Some(entry) { entry.has("accounts") } else { false } }

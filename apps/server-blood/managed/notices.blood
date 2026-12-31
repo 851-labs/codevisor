@@ -1,0 +1,37 @@
+namespace server.managed
+
+pub struct NoticeFile { pub name: str, pub mime_type: str, pub path: str }
+
+pub struct Notice { pub id: str, pub text: str, pub files: Vec<NoticeFile> }
+
+priv const AS_EVENT: str = "?event=1"
+
+pub fn notify_chat(app: server.app.App, chat: str, notice: Notice) needs { server.app.AppHost } {
+    if (try deliver_notice(app, chat, notice)) is .Err(problem) { log("Could not notify chat $chat: ${problem.message}") }
+}
+
+priv fn deliver_notice(app: server.app.App, chat: str, notice: Notice) needs { server.app.AppHost } fails { Trouble } {
+    let known = cloud_chat_id(app, chat)?
+    let prompt = server.values.object()
+        .with_text("messageId", notice.id)
+        .with_text("text", notice.text)
+        .with("attachments", server.values.list(uploaded_files(app, notice.files)))
+        .with_text("delivery", "steer")
+    let _ = act_on_session(app, known, "prompt", prompt, AS_EVENT)?
+}
+
+priv fn cloud_chat_id(app: server.app.App, chat: str) -> str needs { server.app.AppHost } fails { Trouble } {
+    for session in navigation_sessions(app)? { if server.sessions.is_same(session.said("id"), chat) { return session.said("id") } }
+    chat.clone()
+}
+
+priv fn uploaded_files(app: server.app.App, files: Vec<NoticeFile>) -> Vec<server.values.Value> needs { server.app.AppHost } {
+    let attachments: Vec<server.values.Value> = []
+    for file in files {
+        match try save_path(app, file.path, file.name, file.mime_type, true) {
+            .Ok(kept) => attachments.push(attachment_ref(kept.file)),
+            .Err(problem) => log("Could not attach ${file.name}: ${problem.message}"),
+        }
+    }
+    attachments
+}

@@ -1,0 +1,18 @@
+namespace server.managed
+
+priv const SECOND_NS: u64 = 1000000000
+
+test "asks Cloud for the switches again after 30 seconds, once at a time" {
+    let shelf = PluginShelf.new()
+    shelf.note_flags_checked(SECOND_NS)
+    assert !shelf.is_recheck_due(31 * SECOND_NS - 1)
+    assert shelf.is_recheck_due(31 * SECOND_NS)
+    assert !shelf.is_recheck_due(32 * SECOND_NS)
+    assert shelf.is_recheck_due(61 * SECOND_NS)
+    PluginShelf.release(move shelf)
+}
+
+test "keeps what a request already asks for when it steers a turn" {
+    assert steering_query("", "turn 1") == "?steerTurn=turn%201"
+    assert steering_query("?event=1", "turn 1") == "?event=1&steerTurn=turn%201"
+}

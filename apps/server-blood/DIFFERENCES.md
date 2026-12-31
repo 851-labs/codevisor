@@ -101,6 +101,8 @@ Everything not listed here should behave the same. If it doesn't, that's a bug.
 - Files live in `<data>/runner-files`.
 - A sub-agent's title is the first line of its prompt.
 - Wrong tool arguments answer 400. Setting a sandbox up twice is refused before the invite is used.
+- When a background command on another machine ends, the sandbox's chat hears about it. Node refuses
+  that report.
 
 ## Sandboxes on this machine
 

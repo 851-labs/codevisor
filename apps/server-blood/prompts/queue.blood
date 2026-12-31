@@ -30,7 +30,8 @@ pub fn queue_first(app: server.app.App, chat: str, text: str) needs { server.app
 fn claim_next(app: server.app.App, chat: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
     app.with_store({ mut store => store.atomic({ mut store =>
         attach_handoff(mut store, chat)?
-        join_wake_ups(mut store, chat)?
+        let queue = server.chats.queued_prompts(mut store.db, chat)?
+        merge_leading_events(mut store, chat, queue)?
         let claimed = server.chats.claim_prompt(mut store.db, chat, .None)?
         server.delivery.write_queue(mut store, chat)?
         claimed
@@ -55,14 +56,16 @@ priv fn attach_handoff(mut store: server.app.Store, chat: str) needs { server.db
     server.chats.delete_prompt(mut store.db, chat, queue[0].said("id"))?
 }
 
-priv fn join_wake_ups(mut store: server.app.Store, chat: str) needs { server.db.Host } fails { server.db.Failure } {
-    let wake_ups: Vec<server.values.Value> = []
-    for item in server.chats.queued_prompts(mut store.db, chat)? {
+fn merge_leading_events(mut store: server.app.Store, chat: str, queue: Vec<server.values.Value>) needs { server.db.Host } fails { server.db.Failure } {
+    let events: Vec<server.values.Value> = []
+    for item in queue {
         if !is_event(item) { break }
-        wake_ups.push(item.clone())
+        events.push(item.clone())
     }
-    if wake_ups.len() < 2 { return }
-    let text = std.text.join([item.said("text") for item in wake_ups], "\n\n")
-    let _ = server.chats.update_prompt(mut store.db, chat, wake_ups[0].said("id"), text, .None)?
-    for at in 1..wake_ups.len() { server.chats.delete_prompt(mut store.db, chat, wake_ups[at].said("id"))? }
+    if events.len() < 2 { return }
+    let text = merged_events([event.said("text") for event in events])
+    let files: Vec<server.values.Value> = []
+    for event in events { files.append_cloned(event.items_of("attachments").to_vec()) }
+    let _ = server.chats.update_prompt(mut store.db, chat, events[0].said("id"), text, .Some(server.values.list(files)))?
+    for at in 1..events.len() { server.chats.delete_prompt(mut store.db, chat, events[at].said("id"))? }
 }

@@ -1,0 +1,84 @@
+namespace server.prompts
+
+priv fn finished_with(number: u64, reply: str) -> str {
+    server.reports.turn_ended(agent(number), server.reports.TurnEnd { stop_reason: .Some("end_turn"), text: reply.clone() }, .Some("sub-$number"))
+}
+
+priv fn agent(number: u64) -> server.values.Value { server.values.object().with_text("id", "agent-$number").with_text("title", "Task $number") }
+
+priv fn backlog(count: u64) -> Vec<str> {
+    let padding = std.text.repeat("x", 2000)
+    [finished_with(number, "Reply $number. $padding") for number in 0..count]
+}
+
+priv fn listed_lines(text: str) -> Vec<str> { [line.clone() for line in std.text.split(text, "\n") if line.starts_with("- ")] }
+
+priv fn listed_agents(text: str) -> Vec<str> { [attribute_of(line, "agentId") ?? "" for line in listed_lines(text)] }
+
+test "keeps a few events whole and in order" {
+    let events: Vec<str> = [finished_with(1, "One"), finished_with(2, "Two"), finished_with(1, "Three")]
+    assert merged_events(events) == std.text.join(events, "\n\n")
+}
+
+test "lists the older ones of a big backlog and keeps the newest whole" {
+    let events = backlog(200)
+    let merged = merged_events(events)
+    let listed = listed_agents(merged).len()
+    assert merged.len() * 5 < std.text.join(events, "\n\n").len()
+    assert merged.contains("type=\"session.digest\" count=\"$listed\"")
+    assert listed_lines(merged)[0] == "- type=\"session.turn_ended\" agentId=\"agent-0\" title=\"Task 0\" stopReason=\"end_turn\""
+    assert merged.ends_with("\n\n${std.text.join(events[listed..].to_vec(), "\n\n")}")
+}
+
+test "adds later events to an earlier digest without losing any agent" {
+    let events = backlog(100)
+    let one_by_one = events[0].clone()
+    for event in events[1..] { one_by_one = merged_events([one_by_one, event.clone()]) }
+    assert one_by_one == merged_events(events)
+}
+
+test "lists only the latest event of an agent" {
+    let events: Vec<str> = [server.reports.waiting_for_user(agent(0), "question", .None, .None)]
+    events.append_cloned(backlog(100))
+    let merged = merged_events(events)
+    let mentions: Vec<str> = [id.clone() for id in listed_agents(merged) if id == "agent-0"]
+    assert mentions.len() == 1
+    assert !merged.contains("session.waiting_for_user")
+}
+
+test "says so when even the list is too long" {
+    let merged = merged_events(backlog(2000))
+    assert merged.len() < 80000
+    assert merged.contains("type=\"session.digest\" count=\"1986\"")
+    assert merged.contains("agents.list shows every agent")
+    assert listed_agents(merged)[0] != "agent-0"
+}
+
+test "keeps the newest reply whole however long it is" {
+    let long = finished_with(2, "y")
+    let longest = long.replace("\ny\n", "\n${std.text.repeat("y", 50000)}\n")
+    let merged = merged_events([finished_with(1, "Reply"), longest.clone()])
+    assert listed_agents(merged) == ["agent-1"]
+    assert merged.contains("1 earlier event piled up")
+    assert merged.ends_with(longest)
+}
+
+test "keeps events whole that can't be looked up again" {
+    let post = "<codevisor-event type=\"feed.post\" postId=\"p\">\nLook at this\n</codevisor-event>"
+    let events: Vec<str> = [post.clone()]
+    events.append_cloned(backlog(100))
+    events.push(post.clone())
+    let merged = merged_events(events)
+    assert merged.starts_with("$post\n\n<codevisor-event type=\"session.digest\"")
+    assert merged.ends_with("\n\n$post")
+}
+
+test "says which machine an agent is on and where a job's output is" {
+    let task = server.values.object().with_text("taskId", "t-1").with_text("state", "exited").with_text("description", "Build").with_text("outputPath", "/tmp/build log.txt")
+    let job = server.reports.task_finished(server.values.object().with_text("sessionId", "agent-1").with_text("outputTail", "done").with("task", task), .None)
+    let events: Vec<str> = [server.reports.from_machine(job, "machine-1", "Studio")]
+    events.append_cloned(backlog(100))
+    let line = listed_lines(merged_events(events))[0]
+    assert line.contains("machineId=\"machine-1\"")
+    assert line.contains("output=\"/tmp/build log.txt\"")
+}

@@ -1,0 +1,153 @@
+namespace server.prompts
+
+struct EventBlock { text: str, kind: str }
+
+priv const FULL_TEXT_LIMIT: u64 = 32000
+priv const LIST_LIMIT: u64 = 40000
+priv const OPENING: str = "<codevisor-event "
+priv const CLOSING: str = "\n</codevisor-event>"
+priv const SEPARATOR: str = "\n\n"
+priv const LINE_OPENING: str = "- "
+priv const OUTPUT_OPENING: str = "Full output: "
+priv const DIGEST: str = "session.digest"
+priv const READABLE_LATER: [str; 5] = ["session.turn_ended", "session.waiting_for_user", "session.errored", "execution.job_finished", "exec.task_finished"]
+priv const SUBJECTS: [str; 3] = ["jobId", "taskId", "agentId"]
+priv const HOW_TO_READ: str = "Read the ones you need: agents.status({ agentId, machine }) returns an agent's last reply or open question, where machine is the machineId on its line if it has one. A job's line names its output file."
+priv const MISSING_AGENTS: str = "Even that list was too long, so the oldest are left out: agents.list shows every agent."
+
+fn merged_events(texts: Vec<str>) -> str {
+    let joined = std.text.join(texts, SEPARATOR)
+    if server.text.unit_length(joined) <= FULL_TEXT_LIMIT { return joined }
+
+    let blocks: Vec<EventBlock> = []
+    for text in texts { blocks.append_cloned(event_blocks(text)) }
+    let is_listed = blocks_to_list(blocks)
+    let .Some(position) = first_listed(is_listed) else { return joined }
+
+    let parts = [block.text.clone() for block in blocks[..position]]
+    parts.push(digest_of([blocks[at].clone() for at in 0..blocks.len() if is_listed[at]]))
+    for at in position..blocks.len() { if !is_listed[at] { parts.push(blocks[at].text.clone()) } }
+    std.text.join(parts, SEPARATOR)
+}
+
+priv fn event_blocks(text: str) -> Vec<EventBlock> {
+    let parts = std.text.split(text, "$CLOSING$SEPARATOR$OPENING")
+    [
+        event_block("${if at == 0 { "" } else { OPENING }}${parts[at]}${if at + 1 == parts.len() { "" } else { CLOSING }}")
+        for at in 0..parts.len()
+    ]
+}
+
+priv fn event_block(text: str) -> EventBlock { EventBlock { text: text.clone(), kind: attribute_of(header_of(text), "type") ?? "" } }
+
+priv fn blocks_to_list(blocks: Vec<EventBlock>) -> Vec<bool> {
+    let is_listed = [block.kind == DIGEST for block in blocks]
+    let full_text: u64 = 0
+    let is_newest = true
+    for back in 1..=blocks.len() {
+        let at = blocks.len() - back
+        if !READABLE_LATER.to_vec().contains(blocks[at].kind) { continue }
+        full_text += server.text.unit_length(blocks[at].text)
+        if !is_newest && full_text > FULL_TEXT_LIMIT { is_listed[at] = true }
+        is_newest = false
+    }
+    is_listed
+}
+
+priv fn first_listed(is_listed: Vec<bool>) -> Option<u64> {
+    for at in 0..is_listed.len() { if is_listed[at] { return .Some(at) } }
+    .None
+}
+
+priv fn digest_of(blocks: Vec<EventBlock>) -> str {
+    let count: u64 = 0
+    for block in blocks { count += events_in(block) }
+    let listed: Vec<str> = []
+    for block in blocks { listed.append_cloned(lines_of(block)) }
+    let latest = latest_per_subject(listed)
+    let lines = newest_within(latest, LIST_LIMIT)
+    let earlier = if count == 1 { "1 earlier event" } else { "$count earlier events" }
+    let parts: Vec<str> = [
+        "${OPENING}type=\"$DIGEST\" count=\"$count\">",
+        "$earlier piled up while you were busy. To keep this short, only the latest one per agent or job is listed, without its text, oldest first. $HOW_TO_READ",
+    ]
+    if lines.len() < latest.len() { parts.push(MISSING_AGENTS.clone()) }
+    parts.append_cloned(lines)
+    "${std.text.join(parts, "\n")}$CLOSING"
+}
+
+priv fn events_in(block: EventBlock) -> u64 {
+    if block.kind != DIGEST { return 1 }
+    let count = attribute_of(header_of(block.text), "count") ?? ""
+    let known: Option<u64> = try std.text.parse_u64(count)
+    known ?? 0
+}
+
+priv fn lines_of(block: EventBlock) -> Vec<str> {
+    if block.kind == DIGEST { return [line.clone() for line in std.text.split(block.text, "\n") if line.starts_with(LINE_OPENING)] }
+    let attributes = header_of(block.text)[OPENING.len()..].clone()
+    ["$LINE_OPENING${without_subscription(attributes)}${output_file(block.text)}"]
+}
+
+priv fn without_subscription(attributes: str) -> str {
+    let .Some(id) = attribute_of(attributes, "subscriptionId") else { return attributes.clone() }
+    let written = " subscriptionId=\"$id\""
+    let .Ok(at) = try attributes.find(written) else { return attributes.clone() }
+    "${attributes[..at]}${attributes[at + written.len()..]}"
+}
+
+priv fn output_file(text: str) -> str {
+    let .Ok(body) = try text.strip_suffix(CLOSING) else { return "" }
+    let .Ok(end) = try body.rfind("\n") else { return "" }
+    let .Ok(path) = try body[end + 1..].strip_prefix(OUTPUT_OPENING) else { return "" }
+    if path == "" { "" } else { " output=\"$path\"" }
+}
+
+priv fn latest_per_subject(lines: Vec<str>) -> Vec<str> {
+    let seen = std.Set.new<str>()
+    let latest: Vec<str> = []
+    for back in 1..=lines.len() {
+        let line = lines[lines.len() - back]
+        let subject = subject_of(line)
+        if seen.contains(subject) { continue }
+        seen.insert(subject)
+        latest.push(line.clone())
+    }
+    latest.reverse()
+    latest
+}
+
+priv fn subject_of(line: str) -> str {
+    for name in SUBJECTS { if attribute_of(line, name) is .Some(id) { return id } }
+    line.clone()
+}
+
+priv fn newest_within(lines: Vec<str>, limit: u64) -> Vec<str> {
+    let length: u64 = 0
+    for back in 1..=lines.len() {
+        let at = lines.len() - back
+        length += server.text.unit_length(lines[at]) + 1
+        if length > limit { return lines[at + 1..].to_vec() }
+    }
+    lines.clone()
+}
+
+priv fn header_of(block: str) -> str {
+    if !block.starts_with(OPENING) { return "" }
+    let end = block.find(">\n") ?? 0
+    block[..end].clone()
+}
+
+priv fn attribute_of(header: str, name: str) -> Option<str> {
+    let opening = "$name=\""
+    let from: u64 = 0
+    while (try header.find_from(opening, from)) is .Ok(at) {
+        from = at + opening.len()
+        if at > 0 && !is_space(header.byte(at - 1)) { continue }
+        let .Ok(end) = try header.find_from("\"", from) else { return .None }
+        return .Some(header[from..end].clone())
+    }
+    .None
+}
+
+priv fn is_space(byte: u8) -> bool { byte == 0x20 || (byte >= 0x09 && byte <= 0x0d) }

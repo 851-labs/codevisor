@@ -14,7 +14,7 @@ fn plugin_answer(run: server.gateway.Run, path: str, args: server.values.Value) 
         "codevisor.plugins.search" => server.values.object().with("items", server.values.list([directory_item(plugin) for plugin in plugin_catalog(run)? if is_match(plugin, args.said("query"))])),
         "codevisor.plugins.describe" => plugin_description(described_plugin(run, text_in(args, "plugin")?)?),
         "codevisor.plugins.tools" => shaped(app, "plugins.tools", tool_details(described_plugin(run, text_in(args, "mcpId")?)?)),
-        "search" => server.gateway.search_offers(app, all_offers(run)?, all_skills(app), ["codevisor"], args),
+        "search" => tools_found(run, args)?,
         "describe.tool" => described_tool(run, args.said("path"))?,
         _ => called_plugin(run, plugin_place(path) ?? fail misuse("Invalid tool path: $path"), path, args)?,
     }
@@ -67,9 +67,14 @@ priv fn local_plugin(run: server.gateway.Run, name: str, catalog: Option<str>) -
     found[0].clone()
 }
 
-priv fn all_offers(run: server.gateway.Run) -> Vec<server.gateway.Offer> needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+priv fn tools_found(run: server.gateway.Run, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let has_feed = offers_feed(run)
+    server.gateway.search_offers(run.app, all_offers(run, has_feed)?, all_skills(run.app, has_feed), ["codevisor"], args)
+}
+
+priv fn all_offers(run: server.gateway.Run, has_feed: bool) -> Vec<server.gateway.Offer> needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
     let own = server.values.object().with_text("id", "codevisor").with_text("name", "Codevisor")
-    let offers = [server.gateway.Offer { server: own.clone(), tool: tool.clone() } for tool in run.app.toolbox.codevisor_tools()]
+    let offers = [server.gateway.Offer { server: own.clone(), tool: tool.clone() } for tool in own_tools(run.app, has_feed)]
     for plugin in plugin_catalog(run)? {
         for tool in plugin.items_of("tools") { offers.push(server.gateway.Offer { server: plugin.clone(), tool: tool.clone() }) }
     }

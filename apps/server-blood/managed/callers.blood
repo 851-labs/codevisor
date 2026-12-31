@@ -9,6 +9,11 @@ pub fn caller_problem(app: server.app.App, caller: Option<server.relay.Peer>, or
     if origin.said("machineId") == machine { .None } else { .Some(trouble(FORBIDDEN, MISMATCH)) }
 }
 
+pub fn prepare_for_call(app: server.app.App, path: str) needs { server.app.AppHost } {
+    if path != server.feeddesk.FEED_PATH && path != server.feeddesk.MEDIA_PATH { return }
+    let _: Option<server.values.Value> = try read_navigation(app)
+}
+
 pub fn tell_of_job(app: server.app.App, job: server.jobs.Job) needs { server.app.AppHost } {
     if app.jobs.is_collected(job.id) { return }
     tell_chat(app, job.chat, "job-${job.id}", server.reports.job_finished(job, .None))

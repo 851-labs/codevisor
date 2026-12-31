@@ -3,7 +3,8 @@ namespace server.gateway
 pub struct Offer { pub server: server.values.Value, pub tool: server.values.Value }
 
 priv const MOST_NAMED: u64 = 40
-priv const SANDBOX_CAPABILITIES: str = "- Codevisor: delegate work, manage agents and use paired machines.\n- Integrations and MCP servers: use plugins.search and machines.current.tools.search to find tools on your connected machines."
+priv const SANDBOX_WORK: str = "- Codevisor: delegate work, manage agents and use paired machines."
+priv const SANDBOX_INTEGRATIONS: str = "- Integrations and MCP servers: use plugins.search and machines.current.tools.search to find tools on your connected machines."
 priv const CAPABILITIES: [str; 3] = ["browser", "computer", "codevisor"]
 priv const SKILL_NAMES_ROOM: u64 = 500
 priv const SEPARATOR: str = ", "
@@ -22,7 +23,7 @@ pub fn is_offered(app: server.app.App, entry: server.values.Value) -> bool {
 }
 
 pub fn inventory_for(app: server.app.App, project: Option<str>, chat: Option<str>) -> Inventory needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
-    if server.managed.is_managed(app) { return Inventory { description: SANDBOX_CAPABILITIES.clone(), skills_description: skills_description(server.managed.guides(app)) } }
+    if server.managed.is_managed(app) { return sandbox_inventory(app, server.feeddesk.is_on(app)) }
     let servers = servers_on(app, project, chat)?
     let skills = skills_for(app, servers, chat)?
     let instructions = plugin_rules([skill.name.clone() for skill in skills if skill.source is .Plugin { .. }])
@@ -105,10 +106,19 @@ priv fn is_local_chat(chat: Option<str>) -> bool {
     !is_external(id) && remote_chat(id) is .None
 }
 
+priv fn sandbox_inventory(app: server.app.App, has_feed: bool) -> Inventory {
+    let lines: Vec<str> = [SANDBOX_WORK.clone()]
+    if has_feed { lines.push(feed_capability(app)) }
+    lines.push(SANDBOX_INTEGRATIONS.clone())
+    Inventory { description: std.text.join(lines, "\n"), skills_description: skills_description(server.managed.guides(app, has_feed)) }
+}
+
+priv fn feed_capability(app: server.app.App) -> str { "- ${app.toolbox.capability(server.settings.FEED_FLAG) ?? ""}" }
+
 priv fn described(app: server.app.App, servers: Vec<server.values.Value>, has_feed: bool, instructions: Option<str>) -> str {
     let lines: Vec<str> = []
     for id in CAPABILITIES { if servers.any({ entry => entry.said("id") == id }) { lines.push("- ${app.toolbox.capability(id) ?? id}") } }
-    if has_feed { lines.push("- ${app.toolbox.capability(server.settings.FEED_FLAG) ?? ""}") }
+    if has_feed { lines.push(feed_capability(app)) }
     let names = integration_names(servers)
     if names.len() > 0 {
         let shown = names[..std.num.min(names.len(), MOST_NAMED)].to_vec()
