@@ -28,6 +28,7 @@ fn settings_watch_allowed(settings: SettingsState) -> bool {
     if page.token.is_empty() || !page.fields.is_empty() || page.tab != panel_route(settings) { return false }
     if page.tab == "plugins" { return page.back && page.watch_ms == 2000 }
     if page.tab == "harnesses" { return page.auth_pending && !page.back && page.watch_ms == 2000 }
+    if page.tab == "projectLocations" { return page.back && (page.watch_ms == 2000 || page.watch_ms == 10000) }
     if page.back { return false }
     if page.tab == "updates" || page.tab == "storage" { return page.watch_ms == 2000 || page.watch_ms == 10000 }
     page.tab == "machines" && page.watch_ms == 10000

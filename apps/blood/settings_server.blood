@@ -20,6 +20,7 @@ struct ServerRead {
     connected: bool = false
     target: SettingsTab = .General
     projects: Option<Vec<ProjectInfo>> = .None
+    project_computers: bool = false
     clone_folder: str = ""
     storage: Option<StorageSummary> = .None
     value: Option<ServerPreferences> = .None
@@ -35,6 +36,7 @@ fn retire_server_read(mut server: ServerRead) {
     server.dispatch = false
     server.value = .None
     server.projects = .None
+    server.project_computers = false
     server.clone_folder = ""
     server.storage = .None
     server.discard = server.pending
@@ -58,7 +60,7 @@ fn refresh_server(mut settings: SettingsState, harness: str = "", setup: Option<
     let page = panel_route(settings)
     if !page.is_empty() {
         if !settings.server.flow.task.is_empty() { return }
-        let project = if page == "branches" || page == "deleteProject" { settings.history.project.clone() } else { "" }
+        let project = if page == "branches" || page == "projectLocations" || page == "deleteProject" { settings.history.project.clone() } else { "" }
         let data = std.json.encode<PageRequest>(PageRequest { tab: page.clone(), harness: harness.clone(), project: move project, setup: setup.clone() })
         let subpage = settings.server.flow.subpage
         reset_settings_panel(mut settings.server)
@@ -67,6 +69,7 @@ fn refresh_server(mut settings: SettingsState, harness: str = "", setup: Option<
     }
     settings.server.value = .None
     settings.server.projects = .None
+    settings.server.project_computers = false
     settings.server.clone_folder = ""
     settings.server.storage = .None
     settings.server.queued = true
@@ -115,6 +118,7 @@ fn server_tick(mut settings: SettingsState, requests: std.sync.Channel<str>, rep
             if settings.server.target == .Projects && reply.route == "@settings-projects" {
                 if reply.project_rows is .Some(rows) && valid_project_info(rows) {
                     settings.server.projects = move reply.project_rows
+                    settings.server.project_computers = reply.project_computers
                     settings.server.storage = .None
                     settings.server.clone_folder = ""
                     if reply.storage is .Some(summary) && valid_storage_summary(summary) {

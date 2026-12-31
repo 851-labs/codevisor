@@ -92,7 +92,7 @@ function shown(storage) {
   return storage.records.find((disk) => disk.id === id) ?? storage.current
 }
 
-async function projectLocation(get) {
+export async function projectLocation(get) {
   let data
   try {
     data = await get("storage")
@@ -115,10 +115,17 @@ async function projectLocation(get) {
   }
 }
 
-export async function readProjectSettings(route, projects, get) {
+export async function readProjectSettings(route, projects, get, computers = []) {
   const place = await projectLocation(get).catch(() => ({ clone_folder: "" }))
   const rows = await projects.inspectProjects()
-  return { ok: true, route, project_rows: rows, ...place }
+  const connected = computers.some((c) => c.projects)
+  return {
+    ok: true,
+    route,
+    project_rows: rows,
+    ...place,
+    ...(connected && { project_computers: true })
+  }
 }
 
 function sameDisk(disk, prior) {

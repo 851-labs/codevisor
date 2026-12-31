@@ -1,22 +1,22 @@
 import { isAbsolute, normalize } from "node:path/posix"
 import { isDeepStrictEqual } from "node:util"
 
-import { localProjectGroups } from "./project-choices.mjs"
+import { machineProjectGroups } from "./project-choices.mjs"
 import { unique } from "./workspaces.mjs"
 
 const maxPathBytes = 4096
 const maxLabelBytes = 512
 const nameOrder = new Intl.Collator("en", { numeric: true, sensitivity: "base" })
 
-export function settingsProjects(info, navigation, projects) {
-  const server = { kind: info.kind, id: info.id, machineId: info.machineId }
+export function settingsProjects(info, navigation, projects, connected = false) {
+  const server = { kind: info.kind, id: info.id, machineId: info.machineId, connected }
   const installed = installedGroups(server, navigation, projects)
 
   return function verify(listing) {
     if (!installed || !sameServer(server, info) || !localSnapshot(server, listing))
       throw new Error("Invalid project snapshot")
 
-    const groups = localProjectGroups(server, listing).filter(({ choice, members }) => {
+    const groups = machineProjectGroups(server.id, listing).filter(({ choice, members }) => {
       const expected = installed.get(choice.id)
       return expected && isDeepStrictEqual(expected, groupIdentity(server, members))
     })
@@ -38,7 +38,7 @@ function installedGroups(server, navigation, projects) {
   if (!localSnapshot(server, navigation)) return undefined
   const choices = new Map(unique(projects).map((row) => [row.id, row]))
   const installed = new Map()
-  for (const { choice, members } of localProjectGroups(server, navigation)) {
+  for (const { choice, members } of machineProjectGroups(server.id, navigation)) {
     if (!isDeepStrictEqual(choice, choices.get(choice.id)) || sensitive(choice.id)) continue
     const identity = groupIdentity(server, members)
     if (identity) installed.set(choice.id, identity)
@@ -52,7 +52,7 @@ function sameServer(server, info) {
 
 function localSnapshot(server, listing) {
   return (
-    server.kind === "local" &&
+    (server.kind === "local" || (server.connected && server.kind === "remote")) &&
     Number.isSafeInteger(listing?.eventCursor) &&
     listing.eventCursor >= 0 &&
     ownedBy(server, listing)

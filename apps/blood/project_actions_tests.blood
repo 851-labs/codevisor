@@ -32,7 +32,7 @@ priv fn project_step(mut s: State, action: SettingsAction) {
 
 priv fn removal_page(mut s: State) {
     let owner = detail_owner(s)
-    project_detail_action(mut s, owner, true)
+    project_detail_action(mut s, owner, .DeleteProject)
     assert panel_route(s.settings) == "deleteProject"
     assert s.settings.server.flow.request.contains("aurora")
     s.settings.server.queued = false
@@ -51,7 +51,7 @@ priv fn press_delete(mut s: State, confirmed: bool) {
 
 test "Project details actions target only the selected verified project and return to its detail" {
     let s = project_action_app()
-    let intent = SettingsAction.ProjectDetails { owner: detail_owner(s), remove: false }
+    let intent = SettingsAction.ProjectDetails { owner: detail_owner(s), page: .Branches }
     s.settings.history.project = "library"
     project_step(mut s, intent)
     assert !profile_queued(s)
@@ -81,7 +81,7 @@ test "Project details protect read-only missing disconnected and duplicate proje
         if change == "duplicate" { s.navigation.projects.push(Project { id: "aurora", name: "Another" }) }
         if change == "preview" { s.demonstration = true }
         assert !editable_project_settings(s)
-        for remove in [false, true] { project_step(mut s, .ProjectDetails { owner, remove }) }
+        for page in [SettingsSubpage.Branches, .DeleteProject, .Locations] { project_step(mut s, .ProjectDetails { owner, page }) }
         assert !profile_queued(s) && s.settings.server.flow.subpage == .Root
     }
 }
@@ -178,4 +178,37 @@ test "Delete Project refuses unrelated workspace receipts and retains the list o
         assert s.navigation.projects.len() == 2 && s.navigation.workspaces.len() == 3
         assert s.navigation.pinned.len() == 2 && !profile_queued(s)
     }
+}
+
+test "Project details open other locations for this project and keep the selection on return" {
+    let s = project_action_app()
+    s.settings.server.project_computers = true
+    let owner = detail_owner(s)
+    project_step(mut s, .ProjectDetails { owner, page: .Locations })
+    assert panel_route(s.settings) == "projectLocations"
+    assert profile_queued(s) && s.settings.server.flow.request.contains("aurora")
+    s.settings.server.queued = false
+    refresh_server(mut s.settings)
+    assert s.settings.server.flow.request.contains("aurora")
+    s.settings.server.queued = false
+    project_step(mut s, .ToggleSubpage { tab: .Projects })
+    assert panel_route(s.settings).is_empty() && s.settings.history.project == "aurora"
+    assert profile_queued(s) && s.settings.server.flow.request.is_empty()
+}
+
+test "Project details reject foreign stale or ambiguous computer actions" {
+    let s = project_action_app()
+    let owner = detail_owner(s)
+    let action = SettingsAction.ProjectDetails { owner, page: .Locations }
+    project_step(mut s, action)
+    assert !profile_queued(s)
+    s.settings.server.project_computers = true
+    project_step(mut s, .ProjectDetails { owner, page: .Storage })
+    assert !profile_queued(s)
+    s.settings.history.project = "library"
+    project_step(mut s, action)
+    assert !profile_queued(s)
+    let library = detail_owner(s)
+    project_step(mut s, .ProjectDetails { owner: library, page: .Locations })
+    assert profile_queued(s) && s.settings.server.flow.request.contains("library")
 }

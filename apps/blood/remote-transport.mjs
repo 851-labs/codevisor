@@ -247,6 +247,7 @@ export async function remoteTransport(
       ? undefined
       : {
           harnesses: settingsRequests("harnesses", { ready, checkMachine, send, signal }),
+          projects: settingsRequests("projects", { ready, checkMachine, send, signal }),
           plugins: settingsRequests("plugins", { ready, checkMachine, send, signal })
         },
     feedGet: (path) => read(path, undefined, AbortSignal.timeout(12000), false, true),

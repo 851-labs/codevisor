@@ -18,7 +18,8 @@ export function acceptsTarget(input, context, editable) {
         editable &&
         context.harnessTargets === true &&
         builtInHarness(input.harness)) ||
-      ((input.tab === "branches" || (input.tab === "deleteProject" && editable)) &&
+      ((input.tab === "branches" ||
+        ((input.tab === "deleteProject" || input.tab === "projectLocations") && editable)) &&
         context.projectTargets === true &&
         validId(input.project)))
   )

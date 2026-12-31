@@ -13,6 +13,7 @@ import { harnessFleet } from "./settings-harness-fleet.mjs"
 import { networkPreference } from "./settings-network.mjs"
 import { catalogReadKind } from "./settings-plugin-catalog.mjs"
 import { privacyPanel } from "./settings-privacy.mjs"
+import { projectLocations } from "./settings-project-locations.mjs"
 import { projectPanels } from "./settings-project-target.mjs"
 import { sandboxesPanel } from "./settings-sandboxes.mjs"
 import { settingsService } from "./settings-service.mjs"
@@ -213,6 +214,12 @@ export function settingsTransport(options) {
       clone: clonePanel,
       storage: storagePanel,
       ...projectPanels(options),
+      projectLocations: projectLocations(
+        manage,
+        installed && (() => options.connections?.()?.settings?.() ?? []),
+        () => confirmationScope.getStore() === true,
+        options.projects
+      ),
       sandboxes: sandboxesPanel,
       ...cloudPanels(
         { ...options, settingsConfirmed: () => confirmationScope.getStore() === true },

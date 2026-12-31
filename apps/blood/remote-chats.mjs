@@ -379,6 +379,10 @@ async function room(transport, target, storage, assets) {
     feed,
     settings: transport.settings && {
       ...transport.settings,
+      projects: {
+        ...transport.settings.projects,
+        updateBase: (...args) => registry.updateBase(...args)
+      },
       id: transport.info.id,
       machineId: transport.info.machineId,
       kind: transport.info.kind,

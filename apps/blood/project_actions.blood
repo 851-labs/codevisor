@@ -12,12 +12,14 @@ fn editable_project_settings(s: State) -> bool {
         settings_project_index(s, id) is .Some && project_info_index(s, id) is .Some
 }
 
-fn project_detail_action(mut s: State, owner: ui.Id, remove: bool) {
+fn project_detail_action(mut s: State, owner: ui.Id, page: SettingsSubpage) {
     if !editable_project_settings(s) || owner != detail_owner(s) { return }
     let .Some(i) = settings_project_index(s, s.settings.history.project) else { return }
-    if !remove && !s.navigation.projects[i].git { return }
+    if page != .DeleteProject && page != .Branches && page != .Locations { return }
+    if page == .Locations && !s.settings.server.project_computers { return }
+    if page == .Branches && !s.navigation.projects[i].git { return }
     retire_server_read(mut s.settings.server)
-    s.settings.server.flow.subpage = if remove { .DeleteProject } else { .Branches }
+    s.settings.server.flow.subpage = page
     s.settings.scroll = .Some(.Start)
     refresh_server(mut s.settings)
 }

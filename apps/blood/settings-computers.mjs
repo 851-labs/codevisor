@@ -98,6 +98,7 @@ export function settingsComputers(local, connect, section, confirmed) {
       const info = await checkInfo()
       async function get(path) {
         computer.current()
+        if (section === "projects" && path.endsWith("/git/branches")) verify(confirmed())
         const result = await api.get(path)
         computer.current()
         if (path === "info")
@@ -177,6 +178,7 @@ export function computerPage(computer, page, home) {
     groups,
     note,
     actions: page.actions?.map(button),
+    ...(page.observe && { observe: wrap(page.observe) }),
     back: wrap(page.back) ?? home
   }
 }

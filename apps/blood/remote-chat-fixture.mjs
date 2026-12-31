@@ -34,6 +34,21 @@ export async function remoteFixture(lib, options = {}) {
     let value,
       status = 200
     if (
+      data.projectSettings &&
+      (route === "storage" ||
+        route === "storage/move" ||
+        route === "fs/list" ||
+        route === "projects/clone-settings" ||
+        (route.startsWith("projects/") && (route.endsWith("/git/branches") || method === "PATCH")))
+    ) {
+      const response = await data.projectSettings(
+        method,
+        route,
+        body?.length ? JSON.parse(body.toString()) : undefined
+      )
+      status = response.status
+      value = response.value
+    } else if (
       data.pluginSettings &&
       (route === "mcps" ||
         route === "machines" ||

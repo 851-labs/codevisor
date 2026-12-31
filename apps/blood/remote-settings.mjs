@@ -1,9 +1,11 @@
 import { remoteHarnessStatus } from "./remote-harnesses.mjs"
 import { remotePluginStatus } from "./remote-plugins.mjs"
+import { remoteProjectStatus } from "./remote-project-settings.mjs"
 import { remoteUpdateStatus } from "./remote-updates.mjs"
 import { readJson } from "./worktree-http.mjs"
 
 export function remoteSettingsStatus(section, method, path, content) {
+  if (section === "projects") return remoteProjectStatus(method, path, content)
   if (section === "updates") return remoteUpdateStatus(method, path, content)
   if (section === "plugins") return remotePluginStatus(method, path, content)
   if (section === "harnesses") return remoteHarnessStatus(method, path, content)
@@ -13,7 +15,7 @@ export function remoteSettingsStatus(section, method, path, content) {
 async function result(response, status, limit) {
   if (response.status !== status) {
     await response.body?.cancel()
-    throw new Error("Settings request failed.")
+    throw Object.assign(new Error("Settings request failed."), { status: response.status })
   }
   if (status === 204) {
     const length = response.headers.get("content-length")
@@ -43,7 +45,11 @@ export function settingsRequests(section, { ready, checkMachine, send, signal })
       path === "sync/harness-readiness" ||
       path === "harnesses?include=lifecycle"
     const limit = large ? 4 * 1024 * 1024 : 128 * 1024
-    const receipt = await result(response, status, section === "plugins" ? 16 * 1024 * 1024 : limit)
+    const receipt = await result(
+      response,
+      status,
+      section === "plugins" || section === "projects" ? 16 * 1024 * 1024 : limit
+    )
     await checkMachine()
     return receipt
   }

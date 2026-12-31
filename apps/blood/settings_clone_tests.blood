@@ -60,7 +60,7 @@ test "Settings keeps the project branch page separate from clone location across
     for connection in ["interactive", "read-only"] {
         let s = clone_settings_app()
         s.navigation.connection = connection.clone()
-        clone_settings_step(mut s, .ToggleSubpage { tab: .Projects, branches: true })
+        clone_settings_step(mut s, .ToggleSubpage { tab: .Projects, page: .Branches })
         assert panel_route(s.settings) == "branches" && !can_choose_clone_folder(s)
         assert s.settings.server.flow.request.contains("branches")
         s.settings.server.queued = false

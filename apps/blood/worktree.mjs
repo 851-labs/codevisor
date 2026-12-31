@@ -348,7 +348,7 @@ async function openClient(
     if (id.startsWith("@workspace-picture:")) return images.open(id)
     if (panel && id.startsWith("@settings-panel:")) return panel(id)
     if (id === "@settings-projects" && !frame && projects.inspectProjects)
-      return readProjectSettings(id, projects, checkedRead)
+      return readProjectSettings(id, projects, checkedRead, fleet?.settings())
     if (id === "@server-preferences" && !frame) return serverReport(checkedRead)
     if (id === "@updates" && reportUpdates && !frame) {
       stop.signal.throwIfAborted()

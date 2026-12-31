@@ -188,7 +188,8 @@ function prepare(tab, page, editable, secureFields, authEnabled) {
     panel.feed_enabled = page.feed_enabled
   if (tab === "developer" && page.ios_distribution === true) panel.ios_distribution = true
   if (tab === "deleteProject" && page.impact) panel.impact = page.impact
-  if (tab === "storage" && page.storageProgress !== undefined) {
+  const storage = tab === "storage" || tab === "projectLocations"
+  if (storage && page.storageProgress !== undefined) {
     const done = page.storageProgress
     if (!Number.isInteger(done) || done < 0 || done > 1000 || page.updating !== true) invalid()
     panel.storage_progress = done
@@ -227,13 +228,12 @@ function prepare(tab, page, editable, secureFields, authEnabled) {
     return { panel, commands, observe: page.observe }
   }
   if (
-    (tab === "machines" || tab === "updates" || tab === "storage") &&
-    !back &&
+    (tab === "machines" || tab === "updates" || storage) &&
+    back === (tab === "projectLocations") &&
     !panel.fields.length &&
     typeof page.observe === "function"
   ) {
-    panel.watch_ms =
-      (tab === "updates" || tab === "storage") && page.updating === true ? 2000 : 10000
+    panel.watch_ms = (tab === "updates" || storage) && page.updating === true ? 2000 : 10000
     return { panel, commands, observe: page.observe }
   }
   return { panel, commands }

@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util"
 
 import { sidebarAttention } from "./attention.mjs"
 import { launchProjects } from "./launch-project.mjs"
+import { machineProjectGroups } from "./project-choices.mjs"
 import { sidebarPacket } from "./project-packets.mjs"
 import { remoteNotices } from "./remote-notices.mjs"
 import { connectedProjects } from "./remote-projects.mjs"
@@ -136,6 +137,32 @@ export function machineRegistry({
   }
   return {
     prepare,
+    async updateBase(id, base, apply) {
+      const listing = await apply()
+      transport.requireLive()
+      const at = cursor(listing)
+      requireCurrent(at >= through)
+      const group = machineProjectGroups(info.id, listing).find((item) => item.choice.id === id)
+      requireCurrent(group?.choice.git)
+      const choices = group.members.filter((m) => m.git).map((m) => ({ id: m.id, git: true }))
+      const next = launchProjects(choices, info.id, listing)
+      requireCurrent(next.size === choices.length)
+      for (const folder of next.values()) {
+        requireCurrent(
+          folder.repository?.remote === base.remote && folder.repository?.branch === base.branch
+        )
+      }
+      for (const [key, folder] of next) {
+        const prior = folders.get(key)
+        if (
+          prior?.repository &&
+          isDeepStrictEqual(folder, { ...prior, repository: { ...prior.repository, ...base } })
+        )
+          folders.set(key, folder)
+      }
+      revision++
+      through = at
+    },
     checkProjects(listing) {
       requireCurrent(cursor(listing) >= through)
     },

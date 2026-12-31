@@ -13,6 +13,10 @@ function homeSuffix(folder) {
   return suffix
 }
 
+export function validCloneFolder(folder) {
+  return folder === null || safeProjectPath(folder) || homeSuffix(folder) !== undefined
+}
+
 async function machineHome(get) {
   try {
     const home = (await get("fs/list"))?.path
