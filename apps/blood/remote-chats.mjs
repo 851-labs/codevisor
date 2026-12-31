@@ -17,6 +17,7 @@ import { machineRegistry } from "./remote-navigation.mjs"
 import { remoteUploadLimit } from "./remote-routes.mjs"
 import { remoteTransport } from "./remote-transport.mjs"
 import { remoteTree, treeInfo, treeRead } from "./remote-tree.mjs"
+import { workspaceRename } from "./rename-workspace.mjs"
 import { sideTargets } from "./side-targets.mjs"
 import { steeringCatalog } from "./steering.mjs"
 import { subagentViews } from "./subagent-views.mjs"
@@ -125,7 +126,34 @@ async function room(transport, target, storage, assets) {
       checkInput: transport.checkMachine
     }
   )
+  const rename = transport.sandbox
+    ? undefined
+    : workspaceRename({
+        info,
+        navigation,
+        view,
+        get,
+        verify(id, listing) {
+          const row = view.workspaces.find((item) => item.id === id)
+          const main = row?.home?.id
+          const previous = routes.get(main)
+          if (!row?.rename || !previous || previous.workspaceId !== id) return false
+          const fresh = project(info, listing)
+          verifyTab(previous, fresh.routes.get(main))
+          return fresh.workspaces.some((item) => item.id === id && item.home?.id === main)
+        },
+        writeName(id, name, verify) {
+          return write(
+            "PATCH",
+            "workspaces/" + id,
+            { name, hasCustomName: true },
+            verify,
+            "workspace-name"
+          )
+        }
+      })
   const registry = machineRegistry({
+    rename,
     sides,
     terminal,
     tree,
@@ -263,6 +291,7 @@ async function room(transport, target, storage, assets) {
   }
 
   const callbacks = {
+    ...(rename && { rename: rename.change }),
     relative: overview.action,
     fork: actions.forks?.apply,
     saveDocument: tree.saveDocument,

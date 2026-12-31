@@ -16,6 +16,7 @@ const peerActions = new Set([
   "@terminal-input",
   "@save-document",
   "@relative",
+  "@rename",
   "@fork",
   "@send",
   "@draft",
@@ -70,15 +71,23 @@ export async function peerReply(line, resolve, reply) {
   const [, key, route] = match
   if (route.startsWith("@workspace-picture:")) {
     const peer = resolve?.(key)
-    return peer ? reply(route, peer.open, peer.callbacks) : [Buffer.alloc(4)]
+    if (peer) {
+      try {
+        return await reply(route, peer.open, peer.callbacks)
+      } catch {}
+    }
+    return [Buffer.alloc(4)]
   }
   const name = route.split(":", 1)[0]
   if (name === "@terminal-live" && !liveRequest(route)) return invalid
   if (!peerActions.has(name) && !peerReads.has(name) && !validId(route)) return invalid
   const peer = resolve?.(key)
-  if (!peer)
-    return [JSON.stringify({ route: peerActions.has(name) ? name : route, ok: false }) + "\n"]
-  return (await reply(route, peer.open, peer.callbacks)) ?? invalid
+  if (peer) {
+    try {
+      return (await reply(route, peer.open, peer.callbacks)) ?? invalid
+    } catch {}
+  }
+  return [JSON.stringify({ route: peerActions.has(name) ? name : route, ok: false }) + "\n"]
 }
 
 function candidates(list, peers, rooms) {

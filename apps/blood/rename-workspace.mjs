@@ -1,4 +1,5 @@
 import { validId } from "./records.mjs"
+import { relayProfile } from "./remote-checkout.mjs"
 import { display, projectNavigation, unique } from "./workspaces.mjs"
 
 const route = "@rename"
@@ -6,41 +7,67 @@ const prefix = route + ":"
 const maxRequestLength = 4096
 const maxStampLength = 128
 
-export function workspaceRename({ info, navigation, view, get, patch, refresh }) {
-  const writable = typeof patch === "function" && typeof get === "function"
+export function workspaceRename({
+  info,
+  navigation,
+  view,
+  get,
+  patch,
+  writeName,
+  verify,
+  refresh
+}) {
+  const writable =
+    (typeof patch === "function" || typeof writeName === "function") && typeof get === "function"
   const targets = new Map()
-  const initial = candidates(info, navigation)
-  for (const row of unique(view.workspaces)) offer(row, initial)
+  stage(view.workspaces, navigation)()
 
-  function offer(row, available) {
-    const target = available.get(row.id)
-    if (!target) return
-    if (row.name !== target.workspace.name) return
-    if (row.project !== target.projectName) return
-
-    targets.set(row.id.toLowerCase(), identity(target))
-    row.rename = true
+  function stage(rows, listing) {
+    const available = candidates(info, listing)
+    const offered = new Map()
+    for (const row of unique(rows)) {
+      const target = available.get(row.id)
+      if (!target || row.name !== target.workspace.name || row.project !== target.projectName)
+        continue
+      const key = row.id.toLowerCase()
+      const previous = targets.get(key)
+      if (previous && !sameTarget(previous, target)) continue
+      offered.set(key, identity(target))
+      row.rename = true
+    }
+    return () => {
+      for (const [key, target] of offered) targets.set(key, target)
+    }
   }
 
   function register(row, listing) {
-    if (!validId(row?.id)) return
-    const expected = targets.get(row.id.toLowerCase())
-    const available = candidates(info, listing)
-    if (expected && !sameTarget(expected, available.get(row.id))) return
-    offer(row, available)
+    if (validId(row?.id)) stage([row], listing)()
   }
 
   async function save(expected, { id, before, name }) {
-    const listing = await get("navigation")
-    const current = candidates(info, listing).get(id)
-    if (!sameTarget(expected, current)) return false
-    const currentName = confirmed(current.workspace, name)
-    if (!currentName && current.workspace.name !== before) return false
+    let owner = expected
+    function inspect(listing) {
+      const target = candidates(info, listing).get(id)
+      if (!sameTarget(owner, target) || (verify && !verify(id, listing))) return undefined
+      owner = identity(target)
+      return target.workspace
+    }
+
+    const current = inspect(await get("navigation"))
+    if (!current) return false
+    const currentName = confirmed(current, name)
+    if (!currentName && current.name !== before) return false
 
     try {
       if (currentName) return true
-      const saved = await patch(id, name)
-      return sameWorkspace(expected, saved) && confirmed(saved, name)
+      if (!writeName) {
+        const saved = await patch(id, name)
+        return sameWorkspace(expected, saved) && confirmed(saved, name)
+      }
+      const saved = await writeName(id, name, (fresh) => inspect(fresh)?.name === before)
+      if (!sameWorkspace(expected, saved) || !confirmed(saved, name)) return false
+      const persisted = inspect(await get("navigation"))
+      return !!persisted && confirmed(persisted, name)
     } finally {
       await refresh?.(id)
     }
@@ -69,7 +96,17 @@ export function workspaceRename({ info, navigation, view, get, patch, refresh })
     }
   }
 
-  return { register, change }
+  return { register, change, stage }
+}
+
+export function workspaceNameChange(method, path, body) {
+  return (
+    method === "PATCH" &&
+    /^workspaces\/[a-z0-9_-]{1,128}$/i.test(path) &&
+    body?.hasCustomName === true &&
+    exactName(body.name) &&
+    Object.keys(body).length === 2
+  )
 }
 
 function parseRequest(raw) {
@@ -138,7 +175,9 @@ function indexed(rows) {
 function localServer(info) {
   return (
     validId(info?.id) &&
-    (info.kind === undefined || info.kind === "local") &&
+    (info.kind === undefined ||
+      info.kind === "local" ||
+      (info.kind === "remote" && relayProfile(info))) &&
     (info.machineId === undefined || validId(info.machineId))
   )
 }

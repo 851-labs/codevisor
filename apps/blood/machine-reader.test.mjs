@@ -4,7 +4,7 @@ import { setImmediate } from "node:timers/promises"
 
 import { composerDrafts } from "./composer-drafts.mjs"
 import { mac, choice, fixture, prepared, activeOffice } from "./machine-reader-fixture.mjs"
-import { machineReader } from "./machine-reader.mjs"
+import { machineReader, peerReply } from "./machine-reader.mjs"
 import { remoteCheckouts } from "./remote-checkout.mjs"
 
 test(
@@ -381,3 +381,28 @@ test(
     assert.equal(room.snapshot().workspaces[0].name, "Later")
   }
 )
+
+test("a dropped peer preserves JSON and image framing without exposing connection errors", async () => {
+  const key = "e7ddfe6e-0c96-4808-bc0d-3e6861a477bc"
+  const resolve = (value) => (value === key ? {} : undefined)
+  let failures = 0
+  const fail = async () => {
+    failures++
+    throw new Error("internal connection details")
+  }
+  const read = (route) => peerReply("@peer:" + key + ":" + route, resolve, fail)
+  for (const [request, route] of [
+    ["@relative:{}", "@relative"],
+    ["@rename:{}", "@rename"],
+    ["conversation", "conversation"],
+    ["media:folder", "media:folder"]
+  ]) {
+    assert.deepEqual(await read(request), [JSON.stringify({ route, ok: false }) + "\n"])
+  }
+  assert.deepEqual(await read("@workspace-picture:lost"), [Buffer.alloc(4)])
+  assert.equal(failures, 5)
+  assert.deepEqual(
+    await peerReply("@peer:" + key + ":conversation", resolve, async () => ["loaded\n"]),
+    ["loaded\n"]
+  )
+})

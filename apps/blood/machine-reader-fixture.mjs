@@ -127,7 +127,16 @@ async function activeOffice(t, runLocation) {
   assert.equal(result.delivery, "accepted")
   const room = f.fleet.resolve(page.key)
   const id = result.workspace.home.id
-  return { ...f, key: page.key, room, relay, id, nav: f.data.nav, original: room.routes.get(id) }
+  return {
+    ...f,
+    launch: result,
+    key: page.key,
+    room,
+    relay,
+    id,
+    nav: f.data.nav,
+    original: room.routes.get(id)
+  }
 }
 
 export { mac, choice, fixture, prepared, activeOffice }

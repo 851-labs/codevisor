@@ -208,3 +208,88 @@ test "the focused name field and paired actions follow the Swift sheet geometry 
         assert s.menu == .Closed && s.tab == .Some(0) && s.workspace == .Some(0)
     }
 }
+
+priv fn remote_name_state() -> State {
+    let s = name_state()
+    s.navigation.machine_targets = true
+    s.navigation.connection = "interactive"
+    let old = s.navigation.workspaces[0].clone()
+    s.navigation.workspaces[0] = machine_workspace(old, "e7ddfe6e-0c96-4808-bc0d-3e6861a477bc", "Upstairs")
+    move s
+}
+
+priv fn remote_rename(mut s: State) {
+    let cmds = ui.Cmds.new<Msg>()
+    begin_row_rename(mut s, "orchard", ui.Id.none(), mut cmds)
+    assert s.menu == .Rename && s.rename.input.selected() == "Plants"
+    assert s.rename.host == "Upstairs"
+    s.rename.input.set("Cedar")
+    rename_action(mut s, .Save)
+    assert s.rename.phase == .Queued
+}
+
+test "rename sends one request to the workspace machine and preserves the selected chat" {
+    let s = remote_name_state()
+    assert s.navigation.workspaces[0].rename
+    assert !s.navigation.workspaces[0].pinnable && !s.navigation.workspaces[0].archive_control
+    let choices = command_catalog(s)
+    let found = false
+    for item in choices {
+        if item.title == "Rename Workspace…" && item.owner == "orchard" { found = true }
+    }
+    assert found
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    remote_rename(mut s)
+    s.machines.key = "01954018-f7ce-4231-b5de-bdab061bc8c8"
+    read_views(mut s, requests, replies, false, mut cmds)
+    let expected = RenameRequest { id: "orchard", before: "Plants", name: "Cedar" }
+    let payload = std.json.encode<RenameRequest>(expected)
+    assert requests.try_recv() is .Ok(id) && id == "@peer:e7ddfe6e-0c96-4808-bc0d-3e6861a477bc:@rename:${payload}"
+    let reply = Reply { ok: true, route: "@rename", key: "orchard", name: "Cedar", main_session_id: "main" }
+    assert replies.try_send(move reply) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.menu == .Closed && s.navigation.workspaces[0].name == "Cedar"
+    assert s.workspace == .Some(0) && s.tab == .Some(0) && destination_title(s) == "Notes"
+    assert s.drafts[0].field.value() == "Continue" && requests.try_recv() is .Err
+}
+
+test "machine selection changes never reroute a stale workspace rename to this Mac" {
+    for reason in ["offline", "rebound", "local", "account", "readonly", "sandbox", "lost"] {
+        let s = remote_name_state()
+        remote_rename(mut s)
+        if reason == "offline" { s.navigation.workspaces[0].relay_missing = true }
+        if reason == "rebound" { s.navigation.workspaces[0].relay = "01954018-f7ce-4231-b5de-bdab061bc8c8" }
+        if reason == "local" { s.navigation.workspaces[0].relay = "" }
+        if reason == "account" { s.navigation.machine_targets = false }
+        if reason == "readonly" { s.navigation.connection = "read-only" }
+        if reason == "sandbox" { s.navigation.workspaces[0].sandbox = true }
+        if reason == "lost" { s.navigation.workspaces[0].rename = false }
+        assert !rename_current(s)
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        let cmds = ui.Cmds.new<Msg>()
+        rename_tick(mut s, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Err && s.rename.phase == .Failed
+        assert s.rename.input.value == "Cedar"
+    }
+}
+
+test "a missing connected workspace loses rename access until it is offered again" {
+    let s = remote_name_state()
+    let page = MachinePage { key: s.navigation.workspaces[0].relay.clone(), name: "Upstairs", symbol: "desktopcomputer", launch: "start", workspaces: [] }
+    install_machine_rows(mut s, page)
+    assert !s.navigation.workspaces[0].rename && s.navigation.workspaces[0].relay_missing
+    let placed = name_state()
+    page.workspaces = [placed.navigation.workspaces[0].clone()]
+    install_machine_rows(mut s, page)
+    assert rename_available(s, s.navigation.workspaces[0])
+    page.workspaces[0].rename = false
+    install_machine_rows(mut s, page)
+    assert !rename_available(s, s.navigation.workspaces[0])
+}

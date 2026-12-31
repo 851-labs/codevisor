@@ -11,7 +11,7 @@ priv fn name_hint(s: State) -> str {
 fn rename_dialog(s: State, mut v: ui.View<Msg>) {
     let busy = rename_queued(s)
     let dialog = InputAlert {
-        key: "rename", title: "Rename Workspace", field: "name", prompt: "Name"
+        key: "rename", title: if s.rename.relay.is_empty() { "Rename Workspace" } else { "Rename Workspace on ${s.rename.host}" }, field: "name", prompt: "Name"
         confirm: if busy { "Renaming…" } else { "Rename" }
         busy, enabled: can_rename(s), hint: name_hint(s)
     }
