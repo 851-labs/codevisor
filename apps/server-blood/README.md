@@ -67,6 +67,16 @@ running the bundled link setup. It hands restart and the windows-build pointer t
 the existing Windows launcher. Keep old builds for rollback. The release still
 needs that launcher and its bundled Node runtime.
 
+Run `node --test apps/server-blood/windows/update.test.mjs` on Windows after
+building the dev server, runner and TypeScript server. It stages a local archive
+and runs the TypeScript install, link and restart code against a temporary data
+folder. The old launcher follows the selected build to Blood for `cli status`.
+`windows/stage.mjs` adds the native programs and compatibility entry points to
+a disposable staging directory. The rehearsal imports the launcher's TypeScript
+dependencies from the local build. It does not exercise a standalone distribution,
+the update feed, a rollback guard or the sign-in startup task. Keep the published
+Windows package on TypeScript until those paths and the remaining services pass.
+
 ConPTY uses synchronous pipes. Separate workers with one slot each let the console
 drain during a blocked paste. Shutdown repeats cancellation because a worker can
 start blocking after its event wait. The child clears redirected streams so it
