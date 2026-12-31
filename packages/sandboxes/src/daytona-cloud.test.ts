@@ -390,7 +390,7 @@ describe("Daytona Cloud", () => {
     const windows = { regionId: "us", sandboxClass: "windows", maxCpuPerSandbox: 1 }
     const v2Fetch = globalThis.fetch
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const url = String(input)
+      const { url } = new Request(input, init)
       if (!url.startsWith(DAYTONA_DEFAULT_API_URL)) return v2Fetch(input, init)
       return Response.json({ organizationId: "org-1", regionUsage: [windows] })
     })

@@ -187,7 +187,7 @@ it("holds agent launch until the clone completes and keeps the workspace if back
 
 it("puts the provider's notes about a new sandbox in its setup log", async () => {
   const { world } = await linux()
-  const create = world.provider.create
+  const create = world.provider.create.bind(world.provider)
   vi.spyOn(world.provider, "create").mockImplementation(async (...request) => ({
     ...(await create(...request)),
     notes: ["This sandbox starts from the provider's own image."]
