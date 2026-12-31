@@ -1,6 +1,10 @@
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
 import { describe, expect, it } from "vitest"
 
 import {
+  diskHolding,
   listStorageDisks,
   parseLinuxMounts,
   parseMacMounts,
@@ -81,5 +85,29 @@ describe("listStorageDisks", () => {
     const disks = await listStorageDisks("/workspace/codevisor", hostWith("linux", linuxMounts))
 
     expect(disks.map(({ id }) => id)).toEqual(["home", "/mnt/big disk"])
+  })
+
+  it("finds the startup disk of the machine it runs on", async () => {
+    const root = join(tmpdir(), "codevisor-storage-root")
+
+    const [home] = await listStorageDisks(root)
+
+    expect(home).toMatchObject({ id: "home", kind: "internal", folder: root })
+    expect(home?.name).not.toBe("")
+    expect(home?.freeBytes).toBeGreaterThan(0)
+  })
+})
+
+describe("diskHolding", () => {
+  it("names a disk that is no longer connected", async () => {
+    const disks = await listStorageDisks("/Users/me/codevisor", hostWith("darwin", macMounts))
+    const folder = "/Volumes/Backup Drive/codevisor"
+
+    expect(diskHolding({ folder, linked: true, connected: false }, disks)).toEqual({
+      id: "/Volumes/Backup Drive",
+      name: "Backup Drive",
+      kind: "external",
+      folder
+    })
   })
 })
