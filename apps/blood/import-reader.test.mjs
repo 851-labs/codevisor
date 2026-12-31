@@ -10,9 +10,10 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { describe, test } from "node:test"
+import { before, describe, test } from "node:test"
 import { setImmediate } from "node:timers/promises"
 
+import { loadBridge } from "./dev-imaging.mjs"
 import { managedServer } from "./mac/managed-fixture.mjs"
 import { canImportFolders } from "./recycle.mjs"
 import { mutations, pipe } from "./settings-transport-fixture.mjs"
@@ -64,6 +65,10 @@ describe(
   "managed Finder imports",
   { skip: process.platform !== "darwin" || !canImportFolders },
   () => {
+    before(async () => {
+      await loadBridge()
+    })
+
     test("a folder collision preserves the old folder, nested binary bytes, empty folders and the source", async (t) => {
       const { root, routes, input, send, writes, client } = await fixture(t)
       assert.equal(client.snapshot.can_import, true)
