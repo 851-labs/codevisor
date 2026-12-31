@@ -16,10 +16,10 @@ import { join } from "node:path"
 import { promisify } from "node:util"
 
 import { makeGitHosts, type GitHosts } from "@codevisor/git-hosts"
-import { expect, onTestFinished } from "vitest"
+import { onTestFinished, vi } from "vitest"
 
 import { testCheckouts } from "../test-support-stubs.js"
-import { jsonRequest, makeServices, startWithApp, tempDirs } from "../test-support.js"
+import { makeServices, startWithApp, tempDirs } from "../test-support.js"
 
 const execFileAsync = promisify(execFile)
 
@@ -57,13 +57,12 @@ export const startServer = async (env: NodeJS.ProcessEnv = process.env, gitHosts
 
 export type TestServer = Awaited<ReturnType<typeof startServer>>["server"]
 
-export const useBaseFolder = async (server: TestServer): Promise<string> => {
+export const useBaseFolder = (): string => {
   const baseFolder = tempDir("codevisor-setup-base-")
-  const saved = await jsonRequest(server, "/v1/projects/clone-settings", {
-    body: JSON.stringify({ baseFolder }),
-    method: "PUT"
+  vi.stubEnv("CODEVISOR_REPOS_ROOT", baseFolder)
+  onTestFinished(() => {
+    vi.unstubAllEnvs()
   })
-  expect(saved.body).toMatchObject({ baseFolder })
   return baseFolder
 }
 

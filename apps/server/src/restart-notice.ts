@@ -1,5 +1,6 @@
 import type { BackgroundTask, PromptQueueItem } from "@codevisor/api"
 
+import type { PauseForMove } from "./paused-turns.js"
 import { run, type CodevisorServerServices } from "./server-context.js"
 
 export const restartNotice = (stoppedTasks: ReadonlyArray<string>): string =>
@@ -11,13 +12,38 @@ export const restartNotice = (stoppedTasks: ReadonlyArray<string>): string =>
     "</codevisor-event>"
   ].join("\n")
 
-export const updateResumeNotice = (stoppedTasks: ReadonlyArray<string>): string =>
+export const updateResumeNotice = (
+  stoppedTasks: ReadonlyArray<string>,
+  move?: PauseForMove
+): string =>
   [
     noticeOpening,
-    "You were paused while Codevisor updated. Nothing you were doing was rejected — continue your work from where you left off. Any background processes you had running have probably stopped; restart any you still need.",
+    ...pauseReason(move),
+    "Nothing you were doing was rejected — continue your work from where you left off. Any background processes you had running have probably stopped; restart any you still need.",
     ...stoppedTaskLines(stoppedTasks),
     "</codevisor-event>"
   ].join("\n")
+
+const pauseReason = (move: PauseForMove | undefined): ReadonlyArray<string> => {
+  if (move === undefined) return ["You were paused while Codevisor updated."]
+  if (!move.completed) {
+    return [
+      "You were paused while Codevisor tried to move its workspaces and cloned projects to another disk. The move didn't finish, so every file is still where it was."
+    ]
+  }
+  return [
+    "You were paused while Codevisor moved its workspaces and cloned projects to another disk.",
+    `Old location: ${move.from}`,
+    `New location: ${move.to}`,
+    pathAdvice(move)
+  ]
+}
+
+const pathAdvice = ({ root, from, to }: PauseForMove): string => {
+  if (to === root)
+    return `Use paths under ${root} from now on. ${from} links to it while that disk is connected.`
+  return `Paths under ${root} still work, because it links to the new location. Commands may print the new location instead. Both are the same files.`
+}
 
 const stoppedTaskLines = (stoppedTasks: ReadonlyArray<string>): ReadonlyArray<string> =>
   stoppedTasks.length === 0

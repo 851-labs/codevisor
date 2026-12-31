@@ -30,6 +30,22 @@ describe("cloud sandbox power management", { timeout: 30_000 }, () => {
     expect((await records.existing(sandbox.id)).power).toBeUndefined()
   })
 
+  it("refuses to pause a sandbox whose provider wipes its disk", async () => {
+    const world = await fakeSandboxWorld("in-place", { id: "runpod" })
+    const sandbox = await readySandbox(world)
+    const pausing = world.provider.pausing!
+    const pause = vi.spyOn(pausing, "pause")
+    Object.assign(world.provider, { pausing: { ...pausing, refusal: "It can't be paused." } })
+
+    await expect(world.manager.stop(sandbox.id)).rejects.toMatchObject({
+      status: 409,
+      message: "It can't be paused."
+    })
+    await world.settled()
+    expect(pause).not.toHaveBeenCalled()
+    expect((await world.deps.records.existing(sandbox.id)).power).toBeUndefined()
+  })
+
   it("reports a refused wake on the paused sandbox and clears the reason on retry", async () => {
     const world = await fakeSandboxWorld()
     const sandbox = await readySandbox(world)

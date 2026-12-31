@@ -29,6 +29,7 @@ export interface Runner {
   readonly started: Promise<void>
   readonly saveTerminals: () => Promise<void>
   readonly events: RunnerEvents
+  readonly whileStopped: <A>(work: () => Promise<A>) => Promise<A>
   readonly close: () => void
 }
 
@@ -54,6 +55,7 @@ export const connectRunner = (options: RunnerOptions): Runner => {
     started: started(links),
     saveTerminals: terminals.save,
     events: { deliverTo: inbox.deliverTo, delivered: () => delivered(links) },
+    whileStopped: (work) => links.whileStopped(work).finally(() => started(links)),
     close: links.close
   }
 }

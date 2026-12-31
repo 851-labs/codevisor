@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { mkdir, rename } from "node:fs/promises"
+import { lstat, mkdir, rename } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
@@ -199,8 +199,13 @@ function serviceDirectories(roots: ServiceRoots): Array<string> {
   return [roots.data, roots.logs, roots.repos, roots.plugins, roots.cache, roots.worktrees]
 }
 
+async function makeDirectory(directory: string): Promise<void> {
+  const stats = await lstat(directory).catch(() => undefined)
+  if (stats?.isSymbolicLink() !== true) await mkdir(directory, { recursive: true })
+}
+
 async function makeDirectories(directories: ReadonlyArray<string>): Promise<void> {
-  await Promise.all(directories.map((directory) => mkdir(directory, { recursive: true })))
+  await Promise.all(directories.map(makeDirectory))
 }
 
 function developmentEnvironment(

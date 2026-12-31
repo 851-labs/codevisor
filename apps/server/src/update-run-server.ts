@@ -33,6 +33,7 @@ export const makeServerUpdateRun = (deps: ServerUpdateRunDeps): UpdateRun => {
     )
   }
   const updateRun = makeUpdateRun({
+    movesFiles: () => routeState().storage.holdsChats(),
     restart: deps.restart,
     harnesses: services.lifecycle,
     server: serverUpdateSteps(deps.updater, announce),

@@ -1,5 +1,5 @@
 import { constants } from "node:fs"
-import { copyFile, mkdtemp, rm } from "node:fs/promises"
+import { copyFile, mkdtemp, rm, stat, utimes } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
@@ -46,11 +46,40 @@ export const copyRealIndex = async (
   scratch: ScratchIndex,
   env?: NodeJS.ProcessEnv
 ): Promise<void> => {
-  const realIndex = await runGit("index-path", ["rev-parse", "--git-path", "index"], dir, env)
-  await copyFile(resolve(dir, realIndex), scratch.indexFile, constants.COPYFILE_FICLONE)
+  const gitPath = await runGit("index-path", ["rev-parse", "--git-path", "index"], dir, env)
+  const realIndex = resolve(dir, gitPath)
+  const { mtimeMs } = await stat(realIndex)
+  await copyFile(realIndex, scratch.indexFile, constants.COPYFILE_FICLONE)
+  await keepIndexAge(scratch.indexFile, mtimeMs)
 }
 
-export const writeWorkingTree = async (dir: string, scratch: ScratchIndex): Promise<string> => {
-  await runGit("add", [...scratchIndexConfig, "add", "-A"], dir, scratch.env, heavyGit)
-  return runGit("write-tree", [...scratchIndexConfig, "write-tree"], dir, scratch.env, heavyGit)
+const keepIndexAge = async (indexFile: string, mtimeMs: number): Promise<void> => {
+  const wholeSeconds = Math.floor(mtimeMs / 1000)
+  await utimes(indexFile, wholeSeconds, wholeSeconds)
+}
+
+export const writeWorkingTree = async (
+  dir: string,
+  scratch: ScratchIndex,
+  signal?: AbortSignal
+): Promise<string> => {
+  const options = { ...heavyGit, signal }
+  await runGit("add", [...scratchIndexConfig, "add", "-A"], dir, scratch.env, options)
+  return runGit("write-tree", [...scratchIndexConfig, "write-tree"], dir, scratch.env, options)
+}
+
+export const seedFromRealIndex = (
+  dir: string,
+  scratch: ScratchIndex,
+  env: NodeJS.ProcessEnv | undefined
+): Promise<void> => copyRealIndex(dir, scratch, env).catch(() => undefined)
+
+export const captureWorkingTree = async (
+  dir: string,
+  scratch: ScratchIndex,
+  env: NodeJS.ProcessEnv | undefined,
+  signal?: AbortSignal
+): Promise<string> => {
+  await seedFromRealIndex(dir, scratch, env)
+  return writeWorkingTree(dir, scratch, signal)
 }

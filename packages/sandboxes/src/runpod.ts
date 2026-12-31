@@ -64,7 +64,7 @@ export const RUNPOD_DEFINITION: SandboxProviderDefinition = {
       steps: [10, 20, 50, 100, 200, 500, 1000],
       unit: "GB",
       description:
-        "GPU charges continue until you pause or delete the Pod. Pausing keeps only /workspace, including your home folder. Storage charges continue until deletion."
+        "GPU and storage charges continue until you delete the Pod. If Runpod stops the Pod, only /workspace is kept, including your home folder."
     }),
     textField("templateId", "Template ID", {
       section: "advanced",
@@ -137,6 +137,8 @@ const providerFor = (api: RunpodApi): SandboxProvider => ({
     }),
   destroy: api.destroy,
   pausing: {
+    refusal:
+      "Runpod sandboxes can't be paused, because stopping one wipes its disk. Delete it to stop the charges.",
     pause: async (id) => {
       const current = state(await api.info(id))
       if (current === "gone") throw missing()

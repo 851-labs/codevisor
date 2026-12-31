@@ -1,6 +1,7 @@
 import {
   connectRunner,
   forkRunner,
+  runnerExited,
   type Runner,
   type RunnerFault,
   type RunnerOptions
@@ -58,6 +59,7 @@ export const startRunner = ({ dataDir, ...options }: RunnerBootOptions): Runner 
   connectRunner({
     ...options,
     connect: () => forkRunner({ dataDir, log }),
+    exited: runnerExited,
     onFault: reportRunnerFault,
     log
   })

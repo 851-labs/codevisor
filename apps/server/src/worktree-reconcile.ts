@@ -8,6 +8,7 @@ import type {
 } from "./server-context-types.js"
 import { localLocationOrFail, run } from "./server-http.js"
 import { worktreeTrashRoot } from "./server-workspace-effects.js"
+import { isStorageConnected } from "./storage/storage-connection.js"
 
 const repoDirFor = async (
   services: CodevisorServerServices,
@@ -132,6 +133,8 @@ export const reconcileWorktreeArchives = async (
   fanout: EventFanout,
   config: CodevisorServerConfig
 ): Promise<void> => {
+  if (!isStorageConnected()) return
+
   await finishPendingArchives(services, config.id)
   await dropVanishedWorktrees(services, config.id)
   await archiveStrandedWorkspaces(services, fanout, config)

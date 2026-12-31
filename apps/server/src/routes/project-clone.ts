@@ -15,7 +15,7 @@ import {
   ProjectSetupErrorCode,
   repoIdentityKey
 } from "@codevisor/api"
-import type { CodevisorDatabaseService } from "@codevisor/db"
+import { defaultCloneBaseFolder, type CodevisorDatabaseService } from "@codevisor/db"
 import {
   CloneError,
   cloneUrlHost,
@@ -43,11 +43,11 @@ import {
   type CodevisorServerServices,
   type EventFanout
 } from "../server-context.js"
+import { requireStorage } from "../storage/storage-connection.js"
 import { reachableCloneUrl } from "./project-clone-access.js"
 import { startCloneOnNewBranch } from "./project-clone-branch.js"
 import { startCloneJob } from "./project-clone-jobs.js"
 import { logCloneFailure } from "./project-clone-log.js"
-import { cloneBaseFolder } from "./project-clone-settings.js"
 import { cloneDirectoryName, looksLikeGitUrl } from "./project-git-url.js"
 import { probeProject } from "./project-probe.js"
 import { asBadRequest, gitEnvironment } from "./project-setup-source.js"
@@ -197,6 +197,8 @@ const assertNotSettingUp = (repository: string, id: string): void => {
   }
 }
 
+export const isAnyProjectSettingUp = (): boolean => activeSetups.size > 0
+
 const isSettingUp = (repository: string): boolean =>
   [...activeSetups.values()].some((setup) => setup.repository === repository)
 
@@ -207,6 +209,7 @@ const cloneNewProject = async (
   setup: CloneSetup
 ): Promise<ProjectSetUp> => {
   const { checkouts } = context.services
+  requireStorage()
   let createdFolder: string | undefined
   try {
     await setup.publish({ state: "started" })
@@ -214,7 +217,7 @@ const cloneNewProject = async (
       name: clone.name,
       repoUrl: clone.repoUrl,
       homeRelativePath: clone.payload.homeRelativePath,
-      baseFolder: await cloneBaseFolder(context.services.db),
+      baseFolder: defaultCloneBaseFolder(),
       env: environment
     })
     let clonedUrl = clone.repoUrl

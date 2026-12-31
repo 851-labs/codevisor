@@ -42,6 +42,8 @@ export const forkRunner = ({ dataDir, log }: ForkRunnerOptions): RunnerTransport
   return pendingTransport(connection)
 }
 
+export const runnerExited = (): Promise<void> => previousRunner
+
 interface RunnerConnection {
   readonly child: ChildProcess
   readonly transport: RunnerTransport

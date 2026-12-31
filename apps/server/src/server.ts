@@ -34,7 +34,6 @@ import { broadcastBotRoster } from "./routes/bot-roster.js"
 import { makeUsageHoldReleaseListener } from "./routes/bot-usage-release.js"
 import { handleUpgrade } from "./routes/events.js"
 import { makeOAuthReturns } from "./routes/oauth-returns.js"
-import { backfillProjectRepoUrls } from "./routes/project-repo-identity.js"
 import { makeRemoteCreatorEvents } from "./routes/remote-creator-events.js"
 import { followRuntimeAccounts } from "./routes/runtime-account-follow-dispatch.js"
 import { makeSessionEventOutbox } from "./routes/session-event-outbox.js"
@@ -42,8 +41,7 @@ import { makeSessionEventRouter } from "./routes/session-event-router.js"
 import {
   drainPromptQueue,
   makeTurnDispatchListener,
-  reconcileOrphanedSessionTurns,
-  reconcileStaleStreamingTurns
+  reconcileOrphanedSessionTurns
 } from "./routes/sessions.js"
 import { makeSignInHandoffs } from "./routes/sign-in-handoffs.js"
 import { makeAuthSyncRefreshScheduler, publishMcpChanges } from "./routes/sync-readiness.js"
@@ -70,12 +68,14 @@ import type {
 import {
   startFleetRetries,
   startSharedAccountSweep,
+  startStaleTurnSweep,
   startWorkspaceGitMonitorIfEnabled,
   subscribeEnvironmentUploads,
   subscribeSessionActivity
 } from "./server-monitors.js"
 import { handleRequest } from "./server-router.js"
 import { forwardSharedAccountEvents } from "./shared-account-events.js"
+import { startServerStorage } from "./storage/server-storage.js"
 import { continueAfterUpdate, makeUpdateResumer } from "./update-resume.js"
 import { makeServerUpdateRun } from "./update-run-server.js"
 
@@ -135,6 +135,7 @@ export const makeCodevisorServerApp = (
     updater: config.updater,
     routeState: () => routeState
   })
+  const storage = startServerStorage({ services, config, restart, updateRun, pausedTurns })
   const browserProxy = new BrowserProxy()
   const clientControl = new ClientControlBroker()
   const routeState: RouteState = {
@@ -149,6 +150,7 @@ export const makeCodevisorServerApp = (
     signInHandoffs: makeSignInHandoffs(),
     restart,
     updateRun,
+    storage,
     updateResume
   }
   updateResume.resume(pausedTurns.read())
@@ -185,12 +187,7 @@ export const makeCodevisorServerApp = (
   }
   void updateAllBotInstructions(services, fanout, routeState, config.id).catch(swallowError)
   void broadcastBotRoster(services, config.id).catch(swallowError)
-  /* v8 ignore next 3 */
-  const staleTurnSweep = setInterval(() => {
-    void reconcileStaleStreamingTurns(services, fanout, routeState, config.id).catch(swallowError)
-    void backfillProjectRepoUrls(services, config.id, fanout).catch(swallowError)
-  }, 60_000)
-  staleTurnSweep.unref()
+  const staleTurnSweep = startStaleTurnSweep(services, fanout, routeState, config.id)
   const stopArchiveRetention = startServerArchiveRetention(services, config, fanout, routeState)
   const attentionSettle = makeAttentionSettleScheduler(services.db, fanout)
   const autoResume = makeServerAutoResume(services, fanout, routeState, config.id)
@@ -335,6 +332,7 @@ export const makeCodevisorServerApp = (
       services.orphanSweep?.close()
       await sharedAccountReconcile
       await closeTerminalTitles()
+      await storage.close()
       await workspaceGit?.close()
       await archiveJobs(services).jobsFinished()
     })

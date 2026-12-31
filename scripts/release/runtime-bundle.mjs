@@ -22,7 +22,8 @@ export const serverExternals = [
 export const workerEntries = [
   "packages/agent-runtime/dist/ndjson-worker.js",
   "packages/files/dist/pdf-preview-worker.js",
-  "packages/automation/dist/browser-pdf-text-worker.js"
+  "packages/automation/dist/browser-pdf-text-worker.js",
+  "packages/worktrees/dist/tree-copy-main.js"
 ]
 
 export const bundledPlugins = (root) => {

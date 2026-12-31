@@ -46,6 +46,7 @@ import { routeSessionEvents } from "./routes/session-event-routes.js"
 import { routeSessions } from "./routes/sessions.js"
 import { routeSimulators } from "./routes/simulators.js"
 import { routeSkills } from "./routes/skills.js"
+import { routeStorage } from "./routes/storage.js"
 import { configMutationNamespace, runBackgroundSyncReconcile } from "./routes/sync-reconcilers.js"
 import { routeSync } from "./routes/sync.js"
 import { routeTerminals } from "./routes/terminals.js"
@@ -128,6 +129,7 @@ const featureRouteFamilies: ReadonlyArray<RouteFamily> = [
 const resourceRouteFamilies: ReadonlyArray<RouteFamily> = [
   routeGatewayInvoke,
   routeSandboxes,
+  routeStorage,
   routeExec,
   routeWorkspaceMirrors,
   routeWorkspaceExecTasks,

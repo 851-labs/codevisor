@@ -132,17 +132,6 @@ export const ReadProjectEnvFilesResponse = Schema.Struct({
 })
 export type ReadProjectEnvFilesResponse = typeof ReadProjectEnvFilesResponse.Type
 
-export const ProjectCloneSettings = Schema.Struct({
-  baseFolder: Schema.String,
-  defaultBaseFolder: Schema.String
-})
-export type ProjectCloneSettings = typeof ProjectCloneSettings.Type
-
-export const UpdateProjectCloneSettingsRequest = Schema.Struct({
-  baseFolder: Schema.NullOr(Schema.String)
-})
-export type UpdateProjectCloneSettingsRequest = typeof UpdateProjectCloneSettingsRequest.Type
-
 export const ProjectSetupState = Schema.Literals([
   "started",
   "log",

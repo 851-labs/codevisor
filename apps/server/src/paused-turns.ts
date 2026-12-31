@@ -2,12 +2,21 @@ import { Option, Schema } from "effect"
 
 import { readJsonStateFile, removeJsonStateFile, writeJsonStateFile } from "./json-state-file.js"
 
+export const PauseForMove = Schema.Struct({
+  root: Schema.String,
+  from: Schema.String,
+  to: Schema.String,
+  completed: Schema.Boolean
+})
+export type PauseForMove = typeof PauseForMove.Type
+
 export const PausedTurn = Schema.Struct({
   sessionId: Schema.String,
   turnId: Schema.optional(Schema.String),
   pausedAt: Schema.String,
   stoppedTasks: Schema.optional(Schema.Array(Schema.String)),
-  resumesInterruptedTurn: Schema.optional(Schema.Boolean)
+  resumesInterruptedTurn: Schema.optional(Schema.Boolean),
+  move: Schema.optional(PauseForMove)
 })
 export type PausedTurn = typeof PausedTurn.Type
 

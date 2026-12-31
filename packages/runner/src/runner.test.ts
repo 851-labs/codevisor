@@ -205,4 +205,17 @@ describe("agent harnesses in the runner", () => {
     await expect(run(fixture.runtime.discoverHarnesses)).resolves.not.toHaveLength(0)
     expect(fixture.runners).toHaveLength(2)
   })
+
+  it("stays stopped while files are moved, then starts a new runner", async () => {
+    const fixture = runnerFixture({ prompt: () => Promise.resolve("done") })
+    await createSession(fixture)
+
+    const duringWork = await fixture.runner.whileStopped(() =>
+      run(Effect.flip(fixture.runtime.discoverHarnesses))
+    )
+
+    expect(duringWork.message).toContain("moving your files")
+    expect(fixture.runners).toHaveLength(2)
+    await expect(run(fixture.runtime.discoverHarnesses)).resolves.not.toHaveLength(0)
+  })
 })

@@ -13,7 +13,7 @@ afterEach(() => {
 const machineWithoutProject = async () => {
   process.env["CODEVISOR_WORKTREES_ROOT"] = tempDir("codevisor-clone-start-trees-")
   const running = await start()
-  const baseFolder = await useBaseFolder(running.server)
+  const baseFolder = useBaseFolder()
   const origin = await makeOrigin()
   const startRemoteAgent = async (fields: Record<string, unknown>) =>
     jsonRequest(running.server, "/v1/agents", {

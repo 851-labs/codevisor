@@ -40,6 +40,7 @@ import type { OAuthReturns } from "./routes/oauth-returns.js"
 import type { SignInHandoffs } from "./routes/sign-in-handoffs.js"
 import type { DesktopClipboard } from "./routes/vnc-clipboard-bridge.js"
 import type { Simulators } from "./simulators.js"
+import type { StorageMover } from "./storage/storage-mover.js"
 import type { UpdateResumer } from "./update-resume.js"
 import type { UpdateRun } from "./update-run.js"
 
@@ -81,6 +82,7 @@ export interface CodevisorServerConfig {
   readonly updater?: CodevisorServerUpdater | undefined
   readonly restartSnapshotPath?: string | undefined
   readonly pausedTurnsPath?: string | undefined
+  readonly storageMovePath?: string | undefined
   readonly screenSharing?: ((request: ScreenSharingRequest) => Promise<unknown>) | undefined
   readonly desktops?: VNCDesktops | undefined
   readonly desktop?: import("./desktop/desktop-manager.js").DesktopManager | undefined
@@ -191,6 +193,7 @@ export interface CodevisorServerServices {
   readonly syncBlobs?: import("@codevisor/sync").BlobStore
   readonly toolIcons?: import("./infra/tool-icons.js").ToolIconStore
   readonly linkPreviews?: import("./infra/link-previews.js").LinkPreviewStore
+  readonly whileRunnerStopped?: <A>(work: () => Promise<A>) => Promise<A>
   readonly machineStats?: import("./infra/machine-stats.js").MachineStatsSampler
   readonly machines?: import("./infra/machine-link.js").MachineLink
   readonly machineRoles?: import("@codevisor/cloud-client").MachineRoles
@@ -236,6 +239,7 @@ export interface RouteState {
   readonly restartHeldSessions: Map<string, SessionUpdateGate>
   readonly restart: RestartCoordinator
   readonly updateRun: UpdateRun
+  readonly storage: StorageMover
   readonly updateResume: UpdateResumer
   readonly updateSignature: { value?: string }
   readonly oauthReturns: OAuthReturns

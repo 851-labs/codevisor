@@ -4,13 +4,14 @@ import type { GitDiff, GitDiffMode, GitRefBranch, GitRefs } from "@codevisor/api
 
 import { diffFiles } from "./git-diff-files.js"
 import { branchDiffBaseRefs, GitError, isGitWorkTree, runGit } from "./git.js"
+import { shareRuns } from "./shared-runs.js"
+import { turnStartRef } from "./turn-start-snapshot.js"
 import {
-  copyRealIndex,
+  captureWorkingTree,
   heavyGit,
-  type ScratchIndex,
   scratchIndexConfig,
-  withScratchIndex,
-  writeWorkingTree
+  seedFromRealIndex,
+  withScratchIndex
 } from "./working-state.js"
 
 export type GitReviewFailureCode =
@@ -30,31 +31,16 @@ export class GitReviewError extends Error {
   }
 }
 
-export const turnStartRef = "refs/worktree/codevisor/turn-start"
-
 const assertWorkTree = async (dir: string): Promise<void> => {
   if (!(await isGitWorkTree(dir))) {
     throw new GitReviewError("not_git_repository", "This folder isn't a Git repository.")
   }
 }
 
-const seedFromRealIndex = (
-  dir: string,
-  scratch: ScratchIndex,
-  env: NodeJS.ProcessEnv | undefined
-): Promise<void> => copyRealIndex(dir, scratch, env).catch(() => undefined)
-
-const captureWorkingTree = async (
-  dir: string,
-  scratch: ScratchIndex,
-  env: NodeJS.ProcessEnv | undefined
-): Promise<string> => {
-  await seedFromRealIndex(dir, scratch, env)
-  return writeWorkingTree(dir, scratch)
-}
+const shareScan = shareRuns<string>()
 
 const worktreeTree = (dir: string, env: NodeJS.ProcessEnv | undefined): Promise<string> =>
-  withScratchIndex(env, (scratch) => captureWorkingTree(dir, scratch, env))
+  shareScan(dir, () => withScratchIndex(env, (scratch) => captureWorkingTree(dir, scratch, env)))
 
 const indexTree = (dir: string, env: NodeJS.ProcessEnv | undefined): Promise<string> =>
   withScratchIndex(env, async (scratch) => {
@@ -231,37 +217,4 @@ export const gitRefs = async (dir: string, env?: NodeJS.ProcessEnv): Promise<Git
       return [{ name: ref.slice(remote ? "refs/remotes/".length : "refs/heads/".length), remote }]
     })
   return { currentBranch, defaultBase: await defaultBase(dir, env), branches }
-}
-
-export const recordTurnStartSnapshot = async (
-  dir: string,
-  options: { readonly env?: NodeJS.ProcessEnv; readonly signal?: AbortSignal } = {}
-): Promise<boolean> => {
-  const { env, signal } = options
-  if (!(await isGitWorkTree(dir))) return false
-  return withScratchIndex(env, async (scratch) => {
-    const tree = await captureWorkingTree(dir, scratch, env)
-    const head = await runGit(
-      "rev-parse",
-      ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-      dir,
-      env
-    ).catch(() => undefined)
-    const commit = await runGit(
-      "commit-tree",
-      [
-        "commit-tree",
-        tree,
-        ...(head === undefined ? [] : ["-p", head]),
-        "-m",
-        "codevisor turn start"
-      ],
-      dir,
-      scratch.env,
-      heavyGit
-    )
-    if (signal?.aborted === true) return false
-    await runGit("update-ref", ["update-ref", turnStartRef, commit], dir, env)
-    return true
-  })
 }

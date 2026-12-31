@@ -228,8 +228,9 @@ public protocol CodevisorServerClienting: BrowserStateClienting, BrowserFaviconC
   func publishProjectRemote(projectId: UUID, url: String, initialize: Bool) async throws -> ServerProject
   func setUpProjectFromGit(_ request: ServerProjectSetupRequest) async throws -> ServerProject
   func cancelProjectSetup(id: UUID) async throws
-  func projectCloneSettings() async throws -> ServerProjectCloneSettings
-  func updateProjectCloneSettings(baseFolder: String?) async throws -> ServerProjectCloneSettings
+  func storage() async throws -> ServerStorage
+  func moveStorage(toDisk diskId: String) async throws -> ServerStorage
+  func cancelStorageMove() async throws -> ServerStorage
   func projectCloneAccess(url: String) async throws -> ServerProjectCloneAccess
   func gitAuthStatus(host: String) async throws -> ServerGitHostAuthStatus
   func startGitAuth(host: String) async throws -> ServerGitAuthFlow

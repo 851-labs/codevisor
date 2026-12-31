@@ -6,8 +6,9 @@ import { join } from "node:path"
 import type { GitDiffFile, GitDiffMode } from "@codevisor/api"
 import { describe, expect, it } from "vitest"
 
-import { gitDiff, gitRefs, recordTurnStartSnapshot } from "./git-review.js"
+import { gitDiff, gitRefs } from "./git-review.js"
 import { makeGitRepo, testTempDir } from "./git-test-support.js"
+import { recordTurnStartSnapshot } from "./turn-start-snapshot.js"
 
 const git = (cwd: string, ...args: ReadonlyArray<string>): string =>
   execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {

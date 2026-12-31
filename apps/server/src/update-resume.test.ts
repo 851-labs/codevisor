@@ -184,6 +184,26 @@ describe("continuing a paused chat", () => {
     ])
   })
 
+  it("tells a chat paused for a move where its files were and where they are now", async () => {
+    const chat = await makeChat()
+
+    await continueAfterUpdate(chat.services, chat.fanout, chat.routeState, "server-a", {
+      sessionId: chat.session.id,
+      pausedAt,
+      move: {
+        root: "/Users/me/codevisor",
+        from: "/Users/me/codevisor",
+        to: "/Volumes/T7/codevisor",
+        completed: true
+      }
+    })
+
+    const [notice] = await chat.queuedTexts()
+    expect(notice).toContain("moved its workspaces and cloned projects to another disk")
+    expect(notice).toContain("Old location: /Users/me/codevisor\n")
+    expect(notice).toContain("New location: /Volumes/T7/codevisor\n")
+  })
+
   it("does not add a continue behind a restart notice crash recovery already queued", async () => {
     const chat = await makeChat()
     const notice = restartNotice(["Monitor CI"])

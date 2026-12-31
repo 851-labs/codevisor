@@ -32,6 +32,7 @@ import {
   type CodevisorServerServices,
   type EventFanout
 } from "../server-context.js"
+import { requireStorage } from "../storage/storage-connection.js"
 import { isScratchProject } from "./project-probe.js"
 
 export const createProjectWorktree = async (
@@ -210,6 +211,7 @@ const locationGitEnvironment = (
 ): Promise<NodeJS.ProcessEnv> => services.checkouts.gitEnvironment(location.folderPath)
 
 export const addPlannedWorktree = async (plan: WorktreePlan): Promise<Worktree> => {
+  requireStorage()
   const { services, fanout, payload, project, location, existing } = plan
   const { naming, environment, startPoint } = plan
   for (let attempt = 0; attempt < maxWorktreeAttempts; attempt += 1) {

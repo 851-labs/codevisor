@@ -183,8 +183,8 @@ export const codevisorSandboxApiTools: ReadonlyArray<CodevisorApiToolSpec> = [
   ),
   apiTool(
     "sandboxes.pause",
-    "Pause a running cloud sandbox to stop compute charges. On Runpod only /workspace survives " +
-      "a pause and storage charges continue. Once power reads paused, wake it with sandboxes.wake().",
+    "Pause a running cloud sandbox to stop compute charges. Runpod sandboxes can't be paused and " +
+      "return an error. Once power reads paused, wake it with sandboxes.wake().",
     "POST",
     "/v1/sandboxes/:id/pause"
   ),
