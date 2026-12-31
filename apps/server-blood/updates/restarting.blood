@@ -8,6 +8,7 @@ fn restart_into(app: server.app.App, version: str, runtime: str) needs { server.
     std.sys.Stdio.eprintln("Restarting into Codevisor server $version")
     let given = options(app)
     if std.os.target() == .Windows {
+        errdefer server.files.remove_tree_quietly(runtime)
         start_windows_update(runtime, app.settings.data, given.texts_of("serveArgs"))?
         app.ask_to_stop()
         return

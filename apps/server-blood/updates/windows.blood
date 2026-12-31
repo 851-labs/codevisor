@@ -10,6 +10,7 @@ fn windows_release(release: Release) -> bool {
     let .Some(build) = release.build else { return false }
     let .Some(checksum) = release.checksum else { return false }
     build > 0 && release.archive.starts_with("https://updates.codevisor.dev/") &&
+        !release.archive.contains("?") && !release.archive.contains("#") &&
         release.archive.ends_with(WINDOWS_ARCHIVE) && checksum == "${release.archive}.sha256"
 }
 
