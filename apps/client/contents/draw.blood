@@ -24,3 +24,11 @@ priv fn placeholder_text(content: client.workspaces.TabContent) -> str {
         .Browser { address } => address.clone(), .File { path } => path.clone()
     }
 }
+
+pub fn State.draw_tips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s is .Review(part) {
+        v.scope("review", { (move m: client.review.Msg) -> Msg => .Review(move m) }) { mut v =>
+            part.draw_tips(p, mut v)
+        }
+    }
+}

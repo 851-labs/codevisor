@@ -71,3 +71,16 @@ pub fn State.document(s: State, id: client.workspaces.WorkspaceId) -> Option<Msg
     .Some(.Editor(move m))
 }
 pub fn State.has_edits(s: State) -> bool { if s is .Editor(e) { e.has_edits() } else { false } }
+
+pub fn Msg.save() -> Msg { .Editor(.Save) }
+pub fn Msg.showfind() -> Msg { .Editor(.ShowFind) }
+pub fn Msg.jump() -> Msg { .Editor(.Jump) }
+pub fn Msg.undo() -> Msg { .Editor(.Undo) }
+pub fn Msg.redo() -> Msg { .Editor(.Redo) }
+pub fn Msg.scope() -> Msg { .Review(.Scope) }
+pub fn Msg.files() -> Msg { .Review(.Files) }
+pub fn Msg.switch() -> Msg { .Review(.Switch) }
+pub fn Msg.previous() -> Msg { .Review(.Previous) }
+pub fn Msg.next() -> Msg { .Review(.Next) }
+pub fn Msg.viewed() -> Msg { .Review(.Viewed) }
+pub fn Msg.comment() -> Msg { .Review(.Comment) }

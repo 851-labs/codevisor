@@ -47,6 +47,12 @@ pub fn State.draw_tabs(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
 }
 /// What is dragged, over everything in the window. Call it at the end of the window's root.
 pub fn State.draw_dragged(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    let t = s.tabs[s.selected]
+    let leaf = t.leaves[t.focused_leaf()]
+    let pane = leaf.pane
+    v.scope("tips", { (move m: client.contents.Msg) -> Msg => .Content {
+        tab: t.id.text.clone(), pane, msg: move m
+    } }) { mut v => leaf.content.draw_tips(p, mut v) }
     s.bar.draw_dragged(mut v, s.drag, s.strip, p)
     s.drag.on_drop_outside(mut v, .Drag(.Cancel)) { move m => .Drag(move m) }
 }

@@ -1,0 +1,76 @@
+namespace client.review
+
+const HEADER_HEIGHT: f32 = 40.0
+priv const ROW_HEIGHT: f32 = kit.cells.CODE_LINE_HEIGHT
+@derive(Copy) struct Counts { added: u64 = 0, removed: u64 = 0 }
+struct File {
+    start: u64, folder: str, name: str, counts: Counts, digits: u64
+}
+@derive(Copy, Eq) struct Gap { file: u64, hunk: u64 }
+
+/// One entry per file and per hunk, even when the hunk fills thousands of screens.
+fn State.index(mut s: State) {
+    s.blocks = []
+    s.files = []
+    s.total = Counts {}
+    let n: u64 = 0
+    if s.load is .Ready(files) {
+        for i in 0..files.len() {
+            let start = n
+            let f = files[i]
+            let split = (std.text.rfind(f.path, "/") ?? f.path.len())
+            let folder = if split < f.path.len() { f.path[0..split + 1].clone() } else { "" }
+            let name = f.path[folder.len()..f.path.len()].clone()
+            let counts = Counts {}
+            let last: u64 = 1
+            let folded = s.folded.contains(f.path)
+            s.blocks.push(Block { start, file: i, kind: .Header })
+            n += 1
+            if f.patch is .Text(hunks) {
+                for j in 0..hunks.len() {
+                    let h = hunks[j]
+                    let count = height(h.body, s.layout)
+                    if count == 0 { continue }
+                    last = std.num.max(last, std.num.max(h.old, h.new) + count - 1)
+                    if h.body is .Replace { removed, added } {
+                        counts.added += added.len()
+                        counts.removed += removed.len()
+                    }
+                    if folded { continue }
+                    let gap = Gap { file: i, hunk: j }
+                    if h.body is .Context(_) && count > 8 && !s.revealed.contains(gap) {
+                        s.blocks.push(Block { start: n, file: i, kind: .Gap(j) })
+                        n += 1
+                    } else {
+                        s.blocks.push(Block { start: n, file: i, kind: .Code(j) })
+                        n += count
+                    }
+                }
+            } else if !folded {
+                s.blocks.push(Block { start: n, file: i, kind: .Notice })
+                n += 1
+            }
+            s.total.added += counts.added
+            s.total.removed += counts.removed
+            s.files.push(File { start, folder, name, counts, digits: kit.gutter_digits(last) })
+        }
+    }
+    s.rows.set_layout(s.heights(n), { _ => .None })
+}
+priv fn State.heights(s: State, n: u64) -> kit.list.Heights {
+    .Sections { h: ROW_HEIGHT, count: n, extra: HEADER_HEIGHT - ROW_HEIGHT, headers: [f.start for f in s.files] }
+}
+fn State.expand(mut s: State, row: u64, now: u64) {
+    let before = s.rows.count()
+    s.index()
+    let n = s.rows.count()
+    if n <= before || !s.rows.can_animate() { return }
+    let count = n - before
+    let end = std.num.min(s.rows.viewport_height(), count.to_f32() * ROW_HEIGHT)
+    let progress = s.rows.expansion_track(motion.Pose { x: 0.0, v: 0.0 }, end, now)
+    let expansion = kit.list.RowExpansion {
+        key: row, first_row: row + 1, count, is_closing: false, scrolled_by: 0.0
+        progress, start_height: 0.0, is_flat: true
+    }
+    s.rows.set_layout_animated(s.heights(n), [expansion], .None, now, { _ => .None })
+}
