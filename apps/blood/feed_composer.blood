@@ -1,0 +1,84 @@
+namespace codevisor
+
+fn feed_composer(s: State, draft: FeedDraft, width: f32, height: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let room = width - 26.0
+    let pad = ui.Insets.xy(12.0, 10.0)
+    let enabled = feed_can_send(s, draft)
+    let border = v.style(ui.Style { border: .Some(ink(c.label).scale_alpha(0.16)), border_w: 1.0, radius: 15.0, bg: .Some(ink(c.surface)) })
+    let busy = s.feed.busy()
+    v.col("compose", ui.Box { w: .Fixed(width), pad, style: border, gap: 6.0 }) { mut v =>
+        if !draft.key.is_empty() && s.feed.page is .Some(page) && page.item(draft.key) is .Some(post) {
+            let title = if post.author.kind == "user" { "Replying to yourself" } else { "Replying to @${post.author.handle}" }
+            truncated(mut v, "target", title, 12.0, ui.FACE_MEDIUM, room, c.secondary)
+        }
+        feed_editor(s, draft.key, draft.editor, room, mut v)
+        if s.feed.suggesting && s.feed.page is .Some(page) {
+            let limit = if height < 500.0 { 2u64 } else { 5u64 }
+            let first = if s.feed.cursor >= limit { s.feed.cursor + 1 - limit } else { 0u64 }
+            for j in first..std.num.min(s.feed.suggestions.len(), first + limit) {
+                let k = s.feed.suggestions[j]
+                if k < page.people.len() { feed_suggestion(s, page.people[k], j, room, mut v) }
+            }
+        }
+        if !draft.assets.is_empty() { feed_assets(s, draft, room, mut v) }
+        let left = 280i64 - feed_length(draft.editor.value()).to_i64()
+        v.row("tools", ui.Box { h: .Fixed(28.0), gap: 7.0, align: .Center }) { mut v =>
+            let attach = IconButton {
+                title: "Attach Photos or Videos", glyph: "paperclip", face: 14.0, side: 16.0, color: c.secondary,
+                enabled: !busy && draft.assets.len() < 4, feedback: .Some(c.label)
+            }
+            icon_button(mut v, "attach", attach, .Feed { action: .Attach })
+            if feed_uploading(s) { loading_indicator(mut v, "preparing", 14.0, ink(c.secondary)) }
+            v.space()
+            label(mut v, "count", "${left}", 12.0, ui.FACE_MEDIUM, if left < 0 { c.failure } else { c.secondary })
+            small_button(c, "cancel", "Cancel", 62.0, .Feed { action: .Dismiss }, mut v, !busy)
+            small_button(c, "send", "Post", 58.0, .Feed { action: .Submit }, mut v, enabled)
+        }
+    }
+    v.spacer("bottom", .Fill, .Fixed(12.0))
+}
+
+priv fn feed_suggestion(s: State, person: FeedPerson, i: u64, room: f32, mut v: ui.View<Msg>) {
+    let selected = i == s.feed.cursor
+    let tint = ink(s.colors.accent).scale_alpha(if selected { 0.15 } else { 0.0 })
+    let style = v.style(ui.Style { bg: .Some(tint), radius: 7.0 })
+    v.row("mention-${i}", ui.Box { h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0), style, gap: 8.0 }) { mut v =>
+        v.on_click(.Feed { action: .Mention { key: person.key.clone() } })
+        describe_choice(mut v, "Mention ${person.name}", selected)
+        let w = (room - 24.0) * 0.5
+        compact(mut v, "name", person.name, 12.0, ui.FACE_MEDIUM, w, s.colors.label)
+        compact(mut v, "handle", "@${person.handle}", 12.0, ui.FACE_REGULAR, w, s.colors.secondary)
+    }
+}
+
+priv fn feed_assets(s: State, draft: FeedDraft, room: f32, mut v: ui.View<Msg>) {
+    let side = std.num.min(56.0f32, (room - 18.0) * 0.25)
+    let style = v.style(ui.Style { radius: 7.0, clip_children: true, bg: .Some(ink(s.colors.label).scale_alpha(0.08)) })
+    v.row("assets", ui.Box { gap: 6.0 }) { mut v =>
+        for id in draft.assets {
+            let .Some(i) = card_index(s.attachments, id) else { continue }
+            let item = s.attachments.cards[i]
+            v.stack("item-${id}", ui.Box { w: .Fixed(side), h: .Fixed(side), style }) { mut v =>
+                v.row("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    if !item.image.is_none() && item.file.width > 0 && item.file.height > 0 {
+                        let scale = side / std.num.min(item.file.width, item.file.height).to_f32()
+                        let size = ui.Size { w: item.file.width.to_f32() * scale, h: item.file.height.to_f32() * scale }
+                        v.image("image", size, item.image)
+                    } else { symbol(mut v, "video", "video", 14.0, 16.0, s.colors.secondary) }
+                }
+                if item.file.picture {
+                    let action = PictureAction.Open { key: id.clone(), delivered: false }
+                    button_target(mut v, item.file.name, .Picture { action: move action })
+                }
+                v.row("actions", ui.Box { justify: .End }) { mut v =>
+                    let close = IconButton {
+                        title: "Remove ${item.file.name}", glyph: "xmark.circle.fill", face: 14.0, side: 16.0,
+                        color: s.colors.primary, size: 20.0, feedback: .Some(s.colors.label)
+                    }
+                    icon_button(mut v, "remove", close, .Feed { action: .Remove { id: id.clone() } })
+                }
+            }
+        }
+    }
+}

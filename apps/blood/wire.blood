@@ -102,6 +102,8 @@ namespace codevisor
     history_last: u64 = std.u64.MAX
     workspace: Option<Workspace> = .None
     reason: str = ""
+    feed: Option<FeedPage> = .None
+    feed_unread: bool = false
     call_answer: str = ""
     ticket: str = ""
     config: Option<ChatConfig> = .None

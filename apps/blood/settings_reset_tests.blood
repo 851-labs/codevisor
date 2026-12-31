@@ -1,0 +1,84 @@
+namespace codevisor
+
+priv fn local_device() -> State {
+    let s = State {}
+    s.settings.history.current = .General
+    s.settings.visible = true
+    s.settings.server.connected = true
+    s.navigation.connection = "interactive"
+    s.settings.reset.available = true
+    move s
+}
+
+test "local Blood data removal requires an installed client, the current General page and an explicit action" {
+    let s = local_device()
+    assert device_reset_page(s)
+    assert take_device_reset(mut s, false) == 0
+    let _ = settings_on(mut s, .Settings { action: .ResetDevice }, ui.Cmds.new<Msg>())
+    assert take_device_reset(mut s, false) == 1
+    assert take_device_reset(mut s, false) == 0
+    assert !profile_queued(s)
+    s.settings.prefs.menu_bar = true
+    s.navigation.connection = "read-only"
+    request_device_reset(mut s)
+    assert take_device_reset(mut s, false) == 2
+    assert !profile_queued(s)
+    request_device_reset(mut s)
+    s.settings.history.current = .Projects
+    assert take_device_reset(mut s, false) == 0
+    s.settings.history.current = .General
+    assert take_device_reset(mut s, false) == 0
+    request_device_reset(mut s)
+    leave_settings_window(mut s.settings)
+    assert !s.settings.reset.requested
+    assert !device_reset_page(s)
+}
+
+test "sample, worktree and ordinary development Settings cannot erase installed Blood data" {
+    let s = local_device()
+    s.demonstration = true
+    request_device_reset(mut s)
+    assert !s.settings.reset.requested && !device_reset_page(s)
+    s.demonstration = false
+    s.settings.reset.available = false
+    request_device_reset(mut s)
+    assert !s.settings.reset.requested && !device_reset_page(s)
+    s.settings.reset.available = true
+    s.navigation.connection = ""
+    request_device_reset(mut s)
+    assert !s.settings.reset.requested && !device_reset_page(s)
+    s.navigation.connection = "read-only"
+    s.settings.server.connected = false
+    request_device_reset(mut s)
+    assert !s.settings.reset.requested && !device_reset_page(s)
+}
+
+priv fn blocked_deletion(mut s: State, marked: bool = false) {
+    request_device_reset(mut s)
+    assert take_device_reset(mut s, marked) == 0
+    assert !s.settings.reset.requested && !s.settings.reset.issue.is_empty()
+}
+
+test "pending operations, active calls and preedit block local deletion until a new user action" {
+    let s = local_device()
+    blocked_deletion(mut s, true)
+    s.call.phase = .Live
+    blocked_deletion(mut s)
+    assert s.settings.reset.issue.contains("voice call")
+    s.call.phase = .Idle
+    s.reader.pending = true
+    blocked_deletion(mut s)
+    s.reader.pending = false
+    s.settings.login.changing = LOGIN_ON
+    blocked_deletion(mut s)
+    s.settings.login.changing = 0
+    s.settings.server.pending = true
+    blocked_deletion(mut s)
+    s.settings.server.pending = false
+    s.settings.prompt = .Confirmed
+    blocked_deletion(mut s)
+    s.settings.prompt = .None
+    assert take_device_reset(mut s, false) == 0
+    request_device_reset(mut s)
+    assert take_device_reset(mut s, false) == 1 && s.settings.reset.issue.is_empty()
+}

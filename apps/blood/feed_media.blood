@@ -1,0 +1,178 @@
+namespace codevisor
+
+fn feed_uploading(s: State) -> bool {
+    s.attachments.batch is .Some(batch) && batch.feed is .Some
+}
+
+priv fn feed_pick_target(mut s: State) -> Option<u64> {
+    if !feed_writable(s) || s.feed.busy() || !s.attachments.enabled || s.attachments.batch is .Some { return .None }
+    if s.feed.compose is .None {
+        let .Some(page) = s.feed.page else { return .None }
+        let key = page.thread.clone()
+        feed_begin(mut s.feed, key)
+    }
+    let .Some(i) = s.feed.compose else { return .None }
+    if s.feed.drafts[i].assets.len() >= 4 {
+        s.feed.issue = "Each post can include up to four photos or videos."
+        return .None
+    }
+    .Some(i)
+}
+
+fn feed_pick(mut s: State) {
+    let .Some(i) = feed_pick_target(mut s) else { return }
+    s.feed.issue = ""
+    s.attachments.batch = .Some(FileBatch { target: .None, feed: .Some(s.feed.drafts[i].key.clone()) })
+}
+
+fn pick_feed_paths() -> Option<Vec<str>> needs { ui.desktop.Host } fails { ui.desktop.Error } {
+    ui.desktop.open_files(ui.desktop.OpenFileOptions {
+        prompt: .Some("Attach")
+        allows_multiple: true
+        allowed_extensions: ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tiff", "avif", "bmp",
+            "mp4", "m4v", "mov", "webm", "mkv", "avi", "mpg", "mpeg", "3gp", "ogv"]
+    })?
+}
+
+fn feed_paths(mut s: State, paths: Vec<str>) {
+    if paths.is_empty() { return }
+    let .Some(i) = feed_pick_target(mut s) else { return }
+    let room = 4 - s.feed.drafts[i].assets.len()
+    let accepted = Vec.new<str>()
+    for path in paths {
+        if accepted.len() >= room { break }
+        accepted.push(path.clone())
+    }
+    s.feed.issue = if paths.len() > room { "Each post can include up to four photos or videos." } else { "" }
+    let key = s.feed.drafts[i].key.clone()
+    s.attachments.batch = .Some(FileBatch { target: .None, feed: .Some(move key), choose: false, paths: move accepted })
+}
+
+fn feed_paste(mut s: State, images: std.sync.Channel<Vec<u8>>) -> bool needs { ui.desktop.Host } {
+    if !s.feed.shown || s.feed.compose is .None || !feed_writable(s) || s.preediting { return false }
+    let files = ui.desktop.clipboard_read_files() ?? Vec.new<str>()
+    if !files.is_empty() { feed_paths(mut s, files); return true }
+    let .Some(bytes) = ui.desktop.clipboard_read_png() ?? .None else { return false }
+    let .Some(i) = feed_pick_target(mut s) else { return true }
+    if bytes.is_empty() || bytes.len() > PASTED_PNG_LIMIT || !(images.try_send(move bytes) is .Ok) {
+        s.feed.issue = "Couldn’t paste this image. Choose an image up to 32 MB."
+        return true
+    }
+    let key = s.feed.drafts[i].key.clone()
+    s.attachments.batch = .Some(FileBatch { target: .None, feed: .Some(move key), choose: false, clipboard: true })
+    true
+}
+
+fn feed_staged(mut s: State, key: str, move reply: Reply) {
+    if !reply.ok || reply.route != "@stage" || reply.asset is .None {
+        s.feed.issue = "Couldn’t attach the file. Try a different photo or video."
+        return
+    }
+    let .Some(file) = std.mem.replace(mut reply.asset, .None) else { return }
+    if file.id.is_empty() || card_index(s.attachments, file.id) is .Some { return }
+    if feed_writable(s) && s.feed.compose is .Some(i) && s.feed.drafts[i].key == key &&
+        s.feed.drafts[i].assets.len() < 4 && !file.name.is_empty() {
+        s.feed.drafts[i].assets.push(file.id.clone())
+        s.feed.drafts[i].serial += 1
+        s.attachments.cards.push(Attachment { file: move file })
+    } else { s.attachments.release.push(file.id.clone()) }
+}
+
+fn feed_remove_asset(mut s: State, id: str) {
+    let .Some(i) = s.feed.compose else { return }
+    for n in 0..s.feed.drafts[i].assets.len() {
+        if s.feed.drafts[i].assets[n] != id { continue }
+        let _ = s.feed.drafts[i].assets.remove(n) ?? ""
+        free_attachment(mut s.attachments, id)
+        s.feed.drafts[i].serial += 1
+        return
+    }
+}
+
+fn feed_thumbnails(s: State) -> Vec<str> {
+    let .Some(page) = s.feed.page else { return [] }
+    let keys = Vec.new<str>()
+    for thread in page.groups {
+        for post in thread.posts {
+            for file in post.files {
+                if file.image && picture_key(file.preview) { keys.push(file.preview.clone()) }
+                if keys.len() >= CHAT_THUMBNAIL_LIMIT { return move keys }
+            }
+        }
+    }
+    move keys
+}
+
+fn feed_gallery(s: State, key: str, delivered: bool) -> Vec<GalleryItem> {
+    if !feed_available(s) || !picture_key(key) { return [] }
+    if !delivered {
+        if s.feed.compose is .Some(i) { return feed_draft_images(s, s.feed.drafts[i], key) }
+        return []
+    }
+    let .Some(page) = s.feed.page else { return [] }
+    for thread in page.groups {
+        for post in thread.posts {
+            let items = Vec.new<GalleryItem>()
+            let found = false
+            for file in post.files {
+                if !picture_key(file.preview) || (!file.image && file.video_format == 0) { continue }
+                if key == file.preview { found = true }
+                items.push(GalleryItem {
+                    key: file.preview.clone(), name: file.name.clone(), delivered: true
+                    bot_scope: "@feed", video_format: file.video_format, video_size: file.video_size
+                })
+            }
+            if found { return move items }
+        }
+    }
+    []
+}
+
+priv fn feed_draft_images(s: State, draft: FeedDraft, key: str) -> Vec<GalleryItem> {
+    let items = Vec.new<GalleryItem>()
+    let found = false
+    for id in draft.assets {
+        let .Some(i) = card_index(s.attachments, id) else { continue }
+        if !s.attachments.cards[i].file.picture { continue }
+        if key == id { found = true }
+        items.push(GalleryItem { key: id.clone(), name: s.attachments.cards[i].file.name.clone(), delivered: false })
+    }
+    if found { return move items }
+    []
+}
+
+fn feed_tiles(s: State, post: FeedPost, available: f32, mut v: ui.View<Msg>) {
+    if post.files.is_empty() { return }
+    let n = post.files.len()
+    let width = std.num.min(available, 416.0f32)
+    let columns = std.num.min(n, 2u64)
+    let w = if columns == 1 { width } else { (width - 4.0) * 0.5 }
+    let h = if n > 2 { 112.0f32 } else { 192.0f32 }
+    let style = v.style(ui.Style { bg: .Some(ink(s.colors.secondary).scale_alpha(0.08)), radius: 10.0, clip_children: true })
+    for row in 0..((n + columns - 1) / columns) {
+        v.row("media-${row}", ui.Box { gap: 4.0 }) { mut v =>
+            for j in 0..columns {
+                let index = row * columns + j
+                if index >= n { break }
+                let f = post.files[index]
+                v.stack("file-${j}", ui.Box { w: .Fixed(w), h: .Fixed(h), style }) { mut v =>
+                    v.row("frame", ui.Box { align: .Center, justify: .Center, h: .Fill }) { mut v =>
+                        if thumbnail_index(s.attachments, "@feed", f.preview) is .Some(i) {
+                            let slot = s.attachments.thumbnails[i]
+                            if !slot.image.is_none() && slot.data.width > 0 && slot.data.height > 0 {
+                                let scale = std.num.max(w / slot.data.width.to_f32(), h / slot.data.height.to_f32())
+                                v.image("photo", ui.Size { w: slot.data.width.to_f32() * scale, h: slot.data.height.to_f32() * scale }, slot.image)
+                                return
+                            }
+                        }
+                        symbol(mut v, "icon", if f.video_format != 0 { "video" } else { "photo" }, 18.0, 28.0, s.colors.secondary)
+                    }
+                    if picture_key(f.preview) {
+                        let action = PictureAction.Open { key: f.preview.clone(), delivered: true }
+                        button_target(mut v, f.name, .Picture { action: move action })
+                    }
+                }
+            }
+        }
+    }
+}

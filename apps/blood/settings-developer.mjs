@@ -6,7 +6,9 @@ import { serverPreferences } from "./server-preferences.mjs"
 
 export async function serverReport(get) {
   const server = serverPreferences(await get("sync/settings"))
-  if (await voiceEnabled(get).catch(() => false)) server.voice_enabled = true
+  const availability = await featureAvailability(get)
+  if (availability.voice_enabled) server.voice_enabled = true
+  if (availability.feed_enabled) server.feed_enabled = true
   return { ok: true, route: "@server-preferences", server }
 }
 
@@ -34,6 +36,12 @@ const features = [
     id: "developerMode",
     title: "Developer Mode",
     detail: "Adds developer tools such as the debug overlay to the Mac command palette."
+  },
+  {
+    id: "feed",
+    title: "Feed",
+    detail:
+      "Adds a Feed where your agents and bots post short updates with screenshots and videos, and you can reply, like and @mention them."
   },
   {
     id: "iosDistribution",
@@ -141,7 +149,7 @@ function page({ flags, channel }, editor, reload) {
   return {
     title: "Developer",
     note: access,
-    voice_enabled: flags?.get("voice")?.enabled === true,
+    ...availabilityFromFlags(flags),
     groups: [
       {
         title: "App Version",
@@ -228,9 +236,26 @@ export async function voiceEnabled(get) {
   return flags.get("voice")?.enabled === true
 }
 
+export async function feedEnabled(get) {
+  const flags = await readFlags(get)
+  return flags.get("feed")?.enabled === true
+}
+
 export async function connectedAgentsEnabled(get) {
   const flags = await readFlags(get)
   return flags.get("connectedAgents")?.enabled === true
+}
+
+export async function featureAvailability(get) {
+  const flags = await readFlags(get).catch(() => undefined)
+  return availabilityFromFlags(flags)
+}
+
+function availabilityFromFlags(flags) {
+  return {
+    voice_enabled: flags?.get("voice")?.enabled === true,
+    feed_enabled: flags?.get("feed")?.enabled === true
+  }
 }
 
 async function readFlags(get) {

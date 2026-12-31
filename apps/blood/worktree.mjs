@@ -275,14 +275,8 @@ async function openClient(
   if (interactive) view.browser_access = true
   view.has_harnesses = !mode
   const managedEditing = mode === "interactive" && interactive
-  const { bots, readBot, calls } = await botReader(api, {
-    rooms,
-    frame,
-    view,
-    actions,
-    post,
-    write
-  })
+  const directory = { rooms, frame, view, actions, post, write, files }
+  const { bots, readBot, calls, media } = await botReader(api, directory)
   const drafts =
     managedEditing && draftService(storage, after, rooms.sessions, bots, { home: repo, files })
   if (drafts) view.draft_storage = true
@@ -335,7 +329,7 @@ async function openClient(
     stop.signal,
     checkMachine,
     (expected, locator) => history.picture(expected, locator, routes),
-    frame ? undefined : { context, get: checkedRead, botMedia: bots.media }
+    frame ? undefined : { context, get: checkedRead, botMedia: media }
   )
   async function verifiedUpdates(report) {
     const latest = await report

@@ -20,6 +20,11 @@ void codevisor_cloud_cancel(uint64_t serial) {
     (void)serial;
 }
 
+uint64_t codevisor_device_reset(uint64_t choice) {
+    (void)choice;
+    return 0;
+}
+
 uint64_t codevisor_login_item(uint64_t requested) {
     (void)requested;
     return 0;

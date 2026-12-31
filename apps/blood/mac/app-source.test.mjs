@@ -26,6 +26,9 @@ test("installed application binds only the Mac link to its local reader and sele
     "Security",
     "ServiceManagement",
     "mac/LoginItem.m",
+    "mac/CloudIdentity.m",
+    "mac/ResetFiles.m",
+    "mac/DeviceReset.m",
     "-DCODEVISOR_INSTALLED=1",
     "mac/Trust.m",
     "mac/Worker.m"
@@ -95,6 +98,10 @@ test("Mac preview and installed app share Giftapfel controls and isolate the loc
     "toolbar.blood",
     "mac/installed.blood",
     "mac/Host.m",
+    "mac/CloudIdentity.m",
+    "mac/CloudIdentity.h",
+    "mac/ResetFiles.m",
+    "mac/DeviceReset.m",
     "mac/LoginItem.m"
   ]) {
     assert.equal(existsSync(join(preview, file)), false)

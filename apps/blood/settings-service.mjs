@@ -184,6 +184,8 @@ function prepare(tab, page, editable, secureFields, authEnabled) {
   }
   if ((tab === "developer" || tab === "privacy") && page.voice_enabled === true)
     panel.voice_enabled = true
+  if (tab === "developer" && typeof page.feed_enabled === "boolean")
+    panel.feed_enabled = page.feed_enabled
   if (tab === "deleteProject" && page.impact) panel.impact = page.impact
   const signIn = signInPage(page, panel, editable && secureFields && authEnabled, index)
   if (Buffer.byteLength(JSON.stringify(panel)) > capacity) invalid()

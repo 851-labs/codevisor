@@ -34,6 +34,7 @@ function fixture(t, entries = []) {
       flags: [
         flag("developerMode", false),
         flag("private-future", true),
+        flag("feed", true),
         flag("voice", true),
         flag("connectedAgents", false),
         flag("sentryIntegrationPlugin", true),
@@ -117,6 +118,7 @@ test("read-only shows synced choices, refreshes changes and never exposes write 
   assert.match(page.groups[0].note, /Machine settings can override/)
   assert.match(page.groups[1].note, /live calls require the main Mac app/)
   assert.equal(page.voice_enabled, true)
+  assert.equal(page.feed_enabled, true)
   assert.doesNotMatch(JSON.stringify(page), /private-/)
   assert.ok(rows(page).every((item) => !item.actions.length))
   assert.deepEqual(
@@ -128,7 +130,10 @@ test("read-only shows synced choices, refreshes changes and never exposes write 
 
   data[settings].entries = [entry("updateChannel", "stable")]
   data[flags].flags[0].enabled = true
+  data[flags].flags.find(({ id }) => id === "feed").enabled = false
   const next = await load(service, click(page, refresh.id))
+  assert.equal(next.feed_enabled, false)
+  assert.equal(row(next, "Feed").value, "Off")
   assert.equal(row(next, channel).value, "Stable")
   assert.equal(row(next, mode).value, "On")
   assert.ok(rows(next).every((item) => !item.actions.length))
@@ -139,6 +144,7 @@ test("read-only shows synced choices, refreshes changes and never exposes write 
 const switches = [
   ["Connected Agents", "connectedAgents", true, /MCP URL/],
   [mode, "developerMode", true, /debug overlay/],
+  ["Feed", "feed", false, /@mention/],
   ["iOS Distribution", "iosDistribution", true, /without building or installing/],
   ["Sentry Integration Plugin", "sentryIntegrationPlugin", false, /polls/],
   ["Voice", "voice", false, /OpenAI API key/]
@@ -160,6 +166,7 @@ for (const [title, id, enabled, disclosure] of switches) {
     const request = confirm(page, toggle)
     const saved = await load(service, request)
     assert.equal(row(saved, title).checked, enabled)
+    if (id === "feed") assert.equal(saved.feed_enabled, enabled)
     assert.deepEqual(service(line(request)), rejected)
     assert.deepEqual(writes, [
       { method: "PUT", path: "feature-flags/" + id, body: { enabled }, status: 200 }
@@ -220,6 +227,9 @@ test("a tombstone stays unset until an explicit selection and missing flags stay
   const page = await load(service, start)
   assert.equal(row(page, channel).value, "Not synced")
   assert.equal(row(page, "Voice").value, "Unsupported")
+  assert.equal(row(page, "Feed").value, "Unsupported")
+  assert.deepEqual(row(page, "Feed").actions, [])
+  assert.equal(page.feed_enabled, false)
   assert.deepEqual(row(page, "Voice").actions, [])
   assert.equal(row(page, mode).checked, false)
   assert.doesNotMatch(JSON.stringify(page), /private-/)

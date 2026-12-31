@@ -1,0 +1,173 @@
+namespace codevisor
+
+fn feed_length(value: str) -> u64 {
+    let text = plan_note(value)
+    let n = 0u64
+    let at = 0u64
+    while at < text.len() {
+        at += std.text.decode_char(text, at).len
+        n += 1
+    }
+    n
+}
+
+priv fn feed_draft_root(view: FeedView, post: str) -> Option<str> {
+    if post.is_empty() { return .Some("") }
+    let .Some(page) = view.page else { return .None }
+    for group in page.groups {
+        for item in group.posts {
+            if item.key == post { return .Some(group.root.clone()) }
+        }
+    }
+    .None
+}
+
+fn feed_begin(mut view: FeedView, post: str) {
+    let .Some(root) = feed_draft_root(view, post) else { return }
+    close_feed_editor(mut view)
+    view.issue = ""
+    for i in 0..view.drafts.len() {
+        if view.drafts[i].root != root { continue }
+        if view.drafts[i].key != post {
+            view.drafts[i].key = post.clone()
+            view.drafts[i].serial += 1
+        }
+        view.compose = .Some(i)
+        feed_suggestions(mut view)
+        return
+    }
+    view.compose = .Some(view.drafts.len())
+    view.drafts.push(FeedDraft { root: move root, key: post.clone() })
+}
+
+priv fn mention_start(value: str, cursor: u64) -> Option<u64> {
+    if cursor == 0 || cursor > value.len() { return .None }
+    let pos = cursor
+    while pos > 0 {
+        let i = std.text.char_start_before(value, pos)
+        let code = std.text.decode_char(value, i).c
+        if code == 64 {
+            if i == 0 { return .Some(i) }
+            let prior = std.text.decode_char(value, std.text.char_start_before(value, i)).c
+            if std.text.is_whitespace(prior) || prior == 40 || prior == 91 || prior == 123 { return .Some(i) }
+            return .None
+        }
+        if std.text.is_whitespace(code) || code == 47 || code == 46 { return .None }
+        pos = i
+    }
+    .None
+}
+
+fn feed_suggestions(mut view: FeedView) {
+    view.suggesting = false
+    view.suggestions.clear()
+    view.cursor = 0
+    let .Some(i) = view.compose else { return }
+    let .Some(page) = view.page else { return }
+    let field = view.drafts[i].editor
+    if field.marked() { return }
+    let text = field.value()
+    let end = field.cursor()
+    let .Some(at) = mention_start(text, end) else { return }
+    let query = PickerSearch.new(text[at + 1..end])
+    for j in 0..page.people.len() {
+        let person = page.people[j]
+        if person.kind == "user" { continue }
+        if query.matches(person.handle) || query.matches(person.name) { view.suggestions.push(j) }
+        if view.suggestions.len() == 5 { break }
+    }
+    view.suggesting = !view.suggestions.is_empty()
+}
+
+fn feed_choose(mut view: FeedView, key: str) -> bool {
+    let .Some(i) = view.compose else { return false }
+    let .Some(page) = view.page else { return false }
+    if !view.suggesting || view.drafts[i].editor.marked() { return false }
+    let end = view.drafts[i].editor.cursor()
+    let text = view.drafts[i].editor.value()
+    let .Some(at) = mention_start(text, end) else { return false }
+    for index in view.suggestions {
+        if index >= page.people.len() || page.people[index].key != key { continue }
+        let person = page.people[index].clone()
+        let insertion = "@${person.handle} "
+        if text.len() - (end - at) + insertion.len() > 4096 { return false }
+        view.drafts[i].editor.replace(at, end, insertion)
+        view.drafts[i].serial += 1
+        let prior = std.mem.replace(mut view.drafts[i].choices, [])
+        for item in prior {
+            if item.key != key && item.handle != person.handle { view.drafts[i].choices.push(item.clone()) }
+        }
+        view.drafts[i].choices.push(move person)
+        view.suggestions.clear()
+        view.suggesting = false
+        return true
+    }
+    false
+}
+
+fn edit_feed(mut s: State, key: str, move edit: FeedEdit, mut cmds: ui.Cmds<Msg>) {
+    if !feed_writable(s) || s.feed.busy() { return }
+    let .Some(i) = s.feed.compose else { return }
+    if key != s.feed.drafts[i].key { return }
+    let cursor = s.feed.drafts[i].editor.cursor()
+    let marked = s.feed.drafts[i].editor.marked()
+    let changed = update_feed_editor(mut s.feed.drafts[i].editor, move edit, mut cmds)
+    if changed {
+        s.feed.drafts[i].serial += 1
+        s.feed.issue = ""
+    }
+    if changed || cursor != s.feed.drafts[i].editor.cursor() || marked != s.feed.drafts[i].editor.marked() {
+        feed_suggestions(mut s.feed)
+    }
+}
+
+priv fn active_mention(text: str, handle: str) -> bool {
+    let needle = "@${handle}"
+    let at = 0u64
+    while at < text.len() {
+        if text.byte(at) == 64u8 && text[at..text.len()].starts_with(needle) {
+            let end = at + needle.len()
+            let start = mention_start(text, end)
+            if start == .Some(at) {
+                if end == text.len() { return true }
+                let c = std.text.decode_char(text, end).c
+                if std.text.is_whitespace(c) || c == 44 || c == 46 || c == 33 || c == 63 || c == 58 || c == 41 { return true }
+            }
+        }
+        at += std.text.decode_char(text, at).len
+    }
+    false
+}
+
+fn feed_can_send(s: State, draft: FeedDraft) -> bool {
+    if !feed_writable(s) || s.feed.busy() || draft.editor.marked() || s.attachments.batch is .Some { return false }
+    if !draft.key.is_empty() && !s.feed.contains(draft.key) { return false }
+    let n = feed_length(draft.editor.value())
+    n <= 280 && (n > 0 || !draft.assets.is_empty()) && draft.assets.len() <= 4
+}
+
+fn submit_feed(mut s: State) {
+    let .Some(i) = s.feed.compose else { return }
+    let draft = s.feed.drafts[i]
+    if !feed_can_send(s, draft) || s.preediting { return }
+    let text = draft.editor.value()
+    let mentions = Vec.new<str>()
+    for person in draft.choices {
+        if active_mention(text, person.handle) { mentions.push(person.key.clone()) }
+    }
+    let serial = draft.serial
+    let payload = FeedRequest { task: "post", post: draft.key.clone(), text: move text, mentions: move mentions, attachments: draft.assets.clone() }
+    s.feed.enqueue(move payload, serial)
+}
+
+fn finish_feed_post(mut s: State, parent: str, serial: u64) {
+    for i in 0..s.feed.drafts.len() {
+        let draft = s.feed.drafts[i]
+        if draft.key != parent || draft.serial != serial { continue }
+        for key in draft.assets { free_attachment(mut s.attachments, key) }
+        if s.feed.compose == .Some(i) { close_feed_editor(mut s.feed) }
+        let root = draft.root.clone()
+        s.feed.drafts[i] = FeedDraft { root: move root, key: parent.clone() }
+        return
+    }
+}

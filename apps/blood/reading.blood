@@ -278,6 +278,7 @@ fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut w
     if fitted { scene.invalidate() }
     let selection = retain_prompt_selection(mut s, mut scene)
     let drag = release_lost_mode(mut s, mut scene) || follow_sidebar_drag(mut s, mut scene) || follow_queue_drag(mut s, mut scene)
+    let feed = follow_feed(mut s, mut scene)
     let sidebar = follow_sidebar(mut reading, s, mut scene)
     let files = follow_strip(mut s, mut scene) || follow_tree(mut s, mut scene)
     let editor = follow_editor(mut s, mut scene)
@@ -285,7 +286,7 @@ fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut w
     let source = follow_source(mut s, mut scene) || follow_terminal(mut s, mut scene)
     let ring = follow_find_ring(mut s, mut scene)
     let anchored = place_picker(mut s, mut scene)
-    if follow_history(mut reading, mut s, mut scene) || sidebar || drag || files || editor || companion || source || ring || anchored || selection || fitted {
+    if follow_history(mut reading, mut s, mut scene) || feed || sidebar || drag || files || editor || companion || source || ring || anchored || selection || fitted {
         kind = scene.step_host_with(s, mut window, draw)
     }
     if settle_send(mut s, scene) {

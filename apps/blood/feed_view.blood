@@ -1,0 +1,149 @@
+namespace codevisor
+
+fn feed_destination(s: State, mut v: ui.View<Msg>) {
+    let selected = s.feed.shown
+    let paint = sidebar_row_paint(s, mut v, "feed", selected)
+    v.row("feed", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: paint.style }) { mut v =>
+        v.on_click(.Feed { action: .Open })
+        describe_choice(mut v, if s.feed.unread { "Feed, new posts" } else { "Feed" }, selected)
+        let color = sidebar_detail(s.colors, selected)
+        mark_in(mut v, "icon", "newspaper", 13.0, ui.Size { w: 18.0, h: 18.0 }, 0, ink(color), s.colors.dark)
+        v.decorative()
+        label(mut v, "label", "Feed", 13.0, ui.FACE_REGULAR, s.colors.label)
+        if s.feed.unread {
+            v.space()
+            feed_dot(s.colors, mut v)
+        }
+    }
+}
+
+priv fn feed_dot(c: Palette, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { bg: .Some(ink(c.accent)), radius: 3.5 })
+    v.row("unread", ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style }) { mut _v => }
+    v.decorative()
+}
+
+priv fn feed_header(s: State, sidebar: bool, width: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let left = if sidebar { 14.0f32 } else { window_leading(s) }
+    let box = ui.Box {
+        h: .Fixed(CHAT_TITLEBAR), align: .Center, gap: 9.0
+        pad: ui.Insets { left, right: 14.0 }
+    }
+    v.row("header", box) { mut v =>
+        if !sidebar { panel_button(s, mut v, .ShowSidebar) }
+        let thread = s.feed.page is .Some(page) && !page.thread.is_empty()
+        if thread {
+            let back = IconButton { title: "Back to Feed", glyph: "chevron.left", face: 13.0, side: 16.0, color: c.primary, feedback: .Some(c.label) }
+            icon_button(mut v, "back", back, .Feed { action: .Back })
+        }
+        label(mut v, "title", if thread { "Post" } else { "Feed" }, 14.0, ui.FACE_SEMIBOLD, c.primary)
+        if width > 470.0 { connection_label(c, connection_caption(s), mut v) }
+        v.space()
+        let loading = s.feed.busy()
+        let reload = IconButton { title: "Refresh Feed", glyph: "arrow.clockwise", face: 13.0, side: 16.0, enabled: !loading, color: c.secondary, feedback: .Some(c.label) }
+        icon_button(mut v, "reload", reload, .Feed { action: .Reload })
+        if feed_writable(s) && s.feed.compose is .None {
+            let key = if s.feed.page is .Some(page) { page.thread.clone() } else { "" }
+            let msg = Msg.Feed { action: .Compose { post: move key } }
+            small_button(c, "write", if thread { "Reply" } else { "New Post" }, if thread { 64.0 } else { 76.0 }, move msg, mut v, !loading)
+        }
+    }
+    titlebar_space(mut v)
+}
+
+fn feed_view(s: State, sidebar: bool, width: f32, height: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let column = std.num.max(120.0f32, std.num.min(600.0f32, width - 32.0))
+    v.col("feed", ui.Box { h: .Fill, align: .Center }) { mut v =>
+        feed_header(s, sidebar, width, mut v)
+        if !s.feed.issue.is_empty() {
+            v.row("notice", ui.Box { w: .Fixed(column), pad: ui.Insets.xy(0.0, 6.0), align: .Center, gap: 6.0 }) { mut v =>
+                let text = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ink(c.secondary)) })
+                v.text_box("notice", s.feed.issue, .Fill, .Hug, text)
+                announce_change(mut v)
+                small_button(c, "dismiss", "OK", 46.0, .Feed { action: .Dismiss }, mut v)
+            }
+        }
+        if s.feed.page is .Some(page) {
+            if page.new_count > 0 && page.thread.is_empty() {
+                let title = if page.new_count == 1 { "1 new post" } else { "${page.new_count} new posts" }
+                small_button(c, "updates", title, 135.0, .Feed { action: .Newer }, mut v)
+            }
+            if !s.feed.removing.is_empty() { feed_confirmation(s, column, mut v) }
+            v.scroll("posts", ui.Box { h: .Fill, pad: ui.Insets.xy(ui.nonneg_f32((width - column) * 0.5), 0.0) }) { mut v =>
+                v.col("column", ui.Box { w: .Fixed(column) }) { mut v =>
+                    if page.newer && page.thread.is_empty() { feed_recent(s, "Newer posts", mut v) }
+                    if page.groups.is_empty() {
+                        let font = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(c.secondary)) })
+                        v.col("empty", ui.Box { pad: ui.Insets.xy(4.0, 48.0), align: .Center, gap: 6.0 }) { mut v =>
+                            label(mut v, "empty", "No Posts Yet", 17.0, ui.FACE_SEMIBOLD, c.primary)
+                            v.text_box("detail", "Your agents and bots post short updates here as they work.", .Fill, .Hug, font)
+                        }
+                    }
+                    for group in page.groups { feed_group(s, group, page, column, mut v) }
+                    if page.newer && !page.thread.is_empty() { feed_recent(s, "Newer replies", mut v) }
+                    if page.more && page.thread.is_empty() { feed_earlier(s, "Load More", mut v) }
+                }
+            }
+        } else {
+            v.col("loading", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 12.0 }) { mut v =>
+                if s.feed.busy() { label(mut v, "label", "Loading Feed…", 13.0, ui.FACE_REGULAR, c.secondary) }
+                else { small_button(c, "retry", "Try Again", 84.0, .Feed { action: .Reload }, mut v) }
+            }
+        }
+        if feed_writable(s) && s.feed.compose is .Some(i) { feed_composer(s, s.feed.drafts[i], column, height, mut v) }
+    }
+    file_drop_target(s, mut v)
+}
+
+priv fn feed_confirmation(s: State, width: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let key = s.feed.removing.clone()
+    let style = v.style(ui.Style { bg: .Some(ink(c.label).scale_alpha(0.05)), radius: 12.0 })
+    v.col("delete", ui.Box { w: .Fixed(width), style, pad: ui.Insets.xy(12.0, 12.0), gap: 8.0 }) { mut v =>
+        label(mut v, "title", "Delete this post?", 13.0, ui.FACE_SEMIBOLD, c.primary)
+        let root = s.feed.page is .Some(page) && page.item(key) is .Some(post) && post.parent.is_empty()
+        let warning = if root { "This will remove the post and its replies. This can’t be undone." } else { "This can’t be undone." }
+        let font = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ink(c.secondary)) })
+        v.text_box("description", warning, .Fill, .Hug, font)
+        v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            small_button(c, "cancel", "Cancel", 65.0, .Feed { action: .Dismiss }, mut v)
+            small_button(c, "confirm", "Delete Post", 96.0, .Feed { action: .Delete { post: key.clone(), confirmed: true } }, mut v)
+        }
+    }
+}
+
+priv fn feed_recent(s: State, title: str, mut v: ui.View<Msg>) {
+    v.row("recent", ui.Box { h: .Fixed(48.0), align: .Center, justify: .Center }) { mut v =>
+        small_button(s.colors, "more", title, 152.0, .Feed { action: .Previous }, mut v, !s.feed.busy())
+    }
+}
+
+priv fn feed_earlier(s: State, title: str, mut v: ui.View<Msg>) {
+    v.row("earlier", ui.Box { h: .Fixed(48.0), align: .Center, justify: .Center }) { mut v =>
+        small_button(s.colors, "more", title, 152.0, .Feed { action: .Older }, mut v, !s.feed.busy())
+    }
+}
+
+priv fn feed_group(s: State, group: FeedThread, page: FeedPage, width: f32, mut v: ui.View<Msg>) {
+    let key = group.root
+    let timeline = page.thread.is_empty()
+    v.col("thread-${key}", ui.Box { pad: ui.Insets.xy(0.0, 12.0), gap: 10.0 }) { mut v =>
+        for i in 0..group.posts.len() {
+            if i == 1 && group.total > group.posts.len() && (timeline || page.more) {
+                let count = group.total - group.posts.len()
+                let title = if count == 1 { "Show 1 more reply" } else { "Show ${count} more replies" }
+                if timeline {
+                    v.row("omitted", ui.Box { pad: ui.Insets { left: 42.0 } }) { mut v =>
+                        label(mut v, "more", title, 12.0, ui.FACE_MEDIUM, s.colors.accent)
+                        v.on_click(.Feed { action: .Thread { post: key.clone() } })
+                    }
+                } else { feed_earlier(s, "Show earlier replies", mut v) }
+            }
+            feed_post_row(s, group.posts[i], group, timeline, width, mut v)
+        }
+    }
+    let line = v.style(ui.Style { bg: .Some(ink(s.colors.label).scale_alpha(0.13)) })
+    v.row("rule-${key}", ui.Box { h: .Fixed(1.0), style: line }) { mut _v => }
+}

@@ -1,0 +1,151 @@
+namespace codevisor
+
+priv fn feed_link(post: FeedPost, key: str) -> Option<FeedPerson> {
+    if post.author.key == key { return .Some(post.author.clone()) }
+    for person in post.mentions {
+        if person.key == key { return .Some(person.clone()) }
+    }
+    .None
+}
+
+priv fn visit_feed_author(mut s: State, post: str, key: str, mut cmds: ui.Cmds<Msg>) {
+    let .Some(page) = s.feed.page else { return }
+    let .Some(item) = page.item(post) else { return }
+    let .Some(person) = feed_link(item, key) else { return }
+    if person.kind == "user" || person.session.is_empty() { return }
+    if !person.bot.is_empty() && can_browse_bots(s) {
+        let owner = person.bot.clone()
+        if !s.bots { switch_mode(mut s, true, mut cmds) }
+        if s.directory.phase == .Loading {
+            s.directory.selected = move owner
+            s.directory.resume_page = false
+            return
+        }
+        if s.directory.phase == .Ready && bot_index(s.directory, owner) is .Some(i) && !s.directory.rows[i].archived {
+            choose_bot_home(mut s, i)
+            return
+        }
+    }
+    for i in 0..s.navigation.workspaces.len() {
+        let w = s.navigation.workspaces[i]
+        if w.archived { continue }
+        if w.home is .Some(home) && home.id == person.session {
+            s.bots = false
+            show_workspace(mut s, i, .None)
+            return
+        }
+        for j in 0..w.tabs.len() {
+            if w.tabs[j].kind == "chat" && w.tabs[j].id == person.session {
+                s.bots = false
+                show_workspace(mut s, i, .Some(j))
+                return
+            }
+        }
+    }
+    s.feed.issue = "This chat is unavailable on this Mac."
+}
+
+fn feed_copy(s: State, key: str) -> str {
+    if !s.feed.shown || !feed_available(s) { return "" }
+    let .Some(page) = s.feed.page else { return "" }
+    let .Some(post) = page.item(key) else { return "" }
+    post.content.clone()
+}
+
+priv fn feed_back(mut view: FeedView) {
+    if view.suggesting { view.suggesting = false; return }
+    if !view.removing.is_empty() { view.removing = ""; return }
+    if view.compose is .Some {
+        close_feed_editor(mut view)
+        view.issue = ""
+        return
+    }
+    if view.page is .Some(page) && !page.thread.is_empty() { view.enqueue(FeedRequest { task: "home", stay: !view.top }) }
+}
+
+priv fn feed_key(mut s: State, key: str, mut cmds: ui.Cmds<Msg>) {
+    if key == "escape" { feed_back(mut s.feed); return }
+    if s.feed.compose is .None { return }
+    let count = s.feed.suggestions.len()
+    if s.feed.suggesting && count > 0 {
+        if key == "up" { s.feed.cursor = (s.feed.cursor + count - 1) % count; return }
+        if key == "down" { s.feed.cursor = (s.feed.cursor + 1) % count; return }
+        if (key == "enter" || key == "tab") && s.feed.cursor < count {
+            let index = s.feed.suggestions[s.feed.cursor]
+            let .Some(page) = s.feed.page else { return }
+            if index >= page.people.len() { return }
+            let id = page.people[index].key.clone()
+            if feed_choose(mut s.feed, id) { focus_edit(mut cmds, feed_edit_id()) }
+        }
+        return
+    }
+    if key == "enter" { submit_feed(mut s) }
+}
+
+fn feed_action(mut s: State, move action: FeedAction, mut cmds: ui.Cmds<Msg>) {
+    if !feed_available(s) || s.menu != .Closed || showing_picture(s) || s.preediting || s.closing is .Some { return }
+    if action is .Open { show_feed(mut s, mut cmds); return }
+    if s.feed.busy() || !s.feed.shown { return }
+    if action is .Dismiss { close_feed_editor(mut s.feed); s.feed.issue = ""; return }
+    if action is .Key { key } { feed_key(mut s, key, mut cmds); return }
+    if action is .Back { feed_back(mut s.feed); return }
+    if action is .Reload {
+        let task = if s.feed.page is .None { "home" } else { "refresh" }
+        s.feed.enqueue(FeedRequest { task, stay: !s.feed.top })
+        return
+    }
+    if action is .Previous {
+        if s.feed.page is .Some(page) && page.newer { s.feed.enqueue(FeedRequest { task: "previous" }) }
+        return
+    }
+    if action is .Older {
+        if s.feed.page is .Some(page) && page.more { s.feed.enqueue(FeedRequest { task: "older" }) }
+        return
+    }
+    if action is .Newer { s.feed.enqueue(FeedRequest { task: "top" }); return }
+    if action is .Author { post, key } { visit_feed_author(mut s, post, key, mut cmds); return }
+    if action is .Thread { post } {
+        if !s.feed.contains(post) { return }
+        close_feed_editor(mut s.feed)
+        s.feed.enqueue(FeedRequest { task: "thread", post: post.clone() })
+        return
+    }
+    if !feed_writable(s) { return }
+    match move action {
+        .Like { post, liked } => {
+            let .Some(page) = s.feed.page else { return }
+            let .Some(item) = page.item(post) else { return }
+            if item.liked != liked { s.feed.enqueue(FeedRequest { task: "like", post: move post, liked }) }
+        }
+        .Delete { post, confirmed } => {
+            if !s.feed.contains(post) { return }
+            if confirmed {
+                if s.feed.removing != post { return }
+                s.feed.removing = ""
+                s.feed.enqueue(FeedRequest { task: "remove", post: move post, confirmed: true })
+            } else {
+                close_feed_editor(mut s.feed)
+                s.feed.removing = move post
+            }
+        }
+        .Compose { post } => {
+            if !post.is_empty() && !s.feed.contains(post) { return }
+            if post.is_empty() && s.feed.page is .Some(page) && !page.thread.is_empty() { return }
+            feed_begin(mut s.feed, post)
+            focus_edit(mut cmds, feed_edit_id())
+        }
+        .Submit => submit_feed(mut s)
+        .Mention { key } => if feed_choose(mut s.feed, key) { focus_edit(mut cmds, feed_edit_id()) }
+        .Attach => feed_pick(mut s)
+        .Drop { paths } => feed_paths(mut s, paths)
+        .Remove { id } => feed_remove_asset(mut s, id)
+        _ => {}
+    }
+}
+
+fn feed_keys(s: State, mut v: ui.View<Msg>) {
+    if !s.feed.busy() { v.key(.Escape, ui.Mods {}, .Feed { action: .Back }) }
+    if s.feed.compose is .None {
+        v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, .Feed { action: .Reload })
+    }
+}

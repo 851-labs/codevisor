@@ -3,6 +3,7 @@ import { resolve as resolvePath } from "node:path/posix"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 
+import { feedLikePath } from "../feed-actions.mjs"
 import { settingsPutPath } from "../settings-transport.mjs"
 import { sidebarRecords } from "../sidebar-replica.mjs"
 
@@ -99,6 +100,7 @@ function canonicalPutTarget(input, url, prefix, body) {
   if (
     input === prefix + route &&
     (route === "sync/bot-sections" ||
+      feedLikePath(route, body) ||
       sidebarMerge(route, body) ||
       settingsPutPath(route) ||
       pane.test(route))

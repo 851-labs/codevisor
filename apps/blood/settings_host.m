@@ -45,6 +45,11 @@ static BOOL settingsBlocked(NSWindow *window) {
 }
 
 #ifndef CODEVISOR_INSTALLED
+uint64_t codevisor_device_reset(uint64_t choice) {
+    (void)choice;
+    return 0;
+}
+
 uint64_t codevisor_login_item(uint64_t requested) {
     (void)requested;
     return 0;

@@ -64,6 +64,7 @@ fn settings_general(s: State, width: f32, mut v: ui.View<Msg>) {
     if settings_can_open_permissions(s) { permission_section(s, width, mut v) }
     if !s.settings.server.inline_privacy { privacy_section(s, width, mut v) }
     appearance_section(s, width, mut v)
+    if device_reset_page(s) { device_reset_section(s, width, mut v) }
 }
 
 priv fn archived_settings(s: State, width: f32, mut v: ui.View<Msg>) {

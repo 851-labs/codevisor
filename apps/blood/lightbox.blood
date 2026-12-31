@@ -61,6 +61,7 @@ fn showing_picture(s: State) -> bool {
     let box = s.lightbox
     if box.index >= box.items.len() || box.generation != s.generation { return false }
     let item = box.items[box.index]
+    if item.bot_scope == "@feed" { return s.feed.shown && feed_available(s) }
     if item.bot_scope.is_empty() { return !s.bots || !item.delivered }
     item.bot_scope == bot_media_scope(s)
 }
@@ -115,6 +116,7 @@ priv fn chat_pictures(s: State, page: Reply, key: str) -> Vec<GalleryItem> {
 }
 
 fn picture_group(s: State, key: str, delivered: bool) -> Vec<GalleryItem> {
+    if s.feed.shown { return feed_gallery(s, key, delivered) }
     if !inline_picture_key(s, key) || !editable(s, s.active_draft, .None) { return [] }
     if s.active_draft is .Some(i) {
         if delivered {

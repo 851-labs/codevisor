@@ -1,0 +1,123 @@
+namespace codevisor
+
+priv fn feed_example() -> State {
+    let s = State {}
+    s.settings.server.connected = true
+    s.settings.server.feed_enabled = true
+    s.navigation.connection = "interactive"
+    let fern = FeedPerson { key: "fern", name: "Fern", kind: "bot", handle: "fern" }
+    let root = FeedPost { key: "root", author: fern.clone(), at_ms: 100, content: "Garden" }
+    let reply = FeedPost { key: "answer", parent: "root", author: fern.clone(), at_ms: 103, content: "Basil" }
+    let group = FeedThread { root: "root", total: 2, posts: [move root, move reply] }
+    s.feed.shown = true
+    s.feed.page = .Some(FeedPage { groups: [move group], people: [move fern], writable: true })
+    move s
+}
+
+test "Feed editor focus resolves in the mounted timeline and thread" {
+    let app = DraftScene { state: feed_example(), scene: ui.Scene.new<Msg>(1100.0, 820.0) }
+    app.scene.prefer(.Instant)
+    let feed = content_id().child("main").child("feed")
+    for key in ["", "root"] {
+        let .Some(page) = std.mem.replace(mut app.state.feed.page, .None) else { assert false; return }
+        page.thread = key.clone()
+        app.state.feed.page = .Some(move page)
+        app.scene.invalidate()
+        app.step()
+        assert app.scene.rect_of(feed_scroll_id()) is .Some
+        app.input(.Activate { id: form_target(feed.child("header").child("write")) })
+        app.step()
+        assert app.scene.rect_of(feed_edit_id()) is .Some
+        let .Some(i) = app.state.feed.compose else { assert false; return }
+        assert app.state.feed.drafts[i].key == key
+        app.input(.Activate { id: form_target(feed.child("compose").child("tools").child("cancel")) })
+        app.step()
+        assert app.state.feed.compose is .None
+    }
+}
+
+test "Feed posts and the editor share one centered column at every window width" {
+    for width in [770.0f32, 1100.0f32, 1550.0f32] {
+        let app = DraftScene { state: feed_example(), scene: ui.Scene.new<Msg>(width, 820.0) }
+        app.scene.prefer(.Instant)
+        feed_begin(mut app.state.feed, "")
+        app.step()
+        let id = feed_scroll_id()
+        let .Some(posts) = app.scene.rect_of(id.child("column")) else { assert false; return }
+        let .Some(port) = app.scene.rect_of(id) else { assert false; return }
+        let .Some(editor) = app.scene.rect_of(content_id().child("main").child("feed").child("compose")) else { assert false; return }
+        assert std.f32.abs(posts.x - editor.x) < 1.0
+        assert std.f32.abs(posts.w - editor.w) < 1.0
+        assert std.f32.abs(posts.x + posts.w * 0.5 - (port.x + port.w * 0.5)) < 1.0
+    }
+}
+
+test "Feed reply mentions retain the exact parent and never clear another draft" {
+    let s = feed_example()
+    feed_begin(mut s.feed, "")
+    s.feed.drafts[0].editor.replace(0, 0, "Tomorrow")
+    feed_begin(mut s.feed, "root")
+    s.feed.drafts[1].editor.replace(0, 0, "🌿 @fe")
+    feed_suggestions(mut s.feed)
+    assert s.feed.suggesting
+    assert !feed_choose(mut s.feed, "other")
+    assert feed_choose(mut s.feed, "fern")
+    submit_feed(mut s)
+    let .Some(job) = s.feed.queue else { assert false; return }
+    assert job.request.post == "root" && job.request.text == "🌿 @fern "
+    assert job.request.mentions.len() == 1 && job.request.mentions[0] == "fern"
+    let serial = job.serial
+    finish_feed_post(mut s, "root", serial + 1)
+    assert s.feed.compose == .Some(1u64)
+    finish_feed_post(mut s, "root", serial)
+    assert s.feed.compose is .None
+    assert s.feed.drafts[0].editor.value() == "Tomorrow"
+}
+
+test "A Feed thread keeps one draft when switching the specific reply target" {
+    let s = feed_example()
+    feed_begin(mut s.feed, "root")
+    s.feed.drafts[0].editor.replace(0, 0, "Water daily")
+    close_feed_editor(mut s.feed)
+    feed_begin(mut s.feed, "answer")
+    assert s.feed.drafts.len() == 1
+    assert s.feed.drafts[0].editor.value() == "Water daily"
+    submit_feed(mut s)
+    assert s.feed.queue is .Some(job) && job.request.post == "answer"
+    finish_feed_post(mut s, "root", 0)
+    assert s.feed.drafts[0].editor.value() == "Water daily"
+}
+
+test "Feed posting uses trimmed Unicode scalars and current write access" {
+    let s = feed_example()
+    feed_begin(mut s.feed, "")
+    assert feed_length("  🌿🌿  ") == 2
+    let text = ""
+    for _ in 0..280 { text = "${text}🌿" }
+    s.feed.drafts[0].editor.replace(0, 0, text)
+    assert feed_can_send(s, s.feed.drafts[0])
+    s.navigation.connection = "read-only"
+    submit_feed(mut s)
+    assert s.feed.queue is .None
+    s.navigation.connection = "interactive"
+    s.feed.drafts[0].editor.replace(0, 0, "a")
+    assert !feed_can_send(s, s.feed.drafts[0])
+}
+
+test "Disabling Feed drops blocked writes and drains only dispatched jobs" {
+    let s = feed_example()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    s.feed.active = .Some(FeedJob { request: FeedRequest { task: "post", text: "Blocked" } })
+    s.settings.server.feed_enabled = false
+    assert feed_tick(mut s, requests, replies, 0)
+    assert s.feed.active is .None && s.feed.page is .None && !s.feed.shown
+    assert !(requests.try_recv() is .Ok)
+    s.feed.pending = true
+    s.feed.active = .Some(FeedJob { request: FeedRequest { task: "home" } })
+    assert replies.try_send(Reply { route: "@feed", ok: true, feed: .Some(FeedPage { groups: [] }) }) is .Ok
+    let _ = feed_tick(mut s, requests, replies, 1)
+    assert !s.feed.pending && s.feed.active is .None && s.feed.page is .None
+}

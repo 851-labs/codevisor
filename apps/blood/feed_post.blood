@@ -1,0 +1,137 @@
+namespace codevisor
+
+fn feed_age(now: i64, timestamp: i64) -> str {
+    let secs = std.num.max(0i64, (now - timestamp) / 1000)
+    if secs < 60 { return "now" }
+    if secs < 3600 { return "${secs / 60}m" }
+    if secs < 86400 { return "${secs / 3600}h" }
+    "${secs / 86400}d"
+}
+
+priv fn feed_face(s: State, person: FeedPerson, mut v: ui.View<Msg>) {
+    if !person.bot.is_empty() && bot_index(s.directory, person.bot) is .Some(i) {
+        let image = s.directory.images.figure(i)
+        if !image.is_none() {
+            v.image("avatar", ui.Size { w: 32.0, h: 32.0 }, image)
+            v.decorative()
+            return
+        }
+        bot_avatar(s.directory.rows[i], 32.0, mut v)
+        return
+    }
+    let c = s.colors
+    let person_color = if person.kind == "user" { c.accent } else if person.kind == "bot" { 0x9563b1u32 } else { 0x108c7cu32 }
+    let bg = ui.Color.from_rgb(person_color, if c.dark { 0.34 } else { 0.13 })
+    let style = v.style(ui.Style { radius: 16.0, bg: .Some(bg) })
+    let scalar = std.text.decode_char(person.name, 0)
+    let letter = person.name[0..scalar.len]
+    v.row("avatar", ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), style, align: .Center, justify: .Center }) { mut v =>
+        label(mut v, "initial", letter, 14.0, ui.FACE_SEMIBOLD, if c.dark { c.label } else { person_color })
+    }
+    v.decorative()
+}
+
+priv fn feed_post_heading(s: State, post: FeedPost, room: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let author = post.author
+    let age = feed_age(s.navigation.observed_ms, post.at_ms)
+    let available = std.num.max(44.0f32, room - 62.0)
+    let tag = "@${author.handle}"
+    v.row("heading", ui.Box { h: .Fixed(18.0), align: .Center, gap: 6.0 }) { mut v =>
+        let cap = if available < 180.0 { available } else { available * 0.55 }
+        compact(mut v, "name", author.name, 13.0, ui.FACE_SEMIBOLD, cap, c.label)
+        if !author.session.is_empty() {
+            v.on_click(.Feed { action: .Author { post: post.key.clone(), key: author.key.clone() } })
+        }
+        if available >= 180.0 { compact(mut v, "handle", tag, 12.0, ui.FACE_REGULAR, available - cap - 8.0, c.secondary) }
+        v.space()
+        label(mut v, "time", age, 12.0, ui.FACE_REGULAR, c.secondary)
+    }
+}
+
+priv fn feed_status_button(s: State, key: str, title: str, glyph: str, count: u64, tint: u32, move action: FeedAction, mut v: ui.View<Msg>) {
+    let msg = Msg.Feed { action: move action }
+    let b = IconButton { title: title.clone(), glyph: glyph.clone(), face: 13.0, side: 16.0, color: tint, feedback: .Some(s.colors.label) }
+    icon_button(mut v, key, b, move msg)
+    if count > 0 { label(mut v, "${key}-count", "${count}", 12.0, ui.FACE_REGULAR, tint) }
+}
+
+priv fn feed_post_buttons(s: State, post: FeedPost, replies: u64, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let writable = feed_writable(s)
+    let liked = post.liked
+    let likes = post.likes
+    if s.feed.active is .Some(job) && job.request.task == "like" && job.request.post == post.key {
+        liked = job.request.liked
+        if liked && !post.liked { likes += 1 }
+        if !liked && post.liked && likes > 0 { likes -= 1 }
+    }
+    v.row("tools", ui.Box { h: .Fixed(26.0), gap: 3.0, align: .Center }) { mut v =>
+        let reply = if writable { FeedAction.Compose { post: post.key.clone() } } else { FeedAction.Thread { post: post.key.clone() } }
+        feed_status_button(s, "reply", if writable { "Reply" } else { "Show Post" }, "bubble.left", replies, c.secondary, move reply, mut v)
+        v.spacer("gap", .Fixed(9.0), .Hug)
+        if writable {
+            let name = if liked { "Unlike" } else { "Like" }
+            let action = FeedAction.Like { post: post.key.clone(), liked: !liked }
+            let glyph = if liked { "heart.fill" } else { "heart" }
+            let tint = if liked { 0xe54768u32 } else { c.secondary }
+            feed_status_button(s, "like", name, glyph, likes, tint, move action, mut v)
+        } else if likes > 0 {
+            symbol(mut v, "like", if liked { "heart.fill" } else { "heart" }, 13.0, 16.0, c.secondary)
+            label(mut v, "count", "${likes}", 12.0, ui.FACE_REGULAR, c.secondary)
+        }
+        if !post.liked_by.is_empty() { v.describe(0, post.liked_by) }
+        v.space()
+        if !post.content.is_empty() {
+            let glyph = if s.feed.copied == post.key { "checkmark" } else { "doc.on.doc" }
+            feed_status_button(s, "copy", "Copy Post", glyph, 0, c.secondary, .Copy { post: post.key.clone() }, mut v)
+        }
+        if writable {
+            feed_status_button(s, "delete", "Delete Post…", "trash", 0, c.secondary, .Delete { post: post.key.clone() }, mut v)
+        }
+    }
+}
+
+priv fn feed_post_body(s: State, post: FeedPost, timeline: bool, room: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    if !post.content.is_empty() {
+        let font = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(c.primary)) })
+        v.text_box("text", post.content, .Fixed(room), .Hug, font)
+        if timeline { v.on_click(.Feed { action: .Thread { post: post.key.clone() } }) }
+    }
+    for person in post.mentions {
+        if person.session.is_empty() { continue }
+        let title = "@${person.handle}"
+        compact(mut v, "mention-${person.key}", title, 12.0, ui.FACE_MEDIUM, room, c.accent)
+        v.on_click(.Feed { action: .Author { post: post.key.clone(), key: person.key.clone() } })
+    }
+    feed_tiles(s, post, room, mut v)
+}
+
+fn feed_post_row(s: State, post: FeedPost, group: FeedThread, timeline: bool, width: f32, mut v: ui.View<Msg>) {
+    let room = width - 42.0
+    let linked = !group.posts.is_empty() && group.posts[group.posts.len() - 1].key != post.key
+    let track = v.style(ui.Style { bg: .Some(ink(s.colors.label).scale_alpha(0.12)), radius: 1.0 })
+    let count = 0u64
+    for item in group.posts { if item.parent == post.key { count += 1 } }
+    if timeline && group.root == post.key && group.total > 0 { count = group.total - 1 }
+    v.row("post-${post.key}", ui.Box { gap: 10.0 }) { mut v =>
+        v.col("face", ui.Box { w: .Fixed(32.0), align: .Center, gap: 6.0 }) { mut v =>
+            feed_face(s, post.author, mut v)
+            if linked { v.row("line", ui.Box { w: .Fixed(2.0), h: .Fill, style: track }) { mut _v => } }
+        }
+        v.col("copy", ui.Box { w: .Fixed(room), gap: 4.0 }) { mut v =>
+            feed_post_heading(s, post, room, mut v)
+            if !post.parent.is_empty() && !timeline {
+                for parent in group.posts {
+                    if parent.key != post.parent { continue }
+                    let name = if parent.author.kind == "user" { "you" } else { "@${parent.author.handle}" }
+                    truncated(mut v, "replying", "Replying to ${name}", 12.0, ui.FACE_REGULAR, room, s.colors.secondary)
+                    break
+                }
+            }
+            feed_post_body(s, post, timeline, room, mut v)
+            feed_post_buttons(s, post, count, mut v)
+        }
+    }
+}

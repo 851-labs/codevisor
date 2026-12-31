@@ -1,5 +1,6 @@
 import { readBotSources } from "./bot-quotes.mjs"
 import { fieldId, parameterText } from "./capability-fields.mjs"
+import { feedMutation } from "./feed-actions.mjs"
 import { pluginMutation } from "./plugin-launch.mjs"
 import { validId } from "./records.mjs"
 import { relativeMutation } from "./relative-menu.mjs"
@@ -35,7 +36,8 @@ export async function read(
   if (!response.ok || ((exact || setup) && response.status !== 200)) {
     await response.body?.cancel()
     const error = new Error("Worktree request failed")
-    if (setup || route === "updates/run") error.status = response.status
+    if (setup || route === "updates/run" || route.startsWith("feed/posts/"))
+      error.status = response.status
     throw error
   }
   return readJson(response, limit, exact)
@@ -92,7 +94,11 @@ export function worktreeWriter(record, live, stop, checkMachine) {
     let mutation
     const remove = method === "DELETE" && /^bots\/[a-z0-9_-]{1,128}$/i.test(path)
     const relative = scope === "relative"
-    if (relative) {
+    if (scope === "feed" || path.startsWith("feed/")) {
+      if (scope !== "feed" || live !== true || typeof validate !== "function")
+        throw new Error("Invalid Feed request")
+      mutation = feedMutation(method, path, body)
+    } else if (relative) {
       if (live !== true || typeof validate !== "function") throw new Error("Invalid agent request")
       mutation = relativeMutation(method, path, body)
     } else if (scope === "bot-delete" || remove) {
@@ -140,7 +146,7 @@ export function worktreeWriter(record, live, stop, checkMachine) {
       if (validate) {
         if (!prompt && !answer && !mutation) throw new Error("Invalid chat action")
         const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(7000)])
-        if (relative) await validate()
+        if (relative || scope === "feed") await validate()
         else if (remove) {
           const [navigation, bots] = await Promise.all([
             read(record.port, "navigation", undefined, signal),

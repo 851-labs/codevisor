@@ -1,0 +1,70 @@
+namespace codevisor
+
+struct DeviceReset {
+    available: bool = false
+    requested: bool = false
+    issue: str = ""
+}
+
+fn device_reset_page(s: State) -> bool {
+    let settings = s.settings
+    if !settings.reset.available || !settings.visible || settings.dismiss ||
+        !settings.server.connected || s.demonstration || !general_form(s) { return false }
+    s.navigation.connection == "interactive" || s.navigation.connection == "read-only"
+}
+
+fn device_reset_section(s: State, width: f32, mut v: ui.View<Msg>) {
+    v.col("device", ui.Box { gap: 10.0 }) { mut v =>
+        form_title(s.colors, "Data on This Mac", mut v)
+        let card = form_box(s.colors, mut v)
+        v.col("local", card) { mut v =>
+            form_note(s.colors, "Sign out of Blood and remove local preferences, drafts, attachment copies, plugin website data and custom sounds. Your server chats, projects and original files will stay intact.", width - 20.0, mut v)
+            v.row("actions", ui.Box { align: .Center }) { mut v =>
+                v.space()
+                destructive_button(s.colors, "reset", "Delete Blood Data…", 160.0, .ResetDevice, mut v)
+            }
+        }
+        if !s.settings.reset.issue.is_empty() {
+            v.col("issue", ui.Box {}) { mut v =>
+                form_note(s.colors, s.settings.reset.issue, width, mut v)
+                announce_change(mut v)
+            }
+        }
+    }
+}
+
+fn request_device_reset(mut s: State) {
+    if !device_reset_page(s) || s.settings.server.flow.writing { return }
+    s.settings.reset.requested = true
+}
+
+priv fn device_reset_issue(s: State, marked: bool) -> str {
+    if marked { return "Finish editing text before deleting Blood data." }
+    if s.call.phase != .Idle { return "End your voice call before deleting Blood data." }
+    if unsaved_sources(s, "") { return "Save or discard your file edits before deleting Blood data." }
+    if feed_has_drafts(s.feed) || unsaved_drafts(s) { return "Save or clear any unsaved drafts before deleting Blood data." }
+    let settings = s.settings
+    let flow = settings.server.flow
+    if !idle_reader(s) || profile_pending(s) || settings.prompt != .None || settings.close_main ||
+        s.draft_store.close is .Some || s.menu == .Conflict || settings.login.changing != 0 ||
+        settings.login.requested != 0 || flow.writing || flow.choosing || !flow.task.is_empty() {
+        return "Blood is finishing another operation. Try again when it’s done."
+    }
+    ""
+}
+
+fn take_device_reset(mut s: State, marked: bool) -> u64 {
+    if !std.mem.replace(mut s.settings.reset.requested, false) || !device_reset_page(s) { return 0 }
+    let issue = device_reset_issue(s, marked)
+    s.settings.reset.issue = issue.clone()
+    s.settings.revision += 1
+    if !issue.is_empty() { return 0 }
+    if s.settings.prefs.menu_bar { 2 } else { 1 }
+}
+
+fn confirm_device_reset(mut s: State, scene: ui.Scene<Msg>, mut form: ui.Scene<Msg>) -> bool needs { SettingsHost } {
+    let marked = active_preedit(s, scene) || !form.eph.preedit_text().is_empty()
+    let choice = take_device_reset(mut s, marked)
+    form.invalidate()
+    choice != 0 && SettingsHost.device_reset(choice) == 1
+}

@@ -1,11 +1,12 @@
 import { botLogReader } from "./bot-log-reader.mjs"
 import { botDirectory } from "./bots.mjs"
-import { voiceEnabled } from "./settings-developer.mjs"
+import { feedReader } from "./feed-reader.mjs"
+import { featureAvailability } from "./settings-developer.mjs"
 import { voiceChannel } from "./voice-channel.mjs"
 
 export async function botReader(
-  { info, checkedRead: get, mode, live },
-  { rooms, frame, view, actions, post, write }
+  { info, checkedRead: get, mode, live, storage },
+  { rooms, frame, view, actions, post, write, files }
 ) {
   const managed = mode === "interactive" && live && !frame
   const bots = botDirectory(
@@ -18,7 +19,17 @@ export async function botReader(
     rooms
   )
   const logs = !frame && botLogReader(info, bots, get)
+  const feed =
+    !frame && mode && feedReader({ get, storage, info, files, write: managed ? write : undefined })
+  const media = feed
+    ? {
+        lookup(token, thumbnail) {
+          return feed.media.lookup(token, thumbnail) ?? bots.media.lookup(token, thumbnail)
+        }
+      }
+    : bots.media
   function readBot(id) {
+    if (feed && id.startsWith("@feed:")) return feed.request(id)
     if (rooms && /^(?:info|media|links):bot:[a-z0-9_-]{1,128}:[a-z0-9_-]{1,128}$/i.test(id))
       return rooms.panel(id)
     if (logs && id.startsWith("@bot-log:")) return logs.poll(id)
@@ -35,7 +46,8 @@ export async function botReader(
   const calls = managed && process.platform === "darwin" && voiceChannel(bots, get, write)
   if (calls) {
     view.bot_calls = true
-    view.voice_enabled = await voiceEnabled(get).catch(() => false)
-  }
-  return { bots, readBot, calls }
+    Object.assign(view, await featureAvailability(get))
+  } else if (mode === "read-only" && !frame)
+    view.feed_enabled = (await featureAvailability(get)).feed_enabled
+  return { bots, readBot, calls, media }
 }

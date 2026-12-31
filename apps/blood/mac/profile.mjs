@@ -9,6 +9,7 @@ const draftProfile = "composer-drafts"
 const initialProfiles = new Map([
   [draftProfile, {}],
   ["plugin-consent", {}],
+  ["feed-position", {}],
   ["sidebar-selection", {}],
   ["sidebar-sync", {}],
   ["lan-preference", {}],
