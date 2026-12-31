@@ -115,6 +115,10 @@ priv fn Purge.finish(move purge: Purge) {
 priv fn release_all(move purges: Vec<Purge>) { std.Vec.drain_with(move purges, { move purge => Purge.finish(move purge) }) }
 
 priv fn delete(path: str) needs { TrashHost } {
+    if std.os.target() == .Windows {
+        if (try server.files.remove_if_there(path)) is .Err(problem) { std.sys.Stdio.eprintln("Couldn't delete trashed $path: ${problem.message}") }
+        return
+    }
     let launch = server.processes.Launch { program: "/bin/rm", args: ["-rf", "--", path.clone()] }
     if (try launch.output()) is .Ok(output) && output.status == .Code(0) { return }
     std.sys.Stdio.eprintln("Couldn't delete trashed $path")

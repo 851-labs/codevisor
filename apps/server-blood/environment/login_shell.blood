@@ -5,11 +5,11 @@ pub bundle ShellHost = { Account, server.files.Access, std.sys.Fs, std.sys.Proce
 priv const SHELL_LIMIT_NS: u64 = 5000000000
 
 pub fn login_environment(base: Environment, folder: str) -> Environment needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, ShellHost } {
+    if std.os.target() == .Windows { return windows_environment(base) }
     let home = base.filled("HOME") ?? account_home() ?? "/"
     let environment = base.clone()
     environment.set("HOME", home)
 
-    if std.os.target() == .Windows { return environment }
     let folders: Vec<str> = []
     add_new(mut folders, shell_folders(base, environment, folder))
     add_new(mut folders, search_folders(base.get("PATH") ?? ""))

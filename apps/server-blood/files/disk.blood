@@ -233,11 +233,14 @@ pub fn remove_if_there(path: str) needs { std.sys.Fs } fails { server.thrown.Thr
 }
 
 pub fn remove_empty_folder(path: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
-    let is_folder = match try std.sys.Fs.stat_os(std.path.OsPath.from_str(path)) {
-        .Ok(info) => info.kind == .Dir,
+    let directory = match try std.sys.Fs.stat_os(std.path.OsPath.from_str(path)) {
+        .Ok(info) => info.kind == .Dir || (std.os.target() == .Windows && info.kind == .Symlink && is_folder(path)),
         .Err(error) => fail server.thrown.Thrown.at(error.kind, "rmdir", path),
     }
-    if !is_folder { fail server.thrown.Thrown.at(.NotDir, "rmdir", path) }
+    if !directory {
+        let kind: std.sys.IoKind = if std.os.target() == .Windows { .NotFound } else { .NotDir }
+        fail server.thrown.Thrown.at(kind, "rmdir", path)
+    }
     try { std.sys.Fs.remove(path)? } catch {
         std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "rmdir", path)
     }

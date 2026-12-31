@@ -1,0 +1,20 @@
+namespace server.checkouts
+
+fn windows_size(root: str) -> Option<u64> needs { std.sys.Fs } {
+    let pending: Vec<str> = [root.clone()]
+    let total: u64 = 0
+    while !pending.is_empty() {
+        let .Ok(folder) = try pending.swap_remove(pending.len() - 1) else { return .None }
+        let .Ok(entries) = try server.files.entries_of(folder) else {
+            if folder == root { return .None }
+            continue
+        }
+        for entry in entries {
+            let path = server.files.join(folder, entry.name)
+            let .Ok(info) = try server.files.item_info(path) else { continue }
+            if info.kind == .Dir { pending.push(path) }
+            if info.kind == .File { total += info.len }
+        }
+    }
+    .Some(total)
+}
