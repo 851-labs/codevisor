@@ -88,13 +88,16 @@ uint64_t ui_gpu_render(UiGpu *g, const QuadInst *q, uint32_t qn, const TriInst *
                      .clip_count = cn,
                      .flags = flags,
                      .clear_rgba = g->background};
-    UiGlyphSource source = {g->text, shape, atlas, invalidate};
+    UiGlyphSource source = {.context = g->text, .shape = shape, .atlas = atlas, .invalidate = invalidate};
     ui_text_begin_frame(g->text);
     return ui_renderer_draw(g->renderer, &frame, &source);
 }
 UiText *ui_gpu_text(UiGpu *g) { return g->text; }
 bool ui_gpu_register_face(UiGpu *g, uint32_t face, const uint8_t *spec, uint64_t len, uint32_t weight) {
     return ui_text_register_face(g->text, face, spec, len, weight);
+}
+uint32_t ui_gpu_glass(UiGpu *g, UiGlassTurn *turns, uint32_t capacity) {
+    return ui_renderer_glass(g->renderer, turns, capacity);
 }
 uint64_t ui_gpu_pending_fence(UiGpu *g, uint64_t token) { return ui_renderer_pending(g->renderer, token); }
 uint64_t ui_gpu_read_pixels(UiGpu *g, uint8_t *dst, uint64_t cap) {
