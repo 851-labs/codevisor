@@ -338,6 +338,7 @@ async function openClient(
     stop.signal.throwIfAborted()
     return latest
   }
+  const fleet = machineReader(api, view, { files, home: repo, pictures: pictures.remote })
   async function open(id) {
     if (agents && id.startsWith("@subagent:")) return agents.poll(id)
     if (overview && inspectorRoute(id)) return overview.poll(id)
@@ -380,9 +381,11 @@ async function openClient(
     const botReply = readBot(id)
     if (botReply) return botReply
     if (/^info:tree:\d{1,4}$/.test(id)) return readDetails(id, inspector, after, checkedRead)
-    if (sidebar && id === "@sidebar:alerts") return sidebar.poll(bots.alerts)
-    if (sidebar && (id === "@sidebar" || id === "@sidebar:bots"))
-      return sidebar.poll(id === "@sidebar:bots" ? bots.watch : undefined)
+    if (sidebar && ["@sidebar", "@sidebar:alerts", "@sidebar:bots"].includes(id)) {
+      const watch = { "@sidebar:alerts": bots.alerts, "@sidebar:bots": bots.watch }
+      const reply = sidebar.poll(watch[id])
+      return fleet ? fleet.sidebar(reply) : reply
+    }
     if (id.startsWith("@skills:") && delivery) return delivery.discoverSkills(id)
     if (id.startsWith("@opening-skills:") && delivery) return models.open(id)
     if (idle && id.startsWith("@idle:")) return idle(id)
@@ -444,7 +447,7 @@ async function openClient(
   }
   return {
     profiles: storage,
-    fleet: machineReader(api, view, { files, home: repo, pictures: pictures.remote }),
+    fleet,
     snapshot: { ...view, workspaces: archiveRows },
     memory,
     defaults: models.change,

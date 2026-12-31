@@ -85,7 +85,12 @@ priv fn add_project_row(mut groups: Vec<SidebarProject>, w: Workspace, i: u64) {
 }
 
 fn sidebar_order(s: State) -> Vec<u64> {
-    let order = workspace_order(s.navigation)
+    let order = Vec.new<u64>()
+    for i in workspace_order(s.navigation) {
+        let row = s.navigation.workspaces[i]
+        if !row.relay.is_empty() && row.relay_missing && s.workspace != .Some(i) && !retained_machine_draft(s, row.id) { continue }
+        order.push(i)
+    }
     if sidebar_grouping(s) == .Machine && s.navigation.machine_targets { return machine_order(s, order) }
     if sidebar_grouping(s) != .Project { return move order }
     let result = Vec.new<u64>()

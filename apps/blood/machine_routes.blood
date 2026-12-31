@@ -30,7 +30,7 @@ fn accept_machine_page(s: State, page: MachinePage) -> bool {
         if !unique_machine_row(mut seen, row.id) || !unique_machine_row(mut seen, home.id) { return false }
         for tab in row.tabs {
             if tab.kind != "chat" || !unique_machine_row(mut seen, tab.id) { return false }
-            if old is .None && occupied_tab(s.navigation, tab.id) { return false }
+            if !known_machine_tab(s, old, tab.id) { return false }
         }
     }
     true

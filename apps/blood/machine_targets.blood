@@ -210,11 +210,7 @@ fn finish_machines(mut s: State, mut cmds: ui.Cmds<Msg>) -> bool {
     } else if s.machines.status == .Joining && current && reply.ok && reply.machine_page is .Some(page) &&
             reply.project_page is .Some(projects) && projects.selected.is_empty() &&
             !preparing_files(s, .None) && accept_machine_page(s, page) {
-        for workspace in page.workspaces {
-            if active_workspace_index(s.navigation, workspace.id) is .Some { continue }
-            let row = machine_workspace(workspace, page.key, page.name, page.upload_limit)
-            s.navigation.workspaces.push(move row)
-        }
+        install_machine_rows(mut s, page)
         dismiss_menu(mut s, mut cmds)
         select_machine(mut s, page, projects)
         cmds.after(std.time.millis(0), .Poll)

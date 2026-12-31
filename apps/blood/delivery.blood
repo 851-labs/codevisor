@@ -40,6 +40,7 @@ fn Reply.send_ticket(page: Reply) -> str {
 }
 
 fn can_submit(s: State, i: u64) -> bool {
+    if missing_machine_chat(s) { return false }
     if s.plan_job is .Some || s.config_job is .Some || s.goal_job is .Some || s.turn_job is .Some || s.queue_job is .Some || browsing(s) || busy_start(s) || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || !editable(s, .Some(i), .None) { return false }
     let .Some(page) = s.reader.reply else { return false }
     if s.flight is .Some(f) && (!f.series || !bot_messages(s) || f.index != i || page.bot_slots.is_empty()) { return false }

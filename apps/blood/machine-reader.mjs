@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util"
 import { machineKeys } from "./machine-keys.mjs"
 import { validId } from "./records.mjs"
 import { remoteChats } from "./remote-chats.mjs"
+import { fleetSidebar } from "./remote-navigation.mjs"
 import { machineRoster } from "./settings-machines.mjs"
 
 const failure = () => new Error("The machine list changed.")
@@ -131,11 +132,14 @@ export function machineReader(
     let room = [...rooms.values()].find((r) => r.target.pin === trusted.pin)
     if (room) {
       if (!isDeepStrictEqual(room.target, trusted)) throw failure()
-      await room.client.check()
+      const change = await room.client.prepare(true)
+      compatible(rooms, room.key, change.visible, view.workspaces)
+      change.apply()
+      room.name = choice.summary.name
     } else {
       const context = { info, storage, cloud, connect, signal, verifyLocal, keys, assets }
       const client = await remoteChats(context, trusted)
-      room = { key: randomUUID(), target: trusted, client }
+      room = { key: randomUUID(), name: choice.summary.name, target: trusted, client }
       try {
         compatible(rooms, room.key, client.snapshot().workspaces, view.workspaces)
         rooms.set(room.key, room)
@@ -179,5 +183,10 @@ export function machineReader(
     { once: true }
   )
 
-  return { open, resolve: (key) => rooms.get(key)?.client }
+  const sidebar = fleetSidebar(
+    rooms,
+    (key, rows) => compatible(rooms, key, rows, view.workspaces),
+    signal
+  )
+  return { open, sidebar, resolve: (key) => rooms.get(key)?.client }
 }

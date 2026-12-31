@@ -292,3 +292,107 @@ test "machine picker cannot change the destination while a file chooser is open"
     page.upload_limit = 33554433
     assert !accept_machine_page(app.state, page)
 }
+
+priv fn machine_update() -> Reply {
+    let result = machine_join()
+    result.route = "@sidebar"
+    result.project_page = .None
+    result.unchanged = true
+    move result
+}
+
+test "machine picker accepts remote tab arrivals even when the local sidebar is unchanged" {
+    let app = joined_app()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let reply = machine_update()
+    let .Some(page) = std.mem.replace(mut reply.machine_page, .None) else { assert false; return }
+    page.workspaces[0].name = "Sketchbook"
+    page.workspaces[0].tabs[0].title = "Garden notes"
+    page.workspaces[0].tabs[0].mark = "working"
+    page.workspaces[0].tabs.push(Tab { id: "peer-two", title: "Details" })
+    page.workspaces.push(Workspace { id: "new-row", name: "Another", project: "Lake", home: .Some(Tab { id: "new-chat", title: "Another chat" }) })
+    reply.machine_page = .Some(move page)
+    app.state.pulse.pending = true
+    assert replies.try_send(move reply) is .Ok
+    assert sidebar_tick(mut app.state, requests, replies, 1000)
+    assert app.state.navigation.workspaces.len() == 3
+    assert app.state.navigation.workspaces[0].name == "Workspace"
+    assert app.state.navigation.workspaces[1].name == "Sketchbook"
+    assert app.state.navigation.workspaces[1].tabs[0].title == "Garden notes"
+    assert app.state.navigation.workspaces[1].tabs[0].mark == "working"
+    assert app.state.navigation.workspaces[1].tabs[1].id == "peer-two"
+    assert app.state.navigation.workspaces[2].relay == OFFICE_ROOM
+    assert run_nav(app.state).launch == OFFICE_START && app.state.draft.value() == "Keep this"
+}
+
+test "machine picker keeps a withdrawn workspace accessible while it owns a local draft" {
+    let app = joined_app()
+    let reply = machine_update()
+    let .Some(page) = std.mem.replace(mut reply.machine_page, .None) else { assert false; return }
+    page.workspaces.clear()
+    reply.machine_page = .Some(move page)
+    let draft = ChatDraft { route: "conversation", workspace: "peer" }
+    draft.field.insert("keep these notes")
+    app.state.drafts.push(move draft)
+    assert refresh_machine_page(mut app.state, reply)
+    assert app.state.navigation.workspaces[1].relay_missing
+    assert sidebar_order(app.state).len() == 2
+    app.state.workspace = .Some(1)
+    app.state.active_draft = .Some(0)
+    assert missing_machine_chat(app.state) && !can_submit(app.state, 0)
+    assert composer_warning(app.state).contains("no longer available")
+    assert app.state.drafts[0].field.value() == "keep these notes"
+    app.state.workspace = .None
+    app.state.active_draft = .None
+    app.state.drafts.clear()
+    assert sidebar_order(app.state).len() == 1
+    let fresh = machine_update()
+    assert refresh_machine_page(mut app.state, fresh)
+    assert !app.state.navigation.workspaces[1].relay_missing
+    assert sidebar_order(app.state).len() == 2
+}
+
+test "machine picker preserves removed tab indices and rejects remote additions that collide locally" {
+    let app = joined_app()
+    let reply = machine_update()
+    let .Some(page) = std.mem.replace(mut reply.machine_page, .None) else { assert false; return }
+    page.workspaces[0].tabs = [Tab { id: "local-chat", title: "Conflicting" }]
+    assert !accept_machine_page(app.state, page)
+    page.workspaces[0].tabs.clear()
+    reply.machine_page = .Some(move page)
+    app.state.workspace = .Some(1)
+    app.state.tab = .Some(0)
+    assert refresh_machine_page(mut app.state, reply)
+    assert missing_machine_chat(app.state)
+    assert app.state.navigation.workspaces[1].tabs[0].id == "details"
+    let fresh = machine_update()
+    assert refresh_machine_page(mut app.state, fresh)
+    assert !missing_machine_chat(app.state)
+    assert app.state.navigation.workspaces[1].tabs.len() == 1
+}
+
+test "machine picker ignores background pages from a different room or a stale local cursor" {
+    let app = joined_app()
+    let reply = machine_update()
+    let .Some(page) = std.mem.replace(mut reply.machine_page, .None) else { assert false; return }
+    page.key = OFFICE_CHOICE.clone()
+    page.workspaces.clear()
+    reply.machine_page = .Some(move page)
+    assert !refresh_machine_page(mut app.state, reply)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let stale = machine_update()
+    let .Some(old) = std.mem.replace(mut stale.machine_page, .None) else { assert false; return }
+    old.workspaces.clear()
+    stale.machine_page = .Some(move old)
+    app.state.pulse.through = 1
+    app.state.pulse.pending = true
+    assert replies.try_send(move stale) is .Ok
+    let _ = sidebar_tick(mut app.state, requests, replies, 1000)
+    assert !app.state.navigation.workspaces[1].relay_missing
+}

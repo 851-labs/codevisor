@@ -1,0 +1,98 @@
+namespace codevisor
+
+fn missing_machine_chat(s: State) -> bool {
+    let .Some(i) = s.workspace else { return false }
+    if s.bots || i >= s.navigation.workspaces.len() || s.navigation.workspaces[i].relay.is_empty() { return false }
+    let row = s.navigation.workspaces[i]
+    if row.relay_missing { return true }
+    s.tab is .Some(j) && j < row.tabs.len() && row.tabs[j].relay_missing
+}
+
+fn retained_machine_draft(s: State, id: str) -> bool {
+    for draft in s.drafts {
+        if draft.workspace == id && (draft.field.doc.len() > 0 || !draft.field.files.is_empty() ||
+           draft.delivery is .Some || !draft.queued.is_empty() || draft.editing is .Some) { return true }
+    }
+    false
+}
+
+priv fn has_machine_tab(row: Workspace, id: str) -> bool {
+    if row.home is .Some(home) && home.id == id { return true }
+    for tab in row.tabs { if tab.id == id { return true } }
+    for closed in row.closed { if closed.tab.id == id { return true } }
+    false
+}
+
+fn known_machine_tab(s: State, index: Option<u64>, id: str) -> bool {
+    if index is .Some(i) && has_machine_tab(s.navigation.workspaces[i], id) { return true }
+    !occupied_tab(s.navigation, id)
+}
+
+priv fn update_machine_tab(mut tab: Tab, fresh: Workspace) {
+    if tab.kind != "chat" { return }
+    for next in fresh.tabs {
+        if next.id != tab.id { continue }
+        tab.relay_missing = false
+        tab.mark = next.mark.clone()
+        tab.title = next.title.clone()
+        tab.harness = next.harness.clone()
+        return
+    }
+    tab.relay_missing = true
+    tab.mark = ""
+}
+
+priv fn merge_machine_row(mut row: Workspace, fresh: Workspace) {
+    row.relay_missing = false
+    row.remote_name = fresh.remote_name.clone()
+    row.upload_limit = fresh.upload_limit
+    row.name = fresh.name.clone()
+    row.project = fresh.project.clone()
+    row.project_title = fresh.project_title.clone()
+    row.mark = fresh.mark.clone()
+    row.status = fresh.status.clone()
+    row.working_since_ms = fresh.working_since_ms
+    row.home = fresh.home.clone()
+    for i in 0..row.tabs.len() { update_machine_tab(mut row.tabs[i], fresh) }
+    for i in 0..row.closed.len() { update_machine_tab(mut row.closed[i].tab, fresh) }
+    for tab in fresh.tabs {
+        if !has_machine_tab(row, tab.id) { row.tabs.push(tab.clone()) }
+    }
+}
+
+fn install_machine_rows(mut s: State, page: MachinePage) {
+    let present = std.BTreeMap.new<str, bool>()
+    for workspace in page.workspaces {
+        present.insert(workspace.id.clone(), true)
+        let row = machine_workspace(workspace, page.key, page.name, page.upload_limit)
+        if active_workspace_index(s.navigation, workspace.id) is .Some(i) {
+            merge_machine_row(mut s.navigation.workspaces[i], row)
+            refresh_arriving_chats(mut s, workspace.id)
+        } else {
+            s.navigation.workspaces.push(move row)
+        }
+    }
+    for i in 0..s.navigation.workspaces.len() {
+        let row = s.navigation.workspaces[i]
+        if row.relay != page.key || present.contains(row.id) { continue }
+        s.navigation.workspaces[i].relay_missing = true
+        s.navigation.workspaces[i].mark = ""
+        s.navigation.workspaces[i].status = ""
+        s.navigation.workspaces[i].working_since_ms = 0
+    }
+}
+
+fn refresh_machine_page(mut s: State, reply: Reply) -> bool {
+    if !s.navigation.machine_targets || s.navigation.connection != "interactive" || s.demonstration { return false }
+    let .Some(page) = reply.machine_page else { return false }
+    if s.machines.key != page.key {
+        let connected = for row in s.navigation.workspaces {
+            if row.relay == page.key { break true }
+        } else { false }
+        if !connected { return false }
+    }
+    if !accept_machine_page(s, page) { return false }
+    install_machine_rows(mut s, page)
+    if s.menu == .Commands { refresh_commands(mut s) }
+    true
+}

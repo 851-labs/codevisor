@@ -10,6 +10,7 @@ import { modelScope } from "./model-scope.mjs"
 import { machineProjectGroups } from "./project-choices.mjs"
 import { validId } from "./records.mjs"
 import { remoteCheckouts } from "./remote-checkout.mjs"
+import { machineRegistry } from "./remote-navigation.mjs"
 import { remoteUploadLimit } from "./remote-routes.mjs"
 import { remoteTransport } from "./remote-transport.mjs"
 import { steeringCatalog } from "./steering.mjs"
@@ -46,26 +47,6 @@ function workspaceReader(scope) {
   }
 }
 
-function catalog(view) {
-  const listed = new Set(view.workspaces.map((w) => w.id))
-  let active
-  return {
-    listed,
-    order: (fresh) => fresh.workspaces,
-    add(row) {
-      requireOwner(!listed.has(row.id))
-      view.workspaces.unshift(row)
-      listed.add(row.id)
-    },
-    bind(_, launcher) {
-      active = launcher
-    },
-    get ticket() {
-      return active.ticket
-    }
-  }
-}
-
 async function room(transport, target, storage, assets) {
   const { write, read, checkedChat, requireLive } = transport
   const scope = remoteCheckouts(transport.info, target)
@@ -99,7 +80,16 @@ async function room(transport, target, storage, assets) {
     projects: { settings },
     defaults
   })
-  const registry = catalog(view)
+  const registry = machineRegistry({
+    transport,
+    info,
+    view,
+    navigation,
+    project,
+    routes,
+    folders,
+    settings
+  })
   async function inspect(expected) {
     const listing = await get("navigation")
     verifyTab(expected, project(info, listing).routes.get(expected.id))
@@ -200,6 +190,7 @@ async function room(transport, target, storage, assets) {
   await transport.checkMachine()
   return {
     routes,
+    prepare: registry.prepare,
     snapshot: () => ({ ...view, launch: registry.ticket }),
     open: run(drafts.conversations(open)),
     callbacks: {

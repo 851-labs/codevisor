@@ -11,6 +11,7 @@ namespace codevisor
 @derive(std.Json) struct Tab {
     id: str
     title: str
+    relay_missing: bool = false
     link_token: str = ""
     media_tile: bool = false
     media_full: bool = false
@@ -39,6 +40,7 @@ namespace codevisor
     return_to: str = ""
 }
 @derive(std.Json) struct Workspace {
+    relay_missing: bool = false
     relay: str = ""
     upload_limit: u64 = 0
     remote_name: str = ""

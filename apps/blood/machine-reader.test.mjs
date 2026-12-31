@@ -1,114 +1,11 @@
 import assert from "node:assert/strict"
-import { createInterface } from "node:readline"
-import { PassThrough } from "node:stream"
 import { test } from "node:test"
 import { setImmediate } from "node:timers/promises"
 
 import { composerDrafts } from "./composer-drafts.mjs"
-import { relayLibraries } from "./mac/relay-fixture.mjs"
+import { mac, choice, fixture, prepared, activeOffice } from "./machine-reader-fixture.mjs"
 import { machineReader } from "./machine-reader.mjs"
-import { readerSession } from "./reader-session.mjs"
-import { serveReader } from "./reader.mjs"
-import { remoteFixture } from "./remote-chat-fixture.mjs"
 import { remoteCheckouts } from "./remote-checkout.mjs"
-
-const lib = await relayLibraries()
-const mac = { skip: process.platform === "win32", timeout: 60000 }
-const choice = { harness: "codex", model: "large", project: "project" }
-
-async function fixture(t, overrides = {}) {
-  const f = await remoteFixture(lib, { git: true, echo: true })
-  const { context, account, pair } = f
-  t.after(() => pair.controller.abort())
-  const machines = account.machines.map((m, i) => ({
-    id: m.serverId,
-    name: m.name,
-    online: m.online,
-    isCurrent: i === 0
-  }))
-  const api = {
-    ...context,
-    mode: "interactive",
-    live: true,
-    async checkedRead(path) {
-      assert.equal(path, "machines")
-      return { machines: structuredClone(machines) }
-    },
-    async checkMachine() {
-      return context.info
-    },
-    ...overrides
-  }
-  const snapshot = { connection: "interactive", workspaces: [] }
-  const fleet = machineReader(api, snapshot)
-  const local = []
-  const options = { profiles: () => () => ({}), palette: { files: [] }, interactive: true }
-  const client = {
-    fleet,
-    snapshot,
-    async open(route) {
-      local.push(route)
-      return { route, ok: true }
-    },
-    async submit() {
-      local.push("send")
-    }
-  }
-  const session = readerSession(client, options)
-  const incoming = new PassThrough()
-  const outgoing = new PassThrough()
-  const stream = createInterface({ input: outgoing })
-  const lines = stream[Symbol.asyncIterator]()
-  const reading = serveReader("{}", session.open, session.callbacks, incoming, outgoing)
-  t.after(async () => {
-    incoming.end()
-    await reading
-    stream.close()
-    outgoing.destroy()
-  })
-  async function next(line) {
-    if (line) incoming.write(line + "\n")
-    const { value, done } = await lines.next()
-    assert.equal(done, false)
-    assert.ok(Buffer.byteLength(value) < 1048576)
-    return JSON.parse(value)
-  }
-  await next()
-  async function list() {
-    const reply = await next("@machines")
-    assert.equal(reply.ok, true)
-    assert.equal(reply.machine_choices.length, 1)
-    return reply.machine_choices[0]
-  }
-  async function join() {
-    const row = await list()
-    const route = "@join:" + row.key
-    const reply = await next(route)
-    assert.equal(reply.route, route)
-    assert.equal(reply.ok, true)
-    return reply
-  }
-  return { ...f, next, join, list, machines, fleet, api, local, snapshot }
-}
-
-async function prepared(next, key) {
-  const relay = (line) => next("@peer:" + key + ":" + line)
-  await relay("@models-refresh")
-  for (const route of ["@models", "@parameters:" + JSON.stringify(choice)]) {
-    for (let i = 0; i < 100; i++) {
-      const reply = await relay(route)
-      assert.equal(reply.route, route)
-      assert.equal(reply.ok, true)
-      if (!reply.waiting) {
-        assert.equal(reply.catalog[0].id, "codex")
-        break
-      }
-      await setImmediate()
-      assert.ok(i < 99)
-    }
-  }
-  return relay
-}
 
 test(
   "the reader keeps a remote launch, tab switch, reopen and follow-up on the selected machine",
@@ -385,5 +282,102 @@ test(
       }).load(route),
       undefined
     )
+  }
+)
+
+test(
+  "rejoining updates titles and project choices without replacing a pending delivery route",
+  mac,
+  async (t) => {
+    const { join, room, id, nav, original, relay } = await activeOffice(t)
+    const chat = await relay(id)
+    nav.workspaces[0].name = "Drawing board"
+    nav.sessions[0].title = "Today’s drawings"
+    nav.projects[0].name = "New studio"
+    nav.eventCursor++
+    const reply = await join()
+    const row = reply.machine_page.workspaces[0]
+    assert.equal(row.name, "Drawing board")
+    assert.equal(row.home.title, "Today’s drawings")
+    assert.equal(reply.project_page.projects[0].name, "New studio")
+    assert.equal(room.routes.get(id), original)
+    const follow = {
+      session: id,
+      ticket: chat.ticket,
+      text: "One more drawing.",
+      files: [],
+      retry: false
+    }
+    assert.equal((await relay("@send:" + JSON.stringify(follow))).delivery, "accepted")
+  }
+)
+
+test(
+  "the remote sidebar surfaces external tab arrivals even if the local cursor did not change",
+  mac,
+  async (t) => {
+    const { fleet, room, key, nav, id, original } = await activeOffice(t)
+    const other = "another-drawing"
+    nav.sessions.push({ ...nav.sessions[0], id: other, title: "A second opinion" })
+    nav.panes.push({ ...nav.panes[0], id: "other-pane", resourceId: other })
+    nav.eventCursor++
+    const local = { route: "@sidebar", ok: true, through: 71, unchanged: true }
+    assert.equal(fleet.sidebar(local), local)
+    const deadline = AbortSignal.timeout(9000)
+    let update
+    do {
+      await setImmediate(undefined, { signal: deadline })
+      update = fleet.sidebar(local)
+    } while (!update.machine_page)
+    assert.equal(update.unchanged, true)
+    assert.equal(update.machine_page.key, key)
+    assert.equal(update.machine_page.workspaces[0].tabs[0].id, other)
+    assert.equal(room.routes.get(id), original)
+    assert.equal(room.routes.get(other).workspaceId, original.workspaceId)
+    assert.equal(fleet.sidebar(local), local)
+  }
+)
+
+test(
+  "remote withdrawals retire reads and restore the exact chat only after revalidation",
+  mac,
+  async (t) => {
+    const { join, nav, id, room, original } = await activeOffice(t)
+    nav.workspaces[0].isArchived = true
+    nav.eventCursor++
+    assert.deepEqual((await join()).machine_page.workspaces, [])
+    assert.equal(room.routes.has(id), false)
+    await assert.rejects(room.open(id))
+    nav.workspaces[0].isArchived = false
+    nav.eventCursor++
+    await join()
+    assert.equal(room.routes.get(id), original)
+    nav.sessions[0].createdAt = "2026-06-12T08:00:00Z"
+    nav.eventCursor++
+    await assert.rejects(room.prepare(true))
+    await assert.rejects(room.open(id))
+  }
+)
+
+test(
+  "late, partial, duplicate and regressed navigation cannot replace a verified roster",
+  mac,
+  async (t) => {
+    const { nav, room, original, id } = await activeOffice(t)
+    const older = await room.prepare(false)
+    nav.eventCursor++
+    nav.workspaces[0].name = "Later"
+    const newer = await room.prepare(true)
+    newer.apply()
+    assert.throws(older.apply)
+    nav.eventCursor -= 2
+    await assert.rejects(room.prepare(false))
+    nav.eventCursor += 3
+    nav.sessions.push({ ...nav.sessions[0] })
+    await assert.rejects(room.prepare(false))
+    delete nav.sessions
+    await assert.rejects(room.prepare(false))
+    assert.equal(room.routes.get(id), original)
+    assert.equal(room.snapshot().workspaces[0].name, "Later")
   }
 )

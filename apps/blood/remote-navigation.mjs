@@ -1,0 +1,167 @@
+import { isDeepStrictEqual } from "node:util"
+
+import { launchProjects } from "./launch-project.mjs"
+import { machineProjectGroups } from "./project-choices.mjs"
+import { sidebarPacket } from "./project-packets.mjs"
+import { completeListing } from "./sidebar-arrivals.mjs"
+
+function requireCurrent(value) {
+  if (!value) throw new Error("Remote navigation changed.")
+}
+
+function cursor(listing) {
+  const at = listing.eventCursor
+  requireCurrent(Number.isSafeInteger(at) && at >= 0 && completeListing(listing))
+  return at
+}
+
+function unique(list) {
+  const seen = new Set()
+  for (const row of list) {
+    requireCurrent(typeof row?.id === "string" && !seen.has(row.id))
+    seen.add(row.id)
+  }
+}
+
+export function machineRegistry({
+  transport,
+  info,
+  view,
+  navigation,
+  project,
+  routes,
+  folders,
+  settings
+}) {
+  const listed = new Set(view.workspaces.map((w) => w.id))
+  const known = new Map(routes)
+  let through = cursor(navigation)
+  let revision = 0
+  let active
+
+  async function prepare(select) {
+    const previous = revision
+    await transport.ready()
+    const listing = await transport.get("navigation")
+    const at = cursor(listing)
+    requireCurrent(at >= through)
+    for (const group of ["workspaces", "projects", "sessions", "panes", "checkouts"])
+      unique(listing[group])
+    const fresh = project(info, listing)
+    const members = new Map()
+    for (const [key, route] of fresh.routes) {
+      const saved = known.get(key)
+      requireCurrent(!saved || isDeepStrictEqual(saved, route))
+      members.set(key, saved ?? route)
+    }
+    const visible = fresh.workspaces
+    const changed = !isDeepStrictEqual(view.workspaces, visible)
+    let projects, next
+    if (select) {
+      projects = machineProjectGroups(info.id, listing).map((group) => group.choice)
+      next = launchProjects(projects, info.id, listing)
+    }
+    await transport.checkMachine()
+    function apply() {
+      transport.requireLive()
+      requireCurrent(previous === revision)
+      revision++
+      through = at
+      routes.clear()
+      listed.clear()
+      for (const [key, route] of members) {
+        routes.set(key, route)
+        known.set(key, route)
+      }
+      for (const row of visible) listed.add(row.id)
+      view.workspaces = visible
+      if (select) {
+        folders.clear()
+        for (const [key, folder] of next) folders.set(key, folder)
+        view.projects = projects
+        settings.extend(listing, projects)
+        settings.refresh()
+      }
+    }
+    return { visible, changed, apply }
+  }
+  return {
+    prepare,
+    listed,
+    order: (fresh) => fresh.workspaces,
+    add(row, listing) {
+      const route = routes.get(row.home.id)
+      requireCurrent(route && !listed.has(row.id) && !known.has(route.id))
+      through = Math.max(through, cursor(listing))
+      revision++
+      known.set(route.id, route)
+      view.workspaces.unshift(row)
+      listed.add(row.id)
+    },
+    bind(_, launcher) {
+      active = launcher
+    },
+    get ticket() {
+      return active.ticket
+    }
+  }
+}
+
+export function fleetSidebar(rooms, compatible, signal, clock = () => performance.now()) {
+  let next = 0
+  let pending
+  let ready
+  let due = 0
+
+  function observe() {
+    if (!rooms.size || pending || ready || clock() < due || signal.aborted) return
+    const room = [...rooms.values()][next++ % rooms.size]
+    due = clock() + 5000
+    pending = room.client
+      .prepare(false)
+      .then(
+        (change) => {
+          if (change.changed) ready = { room, change }
+        },
+        () => {}
+      )
+      .finally(() => {
+        pending = undefined
+      })
+  }
+
+  function update(reply) {
+    if (signal.aborted || !ready || !reply.ok || reply.waiting) return reply
+    const { room, change } = ready
+    try {
+      if (rooms.get(room.key) !== room) throw new Error("Remote connection closed.")
+      compatible(room.key, change.visible)
+      const { symbol, upload_limit, launch } = room.client.snapshot()
+      const page = {
+        key: room.key,
+        name: room.name,
+        symbol,
+        upload_limit,
+        launch,
+        workspaces: change.visible
+      }
+      const merged = { ...reply, machine_page: page }
+      if (Buffer.byteLength(JSON.stringify(sidebarPacket(merged))) + 1 >= 1024 * 1024) {
+        if (Buffer.byteLength(JSON.stringify(page)) < 990000) return reply
+        ready = undefined
+        return reply
+      }
+      change.apply()
+      ready = undefined
+      return merged
+    } catch {
+      ready = undefined
+      return reply
+    }
+  }
+  return (reply) => {
+    const result = update(reply)
+    observe()
+    return result
+  }
+}
