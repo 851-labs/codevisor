@@ -29,6 +29,7 @@ export interface LocalPostgres {
 
 export const LOCAL_POSTGRES_USER = "postgres"
 
+const killedServersLeaveMemory = process.platform === "darwin"
 const readyMessage = "database system is ready to accept connections"
 const stopGraceMs = 5_000
 const leftoverPollMs = 100
@@ -36,7 +37,7 @@ const leftoverPolls = 50
 const disposableSettings = ["fsync=off", "synchronous_commit=off", "full_page_writes=off"]
 
 export async function startLocalPostgres(options: LocalPostgresOptions): Promise<LocalPostgres> {
-  await freeKilledPostgresMemory()
+  if (killedServersLeaveMemory) await freeKilledPostgresMemory()
   await initializeCluster(options.binaries, options.dataDirectory)
   await stopLeftoverServer(options.dataDirectory)
   const log = await openLog(options.logFile)
@@ -44,7 +45,7 @@ export async function startLocalPostgres(options: LocalPostgresOptions): Promise
     stdio: ["ignore", "ignore", "pipe"]
   })
   await serverReady(server, log)
-  await rememberPostgresMemory(options.dataDirectory)
+  if (killedServersLeaveMemory) await rememberPostgresMemory(options.dataDirectory)
   return {
     port: options.port,
     process: server,
