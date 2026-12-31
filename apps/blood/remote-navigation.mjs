@@ -25,6 +25,7 @@ function unique(list) {
 }
 
 export function machineRegistry({
+  rename,
   sides,
   terminal,
   tree,
@@ -64,6 +65,7 @@ export function machineRegistry({
     for (const row of visible) tree.assign(row, fresh.routes, listing)
     const install = terminal.stage(visible, listing, fresh.routes)
     const applySides = sides.stage(visible, listing)
+    const applyNames = rename?.stage(visible, listing)
     const changed = !isDeepStrictEqual(view.workspaces, visible)
     let projects, next
     if (select) {
@@ -87,6 +89,7 @@ export function machineRegistry({
       for (const row of visible) listed.add(row.id)
       install()
       applySides()
+      applyNames?.()
       view.workspaces = visible
       if (select) {
         folders.clear()
@@ -127,6 +130,7 @@ export function machineRegistry({
       tree.assign(row, routes, listing)
       terminal.stage([row], listing, routes, true)()
       sides.register(row, listing)
+      rename?.register(row, listing)
       view.workspaces.unshift(row)
       listed.add(row.id)
     },

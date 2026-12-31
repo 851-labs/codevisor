@@ -64,6 +64,7 @@ priv fn update_machine_tab(mut tab: Tab, fresh: Workspace) {
 
 priv fn merge_machine_row(mut row: Workspace, fresh: Workspace) {
     row.relay_missing = false
+    row.rename = fresh.rename
     row.remote_name = fresh.remote_name.clone()
     row.upload_limit = fresh.upload_limit
     row.new_terminal = fresh.new_terminal
@@ -101,6 +102,7 @@ fn install_machine_rows(mut s: State, page: MachinePage) {
         let row = s.navigation.workspaces[i]
         if row.relay != page.key || present.contains(row.id) { continue }
         s.navigation.workspaces[i].relay_missing = true
+        s.navigation.workspaces[i].rename = false
         s.navigation.workspaces[i].mark = ""
         s.navigation.workspaces[i].status = ""
         s.navigation.workspaces[i].working_since_ms = 0

@@ -94,7 +94,7 @@ fn workspace_options(s: State, target: SidebarTarget) -> Vec<SidebarOption> {
         pin.enabled = s.pin is .None
         choices.push(move pin)
     }
-    if s.navigation.workspaces[i].rename && s.opening is .None {
+    if rename_available(s, s.navigation.workspaces[i]) && s.opening is .None {
         let rename = row_option(.RenameWorkspace)
         rename.divider = !buttons.pin && !choices.is_empty()
         choices.push(move rename)

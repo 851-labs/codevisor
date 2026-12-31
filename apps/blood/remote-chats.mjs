@@ -17,11 +17,14 @@ import { machineRegistry } from "./remote-navigation.mjs"
 import { remoteUploadLimit } from "./remote-routes.mjs"
 import { remoteTransport } from "./remote-transport.mjs"
 import { remoteTree, treeInfo, treeRead } from "./remote-tree.mjs"
+import { workspaceRename } from "./rename-workspace.mjs"
 import { sideTargets } from "./side-targets.mjs"
 import { steeringCatalog } from "./steering.mjs"
 import { subagentViews } from "./subagent-views.mjs"
 import { terminalScreens } from "./terminal-screens.mjs"
 import { TurnProgress } from "./turn-progress.mjs"
+import { workspaceLinks, workspaceLinkRoute } from "./workspace-links.mjs"
+import { workspaceMediaRoute } from "./workspace-media.mjs"
 import { projectNavigation, verifyTab } from "./workspaces.mjs"
 import { worktreeModels } from "./worktree-models.mjs"
 
@@ -123,7 +126,34 @@ async function room(transport, target, storage, assets) {
       checkInput: transport.checkMachine
     }
   )
+  const rename = transport.sandbox
+    ? undefined
+    : workspaceRename({
+        info,
+        navigation,
+        view,
+        get,
+        verify(id, listing) {
+          const row = view.workspaces.find((item) => item.id === id)
+          const main = row?.home?.id
+          const previous = routes.get(main)
+          if (!row?.rename || !previous || previous.workspaceId !== id) return false
+          const fresh = project(info, listing)
+          verifyTab(previous, fresh.routes.get(main))
+          return fresh.workspaces.some((item) => item.id === id && item.home?.id === main)
+        },
+        writeName(id, name, verify) {
+          return write(
+            "PATCH",
+            "workspaces/" + id,
+            { name, hasCustomName: true },
+            verify,
+            "workspace-name"
+          )
+        }
+      })
   const registry = machineRegistry({
+    rename,
     sides,
     terminal,
     tree,
@@ -142,6 +172,14 @@ async function room(transport, target, storage, assets) {
     return get("sessions/" + expected.id)
   }
   const drafts = draftService(storage, info, routes, undefined, assets?.home ? assets : undefined)
+  const gallery = {
+    info,
+    navigation,
+    routes,
+    projectNavigation: project,
+    inspector: { owner: (root, scopeRoutes) => tree.owner(root, scopeRoutes, undefined, false) }
+  }
+  const links = workspaceLinks(gallery, get)
   const history = new ChatHistory(get, inspect)
   const review = gitReview(tree, info, get)
   const agents = subagentViews(routes, get, inspect)
@@ -155,6 +193,7 @@ async function room(transport, target, storage, assets) {
       await transport.checkMachine()
       return history.picture(expected, locator, routes)
     },
+    gallery: { context: gallery, get },
     download: transport.download
   }) ?? { offer() {} }
   const progress = new TurnProgress((path) => read(path, 256 * 1024, AbortSignal.timeout(2000)))
@@ -216,6 +255,8 @@ async function room(transport, target, storage, assets) {
     if (route.startsWith("@idle:")) return idle(route)
     if (reviewRoute(route)) return review(route)
     if (inspectorRoute(route)) return overview.poll(route)
+    if (workspaceLinkRoute(route)) return links(route)
+    if (workspaceMediaRoute(route)) return pictures.media?.open(route) ?? { route, ok: false }
     if (treeInfo(route))
       return verifiedDetails(route, get, async () => {
         const listing = await get("navigation")
@@ -250,6 +291,7 @@ async function room(transport, target, storage, assets) {
   }
 
   const callbacks = {
+    ...(rename && { rename: rename.change }),
     relative: overview.action,
     fork: actions.forks?.apply,
     saveDocument: tree.saveDocument,

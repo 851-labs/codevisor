@@ -2,9 +2,19 @@ import { isDeepStrictEqual } from "node:util"
 
 import { publicSource } from "./conversation-visibility.mjs"
 import { timestamp } from "./records.mjs"
+import { treeRead } from "./remote-tree.mjs"
 import { projectNavigation, unique } from "./workspaces.mjs"
 
-export async function gallerySnapshot({ info, routes, inspector }, get, list, isCurrent) {
+export function galleryRoot(route, kind) {
+  const prefix = kind + ":"
+  if (typeof route !== "string" || !route.startsWith(prefix)) return undefined
+  const root = route.slice(prefix.length)
+  if (/^tree:\d{1,4}$/.test(root)) return root
+  return root.startsWith("@folder:") && treeRead(root) ? root : undefined
+}
+
+export async function gallerySnapshot(context, get, list, isCurrent) {
+  const { info, routes, inspector, projectNavigation: projectChats = projectNavigation } = context
   const nav = await get("navigation")
   if (
     !isCurrent() ||
@@ -15,7 +25,7 @@ export async function gallerySnapshot({ info, routes, inspector }, get, list, is
     !local(info, nav)
   )
     throw new Error("Stale workspace")
-  const fresh = projectNavigation(info, nav)
+  const fresh = projectChats(info, nav)
   for (const scope of [fresh.routes, routes]) {
     if (!isDeepStrictEqual(inspector.owner(list.root, scope), list.owner))
       throw new Error("Workspace changed")

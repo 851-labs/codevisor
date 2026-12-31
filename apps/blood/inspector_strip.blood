@@ -39,7 +39,6 @@ fn inspect_action(mut s: State, action: StripAction, mut cmds: ui.Cmds<Msg>) {
             s.files_panel.press = .None
         }
         .Pick { tab, view, trigger } => {
-            if s.files_panel.root.starts_with("@folder:") && !tab.section.on_machine() { return }
             if tab.section == .Harness && inspector_chat(s) is .None { return }
             if s.bots && tab.section == .Files { return }
             let same = s.files_panel.section == tab.section
@@ -116,12 +115,7 @@ fn inspector_chat(s: State) -> Option<str> {
     .None
 }
 
-fn Section.on_machine(tab: Section) -> bool {
-    tab == .Files || tab == .Info || tab == .Harness || tab == .Machine
-}
-
 fn active_section(p: FilesPanel) -> Section {
-    if p.root.starts_with("@folder:") && !p.section.on_machine() { return .Files }
     if p.section == .Harness && !p.harness { return .Info }
     if p.section == .Files && p.root.starts_with("bot:") { return .Info }
     p.section
@@ -132,7 +126,6 @@ fn shown_section(s: State) -> Section {
 }
 
 fn Section.available(tab: Section, s: State) -> bool {
-    if s.files_panel.root.starts_with("@folder:") && !tab.on_machine() { return false }
     (tab != .Harness || s.files_panel.harness) && (tab != .Files || !s.bots)
 }
 

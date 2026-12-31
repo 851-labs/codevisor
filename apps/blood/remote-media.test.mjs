@@ -9,6 +9,7 @@ import { relayLibraries } from "./mac/relay-fixture.mjs"
 import { chatPictures } from "./picture-sources.mjs"
 import { opening } from "./reader.mjs"
 import { remoteFixture } from "./remote-chat-fixture.mjs"
+import { examplePhotos } from "./remote-gallery-fixture.mjs"
 import { remoteRoute } from "./remote-routes.mjs"
 
 const lib = await relayLibraries()
@@ -55,7 +56,7 @@ async function workspace(t, pictures, attachment, content, opts = {}) {
     async file(id) {
       calls.push(id)
       const resource = { type: attachment.mimeType, bytes: content }
-      return opts.change ? opts.change(resource, f) : resource
+      return opts.change ? opts.change(resource, f, id) : resource
     }
   })
   const room = await f.connect()
@@ -246,3 +247,159 @@ test("only an exact file identifier may start an attachment download", () => {
   assert.equal(remoteRoute("files/" + fileId, "GET"), true)
   assert.equal(remoteRoute("files/" + fileId, "POST"), false)
 })
+
+async function mediaPage(room, route) {
+  let reply = await room.open(route)
+  const signal = AbortSignal.timeout(15000)
+  while (reply.waiting) {
+    await setImmediate(undefined, { signal })
+    reply = await room.open("@media-page:" + reply.media_poll)
+  }
+  return reply
+}
+
+async function shelf(t, pictures, bytes = png) {
+  const file = { ...photo, sizeBytes: bytes.length }
+  const movie = {
+    fileId: randomUUID(),
+    kind: "file",
+    name: "Path.mp4",
+    mimeType: "video/mp4",
+    sizeBytes: mp4.length
+  }
+  const change = {}
+  const f = await workspace(t, pictures, file, bytes, {
+    change(resource, _, id) {
+      if (id.endsWith("?preview=1")) return change.poster?.() ?? { type: "image/png", bytes: png }
+      if (id === movie.fileId) return { type: movie.mimeType, bytes: mp4 }
+      return change.file?.() ?? resource
+    }
+  })
+  const items = examplePhotos(f.data, file, movie)
+  const read = (route) => mediaPage(f.room, route)
+  const route = "media:" + f.room.snapshot().workspaces[0].home.folder
+  const page = await read(route)
+  assert.equal(page.entries?.length, 1, JSON.stringify(page))
+  t.after(() => assert.deepEqual(f.pair.errors, []))
+  return { ...f, ...items, change, file, movie, route, read, page, key: page.entries[0].id }
+}
+
+test(
+  "the connected Media inspector handles previews, full resolution, pagination and video",
+  mac,
+  async (t) => {
+    const pictures = gallery(t)
+    const f = await shelf(t, pictures)
+    const { key, page, read } = f
+    assert.equal(page.entries[0].title, photo.name)
+    assert.equal(page.entries[0].media_full, true)
+    for (const field of [fileId, f.data.session.id, f.item.id, f.first.nextBefore])
+      assert.ok(!JSON.stringify(page).includes(field))
+    const ready = await read("@media-tile:" + key)
+    assert.equal(ready.media_ready, key, JSON.stringify(ready))
+    assert.equal((await pictures.callbacks.thumbnail(key)).width, 1)
+    assert.deepEqual(f.calls, [fileId + "?preview=1"])
+    assert.deepEqual(await pictures.callbacks.original(key), png)
+    assert.equal((await pictures.callbacks.picture(key)).width, 1)
+    const next = await read("@media-more:" + page.media_next)
+    const [video] = next.entries
+    assert.equal(video.kind, "video")
+    assert.equal(video.media_duration, 17)
+    assert.equal((await read("@media-tile:" + video.id)).media_ready, video.id)
+    assert.equal((await pictures.callbacks.thumbnail(video.id)).height, 1)
+    await assert.rejects(pictures.callbacks.original(video.id))
+    const channel = pictures.callbacks.video
+    let data
+    const signal = AbortSignal.timeout(15000)
+    while (!data) {
+      data = channel.poll("video", video.id, 0)
+      await setImmediate(undefined, { signal })
+    }
+    assert.deepEqual(Buffer.from(data), mp4)
+    assert.deepEqual(f.calls, [
+      fileId + "?preview=1",
+      fileId,
+      fileId,
+      f.movie.fileId + "?preview=1",
+      f.movie.fileId
+    ])
+    channel.close()
+  }
+)
+
+test(
+  "workspace photos never alias chat pictures, a second machine or a replaced gallery",
+  mac,
+  async (t) => {
+    const pictures = gallery(t)
+    const a = await shelf(t, pictures)
+    const other = Buffer.concat([png, Buffer.of(0)])
+    const b = await shelf(t, pictures, other)
+    assert.notEqual(a.key, b.key)
+    assert.notEqual(a.key, a.chip.preview)
+    const { original } = pictures.callbacks
+    assert.deepEqual(await original(a.key), png)
+    assert.deepEqual(await original(b.key), other)
+    const next = await b.read(b.route)
+    await assert.rejects(original(b.key))
+    b.room.close()
+    await assert.rejects(original(next.entries[0].id))
+    assert.deepEqual(await original(a.key), png)
+  }
+)
+
+test(
+  "archive or attachment replacement during a remote Media download withholds the result",
+  mac,
+  async (t) => {
+    for (const change of [
+      (f) => {
+        f.data.nav.workspaces[0].isArchived = true
+      },
+      (f) => {
+        f.item.revision++
+      }
+    ]) {
+      const pictures = gallery(t)
+      const f = await shelf(t, pictures)
+      f.change.file = () => {
+        change(f)
+        return { type: "image/png", bytes: png }
+      }
+      await assert.rejects(pictures.callbacks.original(f.key))
+      assert.deepEqual(f.calls, [fileId])
+    }
+  }
+)
+
+test(
+  "a connected poster stream must be a bounded inline PNG even with no relay length header",
+  mac,
+  async (t) => {
+    const pictures = gallery(t)
+    const f = await shelf(t, pictures)
+    for (const bad of [
+      { type: "image/jpeg", bytes: png },
+      { type: "image/png", bytes: Buffer.alloc(0) },
+      { type: "image/png", bytes: Buffer.of(7) },
+      { type: "image/png", bytes: Buffer.alloc(1024 * 1024 + 1) },
+      {
+        type: "image/png",
+        bytes: png,
+        headers: [
+          ["content-type", "image/png"],
+          ["content-disposition", "attachment"]
+        ]
+      },
+      { type: "image/png", bytes: png, status: 404 }
+    ]) {
+      f.change.poster = () => bad
+      const rejected = await f.read("@media-tile:" + f.key)
+      assert.equal(rejected.ok, false, JSON.stringify(rejected))
+      assert.equal(rejected.media_ready, undefined)
+    }
+    f.change.poster = undefined
+    assert.equal((await f.read("@media-tile:" + f.key)).media_ready, f.key)
+    assert.equal((await pictures.callbacks.thumbnail(f.key)).width, 1)
+  }
+)

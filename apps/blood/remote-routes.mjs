@@ -35,6 +35,7 @@ function questionPath(path) {
 const reads = [
   /^machine\/stats$/,
   /^workspaces\/[\w-]{1,128}\/(size|exec-tasks)$/,
+  /^workspaces\/[\w-]{1,128}\/(links|media)\?limit=60(?:&before=[\w-]{1,2048})?$/,
   /^sessions\/[\w-]{1,128}\/(context|usage-limits)$/,
   /^harnesses\/[\w-]{1,128}\/accounts$/,
   /^terminals\/[A-Za-z0-9_-]{1,128}\/screen\?format=text$/,
@@ -82,6 +83,7 @@ export function remoteRoute(path, method, sandbox) {
         creates.some((pattern) => pattern.test(path))
       )
     case "PATCH":
+      if (!sandbox && /^workspaces\/[\w-]{1,128}$/.test(path)) return true
       if (!sandbox && /^sessions\/[\w-]{1,128}$/.test(path)) return true
       return /^sessions\/[\w-]{1,128}\/queue(?:\/[\w-]{1,128})?$/.test(path)
     case "DELETE":

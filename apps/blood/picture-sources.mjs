@@ -5,7 +5,7 @@ import { decodePicture } from "./staging.mjs"
 import { videoChannel } from "./video-wire.mjs"
 import { workspaceMedia } from "./workspace-media.mjs"
 
-function source({ verify, inspect, download, documents, botMedia, recheck }) {
+function source({ verify, inspect, download, documents, botMedia, recheck, gallery }) {
   const pictures = new ChatPictures({
     documents,
     recheck,
@@ -16,7 +16,10 @@ function source({ verify, inspect, download, documents, botMedia, recheck }) {
       return download(id, false, deadline, size)
     }
   })
-  return { pictures, download, verify, offer: pictures.offer.bind(pictures) }
+  const media =
+    gallery && workspaceMedia(gallery.context, gallery.get, download, (key) => pictures.video(key))
+  const video = media?.video ?? videoChannel({ download, verify: (key) => pictures.video(key) })
+  return { pictures, download, verify, media, video, offer: pictures.offer.bind(pictures) }
 }
 
 function videoPlayer(channel) {
@@ -46,24 +49,18 @@ export function chatPictures(port, signal, verify, inspect, gallery) {
     })
   }
   const local = source({
+    gallery,
     documents: !!gallery,
     botMedia: gallery?.botMedia,
     verify,
     inspect,
     download
   })
-  const media =
-    gallery &&
-    workspaceMedia(gallery.context, gallery.get, download, (key) => local.pictures.video(key))
-  local.video = media?.video
+  const { media } = local
   const peers = new Set()
 
   function remote(options) {
     const peer = source({ ...options, documents: true, recheck: true })
-    peer.video = videoChannel({
-      download: peer.download,
-      verify: (key) => peer.pictures.video(key)
-    })
     peers.add(peer)
     function close() {
       peers.delete(peer)
@@ -71,11 +68,11 @@ export function chatPictures(port, signal, verify, inspect, gallery) {
     }
     if (options.signal.aborted) close()
     else options.signal.addEventListener("abort", close, { once: true })
-    return { offer: peer.offer }
+    return { offer: peer.offer, media: peer.media }
   }
 
   function channel(token) {
-    for (const peer of peers) if (peer.pictures.owns(token)) return peer
+    for (const peer of peers) if (peer.media?.has(token) || peer.pictures.owns(token)) return peer
     return local
   }
 
@@ -92,10 +89,14 @@ export function chatPictures(port, signal, verify, inspect, gallery) {
       download,
       signal
     )
-  const original = (token) =>
-    media?.has(token) ? media.original(token) : channel(token).pictures.read(token)
-  const thumbnail = (token) =>
-    media?.has(token) ? media.thumbnail(token) : channel(token).pictures.thumbnail(token)
+  function original(token) {
+    const room = channel(token)
+    return room.media?.has(token) ? room.media.original(token) : room.pictures.read(token)
+  }
+  function thumbnail(token) {
+    const room = channel(token)
+    return room.media?.has(token) ? room.media.thumbnail(token) : room.pictures.thumbnail(token)
+  }
   async function picture(token) {
     const room = channel(token)
     const data = await original(token)
@@ -111,7 +112,7 @@ export function chatPictures(port, signal, verify, inspect, gallery) {
     offer: local.offer,
     async close() {
       video?.close()
-      media?.video.close()
+      local.video.close()
       for (const peer of peers) peer.video.close()
       peers.clear()
       await transfers?.close()

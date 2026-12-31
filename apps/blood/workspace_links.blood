@@ -6,6 +6,7 @@ struct WorkspaceLinkAction {
     intent: LinkIntent
     token: str
     generation: u64
+    relay: str = ""
 }
 
 struct WorkspaceLinkState {
@@ -35,7 +36,7 @@ priv fn workspace_link_index(p: FilesPanel, token: str) -> Option<u64> {
 
 priv fn workspace_link_available(s: State, intent: LinkIntent) -> bool {
     if s.bots || s.demonstration || !s.settings.server.connected || !s.files_panel.visible ||
-        s.files_panel.section != .Links || !s.files_panel.root.starts_with("tree:") { return false }
+        s.files_panel.section != .Links || !current_gallery(s) { return false }
     let .Some(i) = s.workspace else { return false }
     if i >= s.navigation.workspaces.len() || s.navigation.workspaces[i].archived { return false }
     if intent == .InApp { return can_start_browser(s) && tab_available(s, .Tab) }
@@ -56,7 +57,7 @@ fn workspace_link(mut s: State, generation: u64, token: str, intent: LinkIntent)
         if token != p.links.next || !picture_key(token) { return }
     } else if workspace_link_index(p, token) is .None { return }
     let route = if intent == .More { "@links-more:${token}" } else { "@link-target:${token}" }
-    s.files_panel.links.pending = .Some(WorkspaceLinkAction { intent, generation, token: token.clone() })
+    s.files_panel.links.pending = .Some(WorkspaceLinkAction { intent, generation, token: token.clone(), relay: current_relay(s).to_owned() })
     s.files_panel.links.feedback = ""
     s.files_panel.links.failed = false
     want(mut s.files_panel, route)
@@ -110,7 +111,7 @@ fn take_workspace_link(mut s: State) -> Option<ResolvedWorkspaceLink> {
     let .Some(action) = p.links.pending else { return .None }
     if action.intent == .More || p.links.address.is_empty() { return .None }
     defer cancel_workspace_link(mut s.files_panel)
-    if !current_workspace_link(s, action.generation, action.intent) { return .None }
+    if action.relay != current_relay(s) || !current_workspace_link(s, action.generation, action.intent) { return .None }
     let .Some(i) = workspace_link_index(p, action.token) else { return .None }
     let row = p.gallery[i]
     if !same_site(row.detail, p.links.address) { return .None }
@@ -201,7 +202,9 @@ fn workspace_link_row(s: State, entry: Tab, width: f32, mut v: ui.View<Msg>) {
         icon_button(mut v, "copy", copy, link_msg(s, token, .Copy))
         if external {
             let system = IconButton {
-                title: "Open ${entry.title} in Default Browser", glyph: "globe",
+                title: if current_relay(s).is_empty() { "Open ${entry.title} in Default Browser" }
+                    else { "Open ${entry.title} in Default Browser on This Mac" },
+                glyph: "globe",
                 size: 28.0, face: 15.0, side: 18.0, color: c.secondary, feedback: .Some(c.label), enabled: !busy
             }
             icon_button(mut v, "external", system, link_msg(s, token, .External))

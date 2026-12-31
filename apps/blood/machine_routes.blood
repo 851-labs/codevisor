@@ -54,7 +54,6 @@ fn machine_workspace(workspace: Workspace, relay: str, name: str, limit: u64 = 0
     row.heading = ""
     row.section = "list"
     row.pinnable = false
-    row.rename = false
     row.archive_control = false
     row.browser_disabled = true
     row.plugin_access = false

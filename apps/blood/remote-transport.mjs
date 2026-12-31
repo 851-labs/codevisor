@@ -4,6 +4,7 @@ import { matchMachine } from "./remote-machine.mjs"
 import { remoteRoute, remoteUploadLimit } from "./remote-routes.mjs"
 import { remoteSession } from "./remote-side.mjs"
 import { terminalMutation, terminalPaneRoute } from "./remote-terminal.mjs"
+import { workspaceNameChange } from "./rename-workspace.mjs"
 import { sandboxNavigation } from "./sandbox-navigation.mjs"
 import { readChat, readJson, sessionWriter } from "./worktree-http.mjs"
 
@@ -88,6 +89,10 @@ export async function remoteTransport(
   async function send(path, options) {
     requireLive()
     requireCurrent(remoteRoute(path, options.method, target.origin))
+    if (options.method === "PATCH" && path.startsWith("workspaces/"))
+      requireCurrent(
+        !sandbox && workspaceNameChange(options.method, path, JSON.parse(options.body))
+      )
     if (path === "terminals") requireCurrent(terminalMutation(path, options, sandbox))
     if (terminalPaneRoute(path) && !terminalMutation(path, options, sandbox)) {
       requireCurrent(!sandbox || path.split("/")[1] === sandbox.workspaceId)
@@ -164,12 +169,14 @@ export async function remoteTransport(
   }
 
   async function download(id, preview, deadline, size) {
-    requireCurrent(preview === false && /^[a-z0-9_-]{1,128}$/i.test(id))
+    requireCurrent(
+      typeof preview === "boolean" && typeof id === "string" && /^[a-z0-9_-]{1,128}$/i.test(id)
+    )
     await ready()
     return send("files/" + id, {
       method: "GET",
       signal: AbortSignal.any([signal, deadline]),
-      download: size
+      download: preview ? "preview" : size
     })
   }
 
