@@ -53,8 +53,15 @@ For Windows x64 native tests and `node dev.mjs programs codevisor-desk`, use an 
 Visual Studio developer shell with the Windows SDK, LLVM (clang, llvm-lib and lld-link),
 the pinned Rust toolchain and installed workspace dependencies. Ghostty uses Zig's
 Windows MSVC target. The database conformance kit talks to the desk over standard
-input and output on Windows. The full server and runner still need Unix services ported
-before they can link. Keep packaging the TypeScript runtime on Windows.
+input and output on Windows. Build the runner with `node dev.mjs programs codevisor-runner`.
+The full server still needs Unix services ported before it can link. Keep packaging
+the TypeScript runtime on Windows.
+
+ConPTY uses synchronous pipes. Separate workers with one slot each let the console
+drain during a blocked paste. Shutdown repeats cancellation because a worker can
+start blocking after its event wait. The child clears redirected streams so it
+opens the pseudoconsole. Terminal resume records use a stable nonzero account tag.
+File permissions use the full SID. Schannel uses the Windows trust store by default.
 
 The first build needs a few more things. Each is kept in `tmp/blood-server` and built again only when
 what it's made from changes:
