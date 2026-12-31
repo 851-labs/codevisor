@@ -12,6 +12,10 @@ import { verifyTab } from "./workspaces.mjs"
 const treeRoute =
   /^@(folder|source):[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
 
+export function treeInfo(route) {
+  return route.startsWith("info:@folder:") && treeRead(route.slice(5))
+}
+
 export function treeRead(route) {
   return treeRoute.test(route)
 }
@@ -159,10 +163,13 @@ export function remoteTree({ get, current, inspect, transport, retain }) {
     return node
   }
 
-  function owner(id, routes, listing) {
+  function owner(id, routes, listing, requireGit = true) {
     const node = nodes.get(id)
     ensure(
-      node?.folder && !node.parent && node.path === node.root && gitCheckout(node.source, listing)
+      node?.folder &&
+        !node.parent &&
+        node.path === node.root &&
+        (!requireGit || gitCheckout(node.source, listing))
     )
     verifyTab(node.source, current(node.source.id))
     verifyTab(node.source, routes.get(node.source.id))

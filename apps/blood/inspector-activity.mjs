@@ -17,7 +17,7 @@ export function inspectorRoute(line) {
 
 export function inspectorActivity(source, get, post, verifyTab, write) {
   const { info, routes } = source
-  const tasks = inspectorTasks({ info, routes, get, post, verifyTab })
+  const tasks = inspectorTasks({ info, routes, get, post, verifyTab, project: source.project })
   const metrics = inspectorMetrics({ info, routes, get, post, verifyTab })
   let inflight
   const menu = relativeMenu({ ...source, verifyTab, get, write })

@@ -4,6 +4,7 @@ import { botLabel } from "./bot-roster.mjs"
 import { publicSource } from "./conversation-visibility.mjs"
 import { hasHiddenTag } from "./quote-tags.mjs"
 import { timestamp, validId } from "./records.mjs"
+import { relayProfile } from "./remote-checkout.mjs"
 import { projectNavigation, unique } from "./workspaces.mjs"
 
 const childLimit = 64
@@ -40,7 +41,9 @@ function unavailable() {
 function localChat(info, issued, route) {
   return (
     validId(info?.id) &&
-    (info.kind === undefined || info.kind === "local") &&
+    (info.kind === undefined ||
+      info.kind === "local" ||
+      (info.kind === "remote" && !!relayProfile(info))) &&
     (info.machineId === undefined || validId(info.machineId)) &&
     validId(route) &&
     issued?.id === route &&

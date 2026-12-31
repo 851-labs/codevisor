@@ -97,7 +97,8 @@ export function relayPair(lib, options = {}) {
 
   function transmit(channel, body = server, status = 200) {
     channel.send(lib.headFrame(status, [["Content-Type", "application/json; charset=utf-8"]]))
-    for (const frame of lib.chunkFrames(Buffer.from(JSON.stringify(body)))) channel.send(frame)
+    if (status !== 204)
+      for (const frame of lib.chunkFrames(Buffer.from(JSON.stringify(body)))) channel.send(frame)
     channel.send({ kind: "end" })
     channel.close("done")
   }

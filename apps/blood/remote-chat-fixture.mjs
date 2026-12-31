@@ -83,6 +83,9 @@ export async function remoteFixture(lib, options = {}) {
       const reply = await data.saveDocument(route, JSON.parse(body.toString()))
       value = reply.value
       status = reply.status
+    } else if (method === "POST" && route.endsWith("/stop") && data.stopTask) {
+      status = data.stopTask(route, body.length)
+      value = undefined
     } else if (method === "POST" && route.startsWith("files?name=")) {
       value = {
         id: randomUUID(),

@@ -257,7 +257,7 @@ priv fn run_command(mut s: State, item: CommandChoice, origin: ui.Id, mut cmds: 
 }
 
 priv fn show_section(mut s: State, section: Section) {
-    if s.files_panel.root.starts_with("@folder:") && section != .Files { return }
+    if s.files_panel.root.starts_with("@folder:") && !section.on_machine() { return }
     s.files_panel.strip = .None
     s.files_panel.press = .None
     if s.files_panel.visible {

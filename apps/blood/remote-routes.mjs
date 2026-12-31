@@ -1,6 +1,7 @@
 import { terminalPaneRoute } from "./remote-terminal.mjs"
 import { imagePath, treePath } from "./remote-tree.mjs"
 import { attachmentName } from "./staging.mjs"
+import { taskOperation } from "./task-paths.mjs"
 
 export const remoteUploadLimit = 32 * 1024 * 1024
 
@@ -20,6 +21,10 @@ export function downloadPath(path) {
 }
 
 const reads = [
+  /^machine\/stats$/,
+  /^workspaces\/[\w-]{1,128}\/(size|exec-tasks)$/,
+  /^sessions\/[\w-]{1,128}\/(context|usage-limits)$/,
+  /^harnesses\/[\w-]{1,128}\/accounts$/,
   /^terminals\/[A-Za-z0-9_-]{1,128}\/screen\?format=text$/,
   /^(info|navigation|projects)$/,
   /^projects\/[\w-]{1,128}\/worktrees$/,
@@ -43,12 +48,21 @@ export function remoteRoute(path, method, sandbox) {
   if (typeof path !== "string" || path.length > 16384 || /[\p{Cc}#\\]/u.test(path)) return false
   switch (method) {
     case "GET":
-      return treePath(path) || downloadPath(path) || reads.some((pattern) => pattern.test(path))
+      return (
+        taskOperation(path, "output") ||
+        treePath(path) ||
+        downloadPath(path) ||
+        reads.some((pattern) => pattern.test(path))
+      )
     case "PUT":
       return terminalPaneRoute(path) || (path.startsWith("fs/document?") && treePath(path))
     case "POST":
       if (sandbox && (path === "workspaces" || path.startsWith("projects/"))) return false
-      return uploadPath(path) || creates.some((pattern) => pattern.test(path))
+      return (
+        taskOperation(path, "stop") ||
+        uploadPath(path) ||
+        creates.some((pattern) => pattern.test(path))
+      )
     case "PATCH":
       return /^sessions\/[\w-]{1,128}\/queue(?:\/[\w-]{1,128})?$/.test(path)
     case "DELETE":

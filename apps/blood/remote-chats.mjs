@@ -4,6 +4,8 @@ import { readChatPage } from "./chat-page.mjs"
 import { draftService } from "./draft-service.mjs"
 import { gitReview, reviewRoute } from "./git-review.mjs"
 import { watchIdleChat } from "./idle-chat.mjs"
+import { verifiedDetails } from "./info-panel.mjs"
+import { inspectorActivity, inspectorRoute } from "./inspector-activity.mjs"
 import { launchProjects } from "./launch-project.mjs"
 import { liveActions } from "./live.mjs"
 import { modelDefaults } from "./model-defaults.mjs"
@@ -14,7 +16,7 @@ import { remoteCheckouts } from "./remote-checkout.mjs"
 import { machineRegistry } from "./remote-navigation.mjs"
 import { remoteUploadLimit } from "./remote-routes.mjs"
 import { remoteTransport } from "./remote-transport.mjs"
-import { remoteTree, treeRead } from "./remote-tree.mjs"
+import { remoteTree, treeInfo, treeRead } from "./remote-tree.mjs"
 import { sideTargets } from "./side-targets.mjs"
 import { steeringCatalog } from "./steering.mjs"
 import { subagentViews } from "./subagent-views.mjs"
@@ -61,9 +63,11 @@ async function room(transport, target, storage, assets) {
   const scope = remoteCheckouts(transport.info, target, transport.sandbox)
   const { info } = scope
   const steering = steeringCatalog()
-  async function get(path, deadline) {
+  async function get(path, deadline, _limit, onLatency) {
+    const start = onLatency && performance.now()
     const record = steering.begin(path)
     const body = await transport.get(path, deadline)
+    onLatency?.(performance.now() - start)
     record?.(body)
     return body
   }
@@ -155,6 +159,8 @@ async function room(transport, target, storage, assets) {
   }) ?? { offer() {} }
   const progress = new TurnProgress((path) => read(path, 256 * 1024, AbortSignal.timeout(2000)))
   const idle = watchIdleChat(routes, get)
+  const post = (path, body, validate) => write("POST", path, body, validate)
+  const overview = inspectorActivity({ info, routes, project }, get, post, verifyTab)
   const actions = liveActions({
     sides,
     inspector: {
@@ -170,7 +176,7 @@ async function room(transport, target, storage, assets) {
     get,
     write,
     checkedChat,
-    post: (path, body, validate) => write("POST", path, body, validate),
+    post,
     quoteText: (route, page, quotes) => history.quoteText(route, page, quotes),
     supportsSteering: steering.supports,
     registry,
@@ -199,6 +205,13 @@ async function room(transport, target, storage, assets) {
     if (route.startsWith("@skills:")) return delivery.discoverSkills(route)
     if (route.startsWith("@idle:")) return idle(route)
     if (reviewRoute(route)) return review(route)
+    if (inspectorRoute(route)) return overview.poll(route)
+    if (treeInfo(route))
+      return verifiedDetails(route, get, async () => {
+        const listing = await get("navigation")
+        const fresh = project(info, listing)
+        return { listing, owner: tree.owner(route.slice(5), fresh.routes, listing, false) }
+      })
     if (treeRead(route)) return tree.open(route)
     if (route.startsWith("@subagent:")) return agents.poll(route)
     const earlier = historyRoute(route)
@@ -207,8 +220,9 @@ async function room(transport, target, storage, assets) {
     const expected = routes.get(id)
     requireOwner(expected)
     const [listing, page] = await Promise.all([get("navigation"), get("sessions/" + id)])
-    verifyTab(expected, project(info, listing).routes.get(id))
-    return readChatPage(expected, listing, page, {
+    const fresh = project(info, listing)
+    verifyTab(expected, fresh.routes.get(id))
+    const reply = await readChatPage(expected, listing, page, {
       focused: true,
       agents,
       detail,
@@ -221,6 +235,8 @@ async function room(transport, target, storage, assets) {
       pictures,
       inspector: { links: () => [] }
     })
+    if (!detail && !earlier) overview.offer(expected, listing, page, reply, fresh)
+    return reply
   }
 
   const callbacks = {

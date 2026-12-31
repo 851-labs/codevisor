@@ -16,7 +16,14 @@ const maxOutputBytes = 16 * 1024
 const maxOutputLines = 50
 const maxField = 16 * 1024
 
-export function inspectorTasks({ info, routes, get, post, verifyTab }) {
+export function inspectorTasks({
+  info,
+  routes,
+  get,
+  post,
+  verifyTab,
+  project = projectNavigation
+}) {
   const offers = new WeakMap()
   const stopping = new Set()
   const live = typeof post === "function"
@@ -32,7 +39,7 @@ export function inspectorTasks({ info, routes, get, post, verifyTab }) {
   async function checkedChat(owner, batch, listing) {
     const route = batch.route
     const navigation = listing ?? (await get("navigation"))
-    const fresh = projectNavigation(info, navigation).routes
+    const fresh = project(info, navigation).routes
     verifyTab(route, fresh.get(route.id))
     if (!current(owner, batch) || !visible(navigation)) return undefined
 
