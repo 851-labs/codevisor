@@ -62,7 +62,7 @@ export async function runHeavy(
   const grant = await takeCores({ ...request, environment })
   try {
     const words = ["-n", "10", command, ...args]
-    const env: Record<string, string | undefined> = {
+    const env: NodeJS.ProcessEnv = {
       ...process.env,
       ...options.env,
       ...grant.environment
