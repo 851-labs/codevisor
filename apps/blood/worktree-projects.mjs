@@ -123,7 +123,36 @@ export function worktreeProjects({
     Object.assign(view, next.page)
   }
 
+  let changingBase = false
+
+  async function updateBase(id, base, apply) {
+    const installed = current
+    const bound = installed.folders?.get(id)
+    const row = installed.page.projects.find((p) => p.id === id)
+    if (changingBase || frame || !row?.git || row.unavailable || !bound?.repository)
+      throw new Error("Unavailable project")
+    changingBase = true
+    try {
+      const listing = await apply()
+      if (
+        installed !== current ||
+        listing.eventCursor < latest ||
+        !installed.verify(listing).some((p) => p.id === id)
+      )
+        throw new Error("Projects changed")
+      const next = launchProjects([{ ...row }], info.id, listing).get(id)
+      const expected = { ...bound, repository: { ...bound.repository, ...base } }
+      if (!isDeepStrictEqual(next, expected)) throw new Error("Project changed")
+      installed.folders.set(id, next)
+      installed.installed.set(id, next)
+      latest = listing.eventCursor
+    } finally {
+      changingBase = false
+    }
+  }
+
   function discover(listing) {
+    if (changingBase) throw new Error("Updating project")
     const cursor = listing.eventCursor
     if (frame || !Number.isSafeInteger(cursor) || cursor < latest || cursor < current.cursor)
       return undefined
@@ -171,6 +200,7 @@ export function worktreeProjects({
   return {
     discover,
     bindSettings,
+    updateBase,
     get defaults() {
       return current.defaults
     },

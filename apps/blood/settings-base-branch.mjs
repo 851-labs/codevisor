@@ -10,7 +10,7 @@ const labelLimit = 512
 const fetchNote = "Git may contact remotes and prune stale remote-tracking branches."
 const changed = "The project changed. Refresh Projects and try again."
 
-export async function branchPanel({ get, info, write, project }) {
+export async function branchPanel({ get, info, write, project, updateBase }) {
   if (project !== undefined && !validId(project)) throw new Error(changed)
   const read = navigationReader(get, info)
 
@@ -19,7 +19,7 @@ export async function branchPanel({ get, info, write, project }) {
     const groups = localProjectGroups(info, listing)
     const choices = groups.map(({ choice }) => choice)
     const verify = settingsProjects(info, listing, choices)
-    const context = { read, verify, info, get, write }
+    const context = { read, verify, info, get, write, updateBase }
     const byId = new Map(groups.map((group) => [group.choice.id, group]))
     const verified = verify(listing)
 
@@ -89,7 +89,7 @@ function memberOrder(left, right) {
   return left.id.toUpperCase() < right.id.toUpperCase() ? -1 : 1
 }
 
-function projectScope({ read, verify, info, get, write, back }, group, row) {
+function projectScope({ read, verify, info, get, write, back, updateBase }, group, row) {
   const { name, id } = group.choice
   const detail = row.repository || row.locations[0] || ""
   const targets = structuredClone(gitTargets(group))
@@ -100,9 +100,10 @@ function projectScope({ read, verify, info, get, write, back }, group, row) {
     if (!verify(listing).some((item) => item.id === id)) throw new Error(changed)
     const fresh = localProjectGroups(info, listing).find(({ choice }) => choice.id === id)
     if (!fresh || !isDeepStrictEqual(gitTargets(fresh), targets)) throw new Error(changed)
+    return listing
   }
 
-  return { name, label, detail, targets, check, get, write, back }
+  return { id, name, label, detail, targets, check, get, write, back, updateBase }
 }
 
 function projectNote(editable) {
@@ -282,6 +283,14 @@ async function save(scope, name, query) {
     return branchPage(scope, listing, query, 0, "Branch unavailable. No changes were made.")
 
   const worktreeBase = selected.base
+  const apply = () => patchTargets(scope, worktreeBase)
+  if (scope.updateBase) await scope.updateBase(scope.id, worktreeBase, apply)
+  else await apply()
+  return branchPage(scope, listing, query, 0, "Saved. New worktrees will use " + name + ".")
+}
+
+async function patchTargets(scope, worktreeBase) {
+  let listing
   for (const target of scope.targets) {
     const { project } = target
     if (isDeepStrictEqual(project.worktreeBase, worktreeBase)) continue
@@ -289,7 +298,7 @@ async function save(scope, name, query) {
     const receipt = await scope.write("PATCH", "projects/" + project.id, { worktreeBase }, 200)
     if (!isDeepStrictEqual(projectRecord(receipt), expected)) throw new Error(changed)
     target.project = expected
-    await scope.check()
+    listing = await scope.check()
   }
-  return branchPage(scope, listing, query, 0, "Saved. New worktrees will use " + name + ".")
+  return listing ?? scope.check()
 }

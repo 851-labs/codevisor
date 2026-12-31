@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { setImmediate } from "node:timers/promises"
 
 import { managedServer } from "./mac/managed-fixture.mjs"
 import {
@@ -25,6 +26,10 @@ async function setup(t, mode = "interactive") {
   const routes = {}
   const server = await managedServer(t, { routes })
   const navigation = server.pages.get("/v1/navigation")
+  routes["GET /v1/events/cursor"] = () => ({
+    status: 200,
+    body: { cursor: navigation.eventCursor }
+  })
   const project = navigation.projects[0]
   project.repoKey = "git.example/org/site"
   project.locations[0].isGitRepository = true
@@ -72,6 +77,14 @@ test(
     assert.deepEqual(mutations(server), [])
     const saved = await page(open, action(choices, "Set Base"))
     assert.match(saved.note, /Saved.*origin\/next/)
+    const signal = AbortSignal.timeout(5000)
+    let poll
+    do {
+      await setImmediate(undefined, { signal })
+      poll = await open("@sidebar")
+    } while (poll.waiting)
+    assert.equal(poll.ok, true)
+    assert.equal(poll.project_page, undefined)
     const listing = await open("@settings-projects")
     assert.equal(listing.project_rows[0].base_branch, "origin/next")
     assert.deepEqual(mutations(server), ["PATCH /v1/projects/project"])

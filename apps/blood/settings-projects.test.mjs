@@ -357,3 +357,57 @@ test("new projects appear independently of renames and checkout changes", () => 
   assert.equal(client.folders.get("B"), undefined)
   assert.equal(client.folders.get("D").path, "/work/D")
 })
+
+const nextBase = { remote: "upstream", branch: "v2" }
+
+function branchFixture() {
+  const old = { remote: "origin", branch: "main" }
+  const app = project("app", { repoKey, worktreeBase: old }, { isGitRepository: true })
+  const f = fixture(snapshot([app]), { live: true })
+  f.fresh.projects[0].worktreeBase = nextBase
+  f.fresh.eventCursor++
+  return f
+}
+
+test("a confirmed base change advances only future launches and survives subsequent sidebar updates", async () => {
+  const { client, fresh } = branchFixture()
+  const before = client.folders.get("app")
+  await client.updateBase("app", nextBase, () => {
+    assert.throws(() => client.discover(fresh), /Updating project/)
+    assert.equal(client.folders.get("app"), before)
+    return fresh
+  })
+  assert.equal(before.repository.branch, "main")
+  assert.deepEqual(client.folders.get("app"), {
+    ...before,
+    repository: { key: repoKey, ...nextBase }
+  })
+  assert.equal(client.discover(fresh), undefined)
+  fresh.projects.push(project("another"))
+  fresh.eventCursor++
+  client.discover(fresh).install()
+  assert.equal(client.folders.get("app").repository.branch, "v2")
+})
+
+test("an external or unconfirmed branch change cannot rebind the launch folder", async () => {
+  for (const change of ["external", "lost", "location", "repository", "branch", "old cursor"]) {
+    const { client, fresh } = branchFixture()
+    const before = client.folders.get("app")
+    const p = fresh.projects[0]
+    if (change === "location") p.locations[0].id = "replaced"
+    if (change === "repository") p.repoKey = "git.example/team/other"
+    if (change === "branch") p.worktreeBase = { ...nextBase, branch: "wrong" }
+    if (change === "old cursor") fresh.eventCursor = 1
+    if (change !== "external")
+      await assert.rejects(
+        client.updateBase("app", nextBase, () => {
+          if (change === "lost") throw new Error("Lost response")
+          return fresh
+        })
+      )
+    assert.equal(client.folders.get("app"), before)
+    fresh.eventCursor = 12
+    client.discover(fresh).install()
+    assert.equal(client.folders.get("app"), undefined)
+  }
+})

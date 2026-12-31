@@ -36,7 +36,10 @@ export function projectPanels({ projects, registry, sidebar }) {
 
   return {
     branches: (context, project) =>
-      branchPanel(project === undefined ? context : scoped(context, project)),
+      branchPanel({
+        ...(project === undefined ? context : scoped(context, project)),
+        updateBase: projects?.updateBase
+      }),
     deleteProject: deletion
   }
 }
