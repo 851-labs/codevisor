@@ -34,6 +34,17 @@ export async function remoteFixture(lib, options = {}) {
     let value,
       status = 200
     if (
+      data.harnessSettings &&
+      (route.startsWith("harnesses/") || route === "harnesses?include=lifecycle")
+    ) {
+      const response = await data.harnessSettings(
+        method,
+        route,
+        body?.length ? JSON.parse(body.toString()) : undefined
+      )
+      status = response.status
+      value = response.value
+    } else if (
       data.updates &&
       ([
         "updates/run",

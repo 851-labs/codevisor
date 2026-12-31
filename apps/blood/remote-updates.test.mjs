@@ -3,7 +3,8 @@ import { test } from "node:test"
 
 import { serverId } from "./launch-fixture.mjs"
 import { activeOffice, mac } from "./machine-reader-fixture.mjs"
-import { remoteUpdateStatus, updateRequests } from "./remote-updates.mjs"
+import { settingsRequests } from "./remote-settings.mjs"
+import { remoteUpdateStatus } from "./remote-updates.mjs"
 import { action, start, page, finish, line } from "./settings-transport-fixture.mjs"
 import { settingsTransport } from "./settings-transport.mjs"
 import { computer, upstairsUpdates } from "./update-center-fixture.mjs"
@@ -78,7 +79,7 @@ test("remote update operations reject hidden fields, ambiguous IDs and other rou
 test("the update transport verifies the machine before a request and after reading the receipt", async () => {
   const steps = []
   let changed = false
-  const api = updateRequests({
+  const api = settingsRequests("updates", {
     ready: async () => steps.push("ready"),
     checkMachine: async () => {
       steps.push("info")
@@ -87,7 +88,7 @@ test("the update transport verifies the machine before a request and after readi
     signal: new AbortController().signal,
     send: async (path, request) => {
       assert.equal(path, run)
-      assert.equal(request.updateControl, true)
+      assert.equal(request.settingsControl, "updates")
       assert.equal(request.method, "POST")
       assert.deepEqual(JSON.parse(request.body), combined)
       steps.push("sent")
@@ -105,13 +106,13 @@ test("the update transport verifies the machine before a request and after readi
 
 test("a wrong response status or a malformed receipt cannot be retried by the transport", async () => {
   const codes = [200, 202]
-  const api = updateRequests({
+  const api = settingsRequests("updates", {
     ready: async () => {},
     checkMachine: async () => {},
     signal: new AbortController().signal,
     send: async () => new Response("bad receipt", { status: codes.shift() })
   })
-  await assert.rejects(api.write("POST", run, combined, 202), /Update request failed/)
+  await assert.rejects(api.write("POST", run, combined, 202), /Settings request failed/)
   await assert.rejects(api.write("POST", run, combined, 202))
   assert.equal(codes.length, 0)
 })

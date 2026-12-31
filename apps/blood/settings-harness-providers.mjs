@@ -25,7 +25,8 @@ export async function harnessProviders({
   title,
   back,
   accountId,
-  authAvailable
+  authAvailable,
+  connectedComputer
 }) {
   const { id: serverId, machineId } = info ?? {}
   if (typeof write !== "function") throw new Error("Provider management is unavailable.")
@@ -33,7 +34,10 @@ export async function harnessProviders({
   const heading = displayName(title) ?? source.title
 
   function verify() {
-    const local = info?.kind === "local" && info.id === serverId && info.machineId === machineId
+    const local =
+      (info?.kind === "local" || (connectedComputer && info?.kind === "remote")) &&
+      info.id === serverId &&
+      info.machineId === machineId
     if (!local || !validId(serverId)) throw new Error("The local server changed. Reopen Settings.")
   }
 

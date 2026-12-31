@@ -377,6 +377,13 @@ async function room(transport, target, storage, assets) {
     routes,
     prepare: registry.prepare,
     feed,
+    settings: transport.settings && {
+      ...transport.settings,
+      id: transport.info.id,
+      machineId: transport.info.machineId,
+      kind: transport.info.kind,
+      name: assets?.machineName
+    },
     updates: transport.updates && {
       ...transport.updates,
       id: transport.info.id,

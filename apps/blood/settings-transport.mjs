@@ -9,7 +9,7 @@ import { clonePanel } from "./settings-clone.mjs"
 import { cloudPanels } from "./settings-cloud.mjs"
 import { developerPanel, featureFlagPaths, voiceEnabled } from "./settings-developer.mjs"
 import { canSwitchHarness, localProfile } from "./settings-harness-accounts.mjs"
-import { harnessesPanel } from "./settings-harnesses.mjs"
+import { harnessFleet } from "./settings-harness-fleet.mjs"
 import { networkPreference } from "./settings-network.mjs"
 import { catalogReadKind } from "./settings-plugin-catalog.mjs"
 import { privacyPanel } from "./settings-privacy.mjs"
@@ -215,7 +215,11 @@ export function settingsTransport(options) {
       ...projectPanels(options),
       sandboxes: sandboxesPanel,
       ...cloudPanels(options, context),
-      harnesses: (_, target) => harnessesPanel(manage, target),
+      harnesses: harnessFleet(
+        manage,
+        installed && (() => options.connections?.()?.settings?.() ?? []),
+        () => confirmationScope.getStore() === true
+      ),
       updates: machineUpdateCenter(
         manage,
         installed && (() => options.connections?.()?.updates?.() ?? []),

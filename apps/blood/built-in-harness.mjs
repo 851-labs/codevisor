@@ -44,3 +44,9 @@ const builtInHarnesses = new Set([
   "stakpak",
   "vtcode"
 ])
+
+const multiple = new Set(["codex", "claude-code", "muse-code", "antigravity", "opencode"])
+
+export function canSwitchHarness(id) {
+  return multiple.has(id)
+}

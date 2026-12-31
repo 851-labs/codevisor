@@ -336,5 +336,6 @@ export function machineReader(
   )
   const feeds = () => Array.from(rooms.values(), (room) => room.client.feed).filter(Boolean)
   const updates = () => Array.from(rooms.values(), (room) => room.client.updates).filter(Boolean)
-  return { open, sidebar, feeds, updates, resolve: (key) => rooms.get(key)?.client }
+  const settings = () => Array.from(rooms.values(), (room) => room.client.settings).filter(Boolean)
+  return { open, sidebar, feeds, updates, settings, resolve: (key) => rooms.get(key)?.client }
 }

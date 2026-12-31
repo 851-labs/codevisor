@@ -1,5 +1,4 @@
 import { validId } from "./records.mjs"
-import { readJson } from "./worktree-http.mjs"
 
 const statuses = new Set([
   "health",
@@ -45,38 +44,4 @@ export function remoteUpdateStatus(method, path, content) {
   if (Object.keys(body).some((key) => key !== "serverChannel" && key !== "harnessIds"))
     return undefined
   return check ? 200 : 202
-}
-
-export function updateRequests({ ready, checkMachine, send, signal }) {
-  async function request(method, path, value, status) {
-    const body = JSON.stringify(value)
-    if (![200, 202].includes(status) || remoteUpdateStatus(method, path, body) !== status)
-      throw new Error("Invalid update request.")
-    await ready()
-    await checkMachine()
-    const deadline = AbortSignal.any([
-      signal,
-      AbortSignal.timeout(method === "GET" && !path.endsWith("&refresh=1") ? 10000 : 30000)
-    ])
-    const response = await send(path, { method, body, signal: deadline, updateControl: true })
-    if (response.status !== status) {
-      await response.body?.cancel()
-      throw new Error("Update request failed.")
-    }
-    const result = await readJson(
-      response,
-      path === "harnesses/check-updates" ||
-        path === "sync/harness-readiness" ||
-        path === "harnesses?include=lifecycle"
-        ? 4 * 1024 * 1024
-        : 128 * 1024,
-      true
-    )
-    await checkMachine()
-    return result
-  }
-  return {
-    get: (path) => request("GET", path, undefined, 200),
-    write: request
-  }
 }
