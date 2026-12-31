@@ -254,7 +254,7 @@ describe("makeSelfUpdater release resolution", () => {
 
       expect((await instance.check({ channel: "alpha" })).lastApply).toMatchObject({
         state: "failed",
-        message: expect.stringMatching(/^Failed to download .*: HTTP 404$/)
+        message: "Failed to download the server update: HTTP 404"
       })
     })
   })

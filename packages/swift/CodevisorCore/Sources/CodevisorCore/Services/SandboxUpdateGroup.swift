@@ -25,7 +25,7 @@ public struct SandboxUpdateGroup: Identifiable, Equatable, Sendable {
       return "\(active.machineName) · \(active.detailText)"
     }
     if let first = failures.first {
-      return failures.count == 1 ? "\(first.machineName) failed to update" : "\(failures.count) updates failed"
+      return failures.count == 1 ? "\(first.machineName) · \(first.detailText)" : "\(failures.count) updates failed"
     }
     let running = "\(servers.count) running"
     let pending = servers.filter(\.updateAvailable)

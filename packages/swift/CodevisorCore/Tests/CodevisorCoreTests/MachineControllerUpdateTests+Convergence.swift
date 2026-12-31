@@ -18,6 +18,46 @@ extension MachineControllerUpdateTests {
     )
   }
 
+  @Test("A fresh controller follows an existing update without applying it again")
+  func resumeRemoteUpdate() async throws {
+    let fake = SyncFakeServerClient(projects: [], sessions: [])
+    fake.configureUpdate(current: "1.0", latest: "2.0")
+    fake.configureDrain(polls: 5)
+    _ = try await fake.applyServerUpdate(channel: .stable)
+    let clock = AdvancingServerUpdateScheduler()
+    let controller = makeController(fake: fake, attempts: 5, clock: clock)
+    let remote = accountMachine("remote-a", name: "Remote")
+    signIn(controller, machines: [remote])
+    defer { controller.stopEventSync() }
+    await controller.refreshStatus(for: remote.id)
+    await controller.refreshServerUpdates(for: [remote.id], force: false)
+    await controller.connectionsById[remote.id]?.serverUpdate.observer?.value
+    #expect(fake.appliedUpdates == 1)
+    #expect(controller.serverUpdateInfo(for: remote.id)?.currentVersion == "2.0")
+    #expect(controller.serverUpdatePhase(for: remote.id) == .idle)
+  }
+
+  @Test("Closing the caller and retrying leaves a single observer for a long install")
+  func updatesOutliveCaller() async throws {
+    let fake = SyncFakeServerClient(projects: [], sessions: [])
+    fake.configureUpdate(current: "1.0", latest: "2.0")
+    fake.applyProgressReports = Array(
+      repeating: ServerUpdateApplyState(state: "installing", targetVersion: "2.0", at: "attempt"),
+      count: 6)
+    let clock = AdvancingServerUpdateScheduler()
+    let controller = makeController(fake: fake, attempts: 3, clock: clock)
+    defer { controller.stopEventSync() }
+    await controller.refreshStatus(for: "local")
+    let first = Task { await controller.updateServer(machineId: "local") }
+    let second = Task { await controller.updateServer(machineId: "local") }
+    first.cancel()
+    await second.value
+    #expect(controller.serverUpdateInfo(for: "local")?.currentVersion == "2.0")
+    await first.value
+    #expect(fake.appliedUpdates == 1)
+    #expect(controller.serverUpdatePhase(for: "local") == .idle)
+  }
+
   @Test("Convergence follows the build the machine reports installing")
   func remoteServerUpdateConvergesOnReportedBuild() async throws {
     let fake = SyncFakeServerClient(projects: [], sessions: [])

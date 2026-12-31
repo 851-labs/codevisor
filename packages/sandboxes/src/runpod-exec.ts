@@ -25,10 +25,32 @@ export const runpodExec = async (
     if (Date.now() >= deadline) return timedOut()
     const seconds = Math.ceil((deadline - Date.now()) / 1000)
     const start = [...staged.setup, launch(seconds), collect(0)].join("\n")
-    const first = await run(start, staged.env)
-    return await output(first, (page) => run(enter + "; " + collect(page)), deadline)
+    const read = (page: number, initial?: () => Promise<Reply>) =>
+      collectReply(() => run(enter + "; " + collect(page)), deadline, initial)
+    const first = await read(0, () => run(start, staged.env))
+    return await output(first, read, deadline)
   } finally {
     await run(`rm -rf -- '${dir}'`).catch(() => undefined)
+  }
+}
+
+const collectionRetries = 3
+
+const collectReply = async (
+  resume: () => Promise<Reply>,
+  deadline: number,
+  first = resume
+): Promise<Reply> => {
+  let request = first
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await request()
+    } catch (cause) {
+      if (attempt >= collectionRetries || Date.now() >= deadline) throw cause
+      if (cause instanceof RunpodError && cause.status !== undefined && cause.status < 500)
+        throw cause
+      request = resume
+    }
   }
 }
 

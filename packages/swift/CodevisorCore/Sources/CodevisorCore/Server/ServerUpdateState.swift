@@ -16,6 +16,7 @@ final class ServerUpdateState {
   var checkError: String?
   var restartDrain: ServerRestartDrainState?
   var updateRun: ServerUpdateRunState?
+  @ObservationIgnored var observer: Task<Void, Never>?
   var phase: ServerUpdatePhase = .idle
   var statusMessage: String?
   var progress: Double?

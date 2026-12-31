@@ -88,6 +88,7 @@ public struct UpdateComponent: Identifiable, Equatable, Sendable {
       let reason = message.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
       return reason.isEmpty ? "Update failed" : "Update failed: \(reason)"
     case .idle:
+      if let versionCheckError { return versionCheckError }
       if let change = pendingVersionChange {
         return "\(change.installed) → \(change.latest)"
       }

@@ -99,13 +99,14 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
   const exclusively = async (
     id: string,
     work: () => Promise<unknown>,
-    queued?: StoredSandbox
+    queued?: StoredSandbox | (() => Promise<void>)
   ): Promise<void> => {
     if (busy.has(key(id)))
       throw new SandboxFailure(409, "That sandbox is busy; try again in a moment")
     busy.set(key(id), queued ? "setup" : "exclusive")
     try {
-      if (queued?.runner && queued.replacingDevice) {
+      if (typeof queued === "function") await queued()
+      else if (queued?.runner && queued.replacingDevice) {
         await deps.services.store.workspaces.beginReplacement(
           deps.userId,
           queued,

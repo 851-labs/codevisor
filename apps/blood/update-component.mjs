@@ -78,11 +78,20 @@ function target(value, status, channel) {
     currentBuild: current,
     available: updateAvailable,
     phase: lastApply?.state,
+    reportAt: lastApply?.at,
+    reportTarget: lastApply?.targetVersion,
+    message:
+      typeof lastApply?.message === "string"
+        ? lastApply.message
+            .replace(/[\p{Cc}\p{Cf}]/gu, " ")
+            .trim()
+            .slice(0, 240)
+        : undefined,
     channel
   }
 }
 
-async function serverUpdate(host, status, channel, force) {
+export async function serverUpdate(host, status, channel, force) {
   verifyUpdate(["stable", "alpha"].includes(channel))
   const path = "update?channel=" + channel + (force ? "&refresh=1" : "")
   return target(await host.get(path), status, channel)

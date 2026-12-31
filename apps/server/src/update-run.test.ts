@@ -251,7 +251,18 @@ describe("update run", () => {
     expect(world.updates.state().state).toBe("idle")
   })
 
-  it("lets a retried server update replace one still waiting for its restart", async () => {
+  it("shares a single release check and restart between concurrent update endpoints", async () => {
+    const world = makeWorld()
+    const [direct, batch] = await Promise.all([
+      world.updates.startServerUpdate("stable"),
+      world.updates.start({ harnessIds: [], serverChannel: "stable" })
+    ])
+    await world.settled("restarting")
+    expect(batch.server?.targetVersion).toBe(direct.targetVersion)
+    expect(world.steps).toEqual(["pause all chats", "restart server"])
+  })
+
+  it("joins a retried server update still waiting for its restart", async () => {
     const world = makeWorld()
     await world.updates.start({ harnessIds: ["codex"], serverChannel: "stable" })
     await world.settled("updating")
@@ -264,7 +275,7 @@ describe("update run", () => {
     await expect(world.updates.startServerUpdate("stable")).resolves.toMatchObject({
       accepted: true
     })
-    expect(world.steps.filter((step) => step === "restart server")).toHaveLength(2)
+    expect(world.steps.filter((step) => step === "restart server")).toHaveLength(1)
   })
 
   it("adds harnesses to a running pause until its installs finish", async () => {

@@ -23,7 +23,7 @@ function statusText(row) {
   if (row.pending) return "Waiting for server " + row.pending.version + "…"
   if (server?.phase === "installing") return "Installing…"
   if (server?.phase === "draining") return "Pausing chats…"
-  if (server?.phase === "failed") return "The last server update failed."
+  if (server?.phase === "failed") return server.message || "The last server update failed."
   if (row.host.local) return "Managed by the Codevisor app"
   if (!server) return "Choose Check for Updates to look for a server release."
   const channel = server.channel === "alpha" ? "Alpha" : "Stable"

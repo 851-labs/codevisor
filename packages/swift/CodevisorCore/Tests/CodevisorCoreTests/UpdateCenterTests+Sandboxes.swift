@@ -69,6 +69,7 @@ extension UpdateCenterTests {
     let e2b = try #require(center.sandboxGroups.first)
     await center.updateSandboxes(in: e2b.id)
     #expect(clients.map(\.appliedUpdates) == [1, 1, 0, 0])
+    #expect(center.sandboxGroups.first?.detailText.contains("Download failed") == true)
     #expect(center.sandboxGroups.first?.failures.map(\.machineId) == [servers[1].id])
     #expect(controller.serverUpdateInfo(for: servers[0].id)?.currentVersion == "2.0")
 

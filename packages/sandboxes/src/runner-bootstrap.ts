@@ -115,13 +115,13 @@ const stageUpdate = [
   "umask 077",
   'base="$1"; runner="$2"; data="$3"; device="$4"; idle="$5"; version="$6"',
   'test -f "$data/runner.json"',
-  'test ! -d "$runner.pending" || exit 75',
+  'test ! -d "$runner.pending" || exit 76',
   'if test -f "$runner/VERSION" && test "$(cat "$runner/VERSION")" = "$version" && ! flock -n "$data/runner.lock" true; then exit 0; fi',
   'stage=$(mktemp -d "$runner.next.XXXXXXXX")',
   `trap 'rm -rf "$stage"' EXIT`,
-  `sh -ec ${shellQuote(install)} sh "$base" "$stage" "$data" "$7"`,
-  'test "$(cat "$stage/RUNNER_PROTOCOL")" = 1',
-  'test "$(cat "$stage/RUNNER_UPDATE")" = 1',
+  `sh -ec ${shellQuote(install)} sh "$base" "$stage" "$data" "$7" || exit 78`,
+  'test "$(cat "$stage/RUNNER_PROTOCOL")" = 1 || exit 77',
+  'test "$(cat "$stage/RUNNER_UPDATE")" = 1 || exit 77',
   '"$stage/bin/codevisor-runner" --data-dir "$data" --activate-update "$stage" "$device" "$idle" "$version"'
 ].join("\n")
 
@@ -140,7 +140,7 @@ export const updateRunnerRequest = (
     "set -eu",
     ...runnerHome,
     ...superviseRunner(env),
-    `as_runner ${environmentAssignments(env)}flock -w 2 -E 75 -o "$data/update.lock" sh -ec ${shellQuote(stageUpdate)} sh ${shellQuote(release.archiveBase)} "$runner" "$data" ${shellQuote(deviceId)} ${idle ? "idle" : "active"} ${shellQuote(release.version)} ${shellQuote(release.harnessId ?? "codex")} </dev/null`,
+    `as_runner ${environmentAssignments(env)}flock -w 2 -E 76 -o "$data/update.lock" sh -ec ${shellQuote(stageUpdate)} sh ${shellQuote(release.archiveBase)} "$runner" "$data" ${shellQuote(deviceId)} ${idle ? "idle" : "active"} ${shellQuote(release.version)} ${shellQuote(release.harnessId ?? "codex")} </dev/null`,
     ""
   ].join("\n")
 })

@@ -10,6 +10,7 @@ struct ServerUpdateWait {
   private let scheduler: ServerUpdateScheduler
   private let budget: Duration
   private var deadline: ContinuousClock.Instant
+  private let reportDeadline: ContinuousClock.Instant
   private var lastInstallProgress: Double?
   private var lastInstallMessage: String?
   private var migrationStartedAt: ContinuousClock.Instant?
@@ -26,6 +27,7 @@ struct ServerUpdateWait {
     self.scheduler = scheduler
     self.budget = budget
     deadline = scheduler.now() + budget
+    reportDeadline = deadline + .seconds(15 * 60)
   }
 
   var hasTimeLeft: Bool {
@@ -40,7 +42,12 @@ struct ServerUpdateWait {
     targetVersion == nil || version == targetVersion
   }
 
-  mutating func extendDeadline() {
+  mutating func noteActiveReport() {
+    guard scheduler.now() < reportDeadline else { return }
+    extendDeadline()
+  }
+
+  private mutating func extendDeadline() {
     deadline = max(deadline, scheduler.now() + budget)
   }
 

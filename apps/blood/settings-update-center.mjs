@@ -8,6 +8,7 @@ import {
   component,
   inspectUpdates,
   machineStatus,
+  serverUpdate,
   startUpdates,
   stopUpdates,
   verifyPlan,
@@ -18,15 +19,24 @@ const restartWindow = 5 * 60 * 1000
 
 function installed(server, target) {
   if (!server || server.database !== "ready" || server.current !== target.version) return false
-  return target.build === undefined || server.build === target.build
+  return target.build === undefined || server.build >= target.build
 }
 
-function resultFor(status, target, now) {
+async function resultFor(host, status, target, now) {
   if (!target) return {}
   if (installed(status.server, target))
     return { message: "Server updated to " + target.version + "." }
   if (status.server?.database === "failed")
     return { message: "The server could not finish updating its data." }
+  if (status.server) {
+    const report = await serverUpdate(host, status, target.channel, false).catch(() => undefined)
+    const matches = report && (!report.reportTarget || report.reportTarget === target.version)
+    if (matches && report.phase === "failed" && report.reportAt !== target.reportAt)
+      return { message: report.message || "The server update failed." }
+    if (matches && ["installing", "draining"].includes(report.phase))
+      return { pending: target, message: report.message || "Updating…" }
+  }
+  if (status.run && status.run.state !== "idle") return { pending: target }
   if (now - target.at > restartWindow)
     return { message: "Couldn’t confirm the server update. Refresh Status before trying again." }
   return { pending: target }
@@ -76,8 +86,9 @@ export function machineUpdateCenter(local, connect, confirmed, clock = Date.now)
 
   async function read(host, release) {
     const status = await machineStatus(host)
-    const result = resultFor(status, pending.get(host), clock())
-    if (!result.pending) pending.delete(host)
+    const result = await resultFor(host, status, pending.get(host), clock())
+    if (!result.pending && pending.delete(host) && result.message)
+      checked.set(host, { status, outcome: result.message })
     const previous = checked.get(host)
     if (
       previous &&
@@ -86,7 +97,7 @@ export function machineUpdateCenter(local, connect, confirmed, clock = Date.now)
     )
       checked.delete(host)
     const row = component(host, status, checked.get(host), result.pending)
-    if (result.message) row.message = result.message
+    row.message = result.message || checked.get(host)?.outcome
     return row
   }
 
@@ -152,6 +163,8 @@ export function machineUpdateCenter(local, connect, confirmed, clock = Date.now)
         verifyUpdate(isDeepStrictEqual(await machineStatus(row.host), row.status))
         ensureCurrent(model)
         const offer = await inspectUpdates(row, model.release)
+        if (["draining", "installing"].includes(offer.server?.phase))
+          pending.set(row.host, { ...offer.server, at: clock() })
         checked.set(row.host, offer)
         return !offer.error
       })

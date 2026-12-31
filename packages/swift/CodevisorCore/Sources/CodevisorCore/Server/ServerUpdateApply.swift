@@ -25,7 +25,7 @@ struct ServerUpdateApply {
           do {
             let request = ServerUpdateRunRequest(harnessIds: harnessIds, serverChannel: channel)
             return try await client.startUpdateRun(request).server ?? declined
-          } catch {}
+          } catch CodevisorServerClientError.httpStatus(let code, _) where code == 404 || code == 409 {}
         }
         return try await client.applyServerUpdate(channel: channel)
       },
@@ -34,4 +34,26 @@ struct ServerUpdateApply {
   }
 
   private static let declined = ServerUpdateApplied(accepted: false, targetVersion: nil)
+}
+
+extension ServerUpdateInfo {
+  var activeUpdate: ServerUpdateApplied? {
+    guard let report = lastApply, report.resolvedState == .draining || report.resolvedState == .installing else {
+      return nil
+    }
+    return ServerUpdateApplied(
+      accepted: true,
+      targetVersion: report.targetVersion ?? latestVersion,
+      targetBuildNumber: report.targetBuildNumber ?? latestBuildNumber,
+      draining: report.resolvedState == .draining)
+  }
+}
+
+extension ServerUpdateApplyState {
+  var failureReason: String {
+    guard let reason = message?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty else {
+      return "The machine reported a failed install without a reason. Check its update logs."
+    }
+    return reason
+  }
 }
