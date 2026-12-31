@@ -67,7 +67,10 @@ fn audio_event(mut line: BotCall, status: u64, bytes: [u8], now: u64) {
 }
 
 priv fn control_call(mut s: State, host: u64, now: u64, mut bytes: [u8]) -> bool needs { HtmlHost } {
-    if s.call.phase == .Review { begin_audio(mut s, host) }
+    if s.call.phase == .Review {
+        begin_audio(mut s, host)
+        return false
+    }
     if s.call.phase == .Idle || s.call.phase == .Ending { return false }
     if !bot_calls_available(s) {
         s.call.end("disabled")
