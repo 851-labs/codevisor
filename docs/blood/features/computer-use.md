@@ -1,0 +1,25 @@
+# Computer Use controls, live view and recording
+
+## Host and observe activity
+
+- Computer Use setup requests Accessibility and Screen Recording. Explain what the agent can read and operate. Show granted, waiting and restart-required states. Keep normal manual use available when an agent is absent.
+- Support agent-directed application/window selection, observation, accessible element search, actions, typing, paste, pointer and scrolling, screenshots and window changes. Handle windows closing, foreground changes, stale elements, unavailable controls and large observation results. Associate activity with the correct session.
+- Show a control status item with app icons (up to four visible), agent label and color. Menu lists controlled applications and allows stopping individual activity. Remove ended sessions and terminated apps. Distinguish the host control indicator from the viewer’s dismissible preview.
+- Live view follows the controlled app. Show cursor and frames while available. Keep view-only previews free of forwarded control. Handle no active app, target change, viewer limit, old host, connection loss and host end. Offer preview placement and expansion through the live preview controls.
+- Record a chosen window or display, with cursor option, frame rate, duration and size. Default maximum dimension 1920 (640–3840), duration 60 seconds (1–300), cursor included. Reject absent, ambiguous or disappeared targets. Cancel before capture or when the session closes. No global Mac recording chord here.
+
+## Storage and service
+
+OS owns permission decisions. Control entries, presentation, foreground arbitration and viewers last for a session. Completed recordings are files. Host uses a local Computer Use bridge for tool and close-session messages. Remote preview uses `/v1/live-preview/socket` with tool, status and frame messages. Keep recording ownership separate from workspace arrangement.
+
+**Reconsider** Closing the small live view can leave agent activity running. Label the effect of Close separately from Stop.
+
+## Swift references
+
+- `apps/macos/Codevisor/Features/Setup` — [ComputerUseSetupSheet.swift](../../../apps/macos/Codevisor/Features/Setup/ComputerUseSetupSheet.swift)
+- `packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Permissions` — [ComputerUsePermissionsModel.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Permissions/ComputerUsePermissionsModel.swift)
+- `packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server` — [ComputerUseControlStatusItem.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseControlStatusItem.swift), [ComputerUseBridge.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseBridge.swift), [ComputerUseBridge+Observation.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseBridge+Observation.swift), [ComputerUseBridge+Windows.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseBridge+Windows.swift), [ComputerUsePresentationState.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUsePresentationState.swift), [ComputerUseNativeSharing.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseNativeSharing.swift), [ComputerUseRecordings.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseRecordings.swift), [ComputerUseRecordingOptions.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseRecordingOptions.swift), [LivePreviewConnection.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/LivePreviewConnection.swift)
+- `packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/ScreenSharing` — [ComputerUseRemotePreview.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/ScreenSharing/ComputerUseRemotePreview.swift)
+- `apps/macos/Codevisor/Features/Session/ComputerUse` — [ComputerUsePiPOverlay.swift](../../../apps/macos/Codevisor/Features/Session/ComputerUse/ComputerUsePiPOverlay.swift)
+
+[All areas](README.md)

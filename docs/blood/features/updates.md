@@ -1,0 +1,27 @@
+# Updates, restart and release handoff
+
+## Discover and apply
+
+- Check for Updates from app menu, palette or sidebar footer opens Settings → Updates. No dedicated key. Group app, server and harness versions by machine with separate sandbox checks. Check Again, show last refresh, unknown or missing version, checking, everything current, available, partial failure, offline or unavailable. Background upkeep refreshes on a five-minute interval and handles wake/network recovery.
+- Choose Update, Update All or applicable sandbox group. Confirm major changes. Show progress, waiting, pausing chat counts, download, preparation, installation, data update, restart, reconnect and continuing chats. Prevent conflicting operations. Allow Cancel only where supported. Failure offers Details, scrollable/copyable long output and Try Again.
+- Plan by machine, machines with the app last. Coordinate harness runs, server updates and holds for app restart. Recheck previous failures before replacing the app. Handle busy chats, another running instance, unknown run state, server migration failure, disconnect during restart and relaunch failure with manual reopen guidance.
+- Mac updater selects Stable/Alpha feed, discovers build and release information, downloads, extracts, handles local server and launch agent, passes instance ownership into replacement and relaunches. Failure must unwind the hold. Disable channel change during checking or installation. Do not assume a development build can self-update.
+
+## Relaunch and service
+
+Preserve channel and `updateCenter.pendingSession` in client storage. On relaunch reconcile remaining component IDs with newly available versions and recorded server run. Preserve client directory, account references, drafts, queue, pane layout and server data across the replacement. Verify takeover with an actual release candidate before shipping a runtime migration.
+
+GET `/v1/update`, POST `/v1/update/apply`, GET/POST/DELETE `/v1/restart/drain` and `/v1/updates/run`, POST `/v1/shutdown`. Harness and sandbox checks use their component routes. Observe `update.changed`, `restart.drain.updated`, `update.run.updated`, `session.updateGate.updated` and app updater callbacks.
+
+**Reconsider** A disconnected host after installation can resemble a failed update. Compare reported build and data readiness before offering to install again.
+
+## Swift references
+
+- `apps/macos/Codevisor/Features/Updates` — [AppUpdateCommands.swift](../../../apps/macos/Codevisor/Features/Updates/AppUpdateCommands.swift), [UpdateCenterView.swift](../../../apps/macos/Codevisor/Features/Updates/UpdateCenterView.swift), [SparkleUpdateController.swift](../../../apps/macos/Codevisor/Features/Updates/SparkleUpdateController.swift), [HeadlessUserDriver.swift](../../../apps/macos/Codevisor/Features/Updates/HeadlessUserDriver.swift), [MacServerAgentController.swift](../../../apps/macos/Codevisor/Features/Updates/MacServerAgentController.swift), [AppRelauncher.swift](../../../apps/macos/Codevisor/Features/Updates/AppRelauncher.swift)
+- `apps/macos/Codevisor` — [AppUpkeep.swift](../../../apps/macos/Codevisor/AppUpkeep.swift)
+- `packages/swift/CodevisorCore/Sources/CodevisorCore/Services` — [UpdateCenter.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Services/UpdateCenter.swift), [UpdateComponent.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Services/UpdateComponent.swift), [UpdateAllPlan.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Services/UpdateAllPlan.swift), [UpdateAllRun.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Services/UpdateAllRun.swift)
+- `packages/swift/CodevisorCore/Sources/CodevisorCore/Server` — [ServerUpdateApply.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Server/ServerUpdateApply.swift), [ServerUpdateRun.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Server/ServerUpdateRun.swift), [ServerUpdateStages.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Server/ServerUpdateStages.swift), [ServerUpdateWait.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Server/ServerUpdateWait.swift), [MachineController+ServerUpdate.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Server/MachineController+ServerUpdate.swift)
+- `packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server` — [AppUpdateHandoff.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/AppUpdateHandoff.swift), [LocalCodevisorServer+UpdateHandoff.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/LocalCodevisorServer+UpdateHandoff.swift)
+- `packages/swift/CodevisorClient/Sources/CodevisorClient` — [CodevisorServerClient+Status.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Status.swift)
+
+[All areas](README.md)
