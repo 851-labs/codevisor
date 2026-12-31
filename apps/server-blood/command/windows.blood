@@ -10,11 +10,53 @@ fn request_windows_stop(port: u64, pid: u64) -> bool needs { server.https.Https 
     true
 }
 
-fn windows_logs(desk: Desk, path: str, follow: bool) -> u8 needs { std.sys.Process } {
-    let env = desk.env.clone()
-    env.set("CODEVISOR_LOG_FILE", path)
-    let program = server.files.join(env.filled("SystemRoot") ?? "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe")
-    let read = "Get-Content -LiteralPath $$env:CODEVISOR_LOG_FILE -Encoding UTF8 -Tail 100"
-    let script = if follow { "$read -Wait" } else { read.clone() }
-    run_here([program, "-NoProfile", "-NonInteractive", "-Command", script], .Some(env.entries()))
+priv const CHUNK: u64 = 65536
+priv const LINES: u64 = 100
+
+fn windows_logs(path: str, follow: bool) -> u8 needs { server.app.AppHost } {
+    show_log(path, follow) catch { thrown => refuse(thrown.message) }
+}
+
+priv fn show_log(path: str, follow: bool) -> u8 needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let info = server.files.target_info(path)?
+    let file = server.files.open_file(path)?
+    defer std.os.close_quiet(move file)
+    let at = tail_start(file, info.len)?
+    let chunk = std.bytes.Bytes.new()
+    loop {
+        while at < info.len {
+            chunk.clear()
+            let count = server.files.read_from(file, at, std.num.min(CHUNK, info.len - at), mut chunk)?
+            if count == 0 { break }
+            if (try std.sys.Stdio.write_out(chunk.view_of())) is .Err(_) { return FAILED }
+            at += count
+        }
+        if !follow { return OK }
+        pause(HALF_SECOND_NS)
+        let latest = server.files.target_info(path)?
+        if latest.file_id() != info.file_id() { return OK }
+        if latest.len < at { at = 0 }
+        info = latest
+    }
+}
+
+priv fn tail_start(file: std.os.Fd, length: u64) -> u64 needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let end = length
+    let lines: u64 = 0
+    let chunk = std.bytes.Bytes.new()
+    while end > 0 {
+        let start = end.saturating_sub(CHUNK)
+        chunk.clear()
+        let count = server.files.read_from(file, start, end - start, mut chunk)?
+        let i = count
+        while i > 0 {
+            i -= 1
+            if chunk.view_of()[i] == 10 && start + i + 1 < length {
+                lines += 1
+                if lines == LINES { return start + i + 1 }
+            }
+        }
+        end = start
+    }
+    0
 }

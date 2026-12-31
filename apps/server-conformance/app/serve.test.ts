@@ -167,19 +167,17 @@ test.runIf(process.platform === "win32")(
 )
 
 test.runIf(process.platform === "win32")(
-  "verifies the Windows server PID before stopping and reads its logs",
+  "verifies the Windows server PID before stopping",
   async () => {
     const home = homeWithTmp()
     const port = await freePort()
     const served = serve(home, ["--preferred-port", String(port)])
     await ready(home, served)
     const data = join(home, "data")
-    const logs = join(home, "logs [test]")
     const env = {
       ...serverEnvironment(home),
       HOME: home,
-      CODEVISOR_DATA_DIR: data,
-      CODEVISOR_LOGS_DIR: logs
+      CODEVISOR_DATA_DIR: data
     }
     const run = (...args: string[]) =>
       execFileSync(binary, ["cli", ...args], {
@@ -188,14 +186,6 @@ test.runIf(process.platform === "win32")(
         timeout: 20000,
         stdio: "pipe"
       })
-    mkdirSync(logs)
-    writeFileSync(
-      join(logs, "server.log"),
-      Array.from({ length: 110 }, (_, i) => "entry-" + i).join("\n")
-    )
-    expect(run("logs").trim().split(/\r?\n/)).toEqual(
-      Array.from({ length: 100 }, (_, i) => "entry-" + (i + 10))
-    )
     const stale = spawn(process.execPath, ["-e", "process.stdin.resume()"], { env })
     onTestFinished(() => {
       stale.kill()

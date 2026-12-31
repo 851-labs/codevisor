@@ -8,6 +8,7 @@ on:
       - apps/server-conformance/runner/**
       - apps/server-conformance/sandbox/**
       - apps/server-conformance/app/serve.test.ts
+      - apps/server-conformance/app/windows-logs.test.ts
       - packages/devtools/src/blood-*.ts
       - scripts/blood.lock.json
       - .github/workflows/check-server-blood-windows.yml
@@ -63,4 +64,4 @@ jobs:
           New-Item -ItemType Directory -Force $env:HOME
           node apps/server-conformance/run.mjs runner mirrors repositories worktrees
       - name: Serve, stop and restart on Windows
-        run: node apps/server-conformance/run.mjs app serve.test.ts -t "starts from an empty|keeps its identity|refuses a second|moves to the next|leaves with its app|connects the Windows|verifies the Windows"
+        run: node apps/server-conformance/run.mjs app serve.test.ts windows-logs.test.ts -t "starts from an empty|keeps its identity|refuses a second|moves to the next|leaves with its app|connects the Windows|verifies the Windows|follows Windows logs|exits when another|answers health and shows|explains wrong flags"
