@@ -4,13 +4,15 @@
 
   public struct ScreenSharingDesktopPreview: View {
     let model: ScreenSharingPaneModel
+    let isActive: Bool
     let onOpen: () -> Void
     @Environment(\.scenePhase) private var scenePhase
     @State private var surface: ScreenSharingSurface?
     @State private var shape = ScreenSharingPreviewShape.standard
 
-    public init(model: ScreenSharingPaneModel, onOpen: @escaping () -> Void) {
+    public init(model: ScreenSharingPaneModel, isActive: Bool, onOpen: @escaping () -> Void) {
       self.model = model
+      self.isActive = isActive
       self.onOpen = onOpen
     }
 
@@ -25,15 +27,23 @@
         .accessibilityLabel("Open Desktop")
         status
       }
-      .onAppear {
-        surface = model.attachPreview()
-        surface?.setOnScreen(scenePhase == .active)
+      .onAppear { if isActive { attach() } }
+      .onChange(of: isActive) { _, isActive in
+        if isActive { attach() } else { detach() }
       }
       .onChange(of: scenePhase) { _, phase in surface?.setOnScreen(phase == .active) }
-      .onDisappear {
-        surface?.detach()
-        surface = nil
-      }
+      .onDisappear(perform: detach)
+    }
+
+    private func attach() {
+      guard surface == nil else { return }
+      surface = model.attachPreview()
+      surface?.setOnScreen(scenePhase == .active)
+    }
+
+    private func detach() {
+      surface?.detach()
+      surface = nil
     }
 
     @ViewBuilder private var picture: some View {

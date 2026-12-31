@@ -3,7 +3,13 @@ import CodevisorUI
 import SwiftUI
 
 struct ChatInspectorHarness: View {
+  private struct Load: Equatable {
+    let session: ChatSession?
+    let repeats: Bool
+  }
+
   let subject: ChatInspectorSubject
+  let isActive: Bool
   @State private var model = WorkspaceInspectorHarnessModel()
 
   var body: some View {
@@ -24,11 +30,11 @@ struct ChatInspectorHarness: View {
         Text("Session unavailable").foregroundStyle(.secondary)
       }
     }
-    .task(id: subject.session) {
-      guard let session = subject.session else { return }
-      while !Task.isCancelled {
+    .task(id: Load(session: subject.session, repeats: isActive)) {
+      guard let session = subject.session, isActive || model.snapshot(for: session) == nil else { return }
+      await model.load(session, client: subject.client, animated: true)
+      while isActive, (try? await Task.sleep(for: .seconds(120))) != nil {
         await model.load(session, client: subject.client, animated: true)
-        try? await Task.sleep(for: .seconds(120))
       }
     }
   }

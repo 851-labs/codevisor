@@ -5,37 +5,47 @@ import SwiftUI
 struct ChatInspectorAttachments: View {
   let subject: ChatInspectorSubject
   let tab: WorkspaceInspectorTab
+  let isActive: Bool
   let model: WorkspaceInspectorMediaModel
+  @State private var hasLoaded = false
 
   private var isMedia: Bool { tab == .media }
   private var isEmpty: Bool { isMedia ? model.media.isEmpty : model.links.isEmpty }
   private var phase: WorkspaceInspectorMediaModel.Phase { isMedia ? model.mediaPhase : model.linksPhase }
+  private var refreshesEmptyPage: Bool { isEmpty && hasLoaded && phase == .loading }
   private var hasMore: Bool { isMedia ? model.hasMoreMedia : model.hasMoreLinks }
 
   var body: some View {
-    if !isEmpty {
-      if isMedia {
-        gallery
-      } else {
-        ForEach(model.links) { link in
-          Link(destination: link.url) {
-            Label {
-              VStack(alignment: .leading) {
-                Text(link.title ?? link.url.host() ?? link.url.absoluteString)
-                  .foregroundStyle(.primary).lineLimit(2)
-                Text(link.url.absoluteString)
-                  .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-              }
-            } icon: {
-              Image(systemName: "link")
-            }
-          }
+    List {
+      if !isEmpty {
+        if isMedia { gallery } else { ForEach(model.links, content: row) }
+      }
+      status
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+    }
+    .onChange(of: phase) { _, phase in
+      if phase == .loaded { hasLoaded = true }
+    }
+    .task(id: isActive) {
+      guard isActive || phase == .idle else { return }
+      await model.reload(tab, workspaceId: subject.workspaceId, client: subject.client)
+    }
+  }
+
+  private func row(_ link: ServerWorkspaceLink) -> some View {
+    Link(destination: link.url) {
+      Label {
+        VStack(alignment: .leading) {
+          Text(link.title ?? link.url.host() ?? link.url.absoluteString)
+            .foregroundStyle(.primary).lineLimit(2)
+          Text(link.url.absoluteString)
+            .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
         }
+      } icon: {
+        Image(systemName: "link")
       }
     }
-    status
-      .listRowBackground(Color.clear)
-      .listRowSeparator(.hidden)
   }
 
   private var gallery: some View {
@@ -57,7 +67,7 @@ struct ChatInspectorAttachments: View {
   }
 
   @ViewBuilder private var status: some View {
-    switch phase {
+    switch refreshesEmptyPage ? .loaded : phase {
     case .idle, .loading:
       ProgressView().frame(maxWidth: .infinity)
     case let .failed(message):
