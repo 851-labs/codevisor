@@ -49,10 +49,10 @@ fn Hands.let_go(hands: Hands) needs { std.os.Libc, std.sys.Net } {
     })
 }
 
-fn Hands.hang_up(hands: Hands) needs { std.os.Libc } {
+fn Hands.hang_up(hands: Hands) needs { server.wire.SocketControl, std.os.Libc } {
     hands.held.with_mutex({ mut grip =>
         grip.is_open = false
-        let _ = try std.os.Libc.shutdown(grip.fd.borrow().raw_fd(), BOTH_WAYS)
+        server.wire.shut_down(grip.fd.borrow().raw_fd(), BOTH_WAYS)
     })
 }
 

@@ -48,7 +48,7 @@ pub fn Server.has_exited(engine: Server) -> bool { engine.child.has_exited() }
 
 pub fn Server.end_input(engine: Server) { engine.child.end_input() }
 
-pub fn Server.stop(engine: Server) needs { std.sys.ProcSys } {
+pub fn Server.stop(engine: Server) needs { std.sys.Process, std.sys.ProcSys } {
     if engine.is_old { engine.child.signal(std.os.SIGTERM) } else { engine.child.end_input() }
     if !engine.child.wait_exit(STOP_PATIENCE_NS) { engine.child.signal(std.sys.SIGKILL) }
 }

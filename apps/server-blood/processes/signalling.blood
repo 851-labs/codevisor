@@ -7,6 +7,20 @@ pub fn signal_child(child: std.sys.IoChild, number: i32) needs { std.sys.Process
     if pid != 0 { let _ = try std.sys.Process.kill(pid.to_u64(), number) }
 }
 
-pub fn signal_group(group: i32, number: i32) -> bool needs { std.sys.ProcSys } { group > EVERY_PROCESS && std.sys.ProcSys.kill(-group, number) == 0 }
+pub fn signal_pid(pid: i32, number: i32) -> bool needs { std.sys.ProcSys, std.sys.Process } {
+    if pid <= EVERY_PROCESS { return false }
+    if std.os.target() == .Windows { return signal_windows(pid, number) }
+    std.sys.ProcSys.kill(pid, number) == 0
+}
 
-pub fn is_group_running(group: i32) -> bool needs { ProcessTable } { group > EVERY_PROCESS && has_group(list_processes(), group) }
+pub fn signal_group(group: i32, number: i32) -> bool needs { ProcessTable, std.sys.ProcSys, std.sys.Process } {
+    if group <= EVERY_PROCESS { return false }
+    if std.os.target() == .Windows { return signal_tree(group, number) }
+    std.sys.ProcSys.kill(-group, number) == 0
+}
+
+pub fn is_group_running(group: i32) -> bool needs { ProcessTable } {
+    if group <= EVERY_PROCESS { return false }
+    if std.os.target() == .Windows { return list_processes().any { process => process.pid == group } }
+    has_group(list_processes(), group)
+}

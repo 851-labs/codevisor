@@ -177,7 +177,7 @@ priv fn stop_groups(groups: Vec<i32>, mut first: Child, mut second: Child) needs
     signal_groups(groups, std.sys.SIGKILL)
 }
 
-priv fn signal_groups(groups: Vec<i32>, number: i32) needs { std.sys.ProcSys } { for group in groups { let _ = server.processes.signal_group(group, number) } }
+priv fn signal_groups(groups: Vec<i32>, number: i32) needs { server.processes.ProcessTable, std.sys.Process, std.sys.ProcSys } { for group in groups { let _ = server.processes.signal_group(group, number) } }
 
 priv fn Child.end(move child: Child) needs { RunnerHost } {
     let Child { program, group, process } = move child

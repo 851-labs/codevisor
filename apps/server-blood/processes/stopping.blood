@@ -5,7 +5,7 @@ namespace server.processes
 priv const FIRST_WAIT_NS: u64 = 25000000
 priv const LONGEST_WAIT_NS: u64 = 400000000
 
-pub bundle StopHost = { ProcessTable, std.sys.Clock, std.sys.ProcSys }
+pub bundle StopHost = { ProcessTable, std.sys.Clock, std.sys.Process, std.sys.ProcSys }
 
 pub fn stop_processes(initial: Vec<Process>, patience: Patience) needs { StopHost } fails { server.thrown.Thrown } {
     let hunt = Hunt.of(initial)
@@ -54,20 +54,20 @@ priv fn Hunt.joins(hunt: Hunt, process: Process, descendants: std.Set<i32>, grou
     descendants.contains(process.pid) || groups.contains(process.group)
 }
 
-priv fn Hunt.signal(mut hunt: Hunt, remaining: Vec<Process>, is_forced: bool, hangs_up: bool) needs { std.sys.ProcSys } {
+priv fn Hunt.signal(mut hunt: Hunt, remaining: Vec<Process>, is_forced: bool, hangs_up: bool) needs { std.sys.ProcSys, std.sys.Process } {
     for process in remaining {
         if is_forced { hunt.force(process) } else { hunt.ask(process, hangs_up) }
     }
 }
 
-priv fn Hunt.ask(mut hunt: Hunt, process: Process, hangs_up: bool) needs { std.sys.ProcSys } {
+priv fn Hunt.ask(mut hunt: Hunt, process: Process, hangs_up: bool) needs { std.sys.ProcSys, std.sys.Process } {
     if !hunt.initial.contains(process.pid) || holds(hunt.asked, process) { return }
     if hangs_up { send(process, std.sys.Signal.Hup.number()) }
     send(process, std.sys.Signal.Term.number())
     hunt.asked.push(process)
 }
 
-priv fn Hunt.force(mut hunt: Hunt, process: Process) needs { std.sys.ProcSys } {
+priv fn Hunt.force(mut hunt: Hunt, process: Process) needs { std.sys.ProcSys, std.sys.Process } {
     if holds(hunt.forced, process) { return }
     send(process, std.sys.SIGKILL)
     hunt.forced.push(process)
@@ -75,7 +75,7 @@ priv fn Hunt.force(mut hunt: Hunt, process: Process) needs { std.sys.ProcSys } {
 
 priv fn holds(list: Vec<Process>, process: Process) -> bool { list.any { known => known.is_same(process) } }
 
-priv fn send(process: Process, signal: i32) needs { std.sys.ProcSys } { let _ = std.sys.ProcSys.kill(process.pid, signal) }
+priv fn send(process: Process, signal: i32) needs { std.sys.ProcSys, std.sys.Process } { let _ = server.processes.signal_pid(process.pid, signal) }
 
 priv fn report_survivors(remaining: Vec<Process>) needs { ProcessTable } fails { server.thrown.Thrown } {
     let table = list_processes()

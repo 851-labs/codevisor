@@ -65,7 +65,7 @@ pub fn Pool.give_back(pool: Pool, crew: server.processes.Crew, lease: Lease) nee
     }), { move refused => IdleWatch.release(move refused) })
 }
 
-pub fn Pool.close(pool: Pool) needs { std.sys.ProcSys } {
+pub fn Pool.close(pool: Pool) needs { std.sys.Process, std.sys.ProcSys } {
     let entries = std.sync.Shared.with_mutex(pool.table, { mut table =>
         table.is_shut = true
         std.mem.replace(mut table.entries, Vec.new_linear<Entry>())
@@ -123,12 +123,12 @@ priv fn Table.take_idle(mut table: Table, lease: Lease) -> Option<Entry> {
     try table.entries.swap_remove(at)
 }
 
-priv fn Pool.retire(pool: Pool, lease: Lease) needs { std.sys.ProcSys } {
+priv fn Pool.retire(pool: Pool, lease: Lease) needs { std.sys.Process, std.sys.ProcSys } {
     let idle: Option<Entry> = std.sync.Shared.with_mutex(pool.table, { mut table => table.take_idle(lease) })
     if move idle is .Some(entry) { Entry.stop(move entry) }
 }
 
-priv fn Entry.stop(move entry: Entry) needs { std.sys.ProcSys } {
+priv fn Entry.stop(move entry: Entry) needs { std.sys.Process, std.sys.ProcSys } {
     entry.engine.stop()
     Entry.release(move entry)
 }

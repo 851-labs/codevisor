@@ -114,7 +114,7 @@ pub fn Client.hang_up(client: Client) {
     client.reword_refusals()
 }
 
-pub fn Client.close(client: Client) needs { std.sys.ProcSys } {
+pub fn Client.close(client: Client) needs { std.sys.Process, std.sys.ProcSys } {
     client.hang_up()
     client.child.end_input()
     client.child.signal(std.sys.Signal.Term.number())

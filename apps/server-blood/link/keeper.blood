@@ -121,7 +121,7 @@ priv fn Keeper.wait_for_exit(keeper: Keeper, pid: i32) needs { LinkHost } {
         if !is_gone { std.sys.Clock.sleep(std.time.nanos(EXIT_LOOK_NS)) }
     }
     if !is_gone {
-        let _ = std.sys.ProcSys.kill(pid, std.sys.SIGKILL)
+        let _ = server.processes.signal_pid(pid, std.sys.SIGKILL)
         let _ = try std.sys.ProcSys.wait(pid, mut status, 0)
     }
     std.sys.Stdio.eprintln("[runner] The runner (pid $pid) exited")

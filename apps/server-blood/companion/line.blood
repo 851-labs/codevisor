@@ -59,20 +59,20 @@ pub fn Line.release(move line: Line) needs { std.os.Libc } {
 
 pub fn Line.is_closed(line: Line) -> bool { line.is_closed.with { flag => flag.load(.Acquire) } }
 
-pub fn Line.close(line: Line) needs { std.os.Libc, std.sys.ProcSys } {
+pub fn Line.close(line: Line) needs { std.sys.Process, server.wire.SocketControl, std.os.Libc, std.sys.ProcSys } {
     line.end(GONE)
     line.voice.stop()
 }
 
-pub fn Line.request(line: Line, payload: server.values.Value, is_stopped: () -> bool) -> server.values.Value needs { std.os.Libc, std.sys.Net, std.sys.Clock, std.sys.ProcSys } fails { Refusal } {
+pub fn Line.request(line: Line, payload: server.values.Value, is_stopped: () -> bool) -> server.values.Value needs { std.sys.Process, server.wire.SocketControl, std.os.Libc, std.sys.Net, std.sys.Clock, std.sys.ProcSys } fails { Refusal } {
     line.request_within(payload, FOREVER_NS, is_stopped)?
 }
 
-pub fn Line.tidy(line: Line, payload: server.values.Value) -> server.values.Value needs { std.os.Libc, std.sys.Net, std.sys.Clock, std.sys.ProcSys } fails { Refusal } {
+pub fn Line.tidy(line: Line, payload: server.values.Value) -> server.values.Value needs { std.sys.Process, server.wire.SocketControl, std.os.Libc, std.sys.Net, std.sys.Clock, std.sys.ProcSys } fails { Refusal } {
     line.request_within(payload, HOUSEKEEPING_NS, { => false })?
 }
 
-priv fn Line.request_within(line: Line, payload: server.values.Value, patience_ns: u64, is_stopped: () -> bool) -> server.values.Value needs { std.os.Libc, std.sys.Net, std.sys.Clock, std.sys.ProcSys } fails { Refusal } {
+priv fn Line.request_within(line: Line, payload: server.values.Value, patience_ns: u64, is_stopped: () -> bool) -> server.values.Value needs { std.sys.Process, server.wire.SocketControl, std.os.Libc, std.sys.Net, std.sys.Clock, std.sys.ProcSys } fails { Refusal } {
     if is_stopped() { fail Refusal { message: CANCELLED.clone() } }
     let pending = line.waiting.begin()
     line.voice.say(server.values.object().with_text("id", "${pending.id}").with_all(payload.clone()).to_json_line().view_of().to_vec())

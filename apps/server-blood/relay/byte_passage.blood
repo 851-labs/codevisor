@@ -52,7 +52,7 @@ priv fn carry_bytes(app: server.app.App, voice: Voice, move inbox: std.sync.Chan
 
 priv const BOTH_WAYS: i32 = 2
 
-priv fn end_traffic(fd: std.os.Fd) needs { std.os.Libc } { let _ = try std.os.Libc.shutdown(fd.borrow().raw_fd(), BOTH_WAYS) }
+priv fn end_traffic(fd: std.os.Fd) needs { server.wire.SocketControl, std.os.Libc } { server.wire.shut_down(fd.borrow().raw_fd(), BOTH_WAYS) }
 
 priv fn send_out(voice: Voice, bell: std.sync.Channel<()>, fd: std.os.Fd) -> bool needs { server.app.AppHost } {
     let piece = std.bytes.Bytes.new()
@@ -80,7 +80,7 @@ priv fn Feeding.run(feeding: Feeding) needs { server.app.AppHost } {
     }
 }
 
-priv fn Feeding.cut(feeding: Feeding) needs { std.os.Libc } { end_traffic(feeding.fd) }
+priv fn Feeding.cut(feeding: Feeding) needs { server.wire.SocketControl, std.os.Libc } { end_traffic(feeding.fd) }
 
 priv fn Feeding.end(move feeding: Feeding) needs { std.sys.Net } {
     let Feeding { voice, inbox, fd } = move feeding

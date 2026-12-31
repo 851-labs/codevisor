@@ -1,7 +1,42 @@
 namespace server.processes
 
 test "a signal never reaches our own group or every process" {
-    provide { std.sys.ProcSys } {
+    provide { ProcessTable, std.sys.ProcSys, std.sys.SystemProcess } {
         for group in [0i32, 1, -1] { assert !signal_group(group, 0) }
+    }
+}
+
+@tag("live")
+test "the process table identifies this process and its working folder" {
+    provide { ProcessTable, std.sys.SystemProcess } {
+        let own = ProcessTable.own()
+        let .Some(me) = list_processes().find { process => process.pid == own } else { assert false; return }
+        assert me.started_us > 0
+        assert me.started() != ""
+        assert !me.is_zombie
+        assert is_running(own.to_u64())
+        assert own_folder() is .Some(_)
+    }
+}
+
+@tag("live")
+test "stopping a Windows command also stops its child" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, std.sys.ProcSys, ProcessTable } {
+        let script = "require('node:child_process').spawn(process.execPath, ['-e', 'console.log(1); setInterval(() => {}, 1000)'], {stdio:'inherit'})"
+        let child = Launch { program: "node", args: ["-e", script] }.start()?
+        defer std.sys.IoChild.abort(move child)
+        let pid = child.pid().to_i32()
+        let ready = std.bytes.Bytes.new()
+        let patience_ns: u64 = 10000000000
+        assert child.read_stdout_within(mut ready, patience_ns)? > 0
+        let .Some(descendant) = list_processes().find { row => row.parent == pid } else { assert false; return }
+        assert signal_group(pid, std.sys.SIGKILL)
+        assert child.wait_within(patience_ns)? is .Some(_)
+        let deadline = std.sys.Clock.now() + patience_ns
+        while list_processes().any({ row => row.is_same(descendant) }) {
+            assert std.sys.Clock.now() < deadline
+            std.sys.Clock.sleep(std.time.millis(10))
+        }
     }
 }

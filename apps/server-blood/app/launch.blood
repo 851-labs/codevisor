@@ -5,7 +5,7 @@ pub fn main() -> u8 {
         std.sys.Host,
         std.sys.Threads.Live,
         std.sys.ProcSys,
-        std.os.Libc,
+        std.os.Libc, server.wire.SocketControl,
         server.sqlite.Engine,
         server.processes.ProcessTable,
         server.link.RunnerStarter,
