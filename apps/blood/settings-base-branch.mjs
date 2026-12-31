@@ -10,7 +10,8 @@ const labelLimit = 512
 const fetchNote = "Git may contact remotes and prune stale remote-tracking branches."
 const changed = "The project changed. Refresh Projects and try again."
 
-export async function branchPanel({ get, info, write }) {
+export async function branchPanel({ get, info, write, project }) {
+  if (project !== undefined && !validId(project)) throw new Error(changed)
   const read = navigationReader(get, info)
 
   async function projects() {
@@ -18,15 +19,21 @@ export async function branchPanel({ get, info, write }) {
     const groups = localProjectGroups(info, listing)
     const choices = groups.map(({ choice }) => choice)
     const verify = settingsProjects(info, listing, choices)
+    const context = { read, verify, info, get, write }
     const byId = new Map(groups.map((group) => [group.choice.id, group]))
-    const context = { read, verify, info, get, write, back: projects }
-    const rows = []
+    const verified = verify(listing)
 
-    for (const row of verify(listing)) {
-      const group = byId.get(row.id)
-      if (!group.choice.git) continue
-      rows.push(projectRow(context, group, row))
+    if (project !== undefined) {
+      const group = byId.get(project)
+      const row = verified.find(({ id }) => id === project)
+      if (!row || !group?.choice.git) throw new Error(changed)
+      return projectRoot(projectScope(context, group, row))
     }
+
+    const root = { ...context, back: projects }
+    const rows = verified
+      .filter((row) => byId.get(row.id).choice.git)
+      .map((row) => projectRow(projectScope(root, byId.get(row.id), row)))
     return projectPage(rows, typeof write === "function")
   }
 
@@ -82,8 +89,9 @@ function memberOrder(left, right) {
   return left.id.toUpperCase() < right.id.toUpperCase() ? -1 : 1
 }
 
-function projectScope({ read, verify, info, get, write, back }, group, detail) {
+function projectScope({ read, verify, info, get, write, back }, group, row) {
   const { name, id } = group.choice
+  const detail = row.repository || row.locations[0] || ""
   const targets = structuredClone(gitTargets(group))
   const label = detail && detail.length <= labelLimit ? `“${name}” (${detail})` : `“${name}”`
 
@@ -94,22 +102,37 @@ function projectScope({ read, verify, info, get, write, back }, group, detail) {
     if (!fresh || !isDeepStrictEqual(gitTargets(fresh), targets)) throw new Error(changed)
   }
 
-  return { name, label, targets, check, get, write, back }
+  return { name, label, detail, targets, check, get, write, back }
+}
+
+function projectNote(editable) {
+  return editable
+    ? "New worktrees start from the base branch. " + fetchNote
+    : "Read-only. Open an interactive connection to fetch branches or change the base branch."
+}
+
+function projectRoot(scope) {
+  const editable = typeof scope.write === "function"
+  const group = currentGroup(scope, currentBranch(scope.targets))
+
+  async function back() {
+    await scope.check()
+    return projectRoot(scope)
+  }
+
+  if (editable) group.rows[0].actions = [loadAction({ ...scope, back }, "Fetch Branches")]
+  return { title: "Base Branch", note: projectNote(editable), groups: [group] }
 }
 
 function projectPage(rows, editable) {
   const group = { title: "Local Git Projects", rows }
   if (!rows.length) group.note = "No local Git projects available."
-  const note = editable
-    ? "New worktrees start from the base branch. " + fetchNote
-    : "Read-only. Open an interactive connection to fetch branches or change the base branch."
+  const note = projectNote(editable)
   return { title: "Base Branch", note, groups: [group] }
 }
 
-function projectRow(context, group, row) {
-  const detail = row.repository || row.locations[0] || ""
-  const scope = projectScope(context, group, detail)
-  const { name, targets, write } = scope
+function projectRow(scope) {
+  const { name, targets, write, detail } = scope
   const value = currentBranch(targets) || "Unavailable"
   const project = { title: name, value, detail: detail.length <= 2048 ? detail : "" }
   if (typeof write === "function") project.actions = [loadAction(scope, "Branches")]
@@ -195,7 +218,7 @@ function branchPage(scope, listing, query = "", offset = 0, message) {
     title: "Base Branch",
     note: message,
     groups: [
-      { title: scope.name, rows: [currentRow(scope.targets, current, listing)] },
+      currentGroup(scope, current, listing),
       { title: "Remote branches", rows, note: resultsNote(listing, matches.length, offset) }
     ],
     fields: [
@@ -206,21 +229,27 @@ function branchPage(scope, listing, query = "", offset = 0, message) {
   }
 }
 
-function currentRow(targets, current, { branches, incomplete }) {
+function currentGroup({ name, targets, write }, current, listing) {
   const details = []
-  if (current && !branches.has(current)) details.push("Unavailable.")
+  const missing = listing && current && !listing.branches.has(current)
+  if (missing) details.push("Unavailable.")
   if (targets.every(({ project }) => project.worktreeBase == null))
     details.push("No base branch is set. Codevisor tries origin/main for new worktrees.")
-  if (mixedBases(targets)) details.push("Base branches differ across local checkouts.")
-  if (incomplete) details.push("Some branches couldn’t be loaded. Try reloading.")
-  return { title: current || "Unavailable", value: "Current", detail: details.join(" ") }
+  if (listing?.incomplete) details.push("Some branches couldn’t be loaded. Try reloading.")
+
+  const row = { title: current || "Unavailable", value: "Current", detail: details.join(" ") }
+  const group = { title: name, rows: [row] }
+  if (!mixedBases(targets)) return group
+
+  group.note = "Saved base branches differ across local Git checkouts."
+  if (typeof write === "function")
+    group.note += " Choose a remote branch to align all local Git checkouts."
+  return group
 }
 
 function mixedBases(targets) {
-  const first = targets[0].project.worktreeBase ?? legacyBase
-  return targets.some(
-    ({ project }) => !isDeepStrictEqual(project.worktreeBase ?? legacyBase, first)
-  )
+  const first = targets[0].project.worktreeBase ?? null
+  return targets.some(({ project }) => !isDeepStrictEqual(project.worktreeBase ?? null, first))
 }
 
 function resultsNote({ branches, incomplete }, count, start) {

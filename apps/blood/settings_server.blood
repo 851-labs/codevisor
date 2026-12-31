@@ -51,7 +51,8 @@ fn refresh_server(mut settings: SettingsState, harness: str = "") {
     let page = panel_route(settings)
     if !page.is_empty() {
         if !settings.server.flow.task.is_empty() { return }
-        let data = std.json.encode<PageRequest>(PageRequest { tab: page.clone(), harness: harness.clone() })
+        let project = if page == "branches" || page == "deleteProject" { settings.history.project.clone() } else { "" }
+        let data = std.json.encode<PageRequest>(PageRequest { tab: page.clone(), harness: harness.clone(), project: move project })
         let subpage = settings.server.flow.subpage
         reset_settings_panel(mut settings.server)
         settings.server.flow.subpage = subpage

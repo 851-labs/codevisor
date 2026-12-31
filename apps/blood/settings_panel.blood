@@ -44,7 +44,14 @@ namespace codevisor
     required: bool = false
 }
 
+@derive(std.Json, Eq) struct ProjectImpact {
+    project: str
+    workspaces: Vec<str>
+}
+
 @derive(std.Json) struct SettingsPanel {
+    impact: Option<ProjectImpact> = .None
+    removal: Option<ProjectImpact> = .None
     auth_pending: bool = false
     watch_ms: u64 = 0
     voice_enabled: bool = false
@@ -62,6 +69,7 @@ namespace codevisor
 @derive(std.Json) struct PageRequest {
     tab: str
     @std.Json(omit_empty) harness: str = ""
+    @std.Json(omit_empty) project: str = ""
     token: str = ""
     action: u64 = 0
     confirmed: bool = false
@@ -69,7 +77,7 @@ namespace codevisor
 }
 @derive(std.Json) struct PagePoll { task: str }
 
-@derive(Copy, Eq) enum SettingsSubpage { Root, Clone, Branches }
+@derive(Copy, Eq) enum SettingsSubpage { Root, Clone, Branches, DeleteProject }
 
 struct PanelFlow {
     sign_in_host: str = ""
@@ -113,6 +121,7 @@ fn panel_route(settings: SettingsState) -> str {
     if tab == .General && settings.server.inline_privacy { return "privacy" }
     if tab == .Projects && page == .Clone { return "clone" }
     if tab == .Projects && page == .Branches { return "branches" }
+    if tab == .Projects && page == .DeleteProject { return "deleteProject" }
     settings_panel_name(tab)
 }
 
@@ -181,6 +190,12 @@ fn run_panel_button(mut s: State, generation: u64, id: u64, confirmed: bool) {
         if ask.id != id || item.confirm.is_empty() { return }
     } else if flow.ask is .Some { return }
     if !s.demonstration && (page.tab != panel_route(s.settings) || (item.writing && (browsing(s) || !s.navigation.settings_write))) { return }
+    if page.tab == "deleteProject" && !allow_project_removal(s, page, item) {
+        s.settings.server.flow.error = "Finish sending, save any file changes, and clear unsent drafts in this project first."
+        s.settings.server.flow.ask = .None
+        s.settings.revision += 1
+        return
+    }
     if item.plugin_terms {
         if page.tab == "plugins" && !s.demonstration && !confirmed && !item.writing && item.confirm.is_empty() {
             s.settings.server.flow.terms = true
@@ -306,6 +321,10 @@ fn panel_result(mut settings: SettingsState, move reply: Reply, mut cmds: ui.Cmd
     }
     if !task.is_empty() && reply.panel is .Some(page) && page.tab == panel_route(settings) &&
         !page.token.is_empty() && page.fields.len() <= 12 && !page.title.is_empty() {
+        if page.removal is .Some(removal) && !confirmed_removal(settings, removal) {
+            panel_failure(mut settings)
+            return
+        }
         let login = plugin_handoff(settings, page, reply)
         let browser = cloud_browser_handoff(settings, page, reply)
         if !reply.voice_clip.is_empty() && settings.history.current == .Voice && settings.server.flow.writing &&

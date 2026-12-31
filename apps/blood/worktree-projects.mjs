@@ -8,6 +8,7 @@ import { localProjects } from "./project-choices.mjs"
 import { projectDefaults } from "./project-defaults.mjs"
 import { projectPanel } from "./project-panel.mjs"
 import { projectStars } from "./project-stars.mjs"
+import { projectBinding } from "./settings-project-target.mjs"
 import { settingsProjects } from "./settings-projects.mjs"
 
 export function worktreeProjects({
@@ -83,6 +84,27 @@ export function worktreeProjects({
     throw new Error("Could not verify project settings")
   }
 
+  function bindSettings(project) {
+    const installed = current
+    function check() {
+      if (installed !== current || frame) throw new Error("Projects changed")
+    }
+    return projectBinding(
+      project,
+      installed,
+      async () => {
+        check()
+        const result = await readProject("navigation")
+        check()
+        return result
+      },
+      (next) => {
+        check()
+        publish(next)
+      }
+    )
+  }
+
   function install({ navigation: listing, project }) {
     if (!Number.isSafeInteger(listing.eventCursor) || listing.eventCursor < current.cursor)
       throw new Error("Stale projects")
@@ -148,6 +170,7 @@ export function worktreeProjects({
 
   return {
     discover,
+    bindSettings,
     get defaults() {
       return current.defaults
     },

@@ -5,7 +5,6 @@ import { harnessPanel } from "./harness-panel.mjs"
 import { identifier } from "./question-fields.mjs"
 import { validId } from "./records.mjs"
 import { PluginAccountIssue } from "./settings-account-steps.mjs"
-import { branchPanel } from "./settings-base-branch.mjs"
 import { clonePanel } from "./settings-clone.mjs"
 import { cloudPanels } from "./settings-cloud.mjs"
 import { developerPanel, featureFlagPaths, voiceEnabled } from "./settings-developer.mjs"
@@ -14,6 +13,7 @@ import { harnessesPanel } from "./settings-harnesses.mjs"
 import { networkPreference } from "./settings-network.mjs"
 import { catalogReadKind } from "./settings-plugin-catalog.mjs"
 import { privacyPanel } from "./settings-privacy.mjs"
+import { projectPanels } from "./settings-project-target.mjs"
 import { sandboxesPanel } from "./settings-sandboxes.mjs"
 import { settingsService } from "./settings-service.mjs"
 import { providerStatus, signInWrite } from "./settings-sign-in.mjs"
@@ -81,6 +81,7 @@ const reads = [
   "updates/run"
 ]
 const interactiveReads = [
+  "fs/list",
   "projects/:id/git/branches",
   "projects/clone-settings",
   "cloud/local-network",
@@ -185,7 +186,7 @@ export function settingsTransport(options) {
     return checkedRead(path, undefined, readSettings)
   }
 
-  const readOnly = { get, info, refresh: () => {} }
+  const readOnly = { get, info, projectTargets: !!options.projects, refresh: () => {} }
   let context = readOnly
   if (editable)
     context = {
@@ -196,6 +197,7 @@ export function settingsTransport(options) {
       audioPlayback: process.platform === "darwin",
       secureFields: process.platform === "darwin",
       authAvailable,
+      projectTargets: !!options.projects,
       harnessTargets: installed && management,
       write: settingsWriter(options, management, authAvailable)
     }
@@ -204,7 +206,7 @@ export function settingsTransport(options) {
     {
       skills: skillsPanel,
       clone: clonePanel,
-      branches: branchPanel,
+      ...projectPanels(options),
       sandboxes: sandboxesPanel,
       ...cloudPanels(options, context),
       harnesses: (_, target) => harnessesPanel(manage, target),
@@ -286,6 +288,12 @@ function settingsWriter(
   authAvailable
 ) {
   function permitted(method, path, status) {
+    if (method === "DELETE" && typeof path === "string" && path.startsWith("projects/"))
+      return (
+        status === 204 &&
+        /^projects\/[a-zA-Z0-9_-]{1,128}(?:\?deleteFiles=true)?$/.test(path) &&
+        confirmationScope.getStore() === true
+      )
     if (method === "PATCH" && matches("mcps/:id", path) && confirmationScope.getStore() !== true)
       return false
     if (typeof path === "string" && path.includes("/oauth-start?")) {
