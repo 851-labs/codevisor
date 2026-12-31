@@ -1,0 +1,66 @@
+namespace server.vnc
+
+fn windows_watcher(app: server.app.App) -> server.processes.Launch {
+    server.processes.Launch { program: server.computer.windows_program(app), args: ["clipboard"], input: .Pipe, timeout_ns: 0 }
+}
+
+fn watch_windows_clipboard(child: server.processes.Child) {
+    send_clipboard_request(child, clipboard_request("watch", "watch"))
+}
+
+fn windows_clipboard_work(child: server.processes.Child, wish: Wish, news: std.sync.Sink<News>, outbox: server.http.Outbox) {
+    match wish {
+        .Look => send_clipboard_request(child, clipboard_request("look", "read")),
+        .Fetch { id } => send_clipboard_request(child, clipboard_request("read:$id", "read")),
+        .Place { id, items } => {
+            if windows_clipboard_data(items) is .Some(data) {
+                send_clipboard_request(child, clipboard_request("write:$id", "write").with_copy("data", data))
+            } else {
+                let _ = news.send(News.Placed { id: id.clone(), items: [], error: .Some("No supported Windows clipboard format.") })
+                outbox.wake()
+            }
+        },
+    }
+}
+
+priv fn clipboard_request(id: str, kind: str) -> server.values.Value { server.values.object().with_text("id", id).with_text("type", kind) }
+
+priv fn send_clipboard_request(child: server.processes.Child, message: server.values.Value) {
+    child.write(std.bytes.of_str("${message.to_json()}\n"))
+}
+
+priv fn windows_format(kind: str) -> bool {
+    kind == TEXT_KIND || kind == "public.html" || kind == "public.rtf" || kind == "public.png" || kind == "public.jpeg"
+}
+
+fn windows_clipboard_data(items: Vec<Vec<Copied>>) -> Option<server.values.Value> {
+    for item in items {
+        let data = server.values.object()
+        for part in item {
+            if windows_format(part.kind) && !data.has(part.kind) {
+                data.put(part.kind, server.values.owned_text(std.enc.base64_str(part.data, .Standard)))
+            }
+        }
+        if data.pairs_of_text().len() > 0 { return .Some(data) }
+    }
+    .None
+}
+
+fn windows_clipboard_reply(line: str) -> Option<News> {
+    let frame = server.values.parse_json_text(line)?
+    if frame.is_text("type", "changed") { return .Some(.Changed) }
+    let id = frame.said("id")
+    if id == "watch" { return .Some(if frame.is_on("result") { News.Watching } else { News.Stopped }) }
+    let item: Vec<Copied> = []
+    for (kind, data) in frame.record("result").pairs_of_text() {
+        if !windows_format(kind) { continue }
+        let bytes = std.enc.base64_decode_vec_with(std.bytes.of_str(data), .Standard, .Lenient) ?? continue
+        item.push(Copied { kind: kind.clone(), data: bytes })
+    }
+    let items: Vec<Vec<Copied>> = if item.is_empty() { [] } else { [item] }
+    let error: Option<str> = if items.is_empty() { .Some(frame.owned("error") ?? "The Windows clipboard is empty or unsupported.") } else { .None }
+    if id == "look" { return .Some(.Looked { items, error }) }
+    if id.starts_with("read:") { return .Some(.Fetched { id: id[5..].clone(), items, error }) }
+    if id.starts_with("write:") { return .Some(.Placed { id: id[6..].clone(), items, error }) }
+    .None
+}

@@ -1,9 +1,5 @@
 namespace server.vnc
 
-enum Wish { Look, Fetch { id: str }, Place { id: str, items: Vec<Vec<Copied>> } }
-
-priv linear struct Watch { app: server.app.App, child: server.processes.Child, output: server.processes.ChildOutput, news: std.sync.Sink<News>, outbox: server.http.Outbox }
-
 priv linear struct Work { app: server.app.App, x11: Vec<(str, str)>, wish: Wish, news: std.sync.Sink<News>, outbox: server.http.Outbox }
 
 priv const XCLIP_NS: u64 = 5000000000
@@ -32,24 +28,9 @@ priv const WRITES: [(str, str); 6] = [
     ("public.rtf", "text/rtf"),
 ]
 
-fn start_watching(app: server.app.App, x11: Vec<(str, str)>, move news: std.sync.Sink<News>, outbox: server.http.Outbox) -> Option<server.processes.Child> needs { server.app.AppHost } {
-    if xclip(x11, ["-version"]) is .None {
-        std.sync.Sink.release(move news)
-        return .None
-    }
-    let launch = server.processes.Launch { program: "python3", args: ["-c", WATCHER.clone()], folder: "/", env: .Some(x11_environment(x11)), input: .Pipe, timeout_ns: 0 }
-    match move try server.processes.start_child(launch, app.trees, app.crew) {
-        .Err(_) => {
-            std.sync.Sink.release(move news)
-            .None
-        },
-        .Ok(started) => {
-            let (child, output) = move started
-            let watching = child.share()
-            follow_watcher(Watch { app: app.share(), child: move child, output: move output, news: move news, outbox: outbox.share() })
-            .Some(move watching)
-        },
-    }
+fn x11_watcher(x11: Vec<(str, str)>) -> Option<server.processes.Launch> needs { std.sys.Process, std.sys.ProcSys } {
+    if xclip(x11, ["-version"]) is .None { return .None }
+    .Some(server.processes.Launch { program: "python3", args: ["-c", WATCHER.clone()], folder: "/", env: .Some(x11_environment(x11)), input: .Pipe, timeout_ns: 0 })
 }
 
 fn start_work(app: server.app.App, x11: Vec<(str, str)>, wish: Wish, move news: std.sync.Sink<News>, outbox: server.http.Outbox) needs { server.app.AppHost } {
@@ -58,40 +39,6 @@ fn start_work(app: server.app.App, x11: Vec<(str, str)>, wish: Wish, move news: 
         work.run()
         Work.end(move work)
     }), { move refused => Work.end(move refused) })
-}
-
-priv fn follow_watcher(move watch: Watch) needs { server.app.AppHost } {
-    let crew = watch.app.crew.share()
-    crew.keep(std.sys.Thread.spawn<Watch, ()>(move watch, std.sys.Thread.Options {}, |move watch| { Watch.run(move watch) }), { move refused => Watch.end(move refused) })
-    server.processes.Crew.release(move crew)
-}
-
-priv fn Watch.run(move watch: Watch) needs { server.app.AppHost } {
-    let Watch { app, child, output, news, outbox } = move watch
-    let lines = server.harness.LineReader.new()
-    let _ = output.follow({ bytes =>
-        for line in lines.take(bytes) { tell_line(news, line) }
-        outbox.wake()
-    })
-    let _ = news.send(News.Stopped)
-    outbox.wake()
-    Watch.end(Watch { app: move app, child: move child, output: move output, news: move news, outbox: move outbox })
-}
-
-priv fn tell_line(news: std.sync.Sink<News>, line: Vec<u8>) {
-    let said = std.text.trim(std.text.from_utf8_lossy(line))
-    if said == "ready" { let _ = news.send(News.Watching) }
-    if said == "changed" { let _ = news.send(News.Changed) }
-}
-
-priv fn Watch.end(move watch: Watch) needs { server.app.AppHost } {
-    let Watch { app, child, output, news, outbox } = move watch
-    child.end_input()
-    server.processes.Child.release(move child)
-    server.processes.ChildOutput.release(move output)
-    std.sync.Sink.release(move news)
-    server.http.Outbox.release(move outbox)
-    server.app.App.release(move app)
 }
 
 priv fn Work.run(work: Work) needs { server.app.AppHost } {

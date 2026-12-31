@@ -1,6 +1,6 @@
 namespace server.vnc
 
-priv const WINDOWS: str = "windows-desktop"
+const WINDOWS: str = "windows-desktop"
 
 fn windows_offer(app: server.app.App) -> Option<Offer> needs { server.app.AppHost } {
     if !app.settings.uses_desktop { return .None }
