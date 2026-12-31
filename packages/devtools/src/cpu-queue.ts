@@ -40,6 +40,7 @@ const fewestCores = 2
 const shareOfTheMac = 0.8
 const mostBuilds = 6
 const buildsThatAlwaysRun = 2
+const longBuildMilliseconds = 10 * 60_000
 const warmUpMilliseconds = 10_000
 const pollMilliseconds = 250
 const buildMeasuringMilliseconds = 1000
@@ -156,7 +157,9 @@ async function startBuild(queue: CpuQueue, wanted: number): Promise<CoreGrant | 
   const quiet = quietCores(load, running)
   const least = Math.min(fewestCores, wanted)
   const alwaysRun = load.isShortOfMemory ? 1 : buildsThatAlwaysRun
-  if (running.length < alwaysRun) return buildIn(free, Math.min(wanted, Math.max(least, quiet)))
+  const recent = running.filter(({ startedAt }) => Date.now() - startedAt < longBuildMilliseconds)
+  const counted = load.isShortOfMemory ? running : recent
+  if (counted.length < alwaysRun) return buildIn(free, Math.min(wanted, Math.max(least, quiet)))
   if (!load.isShortOfMemory && quiet >= least) return buildIn(free, Math.min(wanted, quiet))
 
   free.close()
