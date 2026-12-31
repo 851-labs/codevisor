@@ -2,6 +2,12 @@
 
 This experimental native desktop client uses Blood. On macOS it uses [Giftapfel](https://github.com/851-labs/giftapfel) for the window, renderer, controls and appearance. It runs independently of the shipping clients. The Mac build targets Apple silicon with Blood 0.0.26. Windows and Linux keep the portable UI on 0.0.24.
 
+## Compiler and cache
+
+`dev.mjs` and `mac/dev.mjs` use the compiler pinned in [scripts/blood.lock.json](../../scripts/blood.lock.json) and one cache for the whole computer, both in `~/.codevisor-development/artifacts/blood`. The Blood server uses the same ones. Every command first trims the cache to 10 GB and drops what deleted checkouts left in it, once that has been unused for an hour. A compiler nobody used for 30 days is removed.
+
+Don’t download a compiler or make a cache of your own: nothing cleans those up. To run the compiler directly, use `node scripts/blood.mjs` with its arguments, for example `node scripts/blood.mjs guide`. Add `--portable` first for Blood 0.0.24. CI sets `BLOOD_BIN` and `BLOOD_CACHE_DIR` to folders of its own.
+
 ## Standalone preview
 
 Download the Mac or Windows archive on the [Blood preview release](https://github.com/851-labs/codevisor/releases?q=blood-preview-&expanded=true). This offline build includes a sample workspace and simulated replies. It runs without a server, an account, Node or the Blood compiler. Changes disappear when you quit.
@@ -25,23 +31,20 @@ For developer-only samples, offscreen frames, and Swift comparisons, see [Blood 
 
 ## Start the client
 
-Use [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) on Apple silicon Macs. Windows and Linux use [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24). Put the compiler on your PATH or set `BLOOD_BIN` to its absolute path. Use a cache outside the checkout.
+Use [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) on Apple silicon Macs. Windows and Linux use [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24). You don’t install either: the commands below download the pinned compiler on first use. See [Compiler and cache](#compiler-and-cache).
 
 The Mac launcher downloads the pinned Giftapfel source on first use and verifies its SHA-256 digest. It assembles a workspace under `tmp/blood` with Giftapfel’s UI, controls, theme, lockfile and the matching Blood desktop dialogs. The installed app and the preview use the same Mac sources. Portable builds use the package and lockfile in this directory. All builds compile with frozen dependencies.
 
 Build from the full checkout. The macOS and Linux builds also use `cc`, a C++17 compiler (`c++`) and `ar` to link Blood’s syntax highlighter. The first build or test compiles the bundled Tree-sitter grammars into `tmp/blood/syntax`. Later runs reuse them until the inputs change.
 
 ```sh
-if [ "$(uname)" != Darwin ]; then (cd apps/blood && "${BLOOD_BIN:-blood}" pkg fetch); fi
 node apps/blood/dev.mjs run
 ```
 
-On Windows, use a Visual Studio 2022 or newer x64 Developer PowerShell with the Windows SDK, MSVC (`cl.exe` for C++), LLVM 18 or newer (`clang` for the C grammars), `lib.exe`, `editbin.exe` and Node 24 on PATH. Set `BLOOD_BIN` to the full path of `blood.exe` and run the following from the checkout root.
+On Windows, use a Visual Studio 2022 or newer x64 Developer PowerShell with the Windows SDK, MSVC (`cl.exe` for C++), LLVM 18 or newer (`clang` for the C grammars), `lib.exe`, `editbin.exe` and Node 24 on PATH. Run the following from the checkout root.
 
 ```powershell
 $env:BLOOD_CPU = "x86-64"
-Push-Location apps/blood
-try { & $env:BLOOD_BIN pkg fetch } finally { Pop-Location }
 node apps/blood/dev.mjs build
 node apps/blood/dev.mjs run --no-build
 ```
@@ -314,7 +317,7 @@ The separate Apple silicon app runs on macOS 15 or later. Open Codevisor first s
 
 Cancel during connection to return to the choices. If the server is unavailable, start Codevisor and select Retry. A damaged or unsigned app can only open the sample. The two apps share your local Codevisor workspaces. Blood keeps its own preferences and drafts.
 
-To build a local copy, set `BLOOD_BIN` to the full path of the pinned compiler and run `node apps/blood/mac/dev.mjs --build-only`. Omit `--build-only` to launch it. Use `--dev` for unoptimized builds. These copies use ad hoc signing. The build tests the reader separately against temporary workspaces. Use the development commands below to try the local connection from source.
+To build a local copy, run `node apps/blood/mac/dev.mjs --build-only`. Omit `--build-only` to launch it. Use `--dev` for unoptimized builds. These copies use ad hoc signing. The build tests the reader separately against temporary workspaces. Use the development commands below to try the local connection from source.
 
 ## Test the standalone Mac reader
 
@@ -493,7 +496,7 @@ node --test apps/blood/*.test.mjs
 
 The test command checks the app once before building native libraries and running tests. Fix any compiler errors it reports before retrying. Use `node apps/blood/dev.mjs test -k "native folder selection"` to run tests matching part of a name. Repeat `-k` or `--filter` for more names. An unfiltered run checks the full Blood suite.
 
-On a Mac, check shared UI changes with both toolchains before shipping. Run the default suite with Blood 0.0.26 for Giftapfel. To exercise the portable UI used by Windows and Linux, set `BLOOD_BIN` to the absolute path of Blood 0.0.24, use its own cache, run `(cd apps/blood && "$BLOOD_BIN" pkg fetch)`, then run `node apps/blood/dev.mjs test --portable`. This runs the portable lint gate before compiling the tests on the Mac host. Use `node apps/blood/dev.mjs lint --portable` to run that gate alone. The preview workflow also checks each platform’s native packaging and window behavior.
+On a Mac, check shared UI changes with both toolchains before shipping. Run the default suite with Blood 0.0.26 for Giftapfel. To exercise the portable UI used by Windows and Linux, run `node apps/blood/dev.mjs test --portable`, which uses Blood 0.0.24. This runs the portable lint gate before compiling the tests on the Mac host. Use `node apps/blood/dev.mjs lint --portable` to run that gate alone. The preview workflow also checks each platform’s native packaging and window behavior.
 
 ## Render a frame
 

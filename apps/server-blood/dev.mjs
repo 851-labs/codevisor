@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { ensureBlood } from "../../packages/devtools/src/blood-artifact.ts"
 import { ghosttyLibrary } from "./native/ghostty.mjs"
 import { nativeLibrary } from "./native/library.mjs"
 import { netLibrary } from "./native/net.mjs"
@@ -10,7 +11,7 @@ import { quickjsSources } from "./native/quickjs.mjs"
 const cwd = fileURLToPath(new URL(".", import.meta.url))
 const repo = resolve(cwd, "../..")
 const output = join(repo, "tmp/blood-server")
-const tool = process.env.BLOOD_BIN || "blood"
+const { tool, environment: blooded } = await ensureBlood("server")
 
 const PROGRAMS = {
   "codevisor-server": "server.app.main",
@@ -53,10 +54,10 @@ function run(words, spoken) {
 }
 
 async function nativeEnvironment() {
-  const ghostty = ghosttyLibrary(repo, output)
+  const ghostty = await ghosttyLibrary(repo, output)
   const net = netLibrary(repo, output)
   const quickjs = await quickjsSources(output)
   const native = await nativeLibrary({ cwd, repo, output, ghostty, net, quickjs })
   const libraries = [native, ghostty, net, process.env.LIBRARY_PATH]
-  return { ...process.env, LIBRARY_PATH: libraries.filter(Boolean).join(":") }
+  return { ...process.env, ...blooded, LIBRARY_PATH: libraries.filter(Boolean).join(":") }
 }

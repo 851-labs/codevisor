@@ -11,45 +11,47 @@ import {
 } from "node:fs"
 import { dirname, join } from "node:path"
 
+import { unpackZig, zigRelease } from "../../../packages/devtools/src/blood-release.ts"
+
 const REPOSITORY = process.env.GHOSTTY_REPOSITORY ?? "https://github.com/ghostty-org/ghostty.git"
-const ZIG_VERSION = "0.16.0"
 const MACHINES = { arm64: "aarch64", x64: "x86_64" }
 const SYSTEMS = { darwin: "macos", linux: "linux-gnu" }
 
-export function ghosttyLibrary(repo, output) {
+export async function ghosttyLibrary(repo, output) {
   const ref = readFileSync(join(repo, "packages/terminal/resources/GHOSTTY-VT-REF"), "utf8").trim()
   const target = `${MACHINES[process.arch]}-${SYSTEMS[process.platform]}`
   const built = join(output, "ghostty-vt", `${ref}-${target}`)
-  if (!existsSync(built)) buildInto(built, ref, target)
+  if (!existsSync(built)) await buildInto(built, ref, target)
   return built
 }
 
-function buildInto(built, ref, target) {
-  const zig = usableZig()
+async function buildInto(built, ref, target) {
   mkdirSync(dirname(built), { recursive: true })
   const work = mkdtempSync(`${built}-`)
   try {
+    const zig = await pinnedZig(work)
     const source = join(work, "source")
     fetchSource(source, ref)
     const prefix = join(work, "out")
-    run(
-      zig,
-      ["build", "-Demit-lib-vt", `-Dtarget=${target}`, "-Doptimize=ReleaseFast", "-p", prefix],
-      source
-    )
+    const settings = [`-Dtarget=${target}`, "-Doptimize=ReleaseFast", "-p", prefix]
+    run(zig, ["build", "-Demit-lib-vt", ...settings], source, {
+      ...process.env,
+      ZIG_GLOBAL_CACHE_DIR: join(work, "zig-cache")
+    })
     renameSync(staged(work, prefix), built)
   } finally {
     rmSync(work, { recursive: true, force: true })
   }
 }
 
-function usableZig() {
-  const zig = process.env.ZIG ?? "zig"
-  const found = versionOf(zig)
-  if (found === ZIG_VERSION) return zig
-  throw new Error(
-    `Building Ghostty's terminal engine needs Zig ${ZIG_VERSION} (found ${found}). Set ZIG to it.`
-  )
+async function pinnedZig(work) {
+  const release = zigRelease()
+  const installed = process.env.ZIG ?? "zig"
+  if (versionOf(installed) === release.version) return installed
+
+  const folder = join(work, "zig")
+  mkdirSync(folder)
+  return unpackZig(release, folder)
 }
 
 function versionOf(zig) {
@@ -76,6 +78,6 @@ function staged(work, prefix) {
   return ready
 }
 
-function run(program, args, cwd) {
-  execFileSync(program, args, { cwd, stdio: "inherit" })
+function run(program, args, cwd, env = process.env) {
+  execFileSync(program, args, { cwd, env, stdio: "inherit" })
 }

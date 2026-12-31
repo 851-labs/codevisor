@@ -59,7 +59,7 @@ function compiler(tool, cwd, args, stderr = "inherit") {
   })
 }
 
-function fetchLocked(tool, cwd) {
+export function fetchLocked(tool, cwd) {
   const frozen = ["--frozen", "pkg", "fetch"]
   try {
     compiler(tool, cwd, frozen, "pipe")

@@ -29,8 +29,11 @@ so do the plugins' own programs in `plugins`, which the server starts as separat
 
 ## Build
 
-`dev.mjs` builds the native libraries, then passes its arguments to the Blood toolchain. Set
-`BLOOD_BIN` to use a compiler that isn't on your `PATH`.
+`dev.mjs` builds the native libraries, then passes its arguments to the Blood compiler. It downloads
+the compiler pinned in `scripts/blood.lock.json` on first use and shares it, and one cache, with the
+Blood client, both in `~/.codevisor-development/artifacts/blood`. Don't download a compiler or make a
+cache of your own: nothing cleans those up. The client's README describes
+[what is kept and for how long](../blood/README.md#compiler-and-cache).
 
 ```sh
 node dev.mjs programs                     # all four, for development, in tmp/blood-server/bin/<name>-dev
@@ -45,8 +48,8 @@ Development builds come from Blood's `--dev` mode. They start faster and trap wi
 The first build needs a few more things. Each is kept in `tmp/blood-server` and built again only when
 what it's made from changes:
 
-- **Ghostty's terminal engine**, at the commit in `packages/terminal`. Set `ZIG` to a Zig 0.16.0
-  compiler.
+- **Ghostty's terminal engine**, at the commit in `packages/terminal`. It needs Zig 0.16.0. Unless
+  that's installed, the build downloads it and deletes it when it's done.
 - **`native/net`**, the Rust networking library from `packages/net` with a C interface. It needs the
   pinned Rust toolchain. It is a workspace of its own, so a change here never rebuilds the library
   that the apps share.

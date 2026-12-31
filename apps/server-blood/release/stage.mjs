@@ -10,9 +10,10 @@ import {
   writeFileSync
 } from "node:fs"
 import { createRequire } from "node:module"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { rootCertificates } from "node:tls"
 
+import { ensureBlood } from "../../../packages/devtools/src/blood-artifact.ts"
 import { writeLaunchers } from "./launchers.mjs"
 import { writeNotices } from "./notices.mjs"
 import { stagePageTool } from "./pages.mjs"
@@ -38,7 +39,8 @@ async function stage(root) {
   stagePrograms(root)
   const inputs = await stagePlugins(repo, root)
   if (process.platform === "linux") inputs.push(...stagePageTool(repo, server, root))
-  await writeNotices({ repo, server, root, inputs })
+  const { tool } = await ensureBlood("server")
+  await writeNotices({ repo, server, root, inputs, toolchain: dirname(tool) })
   writeLaunchers(root)
   writeBuild(root)
   await smokeTest(root, version)

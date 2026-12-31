@@ -497,6 +497,14 @@ serializes concurrent first-time provisioning:
   150 MB on macOS) that the dev cloud and the cloud tests run, pinned in
   `scripts/postgres.lock.json`. Versions unused for 30 days are pruned.
 
+- The Blood compilers (`blood/toolchains/<version>-<platform>`, about
+  240 MB each) and their cache (`blood/cache`) for the Blood client and
+  server, pinned in `scripts/blood.lock.json`. `apps/blood/dev.mjs`,
+  `apps/server-blood/dev.mjs` and `scripts/blood.mjs` set them up and trim
+  the cache to 10 GB on every run, which also drops what deleted worktrees
+  left there an hour after its last use. Compilers unused for 30 days are pruned. Never download a
+  compiler or make a Blood cache yourself.
+
 - The Rust networking library (`net/turbo-cache/` and `net/swift/`): the
   xcframework and the Node addons that the `build:swift` and
   `build:node:<target>` turbo tasks in `packages/net` produce. The dev
