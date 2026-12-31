@@ -9,11 +9,16 @@ export function mascotArt(repo) {
   const path = join(repo, "packages/bot-mascot/resources/mascot.riv")
   const bytes = readFileSync(path)
   const tag = createHash("sha256").update(bytes).digest("base64url")
-  const { section, prefix } = process.platform === "darwin" ? APPLE : OTHER
+  const { section, prefix } =
+    process.platform === "darwin"
+      ? APPLE
+      : process.platform === "win32"
+        ? { section: ".rdata", prefix: "" }
+        : OTHER
   return `#include <stdint.h>
 #include <string.h>
 
-__asm__(".section ${section}\\n.globl ${prefix}codevisor_mascot_file\\n${prefix}codevisor_mascot_file:\\n.incbin ${JSON.stringify(path).replaceAll('"', '\\"')}\\n.byte 0\\n.text\\n");
+__asm__(".section ${section}\\n.globl ${prefix}codevisor_mascot_file\\n${prefix}codevisor_mascot_file:\\n.incbin ${JSON.stringify(path.replaceAll("\\", "/")).replaceAll('"', '\\"')}\\n.byte 0\\n.text\\n");
 extern const char codevisor_mascot_file[];
 
 uint64_t codevisor_mascot_rive_length(void) { return ${bytes.length}; }

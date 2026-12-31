@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process"
-import { readFileSync, rmSync } from "node:fs"
+import { readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { ghosttyLibrary } from "../ghostty.mjs"
 import { dropOthers } from "../keeping.mjs"
 import { kept, keyOf, sqliteSources } from "../library.mjs"
+import { mascotArt } from "../mascot-art.mjs"
 import { netLibrary } from "../net.mjs"
 
 export async function windowsEnvironment(repo, output, blooded) {
@@ -26,6 +27,7 @@ async function windowsLibrary(repo, output, ghostty, net) {
     join(native, "https_client.c"),
     join(native, "windows/account.c"),
     join(native, "windows/disk.c"),
+    join(native, "windows/machine.c"),
     join(native, "windows/processes.c"),
     join(native, "windows/privacy.c"),
     join(native, "windows/pty.c")
@@ -44,14 +46,17 @@ async function windowsLibrary(repo, output, ghostty, net) {
   ]
   const headers = [join(native, "authorities.h"), join(native, "windows/curl_once.h")]
   const inputs = [...sources, ...headers].map((file) => readFileSync(file))
-  const key = keyOf(compiler, JSON.stringify(flags), ...inputs)
+  const art = mascotArt(repo)
+  const key = keyOf(art, compiler, JSON.stringify(flags), ...inputs)
   const library = await kept(join(output, "windows", key), async (cwd) => {
-    const objects = sources.map((source, index) => {
+    writeFileSync(join(cwd, "mascot.c"), art)
+    const objects = [...sources, "mascot.c"].map((source, index) => {
       const object = `${index}.obj`
       execFileSync(compiler, [...flags, "-c", source, "-o", object], { cwd, stdio: "inherit" })
       return object
     })
     execFileSync("llvm-lib", ["/out:codevisor_native.lib", ...objects], { cwd, stdio: "inherit" })
+    rmSync(join(cwd, "mascot.c"))
     for (const file of objects) rmSync(join(cwd, file))
   })
   dropOthers(library)

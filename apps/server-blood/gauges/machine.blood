@@ -4,6 +4,7 @@ pub shareable extern service Machine {
     fn ticks(mut out: [u64]) -> i32 = "codevisor_machine_ticks"
     fn model(mut out: [u8]) -> u64 = "codevisor_machine_model"
     fn memory() -> u64 = "codevisor_machine_memory"
+    fn available() -> u64 = "codevisor_machine_available"
     fn uptime() -> u64 = "codevisor_machine_uptime"
     fn cores() -> u64 = "codevisor_machine_cores"
     fn release(mut out: [u8]) -> u64 = "codevisor_machine_release"
@@ -38,6 +39,7 @@ fn processor_model() -> Option<str> needs { Machine } {
 
 fn memory_use() -> server.values.Value needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, Machine, std.sys.Process, std.sys.Fs } {
     let total = Machine.memory()
+    if std.os.target() == .Windows { return usage(total.saturating_sub(Machine.available()), total) }
     if std.os.target() == .MacOs {
         let used = mac_memory(tool("/usr/bin/vm_stat", []) ?? "") ?? total
         return usage(std.num.min(used, total), total)
