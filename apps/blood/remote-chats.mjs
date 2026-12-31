@@ -198,7 +198,7 @@ async function room(transport, target, storage, assets) {
     plan: models.plan,
     matchesAccount: defaults.matches
   })
-  actions.forks = undefined
+  if (transport.sandbox) actions.forks = undefined
   const { delivery } = actions
 
   async function open(route) {
@@ -251,6 +251,7 @@ async function room(transport, target, storage, assets) {
 
   const callbacks = {
     relative: overview.action,
+    fork: actions.forks?.apply,
     saveDocument: tree.saveDocument,
     submit: delivery.submit.bind(delivery),
     answer: actions.questions.answer,

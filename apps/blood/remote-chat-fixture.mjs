@@ -92,6 +92,10 @@ export async function remoteFixture(lib, options = {}) {
       const reply = await data.saveDocument(route, JSON.parse(body.toString()))
       value = reply.value
       status = reply.status
+    } else if (method === "POST" && route.endsWith("/fork") && data.fork) {
+      const reply = await data.fork(route, body.length)
+      status = reply.status
+      value = reply.value
     } else if (method === "POST" && route.endsWith("/stop") && data.stopTask) {
       status = data.stopTask(route, body.length)
       value = undefined

@@ -58,6 +58,7 @@ export function remoteRoute(path, method, sandbox) {
     case "PUT":
       return terminalPaneRoute(path) || (path.startsWith("fs/document?") && treePath(path))
     case "POST":
+      if (!sandbox && /^sessions\/[\w-]{1,128}\/fork$/.test(path)) return true
       if (
         sandbox &&
         (path === "workspaces" || path.startsWith("projects/") || path.startsWith("agents/"))

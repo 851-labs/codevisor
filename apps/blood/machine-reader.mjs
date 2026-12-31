@@ -16,6 +16,7 @@ const peerActions = new Set([
   "@terminal-input",
   "@save-document",
   "@relative",
+  "@fork",
   "@send",
   "@draft",
   "@answer",
