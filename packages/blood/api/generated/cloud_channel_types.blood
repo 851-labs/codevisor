@@ -1,0 +1,9 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ChannelOpenPayload {
+    pub channel_type: str
+    @std.Json(omit_empty: true) pub params: Option<Json> = .None
+    @std.Json(omit_empty: true) pub compress: Option<bool> = .None
+    @std.Json(omit_empty: true) pub flow_control: Option<bool> = .None
+}

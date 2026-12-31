@@ -1,0 +1,131 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ScreenSharingApp {
+    pub key: str
+    pub name: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ScreenSharingDisplay {
+    pub id: str
+    pub name: str
+    pub width: i64
+    pub height: i64
+    @std.Json(omit_empty: true) pub scales: Option<Vec<i64>> = .None
+    @std.Json(omit_empty: true) pub default_width: Option<i64> = .None
+    @std.Json(omit_empty: true) pub default_height: Option<i64> = .None
+}
+
+@derive(Eq, Show) pub enum ScreenSharingReplyProvider { Native, Vnc, Unrecognized(str) }
+pub fn ScreenSharingReplyProvider.text(x: ScreenSharingReplyProvider) -> str {
+    match x { .Native => "native", .Vnc => "vnc", .Unrecognized(text) => text.clone() }
+}
+pub fn ScreenSharingReplyProvider.from_text(text: str) -> ScreenSharingReplyProvider {
+    match text { "native" => .Native, "vnc" => .Vnc, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ScreenSharingReplyProvider {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ScreenSharingReplyProvider>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ScreenSharingReplyProvider.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ScreenSharingReplyProvider")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ScreenSharingUnavailableDisplay {
+    pub id: str
+    pub name: str
+    pub problem: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ScreenSharingReplyMedia {
+    pub endpoint_id: str
+    @std.Json(omit_empty: true) pub relay_url: Option<str> = .None
+    pub direct_addrs: Vec<str>
+    pub token: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ScreenSharingReplyChallenge {
+    pub host_key: str
+    pub nonce: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ScreenSharingReply {
+    pub version: i64
+    pub status: str
+    @std.Json(omit_empty: true) pub message: Option<str> = .None
+    @std.Json(omit_empty: true) pub provider: Option<ScreenSharingReplyProvider> = .None
+    @std.Json(omit_empty: true) pub control_lease: Option<bool> = .None
+    pub displays: Vec<ScreenSharingDisplay>
+    @std.Json(omit_empty: true) pub unavailable: Option<Vec<ScreenSharingUnavailableDisplay>> = .None
+    @std.Json(omit_empty: true) pub engines: Option<Vec<str>> = .None
+    @std.Json(omit_empty: true) pub media: Option<ScreenSharingReplyMedia> = .None
+    @std.Json(omit_empty: true) pub abilities: Option<Vec<str>> = .None
+    @std.Json(omit_empty: true) pub reason: Option<str> = .None
+    @std.Json(omit_empty: true) pub holder_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub display: Option<ScreenSharingDisplay> = .None
+    @std.Json(omit_empty: true) pub challenge: Option<ScreenSharingReplyChallenge> = .None
+    @std.Json(omit_empty: true) pub session: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum ScreenSharingRequestOperation { Capabilities, Start, Restart, Heartbeat, Stop, SetScale, Unrecognized(str) }
+pub fn ScreenSharingRequestOperation.text(x: ScreenSharingRequestOperation) -> str {
+    match x { .Capabilities => "capabilities", .Start => "start", .Restart => "restart", .Heartbeat => "heartbeat", .Stop => "stop", .SetScale => "setScale", .Unrecognized(text) => text.clone() }
+}
+pub fn ScreenSharingRequestOperation.from_text(text: str) -> ScreenSharingRequestOperation {
+    match text { "capabilities" => .Capabilities, "start" => .Start, "restart" => .Restart, "heartbeat" => .Heartbeat, "stop" => .Stop, "setScale" => .SetScale, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ScreenSharingRequestOperation {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ScreenSharingRequestOperation>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ScreenSharingRequestOperation.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ScreenSharingRequestOperation")? }
+}
+
+@derive(Eq, Show) pub enum ScreenSharingRequestChroma { V444, V420, Unrecognized(str) }
+pub fn ScreenSharingRequestChroma.text(x: ScreenSharingRequestChroma) -> str {
+    match x { .V444 => "444", .V420 => "420", .Unrecognized(text) => text.clone() }
+}
+pub fn ScreenSharingRequestChroma.from_text(text: str) -> ScreenSharingRequestChroma {
+    match text { "444" => .V444, "420" => .V420, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ScreenSharingRequestChroma {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ScreenSharingRequestChroma>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ScreenSharingRequestChroma.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ScreenSharingRequestChroma")? }
+}
+
+@derive(Eq, Show) pub enum ScreenSharingRequestIntent { Open, Attach, Unrecognized(str) }
+pub fn ScreenSharingRequestIntent.text(x: ScreenSharingRequestIntent) -> str {
+    match x { .Open => "open", .Attach => "attach", .Unrecognized(text) => text.clone() }
+}
+pub fn ScreenSharingRequestIntent.from_text(text: str) -> ScreenSharingRequestIntent {
+    match text { "open" => .Open, "attach" => .Attach, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ScreenSharingRequestIntent {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ScreenSharingRequestIntent>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ScreenSharingRequestIntent.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ScreenSharingRequestIntent")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ScreenSharingRequestProof {
+    pub nonce: str
+    pub signature: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ScreenSharingRequest {
+    pub version: i64
+    pub operation: ScreenSharingRequestOperation
+    pub workspace_id: str
+    pub pane_id: str
+    pub viewer_id: str
+    @std.Json(omit_empty: true) pub display_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub scale: Option<Json> = .None
+    @std.Json(omit_empty: true) pub engine: Option<str> = .None
+    @std.Json(omit_empty: true) pub media: Option<CloudTunnelInfo> = .None
+    @std.Json(omit_empty: true) pub chroma: Option<ScreenSharingRequestChroma> = .None
+    @std.Json(omit_empty: true) pub app: Option<ScreenSharingApp> = .None
+    @std.Json(omit_empty: true) pub intent: Option<ScreenSharingRequestIntent> = .None
+    @std.Json(omit_empty: true) pub proof: Option<ScreenSharingRequestProof> = .None
+    @std.Json(omit_empty: true) pub session: Option<str> = .None
+}

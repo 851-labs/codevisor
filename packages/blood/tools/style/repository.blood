@@ -12,7 +12,7 @@ struct Repo {
     texts: Map<str, str> = Map.new()
     sources: Map<str, str> = Map.new()
     prose: Map<str, Set<u64>> = Map.new()
-    /// The code that follows others, without its tests.
+    /// The code that follows others or that a program writes, without its tests.
     followed: Map<str, str> = Map.new()
     /// The package.blood of each package, ours and the others.
     manifests: Map<str, str> = Map.new()
@@ -47,7 +47,7 @@ fn Repo.new(move files: Vec<(str, str)>, move others: Vec<str>, move upstream: U
             r.manifests.insert(where, text.clone())
         }
         let Split { code, prose } = split(text)
-        if r.is_followed(path) {
+        if r.is_followed(path) || is_generated(path) {
             if !is_tests(path) { r.followed.insert(path.clone(), code) }
             continue
         }
@@ -61,6 +61,7 @@ priv fn Repo.is_followed(r: Repo, path: str) -> bool {
     r.upstream.packages.any { name => path.starts_with("$SHARED/$name/") }
 }
 fn Repo.is_ours(r: Repo, where: str) -> bool { !r.is_followed("$where/") }
+fn is_generated(path: str) -> bool { std.text.contains(path, "/generated/") }
 fn is_tests(path: str) -> bool { path.ends_with("_tests.blood") }
 fn in_client(path: str) -> bool { path == CLIENT || path.starts_with("$CLIENT/") }
 

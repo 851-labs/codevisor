@@ -9,12 +9,7 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let now = cmds.now()
     match move m {
         .Start => {}
-        .Known(known) => {
-            // Coalesce questions between turns. Registration takes precedence during startup.
-            if s.desktop_event is .None && known.new_question(s.known) { s.desktop_event = .Some(.Question) }
-            s.known = move known
-            s.sidebar.show(s.known, s.shown, now)
-        }
+        .Machines(updates) => s.hear_machines(move updates, now)
         .Run(id) => if command_named(id) is .Some(c) { s.run(c, mut cmds) }
         .Keys(m) => {
             let places = s.places()

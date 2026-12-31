@@ -1,0 +1,16 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct OpenSessionRequest {
+    @std.Json(omit_empty: true) pub project: Option<CreateProjectRequest> = .None
+    pub session: CreateSessionRequest
+    @std.Json(omit_empty: true) pub update: Option<UpdateSessionRequest> = .None
+    @std.Json(omit_empty: true) pub transcript_limit: Option<i64> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct OpenSessionResponse {
+    pub session: SessionSummary
+    pub transcript: TranscriptPage
+    pub runtime: Json
+    @std.Json(omit_empty: true) pub conversation: Option<BotConversationPage> = .None
+}

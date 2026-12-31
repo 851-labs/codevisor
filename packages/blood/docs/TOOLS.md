@@ -20,6 +20,10 @@ A random test that fails prints `MISO_REPLAY=` and a token. Before `./b test` an
 
 `./b style` checks what the compiler doesn't, in a second or two. `./b style --help` lists the rules.
 
+## The server's API
+
+`./b api` writes `packages/blood/api/generated` from the schemas in `packages/api`: a type for each schema, and a function for each call. Run it after a change there. `bun run blood:api:check` fails when that was forgotten, also before a push.
+
 ## Many worktrees on one Mac
 
 Each worktree has its own `build/`, and all share the compiler and its cache in `~/.codevisor-development/artifacts/blood`. So a second worktree doesn't compile again what the first one has. Everything that compiles asks the repository's queue for cores first (`scripts/heavy.mjs`), four at most. A check and the tests of a few packages have cores of their own there, so they hardly wait. Several steps in a row wait once with `node scripts/heavy.mjs sh -c './b check && ./b style'`. The app itself doesn't wait.

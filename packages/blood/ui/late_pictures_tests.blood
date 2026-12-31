@@ -102,7 +102,7 @@ int main(void) { @autoreleasepool {
         std.sys.write_text(source, PROGRAM)?
         let cmd = std.sys.command("xcrun")
         cmd.args = [
-            "clang", "-std=c23", "-fobjc-arc", "-Ipkg/ui/mac", "-Ipkg/ui", "-I.", source.clone()
+            "clang", "-std=c23", "-fobjc-arc", "-Ipackages/blood/ui/mac", "-Ipackages/blood/ui", "-I.", source.clone()
             "packages/blood/ui/mac/probe_mac.m", "packages/blood/ui/mac/stacks_mac.c"
         ]
         for name in [

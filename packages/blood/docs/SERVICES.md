@@ -25,6 +25,19 @@ A screen asks for things in the words of the app: open this chat, send this mess
 
 The platform is a service as well. What is different on macOS, Linux and Windows is one package with a service, and a folder `mac`, `linux` and `windows` with a layer each. Whoever uses it doesn't know where it runs.
 
+## Asking a server
+
+`client.calls` is the way from a feature to the machines. A feature has four pieces, and `apps/client/calls/calls_tests.blood` is a whole one to copy:
+
+1. **Words:** the service, with a function for each thing to ask that returns a `core.RequestId`, `take_events`, and an enum with what comes back. An answer that can fail is a `Result<_, api.Failure>`, and `Failure.message` says it to the person.
+2. **Live:** an enum of questions with `client.calls.Question`: which call of `api` each one is, and which event its answer makes. That runs on the worker, so an answer is turned into the words of the app there, not in `on` or `draw`. A `client.calls.Line` sends them.
+3. **Mock:** a layer in `samples` that keeps its events in a list until `take_events`.
+4. **The window:** a line in `State.take_news` of `apps/client/window/news.blood`, and a layer in `main.blood`.
+
+Which machines there are, what is on them and what happens there comes from `client.workspaces.MachineService`. A feature whose content changes by itself hears that as `MachineUpdate.Event` and asks again. It never asks on a timer.
+
+A service whose function gives the answer itself, such as `fn list(folder: str) -> Entries`, can't be done over a network without stopping the window. It always takes both halves: the question with its `RequestId`, and the event.
+
 ## What waits between threads
 
 1. Every channel and every list that one thread fills and another empties has a bound, and a line beside it says what happens when it is full.

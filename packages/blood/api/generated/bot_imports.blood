@@ -1,0 +1,120 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BotHomeEntryDirectory {
+    pub kind: str = "directory"
+    pub path: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BotHomeEntryFile {
+    pub kind: str = "file"
+    pub path: str
+    pub offset: i64
+    pub data: str
+    @std.Json(omit_empty: true) pub mode: Option<i64> = .None
+}
+
+@derive(Eq) pub enum BotHomeEntry { Directory(BotHomeEntryDirectory), File(BotHomeEntryFile), Unrecognized(Json) }
+fn BotHomeEntry.to_text(x: BotHomeEntry) -> Json {
+    match x {
+        .Directory(it) => Json { text: std.json.encode(it) }
+        .File(it) => Json { text: std.json.encode(it) }
+        .Unrecognized(it) => it.clone()
+    }
+}
+fn BotHomeEntry.from_text(move it: Json) -> BotHomeEntry fails { std.json.Bad } {
+    match it.text_field("kind") {
+        "directory" => .Directory(std.json.decode(it.text)?)
+        "file" => .File(std.json.decode(it.text)?)
+        _ => .Unrecognized(move it)
+    }
+}
+impl std.Json for BotHomeEntry {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.to_text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<BotHomeEntry>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { BotHomeEntry.from_text(std.Json.from_json_at<Json>(bytes, mut at, depth)?)? }
+    fn absent() -> Self fails { std.json.Bad } { missing("BotHomeEntry")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BotImportActionMissingFiles {
+    pub action: str = "missing_files"
+    pub file_ids: Vec<str>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BotImportActionFile {
+    pub action: str = "file"
+    pub file: FileMetadata
+    pub offset: i64
+    pub data: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BotImportActionHome {
+    pub action: str = "home"
+    @std.Json(omit_empty: true) pub token: Option<str> = .None
+    pub entries: Vec<BotHomeEntry>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BotImportProject {
+    pub name: str
+    pub repo_url: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BotImportMessage {
+    pub sender: BotMessageSender
+    pub text: str
+    @std.Json(omit_empty: true) pub attachments: Option<Vec<AttachmentRef>> = .None
+    pub created_at: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BotImportSpec {
+    pub id: str
+    pub name: str
+    @std.Json(omit_empty: true) pub about: Option<str> = .None
+    pub symbol_name: str
+    pub mascot: BotMascot
+    pub harness_id: str
+    @std.Json(omit_empty: true) pub config_selections: Option<std.Map<str, str>> = .None
+    pub projects: Vec<BotImportProject>
+    @std.Json(omit_empty: true) pub notes: Option<str> = .None
+    pub messages: Vec<BotImportMessage>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BotImportActionCreate {
+    pub action: str = "create"
+    pub bot: BotImportSpec
+    @std.Json(omit_empty: true) pub home_token: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BotImportActionHandoff {
+    pub action: str = "handoff"
+    pub bot_id: str
+    pub text: str
+}
+
+@derive(Eq) pub enum BotImportAction { MissingFiles(BotImportActionMissingFiles), File(BotImportActionFile), Home(BotImportActionHome), Create(BotImportActionCreate), Handoff(BotImportActionHandoff), Unrecognized(Json) }
+fn BotImportAction.to_text(x: BotImportAction) -> Json {
+    match x {
+        .MissingFiles(it) => Json { text: std.json.encode(it) }
+        .File(it) => Json { text: std.json.encode(it) }
+        .Home(it) => Json { text: std.json.encode(it) }
+        .Create(it) => Json { text: std.json.encode(it) }
+        .Handoff(it) => Json { text: std.json.encode(it) }
+        .Unrecognized(it) => it.clone()
+    }
+}
+fn BotImportAction.from_text(move it: Json) -> BotImportAction fails { std.json.Bad } {
+    match it.text_field("action") {
+        "missing_files" => .MissingFiles(std.json.decode(it.text)?)
+        "file" => .File(std.json.decode(it.text)?)
+        "home" => .Home(std.json.decode(it.text)?)
+        "create" => .Create(std.json.decode(it.text)?)
+        "handoff" => .Handoff(std.json.decode(it.text)?)
+        _ => .Unrecognized(move it)
+    }
+}
+impl std.Json for BotImportAction {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.to_text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<BotImportAction>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { BotImportAction.from_text(std.Json.from_json_at<Json>(bytes, mut at, depth)?)? }
+    fn absent() -> Self fails { std.json.Bad } { missing("BotImportAction")? }
+}

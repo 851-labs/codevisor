@@ -1,0 +1,151 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientPaneContext {
+    pub id: str
+    pub kind: str
+    pub title: str
+    @std.Json(omit_empty: true) pub session_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub leaf_id: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientTabContext {
+    pub id: str
+    pub panes: Vec<ClientPaneContext>
+    @std.Json(omit_empty: true) pub active_leaf_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub splits: Option<Vec<ClientSplitContext>> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientWorkspaceContext {
+    pub id: str
+    pub project_id: str
+    pub name: str
+    pub tab_id: str
+    @std.Json(omit_empty: true) pub pane_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub session_id: Option<str> = .None
+    pub tabs: Vec<ClientTabContext>
+    @std.Json(omit_empty: true) pub layout_actions: Option<Vec<str>> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientContext {
+    pub is_active: bool
+    @std.Json(omit_empty: true) pub workspace_id: Option<str> = .None
+    pub workspaces: Vec<ClientWorkspaceContext>
+    @std.Json(omit_empty: true) pub page: Option<ClientPageContext> = .None
+    @std.Json(omit_empty: true) pub capabilities: Option<ClientCapabilities> = .None
+    @std.Json(omit_empty: true) pub window: Option<ClientWindowContext> = .None
+}
+
+@derive(Eq, Show) pub enum ClientControlFrameHelloPlatform { Macos, Ios, Unrecognized(str) }
+pub fn ClientControlFrameHelloPlatform.text(x: ClientControlFrameHelloPlatform) -> str {
+    match x { .Macos => "macos", .Ios => "ios", .Unrecognized(text) => text.clone() }
+}
+pub fn ClientControlFrameHelloPlatform.from_text(text: str) -> ClientControlFrameHelloPlatform {
+    match text { "macos" => .Macos, "ios" => .Ios, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ClientControlFrameHelloPlatform {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ClientControlFrameHelloPlatform>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ClientControlFrameHelloPlatform.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ClientControlFrameHelloPlatform")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientHostMachine {
+    pub machine_id: str
+    pub name: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientControlFrameHello {
+    pub type_: str = "hello"
+    pub name: str
+    pub platform: ClientControlFrameHelloPlatform
+    @std.Json(omit_empty: true) pub runs_on: Option<ClientHostMachine> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientControlFrameResponse {
+    pub type_: str = "response"
+    pub request_id: str
+    @std.Json(omit_empty: true) pub context: Option<ClientContext> = .None
+    @std.Json(omit_empty: true) pub error: Option<str> = .None
+}
+
+@derive(Eq) pub enum ClientControlFrame { Hello(ClientControlFrameHello), Response(ClientControlFrameResponse), Unrecognized(Json) }
+fn ClientControlFrame.to_text(x: ClientControlFrame) -> Json {
+    match x {
+        .Hello(it) => Json { text: std.json.encode(it) }
+        .Response(it) => Json { text: std.json.encode(it) }
+        .Unrecognized(it) => it.clone()
+    }
+}
+fn ClientControlFrame.from_text(move it: Json) -> ClientControlFrame fails { std.json.Bad } {
+    match it.text_field("type") {
+        "hello" => .Hello(std.json.decode(it.text)?)
+        "response" => .Response(std.json.decode(it.text)?)
+        _ => .Unrecognized(move it)
+    }
+}
+impl std.Json for ClientControlFrame {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.to_text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ClientControlFrame>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ClientControlFrame.from_text(std.Json.from_json_at<Json>(bytes, mut at, depth)?)? }
+    fn absent() -> Self fails { std.json.Bad } { missing("ClientControlFrame")? }
+}
+
+@derive(Eq, Show) pub enum ClientNavigationRequestDestinationKind { Tab, Pane, Chat, Leaf, Unrecognized(str) }
+pub fn ClientNavigationRequestDestinationKind.text(x: ClientNavigationRequestDestinationKind) -> str {
+    match x { .Tab => "tab", .Pane => "pane", .Chat => "chat", .Leaf => "leaf", .Unrecognized(text) => text.clone() }
+}
+pub fn ClientNavigationRequestDestinationKind.from_text(text: str) -> ClientNavigationRequestDestinationKind {
+    match text { "tab" => .Tab, "pane" => .Pane, "chat" => .Chat, "leaf" => .Leaf, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ClientNavigationRequestDestinationKind {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ClientNavigationRequestDestinationKind>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ClientNavigationRequestDestinationKind.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ClientNavigationRequestDestinationKind")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientNavigationRequestDestination {
+    pub kind: ClientNavigationRequestDestinationKind
+    pub id: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientNavigationRequest {
+    pub workspace_id: str
+    @std.Json(omit_empty: true) pub destination: Option<ClientNavigationRequestDestination> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientSummaryMachine {
+    pub id: str
+    pub name: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientViewing {
+    @std.Json(omit_empty: true) pub workspace_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub session_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub page: Option<str> = .None
+    @std.Json(omit_empty: true) pub panes: Option<Vec<ClientPaneContext>> = .None
+    @std.Json(omit_empty: true) pub layout_actions: Option<Vec<str>> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientSummary {
+    pub id: str
+    pub client_id: str
+    pub name: str
+    pub platform: ClientControlFrameHelloPlatform
+    pub machine: ClientSummaryMachine
+    @std.Json(omit_empty: true) pub runs_on: Option<ClientHostMachine> = .None
+    pub online: bool
+    @std.Json(omit_empty: true) pub is_origin: Option<bool> = .None
+    @std.Json(omit_empty: true) pub is_active: Option<bool> = .None
+    @std.Json(omit_empty: true) pub last_active_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub viewing: Option<ClientViewing> = .None
+    @std.Json(omit_empty: true) pub capabilities: Option<ClientCapabilities> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ConnectedClient {
+    pub client_id: str
+    pub name: str
+    pub platform: ClientControlFrameHelloPlatform
+    @std.Json(omit_empty: true) pub runs_on: Option<ClientHostMachine> = .None
+}

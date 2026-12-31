@@ -74,5 +74,5 @@ priv fn draw_info(of: Subject, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     kit.description_list(mut v, "facts", "Details", facts, w, kit.DescriptionList { has_dividers: true }, p)
 }
 priv fn reach_text(r: client.workspaces.Reach) -> str {
-    match r { .Online => "Connected", .Connecting => "Connecting…", .Offline { reason } => reason.clone() }
+    match r { .Online => "Connected", .Connecting => "Connecting…", .CatchingUp => "Catching up…", .Offline { reason } => reason.clone() }
 }

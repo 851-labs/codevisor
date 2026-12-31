@@ -1,0 +1,15 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct Checkout {
+    pub id: str
+    pub server_id: str
+    pub project_id: str
+    pub path: str
+    @std.Json(omit_empty: true) pub worktree_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub worktree_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub git: Option<WorkspaceGit> = .None
+    pub created_at: str
+    @std.Json(omit_empty: true) pub updated_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub retired_at: Option<str> = .None
+}

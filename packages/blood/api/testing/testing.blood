@@ -1,0 +1,58 @@
+/// Provide `FakeServer` in a test of a live layer:
+///
+///     provide { api.testing.FakeServer } {
+///         api.testing.Server.answer(.Get, "/v1/feed", r#"{"threads":[]}"#)
+///         ..
+///         assert api.testing.Server.asked() == ["GET /v1/feed"]
+///     }
+namespace api.testing
+
+/// The test's side of the server.
+pub shareable service Server {
+    /// What it says to a request from now on. The path counts without its query.
+    fn answer(method: api.Method, path: str, json: str)
+    /// The same for a failure.
+    fn fail_with(method: api.Method, path: str, why: api.Failure)
+    /// Each request so far, such as `GET /v1/feed?limit=20`.
+    fn asked() -> Vec<str>
+    /// The JSON that the last request brought.
+    fn last_body() -> str
+}
+pub layer FakeServer: api.Transport, Server {
+    let log: std.sync.Mutex<Log> = std.sync.Mutex.new(Log {})
+    fn send(_to: api.Address, request: api.Request) -> api.Reply { log.with { mut l => l.send(request) } }
+    fn answer(method: api.Method, path: str, json: str) {
+        log.with { mut l => l.reply(method, path, .Answered(api.Json { text: json.clone() })) }
+    }
+    fn fail_with(method: api.Method, path: str, why: api.Failure) {
+        log.with { mut l => l.reply(method, path, .Failed(why.clone())) }
+    }
+    fn asked() -> Vec<str> { log.with { l => ["${r.method.text()} ${r.path}" for r in l.requests] } }
+    fn last_body() -> str {
+        log.with { l => if l.requests.is_empty() { "" } else { l.requests[l.requests.len() - 1].body.clone() } }
+    }
+}
+
+priv struct Log { answers: Vec<(str, api.Reply)> = [], requests: Vec<api.Request> = [] }
+priv fn Log.reply(mut l: Log, method: api.Method, path: str, move reply: api.Reply) {
+    let line = "${method.text()} $path"
+    l.answers.retain { one => one.0 != line }
+    l.answers.push((line, move reply))
+}
+priv fn Log.send(mut l: Log, request: api.Request) -> api.Reply {
+    l.requests.push(request.clone())
+    let line = "${request.method.text()} ${request.path[..request.path.find("?") ?? request.path.len()]}"
+    for one in l.answers { if one.0 == line { return one.1.clone() } }
+    .Failed(.Refused { status: 404, message: "The test has no answer for $line" })
+}
+
+test "it answers what the test says, and remembers what it was asked" {
+    provide { FakeServer } {
+        let to = api.Address { url: "http://laptop" }
+        Server.answer(.Get, "/v1/feed", "1")
+        Server.answer(.Get, "/v1/feed", "2")
+        assert api.Transport.send(to, api.Request.new(.Get, "/v1/feed?limit=3")) == .Answered(api.Json { text: "2" })
+        assert api.Transport.send(to, api.Request { method: .Post, path: "/v1/feed", body: "{}" }) is .Failed(_)
+        assert Server.asked() == ["GET /v1/feed?limit=3", "POST /v1/feed"] && Server.last_body() == "{}"
+    }
+}

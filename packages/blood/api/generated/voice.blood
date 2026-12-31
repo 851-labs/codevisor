@@ -1,0 +1,39 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct StartVoiceCallRequest {
+    pub session_id: str
+    pub sdp: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct StartVoicePreviewRequest {
+    pub voice: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct UpdateVoiceSettingsRequest {
+    @std.Json(omit_empty: true) pub api_key: Option<str> = .None
+    @std.Json(omit_empty: true) pub voice: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct VoiceCall {
+    pub id: str
+    pub session_id: str
+    pub sdp: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct VoiceOption {
+    pub id: str
+    pub title: str
+    pub detail: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct VoicePreview {
+    pub voice: str
+    pub audio: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct VoiceSettings {
+    pub has_api_key: bool
+    pub voice: str
+    pub voices: Vec<VoiceOption>
+}

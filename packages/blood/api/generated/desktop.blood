@@ -1,0 +1,82 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, Show) pub enum DesktopState { None, Running, Stopped, Outdated, Unrecognized(str) }
+pub fn DesktopState.text(x: DesktopState) -> str {
+    match x { .None => "none", .Running => "running", .Stopped => "stopped", .Outdated => "outdated", .Unrecognized(text) => text.clone() }
+}
+pub fn DesktopState.from_text(text: str) -> DesktopState {
+    match text { "none" => .None, "running" => .Running, "stopped" => .Stopped, "outdated" => .Outdated, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for DesktopState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<DesktopState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { DesktopState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("DesktopState")? }
+}
+
+@derive(Eq, Show) pub enum DesktopSudo { Passwordless, Password, None, Unrecognized(str) }
+pub fn DesktopSudo.text(x: DesktopSudo) -> str {
+    match x { .Passwordless => "passwordless", .Password => "password", .None => "none", .Unrecognized(text) => text.clone() }
+}
+pub fn DesktopSudo.from_text(text: str) -> DesktopSudo {
+    match text { "passwordless" => .Passwordless, "password" => .Password, "none" => .None, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for DesktopSudo {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<DesktopSudo>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { DesktopSudo.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("DesktopSudo")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct OldDesktop {
+    pub units: Vec<str>
+}
+
+@derive(Eq, Show) pub enum ScreenState { None, Waiting, Running, Stopped, Unrecognized(str) }
+pub fn ScreenState.text(x: ScreenState) -> str {
+    match x { .None => "none", .Waiting => "waiting", .Running => "running", .Stopped => "stopped", .Unrecognized(text) => text.clone() }
+}
+pub fn ScreenState.from_text(text: str) -> ScreenState {
+    match text { "none" => .None, "waiting" => .Waiting, "running" => .Running, "stopped" => .Stopped, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ScreenState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ScreenState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ScreenState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ScreenState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ScreenStatus {
+    pub state: ScreenState
+    @std.Json(omit_empty: true) pub session: Option<str> = .None
+    @std.Json(omit_empty: true) pub display: Option<str> = .None
+    @std.Json(omit_empty: true) pub problem: Option<str> = .None
+    @std.Json(omit_empty: true) pub busy: Option<str> = .None
+    @std.Json(omit_empty: true) pub failure: Option<str> = .None
+    pub missing: Vec<str>
+    @std.Json(omit_empty: true) pub sudo: Option<DesktopSudo> = .None
+    pub others: Vec<str>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct DesktopStatus {
+    pub state: DesktopState
+    pub account: str
+    pub system: str
+    @std.Json(omit_empty: true) pub display: Option<i64> = .None
+    @std.Json(omit_empty: true) pub problem: Option<str> = .None
+    @std.Json(omit_empty: true) pub unmanaged: Option<bool> = .None
+    @std.Json(omit_empty: true) pub keeps_running: Option<bool> = .None
+    @std.Json(omit_empty: true) pub unit_owned_by_another: Option<bool> = .None
+    @std.Json(omit_empty: true) pub busy: Option<str> = .None
+    @std.Json(omit_empty: true) pub failure: Option<str> = .None
+    pub missing: Vec<str>
+    @std.Json(omit_empty: true) pub package_manager: Option<str> = .None
+    @std.Json(omit_empty: true) pub sudo: Option<DesktopSudo> = .None
+    @std.Json(omit_empty: true) pub old_desktop: Option<OldDesktop> = .None
+    pub starts_at_boot: bool
+    @std.Json(omit_empty: true) pub start_at_boot_hint: Option<str> = .None
+    pub log_hint: str
+    @std.Json(omit_empty: true) pub screen: Option<ScreenStatus> = .None
+    @std.Json(omit_empty: true) pub setup_command: Option<str> = .None
+}

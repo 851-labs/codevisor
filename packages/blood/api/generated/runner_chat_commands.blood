@@ -1,0 +1,131 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, Show) pub enum ManagedRunnerSetupHarnessId { Codex, ClaudeCode, Unrecognized(str) }
+pub fn ManagedRunnerSetupHarnessId.text(x: ManagedRunnerSetupHarnessId) -> str {
+    match x { .Codex => "codex", .ClaudeCode => "claude-code", .Unrecognized(text) => text.clone() }
+}
+pub fn ManagedRunnerSetupHarnessId.from_text(text: str) -> ManagedRunnerSetupHarnessId {
+    match text { "codex" => .Codex, "claude-code" => .ClaudeCode, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ManagedRunnerSetupHarnessId {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ManagedRunnerSetupHarnessId>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ManagedRunnerSetupHarnessId.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ManagedRunnerSetupHarnessId")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ManagedRunnerSetup {
+    pub chat_key: str
+    pub project_id: str
+    pub project_name: str
+    pub created_at: str
+    @std.Json(omit_empty: true) pub repo_url: Option<str> = .None
+    @std.Json(omit_empty: true) pub git_token: Option<str> = .None
+    @std.Json(omit_empty: true) pub harness_id: Option<ManagedRunnerSetupHarnessId> = .None
+    pub account_id: str
+    pub credential_id: str
+}
+
+@derive(Eq, Show) pub enum RunnerChatAnswerCommandOutcome { Answered, Cancelled, Unrecognized(str) }
+pub fn RunnerChatAnswerCommandOutcome.text(x: RunnerChatAnswerCommandOutcome) -> str {
+    match x { .Answered => "answered", .Cancelled => "cancelled", .Unrecognized(text) => text.clone() }
+}
+pub fn RunnerChatAnswerCommandOutcome.from_text(text: str) -> RunnerChatAnswerCommandOutcome {
+    match text { "answered" => .Answered, "cancelled" => .Cancelled, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for RunnerChatAnswerCommandOutcome {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<RunnerChatAnswerCommandOutcome>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { RunnerChatAnswerCommandOutcome.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("RunnerChatAnswerCommandOutcome")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct RunnerChatAnswerCommand {
+    pub type_: str = "answer"
+    pub command_id: str
+    pub question_id: str
+    pub outcome: RunnerChatAnswerCommandOutcome
+    @std.Json(omit_empty: true) pub answers: Option<std.Map<str, QuestionAnswerEntry>> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct RunnerChatCancelCommand {
+    pub type_: str = "cancel"
+    pub command_id: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct RunnerChatCloseCommand {
+    pub type_: str = "close"
+    pub command_id: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct RunnerChatStartCommand {
+    pub type_: str = "start"
+    pub command_id: str
+    pub harness_id: str
+    pub cwd: str
+    @std.Json(omit_empty: true) pub config_selections: Option<std.Map<str, str>> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct RunnerChatPromptCommand {
+    pub type_: str = "prompt"
+    pub prompt_id: str
+    @std.Json(omit_empty: true) pub assignment_id: Option<str> = .None
+    pub text: str
+    @std.Json(omit_empty: true) pub attachments: Option<Vec<AttachmentRef>> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct RunnerChatSteerCommand {
+    pub type_: str = "steer"
+    pub steer_id: str
+    pub text: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct RunnerChatModeCommand {
+    pub type_: str = "setMode"
+    pub command_id: str
+    pub mode_id: str
+}
+
+@derive(Eq) pub enum RunnerChatCommand { Start(RunnerChatStartCommand), Prompt(RunnerChatPromptCommand), Steer(RunnerChatSteerCommand), Cancel(RunnerChatCancelCommand), Answer(RunnerChatAnswerCommand), SetMode(RunnerChatModeCommand), Close(RunnerChatCloseCommand), Unrecognized(Json) }
+fn RunnerChatCommand.to_text(x: RunnerChatCommand) -> Json {
+    match x {
+        .Start(it) => Json { text: std.json.encode(it) }
+        .Prompt(it) => Json { text: std.json.encode(it) }
+        .Steer(it) => Json { text: std.json.encode(it) }
+        .Cancel(it) => Json { text: std.json.encode(it) }
+        .Answer(it) => Json { text: std.json.encode(it) }
+        .SetMode(it) => Json { text: std.json.encode(it) }
+        .Close(it) => Json { text: std.json.encode(it) }
+        .Unrecognized(it) => it.clone()
+    }
+}
+fn RunnerChatCommand.from_text(move it: Json) -> RunnerChatCommand fails { std.json.Bad } {
+    match it.text_field("type") {
+        "start" => .Start(std.json.decode(it.text)?)
+        "prompt" => .Prompt(std.json.decode(it.text)?)
+        "steer" => .Steer(std.json.decode(it.text)?)
+        "cancel" => .Cancel(std.json.decode(it.text)?)
+        "answer" => .Answer(std.json.decode(it.text)?)
+        "setMode" => .SetMode(std.json.decode(it.text)?)
+        "close" => .Close(std.json.decode(it.text)?)
+        _ => .Unrecognized(move it)
+    }
+}
+impl std.Json for RunnerChatCommand {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.to_text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<RunnerChatCommand>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { RunnerChatCommand.from_text(std.Json.from_json_at<Json>(bytes, mut at, depth)?)? }
+    fn absent() -> Self fails { std.json.Bad } { missing("RunnerChatCommand")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct RunnerChatRecovery {
+    pub start: RunnerChatStartCommand
+    pub recap: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SealedChatCommand {
+    @std.Json(omit_empty: true) pub sealed_key: Option<str> = .None
+    pub chat_id: str
+    pub sealed: str
+}

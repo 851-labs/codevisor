@@ -1,0 +1,78 @@
+/// A feature's questions to the machines. The feature lists them in an enum, and says of each what goes to the server
+/// and which event of its service the answer makes:
+///
+///     enum FeedQuestion { Load, Remove { post: str } }
+///     impl client.calls.Question<FeedEvent> for FeedQuestion {
+///         fn request(q: Self) -> api.Request {
+///             match q { .Load => api.get_feed(api.GetFeedQuery {}), .Remove { post } => api.delete_feed(post) }
+///         }
+///         fn event(q: Self, id: core.RequestId, reply: api.Reply) -> FeedEvent {
+///             match q {
+///                 .Load => .Loaded { id, page: reply.read() }, .Remove { .. } => .Removed { id, done: reply.done() }
+///             }
+///         }
+///     }
+///
+/// Its live layer keeps the `Line` that `Line.open` gives, asks with `ask` and hands out what `take_events` has.
+/// `run_worker` does the work beside the window, and `main.blood` starts it. `calls_tests.blood` is a whole example.
+///
+/// Calls that only read run side by side. One that changes something waits for the changes of the same thing before it,
+/// and so does a call that reads that thing. What is asked of a session therefore happens in the order of asking.
+namespace client.calls
+
+/// Where the machines are now. The connection knows, and tells every worker.
+pub shareable service Addresses {
+    /// Fails with why the machine can't be asked, which is then the answer.
+    fn address(machine: client.workspaces.MachineId) -> Result<api.Address, api.Failure>
+}
+
+/// Both run on the worker, so that a long answer doesn't hold up a frame.
+pub trait Question<Event> {
+    fn request(q: Self) -> api.Request
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> Event
+}
+/// A question on its way to a machine.
+pub struct Call<Q: std.Storable + std.Portable> {
+    priv id: core.RequestId
+    priv machine: client.workspaces.MachineId
+    priv question: Q
+}
+pub enum Job<Q: std.Storable + std.Portable> {
+    Ask(Call<Q>)
+    /// A call is done, so another may start. The worker's tasks say it.
+    StartNext
+    Flush(u64)
+}
+
+pub struct Line<Q: std.Storable + std.Portable, Event: std.Storable> {
+    priv client_end: worker.ClientEnd<Job<Q>, Event>
+    priv last_id: u64 = 0
+}
+pub fn Line.open<Q: std.Storable + std.Portable, Event: std.Storable>() -> (
+    Line<Q, Event>, std.sync.Channel<worker.WorkerEnd<Job<Q>, Event>>
+) {
+    let (client_end, worker_end) = worker.open<Job<Q>, Event>()
+    (Line<Q, Event> { client_end: move client_end }, move worker_end)
+}
+/// Asks a machine. The answer comes with `take_events`, also when the machine can't be reached.
+pub fn Line.ask<Q: std.Storable + std.Portable + Question<Event>, Event: std.Storable>(
+    mut l: Line<Q, Event>, machine: client.workspaces.MachineId, move question: Q
+) -> core.RequestId {
+    l.last_id += 1
+    let id = core.RequestId.new(l.last_id)
+    // The worker takes all of them at once, and refuses those that are too many.
+    l.client_end.send_latest(.Ask(Call<Q> { id, machine: machine.clone(), question: move question }), { _ => false })
+    id
+}
+/// What came back since the last call, oldest first.
+pub fn Line.take_events<Q: std.Storable + std.Portable, Event: std.Storable>(l: Line<Q, Event>) -> Vec<Event> {
+    l.client_end.take_events()
+}
+/// Waits until everything so far was answered, but not after `deadline_ms` in the clock's milliseconds. For quitting.
+pub fn Line.flush<Q: std.Storable + std.Portable, Event: std.Storable>(
+    l: Line<Q, Event>, deadline_ms: u64
+) -> bool needs { std.sys.Clock } { l.client_end.flush(deadline_ms, { id => .Flush(id) }) }
+/// Ends it, after the worker was cancelled.
+pub fn Line.close<Q: std.Storable + std.Portable, Event: std.Storable>(
+    move l: Line<Q, Event>, move worker_end: std.sync.Channel<worker.WorkerEnd<Job<Q>, Event>>
+) { l.client_end.close(move worker_end) }

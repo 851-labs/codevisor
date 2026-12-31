@@ -8,7 +8,13 @@ namespace client.workspaces
 
 @derive(Copy, Eq, Show, std.Variants) pub enum MachineKind { Laptop, Desktop, Server, Sandbox }
 /// Whether a machine answers. What was seen of it last stays while it doesn't.
-@derive(Eq, Show) pub enum Reach { Online, Connecting, Offline { reason: str } }
+@derive(Eq, Show) pub enum Reach {
+    Online
+    Connecting
+    /// It answers, but what shows can be older than what it has.
+    CatchingUp
+    Offline { reason: str }
+}
 @derive(Eq, Show) pub struct Machine { pub id: MachineId, pub name: str, pub kind: MachineKind, pub reach: Reach }
 
 /// What a chat needs from the person, from nothing to an answer.

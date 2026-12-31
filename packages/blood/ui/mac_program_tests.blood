@@ -15,8 +15,8 @@ priv fn passes_with(name: str, args: Vec<str>) -> bool needs { std.sys.Fs, std.s
     let program = folder.join(name)?
     let build = std.sys.command("xcrun")
     build.args = [
-        "clang", "-std=gnu23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-DUI_METAL_TEST", "-Ipkg/ui/mac"
-        "-Ipkg/ui", "packages/blood/ui/mac_tests/$name.m"
+        "clang", "-std=gnu23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-DUI_METAL_TEST", "-Ipackages/blood/ui/mac"
+        "-Ipackages/blood/ui", "packages/blood/ui/mac_tests/$name.m"
     ]
     // One that tests what a file keeps to itself has that file in it.
     let text = std.sys.Fs.read_text("packages/blood/ui/mac_tests/$name.m")?

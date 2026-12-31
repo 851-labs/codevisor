@@ -11,9 +11,9 @@
   },
   "scripts": {
     "build": "tsc -b tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit --tsBuildInfoFile tmp/typecheck.tsbuildinfo --pretty false",
-    "test": "vitest run src --passWithNoTests",
-    "test:coverage": "vitest run src --coverage"
+    "typecheck": "tsc -p tsconfig.json --noEmit --tsBuildInfoFile tmp/typecheck.tsbuildinfo --pretty false && tsc -p blood/tsconfig.json --pretty false",
+    "test": "vitest run src blood --passWithNoTests",
+    "test:coverage": "vitest run src blood --coverage"
   },
   "dependencies": {
     "effect": "4.0.0-beta.92"

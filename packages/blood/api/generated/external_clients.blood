@@ -1,0 +1,12 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CreateExternalGatewayRequest {
+    @std.Json(omit_empty: true) pub client_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub project: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ExternalGateway {
+    pub url: str
+    pub bearer_token: str
+}

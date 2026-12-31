@@ -1,0 +1,2 @@
+/// Words: what a Codevisor server is asked over HTTP and what it answers, as packages/api describes it.
+Package { name: "api", caps: [] }

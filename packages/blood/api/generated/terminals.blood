@@ -1,0 +1,154 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TerminalClientFrameInput {
+    pub client_id: str
+    pub client_seq: i64
+    pub type_: str = "input"
+    pub data: str
+    @std.Json(omit_empty: true) pub claim: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TerminalClientFrameResize {
+    pub client_id: str
+    pub client_seq: i64
+    pub type_: str = "resize"
+    pub cols: i64
+    pub rows: i64
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TerminalClientFrameClose {
+    pub client_id: str
+    pub client_seq: i64
+    pub type_: str = "close"
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TerminalClientFrameHide {
+    pub client_id: str
+    pub client_seq: i64
+    pub type_: str = "hide"
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TerminalClientFrameFocus {
+    pub client_id: str
+    pub client_seq: i64
+    pub type_: str = "focus"
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TerminalClientFrameClear {
+    pub client_id: str
+    pub client_seq: i64
+    pub type_: str = "clear"
+}
+
+@derive(Eq) pub enum TerminalClientFrame { Input(TerminalClientFrameInput), Resize(TerminalClientFrameResize), Close(TerminalClientFrameClose), Hide(TerminalClientFrameHide), Focus(TerminalClientFrameFocus), Clear(TerminalClientFrameClear), Unrecognized(Json) }
+fn TerminalClientFrame.to_text(x: TerminalClientFrame) -> Json {
+    match x {
+        .Input(it) => Json { text: std.json.encode(it) }
+        .Resize(it) => Json { text: std.json.encode(it) }
+        .Close(it) => Json { text: std.json.encode(it) }
+        .Hide(it) => Json { text: std.json.encode(it) }
+        .Focus(it) => Json { text: std.json.encode(it) }
+        .Clear(it) => Json { text: std.json.encode(it) }
+        .Unrecognized(it) => it.clone()
+    }
+}
+fn TerminalClientFrame.from_text(move it: Json) -> TerminalClientFrame fails { std.json.Bad } {
+    match it.text_field("type") {
+        "input" => .Input(std.json.decode(it.text)?)
+        "resize" => .Resize(std.json.decode(it.text)?)
+        "close" => .Close(std.json.decode(it.text)?)
+        "hide" => .Hide(std.json.decode(it.text)?)
+        "focus" => .Focus(std.json.decode(it.text)?)
+        "clear" => .Clear(std.json.decode(it.text)?)
+        _ => .Unrecognized(move it)
+    }
+}
+impl std.Json for TerminalClientFrame {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.to_text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<TerminalClientFrame>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { TerminalClientFrame.from_text(std.Json.from_json_at<Json>(bytes, mut at, depth)?)? }
+    fn absent() -> Self fails { std.json.Bad } { missing("TerminalClientFrame")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TerminalCreateRequest {
+    pub session_id: str
+    pub cwd: str
+    pub cols: i64
+    pub rows: i64
+    @std.Json(omit_empty: true) pub shell: Option<str> = .None
+    @std.Json(omit_empty: true) pub args: Option<Vec<str>> = .None
+    @std.Json(omit_empty: true) pub attach_only: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TerminalCreateResponse {
+    pub terminal_id: str
+    pub websocket_path: str
+    pub next_output_seq: i64
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TerminalPingFrame {
+    pub type_: str = "ping"
+    pub t: f64
+    @std.Json(omit_empty: true) pub srtt: Option<f64> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TerminalServerFrameOutput {
+    pub type_: str = "output"
+    pub seq: i64
+    pub data: str
+    @std.Json(omit_empty: true) pub reset: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TerminalServerFrameExit {
+    pub type_: str = "exit"
+    pub seq: i64
+    @std.Json(omit_empty: true) pub exit_code: Option<i64> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TerminalServerFrameError {
+    pub type_: str = "error"
+    pub seq: i64
+    pub message: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TerminalServerFrameAck {
+    pub type_: str = "ack"
+    pub seq: i64
+    pub client_seq: i64
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TerminalServerFrameSize {
+    pub type_: str = "size"
+    pub seq: i64
+    pub cols: i64
+    pub rows: i64
+}
+
+@derive(Eq) pub enum TerminalServerFrame { Output(TerminalServerFrameOutput), Exit(TerminalServerFrameExit), Error(TerminalServerFrameError), Ack(TerminalServerFrameAck), Size(TerminalServerFrameSize), Unrecognized(Json) }
+fn TerminalServerFrame.to_text(x: TerminalServerFrame) -> Json {
+    match x {
+        .Output(it) => Json { text: std.json.encode(it) }
+        .Exit(it) => Json { text: std.json.encode(it) }
+        .Error(it) => Json { text: std.json.encode(it) }
+        .Ack(it) => Json { text: std.json.encode(it) }
+        .Size(it) => Json { text: std.json.encode(it) }
+        .Unrecognized(it) => it.clone()
+    }
+}
+fn TerminalServerFrame.from_text(move it: Json) -> TerminalServerFrame fails { std.json.Bad } {
+    match it.text_field("type") {
+        "output" => .Output(std.json.decode(it.text)?)
+        "exit" => .Exit(std.json.decode(it.text)?)
+        "error" => .Error(std.json.decode(it.text)?)
+        "ack" => .Ack(std.json.decode(it.text)?)
+        "size" => .Size(std.json.decode(it.text)?)
+        _ => .Unrecognized(move it)
+    }
+}
+impl std.Json for TerminalServerFrame {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.to_text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<TerminalServerFrame>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { TerminalServerFrame.from_text(std.Json.from_json_at<Json>(bytes, mut at, depth)?)? }
+    fn absent() -> Self fails { std.json.Bad } { missing("TerminalServerFrame")? }
+}

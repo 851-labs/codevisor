@@ -1,0 +1,127 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, Show) pub enum GitPullRequestState { Open, Closed, Merged, Unrecognized(str) }
+pub fn GitPullRequestState.text(x: GitPullRequestState) -> str {
+    match x { .Open => "open", .Closed => "closed", .Merged => "merged", .Unrecognized(text) => text.clone() }
+}
+pub fn GitPullRequestState.from_text(text: str) -> GitPullRequestState {
+    match text { "open" => .Open, "closed" => .Closed, "merged" => .Merged, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for GitPullRequestState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<GitPullRequestState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { GitPullRequestState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("GitPullRequestState")? }
+}
+
+@derive(Eq, Show) pub enum GitPullRequestChecks { Passing, Failing, Pending, None, Unrecognized(str) }
+pub fn GitPullRequestChecks.text(x: GitPullRequestChecks) -> str {
+    match x { .Passing => "passing", .Failing => "failing", .Pending => "pending", .None => "none", .Unrecognized(text) => text.clone() }
+}
+pub fn GitPullRequestChecks.from_text(text: str) -> GitPullRequestChecks {
+    match text { "passing" => .Passing, "failing" => .Failing, "pending" => .Pending, "none" => .None, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for GitPullRequestChecks {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<GitPullRequestChecks>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { GitPullRequestChecks.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("GitPullRequestChecks")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct GitPullRequest {
+    pub number: i64
+    pub title: str
+    pub state: GitPullRequestState
+    pub is_draft: bool
+    pub url: str
+    pub checks: GitPullRequestChecks
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WorkspaceGit {
+    pub branch: Option<str>
+    @std.Json(omit_empty: true) pub detached_head: Option<str> = .None
+    @std.Json(omit_empty: true) pub pull_request: Option<Option<GitPullRequest>> = .None
+}
+
+@derive(Eq, Show) pub enum GitDiffMode { Uncommitted, Unstaged, Staged, Branch, LastTurn, Unrecognized(str) }
+pub fn GitDiffMode.text(x: GitDiffMode) -> str {
+    match x { .Uncommitted => "uncommitted", .Unstaged => "unstaged", .Staged => "staged", .Branch => "branch", .LastTurn => "lastTurn", .Unrecognized(text) => text.clone() }
+}
+pub fn GitDiffMode.from_text(text: str) -> GitDiffMode {
+    match text { "uncommitted" => .Uncommitted, "unstaged" => .Unstaged, "staged" => .Staged, "branch" => .Branch, "lastTurn" => .LastTurn, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for GitDiffMode {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<GitDiffMode>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { GitDiffMode.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("GitDiffMode")? }
+}
+
+@derive(Eq, Show) pub enum GitDiffFileStatus { Added, Modified, Deleted, Renamed, Unrecognized(str) }
+pub fn GitDiffFileStatus.text(x: GitDiffFileStatus) -> str {
+    match x { .Added => "added", .Modified => "modified", .Deleted => "deleted", .Renamed => "renamed", .Unrecognized(text) => text.clone() }
+}
+pub fn GitDiffFileStatus.from_text(text: str) -> GitDiffFileStatus {
+    match text { "added" => .Added, "modified" => .Modified, "deleted" => .Deleted, "renamed" => .Renamed, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for GitDiffFileStatus {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<GitDiffFileStatus>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { GitDiffFileStatus.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("GitDiffFileStatus")? }
+}
+
+@derive(Eq, Show) pub enum GitDiffFileOmitted { Binary, TooLarge, Unrecognized(str) }
+pub fn GitDiffFileOmitted.text(x: GitDiffFileOmitted) -> str {
+    match x { .Binary => "binary", .TooLarge => "tooLarge", .Unrecognized(text) => text.clone() }
+}
+pub fn GitDiffFileOmitted.from_text(text: str) -> GitDiffFileOmitted {
+    match text { "binary" => .Binary, "tooLarge" => .TooLarge, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for GitDiffFileOmitted {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<GitDiffFileOmitted>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { GitDiffFileOmitted.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("GitDiffFileOmitted")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct GitDiffFile {
+    pub path: str
+    @std.Json(omit_empty: true) pub old_path: Option<str> = .None
+    pub status: GitDiffFileStatus
+    pub fingerprint: str
+    pub old_text: Option<str>
+    pub new_text: Option<str>
+    @std.Json(omit_empty: true) pub omitted: Option<GitDiffFileOmitted> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct GitDiff {
+    pub mode: GitDiffMode
+    pub repository_root: str
+    @std.Json(omit_empty: true) pub base: Option<str> = .None
+    pub files: Vec<GitDiffFile>
+    pub truncated: bool
+    pub revision: str
+    @std.Json(omit_empty: true) pub unchanged: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct GitHead {
+    pub branch: Option<str>
+    @std.Json(omit_empty: true) pub detached_head: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct GitPullRequestLookup {
+    pub pull_request: Option<GitPullRequest>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct GitRefBranch {
+    pub name: str
+    pub remote: bool
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct GitRefs {
+    pub current_branch: Option<str>
+    pub default_base: Option<str>
+    pub branches: Vec<GitRefBranch>
+}

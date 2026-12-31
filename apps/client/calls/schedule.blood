@@ -1,0 +1,95 @@
+/// Which call goes next.
+namespace client.calls
+
+/// So many calls of one feature run at a time. More would only fill the server's queue.
+priv const MAX_RUNNING: u64 = 8
+/// So many wait for a turn. A person doesn't get there. The next one fails at once, and says that there is too much.
+const MAX_WAITING: u64 = 1000
+
+/// What a call is about on its machine, and whether it changes that.
+@derive(Eq) struct Topic { subject: str, only_reads: bool }
+struct Schedule<Q: std.Storable + std.Portable> {
+    waiting: Vec<Waiting<Q>> = []
+    /// Those that count as running and that a task is about to take.
+    started: Vec<Waiting<Q>> = []
+    running: Vec<Topic> = []
+    /// The last flush that was asked for, and is done once nothing runs.
+    flush_id: u64 = 0
+}
+/// A call with its request, which says what it is about.
+struct Waiting<Q: std.Storable + std.Portable> { call: Call<Q>, request: api.Request }
+fn Waiting.topic<Q: std.Storable + std.Portable>(w: Waiting<Q>) -> Topic {
+    Topic { subject: "${w.call.machine.text} ${w.request.subject()}", only_reads: w.request.method.only_reads() }
+}
+
+fn Schedule.add<Q: std.Storable + std.Portable>(mut s: Schedule<Q>, move one: Waiting<Q>) { s.waiting.push(move one) }
+/// Starts every call that may run now, and says how many that are. A task takes each with `take_started`.
+fn Schedule.start<Q: std.Storable + std.Portable>(mut s: Schedule<Q>) -> u64 {
+    let count: u64 = 0
+    let i: u64 = 0
+    while i < s.waiting.len() && s.running.len() < MAX_RUNNING {
+        if !s.can_start(i) { i += 1; continue }
+        let one = move s.waiting.try_remove(i) ?? break
+        s.running.push(one.topic())
+        s.started.push(move one)
+        count += 1
+    }
+    count
+}
+fn Schedule.take_started<Q: std.Storable + std.Portable>(mut s: Schedule<Q>) -> Option<Waiting<Q>> {
+    s.started.try_remove(0)
+}
+/// A change of the same thing goes first if it runs or was asked for before.
+priv fn Schedule.can_start<Q: std.Storable + std.Portable>(s: Schedule<Q>, index: u64) -> bool {
+    let subject = s.waiting[index].topic().subject
+    if s.running.any({ r => !r.only_reads && r.subject == subject }) { return false }
+    for i in 0..index {
+        let before = s.waiting[i].topic()
+        if !before.only_reads && before.subject == subject { return false }
+    }
+    // A change also waits for the reads of the thing that run, so that their answers are from before it.
+    s.waiting[index].request.method.only_reads() || !s.running.any({ r => r.subject == subject })
+}
+fn Schedule.finish<Q: std.Storable + std.Portable>(mut s: Schedule<Q>, topic: Topic) {
+    let at = s.running.find_index({ r => r == topic }) ?? return
+    let _ = s.running.try_remove(at)
+}
+fn Schedule.is_idle<Q: std.Storable + std.Portable>(s: Schedule<Q>) -> bool {
+    s.running.is_empty() && s.waiting.is_empty()
+}
+
+priv fn waiting(id: u64, move request: api.Request) -> Waiting<u64> {
+    let machine = client.workspaces.MachineId { text: "m" }
+    Waiting<u64> { call: Call<u64> { id: core.RequestId.new(id), machine, question: id }, request: move request }
+}
+priv fn start_all(mut s: Schedule<u64>) -> Vec<u64> {
+    let count = s.start()
+    let out: Vec<u64> = []
+    while move s.take_started() is .Some(one) { out.push(one.call.question) }
+    assert out.len() == count
+    out
+}
+test "what changes one thing goes in order, and the rest side by side" {
+    let s = Schedule<u64> {}
+    s.add(waiting(1, api.post_session_unread("a")))
+    s.add(waiting(2, api.delete_session_goal("a")))
+    s.add(waiting(3, api.get_session("a")))
+    s.add(waiting(4, api.post_session_unread("b")))
+    s.add(waiting(5, api.get_navigation()))
+    assert start_all(mut s) == [1, 4, 5]
+    s.finish(waiting(1, api.post_session_unread("a")).topic())
+    assert start_all(mut s) == [2]
+    s.finish(waiting(2, api.delete_session_goal("a")).topic())
+    assert start_all(mut s) == [3]
+    s.add(waiting(6, api.post_session_unread("a")))
+    assert start_all(mut s) == []
+    s.finish(waiting(3, api.get_session("a")).topic())
+    assert start_all(mut s) == [6]
+}
+test "no more than a few run at a time" {
+    let s = Schedule<u64> {}
+    for i in 0..MAX_RUNNING + 1 { s.add(waiting(i, api.get_navigation())) }
+    assert start_all(mut s).len() == MAX_RUNNING
+    s.finish(waiting(0, api.get_navigation()).topic())
+    assert start_all(mut s) == [MAX_RUNNING] && !s.is_idle()
+}

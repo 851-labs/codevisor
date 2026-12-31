@@ -61,6 +61,7 @@ pictures)
     MISO_BACKGROUND=1 exec build/client --pictures "$@"
     ;;
 headers) exec sh "$scripts/headers.sh" ;;
+api) exec bun "$root/packages/api/blood/generate.ts" ;;
 tree | style | upstream)
     name=$1
     shift

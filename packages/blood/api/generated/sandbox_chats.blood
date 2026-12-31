@@ -1,0 +1,184 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxChatsActionList {
+    pub action: str = "list"
+    pub workspace_id: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxChatsActionItem {
+    pub action: str = "item"
+    pub item_id: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxChatsActionFile {
+    pub action: str = "file"
+    pub file_id: str
+    pub offset: i64
+    pub length: i64
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxChatsActionResumeFile {
+    pub action: str = "resume_file"
+    pub session_id: str
+    pub path: str
+    pub offset: i64
+    pub length: i64
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxChatsActionRestoreResumeFile {
+    pub action: str = "restore_resume_file"
+    pub format: i64
+    pub harness_id: str
+    pub path: str
+    pub offset: i64
+    pub data: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SavedChatSession {
+    pub id: str
+    pub title: str
+    pub harness_id: str
+    @std.Json(omit_empty: true) pub agent_session_id: Option<str> = .None
+    pub created_at: str
+    @std.Json(omit_empty: true) pub updated_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub created_by: Option<SessionCreator> = .None
+    @std.Json(omit_empty: true) pub labels: Option<std.Map<str, str>> = .None
+    @std.Json(omit_empty: true) pub config_selections: Option<std.Map<str, str>> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxChatsActionRestoreChat {
+    pub action: str = "restore_chat"
+    pub format: i64
+    pub workspace_id: str
+    @std.Json(omit_empty: true) pub hidden: Option<bool> = .None
+    pub session: SavedChatSession
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SavedChatItem {
+    pub item: std.Map<str, Option<std.json.Value>>
+    pub children: std.Map<str, Vec<std.Map<str, Option<std.json.Value>>>>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxChatsActionRestoreItem {
+    pub action: str = "restore_item"
+    pub format: i64
+    pub session_id: str
+    pub item: SavedChatItem
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxChatsActionRestoreFile {
+    pub action: str = "restore_file"
+    pub file: FileMetadata
+    pub offset: i64
+    pub data: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxChatsActionRestoreWork {
+    pub action: str = "restore_work"
+    pub format: i64
+    pub project_id: str
+    pub work: Json
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SavedChatPane {
+    pub id: str
+    pub provider_id: str
+    pub pane_type: str
+    pub title: str
+    @std.Json(omit_empty: true) pub resource_kind: Option<str> = .None
+    @std.Json(omit_empty: true) pub resource_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub metadata: Option<str> = .None
+    pub created_at: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxChatsActionRestorePane {
+    pub action: str = "restore_pane"
+    pub format: i64
+    pub workspace_id: str
+    pub pane: SavedChatPane
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SavedChatRestore {
+    pub started_at: str
+    pub completed_at: str
+    pub lines: Vec<str>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxChatsActionFinishChat {
+    pub action: str = "finish_chat"
+    pub format: i64
+    pub session_id: str
+    pub file_ids: Vec<str>
+    @std.Json(omit_empty: true) pub note: Option<str> = .None
+    @std.Json(omit_empty: true) pub restore: Option<SavedChatRestore> = .None
+    @std.Json(omit_empty: true) pub workspace_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub agent_session_id: Option<str> = .None
+}
+
+@derive(Eq) pub enum SandboxChatsAction { List(SandboxChatsActionList), Item(SandboxChatsActionItem), File(SandboxChatsActionFile), ResumeFile(SandboxChatsActionResumeFile), RestoreResumeFile(SandboxChatsActionRestoreResumeFile), RestoreChat(SandboxChatsActionRestoreChat), RestoreItem(SandboxChatsActionRestoreItem), RestoreFile(SandboxChatsActionRestoreFile), RestoreWork(SandboxChatsActionRestoreWork), RestorePane(SandboxChatsActionRestorePane), FinishChat(SandboxChatsActionFinishChat), Unrecognized(Json) }
+fn SandboxChatsAction.to_text(x: SandboxChatsAction) -> Json {
+    match x {
+        .List(it) => Json { text: std.json.encode(it) }
+        .Item(it) => Json { text: std.json.encode(it) }
+        .File(it) => Json { text: std.json.encode(it) }
+        .ResumeFile(it) => Json { text: std.json.encode(it) }
+        .RestoreResumeFile(it) => Json { text: std.json.encode(it) }
+        .RestoreChat(it) => Json { text: std.json.encode(it) }
+        .RestoreItem(it) => Json { text: std.json.encode(it) }
+        .RestoreFile(it) => Json { text: std.json.encode(it) }
+        .RestoreWork(it) => Json { text: std.json.encode(it) }
+        .RestorePane(it) => Json { text: std.json.encode(it) }
+        .FinishChat(it) => Json { text: std.json.encode(it) }
+        .Unrecognized(it) => it.clone()
+    }
+}
+fn SandboxChatsAction.from_text(move it: Json) -> SandboxChatsAction fails { std.json.Bad } {
+    match it.text_field("action") {
+        "list" => .List(std.json.decode(it.text)?)
+        "item" => .Item(std.json.decode(it.text)?)
+        "file" => .File(std.json.decode(it.text)?)
+        "resume_file" => .ResumeFile(std.json.decode(it.text)?)
+        "restore_resume_file" => .RestoreResumeFile(std.json.decode(it.text)?)
+        "restore_chat" => .RestoreChat(std.json.decode(it.text)?)
+        "restore_item" => .RestoreItem(std.json.decode(it.text)?)
+        "restore_file" => .RestoreFile(std.json.decode(it.text)?)
+        "restore_work" => .RestoreWork(std.json.decode(it.text)?)
+        "restore_pane" => .RestorePane(std.json.decode(it.text)?)
+        "finish_chat" => .FinishChat(std.json.decode(it.text)?)
+        _ => .Unrecognized(move it)
+    }
+}
+impl std.Json for SandboxChatsAction {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.to_text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<SandboxChatsAction>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SandboxChatsAction.from_text(std.Json.from_json_at<Json>(bytes, mut at, depth)?)? }
+    fn absent() -> Self fails { std.json.Bad } { missing("SandboxChatsAction")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SavedChatResumeFile {
+    pub path: str
+    pub size_bytes: i64
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SavedChatResume {
+    pub agent_session_id: str
+    pub files: Vec<SavedChatResumeFile>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SavedChat {
+    pub session: SavedChatSession
+    pub item_ids: Vec<str>
+    pub files: Vec<FileMetadata>
+    @std.Json(omit_empty: true) pub resume: Option<SavedChatResume> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SavedChatFileChunk {
+    pub data: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SavedChatList {
+    pub format: i64
+    pub chats: Vec<SavedChat>
+    pub panes: Vec<SavedChatPane>
+}

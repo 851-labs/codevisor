@@ -1,0 +1,223 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, Show) pub enum ServerKind { Local, Remote, Unrecognized(str) }
+pub fn ServerKind.text(x: ServerKind) -> str {
+    match x { .Local => "local", .Remote => "remote", .Unrecognized(text) => text.clone() }
+}
+pub fn ServerKind.from_text(text: str) -> ServerKind {
+    match text { "local" => .Local, "remote" => .Remote, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ServerKind {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ServerKind>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ServerKind.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ServerKind")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct DiscoveryInfo {
+    pub server_id: str
+    pub machine_id: str
+    pub name: str
+    pub kind: ServerKind
+    pub version: str
+    pub platform: str
+    pub hostname: str
+    @std.Json(omit_empty: true) pub cloud_linked: Option<bool> = .None
+}
+
+@derive(Eq, Show) pub enum GitAvailability { Ready, Missing, Unrecognized(str) }
+pub fn GitAvailability.text(x: GitAvailability) -> str {
+    match x { .Ready => "ready", .Missing => "missing", .Unrecognized(text) => text.clone() }
+}
+pub fn GitAvailability.from_text(text: str) -> GitAvailability {
+    match text { "ready" => .Ready, "missing" => .Missing, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for GitAvailability {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<GitAvailability>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { GitAvailability.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("GitAvailability")? }
+}
+
+@derive(Eq, Show) pub enum HealthResponseDatabase { Ready, Migrating, Failed, Unrecognized(str) }
+pub fn HealthResponseDatabase.text(x: HealthResponseDatabase) -> str {
+    match x { .Ready => "ready", .Migrating => "migrating", .Failed => "failed", .Unrecognized(text) => text.clone() }
+}
+pub fn HealthResponseDatabase.from_text(text: str) -> HealthResponseDatabase {
+    match text { "ready" => .Ready, "migrating" => .Migrating, "failed" => .Failed, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for HealthResponseDatabase {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<HealthResponseDatabase>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { HealthResponseDatabase.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("HealthResponseDatabase")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HealthResponseMigration {
+    pub id: str
+    pub name: str
+    pub completed: i64
+    pub total: i64
+    @std.Json(omit_empty: true) pub error: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HealthResponse {
+    pub ok: bool
+    pub version: str
+    pub database: HealthResponseDatabase
+    @std.Json(omit_empty: true) pub git: Option<GitAvailability> = .None
+    @std.Json(omit_empty: true) pub boot_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub process_id: Option<i64> = .None
+    @std.Json(omit_empty: true) pub app_owned: Option<bool> = .None
+    @std.Json(omit_empty: true) pub build_number: Option<i64> = .None
+    @std.Json(omit_empty: true) pub source_revision: Option<str> = .None
+    @std.Json(omit_empty: true) pub service_managed: Option<bool> = .None
+    @std.Json(omit_empty: true) pub migration: Option<HealthResponseMigration> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PairingTokenResponse {
+    pub token: str
+    pub created_at: str
+}
+
+@derive(Eq, Show) pub enum RestartDrainStateState { Idle, Draining, Drained, Unrecognized(str) }
+pub fn RestartDrainStateState.text(x: RestartDrainStateState) -> str {
+    match x { .Idle => "idle", .Draining => "draining", .Drained => "drained", .Unrecognized(text) => text.clone() }
+}
+pub fn RestartDrainStateState.from_text(text: str) -> RestartDrainStateState {
+    match text { "idle" => .Idle, "draining" => .Draining, "drained" => .Drained, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for RestartDrainStateState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<RestartDrainStateState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { RestartDrainStateState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("RestartDrainStateState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct RestartDrainState {
+    pub state: RestartDrainStateState
+    pub remaining: i64
+    pub started_at: str
+    pub paused_session_ids: Vec<str>
+    @std.Json(omit_empty: true) pub harness_ids: Option<Vec<str>> = .None
+    @std.Json(omit_empty: true) pub harness_names: Option<std.Map<str, str>> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ServerInfo {
+    pub id: str
+    pub name: str
+    pub kind: ServerKind
+    pub version: str
+    pub platform: str
+    pub bind_host: str
+    @std.Json(omit_empty: true) pub features: Option<Vec<str>> = .None
+    @std.Json(omit_empty: true) pub machine_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub arch: Option<str> = .None
+    @std.Json(omit_empty: true) pub hostname: Option<str> = .None
+    @std.Json(omit_empty: true) pub max_upload_bytes: Option<i64> = .None
+    @std.Json(omit_empty: true) pub icon: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ServerUpdateAccepted {
+    pub accepted: bool
+    pub target_version: str
+    @std.Json(omit_empty: true) pub target_build_number: Option<i64> = .None
+    @std.Json(omit_empty: true) pub draining: Option<bool> = .None
+}
+
+@derive(Eq, Show) pub enum UpdateApplyStateState { Draining, Installing, Failed, Unrecognized(str) }
+pub fn UpdateApplyStateState.text(x: UpdateApplyStateState) -> str {
+    match x { .Draining => "draining", .Installing => "installing", .Failed => "failed", .Unrecognized(text) => text.clone() }
+}
+pub fn UpdateApplyStateState.from_text(text: str) -> UpdateApplyStateState {
+    match text { "draining" => .Draining, "installing" => .Installing, "failed" => .Failed, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for UpdateApplyStateState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<UpdateApplyStateState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { UpdateApplyStateState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("UpdateApplyStateState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct UpdateApplyState {
+    @std.Json(omit_empty: true) pub progress: Option<f64> = .None
+    pub state: UpdateApplyStateState
+    @std.Json(omit_empty: true) pub message: Option<str> = .None
+    @std.Json(omit_empty: true) pub target_version: Option<str> = .None
+    @std.Json(omit_empty: true) pub target_build_number: Option<i64> = .None
+    pub at: str
+}
+
+@derive(Eq, Show) pub enum UpdateInfoMigrationState { Idle, Running, Failed, Unrecognized(str) }
+pub fn UpdateInfoMigrationState.text(x: UpdateInfoMigrationState) -> str {
+    match x { .Idle => "idle", .Running => "running", .Failed => "failed", .Unrecognized(text) => text.clone() }
+}
+pub fn UpdateInfoMigrationState.from_text(text: str) -> UpdateInfoMigrationState {
+    match text { "idle" => .Idle, "running" => .Running, "failed" => .Failed, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for UpdateInfoMigrationState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<UpdateInfoMigrationState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { UpdateInfoMigrationState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("UpdateInfoMigrationState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct UpdateInfo {
+    pub current_version: str
+    pub latest_version: str
+    pub update_available: bool
+    pub channel: str
+    @std.Json(omit_empty: true) pub checked_at: Option<str> = .None
+    pub migration_state: UpdateInfoMigrationState
+    @std.Json(omit_empty: true) pub current_build_number: Option<i64> = .None
+    @std.Json(omit_empty: true) pub latest_build_number: Option<i64> = .None
+    @std.Json(omit_empty: true) pub last_apply: Option<UpdateApplyState> = .None
+}
+
+@derive(Eq, Show) pub enum UpdateRunRequestServerChannel { Stable, Alpha, Unrecognized(str) }
+pub fn UpdateRunRequestServerChannel.text(x: UpdateRunRequestServerChannel) -> str {
+    match x { .Stable => "stable", .Alpha => "alpha", .Unrecognized(text) => text.clone() }
+}
+pub fn UpdateRunRequestServerChannel.from_text(text: str) -> UpdateRunRequestServerChannel {
+    match text { "stable" => .Stable, "alpha" => .Alpha, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for UpdateRunRequestServerChannel {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<UpdateRunRequestServerChannel>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { UpdateRunRequestServerChannel.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("UpdateRunRequestServerChannel")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct UpdateRunRequest {
+    pub harness_ids: Vec<str>
+    @std.Json(omit_empty: true) pub server_channel: Option<UpdateRunRequestServerChannel> = .None
+    @std.Json(omit_empty: true) pub hold_for_app_update: Option<bool> = .None
+}
+
+@derive(Eq, Show) pub enum UpdateRunStateState { Idle, Pausing, Updating, Restarting, Holding, Continuing, Unrecognized(str) }
+pub fn UpdateRunStateState.text(x: UpdateRunStateState) -> str {
+    match x { .Idle => "idle", .Pausing => "pausing", .Updating => "updating", .Restarting => "restarting", .Holding => "holding", .Continuing => "continuing", .Unrecognized(text) => text.clone() }
+}
+pub fn UpdateRunStateState.from_text(text: str) -> UpdateRunStateState {
+    match text { "idle" => .Idle, "pausing" => .Pausing, "updating" => .Updating, "restarting" => .Restarting, "holding" => .Holding, "continuing" => .Continuing, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for UpdateRunStateState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<UpdateRunStateState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { UpdateRunStateState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("UpdateRunStateState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct UpdateRunState {
+    pub state: UpdateRunStateState
+    pub harness_ids: Vec<str>
+    @std.Json(omit_empty: true) pub current_harness_id: Option<str> = .None
+    pub pausing: i64
+    pub started_at: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct UpdateRunStarted {
+    pub run: UpdateRunState
+    @std.Json(omit_empty: true) pub server: Option<ServerUpdateAccepted> = .None
+}

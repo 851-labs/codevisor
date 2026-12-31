@@ -1,0 +1,1330 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+/// GET /v1/clients. Answers Vec<ClientSummary>.
+pub fn get_clients() -> Request { Request.new(.Get, "/v1/clients") }
+
+/// GET /v1/clients/:clientId/context. Answers ClientContext.
+pub fn get_client_context(client_id: str) -> Request { Request.new(.Get, "/v1/clients/${segment(client_id)}/context") }
+
+/// POST /v1/clients/:clientId/navigate. Answers ClientContext.
+pub fn post_client_navigate(client_id: str, body: ClientNavigationRequest) -> Request {
+    let r = Request.new(.Post, "/v1/clients/${segment(client_id)}/navigate")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/clients/:clientId/page. Answers ClientContext.
+pub fn post_client_page(client_id: str, body: ClientPageRequest) -> Request {
+    let r = Request.new(.Post, "/v1/clients/${segment(client_id)}/page")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/clients/:clientId/layout. Answers ClientContext.
+pub fn post_client_layout(client_id: str, body: ClientLayoutRequest) -> Request {
+    let r = Request.new(.Post, "/v1/clients/${segment(client_id)}/layout")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/clients/:clientId/window. Answers ClientContext.
+pub fn post_client_window(client_id: str, body: Json) -> Request {
+    let r = Request.new(.Post, "/v1/clients/${segment(client_id)}/window")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/mcps/:id/machine-state. Answers MachineMcpState.
+pub fn get_mcp_machine_state(id: str) -> Request { Request.new(.Get, "/v1/mcps/${segment(id)}/machine-state") }
+
+/// PUT /v1/mcps/:id/machine-state. Answers MachineMcpState.
+pub fn put_mcp_machine_state(id: str, body: SetMachineMcpEnabledRequest) -> Request {
+    let r = Request.new(.Put, "/v1/mcps/${segment(id)}/machine-state")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/harnesses/:id/accounts/:accountId/login/:flowId/answer. Answers HarnessAuthFlow.
+pub fn post_harness_account_login_answer(id: str, account_id: str, flow_id: str, body: AnswerHarnessAuthRequest) -> Request {
+    let r = Request.new(.Post, "/v1/harnesses/${segment(id)}/accounts/${segment(account_id)}/login/${segment(flow_id)}/answer")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/health. Answers HealthResponse.
+pub fn get_health() -> Request { Request.new(.Get, "/v1/health") }
+
+/// GET /v1/discovery. Answers DiscoveryInfo.
+pub fn get_discovery() -> Request { Request.new(.Get, "/v1/discovery") }
+
+/// GET /v1/info. Answers ServerInfo.
+pub fn get_info() -> Request { Request.new(.Get, "/v1/info") }
+
+/// GET /v1/machines. Answers MachinesResponse.
+pub fn get_machines() -> Request { Request.new(.Get, "/v1/machines") }
+
+/// GET /v1/machine/stats. Answers MachineStats.
+pub fn get_machine_stats() -> Request { Request.new(.Get, "/v1/machine/stats") }
+
+/// GET /v1/roles. Answers MachineRolesResponse.
+pub fn get_roles() -> Request { Request.new(.Get, "/v1/roles") }
+
+/// POST /v1/machines/invite. Answers MachineInviteResponse.
+pub fn post_machines_invite() -> Request { Request.new(.Post, "/v1/machines/invite") }
+
+/// POST /v1/machines/add. Answers AddMachineResponse.
+pub fn post_machines_add(body: AddMachineRequest) -> Request {
+    let r = Request.new(.Post, "/v1/machines/add")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// DELETE /v1/machines/:machineId. Answers MachinesResponse.
+pub fn delete_machine(machine_id: str) -> Request { Request.new(.Delete, "/v1/machines/${segment(machine_id)}") }
+
+/// GET /v1/desktop. Answers DesktopStatus.
+pub fn get_desktop() -> Request { Request.new(.Get, "/v1/desktop") }
+
+/// POST /v1/desktop/packages. Answers DesktopStatus.
+pub fn post_desktop_packages() -> Request { Request.new(.Post, "/v1/desktop/packages") }
+
+/// POST /v1/desktop/replace-old. Answers DesktopStatus.
+pub fn post_desktop_replace_old() -> Request { Request.new(.Post, "/v1/desktop/replace-old") }
+
+/// POST /v1/desktop/start. Answers DesktopStatus.
+pub fn post_desktop_start() -> Request { Request.new(.Post, "/v1/desktop/start") }
+
+/// DELETE /v1/desktop. Answers DesktopStatus.
+pub fn delete_desktop() -> Request { Request.new(.Delete, "/v1/desktop") }
+
+/// POST /v1/desktop/screen. Answers DesktopStatus.
+pub fn post_desktop_screen() -> Request { Request.new(.Post, "/v1/desktop/screen") }
+
+/// POST /v1/desktop/screen/packages. Answers DesktopStatus.
+pub fn post_desktop_screen_packages() -> Request { Request.new(.Post, "/v1/desktop/screen/packages") }
+
+/// DELETE /v1/desktop/screen. Answers DesktopStatus.
+pub fn delete_desktop_screen() -> Request { Request.new(.Delete, "/v1/desktop/screen") }
+
+/// GET /v1/feature-flags. Answers FeatureFlagsResponse.
+pub fn get_feature_flags() -> Request { Request.new(.Get, "/v1/feature-flags") }
+
+/// PUT /v1/feature-flags/:id. Answers FeatureFlagState.
+pub fn put_feature_flag(id: str, body: SetFeatureFlagRequest) -> Request {
+    let r = Request.new(.Put, "/v1/feature-flags/${segment(id)}")
+    r.body = std.json.encode(body)
+    r
+}
+
+pub struct GetFeedQuery { pub before: Option<str> = .None, pub limit: Option<str> = .None, pub agent_id: Option<str> = .None }
+/// GET /v1/feed. Answers FeedPage.
+pub fn get_feed(query: GetFeedQuery) -> Request {
+    let r = Request.new(.Get, "/v1/feed")
+    if query.before is .Some(it) { r.add_query("before", "$it") }
+    if query.limit is .Some(it) { r.add_query("limit", "$it") }
+    if query.agent_id is .Some(it) { r.add_query("agentId", "$it") }
+    r
+}
+
+pub struct GetFeedPeopleQuery { pub query: Option<str> = .None }
+/// GET /v1/feed/people. Answers FeedPeople.
+pub fn get_feed_people(query: GetFeedPeopleQuery) -> Request {
+    let r = Request.new(.Get, "/v1/feed/people")
+    if query.query is .Some(it) { r.add_query("query", "$it") }
+    r
+}
+
+/// POST /v1/feed/posts. Answers CreatedFeedPost.
+pub fn post_feed_posts(body: CreateFeedPostRequest) -> Request {
+    let r = Request.new(.Post, "/v1/feed/posts")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/feed/posts/:id. Answers FeedThread.
+pub fn get_feed_post(id: str) -> Request { Request.new(.Get, "/v1/feed/posts/${segment(id)}") }
+
+/// DELETE /v1/feed/posts/:id
+pub fn delete_feed_post(id: str) -> Request { Request.new(.Delete, "/v1/feed/posts/${segment(id)}") }
+
+/// PUT /v1/feed/posts/:id/like. Answers FeedPost.
+pub fn put_feed_post_like(id: str, body: LikeFeedPostRequest) -> Request {
+    let r = Request.new(.Put, "/v1/feed/posts/${segment(id)}/like")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/sandbox-providers. Answers SandboxProvidersResponse.
+pub fn get_sandbox_providers() -> Request { Request.new(.Get, "/v1/sandbox-providers") }
+
+/// GET /v1/sandbox-accounts. Answers SandboxAccountsResponse.
+pub fn get_sandbox_accounts() -> Request { Request.new(.Get, "/v1/sandbox-accounts") }
+
+/// POST /v1/sandbox-accounts. Answers SandboxAccount.
+pub fn post_sandbox_accounts(body: SaveSandboxAccountRequest) -> Request {
+    let r = Request.new(.Post, "/v1/sandbox-accounts")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/sandbox-accounts/:id/maximums. Answers SandboxAccountMaximumsResponse.
+pub fn get_sandbox_account_maximums(id: str) -> Request { Request.new(.Get, "/v1/sandbox-accounts/${segment(id)}/maximums") }
+
+/// PUT /v1/sandbox-accounts/:id. Answers SandboxAccount.
+pub fn put_sandbox_account(id: str, body: SaveSandboxAccountRequest) -> Request {
+    let r = Request.new(.Put, "/v1/sandbox-accounts/${segment(id)}")
+    r.body = std.json.encode(body)
+    r
+}
+
+pub struct DeleteSandboxAccountQuery { pub cascade: Option<str> = .None }
+/// DELETE /v1/sandbox-accounts/:id
+pub fn delete_sandbox_account(id: str, query: DeleteSandboxAccountQuery) -> Request {
+    let r = Request.new(.Delete, "/v1/sandbox-accounts/${segment(id)}")
+    if query.cascade is .Some(it) { r.add_query("cascade", "$it") }
+    r
+}
+
+/// GET /v1/sandbox-profiles. Answers SandboxProfilesResponse.
+pub fn get_sandbox_profiles() -> Request { Request.new(.Get, "/v1/sandbox-profiles") }
+
+/// POST /v1/sandbox-profiles. Answers SandboxProfile.
+pub fn post_sandbox_profiles(body: SaveSandboxProfileRequest) -> Request {
+    let r = Request.new(.Post, "/v1/sandbox-profiles")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// PUT /v1/sandbox-profiles/:id. Answers SandboxProfile.
+pub fn put_sandbox_profile(id: str, body: SaveSandboxProfileRequest) -> Request {
+    let r = Request.new(.Put, "/v1/sandbox-profiles/${segment(id)}")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// DELETE /v1/sandbox-profiles/:id
+pub fn delete_sandbox_profile(id: str) -> Request { Request.new(.Delete, "/v1/sandbox-profiles/${segment(id)}") }
+
+/// GET /v1/sandbox-profiles/availability. Answers SandboxAvailabilityResponse.
+pub fn get_sandbox_profiles_availability() -> Request { Request.new(.Get, "/v1/sandbox-profiles/availability") }
+
+/// GET /v1/sandboxes. Answers Vec<Sandbox>.
+pub fn get_sandboxes() -> Request { Request.new(.Get, "/v1/sandboxes") }
+
+/// POST /v1/sandboxes. Answers Sandbox.
+pub fn post_sandboxes(body: CreateSandboxRequest) -> Request {
+    let r = Request.new(.Post, "/v1/sandboxes")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/sandboxes/:id. Answers Sandbox.
+pub fn get_sandbox(id: str) -> Request { Request.new(.Get, "/v1/sandboxes/${segment(id)}") }
+
+/// DELETE /v1/sandboxes/:id. Answers DestroySandboxResponse.
+pub fn delete_sandbox(id: str) -> Request { Request.new(.Delete, "/v1/sandboxes/${segment(id)}") }
+
+pub struct GetSandboxLogQuery { pub last: Option<str> = .None }
+/// GET /v1/sandboxes/:id/log. Answers SandboxSetupLogResponse.
+pub fn get_sandbox_log(id: str, query: GetSandboxLogQuery) -> Request {
+    let r = Request.new(.Get, "/v1/sandboxes/${segment(id)}/log")
+    if query.last is .Some(it) { r.add_query("last", "$it") }
+    r
+}
+
+/// POST /v1/sandboxes/:id/retry. Answers Sandbox.
+pub fn post_sandbox_retry(id: str) -> Request { Request.new(.Post, "/v1/sandboxes/${segment(id)}/retry") }
+
+/// POST /v1/sandboxes/:id/wait. Answers WaitForSandboxResponse.
+pub fn post_sandbox_wait(id: str, body: WaitForSandboxRequest) -> Request {
+    let r = Request.new(.Post, "/v1/sandboxes/${segment(id)}/wait")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/sandboxes/:id/wake. Answers Sandbox.
+pub fn post_sandbox_wake(id: str) -> Request { Request.new(.Post, "/v1/sandboxes/${segment(id)}/wake") }
+
+/// POST /v1/sandboxes/:id/workspace. Answers Sandbox.
+pub fn post_sandbox_workspace(id: str, body: ClaimSandboxWorkspaceRequest) -> Request {
+    let r = Request.new(.Post, "/v1/sandboxes/${segment(id)}/workspace")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// PUT /v1/sandboxes/:id/harness. Answers Sandbox.
+pub fn put_sandbox_harness(id: str, body: ChooseSandboxHarnessRequest) -> Request {
+    let r = Request.new(.Put, "/v1/sandboxes/${segment(id)}/harness")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/gateway/invoke. Answers GatewayInvokeResponse.
+pub fn post_gateway_invoke(body: GatewayInvokeRequest) -> Request {
+    let r = Request.new(.Post, "/v1/gateway/invoke")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/openapi.json. Answers Json.
+pub fn get_openapi_json() -> Request { Request.new(.Get, "/v1/openapi.json") }
+
+/// GET /v1/update. Answers UpdateInfo.
+pub fn get_update() -> Request { Request.new(.Get, "/v1/update") }
+
+/// POST /v1/update/apply. Answers Json.
+pub fn post_update_apply() -> Request { Request.new(.Post, "/v1/update/apply") }
+
+/// GET /v1/restart/drain. Answers RestartDrainState.
+pub fn get_restart_drain() -> Request { Request.new(.Get, "/v1/restart/drain") }
+
+/// POST /v1/restart/drain. Answers RestartDrainState.
+pub fn post_restart_drain() -> Request { Request.new(.Post, "/v1/restart/drain") }
+
+/// DELETE /v1/restart/drain. Answers RestartDrainState.
+pub fn delete_restart_drain() -> Request { Request.new(.Delete, "/v1/restart/drain") }
+
+/// GET /v1/updates/run. Answers UpdateRunState.
+pub fn get_updates_run() -> Request { Request.new(.Get, "/v1/updates/run") }
+
+/// POST /v1/updates/run. Answers UpdateRunStarted.
+pub fn post_updates_run(body: UpdateRunRequest) -> Request {
+    let r = Request.new(.Post, "/v1/updates/run")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// DELETE /v1/updates/run. Answers UpdateRunState.
+pub fn delete_updates_run() -> Request { Request.new(.Delete, "/v1/updates/run") }
+
+/// GET /v1/sync/:namespace. Answers SyncDocument.
+pub fn get_sync(namespace_: str) -> Request { Request.new(.Get, "/v1/sync/${segment(namespace_)}") }
+
+/// PUT /v1/sync/:namespace. Answers SyncDocument.
+pub fn put_sync(namespace_: str, body: PutSyncRequest) -> Request {
+    let r = Request.new(.Put, "/v1/sync/${segment(namespace_)}")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/sync/blobs/:id. Answers Json.
+pub fn get_sync_blob(id: str) -> Request { Request.new(.Get, "/v1/sync/blobs/${segment(id)}") }
+
+/// PUT /v1/sync/blobs/:id. Answers Json.
+pub fn put_sync_blob(id: str) -> Request { Request.new(.Put, "/v1/sync/blobs/${segment(id)}") }
+
+/// POST /v1/sync/skills/reconcile. Answers Json.
+pub fn post_sync_skills_reconcile() -> Request { Request.new(.Post, "/v1/sync/skills/reconcile") }
+
+/// POST /v1/sync/mcps/reconcile. Answers Json.
+pub fn post_sync_mcps_reconcile() -> Request { Request.new(.Post, "/v1/sync/mcps/reconcile") }
+
+/// POST /v1/sync/harnesses/reconcile. Answers Json.
+pub fn post_sync_harnesses_reconcile() -> Request { Request.new(.Post, "/v1/sync/harnesses/reconcile") }
+
+/// POST /v1/sync/accounts/publish. Answers Json.
+pub fn post_sync_accounts_publish() -> Request { Request.new(.Post, "/v1/sync/accounts/publish") }
+
+/// POST /v1/shutdown. Answers Json.
+pub fn post_shutdown() -> Request { Request.new(.Post, "/v1/shutdown") }
+
+pub struct GetCapabilitiesQuery { pub cwd: Option<str> = .None, pub harness_id: Option<str> = .None }
+/// GET /v1/capabilities. Answers ServerCapabilities.
+pub fn get_capabilities(query: GetCapabilitiesQuery) -> Request {
+    let r = Request.new(.Get, "/v1/capabilities")
+    if query.cwd is .Some(it) { r.add_query("cwd", "$it") }
+    if query.harness_id is .Some(it) { r.add_query("harnessId", "$it") }
+    r
+}
+
+/// POST /v1/auth/pairing-token. Answers PairingTokenResponse.
+pub fn post_auth_pairing_token() -> Request { Request.new(.Post, "/v1/auth/pairing-token") }
+
+/// GET /v1/auth/connection-token. Answers PairingTokenResponse.
+pub fn get_auth_connection_token() -> Request { Request.new(.Get, "/v1/auth/connection-token") }
+
+/// POST /v1/auth/connection-token/rotate. Answers PairingTokenResponse.
+pub fn post_auth_connection_token_rotate() -> Request { Request.new(.Post, "/v1/auth/connection-token/rotate") }
+
+/// GET /v1/projects. Answers Vec<Project>.
+pub fn get_projects() -> Request { Request.new(.Get, "/v1/projects") }
+
+/// GET /v1/projects/recommendations. Answers Vec<ProjectRecommendation>.
+pub fn get_projects_recommendations() -> Request { Request.new(.Get, "/v1/projects/recommendations") }
+
+/// GET /v1/first-run. Answers FirstRunStatus.
+pub fn get_first_run() -> Request { Request.new(.Get, "/v1/first-run") }
+
+/// POST /v1/first-run/folders/:id. Answers FirstRunStatus.
+pub fn post_first_run_folder(id: str, body: FirstRunFolderAnswer) -> Request {
+    let r = Request.new(.Post, "/v1/first-run/folders/${segment(id)}")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/first-run/claude-code-login. Answers FirstRunStatus.
+pub fn post_first_run_claude_code_login(body: FirstRunClaudeCodeLoginAnswer) -> Request {
+    let r = Request.new(.Post, "/v1/first-run/claude-code-login")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/projects. Answers Project.
+pub fn post_projects(body: CreateProjectRequest) -> Request {
+    let r = Request.new(.Post, "/v1/projects")
+    r.body = std.json.encode(body)
+    r
+}
+
+pub struct PostProjectsFromGitQuery { pub background: Option<str> = .None }
+/// POST /v1/projects/from-git. Answers Json.
+pub fn post_projects_from_git(body: CreateProjectFromGitRequest, query: PostProjectsFromGitQuery) -> Request {
+    let r = Request.new(.Post, "/v1/projects/from-git")
+    if query.background is .Some(it) { r.add_query("background", "$it") }
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/projects/from-git/:id. Answers Json.
+pub fn get_projects_from_git(id: str) -> Request { Request.new(.Get, "/v1/projects/from-git/${segment(id)}") }
+
+/// DELETE /v1/projects/from-git/:id. Answers Json.
+pub fn delete_projects_from_git(id: str) -> Request { Request.new(.Delete, "/v1/projects/from-git/${segment(id)}") }
+
+/// GET /v1/storage. Answers MachineStorage.
+pub fn get_storage() -> Request { Request.new(.Get, "/v1/storage") }
+
+/// PUT /v1/storage. Answers MachineStorage.
+pub fn put_storage(body: MoveStorageRequest) -> Request {
+    let r = Request.new(.Put, "/v1/storage")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// DELETE /v1/storage/move. Answers MachineStorage.
+pub fn delete_storage_move_() -> Request { Request.new(.Delete, "/v1/storage/move") }
+
+/// GET /v1/projects/:id/setup-source. Answers ProjectSetupSource.
+pub fn get_project_setup_source(id: str) -> Request { Request.new(.Get, "/v1/projects/${segment(id)}/setup-source") }
+
+/// POST /v1/projects/clone-access. Answers ProjectCloneAccess.
+pub fn post_projects_clone_access(body: CheckProjectCloneAccessRequest) -> Request {
+    let r = Request.new(.Post, "/v1/projects/clone-access")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/git/auth/status. Answers GitHostAuthStatus.
+pub fn get_git_auth_status() -> Request { Request.new(.Get, "/v1/git/auth/status") }
+
+/// POST /v1/git/auth/login. Answers GitAuthFlow.
+pub fn post_git_auth_login(body: StartGitAuthRequest) -> Request {
+    let r = Request.new(.Post, "/v1/git/auth/login")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/git/auth/login/:flowId. Answers GitAuthFlow.
+pub fn get_git_auth_login(flow_id: str) -> Request { Request.new(.Get, "/v1/git/auth/login/${segment(flow_id)}") }
+
+/// DELETE /v1/git/auth/login/:flowId. Answers Json.
+pub fn delete_git_auth_login(flow_id: str) -> Request { Request.new(.Delete, "/v1/git/auth/login/${segment(flow_id)}") }
+
+/// PUT /v1/git/auth/sign-ins. Answers ApplyGitSignInsResponse.
+pub fn put_git_auth_sign_ins(body: ApplyGitSignInsRequest) -> Request {
+    let r = Request.new(.Put, "/v1/git/auth/sign-ins")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/projects/:id/env-files/read. Answers ReadProjectEnvFilesResponse.
+pub fn post_project_env_files_read(id: str, body: ReadProjectEnvFilesRequest) -> Request {
+    let r = Request.new(.Post, "/v1/projects/${segment(id)}/env-files/read")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/projects/:id/remote. Answers Project.
+pub fn post_project_remote(id: str, body: PublishProjectRemoteRequest) -> Request {
+    let r = Request.new(.Post, "/v1/projects/${segment(id)}/remote")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/projects/scratch. Answers Json.
+pub fn post_projects_scratch() -> Request { Request.new(.Post, "/v1/projects/scratch") }
+
+/// PATCH /v1/projects/:id. Answers Project.
+pub fn patch_project(id: str, body: UpdateProjectRequest) -> Request {
+    let r = Request.new(.Patch, "/v1/projects/${segment(id)}")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// DELETE /v1/projects/:id
+pub fn delete_project(id: str) -> Request { Request.new(.Delete, "/v1/projects/${segment(id)}") }
+
+/// GET /v1/projects/:id/git/branches. Answers Vec<ProjectGitBranch>.
+pub fn get_project_git_branches(id: str) -> Request { Request.new(.Get, "/v1/projects/${segment(id)}/git/branches") }
+
+/// GET /v1/projects/:id/worktrees. Answers Vec<Worktree>.
+pub fn get_project_worktrees(id: str) -> Request { Request.new(.Get, "/v1/projects/${segment(id)}/worktrees") }
+
+/// POST /v1/projects/:id/worktrees. Answers Worktree.
+pub fn post_project_worktrees(id: str, body: CreateWorktreeRequest) -> Request {
+    let r = Request.new(.Post, "/v1/projects/${segment(id)}/worktrees")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/projects/:id/worktree-setups. Answers WorktreeSetupStatus.
+pub fn post_project_worktree_setups(id: str, body: StartWorktreeSetupRequest) -> Request {
+    let r = Request.new(.Post, "/v1/projects/${segment(id)}/worktree-setups")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/projects/:id/worktree-setups/:worktreeId. Answers WorktreeSetupStatus.
+pub fn get_project_worktree_setup(id: str, worktree_id: str) -> Request { Request.new(.Get, "/v1/projects/${segment(id)}/worktree-setups/${segment(worktree_id)}") }
+
+/// GET /v1/workspaces. Answers Vec<Workspace>.
+pub fn get_workspaces() -> Request { Request.new(.Get, "/v1/workspaces") }
+
+/// GET /v1/workspace-snapshot. Answers WorkspaceSnapshot.
+pub fn get_workspace_snapshot() -> Request { Request.new(.Get, "/v1/workspace-snapshot") }
+
+/// GET /v1/workspace-panes. Answers Vec<WorkspacePane>.
+pub fn get_workspace_panes() -> Request { Request.new(.Get, "/v1/workspace-panes") }
+
+/// PUT /v1/workspaces/:id. Answers Workspace.
+pub fn put_workspace(id: str, body: UpsertWorkspaceRequest) -> Request {
+    let r = Request.new(.Put, "/v1/workspaces/${segment(id)}")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// DELETE /v1/workspaces/:id
+pub fn delete_workspace(id: str) -> Request { Request.new(.Delete, "/v1/workspaces/${segment(id)}") }
+
+/// POST /v1/workspaces/:id/archive. Answers ArchivedWorkspace.
+pub fn post_workspace_archive(id: str, body: ArchiveWorkspaceRequest) -> Request {
+    let r = Request.new(.Post, "/v1/workspaces/${segment(id)}/archive")
+    r.body = std.json.encode(body)
+    r
+}
+
+pub struct GetWorkspaceGitQuery { pub pull_request: Option<bool> = .None }
+/// GET /v1/workspaces/:workspaceId/git. Answers WorkspaceGit.
+pub fn get_workspace_git(workspace_id: str, query: GetWorkspaceGitQuery) -> Request {
+    let r = Request.new(.Get, "/v1/workspaces/${segment(workspace_id)}/git")
+    if query.pull_request is .Some(it) { r.add_query("pullRequest", "$it") }
+    r
+}
+
+pub struct GetWorkspacePhotosQuery { pub before: Option<str> = .None, pub limit: Option<i64> = .None }
+/// GET /v1/workspaces/:workspaceId/photos. Answers WorkspacePhotoPage.
+pub fn get_workspace_photos(workspace_id: str, query: GetWorkspacePhotosQuery) -> Request {
+    let r = Request.new(.Get, "/v1/workspaces/${segment(workspace_id)}/photos")
+    if query.before is .Some(it) { r.add_query("before", "$it") }
+    if query.limit is .Some(it) { r.add_query("limit", "$it") }
+    r
+}
+
+pub struct GetWorkspaceMediaQuery { pub before: Option<str> = .None, pub limit: Option<i64> = .None }
+/// GET /v1/workspaces/:workspaceId/media. Answers WorkspaceMediaPage.
+pub fn get_workspace_media(workspace_id: str, query: GetWorkspaceMediaQuery) -> Request {
+    let r = Request.new(.Get, "/v1/workspaces/${segment(workspace_id)}/media")
+    if query.before is .Some(it) { r.add_query("before", "$it") }
+    if query.limit is .Some(it) { r.add_query("limit", "$it") }
+    r
+}
+
+pub struct GetWorkspaceLinksQuery { pub before: Option<str> = .None, pub limit: Option<i64> = .None }
+/// GET /v1/workspaces/:workspaceId/links. Answers WorkspaceLinkPage.
+pub fn get_workspace_links(workspace_id: str, query: GetWorkspaceLinksQuery) -> Request {
+    let r = Request.new(.Get, "/v1/workspaces/${segment(workspace_id)}/links")
+    if query.before is .Some(it) { r.add_query("before", "$it") }
+    if query.limit is .Some(it) { r.add_query("limit", "$it") }
+    r
+}
+
+/// GET /v1/workspaces/:workspaceId/files. Answers WorkspaceFileChanges.
+pub fn get_workspace_files(workspace_id: str) -> Request { Request.new(.Get, "/v1/workspaces/${segment(workspace_id)}/files") }
+
+/// GET /v1/workspaces/:workspaceId/size. Answers WorkspaceSize.
+pub fn get_workspace_size(workspace_id: str) -> Request { Request.new(.Get, "/v1/workspaces/${segment(workspace_id)}/size") }
+
+/// PUT /v1/workspaces/:workspaceId/panes/:paneId. Answers WorkspacePane.
+pub fn put_workspace_pane(workspace_id: str, pane_id: str, body: UpsertWorkspacePaneRequest) -> Request {
+    let r = Request.new(.Put, "/v1/workspaces/${segment(workspace_id)}/panes/${segment(pane_id)}")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// PATCH /v1/workspaces/:workspaceId/panes/:paneId. Answers WorkspacePane.
+pub fn patch_workspace_pane(workspace_id: str, pane_id: str, body: UpdateWorkspacePaneRequest) -> Request {
+    let r = Request.new(.Patch, "/v1/workspaces/${segment(workspace_id)}/panes/${segment(pane_id)}")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/workspaces/:workspaceId/panes/:paneId/promote-chat. Answers PromoteWorkspacePaneToChatResponse.
+pub fn post_workspace_pane_promote_chat(workspace_id: str, pane_id: str, body: PromoteWorkspacePaneToChatRequest) -> Request {
+    let r = Request.new(.Post, "/v1/workspaces/${segment(workspace_id)}/panes/${segment(pane_id)}/promote-chat")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/workspaces/:workspaceId/panes/:paneId/close. Answers CloseWorkspacePaneResponse.
+pub fn post_workspace_pane_close(workspace_id: str, pane_id: str) -> Request { Request.new(.Post, "/v1/workspaces/${segment(workspace_id)}/panes/${segment(pane_id)}/close") }
+
+/// DELETE /v1/workspaces/:workspaceId/panes/:paneId. Answers CloseWorkspacePaneResponse.
+pub fn delete_workspace_pane(workspace_id: str, pane_id: str) -> Request { Request.new(.Delete, "/v1/workspaces/${segment(workspace_id)}/panes/${segment(pane_id)}") }
+
+/// POST /v1/workspaces/:workspaceId/panes/reorder. Answers Vec<WorkspacePane>.
+pub fn post_workspace_panes_reorder(workspace_id: str, body: ReorderWorkspacePanesRequest) -> Request {
+    let r = Request.new(.Post, "/v1/workspaces/${segment(workspace_id)}/panes/reorder")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/harnesses. Answers Vec<Harness>.
+pub fn get_harnesses() -> Request { Request.new(.Get, "/v1/harnesses") }
+
+/// POST /v1/harnesses/rescan. Answers Vec<Harness>.
+pub fn post_harnesses_rescan() -> Request { Request.new(.Post, "/v1/harnesses/rescan") }
+
+/// POST /v1/harnesses/auth/refresh. Answers Vec<Harness>.
+pub fn post_harnesses_auth_refresh() -> Request { Request.new(.Post, "/v1/harnesses/auth/refresh") }
+
+/// GET /v1/harnesses/pi/providers. Answers Vec<PiAuthProvider>.
+pub fn get_harnesses_pi_providers() -> Request { Request.new(.Get, "/v1/harnesses/pi/providers") }
+
+/// POST /v1/harnesses/pi/providers/:providerId/login. Answers PiAuthProviderFlow.
+pub fn post_harnesses_pi_provider_login(provider_id: str, body: StartPiAuthRequest) -> Request {
+    let r = Request.new(.Post, "/v1/harnesses/pi/providers/${segment(provider_id)}/login")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// DELETE /v1/harnesses/pi/providers/:providerId. Answers Json.
+pub fn delete_harnesses_pi_provider(provider_id: str) -> Request { Request.new(.Delete, "/v1/harnesses/pi/providers/${segment(provider_id)}") }
+
+/// GET /v1/harnesses/pi/auth-flows/:flowId. Answers PiAuthProviderFlow.
+pub fn get_harnesses_pi_auth_flow(flow_id: str) -> Request { Request.new(.Get, "/v1/harnesses/pi/auth-flows/${segment(flow_id)}") }
+
+/// POST /v1/harnesses/pi/auth-flows/:flowId/answer. Answers PiAuthProviderFlow.
+pub fn post_harnesses_pi_auth_flow_answer(flow_id: str, body: AnswerPiAuthRequest) -> Request {
+    let r = Request.new(.Post, "/v1/harnesses/pi/auth-flows/${segment(flow_id)}/answer")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// DELETE /v1/harnesses/pi/auth-flows/:flowId. Answers Json.
+pub fn delete_harnesses_pi_auth_flow(flow_id: str) -> Request { Request.new(.Delete, "/v1/harnesses/pi/auth-flows/${segment(flow_id)}") }
+
+/// GET /v1/harnesses/opencode/accounts/:accountId/providers. Answers Vec<OpenCodeAuthProvider>.
+pub fn get_harnesses_opencode_account_providers(account_id: str) -> Request { Request.new(.Get, "/v1/harnesses/opencode/accounts/${segment(account_id)}/providers") }
+
+/// POST /v1/harnesses/opencode/accounts/:accountId/providers/:providerId/login. Answers OpenCodeAuthFlow.
+pub fn post_harnesses_opencode_account_provider_login(account_id: str, provider_id: str, body: StartOpenCodeAuthRequest) -> Request {
+    let r = Request.new(.Post, "/v1/harnesses/opencode/accounts/${segment(account_id)}/providers/${segment(provider_id)}/login")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// DELETE /v1/harnesses/opencode/accounts/:accountId/providers/:providerId. Answers Json.
+pub fn delete_harnesses_opencode_account_provider(account_id: str, provider_id: str) -> Request { Request.new(.Delete, "/v1/harnesses/opencode/accounts/${segment(account_id)}/providers/${segment(provider_id)}") }
+
+/// GET /v1/harnesses/opencode/auth-flows/:flowId. Answers OpenCodeAuthFlow.
+pub fn get_harnesses_opencode_auth_flow(flow_id: str) -> Request { Request.new(.Get, "/v1/harnesses/opencode/auth-flows/${segment(flow_id)}") }
+
+/// POST /v1/harnesses/opencode/auth-flows/:flowId/answer. Answers OpenCodeAuthFlow.
+pub fn post_harnesses_opencode_auth_flow_answer(flow_id: str, body: AnswerOpenCodeAuthRequest) -> Request {
+    let r = Request.new(.Post, "/v1/harnesses/opencode/auth-flows/${segment(flow_id)}/answer")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// DELETE /v1/harnesses/opencode/auth-flows/:flowId. Answers Json.
+pub fn delete_harnesses_opencode_auth_flow(flow_id: str) -> Request { Request.new(.Delete, "/v1/harnesses/opencode/auth-flows/${segment(flow_id)}") }
+
+/// GET /v1/harnesses/:id/agent-sessions. Answers Vec<AgentSessionSummary>.
+pub fn get_harness_agent_sessions(id: str) -> Request { Request.new(.Get, "/v1/harnesses/${segment(id)}/agent-sessions") }
+
+/// PATCH /v1/harnesses/:id. Answers Harness.
+pub fn patch_harness(id: str, body: UpdateHarnessRequest) -> Request {
+    let r = Request.new(.Patch, "/v1/harnesses/${segment(id)}")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/harnesses/:id/accounts. Answers Vec<HarnessAccount>.
+pub fn get_harness_accounts(id: str) -> Request { Request.new(.Get, "/v1/harnesses/${segment(id)}/accounts") }
+
+/// POST /v1/harnesses/:id/accounts. Answers HarnessAccount.
+pub fn post_harness_accounts(id: str, body: CreateHarnessAccountRequest) -> Request {
+    let r = Request.new(.Post, "/v1/harnesses/${segment(id)}/accounts")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// PATCH /v1/harnesses/:id/accounts/:accountId. Answers HarnessAccount.
+pub fn patch_harness_account(id: str, account_id: str, body: UpdateHarnessAccountRequest) -> Request {
+    let r = Request.new(.Patch, "/v1/harnesses/${segment(id)}/accounts/${segment(account_id)}")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// DELETE /v1/harnesses/:id/accounts/:accountId
+pub fn delete_harness_account(id: str, account_id: str) -> Request { Request.new(.Delete, "/v1/harnesses/${segment(id)}/accounts/${segment(account_id)}") }
+
+/// POST /v1/harnesses/:id/accounts/:accountId/activate. Answers Vec<HarnessAccount>.
+pub fn post_harness_account_activate(id: str, account_id: str) -> Request { Request.new(.Post, "/v1/harnesses/${segment(id)}/accounts/${segment(account_id)}/activate") }
+
+/// POST /v1/harnesses/:id/accounts/:accountId/auth/probe. Answers HarnessAccount.
+pub fn post_harness_account_auth_probe(id: str, account_id: str) -> Request { Request.new(.Post, "/v1/harnesses/${segment(id)}/accounts/${segment(account_id)}/auth/probe") }
+
+/// POST /v1/harnesses/:id/accounts/:accountId/login. Answers HarnessAuthFlow.
+pub fn post_harness_account_login(id: str, account_id: str, body: StartHarnessLoginRequest) -> Request {
+    let r = Request.new(.Post, "/v1/harnesses/${segment(id)}/accounts/${segment(account_id)}/login")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// DELETE /v1/harnesses/:id/accounts/:accountId/login/:flowId
+pub fn delete_harness_account_login(id: str, account_id: str, flow_id: str) -> Request { Request.new(.Delete, "/v1/harnesses/${segment(id)}/accounts/${segment(account_id)}/login/${segment(flow_id)}") }
+
+/// POST /v1/harnesses/:id/accounts/:accountId/logout. Answers HarnessAccount.
+pub fn post_harness_account_logout(id: str, account_id: str) -> Request { Request.new(.Post, "/v1/harnesses/${segment(id)}/accounts/${segment(account_id)}/logout") }
+
+/// GET /v1/plugins/catalog. Answers PluginCatalogResponse.
+pub fn get_plugins_catalog() -> Request { Request.new(.Get, "/v1/plugins/catalog") }
+
+/// GET /v1/plugins/catalog/:id. Answers PluginCatalogEntry.
+pub fn get_plugins_catalog_item(id: str) -> Request { Request.new(.Get, "/v1/plugins/catalog/${segment(id)}") }
+
+/// GET /v1/plugins/catalog/:id/sign-in. Answers PluginCatalogSignIn.
+pub fn get_plugins_catalog_item_sign_in(id: str) -> Request { Request.new(.Get, "/v1/plugins/catalog/${segment(id)}/sign-in") }
+
+/// POST /v1/plugins/catalog/:id/install. Answers McpServer.
+pub fn post_plugins_catalog_item_install(id: str) -> Request { Request.new(.Post, "/v1/plugins/catalog/${segment(id)}/install") }
+
+pub struct GetPluginsSearchQuery { pub query: Option<str> = .None }
+/// GET /v1/plugins/search. Answers Json.
+pub fn get_plugins_search(query: GetPluginsSearchQuery) -> Request {
+    let r = Request.new(.Get, "/v1/plugins/search")
+    if query.query is .Some(it) { r.add_query("query", "$it") }
+    r
+}
+
+/// GET /v1/plugins/describe/:plugin. Answers Json.
+pub fn get_plugins_describe(plugin: str) -> Request { Request.new(.Get, "/v1/plugins/describe/${segment(plugin)}") }
+
+/// POST /v1/plugins/setup-requests. Answers Json.
+pub fn post_plugins_setup_requests() -> Request { Request.new(.Post, "/v1/plugins/setup-requests") }
+
+pub struct GetPluginsEventsTypesQuery { pub query: Option<str> = .None }
+/// GET /v1/plugins/events/types. Answers Json.
+pub fn get_plugins_events_types(query: GetPluginsEventsTypesQuery) -> Request {
+    let r = Request.new(.Get, "/v1/plugins/events/types")
+    if query.query is .Some(it) { r.add_query("query", "$it") }
+    r
+}
+
+pub struct GetPluginsEventsSubscriptionsQuery { pub session_id: Option<str> = .None }
+/// GET /v1/plugins/events/subscriptions. Answers PluginEventSubscriptionsResponse.
+pub fn get_plugins_events_subscriptions(query: GetPluginsEventsSubscriptionsQuery) -> Request {
+    let r = Request.new(.Get, "/v1/plugins/events/subscriptions")
+    if query.session_id is .Some(it) { r.add_query("sessionId", "$it") }
+    r
+}
+
+/// POST /v1/plugins/events/subscriptions. Answers PluginEventSubscription.
+pub fn post_plugins_events_subscriptions(body: CreatePluginEventSubscriptionRequest) -> Request {
+    let r = Request.new(.Post, "/v1/plugins/events/subscriptions")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// DELETE /v1/plugins/events/subscriptions/:id. Answers Json.
+pub fn delete_plugins_events_subscription(id: str) -> Request { Request.new(.Delete, "/v1/plugins/events/subscriptions/${segment(id)}") }
+
+/// POST /v1/plugins/events/preview. Answers Json.
+pub fn post_plugins_events_preview() -> Request { Request.new(.Post, "/v1/plugins/events/preview") }
+
+/// GET /v1/plugins/events/:id. Answers PluginEventRecord.
+pub fn get_plugins_event(id: str) -> Request { Request.new(.Get, "/v1/plugins/events/${segment(id)}") }
+
+/// GET /v1/plugins/:serverId/accounts. Answers PluginAccountsResponse.
+pub fn get_plugin_accounts(server_id: str) -> Request { Request.new(.Get, "/v1/plugins/${segment(server_id)}/accounts") }
+
+/// POST /v1/plugins/:serverId/accounts. Answers PluginAccount.
+pub fn post_plugin_accounts(server_id: str, body: SavePluginAccountRequest) -> Request {
+    let r = Request.new(.Post, "/v1/plugins/${segment(server_id)}/accounts")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// PUT /v1/plugins/:serverId/accounts/:accountId. Answers PluginAccount.
+pub fn put_plugin_account(server_id: str, account_id: str, body: SavePluginAccountRequest) -> Request {
+    let r = Request.new(.Put, "/v1/plugins/${segment(server_id)}/accounts/${segment(account_id)}")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// DELETE /v1/plugins/:serverId/accounts/:accountId. Answers Json.
+pub fn delete_plugin_account(server_id: str, account_id: str) -> Request { Request.new(.Delete, "/v1/plugins/${segment(server_id)}/accounts/${segment(account_id)}") }
+
+/// POST /v1/plugins/:serverId/accounts/oauth/start. Answers PluginAccountOAuthStart.
+pub fn post_plugin_accounts_oauth_start(server_id: str, body: StartPluginAccountOAuthRequest) -> Request {
+    let r = Request.new(.Post, "/v1/plugins/${segment(server_id)}/accounts/oauth/start")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/plugins/oauth/complete. Answers CompletePluginAccountOAuthResponse.
+pub fn post_plugins_oauth_complete(body: CompletePluginAccountOAuthRequest) -> Request {
+    let r = Request.new(.Post, "/v1/plugins/oauth/complete")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/plugins/:serverId/accounts/:accountId/ingress. Answers Json.
+pub fn get_plugin_account_ingress(server_id: str, account_id: str) -> Request { Request.new(.Get, "/v1/plugins/${segment(server_id)}/accounts/${segment(account_id)}/ingress") }
+
+/// GET /v1/plugins/:serverId/accounts/:accountId/guide. Answers ResolvedPluginAccountGuide.
+pub fn get_plugin_account_guide(server_id: str, account_id: str) -> Request { Request.new(.Get, "/v1/plugins/${segment(server_id)}/accounts/${segment(account_id)}/guide") }
+
+/// POST /v1/plugins/apps/:viewId/token. Answers Json.
+pub fn post_plugins_app_token(view_id: str) -> Request { Request.new(.Post, "/v1/plugins/apps/${segment(view_id)}/token") }
+
+/// POST /v1/plugins/:serverId/panes/:paneType/token. Answers Json.
+pub fn post_plugin_pane_token(server_id: str, pane_type: str) -> Request { Request.new(.Post, "/v1/plugins/${segment(server_id)}/panes/${segment(pane_type)}/token") }
+
+/// GET /v1/mcps. Answers Vec<McpServer>.
+pub fn get_mcps() -> Request { Request.new(.Get, "/v1/mcps") }
+
+/// POST /v1/mcps. Answers McpServer.
+pub fn post_mcps(body: CreateMcpServerRequest) -> Request {
+    let r = Request.new(.Post, "/v1/mcps")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/mcps/detect-auth. Answers McpAuthDetection.
+pub fn post_mcps_detect_auth(body: DetectMcpAuthRequest) -> Request {
+    let r = Request.new(.Post, "/v1/mcps/detect-auth")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/mcps/:id/tools. Answers Vec<McpTool>.
+pub fn get_mcp_tools(id: str) -> Request { Request.new(.Get, "/v1/mcps/${segment(id)}/tools") }
+
+/// POST /v1/mcps/:id/connect. Answers McpServer.
+pub fn post_mcp_connect(id: str) -> Request { Request.new(.Post, "/v1/mcps/${segment(id)}/connect") }
+
+/// POST /v1/mcps/:id/oauth-start. Answers McpOAuthStartResponse.
+pub fn post_mcp_oauth_start(id: str) -> Request { Request.new(.Post, "/v1/mcps/${segment(id)}/oauth-start") }
+
+/// POST /v1/mcps/:id/oauth-disconnect. Answers McpServer.
+pub fn post_mcp_oauth_disconnect(id: str) -> Request { Request.new(.Post, "/v1/mcps/${segment(id)}/oauth-disconnect") }
+
+/// PATCH /v1/mcps/:id. Answers McpServer.
+pub fn patch_mcp(id: str, body: UpdateMcpServerRequest) -> Request {
+    let r = Request.new(.Patch, "/v1/mcps/${segment(id)}")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// DELETE /v1/mcps/:id
+pub fn delete_mcp(id: str) -> Request { Request.new(.Delete, "/v1/mcps/${segment(id)}") }
+
+/// POST /v1/mcp-gateways. Answers ExternalGateway.
+pub fn post_mcp_gateways(body: CreateExternalGatewayRequest) -> Request {
+    let r = Request.new(.Post, "/v1/mcp-gateways")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// PATCH /v1/projects/:id/mcps/:mcpId. Answers Vec<McpServer>.
+pub fn patch_project_mcp(id: str, mcp_id: str, body: UpdateMcpServerRequest) -> Request {
+    let r = Request.new(.Patch, "/v1/projects/${segment(id)}/mcps/${segment(mcp_id)}")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// PATCH /v1/sessions/:id/mcps/:mcpId. Answers Vec<McpServer>.
+pub fn patch_session_mcp(id: str, mcp_id: str, body: UpdateMcpServerRequest) -> Request {
+    let r = Request.new(.Patch, "/v1/sessions/${segment(id)}/mcps/${segment(mcp_id)}")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/native-mcps. Answers NativeMcpScan.
+pub fn get_native_mcps() -> Request { Request.new(.Get, "/v1/native-mcps") }
+
+/// POST /v1/native-mcps/import. Answers ImportNativeMcpsResult.
+pub fn post_native_mcps_import(body: ImportNativeMcpsRequest) -> Request {
+    let r = Request.new(.Post, "/v1/native-mcps/import")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/native-mcps/remove. Answers RemoveNativeMcpResult.
+pub fn post_native_mcps_remove(body: RemoveNativeMcpRequest) -> Request {
+    let r = Request.new(.Post, "/v1/native-mcps/remove")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/native-mcps/removals. Answers Vec<NativeMcpRemoval>.
+pub fn get_native_mcps_removals() -> Request { Request.new(.Get, "/v1/native-mcps/removals") }
+
+/// POST /v1/native-mcps/removals/:id/restore. Answers NativeMcpScan.
+pub fn post_native_mcps_removal_restore(id: str) -> Request { Request.new(.Post, "/v1/native-mcps/removals/${segment(id)}/restore") }
+
+/// POST /v1/native-mcps/set-enabled. Answers NativeMcpScan.
+pub fn post_native_mcps_set_enabled(body: SetNativeMcpEnabledRequest) -> Request {
+    let r = Request.new(.Post, "/v1/native-mcps/set-enabled")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/skills. Answers SkillsList.
+pub fn get_skills() -> Request { Request.new(.Get, "/v1/skills") }
+
+/// POST /v1/skills. Answers SkillsList.
+pub fn post_skills(body: CreateSkillRequest) -> Request {
+    let r = Request.new(.Post, "/v1/skills")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/skills/import-remote. Answers SkillsList.
+pub fn post_skills_import_remote(body: ImportRemoteSkillRequest) -> Request {
+    let r = Request.new(.Post, "/v1/skills/import-remote")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/skills/discover-remote. Answers DiscoverRemoteSkillsResult.
+pub fn post_skills_discover_remote(body: DiscoverRemoteSkillsRequest) -> Request {
+    let r = Request.new(.Post, "/v1/skills/discover-remote")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// DELETE /v1/skills/:name. Answers SkillsList.
+pub fn delete_skill(name: str) -> Request { Request.new(.Delete, "/v1/skills/${segment(name)}") }
+
+/// GET /v1/bot-mascots. Answers BotMascotOptions.
+pub fn get_bot_mascots() -> Request { Request.new(.Get, "/v1/bot-mascots") }
+
+/// POST /v1/bot-mascots/preview. Answers Json.
+pub fn post_bot_mascots_preview(body: PreviewBotMascotRequest) -> Request {
+    let r = Request.new(.Post, "/v1/bot-mascots/preview")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/bots. Answers Vec<Bot>.
+pub fn get_bots() -> Request { Request.new(.Get, "/v1/bots") }
+
+/// POST /v1/bots. Answers Bot.
+pub fn post_bots(body: CreateBotRequest) -> Request {
+    let r = Request.new(.Post, "/v1/bots")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/bots/:id. Answers Bot.
+pub fn get_bot(id: str) -> Request { Request.new(.Get, "/v1/bots/${segment(id)}") }
+
+/// PATCH /v1/bots/:id. Answers Bot.
+pub fn patch_bot(id: str, body: UpdateBotRequest) -> Request {
+    let r = Request.new(.Patch, "/v1/bots/${segment(id)}")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// DELETE /v1/bots/:id
+pub fn delete_bot(id: str) -> Request { Request.new(.Delete, "/v1/bots/${segment(id)}") }
+
+/// POST /v1/bots/:id/projects. Answers Bot.
+pub fn post_bot_projects(id: str, body: AddBotProjectRequest) -> Request {
+    let r = Request.new(.Post, "/v1/bots/${segment(id)}/projects")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// DELETE /v1/bots/:id/projects/:projectId. Answers Bot.
+pub fn delete_bot_project(id: str, project_id: str) -> Request { Request.new(.Delete, "/v1/bots/${segment(id)}/projects/${segment(project_id)}") }
+
+/// POST /v1/bots/:id/fork. Answers Bot.
+pub fn post_bot_fork_(id: str, body: ForkBotRequest) -> Request {
+    let r = Request.new(.Post, "/v1/bots/${segment(id)}/fork")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/navigation. Answers NavigationSnapshot.
+pub fn get_navigation() -> Request { Request.new(.Get, "/v1/navigation") }
+
+pub struct GetAgentsQuery { pub state: Option<str> = .None, pub project: Option<str> = .None, pub label: Option<str> = .None, pub created_by_agent_id: Option<str> = .None }
+/// GET /v1/agents. Answers AgentList.
+pub fn get_agents(query: GetAgentsQuery) -> Request {
+    let r = Request.new(.Get, "/v1/agents")
+    if query.state is .Some(it) { r.add_query("state", "$it") }
+    if query.project is .Some(it) { r.add_query("project", "$it") }
+    if query.label is .Some(it) { r.add_query("label", "$it") }
+    if query.created_by_agent_id is .Some(it) { r.add_query("createdByAgentId", "$it") }
+    r
+}
+
+/// POST /v1/agents. Answers Json.
+pub fn post_agents(body: StartAgentRequest) -> Request {
+    let r = Request.new(.Post, "/v1/agents")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/agents/wait. Answers WaitForAgentsResponse.
+pub fn post_agents_wait(body: WaitForAgentsRequest) -> Request {
+    let r = Request.new(.Post, "/v1/agents/wait")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/agents/:id. Answers AgentStatus.
+pub fn get_agent(id: str) -> Request { Request.new(.Get, "/v1/agents/${segment(id)}") }
+
+/// POST /v1/agents/:id/archive. Answers ArchivedAgent.
+pub fn post_agent_archive(id: str, body: ArchiveAgentRequest) -> Request {
+    let r = Request.new(.Post, "/v1/agents/${segment(id)}/archive")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/agents/:id/detach. Answers DetachedAgent.
+pub fn post_agent_detach(id: str) -> Request { Request.new(.Post, "/v1/agents/${segment(id)}/detach") }
+
+pub struct GetAgentSearchQuery { pub query: Option<str> = .None, pub kinds: Option<str> = .None, pub tool: Option<str> = .None, pub last: Option<str> = .None, pub next: Option<str> = .None }
+/// GET /v1/agents/:id/search. Answers AgentSearchResult.
+pub fn get_agent_search(id: str, query: GetAgentSearchQuery) -> Request {
+    let r = Request.new(.Get, "/v1/agents/${segment(id)}/search")
+    if query.query is .Some(it) { r.add_query("query", "$it") }
+    if query.kinds is .Some(it) { r.add_query("kinds", "$it") }
+    if query.tool is .Some(it) { r.add_query("tool", "$it") }
+    if query.last is .Some(it) { r.add_query("last", "$it") }
+    if query.next is .Some(it) { r.add_query("next", "$it") }
+    r
+}
+
+/// GET /v1/agents/:id/items/:itemId. Answers AgentItem.
+pub fn get_agent_item(id: str, item_id: str) -> Request { Request.new(.Get, "/v1/agents/${segment(id)}/items/${segment(item_id)}") }
+
+/// GET /v1/sessions. Answers Vec<SessionSummary>.
+pub fn get_sessions() -> Request { Request.new(.Get, "/v1/sessions") }
+
+/// POST /v1/sessions. Answers SessionSummary.
+pub fn post_sessions(body: CreateSessionRequest) -> Request {
+    let r = Request.new(.Post, "/v1/sessions")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/sessions/wait. Answers WaitForSessionsResponse.
+pub fn post_sessions_wait(body: WaitForSessionsRequest) -> Request {
+    let r = Request.new(.Post, "/v1/sessions/wait")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// GET /v1/sessions/:id. Answers SessionDetail.
+pub fn get_session(id: str) -> Request { Request.new(.Get, "/v1/sessions/${segment(id)}") }
+
+/// GET /v1/sessions/:id/usage-limits. Answers HarnessUsageLimits.
+pub fn get_session_usage_limits(id: str) -> Request { Request.new(.Get, "/v1/sessions/${segment(id)}/usage-limits") }
+
+/// GET /v1/sessions/:id/context. Answers Option<SessionContext>.
+pub fn get_session_context(id: str) -> Request { Request.new(.Get, "/v1/sessions/${segment(id)}/context") }
+
+/// GET /v1/sessions/:id/branch-diff. Answers Option<BranchDiffTotals>.
+pub fn get_session_branch_diff(id: str) -> Request { Request.new(.Get, "/v1/sessions/${segment(id)}/branch-diff") }
+
+/// PATCH /v1/sessions/:id. Answers SessionSummary.
+pub fn patch_session(id: str, body: UpdateSessionRequest) -> Request {
+    let r = Request.new(.Patch, "/v1/sessions/${segment(id)}")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/sessions/:id/read. Answers SessionSummary.
+pub fn post_session_read(id: str, body: MarkSessionReadRequest) -> Request {
+    let r = Request.new(.Post, "/v1/sessions/${segment(id)}/read")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/sessions/:id/unread. Answers SessionSummary.
+pub fn post_session_unread(id: str) -> Request { Request.new(.Post, "/v1/sessions/${segment(id)}/unread") }
+
+/// DELETE /v1/sessions/:id/plan-approval
+pub fn delete_session_plan_approval(id: str) -> Request { Request.new(.Delete, "/v1/sessions/${segment(id)}/plan-approval") }
+
+/// DELETE /v1/sessions/:id
+pub fn delete_session(id: str) -> Request { Request.new(.Delete, "/v1/sessions/${segment(id)}") }
+
+/// POST /v1/sessions/:id/connect. Answers PostSessionConnectAnswer.
+pub fn post_session_connect(id: str) -> Request { Request.new(.Post, "/v1/sessions/${segment(id)}/connect") }
+
+/// POST /v1/sessions/:id/open. Answers OpenSessionResponse.
+pub fn post_session_open(id: str, body: OpenSessionRequest) -> Request {
+    let r = Request.new(.Post, "/v1/sessions/${segment(id)}/open")
+    r.body = std.json.encode(body)
+    r
+}
+
+pub struct GetSessionTranscriptQuery { pub before: Option<str> = .None, pub limit: Option<i64> = .None }
+/// GET /v1/sessions/:id/transcript. Answers TranscriptPage.
+pub fn get_session_transcript(id: str, query: GetSessionTranscriptQuery) -> Request {
+    let r = Request.new(.Get, "/v1/sessions/${segment(id)}/transcript")
+    if query.before is .Some(it) { r.add_query("before", "$it") }
+    if query.limit is .Some(it) { r.add_query("limit", "$it") }
+    r
+}
+
+pub struct GetSessionTranscriptDetailsQuery { pub after: Option<str> = .None }
+/// GET /v1/sessions/:id/transcript/:itemId/details. Answers TranscriptItemDetails.
+pub fn get_session_transcript_details(id: str, item_id: str, query: GetSessionTranscriptDetailsQuery) -> Request {
+    let r = Request.new(.Get, "/v1/sessions/${segment(id)}/transcript/${segment(item_id)}/details")
+    if query.after is .Some(it) { r.add_query("after", "$it") }
+    r
+}
+
+pub struct GetSessionTranscriptBodyQuery { pub position: Option<i64> = .None }
+/// GET /v1/sessions/:id/transcript/:itemId/body. Answers TranscriptBodyPage.
+pub fn get_session_transcript_body(id: str, item_id: str, key: str, field: str, query: GetSessionTranscriptBodyQuery) -> Request {
+    let r = Request.new(.Get, "/v1/sessions/${segment(id)}/transcript/${segment(item_id)}/body")
+    r.add_query("key", "$key")
+    r.add_query("field", "$field")
+    if query.position is .Some(it) { r.add_query("position", "$it") }
+    r
+}
+
+/// GET /v1/sessions/:id/queue. Answers Vec<PromptQueueItem>.
+pub fn get_session_queue(id: str) -> Request { Request.new(.Get, "/v1/sessions/${segment(id)}/queue") }
+
+/// PATCH /v1/sessions/:id/queue. Answers Vec<PromptQueueItem>.
+pub fn patch_session_queue(id: str, body: ReorderQueuedPromptsRequest) -> Request {
+    let r = Request.new(.Patch, "/v1/sessions/${segment(id)}/queue")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// PATCH /v1/sessions/:id/queue/:queueId. Answers PromptQueueItem.
+pub fn patch_session_queue_item(id: str, queue_id: str, body: UpdateQueuedPromptRequest) -> Request {
+    let r = Request.new(.Patch, "/v1/sessions/${segment(id)}/queue/${segment(queue_id)}")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// DELETE /v1/sessions/:id/queue/:queueId
+pub fn delete_session_queue_item(id: str, queue_id: str) -> Request { Request.new(.Delete, "/v1/sessions/${segment(id)}/queue/${segment(queue_id)}") }
+
+/// POST /v1/sessions/:id/queue/:queueId/send-now. Answers PromptAcceptedResponse.
+pub fn post_session_queue_item_send_now(id: str, queue_id: str) -> Request { Request.new(.Post, "/v1/sessions/${segment(id)}/queue/${segment(queue_id)}/send-now") }
+
+/// GET /v1/sessions/:id/subscriptions. Answers SessionSubscriptionList.
+pub fn get_session_subscriptions(id: str) -> Request { Request.new(.Get, "/v1/sessions/${segment(id)}/subscriptions") }
+
+/// POST /v1/sessions/:id/subscriptions. Answers SessionSubscription.
+pub fn post_session_subscriptions(id: str, body: CreateSessionSubscriptionRequest) -> Request {
+    let r = Request.new(.Post, "/v1/sessions/${segment(id)}/subscriptions")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// DELETE /v1/sessions/:id/subscriptions/:subscriptionId
+pub fn delete_session_subscription(id: str, subscription_id: str) -> Request { Request.new(.Delete, "/v1/sessions/${segment(id)}/subscriptions/${segment(subscription_id)}") }
+
+/// DELETE /v1/sessions/:id/auto-resume
+pub fn delete_session_auto_resume(id: str) -> Request { Request.new(.Delete, "/v1/sessions/${segment(id)}/auto-resume") }
+
+/// GET /v1/sessions/:id/jobs. Answers ExecutionJobList.
+pub fn get_session_jobs(id: str) -> Request { Request.new(.Get, "/v1/sessions/${segment(id)}/jobs") }
+
+/// GET /v1/jobs/:jobId. Answers ExecutionJob.
+pub fn get_job(job_id: str) -> Request { Request.new(.Get, "/v1/jobs/${segment(job_id)}") }
+
+/// POST /v1/jobs/:jobId/wait. Answers WaitForExecutionJobResponse.
+pub fn post_job_wait(job_id: str, body: WaitForExecutionJobRequest) -> Request {
+    let r = Request.new(.Post, "/v1/jobs/${segment(job_id)}/wait")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/jobs/:jobId/cancel. Answers ExecutionJob.
+pub fn post_job_cancel(job_id: str) -> Request { Request.new(.Post, "/v1/jobs/${segment(job_id)}/cancel") }
+
+/// POST /v1/sessions/:id/prompt. Answers PromptAcceptedResponse.
+pub fn post_session_prompt(id: str, body: PromptRequest) -> Request {
+    let r = Request.new(.Post, "/v1/sessions/${segment(id)}/prompt")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/sessions/:id/cancel. Answers PostSessionCancelAnswer.
+pub fn post_session_cancel(id: str, body: CancelRequest) -> Request {
+    let r = Request.new(.Post, "/v1/sessions/${segment(id)}/cancel")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/sessions/:id/mode. Answers PostSessionModeAnswer.
+pub fn post_session_mode(id: str, body: SetModeRequest) -> Request {
+    let r = Request.new(.Post, "/v1/sessions/${segment(id)}/mode")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/sessions/:id/config. Answers PostSessionConfigAnswer.
+pub fn post_session_config(id: str, body: SetConfigRequest) -> Request {
+    let r = Request.new(.Post, "/v1/sessions/${segment(id)}/config")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// POST /v1/sessions/:id/goal. Answers SessionGoal.
+pub fn post_session_goal(id: str, body: SetGoalRequest) -> Request {
+    let r = Request.new(.Post, "/v1/sessions/${segment(id)}/goal")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// DELETE /v1/sessions/:id/goal
+pub fn delete_session_goal(id: str) -> Request { Request.new(.Delete, "/v1/sessions/${segment(id)}/goal") }
+
+/// POST /v1/sessions/:id/fork. Answers SessionSummary.
+pub fn post_session_fork_(id: str) -> Request { Request.new(.Post, "/v1/sessions/${segment(id)}/fork") }
+
+/// POST /v1/sessions/:id/questions/:questionId/answer. Answers PostSessionQuestionAnswerAnswer.
+pub fn post_session_question_answer(id: str, question_id: str, body: SetQuestionAnswerRequest) -> Request {
+    let r = Request.new(.Post, "/v1/sessions/${segment(id)}/questions/${segment(question_id)}/answer")
+    r.body = std.json.encode(body)
+    r
+}
+
+pub struct PostFilesQuery { pub name: Option<str> = .None }
+/// POST /v1/files. Answers FileMetadata.
+pub fn post_files(query: PostFilesQuery) -> Request {
+    let r = Request.new(.Post, "/v1/files")
+    if query.name is .Some(it) { r.add_query("name", "$it") }
+    r
+}
+
+pub struct GetFileQuery { pub preview: Option<str> = .None }
+/// GET /v1/files/:id. Answers Json.
+pub fn get_file(id: str, query: GetFileQuery) -> Request {
+    let r = Request.new(.Get, "/v1/files/${segment(id)}")
+    if query.preview is .Some(it) { r.add_query("preview", "$it") }
+    r
+}
+
+/// HEAD /v1/files/:id. Answers Json.
+pub fn head_file(id: str) -> Request { Request.new(.Head, "/v1/files/${segment(id)}") }
+
+/// GET /v1/fs/list. Answers FsListResponse.
+pub fn get_fs_list() -> Request { Request.new(.Get, "/v1/fs/list") }
+
+/// POST /v1/fs/mkdir. Answers FsMkdirResponse.
+pub fn post_fs_mkdir() -> Request { Request.new(.Post, "/v1/fs/mkdir") }
+
+pub struct GetFsGitDiffQuery { pub base: Option<str> = .None, pub revision: Option<str> = .None }
+/// GET /v1/fs/git/diff. Answers GitDiff.
+pub fn get_fs_git_diff(path: str, mode: str, query: GetFsGitDiffQuery) -> Request {
+    let r = Request.new(.Get, "/v1/fs/git/diff")
+    r.add_query("path", "$path")
+    r.add_query("mode", "$mode")
+    if query.base is .Some(it) { r.add_query("base", "$it") }
+    if query.revision is .Some(it) { r.add_query("revision", "$it") }
+    r
+}
+
+/// GET /v1/fs/git/refs. Answers GitRefs.
+pub fn get_fs_git_refs(path: str) -> Request {
+    let r = Request.new(.Get, "/v1/fs/git/refs")
+    r.add_query("path", "$path")
+    r
+}
+
+/// GET /v1/fs/git/pull-request. Answers GitPullRequestLookup.
+pub fn get_fs_git_pull_request(path: str) -> Request {
+    let r = Request.new(.Get, "/v1/fs/git/pull-request")
+    r.add_query("path", "$path")
+    r
+}
+
+pub struct GetEventsQuery { pub since: Option<i64> = .None }
+/// GET /v1/events. Answers EventEnvelope.
+pub fn get_events(query: GetEventsQuery) -> Request {
+    let r = Request.new(.Get, "/v1/events")
+    if query.since is .Some(it) { r.add_query("since", "$it") }
+    r
+}
+
+/// GET /v1/events/cursor. Answers EventCursorResponse.
+pub fn get_events_cursor() -> Request { Request.new(.Get, "/v1/events/cursor") }
+
+/// POST /v1/terminals. Answers TerminalCreateResponse.
+pub fn post_terminals(body: TerminalCreateRequest) -> Request {
+    let r = Request.new(.Post, "/v1/terminals")
+    r.body = std.json.encode(body)
+    r
+}
+
+/// DELETE /v1/terminals/session/:sessionId. Answers DeleteTerminalsSessionAnswer.
+pub fn delete_terminals_session(session_id: str) -> Request { Request.new(.Delete, "/v1/terminals/session/${segment(session_id)}") }
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PostSessionConnectAnswer {
+    pub agent_session_id: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PostSessionCancelAnswer {
+    pub cancelled: bool
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PostSessionModeAnswer {
+    pub mode_id: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PostSessionConfigAnswer {
+    pub config_id: str
+    @std.Json(omit_empty: true) pub config_options: Option<Vec<SessionConfigOption>> = .None
+}
+
+@derive(Eq, Show) pub enum PostSessionQuestionAnswerAnswerOutcome { Answered, Cancelled, Unrecognized(str) }
+pub fn PostSessionQuestionAnswerAnswerOutcome.text(x: PostSessionQuestionAnswerAnswerOutcome) -> str {
+    match x { .Answered => "answered", .Cancelled => "cancelled", .Unrecognized(text) => text.clone() }
+}
+pub fn PostSessionQuestionAnswerAnswerOutcome.from_text(text: str) -> PostSessionQuestionAnswerAnswerOutcome {
+    match text { "answered" => .Answered, "cancelled" => .Cancelled, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for PostSessionQuestionAnswerAnswerOutcome {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<PostSessionQuestionAnswerAnswerOutcome>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { PostSessionQuestionAnswerAnswerOutcome.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("PostSessionQuestionAnswerAnswerOutcome")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PostSessionQuestionAnswerAnswer {
+    pub outcome: PostSessionQuestionAnswerAnswerOutcome
+    pub question_id: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct DeleteTerminalsSessionAnswer {
+    pub closed: bool
+}

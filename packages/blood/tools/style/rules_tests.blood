@@ -70,6 +70,14 @@ test "each rule finds its offence" {
         assert "$more${found.len()} ${found[0].split(" ")[0]}" == "${more}1 $rule"
     }
 }
+test "no rule counts for what a program writes, but it uses our items as well" {
+    assert said("apps/client/list/generated/a.blood", "// ${"a".repeat(120)}\n") == []
+    let files = good()
+    files.push(("apps/client/list/shared.blood", "namespace client.list\n\nfn alone() {}\n"))
+    let before = Repo.new(files.clone(), [], Upstream { packages: ["kit"] }).findings().len()
+    files.push(("apps/client/list/generated/a.blood", "namespace client.list\n\nfn b() { alone() }\n"))
+    assert (before, Repo.new(files, [], Upstream { packages: ["kit"] }).findings().len()) == (1, 0)
+}
 test "native code is in the folder of its platform" {
     let all = check_platform_code(["apps/client/a/b.m", "apps/client/a/mac/b.m", "apps/client/a/b.png"])
     assert all.len() == 1

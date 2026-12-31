@@ -141,7 +141,7 @@ priv fn run(argv: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { 
         std.sys.write_text(mpath, m_src)?
         let built = run([
             "xcrun", "clang", "-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
-            "-Wno-nullability-completeness", "-I.", "-Ipkg/ui", "-Ipkg/ui/mac",
+            "-Wno-nullability-completeness", "-I.", "-Ipackages/blood/ui", "-Ipackages/blood/ui/mac",
             mpath, "packages/blood/ui/mac/metal_mac.m", "packages/blood/ui/mac/a11y_mac.m", "packages/blood/ui/mac/probe_mac.m", "packages/blood/ui/mac/stacks_mac.c",
             "-framework", "Cocoa", "-framework", "Metal", "-framework", "QuartzCore",
             "-framework", "CoreText", "-framework", "ImageIO", "-framework", "UniformTypeIdentifiers",

@@ -1,0 +1,24 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SyncTimestamp {
+    pub wall_ms: i64
+    pub counter: i64
+    pub device_id: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SyncEntry {
+    pub key: str
+    pub value: Json
+    @std.Json(omit_empty: true) pub deleted: Option<bool> = .None
+    pub timestamp: SyncTimestamp
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PutSyncRequest {
+    pub entries: Vec<SyncEntry>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SyncDocument {
+    pub namespace_: str
+    pub entries: Vec<SyncEntry>
+}

@@ -1,0 +1,57 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, Show) pub enum ConfigFieldType { String, Secret, Url, Email, Number, Boolean, Choice, Machine, Unrecognized(str) }
+pub fn ConfigFieldType.text(x: ConfigFieldType) -> str {
+    match x { .String => "string", .Secret => "secret", .Url => "url", .Email => "email", .Number => "number", .Boolean => "boolean", .Choice => "choice", .Machine => "machine", .Unrecognized(text) => text.clone() }
+}
+pub fn ConfigFieldType.from_text(text: str) -> ConfigFieldType {
+    match text { "string" => .String, "secret" => .Secret, "url" => .Url, "email" => .Email, "number" => .Number, "boolean" => .Boolean, "choice" => .Choice, "machine" => .Machine, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ConfigFieldType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ConfigFieldType>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ConfigFieldType.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ConfigFieldType")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ConfigFieldChoice {
+    pub value: str
+    pub label: str
+}
+
+@derive(Eq, Show) pub enum ConfigFieldConditionOp { Eq, Neq, Unrecognized(str) }
+pub fn ConfigFieldConditionOp.text(x: ConfigFieldConditionOp) -> str {
+    match x { .Eq => "eq", .Neq => "neq", .Unrecognized(text) => text.clone() }
+}
+pub fn ConfigFieldConditionOp.from_text(text: str) -> ConfigFieldConditionOp {
+    match text { "eq" => .Eq, "neq" => .Neq, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ConfigFieldConditionOp {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ConfigFieldConditionOp>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ConfigFieldConditionOp.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ConfigFieldConditionOp")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ConfigFieldCondition {
+    pub key: str
+    pub op: ConfigFieldConditionOp
+    pub value: std.json.Value
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ConfigField {
+    pub key: str
+    pub label: str
+    pub type_: ConfigFieldType
+    pub required: bool
+    @std.Json(omit_empty: true) pub default_: Option<std.json.Value> = .None
+    @std.Json(omit_empty: true) pub choices: Option<Vec<ConfigFieldChoice>> = .None
+    @std.Json(omit_empty: true) pub placeholder: Option<str> = .None
+    @std.Json(omit_empty: true) pub help: Option<str> = .None
+    @std.Json(omit_empty: true) pub min: Option<f64> = .None
+    @std.Json(omit_empty: true) pub max: Option<f64> = .None
+    @std.Json(omit_empty: true) pub capability: Option<str> = .None
+    @std.Json(omit_empty: true) pub generated: Option<bool> = .None
+    @std.Json(omit_empty: true) pub when: Option<ConfigFieldCondition> = .None
+}

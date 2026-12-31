@@ -1,0 +1,52 @@
+/// What the machines have, as it changes. `client.samples` has the mock.
+namespace client.workspaces
+
+pub service MachineService {
+    /// What is new since the last call, oldest first. A window starts with what was seen last, and this brings it up to
+    /// date.
+    fn take_updates() -> Vec<MachineUpdate>
+}
+pub enum MachineUpdate {
+    /// All machines, in the order in which they show.
+    Machines(Vec<Machine>)
+    /// All workspaces of one machine, after something in them changed.
+    Workspaces { machine: MachineId, workspaces: Vec<Workspace> }
+    /// Something else happened on a machine. Whoever shows that asks again, or reads it from `event.payload`.
+    Event { machine: MachineId, event: api.EventEnvelope }
+}
+/// Takes an update in. Gives back an event, because that is for others.
+pub fn Snapshot.apply(mut s: Snapshot, move update: MachineUpdate) -> Option<(MachineId, api.EventEnvelope)> {
+    match move update {
+        .Machines(machines) => {
+            // What a machine had goes with it.
+            s.workspaces.retain { w => machines.any({ m => m.id == w.machine }) }
+            s.machines = move machines
+        }
+        .Workspaces { machine, workspaces } => {
+            s.workspaces.retain { w => w.machine != machine }
+            s.workspaces.append_move(move workspaces)
+        }
+        .Event { machine, event } => return .Some((move machine, move event))
+    }
+    .None
+}
+
+priv fn sample(id: str, machine: str) -> Workspace {
+    Workspace { id: WorkspaceId { text: id.clone() }, title: id.clone(), machine: MachineId { text: machine.clone() } }
+}
+priv fn sample_machine(id: str, reach: Reach) -> Machine {
+    Machine { id: MachineId { text: id.clone() }, name: id.clone(), kind: .Laptop, reach: reach.clone() }
+}
+test "an update of one machine leaves the others as they were" {
+    let s = Snapshot {
+        machines: [sample_machine("a", .Online), sample_machine("b", .Online)]
+        workspaces: [sample("one", "a"), sample("two", "b")]
+    }
+    let _ = s.apply(.Workspaces { machine: MachineId { text: "a" }, workspaces: [sample("three", "a")] })
+    assert [w.id.text.clone() for w in s.workspaces] == ["two", "three"]
+    let away = Reach.Offline { reason: "It’s off" }
+    let _ = s.apply(.Machines([sample_machine("a", away), sample_machine("b", .Online)]))
+    assert s.workspaces.len() == 2 && s.machines[0].reach == away
+    let _ = s.apply(.Machines([sample_machine("b", .Online)]))
+    assert [w.id.text.clone() for w in s.workspaces] == ["two"]
+}
