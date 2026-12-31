@@ -1,0 +1,152 @@
+namespace client.editor
+
+enum Sync {
+    Opening, Unavailable(str), Current, Draft, Saving(u64), Failed(str), Offline, Conflict(client.workspaces.Document)
+}
+pub struct State {
+    priv path: str
+    priv sync: Sync = .Opening
+    priv version: str = ""
+    priv colors: text.LineColors = text.LineColors.start("")
+    priv buffer: text.Buffer = text.Buffer.of("")
+    priv history: text.History = text.History.new()
+    priv carets: Vec<text.Caret> = []
+    priv scroll: kit.scroll.ScrollState = kit.scroll.ScrollState.new()
+    priv left: f32 = 0.0
+    priv find: kit.FindState = kit.FindState.new()
+    priv search: Option<Vec<text.Match>> = .None
+    priv jump: Option<str> = .None
+    priv source: ui.Id = ui.Id.none()
+    priv query: ui.Id = ui.Id.none()
+    priv epoch: u32 = 0
+}
+pub enum Msg {
+    Read(client.workspaces.Read), Retry, Save, Written(u64, client.workspaces.Write), Keep, Adopt
+    Insert(str), Backspace, Undo, Redo, SelectAll, Copy, Cut, AutoSave(u32), ShowFind, Find(kit.FindMsg)
+    Mounted(ui.Id, ui.Id), Jump, Number(str), Go
+    Place(u64, ui.Mods), Move(ui.KeyIn, ui.Mods), Scroll(kit.scroll.ScrollMsg), Pan(f32)
+}
+pub fn State.new(path: str) -> State { State { path: path.clone(), carets: [text.Caret.at(0)] } }
+pub fn State.path(s: State) -> view str { s.path }
+pub fn State.answer(s: State, id: client.workspaces.WorkspaceId) -> Option<Msg> needs { client.workspaces.Documents } {
+    if s.sync is .Opening { return .Some(.Read(client.workspaces.Documents.read(id, s.path))) }
+    if s.sync is .Saving(ticket) {
+        let result = client.workspaces.Documents.write(id, s.path, s.version, s.buffer.file_text())
+        return .Some(.Written(ticket, move result))
+    }
+    .None
+}
+priv fn State.adopt(mut s: State, doc: client.workspaces.Document) {
+    s.buffer = text.Buffer.of(doc.content)
+    s.colors = text.LineColors.start(doc.language)
+    s.version = doc.version.clone()
+    s.carets = [text.Caret.at(0)]
+    s.history = text.History.new()
+    s.sync = .Current
+    s.search = .None
+    s.epoch += 1
+    s.scroll.jump_to(0.0)
+}
+priv fn State.save(mut s: State) {
+    if s.sync is .Draft | .Failed(_) | .Offline { s.sync = .Saving(s.history.version()) }
+}
+priv fn State.changed(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.epoch += 1
+    if s.sync is .Current | .Draft | .Failed(_) | .Offline {
+        s.sync = if s.history.is_changed() { .Draft } else { .Current }
+        if s.sync is .Draft { cmds.after(std.time.millis(800), .AutoSave(s.epoch)) }
+    }
+    if s.search is .Some(_) { s.search = .Some(s.buffer.find(s.find.to_query().query(), 0, 1001)) }
+}
+priv fn State.written(mut s: State, ticket: u64, move result: client.workspaces.Write, mut cmds: ui.Cmds<Msg>) {
+    if !(s.sync is .Saving(id) && id == ticket) { return }
+    match move result {
+        .Saved(version) => {
+            s.version = move version
+            s.history.mark_saved(ticket)
+            s.sync = .Current
+            if s.history.is_changed() { s.sync = .Draft; cmds.after(std.time.millis(800), .AutoSave(s.epoch)) }
+        }
+        .Conflict(doc) => s.sync = .Conflict(move doc)
+        .Failed(reason) => s.sync = .Failed(reason)
+        .Offline => s.sync = .Offline
+    }
+}
+pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+    if s.sync is .Opening | .Unavailable(_) {
+        if m is .Read(_) | .Retry {} else { return }
+    }
+    let cut = m is .Cut
+    match move m {
+        .Mounted(source, query) => { s.source = source; s.query = query; return }
+        .Jump => s.jump = .Some("")
+        .Number(n) => s.jump = .Some(move n)
+        .Go => if s.jump.take() is .Some(n) {
+            let line = (std.text.parse_u64(n) ?? 1).saturating_sub(1)
+            s.place(s.buffer.line_start(std.num.min(line, s.buffer.line_count() - 1)), ui.Mods {})
+            cmds.focus(s.source)
+        }
+        .Read(answer) => if s.sync is .Opening {
+            match move answer {
+                .Open(doc) => s.adopt(doc)
+                .Failed(reason) => s.sync = .Unavailable(reason)
+                .Missing => s.sync = .Unavailable("File missing")
+                .Offline => s.sync = .Unavailable("Machine offline")
+                .Binary => s.sync = .Unavailable("Binary file")
+                .TooLarge => s.sync = .Unavailable("Too large to edit")
+            }
+        }
+        .Retry => if s.sync is .Unavailable(_) { s.sync = .Opening }
+        .Save => s.save()
+        .AutoSave(epoch) => if epoch == s.epoch && s.sync is .Draft { s.save() }
+        .Written(ticket, result) => s.written(ticket, move result, mut cmds)
+        .Keep => if s.sync is .Conflict(doc) {
+            s.version = doc.version.clone()
+            s.sync = .Draft
+            s.save()
+        }
+        .Adopt => if s.sync is .Conflict(doc) {
+            let disk = doc.clone()
+            s.adopt(disk)
+        }
+        .Scroll(m) => { s.scroll.on(m, cmds.now()); return }
+        .Pan(dx) => { s.left = std.num.max(0.0, s.left + dx); return }
+        .Insert(value) => { s.replace(value, .Typing); s.changed(mut cmds) }
+        .Backspace => { s.replace("", .Deleting); s.changed(mut cmds) }
+        .Undo => if s.history.undo(mut s.buffer) is .Some(change) {
+            for line in change.lines { s.colors.edited(line) }
+            s.carets = change.carets
+            s.changed(mut cmds)
+        }
+        .Redo => if s.history.redo(mut s.buffer) is .Some(change) {
+            for line in change.lines { s.colors.edited(line) }
+            s.carets = change.carets
+            s.changed(mut cmds)
+        }
+        .SelectAll => s.carets = [text.Caret { anchor: 0, head: s.buffer.len() }]
+        .Copy | .Cut => {
+            let c = s.carets[0]
+            if !c.is_empty() {
+                cmds.copy_text(s.buffer.slice(c.lo(), c.hi()))
+                if cut { s.replace("", .Other); s.changed(mut cmds) }
+            }
+        }
+        .Place(at, mods) => s.place(at, mods)
+        .Move(key, mods) => s.move_carets(key, mods)
+        .ShowFind => {
+            s.find.start("", false)
+            s.search = .Some(s.buffer.find(s.find.to_query().query(), 0, 1001))
+            cmds.focus(s.query)
+        }
+        .Find(msg) => {
+            if s.on_find(move msg) { s.changed(mut cmds) }
+            if s.search is .None { cmds.focus(s.source) }
+        }
+    }
+    let y = s.buffer.line_of(s.carets[0].head).to_f32() * kit.cells.CODE_LINE_HEIGHT
+    s.scroll.reveal(y, y + kit.cells.CODE_LINE_HEIGHT, cmds.now())
+}
+
+pub fn State.has_edits(s: State) -> bool {
+    s.sync is .Draft | .Saving(_) | .Failed(_) | .Offline | .Conflict(_)
+}

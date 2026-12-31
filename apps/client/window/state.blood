@@ -92,3 +92,9 @@ pub fn State.files(s: State) -> Option<Msg> needs { client.workspaces.Files } {
 }
 
 pub fn Msg.files() -> Msg { .Inspector(.Show(.Files)) }
+
+pub fn State.document(s: State) -> Option<Msg> needs { client.workspaces.Documents } {
+    let i = s.page_index() ?? return .None
+    let m = s.pages[i].document() ?? return .None
+    .Some(.Page(s.pages[i].id().to_owned(), move m))
+}

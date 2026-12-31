@@ -9,7 +9,7 @@ namespace client.pages
 }
 pub enum Msg {
     TabBar(kit.tab_bar.TabMsg), Drag(kit.reorder.DragMsg), Panes(kit.dock.Msg)
-    Content { pane: kit.dock.PaneId, msg: client.contents.Msg }
+    Content { tab: str, pane: kit.dock.PaneId, msg: client.contents.Msg }
 }
 /// The last pane of the last tab was closed. What becomes of the page is for the window to say.
 @derive(Copy, Eq, Show) pub enum Out { ClosedLast }
@@ -32,6 +32,8 @@ pub struct State {
     priv drag: kit.reorder.DragSession = kit.reorder.DragSession.new()
     /// How many tabs were opened here, for their names.
     priv opened: u64 = 0
+    /// Recently closed documents, including undo history and unsaved work.
+    priv closed: Vec<client.contents.State> = []
 }
 /// A dock starts with one pane, which has the first number.
 fn Tab.new(id: client.workspaces.TabId, title: str, content: client.workspaces.TabContent) -> Tab {

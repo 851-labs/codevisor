@@ -15,7 +15,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         .Drag(m) => s.drag.on(move m, mut cmds)
         .Panes(m) => out = s.on_panes(m, mut cmds)
-        .Content { pane, msg } => s.on_content(pane, move msg, mut cmds)
+        .Content { tab, pane, msg } => s.on_content(tab, pane, move msg, mut cmds)
     }
     s.refresh_strip()
     out
@@ -35,20 +35,25 @@ priv fn State.on_panes(mut s: State, m: kit.dock.Msg, mut cmds: ui.Cmds<Msg>) ->
     }
     .None
 }
-/// Every tab numbers its panes by itself, and only the one that shows sends messages.
-priv fn State.on_content(mut s: State, pane: kit.dock.PaneId, move m: client.contents.Msg, mut cmds: ui.Cmds<Msg>) {
-    let i = s.selected
+/// A delayed save still belongs to the same tab after a switch or reorder.
+priv fn State.on_content(
+    mut s: State, tab: str, pane: kit.dock.PaneId, move m: client.contents.Msg, mut cmds: ui.Cmds<Msg>
+) {
+    let i = s.index_of(tab) ?? return
     let j = s.tabs[i].leaves.find_index({ l => l.pane == pane }) ?? return
-    let out = cmds.scope({ (move msg: client.contents.Msg) -> Msg => .Content { pane, msg } }) { mut c =>
+    let out = cmds.scope({ (move msg: client.contents.Msg) -> Msg => .Content {
+        tab: tab.clone(), pane, msg
+    } }) { mut c =>
         s.tabs[i].leaves[j].content.on(move m, mut c)
     }
+    if s.tabs[i].leaves[j].content.has_edits() { s.tabs[i].lifetime = .Permanent }
     if out is .Some(.Becomes { title, .. }) { s.tabs[i].leaves[j].title = title }
 }
 /// The tab after it is selected when it was the one that showed, or else the one before.
 priv fn State.close_tab(mut s: State, i: u64) -> Option<Out> {
     if s.tabs.len() == 1 { return .Some(.ClosedLast) }
-    let id = s.tabs[i].id.clone()
-    s.tabs.retain { t => t.id != id }
+    let tab = s.tabs.remove(i) catch { std.NotFound => return .None }
+    for leaf in move tab.leaves { s.remember(move leaf.content) }
     if s.selected > i || s.selected == s.tabs.len() { s.selected -= 1 }
     .None
 }
@@ -85,7 +90,9 @@ pub fn State.review(s: State) -> Option<Msg> needs { client.workspaces.Review } 
     for l in s.tabs[s.selected].leaves {
         if l.content.review() is .Some(mode) {
             let diff = client.workspaces.Review.diff(s.id, mode)
-            return .Some(.Content { pane: l.pane, msg: client.contents.Msg.loaded(mode, move diff) })
+            return .Some(.Content {
+                tab: s.tabs[s.selected].id.text.clone(), pane: l.pane, msg: client.contents.Msg.loaded(mode, move diff)
+            })
         }
     }
     .None
@@ -105,7 +112,29 @@ pub fn State.open_file(mut s: State, path: str, permanent: bool) {
     if !permanent && preview is .Some(i) { s.selected = i } else { s.open_tab() }
     let i = s.selected
     let tab = Tab.new(s.tabs[i].id, path, .File { path: path.clone() })
-    if !permanent { tab.lifetime = .Preview }
+    if s.closed.find_index({ e => e.file() is .Some(name) && name == path }) is .Some(j) {
+        tab.leaves[0].content = s.closed.remove(j) catch { std.NotFound => return }
+    }
+    if !permanent && !tab.leaves[0].content.has_edits() { tab.lifetime = .Preview }
     s.tabs[i] = move tab
     s.refresh_strip()
+}
+
+pub fn State.document(s: State) -> Option<Msg> needs { client.workspaces.Documents } {
+    for tab in s.tabs {
+        for l in tab.leaves {
+            if l.content.document(s.id) is .Some(m) {
+                return .Some(.Content { tab: tab.id.text.clone(), pane: l.pane, msg: move m })
+            }
+        }
+    }
+    .None
+}
+
+priv fn State.remember(mut s: State, move content: client.contents.State) {
+    if content.file() is .None { return }
+    s.closed.push(move content)
+    if s.closed.len() > 20 && s.closed.find_index({ e => !e.has_edits() }) is .Some(i) {
+        let _ = s.closed.remove(i) catch { std.NotFound => return }
+    }
 }

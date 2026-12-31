@@ -1,0 +1,9 @@
+namespace client.workspaces
+
+pub struct Document { pub content: str, pub version: str, pub language: str }
+pub enum Read { Open(Document), Missing, Offline, Failed(str), Binary, TooLarge }
+pub enum Write { Saved(str), Conflict(Document), Offline, Failed(str) }
+pub service Documents {
+    fn read(id: WorkspaceId, path: str) -> Read
+    fn write(id: WorkspaceId, path: str, version: str, content: str) -> Write
+}
