@@ -185,7 +185,11 @@ pub fn create_folders(path: str) needs { std.sys.Fs } fails { server.thrown.Thro
     try { create_folder(path)? } catch {
         error => {
             if error.is_code("ENOENT") && folder_of(path) != path {
-                create_folders(folder_of(path))?
+                let parent = folder_of(path)
+                if std.os.target() == .Windows && exists(parent) && !is_folder(parent) {
+                    fail server.thrown.Thrown.at(.NotDir, "mkdir", parent)
+                }
+                create_folders(parent)?
                 create_folder(path)?
                 return
             }
