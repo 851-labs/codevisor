@@ -1,0 +1,71 @@
+namespace server.vnc
+
+linear struct Capture { token: str, source: server.processes.Child, encoder: server.processes.Child }
+priv linear struct Pump { input: server.processes.ChildOutput, writer: server.processes.Child }
+priv linear struct Packets { output: server.processes.ChildOutput, token: str, seats: Seats }
+
+fn listen(app: server.app.App, id: u64) needs { server.app.AppHost } {
+    app.in_lane("windows-audio", { =>
+        if app.vnc_seats.subscribe(id) { start_capture(app) }
+    })
+}
+
+priv fn start_capture(app: server.app.App) needs { server.app.AppHost } {
+    let audio = server.processes.Launch { program: server.computer.windows_program(app), args: ["audio"], input: .Pipe, timeout_ns: 0 }
+    let args: Vec<str> = [
+        "-hide_banner", "-loglevel", "error", "-probesize", "64", "-analyzeduration", "1", "-f", "wav", "-i", "pipe:0",
+        "-ar", "48000", "-ac", "2", "-c:a", "libopus", "-b:a", "128k", "-frame_duration", "20",
+        "-page_duration", "20000", "-flush_packets", "1", "-f", "opus", "pipe:1",
+    ]
+    let opus = server.processes.Launch { program: app.settings.video_tool.clone(), args, input: .Pipe, timeout_ns: 0 }
+    let .Ok(started) = move try server.processes.start_child(audio, app.trees, app.crew) else { return }
+    let (source, input) = move started
+    let .Ok(second) = move try server.processes.start_child(opus, app.trees, app.crew) else {
+        source.end_input()
+        server.processes.Child.release(move source)
+        server.processes.ChildOutput.release(move input)
+        return
+    }
+    let (encoder, output) = move second
+    let token = server.db.new_id()
+    let pump = Pump { input: move input, writer: encoder.share() }
+    let packets = Packets { output: move output, token: token.clone(), seats: app.vnc_seats.share() }
+    app.vnc_seats.capture(Capture { token, source: move source, encoder: move encoder })
+    app.crew.keep(std.sys.Thread.spawn<Pump, ()>(move pump, std.sys.Thread.Options {}, |move pump| {
+        let Pump { input, writer } = move pump
+        let _ = input.follow({ bytes => writer.write(bytes.to_vec()) })
+        Pump.end(Pump { input: move input, writer: move writer })
+    }), { move refused => Pump.end(move refused) })
+    app.crew.keep(std.sys.Thread.spawn<Packets, ()>(move packets, std.sys.Thread.Options {}, |move packets| {
+        let stream = OpusStream { start: std.sys.Clock.now() }
+        let Packets { output, seats, token } = move packets
+        let _ = output.follow({ bytes =>
+            let .Some(batch) = stream.take(bytes) else { seats.stop_audio(token); return }
+            for packet in batch { seats.send_audio(token, packet) }
+        })
+        Packets.end(Packets { output: move output, seats: move seats, token })
+    }), { move refused => Packets.end(move refused) })
+}
+
+priv fn Pump.end(move pump: Pump) needs { std.os.Libc } {
+    let Pump { input, writer } = move pump
+    writer.end_input()
+    server.processes.Child.release(move writer)
+    server.processes.ChildOutput.release(move input)
+}
+
+priv fn Packets.end(move packets: Packets) needs { std.os.Libc } {
+    let Packets { output, seats, token } = move packets
+    seats.stop_audio(token)
+    Seats.release(move seats)
+    server.processes.ChildOutput.release(move output)
+}
+
+fn stop_capture(move active: Option<Capture>) {
+    let .Some(capture) = move active else { return }
+    let Capture { token, source, encoder } = move capture
+    source.end_input()
+    encoder.end_input()
+    server.processes.Child.release(move encoder)
+    server.processes.Child.release(move source)
+}
