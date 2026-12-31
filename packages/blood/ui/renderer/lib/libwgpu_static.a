@@ -1,0 +1,2 @@
+/* The static wgpu. Beside it is a shared one, which the linker would take first. */
+INPUT(-l:libwgpu_native.a)
