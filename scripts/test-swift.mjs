@@ -1,12 +1,13 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
-import { availableParallelism } from "node:os"
+import { availableParallelism, tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { queueThisScript } from "../packages/devtools/src/cpu-queue.ts"
 import { developmentLayout } from "../packages/devtools/src/dev-layout.ts"
 import { prepareSwiftPackage } from "../packages/devtools/src/swift-artifacts.ts"
+import { swiftTemporaryFolder } from "../packages/devtools/src/swift-temporary.ts"
 import { announce, quietLimitMs, runRetryingStall } from "./swift-stall.mjs"
 
 export const mainSerialExecutorSuites = JSON.parse(
@@ -25,6 +26,8 @@ export const hardwareCodecFilter = `(${hardwareCodecSuites.join("|")})/`
 export const skipHardwareCodecTests = "--skip-hardware-codec-tests"
 
 export const swiftTestingOnly = ["--disable-xctest"]
+
+const usualTemporaryFolder = tmpdir()
 
 const swiftPackagePath = "packages/swift"
 
@@ -123,6 +126,7 @@ function testBundleEnvironment(products) {
   )
   return {
     ...process.env,
+    TMPDIR: usualTemporaryFolder,
     DYLD_FRAMEWORK_PATH: `${platform}/Library/Frameworks:${platform}/Library/PrivateFrameworks`,
     DYLD_LIBRARY_PATH: `${products}:${platform}/usr/lib`
   }
@@ -240,6 +244,7 @@ const finishedTestLine =
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   await queueThisScript()
+  process.env.TMPDIR = swiftTemporaryFolder()
   const net = spawnSync("node", ["scripts/net-artifact.mjs", "ensure-swift"], {
     cwd: repoRoot,
     stdio: "inherit"

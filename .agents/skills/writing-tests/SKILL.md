@@ -250,7 +250,7 @@ Node on PATH (see the `running-dev` skill).
 1. Run the smallest owner and sibling tests: from the package directory,
    `bunx vitest run <path>` (add `-t "<test name>"` for one test in the
    file); for scripts, `node --test <file>`; for Swift
-   suites, `swift test --package-path packages/swift --filter <Suite>` (suites
+   suites, `node scripts/heavy.mjs swift test --package-path packages/swift --filter <Suite>` (suites
    listed in `packages/swift/main-serial-executor-suites.json` must run through
    `bun run swift:test` instead).
 2. Typecheck affected TypeScript packages with

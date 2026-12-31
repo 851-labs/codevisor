@@ -7,6 +7,7 @@ import { compilationCacheSettings, prepareCompilationCache } from "./compilation
 import { type CoreGrant, takeCores } from "./cpu-queue.ts"
 import { type DevelopmentLayout, developmentLayout } from "./dev-layout.ts"
 import { prepareSwiftArtifacts } from "./swift-artifacts.ts"
+import { swiftTemporaryFolder } from "./swift-temporary.ts"
 
 export type XcodePlatform = "macos" | "ios" | "pixelbook"
 
@@ -151,7 +152,7 @@ async function runQueuedXcodebuild(
   const formatted = options.stdio === undefined && formatsForGitHub(environment)
   const child = spawn("xcodebuild", xcodeArguments, {
     cwd: repoRoot,
-    env: environment,
+    env: { ...environment, TMPDIR: swiftTemporaryFolder(environment.TMPDIR) },
     stdio: formatted ? ["inherit", "pipe", "pipe"] : (options.stdio ?? "inherit")
   })
   if (child.pid !== undefined) grant.usedBy(child.pid)
