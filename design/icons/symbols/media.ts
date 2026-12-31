@@ -1,0 +1,123 @@
+import type { Drawings, Icon } from "../source/icon.ts"
+import { primary, secondary } from "../source/pen.ts"
+import type { Layer, Pen, Shape } from "../source/pen.ts"
+import { at } from "../source/polygon.ts"
+import type { Corner } from "../source/polygon.ts"
+import { arc, body, mirrored, moved, rotated } from "../source/shapes.ts"
+import { shape } from "./shared.ts"
+import { off, slash } from "./states.ts"
+
+const triangle = [at(4.2, 1.8, 1.6), at(14, 8, 1.4), at(9.1, 11.1, 0), at(4.2, 14.2, 1.6)]
+const play = shape("play", "Play", triangle)
+const stop: Icon = {
+  ...shape("stop", "Stop", body({ left: 3.4, top: 3.4, right: 12.6, bottom: 12.6 }, 2, 2)),
+  turnsFrom: play
+}
+
+const bar = (left: number): Corner[] =>
+  body({ left, top: 2.7, right: left + 3, bottom: 13.3 }, 1.3, 1.3)
+const second = (shapes: Shape[]): Layer => primary("second", shapes)
+const gathered = (layer: Layer): Layer => ({
+  ...layer,
+  finish: (commands) => commands.map((c) => ({ ...c, points: c.points.map(() => at(9, 8)) }))
+})
+const playInTwo: Drawings = {
+  outlined: (pen) => [primary("shape", pen.ring(triangle)), gathered(second(pen.ring(bar(9.6))))],
+  filled: (pen) => [primary("shape", pen.solid(triangle)), gathered(second(pen.solid(bar(9.6))))]
+}
+const pause: Icon = {
+  name: "pause",
+  title: "Pause",
+  outlined: (pen) => [primary("shape", pen.ring(bar(3.4))), second(pen.ring(bar(9.6)))],
+  filled: (pen) => [primary("shape", pen.solid(bar(3.4))), second(pen.solid(bar(9.6)))],
+  turnsFrom: { name: "play", ...playInTwo }
+}
+
+const smallPlay = [at(1.2, 3.4, 1.2), at(8.4, 8, 1.1), at(1.2, 12.6, 1.2)]
+const thickLine = (pen: Pen, x: number, top = 3.6): Shape[] =>
+  pen.line([at(x, top), at(x, 16 - top)], { width: 1.7 })
+
+const playPause: Icon = {
+  name: "play-pause",
+  title: "Play or pause",
+  outlined: (pen) => [
+    primary("play", pen.mass(smallPlay)),
+    secondary("pause", thickLine(pen, 10.8), thickLine(pen, 14))
+  ]
+}
+
+const step = [at(4.4, 3.2, 1.2), at(12, 8, 1.1), at(4.4, 12.8, 1.2)]
+const frame = (
+  name: string,
+  title: string,
+  side: (points: ReadonlyArray<Corner>) => Corner[]
+): Icon => ({
+  name,
+  title,
+  outlined: (pen) => [
+    primary("step", pen.mass(side(step))),
+    secondary("edge", pen.line(side([at(14, 3.2), at(14, 12.8)]), { width: 1.5 }))
+  ]
+})
+
+const handset = [
+  at(0.9, 4.4, 5, 0.1),
+  at(15.1, 4.4, 5, 0.1),
+  at(15.1, 11, 1.2),
+  at(10.8, 11, 1.2),
+  at(10.8, 8.4, 0.9),
+  at(5.2, 8.4, 0.9),
+  at(5.2, 11, 1.2),
+  at(0.9, 11, 1.2)
+]
+const hangUp = shape("hang-up", "Hang up", handset)
+const call: Icon = shape("call", "Call", moved(rotated(handset, -135), -0.6, 0))
+
+const HEIGHTS = [1.6, 4, 5.8, 3.2, 1.6]
+const voice: Icon = {
+  name: "voice",
+  title: "Voice",
+  outlined: (pen) => [
+    primary(
+      "wave",
+      ...HEIGHTS.map((height, i) =>
+        pen.line([at(2 + i * 3, 8 - height), at(2 + i * 3, 8 + height)], { width: 1.1 })
+      )
+    )
+  ]
+}
+
+const speaker = [
+  at(1.2, 5.5, 1.2),
+  at(3.8, 5.5, 0.6),
+  at(7.6, 2.3, 1),
+  at(7.6, 13.7, 1),
+  at(3.8, 10.5, 0.6),
+  at(1.2, 10.5, 1.2)
+]
+const waves = (pen: Pen): Shape[] => [
+  ...pen.line(arc(5.6, 8, 5.2, -36, 36)),
+  ...pen.line(arc(5.6, 8, 8.8, -40, 40))
+]
+const volumeLow = shape("volume-low", "Quieter", speaker)
+const volumeHigh: Icon = {
+  name: "volume-high",
+  title: "Louder",
+  outlined: (pen) => [primary("speaker", pen.ring(speaker)), secondary("waves", waves(pen))],
+  filled: (pen) => [primary("speaker", pen.solid(speaker)), secondary("waves", waves(pen))]
+}
+
+export const media: ReadonlyArray<Icon> = [
+  play,
+  pause,
+  stop,
+  playPause,
+  frame("frame-previous", "Previous frame", mirrored),
+  frame("frame-next", "Next frame", (points) => [...points]),
+  call,
+  { ...hangUp, turnsFrom: call },
+  voice,
+  volumeLow,
+  volumeHigh,
+  { ...off(volumeHigh, "Sound off", slash(at(1.8, 3), at(13, 14.2))), name: "volume-off" }
+]
