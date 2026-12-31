@@ -1,0 +1,95 @@
+import Foundation
+import Testing
+
+@testable import CodevisorCoreMac
+
+@Suite("UpdateGuard")
+struct UpdateGuardTests {
+  private struct Folders {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("update-guard-\(UUID().uuidString)")
+    var application: URL { root.appendingPathComponent("Codevisor.app") }
+    var home: URL { root.appendingPathComponent("update") }
+    var record: URL { home.appendingPathComponent("update.json") }
+
+    func updateGuard() -> UpdateGuard {
+      UpdateGuard(
+        application: application, home: home, databases: [root.appendingPathComponent("data/server.sqlite")])
+    }
+
+    func installHelper(_ script: String) throws {
+      let helper = application.appendingPathComponent("Contents/Helpers/codevisor-update")
+      try FileManager.default.createDirectory(
+        at: helper.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data("#!/bin/sh\n\(script)\n".utf8).write(to: helper)
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
+    }
+
+    func writeRecord(build: Int, state: String) throws {
+      try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+      try Data(#"{"new_build":\#(build),"state":\#(state)}"#.utf8).write(to: record)
+    }
+
+    func remove() { try? FileManager.default.removeItem(at: root) }
+  }
+
+  @Test("Only an update that the feed marks is guarded")
+  func onlyMarkedUpdates() {
+    #expect(UpdateGuard.isRequested(by: ["codevisor:guarded": "true"]))
+    #expect(!UpdateGuard.isRequested(by: ["sparkle:version": "3783"]))
+    #expect(!UpdateGuard.isRequested(by: ["codevisor:guarded": "false"]))
+  }
+
+  @Test("The helper gets a plan with everything it must keep")
+  func handsOverThePlan() async throws {
+    let folders = Folders()
+    defer { folders.remove() }
+    try folders.installHelper(#"[ "$1" = prepare ] && cp "$2" "$3""#)
+
+    try await folders.updateGuard().prepare(from: 1, to: 2, process: 42)
+
+    let plan = try #require(
+      try JSONSerialization.jsonObject(with: Data(contentsOf: folders.record)) as? [String: Any])
+    #expect(plan["old_build"] as? Int == 1)
+    #expect(plan["new_build"] as? Int == 2)
+    #expect(plan["old_process"] as? Int == 42)
+    let place = try #require(plan["place"] as? [String: [String: String]])
+    #expect(place["folder"]?["path"] == folders.application.path)
+    let databases = try #require(plan["databases"] as? [[String: Any]])
+    #expect(databases.map { $0["path"] as? String } == [folders.root.appendingPathComponent("data/server.sqlite").path])
+  }
+
+  @Test("Without a copy of this version the update stops and says why")
+  func stopsWithoutACopy() async throws {
+    let folders = Folders()
+    defer { folders.remove() }
+    await #expect(throws: UpdateGuard.Failure.helperMissing) {
+      try await folders.updateGuard().prepare(from: 1, to: 2)
+    }
+
+    try folders.installHelper("echo 'The disk is full' >&2; exit 1")
+    await #expect(throws: UpdateGuard.Failure.refused("The disk is full")) {
+      try await folders.updateGuard().prepare(from: 1, to: 2)
+    }
+  }
+
+  @Test(
+    "A build that had to give its place back isn't offered again",
+    arguments: [
+      (#"{"restored":{"why":"crashed"}}"#, 2, true),
+      (#"{"restore_failed":{"why":"crashed"}}"#, 2, true),
+      (#"{"restored":{"why":"crashed"}}"#, 3, false),
+      (#""healthy""#, 2, false),
+      (#"{"not_installed":{"why":"not_replaced"}}"#, 2, false),
+    ])
+  func rulesOutFailedBuilds(state: String, build: Int, expected: Bool) throws {
+    let folders = Folders()
+    defer { folders.remove() }
+    try folders.writeRecord(build: 2, state: state)
+    #expect(folders.updateGuard().rulesOut(build) == expected)
+  }
+
+  @Test("Without a record every build is fine")
+  func offersEverythingWithoutARecord() {
+    #expect(!Folders().updateGuard().rulesOut(2))
+  }
+}

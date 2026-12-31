@@ -1,0 +1,174 @@
+import CodevisorClient
+import CodevisorCore
+import Foundation
+
+public struct UpdateGuard: Sendable {
+  public enum Failure: LocalizedError, Equatable {
+    case helperMissing
+    case refused(String)
+
+    public var errorDescription: String? {
+      switch self {
+      case .helperMissing:
+        "Codevisor could not keep a copy of this version, so it did not update. Download Codevisor again."
+      case let .refused(reason):
+        "Codevisor could not keep a copy of this version, so it did not update. \(reason)"
+      }
+    }
+  }
+
+  private static let feedElement = "codevisor:guarded"
+  private static let serverAgent = "com.851labs.Codevisor.ServerAgent"
+
+  private let application: URL
+  private let home: URL
+  private let databases: [URL]
+  private let runner: any CommandRunner
+
+  public init(application: URL, home: URL, databases: [URL], runner: any CommandRunner = ProcessCommandRunner()) {
+    self.application = application
+    self.home = home
+    self.databases = databases
+    self.runner = runner
+  }
+
+  public static func live() -> UpdateGuard {
+    let serverData = CodevisorAppVariant.serverDataDirectoryURL()
+    let clientData = CodevisorAppVariant.applicationSupportURL()
+    return UpdateGuard(
+      application: Bundle.main.bundleURL,
+      home: serverData.deletingLastPathComponent().appendingPathComponent("update", isDirectory: true),
+      databases: [
+        serverData.appendingPathComponent("codevisor-server.sqlite"),
+        clientData.appendingPathComponent(ClientDatabase.fileName),
+      ]
+    )
+  }
+
+  public static func isRequested(by feedItem: [AnyHashable: Any]) -> Bool {
+    feedItem[feedElement] as? String == "true"
+  }
+
+  public func prepare(from oldBuild: Int, to newBuild: Int, process: Int32 = getpid()) async throws {
+    let helper = application.appendingPathComponent("Contents/Helpers/codevisor-update")
+    guard FileManager.default.isExecutableFile(atPath: helper.path) else { throw Failure.helperMissing }
+    let plan = home.appendingPathComponent("plan.json")
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    try JSONEncoder().encode(makePlan(from: oldBuild, to: newBuild, process: process)).write(to: plan, options: .atomic)
+    let result = try await runner.run(
+      executableURL: helper,
+      arguments: ["prepare", plan.path, recordURL.path],
+      environment: nil,
+      timeout: .seconds(300)
+    )
+    guard result.exitCode == 0 else {
+      throw Failure.refused(result.standardError.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+  }
+
+  public func rulesOut(_ build: Int) -> Bool {
+    guard let data = try? Data(contentsOf: recordURL),
+      let record = try? JSONDecoder().decode(Record.self, from: data)
+    else { return false }
+    return record.newBuild == build && record.state.cameBack
+  }
+
+  private var recordURL: URL { home.appendingPathComponent("update.json") }
+
+  private func makePlan(from oldBuild: Int, to newBuild: Int, process: Int32) -> Plan {
+    Plan(
+      oldBuild: oldBuild,
+      newBuild: newBuild,
+      place: .init(folder: .init(path: application.path)),
+      staged: "",
+      kept: home.appendingPathComponent("old-version").path,
+      databases: databases.map(keptDatabase),
+      report: home.appendingPathComponent("first-launch.json").path,
+      runs: .init(app: .init(agent: Self.serverAgent)),
+      oldProcess: process,
+      state: "prepared",
+      begunMs: 0,
+      sinceMs: 0
+    )
+  }
+
+  private func keptDatabase(_ database: URL) -> Plan.KeptDatabase {
+    Plan.KeptDatabase(
+      path: database.path,
+      copy: home.appendingPathComponent(database.lastPathComponent).path,
+      existed: false
+    )
+  }
+}
+
+private struct Plan: Encodable {
+  struct Place: Encodable {
+    struct Folder: Encodable { let path: String }
+    let folder: Folder
+  }
+
+  struct Runs: Encodable {
+    struct App: Encodable { let agent: String }
+    let app: App
+  }
+
+  struct KeptDatabase: Encodable {
+    let path: String
+    let copy: String
+    let existed: Bool
+  }
+
+  let oldBuild: Int
+  let newBuild: Int
+  let place: Place
+  let staged: String
+  let kept: String
+  let databases: [KeptDatabase]
+  let report: String
+  let runs: Runs
+  let oldProcess: Int32
+  let state: String
+  let begunMs: Int
+  let sinceMs: Int
+
+  enum CodingKeys: String, CodingKey {
+    case place, staged, kept, databases, report, runs, state
+    case oldBuild = "old_build"
+    case newBuild = "new_build"
+    case oldProcess = "old_process"
+    case begunMs = "begun_ms"
+    case sinceMs = "since_ms"
+  }
+}
+
+private struct Record: Decodable {
+  enum State: Decodable {
+    case cameBack
+    case other
+
+    var cameBack: Bool {
+      switch self {
+      case .cameBack: true
+      case .other: false
+      }
+    }
+
+    private enum Name: String, CodingKey {
+      case restored
+      case restoreFailed = "restore_failed"
+    }
+
+    init(from decoder: any Decoder) throws {
+      let names = try? decoder.container(keyedBy: Name.self).allKeys
+      self = names?.isEmpty == false ? .cameBack : .other
+    }
+  }
+
+  let newBuild: Int
+  let state: State
+
+  enum CodingKeys: String, CodingKey {
+    case state
+    case newBuild = "new_build"
+  }
+}
