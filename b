@@ -30,7 +30,14 @@ build_app() (
         ;;
     *) set -- ;;
     esac
-    queue "$blood" build client.main -o build/client "$@" ${BLOOD_FLAGS:-} >&2
+    case "$platform" in
+    win32-*)
+        next=build/client-next-$$.exe
+        queue "$blood" build client.main -o "$next" "$@" ${BLOOD_FLAGS:-} >&2
+        node "$scripts/publish-windows-build.mjs" "$next"
+        ;;
+    *) queue "$blood" build client.main -o build/client "$@" ${BLOOD_FLAGS:-} >&2 ;;
+    esac
 )
 case "${1:-}" in
 client)
