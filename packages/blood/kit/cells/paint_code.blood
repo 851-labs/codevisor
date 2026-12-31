@@ -1,0 +1,48 @@
+/// Read-only code. A line of single-cell letters that fits needs neither hit testing nor a clip.
+namespace kit.cells
+
+priv fn fits_unshaped(line: [u8], seen: Viewport) -> bool {
+    if seen.scroll_x != 0.0 || seen.char_width <= 0.0 || line.len().to_f32() * seen.char_width > seen.w { return false }
+    for b in line { if b < ' ' || b > '~' { return false } }
+    true
+}
+
+@derive(Copy) priv struct Baseline { x: f32, y: f32, seen: Viewport }
+priv fn Baseline.paint<Msg>(b: Baseline, mut v: ui.View<Msg>, line: str, lo: u64, hi: u64, color: ui.Color) {
+    if lo >= hi { return }
+    let offset = lo.to_f32() * b.seen.char_width
+    let at = ui.Rect.new(b.x + offset, b.y, b.seen.w - offset, b.seen.face.line_height)
+    let _ = v.paint_text(line[lo..hi], ui.PaintText { at, color, font: b.seen.face.font() })
+}
+
+/// Draw before placing children. Tabs, non-ASCII text and partially visible lines use the editor's layout.
+pub fn paint_code<Msg>(
+    mut v: ui.View<Msg>, line: str, spans: [text.LineSpan], seen: Viewport, area: ui.Rect, p: kit.Palette
+) {
+    let y = (area.h - seen.face.line_height) / 2.0
+    if fits_unshaped(line, seen) {
+        let b = Baseline { x: area.x, y: area.y + y, seen }
+        let done: u64 = 0
+        for span in spans {
+            b.paint(mut v, line, done, span.start, kit.code_color(.Plain, p))
+            b.paint(mut v, line, span.start, span.end, kit.code_color(span.role, p))
+            done = span.end
+        }
+        b.paint(mut v, line, done, line.len(), kit.code_color(.Plain, p))
+        return
+    }
+    kit.place_styled(mut v, "code", area, ui.Style { clip_children: true }) { mut v =>
+        let part = LineLayout.of(line, .None, seen.tab_width).visible_part(0, seen)
+        let run = TextRun.layout(mut v, line[part.from.byte..part.to], part, spans, seen)
+        run.paint(mut v, p, -seen.scroll_x, y)
+    }
+}
+
+test "only fully visible single-cell code can skip shaping" {
+    let seen = Viewport { scroll_x: 0.0, w: 32.0, char_width: 8.0, tab_width: 4 }
+    assert fits_unshaped("x+42", seen)
+    assert !fits_unshaped("x+421", seen)
+    assert !fits_unshaped("x\t", seen)
+    assert !fits_unshaped("猫", seen)
+    assert !fits_unshaped("x", Viewport { scroll_x: 1.0, ..seen })
+}
