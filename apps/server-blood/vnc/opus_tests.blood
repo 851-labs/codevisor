@@ -1,0 +1,32 @@
+namespace server.vnc
+
+priv fn opus_page(lengths: Vec<u8>, payload: Vec<u8>) -> Vec<u8> {
+    let page = std.bytes.of_str("OggS")
+    page.append_copy(Vec.filled(22, 0))
+    page.push(lengths.len().to_u8())
+    page.append_copy(lengths)
+    page.append_copy(payload)
+    page
+}
+
+test "Windows audio handles split pages and timestamps every twenty millisecond packet" {
+    let stream = OpusStream { start: 1000 }
+    let page = opus_page([1, 1, 2, 1], [0, 0, 8, 9, 10])
+    for byte in page[..page.len() - 1] {
+        let .Some(batch) = stream.take([byte]) else { assert false; return }
+        assert batch.is_empty()
+    }
+    let .Some(batch) = stream.take([10]) else { assert false; return }
+    assert batch.len() == 2
+    assert batch[0] == "audio:AQIAAAAAAAAAAAAAA+gDwAgJ"
+    assert batch[1] == "audio:AQIAAAABAAAAAAExMOgDwAo="
+}
+
+test "Windows audio rejects continued or incomplete Opus packets" {
+    let stream = OpusStream { start: 0 }
+    let page = opus_page([1], [42])
+    page[5] = 1
+    assert stream.take(page) is .None
+    let another = OpusStream { start: 0 }
+    assert another.take(opus_page([255], Vec.filled(255, 0))) is .None
+}

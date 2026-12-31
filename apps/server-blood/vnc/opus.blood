@@ -1,0 +1,48 @@
+namespace server.vnc
+
+struct OpusStream { start: u64, pending: Vec<u8> = [], headers: u64 = 2, sequence: u64 = 0 }
+
+priv const PAGE_HEADER: u64 = 27
+priv const CONTINUATION: u8 = 255
+priv const PACKET_NS: u64 = 20000000
+priv const SAMPLES: u16 = 960
+
+fn OpusStream.take(mut stream: OpusStream, bytes: [u8]) -> Option<Vec<str>> {
+    stream.pending.append_copy(bytes.to_vec())
+    let packets: Vec<str> = []
+    let at: u64 = 0
+    while stream.pending.len() - at >= PAGE_HEADER {
+        if stream.pending[at..at + 4].to_vec() != std.bytes.of_str("OggS") || stream.pending[at + 4] != 0 || (stream.pending[at + 5] & 1) != 0 { return .None }
+        let table = at + PAGE_HEADER
+        let body = table + stream.pending[at + 26].to_u64()
+        if stream.pending.len() < body { break }
+        let size: u64 = 0
+        for length in stream.pending[table..body] { size += length.to_u64() }
+        if stream.pending.len() < body + size { break }
+        let first = body
+        let end = first
+        for length in stream.pending[table..body] {
+            end += length.to_u64()
+            if length == CONTINUATION { continue }
+            if stream.headers > 0 { stream.headers -= 1 } else if end > first {
+                packets.push(audio_packet(stream.start, stream.sequence, stream.pending[first..end]))
+                stream.sequence += 1
+            }
+            first = end
+        }
+        if first != end { return .None }
+        at = end
+    }
+    if at != 0 { stream.pending = stream.pending[at..].to_vec() }
+    .Some(packets)
+}
+
+priv fn audio_packet(start: u64, sequence: u64, payload: [u8]) -> str {
+    let packet = std.bytes.Bytes.new()
+    packet.push_u16_be(0x0102)
+    packet.push_u32_be((sequence & 0xffffffff).to_u32())
+    packet.push_u64_be(start + sequence * PACKET_NS)
+    packet.push_u16_be(SAMPLES)
+    packet.push_bytes(payload)
+    "audio:${std.enc.base64_str(packet.view_of(), .Standard)}"
+}

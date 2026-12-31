@@ -6,6 +6,7 @@ pub const OUTDATED: str = "This machine's desktop was set up for an older versio
 
 pub struct Display {
     pub socket: str,
+    pub has_audio: bool = false,
     pub preview: Option<server.computer.WindowPreview> = .None,
     pub name: str,
     pub is_screen: bool,

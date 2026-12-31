@@ -5,7 +5,7 @@ priv const UNAVAILABLE: str = "The Windows desktop helper is unavailable. Run th
 
 struct Observation { until: u64, status: WindowsStatus }
 
-pub enum WindowsStatus { Ready { width: u64, height: u64 }, Unavailable { detail: str } }
+pub enum WindowsStatus { Ready { width: u64, height: u64, has_audio: bool }, Unavailable { detail: str } }
 
 pub fn windows_program(app: server.app.App) -> str { server.files.join(app.settings.runtime, "bin/codevisor-desktop.exe") }
 
@@ -43,7 +43,7 @@ priv fn windows_display(status: str) -> Option<WindowsStatus> {
     let found = server.text.first_match(status.trim(), "^([1-9][0-9]*)x([1-9][0-9]*)([+]audio)?$") ?? return .None
     let width = std.num.parse_i64(found.said(1)) ?? return .None
     let height = std.num.parse_i64(found.said(2)) ?? return .None
-    .Some(.Ready { width: width.to_u64(), height: height.to_u64() })
+    .Some(.Ready { width: width.to_u64(), height: height.to_u64(), has_audio: status.trim().ends_with("+audio") })
 }
 
 fn windows_line(app: server.app.App) -> server.companion.Line needs { server.app.AppHost } fails { server.companion.Refusal } {
@@ -73,7 +73,7 @@ test "Windows desktop helper requires opt-in and a successful probe" {
         env.set("CODEVISOR_WINDOWS_DESKTOP", "true")
         assert inspect_desktop(env, ready) is .Unavailable { detail } && detail == ENABLE
         env.set("CODEVISOR_WINDOWS_DESKTOP", "1")
-        assert inspect_desktop(env, ready) is .Ready { width: 1280, height: 720 }
+        assert inspect_desktop(env, ready) is .Ready { width: 1280, height: 720, has_audio: false }
         let locked = server.processes.Launch { program: "node", args: ["-e", "console.error('locked'); process.exitCode = 1"], timeout_ns: 3000000000 }
         assert inspect_desktop(env, locked) is .Unavailable { detail } && detail == "locked"
     }

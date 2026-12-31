@@ -27,6 +27,7 @@ priv fn abilities(app: server.app.App, offer: Offer) -> server.values.Value need
     }
     if shown.is_empty() { return none_can_be_viewed(unavailable) }
     let reply = server.values.object().with_number("version", 1).with_text("status", "available").with_text("provider", "vnc").with_flag("controlLease", offer.displays.all({ display => display.preview is .None })).with("displays", server.values.list(shown))
+    if offer.displays.any({ display => display.has_audio }) { reply.put("abilities", server.values.texts(["vnc-audio-v1"])) }
     if unavailable.is_empty() { return reply }
     reply.with("unavailable", server.values.list(unavailable))
 }

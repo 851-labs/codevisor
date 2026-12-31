@@ -5,14 +5,14 @@ priv const PREVIEW_PREFIX: str = "computer-use:"
 
 fn windows_offer(app: server.app.App, target: str) -> Option<Offer> needs { server.app.AppHost } {
     if !app.settings.uses_desktop { return .None }
-    let .Ready { width, height } = server.computer.windows_status(app) else { return .None }
+    let .Ready { width, height, has_audio } = server.computer.windows_status(app) else { return .None }
     if std.text.ascii_lower_str(target).starts_with(PREVIEW_PREFIX) {
         let .Some(window) = app.computer.preview(target[PREVIEW_PREFIX.len..]) else { return .Some(Offer { displays: [], is_outdated: false }) }
         let size = Size { width: window.width, height: window.height }
         let preview = Display { socket: target.clone(), preview: .Some(window.clone()), name: window.name.clone(), is_screen: false, is_xfce: false, number: .None, xauthority: .None, size: .Some(size) }
         return .Some(Offer { displays: [preview], is_outdated: false })
     }
-    let display = Display { socket: WINDOWS.clone(), name: "Windows desktop", is_screen: true, is_xfce: false, number: .None, xauthority: .None, size: .Some(Size { width, height }) }
+    let display = Display { socket: WINDOWS.clone(), has_audio: has_audio && app.settings.video_tool != "", name: "Windows desktop", is_screen: true, is_xfce: false, number: .None, xauthority: .None, size: .Some(Size { width, height }) }
     .Some(Offer { displays: [display], is_outdated: false })
 }
 
