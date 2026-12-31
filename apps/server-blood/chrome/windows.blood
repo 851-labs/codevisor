@@ -1,0 +1,67 @@
+namespace server.chrome
+
+priv const FAMILIES: [str; 4] = ["Google\\Chrome", "Chromium", "Microsoft\\Edge", "BraveSoftware\\Brave-Browser"]
+priv const ROOTS: [str; 4] = ["LOCALAPPDATA", "ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"]
+
+fn windows_profiles(home: str) -> Vec<str> {
+    [server.files.join(home, "AppData\\Local\\$family\\User Data") for family in FAMILIES.to_vec()]
+}
+
+fn windows_browser(env: server.environment.Environment) -> Option<str> needs { std.sys.Fs } {
+    let profile = std.text.ascii_lower_str(std.text.replace(env.get("USERPROFILE") ?? "", "/", "\\"))
+    let system = profile.ends_with("\\system32\\config\\systemprofile") || profile.ends_with("\\system32\\config\\systemprofile\\")
+    for family in FAMILIES.to_vec() {
+        let file = match family {
+            "Microsoft\\Edge" => "msedge.exe",
+            "BraveSoftware\\Brave-Browser" => "brave.exe",
+            _ => "chrome.exe",
+        }
+        if system && file == "msedge.exe" { continue }
+        for key in ROOTS.to_vec() {
+            let .Some(root) = env.filled(key) else { continue }
+            let path = server.files.join(root, "$family\\Application\\$file")
+            if server.files.exists(path) { return .Some(path) }
+        }
+    }
+    .None
+}
+
+fn windows_page(program: str, page: str) -> str {
+    if page == "chrome://extensions/" && program.ends_with("msedge.exe") { "edge://extensions/" } else { page.clone() }
+}
+
+fn windows_tool(file: str) -> str needs { std.sys.ProcSys } {
+    server.files.join(server.environment.Environment.inherited().filled("SystemRoot") ?? "C:\\Windows", file)
+}
+
+fn windows_launcher(program: str, data: str, name: str) -> str needs { std.sys.Fs, std.sys.Random, server.files.Access } fails { server.thrown.Thrown } {
+    let source = server.files.join(server.files.folder_of(program), "codevisor-browser-host.exe")
+    let bytes = server.files.bytes_of(source)?
+    let digest = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
+    let version = server.text.first_units(digest, 16)
+    let launcher = server.files.join(native_folder(data), "$name-$version.exe")
+    let known: Option<std.bytes.Bytes> = try server.files.bytes_of(launcher)
+    if !(known is .Some(current) && std.enc.hex_str(std.crypto.sha256(current.view_of())) == digest) {
+        let staged = "$launcher.next-${server.files.unique_name()}"
+        server.files.write_bytes(staged, bytes.view_of())?
+        server.files.rename(staged, launcher)?
+    }
+    let config = server.values.texts([program.clone(), HOST_COMMAND.clone(), data.clone()])
+    write_if_changed("$launcher.json", config.to_json(), 0x180)?
+    launcher
+}
+
+fn windows_register(env: server.environment.Environment) -> bool {
+    env.get("CODEVISOR_NATIVE_MESSAGING_DIRS") is .None && env.get("CODEVISOR_DEV_WORKTREE") is .None && env.get("HERDMAN_DEV_WORKTREE") is .None
+}
+
+fn register_host(name: str, path: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let program = windows_tool("System32\\reg.exe")
+    for family in FAMILIES.to_vec() {
+        let key = "HKCU\\Software\\$family\\NativeMessagingHosts\\$name"
+        let args: Vec<str> = ["add", key, "/ve", "/t", "REG_SZ", "/d", path.clone(), "/f"]
+        let command = server.processes.Launch { program: program.clone(), args, timeout_ns: 5000000000 }
+        let output = command.asked()?
+        if output.status != .Code(0) { fail server.thrown.Thrown.plain(command.complaint(output)) }
+    }
+}
