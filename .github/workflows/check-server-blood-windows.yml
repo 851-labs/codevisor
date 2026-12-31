@@ -39,6 +39,8 @@ jobs:
           if not defined VSROOT exit /b 1
           call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           node apps/server-blood/dev.mjs programs codevisor-runner codevisor-desk codevisor-server
+      - name: Rehearse the Windows update from TypeScript to Blood
+        run: node --test apps/server-blood/windows/update.test.mjs
       - name: Check script isolation and the Blood executor
         env:
           HOME: ${{ runner.temp }}\sandbox-home
