@@ -12,6 +12,7 @@ import { refreshSharedAccounts } from "./account-sync.js"
 import { messageOf, SandboxFailure } from "./errors.js"
 import {
   connectFor,
+  connectWithOptions,
   isoNow,
   recordWriter,
   SANDBOX_OWNER_TAG,
@@ -50,7 +51,7 @@ export const startSandbox = async (
   const record = recordWriter(deps, clean)
   await record.update({ power: "waking" })
   try {
-    const { provider, options } = await connectFor(deps, sandbox)
+    const { provider, options } = await connectWithOptions(deps, sandbox)
     const awake = await sandboxLifecycle(provider).start(
       {
         providerMachineId,

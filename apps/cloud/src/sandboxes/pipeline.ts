@@ -13,6 +13,7 @@ import { pushPreferences } from "./environment-push.js"
 import { messageOf } from "./errors.js"
 import {
   connectFor,
+  connectForSetup,
   isoNow,
   recordWriter,
   SANDBOX_OWNER_TAG,
@@ -73,7 +74,7 @@ const runSteps = async (
   say: (line: string) => Promise<void>,
   recovering = false
 ): Promise<Sandbox> => {
-  const { provider, options } = await connectFor(deps, record.current())
+  const { provider, options } = await connectForSetup(deps, record.current())
   const steps = stepper(deps, record)
   const sandbox = record.current()
 

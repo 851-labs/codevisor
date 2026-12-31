@@ -6,6 +6,19 @@ import { fakeSandboxWorld, readySandbox } from "./sandbox-test-support.ts"
 afterEach(() => vi.unstubAllGlobals())
 
 describe("cloud sandbox power management", { timeout: 30_000 }, () => {
+  it("destroys a sandbox whose profile was deleted", async () => {
+    const world = await fakeSandboxWorld()
+    const sandbox = await readySandbox(world)
+    await world.deps.catalog.removeProfile(sandbox.profileId ?? "")
+
+    await world.manager.tend()
+    await world.manager.destroy(sandbox.id)
+    await world.settled()
+
+    expect(await world.deps.records.existing(sandbox.id)).toMatchObject({ state: "archived" })
+    expect(world.provider.machines.size).toBe(0)
+  })
+
   it("retires a previous Runpod stop once and ignores a saved 30-minute timeout", async () => {
     const world = await fakeSandboxWorld("in-place", { id: "runpod" })
     const sandbox = await readySandbox(world)

@@ -41,7 +41,9 @@ export interface ManagerDeps {
 
 export interface ConnectedProvider {
   readonly provider: SandboxProvider
-  readonly profile: SandboxProfile
+}
+
+export interface ConfiguredProvider extends ConnectedProvider {
   readonly options: SandboxFieldValues
 }
 
@@ -51,27 +53,56 @@ export const connectFor = async (
   deps: ManagerDeps,
   sandbox: Sandbox
 ): Promise<ConnectedProvider> => {
-  if (sandbox.profileId === undefined) {
-    throw new SandboxFailure(409, `${sandbox.name} has no sandbox profile any more`)
-  }
-  const profile = await deps.catalog.profile(sandbox.profileId)
+  if (sandbox.accountId !== undefined) return connectOwner(deps, sandbox)
+  return connectOwner(deps, (await savedProfile(deps, sandbox)) ?? sandbox)
+}
+
+export const connectWithOptions = async (
+  deps: ManagerDeps,
+  sandbox: Sandbox
+): Promise<ConfiguredProvider> => {
+  const { provider } = await connectFor(deps, sandbox)
+  const profile = await savedProfile(deps, sandbox)
+  return { provider, options: readProfileOptions(provider.definition, profile?.values ?? {}) }
+}
+
+export const connectForSetup = async (
+  deps: ManagerDeps,
+  sandbox: Sandbox
+): Promise<ConfiguredProvider> => {
+  const profile = await savedProfile(deps, sandbox)
   if (profile === undefined)
-    throw new SandboxFailure(404, `No sandbox profile ${sandbox.profileId}`)
+    throw new SandboxFailure(404, `${sandbox.name} has no sandbox profile any more`)
   return connectProfile(deps, profile)
 }
 
 export const connectProfile = async (
   deps: ManagerDeps,
   profile: SandboxProfile
+): Promise<ConfiguredProvider> => {
+  const { provider } = await connectOwner(deps, profile)
+  return { provider, options: readProfileOptions(provider.definition, profile.values) }
+}
+
+const savedProfile = async (
+  deps: ManagerDeps,
+  { profileId }: Sandbox
+): Promise<SandboxProfile | undefined> => {
+  if (profileId === undefined) return undefined
+  return deps.catalog.profile(profileId)
+}
+
+const connectOwner = async (
+  deps: ManagerDeps,
+  owner: Pick<SandboxProfile, "provider" | "accountId">
 ): Promise<ConnectedProvider> => {
-  const adapter = adapterOf(deps.services, profile.provider)
+  const adapter = adapterOf(deps.services, owner.provider)
   let account: StoredAccount | undefined
-  if (profile.accountId !== undefined) account = await deps.catalog.account(profile.accountId)
+  if (owner.accountId !== undefined) account = await deps.catalog.account(owner.accountId)
   if (adapter.definition.accountFields.length > 0 && account === undefined) {
     throw new SandboxFailure(409, `Add a ${adapter.definition.displayName} provider first`)
   }
-  const provider = adapter.connect(account?.values ?? {})
-  return { provider, profile, options: readProfileOptions(provider.definition, profile.values) }
+  return { provider: adapter.connect(account?.values ?? {}) }
 }
 
 export interface RecordWriter {
