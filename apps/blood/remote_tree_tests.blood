@@ -131,3 +131,80 @@ test "remote tree offers Changes for a Git checkout and keeps its poll inside th
     s.navigation.workspaces[0].relay_missing = true
     assert !review_folder(s.navigation.workspaces[0], TREE_BOX)
 }
+
+priv fn remote_edit_app() -> EditorApp {
+    let s = tree_peer()
+    s.files_panel.read.reply = .Some(Reply { route: TREE_BOX, ok: true, entries: [remote_doc()] })
+    finish_files(mut s.files_panel)
+    pick_entry(mut s, 0, TREE_DOC, false)
+    let page = versioned_reply("notes")
+    page.route = TREE_DOC
+    page.document_save = true
+    s.reader.reply = .Some(move page)
+    accept_source(mut s)
+    assert source_index(s) == .Some(0) && s.sources.docs[0].can_save
+    let app = file_menu_app(move s, 1100.0, 650.0)
+    let field = app.field
+    app.input(.Focus { id: field })
+    app.input(.Commit { text: "draft " })
+    assert app.s.sources.docs[0].changed
+    app.command('s')
+    assert saving_workspace(app.s)
+    move app
+}
+
+test "remote tree saves edits only through the selected peer and keeps typing during the save" {
+    let app = remote_edit_app()
+    let driver = SourceSaveDriver {}
+    defer close_source_save_driver(move driver)
+    let cmds = ui.Cmds.new<Msg>()
+    assert source_tick(mut app.s, driver.requests, driver.replies, false, mut cmds)
+    let .Ok(route) = driver.requests.try_recv() else { assert false; return }
+    let prefix = "@peer:${TREE_RELAY}:@save-document:"
+    assert route.starts_with(prefix)
+    let .Ok(sent) = try std.json.decode<DocumentSave>(route[prefix.len()..route.len()]) else { assert false; return }
+    assert sent.text == "draft notes" && sent.key == "document:1"
+    assert sent.route == TREE_DOC && sent.version == "one" && !sent.ticket.is_empty()
+    app.input(.Commit { text: "more " })
+    assert driver.replies.try_send(save_ack(sent.ticket)) is .Ok
+    assert !source_tick(mut app.s, driver.requests, driver.replies, true, mut cmds)
+    assert driver.requests.try_recv() is .Err
+    assert app.s.sources.docs[0].changed && app.s.sources.docs[0].base == "draft notes"
+    assert app.s.sources.docs[0].buffer.value() == "draft more notes"
+}
+
+test "remote tree cancels queued saves on machine changes without a local fallback" {
+    for change in 0..5 {
+        let app = remote_edit_app()
+        let driver = SourceSaveDriver {}
+        defer close_source_save_driver(move driver)
+        if change == 0 { app.s.navigation.workspaces[0].relay = "" }
+        if change == 1 { app.s.navigation.workspaces[0].relay = "8ebbe55f-ad83-4110-9f54-1fd7e68d2c77" }
+        if change == 2 { app.s.navigation.workspaces[0].relay_missing = true }
+        if change == 3 { app.s.navigation.workspaces[0].tabs[0].relay_missing = true }
+        if change == 4 { app.s.generation += 1 }
+        let cmds = ui.Cmds.new<Msg>()
+        assert !source_tick(mut app.s, driver.requests, driver.replies, false, mut cmds)
+        assert driver.requests.try_recv() is .Err
+        assert app.s.sources.docs[0].changed && app.s.sources.save is .None
+    }
+}
+
+test "remote tree save conflicts preserve the draft and expose the new version for review" {
+    let app = remote_edit_app()
+    let driver = SourceSaveDriver {}
+    defer close_source_save_driver(move driver)
+    let cmds = ui.Cmds.new<Msg>()
+    assert source_tick(mut app.s, driver.requests, driver.replies, false, mut cmds)
+    let .Some(save) = app.s.sources.save else { assert false; return }
+    let reply = save_ack(save.ticket)
+    reply.ok = false
+    reply.reason = "conflict"
+    reply.document = .Some("changed remotely")
+    assert driver.replies.try_send(move reply) is .Ok
+    assert !source_tick(mut app.s, driver.requests, driver.replies, true, mut cmds)
+    let doc = app.s.sources.docs[0]
+    assert doc.base == "changed remotely" && doc.buffer.value() == "draft notes"
+    assert doc.conflict && !may_save_original(app.s, doc)
+    assert app.s.sources.review is .Some
+}

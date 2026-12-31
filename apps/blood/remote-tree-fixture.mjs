@@ -51,5 +51,33 @@ export function exampleTree(data) {
     }
     throw new Error("Unexpected file call")
   }
-  return { root, file, text, dir, src, readme, image, entries, listings, documents, calls, hooks }
+  const writes = []
+  data.saveDocument = async (route, body) => {
+    const path = new URLSearchParams(route.split("?")[1]).get("path")
+    writes.push({ route, body })
+    const forced = await hooks.write?.(body)
+    if (forced) return forced
+    if (!documents.has(path)) return { status: 404, value: {} }
+    if (body.version !== createHash("sha256").update(documents.get(path)).digest("hex"))
+      return { status: 409, value: {} }
+    documents.set(path, body.content)
+    const receipt = { status: 200, value: await data.get(route) }
+    hooks.saved?.(receipt)
+    return receipt
+  }
+  return {
+    root,
+    file,
+    text,
+    dir,
+    src,
+    readme,
+    image,
+    entries,
+    listings,
+    documents,
+    calls,
+    hooks,
+    writes
+  }
 }

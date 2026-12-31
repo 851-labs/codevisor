@@ -21,7 +21,7 @@ fn save_action(doc: SourceFile) -> SourceAction {
 fn may_save_original(s: State, doc: SourceFile) -> bool {
     doc.can_save && doc.editable && doc.changed && !doc.conflict &&
         !doc.edit_version.is_empty() && doc.edit_version == doc.version &&
-        !s.demonstration && !browsing(s) && s.sources.save is .None
+        !s.demonstration && !browsing(s) && !missing_machine_chat(s) && s.sources.save is .None
 }
 
 fn save_workspace_document(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
@@ -32,7 +32,7 @@ fn save_workspace_document(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
     if !page.document_save || !page.document_writable || page.document_version != doc.edit_version { return }
     s.sources.saves += 1
     s.sources.save = .Some(SourceSave {
-        workspace: true, ticket: "save-${s.sources.saves}", stamp: doc.stamp(s.generation)
+        workspace: true, relay: current_relay(s).to_owned(), ticket: "save-${s.sources.saves}", stamp: doc.stamp(s.generation)
         key: doc.key.clone(), route: page.route.clone(), version: doc.edit_version.clone(), text: doc.buffer.doc.to_str()
     })
     s.sources.docs[i].failure = false
@@ -93,6 +93,16 @@ priv fn finish_document_save(mut s: State, save: SourceSave, reply: Reply, mut c
     }
 }
 
+priv fn save_destination(s: State, save: SourceSave) -> bool {
+    if save.relay.is_empty() { return !save.route.starts_with("@source:") }
+    if current_relay(s) != save.relay || missing_machine_chat(s) || !save.route.starts_with("@source:") { return false }
+    if s.generation != save.stamp.generation || s.reader.wanted != save.route { return false }
+    let .Some(i) = source_index(s) else { return false }
+    let doc = s.sources.docs[i]
+    doc.key == save.key && doc.serial == save.stamp.serial && doc.edit_version == save.version &&
+        doc.version == save.version && doc.can_save && doc.editable && !doc.conflict
+}
+
 fn document_save_tick(mut s: State, move save: SourceSave, requests: std.sync.Channel<str>,
                       replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
     if save.pending {
@@ -106,7 +116,8 @@ fn document_save_tick(mut s: State, move save: SourceSave, requests: std.sync.Ch
             version: save.version.clone(), text: save.text.clone()
         }
         let json = std.json.encode<DocumentSave>(item)
-        if browsing(s) || s.demonstration || !(requests.try_send("@save-document:${json}") is .Ok) {
+        let route = machine_query(save.relay, "@save-document:${json}")
+        if browsing(s) || s.demonstration || !save_destination(s, save) || !(requests.try_send(move route) is .Ok) {
             finish_document_save(mut s, save, Reply { route: "@save-document", ok: false }, mut cmds)
             return false
         }

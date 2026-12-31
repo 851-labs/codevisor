@@ -4,6 +4,7 @@ import { posix } from "node:path"
 import { documentReply, documentTab, textFile } from "./documents.mjs"
 import { remoteComparison } from "./git-review.mjs"
 import { rootOwner, validEntryName } from "./inspector.mjs"
+import { documentEdits } from "./save-document.mjs"
 import { verifyTab } from "./workspaces.mjs"
 
 const treeRoute =
@@ -67,13 +68,20 @@ function entries(folder, body) {
   return [...unique.values()].filter(Boolean)
 }
 
-function text(node, body) {
+function text(node, body, edits) {
   ensure(
     body?.path === node.path && typeof body.content === "string" && body.content.isWellFormed()
   )
   ensure(body.size === Buffer.byteLength(body.content) && body.size <= 131072)
   ensure(createHash("sha256").update(body.content).digest("hex") === body.version)
-  return documentReply(node, body)
+  const reply = documentReply(node, body)
+  if (typeof body.writable === "boolean") {
+    reply.document_id = "document:" + BigInt("0x" + node.id.slice(8).replaceAll("-", ""))
+    reply.document_version = body.version
+    reply.document_writable = body.writable
+    edits.observe({ id: node.id, path: node.path }, body, reply)
+  } else edits.forget(node.id)
+  return reply
 }
 
 function fileTab(node) {
@@ -96,10 +104,39 @@ function gitCheckout(source, listing) {
   )
 }
 
-export function remoteTree({ get, current, inspect }) {
+export function remoteTree({ get, current, inspect, transport }) {
   const roots = new Map()
   const nodes = new Map()
   let serial = 0
+
+  function live(ref) {
+    const node = nodes.get(ref.id)
+    ensure(node && node.path === ref.path && !node.folder)
+    verifyTab(node.source, current(node.source.id))
+    return node
+  }
+
+  const edits = documentEdits({
+    read: get,
+    signal: transport.signal,
+    submit: transport.saveDocument,
+    locate(ref) {
+      const node = live(ref)
+      return {
+        endpoint: document(node.path),
+        checkout: node.source.id,
+        parent: node.parent.id,
+        file: node.id
+      }
+    },
+    async inspect(ref) {
+      const node = live(ref)
+      await transport.checkMachine()
+      await inspect(node.source)
+      await ancestry(node)
+      ensure(live(ref) === node)
+    }
+  })
 
   function allocate(source, path, folder, parent) {
     if (nodes.size >= 8192) return undefined
@@ -140,6 +177,7 @@ export function remoteTree({ get, current, inspect }) {
   }
 
   function drop(node) {
+    edits.forget(node.id)
     nodes.delete(node.id)
     for (const child of node.children.values()) drop(child)
     node.children.clear()
@@ -208,7 +246,7 @@ export function remoteTree({ get, current, inspect }) {
     await ancestry(node)
     await inspect(node.source)
     check()
-    return node.folder ? install(node, body) : text(node, body)
+    return node.folder ? install(node, body) : text(node, body, edits)
   }
-  return { assign, open, owner }
+  return { assign, open, owner, saveDocument: edits.saveDocument }
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { randomUUID } from "node:crypto"
+import { hash, randomUUID } from "node:crypto"
 import test from "node:test"
 
 import { activeOffice, mac } from "./machine-reader-fixture.mjs"
@@ -41,7 +41,13 @@ test(
     assert.equal(file.title, "hello.ts")
     assert.equal(file.kind, "file")
     assert.match(file.id, /^@source:/)
-    assert.deepEqual(await f.relay(file.id), {
+    const preview = await f.relay(file.id)
+    assert.match(preview.document_id, /^document:[0-9]+$/)
+    assert.deepEqual(preview, {
+      document_id: preview.document_id,
+      document_version: hash("sha256", f.text),
+      document_save: true,
+      document_writable: true,
       route: file.id,
       ok: true,
       document: f.text.trimEnd() + "\n"
@@ -162,13 +168,13 @@ test(
   }
 )
 
-test("the room file transport accepts only canonical reads", () => {
+test("the room file transport accepts canonical reads and only the matching document PUT", () => {
   for (const path of [
     "fs/document?path=%2Fexample",
     "fs/entries?path=%2Fexample&showHidden=true"
   ]) {
     assert.equal(remoteRoute(path, "GET"), true)
-    assert.equal(remoteRoute(path, "PUT"), false)
+    assert.equal(remoteRoute(path, "PUT"), path.startsWith("fs/document?"))
     assert.equal(remoteRoute(path, "DELETE"), false)
   }
   for (const path of [
@@ -182,5 +188,6 @@ test("the room file transport accepts only canonical reads", () => {
     "fs/document?path=/a"
   ]) {
     assert.equal(remoteRoute(path, "GET"), false)
+    assert.equal(remoteRoute(path, "PUT"), false)
   }
 })

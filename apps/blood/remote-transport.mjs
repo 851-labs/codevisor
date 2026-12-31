@@ -179,6 +179,10 @@ export async function remoteTransport(
     get,
     read,
     write,
+    saveDocument(path, options) {
+      requireCurrent(options.method === "PUT" && path.startsWith("fs/document?"))
+      return send(path, options)
+    },
     upload,
     download,
     checkedChat,

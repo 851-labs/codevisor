@@ -39,6 +39,8 @@ export function remoteRoute(path, method, sandbox) {
   switch (method) {
     case "GET":
       return treePath(path) || downloadPath(path) || reads.some((pattern) => pattern.test(path))
+    case "PUT":
+      return path.startsWith("fs/document?") && treePath(path)
     case "POST":
       if (sandbox && path === "sessions") return true
       if (sandbox && (path === "workspaces" || path.startsWith("projects/"))) return false

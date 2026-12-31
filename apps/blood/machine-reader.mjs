@@ -11,6 +11,7 @@ import { machineRoster } from "./settings-machines.mjs"
 
 const failure = () => new Error("The machine list changed.")
 const peerActions = new Set([
+  "@save-document",
   "@send",
   "@draft",
   "@answer",

@@ -66,6 +66,7 @@ async function room(transport, target, storage, assets) {
   const project = workspaceReader(scope)
   const tree = remoteTree({
     get,
+    transport,
     current: (id) => routes.get(id),
     async inspect(expected) {
       const fresh = project(info, await get("navigation"))
@@ -189,6 +190,7 @@ async function room(transport, target, storage, assets) {
   }
 
   const callbacks = {
+    saveDocument: tree.saveDocument,
     submit: delivery.submit.bind(delivery),
     answer: actions.questions.answer,
     queue: actions.queue.apply,

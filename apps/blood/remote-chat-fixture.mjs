@@ -64,6 +64,10 @@ export async function remoteFixture(lib, options = {}) {
       } else if (route.endsWith("/transcript?limit=1&before=0"))
         value = { items: [], hasMore: false, hasNewer: false, eventCursor: data.page.eventCursor }
       else value = await data.get(route)
+    } else if (method === "PUT" && route.startsWith("fs/document?")) {
+      const reply = await data.saveDocument(route, JSON.parse(body.toString()))
+      value = reply.value
+      status = reply.status
     } else if (method === "POST" && route.startsWith("files?name=")) {
       value = {
         id: randomUUID(),
