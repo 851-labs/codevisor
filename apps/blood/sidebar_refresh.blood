@@ -224,7 +224,14 @@ fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
                         s.navigation.observed_ms = reply.observed_ms
                     }
                 }
-                if !reply.unchanged && notices_enabled(s) { s.settings.notices.queued = reply.notices.clone() }
+                if notices_enabled(s) {
+                    for item in reply.notices {
+                        let remote = item.chat.starts_with("peer:")
+                        if (remote && changed) || (!remote && !reply.unchanged) {
+                            s.settings.notices.queued.push(item.clone())
+                        }
+                    }
+                }
                 if s.bots || notices_enabled(s) {
                     watch_bot_notices(mut s, reply)
                     track_bot_notices(mut s, reply)

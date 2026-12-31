@@ -203,6 +203,7 @@ export function sidebarAttention({
   }
 
   function stage(listing, rows, projected, members) {
+    if (busy) return undefined
     return collect(listing, rows, projected, members, true, "all")
   }
 

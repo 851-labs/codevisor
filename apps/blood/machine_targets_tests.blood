@@ -473,3 +473,26 @@ test "machine picker launches in the assigned sandbox and resets the next draft 
     assert run_nav(app.state).launch == "first" && !remote_start(app.state)
     assert connection_caption(app.state) == "Sandbox"
 }
+
+test "machine notices arrive with an unchanged local sidebar without replaying its local notices" {
+    if !std.os.macos() { return }
+    let app = joined_app()
+    app.state.settings.server.connected = true
+    app.state.settings.prefs.notifications = true
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let reply = machine_update()
+    let .Some(page) = std.mem.replace(mut reply.machine_page, .None) else { assert false; return }
+    let key = "peer:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    page.workspaces[0].tabs[0].notice_key = key.clone()
+    reply.machine_page = .Some(move page)
+    reply.notices = [ChatNotice { workspace: "peer", chat: key.clone() }, ChatNotice { workspace: "workspace", chat: "side" }]
+    app.state.pulse.pending = true
+    assert replies.try_send(move reply) is .Ok
+    assert sidebar_tick(mut app.state, requests, replies, 1000)
+    assert app.state.settings.notices.queued.len() == 1
+    assert app.state.settings.notices.queued[0].chat == key
+    assert app.state.navigation.workspaces[1].tabs[0].notice_key == key
+}

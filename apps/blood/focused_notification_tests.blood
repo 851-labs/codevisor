@@ -120,3 +120,64 @@ test "Clears bypass focus, preferences and stale routes while delivery requires 
     s.navigation.workspaces.clear()
     assert notice_delivery(s, clear, false) is .Clear
 }
+
+priv const REMOTE_MAIN_NOTICE: str = "peer:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+priv const REMOTE_SIDE_NOTICE: str = "peer:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+priv fn remote_notice_sample() -> State {
+    let s = notice_sample()
+    s.navigation.connection = "interactive"
+    s.navigation.machine_targets = true
+    s.navigation.workspaces[0].relay = "e7ddfe6e-0c96-4808-bc0d-3e6861a477bc"
+    s.navigation.workspaces[0].home = .Some(Tab { id: "main", title: "Private discussion", notice_key: REMOTE_MAIN_NOTICE.clone() })
+    s.navigation.workspaces[0].tabs[0].notice_key = REMOTE_SIDE_NOTICE.clone()
+    move s
+}
+
+test "Remote notification keys deliver private titles and suppress only the focused chat" {
+    let s = remote_notice_sample()
+    let main = ChatNotice { workspace: "w", chat: REMOTE_MAIN_NOTICE.clone() }
+    let side = ChatNotice { workspace: "w", chat: REMOTE_SIDE_NOTICE.clone(), action: true }
+    assert notice_delivery(s, main, false) is .Post { title, sound: 1 } && title == "Garden"
+    assert notice_delivery(s, main, true) is .Skip
+    assert notice_delivery(s, side, true) is .Post { title, sound: 4 } && title == "Garden"
+    show_workspace(mut s, 0, .Some(0))
+    assert notice_delivery(s, side, true) is .Skip
+    assert notice_delivery(s, main, true) is .Post { .. }
+    s.settings.prefs.notice_banners = false
+    assert notice_delivery(s, side, false) is .Preview { sound: 4 }
+    s.settings.prefs.notifications = false
+    assert notice_delivery(s, main, false) is .Skip
+    assert notice_delivery(s, ChatNotice { workspace: "w", chat: REMOTE_SIDE_NOTICE.clone(), clear: true }, false) is .Clear
+}
+
+test "Remote notification clicks resolve back to real tabs and become stale after replacement" {
+    let s = remote_notice_sample()
+    assert notice_target(s.navigation, REMOTE_MAIN_NOTICE, true) is .Some(main) && main.tab is .None
+    assert notice_target(s.navigation, REMOTE_SIDE_NOTICE, true) is .Some(side) && side.tab == .Some("other")
+    assert notice_target(s.navigation, "other") is .Some(row) && row.tab == .Some("other")
+    assert !select_notice(mut s, "main") && !select_notice(mut s, "other")
+    let scene = ui.Scene.new<Msg>(1100.0, 700.0)
+    assert select_notice(mut s, REMOTE_SIDE_NOTICE)
+    assert take_notice(mut s, scene) == REMOTE_SIDE_NOTICE
+    assert select_notice(mut s, REMOTE_SIDE_NOTICE)
+    s.navigation.workspaces[0].tabs[0].notice_key = ""
+    assert take_notice(mut s, scene).is_empty()
+    assert !select_notice(mut s, REMOTE_SIDE_NOTICE)
+}
+
+test "Remote chat alerts are rejected for missing machines or ambiguous chat ownership" {
+    for reason in ["read-only", "offline", "no peers", "missing tab", "switched", "local", "duplicate"] {
+        let s = remote_notice_sample()
+        if reason == "read-only" { s.navigation.connection = "read-only" }
+        if reason == "offline" { s.navigation.workspaces[0].relay_missing = true }
+        if reason == "no peers" { s.navigation.machine_targets = false }
+        if reason == "missing tab" { s.navigation.workspaces[0].tabs[0].relay_missing = true }
+        if reason == "switched" { s.navigation.workspaces[0].tabs[0].notice_key = REMOTE_MAIN_NOTICE.clone() }
+        if reason == "local" { s.navigation.workspaces[0].relay = "" }
+        if reason == "duplicate" { s.navigation.workspaces[0].tabs.push(Tab { id: "later", title: "Copy", notice_key: REMOTE_SIDE_NOTICE.clone() }) }
+        let entry = ChatNotice { workspace: "w", chat: REMOTE_SIDE_NOTICE.clone() }
+        assert notice_delivery(s, entry, false) is .Skip
+        assert !select_notice(mut s, REMOTE_SIDE_NOTICE)
+    }
+}

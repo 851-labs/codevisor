@@ -156,7 +156,7 @@ struct NoticeClick { key: str, owner: str, tab: Option<str>, generation: u64 }
 
 priv fn current_notice(s: State, key: str) -> Option<NoticeTarget> {
     if key.starts_with("bot:") { return bot_notice_target(s, key) }
-    notice_target(s.navigation, key)
+    notice_target(s.navigation, key, true)
 }
 
 fn select_notice(mut s: State, key: str) -> bool {
@@ -178,19 +178,28 @@ fn take_notice(mut s: State, scene: ui.Scene<Msg>) -> str {
     click.key.clone()
 }
 
-fn notice_target(nav: Navigation, key: str) -> Option<NoticeTarget> {
+priv fn notice_chat(row: Workspace, tab: Tab, key: str, alert: bool) -> bool {
+    if row.relay_missing || tab.relay_missing || tab.kind != "chat" { return false }
+    if alert && !row.relay.is_empty() {
+        return valid_reader_ticket(row.relay) && key.starts_with("peer:") && key.len() == 69 && tab.notice_key == key
+    }
+    (!alert || !key.starts_with("peer:")) && tab.id == key
+}
+
+fn notice_target(nav: Navigation, key: str, alert: bool = false) -> Option<NoticeTarget> {
+    if alert && key.starts_with("peer:") && (!nav.machine_targets || nav.connection != "interactive") { return .None }
     let target: Option<NoticeTarget> = .None
     if key.is_empty() { return .None }
     for w in nav.workspaces {
         if w.archived { continue }
-        if w.home is .Some(home) && home.id == key && home.kind == "chat" {
+        if w.home is .Some(home) && notice_chat(w, home, key, alert) {
             if target is .Some { return .None }
             target = .Some(NoticeTarget { owner: w.id.clone(), tab: .None, title: w.name.clone() })
         }
         for tab in w.tabs {
-            if tab.kind != "chat" || tab.id != key { continue }
+            if !notice_chat(w, tab, key, alert) { continue }
             if target is .Some { return .None }
-            target = .Some(NoticeTarget { owner: w.id.clone(), tab: .Some(key.clone()), title: w.name.clone() })
+            target = .Some(NoticeTarget { owner: w.id.clone(), tab: .Some(tab.id.clone()), title: w.name.clone() })
         }
     }
     move target
@@ -214,13 +223,12 @@ fn notice_delivery(s: State, item: ChatNotice, window_focused: bool) -> NoticeDe
 
 priv fn viewing_notice_chat(s: State, item: ChatNotice) -> bool {
     if s.bots || item.chat.starts_with("bot:") || choosing_tab(s) { return false }
-    if s.reader.wanted != item.chat { return false }
     let .Some(i) = s.workspace else { return false }
     if i >= s.navigation.workspaces.len() { return false }
     let w = s.navigation.workspaces[i]
     if w.archived || w.id != item.workspace { return false }
     let .Some(tab) = split_tab(w, Stop { tab: s.tab }) else { return false }
-    tab.kind == "chat" && !tab.unsupported && tab.id == item.chat
+    s.reader.wanted == tab.id && !tab.unsupported && notice_chat(w, tab, item.chat, true)
 }
 
 priv fn notify_chat(s: State, item: ChatNotice, window_focused: bool) needs { SettingsHost } {
@@ -274,7 +282,7 @@ fn visit_notice(mut s: State, key: str, requests: std.sync.Channel<str>, replies
     if key.starts_with("bot:") {
         open_bot_notice(mut s, key, mut cmds)
     } else {
-        let .Some(target) = notice_target(s.navigation, key) else { return move cmds }
+        let .Some(target) = current_notice(s, key) else { return move cmds }
         if s.bots { switch_mode(mut s, false, mut cmds) }
         if s.bots { return move cmds }
         cmds = on(mut s, .Workspace { id: target.owner.clone(), tab: target.tab.clone() }, move cmds)

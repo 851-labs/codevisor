@@ -4,6 +4,7 @@ import { sidebarAttention } from "./attention.mjs"
 import { launchProjects } from "./launch-project.mjs"
 import { machineProjectGroups } from "./project-choices.mjs"
 import { sidebarPacket } from "./project-packets.mjs"
+import { remoteNotices } from "./remote-notices.mjs"
 import { completeListing } from "./sidebar-arrivals.mjs"
 import { verifyTab, workspaceTabLimit } from "./workspaces.mjs"
 
@@ -58,6 +59,8 @@ export function machineRegistry({
     }
   })
   attention.project(navigation, view.workspaces, routes, true)
+  const notices = remoteNotices(info)
+  notices.stage(navigation, view.workspaces, routes).register()
 
   async function prepare(select) {
     const previous = revision
@@ -81,7 +84,8 @@ export function machineRegistry({
     const applyNames = rename?.stage(visible, listing)
     const applyAttention = attention.stage(listing, visible, fresh.routes, members)
     requireCurrent(applyAttention)
-    const changed = !isDeepStrictEqual(view.workspaces, visible)
+    const events = notices.stage(listing, visible, members)
+    const changed = events.changed || !isDeepStrictEqual(view.workspaces, visible)
     let projects, next
     if (select) {
       projects = machineProjectGroups(info.id, listing, transport.sandbox).map(
@@ -106,6 +110,7 @@ export function machineRegistry({
       applySides()
       applyNames?.()
       applyAttention()
+      events.apply()
       view.workspaces = visible
       if (select) {
         folders.clear()
@@ -115,7 +120,7 @@ export function machineRegistry({
         settings.refresh()
       }
     }
-    return { visible, changed, apply }
+    return { visible, changed, apply, publish: notices.publish }
   }
   return {
     prepare,
@@ -149,6 +154,7 @@ export function machineRegistry({
       sides.register(row, listing)
       rename?.register(row, listing)
       attention.project(listing, [row], routes, true)
+      notices.stage(listing, [row], routes).register()
       view.workspaces.unshift(row)
       listed.add(row.id)
     },
@@ -167,7 +173,9 @@ export function machineRegistry({
       through = at
       revision++
       row.tabs.push(tab)
-      attention.project(listing, [{ id: workspaceId, tabs: [tab] }], routes, true, true)
+      const added = [{ id: workspaceId, tabs: [tab] }]
+      attention.project(listing, added, routes, true, true)
+      notices.stage(listing, added, routes).register()
       if (row.tabs.length >= workspaceTabLimit) {
         row.new_terminal = false
         delete row.side_project
@@ -243,6 +251,7 @@ export function fleetSidebar(rooms, compatible, signal, clock = () => performanc
         return reply
       }
       change.apply()
+      change.publish?.(merged)
       ready = undefined
       return merged
     } catch {
