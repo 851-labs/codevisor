@@ -22,7 +22,6 @@ struct BotThreadScreen: View {
             }
             .frame(height: BotConversationHeader.barHeight, alignment: headerAlignment)
         }
-        VoiceCallToolbarItem(bot: bot, placement: .topBarTrailing)
       }
       .task(id: thread.threadId) {
         controller = makeController()

@@ -3,7 +3,7 @@
 ## Configure and call
 
 - Voice flag controls Settings → Voice. Load settings through the local machine. Paste and save a trimmed OpenAI key, show Saved, remove or replace. Choose voice, Hear this voice, Stop. Show saving, unavailable settings, failed preview playback and connection errors. No global call key.
-- Call a bot from its conversation. Starting another call ends the active one. Call state belongs to the bot session and its machine. Acquire audio, connect and surface connecting, listening, speaking or muted. Show elapsed time, waveform/level bars, mute/unmute and end. Keep a draggable call pill when moving away. Open the call, avoid clipping on monitor changes and remove controls on hangup.
+- Call a bot from its conversation, with the phone button at the top right. The button belongs to the bot itself: it is absent while one of the bot's threads or agents is open, and comes back with the conversation. It is also absent while a call with that bot is running. Starting another call ends the active one. Call state belongs to the bot session and its machine. Acquire audio, connect and surface connecting, listening, speaking or muted. Show elapsed time, waveform/level bars, mute/unmute and end. Keep a draggable call pill when moving away. Open the call, avoid clipping on monitor changes and remove controls on hangup.
 - Distinguish unavailable device, microphone permission (System Settings), offline host, provider failure, timeout, dropped peer and provider hangup. Dismiss failure or retry. Ignore late callbacks from the previous call. Hang up a server call that finishes connecting after cancellation. Handle long calls without resetting the timer on navigation.
 
 ## Relaunch and service

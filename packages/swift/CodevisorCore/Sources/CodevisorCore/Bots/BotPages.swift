@@ -47,6 +47,10 @@ public struct BotPages {
     return bot
   }
 
+  public func showsConversation(of bot: Bot) -> Bool {
+    page(of: bot) == .conversation
+  }
+
   public func hasOpenPage(_ bot: Bot) -> Bool {
     threads.openThreadByBot[bot.id] != nil || threads.openAgent(of: bot) != nil
   }
