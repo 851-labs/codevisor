@@ -1,0 +1,79 @@
+namespace server.harness
+
+pub struct Opening {
+    pub definition: Definition,
+    pub folder: str,
+    pub account: Option<Account> = .None,
+    pub gateway: Option<ToolGateway> = .None,
+    pub resume: Option<str> = .None,
+    pub options: OpeningOptions = OpeningOptions {},
+}
+
+pub struct OpeningOptions {
+    pub is_bot: bool = false,
+    pub fork_from: Option<str> = .None,
+    pub models_within_ms: Option<f64> = .None,
+    pub skills_within_ms: Option<f64> = .None,
+    pub selections: Option<server.values.Value> = .None,
+    pub interrupted: Option<InterruptedTurn> = .None,
+}
+
+pub struct InterruptedTurn { pub mode: str, pub notice: str, pub stopped_tasks: Vec<str> }
+
+pub struct Stopped { pub retires: bool = false, pub resumes_turn: bool = false }
+
+pub linear struct Gate { priv flag: std.sync.Shared<std.sync.WaitFlag> }
+
+pub fn options_from(value: Option<server.values.Value>) -> OpeningOptions {
+    let given = value ?? server.values.object()
+    OpeningOptions {
+        is_bot: given.is_on("bot"),
+        fork_from: owned_field(given, "forkFrom"),
+        models_within_ms: given.number_of("modelListTimeoutMs"),
+        skills_within_ms: given.number_of("skillListTimeoutMs"),
+        selections: field_of(given, "configSelections"),
+        interrupted: interrupted_from(given),
+    }
+}
+
+pub fn Opening.launch_env(opening: Opening, move env: server.environment.Environment) -> server.environment.Environment {
+    if opening.account is .Some(account) {
+        for name in account.unset_env { env.remove(name) }
+        env.set_all(account.env)
+    }
+    env
+}
+
+pub fn Stopped.to_value(stopped: Stopped) -> server.values.Value {
+    server.values.object()
+        .with_text("runtimeState", if stopped.retires { "retire" } else { "reusable" })
+        .with_some_flag("resumesInterruptedTurn", if stopped.resumes_turn { .Some(true) } else { .None })
+}
+
+pub fn Gate.new() -> Gate { Gate { flag: std.sync.Shared.new(std.sync.WaitFlag.new()) } }
+
+pub fn Gate.share(gate: Gate) -> Gate { Gate { flag: gate.flag.share() } }
+
+pub fn Gate.open(gate: Gate) { gate.flag.with { flag => flag.notify_all() } }
+
+pub fn Gate.is_open(gate: Gate) -> bool { gate.flag.with { flag => flag.is_set() } }
+
+pub fn Gate.wait(gate: Gate) { gate.flag.with { flag => { let _ = flag.wait_timeout(FOREVER_NS) } } }
+
+pub fn Gate.wait_within(gate: Gate, patience_ns: u64) { gate.flag.with { flag => { let _ = flag.wait_timeout(patience_ns) } } }
+
+pub fn Gate.release(move gate: Gate) {
+    let Gate { flag } = move gate
+    std.sync.Shared.release_with(move flag, { move last => std.sync.WaitFlag.close(move last) })
+}
+
+priv fn interrupted_from(options: server.values.Value) -> Option<InterruptedTurn> {
+    let given = options.object_of("resumeInterruptedTurn")?
+    .Some(InterruptedTurn {
+        mode: (given.text_of("modeId") ?? "").to_owned(),
+        notice: (given.text_of("notice") ?? "").to_owned(),
+        stopped_tasks: given.texts_of("stoppedTasks"),
+    })
+}
+
+priv fn owned_field(value: server.values.Value, name: str) -> Option<str> { .Some(value.text_of(name)?.to_owned()) }

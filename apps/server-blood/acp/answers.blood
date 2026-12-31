@@ -1,0 +1,11 @@
+namespace server.acp
+
+pub struct AnswerEntry { pub labels: Vec<str> = [], pub note: str = "" }
+
+pub fn answer_to(answer: server.values.Value, question: str) -> AnswerEntry {
+    let answers = server.harness.field_of(answer, "answers") ?? server.values.object()
+    let entry = server.harness.field_of(answers, question) ?? server.values.object()
+    AnswerEntry { labels: entry.texts_of("answers"), note: std.text.trim(owned_text(entry, "note") ?? "").clone() }
+}
+
+pub fn AnswerEntry.picked(entry: AnswerEntry) -> Option<str> { if entry.labels.len() == 0 { .None } else { .Some(entry.labels[0].clone()) } }

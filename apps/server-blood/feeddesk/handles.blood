@@ -1,0 +1,28 @@
+namespace server.feeddesk
+
+priv const SUFFIX_LETTERS: u64 = 4
+
+fn bot_handle(bot: server.values.Value) -> str { server.files.name_of(bot.said("rootPath")) }
+
+fn agent_handle(chat: server.values.Value, workspace: Option<server.values.Value>, near: Neighbors) -> str {
+    let id = std.text.lower(chat.said("id"))
+    let suffix = id[id.len.saturating_sub(SUFFIX_LETTERS)..].clone()
+    let .Some(home) = workspace else { return "agent-$suffix" }
+    let handle = home.said("handle")
+    if handle == "" { return "agent-$suffix" }
+    if leads(chat, home) && owns_handle(home, near) { return handle }
+    "$handle-$suffix"
+}
+
+priv fn leads(chat: server.values.Value, workspace: server.values.Value) -> bool {
+    let main = workspace.owned("mainSessionId") ?? return true
+    server.sessions.is_same(main, chat.said("id"))
+}
+
+priv fn owns_handle(workspace: server.values.Value, near: Neighbors) -> bool {
+    let handle = workspace.said("handle")
+    if near.bots.any({ bot => bot_handle(bot) == handle }) { return false }
+    !near.workspaces.any({ other => other.is_text("handle", handle) && age_mark(other) < age_mark(workspace) })
+}
+
+priv fn age_mark(workspace: server.values.Value) -> str { "${workspace.said("createdAt")} ${workspace.said("id")}" }

@@ -1,0 +1,115 @@
+namespace server.runner
+
+@derive(Copy, Eq, Show) pub enum RepositoryMethod {
+    CreateDirectory,
+    DirectoryNames,
+    DirectorySize,
+    ExistingDirectories,
+    ExistingPaths,
+    GitCurrentBranch,
+    GitEnvironment,
+    GitHead,
+    GitInstallation,
+    GitRemoteUrl,
+    IsGitWorkTree,
+    ListCodevisorWorktreeBranchNames,
+    ListRemoteCodevisorBranchNames,
+    RemoveDirectory,
+    RemoveEmptyDirectory,
+}
+
+pub fn RepositoryMethod.named(name: str) -> Option<RepositoryMethod> {
+    match name {
+        "checkouts.createDirectory" => .Some(.CreateDirectory),
+        "checkouts.directoryNames" => .Some(.DirectoryNames),
+        "checkouts.directorySize" => .Some(.DirectorySize),
+        "checkouts.existingDirectories" => .Some(.ExistingDirectories),
+        "checkouts.existingPaths" => .Some(.ExistingPaths),
+        "checkouts.gitCurrentBranch" => .Some(.GitCurrentBranch),
+        "checkouts.gitEnvironment" => .Some(.GitEnvironment),
+        "checkouts.gitHead" => .Some(.GitHead),
+        "checkouts.gitInstallation" => .Some(.GitInstallation),
+        "checkouts.gitRemoteUrl" => .Some(.GitRemoteUrl),
+        "checkouts.isGitWorkTree" => .Some(.IsGitWorkTree),
+        "checkouts.listCodevisorWorktreeBranchNames" => .Some(.ListCodevisorWorktreeBranchNames),
+        "checkouts.listRemoteCodevisorBranchNames" => .Some(.ListRemoteCodevisorBranchNames),
+        "checkouts.removeDirectory" => .Some(.RemoveDirectory),
+        "checkouts.removeEmptyDirectory" => .Some(.RemoveEmptyDirectory),
+        _ => .None,
+    }
+}
+
+pub fn answer_repository_method(
+    method: RepositoryMethod,
+    request: Request,
+    git: server.git.Git,
+    sizes: server.checkouts.FolderSizes,
+) -> server.wire.Frame needs { Machine } fails { server.thrown.Thrown } {
+    let id = request.id
+    match method {
+        .CreateDirectory => {
+            server.files.create_folders(request.text(0)?)?
+            answer_done(id)
+        },
+        .DirectoryNames => answer_texts(id, server.checkouts.folder_names(request.text(0)?)),
+        .DirectorySize => answer_size(id, sizes.of(request.text(0)?)),
+        .ExistingDirectories => answer_texts(id, server.checkouts.existing_folders(request.texts(0))),
+        .ExistingPaths => answer_texts(id, server.checkouts.existing_paths(request.texts(0))),
+        .GitCurrentBranch => answer_text_or_null(id, server.checkouts.current_branch(git, request.place(0, 1)?)),
+        .GitEnvironment => answer_environment(id, environment_for(git, request.optional_text(0))),
+        .GitHead => answer_head(id, server.checkouts.head_of(git, request.place(0, 1)?)),
+        .GitInstallation => answer_installation(id, git.installed(.None)),
+        .GitRemoteUrl => answer_text_if_any(id, server.checkouts.remote_url(git, request.place(0, 1)?)),
+        .IsGitWorkTree => answer_flag(id, server.checkouts.is_work_tree(git, request.text(0)?)?),
+        .ListCodevisorWorktreeBranchNames => answer_texts(id, server.checkouts.local_codevisor_branches(git, request.place(0, 1)?)?),
+        .ListRemoteCodevisorBranchNames => answer_texts(id, server.checkouts.remote_codevisor_branches(git, request.place(0, 1)?)?),
+        .RemoveDirectory => {
+            server.files.remove_if_there(request.text(0)?)?
+            answer_done(id)
+        },
+        .RemoveEmptyDirectory => {
+            server.files.remove_empty_folder(request.text(0)?)?
+            answer_done(id)
+        },
+    }
+}
+
+priv fn environment_for(git: server.git.Git, folder: Option<str>) -> server.environment.Environment needs { Machine } {
+    match folder {
+        .Some(path) => git.environments.of_folder(path),
+        .None => git.environments.of_shell(),
+    }
+}
+
+priv fn answer_size(id: u64, bytes: Option<u64>) -> server.wire.Frame {
+    let .Some(size) = bytes else { return answer_done(id) }
+    answer(id) { mut e => e.u64(size) }
+}
+
+priv fn answer_environment(id: u64, environment: server.environment.Environment) -> server.wire.Frame {
+    let pairs = environment.pairs()
+    answer(id) { mut e =>
+        e.map(pairs.len())
+        for (name, value) in pairs {
+            e.text(name)
+            e.text(value)
+        }
+    }
+}
+
+priv fn answer_head(id: u64, head: server.checkouts.Head) -> server.wire.Frame {
+    answer(id) { mut e =>
+        e.map(if head.detached is .Some(_) { 2 } else { 1 })
+        e.text("branch")
+        write_text_or_null(mut e, head.branch)
+        if head.detached is .Some(commit) {
+            e.text("detachedHead")
+            e.text(commit)
+        }
+    }
+}
+
+priv fn answer_installation(id: u64, path: Option<str>) -> server.wire.Frame {
+    let state = if path is .Some(_) { "ready" } else { "missing" }
+    answer(id) { mut e => write_present(mut e, [("state", .Some(state.clone())), ("path", path.clone())]) }
+}

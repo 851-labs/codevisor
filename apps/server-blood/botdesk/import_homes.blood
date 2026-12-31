@@ -1,0 +1,94 @@
+namespace server.botdesk
+
+priv const HOMES: str = "arriving-bot-homes"
+priv const PATIENCE_MS: f64 = 600000.0
+priv const FILE_MODE: u32 = 384
+priv const PERMISSIONS: i64 = 512
+
+fn receive_home(app: server.app.App, owner: str, action: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let root = if action.owned("token") is .Some(token) { taken_home(app, owner, token)? } else { new_home(app)? }
+    match try write_entries(root, action.items_of("entries").to_vec()) {
+        .Ok(_) => server.values.text(held_home(app, owner, root)),
+        .Err(refused) => {
+            server.files.remove_tree_quietly(root)
+            fail refused.clone()
+        },
+    }
+}
+
+fn taken_home(app: server.app.App, owner: str, token: str) -> str needs { std.sys.Clock } fails { server.http.Refused } {
+    let known = app.bot_homes.get(token) ?? server.values.object()
+    if !known.is_text("owner", owner) || app.bot_homes.take(token) is .None { fail server.http.refused(409, "Bot file transfer expired. Fork again.") }
+    known.said("root")
+}
+
+pub fn forget_old_homes(app: server.app.App) needs { server.app.AppHost } {
+    let now = server.text.now_ms()
+    for token in app.bot_homes.names() {
+        let home = app.bot_homes.get(token) ?? continue
+        if (home.number_of("expiresAt") ?? 0.0) > now || app.bot_homes.take(token) is .None { continue }
+        server.files.remove_tree_quietly(home.said("root"))
+    }
+}
+
+pub fn drop_left_homes(app: server.app.App) needs { server.app.AppHost } {
+    let oldest = server.text.now_ms() - PATIENCE_MS
+    let folder = homes_folder(app)
+    for entry in server.files.entries_of(folder) ?? [] {
+        let root = server.files.join(folder, entry.name)
+        let info = server.files.item_info(root) ?? continue
+        if server.files.modified_ms(info) < oldest { server.files.remove_tree_quietly(root) }
+    }
+}
+
+priv fn homes_folder(app: server.app.App) -> str { server.files.join(app.settings.data, HOMES) }
+
+priv fn new_home(app: server.app.App) -> str needs { server.app.AppHost } fails { server.http.Refused } {
+    let root = server.files.join(homes_folder(app), server.db.new_id())
+    server.http.allowed(try server.files.create_private_folder(root))?
+    root
+}
+
+priv fn held_home(app: server.app.App, owner: str, root: str) -> str needs { server.app.AppHost } {
+    let token = server.db.new_id()
+    app.bot_homes.put(token, server.values.object().with_text("owner", owner).with_text("root", root).with_real("expiresAt", server.text.now_ms() + PATIENCE_MS))
+    token
+}
+
+priv fn write_entries(root: str, entries: Vec<server.values.Value>) needs { server.app.AppHost } fails { server.http.Refused } {
+    for entry in entries {
+        let path = entry.said("path")
+        if !is_home_path(path) { fail server.http.refused(422, "Invalid bot file path") }
+        let target = server.files.join(root, path)
+        if entry.is_text("kind", "directory") {
+            server.http.allowed(try server.files.create_folder(target))?
+            continue
+        }
+        write_piece(target, entry)?
+    }
+}
+
+priv fn write_piece(target: str, entry: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let offset = entry.number_of("offset") ?? 0.0
+    if offset == 0.0 {
+        let made = server.files.create_file(target, FILE_MODE) catch { error => fail server.http.refused(500, error.message) }
+        std.sys.Fs.close_quiet(move made)
+    } else if held_bytes(target)? != offset {
+        fail server.http.refused(422, "Incomplete transfer of ${entry.said("path")}")
+    }
+    let bytes: Vec<u8> = std.enc.base64_decode_vec_with(std.bytes.of_str(entry.said("data")), .Standard, .Lenient) ?? []
+    server.http.allowed(try server.files.append(target, bytes))?
+    if entry.number_of("mode") is .Some(mode) { server.files.set_mode(target, permissions_in(mode)) }
+}
+
+priv fn held_bytes(target: str) -> f64 needs { std.sys.Fs } fails { server.http.Refused } { server.http.allowed(try server.files.item_info(target))?.len.to_f64() }
+
+fn permissions_in(mode: f64) -> i32 {
+    let bits = mode.to_i64() % PERMISSIONS
+    (if bits < 0 { bits + PERMISSIONS } else { bits }).to_i32()
+}
+
+fn is_home_path(path: str) -> bool {
+    if path == "." || path == "./" || path.contains("\0") || !server.checkouts.is_safe_relative(path) { return false }
+    !std.text.lower(path).starts_with("$INSTRUCTIONS/") && std.text.lower(path) != INSTRUCTIONS
+}

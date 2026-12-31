@@ -1,0 +1,86 @@
+namespace server.boot
+
+pub linear struct Overseer { priv phase: std.sync.Shared<std.sync.Atomic<u8>>, priv thread: std.sys.Thread<()> }
+
+pub linear struct Watch { priv phase: std.sync.Shared<std.sync.Atomic<u8>>, priv claim: Claim, priv owner: Option<u64> }
+
+priv const STARTING: u8 = 0
+priv const SERVING: u8 = 1
+priv const ABANDONED: u8 = 2
+priv const OVER: u8 = 3
+priv const LOOK_NS: u64 = 100000000
+priv const OWNER_EVERY: u64 = 5
+priv const LEASE_EVERY: u64 = 10
+priv const LOST_OWNERSHIP: u8 = 75
+
+pub fn start_overseer(claim: Claim, owner: Option<u64>) -> Overseer needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let phase = std.sync.Shared.new_atomic<u8>(STARTING)
+    let watch = Watch { phase: phase.share(), claim: claim.clone(), owner }
+    match move std.sys.Thread.spawn<Watch, ()>(move watch, std.sys.Thread.Options {}, |move watch| {
+        watch.keep()
+        Watch.end(move watch)
+    }) {
+        .Ok(thread) => Overseer { phase: move phase, thread: move thread },
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, error } = move refused
+            Watch.end(move arg)
+            std.sync.Shared.release_atomic(move phase)
+            fail server.thrown.Thrown.plain("Couldn't start the server's watch thread")
+        },
+    }
+}
+
+pub fn Overseer.now_serving(overseer: Overseer) { let _ = move_on(overseer.phase, STARTING, SERVING) }
+
+pub fn Overseer.is_abandoned(overseer: Overseer) -> bool { overseer.phase.with { phase => phase.load(.Acquire) } == ABANDONED }
+
+pub fn Overseer.dismiss(move overseer: Overseer) {
+    let Overseer { phase, thread } = move overseer
+    phase.with { phase => phase.store(OVER, .Release) }
+    std.sys.Thread.join(move thread)
+    std.sync.Shared.release_atomic(move phase)
+}
+
+priv fn Watch.end(move watch: Watch) {
+    let Watch { phase, claim, owner } = move watch
+    std.sync.Shared.release_atomic(move phase)
+}
+
+priv fn Watch.keep(watch: Watch) needs { server.app.AppHost } {
+    let looks: u64 = 0
+    while !watch.is_over() {
+        std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
+        looks += 1
+        if looks % OWNER_EVERY == 0 && watch.is_owner_gone() { return watch.leave() }
+        if looks % LEASE_EVERY == 0 && !watch.is_over() { watch.check_lease() }
+    }
+}
+
+priv fn Watch.is_over(watch: Watch) -> bool { watch.phase.with { phase => phase.load(.Acquire) } == OVER }
+
+priv fn Watch.is_owner_gone(watch: Watch) -> bool needs { std.sys.Process } { if watch.owner is .Some(pid) { !is_alive(pid) } else { false } }
+
+priv fn Watch.leave(watch: Watch) needs { server.app.AppHost } {
+    std.sys.Stdio.eprintln("Codevisor host app ${watch.owner ?? 0} exited; stopping its local server")
+    if move_on(watch.phase, SERVING, ABANDONED) {
+        let _ = try std.sys.Process.kill(std.sys.Process.pid().to_u64(), std.os.SIGTERM)
+        return
+    }
+    if watch.is_over() { return }
+    watch.claim.give_up()
+    std.sys.Process.exit(0)
+}
+
+priv fn Watch.check_lease(watch: Watch) needs { server.app.AppHost } {
+    let .Some(reason) = watch.claim.trouble() else { return watch.claim.refresh() }
+    if watch.is_over() { return }
+    std.sys.Stdio.eprintln("Codevisor server lost ownership of ${watch.claim.database}: $reason. Exiting so only one server writes it.")
+    std.sys.Process.exit(LOST_OWNERSHIP)
+}
+
+priv fn move_on(phase: std.sync.Shared<std.sync.Atomic<u8>>, from: u8, to: u8) -> bool {
+    phase.with { phase =>
+        let (_, has_moved) = phase.compare_exchange(from, to, .AcqRel, .Acquire)
+        has_moved
+    }
+}

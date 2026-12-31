@@ -1,0 +1,103 @@
+namespace server.signins
+
+priv const SHORT_ID: u64 = 6
+
+pub fn listed_accounts(app: server.app.App, harness: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    if harness == GROK { return grok_accounts(app)? }
+    if app.settings.shares_accounts && server.shared.is_shared_harness(harness) { return server.shared.allowed(try server.shared.listed(app, harness))? }
+    [public_account(account) for account in accounts_of(app, harness)?]
+}
+
+pub fn new_account(app: server.app.App, harness: str, label: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    if !MANY_ACCOUNTS.to_vec().contains(harness) { fail server.http.refused(500, "This harness does not support multiple managed accounts") }
+    let id = server.db.new_id()
+    let request = server.values.object()
+        .with_text("id", id)
+        .with_text("harnessId", harness)
+        .with_text("profileKind", "managed")
+        .with_text("profileKey", id)
+        .with_text("label", trimmed_label(label) ?? usual_label(harness, id))
+        .with_text("authState", "unauthenticated")
+        .with_flag("canLogin", true)
+        .with_flag("canLogout", false)
+    if profile_folder(app, request) is .Some(folder) { server.http.allowed(try server.files.create_private_folder(folder))? }
+    let account = public_account(app.with_store({ mut store => server.accounts.save_account(mut store.db, request)? })?)
+    say_account(app, account)?
+    account
+}
+
+pub fn rename_account(app: server.app.App, id: str, label: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let account = known_account(app, id)?
+    let change = server.values.object().with_text("label", trimmed_label(.Some(label.clone())) ?? account.said("label")).with_text("authState", account.said("authState"))
+    let renamed = public_account(app.with_store({ mut store => server.accounts.update_sign_in(mut store.db, id, change)? })?)
+    say_account(app, renamed)?
+    renamed
+}
+
+pub fn drop_account(app: server.app.App, id: str) needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    if server.shared.allowed(try server.shared.log_out(app, id))? is .Some(_) { return }
+    let account = known_account(app, id)?
+    let harness = account.said("harnessId")
+    cancel_attempts_of(app, id)
+    app.with_store({ mut store => server.accounts.remove_account(mut store.db, id)? })?
+    if profile_folder(app, account) is .Some(folder) { server.http.allowed(try server.files.remove_if_there(folder))? }
+    server.http.allowed(try server.files.remove_if_there(secrets_folder(app, account)))?
+    let _ = app.say("harness.account.updated", harness, server.values.object().with_text("id", id).with_flag("removed", true))?
+    say_standing(app, harness)?
+}
+
+pub fn choose_account(app: server.app.App, harness: str, id: str) needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
+    if server.shared.allowed(try server.shared.activate(app, harness, id))? { return }
+    let account = check_account(app, id, true)?
+    if account.said("harnessId") != harness { fail server.http.refused(500, "Account belongs to another harness") }
+    if !is_usable(account) { fail server.http.refused(500, "Sign in to this account before selecting it") }
+    app.with_store({ mut store => {
+        server.accounts.select_account(mut store.db, harness, id)?
+        for sibling in server.accounts.accounts(mut store.db, harness)? {
+            let is_left = sibling.said("id") != id && (harness == CLAUDE || !is_usable(sibling))
+            if is_left { let _ = server.accounts.rebind_chats(mut store.db, sibling.said("id"), id)? }
+        }
+    } })?
+    say_standing(app, harness)?
+}
+
+pub fn active_account(app: server.app.App, harness: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let accounts = accounts_of(app, harness)?
+    if accounts.len() == 0 { .None } else { .Some(accounts[0].clone()) }
+}
+
+pub fn account_link(app: server.app.App, id: str, chat: Option<str> = .None) -> server.link.Account needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
+    if server.shared.allowed(try server.shared.account_link(app, id, chat))? is .Some(link) { return link }
+    if !is_usable(check_account(app, id, false)?) { fail server.http.refused(500, "Harness account requires sign-in") }
+    link_account(app, known_account(app, id)?)?
+}
+
+pub fn active_link(app: server.app.App, harness: str, chat: Option<str> = .None) -> Option<server.link.Account> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
+    let .Some(account) = active_account(app, harness)? else { return .None }
+    if server.shared.allowed(try server.shared.account_link(app, account.said("id"), chat))? is .Some(link) { return .Some(link) }
+    if !is_usable(check_account(app, account.said("id"), false)?) { return .None }
+    .Some(link_account(app, account)?)
+}
+
+pub fn note_expired(app: server.app.App, id: str, detail: Option<str>) needs { server.app.AppHost } {
+    let _: Option<server.values.Value> = try {
+        let account = known_account(app, id)?
+        record_check(app, id, server.values.object()
+            .with_text("authState", "expired")
+            .with_flag("canLogin", true)
+            .with_copy("canLogout", account)
+            .with_text("detail", detail ?? "Sign-in expired. Sign in again to continue."))?
+    }
+}
+
+fn say_standing(app: server.app.App, harness: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let _ = app.say("harness.auth.updated", harness, sign_in_standing(app, harness)?)?
+    server.standings.refresh_later(app)
+}
+
+priv fn trimmed_label(label: Option<str>) -> Option<str> {
+    let said = std.text.trim(label?).clone()
+    if said == "" { .None } else { .Some(said) }
+}
+
+priv fn usual_label(harness: str, id: str) -> str { if harness == OPENCODE { "OpenCode profile ${id[..SHORT_ID]}" } else { "Account ${id[..SHORT_ID]}" } }

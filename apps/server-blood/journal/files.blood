@@ -1,0 +1,150 @@
+namespace server.journal
+
+priv const SEGMENT_BYTES: u64 = 8388608
+priv const SUFFIX: str = ".events"
+priv const NAME_DIGITS: u64 = 16
+
+priv struct Segment { first: u64, last: u64, path: str, bytes: u64 }
+
+priv struct Cached { path: str, bytes: u64, records: Vec<Record> }
+
+pub linear struct Files {
+    priv directory: str,
+    priv segments: Vec<Segment>,
+    priv active: Option<std.os.Fd>,
+    priv cached: Option<Cached>,
+}
+
+pub fn Files.open(directory: str, confirmed: u64) -> Files needs { std.sys.Fs } fails { std.sys.IoError } {
+    let segments = recovered_segments(directory, confirmed)?
+    Files { directory: directory.clone(), segments, active: .None, cached: .None }
+}
+
+pub fn Files.release(move files: Files) needs { std.sys.Fs } {
+    let Files { directory, segments, active, cached } = move files
+    if move active is .Some(fd) { std.sys.Fs.close_quiet(move fd) }
+}
+
+pub fn Files.last(files: Files) -> u64 {
+    if files.segments.len() == 0 { 0 } else { files.segments[files.segments.len() - 1].last }
+}
+
+pub fn Files.dropped_through(files: Files) -> u64 { if files.segments.len() == 0 { 0 } else { files.segments[0].first - 1 } }
+
+pub fn Files.bytes(files: Files) -> u64 { files.segments.fold(0, { total, segment => total + segment.bytes }) }
+
+pub fn Files.append(mut files: Files, batch: Vec<Record>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if batch.len() == 0 { return }
+    let bytes = joined(batch)
+    if (try files.save(batch[0].seq, bytes)) is .Err(problem) {
+        files.leave_active()
+        fail problem.clone()
+    }
+    let at = files.segments.len() - 1
+    files.segments[at].bytes += bytes.len()
+    files.segments[at].last = batch[batch.len() - 1].seq
+}
+
+pub fn Files.read(mut files: Files, after: u64, limit: u64) -> Vec<Record> needs { std.sys.Fs } {
+    let found: Vec<Record> = []
+    let at: u64 = 0
+    while at < files.segments.len() && found.len() < limit {
+        let segment = files.segments[at].clone()
+        at += 1
+        if segment.last <= after { continue }
+        files.cache(segment)
+        let .Some(cached) = files.cached else { continue }
+        for record in cached.records { if record.seq > after && found.len() < limit { found.push(record.clone()) } }
+    }
+    found
+}
+
+pub fn Files.drop_through(mut files: Files, confirmed: u64) needs { std.sys.Fs } {
+    while files.segments.len() > 0 && files.segments[0].last <= confirmed {
+        if files.segments.len() == 1 { files.close_active() }
+        let _ = try std.sys.Fs.remove(files.segments[0].path)
+        let _ = try files.segments.remove(0)
+    }
+}
+
+fn joined(batch: Vec<Record>) -> std.bytes.Bytes {
+    let bytes = std.bytes.Bytes.with_capacity(batch.fold(0, { total, record => total + record.len() }))
+    for record in batch { bytes.push_bytes(record.bytes()) }
+    move bytes
+}
+
+priv fn Files.save(mut files: Files, first: u64, bytes: std.bytes.Bytes) needs { std.sys.Fs } fails { std.sys.IoError } {
+    files.activate(first)?
+    let .Some(fd) = files.active else { return }
+    std.sys.Fs.write_all(fd, bytes.view_of())?
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+fn Files.leave_active(mut files: Files) needs { std.sys.Fs } {
+    files.close_active()
+    if files.segments.len() > 0 && files.segments[files.segments.len() - 1].bytes == 0 { let _ = try files.segments.pop() }
+}
+
+priv fn Files.activate(mut files: Files, first: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if files.active is .Some(_) && files.segments[files.segments.len() - 1].bytes < SEGMENT_BYTES { return }
+
+    files.close_active()
+    let path = "${files.directory}/${padded(first)}$SUFFIX"
+    let _ = try std.sys.Fs.remove(path)
+    let opened = std.sys.Fs.open(path, .Append)?
+    if std.mem.replace(mut files.active, .Some(move opened)) is .Some(old) { std.sys.Fs.close_quiet(move old) }
+    files.segments.push(Segment { first, last: first - 1, path, bytes: 0 })
+}
+
+priv fn Files.close_active(mut files: Files) needs { std.sys.Fs } {
+    if std.mem.replace(mut files.active, .None) is .Some(fd) { std.sys.Fs.close_quiet(move fd) }
+}
+
+priv fn Files.cache(mut files: Files, segment: Segment) needs { std.sys.Fs } {
+    if files.cached is .Some(cached) && cached.path == segment.path && cached.bytes == segment.bytes { return }
+    let .Ok(bytes) = try std.sys.Fs.read(segment.path) else { return }
+    let whole = std.num.min(bytes.len(), segment.bytes)
+    let Parsed { records, valid_bytes } = parse_records(bytes.view_of()[0..whole], NO_LIMIT)
+    files.cached = .Some(Cached { path: segment.path.clone(), bytes: segment.bytes, records })
+}
+
+priv fn padded(seq: u64) -> str { "${std.text.repeat("0", NAME_DIGITS.saturating_sub("$seq".len()))}$seq" }
+
+priv fn recovered_segments(directory: str, confirmed: u64) -> Vec<Segment> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let segments: Vec<Segment> = []
+    let names = segment_names(directory)?
+    for at in 0..names.len() {
+        let (first, name) = names[at]
+        let next = if at + 1 < names.len() { names[at + 1].0 } else { NO_LIMIT }
+        let path = "$directory/$name"
+        let bytes = std.sys.Fs.read(path)?
+        let Parsed { records, valid_bytes } = parse_records(bytes.view_of(), next)
+        let last = if records.len() > 0 { records[records.len() - 1].seq } else { first - 1 }
+        if valid_bytes < bytes.len() { truncate_to(path, valid_bytes)? }
+        if last <= confirmed || valid_bytes == 0 {
+            let _ = try std.sys.Fs.remove(path)
+            continue
+        }
+        segments.push(Segment { first, last, path, bytes: valid_bytes })
+        if valid_bytes < bytes.len() && last + 1 < next { break }
+    }
+    segments
+}
+
+priv fn segment_names(directory: str) -> Vec<(u64, str)> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<(u64, str)> = []
+    for entry in std.sys.Fs.list(directory)? {
+        if !entry.name.ends_with(SUFFIX) { continue }
+        let digits = entry.name[0..entry.name.len() - SUFFIX.len()].clone()
+        let first = std.num.parse_u64(digits) ?? 0
+        if first > 0 { names.push((first, entry.name.clone())) }
+    }
+    names.sort_by_key { name => name.0 }
+    names
+}
+
+priv fn truncate_to(path: str, bytes: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadWrite)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.truncate(fd, bytes)?
+}

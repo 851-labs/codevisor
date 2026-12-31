@@ -1,0 +1,40 @@
+namespace server.syncing
+
+priv const MARKER: str = ".codevisor-managed-skill"
+
+pub fn tree_hash(folder: str) -> str needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let hash = std.crypto.Sha256.new()
+    add_folder(mut hash, folder, "")?
+    std.enc.hex_str(hash.finish())
+}
+
+pub fn is_system_leftover(name: str) -> bool { name == ".DS_Store" || name.starts_with("._") }
+
+priv fn add_folder(mut hash: std.crypto.Sha256, folder: str, prefix: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let entries: Vec<std.sys.DirEntry> = [entry.clone() for entry in server.files.entries_of(folder)? if entry.name != MARKER && !is_system_leftover(entry.name)]
+    entries.sort_by_key({ entry => server.text.code_units(entry.name) })
+    for entry in entries {
+        let name = "$prefix${entry.name}"
+        let path = server.files.join(folder, entry.name)
+        match entry.kind {
+            .Dir => {
+                hash.update(std.bytes.of_str("dir:$name\n"))
+                add_folder(mut hash, path, "$name/")?
+            },
+            .Symlink => hash.update(std.bytes.of_str("link:$name:${said_target(path)?}\n")),
+            .File => {
+                let bytes = server.files.bytes_of(path)?
+                hash.update(std.bytes.of_str("file:$name:${bytes.len()}\n"))
+                hash.update(bytes.view_of())
+            },
+            .Other => {},
+        }
+    }
+}
+
+priv fn said_target(path: str) -> str needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    match try std.sys.Fs.read_link(path) {
+        .Ok(said) => said.clone(),
+        .Err(error) => fail server.thrown.Thrown.at(error.kind, "readlink", path),
+    }
+}

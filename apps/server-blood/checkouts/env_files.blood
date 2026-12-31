@@ -1,0 +1,93 @@
+namespace server.checkouts
+
+pub struct EnvFile { pub path: str, pub size: u64 }
+
+pub struct EnvFileContent { pub path: str, pub contents: str }
+
+pub struct SetupSource { pub path_in_home: Option<str>, pub env_files: Vec<EnvFile>, pub needs_first_commit: bool }
+
+priv const MOST_ENV_BYTES: u64 = 1048576
+priv const MOST_ENV_FILES: u64 = 200
+priv const PRIVATE_MODE: u32 = 384
+
+pub fn setup_source(git: server.git.Git, home: str, at: server.git.Place) -> SetupSource needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let env_files = env_files_in(git, at)?
+    SetupSource { path_in_home: path_in_home(home, at.folder), env_files, needs_first_commit: needs_first_commit(git, at)? }
+}
+
+pub fn env_files_in(git: server.git.Git, at: server.git.Place) -> Vec<EnvFile> needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let listed = git.ask("list-env-files", ["ls-files", "--others", "--directory", "--no-empty-directory", "-z"], at) ?? ""
+    let paths: Vec<str> = [path.clone() for path in listed.split("\0") if is_env_file(path)]
+    server.text.sort_by_name(mut paths, .Full, { path => path.clone() })
+
+    let files: Vec<EnvFile> = []
+    paths.truncate(MOST_ENV_FILES)
+    for path in paths {
+        let info = server.files.item_info(server.files.join(at.folder, path))?
+        if info.kind == .File && info.len <= MOST_ENV_BYTES { files.push(EnvFile { path: path.clone(), size: info.len }) }
+    }
+    files
+}
+
+pub fn read_env_files(git: server.git.Git, paths: Vec<str>, at: server.git.Place) -> Vec<EnvFileContent> needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let available: Vec<str> = [file.path.clone() for file in env_files_in(git, at)?]
+    if paths.find({ path => !available.contains(path) }) is .Some(unknown) { fail env_file_error("Not an env file in this project: $unknown") }
+
+    let files: Vec<EnvFileContent> = []
+    for path in paths { files.push(EnvFileContent { path: path.clone(), contents: server.files.text_of(server.files.join(at.folder, path))? }) }
+    files
+}
+
+pub fn write_env_files(root: str, files: Vec<EnvFileContent>) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let real_root = server.files.canonical(root)?
+    for file in files {
+        if !is_safe_relative(file.path) { fail escaping(file.path) }
+        let target = server.files.join(real_root, file.path)
+        let folder = server.files.folder_of(target)
+        server.files.create_folders(folder)?
+        if !is_inside(server.files.canonical(folder)?, real_root) { fail escaping(file.path) }
+        if !server.files.exists(target) { create_private(target, file.contents)? }
+    }
+}
+
+pub fn is_safe_relative(path: str) -> bool {
+    if path == "." || path == "./" { return true }
+    if path == "" || path.contains("\\") || has_drive(path) { return false }
+    let whole = path.strip_suffix("/") ?? path.clone()
+    for part in whole.split("/") { if part == "" || part == "." || part == ".." { return false } }
+    true
+}
+
+priv fn has_drive(path: str) -> bool {
+    let bytes = std.bytes.of_str(path)
+    bytes.len() > 1 && bytes[1] == ':' && ((bytes[0] >= 'a' && bytes[0] <= 'z') || (bytes[0] >= 'A' && bytes[0] <= 'Z'))
+}
+
+pub fn is_env_file(path: str) -> bool {
+    if path == "" || path.ends_with("/") || !is_safe_relative(path) { return false }
+    let name = server.files.name_of(path)
+    if name == ".envrc" { return true }
+    for family in [".env", ".dev.vars"] {
+        if name == family { return true }
+        if name.starts_with("$family.") && name.len() > family.len() + 1 && !name.contains("\n") { return true }
+    }
+    false
+}
+
+priv fn path_in_home(home: str, folder: str) -> Option<str> {
+    let base = if home == "/" { home.clone() } else { "$home/" }
+    let .Ok(path) = try std.path.normalize(folder).strip_prefix(base) else { return .None }
+    if is_safe_relative(path) { .Some(path.clone()) } else { .None }
+}
+
+priv fn is_inside(path: str, folder: str) -> bool { "$path/".starts_with("$folder/") }
+
+priv fn create_private(path: str, contents: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let fd = server.files.create_file(path, PRIVATE_MODE)?
+    defer std.sys.Fs.close_quiet(move fd)
+    server.files.write_all(fd, std.bytes.of_str(contents).view_of())?
+}
+
+priv fn escaping(path: str) -> server.thrown.Thrown { env_file_error("Env file escapes the project folder: $path") }
+
+priv fn env_file_error(message: str) -> server.thrown.Thrown { named_error("EnvFileError", message, .None) }

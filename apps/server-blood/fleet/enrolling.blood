@@ -1,0 +1,143 @@
+namespace server.fleet
+
+priv const INSTALLER: str = "https://www.codevisor.dev/install.sh"
+priv const INSTALL_NS: u64 = 600000000000
+priv const DESKTOP_NS: u64 = 900000000000
+priv const APPEAR_NS: u64 = 60000000000
+priv const LOOK_MS: i64 = 1000
+priv const TAIL_LINES: u64 = 30
+priv const LONGEST_NAME: u64 = 120
+priv const LONGEST_DESTINATION: u64 = 255
+priv const ITSELF: str = "That's this machine. Run `codevisor auth logout` on it to remove it from the account."
+
+priv struct Installation { exit: Option<i32>, output: str }
+
+pub fn machine_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    if request.path != "/v1/machines" && !request.path.starts_with("/v1/machines/") { return .None }
+    if !app.settings.joins_cloud { fail server.http.refused(501, "Machines unavailable") }
+    if request.is("GET", "/v1/machines") { return .Some(server.http.ok(server.values.object().with("machines", server.values.list(listed_machines(app))))) }
+    if request.is("POST", "/v1/machines/invite") {
+        let invite = invited(app)?
+        return .Some(server.http.created(server.values.object().with_text("code", invite.code).with_text("expiresAt", invite.expires_at)).with_header("Cache-Control", "no-store"))
+    }
+    if request.is("POST", "/v1/machines/add") { return .Some(server.http.created(added(app, connection.shaped("AddMachineRequest")?, { => connection.is_gone() || app.is_closing() })?)) }
+    if request.id_at("DELETE", "/v1/machines/:machine")? is .Some(machine) { return .Some(server.http.ok(server.values.object().with("machines", server.values.list(removed(app, machine)?)))) }
+    .None
+}
+
+priv fn invited(app: server.app.App) -> server.cloud.Granted needs { server.app.AppHost } fails { server.http.Refused } {
+    if app.cloud.member() is .None { fail server.http.refused(409, "Creating a machine invite failed: This machine is not connected to a Codevisor Cloud account") }
+    server.cloud.create_invite(app.settings.data, .None) catch { failure => fail server.http.refused(502, if failure.status > 0 { failure.message } else { "Creating a machine invite failed: ${failure.message}" }) }
+}
+
+priv fn removed(app: server.app.App, machine: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    let peer = match find(app, machine) {
+        .Here => fail server.http.bad_request(ITSELF),
+        .Nowhere => fail server.http.not_found("No machine \"$machine\" on this account"),
+        .There { peer } => peer.clone(),
+    }
+    server.cloud.remove_peer(app.settings.data, peer.presence.said("deviceId")) catch { failure => fail removal_refused(failure, machine, peer.name) }
+    [summary.clone() for summary in listed_machines(app) if summary.said("id") != peer.id]
+}
+
+priv fn removal_refused(failure: server.cloud.ApiFailure, machine: str, name: str) -> server.http.Refused {
+    if failure.status == 404 { return server.http.not_found("No machine \"$machine\" on this account") }
+    server.http.refused(502, if failure.status > 0 { failure.message } else { "Removing $name failed: ${failure.message}" })
+}
+
+priv fn added(app: server.app.App, wanted: server.values.Value, is_gone: () -> bool) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let destination = std.text.trim(wanted.said("ssh"))
+    let name = checked_name(wanted, destination)?
+    let invite = invited(app)?
+    let before = [presence.said("deviceId") for presence in app.cloud.machines() ?? []]
+    let wants_desktop = wanted.is_on("desktop")
+    let run = install(app, ssh_words(destination, wanted.number_of("sshPort")), install_script(app, invite.code, name, wants_desktop), INSTALL_NS + (if wants_desktop { DESKTOP_NS } else { 0 }), is_gone)?
+    if wants_desktop && run.exit != .Some(0) && run.output.contains("Setting up a desktop") {
+        if joined(app, before, is_gone) is .Some(presence) { return shown(app, presence, .Some("not-set-up")) }
+    }
+    let output = checked_output(run, destination, invite.code)?
+    let presence = joined(app, before, is_gone) ?? fail server.http.refused(504, "Codevisor was installed on $destination, but it didn't appear on the account. Its output:\n$output")
+    let is_ready = run.output.contains("The desktop is ready") || run.output.contains("The desktop is already running")
+    let desktop: Option<str> = if !wants_desktop { .None } else if is_ready { .Some("ready") } else { .Some("not-set-up") }
+    shown(app, presence, desktop)
+}
+
+priv fn checked_name(wanted: server.values.Value, destination: str) -> Option<str> fails { server.http.Refused } {
+    if destination == "" || destination.len > LONGEST_DESTINATION || destination.starts_with("-") || server.text.matches(destination, "\\s") { fail server.http.bad_request("ssh must be a destination like root@203.0.113.7 or a Host alias") }
+    if wanted.number_of("sshPort") is .Some(port) { if port.trunc() != port || port < 1.0 || port > 65535.0 { fail server.http.bad_request("sshPort must be a port number") } }
+    let .Some(raw) = wanted.owned("name") else { return .None }
+    let name = std.text.trim(raw)
+    if name == "" || server.text.unit_length(name) > LONGEST_NAME { fail server.http.bad_request("name must contain 1 to 120 characters") }
+    .Some(name)
+}
+
+priv fn quoted(value: str) -> str { "'${std.text.replace(value, "'", "'\\''")}'" }
+
+priv fn install_script(app: server.app.App, code: str, name: Option<str>, wants_desktop: bool) -> str needs { std.sys.ProcSys } {
+    let lines: Vec<str> = ["set -eu", "CODEVISOR_INVITE=${quoted(code)}", "CODEVISOR_NO_SETUP=1", "export CODEVISOR_INVITE CODEVISOR_NO_SETUP"]
+    if name is .Some(chosen) {
+        lines.push("CODEVISOR_MACHINE_NAME=${quoted(chosen)}")
+        lines.push("export CODEVISOR_MACHINE_NAME")
+    }
+    if wants_desktop { lines.push("CODEVISOR_DESKTOP=1\nexport CODEVISOR_DESKTOP") }
+    lines.push("url=${quoted(server.environment.Environment.inherited().get("CODEVISOR_INSTALL_URL") ?? INSTALLER)}")
+    lines.push("command -v curl >/dev/null 2>&1 || { echo \"codevisor: this host needs curl\" >&2; exit 1; }")
+    lines.push("curl -fsSL \"$$url\" | sh\n")
+    std.text.join(lines, "\n")
+}
+
+priv fn ssh_words(destination: str, port: Option<f64>) -> Vec<str> {
+    let words: Vec<str> = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "StrictHostKeyChecking=accept-new", "-o", "ServerAliveInterval=15"]
+    if port is .Some(number) { words.append_cloned(["-p", "${number.to_u64()}"]) }
+    words.append_cloned(["--", destination.clone(), "sh -s"])
+    words
+}
+
+priv fn checked_output(run: Installation, destination: str, code: str) -> str fails { server.http.Refused } {
+    let output = tail_of(run.output, code)
+    if run.exit != .Some(0) { fail server.http.refused(502, "Setting up $destination ${failure_reason(run.exit)}:\n$output") }
+    if std.text.lower(run.output).contains("already connected to") { fail server.http.refused(409, "$destination is already connected to a Codevisor account. Check machines.list(), or run `codevisor auth logout` on it first to move it here.") }
+    output
+}
+
+priv fn failure_reason(exit: Option<i32>) -> str {
+    let .Some(code) = exit else { return "timed out or was cancelled" }
+    if code == 255 { return "could not connect over SSH (check the destination, your SSH key, and the host's firewall)" }
+    "failed (exit $code)"
+}
+
+priv fn tail_of(output: str, secret: str) -> str {
+    let lines = std.text.split(std.text.trim_end(std.text.replace(output, secret, "[invite]")), "\n")
+    let from = lines.len().saturating_sub(TAIL_LINES)
+    std.text.join(lines[from..].to_vec(), "\n")
+}
+
+priv fn joined(app: server.app.App, before: Vec<str>, is_gone: () -> bool) -> Option<server.values.Value> needs { server.app.AppHost } {
+    let own = app.cloud.device() ?? ""
+    let until = std.sys.Clock.now() + APPEAR_NS
+    let found: Option<server.values.Value> = .None
+    while !is_gone() {
+        found = .None
+        for presence in app.cloud.machines() ?? [] {
+            if !before.contains(presence.said("deviceId")) && presence.record("addedBy").is_text("deviceId", own) { found = .Some(presence.clone()) }
+        }
+        let is_online = found is .Some(presence) && presence.is_on("online")
+        if is_online || std.sys.Clock.now() >= until { return found }
+        std.sys.Clock.sleep(std.time.millis(LOOK_MS))
+    }
+    found
+}
+
+priv fn shown(app: server.app.App, presence: server.values.Value, desktop: Option<str>) -> server.values.Value {
+    let id = presence.owned("serverId") ?? "cloud:${presence.said("deviceId")}"
+    let peer = peer_with(app, id) ?? Peer { id, name: presence.said("name"), presence: presence.clone() }
+    server.values.object().with("machine", peer.summary()).with_some_text("desktop", desktop)
+}
+
+priv fn install(app: server.app.App, words: Vec<str>, script: str, patience_ns: u64, is_gone: () -> bool) -> Installation needs { server.app.AppHost } fails { server.http.Refused } {
+    let launch = server.processes.Launch { program: "ssh", args: words.clone(), env: .Some(app.environments.of_shell()), input: .Pipe, timeout_ns: patience_ns }
+    let heard = launch.exchange_unless(std.bytes.of_str(script), is_gone) catch { thrown => fail server.http.refused(501, "Couldn't run ssh on this machine: ${thrown.message}") }
+    let .Some(answer) = heard else { return Installation { exit: .None, output: "" } }
+    let exit: Option<i32> = if answer.status is .Code(code) { .Some(code.to_i32()) } else { .None }
+    Installation { exit, output: "${std.text.from_utf8_lossy(answer.stdout.view_of())}${answer.stderr}" }
+}

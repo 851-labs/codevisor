@@ -1,0 +1,53 @@
+namespace server.plugins.apps
+
+pub enum Scope { View { id: str }, Pane { plugin: str, type: str } }
+
+pub struct Issued { pub token: str, pub expires_at: str }
+
+const LAUNCH_LIFETIME_MS: f64 = 600000.0
+const SESSION_LIFETIME_MS: f64 = 43200000.0
+priv const KEY: str = "signing"
+priv const KEY_BYTES: u64 = 32
+
+pub fn verified(app: server.app.App, token: str) -> Option<Scope> needs { std.sys.Clock } {
+    let parts = std.text.split(token, ".")
+    if parts.len() != 2 { return .None }
+    let key = app.app_keys.get(KEY) ?? return .None
+    if !std.crypto.ct_eq(std.bytes.of_str(parts[1]), std.bytes.of_str(signature(key, parts[0]))) { return .None }
+    let claims = server.values.parse_json(std.enc.base64_decode_vec_with(std.bytes.of_str(parts[0]), .UrlNoPad, .Lenient) ?? []) ?? return .None
+    if (claims.number_of("expiresAt") ?? 0.0) <= server.text.now_ms() { return .None }
+    scope_in(claims.record("scope"))
+}
+
+fn issue(app: server.app.App, scope: Scope, lifetime_ms: f64) -> Issued needs { std.sys.Clock, std.sys.Random } fails { server.http.Refused } {
+    let expires_at = server.text.now_ms() + lifetime_ms
+    let claims = server.values.object().with("scope", scope.shown()).with_real("expiresAt", expires_at)
+    let payload = std.enc.base64_str(std.bytes.of_str(claims.to_json()), .UrlNoPad)
+    Issued { token: "$payload.${signature(key_of(app)?, payload)}", expires_at: server.text.moment_text(expires_at) }
+}
+
+pub fn Scope.is_view(scope: Scope, wanted: str) -> bool { if scope is .View { id } { id == wanted } else { false } }
+
+priv fn Scope.shown(scope: Scope) -> server.values.Value {
+    match scope {
+        .View { id } => server.values.object().with_text("kind", "view").with_text("viewId", id),
+        .Pane { plugin, type } => server.values.object().with_text("kind", "pane").with_text("serverId", plugin).with_text("paneType", type),
+    }
+}
+
+priv fn scope_in(shown: server.values.Value) -> Option<Scope> {
+    if shown.is_text("kind", "view") { return .Some(.View { id: shown.said("viewId") }) }
+    if shown.is_text("kind", "pane") { return .Some(.Pane { plugin: shown.said("serverId"), type: shown.said("paneType") }) }
+    .None
+}
+
+priv fn key_of(app: server.app.App) -> server.values.Value needs { std.sys.Random } fails { server.http.Refused } {
+    if app.app_keys.get(KEY) is .Some(known) { return known }
+    let bytes = std.sys.Random.bytes(KEY_BYTES) catch { _ => fail server.http.refused(500, "This machine couldn't make a key for plugin apps") }
+    let _ = app.app_keys.claim(KEY, server.values.text(std.enc.hex_str(bytes)))
+    app.app_keys.get(KEY) ?? fail server.http.refused(500, "This machine couldn't make a key for plugin apps")
+}
+
+priv fn signature(key: server.values.Value, payload: str) -> str {
+    std.enc.base64_str(server.crypto.keyed_hash(std.bytes.of_str(key.as_text() ?? ""), std.bytes.of_str(payload)), .UrlNoPad)
+}

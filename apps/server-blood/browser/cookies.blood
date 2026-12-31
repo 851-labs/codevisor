@@ -1,0 +1,168 @@
+namespace server.browser
+
+struct Mirror {
+    revisions: std.Map<str, f64> = std.Map.new<str, f64>(),
+    rejected: std.Map<str, f64> = std.Map.new<str, f64>(),
+    baseline: Option<Cookies> = .None,
+}
+
+struct Cookies { all: std.Map<str, server.values.Value> = std.Map.new<str, server.values.Value>() }
+
+priv linear struct Minder { app: server.app.App, browser: server.tabs.Browser }
+
+priv const EVERY_NS: u64 = 2000000000
+priv const LOOK_NS: u64 = 250000000
+priv const EXPIRED: f64 = 1.0
+priv const SITE_RULES: [str; 4] = ["unspecified", "none", "lax", "strict"]
+
+fn share_cookies(app: server.app.App, browser: server.tabs.Browser) needs { server.app.AppHost } {
+    synchronize_cookies(app, browser)
+    let minder = Minder { app: app.share(), browser: browser.share() }
+    app.crew.keep(std.sys.Thread.spawn<Minder, ()>(move minder, std.sys.Thread.Options {}, |move minder| {
+        minder.run()
+        Minder.end(move minder)
+    }), { move refused => Minder.end(move refused) })
+}
+
+fn synchronize_cookies(app: server.app.App, browser: server.tabs.Browser) needs { server.app.AppHost } {
+    if browser.is_closed() || browser.kind == .Extension { return }
+    if browser.kind == .Builtin {
+        let _: Option<server.values.Value> = try browser.send("Codevisor.synchronizeCookies", server.values.object(), .None)
+        return
+    }
+    app.in_lane("cookies:${browser.id}", { =>
+        let mirror = app.browsers.take_mirror(browser.id)
+        let is_first = mirror.baseline is .None
+        let first = try mirror.exchange(app, browser)
+        if first is .Ok(_) && is_first { let _: Option<()> = try mirror.exchange(app, browser) }
+        app.browsers.keep_mirror(browser.id, mirror)
+    })
+}
+
+priv fn Minder.run(minder: Minder) needs { server.app.AppHost } {
+    let due = std.sys.Clock.now() + EVERY_NS
+    while !minder.browser.is_closed() && !minder.app.is_closing() {
+        std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
+        if std.sys.Clock.now() < due { continue }
+        synchronize_cookies(minder.app, minder.browser)
+        due = std.sys.Clock.now() + EVERY_NS
+    }
+}
+
+priv fn Minder.end(move minder: Minder) needs { server.app.Parting } {
+    let Minder { app, browser } = move minder
+    let _ = app.browsers.take_mirror(browser.id)
+    server.tabs.Browser.release(move browser)
+    server.app.App.release(move app)
+}
+
+priv fn Mirror.exchange(mut mirror: Mirror, app: server.app.App, browser: server.tabs.Browser) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let before = read_cookies(browser)?
+    let known = mirror.baseline.clone()
+    let changes = if known is .Some(baseline) { changes_since(before, baseline, mirror.revisions) } else { [] }
+    let snapshot = app.with_store({ mut store => server.settings.exchange_cookies(mut store.db, changes)? }) catch { failure => fail plain(failure.message) }
+    let next = if known is .Some(_) { before.clone() } else { Cookies {} }
+    mirror.reconcile(browser, before, mut next, snapshot)?
+    mirror.baseline = .Some(next)
+}
+
+priv fn Mirror.reconcile(mut mirror: Mirror, browser: server.tabs.Browser, before: Cookies, mut next: Cookies, snapshot: server.values.Value) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let now = read_cookies(browser)?
+    let imported: Vec<str> = []
+    for entry in snapshot.items_of("entries") {
+        let key = entry.said("key")
+        let _ = mirror.revisions.insert(key.clone(), entry.number_of("revision") ?? 0.0)
+        let wanted = cookie_in(entry)
+        let local = now.at(key)
+        if !is_same(local, before.at(key)) {
+            next.set(key, before.at(key))
+            continue
+        }
+        if !is_same(local, wanted) {
+            if is_written(browser, mut mirror, entry, wanted, local) { imported.push(key.clone()) }
+        }
+        next.set(key, wanted)
+    }
+    if imported.is_empty() { return }
+    let normalized = read_cookies(browser)?
+    for key in imported { next.set(key, normalized.at(key)) }
+}
+
+priv fn is_written(browser: server.tabs.Browser, mut mirror: Mirror, entry: server.values.Value, wanted: Option<server.values.Value>, local: Option<server.values.Value>) -> bool needs { server.app.AppHost } {
+    let key = entry.said("key")
+    let revision = entry.number_of("revision") ?? 0.0
+    let cookie = if wanted is .Some(known) { known.clone() } else if local is .Some(known) { known.clone() } else { return false }
+    if mirror.rejected.lookup(key) == .Some(revision) { return true }
+    let params = server.values.object().with("cookies", server.values.list([written_cookie(cookie, wanted is .None)].to_vec()))
+    if (try browser.send("Storage.setCookies", params, .None)) is .Ok(_) { let _ = mirror.rejected.remove(key) } else { let _ = mirror.rejected.insert(key, revision) }
+    true
+}
+
+priv fn read_cookies(browser: server.tabs.Browser) -> Cookies needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let answer = browser.send("Storage.getCookies", server.values.object(), .None)?
+    let cookies = Cookies {}
+    for raw in answer.items_of("cookies") { if shared_cookie(raw) is .Some(cookie) { cookies.set(server.settings.cookie_key(cookie), .Some(cookie)) } }
+    cookies
+}
+
+priv fn Cookies.at(cookies: Cookies, key: str) -> Option<server.values.Value> { if cookies.all.lookup(key) is .Some(cookie) { .Some(cookie.clone()) } else { .None } }
+
+priv fn Cookies.set(mut cookies: Cookies, key: str, cookie: Option<server.values.Value>) {
+    if cookie is .Some(known) { let _ = cookies.all.insert(key.clone(), known.clone()) } else { let _ = cookies.all.remove(key) }
+}
+
+priv fn cookie_in(entry: server.values.Value) -> Option<server.values.Value> {
+    let cookie = entry.record("cookie")
+    if cookie.has("name") { .Some(cookie) } else { .None }
+}
+
+priv fn is_same(one: Option<server.values.Value>, other: Option<server.values.Value>) -> bool {
+    if one is .Some(cookie) && other is .Some(known) { return cookie.same_as(known) }
+    one is .None && other is .None
+}
+
+priv fn changes_since(now: Cookies, baseline: Cookies, revisions: std.Map<str, f64>) -> Vec<server.values.Value> {
+    let keys: Vec<str> = [key.clone() for key in now.all.keys_view()]
+    for key in baseline.all.keys_view() { if !now.all.contains(key) { keys.push(key.clone()) } }
+    let changes: Vec<server.values.Value> = []
+    for key in keys {
+        if is_same(now.at(key), baseline.at(key)) { continue }
+        let change = server.values.object().with_text("key", key).with_real("expectedRevision", revisions.lookup(key) ?? 0.0)
+        changes.push(change.with("cookie", now.at(key) ?? server.values.null()))
+    }
+    changes
+}
+
+priv fn shared_cookie(raw: server.values.Value) -> Option<server.values.Value> {
+    if is_partitioned(raw) { return .None }
+    let cookie = server.values.object()
+        .with_text("name", raw.owned("name")?)
+        .with_text("value", raw.owned("value")?)
+        .with_text("domain", raw.owned("domain")?)
+        .with_text("path", raw.owned("path") ?? "/")
+        .with_flag("secure", raw.is_on("secure"))
+        .with_flag("httpOnly", raw.is_on("httpOnly"))
+        .with_text("sameSite", site_rule(raw.said("sameSite")))
+    let expires = raw.number_of("expires") ?? 0.0
+    .Some(if expires > 0.0 { cookie.with_real("expires", expires) } else { cookie })
+}
+
+priv fn is_partitioned(raw: server.values.Value) -> bool {
+    let key = raw.get("partitionKey") ?? server.values.missing()
+    raw.is_on("partitionKeyOpaque") || !(key.is_missing() || key.is_null() || key.as_text() == .Some(""))
+}
+
+priv fn site_rule(said: str) -> str {
+    let known = std.text.ascii_lower_str(said)
+    if SITE_RULES.to_vec().contains(known) { known } else { "unspecified" }
+}
+
+priv fn written_cookie(cookie: server.values.Value, is_deleted: bool) -> server.values.Value {
+    let domain = cookie.said("domain")
+    let shown = cookie.clone().without("sameSite").without("domain")
+    if domain.starts_with(".") { shown.put("domain", server.values.text(domain)) } else { shown.put("url", server.values.text("${if cookie.is_on("secure") { "https" } else { "http" }}://$domain${cookie.said("path")}")) }
+    let rule = cookie.said("sameSite")
+    if rule != "unspecified" { shown.put("sameSite", server.values.text(server.text.capitalized(rule))) }
+    if is_deleted { shown.put("expires", server.values.real(EXPIRED)) }
+    shown
+}

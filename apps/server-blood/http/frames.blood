@@ -1,0 +1,150 @@
+namespace server.http
+
+pub enum Message { Text { text: str }, Binary { bytes: Vec<u8> } }
+
+enum Heard { More, Message { message: Message }, Ping { bytes: Vec<u8> }, Pong, Closed { code: u16 }, Broken { code: u16 } }
+
+struct FrameHead { kind: u8, is_last: bool, start: u64, length: u64, mask: [u8; 4] }
+
+pub struct Hearing { priv pieces: Vec<u8>, priv kind: u8, priv most: u64, priv speech: Speech }
+
+const CONTINUATION: u8 = 0
+const TEXT: u8 = 1
+const BINARY: u8 = 2
+const CLOSE: u8 = 8
+const PING: u8 = 9
+const PONG: u8 = 10
+priv const FINISHED_BIT: u8 = 128
+priv const RESERVED_BITS: u8 = 112
+priv const KIND_BITS: u8 = 15
+priv const MASKED_BIT: u8 = 128
+priv const LENGTH_BITS: u8 = 127
+priv const SHORT_LENGTH: u64 = 126
+priv const LONG_LENGTH: u64 = 127
+priv const MOST_CONTROL_BYTES: u64 = 125
+const PROTOCOL_ERROR: u16 = 1002
+priv const NOT_TEXT: u16 = 1007
+const TOO_BIG: u16 = 1009
+priv const LONGEST_HEAD: u64 = 14
+const NO_STATUS: u16 = 1005
+
+pub fn Hearing.new(most: u64, speech: Speech) -> Hearing { Hearing { pieces: [], kind: CONTINUATION, most, speech } }
+
+fn Hearing.hear(mut hearing: Hearing, mut rx: std.bytes.Bytes) -> Heard {
+    let head = match hearing.next_head(rx.view_of()) {
+        .Ok(.Some(head)) => head,
+        .Ok(.None) => return .More,
+        .Err(code) => return .Broken(code),
+    }
+    if rx.len() - head.start < head.length { return .More }
+    let payload = unmasked(rx.view_range(head.start, head.start + head.length), head.mask)
+    rx.consume(head.start + head.length)
+    hearing.take_frame(head, payload)
+}
+
+priv fn Hearing.next_head(hearing: Hearing, bytes: [u8]) -> Result<Option<FrameHead>, u16> {
+    if hearing.speech == .Plain { return plain_head(bytes, hearing.most) }
+    let reader = std.bytes.Reader.new(bytes)
+    let .Some(first) = reader.u8() else { return .Ok(.None) }
+    let .Some(second) = reader.u8() else { return .Ok(.None) }
+    let is_masked = second & MASKED_BIT != 0
+    if first & RESERVED_BITS != 0 || is_masked != (hearing.speech == .Answering) { return .Err(PROTOCOL_ERROR) }
+
+    let length = (second & LENGTH_BITS).to_u64()
+    if length == SHORT_LENGTH {
+        let .Some(known) = reader.u16_be() else { return .Ok(.None) }
+        length = known.to_u64()
+    } else if length == LONG_LENGTH {
+        let .Some(known) = reader.u64_be() else { return .Ok(.None) }
+        length = known
+    }
+    let kind = first & KIND_BITS
+    let is_last = first & FINISHED_BIT != 0
+    if kind >= CLOSE && (length > MOST_CONTROL_BYTES || !is_last) { return .Err(PROTOCOL_ERROR) }
+    if length > hearing.most || hearing.pieces.len() + length > hearing.most { return .Err(TOO_BIG) }
+
+    let mask: [u8; 4] = [0; 4]
+    if is_masked {
+        for at in 0..4 {
+            let .Some(byte) = reader.u8() else { return .Ok(.None) }
+            mask[at] = byte
+        }
+    }
+    .Ok(.Some(FrameHead { kind, is_last, start: reader.pos(), length, mask }))
+}
+
+priv fn Hearing.take_frame(mut hearing: Hearing, head: FrameHead, payload: Vec<u8>) -> Heard {
+    if head.kind == PING { return .Ping(payload.clone()) }
+    if head.kind == PONG { return .Pong }
+    if head.kind == CLOSE { return .Closed(close_code(payload)) }
+    if head.kind > BINARY { return .Broken(PROTOCOL_ERROR) }
+    if (head.kind == CONTINUATION) == (hearing.kind == CONTINUATION) { return .Broken(PROTOCOL_ERROR) }
+
+    if head.kind != CONTINUATION { hearing.kind = head.kind }
+    hearing.pieces.append_cloned(payload)
+    if !head.is_last { return .More }
+
+    let kind = hearing.kind
+    let whole = std.mem.replace(mut hearing.pieces, [])
+    hearing.kind = CONTINUATION
+    if kind == BINARY { return .Message(.Binary(whole)) }
+    match try std.bytes.to_str(whole.view_of()) {
+        .Ok(text) => .Message(.Text(text)),
+        .Err(_) => .Broken(NOT_TEXT),
+    }
+}
+
+fn frame(kind: u8, payload: [u8]) -> std.bytes.Bytes { frame_for(.Answering, kind, payload, 0) }
+
+fn close_frame(code: u16, reason: str) -> std.bytes.Bytes { frame(CLOSE, ending(code, reason).view_of()) }
+
+fn ending(code: u16, reason: str) -> std.bytes.Bytes {
+    let payload = std.bytes.Bytes.new()
+    if code != NO_STATUS {
+        payload.push_u16_be(code)
+        payload.push_str(reason)
+    }
+    payload
+}
+
+fn frame_for(speech: Speech, kind: u8, payload: [u8], mask: u32) -> std.bytes.Bytes {
+    if speech == .Plain { return plain_frame(kind, payload) }
+    let is_masked = speech == .Asking
+    let framed = std.bytes.Bytes.with_capacity(payload.len + LONGEST_HEAD)
+    framed.push_byte(FINISHED_BIT | kind)
+    push_length(mut framed, payload.len, if is_masked { MASKED_BIT } else { 0 })
+    if is_masked {
+        framed.push_u32_be(mask)
+        framed.push_bytes(unmasked(payload, bytes_of(mask)))
+    } else {
+        framed.push_bytes(payload)
+    }
+    framed
+}
+
+priv fn push_length(mut framed: std.bytes.Bytes, length: u64, masking: u8) {
+    if length < SHORT_LENGTH {
+        framed.push_byte(masking | length.to_u8())
+    } else if length < 65536 {
+        framed.push_byte(masking | SHORT_LENGTH.to_u8())
+        framed.push_u16_be(length.to_u16())
+    } else {
+        framed.push_byte(masking | LONG_LENGTH.to_u8())
+        framed.push_u64_be(length)
+    }
+}
+
+priv fn bytes_of(mask: u32) -> [u8; 4] {
+    [(mask >> 24).to_u8(), ((mask >> 16) & 255).to_u8(), ((mask >> 8) & 255).to_u8(), (mask & 255).to_u8()]
+}
+
+priv fn close_code(payload: Vec<u8>) -> u16 {
+    if payload.len() < 2 { return NO_STATUS }
+    payload[0].to_u16() * 256 + payload[1].to_u16()
+}
+
+priv fn unmasked(payload: [u8], mask: [u8; 4]) -> Vec<u8> {
+    let plain = payload.to_vec()
+    for at in 0..plain.len() { plain[at] = plain[at] ^ mask[at % 4] }
+    plain
+}

@@ -1,0 +1,175 @@
+namespace server.tabs
+
+struct Access {
+    session: str,
+    sign_ins: Vec<SiteSignIn>,
+    trusted_hosts: Vec<str>,
+    answered: Vec<str>,
+    visiting: Option<str>,
+    is_intercepting: bool,
+    has_refused_sign_in: bool,
+    refused_certificate: Option<str>,
+}
+
+priv struct SiteSignIn { origin: str, username: str, password: str }
+
+pub struct Visit { priv is_watched: bool }
+
+priv const BAD_SIGN_IN: str = "net::ERR_INVALID_AUTH_CREDENTIALS"
+
+pub fn Browser.begin_visit(browser: Browser, page: Page, address: str, args: server.values.Value) -> Visit needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let sign_in = sign_in_given(args)?
+    let is_trusting = args.is_on("ignoreCertificateErrors")
+    let .Some(origin) = web_origin(address) else {
+        if sign_in is .Some(_) || is_trusting { fail server.thrown.Thrown.plain("httpCredentials and ignoreCertificateErrors need a full http(s) URL") }
+        return Visit { is_watched: false }
+    }
+    browser.look({ mut state =>
+        let at = state.access_for(page.session)
+        state.access[at].start(origin, sign_in, is_trusting)
+    })
+    browser.answer_sign_ins(page)?
+    if is_trusting { browser.answer_certificates(page)? }
+    Visit { is_watched: true }
+}
+
+pub fn Browser.visit_failure(browser: Browser, page: Page, visit: Visit, problem: Option<str>) -> Option<server.thrown.Thrown> {
+    if !visit.is_watched { return if problem is .Some(text) { .Some(server.thrown.Thrown.plain(text.clone())) } else { .None } }
+    let reason = browser.look({ mut state =>
+        let at = state.access_for(page.session)
+        state.access[at].reason(problem)
+    }) ?? return .None
+    .Some(server.thrown.Thrown.plain(blocked_message(reason)))
+}
+
+pub fn Browser.end_visit(browser: Browser, page: Page, visit: Visit) needs { std.sys.Clock } {
+    if !visit.is_watched { return }
+    browser.look({ mut state =>
+        let at = state.access_for(page.session)
+        state.access[at].visiting = .None
+    })
+    let _: Option<()> = try browser.answer_sign_ins(page)
+}
+
+fn State.answers_to_site_access(mut state: State, event: server.cdp.Event) -> Vec<Command> {
+    if event.method == "Target.detachedFromTarget" {
+        let gone = event.params.said("sessionId")
+        state.access.retain({ access => access.session != gone })
+    }
+    let session = event.session.clone() ?? return []
+    let at = state.access.find_index({ access => access.session == session }) ?? return []
+    let (method, params) = state.access[at].answer(event) ?? return []
+    [Command { method, params, session: .Some(session) }]
+}
+
+priv fn State.access_for(mut state: State, session: str) -> u64 {
+    if state.access.find_index({ access => access.session == session }) is .Some(at) { return at }
+    state.access.push(Access { session: session.clone(), sign_ins: [], trusted_hosts: [], answered: [], visiting: .None, is_intercepting: false, has_refused_sign_in: false, refused_certificate: .None })
+    state.access.len() - 1
+}
+
+priv fn Access.start(mut access: Access, origin: str, sign_in: Option<(str, str)>, is_trusting: bool) {
+    access.has_refused_sign_in = false
+    access.refused_certificate = .None
+    access.visiting = .Some(origin.clone())
+    if sign_in is .Some((username, password)) {
+        access.sign_ins.retain({ known => known.origin != origin })
+        access.sign_ins.push(SiteSignIn { origin: origin.clone(), username: username.clone(), password: password.clone() })
+    }
+    if is_trusting { access.trusted_hosts.push(host_of(origin)) }
+}
+
+priv fn Access.reason(access: Access, problem: Option<str>) -> Option<str> {
+    if access.has_refused_sign_in { return .Some(BAD_SIGN_IN.clone()) }
+    let .Some(text) = problem else { return .None }
+    if access.refused_certificate is .Some(certificate) { .Some("net::$certificate") } else { .Some(text.clone()) }
+}
+
+priv fn Access.answer(mut access: Access, event: server.cdp.Event) -> Option<(str, server.values.Value)> {
+    let request = server.values.object().with_copy("requestId", event.params)
+    match event.method {
+        "Fetch.requestPaused" => .Some(("Fetch.continueRequest", request)),
+        "Fetch.authRequired" => {
+            let response = access.answer_challenge(event.params)
+            .Some(("Fetch.continueWithAuth", request.with("authChallengeResponse", response)))
+        },
+        "Security.certificateError" => .Some(("Security.handleCertificateError", access.answer_certificate(event.params))),
+        _ => .None,
+    }
+}
+
+priv fn Access.answer_challenge(mut access: Access, params: server.values.Value) -> server.values.Value {
+    let id = params.said("requestId")
+    let challenge = params.record("authChallenge")
+    if challenge.is_text("source", "Proxy") { return server.values.object().with_text("response", "Default") }
+    let origin = challenge.said("origin")
+    let is_repeated = access.answered.contains(id)
+    for known in access.sign_ins {
+        if known.origin != origin || is_repeated { continue }
+        access.answered.push(id)
+        return server.values.object().with_text("response", "ProvideCredentials").with_text("username", known.username).with_text("password", known.password)
+    }
+    access.has_refused_sign_in = true
+    server.values.object().with_text("response", "CancelAuth")
+}
+
+priv fn Access.answer_certificate(mut access: Access, params: server.values.Value) -> server.values.Value {
+    let origin = web_origin(params.said("requestURL"))
+    let is_trusted = origin is .Some(place) && access.trusted_hosts.contains(host_of(place))
+    if !is_trusted { access.refused_certificate = .Some(params.said("errorType")) }
+    server.values.object().with_copy("eventId", params).with_text("action", if is_trusted { "continue" } else { "cancel" })
+}
+
+priv fn host_of(origin: str) -> str {
+    let parts = std.text.split_once(origin, "://") catch { _ => return origin.clone() }
+    "${parts.after}"
+}
+
+priv fn sign_in_given(args: server.values.Value) -> Option<(str, str)> fails { server.thrown.Thrown } {
+    let given = args.part("httpCredentials") ?? return .None
+    if given.is_null() { return .None }
+    let username = given.owned("username") ?? fail server.thrown.Thrown.plain("httpCredentials must be { username, password }")
+    let password = given.owned("password") ?? fail server.thrown.Thrown.plain("httpCredentials must be { username, password }")
+    .Some((username, password))
+}
+
+priv fn blocked_message(problem: str) -> str {
+    if problem == BAD_SIGN_IN {
+        return "This page asks for a username and password (HTTP authentication) and none were accepted ($problem). Get them from the user, then open it with tab.goto(url, { httpCredentials: { username, password } })."
+    }
+    if problem.starts_with("net::ERR_CERT_") {
+        return "The site's certificate isn't trusted ($problem), so the browser stopped. If the user expects that, as with a local or staging server, open it with tab.goto(url, { ignoreCertificateErrors: true }); that trusts this one host in this tab."
+    }
+    problem.clone()
+}
+
+priv fn Browser.answer_sign_ins(browser: Browser, page: Page) needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let (origins, was_intercepting) = browser.look({ mut state =>
+        let at = state.access_for(page.session)
+        state.access[at].watched_origins()
+    })
+    if origins.is_empty() && !was_intercepting { return }
+    if origins.is_empty() {
+        let _ = browser.send_to(page, "Fetch.disable", server.values.object())?
+        return
+    }
+    let patterns = [server.values.object().with_text("urlPattern", "$origin/*").with_text("resourceType", "Document") for origin in origins]
+    let _ = browser.send_to(page, "Fetch.enable", server.values.object().with_flag("handleAuthRequests", true).with("patterns", server.values.list(patterns)))?
+}
+
+priv fn Access.watched_origins(mut access: Access) -> (Vec<str>, bool) {
+    let origins: Vec<str> = [known.origin.clone() for known in access.sign_ins]
+    if access.visiting is .Some(origin) { if !origins.contains(origin) { origins.push(origin.clone()) } }
+    let was_intercepting = access.is_intercepting
+    access.is_intercepting = !origins.is_empty()
+    (origins, was_intercepting)
+}
+
+priv fn Browser.answer_certificates(browser: Browser, page: Page) needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    if (try browser.send_to(page, "Security.enable", server.values.object())) is .Err(_) {
+        let _ = browser.send_to(page, "Page.navigate", server.values.object().with_text("url", BLANK))?
+        browser.wait_until_ready(page)?
+        let _ = browser.send_to(page, "Security.enable", server.values.object())?
+    }
+    let _ = browser.send_to(page, "Security.setOverrideCertificateErrors", server.values.object().with_flag("override", true))?
+}

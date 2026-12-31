@@ -1,0 +1,43 @@
+namespace server.git
+
+pub fn Git.query_bytes(git: Git, operation: str, args: Vec<str>, input: str, at: Place, priority: Priority) -> std.bytes.Bytes needs { GitHost } fails { server.thrown.Thrown } {
+    let launch = git.launch(args, at, priority)?
+    launch.input = .Pipe
+    match try launch.exchange(std.bytes.of_str(input)) {
+        .Ok(exchanged) => {
+            if exchanged.status != .Code(0) { fail git_error(operation, launch.complaint_about(exchanged.stderr)) }
+            exchanged.stdout.clone()
+        },
+        .Err(thrown) => fail git_error(operation, thrown.message),
+    }
+}
+
+pub fn Git.query_together(git: Git, operation: str, commands: Vec<Vec<str>>, at: Place, priority: Priority) -> Vec<str> needs { GitHost } fails { server.thrown.Thrown } {
+    let launches: Vec<server.processes.Launch> = []
+    for args in commands { launches.push(git.launch(args, at, priority)?) }
+
+    let children = Vec.new_linear<std.sys.IoChild>()
+    let refused: Option<server.thrown.Thrown> = .None
+    for launch in launches {
+        match try launch.start() {
+            .Ok(child) => children.push_linear(move child),
+            .Err(thrown) => { refused = .Some(thrown.clone()) },
+        }
+    }
+
+    let results: Vec<Result<std.sys.Output, server.thrown.Thrown>> = []
+    std.Vec.drain_with(move children, { move child => results.push(try server.processes.finished(move child)) })
+    if refused is .Some(thrown) { fail git_error(operation, thrown.message) }
+
+    let answers: Vec<str> = []
+    for at in 0..results.len() {
+        match results[at] {
+            .Ok(output) => {
+                if output.status != .Code(0) { fail git_error(operation, launches[at].complaint(output)) }
+                answers.push(output.stdout.clone())
+            },
+            .Err(thrown) => fail git_error(operation, thrown.message),
+        }
+    }
+    answers
+}

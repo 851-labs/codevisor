@@ -1,0 +1,31 @@
+namespace server.prompts
+
+struct Turn { chat: str, token: str }
+
+fn begin_turn(app: server.app.App, session: server.values.Value) -> Turn needs { server.app.AppHost } {
+    let turn = Turn { chat: session.said("id"), token: server.db.new_id() }
+    app.prompt_turns.put(turn.chat, server.values.object().with_text("token", turn.token).with_copy("harnessId", session))
+    turn
+}
+
+fn Turn.is_released(turn: Turn, app: server.app.App) -> bool { !(app.prompt_turns.get(turn.chat) ?? server.values.object()).is_text("token", turn.token) }
+
+fn Turn.release(turn: Turn, app: server.app.App) { if !turn.is_released(app) { app.prompt_turns.drop(turn.chat) } }
+
+fn Turn.runs(turn: Turn, app: server.app.App, item: str) {
+    if app.prompt_turns.get(turn.chat) is .Some(note) { app.prompt_turns.put(turn.chat, note.with_text("queueItemId", item)) }
+}
+
+pub fn release_turn(app: server.app.App, chat: str, item: str) { if (app.prompt_turns.get(chat) ?? server.values.object()).is_text("queueItemId", item) { app.prompt_turns.drop(chat) } }
+
+pub fn drop_turn(app: server.app.App, chat: str) { app.prompt_turns.drop(chat) }
+
+pub fn note_turn_start(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
+    let .Some(folder) = server.sessions.summary_of(app, chat)?.owned("cwd") else { return }
+    let until = std.sys.Clock.now() + SNAPSHOT_PATIENCE_NS
+    let env = server.projects.git_environment(app)?
+    let options = server.values.object().with("env", env).with("signal", server.link.signal_mark())
+    let _ = app.runner.checkouts_heard("recordTurnStartSnapshot", [server.values.text(folder), options], { => std.sys.Clock.now() >= until }, { _, _ => })?
+}
+
+priv const SNAPSHOT_PATIENCE_NS: u64 = 2000000000

@@ -1,0 +1,84 @@
+namespace server.syncing
+
+pub struct Ledger {
+    pub applied: Map<str, str>,
+    pub shared_writes: Vec<server.values.Value> = [],
+    pub applied_writes: Vec<server.values.Value> = [],
+    priv device: str,
+    priv latest: Vec<server.values.Value>,
+}
+
+pub fn open_ledger(device: str, shared: Vec<server.values.Value>, applied: Vec<server.values.Value>, others: Vec<server.values.Value>) -> Ledger {
+    let latest = shared.clone()
+    latest.append_cloned(applied)
+    latest.append_cloned(others)
+    Ledger { applied: applied_values(applied), device: device.clone(), latest }
+}
+
+pub fn Ledger.entry(mut ledger: Ledger, key: str, value: server.values.Value) -> server.values.Value needs { std.sys.Clock } { server.settings.synced_entry(key, value, ledger.stamp()) }
+
+pub fn Ledger.farewell(mut ledger: Ledger, key: str) -> server.values.Value needs { std.sys.Clock } { ledger.entry(key, server.values.null()).with_flag("deleted", true) }
+
+pub fn Ledger.publish(mut ledger: Ledger, key: str, value: server.values.Value, mark: str) needs { std.sys.Clock } {
+    let entry = ledger.entry(key, value)
+    ledger.shared_writes.push(entry)
+    ledger.mark_applied(key, mark)
+}
+
+pub fn Ledger.mark_applied(mut ledger: Ledger, key: str, mark: str) needs { std.sys.Clock } {
+    let entry = ledger.entry(key, server.values.text(mark))
+    ledger.applied_writes.push(entry)
+    ledger.applied.insert(key.clone(), mark.clone())
+}
+
+pub fn Ledger.mark_removed(mut ledger: Ledger, key: str) needs { std.sys.Clock } {
+    let entry = ledger.farewell(key)
+    ledger.applied_writes.push(entry)
+    let _ = ledger.applied.remove(key)
+}
+
+pub fn Ledger.has_applied(ledger: Ledger, key: str, mark: str) -> bool { if ledger.applied.lookup(key) is .Some(known) { known == mark } else { false } }
+
+pub fn Ledger.retract_unlisted(mut ledger: Ledger, listed: Vec<str>, shared: Vec<server.values.Value>) -> Vec<str> needs { std.sys.Clock } {
+    let gone: Vec<str> = [key.clone() for key in ledger.applied.keys_view() if !listed.contains(key) && !is_deleted(shared, key)]
+    for key in gone { ledger.retract(key) }
+    gone
+}
+
+pub fn Ledger.retract(mut ledger: Ledger, key: str) needs { std.sys.Clock } {
+    let farewell = ledger.farewell(key)
+    ledger.shared_writes.push(farewell)
+    ledger.mark_removed(key)
+}
+
+pub fn save_entries(app: server.app.App, group: str, writes: Vec<server.values.Value>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    if writes.len() == 0 { return [] }
+    app.with_store({ mut store => server.settings.merge_synced_entries(mut store.db, group, writes)?.changed })?
+}
+
+pub fn entries_in(app: server.app.App, group: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => server.settings.synced_entries(mut store.db, group)? })? }
+
+pub fn entry_for(entries: Vec<server.values.Value>, key: str) -> Option<server.values.Value> {
+    for entry in entries { if entry.said("key") == key { return .Some(entry.clone()) } }
+    .None
+}
+
+pub fn free_name(base: str, is_taken: (str) -> bool) -> str {
+    let number: u64 = 2
+    while is_taken("$base-$number") { number += 1 }
+    "$base-$number"
+}
+
+priv fn Ledger.stamp(mut ledger: Ledger) -> server.values.Value needs { std.sys.Clock } {
+    let stamp = server.settings.next_stamp(ledger.device, ledger.latest, server.text.now_ms())
+    ledger.latest = [server.values.object().with("timestamp", stamp.clone())]
+    stamp
+}
+
+priv fn applied_values(entries: Vec<server.values.Value>) -> Map<str, str> {
+    let known = std.Map.new<str, str>()
+    for entry in entries { if !entry.is_on("deleted") && entry.owned("value") is .Some(value) { known.insert(entry.said("key"), value) } }
+    known
+}
+
+priv fn is_deleted(entries: Vec<server.values.Value>, key: str) -> bool { if entry_for(entries, key) is .Some(entry) { entry.is_on("deleted") } else { false } }

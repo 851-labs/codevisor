@@ -1,0 +1,109 @@
+namespace server.journal
+
+pub const NO_LIMIT: u64 = 18446744073709551615
+
+priv const HEAD_BYTES: u64 = 8
+priv const LENGTH_BYTES: u64 = 4
+priv const RECORD_FIELDS: u64 = 3
+priv const MESSAGE_FIELDS: u64 = 2
+
+pub struct Event { pub kind: str, pub subject: str, pub payload: server.values.Value }
+
+pub struct Record { pub seq: u64, priv bytes: Vec<u8> }
+
+pub struct Parsed { pub records: Vec<Record>, pub valid_bytes: u64 }
+
+pub fn Record.of(seq: u64, route: str, event: Event, answers: Option<str>) -> Record {
+    let encoder = cbor.Encoder.from_bytes(std.bytes.Bytes.zeroed(HEAD_BYTES))
+    encoder.map(if answers is .Some(_) { RECORD_FIELDS + 1 } else { RECORD_FIELDS })
+    encoder.text("seq")
+    encoder.u64(seq)
+    encoder.text("route")
+    encoder.text(route)
+    encoder.text("event")
+    write_event(event, mut encoder)
+    if answers is .Some(key) {
+        encoder.text("answers")
+        encoder.text(key)
+    }
+    let bytes = encoder.finish_bytes()
+    let checksum = std.hash.crc32(bytes.view_range(HEAD_BYTES, bytes.len()))
+    bytes.put_u32_be(0, (bytes.len() - HEAD_BYTES).to_u32())
+    bytes.put_u32_be(LENGTH_BYTES, checksum)
+    Record { seq, bytes: bytes.into_vec() }
+}
+
+pub fn Record.len(record: Record) -> u64 { record.bytes.len() }
+
+pub fn Record.bytes(record: Record) -> [u8] { record.bytes.view_of() }
+
+pub fn Record.message(record: Record, journal: str) -> server.wire.Frame {
+    let payload = record.bytes.view_of()[HEAD_BYTES..]
+    let (fields, start) = fields_of(payload) ?? (0, payload.len)
+    server.wire.frame_of { mut e =>
+        e.map(fields + MESSAGE_FIELDS)
+        e.text("type")
+        e.text("event")
+        e.text("journal")
+        e.text(journal)
+        e.raw(payload[start..])
+    }
+}
+
+pub fn parse_records(bytes: [u8], before: u64) -> Parsed {
+    let records: Vec<Record> = []
+    let at: u64 = 0
+    let previous: u64 = 0
+    while next_record(bytes, at) is .Some(record) {
+        if record.seq <= previous || record.seq >= before { break }
+        previous = record.seq
+        at += record.len()
+        records.push(record.clone())
+    }
+    Parsed { records, valid_bytes: at }
+}
+
+priv fn write_event(event: Event, mut encoder: cbor.Encoder) {
+    encoder.map(3)
+    encoder.text("kind")
+    encoder.text(event.kind)
+    encoder.text("subjectId")
+    encoder.text(event.subject)
+    encoder.text("payload")
+    event.payload.write(mut encoder)
+}
+
+priv fn fields_of(payload: [u8]) -> Option<(u64, u64)> {
+    let .Ok(decoder) = try cbor.Decoder.new(payload, server.wire.READING) else { return .None }
+    let .Ok(fields) = try decoder.map(payload) else { return .None }
+    .Some((fields?, decoder.at()))
+}
+
+priv fn next_record(bytes: [u8], at: u64) -> Option<Record> {
+    let head = std.bytes.Reader.new(bytes[at..])
+    let length = head.u32_be()?.to_u64()
+    let checksum = head.u32_be()?
+    let end = at + HEAD_BYTES + length
+    if end > bytes.len { return .None }
+
+    let payload = bytes[at + HEAD_BYTES..end]
+    if std.hash.crc32(payload) != checksum { return .None }
+    .Some(Record { seq: seq_of(payload)?, bytes: bytes[at..end].to_vec() })
+}
+
+priv fn seq_of(payload: [u8]) -> Option<u64> {
+    let .Ok(decoder) = try cbor.Decoder.new(payload, server.wire.READING) else { return .None }
+    let .Ok(fields) = try decoder.map(payload) else { return .None }
+    for _ in 0..fields? {
+        let .Ok(name) = try decoder.text(payload) else { return .None }
+        if name == "seq" { return read_whole(mut decoder, payload) }
+        let .Ok(_) = try decoder.skip(payload) else { return .None }
+    }
+    .None
+}
+
+priv fn read_whole(mut decoder: cbor.Decoder, payload: [u8]) -> Option<u64> {
+    if (try decoder.peek_kind(payload)) == .Ok(.Unsigned) { return .Some(decoder.u64(payload) ?? 0) }
+    let .Ok(number) = try decoder.f64(payload) else { return .None }
+    .Some(number.to_u64())
+}

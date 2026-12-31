@@ -1,0 +1,29 @@
+namespace server.journal
+
+priv const IDENTITY_FILE: str = "journal.json"
+priv const CONFIRMED_FILE: str = "confirmed"
+
+pub fn identity_in(directory: str) -> str needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let path = "$directory/$IDENTITY_FILE"
+    if known_identity(path) is .Some(id) { return id }
+
+    let id = "${std.Uuid.v4()?}"
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(server.values.object().with_text("id", id).to_json()).view_of())?
+    id
+}
+
+pub fn confirmed_in(directory: str) -> u64 needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$directory/$CONFIRMED_FILE") ?? ""
+    std.num.parse_u64(std.text.trim(text)) ?? 0
+}
+
+pub fn write_confirmed(directory: str, confirmed: u64) -> bool needs { std.sys.Fs } {
+    let written = try std.sys.Fs.write_atomic("$directory/$CONFIRMED_FILE", std.bytes.of_str("$confirmed").view_of())
+    written is .Ok(_)
+}
+
+priv fn known_identity(path: str) -> Option<str> needs { std.sys.Fs } {
+    let identity = server.values.parse_json_text(std.sys.Fs.read_text(path) ?? "")?
+    let .Some(id) = identity.text_of("id") else { return .None }
+    .Some(id.to_owned())
+}

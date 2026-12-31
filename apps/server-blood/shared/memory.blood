@@ -1,0 +1,50 @@
+namespace server.shared
+
+pub linear struct Memory {
+    pub capturing: server.app.Names,
+    pub bearers: server.app.Notes,
+    pub checked_profiles: server.app.Notes,
+    pub swept: server.app.Names,
+    pub rounds: server.app.Notes,
+    pub grok_failures: server.app.Notes,
+    pub opencode_files: server.app.Notes,
+    pub claude_flows: server.app.Notes,
+}
+
+pub fn Memory.new() -> Memory {
+    Memory {
+        capturing: server.app.Names.new(),
+        bearers: server.app.Notes.new(),
+        checked_profiles: server.app.Notes.new(),
+        swept: server.app.Names.new(),
+        rounds: server.app.Notes.new(),
+        grok_failures: server.app.Notes.new(),
+        opencode_files: server.app.Notes.new(),
+        claude_flows: server.app.Notes.new(),
+    }
+}
+
+pub fn Memory.share(memory: Memory) -> Memory {
+    Memory {
+        capturing: memory.capturing.share(),
+        bearers: memory.bearers.share(),
+        checked_profiles: memory.checked_profiles.share(),
+        swept: memory.swept.share(),
+        rounds: memory.rounds.share(),
+        grok_failures: memory.grok_failures.share(),
+        opencode_files: memory.opencode_files.share(),
+        claude_flows: memory.claude_flows.share(),
+    }
+}
+
+pub fn Memory.release(move memory: Memory) {
+    let Memory { capturing, bearers, checked_profiles, swept, rounds, grok_failures, opencode_files, claude_flows } = move memory
+    server.app.Names.release(move capturing)
+    server.app.Names.release(move swept)
+    server.app.Notes.release(move bearers)
+    server.app.Notes.release(move checked_profiles)
+    server.app.Notes.release(move rounds)
+    server.app.Notes.release(move grok_failures)
+    server.app.Notes.release(move opencode_files)
+    server.app.Notes.release(move claude_flows)
+}

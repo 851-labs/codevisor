@@ -1,0 +1,133 @@
+namespace server.chromium
+
+pub const VIEW_HEIGHT_WITH_FRAME: u64 = server.tabs.VIEW_HEIGHT + 87
+
+priv const STARTUP_NS: u64 = 90000000000
+priv const LOOK_NS: u64 = 50000000
+priv const LEAVING_NS: u64 = 5000000000
+priv const LEAVING_MS: u64 = 5000
+priv const MOST_TRIES: u64 = 3
+priv const PROFILE_LETTERS: u64 = 24
+priv const HEADLESS_NAME: str = "HeadlessChrome/"
+priv const USUAL_FLAGS: [str; 9] = [
+    "--remote-debugging-port=0",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-background-networking",
+    "--disable-background-timer-throttling",
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
+    "--enable-features=WebMCP,WebMCPTesting",
+    "--disable-blink-features=AutomationControlled",
+]
+
+pub fn open_managed(app: server.app.App, project: Option<str>) -> server.tabs.Browser needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let program = ready_program(app)?
+    let profile = server.files.join(server.files.join(browser_folder(app), "profiles"), profile_name(project))
+    server.files.create_private_folder(profile)?
+    await_last_browser(app, profile)
+    close_inherited(app, profile)
+    if !is_headless() { return start(app, program, profile, false, .None)? }
+
+    let tries: u64 = 1
+    loop {
+        let browser = start(app, program, profile, true, known_agent(app, program))?
+        if tries == MOST_TRIES || wears_right_agent(app, program, browser) { return move browser }
+        close(browser)
+        server.tabs.Browser.release(move browser)
+        await_last_browser(app, profile)
+        tries += 1
+    }
+}
+
+pub fn open_elsewhere(app: server.app.App, address: str) -> server.tabs.Browser needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let place = std.url.parse(address) catch { _ => fail server.thrown.Thrown.plain("Invalid URL") }
+    let reached = reach("${place.host}:${place.port ?? 80}", place.path) catch { _ => fail server.thrown.Thrown.plain("Could not connect to the browser at $address") }
+    keep(app, move reached, .Theirs, Manner { kind: .Extension, is_headless: false })
+}
+
+pub fn headed_agent(version: server.values.Value) -> Option<str> {
+    let agent = version.said("userAgent")
+    if agent.contains(HEADLESS_NAME) { return .Some(std.text.replace(agent, HEADLESS_NAME, "Chrome/")) }
+    let product = major_in(version.said("product"), r"/(\d+)\.")
+    if product != "" && product == major_in(agent, r"Chrome/(\d+)\.") { .Some(agent) } else { .None }
+}
+
+pub fn profile_name(project: Option<str>) -> str { "${server.shared.digest(project ?? "global")[..PROFILE_LETTERS]}" }
+
+priv fn major_in(text: str, pattern: str) -> str { if server.text.first_match(text, pattern) is .Some(found) { found.said(1) } else { "" } }
+
+priv fn known_agent(app: server.app.App, program: str) -> Option<str> { if app.browsers.agents.get(program) is .Some(known) { .Some(known.words()) } else { .None } }
+
+priv fn wears_right_agent(app: server.app.App, program: str, browser: server.tabs.Browser) -> bool needs { server.app.AppHost } {
+    let .Ok(version) = try browser.send("Browser.getVersion", server.values.object(), .None) else { return true }
+    let wanted = headed_agent(version)
+    if wanted == .Some(version.said("userAgent")) { return true }
+    if wanted is .Some(agent) { app.browsers.agents.put(program, server.values.text(agent)) } else { app.browsers.agents.drop(program) }
+    false
+}
+
+priv fn start(app: server.app.App, program: str, profile: str, is_headless: bool, agent: Option<str>) -> server.tabs.Browser needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    forget_endpoint(profile)
+    let flags = flags_for(profile, is_headless, agent)
+    let launch = server.processes.Launch { program: program.clone(), args: flags, env: .Some(server.environment.Environment.inherited()) }
+    let (child, output) = server.processes.start_child(launch, app.trees, app.crew)?
+    app.browsers.running.add(profile)
+    drain(app, move output)
+    match move try reach_started(app, child, profile) {
+        .Ok(reached) => keep(app, move reached, .Ours { child: move child, profile: profile.clone() }, Manner { kind: .Managed, is_headless }),
+        .Err(thrown) => {
+            child.signal(std.sys.Signal.Term.number())
+            stop(child)
+            server.processes.Child.release(move child)
+            app.browsers.running.drop(profile)
+            fail thrown.clone()
+        },
+    }
+}
+
+priv fn reach_started(app: server.app.App, child: server.processes.Child, profile: str) -> Reached needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let until = std.sys.Clock.now() + STARTUP_NS
+    while std.sys.Clock.now() < until {
+        if child.has_exited() { fail server.thrown.Thrown.plain("Chromium exited during startup with ${exit_word(child.exit_status())}") }
+        if app.is_closing() { fail server.thrown.Thrown.plain("Codevisor is closing") }
+        let reached = reach_profile(profile)
+        if move reached is .Some(ready) { return move ready }
+        std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
+    }
+    fail server.thrown.Thrown.plain("Timed out waiting for Chromium's debugging endpoint")
+}
+
+priv fn exit_word(exit: std.sys.Exit) -> str {
+    match exit {
+        .Code { code } => "$code",
+        .Signal { number } => "signal $number",
+        _ => "an unknown status",
+    }
+}
+
+priv fn await_last_browser(app: server.app.App, profile: str) needs { std.sys.Clock } {
+    let until = std.sys.Clock.now() + LEAVING_NS
+    while app.browsers.running.has(profile) && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.nanos(LOOK_NS)) }
+}
+
+priv fn close_inherited(app: server.app.App, profile: str) needs { server.app.AppHost } {
+    let reached = reach_profile(profile)
+    let .Some(ready) = move reached else { return }
+    let browser = keep(app, move ready, .Theirs, Manner { kind: .Managed, is_headless: false })
+    defer server.tabs.Browser.release(move browser)
+    let _: Option<server.values.Value> = try browser.ask("Browser.close", server.values.object(), .None, LEAVING_MS)
+    let until = std.sys.Clock.now() + LEAVING_NS
+    while !browser.is_closed() && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.nanos(LOOK_NS)) }
+    browser.close()
+}
+
+priv fn flags_for(profile: str, is_headless: bool, agent: Option<str>) -> Vec<str> needs { server.app.AppHost } {
+    let flags: Vec<str> = ["--user-data-dir=$profile"]
+    flags.append_cloned(USUAL_FLAGS.to_vec())
+    if lacks_sandbox() { flags.push("--no-sandbox") }
+    if is_headless { flags.append_cloned(["--headless=new", "--window-size=${server.tabs.VIEW_WIDTH},$VIEW_HEIGHT_WITH_FRAME"]) }
+    if agent is .Some(name) { flags.push("--user-agent=$name") }
+    flags.push("--no-startup-window")
+    flags
+}

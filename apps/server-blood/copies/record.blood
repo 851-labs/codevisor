@@ -1,0 +1,78 @@
+namespace server.copies
+
+@derive(Eq) pub enum State { Syncing, Synced, Failed }
+
+pub struct Record {
+    pub workspace: str,
+    pub workspace_name: str,
+    pub root: str,
+    pub machine: str,
+    pub machine_name: str,
+    pub mirror: str,
+}
+
+pub struct Copy {
+    pub record: Record,
+    pub state: State = .Syncing,
+    pub path: Option<str> = .None,
+    pub target_commit: Option<str> = .None,
+    pub target_head: Option<str> = .None,
+    pub tree: Option<str> = .None,
+    pub head: str = "",
+    pub synced_at: Option<str> = .None,
+    pub last_sync: Option<server.values.Value> = .None,
+    pub skipped: Vec<str> = [],
+    pub problem: Option<str> = .None,
+    pub begun: u64 = 0,
+    pub finished: u64 = 0,
+    pub wanted: u64 = 0,
+    pub is_stopped: bool = false,
+}
+
+pub fn Record.key(record: Record) -> str { key_of(record.workspace, record.machine) }
+
+pub fn key_of(workspace: str, machine: str) -> str { "${std.text.lower(workspace)}|$machine" }
+
+pub fn Copy.is_passing(copy: Copy) -> bool { copy.begun > copy.finished }
+
+pub fn Copy.shown(copy: Copy, has_changes: bool) -> server.values.Value {
+    server.values.object()
+        .with_text("workspaceId", copy.record.workspace)
+        .with("machine", server.values.object().with_text("machineId", copy.record.machine).with_text("name", copy.record.machine_name))
+        .with_some_text("path", copy.path)
+        .with_text("state", copy.state.name())
+        .with_flag("pendingChanges", has_changes)
+        .with_some_text("lastSyncedAt", copy.synced_at)
+        .with_some("lastSync", copy.last_sync.clone())
+        .with("skipped", server.values.texts(copy.skipped))
+        .with_some_text("error", copy.problem)
+}
+
+fn Record.saved(record: Record) -> server.values.Value {
+    server.values.object()
+        .with_text("workspaceId", record.workspace)
+        .with_text("workspaceName", record.workspace_name)
+        .with_text("root", record.root)
+        .with_text("machineId", record.machine)
+        .with_text("machineName", record.machine_name)
+        .with_text("mirrorId", record.mirror)
+}
+
+fn record_in(saved: server.values.Value) -> Option<Record> {
+    .Some(Record {
+        workspace: saved.owned("workspaceId")?,
+        workspace_name: saved.owned("workspaceName")?,
+        root: saved.owned("root")?,
+        machine: saved.owned("machineId")?,
+        machine_name: saved.owned("machineName")?,
+        mirror: saved.owned("mirrorId")?,
+    })
+}
+
+priv fn State.name(state: State) -> str {
+    match state {
+        .Syncing => "syncing",
+        .Synced => "synced",
+        .Failed => "failed",
+    }
+}

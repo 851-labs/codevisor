@@ -1,0 +1,14 @@
+namespace server.syncing
+
+pub bundle Keeping = { std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock, server.files.Access }
+
+fn make_room(path: str) needs { Keeping } fails { server.thrown.Thrown } {
+    let folder = server.files.folder_of(path)
+    if !server.files.exists(folder) { server.files.create_private_folder(folder)? }
+}
+
+fn lock_file(path: str) needs { Keeping } fails { server.thrown.Thrown } {
+    make_room(path)?
+    if !server.files.exists(path) { server.files.write_privately(path, "{}")? }
+    server.files.take_lock(path)?
+}

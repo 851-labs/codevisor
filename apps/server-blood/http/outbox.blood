@@ -1,0 +1,105 @@
+namespace server.http
+
+pub linear struct Outbox { priv state: std.sync.Shared<std.sync.Mutex<Waiting>>, priv waker: std.sys.Waker, priv speech: Speech }
+
+priv struct Waiting { frames: Vec<Vec<u8>>, bytes: u64, stage: Stage, is_woken: bool, wake_at: Option<u64>, is_deaf: bool, masks: u64 }
+
+@derive(Copy, Eq) enum Stage { Open, Closing, Closed }
+
+struct Taken { frames: Vec<Vec<u8>>, is_woken: bool, stage: Stage }
+
+priv const MASK_STEP: u64 = 6364136223846793005
+priv const MASK_SHIFT: u64 = 1442695040888963407
+
+pub fn Outbox.share(outbox: Outbox) -> Outbox { Outbox { state: outbox.state.share(), waker: outbox.waker.share(), speech: outbox.speech } }
+
+pub fn Outbox.release(move outbox: Outbox) {
+    let Outbox { state, waker, speech } = move outbox
+    std.sync.Shared.release_mutex(move state)
+    std.sys.Waker.release(move waker)
+}
+
+pub fn Outbox.send_text(outbox: Outbox, text: str) { outbox.put(TEXT, std.bytes.of_str(text).view_of()) }
+
+pub fn Outbox.send_json(outbox: Outbox, value: server.values.Value) { outbox.send_text(value.to_json()) }
+
+pub fn Outbox.send_binary(outbox: Outbox, bytes: [u8]) { outbox.put(BINARY, bytes) }
+
+pub fn Outbox.close(outbox: Outbox, code: u16, reason: str) {
+    outbox.put(CLOSE, ending(code, reason).view_of())
+    outbox.state.with_mutex({ mut waiting => if waiting.stage == .Open { waiting.stage = .Closing } })
+    outbox.waker.wake()
+}
+
+pub fn Outbox.wake(outbox: Outbox) {
+    outbox.state.with_mutex({ mut waiting => waiting.is_woken = true })
+    outbox.waker.wake()
+}
+
+pub fn Outbox.wake_at(outbox: Outbox, at_ns: u64) {
+    outbox.state.with_mutex({ mut waiting => waiting.wake_at = .Some(at_ns) })
+    outbox.waker.wake()
+}
+
+pub fn Outbox.stop_hearing(outbox: Outbox) { outbox.state.with_mutex({ mut waiting => waiting.is_deaf = true }) }
+
+pub fn Outbox.hear_again(outbox: Outbox) {
+    let was_deaf = outbox.state.with_mutex({ mut waiting => std.mem.replace(mut waiting.is_deaf, false) })
+    if was_deaf { outbox.waker.wake() }
+}
+
+fn Outbox.is_hearing(outbox: Outbox) -> bool { outbox.state.with_mutex({ mut waiting => !waiting.is_deaf }) }
+
+pub fn Outbox.waiting_bytes(outbox: Outbox) -> u64 { outbox.state.with_mutex({ mut waiting => waiting.bytes }) }
+
+pub fn Outbox.is_open(outbox: Outbox) -> bool { outbox.state.with_mutex({ mut waiting => waiting.stage == .Open }) }
+
+fn Outbox.new(waker: std.sys.Waker, speech: Speech) -> Outbox needs { std.sys.Clock } {
+    let waiting = Waiting { frames: [], bytes: 0, stage: .Open, is_woken: false, wake_at: .None, is_deaf: false, masks: std.sys.Clock.now() }
+    Outbox { state: std.sync.Shared.new_mutex(waiting), waker: waker.share(), speech }
+}
+
+fn Outbox.due(outbox: Outbox) -> Option<u64> { outbox.state.with_mutex({ mut waiting => waiting.wake_at }) }
+
+fn Outbox.take(outbox: Outbox, now_ns: u64) -> Taken {
+    outbox.state.with_mutex({ mut waiting =>
+        waiting.bytes = 0
+        let is_due = waiting.wake_at is .Some(at) && at <= now_ns
+        if is_due { waiting.wake_at = .None }
+        let is_woken = waiting.is_woken || is_due
+        waiting.is_woken = false
+        Taken { frames: std.mem.replace(mut waiting.frames, []), is_woken, stage: waiting.stage }
+    })
+}
+
+pub fn Outbox.cut(outbox: Outbox) {
+    outbox.shut()
+    outbox.waker.wake()
+}
+
+fn Outbox.shut(outbox: Outbox) {
+    outbox.state.with_mutex({ mut waiting =>
+        waiting.stage = .Closed
+        waiting.frames.clear()
+        waiting.bytes = 0
+    })
+}
+
+fn Outbox.put(outbox: Outbox, kind: u8, payload: [u8]) {
+    let bytes = frame_for(outbox.speech, kind, payload, outbox.next_mask()).view_of().to_vec()
+    outbox.state.with_mutex({ mut waiting =>
+        if waiting.stage == .Open {
+            waiting.bytes += bytes.len()
+            waiting.frames.push(bytes.clone())
+        }
+    })
+    outbox.waker.wake()
+}
+
+priv fn Outbox.next_mask(outbox: Outbox) -> u32 {
+    if outbox.speech != .Asking { return 0 }
+    outbox.state.with_mutex({ mut waiting =>
+        waiting.masks = waiting.masks.wrapping_mul(MASK_STEP).wrapping_add(MASK_SHIFT)
+        (waiting.masks >> 32).to_u32()
+    })
+}

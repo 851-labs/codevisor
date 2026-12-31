@@ -1,0 +1,54 @@
+namespace server.skills
+
+pub struct Heading { pub name: str, pub description: Option<str> = .None, pub is_invalid: bool = false }
+
+pub struct NewFile { pub text: str, pub name: str }
+
+priv const HEADED: str = r"^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$"
+priv const INSTRUCTIONS: str = "## Instructions\n\nDescribe the steps the agent should follow when this skill applies."
+priv const BAD_PASTE: str = "The pasted SKILL.md frontmatter is not valid YAML"
+priv const BAD_HEADING: str = "The SKILL.md frontmatter is not valid YAML"
+priv const INCOMPLETE: str = "Include a name and description in the SKILL.md frontmatter"
+priv const NAMELESS: str = "Skill name is required"
+
+pub fn read_heading(folder: str, fallback: str) -> Heading needs { std.sys.Fs } {
+    let unreadable = Heading { name: fallback.clone(), is_invalid: true }
+    let .Ok(text) = try server.files.text_of(server.files.join(folder, SKILL_FILE)) else { return unreadable }
+    let .Some(known) = heading_in(text) else { return unreadable }
+    Heading { name: known.filled("name") ?? fallback.clone(), description: known.owned("description") }
+}
+
+pub fn heading_in(text: str) -> Option<server.values.Value> {
+    let .Some(found) = server.text.first_match(text, HEADED) else { return .Some(server.values.object()) }
+    let known = server.values.parse_yaml(found.said(1))?
+    if known.is_null() { return .Some(server.values.object()) }
+    if known.is_object() { .Some(known) } else { .None }
+}
+
+pub fn body_of(text: str) -> str { if server.text.first_match(text, HEADED) is .Some(found) { found.said(2) } else { text.clone() } }
+
+pub fn new_file(asked: server.values.Value) -> NewFile fails { server.http.Refused } {
+    let name = std.text.trim(asked.said("name")).clone()
+    if name == "" { fail invalid(NAMELESS) }
+    let described = std.text.trim(asked.said("description")).clone()
+    let description = if described == "" { name.clone() } else { described }
+    let pasted = std.text.trim(asked.said("content")).clone()
+    if pasted.starts_with("---") { return pasted_file(pasted, name)? }
+    NewFile { text: written_file(pasted, name, description), name }
+}
+
+pub fn require_complete(text: str) fails { server.http.Refused } {
+    let known = heading_in(text) ?? fail invalid(BAD_HEADING)
+    if std.text.trim(known.said("name")) == "" || std.text.trim(known.said("description")) == "" { fail invalid(INCOMPLETE) }
+}
+
+priv fn pasted_file(pasted: str, name: str) -> NewFile fails { server.http.Refused } {
+    let text = "$pasted\n"
+    let known = heading_in(text) ?? fail invalid(BAD_PASTE)
+    NewFile { text, name: known.filled("name") ?? name.clone() }
+}
+
+priv fn written_file(pasted: str, name: str, description: str) -> str {
+    let body = if pasted == "" { "$description\n\n$INSTRUCTIONS" } else { pasted.clone() }
+    "---\nname: ${server.values.text(name).to_json()}\ndescription: ${server.values.text(description).to_json()}\n---\n\n$body\n"
+}

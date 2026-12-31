@@ -1,0 +1,111 @@
+namespace server.skills
+
+pub struct Skill { pub folder_name: str, pub path: str, pub heading: Heading }
+
+pub struct Sheet { pub text: str, pub path: str, pub files: Vec<str> }
+
+priv const MOST_LISTED_FILES: u64 = 50
+
+pub fn skills_in(folder: str) -> Vec<Skill> needs { std.sys.Fs } {
+    let .Ok(entries) = try server.files.entries_of(folder) else { return [] }
+    let found: Vec<Skill> = []
+    for entry in entries {
+        let path = server.files.join(folder, entry.name)
+        if entry.name.starts_with(".") || entry.kind != .Dir || !has_skill_file(path) { continue }
+        let heading = read_heading(path, entry.name)
+        found.push(Skill { folder_name: entry.name.clone(), path, heading })
+    }
+    server.text.sort_by_name(mut found, .Full, { skill => skill.folder_name.clone() })
+    found
+}
+
+pub fn shown_skills(folder: str) -> server.values.Value needs { std.sys.Fs } {
+    server.values.object()
+        .with_text("dir", folder)
+        .with("skills", server.values.list([shown_skill(skill) for skill in skills_in(folder)]))
+}
+
+pub fn skill_text(folder: str, name: str) -> str needs { std.sys.Fs } fails { server.http.Refused } { server.http.allowed(try server.files.text_of(skill_file(folder, name)?))? }
+
+pub fn update_skill(folder: str, name: str, text: str) needs { std.sys.Fs } fails { server.http.Refused } {
+    let file = skill_file(folder, name)?
+    require_complete(text)?
+    server.http.allowed(try server.files.write_text(file, text))?
+}
+
+pub fn create_skill(folder: str, asked: server.values.Value) needs { std.sys.Fs } fails { server.http.Refused } {
+    let wanted = new_file(asked)?
+    let name = folder_name_for(wanted.name)
+    if RESERVED.to_vec().contains(name) { fail taken("$name is a built-in Codevisor skill") }
+    let path = safe_child(folder, name)?
+    if server.files.exists_itself(path) { fail taken("A skill named $name already exists") }
+    server.http.allowed(try server.files.create_folders(path))?
+    server.http.allowed(try server.files.write_text(server.files.join(path, SKILL_FILE), wanted.text))?
+}
+
+pub fn remove_skill(folder: str, name: str) needs { std.sys.Fs } fails { server.http.Refused } {
+    let path = safe_child(folder, name)?
+    if !server.files.exists_itself(path) { fail no_skill(name) }
+    remove_item(path)
+}
+
+pub fn replace_skill(folder: str, name: str, source: str) needs { Disk } fails { server.http.Refused } {
+    let path = safe_child(folder, name)?
+    remove_item(path)
+    server.http.allowed(try copy_exactly(source, path))?
+}
+
+pub fn rename_skill(folder: str, from: str, to: str) needs { std.sys.Fs } fails { server.http.Refused } {
+    server.http.allowed(try server.files.rename(safe_child(folder, from)?, safe_child(folder, to)?))?
+}
+
+pub fn skill_sheet(folder: str, name: str) -> Option<Sheet> needs { std.sys.Fs } {
+    let .Ok(file) = try skill_file(folder, name) else { return .None }
+    let .Ok(text) = try server.files.text_of(file) else { return .None }
+    let path = server.files.join(folder, name)
+    .Some(Sheet { text, path, files: supporting_files(path) })
+}
+
+pub fn remove_item(path: str) needs { std.sys.Fs } {
+    let .Ok(info) = try server.files.item_info(path) else { return }
+    if info.kind == .Dir { server.files.remove_tree_quietly(path) } else { server.files.remove_quietly(path) }
+}
+
+priv fn shown_skill(skill: Skill) -> server.values.Value {
+    let shown = server.values.object()
+        .with_text("directoryName", skill.folder_name)
+        .with_text("name", skill.heading.name)
+        .with_text("path", skill.path)
+        .with_some_text("description", skill.heading.description)
+    if skill.heading.is_invalid { shown.with_flag("invalid", true) } else { shown }
+}
+
+priv fn skill_file(folder: str, name: str) -> str needs { std.sys.Fs } fails { server.http.Refused } {
+    let path = safe_child(folder, name)?
+    let .Ok(file) = try server.files.canonical(server.files.join(path, SKILL_FILE)) else { fail no_skill(name) }
+    if !is_inside(server.files.canonical_or_same(folder), file) { fail no_skill(name) }
+    file
+}
+
+priv fn no_skill(name: str) -> server.http.Refused { unknown("No skill named $name") }
+
+priv fn supporting_files(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let files: Vec<str> = []
+    gather_files(root, "", mut files)
+    files
+}
+
+priv fn gather_files(folder: str, prefix: str, mut files: Vec<str>) needs { std.sys.Fs } {
+    let .Ok(entries) = try server.files.entries_of(folder) else { return }
+    let sorted = entries.clone()
+    server.text.sort_by_name(mut sorted, .Full, { entry => entry.name.clone() })
+    for entry in sorted {
+        if files.len() >= MOST_LISTED_FILES { return }
+        let name = "$prefix${entry.name}"
+        if entry.kind == .Dir {
+            if !is_left_out(entry.name) && entry.name != "node_modules" { gather_files(server.files.join(folder, entry.name), "$name/", mut files) }
+            continue
+        }
+        if name != SKILL_FILE { files.push(name) }
+    }
+}

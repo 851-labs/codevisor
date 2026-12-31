@@ -1,0 +1,176 @@
+namespace server.command
+
+pub enum Asked {
+    Run { chosen: Chosen },
+    Help { path: Vec<str> },
+    Version,
+    Completions { shell: str },
+    Refused { path: Vec<str>, problem: str, nearby: Vec<str> },
+}
+
+pub struct Chosen { pub path: Vec<str>, pub argument: str = "", priv values: Map<str, str> = Map.new<str, str>() }
+
+priv struct Problem { text: str, nearby: Vec<str> = [] }
+
+priv struct Reading { command: Command, chosen: Chosen, at: u64 = 0, are_flags_over: bool = false }
+
+pub const SHELLS: [str; 4] = ["bash", "zsh", "fish", "sh"]
+priv const ON: str = "true"
+priv const OFF: str = "false"
+priv const WHOLE_NUMBER: str = "^[0-9]{1,9}$$"
+priv const FARTHEST: u64 = 2
+
+pub fn Chosen.text(chosen: Chosen, name: str) -> Option<str> { if chosen.values.lookup(name) is .Some(value) { Option<str>.Some(value.clone()) } else { .None } }
+
+pub fn Chosen.number(chosen: Chosen, name: str) -> Option<u64> {
+    let number = server.text.number_in(chosen.text(name)?)?
+    .Some(number.to_u64())
+}
+
+pub fn Chosen.is_on(chosen: Chosen, name: str) -> bool { (chosen.text(name) ?? "") == ON }
+
+pub fn Chosen.name(chosen: Chosen) -> str { std.text.join(chosen.path, " ") }
+
+pub fn read(words: Vec<str>) -> Asked {
+    let path = commands_in(words)
+    if asks_for(words, "--help", "-h") { return .Help { path } }
+    if asks_for(words, "--version", "-v") && path.is_empty() { return .Version }
+    if words.len() > 0 && words[0].starts_with("--completions") { return completions_in(words) }
+
+    let reading = Reading { command: tree(), chosen: Chosen { path: [] } }
+    while reading.at < words.len() {
+        if reading.take(words) is .Some(problem) { return .Refused { path: reading.chosen.path.clone(), problem: problem.text.clone(), nearby: problem.nearby.clone() } }
+    }
+    reading.finished()
+}
+
+priv fn commands_in(words: Vec<str>) -> Vec<str> {
+    let command = tree()
+    let path: Vec<str> = []
+    for word in words {
+        if command.child(word) is .Some(child) {
+            command = child.clone()
+            path.push(word.clone())
+        }
+    }
+    path
+}
+
+priv fn asks_for(words: Vec<str>, long: str, short: str) -> bool {
+    for word in words {
+        if word == "--" { return false }
+        if word == long || word == short { return true }
+    }
+    false
+}
+
+priv fn completions_in(words: Vec<str>) -> Asked {
+    let given = words[0].strip_prefix("--completions=") ?? (if words.len() > 1 { words[1].clone() } else { "" })
+    if SHELLS.to_vec().contains(given) { return .Completions { shell: given.clone() } }
+    .Refused { path: [], problem: "Invalid value for flag --completions: \"$given\". Expected bash, zsh, fish or sh", nearby: [] }
+}
+
+priv fn Reading.finished(reading: Reading) -> Asked {
+    if !reading.command.children.is_empty() { return .Help { path: reading.chosen.path.clone() } }
+    if reading.command.argument is .Some(argument) && reading.chosen.argument == "" {
+        return .Refused { path: reading.chosen.path.clone(), problem: "Missing required argument: ${argument.name}", nearby: [] }
+    }
+    .Run { chosen: reading.chosen.clone() }
+}
+
+priv fn Reading.take(mut reading: Reading, words: Vec<str>) -> Option<Problem> {
+    let word = words[reading.at].clone()
+    reading.at += 1
+    if word == "--" && !reading.are_flags_over {
+        reading.are_flags_over = true
+        return .None
+    }
+    if is_flag(word) && !reading.are_flags_over { return reading.take_flag(word, words) }
+    if !reading.command.children.is_empty() { return reading.enter(word) }
+    if reading.command.argument is .None || reading.chosen.argument != "" { return .Some(Problem { text: "Unexpected argument \"$word\" for \"${reading.full_name()}\"" }) }
+    reading.chosen.argument = word
+    .None
+}
+
+priv fn Reading.enter(mut reading: Reading, name: str) -> Option<Problem> {
+    let .Some(child) = reading.command.child(name) else {
+        let names = [one.name.clone() for one in reading.command.children]
+        return .Some(Problem { text: "Unknown subcommand \"$name\" for \"${reading.full_name()}\"", nearby: nearest(name, names) })
+    }
+    reading.command = child.clone()
+    reading.chosen.path.push(name.clone())
+    .None
+}
+
+priv fn Reading.take_flag(mut reading: Reading, word: str, words: Vec<str>) -> Option<Problem> {
+    let split: Option<std.text.Pair> = try std.text.split_once(word, "=")
+    let said = if split is .Some(pair) { "${pair.before}" } else { word.clone() }
+    let given: Option<str> = if split is .Some(pair) { .Some("${pair.after}") } else { .None }
+    let .Some(flag) = reading.flag(said) else { return .Some(Problem { text: "Unrecognized flag: $said in command ${reading.full_name()}", nearby: nearest(said, reading.flag_names()) }) }
+    if flag.kind == .Switch { return reading.take_switch(flag, said, given) }
+
+    let value = given.clone()
+    if value is .None && reading.at < words.len() && !is_flag(words[reading.at]) {
+        value = .Some(words[reading.at].clone())
+        reading.at += 1
+    }
+    let .Some(text) = value else { return .Some(Problem { text: "Missing value for flag --${flag.name}" }) }
+    if flag.kind == .Whole && !server.text.matches(text, WHOLE_NUMBER) { return .Some(Problem { text: "Invalid value for flag --${flag.name}: \"$text\". Expected a whole number" }) }
+    reading.keep(flag.name, text)
+}
+
+priv fn Reading.take_switch(mut reading: Reading, flag: Flag, said: str, given: Option<str>) -> Option<Problem> {
+    let value = given ?? (if said.starts_with("--no-") { OFF.clone() } else { ON.clone() })
+    if value != ON && value != OFF { return .Some(Problem { text: "Invalid value for flag --${flag.name}: \"$value\". Expected true or false" }) }
+    reading.keep(flag.name, value)
+}
+
+priv fn Reading.keep(mut reading: Reading, name: str, value: str) -> Option<Problem> {
+    reading.chosen.values.insert(name.clone(), value.clone())
+    .None
+}
+
+priv fn Reading.flag(reading: Reading, said: str) -> Option<Flag> {
+    for flag in reading.command.flags {
+        let is_named = said == "--${flag.name}" || (flag.short != "" && said == "-${flag.short}")
+        if is_named || (flag.kind == .Switch && said == "--no-${flag.name}") { return .Some(flag.clone()) }
+    }
+    .None
+}
+
+priv fn Reading.flag_names(reading: Reading) -> Vec<str> {
+    let names: Vec<str> = []
+    for flag in reading.command.flags {
+        names.push("--${flag.name}")
+        if flag.short != "" { names.push("-${flag.short}") }
+    }
+    names
+}
+
+priv fn Reading.full_name(reading: Reading) -> str { full_name(reading.chosen.path) }
+
+fn full_name(path: Vec<str>) -> str { if path.is_empty() { NAME.clone() } else { "$NAME ${std.text.join(path, " ")}" } }
+
+priv fn is_flag(word: str) -> bool { word.starts_with("-") && word.len() > 1 }
+
+priv fn nearest(said: str, names: Vec<str>) -> Vec<str> {
+    let least = FARTHEST
+    for name in names { least = std.num.min(least, distance(said, name)) }
+    [name.clone() for name in names if distance(said, name) == least]
+}
+
+priv fn distance(left: str, right: str) -> u64 {
+    let from = std.bytes.of_str(left)
+    let to = std.bytes.of_str(right)
+    let row: Vec<u64> = [index for index in 0..to.len() + 1]
+    for i in 0..from.len() {
+        let corner = row[0]
+        row[0] = i + 1
+        for j in 0..to.len() {
+            let swap = corner + (if from[i] == to[j] { 0 } else { 1 })
+            corner = row[j + 1]
+            row[j + 1] = std.num.min(swap, std.num.min(row[j], corner) + 1)
+        }
+    }
+    row[to.len()]
+}

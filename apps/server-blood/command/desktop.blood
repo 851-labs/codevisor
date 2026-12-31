@@ -1,0 +1,106 @@
+namespace server.command
+
+priv const REPLACE_FORMER: str = "An older desktop runs as root on this machine. Replace it? Everything open in it will close."
+priv const REPLACE_UNMANAGED: str = "This machine has a desktop config that Codevisor didn't write. Replace it with a new desktop? A desktop it points at keeps running but is no longer shared."
+priv const UNSHARE: str = "The desktop shared from this machine wasn't set up by Codevisor. Stop sharing it? It keeps running; Codevisor only forgets it."
+priv const REMOVE: str = "Remove the desktop? This closes everything open in it."
+
+fn set_up_desktop(desk: Desk, port: Option<u64>, says_yes: bool) -> u8 needs { server.app.AppHost } {
+    let at = DesktopServer { port: port_of(desk, port) }
+    let machine = machine_of(desk)
+    say("==> Checking this machine")
+    let found = at.told("GET", "", DESKTOP_QUICK_MS) ?? return FAILED
+    let release = machine.release()
+    say("    ${release.name}, ${described(found)}")
+    let family = machine.install_family(release)
+    if !found.texts_of("missing").is_empty() && family is .None { return refuse(install_yourself(release, found.texts_of("missing"))) }
+
+    let cleared = without_former(at, machine, found, says_yes) ?? return FAILED
+    let equipped = with_packages(at, machine, cleared) ?? return FAILED
+    start_desktop(at, equipped, says_yes)
+}
+
+fn desktop_status(desk: Desk, port: Option<u64>) -> u8 needs { server.app.AppHost } {
+    let status = DesktopServer { port: port_of(desk, port) }.told("GET", "", DESKTOP_QUICK_MS) ?? return FAILED
+    for line in state_lines(status) { say(line) }
+    if machine_of(desk).former_desktop() is .Some(former) {
+        let units = std.text.join(former.units, ", ")
+        say("An older desktop still runs as root (${if units == "" { "vncserver" } else { units }}). Replace it with: $SETUP_DESKTOP")
+    }
+    for line in screen_lines(status) { say(line) }
+    OK
+}
+
+fn remove_desktop(desk: Desk, port: Option<u64>, says_yes: bool) -> u8 needs { server.app.AppHost } {
+    let at = DesktopServer { port: port_of(desk, port) }
+    let found = at.told("GET", "", DESKTOP_QUICK_MS) ?? return FAILED
+    let is_theirs = found.is_on("unmanaged")
+    if !is_agreed(if is_theirs { UNSHARE } else { REMOVE }, says_yes) { return FAILED }
+    let _ = at.told("DELETE", if is_theirs { "?unshare=1" } else { "" }, DESKTOP_START_MS) ?? return FAILED
+    say(if is_theirs { "The desktop is no longer shared. It wasn't Codevisor's, so it was left running." } else { "The desktop is removed. Its packages stay installed." })
+    OK
+}
+
+fn machine_of(desk: Desk) -> server.desktops.Machine needs { server.app.AppHost } { server.desktops.machine_with(desk.data, desk.logs) }
+
+fn is_agreed(question: str, says_yes: bool) -> bool needs { std.sys.Stdio } {
+    if says_yes { return true }
+    if is_interactive() { return confirmed(question) }
+    complain(question)
+    complain("Run this in a terminal to answer, or pass --yes.")
+    false
+}
+
+priv fn without_former(at: DesktopServer, machine: server.desktops.Machine, status: server.values.Value, says_yes: bool) -> Option<server.values.Value> needs { server.app.AppHost } {
+    let former = machine.former_desktop() ?? return .Some(status.clone())
+    if !is_agreed(REPLACE_FORMER, says_yes) { return .None }
+    say("==> Removing the older desktop")
+    let cleared = RootStep { what: "Removing the older desktop", path: "/replace-old", commands: former.removal.clone() }.taken(at, status) ?? return .None
+    let left = machine.leftovers_of(former)
+    if left.is_empty() { return .Some(cleared) }
+    complain("The older desktop is still running: ${std.text.join(left, ", ")}.")
+    complain("Stop it, then run `$SETUP_DESKTOP` again.")
+    .None
+}
+
+priv fn with_packages(at: DesktopServer, machine: server.desktops.Machine, status: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } {
+    let missing = status.texts_of("missing")
+    if missing.is_empty() { return .Some(status.clone()) }
+    let release = machine.release()
+    let family = machine.install_family(release) ?? {
+        complain(install_yourself(release, missing))
+        return .None
+    }
+    say("==> Installing Xfce and TigerVNC with ${family.manager} (about ${family.megabytes} MB)")
+    let equipped = RootStep { what: "Installing packages", path: "/packages", commands: family.desktop_commands() }.taken(at, status) ?? return .None
+    let still = equipped.texts_of("missing")
+    if still.is_empty() { return .Some(equipped) }
+    complain("Still missing after the install: ${std.text.join(still, ", ")}")
+    .None
+}
+
+priv fn start_desktop(at: DesktopServer, status: server.values.Value, says_yes: bool) -> u8 needs { server.app.AppHost } {
+    let is_ours_already = status.is_on("keepsRunning")
+    let is_theirs = status.is_on("unmanaged")
+    if is_theirs && !is_agreed(REPLACE_UNMANAGED, says_yes) { return FAILED }
+    if !is_ours_already { say("==> Starting the desktop as ${status.said("account")}") }
+    let started = at.told("POST", if is_theirs { "/start?replace=1" } else { "/start" }, DESKTOP_START_MS) ?? return FAILED
+    say(if is_ours_already { "==> The desktop is already running. Open it from this machine in Codevisor." } else { "==> The desktop is ready. Open it from this machine in Codevisor." })
+    if started.has("startAtBootHint") { say("    It starts at boot once this account lingers: ${linger_command(started)}") }
+    OK
+}
+
+priv fn install_yourself(release: server.desktops.Release, missing: Vec<str>) -> str {
+    let wanted = std.text.join([program_name(program) for program in missing], ", ")
+    "Codevisor can't install what the desktop needs on ${release.name}: ${server.desktops.why_not_installable(release)}.\nInstall these yourself, then run `$SETUP_DESKTOP` again: $wanted."
+}
+
+priv fn program_name(program: str) -> str {
+    match program {
+        "Xvnc" => "Xvnc (TigerVNC 1.12 or newer)",
+        "startxfce4" => "startxfce4 (Xfce)",
+        "xfconf-query" => "xfconf-query (Xfce)",
+        "dbus-run-session" => "dbus-run-session (dbus)",
+        _ => program.clone(),
+    }
+}

@@ -1,0 +1,88 @@
+namespace server.reports
+
+pub struct TurnEnd { pub stop_reason: Option<str>, pub text: str, pub usage_limit: Option<str> = .None, pub builds: Vec<server.values.Value> = [] }
+
+const REPORT_LIMIT: u64 = 4000
+priv const EVENT_OPENING: str = "<codevisor-event "
+priv const RESUMES_ON_ITS_OWN: str = "It continues on its own once usage is available."
+priv const USER_WROTE: str = "The user wrote to this agent directly. Its next reply answers them, not you:"
+priv const ANSWER_HINT: str = "Answer it with agents.answer({ agentId, machine, questionId, outcome: \"answered\", answers }), where machine is this event's machineId when it has one and answers maps each question's id to { answers: [\"<chosen option>\"] }, or send guidance with agents.message({ agentId, machine, text })."
+
+pub fn attribute(value: str) -> str { value.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;") }
+
+pub fn turn_ended(target: server.values.Value, end: TurnEnd, subscription: Option<str>) -> str {
+    let reason = if end.stop_reason is .Some(known) { " stopReason=\"${attribute(known)}\"" } else { "" }
+    let kind = if end.usage_limit is .Some(_) { " stopKind=\"usageLimit\"" } else { "" }
+    event_block("${about("session.turn_ended", target)}$reason$kind${subscribed(subscription)}", turn_end_body(end))
+}
+
+pub fn user_message(target: server.values.Value, text: str) -> str {
+    event_block(about("session.user_message", target), "$USER_WROTE\n\n${bounded(text, "(no text)")}")
+}
+
+pub fn waiting_for_user(target: server.values.Value, kind: str, question: Option<server.values.Value>, subscription: Option<str>) -> str {
+    event_block("${about("session.waiting_for_user", target)} kind=\"${attribute(kind)}\"${subscribed(subscription)}", waiting_body(kind, question))
+}
+
+pub fn errored(target: server.values.Value, message: str, subscription: Option<str>) -> str {
+    event_block("${about("session.errored", target)}${subscribed(subscription)}", bounded(message, "(no error message)"))
+}
+
+pub fn job_finished(job: server.jobs.Job, subscription: Option<str>) -> str {
+    let outcome = if job.state == server.jobs.COMPLETED { "Result: ${job.report_body()}" } else { "Error: ${job.report_body()}" }
+    let attributes = "type=\"execution.job_finished\" jobId=\"${attribute(job.id)}\" agentId=\"${attribute(job.chat)}\" state=\"${job.state}\" description=\"${attribute(job.description)}\"${subscribed(subscription)}"
+    event_block(attributes, "${bounded(outcome, "(no result)")}\nFull output: ${job.output_path}")
+}
+
+pub fn task_finished(event: server.values.Value, subscription: Option<str>) -> str {
+    let task = event.record("task")
+    let code = if task.number_of("exitCode") is .Some(number) { " exitCode=\"${server.text.number_text(number)}\"" } else { "" }
+    let attributes = "type=\"exec.task_finished\" taskId=\"${attribute(task.said("taskId"))}\" agentId=\"${attribute(event.said("sessionId"))}\" state=\"${task.said("state")}\"$code description=\"${attribute(task.said("description"))}\"${subscribed(subscription)}"
+    event_block(attributes, "${bounded_tail(event.said("outputTail"), "(no output)")}\nFull output: ${task.said("outputPath")}")
+}
+
+pub fn from_machine(message: str, id: str, name: str) -> str {
+    let .Ok(rest) = try message.strip_prefix(EVENT_OPENING) else { return message.clone() }
+    "${EVENT_OPENING}machine=\"${attribute(name)}\" machineId=\"${attribute(id)}\" $rest"
+}
+
+pub fn event_block(attributes: str, body: str) -> str { "$EVENT_OPENING$attributes>\n$body\n</codevisor-event>" }
+
+pub fn bounded(text: str, empty: str) -> str {
+    if text == "" { return empty.clone() }
+    if server.text.unit_length(text) <= REPORT_LIMIT { return text.clone() }
+    "${server.text.first_units(text, REPORT_LIMIT)}\n…(truncated)"
+}
+
+priv fn bounded_tail(text: str, empty: str) -> str {
+    if text == "" { return empty.clone() }
+    if server.text.unit_length(text) <= REPORT_LIMIT { return text.clone() }
+    "…(earlier output cut)\n${server.text.last_units(text, REPORT_LIMIT)}"
+}
+
+priv fn about(kind: str, target: server.values.Value) -> str { "type=\"$kind\" agentId=\"${attribute(target.said("id"))}\" title=\"${attribute(target.said("title"))}\"" }
+
+priv fn subscribed(subscription: Option<str>) -> str { if subscription is .Some(id) { " subscriptionId=\"${attribute(id)}\"" } else { "" } }
+
+priv fn turn_end_body(end: TurnEnd) -> str {
+    let parts: Vec<str> = [reply_body(end)]
+    for build in end.builds { parts.push(build_note(build)) }
+    std.text.join(parts, "\n\n")
+}
+
+priv fn build_note(build: server.values.Value) -> str {
+    let title = server.values.text(build.said("title")).to_json()
+    "iPhone build ready to download: $title (build ${build.said("version")}). Its Download card is only in this agent's chat. To show it in yours, call ios.distribute({ buildId: \"${build.said("buildId")}\", machine }), where machine is this event's machineId when it has one."
+}
+
+priv fn reply_body(end: TurnEnd) -> str {
+    let .Some(limit) = end.usage_limit else { return if end.text == "" { "(no final message)" } else { end.text.clone() } }
+    let paused = "Paused at its usage limit: $limit\n$RESUMES_ON_ITS_OWN"
+    if end.text == "" { paused } else { "${end.text}\n\n$paused" }
+}
+
+priv fn waiting_body(kind: str, question: Option<server.values.Value>) -> str {
+    let .Some(asked) = question else { return "The agent is waiting for ${if kind == "planApproval" { "plan approval" } else { "an answer" }}." }
+    let shown = server.values.object().with_copy("questionId", asked).with_copy("message", asked).with_copy("questions", asked)
+    "${bounded(shown.to_json(), "")}\n$ANSWER_HINT"
+}

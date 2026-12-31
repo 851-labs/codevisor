@@ -1,0 +1,85 @@
+namespace server.checkouts
+
+pub struct Probe { pub is_ok: bool, pub code: Option<str>, pub message: str }
+
+pub const PROBE_PATIENCE_MS: u64 = 30000
+
+pub fn probe_remote(
+    git: server.git.Git,
+    url: str,
+    env: server.environment.Environment,
+    patience_ms: u64,
+    is_cancelled: () -> bool,
+) -> Probe needs { server.git.GitHost } {
+    let .Some(program) = git.installed(.Some(env.clone())) else { return failed_probe(.None, server.git.git_missing().message) }
+    let args: Vec<str> = ["ls-remote", "-q", url.clone(), "HEAD"]
+    let launch = server.processes.Launch { program, args, env: .Some(without_questions(env)) }
+    let deadline = std.sys.Clock.now() + patience_ms * NS_IN_MS
+    let answered = try launch.output_unless({ => is_cancelled() || std.sys.Clock.now() > deadline })
+    if answered is .Ok(.Some(output)) { return probe_of(output) }
+    if is_cancelled() { failed_probe(.Some("cancelled"), CANCELLED) } else { unreachable_probe() }
+}
+
+pub fn without_questions(env: server.environment.Environment) -> server.environment.Environment {
+    let quiet = env.clone()
+    quiet.set("GIT_TERMINAL_PROMPT", "0")
+    quiet.set("GIT_ASKPASS", "true")
+    quiet.set("SSH_ASKPASS", "true")
+    if env.get("GIT_SSH_COMMAND") is .None { quiet.set("GIT_SSH_COMMAND", "ssh -oBatchMode=yes -oConnectTimeout=15") }
+    quiet
+}
+
+pub fn clone_error(message: str, code: Option<str>) -> server.thrown.Thrown {
+    let failure = named_error("CloneError", message, code)
+    failure.fields.push(server.thrown.text_field("operation", "clone"))
+    failure
+}
+
+pub fn clone_cancelled() -> server.thrown.Thrown { clone_error(CANCELLED, .Some("cancelled")) }
+
+pub fn named_error(name: str, message: str, code: Option<str>) -> server.thrown.Thrown {
+    let fields: Vec<server.thrown.Field> = [server.thrown.text_field("name", name.clone())]
+    if code is .Some(known) { fields.push(server.thrown.text_field("code", known.clone())) }
+    server.thrown.Thrown { name: name.clone(), message: message.clone(), fields }
+}
+
+pub fn remote_failure_code(said: str) -> Option<str> {
+    let text = std.text.lower(said)
+    if mentions(text, REFUSED) { return .Some("auth_failed") }
+    if text.contains("repository not found") || names_missing_repository(text) { return .Some("repo_not_found") }
+    if mentions(text, UNREACHABLE) { return .Some("network") }
+    if text.contains("no space left on device") { return .Some("disk_full") }
+    if mentions(text, NOT_REPOSITORY) { return .Some("invalid_url") }
+    .None
+}
+
+priv fn probe_of(output: std.sys.Output) -> Probe {
+    match output.status {
+        .Code(0) => Probe { is_ok: true, code: .None, message: "" },
+        .Code(_) => failed_probe(remote_failure_code(output.stderr), std.text.trim(output.stderr).clone()),
+        .Signal { .. } | .Unknown => unreachable_probe(),
+    }
+}
+
+priv fn unreachable_probe() -> Probe { failed_probe(.Some("network"), "Timed out reaching the repository") }
+
+priv fn failed_probe(code: Option<str>, message: str) -> Probe { Probe { is_ok: false, code: code.clone(), message: message.clone() } }
+
+priv fn mentions(text: str, phrases: [str]) -> bool {
+    for phrase in phrases { if text.contains(phrase) { return true } }
+    false
+}
+
+priv fn names_missing_repository(text: str) -> bool {
+    for part in text.split("repository '") {
+        let .Ok(end) = try part.find("'") else { continue }
+        if part[end..].starts_with("' not found") { return true }
+    }
+    false
+}
+
+priv const NS_IN_MS: u64 = 1000000
+priv const CANCELLED: str = "Clone cancelled"
+priv const REFUSED: [str; 4] = ["authentication failed", "could not read username", "could not read password", "permission denied (publickey"]
+priv const UNREACHABLE: [str; 4] = ["could not resolve host", "unable to access", "connection timed out", "connection refused"]
+priv const NOT_REPOSITORY: [str; 2] = ["does not appear to be a git repository", "is not a valid repository name"]

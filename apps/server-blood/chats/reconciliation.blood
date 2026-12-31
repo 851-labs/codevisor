@@ -1,0 +1,69 @@
+namespace server.chats
+
+priv const IS_QUIET: str = "select 1 from sessions where id = ? and coalesce(last_event_at, created_at) <= ?"
+
+struct QuietChat { active: server.values.Value, question: Option<server.values.Value>, is_agent: bool, is_setup: bool }
+
+pub fn reconcile_quiet(mut db: server.db.Database, session: str, since: str) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try repair_quiet(mut db, session, since) })?
+}
+
+priv fn repair_quiet(mut db: server.db.Database, session: str, since: str) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    if !db.has(IS_QUIET, [sql.text(session), sql.text(since)])? { return repairs(0, []) }
+    let quiet = quiet_chat(mut db, session)?
+    let is_orphaned = quiet.is_orphaned()
+    let active = quiet.active.owned("id") ?? ""
+    let repaired = close_stale_answers(mut db, session, if is_orphaned { active } else { "" })?
+    let events: Vec<server.values.Value> = []
+    if is_orphaned {
+        if quiet.is_setup { events.push(append_event(mut db, "session.output", session, cancelled_question(db.server_id, quiet))?) }
+        events.push(append_event(mut db, "session.updated", session, interrupted_turn(db.server_id, quiet))?)
+        repaired += 1
+    }
+    if repaired > 0 {
+        let summary = server.workspaces.session_summary(mut db, session)?
+        events.push(append_event(mut db, "session.attention.updated", session, summary)?)
+    }
+    repairs(repaired, events)
+}
+
+priv fn repairs(repaired: i64, events: Vec<server.values.Value>) -> server.values.Value {
+    server.values.object().with_real("repaired", repaired.to_f64()).with("events", server.values.list(events.clone()))
+}
+
+priv fn quiet_chat(mut db: server.db.Database, session: str) -> QuietChat needs { server.db.Host } fails { server.db.Failure } {
+    let page = read_page(mut db, session, PageRequest { limit: 1 })?
+    let items = page.items_of("items")
+    let active = if items.len == 0 { server.values.object() } else { items[items.len - 1].clone() }
+    let question = page.get("pendingQuestion")
+    let asked = if question is .Some(known) { known.to_owned() } else { server.values.object() }
+    let is_asked = question is .Some(_)
+    QuietChat {
+        active,
+        question: if is_asked { .Some(asked.clone()) } else { .None },
+        is_agent: is_asked && is_agent_question(asked),
+        is_setup: is_asked && is_automation_question(asked),
+    }
+}
+
+priv fn QuietChat.is_orphaned(quiet: QuietChat) -> bool {
+    if !quiet.active.is_text("role", "assistant") { return false }
+    quiet.active.is_on("isGenerating") || ((quiet.is_agent || quiet.is_setup) && !quiet.active.has("stopReason"))
+}
+
+priv fn cancelled_question(server_id: str, quiet: QuietChat) -> server.values.Value {
+    server.values.object()
+        .with_text("outcome", "cancelled")
+        .with_all(quiet.question.clone() ?? server.values.object())
+        .with_text("sessionUpdate", "question_resolved")
+        .with_text("serverId", server_id)
+}
+
+priv fn interrupted_turn(server_id: str, quiet: QuietChat) -> server.values.Value {
+    let ended = server.values.object()
+    if quiet.active.owned("turnId") is .Some(turn) {
+        ended = ended.with_text("initiatedBy", "user").with_text("turnId", turn).with_text("turnState", "ended")
+    }
+    ended = ended.with_text("serverId", server_id).with_text("stopReason", "end_turn")
+    if quiet.is_agent { ended.with_text("stopKind", "interrupted") } else { ended }
+}

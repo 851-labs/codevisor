@@ -1,0 +1,57 @@
+namespace server.desktops
+
+struct Present { logins: Option<Vec<Login>>, account: str }
+
+struct ScreenLook { present: Present, found: Option<Session> }
+
+priv const SEEN: str = "screen.seen"
+priv const COMPOSITOR_LOCKS: str = "screen.lock:"
+
+fn look_at_screen(app: server.app.App, machine: Machine) -> ScreenLook needs { server.app.AppHost } {
+    let present = Present { logins: machine.logins(), account: machine.account.clone() }
+    ScreenLook { found: session_for(app, machine, present), present }
+}
+
+fn Present.others(present: Present) -> Vec<str> {
+    [login.account.clone() for login in present.logins ?? [] if login.account != present.account]
+}
+
+fn Session.kind_name(session: Session) -> str {
+    match session.kind {
+        .X11 => "x11",
+        .Wlroots => "wlroots",
+        .Wayland => "wayland",
+    }
+}
+
+priv fn Present.own(present: Present) -> Option<Login> {
+    for login in present.logins ?? [] { if login.account == present.account { return .Some(login.clone()) } }
+    .None
+}
+
+priv fn session_for(app: server.app.App, machine: Machine, present: Present) -> Option<Session> needs { server.app.AppHost } {
+    let own = present.own()
+    if present.logins is .Some(_) && own is .None { return .None }
+    let search = Search { ignored: virtual_display(machine), first: last_seen(app), login: own.clone() }
+    let found = machine.graphical_session(search, app.desktops)
+    if found is .Some(session) { app.desktops.put(SEEN, server.values.number(session.process)) } else { app.desktops.drop(SEEN) }
+    let session = found ?? return .None
+    .Some(as_logind_says(session, if own is .Some(login) { login.kind.clone() } else { Option<str>.None }))
+}
+
+priv fn as_logind_says(session: Session, kind: Option<str>) -> Session {
+    let told = session.clone()
+    if kind == .Some("wayland") && session.kind == .X11 { told.kind = .Wayland }
+    if kind == .Some("x11") && session.kind != .X11 && session.display is .Some(_) { told.kind = .X11 }
+    told
+}
+
+priv fn last_seen(app: server.app.App) -> Option<u64> needs { server.app.AppHost } {
+    let known = app.desktops.get(SEEN) ?? return .None
+    .Some((known.as_number() ?? return .None).to_u64())
+}
+
+priv fn virtual_display(machine: Machine) -> Option<str> needs { std.sys.Fs } {
+    let display = machine.display() ?? return .None
+    .Some(":${display.number ?? return .None}")
+}

@@ -1,0 +1,8 @@
+namespace server.routes
+
+fn asked_number(request: server.http.Request, name: str) -> f64 {
+    let parsed = server.text.number_in(request.said(name)) ?? 0.0
+    if parsed.is_finite() && parsed > 0.0 { parsed } else { 0.0 }
+}
+
+fn whole_number(value: server.values.Value, name: str) -> i64 { (value.number_of(name) ?? 0.0).to_i64() }

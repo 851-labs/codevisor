@@ -1,0 +1,78 @@
+namespace server.gateway
+
+priv struct Builtin { id: str, name: str, kind: str }
+
+pub fn open_gateways(app: server.app.App, port: u16) needs { server.app.AppHost } {
+    app.gateways.open_at(port)
+    server.jobs.clear_outputs(app.settings.data)
+    let prepared = try prepare_builtins(app)
+    if prepared is .Err(failure) { std.sys.Stdio.eprintln("Built-in MCP initialization failed: ${failure.message}") }
+    app.upstreams.serve_from("http://127.0.0.1:$port")
+}
+
+pub fn is_builtin(id: str) -> bool { builtins().any({ builtin => builtin.id == id }) }
+
+pub fn is_always_on(id: str) -> bool { id == "codevisor" }
+
+pub fn is_always_on_name(name: str) -> bool { builtins().any({ builtin => builtin.name == name && is_always_on(builtin.id) }) }
+
+pub fn is_automation(id: str) -> bool { id == "browser" || id == "computer" }
+
+pub fn builtin_tools(app: server.app.App, id: str) -> Vec<server.values.Value> {
+    match id {
+        "browser" => app.toolbox.browser_tools(),
+        "computer" => app.toolbox.computer_tools(),
+        _ => app.toolbox.codevisor_tools(),
+    }
+}
+
+pub fn check_builtin(app: server.app.App, id: str) -> Option<str> needs { server.app.AppHost } {
+    if id == "browser" { return server.browser.set_up(app) }
+    if id != "computer" { return .None }
+    if (try server.computer.check(app)) is .Err(refused) { .Some(refused.message.clone()) } else { .None }
+}
+
+pub fn close_automation(app: server.app.App, id: str) needs { server.app.AppHost } { if id == "browser" { server.browser.close_all(app) } else { server.computer.close_all(app) } }
+
+pub fn builtin_standing(app: server.app.App, id: str, is_on: bool) -> server.values.Value needs { server.app.AppHost } {
+    builtin_state(app, server.values.object().with_text("id", id), is_on).without("id").with_number("toolCount", app.toolbox.count_of(id))
+}
+
+priv fn builtins() -> Vec<Builtin> {
+    [
+        Builtin { id: "browser", name: "Browser Use", kind: "browserUse" },
+        Builtin { id: "computer", name: "Computer Use", kind: "computerUse" },
+        Builtin { id: "codevisor", name: "Codevisor", kind: "codevisor" },
+    ]
+}
+
+priv fn prepare_builtins(app: server.app.App) needs { server.app.AppHost } fails { server.db.Failure } {
+    for builtin in builtins() {
+        let known = app.with_store({ mut store => server.mcp.server_with(mut store.db, builtin.id)? })?
+        if known is .Some(entry) { if !entry.is_text("kind", builtin.kind) { fail server.db.failed_with("Reserved built-in MCP id is already in use: ${builtin.id}") } }
+        let entry = known ?? new_builtin(builtin)
+        let is_on = entry.is_on("enabled") || is_always_on(builtin.id)
+        let saved = builtin_state(app, entry.without("detail").with_flag("enabled", is_on), is_on).with_number("toolCount", app.toolbox.count_of(builtin.id))
+        app.with_store({ mut store => let _ = server.mcp.save_server(mut store.db, saved)? })?
+    }
+}
+
+priv fn new_builtin(builtin: Builtin) -> server.values.Value {
+    server.values.object()
+        .with_text("id", builtin.id)
+        .with_text("name", builtin.name)
+        .with_text("kind", builtin.kind)
+        .with_text("transport", "stdio")
+        .with("args", server.values.list([]))
+        .with_flag("enabled", true)
+        .with_text("authType", "none")
+}
+
+fn builtin_state(app: server.app.App, entry: server.values.Value, is_on: bool) -> server.values.Value needs { server.app.AppHost } {
+    if !is_on { return entry.clone().with_text("connectionState", "disconnected") }
+    let id = entry.said("id")
+    if id == "browser" && !server.browser.is_ready(app) { return entry.clone().with_text("connectionState", "needsSetup").with_some_text("detail", server.chromium.setup_problem(app)) }
+    let missing: Option<str> = if id == "computer" { server.computer.missing_part(app) } else { .None }
+    let detail = missing ?? return entry.clone().with_text("connectionState", "connected")
+    entry.clone().with_text("connectionState", "unavailable").with_text("detail", detail)
+}

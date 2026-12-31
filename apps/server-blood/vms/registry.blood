@@ -1,0 +1,84 @@
+namespace server.vms
+
+priv struct ImagePlace { registry: str, repository: str, reference: str }
+
+priv const ACCEPTED: str = "application/vnd.oci.image.manifest.v1+json"
+priv const UNPACKED_SIZE: str = "org.cirruslabs.tart.uncompressed-size"
+priv const CONTENT_DIGEST: str = "org.cirruslabs.tart.uncompressed-content-digest"
+priv const CHALLENGE_WORD: str = r##"(\w+)="([^"]*)""##
+priv const REGISTRY_MS: u64 = 15000
+
+fn is_registry_image(image: str) -> bool { image_place(image) is .Some(_) }
+
+fn image_disk_bytes(image: str) -> Option<f64> needs { server.https.Https } {
+    let place = image_place(image)?
+    let .Ok(text) = try place.manifest() else { return .None }
+    let manifest = server.values.parse_json_text(text)?
+    disk_bytes([layer.clone() for layer in manifest.items_of("layers") if layer.said("mediaType").contains(".disk.")])
+}
+
+priv fn image_place(image: str) -> Option<ImagePlace> {
+    let at: u64 = std.text.find(image, "/") ?? return .None
+    let registry = "${image[..at]}"
+    if !registry.contains(".") && !registry.contains(":") && registry != "localhost" { return .None }
+    let path = "${image[at + 1..]}"
+    let split: Option<u64> = if path.contains("@") { try std.text.find(path, "@") } else { try std.text.rfind(path, ":") }
+    let .Some(cut) = split else { return .Some(ImagePlace { registry, repository: path, reference: "latest" }) }
+    .Some(ImagePlace { registry, repository: "${path[..cut]}", reference: "${path[cut + 1..]}" })
+}
+
+priv fn ImagePlace.manifest(place: ImagePlace) -> str needs { server.https.Https } fails { server.thrown.Thrown } {
+    let address = "https://${place.registry}/v2/${place.repository}/manifests/${place.reference}"
+    let stream = registry_request(address, .None).open()?
+    defer server.https.Stream.release(move stream)
+    let text: Vec<u8> = []
+    stream.follow({ bytes => text.push_bytes(bytes) })
+    if stream.status() != 401 { return good_text(stream.status(), std.text.from_utf8_lossy(text))? }
+    let token = bearer_token(stream.header("www-authenticate") ?? "")?
+    let answer = registry_request(address, .Some(token)).send()?
+    good_text(answer.status, answer.text())?
+}
+
+priv fn registry_request(address: str, token: Option<str>) -> server.https.Request {
+    let headers: Vec<server.https.Header> = [server.https.Header { name: "accept", value: ACCEPTED.clone() }]
+    if token is .Some(known) { headers.push(server.https.Header { name: "authorization", value: "Bearer $known" }) }
+    server.https.Request { url: address.clone(), headers, timeout_ms: REGISTRY_MS }
+}
+
+priv fn bearer_token(challenge: str) -> str needs { server.https.Https } fails { server.thrown.Thrown } {
+    let words = server.values.object()
+    for found in server.text.all_matches(challenge, CHALLENGE_WORD) { words.put(found.said(1), server.values.text(found.said(2))) }
+    let realm = words.owned("realm") ?? fail trouble("The registry didn't say how to sign in")
+    let query: Vec<str> = ["$name=${server.text.form_component(words.said(name))}" for name in ["service", "scope"].to_vec() if words.has(name)]
+    let answer = (server.https.Request { url: "$realm?${std.text.join(query, "&")}", timeout_ms: REGISTRY_MS }).send()?
+    let reply = server.values.parse_json_text(good_text(answer.status, answer.text())?) ?? server.values.missing()
+    server.text.either(reply.owned("token"), reply.owned("access_token")) ?? fail trouble("The registry didn't hand out a token")
+}
+
+priv fn good_text(status: u64, text: str) -> str fails { server.thrown.Thrown } { if status >= 200 && status < 300 { text.clone() } else { fail trouble("HTTP $status") } }
+
+priv fn disk_bytes(layers: Vec<server.values.Value>) -> Option<f64> {
+    if layers.is_empty() { return .None }
+    let repeated = repeated_digests(layers)
+    let total: f64 = 0.0
+    for layer in layers { total += stored_bytes(layer, repeated) }
+    .Some(total)
+}
+
+priv fn repeated_digests(layers: Vec<server.values.Value>) -> std.Set<str> {
+    let seen = std.Set.new<str>()
+    let repeated = std.Set.new<str>()
+    for layer in layers {
+        let .Some(digest) = layer.record("annotations").owned(CONTENT_DIGEST) else { continue }
+        if !seen.insert(digest.clone()) { let _ = repeated.insert(digest.clone()) }
+    }
+    repeated
+}
+
+priv fn stored_bytes(layer: server.values.Value, repeated: std.Set<str>) -> f64 {
+    let annotations = layer.record("annotations")
+    let unpacked: Option<f64> = try std.num.parse_f64(annotations.said(UNPACKED_SIZE))
+    let .Some(size) = unpacked else { return layer.number_of("size") ?? 0.0 }
+    if annotations.owned(CONTENT_DIGEST) is .Some(digest) { if repeated.contains(digest) { return 0.0 } }
+    size
+}

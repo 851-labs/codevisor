@@ -1,0 +1,42 @@
+namespace server.cursor
+
+pub fn capabilities() -> server.values.Value { server.values.object().with_flag("parameterizedModelPicker", true).with_flag("subagents", true) }
+
+pub fn described(move metadata: server.values.Value) -> server.values.Value {
+    metadata.put("configOptions", described_options(server.harness.field_of(metadata, "configOptions") ?? server.values.list([])))
+    if metadata.object_of("modes") is .Some(modes) { metadata.put("modes", described_modes(modes.to_owned())) }
+    metadata
+}
+
+pub fn described_options(options: server.values.Value) -> server.values.Value {
+    let described: Vec<server.values.Value> = []
+    for option in options.items() {
+        if option.is_text("id", "context") { continue }
+        described.push(if option.is_text("id", "fast") { speed_option(option) } else { option.clone() })
+    }
+    server.values.list(described)
+}
+
+priv fn speed_option(option: server.values.Value) -> server.values.Value {
+    let current = if option.is_text("currentValue", "true") { "fast" } else { "standard" }
+    server.harness.named_option("speed", "Speed", "speed", current, [server.harness.choice("Standard", "standard"), server.harness.choice("Fast", "fast")])
+        .with_some_text("description", server.acp.owned_text(option, "description"))
+}
+
+priv fn described_modes(move modes: server.values.Value) -> server.values.Value {
+    let described: Vec<server.values.Value> = []
+    for mode in modes.items_of("availableModes") {
+        let canonical = canonical_mode(server.acp.owned_text(mode, "id") ?? "")
+        described.push(if canonical == "" { mode.clone() } else { mode.clone().with_text("canonicalId", canonical) })
+    }
+    modes.with("availableModes", server.values.list(described))
+}
+
+priv fn canonical_mode(id: str) -> str {
+    match id {
+        "agent" | "code" => "fullAccess",
+        "plan" | "architect" => "plan",
+        "ask" | "chat" => "ask",
+        _ => "",
+    }
+}

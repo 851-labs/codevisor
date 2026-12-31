@@ -1,0 +1,77 @@
+namespace server.signins
+
+priv const FRESH_FOR_MS: f64 = 300000.0
+const NO_SHARED_SIGN_INS: str = "Account sync is unavailable. Try again when connected."
+
+pub fn check_account(app: server.app.App, id: str, is_forced: bool) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
+    let previous = app.with_store({ mut store => server.accounts.account(mut store.db, id)? })?
+    if previous is .Some(known) { if known.is_text("harnessId", GROK) { return grok_standing(app, known)? } }
+    if server.shared.allowed(try server.shared.probe(app, id))? is .Some(shared) { return announced(app, previous, shared)? }
+    let asked = server.text.now_ms()
+    app.in_lane("sign-in/$id", { =>
+        let account = known_account(app, id)?
+        if is_known_well(account, asked, is_forced) { return public_account(account) }
+        let standing = standing_of(app, account)?
+        if app.is_closing() { fail server.http.refused(503, server.processes.IS_STOPPING) }
+        record_check(app, id, standing)?
+    })?
+}
+
+pub fn refresh_account(app: server.app.App, id: str, is_forced: bool) needs { server.app.AppHost } {
+    let problem = try {
+        let _ = check_account(app, id, is_forced)?
+    
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    }
+    if app.is_closing() { return }
+    if problem is .Some(detail) { note_broken_check(app, id, detail) }
+}
+
+priv fn note_broken_check(app: server.app.App, id: str, detail: str) needs { server.app.AppHost } {
+    let found: Option<server.values.Value> = try known_account(app, id)
+    let .Some(account) = found else { return }
+    let _: Option<server.values.Value> = try record_check(app, id, server.values.object()
+        .with_text("authState", "error")
+        .with_copy("canLogin", account)
+        .with_flag("canLogout", false)
+        .with_text("detail", detail))
+}
+
+priv fn is_known_well(account: server.values.Value, asked: f64, is_forced: bool) -> bool {
+    let .Some(checked) = server.text.moment_of(account.said("lastCheckedAt")) else { return false }
+    let at = checked.to_f64()
+    at > asked || (!is_forced && asked - at < FRESH_FOR_MS)
+}
+
+priv fn standing_of(app: server.app.App, account: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
+    match account.said("harnessId") {
+        "codex" => codex_standing(heard(try read_codex_account(app, place_of(app, account)?))?),
+        "claude-code" => claude_standing(app, place_of(app, account)?),
+        "cursor" => cursor_standing(place_of(app, account)?),
+        _ => agent_standing(app, account)?,
+    }
+}
+
+priv fn agent_standing(app: server.app.App, account: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
+    let harness = account.said("harnessId")
+    let found = app.runner.ask(server.link.Request { method: "probeHarnessAuth", params: server.values.object().with_text("harnessId", harness), account: .Some(link_account(app, account)?) })?
+    let methods = [method.clone().with_text("kind", "agent") for method in found.items_of("methods")]
+    app.signins.methods.put(harness, server.values.list(methods.clone()))
+    let signs_in_itself = harness == MUSE || (harness == ANTIGRAVITY && account.is_text("profileKind", "managed"))
+    server.values.object()
+        .with_text("authState", found.said("state"))
+        .with("authMethod", server.values.null())
+        .with_some_text("label", agent_label(found, harness))
+        .with_flag("canLogin", methods.len() > 0 || signs_in_itself)
+        .with_flag("canLogout", found.is_on("canLogout"))
+        .with("detail", server.values.maybe_text(found.owned("detail")))
+}
+
+priv fn agent_label(found: server.values.Value, harness: str) -> Option<str> {
+    if found.owned("label") is .Some(label) { return .Some(label) }
+    if harness == MUSE && found.said("state") != "authenticated" { .Some("Existing Muse Code account") } else { .None }
+}

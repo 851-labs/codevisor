@@ -1,0 +1,32 @@
+namespace server.resumes
+
+fn active_account(app: server.app.App, harness: str) -> Option<str> needs { server.app.AppHost } fails { server.db.Failure } {
+    for account in app.with_store({ mut store => server.accounts.accounts(mut store.db, harness)? })? { if account.is_on("isActive") { return .Some(account.said("id")) } }
+    .None
+}
+
+fn follow_active_account(app: server.app.App, harness: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(account) = active_account(app, harness)? else { return }
+    for resume in app.with_store({ mut store => server.chats.waiting_auto_resumes(mut store.db)? })? {
+        if resume.said("harnessId") != harness || !resume.has("harnessAccountId") || resume.said("harnessAccountId") == account { continue }
+        check_on_account(app, without_reset(resume).with_real("checks", 0.0), account)?
+    }
+}
+
+fn check_on_account(app: server.app.App, pending: server.values.Value, account: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let chat = pending.said("sessionId")
+    app.with_store({ mut store => store.atomic({ mut store =>
+        let moved = server.accounts.bind_chat(mut store.db, chat, account)?
+        let _ = store.say("session.updated", moved.said("id"), moved)?
+    })? })?
+    save_resume(app, pending.clone().with_text("harnessAccountId", account), server.text.now_ms())?
+    mark_resuming(app, chat)?
+}
+
+fn recheck_account(app: server.app.App, account: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    for resume in app.with_store({ mut store => server.chats.waiting_auto_resumes(mut store.db)? })? {
+        if resume.said("harnessAccountId") != account { continue }
+        save_resume(app, without_reset(resume).with_real("checks", 0.0), server.text.now_ms())?
+        mark_resuming(app, resume.said("sessionId"))?
+    }
+}

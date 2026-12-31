@@ -1,0 +1,108 @@
+namespace server.delivery
+
+pub struct Receipt { pub journal: str, pub route: str, pub seq: u64 }
+
+priv enum Change {
+    Nothing,
+    Plain { event: server.values.Value },
+    Usage { event: server.values.Value, tokens: server.values.Value },
+    Steer { settlement: server.values.Value },
+    Output { events: Vec<server.values.Value> },
+    TurnEnd { rewrites: Vec<Rewrite>, ended: server.values.Value },
+}
+
+pub fn apply_event(app: server.app.App, session: str, event: server.values.Value, receipt: Option<Receipt>) needs { server.app.AppHost } fails { server.db.Failure } {
+    let change = prepared(app, session, event)
+    let closed = app.with_store({ mut store => store.atomic({ mut store => saved(mut store, app.settings.id, session, change, receipt)? })? })?
+    note_saved(app, session, event)
+    report_failure(app, session, event)
+    if closed.len() > 0 { capture_texts(app, session, closed)? }
+}
+
+priv fn report_failure(app: server.app.App, session: str, event: server.values.Value) needs { server.app.AppHost } {
+    let payload = payload_of(event)
+    if event.is_text("kind", "session.error") && payload.text_of("message") is .Some(message) { return server.telemetry.report_turn(app, session, message, payload.owned("stopKind") ?? "harnessFailed") }
+    if event.is_text("kind", "session.updated") && payload.is_text("turnState", "ended") { server.telemetry.report_turn(app, session, payload.owned("stopDetail") ?? "Turn failed", payload.said("stopKind")) }
+}
+
+priv fn prepared(app: server.app.App, session: str, event: server.values.Value) -> Change needs { server.app.AppHost } {
+    if is_echoed_prompt(event) { return .Nothing }
+    let payload = payload_of(event)
+    if event.is_text("kind", "session.updated") {
+        match payload.said("sessionUpdate") {
+            "usage_limits_update" => if payload.object_of("limits") is .Some(_) {
+                note_usage_limits(app, session, payload)
+                return .Nothing
+            },
+            "turn_usage_update" => if payload.object_of("tokens") is .Some(tokens) { return .Usage { event: event.clone(), tokens: tokens.to_owned() } },
+            "steer_settled" => if payload.text_of("steerId") is .Some(_) { return .Steer { settlement: payload } },
+            _ => {},
+        }
+        if payload.is_text("turnState", "ended") { return prepared_end(app, session, event, payload) }
+    }
+    if event.is_text("kind", "session.output") {
+        if parks_question(app, session, payload) { return .Nothing }
+        return prepared_output(app, session, event, payload)
+    }
+    .Plain { event: event.clone() }
+}
+
+priv fn prepared_output(app: server.app.App, session: str, event: server.values.Value, payload: server.values.Value) -> Change needs { server.app.AppHost } {
+    if payload.is_text("kind", "image_generation") { return .Output { events: [with_generated_image(app, event, payload)] } }
+    .Output { events: app.annotator.annotate(session, with_tool_images(app, event, payload)) }
+}
+
+priv fn prepared_end(app: server.app.App, session: str, event: server.values.Value, payload: server.values.Value) -> Change needs { server.app.AppHost } {
+    app.annotator.forget(session)
+    finish_turn(app, session)
+    let rewrites = match try open_rewrites(app, session) {
+        .Ok(found) => found,
+        .Err(failure) => {
+            std.sys.Stdio.eprintln("Assistant artifact promotion failed for $session: ${failure.message}")
+            []
+        },
+    }
+    if payload.is_text("stopKind", "authRequired") { note_expired_account(app, session, payload.owned("stopDetail")) }
+    .TurnEnd { rewrites, ended: with_update_pause(app, session, event, payload) }
+}
+
+priv fn open_rewrites(app: server.app.App, session: str) -> Vec<Rewrite> needs { server.app.AppHost } fails { server.db.Failure } {
+    let texts = app.with_store({ mut store => server.chats.open_texts(mut store.db, session)? })?
+    text_rewrites(app, session, texts)?
+}
+
+priv fn saved(mut store: server.app.Store, server_id: str, session: str, change: Change, receipt: Option<Receipt>) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let closed: Vec<server.values.Value> = []
+    match change {
+        .Nothing => {},
+        .Plain { event } => write_event(mut store, server_id, session, event)?,
+        .Usage { event, tokens } => {
+            let payload = usage_after_turn(mut store, session, tokens)?
+            write_event(mut store, server_id, session, event.clone().with("payload", payload))?
+        },
+        .Steer { settlement } => settle_steer(mut store, server_id, session, settlement)?,
+        .Output { events } => { closed = closing_texts(mut store, server_id, session, events)? },
+        .TurnEnd { rewrites, ended } => {
+            write_rewrites(mut store, server_id, session, rewrites)?
+            if (try finalize_answer(mut store, server_id, session)) is .Err(failure) { std.sys.Stdio.eprintln("Assistant artifact promotion failed for $session: ${failure.message}") }
+            write_event(mut store, server_id, session, ended)?
+        },
+    }
+    if receipt is .Some(known) { server.chats.record_receipt(mut store.db, known.journal, known.route, known.seq.to_i64())? }
+    closed
+}
+
+priv fn closing_texts(mut store: server.app.Store, server_id: str, session: str, events: Vec<server.values.Value>) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let before = server.chats.open_texts(mut store.db, session)?
+    for event in events { write_event(mut store, server_id, session, event)? }
+    if before.len() == 0 { return [] }
+    let after = server.chats.open_texts(mut store.db, session)?
+    let closed = [text.clone() for text in before if !holds_text(after, text)]
+    if closed.len() > 0 { server.chats.mark_captures(mut store.db, server.values.list(closed.clone()))? }
+    closed
+}
+
+priv fn holds_text(texts: Vec<server.values.Value>, wanted: server.values.Value) -> bool {
+    for text in texts { if text.said("itemId") == wanted.said("itemId") && text.said("entryKey") == wanted.said("entryKey") { return true } }
+    false
+}

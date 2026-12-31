@@ -1,0 +1,36 @@
+namespace server.webpages
+
+priv const BUNDLE: str = "^[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+$$"
+priv const APP_PATIENCE_NS: u64 = 5000000000
+priv const APP_ICON_SIDE: str = "128"
+
+fn app_icon(bundle: str, path: Option<str>) -> Option<Picture> needs { server.app.AppHost } {
+    if std.os.target() != .MacOs || !server.text.matches(bundle, BUNDLE) { return .None }
+    let given = path ?? ""
+    if given.starts_with("/") && given.ends_with(".app") { if icon_of_app(given, bundle) is .Some(icon) { return .Some(icon) } }
+    let found = said_by("/usr/bin/mdfind", ["kMDItemCFBundleIdentifier == \"$bundle\""]) ?? ""
+    for line in std.text.split(found, "\n") {
+        let app = std.text.trim(line)
+        if !app.ends_with(".app") || app == given { continue }
+        if icon_of_app(app, bundle) is .Some(icon) { return .Some(icon) }
+    }
+    .None
+}
+
+priv fn icon_of_app(app: str, bundle: str) -> Option<Picture> needs { server.app.AppHost } {
+    if plist_value(app, "CFBundleIdentifier") != .Some(bundle.clone()) { return .None }
+    let name = plist_value(app, "CFBundleIconFile")?
+    let file = if server.files.name_of(name).contains(".") { name.clone() } else { "$name.icns" }
+    let output = "${server.files.temporary_folder()}/codevisor-app-icon-${server.db.new_id()}.png"
+    defer server.files.remove_quietly(output)
+    let _ = said_by("/usr/bin/sips", ["-s", "format", "png", "-Z", APP_ICON_SIDE.clone(), "$app/Contents/Resources/$file", "--out", output.clone()])?
+    let .Ok(bytes) = try server.files.bytes_of(output) else { return .None }
+    icon_from(bytes.view_of().to_vec())
+}
+
+priv fn plist_value(app: str, key: str) -> Option<str> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } {
+    let value = std.text.trim(said_by("/usr/bin/plutil", ["-extract", key.clone(), "raw", "-o", "-", "$app/Contents/Info.plist"]) ?? "")
+    if value == "" { .None } else { .Some(value) }
+}
+
+priv fn said_by(program: str, args: Vec<str>) -> Option<str> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } { (server.processes.Launch { program: program.clone(), args: args.clone(), timeout_ns: APP_PATIENCE_NS }).answer() }

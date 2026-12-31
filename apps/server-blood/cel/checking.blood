@@ -1,0 +1,257 @@
+namespace server.cel
+
+pub struct Field { pub name: str, pub type_name: str }
+
+pub struct Shape { pub name: str, pub fields: Vec<Field> }
+
+pub struct Variable { pub name: str, pub type_name: str }
+
+pub struct Scope { pub variables: Vec<Variable> = [], pub shapes: Vec<Shape> = [], pub allows_any: bool = false }
+
+pub struct Program { pub tree: Tree, scope: Scope, types: Vec<Option<Type>> }
+
+struct Local { name: str, type: Type }
+
+const CONSTANTS: str = "string bool int uint double map list bytes null_type type google optional cel"
+priv const OPEN_OBJECTS: [str; 3] = ["bytes", "google.protobuf.Timestamp", "google.protobuf.Duration"]
+priv const TYPE_CONSTANTS: str = "string bool int uint double map list bytes null_type type"
+
+pub fn check(tree: Tree, scope: Scope) -> Program fails { Problem } {
+    let program = Program { tree: tree.clone(), scope: scope.clone(), types: [Option<Type>.None for _ in 0..tree.nodes.len()] }
+    let locals: Vec<Local> = []
+    let _ = program.check(tree.root, mut locals)?
+    program
+}
+
+pub fn is_taken(name: str) -> bool { is_reserved(name) || std.text.split(CONSTANTS, " ").contains(name) }
+
+pub fn Program.gives(program: Program) -> str {
+    match program.type_at(program.tree.root).name {
+        "list<dyn>" => "list",
+        "map<dyn, dyn>" => "map",
+        _ => program.type_at(program.tree.root).name,
+    }
+}
+
+fn Program.type_at(program: Program, at: u64) -> Type { program.types[at].clone() ?? any() }
+
+fn Scope.shape(scope: Scope, name: str) -> Option<Shape> {
+    for shape in scope.shapes { if shape.name == name { return .Some(shape.clone()) } }
+    .None
+}
+
+fn Shape.type_of(shape: Shape, name: str) -> Option<Type> {
+    for field in shape.fields { if field.name == name { return .Some(type_named(field.type_name)) } }
+    .None
+}
+
+fn is_type_constant(name: str) -> bool { std.text.split(TYPE_CONSTANTS, " ").contains(name) }
+
+priv fn Program.check(mut program: Program, at: u64, mut locals: Vec<Local>) -> Type fails { Problem } {
+    let type = program.type_of(at, mut locals)?
+    program.types[at] = .Some(type.clone())
+    type
+}
+
+priv fn Program.type_of(mut program: Program, at: u64, mut locals: Vec<Local>) -> Type fails { Problem } {
+    let node = program.tree.node(at)
+    if node.macro != .None { return program.check_macro(at, node, mut locals)? }
+    match node.op {
+        .Value => node.value.type(),
+        .Name => program.variable(node.name, locals) ?? fail Problem { message: "Unknown variable: ${node.name}", start: node.pos, end: node.end, has_place: true, is_unknown_name: true },
+        .Field => {
+            let subject = program.check(node.kids[0], mut locals)?
+            program.access(at, node, subject)?
+        },
+        .Index => {
+            let subject = program.check(node.kids[0], mut locals)?
+            let _ = program.check(node.kids[1], mut locals)?
+            program.access(at, node, subject)?
+        },
+        .Call => program.check_call(at, node, mut locals)?,
+        .Method => program.check_method(at, node, mut locals)?,
+        .List => program.check_list(node, mut locals)?,
+        .Map => program.check_map(node, mut locals)?,
+        .Choice => program.check_choice(at, node, mut locals)?,
+        .Or | .And => program.check_logic(at, node, mut locals)?,
+        .Not | .Negative => program.check_prefix(at, node, mut locals)?,
+        _ => program.check_pair(at, node, mut locals)?,
+    }
+}
+
+priv fn Program.variable(program: Program, name: str, locals: Vec<Local>) -> Option<Type> {
+    let found: Option<Type> = .None
+    for local in locals { if local.name == name { found = .Some(local.type.clone()) } }
+    if found is .Some(type) { return .Some(type.clone()) }
+    if is_type_constant(name) { return .Some(type_named("type")) }
+    match name {
+        "google" => return .Some(type_named("map")),
+        "optional" => return .Some(type_named("OptionalNamespace")),
+        "cel" => return .Some(type_named("CelNamespace")),
+        _ => {},
+    }
+    for variable in program.scope.variables { if variable.name == name { return .Some(type_named(variable.type_name)) } }
+    if program.scope.allows_any && !is_reserved(name) { .Some(any()) } else { .None }
+}
+
+priv fn Program.access(program: Program, at: u64, node: Node, subject: Type) -> Type fails { Problem } {
+    if subject.kind == .Any && !subject.is_wrapped() { return subject.clone() }
+    let index = if node.op == .Index { program.type_at(node.kids[1]).family() } else { "string" }
+    if subject.kind == .List {
+        if index != "int" && index != "dyn" { fail program.tree.problem(at, "List index must be int, got '$index'") }
+        return subject.value()
+    }
+    if subject.kind == .Map { return subject.value() }
+    let shape = program.scope.shape(subject.name)
+    if shape is .None && !OPEN_OBJECTS.to_vec().contains(subject.name) { fail program.tree.problem(at, "Cannot index type '${subject.shown()}'") }
+    if index != "string" && index != "dyn" { fail program.tree.problem(at, "Cannot index type '${subject.name}' with type '$index'") }
+    let .Some(known) = shape else { return any() }
+    let .Some(name) = program.field_named(node) else { return any() }
+    known.type_of(name) ?? fail program.tree.problem(at, "No such key: $name")
+}
+
+priv fn Program.field_named(program: Program, node: Node) -> Option<str> {
+    if node.op == .Field { return .Some(node.name.clone()) }
+    if program.tree.node(node.kids[1]).value is .Text { text } { return .Some(text.clone()) }
+    .None
+}
+
+priv fn Program.check_call(mut program: Program, at: u64, node: Node, mut locals: Vec<Local>) -> Type fails { Problem } {
+    let given: Vec<Type> = []
+    for kid in node.kids { given.push(program.check(kid, mut locals)?) }
+    if node.name == "type" && given.len() == 1 { return type_named("type") }
+    let found = signature_for(signatures_of(node.name, false, given.len()), .None, given)
+    let .Some(signature) = found else { fail program.tree.problem(at, "found no matching overload for '${node.name}(${shown_types(given)})'") }
+    signature.gives
+}
+
+priv fn Program.check_method(mut program: Program, at: u64, node: Node, mut locals: Vec<Local>) -> Type fails { Problem } {
+    let receiver = program.check(node.kids[0], mut locals)?
+    let signatures = signatures_of(node.name, true, node.kids.len() - 1)
+    let given: Vec<Type> = []
+    for index in 1..node.kids.len() { given.push(program.check(node.kids[index], mut locals)?) }
+    if receiver.kind == .Any { if given_by_all(signatures) is .Some(type) { return type.clone() } }
+    let found = signature_for(signatures, .Some(receiver.clone()), given)
+    let .Some(signature) = found else { fail program.tree.problem(at, "found no matching overload for '${receiver.family()}.${node.name}(${shown_types(given)})'") }
+    signature.gives
+}
+
+fn shown_types(types: Vec<Type>) -> str { std.text.join([type.shown() for type in types], ", ") }
+
+priv fn Program.check_list(mut program: Program, node: Node, mut locals: Vec<Local>) -> Type fails { Problem } {
+    if node.kids.len() == 0 { return type_named("list<T>") }
+    let item = program.check(node.kids[0], mut locals)?
+    for index in 1..node.kids.len() { item = program.check_like(item, node.kids[index], "List elements must have the same type,", mut locals)? }
+    list_of(item)
+}
+
+priv fn Program.check_map(mut program: Program, node: Node, mut locals: Vec<Local>) -> Type fails { Problem } {
+    if node.kids.len() == 0 { return type_named("map<K, V>") }
+    let key = program.check(node.kids[0], mut locals)?
+    let value = program.check(node.kids[1], mut locals)?
+    for index in 1..node.kids.len() / 2 {
+        key = program.check_like(key, node.kids[index * 2], "Map key uses wrong type,", mut locals)?
+        value = program.check_like(value, node.kids[index * 2 + 1], "Map value uses wrong type,", mut locals)?
+    }
+    map_of(key, value)
+}
+
+priv fn Program.check_like(mut program: Program, expected: Type, at: u64, complaint: str, mut locals: Vec<Local>) -> Type fails { Problem } {
+    let type = program.check(at, mut locals)?
+    if type.is(expected) || expected.is_empty() { return type }
+    if type.is_empty() { return expected.clone() }
+    fail program.tree.problem(at, "$complaint expected type '${expected.shown()}' but found '${type.shown()}'")
+}
+
+priv fn Program.check_condition(mut program: Program, at: u64, label: str, mut locals: Vec<Local>) fails { Problem } {
+    let type = program.check(at, mut locals)?
+    if !type.is_yes_or_no() { fail program.tree.problem(at, "$label, got '${type.shown()}'") }
+}
+
+priv fn Program.check_choice(mut program: Program, at: u64, node: Node, mut locals: Vec<Local>) -> Type fails { Problem } {
+    program.check_condition(node.kids[0], CONDITION, mut locals)?
+    let yes = program.check(node.kids[1], mut locals)?
+    let no = program.check(node.kids[2], mut locals)?
+    yes.joined(no) ?? fail program.tree.problem(at, "Ternary branches must have the same type, got '${yes.shown()}' and '${no.shown()}'")
+}
+
+const CONDITION: str = "Ternary condition must be bool"
+
+priv fn Program.check_logic(mut program: Program, at: u64, node: Node, mut locals: Vec<Local>) -> Type fails { Problem } {
+    let left = program.check(node.kids[0], mut locals)?
+    let right = program.check(node.kids[1], mut locals)?
+    for side in [left, right] { if !side.is_yes_or_no() { fail program.tree.problem(at, "Logical operator requires bool operands, got '${side.shown()}'") } }
+    type_named("bool")
+}
+
+priv fn Program.check_prefix(mut program: Program, at: u64, node: Node, mut locals: Vec<Local>) -> Type fails { Problem } {
+    let operand = program.check(node.kids[0], mut locals)?
+    if operand.kind == .Any { return if node.op == .Not { type_named("bool") } else { any() } }
+    if takes_prefix(node.op, operand.name) { return operand }
+    fail program.tree.problem(at, "no such overload: ${prefix_sign(node.op)}${operand.shown()}")
+}
+
+fn takes_prefix(op: Op, name: str) -> bool { if op == .Not { name == "bool" } else { name == "int" || name == "double" } }
+
+fn prefix_sign(op: Op) -> str { if op == .Not { "!" } else { "-" } }
+
+priv fn Program.check_pair(mut program: Program, at: u64, node: Node, mut locals: Vec<Local>) -> Type fails { Problem } {
+    let left = program.check(node.kids[0], mut locals)?
+    let right = program.check(node.kids[1], mut locals)?
+    let found = overloads_of(node.op, left, right)
+    let is_settled = left.has_any() || right.has_any() || found.len() == 1
+    if is_settled { if given_by(found) is .Some(type) { return type.clone() } }
+    fail program.tree.problem(at, "no such overload: ${left.shown()} ${node.op.sign()} ${right.shown()}")
+}
+
+priv fn Program.check_macro(mut program: Program, at: u64, node: Node, mut locals: Vec<Local>) -> Type fails { Problem } {
+    if node.macro == .Has { return program.check_presence(node.kids[0], mut locals)? }
+    let name = program.tree.node(node.kids[1]).name
+    if node.macro == .Bind {
+        locals.push(Local { name, type: program.check(node.kids[2], mut locals)? })
+    } else {
+        locals.push(Local { name, type: program.item_type(node.kids[0], mut locals)? })
+    }
+    let given = program.check_body(node, mut locals)?
+    locals.truncate(locals.len() - 1)
+    given
+}
+
+priv fn Program.check_body(mut program: Program, node: Node, mut locals: Vec<Local>) -> Type fails { Problem } {
+    match node.macro {
+        .Bind => program.check(node.kids[3], mut locals)?,
+        .Transform => list_of(program.check(node.kids[2], mut locals)?),
+        .TransformWhere => {
+            program.check_condition(node.kids[2], node.macro.label(), mut locals)?
+            list_of(program.check(node.kids[3], mut locals)?)
+        },
+        .Filter => {
+            let item = locals[locals.len() - 1].type.clone()
+            program.check_condition(node.kids[2], node.macro.label(), mut locals)?
+            list_of(item)
+        },
+        _ => {
+            program.check_condition(node.kids[2], node.macro.label(), mut locals)?
+            type_named("bool")
+        },
+    }
+}
+
+priv fn Program.item_type(mut program: Program, at: u64, mut locals: Vec<Local>) -> Type fails { Problem } {
+    let type = program.check(at, mut locals)?
+    match type.kind {
+        .Any => type,
+        .List => type.value(),
+        .Map => type.key(),
+        _ => fail program.tree.problem(at, "Expression of type '${type.shown()}' cannot be range of a comprehension (must be list, map, or dynamic)."),
+    }
+}
+
+priv fn Program.check_presence(mut program: Program, at: u64, mut locals: Vec<Local>) -> Type fails { Problem } {
+    if program.tree.op(at) != .Field { fail program.tree.problem(at, "has() invalid argument") }
+    let root = at
+    while program.tree.op(root) == .Field { root = program.tree.kid(root, 0) }
+    if program.tree.op(root) != .Name { fail program.tree.problem(root, "has() invalid argument") }
+    let _ = program.check(root, mut locals)?
+    type_named("bool")
+}

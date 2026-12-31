@@ -1,0 +1,137 @@
+namespace server.vms
+
+struct TartOptions { image: Option<str>, base: str, cpus: f64, memory_gib: f64, free_disk_gib: f64 }
+
+priv const LEAST_CPUS: f64 = 2.0
+priv const LEAST_MEMORY_GIB: f64 = 4.0
+priv const SPARE_CPUS: f64 = 2.0
+priv const SPARE_MEMORY_GIB: f64 = 4.0
+priv const FREE_DISK_GIB: f64 = 40.0
+priv const MIB_PER_GIB: f64 = 1024.0
+priv const GUEST_LOOKS: u64 = 60
+priv const GUEST_LOOK_MS: u64 = 2000
+
+fn tart_unavailable(app: server.app.App, options: server.values.Value) -> Option<str> needs { server.app.AppHost } fails { server.thrown.Thrown } { tart_disk_shortfall(app, tart_options(options).free_disk_gib, 0.0)? }
+
+fn tart_full(app: server.app.App, options: server.values.Value) -> Option<str> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if !tart_options(options).is_mac() || !has_tart(app) { return .None }
+    full_of_mac_vms(app)?
+}
+
+fn tart_maximums() -> server.values.Value needs { server.gauges.Machine } {
+    server.values.object()
+        .with_real("cpu", std.num.max(LEAST_CPUS, server.gauges.Machine.cores().to_f64() - SPARE_CPUS))
+        .with_real("memoryGiB", std.num.max(LEAST_MEMORY_GIB, whole_gib(server.gauges.Machine.memory()) - SPARE_MEMORY_GIB))
+}
+
+fn tart_plan(app: server.app.App, options: server.values.Value, channel: str) -> Plan needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let wanted = tart_options(options)
+    let stages: Vec<str> = []
+    let is_installed = has_tart(app)
+    if !is_installed { stages.push("tart") }
+    let image = mac_image_for(app, wanted, channel)?
+    if image is .Some(known) { if !is_installed || !has_tart_vm(app, known.name)? { stages.push("image") } }
+    stages.push("create")
+    stages.push("boot")
+    Plan { stages, is_preinstalled: image is .Some(_) || is_mac_image(wanted.image ?? ""), channel: channel.clone() }
+}
+
+fn prepare_tart(app: server.app.App, options: server.values.Value, plan: Plan, tell: (server.vms.Told) -> ()) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if !has_tart(app) {
+        if plan.stages.contains("tart") { begin_stage(tell, "tart") }
+        install_tart(app, tell)?
+    }
+    let wanted = tart_options(options)
+    let .Some(image) = mac_image_for(app, wanted, plan.channel)? else { return with_image(options, wanted.image ?? wanted.base) }
+    if plan.stages.contains("image") { begin_stage(tell, "image") }
+    ensure_mac_image(app, image, wanted, tell)?
+    with_image(options, image.name)
+}
+
+fn create_tart(app: server.app.App, spec: Spec, options: server.values.Value, tell: (server.vms.Told) -> ()) -> Created needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let wanted = tart_options(options)
+    let image = wanted.image ?? wanted.base.clone()
+    ensure_pulled(app, image, wanted, tell)?
+    let name = vm_name(spec)
+    say(tell, "tart clone $image $name")
+    let _ = must_tart(app, ["clone", image.clone(), name.clone()])?
+    match try boot_clone(app, name, wanted, tell) {
+        .Ok(platform) => Created { id: name, platform: platform.clone(), is_preinstalled: is_mac_image(image) },
+        .Err(thrown) => {
+            remove_tart(app, name)
+            fail thrown.clone()
+        },
+    }
+}
+
+fn run_in_tart(app: server.app.App, name: str, script: Script, tell: (server.vms.Told) -> ()) -> server.processes.Answered needs { server.app.AppHost } {
+    let command = tart_script(app, name, script.text)
+    command.input = script.input.clone()
+    command.timeout_ms = script.timeout_ms
+    command.run(app, tell)
+}
+
+fn tart_standing(app: server.app.App, name: str) -> Standing needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    for vm in tart_vms(app, "local")? { if vm.name == name { return if vm.is_running { .Running } else { .Stopped } } }
+    .Gone
+}
+
+fn tart_machines(app: server.app.App, owner: str) -> Vec<Listed> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let found: Vec<Listed> = []
+    if !has_tart(app) { return found }
+    for vm in tart_vms(app, "local")? { if listed_vm(vm.name, owner) is .Some(listed) { found.push(listed.clone()) } }
+    found
+}
+
+fn boot_tart(app: server.app.App, name: str, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    say(tell, "tart run --no-graphics $name")
+    start_tart_vm(app, name)?
+    say(tell, "Waiting for an IP address")
+    say(tell, "Got ${tart_address(app, name)?}")
+    say(tell, "Waiting for the guest agent")
+    for _ in 0..GUEST_LOOKS {
+        if is_good(tart(app, ["exec", name.clone(), "true"], ignored)) { return say(tell, "The guest agent is ready") }
+        if app.is_closing() { break }
+        wait_ms(GUEST_LOOK_MS)
+    }
+    fail trouble("The Tart guest agent in $name never answered")
+}
+
+fn size_tart(app: server.app.App, name: str, wanted: TartOptions, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let cpus = server.text.number_text(wanted.cpus)
+    let memory = server.text.number_text(wanted.memory_gib * MIB_PER_GIB)
+    say(tell, "tart set $name --cpu $cpus --memory $memory")
+    let _ = must_tart(app, ["set", name.clone(), "--cpu", cpus, "--memory", memory])?
+}
+
+fn require_mac_slot(app: server.app.App) needs { server.app.AppHost } fails { server.thrown.Thrown } { if full_of_mac_vms(app)? is .Some(full) { fail trouble(full) } }
+
+fn require_disk(app: server.app.App, wanted: TartOptions, image_bytes: f64) needs { server.app.AppHost } fails { server.thrown.Thrown } { if tart_disk_shortfall(app, wanted.free_disk_gib, image_bytes)? is .Some(shortfall) { fail trouble(shortfall) } }
+
+fn tart_script(app: server.app.App, name: str, text: str) -> Command needs { server.app.AppHost } { tart_command(app, ["exec", "-i", name.clone(), "sh", "-c", text.clone()]) }
+
+fn TartOptions.is_mac(options: TartOptions) -> bool { std.text.lower(options.base).contains("macos") || is_mac_image(options.image ?? "") }
+
+fn with_image(options: server.values.Value, image: str) -> server.values.Value { options.clone().with_text(PREPARED_IMAGE, image) }
+
+const PREPARED_IMAGE: str = "preparedImage"
+priv const DEFAULT_BASE: str = "ghcr.io/cirruslabs/macos-tahoe-base:latest"
+
+priv fn tart_options(options: server.values.Value) -> TartOptions {
+    TartOptions {
+        image: filled_text(options, PREPARED_IMAGE),
+        base: filled_text(options, "image") ?? DEFAULT_BASE.clone(),
+        cpus: options.number_of("cpu") ?? LEAST_CPUS,
+        memory_gib: options.number_of("memoryGiB") ?? LEAST_MEMORY_GIB,
+        free_disk_gib: options.number_of("minFreeDiskGiB") ?? FREE_DISK_GIB,
+    }
+}
+
+priv fn boot_clone(app: server.app.App, name: str, wanted: TartOptions, tell: (server.vms.Told) -> ()) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let platform = tart_platform(app, name)?
+    if platform == "darwin" { require_mac_slot(app)? }
+    size_tart(app, name, wanted, tell)?
+    begin_stage(tell, "boot")
+    boot_tart(app, name, tell)?
+    platform
+}

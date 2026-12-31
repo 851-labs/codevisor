@@ -1,0 +1,23 @@
+namespace server.pi
+
+priv const USAGE_LIMITS: [str; 3] = [
+    "^You have hit your ChatGPT usage limit(?: \\(\\w+ plan\\))?\\.(?: Try again in ~\\d+ min\\.)?$$",
+    "(?i)^Codex error: .*\\busage limit\\b",
+    "\\b(?:GoUsageLimitError|FreeUsageLimitError)\\b|Monthly usage limit reached",
+]
+
+pub fn failure_detail(outcome: Option<Outcome>) -> Option<str> {
+    let ended = outcome?
+    if ended.reason != "error" { return .None }
+    .Some(ended.error.clone() ?? "Pi stopped with an error.")
+}
+
+pub fn stop_for(detail: str, now_ms: f64) -> server.values.Value {
+    if is_usage_limit(detail) { return server.harness.usage_limit_stop(detail, server.harness.reset_time_in(detail, now_ms)) }
+    server.values.object().with_text("stopDetail", detail)
+}
+
+priv fn is_usage_limit(detail: str) -> bool {
+    for pattern in USAGE_LIMITS { if server.text.matches(detail, pattern) { return true } }
+    server.harness.is_out_of_credits(detail)
+}

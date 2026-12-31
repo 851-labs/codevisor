@@ -1,0 +1,88 @@
+namespace server.managed
+
+priv const CONFIG_PREFIX: str = "config."
+priv const DESCRIBED: [str; 7] = ["configOptions", "modes", "skills", "supportsGoals", "steersAtNextStep", "unappliedConfigSelections", "supportsSteering"]
+
+fn discovery_reply(app: server.app.App, request: server.http.Request) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused } {
+    let shown = match request.path {
+        "/v1/navigation" => allowed(try read_navigation(app))?,
+        "/v1/workspaces" => navigation_part(app, "workspaces")?,
+        "/v1/workspace-panes" => navigation_part(app, "panes")?,
+        "/v1/sessions" => navigation_part(app, "sessions")?,
+        "/v1/events/cursor" => server.values.object().with_copy_as("cursor", allowed(try read_navigation(app))?, "eventCursor"),
+        "/v1/projects" => server.values.list([project_record(assignment_of(app))]),
+        "/v1/harnesses" => allowed(try discovered(app, request, false))?,
+        "/v1/capabilities" => allowed(try discovered(app, request, true))?,
+        _ => return .None,
+    }
+    .Some(uncached(200, shown))
+}
+
+priv fn navigation_part(app: server.app.App, name: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } { server.values.list(allowed(try read_navigation(app))?.items_of(name).to_vec()) }
+
+priv fn discovered(app: server.app.App, request: server.http.Request, is_inspecting: bool) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    let project = assignment_of(app).project
+    let harness = asked_or(request, "harnessId", project.harness)
+    let folder = if harness == CLAUDE { asked_or(request, "cwd", project.folder) } else { project.folder.clone() }
+    if harness == CLAUDE {
+        let session = asked_or(request, "sessionId", "")
+        let probe = claude_probe(app, folder, if session == "" { Option<str>.None } else { .Some(session) })? ?? return listing(is_inspecting, [])
+        let outcome = try described_harness(app, request, probe.account, folder, is_inspecting)
+        end_probe(app, probe)
+        match outcome {
+            .Ok(shown) => return shown.clone(),
+            .Err(problem) => fail problem.clone(),
+        }
+    }
+    if harness != project.harness { return listing(is_inspecting, []) }
+    described_harness(app, request, project_account(app, server.values.missing())?, folder, is_inspecting)?
+}
+
+priv fn asked_or(request: server.http.Request, name: str, usual: str) -> str {
+    let asked = request.said(name)
+    if asked == "" { usual.clone() } else { asked }
+}
+
+priv fn listing(is_inspecting: bool, found: Vec<server.values.Value>) -> server.values.Value { if is_inspecting { server.values.object().with("harnesses", server.values.list(found.clone())) } else { server.values.list(found.clone()) } }
+
+priv fn described_harness(app: server.app.App, request: server.http.Request, account: server.link.Account, folder: str, is_inspecting: bool) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    let known = discovered_harness(app, account.harness_id)? ?? return listing(is_inspecting, [])
+    let harness = signed_in(known, account)
+    if !is_inspecting { return server.values.list([harness]) }
+    if !harness.record("readiness").is_text("state", "ready") { return listing(true, []) }
+
+    let params = server.values.object().with_text("harnessId", account.harness_id).with_text("cwd", folder).with("configSelections", selections_in(request))
+    let metadata = ask_runner(app, server.link.Request { method: "inspectHarness", params, account: .Some(account.clone()) })?
+    let shown = server.values.object().with("harness", harness)
+    for name in DESCRIBED { if metadata.part(name) is .Some(value) { shown.put(name, value) } }
+    if !shown.has("supportsSteering") { shown.put("supportsSteering", server.values.flag(true)) }
+    listing(true, [shown])
+}
+
+priv fn selections_in(request: server.http.Request) -> server.values.Value {
+    let selections = server.values.object()
+    for (name, value) in request.pairs() { if name.starts_with(CONFIG_PREFIX) && name.len() > CONFIG_PREFIX.len { selections.put("${name[CONFIG_PREFIX.len..]}", server.values.text(value)) } }
+    selections
+}
+
+priv fn signed_in(harness: server.values.Value, account: server.link.Account) -> server.values.Value {
+    let env = account.env ?? server.values.object()
+    let has_key = env.filled("OPENAI_API_KEY") is .Some(_) || env.filled("ANTHROPIC_API_KEY") is .Some(_)
+    let profile = server.values.object()
+        .with_text("id", account.id)
+        .with_text("harnessId", account.harness_id)
+        .with_text("profileKind", "managed")
+        .with_text("label", if has_key { "API key" } else { "Codevisor Cloud" })
+        .with_some_text("authMethod", if has_key { .Some("apiKey") } else { Option<str>.None })
+        .with_text("authState", "authenticated")
+        .with_flag("isActive", true)
+        .with_flag("canLogin", false)
+        .with_flag("canLogout", false)
+    let auth = server.values.object()
+        .with_text("state", "authenticated")
+        .with_text("activeAccountId", account.id)
+        .with("accounts", server.values.list([profile]))
+        .with("loginMethods", server.values.list([]))
+        .with_flag("supportsMultipleAccounts", false)
+    harness.clone().with_flag("enabled", true).with_flag("desiredEnabled", true).with("auth", auth)
+}

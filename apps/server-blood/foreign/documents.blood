@@ -1,0 +1,84 @@
+namespace server.foreign
+
+@derive(Copy, Eq) enum Format { Json, Toml, Yaml }
+
+pub struct Refused { pub message: str, pub code: str }
+
+priv const CODEX_HOME: str = "~/.codex/"
+priv const CONFIG_HOME: str = "~/.config/"
+priv const HOME: str = "~/"
+
+fn missing(message: str) -> Refused { Refused { message: message.clone(), code: "notFound" } }
+
+fn unsupported(message: str) -> Refused { Refused { message: message.clone(), code: "unsupported" } }
+
+fn conflict(message: str) -> Refused { Refused { message: message.clone(), code: "conflict" } }
+
+fn unreadable(message: str) -> Refused { Refused { message: message.clone(), code: "" } }
+
+fn readable<T: ?Discard>(move outcome: Result<T, server.thrown.Thrown>) -> T fails { Refused } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(thrown) => fail unreadable(thrown.message),
+    }
+}
+
+fn saved<T: ?Discard>(move outcome: Result<T, server.db.Failure>) -> T fails { Refused } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(failure) => fail unreadable(failure.message),
+    }
+}
+
+fn format_of(spec: server.values.Value) -> Format {
+    match spec.said("format") {
+        "toml" => .Toml,
+        "yaml" => .Yaml,
+        _ => .Json,
+    }
+}
+
+fn config_path(app: server.app.App, spec: server.values.Value) -> str needs { std.sys.ProcSys } {
+    let env = server.environment.Environment.inherited()
+    let path = spec.said("path")
+    if below(path, CODEX_HOME, env.filled("CODEX_HOME")) is .Some(moved) { return moved.clone() }
+    if below(path, CONFIG_HOME, env.filled("XDG_CONFIG_HOME")) is .Some(moved) { return moved.clone() }
+    below(path, HOME, .Some(app.settings.home.clone())) ?? path
+}
+
+priv fn below(path: str, start: str, folder: Option<str>) -> Option<str> {
+    let home = folder?
+    if !path.starts_with(start) { return .None }
+    .Some(server.files.join(home, "${path[start.len()..]}"))
+}
+
+fn parsed(content: str, format: Format) -> server.values.Value fails { Refused } {
+    if std.text.trim(content) == "" { return server.values.object() }
+    let root = match format {
+        .Json => server.jsonc.parse(content) catch { mistake => fail unreadable("invalid JSON at offset ${mistake.offset}: ${mistake.name}") },
+        .Toml => toml_document(content)?,
+        .Yaml => server.values.parse_yaml(content) ?? fail unreadable("This file isn't valid YAML"),
+    }
+    if !root.is_object() { fail unreadable("config root is not an object (${format_name(format)})") }
+    root
+}
+
+fn servers_in(root: server.values.Value, key: str) -> Option<server.values.Value> {
+    let found = root.clone()
+    for name in std.text.split(key, ".") { found = found.part(name)? }
+    if found.is_object() { .Some(found) } else { .None }
+}
+
+fn entry_in(content: str, spec: server.values.Value, name: str) -> Option<server.values.Value> fails { Refused } {
+    let root = parsed(content, format_of(spec))?
+    let .Some(servers) = servers_in(root, spec.said("key")) else { return .None }
+    server.oauth.owned_object(servers, name)
+}
+
+priv fn format_name(format: Format) -> str {
+    match format {
+        .Json => "json",
+        .Toml => "toml",
+        .Yaml => "yaml",
+    }
+}

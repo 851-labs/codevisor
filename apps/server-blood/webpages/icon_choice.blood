@@ -1,0 +1,117 @@
+namespace server.webpages
+
+struct Ranked { url: str, rank: f64 }
+
+priv const LINK_TAG: str = "(?i)<link\\b[^>]*>"
+priv const SIZE: str = "(?i)(\\d+)x(\\d+)"
+priv const ANY_SIZE: str = "(?i)\\bany\\b"
+priv const SVG_ADDRESS: str = "(?i)\\.svg(?:$$|\\?)"
+priv const IS_DARK: str = "prefers-color-scheme\\s*:\\s*dark"
+priv const IS_LIGHT: str = "prefers-color-scheme\\s*:\\s*light"
+priv const ENDLESS: f64 = 1000000.0
+priv const THEME_STEP: f64 = 5000.0
+priv const TOUCH_RANK: f64 = 3000.0
+priv const UNKNOWN_RANK: f64 = 2000.0
+priv const SMALL_RANK: f64 = 100.0
+priv const VECTOR_RANK: f64 = 50.0
+priv const BEST_SIDE: f64 = 64.0
+priv const USUAL_SIDE: f64 = 48.0
+priv const PRIVATE_ENDINGS: [str; 11] = [".localhost", ".local", ".internal", ".intranet", ".corp", ".lan", ".home", ".arpa", ".test", ".example", ".invalid"]
+priv const SECOND_LEVELS: [str; 6] = ["co", "com", "net", "org", "ac", "gov"]
+
+fn page_icons(html: str, page_url: str, theme: str) -> Vec<str> {
+    let ranked: Vec<Ranked> = []
+    for found in server.text.all_matches(html, LINK_TAG) { if page_icon(found.said(0), page_url, theme) is .Some(icon) { ranked.push(icon) } }
+    in_order(ranked)
+}
+
+fn declared_icons(icons: [server.values.Value], theme: str) -> Vec<str> {
+    let ranked: Vec<Ranked> = []
+    for icon in icons {
+        let known = largest_side(std.text.join(icon.texts_of("sizes"), " ")) ?? USUAL_SIDE
+        let side = if known == ENDLESS { BEST_SIDE } else { known }
+        let shown_on: Option<str> = if icon.is_text("theme", "dark") || icon.is_text("theme", "light") { icon.owned("theme") } else { .None }
+        ranked.push(Ranked { url: icon.said("src"), rank: theme_rank(shown_on, theme) + (side - BEST_SIDE).abs() })
+    }
+    in_order(ranked)
+}
+
+fn main_domain(host: str) -> str {
+    let labels = [label.clone() for label in std.text.split(std.text.lower(host), ".") if label != ""]
+    let count = labels.len()
+    if count <= 2 || server.text.matches(labels[count - 1], "^\\d+$$") { return std.text.join(labels, ".") }
+    let kept: u64 = if labels[count - 1].len() == 2 && SECOND_LEVELS.to_vec().contains(labels[count - 2]) { 3 } else { 2 }
+    std.text.join(labels[count - kept..].to_vec(), ".")
+}
+
+fn is_public_host(host: str) -> bool {
+    let name = std.text.lower(host)
+    if !name.contains(".") || name.contains(":") || server.text.matches(name, "^[\\d.]+$$") { return false }
+    !PRIVATE_ENDINGS.to_vec().any({ ending => name.ends_with(ending) })
+}
+
+fn may_use_icon(src: str, server_url: Option<str>) -> bool {
+    if src.starts_with("data:") { return true }
+    let .Ok(url) = try std.url.parse(src) else { return false }
+    let .Some(host) = host_of(server_url ?? "") else { return false }
+    url.scheme == "https" && main_domain(url.host) == main_domain(host)
+}
+
+fn host_of(address: str) -> Option<str> {
+    let .Ok(url) = try std.url.parse(address) else { return .None }
+    if url.host == "" { .None } else { .Some(url.host.clone()) }
+}
+
+priv fn page_icon(tag: str, page_url: str, theme: str) -> Option<Ranked> {
+    let kinds = std.text.split(server.text.collapsed(std.text.lower(attribute(tag, "rel") ?? "")), " ")
+    let href = attribute(tag, "href")?
+    let is_touch = kinds.contains("apple-touch-icon") || kinds.contains("apple-touch-icon-precomposed")
+    if kinds.contains("mask-icon") || (!is_touch && !kinds.contains("icon")) { return .None }
+    let url = icon_url(href, page_url)?
+    let rank = if is_touch { TOUCH_RANK } else { size_rank(tag, url) }
+    .Some(Ranked { url, rank: rank + theme_rank(media_theme(tag), theme) })
+}
+
+priv fn icon_url(href: str, page_url: str) -> Option<str> {
+    let address = std.text.replace(href, "&amp;", "&")
+    if address.starts_with("data:") { return .Some(address) }
+    let .Ok(url) = try std.url.resolve(page_url, address) else { return .None }
+    if url.scheme == "https" || url.scheme == "http" { .Some(url.href()) } else { .None }
+}
+
+priv fn size_rank(tag: str, url: str) -> f64 {
+    let side = largest_side(attribute(tag, "sizes") ?? "")
+    let is_vector = std.text.lower(attribute(tag, "type") ?? "") == "image/svg+xml" || server.text.matches(url, SVG_ADDRESS)
+    if is_vector || side == .Some(ENDLESS) { return VECTOR_RANK }
+    let known = side ?? return UNKNOWN_RANK
+    if known >= BEST_SIDE { known - BEST_SIDE } else { SMALL_RANK + (BEST_SIDE - known) }
+}
+
+priv fn largest_side(sizes: str) -> Option<f64> {
+    if server.text.matches(sizes, ANY_SIZE) { return .Some(ENDLESS) }
+    let largest: Option<f64> = .None
+    for found in server.text.all_matches(sizes, SIZE) {
+        let side = server.text.number_in(found.said(1)) ?? 0.0
+        if side > (largest ?? -1.0) { largest = .Some(side) }
+    }
+    largest
+}
+
+priv fn media_theme(tag: str) -> Option<str> {
+    let media = std.text.lower(attribute(tag, "media") ?? "")
+    if server.text.matches(media, IS_DARK) { return .Some("dark") }
+    if server.text.matches(media, IS_LIGHT) { .Some("light") } else { .None }
+}
+
+priv fn theme_rank(shown_on: Option<str>, theme: str) -> f64 {
+    let .Some(known) = shown_on else { return 0.0 }
+    if known == theme { 0.0 - THEME_STEP } else { THEME_STEP }
+}
+
+priv fn in_order(ranked: Vec<Ranked>) -> Vec<str> {
+    let sorted = ranked.clone()
+    sorted.sort_by_key({ icon => (icon.rank * 1000.0).to_i64() })
+    let urls: Vec<str> = []
+    for icon in sorted { if !urls.contains(icon.url) { urls.push(icon.url.clone()) } }
+    urls
+}

@@ -1,0 +1,138 @@
+namespace server.workspaces
+
+priv const PROJECT: str = "select * from projects where id = ? collate nocase"
+priv const PROJECTS: str = "select * from projects order by created_at desc"
+priv const PROJECT_LOCATIONS: str = "select * from project_locations where project_id = ? order by created_at asc"
+priv const PROJECT_ID: str = "select id from projects where id = ? collate nocase"
+priv const FOLDER_OWNER: str = "select project_id from project_locations where server_id = ? and folder_path = ?"
+priv const UPDATE_PROJECT: str = """
+    update projects set name = ?, worktree_base_remote = ?, worktree_base_branch = ?, default_run_location = ?
+    where id = ? collate nocase
+    """
+priv const SET_REPO_URL: str = "update projects set repo_url = ? where id = ? collate nocase"
+priv const DELETE_PROJECT: str = "delete from projects where id = ? collate nocase"
+priv const INSERT_PROJECT: str = """
+    insert into projects (
+      id, name, origin, created_at, repo_url, worktree_base_remote, worktree_base_branch, default_run_location
+    ) values (?, ?, ?, ?, ?, ?, ?, ?)
+    """
+priv const INSERT_LOCATION: str = """
+    insert into project_locations (id, project_id, server_id, folder_path, created_at, is_git_repository)
+    values (?, ?, ?, ?, ?, ?)
+    """
+priv const SET_GIT_STATE: str = "update project_locations set is_git_repository = ?1 where id = ?2 and is_git_repository is not ?1"
+priv const PROJECT_CHILDREN: str = "project_locations sessions worktrees checkouts"
+
+pub fn project(mut db: server.db.Database, id: str) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.row(PROJECT, [sql.text(id)])? else { fail server.db.missing("Project", id) }
+    project_of(mut db, row)?
+}
+
+pub fn projects(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let found: Vec<server.values.Value> = []
+    for row in db.rows(PROJECTS, [])? { found.push(project_of(mut db, row)?) }
+    found
+}
+
+pub fn create_project(mut db: server.db.Database, request: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let id = std.text.ascii_lower_str(request.owned("id") ?? server.db.new_id())
+    if db.text(PROJECT_ID, [sql.text(id)])? is .Some(known) { return project(mut db, known)? }
+    let folder = request.said("folderPath")
+    let claimed = db.text(FOLDER_OWNER, [sql.text(db.server_id.clone()), sql.text(folder)])?
+    let .Some(owner) = claimed else {
+        db.atomic({ mut db => try insert_project(mut db, id, request) })?
+        return project(mut db, id)?
+    }
+    if !request.has("id") || std.text.ascii_lower_str(owner) == id { return project(mut db, owner)? }
+    db.atomic({ mut db => try replace_project(mut db, id, owner, request) })?
+    project(mut db, id)?
+}
+
+pub fn update_project(mut db: server.db.Database, id: str, request: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let current = project(mut db, id)?
+    let base = if request.has("worktreeBase") { request.record("worktreeBase") } else { current.record("worktreeBase") }
+    let run_location = if request.has("defaultRunLocation") { request.owned("defaultRunLocation") } else { current.owned("defaultRunLocation") }
+    let values: Vec<sql.Val> = [
+        sql.text(request.owned("name") ?? current.said("name")),
+        server.db.maybe(base.owned("remote")),
+        server.db.maybe(base.owned("branch")),
+        server.db.maybe(run_location),
+        sql.text(id),
+    ]
+    let _ = db.run(UPDATE_PROJECT, values)?
+    project(mut db, id)?
+}
+
+pub fn set_repo_url(mut db: server.db.Database, id: str, url: Option<str>) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    if db.run(SET_REPO_URL, [server.db.maybe(url), sql.text(id)])? == 0 { fail server.db.missing("Project", id) }
+    project(mut db, id)?
+}
+
+pub fn set_git_state(mut db: server.db.Database, location: str, is_git: bool) needs { server.db.Host } fails { server.db.Failure } { let _ = db.run(SET_GIT_STATE, [server.db.flag(is_git), sql.text(location)])? }
+
+pub fn delete_project(mut db: server.db.Database, id: str) needs { server.db.Host } fails { server.db.Failure } { if db.run(DELETE_PROJECT, [sql.text(id)])? == 0 { fail server.db.missing("Project", id) } }
+
+priv fn project_of(mut db: server.db.Database, row: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let locations = db.rows(PROJECT_LOCATIONS, [sql.text(row.said("id"))])?
+    let shown = [server.db.shown(location, "id project_id server_id folder_path is_git_repository? created_at") for location in locations]
+    let project = server.db.shown(row, "id name origin created_at repo_url").with("locations", server.values.list(shown))
+    let places = db.places.clone()
+    if holds_folder(locations, { folder => places.is_scratch(folder) }) { project = project.with_flag("isScratch", true) }
+    if holds_folder(locations, { folder => places.is_bot(folder) }) { project = project.with_flag("isBot", true) }
+    if row.owned("repo_url") is .Some(url) { project = project.with_some_text("repoKey", repo_key(url)) }
+    if row.owned("worktree_base_remote") is .Some(remote) && row.owned("worktree_base_branch") is .Some(branch) {
+        project = project.with("worktreeBase", server.values.object().with_text("remote", remote).with_text("branch", branch))
+    }
+    let run_location = row.said("default_run_location")
+    if run_location == "projectDirectory" || run_location == "newWorktree" { project.with_text("defaultRunLocation", run_location) } else { project }
+}
+
+priv fn holds_folder(locations: Vec<server.values.Value>, is_wanted: (str) -> bool) -> bool {
+    for location in locations { if is_wanted(location.said("folder_path")) { return true } }
+    false
+}
+
+priv fn insert_project(mut db: server.db.Database, id: str, request: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let folder = request.said("folderPath")
+    let at = request.owned("createdAt") ?? server.db.now()
+    let _ = db.run(INSERT_PROJECT, project_values(id, request, at, server.values.object()))?
+    let location: Vec<sql.Val> = [
+        sql.text(server.db.new_id()),
+        sql.text(id),
+        sql.text(db.server_id.clone()),
+        sql.text(folder),
+        sql.text(at),
+        server.db.flag(db.places.is_git_location(folder)),
+    ]
+    let _ = db.run(INSERT_LOCATION, location)?
+}
+
+priv fn replace_project(mut db: server.db.Database, id: str, owner: str, request: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let claimed = project(mut db, owner)?
+    let at = request.owned("createdAt") ?? server.db.now()
+    let _ = db.run(INSERT_PROJECT, project_values(id, request, at, claimed))?
+    for table in std.text.split_whitespace(PROJECT_CHILDREN) {
+        let _ = db.run("update $table set project_id = ? where project_id = ?", [sql.text(id), sql.text(owner)])?
+    }
+    let _ = db.run("delete from projects where id = ?", [sql.text(owner)])?
+}
+
+priv fn project_values(id: str, request: server.values.Value, at: str, claimed: server.values.Value) -> Vec<sql.Val> {
+    let base = claimed.record("worktreeBase")
+    [
+        sql.text(id),
+        sql.text(request.owned("name") ?? folder_name(request.said("folderPath"))),
+        sql.text(request.owned("origin") ?? "codevisor"),
+        sql.text(at),
+        server.db.maybe(request.owned("repoUrl")),
+        server.db.maybe(base.owned("remote")),
+        server.db.maybe(base.owned("branch")),
+        server.db.maybe(claimed.owned("defaultRunLocation")),
+    ]
+}
+
+priv fn folder_name(folder: str) -> str {
+    let name = folder.clone()
+    for part in folder.split("/") { if part != "" { name = part.clone() } }
+    name
+}

@@ -1,0 +1,57 @@
+namespace server.harnesses
+
+priv const NO_CHECKS: str = "Harness update checks unavailable"
+priv const NO_INSTALLS: str = "Harness install unavailable"
+
+pub fn harness_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.is("GET", "/v1/harnesses") { return .Some(server.http.ok(server.values.list(listed(app, Wanted { with_installs: request.said("include") == "lifecycle" })?))) }
+    if request.is("POST", "/v1/harnesses/rescan") {
+        server.installs.refresh_environment(app)
+        return .Some(server.http.ok(server.values.list(listed(app, Wanted { looking: .Forced, with_installs: true })?)))
+    }
+    if request.is("POST", "/v1/harnesses/check-updates") { return .Some(check_updates(app, connection.json()?)?) }
+    if request.id_at("POST", "/v1/harnesses/:id/install")? is .Some(id) { return .Some(install(app, id, connection.json()?)?) }
+    if request.id_at("GET", "/v1/harnesses/:id/bundled-app")? is .Some(id) { return .Some(bundled_app(app, id)?) }
+    if request.id_at("POST", "/v1/harnesses/:id/bundled-app/update")? is .Some(id) {
+        require_installs(app, NO_CHECKS)?
+        server.installs.begin_bundled_update(app, id)?
+        return .Some(server.http.json(202, server.values.object().with_flag("accepted", true)))
+    }
+    if request.id_at("GET", "/v1/harnesses/:id/agent-sessions")? is .Some(id) { return .Some(server.http.ok(saved_sessions(app, id)?)) }
+    if request.id_at("PATCH", "/v1/harnesses/:id")? is .Some(id) { return .Some(server.http.ok(prefer(app, id, connection.shaped("UpdateHarnessRequest")?.is_on("enabled"))?)) }
+    .None
+}
+
+priv fn check_updates(app: server.app.App, asked: server.values.Value) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    require_installs(app, NO_CHECKS)?
+    server.installs.check_for_updates(app, true, if asked.has("harnessIds") { .Some(asked.texts_of("harnessIds")) } else { .None })
+    server.http.ok(server.values.list(listed(app, Wanted { with_installs: true })?))
+}
+
+priv fn install(app: server.app.App, id: str, asked: server.values.Value) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    require_installs(app, NO_INSTALLS)?
+    let terminal = server.installs.begin_install(app, id, asked.owned("methodId"))?
+    write_preference(app, server.catalog.find(id) ?? server.values.object(), true, true)?
+    server.http.json(202, server.values.object().with_flag("accepted", true).with_text("terminalId", terminal))
+}
+
+priv fn bundled_app(app: server.app.App, id: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    require_installs(app, NO_CHECKS)?
+    let .Some(found) = server.installs.bundled_app(app, id) else { fail server.http.refused(404, "No bundled desktop app") }
+    server.http.ok(found)
+}
+
+priv fn saved_sessions(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let account = active_account(app, id)?
+    app.runner.ask(server.link.Request { method: "listAgentSessions", params: server.values.object().with_text("harnessId", id), account })?
+}
+
+priv fn prefer(app: server.app.App, id: str, is_enabled: bool) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(definition) = server.catalog.find(id) else { fail server.http.refused(404, "Harness not found") }
+    write_preference(app, definition, is_enabled, is_enabled || is_kept_installed(app, id)?)?
+    app.with_store({ mut store => server.accounts.set_harness_enabled(mut store.db, id, is_enabled)? })?
+    for harness in listed(app, Wanted {})? { if harness.said("id") == id { return harness.clone() } }
+    fail server.http.refused(404, "Harness not found: $id")
+}
+
+priv fn require_installs(app: server.app.App, problem: str) fails { server.http.Refused } { if !app.settings.has_installs { fail server.http.refused(501, problem) } }

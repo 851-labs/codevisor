@@ -1,0 +1,124 @@
+namespace server.sandboxes
+
+pub const ACTION_PATH: str = "fleet.sandbox_action"
+
+priv const MANAGER_ROLE: str = "sandbox-manager"
+priv const ELECTED: str = "elected"
+priv const HOLDING: str = "holding"
+priv const SETUP_ENDING_NS: u64 = 5000000000
+priv const SETUP_LOOK_MS: i64 = 20
+
+priv enum Manager { Here, There { machine: str }, Nobody }
+
+pub fn act(app: server.app.App, id: str, order: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let record = require_record(app, id)?
+    let request = order.clone().with_text("id", id)
+    match manager_of(app, record) {
+        .Here => act_here(app, record, request)?,
+        .There { machine } => forward(app, machine, request)?,
+        .Nobody => fail server.http.refused(503, "No machine is managing sandboxes right now. Try again in a minute."),
+    }
+}
+
+pub fn receive_action(app: server.app.App, given: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    if !server.shapes.matches("FleetSandboxRequest", given) { fail server.http.bad_request("Expected { request, record }") }
+    let request = given.record("request")
+    take_record(app, given.record("record"))?
+    let record = require_record(app, request.said("id"))?
+    if !manages_here(app, record) { fail server.http.refused(409, "This machine doesn't manage ${record.said("name")} right now") }
+    let sandbox = act_here(app, record, request)?
+    let answer = server.values.object().with("record", record_entry(app, request.said("id"))?)
+    if sandbox.is_missing() { answer } else { answer.with("sandbox", sandbox) }
+}
+
+pub fn keep_elected(app: server.app.App) needs { server.app.AppHost } {
+    if !app.sandboxes.marks.has(ELECTED) {
+        if !is_always_present(app) { return }
+        let _ = app.sandboxes.marks.add(ELECTED)
+        app.cloud.run_role(MANAGER_ROLE)
+    }
+    if !holds_role(app) {
+        let _ = app.sandboxes.marks.drop(HOLDING)
+        return
+    }
+    if app.sandboxes.marks.add(HOLDING) { app.later(.WatchSandboxes, server.values.object()) }
+}
+
+fn manages_here(app: server.app.App, record: server.values.Value) -> bool needs { server.app.AppHost } { manager_of(app, record) is .Here }
+
+priv fn manager_of(app: server.app.App, record: server.values.Value) -> Manager needs { server.app.AppHost } {
+    if is_in_progress(record) || is_state(record, "archived") || hosts_locally(record.said("provider")) {
+        let creator = creator_of(app, record)
+        return if creator == app.settings.id { .Here } else { .There { machine: creator } }
+    }
+    if holds_role(app) { return .Here }
+    holder_of_role(app)
+}
+
+priv fn holds_role(app: server.app.App) -> bool needs { server.app.AppHost } { app.cloud.roles.lease(MANAGER_ROLE) is .Some(_) }
+
+priv fn holder_of_role(app: server.app.App) -> Manager needs { server.app.AppHost } {
+    let views = app.cloud.roles.views()
+    let own = app.cloud.device() ?? ""
+    for view in views.items() {
+        let holder = view.owned("holder") ?? continue
+        if !view.is_text("role", MANAGER_ROLE) || holder == own { continue }
+        for presence in app.cloud.machines() ?? [] { if presence.is_text("deviceId", holder) { return .There { machine: presence.owned("serverId") ?? "cloud:$holder" } } }
+        return .There { machine: "cloud:$holder" }
+    }
+    .Nobody
+}
+
+priv fn is_always_present(app: server.app.App) -> bool needs { server.app.AppHost } {
+    let own = app.cloud.device() ?? return false
+    for presence in app.cloud.machines() ?? [] { if presence.is_text("deviceId", own) { return !presence.has("ephemeral") } }
+    false
+}
+
+priv fn act_here(app: server.app.App, record: server.values.Value, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    match request.said("action") {
+        "destroy" => {
+            destroy_here(app, record)?
+            server.values.missing()
+        },
+        "wake" => record.clone(),
+        _ => claim_here(app, record, std.text.lower(request.said("workspaceId")))?,
+    }
+}
+
+priv fn destroy_here(app: server.app.App, record: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let id = record.said("id")
+    if is_state(record, "ready") { wait_for_setup(app, id) }
+    if app.sandboxes.busy.has(id) {
+        if !is_in_progress(record) { fail server.http.refused(409, "${record.said("name")} is still being set up or torn down") }
+        let _ = app.sandboxes.abandoned.add(id)
+        return
+    }
+    if !app.sandboxes.busy.add(id) { return }
+    defer { let _ = app.sandboxes.busy.drop(id) }
+    end_sandbox(app, record)?
+}
+
+priv fn wait_for_setup(app: server.app.App, id: str) needs { server.app.AppHost } {
+    let until = std.sys.Clock.now() + SETUP_ENDING_NS
+    while app.sandboxes.busy.has(id) && std.sys.Clock.now() < until && !app.is_closing() { app.pause_unless_closing(SETUP_LOOK_MS) }
+}
+
+priv fn claim_here(app: server.app.App, record: server.values.Value, workspace: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    if record.is_text("workspaceId", workspace) { return record.clone() }
+    if !is_state(record, "ready") || record.has("workspaceId") { fail server.http.refused(409, "${record.said("name")} can't move to another workspace") }
+    let claimed = record.clone().with_text("workspaceId", workspace)
+    save_record(app, claimed)?
+    claimed
+}
+
+fn manager_refusal(trouble: server.fleet.CallTrouble) -> server.http.Refused { if trouble.status is .None { server.http.refused(503, trouble.message) } else { server.fleet.refusal_of(trouble) } }
+
+priv fn forward(app: server.app.App, machine: str, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let order = server.values.object().with("request", request.clone()).with("record", record_entry(app, request.said("id"))?)
+    let answer = server.fleet.call_machine(app, machine, ACTION_PATH, order, server.fleet.own_origin(app), { => app.is_closing() }) catch { trouble => fail manager_refusal(trouble) }
+    let known = server.shapes.trimmed("FleetSandboxAnswer", answer) ?? fail server.http.refused(500, "The sandbox manager answered in a way this Codevisor doesn't understand")
+    take_record(app, known.record("record"))?
+    if !request.is_text("action", "destroy") && !known.has("sandbox") { fail server.http.refused(502, "The sandbox manager didn't return the sandbox") }
+    known.part("sandbox") ?? server.values.missing()
+}

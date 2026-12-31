@@ -1,0 +1,60 @@
+namespace server.projects
+
+priv const SCP_ABSOLUTE: str = r"^(?:[^@/\s]+@)?([^:/\s]+):/"
+priv const SCP_PLAIN: str = r"^(?:[^@/\s]+@)?([^:/\s]+):(.+)$"
+priv const SSH: str = r"^ssh://(?:[^@/\s]+@)?([^:/\s]+)(:\d+)?/(.+)$"
+priv const HTTPS: str = r"^https?://(?:[^@/\s]+@)?([^:/\s]+)(:\d+)?/(.+)$"
+priv const SCHEME: str = r"(?i)^([a-z][a-z0-9+.-]*)://"
+
+pub fn looks_like_git(url: str) -> bool {
+    server.text.matches(url, r"^(https?://|git://|ssh://)[^\s]+$") || server.text.matches(url, r"^[\w.-]+@[\w.-]+:[^\s]+$") || url.starts_with("file://")
+}
+
+pub fn clone_folder_name(url: str) -> Option<str> {
+    let trimmed = std.text.trim(url)
+    while trimmed.ends_with("/") { trimmed = trimmed[..trimmed.len() - 1].clone() }
+    let last = ""
+    for part in trimmed.replace(":", "/").split("/") { if part != "" { last = part.clone() } }
+    if std.text.ascii_lower_str(last).ends_with(".git") { last = last[..last.len() - 4].clone() }
+    if server.text.matches(last, r"^[A-Za-z0-9][A-Za-z0-9._-]*$") { .Some(last) } else { .None }
+}
+
+pub fn alternate_url(raw: str) -> Option<str> {
+    let url = std.text.trim(raw)
+    if server.text.first_match(url, SSH) is .Some(found) {
+        return if found.group(2) is .None { .Some("https://${found.said(1)}/${found.said(3)}") } else { .None }
+    }
+    if server.text.first_match(url, HTTPS) is .Some(found) {
+        return if found.group(2) is .None { .Some("git@${found.said(1)}:${found.said(3)}") } else { .None }
+    }
+    if server.text.matches(url, SCHEME) { return .None }
+    let found = scp_in(url)?
+    .Some("https://${found.said(1)}/${found.said(2)}")
+}
+
+pub fn host_of(raw: str) -> Option<str> {
+    let url = std.text.trim(raw)
+    for pattern in [SSH, HTTPS] {
+        if server.text.first_match(url, pattern) is .Some(found) { return .Some(std.text.lower(found.said(1))) }
+    }
+    if server.text.matches(url, SCHEME) { return .None }
+    .Some(std.text.lower(scp_in(url)?.said(1)))
+}
+
+pub fn scheme_of(raw: str) -> str {
+    let url = std.text.trim(raw)
+    if server.text.first_match(url, SCHEME) is .Some(found) { return std.text.lower(found.said(1)) }
+    if scp_in(url) is .Some(_) { "ssh" } else { "file" }
+}
+
+pub fn is_same_repository(left: Option<str>, right: str) -> bool {
+    let .Some(known) = left else { return false }
+    repository_of(known) == repository_of(right)
+}
+
+pub fn repository_of(url: str) -> str { server.workspaces.repo_key(url) ?? url.clone() }
+
+priv fn scp_in(url: str) -> Option<server.text.Match> {
+    if server.text.matches(url, SCP_ABSOLUTE) { return .None }
+    server.text.first_match(url, SCP_PLAIN)
+}

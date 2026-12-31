@@ -1,0 +1,50 @@
+namespace server.workspaces
+
+pub struct Handles { priv assigned: std.Set<str>, priv reserved: std.Set<str> }
+
+priv const PROJECT_HANDLES: str = "select handle from workspaces where project_id = ? and handle <> ''"
+priv const PROJECT_WORKTREES: str = "select name from worktrees where project_id = ?"
+priv const ID_TAIL: u64 = 8
+priv const HEX: u32 = 16
+
+pub fn project_handles(mut db: server.db.Database, project: str) -> Handles needs { server.db.Host } fails { server.db.Failure } {
+    let assigned = std.Set.new<str>()
+    let reserved = std.Set.new<str>()
+    for handle in db.texts(PROJECT_HANDLES, [sql.text(project)])? {
+        assigned.insert(handle.clone())
+        reserved.insert(handle.clone())
+    }
+    for name in db.texts(PROJECT_WORKTREES, [sql.text(project)])? { reserved.insert(name.clone()) }
+    Handles { assigned, reserved }
+}
+
+pub fn assigned_handles(mut db: server.db.Database, project: str) -> Vec<str> needs { server.db.Host } fails { server.db.Failure } { db.texts(PROJECT_HANDLES, [sql.text(project)])? }
+
+pub fn Handles.allocate(mut handles: Handles, id: str, worktree: Option<str>) -> str needs { std.sys.Random } {
+    let wanted = std.text.trim(worktree ?? "")
+    let handle = if wanted == "" || handles.assigned.contains(wanted) { available_handle(id, handles.reserved) } else { wanted }
+    handles.assigned.insert(handle.clone())
+    handles.reserved.insert(handle.clone())
+    handle
+}
+
+priv fn available_handle(id: str, reserved: std.Set<str>) -> str needs { std.sys.Random } {
+    if server.db.is_id(id) {
+        let names = server.checkouts.production_names()
+        let preferred = names[tail_number(id) % names.len()]
+        if !reserved.contains(preferred) { return preferred.clone() }
+    }
+    server.checkouts.FolderNaming.Production.available(reserved)
+}
+
+priv fn tail_number(id: str) -> u64 {
+    let total: u64 = 0
+    for at in id.len() - ID_TAIL..id.len() { total = total * HEX.to_u64() + hex_value(id.byte(at)) }
+    total
+}
+
+priv fn hex_value(letter: u8) -> u64 {
+    if letter <= 57 { return (letter - 48).to_u64() }
+    if letter >= 97 { return (letter - 87).to_u64() }
+    (letter - 55).to_u64()
+}

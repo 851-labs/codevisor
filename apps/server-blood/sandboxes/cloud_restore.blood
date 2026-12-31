@@ -1,0 +1,53 @@
+namespace server.sandboxes
+
+priv const CLOUD_LOOKS: u64 = 40
+priv const CLOUD_WAIT_MS: f64 = 50000.0
+
+fn restore_from_cloud(app: server.app.App, workspace: str, sandbox: str, name: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    let archived = cloud_sandbox(ask_cloud(app, "GET", sandbox_path(sandbox))?)?.with_text("workspaceName", name)
+    let profile = archived.owned("profileId") ?? return
+    if !is_state(archived, "archived") { return }
+    let work = saved_work(app, workspace)
+    let order = copy_links(server.values.object(), archived, ["projectId", "name", "projectName", "repoUrl", "harnessId"])
+        .with_text("profileId", profile)
+        .with_text("workspaceId", workspace)
+        .with_flag("restoresWorkspace", true)
+        .with_some_flag("hasSavedWork", if work is .Some(_) { .Some(true) } else { .None })
+        .with_some_flag("hasSavedChats", if archived.is_on("hasSavedChats") { .Some(true) } else { .None })
+    let created = cloud_sandbox(ask_cloud(app, "POST", "/api/sandboxes", .Some(order))?)?.said("id")
+    if (try fill_cloud_sandbox(app, created, archived, workspace, work)) is .Err(refused) {
+        let _ = keep_archived_workspace(app, workspace, archived.said("projectId"), name, sandbox, archived.owned("archivedAt"))?
+        let _ = try ask_cloud(app, "DELETE", sandbox_path(created))
+        fail refused
+    }
+    let _ = ask_cloud(app, "DELETE", sandbox_path(sandbox))?
+    forget_kept_things(app, server.values.object().with_flag("restoresWorkspace", true).with_text("workspaceId", workspace))
+}
+
+fn cloud_sandbox(value: server.values.Value) -> server.values.Value fails { server.http.Refused } { server.shapes.trimmed("Sandbox", value) ?? fail server.http.refused(502, "Could not read cloud sandboxes") }
+
+priv fn fill_cloud_sandbox(app: server.app.App, id: str, archived: server.values.Value, workspace: str, work: Option<server.values.Value>) needs { server.app.AppHost } fails { server.http.Refused } {
+    let ready = until_ready(app, id)?
+    let project = ready.said("remoteProjectId")
+    if work is .Some(kept) {
+        let order = server.values.object().with_text("action", "restore_work").with_real("format", server.transfers.FORMAT).with_text("projectId", project).with("work", kept.clone())
+        let _ = ask_sandbox(app, ready.said("machineId"), server.transfers.CHATS_PATH, order, false)?
+    }
+    remove_placeholder(app, workspace)?
+    open_workspace(app, ready, project, workspace, archived.owned("workspaceName") ?? archived.said("name"))?
+    let record = ready.with_flag("restoresWorkspace", true).with_text("workspaceId", workspace).without("hasSavedChats").without("chatsLost").with_copy("hasSavedChats", archived).with_copy("chatsLost", archived)
+    let setup = Setup.new(record)
+    bring_back_chats(app, mut setup, server.transfers.shelf_for(app, workspace))?
+}
+
+priv fn until_ready(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let looks = CLOUD_LOOKS
+    while looks > 0 {
+        if app.is_closing() { fail server.http.refused(500, "Codevisor is closing") }
+        let sandbox = cloud_sandbox(ask_cloud(app, "POST", sandbox_path(id, "/wait"), .Some(server.values.object().with_real("timeoutMs", CLOUD_WAIT_MS)))?)?
+        if is_state(sandbox, "ready") && sandbox.has("machineId") && sandbox.has("remoteProjectId") { return sandbox }
+        if is_state(sandbox, "failed") || is_state(sandbox, "archived") { fail server.http.refused(500, sandbox.owned("error") ?? "${sandbox.said("name")} didn't start") }
+        if !is_state(sandbox, "cloning") { looks = looks - 1 }
+    }
+    fail server.http.refused(500, "the new sandbox took too long to start")
+}

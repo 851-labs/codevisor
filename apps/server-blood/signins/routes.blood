@@ -1,0 +1,84 @@
+namespace server.signins
+
+priv const UNAVAILABLE: str = "Harness authentication unavailable"
+priv const ACCOUNTS: str = "/v1/harnesses/:id/accounts"
+priv const ACCOUNT: str = "/v1/harnesses/:id/accounts/:accountId"
+
+pub fn sign_in_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.is("POST", "/v1/harnesses/auth/refresh") {
+        require_sign_ins(app)?
+        return .Some(server.http.ok(refresh_reply(app, request)?))
+    }
+    if request.at("POST", "$ACCOUNT/login/:flowId/answer")? is .Some(found) {
+        require_sign_ins(app)?
+        return .Some(server.http.ok(answer_attempt(app, found.said("flowId"), connection.shaped("AnswerHarnessAuthRequest")?.said("code"))?))
+    }
+    if request.at("DELETE", "$ACCOUNT/login/:flowId")? is .Some(found) {
+        require_sign_ins(app)?
+        cancel_attempt(app, found.said("flowId"))
+        return .Some(server.http.no_content())
+    }
+    if request.at("POST", "$ACCOUNT/:action")? is .Some(found) { if action_reply(app, found, mut connection)? is .Some(reply) { return .Some(reply) } }
+    if request.at("POST", "$ACCOUNT/auth/probe")? is .Some(found) {
+        require_sign_ins(app)?
+        return .Some(server.http.ok(check_account(app, found.said("accountId"), true)?))
+    }
+    if request.along(ACCOUNT)? is .Some(found) { if account_reply(app, request, found.said("accountId"), mut connection)? is .Some(reply) { return .Some(reply) } }
+    if request.id_along(ACCOUNTS)? is .Some(harness) { return accounts_reply(app, request, harness, mut connection)? }
+    .None
+}
+
+priv fn refresh_reply(app: server.app.App, request: server.http.Request) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
+    if request.said("mode") == "settle" { return server.values.list(server.harnesses.listed(app, server.harnesses.Wanted { looking: .Settled, with_installs: true })?) }
+    let named = std.text.trim(request.said("harnessId")).clone()
+    let harness: Option<str> = if named == "" { .None } else { .Some(named) }
+    refresh_everything(app, harness)?
+    let looking: Looking = if harness is .None { .Forced } else { .Passive }
+    server.values.list(server.harnesses.listed(app, server.harnesses.Wanted { harness, looking, with_installs: true })?)
+}
+
+priv fn action_reply(app: server.app.App, found: server.http.Found, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let account = found.said("accountId")
+    let action = found.said("action")
+    if !["activate", "login", "logout"].to_vec().contains(action) { return .None }
+    require_sign_ins(app)?
+    match action {
+        "activate" => {
+            choose_account(app, found.said("id"), account)?
+            .Some(server.http.ok(server.values.list(listed_accounts(app, found.said("id"))?)))
+        },
+        "login" => {
+            let asked = connection.shaped("StartHarnessLoginRequest")?
+            .Some(server.http.created(begin_login(app, account, asked.owned("methodId"), asked.owned("apiKey"))?))
+        },
+        _ => .Some(server.http.ok(log_out(app, account)?)),
+    }
+}
+
+priv fn account_reply(app: server.app.App, request: server.http.Request, account: str, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.method == "PATCH" {
+        require_sign_ins(app)?
+        let .Some(label) = connection.shaped("UpdateHarnessAccountRequest")?.owned("label") else { fail server.http.refused(400, "Account label is required") }
+        return .Some(server.http.ok(rename_account(app, account, label)?))
+    }
+    if request.method == "DELETE" {
+        require_sign_ins(app)?
+        drop_account(app, account)?
+        return .Some(server.http.no_content())
+    }
+    .None
+}
+
+priv fn accounts_reply(app: server.app.App, request: server.http.Request, harness: str, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.method == "GET" {
+        require_sign_ins(app)?
+        return .Some(server.http.ok(server.values.list(listed_accounts(app, harness)?)))
+    }
+    if request.method == "POST" {
+        require_sign_ins(app)?
+        return .Some(server.http.created(new_account(app, harness, connection.shaped("CreateHarnessAccountRequest")?.owned("label"))?))
+    }
+    .None
+}
+
+priv fn require_sign_ins(app: server.app.App) fails { server.http.Refused } { if !app.settings.has_sign_ins { fail server.http.refused(501, UNAVAILABLE) } }

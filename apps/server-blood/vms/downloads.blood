@@ -1,0 +1,57 @@
+namespace server.vms
+
+struct Release { tool: str, name: str, version: str, address: str, checksum: str }
+
+priv const DOWNLOAD_MS: u64 = 600000
+priv const PRIVATE: u32 = 0x180
+
+fn Release.home(release: Release, app: server.app.App) -> str { server.files.join(server.githosts.tools_folder(app), release.tool) }
+
+fn Release.folder(release: Release, app: server.app.App) -> str { server.files.join(release.home(app), release.version) }
+
+fn Release.install(release: Release, app: server.app.App, unpack: (str, str) -> Option<str>, is_installed: () -> bool, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let home = release.home(app)
+    say(tell, "Downloading ${release.name} ${release.version}")
+    server.files.create_folders(home)?
+    let staging = server.files.join(home, ".install-${server.db.new_id()}")
+    server.files.create_folder(staging)?
+    defer server.files.remove_tree_quietly(staging)
+    let archive = server.files.join(staging, "download")
+    let digest = saved_digest(release.address, archive) catch { thrown => fail trouble("Couldn't download ${release.name}: ${thrown.message}") }
+    if digest != release.checksum { fail trouble("The ${release.name} download didn't match its checksum") }
+
+    say(tell, "Unpacking ${release.name} into $home")
+    let unpacked = unpack(archive, staging) ?? fail trouble("Couldn't unpack the ${release.name} download")
+    server.files.remove_tree_quietly(release.folder(app))
+    server.files.rename(unpacked, release.folder(app))?
+    remove_other_versions(home, release.version, server.files.name_of(staging))
+    if !is_installed() { fail trouble("${release.name} was unpacked but can't run") }
+    say(tell, "Installed ${release.name} ${release.version}")
+}
+
+fn saved_digest(address: str, path: str) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let stream = (server.https.Request { url: address.clone(), timeout_ms: DOWNLOAD_MS, is_web: address.starts_with("http://") }).open()?
+    defer server.https.Stream.release(move stream)
+    let file = server.files.create_file(path, PRIVATE)?
+    defer std.sys.Fs.close_quiet(move file)
+    let digest = std.crypto.Sha256.new()
+    let problem: Option<server.thrown.Thrown> = .None
+    stream.follow({ bytes =>
+        digest.update(bytes)
+        if problem is .Some(_) { return }
+        if (try server.files.write_all(file, bytes)) is .Err(thrown) {
+            problem = .Some(thrown.clone())
+            stream.cancel()
+        }
+    })
+    if problem is .Some(thrown) { fail thrown.clone() }
+    if stream.problem() is .Some(problem) { fail trouble(problem) }
+    let status = stream.status()
+    if status < 200 || status > 299 { fail trouble("HTTP $status") }
+    std.enc.hex_str(digest.finish())
+}
+
+priv fn remove_other_versions(home: str, version: str, staging: str) needs { server.app.AppHost } {
+    let .Ok(entries) = try server.files.entries_of(home) else { return }
+    for entry in entries { if entry.name != version && entry.name != staging { server.files.remove_tree_quietly(server.files.join(home, entry.name)) } }
+}

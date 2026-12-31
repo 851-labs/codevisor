@@ -1,0 +1,74 @@
+namespace server.spaces
+
+pub struct Place { pub folder: str, pub branch: Option<str> = .None, pub owned: Option<server.values.Value> = .None }
+
+priv const PULL_REQUEST_MS: f64 = 60000.0
+
+fn space_git(app: server.app.App, workspace: server.values.Value, with_pull_request: bool) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(place) = checkout_of(app, workspace)? else { return git_shown(server.values.object().with("branch", server.values.null()), with_pull_request, .None) }
+    let env = server.projects.git_environment_in(app, place.folder)?
+    let head = if place.branch is .Some(branch) { server.values.object().with_text("branch", branch) } else { app.runner.checkouts("gitHead", [server.values.text(place.folder), env.clone()])? }
+    let .Some(branch) = head.text_of("branch") else { return git_shown(head, with_pull_request, .None) }
+    if !with_pull_request { return head }
+    git_shown(head, true, .Some(pull_request(app, place.folder, env, branch.to_owned(), place.owned)?))
+}
+
+pub fn checkout_of(app: server.app.App, workspace: server.values.Value) -> Option<Place> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if workspace.is_on("isArchived") {
+        if server.archives.default_checkout(app, workspace)? is .Some(checkout) {
+            if server.archives.archived_of(app, checkout)? is .Some(archived) {
+                return .Some(Place { folder: server.archives.project_folder(app, workspace.said("projectId"))?, branch: archived.owned("branch") })
+            }
+        }
+    }
+    let folder = workspace.said("rootDirectory")
+    if folder == "" || !server.projects.is_folder(app, folder)? { return .None }
+    .Some(Place { folder, owned: owned_branch(app, workspace)? })
+}
+
+pub fn branch_owned_in(app: server.app.App, folder: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    for workspace in app.with_store({ mut store => server.workspaces.workspaces(mut store.db)? })? {
+        if !workspace.is_on("isArchived") && workspace.said("rootDirectory") == folder { return owned_branch(app, workspace)? }
+    }
+    .None
+}
+
+pub fn pull_request(app: server.app.App, folder: str, env: server.values.Value, branch: str, owned: Option<server.values.Value>) -> server.values.Value needs { server.app.AppHost } fails { server.link.Failure } {
+    let key = server.values.texts([folder.clone(), branch.clone(), if owned is .Some(known) { known.to_json() } else { "" }]).to_json()
+    app.in_lane("pull-request:$key", { =>
+        forget_old_pull_requests(app)
+        if app.pull_requests.get(key) is .Some(known) { return known.record("found") }
+        let asked_at = server.text.now_ms()
+        let found = app.runner.checkouts("findPullRequest", [server.values.text(folder), env.clone(), server.values.text(branch), server.values.maybe(owned.clone())])?
+        let shown = if found.names().len > 0 { found } else { server.values.null() }
+        app.pull_requests.put(key, server.values.object().with_real("at", asked_at).with("found", shown.clone()))
+        shown
+    })?
+}
+
+priv fn owned_branch(app: server.app.App, workspace: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let folder = workspace.said("rootDirectory")
+    for worktree in app.with_store({ mut store => server.workspaces.worktrees(mut store.db, workspace.said("projectId"))? })? {
+        if worktree.said("path") != folder { continue }
+        return .Some(server.values.object().with_copy_as("name", worktree, "branch").with_text("ownedSince", earlier(worktree.said("createdAt"), workspace.said("createdAt"))))
+    }
+    .None
+}
+
+priv fn earlier(first: str, second: str) -> str {
+    let is_first = (server.text.moment_of(first) ?? 0) <= (server.text.moment_of(second) ?? 0)
+    if is_first { first.clone() } else { second.clone() }
+}
+
+priv fn forget_old_pull_requests(app: server.app.App) needs { std.sys.Clock } {
+    let oldest = server.text.now_ms() - PULL_REQUEST_MS
+    for key in app.pull_requests.names() {
+        if app.pull_requests.get(key) is .Some(known) { if (known.number_of("at") ?? 0.0) <= oldest { app.pull_requests.drop(key) } }
+    }
+}
+
+priv fn git_shown(head: server.values.Value, with_pull_request: bool, pull_request: Option<server.values.Value>) -> server.values.Value {
+    if !with_pull_request { return head.clone() }
+    let shown = if pull_request is .Some(known) { known.clone() } else { server.values.null() }
+    head.clone().with("pullRequest", shown)
+}

@@ -1,0 +1,182 @@
+namespace server.runner
+
+priv const CHUNK_BYTES: u64 = 262144
+priv const WINDOW_BYTES: u64 = 1048576
+
+@derive(Copy, Eq, Show) pub enum StreamMethod { ArchiveItem, PackSince, ReadBytes, ReceiveFile }
+
+@derive(Copy, Eq) priv enum Finish { Complete, Cancelled }
+
+pub fn StreamMethod.named(name: str) -> Option<StreamMethod> {
+    match name {
+        "files.archiveItem" => .Some(.ArchiveItem),
+        "files.packSince" => .Some(.PackSince),
+        "files.readBytes" => .Some(.ReadBytes),
+        "files.receiveFile" => .Some(.ReceiveFile),
+        _ => .None,
+    }
+}
+
+pub fn run_stream_method(method: StreamMethod, request: Request, to_server: server.wire.Outgoing, streams: Streams, git: server.git.Git) needs { Machine } fails { server.thrown.Thrown } {
+    match method {
+        .ReadBytes => {
+            let path = request.text(0)?
+            let start = request.number_field(1, "start")
+            let end = request.number_field(1, "end")
+            send_stream(request, to_server, streams) { mut sending => try send_file(path, start, end, mut sending, to_server) }
+        },
+        .ArchiveItem => {
+            let path = request.text(0)?
+            let _ = server.files.target_info(path)?
+            send_stream(request, to_server, streams) { mut sending => try send_archive(path, mut sending, to_server) }
+        },
+        .PackSince => {
+            let repo = snapshot_repo(request)?
+            let range = pack_range(request)?
+            let _ = git.executable(.None)?
+            send_stream(request, to_server, streams) { mut sending => try send_pack(git, repo, range, mut sending, to_server) }
+        },
+        .ReceiveFile => {
+            let target = request.text(0)?
+            let conflict: server.files.UploadConflict = if request.text(2)? == "keepBoth" { .KeepBoth } else { .Replace }
+            let placed = receive_file(request, target, conflict, to_server, streams)?
+            to_server.send(answer_text(request.id, placed))
+        },
+    }
+}
+
+priv fn send_stream(
+    request: Request,
+    to_server: server.wire.Outgoing,
+    streams: Streams,
+    produce: (mut Sending) -> Result<Finish, server.thrown.Thrown>,
+) needs { std.sys.Fs } {
+    let sending = streams.begin_sending()
+    to_server.send(answer_stream(request.id, sending.stream))
+    match produce(mut sending) {
+        .Ok(.Complete) => to_server.send(end_message(sending.stream, .None)),
+        .Ok(.Cancelled) => {},
+        .Err(thrown) => { if sending.wait_for_reader() { to_server.send(end_message(sending.stream, .Some(thrown.clone()))) } },
+    }
+    streams.end_sending(move sending)
+}
+
+priv fn send_file(path: str, start: Option<u64>, end: Option<u64>, mut sending: Sending, to_server: server.wire.Outgoing) -> Finish needs { Machine } fails { server.thrown.Thrown } {
+    let fd = server.files.open_file(path)?
+    defer std.sys.Fs.close_quiet(move fd)
+    if start is .None && end is .None {
+        return send_all(mut sending, to_server) { mut chunk => try server.files.read_next(fd, mut chunk) }?
+    }
+    let at = start ?? 0
+    let stop = (end ?? std.sys.MAX_FILE_LEN) + 1
+    send_all(mut sending, to_server) { mut chunk =>
+        let read = try server.files.read_from(fd, at, std.num.min(CHUNK_BYTES, stop.saturating_sub(at)), mut chunk)
+        at += chunk.len()
+        read
+    }?
+}
+
+priv fn send_archive(path: str, mut sending: Sending, to_server: server.wire.Outgoing) -> Finish needs { Machine } fails { server.thrown.Thrown } {
+    send_child(server.files.start_archive(path)?, tar_failure, mut sending, to_server)?
+}
+
+priv fn send_pack(
+    git: server.git.Git,
+    repo: server.mirrors.SnapshotRepo,
+    range: server.mirrors.PackRange,
+    mut sending: Sending,
+    to_server: server.wire.Outgoing,
+) -> Finish needs { Machine } fails { server.thrown.Thrown } {
+    send_child(server.mirrors.start_pack(git, repo, range)?, server.git.command_failure, mut sending, to_server)?
+}
+
+priv fn send_child(
+    move child: std.sys.IoChild,
+    failure: (std.sys.Output) -> server.thrown.Thrown,
+    mut sending: Sending,
+    to_server: server.wire.Outgoing,
+) -> Finish needs { Machine } fails { server.thrown.Thrown } {
+    let sent = try send_all(mut sending, to_server) { mut chunk => read_child(mut child, mut chunk) }
+    if !(sent is .Ok(.Complete)) {
+        std.sys.IoChild.abort(move child)
+        return sent?
+    }
+    match try std.sys.IoChild.close(move child) {
+        .Ok(output) => { if output.status == .Code(0) { .Complete } else { fail failure(output) } },
+        .Err(error) => fail server.thrown.Thrown.system(error.kind, "read"),
+    }
+}
+
+priv fn tar_failure(output: std.sys.Output) -> server.thrown.Thrown {
+    match output.status {
+        .Code { code } => server.thrown.Thrown.plain("tar exited with $code"),
+        .Signal { .. } | .Unknown => server.thrown.Thrown.plain("tar exited with null"),
+    }
+}
+
+priv fn read_child(mut child: std.sys.IoChild, mut chunk: std.bytes.Bytes) -> Result<u64, server.thrown.Thrown> {
+    match try child.read_stdout_some(mut chunk) {
+        .Ok(read) => .Ok(read),
+        .Err(error) => .Err(server.thrown.Thrown.system(error.kind, "read")),
+    }
+}
+
+priv fn send_all(
+    mut sending: Sending,
+    to_server: server.wire.Outgoing,
+    read: (mut std.bytes.Bytes) -> Result<u64, server.thrown.Thrown>,
+) -> Finish needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let chunk = std.bytes.Bytes.with_capacity(CHUNK_BYTES)
+    while sending.wait_for_room() {
+        chunk.clear()
+        if read(mut chunk)? == 0 { return .Complete }
+        to_server.send(chunk_message(sending.stream, chunk.view_of()))
+        sending.note_sent(chunk.len())
+    }
+    .Cancelled
+}
+
+priv fn receive_file(
+    request: Request,
+    target: str,
+    conflict: server.files.UploadConflict,
+    to_server: server.wire.Outgoing,
+    streams: Streams,
+) -> str needs { Machine } fails { server.thrown.Thrown } {
+    let .Some(stream) = request.number_field(1, "$$stream") else { fail request.unexpected(1) }
+    let staged = server.files.staging_path(target)
+    receive_staged(staged, stream, to_server, streams)?
+    server.files.place_upload(staged, target, conflict)?
+}
+
+priv fn receive_staged(staged: str, stream: u64, to_server: server.wire.Outgoing, streams: Streams) needs { Machine } fails { server.thrown.Thrown } {
+    defer streams.end_receiving(stream)
+    let .Some(pieces) = streams.receiver(stream) else { fail upload_lost() }
+    defer std.sync.Receiver.release(move pieces)
+    errdefer to_server.send(cancel_message(stream))
+    let fd = server.files.create_staging(staged)?
+    defer std.sys.Fs.close_quiet(move fd)
+    errdefer server.files.remove_quietly(staged)
+    write_pieces(pieces, fd, stream, to_server)?
+}
+
+priv fn write_pieces(pieces: std.sync.Receiver<Piece>, fd: std.os.Fd, stream: u64, to_server: server.wire.Outgoing) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let outstanding: u64 = 0
+    while true {
+        if outstanding < WINDOW_BYTES / 2 {
+            to_server.send(credit_message(stream, WINDOW_BYTES - outstanding))
+            outstanding = WINDOW_BYTES
+        }
+        match try pieces.recv() {
+            .Ok(.Data { bytes }) => {
+                server.files.write_all(fd, bytes.view_of())?
+                outstanding = outstanding.saturating_sub(bytes.len())
+            },
+            .Ok(.End { error: .None }) => { return },
+            .Ok(.End { error: .Some(thrown) }) => fail thrown.clone(),
+            .Err(_) => fail upload_lost(),
+        }
+    }
+}
+
+priv fn upload_lost() -> server.thrown.Thrown { server.thrown.Thrown.plain("The server disconnected from the runner") }

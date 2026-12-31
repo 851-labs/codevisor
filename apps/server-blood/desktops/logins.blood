@@ -1,0 +1,110 @@
+namespace server.desktops
+
+pub struct Login { pub account: str, pub kind: Option<str>, pub session: Option<str>, pub display: Option<str> }
+
+priv const GRAPHICAL: [str; 3] = ["x11", "wayland", "mir"]
+priv const X_SERVERS: [str; 3] = ["Xorg", "Xorg.bin", "X"]
+priv const GREETERS: [str; 5] = ["lightdm", "gdm", "sddm", "Debian-gdm", "greeter"]
+priv const PROPERTIES: str = "-p Id -p Name -p Seat -p Class -p Remote -p State -p Type -p Display"
+priv const DISPLAY_FIELD: str = r"^\(?(:\d+(\.\d+)?)\)?$"
+priv const PROCESS: str = r"^\d+$"
+priv const DISPLAY_WORD: str = r"^:\d+$"
+
+fn Machine.logins(machine: Machine) -> Option<Vec<Login>> needs { std.sys.Fs, std.sys.Process } {
+    let seated = machine.seated_logins()
+    if seated is .Some(_) { return seated }
+    machine.logins_on_displays()
+}
+
+fn Machine.process_ids(machine: Machine) -> Vec<u64> needs { std.sys.Fs } {
+    let ids: Vec<u64> = []
+    for name in machine.system_names("/proc") {
+        if server.text.matches(name, PROCESS) { ids.push((std.num.parse_i64(name) ?? continue).to_u64()) }
+    }
+    ids
+}
+
+fn Machine.is_in_session(machine: Machine, pid: u64, session: str) -> bool needs { std.sys.Fs } {
+    (machine.system_text("/proc/$pid/cgroup") ?? "").contains("/session-$session.scope")
+}
+
+priv fn Machine.seated_logins(machine: Machine) -> Option<Vec<Login>> needs { std.sys.Fs, std.sys.Process } {
+    let listed = machine.run("loginctl", ["list-sessions", "--no-legend"])
+    if listed.code != 0 { return .None }
+    let found: Vec<Login> = []
+    for line in std.text.split(listed.output, "\n") {
+        let words = std.text.split_whitespace(line)
+        if words.is_empty() { continue }
+        if machine.seated_login(words[0]) is .Some(login) { found.push(login.clone()) }
+    }
+    .Some(one_per_account(found))
+}
+
+priv fn Machine.seated_login(machine: Machine, session: str) -> Option<Login> needs { std.sys.Fs, std.sys.Process } {
+    let words: Vec<str> = ["show-session", session.clone()]
+    words.append_cloned(std.text.split(PROPERTIES, " "))
+    let shown = machine.run("loginctl", words)
+    if shown.code != 0 { return .None }
+    let fields = fields_in(shown.output)
+    if fields.said("Name") == "" || !is_seated_here(fields) { return .None }
+    machine.graphical_login(fields)
+}
+
+priv fn is_seated_here(fields: server.values.Value) -> bool {
+    fields.said("Seat") != "" && fields.is_text("Class", "user") && !fields.is_text("Remote", "yes") && fields.is_text("State", "active")
+}
+
+priv fn Machine.graphical_login(machine: Machine, fields: server.values.Value) -> Option<Login> needs { std.sys.Fs } {
+    let kind = fields.said("Type")
+    let login = Login { account: fields.said("Name"), kind: .Some(kind.clone()), session: filled(fields.said("Id")), display: filled(fields.said("Display")) }
+    if GRAPHICAL.to_vec().contains(kind) { return .Some(login) }
+    let session = login.session ?? return .None
+    if kind != "tty" { return .None }
+    let started = machine.server_started_in(session) ?? return .None
+    login.kind = .Some("x11")
+    if started != "" { login.display = .Some(started) }
+    .Some(login)
+}
+
+priv fn Machine.server_started_in(machine: Machine, session: str) -> Option<str> needs { std.sys.Fs } {
+    for pid in machine.process_ids() {
+        if !X_SERVERS.to_vec().contains(std.text.trim(machine.system_text("/proc/$pid/comm") ?? "")) { continue }
+        if !machine.is_in_session(pid, session) { continue }
+        for word in machine.words_of(pid) { if server.text.matches(word, DISPLAY_WORD) { return .Some(word.clone()) } }
+        return .Some("")
+    }
+    .None
+}
+
+priv fn Machine.logins_on_displays(machine: Machine) -> Option<Vec<Login>> needs { std.sys.Process } {
+    let listed = machine.run("who", [])
+    if listed.code != 0 { return .None }
+    let found: Vec<Login> = []
+    for line in std.text.split(listed.output, "\n") {
+        let words = std.text.split_whitespace(line)
+        if words.is_empty() || GREETERS.to_vec().contains(words[0]) { continue }
+        for word in words {
+            let shown = server.text.first_match(word, DISPLAY_FIELD) ?? continue
+            found.push(Login { account: words[0].clone(), kind: .None, session: .None, display: .Some(shown.said(1)) })
+            break
+        }
+    }
+    .Some(one_per_account(found))
+}
+
+priv fn fields_in(output: str) -> server.values.Value {
+    let fields = server.values.object()
+    for line in std.text.split(output, "\n") {
+        let pair = std.text.split_once(std.text.trim(line), "=") ?? continue
+        fields.put("${pair.before}", server.values.text("${pair.after}"))
+    }
+    fields
+}
+
+priv fn one_per_account(found: Vec<Login>) -> Vec<Login> {
+    let kept: Vec<Login> = []
+    for login in found { if !kept.any({ other => other.account == login.account }) { kept.push(login.clone()) } }
+    kept
+}
+
+priv fn filled(value: str) -> Option<str> { if value == "" { .None } else { .Some(value.clone()) } }

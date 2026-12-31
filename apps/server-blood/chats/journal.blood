@@ -1,0 +1,133 @@
+namespace server.chats
+
+pub struct Batch { pub events: Vec<server.values.Value>, pub cursor: i64, pub requires_snapshot: bool }
+
+@derive(sql.Row) struct EventSize { sequence: i64, bytes: i64 }
+
+struct Journal { session: Option<str>, subject: str }
+
+priv const MOST_JOURNAL_BYTES: i64 = 4194304
+priv const MOST_JOURNAL_ROWS: i64 = 2048
+priv const TRIM_INTERVAL: i64 = 64
+priv const MOST_REPLAY_BYTES: i64 = 524288
+priv const MOST_REPLAY_ROWS: i64 = 512
+priv const ADD_BYTES: str = """
+    insert into sync_watermarks (subject_id, bytes) values (?, ?)
+    on conflict(subject_id) do update set bytes = bytes + excluded.bytes
+    returning bytes
+    """
+priv const READ_FLOOR: str = "select floor from sync_watermarks where subject_id = ?"
+priv const RAISE_FLOOR: str = "update sync_watermarks set floor = max(floor, ?), bytes = ? where subject_id = ?"
+priv const LATEST_EVENT: str = "select coalesce(max(id), 0) as cursor from events"
+priv const SESSION_REVISION: str = "select revision as cursor from sessions where id = ?"
+priv const LATEST_CURSOR: str = """
+    select max(coalesce((select max(id) from events), 0),
+      coalesce((select floor from sync_watermarks where subject_id = 'global'), 0)) as cursor
+    """
+priv const NEWEST_SIZES: str = """
+    select id as sequence, length(cast(payload as blob)) as bytes
+    from events order by id desc limit ?
+    """
+priv const SIZES_AFTER: str = """
+    select id as sequence, length(cast(payload as blob)) as bytes
+    from events where id > ? order by id limit ?
+    """
+priv const EVENTS_AFTER: str = "select * from events where id > ? order by id limit ?"
+priv const DELETE_THROUGH: str = "delete from events where id <= ?"
+priv const SESSION_NEWEST_SIZES: str = """
+    select revision as sequence, length(cast(payload as blob)) as bytes
+    from session_events where session_id = ? order by revision desc limit ?
+    """
+priv const SESSION_SIZES_AFTER: str = """
+    select revision as sequence, length(cast(payload as blob)) as bytes
+    from session_events where session_id = ? and revision > ? order by revision limit ?
+    """
+priv const SESSION_EVENTS_AFTER: str = """
+    select * from session_events
+    where session_id = ? and revision > ? order by revision limit ?
+    """
+priv const SESSION_DELETE_THROUGH: str = "delete from session_events where session_id = ? and revision <= ?"
+
+pub fn read_batch(mut db: server.db.Database, since: i64, session: Option<str>) -> Batch needs { server.db.Host } fails { server.db.Failure } {
+    let journal = journal_of(session)
+    let floor = journal.floor(mut db)?
+    let cursor = journal.cursor(mut db, floor)?
+    if since < floor || since > cursor { return snapshot_required(cursor) }
+
+    let pending = journal.sizes(mut db, SIZES_AFTER, SESSION_SIZES_AFTER, [.Int(since), .Int(MOST_REPLAY_ROWS + 1)])?
+    if is_too_big(pending) { return snapshot_required(cursor) }
+
+    let rows = db.rows(journal.pick(EVENTS_AFTER, SESSION_EVENTS_AFTER), journal.with_session([.Int(since), .Int(MOST_REPLAY_ROWS)]))?
+    Batch { events: [stored_envelope(row) for row in rows], cursor, requires_snapshot: false }
+}
+
+pub fn snapshot_required(cursor: i64) -> Batch { Batch { events: [], cursor, requires_snapshot: true } }
+
+pub fn latest_cursor(mut db: server.db.Database) -> i64 needs { server.db.Host } fails { server.db.Failure } { db.whole(LATEST_CURSOR, [])? ?? 0 }
+
+pub fn trim_journal(mut db: server.db.Database, added: i64, sequence: i64, session: Option<str>) needs { server.db.Host } fails { server.db.Failure } {
+    let journal = journal_of(session)
+    let bytes = db.whole(ADD_BYTES, [sql.text(journal.subject), .Int(added)])? ?? 0
+    if bytes <= MOST_JOURNAL_BYTES && sequence % TRIM_INTERVAL != 0 { return }
+
+    let newest = journal.sizes(mut db, NEWEST_SIZES, SESSION_NEWEST_SIZES, [.Int(MOST_JOURNAL_ROWS + TRIM_INTERVAL)])?
+    let (floor, kept) = retained_tail(newest)
+    if floor == 0 { return }
+
+    let _ = db.run(journal.pick(DELETE_THROUGH, SESSION_DELETE_THROUGH), journal.with_session([.Int(floor)]))?
+    let _ = db.run(RAISE_FLOOR, [.Int(floor), .Int(kept), sql.text(journal.subject)])?
+}
+
+priv fn stored_envelope(row: server.values.Value) -> server.values.Value {
+    let payload = server.values.parse_json_text(row.owned("payload") ?? "null") ?? server.values.null()
+    if !row.has("session_id") { return server.db.shown(row, "id id=globalEventId server_id kind subject_id created_at").with("payload", payload) }
+    let shown = server.db.shown(row, "revision=id global_event_id revision=subjectRevision server_id kind session_id=subjectId created_at")
+    shown.with("payload", with_chat_item(payload, row.owned("chat_item_id")))
+}
+
+pub fn with_chat_item(payload: server.values.Value, item: Option<str>) -> server.values.Value {
+    if payload.is_object() { payload.clone().with_some_text("chatItemId", item) } else { payload.clone() }
+}
+
+priv fn journal_of(session: Option<str>) -> Journal {
+    Journal { session: session.clone(), subject: if session is .Some(id) { "session:$id" } else { "global" } }
+}
+
+priv fn Journal.pick(journal: Journal, global: str, session: str) -> str { if journal.session is .Some(_) { session.clone() } else { global.clone() } }
+
+priv fn Journal.with_session(journal: Journal, values: Vec<sql.Val>) -> Vec<sql.Val> {
+    let .Some(session) = journal.session else { return values.clone() }
+    let all = [sql.text(session)]
+    all.append_cloned(values)
+    all
+}
+
+priv fn Journal.sizes(journal: Journal, mut db: server.db.Database, global: str, session: str, values: Vec<sql.Val>) -> Vec<EventSize> needs { server.db.Host } fails { server.db.Failure } {
+    db.all<EventSize>(journal.pick(global, session), journal.with_session(values))?
+}
+
+priv fn Journal.floor(journal: Journal, mut db: server.db.Database) -> i64 needs { server.db.Host } fails { server.db.Failure } { db.whole(READ_FLOOR, [sql.text(journal.subject)])? ?? 0 }
+
+priv fn Journal.cursor(journal: Journal, mut db: server.db.Database, floor: i64) -> i64 needs { server.db.Host } fails { server.db.Failure } {
+    match journal.session {
+        .Some(session) => db.whole(SESSION_REVISION, [sql.text(session)])? ?? 0,
+        .None => std.num.max(floor, db.whole(LATEST_EVENT, [])? ?? 0),
+    }
+}
+
+priv fn is_too_big(pending: Vec<EventSize>) -> bool {
+    let bytes: i64 = 0
+    for event in pending { bytes += event.bytes }
+    pending.len().to_i64() > MOST_REPLAY_ROWS || bytes > MOST_REPLAY_BYTES
+}
+
+priv fn retained_tail(newest: Vec<EventSize>) -> (i64, i64) {
+    let bytes: i64 = 0
+    let kept: i64 = 0
+    for event in newest {
+        if kept >= MOST_JOURNAL_ROWS || bytes + event.bytes > MOST_JOURNAL_BYTES { return (event.sequence, bytes) }
+        bytes += event.bytes
+        kept += 1
+    }
+    (0, bytes)
+}

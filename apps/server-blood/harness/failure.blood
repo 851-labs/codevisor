@@ -1,0 +1,59 @@
+namespace server.harness
+
+@derive(Eq, Show) pub struct Failure {
+    pub operation: str = "",
+    pub message: str,
+    pub auth_required: bool = false,
+    pub conversation_missing: bool = false,
+    pub timed_out: bool = false,
+}
+
+pub fn failed(move message: str) -> Failure { Failure { message } }
+
+pub fn refused(operation: str, move message: str) -> Failure { Failure { operation: operation.clone(), message } }
+
+pub fn no_questions() -> Failure { failed("Questions are not supported by this harness") }
+
+pub fn no_goals() -> Failure { failed("Goals are not supported by this harness") }
+
+pub fn Failure.of(thrown: server.thrown.Thrown) -> Failure { Failure { message: thrown.message.clone() } }
+
+pub fn Failure.during(move failure: Failure, operation: str) -> Failure {
+    failure.operation = operation.clone()
+    failure
+}
+
+pub fn Failure.at_step(move failure: Failure, operation: str) -> Failure { if failure.operation == "" { failure.during(operation) } else { failure } }
+
+pub fn Failure.to_value(failure: Failure, method: str) -> server.values.Value {
+    let operation = if failure.operation == "" { method.clone() } else { failure.operation.clone() }
+    server.values.object()
+        .with_text("operation", operation)
+        .with_text("message", failure.message)
+        .with_some_flag("authRequired", when(failure.auth_required))
+        .with_some_flag("conversationMissing", when(failure.conversation_missing))
+        .with_some_flag("timedOut", when(failure.timed_out))
+}
+
+priv fn when(is_true: bool) -> Option<bool> { if is_true { .Some(true) } else { .None } }
+
+pub fn passed<T>(move outcome: Result<T, Failure>) -> T fails { Failure } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(failure) => fail failure,
+    }
+}
+
+pub fn passed_during<T>(move outcome: Result<T, Failure>, operation: str) -> T fails { Failure } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(failure) => fail failure.during(operation),
+    }
+}
+
+pub fn passed_step<T>(move outcome: Result<T, Failure>, operation: str) -> T fails { Failure } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(failure) => fail failure.at_step(operation),
+    }
+}

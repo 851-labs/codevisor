@@ -1,0 +1,86 @@
+namespace server.installs
+
+pub struct Latest { pub version: Option<str> = .None, pub channel: Option<str> = .None }
+
+pub bundle FeedHost = { server.https.Https, std.sys.Fs }
+
+priv const PATIENCE_MS: u64 = 10000
+priv const RELEASE_VERSION: str = "^\\d+\\.\\d+\\.\\d+[0-9A-Za-z.+-]*$$"
+priv const CHANNEL_NAME: str = "^[a-z][a-z0-9-]*$$"
+priv const NPM_FORMAT: str = "application/vnd.npm.install-v1+json"
+priv const JSON_FORMAT: str = "application/json"
+
+pub fn latest_from(check: server.values.Value, program: str, home: str) -> Latest needs { FeedHost } {
+    let found: Option<Latest> = match check.said("kind") {
+        "npm" => latest_on_npm(check.said("packageName"), check.owned("distTag") ?? "latest"),
+        "pypi" => latest_on_pypi(check.said("packageName")),
+        "brew" => latest_on_brew(check.owned("formula") ?? formula_of(program)),
+        "github" => latest_on_github(check.said("repo")),
+        "releaseChannel" => latest_on_channel(check.said("baseUrl"), chosen_channel(check, home)),
+        "sparkle" => latest_in_appcast(appcast_address(check)),
+        _ => Option<Latest>.None,
+    }
+    found ?? Latest {}
+}
+
+pub fn appcast_address(check: server.values.Value) -> str {
+    if std.os.host_cpu() == .X86_64 { if check.owned("appcastUrlX64") is .Some(address) { return address } }
+    check.said("appcastUrl")
+}
+
+pub fn fetched_text(address: str, format: Option<str>) -> Option<str> needs { server.https.Https } {
+    let headers: Vec<server.https.Header> = [server.https.Header { name: "User-Agent", value: "Codevisor-Server" }]
+    if format is .Some(kind) { headers.push(server.https.Header { name: "accept", value: kind.clone() }) }
+    let .Ok(answer) = try (server.https.Request { url: address.clone(), headers, timeout_ms: PATIENCE_MS }).send() else { return .None }
+    if answer.is_ok() { .Some(answer.text()) } else { .None }
+}
+
+priv fn fetched(address: str, format: str) -> Option<server.values.Value> needs { server.https.Https } { server.values.parse_json_text(fetched_text(address, .Some(format.clone()))?) }
+
+priv fn latest_on_npm(package: str, tag: str) -> Option<Latest> needs { server.https.Https } {
+    let listing = fetched("https://registry.npmjs.org/$package", NPM_FORMAT)?
+    latest_named(listing.record("dist-tags").filled(tag), tag)
+}
+
+priv fn latest_on_pypi(package: str) -> Option<Latest> needs { server.https.Https } {
+    let listing = fetched("https://pypi.org/pypi/${server.text.uri_component(package)}/json", JSON_FORMAT)?
+    latest_named(listing.record("info").filled("version"), "stable")
+}
+
+priv fn latest_on_brew(formula: str) -> Option<Latest> needs { server.https.Https } {
+    if formula == "" { return .None }
+    let name = server.text.uri_component(formula)
+    if fetched("https://formulae.brew.sh/api/formula/$name.json", JSON_FORMAT) is .Some(listing) {
+        if listing.record("versions").filled("stable") is .Some(version) { return latest_named(.Some(version), "stable") }
+    }
+    latest_named(fetched("https://formulae.brew.sh/api/cask/$name.json", JSON_FORMAT)?.filled("version"), "stable")
+}
+
+priv fn latest_on_github(repo: str) -> Option<Latest> needs { server.https.Https } {
+    let release = fetched("https://api.github.com/repos/$repo/releases/latest", JSON_FORMAT)?
+    let version = server.text.replaced(release.said("tag_name"), "^[^0-9]*", { _ => "" })
+    latest_named(if version == "" { .None } else { .Some(version) }, "stable")
+}
+
+priv fn latest_on_channel(base: str, channel: str) -> Option<Latest> needs { server.https.Https } {
+    let version = std.text.trim(fetched_text("$base/${server.text.uri_component(channel)}", .None)?).clone()
+    if server.text.matches(version, RELEASE_VERSION) { latest_named(.Some(version), channel) } else { .None }
+}
+
+priv fn latest_in_appcast(address: str) -> Option<Latest> needs { server.https.Https } { latest_named(latest_release(fetched_text(address, .None)?)?.version, "app") }
+
+priv fn latest_named(version: Option<str>, channel: str) -> Option<Latest> {
+    if version is .None { return .None }
+    .Some(Latest { version: version.clone(), channel: .Some(channel.clone()) })
+}
+
+priv fn formula_of(program: str) -> str needs { std.sys.Fs } { if brew_package(program) is .Some(package) { package.formula } else { "" } }
+
+priv fn chosen_channel(check: server.values.Value, home: str) -> str needs { std.sys.Fs } {
+    let setting = check.record("channelSetting")
+    let fallback = check.said("defaultChannel")
+    let .Ok(text) = try server.files.text_of(server.files.join(home, setting.said("file"))) else { return fallback }
+    let .Some(settings) = server.values.parse_json_text(text) else { return fallback }
+    let chosen = settings.said(setting.said("key"))
+    if server.text.matches(chosen, CHANNEL_NAME) { chosen } else { fallback }
+}

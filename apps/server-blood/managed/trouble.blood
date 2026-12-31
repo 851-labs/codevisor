@@ -1,0 +1,47 @@
+namespace server.managed
+
+pub struct Trouble {
+    pub message: str,
+    pub status: u16 = 0,
+    pub code: Option<str> = .None,
+    pub details: Option<server.values.Value> = .None,
+    pub is_unreachable: bool = false,
+    pub agent: Option<server.link.Failure> = .None,
+}
+
+priv const TOO_MANY: u16 = 429
+
+pub fn trouble(status: u16, message: str) -> Trouble { Trouble { status, message: message.clone() } }
+
+pub fn unreachable(message: str) -> Trouble { Trouble { message: message.clone(), is_unreachable: true } }
+
+pub fn Trouble.is_temporary(trouble: Trouble) -> bool { trouble.is_unreachable || trouble.status >= 500 || trouble.status == TOO_MANY }
+
+pub fn Trouble.lost_conversation(trouble: Trouble) -> bool {
+    let .Some(failure) = trouble.agent else { return false }
+    failure.conversation_missing
+}
+
+pub fn Trouble.refusal(trouble: Trouble) -> server.http.Refused {
+    if trouble.agent is .Some(failure) { return server.app.runner_refusal(failure) }
+    server.http.Refused { status: if trouble.status == 0 { 500 } else { trouble.status }, message: trouble.message.clone(), code: trouble.code.clone(), details: trouble.details.clone() }
+}
+
+pub fn allowed<T>(move outcome: Result<T, Trouble>) -> T fails { server.http.Refused } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(trouble) => fail trouble.refusal(),
+    }
+}
+
+fn agent_trouble(failure: server.link.Failure) -> Trouble { Trouble { message: failure.message.clone(), agent: .Some(failure.clone()) } }
+
+fn machine_trouble(thrown: server.thrown.Thrown) -> Trouble { Trouble { message: thrown.message.clone() } }
+
+fn ask_runner(app: server.app.App, request: server.link.Request) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    app.runner.ask(request) catch { failure => fail agent_trouble(failure) }
+}
+
+fn ask_agent(app: server.app.App, method: str, agent: str, details: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    server.sessions.ask_agent(app, method, agent, details) catch { failure => fail agent_trouble(failure) }
+}

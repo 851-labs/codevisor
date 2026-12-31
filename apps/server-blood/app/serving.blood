@@ -1,0 +1,74 @@
+namespace server.app
+
+priv linear struct Visit { app: App, connection: server.http.Connection }
+
+priv const FIRST_FAILURE: u16 = 400
+priv const VISIT_STACK: u64 = 2097152
+
+priv linear struct Doorway { app: App, listener: server.http.Listener }
+
+pub fn App.start_welcoming(app: App, move listener: server.http.Listener) needs { AppHost } {
+    if app.settings.has_tools { server.gateway.open_gateways(app, listener.port) }
+    let doorway = Doorway { app: app.share(), listener: move listener }
+    app.crew.keep(std.sys.Thread.spawn<Doorway, ()>(move doorway, std.sys.Thread.Options {}, |move doorway| {
+        doorway.app.welcome(doorway.listener)
+        Doorway.end(move doorway)
+    }), { move doorway => Doorway.end(move doorway) })
+}
+
+priv fn Doorway.end(move doorway: Doorway) needs { AppHost } {
+    let Doorway { app, listener } = move doorway
+    server.http.Listener.close(move listener)
+    App.release(move app)
+}
+
+priv fn App.welcome(app: App, listener: server.http.Listener) needs { AppHost } {
+    while listener.next({ => !app.is_closing() }) is .Some(fd) {
+        let visit = Visit { app: app.share(), connection: server.http.Connection.new(move fd) }
+        app.crew.keep(std.sys.Thread.spawn<Visit, ()>(move visit, std.sys.Thread.Options { stack_bytes: .Some(VISIT_STACK) }, |move visit| {
+            let Visit { app, connection } = move visit
+            app.lines.watch_connection(connection)
+            connection.serve({ request, mut connection => app.answer(request, mut connection) })
+            app.lines.forget_connection(connection)
+            server.http.Connection.close(move connection)
+            App.release(move app)
+        }), { move visit => Visit.end(move visit) })
+    }
+}
+
+priv fn Visit.end(move visit: Visit) needs { AppHost } {
+    let Visit { app, connection } = move visit
+    server.http.Connection.close(move connection)
+    App.release(move app)
+}
+
+priv fn App.answer(app: App, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { AppHost } {
+    if server.proxy.is_for_proxy(request) { return server.proxy.relay(app, request, mut connection) }
+    if !app.is_open() { return server.http.refusal(server.http.refused(503, "Server recovery is still in progress")) }
+    let reply = app.answer_route(request, mut connection)
+    if server.syncing.plane_changed_by(request) is .Some(plane) && reply.status() < FIRST_FAILURE { server.syncing.reconcile_later(app, plane) }
+    reply
+}
+
+priv fn App.answer_route(app: App, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { AppHost } {
+    try {
+        server.routes.answer(app, request, mut connection)?
+    } catch {
+        server.http.Refused { status, message, code, details } => app.refuse(request, "Error", server.http.Refused { status, message, code, details }),
+        server.http.Gone {} => .Taken,
+        server.db.Failure { message, code, missing } => app.refuse(request, "DatabaseError", database_refusal(server.db.Failure { message, code: code.clone(), missing }), code),
+        server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, was_cut_off, thrown } => app.refuse(request, "RunnerError", runner_refusal(server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, was_cut_off, thrown })),
+    }
+}
+
+priv fn App.refuse(app: App, request: server.http.Request, kind: str, refused: server.http.Refused, database_code: str = "") -> server.http.Reply needs { AppHost } {
+    server.telemetry.report_route(app, request, kind, refused, database_code)
+    server.http.refusal(refused)
+}
+
+pub fn database_refusal(failure: server.db.Failure) -> server.http.Refused { server.http.refused(if failure.missing == "" { 500 } else { 404 }, failure.message) }
+
+pub fn runner_refusal(failure: server.link.Failure) -> server.http.Refused {
+    if failure.is_named("CloneError") || failure.is_named("GitError") { return server.http.Refused { status: 422, message: failure.message.clone(), code: failure.code() } }
+    server.http.refused(500, failure.message)
+}

@@ -1,0 +1,119 @@
+namespace server.elements
+
+pub struct Routed { pub page: server.tabs.Page, pub locator: Option<server.values.Value> }
+
+@derive(Copy) pub struct Point { pub x: f64, pub y: f64 }
+
+pub fn route_to_frame(browser: server.tabs.Browser, page: server.tabs.Page, locator: Option<server.values.Value>) -> Routed needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let given = locator ?? return Routed { page: page.clone(), locator: .None }
+    let steps = given.part("frame") ?? return Routed { page: page.clone(), locator: .Some(given.clone()) }
+    if !steps.is_list() { return Routed { page: page.clone(), locator: .Some(given.clone()) } }
+    check_frame(.Some(steps.clone()))?
+    let place = page.clone()
+    let inside: Vec<server.values.Value> = []
+    for step in steps.items().to_vec() {
+        let described = describe(browser, place, only_frame(browser, place, inside, step)?)?
+        if node_number(described.record("contentDocument")) is .Some(_) {
+            inside.push(step.clone())
+            continue
+        }
+        let frame = described.owned("frameId") ?? fail plain("The frame document is not available")
+        place.session = browser.attach_frame(frame, place.session)?
+        inside.clear()
+    }
+    Routed { page: place, locator: .Some(given.clone().with("frame", server.values.list(inside))) }
+}
+
+pub fn tab_page(browser: server.tabs.Browser, page: server.tabs.Page) -> server.tabs.Page {
+    let whole = page.clone()
+    whole.session = browser.tab_session(page.session)
+    whole
+}
+
+pub fn offset_in_tab(browser: server.tabs.Browser, session: str) -> Point needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let (parent, frame) = browser.frame_place(session) ?? return Point { x: 0.0, y: 0.0 }
+    let owner = browser.send("DOM.getFrameOwner", server.values.object().with_text("frameId", frame), .Some(parent.clone()))?
+    let node = node_number(owner) ?? return Point { x: 0.0, y: 0.0 }
+    let model = browser.send("DOM.getBoxModel", server.values.object().with_number("backendNodeId", node), .Some(parent.clone()))?.record("model")
+    let content = numbers_of(model, "content")
+    let outer = offset_in_tab(browser, parent)?
+    if content.len() < 2 { return outer }
+    Point { x: outer.x + content[0], y: outer.y + content[1] }
+}
+
+fn frame_roots(browser: server.tabs.Browser, page: server.tabs.Page, roots: Vec<u64>, steps: Vec<server.values.Value>) -> Vec<u64> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let current = roots.clone()
+    for step in steps {
+        let frames = frames_within(browser, page, current, step)?
+        if frames.is_empty() { fail plain("${frame_selector(step)} found no frames") }
+        let next: Vec<u64> = []
+        for frame in frames { next.push(node_number(describe(browser, page, frame)?.record("contentDocument")) ?? fail plain("${frame_selector(step)} cannot access that frame document")) }
+        current = unique_nodes(next)
+    }
+    current
+}
+
+fn numbers_of(value: server.values.Value, name: str) -> Vec<f64> { [item.as_number() ?? 0.0 for item in value.items_of(name).to_vec()] }
+
+priv fn only_frame(browser: server.tabs.Browser, page: server.tabs.Page, inside: Vec<server.values.Value>, step: server.values.Value) -> u64 needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let roots = frame_roots(browser, page, [document_node(browser, page)?], inside)?
+    let frames = frames_within(browser, page, roots, step)?
+    if frames.len() == 1 { return frames[0] }
+    if frames.is_empty() { fail plain("${frame_selector(step)} resolved to 0 frames") }
+    fail plain("${frame_selector(step)} resolved to ${frames.len()} frames; pick one with .first(), .last() or .nth(index)")
+}
+
+priv fn frame_selector(step: server.values.Value) -> str { "frameLocator(${server.values.text(css_of(step)).to_json()})" }
+
+priv fn frames_within(browser: server.tabs.Browser, page: server.tabs.Page, roots: Vec<u64>, step: server.values.Value) -> Vec<u64> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let reachable = css_within(browser, page, roots, css_of(step))?
+    if !reachable.is_empty() { return picked(reachable, step.part("index")) }
+    picked(css_in_closed_shadows(browser, page, roots, css_of(step))?, step.part("index"))
+}
+
+priv fn css_in_closed_shadows(browser: server.tabs.Browser, page: server.tabs.Page, roots: Vec<u64>, selector: str) -> Vec<u64> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let document = browser.send_to(page, "DOM.getDocument", server.values.object().with_real("depth", -1.0).with_flag("pierce", true))?.record("root")
+    let nodes: Vec<u64> = []
+    for root in roots {
+        let holder = node_in_tree(document, root) ?? continue
+        for shadow in shadow_roots_under(holder) { nodes.append_cloned(css_in_shadow(browser, page, shadow, selector)?) }
+    }
+    unique_nodes(nodes)
+}
+
+priv fn css_in_shadow(browser: server.tabs.Browser, page: server.tabs.Page, shadow: u64, selector: str) -> Vec<u64> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let nodes: Vec<u64> = []
+    let found: Option<server.values.Value> = try browser.send_to(page, "DOM.querySelectorAll", server.values.object().with_number("nodeId", shadow).with_text("selector", selector))
+    for id in (found ?? server.values.object()).items_of("nodeIds").to_vec() {
+        let described = browser.send_to(page, "DOM.describeNode", server.values.object().with("nodeId", id.clone()))?
+        if node_number(described.record("node")) is .Some(node) { nodes.push(node) }
+    }
+    nodes
+}
+
+priv fn node_in_tree(tree: server.values.Value, wanted: u64) -> Option<server.values.Value> {
+    if node_number(tree) == .Some(wanted) { return .Some(tree.clone()) }
+    for child in tree_children(tree) { if node_in_tree(child, wanted) is .Some(found) { return .Some(found) } }
+    let document = tree.part("contentDocument")?
+    node_in_tree(document, wanted)
+}
+
+priv fn shadow_roots_under(tree: server.values.Value) -> Vec<u64> {
+    let roots: Vec<u64> = []
+    for shadow in tree.items_of("shadowRoots").to_vec() {
+        if shadow.is_text("shadowRootType", "user-agent") { continue }
+        if server.relay.whole_number(shadow, "nodeId") is .Some(id) { roots.push(id) }
+    }
+    for child in tree_children(tree) { roots.append_cloned(shadow_roots_under(child)) }
+    roots
+}
+
+priv fn tree_children(tree: server.values.Value) -> Vec<server.values.Value> {
+    let children = tree.items_of("children").to_vec()
+    children.append_cloned(tree.items_of("shadowRoots").to_vec())
+    children
+}
+
+fn describe(browser: server.tabs.Browser, page: server.tabs.Page, node: u64) -> server.values.Value needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    browser.send_to(page, "DOM.describeNode", server.values.object().with_number("backendNodeId", node).with_number("depth", 1).with_flag("pierce", true))?.record("node")
+}

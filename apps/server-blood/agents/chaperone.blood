@@ -1,0 +1,20 @@
+namespace server.agents
+
+priv linear struct Chaperone { handle: Handle, wishes: std.sync.Channel<str> }
+
+pub fn start_chaperone(host: server.harness.Host, handle: Handle) -> std.sync.Sink<str> needs { server.harness.HarnessHost } {
+    let wishes = std.sync.Channel.unbounded<str>()
+    let sink = wishes.sink()
+    let chaperone = Chaperone { handle: handle.share(), wishes: move wishes }
+    host.crew.keep(std.sys.Thread.spawn<Chaperone, ()>(move chaperone, std.sys.Thread.Options {}, |move chaperone| {
+        while (try chaperone.wishes.recv()) is .Ok(mode) { let _: Option<()> = try chaperone.handle.set_mode(mode) }
+        Chaperone.release(move chaperone)
+    }), { move refused => Chaperone.release(move refused) })
+    move sink
+}
+
+priv fn Chaperone.release(move chaperone: Chaperone) needs { server.harness.Leaving } {
+    let Chaperone { handle, wishes } = move chaperone
+    Handle.release(move handle)
+    std.sync.Channel.release(move wishes)
+}

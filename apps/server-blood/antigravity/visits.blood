@@ -1,0 +1,45 @@
+namespace server.antigravity
+
+priv const USAGE_PATIENCE_NS: u64 = 15000000000
+priv const LATE: str = "Antigravity didn't respond in time."
+
+pub fn probe_sign_in(host: server.harness.Host, opening: server.harness.Opening) -> server.values.Value needs { server.harness.HarnessHost } {
+    match try run_shortly(host, opening, ["models"]) {
+        .Ok(output) => {
+            if output.status == .Code(0) { remember_models(host, opening, output.stdout) }
+            described_account(output)
+        },
+        .Err(failure) => broken_probe(failure.message),
+    }
+}
+
+pub fn read_usage_limits(host: server.harness.Host, opening: server.harness.Opening) -> server.values.Value needs { server.harness.HarnessHost } {
+    let .Ok(output) = try run(host, opening, ["-p", "/usage"], USAGE_PATIENCE_NS) else { return usage_limits_from("") }
+    usage_limits_from(if output.status == .Code(0) { output.stdout } else { "" })
+}
+
+priv fn described_account(output: std.sys.Output) -> server.values.Value {
+    let described = server.values.object().with("methods", server.values.list([]))
+    let .Code { code } = output.status else { return broken_probe(LATE) }
+    if code == 0 { return described.with_flag("canLogout", true).with_text("state", "authenticated") }
+    let message = std.text.trim("${output.stderr}\n${output.stdout}").clone()
+    if is_signed_out(message) {
+        return described.with_flag("canLogout", false)
+            .with_text("detail", "Sign in to Antigravity with your Google account or a Gemini API key.")
+            .with_text("state", "unauthenticated")
+    }
+    described.with_flag("canLogout", false).with_text("detail", complaint_in(message) ?? "agy exited with status $code").with_text("state", "error")
+}
+
+priv fn complaint_in(message: str) -> Option<str> {
+    for line in message.split("\n") { if std.text.trim(line) != "" && !line.starts_with("Fetching") { return .Some(line.clone()) } }
+    .None
+}
+
+priv fn broken_probe(message: str) -> server.values.Value {
+    server.values.object()
+        .with_flag("canLogout", false)
+        .with_text("detail", server.harness.failure_detail(message) ?? "Couldn't check Antigravity's sign-in.")
+        .with("methods", server.values.list([]))
+        .with_text("state", "error")
+}

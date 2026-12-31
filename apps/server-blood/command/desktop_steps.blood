@@ -1,0 +1,55 @@
+namespace server.command
+
+struct RootStep { what: str, path: str, commands: Vec<Vec<str>>, rerun: str = SETUP_DESKTOP, is_screen: bool = false }
+
+const SETUP_DESKTOP: str = "codevisor desktop setup"
+priv const BUSY_LOOK_NS: u64 = 2000000000
+priv const BUSY_LOOKS: u64 = 900
+priv const UNANSWERED_ALLOWED: u64 = 5
+
+fn RootStep.taken(step: RootStep, at: DesktopServer, status: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } {
+    let sudo = step.progress(status).said("sudo")
+    if sudo == "passwordless" { return step.finished_by(at, at.told("POST", step.path, DESKTOP_START_MS) ?? return .None) }
+    if !is_root() && !(sudo == "password" && is_interactive()) {
+        step.ask_an_administrator()
+        return .None
+    }
+    for command in step.commands {
+        let words: Vec<str> = if is_root() { [] } else { ["sudo"] }
+        words.append_cloned(command)
+        say("    ${server.desktops.shell_text(words)}")
+        if run_here(words) == OK { continue }
+        complain("${step.what} failed.")
+        return .None
+    }
+    at.told("GET", "", DESKTOP_QUICK_MS)
+}
+
+priv fn RootStep.progress(step: RootStep, status: server.values.Value) -> server.values.Value { if step.is_screen { status.record("screen") } else { status.clone() } }
+
+priv fn RootStep.ask_an_administrator(step: RootStep) needs { std.sys.Stdio } {
+    complain("${step.what} needs an administrator. Ask one to run:")
+    for command in step.commands { complain("  ${server.desktops.shell_text(command)}") }
+    complain("then run `${step.rerun}` again.")
+}
+
+priv fn RootStep.finished_by(step: RootStep, at: DesktopServer, begun: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } {
+    let status = begun.clone()
+    let unanswered: u64 = 0
+    for _ in 0..BUSY_LOOKS {
+        if !step.progress(status).has("busy") { break }
+        pause(BUSY_LOOK_NS)
+        if at.look() is .Some(latest) {
+            unanswered = 0
+            status = latest.clone()
+        } else {
+            unanswered += 1
+        }
+        if unanswered > UNANSWERED_ALLOWED { return at.told("GET", "", DESKTOP_QUICK_MS) }
+    }
+    let reached = step.progress(status)
+    if reached.owned("busy") is .Some(busy) { complain("$busy is still going on. Run `${step.rerun}` again when it is done.") }
+    else if reached.owned("failure") is .Some(failure) { complain(failure) }
+    else { return .Some(status) }
+    .None
+}

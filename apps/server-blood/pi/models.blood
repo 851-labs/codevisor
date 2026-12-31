@@ -1,0 +1,85 @@
+namespace server.pi
+
+pub struct Model { pub id: str, pub provider: str, pub name: Option<str>, pub context_window: Option<f64> }
+
+pub struct Choices { pub models: Vec<Model> = [], pub model: Option<Model> = .None, pub levels: Vec<str> = [], pub level: Option<str> = .None }
+
+pub fn model_from(value: server.values.Value) -> Option<Model> {
+    .Some(Model { id: value.owned("id")?, provider: value.owned("provider")?, name: value.owned("name"), context_window: value.number_of("contextWindow") })
+}
+
+pub fn models_from(listed: server.values.Value) -> Vec<Model> {
+    let models: Vec<Model> = []
+    for item in listed.items_of("models") { if model_from(item) is .Some(model) { models.push(model) } }
+    models
+}
+
+pub fn model_request(value: str) -> Option<server.values.Value> {
+    let .Ok(at) = try value.find("/") else { return .None }
+    if at == 0 || at + 1 == value.len { return .None }
+    .Some(server.values.object().with_text("modelId", value[at + 1..]).with_text("provider", value[..at]))
+}
+
+pub fn Choices.context_window(choices: Choices) -> Option<f64> { choices.model?.context_window }
+
+pub fn Choices.options(choices: Choices) -> server.values.Value {
+    let options: Vec<server.values.Value> = []
+    if choices.models.len() > 0 { options.push(choices.model_option()) }
+    if choices.levels.len() > 0 {
+        let current = choices.level.clone() ?? choices.levels[0].clone()
+        let levels = [server.harness.choice(level_name(level), level) for level in choices.levels]
+        options.push(server.harness.named_option("thought_level", "Thinking", "thought_level", current, levels))
+    }
+    server.values.list(options)
+}
+
+priv fn Choices.model_option(choices: Choices) -> server.values.Value {
+    let current = choices.model.clone() ?? choices.models[0].clone()
+    let providers: Vec<str> = []
+    for model in choices.models { if !providers.contains(model.provider) { providers.push(model.provider.clone()) } }
+    let offered = if providers.len() == 1 { choices.offered_by(providers[0]) } else { [choices.group(provider) for provider in providers] }
+    server.harness.named_option("model", "Model", "model", current.value(), offered)
+}
+
+priv fn Choices.group(choices: Choices, provider: str) -> server.values.Value {
+    server.values.object()
+        .with_text("group", provider)
+        .with_text("name", provider_name(provider))
+        .with("options", server.values.list(choices.offered_by(provider)))
+}
+
+priv fn Choices.offered_by(choices: Choices, provider: str) -> Vec<server.values.Value> {
+    [server.harness.choice(model.name.clone() ?? model.id.clone(), model.value()) for model in choices.models if model.provider == provider]
+}
+
+priv fn Model.value(model: Model) -> str { "${model.provider}/${model.id}" }
+
+pub fn provider_name(provider: str) -> str {
+    let spaced = server.text.replaced(provider, "_", { found => "-" })
+    std.text.join([word_name(word) for word in spaced.split("-") if word != ""], " ")
+}
+
+priv fn word_name(word: str) -> str {
+    match word {
+        "ai" => "AI",
+        "api" => "API",
+        "github" => "GitHub",
+        "openai" => "OpenAI",
+        "openrouter" => "OpenRouter",
+        "xai" => "xAI",
+        _ => server.text.capitalized(word),
+    }
+}
+
+priv fn level_name(level: str) -> str {
+    match level {
+        "off" => "Off",
+        "minimal" => "Minimal",
+        "low" => "Low",
+        "medium" => "Medium",
+        "high" => "High",
+        "xhigh" => "Extra High",
+        "max" => "Max",
+        _ => level.clone(),
+    }
+}

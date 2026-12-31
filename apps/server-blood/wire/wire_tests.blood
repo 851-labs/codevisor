@@ -1,0 +1,89 @@
+namespace server.wire
+
+priv const HELLO: str = "00000021a364747970656568656c6c6f676368616e6e656c62633168726563656976656400"
+priv const RECEIVED: str = "00000017a2647479706568726563656976656465636f756e741840"
+priv const REQUEST: str = "00000044a46474797065677265717565737462696407666d6574686f646a66696c65732e7374617466706172616d73a1646172677382672f746d702fc3a9a167247369676e616cf5"
+priv const CREDIT: str = "0000002ea364747970656c73747265616d4372656469746673747265616d1a80000000656279746573fb4270000000000000"
+priv const BROKEN_TEXT: str = "00000017a26474797065656576656e7464746578746561eda08062"
+
+priv fn envelope_of(hex: str) -> Envelope fails { std.Malformed, cbor.Error } {
+    read_envelope(std.enc.hex_decode_vec(hex)?.view_of()[4..])?
+}
+
+priv fn send_and_close(move fd: std.os.Fd, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, bytes)?
+}
+
+test "messages written by the TypeScript side say what they are" {
+    assert envelope_of(HELLO)? == .Hello
+    assert envelope_of(RECEIVED)? == .Received { count: 64 }
+    assert envelope_of(REQUEST)? == .Request { id: 7, method: "files.stat" }
+    assert envelope_of(CREDIT)? == .StreamCredit { stream: 2147483648, bytes: 1099511627776 }
+}
+
+test "text that isn't valid UTF-8 doesn't stop a message from being passed on" {
+    assert envelope_of(BROKEN_TEXT)? == .Other
+}
+
+test "only messages the sender keeps for resending are counted" {
+    assert envelope_of(REQUEST)?.is_counted()
+    assert envelope_of(CREDIT)?.is_counted()
+    assert !envelope_of(RECEIVED)?.is_counted()
+    assert !envelope_of(HELLO)?.is_counted()
+}
+
+test "a message that isn't a map with a type is refused" {
+    for hex in ["00000003ffffff", "0000000101", "00000001a0", "00000000"] {
+        let read: Option<Envelope> = try envelope_of(hex)
+        assert read is .None
+    }
+}
+
+test "a message written here has the bytes TypeScript writes" {
+    let frame = frame_of { mut e =>
+        e.map(2)
+        e.text("type")
+        e.text("received")
+        e.text("count")
+        e.u64(64)
+    }
+    assert std.enc.hex_str(frame.bytes()) == RECEIVED
+}
+
+test "messages arrive whole and in order however the connection splits them" {
+    let all = std.enc.hex_decode_vec("$HELLO$REQUEST$RECEIVED")?
+    for size in 1..all.len() + 1 {
+        let reader = FrameReader.new()
+        let arrived: Vec<str> = []
+        let at: u64 = 0
+        while at < all.len() {
+            let end = std.num.min(at + size, all.len())
+            reader.buffered.push_bytes(all.view_of()[at..end])
+            at = end
+            while reader.take()? is .Some(frame) { arrived.push(std.enc.hex_str(frame.bytes())) }
+        }
+        assert arrived == [HELLO.clone(), REQUEST.clone(), RECEIVED.clone()]
+    }
+}
+
+test "a message announced as too large is refused before it arrives" {
+    let reader = FrameReader.new()
+    reader.buffered.push_u32_be((MAX_MESSAGE_BYTES + 1).to_u32())
+    assert (try reader.take()) is .Err(_)
+}
+
+test "a connection delivers messages until the other end closes" {
+    provide { std.sys.Host } {
+        let request = std.enc.hex_decode_vec(REQUEST)?
+        let (near, far) = std.sys.Unix.pair()?
+        defer std.sys.Fs.close_quiet(move near)
+        send_and_close(move far, request.view_of())?
+
+        let reader = FrameReader.new()
+        assert reader.fill(near)?
+        let .Some(frame) = reader.take()? else { fail std.Malformed { at: 0 } }
+        assert frame.bytes() == request.view_of()
+        assert !reader.fill(near)?
+    }
+}

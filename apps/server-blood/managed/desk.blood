@@ -1,0 +1,74 @@
+namespace server.managed
+
+pub linear struct Desk {
+    pub records: Records,
+    pub keys: server.app.Notes,
+    pub facts: server.app.Notes,
+    pub uploaded: server.app.Notes,
+    pub messages: server.app.Notes,
+    pub installed: server.app.Names,
+    pub live: Live,
+    pub uploads: Uploads,
+    pub sightings: Sightings,
+    pub branches: Branches,
+    pub gate: Gate,
+    pub navigation: Navigation,
+    pub skills: SkillShelf,
+    pub plugins: PluginShelf,
+}
+
+pub fn Desk.new() -> Desk {
+    Desk {
+        records: Records.new(),
+        keys: server.app.Notes.new(),
+        facts: server.app.Notes.new(),
+        uploaded: server.app.Notes.new(),
+        messages: server.app.Notes.new(),
+        installed: server.app.Names.new(),
+        live: Live.new(),
+        uploads: Uploads.new(),
+        sightings: Sightings.new(),
+        branches: Branches.new(),
+        gate: Gate.new(),
+        navigation: Navigation.new(),
+        skills: SkillShelf.new(),
+        plugins: PluginShelf.new(),
+    }
+}
+
+pub fn Desk.share(desk: Desk) -> Desk {
+    Desk {
+        records: desk.records.share(),
+        keys: desk.keys.share(),
+        facts: desk.facts.share(),
+        uploaded: desk.uploaded.share(),
+        messages: desk.messages.share(),
+        installed: desk.installed.share(),
+        live: desk.live.share(),
+        uploads: desk.uploads.share(),
+        sightings: desk.sightings.share(),
+        branches: desk.branches.share(),
+        gate: desk.gate.share(),
+        navigation: desk.navigation.share(),
+        skills: desk.skills.share(),
+        plugins: desk.plugins.share(),
+    }
+}
+
+pub fn Desk.release(move desk: Desk) {
+    let Desk { records, keys, facts, uploaded, messages, installed, live, uploads, sightings, branches, gate, navigation, skills, plugins } = move desk
+    Records.release(move records)
+    server.app.Notes.release(move keys)
+    server.app.Notes.release(move facts)
+    server.app.Notes.release(move uploaded)
+    server.app.Notes.release(move messages)
+    server.app.Names.release(move installed)
+    Live.release(move live)
+    Uploads.release(move uploads)
+    Sightings.release(move sightings)
+    Branches.release(move branches)
+    Gate.release(move gate)
+    Navigation.release(move navigation)
+    SkillShelf.release(move skills)
+    PluginShelf.release(move plugins)
+}

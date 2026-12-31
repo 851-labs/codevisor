@@ -1,0 +1,234 @@
+namespace server.upstream
+
+struct SignInSession { serial: u64, last: Option<LastToken> = .None, backoff: Option<Backoff> = .None }
+
+struct LastToken { text: str, expires_at: f64 }
+
+struct Backoff { until: f64, attempt: u64, is_running: bool = false }
+
+priv struct Trying { id: str, name: str, session: SignInSession, rejected: Option<str> }
+
+priv const FIRST_RETRY_MS: f64 = 30000.0
+priv const LAST_RETRY_MS: f64 = 900000.0
+priv const MOST_DOUBLINGS: u64 = 5
+priv const SWITCHED: str = "MCP sign-in changed while connecting"
+
+pub fn access_token(app: server.app.App, id: str, rejected: Option<str>) -> str needs { server.app.AppHost } fails { Problem } {
+    let entry = record_of(app, id)?
+    let secrets = secrets_of(app, entry)?
+    let known: Option<server.values.Value> = if credential_of(secrets) is .Some(credential) { .Some(credential) } else { migrated(app, id) }
+    let session = app.upstreams.session(id)
+    let trying = Trying { id: id.clone(), name: entry.said("name"), session: session.clone(), rejected: rejected.clone() }
+    let .Some(credential) = known else { return trying.legacy_token(app, secrets.record("oauth"))? }
+    if session.backoff is .Some(backoff) {
+        if server.text.now_ms() < backoff.until { return trying.last_token() ?? fail problem("Couldn't renew the ${trying.name} sign-in. Codevisor retries automatically.") }
+    }
+    match try server.vault.token_for(app, credential, rejected) {
+        .Ok(bundle) => trying.take(app, bundle)?,
+        .Err(refusal) => fail trying.refused(app, credential, refusal)?,
+    }
+}
+
+pub fn migrated(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } {
+    let outcome = try app.in_lane("mcp-migration:$id", { => migrate(app, id)? })
+    match outcome {
+        .Ok(credential) => credential.clone(),
+        .Err(failure) => {
+            std.sys.Stdio.eprintln("Moving the MCP sign-in of $id to shared storage failed: ${failure.message}")
+            .None
+        },
+    }
+}
+
+pub fn adopt_sign_ins(app: server.app.App, old_owner: str) needs { server.app.AppHost } {
+    let .Ok(entries) = try all_records(app) else { return }
+    for entry in entries {
+        let .Ok(secrets) = try secrets_of(app, entry) else { continue }
+        let oauth = secrets.record("oauth")
+        if !oauth.has("tokens") || !oauth.is_text("refreshOwner", old_owner) { continue }
+        let _: Option<server.values.Value> = try replace_secrets(app, entry.said("id"), server.values.object(), { known =>
+            known.clone().with("oauth", known.record("oauth").with_text("refreshOwner", app.settings.id))
+        })
+    }
+}
+
+pub fn has_usable_sign_in(app: server.app.App, id: str) -> bool needs { server.app.AppHost } fails { Problem } {
+    let .Some(credential) = credential_of(secrets_of(app, record_of(app, id)?)?) else { return false }
+    let read = try server.vault.token_for(app, credential, .None)
+    read is .Ok(_)
+}
+
+pub fn revoke_sign_in(app: server.app.App, id: str) needs { server.app.AppHost } fails { Problem } {
+    let credential = credential_of(secrets_of(app, record_of(app, id)?)?)
+    app.upstreams.end_session(id)
+    let .Some(known) = credential else { return }
+    if (try server.vault.revoke(app, known)) is .Err(refusal) { std.sys.Stdio.eprintln("Revoking the MCP $id sign-in failed: ${refusal.message}") }
+}
+
+pub fn adopt_credential(app: server.app.App, id: str, credential: server.values.Value) needs { server.app.AppHost } fails { Problem } {
+    let _ = replace_secrets(app, id, server.values.object(), { secrets => with_credential(secrets, .Some(credential.clone())) })?
+    app.upstreams.end_session(id)
+}
+
+pub fn establish_grant(app: server.app.App, id: str, client: server.values.Value, tokens: server.values.Value, expires_at: Option<f64>) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
+    let entry = record_of(app, id)?
+    let url = server_url(entry.owned("url"))?
+    let authority = authority_for(url, secrets_of(app, entry)?.record("oauth"), client)?
+    let bundle = server.oauth.bundle_of("mcp", url, authority, tokens, server.text.now_ms())
+    if expires_at is .Some(at) { bundle.put("expiresAt", server.values.real(at)) }
+    match try server.vault.store_bundle(app, bundle) {
+        .Ok(reference) => {
+            adopt_credential(app, id, reference.shown())?
+            server.syncing.mcp_sign_in_changed(app, id)
+            reference.shown()
+        },
+        .Err(refusal) => fail problem(refusal.message),
+    }
+}
+
+pub fn authority_for(url: str, oauth: server.values.Value, client: server.values.Value) -> server.oauth.Authority needs { server.https.Https } fails { Problem } {
+    let known = server.oauth.owned_object(oauth, "discoveryState") ?? trusted(try server.oauth.discovered(url, PROTOCOL, server.oauth.DISCOVERY_MS))?
+    let resource = trusted(try server.oauth.resource_for(url, server.oauth.owned_object(known, "resourceMetadata")))?
+    server.oauth.Authority { address: known.said("authorizationServerUrl"), metadata: server.oauth.owned_object(known, "authorizationServerMetadata"), resource, client: client.clone() }
+}
+
+pub fn trusted<T: ?Discard>(move outcome: Result<T, server.oauth.Trouble>) -> T fails { Problem } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(trouble) => fail problem(trouble.message),
+    }
+}
+
+pub fn retry_due_sign_ins(app: server.app.App) needs { server.app.AppHost } {
+    for id in app.upstreams.due_retries(server.text.now_ms()) { app.later(.RenewSignIn, server.values.text(id)) }
+}
+
+pub fn renew_for_errand(app: server.app.App, id: str) needs { server.app.AppHost } { let _ = try access_token(app, id, .None) }
+
+pub fn configured_client(oauth: server.values.Value) -> Option<server.values.Value> {
+    let id = oauth.owned("configuredClientId")?
+    .Some(server.values.object().with_text("client_id", id).with_some_text("client_secret", oauth.owned("configuredClientSecret")))
+}
+
+priv fn migrate(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { Problem } {
+    let oauth = secrets_of(app, record_of(app, id)?)?.record("oauth")
+    if oauth.object_of("credential") is .Some(known) { return .Some(known.to_owned()) }
+    let .Some(tokens) = server.oauth.owned_object(oauth, "tokens") else { return .None }
+    if !owns_tokens(app, oauth) { return .None }
+    let client = server.oauth.owned_object(oauth, "clientInformation")
+    if client is .None { client = configured_client(oauth) }
+    let .Some(known) = client else { return .None }
+    if configured_client(oauth) is .None { keep_registration(app, id, known)? }
+    .Some(establish_grant(app, id, known, tokens, .Some(legacy_expiry(oauth)))?)
+}
+
+priv fn keep_registration(app: server.app.App, id: str, client: server.values.Value) needs { server.app.AppHost } fails { Problem } {
+    let _ = replace_secrets(app, id, server.values.object(), { secrets =>
+        let oauth = secrets.record("oauth")
+        let .Some(redirect) = oauth.owned("redirectUrl") else { return secrets.clone() }
+        secrets.clone().with("oauth", oauth.clone().with("registrations", oauth.record("registrations").with(redirect, client.clone())))
+    })?
+}
+
+priv fn owns_tokens(app: server.app.App, oauth: server.values.Value) -> bool {
+    let .Some(owner) = oauth.owned("refreshOwner") else { return true }
+    owner == app.settings.id
+}
+
+priv fn legacy_expiry(oauth: server.values.Value) -> f64 {
+    let .Some(seconds) = oauth.record("tokens").number_of("expires_in") else { return server.oauth.NEVER }
+    (oauth.number_of("tokensSavedAt") ?? 0.0) + seconds * 1000.0
+}
+
+priv fn Trying.is_current(trying: Trying, app: server.app.App) -> bool { app.upstreams.session(trying.id).serial == trying.session.serial }
+
+priv fn Trying.legacy_token(trying: Trying, app: server.app.App, oauth: server.values.Value) -> str needs { server.app.AppHost } fails { Problem } {
+    let token = oauth.record("tokens").owned("access_token")
+    if token is .Some(known) { if token != trying.rejected && server.text.now_ms() < legacy_expiry(oauth) { return known.clone() } }
+    let detail = "${trying.name} needs authorization. Authorize it in Codevisor's MCP settings."
+    trying.mark(app, "needsAuthorization", detail)?
+    fail problem(detail)
+}
+
+priv fn Trying.has_refused(trying: Trying, token: str) -> bool { if trying.rejected is .Some(rejected) { rejected == token } else { false } }
+
+priv fn Trying.last_token(trying: Trying) -> Option<str> needs { std.sys.Clock } {
+    let last = trying.session.last?
+    if trying.has_refused(last.text) || server.text.now_ms() >= last.expires_at { .None } else { .Some(last.text.clone()) }
+}
+
+priv fn Trying.take(trying: Trying, app: server.app.App, bundle: server.values.Value) -> str needs { server.app.AppHost } fails { Problem } {
+    let token = bundle.said("accessToken")
+    let expires_at = bundle.number_of("expiresAt") ?? 0.0
+    let is_kept = app.upstreams.change_session(trying.id, trying.session.serial, { mut session =>
+        session.last = .Some(LastToken { text: token.clone(), expires_at })
+        session.backoff = .None
+    })
+    if !is_kept { fail problem(SWITCHED) }
+    trying.recover(app)?
+    token
+}
+
+priv fn Trying.recover(trying: Trying, app: server.app.App) needs { server.app.AppHost } fails { Problem } {
+    let current = record_of(app, trying.id)?
+    if !trying.is_current(app) || !current.is_text("connectionState", "expired") { return }
+    let is_live = app.upstreams.is_live(trying.id)
+    let _ = save_record(app, trying.id, state_patch(if is_live { "connected" } else { "disconnected" }))?
+    if current.is_on("enabled") && !is_live { app.later(.ConnectServer, server.values.text(trying.id)) }
+    server.gateway.refresh_inventories(app)
+}
+
+priv fn Trying.refused(trying: Trying, app: server.app.App, credential: server.values.Value, refusal: server.vault.Refusal) -> Problem needs { server.app.AppHost } fails { Problem } {
+    if !trying.is_current(app) { return problem(refusal.message) }
+    if refusal.reason == .Busy { return problem("The ${trying.name} sign-in is being renewed on another of your machines. Try again in a moment.") }
+    if refusal.reason == .Offline {
+        trying.back_off(app)
+        return trying.marked(app, "expired", "Couldn't renew the ${trying.name} sign-in (${refusal.message}). Codevisor retries automatically.")?
+    }
+    if refusal.reason == .SignInAgain && refusal.status is .None { return trying.marked(app, "needsAuthorization", "The ${trying.name} sign-in can't be used on this machine. Authorize it again.")? }
+    if refusal.reason == .SignInAgain {
+        if (try server.vault.revoke(app, credential)) is .Err(problem) { std.sys.Stdio.eprintln("Revoking the ${trying.name} sign-in failed: ${problem.message}") }
+    }
+    trying.signed_out(app, credential, "The ${trying.name} sign-in expired or was revoked. Authorize it again.")?
+}
+
+priv fn Trying.back_off(trying: Trying, app: server.app.App) needs { std.sys.Clock } {
+    let now = server.text.now_ms()
+    let _ = app.upstreams.change_session(trying.id, trying.session.serial, { mut session =>
+        let attempt = if session.backoff is .Some(known) { known.attempt + 1 } else { 1 }
+        let delay = FIRST_RETRY_MS * (1 << std.num.min(attempt - 1, MOST_DOUBLINGS)).to_f64()
+        session.backoff = .Some(Backoff { until: now + std.num.min(delay, LAST_RETRY_MS), attempt })
+    })
+}
+
+priv fn Trying.marked(trying: Trying, app: server.app.App, state: str, detail: str) -> Problem needs { server.app.AppHost } fails { Problem } {
+    trying.mark(app, state, detail)?
+    problem(detail)
+}
+
+priv fn Trying.mark(trying: Trying, app: server.app.App, state: str, detail: str) needs { server.app.AppHost } fails { Problem } {
+    let current = record_of(app, trying.id)?
+    if !trying.is_current(app) { return }
+    if current.is_text("connectionState", state) && current.is_text("detail", detail) { return }
+    let patch = state_patch(state).with_text("detail", detail)
+    if state == "needsAuthorization" { patch.put("toolCount", server.values.number(0)) }
+    let _ = save_record(app, trying.id, patch)?
+    server.gateway.refresh_inventories(app)
+}
+
+priv fn Trying.signed_out(trying: Trying, app: server.app.App, credential: server.values.Value, detail: str) -> Problem needs { server.app.AppHost } fails { Problem } {
+    let id = credential.said("id")
+    let had = credential_of(secrets_of(app, record_of(app, trying.id)?)?)
+    let _ = replace_secrets(app, trying.id, server.values.object(), { secrets =>
+        let .Some(held) = credential_of(secrets) else { return secrets.clone() }
+        if held.said("id") != id { return secrets.clone() }
+        secrets.clone().with("oauth", secrets.record("oauth").with("credential", server.values.null()))
+    })?
+    if had is .Some(held) {
+        if held.said("id") != id { return problem(detail) }
+        app.upstreams.end_session(trying.id)
+        Trying { id: trying.id.clone(), name: trying.name.clone(), session: app.upstreams.session(trying.id), rejected: .None }.mark(app, "needsAuthorization", detail)?
+        server.syncing.mcp_sign_in_changed(app, trying.id)
+    }
+    problem(detail)
+}

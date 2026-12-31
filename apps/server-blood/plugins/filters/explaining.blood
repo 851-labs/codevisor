@@ -1,0 +1,63 @@
+namespace server.plugins.filters
+
+priv struct Membership { single: str, one_of: str, contains: str }
+
+fn explained(tree: server.cel.Tree, at: u64) -> str {
+    let node = tree.node(at)
+    match node.op {
+        .And => "${grouped(tree, node.kids[0], .And)} and ${grouped(tree, node.kids[1], .And)}",
+        .Or => "${grouped(tree, node.kids[0], .Or)} or ${grouped(tree, node.kids[1], .Or)}",
+        .Not => negated(tree, node.kids[0]),
+        .In => membership(tree, node, Membership { single: "is", one_of: "is one of", contains: "contains" }),
+        .Equal => compared(tree, node, "is"),
+        .NotEqual => compared(tree, node, "is not"),
+        .Less => compared(tree, node, "is less than"),
+        .LessOrEqual => compared(tree, node, "is at most"),
+        .More => compared(tree, node, "is greater than"),
+        .MoreOrEqual => compared(tree, node, "is at least"),
+        .Method => method_phrase(tree, node) ?? tree.written(at),
+        .Call => if node.name == "has" && node.kids.len() == 1 { "${tree.written(node.kids[0])} is set" } else { tree.written(at) },
+        _ => tree.written(at),
+    }
+}
+
+priv fn compared(tree: server.cel.Tree, node: server.cel.Node, phrase: str) -> str { "${tree.written(node.kids[0])} $phrase ${tree.written(node.kids[1])}" }
+
+priv fn grouped(tree: server.cel.Tree, at: u64, op: server.cel.Op) -> str {
+    let side = tree.node(at).op
+    let is_other_logic = (side == .And || side == .Or) && side != op
+    if is_other_logic { "(${explained(tree, at)})" } else { explained(tree, at) }
+}
+
+priv fn negated(tree: server.cel.Tree, at: u64) -> str {
+    let node = tree.node(at)
+    if node.op != .In { return "not (${explained(tree, at)})" }
+    membership(tree, node, Membership { single: "is not", one_of: "is not one of", contains: "does not contain" })
+}
+
+priv fn membership(tree: server.cel.Tree, node: server.cel.Node, phrases: Membership) -> str {
+    let item = tree.written(node.kids[0])
+    let range = tree.node(node.kids[1])
+    if range.op != .List { return "${tree.written(node.kids[1])} ${phrases.contains} $item" }
+    let choices = [tree.written(kid) for kid in range.kids]
+    if choices.len() == 1 { return "$item ${phrases.single} ${choices[0]}" }
+    "$item ${phrases.one_of} ${listed(choices)}"
+}
+
+priv fn listed(items: Vec<str>) -> str {
+    if items.len() == 0 { return "nothing" }
+    let first = [items[index].clone() for index in 0..items.len() - 1]
+    "${std.text.join(first, ", ")} or ${items[items.len() - 1]}"
+}
+
+priv fn method_phrase(tree: server.cel.Tree, node: server.cel.Node) -> Option<str> {
+    if node.kids.len() != 2 { return .None }
+    let phrase = match node.name {
+        "contains" => "contains",
+        "endsWith" => "ends with",
+        "matches" => "matches the pattern",
+        "startsWith" => "starts with",
+        _ => return .None,
+    }
+    .Some("${tree.written(node.kids[0])} $phrase ${tree.written(node.kids[1])}")
+}

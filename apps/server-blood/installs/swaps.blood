@@ -1,0 +1,96 @@
+namespace server.installs
+
+pub struct Swap { pub harness: str, pub bundle: str, pub feed: str, pub target_version: Option<str> = .None, pub is_harness: bool = false }
+
+pub fn bundled_app(app: server.app.App, harness: str) -> Option<server.values.Value> needs { server.app.AppHost } {
+    let swap = bundled_swap(app, harness)?
+    let installed = bundle_version(swap.bundle)
+    let is_behind = if swap.target_version is .Some(latest) { if installed is .Some(current) { is_newer(latest, current) } else { false } } else { false }
+    .Some(server.values.object()
+        .with_text("appName", server.text.replaced(server.files.name_of(swap.bundle), "\\.app$$", { _ => "" }))
+        .with_text("bundlePath", swap.bundle)
+        .with_flag("updateAvailable", is_behind)
+        .with_some_text("installedVersion", installed)
+        .with_some_text("latestVersion", swap.target_version))
+}
+
+pub fn begin_bundled_update(app: server.app.App, harness: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    let .Some(swap) = bundled_swap(app, harness) else { fail server.http.refused(409, "$harness has no bundled desktop app") }
+    open_swap(app, swap)?
+    app.later(.SwapApp, swap.packed())
+}
+
+pub fn finish_swap(app: server.app.App, packed: server.values.Value) needs { server.app.AppHost } {
+    let _ = carry_out_swap(app, Swap {
+        harness: packed.said("harness"),
+        bundle: packed.said("bundle"),
+        feed: packed.said("feed"),
+        target_version: packed.owned("target"),
+        is_harness: packed.is_on("isHarness"),
+    })
+}
+
+fn swap_bundle(app: server.app.App, swap: Swap) -> bool needs { server.app.AppHost } fails { server.http.Refused } {
+    open_swap(app, swap)?
+    carry_out_swap(app, swap)
+}
+
+priv fn bundled_swap(app: server.app.App, harness: str) -> Option<Swap> needs { server.app.AppHost } {
+    if std.os.target() != .MacOs { return .None }
+    let definition = server.catalog.find(harness)?
+    let source = swapped_source(definition)?
+    let env = app.environments.of_shell()
+    let program = first_present(definition.texts_of("fallbackPaths"), env)?
+    let bundle = bundle_for(source, program)?
+    let latest = latest_from(source.record("check"), program, app.settings.home)
+    .Some(Swap { harness: harness.clone(), bundle, feed: appcast_address(source.record("check")), target_version: latest.version })
+}
+
+priv fn swapped_source(definition: server.values.Value) -> Option<server.values.Value> {
+    for source in definition.record("update").items_of("sources") {
+        if source.record("apply").said("kind") == "appBundleSwap" && source.record("check").said("kind") == "sparkle" { return .Some(source.clone()) }
+    }
+    .None
+}
+
+priv fn first_present(paths: Vec<str>, env: server.environment.Environment) -> Option<str> needs { server.harness.Locating } {
+    for path in paths { if server.harness.locate(path, env) is .Some(found) { return .Some(found) } }
+    .None
+}
+
+priv fn open_swap(app: server.app.App, swap: Swap) needs { server.app.AppHost } fails { server.http.Refused } {
+    let phase = app.installs.phase(swap.harness)
+    if phase == "installing" || phase == "updating" { fail already_running(swap.harness) }
+    set_operation(app, swap.harness, .Some(server.values.object().with_text("phase", "updating").with_text("startedAt", server.db.now()).with_some_text("targetVersion", swap.target_version)))
+}
+
+priv fn carry_out_swap(app: server.app.App, swap: Swap) -> bool needs { server.app.AppHost } {
+    let problem = swap_problem(app, swap)
+    if problem is .Some(reason) {
+        set_operation(app, swap.harness, .Some(failed_operation("updating", reason).with_some_text("targetVersion", swap.target_version)))
+        return false
+    }
+    set_operation(app, swap.harness, .None)
+    true
+}
+
+priv fn swap_problem(app: server.app.App, swap: Swap) -> Option<str> needs { server.app.AppHost } {
+    let installed = match try replace_app(swap.bundle, swap.feed) {
+        .Ok(version) => version.clone(),
+        .Err(thrown) => return .Some(thrown.message),
+    }
+    if swap.target_version is .Some(target) { if is_newer(target, installed) { return .Some("Bundle swap installed $installed; expected $target") } }
+    refresh_environment(app)
+    check_again(app)
+    if swap.is_harness { record_installed(app, swap.harness, installed) }
+    finish_setup(app, swap.harness)
+}
+
+priv fn Swap.packed(swap: Swap) -> server.values.Value {
+    server.values.object()
+        .with_text("harness", swap.harness)
+        .with_text("bundle", swap.bundle)
+        .with_text("feed", swap.feed)
+        .with_some_text("target", swap.target_version)
+        .with_flag("isHarness", swap.is_harness)
+}

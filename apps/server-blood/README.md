@@ -1,0 +1,261 @@
+# Codevisor's server in Blood
+
+The machine's server and its runner, written in Blood. It answers everything `apps/server` and
+`packages/runner` answer, on the same routes, with the same database file and the same data folder.
+The Node server is still the one that ships. Nothing here runs unless you start it.
+
+The parts that run on Cloudflare (`apps/cloud`, `apps/realtime`, `apps/relay`) stay TypeScript, and
+so do the plugins' own programs in `plugins`, which the server starts as separate processes.
+
+## Programs
+
+| Program              | Entry                  | What it is                                               |
+| -------------------- | ---------------------- | -------------------------------------------------------- |
+| `codevisor-server`   | `server.app.main`      | The server, the `codevisor` command and a sandbox's host |
+| `codevisor-runner`   | `server.runner.main`   | Runs agents, terminals, checkouts and files              |
+| `codevisor-desk`     | `server.desk.main`     | Tests only: the database behind a pipe                   |
+| `codevisor-tooldesk` | `server.tooldesk.main` | Tests only: Browser Use behind a pipe                    |
+
+`codevisor-server` picks its job from its first word:
+
+- `serve`, or flags alone, starts the server. This is what the Mac app and `codevisor start` run.
+- `cli …` is the `codevisor` command.
+- `terminal-proxy …` attaches this terminal to one on a server. It is `codevisor-terminal-proxy`.
+- `sandbox …` serves one cloud sandbox. See [Sandboxes](#sandboxes).
+- `--config <file>` starts a server from one JSON file. Tests use it.
+- `fit-picture`, `fit-web-picture`, `read-paper`, `run-code`, `draw-mascot`, `native-host`,
+  `copy-files` and `save-database` are the server's own helpers. It starts itself again for work that handles untrusted input or runs an
+  agent's code, so a crash there can't take the server down.
+
+## Build
+
+`dev.mjs` builds the native libraries, then passes its arguments to the Blood toolchain. Set
+`BLOOD_BIN` to use a compiler that isn't on your `PATH`.
+
+```sh
+node dev.mjs programs                     # all four, for development, in tmp/blood-server/bin/<name>-dev
+node dev.mjs programs codevisor-server    # one of them
+node dev.mjs programs --release           # optimized, without the -dev ending
+node dev.mjs check .
+node dev.mjs test server.journal
+```
+
+Development builds come from Blood's `--dev` mode. They start faster and trap with a file and line.
+
+The first build needs a few more things. Each is kept in `tmp/blood-server` and built again only when
+what it's made from changes:
+
+- **Ghostty's terminal engine**, at the commit in `packages/terminal`. Set `ZIG` to a Zig 0.16.0
+  compiler.
+- **`native/net`**, the Rust networking library from `packages/net` with a C interface. It needs the
+  pinned Rust toolchain. It is a workspace of its own, so a change here never rebuilds the library
+  that the apps share.
+- **QuickJS 0.19.0**, downloaded once and checked against a pinned hash.
+- **SQLite**, from the sources and with the options that `better-sqlite3` uses.
+- The C files in `native`, and two bundles made with esbuild: the programs that run inside the
+  agent-code sandbox (`native/sandbox-programs.mjs`) and the mascot (`native/mascot-art.mjs`).
+
+Don't add a `package.json` here. A workspace gets a `node_modules` folder of links, and Blood refuses
+a package folder that has links in it. The tests that compare this server with the Node one need
+packages, so they live in a folder of their own, `apps/server-conformance`.
+
+### Generated files
+
+These folders are written by the `generate.mjs` in them, from the TypeScript that both servers share.
+Run it again when its source changes, and commit what it writes.
+
+| Folder                    | From                                                             |
+| ------------------------- | ---------------------------------------------------------------- |
+| `shapes`, `openapi`       | `packages/api`: what a request may contain, and the API document |
+| `toolbox`                 | Tool descriptions and the built-in skills                        |
+| `catalog`, `plugins/apps` | Plugins' manifests, and the page an in-chat app is shown in      |
+| `providers`, `computer`   | Harness definitions, and the Computer Use helpers                |
+| `elements`, `chrome`      | Scripts that Browser Use runs in pages, and the Chrome extension |
+| `sandbox/program`         | What agents see inside the agent-code sandbox                    |
+
+`elements/scripts` and `sandbox/program` run in a web page and in QuickJS, not in Node. A few lint
+rules that only make sense in Node are off for them.
+
+## Where things are
+
+| Area               | Folders                                                                                                                     |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| Starting, stopping | `boot` `app` `command` `attach` `desktops` `companion` `migrations` `welcome` `restarts` `updates`                          |
+| HTTP               | `http` `routes` `shapes` `openapi` `pages` `proxy` `gauges`                                                                 |
+| Database           | `db` `dbhome` `sqlite` `workspaces` `spaces` `sessions` `bots` `accounts` `settings`                                        |
+| Feed               | `feed` keeps the posts, `feeddesk` answers requests, pings agents and tells other machines                                  |
+| Disks              | `storage`: which disk projects and worktrees live on, and moving them to another                                            |
+| Chats              | `chats` `prompts` `turns` `delivery` `asking` `resumes` `archives` `sweeps` `attachments` `botdesk` `delegates` `mascots`   |
+| Runner             | `runner` `link` `wire` `journal` `agents` `terminals` `screens` `checkouts` `mirrors` `files` `previews`                    |
+| Agents             | `harness` `claude` `codex` `cursor` `grok` `opencode` `pi` `muse` `antigravity` `acp`                                       |
+| Harness settings   | `providers` `harnesses` `installs` `signins` `standings` `shared` `clients` `signatures`                                    |
+| Tools for agents   | `gateway` `toolbox` `sandbox` `repls` `jobs` `tasks` `consoles` `hands` `copies` `clocks` `skills` `transfers`              |
+| Tool servers       | `mcp` `upstream` `oauth` `foreign` `plugins` `catalog` `cel` `bridge`                                                       |
+| Browser Use        | `browser` `browsing` `tabs` `cdp` `chromium` `chrome` `elements` `webpages`                                                 |
+| Mac and phone      | `computer` `simulators` `iphone` `voice` `vnc` `panes`                                                                      |
+| Cloud and machines | `cloud` `relay` `tunnel` `lan` `fleet` `syncing` `vault` `vms` `sandboxes` `managed`                                        |
+| Helpers            | `values` `jsonc` `text` `thrown` `crypto` `secrets` `https` `git` `githosts` `processes` `environment` `webp` `qr` `papers` |
+| Reporting          | `reports` `telemetry`                                                                                                       |
+| Trying things out  | `stress` fills a chat with a long made-up transcript, only when `TRANSCRIPT_STRESS=1`                                       |
+
+## How it works
+
+### Threads and state
+
+Each connection, each agent and each long job has a thread. What they share sits in small typed
+stores in `app.App`, each behind its own lock.
+
+- `app.later(duty)` puts background work on the errands queue (`app/errands.blood`). `app/rounds.blood`
+  does what happens on a schedule.
+- `app.in_lane(name)` runs work with the same name one at a time. A lane can't be entered twice by the
+  same thread.
+- `App.stop` closes things in a fixed order, then waits for every thread. Anything made while the
+  server closes has to check `app.is_closing()` after storing itself and close itself, or the wait
+  never ends.
+- Ids in paths and bodies are lowercased where a request comes in, so the rest of the code compares
+  them directly. Cloud chat ids are the exception and are passed on as given.
+
+### Where the database lives
+
+On a Linux machine whose data folder is on a network disk, the server works on a database in
+`/opt/codevisor/data`, on the machine's own disk. A child, `save-database`, copies it back to the data
+folder (`dbhome`).
+
+- `<database>.copies.json` lists the size and time of the copies this machine saved. If the copy in
+  the data folder is one of them, the server goes on with its own database. If it isn't, for example
+  on a new machine, the server starts from the copy.
+- A start from the copy moves every revision ahead by a million. The copy can be older than what an app
+  already saw, and the app would ignore new events that carry an old number.
+- It looks for changes every 15 seconds, or less often when saving is slow. The child runs at low
+  priority and exits when its parent does, because its standard input closes then.
+- Without room for the database twice and 1 GB to spare, the server uses the data folder directly, or
+  its own database when it already has one.
+
+### The runner
+
+The runner is its own process, so agents survive a restart of the server. The two talk over a pipe or
+a socket with the frames that `packages/runner/src/wire-frames.ts` defines.
+
+- **One thread writes to the pipe.** Readers never do. Two full pipes would otherwise wait for each
+  other.
+- **Events are saved before they're sent.** The journal in `<data>/runner-events` keeps an event until
+  the server confirms it, with at most 1,024 on the way. The mark that says what was confirmed is
+  saved before the event files are deleted. After a crash, an event can arrive twice but never gets
+  lost.
+- An answer is sent after the events that came before it, so a chat never shows an answer ahead of
+  the messages that led to it.
+- One thread owns every terminal and handles one event at a time. A shell that prints faster than its
+  events are handled is slowed down, so a flood doesn't fill the memory.
+
+### Starting and stopping other programs
+
+Everything goes through `processes`.
+
+- Signal a child with `signal_child` or `signal_group`. The toolchain's own `pid()` returns 0 once a
+  child has ended, and signal 0 reaches this process's whole group.
+- Use `.asked()` for a question, like a version check. It ends at once when the server stops, and its
+  answer isn't saved then. Use `.output()` for work that has to finish, like writing to Git or the
+  keychain.
+- `processes` looks at the machine's processes 4 times a second to know everything a program started,
+  because a child can outlive its parent.
+- On a Mac without Apple's developer tools, `/usr/bin/git` opens an installer. `git` skips it.
+
+### Native code
+
+`native` holds the C that Blood needs, and `native/net` the Rust.
+
+- `child_host.c` and `pty_host.c` start programs with `fork`. Between `fork` and `exec` they make only
+  async-signal-safe calls, and so does everything in `launching.c`. Each word of a launch ends in a
+  NUL, so the argument list points into the caller's buffer.
+- `process_table.c` prints a start time in the words of `ps -o lstart`, which is how a recorded
+  process is recognised. On Linux it reads `/proc/<pid>/stat` after the last parenthesis, because a
+  program's name can hold spaces and parentheses, and it reads the boot time once, because the clock
+  can be set while the server runs.
+- In `sqlite_host.c` a zero handle with an OK status means the text held no statement. Empty bytes can
+  arrive as NULL, which SQLite would store as NULL.
+- `authorities.c` picks the certificate list that HTTPS trusts on Linux: `SSL_CERT_FILE`, then the
+  system's list, then the packaged `certificates.pem`. A Mac uses its own trust settings.
+- Every function in `native/net` takes handles it gave out earlier and pointers that cover the
+  length passed after them. `release` ends a handle.
+- On Linux the server opens its signal watcher before it starts a thread. A thread that exists earlier
+  would receive the signal itself, and the process would end without closing anything.
+
+### Agents' code
+
+Code that an agent writes runs in QuickJS, in a separate process that can't open files, use the
+network or start programs. It reaches tools by asking the server over a pipe. On Linux the process
+has memory and time limits only.
+
+### Sandboxes
+
+`codevisor-server sandbox --data-dir <folder>` replaces the sandbox's Node runner. It serves the chats
+the cloud sends it, keeps the runner as a child, and stores what the cloud hasn't confirmed.
+`--provision`, `--saved-work`, `--activate-update` and `--verify-update` are what
+`packages/sandboxes` calls while it sets a sandbox up, saves its work and updates it.
+
+## Try it
+
+The dev scripts can't start this server yet. That change touches files the Node server uses, so it
+isn't on main. Once it is, this runs the app on this server, from the repo's root and with
+development builds in place:
+
+```sh
+CODEVISOR_BLOOD_SERVER=$PWD/tmp/blood-server/bin/codevisor-server-dev bun run dev
+```
+
+The runner with the matching name next to it is used too. Without `CODEVISOR_BLOOD_SERVER` the app
+gets the Node server. `CODEVISOR_BLOOD_RUNNER` alone gives the Node server the Blood runner. New Tart
+VMs install the same programs.
+
+Don't rebuild a program that is running: macOS stops a signed program whose file changes. Copy it
+first.
+
+## Test it
+
+`dev.mjs test` runs the unit tests, which are the `*_tests.blood` files. `apps/server-conformance`
+runs the Node server's own test suites against these programs and compares both runners on the same
+input. It isn't on main yet, because adding a package changes `bun.lock`, and that deploys the
+cloud. A feature counts as ported when those tests cover it.
+
+## Package it
+
+```sh
+node release/stage.mjs 1.2.3 dist/runtime          # a folder that runs on its own, then a smoke test
+node release/stage.mjs 1.2.3 dist/runtime linux-x64  # names the target, which must be this machine's
+```
+
+The release scripts package the Node server and know nothing about this one yet. Once their change
+is on main, with `CODEVISOR_SERVER_LANGUAGE=blood`,
+`scripts/release/build-server-runtime.sh` packages this one instead, and so do the Mac app and the
+archives that are built from it. `build-runner-archive.mjs` sees which one it was given.
+
+`server.boot.find_runtime` looks for these next to the program's own folder:
+
+```
+BUILD.json  VERSION  TARGET  THIRD-PARTY-NOTICES.txt
+main.js  cli.js  terminal-proxy.js
+bin/        codevisor-server  codevisor  codevisor-terminal-proxy  ffmpeg  node
+libexec/    codevisor-runner
+            draw-page/ (Linux only) PDF.js and its canvas, which draw a PDF's first page
+terminal/   shell integration and terminfo, from packages/terminal/resources
+plugins/    the bundled plugins, each in one file, so there is no node_modules
+config/     <provider>-oauth-client.json
+certificates.pem   Linux only: used when the machine has no list of its own
+```
+
+`bin/node` runs the plugins. It also runs `main.js`, `cli.js` and `terminal-proxy.js`, which replace
+themselves with the Blood program: released apps and older servers start `node main.js serve`, and
+they get this server under the same process id. Bundle Node from nodejs.org (set
+`CODEVISOR_RELEASE_NODE`); Homebrew's needs a library from its own folder.
+
+`CODEVISOR_BLOOD_RUNNER`, `CODEVISOR_TERMINAL_RESOURCES`, `CODEVISOR_VIDEO_TOOL`,
+`CODEVISOR_PAGE_TOOL`, `CODEVISOR_PLUGINS_FOLDER` and `CODEVISOR_NODE` point at other places.
+
+A Linux build needs nothing from the machine but glibc: SQLite, libcurl and OpenSSL are inside.
+
+An update unpacks next to the current version as `<root>.next`, swaps the folders, and starts the new
+server once the old process has ended. The old version stays in `<root>.previous`.
+
+## Differences from the Node server
+
+[DIFFERENCES.md](DIFFERENCES.md) lists what behaves differently on purpose, and what is missing.

@@ -1,0 +1,247 @@
+namespace server.migrations
+
+priv fn steps_065_084() -> Vec<Migration> {
+    [
+        Migration { id: 65, name: "bots", script: """
+            create table bots (
+              id text primary key,
+              server_id text not null,
+              name text not null,
+              symbol_name text not null,
+              slug text not null unique,
+              project_id text not null references projects(id),
+              session_id text not null references sessions(id),
+              workspace_id text not null references workspaces(id),
+              created_at text not null,
+              updated_at text
+            );
+            create table bot_projects (
+              bot_id text not null references bots(id) on delete cascade,
+              project_id text not null references projects(id),
+              folder_name text not null,
+              branch text not null,
+              position integer not null,
+              primary key (bot_id, project_id),
+              unique (bot_id, folder_name)
+            );
+            create index bot_projects_project on bot_projects(project_id);
+            """ },
+        Migration { id: 66, name: "bot workspaces", script: """
+            alter table workspaces add column bot_id text references bots(id) on delete set null;
+            create index workspaces_bot_idx on workspaces(bot_id);
+            """ },
+        Migration { id: 67, name: "bot conversations", script: """
+            create table bot_messages (
+              id text primary key,
+              session_id text not null references sessions(id) on delete cascade,
+              sequence integer not null,
+              sender text not null,
+              text text not null,
+              attachments text,
+              created_at text not null
+            );
+            create unique index bot_messages_session_sequence_idx on bot_messages(session_id, sequence);
+            alter table prompt_queue_items add column origin text not null default 'user';
+            """ },
+        Migration { id: 68, name: "conversational bots", script: """
+            alter table bots add column conversational integer not null default 0;
+            """ },
+        Migration { id: 69, name: "session event subscriptions", script: """
+            alter table chat_items add column origin text;
+            create table session_subscriptions (
+              id text primary key,
+              subscriber_session_id text not null references sessions(id) on delete cascade,
+              target_session_id text not null references sessions(id) on delete cascade,
+              events text not null,
+              once integer not null default 0,
+              created_at text not null
+            );
+            create index session_subscriptions_target_idx on session_subscriptions(target_session_id);
+            create index session_subscriptions_subscriber_idx on session_subscriptions(subscriber_session_id);
+            """ },
+        Migration { id: 70, name: "session auto resumes", script: """
+            create table session_auto_resumes (
+              session_id text primary key references sessions(id) on delete cascade,
+              harness_id text not null,
+              harness_account_id text,
+              state text not null,
+              resets_at text,
+              check_at text not null,
+              checks integer not null default 0,
+              created_at text not null
+            );
+            create index session_auto_resumes_check_idx on session_auto_resumes(state, check_at);
+            """ },
+        Migration { id: 71, name: "workspace video media", script: """
+            create table media_durations (
+              sha256 text primary key,
+              duration_ms integer
+            );
+            insert or ignore into chat_item_media (item_id, file_id, created_at)
+            select entry.item_id, json_extract(file.value, '$$.fileId'), item.created_at
+            from transcript_entries entry
+            join chat_items item on item.id = entry.item_id
+            join json_each(
+              case when json_valid(entry.payload) then entry.payload else '{}' end,
+              '$$._meta.codevisorExecution.calls'
+            ) call
+            join json_each(call.value, '$$.files') file
+            where entry.category = 'tool'
+              and exists (
+                select 1 from files
+                where files.id = json_extract(file.value, '$$.fileId') and files.mime_type like 'video/%'
+              );
+            """ },
+        Migration { id: 72, name: "remove browser preference", script: """
+            delete from instance_meta where key = 'browser-preference';
+            """ },
+        Migration { id: 73, name: "remove queued harness updates", script: """
+            drop table if exists harness_pending_updates;
+            """ },
+        Migration { id: 74, name: "remote bot workspaces", script: """
+            alter table workspaces add column remote_bot_id text;
+            alter table workspaces add column remote_bot_machine_id text;
+            """ },
+        Migration { id: 75, name: "remote bot parents", script: """
+            alter table workspaces add column remote_bot_parent_session_id text;
+            """ },
+        Migration { id: 76, name: "fleet delivery", script: """
+            create table fleet_outbox (
+              id text primary key,
+              machine_id text not null,
+              path text not null,
+              args text not null,
+              origin text not null,
+              created_at text not null
+            );
+            create table fleet_deliveries (
+              delivery_id text primary key,
+              received_at text not null
+            );
+            """ },
+        Migration { id: 77, name: "fleet pending turns", script: """
+            create table fleet_pending_turns (
+              session_id text not null,
+              revision integer not null,
+              stop_reason text,
+              ended_at text not null,
+              turn_item_id text,
+              primary key (session_id, revision)
+            );
+            create index fleet_outbox_machine on fleet_outbox(machine_id);
+            """ },
+        Migration { id: 78, name: "browser favicons", script: """
+            create table browser_favicons (
+              sha256 text primary key,
+              data blob not null,
+              used_at integer not null
+            );
+            create index browser_favicons_used_at on browser_favicons(used_at);
+            """ },
+        Migration { id: 79, name: "session files", script: """
+            create table session_files (
+              session_id text not null references sessions(id) on delete cascade,
+              file_id text not null references files(id) on delete cascade,
+              primary key (session_id, file_id)
+            );
+            create index session_files_file on session_files(file_id);
+            alter table files add column purge_with_chats integer not null default 1;
+            update files set purge_with_chats = 0;
+            """ },
+        Migration { id: 80, name: "turn finish announcements", script: """
+            alter table session_attention add column turn_end_state text;
+            alter table session_attention add column turn_end_revision integer;
+            alter table session_attention add column turn_end_stop_reason text;
+            alter table session_attention add column turn_end_item_id text;
+            alter table session_attention add column turn_end_at text;
+            create index session_attention_finished_turns
+              on session_attention(session_id) where turn_end_state = 'finished';
+            drop trigger if exists fleet_turn_ended;
+            """ },
+        Migration { id: 81, name: "drop usage limit bot notices", script: """
+            delete from bot_messages
+            where sender = 'notice'
+              and exists (
+                select 1 from chat_items
+                where chat_items.session_id = bot_messages.session_id
+                  and chat_items.stop_kind = 'usageLimit'
+                  and chat_items.stop_detail = bot_messages.text
+              );
+            """ },
+        Migration { id: 82, name: "mcp plugins and plugin events", script: """
+            alter table mcp_servers add column catalog_id text;
+            alter table mcp_servers add column catalog_version text;
+            alter table mcp_servers add column capabilities text;
+            alter table prompt_queue_items add column attribution text;
+            alter table chat_items add column attribution text;
+
+            create table plugin_event_subscriptions (
+              id text primary key,
+              session_id text not null references sessions(id) on delete cascade,
+              server_id text not null references mcp_servers(id) on delete cascade,
+              account_id text,
+              event_name text not null,
+              arguments text not null default '{}',
+              filter text,
+              explained text not null,
+              note text,
+              once integer not null default 0,
+              created_by text not null check(created_by in ('agent', 'user')),
+              paused_reason text,
+              created_at text not null
+            );
+            create index plugin_event_subscriptions_source
+              on plugin_event_subscriptions(server_id, event_name);
+            create index plugin_event_subscriptions_session on plugin_event_subscriptions(session_id);
+
+            create table plugin_events (
+              id text primary key,
+              server_id text not null references mcp_servers(id) on delete cascade,
+              account_id text not null default '',
+              event_name text not null,
+              source_event_id text not null,
+              occurred_at text not null,
+              received_at text not null,
+              data text not null,
+              unique(server_id, account_id, event_name, source_event_id)
+            );
+            create index plugin_events_recent on plugin_events(server_id, event_name, received_at);
+
+            create table plugin_event_deliveries (
+              subscription_id text not null references plugin_event_subscriptions(id) on delete cascade,
+              event_id text not null references plugin_events(id) on delete cascade,
+              state text not null check(state in ('pending', 'delivered')),
+              created_at text not null,
+              primary key (subscription_id, event_id)
+            );
+            create index plugin_event_deliveries_pending on plugin_event_deliveries(state, created_at);
+
+            create table plugin_event_cursors (
+              source_key text primary key,
+              cursor text,
+              updated_at text not null
+            );
+
+            create table plugin_app_contexts (
+              session_id text not null references sessions(id) on delete cascade,
+              view_id text not null,
+              plugin text not null,
+              tool text not null,
+              context text not null,
+              revision integer not null,
+              updated_at text not null,
+              primary key (session_id, view_id)
+            );
+            """ },
+        Migration { id: 83, name: "fresh agent sessions", script: """
+            alter table sessions add column fresh_agent_session_id text;
+            update sessions set fresh_agent_session_id = agent_session_id
+              where origin in ('codevisor', 'herdman')
+                and coalesce(agent_session_id, '') <> ''
+                and not exists (select 1 from chat_items where chat_items.session_id = sessions.id);
+            """ },
+        Migration { id: 84, name: "workspace detached head", script: """
+            alter table workspaces add column git_detached_head text;
+            """ },
+    ]
+}

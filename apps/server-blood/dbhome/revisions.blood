@@ -1,0 +1,42 @@
+namespace server.dbhome
+
+priv const SKIPPED: i64 = 1000000
+priv const JOURNAL_TABLES: i64 = 4
+
+priv const COUNT_JOURNAL_TABLES: str = """
+    select count(*) from sqlite_schema
+    where type = 'table' and name in ('sessions', 'events', 'session_events', 'sync_watermarks')
+    """
+priv const SKIP_SESSIONS: str = "update sessions set revision = revision + ?"
+priv const RAISE_SESSION_FLOORS: str = """
+    insert into sync_watermarks (subject_id, floor)
+    select 'session:' || id, revision from sessions where true
+    on conflict(subject_id) do update set floor = excluded.floor
+    """
+priv const START_EVENTS: str = """
+    insert into sqlite_sequence (name, seq)
+    select 'events', 0 where not exists (select 1 from sqlite_sequence where name = 'events')
+    """
+priv const SKIP_EVENTS: str = "update sqlite_sequence set seq = seq + ? where name = 'events'"
+priv const RAISE_GLOBAL_FLOOR: str = """
+    insert into sync_watermarks (subject_id, floor)
+    select 'global', seq from sqlite_sequence where name = 'events'
+    on conflict(subject_id) do update set floor = excluded.floor
+    """
+
+fn skip_lost_revisions(path: str) needs { server.sqlite.Engine } fails { server.thrown.Thrown } {
+    use_database(path, { mut db => try skip_in(mut db) })?
+}
+
+priv fn skip_in(mut db: server.db.Database) needs { server.sqlite.Engine } fails { server.db.Failure } {
+    if db.whole(COUNT_JOURNAL_TABLES, [])? != .Some(JOURNAL_TABLES) { return }
+    db.atomic({ mut db => try raise_revisions(mut db) })?
+}
+
+priv fn raise_revisions(mut db: server.db.Database) needs { server.sqlite.Engine } fails { server.db.Failure } {
+    let _ = db.run(SKIP_SESSIONS, [.Int(SKIPPED)])?
+    let _ = db.run(RAISE_SESSION_FLOORS, [])?
+    let _ = db.run(START_EVENTS, [])?
+    let _ = db.run(SKIP_EVENTS, [.Int(SKIPPED)])?
+    let _ = db.run(RAISE_GLOBAL_FLOOR, [])?
+}

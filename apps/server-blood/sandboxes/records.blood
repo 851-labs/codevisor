@@ -1,0 +1,54 @@
+namespace server.sandboxes
+
+pub const RECORDS: str = "sandbox-records"
+
+priv const OLD_RECORDS: str = "ephemeral-machines"
+priv const IN_PROGRESS: [str; 4] = ["creating", "bootstrapping", "syncing", "cloning"]
+
+pub fn records(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } { [record.clone() for record in every_record(app)? if !is_cloud_hosted(record.said("provider"))] }
+
+pub fn waiting_records(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } { [record.clone() for record in every_record(app)? if is_cloud_hosted(record.said("provider"))] }
+
+pub fn record(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } { with_id(records(app)?, id) }
+
+pub fn require_record(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } { record(app, id)? ?? fail server.http.refused(404, "No sandbox $id") }
+
+fn save_record(app: server.app.App, record: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } { save_item(app, RECORDS, record)? }
+
+pub fn remove_record(app: server.app.App, id: str) needs { server.app.AppHost } fails { server.http.Refused } { remove_item(app, RECORDS, id)? }
+
+fn record_entry(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let entries = stored(try server.syncing.entries_in(app, RECORDS))?
+    server.syncing.entry_for(entries, id) ?? fail server.http.refused(404, "No sandbox $id")
+}
+
+fn take_record(app: server.app.App, entry: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } { take_entries(app, RECORDS, [entry.clone()])? }
+
+pub fn adopt_old_records(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } {
+    let .Some(text) = setting(app, OLD_RECORDS)? else { return }
+    let known = [entry.said("key") for entry in stored(try server.syncing.entries_in(app, RECORDS))?]
+    let old = server.values.parse_json_text(text) ?? server.values.missing()
+    for record in old.items() { if !known.contains(record.said("id")) { save_record(app, record.clone().with_text("createdOn", app.settings.id))? } }
+    set_setting(app, OLD_RECORDS, .None)?
+}
+
+pub fn is_in_progress(record: server.values.Value) -> bool { IN_PROGRESS.to_vec().contains(record.said("state")) }
+
+fn is_state(record: server.values.Value, state: str) -> bool { record.is_text("state", state) }
+
+fn is_placed(record: server.values.Value) -> bool { is_state(record, "ready") && record.has("providerMachineId") && record.has("machineId") }
+
+fn is_live(record: server.values.Value) -> bool { !is_state(record, "failed") && !is_state(record, "archived") }
+
+fn with_id(items: Vec<server.values.Value>, id: str) -> Option<server.values.Value> {
+    for item in items { if item.said("id") == id { return .Some(item.clone()) } }
+    .None
+}
+
+pub fn iso_now() -> str needs { std.sys.Clock } { server.text.moment_text(server.text.now_ms()) }
+
+priv fn every_record(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    let found: Vec<server.values.Value> = []
+    for record in items_in(app, RECORDS)? { if server.shapes.trimmed("Sandbox", record) is .Some(known) { found.push(known.clone()) } }
+    found
+}

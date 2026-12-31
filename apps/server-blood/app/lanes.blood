@@ -1,0 +1,63 @@
+namespace server.app
+
+pub linear struct Lanes { priv all: std.sync.Shared<std.sync.Mutex<Map<str, Lane>>> }
+
+@derive(Copy) priv struct Lane { next: u64, serving: u64 }
+
+priv const TURN_LOOK_NS: u64 = 1000000
+priv const LONG_LOOK_NS: u64 = 25000000
+priv const LONG_WAIT_LOOKS: u64 = 1000
+
+pub fn Lanes.new() -> Lanes { Lanes { all: std.sync.Shared.new_mutex(Map.new<str, Lane>()) } }
+
+pub fn Lanes.share(lanes: Lanes) -> Lanes { Lanes { all: lanes.all.share() } }
+
+pub fn Lanes.release(move lanes: Lanes) {
+    let Lanes { all } = move lanes
+    std.sync.Shared.release_mutex(move all)
+}
+
+pub fn Lanes.join(lanes: Lanes, name: str) -> u64 {
+    lanes.all.with_mutex({ mut all =>
+        let lane = all.lookup(name) ?? Lane { next: 0, serving: 0 }
+        all.insert(name.clone(), Lane { next: lane.next + 1, serving: lane.serving })
+        lane.next
+    })
+}
+
+pub fn Lanes.wait(lanes: Lanes, name: str, ticket: u64) needs { std.sys.Clock } {
+    let looks: u64 = 0
+    while !lanes.is_turn_of(name, ticket) {
+        std.sys.Clock.sleep(std.time.nanos(if looks < LONG_WAIT_LOOKS { TURN_LOOK_NS } else { LONG_LOOK_NS }))
+        looks += 1
+    }
+}
+
+pub fn Lanes.leave(lanes: Lanes, name: str) {
+    lanes.all.with_mutex({ mut all =>
+        let lane = all.lookup(name) ?? Lane { next: 0, serving: 0 }
+        if lane.serving + 1 >= lane.next {
+            let _ = all.remove(name)
+        } else {
+            all.insert(name.clone(), Lane { next: lane.next, serving: lane.serving + 1 })
+        }
+    })
+}
+
+pub fn App.in_lane<R: ?Discard>(app: App, name: str, work: () -> R fails E) -> R needs { std.sys.Clock } fails E {
+    let ticket = app.lanes.join(name)
+    app.in_turn(name, ticket, work)?
+}
+
+pub fn App.in_turn<R: ?Discard>(app: App, name: str, ticket: u64, work: () -> R fails E) -> R needs { std.sys.Clock } fails E {
+    app.lanes.wait(name, ticket)
+    defer app.lanes.leave(name)
+    work()?
+}
+
+pub fn Lanes.is_turn_of(lanes: Lanes, name: str, ticket: u64) -> bool {
+    lanes.all.with_mutex({ mut all =>
+        let lane = all.lookup(name) ?? Lane { next: 0, serving: 0 }
+        lane.serving >= ticket
+    })
+}

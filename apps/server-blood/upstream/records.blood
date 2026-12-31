@@ -1,0 +1,69 @@
+namespace server.upstream
+
+pub const MISSING_SERVER: str = "MCP server not found: "
+priv const HIDDEN: str = "updatedAt createdAt secretCipher"
+
+priv struct Change { before: server.values.Value, after: server.values.Value }
+
+pub fn record_of(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
+    let known = stored(try app.with_store({ mut store => server.mcp.server_with(mut store.db, id)? }))?
+    known ?? fail problem("$MISSING_SERVER$id")
+}
+
+pub fn all_records(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { Problem } {
+    stored(try app.with_store({ mut store => server.mcp.servers(mut store.db)? }))?
+}
+
+pub fn save_record(app: server.app.App, id: str, patch: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
+    let change = stored(try app.with_store({ mut store => changed(mut store, id, patch)? }))? ?? fail problem("$MISSING_SERVER$id")
+    announce(app, change)
+    change.after.clone()
+}
+
+pub fn replace_secrets(app: server.app.App, id: str, patch: server.values.Value, change: (server.values.Value) -> server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
+    app.in_lane("mcp-secrets:$id", { =>
+        let current = record_of(app, id)?
+        let secrets = secrets_of(app, current)?
+        let next = change(secrets)
+        if next.same_as(secrets) && patch.names().len == 0 { return current }
+        save_record(app, id, patch.clone().with_text("secretCipher", sealed_secrets(app, next)?))?
+    })?
+}
+
+pub fn public_server(app: server.app.App, entry: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
+    let secrets = secrets_of(app, entry)?
+    entry.clone().without("secretCipher").with("headerNames", sorted_names(secrets.record("headers"))).with("environmentNames", sorted_names(secrets.record("env")))
+}
+
+pub fn announce_server(app: server.app.App, id: str) needs { server.app.AppHost } {
+    let _ = try app.say("mcp.updated", id, server.values.object().with_text("id", id))
+    server.syncing.refresh_mcp_readiness_soon(app)
+    server.plugins.discovery.settle_soon(app)
+}
+
+priv fn changed(mut store: server.app.Store, id: str, patch: server.values.Value) -> Option<Change> needs { server.db.Host } fails { server.db.Failure } {
+    store.atomic({ mut store =>
+        let .Some(before) = server.mcp.server_with(mut store.db, id)? else { return .None }
+        let after = server.mcp.save_server(mut store.db, before.clone().without("detail").with_all(patch))?
+        .Some(Change { before: before.clone(), after })
+    })?
+}
+
+priv fn announce(app: server.app.App, change: Change) needs { server.app.AppHost } {
+    let id = change.after.said("id")
+    let has_new_secrets = change.before.said("secretCipher") != change.after.said("secretCipher")
+    if has_new_secrets || !visible_part(change.before).same_as(visible_part(change.after)) { announce_server(app, id) }
+    if change.before.is_on("enabled") != change.after.is_on("enabled") { server.plugins.server_was_switched(app, id, change.after.is_on("enabled")) }
+}
+
+priv fn visible_part(entry: server.values.Value) -> server.values.Value {
+    let shown = entry.clone()
+    for name in std.text.split(HIDDEN, " ") { shown = shown.without(name) }
+    shown
+}
+
+priv fn sorted_names(values: server.values.Value) -> server.values.Value {
+    let names = values.names().to_vec()
+    server.text.sort_by_name(mut names, .Full, { name => name.clone() })
+    server.values.texts(names)
+}

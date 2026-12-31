@@ -1,0 +1,80 @@
+namespace server.files
+
+pub struct SearchLimits { pub results: u64 = 500, pub entries: u64 = 100000 }
+
+pub struct SearchResults {
+    pub path: str,
+    pub entries: Vec<DocumentEntry>,
+    pub truncated: bool,
+    pub skipped_folders: u64,
+}
+
+priv struct Pending { path: str, relative: str }
+
+pub fn search_files(
+    root: str,
+    query: str,
+    limits: SearchLimits,
+    is_cancelled: () -> bool,
+) -> SearchResults needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let found = SearchResults { path: root.clone(), entries: [], truncated: false, skipped_folders: 0 }
+    let needle = std.text.lower(std.text.trim(query))
+    if needle == "" { return found }
+
+    let pending = std.VecDeque.new<Pending>()
+    pending.push_back(Pending { path: std.path.normalize(root), relative: "" })
+    let visited: u64 = 0
+    while pending.pop_front() is .Some(folder) {
+        if is_cancelled() { fail aborted() }
+        let entries = match try entries_of(folder.path) {
+            .Ok(entries) => entries,
+            .Err(error) => {
+                if folder.relative == "" { fail as_opendir(error, folder.path) }
+                found.skipped_folders += 1
+                continue
+            },
+        }
+        for entry in entries {
+            visited += 1
+            if visited > limits.entries {
+                found.truncated = true
+                break
+            }
+            let item = Pending { path: join(folder.path, entry.name), relative: below(folder.relative, entry.name) }
+            if entry.kind == .Dir {
+                pending.push_back(item)
+                continue
+            }
+            if !std.text.contains(std.text.lower(item.relative), needle) || !leads_to_file(item.path, entry.kind) { continue }
+            if found.entries.len() == limits.results {
+                found.truncated = true
+                break
+            }
+            found.entries.push(DocumentEntry { name: entry.name.clone(), path: item.path, is_folder: false, is_link: entry.kind == .Symlink })
+        }
+        if found.truncated { break }
+    }
+    server.text.sort_by_name(mut found.entries, .Numeric) { entry => entry.path.clone() }
+    found
+}
+
+pub fn aborted() -> server.thrown.Thrown {
+    server.thrown.Thrown { name: "AbortError", message: "This operation was aborted", fields: [] }
+}
+
+priv fn below(folder: str, name: str) -> str { if folder == "" { name.clone() } else { "$folder/$name" } }
+
+priv fn leads_to_file(path: str, kind: std.sys.FileKind) -> bool needs { std.sys.Fs } {
+    if kind != .Symlink { return kind == .File }
+    match try target_info(path) {
+        .Ok(info) => info.kind == .File,
+        .Err(_) => false,
+    }
+}
+
+priv fn as_opendir(error: server.thrown.Thrown, path: str) -> server.thrown.Thrown {
+    let retold = error.clone()
+    retold.message = std.text.replace(error.message, "scandir '$path'", "opendir '$path'")
+    for field in mut retold.fields { if field.name == "syscall" { field.value = .Text("opendir") } }
+    retold
+}

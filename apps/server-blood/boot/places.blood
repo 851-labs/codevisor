@@ -1,0 +1,27 @@
+namespace server.boot
+
+pub const DATABASE: str = "codevisor-server.sqlite"
+pub const OLD_LINUX_DATA: str = "/var/lib/codevisor/data"
+
+pub struct Places { pub home: str, pub data: str, pub database: str, pub old_linux_data: Option<str> }
+
+pub fn places_in(flags: Flags, env: server.environment.Environment) -> Places needs { server.environment.Account, server.processes.ProcessTable } {
+    let home = env.filled("HOME") ?? server.environment.account_home() ?? "/"
+    let chosen = env.get("CODEVISOR_DATA_DIR")
+    let standard = server.files.join(standard_data(home), DATABASE)
+    let asked = server.files.resolved(server.processes.own_folder() ?? "/", flags.get("db") ?? server.files.join(if chosen is .Some(folder) { folder.clone() } else { standard_data(home) }, DATABASE))
+    let was_moved = std.os.target() == .Linux && server.environment.account_id() == 0 && chosen is .None && (asked == standard || asked == server.files.join(OLD_LINUX_DATA, DATABASE))
+    if was_moved { return Places { data: standard_data(home), home, database: standard, old_linux_data: .Some(OLD_LINUX_DATA.clone()) } }
+    Places { home, data: server.files.folder_of(asked), database: asked, old_linux_data: .None }
+}
+
+pub fn Places.is_standard(places: Places, env: server.environment.Environment) -> bool {
+    let usual = server.files.join(env.get("CODEVISOR_DATA_DIR") ?? standard_data(places.home), DATABASE)
+    places.database == usual || places.database == server.files.join(OLD_LINUX_DATA, DATABASE)
+}
+
+pub fn worktrees_root(home: str, env: server.environment.Environment) -> str {
+    env.get("CODEVISOR_WORKTREES_ROOT") ?? env.get("HERDMAN_WORKTREES_ROOT") ?? server.files.join(home, "codevisor")
+}
+
+priv fn standard_data(home: str) -> str { server.files.join(home, ".codevisor/data") }

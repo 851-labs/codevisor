@@ -1,0 +1,126 @@
+namespace server.tabs
+
+pub struct StateWait { pub state: Option<str> = .None, pub address: Address = .Any, pub timeout_ms: u64 = 30000, pub after: Option<u64> = .None, pub frame: str = "" }
+
+pub const USUAL_WAIT_MS: u64 = 30000
+pub const LONGEST_WAIT_MS: u64 = 120000
+
+priv const LOAD_STATES: [str; 4] = ["commit", "domcontentloaded", "load", "networkidle"]
+priv const READY_LOOK_MS: u64 = 100
+priv const READY_PATIENCE_NS: u64 = 15000000000
+priv const LEAVE_PATIENCE_NS: u64 = 15000000000
+
+pub fn wait_budget(args: server.values.Value, name: str, usual_ms: u64) -> u64 fails { server.thrown.Thrown } {
+    let given = args.part(name) ?? return usual_ms
+    if given.is_null() { return usual_ms }
+    let ms = given.as_number() ?? std.num.parse_f64(given.words()) ?? -1.0
+    if !std.f64.is_finite(ms) || ms < 0.0 { fail server.thrown.Thrown.plain("timeoutMs must be 0 or more milliseconds") }
+    if ms > LONGEST_WAIT_MS.to_f64() {
+        fail server.thrown.Thrown.plain("timeoutMs can be at most $LONGEST_WAIT_MS (2 minutes), and ${server.text.number_text(ms)} was asked for. Wait on a condition, or wait again.")
+    }
+    ms.trunc().to_u64()
+}
+
+pub fn Browser.main_frame(browser: Browser, page: Page) -> str needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    browser.send_to(page, "Page.getFrameTree", server.values.object())?.record("frameTree").record("frame").said("id")
+}
+
+pub fn Browser.wait_for_state(browser: Browser, page: Page, wait: StateWait) needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let state = wait.state ?? "load"
+    if !LOAD_STATES.to_vec().contains(state) { fail server.thrown.Thrown.plain("Unsupported browser load state") }
+    let deadline = std.sys.Clock.now() + wait.timeout_ms * NS_PER_MS
+    loop {
+        if browser.is_in_state(page, state, wait)? { return }
+        let now = std.sys.Clock.now()
+        if now >= deadline { fail server.thrown.Thrown.plain(browser.late_message(page, state, wait)) }
+        std.sys.Clock.sleep(std.time.nanos(std.num.min(LOOK_NS, deadline - now)))
+    }
+}
+
+pub fn Browser.wait_until_ready(browser: Browser, page: Page) needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let deadline = std.sys.Clock.now() + READY_PATIENCE_NS
+    while std.sys.Clock.now() < deadline {
+        if browser.is_ready(page) { return }
+        std.sys.Clock.sleep(std.time.millis(READY_LOOK_MS.to_i64()))
+    }
+    fail server.thrown.Thrown.plain("Timed out waiting for the page to become interactive")
+}
+
+pub fn Browser.wait_for_main_navigation(browser: Browser, page: Page, after: u64) needs { std.sys.Clock } {
+    let deadline = std.sys.Clock.now() + LEAVE_PATIENCE_NS
+    while !browser.has_left_page(page, after) {
+        if std.sys.Clock.now() >= deadline { return }
+        std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
+    }
+    let _: Option<()> = try browser.wait_until_ready(page)
+}
+
+pub fn Browser.seen_after(browser: Browser, after: u64, wanted: (Seen) -> bool) -> Option<Seen> {
+    browser.look({ mut state =>
+        for seen in state.seen { if seen.sequence > after && wanted(seen) { return .Some(seen.clone()) } }
+        .None
+    })
+}
+
+pub fn Browser.all_seen_after(browser: Browser, after: u64, wanted: (Seen) -> bool) -> Vec<Seen> { browser.look({ mut state => [seen.clone() for seen in state.seen if seen.sequence > after && wanted(seen)] }) }
+
+pub fn Browser.has_forgotten(browser: Browser, after: u64) -> bool { browser.look({ mut state => !state.seen.is_empty() && after + 1 < state.seen[0].sequence }) }
+
+priv fn Browser.is_ready(browser: Browser, page: Page) -> bool needs { std.sys.Clock } {
+    if browser.open_dialog(page) is .Some(_) { return true }
+    let read: Result<Option<server.values.Value>, server.thrown.Thrown> = try browser.send_unless_dialog(page, "Runtime.evaluate", evaluation("document.readyState"), server.cdp.PATIENCE_MS)
+    match read {
+        .Ok(.None) => true,
+        .Ok(.Some(answer)) => {
+            let state = answer.record("result").said("value")
+            state == "interactive" || state == "complete"
+        },
+        .Err(_) => false,
+    }
+}
+
+priv fn Browser.is_in_state(browser: Browser, page: Page, state: str, wait: StateWait) -> bool needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    if wait.after is .Some(after) { if !browser.has_navigated(page, after, wait.frame) { return false } }
+    if !(wait.address is .Any) { if !wait.address.matches(browser.information(page)?.address) { return false } }
+    let ready = if state == "commit" { "complete" } else { browser.evaluate(page, "document.readyState")?.words() }
+    let is_ready = ready == "complete" || (state == "domcontentloaded" && ready == "interactive")
+    is_ready && (state != "networkidle" || browser.is_quiet(page))
+}
+
+priv fn Browser.is_quiet(browser: Browser, page: Page) -> bool needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    browser.look({ mut state =>
+        let at = state.loads.find_index({ load => load.session == page.session }) ?? return false
+        state.loads[at].is_quiet(now)
+    })
+}
+
+priv fn Browser.has_navigated(browser: Browser, page: Page, after: u64, frame: str) -> bool {
+    browser.seen_after(after, { seen => seen.session == .Some(page.session.clone()) && navigated_frame(seen) == .Some(frame.clone()) }) is .Some(_)
+}
+
+priv fn navigated_frame(seen: Seen) -> Option<str> {
+    match seen.method {
+        "Page.navigatedWithinDocument" => seen.params.owned("frameId"),
+        "Page.frameNavigated" => seen.params.record("frame").owned("id"),
+        _ => .None,
+    }
+}
+
+priv fn Browser.has_left_page(browser: Browser, page: Page, after: u64) -> bool {
+    browser.seen_after(after, { seen => seen.method == "Page.frameNavigated" && seen.session == .Some(page.session.clone()) && !seen.params.record("frame").has("parentId") }) is .Some(_)
+}
+
+priv fn Browser.late_message(browser: Browser, page: Page, state: str, wait: StateWait) -> str {
+    let awaited = if wait.after is .None { "page" } else { "navigation" }
+    let place = if wait.address is .Any { "" } else { " at the requested URL" }
+    let hint = if state == "networkidle" { browser.network_hint(page) } else { "" }
+    "Timed out waiting for $awaited $state$place$hint"
+}
+
+priv fn Browser.network_hint(browser: Browser, page: Page) -> str {
+    browser.look({ mut state =>
+        let at = state.loads.find_index({ load => load.session == page.session }) ?? return ""
+        state.loads[at].hint()
+    })
+}

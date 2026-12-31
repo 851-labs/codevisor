@@ -1,0 +1,15 @@
+namespace server.codex
+
+priv const LISTED: str = "{\"data\":[{\"skills\":[{\"name\":\"review\",\"path\":\"/r\",\"description\":\" Reviews code \",\"scope\":\"user\",\"enabled\":true},{\"name\":\"deploy\",\"path\":\"/d\",\"interface\":{\"shortDescription\":\"Ships\"},\"pluginId\":\"p\"},{\"name\":\"hidden\",\"path\":\"/h\",\"scope\":\"system\"},{\"name\":\"pdf:pdf\",\"path\":\"/p\"},{\"name\":\"off\",\"path\":\"/o\",\"enabled\":false}]}]}"
+
+priv fn listed() -> server.values.Value { server.values.parse_json_text(LISTED) ?? server.values.object() }
+
+test "lists the skills a chat can use" {
+    let skills = skills_from(listed())
+
+    assert skills.len() == 2
+    assert skills[1].name == "deploy"
+    assert skills[0].description == .Some("Reviews code")
+    assert described_skills(skills).items_of("skills")[1].is_text("invocation", "$$deploy")
+    assert skills[1].source == .Some("plugin")
+}

@@ -1,0 +1,205 @@
+namespace server.app
+
+priv linear enum Source {
+    Keeping { keeper: server.link.Keeper },
+    Sampling { sampler: server.processes.Sampler },
+    Events,
+    Asks { asks: std.sync.Channel<server.link.Ask> },
+    News { news: std.sync.Channel<server.link.News> },
+    Turns { following: Following },
+    Reports { following: Following },
+    Limits { following: Following },
+    Accounts { following: Following },
+    Attention { following: Following },
+    GitChanges { following: Following, checkers: Vec<std.sync.Sink<str>> },
+    GitChecks { checks: std.sync.Channel<str> },
+    Rounds,
+    Gauging,
+    Working { following: Following },
+}
+
+priv linear struct Hearing { app: App, source: Source }
+
+priv const EVENT_WORKERS: u64 = 4
+priv const BACKLOG_PATIENCE_NS: u64 = 30000000000
+priv const LOOK_NS: u64 = 5000000
+priv const FIRST_RETRY_MS: u64 = 50
+priv const LAST_RETRY_MS: u64 = 5000
+priv const RETRY_LOG_EVERY: u64 = 10
+
+fn App.start_hearing(app: App, move keeper: server.link.Keeper, move asks: std.sync.Channel<server.link.Ask>, move news: std.sync.Channel<server.link.News>, move sampler: server.processes.Sampler) needs { AppHost } {
+    app.start_ear(.Sampling { sampler: move sampler })
+    app.start_ear(.Keeping { keeper: move keeper })
+    app.start_ear(.Asks { asks: move asks })
+    app.start_ear(.News { news: move news })
+    app.start_ear(.Turns { following: app.feed.follow([kind.clone() for kind in server.prompts.TURN_KINDS]) })
+    app.start_ear(.Reports { following: app.feed.follow([]) })
+    app.start_ear(.Limits { following: app.feed.follow(server.resumes.LIMIT_KINDS.to_vec()) })
+    app.start_ear(.Accounts { following: app.feed.follow(server.sessions.ACCOUNT_KINDS.to_vec()) })
+    for _ in 0..EVENT_WORKERS { app.start_ear(.Events) }
+}
+
+fn App.start_routines(app: App) needs { AppHost } {
+    app.start_ear(.Rounds)
+    if app.settings.has_gauges { app.start_ear(.Gauging) }
+    app.start_ear(.Attention { following: app.feed.follow(server.sweeps.ATTENTION_KINDS.to_vec()) })
+    if app.settings.watches_git { app.start_git_watch() }
+    if app.settings.keeps_awake { app.start_ear(.Working { following: app.feed.follow(server.boot.WORK_KINDS.to_vec()) }) }
+}
+
+priv fn App.start_git_watch(app: App) needs { AppHost } {
+    let checkers = Vec.new_linear<std.sync.Sink<str>>()
+    for _ in 0..server.sweeps.GIT_CHECKERS {
+        let checks = std.sync.Channel.unbounded<str>()
+        checkers.push_linear(checks.sink())
+        app.start_ear(.GitChecks { checks: move checks })
+    }
+    app.start_ear(.GitChanges { following: app.feed.follow(server.sweeps.GIT_KINDS.to_vec()), checkers: move checkers })
+}
+
+fn App.recover(app: App, waits: () -> bool) needs { AppHost } fails { server.db.Failure } {
+    let until = std.sys.Clock.now() + BACKLOG_PATIENCE_NS
+    while !app.runner.has_caught_up() && waits() && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.nanos(LOOK_NS)) }
+    app.with_store({ mut store => store.tell(server.workspaces.clear_terminal_statuses(mut store.db)?) })?
+    server.delivery.capture_leftovers(app)?
+    server.prompts.settle_earlier_turns(app)?
+}
+
+priv fn App.start_ear(app: App, move source: Source) needs { AppHost } {
+    let hearing = Hearing { app: app.share(), source: move source }
+    app.crew.keep(std.sys.Thread.spawn<Hearing, ()>(move hearing, std.sys.Thread.Options {}, |move hearing| {
+        hearing.listen()
+        Hearing.end(move hearing)
+    }), { move hearing => Hearing.end(move hearing) })
+}
+
+priv fn Hearing.end(move hearing: Hearing) needs { AppHost } {
+    let Hearing { app, source } = move hearing
+    match move source {
+        .Keeping { keeper } => server.link.Keeper.release(move keeper),
+        .Sampling { sampler } => server.processes.Sampler.release(move sampler),
+        .Events => {},
+        .Asks { asks } => std.sync.Channel.release(move asks),
+        .News { news } => std.sync.Channel.release(move news),
+        .Turns { following } => Following.end(move following),
+        .Reports { following } => Following.end(move following),
+        .Limits { following } => Following.end(move following),
+        .Accounts { following } => Following.end(move following),
+        .Attention { following } => Following.end(move following),
+        .GitChanges { following, checkers } => {
+            Following.end(move following)
+            std.Vec.drain_with(move checkers, { move checker => std.sync.Sink.release(move checker) })
+        },
+        .GitChecks { checks } => std.sync.Channel.release(move checks),
+        .Rounds => {},
+        .Gauging => {},
+        .Working { following } => Following.end(move following),
+    }
+    App.release(move app)
+}
+
+priv fn Hearing.listen(hearing: Hearing) needs { AppHost } {
+    match hearing.source {
+        .Keeping { keeper } => keeper.run(),
+        .Sampling { sampler } => sampler.run(),
+        .Events => hearing.app.deliver_events(),
+        .Asks { asks } => while (try asks.recv()) is .Ok(ask) { hearing.app.answer_ask(ask) },
+        .News { news } => while (try news.recv()) is .Ok(told) { hearing.app.take_news(told) },
+        .Turns { following } => server.prompts.heed_turns(hearing.app, following),
+        .Reports { following } => server.reports.heed_sessions(hearing.app, following),
+        .Limits { following } => server.resumes.heed_limits(hearing.app, following),
+        .Accounts { following } => server.sessions.follow_accounts(hearing.app, following),
+        .Attention { following } => server.sweeps.settle_chats(hearing.app, following),
+        .GitChanges { following, checkers } => server.sweeps.watch_git(hearing.app, following, checkers),
+        .GitChecks { checks } => while (try checks.recv()) is .Ok(name) { server.sweeps.run_check(hearing.app, name) },
+        .Rounds => hearing.app.keep_rounds(),
+        .Gauging => server.gauges.keep_gauging(hearing.app),
+        .Working { following } => server.boot.stay_awake_for_work(following),
+    }
+}
+
+priv fn App.deliver_events(app: App) needs { AppHost } {
+    while app.runner.next_route() is .Some(route) {
+        while app.runner.next_event(route) is .Some(arrived) {
+            if server.managed.is_managed(app) {
+                server.managed.take_event(app, arrived)
+                continue
+            }
+            app.deliver(arrived)
+            app.runner.applied(arrived, stop_reason_of(arrived.event))
+        }
+    }
+}
+
+priv fn App.deliver(app: App, arrived: server.link.Arrived) needs { AppHost } {
+    let tries: u64 = 0
+    while !app.is_closing() {
+        let .Err(failure) = try app.apply_once(arrived) else { return }
+        tries += 1
+        if tries == 1 || tries % RETRY_LOG_EVERY == 0 { std.sys.Stdio.eprintln("[runner] Saving a runner event failed (attempt $tries), retrying: ${failure.message}") }
+        std.sys.Clock.sleep(std.time.millis(std.num.min(LAST_RETRY_MS, FIRST_RETRY_MS << std.num.min(tries - 1, 10)).to_i64()))
+    }
+}
+
+priv fn App.apply_once(app: App, arrived: server.link.Arrived) needs { AppHost } fails { server.db.Failure } {
+    let applied = app.with_store({ mut store => server.chats.applied_through(mut store.db, arrived.journal, arrived.route)? })?
+    if arrived.seq.to_i64() <= applied { return }
+    server.delivery.apply_event(app, arrived.route, arrived.event, .Some(server.delivery.Receipt { journal: arrived.journal.clone(), route: arrived.route.clone(), seq: arrived.seq }))?
+}
+
+priv fn stop_reason_of(event: server.values.Value) -> str { event.record("payload").owned("stopReason") ?? "end_turn" }
+
+priv fn App.answer_ask(app: App, ask: server.link.Ask) needs { AppHost } {
+    match ask.method {
+        "launchEnvironment" | "terminalEnvironment" | "desktopResumed" => app.answer_launch(ask),
+        "externalProcess" => {
+            if ask.params.said("action") == "kill" { server.installs.stop_operation(app, ask.params.said("terminalId")) }
+            app.runner.reply(ask.id, .Ok(server.values.null()))
+        },
+        "beforeTurn" | "oauthToken" => app.later(.AnswerAccount, server.values.object()
+            .with_number("id", ask.id)
+            .with_text("method", ask.method)
+            .with_text("account", if ask.account is .Some(account) { account.id.clone() } else { "" })
+            .with_text("purpose", if ask.account is .Some(account) { account.purpose.clone() } else { "" })
+            .with_copy("rejectedAccessToken", ask.params)),
+        _ => app.runner.reply(ask.id, .Err("This server doesn't answer ${ask.method}")),
+    }
+}
+
+priv fn App.answer_launch(app: App, ask: server.link.Ask) needs { AppHost } {
+    if server.desktops.can_set_up(app) {
+        app.later(.AnswerLaunch, server.values.object().with_number("id", ask.id).with_text("method", ask.method).with("env", ask.params.record("env")))
+        return
+    }
+    app.runner.reply(ask.id, .Ok(if ask.method == "desktopResumed" { server.values.null() } else { ask.params.record("env") }))
+}
+
+fn App.answer_account(app: App, about: server.values.Value) needs { AppHost } {
+    if server.managed.is_managed(app) { return server.managed.answer_account(app, about) }
+    let id = (about.number_of("id") ?? 0.0).to_u64()
+    let answered = if about.is_text("method", "oauthToken") { try server.shared.oauth_answer(app, about.said("account"), about.owned("rejectedAccessToken")) } else { try app.prepared_turn(about.said("account")) }
+    match answered {
+        .Ok(value) => app.runner.reply(id, .Ok(value.clone())),
+        .Err(refusal) => app.runner.reply(id, .Err(refusal.message.clone())),
+    }
+}
+
+priv fn App.prepared_turn(app: App, account: str) -> server.values.Value needs { AppHost } fails { server.vault.Refusal } {
+    server.shared.before_open_code_turn(app, account)?
+    server.values.null()
+}
+
+priv fn App.take_news(app: App, news: server.link.News) needs { AppHost } {
+    match news {
+        .Titled { session, title, activity } => {
+            let kept = try app.with_store({ mut store => store.tell(server.workspaces.set_terminal_status(mut store.db, session, title, activity)?) })
+            if kept is .Err(failure) { std.sys.Stdio.eprintln("Terminal title sync failed: ${failure.message}") }
+        },
+        .Restoring { completed, total } => app.progress.put("terminals", server.values.object().with_number("completed", completed).with_number("total", total)),
+        .Fault { origin, message } => {
+            std.sys.Stdio.eprintln("[runner] $origin: $message")
+            server.telemetry.report(app, server.telemetry.Fault { component: "runner", kind: "Error", message: "$message", tags: server.values.object().with_text("origin", origin) })
+        },
+        _ => {},
+    }
+}

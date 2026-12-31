@@ -1,0 +1,27 @@
+namespace server.hands
+
+test "reads single keys and chords" {
+    let letter = key_of("a")?
+    assert letter == Key { key: "a", code: "KeyA", number: 65, modifiers: 0, text: .Some("a") }
+    let enter = key_of("Return")?
+    assert enter == Key { key: "Enter", code: "Enter", number: 13, modifiers: 0, text: .Some("\r") }
+    let copy = key_of("Meta+C")?
+    assert copy == Key { key: "C", code: "KeyC", number: 67, modifiers: META, text: .None }
+    assert copy.editing_command() == .Some("copy")
+    let eleventh = key_of("F11")?
+    assert eleventh.number == 122
+    assert key_of("é")?.number == 201
+}
+
+test "refuses keys it doesn't know" {
+    assert (try key_of("Hyper+A")) is .Err(_)
+    assert (try key_of("Nope")) is .Err(_)
+    assert (try key_of("")) is .Err(_)
+}
+
+test "applies modifiers that are held down" {
+    let shifted = held_key("a", SHIFT)?
+    assert shifted == Key { key: "A", code: "KeyA", number: 65, modifiers: SHIFT, text: .Some("A") }
+    assert held_key("a", CONTROL)?.text == .None
+    assert key_of("Shift")?.modifier_bit() == SHIFT
+}

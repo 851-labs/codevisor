@@ -1,0 +1,64 @@
+namespace server.tabs
+
+priv const BROWSER_WIDE: [str; 10] = [
+    "Browser.close", "Browser.crash", "Browser.crashGpuProcess", "Target.attachToBrowserTarget", "Target.createBrowserContext",
+    "Target.createTarget", "Target.disposeBrowserContext", "Target.getBrowserContexts", "Target.setDiscoverTargets", "Target.setRemoteLocations",
+]
+priv const SESSION_COMMANDS: [str; 6] = [
+    "Target.attachToTarget", "Target.autoAttachRelated", "Target.detachFromTarget", "Target.exposeDevToolsProtocol", "Target.sendMessageToTarget", "Target.setAutoAttach",
+]
+priv const BAD_TARGET: str = "target must be a frame or target id, or an object with targetId, frameId or sessionId."
+
+pub fn Browser.require_tab_scope(browser: Browser, page: Page, method: str, params: server.values.Value) fails { server.thrown.Thrown } {
+    if names_local_files(method, params) {
+        fail server.thrown.Thrown.plain("$method hands the page files by path, which raw CDP can't check. Upload with locator.setInputFiles(paths) or a file chooser's setFiles(paths); both take files from the chat's workspace.")
+    }
+    if BROWSER_WIDE.to_vec().contains(method) { fail server.thrown.Thrown.plain("$method acts on the whole browser, not this tab, so a tab can't send it. Open, select and close tabs with browser.tabs.") }
+    if SESSION_COMMANDS.to_vec().contains(method) {
+        fail server.thrown.Thrown.plain("$method isn't available: Codevisor attaches to this tab and its frames itself. Reach a cross-site frame by passing its id as the target option of send.")
+    }
+    if !method.starts_with("Target.") { return }
+    let target = params.owned("targetId") ?? return
+    if !browser.look({ mut state => state.targets_under(page) }).contains(target) { fail outside_tab(target) }
+}
+
+pub fn Browser.scoped_session(browser: Browser, page: Page, target: Option<server.values.Value>, may_be_gone: bool) -> str fails { server.thrown.Thrown } {
+    let wanted = wanted_target(target)? ?? return page.session.clone()
+    browser.look({ mut state => state.session_wanted(page, wanted, may_be_gone) }) ?? fail outside_tab(wanted)
+}
+
+pub fn Browser.scoped_result(browser: Browser, page: Page, method: str, result: server.values.Value) -> server.values.Value {
+    if method != "Target.getTargets" || !result.has("targetInfos") { return result.clone() }
+    let own = browser.look({ mut state => state.targets_under(page) })
+    let kept: Vec<server.values.Value> = [info.clone() for info in result.items_of("targetInfos").to_vec() if own.contains(info.said("targetId"))]
+    result.clone().with("targetInfos", server.values.list(kept))
+}
+
+priv fn State.session_wanted(state: State, page: Page, wanted: str, may_be_gone: bool) -> Option<str> {
+    if state.live_session(page, wanted) is .Some(session) { return .Some(session) }
+    if may_be_gone && state.stale.of(wanted) == .Some(page.target.id.clone()) { .Some(wanted.clone()) } else { .None }
+}
+
+priv fn State.live_session(state: State, page: Page, wanted: str) -> Option<str> {
+    let sessions = state.sessions_under(page.session)
+    if sessions.contains(wanted) { return .Some(wanted.clone()) }
+    if wanted == page.target.id { return .Some(page.session.clone()) }
+    let session = state.sessions.of(wanted)?
+    if sessions.contains(session) { .Some(session) } else { .None }
+}
+
+priv fn wanted_target(target: Option<server.values.Value>) -> Option<str> fails { server.thrown.Thrown } {
+    let given = target ?? return .None
+    if given.is_null() || given.is_missing() { return .None }
+    if given.as_text() is .Some(text) { return .Some(text.to_owned()) }
+    let named = server.text.either(given.owned("sessionId"), server.text.either(given.owned("targetId"), given.owned("frameId")))
+    .Some(named ?? fail server.thrown.Thrown.plain(BAD_TARGET.clone()))
+}
+
+priv fn names_local_files(method: str, params: server.values.Value) -> bool {
+    method == "DOM.setFileInputFiles" || (method == "Input.dispatchDragEvent" && params.record("data").items_of("files").len > 0)
+}
+
+priv fn outside_tab(wanted: str) -> server.thrown.Thrown {
+    server.thrown.Thrown.plain("\"$wanted\" isn't this tab or one of its cross-site frames, so nothing was sent. A same-site frame shares the tab's session: send to the tab and name the frame in the command, for example Page.createIsolatedWorld({ frameId }) then Runtime.evaluate({ contextId }).")
+}

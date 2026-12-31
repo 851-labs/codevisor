@@ -1,0 +1,93 @@
+namespace server.harness
+
+priv const THINKING_LEVELS: [str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"]
+
+pub fn sanitized_model(value: str) -> str {
+    let plain = plain_text(value)
+    let kept = ""
+    for letter in plain.chars() { if !is_control_letter(letter) { kept.push_char(letter) } }
+    std.text.trim(server.text.replaced(kept, "(?:\\[\\d+(?:;\\d+)*m)+$", { found => "" })).clone()
+}
+
+pub fn known_model(models: Vec<str>, value: str) -> Option<u64> {
+    if models.find_index({ model => model == value }) is .Some(at) { return .Some(at) }
+    let sanitized = sanitized_model(value)
+    if sanitized == value { return .None }
+    models.find_index { model => model == sanitized }
+}
+
+pub fn highest_thinking_level(levels: Vec<str>) -> Option<str> {
+    let best: Option<str> = .None
+    let best_rank: Option<u64> = .None
+    for level in levels {
+        let rank = rank_of(level)
+        let is_better = match best_rank {
+            .None => best is .None || rank is .Some(_),
+            .Some(known) => (rank ?? 0) >= known && rank is .Some(_),
+        }
+        let is_equally_unknown = best_rank is .None && rank is .None
+        if !is_better && !is_equally_unknown { continue }
+        best = .Some(level.clone())
+        best_rank = rank
+    }
+    best
+}
+
+pub fn offered_values(option: server.values.Value) -> Vec<str> {
+    let values: Vec<str> = []
+    for entry in option.items_of("options") {
+        if entry.text_of("value") is .Some(value) {
+            values.push(value.to_owned())
+            continue
+        }
+        for nested in entry.items_of("options") { if nested.text_of("value") is .Some(value) { values.push(value.to_owned()) } }
+    }
+    values
+}
+
+pub fn placed_value(option: server.values.Value, value: str, reconcile: (server.values.Value, str) -> Option<str>) -> Option<str> {
+    let offered = offered_values(option)
+    if offered.contains(value) { return .Some(value.clone()) }
+    let reconciled = reconcile(option, value)?
+    if offered.contains(reconciled) { .Some(reconciled) } else { .None }
+}
+
+pub fn with_running_thought_level(selections: server.values.Value, runtime_state: server.values.Value) -> server.values.Value {
+    let options = runtime_state.items_of("configOptions").to_vec()
+    let .Some(at) = options.find_index({ option => option.is_text("category", "thought_level") && offers_current(option) }) else { return selections.clone() }
+    let id = (options[at].text_of("id") ?? "").to_owned()
+    if selections.has(id) { return selections.clone() }
+    let base = if selections.is_object() { selections.clone() } else { server.values.object() }
+    base.with_text(id, (options[at].text_of("currentValue") ?? "").to_owned())
+}
+
+priv fn offers_current(option: server.values.Value) -> bool {
+    let .Some(current) = option.text_of("currentValue") else { return false }
+    offered_values(option).contains(current.to_owned())
+}
+
+pub fn named_option(id: str, name: str, category: str, current: str, move choices: Vec<server.values.Value>) -> server.values.Value {
+    server.values.object()
+        .with_text("category", category)
+        .with_text("currentValue", current)
+        .with_text("id", id)
+        .with_text("name", name)
+        .with("options", server.values.list(move choices))
+}
+
+pub fn choice(name: str, value: str) -> server.values.Value { server.values.object().with_text("name", name).with_text("value", value) }
+
+pub fn mode_choice(canonical: str, description: str, id: str, name: str) -> server.values.Value {
+    server.values.object()
+        .with_text("canonicalId", canonical)
+        .with_text("description", description)
+        .with_text("id", id)
+        .with_text("name", name)
+}
+
+priv fn rank_of(level: str) -> Option<u64> {
+    for index in 0..THINKING_LEVELS.len { if THINKING_LEVELS[index] == level { return .Some(index) } }
+    .None
+}
+
+priv fn is_control_letter(letter: std.text.Char) -> bool { letter < ' ' && letter != '\t' && letter != '\n' && letter != '\r' || letter == '\u{7f}' }

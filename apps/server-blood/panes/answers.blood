@@ -1,0 +1,64 @@
+namespace server.panes
+
+@derive(Copy, Eq, Show) pub enum Answer { Focused, Showing, Available, Unavailable, Unresponsive, Disconnected }
+
+pub struct Probe { pub id: str, pub name: str, pub answer: Answer, active_ms: f64, channel: Option<str> }
+
+pub const NO_MACS: str = "No Codevisor Mac app is connected to this server."
+
+pub fn Answer.rank(answer: Answer) -> i64 {
+    match answer {
+        .Focused => 3,
+        .Showing => 2,
+        .Available => 1,
+        _ => 0,
+    }
+}
+
+pub fn Answer.state(answer: Answer) -> str {
+    match answer {
+        .Focused => "shows this chat in its focused window",
+        .Showing => "shows this chat",
+        .Available => "can open this chat in the background",
+        .Unavailable => "can't open this chat",
+        .Unresponsive => "not responding; check that Mac for a blocking dialog",
+        .Disconnected => "disconnected",
+    }
+}
+
+pub fn Probe.host(probe: Probe) -> Option<server.tabs.Host> {
+    if probe.answer.rank() == 0 { return .None }
+    .Some(server.tabs.Host { id: probe.id.clone(), name: probe.name.clone(), is_showing: probe.answer != .Available })
+}
+
+pub fn best_host(probes: Vec<Probe>) -> Option<server.tabs.Host> { if probes.is_empty() { .None } else { probes[0].host() } }
+
+pub fn host_named(probes: Vec<Probe>, id: str) -> Option<server.tabs.Host> {
+    let at = probes.find_index({ probe => probe.id == id })?
+    probes[at].host()
+}
+
+pub fn reason_for(probes: Vec<Probe>) -> str {
+    if probes.is_empty() { return NO_MACS.clone() }
+    std.text.join([probe.reason() for probe in probes], " ")
+}
+
+fn answer_in(reply: server.values.Value) -> Answer {
+    if !reply.is_on("available") { return .Unavailable }
+    if reply.is_on("focused") { return .Focused }
+    if reply.is_on("showing") { .Showing } else { .Available }
+}
+
+fn sort_probes(mut probes: Vec<Probe>, usual: Option<str>) {
+    probes.sort_by_key({ probe => -probe.active_ms.to_i64() })
+    probes.sort_by_key({ probe => if usual == .Some(probe.id.clone()) { 0i64 } else { 1i64 } })
+    probes.sort_by_key({ probe => -probe.answer.rank() })
+}
+
+priv fn Probe.reason(probe: Probe) -> str {
+    match probe.answer {
+        .Unresponsive => "The Codevisor app on ${probe.name} did not respond. Check that Mac for a blocking dialog.",
+        .Disconnected => "The Codevisor app on ${probe.name} disconnected.",
+        _ => "The Codevisor app on ${probe.name} can't open this chat.",
+    }
+}

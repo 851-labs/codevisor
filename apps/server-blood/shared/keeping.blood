@@ -1,0 +1,54 @@
+namespace server.shared
+
+priv const OWN_GROUP: str = "local.shared-accounts"
+
+fn alias_of(app: server.app.App, id: str) -> Option<str> needs { server.app.AppHost } fails { server.vault.Refusal } { noted(app, "alias:$id")?.filled("value") }
+
+fn alias(app: server.app.App, id: str, target: str) needs { server.app.AppHost } fails { server.vault.Refusal } { note(app, "alias:$id", server.values.text(target))? }
+
+fn login_target(app: server.app.App, id: str) -> Option<str> needs { server.app.AppHost } fails { server.vault.Refusal } { noted(app, "login:$id")?.owned("value") }
+
+fn is_login_pending(app: server.app.App, id: str) -> bool needs { server.app.AppHost } fails { server.vault.Refusal } { noted(app, "pending:$id")?.is_on("value") }
+
+fn is_capturing(app: server.app.App, id: str) -> bool { app.shared.capturing.has(id) }
+
+fn await_login(app: server.app.App, profile: str, target: str) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let _ = app.shared.capturing.add(profile)
+    note(app, "login:$profile", server.values.text(target))?
+    note(app, "pending:$target", server.values.flag(true))?
+}
+
+fn complete_login(app: server.app.App, profile: str, target: str) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let _ = app.shared.capturing.drop(profile)
+    note(app, "pending:$target", server.values.flag(false))?
+}
+
+pub fn login_failed(app: server.app.App, profile: str) needs { server.app.AppHost } {
+    if !app.settings.shares_accounts || !app.shared.capturing.drop(profile) { return }
+    let target: Option<Option<str>> = try login_target(app, profile)
+    if (target ?? .None) is .Some(known) { let _: Option<()> = try note(app, "pending:$known", server.values.flag(false)) }
+}
+
+fn takeover_key(app: server.app.App, credential: str) -> Option<str> needs { server.app.AppHost } fails { server.vault.Refusal } { noted(app, "takeover:$credential")?.owned("value") }
+
+fn keep_takeover_key(app: server.app.App, credential: str, key: str) needs { server.app.AppHost } fails { server.vault.Refusal } { note(app, "takeover:$credential", server.values.text(key))? }
+
+fn forget_takeover_key(app: server.app.App, credential: str) needs { server.app.AppHost } fails { server.vault.Refusal } { note(app, "takeover:$credential", server.values.null())? }
+
+fn takeover_notice(app: server.app.App, harness: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let notice = noted(app, "notice:$harness")?.record("value")
+    if notice.owned("id") is .Some(_) && notice.number_of("at") is .Some(_) { .Some(notice) } else { .None }
+}
+
+fn keep_takeover_notice(app: server.app.App, harness: str, notice: server.values.Value) needs { server.app.AppHost } fails { server.vault.Refusal } { note(app, "notice:$harness", notice)? }
+
+fn note(app: server.app.App, key: str, value: server.values.Value, group: str = OWN_GROUP) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let known = stored(try server.syncing.entries_in(app, group))?
+    let stamp = server.settings.next_stamp(app.settings.id, known, server.text.now_ms())
+    let _ = stored(try server.syncing.save_entries(app, group, [server.settings.synced_entry(key, value, stamp)]))?
+}
+
+fn noted(app: server.app.App, key: str, group: str = OWN_GROUP) -> server.values.Value needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let known = server.syncing.entry_for(stored(try server.syncing.entries_in(app, group))?, key) ?? server.values.object()
+    if known.is_on("deleted") { server.values.object() } else { known }
+}

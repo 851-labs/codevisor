@@ -1,0 +1,136 @@
+namespace server.foreign
+
+struct Finding { harness: str, name: str, is_global: bool, identity: str, is_managed: bool, entry: Entry, row: server.values.Value }
+
+struct Scan { findings: Vec<Finding>, shown: server.values.Value }
+
+priv struct Place { harness: server.values.Value, spec: server.values.Value, path: str, is_global: bool }
+
+priv const HIDDEN_IN_CODEX: [str; 3] = ["computer-use", "node_repl", "cua_repl"]
+
+pub fn scan(app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } { scanned(app)?.shown }
+
+fn scanned(app: server.app.App) -> Scan needs { server.app.AppHost } fails { server.db.Failure } {
+    let managed = managed_identities(app)?
+    let folders = project_folders(app)?
+    let findings: Vec<Finding> = []
+    let rows: Vec<server.values.Value> = []
+    for id in server.catalog.HARNESS_IDS {
+        let .Some(harness) = server.catalog.find(id) else { continue }
+        let .Some(spec) = server.oauth.owned_object(harness, "nativeMcp") else { continue }
+        let place = Place { harness, spec, path: config_path(app, spec), is_global: true }
+        let read = try place.findings(managed)
+        let found = if read is .Ok(known) { known.clone() } else { [] }
+        found.append_cloned(place.in_projects(folders, managed))
+        rows.push(place.shown(server.files.exists(place.path) || read is .Err(_), if read is .Err(refused) { .Some(refused.message.clone()) } else { .None }, found))
+        findings.append_cloned(found)
+    }
+    let shown = server.values.object().with("candidates", server.values.list(candidates(findings))).with("harnesses", server.values.list(rows))
+    Scan { findings, shown }
+}
+
+priv fn Place.findings(place: Place, managed: std.Set<str>) -> Vec<Finding> needs { std.sys.Fs } fails { Refused } {
+    let .Some(content) = readable(try server.files.text_unless_missing(place.path))? else { return [] }
+    let .Some(servers) = servers_in(parsed(content, format_of(place.spec))?, place.spec.said("key")) else { return [] }
+    let found: Vec<Finding> = []
+    for name in servers.names().to_vec() {
+        if place.harness.is_text("id", "codex") && HIDDEN_IN_CODEX.to_vec().contains(name) { continue }
+        let .Some(raw) = servers.part(name) else { continue }
+        if entry_of(place.harness.said("id"), raw) is .Some(entry) { found.push(place.finding(name, entry, managed)) }
+    }
+    found
+}
+
+priv fn Place.in_projects(place: Place, folders: Vec<str>, managed: std.Set<str>) -> Vec<Finding> needs { std.sys.Fs } {
+    let .Some(file) = place.spec.filled("projectFile") else { return [] }
+    let found: Vec<Finding> = []
+    for folder in folders {
+        let there = Place { harness: place.harness.clone(), spec: place.spec.clone(), path: server.files.join(folder, file), is_global: false }
+        if (try there.findings(managed)) is .Ok(known) { found.append_cloned(known) }
+    }
+    found
+}
+
+priv fn Place.finding(place: Place, name: str, entry: Entry, managed: std.Set<str>) -> Finding {
+    let identity = identity_of(entry.raw)
+    let is_writable = place.is_global && place.spec.is_on("writable")
+    let is_managed = identity != "" && managed.contains(identity)
+    let row = server.values.object()
+        .with_flag("alreadyManaged", is_managed)
+        .with("args", server.values.texts(entry.args))
+        .with_some_text("command", entry.command)
+        .with_text("configPath", place.path)
+        .with_some_flag("enabled", entry.enabled)
+        .with("envNames", server.values.texts(entry.env.names().to_vec()))
+        .with_text("harnessId", place.harness.said("id"))
+        .with_text("harnessName", place.harness.said("name"))
+        .with("headerNames", server.values.texts(entry.headers.names().to_vec()))
+        .with_text("identity", identity)
+        .with_text("scope", if place.is_global { "global" } else { "project" })
+        .with_text("serverName", name)
+        .with_flag("supportsDisable", is_writable && place.spec.object_of("disableField") is .Some(_))
+        .with_flag("supportsRemove", is_writable)
+        .with_text("transport", entry.transport())
+        .with_some_text("url", entry.url)
+    Finding { harness: place.harness.said("id"), name: name.clone(), is_global: place.is_global, identity, is_managed, entry: entry.clone(), row }
+}
+
+priv fn Place.shown(place: Place, exists: bool, problem: Option<str>, found: Vec<Finding>) -> server.values.Value {
+    server.values.object()
+        .with_text("configPath", place.path)
+        .with_some_text("error", problem.clone())
+        .with_flag("exists", exists)
+        .with_text("harnessId", place.harness.said("id"))
+        .with_text("harnessName", place.harness.said("name"))
+        .with_text("harnessSymbol", place.harness.said("symbolName"))
+        .with("servers", server.values.list([known.row.clone() for known in found]))
+}
+
+priv fn candidates(findings: Vec<Finding>) -> Vec<server.values.Value> {
+    let known: Vec<server.values.Value> = []
+    for finding in findings {
+        if finding.identity == "" { continue }
+        if known.find_index({ one => one.is_text("identity", finding.identity) }) is .Some(at) {
+            let places = known[at].texts_of("foundIn")
+            if !places.contains(finding.harness) {
+                places.push(finding.harness.clone())
+                known[at].put("foundIn", server.values.texts(places))
+            }
+            continue
+        }
+        known.push(candidate_of(finding))
+    }
+    server.text.sort_by_name(mut known, .Full, { one => one.said("name") })
+    known
+}
+
+priv fn candidate_of(finding: Finding) -> server.values.Value {
+    let entry = finding.entry.clone()
+    server.values.object()
+        .with_flag("alreadyManaged", finding.is_managed)
+        .with("args", server.values.texts(entry.args))
+        .with_some_text("command", entry.command)
+        .with("foundIn", server.values.texts([finding.harness.clone()]))
+        .with_text("identity", finding.identity)
+        .with_text("name", finding.name)
+        .with_text("transport", entry.transport())
+        .with_some_text("url", entry.url)
+}
+
+priv fn managed_identities(app: server.app.App) -> std.Set<str> needs { server.app.AppHost } fails { server.db.Failure } {
+    let known = std.Set.new<str>()
+    for entry in app.with_store({ mut store => server.mcp.servers(mut store.db)? })? {
+        let identity = identity_of(entry)
+        if identity != "" { known.insert(identity) }
+    }
+    known
+}
+
+priv fn project_folders(app: server.app.App) -> Vec<str> needs { server.app.AppHost } fails { server.db.Failure } {
+    let folders: Vec<str> = []
+    for project in app.with_store({ mut store => server.workspaces.projects(mut store.db)? })? {
+        for location in project.items_of("locations").to_vec() { if !folders.contains(location.said("folderPath")) { folders.push(location.said("folderPath")) } }
+    }
+    folders.sort()
+    folders
+}

@@ -1,0 +1,165 @@
+namespace server.command
+
+pub struct Login { pub address: str = "", pub name: str, pub invite: str = "" }
+
+struct Grant { address: str, device_code: str, page: str, user_code: str, every: f64, lasts: f64 }
+
+enum Poll { Granted { token: str }, Waiting, TooFast, Denied, Expired }
+
+priv const CLOUD_ADDRESS: str = "https://cloud.codevisor.dev"
+priv const CLIENT: str = "codevisor-machine"
+priv const GRANT: str = "urn:ietf:params:oauth:grant-type:device_code"
+priv const SERVICE: str = "codevisor-cloud"
+priv const USUAL_INTERVAL: f64 = 5.0
+priv const USUAL_LIFETIME: f64 = 1800.0
+priv const SLOWDOWN: f64 = 5.0
+priv const NS_IN_SECOND: f64 = 1000000000.0
+priv const EXPIRED_TEXT: str = "The code expired before it was approved. Run `codevisor auth login` again."
+
+pub fn log_in(desk: Desk, given: Option<u64>, login: Login) -> u8 needs { server.app.AppHost } {
+    let port = port_of(desk, given)
+    match try joined(desk, port, login) {
+        .Ok(code) => code,
+        .Err(trouble) => refuse("Cloud login failed: ${trouble.message}"),
+    }
+}
+
+priv fn joined(desk: Desk, port: u64, login: Login) -> u8 needs { server.app.AppHost } fails { Trouble } {
+    let known = registration_of_started(desk, port)?
+    if known.device is .Some(device) {
+        await_connection(port, device)?
+        say("This machine is already connected to ${known.address}.")
+        say("Run `codevisor auth logout` first to connect it to a different account.")
+        return OK
+    }
+    if is_git_missing(port) {
+        explain_missing_git(port)
+        return FAILED
+    }
+    if login.invite != "" { return joined_by_invite(port, login)? }
+
+    let address = address_of(desk, login)
+    let instance = discovered(address)?
+    say("Logging this machine in to $instance ($address)")
+    let grant = granted(address)?
+    show(grant)
+    let token = approved(grant)? ?? return FAILED
+    let answer = connect(port, server.values.object().with_text("serverUrl", address).with_text("sessionToken", token).with_text("machineName", login.name))
+    let device = device_in(answer) ?? fail Trouble { message: said_in(answer) ?? "The server could not save the Cloud registration" }
+    await_connection(port, device)?
+    say("")
+    say("✓ Connected as ${login.name}.")
+    say("This machine is online in your Codevisor apps.")
+    OK
+}
+
+priv fn joined_by_invite(port: u64, login: Login) -> u8 needs { server.app.AppHost } fails { Trouble } {
+    let .Some(invite) = server.cloud.invite_in(login.invite) else { return refuse("That isn't a Codevisor machine invite. Create one with: codevisor machines invite") }
+    say("Joining the account on ${invite.address} with a machine invite…")
+    let answer = connect(port, server.values.object().with_text("inviteCode", login.invite).with_text("machineName", login.name))
+    let .Some(device) = device_in(answer) else {
+        complain("Couldn't join with the invite: ${said_in(answer) ?? "the server did not answer"}")
+        return refuse("Invites work once and expire after 10 minutes; create a new one and retry.")
+    }
+    await_connection(port, device)?
+    say("✓ Connected as ${login.name}.")
+    say("This machine is online in your Codevisor apps.")
+    OK
+}
+
+priv fn device_in(answer: Option<Answer>) -> Option<str> {
+    let body = heard_as(answer, 200)?
+    body.owned("deviceId")
+}
+
+priv fn said_in(answer: Option<Answer>) -> Option<str> {
+    let heard = answer?
+    heard.body.owned("error")
+}
+
+priv fn address_of(desk: Desk, login: Login) -> str {
+    let address = if login.address != "" { login.address.clone() } else { desk.env.get("CODEVISOR_CLOUD_URL") ?? CLOUD_ADDRESS.clone() }
+    server.cloud.without_slashes(address)
+}
+
+priv fn show(grant: Grant) needs { std.sys.Stdio } {
+    say("\nScan to log in with the Codevisor app on your phone:\n")
+    if server.qr.code_of(grant.page) is .Some(code) { for line in code.lines() { say("  $line") } }
+    say("\nOr log in from a browser:\n  ${grant.page}\n  Code: ${grant.user_code}\n\nWaiting for you to log in…")
+}
+
+priv fn approved(grant: Grant) -> Option<str> needs { server.app.AppHost } fails { Trouble } {
+    let every = grant.every
+    let waited = 0.0
+    while waited <= grant.lasts {
+        pause((every * NS_IN_SECOND).to_u64())
+        waited += every
+        match polled(grant)? {
+            .Granted { token } => return .Some(token),
+            .Waiting => {},
+            .TooFast => every += SLOWDOWN,
+            .Denied => return given_up("The request was denied."),
+            .Expired => return given_up(EXPIRED_TEXT),
+        }
+    }
+    given_up(EXPIRED_TEXT)
+}
+
+priv fn given_up(line: str) -> Option<str> needs { std.sys.Stdio } {
+    complain(line)
+    .None
+}
+
+priv fn discovered(address: str) -> str needs { server.https.Https } fails { Trouble } {
+    let answer = sent(address, "/.well-known/codevisor", .None)?
+    if answer.status >= 300 { fail refusal_of("instance discovery failed", answer) }
+    if !answer.body.is_text("service", SERVICE) { fail refusal_of("not a codevisor cloud instance", answer) }
+    answer.body.owned("instance") ?? fail refusal_of("not a codevisor cloud instance", answer)
+}
+
+priv fn granted(address: str) -> Grant needs { server.https.Https } fails { Trouble } {
+    let answer = sent(address, "/api/auth/device/code", .Some(server.values.object().with_text("client_id", CLIENT)))?
+    if answer.status >= 300 { fail refusal_of("device code request failed", answer) }
+    let device_code = answer.body.owned("device_code") ?? fail refusal_of("malformed device code response", answer)
+    let user_code = answer.body.owned("user_code") ?? fail refusal_of("malformed device code response", answer)
+    let page = answer.body.owned("verification_uri") ?? fail refusal_of("malformed device code response", answer)
+    let whole = answer.body.owned("verification_uri_complete") ?? page
+    let every = answer.body.number_of("interval") ?? USUAL_INTERVAL
+    let lasts = answer.body.number_of("expires_in") ?? USUAL_LIFETIME
+    Grant { address: address.clone(), device_code, page: approval_page(address, whole, user_code), user_code, every, lasts }
+}
+
+priv fn approval_page(address: str, page: str, code: str) -> str {
+    let resolved: Option<std.url.Url> = try std.url.resolve("$address/", page)
+    let whole = if resolved is .Some(url) { url.href() } else { page.clone() }
+    if whole.contains("user_code=") { whole } else { server.oauth.with_query(whole, "user_code", code) }
+}
+
+priv fn polled(grant: Grant) -> Poll needs { server.https.Https } fails { Trouble } {
+    let request = server.values.object().with_text("grant_type", GRANT).with_text("device_code", grant.device_code).with_text("client_id", CLIENT)
+    let answer = sent(grant.address, "/api/auth/device/token", .Some(request))?
+    if answer.status < 300 { return .Granted { token: answer.body.owned("access_token") ?? fail refusal_of("malformed device token response", answer) } }
+    let error = answer.body.owned("error") ?? "device token poll failed"
+    match error {
+        "authorization_pending" => .Waiting,
+        "slow_down" => .TooFast,
+        "access_denied" => .Denied,
+        "expired_token" => .Expired,
+        _ => fail refusal_of(error, answer),
+    }
+}
+
+priv fn refusal_of(message: str, answer: Answer) -> Trouble { Trouble { message: "$message (status ${answer.status})" } }
+
+priv fn sent(address: str, path: str, body: Option<server.values.Value>) -> Answer needs { server.https.Https } fails { Trouble } {
+    let request = server.https.Request { url: "$address$path", headers: [], timeout_ms: SLOW_MS, is_local: server.cloud.is_plain(address) }
+    if body is .Some(value) {
+        request.method = "POST"
+        request.headers.push(server.https.Header { name: "content-type", value: "application/json" })
+        request.body = value.to_json()
+    }
+    match try request.send() {
+        .Ok(answer) => Answer { status: answer.status, body: server.values.parse_json(answer.body) ?? server.values.object() },
+        .Err(thrown) => fail Trouble { message: thrown.message.clone() },
+    }
+}

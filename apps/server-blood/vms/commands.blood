@@ -1,0 +1,16 @@
+namespace server.vms
+
+struct Command { program: str, args: Vec<str>, input: Vec<u8> = [], timeout_ms: u64 = 0, env: Option<server.environment.Environment> = .None }
+
+fn Command.run(command: Command, app: server.app.App, tell: (server.vms.Told) -> ()) -> server.processes.Answered needs { server.app.AppHost } {
+    let launch = server.processes.Launch { program: command.program.clone(), args: command.args.clone(), env: command.env.clone(), timeout_ns: command.timeout_ms * NS_PER_MS }
+    launch.converse(command.input, { voice, bytes => tell(.Output { voice, bytes: bytes.to_vec() }) }, { => app.is_closing() })
+}
+
+fn say(tell: (server.vms.Told) -> (), line: str) { tell(.Line { line: line.clone() }) }
+
+fn begin_stage(tell: (server.vms.Told) -> (), stage: str) { tell(.Stage { stage: stage.clone() }) }
+
+fn wait_ms(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }
+
+fn is_good(answered: server.processes.Answered) -> bool { answered.exit_code == 0 }

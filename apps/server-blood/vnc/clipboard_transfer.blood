@@ -1,0 +1,191 @@
+namespace server.vnc
+
+enum Deed {
+    Say { message: server.values.Value },
+    Read { id: str },
+    Write { id: str, items: Vec<Vec<Copied>> },
+    Finish { error: Option<str> },
+}
+
+@derive(Copy, Eq) priv enum Stage { Idle, Sending, Receiving, Waiting }
+
+struct Transfer {
+    priv stage: Stage,
+    priv id: str,
+    priv data: Vec<u8>,
+    priv count: u64,
+    priv sent: u64,
+    priv acknowledged: u64,
+    priv awaits_end: bool,
+    priv deadline: u64,
+    priv deeds: Vec<Deed>,
+}
+
+const CHUNK_BYTES: u64 = 49152
+const WINDOW: u64 = 8
+
+priv const PATIENCE_NS: u64 = 10000000000
+priv const LONGEST_ERROR: u64 = 256
+priv const TOO_LARGE: str = "The clipboard must be 32 MB or smaller."
+
+fn Transfer.new() -> Transfer { Transfer { stage: .Idle, id: "", data: [], count: 0, sent: 0, acknowledged: 0, awaits_end: false, deadline: 0, deeds: [] } }
+
+fn Transfer.is_busy(transfer: Transfer) -> bool { transfer.stage != .Idle }
+
+fn Transfer.is_sending(transfer: Transfer) -> bool { transfer.stage == .Sending }
+
+fn Transfer.due(transfer: Transfer) -> Option<u64> { if transfer.is_busy() { .Some(transfer.deadline) } else { .None } }
+
+fn Transfer.deeds(mut transfer: Transfer) -> Vec<Deed> { std.mem.replace(mut transfer.deeds, []) }
+
+fn Transfer.offer(mut transfer: Transfer, items: Vec<Vec<Copied>>, now: u64) needs { std.sys.Random } {
+    if !transfer.is_busy() { transfer.start(items, std.text.upper(server.harness.new_id()), now) }
+}
+
+fn Transfer.tick(mut transfer: Transfer, now: u64) {
+    if transfer.is_busy() && now >= transfer.deadline { transfer.cancel(.Some("Clipboard transfer timed out. Try again.")) }
+}
+
+fn Transfer.cancel(mut transfer: Transfer, reason: Option<str>) {
+    if !transfer.is_busy() { return }
+    let id = transfer.id.clone()
+    transfer.finish(reason)
+    transfer.say("cancel", about(id))
+}
+
+fn Transfer.receive(mut transfer: Transfer, notice: Notice, may_receive: bool, now: u64) {
+    transfer.tick(now)
+    match notice {
+        .Read { id } => transfer.take_read(id, now),
+        .Begin { id, bytes, is_rich } => transfer.take_begin(id, bytes, is_rich && may_receive, now),
+        .Chunk { id, index, data } => if transfer.is_at(.Receiving, id) { transfer.take_chunk(index, data, now) },
+        .Ack { id, next } => if transfer.is_at(.Sending, id) && !transfer.awaits_end { transfer.take_ack(next, now) },
+        .End { id } => if transfer.is_at(.Receiving, id) { transfer.take_end(may_receive) },
+        .Result { id, error } => if transfer.is_at(.Sending, id) { transfer.take_result(error) },
+        .Cancel { id } => if transfer.is_busy() && transfer.id == id { transfer.finish(.Some("Clipboard transfer was cancelled.")) },
+    }
+}
+
+fn Transfer.was_read(mut transfer: Transfer, id: str, items: Vec<Vec<Copied>>, error: Option<str>, now: u64) {
+    if !transfer.is_at(.Waiting, id) { return }
+    transfer.stage = .Idle
+    if error is .Some(message) { return transfer.reject(id, message) }
+    transfer.start(items, id, now)
+}
+
+fn Transfer.was_written(mut transfer: Transfer, id: str, error: Option<str>) {
+    if !transfer.is_at(.Waiting, id) { return }
+    if error is .Some(message) { return transfer.reject_current(message) }
+    transfer.say("result", about(id))
+    transfer.finish(.None)
+}
+
+priv fn Transfer.is_at(transfer: Transfer, stage: Stage, id: str) -> bool { transfer.stage == stage && transfer.id == id }
+
+priv fn Transfer.take_read(mut transfer: Transfer, id: str, now: u64) {
+    if transfer.is_busy() { return transfer.reject(id, "Clipboard is unavailable or busy.") }
+    transfer.wait_for(id)
+    transfer.deadline = now + PATIENCE_NS
+    transfer.deeds.push(.Read(id.clone()))
+}
+
+priv fn Transfer.take_begin(mut transfer: Transfer, id: str, bytes: u64, is_welcome: bool, now: u64) {
+    if transfer.is_busy() || !is_welcome || bytes > MOST_COPIED_BYTES { return transfer.reject(id, "Clipboard transfer was not requested or is too large.") }
+    transfer.stage = .Receiving
+    transfer.id = id.clone()
+    transfer.data.clear()
+    transfer.count = bytes
+    transfer.acknowledged = 0
+    transfer.acknowledge(now)
+}
+
+priv fn Transfer.take_chunk(mut transfer: Transfer, index: u64, data: str, now: u64) {
+    let bytes = std.enc.base64_decode_vec_with(std.bytes.of_str(data), .Standard, .Lenient) ?? []
+    let is_expected = index == transfer.acknowledged && !bytes.is_empty() && bytes.len() <= CHUNK_BYTES
+    if !is_expected || transfer.data.len() + bytes.len() > transfer.count { return transfer.reject_current("Invalid clipboard chunk.") }
+    transfer.data.append_copy(bytes)
+    transfer.acknowledged += 1
+    transfer.acknowledge(now)
+}
+
+priv fn Transfer.acknowledge(mut transfer: Transfer, now: u64) {
+    transfer.deadline = now + PATIENCE_NS
+    transfer.say("ack", about(transfer.id).with_number("nextIndex", transfer.acknowledged))
+}
+
+priv fn Transfer.take_ack(mut transfer: Transfer, next: u64, now: u64) {
+    if next != transfer.acknowledged || next > transfer.sent { return transfer.cancel(.Some("Invalid clipboard acknowledgment.")) }
+    transfer.acknowledged += 1
+    transfer.deadline = now + PATIENCE_NS
+    if next == transfer.count {
+        transfer.awaits_end = true
+        return transfer.say("end", about(transfer.id))
+    }
+    while transfer.sent < transfer.count && transfer.sent - next < WINDOW { transfer.send_chunk() }
+}
+
+priv fn Transfer.send_chunk(mut transfer: Transfer) {
+    let from = transfer.sent * CHUNK_BYTES
+    let until = std.num.min(from + CHUNK_BYTES, transfer.data.len())
+    let data = std.enc.base64_str(transfer.data[from..until], .Standard)
+    transfer.say("chunk", about(transfer.id).with_number("index", transfer.sent).with_text("data", data))
+    transfer.sent += 1
+}
+
+priv fn Transfer.take_end(mut transfer: Transfer, may_receive: bool) {
+    if !may_receive { return transfer.reject_current("Clipboard transfer is no longer authorized.") }
+    let items: Option<Vec<Vec<Copied>>> = if transfer.data.len() == transfer.count { unarchived(transfer.data) } else { .None }
+    let .Some(found) = items else { return transfer.reject_current("Clipboard data was incomplete or not valid.") }
+    let id = transfer.id.clone()
+    transfer.wait_for(id)
+    transfer.deeds.push(.Write { id, items: found.clone() })
+}
+
+priv fn Transfer.take_result(mut transfer: Transfer, error: Option<str>) {
+    if error is .None && !transfer.awaits_end { return transfer.cancel(.Some("Invalid clipboard completion.")) }
+    transfer.finish(error)
+}
+
+priv fn Transfer.start(mut transfer: Transfer, items: Vec<Vec<Copied>>, id: str, now: u64) {
+    let data = archived(items)
+    if data.len() > MOST_COPIED_BYTES {
+        transfer.reject(id, TOO_LARGE)
+        transfer.deeds.push(.Finish(.Some(TOO_LARGE.clone())))
+        return
+    }
+    let bytes = data.len()
+    transfer.stage = .Sending
+    transfer.id = id.clone()
+    transfer.data = data
+    transfer.count = (bytes + CHUNK_BYTES - 1) / CHUNK_BYTES
+    transfer.sent = 0
+    transfer.acknowledged = 0
+    transfer.awaits_end = false
+    transfer.deadline = now + PATIENCE_NS
+    transfer.say("begin", about(id).with_number("bytes", bytes).with_flag("richContent", true))
+}
+
+priv fn Transfer.wait_for(mut transfer: Transfer, id: str) {
+    transfer.stage = .Waiting
+    transfer.id = id.clone()
+    transfer.data = []
+}
+
+priv fn Transfer.say(mut transfer: Transfer, name: str, fields: server.values.Value) { transfer.deeds.push(.Say(saying(name, fields))) }
+
+priv fn Transfer.reject(mut transfer: Transfer, id: str, error: str) {
+    transfer.say("result", about(id).with_text("error", "${server.text.first_units(error, LONGEST_ERROR)}"))
+}
+
+priv fn Transfer.reject_current(mut transfer: Transfer, error: str) {
+    let id = transfer.id.clone()
+    transfer.finish(.Some(error.clone()))
+    transfer.reject(id, error)
+}
+
+priv fn Transfer.finish(mut transfer: Transfer, error: Option<str>) {
+    transfer.stage = .Idle
+    transfer.id = ""
+    transfer.data = []
+    transfer.deeds.push(.Finish(error.clone()))
+}

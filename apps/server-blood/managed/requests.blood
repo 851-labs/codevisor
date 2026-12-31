@@ -1,0 +1,84 @@
+namespace server.managed
+
+pub const CHAT_KEY_HEADER: str = "x-chat-key"
+priv const SESSION_MS: u64 = 30000
+priv const PLUGIN_MS: u64 = 110000
+const MACHINE_MS: u64 = 65000
+priv const NO_SESSION: str = "Cloud couldn't open this session"
+
+pub struct Call {
+    pub method: str = "GET",
+    pub path: str,
+    pub body: Option<server.values.Value> = .None,
+    pub chat_key: Option<str> = .None,
+    pub timeout_ms: u64 = 30000,
+}
+
+pub struct Heard { pub status: u64, pub body: server.values.Value }
+
+pub fn Heard.is_good(heard: Heard) -> bool { heard.status >= 200 && heard.status < 300 }
+
+pub fn session_path(chat: str, action: str) -> str { "/api/machine/sessions/$chat/$action" }
+
+pub fn sandbox_path(app: server.app.App, rest: str) -> str { "/api/machine/sandboxes/${server.text.uri_component(assignment_of(app).project.sandbox)}/$rest" }
+
+pub fn read_session(app: server.app.App, chat: str, action: str, query: str = "") -> server.values.Value needs { server.app.AppHost } fails { Trouble } { ask_session(app, chat, action, query, .None, { => false })? }
+
+pub fn change_session(app: server.app.App, chat: str, action: str, body: server.values.Value, query: str = "") -> server.values.Value needs { server.app.AppHost } fails { Trouble } { ask_session(app, chat, action, query, .Some(body.clone()), { => false })? }
+
+pub fn ask_session(app: server.app.App, chat: str, action: str, query: str, body: Option<server.values.Value>, is_stopped: () -> bool) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    let path = session_path(chat, action)
+    let key = chat_key(app, chat)?
+    let call = Call {
+        method: if body is .None { "GET" } else { "POST" },
+        path: "$path$query",
+        body: body.clone(),
+        chat_key: .Some(key.clone()),
+        timeout_ms: if action == "plugins" { PLUGIN_MS } else { SESSION_MS },
+    }
+    let heard = reach_unless(app, call, is_stopped)?
+    if !heard.is_good() { fail trouble(heard.status.to_u16(), heard.body.owned("error") ?? NO_SESSION) }
+    let sealed = heard.body.filled("sealed") ?? fail trouble(502, "Missing session response from Cloud")
+    open(key, "$chat/session/$path", sealed)?
+}
+
+pub fn ask_cloud(app: server.app.App, method: str, path: str, body: Option<server.values.Value>, is_stopped: () -> bool) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    if !path.starts_with("/api/") { fail trouble(400, "Invalid Cloud request") }
+    let heard = reach_unless(app, Call { method: method.clone(), path: path.clone(), body: body.clone(), timeout_ms: MACHINE_MS }, is_stopped)?
+    if heard.is_good() { return heard.body }
+    let details = if heard.body.object_of("details") is .Some(_) { Option<server.values.Value>.Some(heard.body.record("details")) } else { Option<server.values.Value>.None }
+    fail Trouble { status: heard.status.to_u16(), message: heard.body.owned("error") ?? "Cloud request failed", code: heard.body.owned("code"), details }
+}
+
+pub fn reach(app: server.app.App, call: Call) -> Heard needs { server.app.AppHost } fails { Trouble } { reach_unless(app, call, { => false })? }
+
+pub fn reach_unless(app: server.app.App, call: Call, is_stopped: () -> bool) -> Heard needs { server.app.AppHost } fails { Trouble } {
+    let request = cloud_request(app, call.method, call.path, call.timeout_ms)
+    if call.chat_key is .Some(key) { request.headers.push(server.https.Header { name: CHAT_KEY_HEADER.clone(), value: key.clone() }) }
+    if call.body is .Some(body) {
+        request.headers.push(server.https.Header { name: "content-type", value: "application/json" })
+        request.body = body.to_json()
+    }
+    let answer = answer_unless(request, { => is_stopped() || app.is_closing() })?
+    Heard { status: answer.status, body: server.values.parse_json(answer.body) ?? server.values.missing() }
+}
+
+pub fn cloud_request(app: server.app.App, method: str, path: str, timeout_ms: u64) -> server.https.Request needs { std.sys.Fs } {
+    let assignment = assignment_of(app)
+    let headers: Vec<server.https.Header> = [server.https.Header { name: "x-api-key", value: assignment.api_key.clone() }]
+    server.https.Request {
+        url: server.cloud.api_url(app.settings.data, assignment.address, path),
+        method: method.clone(),
+        headers,
+        timeout_ms,
+        is_local: server.cloud.is_plain(assignment.address),
+        stays_put: true,
+    }
+}
+
+pub fn answer_unless(request: server.https.Request, is_stopped: () -> bool) -> server.https.Answer needs { server.https.Https, std.sys.Clock } fails { Trouble } {
+    match try request.send_unless({ => is_stopped() }) {
+        .Ok(heard) => heard.answer.clone(),
+        .Err(thrown) => fail unreachable(thrown.message),
+    }
+}

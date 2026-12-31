@@ -1,0 +1,43 @@
+namespace server.mascots
+
+priv struct Run { first: u64, step: u64, length: u64 }
+
+priv const REACH: f64 = 3.0
+priv const CHANNELS: u64 = 4
+
+fn blur(mut canvas: svg.Canvas, spread: f64) {
+    let weights = bell(spread)
+    for row in 0..canvas.height { smooth(mut canvas.pixels, Run { first: row * canvas.width * CHANNELS, step: CHANNELS, length: canvas.width }, weights) }
+    for column in 0..canvas.width { smooth(mut canvas.pixels, Run { first: column * CHANNELS, step: canvas.width * CHANNELS, length: canvas.height }, weights) }
+}
+
+priv fn bell(spread: f64) -> Vec<f64> {
+    let reach = (spread * REACH).ceil().to_u64()
+    let weights: Vec<f64> = [std.f64.exp(-(at.to_f64() * at.to_f64()) / (2.0 * spread * spread)) for at in 0..reach + 1]
+    let total = 0.0 - weights[0]
+    for weight in weights { total += 2.0 * weight }
+    [weight / total for weight in weights]
+}
+
+priv fn smooth(mut pixels: Vec<u8>, run: Run, weights: Vec<f64>) {
+    let before: Vec<u8> = []
+    let is_blank = true
+    for at in 0..run.length {
+        let from = run.first + at * run.step
+        if pixels[from + CHANNELS - 1] != 0 { is_blank = false }
+        for channel in 0..CHANNELS { before.push(pixels[from + channel]) }
+    }
+    if is_blank { return }
+    for at in 0..run.length {
+        for channel in 0..CHANNELS { pixels[run.first + at * run.step + channel] = mixed(before, at, channel, run.length, weights) }
+    }
+}
+
+priv fn mixed(before: Vec<u8>, at: u64, channel: u64, length: u64, weights: Vec<f64>) -> u8 {
+    let sum = before[at * CHANNELS + channel].to_f64() * weights[0]
+    for away in 1..weights.len() {
+        if at >= away { sum += before[(at - away) * CHANNELS + channel].to_f64() * weights[away] }
+        if at + away < length { sum += before[(at + away) * CHANNELS + channel].to_f64() * weights[away] }
+    }
+    std.f64.min(sum + 0.5, 255.0).to_u8()
+}

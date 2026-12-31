@@ -1,0 +1,27 @@
+namespace server.screens
+
+pub const SOCKET_PATH: str = "/v1/live-preview/socket"
+
+priv const LOOK_MS: u64 = 60000
+
+pub fn show(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    let chat = request.asked("sessionId") ?? return .Taken
+    let conversation = connection.accept_socket(request)?
+    let outbox = conversation.outbox.share()
+    let viewer = app.screens.join(server.db.canonical_id(chat), outbox)
+    start_projecting(app, server.db.canonical_id(chat))
+    conversation.hold(mut connection, LOOK_MS, { moment, mut connection => if moment is .Heard { message: .Text { text } } { follow_word(app, viewer, text) } })
+    app.screens.leave(viewer, server.db.canonical_id(chat))
+    server.http.Outbox.release(move outbox)
+    server.http.Conversation.close(move conversation)
+    .Taken
+}
+
+priv fn follow_word(app: server.app.App, viewer: str, text: str) {
+    let message = server.values.parse_json_text(text) ?? return
+    match message.said("type") {
+        "watch" => app.screens.watch(viewer, .Some(message.number_of("dimension") ?? 0.0)),
+        "unwatch" => app.screens.watch(viewer, .None),
+        _ => {},
+    }
+}

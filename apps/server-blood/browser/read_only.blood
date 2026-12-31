@@ -1,0 +1,9 @@
+namespace server.browser
+
+priv const UNCHECKED: str = "The function couldn't be checked"
+
+fn check_read_only(app: server.app.App, source: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let program = std.sys.Process.self_path() ?? fail plain(UNCHECKED)
+    let problem = server.sandbox.read_only_problem(app.trees, app.crew, program, source) catch { _ => fail plain(UNCHECKED) }
+    if problem is .Some(said) { fail plain(said) }
+}

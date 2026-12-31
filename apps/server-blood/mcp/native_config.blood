@@ -1,0 +1,44 @@
+namespace server.mcp
+
+priv const BACKUP: str = "select * from native_config_backups where file_path = ?"
+priv const SAVE_BACKUP: str = """
+    insert into native_config_backups (file_path, backup_path, created_at)
+      values (?, ?, ?) on conflict(file_path) do nothing
+    """
+priv const SAVE_REMOVAL: str = """
+    insert into native_mcp_removals
+      (id, harness_id, config_path, server_name, fragment, removed_at)
+      values (?, ?, ?, ?, ?, ?)
+    """
+priv const REMOVAL: str = "select * from native_mcp_removals where id = ?"
+priv const REMOVALS: str = "select * from native_mcp_removals where restored_at is null order by removed_at desc"
+priv const MARK_RESTORED: str = "update native_mcp_removals set restored_at = ? where id = ?"
+priv const REMOVAL_COLUMNS: str = "id harness_id config_path server_name fragment removed_at"
+
+pub fn config_backup(mut db: server.db.Database, path: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.row(BACKUP, [sql.text(path)])? else { return .None }
+    .Some(server.db.shown(row, "file_path backup_path created_at"))
+}
+
+pub fn save_config_backup(mut db: server.db.Database, record: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(SAVE_BACKUP, [sql.text(record.said("filePath")), sql.text(record.said("backupPath")), sql.text(record.said("createdAt"))])?
+}
+
+pub fn save_removal(mut db: server.db.Database, request: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let id = server.db.new_id()
+    let values = [
+        sql.text(id),
+        sql.text(request.said("harnessId")),
+        sql.text(request.said("configPath")),
+        sql.text(request.said("serverName")),
+        sql.text(request.said("fragment")),
+        sql.text(server.db.now()),
+    ]
+    let _ = db.run(SAVE_REMOVAL, values)?
+    let .Some(row) = db.row(REMOVAL, [sql.text(id)])? else { fail server.db.failed_with("Expected a database row") }
+    server.db.shown(row, REMOVAL_COLUMNS)
+}
+
+pub fn removals(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } { [server.db.shown(row, REMOVAL_COLUMNS) for row in db.rows(REMOVALS, [])?] }
+
+pub fn mark_restored(mut db: server.db.Database, id: str) needs { server.db.Host } fails { server.db.Failure } { let _ = db.run(MARK_RESTORED, [sql.text(server.db.now()), sql.text(id)])? }

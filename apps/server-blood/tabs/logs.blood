@@ -1,0 +1,83 @@
+namespace server.tabs
+
+struct Logged { session: str, sequence: u64, method: str, entry: server.values.Value }
+
+priv const MOST_PER_SESSION: u64 = 1000
+priv const USUAL_LIMIT: f64 = 100.0
+priv const RECORDED: [str; 3] = ["Runtime.consoleAPICalled", "Runtime.exceptionThrown", "Log.entryAdded"]
+
+fn State.observe_logs(mut state: State, event: server.cdp.Event, session: str) needs { std.sys.Clock } {
+    if RECORDED.to_vec().contains(event.method) { state.log(session, event.method, event.params) }
+    if event.method == "Codevisor.permissionRequested" { state.log(session, "Log.entryAdded", refused_permission(event.params)) }
+}
+
+pub fn Browser.logs(browser: Browser, page: Page, args: server.values.Value) -> Vec<server.values.Value> needs { std.sys.Clock } {
+    let entries = browser.look({ mut state =>
+        let sessions = state.sessions_under(page.session)
+        [normalized(logged) for logged in state.logs if sessions.contains(logged.session)]
+    })
+    let levels = wanted_levels(args)
+    let filter = args.said("filter")
+    let kept: Vec<server.values.Value> = [entry.clone() for entry in entries if (levels is .None || (levels ?? []).contains(entry.said("level"))) && entry.said("message").contains(filter)]
+    let limit = std.f64.max(1.0, std.f64.min(1000.0, args.number_of("limit") ?? USUAL_LIMIT)).trunc().to_u64()
+    if kept.len() > limit { kept[(kept.len() - limit)..].to_vec() } else { kept }
+}
+
+priv fn State.log(mut state: State, session: str, method: str, entry: server.values.Value) {
+    state.logs.push(Logged { session: session.clone(), sequence: state.sequence, method: method.clone(), entry: entry.clone() })
+    let count = [logged.sequence for logged in state.logs if logged.session == session].len()
+    if count <= MOST_PER_SESSION { return }
+    let oldest = state.logs.find_index({ logged => logged.session == session }) ?? return
+    let _ = try state.logs.remove(oldest)
+}
+
+priv fn refused_permission(params: server.values.Value) -> server.values.Value needs { std.sys.Clock } {
+    let asked = if params.texts_of("permissions").is_empty() { "a permission" } else { std.text.join(params.texts_of("permissions"), ", ") }
+    let text = "The page asked for $asked and was refused: the built-in pane grants no permissions. A task that needs a location can run in the managed browser with tab.setGeolocation({ latitude, longitude })."
+    let entry = server.values.object().with_text("level", "warning").with_text("text", text).with_real("timestamp", server.text.now_ms()).with_some_text("url", params.owned("origin"))
+    server.values.object().with("entry", entry)
+}
+
+priv fn wanted_levels(args: server.values.Value) -> Option<Vec<str>> {
+    let levels = args.part("levels")?
+    if !levels.is_list() || levels.items().any({ level => level.as_text() is .None }) { return .None }
+    .Some([level_name(level) for level in levels.texts()])
+}
+
+priv fn level_name(level: str) -> str { if level == "warning" { "warn" } else { level.clone() } }
+
+priv fn normalized(logged: Logged) -> server.values.Value needs { std.sys.Clock } {
+    match logged.method {
+        "Runtime.consoleAPICalled" => console_entry(logged.entry),
+        "Log.entryAdded" => browser_entry(logged.entry.record("entry")),
+        _ => exception_entry(logged.entry),
+    }
+}
+
+priv fn console_entry(entry: server.values.Value) -> server.values.Value needs { std.sys.Clock } {
+    let words = [plain_words(argument) for argument in entry.items_of("args").to_vec()]
+    log_line(level_name(entry.owned("type") ?? "log"), std.text.join(words, " "), entry, .None)
+}
+
+priv fn browser_entry(entry: server.values.Value) -> server.values.Value needs { std.sys.Clock } { log_line(level_name(entry.owned("level") ?? "log"), entry.said("text"), entry, entry.owned("url")) }
+
+priv fn exception_entry(entry: server.values.Value) -> server.values.Value needs { std.sys.Clock } {
+    let detail = entry.record("exceptionDetails")
+    let message = server.text.either(detail.record("exception").owned("description"), detail.owned("text")) ?? "Uncaught page error"
+    log_line("error", message, entry, detail.owned("url"))
+}
+
+priv fn log_line(level: str, message: str, timed: server.values.Value, address: Option<str>) -> server.values.Value needs { std.sys.Clock } {
+    let moment = server.text.moment_text(timed.number_of("timestamp") ?? server.text.now_ms())
+    server.values.object().with_text("level", level).with_text("message", message).with_text("timestamp", moment).with_some_text("url", address.clone())
+}
+
+priv fn plain_words(argument: server.values.Value) -> str {
+    server.text.either(simple_text(argument, "value"), server.text.either(simple_text(argument, "description"), simple_text(argument, "type"))) ?? ""
+}
+
+priv fn simple_text(holder: server.values.Value, name: str) -> Option<str> {
+    let value = holder.part(name)?
+    if value.as_text() is .Some(text) { return .Some(text.to_owned()) }
+    if value.as_number() is .Some(_) || value.as_flag() is .Some(_) { .Some(value.to_json()) } else { .None }
+}

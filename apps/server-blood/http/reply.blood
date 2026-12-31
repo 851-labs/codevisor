@@ -1,0 +1,120 @@
+namespace server.http
+
+pub enum Reply { Whole { answer: Answer }, Written, Taken }
+
+pub struct Answer { pub status: u16, pub headers: Vec<Header>, pub body: Vec<u8> }
+
+priv const NO_CONTENT: u16 = 204
+priv const NOT_MODIFIED: u16 = 304
+pub const LAST_CHUNK: str = "0\r\n\r\n"
+const FIRST_BODY_STATUS: u16 = 200
+priv const CHUNK_SIZE_DIGITS: u64 = 8
+
+pub fn json(status: u16, body: server.values.Value) -> Reply {
+    if status == NO_CONTENT { return empty(status) }
+    .Whole { answer: Answer {
+        status,
+        headers: [header("Content-Type", "application/json; charset=utf-8")],
+        body: std.bytes.of_str(body.to_json()),
+    } }
+}
+
+pub fn ok(body: server.values.Value) -> Reply { json(200, body) }
+
+pub fn created(body: server.values.Value) -> Reply { json(201, body) }
+
+pub fn no_content() -> Reply { empty(NO_CONTENT) }
+
+pub fn empty(status: u16) -> Reply { .Whole { answer: Answer { status, headers: [], body: [] } } }
+
+pub fn html(page: str) -> Reply { bytes_reply(200, "text/html; charset=utf-8", std.bytes.of_str(page)) }
+
+pub fn bytes_reply(status: u16, mime: str, body: Vec<u8>) -> Reply {
+    .Whole { answer: Answer { status, headers: [header("Content-Type", mime)], body: body.clone() } }
+}
+
+pub fn refusal(refused: Refused) -> Reply { json(refused.status, refused.shown()) }
+
+pub fn header(name: str, value: str) -> Header { Header { name: name.clone(), value: value.clone() } }
+
+pub fn Reply.with_header(move reply: Reply, name: str, value: str) -> Reply {
+    match move reply {
+        .Whole { answer } => {
+            answer.headers.push(header(name, value))
+            .Whole { answer }
+        },
+        .Written => .Written,
+        .Taken => .Taken,
+    }
+}
+
+pub fn Reply.status(reply: Reply) -> u16 {
+    match reply {
+        .Whole { answer } => answer.status,
+        .Written | .Taken => FIRST_BODY_STATUS,
+    }
+}
+
+pub fn Connection.start_reply(connection: Connection, request: Request, status: u16, headers: Vec<Header>) needs { Wire } fails { Gone } {
+    connection.write(head_of(request, status, headers).view_of())?
+}
+
+pub fn Connection.start_chunks(connection: Connection, request: Request, status: u16, headers: Vec<Header>) needs { Wire } fails { Gone } {
+    let all = headers.clone()
+    all.push(header("Transfer-Encoding", "chunked"))
+    connection.start_reply(request, status, all)?
+}
+
+pub fn Connection.write_chunk(connection: Connection, bytes: [u8]) needs { Wire } fails { Gone } {
+    if bytes.len == 0 { return }
+    connection.write(chunk_of(bytes).view_of())?
+}
+
+pub fn chunk_of(bytes: [u8]) -> std.bytes.Bytes {
+    let framed = std.bytes.Bytes.new()
+    framed.push_hex(bytes.len, CHUNK_SIZE_DIGITS, .Lower)
+    framed.push_str("\r\n")
+    framed.push_bytes(bytes)
+    framed.push_str("\r\n")
+    framed
+}
+
+pub fn Connection.end_chunks(connection: Connection) needs { Wire } fails { Gone } { connection.write_text(LAST_CHUNK)? }
+
+fn Connection.answered(connection: Connection, request: Request, reply: Reply) -> bool needs { Wire } {
+    match reply {
+        .Taken => false,
+        .Written => true,
+        .Whole { answer } => {
+            let sent = try connection.write(whole_reply(request, answer).view_of())
+            sent is .Ok(_)
+        },
+    }
+}
+
+fn closing_reply(status: u16) -> std.bytes.Bytes needs { std.sys.Clock } {
+    let page = std.bytes.Bytes.new()
+    page.push_str("HTTP/1.1 $status ${reason_of(status)}\r\nConnection: close\r\nContent-Length: 0\r\nDate: ${http_date()}\r\n\r\n")
+    page
+}
+
+priv fn whole_reply(request: Request, answer: Answer) -> std.bytes.Bytes needs { std.sys.Clock } {
+    let headers = answer.headers.clone()
+    if has_body(answer.status) { headers.push(header("Content-Length", "${answer.body.len()}")) }
+    let page = head_of(request, answer.status, headers)
+    if request.method != "HEAD" && has_body(answer.status) { page.push_bytes(answer.body.view_of()) }
+    page
+}
+
+priv fn head_of(request: Request, status: u16, headers: Vec<Header>) -> std.bytes.Bytes needs { std.sys.Clock } {
+    let page = std.bytes.Bytes.new()
+    page.push_str("HTTP/1.1 $status ${reason_of(status)}\r\n")
+    for header in headers { page.push_str("${header.name}: ${one_line(header.value)}\r\n") }
+    if !headers.any({ header => std.text.ascii_lower_str(header.name) == "date" }) { page.push_str("Date: ${http_date()}\r\n") }
+    page.push_str(if request.keeps_open { "Connection: keep-alive\r\n\r\n" } else { "Connection: close\r\n\r\n" })
+    page
+}
+
+priv fn has_body(status: u16) -> bool { status >= FIRST_BODY_STATUS && status != NO_CONTENT && status != NOT_MODIFIED }
+
+priv fn one_line(value: str) -> str { std.text.replace(std.text.replace(value, "\r", " "), "\n", " ") }

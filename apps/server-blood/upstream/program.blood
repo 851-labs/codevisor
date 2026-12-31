@@ -1,0 +1,92 @@
+namespace server.upstream
+
+pub linear struct Program { client: server.harness.Client }
+
+pub struct Command { program: str, args: Vec<str>, env: server.environment.Environment, folder: str = "" }
+
+priv linear struct Drain { app: server.app.App, program: Program, hub: Hub, incoming: std.sync.Channel<server.harness.Incoming>, id: str, serial: u64 }
+
+priv const FIRST_ID: u64 = 0
+priv const EXECUTABLE_ERRORS: [str; 2] = ["ENOENT", "EACCES"]
+priv const METHOD_MISSING: f64 = -32601.0
+
+fn Program.share(program: Program) -> Program { Program { client: program.client.share() } }
+
+fn Program.release(move program: Program) {
+    let Program { client } = move program
+    server.harness.Client.release(move client)
+}
+
+fn start_program(app: server.app.App, hub: Hub, command: Command, id: str, serial: u64) -> Program needs { server.app.AppHost } fails { Problem } {
+    let launch = server.processes.Launch { program: command.program.clone(), args: command.args.clone(), folder: command.folder.clone(), env: .Some(command.env.clone()), input: .Pipe }
+    let dialect = server.harness.Dialect { is_tagged: true, first_id: FIRST_ID, exit_message: "Connection closed", closed_message: "Connection closed" }
+    let (client, incoming) = server.harness.connect_with(app.trees, app.crew, launch, dialect) catch { failure => fail start_problem(failure.message) }
+    let program = Program { client: move client }
+    let drain = Drain { app: app.share(), program: program.share(), hub: hub.share(), incoming: move incoming, id: id.clone(), serial }
+    app.crew.keep(std.sys.Thread.spawn<Drain, ()>(move drain, std.sys.Thread.Options {}, |move drain| {
+        drain.run()
+        Drain.release(move drain)
+    }), { move refused => Drain.release(move refused) })
+    move program
+}
+
+fn Program.request(program: Program, exchange: Exchange, is_stopped: () -> bool) -> server.values.Value needs { std.sys.Clock } fails { Problem } {
+    program.finish(program.client.ask(exchange.method, .Some(exchange.params.clone())), exchange, is_stopped)?
+}
+
+fn Program.follow(program: Program, hub: Hub, exchange: Exchange, notices: std.sync.Sink<Notice>, is_stopped: () -> bool) -> server.values.Value needs { std.sys.Clock } fails { Problem } {
+    let pending = program.client.reserve()
+    let number = hub.attach(.Stream { id: pending.id }, notices.share())
+    defer hub.detach(number)
+    program.client.ask_as(pending.id, exchange.method, .Some(exchange.params.clone()))
+    program.finish(move pending, exchange, is_stopped)?
+}
+
+priv fn Program.finish(program: Program, move pending: server.harness.Pending, exchange: Exchange, is_stopped: () -> bool) -> server.values.Value needs { std.sys.Clock } fails { Problem } {
+    let id = pending.id
+    match try program.client.wait_unless(move pending, exchange.timeout_ns, is_stopped) {
+        .Ok(.Some(value)) => value.clone(),
+        .Ok(.None) => {
+            program.client.notify("notifications/cancelled", .Some(server.values.object().with_number("requestId", id)))
+            fail problem(if is_stopped() { "This operation was aborted" } else { "Request timed out" })
+        },
+        .Err(refusal) => fail told_problem(refusal),
+    }
+}
+
+fn Program.close(program: Program, app: server.app.App) needs { server.app.AppHost } { program.client.close_soon(app.crew) }
+
+priv fn start_problem(message: str) -> Problem {
+    if message.starts_with("spawn ") && EXECUTABLE_ERRORS.to_vec().any({ code => message.ends_with(code) }) { return setup_problem(message, .Executable) }
+    problem(message)
+}
+
+priv fn Drain.run(drain: Drain) needs { server.app.AppHost } {
+    loop {
+        let heard: Option<server.harness.Incoming> = try drain.incoming.recv()
+        match heard {
+            .Some(.Notice { method, params }) => drain.hub.hear(method, params),
+            .Some(.Asked { id, method, params }) => drain.answer(id, method),
+            .Some(.Ended { message }) => {
+                let was_live = drain.app.upstreams.forget(drain.id, drain.serial)
+                drain.hub.close()
+                if was_live { server.plugins.events.connection_changed(drain.app, drain.id) }
+            },
+            .Some(_) => {},
+            .None => return,
+        }
+    }
+}
+
+priv fn Drain.answer(drain: Drain, id: server.values.Value, method: str) {
+    if method == "ping" { return drain.program.client.answer(id, server.values.object()) }
+    drain.program.client.refuse(id, METHOD_MISSING, "Method not found")
+}
+
+priv fn Drain.release(move drain: Drain) needs { server.app.AppHost } {
+    let Drain { app, program, hub, incoming, id, serial } = move drain
+    server.app.App.release(move app)
+    Program.release(move program)
+    Hub.release(move hub)
+    std.sync.Channel.release(move incoming)
+}

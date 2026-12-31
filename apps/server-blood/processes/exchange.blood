@@ -1,0 +1,15 @@
+namespace server.processes
+
+pub struct Exchanged { pub status: std.sys.Exit, pub stdout: std.bytes.Bytes, pub stderr: str }
+
+pub fn Launch.exchange(launch: Launch, input: [u8]) -> Exchanged needs { std.sys.Process } fails { server.thrown.Thrown } {
+    let child = launch.start()?
+    let written = try child.write_all(input)
+    child.close_stdin()
+    let stdout = std.bytes.Bytes.new()
+    while (try child.read_stdout_some(mut stdout)) is .Ok(count) { if count == 0 { break } }
+
+    let output = finished(move child)?
+    if output.status == .Code(0) && written is .Err(error) { fail server.thrown.Thrown.system(error.kind, "write") }
+    Exchanged { status: output.status, stdout, stderr: output.stderr.clone() }
+}

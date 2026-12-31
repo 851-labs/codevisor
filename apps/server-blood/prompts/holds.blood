@@ -1,0 +1,25 @@
+namespace server.prompts
+
+fn is_held(app: server.app.App, chat: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    let queue = queue_of(app, chat)?
+    if queue.len() > 0 && every(queue, is_handoff) { return true }
+    if every(queue, is_event) && waits_for_reset(app, chat)? { return true }
+    is_held_by_question(app, chat, queue)?
+}
+
+pub fn waits_for_reset(app: server.app.App, chat: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(resume) = app.with_store({ mut store => server.chats.auto_resume(mut store.db, chat)? })? else { return false }
+    resume.is_text("state", "waiting") && server.sessions.bot_of_chat(app, chat)? is .Some(_)
+}
+
+priv fn is_held_by_question(app: server.app.App, chat: str, queue: Vec<server.values.Value>) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(question) = parked_question(app, chat)? else { return false }
+    if every(queue, is_event) { return true }
+    settle_question(app, chat, question, server.values.object().with_text("outcome", "replied"))?
+    false
+}
+
+priv fn every(queue: Vec<server.values.Value>, is_so: server.values.Value -> bool) -> bool {
+    for item in queue { if !is_so(item) { return false } }
+    true
+}

@@ -1,0 +1,13 @@
+namespace server.vms
+
+priv const DEFAULT_INSTALLER: str = "https://www.codevisor.dev/install.sh"
+
+pub fn shell_quote(text: str) -> str { "'${std.text.replace(text, "'", "'\\''")}'" }
+
+fn assignments(environment: server.values.Value) -> str {
+    let words = ""
+    for name in environment.names() { words.push("$name=${shell_quote(environment.said(name))} ") }
+    words
+}
+
+fn installer_address(chosen: str) -> str { if chosen == "" { DEFAULT_INSTALLER.clone() } else { chosen.clone() } }

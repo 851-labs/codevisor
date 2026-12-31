@@ -1,0 +1,40 @@
+namespace server.http
+
+pub linear struct Lines { priv known: std.sync.Shared<std.sync.Mutex<Known>> }
+
+priv struct Known { fds: Vec<i32>, is_cut: bool }
+
+priv const NO_MORE_READING: i32 = 0
+
+pub fn Lines.new() -> Lines { Lines { known: std.sync.Shared.new_mutex(Known { fds: [], is_cut: false }) } }
+
+pub fn Lines.share(lines: Lines) -> Lines { Lines { known: lines.known.share() } }
+
+pub fn Lines.release(move lines: Lines) {
+    let Lines { known } = move lines
+    std.sync.Shared.release_mutex(move known)
+}
+
+pub fn Lines.watch(lines: Lines, fd: std.os.Fd) needs { std.os.Libc } {
+    let raw = fd.borrow().raw_fd()
+    lines.known.with_mutex({ mut known =>
+        known.fds.push(raw)
+        if known.is_cut { let _ = try std.os.Libc.shutdown(raw, NO_MORE_READING) }
+    })
+}
+
+pub fn Lines.watch_connection(lines: Lines, connection: Connection) needs { std.os.Libc } { lines.watch(connection.fd) }
+
+pub fn Lines.forget_connection(lines: Lines, connection: Connection) { lines.forget(connection.fd) }
+
+pub fn Lines.forget(lines: Lines, fd: std.os.Fd) {
+    let raw = fd.borrow().raw_fd()
+    lines.known.with_mutex({ mut known => known.fds.retain({ other => other != raw }) })
+}
+
+pub fn Lines.cut(lines: Lines) needs { std.os.Libc } {
+    lines.known.with_mutex({ mut known =>
+        known.is_cut = true
+        for raw in known.fds { let _ = try std.os.Libc.shutdown(raw, NO_MORE_READING) }
+    })
+}

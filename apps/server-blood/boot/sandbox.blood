@@ -1,0 +1,72 @@
+namespace server.boot
+
+pub const SANDBOX_COMMAND: str = "sandbox"
+priv const USE: str = "Usage: codevisor-server sandbox --data-dir <folder> [--provision | --saved-work | --activate-update <stage> <device> <idle|active> <version> | --verify-update]"
+const VERIFY_UPDATE: str = "--verify-update"
+
+pub fn run_sandbox(words: Vec<str>) -> u8 needs { server.app.AppHost, std.sys.Env, std.sys.Signals } {
+    let .Some(given) = value_after(words, "--data-dir") else {
+        std.sys.Stdio.eprintln(USE)
+        return FAILED
+    }
+    let env = server.environment.Environment.inherited()
+    let data = server.files.resolved(server.processes.own_folder() ?? "/", given)
+    if run_sandbox_errand(data, words) is .Some(code) { return code }
+    let .Some(stored) = server.managed.stored_assignment(data) else {
+        std.sys.Stdio.eprintln("This folder has no sandbox assignment: $data")
+        return FAILED
+    }
+    if server.managed.assignment_in(stored) is .None {
+        std.sys.Stdio.eprintln("The sandbox assignment in $data can't be read")
+        return FAILED
+    }
+    server.app.serve_configured(sandbox_configuration(data, stored, env).with_flag("awaitsCommit", words.contains(VERIFY_UPDATE)))
+}
+
+fn sandbox_configuration(data: str, assignment: server.values.Value, env: server.environment.Environment) -> server.values.Value needs { server.app.AppHost } {
+    let runtime = find_runtime(flags_in([]), env)
+    let home = server.environment.account_home() ?? "/"
+    let video_tool = runtime.video_tool(env)
+    let device = assignment.said("deviceId")
+    server.values.object()
+        .with("sandbox", assignment.clone())
+        .with_text("id", device)
+        .with_text("name", assignment.said("name"))
+        .with_text("version", sandbox_version(data))
+        .with_text("bootId", server.db.new_id())
+        .with_number("processId", std.sys.Process.pid().to_u64())
+        .with_text("kind", "remote")
+        .with_text("host", THIS_MACHINE)
+        .with_number("port", 0)
+        .with_flag("directPathEnabled", false)
+        .with_text("icon", machine_icon())
+        .with_text("dataDirectory", data)
+        .with_text("databasePath", server.files.join(data, "machine.sqlite"))
+        .with_text("homeDirectory", env.filled("HOME") ?? home)
+        .with_text("worktreesRoot", worktrees_root(env.filled("HOME") ?? home, env))
+        .with_text("videoTool", video_tool)
+        .with_some_text("pluginsFolder", runtime.plugins_folder(env))
+        .with_text("runtimeFolder", runtime.root)
+        .with_text("nodeProgram", runtime.node_program(env))
+        .with_text("skillsFolder", server.files.join(data, "skills"))
+        .with_text("sharedFilesFolder", server.files.join(data, "sync-blobs"))
+        .with_flag("signIns", false)
+        .with_flag("installs", false)
+        .with_flag("signInsFromCloud", true)
+        .with_flag("workspaceGit", true)
+        .with_flag("machineStats", true)
+        .with_flag("webPages", true)
+        .with_flag("cloud", true)
+        .with("runner", server.values.object().with("command", server.values.texts(runtime.runner_words(env, data, video_tool))).with("environment", server.values.texts(env.entries())))
+}
+
+fn sandbox_version(data: str) -> str needs { std.sys.Fs } {
+    let installed: Option<str> = try server.files.text_of(server.files.join(server.files.folder_of(data), "runner/VERSION"))
+    let version = std.text.trim(installed ?? "")
+    if version == "" { "development" } else { version }
+}
+
+priv fn value_after(words: Vec<str>, name: str) -> Option<str> {
+    let at = words.find_index({ word => word == name })?
+    if at + 1 < words.len() { .Some(words[at + 1].clone()) } else { .None }
+}

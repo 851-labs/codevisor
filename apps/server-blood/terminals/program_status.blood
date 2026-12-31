@@ -1,0 +1,114 @@
+namespace server.terminals
+
+pub const STATUS_ANSWER: str = "?:states=idle,working,done,blocked,error:kinds=permission,question,auth"
+pub const STATUS_PREFIX: str = "7501;"
+pub const PROMPT_PREFIX: str = "133;A"
+pub const LONGEST_STATUS: u64 = 4085
+
+pub const LONGEST_PROMPT: u64 = 256
+priv const LONGEST_KEY: u64 = 16
+priv const LONGEST_APP: u64 = 32
+priv const LONGEST_TITLE_ENCODED: u64 = 256
+priv const LONGEST_TITLE: u64 = 192
+priv const LONGEST_MESSAGE_ENCODED: u64 = 2732
+priv const LONGEST_MESSAGE: u64 = 2048
+priv const LONGEST_ID: u64 = 128
+priv const LONGEST_ID_PART: u64 = 32
+priv const MOST_ID_PARTS: u64 = 8
+
+@derive(Eq, Show) pub enum StatusEvent {
+    Query { terminator: str },
+    Report { state: Activity, id: str },
+    Clear { id: Option<str> },
+    Prompt,
+    Reset,
+}
+
+pub fn status_scanner() -> OscScanner {
+    OscScanner.new([
+        Wanted { prefix: STATUS_PREFIX, longest: STATUS_PREFIX.len() + LONGEST_STATUS },
+        Wanted { prefix: PROMPT_PREFIX, longest: LONGEST_PROMPT },
+    ])
+}
+
+pub fn status_event(event: OscEvent) -> Option<StatusEvent> {
+    match event {
+        .Reset => .Some(.Reset),
+        .Osc { body, terminator } => {
+            if body.starts_with(PROMPT_PREFIX) { return .Some(.Prompt) }
+            read_status(body[STATUS_PREFIX.len()..], terminator)
+        },
+    }
+}
+
+pub fn read_status(body: str, terminator: str) -> Option<StatusEvent> {
+    if body.len() > LONGEST_STATUS { return .None }
+    if body == "?" { return .Some(.Query { terminator: terminator.clone() }) }
+    let values = StatusValues.read(body)?
+    if !values.are_valid() { return .None }
+
+    let state = values.last("state")?
+    let id = values.last("id")
+    if state == "clear" { return .Some(.Clear { id }) }
+    .Some(.Report { state: activity_named(state)?, id: id ?? "" })
+}
+
+priv struct StatusValues { pairs: Vec<(str, str)> }
+
+priv fn StatusValues.read(body: str) -> Option<StatusValues> {
+    let pairs: Vec<(str, str)> = []
+    for pair in std.text.split(body, ":") {
+        let .Ok(equals) = try std.text.find(pair, "=") else { continue }
+        let key = std.text.trim(pair[..equals]).clone()
+        if key.len() > LONGEST_KEY { return .None }
+        let value = std.text.trim(pair[equals + 1..]).clone()
+        if is_key(key) && is_value(value) { pairs.push((key, value)) }
+    }
+    .Some(StatusValues { pairs })
+}
+
+priv fn StatusValues.all(values: StatusValues, key: str) -> Vec<str> { [pair.1.clone() for pair in values.pairs if pair.0 == key] }
+
+priv fn StatusValues.last(values: StatusValues, key: str) -> Option<str> {
+    let all = values.all(key)
+    if all.len() == 0 { .None } else { .Some(all[all.len() - 1].clone()) }
+}
+
+priv fn StatusValues.are_valid(values: StatusValues) -> bool {
+    if !values.all("id").all({ id => is_id(id) }) { return false }
+    if values.all("app").any({ app => app.len() > LONGEST_APP }) { return false }
+    if values.all("title").any({ title => title.len() > LONGEST_TITLE_ENCODED }) { return false }
+    if values.all("msg").any({ message => message.len() > LONGEST_MESSAGE_ENCODED }) { return false }
+    values.has_valid_text("title", LONGEST_TITLE) && values.has_valid_text("msg", LONGEST_MESSAGE)
+}
+
+priv fn StatusValues.has_valid_text(values: StatusValues, key: str, longest: u64) -> bool {
+    match values.last(key) { .Some(encoded) => text_in_base64(encoded, longest) is .Some(_), .None => true }
+}
+
+priv fn activity_named(state: str) -> Option<Activity> {
+    match state {
+        "idle" => .Some(.Idle),
+        "working" => .Some(.Working),
+        "done" => .Some(.Done),
+        "blocked" => .Some(.Blocked),
+        "error" => .Some(.Error),
+        _ => .None,
+    }
+}
+
+priv fn is_key(key: str) -> bool { key != "" && std.bytes.of_str(key).all({ byte => std.text.is_ascii_lower(byte) }) }
+
+priv fn is_value(value: str) -> bool { std.bytes.of_str(value).all({ byte => std.text.is_ascii_alnum(byte) || is_one_of(byte, "_.,+/=-") }) }
+
+priv fn is_id(id: str) -> bool {
+    let parts = std.text.split(id, "/")
+    id.len() <= LONGEST_ID && parts.len() <= MOST_ID_PARTS && parts.all({ part => is_id_part(part) })
+}
+
+priv fn is_id_part(part: str) -> bool {
+    if part == "" || part.len() > LONGEST_ID_PART { return false }
+    std.bytes.of_str(part).all({ byte => std.text.is_ascii_alnum(byte) || is_one_of(byte, "_.+-") })
+}
+
+priv fn is_one_of(byte: u8, allowed: str) -> bool { std.bytes.of_str(allowed).any({ known => known == byte }) }

@@ -1,0 +1,84 @@
+namespace server.providers
+
+const GATEWAY: str = "https://radius.pi.dev"
+priv const RADIUS_PORT: u16 = 1456
+priv const RADIUS_REDIRECT: str = "http://127.0.0.1:1456/oauth/callback"
+priv const RADIUS_EARLY_MS: f64 = 60000.0
+
+fn Login.sign_in_to_radius(login: Login) -> server.values.Value needs { server.app.AppHost } fails { server.harness.Failure } {
+    let answer = got("$GATEWAY/v1/oauth", [server.https.Header { name: "accept", value: "application/json" }])?
+    if !answer.is_ok() { fail server.harness.failed("Could not load Radius OAuth config from $GATEWAY: ${answer.status} ${answer.text()}") }
+    let oauth = record_in(answer)
+    let choices: Vec<server.values.Value> = [choice("browser", "Sign in with browser (recommended)"), choice("device-code", "Sign in with device code (when signing in from another device)")]
+    match login.ask(Question { kind: "select", message: "Sign in to Radius:", options: choices })? {
+        "browser" => login.radius_in_browser(oauth)?,
+        "device-code" => login.radius_by_code(oauth)?,
+        other => fail server.harness.failed("Unknown Radius sign-in method: $other"),
+    }
+}
+
+priv fn Login.radius_in_browser(login: Login, oauth: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.harness.Failure } {
+    let pair = new_pair()?
+    let state = server.harness.new_id()
+    let door = Door.open(Callback { port: RADIUS_PORT, path: "/oauth/callback", state: state.clone(), mismatch: "OAuth state mismatch", success: "Signed in to Radius. You may now close this page.", ends_on_error: true })
+    login.tell_note("progress", "Listening for OAuth callback on $RADIUS_REDIRECT")
+    login.tell_link(radius_page(oauth, pair, state), "Continue in your browser.")
+    let is_open = door.is_open()
+    let code: Result<str, server.harness.Failure> = if is_open { try login.code_from(door) } else { .Err(server.harness.failed("OAuth callback did not complete.")) }
+    Door.close(move door)
+    let fields = server.values.object()
+        .with_text("grant_type", "authorization_code")
+        .with_copy_as("client_id", oauth, "clientId")
+        .with_text("redirect_uri", RADIUS_REDIRECT)
+        .with_text("code", code?)
+        .with_text("code_verifier", pair.verifier)
+    let answer = posted_form(oauth.said("tokenEndpoint"), fields)?
+    if !answer.is_ok() { fail radius_trouble("Radius OAuth token request failed", answer) }
+    radius_credential(record_in(answer))
+}
+
+priv fn radius_page(oauth: server.values.Value, pair: Pair, state: str) -> str {
+    let query = server.values.object()
+        .with_text("response_type", "code")
+        .with_copy_as("client_id", oauth, "clientId")
+        .with_text("redirect_uri", RADIUS_REDIRECT)
+        .with_copy("scope", oauth)
+        .with_text("code_challenge", pair.challenge)
+        .with_text("code_challenge_method", "S256")
+        .with_text("handoff", "url")
+        .with_text("state", state)
+    "${oauth.said("authorizationEndpoint")}?${form_of(query)}"
+}
+
+priv fn Login.radius_by_code(login: Login, oauth: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.harness.Failure } {
+    let answer = posted_form(oauth.said("deviceAuthorizationEndpoint"), server.values.object().with_copy_as("client_id", oauth, "clientId").with_copy("scope", oauth))?
+    if !answer.is_ok() { fail radius_trouble("Radius OAuth device authorization failed", answer) }
+    let device = record_in(answer)
+    let code = device.said("device_code")
+    if code == "" || device.said("user_code") == "" || (device.number_of("expires_in") ?? 0.0) == 0.0 { fail server.harness.failed("Radius OAuth device authorization response is missing required fields") }
+
+    login.tell_code(device.said("user_code"), device.filled("verification_uri") ?? oauth.said("verificationEndpoint"))
+    radius_credential(login.poll_until_done(Polling { every_s: device.number_of("interval"), lasts_s: device.number_of("expires_in") }, { => settled(try ask_radius(oauth, code)) })?)
+}
+
+priv fn ask_radius(oauth: server.values.Value, code: str) -> Poll needs { server.https.Https } fails { server.harness.Failure } {
+    let answer = posted_form(oauth.said("tokenEndpoint"), server.values.object().with_copy_as("grant_type", oauth, "deviceCodeGrantType").with_copy_as("client_id", oauth, "clientId").with_text("device_code", code))?
+    if answer.is_ok() { return .Done { value: record_in(answer) } }
+    match record_in(answer).said("error") {
+        "authorization_pending" => .Pending,
+        "slow_down" => .SlowDown { every_s: .None },
+        "expired_token" => .Failed { message: "Device authorization expired." },
+        "access_denied" => .Failed { message: "Device authorization was denied." },
+        _ => .Failed { message: radius_trouble("Radius OAuth token request failed", answer).message },
+    }
+}
+
+fn radius_credential(tokens: server.values.Value) -> server.values.Value needs { std.sys.Clock } { signed_in(tokens, RADIUS_EARLY_MS).with_copy("scope", tokens) }
+
+priv fn radius_trouble(opening: str, answer: server.https.Answer) -> server.harness.Failure {
+    let text = answer.text()
+    let error = record_in(answer).said("error")
+    let description = if server.values.parse_json(answer.body) is .Some(said) { said.said("error_description") } else { text }
+    let detail = if error != "" { "$error${after_colon(description)}" } else if description != "" { description } else { "${answer.status}" }
+    server.harness.failed("$opening: $detail")
+}

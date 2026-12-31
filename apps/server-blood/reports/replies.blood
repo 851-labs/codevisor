@@ -1,0 +1,33 @@
+namespace server.reports
+
+priv const REPLY_PAGE: i64 = 32
+
+pub fn latest_turn_end(app: server.app.App, chat: str, stop_reason: Option<str>) -> TurnEnd needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(item) = last_answer(app, chat)? else { return TurnEnd { stop_reason: stop_reason.clone(), text: "" } }
+    let usage_limit: Option<str> = if item.is_text("stopKind", "usageLimit") { item.owned("stopDetail") } else { .None }
+    TurnEnd { stop_reason: stop_reason.clone(), text: std.text.trim(whole_text(app, chat, item)?).clone(), usage_limit, builds: item.items_of("iosBuilds").to_vec() }
+}
+
+priv fn last_answer(app: server.app.App, chat: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let before: Option<server.values.Value> = .None
+    loop {
+        let page = app.with_store({ mut store => server.chats.read_page(mut store.db, chat, server.chats.PageRequest { limit: REPLY_PAGE, before: before.clone() })? })?
+        let items = page.items_of("items")
+        for back in 1..=items.len { if items[items.len - back].is_text("role", "assistant") { return .Some(items[items.len - back].clone()) } }
+        let .Some(next) = server.text.number_in(page.said("nextBefore")) else { return .None }
+        before = .Some(server.values.real(next))
+    }
+}
+
+priv fn whole_text(app: server.app.App, chat: str, item: server.values.Value) -> str needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(resource) = item.object_of("textResource") else { return item.said("text") }
+    let pieces: Vec<str> = []
+    let position: i64 = 0
+    loop {
+        let .Some(page) = app.with_store({ mut store => server.chats.read_body_page(mut store.db, chat, resource.said("itemId"), resource.said("entryKey"), "text", position)? })? else { break }
+        pieces.push(page.said("text"))
+        let .Some(next) = page.number_of("nextPosition") else { break }
+        position = next.to_i64()
+    }
+    std.text.join(pieces, "")
+}

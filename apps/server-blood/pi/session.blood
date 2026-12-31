@@ -1,0 +1,98 @@
+namespace server.pi
+
+pub linear struct Session {
+    pub client: server.harness.Client,
+    pub host: server.harness.Host,
+    priv state: std.sync.Shared<std.sync.Mutex<State>>,
+}
+
+priv linear struct Follower { session: Session, incoming: std.sync.Channel<server.harness.Incoming> }
+
+pub fn Session.begin(move client: server.harness.Client, host: server.harness.Host, emitter: server.harness.Emitter) -> Session {
+    let state = State.new(client, emitter)
+    Session { client: move client, host: host.share(), state: std.sync.Shared.new_mutex(move state) }
+}
+
+pub fn Session.share(session: Session) -> Session { Session { client: session.client.share(), host: session.host.share(), state: session.state.share() } }
+
+pub fn Session.release(move session: Session) needs { std.sys.Fs } {
+    let Session { client, host, state } = move session
+    server.harness.Client.release(move client)
+    std.sync.Shared.release_mutex_with(move state, { move last => State.release(move last) })
+    server.harness.Host.release(move host)
+}
+
+pub fn Session.change<T: ?Discard>(session: Session, act: (mut State) -> T from { act }) -> T { std.sync.Shared.with_mutex(session.state, act) }
+
+pub fn Session.command(session: Session, kind: str, fields: server.values.Value) -> server.values.Value fails { server.harness.Failure } {
+    match try session.client.request(kind, fields.clone()) {
+        .Ok(data) => data.clone(),
+        .Err(refusal) => fail refusal.failure(),
+    }
+}
+
+pub fn Session.metadata(session: Session) -> server.values.Value {
+    session.change { mut state =>
+        server.values.object().with("configOptions", state.choices.options()).with_text("sessionId", state.key).with_some("skills", state.skills.clone())
+    }
+}
+
+pub fn Session.follow(session: Session, move incoming: std.sync.Channel<server.harness.Incoming>) needs { server.harness.HarnessHost } {
+    let follower = Follower { session: session.share(), incoming: move incoming }
+    session.host.crew.keep(std.sys.Thread.spawn<Follower, ()>(move follower, std.sys.Thread.Options {}, |move follower| {
+        while (try follower.incoming.recv()) is .Ok(event) { follower.session.take_in(event) }
+        Follower.release(move follower)
+    }), { move refused => Follower.release(move refused) })
+}
+
+pub fn Session.close(session: Session) needs { server.harness.HarnessHost } {
+    session.client.hang_up()
+    session.change { mut state => release_turn(std.mem.replace(mut state.turn, .None)) }
+    session.client.close_fully()
+}
+
+priv fn Session.take_in(session: Session, event: server.harness.Incoming) needs { server.harness.HarnessHost } {
+    match event {
+        .Notice { method, params } => {
+            session.wait_until_ready()
+            session.change { mut state => state.hear(method, params) }
+        },
+        .Asked { .. } => {},
+        .Replied { id, reply } => session.client.settle(id, reply.clone()),
+        .Ended { message } => {
+            session.wait_until_ready()
+            session.client.give_up(message)
+            session.change { mut state =>
+                state.emitter.error(message)
+                state.end_turn(.Some(message.clone()), server.text.now_ms())
+            }
+        },
+    }
+}
+
+priv fn Session.wait_until_ready(session: Session) {
+    let emitter: Option<server.harness.Emitter> = session.change { mut state => if state.is_attached { .Some(state.emitter.share()) } else { .None } }
+    let .Some(known) = move emitter else { return }
+    known.wait_until_adopted()
+    server.harness.Emitter.release(move known)
+}
+
+priv fn State.hear(mut state: State, kind: str, event: server.values.Value) needs { server.harness.EmitHost } {
+    if kind == "extension_ui_request" { return state.ask(event) }
+    if kind == "agent_start" && state.turn is .None { state.start_turn(if state.steering > 0 { "user" } else { "agent" }, .None) }
+    if kind == "thinking_level_changed" && event.owned("level") is .Some(level) {
+        state.choices.level = .Some(level)
+        state.emitter.update(server.values.object().with("configOptions", state.choices.options()))
+    }
+    let window = state.choices.context_window()
+    for shown in state.mapper.take(kind, event, window) {
+        if shown.is_output { state.emitter.output(shown.payload.clone()) } else { state.emitter.update(shown.payload.clone()) }
+    }
+    if kind == "agent_settled" { state.end_turn(.None, server.text.now_ms()) }
+}
+
+priv fn Follower.release(move follower: Follower) needs { std.sys.Fs } {
+    let Follower { session, incoming } = move follower
+    Session.release(move session)
+    std.sync.Channel.release(move incoming)
+}

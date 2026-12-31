@@ -1,0 +1,121 @@
+namespace server.cloud
+
+pub struct ApiFailure { pub message: str, pub status: u64 }
+
+pub struct Invite { pub address: str, pub token: str }
+
+pub struct Granted { pub code: str, pub expires_at: str }
+
+pub struct Call { pub method: str, pub path: str, pub body: Option<server.values.Value> = .None, pub timeout_ms: u64 = API_MS }
+
+priv struct Heard { status: u64, text: str }
+
+const API_MS: u64 = 60000
+const API_BYTES: u64 = 67108864
+priv const REMOVAL_MS: u64 = 5000
+priv const LONGEST_KEY_NAME: u64 = 32
+priv const LONGEST_DETAIL: u64 = 200
+priv const INVITE_PREFIX: str = "cvi1"
+priv const INVITE_TOKEN: str = "^[A-Za-z0-9_-]{20,200}$"
+priv const NOT_AN_INVITE: str = "not a Codevisor machine invite code"
+priv const NOT_JOINED: str = "This machine is not connected to a Codevisor Cloud account"
+
+pub bundle Reach = { std.sys.Fs, std.sys.ProcSys, server.https.Https, server.crypto.Crypto }
+
+pub fn provision(data: str, address: str, session_token: str, name: str) -> Identity needs { Reach } fails { ApiFailure } {
+    let fresh = fresh_identity(address)?
+    let body = server.values.object().with_text("name", server.text.first_units(name, LONGEST_KEY_NAME)).with("metadata", server.values.object().with_text("deviceId", fresh.device).with_text("publicKey", fresh.public_key))
+    let heard = send(data, address, "POST", "/api/auth/api-key/create", .Some(server.https.Header { name: "authorization", value: "Bearer $session_token" }), .Some(body), API_MS)?
+    if !heard.is_good() { fail ApiFailure { message: "machine credential creation failed", status: heard.status } }
+    fresh.api_key = heard.said("key") ?? fail ApiFailure { message: "malformed machine credential response", status: heard.status }
+    fresh
+}
+
+pub fn redeem(data: str, code: str, name: str) -> Identity needs { Reach } fails { ApiFailure } {
+    let invite = invite_in(code) ?? fail ApiFailure { message: NOT_AN_INVITE, status: 400 }
+    let fresh = fresh_identity(invite.address)?
+    let body = server.values.object().with_text("token", invite.token).with_text("name", name).with_text("deviceId", fresh.device).with_text("publicKey", fresh.public_key)
+    let heard = send(data, invite.address, "POST", "/api/machine/invites/redeem", .None, .Some(body), API_MS)?
+    let key = heard.said("key")
+    if !heard.is_good() || key is .None { fail ApiFailure { message: heard.said("error") ?? "machine invite redemption failed", status: heard.status } }
+    fresh.api_key = key ?? ""
+    fresh
+}
+
+pub fn invite_in(code: str) -> Option<Invite> {
+    let parts = std.text.split(std.text.trim(code), ".")
+    if parts.len() != 3 || parts[0] != INVITE_PREFIX || !server.text.matches(parts[2], INVITE_TOKEN) { return .None }
+    let bytes = std.enc.base64_decode_vec_with(std.bytes.of_str(parts[1]), .UrlNoPad, .Lenient) ?? return .None
+    let address = std.text.from_utf8_lossy(bytes)
+    if web_origin(address) is .None { return .None }
+    .Some(Invite { address: without_slashes(address), token: parts[2].clone() })
+}
+
+pub fn Invite.code(invite: Invite) -> str { "$INVITE_PREFIX.${std.enc.base64_str(std.bytes.of_str(without_slashes(invite.address)), .UrlNoPad)}.${invite.token}" }
+
+pub fn create_invite(data: str, provider: Option<str>) -> Granted needs { std.sys.Stdio, Reach } fails { ApiFailure } {
+    let identity = joined_identity(data)?
+    let body = server.values.object()
+    if provider is .Some(name) { body.put("ephemeral", server.values.object().with_text("provider", name)) }
+    let heard = send(data, identity.address, "POST", "/api/machine/invites", .Some(key_header(identity)), .Some(body), API_MS)?
+    let token = heard.said("token")
+    let expires_at = heard.said("expiresAt")
+    if !heard.is_good() || token is .None || expires_at is .None { fail ApiFailure { message: heard.said("error") ?? "machine invite failed", status: heard.status } }
+    Granted { code: Invite { address: identity.address.clone(), token: token ?? "" }.code(), expires_at: expires_at ?? "" }
+}
+
+pub fn remove_peer(data: str, device: str) needs { std.sys.Stdio, Reach } fails { ApiFailure } {
+    let identity = joined_identity(data)?
+    let heard = send(data, identity.address, "DELETE", "/api/machine/peers/${server.text.uri_component(device)}", .Some(key_header(identity)), .None, API_MS)?
+    if !heard.is_good() { fail ApiFailure { message: heard.said("error") ?? "machine removal failed", status: heard.status } }
+}
+
+pub fn removed_from_account(data: str) -> bool needs { std.sys.Stdio, Reach } {
+    let .Some(identity) = usable_identity(data) else { return true }
+    match try send(data, identity.address, "DELETE", "/api/machine/self", .Some(key_header(identity)), .None, REMOVAL_MS) {
+        .Ok(heard) => {
+            if heard.is_good() || heard.status == 401 { return true }
+            log("Cloud: could not remove this machine from its account: machine removal failed")
+        },
+        .Err(failure) => log("Cloud: could not remove this machine from its account: ${failure.message}"),
+    }
+    false
+}
+
+pub fn is_key_refused(data: str, identity: Identity) -> bool needs { Reach } {
+    match try send(data, identity.address, "GET", "/api/machine/credential", .Some(key_header(identity)), .None, API_MS) {
+        .Ok(heard) => heard.status == 401,
+        .Err(_) => false,
+    }
+}
+
+pub fn request(data: str, call: Call) -> Option<server.values.Value> needs { std.sys.Stdio, Reach } fails { ApiFailure } {
+    let identity = joined_identity(data)?
+    let heard = send(data, identity.address, call.method, call.path, .Some(key_header(identity)), call.body, call.timeout_ms)?
+    if !heard.is_good() { fail ApiFailure { message: "Cloud request failed (${heard.status}): ${server.text.first_units(heard.text, LONGEST_DETAIL)}", status: heard.status } }
+    if heard.text == "" { return .None }
+    .Some(server.values.parse_json_text(heard.text) ?? fail ApiFailure { message: "Codevisor Cloud sent an answer that isn't JSON", status: heard.status })
+}
+
+priv fn joined_identity(data: str) -> Identity needs { std.sys.Stdio, std.sys.Fs, std.sys.ProcSys } fails { ApiFailure } { usable_identity(data) ?? fail ApiFailure { message: NOT_JOINED, status: 0 } }
+
+priv fn key_header(identity: Identity) -> server.https.Header { server.https.Header { name: "x-api-key", value: identity.api_key.clone() } }
+
+priv fn fresh_identity(address: str) -> Identity needs { server.crypto.Crypto } fails { ApiFailure } {
+    let keys = server.crypto.new_key_pair() catch { broken => fail ApiFailure { message: broken.message, status: 0 } }
+    Identity { address: without_slashes(address), device: server.db.new_id(), public_key: keys.public_key.clone(), secret_key: keys.secret_key.clone(), api_key: "", is_managed_by_app: false, name: .None }
+}
+
+priv fn send(data: str, address: str, method: str, path: str, proof: Option<server.https.Header>, body: Option<server.values.Value>, timeout_ms: u64) -> Heard needs { std.sys.Fs, server.https.Https } fails { ApiFailure } {
+    let headers: Vec<server.https.Header> = []
+    if proof is .Some(known) { headers.push(known.clone()) }
+    if body is .Some(_) { headers.push(server.https.Header { name: "content-type", value: "application/json" }) }
+    let url = api_url(data, address, path)
+    let text = if body is .Some(value) { value.to_json() } else { "" }
+    let answer = server.https.Request { url, method: method.clone(), headers, body: text, timeout_ms, most_bytes: API_BYTES, is_local: is_plain(address) }.send() catch { thrown => fail ApiFailure { message: thrown.message, status: 0 } }
+    Heard { status: answer.status, text: std.text.from_utf8_lossy(answer.body) }
+}
+
+priv fn Heard.is_good(heard: Heard) -> bool { heard.status >= 200 && heard.status < 300 }
+
+priv fn Heard.said(heard: Heard, name: str) -> Option<str> { (server.values.parse_json_text(heard.text) ?? server.values.missing()).owned(name) }

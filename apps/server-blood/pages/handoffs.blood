@@ -1,0 +1,65 @@
+namespace server.pages
+
+pub linear struct Handoffs { priv tickets: server.app.Notes, priv returns: server.app.Notes }
+
+priv const WAIT_MS: f64 = 90000.0
+priv const LOOK_MS: i64 = 50
+priv const MOST: u64 = 64
+priv const TICKET: str = "^[A-Za-z0-9-]{16,64}$$"
+priv const TIMED_OUT: str = "Sign-in took too long to start. Try again from Codevisor."
+
+pub fn Handoffs.new() -> Handoffs { Handoffs { tickets: server.app.Notes.new(), returns: server.app.Notes.new() } }
+
+pub fn Handoffs.share(handoffs: Handoffs) -> Handoffs { Handoffs { tickets: handoffs.tickets.share(), returns: handoffs.returns.share() } }
+
+pub fn Handoffs.release(move handoffs: Handoffs) {
+    let Handoffs { tickets, returns } = move handoffs
+    server.app.Notes.release(move tickets)
+    server.app.Notes.release(move returns)
+}
+
+pub fn ticket_in(value: str) -> Option<str> { if server.text.matches(value, TICKET) { .Some(value.clone()) } else { .None } }
+
+pub fn Handoffs.send_on(handoffs: Handoffs, ticket: str, url: str) needs { std.sys.Clock } { handoffs.settle(ticket, server.values.object().with_text("authorizationUrl", url)) }
+
+pub fn Handoffs.refuse(handoffs: Handoffs, ticket: str, failure: str) needs { std.sys.Clock } { handoffs.settle(ticket, server.values.object().with_text("failure", failure)) }
+
+pub fn Handoffs.wait(handoffs: Handoffs, ticket: str, waits: () -> bool) -> server.values.Value needs { std.sys.Clock } {
+    let until = server.text.now_ms() + WAIT_MS
+    while waits() && server.text.now_ms() < until {
+        if handoffs.tickets.get(ticket) is .Some(settled) { return settled }
+        std.sys.Clock.sleep(std.time.millis(LOOK_MS))
+    }
+    server.values.object().with_text("failure", TIMED_OUT)
+}
+
+pub fn Handoffs.remember_app(handoffs: Handoffs, authorization_url: str, app: Option<str>) needs { std.sys.Clock } {
+    let .Some(scheme) = app_scheme(app) else { return }
+    let .Some(state) = state_in(authorization_url) else { return }
+    handoffs.returns.put(state, stamped(server.values.object().with_text("app", scheme)))
+    keep_newest(handoffs.returns)
+}
+
+pub fn Handoffs.take_app(handoffs: Handoffs, state: str) -> Option<str> { (handoffs.returns.take(state) ?? return .None).owned("app") }
+
+priv fn Handoffs.settle(handoffs: Handoffs, ticket: str, handoff: server.values.Value) needs { std.sys.Clock } {
+    if ticket_in(ticket) is .None { return }
+    let _ = handoffs.tickets.claim(ticket, stamped(handoff))
+    keep_newest(handoffs.tickets)
+}
+
+priv fn stamped(note: server.values.Value) -> server.values.Value needs { std.sys.Clock } { note.clone().with_real("at", server.text.now_ms()) }
+
+priv fn keep_newest(notes: server.app.Notes) needs { std.sys.Clock } {
+    let now = server.text.now_ms()
+    let ages: Vec<(f64, str)> = []
+    for name in notes.names() { if notes.get(name) is .Some(note) { ages.push((note.number_of("at") ?? 0.0, name.clone())) } }
+    ages.sort_by_key({ age => (0.0 - age.0).to_i64() })
+    for at in 0..ages.len() { if at >= MOST || now - ages[at].0 > WAIT_MS { notes.drop(ages[at].1) } }
+}
+
+priv fn state_in(authorization_url: str) -> Option<str> {
+    let .Ok(url) = try std.url.parse(authorization_url) else { return .None }
+    for pair in std.text.split(url.query.clone() ?? "", "&") { if pair.starts_with("state=") { return server.text.decoded_component(pair["state=".len()..].clone()) } }
+    .None
+}

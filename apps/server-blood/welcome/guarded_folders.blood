@@ -1,0 +1,53 @@
+namespace server.welcome
+
+pub enum Access { Open, Never, Held { folder: server.values.Value } }
+
+pub struct Rules { pub home: str, pub decisions: Option<server.values.Value> }
+
+priv const DECISIONS: str = "protected-folders"
+priv const ALLOWED: str = "allowed"
+priv const DECLINED: str = "declined"
+priv const VOLUMES: str = "/Volumes/"
+priv const HOME_FOLDERS: [str; 3] = ["Desktop", "Documents", "Downloads"]
+priv const OTHER_APPS: [str; 4] = ["Containers", "Group Containers", "Mobile Documents", "CloudStorage"]
+
+pub fn folder_rules(app: server.app.App) -> Rules needs { server.app.AppHost } fails { server.db.Failure } { Rules { home: app.settings.home.clone(), decisions: known_decisions(app)? } }
+
+pub fn Rules.access(rules: Rules, path: str) -> Access {
+    let .Some(decisions) = rules.decisions else { return Access.Open }
+    if std.os.target() != .MacOs { return Access.Open }
+    if OTHER_APPS.to_vec().any({ name => is_inside(path, "${rules.home}/Library/$name") }) { return Access.Never }
+    let .Some(folder) = guarded_folder(rules.home, path) else { return Access.Open }
+    match decisions.said(folder.said("id")) {
+        "allowed" => Access.Open,
+        "declined" => Access.Never,
+        _ => Access.Held { folder },
+    }
+}
+
+pub fn is_inside(path: str, root: str) -> bool { path == root || path.starts_with("$root/") }
+
+fn begin_decisions(app: server.app.App) needs { server.app.AppHost } fails { server.db.Failure } { if known_decisions(app)? is .None { save_decisions(app, server.values.object())? } }
+
+fn record_decision(app: server.app.App, folder: str, is_allowed: bool) needs { server.app.AppHost } fails { server.db.Failure } {
+    let decisions = known_decisions(app)? ?? server.values.object()
+    save_decisions(app, decisions.with_text(folder, if is_allowed { ALLOWED.clone() } else { DECLINED.clone() }))?
+}
+
+priv fn known_decisions(app: server.app.App) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(stored) = app.with_store({ mut store => store.db.setting(DECISIONS)? })? else { return .None }
+    .Some(server.values.parse_json_text(stored) ?? server.values.object())
+}
+
+priv fn save_decisions(app: server.app.App, decisions: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => store.db.set_setting(DECISIONS, .Some(decisions.to_json()))? })? }
+
+priv fn guarded_folder(home: str, path: str) -> Option<server.values.Value> {
+    for name in HOME_FOLDERS { if is_inside(path, "$home/$name") { return .Some(folder_named(std.text.lower(name), name, "$home/$name")) } }
+    if !path.starts_with(VOLUMES) { return .None }
+    let name = first_part(path[VOLUMES.len()..].clone())
+    if name == "" { .None } else { .Some(folder_named("volume:$name", name, "$VOLUMES$name")) }
+}
+
+priv fn first_part(path: str) -> str { std.text.split(path, "/")[0].clone() }
+
+priv fn folder_named(id: str, name: str, path: str) -> server.values.Value { server.values.object().with_text("id", id).with_text("name", name).with_text("path", path) }

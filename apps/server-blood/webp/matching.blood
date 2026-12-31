@@ -1,0 +1,49 @@
+namespace server.webp
+
+enum Step { Pixel { color: u32 }, Copy { length: u64, distance: u64 } }
+
+priv const TABLE_BITS: u32 = 14
+priv const MULTIPLIER: u32 = 506832829
+priv const LONGEST_COPY: u64 = 4096
+priv const SHORTEST_COPY: u64 = 3
+
+fn steps_in(pixels: Vec<u32>, width: u64) -> Vec<Step> {
+    let steps: Vec<Step> = []
+    let seen: Vec<u64> = Vec.filled(1u64 << TABLE_BITS.to_u64(), 0)
+    let at: u64 = 0
+    while at < pixels.len() {
+        let slot = slot_of(pixels, at)
+        let (length, distance) = best_copy(pixels, at, [1, width, if seen[slot] == 0 { 0 } else { at + 1 - seen[slot] }])
+        seen[slot] = at + 1
+        if length < SHORTEST_COPY {
+            steps.push(.Pixel { color: pixels[at] })
+            at += 1
+            continue
+        }
+        steps.push(.Copy { length, distance })
+        at += length
+    }
+    steps
+}
+
+priv fn best_copy(pixels: Vec<u32>, at: u64, distances: Vec<u64>) -> (u64, u64) {
+    let best: (u64, u64) = (0, 0)
+    for distance in distances {
+        if distance == 0 || distance > at { continue }
+        let length = shared_length(pixels, at, distance)
+        if length > best.0 { best = (length, distance) }
+    }
+    best
+}
+
+priv fn shared_length(pixels: Vec<u32>, at: u64, distance: u64) -> u64 {
+    let length: u64 = 0
+    while at + length < pixels.len() && length < LONGEST_COPY && pixels[at + length] == pixels[at + length - distance] { length += 1 }
+    length
+}
+
+priv fn slot_of(pixels: Vec<u32>, at: u64) -> u64 {
+    let next = if at + 1 < pixels.len() { pixels[at + 1] } else { 0 }
+    let mixed = pixels[at].wrapping_mul(MULTIPLIER) ^ next.wrapping_mul(MULTIPLIER >> 3)
+    (mixed >> (32 - TABLE_BITS)).to_u64()
+}

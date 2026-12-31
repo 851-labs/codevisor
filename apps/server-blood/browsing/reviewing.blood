@@ -1,0 +1,64 @@
+namespace server.browsing
+
+fn review_reply(app: server.app.App, request: server.http.Request) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.method != "GET" || !request.path.starts_with("/v1/fs/git/") { return .None }
+    match request.path {
+        "/v1/fs/git/diff" => .Some(show_diff(app, request)?),
+        "/v1/fs/git/refs" => .Some(show_refs(app, request)?),
+        "/v1/fs/git/pull-request" => .Some(show_pull_request(app, request)?),
+        _ => .None,
+    }
+}
+
+priv fn show_refs(app: server.app.App, request: server.http.Request) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let folder = reviewed_folder(app, request)?
+    server.http.ok(reviewed(try app.runner.checkouts("gitRefs", [server.values.text(folder), git_environment(app)?]))?)
+}
+
+priv fn show_pull_request(app: server.app.App, request: server.http.Request) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let folder = reviewed_folder(app, request)?
+    let environment = git_environment(app)?
+    let branch = app.runner.checkouts("gitCurrentBranch", [server.values.text(folder), environment.clone()])?.text
+    let found = if branch == "" { server.values.null() } else { server.spaces.pull_request(app, folder, environment, branch, server.spaces.branch_owned_in(app, folder)?)? }
+    server.http.ok(server.values.object().with("pullRequest", found))
+}
+
+priv fn show_diff(app: server.app.App, request: server.http.Request) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let folder = reviewed_folder(app, request)?
+    let environment = git_environment(app)?
+    let mode = server.values.maybe_text(request.asked("mode"))
+    if !server.shapes.matches("GitDiffMode", mode) { fail server.http.coded(400, "Unknown review mode: ${request.asked("mode") ?? "null"}", "invalid_mode") }
+    let options = server.values.object().with("env", environment).with_some_text("base", request.asked("base")).with_some_text("knownRevision", request.asked("revision"))
+    server.http.ok(reviewed(try app.runner.checkouts("gitDiff", [server.values.text(folder), mode, options]))?)
+}
+
+priv fn git_environment(app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { server.link.Failure } { app.runner.checkouts("gitEnvironment", [])? }
+
+priv fn reviewed_folder(app: server.app.App, request: server.http.Request) -> str needs { server.app.AppHost } fails { server.http.Refused } {
+    let path = absolute_path(app, request.said("path"))?
+    if server.files.is_folder(path) { return path }
+    if server.files.exists(path) { fail server.http.coded(400, "Not a directory: $path", "not_a_directory") }
+    fail server.http.coded(404, "No such directory: $path", "not_found")
+}
+
+priv fn reviewed(move outcome: Result<server.values.Value, server.link.Failure>) -> server.values.Value fails { server.http.Refused, server.link.Failure } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(failure) => {
+            if review_refusal(failure) is .Some(refused) { fail refused }
+            fail failure
+        },
+    }
+}
+
+priv fn review_refusal(failure: server.link.Failure) -> Option<server.http.Refused> {
+    let .Some(thrown) = failure.thrown else { return .None }
+    let code = thrown.code() ?? return .None
+    let status: u16 = match code {
+        "not_git_repository" | "unknown_base" => 422,
+        "no_turn_snapshot" => 404,
+        "unmerged_index" => 409,
+        _ => return .None,
+    }
+    .Some(server.http.coded(status, thrown.message, code))
+}

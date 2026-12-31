@@ -1,0 +1,90 @@
+namespace server.relay
+
+priv linear struct Feeding { voice: Voice, inbox: std.sync.Channel<Arrival>, fd: std.os.Fd }
+
+priv const SERVICE: str = "codevisor-loopback"
+priv const PIECE_BYTES: u64 = 65536
+
+fn serve_bytes(app: server.app.App, move passage: Passage) needs { server.app.AppHost } {
+    let Passage { voice, inbox, bell, kind, params, peer, is_flow_controlled } = move passage
+    defer std.sync.Channel.release(move bell)
+    defer Voice.release(move voice)
+    if !params.is_text("service", SERVICE) || params.number_of("version") != .Some(1.0) {
+        std.sync.Channel.release(move inbox)
+        return voice.close("rejected")
+    }
+    match move try connect_here(app) {
+        .Ok(fd) => carry_bytes(app, voice, move inbox, bell, move fd),
+        .Err(_) => {
+            std.sync.Channel.release(move inbox)
+            voice.close("rejected")
+        },
+    }
+}
+
+priv fn carry_bytes(app: server.app.App, voice: Voice, move inbox: std.sync.Channel<Arrival>, bell: std.sync.Channel<()>, move fd: std.os.Fd) needs { server.app.AppHost } {
+    defer std.sys.Net.close_quiet(move fd)
+    let _ = try std.os.set_option(fd, std.os.IPPROTO_TCP, std.os.TCP_NODELAY, 1)
+    let .Ok(copy) = move try server.wire.copy_of(fd) else {
+        std.sync.Channel.release(move inbox)
+        return voice.close("rejected")
+    }
+    voice.guard(fd)
+    defer voice.unguard(fd)
+    voice.grant(FIRST_CREDIT)
+    match move std.sys.Thread.spawn<Feeding, ()>(move Feeding { voice: voice.share(), inbox: move inbox, fd: move copy }, std.sys.Thread.Options {}, |move feeding| {
+        feeding.run()
+        Feeding.end(move feeding)
+    }) {
+        .Ok(feeder) => {
+            let is_whole = send_out(voice, bell, fd)
+            if !is_whole { end_traffic(fd) }
+            std.sys.Thread.join(move feeder)
+            voice.close(if is_whole { "done" } else { "rejected" })
+        },
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, .. } = move refused
+            Feeding.end(move arg)
+            voice.close("rejected")
+        },
+    }
+}
+
+priv const BOTH_WAYS: i32 = 2
+
+priv fn end_traffic(fd: std.os.Fd) needs { std.os.Libc } { let _ = try std.os.Libc.shutdown(fd.borrow().raw_fd(), BOTH_WAYS) }
+
+priv fn send_out(voice: Voice, bell: std.sync.Channel<()>, fd: std.os.Fd) -> bool needs { server.app.AppHost } {
+    let piece = std.bytes.Bytes.new()
+    loop {
+        piece.clear()
+        let .Ok(count) = try std.sys.Net.recv_upto(fd, mut piece, PIECE_BYTES) else { return false }
+        if !voice.send_bytes(bell, piece.view_of().to_vec()) { return true }
+        if count == 0 { return true }
+    }
+}
+
+priv fn Feeding.run(feeding: Feeding) needs { server.app.AppHost } {
+    loop {
+        let arrival: Option<Arrival> = try feeding.inbox.recv()
+        let .Some(.Bytes { bytes, cost }) = arrival else { return feeding.cut() }
+        if bytes.len() == 0 {
+            let _ = try std.sys.Net.shutdown_write(feeding.fd)
+            return feeding.voice.grant(cost)
+        }
+        if (try std.sys.Net.send(feeding.fd, bytes)) is .Err(_) {
+            feeding.voice.close("rejected")
+            return feeding.cut()
+        }
+        feeding.voice.grant(cost)
+    }
+}
+
+priv fn Feeding.cut(feeding: Feeding) needs { std.os.Libc } { end_traffic(feeding.fd) }
+
+priv fn Feeding.end(move feeding: Feeding) needs { std.sys.Net } {
+    let Feeding { voice, inbox, fd } = move feeding
+    Voice.release(move voice)
+    std.sync.Channel.release(move inbox)
+    std.sys.Net.close_quiet(move fd)
+}

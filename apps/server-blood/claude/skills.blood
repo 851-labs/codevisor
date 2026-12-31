@@ -1,0 +1,70 @@
+namespace server.claude
+
+priv const BUILT_IN: [str; 60] = [
+    "add-dir", "advisor", "agents", "auto-mode-setup", "autocompact", "bashes", "bug", "clear", "color", "compact",
+    "config", "context", "cost", "design-consent", "design-revoke", "effort", "exit", "export", "extra-usage", "fast",
+    "focus", "goal", "heapdump", "help", "hooks", "ide", "import", "init", "insights", "install-github-app",
+    "list-agents", "login", "logout", "mcp", "memory", "model", "output-style", "permissions", "plan", "plugin",
+    "pr-comments", "privacy-settings", "recap", "release-notes", "reload-plugins", "reload-skills", "rename", "resume", "rewind", "sandbox",
+    "security-review", "skill-doctor", "stats", "status", "statusline", "tasks", "team-onboarding", "terminal-setup", "todos", "upgrade",
+]
+priv const MORE_BUILT_IN: [str; 4] = ["usage", "usage-credits", "vim", "workflow-launch-exec"]
+
+pub struct SkillList { pub program: str, pub commands: Option<Vec<server.values.Value>> = .None, pub shown: Option<server.values.Value> = .None }
+
+pub fn SkillList.learn(skills: SkillList, memory: server.harness.Memory, init: server.values.Value) {
+    if !init.has("slash_commands") || !init.has("skills") { return }
+    let own_skills = init.texts_of("skills")
+    let commands = skills.commands.clone() ?? []
+    let is_marked = commands.any({ command => command.has("builtin") })
+    let own: Vec<str> = [command.owned("name") ?? "" for command in commands if command.is_on("builtin")]
+    let built_in: Vec<str> = [name.clone() for name in init.texts_of("slash_commands") if !own_skills.contains(name) && (!is_marked || own.contains(name))]
+    memory.keep(skills.memory_key(), server.values.texts(built_in))
+}
+
+pub fn SkillList.refresh(mut skills: SkillList, memory: server.harness.Memory) -> Option<server.values.Value> {
+    let commands = skills.commands.clone()?
+    let found = skills_from(commands, skills.built_in(memory))
+    if skills.shown is .Some(known) && known.same_as(found) { return .None }
+    skills.shown = .Some(found.clone())
+    .Some(found)
+}
+
+priv fn SkillList.memory_key(skills: SkillList) -> str { "claude/commands/${skills.program}" }
+
+priv fn SkillList.built_in(skills: SkillList, memory: server.harness.Memory) -> Vec<str> {
+    if memory.recall(skills.memory_key()) is .Some(learned) { return learned.texts() }
+    let known = BUILT_IN.to_vec()
+    known.append_cloned(MORE_BUILT_IN.to_vec())
+    known
+}
+
+priv fn skills_from(commands: Vec<server.values.Value>, built_in: Vec<str>) -> server.values.Value {
+    let skills: Vec<server.values.Value> = []
+    let offered: Vec<str> = []
+    for command in commands {
+        let name = command.owned("name") ?? ""
+        if name == server.harness.COMPACT_COMMAND && offered.len() == 0 { offered.push(name.clone()) }
+        if built_in.contains(name) || name.starts_with("__") || name.ends_with(" (MCP)") { continue }
+        skills.push(skill_from(command, name))
+    }
+    offered.push(server.harness.FORK_COMMAND.clone())
+    server.harness.session_skills(skills, "/", offered)
+}
+
+priv fn skill_from(command: server.values.Value, name: str) -> server.values.Value {
+    let described = std.text.trim(command.owned("description") ?? "").clone()
+    let (description, source) = if command.is_on("builtin") { (described, "builtin") } else { origin_of(described, name) }
+    server.values.object()
+        .with_text("invocation", "/$name")
+        .with_text("name", name)
+        .with_some_text("description", if description == "" { Option.None } else { Option.Some(description) })
+        .with_some_text("source", if source == "" { Option.None } else { Option.Some(source) })
+}
+
+priv fn origin_of(description: str, name: str) -> (str, str) {
+    for (suffix, source) in [(" (project)", "project"), (" (user)", "user")] {
+        if description.ends_with(suffix) { return (std.text.trim_end(description[..description.len - suffix.len]).clone(), source.clone()) }
+    }
+    (description.clone(), if name.contains(":") { "plugin" } else { "" })
+}

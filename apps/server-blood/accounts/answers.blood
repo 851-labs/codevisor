@@ -1,0 +1,26 @@
+namespace server.accounts
+
+pub fn answer(mut db: server.db.Database, call: server.db.Call) -> server.db.Answer needs { server.db.Host } fails { server.db.Failure } {
+    match call.method.clone() {
+        "setHarnessEnabled" => {
+            set_harness_enabled(mut db, call.text(0), call.flag(1))?
+            .Nothing
+        },
+        "applyHarnessSettings" => server.db.found_all(with_harness_settings(mut db, call.list(0))?),
+        "listHarnessAccounts" => server.db.found_all(accounts(mut db, call.text(0))?),
+        "getHarnessAccount" => server.db.found_maybe(account(mut db, call.text(0))?),
+        "saveHarnessAccount" => server.db.found(save_account(mut db, call.value(0))?),
+        "updateHarnessAccountAuth" => server.db.found(update_sign_in(mut db, call.text(0), call.value(1))?),
+        "setActiveHarnessAccount" => {
+            select_account(mut db, call.text(0), call.text(1))?
+            .Nothing
+        },
+        "removeHarnessAccount" => {
+            remove_account(mut db, call.text(0))?
+            .Nothing
+        },
+        "bindSessionHarnessAccount" => server.db.found(bind_chat(mut db, call.id(0), call.text(1))?),
+        "rebindHarnessAccountSessions" => server.db.found_whole(rebind_chats(mut db, call.text(0), call.text(1))?),
+        _ => .NotMine,
+    }
+}

@@ -1,0 +1,88 @@
+namespace server.claude
+
+priv const INPUT: str = "input_tokens"
+priv const CREATED_CACHE: str = "cache_creation_input_tokens"
+priv const READ_CACHE: str = "cache_read_input_tokens"
+
+pub struct ContextUse { pub model: Option<str>, pub used: f64 }
+
+pub fn context_use(reply: server.values.Value) -> Option<ContextUse> {
+    let usage = reply.object_of("usage")?.to_owned()
+    let input = tokens(usage, INPUT)
+    let created = tokens(usage, CREATED_CACHE)
+    let read = tokens(usage, READ_CACHE)
+    if input is .None && created is .None && read is .None { return .None }
+    .Some(ContextUse { model: reply.owned("model"), used: (input ?? 0.0) + (created ?? 0.0) + (read ?? 0.0) })
+}
+
+pub fn usage_update(result: server.values.Value, context: Option<ContextUse>, model: str) -> Option<server.values.Value> {
+    let usage = result.record("usage")
+    let input = finite(usage, INPUT)
+    let cached = (finite(usage, CREATED_CACHE) ?? 0.0) + (finite(usage, READ_CACHE) ?? 0.0)
+    let output = finite(usage, "output_tokens")
+    let has_tokens = input is .Some(_) || output is .Some(_) || cached != 0.0
+    let total: Option<f64> = if has_tokens { .Some((input ?? 0.0) + cached + (output ?? 0.0)) } else { .None }
+    let cost = finite(result, "total_cost_usd")
+    if total is .None && cost is .None && context is .None { return .None }
+    let update = server.values.object()
+        .with_text("sessionUpdate", "usage_update")
+        .with_some_real("used", used_by(context))
+        .with_some_real("size", context_window(result.record("modelUsage"), model_of(context), model))
+        .with_some_real("inputTokens", input)
+        .with_some_real("cachedInputTokens", if cached == 0.0 { Option.None } else { Option.Some(cached) })
+        .with_some_real("outputTokens", output)
+        .with_some_real("totalTokens", total)
+    let .Some(amount) = cost else { return .Some(update) }
+    .Some(update.with("cost", server.values.object().with_real("amount", amount).with_text("currency", "USD").with_text("kind", "reported")))
+}
+
+pub fn session_context(usage: server.values.Value) -> server.values.Value {
+    let categories = [picked(category, ["name", "tokens", "color", "isDeferred"]) for category in usage.items_of("categories")]
+    let tools = [picked(tool, ["name", "serverName", "tokens", "isLoaded"]) for tool in usage.items_of("mcpTools")]
+    server.values.object()
+        .with_some_text("model", usage.filled("model"))
+        .with_copy("totalTokens", usage)
+        .with_copy("maxTokens", usage)
+        .with("categories", server.values.list(categories))
+        .with("mcpTools", server.values.list(tools))
+}
+
+priv fn picked(value: server.values.Value, names: [str]) -> server.values.Value {
+    let kept = server.values.object()
+    for name in names { if value.has(name) { kept = kept.with_copy(name, value) } }
+    kept
+}
+
+priv fn used_by(context: Option<ContextUse>) -> Option<f64> { .Some(context?.used) }
+
+priv fn model_of(context: Option<ContextUse>) -> str {
+    match context {
+        .Some(known) => known.model.clone() ?? "",
+        .None => "",
+    }
+}
+
+priv fn context_window(windows: server.values.Value, latest: str, chosen: str) -> Option<f64> {
+    for model in [latest.clone(), chosen.clone()] {
+        if model == "" { continue }
+        if window_of(windows.record(model)) is .Some(size) { return .Some(size) }
+    }
+    let sizes: Vec<f64> = []
+    for name in windows.names() { if window_of(windows.record(name)) is .Some(size) && !sizes.any({ known => known == size }) { sizes.push(size) } }
+    if sizes.len() == 1 { .Some(sizes[0]) } else { .None }
+}
+
+priv fn window_of(entry: server.values.Value) -> Option<f64> {
+    let size = finite(entry, "contextWindow")?
+    if size > 0.0 { .Some(size) } else { .None }
+}
+
+priv fn tokens(usage: server.values.Value, name: str) -> Option<f64> {
+    let count = finite(usage, name)?
+    if count >= 0.0 { .Some(count) } else { .None }
+}
+
+priv fn finite(value: server.values.Value, name: str) -> Option<f64> {
+    let number = value.number_of(name)?
+    if number.is_finite() { .Some(number) } else { .None }
+}

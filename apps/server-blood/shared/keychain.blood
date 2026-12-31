@@ -1,0 +1,61 @@
+namespace server.shared
+
+struct KeychainItem { service: str, account: str }
+
+priv const SECURITY: str = "/usr/bin/security"
+priv const PATIENCE_NS: u64 = 5000000000
+priv const NOT_FOUND: u8 = 44
+priv const CLAUDE_SERVICE: str = "Claude Code-credentials"
+priv const CLAUDE_NAME: str = "^[a-zA-Z0-9._-]+$$"
+priv const UNKNOWN_CLAUDE_NAME: str = "claude-code-user"
+priv const FOLDER_DIGEST: u64 = 8
+priv const CODEX_DIGEST: u64 = 16
+
+fn has_keychain(settings: server.app.Settings) -> bool { settings.uses_keychain && std.os.target() == .MacOs }
+
+fn claude_service(folder: str, is_usual: bool) -> str {
+    if is_usual { return CLAUDE_SERVICE.clone() }
+    "$CLAUDE_SERVICE-${digest(std.path.normalize(folder))[..FOLDER_DIGEST]}"
+}
+
+fn claude_item(service: str, env: server.environment.Environment) -> KeychainItem needs { server.environment.Account } {
+    let name = env.filled("USER") ?? account_name()
+    KeychainItem { service: service.clone(), account: if server.text.matches(name, CLAUDE_NAME) { name } else { UNKNOWN_CLAUDE_NAME.clone() } }
+}
+
+fn codex_item(folder: str) -> KeychainItem needs { std.sys.Fs, std.os.Libc } {
+    let found: Option<str> = try server.files.real_path(folder)
+    let whole = found ?? std.path.normalize(folder)
+    KeychainItem { service: "Codex Auth", account: "cli|${digest(whole)[..CODEX_DIGEST]}" }
+}
+
+fn KeychainItem.read(item: KeychainItem) -> Option<server.values.Value> needs { std.sys.Process } fails { server.vault.Refusal } {
+    let output = item.asked(["find-generic-password", "-a", item.account.clone(), "-s", item.service.clone(), "-w"])?
+    if is_missing(output) { return .None }
+    if output.status != .Code(0) { fail server.vault.outage("The Keychain could not be read") }
+    let document = server.values.parse_json_text(std.text.trim(output.stdout)) ?? return .None
+    if document.is_object() { .Some(document) } else { .None }
+}
+
+fn KeychainItem.remove(item: KeychainItem) -> bool needs { std.sys.Process } fails { server.vault.Refusal } {
+    let output = item.asked(["delete-generic-password", "-a", item.account.clone(), "-s", item.service.clone()])?
+    if is_missing(output) { return false }
+    if output.status != .Code(0) { fail server.vault.outage("The Keychain item could not be removed") }
+    true
+}
+
+fn KeychainItem.save(item: KeychainItem, document: server.values.Value) needs { std.sys.Process } fails { server.vault.Refusal } {
+    let secret = std.enc.hex_str(std.bytes.of_str(document.to_json()))
+    let launch = server.processes.Launch { program: SECURITY.clone(), args: ["-i"], timeout_ns: PATIENCE_NS, input: .Pipe }
+    let output = server.vault.checked(try launch.exchange(std.bytes.of_str("add-generic-password -U -a \"${item.account}\" -s \"${item.service}\" -X \"$secret\"\n")))?
+    if output.status != .Code(0) { fail server.vault.outage("The Keychain item could not be saved") }
+}
+
+priv fn KeychainItem.asked(item: KeychainItem, args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { server.vault.Refusal } {
+    let launch = server.processes.Launch { program: SECURITY.clone(), args: args.clone(), timeout_ns: PATIENCE_NS }
+    server.vault.checked(try launch.output())?
+}
+
+priv fn is_missing(output: std.sys.Output) -> bool { output.status == .Code(NOT_FOUND) }
+
+priv fn account_name() -> str needs { server.environment.Account } { server.environment.account_name() ?? "" }

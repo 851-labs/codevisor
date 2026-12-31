@@ -1,0 +1,121 @@
+namespace server.runner
+
+pub fn answer(id: u64, value: (mut cbor.Encoder) -> ()) -> server.wire.Frame {
+    server.wire.frame_of { mut e =>
+        e.map(3)
+        begin_response(mut e, id)
+        e.text("result")
+        value(mut e)
+    }
+}
+
+pub fn answer_done(id: u64) -> server.wire.Frame {
+    server.wire.frame_of { mut e =>
+        e.map(2)
+        begin_response(mut e, id)
+    }
+}
+
+pub fn answer_text(id: u64, text: str) -> server.wire.Frame { answer(id) { mut e => e.text(text) } }
+
+pub fn answer_text_or_null(id: u64, text: Option<str>) -> server.wire.Frame { answer(id) { mut e => write_text_or_null(mut e, text) } }
+
+pub fn answer_text_if_any(id: u64, text: Option<str>) -> server.wire.Frame {
+    match text {
+        .Some(known) => answer_text(id, known),
+        .None => answer_done(id),
+    }
+}
+
+pub fn answer_flag(id: u64, flag: bool) -> server.wire.Frame { answer(id) { mut e => e.bool(flag) } }
+
+pub fn answer_texts(id: u64, texts: Vec<str>) -> server.wire.Frame { answer(id) { mut e => write_texts(mut e, texts) } }
+
+pub fn write_texts(mut e: cbor.Encoder, texts: Vec<str>) {
+    e.array(texts.len())
+    for text in texts { e.text(text) }
+}
+
+pub fn callback_message(callback: u64, texts: Vec<str>) -> server.wire.Frame {
+    server.wire.frame_of { mut e =>
+        e.map(3)
+        e.text("type")
+        e.text("callback")
+        e.text("ref")
+        e.u64(callback)
+        e.text("args")
+        write_texts(mut e, texts)
+    }
+}
+
+pub fn answer_failure(id: u64, operation: str, thrown: server.thrown.Thrown) -> server.wire.Frame {
+    server.wire.frame_of { mut e =>
+        e.map(3)
+        begin_response(mut e, id)
+        e.text("error")
+        e.map(3)
+        e.text("operation")
+        e.text(operation)
+        e.text("message")
+        e.text(thrown.message)
+        e.text("thrown")
+        write_thrown(mut e, thrown)
+    }
+}
+
+pub fn answer_refusal(id: u64, operation: str, message: str) -> server.wire.Frame {
+    server.wire.frame_of { mut e =>
+        e.map(3)
+        begin_response(mut e, id)
+        e.text("error")
+        e.map(2)
+        e.text("operation")
+        e.text(operation)
+        e.text("message")
+        e.text(message)
+    }
+}
+
+pub fn write_thrown(mut e: cbor.Encoder, thrown: server.thrown.Thrown) {
+    e.map(3)
+    e.text("name")
+    e.text(thrown.name)
+    e.text("message")
+    e.text(thrown.message)
+    e.text("fields")
+    e.map(thrown.fields.len())
+    for field in thrown.fields {
+        e.text(field.name)
+        match field.value {
+            .Text { value } => e.text(value),
+            .Number { value } => e.i64(value),
+            .Null => e.null(),
+        }
+    }
+}
+
+pub fn write_text_or_null(mut e: cbor.Encoder, text: Option<str>) {
+    match text {
+        .Some(known) => e.text(known),
+        .None => e.null(),
+    }
+}
+
+pub fn write_present(mut e: cbor.Encoder, fields: Vec<(str, Option<str>)>) {
+    let present: u64 = 0
+    for (_, value) in fields { if value is .Some(_) { present += 1 } }
+    e.map(present)
+    for (name, value) in fields {
+        if value is .Some(text) {
+            e.text(name)
+            e.text(text)
+        }
+    }
+}
+
+priv fn begin_response(mut e: cbor.Encoder, id: u64) {
+    e.text("type")
+    e.text("response")
+    e.text("id")
+    e.u64(id)
+}

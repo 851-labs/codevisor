@@ -1,0 +1,24 @@
+namespace server.bots
+
+priv const AGENT_VERB: str = "x-codevisor-agent-verb"
+
+pub fn refuse_verb_on_bot(app: server.app.App, request: server.http.Request) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(verb) = request.header(AGENT_VERB) else { return }
+    let parts = request.path.split("/")
+    if parts.len() < 4 || parts[1] != "v1" || parts[2] != "sessions" || parts[3] == "" { return }
+    let id = server.text.decoded_component(parts[3]) ?? fail server.http.bad_request("URI malformed")
+    refuse_as_agent(app, id, verb)?
+}
+
+pub fn refuse_as_agent(app: server.app.App, agent: str, action: str) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(bot) = app.with_store({ mut store => server.bots.bot_owning(mut store.db, .None, .None, .Some(agent.clone()))? })? else { return }
+    if std.text.lower(bot.said("sessionId")) != std.text.lower(agent) { return }
+    fail server.http.refused(409, "Cannot $action ${bot.said("name")}: it is a bot, not an agent. Bots belong to the user")
+}
+
+pub fn refuse_owned(app: server.app.App, owner: server.values.Value, action: str, remedy: Option<str>) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(bot) = app.with_store({ mut store => server.bots.bot_owning(mut store.db, owner.owned("projectId"), owner.owned("workspaceId"), owner.owned("sessionId"))? })? else { return }
+    let refusal = "Cannot $action: it belongs to the bot ${bot.said("name")}"
+    if remedy is .Some(advice) { fail server.http.refused(409, "$refusal. $advice") }
+    fail server.http.refused(409, refusal)
+}

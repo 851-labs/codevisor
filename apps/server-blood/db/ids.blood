@@ -1,0 +1,24 @@
+namespace server.db
+
+priv const DASH: u8 = 45
+priv const ID_LENGTH: u64 = 36
+
+pub fn is_id(text: str) -> bool {
+    if text.len() != ID_LENGTH { return false }
+    for at in 0..ID_LENGTH {
+        let letter = text.byte(at)
+        if is_dash_place(at) != (letter == DASH) { return false }
+        if letter != DASH && !is_hex(letter) { return false }
+    }
+    true
+}
+
+pub fn canonical_id(id: str) -> str { if is_id(id) { std.text.ascii_lower_str(id) } else { id.clone() } }
+
+pub fn new_id() -> str needs { std.sys.Random } { server.harness.new_id() }
+
+pub fn now() -> str needs { std.sys.Clock } { server.text.moment_text(server.text.now_ms()) }
+
+pub fn is_hex(letter: u8) -> bool { (letter >= 48 && letter <= 57) || (letter >= 97 && letter <= 102) || (letter >= 65 && letter <= 70) }
+
+priv fn is_dash_place(at: u64) -> bool { at == 8 || at == 13 || at == 18 || at == 23 }

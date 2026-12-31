@@ -1,0 +1,75 @@
+namespace server.boot
+
+@derive(Copy, Eq) pub enum Stage { LoadingRuntime, AcquiringDatabase, OpeningDatabase, RestoringTerminals, InitializingServices, CheckingHealth, Ready }
+
+pub struct Startup { priv path: str, priv boot_id: str, priv started_ms: f64, priv stage: Stage }
+
+priv const FORMAT: u64 = 1
+priv const MILESTONES: u64 = 7
+
+pub fn Startup.new(path: str, boot_id: str) -> Startup needs { std.sys.Clock } {
+    Startup { path: path.clone(), boot_id: boot_id.clone(), started_ms: server.text.now_ms(), stage: .LoadingRuntime }
+}
+
+pub fn Startup.reach(mut startup: Startup, stage: Stage) needs { server.app.AppHost } {
+    startup.stage = stage
+    let state = if stage == .Ready { "ready" } else { "starting" }
+    startup.log(state, "")
+    startup.write(startup.told(state))
+}
+
+pub fn Startup.work(startup: Startup, id: str, name: str, completed: f64, total: f64) needs { server.app.AppHost } {
+    let work = server.values.object().with_text("id", id).with_text("name", name).with_real("completed", completed).with_real("total", total)
+    startup.write(startup.told("starting").with("work", work))
+}
+
+pub fn Startup.fail(startup: Startup, problem: str) needs { server.app.AppHost } {
+    startup.log("failed", ": $problem")
+    startup.write(startup.told("failed").with_text("error", problem))
+}
+
+priv fn Startup.told(startup: Startup, state: str) -> server.values.Value needs { server.app.AppHost } {
+    server.values.object()
+        .with_number("version", FORMAT)
+        .with_text("bootId", startup.boot_id)
+        .with_number("pid", std.sys.Process.pid().to_u64())
+        .with_text("startedAt", server.text.moment_text(startup.started_ms))
+        .with_text("updatedAt", server.text.moment_text(server.text.now_ms()))
+        .with_real("elapsedMs", startup.elapsed_ms())
+        .with_text("stage", startup.stage.name())
+        .with_number("completed", startup.stage.milestone())
+        .with_number("total", MILESTONES)
+        .with_text("state", state)
+}
+
+priv fn Startup.elapsed_ms(startup: Startup) -> f64 needs { std.sys.Clock } { std.num.max(server.text.now_ms() - startup.started_ms, 0.0) }
+
+priv fn Startup.log(startup: Startup, state: str, detail: str) needs { std.sys.Stdio, std.sys.Clock } {
+    std.sys.Stdio.eprintln("[startup ${startup.boot_id}] ${startup.stage.name()} $state (${startup.elapsed_ms().to_u64()} ms)$detail")
+}
+
+priv fn Startup.write(startup: Startup, told: server.values.Value) needs { server.app.AppHost } {
+    if (try write_state(startup.path, told)) is .Err(thrown) { std.sys.Stdio.eprintln("Startup status unavailable: ${thrown.message}") }
+}
+
+priv fn Stage.name(stage: Stage) -> str {
+    match stage {
+        .LoadingRuntime => "loadingRuntime",
+        .AcquiringDatabase => "acquiringDatabase",
+        .OpeningDatabase => "openingDatabase",
+        .RestoringTerminals => "restoringTerminals",
+        .InitializingServices => "initializingServices",
+        .CheckingHealth => "checkingHealth",
+        .Ready => "ready",
+    }
+}
+
+priv fn Stage.milestone(stage: Stage) -> u64 {
+    match stage {
+        .LoadingRuntime => 2,
+        .AcquiringDatabase | .OpeningDatabase => 3,
+        .RestoringTerminals => 4,
+        .InitializingServices => 5,
+        .CheckingHealth | .Ready => 6,
+    }
+}

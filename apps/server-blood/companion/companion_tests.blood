@@ -1,0 +1,7 @@
+namespace server.companion
+
+test "names the app's socket after the data folder" {
+    assert place_hash("") == "811c9dc5"
+    assert place_hash("/Users/someone/.codevisor/data") == "f566bfdd"
+    assert place_hash("x5") == "c630836"
+}

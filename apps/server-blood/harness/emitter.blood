@@ -1,0 +1,208 @@
+namespace server.harness
+
+pub bundle EmitHost = { std.sys.Random, std.sys.Clock }
+
+priv const FOREVER_NS: u64 = 9000000000000000000
+
+pub linear struct Emitter {
+    priv stream: std.sync.Shared<std.sync.Mutex<Stream>>,
+    priv settled: std.sync.Shared<std.sync.WaitFlag>,
+    priv journal: server.journal.Journal,
+}
+
+pub linear struct Adoption {
+    pub route: str,
+    pub session: str,
+    pub account: Option<str>,
+    pub metadata: server.values.Value,
+    pub guard: Option<BotGuard>,
+    pub mode_wishes: Option<std.sync.Sink<str>>,
+}
+
+priv linear struct Stream {
+    route: Option<str>,
+    session: str,
+    account: Option<str>,
+    metadata: server.values.Value,
+    guard: Option<BotGuard>,
+    mode_wishes: Option<std.sync.Sink<str>>,
+    phases: Phases,
+    awaited: Option<Expected>,
+}
+
+priv struct Expected { key: str, turn: Option<str> }
+
+pub fn Emitter.new(journal: server.journal.Journal) -> Emitter {
+    let stream = Stream {
+        route: .None,
+        session: "",
+        account: .None,
+        metadata: server.values.null(),
+        guard: .None,
+        mode_wishes: .None,
+        phases: Phases {},
+        awaited: .None,
+    }
+    Emitter { stream: std.sync.Shared.new_mutex(move stream), settled: std.sync.Shared.new(std.sync.WaitFlag.new()), journal: journal.share() }
+}
+
+pub fn Emitter.share(emitter: Emitter) -> Emitter {
+    Emitter { stream: emitter.stream.share(), settled: emitter.settled.share(), journal: emitter.journal.share() }
+}
+
+pub fn Emitter.release(move emitter: Emitter) {
+    let Emitter { stream, settled, journal } = move emitter
+    std.sync.Shared.release_mutex_with(move stream, { move last => release_stream(move last) })
+    std.sync.Shared.release_with(move settled, { move flag => std.sync.WaitFlag.close(move flag) })
+    server.journal.Journal.release(move journal)
+}
+
+pub fn Adoption.of(route: str, session: str, account: Option<str>) -> Adoption {
+    Adoption { route: route.clone(), session: session.clone(), account: account.clone(), metadata: server.values.null(), guard: .None, mode_wishes: .None }
+}
+
+pub fn Adoption.watch_over(mut adoption: Adoption, guard: BotGuard, move wishes: std.sync.Sink<str>) {
+    adoption.guard = .Some(guard.clone())
+    release_wishes(std.mem.replace(mut adoption.mode_wishes, .Some(move wishes)))
+}
+
+pub fn Emitter.adopt(emitter: Emitter, move adoption: Adoption) {
+    let Adoption { route, session, account, metadata, guard, mode_wishes } = move adoption
+    std.sync.Shared.with_mutex(emitter.stream, { mut stream =>
+        stream.route = .Some(route)
+        stream.session = session
+        stream.account = account
+        stream.metadata = metadata
+        stream.guard = guard
+        release_wishes(std.mem.replace(mut stream.mode_wishes, move mode_wishes))
+    })
+    emitter.settled.with { flag => flag.notify_all() }
+}
+
+pub fn Emitter.abandon(emitter: Emitter) {
+    std.sync.Shared.with_mutex(emitter.stream, { mut stream =>
+        stream.route = .None
+        release_wishes(std.mem.replace(mut stream.mode_wishes, .None))
+    })
+    emitter.settled.with { flag => flag.notify_all() }
+}
+
+pub fn Emitter.wait_until_adopted(emitter: Emitter) { emitter.settled.with { flag => { let _ = flag.wait_timeout(FOREVER_NS) } } }
+
+pub fn Emitter.reroute(emitter: Emitter, route: str) { std.sync.Shared.with_mutex(emitter.stream, { mut stream => stream.route = .Some(route.clone()) }) }
+
+pub fn Emitter.metadata(emitter: Emitter) -> server.values.Value { std.sync.Shared.with_mutex(emitter.stream, { mut stream => stream.metadata.clone() }) }
+
+pub fn Emitter.guard(emitter: Emitter) -> Option<BotGuard> { std.sync.Shared.with_mutex(emitter.stream, { mut stream => stream.guard.clone() }) }
+
+pub fn Emitter.output(emitter: Emitter, move payload: server.values.Value) needs { EmitHost } { emitter.emit("session.output", move payload) }
+
+pub fn Emitter.update(emitter: Emitter, move payload: server.values.Value) needs { EmitHost } { emitter.emit("session.updated", move payload) }
+
+pub fn Emitter.error(emitter: Emitter, message: str) needs { EmitHost } {
+    emitter.emit("session.error", server.values.object().with_text("message", message))
+}
+
+pub fn Emitter.relay(emitter: Emitter, move event: server.journal.Event) needs { EmitHost } {
+    let session = std.sync.Shared.with_mutex(emitter.stream, { mut stream => stream.session.clone() })
+    if event.subject == session { emitter.emit(event.kind, event.payload) }
+}
+
+pub fn Emitter.expect(emitter: Emitter, key: str) {
+    std.sync.Shared.with_mutex(emitter.stream, { mut stream => stream.awaited = .Some(Expected { key: key.clone(), turn: .None }) })
+}
+
+pub fn Emitter.stop_expecting(emitter: Emitter, key: str) {
+    std.sync.Shared.with_mutex(emitter.stream, { mut stream => if stream.is_awaiting(key) { stream.awaited = .None } })
+}
+
+priv fn Emitter.emit(emitter: Emitter, kind: str, move payload: server.values.Value) needs { EmitHost } {
+    std.sync.Shared.with_mutex(emitter.stream, { mut stream =>
+        let .Some(route) = stream.route.clone() else { return }
+        let event = stream.prepared(server.journal.Event { kind: kind.clone(), subject: stream.session.clone(), payload })
+        for labeled in move stream.phases.label(move event) { emitter.journal.accept(route, labeled, stream.key_for(labeled)) }
+    })
+}
+
+priv fn Stream.prepared(mut stream: Stream, move event: server.journal.Event) -> server.journal.Event {
+    let guarded = stream.guarded(move event)
+    stream.note(guarded)
+    stopped_on(plainly(move guarded), stream.account)
+}
+
+priv fn Stream.guarded(mut stream: Stream, move event: server.journal.Event) -> server.journal.Event {
+    if stream.guard is .None { return move event }
+    let guard = stream.guard.clone() ?? BotGuard.of(server.values.null())
+    let wish = guard.follow(event)
+    let filtered = guard.filtered(move event)
+    stream.guard = .Some(guard)
+    if wish is .Some(mode) && stream.mode_wishes is .Some(wishes) { let _ = wishes.send(mode.clone()) }
+    filtered
+}
+
+priv fn Stream.note(mut stream: Stream, event: server.journal.Event) {
+    let payload = event.payload
+    if event.kind == "session.updated" && is_list(payload, "configOptions") { stream.metadata.put("configOptions", server.values.list(payload.items_of("configOptions").to_vec())) }
+    if announced_mode(event) is .Some(mode) && stream.metadata.object_of("modes") is .Some(modes) {
+        stream.metadata.put("modes", modes.to_owned().with_text("currentModeId", mode))
+    }
+    if event.kind == "session.output" && describes_skills(payload) {
+        let skills = server.values.object().with_copy("invocationPrefix", payload).with_copy("skills", payload)
+        if is_list(payload, "commands") { skills = skills.with_copy("commands", payload) }
+        stream.metadata.put("skills", skills)
+    }
+}
+
+priv fn Stream.is_awaiting(stream: Stream, key: str) -> bool {
+    match stream.awaited {
+        .Some(awaited) => awaited.key == key,
+        .None => false,
+    }
+}
+
+priv fn Stream.key_for(mut stream: Stream, event: server.journal.Event) -> Option<str> {
+    if event.kind != "session.updated" { return .None }
+    let state = event.payload.text_of("turnState")?.to_owned()
+    let awaited = stream.awaited.clone()?
+    let turn = (event.payload.text_of("turnId") ?? "").to_owned()
+    if state == "started" {
+        if !event.payload.is_text("initiatedBy", "agent") { stream.awaited = .Some(Expected { key: awaited.key.clone(), turn: .Some(turn) }) }
+        return .None
+    }
+    if state != "ended" || awaited.turn != .Some(turn) { return .None }
+    stream.awaited = .None
+    .Some(awaited.key)
+}
+
+priv fn plainly(move event: server.journal.Event) -> server.journal.Event {
+    if event.kind == "session.error" { return with_plain_text(move event, "message") }
+    if event.kind == "session.updated" { return with_plain_text(move event, "stopDetail") }
+    move event
+}
+
+priv fn with_plain_text(move event: server.journal.Event, name: str) -> server.journal.Event {
+    if event.payload.text_of(name) is .Some(text) { event.payload.put(name, server.values.text(plain_failure_text(text))) }
+    move event
+}
+
+priv fn stopped_on(move event: server.journal.Event, account: Option<str>) -> server.journal.Event {
+    let .Some(id) = account else { return move event }
+    if event.kind != "session.updated" || !event.payload.is_text("turnState", "ended") { return move event }
+    if event.payload.is_text("stopKind", "usageLimit") { event.payload.put("stoppedOnAccountId", server.values.text(id)) }
+    move event
+}
+
+priv fn describes_skills(payload: server.values.Value) -> bool {
+    payload.is_text("sessionUpdate", SKILLS_UPDATE) && is_list(payload, "skills") && payload.text_of("invocationPrefix") is .Some(_)
+}
+
+priv fn release_stream(move stream: Stream) {
+    let Stream { route, session, account, metadata, guard, mode_wishes, phases, awaited } = move stream
+    release_wishes(move mode_wishes)
+}
+
+priv fn release_wishes(move wishes: Option<std.sync.Sink<str>>) {
+    let .Some(sink) = move wishes else { return }
+    sink.close()
+    std.sync.Sink.release(move sink)
+}

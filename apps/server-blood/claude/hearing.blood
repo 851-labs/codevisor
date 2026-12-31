@@ -1,0 +1,77 @@
+namespace server.claude
+
+pub bundle Hearing = { server.harness.EmitHost, std.sys.Fs, std.os.Libc, std.sys.Stdio }
+
+priv const THREAD_MESSAGES: [str; 3] = ["assistant", "stream_event", "user"]
+priv const ASIDES: [str; 4] = ["session_state_changed", "post_turn_summary", "task_summary", "active_goal"]
+
+pub fn State.hear(mut state: State, kind: str, message: server.values.Value) needs { Hearing } {
+    state.remember_error_result(kind, message)
+    if kind == "system" && message.is_text("subtype", "init") { return state.hear_start(message) }
+    if state.is_retired { return }
+    if kind == "system" && message.is_text("subtype", "model_refusal_fallback") { return state.hear_refused_model(message) }
+    state.hear_live(kind, message, false)
+}
+
+pub fn State.hear_live(mut state: State, kind: str, message: server.values.Value, is_mirrored: bool) needs { Hearing } {
+    if !is_mirrored && server.harness.is_one_of(kind, THREAD_MESSAGES) && !state.accepts_thread(message) { return }
+    match kind {
+        "stream_event" => state.hear_stream(message),
+        "assistant" => state.hear_reply(message),
+        "user" => state.hear_tool_results(message),
+        "rate_limit_event" => state.hear_limits(message.record("rate_limit_info")),
+        "result" => state.hear_result(message),
+        "system" => state.hear_system(message),
+        _ => {},
+    }
+}
+
+pub fn State.publish_skills(mut state: State) needs { server.harness.EmitHost } {
+    if state.skills.refresh(state.memory) is .Some(skills) { state.emitter.output(server.harness.skills_update(skills)) }
+}
+
+pub fn State.stream_failure(state: State, message: str) -> Option<str> {
+    if message == "" { return .None }
+    if state.result_error is .Some(text) { return .Some("Claude Code returned an error result: $text") }
+    .Some(message.clone())
+}
+
+priv fn State.remember_error_result(mut state: State, kind: str, message: server.values.Value) {
+    if kind == "system" && server.harness.is_one_of(message.owned("subtype") ?? "", ASIDES) { return }
+    state.result_error = if kind == "result" && message.is_on("is_error") { .Some(error_text(message)) } else { .None }
+}
+
+priv fn error_text(result: server.values.Value) -> str {
+    if result.is_text("subtype", "success") { return result.owned("result") ?? "" }
+    let said: Vec<str> = [std.text.trim(text).clone() for text in result.texts_of("errors")]
+    std.text.join([text.clone() for text in said if text != ""], "; ")
+}
+
+priv fn State.hear_start(mut state: State, message: server.values.Value) needs { server.harness.EmitHost } {
+    state.skills.learn(state.memory, message)
+    state.publish_skills()
+    let expected = state.choices.model.clone()
+    let _ = state.choices.follow_model(message.owned("model") ?? "")
+    if message.owned("fast_mode_state") is .Some(speed) { state.choices.is_fast = speed == "on" }
+    let is_replaced = expected != "" && state.choices.models.len() > 0 && state.choices.model != expected
+    if is_replaced && !state.is_retired { state.announce_fallback(expected, state.choices.model.clone(), .None) }
+}
+
+priv fn State.hear_refused_model(mut state: State, message: server.values.Value) needs { server.harness.EmitHost } {
+    let fallback = state.choices.follow_model(message.owned("fallback_model") ?? "")
+    state.announce_fallback(message.owned("original_model") ?? "", fallback, message.owned("api_refusal_category"))
+}
+
+priv fn State.announce_fallback(mut state: State, original: str, fallback: str, category: Option<str>) needs { server.harness.EmitHost } {
+    let described = server.values.object()
+        .with("category", if category is .Some(name) { server.values.text(name) } else { server.values.null() })
+        .with_text("fallbackModel", fallback)
+        .with_text("originalModel", original)
+    state.emitter.update(server.values.object().with("modelFallback", described))
+    let _ = state.announce_option("model", state.choices.model.clone())
+}
+
+priv fn State.hear_limits(mut state: State, info: server.values.Value) needs { server.harness.EmitHost } {
+    state.trouble.rate = .Some(info.clone())
+    if observed_limits(info, server.text.now_ms()) is .Some(observed) { state.emitter.update(observed.clone()) }
+}

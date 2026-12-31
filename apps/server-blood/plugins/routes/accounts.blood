@@ -1,0 +1,99 @@
+namespace server.plugins.routes
+
+priv const SIGNED_IN: str = "Signed in. You can return to Codevisor."
+
+fn account_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure } {
+    if request.is("POST", "/v1/plugins/oauth/complete") {
+        needs_tools(app)?
+        finish_from(app, connection.shaped("CompletePluginAccountOAuthRequest")?.said("callbackUrl"))?
+        return .Some(server.http.ok(server.values.object().with_flag("completed", true)))
+    }
+    if request.at("GET", "/v1/plugins/:serverId/accounts/:accountId/ingress")? is .Some(found) {
+        needs_events(app)?
+        let urls = server.plugins.ingress_urls(app, found.said("serverId"), found.said("accountId"))?
+        return .Some(server.http.ok(server.values.object().with("ingress", server.values.list([server.values.object().with_text("name", one.name).with_some_text("title", one.title.clone()).with_text("url", one.url) for one in urls]))))
+    }
+    if request.at("GET", "/v1/plugins/:serverId/accounts/:accountId/guide")? is .Some(found) {
+        needs_tools(app)?
+        let id = found.said("serverId")
+        let account = found.said("accountId")
+        return .Some(server.http.ok(server.plugins.accounts.guide_for(app, id, account, { => server.plugins.guide_urls(app, id, account) })?))
+    }
+    if request.at("POST", "/v1/plugins/:serverId/accounts/oauth/start")? is .Some(found) { return .Some(start(app, request, mut connection, found.said("serverId"))?) }
+    if request.id_along("/v1/plugins/:serverId/accounts")? is .Some(id) { return collection_reply(app, request, mut connection, id)? }
+    if request.along("/v1/plugins/:serverId/accounts/:accountId")? is .Some(found) { return member_reply(app, request, mut connection, found)? }
+    .None
+}
+
+pub fn finish_page(app: server.app.App, request: server.http.Request) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused } {
+    needs_tools(app)?
+    let state = request.said("state")
+    let outcome = try finish(app, state, request.asked("code"), request.asked("error"))
+    let scheme = app.handoffs.take_app(state)
+    let .Err(refused) = outcome else { return server.http.html(server.pages.finished_page(SIGNED_IN, scheme)) }
+    if scheme is .None { fail refused.clone() }
+    server.http.html(server.pages.finished_page("${server.pages.FAILED} ${refused.message}", scheme))
+}
+
+priv fn collection_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, id: str) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure } {
+    needs_tools(app)?
+    match request.method {
+        "GET" => .Some(server.http.ok(server.values.object().with("accounts", server.values.list(server.plugins.accounts.listed_accounts(app, id)?)))),
+        "POST" => .Some(server.http.ok(server.plugins.accounts.save_account(app, id, connection.shaped("SavePluginAccountRequest")?, .None)?)),
+        _ => .None,
+    }
+}
+
+priv fn member_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, found: server.http.Found) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure } {
+    needs_tools(app)?
+    let id = found.said("serverId")
+    let account = found.said("accountId")
+    match request.method {
+        "DELETE" => {
+            let outcome = server.plugins.accounts.remove_account(app, id, account, request.said("uninstallPersonalGitHub") == "true")?
+            .Some(server.http.ok(server.values.object().with_flag("removed", true).with_some_text("personalGitHubInstallation", outcome)))
+        },
+        "PUT" => .Some(server.http.ok(server.plugins.accounts.save_account(app, id, connection.shaped("SavePluginAccountRequest")?, .Some(account))?)),
+        _ => .None,
+    }
+}
+
+priv fn start(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, id: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure } {
+    needs_tools(app)?
+    let body = connection.json()?
+    let asked = server.shapes.trimmed("StartPluginAccountOAuthRequest", body) ?? fail server.http.bad_request("Request body does not match StartPluginAccountOAuthRequest")
+    let scheme = request.asked("app")
+    let begin = server.plugins.accounts.Begin { account: asked.owned("accountId"), label: asked.owned("label"), values: body.record("values"), app: scheme.clone(), is_cross_device: request.said("crossDevice") == "1" }
+    match try begun(app, id, begin) {
+        .Ok(started) => {
+            let url = started.said("authorizationUrl")
+            app.handoffs.remember_app(url, scheme)
+            app.handoffs.send_on(request.said("ticket"), url)
+            server.http.ok(started.clone())
+        },
+        .Err(refused) => {
+            app.handoffs.refuse(request.said("ticket"), refused.message)
+            fail refused.clone()
+        },
+    }
+}
+
+priv fn begun(app: server.app.App, id: str, begin: server.plugins.accounts.Begin) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    try { server.plugins.accounts.begin_sign_in(app, id, begin)? } catch {
+        server.http.Refused { status, message, code, details } => fail server.http.Refused { status, message, code, details },
+        server.db.Failure { message, .. } => fail server.http.refused(500, message),
+    }
+}
+
+priv fn finish_from(app: server.app.App, callback: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    let parsed: Option<std.url.Url> = try std.url.parse(callback)
+    let url = parsed ?? fail server.http.bad_request("That isn't a sign-in callback URL")
+    finish(app, server.plugins.accounts.query_said(url, "state") ?? "", server.plugins.accounts.query_said(url, "code"), server.plugins.accounts.query_said(url, "error"))?
+}
+
+pub fn finish(app: server.app.App, state: str, code: Option<str>, error: Option<str>) needs { server.app.AppHost } fails { server.http.Refused } {
+    try { server.plugins.accounts.finish_sign_in(app, state, code, error)? } catch {
+        server.http.Refused { status, message, code, details } => fail server.http.Refused { status, message, code, details },
+        server.db.Failure { message, .. } => fail server.http.refused(500, message),
+    }
+}

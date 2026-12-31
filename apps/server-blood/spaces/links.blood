@@ -1,0 +1,97 @@
+namespace server.spaces
+
+priv struct Found { index: u64, url: str, title: str }
+
+priv struct Search { source: str, code: server.delivery.Code, claimed: Vec<bool>, found: Vec<Found> }
+
+priv const INLINE_LINKS: str = r##"(!?)\[((?:!\[[^\]\n]*\]\([^\s)]*\)|[^\]\n])*)\]\(\s*(?:<([^>\n]+)>|((?:[^\s()]|\([^\s()]*\))+))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)"##
+priv const EMBEDDED_IMAGES: str = r"!\[([^\]\n]*)\]\([^\s)]*\)"
+priv const AUTOLINKS: str = r"(?i)<(https?://[^>\s]+)>"
+priv const BARE_LINKS: str = r##"(?i)\bhttps?://[^\s<>`"'\[\]{}|\\^]+"##
+priv const WHOLE_URL: str = r"(?i)^\s*(https?://\S+)\s*$"
+priv const TRAILING_MARKS: str = r"[.,;:!?*_~]+$"
+
+pub fn markdown_links(source: str) -> Vec<server.values.Value> {
+    let search = Search { source: source.clone(), code: server.delivery.code_in(source), claimed: Vec.filled(source.len(), false), found: [] }
+    search.read_inline_links()
+    search.read_autolinks()
+    search.read_bare_links()
+    search.read_inline_code()
+    search.unique_links()
+}
+
+priv fn Search.read_inline_links(mut search: Search) {
+    for link in server.text.all_matches(search.source, INLINE_LINKS) {
+        if server.delivery.is_escaped(search.source, link.start) || search.is_code(link.start, link.end) { continue }
+        search.claim(link.start, link.end)
+        if link.said(1) != "" { continue }
+        let label = server.text.replaced(link.said(2), EMBEDDED_IMAGES, { image => image.said(1) })
+        search.add(link.start, link.group(3) ?? link.said(4), label)
+    }
+}
+
+priv fn Search.read_autolinks(mut search: Search) {
+    for link in server.text.all_matches(search.source, AUTOLINKS) {
+        if search.is_taken(link.start, link.end) { continue }
+        search.claim(link.start, link.end)
+        search.add(link.start, link.said(1), "")
+    }
+}
+
+priv fn Search.read_bare_links(mut search: Search) {
+    for link in server.text.all_matches(search.source, BARE_LINKS) {
+        let url = without_trailing_marks(link.said(0))
+        if search.is_taken(link.start, link.start + url.len()) { continue }
+        search.add(link.start, url, "")
+    }
+}
+
+priv fn Search.read_inline_code(mut search: Search) {
+    for span in search.code.inline.clone() {
+        if server.text.first_match(span.content, WHOLE_URL) is .Some(link) { search.add(span.start, link.said(1), "") }
+    }
+}
+
+priv fn Search.add(mut search: Search, index: u64, raw: str, label: str) {
+    let .Some(url) = linked_url(raw) else { return }
+    let title = std.text.trim(label).clone()
+    if linked_url(title) == .Some(url.clone()) { title = "" }
+    search.found.push(Found { index, url, title })
+}
+
+priv fn Search.is_code(search: Search, from: u64, to: u64) -> bool { server.delivery.touches(search.code.mask, from, to) }
+
+priv fn Search.is_taken(search: Search, from: u64, to: u64) -> bool { search.is_code(from, to) || server.delivery.touches(search.claimed, from, to) }
+
+priv fn Search.claim(mut search: Search, from: u64, to: u64) { for at in from..to { search.claimed[at] = true } }
+
+priv fn Search.unique_links(search: Search) -> Vec<server.values.Value> {
+    let links: Vec<server.values.Value> = []
+    let seen: Vec<str> = []
+    let found = search.found.clone()
+    found.sort_by_key({ known => known.index })
+    for link in found {
+        if seen.contains(link.url) { continue }
+        seen.push(link.url.clone())
+        let shown = server.values.object().with_text("url", link.url)
+        if link.title != "" { shown.put("title", server.values.text(link.title)) }
+        links.push(shown)
+    }
+    links
+}
+
+priv fn linked_url(raw: str) -> Option<str> {
+    let url = server.text.web_url(raw)?
+    if url.starts_with(server.delivery.ATTACHMENT_ORIGIN) { return .None }
+    .Some(url)
+}
+
+priv fn without_trailing_marks(raw: str) -> str {
+    let url = raw.clone()
+    loop {
+        let trimmed = server.text.replaced(url, TRAILING_MARKS, { _ => "" })
+        if trimmed.ends_with(")") && trimmed.split(")").len() > trimmed.split("(").len() { trimmed = trimmed[..trimmed.len() - 1].clone() }
+        if trimmed == url { return url }
+        url = trimmed
+    }
+}

@@ -1,0 +1,76 @@
+namespace server.providers
+
+priv const UNAVAILABLE: str = "Harness authentication unavailable"
+priv const OPEN_PROVIDERS: str = "/v1/harnesses/opencode/accounts/:accountId/providers"
+priv const OPEN_FLOW: str = "/v1/harnesses/opencode/auth-flows/:flowId"
+priv const PI_LIST: str = "/v1/harnesses/pi/providers"
+priv const PI_FLOW: str = "/v1/harnesses/pi/auth-flows/:flowId"
+
+pub fn provider_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure } {
+    let is_ours = request.path.starts_with("/v1/harnesses/pi/") || request.path.starts_with("/v1/harnesses/opencode/")
+    if !is_ours { return .None }
+    if open_code_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    pi_reply(app, request, mut connection)?
+}
+
+priv fn open_code_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure } {
+    if request.at("GET", OPEN_PROVIDERS)? is .Some(found) {
+        require_sign_ins(app)?
+        return .Some(server.http.ok(open_code_providers(app, found.said("accountId"))?))
+    }
+    if request.at("POST", "$OPEN_PROVIDERS/:providerId/login")? is .Some(found) {
+        require_sign_ins(app)?
+        let asked = connection.shaped("StartOpenCodeAuthRequest")?
+        return .Some(server.http.created(begin_open_code_login(app, found.said("accountId"), found.said("providerId"), asked)?))
+    }
+    if request.at("DELETE", "$OPEN_PROVIDERS/:providerId")? is .Some(found) {
+        require_sign_ins(app)?
+        log_out_of_open_code(app, found.said("accountId"), found.said("providerId"))?
+        return .Some(server.http.no_content())
+    }
+    if request.id_at("POST", "$OPEN_FLOW/answer")? is .Some(flow) {
+        require_sign_ins(app)?
+        return .Some(server.http.ok(answer_open_login(app, flow, connection.shaped("AnswerOpenCodeAuthRequest")?.said("code"))?))
+    }
+    let flow = request.id_along(OPEN_FLOW)? ?? return .None
+    if request.method == "GET" {
+        require_sign_ins(app)?
+        return .Some(server.http.ok(open_flow(app, flow)?))
+    }
+    dropped_flow(app, request, flow)?
+}
+
+priv fn pi_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    if request.is("GET", PI_LIST) {
+        require_sign_ins(app)?
+        return .Some(server.http.ok(pi_providers(app)?))
+    }
+    if request.id_at("POST", "$PI_LIST/:providerId/login")? is .Some(provider) {
+        require_sign_ins(app)?
+        return .Some(server.http.created(begin_pi_login(app, provider, connection.shaped("StartPiAuthRequest")?.said("method"))?))
+    }
+    if request.id_at("DELETE", "$PI_LIST/:providerId")? is .Some(provider) {
+        require_sign_ins(app)?
+        log_out_of_pi(app, provider)?
+        return .Some(server.http.no_content())
+    }
+    if request.id_at("POST", "$PI_FLOW/answer")? is .Some(flow) {
+        require_sign_ins(app)?
+        return .Some(server.http.ok(answer_pi_login(app, flow, connection.shaped("AnswerPiAuthRequest")?.said("value"))?))
+    }
+    let flow = request.id_along(PI_FLOW)? ?? return .None
+    if request.method == "GET" {
+        require_sign_ins(app)?
+        return .Some(server.http.ok(pi_flow(app, flow)?))
+    }
+    dropped_flow(app, request, flow)?
+}
+
+priv fn dropped_flow(app: server.app.App, request: server.http.Request, flow: str) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused } {
+    if request.method != "DELETE" { return .None }
+    require_sign_ins(app)?
+    if server.shared.claude_flow(app, flow) is .Some(_) { server.shared.cancel_claude_flow(app, flow) } else { app.provider_flows.drop(flow) }
+    .Some(server.http.no_content())
+}
+
+priv fn require_sign_ins(app: server.app.App) fails { server.http.Refused } { if !app.settings.has_sign_ins { fail server.http.refused(501, UNAVAILABLE) } }

@@ -1,0 +1,35 @@
+namespace server.delivery
+
+fn note_usage_limits(app: server.app.App, session: str, observation: server.values.Value) needs { server.app.AppHost } { server.sessions.observe_limits(app, session, observation.record("limits"), observation.is_on("partial")) }
+
+fn finish_turn(app: server.app.App, session: str) needs { server.app.AppHost } {
+    server.asking.finish_turn(app, session)
+    server.computer.finish_turn(app, session)
+    server.browser.finish_turn(app, session)
+    server.gateway.finish_remote_browsing(app, session)
+}
+
+pub fn note_expired_account(app: server.app.App, session: str, detail: Option<str>) needs { server.app.AppHost } {
+    if !app.settings.has_sign_ins { return }
+    let found: Option<server.values.Value> = try server.sessions.summary_of(app, session)
+    let .Some(chat) = found else { return }
+    if chat.owned("harnessAccountId") is .Some(account) { server.signins.note_expired(app, account, detail) }
+}
+
+fn note_saved(app: server.app.App, session: str, event: server.values.Value) needs { server.app.AppHost } { if event.is_text("kind", "session.error") || event.record("payload").is_text("turnState", "ended") { server.sandboxes.checkpoint_later(app) } }
+
+fn parks_question(app: server.app.App, session: str, payload: server.values.Value) -> bool {
+    app.pausing.has(session) && payload.is_text("sessionUpdate", "question_resolved") && payload.is_text("outcome", "cancelled") && server.chats.is_agent_question(payload)
+}
+
+fn with_update_pause(app: server.app.App, session: str, event: server.values.Value, payload: server.values.Value) -> server.values.Value {
+    if !app.pausing.has(session) || payload.has("stopKind") { return event.clone() }
+    event.clone().with("payload", payload.clone().with_text("stopKind", "pausedForUpdate"))
+}
+
+pub fn close_tools(app: server.app.App, session: str) needs { server.app.AppHost } { server.gateway.close_gateway(app, session) }
+
+pub fn stop_workspace_tools(app: server.app.App, workspace: str) needs { server.app.AppHost } {
+    server.copies.stop_in_workspace(app, workspace)
+    server.tasks.stop_in_workspace(app, workspace)
+}

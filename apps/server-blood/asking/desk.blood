@@ -1,0 +1,72 @@
+namespace server.asking
+
+pub linear struct Desk { priv held: std.sync.Shared<std.sync.Mutex<Vec<Question>>> }
+
+pub enum Outcome { Answered { answer: server.values.Value }, Overtaken, TimedOut, Interrupted, Closed }
+
+@derive(Eq, Copy) priv enum Stage { Open, Settling, Settled }
+
+struct Question { id: str, chat: str, topic: str, questions: server.values.Value, stage: Stage = .Open, outcome: Outcome = .Closed, waiters: u64 = 0 }
+
+pub fn Desk.new() -> Desk {
+    let none: Vec<Question> = []
+    Desk { held: std.sync.Shared.new_mutex(none) }
+}
+
+pub fn Desk.share(desk: Desk) -> Desk { Desk { held: desk.held.share() } }
+
+pub fn Desk.release(move desk: Desk) {
+    let Desk { held } = move desk
+    std.sync.Shared.release_mutex(move held)
+}
+
+fn Desk.join(desk: Desk, chat: str, topic: str) -> Option<str> {
+    desk.held.with_mutex({ mut all =>
+        let at = all.find_index({ known => known.chat == chat && known.topic == topic && known.stage == .Open }) ?? return .None
+        all[at].waiters += 1
+        .Some(all[at].id.clone())
+    })
+}
+
+fn Desk.open(desk: Desk, question: Question) { desk.held.with_mutex({ mut all => all.push(question.clone()) }) }
+
+fn Desk.claim(desk: Desk, id: str) -> Option<Question> {
+    desk.held.with_mutex({ mut all =>
+        let at = all.find_index({ known => known.id == id && known.stage == .Open }) ?? return .None
+        all[at].stage = .Settling
+        .Some(all[at].clone())
+    })
+}
+
+fn Desk.settle(desk: Desk, id: str, outcome: Outcome) {
+    desk.held.with_mutex({ mut all =>
+        let at = all.find_index({ known => known.id == id }) ?? return
+        all[at].outcome = outcome.clone()
+        all[at].stage = .Settled
+        if all[at].waiters == 0 { let _ = try all.remove(at) }
+    })
+}
+
+fn Desk.outcome_of(desk: Desk, id: str) -> Option<Outcome> {
+    desk.held.with_mutex({ mut all =>
+        let at = all.find_index({ known => known.id == id }) ?? return .Some(.Closed)
+        if all[at].stage == .Settled { .Some(all[at].outcome.clone()) } else { .None }
+    })
+}
+
+fn Desk.leave(desk: Desk, id: str) -> bool {
+    desk.held.with_mutex({ mut all =>
+        let at = all.find_index({ known => known.id == id }) ?? return false
+        all[at].waiters = all[at].waiters.saturating_sub(1)
+        if all[at].waiters > 0 { return false }
+        if all[at].stage == .Settled {
+            let _ = try all.remove(at)
+            return false
+        }
+        all[at].stage == .Open
+    })
+}
+
+fn Desk.open_in(desk: Desk, chat: str) -> Vec<str> { desk.held.with_mutex({ mut all => [known.id.clone() for known in all if known.chat == chat && known.stage == .Open] }) }
+
+fn Desk.is_open_in(desk: Desk, id: str, chat: str) -> bool { desk.held.with_mutex({ mut all => all.any({ known => known.id == id && known.chat == chat && known.stage == .Open }) }) }

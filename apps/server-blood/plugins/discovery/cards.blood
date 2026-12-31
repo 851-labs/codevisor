@@ -1,0 +1,107 @@
+namespace server.plugins.discovery
+
+priv const SETTLING: str = "plugins"
+priv const LANE: str = "plugins:settling"
+priv const OUTPUT: str = "session.output"
+
+pub fn request_setup(app: server.app.App, input: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let target = required_target(app, input.said("plugin"))?
+    let item = item_of(app, target)
+    if item.is_on("ready") { return outcome("ready", item) }
+    if item.is_on("installed") && !item.is_on("enabled") { return outcome("disabled", item) }
+    if !is_already_shown(app, input.said("sessionId"), target) { show_card(app, input, target)? }
+    outcome("requested", item)
+}
+
+pub fn adopt_cards(app: server.app.App) needs { server.app.AppHost } {
+    let pending = app.with_store({ mut store => server.plugins.pending_setups(mut store.db)? }) catch { failure => return log_trouble(failure.message) }
+    for card in pending { app.plugin_cards.put(card.said("id"), card.clone()) }
+    settle_soon(app)
+}
+
+pub fn settle_soon(app: server.app.App) needs { server.app.AppHost } {
+    if !app.settings.has_tools || app.is_closing() || !app.settling.add(SETTLING) { return }
+    app.later(.SettlePlugins, server.values.object())
+}
+
+pub fn settle(app: server.app.App) needs { server.app.AppHost } {
+    app.in_lane(LANE, { =>
+        let _ = app.settling.drop(SETTLING)
+        for card in app.plugin_cards.values() { finish_if_ready(app, card) }
+        remove_retired(app)
+    })
+}
+
+fn log_trouble(problem: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("Couldn't settle the plugins: $problem") }
+
+priv fn required_target(app: server.app.App, plugin: str) -> Target needs { server.app.AppHost } fails { server.http.Refused } {
+    let found = try { find(app, plugin)? } catch {
+        server.http.Refused { message, .. } => fail unreadable(app, message),
+        server.db.Failure { message, .. } => fail unreadable(app, message),
+    }
+    found ?? fail server.http.not_found("No plugin named \"$plugin\". Search with plugins.search.")
+}
+
+priv fn unreadable(app: server.app.App, problem: str) -> server.http.Refused { server.http.refused(503, "Couldn't read the plugins on ${server.fleet.own_name(app)}: $problem. No setup card was shown.") }
+
+priv fn is_already_shown(app: server.app.App, session: str, target: Target) -> bool {
+    let offered = target.offered().owned("id")
+    app.plugin_cards.values().any({ card =>
+        let request = card.record("request")
+        card.is_text("sessionId", session) && (request.is_text("plugin", target.plugin) || offered is .Some(id) && request.is_text("catalogId", id))
+    })
+}
+
+priv fn show_card(app: server.app.App, input: server.values.Value, target: Target) needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    if target.server is .Some(_) && target.auth() == "mcpOAuth" { prepare_sign_in(app, target)? }
+    let card = server.values.object()
+        .with_text("id", "plugin-setup:${server.db.new_id()}")
+        .with_copy("sessionId", input)
+        .with("request", card_request(app, input, target))
+    app.plugin_cards.put(card.said("id"), card)
+    let _ = app.say(OUTPUT, card.said("sessionId"), card_payload(card, "pending"))?
+}
+
+priv fn prepare_sign_in(app: server.app.App, target: Target) needs { server.app.AppHost } fails { server.http.Refused } {
+    let begun = try server.upstream.begin_sign_in(app, target.plugin, server.upstream.Begin { origin: app.upstreams.origin(), is_cross_device: false, app: .None })
+    let problem = match begun {
+        .Ok(.Page { .. }) => return,
+        .Ok(.NeedsMachine { message }) => message.clone(),
+        .Err(refused) => refused.message.clone(),
+    }
+    fail server.http.refused(409, "${target.name()} can't start sign-in on ${server.fleet.own_name(app)}: $problem. No setup card was shown.")
+}
+
+priv fn card_request(app: server.app.App, input: server.values.Value, target: Target) -> server.values.Value {
+    let offered = target.offered()
+    server.values.object()
+        .with_text("plugin", target.plugin)
+        .with_copy_as("catalogId", offered, "id")
+        .with_copy("publisher", offered)
+        .with_copy("description", offered)
+        .with_some_text("serverId", target.installed().owned("id"))
+        .with_text("name", target.name())
+        .with_copy("reason", input)
+        .with_text("auth", target.auth())
+        .with("capabilities", target.capabilities())
+        .with("machine", server.values.object().with_text("id", app.settings.id).with_text("name", server.fleet.own_name(app)))
+}
+
+priv fn card_payload(card: server.values.Value, state: str) -> server.values.Value {
+    server.values.object().with_text("sessionUpdate", "plugin_setup").with_copy_as("setupId", card, "id").with_text("state", state).with_copy("request", card)
+}
+
+priv fn finish_if_ready(app: server.app.App, card: server.values.Value) needs { server.app.AppHost } {
+    let found = try { find(app, card.record("request").said("plugin"))? } catch {
+        server.http.Refused { message, .. } => return log_trouble(message),
+        server.db.Failure { message, .. } => return log_trouble(message),
+    }
+    let target = found ?? return
+    let item = item_of(app, target)
+    if !item.is_on("ready") { return }
+    app.plugin_cards.drop(card.said("id"))
+    let session = card.said("sessionId")
+    let done = card.clone().with("request", card.record("request").with_copy("auth", item))
+    if (try app.say(OUTPUT, session, card_payload(done, "connected"))) is .Err(failure) { log_trouble(failure.message) }
+    if (try server.reports.send_event(app, session, finished_message(app, item), "plugin:${item.said("plugin")}")) is .Err(failure) { log_trouble(failure.message) }
+}

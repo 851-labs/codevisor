@@ -1,0 +1,47 @@
+namespace server.chats
+
+priv const ROWS_AT_ONCE: i64 = 256
+priv const ITEMS_AT_ONCE: i64 = 32
+priv const BEGIN_ERASURE: str = "insert or ignore into session_erasures (session_id, requested_at) select id, ? from sessions where id = ?"
+priv const PENDING_ERASURES: str = "select session_id from session_erasures order by requested_at, session_id"
+priv const OLDEST_ITEMS: str = "select id from chat_items where session_id = ? order by position limit ?"
+priv const ITEM_TABLES: str = """
+    transcript_text_chunks transcript_body_chunks transcript_body_fields transcript_entries
+    transcript_heads chat_parts chat_item_media chat_item_file_changes chat_item_routes
+    """
+priv const SESSION_TABLES: str = "session_files session_actions session_events"
+
+pub fn begin_erasure(mut db: server.db.Database, session: str) needs { server.db.Host } fails { server.db.Failure } { let _ = db.run(BEGIN_ERASURE, [sql.text(server.db.now()), sql.text(session)])? }
+
+pub fn pending_erasures(mut db: server.db.Database) -> Vec<str> needs { server.db.Host } fails { server.db.Failure } { db.texts(PENDING_ERASURES, [])? }
+
+pub fn erase_batch(mut db: server.db.Database, session: str) -> bool needs { server.db.Host } fails { server.db.Failure } { db.atomic({ mut db => try erase_some(mut db, session) })? }
+
+priv fn erase_some(mut db: server.db.Database, session: str) -> bool needs { server.db.Host } fails { server.db.Failure } { erase_oldest_items(mut db, session)? > 0 || erase_session_rows(mut db, session)? > 0 }
+
+priv fn erase_oldest_items(mut db: server.db.Database, session: str) -> i64 needs { server.db.Host } fails { server.db.Failure } {
+    let erased: i64 = 0
+    for table in std.text.split_whitespace(ITEM_TABLES) {
+        if erased >= ROWS_AT_ONCE { return erased }
+        let query = """
+            delete from $table where rowid in (
+              select $table.rowid from ($OLDEST_ITEMS) item
+              cross join $table on $table.item_id = item.id
+              limit ?
+            )
+            """
+        erased += db.run(query, [sql.text(session), .Int(ITEMS_AT_ONCE), .Int(ROWS_AT_ONCE - erased)])?
+    }
+    if erased >= ROWS_AT_ONCE { return erased }
+    erased + db.run("delete from chat_items where id in ($OLDEST_ITEMS)", [sql.text(session), .Int(ITEMS_AT_ONCE)])?
+}
+
+priv fn erase_session_rows(mut db: server.db.Database, session: str) -> i64 needs { server.db.Host } fails { server.db.Failure } {
+    let erased: i64 = 0
+    for table in std.text.split_whitespace(SESSION_TABLES) {
+        if erased >= ROWS_AT_ONCE { return erased }
+        let query = "delete from $table where rowid in (select rowid from $table where session_id = ? limit ?)"
+        erased += db.run(query, [sql.text(session), .Int(ROWS_AT_ONCE - erased)])?
+    }
+    erased
+}

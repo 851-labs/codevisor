@@ -1,0 +1,116 @@
+namespace server.vms
+
+priv const LEAST_VERSION: u64 = 51000
+priv const VERSION_NUMBERS: str = r"^v?(\d+)\.(\d+)\.(\d+)"
+priv const EXEC_WAIT_SECONDS: u64 = 60
+priv const SSH_WAIT_SECONDS: u64 = 180
+priv const SSH_MS: u64 = 210000
+priv const VM_START_MS: u64 = 3600000
+priv const STATUS_LOOK_MS: u64 = 2000
+priv const MIB: f64 = 1024.0
+
+fn Orchard.identity(orchard: Orchard) -> Option<str> needs { server.https.Https } fails { server.thrown.Thrown } {
+    let version = orchard.controller_version()?
+    let .Some(found) = server.text.first_match(version, VERSION_NUMBERS) else { return .None }
+    let rank = ((number_at(found.said(1)) * 1000) + number_at(found.said(2))) * 1000 + number_at(found.said(3))
+    if rank < LEAST_VERSION { fail trouble("This controller runs Orchard $version; Codevisor needs Orchard 0.51.0 or later") }
+    .Some("Orchard $version")
+}
+
+fn Orchard.full_reason(orchard: Orchard) -> Option<str> needs { server.https.Https } fails { server.thrown.Thrown } {
+    let workers = [worker.clone() for worker in orchard.workers()? if !worker.is_paused]
+    if workers.is_empty() { return .Some("No Orchard worker is accepting new VMs") }
+    if free_slots(workers, orchard.vms()?) > 0.0 { return .None }
+    .Some("Every macOS VM slot on the Orchard workers is taken")
+}
+
+fn Orchard.create(orchard: Orchard, app: server.app.App, spec: Spec, options: server.values.Value, tell: (server.vms.Told) -> ()) -> Created needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let name = vm_name(spec)
+    say(tell, "Creating Orchard VM $name from ${options.said("image")}")
+    orchard.create_vm(orchard_vm_spec(name, options))?
+    if (try orchard.settle(app, name, tell)) is .Err(thrown) {
+        orchard.delete_vm(name)?
+        fail thrown.clone()
+    }
+    Created { id: name, platform: "darwin", is_preinstalled: false }
+}
+
+fn Orchard.run(orchard: Orchard, app: server.app.App, name: str, script: Script, tell: (server.vms.Told) -> ()) -> server.processes.Answered needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let command = Script { text: "sh -c ${shell_quote(script.text)}", input: script.input.clone(), timeout_ms: script.timeout_ms }
+    orchard.exec(app, name, EXEC_WAIT_SECONDS, command, true, tell)?
+}
+
+fn Orchard.standing(orchard: Orchard, name: str) -> Standing needs { server.https.Https } fails { server.thrown.Thrown } {
+    let .Some(vm) = orchard.vm(name)? else { return .Gone }
+    match vm.status {
+        "pending" => .Starting,
+        "running" => .Running,
+        _ => .Stopped,
+    }
+}
+
+fn Orchard.destroy(orchard: Orchard, name: str) needs { server.https.Https } fails { server.thrown.Thrown } { orchard.delete_vm(name)? }
+
+fn Orchard.machines(orchard: Orchard, owner: str) -> Vec<Listed> needs { server.https.Https } fails { server.thrown.Thrown } {
+    let found: Vec<Listed> = []
+    for vm in orchard.vms()? { if listed_vm(vm.name, owner) is .Some(listed) { found.push(listed.clone()) } }
+    found
+}
+
+priv fn number_at(text: str) -> u64 { server.text.leading_number(text) ?? 0 }
+
+priv fn orchard_vm_spec(name: str, options: server.values.Value) -> server.values.Value {
+    server.values.object()
+        .with_text("name", name)
+        .with_text("os", "darwin")
+        .with_text("image", options.said("image"))
+        .with_real("cpu", options.number_of("cpu") ?? 4.0)
+        .with_real("memory", (options.number_of("memoryGiB") ?? 8.0) * MIB)
+        .with_some_real("diskSize", options.number_of("diskSizeGB"))
+        .with_flag("headless", true)
+        .with_text("username", options.said("username"))
+        .with_text("password", options.said("password"))
+}
+
+priv fn Orchard.settle(orchard: Orchard, app: server.app.App, name: str, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    orchard.wait_until_running(app, name, tell)?
+    begin_stage(tell, "boot")
+    say(tell, "Waiting for SSH")
+    let answered = orchard.exec(app, name, SSH_WAIT_SECONDS, Script { text: "true", timeout_ms: SSH_MS }, false, tell)?
+    if !is_good(answered) { fail trouble("SSH into Orchard VM $name failed (exit ${answered.exit_code}): ${std.text.trim(answered.stderr)}") }
+    say(tell, "SSH is ready")
+}
+
+priv fn Orchard.wait_until_running(orchard: Orchard, app: server.app.App, name: str, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let deadline = std.sys.Clock.now() + VM_START_MS * NS_PER_MS
+    let reported = ""
+    loop {
+        let vm = orchard.vm(name)? ?? fail trouble("Orchard VM $name disappeared")
+        if vm.status == "running" { return }
+        if vm.status == "failed" { fail trouble("Orchard VM $name failed: ${if vm.message == "" { "no reason given" } else { vm.message.clone() }}") }
+        let line = pending_line(vm)
+        if line != reported { say(tell, line) }
+        reported = line
+        if std.sys.Clock.now() >= deadline { fail trouble("Orchard VM $name did not start within 60 minutes") }
+        if app.is_closing() { fail trouble("The server is stopping") }
+        wait_ms(STATUS_LOOK_MS)
+    }
+}
+
+priv fn pending_line(vm: OrchardVm) -> str {
+    if vm.message != "" { return vm.message.clone() }
+    if vm.worker == "" { return "Waiting for an Orchard worker with a free macOS VM slot" }
+    "Starting on Orchard worker ${vm.worker}"
+}
+
+priv fn free_slots(workers: Vec<OrchardWorker>, vms: Vec<OrchardVm>) -> f64 {
+    let free: f64 = 0.0
+    for worker in workers { free += std.num.max(0.0, worker.slots - slots_on(vms, worker.name)) }
+    free - slots_on(vms, "")
+}
+
+priv fn slots_on(vms: Vec<OrchardVm>, worker: str) -> f64 {
+    let taken: f64 = 0.0
+    for vm in vms { if vm.worker == worker { taken += vm.slots } }
+    taken
+}

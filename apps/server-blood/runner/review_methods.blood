@@ -1,0 +1,153 @@
+namespace server.runner
+
+@derive(Copy, Eq, Show) pub enum ReviewMethod { CheckoutChanges, GitBranchDiffTotals, GitDiff, GitRefs, RecordTurnStartSnapshot }
+
+pub fn ReviewMethod.named(name: str) -> Option<ReviewMethod> {
+    match name {
+        "checkouts.checkoutChanges" => .Some(.CheckoutChanges),
+        "checkouts.gitBranchDiffTotals" => .Some(.GitBranchDiffTotals),
+        "checkouts.gitDiff" => .Some(.GitDiff),
+        "checkouts.gitRefs" => .Some(.GitRefs),
+        "checkouts.recordTurnStartSnapshot" => .Some(.RecordTurnStartSnapshot),
+        _ => .None,
+    }
+}
+
+pub fn answer_review_method(
+    method: ReviewMethod,
+    request: Request,
+    git: server.git.Git,
+    scans: server.checkouts.Scans,
+    is_cancelled: () -> bool,
+) -> server.wire.Frame needs { Machine } fails { server.thrown.Thrown } {
+    let id = request.id
+    match method {
+        .CheckoutChanges => answer_changes(id, server.checkouts.working_changes(git, request.place(0, 1)?)?),
+        .GitBranchDiffTotals => answer_totals(id, server.checkouts.branch_totals(git, request.text(0)?)?),
+        .GitDiff => {
+            let wanted = server.checkouts.ReviewRequest {
+                mode: request.text(1)?,
+                base: request.text_field(2, "base"),
+                known_revision: request.text_field(2, "knownRevision"),
+            }
+            answer_review(id, server.checkouts.review(git, scans, wanted, place_with_options(request, 2)?)?)
+        },
+        .GitRefs => answer_references(id, server.checkouts.references(git, request.place(0, 1)?)?),
+        .RecordTurnStartSnapshot => answer_flag(id, server.checkouts.record_turn_start(git, scans, place_with_options(request, 1)?, is_cancelled)?),
+    }
+}
+
+priv fn place_with_options(request: Request, options: u64) -> server.git.Place fails { server.thrown.Thrown } {
+    server.git.Place { folder: request.text(0)?, env: request.environment_field(options, "env") }
+}
+
+priv fn answer_totals(id: u64, totals: Option<server.checkouts.LineCounts>) -> server.wire.Frame {
+    let .Some(counts) = totals else { return answer_done(id) }
+    answer(id) { mut e =>
+        e.map(2)
+        write_counts(mut e, counts)
+    }
+}
+
+priv fn write_counts(mut e: cbor.Encoder, counts: server.checkouts.LineCounts) {
+    e.text("added")
+    e.u64(counts.added)
+    e.text("removed")
+    e.u64(counts.removed)
+}
+
+priv fn answer_changes(id: u64, changes: server.checkouts.WorkingChanges) -> server.wire.Frame {
+    let dated: Vec<server.checkouts.WorkingChange> = [file.clone() for file in changes.files if file.modified_at is .Some(_)]
+    answer(id) { mut e =>
+        e.map(3)
+        e.text("realDirectory")
+        e.text(changes.real_folder)
+        e.text("changes")
+        e.map(2)
+        e.text("files")
+        e.array(changes.files.len())
+        for file in changes.files {
+            e.map(4)
+            e.text("path")
+            e.text(file.path)
+            e.text("status")
+            e.text(file.status)
+            write_counts(mut e, file.counts)
+        }
+        e.text("truncated")
+        e.bool(changes.is_cut_short)
+        e.text("modifiedAt")
+        write_present(mut e, [(file.path.clone(), file.modified_at.clone()) for file in dated])
+    }
+}
+
+priv fn answer_review(id: u64, review: server.checkouts.Review) -> server.wire.Frame {
+    let optional = (if review.base is .Some(_) { 1 } else { 0 }) + (if review.is_unchanged { 1 } else { 0 })
+    answer(id) { mut e =>
+        e.map(REVIEW_FIELDS + optional)
+        e.text("mode")
+        e.text(review.mode)
+        e.text("repositoryRoot")
+        e.text(review.root)
+        if review.base is .Some(base) {
+            e.text("base")
+            e.text(base)
+        }
+        e.text("revision")
+        e.text(review.revision)
+        e.text("files")
+        e.array(review.compared.files.len())
+        for file in review.compared.files { write_compared(mut e, file) }
+        e.text("truncated")
+        e.bool(review.compared.is_cut_short)
+        if review.is_unchanged {
+            e.text("unchanged")
+            e.bool(true)
+        }
+    }
+}
+
+priv const REVIEW_FIELDS: u64 = 5
+priv const COMPARED_FIELDS: u64 = 5
+
+priv fn write_compared(mut e: cbor.Encoder, file: server.checkouts.ComparedFile) {
+    let optional = (if file.old_path is .Some(_) { 1 } else { 0 }) + (if file.omitted is .Some(_) { 1 } else { 0 })
+    e.map(COMPARED_FIELDS + optional)
+    e.text("path")
+    e.text(file.path)
+    if file.old_path is .Some(old_path) {
+        e.text("oldPath")
+        e.text(old_path)
+    }
+    e.text("status")
+    e.text(file.status)
+    e.text("fingerprint")
+    e.text(file.fingerprint)
+    e.text("oldText")
+    write_text_or_null(mut e, file.old_text)
+    e.text("newText")
+    write_text_or_null(mut e, file.new_text)
+    if file.omitted is .Some(reason) {
+        e.text("omitted")
+        e.text(reason)
+    }
+}
+
+priv fn answer_references(id: u64, references: server.checkouts.References) -> server.wire.Frame {
+    answer(id) { mut e =>
+        e.map(3)
+        e.text("currentBranch")
+        write_text_or_null(mut e, references.current)
+        e.text("defaultBase")
+        write_text_or_null(mut e, references.default_base)
+        e.text("branches")
+        e.array(references.branches.len())
+        for branch in references.branches {
+            e.map(2)
+            e.text("name")
+            e.text(branch.name)
+            e.text("remote")
+            e.bool(branch.is_remote)
+        }
+    }
+}

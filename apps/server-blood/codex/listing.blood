@@ -1,0 +1,124 @@
+namespace server.codex
+
+priv const DEEPEST: u64 = 4
+priv const PAGE_SIZE: u64 = 100
+priv const MOST_PAGES: u64 = 50
+
+pub fn saved_sessions(
+    host: server.harness.Host,
+    opening: server.harness.Opening,
+    options: server.harness.ListOptions,
+) -> Vec<server.harness.SavedSession> needs { server.harness.HarnessHost } {
+    let sessions = sessions_on_disk(server.files.join(host.home, ".codex/sessions"), options.limit)
+    if !options.wants_titles || sessions.len() == 0 { return sessions }
+    let titles = std.Map.new<str, str>()
+    let wanted: Vec<str> = [session.id.clone() for session in sessions]
+    let _: Option<()> = try read_titles(host, opening, wanted, mut titles)
+    for at in 0..sessions.len() {
+        let title = titles.get_cloned(sessions[at].id) ?? ""
+        if title != "" { sessions[at].title = .Some(title) }
+    }
+    sessions
+}
+
+pub fn read_usage_limits(host: server.harness.Host, opening: server.harness.Opening) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let session = visit(host, opening)?
+    let read = try session.request("account/rateLimits/read", server.values.object())
+    session.leave()
+    Session.release(move session)
+    match read {
+        .Ok(response) => usage_limits_from(response, server.text.now_ms()),
+        .Err(failure) => server.harness.unavailable_limits("codex", failure.message),
+    }
+}
+
+priv fn visit(host: server.harness.Host, opening: server.harness.Opening) -> Session needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let steps = server.harness.Steps.untracked()
+    defer server.harness.Steps.release(move steps)
+    let (client, incoming) = connect(host, opening, steps)?
+    let emitter = server.harness.Emitter.new(host.journal)
+    let session = Session.begin(move client, host, emitter, opening.account, opening.folder)
+    server.harness.Emitter.release(move emitter)
+    session.follow(move incoming)
+    match try session.greet(steps) {
+        .Ok(_) => move session,
+        .Err(failure) => {
+            session.leave()
+            Session.release(move session)
+            fail failure.clone()
+        },
+    }
+}
+
+priv fn read_titles(
+    host: server.harness.Host,
+    opening: server.harness.Opening,
+    move wanted: Vec<str>,
+    mut titles: std.Map<str, str>,
+) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let session = visit(host, opening)?
+    let read = try session.read_all_titles(move wanted, mut titles)
+    session.leave()
+    Session.release(move session)
+    if read is .Err(failure) { fail failure.clone() }
+}
+
+priv fn Session.read_all_titles(session: Session, move wanted: Vec<str>, mut titles: std.Map<str, str>) fails { server.harness.Failure } {
+    for is_archived in [false, true] {
+        let cursor = ""
+        for page in 0..MOST_PAGES {
+            if wanted.len() == 0 { return }
+            let listed = session.request("thread/list", page_request(is_archived, cursor))?
+            if !server.harness.is_list(listed, "data") { break }
+            for thread in listed.items_of("data") {
+                let id = text_in(thread, "id") ?? ""
+                if !wanted.contains(id) { continue }
+                wanted.retain({ other => other != id })
+                if thread_title(thread) is .Some(title) { let _ = titles.put(id, title) }
+            }
+            let next = text_in(listed, "nextCursor") ?? ""
+            if next == "" || next == cursor { break }
+            cursor = next
+        }
+    }
+}
+
+priv fn page_request(is_archived: bool, cursor: str) -> server.values.Value {
+    let asked = server.values.object().with_flag("archived", is_archived).with_number("limit", PAGE_SIZE).with_text("sortKey", "updated_at")
+    if cursor == "" { asked } else { asked.with_text("cursor", cursor) }
+}
+
+priv fn sessions_on_disk(root: str, limit: Option<u64>) -> Vec<server.harness.SavedSession> needs { std.sys.Fs, std.os.Libc } {
+    let files: Vec<server.harness.SavedFile> = []
+    collect(root, 0, mut files)
+    let sessions: Vec<server.harness.SavedSession> = []
+    for file in server.harness.newest_files(files, limit) { if session_in(file) is .Some(session) { sessions.push(session) } }
+    sessions
+}
+
+priv fn collect(folder: str, depth: u64, mut files: Vec<server.harness.SavedFile>) needs { std.sys.Fs } {
+    for entry in server.files.entries_of(folder) ?? [] {
+        let path = server.files.join(folder, entry.name)
+        if server.files.is_folder(path) {
+            if depth < DEEPEST { collect(path, depth + 1, mut files) }
+        } else if entry.name.starts_with("rollout-") && entry.name.ends_with(".jsonl") {
+            if server.harness.saved_file(path) is .Some(file) { files.push(file) }
+        }
+    }
+}
+
+priv fn session_in(file: server.harness.SavedFile) -> Option<server.harness.SavedSession> needs { std.sys.Fs, std.os.Libc } {
+    let about: Option<server.values.Value> = .None
+    let title: Option<str> = .None
+    for line in file.lines() {
+        let .Some(entry) = server.values.parse_json_text(line) else { continue }
+        let .Some(payload) = server.harness.field_of(entry, "payload") else { continue }
+        if about is .None && entry.is_text("type", "session_meta") { about = .Some(payload.clone()) }
+        if title is .None && payload.is_text("type", "user_message") { title = server.harness.first_line_title(text_in(payload, "message") ?? "") }
+        if about is .Some(_) && title is .Some(_) { break }
+    }
+    let known = about?
+    let folder = text_in(known, "cwd")?
+    if !server.files.is_folder(folder) { return .None }
+    .Some(server.harness.SavedSession { id: text_in(known, "id")?, folder, title, updated_ms: .Some(file.modified_ms()) })
+}

@@ -1,0 +1,78 @@
+namespace server.feeddesk
+
+pub const FEED_PATH: str = "fleet.feed"
+
+priv const MOST_SHARED_POSTS: u64 = 30
+
+fn add_post(app: server.app.App, post: server.values.Value, thread: Vec<server.values.Value>) needs { server.app.AppHost } fails { server.db.Failure } {
+    if !save(app, post_change(post))? { return }
+
+    let answered = post.owned("replyToId")
+    let parent: Option<server.values.Value> = if answered is .Some(id) { thread.find({ earlier => earlier.is_text("id", id) }) } else { .None }
+    let wakes = [machine for person in addressed_by(post, parent) if person.owned("machineId") is .Some(machine)]
+    let shared = server.values.object().with("change", post_change(post))
+    if !thread.is_empty() { shared = shared.with("thread", server.values.list(root_and_latest(thread))) }
+    share(app, shared.with("wakes", server.values.texts(wakes)))?
+    ping_agents_here(app, post, parent)?
+}
+
+fn set_like(app: server.app.App, like: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let change = server.values.object().with_text("type", "like").with("like", like.clone())
+    if save(app, change)? { share(app, server.values.object().with("change", change))? }
+}
+
+fn delete_post(app: server.app.App, id: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let change = server.values.object().with_text("type", "deleted").with_text("postId", id).with_text("at", server.db.now())
+    if save(app, change)? { share(app, server.values.object().with("change", change))? }
+}
+
+pub fn take_change(app: server.app.App, call: server.fleet.FleetCall, args: server.values.Value) -> bool needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    call.require_verified("post here")?
+    if !server.shapes.matches("FleetFeedChange", args) { fail server.http.bad_request("Expected { change }") }
+    for post in args.items_of("thread") { let _ = receive(app, post_change(post))? }
+    receive(app, args.record("change"))?
+}
+
+pub fn welcome_post(app: server.app.App, post: server.values.Value) needs { server.app.AppHost } {
+    let _: Option<()> = try copy_missing_media(app, post)
+    let parent: Option<Option<server.values.Value>> = try parent_of(app, post)
+    let _: Option<()> = try ping_agents_here(app, post, parent ?? .None)
+}
+
+priv fn receive(app: server.app.App, change: server.values.Value) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    if !save(app, change)? { return false }
+    if change.is_text("type", "post") { app.later(.WelcomePost, change.record("post")) }
+    true
+}
+
+priv fn parent_of(app: server.app.App, post: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(id) = post.owned("replyToId") else { return .None }
+    app.with_store({ mut store => server.feed.post(mut store.db, id)? })?
+}
+
+priv fn save(app: server.app.App, change: server.values.Value) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store => {
+        if !record(mut store.db, change)? { return false }
+        let _ = store.say("feed.changed", "feed", server.values.object().with("change", change.clone()))?
+        true
+    } })?
+}
+
+priv fn record(mut db: server.db.Database, change: server.values.Value) -> bool needs { server.db.Host } fails { server.db.Failure } {
+    match change.said("type") {
+        "post" => server.feed.record_post(mut db, change.record("post"))?,
+        "like" => server.feed.record_like(mut db, change.record("like"))?,
+        _ => server.feed.delete_post(mut db, change.said("postId"), change.said("at"))?,
+    }
+}
+
+priv fn post_change(post: server.values.Value) -> server.values.Value { server.values.object().with_text("type", "post").with("post", post.clone()) }
+
+priv fn root_and_latest(thread: Vec<server.values.Value>) -> Vec<server.values.Value> {
+    if thread.len() <= MOST_SHARED_POSTS { return thread.clone() }
+    let shown: Vec<server.values.Value> = [thread[0].clone()]
+    shown.append_cloned(thread[thread.len() + 1 - MOST_SHARED_POSTS..].to_vec())
+    shown
+}
+
+priv fn share(app: server.app.App, args: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } { server.fleet.tell_machines(app, "feed", FEED_PATH, args)? }

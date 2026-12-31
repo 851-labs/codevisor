@@ -1,0 +1,121 @@
+namespace server.sweeps
+
+pub const GIT_KINDS: [str; 4] = ["workspace.updated", "session.deleted", "session.created", "session.attention.updated"]
+pub const GIT_CHECKERS: u64 = 4
+
+priv const BRANCHES_EVERY_MS: f64 = 30000.0
+priv const PULL_REQUESTS_EVERY_MS: f64 = 120000.0
+priv const WITHOUT_WORKSPACE: str = "checkouts"
+
+pub fn watch_git(app: server.app.App, following: server.app.Following, checkers: Vec<std.sync.Sink<str>>) needs { server.app.AppHost } {
+    let working = std.Set.new<str>()
+    let branches_at = 0.0
+    let pull_requests_at = 0.0
+    while !following.is_over() {
+        let now = server.text.now_ms()
+        if now >= pull_requests_at || now >= branches_at {
+            let with_pull_requests = now >= pull_requests_at
+            sweep_git(app, checkers, with_pull_requests)
+            branches_at = now + BRANCHES_EVERY_MS
+            if with_pull_requests { pull_requests_at = now + PULL_REQUESTS_EVERY_MS }
+        }
+        let patience = std.num.max(std.num.min(branches_at, pull_requests_at) - server.text.now_ms(), 0.0)
+        if following.next_within((patience * NS_PER_MS).to_u64()) is .Some(event) { heed_change(app, checkers, mut working, event) }
+    }
+}
+
+pub fn run_check(app: server.app.App, name: str) needs { server.app.AppHost } {
+    let .Some(check) = app.git_checks.take(name) else { return }
+    let wants_pull_request = check.is_on("pullRequest")
+    let problem = match check.said("kind") {
+        "workspace" => try { check_workspace(app, check.said("id"), wants_pull_request)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    },
+        "chat" => try { check_chat(app, check.said("id"))?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    },
+        _ => try { check_unrooted(app, wants_pull_request)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    },
+    }
+    log_trouble("check git for $name", problem)
+}
+
+priv fn heed_change(app: server.app.App, checkers: Vec<std.sync.Sink<str>>, mut working: std.Set<str>, event: server.values.Value) needs { server.app.AppHost } {
+    let id = event.said("subjectId")
+    let payload = event.record("payload")
+    match event.said("kind") {
+        "workspace.updated" => ask_for(app, checkers, "workspace", id, !payload.has("git")),
+        "session.deleted" => { let _ = working.remove(id) },
+        "session.created" => ask_for(app, checkers, "chat", id, true),
+        _ => {
+            if payload.is_text("sidebarState", "inProgress") {
+                working.insert(id)
+                return
+            }
+            if !working.contains(id) { return }
+            let _ = working.remove(id)
+            ask_for(app, checkers, "chat", id, true)
+            if payload.owned("workspaceId") is .Some(workspace) { ask_for(app, checkers, "workspace", workspace, true) }
+        },
+    }
+}
+
+priv fn sweep_git(app: server.app.App, checkers: Vec<std.sync.Sink<str>>, with_pull_requests: bool) needs { server.app.AppHost } {
+    let .Ok(workspaces) = try app.with_store({ mut store => server.workspaces.workspaces(mut store.db)? }) else { return }
+    for workspace in one_per_checkout(workspaces) {
+        if is_settled(workspace, with_pull_requests) { continue }
+        ask_for(app, checkers, "workspace", workspace.said("id"), with_pull_requests || !workspace.has("git"))
+    }
+    ask_for(app, checkers, WITHOUT_WORKSPACE, "", with_pull_requests)
+}
+
+priv fn ask_for(app: server.app.App, checkers: Vec<std.sync.Sink<str>>, kind: str, id: str, pull_request: bool) needs { server.app.AppHost } {
+    let name = "$kind:${std.text.lower(id)}"
+    let waiting = app.git_checks.take(name)
+    let wants_one = pull_request || (waiting ?? server.values.object()).is_on("pullRequest")
+    app.git_checks.put(name, server.values.object().with_text("kind", kind).with_text("id", id).with_flag("pullRequest", wants_one))
+    if checkers.len() == 0 { return }
+    let _ = checkers[checker_for(name, checkers.len())].send(name)
+}
+
+priv fn checker_for(name: str, count: u64) -> u64 {
+    let sum: u64 = 0
+    for byte in std.bytes.of_str(name).view_of() { sum = (sum * 31 + byte.to_u64()) % 65521 }
+    sum % count
+}
+
+priv fn one_per_checkout(workspaces: Vec<server.values.Value>) -> Vec<server.values.Value> {
+    let chosen: Vec<server.values.Value> = []
+    let places = Map.new<str, u64>()
+    for workspace in workspaces {
+        let key = workspace.owned("defaultCheckoutId") ?? workspace.said("id")
+        let .Ok(at) = try places.get(key) else {
+            places.insert(key, chosen.len())
+            chosen.push(workspace.clone())
+            continue
+        }
+        if chosen[at].is_on("isArchived") && !workspace.is_on("isArchived") { chosen[at] = workspace.clone() }
+    }
+    chosen
+}
+
+fn is_settled(workspace: server.values.Value, wants_pull_request: bool) -> bool {
+    if !workspace.is_on("isArchived") || !workspace.has("git") { return false }
+    !workspace.record("git").record("pullRequest").is_text("state", "open") || !wants_pull_request
+}

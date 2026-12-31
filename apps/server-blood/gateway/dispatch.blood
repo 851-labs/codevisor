@@ -1,0 +1,51 @@
+namespace server.gateway
+
+pub fn call_tool(run: Run, path: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    if server.managed.is_managed(run.app) { return server.managed.answer_tool(run, path, args)? }
+    let given = if args.is_object() { args.clone() } else { server.values.object() }
+    match path {
+        "search" => return search(run.app, run.door.project, run.catalog_chat(), given)?,
+        "describe.tool" => return described_tool(run.app, run.door.project, run.catalog_chat(), given.owned("path") ?? fail problem("machine.tools.describe.tool expects { path: string }"))?,
+        "describe.skills" => return listed_skills(chat_skills(run.app, run.door.project, run.catalog_chat())?),
+        "describe.skill" => return skill_told(run.app, chat_skills(run.app, run.door.project, run.catalog_chat())?, given),
+        _ => {},
+    }
+    let place = place_of(path) ?? fail problem("Invalid tool path: $path")
+    let entry = allowed_server(run, place.server)?
+    if !is_provider(place.server) { return call_upstream(run, entry, place.tool, given)? }
+    let name = if place.server == "codevisor" { run.app.toolbox.current_name(place.tool) } else { place.tool.clone() }
+    let answer = provider_answer(run, place.server, name, given)?
+    sandbox_value(run.app, run.collector, answer, path)?
+}
+
+pub fn built_in_answer(run: Run, tool: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    sandbox_value(run.app, run.collector, provider_answer(run, "codevisor", tool, args)?, "codevisor.$tool")?
+}
+
+pub fn skill_told(app: server.app.App, skills: Vec<SkillEntry>, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    let reading = read_skill(app, skills, args.owned("name"), args.owned("file"))
+    server.values.object().with_text("text", reading.text).with_flag("isError", reading.is_error)
+}
+
+fn provider_answer(run: Run, provider: str, tool: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    check_names(run.app, provider, tool, args)?
+    if provider == "codevisor" { return codevisor_answer(run, tool, args)? }
+    if provider == "computer" {
+        run.app.screens.note_tool(run.door.chat, "computer")
+        return server.computer.answer(run, tool, args)
+    }
+    server.browser.answer_call(run, tool, server.browser.with_files(run, tool, args) catch { thrown => fail problem(thrown.message) })
+}
+
+priv fn allowed_server(run: Run, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let entry = saved(try run.app.with_store({ mut store => server.mcp.server_with(mut store.db, id)? }))? ?? fail problem("MCP server not found: $id")
+    if !entry.is_on("enabled") || !servers_on(run.app, run.door.project, run.catalog_chat())?.any({ known => known.said("id") == id }) { fail problem("${entry.said("name")} is disabled for this session") }
+    entry.clone()
+}
+
+priv fn check_names(app: server.app.App, provider: str, tool: str, args: server.values.Value) needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let definition = app.toolbox.tool_of(provider, tool) ?? fail problem("Unknown $provider tool: $tool")
+    let known = definition.record("inputSchema").record("properties")
+    let strange = ["`$name`" for name in args.names() if !known.has(name)]
+    if strange.len() > 0 { fail problem("$provider.$tool does not accept ${std.text.join(strange, ", ")}") }
+}

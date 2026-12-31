@@ -1,0 +1,95 @@
+namespace server.plugins.accounts
+
+pub struct Filled { pub values: server.values.Value, pub secrets: server.values.Value }
+
+priv const GENERATED_BYTES: u64 = 24
+
+pub fn fill_fields(fields: Vec<server.values.Value>, submitted: server.values.Value, kept_secrets: server.values.Value) -> Filled needs { std.sys.Random } fails { server.http.Refused } {
+    let filled = Filled { values: server.values.object(), secrets: server.values.object() }
+    for field in fields {
+        if !applies(field, submitted) { continue }
+        let key = field.said("key")
+        let is_secret = field.is_text("type", "secret")
+        let provided = provided_value(field, submitted.part(key), if is_secret { kept_secrets.owned(key) } else { .None })
+        let .Some(given) = provided else {
+            if field.is_on("required") { fail problem(field, "is required") }
+            continue
+        }
+        let value = checked_value(field, given)?
+        if is_secret { filled.secrets.put(key, server.values.text(plain(value))) } else { filled.values.put(key, value) }
+    }
+    filled
+}
+
+pub fn plain(value: server.values.Value) -> str { if value.as_text() is .Some(text) { text.to_owned() } else { value.to_json() } }
+
+priv fn applies(field: server.values.Value, submitted: server.values.Value) -> bool {
+    if field.object_of("when") is .None { return true }
+    let condition = field.record("when")
+    let given = submitted.part(condition.said("key")) ?? server.values.missing()
+    given.same_as(condition.part("value") ?? server.values.missing()) == condition.is_text("op", "eq")
+}
+
+priv fn provided_value(field: server.values.Value, given: Option<server.values.Value>, kept: Option<str>) -> Option<server.values.Value> needs { std.sys.Random } {
+    if given is .Some(value) {
+        if value.as_text() is .Some(text) {
+            let trimmed = std.text.trim(text)
+            if trimmed != "" { return .Some(server.values.text(trimmed)) }
+        } else if !value.is_null() && !value.is_missing() { return .Some(value.clone()) }
+    }
+    if kept is .Some(secret) { return .Some(server.values.text(secret)) }
+    if field.is_on("generated") { return .Some(server.values.text(generated_secret())) }
+    field.part("default")
+}
+
+priv fn generated_secret() -> str needs { std.sys.Random } {
+    let .Ok(bytes) = try std.sys.Random.bytes(GENERATED_BYTES) else { return server.db.new_id() }
+    std.enc.base64_str(bytes, .UrlNoPad)
+}
+
+priv fn checked_value(field: server.values.Value, value: server.values.Value) -> server.values.Value fails { server.http.Refused } {
+    match field.said("type") {
+        "number" => checked_number(field, value)?,
+        "boolean" => checked_flag(field, value)?,
+        "url" => server.values.text(checked_address(field, checked_text(field, value)?)?),
+        "choice" => server.values.text(checked_choice(field, checked_text(field, value)?)?),
+        _ => server.values.text(checked_text(field, value)?),
+    }
+}
+
+priv fn checked_number(field: server.values.Value, value: server.values.Value) -> server.values.Value fails { server.http.Refused } {
+    let known: Option<f64> = if value.as_text() is .Some(text) { server.text.number_in(text) } else { value.as_number() }
+    let number = known ?? fail problem(field, "must be a number")
+    if field.number_of("min") is .Some(least) { if number < least { fail problem(field, "must be at least ${server.values.real(least).to_json()}") } }
+    if field.number_of("max") is .Some(most) { if number > most { fail problem(field, "must be at most ${server.values.real(most).to_json()}") } }
+    server.values.real(number)
+}
+
+priv fn checked_flag(field: server.values.Value, value: server.values.Value) -> server.values.Value fails { server.http.Refused } {
+    if value.as_flag() is .Some(is_on) { return server.values.flag(is_on) }
+    let said = value.as_text() ?? fail problem(field, "must be true or false")
+    if said != "true" && said != "false" { fail problem(field, "must be true or false") }
+    server.values.flag(said == "true")
+}
+
+priv fn checked_address(field: server.values.Value, text: str) -> str fails { server.http.Refused } {
+    let .Ok(url) = try std.url.parse(text) else { fail problem(field, NOT_AN_ADDRESS) }
+    if (url.scheme != "https" && url.scheme != "http") || url.host == "" { fail problem(field, NOT_AN_ADDRESS) }
+    let length = text.len
+    while length > 0 && text[..length].ends_with("/") { length -= 1 }
+    "${text[..length]}"
+}
+
+priv const NOT_AN_ADDRESS: str = "must be an http or https URL"
+
+priv fn checked_choice(field: server.values.Value, text: str) -> str fails { server.http.Refused } {
+    if !field.items_of("choices").to_vec().any({ choice => choice.is_text("value", text) }) { fail problem(field, "isn't one of the choices") }
+    text.clone()
+}
+
+priv fn checked_text(field: server.values.Value, value: server.values.Value) -> str fails { server.http.Refused } {
+    let text = value.as_text() ?? fail problem(field, "must be text")
+    text.to_owned()
+}
+
+priv fn problem(field: server.values.Value, said: str) -> server.http.Refused { server.http.bad_request("${field.said("label")} $said") }

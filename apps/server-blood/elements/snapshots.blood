@@ -1,0 +1,99 @@
+namespace server.elements
+
+priv const WINDOW_LINES: u64 = 2000
+priv const PDF_NOTE: str = "[This tab shows a PDF, so the outline above is only the viewer. Read the document's text with tab.content.export({ format: 'markdown' }).]"
+
+priv struct Start { session: str, node: u64 }
+
+pub fn snapshot(browser: server.tabs.Browser, page: server.tabs.Page, depth: u64, root: Option<server.values.Value>, offset: Option<server.values.Value>) -> server.values.Value needs { std.sys.Clock, std.sys.Random } fails { server.thrown.Thrown } {
+    if offset is .None { browser.keep_snapshot(page, take(browser, page, depth, root)?) }
+    let start = if offset is .Some(given) { line_offset(given)? } else { 0 }
+    let window = browser.snapshot_window(page, start, WINDOW_LINES) ?? fail plain("The page changed since the last snapshot, so there is nothing to read on from. Take a new one with tab.getAXState().")
+    if start > 0 && start >= window.total { fail plain("offset $start is past the end of the snapshot, which has ${window.total} lines") }
+    let info = browser.information(page)?
+    let lines: Vec<str> = ["Page URL: ${info.address}", "Snapshot: ${window.id}", "Title: ${info.title}"]
+    lines.append_cloned(window.lines)
+    lines.append_cloned(notes(window, start))
+    if shows_pdf(browser, page)? { lines.push(PDF_NOTE.clone()) }
+    server.tabs.text_result(std.text.join(lines, "\n"))
+}
+
+pub fn shows_pdf(browser: server.tabs.Browser, page: server.tabs.Page) -> bool needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    browser.evaluate(page, "document.contentType === 'application/pdf'")?.as_flag() ?? false
+}
+
+pub fn route_refs(browser: server.tabs.Browser, page: server.tabs.Page, args: server.values.Value) -> server.tabs.Page fails { server.thrown.Thrown } {
+    let given = [args.owned("target"), args.owned("startTarget"), args.owned("endTarget"), args.record("locator").owned("ref")]
+    let sessions: Vec<str> = []
+    for name in given {
+        let known = name ?? continue
+        if !server.text.matches(known, REF) { continue }
+        let place = browser.ref_place(page, known)
+        if !place.has_snapshot { return page.clone() }
+        let session = place.session ?? page.session.clone()
+        if !sessions.contains(session) { sessions.push(session) }
+    }
+    if sessions.len() > 1 { fail plain("These refs are in different frames; act on one frame at a time") }
+    let routed = page.clone()
+    if sessions.len() == 1 { routed.session = sessions[0].clone() }
+    routed
+}
+
+priv fn take(browser: server.tabs.Browser, page: server.tabs.Page, depth: u64, root: Option<server.values.Value>) -> server.tabs.Snapshot needs { std.sys.Clock, std.sys.Random } fails { server.thrown.Thrown } {
+    let start = start_of(browser, page, root)?
+    let tree = read_tree(browser, page)?
+    let outline = Outline.new(page.session, depth)
+    if start is .Some(wanted) {
+        if !outline.visit_from(tree, wanted) { fail plain("That element has no place in the accessibility tree, so there is nothing to show under it. Pick an element around it.") }
+    } else {
+        for at in tree.roots { outline.visit(tree, at, 0, "") }
+    }
+    server.tabs.Snapshot { id: server.db.new_id(), nodes: outline.nodes, frames: outline.frames, lines: outline.lines, is_clipped: outline.is_clipped }
+}
+
+priv fn start_of(browser: server.tabs.Browser, page: server.tabs.Page, root: Option<server.values.Value>) -> Option<Start> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let given = root ?? return .None
+    if given.is_null() || given.is_missing() { return .None }
+    if given.as_text() is .Some(_) {
+        let name = normal_ref(.Some(given.clone()))?
+        let place = browser.ref_place(page, name)
+        let node = place.node ?? fail plain("Unknown or stale root $name; take a snapshot again and use a current ref")
+        return .Some(Start { session: place.session ?? page.session.clone(), node })
+    }
+    let routed = route_to_frame(browser, page, .Some(given.clone()))?
+    let nodes = locate(browser, routed.page, routed.locator)?
+    if nodes.is_empty() { fail plain("The root locator matched nothing on the page") }
+    .Some(Start { session: routed.page.session, node: nodes[0] })
+}
+
+priv fn Outline.visit_from(mut outline: Outline, tree: Tree, start: Start) -> bool {
+    if tree.session == start.session {
+        for at in 0..tree.nodes.len() {
+            if tree.nodes[at].node() != .Some(start.node) { continue }
+            outline.visit(tree, at, 0, "")
+            return true
+        }
+    }
+    for framed in tree.frames { for inner in framed.tree { if outline.visit_from(inner, start) { return true } } }
+    false
+}
+
+priv fn line_offset(given: server.values.Value) -> u64 fails { server.thrown.Thrown } {
+    let number = given.as_number() ?? -1.0
+    if number < 0.0 || number.trunc() != number { fail plain("offset must be a line count from a snapshot's own note, such as 2000") }
+    number.to_u64()
+}
+
+priv fn notes(window: server.tabs.SnapshotWindow, start: u64) -> Vec<str> {
+    let end = start + window.lines.len()
+    let found: Vec<str> = []
+    if end < window.total {
+        found.push("[Lines ${start + 1}-$end of ${window.total}. Read on with tab.getAXState({ offset: $end }); the refs above stay valid. Or show one part of the page with tab.getAXState({ root }), where root is a ref or a locator.]")
+    } else if start > 0 {
+        found.push("[Lines ${start + 1}-$end of ${window.total}; end of the snapshot.]")
+    }
+    if window.is_clipped {
+        found.push("[Some of the page was left out: it is nested too deeply or runs past $MOST_LINES lines. Show one part of it with tab.getAXState({ root }), where root is a ref or a locator.]")
+    }
+    found
+}

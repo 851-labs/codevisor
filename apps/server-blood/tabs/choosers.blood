@@ -1,0 +1,46 @@
+namespace server.tabs
+
+struct Chooser { id: str, session: str, tab: str, node: u64 }
+
+priv const OPENED: str = "Page.fileChooserOpened"
+
+pub fn Browser.wait_for_chooser(browser: Browser, page: Page, timeout_ms: u64) -> server.values.Value needs { std.sys.Clock, std.sys.Random } fails { server.thrown.Thrown } {
+    let sessions = browser.sessions_under(page.session)
+    let after = browser.sequence()
+    browser.intercept_choosers(sessions, true)
+    let opened = browser.wait_for_event(OPENED, sessions, after, timeout_ms)?
+    let node = server.relay.whole_number(opened.params, "backendNodeId") ?? fail server.thrown.Thrown.plain("The file chooser did not identify its file input")
+    let id = server.db.new_id()
+    let chooser = Chooser { id: id.clone(), session: opened.session ?? page.session.clone(), tab: page.session.clone(), node }
+    browser.look({ mut state => state.choosers.push(Chooser { id: chooser.id.clone(), session: chooser.session.clone(), tab: chooser.tab.clone(), node: chooser.node }) })
+    json_result(server.values.object().with_text("event", "filechooser").with_text("chooserId", id).with_flag("multiple", opened.params.is_text("mode", "selectMultiple")))
+}
+
+pub fn Browser.choose_files(browser: Browser, id: str, paths: Vec<str>) -> server.values.Value needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let (session, tab, node) = browser.chooser(id) ?? fail server.thrown.Thrown.plain("Unknown or expired file chooser")
+    let _ = browser.send("DOM.setFileInputFiles", server.values.object().with("files", server.values.texts(paths)).with_number("backendNodeId", node), .Some(session))?
+    browser.look({ mut state => state.choosers.retain({ chooser => chooser.id != id }) })
+    browser.intercept_choosers(browser.sessions_under(tab), false)
+    json_result(server.values.object().with_number("fileCount", paths.len()))
+}
+
+pub fn Browser.wait_for_event(browser: Browser, method: str, sessions: Vec<str>, after: u64, timeout_ms: u64) -> Seen needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let deadline = std.sys.Clock.now() + timeout_ms * NS_PER_MS
+    loop {
+        let found = browser.seen_after(after, { seen => seen.method == method && (sessions.is_empty() || sessions.contains(seen.session ?? "")) })
+        if found is .Some(seen) { return seen }
+        if std.sys.Clock.now() >= deadline { fail server.thrown.Thrown.plain("Timed out waiting for $method") }
+        std.sys.Clock.sleep(std.time.millis(LOOK_MS.to_i64()))
+    }
+}
+
+priv fn Browser.chooser(browser: Browser, id: str) -> Option<(str, str, u64)> {
+    browser.look({ mut state =>
+        for chooser in state.choosers { if chooser.id == id { return .Some((chooser.session.clone(), chooser.tab.clone(), chooser.node)) } }
+        .None
+    })
+}
+
+priv fn Browser.intercept_choosers(browser: Browser, sessions: Vec<str>, is_on: bool) needs { std.sys.Clock } {
+    for session in sessions { let _: Option<server.values.Value> = try browser.send("Page.setInterceptFileChooserDialog", server.values.object().with_flag("enabled", is_on), .Some(session.clone())) }
+}

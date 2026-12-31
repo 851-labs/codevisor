@@ -1,0 +1,55 @@
+namespace server.settings
+
+priv const MACHINE_ID: str = "machine-id"
+priv const CONNECTION_TOKEN: str = "connection-token"
+priv const TOKEN_BYTES: u64 = 24
+priv const INSERT_TOKEN: str = "insert into auth_tokens (id, token_hash, scope, created_at) values (?, ?, 'admin', ?)"
+priv const TOKEN_BY_DIGEST: str = "select id from auth_tokens where token_hash = ?"
+priv const DELETE_TOKEN: str = "delete from auth_tokens where token_hash = ?"
+
+pub fn issue_token(mut db: server.db.Database) -> str needs { server.db.Host } fails { server.db.Failure } {
+    let token = new_token()?
+    accept_token(mut db, token)?
+    token
+}
+
+pub fn is_token(mut db: server.db.Database, token: str) -> bool needs { server.db.Host } fails { server.db.Failure } { db.has(TOKEN_BY_DIGEST, [sql.text(token_digest(token))])? }
+
+pub fn machine_id(mut db: server.db.Database) -> str needs { server.db.Host } fails { server.db.Failure } {
+    if db.meta(MACHINE_ID)? is .Some(known) { return known }
+    let id = server.db.new_id()
+    db.set_meta(MACHINE_ID, id)?
+    id
+}
+
+pub fn connection_token(mut db: server.db.Database) -> str needs { server.db.Host } fails { server.db.Failure } {
+    if db.meta(CONNECTION_TOKEN)? is .Some(known) { return known }
+    db.atomic({ mut db => try save_connection_token(mut db) })?
+}
+
+pub fn rotate_connection_token(mut db: server.db.Database) -> str needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try replace_connection_token(mut db) })?
+}
+
+priv fn replace_connection_token(mut db: server.db.Database) -> str needs { server.db.Host } fails { server.db.Failure } {
+    if db.meta(CONNECTION_TOKEN)? is .Some(known) { let _ = db.run(DELETE_TOKEN, [sql.text(token_digest(known))])? }
+    save_connection_token(mut db)?
+}
+
+priv fn save_connection_token(mut db: server.db.Database) -> str needs { server.db.Host } fails { server.db.Failure } {
+    let token = new_token()?
+    db.set_meta(CONNECTION_TOKEN, token)?
+    accept_token(mut db, token)?
+    token
+}
+
+priv fn accept_token(mut db: server.db.Database, token: str) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(INSERT_TOKEN, [sql.text(server.db.new_id()), sql.text(token_digest(token)), sql.text(server.db.now())])?
+}
+
+priv fn new_token() -> str needs { std.sys.Random } fails { server.db.Failure } {
+    let .Ok(bytes) = try std.sys.Random.bytes(TOKEN_BYTES) else { fail server.db.failed_with("This machine could not make a random token") }
+    "hm_${std.enc.base64_str(bytes, .UrlNoPad)}"
+}
+
+priv fn token_digest(token: str) -> str { std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(token))) }

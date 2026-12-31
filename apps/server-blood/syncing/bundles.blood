@@ -1,0 +1,85 @@
+namespace server.syncing
+
+pub struct Unpacked { pub folder: str, pub hash: str }
+
+priv const MOST_UNPACKED: u64 = 536870912
+const BLOCK: u64 = 512
+const NAME_END: u64 = 100
+const SIZE_START: u64 = 124
+const SIZE_END: u64 = 136
+priv const EIGHT: u64 = 8
+priv const ZERO_DIGIT: u8 = 48
+priv const LAST_OCTAL_DIGIT: u8 = 55
+const LARGEST_SIZE: u64 = 1099511627776
+
+pub fn pack_skill(folder: str) -> Vec<u8> needs { std.sys.Process, std.sys.ProcSys } fails { server.thrown.Thrown } {
+    let args: Vec<str> = ["-czf", "-"]
+    if std.os.target() == .MacOs { args.push("--no-mac-metadata") }
+    args.append_cloned(["--exclude", ".DS_Store", "--exclude", "._*", "-C", folder.clone(), "."])
+    let packed = tar(args).exchange([])?
+    if packed.status != .Code(0) { fail server.thrown.Thrown.plain("tar couldn't pack the skill") }
+    packed.stdout.view_of().to_vec()
+}
+
+pub fn unpack_skill(bytes: [u8]) -> Unpacked needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Random } fails { server.thrown.Thrown } {
+    let folder = server.files.make_temporary_folder("codevisor-skill-")?
+    errdefer server.files.remove_tree_quietly(folder)
+    let unpacked = tar(["-xzf", "-", "-C", folder.clone()]).exchange(bytes)?
+    if unpacked.status != .Code(0) { fail server.thrown.Thrown.plain("tar couldn't unpack the skill") }
+    let hash = tree_hash(folder)?
+    Unpacked { folder, hash }
+}
+
+pub fn holds_skill(id: str, bytes: [u8]) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Random } {
+    let .Some(names) = packed_names(bytes) else { return false }
+    for name in names { if is_system_leftover(last_part(name)) { return false } }
+    let .Ok(unpacked) = try unpack_skill(bytes) else { return false }
+    server.files.remove_tree_quietly(unpacked.folder)
+    unpacked.hash == id
+}
+
+pub fn packed_names(bytes: [u8]) -> Option<Vec<str>> {
+    let .Ok(packed) = try std.compress.gzip.decompress(bytes, MOST_UNPACKED) else { return .None }
+    let names: Vec<str> = []
+    let at: u64 = 0
+    while at + BLOCK <= packed.len() {
+        let head = packed.view_of()[at..at + BLOCK]
+        if is_blank(head) { break }
+        names.push(text_field(head[0..NAME_END]))
+        let size = std.num.min(octal_field(head[SIZE_START..SIZE_END]), LARGEST_SIZE)
+        at += BLOCK + (size + BLOCK - 1) / BLOCK * BLOCK
+    }
+    .Some(names)
+}
+
+priv fn tar(args: Vec<str>) -> server.processes.Launch needs { std.sys.ProcSys } {
+    let env = server.environment.Environment.inherited()
+    env.set("COPYFILE_DISABLE", "1")
+    server.processes.Launch { program: "tar", args: args.clone(), env: .Some(env), input: .Pipe }
+}
+
+fn is_blank(bytes: [u8]) -> bool {
+    for byte in bytes { if byte != 0 { return false } }
+    true
+}
+
+fn text_field(bytes: [u8]) -> str {
+    let end: u64 = 0
+    while end < bytes.len && bytes[end] != 0 { end += 1 }
+    std.text.from_utf8_lossy(bytes[0..end])
+}
+
+fn octal_field(bytes: [u8]) -> u64 {
+    let size: u64 = 0
+    for byte in bytes {
+        if byte < ZERO_DIGIT || byte > LAST_OCTAL_DIGIT { continue }
+        size = size * EIGHT + (byte - ZERO_DIGIT).to_u64()
+    }
+    size
+}
+
+priv fn last_part(path: str) -> str {
+    let last = ""
+    for part in std.text.split(path, "/") { if part != "" { last = part.clone() } }
+    last
+}

@@ -1,0 +1,72 @@
+namespace server.foreign
+
+struct Entry { url: Option<str> = .None, command: Option<str> = .None, args: Vec<str> = [], env: server.values.Value, headers: server.values.Value, enabled: Option<bool> = .None, raw: server.values.Value }
+
+priv struct Fields { url: str = "url", headers: str = "headers", command: str = "command", env: str = "env" }
+
+priv const ADDRESS_FIELDS: [str; 3] = ["url", "uri", "serverUrl"]
+priv const PACKAGE_RUNNERS: [str; 2] = ["npx", "bunx"]
+
+fn entry_of(harness: str, raw: server.values.Value) -> Option<Entry> {
+    if !raw.is_object() { return .None }
+    match harness {
+        "opencode" => opencode_entry(raw),
+        "codex" => entry_with(raw, Fields { headers: "http_headers" }, .None),
+        "goose" => entry_with(raw, Fields { url: "uri", command: "cmd", env: "envs" }, .Some(raw.flag_of("enabled") != .Some(false))),
+        "cline" => entry_with(raw, Fields {}, .Some(raw.flag_of("disabled") != .Some(true))),
+        _ => entry_with(raw, Fields {}, .None),
+    }
+}
+
+fn Entry.transport(entry: Entry) -> str { if entry.url is .Some(_) { "http" } else { "stdio" } }
+
+pub fn identity_of(raw: server.values.Value) -> str {
+    for name in ADDRESS_FIELDS { if raw.filled(name) is .Some(address) { return address_identity(address) } }
+    let parts = raw.texts_of("command")
+    let program = raw.owned("command") ?? raw.said("cmd")
+    if program == "" { return if parts.len() == 0 { "" } else { command_identity(parts[0], parts[1..].to_vec()) } }
+    command_identity(program, raw.texts_of("args"))
+}
+
+priv fn entry_with(raw: server.values.Value, fields: Fields, enabled: Option<bool>) -> Option<Entry> {
+    if raw.filled(fields.url) is .Some(url) {
+        return .Some(Entry { url: .Some(url.clone()), headers: texts_in(raw.record(fields.headers)), env: server.values.object(), enabled, raw: raw.clone() })
+    }
+    let command = raw.filled(fields.command)?
+    .Some(Entry { command: .Some(command), args: raw.texts_of("args"), env: texts_in(raw.record(fields.env)), headers: server.values.object(), enabled, raw: raw.clone() })
+}
+
+priv fn opencode_entry(raw: server.values.Value) -> Option<Entry> {
+    let enabled = Option<bool>.Some(raw.flag_of("enabled") != .Some(false))
+    if raw.filled("url") is .Some(_) { return entry_with(raw, Fields {}, enabled) }
+    let parts = raw.texts_of("command")
+    if parts.len() == 0 { return .None }
+    .Some(Entry { command: .Some(parts[0].clone()), args: parts[1..].to_vec(), env: texts_in(raw.record("environment")), headers: server.values.object(), enabled, raw: raw.clone() })
+}
+
+priv fn texts_in(values: server.values.Value) -> server.values.Value {
+    let kept = server.values.object()
+    for (name, value) in values.pairs_of_text() { kept.put(name.clone(), server.values.text(value)) }
+    kept
+}
+
+priv fn command_identity(program: str, args: Vec<str>) -> str {
+    if package_of(program, args) is .Some(package) { return package.clone() }
+    if args.len() == 0 { program.clone() } else { "$program ${std.text.join(args, " ")}" }
+}
+
+priv fn package_of(program: str, args: Vec<str>) -> Option<str> {
+    if !PACKAGE_RUNNERS.to_vec().contains(program) { return .None }
+    let at = if args.find_index({ arg => arg == "-y" }) is .Some(index) { index + 1 } else { 0 }
+    if at >= args.len() || args[at].starts_with("-") { return .None }
+    .Some(args[at].clone())
+}
+
+priv fn address_identity(address: str) -> str {
+    if !address.starts_with("http://") && !address.starts_with("https://") { return address.clone() }
+    let .Some(whole) = server.text.web_url(address) else { return address.clone() }
+    let bare = std.text.split(whole, "#")[0].clone()
+    let halves = std.text.split(bare, "?")
+    let path = server.text.replaced(halves[0], "/+$$", { _ => "" })
+    if bare.len() > halves[0].len() + 1 { "$path${bare[halves[0].len()..]}" } else { path }
+}

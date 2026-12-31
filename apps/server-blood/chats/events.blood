@@ -1,0 +1,155 @@
+namespace server.chats
+
+pub const AUTOMATION_QUESTION: str = "browser-setup:"
+priv const LINK_ITEM: str = "update session_events set chat_item_id = ? where session_id = ? and revision = ?"
+priv const BUMP_REVISION: str = "update sessions set revision = revision + 1 where id = ? returning revision"
+priv const INSERT_EVENT: str = """
+    insert into session_events (
+      session_id, revision, global_event_id, server_id, kind, created_at, payload, chat_item_id
+    ) values (?, ?, ?, ?, ?, ?, ?, ?)
+    """
+priv const FORGET_FRESH_AGENT: str = "update sessions set fresh_agent_session_id = null where id = ? and fresh_agent_session_id is not null"
+priv const ADD_USAGE: str = """
+    update sessions set
+      usage_used = coalesce(?, usage_used), usage_size = coalesce(?, usage_size),
+      input_tokens = coalesce(?, input_tokens),
+      cached_input_tokens = coalesce(?, cached_input_tokens),
+      output_tokens = coalesce(?, output_tokens),
+      reasoning_output_tokens = coalesce(?, reasoning_output_tokens),
+      total_tokens = coalesce(?, total_tokens),
+      cost_amount = coalesce(?, cost_amount),
+      cost_currency = coalesce(?, cost_currency),
+      cost_kind = coalesce(?, cost_kind)
+      where id = ?
+    """
+
+pub fn insert_event(mut db: server.db.Database, event: Event) -> Event needs { server.db.Host } fails { server.db.Failure } {
+    let stored = event.clone()
+    stored.revision = next_revision(mut db, event.session_id)?
+    let _ = db.run(INSERT_EVENT, stored.values())?
+    stored
+}
+
+pub fn next_revision(mut db: server.db.Database, session: str) -> i64 needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(revision) = db.whole(BUMP_REVISION, [sql.text(session)])? else { fail server.db.missing("Session", session) }
+    revision
+}
+
+pub fn project_event(mut db: server.db.Database, event: Event) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    let payload = server.values.parse_json_text(event.payload) ?? server.values.null()
+    if !payload.is_object() { return .None }
+    let item = project_item(mut db, event, payload)?
+    if item is .Some(id) { let _ = db.run(LINK_ITEM, [sql.text(id), sql.text(event.session_id), .Int(event.revision)])? }
+    project_session_values(mut db, event, payload)?
+    project_transcript_state(mut db, event, item, payload)?
+    item
+}
+
+priv fn project_item(mut db: server.db.Database, event: Event, payload: server.values.Value) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    if starts_turn(event.kind, payload) { return .Some(start_turn(mut db, event, payload)?) }
+    if event.kind == "session.output" { return project_output(mut db, event, payload)? }
+    if ends_turn(event.kind, payload) { return end_turn(mut db, event, payload)? }
+    .None
+}
+
+priv fn start_turn(mut db: server.db.Database, event: Event, payload: server.values.Value) -> str needs { server.db.Host } fails { server.db.Failure } {
+    let id = ensure_assistant(mut db, event.session_id, event.created_at, payload.owned("turnId"))?
+    if read_item(mut db, event.session_id, id)? is .Some(found) {
+        let item = found.clone()
+        if item.started_at is .None { item.started_at = .Some(event.created_at.clone()) }
+        item.updated_at = event.created_at.clone()
+        put_item(mut db, event.session_id, item)?
+    }
+    let _ = db.run(FORGET_FRESH_AGENT, [sql.text(event.session_id)])?
+    id
+}
+
+priv fn end_turn(mut db: server.db.Database, event: Event, payload: server.values.Value) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(id) = ending_item(mut db, event.session_id, payload)? else { return .None }
+    finish_assistant(mut db, event.session_id, id, event.created_at, Stop {
+        reason: payload.owned("stopReason"),
+        detail: stop_detail(event, payload),
+        kind: payload.owned("stopKind"),
+        is_retryable: payload.is_on("retryable"),
+        has_failed: event.kind == "session.error",
+    })?
+    let state = chat_state(mut db, event.session_id)?
+    state.current_item_id = .None
+    set_chat_state(mut db, event.session_id, state)?
+    .Some(id)
+}
+
+priv fn ending_item(mut db: server.db.Database, session: str, payload: server.values.Value) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    if route_of(mut db, session, "turn", payload.owned("turnId"))? is .Some(id) { return .Some(id) }
+    if chat_state(mut db, session)?.current_item_id is .Some(id) { return .Some(id.clone()) }
+    latest_streaming(mut db, session)?
+}
+
+priv fn stop_detail(event: Event, payload: server.values.Value) -> Option<str> {
+    if payload.owned("stopDetail") is .Some(detail) { return .Some(detail) }
+    if event.kind == "session.error" { payload.owned("message") } else { .None }
+}
+
+priv fn project_session_values(mut db: server.db.Database, event: Event, payload: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let update = payload.owned("sessionUpdate") ?? ""
+    let is_output = event.kind == "session.output"
+    let is_updated = event.kind == "session.updated"
+    if is_output && update == "plan" && session_plan_in(payload) is .Some(plan) {
+        set_session_value(mut db, event.session_id, "session_plan", .Some(plan.to_json()))?
+    }
+    project_pending_question(mut db, event, payload, update)?
+    if is_updated && payload.get("backgroundTasks") is .Some(tasks) {
+        if tasks.is_list() { set_session_value(mut db, event.session_id, "background_tasks", .Some(tasks.to_json()))? }
+    }
+    if (is_updated || is_output) && update == "usage_update" { add_usage(mut db, event.session_id, payload)? }
+}
+
+priv fn project_pending_question(mut db: server.db.Database, event: Event, payload: server.values.Value, update: str) needs { server.db.Host } fails { server.db.Failure } {
+    let question = payload.owned("questionId")
+    if event.kind == "session.output" && update == "question" {
+        let has_questions = payload.get("questions") is .Some(questions) && questions.is_list()
+        if question is .Some(_) && has_questions { set_session_value(mut db, event.session_id, "pending_question", .Some(event.payload.clone()))? }
+        return
+    }
+    if event.kind == "session.output" && update == "question_resolved" && question is .Some(resolved) {
+        let shown = stored_object(session_value(mut db, event.session_id, "pending_question")? ?? "")
+        if shown.is_text("questionId", resolved) { set_session_value(mut db, event.session_id, "pending_question", .None)? }
+        return
+    }
+    let parks = payload.is_text("stopKind", "pausedForUpdate") || payload.is_text("stopKind", "interrupted")
+    if event.kind == "session.error" || (ends_turn(event.kind, payload) && !parks) {
+        set_session_value(mut db, event.session_id, "pending_question", .None)?
+    }
+}
+
+priv fn add_usage(mut db: server.db.Database, session: str, payload: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let cost = payload.record("cost")
+    let kind = cost.owned("kind") ?? ""
+    let values = [
+        server.db.maybe_real(payload.number_of("used")),
+        server.db.maybe_real(payload.number_of("size")),
+        server.db.maybe_real(payload.number_of("inputTokens")),
+        server.db.maybe_real(payload.number_of("cachedInputTokens")),
+        server.db.maybe_real(payload.number_of("outputTokens")),
+        server.db.maybe_real(payload.number_of("reasoningOutputTokens")),
+        server.db.maybe_real(payload.number_of("totalTokens")),
+        server.db.maybe_real(cost.number_of("amount")),
+        server.db.maybe(cost.owned("currency")),
+        server.db.maybe(if kind == "reported" || kind == "estimated" { .Some(kind) } else { .None }),
+        sql.text(session),
+    ]
+    let _ = db.run(ADD_USAGE, values)?
+}
+
+priv fn Event.values(event: Event) -> Vec<sql.Val> {
+    [
+        sql.text(event.session_id),
+        .Int(event.revision),
+        server.db.maybe_whole(event.global_event_id),
+        sql.text(event.server_id),
+        sql.text(event.kind),
+        sql.text(event.created_at),
+        sql.text(event.payload),
+        server.db.maybe(event.chat_item_id),
+    ]
+}

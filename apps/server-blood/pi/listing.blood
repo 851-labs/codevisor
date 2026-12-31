@@ -1,0 +1,55 @@
+namespace server.pi
+
+pub fn saved_sessions(host: server.harness.Host, opening: server.harness.Opening, options: server.harness.ListOptions) -> Vec<server.harness.SavedSession> needs { server.harness.HarnessHost } {
+    let sessions: Vec<server.harness.SavedSession> = []
+    for file in server.harness.newest_files(session_files(server.files.join(agent_folder(host, opening), "sessions")), options.limit) {
+        if saved_session(file) is .Some(session) { sessions.push(session) }
+    }
+    sessions
+}
+
+priv fn agent_folder(host: server.harness.Host, opening: server.harness.Opening) -> str {
+    if opening.account is .Some(account) && account.env.get("PI_CODING_AGENT_DIR") is .Some(folder) { return folder }
+    server.files.join(host.home, ".pi/agent")
+}
+
+priv fn session_files(root: str) -> Vec<server.harness.SavedFile> needs { std.sys.Fs } {
+    let files: Vec<server.harness.SavedFile> = []
+    for folder in server.files.entries_of(root) ?? [] {
+        let place = server.files.join(root, folder.name)
+        for entry in server.files.entries_of(place) ?? [] {
+            if !entry.name.ends_with(".jsonl") { continue }
+            if server.harness.saved_file(server.files.join(place, entry.name)) is .Some(file) { files.push(file) }
+        }
+    }
+    files
+}
+
+priv fn saved_session(file: server.harness.SavedFile) -> Option<server.harness.SavedSession> needs { std.sys.Fs, std.os.Libc } {
+    let lines = file.lines()
+    if lines.len() == 0 { return .None }
+    let header = server.values.parse_json_text(lines[0])?
+    if !header.is_text("type", "session") { return .None }
+    let folder = header.owned("cwd")?
+    if !server.files.is_folder(folder) { return .None }
+    .Some(server.harness.SavedSession { id: header.owned("id")?, folder, title: title_in(lines), updated_ms: .Some(file.modified_ms()) })
+}
+
+priv fn title_in(lines: Vec<str>) -> Option<str> {
+    let name: Option<str> = .None
+    let prompt: Option<str> = .None
+    for at in 1..lines.len() {
+        let .Some(entry) = server.values.parse_json_text(lines[at]) else { continue }
+        if name is .None && entry.is_text("type", "session_info") { name = entry.owned("name") }
+        if prompt is .None && entry.is_text("type", "message") { prompt = server.harness.first_line_title(user_text(entry.record("message"))) }
+    }
+    if name is .Some(_) { name } else { prompt }
+}
+
+priv fn user_text(message: server.values.Value) -> str {
+    if !message.is_text("role", "user") { return "" }
+    if message.owned("content") is .Some(text) { return text }
+    let said: Vec<str> = []
+    for block in message.items_of("content") { if block.is_text("type", "text") && block.owned("text") is .Some(text) { said.push(text) } }
+    std.text.join(said, "\n")
+}

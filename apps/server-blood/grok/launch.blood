@@ -1,0 +1,40 @@
+namespace server.grok
+
+priv const CONFIG_FILES: [str; 2] = ["managed_config.toml", "config.toml"]
+
+pub fn launch_env(move env: server.environment.Environment, has_gateway: bool) -> server.environment.Environment needs { std.sys.Fs } {
+    if has_gateway { env.set("GROK_CONFIG", config_with_skills_off(env).to_json()) }
+    env.set("GROK_SUBAGENTS", "0")
+    env.set("GROK_WORKFLOWS", "0")
+    env
+}
+
+priv fn config_with_skills_off(env: server.environment.Environment) -> server.values.Value needs { std.sys.Fs } {
+    let config = json_object(env.get("GROK_CONFIG") ?? "")
+    let disabled: Vec<str> = []
+    if home_of(env) is .Some(home) { for file in CONFIG_FILES { note_all(disabled_in(toml_file(server.files.join(home, file))), mut disabled) } }
+    note_all(disabled_in(config), mut disabled)
+    note_all(server.harness.SUPERSEDED.to_vec(), mut disabled)
+    let skills = server.acp.object_in(config, "skills").with("disabled", server.values.texts(disabled))
+    config.with("skills", skills)
+}
+
+priv fn home_of(env: server.environment.Environment) -> Option<str> {
+    if env.get("GROK_HOME") is .Some(home) { return .Some(home) }
+    .Some(server.files.join(env.get("HOME")?, ".grok"))
+}
+
+priv fn note_all(names: Vec<str>, mut disabled: Vec<str>) { for name in names { if !disabled.contains(name) { disabled.push(name.clone()) } } }
+
+priv fn disabled_in(config: server.values.Value) -> Vec<str> { server.acp.object_in(config, "skills").texts_of("disabled") }
+
+priv fn toml_file(path: str) -> server.values.Value needs { std.sys.Fs } {
+    let .Ok(text) = try server.files.text_of(path) else { return server.values.object() }
+    let .Ok(config) = try toml.parse(text) else { return server.values.object() }
+    json_object(toml.encode_json(config, false))
+}
+
+priv fn json_object(text: str) -> server.values.Value {
+    let value = server.values.parse_json_text(text) ?? server.values.object()
+    if value.is_object() { value } else { server.values.object() }
+}

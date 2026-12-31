@@ -1,0 +1,49 @@
+namespace server.plugins.accounts
+
+struct Client { id: str, secret: Option<str> = .None, redirects: Option<Vec<str>> = .None }
+
+priv struct Place { variable: str, bundled: str, private: str }
+
+fn client_for(app: server.app.App, entry: server.values.Value, oauth: server.values.Value, filled: Filled) -> Client needs { server.app.AppHost } fails { server.http.Refused } {
+    let provider = oauth.said("provider")
+    if oauth.is_text("client", "managed") { return Client { id: managed_client_id(app, provider)? } }
+    if oauth.is_text("client", "installed") { return installed_client(app, provider) ?? fail server.http.refused(409, "${entry.said("name")} sign-in isn't set up in this build of Codevisor") }
+    Client { id: filled.values.owned("clientId") ?? fail server.http.bad_request("OAuth client ID is required"), secret: filled.secrets.owned("clientSecret") }
+}
+
+fn Client.shown(client: Client) -> server.values.Value { server.values.object().with_text("client_id", client.id).with_some_text("client_secret", client.secret) }
+
+priv fn managed_client_id(app: server.app.App, provider: str) -> str needs { server.app.AppHost } fails { server.http.Refused } {
+    if app.cloud.device() is .None { fail server.http.refused(409, "Sign in to Codevisor to connect this plugin") }
+    match try server.cloud.managed_client(app, provider) {
+        .Ok(client) => client.id.clone(),
+        .Err(failure) => fail server.http.refused(500, failure.message),
+    }
+}
+
+priv fn installed_client(app: server.app.App, provider: str) -> Option<Client> needs { server.app.AppHost } {
+    let place = place_of(provider)?
+    let paths: Vec<str> = []
+    if server.environment.Environment.inherited().filled(place.variable) is .Some(given) { paths.push(given.clone()) }
+    paths.push(server.files.join(app.settings.runtime, place.bundled))
+    if app.settings.plugins.shows_dev { paths.push(server.files.join(app.settings.home, place.private)) }
+    for path in paths { if client_in(path) is .Some(client) { return .Some(client.clone()) } }
+    .None
+}
+
+priv fn place_of(provider: str) -> Option<Place> {
+    if provider != "linear" && provider != "sentry" { return .None }
+    .Some(Place {
+        variable: "CODEVISOR_${std.text.upper(provider)}_OAUTH_CLIENT_FILE",
+        bundled: "config/$provider-oauth-client.json",
+        private: ".codevisor-dev-secrets/$provider-dev-oauth-client.json",
+    })
+}
+
+priv fn client_in(path: str) -> Option<Client> needs { std.sys.Fs } {
+    let .Ok(text) = try server.files.text_of(path) else { return .None }
+    let installed = (server.values.parse_json_text(text) ?? return .None).record("installed")
+    let id = installed.filled("client_id") ?? return .None
+    let redirects = installed.texts_of("redirect_uris")
+    .Some(Client { id, secret: installed.owned("client_secret"), redirects: if redirects.is_empty() { .None } else { .Some(redirects) } })
+}

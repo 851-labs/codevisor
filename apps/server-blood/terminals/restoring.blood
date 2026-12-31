@@ -1,0 +1,125 @@
+namespace server.terminals
+
+pub const RESTORED_AT_ONCE: u64 = 32
+priv const LEAVE_OTHER_SCREEN: str = "\u{1b}[?1049l"
+priv const USUAL_MODES: str = "\u{1b}[?1000l\u{1b}[?1002l\u{1b}[?1003l\u{1b}[?1006l\u{1b}[?1004l\u{1b}[?2004l\u{1b}[=0;1u\u{1b}[?25h\u{1b}[0m"
+priv const CLEAR_SCREEN: str = "\u{1b}[H\u{1b}[2J"
+
+pub fn Terminals.restore(mut terminals: Terminals, saved: [SavedTerminal]) needs { TerminalHost } {
+    for entry in saved {
+        if terminals.position(entry.terminal_id) is .Some(_) { continue }
+        terminals.restore_one(entry)
+    }
+}
+
+pub fn Terminals.wait_for_desktop(mut terminals: Terminals) { let _ = terminals.call(.DesktopResumed, .Some(.Desktop)) }
+
+pub fn Terminals.restart_restored(mut terminals: Terminals) needs { TerminalHost } {
+    let ids: Vec<str> = [terminal.id.clone() for terminal in terminals.list if terminal.host is .Queued { .. }]
+    for id in ids {
+        let .Some(at) = terminals.position(id) else { continue }
+        let launch = terminals.restart_launch(at)
+        terminals.ask_environment(launch, .Restart { terminal: id.clone() }, [])
+    }
+}
+
+pub fn Terminals.discard_resume_file(mut terminals: Terminals, at: u64) needs { std.sys.Fs } {
+    if terminals.list[at].resume_file is .Some(file) { server.files.remove_tree_quietly(server.files.folder_of(file)) }
+    terminals.list[at].resume_file = .None
+}
+
+priv fn Terminals.restore_one(mut terminals: Terminals, entry: SavedTerminal) needs { TerminalHost } {
+    let can_restart = entry.can_restart()
+    let host: Host = if can_restart { .Queued { typed: "" } } else { .Nothing }
+    let terminal = Terminal.new(entry.terminal_id, entry.session_id, entry.size(), host)
+    terminal.is_external = entry.external
+    terminal.is_closed = !can_restart
+    terminal.next_seq = entry.next_output_seq
+    if !can_restart { terminal.sizes = Sizes.of(UNKNOWN_SIZE) }
+    if entry.launch is .Some(launch) {
+        terminal.launch = .Some(Launch { folder: launch.cwd.clone(), shell: launch.shell.clone(), args: launch.args.clone() })
+    }
+    terminal.show_saved(entry)
+    terminals.list.push_linear(move terminal)
+    terminals.resume_or_end(terminals.list.len() - 1, entry)
+}
+
+priv fn Terminal.show_saved(mut terminal: Terminal, entry: SavedTerminal) needs { ScreenEngine } {
+    if entry.screen is .Some(screen) { terminal.screen.write(screen) }
+    if entry.closed { terminal.exit = .Some(ExitMark { code: entry.exit_code }) }
+    for frame in entry.frames ?? [] {
+        if frame.kind == "output" {
+            let data = frame.data.clone() ?? ""
+            terminal.screen.write(data)
+            terminal.replay.push(.Output { seq: frame.seq, data, is_reset: false })
+        }
+        if frame.kind == "exit" {
+            terminal.exit = .Some(ExitMark { code: frame.exit_code })
+            terminal.replay.push(.Exit { seq: frame.seq, code: frame.exit_code })
+        }
+    }
+    let _ = terminal.screen.take_replies()
+}
+
+priv fn Terminals.resume_or_end(mut terminals: Terminals, at: u64, entry: SavedTerminal) needs { TerminalHost } {
+    if entry.can_restart() {
+        terminals.list[at].restoring = entry.resume.clone()
+        terminals.sessions.insert(entry.session_id.clone(), entry.terminal_id.clone())
+        return terminals.push_output(at, restart_preamble(terminals.list[at].screen))
+    }
+    if !entry.closed { terminals.push_exit(at, .None) }
+    if entry.external && !terminals.sessions.contains(entry.session_id) {
+        terminals.sessions.insert(entry.session_id.clone(), entry.terminal_id.clone())
+    }
+}
+
+priv fn restart_preamble(screen: Screen) -> str needs { ScreenEngine } {
+    if screen.is_alternate() { "$LEAVE_OTHER_SCREEN$USUAL_MODES$CLEAR_SCREEN" } else { "$USUAL_MODES\r\n" }
+}
+
+priv fn Terminals.restart_launch(mut terminals: Terminals, at: u64) -> ShellLaunch needs { TerminalHost } {
+    if terminals.program_launch(at) is .Some(launch) { return launch }
+    let folder = terminals.last_folder(at)
+    terminals.launcher.prepare(terminals.restart_request(at, folder, .None))
+}
+
+priv fn Terminals.program_launch(mut terminals: Terminals, at: u64) -> Option<ShellLaunch> needs { TerminalHost } {
+    let saved = terminals.list[at].restoring.clone()?
+    if saved.uid != terminals.launcher.user { return .None }
+    let folder = terminals.program_folder(at, saved)?
+    let .Ok(file) = try write_resume_file(folder, saved.argv) else { return .None }
+    terminals.list[at].resume_file = .Some(file.clone())
+    let launch = terminals.launcher.prepare(terminals.restart_request(at, folder, .Some(file)))
+    if launch.resumes_program { return .Some(launch) }
+    terminals.discard_resume_file(at)
+    .None
+}
+
+priv fn Terminals.restart_request(terminals: Terminals, at: u64, folder: str, resume_file: Option<str>) -> ShellRequest needs { ScreenEngine } {
+    let known = terminals.list[at].launch.clone() ?? Launch { folder: folder.clone(), shell: .None, args: .None }
+    ShellRequest {
+        launch: Launch { folder: folder.clone(), shell: known.shell, args: known.args },
+        size: terminals.list[at].screen.size(),
+        overrides: .None,
+        resume_file: resume_file.clone(),
+    }
+}
+
+priv fn Terminals.program_folder(terminals: Terminals, at: u64, saved: SavedResume) -> Option<str> needs { TerminalHost } {
+    if saved.cwd is .Some(folder) { if server.files.exists(folder) { return .Some(folder.clone()) } }
+    if saved.cwd_from_report { .None } else { .Some(terminals.last_folder(at)) }
+}
+
+priv fn Terminals.last_folder(terminals: Terminals, at: u64) -> str needs { TerminalHost } {
+    if shell_directory(terminals.list[at].screen.folder()) is .Some(folder) { if server.files.exists(folder) { return folder } }
+    if terminals.list[at].launch is .Some(launch) { if server.files.exists(launch.folder) { return launch.folder.clone() } }
+    terminals.launcher.home()
+}
+
+priv fn write_resume_file(folder: str, argv: Vec<str>) -> str needs { std.sys.Fs, std.sys.ProcSys, std.sys.Random } fails { server.thrown.Thrown } {
+    let file = server.files.join(server.files.make_temporary_folder("codevisor-resume-")?, "command")
+    let lines: Vec<str> = [folder.clone()]
+    lines.append_cloned(argv)
+    write_private(file, std.text.join(["$line\n" for line in lines], ""))?
+    file
+}

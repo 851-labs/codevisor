@@ -1,0 +1,112 @@
+namespace server.providers
+
+struct Pair { verifier: str, challenge: str }
+
+struct Pasted { code: Option<str>, state: Option<str> }
+
+struct Polling { every_s: Option<f64>, lasts_s: Option<f64>, waits_first: bool = false }
+
+enum Poll { Done { value: server.values.Value }, Pending, SlowDown { every_s: Option<f64> }, Failed { message: str } }
+
+priv const VERIFIER_BYTES: u64 = 32
+priv const USUAL_EVERY_S: f64 = 5.0
+priv const LEAST_WAIT_MS: f64 = 1000.0
+priv const SLOWER_BY_MS: f64 = 5000.0
+priv const TIMED_OUT: str = "Device flow timed out"
+priv const CLOCK_DRIFT: str = "Device flow timed out after one or more slow_down responses. This is often caused by clock drift in WSL or VM environments. Please sync or restart the VM clock and try again."
+priv const ANSWER_MS: u64 = 30000
+priv const OWN_MACHINE: str = "http://127.0.0.1:"
+
+fn new_pair() -> Pair needs { std.sys.Random } fails { server.harness.Failure } {
+    let verifier = std.enc.base64_str(random_bytes(VERIFIER_BYTES)?, .UrlNoPad)
+    Pair { verifier, challenge: std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(verifier).view_of()).to_vec(), .UrlNoPad) }
+}
+
+fn random_bytes(count: u64) -> Vec<u8> needs { std.sys.Random } fails { server.harness.Failure } {
+    let .Ok(bytes) = try std.sys.Random.bytes(count) else { fail server.harness.failed("Could not start a sign-in") }
+    bytes
+}
+
+fn pasted_in(text: str) -> Pasted {
+    let value = std.text.trim(text).clone()
+    if value.contains("://") {
+        let query = if server.text.first_match(value, "\\?([^#]*)") is .Some(found) { found.said(1) } else { "" }
+        return Pasted { code: field_in(query, "code"), state: field_in(query, "state") }
+    }
+    if server.text.first_match(value, "^([^#]*)#([^#]*)") is .Some(parts) { return Pasted { code: .Some(parts.said(1)), state: .Some(parts.said(2)) } }
+    if value.contains("code=") { return Pasted { code: field_in(value, "code"), state: field_in(value, "state") } }
+    Pasted { code: if value == "" { .None } else { .Some(value) }, state: .None }
+}
+
+fn form_of(fields: server.values.Value) -> str {
+    let parts = ["${server.text.form_component(name)}=${server.text.form_component(fields.said(name))}" for name in fields.names()]
+    std.text.join(parts, "&")
+}
+
+fn posted_form(url: str, fields: server.values.Value, headers: Vec<server.https.Header> = []) -> server.https.Answer needs { server.https.Https } fails { server.harness.Failure } {
+    let request = server.https.Request { url: url.clone(), method: "POST", headers: headers.clone(), body: form_of(fields), timeout_ms: ANSWER_MS, is_local: url.starts_with(OWN_MACHINE) }
+    request.headers.push(server.https.Header { name: "Content-Type", value: "application/x-www-form-urlencoded" })
+    if !has_header(headers, "Accept") { request.headers.push(server.https.Header { name: "Accept", value: "application/json" }) }
+    sent(request)?
+}
+
+fn posted_json(url: str, body: server.values.Value, headers: Vec<server.https.Header> = []) -> server.https.Answer needs { server.https.Https } fails { server.harness.Failure } {
+    let request = server.https.Request { url: url.clone(), method: "POST", headers: headers.clone(), body: body.to_json(), timeout_ms: ANSWER_MS, is_local: url.starts_with(OWN_MACHINE) }
+    request.headers.push(server.https.Header { name: "Content-Type", value: "application/json" })
+    if !has_header(headers, "Accept") { request.headers.push(server.https.Header { name: "Accept", value: "application/json" }) }
+    sent(request)?
+}
+
+fn got(url: str, headers: Vec<server.https.Header>) -> server.https.Answer needs { server.https.Https } fails { server.harness.Failure } { sent(server.https.Request { url: url.clone(), headers: headers.clone(), timeout_ms: ANSWER_MS })? }
+
+fn record_in(answer: server.https.Answer) -> server.values.Value { server.values.parse_json(answer.body) ?? server.values.object() }
+
+fn Login.poll_until_done(login: Login, polling: Polling, ask: () -> Poll) -> server.values.Value needs { std.sys.Clock } fails { server.harness.Failure } {
+    let ends = if polling.lasts_s is .Some(seconds) { Option<f64>.Some(server.text.now_ms() + seconds * 1000.0) } else { Option<f64>.None }
+    let wait_ms = std.num.max(LEAST_WAIT_MS, (polling.every_s ?? USUAL_EVERY_S) * 1000.0)
+    let was_slowed = false
+    if polling.waits_first { login.rest(wait_within(wait_ms, ends))? }
+    while wait_within(wait_ms, ends) > 0.0 {
+        match ask() {
+            .Done { value } => return value.clone(),
+            .Failed { message } => fail server.harness.failed(message),
+            .SlowDown { every_s } => {
+                was_slowed = true
+                wait_ms = std.num.max(LEAST_WAIT_MS, if every_s is .Some(seconds) { seconds * 1000.0 } else { wait_ms + SLOWER_BY_MS })
+            },
+            .Pending => {},
+        }
+        login.rest(wait_within(wait_ms, ends))?
+    }
+    fail server.harness.failed(if was_slowed { CLOCK_DRIFT.clone() } else { TIMED_OUT.clone() })
+}
+
+fn settled(asked: Result<Poll, server.harness.Failure>) -> Poll {
+    match asked {
+        .Ok(poll) => poll.clone(),
+        .Err(failure) => .Failed { message: failure.message.clone() },
+    }
+}
+
+priv fn wait_within(wait_ms: f64, ends: Option<f64>) -> f64 needs { std.sys.Clock } {
+    let .Some(at) = ends else { return wait_ms }
+    std.num.max(std.num.min(wait_ms, at - server.text.now_ms()), 0.0)
+}
+
+priv fn sent(request: server.https.Request) -> server.https.Answer needs { server.https.Https } fails { server.harness.Failure } {
+    match try request.send() {
+        .Ok(answer) => answer,
+        .Err(thrown) => fail server.harness.failed(thrown.message),
+    }
+}
+
+priv fn has_header(headers: Vec<server.https.Header>, name: str) -> bool { headers.any({ header => header.name == name }) }
+
+fn field_in(query: str, name: str) -> Option<str> {
+    for part in std.text.split(query, "&") {
+        if !part.starts_with("$name=") { continue }
+        let value = std.text.replace(part[name.len + 1..].clone(), "+", " ")
+        return server.text.decoded_component(value)
+    }
+    .None
+}

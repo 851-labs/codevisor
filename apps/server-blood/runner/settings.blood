@@ -1,0 +1,9 @@
+namespace server.runner
+
+pub struct Settings { pub home: str, pub data: str, pub terminal_resources: str, pub folder: str, pub video_tool: str, pub page_tool: str }
+
+pub fn Settings.tools(settings: Settings) -> str { server.files.join(settings.data, "tools") }
+
+pub fn Settings.preview_tools(settings: Settings) -> server.previews.Tools needs { std.sys.Process } {
+    server.previews.Tools { drawing: std.sys.Process.self_path() ?? "codevisor-runner", video: settings.video_tool.clone(), pages: settings.page_tool.clone() }
+}

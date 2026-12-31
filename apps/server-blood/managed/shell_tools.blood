@@ -1,0 +1,26 @@
+namespace server.managed
+
+fn shell_answer(run: server.gateway.Run, tool: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let app = run.app
+    let caller = run.door.chat
+    match tool {
+        "shell.exec" => {
+            let order = server.shapes.trimmed("ExecRequest", args) ?? fail server.sandbox.ToolProblem { message: "Invalid shell command", code: .Some("invalid_command"), status: 400 }
+            for_reading(try server.tasks.execute(app, order.with_text("callerAgentId", caller), { => run.is_stopped() }))?
+        }
+        "shell.activity" => server.tasks.shown_activity(app),
+        "shell.task_get" => owned_task(app, caller, args.said("taskId"))?.shown(),
+        "shell.task_stop" => {
+            let task = owned_task(app, caller, args.said("taskId"))?
+            (server.tasks.stop(app, task.id) ?? task).shown()
+        }
+        _ => fail refused_call(404, "Unknown shell operation"),
+    }
+}
+
+priv fn owned_task(app: server.app.App, caller: str, id: str) -> server.tasks.Task fails { server.sandbox.ToolProblem } {
+    let missing = server.sandbox.ToolProblem { message: "No such task on this machine", code: .Some("not_found"), status: 404 }
+    let task = app.tasks.get(id) ?? fail missing.clone()
+    if task.command.owner != .Some(caller.clone()) { fail missing }
+    task
+}

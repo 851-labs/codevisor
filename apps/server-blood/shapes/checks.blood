@@ -1,0 +1,30 @@
+namespace server.shapes
+
+priv const GUID: str = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$$"
+
+priv fn passes(checks: [server.values.Value], value: server.values.Value) -> bool {
+    for check in checks { if !passes_one(check.items(), value) { return false } }
+    true
+}
+
+priv fn passes_one(check: [server.values.Value], value: server.values.Value) -> bool {
+    let text = value.as_text() ?? ""
+    let number = value.as_number() ?? 0.0
+    let length = if value.is_list() { value.items().len } else { server.text.unit_length(text.to_owned()) }
+    match (check[0].as_text() ?? "").to_owned() {
+        "isInt" => number == number.floor(),
+        "isFinite" => number.is_finite(),
+        "isGreaterThan" => number > limit(check),
+        "isGreaterThanOrEqualTo" => number >= limit(check),
+        "isLessThan" => number < limit(check),
+        "isLessThanOrEqualTo" => number <= limit(check),
+        "isBetween" => number >= limit(check) && number <= (check[2].as_number() ?? 0.0),
+        "isMinLength" => length.to_f64() >= limit(check),
+        "isMaxLength" => length.to_f64() <= limit(check),
+        "isGUID" => server.text.matches(text.to_owned(), GUID),
+        "isPattern" => server.text.matches(text.to_owned(), (check[1].as_text() ?? "").to_owned()),
+        _ => true,
+    }
+}
+
+priv fn limit(check: [server.values.Value]) -> f64 { check[1].as_number() ?? 0.0 }

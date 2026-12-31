@@ -1,0 +1,177 @@
+namespace server.claude
+
+pub const NS_IN_MS: u64 = 1000000
+priv const FOLLOW_EVERY_MS: u64 = 500
+
+pub linear struct Session {
+    pub host: server.harness.Host,
+    pub recipe: Recipe,
+    priv state: std.sync.Shared<std.sync.Mutex<State>>,
+    priv closed: std.sync.Shared<std.sync.WaitFlag>,
+}
+
+priv linear struct Follower { session: Session, incoming: std.sync.Channel<server.harness.Incoming> }
+
+priv linear struct Runner { session: Session, errand: Errand }
+
+pub fn Session.begin(host: server.harness.Host, recipe: Recipe, move beginning: Beginning) -> Session {
+    Session {
+        host: host.share(),
+        recipe: recipe.clone(),
+        state: std.sync.Shared.new_mutex(State.new(move beginning)),
+        closed: std.sync.Shared.new(std.sync.WaitFlag.new()),
+    }
+}
+
+pub fn Session.share(session: Session) -> Session {
+    Session { host: session.host.share(), recipe: session.recipe.clone(), state: session.state.share(), closed: session.closed.share() }
+}
+
+pub fn Session.release(move session: Session) needs { std.sys.Fs } {
+    let Session { host, recipe, state, closed } = move session
+    std.sync.Shared.release_mutex_with(move state, { move last => State.release(move last) })
+    std.sync.Shared.release_with(move closed, { move flag => std.sync.WaitFlag.close(move flag) })
+    server.harness.Host.release(move host)
+}
+
+pub fn Session.change<T: ?Discard>(session: Session, act: (mut State) -> T from { act }) -> T { std.sync.Shared.with_mutex(session.state, act) }
+
+pub fn Session.act<T: ?Discard>(session: Session, act: (mut State) -> T from { act }) -> T needs { server.harness.HarnessHost } {
+    let outcome = session.change(act)
+    let errands = session.change { mut state => std.mem.replace(mut state.errands, []) }
+    for errand in errands { session.send_errand(errand) }
+    move outcome
+}
+
+pub fn Session.client(session: Session) -> server.harness.Client { session.change { mut state => state.client.share() } }
+
+pub fn Session.request(session: Session, method: str, move params: server.values.Value) -> server.values.Value fails { server.harness.Failure } {
+    let client = session.client()
+    defer server.harness.Client.release(move client)
+    match try client.request(method, move params) {
+        .Ok(result) => result.clone(),
+        .Err(refusal) => fail refusal.failure(),
+    }
+}
+
+pub fn Session.metadata(session: Session) -> server.values.Value { session.change { mut state => state.metadata() } }
+
+pub fn Session.has_exited(session: Session) -> bool { session.change { mut state => state.has_ended && !state.turn.is_active } }
+
+pub fn Session.follow(session: Session, move incoming: std.sync.Channel<server.harness.Incoming>) needs { server.harness.HarnessHost } {
+    let follower = Follower { session: session.share(), incoming: move incoming }
+    session.host.crew.keep(std.sys.Thread.spawn<Follower, ()>(move follower, std.sys.Thread.Options {}, |move follower| {
+        while (try follower.incoming.recv()) is .Ok(event) { follower.session.take_in(event) }
+        Follower.release(move follower)
+    }), { move refused => Follower.release(move refused) })
+}
+
+pub fn Session.wait_for_chat(session: Session) {
+    let emitter = session.change { mut state => state.emitter.share() }
+    emitter.wait_until_adopted()
+    server.harness.Emitter.release(move emitter)
+}
+
+pub fn Session.shut(session: Session) { session.closed.with { flag => flag.notify_all() } }
+
+pub fn Session.is_shut_within(session: Session, patience_ms: u64) -> bool { session.closed.with { flag => flag.wait_timeout(patience_ms * NS_IN_MS) } }
+
+pub fn Session.close(session: Session) needs { server.harness.HarnessHost } {
+    session.change { mut state =>
+        state.retire()
+        state.cancel_questions()
+        state.finish_lost_turn("")
+    }
+    session.shut()
+    let client = session.client()
+    client.close_fully()
+    server.harness.Client.release(move client)
+}
+
+priv fn Session.take_in(session: Session, event: server.harness.Incoming) needs { server.harness.HarnessHost } {
+    session.wait_for_chat()
+    match event {
+        .Notice { method, params } => session.act { mut state => state.hear(method, params) },
+        .Asked { id, method, params } => session.act { mut state => state.serve(id, method, params) },
+        .Replied { id, reply } => {},
+        .Ended { message } => session.lose(message),
+    }
+}
+
+priv fn Session.lose(session: Session, message: str) needs { server.harness.HarnessHost } {
+    let pause = session.act { mut state => state.lose_process(message) }
+    let .Some(pause_ms) = pause else { return }
+    let is_wanted = !session.is_shut_within(pause_ms) && session.change { mut state => !state.is_retired && state.turn.is_active }
+    if is_wanted { session.revive() } else { session.act { mut state => state.finish_lost_turn(message) } }
+}
+
+priv fn Session.revive(session: Session) needs { server.harness.HarnessHost } {
+    let boot = session.change { mut state =>
+        state.cancel_questions()
+        state.drop_background()
+        let choices = start_choices(.Some(state.choices.model.clone()), state.choices.effort, .Some(state.choices.speed()), session.recipe.gateway_file is .Some(_))
+        Boot { begins: .Resumed, choices, mode: state.choices.mode.clone() }
+    }
+    match try server.harness.connect(session.host, session.recipe.launch(boot), dialect()) {
+        .Ok((client, incoming)) => {
+            server.harness.Pending.drop(client.ask("initialize", .Some(introduction())))
+            session.replace_client(client)
+            server.harness.Client.release(move client)
+            session.follow(move incoming)
+        },
+        .Err(failure) => session.lose(failure.message),
+    }
+}
+
+priv fn Session.replace_client(session: Session, client: server.harness.Client) needs { server.harness.HarnessHost } {
+    let earlier = session.change { mut state =>
+        let earlier = std.mem.replace(mut state.client, client.share())
+        state.has_ended = false
+        state.result_error = .None
+        state.explain_restart()
+        move earlier
+    }
+    earlier.close_later(session.host)
+    server.harness.Client.release(move earlier)
+}
+
+priv fn Session.send_errand(session: Session, errand: Errand) needs { server.harness.HarnessHost } {
+    if errand is .RefreshTitle { return session.refresh_title() }
+    let runner = Runner { session: session.share(), errand: errand.clone() }
+    session.host.crew.keep(std.sys.Thread.spawn<Runner, ()>(move runner, std.sys.Thread.Options {}, |move runner| {
+        runner.session.run_errand(runner.errand)
+        Runner.release(move runner)
+    }), { move refused => Runner.release(move refused) })
+}
+
+priv fn Session.run_errand(session: Session, errand: Errand) needs { server.harness.HarnessHost } {
+    match errand {
+        .RefreshTitle => session.refresh_title(),
+        .ContinueLater { turn, after_ms } => if !session.is_shut_within(after_ms) { session.change { mut state => state.continue_turn(turn) } },
+        .FollowFork { parent, serial } => while !session.is_shut_within(FOLLOW_EVERY_MS) {
+            let is_running = session.act { mut state => state.mirror_fork(parent, serial) }
+            if !is_running { break }
+        },
+    }
+}
+
+priv fn Session.refresh_title(session: Session) needs { server.harness.HarnessHost } {
+    let (profile, key) = session.change { mut state => (state.profile.clone(), state.key.clone()) }
+    let .Some(title) = saved_title(profile, key) else { return }
+    session.change { mut state =>
+        if state.title == title { return }
+        state.title = title.clone()
+        state.emitter.update(server.values.object().with_text("sessionUpdate", "session_info_update").with_text("title", title))
+    }
+}
+
+priv fn Follower.release(move follower: Follower) needs { std.sys.Fs } {
+    let Follower { session, incoming } = move follower
+    Session.release(move session)
+    std.sync.Channel.release(move incoming)
+}
+
+priv fn Runner.release(move runner: Runner) needs { std.sys.Fs } {
+    let Runner { session, errand } = move runner
+    Session.release(move session)
+}

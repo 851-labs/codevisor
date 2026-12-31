@@ -1,0 +1,120 @@
+namespace server.chats
+
+priv const UPSERT_SETUP: str = """
+    insert into setup_state(subject_id, kind, revision, created_at, payload) values (?, ?, ?, ?, ?)
+    on conflict(subject_id, kind) do update set revision = excluded.revision,
+      payload = case when json_extract(excluded.payload, '$$.state') = 'log' then setup_state.payload else excluded.payload end
+    """
+priv const NEXT_SETUP_BLOCK: str = "select coalesce(max(position), -1) + 1 as n from setup_text_chunks where subject_id = ? and kind = ?"
+priv const INSERT_SETUP_BLOCK: str = "insert into setup_text_chunks(subject_id, kind, position, text) values (?, ?, ?, ?)"
+priv const GROW_SETUP_TEXT: str = "update setup_state set text_length = text_length + ? where subject_id = ? and kind = ?"
+priv const ACCESSIBLE_SETUP: str = """
+    select setup.* from setup_state setup join sessions s on s.id = ?
+    where setup.subject_id = s.id or (setup.kind = 'project.setup' and setup.subject_id = s.project_id)
+      or (setup.kind = 'worktree.setup' and setup.subject_id in (
+        select worktree_id from checkouts where checkouts.id = s.checkout_id))
+    """
+priv const SANDBOX_RESTORES: str = """
+    select item.id, item.started_at, item.completed_at,
+      coalesce((select text from chat_parts where item_id = item.id order by position limit 1), '') as log,
+      (select case when earlier.role = 'user' and earlier.message_id is not null
+          then earlier.message_id else earlier.id end
+        from chat_items earlier
+        where earlier.session_id = item.session_id and earlier.position < item.position
+          and earlier.role in ('user', 'assistant') and (
+            earlier.status = 'streaming'
+            or earlier.has_details = 1
+            or length(coalesce(earlier.stop_reason, '')) > 0
+            or length(coalesce(earlier.stop_detail, '')) > 0
+            or (earlier.attachments is not null and earlier.attachments != '[]')
+            or exists (
+              select 1 from chat_parts as renderable_part
+              where renderable_part.item_id = earlier.id
+                and length(coalesce(renderable_part.text, '')) > 0
+            )
+          )
+        order by earlier.position desc limit 1) as after_item_id
+    from chat_items item
+    where item.session_id = ? and item.role = 'system' and item.origin = 'sandbox-restore'
+      and item.started_at is not null and item.completed_at is not null
+    order by item.position
+    """
+priv const SETUP_BLOCKS_FROM: str = """
+    select position, text from setup_text_chunks
+    where subject_id = ? and kind = ? and position >= ? order by position limit 2
+    """
+priv const SETUP_ITEM: str = "setup:"
+
+pub fn project_setup(mut db: server.db.Database, subject: str, kind: str, revision: i64, at: str, payload: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    if kind != "worktree.setup" && kind != "project.setup" { return }
+    if !payload.is_object() { return }
+    let metadata = payload.clone()
+    metadata.remove("line")
+    let _ = db.run(UPSERT_SETUP, [sql.text(subject), sql.text(kind), .Int(revision), sql.text(at), sql.text(metadata.to_json())])?
+    let .Some(line) = payload.owned("line") else { return }
+    add_setup_line(mut db, subject, kind, "[${payload.owned("stream") ?? "stdout"}] $line\n")?
+}
+
+priv fn add_setup_line(mut db: server.db.Database, subject: str, kind: str, line: str) needs { server.db.Host } fails { server.db.Failure } {
+    let position = db.whole(NEXT_SETUP_BLOCK, [sql.text(subject), sql.text(kind)])? ?? 0
+    let at: u64 = 0
+    while at < line.len() {
+        let block = server.text.first_units(line[at..], TEXT_BLOCK).to_owned()
+        let _ = db.run(INSERT_SETUP_BLOCK, [sql.text(subject), sql.text(kind), .Int(position), sql.text(block)])?
+        position += 1
+        at += block.len()
+    }
+    let _ = db.run(GROW_SETUP_TEXT, [.Int(server.text.unit_length(line).to_i64()), sql.text(subject), sql.text(kind)])?
+}
+
+pub fn setup_activities(mut db: server.db.Database, session: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let activities = [setup_activity(row) for row in db.rows(ACCESSIBLE_SETUP, [sql.text(session)])?]
+    for row in db.rows(SANDBOX_RESTORES, [sql.text(session)])? { activities.push(sandbox_restore(row)) }
+    activities
+}
+
+priv fn setup_activity(row: server.values.Value) -> server.values.Value {
+    let kind = row.owned("kind") ?? ""
+    let subject = row.owned("subject_id") ?? ""
+    let length = row.number_of("text_length") ?? 0.0
+    let activity = server.db.with_columns(stored_object(row.owned("payload") ?? "").with_text("id", "$kind:$subject"), row, "kind subject_id created_at")
+    if length == 0.0 { return activity }
+    let field = server.values.object()
+        .with_text("name", "text")
+        .with_number("revision", 0)
+        .with_text("encoding", "text")
+        .with_real("sizeBytes", length * 2.0)
+    let resource = server.values.object()
+        .with_text("itemId", "$SETUP_ITEM$subject")
+        .with_text("entryKey", kind)
+        .with("fields", server.values.list([field]))
+    activity.with("resource", resource)
+}
+
+priv fn sandbox_restore(row: server.values.Value) -> server.values.Value {
+    let log = row.owned("log") ?? ""
+    let id = row.owned("id") ?? ""
+    let lines: Vec<str> = if log == "" { [] } else { log.split("\n") }
+    let started = server.text.moment_of(row.owned("started_at") ?? "") ?? 0
+    let completed = server.text.moment_of(row.owned("completed_at") ?? "") ?? 0
+    server.values.object()
+        .with_text("id", "sandbox.restore:$id")
+        .with_text("kind", "sandbox.restore")
+        .with_text("subjectId", id)
+        .with_text("state", "completed")
+        .with_copy_as("createdAt", row, "started_at")
+        .with_real("durationMs", (completed - started).to_f64())
+        .with("lines", server.values.texts(lines))
+        .with_some_text("afterItemId", row.owned("after_item_id"))
+}
+
+priv fn setup_body_page(mut db: server.db.Database, session: str, item: str, key: str, position: i64) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let subject = item[SETUP_ITEM.len()..].clone()
+    let is_accessible = false
+    for row in db.rows(ACCESSIBLE_SETUP, [sql.text(session)])? {
+        if row.is_text("subject_id", subject) && row.is_text("kind", key) { is_accessible = true }
+    }
+    if !is_accessible { return .None }
+    let blocks = db.rows(SETUP_BLOCKS_FROM, [sql.text(subject), sql.text(key), .Int(position)])?
+    body_page(blocks, 0.0, "text")
+}

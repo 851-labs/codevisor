@@ -1,0 +1,16 @@
+namespace server.routes
+
+pub fn platform_name() -> str {
+    match std.os.target() {
+        .MacOs => "darwin",
+        .Windows => "win32",
+        _ => "linux",
+    }
+}
+
+fn processor_name() -> str {
+    match std.os.host_cpu() {
+        .X86_64 => "x64",
+        .Aarch64 => "arm64",
+    }
+}

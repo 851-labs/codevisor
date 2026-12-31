@@ -1,0 +1,132 @@
+namespace server.acp
+
+priv const PROTOCOL_VERSION: u64 = 1
+priv const HELLO_PATIENCE_MS: u64 = 10000
+priv const SKILLS_PATIENCE_MS: f64 = 250.0
+priv const NS_IN_MS: f64 = 1000000.0
+
+pub fn open(host: server.harness.Host, emitter: server.harness.Emitter, opening: server.harness.Opening) -> Session needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let session = greet(host, emitter, opening)?
+    match try session.prepare(opening) {
+        .Ok(_) => move session,
+        .Err(failure) => {
+            session.leave()
+            Session.release(move session)
+            fail failure.clone()
+        },
+    }
+}
+
+pub fn visit(host: server.harness.Host, opening: server.harness.Opening) -> Session needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let emitter = server.harness.Emitter.new(host.journal)
+    defer server.harness.Emitter.release(move emitter)
+    emitter.abandon()
+    greet(host, emitter, opening)?
+}
+
+priv fn greet(host: server.harness.Host, emitter: server.harness.Emitter, opening: server.harness.Opening) -> Session needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let (client, incoming, home) = connect(host, opening)?
+    let about = About {
+        name: opening.definition.name.clone(),
+        folder: opening.folder.clone(),
+        home,
+        account: opening.account.clone(),
+        flavour: flavour_of(opening.definition.id),
+    }
+    let session = Session.begin(move client, host, emitter, about, opening.options.is_bot)
+    session.follow(move incoming)
+    match try session.introduce() {
+        .Ok(_) => move session,
+        .Err(failure) => {
+            session.leave()
+            Session.release(move session)
+            fail failure.during("connect")
+        },
+    }
+}
+
+priv fn Session.introduce(session: Session) fails { server.harness.Failure } {
+    let hello = server.values.object()
+        .with("clientCapabilities", client_capabilities(session.about.flavour))
+        .with("clientInfo", server.values.object().with_text("name", "Codevisor").with_text("title", "Codevisor").with_text("version", "0.1.0"))
+        .with_number("protocolVersion", PROTOCOL_VERSION)
+    match try session.client.request_within("initialize", hello, HELLO_PATIENCE_MS * NS_IN_MS.to_u64()) {
+        .Ok(.Some(answer)) => session.change { mut state => state.agent = facts_from(answer) },
+        .Ok(.None) => fail server.harness.failed("ACP initialize timed out after ${HELLO_PATIENCE_MS}ms"),
+        .Err(refusal) => fail thrown(refusal, "connect"),
+    }
+}
+
+priv fn client_capabilities(flavour: Flavour) -> server.values.Value {
+    let usual = server.values.object().with("plan", server.values.object()).with_flag("terminal", false)
+    match flavour {
+        .Plain | .Grok => usual,
+        .Cursor => usual.with("_meta", server.cursor.capabilities()),
+        .OpenCode => usual.with("_meta", server.values.object().with_flag(server.opencode.CHILD_UPDATES_CAPABILITY, true)),
+    }
+}
+
+priv fn Session.prepare(session: Session, opening: server.harness.Opening) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let response = if opening.resume is .Some(id) { session.load(opening, id)? } else { session.start(opening)? }
+    let id = opening.resume.clone() ?? owned_text(response, "sessionId") ?? ""
+    session.wait_for_skills(id, opening.options.skills_within_ms ?? SKILLS_PATIENCE_MS)
+    session.change { mut state => state.attach(id, response) }
+}
+
+priv fn Session.load(session: Session, opening: server.harness.Opening, id: str) -> server.values.Value fails { server.harness.Failure } {
+    session.request("session/load", session_request(opening).with_text("sessionId", id), "loadSession")?
+}
+
+priv fn Session.start(session: Session, opening: server.harness.Opening) -> server.values.Value fails { server.harness.Failure } {
+    let asked = session_request(opening)
+    match try session.client.request("session/new", asked.clone()) {
+        .Ok(response) => response.clone(),
+        .Err(refusal) => {
+            let external = session.facts().external_method()
+            let .Some(method) = external else { fail thrown(refusal, "createSession") }
+            if !is_signed_out(refusal) { fail thrown(refusal, "createSession") }
+            let _ = session.request("authenticate", server.values.object().with_text("methodId", method), "createSession")?
+            session.request("session/new", asked, "createSession")?
+        },
+    }
+}
+
+priv fn session_request(opening: server.harness.Opening) -> server.values.Value {
+    server.values.object().with_text("cwd", opening.folder).with("mcpServers", tool_servers(opening.gateway))
+}
+
+priv fn tool_servers(gateway: Option<server.harness.ToolGateway>) -> server.values.Value {
+    let .Some(known) = gateway else { return server.values.list([]) }
+    let token = server.values.object().with_text("name", "Authorization").with_text("value", "Bearer ${known.token}")
+    server.values.list([server.values.object()
+        .with("headers", server.values.list([token]))
+        .with_text("name", known.name)
+        .with_text("type", "http")
+        .with_text("url", known.url)])
+}
+
+priv fn Session.wait_for_skills(session: Session, id: str, patience_ms: f64) {
+    if patience_ms <= 0.0 { return }
+    let gate = server.harness.Gate.new()
+    defer server.harness.Gate.release(move gate)
+    let is_waiting = session.change { mut state =>
+        if state.skills.of(id) is .Some(_) { return false }
+        release_awaited(std.mem.replace(mut state.skills_wait, .Some(Awaited.of(id, gate))))
+        true
+    }
+    if !is_waiting { return }
+    gate.wait_within((patience_ms * NS_IN_MS).to_u64())
+    session.change { mut state => release_awaited(std.mem.replace(mut state.skills_wait, .None)) }
+}
+
+priv fn State.attach(mut state: State, id: str, response: server.values.Value) {
+    let metadata = session_metadata(id, response).with_some("skills", state.skills.of(id))
+    state.session = id.clone()
+    state.metadata = match state.flavour {
+        .Plain | .OpenCode => metadata,
+        .Grok => state.grok.adopt(response, metadata),
+        .Cursor => state.cursor.adopt(id, metadata),
+    }
+    state.permissions.note_modes(id, server.harness.field_of(state.metadata, "modes"))
+    state.is_attached = true
+}

@@ -1,0 +1,245 @@
+namespace server.cel
+
+@derive(Copy, Eq) enum WordKind { End, Number, Text, Flag, Null, Name, Plus, Minus, Times, Over, Remainder, Equal, NotEqual, Less, LessOrEqual, More, MoreOrEqual, And, Or, Not, In, OpenRound, CloseRound, OpenSquare, CloseSquare, OpenCurly, CloseCurly, Dot, Comma, Colon, Question, Bytes }
+
+struct Word { kind: WordKind, start: u64, end: u64, value: Datum = .Null, name: str = "" }
+
+priv struct Quoted { from: u64, to: u64, end: u64 }
+
+fn word_at(source: [u8], from: u64) -> Word fails { Problem } {
+    let at = after_blanks(source, from)
+    if at >= source.len() { return Word { kind: .End, start: source.len(), end: source.len() } }
+    if mark_at(source, at) is .Some(word) { return word.clone() }
+    let first = source[at]
+    if first == '"' || first == '\'' { return text_word(source, at, at)? }
+    let next = byte_at(source, at + 1)
+    if is_prefix(first) && (next == '"' || next == '\'') { return text_word(source, at, at + 1)? }
+    if is_digit(first) { return number_word(source, at)? }
+    if is_name_byte(first) { return name_word(source, at) }
+    let end = at + 1
+    while end < source.len() && source[end] >= CONTINUES_FROM && source[end] < CONTINUES_TO { end += 1 }
+    fail problem_at("Unexpected character: ${std.text.from_utf8_lossy(source[at..end])}", at, end)
+}
+
+fn WordKind.label(kind: WordKind) -> str {
+    match kind {
+        .End => "EOF",
+        .Number => "NUMBER",
+        .Text => "STRING",
+        .Flag => "BOOLEAN",
+        .Null => "NULL",
+        .Name => "IDENTIFIER",
+        .Plus => "PLUS",
+        .Minus => "MINUS",
+        .Times => "MULTIPLY",
+        .Over => "DIVIDE",
+        .Remainder => "MODULO",
+        .Equal => "EQ",
+        .NotEqual => "NE",
+        .Less => "LT",
+        .LessOrEqual => "LE",
+        .More => "GT",
+        .MoreOrEqual => "GE",
+        .And => "AND",
+        .Or => "OR",
+        .Not => "NOT",
+        .In => "IN",
+        .OpenRound => "LPAREN",
+        .CloseRound => "RPAREN",
+        .OpenSquare => "LBRACKET",
+        .CloseSquare => "RBRACKET",
+        .OpenCurly => "LBRACE",
+        .CloseCurly => "RBRACE",
+        .Dot => "DOT",
+        .Comma => "COMMA",
+        .Colon => "COLON",
+        .Question => "QUESTION",
+        .Bytes => "BYTES",
+    }
+}
+
+fn byte_at(source: [u8], at: u64) -> u8 { if at < source.len() { source[at] } else { 0 } }
+
+fn is_digit(byte: u8) -> bool { byte >= '0' && byte <= '9' }
+
+fn is_hex(byte: u8) -> bool { is_digit(byte) || (byte >= 'a' && byte <= 'f') || (byte >= 'A' && byte <= 'F') }
+
+priv const CONTINUES_FROM: u8 = 128
+priv const CONTINUES_TO: u8 = 192
+
+priv fn is_name_byte(byte: u8) -> bool { is_digit(byte) || byte == '_' || (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') }
+
+priv fn is_prefix(byte: u8) -> bool { byte == 'b' || byte == 'B' || byte == 'r' || byte == 'R' }
+
+priv fn after_blanks(source: [u8], from: u64) -> u64 {
+    let at = from
+    while at < source.len() {
+        let byte = source[at]
+        if byte == ' ' || byte == '\t' || byte == '\n' || byte == '\r' {
+            at += 1
+            continue
+        }
+        if byte != '/' || byte_at(source, at + 1) != '/' { return at }
+        while at < source.len() && source[at] != '\n' { at += 1 }
+    }
+    at
+}
+
+priv fn mark_at(source: [u8], at: u64) -> Option<Word> {
+    let first = source[at]
+    let next = byte_at(source, at + 1)
+    let double = match first {
+        '=' => if next == '=' { Option<WordKind>.Some(.Equal) } else { return .None },
+        '&' => if next == '&' { Option<WordKind>.Some(.And) } else { return .None },
+        '|' => if next == '|' { Option<WordKind>.Some(.Or) } else { return .None },
+        '<' => if next == '=' { Option<WordKind>.Some(.LessOrEqual) } else { Option<WordKind>.None },
+        '>' => if next == '=' { Option<WordKind>.Some(.MoreOrEqual) } else { Option<WordKind>.None },
+        '!' => if next == '=' { Option<WordKind>.Some(.NotEqual) } else { Option<WordKind>.None },
+        _ => Option<WordKind>.None,
+    }
+    if double is .Some(kind) { return .Some(Word { kind, start: at, end: at + 2 }) }
+    .Some(Word { kind: single_mark(first)?, start: at, end: at + 1 })
+}
+
+priv fn single_mark(byte: u8) -> Option<WordKind> {
+    match byte {
+        '+' => .Some(.Plus),
+        '-' => .Some(.Minus),
+        '*' => .Some(.Times),
+        '/' => .Some(.Over),
+        '%' => .Some(.Remainder),
+        '<' => .Some(.Less),
+        '>' => .Some(.More),
+        '!' => .Some(.Not),
+        '(' => .Some(.OpenRound),
+        ')' => .Some(.CloseRound),
+        '[' => .Some(.OpenSquare),
+        ']' => .Some(.CloseSquare),
+        '{' => .Some(.OpenCurly),
+        '}' => .Some(.CloseCurly),
+        '.' => .Some(.Dot),
+        ',' => .Some(.Comma),
+        ':' => .Some(.Colon),
+        '?' => .Some(.Question),
+        _ => .None,
+    }
+}
+
+priv fn name_word(source: [u8], start: u64) -> Word {
+    let end = start
+    while is_name_byte(byte_at(source, end)) { end += 1 }
+    let name = std.text.from_utf8_lossy(source[start..end])
+    match name {
+        "true" => Word { kind: .Flag, start, end, value: .Flag { on: true } },
+        "false" => Word { kind: .Flag, start, end, value: .Flag { on: false } },
+        "null" => Word { kind: .Null, start, end },
+        "in" => Word { kind: .In, start, end },
+        _ => Word { kind: .Name, start, end, name },
+    }
+}
+
+priv fn digits_end(source: [u8], from: u64) -> u64 {
+    let at = from
+    while is_digit(byte_at(source, at)) { at += 1 }
+    at
+}
+
+priv fn number_word(source: [u8], start: u64) -> Word fails { Problem } {
+    let next = byte_at(source, start + 1)
+    if source[start] == '0' && (next == 'x' || next == 'X') {
+        let end = start + 2
+        while is_hex(byte_at(source, end)) { end += 1 }
+        return whole_word(source, start, end, true)?
+    }
+    let end = digits_end(source, start)
+    let whole = end
+    if end + 1 < source.len() {
+        if source[end] == '.' && is_digit(source[end + 1]) { end = digits_end(source, end + 1) }
+        end = exponent_end(source, end)?
+    }
+    if end == whole { return whole_word(source, start, end, false)? }
+    let written = std.text.from_utf8_lossy(source[start..end])
+    let parsed: Option<f64> = try std.num.parse_f64(written)
+    let number = parsed ?? std.f64.NAN
+    if !std.f64.is_finite(number) { fail problem_at("Invalid number: ${server.text.number_text(number)}", start, end) }
+    Word { kind: .Number, start, end, value: .Real { number } }
+}
+
+priv fn exponent_end(source: [u8], from: u64) -> u64 fails { Problem } {
+    let mark = byte_at(source, from)
+    if mark != 'e' && mark != 'E' { return from }
+    let sign = byte_at(source, from + 1)
+    let digits = if sign == '-' || sign == '+' { from + 2 } else { from + 1 }
+    let end = digits_end(source, digits)
+    if end == digits { fail problem_at("Invalid exponent", digits, std.num.min(digits + 1, source.len())) }
+    end
+}
+
+priv fn whole_word(source: [u8], start: u64, digits: u64, is_in_hex: bool) -> Word fails { Problem } {
+    let written = std.text.from_utf8_lossy(source[start..digits])
+    let suffix = byte_at(source, digits)
+    let is_count = suffix == 'u' || suffix == 'U'
+    let end = if is_count { digits + 1 } else { digits }
+    let refused = problem_at(if is_in_hex { "Invalid hex integer: $written" } else { "Invalid integer: $written" }, start, end)
+    let number = count_in(written, is_in_hex) ?? fail refused.clone()
+    if is_count { return Word { kind: .Number, start, end, value: .Count { number } } }
+    if number > MOST_WHOLE { fail refused }
+    Word { kind: .Number, start, end, value: .Whole { number: number.to_i64() } }
+}
+
+const MOST_WHOLE: u64 = 9223372036854775807
+priv const HEX_BASE: u64 = 16
+priv const TEN: u64 = 10
+
+fn count_in(written: str, is_in_hex: bool) -> Option<u64> {
+    let digits = std.bytes.of_str(if is_in_hex { written.replace("0x", "").replace("0X", "") } else { written.clone() })
+    if digits.len() == 0 { return .None }
+    let base = if is_in_hex { HEX_BASE } else { TEN }
+    let total: u64 = 0
+    for digit in digits {
+        let grown: Option<u64> = try std.u64.checked_mul(total, base)
+        let sum: Option<u64> = try std.u64.checked_add(grown?, digit_value(digit))
+        total = sum?
+    }
+    .Some(total)
+}
+
+fn digit_value(digit: u8) -> u64 {
+    if is_digit(digit) { return (digit - '0').to_u64() }
+    if digit >= 'a' && digit <= 'f' { return (digit - 'a').to_u64() + TEN }
+    if digit >= 'A' && digit <= 'F' { return (digit - 'A').to_u64() + TEN }
+    0
+}
+
+priv fn text_word(source: [u8], start: u64, opening: u64) -> Word fails { Problem } {
+    let quote = source[opening]
+    let is_long = byte_at(source, opening + 1) == quote && byte_at(source, opening + 2) == quote
+    let quoted = if is_long { long_text(source, opening, quote)? } else { short_text(source, opening, quote)? }
+    let raw = source[quoted.from..quoted.to].to_vec()
+    match if start == opening { ' ' } else { source[start] } {
+        'b' | 'B' => Word { kind: .Bytes, start, end: quoted.end, value: .Bytes { bytes: unescaped(raw, quoted.from, true)? } },
+        'r' | 'R' => Word { kind: .Text, start, end: quoted.end, value: .Text { text: std.text.from_utf8_lossy(raw.view_of()) } },
+        _ => Word { kind: .Text, start, end: quoted.end, value: .Text { text: std.text.from_utf8_lossy(unescaped(raw, quoted.from, false)?.view_of()) } },
+    }
+}
+
+priv fn short_text(source: [u8], opening: u64, quote: u8) -> Quoted fails { Problem } {
+    let at = opening + 1
+    while at < source.len() {
+        let byte = source[at]
+        if byte == quote { return Quoted { from: opening + 1, to: at, end: at + 1 } }
+        if byte == '\n' || byte == '\r' { fail problem_at("Newlines not allowed in single-quoted strings", at, at + 1) }
+        at += if byte == '\\' { 2 } else { 1 }
+    }
+    fail problem_at("Unterminated string", opening, source.len())
+}
+
+priv fn long_text(source: [u8], opening: u64, quote: u8) -> Quoted fails { Problem } {
+    let at = opening + 3
+    while at < source.len() {
+        let byte = source[at]
+        if byte == quote && byte_at(source, at + 1) == quote && byte_at(source, at + 2) == quote { return Quoted { from: opening + 3, to: at, end: at + 3 } }
+        at += if byte == '\\' { 2 } else { 1 }
+    }
+    fail problem_at("Unterminated triple-quoted string", opening, source.len())
+}

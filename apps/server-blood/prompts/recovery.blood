@@ -1,0 +1,108 @@
+namespace server.prompts
+
+priv struct Leftover { page: server.values.Value, active: server.values.Value, has_turn: bool, prompts: Vec<server.values.Value> }
+
+priv const NOTICE_OPENING: str = "<codevisor-event type=\"session.restarted\">"
+priv const QUIET_MS: f64 = 120000.0
+
+pub fn settle_earlier_turns(app: server.app.App) needs { server.app.AppHost } fails { server.db.Failure } {
+    for session in server.sessions.all_sessions(app)? { settle_session(app, session)? }
+    app.with_store({ mut store => server.chats.forget_earlier_server_turns(mut store.db)? })?
+}
+
+pub fn settle_quiet_turns(app: server.app.App) needs { server.app.AppHost } fails { server.db.Failure } {
+    let since = server.text.moment_text(server.text.now_ms() - QUIET_MS)
+    for chat in app.with_store({ mut store => server.chats.quiet_streaming_sessions(mut store.db, since)? })? {
+        app.with_store({ mut store =>
+            if server.chats.has_live_turn(mut store.db, chat)? { return }
+            store.tell(server.chats.reconcile_quiet(mut store.db, chat, since)?.items_of("events").to_vec())
+        })?
+    }
+}
+
+pub fn restart_notice(tasks: Vec<str>) -> str {
+    let lines: Vec<str> = ["Codevisor restarted, which stopped your background tasks:"]
+    for task in tasks { lines.push("- $task") }
+    lines.push("They won't report back. Re-run any you still need, then continue.")
+    restart_event(lines)
+}
+
+pub fn restart_event(lines: Vec<str>) -> str { "$NOTICE_OPENING\n${std.text.join(lines, "\n")}\n$EVENT_CLOSING" }
+
+pub fn queue_restart_notice(app: server.app.App, chat: str, text: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    for item in queue_of(app, chat)? { if is_event(item) && item.said("text").starts_with(NOTICE_OPENING) { return } }
+    queue_first(app, chat, text)?
+}
+
+pub fn task_names(tasks: [server.values.Value]) -> Vec<str> { [std.text.trim(server.text.collapsed(task.said("description"))).clone() for task in tasks] }
+
+priv fn settle_session(app: server.app.App, session: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let chat = session.said("id")
+    if server.sessions.is_archived(app, session)? {
+        let _ = app.with_store({ mut store => server.chats.close_stale_answers(mut store.db, chat, "")? })?
+        clear_tasks(app, chat)?
+        return app.with_store({ mut store => server.workspaces.retire_turn(mut store.db, chat, server.db.now())? })?
+    }
+    app.with_store({ mut store => server.chats.release_steered(mut store.db, chat, .None)? })?
+    let left = leftover_of(app, chat)?
+    let question = left.page.part("pendingQuestion")
+    if question is .Some(known) { if !server.chats.is_agent_question(known) { settle_question(app, chat, known, server.values.object().with_text("outcome", "cancelled"))? } }
+    let tasks = left.page.items_of("backgroundTasks")
+    if tasks.len > 0 {
+        queue_restart_notice(app, chat, restart_notice(task_names(tasks)))?
+        clear_tasks(app, chat)?
+    }
+    for item in left.prompts { restore_message(app, chat, item)? }
+    if left.has_turn || left.prompts.len() > 0 { end_leftover(app, chat, left)? }
+}
+
+priv fn leftover_of(app: server.app.App, chat: str) -> Leftover needs { server.app.AppHost } fails { server.db.Failure } {
+    let page = app.with_store({ mut store => server.chats.read_page(mut store.db, chat, server.chats.PageRequest { limit: 1 })? })?
+    let items = page.items_of("items")
+    let active = if items.len > 0 { items[items.len - 1].clone() } else { server.values.object() }
+    let is_answering = active.is_text("role", "assistant") && active.is_on("isGenerating")
+    let has_turn = is_answering || (page.has("pendingQuestion") && active.text_of("stopReason") is .None)
+    let _ = app.with_store({ mut store => server.chats.close_stale_answers(mut store.db, chat, if has_turn { active.said("id") } else { "" })? })?
+    Leftover { page, active, has_turn, prompts: unanswered_prompts(app, chat)? }
+}
+
+priv fn unanswered_prompts(app: server.app.App, chat: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let left: Vec<server.values.Value> = []
+    for item in app.with_store({ mut store => server.chats.queued_prompts(mut store.db, chat, "processing")? })? {
+        let id = item.said("id")
+        if app.with_store({ mut store => server.chats.has_answer_after(mut store.db, chat, id)? })? {
+            app.with_store({ mut store => server.chats.complete_prompt(mut store.db, chat, id)? })?
+        } else {
+            left.push(item.clone())
+        }
+    }
+    left
+}
+
+priv fn restore_message(app: server.app.App, chat: str, item: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    if app.with_store({ mut store => server.chats.has_message(mut store.db, chat, item.said("id"))? })? { return }
+    let payload = server.values.object().with_text("role", "user").with_copy_as("messageId", item, "id").with_copy("text", item).with_copy("attachments", item)
+    if is_event(item) { payload.put("origin", server.values.text("event")) }
+    let _ = app.say("session.output", chat, payload.with_text("serverId", app.settings.id))?
+}
+
+priv fn end_leftover(app: server.app.App, chat: str, left: Leftover) needs { server.app.AppHost } fails { server.db.Failure } {
+    let turn = left.active.owned("turnId")
+    if !left.has_turn {
+        turn = .Some("recovered-prompt:${left.prompts[0].said("id")}")
+        let _ = app.say("session.updated", chat, turn_change(app, turn, "started"))?
+    }
+    for item in left.prompts { app.with_store({ mut store => server.chats.complete_prompt(mut store.db, chat, item.said("id"))? })? }
+    let ended = if turn is .Some(_) { turn_change(app, turn, "ended") } else { server.values.object().with_text("serverId", app.settings.id) }
+    let _ = app.say("session.updated", chat, ended.with_text("stopReason", "end_turn").with_text("stopKind", "interrupted"))?
+}
+
+priv fn turn_change(app: server.app.App, turn: Option<str>, state: str) -> server.values.Value {
+    server.values.object().with_text("initiatedBy", "user").with_some_text("turnId", turn.clone()).with_text("turnState", state).with_text("serverId", app.settings.id)
+}
+
+priv fn clear_tasks(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let page = app.with_store({ mut store => server.chats.read_page(mut store.db, chat, server.chats.PageRequest { limit: 1 })? })?
+    if page.items_of("backgroundTasks").len == 0 { return }
+    let _ = app.say("session.updated", chat, server.values.object().with("backgroundTasks", server.values.list([])).with_text("serverId", app.settings.id))?
+}

@@ -1,0 +1,148 @@
+namespace server.relay
+
+linear struct Voice { channels: std.sync.Shared<std.sync.Mutex<Channels>>, carrier: Carrier, key: str, is_compressed: bool }
+
+linear struct Passage { voice: Voice, inbox: std.sync.Channel<Arrival>, bell: std.sync.Channel<()>, kind: str, params: server.values.Value, peer: Peer, is_flow_controlled: bool }
+
+priv const LEAST_COMPRESSED_BYTES: u64 = 512
+priv const PLAIN_FRAMING: u8 = 0
+priv const DEFLATED_FRAMING: u8 = 1
+priv const FAST: u8 = 1
+priv const BELL_NS: u64 = 5000000000
+
+fn Voice.share(voice: Voice) -> Voice { Voice { channels: voice.channels.share(), carrier: voice.carrier.share(), key: voice.key.clone(), is_compressed: voice.is_compressed } }
+
+fn Voice.release(move voice: Voice) {
+    let Voice { channels, carrier, key, is_compressed } = move voice
+    std.sync.Shared.release_mutex_with(move channels, { move last => Channels.release(move last) })
+    Carrier.release(move carrier)
+}
+
+fn Passage.release(move passage: Passage) {
+    let Passage { voice, inbox, bell, kind, params, peer, is_flow_controlled } = move passage
+    Voice.release(move voice)
+    std.sync.Channel.release(move inbox)
+    std.sync.Channel.release(move bell)
+}
+
+fn Voice.is_open(voice: Voice) -> bool { voice.channels.with_mutex({ mut channels => channels.at(voice.key) is .Some(_) }) }
+
+fn Voice.send(voice: Voice, value: server.values.Value) needs { server.crypto.Locks, std.sys.Clock } {
+    let body = voice.framed(std.bytes.of_str(value.to_json()))
+    voice.channels.with_mutex({ mut channels =>
+        let .Some(at) = channels.at(voice.key) else { return }
+        if !voice.carrier.is_ready() || channels.live[at].ending is .Some(_) { return }
+        let cost = Live.cost_of(body)
+        if channels.live[at].is_flow_controlled {
+            if !channels.live[at].is_drained() || cost > channels.live[at].credit {
+                channels.live[at].waiting_bytes += body.len()
+                channels.live[at].waiting.push(body.clone())
+                return
+            }
+            channels.live[at].credit -= cost
+        }
+        channels.live[at].seal(voice.carrier, body)
+    })
+}
+
+fn Voice.grant(voice: Voice, bytes: u64) needs { std.sys.Clock } {
+    if bytes == 0 { return }
+    voice.channels.with_mutex({ mut channels =>
+        let .Some(at) = channels.at(voice.key) else { return }
+        if !voice.carrier.is_ready() { return }
+        channels.live[at].arrival_credit += bytes
+        let seq = channels.live[at].next_send
+        channels.live[at].next_send += 1
+        voice.carrier.answer(channels.live[at].peer, Frame { channel: channels.live[at].channel.clone(), seq, kind: .Credit { bytes } }, [])
+    })
+}
+
+fn Voice.close(voice: Voice, reason: str) needs { std.sys.Clock } {
+    let ended = voice.channels.with_mutex({ mut channels =>
+        let .Some(at) = channels.at(voice.key) else { return Option<Live>.None }
+        if !channels.live[at].is_drained() && voice.carrier.is_ready() {
+            if channels.live[at].ending is .None { channels.live[at].ending = .Some(reason.clone()) }
+            return Option<Live>.None
+        }
+        channels.live[at].say_closing(voice.carrier, reason)
+        channels.take(voice.key)
+    })
+    if move ended is .Some(live) { Live.release(move live) }
+}
+
+fn Voice.guard(voice: Voice, fd: std.os.Fd) needs { std.os.Libc } {
+    let raw = fd.borrow().raw_fd()
+    let is_open = voice.channels.with_mutex({ mut channels =>
+        let .Some(at) = channels.at(voice.key) else { return false }
+        channels.live[at].guarded.push(raw)
+        true
+    })
+    if !is_open { let _ = try std.os.Libc.shutdown(raw, 2) }
+}
+
+fn Voice.unguard(voice: Voice, fd: std.os.Fd) {
+    let raw = fd.borrow().raw_fd()
+    voice.channels.with_mutex({ mut channels =>
+        let .Some(at) = channels.at(voice.key) else { return }
+        channels.live[at].guarded.retain({ other => other != raw })
+    })
+}
+
+fn Voice.listen_through(voice: Voice, outbox: server.http.Outbox) {
+    let is_open = voice.channels.with_mutex({ mut channels =>
+        let .Some(at) = channels.at(voice.key) else { return false }
+        let previous = std.mem.replace(mut channels.live[at].listener, .Some(outbox.share()))
+        if move previous is .Some(known) { server.http.Outbox.release(move known) }
+        true
+    })
+    if !is_open { outbox.close(server.http.NORMAL, "") }
+}
+
+fn Voice.is_crowded(voice: Voice) -> bool {
+    voice.channels.with_mutex({ mut channels =>
+        let .Some(at) = channels.at(voice.key) else { return false }
+        channels.live[at].waiting_bytes > CROWDED_BYTES_WAITING
+    })
+}
+
+fn Voice.make_room(voice: Voice, bell: std.sync.Channel<()>) needs { std.sys.Clock } {
+    voice.carrier.ease()
+    while voice.is_crowded() { let _ = bell.recv_timeout(BELL_NS) }
+}
+
+fn Voice.send_bytes(voice: Voice, bell: std.sync.Channel<()>, bytes: Vec<u8>) -> bool needs { server.crypto.Locks, std.sys.Clock } {
+    voice.carrier.ease()
+    loop {
+        match voice.try_bytes(bytes) {
+            .Sent => return true,
+            .Over => return false,
+            .Short => { let _ = bell.recv_timeout(BELL_NS) },
+        }
+    }
+}
+
+priv enum Tried { Sent, Over, Short }
+
+priv fn Voice.try_bytes(voice: Voice, bytes: Vec<u8>) -> Tried needs { server.crypto.Locks, std.sys.Clock } {
+    voice.channels.with_mutex({ mut channels =>
+        let .Some(at) = channels.at(voice.key) else { return Tried.Over }
+        if !voice.carrier.is_ready() { return Tried.Over }
+        let cost = Live.cost_of(bytes)
+        if cost > channels.live[at].credit { return Tried.Short }
+        channels.live[at].credit -= cost
+        channels.live[at].seal(voice.carrier, bytes)
+        Tried.Sent
+    })
+}
+
+priv fn Voice.framed(voice: Voice, body: Vec<u8>) -> Vec<u8> {
+    if !voice.is_compressed { return body.clone() }
+    if body.len() >= LEAST_COMPRESSED_BYTES {
+        let small: Vec<u8> = [DEFLATED_FRAMING]
+        std.compress.deflate.deflate_level_into(body, FAST, mut small)
+        if small.len() <= body.len() { return small }
+    }
+    let plain: Vec<u8> = [PLAIN_FRAMING]
+    plain.append_copy(body)
+    plain
+}

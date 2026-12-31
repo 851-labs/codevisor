@@ -1,0 +1,89 @@
+namespace server.skills
+
+priv const FORMER: [str; 8] = [
+    "attaching-files", "browser-use", "codevisor", "codevisor-agents", "codevisor-clients", "codevisor-machines", "computer-use", "create-codevisor-plugin",
+]
+priv const IMPORTED: str = ".imported-from-agents-skills-v1"
+priv const MANAGED: str = ".codevisor-managed-skill"
+priv const MANAGED_TEXT: str = "codevisor-managed-skill-v1\n"
+priv const SHARED_FOLDER: str = "~/.agents/skills"
+
+pub fn adopt_former_skills(folder: str, home: str, env: server.environment.Environment) needs { Disk } fails { server.thrown.Thrown } {
+    let shared = place_of(SHARED_FOLDER, home, env)
+    remove_managed(shared, home, env)
+    import_own(folder, shared)?
+}
+
+priv fn remove_managed(shared: str, home: str, env: server.environment.Environment) needs { Disk } {
+    let real = server.files.canonical_or_same(shared)
+    let managed: Vec<str> = [name.clone() for name in names_in(shared) if is_managed(server.files.join(shared, name))]
+    let links = Links { managed: places_for(managed, shared, real), former: places_for(FORMER.to_vec(), shared, real) }
+    for folder in agent_folders(home, env, real) {
+        for name in names_in(folder) {
+            let path = server.files.join(folder, name)
+            if links.owns(path) { server.files.remove_tree_quietly(path) }
+        }
+    }
+    for name in managed { server.files.remove_tree_quietly(server.files.join(shared, name)) }
+}
+
+priv struct Links { managed: Vec<str>, former: Vec<str> }
+
+priv fn Links.owns(links: Links, path: str) -> bool needs { std.sys.Fs } {
+    let .Ok(info) = try server.files.item_info(path) else { return false }
+    if info.kind == .Dir { return is_managed(path) }
+    if info.kind != .Symlink { return false }
+    let .Some(target) = server.files.link_target(path) else { return false }
+    if links.managed.any({ place => target == place || target.starts_with("$place/") }) { return true }
+    links.former.contains(target) && !server.files.exists_itself(target)
+}
+
+priv fn places_for(names: Vec<str>, shared: str, real: str) -> Vec<str> {
+    let places: Vec<str> = []
+    for name in names {
+        places.push(server.files.join(shared, name))
+        places.push(server.files.join(real, name))
+    }
+    places
+}
+
+priv fn agent_folders(home: str, env: server.environment.Environment, shared: str) -> Vec<str> needs { std.sys.Fs } {
+    let folders: Vec<str> = []
+    for id in server.catalog.HARNESS_IDS {
+        let .Some(harness) = server.catalog.find(id) else { continue }
+        let .Some(given) = harness.record("skills").owned("globalDir") else { continue }
+        let .Ok(real) = try server.files.canonical(place_of(given, home, env)) else { continue }
+        if real != shared && !folders.contains(real) { folders.push(real) }
+    }
+    folders
+}
+
+priv fn import_own(folder: str, shared: str) needs { Disk } fails { server.thrown.Thrown } {
+    let marker = server.files.join(folder, IMPORTED)
+    if server.files.exists_itself(marker) { return }
+    let imported: Vec<str> = []
+    for name in names_in(shared) {
+        let path = server.files.join(shared, name)
+        if name.starts_with(".") || !server.files.is_folder(path) || !has_skill_file(path) || is_managed(path) { continue }
+        let .Ok(brought) = try bring_in(folder, path) else { continue }
+        if brought.outcome == .Imported { imported.push(brought.folder_name.clone()) }
+    }
+    server.files.create_folders(folder)?
+    server.files.write_text(marker, "${server.values.object().with("imported", server.values.texts(imported)).to_json()}\n")?
+}
+
+priv fn is_managed(folder: str) -> bool needs { std.sys.Fs } {
+    let text: Option<str> = try server.files.text_of(server.files.join(folder, MANAGED))
+    text == .Some(MANAGED_TEXT.clone())
+}
+
+priv fn names_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let .Ok(entries) = try server.files.entries_of(folder) else { return [] }
+    [entry.name.clone() for entry in entries]
+}
+
+pub fn place_of(given: str, home: str, env: server.environment.Environment) -> str {
+    if given.starts_with("~/.codex/") && env.filled("CODEX_HOME") is .Some(codex) { return server.files.join(codex, given[9..].clone()) }
+    if given.starts_with("~/.config/") && env.filled("XDG_CONFIG_HOME") is .Some(config) { return server.files.join(config, given[10..].clone()) }
+    if given.starts_with("~/") { server.files.join(home, given[2..].clone()) } else { given.clone() }
+}

@@ -1,0 +1,96 @@
+namespace server.webpages
+
+struct Link { shown: Option<server.values.Value> = .None, picture: Option<Picture> = .None, is_picture_lost: bool = false }
+
+priv const MOST_PAGE_BYTES: u64 = 2097152
+priv const MOST_PICTURE_BYTES: u64 = 8388608
+priv const PAGE_PATIENCE_MS: u64 = 8000
+priv const KEPT_MS: f64 = 86400000.0
+priv const RETRY_MS: f64 = 3600000.0
+priv const MOST_HOPS: u64 = 2
+priv const PAGE_TYPES: str = "text/html,application/xhtml+xml"
+
+pub fn link_reply(app: server.app.App, request: server.http.Request) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused } {
+    let is_details = request.is("GET", "/v1/link-previews")
+    if !is_details && !request.is("GET", "/v1/link-previews/image") { return .None }
+    if !app.settings.has_web_pages { fail server.http.refused(501, "Link previews unavailable") }
+    let target = request.asked("url") ?? fail server.http.bad_request("url is required")
+    let link = known_link(app, target) ?? Link {}
+    if is_details { return .Some(server.http.ok(link.shown ?? fail server.http.not_found("No preview"))) }
+    let picture = link.picture ?? fail server.http.not_found("No preview image")
+    .Some(server.http.bytes_reply(200, picture.mime, picture.bytes).with_header("Cache-Control", "private, max-age=86400"))
+}
+
+pub fn refresh_link(app: server.app.App, url: str) -> Option<Link> needs { server.app.AppHost } {
+    let link = resolve(url, 0)?
+    let record = server.values.object().with_some("preview", link.shown.clone()).with_some_flag("imageFailed", if link.is_picture_lost { .Some(true) } else { .None })
+    keep(folder(app), key_of(url), Kept { record, picture: link.picture.clone() })
+    .Some(link)
+}
+
+priv fn known_link(app: server.app.App, target: str) -> Option<Link> needs { server.app.AppHost } {
+    let url = preview_url(target)?
+    let .Some(kept) = read_kept(folder(app), key_of(url)) else { return refresh_once(app, url) }
+    let age = server.text.now_ms() - (kept.record.number_of("fetchedAt") ?? 0.0)
+    let link = Link { shown: server.harness.field_of(kept.record, "preview"), picture: kept.picture }
+    if link.shown is .None { return if age < RETRY_MS { .Some(link) } else { refresh_once(app, url) } }
+    let lasts = if kept.record.is_on("imageFailed") { RETRY_MS } else { KEPT_MS }
+    if age >= lasts && app.refreshing.add(key_of(url)) { app.later(.RefreshLink, server.values.object().with_text("url", url)) }
+    .Some(link)
+}
+
+priv fn refresh_once(app: server.app.App, url: str) -> Option<Link> needs { server.app.AppHost } {
+    let asked_ms = server.text.now_ms()
+    app.in_lane(key_of(url), { =>
+        let already: Option<Link> = if read_kept(folder(app), key_of(url)) is .Some(kept) { if (kept.record.number_of("fetchedAt") ?? 0.0) >= asked_ms { .Some(Link { shown: server.harness.field_of(kept.record, "preview"), picture: kept.picture }) } else { .None } } else { .None }
+        if already is .Some(_) { already } else { refresh_link(app, url) }
+    })
+}
+
+priv fn resolve(url: str, hops: u64) -> Option<Link> needs { server.app.AppHost } {
+    let page = (Wanted { url: url.clone(), accept: PAGE_TYPES, most_bytes: MOST_PAGE_BYTES, timeout_ms: PAGE_PATIENCE_MS, stops_at_body: true }).fetch()?
+    let is_picture = is_picture_bytes(page.bytes)
+    let details = if is_picture { Details { title: file_title(page.url) } } else { details_in(std.text.from_utf8_lossy(page.bytes), page.url) }
+    if details.image is .None && hops < MOST_HOPS { if details.refresh is .Some(next) { return resolve(next, hops + 1) } }
+
+    let source: Option<Vec<u8>> = if is_picture { direct_picture(page) } else { picture_at(details.image) }
+    let drawn = if source is .Some(bytes) { draw_link_picture(bytes) } else { Option<(Picture, server.values.Value)>.None }
+    if details.title is .None && drawn is .None { return .Some(Link {}) }
+
+    let shown = server.values.object().with_text("url", page.url).with_some_text("title", details.title).with_some_text("description", details.about).with_some_text("siteName", details.site)
+    let .Some(picture) = drawn else { return .Some(Link { shown: .Some(shown), is_picture_lost: details.image is .Some(_) }) }
+    .Some(Link { shown: .Some(shown.with("image", picture.1)), picture: .Some(picture.0) })
+}
+
+priv fn picture_at(url: Option<str>) -> Option<Vec<u8>> needs { server.https.Https } { whole_picture(url?) }
+
+priv fn direct_picture(page: Page) -> Option<Vec<u8>> needs { server.https.Https } { if page.bytes.len() < MOST_PAGE_BYTES { .Some(page.bytes.clone()) } else { whole_picture(page.url) } }
+
+priv fn whole_picture(url: str) -> Option<Vec<u8>> needs { server.https.Https } {
+    .Some((Wanted { url: url.clone(), accept: "image/*", most_bytes: MOST_PICTURE_BYTES, timeout_ms: PAGE_PATIENCE_MS }).fetch()?.bytes)
+}
+
+priv fn draw_link_picture(bytes: Vec<u8>) -> Option<(Picture, server.values.Value)> needs { server.app.AppHost } {
+    let kind = picture_kind(bytes)?
+    if kind == "ico" || kind == "svg" { return .None }
+    let (picture, drawn) = drawn_picture(bytes, server.previews.FOR_LINK)?
+    .Some((picture, server.values.object().with_number("width", drawn.w.to_u64()).with_number("height", drawn.h.to_u64()).with_text("color", drawn.color)))
+}
+
+priv fn preview_url(target: str) -> Option<str> {
+    let .Ok(url) = try std.url.parse(target) else { return .None }
+    if url.scheme != "https" && url.scheme != "http" { return .None }
+    let whole = url.href()
+    .Some(whole[..std.text.find(whole, "#") ?? whole.len()].clone())
+}
+
+priv fn file_title(url: str) -> Option<str> {
+    let .Ok(parsed) = try std.url.parse(url) else { return .None }
+    let parts = std.text.split(parsed.path, "/")
+    let name = parts[parts.len() - 1].clone()
+    if name == "" { .None } else { .Some(server.text.decoded_component(name) ?? name) }
+}
+
+priv fn folder(app: server.app.App) -> str { "${app.settings.data}/link-previews" }
+
+priv fn key_of(url: str) -> str { "preview:$url" }

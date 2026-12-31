@@ -1,0 +1,64 @@
+namespace server.hands
+
+priv const SLOW_LETTER_MS: u64 = 35
+
+pub fn fill(browser: server.tabs.Browser, page: server.tabs.Page, element: server.elements.Element, text: str, is_slow: bool, replaces: bool) -> Option<str> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let start = asked(browser, page, element, server.elements.START_FILLING, [server.values.text(text), server.values.flag(replaces)])?
+    if start.is_on("needsInput") { enter(browser, page, text, is_slow)? }
+    let filled = server.elements.call_on(browser, page, element.object, server.elements.FILLED_VALUE, [])?
+    let value = filled.owned("value")
+    if replaces && !start.has("actual") && !holds_text(filled, text) { fail plain("Browser fill verification failed: expected ${quoted(text)}, received ${quoted_or_nothing(value)}") }
+    value
+}
+
+pub fn set_checked(browser: server.tabs.Browser, page: server.tabs.Page, cursor: Cursor, element: server.elements.Element, is_wanted: bool) needs { std.sys.ProcSys, std.sys.Clock } fails { server.thrown.Thrown } {
+    let before = asked(browser, page, element, server.elements.CHECKED_STATE, [])?
+    if before.is_on("checked") == is_wanted { return }
+    if before.is_on("radio") && !is_wanted { fail plain("Radio buttons can only be unchecked by selecting another radio button") }
+    click(browser, page, cursor, Press { x: element.x, y: element.y, button: .Left, count: 1, modifiers: 0 })?
+    let after = asked(browser, page, element, server.elements.CHECKED_STATE, [])?
+    if after.is_on("checked") != is_wanted { fail plain("Clicking the control did not change its checked state to $is_wanted") }
+}
+
+pub fn select_options(browser: server.tabs.Browser, page: server.tabs.Page, element: server.elements.Element, wanted: server.values.Value) -> Vec<str> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    asked(browser, page, element, server.elements.SELECT_OPTIONS, [wanted.clone()])?.texts_of("selected")
+}
+
+pub fn download_media(browser: server.tabs.Browser, page: server.tabs.Page, object: str) needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let request = server.elements.function_call(object, server.elements.DOWNLOAD_MEDIA, []).with_flag("returnByValue", true).with_flag("userGesture", true)
+    let _ = checked_answer(server.tabs.evaluated(browser.send_to(page, "Runtime.callFunctionOn", request)?)?)?
+}
+
+pub fn object_at_point(browser: server.tabs.Browser, page: server.tabs.Page, x: f64, y: f64) -> str needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let expression = "document.elementFromPoint(${server.text.number_text(x)},${server.text.number_text(y)})"
+    let answer = browser.send_to(page, "Runtime.evaluate", server.values.object().with_text("expression", expression).with_flag("returnByValue", false))?
+    answer.record("result").owned("objectId") ?? fail plain("No element exists at that viewport coordinate")
+}
+
+priv fn enter(browser: server.tabs.Browser, page: server.tabs.Page, text: str, is_slow: bool) needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    if !is_slow { return insert_text(browser, page, text)? }
+    for letter in server.text.letters(text) {
+        insert_text(browser, page, letter)?
+        pause(SLOW_LETTER_MS)
+    }
+}
+
+priv fn asked(browser: server.tabs.Browser, page: server.tabs.Page, element: server.elements.Element, script: str, args: Vec<server.values.Value>) -> server.values.Value needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    checked_answer(server.elements.call_on(browser, page, element.object, script, args)?)?
+}
+
+priv fn checked_answer(answer: server.values.Value) -> server.values.Value fails { server.thrown.Thrown } {
+    if answer.has("error") { fail plain(answer.owned("error") ?? "Browser evaluation failed") }
+    answer.clone()
+}
+
+priv fn holds_text(filled: server.values.Value, text: str) -> bool {
+    let value = filled.owned("value") ?? return false
+    if value == text { return true }
+    let most = filled.number_of("maxLength") ?? -1.0
+    most >= 0.0 && value == "${server.text.first_units(text, most.to_u64())}"
+}
+
+priv fn quoted(text: str) -> str { server.values.text(text).to_json() }
+
+priv fn quoted_or_nothing(text: Option<str>) -> str { if text is .Some(known) { quoted(known) } else { "undefined" } }

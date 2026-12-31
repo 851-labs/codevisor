@@ -1,0 +1,157 @@
+namespace server.sweeps
+
+priv const ARCHIVES_ROUND: str = "archives"
+priv const RETENTION: str = "archivedChatRetention"
+priv const RETENTION_SINCE: str = "archive-retention-since"
+priv const SETTINGS: str = "settings"
+priv const DAY_MS: f64 = 86400000.0
+priv const USUAL_DAYS: f64 = 30.0
+priv const FILES_AT_ONCE: u64 = 128
+priv const LONGEST_RELEASE_MS: f64 = 1800000.0
+priv const PAUSE_MS: i64 = 8
+
+priv struct Policy { since: f64, deadline: f64 }
+
+pub fn sweep_archives(app: server.app.App) needs { server.app.AppHost } {
+    if !app.rounds.add(ARCHIVES_ROUND) { return }
+    defer { let _ = app.rounds.drop(ARCHIVES_ROUND) }
+    finish_erasures(app)
+    log_trouble("clean up old archives", try { expire_all(app)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    })
+    log_trouble("forget worktrees nothing can restore", try { forget_unrestorable(app)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    })
+    log_failure("remove unused attachments", try remove_unreferenced_files(app))
+    log_failure("give back unused database space", try release_space(app))
+}
+
+fn log_trouble(step: str, problem: Option<str>) needs { std.sys.Stdio } { if problem is .Some(reason) { std.sys.Stdio.eprintln("Couldn't $step: $reason") } }
+
+fn log_failure(step: str, outcome: Result<(), server.db.Failure>) needs { std.sys.Stdio } { if outcome is .Err(failure) { std.sys.Stdio.eprintln("Couldn't $step: ${failure.message}") } }
+
+fn pause() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(PAUSE_MS)) }
+
+priv fn finish_erasures(app: server.app.App) needs { server.app.AppHost } {
+    let .Ok(chats) = try app.with_store({ mut store => server.chats.pending_erasures(mut store.db)? }) else { return }
+    for chat in chats { log_trouble("finish deleting a chat", try { finish_erasure(app, chat)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    }) }
+}
+
+priv fn finish_erasure(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if server.sessions.bot_of_chat(app, chat)? is .Some(bot) { return server.botdesk.remove_bot(app, bot)? }
+    server.sessions.delete_session(app, chat)?
+}
+
+priv fn expire_all(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(policy) = current_policy(app)? else { return }
+    remove_expired_bots(app, policy)?
+    delete_expired_chats(app, policy)?
+    delete_unused_files(app)?
+}
+
+priv fn remove_expired_bots(app: server.app.App, policy: Policy) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    for bot in app.with_store({ mut store => server.bots.bots(mut store.db)? })? {
+        if !policy.has_expired(bot) || app.is_closing() { continue }
+        let .Some(now) = current_policy(app)? else { return }
+        let .Some(latest) = app.with_store({ mut store => server.bots.bot(mut store.db, bot.said("id"))? })? else { continue }
+        if !now.has_expired(latest) { continue }
+        log_trouble("remove an old bot", try { server.botdesk.remove_bot(app, latest)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    })
+        pause()
+    }
+}
+
+priv fn delete_expired_chats(app: server.app.App, policy: Policy) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let homes = [bot.said("projectId") for bot in app.with_store({ mut store => server.bots.bots(mut store.db)? })?]
+    for chat in app.with_store({ mut store => server.workspaces.sessions(mut store.db)? })? {
+        if homes.contains(chat.said("projectId")) || !policy.has_expired(chat) || app.is_closing() { continue }
+        let .Some(now) = current_policy(app)? else { return }
+        log_trouble("delete an old chat", try { delete_if_expired(app, chat.said("id"), now)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    })
+        pause()
+    }
+}
+
+priv fn delete_if_expired(app: server.app.App, chat: str, policy: Policy) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(latest) = server.sessions.session_of(app, chat)? else { return }
+    if policy.has_expired(latest) { server.sessions.delete_session(app, chat)? }
+}
+
+priv fn delete_unused_files(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(policy) = current_policy(app)? else { return }
+    let expired: Vec<str> = []
+    for file in app.with_store({ mut store => server.attachments.unused_files(mut store.db)? })? {
+        if expired.len() < FILES_AT_ONCE && policy.is_past(file.said("createdAt")) { expired.push(file.said("id")) }
+    }
+    if expired.len() > 0 { app.with_store({ mut store => server.attachments.delete_files(mut store.db, expired)? })? }
+}
+
+priv fn release_space(app: server.app.App) needs { server.app.AppHost } fails { server.db.Failure } {
+    let until = server.text.now_ms() + LONGEST_RELEASE_MS
+    while !app.is_closing() && server.text.now_ms() < until {
+        if !app.with_store({ mut store => store.db.release_space()? })? { return }
+        pause()
+    }
+}
+
+priv fn current_policy(app: server.app.App) -> Option<Policy> needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(days) = days_kept(app)? else { return .None }
+    let now = server.text.now_ms()
+    .Some(Policy { since: kept_since(app, now)?, deadline: now - days * DAY_MS })
+}
+
+priv fn days_kept(app: server.app.App) -> Option<f64> needs { server.app.AppHost } fails { server.db.Failure } {
+    let chosen = ""
+    for entry in app.with_store({ mut store => server.settings.synced_entries(mut store.db, SETTINGS)? })? {
+        if entry.said("key") == RETENTION && !entry.is_on("deleted") { chosen = entry.said("value") }
+    }
+    match chosen {
+        "never" => .None,
+        "7-days" => .Some(7.0),
+        "90-days" => .Some(90.0),
+        _ => .Some(USUAL_DAYS),
+    }
+}
+
+priv fn kept_since(app: server.app.App, now: f64) -> f64 needs { server.app.AppHost } fails { server.db.Failure } {
+    let stored = app.with_store({ mut store => store.db.setting(RETENTION_SINCE)? })? ?? ""
+    if server.text.moment_of(stored) is .Some(at) { return at.to_f64() }
+    app.with_store({ mut store => store.db.set_setting(RETENTION_SINCE, .Some(server.text.moment_text(now)))? })?
+    now
+}
+
+priv fn Policy.has_expired(policy: Policy, item: server.values.Value) -> bool { item.is_on("isArchived") && policy.is_past(item.said("archivedAt")) }
+
+priv fn Policy.is_past(policy: Policy, moment: str) -> bool {
+    let .Some(at) = server.text.moment_of(moment) else { return false }
+    std.num.max(at.to_f64(), policy.since) <= policy.deadline
+}

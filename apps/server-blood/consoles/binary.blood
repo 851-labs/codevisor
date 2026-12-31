@@ -1,0 +1,12 @@
+namespace server.consoles
+
+priv const OUTPUT: u8 = 1
+priv const OUTPUT_AFTER_RESET: u8 = 2
+priv const SEQUENCE_BYTES: u64 = 8
+
+fn binary_output(seq: u64, text: str, is_reset: bool) -> Vec<u8> {
+    let bytes: Vec<u8> = [if is_reset { OUTPUT_AFTER_RESET } else { OUTPUT }]
+    for at in 0..SEQUENCE_BYTES { bytes.push((seq >> (SEQUENCE_BYTES - 1 - at) * 8 & 255).to_u8()) }
+    bytes.append_cloned(std.bytes.of_str(text).view_of().to_vec())
+    bytes
+}

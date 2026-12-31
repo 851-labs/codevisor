@@ -1,0 +1,133 @@
+namespace server.archives
+
+priv const LANE: str = "archives"
+
+pub fn apply_effects(app: server.app.App, workspace: server.values.Value, was_archived: bool) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let id = workspace.said("id")
+    let _ = app.say("workspace.updated", id, workspace)?
+    let is_archived = workspace.is_on("isArchived")
+    if is_archived == was_archived { return workspace.clone() }
+    if is_archived {
+        archive_later(app, workspace, capture_runtime(app, workspace)?)
+        archive_agents_in(app, workspace)?
+        return workspace.clone()
+    }
+
+    let restored = restore_or_stay(app, workspace)?
+    if !restored.has_files {
+        let _ = app.say("workspace.updated", id, restored.workspace.clone().with_flag("archiveRestoreIncomplete", true))?
+        return restored.workspace
+    }
+    if restored.is_changed { let _ = app.say("workspace.updated", id, restored.workspace)? }
+    restored.workspace
+}
+
+pub fn archive_now(app: server.app.App, workspace: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let archived = marked_archived(app, workspace.said("id"))?
+    let runtime = capture_runtime(app, archived)?
+    archive_agents_in(app, archived)?
+    archive_and_wait(app, archived, .Some(runtime))?
+}
+
+pub fn archive_and_wait(app: server.app.App, workspace: server.values.Value, runtime: Option<Runtime>) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    app.in_lane(LANE, { => archive_files(app, workspace, runtime)? })?
+}
+
+pub fn archive_later(app: server.app.App, workspace: server.values.Value, runtime: Runtime) needs { server.app.AppHost } {
+    let ticket = app.lanes.join(LANE)
+    app.later(.ArchiveWorkspace, server.values.object()
+        .with_number("ticket", ticket)
+        .with("workspace", workspace.clone())
+        .with("chats", server.values.list(runtime.chats.clone()))
+        .with("terminals", server.values.texts(runtime.terminals)))
+}
+
+pub fn finish_workspace_archive(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
+    let runtime = Runtime { chats: about.items_of("chats").to_vec(), terminals: about.texts_of("terminals") }
+    log_trouble("archive a workspace", app.in_turn(LANE, ticket_of(about), { => archive_problem(app, about.record("workspace"), .Some(runtime.clone())) }))
+}
+
+priv fn archive_problem(app: server.app.App, workspace: server.values.Value, runtime: Option<Runtime>) -> Option<str> needs { server.app.AppHost } {
+    try {
+        archive_files(app, workspace, runtime)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    }
+}
+
+pub fn restore_worktrees(app: server.app.App, workspace: server.values.Value) -> RestoredWorkspace needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let root = app.in_lane(lane_of(workspace), { => restore_root(app, workspace)? })?
+    let has_files = root.has_files
+    for checkout in chat_checkouts(app, root.workspace, .None)? {
+        let restored = app.in_lane(checkout.said("path"), { => restore_archived(app, checkout)? })?
+        has_files = has_files && restored.has_files
+    }
+    RestoredWorkspace { workspace: root.workspace.clone(), has_files, is_changed: root.is_changed }
+}
+
+pub struct RestoredWorkspace { pub workspace: server.values.Value, pub has_files: bool, pub is_changed: bool }
+
+pub fn marked_archived(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    app.store.with_mutex({ mut store => store.atomic({ mut store =>
+        let archived = server.workspaces.update_workspace(mut store.db, id, server.values.object().with_flag("isArchived", true))?
+        let _ = store.say("workspace.updated", archived.said("id"), archived)?
+        archived
+    })? })
+}
+
+fn ticket_of(about: server.values.Value) -> u64 { (about.number_of("ticket") ?? 0.0).to_u64() }
+
+fn chat_checkouts(app: server.app.App, workspace: server.values.Value, chats: Option<Vec<server.values.Value>>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let id = workspace.said("id")
+    let held = chats ?? [chat.clone() for chat in app.with_store({ mut store => server.workspaces.sessions(mut store.db)? })? if is_in_workspace(chat, id)]
+    let ids: Vec<str> = [chat.said("checkoutId") for chat in held if chat.has("checkoutId")]
+    let found: Vec<server.values.Value> = []
+    for checkout in app.with_store({ mut store => server.workspaces.checkouts(mut store.db)? })? {
+        let key = checkout.said("id")
+        if !ids.contains(key) || checkout.said("serverId") != app.settings.id || !checkout.has("worktreeName") { continue }
+        if workspace.owned("defaultCheckoutId") != .Some(key) { found.push(checkout.clone()) }
+    }
+    found
+}
+
+priv fn archive_files(app: server.app.App, workspace: server.values.Value, runtime: Option<Runtime>) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let is_archived = app.in_lane(lane_of(workspace), { =>
+        if is_active_again(app, workspace.said("id"))? { return false }
+        server.delivery.stop_workspace_tools(app, workspace.said("id"))
+        if runtime is .Some(known) { retire_runtime(app, known)? }
+        if default_checkout(app, workspace)? is .Some(checkout) { archive_unused(app, checkout)? }
+        true
+    })?
+    if !is_archived { return }
+    let chats: Option<Vec<server.values.Value>> = if runtime is .Some(known) { .Some(known.chats.clone()) } else { .None }
+    for checkout in chat_checkouts(app, workspace, chats)? { app.in_lane(checkout.said("path"), { => archive_unused(app, checkout)? })? }
+}
+
+priv fn is_active_again(app: server.app.App, id: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(current) = app.with_store({ mut store => server.workspaces.workspace(mut store.db, id)? })? else { return false }
+    current.flag_of("isArchived") == .Some(false)
+}
+
+priv fn lane_of(workspace: server.values.Value) -> str { workspace.owned("rootDirectory") ?? workspace.said("id") }
+
+priv fn restore_root(app: server.app.App, workspace: server.values.Value) -> RestoredWorkspace needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(checkout) = default_checkout(app, workspace)? else { return RestoredWorkspace { workspace: workspace.clone(), has_files: true, is_changed: false } }
+    let restored = restore_archived(app, checkout)?
+    let .Some(name) = restored.renamed else { return RestoredWorkspace { workspace: workspace.clone(), has_files: restored.has_files, is_changed: false } }
+    let path = app.settings.places().worktree(workspace.said("projectId"), name)
+    let updated = app.with_store({ mut store => server.workspaces.update_workspace(mut store.db, workspace.said("id"), server.values.object().with_text("rootDirectory", path))? })?
+    RestoredWorkspace { workspace: updated, has_files: restored.has_files, is_changed: true }
+}
+
+priv fn restore_or_stay(app: server.app.App, workspace: server.values.Value) -> RestoredWorkspace needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    errdefer { let _ = try marked_archived(app, workspace.said("id")) }
+    restore_worktrees(app, workspace)?
+}
+
+fn log_trouble(what: str, problem: Option<str>) needs { std.sys.Stdio } {
+    if problem is .Some(message) { std.sys.Stdio.eprintln("Could not $what: $message") }
+}

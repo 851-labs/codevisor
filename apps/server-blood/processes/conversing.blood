@@ -1,0 +1,106 @@
+namespace server.processes
+
+pub struct Answered { pub exit_code: i64, pub stdout: str, pub stderr: str }
+
+@derive(Copy, Eq) pub enum Voice { Stdout, Stderr }
+
+priv struct Tail { bytes: std.bytes.Bytes }
+
+priv const LOOK_NS: u64 = 50000000
+priv const PARTING_NS: u64 = 5000000000
+priv const LONGEST_TAIL: u64 = 256000
+priv const PIPE_HOLDS: u64 = 16384
+priv const NOT_STARTED: i64 = 127
+priv const STOPPED: i64 = 1
+priv const FROM_FILE: str = r#"input=$1; shift; exec "$@" < "$input""#
+
+pub fn Launch.converse(launch: Launch, input: [u8], on_bytes: (Voice, [u8]) -> (), is_cancelled: () -> bool) -> Answered needs { std.os.Libc, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.ProcSys } {
+    if input.len <= PIPE_HOLDS { return launch.converse_directly(input, on_bytes, is_cancelled) }
+    let folder = server.files.make_temporary_folder("codevisor-input-") catch { thrown => return failed_start(thrown) }
+    defer server.files.remove_tree_quietly(folder)
+    let path = server.files.join(folder, "input")
+    if (try server.files.write_privately(path, "")) is .Err(thrown) { return failed_start(thrown) }
+    if (try server.files.append(path, input)) is .Err(thrown) { return failed_start(thrown) }
+    let words: Vec<str> = ["-c", FROM_FILE.clone(), "sh", path, launch.program.clone()]
+    for word in launch.args { words.push(word.clone()) }
+    let wrapped = Launch { program: "/bin/sh", args: words, folder: launch.folder.clone(), env: launch.env.clone(), timeout_ns: launch.timeout_ns }
+    wrapped.converse_directly([], on_bytes, is_cancelled)
+}
+
+priv fn Launch.converse_directly(launch: Launch, input: [u8], on_bytes: (Voice, [u8]) -> (), is_cancelled: () -> bool) -> Answered needs { std.sys.Process, std.sys.Clock } {
+    let untimed = launch.clone()
+    untimed.timeout_ns = 0
+    untimed.input = .Pipe
+    let child = match move try untimed.start() {
+        .Ok(started) => move started,
+        .Err(thrown) => return failed_start(thrown),
+    }
+    let _ = try child.write_all(input)
+    child.close_stdin()
+
+    let until = if launch.timeout_ns == 0 { std.u64.MAX } else { std.sys.Clock.now().saturating_add(launch.timeout_ns) }
+    let stdout = Tail { bytes: std.bytes.Bytes.new() }
+    let stderr = Tail { bytes: std.bytes.Bytes.new() }
+    let chunk = std.bytes.Bytes.new()
+    let is_talking = true
+    loop {
+        if is_cancelled() || std.sys.Clock.now() >= until {
+            part_from(move child)
+            return Answered { exit_code: STOPPED, stdout: stdout.text(), stderr: stderr.text() }
+        }
+        if is_talking {
+            is_talking = heard_within(mut child, .Stdout, mut chunk, LOOK_NS)
+            stdout.keep(chunk.view_of())
+            if !chunk.is_empty() { on_bytes(.Stdout, chunk.view_of()) }
+        }
+        let _ = heard_within(mut child, .Stderr, mut chunk, 0)
+        stderr.keep(chunk.view_of())
+        if !chunk.is_empty() { on_bytes(.Stderr, chunk.view_of()) }
+        if !is_talking && has_ended(mut child) { break }
+    }
+
+    let output: Option<std.sys.Output> = try finished(move child)
+    let .Some(rest) = output else { return Answered { exit_code: STOPPED, stdout: stdout.text(), stderr: stderr.text() } }
+    if rest.stdout != "" { on_bytes(.Stdout, std.bytes.of_str(rest.stdout)) }
+    if rest.stderr != "" { on_bytes(.Stderr, std.bytes.of_str(rest.stderr)) }
+    stdout.keep(std.bytes.of_str(rest.stdout))
+    stderr.keep(std.bytes.of_str(rest.stderr))
+    Answered { exit_code: if rest.status is .Code { code } { code.to_i64() } else { STOPPED }, stdout: stdout.text(), stderr: stderr.text() }
+}
+
+priv fn failed_start(thrown: server.thrown.Thrown) -> Answered { Answered { exit_code: NOT_STARTED, stdout: "", stderr: thrown.message.clone() } }
+
+priv fn has_ended(mut child: std.sys.IoChild) -> bool {
+    match try child.wait_within(LOOK_NS) {
+        .Ok(exit) => exit is .Some(_),
+        .Err(_) => true,
+    }
+}
+
+priv fn heard_within(mut child: std.sys.IoChild, voice: Voice, mut chunk: std.bytes.Bytes, patience_ns: u64) -> bool {
+    chunk.clear()
+    let read = match voice {
+        .Stdout => try child.read_stdout_within(mut chunk, patience_ns),
+        .Stderr => try child.read_stderr_within(mut chunk, patience_ns),
+    }
+    match read {
+        .Ok(count) => count > 0,
+        .Err(error) => error.kind == .TimedOut,
+    }
+}
+
+priv fn part_from(move child: std.sys.IoChild) needs { std.sys.Process } {
+    signal_child(child, std.sys.Signal.Term.number())
+    let _ = try child.wait_within(PARTING_NS)
+    std.sys.IoChild.abort(move child)
+}
+
+priv fn Tail.keep(mut tail: Tail, bytes: [u8]) {
+    tail.bytes.push_bytes(bytes)
+    if tail.bytes.len() > LONGEST_TAIL * 2 { tail.bytes.consume(tail.bytes.len() - LONGEST_TAIL) }
+}
+
+priv fn Tail.text(tail: Tail) -> str {
+    let skipped = tail.bytes.len().saturating_sub(LONGEST_TAIL)
+    std.text.from_utf8_lossy(tail.bytes.view_range(skipped, tail.bytes.len()))
+}

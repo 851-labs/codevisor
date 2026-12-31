@@ -1,0 +1,25 @@
+namespace server.welcome
+
+pub fn welcome_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.is("GET", "/v1/first-run") { return .Some(server.http.ok(first_run_status(app)?)) }
+    if request.is("POST", "/v1/first-run/claude-code-login") { return .Some(answer_login(app, connection.json()?)?) }
+    if request.id_at("POST", "/v1/first-run/folders/:id")? is .Some(folder) { return .Some(answer_about(app, folder, connection.json()?)?) }
+    .None
+}
+
+priv fn answer_about(app: server.app.App, folder: str, answer: server.values.Value) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if !server.shapes.matches("FirstRunFolderAnswer", answer) { fail server.http.bad_request("Expected access: allow or decline") }
+    let is_waiting = waiting_folders(app)?.items_of("folders").to_vec().any({ known => known.said("id") == folder })
+    if !app.settings.imports_first_projects || !is_waiting { fail server.http.not_found("That folder isn't waiting for an answer") }
+    app.later(.AnswerFolder, server.values.object().with_text("id", folder).with_flag("isAllowed", answer.is_text("access", "allow")))
+    server.http.ok(first_run_status(app)?)
+}
+
+priv fn answer_login(app: server.app.App, answer: server.values.Value) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if !server.shapes.matches("FirstRunClaudeCodeLoginAnswer", answer) { fail server.http.bad_request("Expected choice: transfer, signIn, or notNow") }
+    if login_question(app)? is .None { fail server.http.not_found("Claude Code's sign-in isn't waiting for an answer") }
+    if answer.is_text("choice", "transfer") && !server.shared.allowed(try server.shared.transfer_claude(app))? { fail server.http.refused(409, "Claude Code's sign-in couldn't be moved. Sign in to Claude instead.") }
+    settle_login_question(app)?
+    tell_status(app, first_run_status(app)?)?
+    server.http.ok(first_run_status(app)?)
+}

@@ -1,0 +1,82 @@
+namespace server.vnc
+
+pub fn answer(app: server.app.App, offer: Offer, wish: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    if offer.displays.is_empty() { return said_as("failed", OUTDATED) }
+    if wish.is_text("operation", "capabilities") { return abilities(app, offer) }
+    if wish.is_text("operation", "setScale") { return scaled(offer, wish) }
+    said_as("unsupported", "This machine streams its display over the VNC socket")
+}
+
+pub fn offer_of(app: server.app.App) -> Option<Offer> needs { server.app.AppHost } {
+    let folder = app.settings.desktop_folder ?? return .None
+    let text = config_text(folder)
+    app.vnc_seats.log_when_new("setup", complaint_about(desktop_in(text)))
+    offer_in(text)
+}
+
+priv fn abilities(app: server.app.App, offer: Offer) -> server.values.Value needs { server.app.AppHost } {
+    let shown: Vec<server.values.Value> = []
+    let unavailable: Vec<server.values.Value> = []
+    if offer.is_outdated { unavailable.push(unavailable_entry(DESKTOP_ID, "Desktop", OUTDATED)) }
+    for display in offer.displays {
+        if problem_with(app, display) is .Some(why) { unavailable.push(unavailable_entry(display.id(), display.name, why)) } else { shown.push(entry_for(display)) }
+    }
+    if shown.is_empty() { return none_can_be_viewed(unavailable) }
+    let reply = server.values.object().with_number("version", 1).with_text("status", "available").with_text("provider", "vnc").with_flag("controlLease", true).with("displays", server.values.list(shown))
+    if unavailable.is_empty() { return reply }
+    reply.with("unavailable", server.values.list(unavailable))
+}
+
+priv fn problem_with(app: server.app.App, display: Display) -> Option<str> needs { server.app.AppHost } {
+    match private_socket(display.socket) {
+        .Private { path } => {
+            if !display.is_screen { app.vnc_seats.log_when_new("socket", "") }
+            .None
+        },
+        .Refused { problem, detail } => {
+            if !display.is_screen { app.vnc_seats.log_when_new("socket", "not shared: $detail") }
+            .Some(why_not_reachable(display, problem))
+        },
+    }
+}
+
+priv fn none_can_be_viewed(unavailable: Vec<server.values.Value>) -> server.values.Value {
+    if unavailable.len() == 1 { return said_as("failed", unavailable[0].said("problem")) }
+    let lines = ["${one.said("name")}: ${one.said("problem")}" for one in unavailable]
+    said_as("failed", std.text.join(lines, "\n")).with("unavailable", server.values.list(unavailable.clone()))
+}
+
+priv fn unavailable_entry(id: str, name: str, problem: str) -> server.values.Value { server.values.object().with_text("id", id).with_text("name", name).with_text("problem", problem) }
+
+priv fn entry_for(display: Display) -> server.values.Value {
+    let entry = server.values.object().with_text("id", display.id()).with_text("name", display.name).with_number("width", 0).with_number("height", 0)
+    if display.is_scalable() { entry.put("scales", server.values.list([server.values.number(1), server.values.number(2)])) }
+    if display.size is .Some(size) {
+        entry.put("defaultWidth", server.values.number(size.width))
+        entry.put("defaultHeight", server.values.number(size.height))
+    }
+    entry
+}
+
+priv fn scaled(offer: Offer, wish: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    let asked = offer.displays.find_index({ display => display.id() == wish.said("displayId") })
+    if !offer.displays[asked ?? 0].is_scalable() { return said_as("unsupported", "This desktop's scale can't be set") }
+    let at = asked ?? return said_as("error", "Unknown display")
+    let scale = server.relay.whole_number(wish, "scale") ?? return said_as("error", "No scale")
+    match try set_scale(offer.displays[at], scale) {
+        .Ok(_) => server.values.object().with_number("version", 1).with_text("status", "ok").with_text("provider", "vnc").with("displays", server.values.list([])),
+        .Err(thrown) => said_as("error", thrown.message),
+    }
+}
+
+priv fn said_as(status: str, message: str) -> server.values.Value {
+    server.values.object().with_number("version", 1).with_text("status", status).with_text("provider", "vnc").with_text("message", message).with("displays", server.values.list([]))
+}
+
+priv fn complaint_about(setup: Setup) -> str {
+    match setup {
+        .Outdated => "not shared: $CONFIG_FILE names a VNC port, which any account on this machine can reach. Set the desktop up again.",
+        .Unusable => r#"not shared: the vnc section of screen-sharing.json has no usable socket. It needs "socket" set to an absolute path."#,
+        _ => "",
+    }
+}

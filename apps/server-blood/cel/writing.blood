@@ -1,0 +1,139 @@
+namespace server.cel
+
+priv const BY_SELF: u64 = 9
+priv const FRACTION_DIGITS: u64 = 9
+priv const FRACTION_SCALE: f64 = 1000000000.0
+priv const FIRST_PLAIN: u32 = 32
+priv const LAST_PLAIN: u32 = 126
+
+pub fn Tree.written(tree: Tree, at: u64) -> str {
+    let node = tree.node(at)
+    match node.op {
+        .Value => node.value.written(),
+        .Name => node.name.clone(),
+        .Not => "!${tree.enclosed(node.kids[0], .Not)}",
+        .Negative => if is_arithmetic(tree.op(node.kids[0])) { "-(${tree.written(node.kids[0])})" } else { "-${tree.written(node.kids[0])}" },
+        .Field => "${tree.enclosed(node.kids[0], .Field)}.${node.name}",
+        .Index => "${tree.enclosed(node.kids[0], .Index)}[${tree.written(node.kids[1])}]",
+        .Call => "${node.name}(${tree.listed(node.kids)})",
+        .Method => "${tree.enclosed(node.kids[0], .Method)}.${node.name}(${tree.listed([node.kids[index] for index in 1..node.kids.len()])})",
+        .List => "[${tree.listed(node.kids)}]",
+        .Map => "{${std.text.join(["${tree.written(node.kids[index * 2])}: ${tree.written(node.kids[index * 2 + 1])}" for index in 0..node.kids.len() / 2], ", ")}}",
+        .Choice => "${tree.enclosed(node.kids[0], .Choice)} ? ${tree.enclosed(node.kids[1], .Choice)} : ${tree.written(node.kids[2])}",
+        _ => "${tree.enclosed(node.kids[0], node.op)} ${node.op.sign()} ${tree.enclosed(node.kids[1], node.op)}",
+    }
+}
+
+priv fn Tree.listed(tree: Tree, kids: Vec<u64>) -> str { std.text.join([tree.written(kid) for kid in kids], ", ") }
+
+priv fn Tree.enclosed(tree: Tree, at: u64, parent: Op) -> str { if tree.needs_brackets(at, parent) { "(${tree.written(at)})" } else { tree.written(at) } }
+
+priv fn is_arithmetic(op: Op) -> bool { op == .Add || op == .Subtract || op == .Multiply || op == .Divide || op == .Remainder }
+
+priv fn is_access(op: Op) -> bool { op == .Field || op == .Index }
+
+priv fn is_whole(op: Op) -> bool { op == .Value || op == .Name || op == .Call || op == .Method || op == .List || op == .Map }
+
+priv fn rank_of(op: Op) -> u64 {
+    match op {
+        .Choice => 1,
+        .Or => 2,
+        .And => 3,
+        .Equal | .NotEqual => 4,
+        .Less | .LessOrEqual | .More | .MoreOrEqual | .In => 5,
+        .Add | .Subtract | .Negative => 6,
+        .Multiply | .Divide | .Remainder => 7,
+        .Not => 8,
+        .Field | .Index | .Call | .Method => BY_SELF,
+        _ => 0,
+    }
+}
+
+priv fn Tree.needs_brackets(tree: Tree, at: u64, parent: Op) -> bool {
+    let child = tree.op(at)
+    if is_whole(child) { return false }
+    let is_product = parent == .Multiply || parent == .Divide || parent == .Remainder
+    if is_product && child == .Negative { return false }
+    if parent == .Multiply && child == .Multiply && tree.op(tree.kid(at, 0)) == .Negative { return false }
+    if is_access(child) && (is_access(parent) || parent == .Method) { return false }
+    if parent == .Choice { return child == .Choice }
+    if parent == .Not || parent == .Negative { return rank_of(child) < rank_of(parent) }
+    if child == .Divide { return true }
+    if (parent == .Multiply || parent == .Divide) && is_arithmetic(child) && child != .Remainder { return true }
+    if rank_of(child) < rank_of(parent) { return true }
+    (parent == .Divide || parent == .Remainder) && child == .Remainder
+}
+
+priv fn Datum.written(datum: Datum) -> str {
+    match datum {
+        .Null => "null",
+        .Flag { on } => "$on",
+        .Whole { number } => "$number",
+        .Count { number } => "${number}u",
+        .Real { number } => real_written(number),
+        .Text { text } => text_written(text),
+        .Bytes { bytes } => bytes_written(bytes),
+        _ => "",
+    }
+}
+
+priv fn real_written(number: f64) -> str {
+    if number.trunc() == number { return "${server.text.number_text(number)}.0" }
+    let whole = number.trunc()
+    let fraction = (std.f64.max(number - whole, whole - number) * FRACTION_SCALE + 0.5).floor()
+    if fraction >= FRACTION_SCALE { return server.text.number_text(if number > 0.0 { whole + 1.0 } else { whole - 1.0 }) }
+    let digits = "${(FRACTION_SCALE + fraction).to_u64()}"
+    let tail = "${digits[1..]}"
+    while tail.ends_with("0") { tail = "${tail[..tail.len - 1]}" }
+    let sign = if number < 0.0 && whole == 0.0 { "-" } else { "" }
+    if tail == "" { "$sign${server.text.number_text(whole)}" } else { "$sign${server.text.number_text(whole)}.$tail" }
+}
+
+priv fn text_written(text: str) -> str {
+    let result = "\""
+    for unit in server.text.code_units(text) { result.push(unit_written(unit)) }
+    result.push("\"")
+    result
+}
+
+priv fn unit_written(unit: u32) -> str {
+    match unit {
+        34 => "\\\"",
+        92 => "\\\\",
+        8 => "\\b",
+        9 => "\\t",
+        10 => "\\n",
+        11 => "\\v",
+        12 => "\\f",
+        13 => "\\r",
+        _ => if unit >= FIRST_PLAIN && unit <= LAST_PLAIN { std.text.from_scalar(unit) } else { "\\u${hex_digits(unit.to_u64(), 4)}" },
+    }
+}
+
+priv fn bytes_written(bytes: Vec<u8>) -> str {
+    let result = "b\""
+    for byte in bytes {
+        result.push(match byte {
+            34 => "\\\"",
+            92 => "\\\\",
+            9 => "\\t",
+            10 => "\\n",
+            13 => "\\r",
+            _ => if byte >= 32 && byte <= 126 { std.text.from_scalar(byte.to_u32()) } else { "\\x${hex_digits(byte.to_u64(), 2)}" },
+        })
+    }
+    result.push("\"")
+    result
+}
+
+priv fn hex_digits(value: u64, count: u64) -> str {
+    let digits = ""
+    let rest = value
+    for _ in 0..count {
+        let digit = rest % 16
+        let mark = if digit < 10 { "$digit" } else { std.text.from_scalar((digit - 10 + 97).to_u32()) }
+        digits = "$mark$digits"
+        rest = rest / 16
+    }
+    digits
+}

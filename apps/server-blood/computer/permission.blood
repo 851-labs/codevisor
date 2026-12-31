@@ -1,0 +1,28 @@
+namespace server.computer
+
+priv const TOPIC: str = "computer-permission"
+priv const MARGIN_NS: u64 = 1000000000
+priv const INTERRUPTED: str = "The Computer Use prompt was interrupted before the user answered."
+priv const CLOSED: str = "The chat closed before the user answered the Computer Use prompt."
+
+fn is_allowed_in_chat(run: server.gateway.Run) -> bool needs { server.app.AppHost } fails { server.companion.Refusal } {
+    let limit = if left_ns(run) is .Some(left) { left.saturating_sub(MARGIN_NS) } else { server.asking.LONGEST_NS }
+    let outcome = server.asking.ask(run.app, run.door.chat, TOPIC, permission_question(), limit, { => run.is_stopped() }, { => false }) catch { failure => fail refusal(failure.message) }
+    match outcome {
+        .Answered { answer } => answer.is_text("outcome", "answered"),
+        .Interrupted => fail refusal(INTERRUPTED),
+        .Closed => fail refusal(CLOSED),
+        _ => false,
+    }
+}
+
+priv fn permission_question() -> server.values.Value {
+    server.values.object()
+        .with_text("id", "computer_use_permissions")
+        .with_text("header", "Allow Computer Use")
+        .with_text("question", "Turn on Accessibility for Codevisor on the Mac running this chat.")
+        .with("options", server.values.list([server.values.object().with_text("label", "Continue")]))
+        .with_flag("multiSelect", false)
+        .with_flag("allowsOther", false)
+        .with_text("presentation", "computerUsePermissions")
+}

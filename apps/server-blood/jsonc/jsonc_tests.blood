@@ -1,0 +1,37 @@
+namespace server.jsonc
+
+priv fn problem_in(text: str) -> str {
+    match try parse(text) {
+        .Ok(_) => "",
+        .Err(mistake) => "${mistake.name}@${mistake.offset}",
+    }
+}
+
+test "reads comments and trailing commas" {
+    let parsed: Option<server.values.Value> = try parse("{\n  // servers\n  \"mcpServers\": { \"a\": { \"command\": \"run\", \"list\": [1, true, null,], }, },\n}")
+    assert (if parsed is .Some(value) { value.to_json() } else { "" }) == r##"{"mcpServers":{"a":{"command":"run","list":[1,true,null]}}}"##
+}
+
+test "says where a document stops making sense" {
+    assert problem_in("garbage {") == "InvalidSymbol@0"
+    assert problem_in("{\"a\" 1}") == "ColonExpected@5"
+    assert problem_in("{\"a\": 1 \"b\": 2}") == "CommaExpected@8"
+    assert problem_in("{\"a\": 1") == "CloseBraceExpected@7"
+    assert problem_in("{\"é\": tru}") == "InvalidSymbol@6"
+    assert problem_in("{} x") == "InvalidSymbol@3"
+    assert problem_in("{} 1") == "EndOfFileExpected@3"
+}
+
+test "removes an entry and keeps everything around it" {
+    let text = "{\n\t// keep\n\t\"mcpServers\": {\n\t\t\"docs\": { \"command\": \"x\" },\n\t\t\"linear\": { \"url\": \"https://l\" }\n\t}\n}"
+    assert (without(text, ["mcpServers", "docs"]) ?? "") == "{\n\t// keep\n\t\"mcpServers\": {\n\t\t\"linear\": {\n\t\t\t\"url\": \"https://l\"\n\t\t}\n\t}\n}"
+    assert (without(text, ["mcpServers", "linear"]) ?? "") == "{\n\t// keep\n\t\"mcpServers\": {\n\t\t\"docs\": {\n\t\t\t\"command\": \"x\"\n\t\t}\n\t}\n}"
+    assert without(text, ["mcpServers", "ghost"]) is .None
+}
+
+test "sets values and builds what is missing" {
+    let text = "{\n  \"mcp\": {\n    \"local\": { \"type\": \"local\" }\n  }\n}"
+    assert (with_value(text, ["mcp", "local", "enabled"], server.values.flag(false)) ?? "") == "{\n  \"mcp\": {\n    \"local\": {\n      \"type\": \"local\",\n      \"enabled\": false\n    }\n  }\n}"
+    assert (with_value("", ["mcpServers", "docs"], server.values.object().with_text("command", "x")) ?? "") == "{\n  \"mcpServers\": {\n    \"docs\": {\n      \"command\": \"x\"\n    }\n  }\n}"
+    assert with_value("{\"a\": []}", ["a", "b"], server.values.flag(true)) is .None
+}

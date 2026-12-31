@@ -1,0 +1,100 @@
+namespace server.gateway
+
+priv struct Query { whole: str, words: Vec<str> }
+
+priv struct Hit { score: u64, key: str, item: server.values.Value }
+
+priv const DEFAULT_RESULTS: f64 = 12.0
+priv const MOST_RESULTS: f64 = 50.0
+priv const WHOLE_SCORE: u64 = 40
+priv const GROUP_SCORE: u64 = 20
+priv const NAME_SCORE: u64 = 12
+priv const TEXT_SCORE: u64 = 4
+priv const WORKFLOW: str = "Choose a match. A tool: inspect it with machine.tools.describe.tool({ path }), then call machine.tools[path](args); a Codevisor tool (server codevisor) is a global instead: call it as its path reads, like agents.start(args), adding machine to run it on another machine. A skill: read it with the skills tool. A global: use it as its signature shows. Do not stop after discovery when the user asked for an action or answer."
+
+pub fn search(app: server.app.App, project: Option<str>, chat: Option<str>, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let servers = servers_on(app, project, chat)?
+    search_offers(app, offers_for(app, servers, chat), skills_for(app, servers, chat)?, [entry.said("id") for entry in servers], args)
+}
+
+pub fn search_offers(app: server.app.App, offers: Vec<Offer>, skills: Vec<SkillEntry>, gates: Vec<str>, args: server.values.Value) -> server.values.Value {
+    let query = query_in(args.said("query"))
+    let hits: Vec<Hit> = []
+    for offer in offers { hits.push(tool_hit(offer, query)) }
+    for skill in skills { hits.push(skill_hit(skill, query)) }
+    for global in app.toolbox.globals() {
+        if global.owned("gate") is .Some(gate) { if !gates.contains(gate) { continue } }
+        hits.push(global_hit(global, query))
+    }
+    if query.whole != "" { hits.retain({ hit => hit.score > 0 }) }
+    hits.sort_by_key({ hit => hit.order() })
+    let most = std.num.max(std.num.min(args.number_of("limit") ?? DEFAULT_RESULTS, MOST_RESULTS), 1.0).to_u64()
+    let shown = [hit.item.clone() for hit in hits[..std.num.min(most, hits.len())]]
+    server.values.object().with("items", server.values.list(shown)).with_number("total", hits.len()).with_text("workflow", WORKFLOW)
+}
+
+priv fn query_in(text: str) -> Query {
+    let whole = std.text.lower(std.text.trim(text))
+    let spaced = server.text.replaced(whole, "[^a-z0-9]+", { _ => " " })
+    Query { whole, words: [word.clone() for word in std.text.split_whitespace(spaced) if word.len > 1] }
+}
+
+priv fn Hit.order(hit: Hit) -> Vec<u32> {
+    let order: Vec<u32> = [u32.MAX - hit.score.to_u32()]
+    order.append_copy(server.text.sort_key(hit.key, .Full))
+    order
+}
+
+priv fn tool_hit(offer: Offer, query: Query) -> Hit {
+    let group = offer.server.said("name")
+    let name = offer.tool.said("name")
+    let id = offer.server.said("id")
+    let path = if id == "codevisor" { name.clone() } else { "$id.$name" }
+    let score = score_of(query, group, name, "$group $name ${offer.tool.said("title")} ${offer.tool.said("description")}")
+    let item = server.values.object()
+        .with_text("kind", "tool")
+        .with_text("path", path)
+        .with_text("server", id)
+        .with_text("serverName", group)
+        .with_text("name", name)
+        .with_copy("title", offer.tool)
+        .with_copy("description", offer.tool)
+        .with_number("score", score)
+    Hit { score, key: "tool:$path", item }
+}
+
+priv fn skill_hit(skill: SkillEntry, query: Query) -> Hit {
+    let score = score_of(query, "skill", skill.name, "skill ${skill.name} ${skill.summary}")
+    let item = server.values.object()
+        .with_text("kind", "skill")
+        .with_text("name", skill.name)
+        .with_text("description", skill.summary)
+        .with_text("next", "Read it: call the skills tool with name \"${skill.name}\".")
+        .with_number("score", score)
+    Hit { score, key: "skill:${skill.name}", item }
+}
+
+priv fn global_hit(global: server.values.Value, query: Query) -> Hit {
+    let name = global.said("name")
+    let score = score_of(query, "global", name, "$name ${global.said("signature")} ${global.said("description")}")
+    let item = server.values.object()
+        .with_text("kind", "global")
+        .with_text("name", name)
+        .with_copy("signature", global)
+        .with_copy("description", global)
+        .with_number("score", score)
+    Hit { score, key: "global:$name", item }
+}
+
+priv fn score_of(query: Query, group: str, name: str, text: str) -> u64 {
+    let group = std.text.lower(group)
+    let name = std.text.lower(name)
+    let text = std.text.lower(text)
+    let score: u64 = if query.whole != "" && text.contains(query.whole) { WHOLE_SCORE } else { 0 }
+    for word in query.words {
+        if group.contains(word) { score += GROUP_SCORE }
+        if name.contains(word) { score += NAME_SCORE }
+        if text.contains(word) { score += TEXT_SCORE }
+    }
+    score
+}

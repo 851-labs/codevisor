@@ -1,0 +1,117 @@
+namespace server.mcp
+
+priv const SERVERS: str = "select * from mcp_servers order by name collate nocase"
+priv const SERVER: str = "select * from mcp_servers where id = ?"
+priv const SAVE_SERVER: str = """
+    insert into mcp_servers (
+        id, name, kind, transport, url, command, args, enabled, auth_type, oauth_scope,
+        connection_state, tool_count, detail, secret_cipher, catalog_id, catalog_version,
+        capabilities, created_at, updated_at
+      ) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?18)
+      on conflict(id) do update set
+        name = excluded.name, kind = excluded.kind, transport = excluded.transport, url = excluded.url,
+        command = excluded.command, args = excluded.args, enabled = excluded.enabled,
+        auth_type = excluded.auth_type, oauth_scope = excluded.oauth_scope,
+        connection_state = excluded.connection_state, tool_count = excluded.tool_count,
+        detail = excluded.detail, secret_cipher = excluded.secret_cipher,
+        catalog_id = excluded.catalog_id, catalog_version = excluded.catalog_version,
+        capabilities = excluded.capabilities, updated_at = excluded.updated_at
+    """
+priv const DELETE_SERVER: str = "delete from mcp_servers where id = ?"
+priv const DELETE_SUBSCRIPTIONS: str = "delete from plugin_event_subscriptions where server_id = ?"
+priv const DELETE_EVENTS: str = "delete from plugin_events where server_id = ?"
+priv const DELETE_CURSORS: str = """
+    delete from plugin_event_cursors
+      where json_valid(source_key) and json_extract(source_key, '$$[0]') = ?
+    """
+priv const SET_FOR_PROJECT: str = """
+    insert into project_mcp_settings (project_id, mcp_server_id, enabled) values (?, ?, ?)
+      on conflict(project_id, mcp_server_id) do update set enabled = excluded.enabled
+    """
+priv const SET_FOR_SESSION: str = """
+    insert into session_mcp_settings (session_id, mcp_server_id, enabled) values (?, ?, ?)
+      on conflict(session_id, mcp_server_id) do update set enabled = excluded.enabled
+    """
+priv const OFF_IN_PROJECT: str = "select mcp_server_id from project_mcp_settings where project_id = ? and enabled = 0"
+priv const OFF_IN_SESSION: str = "select mcp_server_id from session_mcp_settings where session_id = ? and enabled = 0"
+priv const SERVER_COLUMNS: str = """
+    id name kind transport url command enabled? auth_type oauth_scope connection_state tool_count detail secret_cipher catalog_id catalog_version created_at updated_at
+    """
+priv const MANAGED: str = "managed"
+
+pub fn servers(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } { [shown_server(row) for row in db.rows(SERVERS, [])?] }
+
+pub fn server_with(mut db: server.db.Database, id: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.row(SERVER, [sql.text(id)])? else { return .None }
+    .Some(shown_server(row))
+}
+
+pub fn save_server(mut db: server.db.Database, request: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let id = request.owned("id") ?? server.db.new_id()
+    let _ = db.run(SAVE_SERVER, server_values(id, request))?
+    let .Some(saved) = server_with(mut db, id)? else { fail server.db.failed_with("Expected a database row") }
+    saved
+}
+
+pub fn delete_server(mut db: server.db.Database, id: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try forget_server(mut db, id) })?
+}
+
+pub fn set_for_project(mut db: server.db.Database, project: str, id: str, on: bool) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(SET_FOR_PROJECT, [sql.text(project), sql.text(id), server.db.flag(on)])?
+}
+
+pub fn set_for_session(mut db: server.db.Database, session: str, id: str, on: bool) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(SET_FOR_SESSION, [sql.text(session), sql.text(id), server.db.flag(on)])?
+}
+
+pub fn servers_for(mut db: server.db.Database, project: Option<str>, session: Option<str>) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let turned_off = turned_off_in(mut db, OFF_IN_PROJECT, project)?
+    turned_off.append_cloned(turned_off_in(mut db, OFF_IN_SESSION, session)?)
+    [known.clone().with_flag("enabled", known.is_on("enabled") && !turned_off.contains(known.said("id"))) for known in servers(mut db)?]
+}
+
+priv fn turned_off_in(mut db: server.db.Database, query: str, owner: Option<str>) -> Vec<str> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(id) = owner else { return [] }
+    db.texts(query, [sql.text(id)])?
+}
+
+priv fn forget_server(mut db: server.db.Database, id: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let subscriptions = server.plugins.subscriptions_of_server(mut db, id)?
+    for statement in [DELETE_SUBSCRIPTIONS, DELETE_EVENTS, DELETE_CURSORS, DELETE_SERVER] { let _ = db.run(statement, [sql.text(id)])? }
+    subscriptions
+}
+
+priv fn server_values(id: str, request: server.values.Value) -> Vec<sql.Val> needs { std.sys.Clock } {
+    [
+        sql.text(id),
+        sql.text(request.said("name")),
+        sql.text(request.owned("kind") ?? MANAGED),
+        sql.text(request.said("transport")),
+        server.db.maybe(request.owned("url")),
+        server.db.maybe(request.owned("command")),
+        sql.text(server.values.texts(request.texts_of("args")).to_json()),
+        server.db.flag(request.is_on("enabled")),
+        sql.text(request.said("authType")),
+        server.db.maybe(request.owned("oauthScope")),
+        sql.text(request.said("connectionState")),
+        server.db.as_number(request.number_of("toolCount") ?? 0.0),
+        server.db.maybe(request.owned("detail")),
+        server.db.maybe(request.owned("secretCipher")),
+        server.db.maybe(request.owned("catalogId")),
+        server.db.maybe(request.owned("catalogVersion")),
+        if request.object_of("capabilities") is .Some(known) { sql.text(known.to_json()) } else { .Null },
+        sql.text(server.db.now()),
+    ]
+}
+
+priv fn shown_server(row: server.values.Value) -> server.values.Value {
+    let is_managed = row.is_text("kind", MANAGED)
+    let capabilities = server.shapes.trimmed("PluginCapabilities", server.chats.stored_object(row.said("capabilities")))
+    let args = server.values.parse_json_text(row.said("args")) ?? server.values.list([])
+    let shown = server.db.shown(row, SERVER_COLUMNS)
+        .with_flag("canEdit", is_managed)
+        .with_flag("canRemove", is_managed)
+        .with("args", server.values.texts(args.texts()))
+    if row.text_of("capabilities") is .None { shown } else { shown.with_some("capabilities", capabilities) }
+}

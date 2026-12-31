@@ -1,0 +1,37 @@
+namespace server.tabs
+
+pub struct RefPlace { pub has_snapshot: bool, pub node: Option<u64>, pub session: Option<str> }
+
+pub struct SnapshotWindow { pub id: str, pub lines: Vec<str>, pub total: u64, pub is_clipped: bool }
+
+pub fn Browser.keep_snapshot(browser: Browser, page: Page, move snapshot: Snapshot) { browser.look({ mut state => state.keep_snapshot(page.snapshot_key, snapshot.clone()) }) }
+
+pub fn Browser.ref_place(browser: Browser, page: Page, name: str) -> RefPlace {
+    browser.look({ mut state =>
+        let at = state.snapshots.find_index({ kept => kept.key == page.snapshot_key }) ?? return RefPlace { has_snapshot: false, node: .None, session: .None }
+        let node: Option<u64> = try state.snapshots[at].snapshot.nodes.get(name)
+        let session: Option<str> = try state.snapshots[at].snapshot.frames.get(name)
+        RefPlace { has_snapshot: true, node, session }
+    })
+}
+
+pub fn Browser.snapshot_window(browser: Browser, page: Page, start: u64, most: u64) -> Option<SnapshotWindow> {
+    browser.look({ mut state =>
+        let at = state.snapshots.find_index({ kept => kept.key == page.snapshot_key }) ?? return .None
+        let snapshot = state.snapshots[at].snapshot.clone()
+        let total = snapshot.lines.len()
+        let from = std.num.min(start, total)
+        let until = std.num.min(total, from + most)
+        .Some(SnapshotWindow { id: snapshot.id, lines: snapshot.lines[from..until].to_vec(), total, is_clipped: snapshot.is_clipped })
+    })
+}
+
+pub fn Browser.tab_session(browser: Browser, session: str) -> str { browser.look({ mut state => state.tab_of(session) }) }
+
+pub fn Browser.frame_place(browser: Browser, session: str) -> Option<(str, str)> {
+    browser.look({ mut state =>
+        let parent = state.parents.of(session) ?? return .None
+        let frame = state.sessions.source_of(session) ?? return .None
+        .Some((parent, frame))
+    })
+}

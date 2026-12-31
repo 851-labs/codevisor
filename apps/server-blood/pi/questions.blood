@@ -1,0 +1,95 @@
+namespace server.pi
+
+priv const ANSWER: str = "answer"
+
+pub enum Dialog { Selected, Confirmed, Typed }
+
+pub struct HeldQuestion { pub id: str, pub dialog_id: str, pub dialog: Dialog, pub spec: server.values.Value }
+
+pub fn State.ask(mut state: State, request: server.values.Value) needs { server.harness.EmitHost } {
+    let .Some(dialog) = dialog_from(request.owned("method") ?? "") else { return }
+    let .Some(dialog_id) = request.owned("id") else { return }
+    let spec = dialog.spec(request)
+    let held = HeldQuestion { id: server.harness.new_id(), dialog_id, dialog, spec }
+    state.emitter.output(server.harness.question_asked(held.id, server.values.list([held.spec.clone()])).with_some_text("message", message_in(request)))
+    state.questions.push(held)
+}
+
+pub fn State.answer(mut state: State, id: str, answer: server.values.Value) needs { server.harness.EmitHost } fails { server.harness.Failure } {
+    let held = state.take_held(id)?
+    let is_answered = answer.is_text("outcome", "answered")
+    let chosen: Option<str> = if is_answered { first_answer(answer) } else { .None }
+    let outcome: server.harness.Outcome = if is_answered { .Answered } else { .Cancelled }
+    state.settle(held, held.dialog.response(chosen), outcome, server.harness.field_of(answer, "answers"))
+}
+
+pub fn State.reply(mut state: State, id: str, text: Option<str>) -> bool needs { server.harness.EmitHost } fails { server.harness.Failure } {
+    let held = state.take_held(id)?
+    let delivered: Option<str> = match held.dialog {
+        .Typed => text.clone(),
+        .Selected | .Confirmed => .None,
+    }
+    state.settle(held, held.dialog.response(delivered), .Replied, .None)
+    delivered is .Some(_)
+}
+
+pub fn State.dismiss_questions(mut state: State) needs { server.harness.EmitHost } {
+    for held in std.mem.replace(mut state.questions, []) { state.settle(held, held.dialog.response(.None), .Cancelled, .None) }
+}
+
+priv fn State.take_held(mut state: State, id: str) -> HeldQuestion fails { server.harness.Failure } {
+    let at = state.questions.find_index({ held => held.id == id }) ?? state.questions.len()
+    let .Ok(held) = try state.questions.remove(at) else { fail server.harness.failed("No pending question: $id") }
+    held
+}
+
+priv fn State.settle(
+    mut state: State,
+    held: HeldQuestion,
+    move response: server.values.Value,
+    outcome: server.harness.Outcome,
+    answers: Option<server.values.Value>,
+) needs { server.harness.EmitHost } {
+    state.client.tell(response.with_text("id", held.dialog_id).with_text("type", "extension_ui_response"))
+    state.emitter.output(server.harness.question_resolved(held.id, server.values.list([held.spec.clone()]), outcome, answers))
+}
+
+priv fn dialog_from(method: str) -> Option<Dialog> {
+    match method {
+        "select" => .Some(.Selected),
+        "confirm" => .Some(.Confirmed),
+        "input" | "editor" => .Some(.Typed),
+        _ => .None,
+    }
+}
+
+priv fn Dialog.spec(dialog: Dialog, request: server.values.Value) -> server.values.Value {
+    let (labels, allows_other): (Vec<str>, bool) = match dialog {
+        .Selected => (request.texts_of("options"), false),
+        .Confirmed => (["Yes", "No"], false),
+        .Typed => ([], true),
+    }
+    server.values.object()
+        .with_flag("allowsOther", allows_other)
+        .with_text("id", ANSWER)
+        .with("options", server.values.list([server.values.object().with_text("label", label) for label in labels]))
+        .with_text("question", request.filled("title") ?? "Pi has a question")
+}
+
+priv fn Dialog.response(dialog: Dialog, chosen: Option<str>) -> server.values.Value {
+    let .Some(value) = chosen else { return server.values.object().with_flag("cancelled", true) }
+    match dialog {
+        .Confirmed => server.values.object().with_flag("confirmed", value == "Yes"),
+        .Selected | .Typed => server.values.object().with_text("value", value),
+    }
+}
+
+priv fn message_in(request: server.values.Value) -> Option<str> {
+    let message = request.filled("message")
+    if message is .Some(_) { message } else { request.filled("prefill") }
+}
+
+priv fn first_answer(answer: server.values.Value) -> Option<str> {
+    let answers = answer.record("answers").record(ANSWER).texts_of("answers")
+    if answers.len() == 0 { .None } else { .Some(answers[0].clone()) }
+}

@@ -1,0 +1,100 @@
+namespace server.journal
+
+priv const SPACE_CHECK: std.time.Duration = std.time.Duration { ns: 20000000 }
+
+priv const SAVED_CHECK: std.time.Duration = std.time.Duration { ns: 5000000 }
+
+pub struct Mark { pub journal: str, pub confirmed: u64, pub backlog: u64 }
+
+pub linear struct Journal {
+    pub id: str,
+    priv state: std.sync.Shared<std.sync.Mutex<State>>,
+    priv changes: std.sync.Sink<()>,
+}
+
+pub fn Journal.new(id: str, confirmed: u64, files: Files, move changes: std.sync.Sink<()>) -> Journal {
+    let state = State.new(confirmed, std.num.max(confirmed, files.last()), files.bytes())
+    Journal { id: id.clone(), state: std.sync.Shared.new_mutex(move state), changes: move changes }
+}
+
+pub fn Journal.share(journal: Journal) -> Journal {
+    Journal { id: journal.id.clone(), state: journal.state.share(), changes: journal.changes.share() }
+}
+
+pub fn Journal.release(move journal: Journal) {
+    let Journal { id, state, changes } = move journal
+    std.sync.Shared.release_mutex(move state)
+    std.sync.Sink.release(move changes)
+}
+
+pub fn Journal.start_sending(journal: Journal) {
+    std.sync.Shared.with_mutex(journal.state, { mut state => state.is_sending = true })
+    let _ = journal.changes.send(())
+}
+
+pub fn Journal.mark(journal: Journal) -> Mark {
+    std.sync.Shared.with_mutex(journal.state, { mut state =>
+        Mark { journal: journal.id.clone(), confirmed: state.confirmed, backlog: state.appended }
+    })
+}
+
+pub fn Journal.accept(journal: Journal, route: str, event: Event, answers: Option<str>) needs { std.sys.Clock } {
+    while !journal.try_accept(route, event, answers) { std.sys.Clock.sleep(SPACE_CHECK) }
+    let _ = journal.changes.send(())
+}
+
+pub fn Journal.confirm(journal: Journal, seq: u64) {
+    std.sync.Shared.with_mutex(journal.state, { mut state => state.confirm(seq) })
+    let _ = journal.changes.send(())
+}
+
+pub fn Journal.fence(journal: Journal, move frame: server.wire.Frame) -> Option<server.wire.Frame> {
+    std.sync.Shared.with_mutex(journal.state, { mut state =>
+        state.fence(frame)
+    })
+}
+
+pub fn Journal.close(journal: Journal) {
+    std.sync.Shared.with_mutex(journal.state, { mut state => state.is_open = false })
+    let _ = journal.changes.send(())
+}
+
+pub fn Journal.wait_until_saved(journal: Journal, patience: std.time.Duration) needs { std.sys.Clock } {
+    let give_up_at = std.sys.Clock.now() + patience.ns.to_u64()
+    while journal.has_pending() && std.sys.Clock.now() < give_up_at { std.sys.Clock.sleep(SAVED_CHECK) }
+}
+
+pub fn Journal.is_open(journal: Journal) -> bool { std.sync.Shared.with_mutex(journal.state, { mut state => state.is_open }) }
+
+pub fn Journal.take_pending(journal: Journal) -> Vec<Record> {
+    std.sync.Shared.with_mutex(journal.state, { mut state => std.mem.replace(mut state.pending, []) })
+}
+
+pub fn Journal.note_durable(journal: Journal, move batch: Vec<Record>) {
+    std.sync.Shared.with_mutex(journal.state, { mut state => for record in batch { state.remember(record) } })
+}
+
+pub fn Journal.note_stored(journal: Journal, bytes: u64) {
+    std.sync.Shared.with_mutex(journal.state, { mut state => state.stored_bytes = bytes + bytes_of(state.pending) })
+}
+
+pub fn Journal.confirmed(journal: Journal) -> u64 { std.sync.Shared.with_mutex(journal.state, { mut state => state.confirmed }) }
+
+pub fn Journal.next(journal: Journal, limit: u64) -> Next { std.sync.Shared.with_mutex(journal.state, { mut state => state.next(limit) }) }
+
+pub fn Journal.note_sent(journal: Journal, seq: u64) -> Vec<server.wire.Frame> {
+    std.sync.Shared.with_mutex(journal.state, { mut state =>
+        state.sent = seq
+        state.passed_fences()
+    })
+}
+
+priv fn Journal.has_pending(journal: Journal) -> bool {
+    std.sync.Shared.with_mutex(journal.state, { mut state => state.durable < state.appended })
+}
+
+priv fn Journal.try_accept(journal: Journal, route: str, event: Event, answers: Option<str>) -> bool {
+    std.sync.Shared.with_mutex(journal.state, { mut state =>
+        state.append(Record.of(state.appended + 1, route, event, answers))
+    })
+}

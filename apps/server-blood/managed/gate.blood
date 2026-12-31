@@ -1,0 +1,67 @@
+namespace server.managed
+
+pub linear struct Gate { priv state: std.sync.Shared<std.sync.Mutex<Doors>> }
+
+priv struct Doors { needs_commit: bool, is_connected: bool, is_committed: bool, unsettled: u64, running: u64, deferred: Option<Vec<server.values.Value>> }
+
+priv const GATE_LOOK_MS: i64 = 20
+
+pub fn Gate.new() -> Gate { Gate { state: std.sync.Shared.new_mutex(Doors { needs_commit: false, is_connected: false, is_committed: false, unsettled: 0, running: 0, deferred: .None }) } }
+
+pub fn Gate.share(gate: Gate) -> Gate { Gate { state: gate.state.share() } }
+
+pub fn Gate.release(move gate: Gate) {
+    let Gate { state } = move gate
+    std.sync.Shared.release_mutex(move state)
+}
+
+pub fn Gate.require_commit(gate: Gate) { gate.state.with_mutex({ mut doors => doors.needs_commit = true }) }
+
+pub fn Gate.commit(gate: Gate) { gate.state.with_mutex({ mut doors => doors.is_committed = true }) }
+
+pub fn Gate.note_connected(gate: Gate) { gate.state.with_mutex({ mut doors => doors.is_connected = true }) }
+
+pub fn Gate.has_connected(gate: Gate) -> bool { gate.state.with_mutex({ mut doors => doors.is_connected }) }
+
+pub fn Gate.wait_until_ready(gate: Gate, app: server.app.App) -> bool needs { server.app.AppHost } {
+    while !app.is_closing() {
+        if gate.is_open() && has_earlier_events(app) { return true }
+        std.sys.Clock.sleep(std.time.millis(GATE_LOOK_MS))
+    }
+    false
+}
+
+pub fn Gate.expect_settled(gate: Gate, count: u64) { gate.state.with_mutex({ mut doors => doors.unsettled += count }) }
+
+pub fn Gate.count_settled(gate: Gate) { gate.state.with_mutex({ mut doors => doors.unsettled = doors.unsettled.saturating_sub(1) }) }
+
+pub fn Gate.is_settled(gate: Gate) -> bool { gate.state.with_mutex({ mut doors => doors.unsettled == 0 }) }
+
+pub fn Gate.enter(gate: Gate, item: server.values.Value) -> bool {
+    gate.state.with_mutex({ mut doors =>
+        if doors.deferred is .Some(waiting) {
+            let kept = waiting.clone()
+            kept.push(item.clone())
+            doors.deferred = .Some(kept)
+            return false
+        }
+        doors.running += 1
+        true
+    })
+}
+
+pub fn Gate.leave(gate: Gate) { gate.state.with_mutex({ mut doors => doors.running = doors.running.saturating_sub(1) }) }
+
+pub fn Gate.hold_back(gate: Gate) { gate.state.with_mutex({ mut doors => doors.deferred = .Some([]) }) }
+
+pub fn Gate.is_quiet(gate: Gate) -> bool { gate.state.with_mutex({ mut doors => doors.running == 0 }) }
+
+pub fn Gate.let_in(gate: Gate) -> Vec<server.values.Value> {
+    gate.state.with_mutex({ mut doors =>
+        let waiting = doors.deferred.clone() ?? []
+        doors.deferred = .None
+        waiting
+    })
+}
+
+priv fn Gate.is_open(gate: Gate) -> bool { gate.state.with_mutex({ mut doors => doors.is_connected && (doors.is_committed || !doors.needs_commit) }) }

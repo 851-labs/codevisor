@@ -1,0 +1,49 @@
+namespace server.boot
+
+pub const WORK_KINDS: [str; 1] = ["session.attention.updated"]
+
+priv const KEEP_AWAKE: str = "/usr/bin/caffeinate"
+
+priv linear struct Wakefulness { holder: Option<std.sys.IoChild> }
+
+pub fn stay_awake_for_work(following: server.app.Following) needs { server.app.AppHost } {
+    let working = std.Set.new<str>()
+    let wakefulness = Wakefulness { holder: .None }
+    while following.next() is .Some(event) {
+        let chat = event.said("subjectId")
+        let .Some(state) = event.record("payload").owned("sidebarState") else { continue }
+        if state == "inProgress" { working.insert(chat) } else if working.contains(chat) { let _ = working.remove(chat) }
+        if working.is_empty() { wakefulness.let_sleep() } else { wakefulness.hold() }
+    }
+    wakefulness.let_sleep()
+    let Wakefulness { holder } = move wakefulness
+    if move holder is .Some(child) { std.sys.IoChild.abort(move child) }
+}
+
+priv fn Wakefulness.hold(mut wakefulness: Wakefulness) needs { server.app.AppHost } {
+    if wakefulness.is_holding() { return }
+    let command = std.sys.command(KEEP_AWAKE)
+    command.args = ["-i", "-w", "${std.sys.Process.pid()}"]
+    match move try std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true }) {
+        .Ok(child) => wakefulness.set(.Some(move child)),
+        .Err(error) => std.sys.Stdio.eprintln("Active-work sleep assertion failed: ${server.thrown.Thrown.spawn(error.kind, KEEP_AWAKE).message}"),
+    }
+}
+
+priv fn Wakefulness.is_holding(mut wakefulness: Wakefulness) -> bool needs { server.app.AppHost } {
+    let .Some(child) = std.Option.take(mut wakefulness.holder) else { return false }
+    let looked: Option<Option<std.sys.Exit>> = try child.try_wait()
+    if looked is .Some(.None) {
+        wakefulness.set(.Some(move child))
+        return true
+    }
+    std.sys.IoChild.abort(move child)
+    false
+}
+
+priv fn Wakefulness.let_sleep(mut wakefulness: Wakefulness) needs { server.app.AppHost } { wakefulness.set(.None) }
+
+priv fn Wakefulness.set(mut wakefulness: Wakefulness, move holder: Option<std.sys.IoChild>) needs { server.app.AppHost } {
+    let earlier = std.mem.replace(mut wakefulness.holder, move holder)
+    if move earlier is .Some(child) { std.sys.IoChild.abort(move child) }
+}

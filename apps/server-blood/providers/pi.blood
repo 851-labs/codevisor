@@ -1,0 +1,104 @@
+namespace server.providers
+
+priv const FIRST_LOOK_MS: u64 = 150
+priv const ANSWER_LOOK_MS: u64 = 500
+priv const PI_METHODS: [str; 2] = ["oauth", "api_key"]
+priv const NO_FLOW: str = "Pi authentication flow not found"
+priv const NOT_WAITING: str = "Pi authentication flow is not waiting for input"
+
+pub fn signs_in_to_pi(id: str) -> bool { if known_provider(id) is .Some(provider) { provider.signs_in } else { false } }
+
+pub fn pi_providers(app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let known = server.http.allowed(try pi_credentials(app))?
+    let shown = [provider.shown(known.record(provider.id).owned("type")) for provider in PI_PROVIDERS]
+    server.text.sort_by_name(mut shown, .Full, { provider => provider.said("name") })
+    server.values.list(with_shared_sign_ins(app, "pi", "default", shown)?)
+}
+
+pub fn begin_pi_login(app: server.app.App, provider: str, method: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let _ = pi_provider(provider)?
+    let id = server.harness.new_id()
+    let words = std.sync.Channel.unbounded<Word>()
+    app.provider_flows.open(id, server.values.object().with_text("id", id).with_text("providerId", provider).with_text("state", "running"), words.sink())
+    let login = Login { app: app.share(), id: id.clone(), provider: provider.clone(), method: method.clone(), words: move words }
+    app.crew.keep(std.sys.Thread.spawn<Login, ()>(move login, std.sys.Thread.Options {}, |move login| {
+        login.run()
+        Login.end(move login)
+    }), { move refused => Login.end(move refused) })
+    app.provider_flows.wait_past(id, 0, FIRST_LOOK_MS) ?? server.values.null()
+}
+
+fn pi_flow(app: server.app.App, id: str) -> server.values.Value fails { server.http.Refused } {
+    if app.provider_flows.look(id) is .Some(known) { return known.value.clone() }
+    fail server.http.refused(500, NO_FLOW)
+}
+
+fn answer_pi_login(app: server.app.App, id: str, text: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let _ = pi_flow(app, id)?
+    let .Some(revision) = app.provider_flows.take_answer(id) else { fail server.http.refused(500, NOT_WAITING) }
+    app.provider_flows.say(id, .Said { text: text.clone() })
+    let _ = app.provider_flows.wait_past(id, revision, ANSWER_LOOK_MS)
+    pi_flow(app, id)?
+}
+
+fn log_out_of_pi(app: server.app.App, provider: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    let _ = pi_provider(provider)?
+    if server.shared.allowed(try server.shared.remove_provider(app, "pi", "default", provider))? { return }
+    server.http.allowed(try forget_pi_credential(app, provider))?
+}
+
+priv fn Login.run(login: Login) needs { server.app.AppHost } {
+    let outcome = try login.sign_in()
+    if outcome is .Err(failure) {
+        login.show("error", server.values.object().with_text("error", failure.message))
+        return
+    }
+    login.show("complete", server.values.object())
+}
+
+priv fn Login.sign_in(login: Login) needs { server.app.AppHost } fails { server.harness.Failure } {
+    let provider = known_provider(login.provider) ?? PI_PROVIDERS[0]
+    if !provider.takes(login.method) { fail server.harness.failed("${provider.name} does not support ${login.method}") }
+    let credential = if login.method == "oauth" { login.signed_in_credential()? } else { login.take_key(provider.question)? }
+    if login.was_stopped() { fail stopped() }
+    if login.is_kept_for_all(credential)? { return }
+    if (try save_pi_credential(login.app, login.provider, credential)) is .Err(thrown) { fail server.harness.failed(thrown.message.clone()) }
+}
+
+priv fn Login.is_kept_for_all(login: Login, credential: server.values.Value) -> bool needs { server.app.AppHost } fails { server.harness.Failure } {
+    let is_sign_in = credential.is_text("type", "oauth")
+    let outcome = if is_sign_in { try server.shared.capture_provider(login.app, "pi", "default", login.provider, credential) } else { try server.shared.remove_provider(login.app, "pi", "default", login.provider) }
+    match outcome {
+        .Ok(is_done) => is_sign_in && is_done,
+        .Err(refusal) => fail server.harness.failed(refusal.message),
+    }
+}
+
+priv fn Login.signed_in_credential(login: Login) -> server.values.Value needs { server.app.AppHost } fails { server.harness.Failure } {
+    match login.provider {
+        "anthropic" => login.sign_in_to_anthropic()?,
+        "github-copilot" => login.sign_in_to_copilot()?,
+        "openai-codex" => login.sign_in_to_openai()?,
+        "radius" => login.sign_in_to_radius()?,
+        _ => login.sign_in_to_xai()?,
+    }
+}
+
+priv fn PiProvider.takes(provider: PiProvider, method: str) -> bool { if method == "oauth" { provider.signs_in } else { provider.question != "" } }
+
+priv fn PiProvider.shown(provider: PiProvider, credential: Option<str>) -> server.values.Value {
+    let methods = [method.clone() for method in PI_METHODS if provider.takes(method)]
+    let kind = if credential is .Some("oauth") || credential is .Some("api_key") { credential.clone() } else { Option<str>.None }
+    server.values.object()
+        .with_text("id", provider.id)
+        .with_text("name", provider.name)
+        .with("methods", server.values.texts(methods))
+        .with_some_text("credentialType", kind)
+}
+
+priv fn pi_provider(id: str) -> PiProvider fails { server.http.Refused } { known_provider(id) ?? fail server.http.refused(500, "Unknown Pi provider: $id") }
+
+priv fn known_provider(id: str) -> Option<PiProvider> {
+    for provider in PI_PROVIDERS { if provider.id == id { return .Some(provider.clone()) } }
+    .None
+}

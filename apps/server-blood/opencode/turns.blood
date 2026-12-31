@@ -1,0 +1,203 @@
+namespace server.opencode
+
+priv const FORBIDDEN: f64 = 403.0
+
+pub fn Session.prompt(session: Session, prompt: server.harness.Prompt, gate: server.harness.Gate) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let _: Option<()> = try session.host.before_turn(session.about.account)
+    let id = session.change { mut state => state.id.clone() }
+    let turn = server.harness.new_id()
+    session.change { mut state => state.emitter.relay(server.acp.turn_event(id, turn, "started", server.values.object())) }
+    let end = session.run(prompt, gate)?
+    session.change { mut state => state.emitter.relay(server.acp.turn_event(id, turn, "ended", end.shown_stop(session.about.name))) }
+    end.to_value()
+}
+
+pub fn Session.steer(session: Session, prompt: server.harness.Prompt) -> bool needs { server.harness.HarnessHost } {
+    let id = session.host.opencode.message_id()
+    let body = prompt_body(prompt)
+    let input = session.change { mut state => state.add_steer(id, body) }
+    let .Some(running) = input else { return false }
+    let sent = try session.engine.post("${session.about.path}/prompt", body.with_text("id", id).with_text("delivery", "steer").with_flag("resume", false))
+    if sent is .Err(_) {
+        session.change { mut state => state.drop_pending(id) }
+        return false
+    }
+    session.change { mut state => state.can_go_on(running) }
+}
+
+pub fn Session.cancel(session: Session) -> server.harness.Stopped needs { server.harness.HarnessHost } {
+    let replies = session.change { mut state => state.cancel_questions() }
+    session.send_all(replies)
+    session.stop_run()
+    session.change { mut state =>
+        let stop = server.values.object().with_text("stopReason", "cancelled")
+        state.emitter.relay(server.acp.turn_event(state.id, server.harness.new_id(), "ended", stop))
+    }
+    server.harness.Stopped {}
+}
+
+pub fn Session.end_run(session: Session, terminal: Terminal) needs { server.harness.HarnessHost } {
+    let (input, waiting) = session.change { mut state => state.begin_wake(terminal) }
+    if waiting.len() == 0 {
+        session.change { mut state => state.finish(terminal) }
+        return
+    }
+    for id in waiting { if !session.wake(input, id) { return } }
+    session.change { mut state =>
+        let is_settled = state.turn is .Some(turn) && turn.input == input && turn.pending.len() == 0
+        if is_settled { state.finish(terminal) }
+    }
+}
+
+priv fn Session.wake(session: Session, input: str, id: str) -> bool needs { server.harness.HarnessHost } {
+    let body: Option<server.values.Value> = session.change { mut state =>
+        if !state.can_go_on(input) { return .None }
+        .Some(state.steers.get_cloned(id) ?? server.values.object())
+    }
+    let .Some(steer) = body else { return false }
+    let sent = try session.engine.post("${session.about.path}/prompt", steer.with_text("id", id).with_text("delivery", "steer"))
+    if sent is .Err(_) { session.change { mut state => state.drop_pending(id) } }
+    true
+}
+
+priv fn State.begin_wake(mut state: State, terminal: Terminal) -> (str, Vec<str>) {
+    let input = ""
+    let waiting: Vec<str> = []
+    state.change_turn { mut turn =>
+        if terminal != .Succeeded || turn.is_cancelled || turn.pending.len() == 0 { return }
+        turn.awaits_wake = true
+        input = turn.input.clone()
+        waiting = turn.pending.clone()
+    }
+    (input, waiting)
+}
+
+priv fn State.can_go_on(state: State, input: str) -> bool { state.turn is .Some(turn) && turn.input == input && !turn.is_cancelled }
+
+priv fn State.add_steer(mut state: State, id: str, body: server.values.Value) -> Option<str> {
+    if state.failure is .Some(_) || state.is_closed { return .None }
+    let running: Option<str> = .None
+    state.change_turn { mut turn =>
+        if turn.is_cancelled { return }
+        turn.pending.push(id.clone())
+        running = .Some(turn.input.clone())
+    }
+    if running is .Some(_) { state.steers.insert(id.clone(), body.clone()) }
+    running
+}
+
+priv fn Session.run(session: Session, prompt: server.harness.Prompt, gate: server.harness.Gate) -> server.acp.TurnEnd needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let id = session.host.opencode.message_id()
+    let endings = std.sync.Channel.unbounded<Ending>()
+    defer std.sync.Channel.release(move endings)
+    server.harness.passed(session.change { mut state => try state.start_turn(id, endings.sink()) })?
+    let sent = try session.submit(prompt, id)
+    gate.open()
+    if sent is .Err(problem) {
+        session.change { mut state => if state.is_running(id) { state.break_off(problem.message) } }
+        fail server.harness.failed(problem.message.clone())
+    }
+    let .Ok(ending) = try endings.recv() else { fail server.harness.failed("This OpenCode session was closed.") }
+    match ending {
+        .Broken { message } => fail server.harness.failed(message.clone()),
+        .Finished { terminal, summary, is_cancelled } => session.end_of(terminal, summary, is_cancelled),
+    }
+}
+
+priv fn State.start_turn(mut state: State, id: str, move endings: std.sync.Sink<Ending>) fails { server.harness.Failure } {
+    let turn = Turn { input: id.clone(), is_started: false, pending: [id.clone()], is_cancelled: false, awaits_wake: false, summary: Summary {}, endings: move endings }
+    let refusal: Option<str> = if state.failure is .Some(message) {
+        .Some(message.clone())
+    } else if state.is_closed {
+        .Some("This OpenCode session is closed.")
+    } else if state.turn is .Some(_) {
+        .Some("OpenCode is already running a turn in this session.")
+    } else {
+        .None
+    }
+    if refusal is .Some(message) {
+        release_turn(.Some(move turn))
+        fail server.harness.failed(message.clone())
+    }
+    release_turn(std.mem.replace(mut state.turn, .Some(move turn)))
+}
+
+priv fn Session.submit(session: Session, prompt: server.harness.Prompt, id: str) needs { server.harness.HarnessHost } fails { Problem } {
+    let path = session.about.path
+    match submission_from(prompt, session.change { mut state => state.catalog.clone() }) {
+        .Prompt { body } => { let _ = session.engine.post("$path/prompt", body.with_text("id", id).with_text("delivery", "steer"))? },
+        .Command { body } => {
+            session.change { mut state => state.note_delivery(id) }
+            let _ = session.engine.post("$path/command", body.with_text("delivery", "steer"))?
+        },
+        .Compact => { let _ = session.engine.post("$path/compact", server.values.object().with_text("id", id).with_text("delivery", "steer"))? },
+    }
+}
+
+priv fn Session.end_of(session: Session, terminal: Terminal, summary: Summary, is_cancelled: bool) -> server.acp.TurnEnd needs { server.harness.HarnessHost } {
+    let error = either_error(summary.step_error, summary.run_error)
+    let kind = if error is .Some(known) { known.kind.clone() } else { "" }
+    let is_failure = terminal != .Interrupted && kind != "aborted" && kind != "provider.content-filter"
+    if is_failure && error is .Some(known) { return server.acp.stopped(known.stop()) }
+    session.send_usage(summary.used)
+    server.acp.ended(if is_cancelled { "cancelled" } else { summary.stop_reason(terminal, kind) })
+}
+
+priv fn Summary.stop_reason(summary: Summary, terminal: Terminal, error: str) -> str {
+    if terminal == .Interrupted || error == "aborted" { return "cancelled" }
+    if summary.finish == .Some("length") { return "max_tokens" }
+    if summary.finish == .Some("content-filter") || error == "provider.content-filter" { return "refusal" }
+    "end_turn"
+}
+
+priv fn TurnError.stop(error: TurnError) -> server.values.Value needs { std.sys.Clock } {
+    if error.kind == "provider.auth" && error.status != .Some(FORBIDDEN) { return server.values.object().with_text("stopKind", "authRequired") }
+    if is_usage_limit(error.message) { return server.harness.usage_limit_stop(error.message, server.harness.reset_time_in(error.message, server.text.now_ms())) }
+    let message = if error.message == "" { "OpenCode prompt failed" } else { error.message.clone() }
+    server.harness.HarnessFailure { message, status: error.status, code: error.kind.clone() }.stop()
+}
+
+priv fn Session.send_usage(session: Session, used: f64) needs { server.harness.HarnessHost } {
+    let size: Option<f64> = session.change { mut state => state.catalog.model(state.catalog.model_for(state.choice))?.context }
+    if used == 0.0 { return }
+    let .Some(window) = size else { return }
+    let known = session.engine.get(session.about.path) ?? server.values.object()
+    let update = server.values.object().with_text("sessionUpdate", "usage_update").with_real("size", window).with_real("used", used)
+    if known.record("data").number_of("cost") is .Some(amount) { update.put("cost", server.values.object().with_real("amount", amount).with_text("currency", "USD")) }
+    session.change { mut state => state.show(update) }
+}
+
+priv struct Stopping { input: str, steers: Vec<str>, awaits_wake: bool }
+
+priv fn Session.stop_run(session: Session) needs { server.harness.HarnessHost } {
+    let path = session.about.path
+    let stopping: Option<Stopping> = session.change { mut state => state.begin_stop() }
+    let .Some(known) = stopping else {
+        let _ = session.engine.try_ask("$path/interrupt", "POST")
+        return
+    }
+    for id in known.steers {
+        let _ = session.engine.try_ask("$path/inbox/${server.text.uri_component(id)}", "DELETE")
+        session.change { mut state => state.drop_pending(id) }
+    }
+    if known.awaits_wake { return session.interrupt(known.input) }
+
+    let is_interrupted = session.engine.try_ask("$path/interrupt", "POST").is_on("interrupted")
+    let has_begun = session.change { mut state => !(state.turn is .Some(turn) && turn.input == known.input && !turn.is_started) }
+    if is_interrupted || has_begun { return }
+    let _ = session.engine.try_ask("$path/inbox/${server.text.uri_component(known.input)}", "DELETE")
+    session.interrupt(known.input)
+}
+
+priv fn Session.interrupt(session: Session, input: str) needs { server.harness.HarnessHost } {
+    session.change { mut state => if state.is_running(input) { state.finish(.Interrupted) } }
+}
+
+priv fn State.begin_stop(mut state: State) -> Option<Stopping> {
+    let stopping: Option<Stopping> = .None
+    state.change_turn { mut turn =>
+        turn.is_cancelled = true
+        stopping = .Some(Stopping { input: turn.input.clone(), steers: [id.clone() for id in turn.pending if id != turn.input], awaits_wake: turn.awaits_wake })
+    }
+    stopping
+}

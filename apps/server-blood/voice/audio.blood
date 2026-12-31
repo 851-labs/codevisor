@@ -1,0 +1,56 @@
+namespace server.voice
+
+const SAMPLE_RATE: u64 = 24000
+const BYTES_PER_SAMPLE: u64 = 2
+
+priv const HEADER_BYTES: u64 = 44
+priv const QUIETEST_SPEECH: i32 = 300
+priv const PADDING_MS: u64 = 120
+
+fn without_silence(pcm: Vec<u8>, sample_rate: u64) -> Vec<u8> {
+    let samples = pcm.len() / BYTES_PER_SAMPLE
+    let first: u64 = 0
+    while first < samples && !is_speech(pcm, first) { first += 1 }
+    if first == samples { return [] }
+    let last = samples - 1
+    while !is_speech(pcm, last) { last -= 1 }
+    let padding = sample_rate * PADDING_MS / 1000
+    let start = first.saturating_sub(padding)
+    let end = std.num.min(samples, last + 1 + padding)
+    pcm[start * BYTES_PER_SAMPLE..end * BYTES_PER_SAMPLE].to_vec()
+}
+
+fn wav_file(pcm: Vec<u8>, sample_rate: u64) -> Vec<u8> {
+    let file = std.bytes.Bytes.new()
+    file.push_str("RIFF")
+    push_u32(mut file, HEADER_BYTES - 8 + pcm.len())
+    file.push_str("WAVEfmt ")
+    push_u32(mut file, 16)
+    push_u16(mut file, 1)
+    push_u16(mut file, 1)
+    push_u32(mut file, sample_rate)
+    push_u32(mut file, sample_rate * BYTES_PER_SAMPLE)
+    push_u16(mut file, BYTES_PER_SAMPLE)
+    push_u16(mut file, BYTES_PER_SAMPLE * 8)
+    file.push_str("data")
+    push_u32(mut file, pcm.len())
+    file.push_bytes(pcm)
+    file.view_of().to_vec()
+}
+
+priv fn is_speech(pcm: Vec<u8>, sample: u64) -> bool {
+    let at = sample * BYTES_PER_SAMPLE
+    let raw = pcm[at].to_i32() + pcm[at + 1].to_i32() * 256
+    let level = if raw > 32767 { raw - 65536 } else { raw }
+    level >= QUIETEST_SPEECH || level <= 0 - QUIETEST_SPEECH
+}
+
+priv fn push_u16(mut file: std.bytes.Bytes, value: u64) {
+    file.push_byte((value & 255).to_u8())
+    file.push_byte((value >> 8 & 255).to_u8())
+}
+
+priv fn push_u32(mut file: std.bytes.Bytes, value: u64) {
+    push_u16(mut file, value & 65535)
+    push_u16(mut file, value >> 16 & 65535)
+}

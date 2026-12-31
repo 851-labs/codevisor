@@ -1,0 +1,103 @@
+namespace server.storage
+
+pub bundle WalkHost = { std.sys.Fs, std.sys.Threads, std.sys.Clock, server.files.Access }
+
+enum Task { Measure { source: str }, Copy { request: CopyRequest } }
+
+struct Yard {
+    waiting: Vec<str>,
+    running: u64,
+    problem: Option<server.thrown.Thrown>,
+    bytes: u64,
+    first_links: Map<std.sys.FileId, str>,
+    read_only: Vec<ReadOnlyFolder>,
+}
+
+struct ReadOnlyFolder { path: str, mode: i32 }
+
+linear struct Walker { yard: std.sync.Shared<std.sync.Mutex<Yard>>, task: Task }
+
+priv enum Next { Folder { path: str }, Wait, Done }
+
+priv const WALKERS: u64 = 16
+priv const REST_NS: u64 = 1000000
+priv const LOOK_NS: u64 = 50000000
+
+fn walk(task: Task, on_look: (u64) -> ()) -> Yard needs { WalkHost } fails { server.thrown.Thrown } {
+    let yard = std.sync.Shared.new_mutex(Yard { waiting: [""], running: 0, problem: .None, bytes: 0, first_links: Map.new<std.sys.FileId, str>(), read_only: [] })
+    defer std.sync.Shared.release_mutex(move yard)
+    let crew = server.processes.Crew.new()
+    defer server.processes.Crew.release(move crew)
+    for _ in 0..WALKERS {
+        let walker = Walker { yard: yard.share(), task: task.clone() }
+        crew.keep(std.sys.Thread.spawn<Walker, ()>(move walker, std.sys.Thread.Options {}, |move walker| {
+            walker.run()
+            Walker.end(move walker)
+        }), { move refused => Walker.end(move refused) })
+    }
+    while !yard.with_mutex({ mut state => state.is_done() }) {
+        std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
+        on_look(yard.with_mutex({ mut state => state.bytes }))
+    }
+    crew.finish()
+    let finished = yard.with_mutex({ mut state => state.clone() })
+    if finished.problem is .Some(problem) { fail problem.clone() }
+    finished
+}
+
+fn Walker.count(walker: Walker, bytes: u64) { walker.yard.with_mutex({ mut state => { state.bytes += bytes } }) }
+
+fn Walker.first_link(walker: Walker, info: std.sys.Stat) -> Option<str> {
+    let file = info.file_id()?
+    walker.yard.with_mutex({ mut state => state.first_links.lookup(file) })
+}
+
+fn Walker.note_link(walker: Walker, info: std.sys.Stat, path: str) -> bool {
+    let .Some(file) = info.file_id() else { return true }
+    walker.yard.with_mutex({ mut state =>
+        let is_first = !state.first_links.contains(file)
+        state.first_links.insert(file, path.clone())
+        is_first
+    })
+}
+
+fn Walker.note_read_only(walker: Walker, path: str, mode: i32) { walker.yard.with_mutex({ mut state => state.read_only.push(ReadOnlyFolder { path: path.clone(), mode }) }) }
+
+priv fn Walker.run(walker: Walker) needs { WalkHost } {
+    loop {
+        match walker.yard.with_mutex({ mut state => state.next() }) {
+            .Done => return,
+            .Wait => std.sys.Clock.sleep(std.time.nanos(REST_NS)),
+            .Folder { path } => {
+                let visited = match walker.task {
+                    .Measure { source } => try walker.measure_folder(source, path),
+                    .Copy { request } => try walker.copy_folder(request, path),
+                }
+                walker.yard.with_mutex({ mut state => state.finish(visited) })
+            },
+        }
+    }
+}
+
+priv fn Walker.end(move walker: Walker) {
+    let Walker { yard, task } = move walker
+    std.sync.Shared.release_mutex(move yard)
+}
+
+priv fn Yard.is_done(yard: Yard) -> bool { yard.running == 0 && (yard.waiting.len() == 0 || yard.problem is .Some(_)) }
+
+priv fn Yard.next(mut yard: Yard) -> Next {
+    if yard.problem is .Some(_) { return .Done }
+    let folder: Option<str> = try yard.waiting.pop()
+    let .Some(path) = folder else { return if yard.running == 0 { .Done } else { .Wait } }
+    yard.running += 1
+    .Folder(path)
+}
+
+priv fn Yard.finish(mut yard: Yard, visited: Result<Vec<str>, server.thrown.Thrown>) {
+    yard.running -= 1
+    match visited {
+        .Ok(children) => yard.waiting.append_cloned(children),
+        .Err(problem) => if yard.problem is .None { yard.problem = .Some(problem.clone()) },
+    }
+}

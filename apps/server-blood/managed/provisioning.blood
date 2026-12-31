@@ -1,0 +1,84 @@
+namespace server.managed
+
+priv const PROJECT_FOLDER: str = ".codevisor"
+priv const CHAT_KEY_BYTES: u64 = 32
+priv const SETUP_MS: u64 = 30000
+priv const ENROLLMENT: [str; 3] = ["sandboxId", "inviteCode", "name"]
+
+pub fn provision(data: str, home: str, input: str) needs { server.app.AppHost } fails { Trouble } {
+    if server.files.exists_itself(assignment_path(data)) { fail trouble(0, "This machine already has a sandbox assignment") }
+    let wanted = server.values.parse_json_text(input) ?? server.values.missing()
+    for name in ENROLLMENT { if wanted.filled(name) is .None { fail trouble(0, "The sandbox setup needs $name") } }
+    let sandbox = wanted.said("sandboxId")
+
+    checked(try server.files.create_private_folder(data))?
+    let identity = server.cloud.redeem(data, wanted.said("inviteCode"), wanted.said("name")) catch { failure => fail trouble(0, failure.message) }
+    server.cloud.refresh_endpoints(data, identity.address)
+    let path = "/api/machine/sandboxes/${server.text.uri_component(sandbox)}/runner-setup"
+    let answer = asked_cloud(data, identity, path, SETUP_MS)?
+    if !answer.is_ok() { fail trouble(0, "Cloud refused runner setup (${answer.status})") }
+    let setup = setup_in(answer)?
+
+    let base = server.files.join(home, PROJECT_FOLDER)
+    checked(try server.files.create_private_folder(base))?
+    let folder = server.files.join(base, "project")
+    prepare_checkout(data, setup, folder)?
+    let stored = stored_from(identity, wanted, setup, folder)
+    checked(try server.files.write_privately(assignment_path(data), stored.to_json()))?
+}
+
+fn asked_cloud(data: str, identity: server.cloud.Identity, path: str, timeout_ms: u64) -> server.https.Answer needs { server.app.AppHost } fails { Trouble } {
+    let headers: Vec<server.https.Header> = [server.https.Header { name: "x-api-key", value: identity.api_key.clone() }]
+    let request = server.https.Request { url: server.cloud.api_url(data, identity.address, path), method: "POST", headers, timeout_ms, is_local: server.cloud.is_plain(identity.address), stays_put: true }
+    answer_unless(request, { => false })?
+}
+
+priv fn setup_in(answer: server.https.Answer) -> server.values.Value fails { Trouble } {
+    let setup = server.shapes.trimmed("ManagedRunnerSetup", server.values.parse_json(answer.body) ?? server.values.missing()) ?? fail trouble(0, "Invalid runner setup")
+    let key = std.enc.base64_decode_vec_with(std.bytes.of_str(setup.said("chatKey")), .UrlNoPad, .Lenient) ?? []
+    if key.len() != CHAT_KEY_BYTES { fail trouble(0, "Invalid runner chat key") }
+    setup
+}
+
+priv fn prepare_checkout(data: str, setup: server.values.Value, folder: str) needs { server.app.AppHost } fails { Trouble } {
+    if setup.filled("repoUrl") is .Some(url) {
+        clone_managed_repository(data, folder, url, setup.owned("gitToken"))?
+        return with_own_git({ git => checked(try server.checkouts.checkout_new_branch(git, "codevisor/${setup.said("projectId")}", .None, own_place(folder)))? })?
+    }
+    if server.files.exists_itself(folder) { fail trouble(0, "$folder already exists") }
+    checked(try server.files.create_private_folder(folder))?
+    with_own_git({ git =>
+        checked(try git.do_it("init", ["init", "-b", "main"], own_place(folder)))?
+        checked(try git.do_it("commit", ["commit", "--allow-empty", "-m", "Start sandbox project"], own_place(folder)))?
+    })?
+}
+
+fn own_place(folder: str) -> server.git.Place needs { std.sys.ProcSys } { server.git.Place { folder: folder.clone(), env: .Some(codevisor_author(server.environment.Environment.inherited())) } }
+
+fn with_own_git<R: ?Discard>(work: (server.git.Git) -> R fails E) -> R fails E {
+    let git = server.git.Git.new()
+    defer server.git.Git.release(move git)
+    work(git)?
+}
+
+priv fn stored_from(identity: server.cloud.Identity, wanted: server.values.Value, setup: server.values.Value, folder: str) -> server.values.Value {
+    let project = server.values.object()
+        .with_copy("sandboxId", wanted)
+        .with_copy_as("id", setup, "projectId")
+        .with_copy_as("name", setup, "projectName")
+        .with_copy("createdAt", setup)
+        .with_text("folderPath", folder)
+        .with_text("harnessId", setup.owned("harnessId") ?? CODEX)
+        .with_copy("accountId", setup)
+        .with_copy("credentialId", setup)
+        .with_copy("repoUrl", setup)
+    server.values.object()
+        .with_copy("name", wanted)
+        .with_text("serverUrl", identity.address)
+        .with_text("deviceId", identity.device)
+        .with_text("publicKey", identity.public_key)
+        .with_text("secretKey", identity.secret_key)
+        .with_text("apiKey", identity.api_key)
+        .with_copy("chatKey", setup)
+        .with("project", project)
+}

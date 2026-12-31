@@ -1,0 +1,40 @@
+namespace server.tabs
+
+pub struct PageInfo { pub address: str, pub title: str }
+
+priv const INFORMATION: str = "({ url: location.href, title: document.title })"
+
+pub fn Browser.evaluate(browser: Browser, page: Page, expression: str) -> server.values.Value needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    evaluated(browser.send_to(page, "Runtime.evaluate", evaluation(expression))?)?
+}
+
+pub fn evaluation(expression: str) -> server.values.Value { server.values.object().with_text("expression", expression).with_flag("returnByValue", true).with_flag("awaitPromise", true) }
+
+pub fn evaluated(answer: server.values.Value) -> server.values.Value fails { server.thrown.Thrown } {
+    let result = answer.part("result") ?? fail server.thrown.Thrown.plain("Browser evaluation returned no result")
+    if result.part("value") is .Some(value) { return value }
+    fail server.thrown.Thrown.plain("Browser evaluation could not be serialized: ${result.owned("description") ?? "unknown"}")
+}
+
+pub fn Browser.information(browser: Browser, page: Page) -> PageInfo needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let info = browser.evaluate(page, INFORMATION)?
+    let address = info.owned("url") ?? fail server.thrown.Thrown.plain("Page URL must be a string")
+    let title = info.owned("title") ?? fail server.thrown.Thrown.plain("Page title must be a string")
+    PageInfo { address, title }
+}
+
+pub fn Browser.information_or_known(browser: Browser, page: Page) -> PageInfo needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    if browser.open_dialog(page) is .Some(_) { return PageInfo { address: page.target.address.clone(), title: page.target.title.clone() } }
+    browser.information(page)?
+}
+
+pub fn PageInfo.shown(info: PageInfo) -> server.values.Value { server.values.object().with_text("url", info.address).with_text("title", info.title) }
+
+pub fn Browser.call_checked(browser: Browser, page: Page, source: str, argument: server.values.Value) -> server.values.Value needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let given = if argument.is_missing() { "undefined" } else { argument.to_json() }
+    let answer = browser.send_to(page, "Runtime.evaluate", evaluation("Promise.resolve(($source)($given))"))?
+    if answer.part("exceptionDetails") is .Some(details) { fail server.thrown.Thrown.plain(page_failure(details)) }
+    answer.record("result").part("value") ?? server.values.missing()
+}
+
+pub fn page_failure(details: server.values.Value) -> str { server.text.either(details.record("exception").owned("description"), details.owned("text")) ?? "Page evaluation failed" }

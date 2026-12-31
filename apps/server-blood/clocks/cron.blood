@@ -1,0 +1,104 @@
+namespace server.clocks
+
+pub struct Cron {
+    pub seconds: Vec<i64> = [],
+    pub minutes: Vec<i64> = [],
+    pub hours: Vec<i64> = [],
+    pub days: Vec<i64> = [],
+    pub months: Vec<i64> = [],
+    pub weekdays: Vec<i64> = [],
+}
+
+pub struct Unreadable { pub message: str }
+
+pub fn cron_in(expression: str) -> Cron fails { Unreadable } {
+    let written: Vec<str> = [part.clone() for part in std.text.split(expression, " ") if part != ""]
+    let segments: Vec<str> = if written.len() == SEGMENTS_WITHOUT_SECONDS { ["0"] } else { [] }
+    segments.append_cloned(written)
+    if segments.len() != SEGMENTS_WITH_SECONDS { fail Unreadable { message: "Invalid number of segments in cron expression" } }
+    Cron {
+        seconds: values_in(segments[0], SIXTY)?,
+        minutes: values_in(segments[1], SIXTY)?,
+        hours: values_in(segments[2], HOURS)?,
+        days: values_in(segments[3], DAYS)?,
+        months: values_in(segments[4], MONTHS)?,
+        weekdays: values_in(segments[5], WEEKDAYS)?,
+    }
+}
+
+priv struct Span { least: i64, most: i64, names: str = "" }
+
+priv const SEGMENTS_WITHOUT_SECONDS: u64 = 5
+priv const SEGMENTS_WITH_SECONDS: u64 = 6
+priv const SIXTY: Span = Span { least: 0, most: 59 }
+priv const HOURS: Span = Span { least: 0, most: 23 }
+priv const DAYS: Span = Span { least: 1, most: 31 }
+priv const MONTHS: Span = Span { least: 1, most: 12, names: "jan feb mar apr may jun jul aug sep oct nov dec" }
+priv const WEEKDAYS: Span = Span { least: 0, most: 6, names: "sun mon tue wed thu fri sat" }
+priv const MOST_DIGITS: u64 = 15
+
+priv fn values_in(segment: str, span: Span) -> Vec<i64> fails { Unreadable } {
+    let values: Vec<i64> = []
+    for field in std.text.split(segment, ",") {
+        let (range, step) = split_at(field, "/")
+        if range == "*" && step is .None { return [] }
+        let stride = if step is .Some(written) { stride_of(written, span)? } else { 1 }
+        for value in range_of(range, span, stride)? { if !values.contains(value) { values.push(value) } }
+        if values.len().to_i64() >= span.most - span.least + 1 { return [] }
+    }
+    values.sort()
+    values
+}
+
+priv fn stride_of(written: str, span: Span) -> i64 fails { Unreadable } {
+    let stride = number_of(written) ?? fail Unreadable { message: "Expected step value to be a positive integer" }
+    if stride < 1 { fail Unreadable { message: "Expected step value to be greater than 0" } }
+    if stride > span.most { fail Unreadable { message: "Expected step value to be less than ${span.most}" } }
+    stride
+}
+
+priv fn range_of(range: str, span: Span, stride: i64) -> Vec<i64> fails { Unreadable } {
+    if range == "*" { return stepped(span.least, span.most, stride) }
+    let (first, last) = split_at(range, "-")
+    let from = value_of(first, span)?
+    let .Some(end) = last else { return [from] }
+    let to = value_of(end, span)?
+    if from > to { fail Unreadable { message: "Invalid value range" } }
+    stepped(from, to, stride)
+}
+
+priv fn stepped(from: i64, to: i64, stride: i64) -> Vec<i64> {
+    let values: Vec<i64> = []
+    let value = from
+    while value <= to {
+        values.push(value)
+        value += stride
+    }
+    values
+}
+
+priv fn value_of(written: str, span: Span) -> i64 fails { Unreadable } {
+    let value = named_value(written, span) ?? (number_of(written) ?? fail Unreadable { message: "Expected a positive integer" })
+    if value < span.least || value > span.most { fail Unreadable { message: "Expected a value between ${span.least} and ${span.most}" } }
+    value
+}
+
+priv fn named_value(written: str, span: Span) -> Option<i64> {
+    let wanted = std.text.lower(written)
+    let at: Option<u64> = std.text.split(span.names, " ").find_index({ name => name == wanted && wanted != "" })
+    let .Some(index) = at else { return .None }
+    .Some(index.to_i64() + span.least)
+}
+
+priv fn number_of(written: str) -> Option<i64> {
+    if written == "" { return .Some(0) }
+    if written.len > MOST_DIGITS || !server.text.matches(written, "^[+-]?\\d+$$") { return .None }
+    let parsed: Option<i64> = try std.num.parse_i64(written.strip_prefix("+") ?? written)
+    parsed
+}
+
+priv fn split_at(text: str, mark: str) -> (str, Option<str>) {
+    let split: Option<std.text.Pair> = try std.text.split_once(text, mark)
+    let .Some(parts) = split else { return (text.clone(), .None) }
+    ("${parts.before}", .Some("${parts.after}"))
+}

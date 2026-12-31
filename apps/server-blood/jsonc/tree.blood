@@ -1,0 +1,144 @@
+namespace server.jsonc
+
+pub struct Mistake { pub offset: u64, pub name: str }
+
+struct Node { start: u64, end: u64, shape: Shape }
+
+enum Shape { Object { members: Vec<Member> }, List { items: Vec<Node> }, Single { value: server.values.Value } }
+
+struct Member { name: str, start: u64, value: Node }
+
+priv struct Reader { source: Vec<u8>, token: Token }
+
+pub fn parse(text: str) -> server.values.Value fails { Mistake } { tree_of(text)?.value() }
+
+fn tree_of(text: str) -> Node fails { Mistake } {
+    let reader = Reader { source: std.bytes.of_str(text), token: Token { kind: .End, start: 0, end: 0 } }
+    reader.advance()?
+    let root = reader.node()?
+    if reader.token.kind != .End { fail reader.mistake("EndOfFileExpected") }
+    root
+}
+
+fn Node.value(node: Node) -> server.values.Value {
+    match node.shape {
+        .Single { value } => value.clone(),
+        .List { items } => server.values.list([item.value() for item in items]),
+        .Object { members } => {
+            let known = server.values.object()
+            for member in members { known.put(member.name.clone(), member.value.value()) }
+            known
+        },
+    }
+}
+
+fn Node.member(node: Node, name: str) -> Option<Member> {
+    let .Object { members } = node.shape else { return .None }
+    for member in members { if member.name == name { return .Some(member.clone()) } }
+    .None
+}
+
+fn Node.at(node: Node, path: Vec<str>) -> Option<Node> {
+    let found = node.clone()
+    for name in path { found = found.member(name)?.value }
+    .Some(found)
+}
+
+priv fn Reader.advance(mut reader: Reader) fails { Mistake } {
+    let at = reader.token.end
+    loop {
+        reader.token = token_at(reader.source, at)
+        at = reader.token.end
+        if reader.token.fault != .Clean { fail reader.mistake(fault_name(reader.token.fault)) }
+        match reader.token.kind {
+            .Blank | .LineBreak | .LineComment | .BlockComment => {},
+            .Unknown => fail reader.mistake("InvalidSymbol"),
+            _ => return,
+        }
+    }
+}
+
+priv fn Reader.mistake(reader: Reader, name: str) -> Mistake {
+    Mistake { offset: server.text.unit_length(std.text.from_utf8_lossy(reader.source[..reader.token.start])), name: name.clone() }
+}
+
+priv fn Reader.node(mut reader: Reader) -> Node fails { Mistake } {
+    let token = reader.token
+    match token.kind {
+        .OpenBrace => reader.object()?,
+        .OpenBracket => reader.list()?,
+        .Text | .Number | .Null | .True | .False => {
+            let value = reader.single()?
+            reader.advance()?
+            Node { start: token.start, end: token.end, shape: .Single { value } }
+        },
+        _ => fail reader.mistake("ValueExpected"),
+    }
+}
+
+priv fn Reader.single(reader: Reader) -> server.values.Value fails { Mistake } {
+    server.values.parse_json(reader.source[reader.token.start..reader.token.end]) ?? fail reader.mistake("InvalidNumberFormat")
+}
+
+priv fn Reader.object(mut reader: Reader) -> Node fails { Mistake } {
+    let start = reader.token.start
+    let members: Vec<Member> = []
+    reader.advance()?
+    while reader.token.kind != .CloseBrace {
+        if members.len() > 0 {
+            reader.pass_comma("CloseBraceExpected")?
+            if reader.token.kind == .CloseBrace { break }
+        }
+        members.push(reader.member()?)
+    }
+    let end = reader.token.end
+    reader.advance()?
+    Node { start, end, shape: .Object { members } }
+}
+
+priv fn Reader.member(mut reader: Reader) -> Member fails { Mistake } {
+    if reader.token.kind == .End { fail reader.mistake("CloseBraceExpected") }
+    if reader.token.kind != .Text { fail reader.mistake(if reader.token.kind == .Comma { "ValueExpected" } else { "PropertyNameExpected" }) }
+    let start = reader.token.start
+    let named = reader.single()?
+    let name: str = if named.as_text() is .Some(known) { known.to_owned() } else { "" }
+    reader.advance()?
+    if reader.token.kind != .Colon { fail reader.mistake("ColonExpected") }
+    reader.advance()?
+    Member { name, start, value: reader.node()? }
+}
+
+priv fn Reader.list(mut reader: Reader) -> Node fails { Mistake } {
+    let start = reader.token.start
+    let items: Vec<Node> = []
+    reader.advance()?
+    while reader.token.kind != .CloseBracket {
+        if items.len() > 0 {
+            reader.pass_comma("CloseBracketExpected")?
+            if reader.token.kind == .CloseBracket { break }
+        }
+        if reader.token.kind == .End { fail reader.mistake("CloseBracketExpected") }
+        items.push(reader.node()?)
+    }
+    let end = reader.token.end
+    reader.advance()?
+    Node { start, end, shape: .List { items } }
+}
+
+priv fn Reader.pass_comma(mut reader: Reader, at_end: str) fails { Mistake } {
+    if reader.token.kind == .End { fail reader.mistake(at_end) }
+    if reader.token.kind != .Comma { fail reader.mistake("CommaExpected") }
+    reader.advance()?
+}
+
+priv fn fault_name(fault: Fault) -> str {
+    match fault {
+        .Clean => "",
+        .EndOfComment => "UnexpectedEndOfComment",
+        .EndOfString => "UnexpectedEndOfString",
+        .EndOfNumber => "UnexpectedEndOfNumber",
+        .BadUnicode => "InvalidUnicode",
+        .BadEscape => "InvalidEscapeCharacter",
+        .BadCharacter => "InvalidCharacter",
+    }
+}

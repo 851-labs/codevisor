@@ -1,0 +1,75 @@
+namespace server.providers
+
+struct OpenPlace { account: str, program: str, folder: str, env: server.environment.Environment, is_current: bool, root: Option<str> = .None }
+
+priv const OPENCODE: str = "opencode"
+priv const NO_CLAUDE_AGENT: str = "Claude Agent sign-in is unavailable on this machine"
+priv const NO_OPEN_FLOW: str = "OpenCode authentication flow not found"
+priv const NOT_WAITING_FOR_CODE: str = "OpenCode authentication flow is not waiting for a code"
+priv const CODE_NEEDED: str = "Authorization code is required"
+priv const LONGEST_ANSWER_MS: u64 = 300000
+
+pub fn open_code_providers(app: server.app.App, account: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let place = open_place(app, account)?
+    let listed = told(if place.is_current { try place.providers(app) } else { app.in_lane(old_lane(account), { => try place.old_providers(app) }) })?
+    let shown = with_shared_sign_ins(app, OPENCODE, account, listed.items().to_vec())?
+    if !app.settings.shares_accounts { return server.values.list(shown) }
+    server.values.list([
+        if provider.is_text("id", CLAUDE_AGENT) { server.shared.allowed(try server.shared.claude_provider(app, account, provider))? } else { provider.clone() }
+        for provider in shown
+    ])
+}
+
+pub fn begin_open_code_login(app: server.app.App, account: str, provider: str, asked: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    if provider == CLAUDE_AGENT {
+        if !app.settings.shares_accounts { fail server.http.refused(500, NO_CLAUDE_AGENT) }
+        return server.shared.allowed(try server.shared.begin_claude_link(app, account, asked.record("inputs")))?
+    }
+    start_open_login(app, open_place(app, account)?, provider, asked)?
+}
+
+fn open_flow(app: server.app.App, id: str) -> server.values.Value fails { server.http.Refused } {
+    if server.shared.claude_flow(app, id) is .Some(flow) { return flow }
+    if app.provider_flows.look(id) is .Some(known) { return known.value.clone() }
+    fail server.http.refused(500, NO_OPEN_FLOW)
+}
+
+fn answer_open_login(app: server.app.App, id: str, given: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    if server.shared.answer_claude_flow(app, id, given) is .Some(flow) { return flow }
+    let flow = open_flow(app, id)?
+    if is_over(flow) { return flow }
+    let code = std.text.trim(given).clone()
+    if code == "" { fail server.http.refused(500, CODE_NEEDED) }
+    let .Some(revision) = app.provider_flows.take_answer(id) else { fail server.http.refused(500, NOT_WAITING_FOR_CODE) }
+    app.provider_flows.say(id, .Said { text: code })
+    app.provider_flows.wait_past(id, revision, LONGEST_ANSWER_MS) ?? flow
+}
+
+fn log_out_of_open_code(app: server.app.App, account: str, provider: str) needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    if server.shared.allowed(try server.shared.remove_provider(app, OPENCODE, account, provider))? { return }
+    let place = open_place(app, account)?
+    told(if place.is_current { try place.forget(app, provider) } else { app.in_lane(old_lane(account), { => try place.old_forget(app, provider) }) })?
+}
+
+fn old_lane(account: str) -> str { "opencode-sign-in/$account" }
+
+priv fn open_place(app: server.app.App, id: str) -> OpenPlace needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let account = server.signins.known_account(app, id)?
+    if account.said("harnessId") != OPENCODE { fail server.http.refused(500, "Account is not an OpenCode profile") }
+    let env = server.signins.account_env(app, account)?
+    let program = if server.opencode.newest_program(app.installs.memory, env) is .Some(found) { found } else { server.signins.program_of(app, OPENCODE)? }
+    OpenPlace {
+        account: id.clone(),
+        folder: server.signins.profile_folder(app, account) ?? env.get("HOME") ?? app.settings.home.clone(),
+        is_current: server.opencode.has_server(app.installs.memory, program, env),
+        program,
+        env,
+    }
+}
+
+priv fn told<T>(move outcome: Result<T, server.opencode.Problem>) -> T fails { server.http.Refused } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(problem) => fail server.http.refused(500, problem.message),
+    }
+}

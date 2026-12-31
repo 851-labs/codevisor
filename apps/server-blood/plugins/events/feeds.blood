@@ -1,0 +1,57 @@
+namespace server.plugins.events
+
+priv const LEAST_POLL_MS: f64 = 1000.0
+priv const POLL_MS: f64 = 30000.0
+priv const MOST_POLLED: u64 = 50
+priv const RECONNECT_MS: f64 = 1000.0
+priv const EVENT: str = "notifications/events/event"
+priv const ACTIVE: str = "notifications/events/active"
+priv const HEARTBEAT: str = "notifications/events/heartbeat"
+
+fn Worker.poll(worker: Worker) -> f64 needs { server.app.AppHost } fails { Trouble } {
+    let answer = worker.ask("events/poll", worker.wish()?.with_number("maxEvents", MOST_POLLED))?
+    worker.take(occurrences_in(answer.items_of("events").to_vec()))?
+    worker.save_cursor(answer.owned("cursor"))?
+    if answer.is_on("hasMore") { return 0.0 }
+    std.f64.max(LEAST_POLL_MS, answer.number_of("nextPollMs") ?? POLL_MS)
+}
+
+fn Worker.follow_stream(worker: Worker) -> f64 needs { server.app.AppHost } fails { Trouble } {
+    let id = worker.source.said("serverId")
+    let account = worker.source.owned("accountId")
+    let meta = known(try ingress_meta(worker.app, id, account))?
+    let wish = worker.wish()?
+    if meta.names().len > 0 { wish = move wish.with("_meta", meta) }
+    let line = match move try server.upstream.connected(worker.app, id) {
+        .Ok(line) => move line,
+        .Err(problem) => fail Trouble { message: problem.message.clone() },
+    }
+    defer server.upstream.Upstream.release(move line)
+    let outcome = try line.follow(worker.app, "events/stream", with_account_meta(worker.app, id, account, wish), { => worker.is_over() }, { notice => worker.hear(notice) })
+    if outcome is .Err(problem) { fail Trouble { message: problem.message.clone() } }
+    RECONNECT_MS
+}
+
+fn Worker.ask(worker: Worker, method: str, params: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    answered(try ask_plugin(worker.app, worker.source.said("serverId"), worker.source.owned("accountId"), method, params, { => worker.is_over() }))?
+}
+
+fn Worker.wish(worker: Worker) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    server.values.object()
+        .with_text("name", worker.source.said("eventName"))
+        .with("arguments", worker.source.record("arguments"))
+        .with("cursor", cursor_value(worker.cursor()?))
+}
+
+priv fn cursor_value(cursor: Option<str>) -> server.values.Value { if cursor is .Some(known) { server.values.text(known) } else { server.values.null() } }
+
+priv fn Worker.hear(worker: Worker, notice: server.upstream.Notice) needs { server.app.AppHost } {
+    if worker.is_over() { return }
+    let heard = try worker.take_notice(notice)
+    if heard is .Err(trouble) { log_source_trouble(trouble.message) }
+}
+
+priv fn Worker.take_notice(worker: Worker, notice: server.upstream.Notice) needs { server.app.AppHost } fails { Trouble } {
+    if notice.method == EVENT { worker.take(occurrences_in([notice.params.clone()]))? }
+    if notice.method == EVENT || notice.method == ACTIVE || notice.method == HEARTBEAT { worker.save_cursor(notice.params.owned("cursor"))? }
+}

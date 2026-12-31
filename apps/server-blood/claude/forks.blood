@@ -1,0 +1,147 @@
+namespace server.claude
+
+priv const ROW_PREFIX: str = "forked-command-"
+priv const FAILURES: [str; 3] = ["failed", "killed", "stopped"]
+priv const THREAD_KINDS: [str; 2] = ["user", "assistant"]
+
+pub struct Forks { pub rows: std.OrderedMap<str, Fork> = std.OrderedMap.new<str, Fork>(), pub awaits_answer: bool = false, priv next: u64 = 1 }
+
+pub struct Fork {
+    pub description: str,
+    pub prompt: Option<str> = .None,
+    pub subagent: Option<str> = .None,
+    pub task: Option<str> = .None,
+    pub has_failed: bool = false,
+    pub serial: u64 = 0,
+    pub mirror: Mirror = Mirror {},
+}
+
+pub struct Mirror { pub is_running: bool = false, pub has_shown: bool = false, priv path: Option<str> = .None, priv offset: u64 = 0 }
+
+pub fn Forks.clear(mut forks: Forks) {
+    forks.rows.clear()
+    forks.awaits_answer = false
+}
+
+pub fn Forks.row_of(forks: Forks, task: str) -> Option<str> {
+    for (row, fork) in forks.rows.entries() { if fork.task == .Some(task.clone()) { return .Some(row.clone()) } }
+    .None
+}
+
+pub fn State.begin_fork(mut state: State, message: server.values.Value) needs { server.harness.EmitHost } {
+    let description = message.owned("description") ?? ""
+    if message.has("tool_use_id") || !message.has("subagent_type") { return }
+    let .Ok(name) = try description.strip_prefix("/") else { return }
+    let row = "$ROW_PREFIX$name"
+    if state.forks.rows.contains(row) { return }
+    let serial = state.forks.next
+    state.forks.next += 1
+    state.open_row(row, Fork {
+        description,
+        prompt: message.owned("prompt"),
+        subagent: message.owned("subagent_type"),
+        task: message.owned("task_id"),
+        serial,
+        mirror: Mirror { is_running: true },
+    })
+    state.errands.push(.FollowFork { parent: row, serial })
+}
+
+pub fn State.accepts_thread(mut state: State, message: server.values.Value) -> bool needs { Hearing } {
+    let .Some(row) = message.owned("parent_tool_use_id") else { return true }
+    let .Ok(name) = try row.strip_prefix(ROW_PREFIX) else { return true }
+    if !state.forks.rows.contains(row) {
+        state.open_row(row, Fork { description: "/$name" })
+        return true
+    }
+    state.finish_mirror(row)
+    match state.forks.rows.get_cloned(row) {
+        .Some(fork) => !fork.mirror.has_shown,
+        .None => true,
+    }
+}
+
+pub fn State.finish_fork(mut state: State, task: str, status: str) needs { Hearing } {
+    let .Some(row) = state.forks.row_of(task) else { return }
+    let .Some(fork) = state.forks.rows.get_cloned(row) else { return }
+    if server.harness.is_one_of(status, FAILURES) {
+        fork.has_failed = true
+        state.forks.rows.insert(row.clone(), fork)
+    }
+    state.finish_mirror(row)
+}
+
+pub fn State.settle_forks(mut state: State, report: Option<str>) -> bool needs { Hearing } {
+    let has_reported = false
+    for (row, fork) in state.forks.rows.entries() {
+        if report is .Some(_) && !fork.has_failed { has_reported = true }
+        state.finish_mirror(row)
+        state.calls.open.retain({ open => open != row })
+        if report is .Some(text) { state.show_agent_report(row, text, state.reading.subagent_texts.get_cloned(row)) }
+        state.emitter.output(tool_update(row).with_text("status", if fork.has_failed { "failed" } else { "completed" }))
+    }
+    state.forks.rows.clear()
+    has_reported
+}
+
+pub fn State.mirror_fork(mut state: State, row: str, serial: u64) -> bool needs { Hearing } {
+    let .Some(fork) = state.forks.rows.get_cloned(row) else { return false }
+    if state.is_retired || fork.serial != serial || !fork.mirror.is_running { return false }
+    state.show_mirrored(row, fork)
+    true
+}
+
+priv fn State.finish_mirror(mut state: State, row: str) needs { Hearing } {
+    let .Some(fork) = state.forks.rows.get_cloned(row) else { return }
+    if !fork.mirror.is_running { return }
+    state.show_mirrored(row, fork)
+    let .Some(shown) = state.forks.rows.get_cloned(row) else { return }
+    shown.mirror.is_running = false
+    state.forks.rows.insert(row.clone(), shown)
+}
+
+priv fn State.show_mirrored(mut state: State, row: str, fork: Fork) needs { Hearing } {
+    let task = fork.task.clone() ?? ""
+    let changed = fork.clone()
+    if changed.mirror.path is .None { changed.mirror.path = transcript_of(state.profile, state.key, task) }
+    let path = changed.mirror.path.clone() ?? ""
+    if path == "" { return }
+    let (text, offset) = lines_after(path, changed.mirror.offset)
+    changed.mirror.offset = offset
+    let messages: Vec<server.values.Value> = []
+    for line in text.split("\n") { if thread_message(line, row) is .Some(message) { messages.push(message) } }
+    if messages.len() > 0 { changed.mirror.has_shown = true }
+    state.forks.rows.insert(row.clone(), changed)
+    for message in messages { state.hear_live(message.owned("type") ?? "", message, true) }
+}
+
+priv fn State.open_row(mut state: State, row: str, fork: Fork) needs { server.harness.EmitHost } {
+    state.forks.rows.insert(row.clone(), fork.clone())
+    if !state.calls.open.contains(row) { state.calls.open.push(row.clone()) }
+    state.notice_turn()
+    let input = server.values.object()
+        .with_text("description", fork.description)
+        .with_some_text("prompt", fork.prompt)
+        .with_some_text("subagent_type", fork.subagent)
+    let shown = server.values.object()
+        .with_text("kind", "agent")
+        .with("rawInput", input)
+        .with_text("sessionUpdate", "tool_call")
+        .with_text("status", "in_progress")
+        .with_text("title", "Skill: ${fork.description}")
+        .with_text("toolCallId", row)
+    state.emitter.output(if fork.task is .Some(task) { shown.with("_meta", subagent_note(task)) } else { shown })
+}
+
+priv fn thread_message(line: str, row: str) -> Option<server.values.Value> {
+    if std.text.trim(line) == "" { return .None }
+    let entry = server.values.parse_json_text(line)?
+    let kind = entry.owned("type")?
+    if !server.harness.is_one_of(kind, THREAD_KINDS) { return .None }
+    let message = entry.object_of("message")?.to_owned()
+    .Some(server.values.object()
+        .with("message", message)
+        .with_text("parent_tool_use_id", row)
+        .with_text("type", kind)
+        .with_some("tool_use_result", server.harness.field_of(entry, "toolUseResult")))
+}

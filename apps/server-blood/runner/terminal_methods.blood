@@ -1,0 +1,109 @@
+namespace server.runner
+
+@derive(Copy, Eq, Show) pub enum TerminalMethod {
+    CreateTerminal,
+    ConnectTerminal,
+    DisconnectTerminal,
+    HandleClientFrame,
+    ReleaseClient,
+    CloseTerminal,
+    CloseTerminalForSession,
+    CloseTerminalsForSessionPrefix,
+    ReadScreen,
+    RegisterExternalTerminal,
+    ExternalTerminalOutput,
+    ExternalTerminalExit,
+    RemoveExternalTerminal,
+    SaveTerminals,
+}
+
+pub fn TerminalMethod.named(name: str) -> Option<TerminalMethod> {
+    match name {
+        "createTerminal" => .Some(.CreateTerminal),
+        "connectTerminal" => .Some(.ConnectTerminal),
+        "disconnectTerminal" => .Some(.DisconnectTerminal),
+        "handleClientFrame" => .Some(.HandleClientFrame),
+        "releaseClient" => .Some(.ReleaseClient),
+        "closeTerminal" => .Some(.CloseTerminal),
+        "closeTerminalForSession" => .Some(.CloseTerminalForSession),
+        "closeTerminalsForSessionPrefix" => .Some(.CloseTerminalsForSessionPrefix),
+        "readScreen" => .Some(.ReadScreen),
+        "registerExternalTerminal" => .Some(.RegisterExternalTerminal),
+        "externalTerminalOutput" => .Some(.ExternalTerminalOutput),
+        "externalTerminalExit" => .Some(.ExternalTerminalExit),
+        "removeExternalTerminal" => .Some(.RemoveExternalTerminal),
+        "saveTerminals" => .Some(.SaveTerminals),
+        _ => .None,
+    }
+}
+
+pub fn read_terminal_command(method: TerminalMethod, mut request: Request) -> server.terminals.Command fails { server.thrown.Thrown } {
+    match method {
+        .CreateTerminal => read_creation(mut request)?,
+        .ConnectTerminal => .Connect {
+            terminal: request.required_field(0, "terminalId")?,
+            last_seq: request.number_field(0, "lastOutputSeq") ?? 0,
+            connection: request.number_field(0, "connection") ?? fail request.unexpected(0),
+        },
+        .DisconnectTerminal => .Disconnect { connection: request.number_field(0, "connection") ?? fail request.unexpected(0) },
+        .HandleClientFrame => .Client { terminal: request.required_field(0, "terminalId")?, frame: read_client_frame(mut request)? },
+        .ReleaseClient => .Release { terminal: request.required_field(0, "terminalId")?, client: request.required_field(0, "clientId")? },
+        .CloseTerminal => .Close { terminal: request.required_field(0, "terminalId")? },
+        .CloseTerminalForSession => .CloseSession { session: request.required_field(0, "sessionId")? },
+        .CloseTerminalsForSessionPrefix => .CloseSessions { prefix: request.required_field(0, "prefix")? },
+        .ReadScreen => .ReadScreen {
+            terminal: request.required_field(0, "terminalId")?,
+            as_text: request.text_field(0, "format") == .Some("text"),
+        },
+        .RegisterExternalTerminal => .Register {
+            terminal: request.required_field(0, "terminalId")?,
+            session: request.required_field(0, "sessionId")?,
+            fixes_newlines: request.flag_field(0, "normalizeNewlines"),
+            can_stop: request.flag_field(0, "stoppable"),
+        },
+        .ExternalTerminalOutput => .ExternalOutput { terminal: request.required_field(0, "terminalId")?, text: request.required_field(0, "data")? },
+        .ExternalTerminalExit => .ExternalExit { terminal: request.required_field(0, "terminalId")?, code: request.integer_field(0, "exitCode") },
+        .RemoveExternalTerminal => .RemoveExternal { terminal: request.required_field(0, "terminalId")? },
+        .SaveTerminals => .Save,
+    }
+}
+
+priv fn read_creation(mut request: Request) -> server.terminals.Command fails { server.thrown.Thrown } {
+    let wanted = request.unfold(0, "request")?
+    let args: Option<Vec<str>> = if request.field(wanted, "args") is .Some(_) { .Some(request.texts_field(wanted, "args")) } else { .None }
+    .Create {
+        session: request.required_field(wanted, "sessionId")?,
+        launch: server.terminals.Launch { folder: request.required_field(wanted, "cwd")?, shell: request.text_field(wanted, "shell"), args },
+        size: read_size(request, wanted),
+        attach_only: request.flag_field(wanted, "attachOnly"),
+        overrides: request.environment_field(0, "envOverrides"),
+    }
+}
+
+priv fn read_client_frame(mut request: Request) -> server.terminals.ClientFrame fails { server.thrown.Thrown } {
+    let frame = request.unfold(0, "frame")?
+    server.terminals.ClientFrame {
+        client: request.required_field(frame, "clientId")?,
+        seq: request.number_field(frame, "clientSeq") ?? 0,
+        action: read_client_action(request, frame)?,
+    }
+}
+
+priv fn read_client_action(request: Request, frame: u64) -> server.terminals.ClientAction fails { server.thrown.Thrown } {
+    match request.required_field(frame, "type")? {
+        "input" => .Input {
+            text: request.required_field(frame, "data")?,
+            claims: request.field(frame, "claim") is .None || request.flag_field(frame, "claim"),
+        },
+        "resize" => .Resize { size: read_size(request, frame) },
+        "focus" => .Focus,
+        "hide" => .Hide,
+        "clear" => .Clear,
+        "close" => .Close,
+        _ => fail request.unexpected(0),
+    }
+}
+
+priv fn read_size(request: Request, at: u64) -> server.terminals.Size {
+    server.terminals.Size { cols: request.number_field(at, "cols") ?? 0, rows: request.number_field(at, "rows") ?? 0 }
+}

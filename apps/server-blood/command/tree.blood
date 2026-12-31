@@ -1,0 +1,172 @@
+namespace server.command
+
+pub const NAME: str = "codevisor"
+
+fn port_flag() -> Flag {
+    Flag { name: "port", kind: .Whole, about: "Server port (defaults to CODEVISOR_PORT, the systemd unit, the port the server last used, or 49361)" }
+}
+
+pub fn tree() -> Command {
+    Command {
+        name: NAME.clone(),
+        about: "Control the Codevisor server on this machine",
+        children: [
+            serve_command(),
+            with_port("setup", "Onboard this machine: start the server and sign it into Codevisor Cloud"),
+            auth_command(),
+            machines_command(),
+            desktop_command(),
+            flags_command(),
+            with_port("start", "Start the Codevisor server (systemd unit or background process)"),
+            with_port("stop", "Stop the Codevisor server"),
+            with_port("restart", "Restart the Codevisor server"),
+            Command {
+                name: "status",
+                about: "Show server status, machine manifest, and harness readiness",
+                flags: [port_flag(), Flag { name: "json", kind: .Switch, about: "Print machine-readable JSON" }],
+            },
+            Command {
+                name: "token",
+                about: "Print this machine's API connection token for scripts (stable until rotated)",
+                flags: [port_flag(), Flag { name: "rotate", kind: .Switch, about: "Replace the token; scripts using the old one must be updated" }],
+            },
+            Command {
+                name: "mcp",
+                about: "Serve this machine's Codevisor tools (agents, bots, browser, plugins, skills) to an MCP client over stdio",
+                flags: [port_flag(), Flag { name: "project", about: "A project name or id: its plugins and skills join the tools, and agents.start defaults to it" }],
+            },
+            Command {
+                name: "update",
+                about: "Update the Codevisor server to the latest release",
+                flags: [port_flag(), Flag { name: "alpha", kind: .Switch, about: "Include Alpha releases when checking for updates" }],
+            },
+            Command {
+                name: "logs",
+                about: "Show server logs (journalctl or the log file)",
+                flags: [Flag { name: "follow", short: "f", kind: .Switch, about: "Keep streaming new log lines" }],
+            },
+        ],
+    }
+}
+
+priv fn with_port(name: str, about: str) -> Command { Command { name: name.clone(), about: about.clone(), flags: [port_flag()] } }
+
+priv fn serve_command() -> Command {
+    Command {
+        name: "serve",
+        about: "Run the Codevisor server in the foreground",
+        flags: [
+            Flag { name: "host", about: "Bind address (default 127.0.0.1)" },
+            Flag { name: "port", about: "Pin the listening port exactly (default: last port used, else 49361, else the next free port up to 49399)" },
+            Flag { name: "preferred-port", about: "First port to try when --port is not given (default 49361)" },
+            Flag { name: "serverId", about: "Stable server identifier (default local)" },
+            Flag { name: "auth", about: "Use none or token. Windows and non-loopback hosts default to token." },
+            Flag { name: "kind", about: "Server kind: local or remote" },
+            Flag { name: "direct-path", about: "Direct LAN path: enabled or disabled (default enabled)" },
+            Flag { name: "name", about: "Display name shown in clients" },
+            Flag { name: "db", about: "SQLite database path (default ~/.codevisor/data)" },
+            Flag { name: "upgrade-status", about: "Data-upgrade progress sidecar path" },
+            Flag { name: "boot-id", about: "Unique identity for this server startup" },
+            Flag { name: "app-owned", about: "Whether a desktop app owns this server (0 or 1)" },
+            Flag { name: "owner-pid", about: "Owning desktop app process identifier" },
+            Flag { name: "version", about: "Advertised server version" },
+        ],
+    }
+}
+
+priv fn auth_command() -> Command {
+    let login = [
+        Flag { name: "server", about: "Cloud instance base URL (self-hosted or dev; defaults to Codevisor Cloud)" },
+        Flag { name: "name", about: "Display name for this machine (defaults to the hostname)" },
+        Flag { name: "invite", about: "Join with a one-time invite from another machine (`codevisor machines invite`) instead of approving a code; pass - to read it from stdin" },
+        port_flag(),
+    ]
+    Command {
+        name: "auth",
+        about: "Connect this machine to a Codevisor Cloud account",
+        children: [
+            Command { name: "login", about: "Connect this machine to your Codevisor Cloud account (device code)", flags: login.to_vec() },
+            with_port("status", "Show this machine's cloud account connection"),
+            with_port("logout", "Disconnect this machine and remove it from its cloud account"),
+        ],
+    }
+}
+
+priv fn machines_command() -> Command {
+    let adding = [
+        Flag { name: "name", about: "Display name for the new machine (defaults to its hostname)" },
+        Flag { name: "ssh-port", kind: .Whole, about: "SSH port, when not 22 or set in ~/.ssh/config" },
+        Flag { name: "desktop", kind: .Switch, about: "Also set up a desktop on the new machine (Linux), to watch and control from Codevisor" },
+        port_flag(),
+    ]
+    Command {
+        name: "machines",
+        about: "Add, list, and remove the machines on your Codevisor account",
+        children: [
+            with_port("list", "List every machine on your account"),
+            with_port("invite", "Print a one-time code that adds a new machine to your account (codevisor auth login --invite)"),
+            Command {
+                name: "add",
+                about: "Install Codevisor on a host over SSH and add it to your account",
+                flags: adding.to_vec(),
+                argument: .Some(Argument { name: "destination", about: "SSH destination: user@host, host, or a Host alias" }),
+            },
+            Command {
+                name: "remove",
+                about: "Remove another machine from your account",
+                flags: [port_flag()],
+                argument: .Some(Argument { name: "machine", about: "The machine's name or id (see codevisor machines list)" }),
+            },
+        ],
+    }
+}
+
+priv fn desktop_command() -> Command {
+    Command {
+        name: "desktop",
+        about: "Set up, check, or remove this Linux machine's desktop",
+        children: [
+            Command {
+                name: "setup",
+                about: "Set up a desktop on this Linux machine that runs as the server's account and can be viewed from Codevisor, or share its real screen with --screen",
+                flags: [
+                    port_flag(),
+                    yes_flag("Answer yes to setup's questions: replacing an older root desktop, or a desktop config Codevisor didn't write"),
+                    screen_flag("Share this machine's real screen instead: the session the server's account is logged in to at the monitor"),
+                ],
+            },
+            with_port("status", "Show whether this machine's desktop is set up and running, and whether its real screen is shared"),
+            Command {
+                name: "remove",
+                about: "Stop this machine's desktop, closing everything open in it, or stop sharing its real screen with --screen",
+                flags: [
+                    port_flag(),
+                    yes_flag("Don't ask before removing the desktop, or before unsharing one Codevisor didn't set up"),
+                    screen_flag("Stop sharing this machine's real screen instead; nothing on it closes"),
+                ],
+            },
+            Command {
+                name: "run",
+                about: "Run the desktop in the foreground; its boot service uses this",
+                flags: [Flag { name: "data-dir", about: "The server's data folder (default ~/.codevisor/data)" }],
+            },
+        ],
+    }
+}
+
+priv fn yes_flag(about: str) -> Flag { Flag { name: "yes", short: "y", kind: .Switch, about: about.clone() } }
+
+priv fn screen_flag(about: str) -> Flag { Flag { name: "screen", kind: .Switch, about: about.clone() } }
+
+priv fn flags_command() -> Command {
+    let flag = Argument { name: "flag", about: "The flag's id (see codevisor flags list)" }
+    Command {
+        name: "flags",
+        about: "Turn experimental features on or off; the Codevisor apps sync them to your other machines",
+        children: [
+            with_port("list", "List experimental features and whether each is on"),
+            Command { name: "enable", about: "Turn an experimental feature on", flags: [port_flag()], argument: .Some(flag.clone()) },
+            Command { name: "disable", about: "Turn an experimental feature off", flags: [port_flag()], argument: .Some(flag.clone()) },
+        ],
+    }
+}

@@ -1,0 +1,239 @@
+namespace server.chats
+
+priv const DETAIL_ITEMS: i64 = 8
+
+pub fn answer(mut db: server.db.Database, call: server.db.Call) -> server.db.Answer needs { server.db.Host } fails { server.db.Failure } {
+    match answer_transcript(mut db, call)? {
+        .NotMine => {},
+        known => return known,
+    }
+    match answer_attention(mut db, call)? {
+        .NotMine => {},
+        known => return known,
+    }
+    match answer_prompts(mut db, call)? {
+        .NotMine => {},
+        known => return known,
+    }
+    answer_copies(mut db, call)?
+}
+
+priv fn answer_transcript(mut db: server.db.Database, call: server.db.Call) -> server.db.Answer needs { server.db.Host } fails { server.db.Failure } {
+    let session = call.id(0)
+    match call.method.clone() {
+        "getSessionDetail" => server.db.found(session_detail(mut db, session)?),
+        "getTranscriptPage" => server.db.found(read_page(mut db, session, page_request(call))?),
+        "getTranscriptItemDetails" => server.db.found_maybe(read_details(mut db, session, call.text(1), call.maybe_text(2))?),
+        "getTranscriptBodyPage" => server.db.found_maybe(read_body_page(mut db, session, call.text(1), call.text(2), call.text(3), call.whole(4))?),
+        "appendConversationItem" => {
+            append_message(mut db, new_message(session, call))?
+            .Nothing
+        },
+        "hasConversationMessage" => server.db.found_flag(has_message(mut db, session, call.text(1))?),
+        "hasTerminalAssistantAfterMessage" => server.db.found_flag(has_answer_after(mut db, session, call.text(1))?),
+        "closeStaleAssistantChatItems" => server.db.found_whole(close_stale_answers(mut db, session, call.text(1))?),
+        "listQuietStreamingSessions" => server.db.found(server.values.texts(quiet_streaming_sessions(mut db, call.text(0))?)),
+        "reconcileQuietStreamingSession" => server.db.found(reconcile_quiet(mut db, session, call.text(1))?),
+        "getSessionActionResult" => server.db.found_maybe(saved_action(mut db, session, call.text(1))?),
+        "saveSessionActionResult" => {
+            save_action(mut db, session, call.text(1), call.text(2), call.value(3))?
+            .Nothing
+        },
+        "appendEvent" => server.db.found(append_event(mut db, call.text(0), call.text(1), call.value(2))?),
+        "latestEventCursor" => server.db.found_whole(latest_cursor(mut db)?),
+        "listOpenAssistantTexts" => server.db.found_all(open_texts(mut db, session)?),
+        "readAssistantText" => server.db.found_text(read_text(mut db, call.text(0), call.text(1))?),
+        "markTextCapturesPending" => {
+            mark_captures(mut db, call.value(0))?
+            .Nothing
+        },
+        "listPendingTextCaptures" => server.db.found_all(pending_captures(mut db)?),
+        "clearTextCaptures" => {
+            clear_captures(mut db, call.value(0))?
+            .Nothing
+        },
+        "readRunnerEventReceipts" => server.db.found(runner_receipts(mut db, call.text(0))?),
+        "recordRunnerEventReceipt" => {
+            record_receipt(mut db, call.text(0), call.text(1), call.whole(2))?
+            .Nothing
+        },
+        "getSessionSkills" => server.db.found_maybe(session_skills(mut db, session)?),
+        _ => .NotMine,
+    }
+}
+
+priv fn answer_attention(mut db: server.db.Database, call: server.db.Call) -> server.db.Answer needs { server.db.Host } fails { server.db.Failure } {
+    let session = call.id(0)
+    match call.method.clone() {
+        "markSessionRead" => server.db.found(mark_read(mut db, session, call.whole(1))?),
+        "markSessionUnread" => server.db.found(mark_unread(mut db, session)?),
+        "clearSessionPlanApproval" => server.db.found(clear_plan_approval(mut db, session)?),
+        "settleSessionAttention" => server.db.found(settle_now(mut db, session)?),
+        "listPendingAttentionSettles" => server.db.found_all(pending_settles(mut db)?),
+        "getAttentionSettleDeadline" => server.db.found_maybe_text(settle_deadline(mut db, session)?),
+        "getFinishedTurn" => server.db.found_maybe(finished_turn(mut db, session)?),
+        "listFinishedTurns" => server.db.found_all(finished_turns(mut db)?),
+        "markTurnAnnounced" => {
+            mark_turn_announced(mut db, session, call.whole(1))?
+            .Nothing
+        },
+        "hasLiveTurn" => server.db.found_flag(has_live_turn(mut db, session)?),
+        "listLiveTurnSessions" => server.db.found(server.values.texts(live_turn_sessions(mut db)?)),
+        "forgetEarlierServerTurns" => {
+            forget_earlier_server_turns(mut db)?
+            .Nothing
+        },
+        "forgetSessionTurn" => {
+            forget_session_turn(mut db, session)?
+            .Nothing
+        },
+        "listSessionAnnouncements" => server.db.found_all(session_announcements(mut db, session)?),
+        "listAnnouncingSessions" => server.db.found(server.values.texts(announcing_sessions(mut db)?)),
+        "forgetSessionAnnouncement" => {
+            forget_announcement(mut db, call.whole(0))?
+            .Nothing
+        },
+        "noteSessionWake" => {
+            note_wake(mut db, session, call.text(1))?
+            .Nothing
+        },
+        "sessionWokenBy" => server.db.found(server.values.texts(woken_by(mut db, session)?)),
+        "forgetSessionWakes" => {
+            forget_wakes(mut db, session)?
+            .Nothing
+        },
+        "markAgentSessionFresh" => {
+            mark_agent_fresh(mut db, session, call.text(1))?
+            .Nothing
+        },
+        "isAgentSessionFresh" => server.db.found_flag(is_agent_fresh(mut db, session)?),
+        _ => .NotMine,
+    }
+}
+
+priv fn answer_prompts(mut db: server.db.Database, call: server.db.Call) -> server.db.Answer needs { server.db.Host } fails { server.db.Failure } {
+    let session = call.id(0)
+    match call.method.clone() {
+        "createPromptQueueItem" => server.db.found(queue_prompt(mut db, new_prompt(session, call))?),
+        "listPromptQueue" => server.db.found_all(prompts_of(mut db, session, "pending")?),
+        "listProcessingPromptQueue" => server.db.found_all(prompts_of(mut db, session, "processing")?),
+        "listVisiblePromptQueue" => {
+            server.workspaces.require_session(mut db, session)?
+            server.db.found_all(visible_prompts(mut db, session)?)
+        },
+        "updatePromptQueueItem" => server.db.found(update_prompt(mut db, session, call.text(1), call.text(2), call.maybe_value(3))?),
+        "reorderPromptQueue" => server.db.found_all(reorder_prompts(mut db, session, call.value(1).texts())?),
+        "deletePromptQueueItem" => {
+            delete_prompt(mut db, session, call.text(1))?
+            .Nothing
+        },
+        "claimPromptQueueItem" => server.db.found_maybe(claim_prompt(mut db, session, call.maybe_text(1))?),
+        "completePromptQueueItem" => {
+            complete_prompt(mut db, session, call.text(1))?
+            .Nothing
+        },
+        "releasePromptQueueItem" => {
+            release_prompt(mut db, session, call.text(1))?
+            .Nothing
+        },
+        "markPromptQueueItemSteered" => {
+            mark_steered(mut db, session, call.text(1))?
+            .Nothing
+        },
+        "takeSteeredPromptQueueItem" => server.db.found_maybe(take_steered(mut db, session, call.text(1))?),
+        "releaseSteeredPromptQueueItems" => {
+            release_steered(mut db, session, call.maybe_text(1))?
+            .Nothing
+        },
+        "recordPromptAppContexts" => {
+            record_prompt_contexts(mut db, session, call.text(1), call.value(2))?
+            .Nothing
+        },
+        "completeEndedPrompt" => server.db.found_flag(complete_ended_prompt(mut db, session, call.text(1))?),
+        "finishPromptQueueItem" => server.db.found_flag(finish_prompt(mut db, session, call.text(1), call.value(2).is_on("delivered"))?),
+        "saveAutoResume" => server.db.found(save_auto_resume(mut db, call.value(0))?),
+        "getAutoResume" => server.db.found_maybe(auto_resume(mut db, session)?),
+        "listWaitingAutoResumes" => server.db.found_all(waiting_auto_resumes(mut db)?),
+        "deleteAutoResume" => server.db.found_flag(delete_auto_resume(mut db, session)?),
+        _ => .NotMine,
+    }
+}
+
+priv fn answer_copies(mut db: server.db.Database, call: server.db.Call) -> server.db.Answer needs { server.db.Host } fails { server.db.Failure } {
+    let session = call.id(0)
+    match call.method.clone() {
+        "createSessionSubscription" => server.db.found(subscribe(mut db, call.value(0))?),
+        "listSessionSubscriptions" => server.db.found_all(subscriptions_of(mut db, session)?),
+        "listSubscriptionsTargeting" => server.db.found_all(subscriptions_to(mut db, session)?),
+        "deleteSessionSubscription" => server.db.found_flag(unsubscribe(mut db, call.text(0))?),
+        "moveCreatedAgents" => server.db.found(server.values.texts(move_created_agents(mut db, call.value(0))?)),
+        "copySessionTranscript" => {
+            copy_transcript(mut db, session, call.id(1), call.value(2))?
+            .Nothing
+        },
+        "listChatItemIds" => server.db.found(server.values.texts(chat_items(mut db, session)?)),
+        "listChatFileIds" => server.db.found(server.values.texts(chat_files(mut db, session)?)),
+        "exportChatItem" => server.db.found(export_item(mut db, call.text(0))?),
+        "importChatItem" => {
+            import_item(mut db, session, call.value(1))?
+            .Nothing
+        },
+        "finishChatImport" => {
+            finish_import(mut db, session, call.value(1).texts(), call.maybe_value(2))?
+            .Nothing
+        },
+        "beginSessionErasure" => {
+            begin_erasure(mut db, session)?
+            .Nothing
+        },
+        "listSessionErasures" => server.db.found(server.values.texts(pending_erasures(mut db)?)),
+        "eraseSessionContentBatch" => server.db.found_flag(erase_batch(mut db, session)?),
+        _ => .NotMine,
+    }
+}
+
+priv fn prompts_of(mut db: server.db.Database, session: str, state: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    server.workspaces.require_session(mut db, session)?
+    queued_prompts(mut db, session, state)?
+}
+
+priv fn page_request(call: server.db.Call) -> PageRequest { PageRequest { before: call.maybe_value(1), limit: call.whole(2), is_forward: call.flag(3) } }
+
+priv fn new_message(session: str, call: server.db.Call) -> NewMessage {
+    NewMessage {
+        session: session.clone(),
+        role: call.text(1),
+        message: call.maybe_text(2),
+        text: call.text(3),
+        is_generating: call.flag(4),
+        attachments: call.maybe_value(5),
+    }
+}
+
+priv fn new_prompt(session: str, call: server.db.Call) -> NewPrompt {
+    let source = call.value(6)
+    let sender = source.record("sentByAgent")
+    NewPrompt {
+        session: session.clone(),
+        text: call.text(1),
+        attachments: call.maybe_value(2),
+        id: call.maybe_text(3),
+        client: call.maybe_text(4),
+        origin: call.maybe_text(5),
+        attribution: attribution_in(source.get("attribution")),
+        sender: if sender.owned("agentId") is .Some(agent) { .Some(AgentRef { agent, machine: sender.said("machineId") }) } else { .None },
+    }
+}
+
+pub fn session_detail(mut db: server.db.Database, session: str) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let page = read_page(mut db, session, PageRequest { limit: DETAIL_ITEMS })?
+    let conversation: Vec<server.values.Value> = []
+    for item in page.items_of("items") {
+        let shown = server.values.object()
+        for field in ["id", "role", "messageId", "text", "createdAt", "isGenerating", "attachments"] { shown = shown.with_copy(field, item) }
+        conversation.push(shown)
+    }
+    page.with("session", server.workspaces.session_summary(mut db, session)?)
+        .with("conversation", server.values.list(conversation))
+        .with("promptQueue", server.values.list(queued_prompts(mut db, session)?))
+}

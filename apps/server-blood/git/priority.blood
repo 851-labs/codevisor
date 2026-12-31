@@ -1,0 +1,36 @@
+namespace server.git
+
+@derive(Copy, Eq, Show) pub enum Priority { Normal, Utility, Background }
+
+priv const TASKPOLICY: str = "/usr/sbin/taskpolicy"
+
+pub fn prioritized(program: str, args: Vec<str>, priority: Priority) -> (str, Vec<str>) needs { server.files.Access, std.sys.ProcSys } {
+    if priority == .Normal || wants_normal_priority() { return (program.clone(), args.clone()) }
+    let prefix = if std.os.target() == .MacOs { policy_prefix(priority) } else { nice_prefix(priority) }
+    if prefix.len() == 0 { return (program.clone(), args.clone()) }
+
+    let words: Vec<str> = [word.clone() for word in prefix[1..]]
+    words.push(program.clone())
+    for argument in args { words.push(argument.clone()) }
+    (prefix[0].clone(), words)
+}
+
+priv fn wants_normal_priority() -> bool needs { std.sys.ProcSys } {
+    (server.environment.Environment.inherited().get("CODEVISOR_COMMAND_PRIORITY") ?? "") == "normal"
+}
+
+priv fn policy_prefix(priority: Priority) -> Vec<str> needs { server.files.Access } {
+    if !server.files.can_run(TASKPOLICY) { return [] }
+    if priority == .Utility { [TASKPOLICY.clone(), "-c", "utility"] } else { [TASKPOLICY.clone(), "-b"] }
+}
+
+priv fn nice_prefix(priority: Priority) -> Vec<str> needs { server.files.Access } {
+    let .Some(nice) = first_runnable(["/usr/bin/nice", "/bin/nice"]) else { return [] }
+    if priority == .Utility { return [nice, "-n", "10"] }
+    if first_runnable(["/usr/bin/ionice", "/bin/ionice"]) is .Some(ionice) { return [ionice.clone(), "-c3", nice, "-n", "19"] }
+    [nice, "-n", "19"]
+}
+
+priv fn first_runnable(paths: Vec<str>) -> Option<str> needs { server.files.Access } {
+    paths.find { path => server.files.can_run(path) }
+}

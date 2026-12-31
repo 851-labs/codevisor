@@ -1,0 +1,20 @@
+namespace server.signins
+
+pub fn launch_environments(app: server.app.App, harness: str, env: server.environment.Environment) -> Vec<server.environment.Environment> needs { server.app.AppHost } {
+    if !app.settings.has_sign_ins { return [env.clone()] }
+    let found: Option<Vec<server.values.Value>> = try accounts_of(app, harness)
+    let places: Vec<server.environment.Environment> = []
+    for account in found ?? [] {
+        let link: Option<server.link.Account> = try account_link(app, account.said("id"))
+        if link is .Some(known) { places.push(environment_with(env, known)) }
+    }
+    if places.len() == 0 { [env.clone()] } else { places }
+}
+
+priv fn environment_with(env: server.environment.Environment, account: server.link.Account) -> server.environment.Environment {
+    let whole = env.clone()
+    for name in account.unset { whole.remove(name) }
+    let added = account.env ?? server.values.object()
+    for name in added.names() { whole.set(name, added.said(name)) }
+    whole
+}

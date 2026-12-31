@@ -1,0 +1,99 @@
+namespace server.gateway
+
+priv const DEFAULT_MS: u64 = 120000
+priv const SHORTEST_MS: f64 = 1000.0
+priv const MOST_WAIT_MS: f64 = 600000.0
+priv const KEEPALIVE_NS: u64 = 15000000000
+priv const NS_IN_A_MS: u64 = 1000000
+priv const NO_OUTCOME: str = "QuickJS execution was cancelled"
+
+fn executed(app: server.app.App, door: Door, args: server.values.Value, call: str, keep: () -> bool) -> server.values.Value needs { server.app.AppHost } {
+    let timeout_ms = if args.number_of("timeout_ms") is .Some(asked) { asked.to_u64() } else { DEFAULT_MS }
+    let job = app.jobs.begin(app.settings.data, server.jobs.NewJob { chat: door.chat.clone(), description: args.said("description"), timeout_ms })
+    app.gateways.note_call(call, job)
+    let run = Run.new(app, door, job, run_arguments(args))
+    run.recorder.start(app)
+    let done = std.sync.Channel.unbounded<Outcome>()
+    carry_out(run, args.said("code"), done.sink())
+    let result = run.awaited(done, timeout_ms, keep)
+    app.gateways.forget_call(call)
+    std.sync.Channel.release(move done)
+    Run.release(move run)
+    result
+}
+
+fn execute_fault(args: server.values.Value) -> Option<str> {
+    for name in ["description", "code"] {
+        if args.part(name) is .Some(given) && given.as_text() is .None { return .Some("$name must be a string") }
+        if args.said(name) == "" { return .Some("$name is required and can't be empty") }
+    }
+    let given = args.part("timeout_ms") ?? return .None
+    let ms = given.as_number() ?? return .Some("timeout_ms must be a number")
+    if ms != ms.trunc() || ms < SHORTEST_MS || ms > MOST_WAIT_MS { return .Some("timeout_ms must be a whole number from ${SHORTEST_MS.to_u64()} to ${MOST_WAIT_MS.to_u64()}") }
+    .None
+}
+
+priv fn run_arguments(args: server.values.Value) -> server.values.Value { server.values.object().with_copy("code", args).with_copy("description", args).with_copy("timeout_ms", args) }
+
+priv fn Run.awaited(run: Run, done: std.sync.Channel<Outcome>, timeout_ms: u64, keep: () -> bool) -> server.values.Value needs { server.app.AppHost } {
+    let until = std.sys.Clock.now() + timeout_ms * NS_IN_A_MS
+    let is_waiting_on = false
+    loop {
+        let left = until.saturating_sub(std.sys.Clock.now())
+        if left == 0 && !is_waiting_on {
+            if run.app.jobs.let_go(run.job) is .Detached { job } { return run.detached(job) }
+            is_waiting_on = true
+        }
+        match done.recv_timeout(if is_waiting_on { KEEPALIVE_NS } else { std.num.min(left, KEEPALIVE_NS) }) {
+            .Ok(outcome) => return run.finished(outcome),
+            .Err(.Timeout) => { let _ = keep() },
+            .Err(.Closed) => return run.finished(Outcome { error: .Some(NO_OUTCOME.clone()) }),
+        }
+    }
+}
+
+priv fn Run.detached(run: Run, job: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    let id = job.said("jobId")
+    run.recorder.status(run.app, "Still running in the background as job $id")
+    run.recorder.finish(run.app, .None)
+    let next = "This call is still running in the background as job $id; nothing was cancelled. ${when_finished(id, run.door.client is .Some(_))} Live output is appended to outputPath."
+    let shown = server.values.object()
+        .with_text("status", "running")
+        .with_text("jobId", id)
+        .with_copy("elapsedMs", job)
+        .with_copy("running", job)
+        .with_copy("progress", job)
+        .with_copy("logs", job)
+        .with_copy("outputPath", job)
+        .with_text("next", next)
+    told([text_block(shown.to_json())])
+}
+
+priv fn Run.finished(run: Run, outcome: Outcome) -> server.values.Value needs { server.app.AppHost } {
+    run.recorder.finish(run.app, outcome.error)
+    if outcome.error is .Some(error) { return refused_with(if run.has_used_browser() { "$error${server.browser.open_tabs_note(run)}" } else { error }) }
+    let shown = server.values.object().with_some("result", outcome.value.clone()).with("logs", server.values.texts(outcome.logs))
+    let blocks = [text_block(shown.to_json())].to_vec()
+    for output in outcome.outputs { blocks.push(output_block(output)) }
+    blocks.append_cloned(run.collector.content())
+    told(blocks)
+}
+
+pub fn text_block(text: str) -> server.values.Value { server.values.object().with_text("type", "text").with_text("text", text) }
+
+pub fn told(blocks: Vec<server.values.Value>) -> server.values.Value { server.values.object().with("content", server.values.list(blocks.clone())) }
+
+pub fn refused_with(message: str) -> server.values.Value { told([text_block(message)]).with_flag("isError", true) }
+
+priv fn output_block(output: server.values.Value) -> server.values.Value {
+    if output.is_text("type", "content") && output.object_of("content") is .Some(content) { return content.to_owned() }
+    text_block(output.to_json())
+}
+
+priv fn when_finished(id: str, is_external: bool) -> str {
+    let wait = "jobs.wait({ jobId: \"$id\" })"
+    let get = "jobs.get({ jobId: \"$id\" })"
+    let cancel = "jobs.cancel({ jobId: \"$id\" })"
+    if is_external { return "Run execute with $wait to wait for its result (it waits within that call's budget; call it again to keep waiting) or $get to check it; $cancel stops it." }
+    "When it finishes, Codevisor sends you a hidden <codevisor-event type=\"execution.job_finished\"> message with its result, so you can end your turn instead of waiting. To check sooner, run execute with $wait (it waits within that call's budget) or $get; $cancel stops it."
+}

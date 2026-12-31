@@ -1,0 +1,32 @@
+namespace server.checkouts
+
+@derive(Copy) pub struct LineCounts { pub added: u64, pub removed: u64 }
+
+priv const MOST_COUNTED_BYTES: u64 = 4000000
+priv const SNIFFED_BYTES: u64 = 8192
+
+pub fn lines_in(path: str) -> u64 needs { std.sys.Fs } {
+    let .Ok(info) = try server.files.target_info(path) else { return 0 }
+    if info.kind != .File || info.len == 0 || info.len > MOST_COUNTED_BYTES { return 0 }
+    let .Ok(content) = try server.files.bytes_of(path) else { return 0 }
+    let bytes = content.view_of()
+    if bytes.len == 0 || is_binary(bytes, SNIFFED_BYTES) { return 0 }
+
+    let lines: u64 = 0
+    for byte in bytes { if byte == '\n' { lines += 1 } }
+    if bytes[bytes.len - 1] == '\n' { lines } else { lines + 1 }
+}
+
+pub fn is_binary(bytes: [u8], sniffed: u64) -> bool {
+    let end = if bytes.len < sniffed { bytes.len } else { sniffed }
+    std.bytes.find_byte(bytes, 0, end, 0) < end
+}
+
+pub fn counts_in(record: str) -> Option<(LineCounts, str)> {
+    let fields = std.text.splitn(record, "\t", COUNT_FIELDS)
+    if fields.len() < 2 { return .None }
+    let counts = LineCounts { added: server.text.leading_number(fields[0]) ?? 0, removed: server.text.leading_number(fields[1]) ?? 0 }
+    .Some((counts, if fields.len() == COUNT_FIELDS { fields[2].clone() } else { "" }))
+}
+
+priv const COUNT_FIELDS: u64 = 3

@@ -1,0 +1,71 @@
+namespace server.delivery
+
+struct TrackedCall {
+    id: str,
+    is_host: bool = false,
+    is_running: bool = false,
+    parent: Option<str> = .None,
+    meta: Option<server.values.Value> = .None,
+    execution: Option<server.values.Value> = .None,
+    skill: Option<server.values.Value> = .None,
+    digest: Option<str> = .None,
+}
+
+priv const EXECUTE_TITLES: [str; 4] = ["mcp__codevisor__execute", "codevisor.execute", "codevisor_execute", "codevisor__execute"]
+priv const HOST_TITLE: str = "execute"
+priv const EXECUTION: str = "codevisorExecution"
+priv const SKILL: str = "codevisorSkill"
+
+fn is_execute_title(title: str) -> bool {
+    let plain = std.text.ascii_lower_str(std.text.trim(title))
+    for known in EXECUTE_TITLES { if known == plain { return true } }
+    false
+}
+
+fn is_host_title(title: str) -> bool { std.text.ascii_lower_str(std.text.trim(title)) == HOST_TITLE }
+
+fn TrackedCall.note_title(mut call: TrackedCall, payload: server.values.Value) {
+    if payload.owned("parentToolCallId") is .Some(parent) { call.parent = .Some(parent) }
+    let .Some(meta) = payload.object_of("_meta") else { return }
+    let plain = meta.to_owned()
+    plain.remove(EXECUTION)
+    if call.is_host { plain.remove(SKILL) }
+    call.meta = .Some(plain)
+}
+
+fn TrackedCall.annotated(call: TrackedCall) -> server.values.Value {
+    let meta = call.meta.clone() ?? server.values.object()
+    meta.with_some(EXECUTION, call.execution.clone()).with_some(SKILL, call.skill.clone())
+}
+
+fn TrackedCall.annotation(call: TrackedCall, source: server.values.Value) -> server.values.Value {
+    let payload = server.values.object()
+        .with_text("sessionUpdate", "tool_call_update")
+        .with_text("toolCallId", call.id)
+        .with_some_text("parentToolCallId", call.parent)
+        .with("_meta", call.annotated())
+    server.values.object().with_text("kind", "session.output").with_copy("subjectId", source).with("payload", payload)
+}
+
+fn arguments_digest(payload: server.values.Value) -> Option<str> {
+    let input = payload.object_of("rawInput")?
+    if input.text_of("code") is .None { return .None }
+    if input.text_of("description") is .None && !has_settled(payload) { return .None }
+    .Some(digest_of_arguments(input))
+}
+
+pub fn digest_of_arguments(input: server.values.Value) -> str { server.attachments.digest_of(std.bytes.of_str(sorted(input).to_json()).view_of()) }
+
+priv fn has_settled(payload: server.values.Value) -> bool {
+    payload.is_text("status", "in_progress") || payload.is_text("status", "completed") || payload.is_text("status", "failed")
+}
+
+priv fn sorted(value: server.values.Value) -> server.values.Value {
+    if value.is_list() { return server.values.list([sorted(item) for item in value.items()]) }
+    if !value.is_object() { return value.clone() }
+    let names = [name.clone() for name in value.names()]
+    names.sort()
+    let shown = server.values.object()
+    for name in names { if value.get(name) is .Some(child) { shown.put(name, sorted(child)) } }
+    shown
+}

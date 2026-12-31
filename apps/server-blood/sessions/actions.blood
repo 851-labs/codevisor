@@ -1,0 +1,84 @@
+namespace server.sessions
+
+fn once(app: server.app.App, chat: str, kind: str, payload: server.values.Value, work: (server.values.Value) -> server.values.Value fails E) -> server.http.Reply needs { server.app.AppHost } fails { server.db.Failure, E } {
+    let action = payload.owned("clientActionId")
+    if action is .Some(id) { if app.with_store({ mut store => server.chats.saved_action(mut store.db, chat, id)? })? is .Some(known) { return server.http.json(202, known) } }
+    let result = work(payload)?
+    if action is .Some(id) { app.with_store({ mut store => server.chats.save_action(mut store.db, chat, id, kind, result)? })? }
+    server.http.json(202, result)
+}
+
+pub fn cancel_turn(app: server.app.App, chat: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    server.restarts.drop_continuation(app, chat)
+    let session = summary_of(app, chat)?
+    let asked_at = server.db.now()
+    let agent = agent_of(app, chat)?.said("sessionId")
+    let outcome = ask_agent(app, "cancel", agent, server.values.object())?
+    if outcome.is_text("runtimeState", "retire") { log_forced_cancel(app, session, agent, asked_at) }
+    server.values.object().with_flag("cancelled", true)
+}
+
+fn set_mode(app: server.app.App, chat: str, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let mode = payload.said("modeId")
+    let _ = ask_agent(app, "setMode", agent_of(app, chat)?.said("sessionId"), server.values.object().with_text("modeId", mode))?
+    server.values.object().with_text("modeId", mode)
+}
+
+fn set_goal(app: server.app.App, chat: str, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let update = server.values.object().with_copy("objective", payload).with_copy("status", payload).with_copy("tokenBudget", payload)
+    ask_agent(app, "setGoal", agent_of(app, chat)?.said("sessionId"), server.values.object().with("update", update))?
+}
+
+fn answer_question(app: server.app.App, chat: str, question: str, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let answer = server.values.object().with_copy("outcome", payload).with_copy("answers", payload)
+    if !server.asking.answer(app, chat, question, answer)? && !answers_parked(app, chat, question, answer)? {
+        let agent = agent_of(app, chat)?.said("sessionId")
+        let answered = try ask_agent(app, "answerQuestion", agent, server.values.object().with_text("questionId", question).with("answer", answer))
+        if answered is .Err(failure) {
+            if failure.message == "No pending question: $question" { fail server.http.refused(409, failure.message) }
+            fail failure
+        }
+    }
+    server.values.object().with_copy("outcome", payload).with_text("questionId", question)
+}
+
+pub fn is_bot_chat(app: server.app.App, chat: str) -> bool needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    server.projects.is_of_bot(app, server.projects.project_or_fail(app, summary_of(app, chat)?.said("projectId"))?)
+}
+
+fn picks_mode(app: server.app.App, chat: str, option: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    if option == "mode" { return true }
+    let runtime = app.with_store({ mut store => server.workspaces.runtime_state(mut store.db, chat)? })?
+    let .Some(known) = option_with(runtime.items_of("configOptions").to_vec(), option) else { return false }
+    known.is_text("category", "mode")
+}
+
+priv fn answers_parked(app: server.app.App, chat: str, id: str, answer: server.values.Value) -> bool needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if has_live_turn(app, chat)? { return false }
+    let .Some(question) = server.prompts.parked_question(app, chat)? else { return false }
+    if question.said("questionId") != id { return false }
+    if server.prompts.leaves_plan_mode(question, answer) { leave_plan_mode(app, chat)? }
+    server.prompts.settle_question(app, chat, question, answer)?
+    server.prompts.queue_first(app, chat, server.prompts.answer_prompt(question, answer))?
+    server.prompts.drain_later(app, chat)
+    true
+}
+
+priv fn leave_plan_mode(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let agent = agent_of(app, chat)?
+    let .Some(mode) = server.prompts.build_mode(agent.record("modes")) else { return }
+    let _ = ask_agent(app, "setMode", agent.said("sessionId"), server.values.object().with_text("modeId", mode))?
+}
+
+priv fn log_forced_cancel(app: server.app.App, session: server.values.Value, agent: str, asked_at: str) needs { server.app.AppHost } {
+    let line = server.values.object()
+        .with_text("event", "agent_cancel_forced")
+        .with_copy_as("sessionId", session, "id")
+        .with_copy("harnessId", session)
+        .with_text("agentSessionId", agent)
+        .with_text("cancelRequestedAt", asked_at)
+        .with_text("forcedAt", server.db.now())
+        .with_text("bootId", app.settings.boot_id)
+        .with_text("version", app.settings.version)
+    std.sys.Stdio.eprintln(line.to_json())
+}

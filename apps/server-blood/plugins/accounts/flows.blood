@@ -1,0 +1,150 @@
+namespace server.plugins.accounts
+
+pub struct Begin { pub account: Option<str>, pub label: Option<str>, pub values: server.values.Value, pub app: Option<str>, pub is_cross_device: bool }
+
+priv const FLOW_BYTES: u64 = 24
+priv const NONCE_BYTES: u64 = 12
+priv const IDENTITY_MS: u64 = 15000
+priv const EXPIRED: str = "This sign-in link expired. Start again."
+
+pub fn begin_sign_in(app: server.app.App, plugin_id: str, begin: Begin) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let entry = plugin_entry(app, plugin_id)?
+    let spec = account_spec(app, entry)?
+    let previous = previous_account(app, entry, begin.account)?
+    let filled = fill_fields(spec.items_of("fields").to_vec(), begin.values, server.shared.allowed(try kept_secrets(app, previous))?)?
+    if spec.object_of("oauth") is .None { fail server.http.bad_request("${entry.said("name")} doesn't sign in with OAuth") }
+    let oauth = spec.record("oauth")
+    let client = client_for(app, entry, oauth, filled)?
+    let flow = Flow { id: random_text(FLOW_BYTES)?, nonce: random_text(NONCE_BYTES)?, app: begin.app.clone(), is_cross_device: begin.is_cross_device }
+    let redirect = redirect_for(app, flow, oauth, client)?
+    let page = understood(try authority_of(oauth, client.shown()).sign_in_page(server.oauth.PageRequest { redirect: redirect.address.clone(), state: redirect.state.clone(), scope: scope_of(oauth) }))?
+    let url = with_parameters(page.url, oauth.record("authorizeParams"))
+    let setup: Option<str> = if previous is .None { github_setup_page(entry.said("catalogId"), oauth, url)? } else { .None }
+    let label: Option<str> = if begin.label is .Some(given) { .Some(std.text.trim(given)) } else { (previous ?? server.values.missing()).owned("label") }
+    let pending = server.values.object()
+        .with_text("flowId", flow.id)
+        .with_text("nonce", flow.nonce)
+        .with_text("serverId", plugin_id)
+        .with_text("plugin", plugin_key(entry))
+        .with_some_text("accountId", begin.account)
+        .with_some_text("label", unless_blank(label))
+        .with("values", filled.values.clone())
+        .with("secrets", filled.secrets.clone())
+        .with("client", client.shown())
+        .with_text("redirectUri", redirect.address)
+        .with_text("codeVerifier", page.verifier)
+        .with_real("expiresAt", expires_at())
+    remember_flow(app, pending, oauth)?
+    server.values.object().with_text("flowId", flow.id).with_text("authorizationUrl", setup ?? url).with_some_text("callbackScheme", redirect.scheme)
+}
+
+pub fn finish_sign_in(app: server.app.App, state: str, code: Option<str>, error: Option<str>) needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let known = take_flow(app, state)? ?? fail server.http.bad_request(EXPIRED)
+    let given = code ?? fail server.http.bad_request("Sign-in was cancelled (${error ?? "no code"})")
+    let flow = known.record("flow")
+    let oauth = known.record("spec")
+    let authority = authority_of(oauth, flow.record("client"))
+    let tokens = understood(try authority.tokens_for_code(app, given, flow.said("codeVerifier"), flow.said("redirectUri")))?
+    let id = flow.owned("accountId") ?? server.db.new_id()
+    let token = tokens.said("access_token")
+    let person = person_behind(oauth, token)?
+    let entry = plugin_entry(app, flow.said("serverId"))?
+    let context = server.values.object().with_text("id", id).with_text("accessToken", token).with("fields", flow.record("values").with_all(flow.record("secrets")))
+    let found = checked_account(app, entry, context)?
+    let label = server.text.either(flow.owned("label"), found.owned("label"))
+    let identity = server.text.either(server.text.either(found.owned("identity"), person.owned("identity")), label) ?? "Account"
+    let credential = server.shared.allowed(try server.vault.store_bundle(app, token_bundle(oauth, flow, authority, tokens, identity)))?
+    let record = server.values.object()
+        .with_text("id", id)
+        .with_copy("plugin", flow)
+        .with_text("identity", identity)
+        .with_some_text("label", label)
+        .with_copy("routeKey", person)
+        .with_copy("routeKeys", found)
+        .with_text("method", "oauth2")
+        .with("values", flow.record("values"))
+        .with("secretsSet", sorted_names(flow.record("secrets")))
+        .with_some("scopes", scopes_in(tokens))
+        .with_text("status", "ok")
+        .with_text("createdAt", server.db.now())
+        .with("credential", credential.shown())
+    store_signed_in(app, record)?
+}
+
+priv fn random_text(count: u64) -> str needs { std.sys.Random } fails { server.http.Refused } {
+    let .Ok(bytes) = try std.sys.Random.bytes(count) else { fail server.http.refused(500, "This machine could not make a random number") }
+    std.enc.base64_str(bytes, .UrlNoPad)
+}
+
+priv fn authority_of(oauth: server.values.Value, client: server.values.Value) -> server.oauth.Authority {
+    let page = oauth.said("authorizeUrl")
+    let parsed: Option<std.url.Url> = try std.url.parse(page)
+    let issuer = if parsed is .Some(url) { url.origin() } else { page }
+    let metadata = server.values.object()
+        .with_text("issuer", issuer)
+        .with_text("authorization_endpoint", page)
+        .with_copy_as("token_endpoint", oauth, "tokenUrl")
+        .with("response_types_supported", server.values.texts(["code"]))
+        .with("grant_types_supported", server.values.texts(["authorization_code", "refresh_token"]))
+        .with("code_challenge_methods_supported", server.values.texts(["S256"]))
+        .with("token_endpoint_auth_methods_supported", server.values.texts(["client_secret_post", "none"]))
+    let sender: server.oauth.Sender = if oauth.is_text("client", "managed") { .Cloud { client: oauth.said("provider") } } else { .Direct }
+    server.oauth.Authority { address: issuer, metadata: .Some(metadata), resource: .None, client: client.clone(), sender }
+}
+
+priv fn token_bundle(oauth: server.values.Value, flow: server.values.Value, authority: server.oauth.Authority, tokens: server.values.Value, identity: str) -> server.values.Value needs { std.sys.Clock } {
+    let bundle = server.oauth.bundle_of("plugin", identity, authority, tokens, server.text.now_ms())
+    let credential = bundle.record("credential").with("secrets", flow.record("secrets"))
+    bundle.with("credential", if oauth.is_text("client", "managed") { credential.with_copy_as("managedClient", oauth, "provider") } else { credential })
+}
+
+priv fn person_behind(oauth: server.values.Value, token: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let .Some(url) = oauth.owned("userinfoUrl") else { return server.values.object() }
+    let headers: Vec<server.https.Header> = [server.https.Header { name: "authorization", value: "Bearer $token" }]
+    let query = oauth.owned("userinfoQuery")
+    if query is .Some(_) { headers.push(server.https.Header { name: "content-type", value: "application/json" }) }
+    let body = if query is .Some(asked) { server.values.object().with_text("query", asked).to_json() } else { "" }
+    let answer = server.http.allowed(try server.https.Request { url, method: if query is .Some(_) { "POST" } else { "GET" }, headers, body, timeout_ms: IDENTITY_MS, is_web: true, stays_put: true }.send())?
+    if !answer.is_ok() { return server.values.object() }
+    let person = server.values.parse_json(answer.body) ?? fail server.http.refused(500, "The provider's account answer can't be read")
+    server.values.object()
+        .with_some_text("identity", text_along(person, oauth.owned("identityField") ?? "email"))
+        .with_some_text("routeKey", text_along(person, oauth.owned("routeKeyField") ?? ""))
+}
+
+priv fn text_along(value: server.values.Value, path: str) -> Option<str> {
+    if path == "" { return .None }
+    let names = std.text.split(path, ".")
+    let place = value.clone()
+    for name in names[..names.len() - 1] { place = place.record(name) }
+    place.owned(names[names.len() - 1])
+}
+
+priv fn scope_of(oauth: server.values.Value) -> Option<str> { .Some(std.text.join(oauth.texts_of("scopes"), oauth.owned("scopeDelimiter") ?? " ")) }
+
+priv fn scopes_in(tokens: server.values.Value) -> Option<server.values.Value> {
+    let scope = tokens.owned("scope")?
+    .Some(server.values.texts(std.text.split(scope, " ")))
+}
+
+priv fn with_parameters(url: str, given: server.values.Value) -> str {
+    let parameters = given.pairs_of_text()
+    if parameters.is_empty() { return url.clone() }
+    let bare = std.text.split(url, "?")[0].clone()
+    let kept = [part.clone() for part in std.text.split("${url[bare.len..]}", "&")]
+    let address = bare
+    for at in 0..kept.len() {
+        let part = if at == 0 { std.text.replace(kept[at], "?", "") } else { kept[at].clone() }
+        let name = std.text.split(part, "=")[0].clone()
+        if part != "" && !parameters.any({ pair => pair.0 == name }) { address = "$address${if address.contains("?") { "&" } else { "?" }}$part" }
+    }
+    for (name, value) in parameters { address = server.oauth.with_query(address, name, value) }
+    address
+}
+
+priv fn understood<T: ?Discard>(move outcome: Result<T, server.oauth.Trouble>) -> T fails { server.http.Refused } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(trouble) => fail server.http.refused(500, trouble.message),
+    }
+}

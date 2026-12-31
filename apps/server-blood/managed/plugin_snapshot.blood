@@ -1,0 +1,100 @@
+namespace server.managed
+
+struct PluginSnapshot { servers: Map<str, server.values.Value>, accounts: Map<str, server.values.Value> }
+
+priv const SERVER_GROUP: str = "mcps"
+priv const ACCOUNT_GROUP: str = "plugin-accounts"
+
+fn no_plugins() -> PluginSnapshot { PluginSnapshot { servers: Map.new<str, server.values.Value>(), accounts: Map.new<str, server.values.Value>() } }
+
+fn snapshot_in(app: server.app.App, environment: server.values.Value) -> PluginSnapshot fails { Trouble } {
+    let documents = environment.items_of("namespaces")
+    if documents.len != 2 { fail trouble(502, "Expected plugin definitions and accounts from Cloud") }
+    let definitions = document_of(environment, SERVER_GROUP)?
+    let linked = document_of(environment, ACCOUNT_GROUP)?
+
+    let rejected = app.managed.plugins.rejected()
+    let snapshot = no_plugins()
+    let plugins: Vec<str> = []
+    let known: Vec<str> = []
+    for entry in definitions.items_of("entries") {
+        let wanted = wanted_server(app, entry) ?? continue
+        if wanted.filled("catalogId") is .Some(id) { if has_accounts(app, id) { plugins.push(id) } }
+        let credential = wanted.record("oauthCredential").said("id")
+        let is_rejected = rejected.contains(credential)
+        if credential != "" { known.push(credential) }
+        snapshot.servers.insert(entry.said("key"), if is_rejected { wanted.with("oauthCredential", server.values.null()) } else { wanted })
+    }
+    for entry in linked.items_of("entries") {
+        let account = wanted_account(entry, plugins) ?? continue
+        let credential = account.record("credential").said("id")
+        known.push(credential.clone())
+        if !rejected.contains(credential) { snapshot.accounts.insert(entry.said("key"), account.clone()) }
+    }
+    app.managed.plugins.keep_rejected(known)
+    snapshot
+}
+
+priv fn document_of(environment: server.values.Value, group: str) -> server.values.Value fails { Trouble } {
+    for document in environment.items_of("namespaces") {
+        if document.is_text("namespace", group) && server.shapes.matches("SyncDocument", document) { return document.clone() }
+    }
+    fail trouble(502, "Invalid Cloud plugin environment")
+}
+
+priv fn has_accounts(app: server.app.App, id: str) -> bool { if app.catalog.entry(id) is .Some(entry) { entry.has("accounts") } else { false } }
+
+priv fn wanted_server(app: server.app.App, entry: server.values.Value) -> Option<server.values.Value> {
+    let name = entry.said("key")
+    if entry.is_on("deleted") || name == "" || std.text.trim(name) != name { return .None }
+    let known = server.syncing.server_value_in(entry.part("value")?)?
+    if !known.is_on("enabled") || !known.is_text("name", name) { return .None }
+    if known.is_text("transport", "stdio") { bundled_server(app, known) } else { remote_server(app, known) }
+}
+
+priv fn bundled_server(app: server.app.App, known: server.values.Value) -> Option<server.values.Value> {
+    let id = known.filled("catalogId")?
+    if !known.is_text("command", server.upstream.PLUGIN_COMMAND) || !known.is_text("authType", "none") { return .None }
+    let listed = app.catalog.entry(id)?
+    if !listed.record("install").is_text("kind", "bundled") || app.catalog.launch(id) is .None { return .None }
+    .Some(server.values.object()
+        .with_copy("name", known)
+        .with_text("catalogId", id)
+        .with_copy("catalogVersion", known)
+        .with_text("transport", "stdio")
+        .with_copy("command", known)
+        .with("args", server.values.texts([id.clone()]))
+        .with_flag("enabled", true)
+        .with_text("authType", "none"))
+}
+
+priv fn remote_server(app: server.app.App, known: server.values.Value) -> Option<server.values.Value> {
+    let address = safe_address(known.owned("url")?)?
+    if known.has("command") { return .None }
+    if app.catalog.entry(known.owned("catalogId") ?? known.said("name")) is .Some(listed) {
+        let install = listed.record("install")
+        if !install.is_text("kind", "remote") || (safe_address(install.said("url")) ?? "") != address { return .None }
+    }
+    if !known.is_text("authType", "oauth") { return .Some(known.clone()) }
+    if known.has("bearerToken") { return .None }
+    let credential = known.part("oauthCredential") ?? server.values.null()
+    if !credential.is_null() && !credential.is_on("cloud") { return .None }
+    .Some(known.clone().with("oauthCredential", credential))
+}
+
+priv fn safe_address(address: str) -> Option<str> {
+    let parsed: Option<std.url.Url> = try std.url.parse(address)
+    let url = parsed?
+    if url.scheme != "https" || url.host == "" || url.userinfo != "" || (url.fragment ?? "") != "" { return .None }
+    .Some(url.href())
+}
+
+priv fn wanted_account(entry: server.values.Value, plugins: Vec<str>) -> Option<server.values.Value> {
+    if entry.is_on("deleted") { return .None }
+    let value = entry.record("value")
+    let account = server.shapes.trimmed("PluginAccount", value)?
+    if !account.is_text("id", entry.said("key")) || !account.is_text("status", "ok") || !plugins.contains(account.said("plugin")) { return .None }
+    let credential = server.syncing.pointer_in(value.record("credential"))?
+    if !credential.is_on("cloud") { return .None }
+    .Some(account.with("credential", credential))
+}

@@ -1,0 +1,157 @@
+namespace server.relay
+
+pub linear enum Carrier { Hub { hub: Hub }, Line { outbox: server.http.Outbox, machine: str } }
+
+pub linear struct Hub { priv state: std.sync.Shared<std.sync.Mutex<HubState>> }
+
+priv linear struct HubState {
+    outbox: Option<server.http.Outbox>,
+    resume: Option<str>,
+    connection: str,
+    pending: Vec<Envelope>,
+    pending_bytes: u64,
+    retained: Vec<Envelope>,
+    retained_bytes: u64,
+}
+
+priv const ENVELOPE_BYTES: u64 = 128
+priv const MOST_PENDING_BYTES: u64 = 262144
+priv const MOST_RETAINED_BYTES: u64 = 262144
+priv const GATHERING_NS: u64 = 5000000
+
+pub fn Hub.new() -> Hub {
+    Hub { state: std.sync.Shared.new_mutex(HubState { outbox: .None, resume: .None, connection: "", pending: [], pending_bytes: 0, retained: [], retained_bytes: 0 }) }
+}
+
+pub fn Hub.share(hub: Hub) -> Hub { Hub { state: hub.state.share() } }
+
+pub fn Hub.release(move hub: Hub) {
+    let Hub { state } = move hub
+    std.sync.Shared.release_mutex_with(move state, { move last =>
+        let HubState { outbox, resume, connection, pending, pending_bytes, retained, retained_bytes } = move last
+        if move outbox is .Some(outbox) { server.http.Outbox.release(move outbox) }
+    })
+}
+
+pub fn Hub.resume_token(hub: Hub) -> Option<str> { hub.state.with_mutex({ mut state => state.resume.clone() }) }
+
+pub fn Hub.is_ready(hub: Hub) -> bool { hub.state.with_mutex({ mut state => state.outbox is .Some(_) || state.resume is .Some(_) }) }
+
+pub fn Hub.welcome(hub: Hub, outbox: server.http.Outbox, frame: server.values.Value) -> Option<u64> needs { std.sys.Clock } {
+    let connection = frame.said("connectionId")
+    let resumed = hub.state.with_mutex({ mut state =>
+        let is_resumed = frame.is_on("resumed") && connection == state.connection
+        let held = state.retained.len()
+        state.resume = frame.owned("resume")
+        state.connection = connection.clone()
+        state.hold(outbox)
+        state.pending = std.mem.replace(mut state.retained, [])
+        state.pending_bytes = std.mem.replace(mut state.retained_bytes, 0)
+        if !is_resumed { state.forget_pending() }
+        if is_resumed { Option<u64>.Some(held) } else { Option<u64>.None }
+    })
+    outbox.wake()
+    resumed
+}
+
+pub fn Hub.lose(hub: Hub) -> bool {
+    hub.state.with_mutex({ mut state =>
+        state.let_go()
+        let pending = std.mem.replace(mut state.pending, [])
+        state.pending_bytes = 0
+        for envelope in pending { state.retain(envelope) }
+        state.resume is .Some(_)
+    })
+}
+
+pub fn Hub.forget(hub: Hub) {
+    hub.state.with_mutex({ mut state =>
+        state.let_go()
+        state.forget_pending()
+        state.forget_resume()
+    })
+}
+
+pub fn Hub.control(hub: Hub, frame: server.values.Value) -> bool {
+    hub.state.with_mutex({ mut state =>
+        if state.outbox is .Some(outbox) {
+            outbox.send_json(frame)
+            true
+        } else { false }
+    })
+}
+
+pub fn Hub.flush(hub: Hub) {
+    hub.state.with_mutex({ mut state =>
+        let pending = std.mem.replace(mut state.pending, [])
+        state.pending_bytes = 0
+        if state.outbox is .Some(outbox) { for batch in batches_of(pending) { outbox.send_binary(message_of(batch).view_of()) } }
+    })
+}
+
+pub fn Hub.waiting_bytes(hub: Hub) -> u64 {
+    hub.state.with_mutex({ mut state =>
+        let sending = if state.outbox is .Some(outbox) { outbox.waiting_bytes() } else { 0 }
+        sending + state.pending_bytes
+    })
+}
+
+fn Hub.carry(hub: Hub, header: server.values.Value, payload: Vec<u8>) needs { std.sys.Clock } {
+    let envelope = Envelope { header: header.clone(), payload: payload.clone() }
+    hub.state.with_mutex({ mut state =>
+        if state.outbox is .None { return if state.resume is .Some(_) { state.retain(envelope) } }
+        let is_first = state.pending.len() == 0
+        state.pending_bytes += envelope.payload.len() + ENVELOPE_BYTES
+        state.pending.push(envelope.clone())
+        let is_full = state.pending_bytes >= MOST_PENDING_BYTES
+        if state.outbox is .Some(outbox) {
+            if is_full { outbox.wake() } else if is_first { outbox.wake_at(std.sys.Clock.now() + GATHERING_NS) }
+        }
+    })
+}
+
+priv fn HubState.hold(mut state: HubState, outbox: server.http.Outbox) {
+    state.let_go()
+    let previous = std.mem.replace(mut state.outbox, .Some(outbox.share()))
+    if move previous is .Some(known) { server.http.Outbox.release(move known) }
+}
+
+priv fn HubState.let_go(mut state: HubState) {
+    let previous = std.mem.replace(mut state.outbox, .None)
+    if move previous is .Some(known) { server.http.Outbox.release(move known) }
+}
+
+priv fn HubState.forget_pending(mut state: HubState) {
+    state.pending = []
+    state.pending_bytes = 0
+}
+
+priv fn HubState.forget_resume(mut state: HubState) {
+    state.resume = .None
+    state.connection = ""
+    state.retained = []
+    state.retained_bytes = 0
+}
+
+priv fn HubState.retain(mut state: HubState, envelope: Envelope) {
+    if state.resume is .None { return }
+    if state.retained_bytes + envelope.payload.len() > MOST_RETAINED_BYTES { return state.forget_resume() }
+    state.retained_bytes += envelope.payload.len()
+    state.retained.push(envelope.clone())
+}
+
+priv fn batches_of(envelopes: Vec<Envelope>) -> Vec<Vec<Envelope>> {
+    let batches: Vec<Vec<Envelope>> = []
+    let batch: Vec<Envelope> = []
+    let bytes: u64 = 0
+    for envelope in envelopes {
+        if bytes > 0 && bytes + envelope.payload.len() > MOST_PENDING_BYTES * 2 {
+            batches.push(std.mem.replace(mut batch, []))
+            bytes = 0
+        }
+        bytes += envelope.payload.len() + ENVELOPE_BYTES
+        batch.push(envelope.clone())
+    }
+    if batch.len() > 0 { batches.push(batch) }
+    batches
+}

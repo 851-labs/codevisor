@@ -1,0 +1,41 @@
+namespace server.sessions
+
+fn shown_limits(app: server.app.App, session: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let read = limits_of(app, session)?
+    let .Some(id) = read.account else { return read.limits }
+    let shown = read.limits.with_text("accountId", id)
+    let .Some(account) = app.with_store({ mut store => server.accounts.account(mut store.db, id)? })? else { return shown }
+    shown.with_copy_as("accountEmail", account, "email").with_copy_as("accountLabel", account, "label")
+}
+
+pub fn read_limits(app: server.app.App, session: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } { limits_of(app, session)?.limits }
+
+priv struct Limits { limits: server.values.Value, account: Option<str> = .None }
+
+priv fn limits_of(app: server.app.App, session: server.values.Value) -> Limits needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let harness = session.said("harnessId")
+    let kept = session.owned("harnessAccountId")
+    let .Some(folder) = shown_folder(app, session)? else { return unreadable(harness, "This session has no local workspace from which to query its harness.", .None) }
+    if !server.files.is_folder(folder) { return unreadable(harness, "This session's workspace folder no longer exists.", .None) }
+
+    let account = ChatAccount {}
+    let problem = try {
+        account = account_for(app, harness, kept)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    }
+    if problem is .Some(detail) { return unreadable(harness, detail, kept) }
+
+    let params = server.values.object().with_text("harnessId", harness).with_text("cwd", folder)
+    let limits = remembered_limits(app, limits_key(harness, account.id), server.link.Request { method: "readHarnessUsageLimits", params, account: account.link.clone() })?
+    Limits { limits, account: account.id }
+}
+
+priv fn unreadable(harness: str, detail: str, account: Option<str>) -> Limits needs { std.sys.Clock } {
+    let limits = server.values.object().with_text("harnessId", harness).with_text("fetchedAt", server.db.now()).with_text("state", "unavailable").with_text("detail", detail).with("windows", server.values.list([]))
+    Limits { limits, account: account.clone() }
+}

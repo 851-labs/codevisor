@@ -1,0 +1,222 @@
+namespace server.chats
+
+priv const INLINE_FIELD_BYTES: u64 = 16384
+priv const INLINE_PAYLOAD_BYTES: u64 = 32768
+priv const SMALL_FIELD_BYTES: u64 = 512
+priv const FIELD_PREVIEW_UNITS: u64 = 512
+priv const STORED_ELSEWHERE: str = "transcriptBodyField"
+
+pub fn project_transcript_state(mut db: server.db.Database, event: Event, item: Option<str>, payload: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    update_session_state(mut db, event, payload)?
+    let update = payload.owned("sessionUpdate")
+    if (update ?? "") == "assistant_text_rewritten" { return rewrite_text(mut db, event, item, payload)? }
+    let .Some(id) = item else { return merge_session_metadata(mut db, event, payload, update ?? event.kind)? }
+    if event.kind != "session.output" { return }
+    let entry = EntryPlace { item: id.clone(), parent: payload.owned("parentToolCallId") ?? "" }
+    if is_shown_text(payload) { return project_text(mut db, event, entry, payload)? }
+    if is_text_update(payload) { return }
+    delete_head(mut db, id, entry.parent)?
+    project_entry(mut db, event, entry, payload, update ?? "")?
+}
+
+struct EntryPlace { item: str, parent: str }
+
+priv fn is_text_update(payload: server.values.Value) -> bool {
+    payload.is_text("sessionUpdate", "agent_message_chunk") || (payload.is_text("role", "assistant") && payload.text_of("text") is .Some(_))
+}
+
+priv fn is_shown_text(payload: server.values.Value) -> bool {
+    if payload.is_text("sessionUpdate", "assistant_message_finalized") { return true }
+    is_text_update(payload) && ((payload_text(payload) ?? "") != "" || payload.text_of("messageId") is .Some(_))
+}
+
+priv fn update_session_state(mut db: server.db.Database, event: Event, payload: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let session = event.session_id
+    let last = session_value(mut db, session, "last_event_at")?
+    if last is .None || (last ?? "") < event.created_at { set_session_value(mut db, session, "last_event_at", .Some(event.created_at.clone()))? }
+    if event.kind != "session.updated" { return }
+    let clears_goal = payload.is_on("goalCleared")
+    if clears_goal { set_session_value(mut db, session, "goal_state", .None)? }
+    if !clears_goal && payload.object_of("goal") is .Some(goal) { set_session_value(mut db, session, "goal_state", .Some(goal.to_json()))? }
+    let .Some(options) = payload.get("configOptions") else { return }
+    if !options.is_list() { return }
+    let update = server.values.object().with_text("sessionUpdate", "config_option_update").with_copy("configOptions", payload)
+    save_session_state(mut db, session, "config_option_update", event.revision, update.to_json())?
+}
+
+priv fn merge_session_metadata(mut db: server.db.Database, event: Event, payload: server.values.Value, key: str) needs { server.db.Host } fails { server.db.Failure } {
+    let known = stored_object(session_state(mut db, event.session_id, key)? ?? "")
+    save_session_state(mut db, event.session_id, key, event.revision, known.with_all(payload).to_json())?
+}
+
+priv fn project_text(mut db: server.db.Database, event: Event, at: EntryPlace, payload: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let is_final = payload.is_text("sessionUpdate", "assistant_message_finalized")
+    let message = payload.owned("messageId")
+    let key = text_key(mut db, event, at, message, is_final)?
+    let prior = match read_entry(mut db, at.item, key)? {
+        .Some(entry) => stored_object(entry.payload),
+        .None => server.values.object(),
+    }
+    save_entry(mut db, event, at, key, "text", text_metadata(prior, payload, at.parent, message, is_final))?
+    let text = if is_final { payload.owned("markdown") } else { payload_text(payload) }
+    append_text(mut db, at.item, key, text ?? "", is_final)?
+    set_head(mut db, at.item, at.parent, key)?
+}
+
+priv fn text_key(mut db: server.db.Database, event: Event, at: EntryPlace, message: Option<str>, is_final: bool) -> str needs { server.db.Host } fails { server.db.Failure } {
+    if message is .Some(known) { return "message:${at.parent}:$known" }
+    if is_final && latest_text_entry(mut db, at.item, at.parent)? is .Some(prior) { return prior }
+    let head = read_head(mut db, at.item, at.parent)? ?? ""
+    if head.starts_with("text:") { head } else { "text:${event.revision}" }
+}
+
+priv fn text_metadata(prior: server.values.Value, payload: server.values.Value, parent: str, message: Option<str>, is_final: bool) -> server.values.Value {
+    let generation = prior.number_of("generation") ?? 0.0
+    let metadata = prior.clone()
+        .with_real("generation", if is_final { generation + 1.0 } else { generation })
+        .with_text("sessionUpdate", "agent_message_chunk")
+        .with_some_text("messageId", message)
+        .with_some_text("parentToolCallId", if parent == "" { .None } else { .Some(parent.clone()) })
+        .with_copy("phase", payload)
+    if !is_final { return metadata }
+    metadata.remove("attachments")
+    metadata.with_text("phase", "final").with_copy("attachments", payload)
+}
+
+priv fn rewrite_text(mut db: server.db.Database, event: Event, item: Option<str>, payload: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(id) = item else { return }
+    let .Some(key) = payload.owned("entryKey") else { return }
+    let .Some(markdown) = payload.owned("markdown") else { return }
+    let .Some(prior) = read_entry(mut db, id, key)? else { return }
+    let metadata = stored_object(prior.payload)
+    let at = EntryPlace { item: id.clone(), parent: metadata.owned("parentToolCallId") ?? "" }
+    let generation = (metadata.number_of("generation") ?? 0.0) + 1.0
+    save_entry(mut db, event, at, key, "text", metadata.with_real("generation", generation))?
+    append_text(mut db, id, key, markdown, true)?
+}
+
+priv fn project_entry(mut db: server.db.Database, event: Event, at: EntryPlace, payload: server.values.Value, update: str) needs { server.db.Host } fails { server.db.Failure } {
+    match update.clone() {
+        "" | "agent_thought_chunk" => {},
+        "tool_call" | "tool_call_update" => merge_tool(mut db, event, at, payload)?,
+        "context_compaction" => project_compaction(mut db, event, at, payload)?,
+        "question" | "question_resolved" => save_entry(mut db, event, at, "$update:${said(payload, "questionId")}", "question", payload)?,
+        "plugin_setup" => save_entry(mut db, event, at, "$update:${said(payload, "setupId")}", update, payload)?,
+        "ios_build" => {
+            if payload.record("build").owned("buildId") is .Some(build) { save_entry(mut db, event, at, "$update:$build", update, payload)? }
+        },
+        "plan_document" => project_plan(mut db, event, at, payload)?,
+        _ => save_entry(mut db, event, at, update, update, payload)?,
+    }
+}
+
+priv fn said(payload: server.values.Value, name: str) -> str {
+    let .Some(known) = payload.get(name) else { return "undefined" }
+    if known.as_text() is .Some(text) { text.to_owned() } else { known.to_json() }
+}
+
+priv fn project_plan(mut db: server.db.Database, event: Event, at: EntryPlace, payload: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(markdown) = payload.owned("markdown") else { return save_entry(mut db, event, at, "plan_document", "plan_document", payload)? }
+    let metadata = payload.clone()
+    metadata.remove("markdown")
+    save_entry(mut db, event, at, "plan", "plan", metadata)?
+    append_text(mut db, at.item, "plan", markdown, true)?
+}
+
+priv fn merge_tool(mut db: server.db.Database, event: Event, at: EntryPlace, payload: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(tool) = payload.owned("toolCallId") else { return }
+    let key = "tool:$tool"
+    let previous = read_entry(mut db, at.item, key)?
+    if previous is .None { save_entry(mut db, event, at, key, "tool", server.values.object())? }
+    let known = if previous is .Some(entry) { stored_object(entry.payload) } else { server.values.object() }
+    let changes = payload.clone().with_text("sessionUpdate", "tool_call")
+    let merged = merge_fields(mut db, at.item, key, event.revision, known, changes)?
+    save_entry(mut db, event, at, key, "tool", merged)?
+}
+
+priv fn project_compaction(mut db: server.db.Database, event: Event, at: EntryPlace, payload: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let key = "compaction:${payload.owned("compactionId") ?? "current"}"
+    if payload.is_text("status", "failed") { return delete_entry(mut db, at.item, key)? }
+    let known = match read_entry(mut db, at.item, key)? {
+        .Some(entry) => stored_object(entry.payload),
+        .None => server.values.object(),
+    }
+    save_entry(mut db, event, at, key, "compaction", known.with_all(payload))?
+}
+
+priv fn save_entry(mut db: server.db.Database, event: Event, at: EntryPlace, key: str, category: str, payload: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let phase = payload.owned("phase")
+    let raw = payload.to_json()
+    let entry = match read_entry(mut db, at.item, key)? {
+        .Some(known) => Entry {
+            item_id: at.item.clone(),
+            entry_key: key.clone(),
+            position: known.position,
+            revision: event.revision,
+            parent_id: known.parent_id.clone(),
+            category: known.category.clone(),
+            phase: server.text.either(phase, known.phase),
+            text_length: known.text_length,
+            payload: raw,
+        },
+        .None => Entry {
+            item_id: at.item.clone(),
+            entry_key: key.clone(),
+            position: event.revision,
+            revision: event.revision,
+            parent_id: at.parent.clone(),
+            category: category.clone(),
+            phase: phase.clone(),
+            text_length: 0,
+            payload: raw,
+        },
+    }
+    put_entry(mut db, entry)?
+    if entry.payload.len() <= INLINE_PAYLOAD_BYTES { return }
+    let changes = without_stored_elsewhere(payload)
+    if changes.to_json().len() <= INLINE_PAYLOAD_BYTES { return }
+    let compact = merge_fields(mut db, at.item, key, event.revision, payload, changes)?
+    if read_entry(mut db, at.item, key)? is .Some(found) {
+        let saved = found.clone()
+        saved.payload = compact.to_json()
+        put_entry(mut db, saved)?
+    }
+}
+
+priv fn without_stored_elsewhere(payload: server.values.Value) -> server.values.Value {
+    let kept = server.values.object()
+    for at in 0..payload.items().len {
+        if !payload.items()[at].has(STORED_ELSEWHERE) { kept.put(payload.names()[at], payload.items()[at].clone()) }
+    }
+    kept
+}
+
+pub fn merge_fields(
+    mut db: server.db.Database,
+    item: str,
+    key: str,
+    revision: i64,
+    previous: server.values.Value,
+    changes: server.values.Value,
+) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let payload = previous.clone()
+    let inline_bytes: u64 = 0
+    for at in 0..changes.items().len {
+        let field = changes.names()[at]
+        let value = changes.items()[at]
+        let is_text = value.as_text() is .Some(_)
+        let encoded = if value.as_text() is .Some(text) { text.to_owned() } else { value.to_json() }
+        let bytes = encoded.len()
+        delete_body_field(mut db, item, key, field)?
+        if bytes <= INLINE_FIELD_BYTES && (inline_bytes + bytes <= INLINE_PAYLOAD_BYTES || bytes < SMALL_FIELD_BYTES) {
+            payload.put(field, value.clone())
+            inline_bytes += bytes
+            continue
+        }
+        let body = BodyField { field: field.clone(), revision, encoding: if is_text { "text" } else { "json" }, size_bytes: bytes.to_i64() }
+        put_body_field(mut db, item, key, body, encoded)?
+        let reference = server.values.object().with_text(STORED_ELSEWHERE, field)
+        payload.put(field, if is_text { reference.with_text("preview", server.text.first_units(encoded, FIELD_PREVIEW_UNITS).to_owned()) } else { reference })
+    }
+    payload
+}

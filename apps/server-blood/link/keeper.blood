@@ -1,0 +1,179 @@
+namespace server.link
+
+pub bundle LinkHost = { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Threads, RunnerStarter, server.processes.StopHost }
+
+pub shareable extern service RunnerStarter {
+    fn start(args: [u8], env: [u8], link: i32) -> i32 fails { std.os.Errno } = "codevisor_child_start_linked"
+}
+
+pub enum Way { Start { words: Vec<str>, env: server.environment.Environment }, Dial { path: str } }
+
+pub linear struct Keeper { priv link: Link, priv way: Way, priv wakes: std.sync.Channel<()> }
+
+priv const FIRST_RESTART_NS: u64 = 1000000000
+priv const LAST_RESTART_NS: u64 = 30000000000
+priv const STEADY_RUN_NS: u64 = 60000000000
+priv const EXIT_PATIENCE_NS: u64 = 15000000000
+priv const EXIT_LOOK_NS: u64 = 20000000
+priv const NO_HANG: i32 = 1
+priv const REAPING: server.processes.Patience = server.processes.Patience { grace_ns: 2000000000 }
+
+pub fn open_link(way: Way) -> (Link, Keeper, std.sync.Channel<Ask>, std.sync.Channel<News>) {
+    let asks = std.sync.Channel.unbounded<Ask>()
+    let news = std.sync.Channel.unbounded<News>()
+    let wakes = std.sync.Channel.new<()>(1)
+    let link = Link {
+        state: std.sync.Shared.new_mutex(new_state()),
+        inbox: Inbox.new(),
+        asks: asks.sink(),
+        news: news.sink(),
+        wanted: wakes.sink(),
+    }
+    let keeper = Keeper { link: link.share(), way: way.clone(), wakes: move wakes }
+    (move link, move keeper, move asks, move news)
+}
+
+pub fn Keeper.release(move keeper: Keeper) needs { std.sys.Fs } {
+    let Keeper { link, way, wakes } = move keeper
+    Link.release(move link)
+    std.sync.Channel.release(move wakes)
+}
+
+pub fn Keeper.run(keeper: Keeper) needs { LinkHost } {
+    let delay = FIRST_RESTART_NS
+    loop {
+        keeper.link.stay_held()
+        if keeper.link.is_shut() { return }
+        let opened_at = std.sys.Clock.now()
+        keeper.serve_once()
+        keeper.link.lose()
+        if keeper.link.is_shut() { return }
+        if keeper.link.is_held() { continue }
+        std.sys.Stdio.eprintln("[runner] The runner stopped; starting a new one")
+        if std.sys.Clock.now() - opened_at >= STEADY_RUN_NS { delay = FIRST_RESTART_NS }
+        let _ = keeper.wakes.recv_timeout(delay)
+        delay = std.num.min(delay * 2, LAST_RESTART_NS)
+        if keeper.link.is_shut() { return }
+    }
+}
+
+priv fn Keeper.serve_once(keeper: Keeper) needs { LinkHost } {
+    match keeper.way {
+        .Dial { path } => match try std.os.unix_connect(path) {
+            .Ok(fd) => keeper.serve(move fd),
+            .Err(errno) => std.sys.Stdio.eprintln("[runner] Couldn't reach the runner: ${errno.message()}"),
+        },
+        .Start { words, env } => match try start_runner(words, env) {
+            .Ok((fd, pid)) => {
+                keeper.serve(move fd)
+                keeper.wait_for_exit(pid)
+            },
+            .Err(errno) => std.sys.Stdio.eprintln("[runner] Couldn't start a new runner: ${errno.message()}"),
+        },
+    }
+}
+
+priv fn start_runner(words: Vec<str>, env: server.environment.Environment) -> (std.os.Fd, i32) needs { std.os.Libc, RunnerStarter } fails { std.os.Errno } {
+    let (near, far) = std.os.unix_pair()?
+    defer std.os.close_quiet(move far)
+    errdefer std.os.close_quiet(move near)
+    std.sys.close_on_exec(near.borrow().raw_fd())?
+    std.sys.close_on_exec(far.borrow().raw_fd())?
+    let pid = RunnerStarter.start(server.processes.c_words(words), server.processes.c_words(env.entries()), far.borrow().raw_fd())?
+    (move near, pid)
+}
+
+priv fn Keeper.serve(keeper: Keeper, move fd: std.os.Fd) needs { LinkHost } {
+    let .Ok(connection) = try server.wire.Connection.open(move fd) else { return }
+    let (incoming, outgoing, writer) = server.wire.Connection.split(move connection)
+    let writing = std.sys.Thread.spawn<server.wire.Writer, ()>(move writer, std.sys.Thread.Options {}, |move writer| {
+        writer.run()
+        server.wire.Writer.close(move writer)
+    })
+    match move writing {
+        .Ok(thread) => {
+            keeper.converse(incoming, outgoing)
+            std.sys.Thread.join(move thread)
+        },
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, error } = move refused
+            server.wire.Writer.close(move arg)
+        },
+    }
+    std.sys.Fs.close_quiet(move incoming)
+    server.wire.Outgoing.close(move outgoing)
+}
+
+priv fn Keeper.converse(keeper: Keeper, incoming: std.os.Fd, outgoing: server.wire.Outgoing) needs { LinkHost } {
+    outgoing.send(hello_message(server.db.new_id()))
+    keeper.link.attach(outgoing.share())
+    if keeper.link.is_shut() || keeper.link.is_held() { outgoing.finish() }
+    let _: Option<()> = try keeper.link.receive(incoming, outgoing)
+    outgoing.finish()
+}
+
+priv fn Keeper.wait_for_exit(keeper: Keeper, pid: i32) needs { LinkHost } {
+    let until = std.sys.Clock.now() + EXIT_PATIENCE_NS
+    let status = std.sys.SpawnStatus { value: 0 }
+    let is_gone = false
+    while !is_gone && std.sys.Clock.now() < until {
+        is_gone = (std.sys.ProcSys.wait(pid, mut status, NO_HANG) ?? pid) == pid
+        if !is_gone { std.sys.Clock.sleep(std.time.nanos(EXIT_LOOK_NS)) }
+    }
+    if !is_gone {
+        let _ = std.sys.ProcSys.kill(pid, std.sys.SIGKILL)
+        let _ = try std.sys.ProcSys.wait(pid, mut status, 0)
+    }
+    std.sys.Stdio.eprintln("[runner] The runner (pid $pid) exited")
+    keeper.reap(pid)
+}
+
+priv fn Keeper.reap(keeper: Keeper, runner: i32) needs { LinkHost } {
+    let owned = keeper.link.state.with_mutex({ mut state => std.mem.replace(mut state.owned, []) })
+    let left: Vec<server.processes.Process> = []
+    for process in server.processes.list_processes() {
+        let is_ours = process.group == runner || owned.contains(process.pid)
+        if is_ours && !process.is_zombie { left.push(process) }
+    }
+    if left.len() == 0 { return }
+    let _ = try server.processes.stop_processes(left, REAPING)
+}
+
+priv fn new_state() -> State {
+    State {
+        outgoing: Vec.new_linear<server.wire.Outgoing>(),
+        waiting: [],
+        is_ready: false,
+        is_closing: false,
+        is_held: false,
+        has_stopped: false,
+        generation: 1,
+        next_id: 0,
+        next_ref: 0,
+        pending: Vec.new_linear<Pending>(),
+        loaded: [],
+        accounts: Map.new<u64, Account>(),
+        session_accounts: Map.new<str, Vec<u64>>(),
+        answers: Map.new<str, str>(),
+        frames: Vec.new_linear<FrameListener>(),
+        owned: [],
+    }
+}
+
+priv fn Link.attach(link: Link, move outgoing: server.wire.Outgoing) { link.state.with_mutex({ mut state => state.outgoing.push_linear(move outgoing) }) }
+
+fn Link.is_shut(link: Link) -> bool { link.state.with_mutex({ mut state => state.is_closing }) }
+
+priv fn Link.lose(link: Link) needs { std.sys.Fs } {
+    link.state.with_mutex({ mut state =>
+        state.is_ready = false
+        state.loaded = []
+        state.waiting = []
+        for listener in state.frames { listener.lose() }
+        std.Vec.drain_with(std.mem.replace(mut state.outgoing, Vec.new_linear<server.wire.Outgoing>()), { move last => server.wire.Outgoing.close(move last) })
+    })
+    link.settle_older()
+    link.state.with_mutex({ mut state => state.generation += 1 })
+    if link.is_shut() { link.settle_older() }
+    let _ = link.news.send(.Lost)
+}

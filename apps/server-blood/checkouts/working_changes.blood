@@ -1,0 +1,71 @@
+namespace server.checkouts
+
+pub struct WorkingChange { pub path: str, pub status: str, pub counts: LineCounts, pub modified_at: Option<str> }
+
+pub struct WorkingChanges { pub real_folder: str, pub files: Vec<WorkingChange>, pub is_cut_short: bool }
+
+priv const MOST_CHANGES: u64 = 300
+
+pub fn working_changes(git: server.git.Git, at: server.git.Place) -> WorkingChanges needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let real_folder = server.files.real_path(at.folder)?
+    if git.ask("head", ["rev-parse", "--verify", "--quiet", "HEAD"], at) is .None { return WorkingChanges { real_folder, files: [], is_cut_short: false } }
+
+    let listed = git.query_together("working-changes", [compared("--numstat"), compared("--name-status"), untracked()], at, .Utility)?
+    let counts = counts_by_path(listed[0])
+    let files = tracked_changes(listed[1], counts)
+    for path in records_in(listed[2]) {
+        if !counts.contains(path) { files.push(WorkingChange { path: path.clone(), status: "added", counts: LineCounts { added: 0, removed: 0 }, modified_at: .None }) }
+    }
+
+    let is_cut_short = files.len() > MOST_CHANGES
+    files.truncate(MOST_CHANGES)
+    let inspected: Vec<WorkingChange> = []
+    for file in files { inspected.push(file.inspected(at.folder, counts.contains(file.path))) }
+    WorkingChanges { real_folder, files: inspected, is_cut_short }
+}
+
+priv fn compared(shape: str) -> Vec<str> { ["diff", "HEAD", "--relative", "--no-renames", "--no-ext-diff", "-z", shape.clone()] }
+
+priv fn untracked() -> Vec<str> { ["ls-files", "--others", "--exclude-standard", "-z"] }
+
+priv fn records_in(output: str) -> Vec<str> { [record.clone() for record in output.split("\0") if record != ""] }
+
+priv fn counts_by_path(output: str) -> Map<str, LineCounts> {
+    let by_path = Map.new<str, LineCounts>()
+    for record in records_in(output) {
+        let .Some((counts, path)) = counts_in(record) else { continue }
+        if path != "" { by_path.insert(path.clone(), counts) }
+    }
+    by_path
+}
+
+priv fn tracked_changes(output: str, counts: Map<str, LineCounts>) -> Vec<WorkingChange> {
+    let statuses = Map.new<str, str>()
+    let fields = records_in(output)
+    for at in 0..fields.len() / 2 { statuses.insert(fields[at * 2 + 1].clone(), status_named(fields[at * 2])) }
+
+    let changes: Vec<WorkingChange> = []
+    for path in statuses.keys() {
+        changes.push(WorkingChange {
+            path: path.clone(),
+            status: statuses.get_cloned(path) ?? "modified",
+            counts: counts.get_cloned(path) ?? LineCounts { added: 0, removed: 0 },
+            modified_at: .None,
+        })
+    }
+    changes
+}
+
+priv fn status_named(code: str) -> str {
+    if code.starts_with("A") { return "added" }
+    if code.starts_with("D") { "deleted" } else { "modified" }
+}
+
+priv fn WorkingChange.inspected(change: WorkingChange, folder: str, is_counted: bool) -> WorkingChange needs { std.sys.Fs } {
+    let path = server.files.join(folder, change.path)
+    let whole = change.clone()
+    if !is_counted && change.status == "added" { whole.counts.added = lines_in(path) }
+    let modified: Option<server.files.PathInfo> = try server.files.path_info(path)
+    if modified is .Some(info) { whole.modified_at = .Some(server.text.moment_text(info.modified_ms)) }
+    whole
+}

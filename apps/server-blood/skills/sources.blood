@@ -1,0 +1,81 @@
+namespace server.skills
+
+@derive(Eq, Show) pub enum Source { Git { url: str, branch: Option<str>, within: Option<str> }, Site { url: str } }
+
+priv const GITHUB: str = "github.com"
+priv const GITLAB: str = "gitlab.com"
+priv const NO_SOURCE: str = "A skill source is required"
+
+pub fn source_in(asked: str) -> Source fails { server.http.Refused } {
+    let source = std.text.trim(asked).clone()
+    if source == "" { fail invalid(NO_SOURCE) }
+    let host = GITHUB
+    if without_start(source, "github:") is .Some(rest) { source = rest }
+    if without_start(source, "gitlab:") is .Some(rest) {
+        host = GITLAB
+        source = rest
+    }
+    let (address, branch) = split_branch(source)
+    if is_direct(source) { return .Git { url: address, branch, within: .None } }
+    if source.starts_with("http://") || source.starts_with("https://") { return web_source(address, branch, asked)? }
+    short_source(address, branch, host, asked)?
+}
+
+priv fn is_direct(source: str) -> bool {
+    source.starts_with("git@") || source.starts_with("ssh://") || server.text.matches(source, r"^(/|\\|[A-Za-z]:[\\/])") || server.text.matches(source, r"^\.\.?[\\/]")
+}
+
+priv fn web_source(address: str, branch: Option<str>, asked: str) -> Source fails { server.http.Refused } {
+    let .Some(found) = server.text.first_match(address, r"^https?://([^/?#]*)([^?#]*)") else { fail server.http.refused(500, "Invalid URL") }
+    let host = std.text.lower(found.said(1))
+    let parts = parts_of(found.said(2))
+    if host == GITHUB || host == "www.$GITHUB" { return github_source(parts, branch, asked)? }
+    if host == GITLAB || host == "www.$GITLAB" { return gitlab_source(parts, branch, asked)? }
+    if address.ends_with(".git") { return .Git { url: address.clone(), branch: branch.clone(), within: .None } }
+    .Site { url: address.clone() }
+}
+
+priv fn github_source(parts: Vec<str>, branch: Option<str>, asked: str) -> Source fails { server.http.Refused } {
+    if parts.len() < 2 { fail not_a_repository(asked) }
+    let url = "https://$GITHUB/${parts[0]}/${without_git(parts[1])}.git"
+    let rest = after(parts, 2)
+    if rest.len() < 2 || rest[0] != "tree" { return .Git { url, branch: branch.clone(), within: joined(rest) } }
+    .Git { url, branch: server.text.either(branch, .Some(rest[1].clone())), within: joined(after(rest, 2)) }
+}
+
+priv fn gitlab_source(parts: Vec<str>, branch: Option<str>, asked: str) -> Source fails { server.http.Refused } {
+    let dash = parts.find_index({ part => part == "-" })
+    let names = if dash is .Some(at) { first(parts, at) } else { parts.clone() }
+    if names.len() < 2 { fail not_a_repository(asked) }
+    let url = "https://$GITLAB/${without_git(std.text.join(names, "/"))}.git"
+    let rest = if dash is .Some(at) { after(parts, at + 1) } else { [] }
+    if rest.len() == 0 || rest[0] != "tree" { return .Git { url, branch: branch.clone(), within: .None } }
+    let tree = if rest.len() > 1 { Option<str>.Some(rest[1].clone()) } else { Option<str>.None }
+    .Git { url, branch: server.text.either(branch, tree), within: joined(after(rest, 2)) }
+}
+
+priv fn short_source(address: str, branch: Option<str>, host: str, asked: str) -> Source fails { server.http.Refused } {
+    let parts = parts_of(address)
+    if parts.len() < 2 { fail invalid("Unrecognized skill source: $asked — use owner/repo, owner/repo/path, or a git URL") }
+    .Git { url: "https://$host/${parts[0]}/${parts[1]}.git", branch: branch.clone(), within: joined(after(parts, 2)) }
+}
+
+priv fn not_a_repository(asked: str) -> server.http.Refused { invalid("Not a repository URL: $asked") }
+
+priv fn split_branch(source: str) -> (str, Option<str>) {
+    let .Ok(halves) = try std.text.split_once(source, "#") else { return (source.clone(), .None) }
+    let branch = halves.after.clone()
+    (halves.before.clone(), if branch == "" { .None } else { .Some(branch) })
+}
+
+priv fn parts_of(path: str) -> Vec<str> { [part.clone() for part in std.text.split(path, "/") if part != ""] }
+
+priv fn first(parts: Vec<str>, most: u64) -> Vec<str> { [parts[at].clone() for at in 0..std.num.min(most, parts.len())] }
+
+priv fn after(parts: Vec<str>, start: u64) -> Vec<str> { [parts[at].clone() for at in start..std.num.max(start, parts.len())] }
+
+priv fn joined(parts: Vec<str>) -> Option<str> { if parts.len() == 0 { .None } else { .Some(std.text.join(parts, "/")) } }
+
+priv fn without_git(name: str) -> str { if name.ends_with(".git") { std.text.replace("$name\n", ".git\n", "") } else { name.clone() } }
+
+priv fn without_start(text: str, start: str) -> Option<str> { if text.starts_with(start) { .Some(server.text.replaced(text, "^$start", { _ => "" })) } else { .None } }

@@ -1,0 +1,13 @@
+namespace server.harness
+
+pub fn write_launch_file(host: Host, harness: str, name: str, contents: str) -> str needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails { Failure } {
+    let folder = server.files.join(host.data, "harness-launch/$harness")
+    let path = server.files.join(folder, name)
+    if (try write_in(folder, path, contents)) is .Err(problem) { fail Failure.of(problem) }
+    path
+}
+
+priv fn write_in(folder: str, path: str, contents: str) needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails { server.thrown.Thrown } {
+    server.files.create_folders(folder)?
+    server.files.write_privately(path, contents)?
+}

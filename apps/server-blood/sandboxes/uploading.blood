@@ -1,0 +1,97 @@
+namespace server.sandboxes
+
+pub const ENVIRONMENT_KINDS: [str; 5] = ["project.created", "project.updated", "project.deleted", "project.setup", "sync.changed"]
+
+priv const SYNCED: str = "sync.changed"
+
+priv const FIRST_MS: f64 = 15000.0
+priv const EVERY_MS: f64 = 120000.0
+priv const SOON_MS: f64 = 2000.0
+priv const DUE: str = "due"
+priv const FAILURE: str = "failure"
+priv const UPLOADING: str = "sandbox-environment"
+
+pub fn heed_environment(app: server.app.App, changes: server.app.Following) needs { std.sys.Clock } {
+    let is_changed = false
+    while changes.next_within(0) is .Some(event) { is_changed = is_changed || changes_environment(event) }
+    if is_changed { plan_upload(app, SOON_MS) }
+}
+
+priv fn changes_environment(event: server.values.Value) -> bool { !event.is_text("kind", SYNCED) || event.is_text("subjectId", server.shared.GROUP) }
+
+pub fn upload_when_due(app: server.app.App) needs { server.app.AppHost } {
+    if app.settings.signs_in_from_cloud || app.cloud.device() is .None { return }
+    let .Some(due) = app.sandboxes.plans.get(DUE) else { return plan_upload(app, FIRST_MS) }
+    if server.text.now_ms() < (due.as_number() ?? 0.0) { return }
+    plan_upload(app, EVERY_MS)
+    app.later(.UploadEnvironment, server.values.object())
+}
+
+pub fn upload_for_errand(app: server.app.App) needs { server.app.AppHost } {
+    if !app.rounds.add(UPLOADING) { return }
+    defer { let _ = app.rounds.drop(UPLOADING) }
+    let .Err(refused) = try upload_everything(app) else {
+        app.sandboxes.plans.drop(FAILURE)
+        return
+    }
+    let last = app.sandboxes.plans.get(FAILURE) ?? server.values.missing()
+    if last.as_text() != .Some(refused.message) && !app.is_closing() { server.cloud.log("Uploading this machine's environment for sandboxes failed: ${refused.message}") }
+    app.sandboxes.plans.put(FAILURE, server.values.text(refused.message))
+}
+
+priv fn plan_upload(app: server.app.App, after_ms: f64) needs { std.sys.Clock } { app.sandboxes.plans.put(DUE, server.values.real(server.text.now_ms() + after_ms)) }
+
+priv fn upload_everything(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } {
+    if ask_cloud(app, "GET", "/api/sandbox-consent")?.flag_of("agreed") != .Some(true) { return forget_uploads(app) }
+    let held = ask_cloud(app, "GET", "/api/sandbox-environment")?
+    for group in ENVIRONMENT_GROUPS { upload_group(app, group, held)? }
+    upload_missing_bundles(app)?
+    upload_git_sign_ins(app, held)?
+    upload_projects(app, held)?
+    hand_off(app)?
+    start_waiting_agents(app)?
+    server.transfers.import_archives(app)?
+}
+
+priv fn forget_uploads(app: server.app.App) { for name in app.sandboxes.uploaded.names() { app.sandboxes.uploaded.drop(name) } }
+
+priv fn upload_group(app: server.app.App, group: str, held: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let entries = [entry.clone() for entry in stored(try server.syncing.entries_in(app, group))? if !server.syncing.holds_cloud_pointer(entry.get("value") ?? server.values.null())]
+    let there: f64 = 0.0
+    for known in held.items_of("namespaces") { if known.is_text("namespace", group) { there = known.number_of("entries") ?? 0.0 } }
+    if there < entries.len().to_f64() { app.sandboxes.uploaded.drop(group) }
+    send_once(app, group, "/api/sandbox-environment/namespaces/$group", server.values.object().with("entries", server.values.list(entries)))?
+}
+
+priv fn upload_missing_bundles(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } {
+    for hash in ask_cloud(app, "GET", "/api/sandbox-environment")?.texts_of("missingBlobs") {
+        let bytes = server.http.allowed(try server.syncing.kept_bundle(app, hash))? ?? continue
+        upload(app, Upload { method: "PUT", path: "/api/sandbox-environment/blobs/$hash", bytes, mime: "application/octet-stream" })?
+    }
+}
+
+priv fn upload_git_sign_ins(app: server.app.App, held: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let sign_ins = saved_sign_ins(app)?
+    if sign_ins.is_empty() { return }
+    let hosts = held.texts_of("gitHosts")
+    if sign_ins.any({ sign_in => !hosts.contains(sign_in.said("host")) }) { app.sandboxes.uploaded.drop("git") }
+    send_once(app, "git", "/api/sandbox-environment/git", server.values.object().with("signIns", server.values.list(sign_ins)))?
+}
+
+priv fn upload_projects(app: server.app.App, held: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    if !held.has("holdsProjects") { return }
+    if !held.is_on("holdsProjects") { app.sandboxes.uploaded.drop("projects") }
+    let shown: Vec<server.values.Value> = []
+    for project in stored(try app.with_store({ mut store => server.workspaces.projects(mut store.db)? }))? {
+        if project.is_on("isScratch") || project.is_on("isBot") || server.projects.is_scratch(app, project) || server.projects.is_of_bot(app, project) { continue }
+        shown.push(copy_links(server.values.object(), project, ["id", "name", "repoUrl"]))
+    }
+    send_once(app, "projects", "/api/sandbox-environment/projects", server.values.object().with("projects", server.values.list(shown)))?
+}
+
+priv fn send_once(app: server.app.App, name: str, path: str, body: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let print = server.shared.digest(body.to_json())
+    if app.sandboxes.uploaded.get(name) is .Some(sent) { if sent.as_text() == .Some(print) { return } }
+    let _ = ask_cloud(app, "PUT", path, .Some(body.clone()))?
+    app.sandboxes.uploaded.put(name, server.values.text(print))
+}

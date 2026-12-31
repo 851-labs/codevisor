@@ -1,0 +1,163 @@
+namespace server.opencode
+
+priv const SEARCH_TOOLS: [str; 5] = ["grep", "glob", "context", "context7_resolve_library_id", "context7_get_library_docs"]
+priv const PATCH_PATH: str = "^\\*\\*\\* (?:Add|Update|Delete) File: (.+)$$|^\\*\\*\\* Move to: (.+)$$"
+priv const DATA_IMAGE: str = "(?s)^data:(image/[^;,]+)(?:;[^,]*)*;base64,([^\\n]*)$$"
+
+pub struct Tool { pub session: str, pub id: str, pub name: str = "tool", pub input: server.values.Value = server.values.object(), pub metadata: server.values.Value = server.values.object() }
+
+pub fn tool_name(name: str) -> str {
+    let plain = std.text.lower(name)
+    match plain {
+        "bash" => "shell",
+        "task" => "subagent",
+        "apply_patch" => "patch",
+        _ => plain,
+    }
+}
+
+pub fn file_path(input: server.values.Value) -> Option<str> { server.text.either(input.owned("path"), input.owned("filePath")) }
+
+pub fn Tool.pending(tool: Tool, folder: str) -> server.values.Value {
+    tool.described(folder).with_text("sessionUpdate", "tool_call").with_text("name", tool.name).with_text("status", "pending")
+}
+
+pub fn Tool.running(tool: Tool, folder: str) -> server.values.Value {
+    tool.described(folder).with_text("sessionUpdate", "tool_call_update").with_text("status", "in_progress")
+}
+
+pub fn Tool.completed(tool: Tool, folder: str, content: [server.values.Value], metadata: Option<server.values.Value>) -> server.values.Value {
+    let shown = tool.read_text(content)
+    let blocks: Vec<server.values.Value> = if shown is .Some(text) { [content_block(server.harness.text_content(text))] } else { text_blocks(content) }
+    blocks.append_cloned(image_blocks(content))
+    server.values.object()
+        .with("content", server.values.list(blocks))
+        .with("locations", tool.locations(folder))
+        .with("rawOutput", server.values.object().with_some("metadata", metadata.clone()))
+        .with_text("sessionUpdate", "tool_call_update")
+        .with_text("status", "completed")
+        .with_text("toolCallId", tool.id)
+}
+
+pub fn Tool.failed(tool: Tool, folder: str, content: [server.values.Value], metadata: server.values.Value, error: str) -> server.values.Value {
+    let blocks = all_blocks(content)
+    blocks.push(content_block(server.harness.text_content(error)))
+    tool.described(folder)
+        .with("content", server.values.list(blocks))
+        .with("rawOutput", server.values.object().with("metadata", metadata.clone()).with_text("error", error))
+        .with_text("sessionUpdate", "tool_call_update")
+        .with_text("status", "failed")
+}
+
+priv fn Tool.described(tool: Tool, folder: str) -> server.values.Value {
+    server.values.object()
+        .with_text("kind", tool.kind())
+        .with("locations", tool.locations(folder))
+        .with("rawInput", tool.shown_input(folder))
+        .with_text("title", tool.title())
+        .with_text("toolCallId", tool.id)
+}
+
+priv fn Tool.kind(tool: Tool) -> str {
+    let name = tool_name(tool.name)
+    if server.harness.is_one_of(name, SEARCH_TOOLS) { return "search" }
+    match name {
+        "shell" => "execute",
+        "webfetch" => "fetch",
+        "edit" | "patch" | "write" => "edit",
+        "read" => "read",
+        "subagent" => "think",
+        _ => "other",
+    }
+}
+
+priv fn Tool.is_shell(tool: Tool) -> bool { tool_name(tool.name) == "shell" }
+
+priv fn Tool.title(tool: Tool) -> str {
+    if !tool.is_shell() { return tool.name.clone() }
+    tool.input.owned("command") ?? (tool.input.owned("cmd") ?? tool.name.clone())
+}
+
+priv fn Tool.shown_input(tool: Tool, folder: str) -> server.values.Value {
+    if !tool.is_shell() || tool.input.has("cwd") || tool.input.has("workdir") { return tool.input.clone() }
+    tool.input.clone().with_text("cwd", folder)
+}
+
+priv fn Tool.locations(tool: Tool, folder: str) -> server.values.Value {
+    let places: Vec<str> = []
+    for path in tool.paths(folder) {
+        if path == "" { continue }
+        let place = if path.starts_with("/") { path.clone() } else { server.files.join(folder, path) }
+        if !places.contains(place) { places.push(place) }
+    }
+    server.values.list([server.values.object().with_text("path", place) for place in places])
+}
+
+priv fn Tool.paths(tool: Tool, folder: str) -> Vec<str> {
+    let name = tool_name(tool.name)
+    if server.harness.is_one_of(name, SEARCH_TOOLS) { return [tool.input.owned("path") ?? ""] }
+    match name {
+        "shell" => [tool.input.owned("workdir") ?? (tool.input.owned("cwd") ?? folder.clone())],
+        "read" | "edit" | "write" => [file_path(tool.input) ?? ""],
+        "patch" => patch_paths(tool.input.owned("patchText") ?? ""),
+        "external_directory" => [tool.input.owned("filepath") ?? ""],
+        _ => [],
+    }
+}
+
+priv fn patch_paths(patch: str) -> Vec<str> {
+    let paths: Vec<str> = []
+    for line in patch.split("\n") {
+        let .Some(found) = server.text.first_match(std.text.trim(line), PATCH_PATH) else { continue }
+        paths.push(std.text.trim(found.group(1) ?? found.said(2)).clone())
+    }
+    paths
+}
+
+priv fn Tool.read_text(tool: Tool, content: [server.values.Value]) -> Option<str> {
+    if tool_name(tool.name) != "read" { return .None }
+    for part in content { if part.is_text("type", "text") { return read_display_text(part.owned("text")?) } }
+    .None
+}
+
+priv fn read_display_text(text: str) -> Option<str> {
+    if !text.starts_with("{") { return .None }
+    let envelope = server.values.parse_json_text(text)?
+    let is_page = envelope.is_text("type", "text-page") || envelope.is_text("encoding", "utf8")
+    if is_page && envelope.owned("content") is .Some(page) { return .Some(page) }
+    let entries = server.harness.field_of(envelope, "entries")?
+    if !entries.is_list() { return .None }
+    let names: Vec<str> = []
+    for entry in entries.items() {
+        if entry.as_text() is .Some(name) { names.push(name.to_owned()) } else if entry.owned("path") is .Some(path) { names.push(path) }
+    }
+    .Some(std.text.join(names, "\n"))
+}
+
+priv fn text_blocks(content: [server.values.Value]) -> Vec<server.values.Value> {
+    [block for part in content if text_block(part) is .Some(block)]
+}
+
+priv fn image_blocks(content: [server.values.Value]) -> Vec<server.values.Value> {
+    [block for part in content if image_block(part) is .Some(block)]
+}
+
+priv fn all_blocks(content: [server.values.Value]) -> Vec<server.values.Value> {
+    let blocks: Vec<server.values.Value> = []
+    for part in content {
+        if text_block(part) is .Some(block) { blocks.push(block) }
+        if image_block(part) is .Some(block) { blocks.push(block) }
+    }
+    blocks
+}
+
+priv fn text_block(part: server.values.Value) -> Option<server.values.Value> {
+    if !part.is_text("type", "text") { return .None }
+    .Some(content_block(server.harness.text_content(part.owned("text")?)))
+}
+
+priv fn image_block(part: server.values.Value) -> Option<server.values.Value> {
+    if part.is_text("type", "text") && part.has("text") { return .None }
+    let found = server.text.first_match(part.owned("uri")?, DATA_IMAGE)?
+    .Some(content_block(server.values.object().with_text("data", found.said(2)).with_text("mimeType", found.said(1)).with_text("type", "image")))
+}

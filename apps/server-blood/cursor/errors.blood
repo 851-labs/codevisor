@@ -1,0 +1,75 @@
+namespace server.cursor
+
+priv const ERROR: str = "(?s)^\\s*Error:\\s*(RetriableError|NonRetriableError|ActionRequiredError|CancelledError):\\s*(.*?)\\s*$"
+priv const UNAUTHENTICATED: str = "Error: [unauthenticated]"
+priv const PREFIXES: [str; 5] = ["Error: RetriableError:", "Error: NonRetriableError:", "Error: ActionRequiredError:", "Error: CancelledError:", UNAUTHENTICATED]
+priv const NOTICES: [str; 4] = ["Upgrade your plan to continue", "Add a payment method to continue", "Please sign in to continue", "Check your settings to continue"]
+
+@derive(Eq, Copy) pub enum ErrorKind { Retriable, Refused, ActionRequired, Cancelled, UsageLimit, SignedOut }
+
+pub struct TerminalError { pub kind: ErrorKind, pub message: str }
+
+pub fn could_be_error(text: str) -> bool {
+    let start = std.text.trim_start(text).clone()
+    for prefix in PREFIXES { if prefix.starts_with(start) || start.starts_with(prefix) { return true } }
+    let notice = std.text.trim(text).clone()
+    for known in NOTICES { if known.starts_with(notice) { return true } }
+    false
+}
+
+pub fn terminal_error(text: str) -> Option<TerminalError> {
+    let .Some(found) = server.text.first_match(text, ERROR) else { return plain_notice(text) }
+    let kind = error_kind(found.said(1))
+    .Some(TerminalError { kind, message: error_message(kind, found.said(2)) })
+}
+
+pub fn TerminalError.stop(error: TerminalError) -> server.values.Value {
+    match error.kind {
+        .UsageLimit => server.harness.usage_limit_stop(error.message, .None),
+        .SignedOut => server.values.object().with_text("stopKind", "authRequired"),
+        .Retriable => server.values.object().with_flag("retryable", true).with_text("stopDetail", error.message).with_text("stopKind", "harnessFailed"),
+        .Refused | .ActionRequired | .Cancelled => server.harness.HarnessFailure { message: error.message.clone() }.stop(),
+    }
+}
+
+priv fn error_kind(name: str) -> ErrorKind {
+    match name {
+        "RetriableError" => .Retriable,
+        "NonRetriableError" => .Refused,
+        "ActionRequiredError" => .ActionRequired,
+        _ => .Cancelled,
+    }
+}
+
+priv fn error_message(kind: ErrorKind, detail: str) -> str {
+    if server.text.first_match(detail, "(?s)^\\[([^\\]]+)\\]\\s*(.*)$") is .Some(coded) {
+        let code = std.text.lower(coded.said(1))
+        let rest = std.text.lower(std.text.trim(coded.said(2)))
+        if code == "unavailable" && rest == "error" { return "Cursor is temporarily unavailable." }
+        if code == "deadline_exceeded" { return "Cursor's response timed out." }
+    }
+    if detail != "" { return detail.clone() }
+    if kind == .ActionRequired { "Cursor requires action before it can continue." } else { "Cursor ended the response unexpectedly." }
+}
+
+priv fn plain_notice(text: str) -> Option<TerminalError> {
+    let refusal = unauthenticated(text)
+    if refusal is .Some(_) { refusal } else { action_notice(text) }
+}
+
+priv fn unauthenticated(text: str) -> Option<TerminalError> {
+    let detail = std.text.trim(text).clone()
+    if !detail.starts_with(UNAUTHENTICATED) { return .None }
+    .Some(TerminalError { kind: .SignedOut, message: std.text.trim(detail[UNAUTHENTICATED.len..]).clone() })
+}
+
+priv fn action_notice(text: str) -> Option<TerminalError> {
+    let notice = std.text.trim(text).clone()
+    let kind: ErrorKind = match notice {
+        "Upgrade your plan to continue" | "Add a payment method to continue" => .UsageLimit,
+        "Please sign in to continue" => .SignedOut,
+        "Check your settings to continue" => .ActionRequired,
+        _ => return .None,
+    }
+    .Some(TerminalError { kind, message: notice })
+}

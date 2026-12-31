@@ -1,0 +1,85 @@
+namespace server.feed
+
+pub struct Query { pub before: Option<str> = .None, pub agent: Option<str> = .None, pub limit: u64 }
+
+priv const BUMPED_THREADS: str = """
+    select root.id as id, max(root.created_at, coalesce((
+        select max(answer.created_at) from feed_posts answer
+        where answer.root_id = root.id and answer.author_kind <> 'user'
+          and exists (select 1 from feed_posts asked
+            where asked.root_id = root.id and asked.author_kind = 'user'
+              and asked.created_at < answer.created_at)
+      ), '')) as bumped_at
+      from feed_posts root where root.id = root.root_id
+    """
+priv const POST: str = "select * from feed_posts where id = ?"
+priv const THREAD_POSTS: str = "select * from feed_posts where root_id = ? order by created_at, id"
+priv const LIKES: str = "select person from feed_likes where post_id = ? and liked = 1 order by updated_at"
+priv const AUTHORS: str = """
+    select author, max(created_at) from feed_posts where author_kind <> 'user'
+      group by author_agent_id order by max(created_at) desc
+    """
+priv const MEDIA: str = """
+    select machine_id, media from feed_posts where media <> '[]'
+      order by created_at desc limit 200
+    """
+
+pub fn post(mut db: server.db.Database, id: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.row(POST, [sql.text(id)])? else { return .None }
+    .Some(post_of(mut db, row)?)
+}
+
+pub fn thread(mut db: server.db.Database, root: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.row("select * from ($BUMPED_THREADS) where id = ?", [sql.text(root)])? else { return .None }
+    .Some(thread_of(mut db, row)?)
+}
+
+pub fn page(mut db: server.db.Database, query: Query) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let rows = db.rows(threads_query(), [server.db.maybe(query.before), server.db.maybe(query.agent), .Int(query.limit.to_i64() + 1)])?
+    let threads: Vec<server.values.Value> = []
+    for row in rows[..std.num.min(rows.len(), query.limit)] { threads.push(thread_of(mut db, row)?) }
+    let shown = server.values.object().with("threads", server.values.list(threads.clone()))
+    if rows.len() <= query.limit || threads.is_empty() { return shown }
+    shown.with_copy_as("next", threads[threads.len() - 1], "bumpedAt")
+}
+
+pub fn authors(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } { [parsed(row.said("author")) for row in db.rows(AUTHORS, [])?] }
+
+pub fn media_holders(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    [server.values.object().with_text("machineId", row.said("machine_id")).with("media", parsed(row.said("media"))) for row in db.rows(MEDIA, [])?]
+}
+
+priv fn threads_query() -> str {
+    """
+    select * from ($BUMPED_THREADS) thread
+      where (?1 is null or thread.bumped_at < ?1)
+        and (?2 is null or exists (select 1 from feed_posts by_agent
+          where by_agent.root_id = thread.id and by_agent.author_agent_id = ?2))
+      order by thread.bumped_at desc, thread.id desc limit ?3
+    """
+}
+
+priv fn thread_of(mut db: server.db.Database, row: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let root = row.said("id")
+    let posts: Vec<server.values.Value> = []
+    for known in db.rows(THREAD_POSTS, [sql.text(root)])? { posts.push(post_of(mut db, known)?) }
+    server.values.object().with_text("rootId", root).with_text("bumpedAt", row.said("bumped_at")).with("posts", server.values.list(posts))
+}
+
+priv fn post_of(mut db: server.db.Database, row: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let id = row.said("id")
+    let likes = [parsed(person) for person in db.texts(LIKES, [sql.text(id)])?]
+    server.values.object()
+        .with_text("id", id)
+        .with_text("rootId", row.said("root_id"))
+        .with_some_text("replyToId", row.owned("reply_to_id"))
+        .with_text("machineId", row.said("machine_id"))
+        .with("author", parsed(row.said("author")))
+        .with_text("text", row.said("text"))
+        .with("media", parsed(row.said("media")))
+        .with("mentions", parsed(row.said("mentions")))
+        .with("likes", server.values.list(likes))
+        .with_text("createdAt", row.said("created_at"))
+}
+
+priv fn parsed(json: str) -> server.values.Value { server.values.parse_json_text(json) ?? server.values.missing() }

@@ -1,0 +1,28 @@
+namespace server.plugins.apps
+
+priv const MOST_LOGGED: u64 = 4000
+
+fn audit_policy(app: server.app.App, found: Target, policy: str) needs { std.sys.Stdio } {
+    if !app.audited_apps.add("${found.plugin}|${found.uri}|$policy") { return }
+    std.sys.Stdio.eprintln(record("plugin_app_csp", found).with_text("policy", policy).to_json())
+}
+
+fn audit_message(found: Target, params: server.values.Value) needs { std.sys.Stdio } {
+    let line = record("plugin_app_log", found)
+        .with_text("level", params.owned("level") ?? "info")
+        .with_some_text("logger", params.owned("logger"))
+        .with_text("data", logged(params))
+    std.sys.Stdio.eprintln(line.to_json())
+}
+
+priv fn record(event: str, found: Target) -> server.values.Value {
+    let view: Option<str> = if found.view is .Some(known) { known.owned("viewId") } else { .None }
+    server.values.object().with_text("event", event).with_text("serverId", found.plugin).with_text("resourceUri", found.uri).with_some_text("viewId", view)
+}
+
+priv fn logged(params: server.values.Value) -> str {
+    let data = params.part("data") ?? return ""
+    let text = params.owned("data") ?? data.to_json()
+    if server.text.unit_length(text) <= MOST_LOGGED { return text }
+    "${server.text.first_units(text, MOST_LOGGED)}…"
+}

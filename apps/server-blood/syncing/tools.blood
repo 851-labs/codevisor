@@ -1,0 +1,82 @@
+namespace server.syncing
+
+pub const OVERLAYS: str = "mcp-overlays"
+priv const READINESS: str = "mcp-readiness"
+const SWITCH_PREFIX: str = "enable|"
+priv const REFRESHING: str = "mcp-readiness"
+priv const PAUSE_MS: i64 = 20
+
+pub fn mcp_sign_in_changed(app: server.app.App, id: str) needs { server.app.AppHost } { reconcile_later(app, .Servers) }
+
+pub fn refresh_mcp_readiness_soon(app: server.app.App) needs { server.app.AppHost } { if app.refreshing.add(REFRESHING) { app.later(.RefreshReadiness, server.values.object()) } }
+
+pub fn refresh_mcp_readiness(app: server.app.App) needs { server.app.AppHost } {
+    std.sys.Clock.sleep(std.time.millis(PAUSE_MS))
+    let _ = app.refreshing.drop(REFRESHING)
+    let _ = app.in_lane(REFRESHING, { => publish_mcp_readiness(app) })
+}
+
+pub fn suppress_servers_off_here(app: server.app.App) needs { server.app.AppHost } {
+    let .Ok(names) = try servers_off_here(app) else { return }
+    let _: Option<()> = try server.upstream.suppress(app, names)
+}
+
+pub fn heed_overlays(app: server.app.App) needs { server.app.AppHost } {
+    suppress_servers_off_here(app)
+    let _ = app.in_lane(REFRESHING, { => publish_mcp_readiness(app) })
+}
+
+pub fn servers_off_here(app: server.app.App) -> Vec<str> needs { server.app.AppHost } fails { server.db.Failure } {
+    let prefix = "$SWITCH_PREFIX${app.settings.id}|"
+    let names: Vec<str> = []
+    for entry in entries_in(app, OVERLAYS)? {
+        let key = entry.said("key")
+        if entry.is_on("deleted") || !key.starts_with(prefix) || entry.record("value").flag_of("enabled") != .Some(false) { continue }
+        let name = key[prefix.len..].clone()
+        if name != "" && !server.gateway.is_always_on_name(name) { names.push(name) }
+    }
+    names
+}
+
+pub fn set_server_here(app: server.app.App, name: str, is_on: bool) needs { server.app.AppHost } fails { server.db.Failure } {
+    let changed = app.with_store({ mut store =>
+        let stamp = server.settings.next_stamp(app.settings.id, server.settings.synced_entries(mut store.db, OVERLAYS)?, server.text.now_ms())
+        let value = if is_on { server.values.null() } else { server.values.object().with_flag("enabled", false) }
+        let entry = server.settings.synced_entry("$SWITCH_PREFIX${app.settings.id}|$name", value, stamp)
+        server.settings.merge_synced_entries(mut store.db, OVERLAYS, [if is_on { entry.with_flag("deleted", true) } else { entry }])?.changed
+    })?
+    server.standings.say_synced(app, OVERLAYS, changed)
+    heed_overlays(app)
+}
+
+pub fn publish_mcp_readiness(app: server.app.App) needs { server.app.AppHost } {
+    let .Ok(off_here) = try servers_off_here(app) else { return }
+    let .Ok(entries) = try server.upstream.listed_servers(app) else { return }
+    let rows = [readiness_of(entry, off_here.contains(entry.said("name"))) for entry in entries]
+    server.text.sort_by_name(mut rows, .Full, { row => row.said("name") })
+    let _: Option<Vec<server.values.Value>> = try server.standings.publish(app, READINESS, server.values.object().with("servers", server.values.list(rows)), [])
+}
+
+pub fn readiness_of(entry: server.values.Value, is_off_here: bool) -> server.values.Value {
+    let row = server.values.object().with_text("name", entry.said("name"))
+    if is_off_here { return row.with_text("state", "disabled").with_text("reason", "Disabled on this machine") }
+    if !entry.is_on("enabled") { return row.with_text("state", "disabled").with_text("reason", "Disabled for the whole fleet") }
+    let state = entry.said("connectionState")
+    match state {
+        "connected" => row.with_text("state", "ready").with_copy("toolCount", entry),
+        "connecting" => row.with_text("state", "connecting"),
+        "disconnected" => row.with_text("state", "idle"),
+        _ => row.with_text("state", "blocked").with_text("code", state).with_text("reason", entry.owned("detail") ?? usual_reason(state)),
+    }
+}
+
+priv fn usual_reason(state: str) -> str {
+    match state {
+        "needsSetup" => "Needs setup on this machine",
+        "unavailable" => "Unavailable on this machine",
+        "needsAuthorization" => "Needs authorization",
+        "expired" => "Authorization expired",
+        "error" => "Connection error",
+        _ => state.clone(),
+    }
+}

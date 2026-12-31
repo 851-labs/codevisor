@@ -1,0 +1,130 @@
+namespace server.browser
+
+priv const NOT_OURS: str = "This session can only close tabs it opened. If the user asked to close a specific tab, use browser.user.closeTab with a fresh entry from browser.user.openTabs()."
+
+fn change_tabs(act: Act) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if act.args.is_text("action", "new") { return open_tab(act)? }
+    let action = act.text("action")?
+    let targets = act.browser.targets()?
+    match action {
+        "select" => select_tab(act, targets)?,
+        "close" => close_own_tab(act, targets)?,
+        "list" => {},
+        _ => fail plain("tabs.action must be list, new, close, or select"),
+    }
+    tab_list(act, targets)
+}
+
+fn close_user_tab(act: Act) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let id = act.args.owned("id") ?? ""
+    if id == "" || !act.args.has("title") || !act.args.has("url") { fail plain("closeTab expects a tab returned by browser.user.openTabs().") }
+    let target = tab_with_id(act.browser.targets()?, id)?
+    if has_changed(act.args, target) { fail plain("The observed user tab changed. List user tabs again before closing it.") }
+    close_tab(act, target.id)?
+    server.tabs.json_result(server.values.object().with_text("closed", target.id))
+}
+
+fn close_target(browser: server.tabs.Browser, id: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let answer = browser.send("Target.closeTarget", server.values.object().with_text("targetId", id), .None)?
+    if answer.flag_of("success") == .Some(false) { fail plain("The browser could not close that tab.") }
+}
+
+fn require_own_tab(act: Act, id: str) fails { server.thrown.Thrown } { if !act.held().may_close(id) { fail plain(NOT_OURS) } }
+
+fn forget_target(act: Act, id: str) {
+    act.browser.discard_target(id)
+    act.change({ mut held => held.lose_tab(id) })
+}
+
+fn adopt_popups(app: server.app.App, browser: server.tabs.Browser, key: str) {
+    if browser.kind != .Managed { return }
+    for (popup, opener) in browser.popups() { app.browsers.adopt(key, popup, opener) }
+}
+
+priv fn open_tab(act: Act) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let address = act.args.owned("url") ?? server.tabs.BLANK
+    let id = make_tab(act, address)?
+    act.change({ mut held => held.select_created(id) })
+    let targets = act.browser.wait_for_created(id, address)?
+    group_created(act)?
+    tab_list(act, targets)
+}
+
+priv fn make_tab(act: Act, address: str) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if act.place.kind != .Managed { return act.browser.create_target(address)? }
+    let before: Vec<str> = [target.id.clone() for target in act.browser.targets()?]
+    act.browser.create_target(address) catch { problem => fail without_stray_tabs(act, before, problem) }
+}
+
+priv fn without_stray_tabs(act: Act, before: Vec<str>, problem: server.thrown.Thrown) -> server.thrown.Thrown needs { server.app.AppHost } {
+    let owned = act.app.browsers.owned_tabs()
+    let after: Option<Vec<server.tabs.Target>> = try act.browser.targets()
+    for target in after ?? [] {
+        if before.contains(target.id) || owned.contains(target.id) { continue }
+        let _: Option<()> = try close_target(act.browser, target.id)
+    }
+    problem.clone()
+}
+
+priv fn select_tab(act: Act, targets: Vec<server.tabs.Target>) fails { server.thrown.Thrown } {
+    let target = requested_tab(act, targets)?
+    if has_changed(act.args, target) { fail plain("The observed user tab changed. List user tabs again before claiming it.") }
+    act.change({ mut held =>
+        held.selected = .Some(target.id.clone())
+        held.take_tab(target.id, .Claimed)
+    })
+}
+
+priv fn close_own_tab(act: Act, targets: Vec<server.tabs.Target>) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let target = closing_tab(act, targets) ?? fail plain("There is no browser tab to close")
+    require_own_tab(act, target.id)?
+    close_tab(act, target.id)?
+}
+
+priv fn closing_tab(act: Act, targets: Vec<server.tabs.Target>) -> Option<server.tabs.Target> {
+    if act.args.owned("id") is .Some(id) { return server.tabs.target_with(targets, id) }
+    if act.args.number_of("index") is .Some(index) { return tab_at(targets, index) }
+    let selected = act.held().selected ?? return .None
+    server.tabs.target_with(targets, selected)
+}
+
+priv fn close_tab(act: Act, id: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    close_target(act.browser, id)?
+    act.change({ mut held =>
+        if held.selected == .Some(id.clone()) { held.selected = .None }
+        held.lose_mark(id)
+    })
+    forget_target(act, id)
+}
+
+priv fn requested_tab(act: Act, targets: Vec<server.tabs.Target>) -> server.tabs.Target fails { server.thrown.Thrown } {
+    if act.args.owned("id") is .Some(id) { return tab_with_id(targets, id)? }
+    let index = act.number("index")?
+    tab_at(targets, index) ?? fail plain("No browser tab at index ${server.text.number_text(index)}")
+}
+
+priv fn tab_at(targets: Vec<server.tabs.Target>, index: f64) -> Option<server.tabs.Target> {
+    if index < 0.0 || index.trunc() != index || index.to_u64() >= targets.len() { return .None }
+    .Some(targets[index.to_u64()].clone())
+}
+
+priv fn tab_with_id(targets: Vec<server.tabs.Target>, id: str) -> server.tabs.Target fails { server.thrown.Thrown } { server.tabs.target_with(targets, id) ?? fail plain("No browser tab with id $id") }
+
+priv fn has_changed(args: server.values.Value, target: server.tabs.Target) -> bool {
+    let title = args.owned("title") ?? target.title
+    let address = args.owned("url") ?? target.address
+    title != target.title || address != target.address
+}
+
+priv fn tab_list(act: Act, targets: Vec<server.tabs.Target>) -> server.values.Value {
+    let held = act.held()
+    let own_only = act.args.is_text("scope", "session")
+    let rows: Vec<server.values.Value> = []
+    for target in targets {
+        if own_only && !held.owns(target.id) { continue }
+        let row = server.values.object().with_text("id", target.id).with_number("index", rows.len()).with_flag("selected", held.selected == .Some(target.id.clone())).with_some_real("groupId", target.group)
+        if held.origin_of(target.id) is .Some(origin) { row = move row.with_text("origin", origin.word()) }
+        rows.push(row.with_text("title", target.title).with_text("url", target.address))
+    }
+    server.tabs.json_result(server.values.object().with("tabs", server.values.list(rows)))
+}

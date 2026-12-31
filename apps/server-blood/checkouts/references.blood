@@ -1,0 +1,23 @@
+namespace server.checkouts
+
+pub struct NamedBranch { pub name: str, pub is_remote: bool }
+
+pub struct References { pub current: Option<str>, pub default_base: Option<str>, pub branches: Vec<NamedBranch> }
+
+pub fn references(git: server.git.Git, at: server.git.Place) -> References needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    require_work_tree(git, at.folder)?
+    let current = git.ask("current-branch", ["symbolic-ref", "--short", "--quiet", "HEAD"], at)
+    let listed = git.query("list-refs", ["for-each-ref", "--format=%(refname)%00%(symref)", "refs/heads/", "refs/remotes/"], at)?
+    let branches: Vec<NamedBranch> = []
+    for reference in refs_in(listed) { if reference.target == "" { branches.push(branch_named(reference.name)) } }
+    References { current, default_base: default_base(git, at), branches }
+}
+
+priv fn branch_named(reference: str) -> NamedBranch {
+    let is_remote = reference.starts_with(REMOTE_BRANCHES)
+    let prefix = if is_remote { REMOTE_BRANCHES } else { LOCAL_BRANCHES }
+    NamedBranch { name: reference[prefix.len()..].clone(), is_remote }
+}
+
+priv const LOCAL_BRANCHES: str = "refs/heads/"
+priv const REMOTE_BRANCHES: str = "refs/remotes/"

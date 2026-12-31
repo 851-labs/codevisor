@@ -1,0 +1,29 @@
+namespace server.telemetry
+
+priv struct Window { started: f64, seen: std.Set<str> }
+
+pub linear struct Limiter { priv window: std.sync.Shared<std.sync.Mutex<Window>> }
+
+priv const WINDOW_MS: f64 = 600000.0
+priv const MOST_IN_WINDOW: u64 = 20
+
+pub fn Limiter.new() -> Limiter { Limiter { window: std.sync.Shared.new_mutex(Window { started: std.f64.NEG_INFINITY, seen: std.Set.new<str>() }) } }
+
+pub fn Limiter.share(limiter: Limiter) -> Limiter { Limiter { window: limiter.window.share() } }
+
+pub fn Limiter.release(move limiter: Limiter) {
+    let Limiter { window } = move limiter
+    std.sync.Shared.release_mutex(move window)
+}
+
+fn Limiter.admits(limiter: Limiter, key: str, now_ms: f64) -> bool {
+    limiter.window.with_mutex({ mut window =>
+        if now_ms - window.started >= WINDOW_MS {
+            window.started = now_ms
+            window.seen = std.Set.new<str>()
+        }
+        if window.seen.contains(key) || window.seen.len() >= MOST_IN_WINDOW { return false }
+        window.seen.insert(key.clone())
+        true
+    })
+}

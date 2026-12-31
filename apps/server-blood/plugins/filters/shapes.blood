@@ -1,0 +1,95 @@
+namespace server.plugins.filters
+
+@derive(Copy, Eq) enum ShapeKind { Text, Whole, Real, Flag, Any, List, Map, Record }
+
+struct FieldShape { kind: ShapeKind, is_nullable: bool = false, names: Vec<str> = [], parts: Vec<FieldShape> = [] }
+
+priv struct Declared { type: str, is_nullable: bool }
+
+priv const MOST_DEPTH: u64 = 8
+priv const LITERAL_WORDS: str = "true false null in"
+priv const EXACT_WHOLES: f64 = 9007199254740991.0
+
+fn shape_of(schema: server.values.Value) -> FieldShape { shape_at(schema, 0) }
+
+fn FieldShape.is_plain_record(shape: FieldShape) -> bool { shape.kind == .Record && !shape.is_nullable }
+
+fn FieldShape.child(shape: FieldShape, name: str) -> FieldShape {
+    if shape.kind == .Map { return shape.parts[0].clone() }
+    if shape.kind == .Record {
+        let at: Option<u64> = shape.names.find_index({ known => known == name })
+        if at is .Some(index) { return shape.parts[index].clone() }
+    }
+    any_shape()
+}
+
+fn FieldShape.type_name(shape: FieldShape) -> str {
+    if shape.is_nullable { return "dyn" }
+    match shape.kind {
+        .Text => "string",
+        .Whole => "int",
+        .Real => "double",
+        .Flag => "bool",
+        .Any => "dyn",
+        .List => "list<${shape.parts[0].type_name()}>",
+        .Map => "map<string, ${shape.parts[0].type_name()}>",
+        .Record => "map<string, dyn>",
+    }
+}
+
+fn FieldShape.datum(shape: FieldShape, value: server.values.Value) -> server.cel.Datum {
+    if shape.kind == .Whole { if value.as_number() is .Some(number) { if number.trunc() == number && std.f64.max(number, 0.0 - number) <= EXACT_WHOLES { return .Whole { number: number.to_i64() } } } }
+    if value.is_list() {
+        let item = if shape.kind == .List { shape.parts[0].clone() } else { any_shape() }
+        return .List { items: [item.datum(known) for known in value.items().to_vec()] }
+    }
+    if value.is_object() { return .Map { entries: shape.entries(value) } }
+    server.cel.datum_of(value)
+}
+
+fn FieldShape.entries(shape: FieldShape, value: server.values.Value) -> Vec<server.cel.Entry> {
+    [server.cel.Entry { name: name.clone(), value: shape.child(name).datum(value.part(name) ?? server.values.null()) } for name in value.names().to_vec()]
+}
+
+priv fn any_shape() -> FieldShape { FieldShape { kind: .Any } }
+
+priv fn shape_at(schema: server.values.Value, depth: u64) -> FieldShape {
+    if !schema.is_object() || depth > MOST_DEPTH { return any_shape() }
+    let declared = declared_type(schema)
+    let shape = typed_shape(schema, declared.type, depth)
+    shape.is_nullable = declared.is_nullable
+    shape
+}
+
+priv fn declared_type(schema: server.values.Value) -> Declared {
+    if schema.owned("type") is .Some(type) { return Declared { type, is_nullable: false } }
+    let kinds = schema.items_of("type").to_vec()
+    if kinds.len() == 0 { return Declared { type: if schema.part("type") is .Some(_) { "dyn" } else { "" }, is_nullable: false } }
+    let concrete = [kind.clone() for kind in kinds if (kind.as_text() ?? "") != "null"]
+    let type: str = if concrete.len() == 1 { "${concrete[0].as_text() ?? "dyn"}" } else { "dyn" }
+    Declared { type, is_nullable: concrete.len() < kinds.len() }
+}
+
+priv fn typed_shape(schema: server.values.Value, type: str, depth: u64) -> FieldShape {
+    match type {
+        "array" => FieldShape { kind: .List, parts: [shape_at(schema.part("items") ?? server.values.missing(), depth + 1)] },
+        "object" => object_shape(schema, depth),
+        "" => if schema.has("properties") { object_shape(schema, depth) } else { any_shape() },
+        "boolean" => FieldShape { kind: .Flag },
+        "integer" => FieldShape { kind: .Whole },
+        "number" => FieldShape { kind: .Real },
+        "string" => FieldShape { kind: .Text },
+        _ => any_shape(),
+    }
+}
+
+priv fn object_shape(schema: server.values.Value, depth: u64) -> FieldShape {
+    let properties = schema.record("properties")
+    let names = [name.clone() for name in properties.names().to_vec() if is_identifier(name)]
+    if names.len() == 0 { return FieldShape { kind: .Map, parts: [shape_at(schema.part("additionalProperties") ?? server.values.missing(), depth + 1)] } }
+    FieldShape { kind: .Record, parts: [shape_at(properties.record(name), depth + 1) for name in names], names }
+}
+
+priv fn is_identifier(name: str) -> bool {
+    server.text.matches(name, "^[A-Za-z_][A-Za-z0-9_]*$$") && !server.cel.is_reserved(name) && !std.text.split(LITERAL_WORDS, " ").contains(name)
+}

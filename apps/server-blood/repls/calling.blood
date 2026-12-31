@@ -1,0 +1,37 @@
+namespace server.repls
+
+priv linear struct Calling {
+    run: server.gateway.Run,
+    kind: server.sandbox.Kind,
+    call: server.sandbox.ToolCall,
+    caller: server.sandbox.Caller,
+    working: std.sync.Shared<std.sync.Atomic<u32>>,
+}
+
+fn start_call(run: server.gateway.Run, kind: server.sandbox.Kind, call: server.sandbox.ToolCall, move caller: server.sandbox.Caller, move working: std.sync.Shared<std.sync.Atomic<u32>>) needs { server.app.AppHost } {
+    let _ = working.with { count => count.fetch_add(1, .AcqRel) }
+    let calling = Calling { run: run.share(), kind, call: call.clone(), caller: move caller, working: move working }
+    run.app.crew.keep(std.sys.Thread.spawn<Calling, ()>(move calling, std.sys.Thread.Options {}, |move calling| {
+        let answer = calling.answer()
+        Calling.end(move calling, answer)
+    }), { move refused => Calling.end(move refused, .Err(server.sandbox.ToolProblem {})) })
+}
+
+priv fn Calling.answer(calling: Calling) -> Result<server.values.Value, server.sandbox.ToolProblem> needs { server.app.AppHost } {
+    match calling.kind {
+        .Computer => try server.computer.answer_cell(calling.run, calling.call),
+        .Browser => try server.browser.answer_cell(calling.run, calling.call),
+        .Execute => .Err(server.sandbox.ToolProblem {}),
+    }
+}
+
+priv fn Calling.end(move calling: Calling, answer: Result<server.values.Value, server.sandbox.ToolProblem>) needs { server.app.Parting } {
+    let Calling { run, kind, call, caller, working } = move calling
+    match answer {
+        .Ok(value) => server.sandbox.Caller.answer(move caller, value),
+        .Err(problem) => server.sandbox.Caller.refuse(move caller, problem),
+    }
+    let _ = working.with { count => count.fetch_sub(1, .AcqRel) }
+    std.sync.Shared.release_atomic(move working)
+    server.gateway.Run.release(move run)
+}

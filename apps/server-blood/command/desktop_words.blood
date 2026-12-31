@@ -1,0 +1,77 @@
+namespace server.command
+
+fn described(status: server.values.Value) -> str {
+    match status.said("state") {
+        "running" => "a desktop is running",
+        "stopped" => "a desktop is set up but not running",
+        "outdated" => "a desktop set up for an older Codevisor",
+        _ => "no desktop set up",
+    }
+}
+
+fn state_lines(status: server.values.Value) -> Vec<str> {
+    let state = status.said("state")
+    if state == "none" { return ["No desktop on this machine. Set one up with: $SETUP_DESKTOP"] }
+    if state == "outdated" { return ["This machine's desktop was set up for an older version of Codevisor.", "Set it up again with: $SETUP_DESKTOP"] }
+    let place = if status.number_of("display") is .Some(display) { " on display :${display.to_u64()}" } else { "" }
+    let owner = status.said("account")
+    let head = if state == "running" { "The desktop is running as $owner$place." } else { "The desktop is set up as $owner$place but isn't running: ${status.owned("problem") ?? "no reason found"}" }
+    [head, boot_line(status), "Log: ${status.said("logHint")}"]
+}
+
+fn linger_command(status: server.values.Value) -> str {
+    let account = status.said("account")
+    "sudo loginctl enable-linger ${if is_account(account) { account } else { "<the server's account>" }}"
+}
+
+fn screen_lines(status: server.values.Value) -> Vec<str> {
+    if status.object_of("screen") is .None { return [] }
+    let screen = status.record("screen")
+    let account = status.said("account")
+    match screen.said("state") {
+        "none" => unshared_lines(screen),
+        "running" => ["The screen${place_of(screen)} is shared as $account."],
+        "waiting" => ["The screen is set up to be shared, but $account isn't logged in at it${others_in(screen)}."],
+        _ => ["The screen is set up to be shared but isn't: ${screen.owned("problem") ?? "no reason found"}"],
+    }
+}
+
+fn who_is_there(status: server.values.Value) -> str {
+    let screen = status.record("screen")
+    if screen.has("session") { return "${status.said("account")} is logged in at this machine's screen${place_of(screen)}" }
+    let others = screen.texts_of("others")
+    if others.is_empty() { return "nobody is logged in at this machine's screen" }
+    "${named(others)} logged in at this machine's screen"
+}
+
+priv fn boot_line(status: server.values.Value) -> str {
+    if status.is_on("unitOwnedByAnother") { return "It won't come back by itself once it stops: another Codevisor server on this account owns the desktop unit (codevisor-desktop.service)." }
+    if status.is_on("startsAtBoot") { return "It starts at boot." }
+    if status.has("startAtBootHint") { return "It starts at boot once this account lingers: ${linger_command(status)}" }
+    "It starts when the Codevisor server starts, not by itself at boot."
+}
+
+priv fn unshared_lines(screen: server.values.Value) -> Vec<str> {
+    match screen.said("session") {
+        "" => [],
+        "wayland" => ["This machine's screen isn't shared. ${server.desktops.WAYLAND_NOT_SHARED}"],
+        _ => ["This machine's screen isn't shared. Share it with: $SETUP_DESKTOP --screen"],
+    }
+}
+
+priv fn place_of(screen: server.values.Value) -> str {
+    let display = screen.owned("display") ?? return ""
+    let kind = match screen.said("session") {
+        "x11" => "X11, ",
+        "wlroots" => "Wayland, ",
+        _ => "",
+    }
+    " (${kind}display $display)"
+}
+
+priv fn others_in(screen: server.values.Value) -> str {
+    let others = screen.texts_of("others")
+    if others.is_empty() { "" } else { " (${named(others)})" }
+}
+
+priv fn named(accounts: Vec<str>) -> str { "${std.text.join(accounts, " and ")} ${if accounts.len() == 1 { "is" } else { "are" }}" }

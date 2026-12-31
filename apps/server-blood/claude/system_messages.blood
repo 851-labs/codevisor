@@ -1,0 +1,71 @@
+namespace server.claude
+
+priv const OVERLOADED: f64 = 529.0
+priv const TOO_MANY_REQUESTS: f64 = 429.0
+priv const SERVER_ERROR: f64 = 500.0
+priv const SIGNED_OUT: str = "authentication_failed"
+
+pub fn State.hear_system(mut state: State, message: server.values.Value) needs { Hearing } {
+    match message.owned("subtype") ?? "" {
+        "commands_changed" => {
+            state.skills.commands = .Some(message.items_of("commands").to_vec())
+            state.publish_skills()
+        },
+        "api_retry" => state.hear_retry(message),
+        "status" => state.hear_compaction(message),
+        "task_started" => {
+            state.begin_fork(message)
+            state.begin_task(message)
+        },
+        "task_progress" => state.describe_task(message),
+        "task_updated" => state.change_task(message),
+        "task_notification" => state.end_task(message),
+        "background_tasks_changed" => state.replace_tasks(message.items_of("tasks")),
+        "session_state_changed" => {
+            let name = message.owned("state") ?? ""
+            state.announce_runtime(name)
+            if name == "idle" { state.resolve_held_result() }
+        },
+        _ => {},
+    }
+}
+
+priv fn State.hear_retry(mut state: State, message: server.values.Value) needs { server.harness.EmitHost } {
+    if !state.turn.is_active { return }
+    if message.is_text("error", SIGNED_OUT) {
+        if state.trouble.code == SIGNED_OUT { return }
+        state.trouble.code = SIGNED_OUT
+        return server.harness.Pending.drop(state.client.ask("interrupt", .None))
+    }
+    let retrying = server.values.object()
+        .with_some_real("attempt", above_zero(message.number_of("attempt")))
+        .with_text("message", reason_for(message))
+        .with_some_real("of", above_zero(message.number_of("max_retries")))
+    state.emitter.update(server.values.object().with("retrying", retrying).with_text("turnId", state.turn.id))
+}
+
+priv fn above_zero(number: Option<f64>) -> Option<f64> { if (number ?? 0.0) > 0.0 { number } else { .None } }
+
+priv fn reason_for(message: server.values.Value) -> str {
+    let status = message.number_of("error_status") ?? 0.0
+    if status == OVERLOADED || message.is_text("error", "overloaded") { return "Claude is overloaded, retrying" }
+    if status == TOO_MANY_REQUESTS || message.is_text("error", "rate_limit") { return "Claude is temporarily rate limited, retrying" }
+    if status >= SERVER_ERROR { "Claude returned a server error, retrying" } else { "Claude connection was interrupted, retrying" }
+}
+
+priv fn State.hear_compaction(mut state: State, message: server.values.Value) needs { server.harness.EmitHost } {
+    let .Some(status) = compaction_status(message) else { return }
+    let is_beginning = status == "started"
+    if is_beginning || state.compaction is .None { state.compaction = .Some(server.harness.new_id()) }
+    state.emitter.output(server.values.object()
+        .with_some_text("compactionId", state.compaction)
+        .with_text("sessionUpdate", "context_compaction")
+        .with_text("status", status))
+    if !is_beginning { state.compaction = .None }
+}
+
+priv fn compaction_status(message: server.values.Value) -> Option<str> {
+    if message.is_text("compact_result", "success") { return .Some("completed") }
+    if message.is_text("compact_result", "failed") { return .Some("failed") }
+    if message.is_text("status", "compacting") { .Some("started") } else { .None }
+}

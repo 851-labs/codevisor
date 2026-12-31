@@ -1,0 +1,25 @@
+namespace server.githosts
+
+pub fn git_auth_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if !request.path.starts_with("/v1/git/auth/") { return .None }
+    if request.is("GET", "/v1/git/auth/status") {
+        let host = std.text.trim(request.said("host")).clone()
+        if host == "" { fail server.http.bad_request("Missing host") }
+        return .Some(server.http.ok(sign_in_status(app, host)?))
+    }
+    if request.is("POST", "/v1/git/auth/login") { return .Some(server.http.created(begin_sign_in(app, connection.shaped("StartGitAuthRequest")?.said("host"))?)) }
+    if request.is("PUT", "/v1/git/auth/sign-ins") {
+        let given = connection.shaped("ApplyGitSignInsRequest")?
+        let env = git_environment(app)?
+        let applied = [apply_sign_in(app, sign_in, env) for sign_in in given.items_of("signIns")]
+        return .Some(server.http.ok(server.values.object().with("applied", server.values.list(applied))))
+    }
+    if request.id_at("GET", "/v1/git/auth/login/:flowId")? is .Some(id) { return .Some(server.http.ok(app.git_sign_ins.flow(id) ?? fail unknown(id))) }
+    if request.id_at("DELETE", "/v1/git/auth/login/:flowId")? is .Some(id) {
+        if !cancel_sign_in(app, id) { fail unknown(id) }
+        return .Some(server.http.no_content())
+    }
+    .None
+}
+
+priv fn unknown(id: str) -> server.http.Refused { server.http.not_found("Sign-in not found: $id") }

@@ -1,0 +1,128 @@
+namespace server.plugins.filters
+
+test "filters pick the events they describe" {
+    provide { std.sys.Host } {
+        assert unmatched(ALERT_SCHEMA, ALERT, [
+        r##"labels.host == "db-1" && severity in ["critical", "page"]"##,
+        r##"labels.host in {"db-1": true, "db-2": true}"##,
+        r##""team" in labels && labels.team != "web""##,
+        r##"labels.host.startsWith("db-") && annotations.summary.contains("Disk")"##,
+        r##"status == "firing" && values.cpu > 0.9"##,
+        r##"silenceCount == 0"##,
+        r##"endsAt == null"##,
+        r##"event.name == "alert.firing" && event.account.id == "acct-1""##,
+        r##"event.eventId.startsWith(fingerprint + ":")"##,
+        r##"timestamp(startsAt).getHours("America/New_York") == 6"##,
+        r##"timestamp(event.timestamp) - timestamp(startsAt) < duration("1h")"##,
+        ], true) == ""
+        assert unmatched(ALERT_SCHEMA, ALERT, [
+        r##"values.cpu >= 1"##,
+        r##"labels.nope == "x""##,
+        r##"has(labels.nope)"##,
+        r##"silenceCount > 2"##,
+        ], false) == ""
+        assert unmatched(MAIL_SCHEMA, MAIL, [
+        r##"from.email == "pat@client.com" && "INBOX" in labels"##,
+        r##"!("SPAM" in labels) && from.name == "Pat""##,
+        r##"subject.matches("^Invoice \\d+")"##,
+        r##"attachments.exists(a, a.filename.endsWith(".pdf") && a.size > 1000)"##,
+        r##"size(to) > 1 && hasAttachments"##,
+        r##"to.filter(t, t.endsWith("@example.com")).exists(t, t.startsWith("billing"))"##,
+        r##"to.exists(a, to.exists(b, a != b && a.startsWith("me")))"##,
+        ], true) == ""
+        assert unmatched(MAIL_SCHEMA, MAIL, [
+        r##"attachments.all(a, a.size < 1000)"##,
+        r##"subject.matches("^Receipt")"##,
+        r##"sizeEstimate >= 1000000"##,
+        ], false) == ""
+    }
+}
+
+test "a filter that can't work says why" {
+    assert unexplained(ALERT_SCHEMA, [
+        (r##"labels.host == 1"##, r##"no such overload: string == int in "labels.host == 1"."##),
+        (r##"nope == "x""##, r##"Unknown variable: nope in "nope". Fields: status, severity, labels, annotations, values, startsAt, endsAt, fingerprint, silenceCount, event."##),
+        (r##"status"##, r##"Filter must be true or false, but it gives string."##),
+        (r##"labels.host =="##, r##"Unexpected token: EOF at character 15."##),
+        (r##"status == é"##, r##"Unexpected character: é in "é"."##),
+    ]) == ""
+    assert unexplained(MAIL_SCHEMA, [
+        (r##"from.nope == "x""##, r##"No such key: nope in "nope"."##),
+        (r##"subject.matches(snippet)"##, r##"matches() needs a quoted pattern."##),
+        (r##"subject.matches("(a+)+$")"##, r##"The matches() pattern repeats a group that itself repeats or alternates."##),
+        (r##"to.exists(a, to.exists(b, to.exists(c, a == b && b == c)))"##, r##"Filters can nest at most 2 list macros."##),
+    ]) == ""
+}
+
+test "filters read as plain sentences" {
+    assert unexplained("true", [
+        (r##"labels.host == "db-1" && severity in ["critical", "page"]"##, r##"labels.host is "db-1" and severity is one of "critical" or "page""##),
+        (r##"severity in ["critical", "page", "major"]"##, r##"severity is one of "critical", "page" or "major""##),
+        (r##"severity in ["critical"]"##, r##"severity is "critical""##),
+        (r##"severity in []"##, r##"severity is one of nothing"##),
+        (r##"!(severity in ["info", "debug"])"##, r##"severity is not one of "info" or "debug""##),
+        (r##""INBOX" in labels"##, r##"labels contains "INBOX""##),
+        (r##"!("SPAM" in labels)"##, r##"labels does not contain "SPAM""##),
+        (r##"values.cpu > 0.9 || count >= 3"##, r##"values.cpu is greater than 0.9 or count is at least 3"##),
+        (r##"a == 1 && (b == 2 || c == 3) || d == 4"##, r##"(a is 1 and (b is 2 or c is 3)) or d is 4"##),
+        (r##"!(status == "firing")"##, r##"not (status is "firing")"##),
+        (r##"subject.startsWith("Invoice") && from.email.endsWith("@client.com")"##, r##"subject starts with "Invoice" and from.email ends with "@client.com""##),
+        (r##"subject.matches("^Inv")"##, r##"subject matches the pattern "^Inv""##),
+        (r##"has(labels.host)"##, r##"labels.host is set"##),
+        (r##"to.exists(t, t == "me")"##, r##"to.exists(t, t == "me")"##),
+        (r##"!hasAttachments"##, r##"not (hasAttachments)"##),
+    ]) == ""
+}
+
+test "no filter means every event" {
+    provide { std.sys.Host } {
+        let .Ok(filter) = try compiled(.Some("  "), .None) else { return }
+        assert filter.explained == "every event"
+        assert filter.matches(server.values.missing(), moment())
+    }
+}
+
+test "slow patterns are refused" {
+    for (pattern, problem) in [
+        (r##"^Invoice \d+$"##, r##""##),
+        (r##"(?:re|fwd): (urgent)?"##, r##""##),
+        (r##"(ab)+"##, r##""##),
+        (r##"([\](+*|]x)+"##, r##""##),
+        (r##"(a\+)+"##, r##""##),
+        (r##"((a|b)c)?"##, r##""##),
+        (r##"(unclosed"##, r##"is not a valid regular expression"##),
+        (r##"(a)\1"##, r##"uses a back-reference"##),
+        (r##"(?<w>a)\k<w>"##, r##"uses a back-reference"##),
+        (r##"(a+)+$"##, r##"repeats a group that itself repeats or alternates"##),
+        (r##"(a|aa)*"##, r##"repeats a group that itself repeats or alternates"##),
+        (r##"(a{2,})+"##, r##"repeats a group that itself repeats or alternates"##),
+        (r##"(x(a*)y){3}"##, r##"repeats a group that itself repeats or alternates"##),
+    ] { assert (pattern_problem(pattern) ?? "") == problem }
+}
+
+priv fn unmatched(schema: str, payload: str, expressions: Vec<str>, wanted: bool) -> str needs { std.sys.Fs } {
+    let known = server.values.parse_json_text(payload) ?? server.values.missing()
+    for expression in expressions {
+        let .Ok(filter) = try compiled(.Some(expression.clone()), server.values.parse_json_text(schema)) else { return "refused: $expression" }
+        if filter.matches(known, moment()) != wanted { return expression.clone() }
+    }
+    ""
+}
+
+priv fn unexplained(schema: str, cases: Vec<(str, str)>) -> str {
+    for (expression, wanted) in cases {
+        let said = match try compiled(.Some(expression.clone()), server.values.parse_json_text(schema)) {
+            .Ok(filter) => filter.explained,
+            .Err(rejected) => rejected.message,
+        }
+        if said != wanted { return "$expression: $said" }
+    }
+    ""
+}
+
+priv fn moment() -> Context { Context { event_id: "a1b2c3:1", name: "alert.firing", at: "2026-10-27T10:00:00Z", account: .Some("acct-1") } }
+
+priv const ALERT_SCHEMA: str = r##"{"type":"object","properties":{"status":{"type":"string"},"severity":{"type":"string"},"labels":{"type":"object","additionalProperties":{"type":"string"}},"annotations":{"type":"object","additionalProperties":{"type":"string"}},"values":{"type":"object","additionalProperties":{"type":"number"}},"startsAt":{"type":"string"},"endsAt":{"type":["string","null"]},"fingerprint":{"type":"string"},"silenceCount":{"type":"integer"}}}"##
+priv const ALERT: str = r##"{"status":"firing","severity":"critical","labels":{"alertname":"HighCPU","host":"db-1","team":"storage"},"annotations":{"summary":"Disk almost full on db-1"},"values":{"cpu":0.95},"startsAt":"2026-10-27T10:00:00Z","endsAt":null,"fingerprint":"a1b2c3","silenceCount":0}"##
+priv const MAIL_SCHEMA: str = r##"{"type":"object","properties":{"from":{"type":"object","properties":{"email":{"type":"string"},"name":{"type":"string"}}},"to":{"type":"array","items":{"type":"string"}},"subject":{"type":"string"},"snippet":{"type":"string"},"labels":{"type":"array","items":{"type":"string"}},"sizeEstimate":{"type":"integer"},"hasAttachments":{"type":"boolean"},"attachments":{"type":"array","items":{"type":"object","properties":{"filename":{"type":"string"},"size":{"type":"integer"}}}}}}"##
+priv const MAIL: str = r##"{"from":{"email":"pat@client.com","name":"Pat"},"to":["me@example.com","billing@example.com"],"subject":"Invoice 42 for October","snippet":"Please find attached","labels":["INBOX","UNREAD"],"sizeEstimate":48213,"hasAttachments":true,"attachments":[{"filename":"invoice-42.pdf","size":2048}]}"##

@@ -1,0 +1,109 @@
+namespace server.codex
+
+priv const NO_CONVERSATION: str = "(?i)thread not found|no rollout found for thread"
+
+pub fn open(
+    host: server.harness.Host,
+    emitter: server.harness.Emitter,
+    steps: server.harness.Steps,
+    opening: server.harness.Opening,
+) -> Session needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let (client, incoming) = connect(host, opening, steps)?
+    let session = Session.begin(move client, host, emitter, opening.account, opening.folder)
+    session.follow(move incoming)
+    match try session.prepare(steps, opening) {
+        .Ok(_) => move session,
+        .Err(failure) => {
+            session.client.close_later(host)
+            Session.release(move session)
+            fail failure.clone()
+        },
+    }
+}
+
+pub fn Session.metadata(session: Session) -> server.values.Value {
+    session.change { mut state =>
+        let described = server.values.object()
+            .with("configOptions", state.choices.options())
+            .with("modes", state.choices.modes())
+            .with_text("sessionId", state.key)
+            .with_flag("supportsGoals", true)
+        if state.skills is .Some(skills) { described = described.with("skills", described_skills(skills)) }
+        described
+    }
+}
+
+pub fn Session.refresh_skills(session: Session, is_forced: bool) needs { server.harness.HarnessHost } {
+    let folder = session.change { mut state => state.folder.clone() }
+    let asked = server.values.object()
+        .with("cwds", server.values.texts([folder]))
+        .with_some_flag("forceReload", if is_forced { .Some(true) } else { .None })
+    let .Ok(listed) = try session.request("skills/list", asked) else { return }
+    let skills = skills_from(listed)
+    session.change { mut state =>
+        let known = std.mem.replace(mut state.skills, .Some(skills.clone()))
+        if known != .Some(skills.clone()) { state.emitter.output(server.harness.skills_update(described_skills(skills))) }
+    }
+}
+
+pub fn Session.greet(session: Session, steps: server.harness.Steps) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    introduce(session.client, steps)?
+    session.sign_in(steps)?
+}
+
+pub fn Session.leave(session: Session) needs { server.harness.HarnessHost } { session.client.close_later(session.host) }
+
+priv fn Session.prepare(session: Session, steps: server.harness.Steps, opening: server.harness.Opening) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    session.greet(steps)?
+    steps.enter("thread/start")
+    let opened = session.open_thread(opening, thread_config(session.host, opening))?
+    let .Some(thread) = nested_id(opened, "thread") else { fail server.harness.failed("codex app-server did not return a thread id") }
+    session.change { mut state =>
+        state.thread = thread.clone()
+        state.key = opening.resume.clone() ?? thread.clone()
+        state.choices.model = server.harness.sanitized_model(text_in(opened, "model") ?? "")
+        if opening.resume is .Some(_) || opening.options.fork_from is .Some(_) { state.titling.leave_alone() }
+    }
+
+    steps.enter("model/list")
+    let listed = try session.list_models()
+    if listed is .Err(failure) && steps.is_tracked() { fail failure.clone() }
+    steps.enter("skills/list")
+    session.refresh_skills(false)
+    session.change { mut state => state.is_attached = true }
+    if opening.resume is .Some(_) && opening.options.interrupted is .Some(interrupted) { session.resume_turn(interrupted)? }
+}
+
+priv fn Session.open_thread(session: Session, opening: server.harness.Opening, config: server.values.Value) -> server.values.Value fails { server.harness.Failure } {
+    let asked = server.values.object().with("config", config.clone()).with_text("cwd", opening.folder)
+    if opening.options.fork_from is .Some(source) {
+        return session.request("thread/fork", asked.with_flag("deferGoalContinuation", true).with_flag("excludeTurns", true).with_text("threadId", source))?
+    }
+    let .Some(resumed) = opening.resume else { return session.request("thread/start", asked)? }
+    match try session.request("thread/resume", asked.with_text("threadId", resumed)) {
+        .Ok(opened) => opened.clone(),
+        .Err(failure) => {
+            let missing = failure.clone()
+            missing.conversation_missing = server.text.matches(failure.message, NO_CONVERSATION)
+            fail missing
+        },
+    }
+}
+
+priv fn Session.list_models(session: Session) fails { server.harness.Failure } {
+    let models = models_from(session.request("model/list", server.values.object())?)
+    if models.len() == 0 { fail server.harness.failed("Codex model/list returned no visible models") }
+    session.change { mut state =>
+        state.choices.models = models.clone()
+        state.choices.adopt_default_effort()
+    }
+}
+
+priv fn Session.resume_turn(session: Session, interrupted: server.harness.InterruptedTurn) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    if interrupted.mode != "" {
+        if !is_known_mode(interrupted.mode) { fail server.harness.failed("Unknown Codex mode") }
+        session.change { mut state => state.choices.mode = interrupted.mode.clone() }
+    }
+    let items: Vec<server.values.Value> = if interrupted.stopped_tasks.len() == 0 { [] } else { [text_item(interrupted.notice)] }
+    if (try session.ask_turn(server.values.list(items))) is .Ok(pending) { server.harness.Pending.drop(move pending) }
+}

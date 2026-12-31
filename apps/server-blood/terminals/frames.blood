@@ -1,0 +1,55 @@
+namespace server.terminals
+
+priv const MOST_REPLAY_BYTES: u64 = 2097152
+priv const CONTROL_FRAME_BYTES: u64 = 16
+priv const COMPACT_AFTER: u64 = 1024
+
+@derive(Eq, Show) pub enum Frame {
+    Output { seq: u64, data: str, is_reset: bool },
+    Exit { seq: u64, code: Option<i64> },
+    Size { size: Size },
+}
+
+pub fn Frame.seq(frame: Frame) -> u64 {
+    match frame {
+        .Output { seq, .. } | .Exit { seq, .. } => seq,
+        .Size { .. } => 0,
+    }
+}
+
+pub struct Replay { priv frames: Vec<Frame>, priv head: u64, priv bytes: u64 }
+
+pub fn Replay.new() -> Replay { Replay { frames: [], head: 0, bytes: 0 } }
+
+pub fn Replay.first_seq(replay: Replay) -> Option<u64> {
+    if replay.head >= replay.frames.len() { .None } else { .Some(replay.frames[replay.head].seq()) }
+}
+
+pub fn Replay.push(mut replay: Replay, move frame: Frame) {
+    replay.bytes += bytes_of(frame)
+    replay.frames.push(frame)
+    while replay.bytes > MOST_REPLAY_BYTES && replay.frames.len() - replay.head > 1 {
+        replay.bytes -= bytes_of(replay.frames[replay.head])
+        replay.frames[replay.head] = .Size(UNKNOWN_SIZE)
+        replay.head += 1
+    }
+    if replay.head > COMPACT_AFTER && replay.head * 2 > replay.frames.len() { replay.compact() }
+}
+
+pub fn Replay.since(replay: Replay, last_seq: u64) -> Vec<Frame> {
+    let .Some(first) = replay.first_seq() else { return [] }
+    let start = std.num.min(replay.head + (last_seq + 1).saturating_sub(first), replay.frames.len())
+    replay.frames[start..].to_vec()
+}
+
+priv fn Replay.compact(mut replay: Replay) {
+    replay.frames = replay.frames[replay.head..].to_vec()
+    replay.head = 0
+}
+
+priv fn bytes_of(frame: Frame) -> u64 {
+    match frame {
+        .Output { data, .. } => data.len(),
+        .Exit { .. } | .Size { .. } => CONTROL_FRAME_BYTES,
+    }
+}

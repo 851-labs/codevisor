@@ -1,0 +1,31 @@
+namespace server.attachments
+
+pub struct DiskFile { pub path: str, pub metadata: server.values.Value }
+
+pub fn disk_file(app: server.app.App, id: str) -> DiskFile needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let file = app.with_store({ mut store => server.attachments.saved_file(mut store.db, id)? })? ?? fail server.http.not_found("File not found: $id")
+    let digest = file.metadata.said("sha256")
+    let size = (file.metadata.number_of("sizeBytes") ?? 0.0).to_u64()
+    let path = server.http.allowed(try app.cabinet.object_path(digest))?
+    if file.state != "sqlite" {
+        if is_whole(app.cabinet, path, digest, size, file.state == "disk") { return DiskFile { path, metadata: file.metadata.clone() } }
+        if file.state == "disk" { fail server.http.refused(500, "Attachment object is missing: $id") }
+    }
+    if file.bytes.len() != size || digest_of(file.bytes.view_of()) != digest { fail server.http.refused(500, "Attachment bytes are missing or corrupt: $id") }
+    let _ = server.http.allowed(try app.cabinet.put(file.bytes.view_of()))?
+    app.with_store({ mut store => mark_dual(mut store.db, id)? })?
+    DiskFile { path, metadata: file.metadata.clone() }
+}
+
+pub fn verified_file(app: server.app.App, id: str) -> DiskFile needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let file = disk_file(app, id)?
+    let size = (file.metadata.number_of("sizeBytes") ?? 0.0).to_u64()
+    if !app.cabinet.holds(file.metadata.said("sha256"), size) { fail server.http.refused(500, "Attachment object is missing or corrupt: $id") }
+    file
+}
+
+priv fn is_whole(cabinet: Cabinet, path: str, digest: str, size: u64, is_trusted: bool) -> bool needs { std.sys.Fs } {
+    if !is_trusted { return cabinet.holds(digest, size) }
+    let .Ok(info) = try server.files.target_info(path) else { return false }
+    info.kind == .File && info.len == size
+}

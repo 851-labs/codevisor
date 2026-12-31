@@ -1,0 +1,89 @@
+namespace server.upstream
+
+pub struct Notice { pub method: str, pub params: server.values.Value }
+
+pub linear struct Hub { priv ears: std.sync.Shared<std.sync.Mutex<Ears>> }
+
+pub linear struct Listening { pub notices: std.sync.Channel<Notice>, priv hub: Hub, priv number: u64 }
+
+pub enum Wanted { Method { name: str }, Stream { id: u64 } }
+
+priv linear struct Ears { next: u64, all: Vec<Ear>, is_closed: bool }
+
+priv linear struct Ear { number: u64, wanted: Wanted, sink: std.sync.Sink<Notice> }
+
+priv const SUBSCRIPTION: str = "io.modelcontextprotocol/subscriptionId"
+
+pub fn Hub.new() -> Hub { Hub { ears: std.sync.Shared.new_mutex(Ears { next: 1, all: Vec.new_linear<Ear>(), is_closed: false }) } }
+
+pub fn Hub.share(hub: Hub) -> Hub { Hub { ears: hub.ears.share() } }
+
+pub fn Hub.release(move hub: Hub) {
+    let Hub { ears } = move hub
+    std.sync.Shared.release_mutex_with(move ears, { move last =>
+        let Ears { next, all, is_closed } = move last
+        std.Vec.drain_with(move all, { move ear => Ear.release(move ear) })
+    })
+}
+
+pub fn Hub.listen(hub: Hub, move wanted: Wanted) -> Listening {
+    let notices = std.sync.Channel.unbounded<Notice>()
+    let number = hub.attach(move wanted, notices.sink())
+    Listening { notices: move notices, hub: hub.share(), number }
+}
+
+pub fn Listening.end(move listening: Listening) {
+    let Listening { notices, hub, number } = move listening
+    hub.detach(number)
+    std.sync.Channel.release(move notices)
+    Hub.release(move hub)
+}
+
+fn Hub.attach(hub: Hub, move wanted: Wanted, move sink: std.sync.Sink<Notice>) -> u64 {
+    std.sync.Shared.with_mutex(hub.ears, { mut ears =>
+        let number = ears.next
+        ears.next += 1
+        ears.all.push_linear(Ear { number, wanted: move wanted, sink: move sink })
+        number
+    })
+}
+
+fn Hub.detach(hub: Hub, number: u64) { std.sync.Shared.with_mutex(hub.ears, { mut ears => ears.drop(number) }) }
+
+pub fn Hub.hear(hub: Hub, method: str, params: server.values.Value) {
+    let subscription = params.record("_meta").number_of(SUBSCRIPTION)
+    std.sync.Shared.with_mutex(hub.ears, { mut ears =>
+        for ear in ears.all { if ear.wants(method, subscription) { let _ = ear.sink.try_send(Notice { method: method.clone(), params: params.clone() }) } }
+    })
+}
+
+pub fn Hub.close(hub: Hub) {
+    std.sync.Shared.with_mutex(hub.ears, { mut ears =>
+        ears.is_closed = true
+        let all = std.mem.replace(mut ears.all, Vec.new_linear<Ear>())
+        std.Vec.drain_with(move all, { move ear =>
+            ear.sink.close()
+            Ear.release(move ear)
+        })
+    })
+}
+
+pub fn Hub.is_closed(hub: Hub) -> bool { std.sync.Shared.with_mutex(hub.ears, { mut ears => ears.is_closed }) }
+
+priv fn Ear.wants(ear: Ear, method: str, subscription: Option<f64>) -> bool {
+    match ear.wanted {
+        .Method { name } => name == method,
+        .Stream { id } => if subscription is .Some(known) { known.to_u64() == id } else { false },
+    }
+}
+
+priv fn Ears.drop(mut ears: Ears, number: u64) {
+    let .Some(at) = ears.all.find_index({ ear => ear.number == number }) else { return }
+    let taken: Option<Ear> = try ears.all.swap_remove(at)
+    if move taken is .Some(ear) { Ear.release(move ear) }
+}
+
+priv fn Ear.release(move ear: Ear) {
+    let Ear { number, wanted, sink } = move ear
+    std.sync.Sink.release(move sink)
+}

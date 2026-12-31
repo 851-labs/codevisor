@@ -1,0 +1,88 @@
+namespace server.managed
+
+priv const HANDLE_DIGITS: u64 = 8
+
+pub fn project_record(assignment: Assignment) -> server.values.Value {
+    let project = assignment.project
+    let location = server.values.object()
+        .with_text("id", project.id)
+        .with_text("projectId", project.id)
+        .with_text("folderPath", project.folder)
+        .with_text("serverId", assignment.device)
+        .with_text("createdAt", project.created_at)
+        .with_flag("isGitRepository", true)
+    server.values.object()
+        .with_text("id", project.id)
+        .with_text("name", project.name)
+        .with_text("createdAt", project.created_at)
+        .with_text("origin", "codevisor")
+        .with_some_text("repoUrl", project.repository)
+        .with_some_text("repoKey", if project.repository is .Some(url) { server.workspaces.repo_key(url) } else { Option<str>.None })
+        .with("locations", server.values.list([location]))
+}
+
+pub fn empty_snapshot(assignment: Assignment) -> server.values.Value {
+    server.values.object()
+        .with_number("eventCursor", 0)
+        .with("projects", server.values.list([project_record(assignment)]))
+        .with("checkouts", server.values.list([]))
+        .with("sessions", server.values.list([]))
+        .with("workspaces", server.values.list([]))
+        .with("panes", server.values.list([]))
+}
+
+fn navigation_sessions(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { Trouble } {
+    let listed = read_session(app, assignment_of(app).project.id, "navigation")?
+    if !listed.is_list() { fail trouble(502, "Cloud didn't return this sandbox's chats") }
+    let sessions: Vec<server.values.Value> = []
+    for entry in listed.items() { sessions.push(navigation_session(entry)?) }
+    sessions
+}
+
+fn navigation_session(entry: server.values.Value) -> server.values.Value fails { Trouble } {
+    let session = server.shapes.trimmed("SessionSummary", entry) ?? fail trouble(502, "Cloud returned an unreadable chat")
+    let workspace = entry.object_of("workspace") ?? return session
+    session.with("workspace", server.values.object().with_copy("name", workspace.to_owned()).with_copy("hasCustomName", workspace.to_owned()))
+}
+
+fn snapshot_for(app: server.app.App, entries: Vec<server.values.Value>) -> server.values.Value {
+    let snapshot = empty_snapshot(assignment_of(app))
+    let .Some(main) = main_session(entries) else { return snapshot }
+    let .Some(workspace) = main.filled("workspaceId") else { return snapshot }
+    let sessions = [entry.clone().without("workspace") for entry in entries]
+    snapshot
+        .with("workspaces", server.values.list([workspace_for(app, main, workspace)]))
+        .with("panes", server.values.list(chat_panes(sessions, workspace)))
+        .with("sessions", server.values.list(sessions))
+}
+
+fn workspace_for(app: server.app.App, main: server.values.Value, id: str) -> server.values.Value {
+    let assignment = assignment_of(app)
+    let given = main.record("workspace")
+    server.values.object()
+        .with_text("id", id)
+        .with_text("serverId", assignment.device)
+        .with_text("projectId", assignment.project.id)
+        .with_text("name", given.filled("name") ?? main.filled("title") ?? assignment.project.name)
+        .with_text("handle", main.filled("worktreeName") ?? workspace_handle(id))
+        .with_flag("hasCustomName", given.is_on("hasCustomName"))
+        .with_text("rootDirectory", assignment.project.folder)
+        .with_flag("isArchived", false)
+        .with_copy("createdAt", main)
+        .with_copy("updatedAt", main)
+        .with_copy_as("mainSessionId", main, "id")
+}
+
+priv fn main_session(entries: Vec<server.values.Value>) -> Option<server.values.Value> {
+    for entry in entries { if entry.has("workspace") { return .Some(entry.clone()) } }
+    for entry in entries { if entry.filled("createdByAgentId") is .None { return .Some(entry.clone()) } }
+    if entries.is_empty() { .None } else { .Some(entries[0].clone()) }
+}
+
+priv fn workspace_handle(id: str) -> str {
+    let names = server.checkouts.production_names()
+    let digits = server.text.last_units(id, HANDLE_DIGITS)
+    let number: Option<u64> = try std.num.parse_u64_radix("$digits", 16)
+    let .Some(suffix) = number else { return id.clone() }
+    names[suffix % names.len()].clone()
+}

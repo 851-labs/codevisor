@@ -1,0 +1,24 @@
+namespace server.harnesses
+
+pub struct Wanted { pub harness: Option<str> = .None, pub looking: server.signins.Looking = .Passive, pub with_installs: bool = false }
+
+pub fn listed(app: server.app.App, wanted: Wanted) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
+    let found = server.installs.found_harnesses(app)?
+    let known = with_preferences(app, app.with_store({ mut store => server.accounts.with_harness_settings(mut store.db, found)? })?)?
+    let chosen: Vec<server.values.Value> = [harness.clone() for harness in known if is_chosen(harness, wanted.harness)]
+    if wanted.with_installs && app.settings.has_installs { chosen = [with_install(app, harness) for harness in chosen] }
+    if app.settings.has_sign_ins { server.signins.with_sign_ins(app, chosen, wanted.looking)? } else { chosen }
+}
+
+priv fn is_chosen(harness: server.values.Value, wanted: Option<str>) -> bool { if wanted is .Some(id) { harness.said("id") == id } else { true } }
+
+priv fn with_install(app: server.app.App, harness: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    let id = harness.said("id")
+    let definition = server.catalog.find(id) ?? server.values.object()
+    let info = server.installs.known_update(app, id)
+    if info is .Some(known) { info = .Some(server.installs.with_major_notes(definition, known)) }
+    let shown = harness.clone().with_some("updateInfo", info).with_some("lifecycle", app.installs.operations.get(id))
+    if harness.record("readiness").said("state") == "ready" { return shown }
+    let methods = server.installs.install_methods(definition, app.environments.latest_of_shell())
+    if methods.len() == 0 { shown } else { shown.with("installMethods", server.values.list(methods)) }
+}

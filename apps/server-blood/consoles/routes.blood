@@ -1,0 +1,32 @@
+namespace server.consoles
+
+pub fn console_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.is("POST", "/v1/terminals") { return .Some(create_console(app, connection.shaped("TerminalCreateRequest")?)?) }
+    if request.id_at("DELETE", "/v1/terminals/session/:id")? is .Some(session) { return .Some(close_console(app, session)?) }
+    if request.id_at("GET", "/v1/terminals/:id/screen")? is .Some(terminal) { return .Some(read_screen(app, terminal, request.asked("format") ?? "text")?) }
+    .None
+}
+
+priv fn create_console(app: server.app.App, wanted: server.values.Value) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let home = home_of(app, wanted.said("sessionId"))?
+    if home.is_archived(app)? { fail server.http.refused(409, "Restore the workspace before starting a terminal") }
+
+    let created = app.runner.ask(server.link.Request { method: "createTerminal", params: server.values.object().with("request", wanted.clone()) })?
+    if home.is_archived(app)? {
+        let _ = app.runner.ask(server.link.Request { method: "closeTerminal", params: server.values.object().with_text("terminalId", created.said("terminalId")) })?
+        fail server.http.refused(409, "Workspace was archived while starting the terminal")
+    }
+    server.http.created(created)
+}
+
+priv fn close_console(app: server.app.App, session: str) -> server.http.Reply needs { server.app.AppHost } fails { server.link.Failure } {
+    let closed = app.runner.ask(server.link.Request { method: "closeTerminalForSession", params: server.values.object().with_text("sessionId", session) })?.as_flag() ?? false
+    server.http.json(if closed { 200 } else { 404 }, server.values.object().with_flag("closed", closed))
+}
+
+priv fn read_screen(app: server.app.App, terminal: str, format: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused } {
+    if format != "text" && format != "vt" { fail server.http.bad_request("format must be text or vt") }
+    let params = server.values.object().with_text("terminalId", terminal).with_text("format", format)
+    let .Ok(screen) = try app.runner.ask(server.link.Request { method: "readScreen", params }) else { fail server.http.not_found("Terminal not found: $terminal") }
+    server.http.ok(server.values.object().with_text("format", format).with("screen", screen))
+}

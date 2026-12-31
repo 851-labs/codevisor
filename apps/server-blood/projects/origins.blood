@@ -1,0 +1,59 @@
+namespace server.projects
+
+priv const ORIGIN_KEPT_MS: f64 = 60000.0
+
+pub fn origin_of(app: server.app.App, folder: str, env: server.values.Value) -> Option<str> needs { server.app.AppHost } fails { server.link.Failure } {
+    let now = server.text.now_ms()
+    if app.repo_urls.get(folder) is .Some(known) {
+        if now - (known.number_of("at") ?? 0.0) < ORIGIN_KEPT_MS { return known.owned("url") }
+    }
+    let found = app.runner.checkouts("gitRemoteUrl", [server.values.text(folder), env.clone()])?
+    let url: Option<str> = if found.as_text() is .Some(text) { .Some(text.to_owned()) } else { .None }
+    app.repo_urls.put(folder, server.values.object().with_real("at", now).with_some_text("url", url))
+    url
+}
+
+pub fn with_current_origins(app: server.app.App, projects: Vec<server.values.Value>, env: server.values.Value, tells: bool) -> Vec<server.values.Value> needs { server.app.AppHost } {
+    let current: Vec<server.values.Value> = []
+    for project in projects {
+        let known: Option<server.values.Value> = try with_current_origin(app, project, env, tells)
+        current.push(known ?? project.clone())
+    }
+    current
+}
+
+pub fn refresh_origins(app: server.app.App) needs { server.app.AppHost } {
+    if !app.refreshing.add(REFRESHING) { return }
+    defer { let _ = app.refreshing.drop(REFRESHING) }
+    let .Ok(projects) = try every_project(app) else { return }
+    let .Ok(env) = try git_environment(app) else { return }
+    let _ = with_current_origins(app, projects, env, true)
+}
+
+priv const REFRESHING: str = "origins"
+
+priv fn every_project(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => server.workspaces.projects(mut store.db)? })? }
+
+priv fn with_current_origin(app: server.app.App, project: server.values.Value, env: server.values.Value, tells: bool) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
+    let .Some(location) = local_location(app, project) else { return project.clone() }
+    let folder = location.said("folderPath")
+    if app.settings.places().is_managed(folder) { return project.clone() }
+
+    let is_git = is_folder(app, folder)? && is_git_folder(app, folder)?
+    let url: Option<str> = if is_git { origin_of(app, folder, env)? } else { .None }
+    let is_moved = location.flag_of("isGitRepository") != .Some(is_git)
+    let is_renamed = url is .Some(_) && url != project.owned("repoUrl")
+    if !is_moved && !is_renamed { return project.clone() }
+
+    let id = location.said("id")
+    if is_moved { app.with_store({ mut store => server.workspaces.set_git_state(mut store.db, id, is_git)? })? }
+    let base = if is_renamed { app.with_store({ mut store => server.workspaces.set_repo_url(mut store.db, project.said("id"), url)? })? } else { project.clone() }
+    let updated = with_git_state(base, project, id, is_git)
+    if tells { let _ = try app.say("project.updated", updated.said("id"), updated) }
+    updated
+}
+
+pub fn with_git_state(base: server.values.Value, project: server.values.Value, location: str, is_git: bool) -> server.values.Value {
+    let locations: Vec<server.values.Value> = [if known.said("id") == location { known.clone().with_flag("isGitRepository", is_git) } else { known.clone() } for known in project.items_of("locations")]
+    base.clone().with("locations", server.values.list(locations))
+}

@@ -1,0 +1,43 @@
+namespace server.acp
+
+pub struct MessageFlow { current: Option<Message> = .None, last: Option<Message> = .None }
+
+priv struct Message { id: str, has_text: bool = false, is_commentary: bool = false }
+
+pub fn MessageFlow.running_id(flow: MessageFlow, supplied: Option<str>) -> Option<str> {
+    let message = flow.current?
+    if supplied is .None || supplied == .Some(message.id.clone()) { .Some(message.id.clone()) } else { .None }
+}
+
+pub fn MessageFlow.start(mut flow: MessageFlow, id: str) {
+    flow.close()
+    flow.current = .Some(Message { id: id.clone() })
+}
+
+pub fn MessageFlow.close(mut flow: MessageFlow) {
+    if flow.current is .None { return }
+    flow.last = flow.current.clone()
+    flow.current = .None
+}
+
+pub fn MessageFlow.note_text(mut flow: MessageFlow) {
+    let .Some(message) = flow.current.clone() else { return }
+    message.has_text = true
+    flow.current = .Some(message)
+}
+
+pub fn MessageFlow.demote(mut flow: MessageFlow) -> Option<str> {
+    let message = flow.newest()?
+    if !message.has_text || message.is_commentary { return .None }
+    message.is_commentary = true
+    let id = message.id.clone()
+    if flow.current is .Some(_) { flow.current = .Some(message) } else { flow.last = .Some(message) }
+    .Some(id)
+}
+
+pub fn MessageFlow.final_message(flow: MessageFlow) -> Option<str> {
+    let message = flow.newest()?
+    if message.has_text && !message.is_commentary { .Some(message.id) } else { .None }
+}
+
+priv fn MessageFlow.newest(flow: MessageFlow) -> Option<Message> { if flow.current is .Some(_) { flow.current.clone() } else { flow.last.clone() } }

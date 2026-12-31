@@ -1,0 +1,54 @@
+namespace server.restarts
+
+priv struct Stopped { chat: str, tasks: Vec<str> }
+
+fn finalize(app: server.app.App, generation: u64, scope: Scope) needs { server.app.AppHost } fails { server.db.Failure, server.thrown.Thrown } {
+    if scope.is_all { prepare_restart(app, generation)? } else { close_for_agent_update(app, generation, scope) }
+}
+
+priv fn prepare_restart(app: server.app.App, generation: u64) needs { server.app.AppHost } fails { server.db.Failure, server.thrown.Thrown } {
+    let required = app.with_store({ mut store => server.workspaces.sessions_requiring_resume(mut store.db)? })?
+    let stopping: Vec<Stopped> = []
+    for chat in required {
+        let tasks = server.prompts.task_names(latest_page(app, chat)?.items_of("backgroundTasks"))
+        if tasks.len() > 0 { stopping.push(Stopped { chat: chat.clone(), tasks }) }
+    }
+    if !app.restarts.is_current(generation) { return }
+
+    let resuming = with_held(app, required)
+    save_snapshot(app, resuming)?
+    close_agents(app, generation, [loaded.said("sessionId") for loaded in app.runner.loaded()])
+    if app.restarts.is_current(generation) { for stopped in stopping { mark_stopped(app, stopped) } }
+    log("Restart drain complete: ${counted(resuming.len(), "session")} will resume after the restart")
+}
+
+priv fn close_for_agent_update(app: server.app.App, generation: u64, scope: Scope) needs { server.app.AppHost } {
+    let ours = [loaded.clone() for loaded in app.runner.loaded() if scope.covers(loaded.owned("harnessId"))]
+    let closing = [loaded.said("sessionId") for loaded in ours if loaded.is_on("resumable")]
+    close_agents(app, generation, closing)
+    log("Paused chats for the harness update: closed ${closing.len()}, kept ${ours.len() - closing.len()} that can't resume")
+}
+
+priv fn close_agents(app: server.app.App, generation: u64, agents: Vec<str>) needs { server.app.AppHost } {
+    for agent in agents {
+        if !app.restarts.begin_destroying(generation) { return }
+        let closed = try server.archives.close_agent(app, agent)
+        app.restarts.end_destroying()
+        if closed is .Err(failure) { log("Restart drain could not close $agent: ${failure.message}") }
+    }
+}
+
+priv fn with_held(app: server.app.App, required: Vec<str>) -> Vec<str> {
+    let all = required.clone()
+    for chat in app.restarts.held.names() { if !all.contains(chat) { all.push(chat.clone()) } }
+    all.sort()
+    all
+}
+
+priv fn mark_stopped(app: server.app.App, stopped: Stopped) needs { server.app.AppHost } {
+    let turn = paused_turn_of(app, stopped.chat) ?? paused_turn(stopped.chat)
+    remember_paused(app, [turn.with("stoppedTasks", server.values.texts(stopped.tasks))])
+    let _: Option<server.values.Value> = try app.say("session.updated", stopped.chat, server.values.object().with("backgroundTasks", server.values.list([])))
+}
+
+fn counted(count: u64, noun: str) -> str { if count == 1 { "1 $noun" } else { "$count ${noun}s" } }

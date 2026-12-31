@@ -1,0 +1,29 @@
+namespace server.fleet
+
+pub fn tell_machines(app: server.app.App, kind: str, path: str, args: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let machines = peers(app)
+    if machines.len() == 0 { return }
+    let batch = server.db.new_id()
+    let origin = own_origin(app)
+    app.with_store({ mut store =>
+        for machine in machines {
+            server.bots.queue_call(mut store.db, server.values.object()
+                .with_text("id", "${app.settings.id}:$kind:$batch:${machine.id}")
+                .with_text("machineId", machine.id)
+                .with_text("path", path)
+                .with("args", args.clone())
+                .with("origin", origin.clone())
+                .with_text("createdAt", server.db.now()))?
+        }
+    })?
+    app.later(.SendFleetCalls, server.values.object())
+}
+
+pub fn own_origin(app: server.app.App) -> server.values.Value { server.values.object().with_text("machineId", app.settings.id).with_text("machineName", own_name(app)) }
+
+pub fn queue_call(app: server.app.App, call: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store => server.bots.queue_call(mut store.db, call)? })?
+    app.later(.SendFleetCalls, server.values.object())
+}
+
+pub fn is_linked(app: server.app.App) -> bool { app.settings.joins_cloud }

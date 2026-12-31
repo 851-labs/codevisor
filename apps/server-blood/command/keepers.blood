@@ -1,0 +1,48 @@
+namespace server.command
+
+@derive(Copy, Eq) enum Keeper { System, User, PidFile }
+
+struct Service { keeper: Keeper, unit: str = "" }
+
+const UNIT: str = "codevisor-server.service"
+priv const PINNED_PORT: str = r"--port[= ](\d+)"
+
+fn found_service() -> Service needs { std.sys.Process } {
+    if std.os.target() != .Linux { return Service { keeper: .PidFile } }
+    if shown_unit(["cat", UNIT.clone()]) is .Some(unit) { return Service { keeper: .System, unit } }
+    if shown_unit(["--user", "cat", UNIT.clone()]) is .Some(unit) { return Service { keeper: .User, unit } }
+    Service { keeper: .PidFile }
+}
+
+fn Service.order(service: Service, verb: str) -> u8 needs { std.sys.Process, std.sys.Stdio, server.environment.Account } {
+    let args: Vec<str> = if service.keeper == .User { ["--user", verb.clone(), UNIT.clone()] } else { [verb.clone(), UNIT.clone()] }
+    let outcome = tool("systemctl", args)
+    if outcome.code == OK { return OK }
+    let said = std.text.trim(outcome.stderr)
+    complain(if said == "" { "systemctl $verb failed" } else { said })
+    if service.keeper == .System && !is_root() { complain("The server runs as a system service; try: sudo codevisor $verb") }
+    outcome.code
+}
+
+pub fn port_of(desk: Desk, given: Option<u64>) -> u64 needs { std.sys.Process, std.sys.Fs } { pinned_port(desk, given, found_service()) ?? last_port(desk) }
+
+fn pinned_port(desk: Desk, given: Option<u64>, service: Service) -> Option<u64> {
+    if given is .Some(port) { return .Some(port) }
+    if port_in(desk.env.get("CODEVISOR_PORT")) is .Some(port) { return .Some(port) }
+    let found = server.text.first_match(service.unit, PINNED_PORT)?
+    port_in(.Some(found.said(1)))
+}
+
+fn last_port(desk: Desk) -> u64 needs { std.sys.Fs } { (server.boot.last_port(desk.data) ?? server.boot.USUAL_PORT).to_u64() }
+
+fn is_root() -> bool needs { server.environment.Account } { server.environment.account_id() == 0 }
+
+priv fn port_in(text: Option<str>) -> Option<u64> {
+    let number = server.text.number_in(text?)?
+    if number > 0.0 && number.floor() == number { .Some(number.to_u64()) } else { .None }
+}
+
+priv fn shown_unit(args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let outcome = tool("systemctl", args)
+    if outcome.code == OK { .Some(outcome.stdout) } else { .None }
+}

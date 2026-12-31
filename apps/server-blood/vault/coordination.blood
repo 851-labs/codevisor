@@ -1,0 +1,88 @@
+namespace server.vault
+
+pub struct Command { pub action: Action, pub operation: str = "", pub sealed: str = "", pub generation: f64 = 0.0 }
+
+@derive(Copy, Eq, Show) pub enum Action { Read, Seed, Acquire, Start, Commit, Revoke }
+
+pub struct Coordination { pub record: Option<server.values.Value>, pub status: str }
+
+priv const RESERVATION_MS: f64 = 30000.0
+
+pub fn coordinated(current: Option<server.values.Value>, command: Command, owner: str, now: f64) -> Coordination {
+    let seeded: Option<server.values.Value> = if current is .None && command.action == .Seed { .Some(new_record(1.0, command.sealed, false)) } else { current.clone() }
+    if command.action == .Revoke { return Coordination { record: .Some(revoked_record(seeded)), status: "revoked" } }
+    let .Some(record) = seeded else { return Coordination { record: .None, status: "missing" } }
+    if record.is_on("revoked") { return outcome(record, "revoked") }
+    match command.action {
+        .Acquire => acquired(record, command, owner, now),
+        .Start => started(record, command, owner, now),
+        .Commit => committed(record, command, owner),
+        _ => outcome(record, "ready"),
+    }
+}
+
+pub fn Command.shown(command: Command) -> server.values.Value {
+    let shown = server.values.object().with_text("action", command.action.name())
+    match command.action {
+        .Acquire => shown.with_real("generation", command.generation).with_text("operationId", command.operation),
+        .Start => shown.with_text("operationId", command.operation),
+        .Commit => shown.with_text("operationId", command.operation).with_text("sealed", command.sealed),
+        .Seed => shown.with_text("sealed", command.sealed),
+        _ => shown,
+    }
+}
+
+priv fn Action.name(action: Action) -> str {
+    match action {
+        .Read => "read",
+        .Seed => "seed",
+        .Acquire => "acquire",
+        .Start => "start",
+        .Commit => "commit",
+        .Revoke => "revoke",
+    }
+}
+
+priv fn acquired(record: server.values.Value, command: Command, owner: str, now: f64) -> Coordination {
+    if command.generation != (record.number_of("generation") ?? 0.0) { return outcome(record, "ready") }
+    if record.object_of("operation") is .Some(lease) {
+        let deadline = lease.number_of("deadline") ?? 0.0
+        if lease.is_on("started") { return outcome(record, if deadline <= now { "uncertain" } else { "busy" }) }
+        if deadline > now { return outcome(record, if is_held_by(lease.to_owned(), command, owner) { "acquired" } else { "busy" }) }
+    }
+    let lease = server.values.object().with_text("id", command.operation).with_text("owner", owner).with_real("deadline", now + RESERVATION_MS).with_flag("started", false)
+    outcome(record.clone().with("operation", lease), "acquired")
+}
+
+priv fn started(record: server.values.Value, command: Command, owner: str, now: f64) -> Coordination {
+    let .Some(lease) = own_lease(record, command, owner) else { return outcome(record, "busy") }
+    if lease.is_on("started") || (lease.number_of("deadline") ?? 0.0) <= now { return outcome(record, "uncertain") }
+    outcome(record.clone().with("operation", lease.clone().with_flag("started", true)), "acquired")
+}
+
+priv fn committed(record: server.values.Value, command: Command, owner: str) -> Coordination {
+    let receipt = "$owner:${command.operation}"
+    if record.is_text("committedOperation", receipt) { return outcome(record, "ready") }
+    let .Some(lease) = own_lease(record, command, owner) else { return outcome(record, "busy") }
+    if !lease.is_on("started") { return outcome(record, "uncertain") }
+    outcome(new_record((record.number_of("generation") ?? 0.0) + 1.0, command.sealed, false).with_text("committedOperation", receipt), "ready")
+}
+
+priv fn own_lease(record: server.values.Value, command: Command, owner: str) -> Option<server.values.Value> {
+    let lease = record.object_of("operation")?.to_owned()
+    if is_held_by(lease, command, owner) { .Some(lease) } else { .None }
+}
+
+priv fn is_held_by(lease: server.values.Value, command: Command, owner: str) -> bool { lease.is_text("id", command.operation) && lease.is_text("owner", owner) }
+
+priv fn outcome(record: server.values.Value, status: str) -> Coordination { Coordination { record: .Some(record.clone()), status: status.clone() } }
+
+priv fn revoked_record(record: Option<server.values.Value>) -> server.values.Value {
+    if record is .Some(known) { if known.is_on("revoked") { return known.clone() } }
+    let generation = if record is .Some(known) { known.number_of("generation") ?? 0.0 } else { 0.0 }
+    new_record(generation + 1.0, "", true)
+}
+
+priv fn new_record(generation: f64, sealed: str, is_revoked: bool) -> server.values.Value {
+    server.values.object().with_real("generation", generation).with_text("sealed", sealed).with_flag("revoked", is_revoked)
+}

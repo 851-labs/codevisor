@@ -1,0 +1,30 @@
+namespace server.plugins.events
+
+priv const SECRET_BYTES: u64 = 32
+priv const SECRET_MARK: str = "whsec_"
+priv const LONGEST_AGE_SECONDS: f64 = 300.0
+
+fn new_webhook_secret() -> Option<str> needs { std.sys.Random } {
+    let .Ok(bytes) = try std.sys.Random.bytes(SECRET_BYTES) else { return .None }
+    .Some("$SECRET_MARK${std.enc.base64_str(bytes, .Standard)}")
+}
+
+fn is_signed(secret: str, headers: server.values.Value, body: str, now_seconds: f64) -> bool {
+    let id = header_named(headers, "webhook-id") ?? return false
+    let signatures = header_named(headers, "webhook-signature") ?? return false
+    let written = header_named(headers, "webhook-timestamp") ?? return false
+    let at = server.text.number_in(written) ?? return false
+    if !(now_seconds - at <= LONGEST_AGE_SECONDS && at - now_seconds <= LONGEST_AGE_SECONDS) { return false }
+    let expected = std.bytes.of_str(signature_for(secret, id, server.text.number_text(at), body))
+    std.text.split(signatures, " ").any({ candidate => std.crypto.ct_eq(std.bytes.of_str(candidate), expected) })
+}
+
+fn signature_for(secret: str, id: str, at: str, body: str) -> str {
+    let key = std.enc.base64_decode_vec_with(std.bytes.of_str(secret.strip_prefix(SECRET_MARK) ?? secret), .Standard, .Lenient) ?? []
+    "v1,${std.enc.base64_str(server.crypto.keyed_hash(key, std.bytes.of_str("$id.$at.$body")), .Standard)}"
+}
+
+fn header_named(headers: server.values.Value, name: str) -> Option<str> {
+    for (known, value) in headers.pairs_of_text() { if std.text.lower(known) == name { return .Some(value.clone()) } }
+    .None
+}

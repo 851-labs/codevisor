@@ -1,0 +1,91 @@
+namespace server.dbhome
+
+pub linear struct Saver { priv is_over: std.sync.Shared<std.sync.Atomic<bool>>, priv crew: server.processes.Crew }
+
+priv linear struct Watch { is_over: std.sync.Shared<std.sync.Atomic<bool>>, places: Places }
+
+struct Diary { saved_version: Option<i64> = .None, is_failing: bool = false }
+
+const CHECK_EVERY_NS: u64 = 15000000000
+
+priv const REST_PER_SAVE: u64 = 10
+priv const LOOK_NS: u64 = 100000000
+priv const VERSION: str = "pragma data_version"
+priv const STOPPED_EARLY: str = "Saving the database stopped early"
+
+pub fn start_saver(home: Home) -> Option<Saver> needs { HomeHost, std.sys.ProcSys, std.sys.Threads } {
+    let .Some(saved_copy) = home.saved_copy.clone() else { return .None }
+    let is_over = std.sync.Shared.new_atomic<bool>(false)
+    let crew = server.processes.Crew.new()
+    let watch = Watch { is_over: is_over.share(), places: Places { database: home.database.clone(), saved_copy } }
+    crew.keep(std.sys.Thread.spawn<Watch, ()>(move watch, std.sys.Thread.Options {}, |move watch| {
+        watch.keep()
+        Watch.end(move watch)
+    }), { move watch =>
+        complain_about(watch.places, "no thread for it could start")
+        Watch.end(move watch)
+    })
+    .Some(Saver { is_over: move is_over, crew: move crew })
+}
+
+pub fn stop_saver(move saver: Option<Saver>) {
+    let .Some(running) = move saver else { return }
+    let Saver { is_over, crew } = move running
+    is_over.with { is_over => is_over.store(true, .Release) }
+    server.processes.Crew.release(move crew)
+    std.sync.Shared.release_atomic(move is_over)
+}
+
+fn rest_after(spent_ns: u64) -> u64 { std.num.max(CHECK_EVERY_NS, spent_ns * REST_PER_SAVE) }
+
+fn Diary.look(mut diary: Diary, version: Option<i64>, save: () -> Result<(), server.thrown.Thrown>) -> Option<str> {
+    if version is .Some(_) && version == diary.saved_version { return .None }
+
+    let .Err(problem) = save() else {
+        diary = Diary { saved_version: version }
+        return .None
+    }
+    let is_news = !diary.is_failing
+    diary.is_failing = true
+    if is_news { .Some(problem.message) } else { .None }
+}
+
+priv fn Watch.end(move watch: Watch) {
+    let Watch { is_over, places } = move watch
+    std.sync.Shared.release_atomic(move is_over)
+}
+
+priv fn Watch.keep(watch: Watch) needs { HomeHost, std.sys.ProcSys } {
+    let db = match move try server.db.Database.open_to_read(watch.places.database) {
+        .Ok(opened) => move opened,
+        .Err(failure) => return complain_about(watch.places, failure.message),
+    }
+    defer server.db.Database.close(move db)
+    let diary = Diary {}
+    while !watch.is_stopped() {
+        let started_at = std.sys.Clock.now()
+        let version: Option<Option<i64>> = try db.whole(VERSION, [])
+        let problem = diary.look(version ?? .None, { => try run_save(watch.places, { => watch.is_stopped() }) })
+        if problem is .Some(said) { complain_about(watch.places, said) }
+        watch.rest(rest_after(std.sys.Clock.now() - started_at))
+    }
+}
+
+priv fn Watch.is_stopped(watch: Watch) -> bool { watch.is_over.with { is_over => is_over.load(.Acquire) } }
+
+priv fn Watch.rest(watch: Watch, ns: u64) needs { std.sys.Clock } {
+    let until = std.sys.Clock.now() + ns
+    while !watch.is_stopped() && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.nanos(LOOK_NS)) }
+}
+
+priv fn run_save(places: Places, is_stopped: () -> bool) needs { std.sys.Process, std.sys.ProcSys, server.files.Access } fails { server.thrown.Thrown } {
+    let own = std.sys.Process.self_path() ?? fail server.thrown.Thrown.plain(STOPPED_EARLY.clone())
+    let (program, args) = server.git.prioritized(own, [COMMAND.clone(), places.database.clone(), places.saved_copy.clone()], .Utility)
+    let followed = server.processes.Launch { program, args, input: .Pipe }.follow({ stream, line => }, is_stopped)?
+    if followed.was_cancelled || followed.status == .Code(0) { return }
+    fail server.thrown.Thrown.plain(if followed.said.is_empty() { STOPPED_EARLY.clone() } else { std.text.join(followed.said, "\n") })
+}
+
+priv fn complain_about(places: Places, problem: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Could not save the database to ${places.saved_copy}: $problem")
+}

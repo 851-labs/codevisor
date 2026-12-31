@@ -1,0 +1,127 @@
+namespace server.jsonc
+
+@derive(Copy, Eq) enum Kind { OpenBrace, CloseBrace, OpenBracket, CloseBracket, Comma, Colon, Null, True, False, Text, Number, LineComment, BlockComment, LineBreak, Blank, Unknown, End }
+
+@derive(Copy, Eq) enum Fault { Clean, EndOfComment, EndOfString, EndOfNumber, BadUnicode, BadEscape, BadCharacter }
+
+struct Token { kind: Kind, start: u64, end: u64, fault: Fault = .Clean }
+
+priv struct Digits { end: u64, fault: Fault }
+
+priv const LAST_CONTROL: u8 = 31
+priv const HEX_DIGITS: u64 = 4
+priv const PLAIN_ESCAPES: str = "\"\\/bfnrt"
+priv const WORD_ENDS: str = "{}[]\",:/ \t\r\n"
+
+fn token_at(source: [u8], at: u64) -> Token {
+    if at >= source.len() { return Token { kind: .End, start: source.len(), end: source.len() } }
+    let first = source[at]
+    if is_blank(first) { return Token { kind: .Blank, start: at, end: past(source, at, { byte => is_blank(byte) }) } }
+    if is_break(first) { return Token { kind: .LineBreak, start: at, end: if first == '\r' && byte_at(source, at + 1) == '\n' { at + 2 } else { at + 1 } } }
+    if punctuation(first) is .Some(kind) { return Token { kind, start: at, end: at + 1 } }
+    if first == '"' { return text_token(source, at) }
+    if first == '/' { return comment_token(source, at) }
+    if first == '-' && !is_digit(byte_at(source, at + 1)) { return Token { kind: .Unknown, start: at, end: at + 1 } }
+    if first == '-' || is_digit(first) {
+        let digits = number_end(source, at)
+        return Token { kind: .Number, start: at, end: digits.end, fault: digits.fault }
+    }
+    word_token(source, at)
+}
+
+fn is_break(byte: u8) -> bool { byte == '\r' || byte == '\n' }
+
+fn is_blank(byte: u8) -> bool { byte == ' ' || byte == '\t' }
+
+fn Token.is_comment(token: Token) -> bool { token.kind == .LineComment || token.kind == .BlockComment }
+
+priv fn byte_at(source: [u8], at: u64) -> u8 { if at < source.len() { source[at] } else { 0 } }
+
+priv fn is_digit(byte: u8) -> bool { byte >= '0' && byte <= '9' }
+
+priv fn is_hex(byte: u8) -> bool { is_digit(byte) || (byte >= 'a' && byte <= 'f') || (byte >= 'A' && byte <= 'F') }
+
+priv fn past(source: [u8], from: u64, belongs: (u8) -> bool) -> u64 {
+    let at = from
+    while at < source.len() && belongs(source[at]) { at += 1 }
+    at
+}
+
+priv fn punctuation(byte: u8) -> Option<Kind> {
+    match byte {
+        '{' => .Some(.OpenBrace),
+        '}' => .Some(.CloseBrace),
+        '[' => .Some(.OpenBracket),
+        ']' => .Some(.CloseBracket),
+        ',' => .Some(.Comma),
+        ':' => .Some(.Colon),
+        _ => .None,
+    }
+}
+
+priv fn text_token(source: [u8], start: u64) -> Token {
+    let at = start + 1
+    let fault = Fault.Clean
+    loop {
+        if at >= source.len() { return Token { kind: .Text, start, end: at, fault: .EndOfString } }
+        let byte = source[at]
+        if byte == '"' { return Token { kind: .Text, start, end: at + 1, fault } }
+        if is_break(byte) { return Token { kind: .Text, start, end: at, fault: .EndOfString } }
+        if byte == '\\' {
+            let escape = escape_end(source, at)
+            at = escape.end
+            if escape.fault != .Clean { fault = escape.fault }
+            continue
+        }
+        if byte <= LAST_CONTROL { fault = .BadCharacter }
+        at += 1
+    }
+}
+
+priv fn escape_end(source: [u8], at: u64) -> Digits {
+    let kind = byte_at(source, at + 1)
+    if at + 1 >= source.len() { return Digits { end: at + 1, fault: .EndOfString } }
+    if kind != 'u' { return Digits { end: at + 2, fault: if std.bytes.of_str(PLAIN_ESCAPES).contains(kind) { .Clean } else { .BadEscape } } }
+    let end = at + 2
+    while end < source.len() && end < at + 2 + HEX_DIGITS && is_hex(source[end]) { end += 1 }
+    Digits { end, fault: if end == at + 2 + HEX_DIGITS { .Clean } else { .BadUnicode } }
+}
+
+priv fn number_end(source: [u8], start: u64) -> Digits {
+    let at = if source[start] == '-' { start + 1 } else { start }
+    at = if byte_at(source, at) == '0' { at + 1 } else { past(source, at, { byte => is_digit(byte) }) }
+    if byte_at(source, at) == '.' {
+        if !is_digit(byte_at(source, at + 1)) { return Digits { end: at + 1, fault: .EndOfNumber } }
+        at = past(source, at + 1, { byte => is_digit(byte) })
+    }
+    let mark = byte_at(source, at)
+    if mark != 'e' && mark != 'E' { return Digits { end: at, fault: .Clean } }
+    let sign = byte_at(source, at + 1)
+    let digits = if sign == '+' || sign == '-' { at + 2 } else { at + 1 }
+    if !is_digit(byte_at(source, digits)) { return Digits { end: at, fault: .EndOfNumber } }
+    Digits { end: past(source, digits, { byte => is_digit(byte) }), fault: .Clean }
+}
+
+priv fn comment_token(source: [u8], start: u64) -> Token {
+    let second = byte_at(source, start + 1)
+    if second == '/' { return Token { kind: .LineComment, start, end: past(source, start + 2, { byte => !is_break(byte) }) } }
+    if second != '*' { return Token { kind: .Unknown, start, end: start + 1 } }
+    let at = start + 2
+    while at + 1 < source.len() {
+        if source[at] == '*' && source[at + 1] == '/' { return Token { kind: .BlockComment, start, end: at + 2 } }
+        at += 1
+    }
+    Token { kind: .BlockComment, start, end: source.len(), fault: .EndOfComment }
+}
+
+priv fn word_token(source: [u8], start: u64) -> Token {
+    let ends = std.bytes.of_str(WORD_ENDS)
+    let end = past(source, start, { byte => !ends.contains(byte) })
+    let kind = match std.text.from_utf8_lossy(source[start..end]) {
+        "true" => Kind.True,
+        "false" => Kind.False,
+        "null" => Kind.Null,
+        _ => Kind.Unknown,
+    }
+    Token { kind, start, end: std.num.max(end, start + 1) }
+}

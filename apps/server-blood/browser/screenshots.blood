@@ -1,0 +1,90 @@
+namespace server.browser
+
+priv struct Clip { x: f64, y: f64, width: f64, height: f64 }
+
+priv struct Shot { format: str, clip: Clip, is_whole: bool }
+
+priv const COORDINATES: str = "Screenshot coordinates are CSS viewport coordinates."
+
+fn take_screenshot(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let is_whole = act.args.is_on("fullPage")
+    if act.args.part("clip") is .Some(wanted) { return capture(act.browser, page, Shot { format: format_of(act.args), clip: clip_in(wanted)?, is_whole })? }
+    if !act.args.has("target") {
+        let clip = if is_whole { whole_page(act.browser, page)? } else { visible_part(act.browser, page)? }
+        return capture(act.browser, page, Shot { format: format_of(act.args), clip, is_whole })?
+    }
+    let element = server.elements.element_of_ref(act.browser, page, act.args.part("target"), false)?
+    defer server.elements.drop_element(act.browser, page, element)
+    capture(act.browser, page, Shot { format: format_of(act.args), clip: clip_around(act.browser, page, element)?, is_whole })?
+}
+
+fn screenshot_element(act: Act, routed: server.elements.Routed) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let budget = act.budget()?
+    let _ = server.elements.call_located(act.browser, routed.page, routed.locator, server.elements.SCROLL_INTO_REACH, [], budget)?
+    let element = server.elements.element_located(act.browser, routed.page, routed.locator, false, budget)?
+    server.elements.drop_element(act.browser, routed.page, element)
+    let whole = server.elements.tab_page(act.browser, routed.page)
+    let clip = clip_around(act.browser, whole, in_tab(act, routed.page, element)?)?
+    let was_shown = server.hands.hide_cursors(act.browser, routed.page)
+    defer if was_shown { server.hands.show_cursors(act.browser, routed.page) }
+    capture(act.browser, whole, Shot { format: format_of(act.args), clip, is_whole: false })?
+}
+
+fn in_tab(act: Act, page: server.tabs.Page, element: server.elements.Element) -> server.elements.Element needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let offset = server.elements.offset_in_tab(act.browser, page.session)?
+    let moved = element.clone()
+    moved.x = element.x + offset.x
+    moved.y = element.y + offset.y
+    moved
+}
+
+priv fn capture(browser: server.tabs.Browser, page: server.tabs.Page, shot: Shot) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let picture = picture_of(browser, page, shot)?
+    let info = browser.information(page)?
+    let words = server.values.object().with_text("type", "text").with_text("text", "Page URL: ${info.address}\n$COORDINATES")
+    let image = server.values.object().with_text("type", "image").with_text("data", picture).with_text("mimeType", "image/${shot.format}")
+    server.values.object().with("content", server.values.list([words, image]))
+}
+
+priv fn picture_of(browser: server.tabs.Browser, page: server.tabs.Page, shot: Shot) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let was_shown = server.hands.hide_cursors(browser, page)
+    defer if was_shown { server.hands.show_cursors(browser, page) }
+    let request = server.values.object().with_text("format", shot.format).with_flag("fromSurface", true).with_flag("captureBeyondViewport", shot.is_whole).with("clip", shot.clip.shown())
+    let answered = browser.send_to(page, "Page.captureScreenshot", request) catch { problem => fail capture_failure(problem, shot) }
+    answered.said("data")
+}
+
+priv fn capture_failure(problem: server.thrown.Thrown, shot: Shot) -> server.thrown.Thrown {
+    if !shot.is_whole { return problem.clone() }
+    plain("The whole page is ${rounded(shot.clip.width)} x ${rounded(shot.clip.height)} px, too large for the browser to capture as one image. Capture it in parts with tab.screenshot({ clip: { x, y, width, height } }), or read it with tab.getAXState().")
+}
+
+priv fn rounded(size: f64) -> str { server.text.number_text((size + 0.5).floor()) }
+
+priv fn format_of(args: server.values.Value) -> str { if args.is_text("type", "jpeg") { "jpeg" } else { "png" } }
+
+priv fn clip_in(wanted: server.values.Value) -> Clip fails { server.thrown.Thrown } {
+    if !wanted.is_object() { fail plain("clip must be an object") }
+    Clip { x: server.tabs.number_argument(wanted, "x")?, y: server.tabs.number_argument(wanted, "y")?, width: server.tabs.number_argument(wanted, "width")?, height: server.tabs.number_argument(wanted, "height")? }
+}
+
+priv fn clip_around(browser: server.tabs.Browser, page: server.tabs.Page, element: server.elements.Element) -> Clip needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let view = view_of(browser, page)?
+    Clip { x: view.size("pageX") + element.x - element.width / 2.0, y: view.size("pageY") + element.y - element.height / 2.0, width: element.width, height: element.height }
+}
+
+priv fn visible_part(browser: server.tabs.Browser, page: server.tabs.Page) -> Clip needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let view = view_of(browser, page)?
+    Clip { x: view.size("pageX"), y: view.size("pageY"), width: view.size("clientWidth"), height: view.size("clientHeight") }
+}
+
+priv fn whole_page(browser: server.tabs.Browser, page: server.tabs.Page) -> Clip needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let content = browser.send_to(page, "Page.getLayoutMetrics", server.values.object())?.record("contentSize")
+    Clip { x: content.size("x"), y: content.size("y"), width: content.size("width"), height: content.size("height") }
+}
+
+priv fn view_of(browser: server.tabs.Browser, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } { browser.send_to(page, "Page.getLayoutMetrics", server.values.object())?.record("cssVisualViewport") }
+
+priv fn server.values.Value.size(value: server.values.Value, name: str) -> f64 { value.number_of(name) ?? 0.0 }
+
+priv fn Clip.shown(clip: Clip) -> server.values.Value { server.values.object().with_real("x", clip.x).with_real("y", clip.y).with_real("width", clip.width).with_real("height", clip.height).with_number("scale", 1) }

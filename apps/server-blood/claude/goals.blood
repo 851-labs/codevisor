@@ -1,0 +1,54 @@
+namespace server.claude
+
+pub fn State.set_goal(mut state: State, change: server.values.Value) -> server.values.Value needs { server.harness.EmitHost } fails { server.harness.Failure } {
+    let now = server.text.moment_text(server.text.now_ms())
+    if change.owned("objective") is .Some(objective) {
+        state.send_goal_command(objective)
+        let earlier = state.goal.clone() ?? server.values.object()
+        return state.show_goal(server.values.object()
+            .with_text("createdAt", earlier.owned("createdAt") ?? now)
+            .with_text("objective", objective)
+            .with_text("status", "active")
+            .with_number("timeUsedSeconds", 0)
+            .with("tokenBudget", server.values.null())
+            .with_number("tokensUsed", 0)
+            .with_text("updatedAt", now))
+    }
+    let .Some(goal) = state.goal.clone() else { fail server.harness.failed("No active goal to update") }
+    let status = change.owned("status") ?? ""
+    let command = match status {
+        "paused" => "pause",
+        "active" => "resume",
+        _ => fail server.harness.failed("Claude goal updates support objective, pause, and resume only"),
+    }
+    state.send_goal_command(command)
+    state.show_goal(goal.with_text("status", status).with_text("updatedAt", now))
+}
+
+pub fn State.clear_goal(mut state: State) needs { server.harness.EmitHost } {
+    state.send_goal_command("clear")
+    state.goal = .None
+    state.emitter.update(server.values.object().with_flag("goalCleared", true))
+}
+
+pub fn State.settle_goal(mut state: State, result: server.values.Value) needs { server.harness.EmitHost } {
+    if state.is_interrupted { return state.leave_goal("paused") }
+    state.leave_goal(if result.is_text("subtype", "success") { "complete" } else { "blocked" })
+}
+
+pub fn State.leave_goal(mut state: State, status: str) needs { server.harness.EmitHost } {
+    let .Some(goal) = state.goal.clone() else { return }
+    if !goal.is_text("status", "active") { return }
+    let _ = state.show_goal(goal.with_text("status", status).with_text("updatedAt", server.text.moment_text(server.text.now_ms())))
+}
+
+priv fn State.show_goal(mut state: State, goal: server.values.Value) -> server.values.Value needs { server.harness.EmitHost } {
+    state.goal = .Some(goal.clone())
+    state.emitter.update(server.values.object().with("goal", goal.clone()))
+    goal.clone()
+}
+
+priv fn State.send_goal_command(mut state: State, command: str) {
+    state.user_commands += 1
+    state.tell_user_message(server.values.list([server.harness.text_content("/goal $command")]), server.values.object())
+}

@@ -1,0 +1,220 @@
+namespace server.codex
+
+pub const HANDLER_FAILED: f64 = -32000.0
+pub const NO_TEXT_REPLY: str = "The user replied instead of answering."
+priv const ASKS_COMMAND: str = "item/commandExecution/requestApproval"
+priv const ASKS_EDIT: str = "item/fileChange/requestApproval"
+priv const ASKS_PERMISSION: str = "item/permissions/requestApproval"
+priv const APPROVAL: str = "approval"
+
+pub struct HeldQuestion {
+    pub id: str,
+    pub questions: server.values.Value,
+    pub request: server.values.Value,
+    pub kind: HeldKind,
+}
+
+pub enum HeldKind { Approval, Input, Form { fields: Vec<FormField> } }
+
+pub struct AutoAnswer { pub question: str, pub after_ms: f64 }
+
+pub fn State.hold(mut state: State, request: server.values.Value, method: str, params: server.values.Value) -> Option<AutoAnswer> needs { server.harness.EmitHost } {
+    if method == "item/tool/requestUserInput" { return state.hold_input(request, params) }
+    if method == "mcpServer/elicitation/request" {
+        state.hold_form(request, params)
+    } else if method == ASKS_COMMAND || method == ASKS_EDIT || method == ASKS_PERMISSION {
+        state.hold_approval(request, method, params)
+    } else {
+        state.client.refuse(request, HANDLER_FAILED, "Unsupported approval request: $method")
+    }
+    .None
+}
+
+pub fn State.answer_held(mut state: State, id: str, answer: server.values.Value) needs { server.harness.EmitHost } fails { server.harness.Failure } {
+    let held = state.take_held(id)?
+    if answer.is_text("outcome", "cancelled") { return state.dismiss(held, "User dismissed the question without answering") }
+    let answers = server.harness.field_of(answer, "answers") ?? server.values.object()
+    state.client.answer(held.request, held.response(answers))
+    state.show_resolved(held, .Answered, .Some(answers))
+}
+
+pub fn State.reply_to_held(mut state: State, id: str, text: Option<str>) -> bool needs { server.harness.EmitHost } fails { server.harness.Failure } {
+    let held = state.take_held(id)?
+    state.client.answer(held.request, held.reply(text))
+    state.show_resolved(held, .Replied, .None)
+    held.kind is .Input && text is .Some(_)
+}
+
+pub fn State.auto_answer(mut state: State, id: str) needs { server.harness.EmitHost } {
+    let .Ok(held) = try state.take_held(id) else { return }
+    state.client.answer(held.request, server.values.object().with("answers", server.values.object()))
+    state.show_resolved(held, .AutoResolved, .None)
+}
+
+pub fn State.cancel_questions(mut state: State, reason: str) needs { server.harness.EmitHost } {
+    state.dismiss_later()
+    let held = std.mem.replace(mut state.questions, [])
+    for question in held { state.dismiss(question, reason) }
+}
+
+priv fn State.dismiss(state: State, held: HeldQuestion, reason: str) needs { server.harness.EmitHost } {
+    match held.kind {
+        .Approval => state.client.answer(held.request, server.values.object().with_text("decision", "cancel")),
+        .Input => state.client.refuse(held.request, HANDLER_FAILED, reason),
+        .Form { .. } => state.client.answer(held.request, declined("cancel")),
+    }
+    state.show_resolved(held, .Cancelled, .None)
+}
+
+priv fn State.show_resolved(state: State, held: HeldQuestion, outcome: server.harness.Outcome, answers: Option<server.values.Value>) needs { server.harness.EmitHost } {
+    state.emitter.output(server.harness.question_resolved(held.id, held.questions, outcome, answers))
+}
+
+priv fn State.take_held(mut state: State, id: str) -> HeldQuestion fails { server.harness.Failure } {
+    let found = state.questions.find_index({ held => held.id == id })
+    let .Some(at) = found else { fail server.harness.failed("No pending question: $id") }
+    let held = state.questions[at].clone()
+    state.questions.retain({ known => known.id != id })
+    held
+}
+
+priv fn State.keep_held(mut state: State, held: HeldQuestion) {
+    state.questions.retain({ known => known.id != held.id })
+    state.questions.push(held.clone())
+}
+
+priv fn State.hold_approval(mut state: State, request: server.values.Value, method: str, params: server.values.Value) needs { server.harness.EmitHost } {
+    let detail = state.item_titles.get_cloned(text_in(params, "itemId") ?? "")
+    let asked = HeldQuestion {
+        id: server.harness.new_id(),
+        questions: server.values.list([approval_question(method)]),
+        request: request.clone(),
+        kind: .Approval,
+    }
+    state.emitter.output(server.harness.question_asked(asked.id, asked.questions).with_some_text("message", detail))
+    state.keep_held(asked)
+}
+
+priv fn State.hold_input(mut state: State, request: server.values.Value, params: server.values.Value) -> Option<AutoAnswer> needs { server.harness.EmitHost } {
+    let questions = input_questions(params)
+    if questions.len() == 0 {
+        state.client.refuse(request, HANDLER_FAILED, "requestUserInput carried no questions")
+        return .None
+    }
+    let id = text_in(params, "itemId") ?? server.harness.new_id()
+    let after_ms = params.number_of("autoResolutionMs")
+    let asked = HeldQuestion { id, questions: server.values.list(questions), request: request.clone(), kind: .Input }
+    state.emitter.output(server.harness.question_asked(asked.id, asked.questions).with_some_real("autoResolutionMs", after_ms))
+    state.keep_held(asked)
+    .Some(AutoAnswer { question: asked.id.clone(), after_ms: after_ms? })
+}
+
+priv fn State.hold_form(mut state: State, request: server.values.Value, params: server.values.Value) needs { server.harness.EmitHost } {
+    let fields = form_fields(server.harness.field_of(params, "requestedSchema") ?? server.values.null())
+    if params.is_text("mode", "url") || fields.len() == 0 { return state.client.answer(request, declined("decline")) }
+    let questions: Vec<server.values.Value> = [field.question.clone() for field in fields]
+    let message = text_in(params, "message") ?? "${text_in(params, "serverName") ?? "MCP server"} needs input to continue."
+    let asked = HeldQuestion { id: server.harness.new_id(), questions: server.values.list(questions), request: request.clone(), kind: .Form { fields } }
+    state.emitter.output(server.harness.question_asked(asked.id, asked.questions).with_text("message", message))
+    state.keep_held(asked)
+}
+
+priv fn HeldQuestion.response(held: HeldQuestion, answers: server.values.Value) -> server.values.Value {
+    match held.kind {
+        .Approval => server.values.object().with_text("decision", decision_for(first_answer(server.harness.field_of(answers, APPROVAL) ?? server.values.null()))),
+        .Input => server.values.object().with("answers", noted_answers(answers)),
+        .Form { fields } => server.values.object().with_text("action", "accept").with("content", form_content(fields, answers)),
+    }
+}
+
+priv fn HeldQuestion.reply(held: HeldQuestion, text: Option<str>) -> server.values.Value {
+    match held.kind {
+        .Approval => server.values.object().with_text("decision", "decline"),
+        .Input => server.values.object().with("answers", replied_answers(held.questions, text ?? NO_TEXT_REPLY)),
+        .Form { .. } => declined("decline"),
+    }
+}
+
+pub fn first_answer(entry: server.values.Value) -> Option<str> {
+    let answers = entry.texts_of("answers")
+    if answers.len() == 0 { .None } else { .Some(answers[0].clone()) }
+}
+
+priv fn declined(action: str) -> server.values.Value { server.values.object().with_text("action", action).with("content", server.values.null()) }
+
+priv fn decision_for(label: Option<str>) -> str {
+    let picked = label ?? ""
+    if picked == "Allow" { return "accept" }
+    if picked == "Allow for session" { "acceptForSession" } else { "decline" }
+}
+
+priv fn noted_answers(answers: server.values.Value) -> server.values.Value {
+    let noted = server.values.object()
+    for id in answers.names() {
+        let .Some(entry) = answers.object_of(id) else { continue }
+        let given = entry.texts_of("answers")
+        let note = text_in(entry, "note") ?? ""
+        if note != "" { given.push("user_note: $note") }
+        noted.put(id, server.values.object().with("answers", server.values.texts(given)))
+    }
+    noted
+}
+
+priv fn replied_answers(questions: server.values.Value, text: str) -> server.values.Value {
+    let answers = server.values.object()
+    for at in 0..questions.items().len {
+        let given = server.values.object().with("answers", server.values.texts([server.harness.reply_answer(at, text)]))
+        answers.put(text_in(questions.items()[at], "id") ?? "", given)
+    }
+    answers
+}
+
+priv fn approval_question(method: str) -> server.values.Value {
+    let is_command = method == ASKS_COMMAND
+    let labels: Vec<str> = if is_command { ["Allow", "Allow for session", "Deny"] } else { ["Allow", "Deny"] }
+    server.values.object()
+        .with_flag("allowsOther", false)
+        .with_text("id", APPROVAL)
+        .with_flag("isApproval", true)
+        .with("options", labelled_options(labels))
+        .with_text("question", approval_text(method))
+        .with_text("header", approval_header(method))
+}
+
+priv fn approval_text(method: str) -> str {
+    if method == ASKS_EDIT { return "Allow these file edits?" }
+    if method == ASKS_COMMAND { "Allow this command to run?" } else { "Grant the requested permissions?" }
+}
+
+priv fn approval_header(method: str) -> str {
+    if method == ASKS_EDIT { return "Edits" }
+    if method == ASKS_COMMAND { "Command" } else { "Permissions" }
+}
+
+pub fn labelled_options(labels: Vec<str>) -> server.values.Value {
+    server.values.list([server.values.object().with_text("label", label) for label in labels])
+}
+
+priv fn input_questions(params: server.values.Value) -> Vec<server.values.Value> needs { std.sys.Random } {
+    let questions: Vec<server.values.Value> = []
+    for entry in params.items_of("questions") {
+        let .Some(question) = text_in(entry, "question") else { continue }
+        questions.push(server.values.object()
+            .with_flag("allowsOther", entry.flag_of("isOther") ?? true)
+            .with_text("id", text_in(entry, "id") ?? server.harness.new_id())
+            .with("options", input_options(entry))
+            .with_text("question", question)
+            .with_some_text("header", text_in(entry, "header"))
+            .with_some_flag("isSecret", if entry.is_on("isSecret") { .Some(true) } else { .None }))
+    }
+    questions
+}
+
+priv fn input_options(entry: server.values.Value) -> server.values.Value {
+    let options: Vec<server.values.Value> = []
+    for option in entry.items_of("options") {
+        let .Some(label) = text_in(option, "label") else { continue }
+        options.push(server.values.object().with_text("label", label).with_some_text("description", text_in(option, "description")))
+    }
+    server.values.list(options)
+}

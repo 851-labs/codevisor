@@ -1,0 +1,31 @@
+namespace server.managed
+
+priv const CHOOSE: str = "Choose a workspace name or archive it"
+
+fn change_workspace(app: server.app.App, mut connection: server.http.Connection, workspace: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    let patch = given_as(mut connection, "UpdateWorkspaceRequest")?
+    let fields = [name.clone() for name in patch.names()]
+    if fields.len() == 1 && patch.is_on("isArchived") {
+        allowed(try archive_workspace(app, workspace))?
+        return server.http.no_content()
+    }
+    let is_rename = fields.all({ field => field == "name" || field == "hasCustomName" })
+    let name = std.text.trim(patch.said("name"))
+    if !is_rename || name == "" { fail server.http.bad_request(CHOOSE) }
+    let body = server.values.object().with_text("workspaceId", workspace).with_text("name", name).with_flag("hasCustomName", !patch.has("hasCustomName") || patch.is_on("hasCustomName"))
+    uncached(200, allowed(try renamed_workspace(app, workspace, body))?)
+}
+
+priv fn renamed_workspace(app: server.app.App, workspace: str, body: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    let main = navigation_session(change_session(app, assignment_of(app).project.id, "rename-workspace", body)?)?
+    if !is_same(main.said("workspaceId"), workspace) || !main.has("workspace") { fail trouble(502, "Cloud didn't return the renamed workspace") }
+    note_change(app, main.said("id"))
+    workspace_for(app, main, workspace)
+}
+
+priv fn archive_workspace(app: server.app.App, workspace: str) needs { server.app.AppHost } fails { Trouble } {
+    remember_pushed_branch(app)?
+    wait_for_uploads(app)?
+    let heard = reach(app, Call { method: "POST", path: sandbox_path(app, "archive-workspace"), body: .Some(server.values.object().with_text("workspaceId", workspace)) })?
+    if !heard.is_good() { fail trouble(heard.status.to_u16(), heard.body.owned("error") ?? "Couldn't archive this sandbox") }
+}

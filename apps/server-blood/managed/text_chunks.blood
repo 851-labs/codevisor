@@ -1,0 +1,40 @@
+namespace server.managed
+
+pub struct ChatEvent { pub seq: u64, pub kind: str, pub payload: server.values.Value }
+
+priv const MERGEABLE: [str; 2] = ["agent_message_chunk", "agent_thought_chunk"]
+
+pub fn merged_chunks(events: Vec<ChatEvent>) -> Vec<ChatEvent> {
+    let merged: Vec<ChatEvent> = []
+    let frame: Option<server.values.Value> = .None
+    let text = ""
+    for event in events {
+        let current = chunk_frame(event)
+        let continues = current is .Some(_) && is_same_frame(frame, current)
+        text = if continues { "$text${chunk_text(event)}" } else { chunk_text(event) }
+        frame = current
+        if !continues {
+            merged.push(event.clone())
+            continue
+        }
+        merged[merged.len() - 1] = ChatEvent { seq: event.seq, kind: event.kind.clone(), payload: with_text(event.payload, text) }
+    }
+    merged
+}
+
+priv fn chunk_frame(event: ChatEvent) -> Option<server.values.Value> {
+    if event.kind != "session.output" || !MERGEABLE.to_vec().contains(event.payload.said("sessionUpdate")) { return .None }
+    let content = event.payload.record("content")
+    if !content.is_text("type", "text") || content.said("text") == "" { return .None }
+    .Some(with_text(event.payload, ""))
+}
+
+priv fn chunk_text(event: ChatEvent) -> str { event.payload.record("content").said("text") }
+
+priv fn with_text(payload: server.values.Value, text: str) -> server.values.Value { payload.clone().with("content", payload.record("content").with_text("text", text)) }
+
+priv fn is_same_frame(left: Option<server.values.Value>, right: Option<server.values.Value>) -> bool {
+    let .Some(before) = left else { return false }
+    let .Some(after) = right else { return false }
+    before.same_as(after)
+}

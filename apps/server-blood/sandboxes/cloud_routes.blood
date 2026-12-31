@@ -1,0 +1,113 @@
+namespace server.sandboxes
+
+priv const COLLECTIONS: [str; 3] = ["sandboxes", "sandbox-accounts", "sandbox-profiles"]
+priv const CONSENT_CODE: str = "sandboxConsentNeeded"
+
+fn cloud_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.method == "GET" { if merged_list(app, request)? is .Some(body) { return .Some(server.http.ok(body)) } }
+    if request.method == "POST" { if creation_reply(app, request, mut connection)? is .Some(reply) { return .Some(move reply) } }
+    forwarded_by_id(app, request, mut connection)?
+}
+
+priv fn merged_list(app: server.app.App, request: server.http.Request) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.is("GET", "/v1/sandboxes") {
+        let here = records(app)?
+        here.append_cloned(waiting_records(app)?)
+        return .Some(server.values.list(by_id(here, cloud_list(app, "/api/sandboxes").items().to_vec())))
+    }
+    if request.is("GET", "/v1/sandbox-providers") {
+        let here = local_providers(app)
+        let providers = here.items_of("providers").to_vec()
+        for provider in cloud_list(app, "/api/sandbox-providers").items_of("providers") { providers.push(provider.clone()) }
+        return .Some(here.with("providers", server.values.list(providers)))
+    }
+    if request.is("GET", "/v1/sandbox-accounts") {
+        let here = by_id(listed_accounts(app)?, waiting_accounts(app)?)
+        return .Some(server.values.object().with("accounts", server.values.list(by_id(here, cloud_list(app, "/api/sandbox-accounts").items_of("accounts").to_vec()))))
+    }
+    if request.is("GET", "/v1/sandbox-profiles") { return .Some(server.values.object().with("profiles", server.values.list(by_id(profiles(app)?, cloud_list(app, "/api/sandbox-profiles").items_of("profiles").to_vec())))) }
+    if !request.is("GET", "/v1/sandbox-profiles/availability") { return .None }
+    .Some(server.values.object().with("profiles", server.values.list(by_id(availability(app)?, cloud_list(app, "/api/sandbox-profiles/availability").items_of("profiles").to_vec()))))
+}
+
+priv fn creation_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.is("POST", "/v1/sandboxes") {
+        let body = connection.json()?
+        let wanted = server.http.in_shape("CreateSandboxRequest", body)?
+        if is_kept_here(profile(app, wanted.said("profileId"))?) { return .Some(server.http.json(202, create(app, wanted, server.values.object())?)) }
+        return .Some(forwarded(app, "POST", "/api/sandboxes", .Some(with_assigned_project(app, body)))?)
+    }
+    if request.is("POST", "/v1/sandbox-accounts") {
+        let body = connection.json()?
+        let wanted = server.http.in_shape("SaveSandboxAccountRequest", body)?
+        if !is_cloud_hosted(wanted.said("provider")) {
+            require_local_host(app)?
+            return .Some(server.http.created(create_account(app, wanted)?))
+        }
+        return .Some(forwarded(app, "POST", "/api/sandbox-accounts", .Some(body))?)
+    }
+    if !request.is("POST", "/v1/sandbox-profiles") { return .None }
+    let body = connection.json()?
+    let wanted = server.http.in_shape("SaveSandboxProfileRequest", body)?
+    if !is_cloud_hosted(wanted.said("provider")) {
+        require_local_host(app)?
+        return .Some(server.http.created(create_profile(app, wanted)?))
+    }
+    .Some(forwarded(app, "POST", "/api/sandbox-profiles", .Some(body))?)
+}
+
+priv fn forwarded_by_id(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let parts = std.text.split(request.path, "/")
+    if parts.len() < 4 || parts.len() > 5 || parts[3] == "" { return .None }
+    let collection = parts[2]
+    let id = server.text.decoded_component(parts[3]) ?? return .None
+    if !COLLECTIONS.to_vec().contains(collection) || is_known_here(app, collection, id)? { return .None }
+    if awaits_handoff(app, collection, id)? { fail server.http.coded(409, CONSENT_NEEDED, CONSENT_CODE) }
+
+    let body: Option<server.values.Value> = if ["POST", "PUT", "PATCH"].to_vec().contains(request.method) { .Some(connection.json()?) } else { .None }
+    let rest = request.target.strip_prefix("/v1/") ?? return .None
+    .Some(forwarded(app, request.method, "/api/$rest", body)?)
+}
+
+priv fn is_known_here(app: server.app.App, collection: str, id: str) -> bool needs { server.app.AppHost } fails { server.http.Refused } {
+    match collection {
+        "sandboxes" => record(app, id)? is .Some(_),
+        "sandbox-accounts" => is_kept_here(stored_account(app, id)?),
+        _ => is_kept_here(profile(app, id)?),
+    }
+}
+
+priv fn awaits_handoff(app: server.app.App, collection: str, id: str) -> bool needs { server.app.AppHost } fails { server.http.Refused } {
+    match collection {
+        "sandboxes" => with_id(waiting_records(app)?, id) is .Some(_),
+        "sandbox-accounts" => stored_account(app, id)? is .Some(_),
+        _ => profile(app, id)? is .Some(_),
+    }
+}
+
+priv fn is_kept_here(found: Option<server.values.Value>) -> bool { if found is .Some(known) { !is_cloud_hosted(known.said("provider")) } else { false } }
+
+priv fn waiting_accounts(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    let waiting: Vec<server.values.Value> = []
+    for account in stored_accounts(app)? {
+        if !is_cloud_hosted(account.said("provider")) { continue }
+        let names = [name.clone() for name in account.record("values").names()]
+        waiting.push(account.clone().with("values", server.values.object()).with("secretsSet", server.values.texts(names)))
+    }
+    waiting
+}
+
+priv fn by_id(here: Vec<server.values.Value>, there: Vec<server.values.Value>) -> Vec<server.values.Value> {
+    let seen = [item.said("id") for item in here]
+    let all = here.clone()
+    for item in there { if !seen.contains(item.said("id")) { all.push(item.clone()) } }
+    all
+}
+
+priv fn cloud_list(app: server.app.App, path: str) -> server.values.Value needs { server.app.AppHost } { ask_cloud(app, "GET", path) ?? server.values.missing() }
+
+priv fn forwarded(app: server.app.App, method: str, path: str, body: Option<server.values.Value>) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused } {
+    let answer = exchange(app, method, path, body)?
+    follow_retry(app, method, path, answer.body)
+    if answer.body is .Some(value) { server.http.json(answer.status, value) } else { server.http.empty(answer.status) }
+}

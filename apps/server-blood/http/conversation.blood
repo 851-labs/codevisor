@@ -1,0 +1,165 @@
+namespace server.http
+
+pub enum Moment { Heard { message: Message }, Woken, Quiet }
+
+pub linear struct Conversation { priv poller: std.sys.Poller, priv waker: std.sys.Waker, pub outbox: Outbox, pub ending: u16, priv speech: Speech, priv is_listening: bool }
+
+priv const ACCEPT_SALT: str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+priv const MOST_MESSAGE_BYTES: u64 = 104857600
+priv const MOST_HELD_BYTES: u64 = 8388608
+priv const TURN_MS: i32 = 60000
+priv const CLOSING_NS: u64 = 5000000000
+pub const NORMAL: u16 = 1000
+pub const LOST: u16 = 1006
+priv const SOCKET: std.sys.Token = std.sys.Token { raw: 1 }
+priv const WAKE: std.sys.Token = std.sys.Token { raw: 2 }
+
+pub fn Connection.start_conversation(mut connection: Connection) -> Conversation needs { Wire } fails { Gone } { open_conversation(connection, .Stream) ?? fail Gone {} }
+
+pub fn Connection.accept_socket(mut connection: Connection, request: Request) -> Conversation needs { Wire } fails { Refused, Gone } {
+    let key = request.header("sec-websocket-key") ?? ""
+    if !request.wants("websocket") || key.is_empty() { fail bad_request("Expected a WebSocket upgrade") }
+    connection.write_text(switching(key, request.header("sec-websocket-protocol")))?
+    open_conversation(connection, .Answering) ?? fail Gone {}
+}
+
+pub fn Connection.plain_conversation(mut connection: Connection) -> Conversation needs { Wire } fails { Gone } { open_conversation(connection, .Plain) ?? fail Gone {} }
+
+pub fn Conversation.close(move conversation: Conversation) needs { Wire } {
+    let Conversation { poller, waker, outbox, ending, speech, is_listening } = move conversation
+    outbox.shut()
+    Outbox.release(move outbox)
+    std.sys.Waker.release(move waker)
+    let _ = try std.sys.Poll.close(mut poller)
+}
+
+pub fn Conversation.hold(mut conversation: Conversation, mut connection: Connection, quiet_ms: u64, work: (Moment, mut Connection) -> ()) needs { Wire } {
+    let hearing = Hearing.new(MOST_MESSAGE_BYTES, conversation.speech)
+    let quiet_at = std.sys.Clock.now() + quiet_ms * 1000000
+    loop {
+        if conversation.speech != .Stream && !conversation.hear_all(mut connection, mut hearing, work) { return }
+        let taken = conversation.outbox.take(std.sys.Clock.now())
+        if !conversation.write_all(mut connection, taken.frames) { return }
+        if taken.is_woken { work(.Woken, mut connection) }
+        if taken.stage == .Closing { return linger(mut connection) }
+        if taken.stage == .Closed { return }
+        if taken.is_woken || conversation.outbox.waiting_bytes() > 0 { continue }
+
+        let now = std.sys.Clock.now()
+        if now >= quiet_at {
+            quiet_at = now + quiet_ms * 1000000
+            work(.Quiet, mut connection)
+            continue
+        }
+        let until = std.num.min(quiet_at, conversation.outbox.due() ?? quiet_at)
+        if !conversation.await_news(mut connection, until.saturating_sub(now)) { return }
+    }
+}
+
+fn open_conversation(connection: Connection, speech: Speech) -> Conversation needs { Wire } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    if speech.takes_turns() { std.sys.Net.set_nonblocking(connection.fd, true)? }
+    std.sys.Poll.register_fd(mut poller, connection.fd.borrow(), SOCKET, std.sys.Interest.of(.Readable))?
+    let waker = poller.waker(WAKE)?
+    let outbox = Outbox.new(waker, speech)
+    Conversation { poller: move poller, waker: move waker, outbox: move outbox, ending: LOST, speech, is_listening: true }
+}
+
+priv fn Conversation.hear_all(mut conversation: Conversation, mut connection: Connection, mut hearing: Hearing, work: (Moment, mut Connection) -> ()) -> bool needs { Wire } {
+    loop {
+        if !conversation.outbox.is_hearing() { return true }
+        match hearing.hear(mut connection.rx) {
+            .More => return true,
+            .Message { message } => work(.Heard(message), mut connection),
+            .Ping { bytes } => conversation.outbox.put(PONG, bytes.view_of()),
+            .Pong => {},
+            .Closed { code } => {
+                conversation.ending = code
+                conversation.say_ending(mut connection, if code == NO_STATUS { NORMAL } else { code })
+                return false
+            },
+            .Broken { code } => {
+                conversation.say_ending(mut connection, code)
+                return false
+            },
+        }
+    }
+}
+
+priv fn Conversation.await_news(mut conversation: Conversation, mut connection: Connection, patience_ns: u64) -> bool needs { Wire } {
+    let events: Vec<std.sys.PollEvent> = []
+    if !conversation.turn_ear(connection) { return false }
+    if (try std.sys.Poll.wait(mut conversation.poller, mut events, .Some(patience_ns))) is .Err(_) { return false }
+    for event in events {
+        if event.token.raw == SOCKET.raw && !connection.receive() { return false }
+    }
+    true
+}
+
+priv fn Conversation.turn_ear(mut conversation: Conversation, connection: Connection) -> bool needs { Wire } {
+    let is_hearing = conversation.outbox.is_hearing()
+    if is_hearing == conversation.is_listening { return true }
+    conversation.is_listening = is_hearing
+    let turned: Option<()> = if is_hearing {
+        try std.sys.Poll.register_fd(mut conversation.poller, connection.fd.borrow(), SOCKET, std.sys.Interest.of(.Readable))
+    } else {
+        try std.sys.Poll.deregister_fd(mut conversation.poller, connection.fd.borrow())
+    }
+    turned is .Some(_)
+}
+
+priv fn Conversation.say_ending(conversation: Conversation, mut connection: Connection, code: u16) needs { Wire } {
+    let framed = frame_for(conversation.speech, CLOSE, ending(code, "").view_of(), 0)
+    let _ = conversation.write_all(mut connection, [framed.view_of().to_vec()])
+}
+
+priv fn Conversation.write_all(conversation: Conversation, mut connection: Connection, frames: Vec<Vec<u8>>) -> bool needs { Wire } {
+    for framed in frames {
+        let is_sent = if conversation.speech.takes_turns() { connection.write_in_turns(framed) } else { (try connection.write(framed.view_of())) is .Ok(_) }
+        if !is_sent { return false }
+    }
+    true
+}
+
+priv fn Connection.write_in_turns(mut connection: Connection, framed: Vec<u8>) -> bool needs { Wire } {
+    let waiting = std.bytes.Bytes.new()
+    waiting.push_bytes(framed)
+    let sent: u64 = 0
+    loop {
+        match try std.sys.Net.send_from(connection.fd, waiting, sent) {
+            .Ok(count) => sent += count,
+            .Err(error) => if !(error.kind is .WouldBlock) { return false },
+        }
+        if sent >= waiting.len() { return true }
+        if !connection.await_turn() { return false }
+    }
+}
+
+priv fn Connection.await_turn(mut connection: Connection) -> bool needs { Wire } {
+    let wants_more = connection.rx.len() < MOST_HELD_BYTES
+    let watched = std.os.poll_batch(connection.fd.borrow().raw_fd(), if wants_more { std.os.POLLOUT | std.os.POLLIN } else { std.os.POLLOUT })
+    if (std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(1), TURN_MS) ?? 0) <= 0 { return false }
+    let seen = watched.items[0].revents
+    if seen & std.os.POLLOUT != 0 || !wants_more { return true }
+    connection.receive()
+}
+
+fn Speech.takes_turns(speech: Speech) -> bool { speech == .Asking || speech == .Plain }
+
+priv fn linger(mut connection: Connection) needs { Wire } {
+    let _ = try std.sys.Net.shutdown_write(connection.fd)
+    let until = std.sys.Clock.now() + CLOSING_NS
+    while std.sys.Clock.now() < until {
+        connection.rx.clear()
+        if !connection.fill(1000) && connection.is_gone() { return }
+    }
+}
+
+priv fn switching(key: str, protocols: Option<str>) -> str {
+    let answer = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept_of(key)}\r\n"
+    if protocols is .Some(offered) { answer.push("Sec-WebSocket-Protocol: ${std.text.trim(std.text.split(offered, ",")[0])}\r\n") }
+    answer.push("\r\n")
+    answer
+}
+
+fn accept_of(key: str) -> str { std.enc.base64_str(std.crypto.sha1(std.bytes.of_str("$key$ACCEPT_SALT").view_of()), .Standard) }

@@ -1,0 +1,108 @@
+namespace server.providers
+
+const OPENAI_CLIENT: str = "app_EMoamEEZ73f0CkXaXp7hrann"
+const OPENAI: str = "https://auth.openai.com"
+priv const OPENAI_PORT: u16 = 1455
+priv const OPENAI_REDIRECT: str = "http://localhost:1455/auth/callback"
+priv const DEVICE_LASTS_S: f64 = 900.0
+priv const STATE_BYTES: u64 = 16
+
+fn Login.sign_in_to_openai(login: Login) -> server.values.Value needs { server.app.AppHost } fails { server.harness.Failure } {
+    let choices: Vec<server.values.Value> = [choice("browser", "Browser login (default)"), choice("device_code", "Device code login (headless)")]
+    match login.ask(Question { kind: "select", message: "Select OpenAI Codex login method:", options: choices })? {
+        "browser" => login.openai_in_browser()?,
+        "device_code" => login.openai_by_code()?,
+        other => fail server.harness.failed("Unknown OpenAI Codex login method: $other"),
+    }
+}
+
+priv fn Login.openai_in_browser(login: Login) -> server.values.Value needs { server.app.AppHost } fails { server.harness.Failure } {
+    let pair = new_pair()?
+    let state = std.enc.hex_str(random_bytes(STATE_BYTES)?)
+    let door = Door.open(Callback { port: OPENAI_PORT, path: "/auth/callback", state: state.clone(), mismatch: "State mismatch", success: "OpenAI authentication completed. You can close this window." })
+    login.tell_link(openai_page(pair, state), "A browser window should open. Complete login to finish.")
+    login.pose(Question { kind: "manual_code", message: PASTE_HERE, placeholder: .Some(OPENAI_REDIRECT.clone()) })
+    let code = try login.code_from(door)
+    Door.close(move door)
+    openai_tokens(code?, pair.verifier, OPENAI_REDIRECT)?
+}
+
+priv fn openai_page(pair: Pair, state: str) -> str {
+    let query = server.values.object()
+        .with_text("response_type", "code")
+        .with_text("client_id", OPENAI_CLIENT)
+        .with_text("redirect_uri", OPENAI_REDIRECT)
+        .with_text("scope", "openid profile email offline_access")
+        .with_text("code_challenge", pair.challenge)
+        .with_text("code_challenge_method", "S256")
+        .with_text("state", state)
+        .with_text("id_token_add_organizations", "true")
+        .with_text("codex_cli_simplified_flow", "true")
+        .with_text("originator", "pi")
+    "$OPENAI/oauth/authorize?${form_of(query)}"
+}
+
+priv fn Login.openai_by_code(login: Login) -> server.values.Value needs { server.app.AppHost } fails { server.harness.Failure } {
+    let device = openai_device()?
+    let user_code = device.said("user_code")
+    login.tell_code(user_code, "$OPENAI/codex/device")
+    let asked = server.values.object().with_copy("device_auth_id", device).with_text("user_code", user_code)
+    let granted = login.poll_until_done(Polling { every_s: seconds_in(device), lasts_s: .Some(DEVICE_LASTS_S) }, { => settled(try ask_openai(asked)) })?
+    openai_tokens(granted.said("authorization_code"), granted.said("code_verifier"), "$OPENAI/deviceauth/callback")?
+}
+
+priv fn openai_device() -> server.values.Value needs { server.https.Https } fails { server.harness.Failure } {
+    let answer = posted_json("$OPENAI/api/accounts/deviceauth/usercode", server.values.object().with_text("client_id", OPENAI_CLIENT))?
+    if answer.status == 404 { fail server.harness.failed("OpenAI Codex device code login is not enabled for this server. Use browser login or verify the server URL.") }
+    if !answer.is_ok() { fail server.harness.failed("OpenAI Codex device code request failed with status ${answer.status}${after_colon(answer.text())}") }
+    let device = record_in(answer)
+    if device.said("device_auth_id") == "" || device.said("user_code") == "" || seconds_in(device) is .None { fail server.harness.failed("Invalid OpenAI Codex device code response: ${device.to_json()}") }
+    device
+}
+
+priv fn seconds_in(device: server.values.Value) -> Option<f64> {
+    if device.owned("interval") is .Some(text) { return server.text.number_in(std.text.trim(text)) }
+    device.number_of("interval")
+}
+
+priv fn ask_openai(asked: server.values.Value) -> Poll needs { server.https.Https } fails { server.harness.Failure } {
+    let answer = posted_json("$OPENAI/api/accounts/deviceauth/token", asked)?
+    let said = record_in(answer)
+    if answer.is_ok() {
+        if said.said("authorization_code") == "" || said.said("code_verifier") == "" { return .Failed { message: "Invalid OpenAI Codex device auth token response: ${said.to_json()}" } }
+        return .Done { value: said }
+    }
+    if answer.status == 403 || answer.status == 404 { return .Pending }
+    match said.owned("error") ?? said.record("error").said("code") {
+        "deviceauth_authorization_pending" => .Pending,
+        "slow_down" => .SlowDown { every_s: .None },
+        _ => .Failed { message: "OpenAI Codex device auth failed with status ${answer.status}${after_colon(answer.text())}" },
+    }
+}
+
+priv fn openai_tokens(code: str, verifier: str, redirect: str) -> server.values.Value needs { server.app.AppHost } fails { server.harness.Failure } {
+    let fields = server.values.object()
+        .with_text("grant_type", "authorization_code")
+        .with_text("client_id", OPENAI_CLIENT)
+        .with_text("code", code)
+        .with_text("code_verifier", verifier)
+        .with_text("redirect_uri", redirect)
+    let answer = posted_form("$OPENAI/oauth/token", fields)?
+    if !answer.is_ok() { fail server.harness.failed("OpenAI Codex token exchange failed (${answer.status}): ${answer.text()}") }
+    let tokens = record_in(answer)
+    if tokens.said("access_token") == "" || tokens.said("refresh_token") == "" || tokens.number_of("expires_in") is .None {
+        fail server.harness.failed("OpenAI Codex token exchange response missing fields: ${tokens.without("access_token").without("refresh_token").to_json()}")
+    }
+    let account = claims_in(tokens.said("access_token")).record("https://api.openai.com/auth").said("chatgpt_account_id")
+    if account == "" { fail server.harness.failed("Failed to extract accountId from token") }
+    signed_in(tokens, 0.0).with_text("accountId", account)
+}
+
+fn claims_in(token: str) -> server.values.Value {
+    let parts = std.text.split(token, ".")
+    if parts.len() != 3 { return server.values.object() }
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(parts[1]).view_of(), .UrlNoPad) ?? []
+    server.values.parse_json(bytes.view_of()) ?? server.values.object()
+}
+
+fn after_colon(text: str) -> str { if text == "" { "" } else { ": $text" } }

@@ -1,0 +1,142 @@
+namespace server.voice
+
+priv linear struct Call { talk: Talk, line: OpenLine }
+
+priv linear struct Talk {
+    app: server.app.App,
+    replies: server.app.Following,
+    asked: std.sync.Shared<std.sync.Atomic<u64>>,
+    id: str,
+    bot: server.values.Value,
+    thread: Option<str>,
+}
+
+priv const TICK_MS: u64 = 250
+priv const EARLIER_MESSAGES: i64 = 12
+priv const SPOKEN_UNITS: u64 = 1200
+priv const REPLIES: str = "thread.message"
+
+fn start_call(app: server.app.App, bot: server.values.Value, key: str, voice: str, sdp: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let thread = known_thread(app, bot)?
+    let answer = create_session(app, key, call_session(bot, voice, earlier_messages(app, thread)?), sdp)?
+    let line = open_line(app, key, "/${server.text.uri_component(answer.session)}/attach")?
+    let id = server.db.new_id()
+    let asked = std.sync.Shared.new_atomic<u64>(0)
+    app.calls.take_over(Held { id: id.clone(), chat: bot.said("sessionId"), outbox: line.conversation.outbox.share(), asked: asked.share() })
+    let talk = Talk { app: app.share(), replies: app.feed.follow([REPLIES.clone()]), asked: move asked, id: id.clone(), bot: bot.clone(), thread }
+    let call = Call { talk: move talk, line: move line }
+    app.crew.keep(std.sys.Thread.spawn<Call, ()>(move call, std.sys.Thread.Options {}, |move call| { Call.go(move call) }), { move refused => Call.end(move refused) })
+    server.values.object().with_text("id", id).with_copy("sessionId", bot).with_text("sdp", answer.sdp)
+}
+
+priv fn Call.go(move call: Call) needs { server.app.AppHost } {
+    let Call { talk, line } = move call
+    let OpenLine { connection, conversation } = move line
+    let outbox = conversation.outbox.share()
+    let watching = talk.app.feed.watch_kinds([REPLIES.clone()], outbox)
+    talk.follow(mut conversation, mut connection, outbox)
+    server.app.Watching.end(move watching)
+    server.http.Outbox.release(move outbox)
+    Call.end(Call { talk: move talk, line: OpenLine { connection: move connection, conversation: move conversation } })
+}
+
+priv fn Talk.follow(talk: Talk, mut conversation: server.http.Conversation, mut connection: server.http.Connection, outbox: server.http.Outbox) needs { server.app.AppHost } {
+    let thread = talk.thread.clone()
+    conversation.hold(mut connection, TICK_MS, { moment, mut connection =>
+        let heard = event_in(moment)
+        if tool_call_in(heard) is .Some(asked) { answer_call(talk.app, talk.bot, outbox, asked, mut thread) }
+        for text in replies_to_say(talk.replies, talk.bot, thread) { say(outbox, text) }
+        if heard.is_text("type", "session.closed") || is_overdue(talk.asked) || talk.app.is_closing() { outbox.close(server.http.NORMAL, "") }
+    })
+}
+
+priv fn Call.end(move call: Call) needs { server.app.AppHost } {
+    let Call { talk, line } = move call
+    let Talk { app, replies, asked, id, bot, thread } = move talk
+    app.calls.forget(id)
+    OpenLine.close(move line)
+    server.app.Following.end(move replies)
+    std.sync.Shared.release_atomic(move asked)
+    server.app.App.release(move app)
+}
+
+priv struct ToolAsk { id: str, name: Option<str>, text: str }
+
+priv fn tool_call_in(event: server.values.Value) -> Option<ToolAsk> {
+    let update = event.record("event")
+    let item = update.record("item")
+    if !event.is_text("type", "response.event") || !update.is_text("type", "response.output_item.done") || !item.is_text("type", "function_call") { return .None }
+    let arguments = server.values.parse_json_text(item.said("arguments")) ?? server.values.missing()
+    .Some(ToolAsk { id: item.owned("call_id")?, name: item.owned("name"), text: "${std.text.trim(arguments.said("text"))}" })
+}
+
+priv fn answer_call(app: server.app.App, bot: server.values.Value, outbox: server.http.Outbox, asked: ToolAsk, mut thread: Option<str>) needs { server.app.AppHost } {
+    let problem = asked.problem()
+    if problem is .None {
+        match try pass_on(app, bot, asked.text) {
+            .Ok(id) => thread = .Some(id.clone()),
+            .Err(failure) => problem = .Some(failure.message.clone()),
+        }
+    }
+    let output = server.values.object().with_flag("sent", problem is .None).with_some_text("error", problem)
+    let item = server.values.object().with_text("type", "function_call_output").with_text("call_id", asked.id).with_text("output", output.to_json())
+    outbox.send_json(event("response.item.create").with("item", item))
+    outbox.send_json(event("response.create"))
+}
+
+priv fn ToolAsk.problem(asked: ToolAsk) -> Option<str> {
+    if (asked.name ?? "") != MESSAGE_BOT_TOOL { return .Some("There is no tool called ${asked.name ?? "that"}. Use $MESSAGE_BOT_TOOL.") }
+    if asked.text == "" { .Some("The message was empty. Send it again with the text to pass on.") } else { .None }
+}
+
+priv fn pass_on(app: server.app.App, bot: server.values.Value, text: str) -> str needs { server.app.AppHost } fails { server.db.Failure } {
+    let me = server.botdesk.voice_party(app.settings.id)
+    let thread = app.with_store({ mut store => server.bots.open_thread(mut store.db, me, server.botdesk.bot_party(bot), .None)? })?
+    let _ = server.botdesk.post_message(app, thread, me, text)?
+    thread.said("threadId")
+}
+
+priv fn replies_to_say(replies: server.app.Following, bot: server.values.Value, thread: Option<str>) -> Vec<str> {
+    let texts: Vec<str> = []
+    while replies.next_within(0) is .Some(event) {
+        let message = event.record("payload").record("message")
+        if event.said("subjectId") == (thread ?? "-") && message.record("from").said("botId") == bot.said("id") { texts.push(message.said("text")) }
+    }
+    texts
+}
+
+priv fn say(outbox: server.http.Outbox, text: str) needs { std.sys.Random } {
+    for chunk in spoken_chunks(text) { outbox.send_json(event("session.commentary.append").with("delegation_id", server.values.null()).with_text("content", chunk)) }
+}
+
+fn spoken_chunks(text: str) -> Vec<str> {
+    let chunks: Vec<str> = []
+    let rest = std.text.trim(text)
+    while server.text.unit_length(rest) > SPOKEN_UNITS {
+        let cut = chunk_end("${server.text.first_units(rest, SPOKEN_UNITS)}")
+        chunks.push(std.text.trim(rest[..cut]))
+        rest = std.text.trim(rest[cut..])
+    }
+    if rest != "" { chunks.push(rest) }
+    chunks
+}
+
+priv fn chunk_end(window: str) -> u64 {
+    let sentence = std.num.max(last_place(window, ". "), last_place(window, "\n"))
+    if sentence > 0 { return sentence + 1 }
+    let space = last_place(window, " ")
+    if space > 0 { space } else { window.len() }
+}
+
+priv fn last_place(text: str, needle: str) -> u64 { std.text.rfind(text, needle) ?? 0 }
+
+priv fn known_thread(app: server.app.App, bot: server.values.Value) -> Option<str> needs { server.app.AppHost } fails { server.db.Failure } {
+    let me = server.botdesk.voice_party(app.settings.id)
+    let known = app.with_store({ mut store => server.bots.find_thread(mut store.db, me, server.botdesk.bot_party(bot))? })?
+    if known is .Some(thread) { thread.owned("threadId") } else { .None }
+}
+
+priv fn earlier_messages(app: server.app.App, thread: Option<str>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(id) = thread else { return [] }
+    app.with_store({ mut store => server.bots.thread_messages_before(mut store.db, id, .None, EARLIER_MESSAGES)? })?.items_of("messages").to_vec()
+}

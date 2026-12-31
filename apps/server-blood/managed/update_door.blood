@@ -1,0 +1,81 @@
+namespace server.managed
+
+pub linear struct UpdateDoor { waiting: Option<std.sys.Thread<Option<std.os.Fd>>> }
+
+priv linear struct Doorway { app: server.app.App, listener: std.os.Fd }
+
+const UPDATE_SOCKET: str = "update.sock"
+const PAUSE: str = "pause"
+const PAUSED: str = "paused"
+priv const BUSY_NOW: str = "busy"
+priv const DOOR_LOOK_MS: i32 = 100
+priv const ASKING_MS: i32 = 5000
+
+pub fn UpdateDoor.none() -> UpdateDoor { UpdateDoor { waiting: .None } }
+
+pub fn open_update_door(app: server.app.App) -> UpdateDoor needs { server.app.AppHost } {
+    if !is_managed(app) { return UpdateDoor.none() }
+    let listener = match move try listen_at(server.files.join(app.settings.data, UPDATE_SOCKET)) {
+        .Ok(opened) => move opened,
+        .Err(problem) => {
+            log("This sandbox can't be updated in place: ${problem.message}")
+            return UpdateDoor.none()
+        },
+    }
+    let doorway = Doorway { app: app.share(), listener: move listener }
+    match move std.sys.Thread.spawn<Doorway, Option<std.os.Fd>>(move doorway, std.sys.Thread.Options {}, |move doorway| {
+        let caller = doorway.wait()
+        Doorway.end(move doorway)
+        move caller
+    }) {
+        .Ok(thread) => UpdateDoor { waiting: .Some(move thread) },
+        .Err(refused) => {
+            Doorway.end(move refused.arg)
+            UpdateDoor.none()
+        },
+    }
+}
+
+pub fn UpdateDoor.close(move door: UpdateDoor) needs { std.sys.Net, std.sys.Threads, std.os.Libc } {
+    let UpdateDoor { waiting } = move door
+    let .Some(thread) = move waiting else { return }
+    let .Some(caller) = move std.sys.Thread.join(move thread) else { return }
+    let _ = say_to(caller, PAUSED)
+    std.os.close_quiet(move caller)
+}
+
+priv fn Doorway.wait(doorway: Doorway) -> Option<std.os.Fd> needs { server.app.AppHost } {
+    while !doorway.app.is_closing() {
+        let .Some(caller) = next_caller(doorway.listener, DOOR_LOOK_MS) else { continue }
+        if !asks_to_pause(caller) {
+            let _ = say_to(caller, BUSY_NOW)
+            std.os.close_quiet(move caller)
+            continue
+        }
+        if (try drain_commands(doorway.app)) is .Err(problem) {
+            log("This sandbox can't update now: ${problem.message}")
+            let _ = say_to(caller, BUSY_NOW)
+            std.os.close_quiet(move caller)
+            continue
+        }
+        doorway.app.ask_to_stop()
+        return .Some(move caller)
+    }
+    .None
+}
+
+priv fn asks_to_pause(caller: std.os.Fd) -> bool needs { std.sys.Net, std.os.Libc } {
+    let asked = ""
+    while has_news(caller, ASKING_MS) {
+        let part = heard_from(caller, PAUSE.len + 1) ?? return asked == PAUSE
+        asked.push(part)
+        if asked.len() > PAUSE.len { return false }
+    }
+    false
+}
+
+priv fn Doorway.end(move doorway: Doorway) needs { server.app.AppHost } {
+    let Doorway { app, listener } = move doorway
+    std.os.close_quiet(move listener)
+    server.app.App.release(move app)
+}

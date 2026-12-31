@@ -1,0 +1,105 @@
+namespace server.browser
+
+pub const FILES_PATH: str = "fleet.upload_files"
+
+priv const UPLOAD_TOOLS: [str; 3] = ["upload_files", "playwright.fileChooserSetFiles", "playwright.setInputFiles"]
+priv const CLEARING_TOOL: str = "playwright.setInputFiles"
+priv const MOST_BYTES: u64 = 20971520
+priv const KEPT_MS: f64 = 86400000.0
+priv const NO_WORKSPACE: str = "Browser Use uploads files from a Codevisor chat's workspace folder; an MCP client outside Codevisor has none"
+priv const OUTSIDE: str = "Browser Use can only upload files from the current workspace"
+priv const TOO_LARGE: str = "These files are too large to send to another machine for upload; the limit is 20 MB per upload"
+
+pub fn with_files(run: server.gateway.Run, tool: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if !UPLOAD_TOOLS.to_vec().contains(tool) || clears_files(tool, args) { return args.clone() }
+    let asked = asked_files(tool, args)?
+    let files = if run.remote is .Some(caller) { files_of_caller(run, caller, asked)? } else { files_here(run.app, run.door.chat, asked)? }
+    args.clone().with("paths", server.values.texts(files))
+}
+
+pub fn files_for_machine(app: server.app.App, chat: str, asked: Vec<str>) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if asked.is_empty() { fail needs_files("upload") }
+    let files = workspace_files(app, chat, asked)?
+    let total: u64 = 0
+    for file in files { total += server.files.target_info(file)?.len }
+    if total > MOST_BYTES { fail plain(TOO_LARGE) }
+    let packed: Vec<server.values.Value> = []
+    for file in files { packed.push(packed_file(file)?) }
+    server.values.object().with("files", server.values.list(packed))
+}
+
+priv fn clears_files(tool: str, args: server.values.Value) -> bool {
+    let paths = args.part("paths") ?? return false
+    tool == CLEARING_TOOL && paths.is_list() && paths.items().to_vec().is_empty()
+}
+
+priv fn asked_files(tool: str, args: server.values.Value) -> Vec<str> fails { server.thrown.Thrown } {
+    let given = args.items_of("paths").to_vec()
+    if given.is_empty() || given.any({ path => path.as_text() is .None }) { fail needs_files(tool) }
+    args.texts_of("paths")
+}
+
+priv fn needs_files(tool: str) -> server.thrown.Thrown { plain("$tool requires one or more workspace file paths") }
+
+priv fn files_here(app: server.app.App, chat: str, asked: Vec<str>) -> Vec<str> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if server.gateway.is_external(chat) { fail plain(NO_WORKSPACE) }
+    workspace_files(app, chat, asked)?
+}
+
+priv fn workspace_files(app: server.app.App, chat: str, asked: Vec<str>) -> Vec<str> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let summary = app.with_store({ mut store => server.workspaces.session_summary(mut store.db, chat)? }) catch { failure => fail plain(failure.message) }
+    let folder = summary.owned("cwd") ?? fail plain("This session has no workspace folder")
+    let root = server.files.real_path(folder)?
+    let found: Vec<str> = []
+    for path in asked { found.push(workspace_file(root, path)?) }
+    found
+}
+
+priv fn workspace_file(root: str, path: str) -> str needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let file = server.files.real_path(if path.starts_with("/") { path.clone() } else { server.files.join(root, path) })?
+    if !file.starts_with("$root/") { fail plain(OUTSIDE) }
+    if server.files.target_info(file)?.kind != .File { fail plain("Upload path is not a file: $path") }
+    file
+}
+
+priv fn packed_file(path: str) -> server.values.Value needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    server.values.object().with_text("name", server.files.name_of(path)).with_text("data", std.enc.base64_str(server.files.bytes_of(path)?.view_of(), .Standard))
+}
+
+priv fn files_of_caller(run: server.gateway.Run, caller: server.values.Value, asked: Vec<str>) -> Vec<str> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let name = caller.said("machineName")
+    let chat = caller.owned("sessionId") ?? fail plain("Browser Use uploads files from a chat's workspace folder; this call from $name isn't from a chat")
+    if !server.fleet.is_linked(run.app) { fail plain("Browser Use can't fetch the files from $name: this server has no machine link") }
+    let args = server.values.object().with_text("sessionId", chat).with("paths", server.values.texts(asked))
+    let answer = server.fleet.call_machine(run.app, caller.said("machineId"), FILES_PATH, args, server.fleet.own_origin(run.app), { => run.is_stopped() }) catch { trouble => fail plain(trouble.message) }
+    staged(run.app, answer.items_of("files").to_vec())?
+}
+
+priv fn staged(app: server.app.App, files: Vec<server.values.Value>) -> Vec<str> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let root = server.files.join(server.chromium.browser_folder(app), "remote-uploads")
+    server.files.create_private_folder(root)?
+    forget_old_uploads(root)
+
+    let batch = server.files.join(root, server.db.new_id())
+    server.files.create_private_folder(batch)?
+    let paths: Vec<str> = []
+    for at in 0..files.len() { paths.push(staged_file(server.files.join(batch, "$at"), files[at])?) }
+    paths
+}
+
+priv fn staged_file(folder: str, file: server.values.Value) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    server.files.create_private_folder(folder)?
+    let path = server.files.join(folder, server.tabs.file_name(file.said("name"), "file"))
+    let bytes = std.enc.base64_decode_vec_with(std.bytes.of_str(file.said("data")), .Standard, .Lenient) ?? []
+    server.files.write_bytes(path, bytes)?
+    path
+}
+
+priv fn forget_old_uploads(root: str) needs { std.sys.Fs, std.sys.Clock } {
+    let entries: Vec<std.sys.DirEntry> = server.files.entries_of(root) ?? []
+    for entry in entries {
+        let folder = server.files.join(root, entry.name)
+        let info = server.files.target_info(folder) ?? continue
+        if server.files.modified_ms(info) < server.text.now_ms() - KEPT_MS { server.files.remove_tree_quietly(folder) }
+    }
+}

@@ -1,0 +1,72 @@
+namespace server.vms
+
+pub struct Bootstrap {
+    pub invite: str,
+    pub name: str,
+    pub channel: str,
+    pub installer: str = "",
+    pub install_environment: server.values.Value = server.values.object(),
+    pub server_environment: server.values.Value = server.values.object(),
+    pub is_preinstalled: bool = false,
+}
+
+pub const SIGN_IN_MARK: str = "::codevisor-stage::signIn"
+
+priv const BOOTSTRAP_MS: u64 = 900000
+priv const ADD_SWAP: str = r##"if [ "$(id -u)" = 0 ] && [ -r /proc/meminfo ] && [ "$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)" -lt 2097152 ] && [ -z "$(swapon --noheadings 2>/dev/null)" ]; then
+  { fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile && echo 'Added 2 GB of swap'; } || rm -f /swapfile
+fi"##
+priv const FIND_USER: str = r##"if [ "$(id -u)" = 0 ]; then
+home=$(getent passwd codevisor | cut -d: -f6)
+  as_server() { runuser -u codevisor -- env HOME="$home" USER=codevisor "$@"; }
+else
+  home="$HOME"
+  as_server() { env "$@"; }
+fi"##
+priv const OPEN_APP: str = r##"if [ -x "$home/.codevisor/open-app" ]; then "$home/.codevisor/open-app"; fi"##
+
+pub fn Provider.bootstrap(provider: Provider, app: server.app.App, machine: str, wanted: Bootstrap, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let environment = wanted.environment()?
+    let script = Script { text: wanted.script(environment), input: std.bytes.of_str("${wanted.invite}\n"), timeout_ms: BOOTSTRAP_MS }
+    let answered = provider.run(app, machine, script, tell)?
+    if is_good(answered) { return }
+    let said = std.text.replace(output_tail(answered), wanted.invite, "[invite]")
+    fail trouble("Installing Codevisor on the ${provider.name()} machine failed (exit ${answered.exit_code}):\n$said")
+}
+
+pub fn Provider.start_server(provider: Provider, app: server.app.App, machine: str, environment: server.values.Value) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let answered = provider.run(app, machine, Script { text: std.text.join(["set -eu", start_lines(environment), ""], "\n") }, ignored)?
+    if !is_good(answered) { fail trouble("Codevisor didn't start: ${std.text.trim(answered.stderr)}") }
+}
+
+priv fn Bootstrap.environment(wanted: Bootstrap) -> server.values.Value needs { server.https.Https } fails { server.thrown.Thrown } {
+    let given = wanted.install_environment
+    let is_pinned = given.said("CODEVISOR_SERVER_ARCHIVE_BASE") != "" || given.said("CODEVISOR_VERSION") != ""
+    if wanted.is_preinstalled || is_pinned || wanted.channel != ALPHA { return given.clone() }
+    given.clone().with_all(alpha_environment(text_at(manifest_address(ALPHA))?)?)
+}
+
+fn Bootstrap.script(wanted: Bootstrap, environment: server.values.Value) -> str {
+    let lines: Vec<str> = ["set -eu"]
+    if !wanted.is_preinstalled { lines.push(install_lines(wanted.installer, environment)) }
+    lines.push("printf '%s\\n' ${shell_quote(SIGN_IN_MARK)}")
+    lines.push(start_lines(wanted.server_environment))
+    lines.push("as_server \"$$home/.local/bin/codevisor\" auth login --invite - --name ${shell_quote(wanted.name)}")
+    lines.push("")
+    std.text.join(lines, "\n")
+}
+
+priv fn install_lines(installer: str, environment: server.values.Value) -> str {
+    std.text.join([
+        ADD_SWAP.clone(),
+        "export CODEVISOR_NO_SETUP=1 CODEVISOR_NO_SERVICE=1 CODEVISOR_INSTALL_SERVER=1",
+        "unset SUDO_USER",
+        r##"installer="$(mktemp)""##,
+        "curl -fsSL ${shell_quote(installer_address(installer))} -o \"$$installer\"",
+        "${assignments(environment)}sh \"$$installer\"",
+    ], "\n")
+}
+
+priv fn start_lines(environment: server.values.Value) -> str {
+    std.text.join([FIND_USER.clone(), "as_server ${assignments(environment)}\"$$home/.local/bin/codevisor\" start </dev/null", OPEN_APP.clone()], "\n")
+}

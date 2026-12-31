@@ -1,0 +1,87 @@
+namespace server.voice
+
+pub const LIVE_API: str = "https://api.openai.com/v1/live/sessions"
+
+linear struct OpenLine { connection: server.http.Connection, conversation: server.http.Conversation }
+
+struct Answer { session: str, sdp: str }
+
+priv const DIAL_MS: u64 = 15000
+priv const LONGEST_CLOSING_NS: u64 = 5000000000
+priv const UNREACHABLE: str = "Couldn't reach OpenAI's voice service"
+
+fn create_session(app: server.app.App, key: str, session: server.values.Value, sdp: str) -> Answer needs { server.app.AppHost } fails { server.http.Refused } {
+    let transport = server.values.object().with_text("type", "webrtc").with_text("sdp", sdp)
+    let request = server.https.Request {
+        url: app.settings.live_api.clone(),
+        method: "POST",
+        headers: [server.https.Header { name: "authorization", value: "Bearer $key" }, server.https.Header { name: "content-type", value: "application/json" }],
+        body: server.values.object().with("session", session.clone()).with("transport", transport).to_json(),
+        is_local: is_plain(app),
+    }
+    let answer = request.send() catch { thrown => fail server.http.refused(502, "$UNREACHABLE: ${thrown.message}") }
+    let body = server.values.parse_json_text(answer.text()) ?? server.values.missing()
+    if !answer.is_ok() { fail refusal(answer.status, body) }
+    let id = body.record("session").owned("id")
+    let spoken = body.record("transport").owned("sdp")
+    if id is .None || spoken is .None { fail server.http.refused(502, "OpenAI started the call without an answer the app can use") }
+    Answer { session: id ?? "", sdp: spoken ?? "" }
+}
+
+fn open_line(app: server.app.App, key: str, more: str) -> OpenLine needs { server.app.AppHost } fails { server.http.Refused } {
+    let address: std.url.Url = std.url.parse(app.settings.live_api) catch { _ => fail server.http.refused(502, UNREACHABLE.clone()) }
+    let .Ok(connection) = move try server.http.dial(address.origin(), is_plain(app), DIAL_MS) else { fail server.http.refused(502, "$UNREACHABLE: the connection failed") }
+    let host = if address.port is .Some(port) { "${address.host}:$port" } else { address.host.clone() }
+    let headers: Vec<server.http.Header> = [server.http.Header { name: "authorization", value: "Bearer $key" }]
+    match move try asked(mut connection, host, "${address.path}$more", headers) {
+        .Ok(conversation) => OpenLine { connection: move connection, conversation: move conversation },
+        .Err(problem) => {
+            server.http.Connection.close(move connection)
+            fail server.http.refused(502, "$UNREACHABLE: ${problem.message}")
+        }
+    }
+}
+
+fn OpenLine.close(move line: OpenLine) needs { server.http.Wire } {
+    let OpenLine { connection, conversation } = move line
+    server.http.Conversation.close(move conversation)
+    server.http.Connection.close(move connection)
+}
+
+fn refusal(status: u64, body: server.values.Value) -> server.http.Refused {
+    let detail = body.record("error").owned("message") ?? "status $status"
+    if status == 401 { return server.http.refused(409, "OpenAI didn't accept the API key: $detail") }
+    server.http.refused(502, "OpenAI couldn't start the session: $detail")
+}
+
+fn event_in(moment: server.http.Moment) -> server.values.Value {
+    match moment {
+        .Heard { message: .Text { text } } => server.values.parse_json_text(text) ?? server.values.missing(),
+        .Heard { message: .Binary { bytes } } => server.values.parse_json(bytes) ?? server.values.missing(),
+        _ => server.values.missing(),
+    }
+}
+
+fn hang_up(outbox: server.http.Outbox, asked: std.sync.Shared<std.sync.Atomic<u64>>) needs { std.sys.Clock, std.sys.Random } {
+    if asked.with({ at => at.load(.Acquire) }) > 0 { return }
+    asked.with { at => at.store(std.sys.Clock.now(), .Release) }
+    outbox.send_json(event("session.close"))
+}
+
+fn is_overdue(asked: std.sync.Shared<std.sync.Atomic<u64>>) -> bool needs { std.sys.Clock } {
+    let at = asked.with { at => at.load(.Acquire) }
+    at > 0 && std.sys.Clock.now() > at + LONGEST_CLOSING_NS
+}
+
+fn event(kind: str) -> server.values.Value needs { std.sys.Random } { server.values.object().with_text("type", kind).with_text("event_id", server.harness.new_id()) }
+
+priv struct Problem { message: str }
+
+priv fn asked(mut connection: server.http.Connection, host: str, path: str, headers: Vec<server.http.Header>) -> server.http.Conversation needs { server.http.Wire, std.sys.Random } fails { Problem } {
+    try { connection.ask_socket(host, path, headers, DIAL_MS)? } catch {
+        server.http.Rejected { status } => fail Problem { message: "Unexpected server response: $status" },
+        server.http.Gone {} => fail Problem { message: "the connection failed" },
+    }
+}
+
+priv fn is_plain(app: server.app.App) -> bool { app.settings.live_api.starts_with("http://") }

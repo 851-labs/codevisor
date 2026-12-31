@@ -1,0 +1,52 @@
+namespace server.acp
+
+@derive(Eq, Copy) pub enum Flavour { Plain, Grok, Cursor, OpenCode }
+
+pub struct AgentFacts {
+    pub takes_images: bool = false,
+    pub can_steer: bool = false,
+    pub can_load: bool = false,
+    pub can_delete: bool = false,
+    pub can_logout: bool = false,
+    pub methods: Vec<server.values.Value> = [],
+}
+
+pub fn flavour_of(harness: str) -> Flavour {
+    match harness {
+        "grok-build" => .Grok,
+        "cursor" => .Cursor,
+        "opencode" => .OpenCode,
+        _ => .Plain,
+    }
+}
+
+pub fn facts_from(hello: server.values.Value) -> AgentFacts {
+    let agent = object_in(hello, "agentCapabilities")
+    AgentFacts {
+        takes_images: object_in(agent, "promptCapabilities").is_on("image"),
+        can_steer: object_in(object_in(hello, "_meta"), "steering").is_on("supported"),
+        can_load: agent.is_on("loadSession"),
+        can_delete: has_filled(object_in(agent, "sessionCapabilities"), "delete"),
+        can_logout: has_filled(object_in(agent, "auth"), "logout"),
+        methods: [sign_in_method(method) for method in hello.items_of("authMethods")],
+    }
+}
+
+pub fn AgentFacts.external_method(facts: AgentFacts) -> Option<str> {
+    for method in facts.methods { if method.is_on("external") { return owned_text(method, "id") } }
+    .None
+}
+
+priv fn has_filled(value: server.values.Value, name: str) -> bool {
+    let field = server.harness.field_of(value, name) ?? server.values.null()
+    !field.is_null()
+}
+
+priv fn sign_in_method(method: server.values.Value) -> server.values.Value {
+    let is_external = object_in(method, "_meta").is_on("external_provider")
+    server.values.object()
+        .with_copy("id", method)
+        .with_copy("name", method)
+        .with_some_text("description", owned_text(method, "description"))
+        .with_some_flag("external", if is_external { Option.Some(true) } else { Option.None })
+}

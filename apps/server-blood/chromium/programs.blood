@@ -1,0 +1,47 @@
+namespace server.chromium
+
+priv const MAC_CHROME: str = "Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+priv const LINUX_CHROMES: [str; 5] = ["/usr/bin/google-chrome-stable", "/usr/bin/google-chrome", "/usr/bin/chromium-browser", "/usr/bin/chromium", "/snap/bin/chromium"]
+priv const MAC_DOWNLOADS: [str; 3] = [
+    "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+    "chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+    "chrome-mac/Chromium.app/Contents/MacOS/Chromium",
+]
+priv const LINUX_DOWNLOADS: [str; 2] = ["chrome-linux64/chrome", "chrome-linux/chrome"]
+priv const DOWNLOAD_PREFIX: str = "chromium-"
+
+pub fn program_in(folder: str) -> Option<str> needs { std.sys.Fs, std.sys.ProcSys } {
+    if system_program() is .Some(path) { return .Some(path) }
+    downloaded_program(folder)
+}
+
+pub fn backend_word(folder: str) -> str needs { std.sys.Fs, std.sys.ProcSys } {
+    if system_program() is .Some(_) { return "systemChrome" }
+    if downloaded_program(folder) is .Some(_) { "downloadedChromium" } else { "missing" }
+}
+
+pub fn is_headless() -> bool needs { std.sys.ProcSys } { server.environment.Environment.inherited().get("CODEVISOR_BROWSER_HEADLESS") != .Some("0") }
+
+priv fn system_program() -> Option<str> needs { std.sys.Fs, std.sys.ProcSys } {
+    if std.os.target() == .Linux { return first_there(LINUX_CHROMES.to_vec()) }
+    if std.os.target() != .MacOs { return .None }
+    let places: Vec<str> = ["/$MAC_CHROME"]
+    if server.environment.Environment.inherited().filled("HOME") is .Some(home) { places.push(server.files.join(home, MAC_CHROME)) }
+    first_there(places)
+}
+
+priv fn downloaded_program(folder: str) -> Option<str> needs { std.sys.Fs } {
+    let .Ok(entries) = try server.files.entries_of(folder) else { return .None }
+    let names = [entry.name.clone() for entry in entries if entry.name.starts_with(DOWNLOAD_PREFIX)]
+    names.sort()
+    names.reverse()
+    let inside = if std.os.target() == .MacOs { MAC_DOWNLOADS.to_vec() } else { LINUX_DOWNLOADS.to_vec() }
+    let places: Vec<str> = []
+    for name in names { for path in inside { places.push(server.files.join(server.files.join(folder, name), path)) } }
+    first_there(places)
+}
+
+priv fn first_there(places: Vec<str>) -> Option<str> needs { std.sys.Fs } {
+    let at = places.find_index({ place => server.files.exists(place) })?
+    .Some(places[at].clone())
+}

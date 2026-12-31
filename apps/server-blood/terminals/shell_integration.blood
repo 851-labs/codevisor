@@ -1,0 +1,99 @@
+namespace server.terminals
+
+priv const SHELL_FEATURES: str = "cursor:blink,title"
+priv const USUAL_DATA_FOLDERS: str = "/usr/local/share:/usr/share"
+
+priv fn integrate_shell(shell: str, args: Vec<str>, mut env: server.environment.Environment, resources: str) -> Vec<str> needs { std.sys.Fs } {
+    env.set("GHOSTTY_RESOURCES_DIR", resources)
+    env.set("GHOSTTY_SHELL_FEATURES", SHELL_FEATURES)
+    let integrated: Option<Vec<str>> = match server.files.name_of(shell) {
+        "bash" => bash_arguments(shell, args, mut env, resources),
+        "zsh" => zsh_arguments(args, mut env, resources),
+        "fish" | "elvish" => if offer_data_folder(mut env, resources) { .Some(args.clone()) } else { .None },
+        "nu" => if offer_data_folder(mut env, resources) { nushell_arguments(args) } else { .None },
+        _ => .None,
+    }
+    integrated ?? args.clone()
+}
+
+priv struct BashCommand { args: Vec<str>, inject: str, startup_file: Option<str> }
+
+priv fn bash_arguments(shell: str, args: Vec<str>, mut env: server.environment.Environment, resources: str) -> Option<Vec<str>> needs { std.sys.Fs } {
+    if !std.os.linux() && shell == "/bin/bash" { return .None }
+    let script = bash_script(resources)
+    if !server.files.exists(script) { return .None }
+    let command = read_bash_arguments(args)?
+
+    if env.get("ENV") is .Some(known) { env.set("GHOSTTY_BASH_ENV", known) }
+    env.set("ENV", script)
+    env.set("GHOSTTY_BASH_INJECT", command.inject)
+    if command.startup_file is .Some(file) { env.set("GHOSTTY_BASH_RCFILE", file) }
+    if env.get("HISTFILE") is .None {
+        env.set("HISTFILE", server.files.join(env.get("HOME") ?? "/", ".bash_history"))
+        env.set("GHOSTTY_BASH_UNEXPORT_HISTFILE", "1")
+    }
+    .Some(command.args)
+}
+
+priv fn read_bash_arguments(args: Vec<str>) -> Option<BashCommand> {
+    let command = BashCommand { args: ["--posix"], inject: "1", startup_file: .None }
+    let at: u64 = 0
+    while at < args.len() {
+        let arg = args[at]
+        match arg {
+            "--posix" => { return .None },
+            "--norc" | "--noprofile" => { command.inject = "${command.inject} $arg" },
+            "--rcfile" | "--init-file" => {
+                at += 1
+                if at < args.len() { command.startup_file = .Some(args[at].clone()) }
+            },
+            "-" | "--" => {
+                for rest in args[at..] { command.args.push(rest.clone()) }
+                return .Some(command)
+            },
+            _ => {
+                if runs_a_command(arg) { return .None }
+                command.args.push(arg.clone())
+            },
+        }
+        at += 1
+    }
+    .Some(command)
+}
+
+priv fn runs_a_command(arg: str) -> bool { arg.starts_with("-") && !arg.starts_with("--") && arg.contains("c") }
+
+priv fn zsh_arguments(args: Vec<str>, mut env: server.environment.Environment, resources: str) -> Option<Vec<str>> needs { std.sys.Fs } {
+    let folder = zsh_folder(resources)
+    if !server.files.exists(folder) { return .None }
+    if env.get("ZDOTDIR") is .Some(known) { env.set("GHOSTTY_ZSH_ZDOTDIR", known) }
+    env.set("ZDOTDIR", folder)
+    .Some(args.clone())
+}
+
+priv fn offer_data_folder(mut env: server.environment.Environment, resources: str) -> bool needs { std.sys.Fs } {
+    let folder = server.files.join(resources, "shell-integration")
+    if !server.files.exists(folder) { return false }
+    env.set("GHOSTTY_SHELL_INTEGRATION_XDG_DIR", folder)
+    let known = env.get("XDG_DATA_DIRS") ?? USUAL_DATA_FOLDERS
+    env.set("XDG_DATA_DIRS", if known == "" { folder } else { "$folder:$known" })
+    true
+}
+
+priv fn nushell_arguments(args: Vec<str>) -> Option<Vec<str>> {
+    let command: Vec<str> = ["--execute", "use ghostty *"]
+    for at in 0..args.len() {
+        let arg = args[at]
+        if arg == "--command" || arg == "--lsp" || runs_a_command(arg) { return .None }
+        if arg == "-" || arg == "--" {
+            for rest in args[at..] { command.push(rest.clone()) }
+            return .Some(command)
+        }
+        command.push(arg.clone())
+    }
+    .Some(command)
+}
+
+priv fn bash_script(resources: str) -> str { server.files.join(resources, "shell-integration/bash/ghostty.bash") }
+
+priv fn zsh_folder(resources: str) -> str { server.files.join(resources, "shell-integration/zsh") }

@@ -1,0 +1,60 @@
+namespace server.boot
+
+priv const READ_BYTES: u64 = 1048576
+
+pub fn move_without_overwriting(from: str, to: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if !server.files.exists_itself(to) {
+        server.files.create_folders(server.files.folder_of(to))?
+        return move_whole(from, to)?
+    }
+    let source = server.files.item_info(from)?
+    let target = server.files.item_info(to)?
+    if source.kind == .Dir && target.kind == .Dir {
+        for entry in server.files.entries_of(from)? { move_without_overwriting(server.files.join(from, entry.name), server.files.join(to, entry.name))? }
+        return server.files.remove_empty_folder(from)?
+    }
+    if !holds_the_same(from, source, to, target)? {
+        fail server.thrown.Thrown.plain("Can't move $from because $to already exists with different contents. Move or back up one of the files, then retry the update.")
+    }
+    server.files.remove(from)?
+}
+
+pub fn holds_the_same(from: str, source: std.sys.Stat, to: str, target: std.sys.Stat) -> bool needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    if source.kind == .Symlink && target.kind == .Symlink {
+        let first: Option<str> = try std.sys.Fs.read_link(from)
+        let second: Option<str> = try std.sys.Fs.read_link(to)
+        return first is .Some(_) && first == second
+    }
+    if source.kind != .File || target.kind != .File || source.len != target.len { return false }
+    digest_of(from)? == digest_of(to)?
+}
+
+pub fn move_whole(from: str, to: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let .Err(thrown) = try server.files.rename(from, to) else { return }
+    if !thrown.is_code("EXDEV") { fail thrown }
+    let staging = "$to.codevisor-migrating"
+    server.files.remove_tree_quietly(staging)
+    copy_with_dates(from, staging)?
+    server.files.rename(staging, to)?
+    server.files.remove_tree_quietly(from)
+}
+
+priv fn copy_with_dates(from: str, to: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let launch = server.processes.Launch { program: "/bin/cp", args: ["-a", from.clone(), to.clone()] }
+    let output = launch.output()?
+    if output.status != .Code(0) { fail server.thrown.Thrown.plain(launch.complaint(output)) }
+}
+
+priv fn digest_of(path: str) -> str needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let file = server.files.open_file(path)?
+    defer std.sys.Fs.close_quiet(move file)
+    let hash = std.crypto.Sha256.new()
+    let at: u64 = 0
+    loop {
+        let chunk = std.bytes.Bytes.new()
+        let read = server.files.read_from(file, at, READ_BYTES, mut chunk)?
+        if read == 0 { return std.enc.hex_str(hash.finish()) }
+        hash.update(chunk.view_of())
+        at += read
+    }
+}

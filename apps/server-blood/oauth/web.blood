@@ -1,0 +1,75 @@
+namespace server.oauth
+
+pub struct Trouble { pub message: str, pub code: Option<str> = .None, pub is_unreachable: bool = false, pub was_unsent: bool = false, pub is_registration_refused: bool = false }
+
+pub struct Page { pub status: u64, pub body: str }
+
+pub enum Sender { Direct, Cloud { client: str } }
+
+pub const PROTOCOL_HEADER: str = "MCP-Protocol-Version"
+priv const FETCH_FAILED: str = "fetch failed"
+priv const MOST_REDIRECTS: u8 = 5
+priv const FIRST_REDIRECT: u64 = 300
+priv const FIRST_ERROR: u64 = 400
+priv const UNSENT: str = "(resolve host|Couldn't connect|Failed to connect|Could not connect|Connection refused|unreachable)"
+
+pub fn trouble(message: str) -> Trouble { Trouble { message: message.clone() } }
+
+pub fn Page.is_ok(page: Page) -> bool { page.status >= 200 && page.status < 300 }
+
+pub fn Page.value(page: Page) -> Option<server.values.Value> { server.values.parse_json_text(page.body) }
+
+fn fetched(address: str, headers: Vec<server.https.Header>, timeout_ms: u64) -> Page needs { server.https.Https } fails { Trouble } {
+    let place = address.clone()
+    for _ in 0..MOST_REDIRECTS {
+        let (page, location) = exchanged(server.https.Request { url: place.clone(), headers: headers.clone(), timeout_ms, is_web: true, stays_put: true })?
+        if page.status < FIRST_REDIRECT || page.status >= FIRST_ERROR { return page }
+        place = within_origin(place, location) ?? return page
+    }
+    fail trouble("$address redirects too often")
+}
+
+fn posted(address: str, headers: Vec<server.https.Header>, body: str, timeout_ms: u64) -> Page needs { server.https.Https } fails { Trouble } {
+    let (page, _) = exchanged(server.https.Request { url: address.clone(), method: "POST", headers: headers.clone(), body: body.clone(), timeout_ms, is_web: true, stays_put: true })?
+    page
+}
+
+pub fn url_at(path: str, base: str) -> str fails { Trouble } {
+    let resolved: Option<std.url.Url> = try std.url.resolve(base, path)
+    let .Some(url) = resolved else { fail trouble("Invalid URL: $base") }
+    url.href()
+}
+
+pub fn url_of(address: str) -> std.url.Url fails { Trouble } {
+    let parsed: Option<std.url.Url> = try std.url.parse(address)
+    parsed ?? fail trouble("Invalid URL: $address")
+}
+
+pub fn with_query(address: str, name: str, value: str) -> str {
+    let mark = if address.contains("?") { "&" } else { "?" }
+    "$address$mark${server.text.form_component(name)}=${server.text.form_component(value)}"
+}
+
+pub fn form_of(fields: Vec<(str, str)>) -> str { std.text.join(["${server.text.form_component(name)}=${server.text.form_component(value)}" for (name, value) in fields], "&") }
+
+priv fn exchanged(request: server.https.Request) -> (Page, str) needs { server.https.Https } fails { Trouble } {
+    let stream = match move try request.open() {
+        .Ok(stream) => move stream,
+        .Err(thrown) => fail unreachable(thrown.message),
+    }
+    defer server.https.Stream.release(move stream)
+    let body = std.bytes.Bytes.new()
+    stream.follow { bytes => body.push_bytes(bytes) }
+    if stream.problem() is .Some(problem) { fail unreachable(problem) }
+    (Page { status: stream.status(), body: std.text.from_utf8_lossy(body.view_of()).clone() }, stream.header("location") ?? "")
+}
+
+priv fn unreachable(problem: str) -> Trouble { Trouble { message: FETCH_FAILED.clone(), is_unreachable: true, was_unsent: server.text.matches(problem, UNSENT) } }
+
+priv fn within_origin(place: str, location: str) -> Option<str> {
+    let from: Option<std.url.Url> = try std.url.parse(place)
+    let to: Option<std.url.Url> = try std.url.resolve(place, location)
+    let known = from?
+    let target = to?
+    if known.origin() == target.origin() { .Some(target.href()) } else { .None }
+}

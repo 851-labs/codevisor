@@ -1,0 +1,112 @@
+namespace server.sessions
+
+priv const PAGE: f64 = 50.0
+priv const LARGEST_PAGE: f64 = 200.0
+priv const LIST_PAGE: f64 = 10.0
+priv const LARGEST_LIST_PAGE: f64 = 50.0
+priv const SENDERS: [str; 3] = ["user", "bot", "notice"]
+
+fn conversation_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.id_at("GET", "/v1/sessions/:id/conversation")? is .Some(chat) {
+        let most = std.num.min(LARGEST_PAGE, positive(request.said("limit")) ?? PAGE)
+        return .Some(server.http.ok(conversation_page(app, chat, whole_number(request.said("before")), most)?))
+    }
+    if request.id_at("GET", "/v1/sessions/:id/messages")? is .Some(chat) {
+        if request.asked("threadId") is .Some(thread) { return .Some(server.http.ok(server.botdesk.listed_own_thread(app, request, chat, thread)?)) }
+        require_bot_chat(app, chat)?
+        return .Some(server.http.ok(listed_messages(app, chat, request)?))
+    }
+    if request.id_at("POST", "/v1/sessions/:id/messages")? is .Some(chat) {
+        require_bot_chat(app, chat)?
+        return .Some(server.http.ok(sent_message(app, chat, connection.shaped("SendBotMessageRequest")?)?))
+    }
+    .None
+}
+
+fn newest_conversation(app: server.app.App, chat: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    if bot_of_chat(app, chat)? is .None { return .None }
+    .Some(conversation_page(app, chat, .None, PAGE)?)
+}
+
+pub fn post_bot_message(app: server.app.App, chat: str, record: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store => store.atomic({ mut store =>
+        let appended = server.bots.append_message(mut store.db, chat, record)?
+        if appended.is_new { let _ = store.say("bot.message", chat, server.values.object().with("message", appended.message.clone()))? }
+        appended.message.clone()
+    })? })?
+}
+
+pub fn post_notice(app: server.app.App, chat: str, text: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    if bot_of_chat(app, chat)? is .None { return }
+    let latest = app.with_store({ mut store => server.bots.messages_before(mut store.db, chat, .None, 1, .None)? })?.items_of("messages").to_vec()
+    if latest.len() > 0 && latest[0].is_text("sender", "notice") && latest[0].is_text("text", text) { return }
+    let _ = post_bot_message(app, chat, server.values.object().with_text("sender", "notice").with_text("text", text))?
+}
+
+priv fn require_bot_chat(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } { if bot_of_chat(app, chat)? is .None { fail server.http.refused(403, "Only a bot's own chat has messages with the user") } }
+
+priv fn conversation_page(app: server.app.App, chat: str, before: Option<f64>, most: f64) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store => server.bots.messages_before(mut store.db, chat, before, most.to_i64(), .None)? })?.with_flag("working", has_live_turn(app, chat)?)
+}
+
+priv fn listed_messages(app: server.app.App, chat: str, request: server.http.Request) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let sender = request.asked("sender")
+    if sender is .Some(given) { if !server.harness.is_one_of(given, SENDERS) { fail server.http.refused(422, "sender must be one of ${std.text.join(SENDERS.to_vec(), ", ")}") } }
+    let most = std.num.min(LARGEST_LIST_PAGE, positive(request.said("limit")) ?? LIST_PAGE)
+    let page = app.with_store({ mut store => server.bots.messages_before(mut store.db, chat, whole_number(request.said("before")), most.to_i64(), sender.clone())? })?
+    let messages = page.items_of("messages")
+    let listed = server.values.object().with("messages", server.values.list([listed_message(message) for message in messages]))
+    if !page.is_on("hasMore") || messages.len == 0 { return listed }
+    listed.with_copy_as("next", messages[0], "sequence")
+}
+
+priv fn listed_message(message: server.values.Value) -> server.values.Value {
+    let names = [file.said("name") for file in message.items_of("attachments")]
+    let shown = server.values.object().with_copy("sender", message).with_copy("text", message)
+    if names.len() > 0 { shown.put("attachments", server.values.texts(names)) }
+    shown.with_copy_as("sentAt", message, "createdAt")
+}
+
+priv fn sent_message(app: server.app.App, chat: str, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let text = std.text.trim(payload.said("text")).clone()
+    let inputs = payload.items_of("attachments")
+    if payload.owned("threadId") is .Some(thread) { return sent_in_thread(app, chat, thread, text, inputs)? }
+    if text == "" && inputs.len == 0 { fail server.http.refused(422, "A message needs text or an attachment") }
+    let captured = server.delivery.capture_files(app, text, summary_of(app, chat)?.owned("cwd"), attached_files(app, inputs)?)
+    let record = server.values.object().with_text("sender", "bot").with_text("text", captured.markdown)
+    if captured.attachments.len() > 0 { record.put("attachments", server.values.list(captured.attachments.clone())) }
+    let message = post_bot_message(app, chat, record)?
+    server.values.object().with_flag("sent", true).with_copy_as("messageId", message, "id")
+}
+
+priv fn sent_in_thread(app: server.app.App, chat: str, thread: str, text: str, inputs: [server.values.Value]) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if inputs.len > 0 { fail server.http.refused(422, "A message in a thread can't carry attachments yet") }
+    let sent = server.botdesk.send_in_thread(app, chat, thread, text)?
+    server.values.object().with_flag("sent", true).with_copy_as("messageId", sent, "id")
+}
+
+priv fn attached_files(app: server.app.App, inputs: [server.values.Value]) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let files: Vec<server.values.Value> = []
+    for input in inputs {
+        let path = input.said("path")
+        if !path.starts_with("/") { fail server.http.refused(422, "Attachment paths must be absolute: $path") }
+        let captured = try server.delivery.capture_file(app, .Path { path: path.clone() }, files, .None)
+        let file = match captured {
+            .Ok(known) => known.clone(),
+            .Err(problem) => fail server.http.refused(422, "Could not attach $path: ${problem.message}"),
+        }
+        let id = file.said("fileId")
+        if files.find_index({ known => known.said("fileId") == id }) is .Some(_) { continue }
+        files.push(if input.owned("name") is .Some(name) { file.with_text("name", name) } else { file })
+    }
+    files
+}
+
+priv fn positive(raw: str) -> Option<f64> {
+    let number = whole_number(raw)?
+    if number > 0.0 { .Some(number) } else { .None }
+}
+
+pub fn whole_number(raw: str) -> Option<f64> {
+    server.text.number_in(server.text.first_match(std.text.trim(raw), "^[+-]?\\d+")?.said(0))
+}

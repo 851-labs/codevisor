@@ -1,0 +1,103 @@
+namespace server.transfers
+
+priv const CLOUD: str = "codevisor-cloud"
+
+pub fn import_archives(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } {
+    let _ = server.sandboxes.own_identity(app)?
+    for sandbox in listed_sandboxes(app)? {
+        if app.is_closing() { return }
+        if (try look_at(app, sandbox)) is .Err(refused) { server.cloud.log("Saving sandbox ${sandbox.said("id")}'s chats here failed: ${refused.message}") }
+    }
+}
+
+pub fn listed_sandboxes(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    let listed: Vec<server.values.Value> = []
+    for sandbox in server.sandboxes.ask_cloud(app, "GET", "/api/sandboxes")?.items() { if server.shapes.trimmed("Sandbox", sandbox) is .Some(known) { listed.push(known.clone()) } }
+    listed
+}
+
+priv fn look_at(app: server.app.App, sandbox: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    if sandbox.is_on("cloudRecovery") || sandbox.has("cloudRecovery") && sandbox.flag_of("cloudRecovery") != .Some(false) { return }
+    if is_restoring_itself(sandbox) { return share_checkpoint(app, sandbox)? }
+    let is_waiting = sandbox.is_text("state", "archived") && sandbox.has("workspaceId") && (sandbox.is_on("hasSavedChats") || sandbox.is_on("hasSavedWork"))
+    if !is_waiting || server.sandboxes.known_project(app, sandbox.said("projectId"))? is .None { return }
+    import_one(app, sandbox)?
+}
+
+priv fn is_restoring_itself(sandbox: server.values.Value) -> bool {
+    let is_starting = ["bootstrapping", "syncing", "cloning"].to_vec().contains(sandbox.said("state"))
+    is_starting && sandbox.is_text("createdOn", CLOUD) && sandbox.is_on("keptInCloud") && sandbox.is_on("restoresWorkspace") && sandbox.said("restoreFrom") == sandbox.said("id")
+}
+
+priv fn share_checkpoint(app: server.app.App, sandbox: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let target = target_of(app, sandbox) ?? return
+    let identity = server.sandboxes.own_identity(app)?
+    let path = "/api/sandbox-archives/${server.text.uri_component(sandbox.said("id"))}"
+    let stored = server.sandboxes.ask_cloud(app, "GET", path)?.said("sealed")
+    let sealed = server.crypto.package_in(stored) catch { broken => fail server.http.refused(500, broken.message) }
+    let known = [recipient.said("deviceId") for recipient in sealed.items_of("recipients")]
+    if !known.contains(identity.device) || known.contains(target.said("deviceId")) { return }
+    let wanted: Vec<server.crypto.Recipient> = [server.crypto.Recipient { device: target.said("deviceId"), public_key: target.said("publicKey") }]
+    let recipients = server.crypto.reshare_for(identity.secret_key, identity.device, sealed.said("sender"), sealed, wanted) catch { broken => fail server.http.refused(500, broken.message) }
+    let _ = server.sandboxes.ask_cloud(app, "POST", "$path/recipients", .Some(server.values.object().with("recipients", server.values.list(recipients))))?
+}
+
+priv fn target_of(app: server.app.App, sandbox: server.values.Value) -> Option<server.values.Value> {
+    for machine in app.cloud.machines() ?? [] {
+        if !sandbox.has("deviceId") || machine.said("deviceId") != sandbox.said("deviceId") { continue }
+        let origin = machine.record("ephemeral")
+        if origin.is_text("ownerDeviceId", CLOUD) && origin.said("provider") == sandbox.said("provider") { return .Some(machine.clone()) }
+    }
+    .None
+}
+
+priv fn import_one(app: server.app.App, sandbox: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let id = sandbox.said("id")
+    let claimed = claim(app, id)
+    if !claimed.has("sealed") { return }
+    let payload = opened_archive(app, claimed.said("sealed"))?.payload
+    let is_chunked = payload.number_of("format") == .Some(2.0)
+    let version = claimed.number_of("createdAt")
+    if payload.said("sandboxId") != id { fail server.http.refused(500, "the package for $id is for another sandbox") }
+    if is_chunked && (version ?? 0.0) == 0.0 { fail server.http.refused(500, "Missing archive version") }
+    if is_chunked && !server.sessions.is_same(payload.said("workspaceId"), sandbox.said("workspaceId")) { fail server.http.refused(500, "Wrong workspace for this archive") }
+
+    keep_locally(app, sandbox, payload)?
+    let suffix = if version is .Some(moment) { "?version=${server.text.number_text(moment)}" } else { "" }
+    let path = "/api/machine/sandbox-archives/$id"
+    if is_chunked { let _ = server.sandboxes.ask_cloud(app, "POST", "$path/received$suffix")? }
+    else if keeps_chats_in_cloud(claimed, payload) { let _ = server.sandboxes.ask_cloud(app, "POST", "$path/received$suffix&legacy=chats")? }
+    else { let _ = server.sandboxes.ask_cloud(app, "DELETE", "$path$suffix")? }
+    server.cloud.log("Saved the chats of sandbox ${sandbox.said("name")} ($id) on this machine")
+}
+
+priv fn claim(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } { server.sandboxes.ask_cloud(app, "POST", "/api/machine/sandbox-archives/$id/claim?format=2&intent=import") ?? server.values.missing() }
+
+priv fn keeps_chats_in_cloud(claimed: server.values.Value, payload: server.values.Value) -> bool {
+    if !claimed.is_on("canRetainChats") || (claimed.number_of("createdAt") ?? 0.0) == 0.0 || payload.items_of("chatFiles").len == 0 { return false }
+    let work = payload.part("work") ?? return true
+    work.names().len == 1 && work.has("branch")
+}
+
+priv fn keep_locally(app: server.app.App, sandbox: server.values.Value, payload: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let workspace = std.text.lower(sandbox.said("workspaceId"))
+    let folder = shelf_for(app, workspace).folder
+    let staging = "$folder.import-${server.files.unique_name()}"
+    defer server.files.remove_tree_quietly(staging)
+    unpack(app, payload, staging)?
+    if payload.part("work") is .Some(work) { server.http.allowed(try server.sandboxes.save_work(app, workspace, server.shapes.trimmed("SavedProjectWork", work) ?? fail server.http.refused(500, "this sandbox's saved work can't be read")))? }
+    server.http.allowed(try install(staging, folder))?
+
+    let name = server.text.either(payload.owned("workspaceName"), sandbox.owned("workspaceName")) ?? sandbox.said("name")
+    if server.sandboxes.keep_archived_workspace(app, workspace, sandbox.said("projectId"), name, sandbox.said("id"), sandbox.owned("archivedAt"))? { return }
+    fail server.http.refused(500, "couldn't keep the archived workspace for ${sandbox.said("id")}")
+}
+
+priv fn install(staging: str, folder: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let previous = "$staging.previous"
+    let had_one = server.files.exists_itself(folder)
+    if had_one { server.files.rename(folder, previous)? }
+    let .Err(problem) = try server.files.rename(staging, folder) else { return server.files.remove_tree_quietly(previous) }
+    if had_one { server.files.rename(previous, folder)? }
+    fail problem
+}

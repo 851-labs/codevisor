@@ -1,0 +1,79 @@
+namespace server.acp
+
+pub linear struct State {
+    pub session: str,
+    pub is_attached: bool,
+    pub client: server.harness.Client,
+    pub emitter: server.harness.Emitter,
+    pub agent: AgentFacts,
+    pub metadata: server.values.Value,
+    pub permissions: Permissions,
+    pub questions: Vec<HeldQuestion>,
+    pub skills: KnownSkills,
+    pub skills_wait: Option<Awaited>,
+    pub running_prompts: u64,
+    pub flavour: Flavour,
+    pub grok: server.grok.Grok,
+    pub cursor: server.cursor.Cursor,
+    pub opencode: server.opencode.Subagents,
+    pub goal_turn: Option<Awaited>,
+    pub recovery: Option<Awaited>,
+}
+
+pub linear struct Awaited { pub key: str, pub gate: server.harness.Gate }
+
+pub fn State.new(client: server.harness.Client, emitter: server.harness.Emitter, flavour: Flavour, is_bot: bool) -> State {
+    State {
+        session: "",
+        is_attached: false,
+        client: client.share(),
+        emitter: emitter.share(),
+        agent: AgentFacts {},
+        metadata: server.values.object(),
+        permissions: Permissions { refuses_mode_switches: is_bot },
+        questions: [],
+        skills: KnownSkills.new(),
+        skills_wait: .None,
+        running_prompts: 0,
+        flavour,
+        grok: server.grok.Grok.new(),
+        cursor: server.cursor.Cursor.new(),
+        opencode: server.opencode.Subagents.new(),
+        goal_turn: .None,
+        recovery: .None,
+    }
+}
+
+pub fn State.release(move state: State) {
+    let State {
+        session, is_attached, client, emitter, agent, metadata, permissions, questions, skills, skills_wait, running_prompts, flavour, grok, cursor,
+        opencode, goal_turn, recovery,
+    } = move state
+    server.harness.Client.release(move client)
+    server.harness.Emitter.release(move emitter)
+    release_awaited(move skills_wait)
+    release_awaited(move goal_turn)
+    release_awaited(move recovery)
+}
+
+pub fn State.relay_all(state: State, events: Vec<server.journal.Event>) needs { server.harness.EmitHost } { for event in events { state.emitter.relay(event.clone()) } }
+
+pub fn State.relay_some(state: State, event: Option<server.journal.Event>) needs { server.harness.EmitHost } {
+    if event is .Some(known) { state.emitter.relay(known.clone()) }
+}
+
+pub fn Awaited.of(key: str, gate: server.harness.Gate) -> Awaited { Awaited { key: key.clone(), gate: gate.share() } }
+
+pub fn Awaited.settle(move awaited: Awaited) {
+    awaited.gate.open()
+    release_awaited(.Some(move awaited))
+}
+
+pub fn release_awaited(move awaited: Option<Awaited>) {
+    if move awaited is .Some(known) {
+        let Awaited { key, gate } = move known
+        server.harness.Gate.release(move gate)
+    }
+}
+
+pub fn settle_awaited(move awaited: Option<Awaited>) { if move awaited is .Some(known) { Awaited.settle(move known) } }

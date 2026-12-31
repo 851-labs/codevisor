@@ -1,0 +1,44 @@
+namespace server.resumes
+
+pub const LIMIT_KINDS: [str; 5] = ["harness.auth.updated", "harness.authFlow.updated", "session.archived", "session.updated", "session.error"]
+
+priv const LANE: str = "auto-resumes"
+priv const LONGEST_WAIT_MS: f64 = 60000.0
+priv const NS_PER_MS: f64 = 1000000.0
+
+pub fn heed_limits(app: server.app.App, following: server.app.Following) needs { server.app.AppHost } {
+    let look_at = 0.0
+    while !following.is_over() {
+        let patience = std.num.max(0.0, std.num.min(look_at - server.text.now_ms(), LONGEST_WAIT_MS))
+        let event = following.next_within((patience * NS_PER_MS).to_u64())
+        if event is .Some(known) {
+            let .Some(trigger) = trigger_in(known) else { continue }
+            app.in_lane(LANE, { => note_trouble(try handle(app, known.said("subjectId"), trigger)) })
+        } else if server.text.now_ms() < look_at { continue } else {
+            app.in_lane(LANE, { => note_trouble(try check_due(app)) })
+        }
+        look_at = next_look(app)
+    }
+}
+
+pub fn cancel_resume(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } { let _ = app.in_lane(LANE, { => forget_resume(app, chat)? })? }
+
+pub fn resume_reply(app: server.app.App, request: server.http.Request) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let .Some(chat) = request.id_at("DELETE", "/v1/sessions/:id/auto-resume")? else { return .None }
+    cancel_resume(app, chat)?
+    .Some(server.http.no_content())
+}
+
+priv fn next_look(app: server.app.App) -> f64 needs { server.app.AppHost } {
+    let latest = server.text.now_ms() + LONGEST_WAIT_MS
+    if free_slots(app) == 0 { return std.num.min(latest, next_slot_expiry(app) ?? latest) }
+    let .Ok(waiting) = try app.with_store({ mut store => server.chats.waiting_auto_resumes(mut store.db)? }) else { return latest }
+    if waiting.len() == 0 { return latest }
+    std.num.min(latest, time_of(waiting[0].said("checkAt")) ?? 0.0)
+}
+
+priv fn note_trouble(outcome: Result<(), server.db.Failure>) needs { std.sys.Stdio } {
+    if outcome is .Err(failure) { std.sys.Stdio.eprintln("Couldn't update an automatic resume: ${failure.message}") }
+}
+
+fn time_of(text: str) -> Option<f64> { if server.text.moment_of(text) is .Some(ms) { .Some(ms.to_f64()) } else { .None } }

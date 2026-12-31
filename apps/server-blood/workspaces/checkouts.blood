@@ -1,0 +1,136 @@
+namespace server.workspaces
+
+struct CheckoutPlace { project: str, path: str, worktree: Option<str> = .None }
+
+priv const CHECKOUT: str = "select * from checkouts where id = ?"
+priv const CHECKOUTS: str = "select * from checkouts order by created_at, id"
+priv const CHECKOUT_AT: str = "select id from checkouts where server_id = ? and path = ? and retired_at is null"
+priv const INSERT_CHECKOUT: str = """
+    insert into checkouts (id, server_id, project_id, worktree_id, worktree_name, path, created_at)
+    values (?, ?, ?, ?, ?, ?, ?)
+    """
+priv const WORKTREE_ID: str = "select id from worktrees where project_id = ? and server_id = ? and name = ?"
+priv const SESSION_CHECKOUT: str = "select checkout_id from sessions where id = ?"
+priv const DEFAULT_CHECKOUT: str = "select default_checkout_id from workspaces where id = ?"
+priv const ADOPT_DEFAULT: str = """
+    update workspaces
+      set default_checkout_id = coalesce(
+        (select checkout_id from sessions where sessions.id = workspaces.main_session_id),
+        (select checkout_id from sessions where sessions.id = ?)
+      )
+      where id = ? and default_checkout_id is null
+    """
+priv const CHECKOUT_IN_USE: str = """
+    select 1 from sessions where checkout_id = ?1 and is_archived = 0
+    union all
+    select 1 from workspace_panes join workspaces on workspaces.id = workspace_panes.workspace_id
+      where workspace_panes.checkout_id = ?1 and workspaces.is_archived = 0
+    union all
+    select 1 from workspaces where default_checkout_id = ?1 and is_archived = 0
+    limit 1
+    """
+priv const RETIRE_CHECKOUT: str = """
+    update checkouts set worktree_id = coalesce(worktree_id, ?), retired_at = ?
+      where server_id = ? and path = ? and retired_at is null
+    """
+priv const RETIRED_OF: str = """
+    select id from checkouts where worktree_id = ? and retired_at is not null
+      order by retired_at desc, id limit 1
+    """
+priv const RETIRE_STRANGER: str = """
+    update checkouts set retired_at = ?
+      where server_id = ? and path = ? and retired_at is null
+        and worktree_id is not null and worktree_id <> ?
+    """
+priv const ADOPT_CHECKOUT: str = """
+    update checkouts set worktree_id = ?
+      where server_id = ? and path = ? and retired_at is null and worktree_id is null
+    """
+priv const RETIRE_AT: str = "update checkouts set retired_at = ? where server_id = ? and path = ? and retired_at is null"
+priv const REVIVE_CHECKOUT: str = """
+    update checkouts set path = ?, worktree_name = ?, retired_at = null,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      where id = ?
+    """
+priv const SHOWN_CHECKOUT: str = "id server_id project_id path worktree_id worktree_name created_at updated_at retired_at"
+
+pub fn checkouts(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } { [checkout_of(row) for row in db.rows(CHECKOUTS, [])?] }
+
+pub fn checkout(mut db: server.db.Database, id: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.row(CHECKOUT, [sql.text(id)])? else { return .None }
+    .Some(checkout_of(row))
+}
+
+pub fn is_checkout_in_use(mut db: server.db.Database, id: str) -> bool needs { server.db.Host } fails { server.db.Failure } { db.has(CHECKOUT_IN_USE, [sql.text(id)])? }
+
+priv fn checkout_of(row: server.values.Value) -> server.values.Value { server.db.shown(row, SHOWN_CHECKOUT).with_some("git", known_git(row, "git_")) }
+
+priv fn known_git(row: server.values.Value, prefix: str) -> Option<server.values.Value> {
+    if (row.number_of("${prefix}known") ?? 0.0) != 1.0 { return .None }
+    let git = server.values.object()
+        .with("branch", text_or_null(row.owned("${prefix}branch")))
+        .with("pullRequest", stored_pull_request(row.owned("${prefix}pull_request")))
+    .Some(git.with_some_text("detachedHead", row.owned("${prefix}detached_head")))
+}
+
+priv fn text_or_null(text: Option<str>) -> server.values.Value { if text is .Some(known) { server.values.text(known) } else { server.values.null() } }
+
+priv fn stored_pull_request(raw: Option<str>) -> server.values.Value {
+    let parsed = server.values.parse_json_text(raw ?? "null") ?? server.values.null()
+    if server.shapes.matches("GitPullRequest", parsed) { parsed } else { server.values.null() }
+}
+
+priv fn ensure_checkout(mut db: server.db.Database, place: CheckoutPlace) -> str needs { server.db.Host } fails { server.db.Failure } {
+    let server_id = db.server_id.clone()
+    if db.text(CHECKOUT_AT, [sql.text(server_id), sql.text(place.path)])? is .Some(known) { return known }
+    let id = server.db.new_id()
+    let project = server.db.canonical_id(place.project)
+    let worktree = server.text.either(place.worktree, db.places.worktree_name(place.project, place.path))
+    let worktree_id: Option<str> = .None
+    if worktree is .Some(name) { worktree_id = db.text(WORKTREE_ID, [sql.text(project), sql.text(server_id), sql.text(name)])? }
+    let values: Vec<sql.Val> = [
+        sql.text(id),
+        sql.text(server_id),
+        sql.text(project),
+        server.db.maybe(worktree_id),
+        server.db.maybe(worktree),
+        sql.text(place.path),
+        sql.text(server.db.now()),
+    ]
+    let _ = db.run(INSERT_CHECKOUT, values)?
+    id
+}
+
+priv fn session_checkout_for(mut db: server.db.Database, project: str, worktree: Option<str>) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    let folder = local_folder(mut db, project)?
+    let .Some(path) = db.places.session_folder(folder, project, worktree) else { return .None }
+    .Some(ensure_checkout(mut db, CheckoutPlace { project: project.clone(), path, worktree: worktree.clone() })?)
+}
+
+priv fn pane_checkout(mut db: server.db.Database, workspace: str, kind: Option<str>, resource: Option<str>, requested: Option<str>) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    if (kind ?? "") == "session" && resource is .Some(session) { return db.text(SESSION_CHECKOUT, [sql.text(session)])? }
+    if requested is .Some(_) { return canonical_maybe(requested) }
+    db.text(DEFAULT_CHECKOUT, [sql.text(workspace)])?
+}
+
+priv fn adopt_default_checkout(mut db: server.db.Database, workspace: str, session: str) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(ADOPT_DEFAULT, [sql.text(session), sql.text(workspace)])?
+}
+
+priv fn retire_checkout_of(mut db: server.db.Database, worktree: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let values = [sql.text(worktree.said("id")), sql.text(server.db.now()), sql.text(worktree.said("serverId")), sql.text(worktree.said("path"))]
+    let _ = db.run(RETIRE_CHECKOUT, values)?
+}
+
+priv fn claim_checkout_for(mut db: server.db.Database, worktree: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let id = worktree.said("id")
+    let at = server.db.now()
+    let place = [sql.text(worktree.said("serverId")), sql.text(worktree.said("path"))]
+    let .Some(own) = db.text(RETIRED_OF, [sql.text(id)])? else {
+        let _ = db.run(RETIRE_STRANGER, [sql.text(at), place[0].clone(), place[1].clone(), sql.text(id)])?
+        let _ = db.run(ADOPT_CHECKOUT, [sql.text(id), place[0].clone(), place[1].clone()])?
+        return
+    }
+    let _ = db.run(RETIRE_AT, [sql.text(at), place[0].clone(), place[1].clone()])?
+    let _ = db.run(REVIVE_CHECKOUT, [place[1].clone(), sql.text(worktree.said("name")), sql.text(own)])?
+}

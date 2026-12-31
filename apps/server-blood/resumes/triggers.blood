@@ -1,0 +1,33 @@
+namespace server.resumes
+
+enum Trigger {
+    Stopped { resets_at: Option<str>, account: Option<str> },
+    TurnStarted,
+    TurnFinished,
+    Archived,
+    AccountsChanged,
+    SignedIn { account: str },
+}
+
+fn trigger_in(event: server.values.Value) -> Option<Trigger> {
+    let payload = event.record("payload")
+    match event.said("kind") {
+        "harness.auth.updated" => .Some(.AccountsChanged),
+        "harness.authFlow.updated" => signed_in(payload),
+        "session.archived" => .Some(.Archived),
+        "session.updated" | "session.error" => turn_trigger(event, payload),
+        _ => .None,
+    }
+}
+
+priv fn turn_trigger(event: server.values.Value, payload: server.values.Value) -> Option<Trigger> {
+    if payload.is_text("turnState", "started") { return .Some(.TurnStarted) }
+    if !event.is_text("kind", "session.error") && !payload.is_text("turnState", "ended") { return .None }
+    if payload.is_text("stopKind", "usageLimit") { return .Some(.Stopped { resets_at: payload.owned("resetsAt"), account: payload.owned("stoppedOnAccountId") }) }
+    .Some(.TurnFinished)
+}
+
+priv fn signed_in(payload: server.values.Value) -> Option<Trigger> {
+    if !payload.is_text("kind", "complete") { return .None }
+    .Some(.SignedIn { account: payload.owned("accountId")? })
+}

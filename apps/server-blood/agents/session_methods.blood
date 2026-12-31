@@ -1,0 +1,101 @@
+namespace server.agents
+
+pub fn Agents.answer_for_session(agents: Agents, call: Call, gate: server.harness.Gate) -> Option<server.values.Value> needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let id = call.text("sessionId")
+    if call.method == "cancel" { return .Some(agents.stop_turn(id, false)?) }
+    if call.method == "pauseForRestart" { return .Some(agents.stop_turn(id, true)?) }
+    if call.method == "closeAgentSession" {
+        agents.close(id)
+        return .None
+    }
+    let found: Option<Entry> = agents.sessions.find(id)
+    let .Some(entry) = move found else { return call.answer_unloaded(id)? }
+    defer Entry.release(move entry)
+    entry.answer(call, gate)?
+}
+
+priv fn Call.text(call: Call, name: str) -> str { (call.params.text_of(name) ?? "").to_owned() }
+
+priv fn Call.prompt(call: Call, name: str) -> server.harness.Prompt {
+    server.harness.prompt_from(server.harness.field_of(call.params, name) ?? server.values.object())
+}
+
+priv fn Call.answer_unloaded(call: Call, id: str) -> Option<server.values.Value> fails { server.harness.Failure } {
+    if server.harness.is_one_of(call.method, ["steer", "interruptStep", "withdrawSteer"]) { return .Some(server.values.flag(false)) }
+    fail server.harness.refused("sessionFor", "Agent session is not loaded: $id")
+}
+
+priv fn Agents.stop_turn(agents: Agents, id: str, is_restarting: bool) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let place = agents.changes.join(id)
+    defer server.harness.Place.leave(move place)
+    place.wait()
+    let found: Option<Entry> = agents.sessions.find(id)
+    let .Some(entry) = move found else { fail server.harness.failed("Agent session is not loaded: $id") }
+    let outcome = if is_restarting { try entry.handle.pause_for_restart() } else { try entry.handle.cancel() }
+    Entry.release(move entry)
+    let stopped = server.harness.passed(outcome)?
+    if stopped.retires && agents.sessions.take(id) is .Some(retired) { Entry.close(move retired) }
+    stopped.to_value()
+}
+
+priv fn Agents.close(agents: Agents, id: str) needs { server.harness.HarnessHost } {
+    let place = agents.changes.join(id)
+    defer server.harness.Place.leave(move place)
+    place.wait()
+    if agents.sessions.take(id) is .Some(entry) { Entry.close(move entry) }
+}
+
+priv fn Entry.answer(entry: Entry, call: Call, gate: server.harness.Gate) -> Option<server.values.Value> needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let method = call.method
+    if method == "prompt" { return .Some(entry.prompt(call, gate)?) }
+    if method == "steer" { return .Some(server.values.flag(entry.handle.steer(entry.plainly(call.prompt("input")), call.params.owned("steerId"))?)) }
+    if method == "setMode" {
+        entry.set_mode(call.text("modeId"))?
+        return .None
+    }
+    if method == "setConfigOption" { return .Some(entry.set_option(call.text("configId"), call.text("value"))?) }
+    if method == "setGoal" { return .Some(entry.set_goal(server.harness.field_of(call.params, "update") ?? server.values.object())?) }
+    if method == "clearGoal" {
+        entry.handle.clear_goal()?
+        return .None
+    }
+    if method == "answerQuestion" {
+        entry.handle.answer_question(call.text("questionId"), server.harness.field_of(call.params, "answer") ?? server.values.object())?
+        return .None
+    }
+    if method == "replyToQuestion" { return .Some(server.values.flag(entry.handle.reply_to_question(call.text("questionId"), call.prompt("reply"))?)) }
+    if method == "readAgentMetadata" { return .Some(entry.emitter.metadata()) }
+    if method == "readSessionContext" { return entry.handle.context()? }
+    if method == "interruptStep" { return .Some(server.values.flag(entry.handle.interrupt_step()?)) }
+    if method == "withdrawSteer" { return .Some(server.values.flag(entry.handle.withdraw_steer(call.text("steerId")))) }
+    if method == "stopTask" { return .Some(server.values.flag(entry.handle.stop_task(call.text("taskId"))?)) }
+    if method == "readTaskOutput" { return entry.handle.task_output(call.text("taskId"), (call.params.number_of("lineLimit") ?? 0.0).to_u64()) }
+    .Some(server.values.flag(false))
+}
+
+priv fn Entry.prompt(entry: Entry, call: Call, gate: server.harness.Gate) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let key = call.text("answerKey")
+    if key != "" { entry.emitter.expect(key) }
+    defer entry.emitter.stop_expecting(key)
+    entry.handle.prompt(entry.plainly(call.prompt("input")), gate)?
+}
+
+priv fn Entry.plainly(entry: Entry, move prompt: server.harness.Prompt) -> server.harness.Prompt {
+    if entry.emitter.guard() is .Some(_) { prompt.text = server.harness.as_plain_text(prompt.text) }
+    prompt
+}
+
+priv fn Entry.set_mode(entry: Entry, mode: str) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    if entry.emitter.guard() is .Some(guard) && guard.is_plan_mode(mode) { fail server.harness.failed(server.harness.PLAN_MODE_REFUSAL.clone()) }
+    entry.handle.set_mode(mode)?
+}
+
+priv fn Entry.set_option(entry: Entry, id: str, value: str) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    if entry.emitter.guard() is .Some(guard) && guard.is_plan_pick(id, value) { fail server.harness.failed(server.harness.PLAN_MODE_REFUSAL.clone()) }
+    entry.handle.set_option(id, value)?
+}
+
+priv fn Entry.set_goal(entry: Entry, change: server.values.Value) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    if entry.emitter.guard() is .Some(_) { fail server.harness.failed(server.harness.GOAL_REFUSAL.clone()) }
+    entry.handle.set_goal(change)?
+}

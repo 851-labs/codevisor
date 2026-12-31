@@ -1,0 +1,181 @@
+namespace server.cloud
+
+pub linear struct Cloud { priv state: std.sync.Shared<std.sync.Mutex<CloudState>>, pub roles: Roles, pub gate: server.tunnel.Gate, pub seen_items: server.app.Names }
+
+priv linear struct CloudState {
+    joined: Option<Joined>,
+    line: Option<server.http.Outbox>,
+    standing: str,
+    machines: Option<Vec<server.values.Value>>,
+    generation: u64,
+    port: u16,
+    direct_paths: Option<bool>,
+}
+
+linear struct Joined {
+    identity: Identity,
+    name: str,
+    generation: u64,
+    hub: server.relay.Hub,
+    opener: server.relay.Opener,
+    pins: server.relay.Pins,
+}
+
+pub struct Member { pub device: str, pub address: str, pub manager: str, pub name: str, pub standing: str, pub is_managed_by_app: bool, pub secret_key: str }
+
+pub fn Cloud.new() -> Cloud {
+    Cloud {
+        state: std.sync.Shared.new_mutex(CloudState { joined: .None, line: .None, standing: CONNECTING, machines: .None, generation: 0, port: 0, direct_paths: .None }),
+        roles: Roles.new(),
+        gate: server.tunnel.Gate.new(),
+        seen_items: server.app.Names.new(),
+    }
+}
+
+pub fn Cloud.share(cloud: Cloud) -> Cloud { Cloud { state: cloud.state.share(), roles: cloud.roles.share(), gate: cloud.gate.share(), seen_items: cloud.seen_items.share() } }
+
+pub fn Cloud.release(move cloud: Cloud) needs { server.tunnel.Tunnels } {
+    let Cloud { state, roles, gate, seen_items } = move cloud
+    std.sync.Shared.release_mutex_with(move state, { move last =>
+        let CloudState { joined, line, standing, machines, generation, port, direct_paths } = move last
+        if move joined is .Some(known) { Joined.release(move known) }
+        if move line is .Some(outbox) { server.http.Outbox.release(move outbox) }
+    })
+    Roles.release(move roles)
+    server.tunnel.Gate.release(move gate)
+    server.app.Names.release(move seen_items)
+}
+
+pub fn Cloud.open(cloud: Cloud, port: u16) { cloud.state.with_mutex({ mut state => state.port = port }) }
+
+pub fn Cloud.port(cloud: Cloud) -> u16 { cloud.state.with_mutex({ mut state => state.port }) }
+
+pub fn Cloud.member(cloud: Cloud) -> Option<Member> {
+    cloud.state.with_mutex({ mut state =>
+        if state.joined is .Some(joined) {
+            Option<Member>.Some(Member {
+                device: joined.identity.device.clone(),
+                address: joined.identity.address.clone(),
+                manager: joined.identity.manager(),
+                name: joined.name.clone(),
+                standing: state.standing.clone(),
+                is_managed_by_app: joined.identity.is_managed_by_app,
+                secret_key: joined.identity.secret_key.clone(),
+            })
+        } else { Option<Member>.None }
+    })
+}
+
+pub fn Cloud.device(cloud: Cloud) -> Option<str> { if cloud.member() is .Some(member) { .Some(member.device.clone()) } else { .None } }
+
+pub fn Cloud.machine_name(cloud: Cloud) -> Option<str> { if cloud.member() is .Some(member) { .Some(member.name.clone()) } else { .None } }
+
+pub fn Cloud.machines(cloud: Cloud) -> Option<Vec<server.values.Value>> {
+    cloud.state.with_mutex({ mut state => state.machines.clone() })
+}
+
+pub fn Cloud.pins(cloud: Cloud) -> Option<server.relay.Pins> {
+    cloud.state.with_mutex({ mut state =>
+        if state.joined is .Some(joined) { Option<server.relay.Pins>.Some(joined.pins.share()) } else { Option<server.relay.Pins>.None }
+    })
+}
+
+pub fn Cloud.say(cloud: Cloud, frame: server.values.Value) -> bool {
+    cloud.state.with_mutex({ mut state =>
+        if state.joined is .Some(joined) { state.standing == CONNECTED && joined.hub.control(frame) } else { false }
+    })
+}
+
+pub fn Cloud.direct_paths(cloud: Cloud) -> Option<bool> { cloud.state.with_mutex({ mut state => state.direct_paths }) }
+
+pub fn Cloud.remember_direct_paths(cloud: Cloud, is_allowed: bool) { cloud.state.with_mutex({ mut state => state.direct_paths = .Some(is_allowed) }) }
+
+fn Cloud.join(cloud: Cloud, identity: Identity, name: str, pins: server.relay.Pins) -> u64 {
+    let previous = cloud.leave()
+    let hub = server.relay.Hub.new()
+    let opener = server.relay.Opener.new(server.relay.carrier_over(hub), pins, identity.secret_key)
+    let generation = cloud.state.with_mutex({ mut state =>
+        state.generation += 1
+        state.generation
+    })
+    let joined = Joined { identity: identity.clone(), name: name.clone(), generation, hub: move hub, opener: move opener, pins: pins.share() }
+    let replaced = std.sync.Shared.new_mutex(Option<Joined>.Some(move joined))
+    cloud.state.with_mutex({ mut state => replaced.with_mutex({ mut waiting => std.mem.swap(mut state.joined, mut waiting) }) })
+    std.sync.Shared.release_mutex_with(move replaced, { move last => if move last is .Some(old) { Joined.release(move old) } })
+    generation
+}
+
+pub fn Cloud.leave(cloud: Cloud) -> bool {
+    let (left, line) = cloud.state.with_mutex({ mut state =>
+        state.generation += 1
+        state.standing = CONNECTING
+        state.machines = .None
+        (std.mem.replace(mut state.joined, .None), std.mem.replace(mut state.line, .None))
+    })
+    if move line is .Some(outbox) {
+        outbox.close(server.http.NORMAL, "stopping")
+        server.http.Outbox.release(move outbox)
+    }
+    let .Some(joined) = move left else { return false }
+    joined.opener.drop_all()
+    Joined.release(move joined)
+    true
+}
+
+fn Cloud.is_current(cloud: Cloud, generation: u64) -> bool { cloud.state.with_mutex({ mut state => state.generation == generation }) }
+
+fn Cloud.hub(cloud: Cloud, generation: u64) -> Option<server.relay.Hub> {
+    cloud.state.with_mutex({ mut state =>
+        if state.joined is .Some(joined) && joined.generation == generation { Option<server.relay.Hub>.Some(joined.hub.share()) } else { Option<server.relay.Hub>.None }
+    })
+}
+
+fn Cloud.opener(cloud: Cloud) -> Option<server.relay.Opener> {
+    cloud.state.with_mutex({ mut state =>
+        if state.joined is .Some(joined) { Option<server.relay.Opener>.Some(joined.opener.share()) } else { Option<server.relay.Opener>.None }
+    })
+}
+
+fn Cloud.identity(cloud: Cloud) -> Option<Identity> {
+    cloud.state.with_mutex({ mut state =>
+        if state.joined is .Some(joined) { Option<Identity>.Some(joined.identity.clone()) } else { Option<Identity>.None }
+    })
+}
+
+fn Cloud.hold_line(cloud: Cloud, generation: u64, outbox: server.http.Outbox) -> bool {
+    cloud.state.with_mutex({ mut state =>
+        if state.generation != generation { return false }
+        let previous = std.mem.replace(mut state.line, .Some(outbox.share()))
+        if move previous is .Some(known) { server.http.Outbox.release(move known) }
+        true
+    })
+}
+
+fn Cloud.let_line_go(cloud: Cloud, generation: u64) {
+    cloud.state.with_mutex({ mut state =>
+        if state.generation != generation { return }
+        let previous = std.mem.replace(mut state.line, .None)
+        if move previous is .Some(known) { server.http.Outbox.release(move known) }
+    })
+}
+
+fn Cloud.stand(cloud: Cloud, generation: u64, standing: str) -> bool {
+    cloud.state.with_mutex({ mut state =>
+        if state.generation != generation || state.standing == standing { return false }
+        state.standing = standing.clone()
+        true
+    })
+}
+
+fn Cloud.know_machines(cloud: Cloud, generation: u64, machines: Option<Vec<server.values.Value>>) {
+    cloud.state.with_mutex({ mut state =>
+        if state.generation == generation { state.machines = machines.clone() }
+    })
+}
+
+priv fn Joined.release(move joined: Joined) {
+    let Joined { identity, name, generation, hub, opener, pins } = move joined
+    server.relay.Hub.release(move hub)
+    server.relay.Opener.release(move opener)
+    server.relay.Pins.release(move pins)
+}

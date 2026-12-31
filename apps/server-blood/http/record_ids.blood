@@ -1,0 +1,43 @@
+namespace server.http
+
+fn with_stored_ids(value: server.values.Value) -> server.values.Value {
+    if value.is_list() { return server.values.list([with_stored_ids(item) for item in value.items()]) }
+    if !value.is_object() { return value.clone() }
+
+    let read = server.values.object()
+    for name in value.names() {
+        let .Some(field) = value.part(name) else { continue }
+        read = read.with(name, if RECORD_IDS.to_vec().contains(name) { stored_id(field) } else { with_stored_ids(field) })
+    }
+    read
+}
+
+priv fn stored_id(value: server.values.Value) -> server.values.Value {
+    if value.is_list() { return server.values.list([stored_id(item) for item in value.items()]) }
+    let id: str = if value.as_text() is .Some(text) { text.to_owned() } else { return value.clone() }
+    server.values.text(server.db.canonical_id(id))
+}
+
+priv const RECORD_IDS: [str; 21] = [
+    "projectId",
+    "sessionId",
+    "workspaceId",
+    "checkoutId",
+    "botId",
+    "agentId",
+    "paneId",
+    "resourceId",
+    "worktreeId",
+    "threadId",
+    "createdByAgentId",
+    "callerAgentId",
+    "sentByAgentId",
+    "mainSessionId",
+    "defaultCheckoutId",
+    "subscriberSessionId",
+    "targetSessionId",
+    "ids",
+    "agentIds",
+    "projectIds",
+    "paneIds",
+]

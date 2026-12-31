@@ -1,0 +1,19 @@
+namespace server.plugins.accounts
+
+pub fn choices(app: server.app.App, plugin_id: str) -> Vec<server.plugins.Account> needs { server.app.AppHost } fails { server.db.Failure } {
+    [server.plugins.Account { id: record.said("id"), label: shown_label(record) } for record in records_for(app, plugin_id)?]
+}
+
+pub fn chosen_context(app: server.app.App, plugin_id: str, wanted: Option<str>) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal, server.db.Failure } {
+    for record in records_for(app, plugin_id)? { if wanted is .None || is_called(record, wanted ?? "") { return .Some(context_of(app, record)?) } }
+    .None
+}
+
+priv fn records_for(app: server.app.App, plugin_id: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(entry) = app.with_store({ mut store => server.mcp.server_with(mut store.db, plugin_id)? })? else { return [] }
+    records_of(app, plugin_key(entry))?
+}
+
+priv fn is_called(record: server.values.Value, name: str) -> bool { record.is_text("id", name) || record.is_text("label", name) || record.is_text("identity", name) }
+
+priv fn shown_label(record: server.values.Value) -> str { record.owned("label") ?? record.owned("identity") ?? record.said("id") }

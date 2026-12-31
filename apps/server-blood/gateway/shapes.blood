@@ -1,0 +1,83 @@
+namespace server.gateway
+
+priv const ACTIONS: [str; 3] = ["retry", "wait", "wake"]
+priv const BOT_ROUTE: str = "^/v1/(?:bots|sessions/:id/bot)(?:/|$$)"
+
+pub fn shaped_answer(path: str, body: server.values.Value) -> server.values.Value {
+    let id_name = record_id_name(path)
+    let .Some(listed) = list_shape(path, body) else { return named_record(body, id_name) }
+    listed.clone().with("items", server.values.list([named_record(item, id_name) for item in listed.items_of("items")]))
+}
+
+fn named_record(value: server.values.Value, id_name: Option<str>) -> server.values.Value {
+    if !value.is_object() { return agent_named(value) }
+    let shown = server.values.object()
+    for name in value.names() {
+        let field = value.part(name) ?? server.values.missing()
+        shown.put(if name == "id" { id_name ?? name.clone() } else { agent_field(name) }, agent_named(field))
+    }
+    shown
+}
+
+priv fn agent_named(value: server.values.Value) -> server.values.Value {
+    if value.is_list() { return server.values.list([agent_named(item) for item in value.items()]) }
+    if !value.is_object() { return value.clone() }
+    let shown = server.values.object()
+    for name in value.names() { shown.put(agent_field(name), agent_named(value.part(name) ?? server.values.missing())) }
+    shown
+}
+
+priv fn agent_field(name: str) -> str { if name == "sessionId" || name == "targetSessionId" { "agentId" } else { name.clone() } }
+
+priv fn is_bot_route(path: str) -> bool { server.text.matches(path, BOT_ROUTE) }
+
+priv fn record_id_name(path: str) -> Option<str> {
+    if is_bot_route(path) { return .Some("botId") }
+    let names = fixed_parts(path)
+    let last = names.pop() ?? return .None
+    if ACTIONS.to_vec().contains(last) { last = names.pop() ?? return .None }
+    id_name_of(last)
+}
+
+priv fn fixed_parts(path: str) -> Vec<str> { [part.clone() for part in std.text.split(path, "/") if part != "" && !part.starts_with(":")] }
+
+priv fn list_shape(path: str, body: server.values.Value) -> Option<server.values.Value> {
+    if body.is_list() { return .Some(server.values.object().with("items", body.clone())) }
+    let names = fixed_parts(path)
+    if names.len() == 0 { return .None }
+    let last = names[names.len() - 1].clone()
+    if !body.is_object() || (is_bot_route(path) && last != "messages") { return .None }
+    let key = match last {
+        "sandbox-accounts" => "accounts",
+        "sandbox-profiles" => "profiles",
+        _ => last,
+    }
+    let listed = body.part(key)?
+    if !listed.is_list() { return .None }
+    .Some(body.clone().without(key).with("items", listed))
+}
+
+priv fn id_name_of(resource: str) -> Option<str> {
+    match resource {
+        "accounts" | "sandbox-accounts" => .Some("accountId"),
+        "agents" | "sessions" => .Some("agentId"),
+        "bots" => .Some("botId"),
+        "clients" => .Some("clientId"),
+        "sandboxes" => .Some("sandboxId"),
+        "files" => .Some("fileId"),
+        "harnesses" => .Some("harnessId"),
+        "jobs" => .Some("jobId"),
+        "machines" => .Some("machineId"),
+        "mcps" => .Some("mcpId"),
+        "panes" | "workspace-panes" => .Some("paneId"),
+        "plugins" => .Some("pluginId"),
+        "projects" => .Some("projectId"),
+        "queue" => .Some("queueId"),
+        "removals" => .Some("removalId"),
+        "sandbox-profiles" => .Some("profileId"),
+        "subscriptions" => .Some("subscriptionId"),
+        "workspaces" => .Some("workspaceId"),
+        "worktrees" => .Some("worktreeId"),
+        _ => .None,
+    }
+}

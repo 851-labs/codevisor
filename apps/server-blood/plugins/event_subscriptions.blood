@@ -1,0 +1,82 @@
+namespace server.plugins
+
+priv const INSERT_SUBSCRIPTION: str = """
+    insert into plugin_event_subscriptions
+      (id, session_id, server_id, account_id, event_name, arguments, filter, explained, note, once,
+       created_by, paused_reason, created_at)
+      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """
+priv const ALL_SUBSCRIPTIONS: str = "select * from plugin_event_subscriptions order by created_at, rowid"
+priv const SUBSCRIPTIONS_OF_SESSION: str = "select * from plugin_event_subscriptions where session_id = ? order by created_at, rowid"
+priv const SUBSCRIPTIONS_OF_SERVER: str = "select * from plugin_event_subscriptions where server_id = ? order by created_at, rowid"
+priv const SUBSCRIPTION: str = "select * from plugin_event_subscriptions where id = ?"
+priv const DELETE_SUBSCRIPTION: str = "delete from plugin_event_subscriptions where id = ?"
+priv const PAUSE_SUBSCRIPTION: str = "update plugin_event_subscriptions set paused_reason = ? where id = ?"
+priv const SUBSCRIPTION_COLUMNS: str = "id session_id server_id account_id event_name filter explained note once? paused_reason created_at"
+
+pub fn create_subscription(mut db: server.db.Database, new: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let session = server.db.canonical_id(new.said("sessionId"))
+    let record = new.clone().with_text("id", server.db.new_id()).with_text("sessionId", session).with_text("createdAt", server.db.now())
+    server.workspaces.require_session(mut db, session)?
+    let _ = db.run(INSERT_SUBSCRIPTION, subscription_values(record))?
+    record
+}
+
+pub fn copy_subscriptions(mut db: server.db.Database, source: str, target: str) -> i64 needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try copy_each(mut db, source, target) })?
+}
+
+pub fn subscriptions(mut db: server.db.Database, session: Option<str>) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    if session is .Some(known) { return shown_subscriptions(db.rows(SUBSCRIPTIONS_OF_SESSION, [sql.text(known)])?) }
+    shown_subscriptions(db.rows(ALL_SUBSCRIPTIONS, [])?)
+}
+
+pub fn subscriptions_of_server(mut db: server.db.Database, server_id: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    shown_subscriptions(db.rows(SUBSCRIPTIONS_OF_SERVER, [sql.text(server_id)])?)
+}
+
+pub fn subscription(mut db: server.db.Database, id: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.row(SUBSCRIPTION, [sql.text(id)])? else { return .None }
+    .Some(shown_subscription(row))
+}
+
+pub fn delete_subscription(mut db: server.db.Database, id: str) -> bool needs { server.db.Host } fails { server.db.Failure } { db.run(DELETE_SUBSCRIPTION, [sql.text(id)])? > 0 }
+
+pub fn pause_subscription(mut db: server.db.Database, id: str, reason: Option<str>) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(PAUSE_SUBSCRIPTION, [server.db.maybe(reason), sql.text(id)])?
+}
+
+priv fn copy_each(mut db: server.db.Database, source: str, target: str) -> i64 needs { server.db.Host } fails { server.db.Failure } {
+    let copied: i64 = 0
+    for known in subscriptions(mut db, .Some(source.clone()))? {
+        let _ = create_subscription(mut db, known.clone().with_text("sessionId", target))?
+        copied += 1
+    }
+    copied
+}
+
+priv fn subscription_values(record: server.values.Value) -> Vec<sql.Val> {
+    [
+        sql.text(record.said("id")),
+        sql.text(record.said("sessionId")),
+        sql.text(record.said("serverId")),
+        server.db.maybe(record.owned("accountId")),
+        sql.text(record.said("eventName")),
+        sql.text(record.record("arguments").to_json()),
+        server.db.maybe(record.owned("filter")),
+        sql.text(record.said("explained")),
+        server.db.maybe(record.owned("note")),
+        server.db.flag(record.is_on("once")),
+        sql.text(record.said("createdBy")),
+        server.db.maybe(record.owned("pausedReason")),
+        sql.text(record.said("createdAt")),
+    ]
+}
+
+priv fn shown_subscriptions(rows: Vec<server.values.Value>) -> Vec<server.values.Value> { [shown_subscription(row) for row in rows] }
+
+priv fn shown_subscription(row: server.values.Value) -> server.values.Value {
+    server.db.shown(row, SUBSCRIPTION_COLUMNS)
+        .with("arguments", server.chats.stored_object(row.said("arguments")))
+        .with_text("createdBy", if row.is_text("created_by", "user") { "user" } else { "agent" })
+}

@@ -1,0 +1,118 @@
+namespace server.qr
+
+struct Grid { size: u64, version: u64, is_dark: Vec<bool>, is_fixed: Vec<bool> }
+
+priv const FORMAT_FIELD: u64 = 1335
+priv const FORMAT_MASK: u64 = 21522
+priv const VERSION_FIELD: u64 = 7973
+priv const LOW_CORRECTION: u64 = 1
+priv const TIMING: u64 = 6
+
+fn empty_grid(version: u64) -> Grid {
+    let size = version * 4 + 17
+    let grid = Grid { size, version, is_dark: Vec.filled(size * size, false), is_fixed: Vec.filled(size * size, false) }
+    for index in 0..size {
+        grid.fix(TIMING, index, index % 2 == 0)
+        grid.fix(index, TIMING, index % 2 == 0)
+    }
+    grid.draw_finder(3, 3)
+    grid.draw_finder(3, size - 4)
+    grid.draw_finder(size - 4, 3)
+    let marks = mark_places(version)
+    let last = marks.len()
+    for i in 0..last {
+        for j in 0..last {
+            let is_corner = (i == 0 && j == 0) || (i == 0 && j + 1 == last) || (i + 1 == last && j == 0)
+            if !is_corner { grid.draw_mark(marks[i], marks[j]) }
+        }
+    }
+    grid.draw_format(0)
+    grid.draw_version()
+    grid
+}
+
+fn Grid.dark(grid: Grid, row: u64, column: u64) -> bool { grid.is_dark[row * grid.size + column] }
+
+fn Grid.fixed(grid: Grid, row: u64, column: u64) -> bool { grid.is_fixed[row * grid.size + column] }
+
+fn Grid.set(mut grid: Grid, row: u64, column: u64, is_dark: bool) { grid.is_dark[row * grid.size + column] = is_dark }
+
+fn Grid.fill(mut grid: Grid, words: Vec<u8>) {
+    let at: u64 = 0
+    let right = grid.size - 1
+    loop {
+        if right == TIMING { right -= 1 }
+        for step in 0..grid.size {
+            let is_upward = ((right + 1) & 2) == 0
+            let row = if is_upward { grid.size - 1 - step } else { step }
+            for column in [right, right - 1] {
+                if grid.fixed(row, column) || at >= words.len() * 8 { continue }
+                grid.set(row, column, (words[at / 8].to_u64() >> (7 - at % 8)) & 1 == 1)
+                at += 1
+            }
+        }
+        if right < 3 { return }
+        right -= 2
+    }
+}
+
+fn Grid.draw_format(mut grid: Grid, mask: u64) {
+    let data = (LOW_CORRECTION << 3) | mask
+    let rest = data
+    for _ in 0..10 { rest = (rest << 1) ^ ((rest >> 9) * FORMAT_FIELD) }
+    let bits = ((data << 10) | rest) ^ FORMAT_MASK
+    for index in 0..6 { grid.fix(index, 8, bit(bits, index)) }
+    grid.fix(7, 8, bit(bits, 6))
+    grid.fix(8, 8, bit(bits, 7))
+    grid.fix(8, 7, bit(bits, 8))
+    for index in 9..15 { grid.fix(8, 14 - index, bit(bits, index)) }
+    for index in 0..8 { grid.fix(8, grid.size - 1 - index, bit(bits, index)) }
+    for index in 8..15 { grid.fix(grid.size - 15 + index, 8, bit(bits, index)) }
+    grid.fix(grid.size - 8, 8, true)
+}
+
+priv fn Grid.fix(mut grid: Grid, row: u64, column: u64, is_dark: bool) {
+    grid.set(row, column, is_dark)
+    grid.is_fixed[row * grid.size + column] = true
+}
+
+priv fn Grid.draw_version(mut grid: Grid) {
+    if grid.version < 7 { return }
+    let rest = grid.version
+    for _ in 0..12 { rest = (rest << 1) ^ ((rest >> 11) * VERSION_FIELD) }
+    let bits = (grid.version << 12) | rest
+    for index in 0..18 {
+        let far = grid.size - 11 + index % 3
+        grid.fix(index / 3, far, bit(bits, index))
+        grid.fix(far, index / 3, bit(bits, index))
+    }
+}
+
+priv fn Grid.draw_finder(mut grid: Grid, row: u64, column: u64) {
+    for y in 0..9 {
+        for x in 0..9 {
+            if row + y < 4 || column + x < 4 { continue }
+            let (at_row, at_column) = (row + y - 4, column + x - 4)
+            if at_row >= grid.size || at_column >= grid.size { continue }
+            let ring = std.num.max(apart(y, 4), apart(x, 4))
+            grid.fix(at_row, at_column, ring != 2 && ring != 4)
+        }
+    }
+}
+
+priv fn Grid.draw_mark(mut grid: Grid, row: u64, column: u64) {
+    for y in 0..5 { for x in 0..5 { grid.fix(row + y - 2, column + x - 2, std.num.max(apart(y, 2), apart(x, 2)) != 1) } }
+}
+
+priv fn mark_places(version: u64) -> Vec<u64> {
+    if version == 1 { return [] }
+    let count = version / 7 + 2
+    let step = (version * 8 + count * 3 + 5) / (count * 4 - 4) * 2
+    let places: Vec<u64> = [6]
+    for index in 0..count - 1 { places.push(version * 4 + 10 - (count - 2 - index) * step) }
+    places
+}
+
+priv fn bit(bits: u64, index: u64) -> bool { (bits >> index) & 1 == 1 }
+
+priv fn apart(left: u64, right: u64) -> u64 { if left > right { left - right } else { right - left } }

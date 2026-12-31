@@ -1,0 +1,82 @@
+namespace server.workspaces
+
+struct Changed { table: str, ids: std.Set<str> }
+
+priv const NAVIGATION_CHANGED: str = "navigation.changed"
+priv const WORKSPACES_AT: str = "select id from workspaces where default_checkout_id = ?"
+priv const LARGEST_DELTA: u64 = 524288
+priv const DELTA_TABLES: str = "projects sessions checkouts workspaces workspace_panes"
+
+priv fn with_navigation_delta(mut db: server.db.Database, batch: server.chats.Batch) -> server.chats.Batch needs { server.db.Host } fails { server.db.Failure } {
+    let last: Option<server.values.Value> = .None
+    let changes: Vec<Changed> = [Changed { table: table.clone(), ids: std.Set.new<str>() } for table in DELTA_TABLES.split(" ")]
+    for event in batch.events {
+        if !event.is_text("kind", NAVIGATION_CHANGED) { continue }
+        last = .Some(event.clone())
+        if !note_change(mut changes, event) { return server.chats.snapshot_required(batch.cursor) }
+    }
+    let .Some(latest) = last else { return batch.clone() }
+    let delta = latest.clone().with("payload", delta_payload(mut db, latest, changes)?)
+    let events: Vec<server.values.Value> = []
+    let bytes: u64 = 0
+    for event in batch.events {
+        if event.is_text("kind", NAVIGATION_CHANGED) && event.number_of("id") != latest.number_of("id") { continue }
+        let kept = if event.is_text("kind", NAVIGATION_CHANGED) { delta.clone() } else { event.clone() }
+        bytes += kept.to_json().len()
+        events.push(kept)
+    }
+    if bytes > LARGEST_DELTA { return server.chats.snapshot_required(batch.cursor) }
+    server.chats.Batch { events, cursor: batch.cursor, requires_snapshot: false }
+}
+
+priv fn note_change(mut changes: Vec<Changed>, event: server.values.Value) -> bool {
+    let payload = event.record("payload")
+    let source = payload.said("table")
+    let table = match source.clone() {
+        "project_locations" => "projects",
+        "session_attention" | "session_read_state" => "sessions",
+        _ => source.clone(),
+    }
+    let id = if source == "project_locations" { payload.owned("projectId") } else { event.owned("subjectId") }
+    let .Some(known) = id else { return false }
+    let .Some(at) = changes.find_index({ change => change.table == table }) else { return false }
+    changes[at].ids.insert(known)
+    true
+}
+
+priv fn delta_payload(mut db: server.db.Database, latest: server.values.Value, changes: Vec<Changed>) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let payload = server.values.object().with_copy_as("eventCursor", latest, "id")
+    let deleted: Vec<server.values.Value> = []
+    let moved: Vec<str> = []
+    for change in changes {
+        let found: Vec<server.values.Value> = []
+        let ids = change.ids.items()
+        if change.table == "workspaces" { for id in moved { if !ids.contains(id) { ids.push(id.clone()) } } }
+        for id in ids {
+            if change.table == "checkouts" { for shown_at in db.texts(WORKSPACES_AT, [sql.text(id)])? { moved.push(shown_at.clone()) } }
+            match changed_record(mut db, change.table, id)? {
+                .Some(record) => found.push(record),
+                .None => deleted.push(server.values.object().with_text("table", change.table).with_text("id", id)),
+            }
+        }
+        payload.put(if change.table == "workspace_panes" { "panes" } else { change.table }, server.values.list(found))
+    }
+    payload.with("deleted", server.values.list(deleted))
+}
+
+priv fn changed_record(mut db: server.db.Database, table: str, id: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    match table.clone() {
+        "projects" => record_or_none(try project(mut db, id))?,
+        "sessions" => record_or_none(try session_summary(mut db, id))?,
+        "checkouts" => checkout(mut db, id)?,
+        "workspaces" => workspace(mut db, id)?,
+        _ => pane(mut db, id)?,
+    }
+}
+
+priv fn record_or_none(move found: Result<server.values.Value, server.db.Failure>) -> Option<server.values.Value> fails { server.db.Failure } {
+    match move found {
+        .Ok(record) => .Some(record),
+        .Err(failure) => if failure.missing != "" { .None } else { fail failure },
+    }
+}

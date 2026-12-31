@@ -1,0 +1,32 @@
+namespace server.harness
+
+pub const SKILLS_UPDATE: str = "available_skills_update"
+pub const COMPACT_COMMAND: str = "compact"
+pub const FORK_COMMAND: str = "fork"
+pub const SUPERSEDED: [str; 3] = ["built-in-browser", "chrome-browser", "computer-use"]
+
+pub fn session_skills(skills: Vec<server.values.Value>, prefix: str, commands: Vec<str>) -> server.values.Value {
+    let seen: Vec<str> = []
+    let kept: Vec<server.values.Value> = []
+    for skill in skills {
+        let invocation = (skill.text_of("invocation") ?? "").to_owned()
+        if is_superseded(skill.text_of("name") ?? "") || seen.contains(invocation) { continue }
+        seen.push(invocation)
+        kept.push(skill.clone())
+    }
+    let described = server.values.object().with_text("invocationPrefix", prefix).with("skills", server.values.list(kept))
+    if commands.len() == 0 { return described }
+    described.with("commands", server.values.texts(commands))
+}
+
+pub fn skills_update(skills: server.values.Value) -> server.values.Value {
+    server.values.object().with_text("sessionUpdate", SKILLS_UPDATE).with_all(skills)
+}
+
+priv fn is_superseded(name: str) -> bool {
+    let start = match try name.rfind(":") {
+        .Ok(at) => at + 1,
+        .Err(_) => 0,
+    }
+    is_one_of(name[start..], SUPERSEDED)
+}

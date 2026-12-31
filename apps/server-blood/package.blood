@@ -1,0 +1,21 @@
+Package {
+    name: "server"
+    toolchain: "0.0.26"
+    deps: [
+        Dep { name: "cbor", source: .Blood, caps: [] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "regex", source: .Blood }
+        Dep { name: "toml", source: .Blood }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "svg", source: .Blood }
+        Dep { name: "yaml", source: .Blood }
+        Dep { name: "pdf", source: .Blood }
+        Dep { name: "zip", source: .Blood }
+        Dep { name: "time", source: .Blood, caps: [.Fs] }
+    ]
+    ffi: .Some { value: Ffi {
+        symbols: ["codevisor_sqlite_*", "codevisor_account_*", "codevisor_process_*", "codevisor_pty_*", "codevisor_child_*", "codevisor_screen_*", "codevisor_https_*", "codevisor_preview_*", "codevisor_disk_*", "codevisor_machine_*", "codevisor_sandbox_*", "codevisor_seal_*", "codevisor_dial_*", "codevisor_lan_*", "codevisor_net_*", "codevisor_mascot_*", "access", "chmod"]
+        common: Link { libs: ["codevisor_native", "ghostty-vt", "codevisor_net_c"] }
+        macos: Link { libs: ["curl"], frameworks: ["CoreFoundation", "CoreGraphics", "ImageIO", "Foundation", "Security", "SystemConfiguration"] }
+    } }
+}

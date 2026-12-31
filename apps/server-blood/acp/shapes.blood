@@ -1,0 +1,88 @@
+namespace server.acp
+
+pub struct Shaped { source: server.values.Value, made: server.values.Value, is_valid: bool }
+
+pub enum Presence { Required, Optional, Nullable }
+
+pub enum Otherwise { Leave, Empty }
+
+pub fn Shaped.of(source: server.values.Value) -> Shaped {
+    Shaped { source: source.clone(), made: server.values.object(), is_valid: source.is_object() }
+}
+
+pub fn Shaped.done(move shaped: Shaped) -> Option<server.values.Value> {
+    shaped.check("_meta", .Nullable, { value => value.is_object() })
+    if shaped.is_valid { .Some(shaped.made) } else { .None }
+}
+
+pub fn Shaped.check(mut shaped: Shaped, name: str, presence: Presence, fits: (server.values.Value) -> bool) {
+    let .Some(value) = server.harness.field_of(shaped.source, name) else {
+        if presence is .Required { shaped.is_valid = false }
+        return
+    }
+    let is_allowed_null = presence is .Nullable && value.is_null()
+    if is_allowed_null || fits(value) { shaped.made.put(name, value) } else { shaped.is_valid = false }
+}
+
+pub fn Shaped.text(mut shaped: Shaped, name: str) { shaped.check(name, .Required, { value => value.as_text() is .Some(_) }) }
+
+pub fn Shaped.maybe_text(mut shaped: Shaped, name: str) { shaped.check(name, .Nullable, { value => value.as_text() is .Some(_) }) }
+
+pub fn Shaped.number(mut shaped: Shaped, name: str) { shaped.check(name, .Required, { value => value.as_number() is .Some(_) }) }
+
+pub fn Shaped.maybe_number(mut shaped: Shaped, name: str) { shaped.check(name, .Nullable, { value => value.as_number() is .Some(_) }) }
+
+pub fn Shaped.word(mut shaped: Shaped, name: str, presence: Presence, words: [str]) {
+    shaped.check(name, presence, { value => is_word(value, words) })
+}
+
+pub fn Shaped.anything(mut shaped: Shaped, name: str) { shaped.made = shaped.made.with_copy(name, shaped.source) }
+
+pub fn Shaped.if_fits(mut shaped: Shaped, name: str, fits: (server.values.Value) -> bool) {
+    let .Some(value) = server.harness.field_of(shaped.source, name) else { return }
+    if value.is_null() || fits(value) { shaped.made.put(name, value) }
+}
+
+pub fn Shaped.part(mut shaped: Shaped, name: str, shape: (server.values.Value) -> Option<server.values.Value>) {
+    let made = shape(server.harness.field_of(shaped.source, name) ?? server.values.null())
+    if made is .Some(value) { shaped.made.put(name, value) } else { shaped.is_valid = false }
+}
+
+pub fn Shaped.part_if_fits(mut shaped: Shaped, name: str, shape: (server.values.Value) -> Option<server.values.Value>) {
+    let .Some(value) = server.harness.field_of(shaped.source, name) else { return }
+    let made: Option<server.values.Value> = if value.is_null() { .Some(value) } else { shape(value) }
+    if made is .Some(known) { shaped.made.put(name, known) }
+}
+
+pub fn Shaped.fitting_items(mut shaped: Shaped, name: str, otherwise: Otherwise, shape: (server.values.Value) -> Option<server.values.Value>) {
+    let .Some(value) = server.harness.field_of(shaped.source, name) else { return }
+    if value.is_list() {
+        shaped.made.put(name, fitting(value.items(), shape))
+    } else if otherwise is .Empty {
+        shaped.made.put(name, server.values.list([]))
+    } else if value.is_null() {
+        shaped.made.put(name, value)
+    }
+}
+
+pub fn Shaped.required_items(mut shaped: Shaped, name: str, shape: (server.values.Value) -> Option<server.values.Value>) {
+    if !shaped.source.has(name) { shaped.is_valid = false }
+    shaped.fitting_items(name, .Empty, shape)
+}
+
+pub fn every_item(value: server.values.Value, shape: (server.values.Value) -> Option<server.values.Value>) -> Option<server.values.Value> {
+    if !value.is_list() { return .None }
+    let made = fitting(value.items(), shape)
+    if made.items().len == value.items().len { .Some(made) } else { .None }
+}
+
+priv fn fitting(items: [server.values.Value], shape: (server.values.Value) -> Option<server.values.Value>) -> server.values.Value {
+    let made: Vec<server.values.Value> = []
+    for item in items { if shape(item) is .Some(known) { made.push(known) } }
+    server.values.list(made)
+}
+
+pub fn is_word(value: server.values.Value, words: [str]) -> bool {
+    let .Some(text) = value.as_text() else { return false }
+    server.harness.is_one_of(text, words)
+}

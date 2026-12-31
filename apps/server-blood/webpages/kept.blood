@@ -1,0 +1,33 @@
+namespace server.webpages
+
+struct Kept { record: server.values.Value, picture: Option<Picture> = .None }
+
+pub struct Picture { pub mime: str, pub bytes: Vec<u8> }
+
+fn read_kept(folder: str, key: str) -> Option<Kept> needs { std.sys.Fs } {
+    let name = file_name(folder, key)
+    let .Ok(text) = try server.files.text_of("$name.json") else { return .None }
+    let record = server.values.parse_json_text(text)?
+    if record.number_of("fetchedAt") is .None { return .None }
+    let .Some(mime) = record.owned("contentType") else { return .Some(Kept { record }) }
+    let .Ok(bytes) = try server.files.bytes_of("$name.img") else { return .None }
+    .Some(Kept { record, picture: .Some(Picture { mime, bytes: bytes.view_of().to_vec() }) })
+}
+
+fn keep(folder: str, key: str, kept: Kept) needs { std.sys.Fs, std.sys.Clock } { let _: Option<()> = try save_kept(folder, key, kept) }
+
+priv fn save_kept(folder: str, key: str, kept: Kept) needs { std.sys.Fs, std.sys.Clock } fails { server.thrown.Thrown } {
+    let name = file_name(folder, key)
+    server.files.create_folders(folder)?
+    if kept.picture is .Some(picture) { replace_file("$name.img", picture.bytes.view_of())? }
+    let mime: Option<str> = if kept.picture is .Some(picture) { .Some(picture.mime.clone()) } else { .None }
+    let record = kept.record.clone().with_text("key", key).with_real("fetchedAt", server.text.now_ms()).with_some_text("contentType", mime)
+    replace_file("$name.json", std.bytes.of_str(record.to_json()))?
+}
+
+priv fn replace_file(path: str, bytes: [u8]) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    server.files.write_bytes("$path.tmp", bytes)?
+    server.files.rename("$path.tmp", path)?
+}
+
+priv fn file_name(folder: str, key: str) -> str { "$folder/${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(key)))}" }

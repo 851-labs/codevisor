@@ -1,0 +1,200 @@
+namespace server.workspaces
+
+@derive(sql.Row) struct Standing {
+    id: str,
+    project_id: str,
+    name: str,
+    handle: str,
+    has_custom_name: i64,
+    is_archived: i64,
+    archived_at: Option<str>,
+    sidebar_position: str,
+    sidebar_order_revision: i64,
+}
+
+priv const SELECT_WORKSPACES: str = """
+    select workspaces.*,
+      checkouts.path as checkout_path,
+      checkouts.git_branch as checkout_git_branch,
+      checkouts.git_detached_head as checkout_git_detached_head,
+      checkouts.git_pull_request as checkout_git_pull_request,
+      checkouts.git_known as checkout_git_known
+    from workspaces left join checkouts on checkouts.id = workspaces.default_checkout_id
+    """
+priv const STANDING_OF: str = """
+    select id, project_id, name, handle, has_custom_name, is_archived, archived_at,
+      sidebar_position, sidebar_order_revision
+    from workspaces where id = ?
+    """
+priv const HEAD_POSITION: str = "select sidebar_position from workspaces order by sidebar_position limit 1"
+priv const UPSERT_WORKSPACE: str = """
+    insert into workspaces (
+      id, server_id, project_id, name, handle, has_custom_name,
+      is_archived, archived_at, created_at, updated_at, sidebar_position, labels
+    ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, null, ?, ?)
+    on conflict(id) do update set
+      project_id = excluded.project_id,
+      name = excluded.name,
+      handle = excluded.handle,
+      has_custom_name = excluded.has_custom_name,
+      is_archived = excluded.is_archived,
+      archived_at = excluded.archived_at,
+      labels = case when ? then excluded.labels else workspaces.labels end,
+      updated_at = ?
+    """
+priv const UPDATE_WORKSPACE: str = """
+    update workspaces set
+      name = ?, has_custom_name = ?, is_archived = ?, archived_at = ?, updated_at = ?,
+      sidebar_position = ?, sidebar_order_revision = ?,
+      labels = case when ? then ? else labels end
+    where id = ?
+    """
+priv const DELETE_WORKSPACE: str = "delete from workspaces where id = ?"
+priv const SET_DEFAULT_CHECKOUT: str = "update workspaces set default_checkout_id = ? where id = ?"
+priv const SHOWN_WORKSPACE: str = """
+    sidebar_position sidebar_order_revision id server_id project_id name handle has_custom_name?
+    checkout_path=rootDirectory is_archived? archived_at created_at updated_at main_session_id default_checkout_id
+    """
+
+pub fn workspaces(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    [workspace_of(row) for row in db.rows("$SELECT_WORKSPACES order by workspaces.sidebar_position, workspaces.id", [])?]
+}
+
+pub fn workspace(mut db: server.db.Database, id: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.row("$SELECT_WORKSPACES where workspaces.id = ?", [sql.text(id)])? else { return .None }
+    .Some(workspace_of(row))
+}
+
+pub fn require_workspace(mut db: server.db.Database, id: str) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(found) = workspace(mut db, id)? else { fail unknown_workspace(id) }
+    found
+}
+
+pub fn upsert_workspace(mut db: server.db.Database, request: server.values.Value, worktree: Option<str> = .None) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let project_id = server.db.canonical_id(request.said("projectId"))
+    let _ = project(mut db, project_id)?
+    let id = std.text.ascii_lower_str(request.owned("id") ?? server.db.new_id())
+    let existing = db.first<Standing>(STANDING_OF, [sql.text(id)])?
+    db.atomic({ mut db => try write_workspace(mut db, id, project_id, existing, request, worktree) })?
+    require_workspace(mut db, id)?
+}
+
+pub fn update_workspace(mut db: server.db.Database, id: str, request: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(existing) = db.first<Standing>(STANDING_OF, [sql.text(id)])? else { fail unknown_workspace(id) }
+    db.atomic({ mut db => try rewrite_workspace(mut db, existing, request) })?
+    require_workspace(mut db, id)?
+}
+
+pub fn delete_workspace(mut db: server.db.Database, id: str) needs { server.db.Host } fails { server.db.Failure } { if db.run(DELETE_WORKSPACE, [sql.text(server.db.canonical_id(id))])? == 0 { fail unknown_workspace(id) } }
+
+priv fn unknown_workspace(id: str) -> server.db.Failure { server.db.failed_with("Workspace not found: $id") }
+
+priv fn workspace_of(row: server.values.Value) -> server.values.Value {
+    let no_git = server.values.object().with("branch", server.values.null()).with("pullRequest", server.values.null())
+    let git = if row.text_of("default_checkout_id") is .None { Option.Some(no_git) } else { known_git(row, "checkout_git_") }
+    server.db.shown(row, SHOWN_WORKSPACE).with_some("labels", labels_in(row.owned("labels"))).with_some("git", git)
+}
+
+priv fn write_workspace(
+    mut db: server.db.Database,
+    id: str,
+    project_id: str,
+    existing: Option<Standing>,
+    request: server.values.Value,
+    worktree: Option<str>,
+) needs { server.db.Host } fails { server.db.Failure } {
+    let at = server.db.now()
+    let stamp = archived_stamp(existing, request, at)
+    let handle = workspace_handle(mut db, id, project_id, existing, request, worktree)?
+    let values: Vec<sql.Val> = [
+        sql.text(id),
+        sql.text(db.server_id.clone()),
+        sql.text(project_id),
+        sql.text(request.said("name")),
+        sql.text(handle),
+        server.db.flag(request.is_on("hasCustomName")),
+        server.db.flag(stamp is .Some(_)),
+        server.db.maybe(stamp),
+        sql.text(request.owned("createdAt") ?? at),
+        sql.text(sidebar_position(mut db, id, existing, request)?),
+        server.db.maybe(serialized_labels(request)),
+        server.db.flag(request.has("labels")),
+        sql.text(at),
+    ]
+    let _ = db.run(UPSERT_WORKSPACE, values)?
+    assign_root(mut db, id, project_id, request)?
+    follow_archive_change(mut db, id, existing, stamp, at)?
+}
+
+priv fn rewrite_workspace(mut db: server.db.Database, existing: Standing, request: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let at = server.db.now()
+    let stamp = archived_stamp(.Some(existing.clone()), request, at)
+    let order = request.record("sidebarOrder")
+    let values: Vec<sql.Val> = [
+        sql.text(request.owned("name") ?? existing.name),
+        server.db.flag(request.flag_of("hasCustomName") ?? (existing.has_custom_name == 1)),
+        server.db.flag(stamp is .Some(_)),
+        server.db.maybe(stamp),
+        sql.text(at),
+        sql.text(order.owned("position") ?? existing.sidebar_position),
+        .Int(existing.sidebar_order_revision + (if request.has("sidebarOrder") { 1 } else { 0 })),
+        server.db.flag(request.has("labels")),
+        server.db.maybe(serialized_labels(request)),
+        sql.text(existing.id),
+    ]
+    let _ = db.run(UPDATE_WORKSPACE, values)?
+    assign_root(mut db, existing.id, existing.project_id, request)?
+    follow_archive_change(mut db, existing.id, .Some(existing.clone()), stamp, at)?
+}
+
+priv fn archived_stamp(existing: Option<Standing>, request: server.values.Value, at: str) -> Option<str> {
+    let was_archived = existing is .Some(known) && known.is_archived == 1
+    if !(request.flag_of("isArchived") ?? was_archived) { return .None }
+    let current: Option<str> = if existing is .Some(known) { known.archived_at.clone() } else { .None }
+    .Some(current ?? request.owned("archivedAt") ?? at.clone())
+}
+
+priv fn follow_archive_change(mut db: server.db.Database, id: str, existing: Option<Standing>, stamp: Option<str>, at: str) needs { server.db.Host } fails { server.db.Failure } {
+    let was_archived = existing is .Some(known) && known.is_archived == 1
+    if was_archived == (stamp is .Some(_)) { return }
+    let from: Option<str> = if existing is .Some(known) { known.archived_at.clone() } else { .None }
+    follow_workspace_archive(mut db, id, from, stamp, at)?
+}
+
+priv fn workspace_handle(
+    mut db: server.db.Database,
+    id: str,
+    project_id: str,
+    existing: Option<Standing>,
+    request: server.values.Value,
+    worktree: Option<str>,
+) -> str needs { server.db.Host } fails { server.db.Failure } {
+    let current = if existing is .Some(known) { known.handle.clone() } else { "" }
+    if existing is .Some(known) && known.project_id == project_id && current != "" { return current }
+    let root = request.filled("rootDirectory")
+    let named = if current != "" { Option.Some(current) } else { filled_or(worktree, if root is .Some(path) { db.places.worktree_name(project_id, path) } else { Option.None }) }
+    let handles = project_handles(mut db, project_id)?
+    handles.allocate(id, named)
+}
+
+priv fn filled_or(first: Option<str>, second: Option<str>) -> Option<str> { if (first ?? "") != "" { first.clone() } else { second.clone() } }
+
+priv fn sidebar_position(mut db: server.db.Database, id: str, existing: Option<Standing>, request: server.values.Value) -> str needs { server.db.Host } fails { server.db.Failure } {
+    if existing is .Some(known) { return known.sidebar_position.clone() }
+    if request.owned("sidebarPosition") is .Some(wanted) { return wanted }
+    let epoch = server.text.now_ms().to_i64()
+    if db.text(HEAD_POSITION, [])? is .Some(head) { epoch = std.num.max(epoch, server.db.workspace_position_epoch(head) + 1) }
+    if request.filled("sidebarOrderHead") is .Some(head) { epoch = std.num.max(epoch, server.db.workspace_position_epoch(head) + 1) }
+    server.db.initial_workspace_position(epoch, id)
+}
+
+priv fn assign_root(mut db: server.db.Database, id: str, project_id: str, request: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(root) = request.owned("rootDirectory") else { return }
+    let checkout = ensure_checkout(mut db, CheckoutPlace { project: project_id.clone(), path: root })?
+    let _ = db.run(SET_DEFAULT_CHECKOUT, [sql.text(checkout), sql.text(id)])?
+}
+
+pub fn serialized_labels(request: server.values.Value) -> Option<str> {
+    let labels = request.record("labels")
+    if labels.items().len == 0 { .None } else { .Some(labels.to_json()) }
+}

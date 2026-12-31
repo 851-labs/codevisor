@@ -1,0 +1,99 @@
+namespace server.browser
+
+priv const NEVER_FALLS_BACK: str = "Built-in browser calls fail until a Codevisor Mac app can open this chat; they never fall back to another browser."
+
+pub struct Pane { probes: Vec<server.panes.Probe>, lost: Option<str>, host: Option<server.tabs.Host> }
+
+fn report(app: server.app.App, chat: str) -> server.values.Value needs { server.app.AppHost } {
+    let selected = app.browsers.chosen(chat)
+    server.values.object()
+        .with("selected", if selected is .Some(kind) { server.values.text(kind.word()) } else { server.values.null() })
+        .with_some("user", if app.browsers.platform(chat) is .Some(name) { .Some(server.values.object().with_text("platform", name)) } else { .None })
+        .with("managed", managed_report(app))
+        .with("builtin", pane_report(pane_state(app, chat)))
+        .with("extension", extension_report(app))
+}
+
+fn none_selected(app: server.app.App, chat: str) -> server.values.Value needs { server.app.AppHost } {
+    server.tabs.error_result("No browser is selected for this chat. Pick one with browser.use_backend({ backend }): managed (headless; the user can't see it), builtin (this chat's browser pane in the Codevisor Mac app), or extension (Chrome on ${server.fleet.own_name(app)}). ${availability(app, chat)}")
+}
+
+fn chrome_not_connected(app: server.app.App, chat: str) -> server.values.Value needs { server.app.AppHost } {
+    server.tabs.error_result("Chrome on ${server.fleet.own_name(app)} is not connected to Codevisor. ${availability(app, chat)}")
+}
+
+fn pane_lost(lost: Option<str>, silent: Option<str>) -> server.values.Value {
+    server.tabs.error_result("${lost_reason(lost, silent)} The interrupted action was NOT retried; its outcome may be unknown. The next browser call reconnects to the Codevisor window that shows this chat, and fails if no Mac app can open it. Discard old tab IDs, locators and snapshots, then open or observe a new tab before continuing.")
+}
+
+fn pane_unreachable(reason: str) -> server.thrown.Thrown {
+    plain("The built-in browser can't be reached, so nothing ran. $reason Ask the user to open this chat in the Codevisor Mac app, or pick another browser with browser.use_backend (managed is headless, so the user can't see it).")
+}
+
+fn labeled(app: server.app.App, tool: str, result: server.values.Value, browser: server.tabs.Browser) -> server.values.Value needs { server.app.AppHost } {
+    if result.is_on("isError") || (tool != "tabs" && tool != "tab_info") { return result.clone() }
+    let blocks = result.items_of("content").to_vec()
+    if blocks.len() != 1 || !blocks[0].is_text("type", "text") { return result.clone() }
+    let value = server.values.parse_json_text(blocks[0].said("text")) ?? server.values.missing()
+    if !value.is_object() { return result.clone() }
+    let label = server.values.object().with_text("backend", browser.kind.word()).with_text("host", place_of(app, browser))
+    server.tabs.json_result(value.with("browser", label))
+}
+
+fn pane_state(app: server.app.App, chat: str) -> Pane needs { server.app.AppHost } {
+    let probes = server.panes.probe(app, chat)
+    let current = open_host(app, chat)
+    let host = if current is .Some(known) && !app.browsers.is_rerouting(chat) { server.panes.host_named(probes, known.id) } else { server.panes.best_host(probes) }
+    Pane { probes, lost: app.panes.lost_mac(chat), host }
+}
+
+priv fn open_host(app: server.app.App, chat: str) -> Option<server.tabs.Host> {
+    let kept = app.browsers.browser(place_for(chat, .None, .Builtin).key)
+    let .Some(browser) = move kept else { return .None }
+    defer server.tabs.Browser.release(move browser)
+    if browser.is_closed() { .None } else { browser.host() }
+}
+
+priv fn availability(app: server.app.App, chat: str) -> str needs { server.app.AppHost } { "Current availability:\n${report(app, chat).to_pretty_json()}" }
+
+priv fn managed_report(app: server.app.App) -> server.values.Value {
+    let problem = server.chromium.setup_problem(app)
+    server.values.object().with_text("state", if problem is .None { "ready" } else { "unavailable" }).with_flag("visibleToUser", false).with_some_text("reason", problem)
+}
+
+priv fn pane_report(pane: Pane) -> server.values.Value {
+    let macs = [server.values.object().with_text("name", probe.name).with_text("state", probe.answer.state()) for probe in pane.probes]
+    let readiness = if pane.host is .Some(host) {
+        server.values.object().with_text("state", "ready").with_flag("visibleToUser", host.is_showing).with_text("host", pane_place(host))
+    } else {
+        server.values.object().with_text("state", "unavailable").with_flag("visibleToUser", false).with_text("reason", "${server.panes.reason_for(pane.probes)} $NEVER_FALLS_BACK")
+    }
+    readiness.with("macs", server.values.list(macs)).with_some_text("lost", if pane.lost is .Some(name) { .Some(tabs_lost(name)) } else { .None })
+}
+
+priv fn extension_report(app: server.app.App) -> server.values.Value needs { server.app.AppHost } {
+    let state = server.chrome.state_word(app)
+    let machine = server.values.object().with_text("machineId", app.settings.id).with_text("name", server.fleet.own_name(app))
+    let shown = server.values.object().with_text("state", state).with("machine", machine).with_flag("visibleToUser", state == "connected")
+    let note = server.chrome.outdated_note(app) ?? return shown
+    shown.with_flag("outdated", true).with_text("note", note)
+}
+
+priv fn place_of(app: server.app.App, browser: server.tabs.Browser) -> str {
+    if browser.host() is .Some(host) { return pane_place(host) }
+    if browser.kind == .Extension { return "Chrome on ${server.fleet.own_name(app)}" }
+    "Headless Chromium on ${server.fleet.own_name(app)}; the user can't see it"
+}
+
+priv fn pane_place(host: server.tabs.Host) -> str {
+    if host.is_showing { return "This chat's browser pane in the Codevisor window on ${host.name} that shows this chat" }
+    "This chat's browser pane in Codevisor on ${host.name}, in the background: the chat isn't open in a window there, so its tabs show when the user opens it"
+}
+
+priv fn lost_reason(lost: Option<str>, silent: Option<str>) -> str {
+    if lost is .Some(name) { return tabs_lost(name) }
+    if silent is .Some(name) { return "The Codevisor app on $name stopped responding, so this chat's built-in browser tabs can't be reached. Check that Mac for a blocking dialog." }
+    "The built-in browser disconnected."
+}
+
+priv fn tabs_lost(name: str) -> str { "The Codevisor app on $name disconnected, so this chat's built-in browser tabs were lost." }

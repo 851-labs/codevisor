@@ -1,0 +1,281 @@
+namespace server.vault
+
+pub linear struct Vault { priv shelf: std.sync.Shared<std.sync.Mutex<Shelf>> }
+
+priv struct Shelf { held: Map<str, Held>, unsettled: std.Set<str>, finished: Map<str, Finished> }
+
+priv struct Held { credential: server.values.Value, bundle: server.values.Value, verified_at: f64 }
+
+priv struct Finished { count: u64 = 0, refusal: Option<Refusal> = .None }
+
+priv const REVALIDATE_AFTER_MS: f64 = 300000.0
+priv const OFFLINE_VALIDITY_MS: f64 = 30000.0
+priv const LONG_VALIDITY_MS: f64 = 360000.0
+priv const SHORT_VALIDITY_MS: f64 = 60000.0
+priv const LONG_LIVED: str = "pi opencode grok-build mcp plugin"
+priv const RETRIED: str = "claude-code codex"
+priv const LEASE_WAIT_NS: u64 = 8000000000
+priv const LEASE_LOOK_MS: i64 = 150
+priv const RECEIPT_FOLDER: str = "shared-credentials"
+
+pub fn Vault.new() -> Vault { Vault { shelf: std.sync.Shared.new_mutex(Shelf { held: Map.new<str, Held>(), unsettled: std.Set.new<str>(), finished: Map.new<str, Finished>() }) } }
+
+pub fn Vault.share(vault: Vault) -> Vault { Vault { shelf: vault.shelf.share() } }
+
+pub fn Vault.release(move vault: Vault) {
+    let Vault { shelf } = move vault
+    std.sync.Shared.release_mutex(move shelf)
+}
+
+pub fn Vault.forget_all(vault: Vault) { vault.shelf.with_mutex({ mut shelf => shelf.held = Map.new<str, Held>() }) }
+
+pub fn store_bundle(app: server.app.App, bundle: server.values.Value) -> Reference needs { server.app.AppHost } fails { Refusal } {
+    let reference = new_reference()?
+    let seeded = coordinate(app.settings.data, reference.id, Command { action: .Seed, sealed: reference.sealed(bundle)? })?
+    let _ = app.vault.remember(reference, seeded.credential)?
+    reference
+}
+
+pub fn token_for(app: server.app.App, pointer: server.values.Value, rejected: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { Refusal } {
+    if is_from_cloud(pointer) { return cloud_token(app, pointer.said("id"), rejected)? }
+    let reference = reference_in(pointer) ?? fail refused(.SignInAgain)
+    if app.vault.serving_stale(reference, rejected) is .Some(stale) {
+        app.later(.RenewCredential, reference.shown())
+        return stale.clone()
+    }
+    let count = app.vault.finished(reference.id).count
+    let fresh = app.vault.fresh(reference, rejected)
+    if fresh is .Some(bundle) { return bundle.clone() }
+    app.in_lane("credential:${reference.id}", { =>
+        let latest = app.vault.finished(reference.id)
+        if latest.count > count { if latest.refusal is .Some(refusal) { fail refusal.clone() } }
+        let outcome = try read(app, reference, rejected)
+        app.vault.finish(reference.id, if outcome is .Err(refusal) { .Some(refusal.clone()) } else { .None })
+        match outcome {
+            .Ok(bundle) => bundle.clone(),
+            .Err(refusal) => fail refusal.clone(),
+        }
+    })?
+}
+
+pub fn renew_for_errand(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
+    let .Some(reference) = reference_in(about) else { return }
+    let outcome = try app.in_lane("credential:${reference.id}", { => read(app, reference, .None)? })
+    if outcome is .Err(refusal) { if refusal.reason == .SignInAgain || refusal.reason == .Revoked { app.vault.forget(reference.id) } }
+}
+
+pub fn revoke(app: server.app.App, pointer: server.values.Value) needs { server.app.AppHost } fails { Refusal } {
+    let .Some(reference) = reference_in(pointer) else { return }
+    let result = coordinate(app.settings.data, reference.id, Command { action: .Revoke })?
+    if result.status != "revoked" { fail refused(.Offline) }
+    app.vault.forget(reference.id)
+    app.vault.drop_receipt(app.settings.data, reference.id)
+}
+
+pub fn publish_external(app: server.app.App, pointer: server.values.Value, bundle: server.values.Value) needs { server.app.AppHost } fails { Refusal } {
+    let .Some(reference) = reference_in(pointer) else { return }
+    if !bundle.is_text("ownership", "external") || bundle.has("refreshToken") { fail outage("Invalid external credential") }
+    if app.vault.held(reference) is .Some(known) { if !is_newer(bundle, known) { return } }
+    let state = coordinate(app.settings.data, reference.id, Command { action: .Read })?
+    if state.status == "missing" {
+        let seeded = coordinate(app.settings.data, reference.id, Command { action: .Seed, sealed: reference.sealed(bundle)? })?
+        let _ = app.vault.remember(reference, seeded.credential)?
+        return
+    }
+    let previous = app.vault.remember(reference, state.credential)?
+    if !previous.is_text("ownership", "external") || is_other_account(previous, bundle) || !is_newer(bundle, previous) { return }
+    let _ = commit_under_lease(app, reference, generation_of(state), bundle)?
+}
+
+pub fn claim(app: server.app.App, reference: Reference, bundle: server.values.Value) -> bool needs { server.app.AppHost } fails { Refusal } {
+    let seeded = coordinate(app.settings.data, reference.id, Command { action: .Seed, sealed: reference.sealed(bundle)? })?
+    let .Some(owned) = own_bundle(reference, seeded) else { return false }
+    if is_same_grant(owned, bundle) {
+        let _ = app.vault.remember(reference, seeded.credential)?
+        return true
+    }
+    if !commit_under_lease(app, reference, generation_of(seeded), bundle)? { fail refused(.Busy) }
+    true
+}
+
+pub fn is_confirmed(app: server.app.App, reference: Reference, bundle: server.values.Value) -> bool needs { server.app.AppHost } fails { Refusal } {
+    let .Some(owned) = own_bundle(reference, coordinate(app.settings.data, reference.id, Command { action: .Read })?) else { return false }
+    is_same_grant(owned, bundle)
+}
+
+priv fn read(app: server.app.App, reference: Reference, rejected: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { Refusal } {
+    if app.vault.fresh(reference, rejected) is .Some(bundle) { return bundle.clone() }
+    let data = app.settings.data.clone()
+    let found = try recovered(app, reference)
+    let state = match found {
+        .Ok(known) => known.clone(),
+        .Err(refusal) => {
+            if !refusal.is_outage { fail refusal.clone() }
+            return offline_copy(app, reference, rejected)?
+        },
+    }
+    let deadline = std.sys.Clock.now() + LEASE_WAIT_NS
+    loop {
+        let bundle = app.vault.remember(reference, state.credential)?
+        if serves(bundle, rejected) { return bundle }
+        if !bundle.is_text("ownership", "managed") || bundle.filled("refreshToken") is .None { fail refused(.SignInAgain) }
+        let operation = server.db.new_id()
+        state = coordinate(data, reference.id, Command { action: .Acquire, generation: generation_of(state), operation: operation.clone() })?
+        if state.status == "ready" { continue }
+        if state.status == "uncertain" { fail refused(.SignInAgain) }
+        if state.status == "revoked" { fail refused(.Revoked) }
+        if state.status != "acquired" {
+            if std.sys.Clock.now() >= deadline { fail refused(.Busy) }
+            std.sys.Clock.sleep(std.time.millis(LEASE_LOOK_MS))
+            state = coordinate(data, reference.id, Command { action: .Read })?
+            continue
+        }
+        if coordinate(data, reference.id, Command { action: .Start, operation: operation.clone() })?.status != "acquired" { fail refused(.SignInAgain) }
+        let renewed = exchanged(app, reference, operation, bundle)?
+        if is_other_account(renewed, bundle) { fail refused(.SignInAgain) }
+        return publish(app, reference, operation, renewed)?
+    }
+}
+
+priv fn recovered(app: server.app.App, reference: Reference) -> Standing needs { server.app.AppHost } fails { Refusal } {
+    let data = app.settings.data.clone()
+    let receipt = receipt_path(data, reference.id)
+    if server.files.exists(receipt) {
+        let kept = server.values.parse_json_text(checked(try server.files.text_of(receipt))?) ?? fail outage("$receipt can't be read")
+        let committed = coordinate(data, reference.id, Command { action: .Commit, operation: kept.said("operationId"), sealed: kept.said("sealed") })?
+        if committed.status != "ready" && committed.status != "revoked" { fail refused(.SignInAgain) }
+        app.vault.drop_receipt(data, reference.id)
+        let _ = app.vault.remember(reference, committed.credential)?
+    } else {
+        app.vault.settle(reference.id)
+    }
+    coordinate(data, reference.id, Command { action: .Read })?
+}
+
+priv fn offline_copy(app: server.app.App, reference: Reference, rejected: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { Refusal } {
+    let previous = saved_credential(app.settings.data, reference.id) ?? fail refused(.Offline)
+    if previous.is_on("revoked") { fail refused(.Revoked) }
+    let bundle = reference.opened(previous.said("sealed"))?
+    let outlasts = (bundle.number_of("expiresAt") ?? 0.0) > server.text.now_ms() + OFFLINE_VALIDITY_MS
+    if !outlasts || is_rejected(bundle, rejected) { fail refused(.Offline) }
+    bundle
+}
+
+priv fn exchanged(app: server.app.App, reference: Reference, operation: str, bundle: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Refusal } {
+    let outcome = try rotated(app, bundle)
+    std.sys.Stdio.eprintln(refresh_line(reference, bundle, outcome))
+    match outcome {
+        .Ok(renewed) => renewed.clone(),
+        .Err(refusal) => {
+            if refusal.reason == .Offline { let _: Option<server.values.Value> = try publish(app, reference, operation, bundle) }
+            fail refusal.clone()
+        },
+    }
+}
+
+priv fn publish(app: server.app.App, reference: Reference, operation: str, bundle: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Refusal } {
+    let committed = commit(app, reference, operation, bundle)?
+    if committed.status != "ready" { fail refused(if committed.status == "revoked" { .Revoked } else { .SignInAgain }) }
+    app.vault.drop_receipt(app.settings.data, reference.id)
+    app.vault.remember(reference, committed.credential)?
+}
+
+priv fn commit(app: server.app.App, reference: Reference, operation: str, bundle: server.values.Value) -> Standing needs { server.app.AppHost } fails { Refusal } {
+    let sealed = reference.sealed(bundle)?
+    let receipt = receipt_path(app.settings.data, reference.id)
+    app.vault.shelf.with_mutex({ mut shelf => shelf.unsettled.insert(reference.id.clone()) })
+    save(receipt, server.values.object().with_text("operationId", operation).with_text("sealed", sealed))?
+    server.files.make_lasting(receipt)
+    coordinate(app.settings.data, reference.id, Command { action: .Commit, operation: operation.clone(), sealed })?
+}
+
+priv fn commit_under_lease(app: server.app.App, reference: Reference, generation: f64, bundle: server.values.Value) -> bool needs { server.app.AppHost } fails { Refusal } {
+    let operation = server.db.new_id()
+    if coordinate(app.settings.data, reference.id, Command { action: .Acquire, generation, operation: operation.clone() })?.status != "acquired" { return false }
+    if coordinate(app.settings.data, reference.id, Command { action: .Start, operation: operation.clone() })?.status != "acquired" { return false }
+    let committed = commit(app, reference, operation, bundle)?
+    if committed.status != "ready" { fail refused(.Offline) }
+    app.vault.drop_receipt(app.settings.data, reference.id)
+    let _ = app.vault.remember(reference, committed.credential)?
+    true
+}
+
+priv fn Vault.remember(vault: Vault, reference: Reference, credential: Option<server.values.Value>) -> server.values.Value needs { server.secrets.Sealing, std.sys.Clock } fails { Refusal } {
+    let known = credential ?? fail refused(.SignInAgain)
+    if known.is_on("revoked") {
+        vault.forget(reference.id)
+        fail refused(.Revoked)
+    }
+    let bundle = reference.opened(known.said("sealed"))?
+    let entry = Held { credential: known.clone(), bundle: bundle.clone(), verified_at: server.text.now_ms() }
+    vault.shelf.with_mutex({ mut shelf => shelf.held.insert(reference.id.clone(), entry) })
+    bundle
+}
+
+priv fn Vault.entry(vault: Vault, id: str) -> Option<Held> {
+    vault.shelf.with_mutex({ mut shelf =>
+        if shelf.unsettled.contains(id) { return .None }
+        if shelf.held.lookup(id) is .Some(known) { .Some(known.clone()) } else { .None }
+    })
+}
+
+priv fn Vault.held(vault: Vault, reference: Reference) -> Option<server.values.Value> needs { std.sys.Clock } {
+    let entry = vault.entry(reference.id)?
+    if server.text.now_ms() - entry.verified_at < REVALIDATE_AFTER_MS { .Some(entry.bundle.clone()) } else { .None }
+}
+
+priv fn Vault.fresh(vault: Vault, reference: Reference, rejected: Option<str>) -> Option<server.values.Value> needs { std.sys.Clock } {
+    let bundle = vault.held(reference)?
+    if serves(bundle, rejected) { .Some(bundle) } else { .None }
+}
+
+priv fn Vault.serving_stale(vault: Vault, reference: Reference, rejected: Option<str>) -> Option<server.values.Value> needs { std.sys.Clock } {
+    let entry = vault.entry(reference.id)?
+    if !std.text.split(RETRIED, " ").any({ kind => entry.bundle.is_text("harnessId", kind) }) { return .None }
+    if server.text.now_ms() - entry.verified_at < REVALIDATE_AFTER_MS || !serves(entry.bundle, rejected) { return .None }
+    .Some(entry.bundle.clone())
+}
+
+priv fn Vault.forget(vault: Vault, id: str) { vault.shelf.with_mutex({ mut shelf => if shelf.held.contains(id) { let _ = shelf.held.remove(id) } }) }
+
+priv fn Vault.settle(vault: Vault, id: str) { vault.shelf.with_mutex({ mut shelf => if shelf.unsettled.contains(id) { let _ = shelf.unsettled.remove(id) } }) }
+
+priv fn Vault.drop_receipt(vault: Vault, data: str, id: str) needs { std.sys.Fs } {
+    server.files.remove_quietly(receipt_path(data, id))
+    vault.settle(id)
+}
+
+priv fn Vault.finished(vault: Vault, id: str) -> Finished { vault.shelf.with_mutex({ mut shelf => if shelf.finished.lookup(id) is .Some(known) { known.clone() } else { Finished {} } }) }
+
+priv fn Vault.finish(vault: Vault, id: str, refusal: Option<Refusal>) {
+    let count = vault.finished(id).count + 1
+    vault.shelf.with_mutex({ mut shelf => shelf.finished.insert(id.clone(), Finished { count, refusal: refusal.clone() }) })
+}
+
+priv fn receipt_path(data: str, id: str) -> str { server.files.join(server.files.join(data, RECEIPT_FOLDER), "$id.receipt.json") }
+
+priv fn own_bundle(reference: Reference, state: Standing) -> Option<server.values.Value> needs { server.secrets.Sealing } {
+    if state.status != "ready" { return .None }
+    let credential = state.credential?
+    try reference.opened(credential.said("sealed"))
+}
+
+priv fn generation_of(state: Standing) -> f64 { if state.credential is .Some(known) { known.number_of("generation") ?? 0.0 } else { 0.0 } }
+
+priv fn serves(bundle: server.values.Value, rejected: Option<str>) -> bool needs { std.sys.Clock } {
+    let is_long = std.text.split(LONG_LIVED, " ").any({ kind => bundle.is_text("harnessId", kind) })
+    let validity = if is_long { LONG_VALIDITY_MS } else { SHORT_VALIDITY_MS }
+    (bundle.number_of("expiresAt") ?? 0.0) > server.text.now_ms() + validity && !is_rejected(bundle, rejected)
+}
+
+priv fn is_rejected(bundle: server.values.Value, rejected: Option<str>) -> bool { rejected is .Some(token) && bundle.is_text("accessToken", token) }
+
+priv fn is_newer(bundle: server.values.Value, previous: server.values.Value) -> bool {
+    bundle.said("accessToken") != previous.said("accessToken") && (previous.number_of("expiresAt") ?? 0.0) <= (bundle.number_of("expiresAt") ?? 0.0)
+}
+
+priv fn is_same_grant(one: server.values.Value, other: server.values.Value) -> bool { one.owned("refreshToken") == other.owned("refreshToken") && one.owned("accessToken") == other.owned("accessToken") }
+
+priv fn is_other_account(one: server.values.Value, other: server.values.Value) -> bool {
+    ["subject", "organizationId", "providerId", "harnessId"].to_vec().any({ name => one.owned(name) != other.owned(name) })
+}

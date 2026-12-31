@@ -1,0 +1,87 @@
+namespace server.sessions
+
+pub struct Wait { pub ids: Vec<str>, pub timeout_ms: Option<f64> }
+
+pub struct Waited { pub items: Vec<server.values.Value>, pub timed_out: bool }
+
+priv const WAKING_KINDS: [str; 4] = ["session.attention.updated", "session.queue.updated", "session.updated", "session.deleted"]
+priv const DEFAULT_WAIT_MS: f64 = 60000.0
+priv const LONGEST_WAIT_MS: f64 = 300000.0
+priv const NS_IN_MS: f64 = 1000000.0
+priv const LOOK_NS: u64 = 100000000
+
+pub fn wait_for_sessions(app: server.app.App, mut connection: server.http.Connection, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let until = if request.has("until") { request.texts_of("until") } else { ["idle", "waitingForUser", "errored"].to_vec() }
+    let waited = wait_until_settled(
+        app,
+        mut connection,
+        Wait { ids: request.texts_of("ids"), timeout_ms: request.number_of("timeoutMs") },
+        { session => is_settled(app, session, until)? },
+        { session => waited_session(app, session)? },
+    )?
+    server.values.object().with("sessions", server.values.list(waited.items)).with_flag("timedOut", waited.timed_out)
+}
+
+pub fn wait_until_settled(
+    app: server.app.App,
+    mut connection: server.http.Connection,
+    wait: Wait,
+    is_settled: (server.values.Value) -> bool fails E,
+    describe: (server.values.Value) -> server.values.Value fails E,
+) -> Waited needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, E } {
+    let ids = server.chats.unique([std.text.lower(id) for id in wait.ids])
+    if ids.len() == 0 { fail server.http.bad_request("ids must name at least one session") }
+    let missing: Vec<str> = []
+    for id in ids { if session_of(app, id)? is .None { missing.push(id.clone()) } }
+    if missing.len() > 0 { fail server.http.not_found("Session not found: ${std.text.join(missing, ", ")}") }
+
+    let patience = std.num.min(LONGEST_WAIT_MS, std.num.max(0.0, wait.timeout_ms ?? DEFAULT_WAIT_MS))
+    let following = app.feed.follow([kind.clone() for kind in WAKING_KINDS])
+    defer server.app.Following.end(move following)
+    let is_changed = any_settled(app, ids, is_settled)?
+    let until = std.sys.Clock.now() + (patience * NS_IN_MS).to_u64()
+    while !is_changed && !app.is_closing() {
+        let now = std.sys.Clock.now()
+        if now >= until || connection.is_gone() { break }
+        let .Some(event) = following.next_within(std.num.min(LOOK_NS, until - now)) else { continue }
+        let subject = event.said("subjectId")
+        if ids.contains(subject) { is_changed = any_settled(app, [subject.clone()], is_settled)? }
+    }
+    let items: Vec<server.values.Value> = []
+    for id in ids { if session_of(app, id)? is .Some(session) { items.push(describe(session)?) } }
+    Waited { items, timed_out: !is_changed }
+}
+
+pub fn has_queued_prompts(app: server.app.App, session: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store =>
+        server.chats.queued_prompts(mut store.db, session)?.len() > 0 || server.chats.queued_prompts(mut store.db, session, "processing")?.len() > 0
+    })?
+}
+
+priv fn any_settled(app: server.app.App, ids: Vec<str>, is_settled: (server.values.Value) -> bool fails E) -> bool needs { server.app.AppHost } fails { server.db.Failure, E } {
+    for id in ids {
+        let .Some(session) = session_of(app, id)? else { return true }
+        if is_settled(session)? { return true }
+    }
+    false
+}
+
+priv fn is_settled(app: server.app.App, session: server.values.Value, until: Vec<str>) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    let state = sidebar_state(session)
+    if state != "idle" && state != "unread" { return until.contains(state) }
+    if !until.contains(state) && !until.contains("idle") { return false }
+    !has_queued_prompts(app, session.said("id"))?
+}
+
+priv fn waited_session(app: server.app.App, session: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let kind = session.said("actionRequiredKind")
+    let question: Option<server.values.Value> = .None
+    if kind == "question" || kind == "approval" { question = app.with_store({ mut store => server.workspaces.pending_question(mut store.db, session.said("id"))? })? }
+    server.values.object()
+        .with_copy("id", session)
+        .with_text("sidebarState", sidebar_state(session))
+        .with_copy("actionRequiredKind", session)
+        .with_some("pendingQuestion", question)
+}
+
+priv fn sidebar_state(session: server.values.Value) -> str { session.owned("sidebarState") ?? "idle" }

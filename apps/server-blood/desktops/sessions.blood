@@ -1,0 +1,192 @@
+namespace server.desktops
+
+@derive(Copy, Eq) enum Kind { X11, Wlroots, Wayland }
+
+struct Session { kind: Kind, process: u64, display: Option<str>, env: Vec<(str, str)> }
+
+struct Search { ignored: Option<str>, first: Option<u64>, login: Option<Login> }
+
+const COMPOSITORS: [str; 5] = ["sway", "Hyprland", "river", "labwc", "wayfire"]
+
+priv const CARRIED: [str; 7] = ["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE"]
+priv const OWN_MARK: str = "CODEVISOR_DESKTOP_DISPLAY"
+priv const START_FIELD: u64 = 19
+priv const LOCAL_DISPLAY: str = r"^:(\d+)(\.\d+)?$"
+
+fn Machine.graphical_session(machine: Machine, search: Search, known: server.app.Notes) -> Option<Session> needs { std.sys.Fs } {
+    let found = machine.candidates(search)
+    let outer = machine.outermost(of_the_login(found, search), known)
+    let chosen = machine.newest_of(on_the_bus(outer)) ?? return .None
+    if chosen.kind != .Wayland || machine.compositor_of(chosen, known) is .None { return .Some(chosen) }
+    chosen.kind = .Wlroots
+    .Some(chosen)
+}
+
+fn is_same_display(one: str, other: str) -> bool { without_screen(one) == without_screen(other) }
+
+fn Session.value(session: Session, name: str) -> Option<str> { value_in(session.env, name) }
+
+priv fn Machine.candidates(machine: Machine, search: Search) -> Vec<Session> needs { std.sys.Fs } {
+    if search.first is .Some(pid) && machine.candidate(pid, search) is .Some(session) {
+        if !search.wants_wayland() || session.is_wayland() { return [session.clone()] }
+    }
+    let found: Vec<Session> = []
+    for pid in machine.process_ids() { if machine.candidate(pid, search) is .Some(session) { found.push(session.clone()) } }
+    found
+}
+
+priv fn Machine.candidate(machine: Machine, pid: u64, search: Search) -> Option<Session> needs { std.sys.Fs } {
+    if machine.owner_of(pid) != .Some(machine.uid.to_u64()) { return .None }
+    let env = machine.environment_of(pid)
+    let kind = kind_of(env) ?? return .None
+    if value_in(env, OWN_MARK) is .Some(_) { return .None }
+    let own_display = value_in(env, "DISPLAY")
+    if own_display is .Some(display) && search.ignored is .Some(ignored) && is_same_display(display, ignored) { return .None }
+    if !machine.belongs(pid, env, search.login) { return .None }
+
+    let logged_in_at: Option<str> = if search.login is .Some(login) { login.display.clone() } else { .None }
+    let display = server.text.either(logged_in_at, own_display)
+    .Some(Session { kind, process: pid, display, env: carried_from(env, display) })
+}
+
+priv fn Machine.belongs(machine: Machine, pid: u64, env: Vec<(str, str)>, login: Option<Login>) -> bool needs { std.sys.Fs } {
+    let display = value_in(env, "DISPLAY")
+    if login is .Some(known) {
+        if known.session is .Some(session) { return machine.is_in_session(pid, session) && shows(display, known.display) }
+        if known.display is .Some(wanted) { return display is .Some(shown) && is_same_display(shown, wanted) && machine.is_live(shown) }
+    }
+    if (value_in(env, "XDG_SEAT") ?? "") == "" { return false }
+    value_in(env, "WAYLAND_DISPLAY") is .Some(_) || (display is .Some(shown) && machine.is_live(shown))
+}
+
+priv fn shows(display: Option<str>, wanted: Option<str>) -> bool {
+    let known = display ?? return true
+    let expected = wanted ?? return true
+    is_same_display(known, expected)
+}
+
+priv fn Search.wants_wayland(search: Search) -> bool { search.login is .Some(login) && login.kind == .Some("wayland") }
+
+priv fn of_the_login(found: Vec<Session>, search: Search) -> Vec<Session> {
+    if !search.wants_wayland() { return found.clone() }
+    let wayland = [session.clone() for session in found if session.is_wayland()]
+    if wayland.is_empty() { found.clone() } else { wayland }
+}
+
+priv fn Session.is_wayland(session: Session) -> bool { session.value("WAYLAND_DISPLAY") is .Some(_) }
+
+priv fn on_the_bus(found: Vec<Session>) -> Vec<Session> {
+    let kept = [session.clone() for session in found if session.value("DBUS_SESSION_BUS_ADDRESS") is .Some(_)]
+    if kept.is_empty() { found.clone() } else { kept }
+}
+
+priv fn Machine.outermost(machine: Machine, found: Vec<Session>, known: server.app.Notes) -> Vec<Session> needs { std.sys.Fs } {
+    let outer: Vec<Session> = []
+    for session in found { if !machine.is_nested(session, known) { outer.push(session.clone()) } }
+    if outer.is_empty() { found.clone() } else { outer }
+}
+
+priv fn Machine.is_nested(machine: Machine, session: Session, known: server.app.Notes) -> bool needs { std.sys.Fs } {
+    let compositor = machine.compositor_of(session, known) ?? return false
+    value_in(machine.environment_of(compositor), "WAYLAND_DISPLAY") is .Some(_)
+}
+
+priv fn Machine.newest_of(machine: Machine, found: Vec<Session>) -> Option<Session> needs { std.sys.Fs } {
+    let newest: Option<Session> = .None
+    let latest: u64 = 0
+    for session in found {
+        let start = machine.start_of(session.process)
+        if newest is .Some(_) && start <= latest { continue }
+        newest = .Some(session.clone())
+        latest = start
+    }
+    newest
+}
+
+priv fn Machine.compositor_of(machine: Machine, session: Session, known: server.app.Notes) -> Option<u64> needs { std.sys.Fs } {
+    let lock = lock_of(session) ?? return .None
+    if known.get(lock) is .Some(memory) {
+        let pid = (memory.number_of("pid") ?? 0.0).to_u64()
+        if memory.number_of("start") == .Some(machine.start_of(pid).to_f64()) { return .Some(pid) }
+    }
+    for pid in machine.process_ids() {
+        if !COMPOSITORS.to_vec().contains(std.text.trim(machine.system_text("/proc/$pid/comm") ?? "")) { continue }
+        if machine.owner_of(pid) != .Some(machine.uid.to_u64()) || !machine.holds(pid, lock) { continue }
+        known.put(lock, server.values.object().with_number("pid", pid).with_number("start", machine.start_of(pid)))
+        return .Some(pid)
+    }
+    .None
+}
+
+priv fn Machine.holds(machine: Machine, pid: u64, path: str) -> bool needs { std.sys.Fs } {
+    machine.system_names("/proc/$pid/fd").any({ name => machine.link_at("/proc/$pid/fd/$name") == path })
+}
+
+fn Machine.link_at(machine: Machine, path: str) -> str needs { std.sys.Fs } {
+    let target: Option<str> = try std.sys.Fs.read_link(machine.at(path))
+    target ?? ""
+}
+
+priv fn lock_of(session: Session) -> Option<str> {
+    let wayland = session.value("WAYLAND_DISPLAY") ?? return .None
+    if wayland.starts_with("/") { return .Some("$wayland.lock") }
+    let runtime = session.value("XDG_RUNTIME_DIR") ?? return .None
+    .Some("$runtime/$wayland.lock")
+}
+
+priv fn kind_of(env: Vec<(str, str)>) -> Option<Kind> {
+    let is_wlroots = value_in(env, "SWAYSOCK") is .Some(_) || value_in(env, "HYPRLAND_INSTANCE_SIGNATURE") is .Some(_)
+    if value_in(env, "WAYLAND_DISPLAY") is .Some(_) { return .Some(if is_wlroots { Kind.Wlroots } else { Kind.Wayland }) }
+    if value_in(env, "DISPLAY") is .Some(_) { .Some(Kind.X11) } else { .None }
+}
+
+priv fn carried_from(env: Vec<(str, str)>, display: Option<str>) -> Vec<(str, str)> {
+    let kept: Vec<(str, str)> = []
+    for name in CARRIED {
+        let value = if name == "DISPLAY" { display.clone() } else { value_in(env, name) }
+        if value is .Some(known) { kept.push((name.clone(), known.clone())) }
+    }
+    kept
+}
+
+priv fn Machine.is_live(machine: Machine, display: str) -> bool needs { std.sys.Fs } {
+    let found = server.text.first_match(display, LOCAL_DISPLAY) ?? return false
+    server.files.exists(machine.at("/tmp/.X11-unix/X${found.said(1)}"))
+}
+
+priv fn without_screen(display: str) -> str {
+    let found = server.text.first_match(display, LOCAL_DISPLAY) ?? return display.clone()
+    ":${found.said(1)}"
+}
+
+priv fn Machine.start_of(machine: Machine, pid: u64) -> u64 needs { std.sys.Fs } {
+    let stat = machine.system_text("/proc/$pid/stat") ?? return 0
+    let named = std.text.rfind(stat, ")") ?? return 0
+    let fields = std.text.split_whitespace("${stat[named + 1..]}")
+    if fields.len() <= START_FIELD { return 0 }
+    (std.num.parse_i64(fields[START_FIELD]) ?? 0).to_u64()
+}
+
+priv fn Machine.owner_of(machine: Machine, pid: u64) -> Option<u64> needs { std.sys.Fs } {
+    for line in std.text.split(machine.system_text("/proc/$pid/status") ?? "", "\n") {
+        if !line.starts_with("Uid:") { continue }
+        let words = std.text.split_whitespace(line)
+        if words.len() < 2 { return .None }
+        return .Some((std.num.parse_i64(words[1]) ?? return .None).to_u64())
+    }
+    .None
+}
+
+fn Machine.environment_of(machine: Machine, pid: u64) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let env: Vec<(str, str)> = []
+    for entry in std.text.split(machine.system_text("/proc/$pid/environ") ?? "", "\0") {
+        let pair = std.text.split_once(entry, "=") ?? continue
+        if pair.before != "" { env.push(("${pair.before}", "${pair.after}")) }
+    }
+    env
+}
+
+fn value_in(env: Vec<(str, str)>, name: str) -> Option<str> {
+    for (known, value) in env { if known == name { return .Some(value.clone()) } }
+    .None
+}

@@ -1,0 +1,67 @@
+namespace server.codex
+
+pub const REFRESH_TOKEN: str = "account/chatgptAuthTokens/refresh"
+priv const ACCOUNT_CHANGED: str = "ChatGPT account changed; reconnect this chat"
+
+pub fn Session.uses_shared_sign_in(session: Session) -> bool {
+    match session.account {
+        .Some(account) => account.has_oauth,
+        .None => false,
+    }
+}
+
+pub fn Session.sign_in(session: Session, steps: server.harness.Steps) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    if !session.uses_shared_sign_in() { return }
+    steps.enter("ChatGPT sign-in token")
+    let token = session.fresh_token(.None)?
+    if token.account == "" { fail server.harness.Failure { message: "This ChatGPT account needs to be reconnected", auth_required: true } }
+    session.change { mut state => state.token = .Some(token.clone()) }
+    steps.enter("account/login/start")
+    session.log_in(token)?
+}
+
+pub fn Session.freshen_sign_in(session: Session) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    if !session.uses_shared_sign_in() { return }
+    let current = session.known_token()
+    let next = session.same_account_token(current, .None)?
+    if next.token == current.token { return }
+    session.log_in(next)?
+    session.change { mut state => state.token = .Some(next.clone()) }
+}
+
+pub fn Session.renew_token(session: Session, request: server.values.Value, params: server.values.Value) needs { server.harness.HarnessHost } {
+    let current = session.known_token()
+    let previous = text_in(params, "previousAccountId") ?? ""
+    if previous != "" && previous != current.account { return session.client.refuse(request, HANDLER_FAILED, ACCOUNT_CHANGED) }
+    match try session.same_account_token(current, .Some(current.token.clone())) {
+        .Ok(next) => {
+            session.change { mut state => state.token = .Some(next.clone()) }
+            session.client.answer(request, next.described())
+        },
+        .Err(failure) => session.client.refuse(request, HANDLER_FAILED, failure.message),
+    }
+}
+
+priv fn Session.known_token(session: Session) -> server.harness.AccessToken {
+    session.change({ mut state => state.token.clone() }) ?? server.harness.AccessToken { token: "", account: "", plan: "" }
+}
+
+priv fn Session.same_account_token(session: Session, current: server.harness.AccessToken, rejected: Option<str>) -> server.harness.AccessToken needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let next = session.fresh_token(rejected)?
+    if next.account == "" || next.account != current.account { fail server.harness.failed(ACCOUNT_CHANGED.clone()) }
+    next
+}
+
+priv fn Session.fresh_token(session: Session, rejected: Option<str>) -> server.harness.AccessToken needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let .Some(account) = session.account else { fail server.harness.failed("This account has no shared sign-in") }
+    session.host.callbacks.oauth_token(account, rejected)?
+}
+
+priv fn Session.log_in(session: Session, token: server.harness.AccessToken) fails { server.harness.Failure } {
+    let _ = session.request("account/login/start", token.described().with_text("type", "chatgptAuthTokens"))?
+}
+
+priv fn server.harness.AccessToken.described(token: server.harness.AccessToken) -> server.values.Value {
+    let described = server.values.object().with_text("accessToken", token.token).with_text("chatgptAccountId", token.account)
+    if token.plan == "" { described } else { described.with_text("chatgptPlanType", token.plan) }
+}

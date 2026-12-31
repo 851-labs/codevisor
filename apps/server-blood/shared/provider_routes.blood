@@ -1,0 +1,103 @@
+namespace server.shared
+
+priv const DEFAULT_PROFILE: str = "default"
+priv const CREDENTIALS_GROUP: str = "harness-credentials"
+priv const SAVED_PROFILES: str = "profiles:opencode"
+priv const NO_OPENCODE_PROFILE: str = "OpenCode profile not found"
+priv const NOT_SHARED: str = "This provider does not support shared OAuth"
+priv const METHOD_NEEDED: str = "Choose an OAuth method"
+priv const PROVIDER_NEEDED: str = "Choose a provider"
+priv const UNKNOWN_PROVIDER_ACTION: str = "Unknown provider account action"
+priv const UNKNOWN_GROK_ACTION: str = "Unknown Grok account action"
+priv const FLOW_NEEDED: str = "Choose a sign-in attempt"
+
+fn provider_action(app: server.app.App, wish: Wish) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let profile = chosen_profile_id(app, wish)?
+    match wish.action() {
+        "providers" => server.http.ok(shared_providers(app, wish.harness, profile)?),
+        "login" => server.http.created(begin_provider_login(app, wish, profile)?),
+        "logout" | "remove" => {
+            let provider = wish.said.filled("providerId") ?? fail server.http.bad_request(PROVIDER_NEEDED)
+            let _ = allowed(try remove_provider(app, wish.harness, profile, provider))?
+            server.http.ok(server.values.object())
+        },
+        _ => fail server.http.bad_request(UNKNOWN_PROVIDER_ACTION),
+    }
+}
+
+fn grok_action(app: server.app.App, wish: Wish) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if ["create", "rename", "answer", "providers"].to_vec().contains(wish.action()) { fail server.http.bad_request(UNKNOWN_GROK_ACTION) }
+    if wish.action() == "list" { return grok_list(app)? }
+
+    let id = wish.account(app)?.said("id")
+    match wish.action() {
+        "activate" => grok_list(app)?,
+        "probe" => server.http.ok(server.values.object().with("account", server.signins.check_account(app, id, true)?)),
+        "login" => server.http.created(server.values.object().with("flow", server.signins.begin_login(app, id, wish.said.owned("methodId"), wish.said.owned("apiKey"))?)),
+        "cancel" => wish.cancel(app, FLOW_NEEDED)?,
+        _ => server.http.ok(server.values.object().with("account", server.signins.log_out(app, id)?)),
+    }
+}
+
+priv fn grok_list(app: server.app.App) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } { server.http.ok(server.values.object().with("accounts", server.values.list(server.signins.grok_accounts(app)?))) }
+
+priv fn chosen_profile_id(app: server.app.App, wish: Wish) -> str needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if wish.harness == PI { return DEFAULT_PROFILE.clone() }
+    let wanted = wish.said.owned("accountId") ?? DEFAULT_PROFILE.clone()
+    if open_code_profile(app, wanted)? is .Some(id) { return id }
+    restore_profiles(app)?
+    open_code_profile(app, wanted)? ?? fail server.http.not_found(NO_OPENCODE_PROFILE)
+}
+
+priv fn open_code_profile(app: server.app.App, wanted: str) -> Option<str> needs { server.app.AppHost } fails { server.db.Failure } {
+    for row in app.with_store({ mut store => server.accounts.accounts(mut store.db, OPENCODE)? })? {
+        let is_wanted = if wanted == DEFAULT_PROFILE { row.is_text("profileKind", "default") } else { row.is_text("id", wanted) }
+        if is_wanted { return .Some(row.said("id")) }
+    }
+    .None
+}
+
+priv fn restore_profiles(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    for entry in server.syncing.entries_in(app, CREDENTIALS_GROUP)? {
+        if !entry.is_text("key", SAVED_PROFILES) || entry.is_on("deleted") { continue }
+        if entry.owned("value") is .Some(content) { restore_from(app, content)? }
+    }
+}
+
+priv fn restore_from(app: server.app.App, content: str) needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    try {
+        let _ = server.syncing.share_opencode_profiles(app, .Some(content.clone()))?
+    } catch {
+        server.thrown.Thrown { message, .. } => fail server.http.refused(500, message),
+        server.http.Refused { status, message, .. } => fail server.http.refused(status, message),
+        server.db.Failure { message, .. } => fail server.db.failed_with(message),
+    }
+}
+
+priv fn shared_providers(app: server.app.App, harness: str, profile: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let configured = allowed(try configured_providers(app, harness, profile))?
+    if harness == PI { return server.values.object().with("piProviders", server.values.list([with_shared_type(provider, configured) for provider in server.providers.pi_providers(app)?.items().to_vec()])) }
+    let listed = server.providers.open_code_providers(app, profile)?.items().to_vec()
+    server.values.object().with("openCodeProviders", server.values.list([with_shared_methods(with_shared_type(provider, configured)) for provider in listed]))
+}
+
+priv fn with_shared_type(provider: server.values.Value, configured: Vec<str>) -> server.values.Value {
+    let plain = provider.clone().without("credentialType")
+    if configured.contains(provider.said("id")) { plain.with_text("credentialType", "oauth") } else { plain }
+}
+
+priv fn with_shared_methods(provider: server.values.Value) -> server.values.Value {
+    if shares_sign_in(OPENCODE, provider.said("id")) { return provider.clone() }
+    provider.clone().with("methods", server.values.list([method.clone() for method in provider.items_of("methods").to_vec() if !method.is_text("type", "oauth")]))
+}
+
+priv fn begin_provider_login(app: server.app.App, wish: Wish, profile: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let provider = wish.said.filled("providerId") ?? fail server.http.bad_request(NOT_SHARED)
+    if !shares_sign_in(wish.harness, provider) { fail server.http.bad_request(NOT_SHARED) }
+    let method = wish.said.filled("methodId") ?? fail server.http.bad_request(METHOD_NEEDED)
+    if wish.harness == OPENCODE { return server.values.object().with("openCodeFlow", server.providers.begin_open_code_login(app, profile, provider, wish.said)?) }
+    if method != "oauth" { fail server.http.bad_request(METHOD_NEEDED) }
+    server.values.object().with("piFlow", server.providers.begin_pi_login(app, provider, method)?)
+}
+
+priv fn shares_sign_in(harness: str, provider: str) -> bool { is_shared_provider(harness, provider) || (harness == OPENCODE && provider == CLAUDE_AGENT) }

@@ -1,0 +1,43 @@
+namespace server.text
+
+pub struct Match { pub start: u64, pub end: u64, priv groups: Vec<Option<str>> }
+
+pub fn matches(text: str, pattern: str) -> bool { first_match(text, pattern) is .Some(_) }
+
+pub fn is_pattern(pattern: str) -> bool { compiled(pattern) is .Some(_) }
+
+pub fn escaped_pattern(text: str) -> str { replaced(text, r"[.*+?^${}()|\[\]\\]", { found => "\\${found.said(0)}" }) }
+
+pub fn first_match(text: str, pattern: str) -> Option<Match> {
+    let matcher = compiled(pattern)?
+    let found = matcher.captures(text)?
+    .Some(match_of(found, text))
+}
+
+pub fn all_matches(text: str, pattern: str) -> Vec<Match> {
+    let .Some(matcher) = compiled(pattern) else { return [] }
+    [match_of(found, text) for found in matcher.captures_all(text)]
+}
+
+pub fn replaced(text: str, pattern: str, replacement: (Match) -> str) -> str {
+    let result = ""
+    let at: u64 = 0
+    for found in all_matches(text, pattern) {
+        result.push(text[at..found.start])
+        result.push(replacement(found))
+        at = found.end
+    }
+    result.push(text[at..])
+    result
+}
+
+pub fn Match.group(found: Match, index: u64) -> Option<str> { if index < found.groups.len() { found.groups[index].clone() } else { .None } }
+
+pub fn Match.said(found: Match, index: u64) -> str { found.group(index) ?? "" }
+
+priv fn compiled(pattern: str) -> Option<regex.Matcher> { try regex.Matcher.compile(pattern, regex.CompileOptions { budget: .Runtime }) }
+
+priv fn match_of(found: regex.Captures, text: str) -> Match {
+    let whole = found.get(0) ?? regex.Span { lo: 0, hi: 0 }
+    Match { start: whole.lo, end: whole.hi, groups: [found.text(text, index) for index in 0..found.len()] }
+}

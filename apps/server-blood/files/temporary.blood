@@ -1,0 +1,18 @@
+namespace server.files
+
+priv const PRIVATE_FOLDER_MODE: u32 = 0x1c0
+
+pub fn make_temporary_folder(prefix: str) -> str needs { std.sys.Fs, std.sys.ProcSys, std.sys.Random } fails { server.thrown.Thrown } {
+    let path = join(temporary_folder(), "$prefix${unique_name()}")
+    try { std.sys.Fs.create_dir_mode(path, PRIVATE_FOLDER_MODE)? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "mkdtemp", path)
+    }
+    path
+}
+
+pub fn temporary_folder() -> str needs { std.sys.ProcSys } {
+    let environment = server.environment.Environment.inherited()
+    without_end_slash(environment.filled("TMPDIR") ?? environment.filled("TMP") ?? environment.filled("TEMP") ?? "/tmp")
+}
+
+priv fn without_end_slash(path: str) -> str { if path.len > 1 && path.ends_with("/") { path[..path.len - 1].clone() } else { path.clone() } }

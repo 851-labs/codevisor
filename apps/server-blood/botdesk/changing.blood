@@ -1,0 +1,94 @@
+namespace server.botdesk
+
+priv const LONGEST_ABOUT: u64 = 300
+
+fn change_bot(app: server.app.App, id: str, payload: server.values.Value) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let current = known_bot(app, id)?
+    let name: Option<str> = if payload.owned("name") is .Some(given) { .Some(std.text.trim(given).clone()) } else { .None }
+    if name == .Some("") { fail server.http.refused(422, "A bot needs a name") }
+    pick_for_bot(app, current, payload.record("configSelections"))?
+
+    let about: Option<str> = if payload.owned("about") is .Some(text) { .Some(about_in(text)?) } else { .None }
+    let change = server.values.object()
+        .with_some_text("name", name)
+        .with_copy("symbolName", payload)
+        .with_copy("mascot", payload)
+        .with_copy("isArchived", payload)
+        .with_some_text("about", about)
+    let bot = app.with_store({ mut store => server.bots.update_bot(mut store.db, current.said("id"), change)? })?
+    if bot.is_on("isArchived") && !current.is_on("isArchived") {
+        retire_bot(app, bot)?
+        server.archives.archive_agents_of(app, [bot.said("sessionId")])?
+    }
+    if name is .Some(new) { if new != current.said("name") { rename_home(app, bot, new)? } }
+    let _ = sync_instructions(app, bot)
+    tell_changed(app, bot)?
+    server.http.ok(bot)
+}
+
+fn describe_bot(app: server.app.App, chat: str, payload: server.values.Value) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(current) = server.sessions.bot_of_chat(app, chat)? else { fail server.http.refused(403, "Only a bot's own chat can say what it does") }
+    let about = about_in(payload.said("about"))?
+    let bot = app.with_store({ mut store => server.bots.update_bot(mut store.db, current.said("id"), server.values.object().with_text("about", about))? })?
+    tell_changed(app, bot)?
+    server.http.ok(bot)
+}
+
+fn delete_bot(app: server.app.App, id: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if app.with_store({ mut store => server.bots.bot(mut store.db, id)? })? is .Some(bot) { remove_bot(app, bot)? }
+    server.http.no_content()
+}
+
+pub fn remove_bot(app: server.app.App, bot: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let id = bot.said("id")
+    let project = bot.said("projectId")
+    retire_bot(app, bot)?
+    for checkout in bot.items_of("projects") { let _ = try { remove_checkout(app, bot, checkout)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    } }
+    server.projects.erase_project_chats(app, project)?
+    app.with_store({ mut store => store.atomic({ mut store =>
+        server.bots.delete_bot(mut store.db, id)?
+        server.workspaces.delete_project(mut store.db, project)?
+        let _ = store.say("project.deleted", project, server.values.object().with_text("id", project))?
+        let _ = store.say("bot.updated", id, server.values.object().with_text("id", id))?
+    })? })?
+    let options = server.values.object().with_text("trashRoot", app.settings.trash_root()).with_text("id", "bot-$id")
+    let _ = app.runner.checkouts("trashDirectory", [server.values.text(bot.said("rootPath")), options])?
+}
+
+fn known_bot(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } { app.with_store({ mut store => server.bots.bot(mut store.db, id)? })? ?? fail server.http.not_found("Bot not found: $id") }
+
+priv fn retire_bot(app: server.app.App, bot: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(workspace) = server.sessions.workspace_of(app, bot.said("workspaceId"))? else { return }
+    server.archives.retire_runtime(app, server.archives.capture_runtime(app, workspace)?)?
+}
+
+priv fn pick_for_bot(app: server.app.App, bot: server.values.Value, selections: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let chat = bot.said("sessionId")
+    let picks = [server.values.object().with_text("configId", name).with_text("value", selections.said(name)) for name in selections.names()]
+    for pick in picks { server.sessions.refuse_plan_pick(app, chat, pick)? }
+    for pick in picks { let _ = server.sessions.pick_config(app, chat, pick)? }
+}
+
+priv fn rename_home(app: server.app.App, bot: server.values.Value, name: str) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let _ = server.sessions.apply_update(app, bot.said("sessionId"), server.values.object().with_text("title", name).with_text("titleIntent", "rename"))?
+    let change = server.values.object().with_text("name", name)
+    app.with_store({ mut store => store.atomic({ mut store =>
+        let project = server.workspaces.update_project(mut store.db, bot.said("projectId"), change)?
+        let _ = store.say("project.updated", project.said("id"), project)?
+        let workspace = server.workspaces.update_workspace(mut store.db, bot.said("workspaceId"), change)?
+        let _ = store.say("workspace.updated", workspace.said("id"), workspace)?
+    })? })?
+}
+
+priv fn about_in(text: str) -> str fails { server.http.Refused } {
+    let about = server.text.replaced(std.text.trim(text), r"\s+", { _ => " " })
+    if server.text.unit_length(about) > LONGEST_ABOUT { fail server.http.refused(422, "Say what the bot does in $LONGEST_ABOUT characters or fewer") }
+    about
+}

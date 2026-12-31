@@ -1,0 +1,93 @@
+namespace server.providers
+
+linear struct OpenLogin {
+    app: server.app.App,
+    id: str,
+    place: OpenPlace,
+    provider: str,
+    asked: server.values.Value,
+    is_known: bool,
+    flow: server.values.Value,
+    words: std.sync.Channel<Word>,
+    started: std.sync.Sink<Start>,
+}
+
+priv enum Start { Shown { flow: server.values.Value }, Refused { message: str } }
+
+priv const CUT_SHORT: str = "The sign-in ended before it started"
+
+fn start_open_login(app: server.app.App, place: OpenPlace, provider: str, asked: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let id = server.harness.new_id()
+    let own = if is_captured(app, provider, asked) { place.apart(app)? } else { place.clone() }
+    let words = std.sync.Channel.unbounded<Word>()
+    let started = std.sync.Channel.unbounded<Start>()
+    defer std.sync.Channel.release(move started)
+    let login = OpenLogin {
+        app: app.share(),
+        flow: server.values.object().with_text("id", id).with_text("accountId", place.account).with_text("providerId", provider).with_text("state", "running"),
+        id,
+        place: own,
+        provider: provider.clone(),
+        asked: asked.clone(),
+        is_known: false,
+        words: move words,
+        started: started.sink(),
+    }
+    app.crew.keep(std.sys.Thread.spawn<OpenLogin, ()>(move login, std.sys.Thread.Options {}, |move login| {
+        login.run()
+        OpenLogin.end(move login)
+    }), { move refused => OpenLogin.end(move refused) })
+    let start: Start = started.recv() ?? Start.Refused { message: CUT_SHORT.clone() }
+    match start {
+        .Shown { flow } => flow.clone(),
+        .Refused { message } => fail server.http.refused(500, message),
+    }
+}
+
+fn OpenLogin.begin_flow(mut login: OpenLogin) {
+    login.is_known = true
+    login.app.provider_flows.open(login.id, login.flow, login.words.sink())
+}
+
+fn OpenLogin.say_started(login: OpenLogin) { let _ = login.started.send(.Shown { flow: login.flow.clone() }) }
+
+fn OpenLogin.show(mut login: OpenLogin, state: str, more: server.values.Value) {
+    login.flow = login.flow.clone().with_text("state", state).with_all(more)
+    login.app.provider_flows.show(login.id, login.flow)
+}
+
+fn OpenLogin.key(login: OpenLogin) -> str { std.text.trim(login.asked.said("apiKey")).clone() }
+
+fn OpenLogin.has_key(login: OpenLogin) -> bool { login.asked.has("apiKey") }
+
+fn OpenLogin.inputs(login: OpenLogin) -> server.values.Value { login.asked.record("inputs") }
+
+fn OpenLogin.end(move login: OpenLogin) needs { server.app.AppHost } {
+    let OpenLogin { app, id, place, provider, asked, is_known, flow, words, started } = move login
+    std.sync.Sink.release(move started)
+    std.sync.Channel.release(move words)
+    if place.root is .Some(root) { server.files.remove_tree_quietly(root) }
+    server.app.App.release(move app)
+}
+
+priv fn OpenLogin.run(mut login: OpenLogin) needs { server.app.AppHost } {
+    let outcome = if login.place.is_current { try login.sign_in() } else { login.sign_in_in_turn() }
+    if outcome is .Err(problem) { login.say_problem(problem.message) }
+}
+
+priv fn OpenLogin.sign_in_in_turn(mut login: OpenLogin) -> Result<(), server.opencode.Problem> needs { server.app.AppHost } {
+    let app = login.app.share()
+    defer server.app.App.release(move app)
+    let lane = old_lane(login.place.account)
+    app.in_lane(lane, { => try login.old_sign_in() })
+}
+
+priv fn OpenLogin.say_problem(mut login: OpenLogin, message: str) {
+    if !login.is_known {
+        let _ = login.started.send(.Refused { message: message.clone() })
+        return
+    }
+    login.flow = login.flow.clone().without("authorization")
+    login.show("error", server.values.object().with_text("error", message))
+    login.say_started()
+}

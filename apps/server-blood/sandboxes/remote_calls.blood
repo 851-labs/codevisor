@@ -1,0 +1,42 @@
+namespace server.sandboxes
+
+priv const ATTEMPTS: u64 = 7
+priv const PAUSE_MS: u64 = 5000
+priv const LOOK_MS: u64 = 250
+
+fn call_tool(app: server.app.App, machine: str, tool: str, args: server.values.Value, chat: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.fleet.CallTrouble } {
+    let origin = server.fleet.own_origin(app).with_some_text("sessionId", chat.clone())
+    tool_value(server.fleet.call_machine(app, machine, tool, args, origin, { => app.is_closing() })?)
+}
+
+fn ask_sandbox(app: server.app.App, machine: str, tool: str, args: server.values.Value, is_repeatable: bool) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    for attempt in 1..ATTEMPTS + 1 {
+        match try call_tool(app, machine, tool, args, .None) {
+            .Ok(value) => return value.clone(),
+            .Err(trouble) => {
+                if attempt == ATTEMPTS || app.is_closing() || !can_ask_again(trouble, is_repeatable) { fail server.fleet.refusal_of(trouble) }
+                server.cloud.log("Asking the sandbox for $tool again: ${trouble.message}")
+                pause(app, PAUSE_MS)
+            },
+        }
+    }
+    fail server.http.refused(500, "The sandbox didn't answer")
+}
+
+fn pause(app: server.app.App, ms: u64) needs { std.sys.Clock } {
+    let until = std.sys.Clock.now() + ms * 1000000
+    while std.sys.Clock.now() < until && !app.is_closing() { std.sys.Clock.sleep(std.time.millis(std.num.min(LOOK_MS, ms).to_i64())) }
+}
+
+fn tool_value(result: server.values.Value) -> server.values.Value {
+    let content = result.items_of("content").to_vec()
+    if content.is_empty() || !content[0].has("text") { return result.clone() }
+    let text = content[0].said("text")
+    server.values.parse_json_text(text) ?? server.values.text(text)
+}
+
+priv fn can_ask_again(trouble: server.fleet.CallTrouble, is_repeatable: bool) -> bool {
+    if trouble.code != .Some("machine_unavailable") { return false }
+    let phase = (trouble.details ?? server.values.missing()).said("phase")
+    phase == "before-send" || phase == "in-flight" && is_repeatable
+}

@@ -1,0 +1,105 @@
+namespace server.computer
+
+priv const REPLY_MARGIN_NS: u64 = 1000000000
+priv const NS_PER_MS: u64 = 1000000
+priv const NEEDS_PERMISSION: str = "accessibilityRequired"
+priv const DECLINED: str = "The user didn't allow Computer Use on this Mac."
+priv const NEEDS_REASON: str = "Foreground delivery requires foreground_reason explaining why background cannot complete this action."
+priv const NO_PARTS: str = "find and element_index reads are available on macOS and Windows."
+priv const NO_RECORDING: str = "Screen recording is available on macOS and Windows."
+priv const RECORDING_TOOLS: [str; 4] = ["list_recording_targets", "start_recording", "stop_recording", "recording_status"]
+priv const SETUP: str = "setup"
+
+pub fn answer(run: server.gateway.Run, tool: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    match try act(run, tool, args) {
+        .Ok(result) => result,
+        .Err(refused) => failed(refused.message),
+    }
+}
+
+pub fn finish_turn(app: server.app.App, chat: str) needs { server.app.AppHost } {
+    if has_own_lines() { say_farewell(app, chat, notice("finishTurn", chat), false) }
+}
+
+pub fn close_chat(app: server.app.App, chat: str) needs { server.app.AppHost } {
+    server.repls.reset(app, .Computer, chat)
+    say_farewell(app, chat, notice("closeSession", chat), true)
+    forget_recordings(app, chat)
+}
+
+pub fn close_all(app: server.app.App) needs { server.app.AppHost } { for chat in app.computer.chats() { close_line(app, chat) } }
+
+pub fn check(app: server.app.App) needs { server.app.AppHost } fails { server.companion.Refusal } {
+    let line = line_for(app, SETUP)?
+    let answered = try line.tidy(notice("tool", SETUP).with_text("tool", "list_apps").with("arguments", server.values.object()))
+    server.companion.Line.release(move line)
+    if has_own_lines() { close_line(app, SETUP) }
+    if answered is .Err(refused) { fail refused.clone() }
+}
+
+priv fn act(run: server.gateway.Run, tool: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.companion.Refusal } {
+    if run.app.toolbox.tool_of("computer", tool) is .None { return failed("Unknown Computer Use tool: $tool") }
+    match tool {
+        "js" => run_script(run, args)?,
+        "reset" => {
+            server.repls.reset(run.app, .Computer, run.door.chat)
+            told(server.values.object().with_flag("reset", true).to_json())
+        }
+        "wait_for" => wait_for(run, args)?,
+        _ => {
+            check_action(tool, args)?
+            perform(run, tool, args)?
+        }
+    }
+}
+
+priv fn check_action(tool: str, args: server.values.Value) fails { server.companion.Refusal } {
+    let delivery = args.owned("delivery_mode") ?? args.said("deliveryMode")
+    if delivery == "foreground" && std.text.trim(args.said("foreground_reason")) == "" { fail refusal(NEEDS_REASON) }
+    if has_own_lines() { return }
+    if tool == "find" || (tool == "get_app_state" && args.has("element_index")) { fail refusal(NO_PARTS) }
+    if RECORDING_TOOLS.to_vec().contains(tool) { fail refusal(NO_RECORDING) }
+}
+
+fn perform(run: server.gateway.Run, tool: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.companion.Refusal } {
+    let said = try ask_helper(run, tool, args)
+    if said is .Ok(reply) { return finished(run, tool, reply)? }
+    let .Err(refused) = said else { return failed("") }
+    if refused.code != NEEDS_PERMISSION || !can_ask(run) { fail refused.clone() }
+    if !is_allowed_in_chat(run)? { fail refusal(DECLINED) }
+    finished(run, tool, ask_helper(run, tool, args)?)?
+}
+
+fn ask_helper(run: server.gateway.Run, tool: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.companion.Refusal } {
+    let message = notice("tool", run.door.chat).with_text("agentLabel", label_of(run)).with_text("tool", tool).with("arguments", args.clone())
+    if left_ns(run) is .Some(left) { message.put("budgetMs", server.values.number(left.saturating_sub(REPLY_MARGIN_NS) / NS_PER_MS)) }
+    let line = line_for(run.app, run.door.chat)?
+    let said = try line.request(message, { => run.is_stopped() })
+    server.companion.Line.release(move line)
+    match said {
+        .Ok(reply) => reply.clone(),
+        .Err(refused) => fail refused.clone(),
+    }
+}
+
+fn left_ns(run: server.gateway.Run) -> Option<u64> needs { std.sys.Clock } {
+    let deadline = run.app.jobs.deadline_ns(run.job)?
+    .Some(deadline.saturating_sub(std.sys.Clock.now()))
+}
+
+priv fn finished(run: server.gateway.Run, tool: str, reply: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.companion.Refusal } {
+    let result = checked_result(reply)?
+    if app_in(result) is .Some(app) { run.show_app(app) }
+    if tool == "stop_recording" || tool == "recording_status" { with_attachments(run, result) } else { result }
+}
+
+priv fn can_ask(run: server.gateway.Run) -> bool { run.remote is .None && !server.gateway.is_external(run.door.chat) }
+
+priv fn label_of(run: server.gateway.Run) -> str needs { server.app.AppHost } {
+    if run.remote is .Some(origin) { return "${origin.owned("sessionTitle") ?? "Agent"} (from ${origin.said("machineName")})" }
+    if run.door.client is .Some(name) { return name.clone() }
+    let chat: Option<server.values.Value> = try server.sessions.summary_of(run.app, run.door.chat)
+    if chat is .Some(known) { known.said("title") } else { "" }
+}
+
+priv fn notice(kind: str, chat: str) -> server.values.Value { server.values.object().with_text("type", kind).with_text("sessionId", chat) }

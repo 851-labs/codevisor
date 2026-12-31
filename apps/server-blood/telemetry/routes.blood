@@ -1,0 +1,19 @@
+namespace server.telemetry
+
+priv const MOST_PARTS: u64 = 5
+priv const PLAIN_PART: str = r"^[a-z][a-z\d-]*$"
+priv const ID_PART: str = r"(?i)^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$"
+
+pub fn report_route(app: server.app.App, request: server.http.Request, kind: str, refused: server.http.Refused, database_code: str = "") needs { server.app.AppHost } {
+    if refused.status != 500 { return }
+    let tags = server.values.object().with_text("route", route_tag(request.method, request.path))
+    if database_code != "" { tags.put("sqlite_code", server.values.text(database_code)) }
+    report(app, Fault { component: "http", kind: kind.clone(), message: refused.message.clone(), group: if database_code == "" { "" } else { "database:$database_code" }, tags })
+}
+
+fn route_tag(method: str, path: str) -> str {
+    let parts = [part_tag(part) for part in std.text.split(path, "/") if part != ""]
+    "$method /${std.text.join(parts[..std.num.min(parts.len(), MOST_PARTS)].to_vec(), "/")}"
+}
+
+priv fn part_tag(part: str) -> str { if server.text.matches(part, PLAIN_PART) && !server.text.matches(part, ID_PART) { part.clone() } else { ":id" } }

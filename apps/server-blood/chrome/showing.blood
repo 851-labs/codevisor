@@ -1,0 +1,50 @@
+namespace server.chrome
+
+priv const CHROME: str = "com.google.Chrome"
+priv const EXTENSIONS_PAGE: str = "chrome://extensions/"
+priv const LINUX_NAMES: [str; 4] = ["google-chrome-stable", "google-chrome", "chromium-browser", "chromium"]
+priv const LINUX_OPENER: str = "xdg-open"
+
+pub fn show_installer(app: server.app.App) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    show_extensions_page(app)?
+    show_folder(app)?
+}
+
+pub fn show_folder(app: server.app.App) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    require_extension(app)?
+    let folder = extension_folder(app)
+    if std.os.target() == .MacOs { return launch("open", ["-a", "Finder", folder])? }
+    if std.os.target() == .Linux { return launch(LINUX_OPENER, [folder])? }
+    fail unavailable()
+}
+
+pub fn show_extensions_page(app: server.app.App) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    require_extension(app)?
+    show_in_chrome(EXTENSIONS_PAGE)?
+}
+
+pub fn show_web_store() needs { server.app.AppHost } fails { server.thrown.Thrown } { show_in_chrome(WEB_STORE)? }
+
+pub fn show_setup(app: server.app.App) needs { server.app.AppHost } fails { server.thrown.Thrown } { if is_from_worktree() { show_extensions_page(app)? } else { show_web_store()? } }
+
+priv fn show_in_chrome(address: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if std.os.target() == .Linux {
+        let env = server.environment.Environment.inherited()
+        let program = LINUX_OPENER.clone()
+        for name in LINUX_NAMES { if program == LINUX_OPENER && server.harness.locate(name, env) is .Some(path) { program = path } }
+        return launch(program, [address.clone()])?
+    }
+    if std.os.target() != .MacOs { fail unavailable() }
+    if !has_chrome() { fail server.thrown.Thrown.plain("Google Chrome is not installed") }
+    launch("open", ["-b", CHROME.clone(), address.clone()])?
+}
+
+priv fn require_extension(app: server.app.App) needs { std.sys.Fs } fails { server.thrown.Thrown } { if !is_prepared(app) { fail server.thrown.Thrown.plain("The Codevisor Chrome extension is missing") } }
+
+priv fn launch(program: str, args: Vec<str>) needs { std.sys.Process } fails { server.thrown.Thrown } {
+    let command = std.sys.command(program)
+    command.args = args.clone()
+    let _ = server.processes.leave_running(command, .Null) catch { thrown => fail server.thrown.Thrown.plain("Could not open $program: ${thrown.message}") }
+}
+
+priv fn unavailable() -> server.thrown.Thrown { server.thrown.Thrown.plain("Chrome extension setup is unavailable on this system") }

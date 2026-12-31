@@ -1,0 +1,130 @@
+namespace server.managed
+
+pub linear struct Navigation { priv state: std.sync.Shared<std.sync.Mutex<Shown>> }
+
+pub struct Look { pub snapshot: Option<server.values.Value>, pub rounds: u64, pub failures: u64 }
+
+priv struct Shown { look: Look, text: str, read_ns: u64, is_dirty: bool, is_kept: bool, listeners: u64 }
+
+priv linear struct Navigator { app: server.app.App }
+
+pub const NAVIGATED: str = "managed.navigation"
+priv const NAVIGATION_LANE: str = "managed navigation"
+priv const USUAL_MS: u64 = 20000
+priv const EMPTY_MS: u64 = 2000
+priv const CHANGED_MS: u64 = 750
+priv const NS_PER_MS: u64 = 1000000
+priv const WATCH_MS: i64 = 25
+
+pub fn Navigation.new() -> Navigation { Navigation { state: std.sync.Shared.new_mutex(Shown { look: Look { snapshot: .None, rounds: 0, failures: 0 }, text: "", read_ns: 0, is_dirty: false, is_kept: false, listeners: 0 }) } }
+
+pub fn Navigation.share(navigation: Navigation) -> Navigation { Navigation { state: navigation.state.share() } }
+
+pub fn Navigation.release(move navigation: Navigation) {
+    let Navigation { state } = move navigation
+    std.sync.Shared.release_mutex(move state)
+}
+
+pub fn Navigation.look(navigation: Navigation) -> Look { navigation.state.with_mutex({ mut shown => shown.look.clone() }) }
+
+pub fn Navigation.mark_changed(navigation: Navigation) { navigation.state.with_mutex({ mut shown => shown.is_dirty = true }) }
+
+pub fn read_navigation(app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    let joined = std.sys.Clock.now()
+    app.in_lane(NAVIGATION_LANE, { =>
+        if app.managed.navigation.read_since(joined) is .Some(known) { return known }
+        let started = app.managed.navigation.start_read()
+        let source = snapshot_for(app, navigation_sessions(app)?)
+        let viewed = match try app.with_store({ mut store => managed_view(mut store.db, source)? }) {
+            .Ok(snapshot) => snapshot.clone(),
+            .Err(failure) => fail trouble(0, failure.message),
+        }
+        let is_new = app.managed.navigation.keep(viewed, started, server.text.now_ms())
+        if is_new { tell_listeners(app) }
+        app.managed.navigation.look().snapshot ?? viewed
+    })?
+}
+
+pub fn listen_to_navigation(app: server.app.App) needs { server.app.AppHost } {
+    if !app.managed.navigation.add_listener() { return }
+    let navigator = Navigator { app: app.share() }
+    app.crew.keep(std.sys.Thread.spawn<Navigator, ()>(move navigator, std.sys.Thread.Options {}, |move navigator| {
+        navigator.run()
+        Navigator.end(move navigator)
+    }), { move refused => Navigator.end(move refused) })
+}
+
+pub fn Navigation.stop_listening(navigation: Navigation) { navigation.state.with_mutex({ mut shown => shown.listeners = shown.listeners.saturating_sub(1) }) }
+
+priv fn Navigation.add_listener(navigation: Navigation) -> bool {
+    navigation.state.with_mutex({ mut shown =>
+        shown.listeners += 1
+        let needs_navigator = !shown.is_kept
+        shown.is_kept = true
+        needs_navigator
+    })
+}
+
+priv fn Navigation.read_since(navigation: Navigation, joined: u64) -> Option<server.values.Value> {
+    navigation.state.with_mutex({ mut shown => if !shown.is_dirty && shown.read_ns >= joined { shown.look.snapshot.clone() } else { Option<server.values.Value>.None } })
+}
+
+priv fn Navigation.start_read(navigation: Navigation) -> u64 needs { std.sys.Clock } {
+    navigation.state.with_mutex({ mut shown => shown.is_dirty = false })
+    std.sys.Clock.now()
+}
+
+priv fn Navigation.keep(navigation: Navigation, snapshot: server.values.Value, started: u64, now_ms: f64) -> bool {
+    let text = snapshot.to_json()
+    navigation.state.with_mutex({ mut shown =>
+        shown.read_ns = started
+        if shown.look.snapshot is .Some(_) && shown.text == text { return false }
+        let earlier = (shown.look.snapshot.clone() ?? server.values.object()).number_of("eventCursor") ?? 0.0
+        shown.text = text.clone()
+        shown.look.snapshot = .Some(snapshot.clone().with_real("eventCursor", std.f64.max(now_ms.floor(), earlier + 1.0)))
+        true
+    })
+}
+
+priv fn Navigator.end(move navigator: Navigator) needs { server.app.AppHost } {
+    let Navigator { app } = move navigator
+    server.app.App.release(move app)
+}
+
+priv fn Navigator.run(navigator: Navigator) needs { server.app.AppHost } {
+    let app = navigator.app
+    let since = std.sys.Clock.now()
+    while !app.is_closing() && app.managed.navigation.goes_on() {
+        if std.sys.Clock.now() < since + app.managed.navigation.pause_ms() * NS_PER_MS {
+            std.sys.Clock.sleep(std.time.millis(WATCH_MS))
+            continue
+        }
+        let read = try read_navigation(app)
+        if read is .Err(problem) { log("The sandbox's navigation couldn't be read: ${problem.message}") }
+        app.managed.navigation.count_round(read is .Ok(_))
+        tell_listeners(app)
+        since = std.sys.Clock.now()
+    }
+}
+
+priv fn Navigation.goes_on(navigation: Navigation) -> bool {
+    navigation.state.with_mutex({ mut shown =>
+        if shown.listeners > 0 { return true }
+        shown.is_kept = false
+        false
+    })
+}
+
+priv fn Navigation.pause_ms(navigation: Navigation) -> u64 {
+    navigation.state.with_mutex({ mut shown =>
+        if shown.is_dirty { return CHANGED_MS }
+        let snapshot = shown.look.snapshot.clone() ?? server.values.object()
+        if snapshot.items_of("sessions").len == 0 { EMPTY_MS } else { USUAL_MS }
+    })
+}
+
+priv fn Navigation.count_round(navigation: Navigation, is_good: bool) {
+    navigation.state.with_mutex({ mut shown => if is_good { shown.look.rounds += 1 } else { shown.look.failures += 1 } })
+}
+
+priv fn tell_listeners(app: server.app.App) { app.feed.publish(server.values.object().with_text("kind", NAVIGATED).with_text("subjectId", NAVIGATED)) }

@@ -1,0 +1,32 @@
+namespace server.link
+
+priv const WINDOW_BYTES: u64 = 1048576
+
+pub fn Link.each_chunk(link: Link, request: Request, mut into: server.attachments.Intake) needs { std.sys.Fs } fails { Failure, server.thrown.Thrown } {
+    let call = link.begin(request, 0)
+    let outcome: Result<(), Failure> = try call.pour(mut into)
+    Call.close(move call)
+    if outcome is .Err(failure) { fail failure }
+}
+
+priv fn Call.pour(call: Call, mut into: server.attachments.Intake) needs { std.sys.Fs } fails { Failure } {
+    let .Some(stream) = stream_in(call.answer()?) else { fail failed("readBytes", "The runner sent no file") }
+    call.grant(stream, WINDOW_BYTES)
+    loop {
+        match call.next() {
+            .Chunk { bytes, .. } => {
+                if (try into.take(bytes.view_of())) is .Err(thrown) {
+                    call.stop_reading(stream)
+                    fail Failure { operation: "readBytes", message: thrown.message.clone(), thrown: .Some(thrown) }
+                }
+                call.grant(stream, bytes.len())
+            },
+            .Ended { error, .. } => {
+                let .Some(thrown) = error else { return }
+                fail Failure { operation: "readBytes", message: thrown.message.clone(), thrown: .Some(thrown) }
+            },
+            .Failed { failure } => fail failure,
+            _ => {},
+        }
+    }
+}

@@ -1,0 +1,226 @@
+namespace server.db
+
+pub bundle Host = { server.sqlite.Engine, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio }
+
+@derive(Show, Eq) pub struct Failure { pub message: str, pub code: str = "", pub missing: str = "" }
+
+pub linear struct Database {
+    priv connection: server.sqlite.Connection,
+    priv depth: u64,
+    pub server_id: str,
+    pub places: Places,
+}
+
+priv const CONFIGURE: str = """
+    pragma auto_vacuum = INCREMENTAL;
+    pragma foreign_keys = ON;
+    pragma journal_mode = WAL;
+    pragma temp_store = MEMORY;
+    """
+
+pub fn failed_with(message: str) -> Failure { Failure { message: message.clone() } }
+
+pub fn passed<T>(move outcome: Result<T, Failure>) -> T fails { Failure } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(failure) => fail failure,
+    }
+}
+
+pub fn missing(resource: str, id: str) -> Failure { Failure { message: "$resource not found: $id", missing: resource.clone() } }
+
+pub fn Database.open(path: str, server_id: str, places: Places) -> Database needs { server.sqlite.Engine } fails { Failure } {
+    opened_with(path, server.sqlite.OpenOptions {}, server_id, places)?
+}
+
+pub fn Database.open_to_read(path: str) -> Database needs { server.sqlite.Engine } fails { Failure } {
+    opened_with(path, server.sqlite.OpenOptions { read_only: true }, "", Places { root: "" })?
+}
+
+priv fn opened_with(path: str, options: server.sqlite.OpenOptions, server_id: str, places: Places) -> Database needs { server.sqlite.Engine } fails { Failure } {
+    match try server.sqlite.open_connection(path, options) {
+        .Ok(connection) => Database { connection, depth: 0, server_id: server_id.clone(), places: places.clone() },
+        .Err(_) => fail Failure { message: "unable to open database file", code: "SQLITE_CANTOPEN" },
+    }
+}
+
+pub fn Database.configure(mut db: Database) needs { server.sqlite.Engine } fails { Failure } { db.script(CONFIGURE)? }
+
+pub fn Database.close(move db: Database) needs { server.sqlite.Engine } {
+    let Database { connection, depth, server_id, places } = move db
+    server.sqlite.close_connection(move connection)
+}
+
+pub fn Database.rows(mut db: Database, text: str, params: [sql.Val]) -> Vec<server.values.Value> needs { server.sqlite.Engine } fails { Failure } {
+    let found = db.query(text, params)?
+    [server.sqlite.row_value(found.columns, record) for record in found.items]
+}
+
+pub fn Database.row(mut db: Database, text: str, params: [sql.Val]) -> Option<server.values.Value> needs { server.sqlite.Engine } fails { Failure } {
+    let found = db.query(text, params)?
+    if found.items.len() == 0 { return .None }
+    .Some(server.sqlite.row_value(found.columns, found.items[0]))
+}
+
+pub fn Database.all<T: sql.Row>(mut db: Database, text: str, params: [sql.Val]) -> Vec<T> needs { server.sqlite.Engine } fails { Failure } {
+    decoded_rows<T>(db.query(text, params)?)?
+}
+
+pub fn Database.first<T: sql.Row + std.Clone>(mut db: Database, text: str, params: [sql.Val]) -> Option<T> needs { server.sqlite.Engine } fails { Failure } {
+    let found = db.all<T>(text, params)?
+    if found.len() == 0 { return .None }
+    .Some(found[0].clone())
+}
+
+pub fn Database.texts(mut db: Database, text: str, params: [sql.Val]) -> Vec<str> needs { server.sqlite.Engine } fails { Failure } {
+    let found: Vec<str> = []
+    for record in db.query(text, params)?.items {
+        if record.vals[0].as_str() is .Some(known) { found.push(known.to_owned()) }
+    }
+    found
+}
+
+pub fn Database.text(mut db: Database, text: str, params: [sql.Val]) -> Option<str> needs { server.sqlite.Engine } fails { Failure } {
+    match db.cell(text, params)? {
+        .Text(known) => .Some(known.clone()),
+        _ => .None,
+    }
+}
+
+pub fn Database.whole(mut db: Database, text: str, params: [sql.Val]) -> Option<i64> needs { server.sqlite.Engine } fails { Failure } {
+    match db.cell(text, params)? {
+        .Int(known) => .Some(known),
+        _ => .None,
+    }
+}
+
+pub fn Database.wholes(mut db: Database, text: str, params: [sql.Val]) -> Vec<i64> needs { server.sqlite.Engine } fails { Failure } {
+    let found: Vec<i64> = []
+    for record in db.query(text, params)?.items {
+        if record.vals[0].as_i64() is .Some(known) { found.push(known) }
+    }
+    found
+}
+
+pub fn Database.bytes(mut db: Database, text: str, params: [sql.Val]) -> Option<Vec<u8>> needs { server.sqlite.Engine } fails { Failure } {
+    match db.cell(text, params)? {
+        .Bytes(known) => .Some(known.clone()),
+        _ => .None,
+    }
+}
+
+pub fn Database.has(mut db: Database, text: str, params: [sql.Val]) -> bool needs { server.sqlite.Engine } fails { Failure } {
+    db.query(text, params)?.items.len() > 0
+}
+
+pub fn Database.run(mut db: Database, text: str, params: [sql.Val]) -> i64 needs { server.sqlite.Engine } fails { Failure } {
+    match db.execute(.Exec, text, params)? {
+        .Exec { changes } => changes,
+        .Rows { .. } => 0,
+    }
+}
+
+pub fn Database.script(mut db: Database, script: str) needs { server.sqlite.Engine } fails { Failure } {
+    if (try server.sqlite.run_script(mut db.connection, script)) is .Err(_) { fail db.failure() }
+}
+
+pub fn Database.back_up(mut db: Database, path: str) needs { server.sqlite.Engine } fails { Failure } {
+    if (try server.sqlite.back_up(mut db.connection, path)) is .Err(_) { fail db.failure() }
+}
+
+pub fn Database.last_rowid(db: Database) -> i64 needs { server.sqlite.Engine } { db.connection.last_rowid() }
+
+pub fn Database.forget_statements(mut db: Database) needs { server.sqlite.Engine } { server.sqlite.forget_statements(mut db.connection) }
+
+pub fn Database.atomic<T>(mut db: Database, work: (mut Database) -> Result<T, Failure> from { work }) -> T needs { server.sqlite.Engine } fails { Failure } {
+    let depth = db.enter()?
+    match move work(mut db) {
+        .Ok(done) => {
+            db.leave(depth, true)?
+            done
+        },
+        .Err(failure) => {
+            let _ = try db.leave(depth, false)
+            fail failure
+        },
+    }
+}
+
+pub fn Database.enter(mut db: Database) -> u64 needs { server.sqlite.Engine } fails { Failure } {
+    let depth = db.depth
+    db.script(if depth == 0 { "begin immediate" } else { "savepoint nested_$depth" })?
+    db.depth = depth + 1
+    depth
+}
+
+pub fn Database.leave(mut db: Database, depth: u64, keeps: bool) needs { server.sqlite.Engine } fails { Failure } {
+    db.depth = depth
+    if keeps { db.settle(depth)? } else { db.undo(depth)? }
+}
+
+pub fn Database.is_inside(db: Database) -> bool { db.depth > 0 }
+
+pub fn Database.hold(mut db: Database) needs { server.sqlite.Engine } fails { Failure } {
+    db.script("begin")?
+    db.depth = 1
+}
+
+pub fn Database.let_go(mut db: Database, keeps: bool) needs { server.sqlite.Engine } fails { Failure } {
+    db.depth = 0
+    if keeps { db.settle(0)? } else { db.undo(0)? }
+}
+
+priv fn Database.settle(mut db: Database, depth: u64) needs { server.sqlite.Engine } fails { Failure } {
+    let kept = try db.script(if depth == 0 { "commit" } else { "release nested_$depth" })
+    let .Err(failure) = kept else { return }
+    let _ = try db.undo(depth)
+    fail failure
+}
+
+priv fn Database.undo(mut db: Database, depth: u64) needs { server.sqlite.Engine } fails { Failure } {
+    if db.connection.is_settled() { return }
+    db.script(if depth == 0 { "rollback" } else { "rollback to nested_$depth; release nested_$depth" })?
+}
+
+priv fn Database.cell(mut db: Database, text: str, params: [sql.Val]) -> sql.Val needs { server.sqlite.Engine } fails { Failure } {
+    let found = db.query(text, params)?
+    if found.items.len() == 0 { return .Null }
+    found.items[0].vals[0].clone()
+}
+
+priv fn Database.query(mut db: Database, text: str, params: [sql.Val]) -> sql.Rows needs { server.sqlite.Engine } fails { Failure } {
+    match db.execute(.Query, text, params)? {
+        .Rows { rows } => rows.clone(),
+        .Exec { .. } => sql.Rows { columns: [], items: [] },
+    }
+}
+
+priv fn Database.execute(mut db: Database, kind: sql.BatchKind, text: str, params: [sql.Val]) -> sql.BatchOut needs { server.sqlite.Engine } fails { Failure } {
+    match try server.sqlite.execute(mut db.connection, kind, text, params) {
+        .Ok(out) => out,
+        .Err(_) => fail db.failure(),
+    }
+}
+
+priv fn Database.failure(db: Database) -> Failure needs { server.sqlite.Engine } {
+    Failure { message: db.connection.failure_text(), code: db.connection.failure_code() }
+}
+
+priv fn decoded_rows<T: sql.Row>(rows: sql.Rows) -> Vec<T> fails { Failure } {
+    let decoded: Vec<T> = []
+    let map = column_map(T.columns(), rows.columns)?
+    for record in rows.items {
+        let .Ok(row) = try T.from_indexed(record, map) else { fail failed_with("Unexpected database value") }
+        decoded.push(row)
+    }
+    decoded
+}
+
+priv fn column_map(wanted: Vec<str>, available: Vec<str>) -> Vec<u32> fails { Failure } {
+    let map: Vec<u32> = []
+    for name in wanted {
+        let .Some(at) = available.find_index({ known => known == name }) else { fail failed_with("Unexpected database value in column $name") }
+        map.push(at.to_u32())
+    }
+    map
+}

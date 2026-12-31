@@ -1,0 +1,33 @@
+namespace server.chats
+
+priv const AGENT_PATH: str = r"(?:^|\.)agents\.(?:start|message|answer|status|wait|debug\.\w+)$"
+priv const AGENT_CODE: str = r"\bagents\.(?:start|message|answer|status|wait|debug\.\w+)\s*\("
+priv const READ_CALLS: str = "select agent_calls from session_attention where session_id = ?"
+priv const WRITE_CALLS: str = "update session_attention set agent_calls = ? where session_id = ?"
+priv const CLEAR_CALLS: str = "update session_attention set agent_calls = '[]' where session_id = ? and agent_calls <> '[]'"
+
+pub fn clear_agent_calls(mut db: server.db.Database, session: str) needs { server.db.Host } fails { server.db.Failure } { let _ = db.run(CLEAR_CALLS, [sql.text(session)])? }
+
+priv fn project_agent_calls(mut db: server.db.Database, event: Event, payload: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    if starts_turn(event.kind, payload) || ends_turn(event.kind, payload) { return clear_agent_calls(mut db, event.session_id)? }
+    if !is_tool_update(payload) { return }
+    let .Some(call) = payload.owned("toolCallId") else { return }
+    let is_settled = is_settled_status(payload.owned("status") ?? "")
+    if !is_settled && !talks_to_agent(payload) { return }
+
+    let .Some(raw) = db.text(READ_CALLS, [sql.text(event.session_id)])? else { return }
+    let calls = (server.values.parse_json_text(raw) ?? server.values.list([])).texts()
+    if calls.contains(call) != is_settled { return }
+    let next = [known.clone() for known in calls if known != call]
+    if !is_settled { next.push(call.clone()) }
+    let _ = db.run(WRITE_CALLS, [sql.text(server.values.texts(next).to_json()), sql.text(event.session_id)])?
+}
+
+priv fn is_settled_status(status: str) -> bool { status == "completed" || status == "failed" || status == "cancelled" }
+
+priv fn talks_to_agent(payload: server.values.Value) -> bool {
+    if payload.at(["_meta", "codevisorExecution"]) is .Some(execution) {
+        for call in execution.items_of("calls") { if server.text.matches(call.owned("path") ?? "", AGENT_PATH) { return true } }
+    }
+    server.text.matches(payload.record("rawInput").owned("code") ?? "", AGENT_CODE)
+}

@@ -1,0 +1,55 @@
+namespace server.projects
+
+pub fn delete_project(app: server.app.App, id: str, deletes_files: bool) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    server.bots.refuse_owned(app, server.values.object().with_text("projectId", id), "delete this project", .None)?
+    let wanted = std.text.lower(id)
+    let targets = [project.clone() for project in app.with_store({ mut store => server.workspaces.projects(mut store.db)? })? if std.text.lower(project.said("id")) == wanted]
+    for target in targets { server.archives.discard_worktrees(app, target)? }
+    erase_project_chats(app, id)?
+    app.with_store({ mut store => server.workspaces.delete_project(mut store.db, id)? })?
+    let _ = app.say("project.deleted", id, server.values.object().with_text("id", id))?
+    for target in targets {
+        let .Some(location) = local_location(app, target) else { continue }
+        return remove_folder(app, id, location.said("folderPath"), deletes_files)?
+    }
+}
+
+priv const ERASE_PAUSE_MS: i64 = 2
+
+pub fn erase_chat(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store => server.chats.begin_erasure(mut store.db, chat)? })?
+    erase_marked(app, chat)?
+}
+
+pub fn erase_project_chats(app: server.app.App, project: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let wanted = std.text.lower(project)
+    let chats = [chat.said("id") for chat in app.with_store({ mut store => server.workspaces.sessions(mut store.db)? })? if std.text.lower(chat.said("projectId")) == wanted]
+    for chat in chats { app.with_store({ mut store => server.chats.begin_erasure(mut store.db, chat)? })? }
+    for chat in chats { erase_marked(app, chat)? }
+}
+
+pub fn finish_erasing(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } { erase_marked(app, chat)? }
+
+priv fn erase_marked(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    while app.with_store({ mut store => server.chats.erase_batch(mut store.db, chat)? })? { std.sys.Clock.sleep(std.time.millis(ERASE_PAUSE_MS)) }
+}
+
+priv fn remove_folder(app: server.app.App, id: str, folder: str, deletes_files: bool) needs { server.app.AppHost } fails { server.link.Failure } {
+    if deletes_files && is_deletable(app, folder) {
+        let options = server.values.object().with_text("trashRoot", app.settings.trash_root()).with_text("id", "project-$id")
+        let _ = app.runner.checkouts("trashDirectory", [server.values.text(folder), options])?
+        return
+    }
+    if app.settings.places().is_scratch(folder) { let _ = try app.runner.checkouts("removeEmptyDirectory", [server.values.text(folder)]) }
+}
+
+priv fn is_deletable(app: server.app.App, folder: str) -> bool {
+    if !folder.starts_with("/") { return false }
+    let root = std.path.normalize(folder)
+    !holds(root, app.settings.home) && !holds(root, app.settings.worktrees)
+}
+
+priv fn holds(folder: str, path: str) -> bool {
+    let inside = std.path.normalize(path)
+    inside == folder || folder == "/" || inside.starts_with("$folder/")
+}

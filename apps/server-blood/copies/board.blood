@@ -1,0 +1,51 @@
+namespace server.copies
+
+pub linear struct Board { priv held: std.sync.Shared<std.sync.Mutex<Map<str, Copy>>> }
+
+pub fn Board.new() -> Board { Board { held: std.sync.Shared.new_mutex(Map.new<str, Copy>()) } }
+
+pub fn Board.share(board: Board) -> Board { Board { held: board.held.share() } }
+
+pub fn Board.release(move board: Board) {
+    let Board { held } = move board
+    std.sync.Shared.release_mutex(move held)
+}
+
+pub fn Board.get(board: Board, key: str) -> Option<Copy> {
+    board.held.with_mutex({ mut copies => if copies.lookup(key) is .Some(copy) { .Some(copy.clone()) } else { Option<Copy>.None } })
+}
+
+pub fn Board.all(board: Board) -> Vec<Copy> { board.held.with_mutex({ mut copies => [copy.clone() for copy in copies.values_view()] }) }
+
+fn Board.claim(board: Board, record: Record) -> bool {
+    board.held.with_mutex({ mut copies =>
+        if copies.contains(record.key()) { return false }
+        copies.insert(record.key(), Copy { record: record.clone() })
+        true
+    })
+}
+
+fn Board.drop(board: Board, record: Record) {
+    board.held.with_mutex({ mut copies =>
+        let .Some(known) = copies.lookup(record.key()) else { return () }
+        if known.record.mirror == record.mirror { let _ = copies.remove(record.key()) }
+    })
+}
+
+fn Board.change(board: Board, key: str, work: (mut Copy) -> ()) {
+    board.held.with_mutex({ mut copies =>
+        let .Some(known) = copies.lookup(key) else { return () }
+        let copy = known.clone()
+        work(mut copy)
+        copies.insert(key.clone(), copy)
+    })
+}
+
+fn Board.want_pass(board: Board, key: str) -> u64 {
+    let wanted: u64 = 0
+    board.change(key, { mut copy =>
+        copy.wanted = std.num.max(copy.wanted, copy.begun + 1)
+        wanted = copy.begun + 1
+    })
+    wanted
+}

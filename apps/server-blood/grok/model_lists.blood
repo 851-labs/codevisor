@@ -1,0 +1,85 @@
+namespace server.grok
+
+priv const EFFORTS: [str; 6] = ["none", "minimal", "low", "medium", "high", "xhigh"]
+priv const USUAL_EFFORTS: [str; 5] = ["minimal", "low", "medium", "high", "xhigh"]
+
+pub fn models_from(response: server.values.Value) -> Option<Models> {
+    let listed = response.object_of("models")?.to_owned()
+    let current = server.acp.owned_text(listed, "currentModelId")?
+    if !server.harness.is_list(listed, "availableModels") { return .None }
+    let picked = picked_effort(response)
+    let available: Vec<Model> = []
+    for entry in listed.items_of("availableModels") {
+        let .Some(id) = server.acp.owned_text(entry, "modelId") else { continue }
+        available.push(Model {
+            id: id.clone(),
+            name: server.acp.owned_text(entry, "name") ?? id.clone(),
+            description: server.acp.owned_text(entry, "description"),
+            reasoning: reasoning_from(entry, if id == current { picked.clone() } else { Option.None }),
+        })
+    }
+    if available.len() == 0 { .None } else { .Some(Models { current, available }) }
+}
+
+priv fn picked_effort(response: server.values.Value) -> Option<str> {
+    let config = response.object_of("_meta")?.object_of("x.ai/sessionConfig")?
+    for option in config.items_of("options") {
+        if option.is_text("category", "mode") && option.is_on("selected") { return server.acp.owned_text(option, "id") }
+    }
+    .None
+}
+
+priv fn reasoning_from(model: server.values.Value, picked: Option<str>) -> Option<Reasoning> {
+    let meta = meta_of(model)?
+    let options = efforts_from(meta)
+    if options.len() == 0 { return .None }
+    let effort = known_effort(server.acp.owned_text(meta, "reasoningEffort") ?? "")
+    .Some(Reasoning { current: options[position_of(options, picked, effort)].id.clone(), options })
+}
+
+priv fn position_of(options: Vec<Effort>, picked: Option<str>, effort: Option<str>) -> u64 {
+    if options.find_index({ option => picked == Option.Some(option.id.clone()) }) is .Some(at) { return at }
+    if options.find_index({ option => effort == Option.Some(option.value.clone()) }) is .Some(at) { return at }
+    options.find_index({ option => option.is_default }) ?? 0
+}
+
+priv fn meta_of(model: server.values.Value) -> Option<server.values.Value> {
+    let given = server.harness.field_of(model, "_meta") ?? server.values.null()
+    let meta = if given.is_null() { server.harness.field_of(model, "meta") ?? server.values.null() } else { given }
+    if meta.is_object() { .Some(meta) } else { .None }
+}
+
+priv fn efforts_from(meta: server.values.Value) -> Vec<Effort> {
+    if !meta.is_on("supportsReasoningEffort") { return [] }
+    let efforts: Vec<Effort> = []
+    for option in meta.items_of("reasoningEfforts") { if effort_from(option) is .Some(effort) { efforts.push(effort) } }
+    if efforts.len() == 0 { [plain_effort(value) for value in USUAL_EFFORTS] } else { efforts }
+}
+
+priv fn effort_from(option: server.values.Value) -> Option<Effort> {
+    if option.as_text() is .Some(text) { return .Some(plain_effort(known_effort(text.to_owned())?)) }
+    let value = known_effort(option.text_of("value")?.to_owned())?
+    .Some(Effort {
+        id: server.acp.filled_text(option, "id") ?? value.clone(),
+        value: value.clone(),
+        name: effort_label(server.acp.owned_text(option, "label") ?? "", value),
+        description: server.acp.owned_text(option, "description"),
+        is_default: option.is_on("default"),
+    })
+}
+
+priv fn plain_effort(value: str) -> Effort { Effort { id: value.clone(), value: value.clone(), name: effort_name(value) } }
+
+priv fn known_effort(text: str) -> Option<str> {
+    let lowered = std.text.lower(text)
+    if lowered == "max" { return .Some("xhigh") }
+    if server.harness.is_one_of(lowered, EFFORTS) { .Some(lowered) } else { .None }
+}
+
+priv fn effort_name(value: str) -> str { if value == "xhigh" { "X-High" } else { "${std.text.upper(value[..1])}${value[1..]}" } }
+
+priv fn effort_label(label: str, value: str) -> str {
+    if label == "" { return effort_name(value) }
+    let concise = std.text.trim(server.text.replaced(label, "(?i)\\s+effort$", { found => "" })).clone()
+    if concise == "" { label.clone() } else { concise }
+}

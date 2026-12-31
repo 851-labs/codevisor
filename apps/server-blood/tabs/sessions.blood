@@ -1,0 +1,96 @@
+namespace server.tabs
+
+priv const DOMAINS: [str; 5] = ["Page.enable", "Network.enable", "Runtime.enable", "DOM.enable", "Accessibility.enable"]
+priv const FRAME_PATIENCE_NS: u64 = 2000000000
+priv const ATTACH_PATIENCE_NS: u64 = 30000000000
+
+pub fn Browser.session_of(browser: Browser, target: str) -> Option<str> { browser.look({ mut state => state.sessions.of(target) }) }
+
+pub fn Browser.target_of(browser: Browser, session: str) -> Option<str> { browser.look({ mut state => server.text.either(state.sessions.source_of(session), state.stale.of(session)) }) }
+
+pub fn Browser.sessions_under(browser: Browser, session: str) -> Vec<str> { browser.look({ mut state => state.sessions_under(session) }) }
+
+pub fn Browser.discard_target(browser: Browser, target: str) { browser.look({ mut state => state.discard_target(target) }) }
+
+pub fn Browser.attach(browser: Browser, target: str) -> str needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    if browser.known_session(target, .None) is .Some(session) { return session }
+    defer browser.look({ mut state => state.attaching.retain({ id => id != target }) })
+    let session = browser.open_session(target, .None)?
+    if browser.is_headless { browser.reset_view(session)? }
+    browser.look({ mut state => state.sessions.set(target, session) })
+    browser.follow_frames(session)
+    browser.withhold_location(session)
+    session
+}
+
+pub fn Browser.attach_frame(browser: Browser, target: str, parent: str) -> str needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    if browser.known_session(target, .Some(FRAME_PATIENCE_NS)) is .Some(session) { return session }
+    defer browser.look({ mut state => state.attaching.retain({ id => id != target }) })
+    let session = browser.open_session(target, .Some(parent.clone()))?
+    browser.look({ mut state => state.sessions.set(target, session) })
+    session
+}
+
+pub fn Browser.reset_view(browser: Browser, session: str) needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    if !browser.is_headless {
+        let _ = browser.send("Emulation.clearDeviceMetricsOverride", server.values.object(), .Some(session.clone()))?
+        return
+    }
+    let view = server.values.object().with_number("width", VIEW_WIDTH).with_number("height", VIEW_HEIGHT).with_number("deviceScaleFactor", 0).with_flag("mobile", false)
+    let _ = browser.send("Emulation.setDeviceMetricsOverride", view, .Some(session.clone()))?
+}
+
+pub fn Browser.withhold_location(browser: Browser, session: str) needs { std.sys.Clock } {
+    if !browser.is_owned { return }
+    let _: Option<server.values.Value> = try browser.send("Emulation.setGeolocationOverride", server.values.object(), .Some(session.clone()))
+}
+
+fn State.adopt_frame(mut state: State, event: server.cdp.Event) -> Vec<Command> {
+    let info = event.params.record("targetInfo")
+    let parent = event.session.clone() ?? return []
+    let session = event.params.owned("sessionId") ?? return []
+    let target = info.owned("targetId") ?? return []
+    if !info.is_text("type", "iframe") { return [] }
+    state.sessions.set(target, session)
+    state.parents.set(session, parent)
+    let commands: Vec<Command> = [Command { method: domain.clone(), params: server.values.object(), session: .Some(session.clone()) } for domain in DOMAINS]
+    commands.push(Command { method: "Log.enable", params: server.values.object(), session: .Some(session.clone()) })
+    commands.push(Command { method: "Target.setAutoAttach", params: frame_following(), session: .Some(session) })
+    commands
+}
+
+priv fn Browser.known_session(browser: Browser, target: str, patience_ns: Option<u64>) -> Option<str> needs { std.sys.Clock } {
+    let started = std.sys.Clock.now()
+    let frame_deadline = started + (patience_ns ?? 0)
+    let deadline = started + ATTACH_PATIENCE_NS
+    loop {
+        let now = std.sys.Clock.now()
+        let (known, is_mine) = browser.look({ mut state => state.claim_attachment(target, now >= frame_deadline, now >= deadline) })
+        if known is .Some(session) { return .Some(session) }
+        if is_mine { return .None }
+        std.sys.Clock.sleep(std.time.millis(LOOK_MS.to_i64()))
+    }
+}
+
+priv fn State.claim_attachment(mut state: State, target: str, may_attach: bool, is_overdue: bool) -> (Option<str>, bool) {
+    if state.sessions.of(target) is .Some(session) { return (.Some(session), false) }
+    let is_taken = state.attaching.contains(target) && !is_overdue
+    if is_taken || !may_attach { return (.None, false) }
+    state.attaching.push(target.clone())
+    (.None, true)
+}
+
+priv fn Browser.open_session(browser: Browser, target: str, parent: Option<str>) -> str fails { server.thrown.Thrown } {
+    let request = server.values.object().with_text("targetId", target).with_flag("flatten", true)
+    let session = browser.ask("Target.attachToTarget", request, parent, server.cdp.PATIENCE_MS)?.said("sessionId")
+    for domain in DOMAINS { let _ = browser.ask(domain, server.values.object(), .Some(session.clone()), server.cdp.PATIENCE_MS)? }
+    browser.post("Log.enable", server.values.object(), .Some(session.clone()))
+    session
+}
+
+priv fn Browser.follow_frames(browser: Browser, session: str) { let _: Option<server.values.Value> = try browser.ask("Target.setAutoAttach", frame_following(), .Some(session.clone()), server.cdp.PATIENCE_MS) }
+
+priv fn frame_following() -> server.values.Value {
+    let only_frames = server.values.list([server.values.object().with_text("type", "iframe")])
+    server.values.object().with_flag("autoAttach", true).with_flag("waitForDebuggerOnStart", false).with_flag("flatten", true).with("filter", only_frames)
+}

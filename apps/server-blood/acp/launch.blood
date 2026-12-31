@@ -1,0 +1,67 @@
+namespace server.acp
+
+pub fn connect(host: server.harness.Host, opening: server.harness.Opening) -> (server.harness.Client, std.sync.Channel<server.harness.Incoming>, Option<str>) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let definition = opening.definition
+    let .Some(program) = chosen_program(host, definition) else { fail server.harness.refused("resolveHarness", "ACP harness is unavailable: ${definition.id}") }
+    let env = launch_env(opening, server.harness.passed_during(try host.env_for(opening.folder), "resolveEnvironment")?)
+    let file_args = server.harness.passed_during(try write_launch_files(host, definition), "writeLaunchFiles")?
+
+    let args: Vec<str> = if definition.launch.trust is .Some(flag) { host.flags.supported_args(program, flag, env, host.home) } else { [] }
+    args.append_cloned(definition.launch.args)
+    args.append_cloned(file_args)
+    let home = env.get("HOME")
+    let launch = server.processes.Launch { program: program.clone(), args, folder: opening.folder.clone(), env: .Some(env) }
+    match try server.harness.connect(host, launch, dialect()) {
+        .Ok((client, incoming)) => (move client, move incoming, home),
+        .Err(failure) => fail failure.during("connect"),
+    }
+}
+
+pub fn program_of(definition: server.harness.Definition, env: server.environment.Environment) -> Option<str> needs { server.harness.Locating } {
+    if definition.missing_program(env) is .Some(_) { return .None }
+    let place = definition.installed_place(env)?
+    if server.harness.locate(definition.launch.command, env) is .Some(program) { return .Some(program) }
+    if definition.binaries.contains(place) { .None } else { server.harness.locate(place, env) }
+}
+
+pub fn unavailable_reason(definition: server.harness.Definition, env: server.environment.Environment) -> str needs { server.harness.Locating } {
+    if definition.installed_place(env) is .None { return "CLI not found on PATH" }
+    if definition.missing_program(env) is .Some(program) { return "Requires $program" }
+    "${definition.launch.command} not found on PATH"
+}
+
+priv fn dialect() -> server.harness.Dialect {
+    server.harness.Dialect {
+        is_tagged: true,
+        first_id: 0,
+        keeps_replies_in_order: true,
+        exit_message: "ACP connection closed",
+        closed_message: "agent connection closed",
+        error_label: "agent error",
+    }
+}
+
+priv fn launch_env(opening: server.harness.Opening, move env: server.environment.Environment) -> server.environment.Environment needs { std.sys.Fs } {
+    if opening.account is .Some(account) { for name in account.unset_env { env.remove(name) } }
+    env.set_all(server.environment.Environment.of(opening.definition.launch.env.clone()))
+    if opening.account is .Some(account) { env.set_all(account.env) }
+    match flavour_of(opening.definition.id) {
+        .Plain | .Cursor => env,
+        .Grok => server.grok.launch_env(env, opening.gateway is .Some(_)),
+        .OpenCode => server.opencode.launch_env(env, opening.gateway is .Some(_)),
+    }
+}
+
+priv fn chosen_program(host: server.harness.Host, definition: server.harness.Definition) -> Option<str> needs { server.harness.HarnessHost } {
+    let env = host.shell_env()
+    if flavour_of(definition.id) == .OpenCode { server.opencode.newest_program(host.memory, env) } else { program_of(definition, env) }
+}
+
+priv fn write_launch_files(host: server.harness.Host, definition: server.harness.Definition) -> Vec<str> needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails { server.harness.Failure } {
+    let args: Vec<str> = []
+    for file in definition.launch.files {
+        args.push(file.flag.clone())
+        args.push(server.harness.write_launch_file(host, definition.id, file.name, file.contents)?)
+    }
+    args
+}

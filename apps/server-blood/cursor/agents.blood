@@ -1,0 +1,131 @@
+namespace server.cursor
+
+pub struct Agents { priv tasks: Vec<Task>, priv children: std.Map<str, Child> }
+
+priv struct Task {
+    session: str,
+    call: str,
+    description: Option<str> = .None,
+    prompt: Option<str> = .None,
+    kind: Option<str> = .None,
+    streams: bool = false,
+}
+
+priv struct Child { root: str, call: str }
+
+pub fn Agents.new() -> Agents { Agents { tasks: [], children: std.Map.new<str, Child>() } }
+
+pub fn is_announcement(params: server.values.Value) -> bool {
+    let .Some(update) = params.object_of("update") else { return false }
+    update.is_text("sessionUpdate", "subagent_spawned") || update.is_text("sessionUpdate", "subagent_state_update")
+}
+
+pub fn Agents.is_child(agents: Agents, session: str) -> bool { agents.children.get_cloned(session) is .Some(_) }
+
+pub fn Agents.mapped(mut agents: Agents, session: str, events: Vec<server.journal.Event>) -> Vec<server.journal.Event> {
+    [server.journal.Event { kind: event.kind.clone(), subject: event.subject.clone(), payload: agents.mapped_tool(session, event.payload) } for event in events]
+}
+
+pub fn Agents.as_child(agents: Agents, session: str, events: Vec<server.journal.Event>) -> Vec<server.journal.Event> {
+    let .Some(child) = agents.children.get_cloned(session) else { return [] }
+    [server.acp.child_event(session, child.root, child.call, event) for event in events]
+}
+
+pub fn Agents.task_event(agents: Agents, params: server.values.Value, session: str) -> Option<server.journal.Event> {
+    let call = server.acp.filled_text(params, "toolCallId")?
+    let known = agents.position_of(session, call)
+    let task = if known is .Some(at) { agents.tasks[at].clone() } else { Task { session: session.clone(), call: call.clone() } }
+    task.learn(params)
+    let id = server.acp.filled_text(params, "agentId")
+    let output = server.values.object()
+        .with_some_text("agentId", id)
+        .with_some_real("durationMs", params.number_of("durationMs"))
+        .with_some_text("model", server.acp.owned_text(params, "model"))
+    let event = server.values.object()
+        .with_text("kind", "agent")
+        .with("rawInput", task.input())
+        .with("rawOutput", output)
+        .with_text("sessionUpdate", "tool_call_update")
+        .with_some_text("title", task.description)
+        .with_text("toolCallId", call)
+    .Some(server.acp.output_event(session, if id is .Some(agent) { event.with("_meta", agent_meta(agent)) } else { event }))
+}
+
+pub fn Agents.hear(mut agents: Agents, params: server.values.Value) -> Vec<server.journal.Event> {
+    let .Some(session) = server.acp.filled_text(params, "sessionId") else { return [] }
+    let .Some(update) = server.harness.field_of(params, "update") else { return [] }
+    let .Some(id) = server.acp.filled_text(update, "subagentSessionId") else { return [] }
+    if update.is_text("sessionUpdate", "subagent_spawned") { return agents.note_spawned(session, id, update) }
+    let .Some(child) = agents.children.get_cloned(id) else { return [] }
+    let .Some(status) = final_status(server.acp.owned_text(update, "state") ?? "") else { return [] }
+    [changed_call(child, server.values.object().with_text("status", status))]
+}
+
+priv fn Agents.note_spawned(mut agents: Agents, session: str, id: str, update: server.values.Value) -> Vec<server.journal.Event> {
+    let about = server.acp.object_in(server.acp.object_in(update, "_meta"), "cursor")
+    let .Some(call) = server.acp.filled_text(about, "toolCallId") else { return [] }
+    let parent = agents.children.get_cloned(session)
+    let child = Child {
+        root: if parent is .Some(known) { known.root.clone() } else { session.clone() },
+        call: if parent is .Some(_) { "$session:$call" } else { call.clone() },
+    }
+    let _ = agents.children.put(id.clone(), child.clone())
+    if agents.position_of(session, call) is .Some(at) { agents.tasks[at].streams = true }
+    [changed_call(child, server.values.object().with("_meta", agent_meta(server.acp.filled_text(about, "agentId") ?? id)))]
+}
+
+priv fn Agents.mapped_tool(mut agents: Agents, session: str, update: server.values.Value) -> server.values.Value {
+    if !update.is_text("sessionUpdate", "tool_call") && !update.is_text("sessionUpdate", "tool_call_update") { return update.clone() }
+    let .Some(call) = server.acp.filled_text(update, "toolCallId") else { return update.clone() }
+    let input = server.acp.object_in(update, "rawInput")
+    let known = agents.position_of(session, call)
+    if known is .None && !input.is_text("_toolName", "task") { return update.clone() }
+    let at = known ?? agents.tasks.len()
+    if known is .None { agents.tasks.push(Task { session: session.clone(), call }) }
+    agents.tasks[at].learn(input)
+
+    let task = agents.tasks[at].clone()
+    let mapped = update.clone().with_text("kind", "agent").with("rawInput", task.input())
+    if task.description is .Some(description) { mapped.put("title", server.values.text(description)) }
+    let runs_on = server.acp.object_in(update, "rawOutput").is_on("isBackground") && task.streams
+    if update.is_text("status", "completed") && runs_on { mapped.remove("status") }
+    mapped
+}
+
+priv fn Agents.position_of(agents: Agents, session: str, call: str) -> Option<u64> {
+    agents.tasks.find_index { task => task.session == session && task.call == call }
+}
+
+priv fn Task.learn(mut task: Task, source: server.values.Value) {
+    if server.acp.filled_text(source, "description") is .Some(text) { task.description = .Some(text) }
+    if server.acp.filled_text(source, "prompt") is .Some(text) { task.prompt = .Some(text) }
+    if agent_kind(server.harness.field_of(source, "subagentType") ?? server.values.null()) is .Some(kind) { task.kind = .Some(kind) }
+}
+
+priv fn Task.input(task: Task) -> server.values.Value {
+    server.values.object().with_some_text("description", task.description).with_some_text("prompt", task.prompt).with_some_text("subagent_type", task.kind)
+}
+
+priv fn agent_kind(given: server.values.Value) -> Option<str> {
+    if given.as_text() is .Some(name) { return named_kind(name.to_owned()) }
+    if !given.is_object() || given.names().len == 0 { return .None }
+    let variant = given.names()[0].clone()
+    if variant != "custom" { return named_kind(variant) }
+    agent_kind(server.harness.field_of(given, variant)?)
+}
+
+priv fn named_kind(name: str) -> Option<str> { if name == "" || name == "unspecified" { .None } else { .Some(name.clone()) } }
+
+priv fn final_status(state: str) -> Option<str> {
+    match state {
+        "completed" | "cancelled" => .Some(state.clone()),
+        "failed" | "disconnected" => .Some("failed"),
+        _ => .None,
+    }
+}
+
+priv fn agent_meta(id: str) -> server.values.Value { server.values.object().with("codevisorSubagent", server.values.object().with_text("taskId", id)) }
+
+priv fn changed_call(child: Child, move change: server.values.Value) -> server.journal.Event {
+    server.acp.output_event(child.root, change.with_text("sessionUpdate", "tool_call_update").with_text("toolCallId", child.call))
+}

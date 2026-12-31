@@ -1,0 +1,92 @@
+namespace server.plugins
+
+pub const VIEWS_FOLDER: str = "plugin-app-views"
+priv const KEEP_VIEWS_MS: f64 = 2592000000.0
+priv const LARGEST_RESULT: u64 = 1048576
+priv const TRUNCATED: str = "dev.codevisor/truncated"
+priv const VIEW_ID: str = "^[0-9a-f-]{36}$$"
+priv const OWNER_FILE: i32 = 384
+priv const MARK_FIELDS: str = "viewId machineId serverId serverName toolName resourceUri"
+priv const TEXT_FIELDS: str = "viewId machineId sessionId serverId serverName toolName resourceUri createdAt"
+
+pub fn captured_view(app: server.app.App, chat: Option<str>, entry: server.values.Value, tool: Option<server.values.Value>, call: ToolCall, result: server.values.Value) -> Option<server.values.Value> needs { std.sys.Random, std.sys.Clock } {
+    let shown = tool?
+    let resource = server.upstream.app_resource(shown)?
+    let session = chat?
+    .Some(server.values.object()
+        .with_text("viewId", server.db.new_id())
+        .with_text("machineId", app.settings.id)
+        .with_text("sessionId", session)
+        .with_text("serverId", entry.said("id"))
+        .with_text("serverName", entry.said("name"))
+        .with_text("toolName", shown.said("name"))
+        .with_text("resourceUri", resource)
+        .with_some_text("accountId", call.account)
+        .with("toolInput", call.args.clone())
+        .with("toolResult", capped_result(result))
+        .with_text("createdAt", server.db.now()))
+}
+
+pub fn view_mark(view: server.values.Value) -> server.values.Value {
+    let mark = server.values.object()
+    for name in std.text.split(MARK_FIELDS, " ") { mark = mark.with_copy(name, view) }
+    mark
+}
+
+pub fn save_view(data: str, view: server.values.Value) needs { server.files.Access, std.sys.Fs } fails { server.thrown.Thrown } {
+    server.files.create_folders(folder_of(data))?
+    let path = view_path(data, view.said("viewId"))
+    server.files.write_text(path, view.to_json())?
+    server.files.set_mode(path, OWNER_FILE)
+}
+
+pub fn view(data: str, id: str) -> Option<server.values.Value> needs { std.sys.Fs } {
+    if !server.text.matches(id, VIEW_ID) { return .None }
+    let .Ok(text) = try server.files.text_of(view_path(data, id)) else { return .None }
+    let known = server.values.parse_json_text(text)?
+    let is_whole = std.text.split(TEXT_FIELDS, " ").all({ name => known.owned(name) is .Some(_) })
+    if is_whole && known.object_of("toolInput") is .Some(_) && known.object_of("toolResult") is .Some(_) { .Some(known) } else { .None }
+}
+
+pub fn prune_views(data: str) needs { std.sys.Fs, std.sys.Clock } {
+    let .Ok(names) = try server.files.entries_of(folder_of(data)) else { return }
+    let cutoff = server.text.now_ms() - KEEP_VIEWS_MS
+    for entry in names {
+        let path = server.files.join(folder_of(data), entry.name)
+        let .Ok(info) = try server.files.target_info(path) else { continue }
+        if server.files.modified_ms(info) < cutoff { server.files.remove_quietly(path) }
+    }
+}
+
+pub fn capped_result(result: server.values.Value) -> server.values.Value {
+    if result.to_json().len <= LARGEST_RESULT { return result.clone() }
+    let left = LARGEST_RESULT
+    let meta = server.values.object()
+    let capped = server.values.object()
+    if result.object_of("_meta") is .Some(known) {
+        let size = known.to_json().len
+        if size <= left {
+            left -= size
+            meta = known.to_owned()
+        }
+    }
+    if result.object_of("structuredContent") is .Some(known) {
+        let size = known.to_json().len
+        if size <= left {
+            left -= size
+            capped.put("structuredContent", known.to_owned())
+        }
+    }
+    let content: Vec<server.values.Value> = []
+    for block in result.items_of("content") {
+        let size = block.to_json().len
+        if size > left { continue }
+        left -= size
+        content.push(block.clone())
+    }
+    capped.with("content", server.values.list(content)).with_copy("isError", result).with("_meta", meta.with_flag(TRUNCATED, true))
+}
+
+priv fn folder_of(data: str) -> str { server.files.join(data, VIEWS_FOLDER) }
+
+priv fn view_path(data: str, id: str) -> str { server.files.join(folder_of(data), "$id.json") }

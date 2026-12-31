@@ -1,0 +1,56 @@
+namespace server.checkouts
+
+pub struct ScratchIndex { priv folder: str, priv file: str, pub env: server.environment.Environment }
+
+pub fn scratch_index(env: Option<server.environment.Environment>) -> ScratchIndex needs { server.git.GitHost, std.sys.Random } fails { server.thrown.Thrown } {
+    let folder = server.files.make_temporary_folder("codevisor-index-")?
+    let file = server.files.join(folder, "index")
+    let own = env.clone() ?? server.environment.Environment.inherited()
+    own.set("GIT_INDEX_FILE", file)
+    own.set("GIT_AUTHOR_NAME", IDENTITY_NAME)
+    own.set("GIT_AUTHOR_EMAIL", IDENTITY_EMAIL)
+    own.set("GIT_COMMITTER_NAME", IDENTITY_NAME)
+    own.set("GIT_COMMITTER_EMAIL", IDENTITY_EMAIL)
+    ScratchIndex { folder, file, env: own }
+}
+
+pub fn ScratchIndex.remove(scratch: ScratchIndex) needs { std.sys.Fs } { let _: Option<()> = try server.files.remove_if_there(scratch.folder) }
+
+pub fn ScratchIndex.place(scratch: ScratchIndex, folder: str) -> server.git.Place { server.git.Place { folder: folder.clone(), env: .Some(scratch.env.clone()) } }
+
+pub fn ScratchIndex.copy_real_index(scratch: ScratchIndex, git: server.git.Git, at: server.git.Place) needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let index = git.query("index-path", ["rev-parse", "--git-path", "index"], at)?
+    let real_index = server.files.resolved(at.folder, index)
+    let modified = server.files.target_info(real_index)?.modified
+    server.files.copy_file(real_index, scratch.file)?
+    keep_index_age(scratch.file, modified)?
+}
+
+pub fn ScratchIndex.write_working_tree(scratch: ScratchIndex, git: server.git.Git, folder: str) -> str needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let at = scratch.place(folder)
+    git.do_it("add", with_scratch_settings(["add", "-A"]), at, .Utility)?
+    git.query("write-tree", with_scratch_settings(["write-tree"]), at, .Utility)?
+}
+
+pub fn ScratchIndex.write_tree_unless(scratch: ScratchIndex, git: server.git.Git, folder: str, is_stopped: () -> bool) -> Option<str> needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let at = scratch.place(folder)
+    if git.query_unless("add", with_scratch_settings(["add", "-A"]), at, .Utility, is_stopped)? is .None { return .None }
+    git.query_unless("write-tree", with_scratch_settings(["write-tree"]), at, .Utility, is_stopped)?
+}
+
+priv fn keep_index_age(file: str, modified: std.time.Timestamp) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let whole = std.time.Timestamp { ns: modified.ns - modified.ns % NS_PER_SECOND }
+    try { std.sys.Fs.set_times(file, .At(whole), .At(whole))? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "utime", file)
+    }
+}
+
+pub fn with_scratch_settings(args: Vec<str>) -> Vec<str> {
+    let words: Vec<str> = ["-c", "core.fsmonitor=false", "-c", "core.splitIndex=false"]
+    for argument in args { words.push(argument.clone()) }
+    words
+}
+
+priv const NS_PER_SECOND: i64 = 1000000000
+priv const IDENTITY_NAME: str = "Codevisor"
+priv const IDENTITY_EMAIL: str = "noreply@codevisor.app"

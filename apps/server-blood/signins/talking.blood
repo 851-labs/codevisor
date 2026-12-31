@@ -1,0 +1,46 @@
+namespace server.signins
+
+linear struct Talk { client: server.harness.Client, incoming: std.sync.Channel<server.harness.Incoming> }
+
+fn start_talk(app: server.app.App, place: Place, args: Vec<str>, dialect: server.harness.Dialect) -> Talk needs { server.app.AppHost } fails { server.harness.Failure } {
+    let launch = server.processes.Launch { program: place.program.clone(), args: args.clone(), folder: place.folder.clone(), env: .Some(place.env.clone()) }
+    let (client, incoming) = server.harness.connect_with(app.trees, app.crew, launch, dialect)?
+    Talk { client: move client, incoming: move incoming }
+}
+
+fn Talk.ask(talk: Talk, method: str, params: server.values.Value) -> server.values.Value fails { server.harness.Failure } {
+    match try talk.client.request(method, params.clone()) {
+        .Ok(answer) => answer.clone(),
+        .Err(refusal) => fail refusal.failure(),
+    }
+}
+
+fn Talk.ask_by(talk: Talk, method: str, params: server.values.Value, deadline: u64, late: str) -> server.values.Value needs { std.sys.Clock } fails { server.harness.Failure } {
+    match try talk.client.request_within(method, params.clone(), deadline.saturating_sub(std.sys.Clock.now())) {
+        .Ok(.Some(answer)) => answer.clone(),
+        .Ok(.None) => fail server.harness.failed(late.clone()),
+        .Err(refusal) => fail refusal.failure(),
+    }
+}
+
+fn Talk.next(talk: Talk, patience_ns: u64) -> Option<server.harness.Incoming> {
+    match talk.incoming.recv_timeout(patience_ns) {
+        .Ok(heard) => .Some(heard.clone()),
+        .Err(.Timeout) => .None,
+        .Err(.Closed) => .Some(.Ended { message: "The sign-in ended" }),
+    }
+}
+
+fn Talk.end(move talk: Talk, app: server.app.App) needs { server.app.AppHost } {
+    let Talk { client, incoming } = move talk
+    client.close_soon(app.crew)
+    server.harness.Client.release(move client)
+    std.sync.Channel.release(move incoming)
+}
+
+fn Talk.end_fully(move talk: Talk) needs { server.app.AppHost } {
+    let Talk { client, incoming } = move talk
+    client.close_fully()
+    server.harness.Client.release(move client)
+    std.sync.Channel.release(move incoming)
+}

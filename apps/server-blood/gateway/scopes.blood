@@ -1,0 +1,52 @@
+namespace server.gateway
+
+pub struct RemoteChat { pub machine: str, pub chat: str }
+
+priv const EXTERNAL: str = "external:"
+priv const REMOTE: str = "remote2:"
+priv const OLD_REMOTE: str = "remote:"
+priv const OLD_NO_CHAT: str = "none"
+
+pub fn external_key(id: str) -> str { "$EXTERNAL$id" }
+
+pub fn is_external(chat: str) -> bool { chat.starts_with(EXTERNAL) }
+
+pub fn remote_key(machine: str, chat: Option<str>) -> str { "$REMOTE${server.text.uri_component(machine)}:${server.text.uri_component(chat ?? "")}" }
+
+pub fn remote_chat(key: str) -> Option<RemoteChat> {
+    if key.starts_with(REMOTE) {
+        let rest = key[REMOTE.len..].clone()
+        return encoded_chat(rest)
+    }
+    if key.starts_with(OLD_REMOTE) {
+        let rest = key[OLD_REMOTE.len..].clone()
+        return older_chat(rest)
+    }
+    .None
+}
+
+pub fn is_from_external(key: str) -> bool {
+    if is_external(key) { return true }
+    if remote_chat(key) is .Some(relayed) { is_external(relayed.chat) } else { false }
+}
+
+pub fn is_relayed_without_agent(key: str) -> bool {
+    if !key.starts_with(REMOTE) { return false }
+    let parts = std.text.split(key[REMOTE.len..].clone(), ":")
+    parts.len() == 2 && parts[0] != "" && parts[1] == ""
+}
+
+priv fn encoded_chat(rest: str) -> Option<RemoteChat> {
+    let parts = std.text.split(rest, ":")
+    if parts.len() != 2 { return .None }
+    known_chat(server.text.decoded_component(parts[0])?, server.text.decoded_component(parts[1])?)
+}
+
+priv fn older_chat(rest: str) -> Option<RemoteChat> {
+    let parts = std.text.split(rest, ":")
+    let last = parts.len() - 1
+    if parts[last] == OLD_NO_CHAT { return .None }
+    known_chat(std.text.join(parts[..last].to_vec(), ":"), parts[last])
+}
+
+priv fn known_chat(machine: str, chat: str) -> Option<RemoteChat> { if machine == "" || chat == "" { .None } else { .Some(RemoteChat { machine: machine.clone(), chat: chat.clone() }) } }

@@ -1,0 +1,100 @@
+namespace server.chats
+
+priv const CREATE_FORK_MAP: str = "create temp table fork_item_map (old_id text primary key, new_id text not null)"
+priv const DROP_FORK_MAP: str = "drop table fork_item_map"
+priv const SOURCE_ITEMS: str = "select id from chat_items where session_id = ? order by position"
+priv const MAP_ITEM: str = "insert into fork_item_map (old_id, new_id) values (?, ?)"
+priv const COPY_ITEMS: str = """
+    insert into chat_items (id, session_id, position, role, message_id, status, created_at,
+        updated_at, turn_id, started_at, completed_at, stop_reason, stop_detail, attachments,
+        has_details, revision, retryable, stop_kind, plan_proposed_at, plan_resumed_at, origin,
+        attribution)
+      select map.new_id, ?, item.position, item.role, item.message_id,
+        item.status, item.created_at,
+        item.updated_at, item.turn_id, item.started_at, item.completed_at, item.stop_reason,
+        item.stop_detail, item.attachments, item.has_details, item.revision, item.retryable,
+        item.stop_kind, item.plan_proposed_at, item.plan_resumed_at, item.origin, item.attribution
+      from chat_items as item join fork_item_map as map on map.old_id = item.id
+      where item.session_id = ?
+    """
+priv const COPY_PARTS: str = """
+    insert into chat_parts (id, item_id, position, kind, text, data_json, revision)
+      select lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))), map.new_id, part.position, part.kind, part.text,
+        part.data_json, part.revision
+      from chat_parts as part join fork_item_map as map on map.old_id = part.item_id
+    """
+priv const COPY_CHANGES: str = """
+    insert into chat_item_file_changes (item_id, tool_call_id, path, added, removed, status, updated_at)
+      select map.new_id, change.tool_call_id, change.path, change.added, change.removed,
+        change.status, change.updated_at
+      from chat_item_file_changes as change join fork_item_map as map on map.old_id = change.item_id
+    """
+priv const COPY_MEDIA: str = """
+    insert into chat_item_media (item_id, file_id, created_at)
+      select map.new_id, media.file_id, media.created_at
+      from chat_item_media as media join fork_item_map as map on map.old_id = media.item_id
+    """
+priv const COPY_ENTRIES: str = """
+    insert into transcript_entries (item_id, entry_key, position, revision, parent_id, category,
+        text_length, phase, payload)
+      select map.new_id, entry.entry_key, entry.position, entry.revision, entry.parent_id,
+        entry.category, entry.text_length, entry.phase, entry.payload
+      from transcript_entries as entry join fork_item_map as map on map.old_id = entry.item_id
+    """
+priv const COPY_HEADS: str = """
+    insert into transcript_heads (item_id, parent_id, entry_key, category)
+      select map.new_id, head.parent_id, head.entry_key, head.category
+      from transcript_heads as head join fork_item_map as map on map.old_id = head.item_id
+    """
+priv const COPY_TEXT: str = """
+    insert into transcript_text_chunks (item_id, entry_key, position, char_offset, text)
+      select map.new_id, chunk.entry_key, chunk.position, chunk.char_offset, chunk.text
+      from transcript_text_chunks as chunk join fork_item_map as map on map.old_id = chunk.item_id
+    """
+priv const COPY_BODY_FIELDS: str = """
+    insert into transcript_body_fields (item_id, entry_key, field, revision, encoding, size_bytes)
+      select map.new_id, body.entry_key, body.field, body.revision, body.encoding, body.size_bytes
+      from transcript_body_fields as body join fork_item_map as map on map.old_id = body.item_id
+    """
+priv const COPY_BODY_CHUNKS: str = """
+    insert into transcript_body_chunks (item_id, entry_key, field, position, text)
+      select map.new_id, chunk.entry_key, chunk.field, chunk.position, chunk.text
+      from transcript_body_chunks as chunk join fork_item_map as map on map.old_id = chunk.item_id
+    """
+priv const COPY_FILES: str = """
+    insert or ignore into session_files (session_id, file_id)
+      select ?, file_id from session_files where session_id = ?
+    """
+priv const INSERT_MARKER: str = """
+    insert into chat_items (id, session_id, position, role, status, created_at,
+        updated_at, origin)
+      values (?, ?, (select coalesce(max(position), -1) + 1 from chat_items where session_id = ?),
+        'user', 'complete', ?, ?, 'fork')
+    """
+priv const INSERT_MARKER_TEXT: str = "insert into chat_parts (id, item_id, position, kind, text) values (?, ?, 0, 'text', ?)"
+priv const SAVE_COPIED_STATE: str = """
+    insert into session_chat_state (session_id, next_position, current_item_id)
+      values (?, (select max(position) + 1 from chat_items where session_id = ?), null)
+      on conflict(session_id) do update set next_position = excluded.next_position,
+        current_item_id = null
+    """
+
+pub fn copy_transcript(mut db: server.db.Database, source: str, target: str, marker: server.values.Value) needs { server.db.Host } fails { server.db.Failure } { db.atomic({ mut db => try copy_chat(mut db, source, target, marker) })? }
+
+priv fn copy_chat(mut db: server.db.Database, source: str, target: str, marker: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    db.script(CREATE_FORK_MAP)?
+    for item in db.texts(SOURCE_ITEMS, [sql.text(source)])? { let _ = db.run(MAP_ITEM, [sql.text(item), sql.text(server.db.new_id())])? }
+    let _ = db.run(COPY_ITEMS, [sql.text(target), sql.text(source)])?
+    for query in [COPY_PARTS, COPY_CHANGES, COPY_MEDIA, COPY_ENTRIES, COPY_HEADS, COPY_TEXT, COPY_BODY_FIELDS, COPY_BODY_CHUNKS] { let _ = db.run(query, [])? }
+    let _ = db.run(COPY_FILES, [sql.text(target), sql.text(source)])?
+    add_marker(mut db, target, marker)?
+    db.script(DROP_FORK_MAP)?
+}
+
+priv fn add_marker(mut db: server.db.Database, target: str, marker: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let item = server.db.new_id()
+    let at = marker.said("createdAt")
+    let _ = db.run(INSERT_MARKER, [sql.text(item), sql.text(target), sql.text(target), sql.text(at), sql.text(at)])?
+    let _ = db.run(INSERT_MARKER_TEXT, [sql.text(server.db.new_id()), sql.text(item), sql.text(marker.said("text"))])?
+    let _ = db.run(SAVE_COPIED_STATE, [sql.text(target), sql.text(target)])?
+}

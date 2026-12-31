@@ -1,0 +1,59 @@
+namespace server.plugins
+
+pub fn answer(mut db: server.db.Database, call: server.db.Call) -> server.db.Answer needs { server.db.Host } fails { server.db.Failure } {
+    match answer_subscriptions(mut db, call)? {
+        .NotMine => {},
+        known => return known,
+    }
+    answer_events(mut db, call)?
+}
+
+priv fn answer_subscriptions(mut db: server.db.Database, call: server.db.Call) -> server.db.Answer needs { server.db.Host } fails { server.db.Failure } {
+    match call.method.clone() {
+        "createPluginEventSubscription" => server.db.found(create_subscription(mut db, call.value(0))?),
+        "copyPluginEventSubscriptions" => server.db.found_whole(copy_subscriptions(mut db, call.id(0), call.id(1))?),
+        "listPluginEventSubscriptions" => server.db.found_all(subscriptions(mut db, server.workspaces.canonical_maybe(call.maybe_text(0)))?),
+        "getPluginEventSubscription" => server.db.found_maybe(subscription(mut db, call.text(0))?),
+        "deletePluginEventSubscription" => server.db.found_flag(delete_subscription(mut db, call.text(0))?),
+        "pausePluginEventSubscription" => {
+            pause_subscription(mut db, call.text(0), call.maybe_text(1))?
+            .Nothing
+        },
+        "savePluginAppContext" => {
+            save_app_context(mut db, call.value(0))?
+            .Nothing
+        },
+        "listPluginAppContexts" => server.db.found_all(app_contexts(mut db, call.id(0))?),
+        "clearPluginAppContexts" => {
+            clear_app_contexts(mut db, call.id(0), call.list(1))?
+            .Nothing
+        },
+        "listPendingPluginSetups" => server.db.found_all(pending_setups(mut db)?),
+        _ => .NotMine,
+    }
+}
+
+priv fn answer_events(mut db: server.db.Database, call: server.db.Call) -> server.db.Answer needs { server.db.Host } fails { server.db.Failure } {
+    match call.method.clone() {
+        "recordPluginEvent" => {
+            let recorded = record_event(mut db, call.value(0))?
+            server.db.found(server.values.object().with("event", recorded.event).with_flag("duplicate", recorded.is_duplicate))
+        },
+        "addPluginEventDelivery" => server.db.found_flag(add_delivery(mut db, call.text(0), call.text(1))?),
+        "pendingPluginEventDeliveries" => server.db.found_all(pending_deliveries(mut db)?),
+        "markPluginEventDelivered" => {
+            mark_delivered(mut db, call.text(0), call.text(1))?
+            .Nothing
+        },
+        "countPluginEventDeliveriesSince" => server.db.found_whole(delivered_since(mut db, call.text(0), call.text(1))?),
+        "recentPluginEvents" => server.db.found_all(recent_events(mut db, call.text(0), call.text(1), call.whole(2))?),
+        "getPluginEvent" => server.db.found_maybe(event(mut db, call.text(0))?),
+        "prunePluginEvents" => server.db.found_whole(prune_events(mut db, call.text(0))?),
+        "pluginEventCursor" => server.db.found_maybe_text(event_cursor(mut db, call.text(0))?),
+        "savePluginEventCursor" => {
+            save_event_cursor(mut db, call.text(0), call.maybe_text(1))?
+            .Nothing
+        },
+        _ => .NotMine,
+    }
+}

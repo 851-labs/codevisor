@@ -1,0 +1,33 @@
+namespace server.migrations
+
+priv const ADOPTED_SERVER: str = "adopted-server-id"
+priv const COMPACTION: str = "incremental-vacuum-v1"
+
+priv fn run_upgrades(mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try adopt_server_identity(mut db) })?
+    build_chats(mut db)?
+    save_transcripts(mut db)?
+    compact_once(mut db)?
+}
+
+priv fn adopt_server_identity(mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
+    let id = db.server_id.clone()
+    if db.meta(ADOPTED_SERVER)? == .Some(id.clone()) { return }
+    for table in ["sessions", "events", "session_events"] {
+        let _ = db.run("update $table set server_id = ?1 where server_id != ?1", [sql.text(id)])?
+    }
+    for table in ["project_locations", "worktrees", "archived_worktrees"] {
+        let _ = db.run("update or ignore $table set server_id = ?1 where server_id != ?1", [sql.text(id)])?
+        let _ = db.run("delete from $table where server_id != ?", [sql.text(id)])?
+    }
+    db.set_meta(ADOPTED_SERVER, id)?
+}
+
+priv fn compact_once(mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
+    if db.releases_incrementally()? { return }
+    let job = Job { id: COMPACTION, title: "Freeing up disk space", completed: 0, total: 1, cursor: 0 }
+    job.report("running")?
+    if (try db.compact()) is .Err(failure) { std.sys.Stdio.eprintln("Could not compact the database: ${failure.message}") }
+    job.completed = 1
+    job.report("completed")?
+}

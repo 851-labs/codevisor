@@ -1,0 +1,153 @@
+namespace server.gateway
+
+pub struct Offer { pub server: server.values.Value, pub tool: server.values.Value }
+
+priv const MOST_NAMED: u64 = 40
+priv const SANDBOX_CAPABILITIES: str = "- Codevisor: delegate work, manage agents and use paired machines.\n- Integrations and MCP servers: use plugins.search and machines.current.tools.search to find tools on your connected machines."
+priv const CAPABILITIES: [str; 3] = ["browser", "computer", "codevisor"]
+priv const SKILL_NAMES_ROOM: u64 = 500
+priv const SEPARATOR: str = ", "
+priv const PLUGIN_SKILL_NAME: str = "^[\\w-]+:[\\w.-]+$$"
+priv const PLUGIN_RULE: str = "For tasks a listed Codevisor plugin supports, first call `skills` with the exact plugin skill name. Use `execute` to check access and call the plugin. Skip local CLI and desktop checks unless the user requests them."
+priv const CHAT_FREE_RULE: str = "Where a skill or tool says to end your turn and wait for one, poll instead: agents.wait or agents.status for agents you start, jobs.wait for a job handle. agents.start needs harness (from harnesses.list), and project or checkout: \"none\" unless codevisor mcp was started with --project."
+
+pub fn servers_on(app: server.app.App, project: Option<str>, chat: Option<str>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let known = saved(try app.with_store({ mut store => server.mcp.servers_for(mut store.db, project, chat)? }))?
+    [entry.clone() for entry in known if entry.is_on("enabled") && is_offered(app, entry)]
+}
+
+pub fn is_offered(app: server.app.App, entry: server.values.Value) -> bool {
+    if is_automation(entry.said("id")) { return true }
+    !app.suppressed.has(entry.said("name"))
+}
+
+pub fn inventory_for(app: server.app.App, project: Option<str>, chat: Option<str>) -> Inventory needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    if server.managed.is_managed(app) { return Inventory { description: SANDBOX_CAPABILITIES.clone(), skills_description: skills_description(server.managed.guides(app)) } }
+    let servers = servers_on(app, project, chat)?
+    let skills = skills_for(app, servers, chat)?
+    let instructions = plugin_rules([skill.name.clone() for skill in skills if skill.source is .Plugin { .. }])
+    let has_feed = servers.any({ entry => entry.said("id") == "codevisor" }) && is_feed_offered(app, chat)
+    Inventory { description: described(app, servers, has_feed, instructions), instructions, skills_description: skills_description(skills) }
+}
+
+pub fn refresh_inventories(app: server.app.App) needs { server.app.AppHost } {
+    for door in app.gateways.doors() {
+        if (try inventory_for(app, door.project, chat_scope(door))) is .Ok(inventory) { app.gateways.restock(door.id, inventory) }
+    }
+}
+
+fn chat_scope(door: Door) -> Option<str> { .Some(door.chat.clone()) }
+
+pub fn offers_for(app: server.app.App, servers: Vec<server.values.Value>, chat: Option<str>) -> Vec<Offer> needs { server.app.AppHost } {
+    let offers: Vec<Offer> = []
+    server.upstream.wake(app, [entry.said("id") for entry in servers if entry.is_text("kind", "managed")])
+    for entry in servers {
+        let .Ok(tools) = try tools_of(app, entry, chat) else { continue }
+        for tool in tools { offers.push(Offer { server: entry.clone(), tool: tool.clone() }) }
+    }
+    offers
+}
+
+pub fn tools_of(app: server.app.App, entry: server.values.Value, chat: Option<str>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    if entry.said("id") == "codevisor" { return codevisor_tools(app, chat) }
+    if is_provider(entry.said("id")) { return builtin_tools(app, entry.said("id")) }
+    upstream_tools(app, entry)?
+}
+
+fn described_tool(app: server.app.App, project: Option<str>, chat: Option<str>, path: str) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let servers = servers_on(app, project, chat)?
+    let first = std.text.split(path, ".")[0].clone()
+    let whole = if servers.any({ entry => entry.said("id") == first }) { path.clone() } else { "codevisor.$path" }
+    let place = place_of(whole) ?? fail problem("Invalid tool path: $path")
+    let name = if place.server == "codevisor" { app.toolbox.current_name(place.tool) } else { place.tool.clone() }
+    let at = servers.find_index({ entry => entry.said("id") == place.server }) ?? fail problem("Tool server is disabled for this session")
+    for tool in tools_of(app, servers[at], chat)? { if tool.is_text("name", name) { return tool.clone() } }
+    fail problem("Tool not found: $path")
+}
+
+struct ToolPlace { server: str, tool: str }
+
+fn place_of(path: str) -> Option<ToolPlace> {
+    let pair: Option<std.text.Pair> = try std.text.split_once(path, ".")
+    let known = pair?
+    if known.before == "" || known.after == "" { return .None }
+    .Some(ToolPlace { server: known.before.clone(), tool: known.after.clone() })
+}
+
+pub fn execute_description(inventory: str, client: Option<str>) -> str {
+    let parts = ["Sandboxed TypeScript runtime for using tools like:\n$inventory", "Before writing code, call the `skills` tool with name \"execute\" for how to use this tool."].to_vec()
+    if client is .Some(name) { parts.push("You reach Codevisor from $name, outside Codevisor, so you have no Codevisor chat and nothing reaches you as a hidden <codevisor-event> message. $CHAT_FREE_RULE") }
+    std.text.join(parts, "\n\n")
+}
+
+priv fn codevisor_tools(app: server.app.App, chat: Option<str>) -> Vec<server.values.Value> needs { server.app.AppHost } {
+    let tools = app.toolbox.codevisor_tools()
+    let .Some(id) = chat else { return tools }
+    let shown = if is_bot_chat(app, .Some(id.clone())) { tools.clone() } else { [tool.clone() for tool in tools if !app.toolbox.is_for_bots(tool.said("name"))] }
+    if is_feed_offered(app, .Some(id.clone())) { shown.append_cloned(app.toolbox.feed_tools()) }
+    if is_ios_offered(app, .Some(id.clone())) { shown.append_cloned(app.toolbox.ios_tools()) }
+    shown
+}
+
+fn is_bot_chat(app: server.app.App, chat: Option<str>) -> bool needs { server.app.AppHost } {
+    let .Some(id) = chat else { return false }
+    let found: Option<Option<server.values.Value>> = try app.with_store({ mut store => server.bots.bot_owning(mut store.db, .None, .None, .Some(id.clone()))? })
+    let .Some(.Some(bot)) = found else { return false }
+    server.sessions.is_same(bot.said("sessionId"), id)
+}
+
+fn is_ios_offered(app: server.app.App, chat: Option<str>) -> bool needs { server.app.AppHost } { is_local_chat(chat) && server.iphone.is_on(app) }
+
+fn is_feed_offered(app: server.app.App, chat: Option<str>) -> bool needs { server.app.AppHost } { is_local_chat(chat) && server.feeddesk.is_on(app) }
+
+priv fn is_local_chat(chat: Option<str>) -> bool {
+    let id = chat ?? return false
+    !is_external(id) && remote_chat(id) is .None
+}
+
+priv fn described(app: server.app.App, servers: Vec<server.values.Value>, has_feed: bool, instructions: Option<str>) -> str {
+    let lines: Vec<str> = []
+    for id in CAPABILITIES { if servers.any({ entry => entry.said("id") == id }) { lines.push("- ${app.toolbox.capability(id) ?? id}") } }
+    if has_feed { lines.push("- ${app.toolbox.capability(server.settings.FEED_FLAG) ?? ""}") }
+    let names = integration_names(servers)
+    if names.len() > 0 {
+        let shown = names[..std.num.min(names.len(), MOST_NAMED)].to_vec()
+        let more = if names.len() > shown.len() { ", and ${names.len() - shown.len()} more" } else { "" }
+        lines.push("- Integrations: ${std.text.join(shown, SEPARATOR)}$more.")
+    }
+    if instructions is .Some(rules) { lines.push(rules.clone()) }
+    std.text.join(lines, "\n")
+}
+
+priv fn integration_names(servers: Vec<server.values.Value>) -> Vec<str> {
+    let names: Vec<str> = []
+    for entry in servers {
+        let name = std.text.trim(entry.said("name"))
+        if CAPABILITIES.to_vec().contains(entry.said("id")) || name == "" || names.contains(name) { continue }
+        names.push(name)
+    }
+    server.text.sort_by_name(mut names, .Full, { name => name.clone() })
+    names
+}
+
+priv fn plugin_rules(names: Vec<str>) -> Option<str> {
+    if names.len() == 0 { return .None }
+    let shown = compact_names(names)
+    let lines = [PLUGIN_RULE.clone()].to_vec()
+    if shown.len() > 0 { lines.push("Enabled plugin skills\n${std.text.join(shown, SEPARATOR)}") }
+    if shown.len() < names.len() { lines.push("Call `skills` without a name for the full list.") }
+    .Some(std.text.join(lines, "\n"))
+}
+
+priv fn compact_names(names: Vec<str>) -> Vec<str> {
+    let sorted = names.clone()
+    sorted.sort()
+    let shown: Vec<str> = []
+    let room = SKILL_NAMES_ROOM
+    for name in sorted {
+        if !server.text.matches(name, PLUGIN_SKILL_NAME) || name.len() > room { continue }
+        room = room.saturating_sub(name.len() + SEPARATOR.len)
+        shown.push(name.clone())
+    }
+    shown
+}

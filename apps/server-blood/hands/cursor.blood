@@ -1,0 +1,64 @@
+namespace server.hands
+
+pub struct Cursor { priv session: str, priv color: u64, priv side: f64 }
+
+@derive(Copy) pub struct Pointer { pub x: f64, pub y: f64, pub buttons: u64, pub modifiers: u64 }
+
+priv const COLORS: u64 = 8
+priv const LONGEST_WAIT_MS: f64 = 700.0
+priv const ANSWER_LIMIT_MS: u64 = 1500
+priv const HASH_START: u64 = 0x811c9dc5
+priv const HASH_PRIME: u64 = 0x01000193
+priv const HASH_MASK: u64 = 0xFFFFFFFF
+priv const LAYER_VISIBILITY: str = "(visibility) => { const layer = document.getElementById(\"codevisor-pointer-layer\"); if (!layer) return false; layer.style.visibility = visibility; return true }"
+
+pub fn Pointer.new() -> Pointer { Pointer { x: 0.0, y: 0.0, buttons: 0, modifiers: 0 } }
+
+pub fn cursor_for(owner: str, taken: Vec<Cursor>) -> Cursor {
+    let hash = hash_of(owner)
+    let color = hash % COLORS
+    for _ in 0..COLORS {
+        if !taken.any({ cursor => cursor.color == color }) { break }
+        color = (color + 1) % COLORS
+    }
+    Cursor { session: "$hash", color, side: if hash & 1 == 0 { 1.0 } else { -1.0 } }
+}
+
+pub fn Cursor.move_to(cursor: Cursor, browser: server.tabs.Browser, page: server.tabs.Page, x: f64, y: f64) needs { std.sys.ProcSys, std.sys.Clock } {
+    let .Some(reply) = cursor.tell(browser, page, "move", x, y) else { return }
+    let duration = std.f64.min(LONGEST_WAIT_MS, reply.number_of("duration") ?? 0.0)
+    if duration > 0.0 { std.sys.Clock.sleep(std.time.millis(duration.to_i64())) }
+}
+
+pub fn Cursor.track(cursor: Cursor, browser: server.tabs.Browser, page: server.tabs.Page, x: f64, y: f64) needs { std.sys.ProcSys, std.sys.Clock } { let _ = cursor.tell(browser, page, "track", x, y) }
+
+pub fn Cursor.pulse(cursor: Cursor, browser: server.tabs.Browser, page: server.tabs.Page, x: f64, y: f64) needs { std.sys.ProcSys, std.sys.Clock } { let _ = cursor.tell(browser, page, "pulse", x, y) }
+
+pub fn hide_cursors(browser: server.tabs.Browser, page: server.tabs.Page) -> bool { set_layer(browser, page, "hidden") }
+
+pub fn show_cursors(browser: server.tabs.Browser, page: server.tabs.Page) { let _ = set_layer(browser, page, "") }
+
+priv fn Cursor.tell(cursor: Cursor, browser: server.tabs.Browser, page: server.tabs.Page, kind: str, x: f64, y: f64) -> Option<server.values.Value> needs { std.sys.ProcSys, std.sys.Clock } {
+    if !shows_cursors() || browser.open_dialog(page) is .Some(_) { return .None }
+    let command = server.values.object().with_text("session", cursor.session).with_number("color", cursor.color).with_real("side", cursor.side).with_text("kind", kind).with_real("x", x).with_real("y", y)
+    let reply = evaluated_soon(browser, page, server.elements.call_with(server.elements.POINTER_OVERLAY, [command]))?
+    if reply.number_of("duration") is .Some(_) && reply.flag_of("visible") is .Some(_) { .Some(reply) } else { .None }
+}
+
+priv fn set_layer(browser: server.tabs.Browser, page: server.tabs.Page, visibility: str) -> bool {
+    let reply = evaluated_soon(browser, page, server.elements.call_with(LAYER_VISIBILITY, [server.values.text(visibility)])) ?? return false
+    reply.as_flag() ?? false
+}
+
+priv fn evaluated_soon(browser: server.tabs.Browser, page: server.tabs.Page, expression: str) -> Option<server.values.Value> {
+    let answer: Option<server.values.Value> = try browser.ask("Runtime.evaluate", server.tabs.evaluation(expression), .Some(page.session.clone()), ANSWER_LIMIT_MS)
+    (answer?).record("result").part("value")
+}
+
+priv fn shows_cursors() -> bool needs { std.sys.ProcSys } { server.environment.Environment.inherited().get("CODEVISOR_BROWSER_CURSOR") != .Some("0") }
+
+priv fn hash_of(text: str) -> u64 {
+    let hash = HASH_START
+    for byte in std.bytes.of_str(text) { hash = ((hash ^ byte.to_u64()) * HASH_PRIME) & HASH_MASK }
+    hash
+}

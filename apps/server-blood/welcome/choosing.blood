@@ -1,0 +1,26 @@
+namespace server.welcome
+
+pub struct Setting { pub now_ms: i64, pub home: str, pub taken: Vec<str>, pub data: str, pub most: u64 = USUAL_PROJECTS }
+
+pub const USUAL_PROJECTS: u64 = 8
+
+priv const RECENT_MS: i64 = 604800000
+
+pub fn chosen_projects(found: Vec<server.values.Value>, setting: Setting) -> Vec<server.values.Value> {
+    let chosen: Vec<server.values.Value> = []
+    for project in found { if chosen.len() < setting.most && is_worth_adding(project, setting, chosen) { chosen.push(project.clone()) } }
+    chosen
+}
+
+priv fn is_worth_adding(project: server.values.Value, setting: Setting, chosen: Vec<server.values.Value>) -> bool {
+    let path = project.said("path")
+    let .Some(active) = server.text.moment_of(project.said("lastActivity")) else { return false }
+    if active < setting.now_ms - RECENT_MS || is_personal(path, setting.home) || is_inside(path, setting.data) { return false }
+    let is_taken = setting.taken.any({ folder => is_inside(path, folder) }) || chosen.any({ known => is_inside(path, known.said("path")) })
+    !is_taken
+}
+
+priv fn is_personal(path: str, home: str) -> bool {
+    let is_home_folder = ["Desktop", "Documents", "Downloads"].to_vec().any({ name => path == "$home/$name" })
+    is_home_folder || is_inside(home, path) || is_inside(path, "$home/Library")
+}

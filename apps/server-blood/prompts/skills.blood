@@ -1,0 +1,49 @@
+namespace server.prompts
+
+priv const SKILL_TOKEN: str = r"(^|\s)[/$]([\w.:-]+)"
+priv const TRAILING: str = r"[.:-]+$"
+
+fn with_codevisor_skills(app: server.app.App, chat: str, text: str) -> str needs { server.app.AppHost } {
+    if !app.settings.has_tools || !server.text.matches(text, SKILL_TOKEN) { return text.clone() }
+    let expanded: Option<str> = try expanded_for(app, chat, text)
+    expanded ?? text.clone()
+}
+
+fn expanded_skills(text: str, offered: Vec<str>, native: Vec<str>) -> str {
+    let known = [name.clone() for name in offered if !native.contains(std.text.lower(name))]
+    if known.len() == 0 { return text.clone() }
+    let invoked: Vec<str> = []
+    let rewritten = server.text.replaced(text, SKILL_TOKEN, { found =>
+        if text[found.end..].starts_with("/") { return found.said(0) }
+        let name = found.said(2)
+        let bare = if known.contains(name) { name.clone() } else { server.text.replaced(name, TRAILING, { _ => "" }) }
+        if !known.contains(bare) { return found.said(0) }
+        if !invoked.contains(bare) { invoked.push(bare.clone()) }
+        "${found.said(1)}`$bare`${name[bare.len..]}"
+    })
+    if invoked.len() == 0 { text.clone() } else { "$rewritten\n\n<codevisor-skills>\n${note_about(invoked)}\n</codevisor-skills>" }
+}
+
+priv fn expanded_for(app: server.app.App, chat: str, text: str) -> str needs { server.app.AppHost } fails { server.db.Failure } {
+    let session = server.sessions.summary_of(app, chat)?
+    let native = app.with_store({ mut store => server.chats.session_skills(mut store.db, chat)? })? ?? server.values.object()
+    let offered: Option<Vec<server.gateway.SkillEntry>> = try server.gateway.chat_skills(app, session.owned("projectId"), .Some(chat.clone()))
+    let names = [skill.said("name") for skill in server.gateway.composer_skills(offered ?? []).items()]
+    expanded_skills(text, names, native_names(native.items_of("skills")))
+}
+
+fn native_names(skills: [server.values.Value]) -> Vec<str> {
+    let names: Vec<str> = []
+    for skill in skills {
+        names.push(std.text.lower(skill.said("name")))
+        let invocation = skill.said("invocation")
+        if invocation.starts_with("/") || invocation.starts_with("$$") { names.push(std.text.lower(invocation[1..])) }
+    }
+    names
+}
+
+priv fn note_about(invoked: Vec<str>) -> str {
+    let names = std.text.join(["`$name`" for name in invoked], ", ")
+    if invoked.len() == 1 { return "The user invoked the Codevisor skill $names. Before anything else, read it with the Codevisor `skills` tool (pass the skill's name) and follow its instructions for this request." }
+    "The user invoked these Codevisor skills $names. Before anything else, read each one with the Codevisor `skills` tool (pass the skill's name) and follow their instructions for this request."
+}

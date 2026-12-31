@@ -1,0 +1,171 @@
+namespace server.opencode
+
+priv const IDLE_NS: u64 = 60000000000
+priv const VOLATILE: [str; 4] = ["PWD", "OLDPWD", "SHLVL", "_"]
+priv const ID_LETTERS: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+priv const RANDOM_LETTERS: u64 = 14
+priv const TIME_DIGITS: u64 = 12
+priv const IDS_IN_A_MS: u64 = 4096
+
+pub linear struct Pool { priv table: std.sync.Shared<std.sync.Mutex<Table>>, priv order: server.harness.Turnstile }
+
+pub struct Lease { key: str, serial: u64 }
+
+pub struct Launch { pub program: str, pub folder: str, pub env: server.environment.Environment, pub gateway: Option<str> }
+
+priv linear struct Table { entries: Vec<Entry>, next_serial: u64, is_shut: bool, last_id: u64 }
+
+priv linear struct Entry { lease: Lease, engine: Server, holders: u64, idle: Option<server.harness.Gate> }
+
+priv linear struct IdleWatch { pool: Pool, lease: Lease, gate: server.harness.Gate }
+
+pub fn Pool.new() -> Pool {
+    Pool {
+        table: std.sync.Shared.new_mutex(Table { entries: Vec.new_linear<Entry>(), next_serial: 1, is_shut: false, last_id: 0 }),
+        order: server.harness.Turnstile.new(),
+    }
+}
+
+pub fn Pool.share(pool: Pool) -> Pool { Pool { table: pool.table.share(), order: pool.order.share() } }
+
+pub fn Pool.release(move pool: Pool) {
+    let Pool { table, order } = move pool
+    std.sync.Shared.release_mutex_with(move table, { move last =>
+        let Table { entries, next_serial, is_shut, last_id } = move last
+        std.Vec.drain_with(move entries, { move entry => Entry.release(move entry) })
+    })
+    server.harness.Turnstile.release(move order)
+}
+
+pub fn Pool.lease(pool: Pool, trees: server.processes.Trees, crew: server.processes.Crew, launch: Launch) -> (Lease, Server) needs { server.harness.HarnessHost } fails { Problem } {
+    let key = launch.key()
+    let place = pool.order.join(key)
+    defer server.harness.Place.leave(move place)
+    place.wait()
+    let known: Option<(Lease, Server)> = std.sync.Shared.with_mutex(pool.table, { mut table => table.hold(key) })
+    if move known is .Some(held) { return move held }
+
+    let started = start_server(trees, crew, launch.program, launch.folder, launch.env)?
+    let shared = started.share()
+    let lease: Option<Lease> = std.sync.Shared.with_mutex(pool.table, { mut table => table.admit(key, move started) })
+    if lease is .Some(held) { return (held.clone(), move shared) }
+    shared.stop()
+    Server.release(move shared)
+    fail Problem { message: "The OpenCode server was closed" }
+}
+
+pub fn Pool.give_back(pool: Pool, crew: server.processes.Crew, lease: Lease) needs { server.harness.HarnessHost } {
+    let idle: Option<server.harness.Gate> = std.sync.Shared.with_mutex(pool.table, { mut table => table.let_go(lease) })
+    let .Some(gate) = move idle else { return }
+    let watch = IdleWatch { pool: pool.share(), lease: lease.clone(), gate: move gate }
+    crew.keep(std.sys.Thread.spawn<IdleWatch, ()>(move watch, std.sys.Thread.Options {}, |move watch| {
+        watch.gate.wait_within(IDLE_NS)
+        if !watch.gate.is_open() { watch.pool.retire(watch.lease) }
+        IdleWatch.release(move watch)
+    }), { move refused => IdleWatch.release(move refused) })
+}
+
+pub fn Pool.close(pool: Pool) needs { std.sys.ProcSys } {
+    let entries = std.sync.Shared.with_mutex(pool.table, { mut table =>
+        table.is_shut = true
+        std.mem.replace(mut table.entries, Vec.new_linear<Entry>())
+    })
+    for entry in entries { entry.engine.end_input() }
+    std.Vec.drain_with(move entries, { move entry => Entry.stop(move entry) })
+}
+
+pub fn Pool.message_id(pool: Pool) -> str needs { server.harness.EmitHost } {
+    let now = server.text.now_ms().to_u64() * IDS_IN_A_MS
+    let id = std.sync.Shared.with_mutex(pool.table, { mut table =>
+        table.last_id = std.num.max(now, table.last_id) + 1
+        table.last_id
+    })
+    "msg_${last_hex_digits(id)}${random_letters()}"
+}
+
+priv fn Launch.key(launch: Launch) -> str {
+    let entries: Vec<server.values.Value> = []
+    let pairs = launch.env.pairs()
+    pairs.sort_by_key({ pair => pair.0.clone() })
+    for pair in pairs { if !server.harness.is_one_of(pair.0, VOLATILE) { entries.push(server.values.texts([pair.0.clone(), pair.1.clone()])) } }
+    server.values.list([server.values.text(launch.program), server.values.list(entries), server.values.text(launch.gateway.clone() ?? "")]).to_json()
+}
+
+priv fn Table.hold(mut table: Table, key: str) -> Option<(Lease, Server)> {
+    let at = table.entries.find_index({ entry => entry.lease.key == key && !entry.engine.has_exited() })?
+    table.entries[at].holders += 1
+    release_idle(std.mem.replace(mut table.entries[at].idle, .None))
+    .Some((table.entries[at].lease.clone(), table.entries[at].engine.share()))
+}
+
+priv fn Table.admit(mut table: Table, key: str, move engine: Server) -> Option<Lease> {
+    if table.is_shut {
+        Server.release(move engine)
+        return .None
+    }
+    let lease = Lease { key: key.clone(), serial: table.next_serial }
+    table.next_serial += 1
+    table.entries.push_linear(Entry { lease: lease.clone(), engine: move engine, holders: 1, idle: .None })
+    .Some(lease)
+}
+
+priv fn Table.let_go(mut table: Table, lease: Lease) -> Option<server.harness.Gate> {
+    let at = table.entries.find_index({ entry => entry.lease.serial == lease.serial })?
+    table.entries[at].holders = table.entries[at].holders.saturating_sub(1)
+    if table.entries[at].holders > 0 { return .None }
+    let gate = server.harness.Gate.new()
+    release_idle(std.mem.replace(mut table.entries[at].idle, .Some(gate.share())))
+    .Some(move gate)
+}
+
+priv fn Table.take_idle(mut table: Table, lease: Lease) -> Option<Entry> {
+    let at = table.entries.find_index({ entry => entry.lease.serial == lease.serial && entry.holders == 0 })?
+    try table.entries.swap_remove(at)
+}
+
+priv fn Pool.retire(pool: Pool, lease: Lease) needs { std.sys.ProcSys } {
+    let idle: Option<Entry> = std.sync.Shared.with_mutex(pool.table, { mut table => table.take_idle(lease) })
+    if move idle is .Some(entry) { Entry.stop(move entry) }
+}
+
+priv fn Entry.stop(move entry: Entry) needs { std.sys.ProcSys } {
+    entry.engine.stop()
+    Entry.release(move entry)
+}
+
+priv fn Entry.release(move entry: Entry) {
+    let Entry { lease, engine, holders, idle } = move entry
+    Server.release(move engine)
+    release_idle(move idle)
+}
+
+priv fn release_idle(move idle: Option<server.harness.Gate>) {
+    let .Some(gate) = move idle else { return }
+    gate.open()
+    server.harness.Gate.release(move gate)
+}
+
+priv fn IdleWatch.release(move watch: IdleWatch) {
+    let IdleWatch { pool, lease, gate } = move watch
+    Pool.release(move pool)
+    server.harness.Gate.release(move gate)
+}
+
+priv fn last_hex_digits(number: u64) -> str {
+    let digits: Vec<str> = []
+    let rest = number
+    for digit in 0..TIME_DIGITS {
+        digits.push(HEX_DIGITS[rest % 16..rest % 16 + 1].clone())
+        rest = rest / 16
+    }
+    digits.reverse()
+    std.text.join(digits, "")
+}
+
+priv const HEX_DIGITS: str = "0123456789abcdef"
+
+priv fn random_letters() -> str needs { std.sys.Random } {
+    let letters = ""
+    for byte in std.sys.Random.bytes(RANDOM_LETTERS) ?? [] { letters.push_byte(std.bytes.of_str(ID_LETTERS)[byte.to_u64() % ID_LETTERS.len]) }
+    letters
+}

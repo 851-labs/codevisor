@@ -1,0 +1,171 @@
+namespace server.claude
+
+priv const REPLIED: str = "The user replied instead of answering."
+priv const DISMISSED: str = "User dismissed the question without answering."
+priv const DENIED: str = "User denied permission."
+priv const APPROVAL: str = "approval"
+priv const PLAN: str = "exit_plan_mode"
+priv const IMPLEMENT: str = "Implement plan"
+priv const KEEP_PLANNING: str = "The user wants to keep refining the plan. Stay in plan mode and continue planning."
+
+@derive(Eq, Copy) pub enum Asking { Choices, Approval, Plan }
+
+pub struct HeldQuestion {
+    pub id: str,
+    pub request: server.values.Value,
+    pub call: Option<str>,
+    pub asking: Asking,
+    pub input: server.values.Value,
+    pub specs: Vec<server.values.Value>,
+}
+
+pub fn State.ask_permission(mut state: State, request: server.values.Value, params: server.values.Value) needs { Hearing } {
+    if state.questions.any({ held => held.request.same_as(request) }) { return }
+    let tool = params.owned("tool_name") ?? ""
+    let input = params.record("input")
+    let call = params.owned("tool_use_id")
+    if tool == "AskUserQuestion" {
+        let specs = specs_from(input.items_of("questions"))
+        if specs.len() == 0 { return state.decide(request, call, allowed(input)) }
+        return state.hold(HeldQuestion { id: server.harness.new_id(), request: request.clone(), call, asking: .Choices, input, specs }, .None)
+    }
+    if tool == "ExitPlanMode" {
+        if input.owned("plan") is .Some(plan) && std.text.trim(plan) != "" {
+            state.emitter.output(server.values.object().with_text("markdown", plan).with_text("sessionUpdate", "plan_document"))
+        }
+        return state.hold(HeldQuestion { id: server.harness.new_id(), request: request.clone(), call, asking: .Plan, input, specs: [plan_spec()] }, .None)
+    }
+    if state.choices.mode == FULL_ACCESS {
+        std.sys.Stdio.eprintln("[claude] auto-allowed $tool escalated under $FULL_ACCESS: ${params.owned("decision_reason") ?? "no reason given"}")
+        return state.decide(request, call, allowed(input))
+    }
+    let title = tool_title(tool, input, .Finished)
+    state.hold(HeldQuestion { id: server.harness.new_id(), request: request.clone(), call, asking: .Approval, input, specs: [approval_spec(tool)] }, .Some(title))
+}
+
+pub fn State.answer(mut state: State, id: str, answer: server.values.Value) needs { server.harness.EmitHost } fails { server.harness.Failure } {
+    let held = state.take_held(id)?
+    let is_answered = answer.is_text("outcome", "answered")
+    state.decide(held.request, held.call, held.decision(is_answered, answer.record("answers")))
+    let answers: Option<server.values.Value> = if is_answered { server.harness.field_of(answer, "answers") } else { .None }
+    state.show_resolved(held, if is_answered { .Answered } else { .Cancelled }, answers)
+}
+
+pub fn State.reply(mut state: State, id: str, text: Option<str>) -> bool needs { server.harness.EmitHost } fails { server.harness.Failure } {
+    let held = state.take_held(id)?
+    let message = match text {
+        .Some(said) => if held.asking == .Plan { keep_planning(said) } else { said.clone() },
+        .None => REPLIED.clone(),
+    }
+    state.decide(held.request, held.call, denied(message))
+    state.show_resolved(held, .Replied, .None)
+    text is .Some(_)
+}
+
+pub fn State.cancel_questions(mut state: State) needs { server.harness.EmitHost } {
+    for held in std.mem.replace(mut state.questions, []) {
+        state.decide(held.request, held.call, held.decision(false, server.values.object()))
+        state.show_resolved(held, .Cancelled, .None)
+    }
+}
+
+priv fn State.hold(mut state: State, held: HeldQuestion, message: Option<str>) needs { server.harness.EmitHost } {
+    state.questions.push(held.clone())
+    state.emitter.output(server.harness.question_asked(held.id, server.values.list(held.specs.clone())).with_some_text("message", message))
+}
+
+priv fn State.take_held(mut state: State, id: str) -> HeldQuestion fails { server.harness.Failure } {
+    let at = state.questions.find_index({ held => held.id == id }) ?? state.questions.len()
+    let .Ok(held) = try state.questions.remove(at) else { fail server.harness.failed("No pending question: $id") }
+    held
+}
+
+priv fn State.show_resolved(state: State, held: HeldQuestion, outcome: server.harness.Outcome, answers: Option<server.values.Value>) needs { server.harness.EmitHost } {
+    state.emitter.output(server.harness.question_resolved(held.id, server.values.list(held.specs.clone()), outcome, answers))
+}
+
+priv fn State.decide(state: State, request: server.values.Value, call: Option<str>, decision: server.values.Value) {
+    state.respond(request, decision.clone().with_some_text("toolUseID", call))
+}
+
+priv fn HeldQuestion.decision(held: HeldQuestion, is_answered: bool, answers: server.values.Value) -> server.values.Value {
+    match held.asking {
+        .Choices => if is_answered { allowed(held.input.clone().with("answers", held.chosen(answers))) } else { denied(DISMISSED) },
+        .Approval => if is_answered && first_choice(answers.record(APPROVAL)) == "Allow" { allowed(held.input) } else { denied(DENIED) },
+        .Plan => {
+            let entry = if is_answered { answers.record(PLAN) } else { server.values.object() }
+            if first_choice(entry) == IMPLEMENT { allowed(held.input) } else { denied(keep_planning(entry.owned("note") ?? "")) }
+        },
+    }
+}
+
+priv fn HeldQuestion.chosen(held: HeldQuestion, answers: server.values.Value) -> server.values.Value {
+    let chosen = server.values.object()
+    for spec in held.specs {
+        let .Some(entry) = answers.object_of(spec.owned("id") ?? "") else { continue }
+        let note = std.text.trim(entry.owned("note") ?? "").clone()
+        let labels = std.text.join(entry.texts_of("answers"), ", ")
+        let value = if labels == "" || note == "" { "$labels$note" } else { "$labels — $note" }
+        if value != "" { chosen.put(spec.owned("question") ?? "", server.values.text(value)) }
+    }
+    chosen
+}
+
+priv fn first_choice(entry: server.values.Value) -> str {
+    let answers = entry.texts_of("answers")
+    if answers.len() == 0 { "" } else { answers[0].clone() }
+}
+
+priv fn keep_planning(feedback: str) -> str {
+    let said = std.text.trim(feedback)
+    if said == "" { KEEP_PLANNING.clone() } else { "$KEEP_PLANNING\n\nThe user's feedback on the plan:\n$said" }
+}
+
+priv fn allowed(input: server.values.Value) -> server.values.Value { server.values.object().with_text("behavior", "allow").with("updatedInput", input.clone()) }
+
+priv fn denied(message: str) -> server.values.Value { server.values.object().with_text("behavior", "deny").with_text("message", message) }
+
+priv fn specs_from(questions: [server.values.Value]) -> Vec<server.values.Value> {
+    let specs: Vec<server.values.Value> = []
+    for at in 0..questions.len {
+        let entry = questions[at]
+        let .Some(question) = entry.owned("question") else { continue }
+        let options: Vec<server.values.Value> = []
+        for option in entry.items_of("options") {
+            let .Some(label) = option.owned("label") else { continue }
+            options.push(server.values.object().with_text("label", label).with_some_text("description", option.owned("description")))
+        }
+        specs.push(server.values.object()
+            .with_flag("allowsOther", true)
+            .with_text("id", "question_$at")
+            .with("options", server.values.list(options))
+            .with_text("question", question)
+            .with_some_text("header", entry.owned("header"))
+            .with_some_flag("multiSelect", if entry.is_on("multiSelect") { Option.Some(true) } else { Option.None }))
+    }
+    specs
+}
+
+priv fn approval_spec(tool: str) -> server.values.Value {
+    server.values.object()
+        .with_flag("allowsOther", false)
+        .with_text("header", "Permission")
+        .with_text("id", APPROVAL)
+        .with_flag("isApproval", true)
+        .with("options", server.values.list([server.values.object().with_text("label", "Allow"), server.values.object().with_text("label", "Deny")]))
+        .with_text("question", "Allow $tool?")
+}
+
+priv fn plan_spec() -> server.values.Value {
+    let choices: Vec<server.values.Value> = [
+        server.values.object().with_text("description", "Start building").with_text("label", IMPLEMENT),
+        server.values.object().with_text("description", "Keep refining in plan mode").with_text("label", "Keep planning"),
+    ]
+    server.values.object()
+        .with_flag("allowsOther", false)
+        .with_text("header", "Plan")
+        .with_text("id", PLAN)
+        .with_flag("isApproval", true)
+        .with("options", server.values.list(choices))
+        .with_text("question", "Ready to implement this plan?")
+}

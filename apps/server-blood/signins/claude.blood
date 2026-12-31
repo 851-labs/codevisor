@@ -1,0 +1,116 @@
+namespace server.signins
+
+priv const CHECK_PATIENCE_NS_CLAUDE: u64 = 10000000000
+priv const SIGN_OUT_PATIENCE_NS: u64 = 30000000000
+priv const PASTE_FIRST: str = "Paste the code from Claude's sign-in page"
+priv const QUIET_LOOK_NS: u64 = 250000000
+
+fn claude_standing(app: server.app.App, place: Place) -> server.values.Value needs { server.app.AppHost } {
+    let asked = server.processes.Launch { program: place.program.clone(), args: ["auth", "status", "--json"], folder: place.folder.clone(), env: .Some(place.env.clone()), timeout_ns: CHECK_PATIENCE_NS_CLAUDE }
+    let .Ok(output) = try asked.asked() else { return unknown_standing("Unable to check Claude sign-in") }
+    let status = server.values.parse_json_text(output.stdout) ?? server.values.object()
+    if output.status != .Code(0) { return failed_claude_standing(output, status) }
+    if !status.is_object() || !status.is_on("loggedIn") { return check_result("unauthenticated").with_all(claude_identity(status)).with("detail", server.values.null()) }
+
+    let method = if status.has("apiKeySource") { "apiKey" } else { status.owned("authMethod") ?? "claude.ai" }
+    check_result("authenticated")
+        .with_all(claude_identity(status))
+        .with_text("authMethod", method)
+        .with_some_text("label", status.owned("email"))
+        .with("detail", server.values.null())
+}
+
+fn sign_out_by_command(place: Place, args: Vec<str>) needs { server.app.AppHost } fails { server.http.Refused } {
+    let asked = server.processes.Launch { program: place.program.clone(), args: args.clone(), folder: place.folder.clone(), env: .Some(place.env.clone()), timeout_ns: SIGN_OUT_PATIENCE_NS }
+    let output = server.http.allowed(try asked.output())?
+    if output.status != .Code(0) { fail server.http.refused(500, asked.complaint(output)) }
+}
+
+fn Attempt.sign_in_to_claude(attempt: Attempt, place: Place) needs { server.app.AppHost } fails { server.harness.Failure } {
+    let talk = start_talk(attempt.app, place, ["--output-format", "stream-json", "--verbose", "--input-format", "stream-json"], server.claude.dialect())?
+    let ended = try attempt.follow_claude(talk)
+    Talk.end(move talk, attempt.app)
+    let answered = move ended?
+    if move answered is .Some(heard) {
+        let _ = heard.send(attempt.adoption_problem())
+        std.sync.Sink.release(move heard)
+    }
+}
+
+fn Attempt.adoption_problem(attempt: Attempt) -> Option<str> needs { server.app.AppHost } {
+    try {
+        let _ = adopt_sign_in(attempt.app, attempt.account)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    }
+}
+
+fn unknown_standing(problem: str) -> server.values.Value { check_result("error").with_text("detail", problem) }
+
+priv fn Attempt.follow_claude(attempt: Attempt, talk: Talk) -> Option<std.sync.Sink<Option<str>>> needs { server.app.AppHost } fails { server.harness.Failure } {
+    let _ = talk.ask("initialize", server.values.object())?
+    let begun = talk.ask("claude_authenticate", server.values.object().with_flag("loginWithClaudeAi", true))?
+    let page = begun.owned("manualUrl")
+    if page is .None { page = begun.owned("automaticUrl") }
+    if page is .None { fail server.harness.failed("Claude did not provide a sign-in URL") }
+    attempt.show(server.values.object().with_text("kind", "pasteCode").with_some_text("url", page))
+
+    let .Some((code, heard)) = move attempt.awaited_code({ => {} }) else { return .None }
+    if move talk.claude_problem(code) is .Some(problem) {
+        let _ = heard.send(.Some(problem))
+        std.sync.Sink.release(move heard)
+        return .None
+    }
+    .Some(move heard)
+}
+
+fn Attempt.awaited_code(attempt: Attempt, meanwhile: () -> ()) -> Option<(str, std.sync.Sink<Option<str>>)> needs { server.app.AppHost } {
+    while !attempt.app.is_closing() {
+        meanwhile()
+        let .Some(word) = move attempt.next_word(QUIET_LOOK_NS) else { continue }
+        match move word {
+            .Code { text, heard } => return .Some((text, move heard)),
+            .Cancel { done } => {
+                std.sync.Sink.release(move done)
+                return .None
+            },
+        }
+    }
+    .None
+}
+
+priv fn Talk.claude_problem(talk: Talk, pasted: str) -> Option<str> {
+    let parts = std.text.trim(pasted).split("#")
+    let code: str = parts[0].clone()
+    if code == "" { return .Some(PASTE_FIRST.clone()) }
+    let state: str = if parts.len() > 1 { parts[1].clone() } else { "" }
+    match try talk.ask("claude_oauth_callback", server.values.object().with_text("authorizationCode", code).with_text("state", state)) {
+        .Ok(_) => .None,
+        .Err(failure) => .Some(failure.message.clone()),
+    }
+}
+
+priv fn claude_identity(status: server.values.Value) -> server.values.Value {
+    server.values.object()
+        .with("authMethod", server.values.maybe_text(status.owned("authMethod")))
+        .with("email", server.values.maybe_text(status.owned("email")))
+        .with("organizationId", server.values.maybe_text(status.owned("orgId")))
+}
+
+priv fn failed_claude_standing(output: std.sys.Output, status: server.values.Value) -> server.values.Value {
+    let said = std.text.lower("${output.stdout}${output.stderr}")
+    let is_signed_out = status.flag_of("loggedIn") == .Some(false) || said.contains("not logged in") || server.text.matches(said, r##""loggedin"\s*:\s*false"##)
+    let standing = if is_signed_out { check_result("unauthenticated").with("detail", server.values.null()) } else { unknown_standing("Unable to check Claude sign-in${exit_note(output, "Claude")}") }
+    standing
+        .with_some_text("authMethod", status.owned("authMethod"))
+        .with_some_text("email", status.owned("email"))
+        .with_some_text("organizationId", status.owned("orgId"))
+}
+
+fn exit_note(output: std.sys.Output, program: str) -> str {
+    let .Code { code } = output.status else { return "" }
+    " ($program exited with status $code)"
+}

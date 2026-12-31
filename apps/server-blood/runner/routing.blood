@@ -1,0 +1,43 @@
+namespace server.runner
+
+pub fn Workers.take(mut workers: Workers, move envelope: server.wire.Envelope, frame: server.wire.Frame, to_server: server.wire.Outgoing) needs { Machine } {
+    match move envelope {
+        .Request { id, method } => workers.take_request(id, method, frame, to_server),
+        .Abort { id } => { let _ = workers.cancel(id) || workers.agents.cancel(id) },
+        .StreamCredit { stream, bytes } => { let _ = workers.streams.deliver_flow(stream, .Credit(bytes)) },
+        .StreamCancel { stream } => { let _ = workers.streams.deliver_flow(stream, .Cancel) },
+        .StreamChunk { stream } => { if workers.streams.is_receiving(stream) { workers.streams.deliver_piece(stream, read_chunk(frame) ?? broken_piece()) } },
+        .StreamEnd { stream } => { if workers.streams.is_receiving(stream) { workers.streams.deliver_piece(stream, read_end(frame) ?? broken_piece()) } },
+        .Reply { id } => workers.take_reply(id, frame),
+        .Ack { journal, seq } => workers.take_confirmation(journal, seq),
+        .Hello | .Received { .. } | .Other => {},
+    }
+}
+
+priv fn Workers.take_request(mut workers: Workers, id: u64, method: str, frame: server.wire.Frame, to_server: server.wire.Outgoing) needs { Machine } {
+    if AgentDesk.knows(method) { return workers.agents.take(id, method, frame) }
+    let .Some(known) = Method.named(method) else { return to_server.send(answer_refusal(id, method, "The runner doesn't know $method")) }
+    let .Ok(request) = try Request.read(id, method.clone(), frame.clone()) else { return to_server.send(answer_refusal(id, method, "The request can't be read")) }
+    if known is .Terminal(method) { return workers.take_terminal_request(method, mut request, to_server) }
+    if request.upload_stream() is .Some(stream) { workers.streams.expect(stream) }
+    if known is .Repository(.GitEnvironment) && request.optional_text(0) is .Some(folder) { workers.keep_environment_fresh(folder, to_server) }
+    workers.submit(move request, to_server)
+}
+
+priv fn Workers.take_terminal_request(workers: Workers, method: TerminalMethod, mut request: Request, to_server: server.wire.Outgoing) needs { std.sys.Fs } {
+    match try read_terminal_command(method, mut request) {
+        .Ok(command) => workers.desk.tell(.Asked { request: request.id, command: command.clone() }),
+        .Err(thrown) => to_server.send(answer_refusal(request.id, request.method, thrown.message)),
+    }
+}
+
+priv fn Workers.take_reply(workers: Workers, call: u64, frame: server.wire.Frame) {
+    if call >= server.harness.FIRST_CALLBACK { return workers.agents.note_reply(call, message_value(frame)) }
+    workers.desk.tell(.Replied { call, reply: read_reply(frame) ?? .Failed("The server's reply can't be read") })
+}
+
+priv fn Workers.take_confirmation(workers: Workers, journal: str, seq: u64) { if journal == workers.events.id { workers.events.confirm(seq) } }
+
+priv fn Request.upload_stream(request: Request) -> Option<u64> {
+    if StreamMethod.named(request.method) == .Some(.ReceiveFile) { request.number_field(1, "$$stream") } else { .None }
+}

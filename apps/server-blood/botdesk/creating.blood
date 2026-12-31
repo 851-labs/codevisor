@@ -1,0 +1,134 @@
+namespace server.botdesk
+
+pub struct Spec {
+    pub id: str,
+    pub name: str,
+    pub about: Option<str>,
+    pub symbol: str,
+    pub mascot: server.values.Value,
+    pub harness: str,
+    pub selections: Option<server.values.Value>,
+    pub projects: Vec<str>,
+    pub files_from: Option<server.values.Value>,
+}
+
+priv struct Made { slug: str, checkouts: Vec<Checkout>, project: Option<str>, chat: Option<server.values.Value> }
+
+priv const GREETING: str = "<codevisor-event type=\"bot.created\">\nThe user just created you and hasn't written to you yet. Introduce yourself now: send a short hello, then a second message that asks what they'd like you to do.\n</codevisor-event>"
+
+fn create_bot(app: server.app.App, payload: server.values.Value) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if payload.owned("id") is .Some(id) { if app.with_store({ mut store => server.bots.bot(mut store.db, id)? })? is .Some(known) { return server.http.ok(known) } }
+    let bot = build_bot(app, Spec {
+        id: std.text.lower(payload.owned("id") ?? server.db.new_id()),
+        name: payload.said("name"),
+        about: .None,
+        symbol: payload.said("symbolName"),
+        mascot: new_mascot(app, payload.record("mascot"))?,
+        harness: payload.said("harnessId"),
+        selections: picks_in(payload),
+        projects: payload.texts_of("projectIds"),
+        files_from: .None,
+    })?
+    let _ = sync_instructions(app, bot)
+    let _ = try server.prompts.queue_from_system(app, bot.said("sessionId"), GREETING)
+    server.prompts.drain_later(app, bot.said("sessionId"))
+    server.http.created(bot)
+}
+
+pub fn build_bot(app: server.app.App, spec: Spec) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let name = std.text.trim(spec.name).clone()
+    if name == "" { fail server.http.refused(422, "A bot needs a name") }
+    let sources = sources_of(app, spec.projects)?
+    let made = Made { slug: claimed_slug(app, name)?, checkouts: [], project: .None, chat: .None }
+    let built = try assemble(app, spec, name, sources, mut made)
+    match built {
+        .Ok(bot) => bot,
+        .Err(problem) => {
+            made.undo(app)
+            fail problem.clone()
+        },
+    }
+}
+
+pub fn picks_in(payload: server.values.Value) -> Option<server.values.Value> { if payload.has("configSelections") { .Some(payload.record("configSelections")) } else { .None } }
+
+priv fn assemble(app: server.app.App, spec: Spec, name: str, sources: Vec<Source>, mut made: Made) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    try { put_together(app, spec, name, sources, mut made)? } catch {
+        server.http.Refused { status, message, code, details } => fail server.http.Refused { status, message, code, details },
+        server.http.Gone {} => fail server.http.refused(500, "The connection closed"),
+        server.db.Failure { message, code, missing } => fail server.app.database_refusal(server.db.Failure { message, code, missing }),
+        server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, thrown } => fail server.app.runner_refusal(server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, thrown }),
+    }
+}
+
+priv fn put_together(app: server.app.App, spec: Spec, name: str, sources: Vec<Source>, mut made: Made) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let root = app.settings.places().bot(made.slug)
+    let folders = copy_home(spec.files_from, root)?
+    for source in sources { made.checkouts.push(check_out(app, made.slug, source, mut folders)?) }
+    write_instructions(root, instructions_block(name, spec.about, [checkout.repository() for checkout in made.checkouts], []))?
+
+    let home = app.with_store({ mut store => server.workspaces.create_project(mut store.db, server.values.object().with_text("folderPath", root).with_text("name", name))? })?
+    let project = home.said("id")
+    made.project = .Some(project.clone())
+    let _ = app.say("project.created", project, server.projects.project_or_fail(app, project)?)?
+
+    let workspace = server.db.new_id()
+    let wanted = server.values.object()
+        .with_text("projectId", project)
+        .with_text("harnessId", spec.harness)
+        .with_some("configSelections", spec.selections.clone())
+        .with_text("workspaceId", workspace)
+        .with_text("title", name)
+    let chat = server.sessions.create_if_missing(app, wanted)?.session
+    let _ = server.sessions.apply_update(app, chat.said("id"), server.values.object().with_text("title", name).with_text("titleIntent", "rename"))?
+    made.chat = .Some(chat.clone())
+
+    let record = server.values.object()
+        .with_text("id", spec.id)
+        .with_text("name", name)
+        .with_some_text("about", spec.about)
+        .with_text("symbolName", spec.symbol)
+        .with("mascot", spec.mascot.clone())
+        .with_text("slug", made.slug)
+        .with_text("projectId", project)
+        .with_copy_as("sessionId", chat, "id")
+        .with_text("workspaceId", workspace)
+        .with("projects", server.values.list([checkout.record() for checkout in made.checkouts]))
+    let bot = app.with_store({ mut store => server.bots.create_bot(mut store.db, record)? })?
+    tell_changed(app, bot)?
+    bot
+}
+
+fn tell_changed(app: server.app.App, bot: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } { let _ = app.say("bot.updated", bot.said("id"), server.values.object().with_copy("id", bot))? }
+
+priv fn claimed_slug(app: server.app.App, name: str) -> str needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    server.storage.require_connected(app)?
+    let taken = [server.files.name_of(bot.said("rootPath")) for bot in app.with_store({ mut store => server.bots.bots(mut store.db)? })?]
+    let request = server.values.object()
+        .with_text("root", app.settings.bots_root())
+        .with("alsoTakenIn", server.values.texts([app.settings.old_bots_root()]))
+        .with("takenNames", server.values.texts(taken))
+        .with("naming", server.values.object().with_text("base", server.projects.slug_of(name) ?? "bot"))
+    let claimed = app.runner.checkouts("claimNamedFolder", [request])?
+    let .Some(slug) = claimed.as_text() else { fail server.http.refused(500, "Could not allocate a bot folder") }
+    slug.to_owned()
+}
+
+priv fn Made.undo(made: Made, app: server.app.App) needs { server.app.AppHost } {
+    if made.chat is .Some(chat) { let _ = try server.archives.retire_chat(app, chat) }
+    if made.project is .Some(project) { forget_home(app, project, made.chat) }
+    for back in 1..=made.checkouts.len() { made.checkouts[made.checkouts.len() - back].undo(app) }
+    let options = server.values.object().with_text("trashRoot", app.settings.trash_root()).with_text("id", "bot-${made.slug}")
+    let _ = try app.runner.checkouts("trashDirectory", [server.values.text(app.settings.places().bot(made.slug)), options])
+}
+
+priv fn forget_home(app: server.app.App, project: str, chat: Option<server.values.Value>) needs { server.app.AppHost } {
+    let _ = try app.with_store({ mut store => server.workspaces.delete_project(mut store.db, project)? })
+    if chat is .Some(known) {
+        tell_deleted(app, "session.deleted", known.said("id"))
+        tell_deleted(app, "workspace.deleted", known.said("workspaceId"))
+    }
+    tell_deleted(app, "project.deleted", project)
+}
+
+priv fn tell_deleted(app: server.app.App, kind: str, id: str) needs { server.app.AppHost } { if id != "" { let _ = try app.say(kind, id, server.values.object().with_text("id", id)) } }

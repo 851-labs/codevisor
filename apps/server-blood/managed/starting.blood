@@ -1,0 +1,33 @@
+namespace server.managed
+
+pub fn prepare_project(mut db: server.db.Database, assignment: Assignment) needs { server.db.Host } fails { server.db.Failure } { let _ = managed_view(mut db, empty_snapshot(assignment))? }
+
+pub fn open_desk(app: server.app.App) needs { server.app.AppHost } {
+    let assignment = assignment_of(app)
+    server.cloud.refresh_endpoints(app.settings.data, assignment.address)
+    app.managed.records.open(app.settings.data)
+    if app.settings.awaits_commit { app.managed.gate.require_commit() }
+}
+
+pub fn start_sandbox(app: server.app.App) needs { server.app.AppHost } {
+    if app.settings.awaits_commit { await_commit(app) }
+    settle_lost_turns(app)
+    app.later(.RefreshSandboxPlugins, server.values.object())
+    if assignment_of(app).project.repository is .None { return }
+    keep_branch(app)
+    keep_git_signed_in(app)
+}
+
+pub fn note_connected(app: server.app.App) needs { server.app.AppHost } {
+    if !is_managed(app) { return }
+    app.managed.gate.note_connected()
+    app.later(.RefreshSandboxPlugins, server.values.object())
+}
+
+pub fn answer_events(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    if request.is("GET", "/v1/events/socket") { return .Some(stream_navigation(app, request, mut connection)?) }
+    let parts = path_parts(request)
+    let is_chat = request.method == "GET" && parts.len() == 5 && parts[0] == "v1" && parts[1] == "sessions" && parts[3] == "events" && parts[4] == "socket"
+    if !is_chat { return .None }
+    .Some(stream_chat(app, request, mut connection, parts[2])?)
+}

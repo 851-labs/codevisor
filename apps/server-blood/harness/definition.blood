@@ -1,0 +1,28 @@
+namespace server.harness
+
+pub struct Definition {
+    pub id: str,
+    pub name: str,
+    pub binaries: Vec<str>,
+    pub other_paths: Vec<str> = [],
+    pub required: Vec<str> = [],
+    pub launch: Launching = Launching { command: "", args: [] },
+}
+
+pub struct Launching {
+    pub command: str,
+    pub args: Vec<str>,
+    pub env: Vec<str> = [],
+    pub files: Vec<LaunchFile> = [],
+    pub trust: Option<TrustFlag> = .None,
+}
+
+pub struct LaunchFile { pub flag: str, pub name: str, pub contents: str }
+
+pub struct TrustFlag { pub args: Vec<str>, pub probe: Vec<str>, pub mentions: str = "" }
+
+pub fn Definition.places(definition: Definition) -> Vec<str> {
+    let places = definition.binaries.clone()
+    places.append_cloned(definition.other_paths)
+    places
+}

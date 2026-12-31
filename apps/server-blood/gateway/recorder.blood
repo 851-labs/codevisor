@@ -1,0 +1,169 @@
+namespace server.gateway
+
+pub linear struct Recorder { priv held: std.sync.Shared<std.sync.Mutex<Record>> }
+
+priv struct Record {
+    chat: str,
+    is_shown: bool,
+    digest: str,
+    description: Option<str>,
+    status: Option<str> = .None,
+    calls: Vec<server.values.Value> = [],
+    apps: Vec<server.values.Value> = [],
+    icon: Option<server.values.Value> = .None,
+    active_icon: Option<server.values.Value> = .None,
+    files_shown: u64 = 0,
+    told_ns: Option<u64> = .None,
+    is_due: bool = false,
+    is_over: bool = false,
+}
+
+priv const PAUSE_NS: u64 = 250000000
+priv const LONGEST_DESCRIPTION: u64 = 80
+priv const LONGEST_STATUS: u64 = 120
+priv const LONGEST_ERROR: u64 = 200
+priv const MOST_CALLS: u64 = 50
+priv const MOST_FILES: u64 = 12
+priv const MOST_APPS: u64 = 8
+priv const ERROR_NAMES: str = "^\\s*(?:[A-Za-z]*Error:\\s*)+"
+priv const STACK_TAIL: str = "\\s+at\\s+(?:<anonymous>|[\\w$$.]+\\s*\\(|file:|node:).*$$"
+
+pub fn Recorder.new(door: Door, args: server.values.Value, is_shown: bool) -> Recorder {
+    let digest = server.delivery.digest_of_arguments(args)
+    let record = Record { chat: door.chat.clone(), is_shown, digest, description: label_of(args.said("description")) }
+    Recorder { held: std.sync.Shared.new_mutex(record) }
+}
+
+pub fn Recorder.share(recorder: Recorder) -> Recorder { Recorder { held: recorder.held.share() } }
+
+pub fn Recorder.release(move recorder: Recorder) {
+    let Recorder { held } = move recorder
+    std.sync.Shared.release_mutex(move held)
+}
+
+pub fn Recorder.start(recorder: Recorder, app: server.app.App) needs { server.app.AppHost } { recorder.held.with_mutex({ mut record => record.tell(app, "running", .None) }) }
+
+pub fn Recorder.status(recorder: Recorder, app: server.app.App, text: str) needs { server.app.AppHost } {
+    recorder.change(app, { mut record =>
+        let said = shortened(text, LONGEST_STATUS)
+        record.status = if said == "" { .None } else { .Some(said) }
+        true
+    })
+}
+
+pub fn Recorder.touch(recorder: Recorder, app: server.app.App, icon: server.values.Value) needs { server.app.AppHost } {
+    recorder.change(app, { mut record =>
+        let named = if record.icon is .Some(known) { if is_bare_surface(known, icon) { icon.clone() } else { known.clone() } } else { icon.clone() }
+        if is_icon(record.icon, named) && is_icon(record.active_icon, icon) { return false }
+        record.icon = .Some(named)
+        record.active_icon = .Some(icon.clone())
+        true
+    })
+}
+
+pub fn Recorder.call(recorder: Recorder, app: server.app.App, call: server.values.Value) needs { server.app.AppHost } {
+    recorder.change(app, { mut record =>
+        let files = call.items_of("files")
+        let room = std.num.min(MOST_FILES.saturating_sub(record.files_shown), files.len)
+        record.files_shown += room
+        let shown = call.clone().without("files").without("error")
+        if room > 0 { shown.put("files", server.values.list(files[..room].to_vec())) }
+        if call.owned("error") is .Some(error) { shown.put("error", server.values.text(error_summary(error, LONGEST_ERROR))) }
+        record.calls.push(shown)
+        if record.calls.len() > MOST_CALLS { let _ = try record.calls.remove(0) }
+        true
+    })
+}
+
+pub fn Recorder.show_app(recorder: Recorder, app: server.app.App, view: server.values.Value) needs { server.app.AppHost } {
+    recorder.change(app, { mut record =>
+        record.apps.push(view.clone())
+        if record.apps.len() > MOST_APPS { let _ = try record.apps.remove(0) }
+        true
+    })
+}
+
+pub fn Recorder.catch_up(recorder: Recorder, app: server.app.App) needs { server.app.AppHost } {
+    let now = std.sys.Clock.now()
+    recorder.held.with_mutex({ mut record => if record.is_due && !record.is_over && record.waits_ns(now) == 0 { record.tell(app, "running", .None) } })
+}
+
+pub fn Recorder.waits_ns(recorder: Recorder) -> Option<u64> needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    recorder.held.with_mutex({ mut record => if record.is_due && !record.is_over { .Some(record.waits_ns(now)) } else { .None } })
+}
+
+pub fn Recorder.finish(recorder: Recorder, app: server.app.App, error: Option<str>) needs { server.app.AppHost } {
+    recorder.held.with_mutex({ mut record =>
+        if record.is_over { return }
+        record.is_over = true
+        if error is .Some(message) { record.tell(app, "failed", .Some(error_summary(message, LONGEST_ERROR))) } else { record.tell(app, "completed", .None) }
+    })
+}
+
+pub fn report_skill_read(app: server.app.App, door: Door, name: Option<str>, is_ok: bool) needs { server.app.AppHost } {
+    if door.client is .Some(_) || server.managed.is_managed(app) { return }
+    let asked = std.text.trim(name ?? "")
+    let skill = server.values.object().with_some_text("name", if asked == "" { .None } else { .Some(asked) }).with_flag("ok", is_ok)
+    let _: Option<()> = try server.delivery.apply_event(app, door.chat, server.delivery.output_event(server.values.object().with_text("kind", "codevisor_skill").with("skill", skill)), .None)
+}
+
+fn shortened(text: str, most: u64) -> str {
+    let said = server.text.collapsed(text)
+    if server.text.unit_length(said) <= most { return said }
+    "${std.text.trim(server.text.first_units(said, most - 1))}…"
+}
+
+fn error_summary(error: str, most: u64) -> str {
+    let line = first_said_line(error) ?? error.clone()
+    let bare = server.text.replaced(server.text.replaced(line, ERROR_NAMES, { _ => "" }), STACK_TAIL, { _ => "" })
+    shortened(if bare == "" { line } else { bare }, most)
+}
+
+priv fn label_of(description: str) -> Option<str> { .Some(shortened(first_said_line(description)?, LONGEST_DESCRIPTION)) }
+
+priv fn first_said_line(text: str) -> Option<str> {
+    for line in std.text.split(text, "\n") { if std.text.trim(line) != "" { return .Some(line.clone()) } }
+    .None
+}
+
+priv fn Recorder.change(recorder: Recorder, app: server.app.App, work: (mut Record) -> bool) needs { server.app.AppHost } {
+    let now = std.sys.Clock.now()
+    recorder.held.with_mutex({ mut record =>
+        if record.is_over || !work(mut record) { return }
+        if record.waits_ns(now) == 0 { record.tell(app, "running", .None) } else { record.is_due = true }
+    })
+}
+
+priv fn Record.waits_ns(record: Record, now: u64) -> u64 {
+    let .Some(told) = record.told_ns else { return 0 }
+    (told + PAUSE_NS).saturating_sub(now)
+}
+
+priv fn Record.tell(mut record: Record, app: server.app.App, state: str, error: Option<str>) needs { server.app.AppHost } {
+    record.told_ns = .Some(std.sys.Clock.now())
+    record.is_due = false
+    if !record.is_shown { return }
+    let payload = server.values.object()
+        .with_text("kind", "codevisor_execution")
+        .with_text("argsHash", record.digest)
+        .with("execution", record.execution(state, error))
+    let _: Option<()> = try server.delivery.apply_event(app, record.chat, server.delivery.output_event(payload), .None)
+}
+
+priv fn Record.execution(record: Record, state: str, error: Option<str>) -> server.values.Value {
+    let shown = server.values.object()
+        .with_text("state", state)
+        .with_some_text("description", record.description)
+        .with_some_text("status", record.status)
+        .with("calls", server.values.list(record.calls.clone()))
+    if record.apps.len() > 0 { shown.put("apps", server.values.list(record.apps.clone())) }
+    shown.with_some_text("error", error).with_some("icon", record.icon.clone()).with_some("activeIcon", record.active_icon.clone())
+}
+
+priv fn is_icon(known: Option<server.values.Value>, icon: server.values.Value) -> bool { if known is .Some(value) { value.same_as(icon) } else { false } }
+
+priv fn is_bare_surface(icon: server.values.Value, next: server.values.Value) -> bool {
+    if !icon.is_text("kind", "builtin") { return false }
+    (icon.is_text("id", "browser") && next.is_text("kind", "site")) || (icon.is_text("id", "computer") && next.is_text("kind", "app"))
+}

@@ -1,0 +1,37 @@
+namespace server.fleet
+
+pub linear struct Tickets { priv issued: std.sync.Shared<std.sync.Mutex<Vec<Ticket>>> }
+
+priv struct Ticket { code: str, agent: server.chats.AgentRef }
+
+pub const TICKET_HEADER: str = "x-codevisor-caller-agent-ticket"
+priv const TICKET_BYTES: u64 = 32
+
+pub fn Tickets.new() -> Tickets { Tickets { issued: std.sync.Shared.new_mutex([]) } }
+
+pub fn Tickets.share(tickets: Tickets) -> Tickets { Tickets { issued: tickets.issued.share() } }
+
+pub fn Tickets.release(move tickets: Tickets) {
+    let Tickets { issued } = move tickets
+    std.sync.Shared.release_mutex(move issued)
+}
+
+pub fn Tickets.issue(tickets: Tickets, agent: server.chats.AgentRef) -> Option<str> needs { std.sys.Random } {
+    let .Ok(bytes) = try std.sys.Random.bytes(TICKET_BYTES) else { return .None }
+    let code = std.enc.base64_str(bytes, .UrlNoPad)
+    tickets.issued.with_mutex({ mut issued => issued.push(Ticket { code: code.clone(), agent: agent.clone() }) })
+    .Some(code)
+}
+
+pub fn Tickets.take(tickets: Tickets, code: str) -> Option<server.chats.AgentRef> {
+    tickets.issued.with_mutex({ mut issued =>
+        let .Some(at) = issued.find_index({ ticket => ticket.code == code }) else { return Option<server.chats.AgentRef>.None }
+        let agent = issued[at].agent.clone()
+        let _ = try issued.swap_remove(at)
+        .Some(agent)
+    })
+}
+
+pub fn Tickets.revoke(tickets: Tickets, code: Option<str>) { if code is .Some(known) { let _ = tickets.take(known) } }
+
+pub fn caller_agent(app: server.app.App, request: server.http.Request) -> Option<server.chats.AgentRef> { app.tickets.take(request.header(TICKET_HEADER)?) }

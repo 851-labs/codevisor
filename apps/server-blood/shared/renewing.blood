@@ -1,0 +1,101 @@
+namespace server.shared
+
+priv const PATIENCE_MS: u64 = 15000
+priv const CODEX_TOKENS: str = "https://auth.openai.com/oauth/token"
+priv const CODEX_CLIENT: str = "app_EMoamEEZ73f0CkXaXp7hrann"
+priv const CLAUDE_TOKENS: str = "https://platform.claude.com/v1/oauth/token"
+priv const CLAUDE_CLIENT: str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
+priv const CLAUDE_BETA: str = "oauth-2025-04-20"
+priv const TOO_MANY: u64 = 429
+priv const SERVER_TROUBLE: u64 = 500
+
+pub fn renewed(app: server.app.App, bundle: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let refresh = bundle.filled("refreshToken") ?? fail server.vault.refused(.SignInAgain)
+    if !bundle.is_text("ownership", "managed") { fail server.vault.refused(.SignInAgain) }
+    match bundle.said("harnessId") {
+        "codex" => renewed_codex(app, bundle, refresh)?,
+        "claude-code" => renewed_claude(app, bundle, refresh)?,
+        "pi" => renewed_pi(app, bundle, refresh)?,
+        "opencode" | "grok-build" => renewed_provider(app, bundle, refresh)?,
+        _ => fail server.vault.refused(.SignInAgain),
+    }
+}
+
+priv fn renewed_codex(app: server.app.App, bundle: server.values.Value, refresh: str) -> server.values.Value needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let answer = posted(app, CODEX_TOKENS, refresh_request(refresh, CODEX_CLIENT).to_json(), [json_header()])?
+    let said = accepted(answer)?
+    let tokens = server.values.object()
+        .with_text("access_token", said.filled("access_token") ?? fail server.vault.refused(.SignInAgain))
+        .with_text("refresh_token", said.filled("refresh_token") ?? refresh)
+        .with_some_text("id_token", server.text.either(said.filled("id_token"), bundle.filled("idToken")))
+        .with_some_text("account_id", bundle.filled("organizationId"))
+    codex_bundle(server.values.object().with("tokens", tokens), "managed") ?? fail server.vault.refused(.SignInAgain)
+}
+
+priv fn renewed_claude(app: server.app.App, bundle: server.values.Value, refresh: str) -> server.values.Value needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let answer = posted(app, CLAUDE_TOKENS, refresh_request(refresh, CLAUDE_CLIENT).to_json(), [json_header(), server.https.Header { name: "anthropic-beta", value: CLAUDE_BETA }])?
+    with_tokens(bundle, accepted(answer)?, refresh)?
+}
+
+priv fn renewed_provider(app: server.app.App, bundle: server.values.Value, refresh: str) -> server.values.Value needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let provider = bundle.said("providerId")
+    let answer = if bundle.is_text("harnessId", OPENCODE) && provider == OPENCODE {
+        let place = console_server(bundle.record("credential").record("metadata")) ?? fail server.vault.refused(.SignInAgain)
+        posted(app, "$place/auth/device/token", refresh_request(refresh, "opencode-cli").to_json(), [json_header(), server.https.Header { name: "accept", value: "application/json" }])?
+    } else {
+        let place = provider_endpoint(provider) ?? fail server.vault.refused(.SignInAgain)
+        let fields = refresh_request(refresh, if provider == "openai" { CODEX_CLIENT } else { GROK_CLIENT })
+        posted(app, place, form_of(fields), [server.https.Header { name: "content-type", value: "application/x-www-form-urlencoded" }])?
+    }
+    if !answer.is_ok() { fail server.vault.refused(.SignInAgain) }
+    let said = server.values.parse_json(answer.body) ?? server.values.object()
+    with_tokens(bundle, said, refresh)?.with_some_text("idToken", said.filled("id_token"))
+}
+
+priv fn renewed_pi(app: server.app.App, bundle: server.values.Value, refresh: str) -> server.values.Value needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let provider = bundle.said("providerId")
+    if !server.providers.signs_in_to_pi(provider) { fail server.vault.refused(.SignInAgain) }
+    match try server.providers.renewed_pi_credential(app, provider, provider_credential(bundle, refresh)) {
+        .Ok(credential) => {
+            let ends = credential.number_of("expires") ?? fail server.vault.refused(.SignInAgain)
+            if credential.filled("access") is .None || credential.filled("refresh") is .None { fail server.vault.refused(.SignInAgain) }
+            bundle.clone().with_copy_as("accessToken", credential, "access").with_copy_as("refreshToken", credential, "refresh").with_real("expiresAt", ends).with("credential", credential.clone())
+        },
+        .Err(failure) => fail unreachable(failure.message),
+    }
+}
+
+priv fn with_tokens(bundle: server.values.Value, said: server.values.Value, refresh: str) -> server.values.Value needs { std.sys.Clock } fails { server.vault.Refusal } {
+    let access = said.filled("access_token") ?? fail server.vault.refused(.SignInAgain)
+    let lasts = said.number_of("expires_in") ?? 0.0
+    if lasts <= 0.0 { fail server.vault.refused(.SignInAgain) }
+    bundle.clone().with_text("accessToken", access).with_text("refreshToken", said.filled("refresh_token") ?? refresh).with_real("expiresAt", server.text.now_ms() + lasts * 1000.0)
+}
+
+priv fn posted(app: server.app.App, url: str, body: str, headers: Vec<server.https.Header>) -> server.https.Answer needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let place = app.settings.sign_in_address(url)
+    let request = server.https.Request { url: place, method: "POST", headers: headers.clone(), body: body.clone(), timeout_ms: PATIENCE_MS, is_local: place.starts_with("http://"), stays_put: true }
+    match try request.send() {
+        .Ok(answer) => answer,
+        .Err(thrown) => fail unreachable(thrown.message),
+    }
+}
+
+priv fn accepted(answer: server.https.Answer) -> server.values.Value fails { server.vault.Refusal } {
+    let said = server.values.parse_json(answer.body) ?? server.values.object()
+    if answer.is_ok() { return said }
+    if answer.status == TOO_MANY || answer.status >= SERVER_TROUBLE { fail unreachable("HTTP ${answer.status}") }
+    let refusal = server.vault.refused(.SignInAgain)
+    fail server.vault.Refusal { reason: .SignInAgain, message: refusal.message.clone(), status: .Some(answer.status.to_u16()), detail: said.filled("error") }
+}
+
+priv fn unreachable(detail: str) -> server.vault.Refusal {
+    let refusal = server.vault.refused(.Offline)
+    server.vault.Refusal { reason: .Offline, message: refusal.message.clone(), detail: .Some(detail.clone()) }
+}
+
+priv fn refresh_request(refresh: str, client: str) -> server.values.Value { server.values.object().with_text("grant_type", "refresh_token").with_text("refresh_token", refresh).with_text("client_id", client) }
+
+priv fn form_of(fields: server.values.Value) -> str { std.text.join(["$name=${server.text.form_component(fields.said(name))}" for name in fields.names()], "&") }
+
+priv fn json_header() -> server.https.Header { server.https.Header { name: "content-type", value: "application/json" } }

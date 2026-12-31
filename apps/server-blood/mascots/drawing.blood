@@ -1,0 +1,43 @@
+namespace server.mascots
+
+pub const COMMAND: str = "draw-mascot"
+
+pub bundle DrawingHost = { std.sys.Fs, std.sys.Threads, server.gauges.Machine, server.sandbox.Engine }
+
+priv const STILL_PIXELS: u64 = 384
+const LOOP_PIXELS: u64 = 112
+const FRAMES_PER_SECOND: f64 = 12.0
+const FRAME_MS: u64 = 83
+
+pub fn draw(wish: str, output: str) -> bool needs { DrawingHost } {
+    let asked = server.values.parse_json_text(wish) ?? return false
+    let studio = server.sandbox.open_studio()
+    if move studio is .Some(opened) {
+        let drawn = drawn_with(opened, asked)
+        server.sandbox.Studio.close(move opened)
+        let bytes = drawn ?? return false
+        return (try server.files.write_bytes(output, bytes.view_of())) is .Ok(_)
+    }
+    false
+}
+
+priv fn drawn_with(studio: server.sandbox.Studio, asked: server.values.Value) -> Option<Vec<u8>> needs { DrawingHost } {
+    match asked.said("kind") {
+        "loop" => animation(studio, asked),
+        _ => still_picture(studio, asked),
+    }
+}
+
+priv fn still_picture(studio: server.sandbox.Studio, asked: server.values.Value) -> Option<Vec<u8>> needs { server.sandbox.Engine } {
+    let answer = studio.draw(asked.clone().with_number("size", STILL_PIXELS)) ?? return .None
+    if asked.is_text("kind", RIVE) { return .Some(std.bytes.of_str(answer.record("values").to_json())) }
+    let pixels = painted(answer, STILL_PIXELS) ?? return .None
+    let encoded: Option<Vec<u8>> = try image.png_encode(image.Image { w: STILL_PIXELS.to_u32(), h: STILL_PIXELS.to_u32(), pixels })
+    encoded
+}
+
+priv fn animation(studio: server.sandbox.Studio, asked: server.values.Value) -> Option<Vec<u8>> needs { DrawingHost } {
+    let length = studio.draw(asked.clone().with_text("kind", "length")) ?? return .None
+    let count = ((length.number_of("seconds") ?? 0.0) * FRAMES_PER_SECOND + 0.5).floor().to_u64()
+    .Some(server.webp.animated(frames_of(asked, count) ?? return .None, LOOP_PIXELS, LOOP_PIXELS))
+}

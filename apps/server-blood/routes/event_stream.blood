@@ -1,0 +1,97 @@
+namespace server.routes
+
+struct EventStream { server_id: str, session: Option<str>, cursor: i64, told: i64, is_socket: bool, is_over: bool }
+
+priv const KEEPALIVE_MS: u64 = 25000
+priv const NO_CURSOR: f64 = 9007199254740991.0
+priv const FINISHED: u16 = 1000
+
+fn stream_events(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Gone, server.db.Failure } {
+    let stream = open_stream(app, request, "", .None, false)?
+    connection.start_reply(request, 200, [server.http.header("Cache-Control", "no-cache"), server.http.header("Content-Type", "text/event-stream")])?
+    let conversation = connection.start_conversation()?
+    follow_events(app, mut connection, move conversation, stream)
+    .Taken
+}
+
+fn socket_events(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, session: Option<str>) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure } {
+    let stream = open_stream(app, request, app.settings.id, session, true)?
+    let conversation = connection.accept_socket(request)?
+    follow_events(app, mut connection, move conversation, stream)
+    .Taken
+}
+
+priv fn open_stream(app: server.app.App, request: server.http.Request, server_id: str, session: Option<str>, is_socket: bool) -> EventStream needs { server.app.AppHost } fails { server.db.Failure } {
+    let since = asked_number(request, "since")
+    if since < NO_CURSOR { return EventStream { server_id: server_id.clone(), session: session.clone(), cursor: since.to_i64(), told: since.to_i64(), is_socket, is_over: false } }
+
+    let latest = app.with_store({ mut store => server.chats.read_batch(mut store.db, i64.MAX, session)? })?.cursor
+    EventStream { server_id: server_id.clone(), session: session.clone(), cursor: latest, told: 0, is_socket, is_over: false }
+}
+
+priv fn follow_events(app: server.app.App, mut connection: server.http.Connection, move conversation: server.http.Conversation, stream: EventStream) needs { server.app.AppHost } {
+    let outbox = conversation.outbox.share()
+    let watching = app.feed.watch(stream.session, outbox)
+    let state = stream.clone()
+    state.step(app, mut connection, outbox, true)
+    conversation.hold(mut connection, KEEPALIVE_MS, { moment, mut connection =>
+        match moment {
+            .Heard { .. } => {},
+            .Woken => state.step(app, mut connection, outbox, false),
+            .Quiet => state.step(app, mut connection, outbox, true),
+        }
+    })
+    server.app.Watching.end(move watching)
+    server.http.Outbox.release(move outbox)
+    server.http.Conversation.close(move conversation)
+}
+
+priv fn EventStream.step(mut stream: EventStream, app: server.app.App, mut connection: server.http.Connection, outbox: server.http.Outbox, is_heartbeat: bool) needs { server.app.AppHost } {
+    if stream.is_over { return }
+    let drained: Option<()> = try stream.drain(app, mut connection, is_heartbeat)
+    if drained is .None { stream.is_over = true }
+    if stream.is_over { outbox.close(FINISHED, "snapshot required") }
+}
+
+priv fn EventStream.drain(mut stream: EventStream, app: server.app.App, mut connection: server.http.Connection, is_heartbeat: bool) needs { server.app.AppHost } fails { server.http.Gone, server.db.Failure } {
+    loop {
+        let batch = app.with_store({ mut store => server.workspaces.sync_batch(mut store.db, stream.cursor, stream.session)? })?
+        if batch.is_on("requiresSnapshot") { return stream.finish(mut connection, whole_number(batch, "cursor"))? }
+        if batch.items_of("events").len == 0 { break }
+        for event in batch.items_of("events") { stream.pass(mut connection, event)? }
+    }
+    if is_heartbeat { stream.write(mut connection, stream.control("keepalive", stream.told))? }
+}
+
+priv fn EventStream.finish(mut stream: EventStream, mut connection: server.http.Connection, cursor: i64) needs { server.app.AppHost } fails { server.http.Gone } {
+    stream.is_over = true
+    stream.write(mut connection, stream.control("snapshot_required", cursor))?
+}
+
+priv fn EventStream.pass(mut stream: EventStream, mut connection: server.http.Connection, event: server.values.Value) needs { server.app.AppHost } fails { server.http.Gone } {
+    let id = stream.position_of(event)
+    let shown = event.clone().with_real("id", id.to_f64()).with_real("previousEventId", stream.cursor.to_f64())
+    stream.write(mut connection, shown)?
+    stream.cursor = id
+    stream.told = id
+}
+
+priv fn EventStream.position_of(stream: EventStream, event: server.values.Value) -> i64 {
+    if stream.session is .Some(_) { return whole_number(event, "subjectRevision") }
+    if event.has("globalEventId") { whole_number(event, "globalEventId") } else { whole_number(event, "id") }
+}
+
+priv fn EventStream.control(stream: EventStream, kind: str, revision: i64) -> server.values.Value needs { server.app.AppHost } {
+    server.values.object()
+        .with_real("id", revision.to_f64())
+        .with_text("serverId", stream.server_id)
+        .with_text("kind", kind)
+        .with_text("subjectId", stream.session ?? "")
+        .with_text("createdAt", server.db.now())
+        .with("payload", server.values.object())
+}
+
+priv fn EventStream.write(stream: EventStream, mut connection: server.http.Connection, event: server.values.Value) needs { server.app.AppHost } fails { server.http.Gone } {
+    if stream.is_socket { return connection.write_message(event.to_json())? }
+    connection.write_text("id: ${whole_number(event, "id")}\nevent: ${event.said("kind")}\ndata: ${event.to_json()}\n\n")?
+}

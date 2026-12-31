@@ -1,0 +1,110 @@
+namespace server.simulators
+
+priv const AVAILABLE: str = "available"
+priv const PROBING: str = "available:probing"
+priv const YES_FRESH_MS: f64 = 300000.0
+priv const NO_FRESH_MS: f64 = 30000.0
+priv const LONGEST_NAME: u64 = 120
+priv const BOOTED: str = "Booted"
+
+pub fn are_available(app: server.app.App) -> bool needs { server.app.AppHost } {
+    if !app.settings.uses_desktop || std.os.target() != .MacOs || !server.companion.is_app_open(app) { return false }
+    if fresh_probe(app) is .Some(known) { return known }
+    app.in_lane(PROBING, { => fresh_probe(app) ?? probe(app) })
+}
+
+pub fn listed() -> server.values.Value needs { std.sys.Process } fails { server.http.Refused } { listing_of(raw_listing()?) }
+
+fn perform(udid: str, action: str) needs { std.sys.Process } fails { server.http.Refused } {
+    let device = device_with(udid)?
+    let id = device.said("udid")
+    let is_off = device.is_text("state", OFF)
+    if action == "boot" && device.is_text("state", BOOTED) { return }
+    if action != "boot" && !is_off { let _ = simctl(["shutdown", id.clone()], SLOW_S)? }
+    if action == "boot" || action == "restart" { let _ = simctl(["boot", id.clone()], BOOT_S)? }
+    if action == "delete" { let _ = simctl(["delete", id], SLOW_S)? }
+}
+
+fn create(name: str, kind: str, runtime: str) -> str needs { std.sys.Process } fails { server.http.Refused } {
+    let trimmed = simulator_name(name)?
+    if !is_identifier(kind) || !is_identifier(runtime) { fail server.http.bad_request("Invalid device type or runtime") }
+    let created = std.text.trim(simctl(["create", trimmed, kind.clone(), runtime.clone()], SLOW_S)?)
+    if !server.text.matches(created, UDID) { fail server.http.refused(502, "simctl create failed") }
+    std.text.upper(created)
+}
+
+fn rename(udid: str, name: str) needs { std.sys.Process } fails { server.http.Refused } {
+    let device = device_with(udid)?
+    let _ = simctl(["rename", device.said("udid"), simulator_name(name)?], USUAL_S)?
+}
+
+fn settings(app: server.app.App, udid: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let id = known_udid(udid)?
+    device_settings(app, id).with("location", app.simulators.get("place:$id") ?? server.values.text("none"))
+}
+
+fn change_settings(app: server.app.App, change: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let id = known_udid(change.said("udid"))?
+    for words in screen_changes(change) { let _ = simctl(["ui", id.clone(), words.name.clone(), words.value.clone()], USUAL_S)? }
+    if change.owned("location") is .Some(place) {
+        let _ = simctl(location_words(id, place), USUAL_S)?
+        app.simulators.put("place:$id", server.values.text(place))
+    }
+    change_device(app, id, change)?
+    settings(app, id)?
+}
+
+fn screenshot(udid: str) -> Vec<u8> needs { server.app.AppHost } fails { server.http.Refused } {
+    let id = known_udid(udid)?
+    let folder = server.http.allowed(try server.files.make_temporary_folder("codevisor-simulator-"))?
+    let path = server.files.join(folder, "screenshot.png")
+    let said = try simctl(["io", id, "screenshot", "--type=png", path.clone()], USUAL_S)
+    let picture = try server.files.bytes_of(path)
+    server.files.remove_tree_quietly(folder)
+    if said is .Err(refused) { fail refused.clone() }
+    server.http.allowed(picture)?.view_of().to_vec()
+}
+
+priv struct ScreenChange { name: str, value: str }
+
+priv fn screen_changes(change: server.values.Value) -> Vec<ScreenChange> {
+    let changes: Vec<ScreenChange> = []
+    if change.owned("appearance") is .Some(value) { changes.push(ScreenChange { name: "appearance", value }) }
+    if change.owned("contentSize") is .Some(value) { changes.push(ScreenChange { name: "content_size", value }) }
+    if change.flag_of("increaseContrast") is .Some(is_on) { changes.push(ScreenChange { name: "increase_contrast", value: if is_on { "enabled" } else { "disabled" } }) }
+    changes
+}
+
+priv fn location_words(udid: str, place: str) -> Vec<str> {
+    match place {
+        "apple" => ["location", udid.clone(), "run", "Apple"],
+        "city-run" => ["location", udid.clone(), "run", "City Run"],
+        "city-bicycle-ride" => ["location", udid.clone(), "run", "City Bicycle Ride"],
+        "freeway-drive" => ["location", udid.clone(), "run", "Freeway Drive"],
+        _ => ["location", udid.clone(), "clear"],
+    }
+}
+
+priv fn simulator_name(name: str) -> str fails { server.http.Refused } {
+    let trimmed = std.text.trim(name)
+    if trimmed == "" || server.text.unit_length(trimmed) > LONGEST_NAME { fail server.http.bad_request("Choose a name for the simulator") }
+    trimmed
+}
+
+priv fn fresh_probe(app: server.app.App) -> Option<bool> needs { std.sys.Clock } {
+    let known = app.simulators.get(AVAILABLE)?
+    let is_there = known.is_on("value")
+    let age = server.text.now_ms() - (known.number_of("at") ?? 0.0)
+    if age < (if is_there { YES_FRESH_MS } else { NO_FRESH_MS }) { .Some(is_there) } else { .None }
+}
+
+priv fn probe(app: server.app.App) -> bool needs { server.app.AppHost } {
+    let is_there = server.git.has_developer_tool("simctl") && has_runtimes()
+    app.simulators.put(AVAILABLE, server.values.object().with_flag("value", is_there).with_real("at", server.text.now_ms()))
+    is_there
+}
+
+priv fn has_runtimes() -> bool needs { std.sys.Process } {
+    let known: Option<server.values.Value> = try listed()
+    (known ?? server.values.object()).items_of("runtimes").len > 0
+}

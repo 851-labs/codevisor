@@ -1,0 +1,69 @@
+namespace server.tabs
+
+struct Load { session: str, requests: Vec<Request>, changed_at: u64, latest_address: Option<str> }
+
+priv struct Request { id: str, frame: Option<str>, loader: Option<str>, started_at: u64 }
+
+priv const QUIET_NS: u64 = 500000000
+priv const LONG_NS: u64 = 5000000000
+priv const ADDRESS_UNITS: u64 = 200
+priv const BACKGROUND: [str; 3] = ["WebSocket", "EventSource", "Ping"]
+priv const EVENT_STREAM: str = "text/event-stream"
+
+fn Load.new(session: str, now: u64) -> Load { Load { session: session.clone(), requests: [], changed_at: now, latest_address: .None } }
+
+fn Load.is_quiet(load: Load, now: u64) -> bool { now >= load.changed_at + QUIET_NS && load.requests.all({ request => request.is_long(now) }) }
+
+fn Load.hint(load: Load) -> str {
+    let .Some(address) = load.latest_address else { return "" }
+    ": the page is still making requests (latest $address). Wait for the content you need with a locator instead"
+}
+
+fn State.observe_loading(mut state: State, event: server.cdp.Event, now: u64) {
+    let session = event.session.clone() ?? return
+    let at = state.loads.find_index({ load => load.session == session }) ?? state.loads.len()
+    if at == state.loads.len() { state.loads.push(Load.new(session, now)) }
+    state.loads[at].observe(event.method, event.params, now)
+    if event.method == "Page.frameNavigated" || event.method == "Page.navigatedWithinDocument" {
+        if state.sessions.source_of(session) is .Some(target) { state.drop_snapshots(target) }
+    }
+}
+
+priv fn Load.observe(mut load: Load, method: str, params: server.values.Value, now: u64) {
+    match method {
+        "Network.requestWillBeSent" => load.start(params, now),
+        "Network.loadingFinished" => load.finish(params.said("requestId"), now),
+        "Network.loadingFailed" => load.finish(params.said("requestId"), now),
+        "Network.responseReceived" => if params.record("response").is_text("mimeType", EVENT_STREAM) { load.drop(params.said("requestId")) },
+        "Page.frameDetached" => load.requests.retain({ request => request.frame != params.owned("frameId") }),
+        "Page.frameNavigated" => load.replace_document(params),
+        _ => {},
+    }
+}
+
+priv fn Load.start(mut load: Load, params: server.values.Value, now: u64) {
+    if BACKGROUND.to_vec().contains(params.said("type")) { return }
+    let id = params.said("requestId")
+    load.drop(id)
+    load.requests.push(Request { id, frame: params.owned("frameId"), loader: params.owned("loaderId"), started_at: now })
+    load.changed_at = now
+    let address = params.record("request").owned("url")
+    load.latest_address = if address is .Some(known) { .Some("${server.text.first_units(known, ADDRESS_UNITS)}") } else { .None }
+}
+
+priv fn Load.finish(mut load: Load, id: str, now: u64) {
+    let was_long = load.requests.any({ request => request.id == id && request.is_long(now) })
+    load.drop(id)
+    if !was_long { load.changed_at = now }
+}
+
+priv fn Load.drop(mut load: Load, id: str) { load.requests.retain({ request => request.id != id }) }
+
+priv fn Load.replace_document(mut load: Load, params: server.values.Value) {
+    let .Some(frame) = params.part("frame") else { return }
+    if frame.has("parentId") { return }
+    let loader = frame.owned("loaderId")
+    load.requests.retain({ request => request.loader == loader })
+}
+
+priv fn Request.is_long(request: Request, now: u64) -> bool { now >= request.started_at + LONG_NS }

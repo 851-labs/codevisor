@@ -1,0 +1,64 @@
+namespace server.installs
+
+priv struct Version { core: Vec<u64>, prerelease: Vec<str> }
+
+priv const DIGITS: str = "^\\d+$$"
+priv const MAJOR: str = "^v?(\\d+)"
+
+pub fn is_newer(candidate: str, current: str) -> bool {
+    let left = version_in(candidate)
+    let right = version_in(current)
+    for at in 0..std.num.max(left.core.len(), right.core.len()) {
+        let mine = number_at(left.core, at)
+        let theirs = number_at(right.core, at)
+        if mine != theirs { return mine > theirs }
+    }
+    is_later_prerelease(left.prerelease, right.prerelease)
+}
+
+pub fn major_of(version: str) -> u64 {
+    let .Some(found) = server.text.first_match(version, MAJOR) else { return 0 }
+    whole(found.said(1))
+}
+
+priv fn version_in(text: str) -> Version {
+    let trimmed = std.text.trim(text).clone()
+    let bare = if trimmed.starts_with("v") { trimmed[1..].clone() } else { trimmed }
+    let plain = bare.split("+")[0].clone()
+    let (core, prerelease): (str, Vec<str>) = match try plain.find("-") {
+        .Ok(at) => (plain[..at].clone(), parts_after(plain, at + 1)),
+        .Err(_) => (plain, []),
+    }
+    Version { core: [whole(part) for part in core.split(".")], prerelease }
+}
+
+priv fn parts_after(text: str, from: u64) -> Vec<str> {
+    let rest = text[from..].clone()
+    [part.clone() for part in rest.split(".")]
+}
+
+priv fn number_at(parts: Vec<u64>, at: u64) -> u64 { if at < parts.len() { parts[at] } else { 0 } }
+
+priv fn whole(text: str) -> u64 {
+    if !server.text.matches(text, DIGITS) || text.len() > 18 { return 0 }
+    (server.text.number_in(text) ?? 0.0).to_u64()
+}
+
+priv fn is_later_prerelease(left: Vec<str>, right: Vec<str>) -> bool {
+    if left.len() == 0 || right.len() == 0 { return left.len() == 0 && right.len() > 0 }
+    for at in 0..std.num.max(left.len(), right.len()) {
+        if at >= left.len() { return false }
+        if at >= right.len() { return true }
+        if left[at] == right[at] { continue }
+        return is_later_part(left[at], right[at])
+    }
+    false
+}
+
+priv fn is_later_part(left: str, right: str) -> bool {
+    let is_left_number = server.text.matches(left, DIGITS)
+    let is_right_number = server.text.matches(right, DIGITS)
+    if is_left_number && is_right_number { return whole(left) > whole(right) }
+    if is_left_number != is_right_number { return is_right_number }
+    left > right
+}

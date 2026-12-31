@@ -1,0 +1,88 @@
+namespace server.terminals
+
+pub const SAVED_VERSION: u64 = 4
+priv const SAVED_FILE: str = "terminal-buffers.json"
+priv const SAVED_MODE: u32 = 0x180
+priv const FIRST_REOPENABLE_EXTERNALS: u64 = 3
+
+@derive(std.Json) pub struct SavedTerminals { pub version: u64, pub terminals: Vec<SavedTerminal> }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") pub struct SavedTerminal {
+    pub terminal_id: str,
+    pub session_id: str,
+    pub next_output_seq: u64,
+    pub closed: bool,
+    pub external: bool,
+    @std.Json(omit_empty) pub screen: Option<str>,
+    @std.Json(omit_empty) pub cols: Option<u64>,
+    @std.Json(omit_empty) pub rows: Option<u64>,
+    @std.Json(omit_empty) pub exit_code: Option<i64>,
+    @std.Json(omit_empty) pub frames: Option<Vec<SavedFrame>>,
+    @std.Json(omit_empty) pub launch: Option<SavedLaunch>,
+    @std.Json(omit_empty) pub cwd: Option<str>,
+    @std.Json(omit_empty) pub resume: Option<SavedResume>,
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") pub struct SavedFrame {
+    @std.Json(rename: "type") pub kind: str,
+    pub seq: u64,
+    @std.Json(omit_empty) pub data: Option<str>,
+    @std.Json(omit_empty) pub exit_code: Option<i64>,
+}
+
+@derive(std.Json) pub struct SavedLaunch {
+    pub cwd: str,
+    @std.Json(omit_empty) pub shell: Option<str>,
+    @std.Json(omit_empty) pub args: Option<Vec<str>>,
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") pub struct SavedResume {
+    pub argv: Vec<str>,
+    @std.Json(omit_empty) pub cwd: Option<str>,
+    pub cwd_from_report: bool,
+    pub uid: u32,
+}
+
+pub fn SavedTerminal.size(saved: SavedTerminal) -> Size {
+    Size { cols: saved.cols ?? UNKNOWN_SIZE.cols, rows: saved.rows ?? UNKNOWN_SIZE.rows }
+}
+
+pub fn SavedTerminal.can_restart(saved: SavedTerminal) -> bool { !saved.closed && !saved.external && saved.launch is .Some(_) }
+
+pub fn SavedTerminals.can_show(saved: SavedTerminals, terminal: SavedTerminal) -> bool {
+    !terminal.external || saved.version >= FIRST_REOPENABLE_EXTERNALS
+}
+
+pub fn take_saved_terminals(data: str) -> Option<SavedTerminals> needs { std.sys.Fs, std.sys.Stdio } {
+    let path = saved_path(data)
+    let .Ok(text) = try server.files.text_of(path) else { return .None }
+    server.files.remove_quietly(path)
+    match try std.json.decode<SavedTerminals>(text) {
+        .Ok(saved) => if saved.version >= 1 && saved.version <= SAVED_VERSION { .Some(saved.clone()) } else { .None },
+        .Err(_) => {
+            std.sys.Stdio.eprintln("[runner] Terminal buffer restore skipped: terminal-buffers.json isn't readable")
+            .None
+        },
+    }
+}
+
+pub fn save_terminals(data: str, saved: SavedTerminals) needs { std.sys.Fs } {
+    let path = saved_path(data)
+    if saved.terminals.len() == 0 { return server.files.remove_quietly(path) }
+    let _: Option<()> = try replace_file(path, std.json.encode(saved))
+}
+
+priv fn saved_path(data: str) -> str { server.files.join(data, SAVED_FILE) }
+
+priv fn replace_file(path: str, text: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let temporary = "$path.tmp"
+    server.files.remove_quietly(temporary)
+    write_private(temporary, text)?
+    server.files.rename(temporary, path)?
+}
+
+priv fn write_private(path: str, text: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let file = server.files.create_file(path, SAVED_MODE)?
+    defer std.sys.Fs.close_quiet(move file)
+    server.files.write_all(file, std.bytes.of_str(text))?
+}

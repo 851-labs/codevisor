@@ -1,0 +1,48 @@
+namespace server.plugins.filters
+
+pub struct Filter { pub explained: str, priv program: Option<server.cel.Program>, priv variables: Variables }
+
+pub struct Rejected { pub message: str }
+
+priv const MOST_LENGTH: u64 = 2000
+priv const EVERY_EVENT: str = "every event"
+priv const LIMITS: server.cel.Limits = server.cel.Limits { nodes: 1000, depth: 32, list: 100, map: 100, arguments: 8 }
+
+pub fn compiled(expression: Option<str>, schema: Option<server.values.Value>) -> Filter fails { Rejected } {
+    let text = std.text.trim(expression ?? "")
+    let variables = variables_for(shape_of(schema ?? server.values.missing()))
+    if text == "" { return Filter { explained: EVERY_EVENT.clone(), program: .None, variables } }
+    let length = server.text.unit_length(text)
+    if length > MOST_LENGTH { fail Rejected { message: "Filter is too long ($length characters, at most $MOST_LENGTH)." } }
+    let program = checked(text, variables.scope) catch { problem => fail Rejected { message: described(problem, text, variables.names) } }
+    if program.gives() != "bool" { fail Rejected { message: "Filter must be true or false, but it gives ${program.gives()}." } }
+    if guard_problem(program.tree, program.tree.root, 0) is .Some(problem) { fail Rejected { message: problem.clone() } }
+    Filter { explained: explained(program.tree, program.tree.root), program: .Some(program), variables }
+}
+
+pub fn Filter.matches(filter: Filter, payload: server.values.Value, context: Context) -> bool needs { std.sys.Fs } {
+    let .Some(program) = filter.program else { return true }
+    let .Ok(answer) = try program.run(filter.variables.given(payload, context)) else { return false }
+    answer is .Flag { on } && on
+}
+
+priv fn checked(text: str, scope: server.cel.Scope) -> server.cel.Program fails { server.cel.Problem } { server.cel.check(server.cel.parse(text, LIMITS)?, scope)? }
+
+priv fn described(problem: server.cel.Problem, text: str, names: Vec<str>) -> str {
+    let located = "${problem.message}${place_of(problem, text)}."
+    if problem.is_unknown_name { "$located Fields: ${std.text.join(names, ", ")}." } else { located }
+}
+
+priv fn place_of(problem: server.cel.Problem, text: str) -> str {
+    if !problem.has_place { return "" }
+    let start = std.text.floor_char_boundary(text, problem.start)
+    let snippet = std.text.trim(text[start..end_of_letter(text, std.num.max(start, problem.end))])
+    if snippet == "" { return " at character ${server.text.unit_length(text[..start]) + 1}" }
+    " in \"$snippet\""
+}
+
+priv fn end_of_letter(text: str, end: u64) -> u64 {
+    let edge = std.num.min(end, text.len)
+    while !text.is_char_boundary(edge) { edge += 1 }
+    edge
+}

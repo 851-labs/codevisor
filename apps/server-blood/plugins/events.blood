@@ -1,0 +1,111 @@
+namespace server.plugins
+
+pub struct Recorded { pub event: server.values.Value, pub is_duplicate: bool }
+
+priv const EVENT_COLUMNS: str = "id server_id event_name source_event_id occurred_at received_at"
+priv const INSERT_EVENT: str = """
+    insert or ignore into plugin_events
+      (id, server_id, account_id, event_name, source_event_id, occurred_at, received_at, data)
+      values (?, ?, ?, ?, ?, ?, ?, ?)
+    """
+priv const EVENT_FROM_SOURCE: str = """
+    select * from plugin_events
+      where server_id = ? and account_id = ? and event_name = ? and source_event_id = ?
+    """
+priv const EVENT: str = "select * from plugin_events where id = ?"
+priv const RECENT_EVENTS: str = """
+    select * from plugin_events where server_id = ? and event_name = ?
+      order by received_at desc, rowid desc limit ?
+    """
+priv const PRUNE_EVENTS: str = """
+    delete from plugin_events where received_at < ?
+      and id not in (select event_id from plugin_event_deliveries where state = 'pending')
+    """
+priv const ADD_DELIVERY: str = """
+    insert or ignore into plugin_event_deliveries
+      (subscription_id, event_id, state, created_at) values (?, ?, 'pending', ?)
+    """
+priv const PENDING_DELIVERIES: str = """
+    select e.*, d.subscription_id from plugin_event_deliveries d
+      join plugin_events e on e.id = d.event_id
+      where d.state = 'pending' order by d.created_at, d.rowid
+    """
+priv const MARK_DELIVERED: str = """
+    update plugin_event_deliveries set state = 'delivered'
+      where subscription_id = ? and event_id = ?
+    """
+priv const DELIVERED_SINCE: str = """
+    select count(*) as count from plugin_event_deliveries
+      where subscription_id = ? and state = 'delivered' and created_at >= ?
+    """
+priv const READ_CURSOR: str = "select cursor from plugin_event_cursors where source_key = ?"
+priv const SAVE_CURSOR: str = """
+    insert into plugin_event_cursors (source_key, cursor, updated_at) values (?, ?, ?)
+      on conflict(source_key) do update set cursor = excluded.cursor, updated_at = excluded.updated_at
+    """
+
+pub fn record_event(mut db: server.db.Database, occurrence: server.values.Value) -> Recorded needs { server.db.Host } fails { server.db.Failure } {
+    let fresh = occurrence.clone().with_text("id", server.db.new_id()).with_text("receivedAt", server.db.now())
+    if db.run(INSERT_EVENT, event_values(fresh))? > 0 { return Recorded { event: fresh, is_duplicate: false } }
+    let source = [
+        sql.text(occurrence.said("serverId")),
+        sql.text(occurrence.said("accountId")),
+        sql.text(occurrence.said("eventName")),
+        sql.text(occurrence.said("sourceEventId")),
+    ]
+    let .Some(row) = db.row(EVENT_FROM_SOURCE, source)? else { fail server.db.failed_with("Expected a database row") }
+    Recorded { event: shown_event(row), is_duplicate: true }
+}
+
+pub fn event(mut db: server.db.Database, id: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.row(EVENT, [sql.text(id)])? else { return .None }
+    .Some(shown_event(row))
+}
+
+pub fn recent_events(mut db: server.db.Database, server_id: str, name: str, most: i64) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    [shown_event(row) for row in db.rows(RECENT_EVENTS, [sql.text(server_id), sql.text(name), .Int(most)])?]
+}
+
+pub fn prune_events(mut db: server.db.Database, received_before: str) -> i64 needs { server.db.Host } fails { server.db.Failure } { db.run(PRUNE_EVENTS, [sql.text(received_before)])? }
+
+pub fn add_delivery(mut db: server.db.Database, subscription: str, event: str) -> bool needs { server.db.Host } fails { server.db.Failure } {
+    db.run(ADD_DELIVERY, [sql.text(subscription), sql.text(event), sql.text(server.db.now())])? > 0
+}
+
+pub fn pending_deliveries(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    [server.db.shown(row, "subscription_id").with("event", shown_event(row)) for row in db.rows(PENDING_DELIVERIES, [])?]
+}
+
+pub fn mark_delivered(mut db: server.db.Database, subscription: str, event: str) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(MARK_DELIVERED, [sql.text(subscription), sql.text(event)])?
+}
+
+pub fn delivered_since(mut db: server.db.Database, subscription: str, since: str) -> i64 needs { server.db.Host } fails { server.db.Failure } {
+    db.whole(DELIVERED_SINCE, [sql.text(subscription), sql.text(since)])? ?? 0
+}
+
+pub fn event_cursor(mut db: server.db.Database, source: str) -> Option<str> needs { server.db.Host } fails { server.db.Failure } { db.text(READ_CURSOR, [sql.text(source)])? }
+
+pub fn save_event_cursor(mut db: server.db.Database, source: str, cursor: Option<str>) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(SAVE_CURSOR, [sql.text(source), server.db.maybe(cursor), sql.text(server.db.now())])?
+}
+
+priv fn event_values(event: server.values.Value) -> Vec<sql.Val> {
+    let data = if event.get("data") is .Some(known) { known.to_json() } else { "null" }
+    [
+        sql.text(event.said("id")),
+        sql.text(event.said("serverId")),
+        sql.text(event.said("accountId")),
+        sql.text(event.said("eventName")),
+        sql.text(event.said("sourceEventId")),
+        sql.text(event.said("occurredAt")),
+        sql.text(event.said("receivedAt")),
+        sql.text(data),
+    ]
+}
+
+priv fn shown_event(row: server.values.Value) -> server.values.Value {
+    server.db.shown(row, EVENT_COLUMNS)
+        .with_some_text("accountId", row.filled("account_id"))
+        .with("data", server.values.parse_json_text(row.said("data")) ?? server.values.null())
+}

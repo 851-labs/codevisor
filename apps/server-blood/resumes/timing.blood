@@ -1,0 +1,35 @@
+namespace server.resumes
+
+enum LimitState { Clear, Blocked { resets_at: f64 }, BlockedWithoutReset }
+
+const MOST_CHECKS: f64 = 24.0
+priv const RESET_GRACE_MS: f64 = 30000.0
+priv const FIRST_BACKOFF_MS: f64 = 300000.0
+priv const LONGEST_BACKOFF_MS: f64 = 3600000.0
+priv const EXHAUSTED_PERCENT: f64 = 100.0
+
+fn limit_state(limits: server.values.Value, now: f64) -> LimitState {
+    if !limits.is_text("state", "available") { return .Clear }
+    let is_exhausted = false
+    let latest: Option<f64> = .None
+    for window in limits.items_of("windows") {
+        if (window.number_of("usedPercent") ?? 0.0) < EXHAUSTED_PERCENT { continue }
+        is_exhausted = true
+        if future_reset(window.owned("resetsAt"), now) is .Some(at) { latest = .Some(std.num.max(at, latest ?? at)) }
+    }
+    if !is_exhausted { return .Clear }
+    if latest is .Some(resets_at) { .Blocked { resets_at } } else { .BlockedWithoutReset }
+}
+
+fn future_reset(resets_at: Option<str>, now: f64) -> Option<f64> {
+    let at = time_of(resets_at?)?
+    if at > now { .Some(at) } else { .None }
+}
+
+fn check_after_reset(resets_at: f64, now: f64) -> f64 { std.num.max(resets_at, now) + RESET_GRACE_MS }
+
+fn check_after_backoff(checks: f64, now: f64) -> f64 {
+    let wait = FIRST_BACKOFF_MS
+    for _ in 0..checks.to_u64() { wait = std.num.min(wait * 2.0, LONGEST_BACKOFF_MS) }
+    now + wait
+}

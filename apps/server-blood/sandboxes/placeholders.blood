@@ -1,0 +1,77 @@
+namespace server.sandboxes
+
+pub const RESTORE_LABEL: str = "codevisor-sandbox-restore"
+
+priv const LINKS: [str; 5] = ["projectName", "repoUrl", "profileId", "profileName", "accountId"]
+
+fn leave_placeholder(app: server.app.App, record: server.values.Value, workspace: str, name: str, kept: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let archived = archived_record(app, record, workspace, name, kept)
+    if creator_of(app, archived) == app.settings.id { return keep_placeholder(app, archived)? }
+    save_record(app, archived.with_flag("placeholderPending", true))?
+}
+
+fn archive_again(app: server.app.App, record: server.values.Value, failure: str) -> bool needs { server.app.AppHost } fails { server.http.Refused } {
+    if !is_restoring(record) { return false }
+    server.cloud.log("Restoring sandbox ${record.said("name")} (${record.said("id")}) failed, so it is archived again: $failure")
+    leave_placeholder(app, record, record.said("workspaceId"), record.owned("workspaceName") ?? record.said("name"), kept_work_of(record))?
+    true
+}
+
+fn adopt_placeholders(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } {
+    for record in records(app)? {
+        let is_ours = record.is_on("placeholderPending") && creator_of(app, record) == app.settings.id
+        if is_ours && record.has("workspaceId") && record.has("workspaceName") { keep_placeholder(app, record)? }
+    }
+}
+
+pub fn keep_archived_workspace(app: server.app.App, workspace: str, project: str, name: str, sandbox: str, archived_at: Option<str>) -> bool needs { server.app.AppHost } fails { server.http.Refused } {
+    let .Some(known) = known_project(app, project)? else { return false }
+    let request = server.values.object()
+        .with_text("id", workspace)
+        .with_copy_as("projectId", known, "id")
+        .with_text("name", name)
+        .with_flag("hasCustomName", true)
+        .with_flag("isArchived", true)
+        .with_some_text("archivedAt", archived_at)
+        .with("labels", server.values.object().with_text(RESTORE_LABEL, sandbox))
+    let _ = stored(try app.with_store({ mut store =>
+        let kept = server.workspaces.upsert_workspace(mut store.db, request)?
+        store.say("workspace.updated", kept.said("id"), kept)?
+    }))?
+    true
+}
+
+pub fn remove_placeholder(app: server.app.App, workspace: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    stored(try app.with_store({ mut store =>
+        if server.workspaces.workspace(mut store.db, workspace)? is .None { return () }
+        server.workspaces.delete_workspace(mut store.db, workspace)?
+        let _ = store.say("workspace.deleted", workspace, server.values.object().with_text("id", workspace))?
+    }))?
+}
+
+fn creator_of(app: server.app.App, record: server.values.Value) -> str { record.owned("createdOn") ?? app.settings.id.clone() }
+
+fn kept_work_of(record: server.values.Value) -> server.values.Value { server.values.object().with_copy("hasSavedWork", record).with_copy("workLost", record).with_copy("hasSavedChats", record).with_copy("chatsLost", record) }
+
+fn copy_links(move into: server.values.Value, record: server.values.Value, names: Vec<str>) -> server.values.Value {
+    let copied = move into
+    for name in names { copied = move copied.with_copy(name, record) }
+    copied
+}
+
+priv fn keep_placeholder(app: server.app.App, archived: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let settled = archived.clone().without("placeholderPending")
+    let is_kept = keep_archived_workspace(app, settled.said("workspaceId"), settled.said("projectId"), settled.said("workspaceName"), settled.said("id"), .None)?
+    if is_kept && settled.has("profileId") { return save_record(app, settled)? }
+    remove_record(app, archived.said("id"))?
+}
+
+priv fn archived_record(app: server.app.App, record: server.values.Value, workspace: str, name: str, kept: server.values.Value) -> server.values.Value {
+    copy_links(copy_links(server.values.object(), record, ["id", "name", "projectId", "provider"]), record, LINKS.to_vec())
+        .with_text("state", "archived")
+        .with_copy("createdAt", record)
+        .with_text("createdOn", creator_of(app, record))
+        .with_text("workspaceId", workspace)
+        .with_text("workspaceName", name)
+        .with_all(kept.clone())
+}

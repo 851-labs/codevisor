@@ -1,0 +1,122 @@
+namespace server.signins
+
+priv const OWN_SIGN_IN: str = "Run agy in a terminal to sign in to your own Antigravity, or add an account."
+priv const NO_LINK_IN_TIME: str = "Antigravity didn't show a sign-in link in time."
+priv const CLOSED_EARLY: str = "Antigravity closed before it showed a sign-in link."
+priv const NOT_ACCEPTED: str = "Antigravity didn't accept that code. Start again and paste the new code."
+priv const NO_SIGN_OUT: str = "Antigravity couldn't sign out."
+priv const AGY_PATIENCE_NS: u64 = 30000000000
+priv const AGY_LOOK_MS: i32 = 100
+priv const CHECK_EVERY_NS: u64 = 2000000000
+priv const MOST_CHECKS: u64 = 30
+priv const GOOGLE_LINK: str = r"\x1b\]8;[^;]*;(https://accounts\.google\.com/[^\x07\x1b]+)(?:\x07|\x1b\\)"
+priv const COMPLAINT: str = "(?i)invalid|failed|error|denied|expired"
+priv const GOOGLE_REFUSAL: str = r"\b(invalid_grant|invalid_request|access_denied|invalid_client|unauthorized_client)\b"
+priv const TERMINAL_ANSWERS: [(str, str); 6] = [
+    ("\u{1b}[>c", "\u{1b}[>1;10;0c"),
+    ("\u{1b}[>0c", "\u{1b}[>1;10;0c"),
+    ("\u{1b}[c", "\u{1b}[>1;10;0c"),
+    ("\u{1b}[6n", "\u{1b}[1;1R"),
+    ("\u{1b}]10;?", "\u{1b}]10;rgb:ffff/ffff/ffff\u{1b}\\"),
+    ("\u{1b}]11;?", "\u{1b}]11;rgb:0000/0000/0000\u{1b}\\"),
+]
+
+fn managed_antigravity_account(app: server.app.App, account: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    if account.is_text("profileKind", "managed") { return account.clone() }
+    for known in accounts_of(app, ANTIGRAVITY)? { if known.is_text("profileKind", "managed") && known.said("authState") != "authenticated" { return known.clone() } }
+    let made = new_account(app, ANTIGRAVITY, .None)?
+    known_account(app, made.said("id"))?
+}
+
+fn sign_out_of_antigravity(place: Place) needs { server.app.AppHost } fails { server.http.Refused } {
+    let output = server.http.allowed(try run_agy(place, ["--print", "/logout"]))?
+    if output.status == .Code(0) { return }
+    let said = std.text.trim(output.stderr).clone()
+    fail server.http.refused(500, if said == "" { NO_SIGN_OUT } else { said })
+}
+
+fn Attempt.sign_in_to_antigravity(attempt: Attempt, place: Place) needs { server.app.AppHost } fails { server.harness.Failure } {
+    if is_signed_in_to_agy(place) {
+        if attempt.adoption_problem() is .Some(problem) { fail server.harness.failed(problem) }
+        return attempt.show(server.values.object().with_text("kind", "complete"))
+    }
+    let launch = server.antigravity.account_launch(place.env.clone())
+    if launch.folder is .None { fail server.harness.failed(OWN_SIGN_IN.clone()) }
+    let env = launch.env.clone()
+    env.set("TERM", "xterm-256color")
+    let screen = Screen.open(attempt.app, Place { program: place.program.clone(), folder: place.folder.clone(), env }, launch.args)?
+    let ended = try attempt.follow_agy(mut screen, place)
+    Screen.close(move screen, attempt.app)
+    if move ended? is .Some(heard) {
+        let _ = heard.send(attempt.adoption_problem())
+        std.sync.Sink.release(move heard)
+    }
+}
+
+priv fn Attempt.follow_agy(attempt: Attempt, mut screen: Screen, place: Place) -> Option<std.sync.Sink<Option<str>>> needs { server.app.AppHost } fails { server.harness.Failure } {
+    let link = attempt.google_link(mut screen)?
+    attempt.show(server.values.object().with_text("kind", "pasteCode").with_text("url", link))
+    let .Some((code, heard)) = move attempt.awaited_code({ => { let _ = screen.hear(0) } }) else { return .None }
+    if attempt.agy_problem(mut screen, place, code) is .Some(problem) {
+        let _ = heard.send(.Some(problem))
+        std.sync.Sink.release(move heard)
+        return .None
+    }
+    .Some(move heard)
+}
+
+priv fn Attempt.google_link(attempt: Attempt, mut screen: Screen) -> str needs { server.app.AppHost } fails { server.harness.Failure } {
+    let until = std.sys.Clock.now() + AGY_PATIENCE_NS
+    let has_chosen = false
+    while std.sys.Clock.now() < until && !attempt.app.is_closing() {
+        if screen.hear(AGY_LOOK_MS) is .Some(piece) { screen.answer_queries(piece) }
+        if !has_chosen && screen.plain().contains("Select login method") {
+            has_chosen = true
+            screen.type_text("\r")
+        }
+        if server.text.first_match(screen.shown, GOOGLE_LINK) is .Some(found) { return found.said(1) }
+        if screen.has_ended { fail server.harness.failed(complaint_on(screen.plain()) ?? CLOSED_EARLY.clone()) }
+    }
+    fail server.harness.failed(NO_LINK_IN_TIME.clone())
+}
+
+priv fn Screen.answer_queries(screen: Screen, piece: str) needs { std.os.Libc } {
+    for (query, answer) in TERMINAL_ANSWERS.to_vec() { if piece.contains(query) { screen.type_text(answer) } }
+}
+
+priv fn Attempt.agy_problem(attempt: Attempt, mut screen: Screen, place: Place, code: str) -> Option<str> needs { server.app.AppHost } {
+    let mark = screen.said
+    screen.type_text("${std.text.trim(code)}\r")
+    for _ in 0..MOST_CHECKS {
+        screen.listen_for(CHECK_EVERY_NS)
+        if server.text.first_match(screen.since(mark), GOOGLE_REFUSAL) is .Some(found) { return .Some("Google didn't accept that code (${found.said(1)}). Start again and paste the new code.") }
+        if is_signed_in_to_agy(place) { return .None }
+        if screen.has_ended || attempt.app.is_closing() { break }
+    }
+    .Some(NOT_ACCEPTED.clone())
+}
+
+priv fn Screen.listen_for(mut screen: Screen, how_long_ns: u64) needs { std.os.Libc, std.sys.Clock } {
+    let until = std.sys.Clock.now() + how_long_ns
+    while std.sys.Clock.now() < until {
+        let _ = screen.hear(AGY_LOOK_MS)
+        if screen.has_ended { return std.sys.Clock.sleep(std.time.nanos(until.saturating_sub(std.sys.Clock.now()))) }
+    }
+}
+
+priv fn is_signed_in_to_agy(place: Place) -> bool needs { server.app.AppHost } {
+    let .Ok(output) = try run_agy(place, ["models"]) else { return false }
+    output.status == .Code(0)
+}
+
+priv fn run_agy(place: Place, args: Vec<str>) -> std.sys.Output needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let launch = server.antigravity.account_launch(place.env.clone())
+    let all = launch.args.clone()
+    all.append_cloned(args)
+    (server.processes.Launch { program: place.program.clone(), args: all, folder: place.folder.clone(), env: .Some(launch.env), timeout_ns: AGY_PATIENCE_NS }).asked()?
+}
+
+priv fn complaint_on(shown: str) -> Option<str> {
+    for line in server.text.replaced(shown, "\r\n|\r", { _ => "\n" }).split("\n") { if server.text.matches(line, COMPLAINT) { return .Some(std.text.trim(line).clone()) } }
+    .None
+}

@@ -1,0 +1,54 @@
+namespace server.githosts
+
+priv const TOKEN_PATIENCE_NS: u64 = 20000000000
+
+pub fn saved_sign_ins(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.link.Failure } {
+    let env = git_environment(app)?
+    let saved: Vec<server.values.Value> = []
+    for name in COPIED_TO_SANDBOXES {
+        let host = host_for(name) ?? continue
+        let token = host.saved_token(name, env, tools_folder(app)) ?? continue
+        saved.push(server.values.object().with_text("host", name).with_text("token", token))
+    }
+    saved
+}
+
+pub fn apply_sign_in(app: server.app.App, sign_in: server.values.Value, env: server.environment.Environment) -> server.values.Value needs { server.app.AppHost } {
+    let name = known_name(sign_in.said("host"))
+    let applied = server.values.object().with_text("host", name)
+    let host = host_for(name)
+    let can_copy = if host is .Some(known) { known.is_github() } else { false }
+    let .Some(github) = host else { return refused(applied, "Copying a sign-in for $name isn't supported yet") }
+    if !can_copy { return refused(applied, "Copying a sign-in for $name isn't supported yet") }
+    match try github.sign_in_with(app, name, sign_in.said("token"), env) {
+        .Ok(account) => applied.with_flag("signedIn", true).with_some_text("account", account.clone()),
+        .Err(thrown) => refused(applied, thrown.message),
+    }
+}
+
+priv fn refused(move applied: server.values.Value, message: str) -> server.values.Value { (move applied).with_flag("signedIn", false).with_text("message", message) }
+
+priv fn Host.sign_in_with(host: Host, app: server.app.App, name: str, token: str, env: server.environment.Environment) -> Option<str> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let tools = tools_folder(app)
+    let cli = host.detect(env, tools) ?? host.install(app, env)?
+    let args: Vec<str> = ["auth", "login", "--hostname", name.clone(), "--with-token", "--git-protocol", "https", "--insecure-storage"]
+    let launch = host.launch(cli.path, args, env)
+    launch.input = .Pipe
+    launch.timeout_ns = TOKEN_PATIENCE_NS
+    let ended = launch.exchange(std.bytes.of_str("$token\n"))?
+    if ended.status != .Code(0) {
+        let said = "${std.text.from_utf8_lossy(ended.stdout.view_of())}${ended.stderr}"
+        fail server.thrown.Thrown.plain(std.text.trim(std.text.replace(said, token, "[token]")).clone())
+    }
+    host.set_up_credentials(name, env, tools)
+    put_on_path(host.command, cli.path, env)?
+    host.status(name, env, tools).account
+}
+
+priv fn put_on_path(command: str, program: str, env: server.environment.Environment) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if server.environment.search_folders(env.get("PATH") ?? "").contains(server.files.folder_of(program)) { return }
+    let home = env.get("HOME") ?? server.environment.account_home() ?? return
+    let folder = server.files.join(home, ".local/bin")
+    server.files.create_folders(folder)?
+    server.files.link_unless_there(program, server.files.join(folder, command))?
+}

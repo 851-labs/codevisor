@@ -1,0 +1,100 @@
+namespace server.agents
+
+priv const ENVIRONMENT: str = "environment refresh"
+priv const CLOSE_PATIENCE_NS: u64 = 5000000000
+
+pub linear struct Agents {
+    pub host: server.harness.Host,
+    priv sessions: Sessions,
+    priv order: server.harness.Turnstile,
+    priv changes: server.harness.Turnstile,
+    priv versions: server.harness.Versions,
+    priv closed: std.sync.Shared<std.sync.WaitFlag>,
+    priv to_server: server.wire.Outgoing,
+}
+
+pub struct Call { pub method: str, pub params: server.values.Value }
+
+priv linear struct Closing { entry: Entry, done: std.sync.Sink<()> }
+
+pub fn Agents.new(move host: server.harness.Host, to_server: server.wire.Outgoing) -> Agents {
+    Agents { host: move host, sessions: Sessions.new(), order: server.harness.Turnstile.new(), changes: server.harness.Turnstile.new(), versions: server.harness.Versions.new(), closed: std.sync.Shared.new(std.sync.WaitFlag.new()), to_server: to_server.share() }
+}
+
+pub fn Agents.share(agents: Agents) -> Agents {
+    Agents {
+        host: agents.host.share(),
+        sessions: agents.sessions.share(),
+        order: agents.order.share(),
+        changes: agents.changes.share(),
+        versions: agents.versions.share(),
+        closed: agents.closed.share(),
+        to_server: agents.to_server.share(),
+    }
+}
+
+pub fn Agents.release(move agents: Agents) needs { server.harness.Leaving } {
+    let Agents { host, sessions, order, changes, versions, closed, to_server } = move agents
+    Sessions.release(move sessions)
+    server.harness.Turnstile.release(move order)
+    server.harness.Turnstile.release(move changes)
+    server.harness.Versions.release(move versions)
+    std.sync.Shared.release_with(move closed, { move flag => std.sync.WaitFlag.close(move flag) })
+    server.wire.Outgoing.close(move to_server)
+    server.harness.Host.release(move host)
+}
+
+pub fn Agents.line_up(agents: Agents, call: Call) -> Option<server.harness.Place> {
+    if call.method == "refreshEnvironment" { return .Some(agents.line_up_refresh()) }
+    let id = call.session()?
+    .Some(agents.order.join(id))
+}
+
+pub fn Agents.loaded(agents: Agents) -> Vec<LoadedSession> { agents.sessions.loaded() }
+
+pub fn Agents.close_all(agents: Agents) needs { server.harness.HarnessHost } {
+    let .Some(entries) = agents.sessions.shut() else {
+        agents.closed.with { flag => { let _ = flag.wait_timeout(CLOSE_PATIENCE_NS) } }
+        return
+    }
+    let waiting = entries.len()
+    let done = std.sync.Channel.unbounded<()>()
+    std.Vec.drain_with(move entries, { move entry => close_aside(agents.host, move entry, done.sink()) })
+    let deadline = std.sys.Clock.now() + CLOSE_PATIENCE_NS
+    for finished in 0..waiting { if done.recv_timeout(deadline.saturating_sub(std.sys.Clock.now())) is .Err(_) { break } }
+    std.sync.Channel.release(move done)
+    agents.host.opencode.close()
+    agents.closed.with { flag => flag.notify_all() }
+}
+
+pub fn close_later(host: server.harness.Host, move entry: Entry) needs { server.harness.HarnessHost } {
+    let ignored = std.sync.Channel.unbounded<()>()
+    close_aside(host, move entry, ignored.sink())
+    std.sync.Channel.release(move ignored)
+}
+
+priv fn Agents.line_up_refresh(agents: Agents) -> server.harness.Place {
+    if !agents.order.is_busy(ENVIRONMENT) { agents.host.environments.forget() }
+    agents.order.join(ENVIRONMENT)
+}
+
+priv fn Call.session(call: Call) -> Option<str> {
+    if call.params.text_of("sessionId") is .Some(id) { return .Some(id.to_owned()) }
+    .Some(call.params.text_of("agentSessionId")?.to_owned())
+}
+
+priv fn close_aside(host: server.harness.Host, move entry: Entry, move done: std.sync.Sink<()>) needs { server.harness.HarnessHost } {
+    let closing = Closing { entry: move entry, done: move done }
+    host.crew.keep(std.sys.Thread.spawn<Closing, ()>(move closing, std.sys.Thread.Options {}, |move closing| {
+        let Closing { entry, done } = move closing
+        Entry.close(move entry)
+        let _ = done.send(())
+        std.sync.Sink.release(move done)
+    }), { move refused => Closing.release(move refused) })
+}
+
+priv fn Closing.release(move closing: Closing) needs { server.harness.Leaving } {
+    let Closing { entry, done } = move closing
+    Entry.release(move entry)
+    std.sync.Sink.release(move done)
+}

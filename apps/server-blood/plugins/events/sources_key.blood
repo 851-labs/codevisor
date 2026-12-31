@@ -1,0 +1,28 @@
+namespace server.plugins.events
+
+pub fn source_key(source: server.values.Value) -> str {
+    server.values.list([
+        server.values.text(source.said("serverId")),
+        server.values.text(source.said("accountId")),
+        server.values.text(source.said("eventName")),
+        server.values.text(sorted(source.record("arguments")).to_json()),
+    ]).to_json()
+}
+
+fn source_of(subscription: server.values.Value) -> server.values.Value {
+    server.values.object()
+        .with_copy("serverId", subscription)
+        .with_copy("accountId", subscription)
+        .with_copy("eventName", subscription)
+        .with("arguments", subscription.record("arguments"))
+}
+
+priv fn sorted(value: server.values.Value) -> server.values.Value {
+    if value.is_list() { return server.values.list([sorted(item) for item in value.items().to_vec()]) }
+    if !value.is_object() { return value.clone() }
+    let names = value.names().to_vec()
+    server.text.sort_by_name(mut names, .Full, { name => name.clone() })
+    let ordered = server.values.object()
+    for name in names { ordered.put(name, sorted(value.part(name) ?? server.values.null())) }
+    ordered
+}

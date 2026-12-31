@@ -1,0 +1,29 @@
+namespace server.https
+
+pub struct EventText { priv partial: Vec<u8> = [], priv data: Vec<str> = [] }
+
+pub fn EventText.new() -> EventText { EventText {} }
+
+pub fn EventText.take(mut events: EventText, bytes: [u8]) -> Vec<str> {
+    let said: Vec<str> = []
+    let start: u64 = 0
+    for at in 0..bytes.len {
+        if bytes[at] != '\n' { continue }
+        events.partial.append_copy(bytes[start..at].to_vec())
+        start = at + 1
+        if events.end_line() is .Some(event) { said.push(event) }
+    }
+    events.partial.append_copy(bytes[start..].to_vec())
+    said
+}
+
+priv fn EventText.end_line(mut events: EventText) -> Option<str> {
+    let bytes: Vec<u8> = std.mem.replace(mut events.partial, [])
+    let line = std.text.trim_end(std.text.from_utf8_lossy(bytes)).clone()
+    if (try line.strip_prefix("data:")) is .Ok(said) {
+        events.data.push((said.strip_prefix(" ") ?? said).clone())
+        return .None
+    }
+    if line != "" || events.data.len() == 0 { return .None }
+    .Some(std.text.join(std.mem.replace(mut events.data, []), "\n"))
+}

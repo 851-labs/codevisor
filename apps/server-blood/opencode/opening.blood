@@ -1,0 +1,148 @@
+namespace server.opencode
+
+priv linear struct EventReader { stream: server.https.Stream, arrivals: std.sync.Sink<server.values.Value> }
+
+priv struct Found { id: str, choice: Choice }
+
+pub fn server_program(host: server.harness.Host) -> Option<str> needs { server.harness.HarnessHost } {
+    let program = newest_program(host.memory, host.shell_env())?
+    if has_server(host.memory, program, host.shell_env()) { .Some(program) } else { .None }
+}
+
+pub fn open(host: server.harness.Host, emitter: server.harness.Emitter, opening: server.harness.Opening, program: str) -> Session needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let launch = launch_for(host, opening, program)?
+    let (lease, engine) = leased(host, launch)?
+    match try engine.start_session(host, emitter, opening, lease) {
+        .Ok(session) => {
+            Server.release(move engine)
+            move session
+        },
+        .Err(problem) => {
+            Server.release(move engine)
+            host.opencode.give_back(host.crew, lease)
+            fail server.harness.failed(problem.message.clone())
+        },
+    }
+}
+
+pub fn saved_sessions(host: server.harness.Host, opening: server.harness.Opening, program: str, limit: Option<u64>) -> Vec<server.harness.SavedSession> needs { server.harness.HarnessHost } {
+    let moved = opening.clone()
+    moved.folder = host.folder.clone()
+    moved.gateway = .None
+    let .Ok(launch) = try launch_for(host, moved, program) else { return [] }
+    let held = try leased(host, launch)
+    let .Ok((lease, engine)) = move held else { return [] }
+    let listed = try engine.list_sessions(limit)
+    Server.release(move engine)
+    host.opencode.give_back(host.crew, lease)
+    match listed {
+        .Ok(sessions) => sessions.clone(),
+        .Err(_) => [],
+    }
+}
+
+priv fn launch_for(host: server.harness.Host, opening: server.harness.Opening, program: str) -> Launch needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let env = host.env_for(opening.folder)?
+    if opening.account is .Some(account) { for name in account.unset_env { env.remove(name) } }
+    if opening.account is .Some(account) { env.set_all(account.env) }
+    Launch {
+        program: program.clone(),
+        folder: opening.folder.clone(),
+        env: launch_env(env, opening.gateway is .Some(_)),
+        gateway: if opening.gateway is .Some(gateway) { .Some(gateway.url.clone()) } else { .None },
+    }
+}
+
+priv fn leased(host: server.harness.Host, launch: Launch) -> (Lease, Server) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    match try host.opencode.lease(host.trees, host.crew, launch) {
+        .Ok(held) => move held,
+        .Err(problem) => fail server.harness.failed(problem.message.clone()),
+    }
+}
+
+priv fn Server.start_session(engine: Server, host: server.harness.Host, emitter: server.harness.Emitter, opening: server.harness.Opening, lease: Lease) -> Session needs { server.harness.HarnessHost } fails { Problem } {
+    let stream = engine.events()?
+    defer server.https.Stream.release(move stream)
+    errdefer stream.cancel()
+    let arrivals = read_events(host, stream)
+    errdefer std.sync.Channel.release(move arrivals)
+    check_connected(arrivals, stream)?
+
+    let found = engine.attach(opening)?
+    if opening.gateway is .Some(gateway) { engine.offer_tools(gateway, opening.folder)? }
+    let catalog = engine.load_catalog(opening.folder)?
+    let path = "/api/session/${server.text.uri_component(found.id)}"
+    if opening.resume is .None && found.choice.model is .None {
+        let _ = engine.post("$path/model", server.values.object().with("model", catalog.default_model.to_value()))?
+        found.choice.model = .Some(catalog.default_model.clone())
+    }
+    let about = About { name: opening.definition.name.clone(), path, lease: lease.clone(), account: opening.account.clone() }
+    let session = Session.begin(host, about, engine, State.new(found.id, opening.folder, emitter, catalog, found.choice), stream)
+    session.follow(move arrivals)
+    move session
+}
+
+priv fn check_connected(arrivals: std.sync.Channel<server.values.Value>, stream: server.https.Stream) needs { server.https.Https } fails { Problem } {
+    let first = try arrivals.recv()
+    if first is .Ok(event) && event.is_text("type", "server.connected") { return }
+    let status = stream.status()
+    if first is .Err(_) && status >= 300 { fail Problem { message: "OpenCode event stream failed ($status)", status } }
+    fail Problem { message: "OpenCode's event stream did not connect." }
+}
+
+priv fn Server.attach(engine: Server, opening: server.harness.Opening) -> Found needs { server.https.Https } fails { Problem } {
+    let .Some(id) = opening.resume else {
+        let place = server.values.object().with_text("directory", opening.folder)
+        return found_in(engine.post("/api/session", server.values.object().with("location", place))?.record("data"))?
+    }
+    let data = engine.get("/api/session/${server.text.uri_component(id)}")?.record("data")
+    let found = found_in(data)?
+    if data.record("location").owned("directory") is .Some(folder) && std.path.normalize(folder) != std.path.normalize(opening.folder) {
+        fail Problem { message: "OpenCode session $id belongs to $folder, not ${opening.folder}." }
+    }
+    found
+}
+
+priv fn found_in(data: server.values.Value) -> Found fails { Problem } {
+    let .Some(id) = data.owned("id") else { fail Problem { message: "OpenCode returned a session without an id." } }
+    Found { id, choice: Choice { model: model_ref_from(data.record("model")), agent: data.owned("agent") } }
+}
+
+priv fn Server.offer_tools(engine: Server, gateway: server.harness.ToolGateway, folder: str) needs { server.https.Https } fails { Problem } {
+    let config = server.values.object()
+        .with_flag("codemode", false)
+        .with("headers", server.values.object().with_text("Authorization", "Bearer ${gateway.token}"))
+        .with_flag("oauth", false)
+        .with_text("type", "remote")
+        .with_text("url", gateway.url)
+    let _ = engine.ask(Ask {
+        path: "/api/experimental/mcp/${server.text.uri_component(gateway.name)}",
+        method: "PUT",
+        body: .Some(server.values.object().with("config", config)),
+        folder: .Some(folder.clone()),
+    })?
+}
+
+priv fn read_events(host: server.harness.Host, stream: server.https.Stream) -> std.sync.Channel<server.values.Value> needs { server.harness.HarnessHost } {
+    let arrivals = std.sync.Channel.unbounded<server.values.Value>()
+    let reader = EventReader { stream: stream.share(), arrivals: arrivals.sink() }
+    host.crew.keep(std.sys.Thread.spawn<EventReader, ()>(move reader, std.sys.Thread.Options {}, |move reader| {
+        reader.run()
+        EventReader.release(move reader)
+    }), { move refused => EventReader.release(move refused) })
+    move arrivals
+}
+
+priv fn EventReader.run(reader: EventReader) needs { server.https.Https } {
+    let events = server.https.EventText.new()
+    reader.stream.follow { bytes =>
+        for said in events.take(bytes) { if server.values.parse_json_text(said) is .Some(event) { let _ = reader.arrivals.send(event) } }
+    }
+    reader.arrivals.close()
+}
+
+priv fn EventReader.release(move reader: EventReader) needs { server.https.Https } {
+    let EventReader { stream, arrivals } = move reader
+    server.https.Stream.release(move stream)
+    std.sync.Sink.release(move arrivals)
+}

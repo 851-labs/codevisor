@@ -1,0 +1,115 @@
+namespace server.harnesses
+
+priv const SELECTION: str = "config."
+priv const ABILITIES: [str; 6] = ["modes", "supportsGoals", "supportsSteering", "skills", "unappliedConfigSelections", "configOptions"]
+
+pub fn abilities(app: server.app.App, request: server.http.Request) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
+    let wanted = std.text.trim(request.said("harnessId")).clone()
+    let harnesses = listed(app, Wanted { harness: if wanted == "" { .None } else { .Some(wanted.clone()) } })?
+    let folder = request.said("cwd")
+    if folder == "" || !server.files.is_folder(folder) { folder = server.files.temporary_folder() }
+
+    let ready = [harness.clone() for harness in harnesses if harness.is_on("enabled") && is_installed(harness)]
+    let named = wanted.clone()
+    let looks: Vec<Look> = [Look { harness: harness.clone(), folder: folder.clone(), selections: if harness.said("id") == named { .Some(selections_in(request)) } else { .None } } for harness in ready]
+    let shown = inspect_all(app, looks)
+    for harness in harnesses {
+        let is_waiting = !harness.is_on("enabled") && harness.is_on("desiredEnabled") && is_installed(harness)
+        if is_waiting { shown.push(server.values.object().with("harness", harness.clone()).with("configOptions", server.values.list([]))) }
+    }
+    server.values.object().with("harnesses", server.values.list(shown))
+}
+
+priv struct Look { harness: server.values.Value, folder: str, selections: Option<server.values.Value> }
+
+priv linear struct Inquiry { app: server.app.App, look: Look, at: u64, answers: std.sync.Sink<(u64, server.values.Value)> }
+
+priv fn inspect_all(app: server.app.App, looks: Vec<Look>) -> Vec<server.values.Value> needs { server.app.AppHost } {
+    let answers = std.sync.Channel.unbounded<(u64, server.values.Value)>()
+    for at in 0..looks.len() {
+        let inquiry = Inquiry { app: app.share(), look: looks[at].clone(), at, answers: answers.sink() }
+        app.crew.keep(std.sys.Thread.spawn<Inquiry, ()>(move inquiry, std.sys.Thread.Options {}, |move inquiry| {
+            let _ = inquiry.answers.send((inquiry.at, inspected(inquiry.app, inquiry.look)))
+            Inquiry.end(move inquiry)
+        }), { move refused => Inquiry.end(move refused) })
+    }
+    let shown = [failed_look(look.harness) for look in looks]
+    for _ in 0..looks.len() {
+        let .Ok((at, answer)) = try answers.recv() else { break }
+        shown[at] = answer
+    }
+    std.sync.Channel.release(move answers)
+    shown
+}
+
+priv fn Inquiry.end(move inquiry: Inquiry) needs { server.app.AppHost } {
+    let Inquiry { app, look, at, answers } = move inquiry
+    std.sync.Sink.release(move answers)
+    server.app.App.release(move app)
+}
+
+priv fn inspected(app: server.app.App, look: Look) -> server.values.Value needs { server.app.AppHost } {
+    let id = look.harness.said("id")
+    let account: Option<server.link.Account> = .None
+    let problem = try {
+        account = active_account(app, id)?
+    
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    }
+    if problem is .Some(message) { return failed_look_for(look.harness, message) }
+
+    let key = key_of(look, account)
+    let params = server.values.object().with_text("harnessId", id).with_text("cwd", look.folder).with_some("configSelections", look.selections.clone())
+    match try app.runner.ask(server.link.Request { method: "inspectHarness", params, account }) {
+        .Ok(seen) => {
+            let shown = shown_abilities(look.harness, seen)
+            app.abilities.keep(key, shown)
+            shown
+        },
+        .Err(failure) => {
+            let kept: Option<server.values.Value> = if failure.timed_out { app.abilities.find(key) } else { .None }
+            let .Some(remembered) = kept else { return failed_look_for(look.harness, failure.message) }
+            std.sys.Stdio.eprintln("[harnesses] inspecting $id failed; showing its last known models: ${failure.message}")
+            remembered.with("harness", look.harness.clone()).with_flag("inspectionFailed", true)
+        },
+    }
+}
+
+fn active_account(app: server.app.App, harness: str) -> Option<server.link.Account> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } { if app.settings.has_sign_ins { server.signins.active_link(app, harness)? } else { .None } }
+
+priv fn shown_abilities(harness: server.values.Value, seen: server.values.Value) -> server.values.Value {
+    let shown = server.values.object().with("harness", harness.clone())
+    for name in ABILITIES { shown = shown.with_copy(name, seen) }
+    if !shown.has("configOptions") { shown.put("configOptions", server.values.list([])) }
+    if seen.is_on("steersAtNextStep") { shown.with_flag("steersAtNextStep", true) } else { shown }
+}
+
+priv fn failed_look_for(harness: server.values.Value, problem: str) -> server.values.Value needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("[harnesses] inspecting ${harness.said("id")} failed; it will be missing from the model picker: $problem")
+    failed_look(harness)
+}
+
+priv fn failed_look(harness: server.values.Value) -> server.values.Value { server.values.object().with("harness", harness.clone()).with("configOptions", server.values.list([])).with_flag("inspectionFailed", true) }
+
+priv fn key_of(look: Look, account: Option<server.link.Account>) -> str {
+    let id: str = if account is .Some(known) { known.id.clone() } else { "" }
+    let chosen: Vec<server.values.Value> = []
+    if look.selections is .Some(selections) {
+        let names = [name.clone() for name in selections.names()]
+        names.sort()
+        for name in names { chosen.push(server.values.texts([name.clone(), selections.said(name)])) }
+    }
+    server.values.list([server.values.text(look.harness.said("id")), server.values.text(id), server.values.text(look.folder), server.values.list(chosen)]).to_json()
+}
+
+priv fn selections_in(request: server.http.Request) -> server.values.Value {
+    let selections = server.values.object()
+    for (name, value) in request.pairs() { if name.starts_with(SELECTION) && name.len() > SELECTION.len() { selections.put(name[SELECTION.len()..].clone(), server.values.text(value)) } }
+    selections
+}
+
+fn is_installed(harness: server.values.Value) -> bool { harness.record("readiness").said("state") == "ready" }

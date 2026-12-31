@@ -1,0 +1,37 @@
+namespace server.relay
+
+priv linear struct Serving { app: server.app.App, passage: Passage }
+
+fn serve_passage(app: server.app.App, move passage: Passage) needs { server.app.AppHost } {
+    if passage.kind == BYTES { return serve_bytes_apart(app, move passage) }
+    let serving = Serving { app: app.share(), passage: move passage }
+    app.crew.keep(std.sys.Thread.spawn<Serving, ()>(move serving, std.sys.Thread.Options {}, |move serving| {
+        serving.run()
+        Serving.end(move serving)
+    }), { move refused =>
+        refused.passage.voice.close("rejected")
+        Serving.end(move refused)
+    })
+}
+
+priv fn serve_bytes_apart(app: server.app.App, move passage: Passage) needs { server.app.AppHost } {
+    app.crew.keep(std.sys.Thread.spawn<Serving, ()>(move Serving { app: app.share(), passage: move passage }, std.sys.Thread.Options {}, |move serving| {
+        let Serving { app, passage } = move serving
+        serve_bytes(app, move passage)
+        server.app.App.release(move app)
+    }), { move refused => Serving.end(move refused) })
+}
+
+priv fn Serving.run(serving: Serving) needs { server.app.AppHost } {
+    match serving.passage.kind {
+        "http" => serve_http(serving.app, serving.passage),
+        "ws" => serve_socket(serving.app, serving.passage),
+        _ => serve_gateway(serving.app, serving.passage),
+    }
+}
+
+priv fn Serving.end(move serving: Serving) needs { server.app.AppHost } {
+    let Serving { app, passage } = move serving
+    Passage.release(move passage)
+    server.app.App.release(move app)
+}

@@ -1,0 +1,143 @@
+namespace server.projects
+
+pub struct Plan { pub payload: server.values.Value, pub project: server.values.Value, pub folder: str, pub taken: std.Set<str>, pub naming: server.checkouts.FolderNaming, pub env: server.values.Value, pub start: server.values.Value }
+
+priv const MOST_TRIES: u64 = 100
+priv const LONGEST_SLUG: u64 = 64
+priv const NAME_TAKEN: str = "UNIQUE constraint failed: worktrees.project_id, worktrees.server_id, worktrees.name"
+
+pub fn new_worktree(app: server.app.App, project: str, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } { add_worktree(app, plan_worktree(app, project, payload)?)? }
+
+pub fn plan_worktree(app: server.app.App, project_id: str, payload: server.values.Value) -> Plan needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let project = project_or_fail(app, project_id)?
+    let location = location_or_fail(app, project)?
+    require_folder(app, location)?
+    if is_scratch(app, project) { fail server.http.refused(422, "A scratch workspace folder cannot have worktrees") }
+    let folder = location.said("folderPath")
+    if !is_git_folder(app, folder)? { fail server.http.refused(422, "Project folder is not a git repository: $folder") }
+
+    let id = project.said("id")
+    let naming = worktree_naming(app, payload.owned("name"))
+    let taken = taken_branches(app, folder, server.values.missing())?
+    let is_styled = !(naming is .After { .. })
+    let known = app.with_store({ mut store =>
+        let names = [worktree.said("name") for worktree in server.workspaces.worktrees(mut store.db, id)?]
+        if is_styled { names.append_cloned(server.workspaces.assigned_handles(mut store.db, id)?) }
+        names
+    })?
+    for name in known { taken.insert(name.clone()) }
+    let env = git_environment_in(app, folder)?
+    let start = app.runner.checkouts("worktreeStartPoint", [server.values.text(folder), server.values.maybe(project.part("worktreeBase")), env.clone()])?
+    Plan { payload: payload.clone(), project, folder, taken, naming, env, start }
+}
+
+pub fn add_worktree(app: server.app.App, plan: Plan) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    server.storage.require_connected(app)?
+    let taken = plan.taken.clone()
+    let project = plan.project.said("id")
+    for attempt in 0..MOST_TRIES {
+        let is_last = attempt + 1 == MOST_TRIES
+        let name = plan.naming.available(taken)
+        let path = app.settings.places().worktree(project, name)
+        if app.runner.checkouts("existingPaths", [server.values.texts([path])])?.items().len > 0 {
+            taken.insert(name.clone())
+            continue
+        }
+        let branch = "codevisor/$name"
+        let saved = try app.with_store({ mut store => server.workspaces.create_worktree(mut store.db, project, name, branch, plan.payload.owned("id"))? })
+        if saved is .Err(failure) {
+            if is_last || !failure.message.contains(NAME_TAKEN) { fail failure.clone() }
+            taken.insert(name.clone())
+            continue
+        }
+        let worktree = server.db.passed(move saved)?
+        let setup = Setup { worktree, mirror: plan.payload.owned("sessionId"), started_ms: server.text.now_ms() }
+        setup.tell(app, setup_state("started"))?
+        let made = try make_worktree(app, plan, setup, branch)
+        if made is .Err(failure) {
+            let _ = try app.with_store({ mut store => server.workspaces.delete_worktree(mut store.db, setup.worktree.said("id"))? })
+            if !is_last && is_taken_branch(failure) {
+                taken.insert(name.clone())
+                setup.tell(app, setup_line("stderr", "Branch $branch was claimed concurrently; choosing another name."))?
+                continue
+            }
+            abandon_worktree(app, plan, setup, branch, failure)?
+            fail failure
+        }
+        let _ = app.say("worktree.created", setup.worktree.said("id"), setup.worktree)?
+        return setup.worktree.clone()
+    }
+    fail server.http.refused(422, "Unable to allocate an unused Git worktree branch")
+}
+
+pub fn undo_worktree(app: server.app.App, folder: str, worktree: server.values.Value, env: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let removed = app.runner.checkouts("rollbackFailedWorktree", [server.values.text(folder), server.values.text(worktree.said("path")), server.values.text(worktree.said("branch")), env.clone()])?
+    if removed.as_flag() != .Some(true) {
+        fail server.http.refused(500, "Left worktree ${worktree.said("name")} in place: its checkout no longer matches the one this start created")
+    }
+    app.with_store({ mut store => server.workspaces.delete_worktree(mut store.db, worktree.said("id"))? })?
+}
+
+pub fn slug_of(name: str) -> Option<str> {
+    let dashed = server.text.replaced(std.text.lower(name), r"[^a-z0-9]+", { _ => "-" })
+    let slug = std.text.trim_matches(dashed, "-")
+    if slug.len() > LONGEST_SLUG { slug = slug[..LONGEST_SLUG].clone() }
+    while slug.ends_with("-") { slug = slug[..slug.len() - 1].clone() }
+    if slug == "" { .None } else { .Some(slug) }
+}
+
+fn worktree_naming(app: server.app.App, name: Option<str>) -> server.checkouts.FolderNaming {
+    if app.settings.worktree_name_style == "development" { return .Development }
+    let .Some(base) = slug_of(name ?? "") else { return .Production }
+    .After { base }
+}
+
+fn taken_branches(app: server.app.App, folder: str, env: server.values.Value) -> std.Set<str> needs { server.app.AppHost } fails { server.link.Failure } {
+    let taken = std.Set.new<str>()
+    for method in ["listCodevisorWorktreeBranchNames", "listRemoteCodevisorBranchNames"] {
+        let args: Vec<server.values.Value> = [server.values.text(folder)]
+        if env.is_object() { args.push(env.clone()) }
+        for name in app.runner.checkouts(method, args)?.texts() { taken.insert(name.clone()) }
+    }
+    taken
+}
+
+struct Setup { worktree: server.values.Value, mirror: Option<str>, started_ms: f64 }
+
+priv fn Setup.tell(setup: Setup, app: server.app.App, detail: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let update = server.values.object()
+        .with_text("worktreeId", setup.worktree.said("id"))
+        .with_copy("projectId", setup.worktree)
+        .with_copy("name", setup.worktree)
+        .with_copy("branch", setup.worktree)
+        .with_all(detail)
+    let _ = app.say("worktree.setup", setup.worktree.said("id"), update)?
+    if setup.mirror is .Some(subject) { let _ = app.say("worktree.setup", subject, update)? }
+}
+
+priv fn setup_state(state: str) -> server.values.Value { server.values.object().with_text("state", state) }
+
+priv fn setup_line(stream: str, line: str) -> server.values.Value { setup_state("log").with_text("stream", stream).with_text("line", line) }
+
+priv fn Setup.took(setup: Setup, move detail: server.values.Value) -> server.values.Value needs { std.sys.Clock } { detail.with_real("durationMs", server.text.now_ms() - setup.started_ms) }
+
+priv fn make_worktree(app: server.app.App, plan: Plan, setup: Setup, branch: str) needs { server.app.AppHost } fails { server.link.Failure } {
+    let path = setup.worktree.said("path")
+    let _ = app.runner.checkouts("createDirectory", [server.values.text(server.files.folder_of(path))])?
+    let args: Vec<server.values.Value> = [server.values.text(plan.folder), server.values.text(path), server.values.text(branch), server.link.callback_mark(0), plan.start.clone(), plan.env.clone()]
+    let _ = app.runner.checkouts_heard("addWorktree", args, { => false }, { stream, line => let _ = try setup.tell(app, setup_line(stream, line)) })?
+    if (try setup.tell(app, setup.took(setup_state("completed")))) is .Err(failure) { fail server.link.failed("addWorktree", failure.message) }
+}
+
+priv fn is_taken_branch(failure: server.link.Failure) -> bool {
+    let .Some(thrown) = failure.thrown else { return false }
+    server.checkouts.is_branch_collision(thrown)
+}
+
+priv fn abandon_worktree(app: server.app.App, plan: Plan, setup: Setup, branch: str, failure: server.link.Failure) needs { server.app.AppHost } fails { server.db.Failure } {
+    match try app.runner.checkouts("rollbackFailedWorktree", [server.values.text(plan.folder), server.values.text(setup.worktree.said("path")), server.values.text(branch), plan.env.clone()]) {
+        .Ok(removed) => if removed.as_flag() == .Some(true) { setup.tell(app, setup_line("stderr", "Removed the partial worktree and branch."))? },
+        .Err(trouble) => setup.tell(app, setup_line("stderr", "Could not fully remove the partial worktree: ${trouble.message}"))?,
+    }
+    setup.tell(app, setup.took(setup_state("failed").with_text("message", failure.message)))?
+}

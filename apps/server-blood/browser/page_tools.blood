@@ -1,0 +1,96 @@
+namespace server.browser
+
+priv const UNSUPPORTED: str = "This browser doesn't support WebMCP."
+priv const TURNED_OFF: str = "WebMCP is turned off for this page. Chrome exposes it only with the WebMCP feature flag or a site origin trial."
+priv const NO_TOOLS: str = "This page registers no WebMCP tools."
+priv const MISSING_DOMAIN: str = "WebMCP.enable' wasn't found"
+priv const FORM_GRACE_MS: u64 = 1000
+priv const SHORTEST_CALL_MS: f64 = 1000.0
+priv const USUAL_CALL_MS: f64 = 30000.0
+priv const LONGEST_CALL_MS: f64 = 120000.0
+priv const LONGEST_FAILURE: u64 = 4000
+priv const RESPONDED: str = "WebMCP.toolResponded"
+
+fn use_page_tools(act: Act, page: server.tabs.Page) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match act.tool {
+        "webmcp.list" => answer(list_page_tools(act, page)?),
+        "webmcp.call" => answer(call_page_tool(act, page)?),
+        _ => .None,
+    }
+}
+
+priv fn list_page_tools(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let found = registered(act.browser, page)? ?? return server.values.object().with("tools", server.values.list([])).with_text("reason", UNSUPPORTED)
+    let shown: Vec<server.values.Value> = [server.values.object().with_copy("name", tool).with_text("description", tool.said("description")).with_copy("inputSchema", tool).with_copy("annotations", tool) for tool in found]
+    let listing = server.values.object().with("tools", server.values.list(shown))
+    if found.is_empty() { listing.with_text("reason", why_empty(act.browser, page)) } else { listing }
+}
+
+priv fn call_page_tool(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let name = act.text("name")?
+    let tool = page_tool(act.browser, page, name)?
+    let input = act.args.part("input") ?? server.values.object()
+    if !input.is_object() { fail plain("input must be an object") }
+    if server.gateway.shape_problem(tool.record("inputSchema"), input) is .Some(problem) { fail plain("Invalid input for $name: $problem") }
+    let after = act.browser.sequence()
+    let started = act.browser.send_to(page, "WebMCP.invokeTool", server.values.object().with_copy("frameId", tool).with_text("toolName", name).with("input", input))?
+    let id = started.owned("invocationId") ?? fail plain("$name didn't start")
+    if tool.has("backendNodeId") && !tool.record("annotations").is_on("autosubmit") {
+        let response = response_to(act.browser, page, id, after, FORM_GRACE_MS) ?? return server.values.object().with_text("status", "awaitingUserSubmit").with_text("message", "The page filled the $name form and is waiting for the user to submit it.")
+        return completed(name, response)?
+    }
+    let limit = std.f64.max(SHORTEST_CALL_MS, std.f64.min(LONGEST_CALL_MS, act.args.number_of("timeoutMs") ?? USUAL_CALL_MS)).to_u64()
+    if response_to(act.browser, page, id, after, limit) is .Some(response) { return completed(name, response)? }
+    let _: Option<server.values.Value> = try act.browser.send_to(page, "WebMCP.cancelInvocation", server.values.object().with_text("invocationId", id))
+    fail plain("$name didn't finish within $limit ms, so it was canceled")
+}
+
+priv fn registered(browser: server.tabs.Browser, page: server.tabs.Page) -> Option<Vec<server.values.Value>> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let after = browser.sequence()
+    match try browser.send_to(page, "WebMCP.enable", server.values.object()) {
+        .Ok(_) => {},
+        .Err(problem) => {
+            if problem.message.contains(MISSING_DOMAIN) { return .None }
+            fail problem.clone()
+        },
+    }
+    let tools: Vec<server.values.Value> = []
+    for seen in browser.all_seen_after(after, { seen => seen.method == "WebMCP.toolsAdded" && seen.session == .Some(page.session.clone()) }) {
+        for tool in seen.params.items_of("tools").to_vec() {
+            if tool.said("name") == "" || !tool.has("frameId") || tools.any({ known => known.said("name") == tool.said("name") }) { continue }
+            tools.push(tool.clone())
+        }
+    }
+    .Some(tools)
+}
+
+priv fn page_tool(browser: server.tabs.Browser, page: server.tabs.Page, name: str) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let tools = registered(browser, page)? ?? fail plain(UNSUPPORTED)
+    if tools.is_empty() { fail plain("No WebMCP tool named $name: ${why_empty(browser, page)}") }
+    for tool in tools { if tool.is_text("name", name) { return tool.clone() } }
+    let names: Vec<str> = [tool.said("name") for tool in tools]
+    fail plain("No WebMCP tool named $name. This page has: ${std.text.join(names, ", ")}")
+}
+
+priv fn why_empty(browser: server.tabs.Browser, page: server.tabs.Page) -> str needs { server.app.AppHost } {
+    let exposed: Option<server.values.Value> = try browser.evaluate(page, "'modelContext' in document")
+    if (exposed ?? server.values.missing()).as_flag() ?? false { NO_TOOLS } else { TURNED_OFF }
+}
+
+priv fn response_to(browser: server.tabs.Browser, page: server.tabs.Page, id: str, after: u64, timeout_ms: u64) -> Option<server.values.Value> needs { server.app.AppHost } {
+    let deadline = std.sys.Clock.now() + timeout_ms * 1000000
+    loop {
+        let found = browser.seen_after(after, { seen => seen.method == RESPONDED && seen.session == .Some(page.session.clone()) && seen.params.is_text("invocationId", id) })
+        if found is .Some(seen) { return .Some(seen.params) }
+        if std.sys.Clock.now() >= deadline { return .None }
+        pause(25)
+    }
+}
+
+priv fn completed(name: str, response: server.values.Value) -> server.values.Value fails { server.thrown.Thrown } {
+    if response.is_text("status", "Completed") { return server.values.object().with_text("status", "completed").with_copy_as("result", response, "output") }
+    if response.is_text("status", "Canceled") { fail plain("$name was canceled by the page") }
+    let first_line = server.text.first_line(response.record("exception").said("description"), LONGEST_FAILURE)
+    let said = if first_line == "" { response.said("errorText") } else { first_line }
+    fail plain("$name failed: ${if said == "" { "the page reported an error" } else { said }}")
+}

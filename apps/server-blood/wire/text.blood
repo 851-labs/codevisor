@@ -1,0 +1,21 @@
+namespace server.wire
+
+priv const REPLACEMENT: [u8; 3] = [0xef, 0xbf, 0xbd]
+
+pub fn Frame.with_valid_text(frame: Frame) -> Frame {
+    let bytes = frame.bytes.clone()
+    let at = HEADER_BYTES
+    while at + REPLACEMENT.len() <= bytes.len() {
+        if is_surrogate(bytes.view_of(), at) {
+            for offset in 0..REPLACEMENT.len() { bytes[at + offset] = REPLACEMENT[offset] }
+            at += REPLACEMENT.len()
+        } else {
+            at += 1
+        }
+    }
+    Frame { bytes }
+}
+
+priv fn is_surrogate(bytes: [u8], at: u64) -> bool {
+    bytes[at] == 0xed && bytes[at + 1] >= 0xa0 && bytes[at + 1] < 0xc0 && bytes[at + 2] & 0xc0 == 0x80
+}

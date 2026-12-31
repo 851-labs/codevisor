@@ -1,0 +1,123 @@
+namespace server.command.tools
+
+linear struct Desk { linking: Linking, running: std.sync.Shared<std.sync.Mutex<Running>>, calls: server.processes.Crew, listeners: server.processes.Crew }
+
+priv struct Running { is_over: bool = false, withdrawn: Vec<str> = [] }
+
+priv linear struct Call { desk: Desk, message: server.values.Value }
+
+priv const KNOWN_PROTOCOLS: [str; 5] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07"]
+priv const CLIENT_META: str = "io.modelcontextprotocol/clientInfo"
+priv const UNKNOWN_METHOD: f64 = -32601.0
+priv const INTERNAL: f64 = -32603.0
+
+pub fn serve(port: u64, project: Option<str>, version: str) needs { server.app.AppHost } {
+    let desk = Desk {
+        linking: Linking.new(port, project, version),
+        running: std.sync.Shared.new_mutex(Running {}),
+        calls: server.processes.Crew.new(),
+        listeners: server.processes.Crew.new(),
+    }
+    let lines = server.harness.LineReader.new()
+    let bytes = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut bytes) ?? 0) > 0 {
+        for line in lines.take(bytes.view_of()) { if server.values.parse_json(line) is .Some(message) { desk.take(message) } }
+        bytes.clear()
+    }
+    desk.running.with_mutex({ mut running => running.is_over = true })
+    desk.calls.finish()
+    desk.linking.close()
+    desk.listeners.finish()
+    Desk.release(move desk)
+}
+
+priv fn Desk.take(desk: Desk, message: server.values.Value) needs { server.app.AppHost } {
+    let method = message.owned("method") ?? return
+    let params = message.record("params")
+    if method == "notifications/cancelled" { return desk.withdraw(params.part("requestId")) }
+    let id = message.part("id") ?? return
+    match method {
+        "initialize" => {
+            desk.linking.note_caller(params.record("clientInfo").owned("name"))
+            answer(id, greeting(params, desk.linking.version))
+        },
+        "ping" => answer(id, server.values.object()),
+        "tools/list" | "tools/call" => {
+            desk.linking.note_caller(params.record("_meta").record(CLIENT_META).owned("name"))
+            desk.forward_later(message)
+        },
+        _ => refuse(id, UNKNOWN_METHOD, "Method not found"),
+    }
+}
+
+priv fn Desk.withdraw(desk: Desk, asked: Option<server.values.Value>) {
+    if asked is .Some(id) { desk.running.with_mutex({ mut running => running.withdrawn.push(id.to_json()) }) }
+}
+
+priv fn Desk.is_stopped(desk: Desk, id: str) -> bool { desk.running.with_mutex({ mut running => running.is_over || running.withdrawn.contains(id) }) }
+
+priv fn Desk.forward_later(desk: Desk, message: server.values.Value) needs { server.app.AppHost } {
+    let call = Call { desk: desk.share(), message: message.clone() }
+    desk.calls.keep(std.sys.Thread.spawn<Call, ()>(move call, std.sys.Thread.Options {}, |move call| {
+        call.desk.forward(call.message)
+        Call.end(move call)
+    }), { move refused => Call.end(move refused) })
+}
+
+priv fn Desk.forward(desk: Desk, message: server.values.Value) needs { server.app.AppHost } {
+    let id = message.part("id") ?? return
+    let key = id.to_json()
+    let outcome = try desk.asked(key, message.said("method"), message.record("params"))
+    if desk.is_stopped(key) { return }
+    match outcome {
+        .Ok(result) => answer(id, result),
+        .Err(trouble) => if message.is_text("method", "tools/call") { answer(id, failed_call(trouble.message)) } else { refuse(id, INTERNAL, trouble.message) },
+    }
+}
+
+priv fn Desk.asked(desk: Desk, key: str, method: str, params: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    let linked = desk.linking.current(desk.listeners)?
+    let first = try linked.gateway.ask(key, method, params, { => desk.is_stopped(key) })
+    let .Err(trouble) = first else { return first? }
+    if desk.is_stopped(key) { linked.gateway.withdraw(key) }
+    if !trouble.is_gone { fail trouble.clone() }
+    desk.linking.forget(linked)
+    desk.linking.current(desk.listeners)?.gateway.ask(key, method, params, { => desk.is_stopped(key) })?
+}
+
+priv fn greeting(params: server.values.Value, version: str) -> server.values.Value {
+    let asked = params.said("protocolVersion")
+    server.values.object()
+        .with_text("protocolVersion", if KNOWN_PROTOCOLS.to_vec().contains(asked) { asked } else { PROTOCOL.clone() })
+        .with("capabilities", server.values.object().with("tools", server.values.object().with_flag("listChanged", true)))
+        .with("serverInfo", server.values.object().with_text("name", "codevisor").with_text("version", version))
+}
+
+priv fn failed_call(message: str) -> server.values.Value {
+    let content = server.values.object().with_text("type", "text").with_text("text", message)
+    server.values.object().with_flag("isError", true).with("content", server.values.list([content]))
+}
+
+priv fn answer(id: server.values.Value, result: server.values.Value) needs { std.sys.Stdio } {
+    server.bridge.print(server.values.object().with_text("jsonrpc", "2.0").with("id", id.clone()).with("result", result.clone()))
+}
+
+priv fn refuse(id: server.values.Value, code: f64, message: str) needs { std.sys.Stdio } {
+    let error = server.values.object().with_real("code", code).with_text("message", message)
+    server.bridge.print(server.values.object().with_text("jsonrpc", "2.0").with("id", id.clone()).with("error", error))
+}
+
+priv fn Desk.share(desk: Desk) -> Desk { Desk { linking: desk.linking.share(), running: desk.running.share(), calls: desk.calls.share(), listeners: desk.listeners.share() } }
+
+priv fn Desk.release(move desk: Desk) needs { server.https.Https } {
+    let Desk { linking, running, calls, listeners } = move desk
+    Linking.release(move linking)
+    std.sync.Shared.release_mutex(move running)
+    server.processes.Crew.release(move calls)
+    server.processes.Crew.release(move listeners)
+}
+
+priv fn Call.end(move call: Call) needs { server.https.Https } {
+    let Call { desk, message } = move call
+    Desk.release(move desk)
+}

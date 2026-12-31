@@ -1,0 +1,81 @@
+namespace server.botdesk
+
+priv const UPDATED: str = "Codevisor updated its instructions in AGENTS.md. Reread the file before your next reply; anything you had added yourself is under Notes. This needs no reply."
+priv const FILE_NAME: str = "AGENTS.md"
+
+pub fn update_all_instructions(app: server.app.App) needs { server.app.AppHost } {
+    let changed = sync_all_instructions(app)
+    for bot in changed { if !bot.is_on("isArchived") { let _ = try tell_bot(app, bot, "bot.instructions_updated", UPDATED) } }
+}
+
+pub fn sync_all_instructions(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } {
+    let changed: Vec<server.values.Value> = []
+    let .Ok(bots) = try app.with_store({ mut store => server.bots.bots(mut store.db)? }) else { return changed }
+    for bot in bots { if sync_instructions(app, bot) { changed.push(bot.clone()) } }
+    changed
+}
+
+pub fn sync_instructions(app: server.app.App, bot: server.values.Value) -> bool needs { server.app.AppHost } {
+    let path = instructions_path(bot.said("rootPath"))
+    let current: Option<str> = try server.files.text_of(path)
+    let .Some(text) = current else { return false }
+    let block: Option<str> = try block_for(app, bot)
+    let .Some(fresh) = block else { return false }
+    let updated = with_block(text, fresh)
+    if updated == text { return false }
+    (try server.files.write_text(path, updated)) is .Ok(_)
+}
+
+fn write_instructions(root: str, block: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    server.http.allowed(try server.files.write_text(instructions_path(root), with_notes(block, [])))?
+}
+
+fn notes_of(bot: server.values.Value) -> Option<str> needs { std.sys.Fs } { try server.files.text_of(instructions_path(bot.said("rootPath"))) }
+
+fn write_notes(app: server.app.App, bot: server.values.Value, notes: Option<str>) needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let .Some(text) = notes else { return }
+    server.http.allowed(try server.files.write_text(instructions_path(bot.said("rootPath")), with_block(text, block_for(app, bot)?)))?
+}
+
+pub fn with_block(text: str, block: str) -> str {
+    let .Ok(start) = try text.find(BLOCK_BEGIN) else { return with_notes(block, notes_outside(text, block)) }
+    let .Ok(length) = try text[start..].find(BLOCK_END) else { return with_notes(block, notes_outside(text, block)) }
+    "${text[..start]}$block${text[start + length + BLOCK_END.len()..]}"
+}
+
+priv fn with_notes(block: str, notes: Vec<str>) -> str {
+    let parts: Vec<str> = [block.clone(), NOTES_HEADING.clone()]
+    parts.append_cloned(notes)
+    "${std.text.join(parts, "\n\n")}\n"
+}
+
+priv fn block_for(app: server.app.App, bot: server.values.Value) -> str needs { server.app.AppHost } fails { server.db.Failure } {
+    instructions_block(bot.said("name"), bot.owned("about"), repositories_of(app, bot)?, other_bots_of(app, bot)?)
+}
+
+priv fn other_bots_of(app: server.app.App, bot: server.values.Value) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let others = [server.values.object().with_copy_as("botId", other, "id").with_copy("name", other).with_some_text("about", other.owned("about")) for other in app.with_store({ mut store => server.bots.bots(mut store.db)? })? if !other.is_on("isArchived") && other.said("id") != bot.said("id")]
+    for other in app.with_store({ mut store => server.bots.fleet_bots(mut store.db)? })? {
+        others.push(server.values.object().with_copy("botId", other).with_copy("name", other).with_some_text("about", other.owned("about")).with_copy_as("machine", other, "machineName"))
+    }
+    others
+}
+
+priv fn repositories_of(app: server.app.App, bot: server.values.Value) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let projects = app.with_store({ mut store => server.workspaces.projects(mut store.db)? })?
+    let repositories: Vec<server.values.Value> = []
+    for checkout in bot.items_of("projects") {
+        for project in projects {
+            if !server.sessions.is_same(project.said("id"), checkout.said("projectId")) { continue }
+            let .Some(location) = server.projects.local_location(app, project) else { continue }
+            repositories.push(repository(checkout.said("folderName"), project, location.said("folderPath")))
+        }
+    }
+    repositories
+}
+
+fn repository(folder_name: str, project: server.values.Value, folder: str) -> server.values.Value {
+    server.values.object().with_text("folderName", folder_name).with_copy("name", project).with_text("repoDir", folder).with_copy_as("projectId", project, "id")
+}
+
+priv fn instructions_path(root: str) -> str { "$root/$FILE_NAME" }

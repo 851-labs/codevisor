@@ -1,0 +1,64 @@
+namespace server.claude
+
+priv const INTERRUPTED_NOTE: str = "<system-reminder>Your previous step was interrupted because this message arrived mid-step. Any message above about rejecting a tool call and waiting came from the interruption, not from the user. Follow this message: it may ask you to stop, change course or carry on.</system-reminder>"
+priv const NOTE_START: str = "^\\s*(?:<system-reminder>|\\[)Your previous step was interrupted\\b"
+
+pub struct Steer { pub id: str, pub message: str, pub content: Vec<server.values.Value>, pub starts_to_skip: u64 = 0 }
+
+pub fn starts_with_interrupted_note(text: str) -> bool { server.text.matches(text, NOTE_START) }
+
+pub fn State.can_take_steer(state: State) -> bool { state.turn.is_active && !state.is_retired && !state.has_ended && !state.is_interrupted && !state.is_stopping }
+
+pub fn State.steer(mut state: State, content: Vec<server.values.Value>, id: Option<str>) -> bool needs { std.sys.Random } {
+    if !state.can_take_steer() { return false }
+    let message = state.send_steer(content)
+    if id is .Some(known) {
+        state.steers.push(Steer { id: known.clone(), message, content: content.clone(), starts_to_skip: if state.turn.has_open_request { 1 } else { 0 } })
+    }
+    true
+}
+
+pub fn State.absorb_steers(mut state: State) -> bool needs { server.harness.EmitHost } {
+    let absorbed: Vec<Steer> = []
+    for steer in std.mem.replace(mut state.steers, []) {
+        if steer.starts_to_skip == 0 {
+            absorbed.push(steer.clone())
+            continue
+        }
+        let waiting = steer.clone()
+        waiting.starts_to_skip -= 1
+        state.steers.push(waiting)
+    }
+    for steer in absorbed { state.settle_steer(steer, "absorbed", !state.turn.is_active) }
+    absorbed.len() > 0
+}
+
+pub fn State.drop_steers(mut state: State) needs { server.harness.EmitHost } {
+    for steer in std.mem.replace(mut state.steers, []) { state.settle_steer(steer, "dropped", false) }
+}
+
+pub fn State.requeue_steers(mut state: State, withdrawn: Vec<str>) needs { std.sys.Random } {
+    let is_first = true
+    for at in 0..state.steers.len() {
+        if !withdrawn.contains(state.steers[at].message) { continue }
+        let content: Vec<server.values.Value> = if is_first { [server.harness.text_content(INTERRUPTED_NOTE)] } else { [] }
+        content.append_cloned(state.steers[at].content)
+        state.steers[at].message = state.send_steer(content)
+        state.steers[at].content = content
+        is_first = false
+    }
+}
+
+priv fn State.send_steer(state: State, content: Vec<server.values.Value>) -> str needs { std.sys.Random } {
+    let message = server.harness.new_id()
+    state.tell_user_message(server.values.list(content.clone()), server.values.object().with_text("priority", "next").with_text("uuid", message))
+    message
+}
+
+priv fn State.settle_steer(state: State, steer: Steer, outcome: str, starts_turn: bool) needs { server.harness.EmitHost } {
+    state.emitter.update(server.values.object()
+        .with_text("outcome", outcome)
+        .with_text("sessionUpdate", "steer_settled")
+        .with_flag("startsTurn", starts_turn)
+        .with_text("steerId", steer.id))
+}

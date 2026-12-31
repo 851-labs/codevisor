@@ -1,0 +1,66 @@
+namespace server.vms
+
+struct ImageSource { app_path: Option<str>, instance: str, artifacts: str }
+
+priv const APP_PATH: str = "CODEVISOR_EPHEMERAL_APP_PATH"
+priv const INSTANCE: str = "CODEVISOR_DEV_INSTANCE_ID"
+priv const ARTIFACTS: str = "CODEVISOR_DEV_EPHEMERAL_ARTIFACTS_URL"
+priv const CLOUD: str = "CODEVISOR_DEV_EPHEMERAL_CLOUD_URL"
+priv const CERTIFICATES: str = "CODEVISOR_NET_CA_FILE"
+priv const APP_END: str = ".app/"
+
+fn image_source() -> ImageSource needs { std.sys.ProcSys, std.sys.Process } {
+    let environment = server.environment.Environment.inherited()
+    let instance = environment.filled(INSTANCE) ?? ""
+    ImageSource {
+        app_path: if environment.filled(APP_PATH) is .Some(path) { .Some(path.clone()) } else { app_around(std.sys.Process.self_path() ?? "") },
+        instance: instance.clone(),
+        artifacts: if instance == "" { "" } else { environment.filled(ARTIFACTS) ?? "" },
+    }
+}
+
+pub fn dev_cloud_address() -> Option<str> needs { std.sys.ProcSys } {
+    let environment = server.environment.Environment.inherited()
+    let _ = environment.filled(INSTANCE)?
+    environment.filled(CLOUD)
+}
+
+pub fn Bootstrap.for_this_server(move wanted: Bootstrap) -> Bootstrap needs { std.sys.ProcSys, std.sys.Process, std.sys.Fs } {
+    let source = image_source()
+    let ready = wanted.clone()
+    ready.installer = source.installer()
+    ready.install_environment = source.install_environment()
+    ready.server_environment = sandbox_environment(source.instance)
+    ready
+}
+
+pub fn own_sandbox_environment() -> server.values.Value needs { std.sys.ProcSys, std.sys.Process, std.sys.Fs } { sandbox_environment(image_source().instance) }
+
+fn ImageSource.is_development(source: ImageSource) -> bool { source.artifacts != "" }
+
+fn ImageSource.installer(source: ImageSource) -> str { if source.is_development() { "${source.artifacts}/install.sh" } else { "" } }
+
+fn ImageSource.install_environment(source: ImageSource) -> server.values.Value {
+    if !source.is_development() { return server.values.object() }
+    server.values.object().with_text("CODEVISOR_SERVER_ARCHIVE_BASE", source.artifacts).with_text("CODEVISOR_VERSION", "dev")
+}
+
+fn ImageSource.sandbox_instance(source: ImageSource) -> str { if source.is_development() { "${source.instance}-sandbox" } else { "" } }
+
+fn ImageSource.server_identity(source: ImageSource, channel: str) -> str { if source.is_development() { "${source.artifacts}/codevisor-server-darwin-arm64.tar.gz.sha256" } else { manifest_address(channel) } }
+
+priv fn sandbox_environment(instance: str) -> server.values.Value needs { std.sys.ProcSys, std.sys.Fs } {
+    let environment = server.environment.Environment.inherited()
+    let wanted = server.values.object()
+    if instance == "" { return wanted }
+    if environment.filled(CERTIFICATES) is .Some(path) { if (try server.files.text_of(path)) is .Ok(text) { wanted.put("CODEVISOR_NET_CA_PEM", server.values.text(text)) } }
+    if environment.filled(CLOUD) is .Some(address) { wanted.put("CODEVISOR_DEV_CLOUD_URL", server.values.text(address)) }
+    wanted.with_text("CODEVISOR_DEV_INSTANCE_ID", "$instance-sandbox")
+}
+
+priv fn app_around(program: str) -> Option<str> {
+    let at: u64 = std.text.find(program, APP_END) ?? return .None
+    .Some("${program[..at + APP_END.len() - 1]}")
+}
+
+fn ImageSource.linux_identity(source: ImageSource, channel: str) -> str { if source.is_development() { "${source.artifacts}/codevisor-server-linux-arm64.tar.gz.sha256" } else { manifest_address(channel) } }

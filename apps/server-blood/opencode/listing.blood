@@ -1,0 +1,28 @@
+namespace server.opencode
+
+priv const LARGEST_PAGE: u64 = 100
+
+pub fn Server.list_sessions(engine: Server, limit: Option<u64>) -> Vec<server.harness.SavedSession> needs { server.https.Https } fails { Problem } {
+    let size = std.num.max(1, std.num.min(limit ?? LARGEST_PAGE, LARGEST_PAGE))
+    let sessions: Vec<server.harness.SavedSession> = []
+    let cursor: Option<str> = .None
+    loop {
+        let from = if cursor is .Some(place) { "&cursor=${server.text.form_component(place)}" } else { "" }
+        let page = engine.get("/api/session?order=desc&limit=$size$from")?
+        for item in page.items_of("data") { if saved_session(item) is .Some(session) { sessions.push(session) } }
+        let next = page.record("cursor").owned("next")
+        let has_enough = limit is .Some(most) && sessions.len() >= most
+        if next is .None || next == cursor || has_enough { return sessions }
+        cursor = next
+    }
+}
+
+priv fn saved_session(item: server.values.Value) -> Option<server.harness.SavedSession> {
+    let updated = item.record("time").number_of("updated")
+    .Some(server.harness.SavedSession {
+        id: item.owned("id")?,
+        folder: item.record("location").owned("directory")?,
+        title: item.owned("title"),
+        updated_ms: if updated is .Some(moment) { .Some(moment.to_i64()) } else { .None },
+    })
+}

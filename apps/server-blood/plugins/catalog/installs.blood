@@ -1,0 +1,97 @@
+namespace server.plugins.catalog
+
+priv const HTTP_REMOTE: str = "streamable-http"
+
+
+priv struct Started { program: str, args: Vec<str> }
+
+pub fn install_of(listed: server.values.Value) -> Option<server.values.Value> {
+    if runs_here(listed) { return .Some(server.values.object().with_text("kind", "bundled")) }
+    for remote in listed.items_of("remotes") { if remote.is_text("type", HTTP_REMOTE) { return .Some(remote_install(remote)) } }
+    for package in listed.items_of("packages") { if package_install(package) is .Some(install) { return .Some(install.clone()) } }
+    .None
+}
+
+priv fn remote_install(remote: server.values.Value) -> server.values.Value {
+    let fields: Vec<server.values.Value> = []
+    for header in remote.items_of("headers") { if input_field("header", header.said("name"), header, .None) is .Some(field) { fields.push(field.clone()) } }
+    server.values.object().with_text("kind", "remote").with_copy("url", remote).with("fields", server.values.list(fields))
+}
+
+priv fn package_install(package: server.values.Value) -> Option<server.values.Value> {
+    if package.record("transport").owned("type") is .Some(kind) { if kind != "stdio" { return .None } }
+    let started = started_with(package)?
+    let args = started.args.clone()
+    let fields: Vec<server.values.Value> = []
+    for variable in package.items_of("environmentVariables") { if input_field("env", variable.said("name"), variable, .None) is .Some(field) { fields.push(field.clone()) } }
+    let inputs = package.items_of("packageArguments").to_vec()
+    for at in 0..inputs.len() {
+        args.append_cloned(argument_parts(inputs[at], at))
+        if argument_field(inputs[at], at) is .Some(field) { fields.push(field.clone()) }
+    }
+    .Some(server.values.object()
+        .with_text("kind", "package")
+        .with_copy("registryType", package)
+        .with_text("command", started.program)
+        .with("args", server.values.texts(args))
+        .with("fields", server.values.list(fields)))
+}
+
+priv fn started_with(package: server.values.Value) -> Option<Started> {
+    match package.said("registryType") {
+        "npm" => .Some(Started { program: package.owned("runtimeHint") ?? "npx", args: ["-y", versioned(package, "@")] }),
+        "pypi" => .Some(Started { program: package.owned("runtimeHint") ?? "uvx", args: [versioned(package, "==")] }),
+        "oci" => .Some(Started { program: "docker", args: container_args(package) }),
+        _ => .None,
+    }
+}
+
+priv fn container_args(package: server.values.Value) -> Vec<str> {
+    let args: Vec<str> = ["run", "-i", "--rm"]
+    for variable in package.items_of("environmentVariables") { if variable.owned("name") is .Some(name) { args.append_cloned(["-e", name.clone()]) } }
+    args.push(versioned(package, ":"))
+    args
+}
+
+priv fn versioned(package: server.values.Value, separator: str) -> str {
+    let version = package.owned("version") ?? "latest"
+    let name = package.said("identifier")
+    if version == "latest" { name } else { "$name$separator$version" }
+}
+
+priv fn argument_parts(input: server.values.Value, at: u64) -> Vec<str> {
+    let is_required = input.is_on("isRequired")
+    let value = input.owned("value") ?? if is_required { "$${arg:$at}" } else { return [] }
+    let name = input.owned("name") ?? return [value]
+    if !input.is_text("type", "named") { return [value] }
+    [if name.starts_with("-") { name } else { "--$name" }, value]
+}
+
+priv fn argument_field(input: server.values.Value, at: u64) -> Option<server.values.Value> {
+    if input.has("value") || !input.is_on("isRequired") { return .None }
+    input_field("arg", "$at", input, server.text.either(input.owned("name"), input.owned("valueHint")))
+}
+
+priv fn input_field(kind: str, name: str, input: server.values.Value, label: Option<str>) -> Option<server.values.Value> {
+    if name == "" { return .None }
+    let field = server.values.object()
+        .with_text("key", "$kind:$name")
+        .with_text("label", label ?? name)
+        .with_text("type", field_type(input))
+        .with_flag("required", input.is_on("isRequired"))
+        .with_copy("default", input)
+        .with_copy_as("help", input, "description")
+    if !input.has("choices") { return .Some(field) }
+    let choices = [server.values.object().with_text("value", choice).with_text("label", choice) for choice in input.texts_of("choices")]
+    .Some(field.with("choices", server.values.list(choices)))
+}
+
+priv fn field_type(input: server.values.Value) -> str {
+    if input.is_on("isSecret") { return "secret" }
+    if input.has("choices") { return "choice" }
+    match input.said("format") {
+        "boolean" => "boolean",
+        "number" => "number",
+        _ => "string",
+    }
+}

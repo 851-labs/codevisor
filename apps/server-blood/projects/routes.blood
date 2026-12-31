@@ -1,0 +1,102 @@
+namespace server.projects
+
+pub fn project_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if server.welcome.suggestion_reply(app, request)? is .Some(reply) { return .Some(reply) }
+    if request.is("GET", "/v1/projects") { return .Some(server.http.ok(listed_projects(app)?)) }
+    if request.is("POST", "/v1/projects") {
+        return .Some(server.http.created(probed(app, add_project(app, connection.shaped("CreateProjectRequest")?)?)?))
+    }
+    if request.is("POST", "/v1/projects/scratch") { return .Some(scratch_reply(app, connection.shaped("CreateScratchProjectRequest")?)?) }
+    if request.path.starts_with("/v1/projects/from-git") || request.path.starts_with("/v1/projects/clone-") { return cloning_reply(app, request, mut connection)? }
+    if work_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if worktree_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+
+    if request.id_at("PATCH", "/v1/projects/:id")? is .Some(id) {
+        let changes = connection.shaped("UpdateProjectRequest")?
+        let project = app.store.with_mutex({ mut store => store.atomic({ mut store =>
+            let updated = server.workspaces.update_project(mut store.db, id, changes)?
+            let _ = store.say("project.updated", updated.said("id"), updated)?
+            updated
+        })? })
+        return .Some(server.http.ok(probed(app, project)?))
+    }
+    if request.id_at("DELETE", "/v1/projects/:id")? is .Some(id) {
+        delete_project(app, id, request.said("deleteFiles") == "true")?
+        return .Some(server.http.no_content())
+    }
+    .None
+}
+
+priv fn listed_projects(app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
+    let env = git_environment(app)?
+    let projects = with_current_origins(app, app.with_store({ mut store => server.workspaces.projects(mut store.db)? })?, env, false)
+    let shown: Vec<server.values.Value> = []
+    for project in projects { shown.push(probed(app, project)?) }
+    server.values.list(shown)
+}
+
+priv fn scratch_reply(app: server.app.App, request: server.values.Value) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let id = request.owned("id")
+    if id is .Some(wanted) {
+        for project in app.with_store({ mut store => server.workspaces.projects(mut store.db)? })? {
+            if std.text.lower(project.said("id")) == std.text.lower(wanted) { return server.http.ok(probed(app, project)?) }
+        }
+    }
+    server.http.created(probed(app, scratch_project(app, id)?)?)
+}
+
+priv fn cloning_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.is("POST", "/v1/projects/from-git") {
+        return .Some(clone_reply(app, connection.shaped("CreateProjectFromGitRequest")?, request.said("background") == "1")?)
+    }
+    if request.is("POST", "/v1/projects/clone-access") {
+        return .Some(server.http.ok(clone_access(app, connection.shaped("CheckProjectCloneAccessRequest")?)?))
+    }
+    if request.id_at("GET", "/v1/projects/from-git/:id")? is .Some(id) { return .Some(clone_status(app, id)?) }
+    if request.id_at("DELETE", "/v1/projects/from-git/:id")? is .Some(id) {
+        if !cancel_setup(app, id) { fail server.http.not_found("No setup in progress for $id") }
+        return .Some(server.http.no_content())
+    }
+    .None
+}
+
+priv fn work_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.id_at("GET", "/v1/projects/:id/setup-source")? is .Some(id) { return .Some(server.http.ok(setup_source(app, id)?)) }
+    if request.id_at("POST", "/v1/projects/:id/remote")? is .Some(id) {
+        return .Some(server.http.ok(publish_remote(app, id, connection.shaped("PublishProjectRemoteRequest")?)?))
+    }
+    if request.id_at("POST", "/v1/projects/:id/env-files/read")? is .Some(id) {
+        return .Some(server.http.ok(env_files(app, id, connection.shaped("ReadProjectEnvFilesRequest")?)?))
+    }
+    if request.id_at("GET", "/v1/projects/:id/pushed-branch")? is .Some(id) { return .Some(server.http.ok(pushed_branch(app, id)?)) }
+    if request.id_at("PUT", "/v1/projects/:id/saved-work")? is .Some(id) {
+        return .Some(server.http.ok(server.values.object().with_flag("restored", restore_work(app, id, connection.shaped("SavedProjectWork")?)?)))
+    }
+    if request.id_at("GET", "/v1/projects/:id/git/branches")? is .Some(id) { return .Some(server.http.ok(branches_of(app, id)?)) }
+    .None
+}
+
+priv fn worktree_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.id_at("POST", "/v1/projects/:id/worktree-setups")? is .Some(id) {
+        return .Some(server.http.json(202, start_worktree_setup(app, id, connection.shaped("StartWorktreeSetupRequest")?)?))
+    }
+    if request.at("GET", "/v1/projects/:id/worktree-setups/:worktreeId")? is .Some(found) {
+        return .Some(server.http.ok(worktree_setup_status(app, found.said("id"), found.said("worktreeId"))?))
+    }
+    if request.id_at("GET", "/v1/projects/:id/worktrees")? is .Some(id) {
+        return .Some(server.http.ok(server.values.list(app.with_store({ mut store => server.workspaces.worktrees(mut store.db, id)? })?)))
+    }
+    if request.id_at("POST", "/v1/projects/:id/worktrees")? is .Some(id) {
+        return .Some(server.http.created(new_worktree(app, id, connection.shaped("CreateWorktreeRequest")?)?))
+    }
+    .None
+}
+
+priv fn branches_of(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let project = project_or_fail(app, id)?
+    let location = location_or_fail(app, project)?
+    require_folder(app, location)?
+    let folder = location.said("folderPath")
+    if !is_git_folder(app, folder)? { fail server.http.refused(422, "Project folder is not a git repository: $folder") }
+    app.runner.checkouts("listProjectGitBranches", [server.values.text(folder), git_environment(app)?])?
+}

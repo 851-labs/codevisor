@@ -1,0 +1,67 @@
+namespace server.plugins.accounts
+
+pub const GROUP: str = "plugin-accounts"
+priv const HIDDEN: str = "credential routeKey routeKeys"
+priv const CREDENTIAL_KEY: str = "^[a-zA-Z0-9_-]{43}$"
+priv const CREDENTIAL_ID: str = "^[a-zA-Z0-9_-]{16,100}$"
+
+pub fn records_of(app: server.app.App, plugin: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let known = [record.clone() for record in all_records(app)? if record.is_text("plugin", plugin)]
+    server.text.sort_by_name(mut known, .Base, { record => record.said("createdAt") })
+    known
+}
+
+pub fn record_with(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    for record in all_records(app)? { if record.is_text("id", id) { return .Some(record.clone()) } }
+    .None
+}
+
+pub fn save_record(app: server.app.App, record: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } { write(app, record.said("id"), record, false)? }
+
+pub fn drop_record(app: server.app.App, id: str) needs { server.app.AppHost } fails { server.db.Failure } { write(app, id, server.values.null(), true)? }
+
+pub fn public_account(record: server.values.Value) -> server.values.Value {
+    let shown = record.clone()
+    for name in std.text.split(HIDDEN, " ") { shown = shown.without(name) }
+    shown
+}
+
+pub fn plugin_key(entry: server.values.Value) -> str { entry.owned("catalogId") ?? entry.said("name") }
+
+priv fn all_records(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let live: Vec<server.values.Value> = []
+    for entry in server.syncing.entries_in(app, GROUP)? { if live_record(entry) is .Some(record) { live.push(record.clone()) } }
+    live
+}
+
+priv fn live_record(entry: server.values.Value) -> Option<server.values.Value> {
+    if entry.is_on("deleted") { return .None }
+    let value = entry.record("value")
+    if !value.is_text("id", entry.said("key")) { return .None }
+    let record = server.shapes.trimmed("PluginAccount", value)?.without("githubInstallations").with_some_text("routeKey", value.owned("routeKey"))
+    if value.has("routeKeys") { record.put("routeKeys", server.values.texts(value.texts_of("routeKeys"))) }
+    if value.has("credential") {
+        if !is_credential(value.record("credential")) { return .None }
+        record.put("credential", value.record("credential"))
+    }
+    .Some(if names_itself(record) { record.without("label") } else { record })
+}
+
+priv fn is_credential(pointer: server.values.Value) -> bool {
+    if !server.text.matches(pointer.said("id"), CREDENTIAL_ID) { return false }
+    pointer.is_on("cloud") || server.text.matches(pointer.said("key"), CREDENTIAL_KEY)
+}
+
+priv fn names_itself(record: server.values.Value) -> bool {
+    let label = record.owned("label") ?? return true
+    std.text.lower(label) == std.text.lower(record.owned("identity") ?? return false)
+}
+
+priv fn write(app: server.app.App, key: str, value: server.values.Value, is_deleted: bool) needs { server.app.AppHost } fails { server.db.Failure } {
+    let changed = app.with_store({ mut store =>
+        let stamp = server.settings.next_stamp(app.settings.id, server.settings.synced_entries(mut store.db, GROUP)?, server.text.now_ms())
+        let entry = server.settings.synced_entry(key, value, stamp).with_some_flag("deleted", if is_deleted { .Some(true) } else { .None })
+        server.settings.merge_synced_entries(mut store.db, GROUP, [entry])?.changed
+    })?
+    server.plugins.accounts_changed(app, changed)
+}

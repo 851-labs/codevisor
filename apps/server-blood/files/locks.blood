@@ -1,0 +1,54 @@
+namespace server.files
+
+priv const TRIES: u64 = 10
+priv const FIRST_WAIT_MS: i64 = 50
+priv const LONGEST_WAIT_MS: i64 = 1000
+priv const STALE_AFTER_NS: i64 = 10000000000
+priv const HELD: str = "Lock file is already being held"
+
+pub struct FolderLock { place: str, made_ns: i64 }
+
+pub fn take_lock(path: str) needs { std.sys.Fs, std.sys.Clock } fails { server.thrown.Thrown } {
+    let place = lock_place(path)
+    let wait_ms = FIRST_WAIT_MS
+    for attempt in 0..TRIES + 1 {
+        if took(place, STALE_AFTER_NS)? { return }
+        if attempt < TRIES { std.sys.Clock.sleep(std.time.millis(wait_ms)) }
+        wait_ms = std.num.min(wait_ms * 2, LONGEST_WAIT_MS)
+    }
+    fail server.thrown.Thrown.coded("Error", HELD.clone(), "ELOCKED")
+}
+
+pub fn give_lock(path: str) needs { std.sys.Fs } { let _: Option<()> = try remove_empty_folder(lock_place(path)) }
+
+pub fn try_folder_lock(place: str, stale_after_ns: i64) -> Option<FolderLock> needs { std.sys.Fs, std.sys.Clock } fails { server.thrown.Thrown } {
+    if !took(place, stale_after_ns)? { return .None }
+    .Some(FolderLock { place: place.clone(), made_ns: item_info(place)?.modified.ns })
+}
+
+pub fn FolderLock.is_held(lock: FolderLock) -> bool needs { std.sys.Fs } {
+    let .Ok(info) = try item_info(lock.place) else { return false }
+    info.modified.ns == lock.made_ns
+}
+
+pub fn FolderLock.give(lock: FolderLock) needs { std.sys.Fs } { if lock.is_held() { let _: Option<()> = try remove_empty_folder(lock.place) } }
+
+priv fn took(place: str, stale_after_ns: i64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { server.thrown.Thrown } {
+    if made(place)? { return true }
+    let .Ok(info) = try item_info(place) else { return made(place)? }
+    if info.modified.ns > std.sys.Clock.wall().ns - stale_after_ns { return false }
+    remove_empty_folder(place)?
+    made(place)?
+}
+
+priv fn made(place: str) -> bool needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    try {
+        std.sys.Fs.create_dir(place)?
+        true
+    } catch {
+        std.sys.IoError { kind: .Exists, .. } => false,
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "mkdir", place),
+    }
+}
+
+priv fn lock_place(path: str) -> str { "$path.lock" }

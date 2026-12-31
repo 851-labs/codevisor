@@ -1,0 +1,119 @@
+namespace server.feeddesk
+
+struct Neighbors { bots: Vec<server.values.Value>, workspaces: Vec<server.values.Value> }
+
+struct Mentions { people: Vec<server.values.Value>, unknown: Vec<str> }
+
+priv const USER_HANDLE: str = "user"
+priv const MENTION: str = "@([\\p{L}\\p{N}][\\p{L}\\p{N}_-]*)"
+priv const GLUED: str = "[\\p{L}\\p{N}_/@.]$$"
+
+fn user_person() -> server.values.Value { server.values.object().with_text("kind", "user").with_text("handle", USER_HANDLE).with_text("name", "You") }
+
+fn is_same_person(left: server.values.Value, right: server.values.Value) -> bool {
+    if left.is_text("kind", "user") || right.is_text("kind", "user") { return left.said("kind") == right.said("kind") }
+    left.owned("agentId") == right.owned("agentId") && left.owned("machineId") == right.owned("machineId")
+}
+
+fn author_for(app: server.app.App, agent: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let .Some(id) = agent else { return user_person() }
+    let .Ok(chat) = try server.sessions.summary_of(app, server.db.canonical_id(id)) else { fail server.http.not_found("Agent not found: $id") }
+    if server.sessions.bot_of_chat(app, chat.said("id"))? is .Some(bot) { return bot_person(app, bot) }
+    let workspace: Option<server.values.Value> = if chat.owned("workspaceId") is .Some(home) { server.sessions.workspace_of(app, home)? } else { .None }
+    agent_person(app, chat, workspace, neighbors(app)?)
+}
+
+fn known_people(app: server.app.App, query: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let wanted = std.text.lower(std.text.trim(query))
+    let known: Vec<server.values.Value> = [user_person()]
+    known.append_cloned(people_here(app)?)
+    known.append_cloned(people_seen(app)?)
+    [person.clone() for person in without_repeats(known) if is_match(person, wanted)]
+}
+
+fn resolve_mentions(app: server.app.App, text: str, chosen: Vec<server.values.Value>, thread: Vec<server.values.Value>) -> Mentions needs { server.app.AppHost } fails { server.db.Failure } {
+    let handles = mentioned_handles(text)
+    if handles.is_empty() { return Mentions { people: [], unknown: [] } }
+
+    let candidates = chosen.clone()
+    for post in thread { candidates.push(post.record("author")) }
+    candidates.push(user_person())
+    candidates.append_cloned(people_here(app)?)
+    candidates.append_cloned(people_seen(app)?)
+
+    let people: Vec<server.values.Value> = []
+    let unknown: Vec<str> = []
+    for handle in handles {
+        let found = candidates.find({ person => std.text.lower(person.said("handle")) == handle })
+        if found is .Some(person) { people.push(person.clone()) } else { unknown.push(handle.clone()) }
+    }
+    Mentions { people: without_repeats(people), unknown }
+}
+
+fn mentioned_handles(text: str) -> Vec<str> {
+    let handles: Vec<str> = []
+    for found in server.text.all_matches(text, MENTION) {
+        let handle = std.text.lower(found.said(1))
+        let is_glued = server.text.matches(text[..found.start].clone(), GLUED)
+        if !is_glued && !handles.contains(handle) { handles.push(handle) }
+    }
+    handles
+}
+
+fn without_repeats(people: Vec<server.values.Value>) -> Vec<server.values.Value> {
+    let kept: Vec<server.values.Value> = []
+    for person in people { if !kept.any({ known => is_same_person(known, person) }) { kept.push(person.clone()) } }
+    kept
+}
+
+priv fn neighbors(app: server.app.App) -> Neighbors needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store => Neighbors { bots: server.bots.bots(mut store.db)?, workspaces: server.workspaces.workspaces(mut store.db)? } })?
+}
+
+priv fn people_here(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let near = neighbors(app)?
+    let people = [bot_person(app, bot) for bot in near.bots if !bot.is_on("isArchived")]
+    let sessions = server.sessions.all_sessions(app)?
+    for workspace in agent_workspaces(near) {
+        let main = workspace.owned("mainSessionId") ?? continue
+        let .Some(chat) = sessions.find({ session => server.sessions.is_same(session.said("id"), main) }) else { continue }
+        if !chat.is_on("isArchived") { people.push(agent_person(app, chat, .Some(workspace.clone()), near)) }
+    }
+    people
+}
+
+priv fn agent_workspaces(near: Neighbors) -> Vec<server.values.Value> {
+    let homes = [std.text.lower(bot.said("workspaceId")) for bot in near.bots]
+    let shown = [workspace.clone() for workspace in near.workspaces if !workspace.is_on("isArchived") && !homes.contains(std.text.lower(workspace.said("id")))]
+    shown.sort_by({ left, right => std.text.cmp(last_change(right), last_change(left)) })
+    shown
+}
+
+priv fn people_seen(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => server.feed.authors(mut store.db)? })? }
+
+priv fn last_change(workspace: server.values.Value) -> str { workspace.owned("updatedAt") ?? workspace.said("createdAt") }
+
+priv fn bot_person(app: server.app.App, bot: server.values.Value) -> server.values.Value {
+    server.values.object()
+        .with_text("kind", "bot")
+        .with_text("handle", bot_handle(bot))
+        .with_copy("name", bot)
+        .with_copy_as("agentId", bot, "sessionId")
+        .with_text("machineId", app.settings.id)
+        .with_copy_as("botId", bot, "id")
+        .with_copy("harnessId", bot)
+}
+
+priv fn agent_person(app: server.app.App, chat: server.values.Value, workspace: Option<server.values.Value>, near: Neighbors) -> server.values.Value {
+    server.values.object()
+        .with_text("kind", "agent")
+        .with_text("handle", agent_handle(chat, workspace, near))
+        .with_copy_as("name", chat, "title")
+        .with_copy_as("agentId", chat, "id")
+        .with_text("machineId", app.settings.id)
+        .with_copy("harnessId", chat)
+}
+
+priv fn is_match(person: server.values.Value, wanted: str) -> bool {
+    wanted == "" || std.text.lower(person.said("handle")).contains(wanted) || std.text.lower(person.said("name")).contains(wanted)
+}

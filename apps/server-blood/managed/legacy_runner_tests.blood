@@ -1,0 +1,7 @@
+namespace server.managed
+
+test "the old runner is found through the lock it holds" {
+    let table = "1: FLOCK  ADVISORY  WRITE 4021 08:01:77 0 EOF\n2: POSIX  ADVISORY  WRITE 4022 08:01:77 0 EOF\n3: FLOCK  ADVISORY  READ 4023 08:01:77 0 EOF\n4: FLOCK  ADVISORY  WRITE 4024 08:01:177 0 EOF\n5: FLOCK  ADVISORY  WRITE 0 08:01:77 0 EOF\n"
+    let owners = lock_owners(table, 77)
+    assert owners.len() == 1 && owners[0] == 4021
+}

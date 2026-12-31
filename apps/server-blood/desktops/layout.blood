@@ -1,0 +1,68 @@
+namespace server.desktops
+
+pub struct Layout { pub socket: str, pub xauthority: str, pub number: u64 }
+
+pub const UNIT: str = "codevisor-desktop.service"
+pub const DEFAULT_SIZE: str = "1440x900"
+
+priv const FIRST_NUMBER: u64 = 1
+priv const LAST_NUMBER: u64 = 99
+priv const SESSION_DOWN: str = "the desktop's session isn't up"
+
+fn Machine.runtime_folder(machine: Machine) -> str needs { std.sys.Fs } {
+    if machine.runtime != "" && server.files.exists(machine.runtime) { return machine.runtime.clone() }
+    own_runtime(machine)
+}
+
+fn Machine.layout_on(machine: Machine, number: u64) -> Layout needs { std.sys.Fs } {
+    let folder = machine.runtime_folder()
+    Layout { socket: server.files.join(folder, "codevisor-desktop.sock"), xauthority: server.files.join(folder, "codevisor-desktop.xauth"), number }
+}
+
+fn Machine.free_number(machine: Machine) -> Option<u64> needs { std.sys.Fs } {
+    for number in FIRST_NUMBER..LAST_NUMBER + 1 { if !machine.is_taken(number) { return .Some(number) } }
+    .None
+}
+
+fn Machine.can_reuse(machine: Machine, number: u64, socket: str) -> bool needs { std.sys.Fs, std.sys.Process, server.processes.ProcessTable } {
+    if !machine.is_taken(number) { return true }
+    let holder = machine.lock_holder(number) ?? return false
+    !machine.is_alive(holder) || machine.is_our_server(holder, socket)
+}
+
+fn Machine.own_server_on(machine: Machine, number: u64, socket: str) -> Option<u64> needs { std.sys.Fs, std.sys.Process, server.processes.ProcessTable } {
+    let holder = machine.lock_holder(number) ?? return .None
+    if machine.is_alive(holder) && machine.is_our_server(holder, socket) { .Some(holder) } else { .None }
+}
+
+fn ready_mark(socket: str) -> str { "$socket.ready" }
+
+fn x11_socket(number: u64) -> str { "/tmp/.X11-unix/X$number" }
+
+fn Machine.unit_path(machine: Machine) -> str { server.files.join(machine.home, ".config/systemd/user/$UNIT") }
+
+fn Machine.why_down(machine: Machine, socket: str) -> Option<str> needs { MachineHost } {
+    match server.vnc.private_socket(socket) {
+        .Refused { detail, .. } => .Some(detail.clone()),
+        .Private { .. } => if machine.has_live_runner(socket) { .None } else { .Some(SESSION_DOWN.clone()) },
+    }
+}
+
+fn Machine.is_up(machine: Machine, socket: str) -> bool needs { MachineHost } { machine.why_down(socket) is .None }
+
+priv fn Machine.has_live_runner(machine: Machine, socket: str) -> bool needs { MachineHost } {
+    let runner = number_at(ready_mark(socket)) ?? return false
+    if !machine.is_alive(runner) { return false }
+    let line = machine.system_text("/proc/$runner/cmdline") ?? return false
+    line.contains("\0desktop\0run\0--data-dir\0${machine.data}\0")
+}
+
+priv fn Machine.is_taken(machine: Machine, number: u64) -> bool needs { std.sys.Fs } {
+    server.files.exists(machine.at(x11_socket(number))) || server.files.exists(machine.at(x11_lock(number)))
+}
+
+priv fn Machine.lock_holder(machine: Machine, number: u64) -> Option<u64> needs { std.sys.Fs } { number_at(machine.at(x11_lock(number))) }
+
+priv fn Machine.is_our_server(machine: Machine, pid: u64, socket: str) -> bool needs { std.sys.Fs } { (machine.system_text("/proc/$pid/cmdline") ?? "").contains(socket) }
+
+priv fn x11_lock(number: u64) -> str { "/tmp/.X$number-lock" }

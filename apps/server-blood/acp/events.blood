@@ -1,0 +1,56 @@
+namespace server.acp
+
+priv const THREAD_UPDATES: [str; 4] = ["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update"]
+
+pub fn event_from(session: str, update: server.values.Value) -> server.journal.Event {
+    let kind = if update.is_text("sessionUpdate", "session_info_update") || update.is_text("sessionUpdate", "usage_update") { "session.updated" } else { "session.output" }
+    server.journal.Event { kind, subject: session.clone(), payload: with_diff_stats(with_plain_options(update.clone())) }
+}
+
+pub fn output_event(session: str, move payload: server.values.Value) -> server.journal.Event {
+    server.journal.Event { kind: "session.output", subject: session.clone(), payload }
+}
+
+pub fn phase_correction(session: str, message: str, phase: str) -> server.journal.Event {
+    output_event(session, server.values.object()
+        .with("content", server.harness.text_content(""))
+        .with_text("messageId", message)
+        .with_text("phase", phase)
+        .with_text("sessionUpdate", "agent_message_chunk"))
+}
+
+pub fn chunk_text(update: server.values.Value) -> str {
+    let .Some(content) = update.object_of("content") else { return "" }
+    if content.is_text("type", "text") { (content.text_of("text") ?? "").to_owned() } else { "" }
+}
+
+priv fn with_plain_options(move update: server.values.Value) -> server.values.Value {
+    if !update.is_text("sessionUpdate", "config_option_update") { return update }
+    let options = config_options(update.items_of("configOptions"))
+    update.with("configOptions", options)
+}
+
+priv fn with_diff_stats(move update: server.values.Value) -> server.values.Value {
+    if !update.is_text("sessionUpdate", "tool_call") && !update.is_text("sessionUpdate", "tool_call_update") { return update }
+    let stats: Vec<server.values.Value> = []
+    for block in update.items_of("content") {
+        if !block.is_text("type", "diff") { continue }
+        stats.push(server.harness.stats_from_texts(owned_text(block, "path") ?? "", owned_text(block, "oldText") ?? "", owned_text(block, "newText") ?? ""))
+    }
+    if stats.len() == 0 { update } else { update.with("diffStats", server.values.list(stats)) }
+}
+
+pub fn child_event(child: str, root: str, parent_call: str, event: server.journal.Event) -> server.journal.Event {
+    let payload = event.payload.clone()
+    let call = owned_text(payload, "toolCallId") ?? ""
+    if call != "" { payload.put("toolCallId", server.values.text("$child:$call")) }
+    payload.put("parentToolCallId", server.values.text(parent_call))
+    server.journal.Event { kind: event.kind.clone(), subject: root.clone(), payload }
+}
+
+pub fn turn_event(session: str, turn: str, turn_state: str, stop: server.values.Value) -> server.journal.Event {
+    let payload = server.values.object().with_text("initiatedBy", "user").with_text("turnId", turn).with_text("turnState", turn_state).with_all(stop)
+    server.journal.Event { kind: "session.updated", subject: session.clone(), payload }
+}
+
+pub fn is_thread_update(update: server.values.Value) -> bool { server.harness.is_one_of(owned_text(update, "sessionUpdate") ?? "", THREAD_UPDATES) }

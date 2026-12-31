@@ -1,0 +1,145 @@
+namespace server.signins
+
+pub const CODEX: str = "codex"
+pub const CLAUDE: str = "claude-code"
+pub const CURSOR: str = "cursor"
+pub const MUSE: str = "muse-code"
+pub const OPENCODE: str = "opencode"
+pub const ANTIGRAVITY: str = "antigravity"
+pub const PI: str = "pi"
+pub const GROK: str = "grok-build"
+pub const MANY_ACCOUNTS: [str; 5] = ["codex", "claude-code", "opencode", "muse-code", "antigravity"]
+
+priv const CLAUDE_NAMES: [str; 5] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR", "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR"]
+
+pub struct Place { pub program: str, pub folder: str, pub env: server.environment.Environment }
+
+pub fn profile_folder(app: server.app.App, account: server.values.Value) -> Option<str> {
+    if !account.is_text("profileKind", "managed") { return .None }
+    .Some("${app.settings.data}/harness-profiles/${account.said("harnessId")}/${account.owned("profileKey") ?? account.said("id")}")
+}
+
+pub fn secrets_folder(app: server.app.App, account: server.values.Value) -> str { "${app.settings.data}/harness-secrets/${account.said("harnessId")}/${account.said("id")}" }
+
+pub fn link_account(app: server.app.App, account: server.values.Value) -> server.link.Account needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let added = account_variables(app, account)?
+    let harness = account.said("harnessId")
+    let own = server.link.Account {
+        id: account.said("id"),
+        harness_id: harness,
+        is_managed: account.is_text("profileKind", "managed"),
+        env: described(added),
+        unset: unset_names(account, added),
+    }
+    server.shared.allowed(try server.shared.provider_link(app, account, own))?
+}
+
+pub fn account_env(app: server.app.App, account: server.values.Value) -> server.environment.Environment needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let env = app.environments.latest_of_shell()
+    let added = account_variables(app, account)?
+    if account.is_text("profileKind", "managed") { for name in own_sign_in_names(account.said("harnessId")) { env.remove(name) } }
+    env.set_all(added)
+    env
+}
+
+pub fn place_of(app: server.app.App, account: server.values.Value) -> Place needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let program = program_of(app, account.said("harnessId"))?
+    let env = account_env(app, account)?
+    Place { program, folder: profile_folder(app, account) ?? env.filled("HOME") ?? app.settings.data.clone(), env }
+}
+
+pub fn program_of(app: server.app.App, harness: str) -> str needs { server.app.AppHost } fails { server.http.Refused } {
+    let .Some(entry) = server.catalog.find(harness) else { fail server.http.refused(500, "Unknown harness: $harness") }
+    let env = app.environments.latest_of_shell()
+    for place in server.catalog.programs_of(entry) { if server.harness.locate(place, env) is .Some(found) { return found.clone() } }
+    fail server.http.refused(500, "${entry.said("name")} is not installed")
+}
+
+pub fn share_claude_storage(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let accounts = app.with_store({ mut store => server.accounts.accounts(mut store.db, CLAUDE)? })?
+    let profiles: Vec<str> = []
+    for account in accounts { if profile_folder(app, account) is .Some(folder) { profiles.push(folder) } }
+    let env = app.environments.latest_of_shell()
+    let home = app.settings.home
+    app.in_lane("claude-history", { =>
+        server.http.allowed(try share_claude_history(claude_folder(env, home), profiles, "${user_home(env, home)}/.claude/skills"))?
+    })?
+}
+
+pub fn stored_key(app: server.app.App, account: server.values.Value) -> Option<str> needs { std.sys.Fs } {
+    let .Ok(text) = try server.files.text_of("${secrets_folder(app, account)}/api-key") else { return .None }
+    let key = std.text.trim(text).clone()
+    if key == "" { .None } else { .Some(key) }
+}
+
+fn store_key(app: server.app.App, account: server.values.Value, key: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    let folder = secrets_folder(app, account)
+    server.http.allowed(try server.files.create_private_folder(folder))?
+    server.http.allowed(try server.files.write_privately("$folder/api-key", "$key\n"))?
+}
+
+priv fn account_variables(app: server.app.App, account: server.values.Value) -> server.environment.Environment needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let harness = account.said("harnessId")
+    let profile = profile_folder(app, account)
+    let added = server.environment.Environment.of([])
+    if profile is .Some(folder) { server.http.allowed(try server.files.create_private_folder(folder))? }
+    if harness == CLAUDE { share_claude_storage(app)? }
+    if profile is .Some(folder) { added.set_all(profile_variables(harness, folder)) }
+
+    let key = stored_key(app, account)
+    if key is .Some(secret) {
+        if harness == CODEX { added.set("OPENAI_API_KEY", secret) }
+        if harness == CLAUDE { added.set("ANTHROPIC_API_KEY", secret) }
+    }
+    if profile is .Some(folder) { added.set_all(server.http.allowed(try linked_variables(app, harness, folder, key))?) }
+    added
+}
+
+priv fn profile_variables(harness: str, folder: str) -> server.environment.Environment {
+    let added = server.environment.Environment.of([])
+    match harness {
+        "codex" => added.set("CODEX_HOME", folder),
+        "claude-code" => added.set("CLAUDE_CONFIG_DIR", folder),
+        "muse-code" => {
+            added.set("XDG_CONFIG_HOME", "$folder/config")
+            added.set("TBH_CREDENTIAL_BACKEND", "file")
+        },
+        "opencode" => for (name, part) in [("XDG_DATA_HOME", "data"), ("XDG_CONFIG_HOME", "config"), ("XDG_STATE_HOME", "state"), ("XDG_CACHE_HOME", "cache")] { added.set(name, "$folder/$part") },
+        _ => {},
+    }
+    added
+}
+
+priv fn linked_variables(app: server.app.App, harness: str, folder: str, key: Option<str>) -> server.environment.Environment needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let env = app.environments.latest_of_shell()
+    if harness == ANTIGRAVITY { return prepare_antigravity(folder, env, app.settings.home, key)? }
+    if harness == MUSE { prepare_muse(folder, env, app.settings.home)? }
+    server.environment.Environment.of([])
+}
+
+priv fn described(added: server.environment.Environment) -> Option<server.values.Value> {
+    let pairs = added.pairs()
+    if pairs.len() == 0 { return .None }
+    let shown = server.values.object()
+    for (name, value) in pairs { shown.put(name, server.values.text(value)) }
+    .Some(shown)
+}
+
+priv fn unset_names(account: server.values.Value, added: server.environment.Environment) -> Vec<str> {
+    if !account.is_text("profileKind", "managed") { return [] }
+    match account.said("harnessId") {
+        "muse-code" => ["META_API_KEY"],
+        "antigravity" => if added.get("GEMINI_API_KEY") is .None { ["GEMINI_API_KEY"] } else { [] },
+        _ => [],
+    }
+}
+
+priv fn own_sign_in_names(harness: str) -> Vec<str> {
+    match harness {
+        "claude-code" => CLAUDE_NAMES.to_vec(),
+        "opencode" => ["OPENCODE_AUTH_CONTENT"],
+        "muse-code" => ["META_API_KEY"],
+        "antigravity" => ["GEMINI_API_KEY"],
+        _ => [],
+    }
+}

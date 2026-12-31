@@ -1,0 +1,131 @@
+namespace server.prompts
+
+priv const QUICK_DELAYS_MS: [i64; 3] = [250, 1000, 4000]
+priv const SLOW_DELAY_MS: i64 = 30000
+priv const MOST_SLOW_TRIES: u64 = 20
+priv const LOG_EVERY: u64 = 10
+priv const NAP_MS: i64 = 50
+
+pub fn drain_later(app: server.app.App, chat: str) needs { server.app.AppHost } { app.later(.DrainQueue, server.values.object().with_text("id", chat)) }
+
+pub fn drain_for_errand(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
+    drain_queue(app, about.said("id"))
+    if about.owned("action") is .Some(action) { let _ = app.prompt_actions.drop(action) }
+}
+
+pub fn drain_queue(app: server.app.App, chat: str) needs { server.app.AppHost } {
+    if app.retrying.has(chat) { return }
+    let .Some(problem) = drain_problem(app, chat) else { return }
+    if !app.retrying.add(chat) { return }
+    retry_drain(app, chat, problem)
+    let _ = app.retrying.drop(chat)
+}
+
+fn retry_until_done(app: server.app.App, chat: str, work: () -> Option<str>) -> bool needs { server.app.AppHost } {
+    let failures: u64 = 0
+    while !app.is_closing() {
+        let .Some(problem) = work() else { return true }
+        failures += 1
+        note_failure(chat, problem, failures)
+        let .Some(delay) = delay_after(failures) else { return false }
+        wait_ms(app, delay)
+    }
+    false
+}
+
+fn log_failure(chat: str, problem: str) needs { std.sys.Stdio } {
+    let line = server.values.object().with_text("event", "prompt_failed").with_text("sessionId", chat).with_text("failure", server.harness.without_secrets(problem))
+    std.sys.Stdio.eprintln(line.to_json())
+}
+
+priv fn retry_drain(app: server.app.App, chat: str, first: str) needs { server.app.AppHost } {
+    let problem = first.clone()
+    let failures: u64 = 1
+    while !app.is_closing() {
+        note_failure(chat, problem, failures)
+        if failures > QUICK_DELAYS_MS.len() && has_told_unsent(app, chat, problem) { return }
+        let .Some(delay) = delay_after(failures) else { return }
+        wait_ms(app, delay)
+        let .Some(next) = drain_problem(app, chat) else { return }
+        problem = next
+        failures += 1
+    }
+}
+
+priv fn has_told_unsent(app: server.app.App, chat: str, problem: str) -> bool needs { server.app.AppHost } {
+    let message = "Couldn't send the next queued message: ${server.harness.plain_failure_text(problem)}. It's still in the queue."
+    let told = try app.say("session.error", chat, server.values.object().with_text("message", message).with_text("serverId", app.settings.id))
+    if told is .Err(failure) {
+        log_failure(chat, failure.message)
+        return false
+    }
+    (try publish_queue(app, chat)) is .Ok(_)
+}
+
+priv fn note_failure(chat: str, problem: str, failures: u64) needs { std.sys.Stdio } { if failures == 1 || failures % LOG_EVERY == 0 { log_failure(chat, problem) } }
+
+priv fn delay_after(failures: u64) -> Option<i64> {
+    if failures <= QUICK_DELAYS_MS.len() { return .Some(QUICK_DELAYS_MS[failures - 1]) }
+    if failures - QUICK_DELAYS_MS.len() <= MOST_SLOW_TRIES { .Some(SLOW_DELAY_MS) } else { .None }
+}
+
+priv fn wait_ms(app: server.app.App, delay: i64) needs { std.sys.Clock } {
+    let left = delay
+    while left > 0 && !app.is_closing() {
+        std.sys.Clock.sleep(std.time.millis(std.num.min(left, NAP_MS)))
+        left -= NAP_MS
+    }
+}
+
+priv fn drain_problem(app: server.app.App, chat: str) -> Option<str> needs { server.app.AppHost } {
+    try {
+        drain_once(app, chat)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    }
+}
+
+priv fn drain_once(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if server.restarts.is_paused(app, chat)? { return server.restarts.hold_chat(app, chat)? }
+    if server.restarts.waits_to_continue(app, chat) {
+        let _ = publish_queue(app, chat)?
+        return
+    }
+    if server.sessions.has_live_turn(app, chat)? {
+        let _ = try steer_waiting(app, chat)
+    }
+    app.in_lane(dispatch_lane(chat), { => dispatch_next(app, chat)? })?
+}
+
+priv fn dispatch_next(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(session) = server.sessions.session_of(app, chat)? else { return }
+    if server.sessions.has_live_turn(app, chat)? {
+        let _ = publish_queue(app, chat)?
+        return
+    }
+    if server.installs.hold_if_gated(app, chat, session.said("harnessId"))? { return }
+    if server.sessions.is_archived(app, session)? { return }
+    if server.restarts.is_harness_paused(app, session.said("harnessId")) { return server.restarts.hold_chat(app, chat)? }
+    if is_held(app, chat)? {
+        let _ = publish_queue(app, chat)?
+        return
+    }
+    start_next(app, chat, session)?
+}
+
+priv fn start_next(app: server.app.App, chat: str, session: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let turn = begin_turn(app, session)
+    let claimed = try app.in_lane(steer_lane(chat), { => claim_next(app, chat)? })
+    let item: Option<server.values.Value> = if claimed is .Ok(found) { found.clone() } else { .None }
+    let .Some(next) = item else {
+        turn.release(app)
+        let _ = server.db.passed(move claimed)?
+        return
+    }
+    turn.runs(app, next.said("id"))
+    app.later(.RunPrompt, server.values.object().with_text("id", chat).with("item", next))
+}

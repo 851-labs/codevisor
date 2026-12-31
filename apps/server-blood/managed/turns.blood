@@ -1,0 +1,68 @@
+namespace server.managed
+
+priv const SNAPSHOT_PATIENCE_NS: u64 = 2000000000
+
+fn start_turn(app: server.app.App, chat: str, agent: str, prompt: str, text: str, files: Vec<server.values.Value>) needs { server.app.AppHost } {
+    let place = app.runner.position()
+    let _ = app.managed.records.amend(chat, { mut binding =>
+        binding.remove("needsRecap")
+        binding.put("promptId", server.values.text(prompt))
+        binding.put("sentAfter", server.values.object().with_text("journal", place.journal).with_number("seq", place.seq))
+        true
+    })
+    let input = server.values.object().with_text("text", text)
+    if files.len() > 0 { input.put("attachments", server.values.list(files.clone())) }
+    app.later(.RunManagedTurn, server.values.object().with_text("chat", chat).with_text("agent", agent).with_text("prompt", prompt).with("input", input))
+}
+
+pub fn run_turn(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
+    let chat = about.said("chat")
+    let prompt = about.said("prompt")
+    let params = server.values.object().with_text("sessionId", about.said("agent")).with("input", about.record("input"))
+    let outcome = try app.runner.ask(server.link.Request { method: "prompt", params, answer_key: .Some(server.db.new_id()) })
+    if app.is_closing() { return }
+    if outcome is .Err(failure) { log("Chat $chat's turn failed: ${failure.message}") }
+    if !is_running(app, chat, prompt) || is_paused(app, chat) { return }
+    if outcome is .Err(failure) && failure.was_cut_off { return app.in_lane(chat_lane(chat), { => settle_lost_turn(app, chat, prompt) }) }
+    finish_turn(app, chat)
+}
+
+pub fn settle_lost_turns(app: server.app.App) needs { server.app.AppHost } {
+    for record in app.managed.records.all() {
+        let prompt = record.binding.owned("promptId") ?? continue
+        app.managed.gate.expect_settled(1)
+        let ticket = app.lanes.join(chat_lane(record.chat))
+        app.later(.SettleManagedTurn, server.values.object().with_text("chat", record.chat).with_text("prompt", prompt).with_number("ticket", ticket))
+    }
+}
+
+pub fn settle_for_errand(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
+    let chat = about.said("chat")
+    app.in_turn(chat_lane(chat), (about.number_of("ticket") ?? 0.0).to_u64(), { =>
+        if app.managed.gate.wait_until_ready(app) { settle_lost_turn(app, chat, about.said("prompt")) }
+    })
+    app.managed.gate.count_settled()
+}
+
+priv fn settle_lost_turn(app: server.app.App, chat: str, prompt: str) needs { server.app.AppHost } { if is_running(app, chat, prompt) { recover_turn(app, chat) } }
+
+fn is_running(app: server.app.App, chat: str, prompt: str) -> bool {
+    let .Some(binding) = app.managed.records.binding(chat) else { return false }
+    binding.is_text("promptId", prompt)
+}
+
+fn recover_turn(app: server.app.App, chat: str) needs { server.app.AppHost } {
+    if resumed_turn(app, chat) { return }
+    log("Chat $chat's turn was cut off when the runner stopped")
+    let binding = app.managed.records.binding(chat) ?? server.values.object()
+    let payload = server.values.object().with_text("stopReason", "end_turn").with_text("stopKind", "interrupted")
+    if (try record_event(app, chat, "session.updated", binding.filled("agentSessionId") ?? chat, payload)) is .Err(problem) { return log("Chat $chat's lost turn couldn't be recorded: ${problem.message}") }
+    finish_turn(app, chat)
+}
+
+fn note_turn_start(app: server.app.App, chat: str) needs { server.app.AppHost } {
+    let .Some(binding) = app.managed.records.binding(chat) else { return }
+    let until = std.sys.Clock.now() + SNAPSHOT_PATIENCE_NS
+    let options = server.values.object().with("env", agent_git_environment(app)).with("signal", server.link.signal_mark())
+    let _: Option<server.values.Value> = try app.runner.checkouts_heard("recordTurnStartSnapshot", [server.values.text(binding.said("cwd")), options], { => std.sys.Clock.now() >= until }, { _, _ => })
+}

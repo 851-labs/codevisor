@@ -1,0 +1,176 @@
+namespace server.http
+
+pub bundle Wire = { std.sys.Net, std.os.Libc, std.sys.Clock, std.sys.Poll }
+
+pub linear struct Connection {
+    fd: std.os.Fd,
+    rx: std.bytes.Bytes,
+    unread: Unread,
+    peer: str,
+    owes_continue: bool,
+    greeted: bool,
+}
+
+enum Unread { Nothing, Known { bytes: u64 }, Chunked { chunks: Chunks } }
+
+priv const READ_BYTES: u64 = 65536
+priv const NEXT_REQUEST_MS: i32 = 60000
+priv const FIRST_REQUEST_MS: i32 = 300000
+priv const REST_OF_REQUEST_MS: i32 = 300000
+priv const MOST_SKIPPED_BYTES: u64 = 1048576
+priv const NO_DELAY: i32 = 1
+priv const CONTINUE: str = "HTTP/1.1 100 Continue\r\n\r\n"
+
+pub fn Connection.new(move fd: std.os.Fd) -> Connection needs { Wire } {
+    let _ = try std.os.set_option(fd, std.os.IPPROTO_TCP, std.os.TCP_NODELAY, NO_DELAY)
+    Connection { peer: peer_of(fd), fd: move fd, rx: std.bytes.Bytes.new(), unread: .Nothing, owes_continue: false, greeted: false }
+}
+
+pub fn Connection.close(move connection: Connection) needs { Wire } {
+    let Connection { fd, rx, unread, peer, owes_continue, greeted } = move connection
+    std.sys.Net.close_quiet(move fd)
+}
+
+pub fn Connection.serve(mut connection: Connection, work: (Request, mut Connection) -> Reply) needs { Wire } {
+    while connection.next_request() is .Some(request) {
+        let reply = work(request, mut connection)
+        if !connection.answered(request, reply) { return }
+        if !request.keeps_open || !connection.skip_rest() { return }
+    }
+}
+
+pub fn Connection.serve_once(mut connection: Connection, patience_ms: i32, work: (Request, mut Connection) -> Reply) needs { Wire } {
+    if !connection.fill(patience_ms) { return }
+    let .Some(request) = connection.next_request() else { return }
+    let reply = work(request, mut connection)
+    let _ = connection.answered(request, reply)
+}
+
+pub fn Connection.body(mut connection: Connection, most: u64) -> std.bytes.Bytes needs { Wire } fails { Refused, Gone } {
+    let body = std.bytes.Bytes.new()
+    while connection.next_part(mut body)? {
+        if body.len() > most { fail refused(413, "Request body is too large") }
+    }
+    body
+}
+
+pub fn Connection.next_part(mut connection: Connection, mut out: std.bytes.Bytes) -> bool needs { Wire } fails { Gone } {
+    if connection.unread is .Nothing { return false }
+    connection.say_continue()?
+    if connection.rx.is_empty() && !connection.fill(REST_OF_REQUEST_MS) { fail Gone {} }
+    match connection.unread {
+        .Nothing => false,
+        .Known { bytes } => {
+            let taken = std.num.min(bytes, connection.rx.len())
+            out.push_bytes(connection.rx.view_range(0, taken))
+            connection.rx.consume(taken)
+            connection.unread = if taken == bytes { .Nothing } else { .Known(bytes - taken) }
+            true
+        },
+        .Chunked { chunks } => {
+            let state = chunks.clone()
+            connection.rx.consume(state.feed(connection.rx.view_of(), mut out) ?? fail Gone {})
+            connection.unread = if state.is_done() { .Nothing } else { .Chunked { chunks: state } }
+            true
+        },
+    }
+}
+
+pub fn Connection.write(connection: Connection, bytes: [u8]) needs { Wire } fails { Gone } {
+    match try std.sys.Net.send(connection.fd, bytes) {
+        .Ok(_) => {},
+        .Err(_) => fail Gone {},
+    }
+}
+
+pub fn Connection.write_text(connection: Connection, text: str) needs { Wire } fails { Gone } { connection.write(std.bytes.of_str(text).view_of())? }
+
+pub fn Connection.local_port(connection: Connection) -> Option<u16> needs { std.sys.Net } {
+    let port: Option<u16> = try std.sys.Net.local_port(connection.fd)
+    port
+}
+
+pub fn Connection.is_gone(mut connection: Connection) -> bool needs { Wire } {
+    if !connection.is_readable(0) { return false }
+    !connection.receive()
+}
+
+priv fn Connection.next_request(mut connection: Connection) -> Option<Request> needs { Wire } {
+    let patience = if connection.greeted { NEXT_REQUEST_MS } else { FIRST_REQUEST_MS }
+    loop {
+        match read_head(connection.rx.view_of(), connection.peer) {
+            .Whole { request, end } => {
+                connection.rx.consume(end)
+                connection.begin(request)
+                return .Some(request)
+            },
+            .Broken { status } => {
+                let _ = try connection.write(closing_reply(status).view_of())
+                return .None
+            },
+            .More => {},
+        }
+        if !connection.fill(patience) { return .None }
+        patience = REST_OF_REQUEST_MS
+    }
+}
+
+priv fn Connection.begin(mut connection: Connection, request: Request) {
+    connection.greeted = true
+    connection.owes_continue = std.text.ascii_lower_str(request.header("expect") ?? "") == "100-continue"
+    connection.unread = match request.length {
+        .Known { bytes: 0 } => .Nothing,
+        .Known { bytes } => .Known(bytes),
+        .Chunked => .Chunked(Chunks.new()),
+    }
+}
+
+priv fn Connection.say_continue(mut connection: Connection) needs { Wire } fails { Gone } {
+    if !connection.owes_continue { return }
+    connection.owes_continue = false
+    connection.write_text(CONTINUE)?
+}
+
+priv fn Connection.skip_rest(mut connection: Connection) -> bool needs { Wire } {
+    if connection.owes_continue { return connection.unread is .Nothing }
+    let skipped = std.bytes.Bytes.new()
+    while (try connection.next_part(mut skipped)) is .Ok(more) {
+        if !more { return true }
+        if skipped.len() > MOST_SKIPPED_BYTES { return false }
+    }
+    false
+}
+
+fn Connection.fill(mut connection: Connection, patience_ms: i32) -> bool needs { Wire } { connection.is_readable(patience_ms) && connection.receive() }
+
+fn Connection.receive(mut connection: Connection) -> bool needs { Wire } {
+    connection.rx.reserve(READ_BYTES)
+    (std.sys.Net.recv_upto(connection.fd, mut connection.rx, READ_BYTES) ?? 0) > 0
+}
+
+priv fn Connection.is_readable(connection: Connection, patience_ms: i32) -> bool needs { Wire } {
+    is_readable_fd(connection.fd, patience_ms)
+}
+
+fn is_readable_fd(fd: std.os.Fd, patience_ms: i32) -> bool needs { std.os.Libc } {
+    let watched = std.os.poll_batch(fd.borrow().raw_fd(), std.os.POLLIN)
+    loop {
+        match try std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(1), patience_ms) {
+            .Ok(count) => { return count > 0 },
+            .Err(errno) => { if errno.code != std.os.EINTR { return false } },
+        }
+    }
+}
+
+priv fn peer_of(fd: std.os.Fd) -> str needs { std.os.Libc } {
+    let address = std.os.SockAddrIn { len: 0, family: 0, port: 0, addr: 0, zero: [0; 120] }
+    let length = std.os.SockLen { len: 128 }
+    if (try std.os.Libc.getpeername(fd.borrow().raw_fd(), mut address, mut length)) is .Err(_) { return "" }
+    match try std.os.sockaddr_decode(address, length.len) {
+        .Ok(.V4 { ip, .. }) => ip.text(),
+        .Ok(.V6 { ip, .. }) => ip.text(),
+        .Err(_) => "",
+    }
+}
+
+pub fn Connection.write_message(connection: Connection, text: str) needs { Wire } fails { Gone } { connection.write(frame(TEXT, std.bytes.of_str(text).view_of()).view_of())? }

@@ -1,0 +1,85 @@
+namespace server.checkouts
+
+pub fn production_names() -> Vec<str> {
+    let names: Vec<str> = []
+    for name in INGREDIENTS { names.push(name.clone()) }
+    for name in DISHES { names.push(name.clone()) }
+    names
+}
+
+pub fn development_names() -> Vec<str> {
+    let names: Vec<str> = []
+    for style in STYLES {
+        for meal in MEALS { names.push("$style$meal") }
+    }
+    names
+}
+
+priv const STYLES: [str; 4] = ["", "crispy-", "smoky-", "spicy-"]
+
+priv const INGREDIENTS: [str; 349] = [
+    "ackee", "acorn", "alfalfa", "allium", "amla", "apple", "apricot", "artichoke", "arugula", "asparagus", "avocado", "babaco", "bamboo", "banana",
+    "beet", "beetroot", "bilberry", "blackberry", "blackcurrant", "blueberry", "bokchoy", "boysenberry", "breadfruit", "broccoli", "broccolini",
+    "burdock", "cabbage", "calabash", "cantaloupe", "caper", "carambola", "carrot", "cassava", "cauliflower", "celeriac", "celery", "chard",
+    "cherimoya", "cherry", "chestnut", "chicory", "chive", "clementine", "cloudberry", "coconut", "collard", "corn", "courgette", "cranberry",
+    "cucumber", "currant", "daikon", "damson", "date", "dewberry", "dragonfruit", "durian", "elderberry", "endive", "feijoa", "fennel", "fig",
+    "garlic", "gooseberry", "grape", "grapefruit", "greengage", "guava", "honeyberry", "honeydew", "horseradish", "huckleberry", "jackfruit",
+    "jalapeno", "jicama", "kale", "kohlrabi", "kumquat", "leek", "lemon", "lettuce", "lime", "lingonberry", "longan", "loquat", "lychee", "mandarin",
+    "mango", "mangosteen", "melon", "mulberry", "mushroom", "nectarine", "okra", "olive", "onion", "orange", "papaya", "parsnip", "passionfruit",
+    "pawpaw", "peach", "pear", "persimmon", "physalis", "pineapple", "plantain", "plum", "pomegranate", "pomelo", "potato", "pumpkin", "quince",
+    "radicchio", "radish", "rambutan", "raspberry", "rhubarb", "rutabaga", "salsify", "scallion", "shallot", "spinach", "squash", "starfruit",
+    "strawberry", "sunchoke", "swede", "tamarillo", "tamarind", "tangerine", "taro", "tomatillo", "tomato", "turnip", "watercress", "watermelon",
+    "yam", "yuzu", "zucchini", "adzuki", "almond", "amaranth", "barley", "bean", "buckwheat", "bulgur", "cashew", "chickpea", "cowpea", "einkorn",
+    "emmer", "farro", "flaxseed", "freekeh", "hazelnut", "hempseed", "hominy", "kamut", "kasha", "lentil", "macadamia", "maize", "millet", "mungbean",
+    "oat", "peanut", "pecan", "pepita", "pistachio", "popcorn", "quinoa", "rice", "rye", "sesame", "sorghum", "soybean", "spelt", "teff", "triticale",
+    "walnut", "wheat", "wildrice", "ajwain", "allspice", "angelica", "anise", "annatto", "asafoetida", "basil", "bergamot", "borage", "caraway",
+    "cardamom", "cassia", "cayenne", "chervil", "cilantro", "cinnamon", "clove", "coriander", "cumin", "curcuma", "dill", "epazote", "fenugreek",
+    "galangal", "ginger", "hyssop", "juniper", "lavender", "lemongrass", "licorice", "mace", "marjoram", "mint", "mugwort", "mustard", "nigella",
+    "nutmeg", "oregano", "paprika", "parsley", "pepper", "peppermint", "perilla", "rosemary", "saffron", "sage", "savory", "shiso", "sorrel",
+    "spearmint", "sumac", "tarragon", "thyme", "turmeric", "vanilla", "wasabi", "zaatar", "asiago", "brie", "butter", "buttermilk", "camembert",
+    "cheddar", "cheese", "chevre", "colby", "cream", "edam", "emmental", "feta", "fontina", "ghee", "gouda", "gruyere", "halloumi", "havarti",
+    "kefir", "labneh", "manchego", "mascarpone", "milk", "mozzarella", "muenster", "paneer", "parmesan", "pecorino", "provolone", "quark", "raclette",
+    "ricotta", "romano", "roquefort", "skyr", "stilton", "taleggio", "yogurt", "abalone", "anchovy", "bass", "beef", "bison", "bonito", "brisket",
+    "buffalo", "calamari", "capon", "carp", "catfish", "caviar", "char", "chicken", "clam", "cockle", "cod", "conch", "crab", "crayfish",
+    "cuttlefish", "duck", "eel", "egg", "elk", "emu", "flounder", "goat", "grouper", "haddock", "hake", "halibut", "ham", "herring", "kangaroo",
+    "lamb", "lobster", "mackerel", "marlin", "mussel", "mutton", "octopus", "oyster", "perch", "pheasant", "pollock", "pork", "prawn", "quail",
+    "rabbit", "salmon", "sardine", "scallop", "shrimp", "smelt", "snail", "snapper", "sole", "squid", "sturgeon", "swordfish", "tilapia", "trout",
+    "tuna", "turkey", "veal", "venison", "whitefish", "whelk",
+]
+
+priv const DISHES: [str; 198] = [
+    "arepa", "aspic", "bagel", "baguette", "baklava", "bao", "barbecue", "biryani", "biscotti", "biscuit", "blini", "borscht", "bread", "brioche",
+    "brownie", "burrito", "cannoli", "carbonara", "casserole", "ceviche", "challah", "chapati", "chowder", "churro", "cobbler", "congee", "cookie",
+    "couscous", "cracker", "crepe", "croissant", "crumpet", "cupcake", "curry", "dal", "dimsum", "dolma", "doughnut", "dumpling", "eclair",
+    "empanada", "enchilada", "falafel", "focaccia", "fondue", "frittata", "gazpacho", "gnocchi", "granola", "gratin", "grits", "gumbo", "gyoza",
+    "haggis", "halvah", "hamburger", "hotdog", "hummus", "idli", "jambalaya", "jerky", "kebab", "kimchi", "knish", "kugel", "lasagna", "macaroni",
+    "meatball", "meatloaf", "moussaka", "muffin", "naan", "nachos", "noodles", "omelet", "paella", "pancake", "panini", "pasta", "pasty", "pho",
+    "pierogi", "pilaf", "pizza", "porridge", "pretzel", "quesadilla", "ramen", "ravioli", "risotto", "roti", "samosa", "sandwich", "satay",
+    "sauerkraut", "sausage", "schnitzel", "scone", "shawarma", "souffle", "spaghetti", "strudel", "sushi", "taco", "tamale", "tempura", "terrine",
+    "toast", "tostada", "tortilla", "waffle", "wonton", "ziti", "affogato", "ambrosia", "bonbon", "brittle", "butterscotch", "candy", "caramel",
+    "cheesecake", "chiffon", "chocolate", "clafoutis", "cocoa", "compote", "custard", "flan", "fudge", "ganache", "gelato", "gummies", "macaroon",
+    "marshmallow", "marzipan", "meringue", "mousse", "nougat", "parfait", "praline", "pudding", "shortbread", "sherbet", "sorbet", "sundae",
+    "tiramisu", "toffee", "trifle", "truffle", "agave", "aioli", "balsamic", "broth", "chutney", "consomme", "dashi", "dressing", "gelatin", "gravy",
+    "honey", "jam", "jelly", "ketchup", "marmalade", "mayo", "mayonnaise", "molasses", "nectar", "oil", "pesto", "pickle", "relish", "salsa", "salt",
+    "sauce", "stock", "syrup", "tahini", "vinegar", "ale", "beer", "cider", "coffee", "espresso", "horchata", "juice", "kombucha", "lager",
+    "lemonade", "mead", "milkshake", "mocha", "punch", "smoothie", "soda", "tea", "tisane", "toddy",
+]
+
+priv const MEALS: [str; 133] = [
+    "apple-pie", "avocado-toast", "bacon-biscuits", "baked-ziti", "banana-bread", "barbecue-ribs", "beef-bourguignon", "beef-tacos", "beignets",
+    "berry-cobbler", "biryani", "biscuits-gravy", "black-bean-burger", "blueberry-pancakes", "breakfast-burrito", "brisket", "broccoli-cheddar-soup",
+    "brownie-sundae", "buffalo-wings", "burrata-salad", "butter-chicken", "caesar-salad", "cannoli", "caramel-popcorn", "carbonara", "carrot-cake",
+    "cheese-curds", "cheeseburger", "chicken-fingers", "chicken-noodle-soup", "chicken-parmesan", "chicken-pot-pie", "chicken-tacos",
+    "chili-con-carne", "chocolate-chip-cookies", "churros", "cinnamon-rolls", "clam-chowder", "cobb-salad", "coconut-curry", "cornbread",
+    "crab-cakes", "crepes", "croque-monsieur", "cuban-sandwich", "deviled-eggs", "dumplings", "eggplant-parmesan", "enchiladas", "falafel",
+    "fish-chips", "focaccia", "french-onion-soup", "fried-chicken", "fried-rice", "fruit-tart", "garlic-bread", "gingerbread", "gnocchi",
+    "grilled-cheese", "gumbo", "gyros", "hash-browns", "hot-pot", "huevos-rancheros", "ice-cream-sandwich", "jambalaya", "kebabs", "key-lime-pie",
+    "lasagna", "lemon-bars", "lobster-roll", "mac-cheese", "mango-sticky-rice", "meatball-sub", "meatloaf", "mushroom-risotto", "nachos",
+    "oatmeal-cookies", "onion-rings", "pad-thai", "paella", "pancakes", "pasta-primavera", "peach-cobbler", "peanut-butter-cookies", "pecan-pie",
+    "pepperoni-pizza", "pesto-pasta", "philly-cheesesteak", "pho", "pierogi", "poke-bowl", "pork-buns", "potato-salad", "potstickers", "pulled-pork",
+    "pumpkin-pie", "quesadilla", "ramen", "ratatouille", "red-velvet-cake", "reuben-sandwich", "roast-beef", "roasted-potatoes", "salmon-teriyaki",
+    "samosas", "sausage-rolls", "shawarma", "shepherds-pie", "shrimp-grits", "shrimp-tacos", "sloppy-joes", "snickerdoodles", "spaghetti-meatballs",
+    "spanakopita", "spring-rolls", "steak-frites", "strawberry-shortcake", "stuffed-peppers", "sushi-rolls", "sweet-potato-fries", "tamales",
+    "teriyaki-chicken", "tiramisu", "tomato-bisque", "tuna-melt", "turkey-club", "vanilla-cupcakes", "veggie-burger", "waffles", "wonton-soup",
+    "zucchini-bread",
+]

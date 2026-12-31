@@ -1,0 +1,106 @@
+namespace server.codex
+
+pub const DISABLED_PLUGIN: str = "unified-computer-use@openai-bundled"
+pub const NATIVE_PLUGIN_SKILLS: [str; 12] = [
+    "browser:control-in-app-browser",
+    "chrome:control-chrome",
+    "computer-use:computer-use",
+    "documents:documents",
+    "pdf:pdf",
+    "presentations:Presentations",
+    "sites:sites-building",
+    "sites:sites-hosting",
+    "spreadsheets:Spreadsheets",
+    "spreadsheets:excel-live-control",
+    "template-creator:template-creator",
+    "visualize:visualize",
+]
+
+@derive(Eq) pub struct Skill { pub name: str, pub path: str, pub description: Option<str>, pub source: Option<str> }
+
+pub fn skills_from(response: server.values.Value) -> Vec<Skill> {
+    let skills: Vec<Skill> = []
+    for entry in response.items_of("data") {
+        if !entry.is_object() { continue }
+        for listed in entry.items_of("skills") { if skill_from(listed) is .Some(skill) { skills.push(skill) } }
+        return skills
+    }
+    skills
+}
+
+pub fn described_skills(skills: Vec<Skill>) -> server.values.Value {
+    let described: Vec<server.values.Value> = [
+        server.values.object()
+            .with_text("invocation", skill.invocation())
+            .with_text("name", skill.name)
+            .with_some_text("description", skill.description)
+            .with_some_text("source", skill.source) for skill in skills
+    ]
+    server.harness.session_skills(described, "$", [server.harness.COMPACT_COMMAND, server.harness.FORK_COMMAND])
+}
+
+pub fn mentioned_skills(text: str, skills: Vec<Skill>) -> Vec<Skill> {
+    let mentioned: Vec<Skill> = []
+    if !text.contains("$") { return mentioned }
+    for found in server.text.all_matches(text, "(?:^|\\s)\\$([\\w.:-]+)") {
+        let .Some(skill) = skill_named(skills, found.said(1)) else { continue }
+        if !mentioned.any({ known => known.name == skill.name }) { mentioned.push(skill) }
+    }
+    mentioned
+}
+
+pub fn input_items(prompt: server.harness.Prompt, skills: Vec<Skill>) -> server.values.Value {
+    let files: Vec<server.harness.Attachment> = [attachment.clone() for attachment in prompt.attachments if !attachment.is_image]
+    let text = server.harness.with_attachment_notes(prompt.text, files)
+    let items: Vec<server.values.Value> = []
+    if text != "" || files.len() == prompt.attachments.len() { items.push(text_item(text)) }
+    for image in prompt.attachments {
+        if image.is_image { items.push(server.values.object().with_text("path", image.path).with_text("type", "localImage")) }
+    }
+    for skill in mentioned_skills(prompt.text, skills) {
+        items.push(server.values.object().with_text("name", skill.name).with_text("path", skill.path).with_text("type", "skill"))
+    }
+    server.values.list(items)
+}
+
+pub fn text_item(text: str) -> server.values.Value { server.values.object().with_text("text", text).with_text("type", "text") }
+
+priv fn Skill.invocation(skill: Skill) -> str { "$$${skill.name}" }
+
+priv fn skill_named(skills: Vec<Skill>, token: str) -> Option<Skill> {
+    let end = token.len
+    while end > 0 && is_punctuation(token.byte(end - 1)) { end -= 1 }
+    let at = skills.find_index({ skill => skill.name == token }) ?? skills.find_index({ skill => skill.name == token[..end] })?
+    .Some(skills[at].clone())
+}
+
+priv fn is_punctuation(byte: u8) -> bool { byte == '.' || byte == ':' || byte == '-' }
+
+priv fn skill_from(skill: server.values.Value) -> Option<Skill> {
+    if !skill.is_object() || skill.flag_of("enabled") == .Some(false) { return .None }
+    let name = trimmed_text(skill, "name")?
+    let path = trimmed_text(skill, "path")?
+    if skill.is_text("scope", "system") || server.harness.is_one_of(name, NATIVE_PLUGIN_SKILLS) { return .None }
+    let plugin = trimmed_text(skill, "pluginId")
+    if plugin == .Some(DISABLED_PLUGIN) { return .None }
+    let shown = server.harness.field_of(skill, "interface") ?? server.values.object()
+    let description = first_known([trimmed_text(shown, "shortDescription"), trimmed_text(skill, "shortDescription"), trimmed_text(skill, "description")])
+    .Some(Skill { name, path, description, source: source_of(skill, plugin is .Some(_)) })
+}
+
+priv fn source_of(skill: server.values.Value, is_from_plugin: bool) -> Option<str> {
+    if is_from_plugin { return .Some("plugin") }
+    if skill.is_text("scope", "repo") { return .Some("project") }
+    if skill.is_text("scope", "user") { return .Some("user") }
+    .None
+}
+
+pub fn trimmed_text(value: server.values.Value, name: str) -> Option<str> {
+    let text = std.text.trim(value.text_of(name)?).clone()
+    if text == "" { .None } else { .Some(text) }
+}
+
+priv fn first_known(candidates: Vec<Option<str>>) -> Option<str> {
+    for candidate in candidates { if candidate is .Some(text) { return .Some(text.clone()) } }
+    .None
+}

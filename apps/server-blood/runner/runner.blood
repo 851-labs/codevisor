@@ -1,0 +1,79 @@
+namespace server.runner
+
+priv const CONNECTION_FD: i32 = 3
+priv const BOTH_WAYS: i32 = 2
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.sys.Threads.Live, std.sys.ProcSys, std.os.Libc, server.files.Access, server.environment.Account, server.terminals.ScreenEngine, server.terminals.PtyDevice, server.processes.ProcessTable, server.processes.ChildHost, server.https.Https, server.sqlite.Engine, server.previews.Drawing, std.sys.FsSys } {
+        let command = std.sys.Env.arg(0) ?? ""
+        if command == server.bridge.COMMAND { return run_bridge() }
+        if command == server.previews.COMMAND { return draw_preview() }
+        run_runner()
+    }
+}
+
+priv fn run_bridge() -> u8 needs { server.bridge.BridgeHost, std.sys.Env } {
+    server.bridge.run()
+    0
+}
+
+priv fn draw_preview() -> u8 needs { server.previews.DrawingHost, std.sys.Env, std.sys.Stdio } {
+    let mime = std.sys.Env.arg(1) ?? ""
+    let path = std.sys.Env.arg(2) ?? ""
+    let output = std.sys.Env.arg(3) ?? ""
+    let .Some(problem) = server.previews.draw(mime, path, output) else { return 0 }
+    std.sys.Stdio.eprintln(problem)
+    1
+}
+
+priv fn run_runner() -> u8 needs { Machine, std.sys.Env, std.sys.FsSys, std.sys.Signals, std.sys.Stdio } {
+    let .Some(data) = argument_after("--data-dir") else {
+        std.sys.Stdio.eprintln("usage: codevisor-runner --data-dir <folder> --terminal-resources <folder> [--video-tool <ffmpeg>] [--page-tool <draw-page>]")
+        return 2
+    }
+    serve(Settings {
+        home: std.sys.home_dir() ?? "/",
+        data,
+        terminal_resources: argument_after("--terminal-resources") ?? "",
+        folder: std.sys.cwd() ?? "/",
+        video_tool: argument_after("--video-tool") ?? "",
+        page_tool: argument_after("--page-tool") ?? "",
+    })
+}
+
+priv fn argument_after(marker: str) -> Option<str> needs { std.sys.Env } {
+    let at: u64 = 0
+    while std.sys.Env.arg(at) is .Some(argument) {
+        at += 1
+        if argument == marker { return std.sys.Env.arg(at) }
+    }
+    .None
+}
+
+priv fn serve(settings: Settings) -> u8 needs { Machine, std.sys.Signals, std.sys.Stdio } {
+    std.sys.Process.ignore_sigpipe()
+    try {
+        run(settings)?
+        0
+    } catch {
+        std.os.Errno { code } => {
+            std.sys.Stdio.eprintln("The runner couldn't start: ${std.os.Errno { code }.message()}")
+            1
+        },
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("The runner couldn't start: $kind $path")
+            1
+        },
+    }
+}
+
+priv fn run(settings: Settings) needs { Machine, std.sys.Signals } fails { std.os.Errno, std.sys.IoError } {
+    std.sys.close_on_exec(CONNECTION_FD)?
+    let signals = std.sys.Signals.open([.Term, .Int])?
+    errdefer { let _ = try std.sys.Signals.close(move signals) }
+    let client = server.wire.Connection.open(std.os.from_raw(CONNECTION_FD))?
+    let crew = start_serving(move client, settings)?
+    while (std.sys.Signals.wait(signals, .None) ?? .None) is .Some(_) { let _ = try std.os.Libc.shutdown(CONNECTION_FD, BOTH_WAYS) }
+    server.processes.Crew.release(move crew)
+    let _ = try std.sys.Signals.close(move signals)
+}

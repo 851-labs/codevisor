@@ -1,0 +1,76 @@
+namespace server.lan
+
+pub shareable extern service Lan {
+    fn addresses(mut out: [u8]) -> u64 = "codevisor_lan_addresses"
+    fn probe(address: u32) -> i32 = "codevisor_lan_probe"
+}
+
+struct Spot { name: str, address: str, prefix: u32 }
+
+priv const HOST_DOWN: i32 = 64
+priv const ROOM: u64 = 16384
+priv const LEAST_PREFIX: u32 = 8
+priv const MOST_PREFIX: u32 = 29
+priv const SELF_ASSIGNED: str = "169.254."
+
+pub fn addresses() -> Vec<str> needs { Lan } { [spot.address.clone() for spot in spots()] }
+
+pub fn permission() -> str needs { Lan } {
+    if !(std.os.target() is .MacOs) { return "allowed" }
+    let target = neighbor_in(spots()) ?? return "unavailable"
+    let failure = Lan.probe(target)
+    if failure == std.os.EHOSTUNREACH { return "denied" }
+    if failure == 0 || failure == HOST_DOWN { "allowed" } else { "unavailable" }
+}
+
+fn neighbor_in(spots: Vec<Spot>) -> Option<u32> {
+    let ordered = [spot.clone() for spot in spots if spot.name.starts_with("en")]
+    for spot in spots { if !spot.name.starts_with("en") { ordered.push(spot.clone()) } }
+    for spot in ordered { if spot.neighbor() is .Some(target) { return .Some(target) } }
+    .None
+}
+
+fn Spot.neighbor(spot: Spot) -> Option<u32> {
+    if spot.prefix < LEAST_PREFIX || spot.prefix > MOST_PREFIX { return .None }
+    let own = value_of(spot.address)?
+    let hosts: u32 = (1 << (32 - spot.prefix)) - 1
+    let network = own - own % (hosts + 1)
+    let broadcast = network + hosts
+    if own + 1 >= network + 2 && own + 1 <= broadcast - 2 { return .Some(own + 1) }
+    if own >= network + 3 && own - 1 <= broadcast - 2 { return .Some(own - 1) }
+    .None
+}
+
+priv fn spots() -> Vec<Spot> needs { Lan } {
+    let out: Vec<u8> = Vec.filled(ROOM, 0)
+    let used = std.num.min(Lan.addresses(mut out), ROOM)
+    let spots: Vec<Spot> = []
+    for line in std.text.split(std.text.from_utf8_lossy(out[..used]), "\n") {
+        let words = std.text.split(line, " ")
+        if words.len() != 3 || words[1].starts_with(SELF_ASSIGNED) { continue }
+        let prefix = std.num.parse_u32(words[2]) ?? continue
+        spots.push(Spot { name: words[0].clone(), address: words[1].clone(), prefix })
+    }
+    spots
+}
+
+priv fn value_of(address: str) -> Option<u32> {
+    let value: u32 = 0
+    let parts = std.text.split(address, ".")
+    if parts.len() != 4 { return .None }
+    for part in parts {
+        let octet: Option<u32> = try std.num.parse_u32(part)
+        let known = octet?
+        if known > 255 { return .None }
+        value = value * 256 + known
+    }
+    .Some(value)
+}
+
+test "a neighbour on the local network is chosen for the permission check" {
+    assert Spot { name: "en0", address: "192.168.1.20", prefix: 24 }.neighbor() == .Some(3232235797)
+    assert Spot { name: "en0", address: "192.168.1.253", prefix: 24 }.neighbor() == .Some(3232236028)
+    assert Spot { name: "en0", address: "10.0.0.1", prefix: 32 }.neighbor() is .None
+    let spots: Vec<Spot> = [Spot { name: "utun3", address: "100.64.0.9", prefix: 16 }, Spot { name: "en0", address: "192.168.1.20", prefix: 24 }]
+    assert neighbor_in(spots) == .Some(3232235797)
+}

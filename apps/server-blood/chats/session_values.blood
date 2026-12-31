@@ -1,0 +1,29 @@
+namespace server.chats
+
+priv const READ_SESSION_STATE: str = "select payload from session_state where session_id = ? and state_key = ?"
+priv const SAVE_SESSION_STATE: str = """
+    insert into session_state (session_id, state_key, revision, payload) values (?, ?, ?, ?)
+    on conflict(session_id, state_key) do update set
+      revision = excluded.revision, payload = excluded.payload
+    """
+
+pub fn session_value(mut db: server.db.Database, session: str, column: str) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    db.text("select $column as value from sessions where id = ?", [sql.text(session)])?
+}
+
+pub fn set_session_value(mut db: server.db.Database, session: str, column: str, value: Option<str>) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run("update sessions set $column = ? where id = ?", [server.db.maybe(value), sql.text(session)])?
+}
+
+pub fn session_state(mut db: server.db.Database, session: str, key: str) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    db.text(READ_SESSION_STATE, [sql.text(session), sql.text(key)])?
+}
+
+pub fn save_session_state(mut db: server.db.Database, session: str, key: str, revision: i64, payload: str) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(SAVE_SESSION_STATE, [sql.text(session), sql.text(key), .Int(revision), sql.text(payload)])?
+}
+
+pub fn session_goal(mut db: server.db.Database, session: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(raw) = session_value(mut db, session, "goal_state")? else { return .None }
+    server.values.parse_json_text(raw)
+}

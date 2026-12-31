@@ -1,0 +1,58 @@
+namespace server.harness
+
+pub struct Prompt { pub text: str, pub attachments: Vec<Attachment> = [] }
+
+pub struct Attachment {
+    pub name: str,
+    pub mime_type: str,
+    pub is_image: bool,
+    pub size_bytes: u64,
+    pub path: str,
+    pub inline: Option<Inline> = .None,
+    pub is_inline_omitted: bool = false,
+}
+
+pub struct Inline { pub mime_type: str, pub base64: str }
+
+pub fn prompt_from(value: server.values.Value) -> Prompt {
+    if value.as_text() is .Some(text) { return Prompt { text: text.to_owned() } }
+    Prompt { text: (value.text_of("text") ?? "").to_owned(), attachments: [attachment_from(item) for item in value.items_of("attachments")] }
+}
+
+pub fn Attachment.path_note(attachment: Attachment) -> str {
+    let note = "[Attached file: ${attachment.path} (${attachment.name}, ${attachment.mime_type})]"
+    if !attachment.is_inline_omitted { return note }
+    "$note\n[${attachment.name} is too large to show inline. Read it from the path above if you need its contents, and tell the user it was not embedded.]"
+}
+
+pub fn with_attachment_notes(text: str, attachments: Vec<Attachment>) -> str {
+    if attachments.len() == 0 { return text.clone() }
+    let parts: Vec<str> = if text == "" { [] } else { [text.clone()] }
+    for attachment in attachments { parts.push(attachment.path_note()) }
+    std.text.join(parts, "\n\n")
+}
+
+pub fn compact_request(text: str) -> Option<str> {
+    let trimmed = std.text.trim(text)
+    let .Ok(rest) = try trimmed.strip_prefix("/compact") else { return .None }
+    let instructions = std.text.trim(rest)
+    if rest != "" && instructions.len == rest.len { return .None }
+    .Some(instructions.clone())
+}
+
+priv fn attachment_from(value: server.values.Value) -> Attachment {
+    Attachment {
+        name: (value.text_of("name") ?? "").to_owned(),
+        mime_type: (value.text_of("mimeType") ?? "").to_owned(),
+        is_image: value.is_text("kind", "image"),
+        size_bytes: (value.number_of("sizeBytes") ?? 0.0).to_u64(),
+        path: (value.text_of("path") ?? "").to_owned(),
+        inline: inline_from(value),
+        is_inline_omitted: value.is_on("inlineOmitted"),
+    }
+}
+
+priv fn inline_from(value: server.values.Value) -> Option<Inline> {
+    let inline = value.object_of("inline")?
+    .Some(Inline { mime_type: inline.text_of("mimeType")?.to_owned(), base64: inline.text_of("data")?.to_owned() })
+}

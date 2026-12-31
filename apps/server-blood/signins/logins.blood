@@ -1,0 +1,100 @@
+namespace server.signins
+
+priv const SUFFIX: u64 = 4
+priv const PI_ADVICE: str = "Choose and authenticate a Pi provider in Codevisor settings"
+priv const NO_METHOD: str = "This ACP agent does not advertise an authentication method"
+
+pub fn begin_login(app: server.app.App, id: str, method: Option<str>, key: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
+    let account = known_account(app, server.shared.allowed(try server.shared.prepare_login(app, id, method))?)?
+    if account.said("harnessId") == ANTIGRAVITY { account = managed_antigravity_account(app, account)? }
+    let harness = account.said("harnessId")
+    if harness == GROK { return begin_grok(app, account, method, key)? }
+    if harness == MUSE || harness == ANTIGRAVITY { cancel_attempts_of(app, account.said("id")) }
+    if method == .Some("apiKey") { return save_key(app, account, key)? }
+    match harness {
+        "codex" | "claude-code" | "cursor" | "muse-code" | "antigravity" => begin_attempt(app, account, method)?,
+        "pi" => fail server.http.refused(500, PI_ADVICE),
+        _ => sign_in_through_agent(app, account, method)?,
+    }
+}
+
+pub fn log_out(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
+    let previous = app.with_store({ mut store => server.accounts.account(mut store.db, id)? })?
+    if server.shared.allowed(try server.shared.log_out(app, id))? is .Some(shared) { return announced(app, previous, shared)? }
+    let account = known_account(app, id)?
+    let harness = account.said("harnessId")
+    if harness == GROK { return sign_out_of_grok(app, account)? }
+    server.files.remove_quietly("${secrets_folder(app, account)}/api-key")
+    match harness {
+        "codex" => heard(try sign_out_of_codex(app, place_of(app, account)?))?,
+        "claude-code" => sign_out_by_command(place_of(app, account)?, ["auth", "logout"])?,
+        "cursor" => sign_out_by_command(place_of(app, account)?, ["logout"])?,
+        "muse-code" => heard(try sign_out_of_muse(app, place_of(app, account)?))?,
+        "antigravity" => if account.said("authMethod") != "apiKey" { sign_out_of_antigravity(place_of(app, account)?)? },
+        _ => {
+            let _ = app.runner.ask(server.link.Request { method: "logoutHarness", params: server.values.object().with_text("harnessId", harness), account: .Some(link_account(app, account)?) })?
+        },
+    }
+    check_account(app, id, true)?
+}
+
+priv fn save_key(app: server.app.App, account: server.values.Value, given: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
+    let key = std.text.trim(given ?? "").clone()
+    if key == "" { fail server.http.refused(500, "API key is required") }
+    let id = account.said("id")
+    let harness = account.said("harnessId")
+    if harness == MUSE {
+        if app.settings.shares_accounts { server.shared.allowed(try server.shared.save_key(app, id, key))? } else { save_muse_key(app, account, key)? }
+        return finished_flow(server.db.new_id(), id)
+    }
+    match harness {
+        "codex" => send_codex_key(place_of(app, account)?, key)?,
+        "claude-code" | "antigravity" => store_key(app, account, key)?,
+        _ => fail server.http.refused(500, "API-key authentication is not supported for this harness"),
+    }
+    let change = check_result("checking")
+        .with_text("authMethod", "apiKey")
+        .with_text("label", "API key ••••${server.text.last_units(key, SUFFIX)}")
+        .with_flag("canLogout", true)
+        .with("detail", server.values.null())
+    let _ = app.with_store({ mut store => server.accounts.update_sign_in(mut store.db, id, change)? })?
+    let checked = check_account(app, id, true)?
+    if !is_usable(checked) { fail server.http.refused(500, checked.owned("detail") ?? "The API key could not be verified") }
+    if app.settings.shares_accounts { server.shared.allowed(try server.shared.save_key(app, id, key))? } else { select_account(app, harness, id)? }
+    finished_flow(server.db.new_id(), id)
+}
+
+priv fn send_codex_key(place: Place, key: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    let asked = server.processes.Launch { program: place.program.clone(), args: ["login", "--with-api-key"], folder: place.folder.clone(), env: .Some(place.env.clone()), input: .Pipe }
+    let child = match move try asked.start() {
+        .Ok(started) => move started,
+        .Err(problem) => fail server.http.refused(500, problem.message),
+    }
+    let _: Option<()> = try child.write_all(std.bytes.of_str("$key\n"))
+    child.close_stdin()
+    let output = server.http.allowed(try server.processes.finished(move child))?
+    if output.status == .Code(0) { return }
+    let said = std.text.trim(output.stderr).clone()
+    if said != "" { fail server.http.refused(500, said) }
+    let code: str = if output.status is .Code { code } { "$code" } else { "null" }
+    fail server.http.refused(500, "Authentication command exited with status $code")
+}
+
+priv fn sign_in_through_agent(app: server.app.App, account: server.values.Value, method: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
+    let harness = account.said("harnessId")
+    let id = account.said("id")
+    let chosen = method.clone()
+    if chosen is .None { chosen = first_method(app, harness) }
+    let .Some(wanted) = chosen else { fail server.http.refused(500, NO_METHOD) }
+    let params = server.values.object().with_text("harnessId", harness).with_text("methodId", wanted)
+    let _ = app.runner.ask(server.link.Request { method: "authenticateHarness", params, account: .Some(link_account(app, account)?) })?
+    let _ = settle_sign_in(app, id)?
+    let flow = finished_flow(server.db.new_id(), id)
+    say_flow(app, harness, flow)?
+    flow
+}
+
+priv fn first_method(app: server.app.App, harness: str) -> Option<str> {
+    for method in advertised_methods(app, harness) { return method.owned("id") }
+    .None
+}

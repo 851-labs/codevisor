@@ -1,0 +1,41 @@
+namespace server.skills
+
+priv const UNAVAILABLE: str = "Skills management unavailable"
+
+pub fn skill_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if !request.path.starts_with("/v1/skills") { return .None }
+    let folder = app.settings.skills_folder ?? fail server.http.refused(501, UNAVAILABLE)
+    if request.is("GET", "/v1/skills") { return .Some(server.http.ok(shown_skills(folder))) }
+    if request.is("POST", "/v1/skills") {
+        create_skill(folder, connection.shaped("CreateSkillRequest")?)?
+        return .Some(server.http.created(changed_skills(app, folder)))
+    }
+    if request.is("POST", "/v1/skills/import-remote") {
+        import_from(app, folder, connection.shaped("ImportRemoteSkillRequest")?)?
+        return .Some(server.http.created(changed_skills(app, folder)))
+    }
+    if request.is("POST", "/v1/skills/discover-remote") { return .Some(server.http.ok(discover(app, folder, connection.shaped("DiscoverRemoteSkillsRequest")?.said("source"))?)) }
+    named_reply(app, folder, request, mut connection)?
+}
+
+priv fn changed_skills(app: server.app.App, folder: str) -> server.values.Value needs { server.app.AppHost } {
+    app.later(.RestockTools, server.values.missing())
+    shown_skills(folder)
+}
+
+priv fn named_reply(app: server.app.App, folder: str, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let name = request.id_along("/v1/skills/:name")?
+    let .Some(skill) = name else { return .None }
+    match request.method {
+        "GET" => .Some(server.http.ok(server.values.object().with_text("content", skill_text(folder, skill)?))),
+        "PUT" => {
+            update_skill(folder, skill, connection.shaped("UpdateSkillRequest")?.said("content"))?
+            .Some(server.http.ok(changed_skills(app, folder)))
+        },
+        "DELETE" => {
+            remove_skill(folder, skill)?
+            .Some(server.http.ok(changed_skills(app, folder)))
+        },
+        _ => .None,
+    }
+}

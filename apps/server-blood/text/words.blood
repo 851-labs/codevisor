@@ -1,0 +1,19 @@
+namespace server.text
+
+pub fn capitalized(text: str) -> str {
+    let result = ""
+    for letter in text.chars() { result.push_char(if result == "" { std.text.upper_char(letter) } else { letter }) }
+    result
+}
+
+pub fn either(first: Option<str>, second: Option<str>) -> Option<str> { if first is .Some(_) { first.clone() } else { second.clone() } }
+
+pub fn letters(text: str) -> Vec<str> {
+    let all: Vec<str> = []
+    for letter in text.chars() {
+        let one = ""
+        one.push_char(letter)
+        all.push(one)
+    }
+    all
+}

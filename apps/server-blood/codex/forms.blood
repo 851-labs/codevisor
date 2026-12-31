@@ -1,0 +1,128 @@
+namespace server.codex
+
+pub struct FormField { pub question: server.values.Value, priv id: str, priv kind: FieldKind }
+
+priv enum FieldKind { OneOf { offers: Vec<Offer> }, ManyOf { offers: Vec<Offer> }, YesNo, Number, Text }
+
+priv struct Offer { label: str, value: str }
+
+pub fn form_fields(schema: server.values.Value) -> Vec<FormField> {
+    let fields: Vec<FormField> = []
+    let .Some(properties) = schema.object_of("properties") else { return fields }
+    for key in properties.names() {
+        let .Some(shape) = properties.object_of(key) else { continue }
+        if field_from(key, shape.to_owned()) is .Some(field) { fields.push(field) }
+    }
+    fields
+}
+
+pub fn form_content(fields: Vec<FormField>, answers: server.values.Value) -> server.values.Value {
+    let content = server.values.object()
+    for field in fields {
+        let .Some(entry) = answers.object_of(field.id) else { continue }
+        if field.value_in(entry.to_owned()) is .Some(value) { content.put(field.id, value) }
+    }
+    content
+}
+
+priv fn field_from(key: str, shape: server.values.Value) -> Option<FormField> {
+    let kind = kind_of_field(shape)?
+    let question = server.values.object()
+        .with_text("id", key)
+        .with_text("question", text_in(shape, "description") ?? text_in(shape, "title") ?? key)
+        .with_flag("allowsOther", kind is .Number || kind is .Text)
+        .with_some_flag("multiSelect", if kind is .ManyOf { .. } { .Some(true) } else { .None })
+        .with("options", labelled_options(kind.labels()))
+    .Some(FormField { question, id: key.clone(), kind })
+}
+
+priv fn kind_of_field(shape: server.values.Value) -> Option<FieldKind> {
+    let titled = titled_offers(shape, "oneOf")
+    if titled.len() > 0 { return .Some(.OneOf { offers: titled }) }
+    let plain = plain_offers(shape)
+    if plain.len() > 0 { return .Some(.OneOf { offers: plain }) }
+    let kind = text_in(shape, "type") ?? ""
+    if kind == "array" && shape.object_of("items") is .Some(items) { return several_of(items.to_owned()) }
+    if kind == "boolean" { return .Some(.YesNo) }
+    if kind == "number" || kind == "integer" { .Some(.Number) } else { .Some(.Text) }
+}
+
+priv fn several_of(items: server.values.Value) -> Option<FieldKind> {
+    let offers = titled_offers(items, "anyOf")
+    if offers.len() == 0 { offers = titled_offers(items, "oneOf") }
+    if offers.len() == 0 { offers = plain_offers(items) }
+    if offers.len() == 0 { .None } else { .Some(.ManyOf { offers }) }
+}
+
+priv fn titled_offers(shape: server.values.Value, name: str) -> Vec<Offer> {
+    let offers: Vec<Offer> = []
+    for entry in shape.items_of(name) {
+        let .Some(value) = text_in(entry, "const") else { continue }
+        offers.push(Offer { label: text_in(entry, "title") ?? value.clone(), value })
+    }
+    offers
+}
+
+priv fn plain_offers(shape: server.values.Value) -> Vec<Offer> {
+    let names = shape.items_of("enumNames").to_vec()
+    let values = shape.items_of("enum").to_vec()
+    let offers: Vec<Offer> = []
+    for at in 0..values.len() {
+        let .Some(value) = values[at].as_text() else { continue }
+        let label = value.to_owned()
+        if at < names.len() && names[at].as_text() is .Some(name) { label = name.to_owned() }
+        offers.push(Offer { label, value: value.to_owned() })
+    }
+    offers
+}
+
+priv fn FieldKind.labels(kind: FieldKind) -> Vec<str> {
+    match kind {
+        .OneOf { offers } | .ManyOf { offers } => [offer.label.clone() for offer in offers],
+        .YesNo => ["Yes", "No"],
+        .Number | .Text => [],
+    }
+}
+
+priv fn FormField.value_in(field: FormField, entry: server.values.Value) -> Option<server.values.Value> {
+    match field.kind {
+        .OneOf { offers } => .Some(server.values.text(value_for(offers, first_answer(entry) ?? "")?)),
+        .ManyOf { offers } => .Some(server.values.texts(values_for(offers, entry.texts_of("answers")))),
+        .YesNo => yes_or_no(first_answer(entry) ?? ""),
+        .Number => number_in(written_answer(entry)),
+        .Text => text_or_none(written_answer(entry)),
+    }
+}
+
+priv fn value_for(offers: Vec<Offer>, label: str) -> Option<str> {
+    let at = offers.find_index({ offer => offer.label == label })?
+    .Some(offers[at].value.clone())
+}
+
+priv fn values_for(offers: Vec<Offer>, labels: Vec<str>) -> Vec<str> {
+    let values: Vec<str> = []
+    for label in labels { if value_for(offers, label) is .Some(value) { values.push(value) } }
+    values
+}
+
+priv fn yes_or_no(label: str) -> Option<server.values.Value> {
+    if label == "Yes" { return .Some(server.values.flag(true)) }
+    if label == "No" { .Some(server.values.flag(false)) } else { .None }
+}
+
+priv fn number_in(written: str) -> Option<server.values.Value> {
+    let trimmed = std.text.trim(written)
+    if trimmed == "" { return .Some(server.values.real(0.0)) }
+    let .Ok(number) = try std.num.parse_f64(trimmed) else { return .None }
+    if number - number == 0.0 { .Some(server.values.real(number)) } else { .None }
+}
+
+priv fn text_or_none(written: str) -> Option<server.values.Value> {
+    let trimmed = std.text.trim(written)
+    if trimmed == "" { .None } else { .Some(server.values.text(trimmed)) }
+}
+
+priv fn written_answer(entry: server.values.Value) -> str {
+    if text_in(entry, "note") is .Some(note) { return note }
+    first_answer(entry) ?? ""
+}

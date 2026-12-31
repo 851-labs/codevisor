@@ -1,0 +1,179 @@
+namespace server.codex
+
+priv const LONGEST_LINE: u64 = 80
+
+pub fn State.show_item(mut state: State, notice: server.values.Value, parent: Option<str>, is_started: bool) needs { server.harness.EmitHost } {
+    let item = server.harness.field_of(notice, "item") ?? server.values.object()
+    match text_in(item, "type") ?? "" {
+        "contextCompaction" => if parent is .None { state.show_compaction(item, is_started) },
+        "reasoning" => if is_started { state.emitter.output(within(message_chunk("agent_thought_chunk", ""), parent)) },
+        "collabAgentToolCall" => state.show_agent_call(item, is_started),
+        "subAgentActivity" => state.show_agent_activity(item, is_started, text_in(notice, "turnId")),
+        _ => state.show_work(item, parent, is_started),
+    }
+}
+
+pub fn State.show_streamed_patch(mut state: State, notice: server.values.Value, parent: Option<str>) needs { server.harness.EmitHost } {
+    let .Some(id) = text_in(notice, "itemId") else { return }
+    let stats = change_stats(notice)
+    if state.streamed_edits.contains(id) {
+        if stats.len() == 0 { return }
+        state.emitter.output(tool_update(id, "in_progress").with("diffStats", server.values.list(stats)))
+        return
+    }
+    state.streamed_edits.push(id.clone())
+    let call = tool_call(id, "edit", change_title(notice, false))
+    state.emitter.output(within(with_items(call, "diffStats", stats), parent))
+}
+
+pub fn message_chunk(update: str, text: str) -> server.values.Value {
+    server.values.object().with("content", server.harness.text_content(text)).with_text("sessionUpdate", update)
+}
+
+pub fn tool_call(id: str, kind: str, title: str) -> server.values.Value {
+    server.values.object()
+        .with_text("kind", kind)
+        .with_text("sessionUpdate", "tool_call")
+        .with_text("status", "in_progress")
+        .with_text("title", title)
+        .with_text("toolCallId", id)
+}
+
+pub fn tool_update(id: str, status: str) -> server.values.Value {
+    server.values.object().with_text("sessionUpdate", "tool_call_update").with_text("status", status).with_text("toolCallId", id)
+}
+
+pub fn within(move payload: server.values.Value, parent: Option<str>) -> server.values.Value { payload.with_some_text("parentToolCallId", parent) }
+
+pub fn wire_phase(phase: Option<str>) -> Option<str> {
+    let given = phase?
+    if given == "commentary" { return .Some("commentary") }
+    if given == "final_answer" { .Some("final") } else { .None }
+}
+
+priv fn State.show_compaction(state: State, item: server.values.Value, is_started: bool) needs { server.harness.EmitHost } {
+    state.emitter.output(server.values.object()
+        .with_text("sessionUpdate", "context_compaction")
+        .with_some_text("compactionId", text_in(item, "id"))
+        .with_text("status", if is_started { "started" } else { "completed" }))
+}
+
+priv fn State.show_work(mut state: State, item: server.values.Value, parent: Option<str>, is_started: bool) needs { server.harness.EmitHost } {
+    let .Some(id) = text_in(item, "id") else { return }
+    match text_in(item, "type") ?? "" {
+        "imageGeneration" => state.emitter.output(within(image_event(item, id, is_started), parent)),
+        "commandExecution" => state.show_command(item, id, parent, is_started),
+        "fileChange" => state.show_file_change(item, id, parent, is_started),
+        "plan" => state.show_plan_document(item, parent, is_started),
+        "mcpToolCall" => state.show_tool(item, id, parent, is_started),
+        "webSearch" => state.emitter.output(within(search_event(item, id, is_started), parent)),
+        "agentMessage" => state.show_message(item, id, parent, is_started),
+        _ => {},
+    }
+}
+
+priv fn State.show_command(mut state: State, item: server.values.Value, id: str, parent: Option<str>, is_started: bool) needs { server.harness.EmitHost } {
+    let command = text_in(item, "command") ?? ""
+    let input: Option<server.values.Value> = if command == "" { .None } else { .Some(server.values.object().with_text("command", command)) }
+    if is_started {
+        state.streamed_edits.push(id.clone())
+        if command != "" { let _ = state.item_titles.put(id.clone(), command.clone()) }
+        state.emitter.output(within(tool_call(id, "execute", command_title("Running", command)).with_some("rawInput", input), parent))
+        return
+    }
+    let shown = if command == "" { state.item_titles.get_cloned(id) ?? "" } else { command }
+    let update = tool_update(id, command_status(item))
+        .with_text("title", command_title("Ran", shown))
+        .with_some("rawInput", input)
+        .with_some_text("rawOutput", text_in(item, "aggregatedOutput"))
+        .with_some_real("exitCode", item.number_of("exitCode"))
+    state.emitter.output(within(update, parent))
+}
+
+priv fn State.show_file_change(mut state: State, item: server.values.Value, id: str, parent: Option<str>, is_started: bool) needs { server.harness.EmitHost } {
+    let title = change_title(item, !is_started)
+    let event = if is_started { tool_call(id, "edit", title) } else { tool_update(id, patch_status(item)).with_text("title", title) }
+    if is_started {
+        state.streamed_edits.push(id.clone())
+        let _ = state.item_titles.put(id.clone(), title.clone())
+    }
+    state.emitter.output(within(with_items(with_items(event, "diffStats", change_stats(item)), "content", change_blocks(item)), parent))
+}
+
+priv fn State.show_plan_document(state: State, item: server.values.Value, parent: Option<str>, is_started: bool) needs { server.harness.EmitHost } {
+    let text = text_in(item, "text") ?? ""
+    if is_started || text == "" { return }
+    state.emitter.output(within(server.values.object().with_text("markdown", text).with_text("sessionUpdate", "plan_document"), parent))
+}
+
+priv fn State.show_tool(mut state: State, item: server.values.Value, id: str, parent: Option<str>, is_started: bool) needs { server.harness.EmitHost } {
+    if is_started {
+        state.streamed_edits.push(id.clone())
+        let title = "${text_in(item, "server") ?? ""}.${text_in(item, "tool") ?? ""}"
+        state.emitter.output(within(tool_call(id, "other", title).with_some("rawInput", server.harness.field_of(item, "arguments")), parent))
+        return
+    }
+    let status: str = if item.is_text("status", "failed") { "failed" } else { "completed" }
+    let output = known_field(item, "result")
+    if output is .None { output = known_field(item, "error") }
+    state.emitter.output(within(tool_update(id, status).with_some("rawOutput", output), parent))
+}
+
+priv fn State.show_message(mut state: State, item: server.values.Value, id: str, parent: Option<str>, is_started: bool) needs { server.harness.EmitHost } {
+    let phase = wire_phase(text_in(item, "phase"))
+    if is_started {
+        if phase is .Some(known) { let _ = state.message_phases.put(id.clone(), known.clone()) }
+        return
+    }
+    if item.is_text("delivery", "async") { state.show_async_message(item, id, parent, phase) }
+    if phase is .Some(known) && state.message_phases.get_cloned(id) != .Some(known.clone()) {
+        state.emitter.output(within(message_chunk("agent_message_chunk", "").with_text("messageId", id).with_text("phase", known), parent))
+    }
+    let _ = state.message_phases.remove(id)
+}
+
+priv fn State.show_async_message(mut state: State, item: server.values.Value, id: str, parent: Option<str>, phase: Option<str>) needs { server.harness.EmitHost } {
+    if item.items_of("questions").len > 0 { return state.ask_later(id, item) }
+    let text = text_in(item, "text") ?? ""
+    if text == "" { return }
+    state.emitter.output(within(message_chunk("agent_message_chunk", text).with_text("messageId", id).with_some_text("phase", phase), parent))
+}
+
+priv fn image_event(item: server.values.Value, id: str, is_started: bool) -> server.values.Value {
+    let has_failed = item.is_text("status", "failed")
+    let event = if is_started {
+        tool_call(id, "image_generation", "Generating image")
+    } else if has_failed {
+        tool_update(id, "failed").with_text("kind", "image_generation").with_text("title", "Image generation failed")
+    } else {
+        tool_update(id, "completed").with_text("kind", "image_generation").with_text("title", "Generated image")
+    }
+    if has_failed {
+        let output = server.values.object().with_text("message", "Image generation failed. Try again.").with_some("failure", known_field(item, "failure"))
+        return event.with("rawOutput", output)
+    }
+    if is_started { return event }
+    event.with("generatedImage", server.values.object().with_some_text("result", text_in(item, "result")).with_some_text("savedPath", text_in(item, "savedPath")))
+}
+
+priv fn search_event(item: server.values.Value, id: str, is_started: bool) -> server.values.Value {
+    let title = search_title(text_in(item, "query") ?? "", is_started)
+    if is_started { tool_call(id, "web_search", title) } else { tool_update(id, "completed").with_text("title", title) }
+}
+
+priv fn search_title(query: str, is_started: bool) -> str {
+    if query != "" { return "Searched for $query" }
+    if is_started { "Searching the web" } else { "Searched the web" }
+}
+
+priv fn command_title(verb: str, command: str) -> str { if command == "" { "$verb command" } else { "$verb ${server.text.first_line(command, LONGEST_LINE)}" } }
+
+priv fn with_items(move payload: server.values.Value, name: str, move items: Vec<server.values.Value>) -> server.values.Value {
+    if items.len() == 0 { return move payload }
+    payload.with(name, server.values.list(items))
+}
+
+priv fn known_field(value: server.values.Value, name: str) -> Option<server.values.Value> {
+    let field = server.harness.field_of(value, name)?
+    if field.is_null() { .None } else { .Some(field) }
+}

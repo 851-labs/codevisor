@@ -1,0 +1,131 @@
+namespace server.cursor
+
+pub struct Leg { pub events: Vec<server.journal.Event>, pub error: Option<TerminalError> = .None }
+
+priv struct Turn {
+    number: u64,
+    messages: u64 = 0,
+    flow: server.acp.MessageFlow = server.acp.MessageFlow {},
+    held: Option<HeldText> = .None,
+    hides_echo: bool = false,
+}
+
+priv struct HeldText { update: server.values.Value, text: str }
+
+pub fn Cursor.start_prompt(mut cursor: Cursor, session: str) -> Vec<server.journal.Event> {
+    let events = cursor.start_turn(session)
+    cursor.continue_prompt(session)
+    events
+}
+
+pub fn Cursor.continue_prompt(mut cursor: Cursor, session: str) {
+    let turn = cursor.turn_of(session)
+    turn.hides_echo = true
+    cursor.keep_turn(session, turn)
+}
+
+pub fn Cursor.settle_leg(mut cursor: Cursor, session: str) -> Leg {
+    let .Some(turn) = cursor.turns.get_cloned(session) else { return Leg { events: [] } }
+    turn.hides_echo = false
+    let error: Option<TerminalError> = if turn.held is .Some(held) { terminal_error(held.text) } else { .None }
+    let events: Vec<server.journal.Event> = if error is .None { turn.release_text(session) } else { [] }
+    turn.held = .None
+    cursor.keep_turn(session, turn)
+    Leg { events, error }
+}
+
+pub fn Cursor.complete_turn(mut cursor: Cursor, session: str) -> Vec<server.journal.Event> {
+    let .Some(turn) = cursor.turns.get_cloned(session) else { return [] }
+    let events = turn.release_text(session)
+    if turn.flow.final_message() is .Some(message) { events.push(server.acp.phase_correction(session, message, "final")) }
+    cursor.drop_turn(session)
+    events
+}
+
+pub fn Cursor.drop_turn(mut cursor: Cursor, session: str) { let _ = cursor.turns.remove(session) }
+
+pub fn Cursor.follow(mut cursor: Cursor, notice: server.acp.Notice) -> Vec<server.journal.Event> {
+    let session = notice.session
+    if notice.update.is_text("sessionUpdate", "user_message_chunk") { return cursor.hear_user(session, notice.update) }
+
+    let turn = cursor.turn_of(session)
+    turn.hides_echo = false
+    let events = if notice.update.is_text("sessionUpdate", "agent_message_chunk") {
+        turn.take_text(session, notice.update)
+    } else {
+        turn.take_other(session, notice.update)
+    }
+    cursor.keep_turn(session, turn)
+    events
+}
+
+priv fn Cursor.hear_user(mut cursor: Cursor, session: str, update: server.values.Value) -> Vec<server.journal.Event> {
+    if cursor.turns.get_cloned(session) is .Some(turn) && turn.hides_echo { return [] }
+    let events = cursor.start_turn(session)
+    events.push(server.acp.event_from(session, update))
+    events
+}
+
+priv fn Cursor.start_turn(mut cursor: Cursor, session: str) -> Vec<server.journal.Event> {
+    let events = cursor.complete_turn(session)
+    let number = cursor.next_turns.get_cloned(session) ?? 0
+    let _ = cursor.next_turns.put(session.clone(), number + 1)
+    cursor.keep_turn(session, Turn { number })
+    events
+}
+
+priv fn Cursor.turn_of(mut cursor: Cursor, session: str) -> Turn {
+    if cursor.turns.get_cloned(session) is .None { let _ = cursor.start_turn(session) }
+    cursor.turns.get_cloned(session) ?? Turn { number: 0 }
+}
+
+priv fn Cursor.keep_turn(mut cursor: Cursor, session: str, turn: Turn) { let _ = cursor.turns.put(session.clone(), turn.clone()) }
+
+priv fn Turn.take_text(mut turn: Turn, session: str, update: server.values.Value) -> Vec<server.journal.Event> {
+    let was_held = turn.held is .Some(_)
+    let earlier = if turn.held is .Some(held) { held.text.clone() } else { "" }
+    let text = "$earlier${server.acp.chunk_text(update)}"
+    if !was_held && !could_be_error(text) { return [turn.message_event(session, update)] }
+
+    turn.held = .Some(HeldText { update: update.clone(), text: text.clone() })
+    if could_be_error(text) { [] } else { turn.release_text(session) }
+}
+
+priv fn Turn.take_other(mut turn: Turn, session: str, update: server.values.Value) -> Vec<server.journal.Event> {
+    let events: Vec<server.journal.Event> = if turn.holds_error() { [] } else { turn.release_text(session) }
+    if update.is_text("sessionUpdate", "agent_thought_chunk") {
+        events.push(turn.message_event(session, update))
+        return events
+    }
+    if update.is_text("sessionUpdate", "tool_call") {
+        if turn.flow.demote() is .Some(message) { events.push(server.acp.phase_correction(session, message, "commentary")) }
+        turn.flow.close()
+    }
+    events.push(server.acp.event_from(session, update))
+    events
+}
+
+priv fn Turn.holds_error(turn: Turn) -> bool {
+    if turn.held is .Some(held) { terminal_error(held.text) is .Some(_) } else { false }
+}
+
+priv fn Turn.release_text(mut turn: Turn, session: str) -> Vec<server.journal.Event> {
+    let .Some(held) = turn.held.clone() else { return [] }
+    turn.held = .None
+    let content = server.harness.field_of(held.update, "content") ?? server.values.object()
+    [turn.message_event(session, held.update.with("content", content.with_text("text", held.text).with_text("type", "text")))]
+}
+
+priv fn Turn.message_event(mut turn: Turn, session: str, update: server.values.Value) -> server.journal.Event {
+    let supplied = server.acp.owned_text(update, "messageId")
+    let id = turn.flow.running_id(supplied) ?? turn.start_message(session, supplied)
+    if update.is_text("sessionUpdate", "agent_message_chunk") && server.acp.chunk_text(update) != "" { turn.flow.note_text() }
+    server.acp.event_from(session, update.clone().with_text("messageId", id))
+}
+
+priv fn Turn.start_message(mut turn: Turn, session: str, supplied: Option<str>) -> str {
+    let id = supplied.clone() ?? "cursor:$session:${turn.number}:${turn.messages}"
+    turn.messages += 1
+    turn.flow.start(id)
+    id
+}

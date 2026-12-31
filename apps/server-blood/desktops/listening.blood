@@ -1,0 +1,53 @@
+namespace server.desktops
+
+priv const LISTENING: str = "0A"
+priv const TCP_INODE: u64 = 9
+priv const UNIX_INODE: u64 = 6
+priv const SOCKET_LINK: str = r"^socket:\[(\d+)\]$"
+
+fn Machine.tcp_ports_of(machine: Machine, pid: u64) -> Vec<u64> needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let own = machine.sockets_of(pid)?
+    let ports: Vec<u64> = []
+    for line in machine.listeners()? {
+        let fields = std.text.split_whitespace(line)
+        if fields.len() <= TCP_INODE || fields[3] != LISTENING || !own.contains(fields[TCP_INODE]) { continue }
+        let pair = std.text.split(fields[1], ":")
+        ports.push(hex_number(pair[pair.len() - 1]))
+    }
+    ports
+}
+
+fn Machine.holds_unix_socket(machine: Machine, pid: u64, path: str) -> bool needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let own = machine.sockets_of(pid)?
+    let table = machine.system_text("/proc/net/unix") ?? fail unchecked("/proc/net/unix")
+    std.text.split(table, "\n").any({ line =>
+        let fields = std.text.split_whitespace(line)
+        fields.len() > UNIX_INODE + 1 && std.text.join(fields[UNIX_INODE + 1..].to_vec(), " ") == path && own.contains(fields[UNIX_INODE])
+    })
+}
+
+priv fn Machine.listeners(machine: Machine) -> Vec<str> needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let lines = std.text.split(machine.system_text("/proc/net/tcp") ?? fail unchecked("/proc/net/tcp"), "\n")
+    let v6 = "/proc/net/tcp6"
+    if !server.files.exists(machine.at(v6)) { return lines }
+    lines.append_cloned(std.text.split(machine.system_text(v6) ?? fail unchecked(v6), "\n"))
+    lines
+}
+
+priv fn Machine.sockets_of(machine: Machine, pid: u64) -> Vec<str> needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let folder = "/proc/$pid/fd"
+    let entries = server.files.entries_of(machine.at(folder)) ?? fail unchecked(folder)
+    let own: Vec<str> = []
+    for entry in entries { if server.text.first_match(machine.link_at("$folder/${entry.name}"), SOCKET_LINK) is .Some(found) { own.push(found.said(1)) } }
+    own
+}
+
+priv fn hex_number(digits: str) -> u64 {
+    let number: u64 = 0
+    for byte in std.bytes.of_str(std.text.lower(digits)) {
+        number = number * 16 + if byte >= 97 { (byte - 87).to_u64() } else { byte.to_u64().saturating_sub(48) }
+    }
+    number
+}
+
+priv fn unchecked(path: str) -> server.thrown.Thrown { server.thrown.Thrown.plain("Can't read $path, so the desktop's TCP ports can't be checked") }

@@ -1,0 +1,183 @@
+namespace server.runner
+
+pub struct Request {
+    pub id: u64,
+    pub method: str,
+    priv frame: server.wire.Frame,
+    priv doc: cbor.Doc,
+    priv arguments: Vec<cbor.NodeId>,
+}
+
+pub fn Request.read(id: u64, move method: str, move frame: server.wire.Frame) -> Request fails { cbor.Error } {
+    if (try cbor.Doc.parse_with(frame.message(), server.wire.READING)) is .Ok(doc) {
+        return Request.parsed(id, move method, move frame, doc.clone())
+    }
+    let repaired = frame.with_valid_text()
+    let doc = cbor.Doc.parse_with(repaired.message(), server.wire.READING)?
+    Request.parsed(id, move method, move repaired, move doc)
+}
+
+priv fn Request.parsed(id: u64, move method: str, move frame: server.wire.Frame, move doc: cbor.Doc) -> Request {
+    let arguments = arguments_in(doc, frame.message())
+    Request { id, method, frame, doc, arguments }
+}
+
+pub fn Request.given(request: Request, at: u64) -> Option<cbor.NodeId> {
+    if at >= request.arguments.len() { return .None }
+    let node = request.arguments[at]
+    if request.doc.is_undefined(node) || request.doc.is_null(node) { .None } else { .Some(node) }
+}
+
+pub fn Request.text(request: Request, at: u64) -> str fails { server.thrown.Thrown } {
+    let .Some(node) = request.given(at) else { fail request.unexpected(at) }
+    request.doc.as_str(node, request.frame.message()) ?? fail request.unexpected(at)
+}
+
+pub fn Request.flag(request: Request, at: u64) -> bool {
+    let .Some(node) = request.given(at) else { return false }
+    request.doc.as_bool(node) ?? false
+}
+
+pub fn Request.number(request: Request, at: u64) -> u64 fails { server.thrown.Thrown } {
+    let .Some(node) = request.given(at) else { fail request.unexpected(at) }
+    number_in(request.doc, node) ?? fail request.unexpected(at)
+}
+
+pub fn Request.optional_text(request: Request, at: u64) -> Option<str> {
+    let node = request.given(at)?
+    request.doc.as_str(node, request.frame.message())
+}
+
+pub fn Request.text_field(request: Request, at: u64, name: str) -> Option<str> {
+    request.doc.as_str(request.field(at, name)?, request.frame.message())
+}
+
+pub fn Request.required_field(request: Request, at: u64, name: str) -> str fails { server.thrown.Thrown } {
+    request.text_field(at, name) ?? fail request.unexpected(at)
+}
+
+pub fn Request.bytes(request: Request, at: u64) -> Vec<u8> fails { server.thrown.Thrown } {
+    let .Some(node) = request.given(at) else { fail request.unexpected(at) }
+    let .Some(bytes) = request.doc.as_bytes(node, request.frame.message()) else { fail request.unexpected(at) }
+    bytes.to_vec()
+}
+
+pub fn Request.bytes_field(request: Request, at: u64, name: str) -> Vec<u8> fails { server.thrown.Thrown } {
+    let .Some(field) = request.field(at, name) else { fail request.unexpected(at) }
+    let .Some(bytes) = request.doc.as_bytes(field, request.frame.message()) else { fail request.unexpected(at) }
+    bytes.to_vec()
+}
+
+pub fn Request.callback(request: Request, at: u64) -> Option<u64> { request.number_field(at, "$$callback") }
+
+pub fn Request.callback_field(request: Request, at: u64, name: str) -> Option<u64> {
+    let marker = request.doc.get_text(request.field(at, name)?, request.frame.message(), "$$callback")?
+    number_in(request.doc, marker)
+}
+
+pub fn Request.number_field(request: Request, at: u64, name: str) -> Option<u64> {
+    number_in(request.doc, request.field(at, name)?)
+}
+
+pub fn Request.integer_field(request: Request, at: u64, name: str) -> Option<i64> { request.doc.as_i64(request.field(at, name)?) }
+
+pub fn Request.unfold(mut request: Request, at: u64, name: str) -> u64 fails { server.thrown.Thrown } {
+    let .Some(field) = request.field(at, name) else { fail request.unexpected(at) }
+    request.arguments.push(field)
+    request.arguments.len() - 1
+}
+
+pub fn Request.unexpected(request: Request, at: u64) -> server.thrown.Thrown {
+    server.thrown.Thrown.plain("${request.method} can't use argument ${at + 1}")
+}
+
+pub fn Request.texts(request: Request, at: u64) -> Vec<str> {
+    let .Some(node) = request.given(at) else { return [] }
+    request.texts_in(node)
+}
+
+pub fn Request.texts_field(request: Request, at: u64, name: str) -> Vec<str> {
+    let .Some(field) = request.field(at, name) else { return [] }
+    request.texts_in(field)
+}
+
+pub struct Item { priv texts: Vec<(str, str)> }
+
+pub fn Item.text(item: Item, name: str) -> Option<str> {
+    for (known, value) in item.texts { if known == name { return .Some(value.clone()) } }
+    .None
+}
+
+pub fn Request.nested(request: Request, at: u64, name: str) -> Item {
+    let .Some(field) = request.field(at, name) else { return Item { texts: [] } }
+    request.item_in(field)
+}
+
+pub fn Request.items(request: Request, at: u64) -> Vec<Item> {
+    let items: Vec<Item> = []
+    let .Some(node) = request.given(at) else { return items }
+    let nodes = request.doc.array_iter(node)
+    while nodes.next(request.doc) is .Some(item) { items.push(request.item_in(item)) }
+    items
+}
+
+pub fn Request.flag_field(request: Request, at: u64, name: str) -> bool {
+    let .Some(field) = request.field(at, name) else { return false }
+    request.doc.as_bool(field) ?? false
+}
+
+pub fn Request.environment(request: Request, at: u64) -> Option<server.environment.Environment> { .Some(request.environment_in(request.given(at)?)) }
+
+pub fn Request.environment_field(request: Request, at: u64, name: str) -> Option<server.environment.Environment> {
+    .Some(request.environment_in(request.field(at, name)?))
+}
+
+pub fn Request.place(request: Request, folder: u64, env: u64) -> server.git.Place fails { server.thrown.Thrown } {
+    server.git.Place { folder: request.text(folder)?, env: request.environment(env) }
+}
+
+pub fn Request.field(request: Request, at: u64, name: str) -> Option<cbor.NodeId> {
+    let field = request.doc.get_text(request.given(at)?, request.frame.message(), name)?
+    if request.doc.is_undefined(field) || request.doc.is_null(field) { .None } else { .Some(field) }
+}
+
+priv fn Request.texts_in(request: Request, node: cbor.NodeId) -> Vec<str> {
+    let texts: Vec<str> = []
+    let items = request.doc.array_iter(request.doc.tag_child(node) ?? node)
+    while items.next(request.doc) is .Some(item) {
+        if request.doc.as_str(item, request.frame.message()) is .Some(text) { texts.push(text) }
+    }
+    texts
+}
+
+priv fn Request.environment_in(request: Request, node: cbor.NodeId) -> server.environment.Environment {
+    let item = request.item_in(node)
+    server.environment.Environment.of(["$name=$text" for (name, text) in item.texts])
+}
+
+priv fn Request.item_in(request: Request, node: cbor.NodeId) -> Item {
+    let texts: Vec<(str, str)> = []
+    let fields = request.doc.map_iter(node)
+    while fields.next(request.doc) is .Some((key, value)) {
+        let .Some(name) = request.doc.as_str(key, request.frame.message()) else { continue }
+        if request.doc.as_str(value, request.frame.message()) is .Some(text) { texts.push((name, text)) }
+    }
+    Item { texts }
+}
+
+priv fn arguments_in(doc: cbor.Doc, message: [u8]) -> Vec<cbor.NodeId> {
+    let arguments: Vec<cbor.NodeId> = []
+    let .Some(params) = doc.get_text(doc.root(), message, "params") else { return arguments }
+    let .Some(list) = doc.get_text(params, message, "args") else { return [params] }
+    let items = doc.array_iter(list)
+    while items.next(doc) is .Some(item) { arguments.push(item) }
+    arguments
+}
+
+priv const EXACT_INTEGERS: f64 = 9007199254740992.0
+
+priv fn number_in(doc: cbor.Doc, node: cbor.NodeId) -> Option<u64> {
+    if doc.as_u64(node) is .Some(whole) { return .Some(whole) }
+    let .Some(real) = doc.as_f64(node) else { return .None }
+    if real >= 0.0 && real <= EXACT_INTEGERS { .Some(real.to_u64()) } else { .None }
+}

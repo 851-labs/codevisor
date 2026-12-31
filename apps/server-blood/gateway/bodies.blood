@@ -1,0 +1,71 @@
+namespace server.gateway
+
+priv const REPLY_MARGIN_MS: u64 = 1500
+priv const SHORTEST_WAIT_MS: u64 = 1000
+priv const BOT_SYMBOL: str = "sparkles"
+priv const BOT_TOOLS: str = "bots."
+priv const NS_IN_MS: u64 = 1000000
+
+fn request_body(run: Run, spec: server.values.Value, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    if spec.is_on("isWrapped") { return args.part("body") ?? server.values.missing() }
+    let body = server.values.object()
+    for name in spec.texts_of("body") { if args.part(name) is .Some(value) { body.put(name, value) } }
+    let name = spec.said("name")
+    if name.starts_with(BOT_TOOLS) { refuse_bad_mascot(body)? }
+    match name {
+        "agents.message" => return body.with_all(sender_fields(run.door.chat)),
+        "bots.message" => return body.with_all(sender_fields(run.door.chat)).with_all(remote_sender(run)),
+        "agents.start" => return starting_body(run, body),
+        "shell.exec" => return if is_external(run.door.chat) { body } else { body.with_text("callerAgentId", run.door.chat) },
+        "bots.create" => return server.values.object().with_text("symbolName", BOT_SYMBOL).with_all(body),
+        _ => body,
+    }
+}
+
+priv fn refuse_bad_mascot(body: server.values.Value) fails { server.sandbox.ToolProblem } {
+    let .Some(mascot) = body.part("mascot") else { return }
+    if server.botdesk.mascot_problem(mascot) is .Some(reason) { fail problem(reason) }
+}
+
+fn sender_fields(chat: str) -> server.values.Value {
+    let fields = server.values.object()
+    if is_from_external(chat) { return fields }
+    let .Some(remote) = remote_chat(chat) else { return fields.with_text("sentByAgentId", chat) }
+    fields.with_text("sentByAgentId", remote.chat).with_text("sentByAgentMachineId", remote.machine)
+}
+
+fn text_pairs(fields: server.values.Value) -> Vec<(str, str)> { [(name.clone(), fields.said(name)) for name in fields.names()] }
+
+fn clamped_wait(run: Run, spec: server.values.Value, body: server.values.Value) -> Option<u64> needs { std.sys.Clock } {
+    let wait = spec.object_of("wait")?
+    if !body.is_object() { return .None }
+    let left = time_left_ms(run)?
+    let asked = std.num.max(body.number_of(wait.said("field")) ?? wait.number_of("defaultMs") ?? 0.0, 0.0)
+    if asked <= left.to_f64() || left < SHORTEST_WAIT_MS { return .None }
+    .Some(left)
+}
+
+pub fn time_left_ms(run: Run) -> Option<u64> needs { std.sys.Clock } {
+    let deadline = run.app.jobs.deadline_ns(run.job)?
+    .Some((deadline.saturating_sub(std.sys.Clock.now()) / NS_IN_MS).saturating_sub(REPLY_MARGIN_MS))
+}
+
+priv fn remote_sender(run: Run) -> server.values.Value {
+    let .Some(origin) = run.remote else { return server.values.object() }
+    server.values.object()
+        .with_copy_as("sentByBotId", origin, "botId")
+        .with_copy_as("sentByName", origin, "sessionTitle")
+        .with_copy_as("sentByHarnessId", origin, "sessionHarnessId")
+        .with_copy_as("senderCreatedByAgentId", origin, "createdByAgentId")
+        .with_copy_as("senderCreatedByAgentMachineId", origin, "createdByAgentMachineId")
+}
+
+priv fn starting_body(run: Run, body: server.values.Value) -> server.values.Value {
+    let chat = run.door.chat
+    if is_from_external(chat) || is_relayed_without_agent(chat) {
+        if run.door.project is .Some(project) && !body.has("project") && !body.is_text("checkout", "none") { return body.clone().with_text("project", project) }
+        return body.clone()
+    }
+    let .Some(remote) = remote_chat(chat) else { return body.clone().with_text("callerAgentId", chat) }
+    body.clone().with_text("callerAgentId", remote.chat).with_text("callerAgentMachineId", remote.machine)
+}

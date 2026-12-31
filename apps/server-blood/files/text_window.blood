@@ -1,0 +1,27 @@
+namespace server.files
+
+pub struct TextWindow {
+    pub path: str,
+    pub content: str,
+    pub start_line: u64,
+    pub end_line: u64,
+    pub total_lines: u64,
+}
+
+pub fn read_text_window(path: str, offset: u64, limit: u64) -> TextWindow needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let bytes = bytes_of(path)?
+    if std.bytes.find_byte(bytes.view_of(), 0, bytes.len(), 0) < bytes.len() { fail file_error("$path is a binary file", "binary_file") }
+
+    let lines = std.text.split(std.text.from_utf8_lossy(bytes.view_of()), "\n")
+    if lines[lines.len() - 1] == "" { lines.truncate(lines.len() - 1) }
+    let start = std.num.max(std.num.min(offset, lines.len() + 1), 1)
+    let end = std.num.min(start - 1 + limit, lines.len())
+    let numbered = ["${line + 1}\t${lines[line]}" for line in start - 1..end]
+    TextWindow {
+        path: path.clone(),
+        content: std.text.join(numbered, "\n"),
+        start_line: start,
+        end_line: start - 1 + numbered.len(),
+        total_lines: lines.len(),
+    }
+}

@@ -1,0 +1,168 @@
+namespace server.runner
+
+@derive(Copy, Eq, Show) pub enum FileMethod {
+    CreateDocument,
+    DeleteItem,
+    DocumentEntries,
+    HomeDirectory,
+    ListFolders,
+    MakeFolder,
+    MoveItem,
+    PathInfo,
+    Preview,
+    ReadDocument,
+    ReadTextWindow,
+    SaveDocument,
+    SearchFiles,
+}
+
+pub fn FileMethod.named(name: str) -> Option<FileMethod> {
+    match name {
+        "files.createDocument" => .Some(.CreateDocument),
+        "files.deleteItem" => .Some(.DeleteItem),
+        "files.documentEntries" => .Some(.DocumentEntries),
+        "files.homeDirectory" => .Some(.HomeDirectory),
+        "files.listFolders" => .Some(.ListFolders),
+        "files.makeFolder" => .Some(.MakeFolder),
+        "files.moveItem" => .Some(.MoveItem),
+        "files.pathInfo" => .Some(.PathInfo),
+        "files.preview" => .Some(.Preview),
+        "files.readDocument" => .Some(.ReadDocument),
+        "files.readTextWindow" => .Some(.ReadTextWindow),
+        "files.saveDocument" => .Some(.SaveDocument),
+        "files.searchFiles" => .Some(.SearchFiles),
+        _ => .None,
+    }
+}
+
+pub fn answer_file_method(
+    method: FileMethod,
+    request: Request,
+    home: str,
+    previews: server.previews.Previews,
+    is_cancelled: () -> bool,
+) -> server.wire.Frame needs { Machine } fails { server.thrown.Thrown } {
+    let id = request.id
+    match method {
+        .CreateDocument => answer_document(id, server.files.create_document(request.text(0)?, request.text(1)?)?),
+        .DeleteItem => {
+            server.files.delete_item(request.text(0)?)?
+            answer_done(id)
+        },
+        .DocumentEntries => {
+            let entries = server.files.document_entries(request.text(0)?, request.flag(1))?
+            answer(id) { mut e => write_entries(mut e, entries) }
+        },
+        .HomeDirectory => answer_text(id, home),
+        .ListFolders => answer_folders(id, server.files.list_folders(request.text(0)?, request.flag(1))?),
+        .MakeFolder => answer_text(id, server.files.make_folder(request.text(0)?, request.flag(1))?),
+        .MoveItem => answer_text(id, server.files.move_item(request.text(0)?, request.text(1)?)?),
+        .PathInfo => answer_path_info(id, server.files.path_info(request.text(0)?)?),
+        .Preview => {
+            let picture = previews.of(server.previews.Subject { path: request.text(0)?, mime: request.text(1)?, version: request.text(2)? })?
+            answer(id) { mut e => e.bytes(picture.view_of()) }
+        },
+        .ReadDocument => answer_document(id, server.files.read_document(request.text(0)?)?),
+        .ReadTextWindow => answer_window(id, server.files.read_text_window(request.text(0)?, request.number(1)?, request.number(2)?)?),
+        .SaveDocument => answer_document(id, server.files.save_document(request.text(0)?, request.text(1)?, request.text(2)?)?),
+        .SearchFiles => {
+            let limits = server.files.SearchLimits {}
+            if request.number_field(2, "maxResults") is .Some(results) { limits.results = results }
+            if request.number_field(2, "maxEntries") is .Some(entries) { limits.entries = entries }
+            let found = server.files.search_files(request.text(0)?, request.text(1)?, limits, is_cancelled)?
+            answer(id) { mut e => write_search(mut e, found) }
+        },
+    }
+}
+
+priv fn answer_document(id: u64, document: server.files.Document) -> server.wire.Frame {
+    answer(id) { mut e =>
+        e.map(6)
+        e.text("path")
+        e.text(document.path)
+        e.text("content")
+        write_text_or_null(mut e, document.content)
+        e.text("version")
+        e.text(document.version)
+        e.text("size")
+        e.u64(document.size)
+        e.text("writable")
+        e.bool(document.writable)
+        e.text("reason")
+        write_text_or_null(mut e, document.reason)
+    }
+}
+
+priv fn answer_folders(id: u64, folders: Vec<server.files.FolderEntry>) -> server.wire.Frame {
+    answer(id) { mut e =>
+        e.array(folders.len())
+        for folder in folders {
+            e.map(3)
+            e.text("name")
+            e.text(folder.name)
+            e.text("path")
+            e.text(folder.path)
+            e.text("isGitRepo")
+            e.bool(folder.is_git_repo)
+        }
+    }
+}
+
+priv fn answer_path_info(id: u64, info: server.files.PathInfo) -> server.wire.Frame {
+    answer(id) { mut e =>
+        e.map(3)
+        e.text("kind")
+        e.text(match info.kind {
+            .File => "file",
+            .Folder => "folder",
+            .Other => "other",
+        })
+        e.text("size")
+        e.u64(info.size)
+        e.text("mtimeMs")
+        e.f64(info.modified_ms)
+    }
+}
+
+priv fn answer_window(id: u64, window: server.files.TextWindow) -> server.wire.Frame {
+    answer(id) { mut e =>
+        e.map(5)
+        e.text("path")
+        e.text(window.path)
+        e.text("content")
+        e.text(window.content)
+        e.text("startLine")
+        e.u64(window.start_line)
+        e.text("endLine")
+        e.u64(window.end_line)
+        e.text("totalLines")
+        e.u64(window.total_lines)
+    }
+}
+
+priv fn write_entries(mut e: cbor.Encoder, entries: Vec<server.files.DocumentEntry>) {
+    e.array(entries.len())
+    for entry in entries {
+        e.map(4)
+        e.text("name")
+        e.text(entry.name)
+        e.text("path")
+        e.text(entry.path)
+        e.text("isDirectory")
+        e.bool(entry.is_folder)
+        e.text("isSymbolicLink")
+        e.bool(entry.is_link)
+    }
+}
+
+priv fn write_search(mut e: cbor.Encoder, found: server.files.SearchResults) {
+    e.map(4)
+    e.text("path")
+    e.text(found.path)
+    e.text("entries")
+    write_entries(mut e, found.entries)
+    e.text("truncated")
+    e.bool(found.truncated)
+    e.text("skippedDirectories")
+    e.u64(found.skipped_folders)
+}

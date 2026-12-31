@@ -1,0 +1,43 @@
+namespace server.attachments
+
+pub fn answer(mut db: server.db.Database, call: server.db.Call) -> server.db.Answer needs { server.db.Host } fails { server.db.Failure } {
+    match call.method.clone() {
+        "createFile" => server.db.found(create_file(mut db, call.text(0), call.text(1), call.text(2), call.bytes(3))?),
+        "createDiskFile" => {
+            create_disk_file(mut db, new_file_in(call.value(0)))?
+            server.db.found(call.value(0).to_owned())
+        },
+        "getFileMetadata" => server.db.found_maybe(file_metadata(mut db, call.text(0))?),
+        "getFileStorage" => {
+            let .Some(file) = saved_file(mut db, call.text(0))? else { return .Nothing }
+            server.db.found(file.described())
+        },
+        "listFileStorage" => server.db.found_all([file.described() for file in saved_files(mut db, call.text(0), call.whole(1))?]),
+        "fileStorageCounts" => server.db.found(file_counts(mut db)?),
+        "markFileStorageDual" => {
+            mark_dual(mut db, call.text(0))?
+            .Nothing
+        },
+        "markFileStorageDisk" => {
+            mark_disk(mut db, call.text(0))?
+            .Nothing
+        },
+        "storedFileReferences" => server.db.found(stored_references(server.chats.stored_files(mut db)?)),
+        "listUnusedFiles" => server.db.found_all(unused_files(mut db)?),
+        "deleteFiles" => {
+            delete_files(mut db, call.value(0).texts())?
+            .Nothing
+        },
+        _ => .NotMine,
+    }
+}
+
+priv fn SavedFile.described(file: SavedFile) -> server.values.Value {
+    server.values.object().with("metadata", file.metadata.clone()).with_text("storageState", file.state).with_text("data", std.enc.base64_str(file.bytes, .Standard))
+}
+
+priv fn stored_references(stored: server.chats.StoredFiles) -> server.values.Value {
+    server.values.object()
+        .with("fileIds", server.values.texts(stored.ids.items()))
+        .with("sha256s", server.values.texts(stored.digests.items()))
+}

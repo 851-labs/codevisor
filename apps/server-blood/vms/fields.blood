@@ -1,0 +1,121 @@
+namespace server.vms
+
+pub struct FieldTrouble { pub key: str, pub message: str }
+
+priv const WEB_ADDRESS: str = "^https?:"
+
+pub fn read_fields(fields: Vec<server.values.Value>, raw: server.values.Value) -> server.values.Value fails { FieldTrouble } {
+    let values = server.values.object()
+    for field in fields { if read_field(field, raw.part(field.said("key")))? is .Some(value) { values.put(field.said("key"), value.clone()) } }
+    values
+}
+
+pub fn capped(fields: Vec<server.values.Value>, maximums: server.values.Value) -> Vec<server.values.Value> { [capped_field(field, maximums.number_of(field.said("key"))) for field in fields] }
+
+pub fn without_secrets(fields: Vec<server.values.Value>, values: server.values.Value) -> server.values.Value {
+    let shown = values.clone()
+    for field in fields { if field.is_text("type", "secret") { shown.remove(field.said("key")) } }
+    shown
+}
+
+pub fn secrets_set(fields: Vec<server.values.Value>, values: server.values.Value) -> Vec<str> { [field.said("key") for field in fields if field.is_text("type", "secret") && has_value(values.part(field.said("key")))] }
+
+pub fn keeping_secrets(fields: Vec<server.values.Value>, previous: server.values.Value, incoming: server.values.Value) -> server.values.Value {
+    let kept = incoming.clone()
+    for field in fields {
+        let key = field.said("key")
+        if !field.is_text("type", "secret") || has_value(incoming.part(key)) { continue }
+        if previous.part(key) is .Some(value) { kept.put(key, value.clone()) } else { kept.remove(key) }
+    }
+    kept
+}
+
+pub fn filled_text(values: server.values.Value, key: str) -> Option<str> { if values.said(key) == "" { .None } else { .Some(values.said(key)) } }
+
+priv fn read_field(field: server.values.Value, raw: Option<server.values.Value>) -> Option<server.values.Value> fails { FieldTrouble } {
+    let value = if has_value(raw) { raw.clone() } else { field.part("default") }
+    let .Some(given) = value else {
+        if field.is_on("required") { fail trouble_with(field, "${field.said("label")} is required") }
+        return .None
+    }
+    match field.said("type") {
+        "number" => .Some(server.values.real(number_in(field, given)?)),
+        "boolean" => .Some(flag_in(field, given)?),
+        _ => .Some(server.values.text(text_in(field, given)?)),
+    }
+}
+
+priv fn has_value(raw: Option<server.values.Value>) -> bool {
+    let .Some(value) = raw else { return false }
+    if value.is_null() || value.is_missing() { return false }
+    if value.as_text() is .Some(text) { std.text.trim(text) != "" } else { true }
+}
+
+priv fn number_in(field: server.values.Value, given: server.values.Value) -> f64 fails { FieldTrouble } {
+    let label = field.said("label")
+    let number = numeric(given) ?? fail trouble_with(field, "$label must be a number")
+    if is_out_of_range(field, number) { fail trouble_with(field, range_message(field)) }
+    if field.has("steps") && number.trunc() != number { fail trouble_with(field, "$label must be a whole number") }
+    number
+}
+
+priv fn numeric(given: server.values.Value) -> Option<f64> {
+    let number = if given.as_text() is .Some(text) { written_number(text) } else { given.as_number() }
+    let known = number ?? return .None
+    if std.f64.is_finite(known) { .Some(known) } else { .None }
+}
+
+priv fn written_number(text: str) -> Option<f64> { try std.num.parse_f64(std.text.trim(text)) }
+
+priv fn flag_in(field: server.values.Value, given: server.values.Value) -> server.values.Value fails { FieldTrouble } {
+    if given.as_flag() is .None { fail trouble_with(field, "${field.said("label")} must be on or off") }
+    given.clone()
+}
+
+priv fn text_in(field: server.values.Value, given: server.values.Value) -> str fails { FieldTrouble } {
+    let .Some(written) = given.as_text() else { fail trouble_with(field, "${field.said("label")} must be text") }
+    let text = std.text.trim(written)
+    match field.said("type") {
+        "url" => address_in(field, text)?,
+        "choice" => choice_in(field, text)?,
+        _ => text,
+    }
+}
+
+priv fn address_in(field: server.values.Value, text: str) -> str fails { FieldTrouble } {
+    if server.text.web_url(text) is .None || !server.text.matches(std.text.lower(text), WEB_ADDRESS) { fail trouble_with(field, "${field.said("label")} must be an http or https URL") }
+    server.cloud.without_slashes(text)
+}
+
+priv fn choice_in(field: server.values.Value, text: str) -> str fails { FieldTrouble } {
+    let choices = field.items_of("choices").to_vec()
+    if !field.has("choices") || choices.any({ choice => choice.is_text("value", text) }) { return text.clone() }
+    let labels = [choice.said("label") for choice in choices]
+    fail trouble_with(field, "${field.said("label")} must be one of ${std.text.join(labels, ", ")}")
+}
+
+priv fn is_out_of_range(field: server.values.Value, number: f64) -> bool {
+    if field.number_of("min") is .Some(least) { if number < least { return true } }
+    if field.number_of("max") is .Some(most) { return number > most }
+    false
+}
+
+priv fn capped_field(field: server.values.Value, maximum: Option<f64>) -> server.values.Value {
+    let .Some(most) = maximum else { return field.clone() }
+    if !field.has("choices") { return field.clone().with_real("max", std.num.min(field.number_of("max") ?? most, most)) }
+    let offered = [choice.clone() for choice in field.items_of("choices") if (written_number(choice.said("value")) ?? 0.0) <= most]
+    field.clone().with("choices", server.values.list(offered))
+}
+
+priv fn range_message(field: server.values.Value) -> str {
+    let label = field.said("label")
+    let unit = if field.owned("unit") is .Some(name) { " $name" } else { "" }
+    let least = shown_number(field.number_of("min"))
+    let most = shown_number(field.number_of("max"))
+    if least != "" && most != "" { return "$label must be between $least and $most$unit" }
+    if least != "" { "$label must be at least $least$unit" } else { "$label must be at most $most$unit" }
+}
+
+priv fn shown_number(number: Option<f64>) -> str { if number is .Some(known) { server.text.number_text(known) } else { "" } }
+
+priv fn trouble_with(field: server.values.Value, message: str) -> FieldTrouble { FieldTrouble { key: field.said("key"), message: message.clone() } }

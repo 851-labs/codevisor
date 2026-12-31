@@ -1,0 +1,116 @@
+namespace server.archives
+
+pub const AGENTS_ARCHIVED_PATH: str = "fleet.agents_archived"
+
+pub fn archive_agents_in(app: server.app.App, workspace: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let id = workspace.said("id")
+    archive_agents_of(app, [chat.said("id") for chat in app.with_store({ mut store => server.workspaces.sessions(mut store.db)? })? if is_in_workspace(chat, id)])?
+}
+
+pub fn archive_agents_of(app: server.app.App, creators: Vec<str>) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if creators.len() == 0 { return }
+    let _ = archive_children(app, creators, app.settings.id)?
+    server.fleet.tell_machines(app, "agents_archived", AGENTS_ARCHIVED_PATH, server.values.object().with("agentIds", server.values.texts(creators)))?
+}
+
+pub fn archive_children(app: server.app.App, creators: Vec<str>, machine: str) -> u64 needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let ids = [std.text.lower(id) for id in creators]
+    let owned = [chat.clone() for chat in app.with_store({ mut store => server.workspaces.sessions(mut store.db)? })? if is_owned_by(chat, ids, machine)]
+    let workspaces: Vec<str> = [std.text.lower(chat.said("workspaceId")) for chat in owned if chat.has("workspaceId")]
+    let count: u64 = 0
+    for workspace in app.with_store({ mut store => server.workspaces.workspaces(mut store.db)? })? {
+        if workspace.is_on("isArchived") || !workspaces.contains(std.text.lower(workspace.said("id"))) { continue }
+        archive_child(app, workspace)?
+        count += 1
+    }
+    for chat in owned {
+        if chat.has("workspaceId") || chat.is_on("isArchived") { continue }
+        archive_chat(app, chat, false)?
+        count += 1
+    }
+    count
+}
+
+pub fn archive_chat(app: server.app.App, chat: server.values.Value, waits: bool) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let id = chat.said("id")
+    clear_queue(app, id)?
+    server.turns.forget(app, id)?
+    app.with_store({ mut store => server.workspaces.archive_session(mut store.db, id)? })?
+    close_tabs(app, { pane => pane.owned("resourceId") == .Some(id.clone()) })?
+    reclaim_chat(app, id, waits)?
+    archive_agents_of(app, [id])?
+}
+
+pub fn close_tabs_of_remote(app: server.app.App, creators: Vec<str>, machine: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let ids = [std.text.lower(id) for id in creators]
+    close_tabs(app, { pane => pane.owned("resourceServerId") == .Some(machine.clone()) && ids.contains(std.text.lower(pane.said("resourceId"))) })?
+}
+
+pub fn finish_chat_reclaim(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
+    let id = about.said("chat")
+    let problem = app.in_turn(CHAT_LANE, ticket_of(about), { =>
+        if reclaim_problem(app, id) is .None { return Option<str>.None }
+        reclaim_problem(app, id)
+    })
+    log_trouble("clean up archived chat $id", problem)
+}
+
+priv fn reclaim_problem(app: server.app.App, id: str) -> Option<str> needs { server.app.AppHost } {
+    try {
+        reclaim(app, id)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    }
+}
+
+priv const CHAT_LANE: str = "archives"
+
+priv fn archive_child(app: server.app.App, workspace: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let archived = app.with_store({ mut store => server.workspaces.update_workspace(mut store.db, workspace.said("id"), server.values.object().with_flag("isArchived", true))? })?
+    let _ = apply_effects(app, archived, false)?
+}
+
+priv fn clear_queue(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    app.store.with_mutex({ mut store => store.atomic({ mut store =>
+        let queued = server.chats.queued_prompts(mut store.db, chat)?
+        if queued.len() == 0 { return }
+        for item in queued { server.chats.delete_prompt(mut store.db, chat, item.said("id"))? }
+        server.delivery.write_queue(mut store, chat)?
+    })? })
+}
+
+priv fn close_tabs(app: server.app.App, is_wanted: (server.values.Value) -> bool) needs { server.app.AppHost } fails { server.db.Failure } {
+    app.store.with_mutex({ mut store => store.atomic({ mut store =>
+        for pane in server.workspaces.panes(mut store.db)? {
+            if !pane.is_text("resourceKind", "session") || !is_wanted(pane) { continue }
+            let id = pane.said("id")
+            let workspace = pane.said("workspaceId")
+            server.workspaces.delete_pane(mut store.db, workspace, id)?
+            let _ = store.say("workspace.pane.deleted", id, server.values.object().with_text("id", id).with_text("workspaceId", workspace))?
+        }
+    })? })
+}
+
+priv fn reclaim_chat(app: server.app.App, chat: str, waits: bool) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if waits { return app.in_lane(CHAT_LANE, { => reclaim(app, chat)? })? }
+    let ticket = app.lanes.join(CHAT_LANE)
+    app.later(.ReclaimChat, server.values.object().with_number("ticket", ticket).with_text("chat", chat))
+}
+
+priv fn reclaim(app: server.app.App, id: str) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let chat = app.with_store({ mut store => server.workspaces.session_summary(mut store.db, id)? })?
+    if !chat.is_on("isArchived") { return }
+    retire_runtime(app, Runtime { chats: [chat.clone()], terminals: [] })?
+    let .Some(checkout_id) = chat.owned("checkoutId") else { return }
+    let .Some(checkout) = app.with_store({ mut store => server.workspaces.checkout(mut store.db, checkout_id)? })? else { return }
+    if !checkout.has("worktreeName") || checkout.said("serverId") != app.settings.id { return }
+    app.in_lane(checkout.said("path"), { => archive_unused(app, checkout)? })?
+}
+
+priv fn is_owned_by(chat: server.values.Value, creators: Vec<str>, machine: str) -> bool {
+    !chat.is_on("isDetached") && chat.said("createdByAgentMachineId") == machine && creators.contains(std.text.lower(chat.said("createdByAgentId")))
+}

@@ -1,0 +1,83 @@
+namespace server.upstream
+
+pub const EVENTS_EXTENSION: str = "io.modelcontextprotocol/events"
+pub const SKILLS_EXTENSION: str = "io.modelcontextprotocol/skills"
+pub const UI_EXTENSION: str = "io.modelcontextprotocol/ui"
+pub const PANES_EXTENSION: str = "dev.codevisor/panes"
+pub const WEBHOOKS_EXTENSION: str = "dev.codevisor/webhooks"
+priv const MOST_PAGES: u64 = 100
+priv const APP_SCHEME: str = "ui://"
+
+fn Upstream.discover(upstream: Upstream, app: server.app.App, is_stopped: () -> bool) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
+    let listed = upstream.request(app, "tools/list", server.values.object(), is_stopped)?
+    let tools = listed.items_of("tools").to_vec()
+    let declared = upstream.about().capabilities.record("extensions")
+    let events = if declared.has(EVENTS_EXTENSION) { upstream.pages(app, "events/list", "events", is_stopped) } else { [] }
+    let entries = if declared.has(SKILLS_EXTENSION) { upstream.pages(app, "skills/list", "skills", is_stopped) } else { [] }
+    let skills = plugin_skills(entries)
+    upstream.learn({ mut about =>
+        about.tools = tools.clone()
+        about.skills = skills.clone()
+    })
+    server.values.object()
+        .with("tools", server.values.list([tool_digest(tool) for tool in tools]))
+        .with("events", server.values.list([named(event) for event in events if event.has("name")]))
+        .with("skills", server.values.list([skill.digest() for skill in skills]))
+        .with("panes", server.values.list(declared_panes(declared)))
+        .with("ingress", server.values.list(declared_ingress(declared)))
+}
+
+pub fn app_resource(tool: server.values.Value) -> Option<str> {
+    let meta = tool.record("_meta")
+    let known = [meta.record("ui").owned("resourceUri"), meta.owned("ui/resourceUri"), meta.owned("openai/outputTemplate")]
+    for candidate in known {
+        let .Some(uri) = candidate else { continue }
+        return if uri.starts_with(APP_SCHEME) { .Some(uri.clone()) } else { .None }
+    }
+    .None
+}
+
+pub fn is_visible_to(tool: server.values.Value, caller: str) -> bool {
+    let ui = tool.record("_meta").record("ui")
+    if ui.object_of("visibility") is .None && !(ui.part("visibility") ?? server.values.missing()).is_list() { return true }
+    ui.texts_of("visibility").contains(caller)
+}
+
+pub fn effects_of(tool: server.values.Value) -> Option<str> {
+    let .Some(known) = tool.object_of("annotations") else { return .None }
+    if known.is_on("readOnlyHint") { return .Some("read") }
+    .Some(if known.is_on("openWorldHint") { "external-write" } else { "write" })
+}
+
+priv fn Upstream.pages(upstream: Upstream, app: server.app.App, method: str, name: str, is_stopped: () -> bool) -> Vec<server.values.Value> needs { server.app.AppHost } {
+    let entries: Vec<server.values.Value> = []
+    let cursor: Option<str> = .None
+    for _ in 0..MOST_PAGES {
+        let .Ok(page) = try upstream.request(app, method, server.values.object().with_some_text("cursor", cursor), is_stopped) else { return [] }
+        let listed = page.part(name) ?? server.values.missing()
+        if !listed.is_list() { return [] }
+        entries.append_cloned(listed.items().to_vec())
+        cursor = page.owned("nextCursor")
+        if cursor is .None { return entries }
+    }
+    entries
+}
+
+priv fn tool_digest(tool: server.values.Value) -> server.values.Value {
+    let digest = named(tool).with_some_text("effects", effects_of(tool))
+    if app_resource(tool) is .Some(_) { digest.with_flag("app", true) } else { digest }
+}
+
+priv fn named(entry: server.values.Value) -> server.values.Value { server.values.object().with_text("name", entry.said("name")).with_copy("description", entry) }
+
+priv fn declared_panes(declared: server.values.Value) -> Vec<server.values.Value> {
+    let panes = declared.record(PANES_EXTENSION).items_of("panes").to_vec()
+    if !panes.all({ pane => pane.has("type") && pane.has("title") && pane.has("resourceUri") }) { return [] }
+    [server.values.object().with_copy("type", pane).with_copy("title", pane).with_copy("resourceUri", pane) for pane in panes]
+}
+
+priv fn declared_ingress(declared: server.values.Value) -> Vec<server.values.Value> {
+    let routes = declared.record(WEBHOOKS_EXTENSION).items_of("ingress").to_vec()
+    if !routes.all({ route => route.has("name") }) { return [] }
+    [server.values.object().with_copy("name", route).with_copy("title", route).with_copy("route", route) for route in routes]
+}

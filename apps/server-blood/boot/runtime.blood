@@ -1,0 +1,55 @@
+namespace server.boot
+
+pub struct Runtime { pub root: str, pub program: str, pub version: Option<str>, pub build: server.values.Value }
+
+pub fn find_runtime(flags: Flags, env: server.environment.Environment) -> Runtime needs { std.sys.Fs, std.sys.Process } {
+    let own: Option<str> = try std.sys.Process.self_path()
+    let program = own ?? "/"
+    let root = server.files.folder_of(server.files.folder_of(server.files.canonical_or_same(program)))
+    let version = flags.get("version")
+    if version is .None { version = env.get("CODEVISOR_VERSION") }
+    if version is .None { version = env.get("HERDMAN_VERSION") }
+    if version is .None { version = filled(try server.files.text_of(server.files.join(root, "VERSION"))) }
+    Runtime { program, version, build: build_in(root), root }
+}
+
+pub fn Runtime.runner_words(runtime: Runtime, env: server.environment.Environment, data: str, video_tool: str) -> Vec<str> needs { std.sys.Fs } {
+    let resources = env.filled("CODEVISOR_TERMINAL_RESOURCES") ?? server.files.join(runtime.root, "terminal")
+    let words: Vec<str> = [env.filled("CODEVISOR_BLOOD_RUNNER") ?? server.files.join(runtime.root, "libexec/codevisor-runner"), "--data-dir", data.clone(), "--terminal-resources", resources]
+    if video_tool != "" { words.append_cloned(["--video-tool", video_tool.clone()]) }
+    if runtime.page_tool(env) is .Some(page_tool) { words.append_cloned(["--page-tool", page_tool]) }
+    words
+}
+
+pub fn Runtime.video_tool(runtime: Runtime, env: server.environment.Environment) -> str needs { std.sys.Fs } {
+    if env.filled("CODEVISOR_VIDEO_TOOL") is .Some(given) { return given }
+    let own = server.files.join(runtime.root, "bin/ffmpeg")
+    if server.files.exists(own) { own } else { "" }
+}
+
+priv fn Runtime.page_tool(runtime: Runtime, env: server.environment.Environment) -> Option<str> needs { std.sys.Fs } {
+    if env.filled("CODEVISOR_PAGE_TOOL") is .Some(given) { return .Some(given) }
+    let own = server.files.join(runtime.root, "libexec/draw-page/draw-page")
+    if server.files.exists(own) { .Some(own) } else { .None }
+}
+
+pub fn Runtime.plugins_folder(runtime: Runtime, env: server.environment.Environment) -> Option<str> needs { std.sys.Fs, server.processes.ProcessTable } {
+    let here = server.processes.own_folder() ?? "/"
+    let places: Vec<str> = [env.filled("CODEVISOR_PLUGINS_FOLDER") ?? server.files.join(runtime.root, "plugins"), server.files.join(here, "plugins"), server.files.resolved(here, "../../plugins")]
+    for place in places { if server.files.exists(server.files.join(place, "popular.json")) { return .Some(place.clone()) } }
+    .None
+}
+
+pub fn Runtime.node_program(runtime: Runtime, env: server.environment.Environment) -> str needs { std.sys.Fs, server.files.Access } {
+    if env.filled("CODEVISOR_NODE") is .Some(given) { return given }
+    let own = server.files.join(runtime.root, "bin/node")
+    if server.files.exists(own) { return own }
+    server.harness.locate("node", env) ?? "node"
+}
+
+priv fn build_in(root: str) -> server.values.Value needs { std.sys.Fs } {
+    let stored = read_state(server.files.join(root, "BUILD.json")) ?? server.values.object()
+    server.values.object()
+        .with_some_real("buildNumber", stored.number_of("buildNumber"))
+        .with_some_text("sourceRevision", stored.filled("sourceRevision"))
+}

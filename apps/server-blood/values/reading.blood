@@ -1,0 +1,88 @@
+namespace server.values
+
+pub fn Value.get(value: Value, name: str) -> Option<view Value> {
+    let .Some(index) = value.position_of(name) else { return .None }
+    .Some(value.items[index])
+}
+
+pub fn Value.part(value: Value, name: str) -> Option<Value> {
+    if value.get(name) is .Some(known) { .Some(known.to_owned()) } else { .None }
+}
+
+pub fn Value.has(value: Value, name: str) -> bool { value.position_of(name) is .Some(_) }
+
+pub fn Value.at(value: Value, path: [str]) -> Option<view Value> {
+    if path.len == 0 { return .Some(value) }
+    let .Some(index) = value.position_of(path[0]) else { return .None }
+    value.items[index].at(path[1..])
+}
+
+pub fn Value.object_of(value: Value, name: str) -> Option<view Value> {
+    let .Some(index) = value.position_of(name) else { return .None }
+    if value.items[index].is_object() { .Some(value.items[index]) } else { .None }
+}
+
+pub fn Value.items_of(value: Value, name: str) -> [Value] {
+    let .Some(index) = value.position_of(name) else { return value.items.view_of()[0..0] }
+    value.items[index].items()
+}
+
+pub fn Value.text_of(value: Value, name: str) -> Option<view str> {
+    let .Some(index) = value.position_of(name) else { return .None }
+    value.items[index].as_text()
+}
+
+pub fn Value.number_of(value: Value, name: str) -> Option<f64> {
+    let .Some(field) = value.get(name) else { return .None }
+    field.as_number()
+}
+
+pub fn Value.flag_of(value: Value, name: str) -> Option<bool> {
+    let .Some(field) = value.get(name) else { return .None }
+    field.as_flag()
+}
+
+pub fn Value.is_on(value: Value, name: str) -> bool { value.flag_of(name) ?? false }
+
+pub fn Value.texts(value: Value) -> Vec<str> {
+    let found: Vec<str> = []
+    for item in value.items() { if item.as_text() is .Some(text) { found.push(text.to_owned()) } }
+    found
+}
+
+pub fn Value.texts_of(value: Value, name: str) -> Vec<str> {
+    let .Some(field) = value.get(name) else { return [] }
+    field.texts()
+}
+
+pub fn Value.is_text(value: Value, name: str, expected: str) -> bool {
+    let .Some(text) = value.text_of(name) else { return false }
+    text == expected
+}
+
+pub fn Value.owned(value: Value, name: str) -> Option<str> { .Some(value.text_of(name)?.to_owned()) }
+
+pub fn Value.words(value: Value) -> str {
+    if value.as_text() is .Some(text) { return text.to_owned() }
+    if value.is_missing() { "" } else { value.to_json() }
+}
+
+pub fn Value.said(value: Value, name: str) -> str { value.owned(name) ?? "" }
+
+pub fn Value.filled(value: Value, name: str) -> Option<str> {
+    let text = value.owned(name) ?? ""
+    if text == "" { .None } else { .Some(text) }
+}
+
+pub fn Value.record(value: Value, name: str) -> Value {
+    match value.object_of(name) {
+        .Some(inner) => inner.to_owned(),
+        .None => object(),
+    }
+}
+
+pub fn Value.pairs_of_text(value: Value) -> Vec<(str, str)> {
+    let pairs: Vec<(str, str)> = []
+    for name in value.names() { if value.owned(name) is .Some(text) { pairs.push((name.clone(), text.clone())) } }
+    pairs
+}

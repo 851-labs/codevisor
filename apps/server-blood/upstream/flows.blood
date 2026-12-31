@@ -1,0 +1,198 @@
+namespace server.upstream
+
+pub struct Begin { pub origin: str, pub is_cross_device: bool, pub app: Option<str> }
+
+pub enum Outcome { Page { url: str }, NeedsMachine { message: str } }
+
+priv const CALLBACK: str = "/v1/mcps/oauth/callback"
+priv const COMPLETE: str = "/v1/mcps/oauth/complete"
+priv const NO_CLOUD: str = "sign-in can't finish from this device because the machine it runs on isn't connected to Codevisor Cloud. Sign that machine in to Codevisor Cloud, or sign in from Codevisor on that machine."
+priv const OWN_CLIENT: str = "uses your own OAuth client, which only sends sign-in back to the machine it runs on. Sign in from Codevisor on that machine."
+priv const CLOUD_REFUSED: str = "won't send sign-in back through Codevisor Cloud, so it can only finish on the machine it runs on. Sign in from Codevisor on that machine."
+priv const NO_REGISTRATION: str = "does not support dynamic client registration"
+priv const FORGOTTEN_CLIENT: str = "invalid_client unauthorized_client"
+priv const BAD_STATE: str = "Invalid OAuth state"
+
+pub fn begin_sign_in(app: server.app.App, id: str, begin: Begin) -> Outcome needs { server.app.AppHost } fails { Problem } {
+    app.upstreams.serve_from(begin.origin)
+    let entry = record_of(app, id)?
+    if !entry.is_text("transport", "http") || !entry.is_text("authType", "oauth") { fail problem("This MCP server is not configured for OAuth") }
+    app.upstreams.close(app, id)
+    if has_usable_sign_in(app, id)? {
+        let _ = save_record(app, id, state_patch("needsAuthorization"))?
+        app.later(.CheckServerSignIn, server.values.text(id))
+        return .Page { url: server.cloud.signed_in_page(app, begin.app) ?? "${begin.origin}$COMPLETE" }
+    }
+    let outcome = start_sign_in(app, entry, begin)?
+    if outcome is .Page { .. } { let _ = save_record(app, id, state_patch("needsAuthorization"))? }
+    outcome
+}
+
+pub fn finish_sign_in(app: server.app.App, state: str, code: str, issuer: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
+    let id = std.text.split(state, ".")[0].clone()
+    if id == "" { fail problem(BAD_STATE) }
+    let entry = record_of(app, id)?
+    let oauth = secrets_of(app, entry)?.record("oauth")
+    if state == "" || !oauth.is_text("state", state) { fail problem(BAD_STATE) }
+    let redirect = oauth.owned("redirectUrl") ?? "${app.upstreams.origin()}$CALLBACK"
+    let client = client_for(oauth, redirect) ?? fail problem("Existing OAuth client information is required when exchanging an authorization code")
+    let verifier = oauth.owned("codeVerifier") ?? fail problem("OAuth code verifier is missing")
+    let known = authority_for(server_url(entry.owned("url"))?, oauth, client)?
+    let authority = server.oauth.Authority { address: known.address.clone(), metadata: known.metadata.clone(), resource: known.resource.clone(), client, sender: sender_for(app, entry) }
+    trusted(try server.oauth.check_issuer(authority.metadata, issuer))?
+    let tokens = match try authority.tokens_for_code(app, code, verifier, redirect) {
+        .Ok(tokens) => tokens.clone(),
+        .Err(trouble) => {
+            if is_forgotten(trouble) { forget_client(app, id, redirect)? }
+            fail problem(trouble.message)
+        },
+    }
+    let _ = establish_grant(app, id, authority.client, tokens, .None)?
+    let _ = replace_secrets(app, id, server.values.object(), { secrets => secrets.clone().with("oauth", secrets.record("oauth").without("codeVerifier").without("state")) })?
+    let _ = save_record(app, id, state_patch("needsAuthorization"))?
+    app.later(.CheckServerSignIn, server.values.text(id))
+    public_server(app, record_of(app, id)?)?
+}
+
+pub fn end_sign_in(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
+    app.upstreams.close(app, id)
+    revoke_sign_in(app, id)?
+    let state = new_state(id)
+    let _ = replace_secrets(app, id, state_patch("needsAuthorization").with_number("toolCount", 0), { secrets =>
+        let before = secrets.record("oauth")
+        let oauth = server.values.object().with_text("state", state).with("credential", server.values.null())
+        for name in ["registrations", "discoveryState", "configuredClientId", "configuredClientSecret"] { oauth = oauth.with_copy(name, before) }
+        secrets.clone().with("oauth", oauth)
+    })?
+    server.syncing.mcp_sign_in_changed(app, id)
+    public_server(app, record_of(app, id)?)?
+}
+
+pub fn check_sign_in(app: server.app.App, id: str) needs { server.app.AppHost } {
+    let serial = app.upstreams.session(id).serial
+    let outcome: Result<bool, Problem> = match move try connected_as(app, id, Wish { allows_disabled: true, keeps_state: true }) {
+        .Ok(line) => {
+            Upstream.release(move line)
+            .Ok(true)
+        },
+        .Err(failure) => .Err(failure),
+    }
+    if outcome is .Err(failure) {
+        if app.upstreams.session(id).serial != serial { return }
+        app.upstreams.close(app, id)
+        let _ = try save_record(app, id, state_patch("needsAuthorization").with_number("toolCount", 0))
+        std.sys.Stdio.eprintln("OAuth validation failed for MCP $id: ${failure.message}")
+    }
+    server.gateway.refresh_inventories(app)
+}
+
+pub fn client_for(oauth: server.values.Value, redirect: str) -> Option<server.values.Value> {
+    let own = configured_client(oauth)
+    if own is .Some(client) { return .Some(client.clone()) }
+    server.oauth.owned_object(oauth.record("registrations"), redirect)
+}
+
+priv fn start_sign_in(app: server.app.App, entry: server.values.Value, begin: Begin) -> Outcome needs { server.app.AppHost } fails { Problem } {
+    let id = entry.said("id")
+    if !accepts_cloud(app, entry)? { return on_this_machine(app, entry, begin, OWN_CLIENT)? }
+    let state = new_state(id)
+    let .Some(relayed) = server.cloud.sign_in_return(app, server.cloud.ReturnRequest { state: state.clone(), app: begin.app.clone() }) else { return on_this_machine(app, entry, begin, NO_CLOUD)? }
+    match try sign_in_url(app, entry, relayed, state) {
+        .Ok(url) => .Page { url: url.clone() },
+        .Err(trouble) => {
+            if trouble.is_registration_refused { return on_this_machine(app, entry, begin, CLOUD_REFUSED)? }
+            fail sign_in_problem(entry, trouble)
+        },
+    }
+}
+
+priv fn on_this_machine(app: server.app.App, entry: server.values.Value, begin: Begin, reason: str) -> Outcome needs { server.app.AppHost } fails { Problem } {
+    if begin.is_cross_device { return .NeedsMachine { message: "${entry.said("name")} $reason" } }
+    match try sign_in_url(app, entry, "${app.upstreams.origin()}$CALLBACK", new_state(entry.said("id"))) {
+        .Ok(url) => .Page { url: url.clone() },
+        .Err(trouble) => fail sign_in_problem(entry, trouble),
+    }
+}
+
+priv fn accepts_cloud(app: server.app.App, entry: server.values.Value) -> bool needs { server.app.AppHost } fails { Problem } {
+    if server.plugins.managed_client(app, entry.owned("catalogId")) is .Some(managed) {
+        let client = server.cloud.managed_client(app, managed) catch { failure => fail problem(failure.message) }
+        let _ = replace_secrets(app, entry.said("id"), server.values.object(), { secrets =>
+            secrets.clone().with("oauth", secrets.record("oauth").with_text("configuredClientId", client.id).without("configuredClientSecret"))
+        })?
+        return client.has_cloud_return
+    }
+    configured_client(secrets_of(app, entry)?.record("oauth")) is .None
+}
+
+priv fn sender_for(app: server.app.App, entry: server.values.Value) -> server.oauth.Sender {
+    if server.plugins.managed_client(app, entry.owned("catalogId")) is .Some(managed) { .Cloud { client: managed.clone() } } else { .Direct }
+}
+
+priv fn sign_in_url(app: server.app.App, entry: server.values.Value, redirect: str, state: str) -> str needs { server.app.AppHost } fails { server.oauth.Trouble } {
+    let id = entry.said("id")
+    let url = told(try server_url(entry.owned("url")))?
+    let _ = told(try change_oauth(app, id, { oauth => oauth.clone().with_text("redirectUrl", redirect).with_text("state", state) }))?
+    let known = known_discovery(app, id, url)?
+    let metadata = server.oauth.owned_object(known, "authorizationServerMetadata")
+    let resource_metadata = server.oauth.owned_object(known, "resourceMetadata")
+    let resource = server.oauth.resource_for(url, resource_metadata)?
+    let scope = server.oauth.scope_for(entry.owned("oauthScope"), resource_metadata)
+    let address = known.said("authorizationServerUrl")
+    let client = registered_client(app, id, redirect, server.oauth.Authority { address: address.clone(), metadata: metadata.clone(), resource: resource.clone(), client: server.values.object() }, scope)?
+    let authority = server.oauth.Authority { address, metadata, resource, client }
+    let page = authority.sign_in_page(server.oauth.PageRequest { redirect: redirect.clone(), state: state.clone(), scope })?
+    let _ = told(try change_oauth(app, id, { oauth => oauth.clone().with_text("codeVerifier", page.verifier) }))?
+    page.url.clone()
+}
+
+priv fn known_discovery(app: server.app.App, id: str, url: str) -> server.values.Value needs { server.app.AppHost } fails { server.oauth.Trouble } {
+    let oauth = told(try secrets_now(app, id))?.record("oauth")
+    let kept = server.oauth.owned_object(oauth, "discoveryState")
+    if kept is .Some(known) { if known.object_of("authorizationServerMetadata") is .Some(_) { return known.clone() } }
+    let found = server.oauth.discovered(url, PROTOCOL, server.oauth.DISCOVERY_MS)?
+    let _ = told(try change_oauth(app, id, { oauth => oauth.clone().with("discoveryState", found.clone()) }))?
+    found
+}
+
+priv fn registered_client(app: server.app.App, id: str, redirect: str, authority: server.oauth.Authority, scope: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.oauth.Trouble } {
+    let oauth = told(try secrets_now(app, id))?.record("oauth")
+    let issuer = authority.issuer()
+    if client_for(oauth, redirect) is .Some(client) {
+        let is_other = if client.owned("issuer") is .Some(stamp) { !server.oauth.is_same_issuer(stamp, issuer) } else { false }
+        if !is_other { return client.clone() }
+    }
+    let asked = server.oauth.with_offline_access(scope, authority.metadata)
+    let client = server.oauth.registered(authority.address, authority.metadata, redirect, asked)?.with_text("issuer", issuer)
+    let _ = told(try change_oauth(app, id, { oauth => oauth.clone().with("registrations", oauth.record("registrations").with(redirect, client.clone())) }))?
+    client
+}
+
+priv fn secrets_now(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { Problem } { secrets_of(app, record_of(app, id)?)? }
+
+priv fn change_oauth(app: server.app.App, id: str, change: (server.values.Value) -> server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
+    replace_secrets(app, id, server.values.object(), { secrets => secrets.clone().with("oauth", change(secrets.record("oauth"))) })?
+}
+
+priv fn forget_client(app: server.app.App, id: str, redirect: str) needs { server.app.AppHost } fails { Problem } {
+    let _ = change_oauth(app, id, { oauth => oauth.clone().with("registrations", oauth.record("registrations").without(redirect)) })?
+}
+
+priv fn is_forgotten(trouble: server.oauth.Trouble) -> bool {
+    let .Some(code) = trouble.code else { return false }
+    std.text.split(FORGOTTEN_CLIENT, " ").any({ known => known == code })
+}
+
+priv fn told<T: ?Discard>(move outcome: Result<T, Problem>) -> T fails { server.oauth.Trouble } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(refused) => fail server.oauth.trouble(refused.message),
+    }
+}
+
+priv fn sign_in_problem(entry: server.values.Value, trouble: server.oauth.Trouble) -> Problem {
+    let host = host_of(entry.said("url"))
+    if trouble.is_unreachable { return setup_problem("Couldn't reach $host. Check your network connection and try again.", .Unreachable) }
+    if trouble.message.contains(NO_REGISTRATION) { return setup_problem("$host doesn't let apps register themselves. Create an OAuth client with the provider, then add its client ID in this plugin's settings and sign in again.", .Authorization) }
+    problem(trouble.message)
+}

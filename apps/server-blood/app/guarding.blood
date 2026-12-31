@@ -1,0 +1,8 @@
+namespace server.app
+
+pub fn App.authorize(app: App, request: server.http.Request) needs { AppHost } fails { server.http.Refused, server.db.Failure } {
+    if !app.settings.needs_token { return }
+    if app.settings.trusts_this_machine && request.is_direct_local() { return }
+    if request.bearer() is .Some(token) && app.with_store({ mut store => server.settings.is_token(mut store.db, token)? })? { return }
+    fail server.http.refused(401, "Unauthorized")
+}

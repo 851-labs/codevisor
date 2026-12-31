@@ -1,0 +1,105 @@
+namespace server.cursor
+
+priv const PLAN_QUESTION: str = "cursor_create_plan"
+priv const ACCEPT: str = "Accept plan"
+priv const REJECT: str = "Reject plan"
+
+pub struct Question { id: str, prompt: str, options: Vec<Choice>, is_multiple: bool }
+
+priv struct Choice { id: str, label: str }
+
+pub fn plan_question(params: server.values.Value, session: str) -> Option<server.acp.Asked> {
+    if params.text_of("toolCallId") is .None { return .None }
+    let plan = server.acp.owned_text(params, "plan")?
+    let overview = server.acp.owned_text(params, "overview") ?? ""
+    let question = server.values.object()
+        .with_flag("allowsOther", true)
+        .with_text("header", server.acp.owned_text(params, "name") ?? "Plan")
+        .with_text("id", PLAN_QUESTION)
+        .with_flag("isApproval", true)
+        .with("options", server.values.list([server.values.object().with_text("label", ACCEPT), server.values.object().with_text("label", REJECT)]))
+        .with_text("question", if overview == "" { "Ready to implement this plan?" } else { overview })
+    .Some(server.acp.Asked {
+        session: session.clone(),
+        questions: server.values.list([question]),
+        plan: if plan == "" { Option.None } else { Option.Some(plan) },
+        kind: .CursorPlan,
+    })
+}
+
+pub fn user_question(params: server.values.Value, session: str) -> Option<server.acp.Asked> {
+    if params.text_of("toolCallId") is .None { return .None }
+    let questions = questions_from(params)
+    if questions.len() == 0 { return .None }
+    let title = server.acp.owned_text(params, "title")
+    .Some(server.acp.Asked {
+        session: session.clone(),
+        questions: server.values.list([question.to_value(title) for question in questions]),
+        kind: .CursorAsk { questions },
+    })
+}
+
+pub fn plan_response(answer: server.values.Value) -> server.values.Value {
+    let entry = server.acp.answer_to(answer, PLAN_QUESTION)
+    let picked = entry.picked() ?? ""
+    if picked == ACCEPT { return outcome(server.values.object().with_text("outcome", "accepted")) }
+    let typed = if picked == REJECT { "" } else { std.text.trim(picked).clone() }
+    let reason = if entry.note == "" { typed } else { entry.note.clone() }
+    rejected(if reason == "" { Option.None } else { Option.Some(reason) })
+}
+
+pub fn plan_reply(text: Option<str>) -> server.values.Value { rejected(text) }
+
+pub fn ask_response(questions: Vec<Question>, answer: server.values.Value) -> server.values.Value {
+    let answers: Vec<server.values.Value> = []
+    for question in questions {
+        let picked = question.option_ids(server.acp.answer_to(answer, question.id).labels)
+        if picked.len() == 0 { continue }
+        answers.push(server.values.object().with_text("questionId", question.id).with("selectedOptionIds", server.values.texts(picked)))
+    }
+    if answers.len() == 0 { return skipped(.Some("No answers selected")) }
+    outcome(server.values.object().with("answers", server.values.list(answers)).with_text("outcome", "answered"))
+}
+
+pub fn ask_reply(text: Option<str>) -> server.values.Value { skipped(text) }
+
+priv fn outcome(move value: server.values.Value) -> server.values.Value { server.values.object().with("outcome", value) }
+
+priv fn rejected(reason: Option<str>) -> server.values.Value { outcome(server.values.object().with_text("outcome", "rejected").with_some_text("reason", reason)) }
+
+priv fn skipped(reason: Option<str>) -> server.values.Value { outcome(server.values.object().with_text("outcome", "skipped").with_some_text("reason", reason)) }
+
+priv fn questions_from(params: server.values.Value) -> Vec<Question> {
+    let questions: Vec<Question> = []
+    for given in params.items_of("questions") {
+        let .Some(id) = server.acp.owned_text(given, "id") else { continue }
+        let .Some(prompt) = server.acp.owned_text(given, "prompt") else { continue }
+        let options: Vec<Choice> = []
+        for option in given.items_of("options") { if choice_from(option) is .Some(choice) { options.push(choice) } }
+        if options.len() > 0 { questions.push(Question { id, prompt, options, is_multiple: given.is_on("allowMultiple") }) }
+    }
+    questions
+}
+
+priv fn choice_from(option: server.values.Value) -> Option<Choice> {
+    .Some(Choice { id: server.acp.owned_text(option, "id")?, label: server.acp.owned_text(option, "label")? })
+}
+
+priv fn Question.to_value(question: Question, title: Option<str>) -> server.values.Value {
+    let options: Vec<server.values.Value> = [server.values.object().with_text("id", option.id).with_text("label", option.label) for option in question.options]
+    server.values.object()
+        .with_flag("allowsOther", false)
+        .with_some_text("header", title)
+        .with_text("id", question.id)
+        .with_some_flag("multiSelect", if question.is_multiple { Option.Some(true) } else { Option.None })
+        .with("options", server.values.list(options))
+        .with_text("question", question.prompt)
+}
+
+priv fn Question.option_ids(question: Question, labels: Vec<str>) -> Vec<str> {
+    let ids: Vec<str> = []
+    for label in labels {
+        if question.options.find_index({ option => option.label == label }) is .Some(at) { ids.push(question.options[at].id.clone()) }
+    }
+    ids
+}

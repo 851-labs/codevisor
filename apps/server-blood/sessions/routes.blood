@@ -1,0 +1,142 @@
+namespace server.sessions
+
+priv const PLAN_REFUSAL: str = "Bots can't use plan mode"
+priv const GOAL_REFUSAL: str = "Bots can't use goals"
+
+pub fn session_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if event_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if request.is("GET", "/v1/sessions") { return .Some(server.http.ok(listed_sessions(app, request)?)) }
+    if request.is("POST", "/v1/sessions/wait") {
+        let wanted = connection.shaped("WaitForSessionsRequest")?
+        return .Some(server.http.ok(wait_for_sessions(app, mut connection, wanted)?))
+    }
+    if request.is("POST", "/v1/sessions") {
+        let made = create_if_missing(app, connection.shaped("CreateSessionRequest")?, true, server.fleet.caller_agent(app, request))?
+        return .Some(server.http.json(if made.is_new { 201 } else { 200 }, made.session))
+    }
+    if reading_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if task_reply(app, request)? is .Some(reply) { return .Some(reply) }
+    if record_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if transcript_reply(app, request)? is .Some(reply) { return .Some(reply) }
+    if conversation_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if request.id_at("GET", "/v1/sessions/:id/events")? is .Some(_) { fail server.http.refused(410, "Use the paginated transcript endpoint and its event cursor") }
+    if server.prompts.prompt_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    action_reply(app, request, mut connection)?
+}
+
+priv fn listed_sessions(app: server.app.App, request: server.http.Request) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let creator: Option<str> = if request.asked("createdByAgentId") is .Some(id) { .Some(std.text.lower(id)) } else { .None }
+    let listed: Vec<server.values.Value> = []
+    for session in all_sessions(app)? {
+        if creator is .Some(id) && session.owned("createdByAgentId") != .Some(id.clone()) { continue }
+        if matches_labels(session.record("labels"), request)? { listed.push(session.clone()) }
+    }
+    server.values.list(listed)
+}
+
+priv fn reading_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.id_at("GET", "/v1/sessions/:id/branch-diff")? is .Some(chat) {
+        let folder = shown_folder(app, known_session(app, chat)?)? ?? return .Some(server.http.ok(server.values.null()))
+        return .Some(server.http.ok(app.runner.checkouts("gitBranchDiffTotals", [server.values.text(folder)])?))
+    }
+    if request.id_at("GET", "/v1/sessions/:id/usage-limits")? is .Some(chat) { return .Some(server.http.ok(shown_limits(app, known_session(app, chat)?)?)) }
+    if request.id_at("GET", "/v1/sessions/:id/context")? is .Some(chat) {
+        let agent = known_session(app, chat)?.owned("agentSessionId")
+        if !is_loaded(app, agent) { return .Some(server.http.ok(server.values.null())) }
+        return .Some(server.http.ok(ask_agent(app, "readSessionContext", agent ?? "", server.values.object())?))
+    }
+    if request.id_at("POST", "/v1/sessions/:id/read")? is .Some(chat) {
+        let through = (connection.shaped("MarkSessionReadRequest")?.number_of("throughSequence") ?? 0.0).to_i64()
+        return .Some(server.http.ok(told_attention(app, app.with_store({ mut store => server.chats.mark_read(mut store.db, chat, through)? })?)?))
+    }
+    if request.id_at("POST", "/v1/sessions/:id/unread")? is .Some(chat) {
+        return .Some(server.http.ok(told_attention(app, app.with_store({ mut store => server.chats.mark_unread(mut store.db, chat)? })?)?))
+    }
+    if request.id_at("DELETE", "/v1/sessions/:id/plan-approval")? is .Some(chat) {
+        let _ = told_attention(app, app.with_store({ mut store => server.chats.clear_plan_approval(mut store.db, chat)? })?)?
+        return .Some(server.http.no_content())
+    }
+    .None
+}
+
+priv fn task_reply(app: server.app.App, request: server.http.Request) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.at("POST", "/v1/sessions/:id/tasks/:taskId/stop")? is .Some(found) {
+        let agent = running_agent(app, found.said("id"))?
+        let is_stopped = ask_agent(app, "stopTask", agent, server.values.object().with_text("taskId", found.said("taskId")))?.as_flag() ?? false
+        if !is_stopped { fail server.http.refused(409, "This harness can't stop a single task") }
+        return .Some(server.http.no_content())
+    }
+    if request.at("GET", "/v1/sessions/:id/tasks/:taskId/output")? is .Some(found) {
+        let agent = running_agent(app, found.said("id"))?
+        let lines = ask_agent(app, "readTaskOutput", agent, server.values.object().with_text("taskId", found.said("taskId")).with_number("lineLimit", TASK_LINES))?
+        if !lines.is_list() { fail server.http.not_found("This task's output isn't available") }
+        return .Some(server.http.ok(server.values.object().with("lines", lines)))
+    }
+    .None
+}
+
+priv fn record_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.id_at("GET", "/v1/sessions/:id")? is .Some(chat) {
+        let detail = app.with_store({ mut store => server.chats.session_detail(mut store.db, chat)? })?
+        return .Some(server.http.ok(with_waits(app, detail, chat)?))
+    }
+    if request.id_at("PATCH", "/v1/sessions/:id")? is .Some(chat) { return .Some(server.http.ok(update_session(app, chat, connection.shaped("UpdateSessionRequest")?)?)) }
+    if request.id_at("DELETE", "/v1/sessions/:id")? is .Some(chat) {
+        server.bots.refuse_owned(app, server.values.object().with_text("sessionId", chat), "delete this chat", .None)?
+        delete_session(app, chat)?
+        return .Some(server.http.no_content())
+    }
+    .None
+}
+
+priv fn action_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.id_at("POST", "/v1/sessions/:id/connect")? is .Some(chat) { return .Some(server.http.ok(agent_of(app, chat)?)) }
+    if request.id_at("POST", "/v1/sessions/:id/open")? is .Some(chat) { return .Some(server.http.ok(opened_session(app, chat, connection.shaped("OpenSessionRequest")?)?)) }
+    if request.id_at("POST", "/v1/sessions/:id/cancel")? is .Some(chat) {
+        return .Some(once(app, chat, "cancel", connection.shaped("CancelRequest")?, { _ => cancel_turn(app, chat)? })?)
+    }
+    if request.id_at("POST", "/v1/sessions/:id/mode")? is .Some(chat) {
+        let payload = connection.shaped("SetModeRequest")?
+        if server.harness.is_plan_mode_id(payload.said("modeId")) && is_bot_chat(app, chat)? { fail server.http.refused(409, PLAN_REFUSAL) }
+        return .Some(once(app, chat, "mode", payload, { wanted => set_mode(app, chat, wanted)? })?)
+    }
+    if request.id_at("POST", "/v1/sessions/:id/config")? is .Some(chat) {
+        let payload = connection.shaped("SetConfigRequest")?
+        refuse_plan_pick(app, chat, payload)?
+        return .Some(once(app, chat, "config", payload, { wanted => pick_config(app, chat, wanted)? })?)
+    }
+    if request.id_at("POST", "/v1/sessions/:id/fork")? is .Some(chat) { return .Some(server.http.created(fork_session(app, chat)?)) }
+    if request.id_at("POST", "/v1/sessions/:id/goal")? is .Some(chat) {
+        server.prompts.refuse_while_updating(app, chat)?
+        let payload = connection.shaped("SetGoalRequest")?
+        if is_bot_chat(app, chat)? { fail server.http.refused(409, GOAL_REFUSAL) }
+        return .Some(once(app, chat, "goal", payload, { wanted => set_goal(app, chat, wanted)? })?)
+    }
+    if request.id_at("DELETE", "/v1/sessions/:id/goal")? is .Some(chat) {
+        let _ = ask_agent(app, "clearGoal", agent_of(app, chat)?.said("sessionId"), server.values.object())?
+        return .Some(server.http.no_content())
+    }
+    if request.at("POST", "/v1/sessions/:id/questions/:questionId/answer")? is .Some(found) {
+        let payload = connection.shaped("SetQuestionAnswerRequest")?
+        return .Some(once(app, found.said("id"), "question-answer", payload, { answer => answer_question(app, found.said("id"), found.said("questionId"), answer)? })?)
+    }
+    .None
+}
+
+priv fn told_attention(app: server.app.App, session: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let _ = app.say("session.attention.updated", session.said("id"), session)?
+    session.clone()
+}
+
+priv fn running_agent(app: server.app.App, chat: str) -> str needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let agent = known_session(app, chat)?.owned("agentSessionId")
+    if !is_loaded(app, agent) { fail server.http.refused(409, "The session's agent isn't running") }
+    agent ?? ""
+}
+
+priv const TASK_LINES: u64 = 50
+
+pub fn refuse_plan_pick(app: server.app.App, chat: str, pick: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if !server.harness.is_plan_mode_id(pick.said("value")) || !is_bot_chat(app, chat)? { return }
+    if picks_mode(app, chat, pick.said("configId"))? { fail server.http.refused(409, PLAN_REFUSAL) }
+}

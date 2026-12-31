@@ -1,0 +1,72 @@
+namespace server.browsing
+
+priv const DEFAULT_LINES: u64 = 2000
+
+fn list_folder(app: server.app.App, request: server.http.Request) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused } {
+    let path = absolute_path(app, request.asked("path") ?? "~")?
+    let entries = checked(try server.files.list_folders(path, request.said("showHidden") == "true"), [
+        missing("No such directory: $path"),
+        denied(path),
+        excuse(["ENOTDIR"], 400, "Not a directory: $path", "not_a_directory"),
+    ])?
+    let shown: Vec<server.values.Value> = []
+    for entry in entries { shown.push(server.values.object().with_text("name", entry.name).with_text("path", entry.path).with_flag("isGitRepo", entry.is_git_repo)) }
+    let parent = server.files.folder_of(path)
+    let above: Option<str> = if parent == path { .None } else { .Some(parent) }
+    server.http.ok(server.values.object().with_text("path", path).with("parent", if above is .Some(folder) { server.values.text(folder) } else { server.values.null() }).with("entries", server.values.list(shown)))
+}
+
+fn read_lines(app: server.app.App, request: server.http.Request) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused } {
+    let path = absolute_path(app, request.said("path"))?
+    let window = checked(try server.files.read_text_window(path, whole_or(request, "offset", 1), whole_or(request, "limit", DEFAULT_LINES)), [
+        missing("No such file: $path"),
+        excuse(["EISDIR"], 400, "$path is a folder", "not_a_file"),
+        denied(path),
+    ])?
+    server.http.ok(
+        server.values.object()
+            .with_text("path", window.path)
+            .with_text("content", window.content)
+            .with_number("startLine", window.start_line)
+            .with_number("endLine", window.end_line)
+            .with_number("totalLines", window.total_lines),
+    )
+}
+
+fn make_folder(app: server.app.App, asked: server.values.Value) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused } {
+    let path = absolute_path(app, asked.said("path"))?
+    let made = checked(try server.files.make_folder(path, asked.has("conflict")), [
+        denied(path),
+        excuse(["EEXIST", "ENOTDIR"], 409, "A file is in the way: $path", "not_a_directory"),
+    ])?
+    server.http.created(server.values.object().with_text("path", made))
+}
+
+fn move_item(app: server.app.App, asked: server.values.Value) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused } {
+    let from = absolute_path(app, asked.said("from"))?
+    let to = absolute_path(app, asked.said("to"))?
+    let _ = checked(try server.files.move_item(from, to), edit_excuses(from))?
+    server.http.ok(server.values.object().with_text("path", to))
+}
+
+fn delete_items(app: server.app.App, asked: server.values.Value) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused } {
+    let paths: Vec<str> = []
+    for path in asked.texts_of("paths") { paths.push(absolute_path(app, path)?) }
+    let home = std.path.normalize(app.settings.home)
+    for path in paths { if path == "/" || path == home { fail server.http.coded(400, "Refusing to delete $path", "protected_path") } }
+    for path in paths { checked(try server.files.delete_item(path), edit_excuses(path))? }
+    server.http.ok(server.values.object().with("deleted", server.values.texts(paths)))
+}
+
+priv fn edit_excuses(path: str) -> Vec<Excuse> {
+    [
+        missing("No such file or folder: $path"),
+        unwritable(path),
+        excuse(["EEXIST", "ENOTEMPTY", "ENOTDIR", "EISDIR", "EINVAL", "EXDEV"], 409, "Can't move $path there", "path_conflict"),
+    ]
+}
+
+priv fn whole_or(request: server.http.Request, name: str, default: u64) -> u64 {
+    let number = server.text.number_in(request.said(name)) ?? 0.0
+    if number >= 1.0 && number.floor() == number { number.to_u64() } else { default }
+}

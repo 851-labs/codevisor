@@ -1,0 +1,61 @@
+namespace server.shared
+
+priv const LIVE_FOR_MS: f64 = 30000.0
+
+fn rows_of(app: server.app.App, harness: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } { stored(try server.signins.accounts_of(app, harness))? }
+
+fn row_of(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } { stored(try app.with_store({ mut store => server.accounts.account(mut store.db, id)? }))? }
+
+fn save_row(app: server.app.App, account: server.values.Value, adopted: Option<server.values.Value>) -> server.values.Value needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let known = row_of(app, account.said("id"))? ?? server.values.object()
+    let request = row_for(account, known, adopted)
+    stored(try app.with_store({ mut store => server.accounts.save_account(mut store.db, request)? }))?
+}
+
+fn refresh_row(app: server.app.App, id: str) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    stored(try app.with_store({ mut store =>
+        for account in accounts_in(server.settings.synced_entries(mut store.db, GROUP)?) {
+            if !account.is_text("id", id) { continue }
+            let known = server.accounts.account(mut store.db, id)? ?? server.values.object()
+            let _ = server.accounts.save_account(mut store.db, row_for(account, known, .None))?
+        }
+    }))?
+}
+
+fn update_row(app: server.app.App, id: str, change: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.vault.Refusal } { stored(try app.with_store({ mut store => server.accounts.update_sign_in(mut store.db, id, change)? }))? }
+
+fn move_chats(app: server.app.App, from: str, to: str) needs { server.app.AppHost } fails { server.vault.Refusal } { let _ = stored(try app.with_store({ mut store => server.accounts.rebind_chats(mut store.db, from, to)? }))? }
+
+fn apply_selection(app: server.app.App, harness: str) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let .Some(id) = selected(app, harness)? else { return }
+    let rows = rows_of(app, harness)?
+    if !rows.any({ row => row.is_text("id", id) && !row.is_on("isActive") }) { return }
+
+    stored(try app.with_store({ mut store => server.accounts.select_account(mut store.db, harness, id)? }))?
+    for row in rows {
+        if !is_left_behind(row, id, harness) { continue }
+        if harness == "codex" && alias_of(app, row.said("id"))? is .Some(_) { continue }
+        move_chats(app, row.said("id"), id)?
+    }
+    let _ = stored(try app.say("harness.auth.updated", harness, server.values.object().with_text("activeAccountId", id)))?
+}
+
+priv fn is_left_behind(row: server.values.Value, id: str, harness: str) -> bool { !row.is_text("id", id) && (harness == "claude-code" || !row.is_text("authState", "authenticated")) }
+
+priv fn row_for(account: server.values.Value, known: server.values.Value, adopted: Option<server.values.Value>) -> server.values.Value needs { std.sys.Clock } {
+    let given = adopted ?? server.values.object()
+    let is_live = (given.number_of("expiresAt") ?? 0.0) > server.text.now_ms() + LIVE_FOR_MS
+    server.values.object()
+        .with_copy("id", account)
+        .with_copy("harnessId", account)
+        .with_text("profileKind", "managed")
+        .with_copy_as("profileKey", account, "id")
+        .with_copy("label", account)
+        .with_some_text("email", account.filled("email"))
+        .with_some_text("organizationId", account.filled("organizationId"))
+        .with_text("authMethod", server.text.either(known.owned("authMethod"), given.owned("authMethod")) ?? "oauth")
+        .with_text("authState", known.owned("authState") ?? (if is_live { "authenticated" } else { "checking" }))
+        .with_flag("canLogin", true)
+        .with_flag("canLogout", known.flag_of("canLogout") ?? account.has("credential"))
+        .with_some_text("detail", known.filled("detail"))
+}

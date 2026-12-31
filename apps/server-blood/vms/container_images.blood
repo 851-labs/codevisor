@@ -1,0 +1,74 @@
+namespace server.vms
+
+struct LinuxImage { name: str, base: str, containerfile: str }
+
+priv const REPOSITORY: str = "codevisor-sandbox"
+priv const IMAGE_BUILD_MS: u64 = 1800000
+priv const BUILDER: str = "buildkit"
+priv const WAITING_FOR_BUILD: str = "Waiting for another sandbox that's building this image"
+const BASICS: str = r"if command -v apt-get >/dev/null 2>&1; then apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates curl git procps >/dev/null && rm -rf /var/lib/apt/lists/*; elif command -v dnf >/dev/null 2>&1; then dnf install -y -q ca-certificates curl git procps-ng shadow-utils util-linux; fi"
+
+fn is_linux_image(image: str) -> bool { local_name(image).starts_with("$REPOSITORY:") }
+
+fn has_linux_image(images: Vec<str>, image: str) -> bool { images.any({ each => local_name(each) == local_name(image) }) }
+
+fn linux_image_for(wanted: ContainerOptions, channel: str) -> Option<LinuxImage> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let source = image_source()
+    let is_alpha = channel == ALPHA && !source.is_development()
+    let .Ok(identity) = try text_at(source.linux_identity(channel)) else { return .None }
+    let environment = if is_alpha { alpha_environment(identity)? } else { source.install_environment() }
+    let containerfile = containerfile_for(wanted.base, source.installer(), environment)
+    .Some(LinuxImage { name: "$REPOSITORY:${short_hash([containerfile.clone(), server.shared.digest(identity)])}", base: wanted.base.clone(), containerfile })
+}
+
+fn ensure_linux_image(app: server.app.App, image: LinuxImage, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let turn = image_turn(app, image.name, WAITING_FOR_BUILD, tell)
+    app.in_turn(image_lane(image.name), turn, { =>
+        let before = container_images(app)?
+        if has_linux_image(before, image.name) { return say(tell, "${image.name} is already built") }
+        build_with_builder(app, image, tell)?
+        remove_leftovers(app, image, before, tell)
+    })?
+}
+
+priv fn build_with_builder(app: server.app.App, image: LinuxImage, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let had_builder = running_containers(app)?.any({ each => each.id == BUILDER })
+    defer if !had_builder { stop_builder(app, tell) }
+    build_image(app, image, tell)?
+}
+
+priv fn stop_builder(app: server.app.App, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } {
+    say(tell, "container builder delete --force")
+    let _ = container(app, ["builder", "delete", "--force"], 0, ignored)
+}
+
+priv fn build_image(app: server.app.App, image: LinuxImage, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let folder = server.files.make_temporary_folder("codevisor-container-build-")?
+    defer server.files.remove_tree_quietly(folder)
+    let file = server.files.join(folder, "Containerfile")
+    server.files.write_text(file, image.containerfile)?
+    say(tell, "container build --platform $CONTAINER_PLATFORM -t ${image.name}")
+    let args: Vec<str> = ["build", "--platform", CONTAINER_PLATFORM.clone(), "--progress", "plain", "--no-cache", "-t", image.name.clone(), "-f", file, folder.clone()]
+    let answered = container(app, args, IMAGE_BUILD_MS, tell)
+    if !is_good(answered) { fail trouble("Building the Codevisor container image failed (exit ${answered.exit_code}):\n${output_tail(answered)}") }
+}
+
+priv fn remove_leftovers(app: server.app.App, image: LinuxImage, before: Vec<str>, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } {
+    let unneeded = [name.clone() for name in before if is_linux_image(name)]
+    if !has_linux_image(before, image.base) { unneeded.push(image.base.clone()) }
+    for name in unneeded {
+        say(tell, "Deleting the image $name")
+        let _ = container(app, ["image", "delete", name.clone()], 0, ignored)
+    }
+}
+
+priv fn containerfile_for(base: str, installer: str, environment: server.values.Value) -> str {
+    let script = "installer=$$(mktemp) && curl -fsSL ${shell_quote(installer_address(installer))} -o \"$$installer\" && sh \"$$installer\" && rm -f \"$$installer\""
+    let install = "CODEVISOR_NO_SETUP=1 CODEVISOR_NO_SERVICE=1 CODEVISOR_INSTALL_SERVER=1 ${assignments(environment)}sh -c ${shell_quote(script)}"
+    "FROM --platform=$CONTAINER_PLATFORM $base\nRUN $BASICS\nRUN $install\n"
+}
+
+priv fn local_name(image: str) -> str {
+    let name: str = image.strip_prefix("docker.io/library/") ?? image
+    name
+}

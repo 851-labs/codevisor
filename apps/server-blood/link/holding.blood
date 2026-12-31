@@ -1,0 +1,31 @@
+namespace server.link
+
+priv const HOLD_LOOK_MS: i64 = 20
+priv const START_PATIENCE_NS: u64 = 30000000000
+
+pub fn Link.hold(link: Link) needs { std.sys.Clock, std.os.Libc } {
+    link.state.with_mutex({ mut state =>
+        state.is_held = true
+        for outgoing in state.outgoing { outgoing.finish() }
+    })
+    let _ = link.wanted.try_send(())
+    while !link.is_shut() && !link.state.with_mutex({ mut state => state.has_stopped }) { look_again() }
+}
+
+pub fn Link.let_go(link: Link) needs { std.sys.Clock } {
+    link.state.with_mutex({ mut state => { state.is_held = false } })
+    let until = std.sys.Clock.now() + START_PATIENCE_NS
+    while !link.is_shut() && !link.is_ready() && std.sys.Clock.now() < until { look_again() }
+}
+
+fn Link.is_held(link: Link) -> bool { link.state.with_mutex({ mut state => state.is_held }) }
+
+fn Link.stay_held(link: Link) needs { std.sys.Clock } {
+    link.state.with_mutex({ mut state => { state.has_stopped = state.is_held } })
+    while link.is_held() && !link.is_shut() { look_again() }
+    link.state.with_mutex({ mut state => { state.has_stopped = false } })
+}
+
+fn runner_held() -> Failure { Failure { operation: "connect", message: "Codevisor is moving your files to another disk. Try again in a moment." } }
+
+priv fn look_again() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(HOLD_LOOK_MS)) }

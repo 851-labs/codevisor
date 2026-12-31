@@ -1,0 +1,72 @@
+namespace server.harness
+
+priv struct Numbering { ids: std.Map<str, u64>, next: u64 }
+
+pub fn stats_from_texts(path: str, old: str, new: str) -> server.values.Value {
+    if old == new { return diff_stat(path, 0, 0) }
+    let numbering = Numbering { ids: std.Map.new<str, u64>(), next: 0 }
+    let before = numbering.number_lines(old)
+    let after = numbering.number_lines(new)
+    let edits = fewest_edits(before, after)
+    let added = (edits + after.len() - before.len()) / 2
+    diff_stat(path, added, edits - added)
+}
+
+priv fn Numbering.number_lines(mut numbering: Numbering, text: str) -> Vec<u64> {
+    let numbered: Vec<u64> = []
+    let start: u64 = 0
+    while start < text.len {
+        let end = match try text[start..].find("\n") {
+            .Ok(at) => start + at + 1,
+            .Err(_) => text.len,
+        }
+        numbered.push(numbering.number_of(text[start..end].clone()))
+        start = end
+    }
+    numbered
+}
+
+priv fn Numbering.number_of(mut numbering: Numbering, line: str) -> u64 {
+    if numbering.ids.get_cloned(line) is .Some(known) { return known }
+    let id = numbering.next
+    numbering.next += 1
+    let _ = numbering.ids.put(line.clone(), id)
+    id
+}
+
+priv fn fewest_edits(before: Vec<u64>, after: Vec<u64>) -> u64 {
+    let start = shared_start(before, after)
+    let end = shared_end(before, after, start)
+    let left = before.len() - start - end
+    let right = after.len() - start - end
+    let most = left + right
+    let reach: Vec<u64> = [0 for _ in 0..2 * most + 3]
+    for edits in 0..most + 1 {
+        for step in 0..edits + 1 {
+            let diagonal = most + 1 + 2 * step - edits
+            let goes_down = step == 0 || step != edits && reach[diagonal - 1] < reach[diagonal + 1]
+            let x = if goes_down { reach[diagonal + 1] } else { reach[diagonal - 1] + 1 }
+            if x + most + 1 < diagonal { continue }
+            let y = x + most + 1 - diagonal
+            while x < left && y < right && before[start + x] == after[start + y] {
+                x += 1
+                y += 1
+            }
+            reach[diagonal] = x
+            if x >= left && y >= right { return edits }
+        }
+    }
+    most
+}
+
+priv fn shared_start(before: Vec<u64>, after: Vec<u64>) -> u64 {
+    let same: u64 = 0
+    while same < before.len() && same < after.len() && before[same] == after[same] { same += 1 }
+    same
+}
+
+priv fn shared_end(before: Vec<u64>, after: Vec<u64>, start: u64) -> u64 {
+    let same: u64 = 0
+    while start + same < before.len() && start + same < after.len() && before[before.len() - 1 - same] == after[after.len() - 1 - same] { same += 1 }
+    same
+}

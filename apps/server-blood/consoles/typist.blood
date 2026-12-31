@@ -1,0 +1,56 @@
+namespace server.consoles
+
+struct Typist { terminal: str, clients: Vec<str>, is_modern: bool }
+
+fn Typist.hear(mut typist: Typist, app: server.app.App, message: server.http.Message, outbox: server.http.Outbox) -> Option<f64> needs { server.app.AppHost } {
+    let .Some(frame) = server.values.parse_json(bytes_in(message).view_of()) else {
+        say_trouble(outbox, "Terminal messages must be valid JSON")
+        return .None
+    }
+    if frame.is_text("type", "ping") { return answer_ping(frame, outbox) }
+    let .Some(known) = server.shapes.trimmed("TerminalClientFrame", frame) else {
+        say_trouble(outbox, "Unknown terminal message")
+        return .None
+    }
+    typist.pass(app, known, outbox)
+    .None
+}
+
+fn Typist.leave(typist: Typist, app: server.app.App) needs { server.app.AppHost } {
+    for client in typist.clients {
+        if !app.viewers.take_last(viewer_key(typist.terminal, client)) { continue }
+        let params = server.values.object().with_text("terminalId", typist.terminal).with_text("clientId", client)
+        let _ = try app.runner.ask(server.link.Request { method: "releaseClient", params })
+    }
+}
+
+priv fn Typist.pass(mut typist: Typist, app: server.app.App, frame: server.values.Value, outbox: server.http.Outbox) needs { server.app.AppHost } {
+    typist.note_client(app, frame.said("clientId"))
+    let params = server.values.object().with_text("terminalId", typist.terminal).with("frame", frame.clone())
+    if (try app.runner.ask(server.link.Request { method: "handleClientFrame", params })) is .Err(failure) { say_trouble(outbox, failure.message) }
+    if typist.is_modern { outbox.send_json(server.values.object().with_text("type", "ack").with_number("seq", 0).with_copy("clientSeq", frame)) }
+}
+
+priv fn Typist.note_client(mut typist: Typist, app: server.app.App, client: str) {
+    if typist.clients.contains(client) { return }
+    typist.clients.push(client.clone())
+    app.viewers.add(viewer_key(typist.terminal, client))
+}
+
+priv fn answer_ping(frame: server.values.Value, outbox: server.http.Outbox) -> Option<f64> {
+    if !server.shapes.matches("TerminalPingFrame", frame) {
+        say_trouble(outbox, "Unknown terminal ping")
+        return .None
+    }
+    outbox.send_json(server.values.object().with_text("type", "pong").with_number("seq", 0).with_copy("t", frame))
+    frame.number_of("srtt")
+}
+
+priv fn bytes_in(message: server.http.Message) -> Vec<u8> {
+    match message {
+        .Text { text } => std.bytes.of_str(text).view_of().to_vec(),
+        .Binary { bytes } => bytes.clone(),
+    }
+}
+
+priv fn viewer_key(terminal: str, client: str) -> str { "$terminal\u{0}$client" }

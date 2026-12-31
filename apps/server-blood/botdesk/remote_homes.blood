@@ -1,0 +1,97 @@
+namespace server.botdesk
+
+priv const PIECE_BYTES: u64 = 4194304
+priv const MOST_ENTRIES: u64 = 256
+
+priv struct Parcel { target: ForkTarget, root: str, token: Option<str>, entries: Vec<server.values.Value>, bytes: u64 }
+
+fn send_home(app: server.app.App, target: ForkTarget, source: server.values.Value) -> Option<str> needs { server.app.AppHost } fails { server.http.Refused } {
+    let parcel = Parcel { target: target.clone(), root: source.said("rootPath"), token: .None, entries: [], bytes: 0 }
+    parcel.pack_folder(app, "", managed_names(source))?
+    parcel.post(app)?
+    parcel.token
+}
+
+fn send_files(app: server.app.App, target: ForkTarget, messages: Vec<server.values.Value>) needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let ids: Vec<str> = []
+    for message in messages { for file in message.items_of("attachments") { if !ids.contains(file.said("fileId")) { ids.push(file.said("fileId")) } } }
+    if ids.len() == 0 { return }
+    let answer = send_import(app, target, import_action("missing_files").with("fileIds", server.values.texts(ids)))?
+    for id in answer.texts_of("fileIds") {
+        let file = app.with_store({ mut store => server.attachments.file_metadata(mut store.db, id)? })? ?? continue
+        send_file(app, target, file)?
+    }
+}
+
+priv fn send_file(app: server.app.App, target: ForkTarget, file: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let place = server.http.allowed(try app.cabinet.materialize(file))?
+    let size = (file.number_of("sizeBytes") ?? 0.0).to_u64()
+    let offset: u64 = 0
+    loop {
+        let bytes = whole_piece(place, offset, size, file.said("name"))?
+        let _ = send_import(app, target, import_action("file").with("file", file.clone()).with_number("offset", offset).with_text("data", std.enc.base64_str(bytes, .Standard)))?
+        offset += bytes.len()
+        if offset >= size { break }
+    }
+}
+
+priv fn Parcel.pack_folder(mut parcel: Parcel, app: server.app.App, folder: str, skipped: std.Set<str>) needs { server.app.AppHost } fails { server.http.Refused } {
+    for entry in server.http.allowed(try server.files.entries_of(server.files.join(parcel.root, folder)))? {
+        let path = if folder == "" { entry.name.clone() } else { "$folder/${entry.name}" }
+        if skipped.contains(std.text.lower(path)) { continue }
+        if entry.kind == .File { parcel.pack_file(app, path)? }
+        if entry.kind != .Dir { continue }
+        parcel.add(app, server.values.object().with_text("kind", "directory").with_text("path", path), 0)?
+        parcel.pack_folder(app, path, skipped)?
+    }
+}
+
+priv fn Parcel.pack_file(mut parcel: Parcel, app: server.app.App, path: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    let place = server.files.join(parcel.root, path)
+    let size = server.http.allowed(try server.files.item_info(place))?.len
+    let mode = mode_of(place)
+    let offset: u64 = 0
+    loop {
+        let bytes = whole_piece(place, offset, size, path)?
+        let is_last = offset + bytes.len() >= size
+        let entry = server.values.object()
+            .with_text("kind", "file")
+            .with_text("path", path)
+            .with_number("offset", offset)
+            .with_text("data", std.enc.base64_str(bytes, .Standard))
+            .with_some_real("mode", if is_last { mode.clone() } else { Option<f64>.None })
+        parcel.add(app, entry, bytes.len())?
+        offset += bytes.len()
+        if is_last { break }
+    }
+}
+
+priv fn whole_piece(place: str, offset: u64, size: u64, name: str) -> Vec<u8> needs { std.sys.Fs } fails { server.http.Refused } {
+    let expected = std.num.min(size.saturating_sub(offset), PIECE_BYTES)
+    let bytes = server.http.allowed(try server.files.bytes_at(place, offset, expected))?
+    if bytes.len() < expected { fail server.http.refused(500, "Could not read $name while forking the bot") }
+    bytes
+}
+
+priv fn mode_of(place: str) -> Option<f64> needs { server.app.AppHost } {
+    match server.files.owner_of(place) {
+        .Owned { by } => .Some(permissions_in(by.mode.to_f64()).to_f64()),
+        _ => .None,
+    }
+}
+
+priv fn Parcel.add(mut parcel: Parcel, app: server.app.App, entry: server.values.Value, size: u64) needs { server.app.AppHost } fails { server.http.Refused } {
+    if parcel.bytes + size > PIECE_BYTES || parcel.entries.len() >= MOST_ENTRIES { parcel.post(app)? }
+    parcel.entries.push(entry.clone())
+    parcel.bytes += size
+}
+
+priv fn Parcel.post(mut parcel: Parcel, app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } {
+    if parcel.entries.len() == 0 { return }
+    let action = import_action("home").with_some_text("token", parcel.token.clone()).with("entries", server.values.list(parcel.entries.clone()))
+    let answer = send_import(app, parcel.target, action)?
+    let .Some(token) = answer.as_text() else { fail server.http.refused(500, "${parcel.target.name} didn't confirm the bot's files") }
+    parcel.token = .Some(token.to_owned())
+    parcel.entries = []
+    parcel.bytes = 0
+}

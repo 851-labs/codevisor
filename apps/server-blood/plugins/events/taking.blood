@@ -1,0 +1,62 @@
+namespace server.plugins.events
+
+pub fn take_occurrences(app: server.app.App, source: server.values.Value, occurrences: Vec<server.values.Value>) -> u64 needs { server.app.AppHost } fails { server.db.Failure, server.http.Refused } {
+    let matched: u64 = 0
+    for occurrence in occurrences {
+        let recorded = app.with_store({ mut store => server.plugins.record_event(mut store.db, record_of_occurrence(source, occurrence))? })?
+        if !recorded.is_duplicate { matched += queue_deliveries(app, source, recorded.event)? }
+    }
+    if matched > 0 { deliver_pending(app) }
+    matched
+}
+
+fn occurrences_in(value: Vec<server.values.Value>) -> Vec<server.values.Value> needs { std.sys.Clock } {
+    let known: Vec<server.values.Value> = []
+    for raw in value { if raw.owned("eventId") is .Some(_) && raw.owned("name") is .Some(_) { known.push(occurrence_of(raw)) } }
+    known
+}
+
+priv fn occurrence_of(raw: server.values.Value) -> server.values.Value needs { std.sys.Clock } {
+    server.values.object()
+        .with_copy("eventId", raw)
+        .with_copy("name", raw)
+        .with_text("timestamp", raw.owned("timestamp") ?? server.text.moment_text(server.text.now_ms()))
+        .with("data", given_data(raw))
+}
+
+priv fn given_data(raw: server.values.Value) -> server.values.Value {
+    let data = raw.part("data") ?? return server.values.object()
+    if data.is_null() { server.values.object() } else { data }
+}
+
+priv fn record_of_occurrence(source: server.values.Value, occurrence: server.values.Value) -> server.values.Value {
+    server.values.object()
+        .with_copy("serverId", source)
+        .with_some_text("accountId", source.owned("accountId"))
+        .with_copy_as("eventName", occurrence, "name")
+        .with_copy_as("sourceEventId", occurrence, "eventId")
+        .with_copy_as("occurredAt", occurrence, "timestamp")
+        .with_copy("data", occurrence)
+}
+
+priv fn queue_deliveries(app: server.app.App, source: server.values.Value, event: server.values.Value) -> u64 needs { server.app.AppHost } fails { server.db.Failure, server.http.Refused } {
+    let key = source_key(source)
+    let matched: u64 = 0
+    for subscription in app.with_store({ mut store => server.plugins.subscriptions_of_server(mut store.db, source.said("serverId"))? })? {
+        if subscription.owned("pausedReason") is .Some(_) || source_key(subscription) != key { continue }
+        let filter = filter_for(app, subscription)? ?? continue
+        if !filter.matches(event.part("data") ?? server.values.missing(), context_of(event, true)) { continue }
+        let _ = app.with_store({ mut store => server.plugins.add_delivery(mut store.db, subscription.said("id"), event.said("id"))? })?
+        matched += 1
+    }
+    matched
+}
+
+priv fn filter_for(app: server.app.App, subscription: server.values.Value) -> Option<server.plugins.filters.Filter> needs { server.app.AppHost } fails { server.http.Refused } {
+    let id = subscription.said("id")
+    if app.watching.known_filter(id) is .Some(known) { return known.clone() }
+    let type = type_named(app, subscription.said("serverId"), subscription.said("eventName"))? ?? server.values.object()
+    let filter: Option<server.plugins.filters.Filter> = try server.plugins.filters.compiled(subscription.owned("filter"), type.part("payloadSchema"))
+    app.watching.keep_filter(id, filter)
+    filter
+}

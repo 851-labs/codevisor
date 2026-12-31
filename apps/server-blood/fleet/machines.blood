@@ -1,0 +1,117 @@
+namespace server.fleet
+
+pub struct Peer { pub id: str, pub name: str, pub presence: server.values.Value }
+
+pub enum Found { Here, There { peer: Peer }, Nowhere }
+
+pub struct CallTrouble { pub message: str, pub code: Option<str>, pub details: Option<server.values.Value>, pub status: Option<u16>, pub is_stopped: bool }
+
+priv const CONNECTED_AGENT: str = "connected-agent:"
+priv const UNAVAILABLE: str = "machine_unavailable"
+
+pub fn peers(app: server.app.App) -> Vec<Peer> {
+    let own = app.cloud.device() ?? ""
+    let peers: Vec<Peer> = []
+    for presence in app.cloud.machines() ?? [] {
+        if presence.is_text("deviceId", own) || presence.is_text("serverId", app.settings.id) { continue }
+        let id = presence.owned("serverId") ?? "cloud:${presence.said("deviceId")}"
+        peers.retain({ known => known.id != id })
+        peers.push(Peer { id, name: presence.said("name"), presence: presence.clone() })
+    }
+    peers
+}
+
+pub fn own_name(app: server.app.App) -> str { app.cloud.machine_name() ?? app.settings.name }
+
+pub fn peer_with(app: server.app.App, id: str) -> Option<Peer> {
+    for peer in peers(app) { if peer.id == id { return .Some(peer.clone()) } }
+    .None
+}
+
+pub fn find(app: server.app.App, machine: str) -> Found {
+    if machine == app.settings.id { return .Here }
+    if peer_with(app, machine) is .Some(peer) { return .There { peer: peer.clone() } }
+    let wanted = std.text.lower(machine)
+    if std.text.lower(own_name(app)) == wanted { return .Here }
+    for peer in peers(app) { if std.text.lower(peer.name) == wanted { return .There { peer: peer.clone() } } }
+    .Nowhere
+}
+
+pub fn is_gone(app: server.app.App, machine: str) -> bool {
+    app.cloud.machines() is .Some(_) && machine != app.settings.id && !machine.starts_with(CONNECTED_AGENT) && peer_with(app, machine) is .None
+}
+
+pub fn machine_of(app: server.app.App, caller: server.relay.Peer) -> Option<str> {
+    let device = caller.device?
+    for peer in peers(app) { if peer.presence.is_text("deviceId", device) && peer.presence.is_text("publicKey", caller.public_key) { return .Some(peer.id.clone()) } }
+    .None
+}
+
+pub fn listed_machines(app: server.app.App) -> Vec<server.values.Value> {
+    let machines = [server.values.object().with_text("id", app.settings.id).with_text("name", own_name(app)).with_text("os", server.routes.platform_name()).with_flag("online", true).with_flag("isCurrent", true)]
+    for peer in peers(app) { machines.push(peer.summary()) }
+    machines
+}
+
+pub fn Peer.summary(peer: Peer) -> server.values.Value {
+    let summary = server.values.object()
+        .with_text("id", peer.id)
+        .with_text("name", peer.name)
+        .with_copy("os", peer.presence)
+        .with_flag("online", peer.presence.is_on("online"))
+        .with_copy_as("lastSeen", peer.presence, "lastSeenAt")
+        .with_flag("isCurrent", false)
+    if peer.presence.object_of("addedBy") is .Some(adder) { summary.put("addedBy", server.values.text(adder.said("name"))) }
+    summary.with_copy("ephemeral", peer.presence)
+}
+
+pub fn call_machine(app: server.app.App, machine: str, path: str, args: server.values.Value, origin: server.values.Value, is_stopped: () -> bool) -> server.values.Value needs { server.app.AppHost } fails { CallTrouble } {
+    let peer = match find(app, machine) {
+        .There { peer } => peer.clone(),
+        .Here => fail trouble("${own_name(app)} is the current machine; call its tools directly"),
+        .Nowhere => fail unavailable(machine, machine, "before-send", "No machine \"$machine\" on this account", .None),
+    }
+    let body = server.values.object().with_text("path", path).with_some("args", if args.is_missing() { .None } else { .Some(args.clone()) }).with("origin", origin.clone())
+    match try server.cloud.ask_machine(app, peer.presence.said("deviceId"), body.to_json(), is_stopped) {
+        .Ok(exchange) => peer.answer_in(exchange)?,
+        .Err(failure) => fail peer.failure_of(failure),
+    }
+}
+
+priv fn Peer.answer_in(peer: Peer, exchange: server.relay.Exchange) -> server.values.Value fails { CallTrouble } {
+    let parsed = server.values.parse_json_text(exchange.body) ?? server.values.missing()
+    if exchange.status >= 200 && exchange.status < 300 && parsed.has("result") { return parsed.part("result") ?? server.values.null() }
+    let error = parsed.record("error")
+    if error.owned("message") is .Some(message) { fail CallTrouble { message: message.clone(), code: error.owned("code"), details: owned_details(error), status: .Some(exchange.status), is_stopped: false } }
+    let detail = if parsed.owned("error") is .Some(text) { ": $text" } else { "" }
+    fail CallTrouble { message: "${peer.name} answered HTTP ${exchange.status}$detail", code: .None, details: .None, status: .Some(exchange.status), is_stopped: false }
+}
+
+priv fn Peer.failure_of(peer: Peer, failure: server.relay.ChannelFailure) -> CallTrouble needs { std.sys.Clock } {
+    let seen = peer.presence.owned("lastSeenAt")
+    if failure.is_stopped { return CallTrouble { message: "The call was stopped", code: .None, details: .None, status: .None, is_stopped: true } }
+    if failure.is_sent { return unavailable(peer.id, peer.name, "in-flight", "Lost connection to ${peer.name} mid-call; the tool may or may not have completed", seen) }
+    if failure.close_reason == .Some("unsupported") { return unavailable(peer.id, peer.name, "before-send", "${peer.name} runs a Codevisor version that can't take calls from other machines; update it", seen) }
+    unavailable(peer.id, peer.name, "before-send", "${peer.name} is offline (last seen ${relative_age(seen ?? "")})", seen)
+}
+
+pub fn relative_age(moment: str) -> str needs { std.sys.Clock } {
+    let since = server.text.moment_of(moment) ?? return "a while ago"
+    let seconds = (std.num.max(0.0, server.text.now_ms() - since.to_f64()) / 1000.0 + 0.5).to_u64()
+    if seconds < 60 { return "just now" }
+    let minutes = seconds / 60
+    if minutes < 60 { return "${minutes}m ago" }
+    let hours = minutes / 60
+    if hours < 48 { "${hours}h ago" } else { "${hours / 24}d ago" }
+}
+
+priv fn owned_details(error: server.values.Value) -> Option<server.values.Value> { if error.object_of("details") is .Some(details) { .Some(details.to_owned()) } else { .None } }
+
+pub fn refusal_of(trouble: CallTrouble) -> server.http.Refused { server.http.Refused { status: trouble.status ?? 500, message: trouble.message.clone(), code: trouble.code.clone(), details: trouble.details.clone() } }
+
+pub fn trouble(message: str) -> CallTrouble { CallTrouble { message: message.clone(), code: .None, details: .None, status: .None, is_stopped: false } }
+
+priv fn unavailable(id: str, name: str, phase: str, message: str, seen: Option<str>) -> CallTrouble {
+    let details = server.values.object().with_text("machineId", id).with_text("name", name).with("lastSeen", if seen is .Some(moment) { server.values.text(moment) } else { server.values.null() }).with_text("phase", phase)
+    CallTrouble { message: message.clone(), code: .Some(UNAVAILABLE.clone()), details: .Some(details), status: .None, is_stopped: false }
+}

@@ -1,0 +1,24 @@
+namespace server.runner
+
+pub enum Method {
+    File { method: FileMethod },
+    Mirror { method: MirrorMethod },
+    Remote { method: RemoteMethod },
+    Repository { method: RepositoryMethod },
+    Review { method: ReviewMethod },
+    Stream { method: StreamMethod },
+    Terminal { method: TerminalMethod },
+    Worktree { method: WorktreeMethod },
+}
+
+pub fn Method.named(name: str) -> Option<Method> {
+    if FileMethod.named(name) is .Some(method) { return .Some(.File(method)) }
+    if MirrorMethod.named(name) is .Some(method) { return .Some(.Mirror(method)) }
+    if RepositoryMethod.named(name) is .Some(method) { return .Some(.Repository(method)) }
+    if RemoteMethod.named(name) is .Some(method) { return .Some(.Remote(method)) }
+    if ReviewMethod.named(name) is .Some(method) { return .Some(.Review(method)) }
+    if StreamMethod.named(name) is .Some(method) { return .Some(.Stream(method)) }
+    if TerminalMethod.named(name) is .Some(method) { return .Some(.Terminal(method)) }
+    if WorktreeMethod.named(name) is .Some(method) { return .Some(.Worktree(method)) }
+    .None
+}

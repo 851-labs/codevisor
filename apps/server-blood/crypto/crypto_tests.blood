@@ -1,0 +1,32 @@
+namespace server.crypto
+
+test "both sides of a channel read what the other sealed" {
+    provide { std.sys.Host, Locks } {
+        let opener = new_key_pair()?
+        let responder = new_key_pair()?
+        let opened = open_channel(opener.secret_key, responder.public_key)?
+        let accepted = accept_channel(responder.secret_key, opener.public_key, opened.ephemeral_key)?
+        let hidden = opened.cipher.seal("channel", .FromOpener, 0, std.bytes.of_str("{\"a\":1}").view_of())
+        assert accepted.open_value("channel", .FromOpener, 0, hidden)?.number_of("a") == .Some(1.0)
+        assert (try accepted.open("channel", .FromResponder, 0, hidden)) is .Err(_)
+        assert (try accepted.open("channel", .FromOpener, 1, hidden)) is .Err(_)
+    }
+}
+
+test "a sealed package opens for each recipient and nobody else" {
+    provide { std.sys.Host, Locks } {
+        let sender = new_key_pair()?
+        let first = new_key_pair()?
+        let second = new_key_pair()?
+        let sealed = seal_for(sender.secret_key, [Recipient { device: "one", public_key: first.public_key }], std.bytes.of_str("secret").view_of())?
+        let read = package_in(sealed.to_json())?
+        assert std.text.from_utf8_lossy(open_package(first.secret_key, "one", sender.public_key, read)?) == "secret"
+        assert (try open_package(second.secret_key, "one", sender.public_key, read)) is .Err(_)
+
+        let added = reshare_for(first.secret_key, "one", sender.public_key, read, [Recipient { device: "two", public_key: second.public_key }])?
+        let recipients = read.items_of("recipients").to_vec()
+        recipients.append_cloned(added)
+        let shared = read.clone().with("recipients", server.values.list(recipients))
+        assert std.text.from_utf8_lossy(open_package(second.secret_key, "two", sender.public_key, shared)?) == "secret"
+    }
+}

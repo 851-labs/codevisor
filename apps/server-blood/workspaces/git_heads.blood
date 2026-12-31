@@ -1,0 +1,77 @@
+namespace server.workspaces
+
+priv const LONGEST_PARENT_CHAIN: u64 = 8
+priv const SET_CHECKOUT_GIT: str = """
+    update checkouts set
+      git_branch = ?1,
+      git_detached_head = ?2,
+      git_pull_request = case when ?3 then git_pull_request else ?4 end,
+      git_known = 1,
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    where id = ?5
+      and (git_known = 0
+        or git_branch is not ?1
+        or git_detached_head is not ?2
+        or (not ?3 and git_pull_request is not ?4))
+    """
+priv const PANE_WORKSPACE: str = """
+    select workspace_panes.workspace_id from workspace_panes
+      join workspaces on workspaces.id = workspace_panes.workspace_id
+      where workspace_panes.resource_kind = 'session' and workspace_panes.resource_id = ?
+      order by workspaces.is_archived, workspace_panes.created_at, workspace_panes.id limit 1
+    """
+priv const LOCAL_PARENT: str = """
+    select created_by_agent_id from sessions
+      where id = ? and created_by_agent_id is not null
+        and (created_by_agent_machine_id is null or created_by_agent_machine_id = ?)
+    """
+priv const HOME_WORKSPACE: str = "select workspace_id from sessions where id = ?"
+priv const SET_TERMINAL_STATUS: str = """
+    update workspace_panes set live_title = ?1, terminal_activity = ?2, updated_at = ?3
+      where resource_kind = 'terminal' and lower(resource_id) = lower(?4)
+        and (live_title is not ?1 or terminal_activity is not ?2)
+    """
+priv const CLEAR_TERMINAL_STATUSES: str = """
+    update workspace_panes set live_title = null, terminal_activity = null, updated_at = ?
+      where live_title is not null or terminal_activity is not null
+    """
+
+pub fn set_checkout_git(mut db: server.db.Database, checkout_id: str, head: server.values.Value, pull_request: Option<server.values.Value>, keeps: bool) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let cursor = latest_event(mut db)?
+    let values: Vec<sql.Val> = [
+        server.db.maybe(head.owned("branch")),
+        server.db.maybe(head.owned("detachedHead")),
+        server.db.flag(keeps),
+        server.db.maybe(server.chats.json_of(pull_request)),
+        sql.text(checkout_id),
+    ]
+    let _ = db.run(SET_CHECKOUT_GIT, values)?
+    navigation_changes_after(mut db, cursor)?
+}
+
+pub fn set_workspace_git(mut db: server.db.Database, workspace_id: str, head: server.values.Value, pull_request: Option<server.values.Value>, keeps: bool) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(checkout_id) = db.text(DEFAULT_CHECKOUT, [sql.text(workspace_id)])? else { return [] }
+    set_checkout_git(mut db, checkout_id, head, pull_request, keeps)?
+}
+
+pub fn workspace_showing(mut db: server.db.Database, session: str) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    let current = session.clone()
+    for _ in 0..LONGEST_PARENT_CHAIN {
+        if db.text(PANE_WORKSPACE, [sql.text(current)])? is .Some(shown) { return .Some(shown) }
+        let .Some(parent) = db.text(LOCAL_PARENT, [sql.text(current), sql.text(db.server_id.clone())])? else { break }
+        current = parent
+    }
+    db.text(HOME_WORKSPACE, [sql.text(session)])?
+}
+
+pub fn set_terminal_status(mut db: server.db.Database, terminal: str, title: Option<str>, activity: Option<str>) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let cursor = latest_event(mut db)?
+    let _ = db.run(SET_TERMINAL_STATUS, [server.db.maybe(title), server.db.maybe(activity), sql.text(server.db.now()), sql.text(terminal)])?
+    navigation_changes_after(mut db, cursor)?
+}
+
+pub fn clear_terminal_statuses(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let cursor = latest_event(mut db)?
+    let _ = db.run(CLEAR_TERMINAL_STATUSES, [sql.text(server.db.now())])?
+    navigation_changes_after(mut db, cursor)?
+}

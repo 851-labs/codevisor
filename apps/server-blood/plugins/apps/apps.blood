@@ -1,0 +1,51 @@
+namespace server.plugins.apps
+
+pub struct Rendered { pub page: str, pub policy: str }
+
+pub fn launch(app: server.app.App, scope: Scope) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let _ = target_of(app, scope)?
+    let issued = issue(app, scope, LAUNCH_LIFETIME_MS)?
+    let path = scope.path(issued.token)
+    let url = if scope is .View { .. } { "$path?token=${issued.token}" } else { "$path/" }
+    server.values.object().with_text("url", url).with_text("expiresAt", issued.expires_at)
+}
+
+pub fn shell(app: server.app.App, scope: Scope, display: Display) -> Rendered needs { server.app.AppHost } fails { server.http.Refused } {
+    let loaded = load(app, scope, display)?
+    let session = issue(app, scope, SESSION_LIFETIME_MS)?
+    audit_policy(app, loaded.found, loaded.sandbox.app_policy())
+    Rendered { page: loaded.shell(scope, session.token), policy: loaded.sandbox.shell_policy() }
+}
+
+pub fn frame(app: server.app.App, scope: Scope, display: Display) -> Rendered needs { server.app.AppHost } fails { server.http.Refused } {
+    let loaded = load(app, scope, display)?
+    Rendered { page: loaded.document(), policy: loaded.sandbox.app_policy() }
+}
+
+pub fn call_tool(app: server.app.App, scope: Scope, call: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let found = target_of(app, scope)?
+    let name = call.said("name")
+    if !tools_of(app, found.plugin)?.any({ tool => tool.is_text("name", name) && server.upstream.is_visible_to(tool, "app") }) { fail server.http.refused(500, "$name isn't available to this app") }
+    let answer = ask(app, found, "tools/call", server.values.object().with_text("name", name).with("arguments", call.record("arguments")))?
+    if answer.has("content") { answer } else { answer.with("content", server.values.list([])) }
+}
+
+pub fn listed_tools(app: server.app.App, scope: Scope) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let tools = [tool.clone() for tool in tools_of(app, target_of(app, scope)?.plugin)? if server.upstream.is_visible_to(tool, "app")]
+    server.values.object().with("tools", server.values.list(tools))
+}
+
+pub fn read_resource(app: server.app.App, scope: Scope, uri: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } { read(app, target_of(app, scope)?, uri)? }
+
+pub fn save_model_context(app: server.app.App, scope: Scope, body: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let view = target_of(app, scope)?.view ?? fail server.http.refused(409, "A pane has no chat to give context to")
+    let update = server.values.object()
+        .with_copy("sessionId", view)
+        .with_copy("viewId", view)
+        .with_copy_as("plugin", view, "serverName")
+        .with_copy_as("tool", view, "toolName")
+        .with("context", server.values.object().with_copy("content", body).with_copy("structuredContent", body))
+    app.with_store({ mut store => server.plugins.save_app_context(mut store.db, update)? })?
+}
+
+pub fn log(app: server.app.App, scope: Scope, params: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } { audit_message(target_of(app, scope)?, params) }

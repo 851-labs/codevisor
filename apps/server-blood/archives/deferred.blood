@@ -1,0 +1,48 @@
+namespace server.archives
+
+pub fn defer_archive(app: server.app.App, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let scheduled = app.with_store({ mut store => server.workspaces.schedule_archive(mut store.db, request)? })?
+    app.later(.RunDeferredArchive, server.values.object().with_copy_as("id", request, "sessionId"))
+    scheduled
+}
+
+pub fn run_due_archives(app: server.app.App) needs { server.app.AppHost } fails { server.db.Failure } {
+    for archive in app.with_store({ mut store => server.workspaces.due_archives(mut store.db)? })? { run_archive_if_due(app, archive.said("sessionId")) }
+}
+
+pub fn run_archive_if_due(app: server.app.App, chat: str) needs { server.app.AppHost } {
+    let key = std.text.lower(chat)
+    if !app.archiving.add(key) { return }
+    let problem = deferred_problem(app, chat)
+    let _ = app.archiving.drop(key)
+    log_trouble("archive chat $chat once its turn ended", problem)
+}
+
+priv fn deferred_problem(app: server.app.App, chat: str) -> Option<str> needs { server.app.AppHost } {
+    try {
+        run_deferred(app, chat)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    }
+}
+
+priv fn run_deferred(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(archive) = app.with_store({ mut store => server.workspaces.due_archive(mut store.db, chat)? })? else { return }
+    if archive.is_text("target", "workspace") { return archive_workspace_now(app, archive)? }
+
+    let session = server.sessions.summary_of(app, chat)?
+    if session.is_on("isArchived") { return forget_deferred(app, archive)? }
+    archive_chat(app, session, true)?
+}
+
+priv fn archive_workspace_now(app: server.app.App, archive: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(workspace) = server.sessions.workspace_of(app, archive.said("workspaceId"))? else { return forget_deferred(app, archive)? }
+    if workspace.is_on("isArchived") { return forget_deferred(app, archive)? }
+    archive_now(app, workspace)?
+}
+
+priv fn forget_deferred(app: server.app.App, archive: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } { let _ = app.with_store({ mut store => server.workspaces.delete_archive(mut store.db, archive.said("sessionId"))? })? }

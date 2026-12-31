@@ -1,0 +1,52 @@
+namespace server.bridge
+
+pub const COMMAND: str = "mcp-bridge"
+pub const URL_VARIABLE: str = "CODEVISOR_MCP_GATEWAY_URL"
+pub const TOKEN_VARIABLE: str = "CODEVISOR_MCP_GATEWAY_TOKEN"
+
+pub bundle BridgeHost = { server.https.Https, std.sys.Stdio, std.sys.Threads }
+
+pub fn run() needs { BridgeHost, std.sys.Env } {
+    let url = std.sys.Env.var(URL_VARIABLE) ?? ""
+    if url == "" { return for_each_message({ message => if offline_answer(message) is .Some(answer) { print(answer) } }) }
+
+    let link = Link.new(url, std.sys.Env.var(TOKEN_VARIABLE) ?? "")
+    let posts = server.processes.Crew.new()
+    let listeners = server.processes.Crew.new()
+    for_each_message { message => link.deliver_later(posts, listeners, message) }
+    server.processes.Crew.release(move posts)
+    link.stop_listening()
+    server.processes.Crew.release(move listeners)
+    Link.release(move link)
+}
+
+priv fn for_each_message(act: (server.values.Value) -> ()) needs { std.sys.Stdio } {
+    let lines = server.harness.LineReader.new()
+    let bytes = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut bytes) ?? 0) > 0 {
+        for line in lines.take(bytes.view_of()) { if server.values.parse_json(line) is .Some(message) { act(message) } }
+        bytes.clear()
+    }
+}
+
+pub fn print(message: server.values.Value) needs { std.sys.Stdio } {
+    let _: Option<()> = try std.sys.Stdio.write_out_no_sigpipe(message.to_json_line().view_of())
+}
+
+priv fn offline_answer(message: server.values.Value) -> Option<server.values.Value> {
+    let id = server.harness.field_of(message, "id")?
+    let method = message.owned("method")?
+    let result = match method {
+        "initialize" => offline_welcome(message.record("params").filled("protocolVersion")),
+        "tools/list" => server.values.object().with("tools", server.values.list([])),
+        _ => server.values.object(),
+    }
+    .Some(server.values.object().with("id", id).with_text("jsonrpc", "2.0").with("result", result))
+}
+
+priv fn offline_welcome(protocol: Option<str>) -> server.values.Value {
+    server.values.object()
+        .with("capabilities", server.values.object().with("tools", server.values.object()))
+        .with_text("protocolVersion", protocol ?? "2025-06-18")
+        .with("serverInfo", server.values.object().with_text("name", "codevisor").with_text("version", "1"))
+}

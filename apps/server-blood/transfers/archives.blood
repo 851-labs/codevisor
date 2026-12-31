@@ -1,0 +1,144 @@
+namespace server.transfers
+
+priv const MOST_UPLOADED: f64 = 95000000.0
+priv const BASE64_GROWTH: f64 = 1.3333333333333333
+priv const RETRY_MS: i64 = 1000
+
+pub struct Unpacked { pub payload: server.values.Value, pub sender: str }
+
+pub fn store_archive(app: server.app.App, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    if !is_archive_request(request) { fail server.http.bad_request("Expected a sandbox archive request") }
+    let identity = server.sandboxes.own_identity(app)?
+    let recipients = [recipient_of(machine) for machine in request.items_of("recipients")]
+    if recipients.is_empty() { fail server.http.refused(500, "there's no machine to seal it for") }
+    let branch = branch_of(app, request)
+    let folder = server.http.allowed(try server.files.make_temporary_folder("codevisor-sandbox-archive-"))?
+    defer server.files.remove_tree_quietly(folder)
+
+    let shelf = shelf_in(server.files.join(folder, "chats"))
+    let chats = saved_into(app, request, shelf)?
+    if chats == 0 && (request.is_on("checkpoint") || request.is_on("requireChats")) { fail server.http.refused(500, "No chats to checkpoint") }
+
+    let sandbox = request.said("sandboxId")
+    let paths = if chats == 0 { no_paths() } else { files_under(shelf.folder, "") }
+    let is_chunked = request.is_on("chunked")
+    let files = if is_chunked { upload_files(app, identity, sandbox, shelf.folder, paths)? } else { inline_files(shelf.folder, paths)? }
+    let payload = archive_payload(app, request, branch, if is_chunked { 2.0 } else { 1.0 }, files)
+    send_archive(app, sandbox, sealed_payload(identity, recipients, payload)?, if is_chunked { .Some(files) } else { .None })?
+    server.values.object().with_number("chats", chats).with_flag("work", branch is .Some(_))
+}
+
+pub fn opened_archive(app: server.app.App, sealed_text: str) -> Unpacked needs { server.app.AppHost } fails { server.http.Refused } {
+    let identity = server.sandboxes.own_identity(app)?
+    let sealed = server.crypto.package_in(sealed_text) catch { broken => fail server.http.refused(500, broken.message) }
+    let raw = server.crypto.open_package(identity.secret_key, identity.device, sealed.said("sender"), sealed) catch { broken => fail server.http.refused(500, broken.message) }
+    let payload = server.values.parse_json(raw) ?? server.values.missing()
+    if !is_payload(payload) { fail server.http.refused(500, "this sandbox archive can't be read") }
+    Unpacked { payload, sender: sealed.said("sender") }
+}
+
+pub fn unpack(app: server.app.App, payload: server.values.Value, root: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    server.http.allowed(try server.files.create_private_folder(root))?
+    for file in payload.items_of("chatFiles").to_vec() {
+        let path = file.said("path")
+        if !server.checkouts.is_safe_relative(path) { fail server.http.refused(500, "the package names a file outside its folder: $path") }
+        let target = server.files.join(root, path)
+        if payload.number_of("format") == .Some(2.0) {
+            download_file(app, payload.said("sandboxId"), file, target)?
+            continue
+        }
+        server.http.allowed(try server.files.create_private_folder(server.files.folder_of(target)))?
+        let bytes: Vec<u8> = std.enc.base64_decode_vec_with(std.bytes.of_str(file.said("data")), .Standard, .Lenient) ?? []
+        server.http.allowed(try server.files.write_at(target, 0, bytes, PRIVATE_FILE))?
+    }
+}
+
+priv fn no_paths() -> Vec<str> { [] }
+
+priv fn recipient_of(machine: server.values.Value) -> server.crypto.Recipient { server.crypto.Recipient { device: machine.said("deviceId"), public_key: machine.said("publicKey") } }
+
+priv fn is_archive_request(request: server.values.Value) -> bool {
+    let recipients = request.items_of("recipients").to_vec()
+    request.has("sandboxId") && request.has("name") && request.has("provider") && request.has("recipients") && recipients.all({ machine => machine.has("deviceId") && machine.has("publicKey") })
+}
+
+priv fn is_payload(payload: server.values.Value) -> bool {
+    let format = payload.number_of("format") ?? 0.0
+    if format != 1.0 && format != 2.0 || !payload.has("sandboxId") || !payload.has("chatFiles") { return false }
+    payload.items_of("chatFiles").to_vec().all({ file => file.has("path") && file.has(if format == 2.0 { "parts" } else { "data" }) })
+}
+
+priv fn branch_of(app: server.app.App, request: server.values.Value) -> Option<str> needs { server.app.AppHost } {
+    if request.is_on("checkpoint") && !request.is_on("chunked") { return .None }
+    let project = request.owned("remoteProjectId") ?? return .None
+    match try server.sandboxes.pushed_branch_here(app, project) {
+        .Ok(found) => found.owned("branch"),
+        .Err(refused) => {
+            server.cloud.log("Sandbox ${request.said("name")} (${request.said("sandboxId")}): couldn't read which branch it was on: ${refused.message}")
+            .None
+        },
+    }
+}
+
+priv fn saved_into(app: server.app.App, request: server.values.Value, shelf: Shelf) -> u64 needs { server.app.AppHost } fails { server.http.Refused } {
+    let workspace = request.owned("workspaceId") ?? return 0
+    let record = server.values.object().with_copy_as("id", request, "sandboxId").with_copy("name", request).with_copy("provider", request).with_text("machineId", app.settings.id)
+    let kept = server.sandboxes.keep_chats(app, record, workspace, shelf)
+    if kept.owned("chatsLost") is .Some(lost) { fail server.http.refused(500, lost) }
+    if !kept.is_on("hasSavedChats") { return 0 }
+    let manifest = shelf.manifest() ?? fail server.http.refused(500, "Missing chat manifest")
+    manifest.items_of("chats").len
+}
+
+priv fn archive_payload(app: server.app.App, request: server.values.Value, branch: Option<str>, format: f64, files: Vec<server.values.Value>) -> server.values.Value needs { server.app.AppHost } {
+    let payload = server.values.object().with_real("format", format).with_copy("sandboxId", request).with_copy("workspaceId", request).with_some_text("workspaceName", workspace_name(app, request)).with("chatFiles", server.values.list(files.clone()))
+    if branch is .Some(name) { payload.with("work", server.values.object().with_text("branch", name)) } else { payload }
+}
+
+priv fn workspace_name(app: server.app.App, request: server.values.Value) -> Option<str> needs { server.app.AppHost } {
+    let id = request.owned("workspaceId") ?? return .None
+    let found: Option<Option<server.values.Value>> = try server.sessions.workspace_of(app, id)
+    let name = (found? ?? server.values.missing()).said("name")
+    if std.text.trim(name) == "" { .None } else { .Some(name) }
+}
+
+priv fn inline_files(root: str, paths: Vec<str>) -> Vec<server.values.Value> needs { std.sys.Fs } fails { server.http.Refused } {
+    let size: f64 = 0.0
+    for path in paths { size = size + server.http.allowed(try server.files.target_info(server.files.join(root, path)))?.len.to_f64() }
+    refuse_too_large(size * BASE64_GROWTH * BASE64_GROWTH)?
+    let files: Vec<server.values.Value> = []
+    for path in paths {
+        let bytes = server.http.allowed(try server.files.bytes_of(server.files.join(root, path)))?
+        files.push(server.values.object().with_text("path", path).with_text("data", std.enc.base64_str(bytes.view_of(), .Standard)))
+    }
+    files
+}
+
+priv fn sealed_payload(identity: server.cloud.Identity, recipients: Vec<server.crypto.Recipient>, payload: server.values.Value) -> str needs { server.crypto.Crypto } fails { server.http.Refused } {
+    let sealed = server.crypto.seal_for(identity.secret_key, recipients, std.bytes.of_str(payload.to_json())) catch { broken => fail server.http.refused(500, broken.message) }
+    let text = sealed.to_json()
+    refuse_too_large(text.len().to_f64())?
+    text
+}
+
+priv fn send_archive(app: server.app.App, sandbox: str, sealed: str, files: Option<Vec<server.values.Value>>) needs { server.app.AppHost } fails { server.http.Refused } {
+    let url = "/api/machine/sandbox-archive/${server.text.uri_component(sandbox)}"
+    let .Some(chunked) = files else { return put_text(app, url, sealed)? }
+    let digests: Vec<str> = []
+    for file in chunked { for part in file.items_of("parts") { if !digests.contains(part.said("digest")) { digests.push(part.said("digest")) } } }
+    put_text(app, "$url/manifest", server.values.object().with_text("sealed", sealed).with("parts", server.values.texts(digests)).to_json())?
+}
+
+priv fn put_text(app: server.app.App, path: str, text: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    let order = server.sandboxes.Upload { method: "PUT", path: path.clone(), bytes: std.bytes.of_str(text), mime: "text/plain" }
+    let .Err(refused) = try server.sandboxes.upload(app, order) else { return }
+    if !is_worth_retrying(refused) { fail refused }
+    std.sys.Clock.sleep(std.time.millis(RETRY_MS))
+    server.sandboxes.upload(app, order)?
+}
+
+priv fn is_worth_retrying(refused: server.http.Refused) -> bool { refused.status >= 502 && refused.status <= 504 && refused.code != .Some(server.sandboxes.CLOUD_TIMED_OUT.clone()) }
+
+priv fn refuse_too_large(bytes: f64) fails { server.http.Refused } { if bytes > MOST_UPLOADED { fail server.http.refused(413, "Its chats take ${megabytes(bytes)} to upload, more than the ${megabytes(MOST_UPLOADED)} Codevisor Cloud accepts") } }
+
+priv fn megabytes(bytes: f64) -> str { "${server.text.number_text((bytes / 1000000.0).ceil())} MB" }

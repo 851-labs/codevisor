@@ -1,0 +1,155 @@
+namespace server.webpages
+
+priv struct Search { key: str, purpose: server.values.Value }
+
+priv struct Found { picture: Option<Picture> = .None, source: Option<str> = .None, has_tried_own: bool = false }
+
+priv const MOST_ICON_BYTES: u64 = 524288
+priv const ICON_PAGE_BYTES: u64 = 2097152
+priv const ICON_PATIENCE_MS: u64 = 5000
+priv const ICON_KEPT_MS: f64 = 604800000.0
+priv const ICON_RETRY_MS: f64 = 21600000.0
+priv const MOST_DECLARED: u64 = 3
+priv const ICON_INDEX: str = "https://icons.duckduckgo.com/ip3/"
+priv const DATA_URL: str = "(?is)^data:([^,]*?)(;base64)?,(.*)$$"
+
+pub fn icon_reply(app: server.app.App, request: server.http.Request) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused } {
+    if request.method != "GET" || !request.path.starts_with("/v1/tool-icons/") { return .None }
+    if !app.settings.has_web_pages { fail server.http.refused(501, "Tool icons unavailable") }
+    let search = search_for(app, request)? ?? return .None
+    let icon = known_icon(app, search) ?? fail server.http.not_found("No icon")
+    .Some(server.http.bytes_reply(200, icon.mime, icon.bytes).with_header("Cache-Control", "private, max-age=86400"))
+}
+
+pub fn refresh_icon(app: server.app.App, about: server.values.Value) -> Option<Picture> needs { server.app.AppHost } {
+    let key = about.said("key")
+    let found = look_for(about.record("purpose"))
+    if about.record("purpose").is_text("kind", "catalog") && found.picture is .None { if read_kept(icons_folder(app), key) is .Some(kept) { found = Found { picture: kept.picture } } }
+    let record = server.values.object().with_some_text("source", if found.picture is .Some(_) { found.source } else { .None }).with_some_flag("triedServerInfo", if found.has_tried_own { .Some(true) } else { .None })
+    keep(icons_folder(app), key, Kept { record, picture: found.picture.clone() })
+    found.picture
+}
+
+priv fn search_for(app: server.app.App, request: server.http.Request) -> Option<Search> needs { server.app.AppHost } fails { server.http.Refused } {
+    let theme = if request.said("theme") == "dark" { "dark" } else { "light" }
+    if request.path == "/v1/tool-icons/site" {
+        let origin = request.asked("origin") ?? fail server.http.bad_request("origin is required")
+        return .Some(site_search(origin, theme) ?? fail server.http.not_found("No icon"))
+    }
+    if request.path == "/v1/tool-icons/app" {
+        let bundle = request.asked("bundleId") ?? fail server.http.bad_request("bundleId is required")
+        return .Some(Search { key: "app:$bundle", purpose: server.values.object().with_text("kind", "app").with_text("bundle", bundle).with_some_text("path", request.asked("path")) })
+    }
+    let .Some(id) = request.id_along("/v1/tool-icons/mcp/:id")? else { return .None }
+    .Some(tool_search(server.plugins.icon_sources(app, id), id, request.asked("host"), theme))
+}
+
+priv fn site_search(address: str, theme: str) -> Option<Search> {
+    let .Ok(url) = try std.url.parse(address) else { return .None }
+    if url.scheme != "https" && url.scheme != "http" { return .None }
+    let origin = url.origin()
+    .Some(Search { key: "site:$theme:$origin", purpose: server.values.object().with_text("kind", "site").with_text("origin", origin).with_text("host", url.host).with_text("theme", theme) })
+}
+
+priv fn tool_search(sources: Option<server.values.Value>, id: str, host: Option<str>, theme: str) -> Search {
+    let known = sources ?? server.values.object()
+    if known.owned("catalogIconUrl") is .Some(url) { return Search { key: "catalog:$url", purpose: server.values.object().with_text("kind", "catalog").with_text("url", url) } }
+    let place = if known.owned("url") is .Some(url) { url } else { if host is .Some(name) { name.clone() } else { "" } }
+    let server_url: Option<str> = if known.owned("url") is .Some(url) { .Some(url) } else { if host is .Some(name) { .Some("https://$name") } else { .None } }
+    let purpose = server.values.object().with_text("kind", "tool").with_text("theme", theme).with_some_text("url", server_url).with_copy("icons", known).with_copy("websiteUrl", known)
+    Search { key: "mcp:$theme:$id:$place", purpose }
+}
+
+priv fn known_icon(app: server.app.App, search: Search) -> Option<Picture> needs { server.app.AppHost } {
+    let about = server.values.object().with_text("key", search.key).with("purpose", search.purpose.clone())
+    let .Some(kept) = read_kept(icons_folder(app), search.key) else { return refresh_icon_once(app, about) }
+    let age = server.text.now_ms() - (kept.record.number_of("fetchedAt") ?? 0.0)
+    let is_outdated = search.purpose.items_of("icons").len > 0 && !kept.record.is_text("source", "serverInfo") && !kept.record.is_on("triedServerInfo")
+    let .Some(picture) = kept.picture else { return if age < ICON_RETRY_MS && !is_outdated { .None } else { refresh_icon_once(app, about) } }
+    if (age >= ICON_KEPT_MS || is_outdated) && app.refreshing.add(search.key) { app.later(.RefreshIcon, about) }
+    .Some(picture)
+}
+
+priv fn refresh_icon_once(app: server.app.App, about: server.values.Value) -> Option<Picture> needs { server.app.AppHost } {
+    let asked_ms = server.text.now_ms()
+    let key = about.said("key")
+    app.in_lane(key, { =>
+        let kept = read_kept(icons_folder(app), key) ?? Kept { record: server.values.object() }
+        if (kept.record.number_of("fetchedAt") ?? 0.0) >= asked_ms { kept.picture } else { refresh_icon(app, about) }
+    })
+}
+
+priv fn look_for(purpose: server.values.Value) -> Found needs { server.app.AppHost } {
+    match purpose.said("kind") {
+        "app" => Found { picture: app_icon(purpose.said("bundle"), purpose.owned("path")) },
+        "catalog" => Found { picture: icon_at(purpose.said("url")) },
+        "tool" => look_for_tool(purpose),
+        _ => Found { picture: site_icon(purpose), source: .Some("favicon") },
+    }
+}
+
+priv fn site_icon(purpose: server.values.Value) -> Option<Picture> needs { server.app.AppHost } {
+    if favicon(purpose.said("origin"), purpose.said("theme")) is .Some(picture) { return .Some(picture) }
+    let host = purpose.said("host")
+    if is_public_host(host) { icon_at("$ICON_INDEX${server.text.uri_component(host)}.ico") } else { .None }
+}
+
+priv fn look_for_tool(purpose: server.values.Value) -> Found needs { server.app.AppHost } {
+    let server_url = purpose.owned("url")
+    let theme = purpose.said("theme")
+    for src in declared_icons(purpose.items_of("icons"), theme) {
+        if !may_use_icon(src, server_url) { continue }
+        if icon_at(src) is .Some(picture) { return Found { picture: .Some(picture), source: .Some("serverInfo") } }
+    }
+    let has_tried_own = purpose.items_of("icons").len > 0
+    for origin in tool_origins(server_url, purpose.owned("websiteUrl")) { if favicon(origin, theme) is .Some(picture) { return Found { picture: .Some(picture), source: .Some("favicon"), has_tried_own } } }
+    Found { has_tried_own }
+}
+
+priv fn tool_origins(server_url: Option<str>, website: Option<str>) -> Vec<str> {
+    let origins: Vec<str> = []
+    let host = host_of(server_url ?? "") ?? ""
+    if brand_site(host) is .Some(site) { origins.push(site) }
+    if (try std.url.parse(website ?? "")) is .Ok(url) { if url.scheme == "https" || url.scheme == "http" { origins.push(url.origin()) } }
+    if host != "" { origins.push("https://${main_domain(host)}") }
+    if (try std.url.parse(server_url ?? "")) is .Ok(url) { origins.push(url.origin()) }
+    let distinct: Vec<str> = []
+    for origin in origins { if !distinct.contains(origin) { distinct.push(origin.clone()) } }
+    distinct
+}
+
+priv fn brand_site(host: str) -> Option<str> {
+    match host {
+        "mcp.sentry.dev" => .Some("https://sentry.io"),
+        "api.githubcopilot.com" => .Some("https://github.com"),
+        "mcp.notion.com" => .Some("https://www.notion.so"),
+        _ => .None,
+    }
+}
+
+priv fn favicon(origin: str, theme: str) -> Option<Picture> needs { server.app.AppHost } {
+    let page = (Wanted { url: "$origin/", accept: "text/html", most_bytes: ICON_PAGE_BYTES, timeout_ms: ICON_PATIENCE_MS, stops_at_body: true }).fetch()
+    let tried: Vec<str> = []
+    let fallback = origin.clone()
+    if page is .Some(known) {
+        let declared = page_icons(std.text.from_utf8_lossy(known.bytes), known.url, theme)
+        tried = declared[..std.num.min(declared.len(), MOST_DECLARED)].to_vec()
+        if (try std.url.parse(known.url)) is .Ok(url) { fallback = url.origin() }
+    }
+    tried.push("$fallback/favicon.ico")
+    for url in tried { if icon_at(url) is .Some(picture) { return .Some(picture) } }
+    .None
+}
+
+priv fn icon_at(url: str) -> Option<Picture> needs { server.app.AppHost } {
+    if url.starts_with("data:") { return icon_from(data_in(url)?) }
+    icon_from((Wanted { url: url.clone(), accept: "image/*", most_bytes: MOST_ICON_BYTES, timeout_ms: ICON_PATIENCE_MS }).fetch()?.bytes)
+}
+
+priv fn data_in(url: str) -> Option<Vec<u8>> {
+    let found = server.text.first_match(url, DATA_URL)?
+    let bytes = if found.group(2) is .Some(_) { server.values.bytes_of_base64(found.said(3)).raw_bytes() } else { std.bytes.of_str(server.text.decoded_component(found.said(3))?).view_of().to_vec() }
+    if bytes.len() > MOST_ICON_BYTES { .None } else { .Some(bytes) }
+}
+
+priv fn icons_folder(app: server.app.App) -> str { "${app.settings.data}/tool-icons" }

@@ -1,0 +1,148 @@
+namespace server.migrations
+
+@derive(Eq) enum DeleteRule { Cascade, SetNull, SetDefault, Unresolvable { said: str } }
+
+struct ForeignKey { table: str, id: i64, parent: str, columns: Vec<str>, rule: DeleteRule }
+
+struct OrphanGroup { key: ForeignKey, rowids: Vec<Option<i64>> }
+
+@derive(sql.Row) struct Violation { table: str, rowid: Option<i64>, fkid: i64 }
+
+@derive(sql.Row) struct KeyColumn { id: i64, parent: str, child_column: str, on_delete: str }
+
+priv const VIOLATIONS: str = "pragma foreign_key_check"
+priv const FOREIGN_KEYS: str = """
+    select id, "table" as parent, "from" as child_column, on_delete
+    from pragma_foreign_key_list(?) order by id, seq
+    """
+priv const COLUMN_DEFAULT: str = "select dflt_value from pragma_table_info(?) where name = ?"
+priv const REPORTED_ROWIDS: u64 = 20
+
+priv fn resolve_orphans(mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
+    let resolved = std.Set.new<str>()
+    loop {
+        let orphans = orphan_groups(mut db)?
+        let handled = resolve_groups(mut db, orphans, mut resolved)?
+        if handled > 0 { continue }
+        if orphans.len() == 0 { return }
+        fail server.db.failed_with("Migration left foreign key violations that no delete rule resolves: ${described(orphans).to_json()}")
+    }
+}
+
+priv fn resolve_groups(mut db: server.db.Database, orphans: Vec<OrphanGroup>, mut resolved: std.Set<str>) -> u64 needs { Host } fails { server.db.Failure } {
+    let resolvable = [group.clone() for group in orphans if group.is_resolvable(resolved)]
+    for group in resolvable {
+        apply_delete_rule(mut db, group)?
+        for rowid in group.rowids { resolved.insert(group.key.row_key(rowid ?? 0)) }
+    }
+    resolvable.len()
+}
+
+priv fn OrphanGroup.is_resolvable(group: OrphanGroup, resolved: std.Set<str>) -> bool {
+    if group.key.rule is .Unresolvable { .. } { return false }
+    for rowid in group.rowids {
+        let .Some(known) = rowid else { return false }
+        if resolved.contains(group.key.row_key(known)) { return false }
+    }
+    true
+}
+
+priv fn ForeignKey.row_key(key: ForeignKey, rowid: i64) -> str { "${key.table}|${key.id}|$rowid" }
+
+priv fn apply_delete_rule(mut db: server.db.Database, group: OrphanGroup) needs { Host } fails { server.db.Failure } {
+    let rowids = "[${std.text.join(["${rowid ?? 0}" for rowid in group.rowids], ",")}]"
+    let table = quoted(group.key.table)
+    let chosen = "where rowid in (select value from json_each(?))"
+    if group.key.rule == .Cascade {
+        let _ = db.run("delete from $table $chosen", [sql.text(rowids)])?
+        return
+    }
+    let assignments: Vec<str> = []
+    for column in group.key.columns { assignments.push("${quoted(column)} = ${replacement_for(mut db, group.key, column)?}") }
+    let _ = db.run("update $table set ${std.text.join(assignments, ", ")} $chosen", [sql.text(rowids)])?
+}
+
+priv fn replacement_for(mut db: server.db.Database, key: ForeignKey, column: str) -> str needs { Host } fails { server.db.Failure } {
+    if key.rule == .SetNull { return "null" }
+    "(${db.text(COLUMN_DEFAULT, [sql.text(key.table), sql.text(column)])? ?? "null"})"
+}
+
+priv fn orphan_groups(mut db: server.db.Database) -> Vec<OrphanGroup> needs { Host } fails { server.db.Failure } {
+    let groups: Vec<OrphanGroup> = []
+    let known: Vec<ForeignKey> = []
+    for violation in db.all<Violation>(VIOLATIONS, [])? {
+        if groups.find_index({ group => group.key.table == violation.table && group.key.id == violation.fkid }) is .Some(at) {
+            groups[at].rowids.push(violation.rowid)
+            continue
+        }
+        let key = foreign_key(mut db, mut known, violation.table, violation.fkid)?
+        groups.push(OrphanGroup { key, rowids: [violation.rowid] })
+    }
+    groups
+}
+
+priv fn foreign_key(mut db: server.db.Database, mut known: Vec<ForeignKey>, table: str, id: i64) -> ForeignKey needs { Host } fails { server.db.Failure } {
+    if known.find_index({ key => key.table == table }) is .None {
+        for key in foreign_keys_of(mut db, table)? { known.push(key.clone()) }
+    }
+    match known.find_index({ key => key.table == table && key.id == id }) {
+        .Some(at) => known[at].clone(),
+        .None => fail server.db.failed_with("Unknown foreign key $id on $table"),
+    }
+}
+
+priv fn foreign_keys_of(mut db: server.db.Database, table: str) -> Vec<ForeignKey> needs { Host } fails { server.db.Failure } {
+    let keys: Vec<ForeignKey> = []
+    for row in db.all<KeyColumn>(FOREIGN_KEYS, [sql.text(table)])? {
+        match keys.find_index({ key => key.id == row.id }) {
+            .Some(at) => keys[at].columns.push(row.child_column.clone()),
+            .None => keys.push(ForeignKey {
+                table: table.clone(),
+                id: row.id,
+                parent: row.parent.clone(),
+                columns: [row.child_column.clone()],
+                rule: rule_of(row.on_delete),
+            }),
+        }
+    }
+    keys
+}
+
+priv fn rule_of(said: str) -> DeleteRule {
+    match said.clone() {
+        "CASCADE" => .Cascade,
+        "SET NULL" => .SetNull,
+        "SET DEFAULT" => .SetDefault,
+        _ => .Unresolvable { said: said.clone() },
+    }
+}
+
+priv fn DeleteRule.said(rule: DeleteRule) -> str {
+    match rule {
+        .Cascade => "CASCADE",
+        .SetNull => "SET NULL",
+        .SetDefault => "SET DEFAULT",
+        .Unresolvable { said } => said.clone(),
+    }
+}
+
+priv fn described(orphans: Vec<OrphanGroup>) -> server.values.Value { server.values.list([group.description() for group in orphans]) }
+
+priv fn OrphanGroup.description(group: OrphanGroup) -> server.values.Value {
+    let rowids = server.values.list([])
+    for at in 0..std.num.min(group.rowids.len(), REPORTED_ROWIDS) {
+        rowids.push(match group.rowids[at] {
+            .Some(rowid) => server.values.real(rowid.to_f64()),
+            .None => server.values.null(),
+        })
+    }
+    server.values.object()
+        .with_text("table", group.key.table)
+        .with("columns", server.values.texts(group.key.columns))
+        .with_text("parent", group.key.parent)
+        .with_text("onDelete", group.key.rule.said())
+        .with_number("rows", group.rowids.len())
+        .with("rowids", rowids)
+}
+
+priv fn quoted(identifier: str) -> str { "\"${std.text.replace(identifier, "\"", "\"\"")}\"" }

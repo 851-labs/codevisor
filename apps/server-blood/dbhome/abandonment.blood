@@ -1,0 +1,26 @@
+namespace server.dbhome
+
+linear struct Lookout { is_over: std.sync.Shared<std.sync.Atomic<bool>>, crew: server.processes.Crew }
+
+priv const LOOK_EVERY_MS: i64 = 100
+
+fn start_lookout() -> Lookout needs { std.sys.Threads, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.os.Libc } {
+    let is_over = std.sync.Shared.new_atomic<bool>(false)
+    let crew = server.processes.Crew.new()
+    let watched = is_over.share()
+    crew.keep(std.sys.Thread.spawn<std.sync.Shared<std.sync.Atomic<bool>>, ()>(move watched, std.sys.Thread.Options {}, |move watched| {
+        while !watched.with({ is_over => is_over.load(.Acquire) }) {
+            server.storage.leave_if_abandoned()
+            std.sys.Clock.sleep(std.time.millis(LOOK_EVERY_MS))
+        }
+        std.sync.Shared.release_atomic(move watched)
+    }), { move watched => std.sync.Shared.release_atomic(move watched) })
+    Lookout { is_over: move is_over, crew: move crew }
+}
+
+fn stop_lookout(move lookout: Lookout) {
+    let Lookout { is_over, crew } = move lookout
+    is_over.with { is_over => is_over.store(true, .Release) }
+    server.processes.Crew.release(move crew)
+    std.sync.Shared.release_atomic(move is_over)
+}

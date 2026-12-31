@@ -1,0 +1,29 @@
+namespace server.sandboxes
+
+fn settings_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.is("GET", "/v1/sandbox-providers") {
+        return .Some(server.http.ok(local_providers(app)))
+    }
+    if request.is("GET", "/v1/sandbox-profiles/availability") { return .Some(server.http.ok(server.values.object().with("profiles", server.values.list(availability(app)?)))) }
+    if account_settings_reply(app, request, mut connection)? is .Some(reply) { return .Some(move reply) }
+    profile_reply(app, request, mut connection)?
+}
+
+priv fn account_settings_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.is("GET", "/v1/sandbox-accounts") { return .Some(server.http.ok(server.values.object().with("accounts", server.values.list(listed_accounts(app)?)))) }
+    if request.is("POST", "/v1/sandbox-accounts") { return .Some(server.http.created(create_account(app, connection.shaped("SaveSandboxAccountRequest")?)?)) }
+    if request.id_at("GET", "/v1/sandbox-accounts/:id/maximums")? is .Some(id) { return .Some(server.http.ok(server.values.object().with("maximums", account_maximums(app, id)?))) }
+    if request.id_at("PUT", "/v1/sandbox-accounts/:id")? is .Some(id) { return .Some(server.http.ok(update_account(app, id, connection.shaped("SaveSandboxAccountRequest")?)?)) }
+    let .Some(id) = request.id_at("DELETE", "/v1/sandbox-accounts/:id")? else { return .None }
+    if request.said("cascade") == "true" { delete_account_and_users(app, id)? } else { delete_account(app, id)? }
+    .Some(server.http.no_content())
+}
+
+priv fn profile_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.is("GET", "/v1/sandbox-profiles") { return .Some(server.http.ok(server.values.object().with("profiles", server.values.list(profiles(app)?)))) }
+    if request.is("POST", "/v1/sandbox-profiles") { return .Some(server.http.created(create_profile(app, connection.shaped("SaveSandboxProfileRequest")?)?)) }
+    if request.id_at("PUT", "/v1/sandbox-profiles/:id")? is .Some(id) { return .Some(server.http.ok(update_profile(app, id, connection.shaped("SaveSandboxProfileRequest")?)?)) }
+    let .Some(id) = request.id_at("DELETE", "/v1/sandbox-profiles/:id")? else { return .None }
+    delete_profile(app, id)?
+    .Some(server.http.no_content())
+}

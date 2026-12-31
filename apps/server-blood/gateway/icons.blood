@@ -1,0 +1,42 @@
+namespace server.gateway
+
+priv const BUILTIN: [str; 4] = ["browser", "computer", "codevisor", "plugin"]
+
+pub fn site_icon(address: str) -> Option<server.values.Value> {
+    let known: Option<std.url.Url> = try std.url.parse(address)
+    let url = known?
+    if !address.starts_with("http://") && !address.starts_with("https://") { return .None }
+    .Some(server.values.object().with_text("kind", "site").with_text("origin", url.origin()))
+}
+
+pub fn app_icon(app: server.values.Value) -> server.values.Value {
+    server.values.object().with_text("kind", "app").with_text("bundleId", app.said("bundleId")).with_copy("name", app).with_copy("path", app)
+}
+
+pub fn tool_words(name: str) -> str {
+    match name {
+        "browser.js" => return "Used the browser",
+        "computer.js" => return "Used the desktop",
+        _ => {},
+    }
+    if name == "js" || name.ends_with(".js") { return "Ran a script" }
+    let spaced = server.text.replaced(server.text.replaced(name, "([a-z0-9])([A-Z])", { found => "${found.said(1)} ${found.said(2)}" }), "[._-]+", { _ => " " })
+    let words = std.text.lower(std.text.trim(spaced))
+    if words == "" { name.clone() } else { server.text.capitalized(words) }
+}
+
+fn call_icon(app: server.app.App, path: str) -> Option<server.values.Value> needs { server.app.AppHost } {
+    let id = place_of("$path.")?.server
+    if id == "describe" || !path.contains(".") { return .None }
+    if BUILTIN.to_vec().contains(id) { return .Some(builtin_icon(id)) }
+    .Some(server.values.object().with_text("kind", "mcp").with_text("serverId", id).with_some_text("host", server_host(app, id)))
+}
+
+fn builtin_icon(id: str) -> server.values.Value { server.values.object().with_text("kind", "builtin").with_text("id", id) }
+
+priv fn server_host(app: server.app.App, id: str) -> Option<str> needs { server.app.AppHost } {
+    let found: Option<Option<server.values.Value>> = try app.with_store({ mut store => server.mcp.server_with(mut store.db, id)? })
+    let .Some(.Some(entry)) = found else { return .None }
+    let url: Option<std.url.Url> = try std.url.parse(entry.owned("url")?)
+    server.projects.host_of((url?).href())
+}

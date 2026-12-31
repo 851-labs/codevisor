@@ -1,0 +1,44 @@
+namespace server.chats
+
+priv const SAVE_RESUME: str = """
+    insert into session_auto_resumes
+      (session_id, harness_id, harness_account_id, state, resets_at, check_at, checks, created_at)
+    values (?, ?, ?, ?, ?, ?, ?, ?)
+    on conflict(session_id) do update set
+      harness_id = excluded.harness_id,
+      harness_account_id = excluded.harness_account_id,
+      state = excluded.state,
+      resets_at = excluded.resets_at,
+      check_at = excluded.check_at,
+      checks = excluded.checks
+    """
+priv const RESUME_OF: str = "select * from session_auto_resumes where session_id = ?"
+priv const WAITING_RESUMES: str = "select * from session_auto_resumes where state = 'waiting' order by check_at, created_at, rowid"
+priv const DELETE_RESUME: str = "delete from session_auto_resumes where session_id = ?"
+priv const SHOWN_RESUME: str = "session_id harness_id harness_account_id state resets_at check_at checks"
+
+pub fn save_auto_resume(mut db: server.db.Database, record: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let session = server.db.canonical_id(record.owned("sessionId") ?? "")
+    server.workspaces.require_session(mut db, session)?
+    let values: Vec<sql.Val> = [
+        sql.text(session),
+        sql.text(record.said("harnessId")),
+        server.db.maybe(record.owned("harnessAccountId")),
+        sql.text(record.said("state")),
+        server.db.maybe(record.owned("resetsAt")),
+        sql.text(record.said("checkAt")),
+        server.db.as_number(record.number_of("checks") ?? 0.0),
+        sql.text(server.db.now()),
+    ]
+    let _ = db.run(SAVE_RESUME, values)?
+    record.clone().with_text("sessionId", session)
+}
+
+pub fn auto_resume(mut db: server.db.Database, session: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.row(RESUME_OF, [sql.text(session)])? else { return .None }
+    .Some(server.db.shown(row, SHOWN_RESUME))
+}
+
+pub fn waiting_auto_resumes(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } { [server.db.shown(row, SHOWN_RESUME) for row in db.rows(WAITING_RESUMES, [])?] }
+
+pub fn delete_auto_resume(mut db: server.db.Database, session: str) -> bool needs { server.db.Host } fails { server.db.Failure } { db.run(DELETE_RESUME, [sql.text(session)])? > 0 }

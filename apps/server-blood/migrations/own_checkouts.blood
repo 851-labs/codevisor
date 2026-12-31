@@ -1,0 +1,246 @@
+namespace server.migrations
+
+@derive(sql.Row) struct SharedCheckout { id: str, server_id: str, project_id: str, worktree_name: str, path: str, created_at: str }
+
+@derive(sql.Row) struct Life { id: str, branch: str, created_at: str }
+
+@derive(sql.Row) struct LiveWorktree { id: str, created_at: str }
+
+@derive(sql.Row) struct WorkspaceUse {
+    id: str,
+    is_archived: i64,
+    archived_at: Option<str>,
+    git_branch: Option<str>,
+    git_detached_head: Option<str>,
+    git_pull_request: Option<str>,
+    git_known: i64,
+}
+
+@derive(sql.Row) struct SessionUse { id: str, is_archived: i64, archived_at: Option<str>, workspace_id: Option<str> }
+
+@derive(sql.Row) struct PaneUse {
+    id: str,
+    workspace_id: str,
+    resource_kind: Option<str>,
+    resource_id: Option<str>,
+    is_archived: i64,
+    archived_at: Option<str>,
+}
+
+struct Group { key: str, life: Option<Life>, retired_at: str, workspaces: Vec<WorkspaceUse>, sessions: Vec<str>, panes: Vec<str> }
+
+struct GroupGit { branch: Option<str> = .None, detached: Option<str> = .None, pull_request: Option<str> = .None, is_known: bool = false }
+
+struct Split { lives: Vec<Life>, live: Option<LiveWorktree>, groups: Vec<Group>, workspace_keys: Map<str, str>, session_keys: Map<str, str> }
+
+priv const CURRENT: str = "current"
+priv const ARCHIVE_LAG_MS: i64 = 3600000
+priv const ARCHIVE_LEAD_MS: i64 = 1000
+priv const TAKE_KNOWN_GIT: str = """
+    update checkouts set
+        git_branch = (select git_branch from workspaces
+      where workspaces.default_checkout_id = checkouts.id and workspaces.git_known = 1
+      order by workspaces.is_archived, coalesce(workspaces.updated_at, workspaces.created_at) desc,
+        workspaces.id
+      limit 1),
+        git_detached_head = (select git_detached_head from workspaces
+      where workspaces.default_checkout_id = checkouts.id and workspaces.git_known = 1
+      order by workspaces.is_archived, coalesce(workspaces.updated_at, workspaces.created_at) desc,
+        workspaces.id
+      limit 1),
+        git_pull_request = (select git_pull_request from workspaces
+      where workspaces.default_checkout_id = checkouts.id and workspaces.git_known = 1
+      order by workspaces.is_archived, coalesce(workspaces.updated_at, workspaces.created_at) desc,
+        workspaces.id
+      limit 1),
+        git_known = 1
+      where git_known = 0
+        and exists (
+          select 1 from workspaces
+          where workspaces.default_checkout_id = checkouts.id and workspaces.git_known = 1
+        )
+    """
+priv const WORKTREE_CHECKOUTS: str = """
+    select id, server_id, project_id, worktree_name, path, created_at
+      from checkouts where worktree_name is not null order by created_at, id
+    """
+priv const LIVES: str = """
+    select id, branch, created_at from archived_worktrees
+      where project_id = ? collate nocase and server_id = ? and original_name = ?
+      order by created_at, id
+    """
+priv const LIVE_WORKTREE: str = """
+    select id, created_at from worktrees
+      where project_id = ? collate nocase and server_id = ? and name = ?
+    """
+priv const CHECKOUT_WORKSPACES: str = """
+    select id, is_archived, archived_at, git_branch, git_detached_head, git_pull_request,
+        git_known
+      from workspaces where default_checkout_id = ? order by created_at, id
+    """
+priv const CHECKOUT_SESSIONS: str = """
+    select id, is_archived, archived_at, workspace_id from sessions
+      where checkout_id = ? order by created_at, id
+    """
+priv const CHECKOUT_PANES: str = """
+    select workspace_panes.id, workspace_panes.workspace_id, workspace_panes.resource_kind,
+        workspace_panes.resource_id, workspaces.is_archived, workspaces.archived_at
+      from workspace_panes join workspaces on workspaces.id = workspace_panes.workspace_id
+      where workspace_panes.checkout_id = ? order by workspace_panes.created_at, workspace_panes.id
+    """
+priv const INSERT_OWN_CHECKOUT: str = """
+    insert into checkouts (
+        id, server_id, project_id, worktree_id, worktree_name, path, git_branch, git_detached_head,
+        git_pull_request, git_known, created_at, retired_at
+      ) values (
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      )
+    """
+priv const MOVE_WORKSPACE: str = "update workspaces set default_checkout_id = ? where id = ?"
+priv const MOVE_SESSION: str = "update sessions set checkout_id = ? where id = ?"
+priv const MOVE_PANE: str = "update workspace_panes set checkout_id = ? where id = ?"
+priv const RETIRE_SHARED: str = "update checkouts set retired_at = ? where id = ? and retired_at is null"
+priv const ADOPT_WORKTREE: str = "update checkouts set worktree_id = ? where id = ?"
+priv const DROP_UNUSED: str = """
+    delete from checkouts
+      where retired_at is not null and worktree_id is null
+        and not exists (select 1 from workspaces where default_checkout_id = checkouts.id)
+        and not exists (select 1 from sessions where checkout_id = checkouts.id)
+        and not exists (select 1 from workspace_panes where checkout_id = checkouts.id)
+    """
+
+priv fn split_checkouts(mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
+    for shared in db.all<SharedCheckout>(WORKTREE_CHECKOUTS, [])? { split_checkout(mut db, shared)? }
+    db.script(DROP_UNUSED)?
+    db.script(TAKE_KNOWN_GIT)?
+}
+
+priv fn split_checkout(mut db: server.db.Database, shared: SharedCheckout) needs { Host } fails { server.db.Failure } {
+    let place = [sql.text(shared.project_id), sql.text(shared.server_id), sql.text(shared.worktree_name)]
+    let split = Split {
+        lives: db.all<Life>(LIVES, place)?,
+        live: db.first<LiveWorktree>(LIVE_WORKTREE, place)?,
+        groups: [],
+        workspace_keys: Map.new<str, str>(),
+        session_keys: Map.new<str, str>(),
+    }
+    for workspace in db.all<WorkspaceUse>(CHECKOUT_WORKSPACES, [sql.text(shared.id)])? { split.add_workspace(workspace) }
+    for session in db.all<SessionUse>(CHECKOUT_SESSIONS, [sql.text(shared.id)])? { split.add_session(session) }
+    for pane in db.all<PaneUse>(CHECKOUT_PANES, [sql.text(shared.id)])? { split.add_pane(pane) }
+    for group in split.groups { move_to_own_checkout(mut db, shared, group)? }
+    let _ = match split.live {
+        .Some(live) => db.run(ADOPT_WORKTREE, [sql.text(live.id), sql.text(shared.id)])?,
+        .None => db.run(RETIRE_SHARED, [sql.text(server.db.now()), sql.text(shared.id)])?,
+    }
+}
+
+priv fn Split.add_workspace(mut split: Split, workspace: WorkspaceUse) {
+    let key = split.key_for(workspace.is_archived, workspace.archived_at, "workspace:${workspace.id}")
+    let _ = split.workspace_keys.insert(workspace.id.clone(), key.clone())
+    if split.group_at(key) is .Some(at) { split.groups[at].workspaces.push(workspace.clone()) }
+}
+
+priv fn Split.add_session(mut split: Split, session: SessionUse) {
+    let owner = session.workspace_id ?? ""
+    let inherited: Option<str> = split.workspace_keys.lookup(owner)
+    let key = match inherited {
+        .Some(known) => known.clone(),
+        .None => split.key_for(session.is_archived, session.archived_at, "workspace:${session.workspace_id ?? session.id}"),
+    }
+    let _ = split.session_keys.insert(session.id.clone(), key.clone())
+    if split.group_at(key) is .Some(at) { split.groups[at].sessions.push(session.id.clone()) }
+}
+
+priv fn Split.add_pane(mut split: Split, pane: PaneUse) {
+    let key = match split.inherited_key(pane) {
+        .Some(known) => known.clone(),
+        .None => split.key_for(pane.is_archived, pane.archived_at, "workspace:${pane.workspace_id}"),
+    }
+    if split.group_at(key) is .Some(at) { split.groups[at].panes.push(pane.id.clone()) }
+}
+
+priv fn Split.inherited_key(split: Split, pane: PaneUse) -> Option<str> {
+    let session = if (pane.resource_kind ?? "") == "session" { pane.resource_id ?? "" } else { "" }
+    server.text.either(split.session_keys.lookup(session), split.workspace_keys.lookup(pane.workspace_id))
+}
+
+priv fn Split.key_for(mut split: Split, is_archived: i64, archived_at: Option<str>, owner: str) -> str {
+    let closed = archived_at ?? ""
+    if is_archived != 1 || closed == "" { return CURRENT.clone() }
+    if life_ended_by(split.lives, closed) is .Some(life) {
+        split.open_group(life.id, .Some(life.clone()), life.created_at)
+        return life.id.clone()
+    }
+    if split.live is .Some(live) {
+        if (server.text.moment_of(live.created_at) ?? i64.MAX) <= (server.text.moment_of(closed) ?? 0) { return CURRENT.clone() }
+    }
+    split.open_group(owner, .None, closed)
+    owner.clone()
+}
+
+priv fn Split.open_group(mut split: Split, key: str, life: Option<Life>, retired_at: str) {
+    if split.group_at(key) is .Some(_) { return }
+    split.groups.push(Group { key: key.clone(), life: life.clone(), retired_at: retired_at.clone(), workspaces: [], sessions: [], panes: [] })
+}
+
+priv fn Split.group_at(split: Split, key: str) -> Option<u64> { split.groups.find_index({ group => group.key == key }) }
+
+priv fn life_ended_by(lives: Vec<Life>, archived_at: str) -> Option<Life> {
+    let closed = server.text.moment_of(archived_at)?
+    for life in lives {
+        let .Some(ended) = server.text.moment_of(life.created_at) else { continue }
+        if ended >= closed - ARCHIVE_LEAD_MS && ended <= closed + ARCHIVE_LAG_MS { return .Some(life.clone()) }
+    }
+    .None
+}
+
+priv fn Group.life_id(group: Group) -> Option<str> { if group.life is .Some(life) { .Some(life.id.clone()) } else { .None } }
+
+priv fn Group.git(group: Group) -> GroupGit {
+    if latest_known(group.workspaces) is .Some(known) {
+        return GroupGit {
+            branch: known.git_branch.clone(),
+            detached: known.git_detached_head.clone(),
+            pull_request: known.git_pull_request.clone(),
+            is_known: true,
+        }
+    }
+    if group.life is .Some(life) { return GroupGit { branch: .Some(life.branch.clone()), is_known: true } }
+    GroupGit {}
+}
+
+priv fn latest_known(workspaces: Vec<WorkspaceUse>) -> Option<WorkspaceUse> {
+    let latest: Option<WorkspaceUse> = .None
+    for workspace in workspaces {
+        if workspace.git_known != 1 { continue }
+        let is_later = match latest {
+            .Some(known) => (workspace.archived_at ?? "") > (known.archived_at ?? ""),
+            .None => true,
+        }
+        if is_later { latest = .Some(workspace.clone()) }
+    }
+    latest
+}
+
+priv fn move_to_own_checkout(mut db: server.db.Database, shared: SharedCheckout, group: Group) needs { Host } fails { server.db.Failure } {
+    let id = server.db.new_id()
+    let git = group.git()
+    let values = [
+        sql.text(id),
+        sql.text(shared.server_id),
+        sql.text(shared.project_id),
+        server.db.maybe(group.life_id()),
+        sql.text(shared.worktree_name),
+        sql.text(shared.path),
+        server.db.maybe(git.branch),
+        server.db.maybe(git.detached),
+        server.db.maybe(git.pull_request),
+        server.db.flag(git.is_known),
+        sql.text(shared.created_at),
+        sql.text(group.retired_at),
+    ]
+    let _ = db.run(INSERT_OWN_CHECKOUT, values)?
+    for workspace in group.workspaces { let _ = db.run(MOVE_WORKSPACE, [sql.text(id), sql.text(workspace.id)])? }
+    for session in group.sessions { let _ = db.run(MOVE_SESSION, [sql.text(id), sql.text(session)])? }
+    for pane in group.panes { let _ = db.run(MOVE_PANE, [sql.text(id), sql.text(pane)])? }
+}

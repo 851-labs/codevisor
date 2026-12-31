@@ -1,0 +1,56 @@
+namespace server.restarts
+
+priv const RESUMED_TOGETHER: u64 = 2
+
+pub fn resume_after_restart(app: server.app.App) needs { server.app.AppHost } {
+    let picked: Option<server.values.Value> = try chats_to_resume(app)
+    let .Some(plan) = picked else { return }
+    if plan.items_of("chats").len == 0 { return }
+    log("Resuming ${plan.items_of("chats").len} session(s) after the restart")
+    for slot in 0..RESUMED_TOGETHER { app.later(.ResumeChats, plan.clone().with_number("slot", slot)) }
+}
+
+pub fn resume_chats(app: server.app.App, plan: server.values.Value) needs { server.app.AppHost } {
+    let chats = plan.texts_of("chats")
+    let required = plan.texts_of("required")
+    let at = (plan.number_of("slot") ?? 0.0).to_u64()
+    while at < chats.len() && !app.is_closing() {
+        resume_chat(app, chats[at], required.contains(chats[at]))
+        at += RESUMED_TOGETHER
+    }
+}
+
+priv fn resume_chat(app: server.app.App, chat: str, is_required: bool) needs { server.app.AppHost } {
+    let problem = try {
+        let is_wanted = is_required || server.prompts.queue_of(app, chat)?.len() > 0
+        if is_wanted && !waits_to_continue(app, chat) { let _ = server.sessions.agent_of(app, chat)? }
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    }
+    if problem is .Some(reason) { log("Could not resume session $chat: $reason") }
+    let .Ok(queue) = try server.prompts.queue_of(app, chat) else { return }
+    if queue.len() > 0 && !waits_to_continue(app, chat) { server.prompts.drain_later(app, chat) }
+}
+
+priv fn chats_to_resume(app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let required = app.with_store({ mut store => server.workspaces.sessions_requiring_resume(mut store.db)? })?
+    let requested = take_snapshot(app)
+    for chat in required { if !requested.contains(chat) { requested.push(chat.clone()) } }
+    let chats: Vec<str> = []
+    for chat in requested {
+        let session = server.sessions.session_of(app, chat)? ?? continue
+        tell_gate(app, chat, server_gate(), "released")
+        if !is_in_archive(app, session)? { chats.push(chat.clone()) }
+    }
+    server.values.object().with("chats", server.values.texts(chats)).with("required", server.values.texts(required))
+}
+
+priv fn is_in_archive(app: server.app.App, session: server.values.Value) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(id) = session.owned("workspaceId") else { return false }
+    let .Some(workspace) = server.sessions.workspace_of(app, id)? else { return false }
+    workspace.is_on("isArchived")
+}

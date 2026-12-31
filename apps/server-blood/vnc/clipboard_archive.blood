@@ -1,0 +1,73 @@
+namespace server.vnc
+
+pub struct Copied { pub kind: str, pub data: Vec<u8> }
+
+pub const TEXT_KIND: str = "public.utf8-plain-text"
+pub const MOST_COPIED_BYTES: u64 = 33554432
+
+priv const LONGEST_KIND: u64 = 256
+priv const NUMBER_BYTES: u64 = 4
+
+priv struct Reader { bytes: Vec<u8>, at: u64 }
+
+priv struct Truncated {}
+
+fn archived(items: Vec<Vec<Copied>>) -> Vec<u8> {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_u32_be(items.len().to_u32())
+    for item in items {
+        bytes.push_u32_be(item.len().to_u32())
+        for copied in item {
+            let kind = std.bytes.of_str(copied.kind)
+            bytes.push_u32_be(kind.len().to_u32())
+            bytes.push_bytes(kind)
+            bytes.push_u32_be(copied.data.len().to_u32())
+            bytes.push_bytes(copied.data)
+        }
+    }
+    bytes.view_of().to_vec()
+}
+
+fn unarchived(bytes: Vec<u8>) -> Option<Vec<Vec<Copied>>> {
+    let reader = Reader { bytes: bytes.clone(), at: 0 }
+    let items = reader.items() ?? return .None
+    if reader.at != bytes.len() { return .None }
+    .Some(items)
+}
+
+priv fn Reader.items(mut reader: Reader) -> Vec<Vec<Copied>> fails { Truncated } {
+    let items: Vec<Vec<Copied>> = []
+    let count = reader.count(reader.bytes.len())?
+    for _ in 0..count {
+        let item: Vec<Copied> = []
+        let kinds = reader.count(reader.bytes.len())?
+        for _ in 0..kinds { item.push(reader.copied()?) }
+        items.push(item)
+    }
+    items
+}
+
+priv fn Reader.copied(mut reader: Reader) -> Copied fails { Truncated } {
+    let length = reader.count(LONGEST_KIND)?
+    let kind = std.text.from_utf8_lossy(reader.take(length)?)
+    let size = reader.number()?
+    Copied { kind, data: reader.take(size)? }
+}
+
+priv fn Reader.count(mut reader: Reader, most: u64) -> u64 fails { Truncated } {
+    let count = reader.number()?
+    if count == 0 || count > most { fail Truncated {} }
+    count
+}
+
+priv fn Reader.number(mut reader: Reader) -> u64 fails { Truncated } {
+    let bytes = reader.take(NUMBER_BYTES)?
+    bytes[0].to_u64() << 24 | bytes[1].to_u64() << 16 | bytes[2].to_u64() << 8 | bytes[3].to_u64()
+}
+
+priv fn Reader.take(mut reader: Reader, count: u64) -> Vec<u8> fails { Truncated } {
+    if count > reader.bytes.len() - reader.at { fail Truncated {} }
+    let taken = reader.bytes[reader.at..reader.at + count].to_vec()
+    reader.at += count
+    taken
+}

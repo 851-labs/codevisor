@@ -1,0 +1,55 @@
+namespace server.signins
+
+priv const GEMINI_FOLDER: str = "CODEVISOR_AGY_GEMINI_DIR"
+priv const SECRET_NAMES: str = "(?i)token|cred|auth|oauth|secret|keyring"
+
+pub fn prepare_muse(profile: str, env: server.environment.Environment, home: str) needs { Disk } fails { server.thrown.Thrown } {
+    let own = std.text.trim(env.get("XDG_CONFIG_HOME") ?? "").clone()
+    if own == "" { own = "${user_home(env, home)}/.config" }
+    server.files.create_private_folder("$profile/config/muse")?
+    link_entries(own, "$profile/config", { name => name != "muse" })
+    link_entries("$own/muse", "$profile/config/muse", { name => name != "auth.json" && !name.starts_with(".") })
+}
+
+pub fn prepare_antigravity(profile: str, env: server.environment.Environment, home: str, key: Option<str>) -> server.environment.Environment needs { Disk } fails { server.thrown.Thrown } {
+    let root = "$profile/gemini"
+    let own = "${user_home(env, home)}/.gemini"
+    server.files.create_private_folder("$root/antigravity-cli")?
+    link_public_entries("$own/config", "$root/config", { name => name != "projects" })?
+    link_public_entries(own, root, { name => name == "AGENTS.md" || name == "GEMINI.md" })?
+    prepare_antigravity_settings("$own/antigravity-cli/settings.json", "$root/antigravity-cli/settings.json", key is .Some(_))?
+
+    let added = server.environment.Environment.of([])
+    added.set(GEMINI_FOLDER, root)
+    if key is .Some(secret) { added.set("GEMINI_API_KEY", secret) }
+    added
+}
+
+priv fn prepare_antigravity_settings(own: str, path: str, has_key: bool) needs { Disk } fails { server.thrown.Thrown } {
+    if has_key {
+        let settings = document_at(own).with_text("modelProvider", "gemini")
+        return server.files.write_privately(path, "${settings.to_pretty_json()}\n")?
+    }
+    if !server.files.exists_itself(own) { return }
+    if (try server.files.item_info(path)) is .Ok(there) { if there.kind == .File { server.files.remove_quietly(path) } }
+    let _: Option<()> = try server.files.link_unless_there(own, path)
+}
+
+priv fn document_at(path: str) -> server.values.Value needs { std.sys.Fs } {
+    let .Ok(text) = try server.files.text_of(path) else { return server.values.object() }
+    let .Some(document) = server.values.parse_json_text(text) else { return server.values.object() }
+    if document.is_object() { document } else { server.values.object() }
+}
+
+priv fn link_public_entries(from: str, to: str, is_wanted: (str) -> bool) needs { Disk } fails { server.thrown.Thrown } {
+    if !server.files.is_folder(from) { return }
+    server.files.create_folders(to)?
+    link_entries(from, to, { name => !name.starts_with(".") && !server.text.matches(name, SECRET_NAMES) && is_wanted(name) })
+}
+
+priv fn link_entries(from: str, to: str, is_wanted: (str) -> bool) needs { Disk } {
+    let .Ok(entries) = try server.files.entries_of(from) else { return }
+    for entry in entries {
+        if is_wanted(entry.name) { let _: Option<()> = try server.files.link_unless_there("$from/${entry.name}", "$to/${entry.name}") }
+    }
+}

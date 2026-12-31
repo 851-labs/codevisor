@@ -1,0 +1,148 @@
+namespace server.browser
+
+priv const TEXT_PATIENCE_NS: u64 = 30000000000
+priv const TEXT_LOOK_MS: u64 = 200
+priv const LONGEST_PAUSE_S: f64 = 30.0
+priv const MS_PER_S: f64 = 1000.0
+
+fn on_ref(act: Act, page: server.tabs.Page) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match act.tool {
+        "click" => .Some(click_ref(act, page)?),
+        "hover" => .Some(hover_ref(act, page)?),
+        "drag" => .Some(drag_refs(act, page)?),
+        "type" => .Some(type_in_ref(act, page)?),
+        "fill_form" => .Some(fill_form(act, page)?),
+        "select_option" => .Some(select_in_ref(act, page)?),
+        "press_key" => .Some(press(act, page)?),
+        "key_down" => .Some(hold_key(act, page, true)?),
+        "key_up" => .Some(hold_key(act, page, false)?),
+        "keyboard_type" => .Some(type_keys(act, page)?),
+        "wait" => .Some(wait_for_words(act, page)?),
+        "dialog" => .Some(answer_dialog(act, page)?),
+        "upload_files" => .Some(upload_files(act, page)?),
+        _ => .None,
+    }
+}
+
+priv fn click_ref(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let element = server.elements.element_of_ref(act.browser, page, act.args.part("target"), true)?
+    defer server.elements.drop_element(act.browser, page, element)
+    let press = server.hands.Press { x: element.x, y: element.y, button: server.hands.button_named(act.args.owned("button")), count: clicks_in(act.args), modifiers: 0 }
+    server.hands.click(act.browser, page, act.cursor(), press)?
+    act.point_at(page, element.x, element.y)
+    act.browser.action_result(page, act.tool, server.values.object().with_text("addressing", "element").with_all(target_shown(act)?))?
+}
+
+priv fn hover_ref(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let element = server.elements.element_of_ref(act.browser, page, act.args.part("target"), false)?
+    defer server.elements.drop_element(act.browser, page, element)
+    hover_over(act, page, element)?
+    act.browser.action_result(page, act.tool, target_shown(act)?)?
+}
+
+priv fn drag_refs(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let start = server.elements.element_of_ref(act.browser, page, act.args.part("startTarget"), true)?
+    defer server.elements.drop_element(act.browser, page, start)
+    let end = server.elements.element_of_ref(act.browser, page, act.args.part("endTarget"), true)?
+    defer server.elements.drop_element(act.browser, page, end)
+    drag_to(act, page, start, end)?
+    act.browser.action_result(page, act.tool, server.values.object().with_text("addressing", "elements"))?
+}
+
+priv fn type_in_ref(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    fill_ref(act, page, act.args.part("target"), act.text("text")?, act.args.is_on("slowly"))?
+    if act.args.is_on("submit") { server.hands.press_key(act.browser, page, "Enter", 0)? }
+    act.browser.action_result(page, act.tool, target_shown(act)?)?
+}
+
+priv fn fill_form(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let given = act.args.part("fields") ?? server.values.missing()
+    if !given.is_list() { fail plain("fields must be an array") }
+    for field in given.items().to_vec() {
+        if !field.is_object() { fail plain("Each field must be an object") }
+        let value = field.part("value") ?? server.values.missing()
+        if value.as_text() is .None && value.as_number() is .None && value.as_flag() is .None { fail plain("Each field value must be a string, number, or boolean") }
+        let target = if field.has("target") { field.part("target") } else { field.part("ref") }
+        fill_ref(act, page, target, value.words(), false)?
+    }
+    act.browser.confirmed_result(page, act.tool, server.values.object().with_number("fieldCount", given.items().len))?
+}
+
+priv fn fill_ref(act: Act, page: server.tabs.Page, target: Option<server.values.Value>, text: str, is_slow: bool) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let element = server.elements.element_of_ref(act.browser, page, target, true)?
+    defer server.elements.drop_element(act.browser, page, element)
+    act.cursor().move_to(act.browser, page, element.x, element.y)
+    let _ = server.hands.fill(act.browser, page, element, text, is_slow, true)?
+}
+
+priv fn select_in_ref(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let values = act.args.part("values") ?? server.values.missing()
+    if !values.is_list() || values.texts().len() != values.items().len { fail plain("values must be an array of strings") }
+    let element = server.elements.element_of_ref(act.browser, page, act.args.part("target"), true)?
+    defer server.elements.drop_element(act.browser, page, element)
+    act.cursor().move_to(act.browser, page, element.x, element.y)
+    let selected = server.hands.select_options(act.browser, page, element, values)?
+    act.browser.confirmed_result(page, act.tool, target_shown(act)?.with("selected", server.values.texts(selected)))?
+}
+
+priv fn press(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let key = act.text("key")?
+    server.hands.press_key(act.browser, page, key, act.pointer(page).modifiers)?
+    act.browser.action_result(page, act.tool, server.values.object().with_text("key", key))?
+}
+
+priv fn hold_key(act: Act, page: server.tabs.Page, is_down: bool) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let pointer = act.pointer(page)
+    let key = server.hands.held_key(act.text("key")?, pointer.modifiers)?
+    let bit = key.modifier_bit()
+    let without = key.modifiers - (key.modifiers & bit)
+    pointer.modifiers = if is_down { pointer.modifiers | bit } else { pointer.modifiers - (pointer.modifiers & bit) }
+    act.set_pointer(page, pointer)
+    key.modifiers = if is_down { key.modifiers | bit } else { without }
+    server.hands.send_key(act.browser, page, key, is_down)?
+    act.browser.action_result(page, act.tool, server.values.object().with_text("key", key.key))?
+}
+
+priv fn type_keys(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let text = act.text("text")?
+    if !act.args.is_text("mode", "keys") {
+        server.hands.insert_text(act.browser, page, text)?
+        return act.browser.action_result(page, act.tool, server.values.object().with_text("mode", "insert"))?
+    }
+    let held = act.pointer(page).modifiers
+    for letter in server.text.letters(text) { server.hands.press_key(act.browser, page, letter, held)? }
+    act.browser.action_result(page, act.tool, server.values.object().with_text("mode", "keys"))?
+}
+
+priv fn wait_for_words(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if act.args.number_of("time") is .Some(seconds) { pause((std.f64.max(0.0, std.f64.min(LONGEST_PAUSE_S, seconds)) * MS_PER_S).to_u64()) }
+    let expected = act.args.owned("text")
+    let gone = act.args.owned("textGone")
+    let deadline = std.sys.Clock.now() + TEXT_PATIENCE_NS
+    while expected is .Some(_) || gone is .Some(_) {
+        let words = act.browser.evaluate(page, "document.body?.innerText ?? ''")?.words()
+        if words.contains(expected ?? "") && !(gone is .Some(_) && words.contains(gone ?? "")) { break }
+        if std.sys.Clock.now() >= deadline { fail plain("Timed out waiting for page text") }
+        pause(TEXT_LOOK_MS)
+    }
+    act.browser.page_result(page, server.values.object().with_text("action", "wait").with_text("path", "cdp").with_flag("conditionMet", true))?
+}
+
+priv fn answer_dialog(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let accepts = act.args.is_on("accept")
+    let open = act.browser.open_dialog(page) ?? server.values.object()
+    let answered_at = act.browser.sequence()
+    let _ = act.browser.send_to(page, "Page.handleJavaScriptDialog", server.values.object().with_flag("accept", accepts).with_some_text("promptText", act.args.owned("promptText")))?
+    if accepts && open.is_text("type", "beforeunload") { act.browser.wait_for_main_navigation(page, answered_at) }
+    act.browser.action_result(page, act.tool, server.values.object())?
+}
+
+priv fn upload_files(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let paths = file_paths(act, "paths must be an array of workspace file paths")?
+    let place = act.browser.ref_place(page, server.elements.normal_ref(act.args.part("target"))?)
+    let node = place.node ?? fail plain("Unknown or stale file input target; re-snapshot")
+    let _ = act.browser.send_to(page, "DOM.setFileInputFiles", server.values.object().with("files", server.values.texts(paths)).with_number("backendNodeId", node))?
+    act.browser.action_result(page, act.tool, server.values.object().with_number("fileCount", paths.len()))?
+}
+
+priv fn target_shown(act: Act) -> server.values.Value fails { server.thrown.Thrown } { server.values.object().with_text("target", server.elements.normal_ref(act.args.part("target"))?) }

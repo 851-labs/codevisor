@@ -1,0 +1,94 @@
+namespace server.terminals
+
+pub struct Start { pub call: u64, pub launch: ShellLaunch, pub purpose: Purpose, pub requests: Vec<u64> }
+
+pub enum Purpose { Create { session: str, launch: Launch }, Restart { terminal: str } }
+
+pub fn Terminals.create(mut terminals: Terminals, request: u64, session: str, shell: ShellRequest, attach_only: bool) needs { TerminalHost } {
+    if terminals.list.any({ terminal => terminal.is_closing && terminal.session == session }) {
+        return terminals.refuse(request, "createTerminal", "Terminal is stopping")
+    }
+    if !shell.size.is_possible() { return terminals.refuse(request, "createTerminal", "Terminal dimensions must be positive") }
+    if (try terminals.sessions.get(session)) is .Ok(known) { return terminals.announce_created(request, known) }
+    if attach_only { return terminals.refuse(request, "createTerminal", "No terminal registered for session: $session") }
+    if terminals.join_start(request, session) { return }
+
+    let launch = terminals.launcher.prepare(shell)
+    terminals.ask_environment(launch, .Create { session: session.clone(), launch: shell.launch.clone() }, [request])
+}
+
+pub fn Terminals.ask_environment(mut terminals: Terminals, launch: ShellLaunch, move purpose: Purpose, move requests: Vec<u64>) {
+    let call = terminals.call(.Environment { env: launch.env.clone() }, .Some(.Environment))
+    terminals.starts.push(Start { call, launch: launch.clone(), purpose, requests })
+}
+
+pub fn Terminals.launch_with(mut terminals: Terminals, call: u64, reply: Reply) needs { TerminalHost } {
+    let .Some(at) = terminals.starts.find_index({ start => start.call == call }) else { return }
+    let .Ok(start) = try terminals.starts.swap_remove(at) else { return }
+    match reply {
+        .Environment { env } => {
+            start.launch.env = env.clone()
+            terminals.start_shell(start)
+        },
+        .Failed { message } => terminals.give_up(start, message),
+        .Done => terminals.give_up(start, "The server sent no environment for the terminal"),
+    }
+}
+
+priv fn Start.creates(start: Start, session: str) -> bool {
+    match start.purpose { .Create { session: starting, .. } => starting == session, .Restart { .. } => false }
+}
+
+priv fn Terminals.join_start(mut terminals: Terminals, request: u64, session: str) -> bool {
+    let .Some(at) = terminals.starts.find_index({ start => start.creates(session) }) else { return false }
+    terminals.starts[at].requests.push(request)
+    true
+}
+
+priv fn Terminals.announce_created(mut terminals: Terminals, request: u64, id: str) {
+    let next_seq = match terminals.position(id) { .Some(at) => terminals.list[at].next_seq, .None => 1 }
+    terminals.effects.push(.Created { request, terminal: id.clone(), next_seq })
+}
+
+priv fn Terminals.start_shell(mut terminals: Terminals, start: Start) needs { TerminalHost } {
+    if start.purpose is .Restart { terminal } { if terminals.position(terminal) is .None { return } }
+    let key = terminals.new_key()
+    let shell = match try Shell.start(key, start.launch, terminals.trees, terminals.events) {
+        .Ok(shell) => move shell,
+        .Err(errno) => { return terminals.give_up(start, errno.message()) },
+    }
+    terminals.shells.push_linear(move shell)
+    match start.purpose {
+        .Create { session, launch } => {
+            let id = terminals.open(session, launch, start.launch, key)
+            for request in start.requests { terminals.announce_created(request, id) }
+        },
+        .Restart { terminal } => terminals.adopt(terminal, start.launch, key),
+    }
+}
+
+priv fn Terminals.open(mut terminals: Terminals, session: str, launch: Launch, started: ShellLaunch, key: u64) -> str needs { TerminalHost } {
+    let id = server.files.unique_name()
+    let terminal = Terminal.new(id, session, started.size, .Shell { key })
+    terminal.launch = .Some(launch.clone())
+    terminal.resumes = Resumes.new(started.token.clone())
+    terminals.list.push_linear(move terminal)
+    terminals.sessions.insert(session.clone(), id.clone())
+    id
+}
+
+priv fn Terminals.adopt(mut terminals: Terminals, id: str, started: ShellLaunch, key: u64) needs { TerminalHost } {
+    let .Some(at) = terminals.position(id) else { return }
+    let queued = terminals.list[at].host.clone()
+    terminals.list[at].host = .Shell { key }
+    terminals.list[at].restoring = .None
+    terminals.list[at].resumes = Resumes.new(started.token.clone())
+    terminals.resize_host(at, terminals.list[at].sizes.current)
+    if queued is .Queued { typed } { if typed != "" { terminals.type_into(at, typed) } }
+}
+
+priv fn Terminals.give_up(mut terminals: Terminals, start: Start, message: str) needs { TerminalHost } {
+    for request in start.requests { terminals.refuse(request, "spawn", message) }
+    let .Restart { terminal } = start.purpose else { return }
+    if terminals.position(terminal) is .Some(at) { terminals.end_shell(at, .None) }
+}

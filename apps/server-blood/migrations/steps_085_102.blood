@@ -1,0 +1,267 @@
+namespace server.migrations
+
+priv fn steps_085_102() -> Vec<Migration> {
+    [
+        Migration { id: 85, name: "workspace main session", script: """
+                  alter table workspaces add column main_session_id text;
+                  update workspaces set main_session_id = (
+              select sessions.id from sessions
+                where sessions.workspace_id = workspaces.id
+                order by sessions.origin <> 'codevisor', sessions.created_at, sessions.id
+                limit 1
+            )
+                    where exists (select 1 from sessions where sessions.workspace_id = workspaces.id);
+
+                  create trigger workspace_main_session_insert after insert on sessions
+                    when new.workspace_id is not null
+                    begin
+                      update workspaces set main_session_id = new.id
+                        where id = new.workspace_id and main_session_id is null;
+                    end;
+
+                  create trigger workspace_main_session_move after update of workspace_id on sessions
+                    when new.workspace_id is not old.workspace_id
+                    begin
+                      update workspaces set main_session_id = new.id
+                        where id = new.workspace_id and main_session_id is null;
+                      update workspaces set main_session_id = (
+              select sessions.id from sessions
+                where sessions.workspace_id = workspaces.id
+                order by sessions.origin <> 'codevisor', sessions.created_at, sessions.id
+                limit 1
+            )
+                        where id = old.workspace_id and main_session_id = old.id;
+                    end;
+
+                  create trigger workspace_main_session_delete after delete on sessions
+                    when old.workspace_id is not null
+                    begin
+                      update workspaces set main_session_id = (
+              select sessions.id from sessions
+                where sessions.workspace_id = workspaces.id
+                order by sessions.origin <> 'codevisor', sessions.created_at, sessions.id
+                limit 1
+            )
+                        where id = old.workspace_id and main_session_id = old.id;
+                    end;
+            """ },
+        Migration { id: 86, name: "workspace named after main session", script: """
+            create index workspaces_main_session_id on workspaces(main_session_id);
+
+            update workspaces set name = main.title, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+              from sessions as main
+              where main.id = workspaces.main_session_id and main.title not in ('', 'New Chat', 'New Session')
+                and workspaces.has_custom_name = 0 and workspaces.bot_id is null and workspaces.remote_bot_id is null and workspaces.name is not main.title;
+
+            create trigger workspace_name_main_session after update of main_session_id on workspaces
+              when new.main_session_id is not null and new.has_custom_name = 0 and new.bot_id is null and new.remote_bot_id is null
+              begin
+                update workspaces set
+                    name = (select title from sessions where id = new.main_session_id),
+                    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                  where id = new.id and exists (
+                    select 1 from sessions
+                      where id = new.main_session_id and sessions.title not in ('', 'New Chat', 'New Session') and title is not new.name
+                  );
+              end;
+
+            create trigger workspace_name_main_session_title after update of title on sessions
+              when new.title is not old.title and new.title not in ('', 'New Chat', 'New Session')
+              begin
+                update workspaces set name = new.title, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                  where main_session_id = new.id and workspaces.has_custom_name = 0 and workspaces.bot_id is null and workspaces.remote_bot_id is null and name is not new.title;
+              end;
+            """ },
+        Migration { id: 87, name: "bot display modes", script: """
+            alter table bots add column mode text not null default 'transcript';
+            update bots set mode = 'conversation' where conversational = 1;
+            """ },
+        Migration { id: 88, name: "archived bots", script: """
+            alter table bots add column archived_at text;
+            """ },
+        Migration { id: 89, name: "steered prompt queue items", script: """
+            alter table prompt_queue_items add column steered integer not null default 0;
+            """ },
+        Migration { id: 90, name: "bot mascots", script: """
+            alter table bots add column mascot_color text not null default 'sunny';
+            alter table bots add column mascot_hat text not null default 'none';
+            alter table bots add column mascot_eyewear text not null default 'none';
+            update bots set mascot_color = case (
+              select count(*) from bots older
+              where older.created_at < bots.created_at
+                or (older.created_at = bots.created_at and older.id < bots.id)
+            ) % 8
+              when 0 then 'sunny'
+              when 1 then 'mint'
+              when 2 then 'lilac'
+              when 3 then 'bubblegum'
+              when 4 then 'sky'
+              when 5 then 'tomato'
+              when 6 then 'electric'
+              else 'dream'
+            end;
+            """ },
+        Migration { id: 91, name: "chat titles leaked from the interrupted-step note", script: """
+            update sessions set title = coalesce((
+              select case
+                when length(prompt) > 200 then rtrim(substr(prompt, 1, 200)) || '…'
+                else prompt
+              end
+              from (
+                select trim(replace(replace(parts.text, char(13), ' '), char(10), ' ')) as prompt
+                from chat_items items
+                join chat_parts parts on parts.item_id = items.id and parts.kind = 'text'
+                where items.session_id = sessions.id
+                  and items.role = 'user'
+                  and coalesce(items.origin, '') <> 'event'
+                  and trim(coalesce(parts.text, '')) <> ''
+                order by items.position desc
+                limit 1
+              )
+            ), 'New Chat')
+            where title_is_user_set = 0
+              and title like '[Your previous step was interrupted%';
+            """ },
+        Migration { id: 92, name: "workspace name and main chat title are one name", script: """
+                drop trigger if exists workspace_name_main_session;
+                drop trigger if exists workspace_name_main_session_title;
+
+                update sessions set title = workspaces.name, title_is_user_set = 1
+                  from workspaces
+                  where workspaces.main_session_id = sessions.id and workspaces.bot_id is null and workspaces.remote_bot_id is null
+                    and workspaces.has_custom_name = 1
+                    and (sessions.title is not workspaces.name or sessions.title_is_user_set = 0);
+
+                update sessions set title = workspaces.name
+                  from workspaces
+                  where workspaces.main_session_id = sessions.id and workspaces.bot_id is null and workspaces.remote_bot_id is null
+                    and workspaces.has_custom_name = 0 and sessions.title not in ('', 'New Chat', 'New Session')
+                    and sessions.title is not workspaces.name;
+
+                update workspaces set
+            name = main.title, has_custom_name = main.title_is_user_set, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+
+                  from sessions as main
+                  where main.id = workspaces.main_session_id and workspaces.bot_id is null and workspaces.remote_bot_id is null
+                    and main.title not in ('', 'New Chat', 'New Session') and (workspaces.name is not main.title or workspaces.has_custom_name is not main.title_is_user_set);
+
+                create trigger workspace_name_follows_main_chat
+                  after update of title, title_is_user_set on sessions
+                  when (new.title is not old.title or new.title_is_user_set is not old.title_is_user_set)
+                    and new.title not in ('', 'New Chat', 'New Session')
+                  begin
+                    update workspaces set
+                        name = new.title, has_custom_name = new.title_is_user_set, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                      where main_session_id = new.id and workspaces.bot_id is null and workspaces.remote_bot_id is null
+                        and (name is not new.title or has_custom_name is not new.title_is_user_set);
+                  end;
+
+                create trigger main_chat_follows_workspace_rename
+                  after update of name, has_custom_name on workspaces
+                  when new.has_custom_name = 1 and new.main_session_id is not null and new.bot_id is null and new.remote_bot_id is null
+                  begin
+                    update sessions set title = new.name, title_is_user_set = 1
+                      where id = new.main_session_id and (title is not new.name or title_is_user_set = 0);
+                  end;
+
+                create trigger workspace_name_stays_with_main_chat
+                  after update of name, has_custom_name on workspaces
+                  when new.has_custom_name = 0 and new.main_session_id is not null and new.bot_id is null and new.remote_bot_id is null
+                  begin
+                    update workspaces set
+            name = main.title, has_custom_name = main.title_is_user_set, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+
+                      from sessions as main
+                      where workspaces.id = new.id and main.id = new.main_session_id
+                        and main.title not in ('', 'New Chat', 'New Session') and (workspaces.name is not main.title or workspaces.has_custom_name is not main.title_is_user_set);
+                  end;
+
+                create trigger workspace_name_main_chat_changed
+                  after update of main_session_id on workspaces
+                  when new.main_session_id is not null and new.bot_id is null and new.remote_bot_id is null
+                  begin
+                    update sessions set title = new.name, title_is_user_set = 1
+                      where id = new.main_session_id and title_is_user_set = 0 and new.has_custom_name = 1;
+                    update workspaces set
+            name = main.title, has_custom_name = main.title_is_user_set, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+
+                      from sessions as main
+                      where workspaces.id = new.id and main.id = new.main_session_id
+                        and main.title not in ('', 'New Chat', 'New Session') and (workspaces.name is not main.title or workspaces.has_custom_name is not main.title_is_user_set);
+                  end;
+            """ },
+        Migration { id: 93, name: "who created each chat, an agent or the user", script: """
+            alter table sessions add column created_by text;
+            """ },
+        Migration { id: 94, name: "bot mascot hat and eyewear colors", script: """
+            alter table bots add column mascot_hat_color text not null default 'auto';
+            alter table bots add column mascot_eyewear_color text not null default 'auto';
+            """ },
+        Migration { id: 95, name: "agent tool calls in flight per session", script: """
+            alter table session_attention add column agent_calls text not null default '[]';
+            drop trigger if exists navigation_session_attention_update;
+            """ },
+        Migration { id: 96, name: "every bot is a conversation", script: """
+            alter table bots drop column conversational;
+            alter table bots drop column mode;
+            """ },
+        Migration { id: 97, name: "agent references name who created or forked a chat, and on which machine", then: .Some(.SplitAgentReferences), script: """
+            alter table sessions add column created_by_agent_id text;
+            alter table sessions add column created_by_agent_machine_id text;
+            alter table sessions add column forked_from_agent_id text;
+            alter table sessions add column forked_from_agent_machine_id text;
+            """ },
+        Migration { id: 98, name: "messages name the agent that sent them, and its machine", script: """
+            alter table prompt_queue_items add column sent_by_agent_id text;
+            alter table prompt_queue_items add column sent_by_agent_machine_id text;
+            alter table chat_items add column sent_by_agent_id text;
+            alter table chat_items add column sent_by_agent_machine_id text;
+            """ },
+        Migration { id: 99, name: "checkouts: where sessions and panes run, apart from the workspace that shows them", then: .Some(.FillCheckouts), script: """
+            create table checkouts (
+              id text primary key,
+              server_id text not null,
+              project_id text not null references projects(id) on delete cascade,
+              worktree_id text,
+              worktree_name text,
+              path text not null,
+              git_branch text,
+              git_detached_head text,
+              git_pull_request text,
+              git_known integer not null default 0,
+              created_at text not null,
+              updated_at text,
+              unique (server_id, path)
+            );
+            alter table workspaces add column default_checkout_id text references checkouts(id) on delete set null;
+            alter table sessions add column checkout_id text references checkouts(id) on delete set null;
+            alter table workspace_panes add column checkout_id text references checkouts(id) on delete set null;
+            alter table workspace_panes add column resource_server_id text;
+            create index sessions_checkout_idx on sessions(checkout_id);
+            create index workspace_panes_checkout_idx on workspace_panes(checkout_id);
+            """ },
+        Migration { id: 100, name: "chats own their archived state, apart from the workspace that shows them", script: """
+            drop trigger if exists navigation_sessions_update;
+            alter table sessions add column is_archived integer not null default 0;
+            alter table sessions add column archived_at text;
+            update sessions set is_archived = 1, archived_at = (
+                select archived_at from workspaces where workspaces.id = sessions.workspace_id
+              )
+              where exists (
+                select 1 from workspaces
+                  where workspaces.id = sessions.workspace_id and workspaces.is_archived = 1
+              );
+            create index sessions_archived_idx on sessions(is_archived);
+            """ },
+        Migration { id: 101, name: "a chat an agent started can stand alone instead of belonging to its starter", script: """
+            drop trigger if exists navigation_sessions_update;
+            alter table sessions add column is_detached integer not null default 0;
+            """ },
+        Migration { id: 102, name: "how each chat's last turn failed", script: """
+            alter table session_attention add column last_turn_failure text
+              check(last_turn_failure in ('error', 'usageLimit'));
+            drop trigger if exists navigation_session_attention_update;
+            drop trigger if exists navigation_sessions_update;
+            """ },
+    ]
+}

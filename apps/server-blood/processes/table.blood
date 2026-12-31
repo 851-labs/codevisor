@@ -1,0 +1,75 @@
+namespace server.processes
+
+pub shareable extern service ProcessTable {
+    fn list(mut out: [Row]) -> u64 = "codevisor_process_table"
+    fn folder(pid: i32, mut out: [u8]) -> u64 = "codevisor_process_folder"
+    fn started(started_us: i64, mut out: [u8]) -> u64 = "codevisor_process_started"
+    fn own() -> i32 = "codevisor_process_own"
+    fn enter(path: std.ffi.CStr) -> i32 = "codevisor_process_enter"
+    fn leave() -> i32 = "codevisor_process_leave"
+    fn is_leaving() -> i32 = "codevisor_process_is_leaving"
+}
+
+@repr(C) @derive(Copy) pub struct Row { pid: i32, parent: i32, group: i32, is_zombie: i32, started_us: i64 }
+
+@derive(Copy, Eq, Show) pub struct Process { pub pid: i32, pub parent: i32, pub group: i32, pub started_us: i64, pub is_zombie: bool }
+
+priv const LIKELY_PROCESSES: u64 = 2048
+priv const LONGEST_FOLDER: u64 = 4096
+priv const LONGEST_DATE: u64 = 64
+
+pub fn list_processes() -> Vec<Process> needs { ProcessTable } {
+    let room = LIKELY_PROCESSES
+    loop {
+        let rows: Vec<Row> = Vec.filled(room, Row { pid: 0, parent: 0, group: 0, is_zombie: 0, started_us: 0 })
+        let count = ProcessTable.list(mut rows)
+        if count <= room { return [row.process() for row in rows[..count]] }
+        room = count * 2
+    }
+}
+
+pub fn Process.is_same(process: Process, other: Process) -> bool {
+    process.pid == other.pid && process.started_us == other.started_us
+}
+
+pub fn Process.started(process: Process) -> str needs { ProcessTable } {
+    let out: Vec<u8> = Vec.filled(LONGEST_DATE, 0)
+    let length = ProcessTable.started(process.started_us, mut out)
+    std.text.from_utf8_lossy(out[..length])
+}
+
+pub fn folder_of(pid: i32) -> Option<str> needs { ProcessTable } {
+    let out: Vec<u8> = Vec.filled(LONGEST_FOLDER, 0)
+    let length = ProcessTable.folder(pid, mut out)
+    if length == 0 { .None } else { .Some(std.text.from_utf8_lossy(out[..length])) }
+}
+
+pub fn own_folder() -> Option<str> needs { ProcessTable } { folder_of(ProcessTable.own()) }
+
+pub fn enter_folder(path: str) -> bool needs { ProcessTable } {
+    provide { std.mem.Arena } {
+        match try std.ffi.CStr.from_str(path) {
+            .Ok(name) => ProcessTable.enter(name) == 0,
+            .Err(_) => false,
+        }
+    }
+}
+
+pub fn descendants_of(table: Vec<Process>, roots: Vec<i32>) -> std.Set<i32> {
+    let found = std.Set.new<i32>()
+    for root in roots { found.insert(root) }
+    let has_grown = true
+    while has_grown {
+        has_grown = false
+        for process in table {
+            if !found.contains(process.parent) || found.contains(process.pid) { continue }
+            found.insert(process.pid)
+            has_grown = true
+        }
+    }
+    found
+}
+
+priv fn Row.process(row: Row) -> Process {
+    Process { pid: row.pid, parent: row.parent, group: row.group, started_us: row.started_us, is_zombie: row.is_zombie != 0 }
+}

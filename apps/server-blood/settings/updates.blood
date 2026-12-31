@@ -1,0 +1,72 @@
+namespace server.settings
+
+priv const HARNESS_UPDATES: str = "select * from harness_update_state"
+priv const SAVE_HARNESS_UPDATE: str = """
+    insert into harness_update_state (
+        harness_id, installed_version, latest_version, update_available,
+        source, install_origin, channel, checked_at
+      ) values (?, ?, ?, ?, ?, ?, ?, ?)
+      on conflict(harness_id) do update set
+        installed_version = excluded.installed_version,
+        latest_version = excluded.latest_version,
+        update_available = excluded.update_available,
+        source = excluded.source,
+        install_origin = excluded.install_origin,
+        channel = excluded.channel,
+        checked_at = excluded.checked_at
+    """
+priv const APP_UPDATE: str = "select * from update_state where id = 1"
+priv const SAVE_APP_UPDATE: str = """
+    insert into update_state (
+        id, current_version, latest_version, update_available, channel, checked_at, migration_state
+      ) values (1, ?, ?, ?, ?, ?, ?)
+      on conflict(id) do update set
+        current_version = excluded.current_version,
+        latest_version = excluded.latest_version,
+        update_available = excluded.update_available,
+        channel = excluded.channel,
+        checked_at = excluded.checked_at,
+        migration_state = excluded.migration_state
+    """
+
+pub fn harness_updates(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    [
+        server.db.shown(row, "harness_id").with(
+            "info",
+            server.db.shown(row, "update_available? installed_version latest_version source install_origin channel checked_at"),
+        )
+        for row in db.rows(HARNESS_UPDATES, [])?
+    ]
+}
+
+pub fn save_harness_update(mut db: server.db.Database, record: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let info = record.record("info")
+    let values = [
+        sql.text(record.said("harnessId")),
+        server.db.maybe(info.owned("installedVersion")),
+        server.db.maybe(info.owned("latestVersion")),
+        server.db.flag(info.is_on("updateAvailable")),
+        server.db.maybe(info.owned("source")),
+        server.db.maybe(info.owned("installOrigin")),
+        server.db.maybe(info.owned("channel")),
+        server.db.maybe(info.owned("checkedAt")),
+    ]
+    let _ = db.run(SAVE_HARNESS_UPDATE, values)?
+}
+
+pub fn app_update(mut db: server.db.Database) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.row(APP_UPDATE, [])? else { fail server.db.failed_with("Expected a database row") }
+    server.db.shown(row, "current_version latest_version update_available? channel checked_at migration_state")
+}
+
+pub fn save_app_update(mut db: server.db.Database, update: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let values = [
+        sql.text(update.said("currentVersion")),
+        sql.text(update.said("latestVersion")),
+        server.db.flag(update.is_on("updateAvailable")),
+        sql.text(update.said("channel")),
+        server.db.maybe(update.owned("checkedAt")),
+        sql.text(update.said("migrationState")),
+    ]
+    let _ = db.run(SAVE_APP_UPDATE, values)?
+}

@@ -1,0 +1,134 @@
+namespace server.delivery
+
+pub struct FileReference { pub start: u64, pub end: u64, pub target: str, pub is_embedded: bool }
+
+pub struct InlineCode { pub start: u64, pub end: u64, pub content: str }
+
+pub struct Code { pub mask: Vec<bool>, pub inline: Vec<InlineCode> }
+
+priv struct Fence { mark: u8, length: u64 }
+
+priv const LINKS: str = r##"!?\[[^\]\n]*\]\(\s*(?:<([^>\n]+)>|([^\s)]+))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)"##
+priv const QUOTES: str = "^(?: {0,3}> ?)+"
+priv const FENCE: str = "^ {0,3}(`{3,}|~{3,})(.*)"
+priv const INDENTED: str = "^(?: {4}|\t)"
+priv const BACKTICK: u8 = 96
+priv const BACKSLASH: u8 = 92
+priv const NEWLINE: u8 = 10
+
+pub fn file_references(source: str) -> Vec<FileReference> {
+    let code = code_in(source).mask
+    let references: Vec<FileReference> = []
+    for link in server.text.all_matches(source, LINKS) {
+        if is_escaped(source, link.start) || touches(code, link.start, link.end) { continue }
+        let target = link.group(1) ?? link.said(2)
+        let whole = source[link.start..link.end].clone()
+        let after = std.text.find(whole, "](") ?? 0
+        let at = link.start + after + (std.text.find(whole[after..], target) ?? 0)
+        references.push(FileReference { start: at, end: at + target.len(), target, is_embedded: whole.starts_with("!") })
+    }
+    references
+}
+
+pub fn is_escaped(source: str, at: u64) -> bool {
+    let slashes: u64 = 0
+    let before = at
+    while before > 0 && source.byte(before - 1) == BACKSLASH {
+        slashes += 1
+        before -= 1
+    }
+    slashes % 2 == 1
+}
+
+pub fn touches(mask: Vec<bool>, from: u64, to: u64) -> bool {
+    for at in from..std.num.min(to, mask.len()) { if mask[at] { return true } }
+    false
+}
+
+pub fn code_in(source: str) -> Code {
+    let code = Code { mask: Vec.filled(source.len(), false), inline: [] }
+    code.mark_blocks(source)
+    code.mark_spans(source)
+    code
+}
+
+priv fn Code.mark_blocks(mut code: Code, source: str) {
+    let fence: Option<Fence> = .None
+    let start: u64 = 0
+    while start < source.len() {
+        let end = line_end(source, start)
+        let content = server.text.replaced(line_text(source, start, end), QUOTES, { _ => "" })
+        let run = server.text.first_match(content, FENCE)
+        if fence is .Some(open) {
+            code.fill(start, end)
+            if closes(open, run) { fence = .None }
+        } else if opened_fence(run) is .Some(opened) {
+            fence = .Some(opened)
+            code.fill(start, end)
+        } else if server.text.matches(content, INDENTED) {
+            code.fill(start, end)
+        }
+        start = end
+    }
+}
+
+priv fn line_end(source: str, start: u64) -> u64 {
+    let at = start
+    while at < source.len() && source.byte(at) != NEWLINE { at += 1 }
+    std.num.min(at + 1, source.len())
+}
+
+priv fn line_text(source: str, start: u64, end: u64) -> str {
+    let line = source[start..end].clone()
+    if line.ends_with("\n") { line[..line.len() - 1].clone() } else { line }
+}
+
+priv fn opened_fence(run: Option<server.text.Match>) -> Option<Fence> {
+    let .Some(found) = run else { return .None }
+    let marks = found.said(1)
+    if marks.starts_with("`") && found.said(2).contains("`") { return .None }
+    .Some(Fence { mark: marks.byte(0), length: marks.len() })
+}
+
+priv fn closes(fence: Fence, run: Option<server.text.Match>) -> bool {
+    let .Some(found) = run else { return false }
+    let marks = found.said(1)
+    marks.byte(0) == fence.mark && marks.len() >= fence.length && std.text.trim(found.said(2)) == ""
+}
+
+priv fn Code.mark_spans(mut code: Code, source: str) {
+    let at: u64 = 0
+    while at < source.len() {
+        if code.mask[at] || source.byte(at) != BACKTICK || is_escaped(source, at) {
+            at += 1
+            continue
+        }
+        let end = at
+        while end < source.len() && source.byte(end) == BACKTICK { end += 1 }
+        let length = end - at
+        let .Some(closing) = code.closing_run(source, end, length) else {
+            at = end
+            continue
+        }
+        code.fill(at, closing + length)
+        code.inline.push(InlineCode { start: at, end: closing + length, content: source[end..closing].clone() })
+        at = closing + length
+    }
+}
+
+priv fn Code.closing_run(code: Code, source: str, from: u64, length: u64) -> Option<u64> {
+    let at = from
+    while at < source.len() {
+        if source.byte(at) != BACKTICK {
+            at += 1
+            continue
+        }
+        let end = at
+        while end < source.len() && source.byte(end) == BACKTICK { end += 1 }
+        if end - at == length && !code.mask[at] { return .Some(at) }
+        at = end
+    }
+    .None
+}
+
+priv fn Code.fill(mut code: Code, from: u64, to: u64) { for at in from..to { code.mask[at] = true } }

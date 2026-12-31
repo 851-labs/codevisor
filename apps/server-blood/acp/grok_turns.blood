@@ -1,0 +1,64 @@
+namespace server.acp
+
+pub fn Session.ask_grok(session: Session, prompt: server.harness.Prompt, gate: server.harness.Gate) -> TurnEnd needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    session.change { mut state =>
+        state.forget_grok_failure()
+        state.grok.is_prompting = true
+    }
+    let outcome = try session.ask_prompt(prompt, gate)
+    let end = session.change { mut state => state.end_grok_prompt(outcome) }
+    server.harness.passed(end)?
+}
+
+pub fn Session.steer_grok(session: Session, prompt: server.harness.Prompt) -> bool needs { std.sys.Random } {
+    let can_steer = session.change { mut state => (state.grok.is_prompting || state.goal_turn is .Some(_)) && !state.grok.is_cancelling }
+    if !can_steer { return false }
+    let asked = server.values.object()
+        .with_text("interjectionId", server.harness.new_id())
+        .with_text("sessionId", session.id())
+        .with_text("text", server.harness.with_attachment_notes(prompt.text, prompt.attachments))
+    let .Ok(answer) = try session.client.request("_x.ai/interject", asked) else { return false }
+    let result = if answer.object_of("result") is .Some(nested) { nested.to_owned() } else { answer.clone() }
+    result.is_text("status", "queued")
+}
+
+pub fn Session.set_grok_option(session: Session, id: str, value: str) -> server.values.Value fails { server.harness.Failure } {
+    let grok = session.change { mut state => state.grok.clone() }
+    if !grok.chooses(id) { return session.set_plain_option(id, value)? }
+    if id == server.grok.MODEL_OPTION {
+        let result = session.set_grok_model(value, .None)?
+        return session.change { mut state => state.grok.pick_model(server.grok.set_model_id(result) ?? value) }
+    }
+    let .Some(models) = grok.models else { fail unknown_effort(value) }
+    let .Some(effort) = models.effort(value) else { fail unknown_effort(value) }
+    let _ = session.set_grok_model(models.current, .Some(effort.value))?
+    session.change { mut state => state.grok.pick_effort(value) }
+}
+
+priv fn unknown_effort(value: str) -> server.harness.Failure { server.harness.refused("setConfigOption", "Unknown reasoning effort option: $value") }
+
+priv fn Session.set_grok_model(session: Session, model: str, effort: Option<str>) -> server.values.Value fails { server.harness.Failure } {
+    let asked = server.values.object().with_text("modelId", model).with_text("sessionId", session.id())
+    if effort is .Some(level) { asked.put("_meta", server.values.object().with_text("reasoningEffort", level)) }
+    let result = session.request("session/set_model", asked, "setConfigOption")?
+    if server.grok.set_model_refusal(result) is .Some(message) { fail server.harness.refused("setConfigOption", message) }
+    result
+}
+
+pub fn State.forget_grok_failure(mut state: State) {
+    let session = state.session.clone()
+    let _ = state.grok.take_failure(session)
+    state.grok.is_cancelling = false
+}
+
+priv fn State.end_grok_prompt(mut state: State, outcome: Result<TurnEnd, server.harness.Failure>) -> Result<TurnEnd, server.harness.Failure> needs { server.harness.EmitHost } {
+    let session = state.session.clone()
+    state.grok.is_prompting = false
+    state.grok.is_cancelling = false
+    let end = if outcome is .Err(_) && state.grok.take_failure(session) is .Some(stop) { Result.Ok(stop) } else { outcome.clone() }
+    if end is .Ok(_) {
+        let events = state.grok.complete_turn(session)
+        state.relay_all(events)
+    }
+    end
+}

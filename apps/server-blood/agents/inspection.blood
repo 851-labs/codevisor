@@ -1,0 +1,144 @@
+namespace server.agents
+
+priv const PATIENCE_MS: u64 = 15000
+priv const MODELS_WITHIN_MS: f64 = 12000.0
+priv const SKILLS_WITHIN_MS: f64 = 2000.0
+priv const NS_IN_MS: u64 = 1000000
+
+priv linear struct Inspection {
+    host: server.harness.Host,
+    opening: server.harness.Opening,
+    steps: server.harness.Steps,
+    opened: std.sync.Sink<Opened>,
+}
+
+priv linear enum Opened { Ready { handle: Handle }, Refused { failure: server.harness.Failure } }
+
+priv struct Selection { option: str, value: str }
+
+pub fn Agents.inspect(agents: Agents, params: server.values.Value) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let opening = agents.opening_in(params)?
+    let selections = server.harness.field_of(params, "configSelections")
+    opening.options = server.harness.OpeningOptions {
+        models_within_ms: .Some(MODELS_WITHIN_MS),
+        skills_within_ms: .Some(SKILLS_WITHIN_MS),
+        selections: selections.clone(),
+    }
+    let steps = server.harness.Steps.logged()
+    defer server.harness.Steps.release(move steps)
+    let handle = open_in_time(agents.host, opening, steps)?
+    let metadata = handle.with_selections(opening, selections ?? server.values.object())
+    discard(agents.host, move handle)
+    metadata
+}
+
+priv fn open_in_time(host: server.harness.Host, opening: server.harness.Opening, steps: server.harness.Steps) -> Handle needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let results = std.sync.Channel.unbounded<Opened>()
+    let inspection = Inspection { host: host.share(), opening: opening.clone(), steps: steps.share(), opened: results.sink() }
+    host.crew.keep(std.sys.Thread.spawn<Inspection, ()>(move inspection, std.sys.Thread.Options {}, |move inspection| {
+        inspection.run()
+        Inspection.release(move inspection)
+    }), { move refused => Inspection.release(move refused) })
+    let outcome = results.recv_timeout(PATIENCE_MS * NS_IN_MS)
+    std.sync.Channel.close_drain(move results, { move late => Opened.drop(move late, host) })
+    match move outcome {
+        .Ok(.Ready { handle }) => move handle,
+        .Ok(.Refused { failure }) => fail failure.during("inspectHarness"),
+        .Err(_) => fail too_slow(steps),
+    }
+}
+
+priv fn too_slow(steps: server.harness.Steps) -> server.harness.Failure needs { std.sys.Clock } {
+    let progress = steps.progress()
+    let detail = if progress is .Some(text) { " ($text)" } else { "" }
+    server.harness.Failure { operation: "inspectHarness", message: "Harness inspection timed out after ${PATIENCE_MS}ms$detail", timed_out: true }
+}
+
+priv fn Inspection.run(inspection: Inspection) needs { server.harness.HarnessHost } {
+    let emitter = server.harness.Emitter.new(inspection.host.journal)
+    emitter.abandon()
+    let outcome: Opened = match try open_handle(inspection.host, emitter, inspection.steps, inspection.opening) {
+        .Ok(handle) => .Ready { handle: move handle },
+        .Err(failure) => .Refused { failure },
+    }
+    server.harness.Emitter.release(move emitter)
+    match inspection.opened.send(move outcome) {
+        .Ok(_) => {},
+        .Err(.Full { item }) | .Err(.Closed { item }) => Opened.drop(move item, inspection.host),
+    }
+}
+
+priv fn discard(host: server.harness.Host, move handle: Handle) needs { server.harness.HarnessHost } {
+    host.crew.keep(std.sys.Thread.spawn<Handle, ()>(move handle, std.sys.Thread.Options {}, |move handle| {
+        handle.discard()
+        Handle.release(move handle)
+    }), { move refused => Handle.release(move refused) })
+}
+
+priv fn Opened.drop(move opened: Opened, host: server.harness.Host) needs { server.harness.HarnessHost } {
+    match move opened {
+        .Ready { handle } => discard(host, move handle),
+        .Refused { failure } => {},
+    }
+}
+
+priv fn Inspection.release(move inspection: Inspection) needs { server.harness.Leaving } {
+    let Inspection { host, opening, steps, opened } = move inspection
+    server.harness.Host.release(move host)
+    server.harness.Steps.release(move steps)
+    std.sync.Sink.release(move opened)
+}
+
+priv fn Handle.with_selections(handle: Handle, opening: server.harness.Opening, selections: server.values.Value) -> server.values.Value needs { server.harness.HarnessHost } {
+    let metadata = described(handle)
+    let options = server.harness.field_of(metadata, "configOptions") ?? server.values.list([])
+    let unapplied = server.values.object()
+    for selection in ordered(selections) {
+        let .Some(target) = target_for(opening.definition.id, options, selection) else {
+            unapplied.put(selection.option, server.values.text(selection.value))
+            continue
+        }
+        if current_value(options, selection.option) == .Some(target.clone()) { continue }
+        match try handle.set_option(selection.option, target) {
+            .Ok(changed) => { options = changed.clone() },
+            .Err(failure) => {
+                std.sys.Stdio.eprintln("[agent-runtime] inspectHarness(${opening.definition.id}) could not apply ${selection.option}=$target: ${failure.message}")
+                unapplied.put(selection.option, server.values.text(selection.value))
+            },
+        }
+    }
+    metadata.put("configOptions", options)
+    if unapplied.names().len > 0 { metadata.put("unappliedConfigSelections", unapplied) }
+    metadata
+}
+
+priv fn ordered(selections: server.values.Value) -> Vec<Selection> {
+    let ordered: Vec<Selection> = []
+    let others: Vec<Selection> = []
+    for name in selections.names() {
+        let .Some(value) = selections.text_of(name) else { continue }
+        let selection = Selection { option: name.clone(), value: value.to_owned() }
+        if name == "model" { ordered.push(selection) } else { others.push(selection) }
+    }
+    server.text.sort_by_name(mut others, .Full, { selection => selection.option.clone() })
+    ordered.append_cloned(others)
+    ordered
+}
+
+priv fn option_named(options: server.values.Value, id: str) -> Option<server.values.Value> {
+    for option in options.items() { if option.is_text("id", id) { return .Some(option.clone()) } }
+    .None
+}
+
+priv fn current_value(options: server.values.Value, id: str) -> Option<str> { .Some(option_named(options, id)?.text_of("currentValue")?.to_owned()) }
+
+priv fn target_for(harness: str, options: server.values.Value, selection: Selection) -> Option<str> {
+    server.harness.placed_value(option_named(options, selection.option)?, selection.value, { option, value => reconciled(harness, option, value) })
+}
+
+pub fn reconciled(harness: str, option: server.values.Value, value: str) -> Option<str> {
+    match adapter_of(harness) {
+        .Claude => server.claude.reconciled_value(option, value),
+        _ => .None,
+    }
+}

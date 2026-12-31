@@ -1,0 +1,18 @@
+namespace server.text
+
+test "web addresses are written the way a browser writes them" {
+    let cases = [
+        ("https://Example.com", "https://example.com/"),
+        ("HTTP://localhost:3000", "http://localhost:3000/"),
+        ("https://example.com:443/a/../b/./c", "https://example.com/b/c"),
+        ("https://example.com/a b?q=\"x\"#y z", "https://example.com/a%20b?q=%22x%22#y%20z"),
+        ("https://bücher.example/é", "https://xn--bcher-kva.example/%C3%A9"),
+        ("https://user:pw@example.com:8443?x", "https://user:pw@example.com:8443/?x"),
+        ("https://en.wikipedia.org/wiki/Foo_(bar)", "https://en.wikipedia.org/wiki/Foo_(bar)"),
+    ]
+    for (given, expected) in cases { assert web_url(given) == .Some(expected.clone()) }
+}
+
+test "only web addresses with a real host are accepted" {
+    for given in ["ftp://example.com", "./notes.md", "https://", "https://exa mple.com", "https://example.com:99999"] { assert web_url(given) is .None }
+}

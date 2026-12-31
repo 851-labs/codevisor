@@ -1,0 +1,91 @@
+namespace server.managed
+
+pub const CHANGED: str = "managed.changed"
+priv const PASSED_ON: [str; 3] = ["claude-token", "agent-access", "plugins"]
+priv const LOOKS: [str; 2] = ["status", "list"]
+
+pub fn act_on_session(app: server.app.App, chat: str, action: str, body: server.values.Value, query: str = "") -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    if only_looks(action, body) { return change_session(app, chat, action, body, query)? }
+    let result = if is_live(action, body) { deliver_live(app, chat, LiveRequest { action: action.clone(), body: body.clone() })? } else { change_session(app, chat, action, body, query)? }
+    if action == "archive" { return archived(app, result)? }
+    note_change(app, chat)
+    result
+}
+
+pub fn retire_chat(app: server.app.App, chat: str) needs { server.app.AppHost } fails { Trouble } {
+    app.in_lane(chat_lane(chat), { =>
+        let binding = app.managed.records.binding(chat) ?? server.values.missing()
+        let outcome = try close_chat(app, chat, binding)
+        finish_turn(app, chat)
+        forget_tools(app, chat)
+        app.managed.records.drop(chat)
+        if outcome is .Err(problem) { fail problem }
+    })?
+}
+
+pub fn configure_chat(app: server.app.App, chat: str, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    let answer = app.in_lane(chat_lane(chat), { => configured(app, chat, request)? })?
+    note_change(app, chat)
+    answer
+}
+
+pub fn note_change(app: server.app.App, chat: str) {
+    app.managed.navigation.mark_changed()
+    app.feed.publish(server.values.object().with_text("kind", CHANGED).with_text("subjectId", std.text.lower(chat)))
+}
+
+pub fn tool_gateway(app: server.app.App, chat: str) -> server.values.Value needs { server.app.AppHost } {
+    match try server.gateway.issue(app, chat, .Some(assignment_of(app).project.id)) {
+        .Ok(gateway) => gateway.clone(),
+        .Err(refusal) => {
+            log("Chat $chat starts without Codevisor tools: ${refusal.message}")
+            server.values.missing()
+        },
+    }
+}
+
+pub fn forget_tools(app: server.app.App, chat: str) needs { server.app.AppHost } {
+    server.gateway.close_gateway(app, chat)
+    server.shared.forget_bearers(app, chat)
+}
+
+priv fn only_looks(action: str, body: server.values.Value) -> bool { PASSED_ON.to_vec().contains(action) || (action == "agents" && LOOKS.to_vec().contains(body.said("action"))) }
+
+priv fn is_live(action: str, body: server.values.Value) -> bool {
+    if action == "prompt" { return body.is_text("delivery", "steer") }
+    action == "queue" && (body.is_text("action", "send-now") || body.is_text("action", "delete"))
+}
+
+priv fn archived(app: server.app.App, result: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    if !server.shapes.matches("ArchivedAgent", result) { fail trouble(502, "Cloud didn't archive this agent") }
+    if !result.is_on("archived") { return result.clone() }
+    let agent = result.said("agentId")
+    note_change(app, agent)
+    retire_chat(app, agent)?
+    result.clone()
+}
+
+priv fn close_chat(app: server.app.App, chat: str, binding: server.values.Value) needs { server.app.AppHost } fails { Trouble } {
+    let agent = binding.filled("agentSessionId")
+    if agent is .Some(id) && server.sessions.is_loaded(app, agent) {
+        let stopped = if binding.has("promptId") { try ask_agent(app, "cancel", id, server.values.object()) } else { Result<server.values.Value, Trouble>.Ok(server.values.null()) }
+        let _ = ask_agent(app, "closeAgentSession", id, server.values.object())?
+        if stopped is .Err(problem) { fail problem }
+    }
+    if binding.is_object() { retire_agent_checkout(app, chat, binding.said("cwd"))? }
+}
+
+priv fn configured(app: server.app.App, chat: str, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    let option = request.said("configId")
+    let answer = server.values.object().with_text("configId", option)
+    let selections = change_session(app, chat, "config", request)?.object_of("configSelections") ?? fail trouble(502, "Cloud didn't save this setting")
+    let is_ours = app.managed.records.amend(chat, { mut binding =>
+        binding.put("configSelections", selections.to_owned())
+        true
+    })
+    if !is_ours { return answer }
+    let agent = (app.managed.records.binding(chat) ?? server.values.object()).filled("agentSessionId")
+    if !server.sessions.is_loaded(app, agent) { return answer }
+    let options = ask_agent(app, "setConfigOption", agent ?? "", server.values.object().with_text("configId", option).with_text("value", selections.said(option)))?
+    answer.with("configOptions", options)
+}

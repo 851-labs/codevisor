@@ -1,0 +1,56 @@
+namespace server.app
+
+priv const GIT_LOOK_MS: i64 = 2000
+priv const NAP_MS: i64 = 50
+
+fn App.catch_up(app: server.app.App) needs { server.app.AppHost } {
+    server.sweeps.remove_old_temporary_files()
+    server.updates.tidy(app)
+    server.iphone.drop_left_builds(app)
+    server.botdesk.drop_left_homes(app)
+    app.adopt_former_skills()
+    log_startup("report finished turns", try server.reports.announce_waiting(app))
+    log_startup("run archives that are due", try server.archives.run_due_archives(app))
+    log_startup("remove unused attachments", try server.sweeps.remove_unreferenced_files(app))
+    server.botdesk.update_all_instructions(app)
+    log_startup("list the bots for other machines", try server.botdesk.broadcast_roster(app))
+    for root in [app.settings.trash_root(), app.settings.old_trash_root()] { let _: Option<server.values.Value> = try app.runner.checkouts("sweepWorktreeTrash", [server.values.text(root)]) }
+}
+
+fn App.finish_git_work(app: server.app.App) needs { server.app.AppHost } {
+    while !app.has_git() {
+        if app.is_closing() { return }
+        app.nap(GIT_LOOK_MS)
+    }
+    server.welcome.import_first_projects(app)
+    server.projects.refresh_origins(app)
+    server.archives.reconcile(app)
+}
+
+fn App.set_up_agents(app: server.app.App) needs { server.app.AppHost } {
+    server.installs.finish_pending_setup(app)
+    server.installs.refresh_environment(app)
+}
+
+priv fn App.adopt_former_skills(app: server.app.App) needs { server.app.AppHost } {
+    let .Some(folder) = app.settings.skills_folder else { return }
+    if !app.settings.adopts_former_skills { return }
+    if (try server.skills.adopt_former_skills(folder, app.settings.home, server.environment.Environment.inherited())) is .Err(thrown) { std.sys.Stdio.eprintln("Skill migration failed: ${thrown.message}") }
+}
+
+priv fn App.has_git(app: server.app.App) -> bool needs { server.app.AppHost } {
+    let installation: Option<server.values.Value> = try app.runner.checkouts("gitInstallation", [])
+    (installation ?? server.values.object()).is_text("state", "ready")
+}
+
+priv fn App.nap(app: server.app.App, ms: i64) needs { std.sys.Clock } {
+    let left = ms
+    while left > 0 && !app.is_closing() {
+        std.sys.Clock.sleep(std.time.millis(NAP_MS))
+        left -= NAP_MS
+    }
+}
+
+priv fn log_startup(step: str, outcome: Result<(), server.db.Failure>) needs { std.sys.Stdio } {
+    if outcome is .Err(failure) { std.sys.Stdio.eprintln("Couldn't $step after starting: ${failure.message}") }
+}

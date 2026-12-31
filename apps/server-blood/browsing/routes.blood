@@ -1,0 +1,35 @@
+namespace server.browsing
+
+pub fn browsing_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.path.starts_with("/v1/files") { return attachment_reply(app, request, mut connection)? }
+    if !request.path.starts_with("/v1/fs/") { return .None }
+    if document_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if review_reply(app, request)? is .Some(reply) { return .Some(reply) }
+    if request.path == "/v1/fs/file" { return file_reply(app, request, mut connection)? }
+    folder_reply(app, request, mut connection)?
+}
+
+priv fn attachment_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.is("POST", "/v1/files") { return .Some(keep_attachment(app, request, mut connection)?) }
+    if request.method != "GET" && request.method != "HEAD" { return .None }
+    let .Some(id) = request.id_along("/v1/files/:id")? else { return .None }
+    .Some(serve_attachment(app, request, mut connection, id)?)
+}
+
+priv fn file_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    match request.method {
+        "GET" | "HEAD" => .Some(serve_file(app, request, mut connection)?),
+        "PUT" => .Some(receive_file(app, request, mut connection)?),
+        _ => .None,
+    }
+}
+
+priv fn folder_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.is("GET", "/v1/fs/list") { return .Some(list_folder(app, request)?) }
+    if request.is("GET", "/v1/fs/read") { return .Some(read_lines(app, request)?) }
+    if request.is("GET", "/v1/fs/archive") { return .Some(send_archive(app, request, mut connection)?) }
+    if request.is("POST", "/v1/fs/move") { return .Some(move_item(app, connection.shaped("FsMoveRequest")?)?) }
+    if request.is("POST", "/v1/fs/delete") { return .Some(delete_items(app, connection.shaped("FsDeleteRequest")?)?) }
+    if request.is("POST", "/v1/fs/mkdir") { return .Some(make_folder(app, connection.shaped("FsMkdirRequest")?)?) }
+    .None
+}

@@ -1,0 +1,35 @@
+namespace server.delegates
+
+priv const SETTLED: [str; 3] = ["idle", "waitingForUser", "errored"]
+
+fn current_state(app: server.app.App, agent: server.values.Value) -> str needs { server.app.AppHost } fails { server.db.Failure } {
+    if agent.is_text("sidebarState", "errored") { return "errored" }
+    if agent.is_on("actionRequired") || app.with_store({ mut store => server.workspaces.pending_question(mut store.db, agent.said("id"))? })? is .Some(_) { return "waitingForUser" }
+    if agent.is_text("sidebarState", "inProgress") { "working" } else { "idle" }
+}
+
+fn waited_agents(app: server.app.App, mut connection: server.http.Connection) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let request = connection.shaped("WaitForAgentsRequest")?
+    let until = if request.has("until") { request.texts_of("until") } else { SETTLED.to_vec() }
+    let waited = server.sessions.wait_until_settled(
+        app,
+        mut connection,
+        server.sessions.Wait { ids: request.texts_of("agentIds"), timeout_ms: request.number_of("timeoutMs") },
+        { agent => is_settled(app, agent, until)? },
+        { agent => waited_agent(app, agent)? },
+    )?
+    server.values.object().with("items", server.values.list(waited.items)).with_flag("timedOut", waited.timed_out)
+}
+
+priv fn is_settled(app: server.app.App, agent: server.values.Value, until: Vec<str>) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    let state = current_state(app, agent)?
+    if !until.contains(state) { return false }
+    state != "idle" || !server.sessions.has_queued_prompts(app, agent.said("id"))?
+}
+
+priv fn waited_agent(app: server.app.App, agent: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    server.values.object()
+        .with_copy_as("agentId", agent, "id")
+        .with_text("state", current_state(app, agent)?)
+        .with_some("pendingQuestion", app.with_store({ mut store => server.workspaces.pending_question(mut store.db, agent.said("id"))? })?)
+}

@@ -1,0 +1,82 @@
+namespace server.bots
+
+pub fn answer(mut db: server.db.Database, call: server.db.Call) -> server.db.Answer needs { server.db.Host } fails { server.db.Failure } {
+    match answer_bots(mut db, call)? {
+        .NotMine => {},
+        known => return known,
+    }
+    match answer_threads(mut db, call)? {
+        .NotMine => {},
+        known => return known,
+    }
+    answer_fleet(mut db, call)?
+}
+
+priv fn answer_bots(mut db: server.db.Database, call: server.db.Call) -> server.db.Answer needs { server.db.Host } fails { server.db.Failure } {
+    match call.method.clone() {
+        "createBot" => server.db.found(create_bot(mut db, call.value(0))?),
+        "listBots" => server.db.found_all(bots(mut db)?),
+        "getBot" => server.db.found_maybe(bot(mut db, call.id(0))?),
+        "updateBot" => server.db.found(update_bot(mut db, call.id(0), call.value(1))?),
+        "addBotProject" => server.db.found(add_bot_project(mut db, call.id(0), call.value(1))?),
+        "removeBotProject" => server.db.found(remove_bot_project(mut db, call.id(0), call.id(1))?),
+        "deleteBot" => {
+            delete_bot(mut db, call.id(0))?
+            .Nothing
+        },
+        "findBotOwning" => server.db.found_maybe(bot_owning(mut db, wanted(call, "projectId"), wanted(call, "workspaceId"), wanted(call, "sessionId"))?),
+        "appendBotMessage" => server.db.found(append_message(mut db, call.id(0), call.value(1))?.described()),
+        "listBotMessages" => server.db.found(messages_before(mut db, call.id(0), call.maybe_number(1), call.whole(2), call.maybe_text(3))?),
+        "copyBotMessages" => server.db.found_all(copy_messages(mut db, call.id(0), call.id(1))?),
+        "importBotMessages" => server.db.found_all(import_messages(mut db, call.id(0), call.list(1))?),
+        _ => .NotMine,
+    }
+}
+
+priv fn answer_threads(mut db: server.db.Database, call: server.db.Call) -> server.db.Answer needs { server.db.Host } fails { server.db.Failure } {
+    match call.method.clone() {
+        "openThread" => server.db.found(open_thread(mut db, call.value(0), call.value(1), call.maybe_text(2))?),
+        "findThread" => server.db.found_maybe(find_thread(mut db, call.value(0), call.value(1))?),
+        "getThread" => server.db.found_maybe(thread(mut db, call.text(0))?),
+        "listThreads" => server.db.found_all(threads_of(mut db, call.value(0))?),
+        "appendThreadMessage" => server.db.found(append_thread_message(mut db, call.text(0), call.value(1), call.value(2))?.described()),
+        "listThreadMessages" => server.db.found(thread_messages_before(mut db, call.text(0), call.maybe_number(1), call.whole(2))?),
+        _ => .NotMine,
+    }
+}
+
+priv fn answer_fleet(mut db: server.db.Database, call: server.db.Call) -> server.db.Answer needs { server.db.Host } fails { server.db.Failure } {
+    match call.method.clone() {
+        "listFleetBots" => server.db.found_all(fleet_bots(mut db)?),
+        "replaceFleetBots" => {
+            replace_fleet_bots(mut db, call.value(0), call.list(1))?
+            .Nothing
+        },
+        "listFleetMessages" => server.db.found_all(queued_calls(mut db)?),
+        "nextFleetMessageFor" => server.db.found_maybe(next_call_for(mut db, call.text(0), call.text(1))?),
+        "expireFleetBefore" => {
+            expire_calls_before(mut db, call.text(0))?
+            .Nothing
+        },
+        "deleteFleetMessage" => {
+            delete_call(mut db, call.text(0))?
+            .Nothing
+        },
+        "acceptFleetPrompt" => server.db.found_flag(accept_prompt(mut db, call.value(0))?),
+        "enqueueFleetMessage" => {
+            queue_call(mut db, call.value(0))?
+            .Nothing
+        },
+        "pruneFleetDeliveries" => {
+            prune_deliveries_before(mut db, call.text(0))?
+            .Nothing
+        },
+        _ => .NotMine,
+    }
+}
+
+priv fn Appended.described(appended: Appended) -> server.values.Value {
+    server.values.object().with("message", appended.message.clone()).with_flag("created", appended.is_new)
+}
+
+priv fn wanted(call: server.db.Call, name: str) -> Option<str> { server.workspaces.canonical_maybe(call.value(0).owned(name)) }

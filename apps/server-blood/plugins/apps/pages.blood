@@ -1,0 +1,117 @@
+namespace server.plugins.apps
+
+priv const PROTOCOL: str = "2026-01-26"
+priv const HOST_NAME: str = "Codevisor"
+priv const DEFAULT_LOCALE: str = "en-US"
+priv const HEAD: str = r"(?i)<head\b[^>]*>"
+priv const DOCTYPE: str = r"(?i)^\s*<!doctype[^>]*>"
+
+fn Loaded.document(loaded: Loaded) -> str {
+    let context = loaded.context()
+    let globals = script_json(loaded.globals(context))
+    let policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"${escaped(loaded.sandbox.app_policy())}\">"
+    with_preamble(loaded.page, "$policy${std.text.replace(SHIM_SCRIPT, "{{GLOBALS}}", globals)}$SIZE_SCRIPT")
+}
+
+fn Loaded.shell(loaded: Loaded, scope: Scope, token: str) -> str {
+    let boot = server.values.object()
+        .with_text("protocolVersion", PROTOCOL)
+        .with("hostInfo", server.values.object().with_text("name", HOST_NAME).with_text("version", loaded.version))
+        .with("hostCapabilities", loaded.capabilities())
+        .with("hostContext", loaded.context())
+        .with_text("html", loaded.document())
+        .with_text("allow", loaded.sandbox.frame_allow())
+        .with_text("token", token)
+        .with_text("framePath", scope.address("frame", token))
+        .with_some("maxHeight", loaded.display.height())
+        .with_some_flag("prefersBorder", loaded.has_border)
+        .with("endpoints", scope.endpoints(token))
+    if loaded.found.view is .Some(view) { for name in ["viewId", "toolInput", "toolResult"] { boot = boot.with_copy(name, view) } }
+    std.text.replace(std.text.replace(SHELL_PAGE, "{{THEME}}", loaded.display.theme), "{{BOOT}}", script_json(boot))
+}
+
+fn Scope.path(scope: Scope, token: str) -> str {
+    match scope {
+        .View { id } => "/v1/plugins/apps/${server.text.uri_component(id)}",
+        .Pane { .. } => "/v1/plugins/panes/$token",
+    }
+}
+
+priv fn Scope.address(scope: Scope, name: str, token: str) -> str {
+    let address = "${scope.path(token)}/$name"
+    if scope is .View { .. } { "$address?token=$token" } else { address }
+}
+
+priv fn Scope.endpoints(scope: Scope, token: str) -> server.values.Value {
+    server.values.object()
+        .with_text("toolsCall", scope.address("tools/call", token))
+        .with_text("toolsList", scope.address("tools/list", token))
+        .with_text("resourcesRead", scope.address("resources/read", token))
+        .with_text("modelContext", scope.address("model-context", token))
+        .with_text("log", scope.address("log", token))
+}
+
+priv fn Loaded.capabilities(loaded: Loaded) -> server.values.Value {
+    let none = server.values.object()
+    server.values.object()
+        .with("openLinks", none.clone())
+        .with("serverTools", none.clone())
+        .with("serverResources", none.clone())
+        .with("logging", none.clone())
+        .with("message", server.values.object().with("text", none.clone()))
+        .with("updateModelContext", server.values.object().with("text", none.clone()).with("structuredContent", none))
+        .with("sandbox", loaded.sandbox.shown())
+}
+
+priv fn Loaded.context(loaded: Loaded) -> server.values.Value {
+    let display = loaded.display.clone()
+    let mode = display.mode ?? loaded.found.mode.clone()
+    let modes: Vec<str> = [mode.clone()]
+    modes.append_cloned(display.modes)
+    let is_mobile = display.platform == "mobile"
+    let context = server.values.object()
+        .with_text("theme", display.theme)
+        .with_text("displayMode", mode)
+        .with("availableDisplayModes", server.values.texts(server.chats.unique(modes)))
+        .with_text("platform", display.platform)
+        .with_text("userAgent", "$HOST_NAME/${loaded.version}")
+        .with("deviceCapabilities", server.values.object().with_flag("touch", is_mobile).with_flag("hover", !is_mobile))
+        .with("safeAreaInsets", no_insets())
+        .with("styles", server.values.parse_json_text(if is_mobile { MOBILE_STYLES } else { DESKTOP_STYLES }) ?? server.values.object())
+    if loaded.tool is .Some(tool) { context.put("toolInfo", server.values.object().with("tool", tool.clone())) }
+    context.with_some_text("locale", display.locale)
+}
+
+priv fn Loaded.globals(loaded: Loaded, context: server.values.Value) -> server.values.Value {
+    let view = if loaded.found.view is .Some(known) { known.clone() } else { server.values.object() }
+    let result = view.record("toolResult")
+    server.values.object()
+        .with_copy("theme", context)
+        .with_copy("displayMode", context)
+        .with_text("locale", context.owned("locale") ?? DEFAULT_LOCALE)
+        .with_copy("userAgent", context)
+        .with("maxHeight", loaded.display.height() ?? server.values.null())
+        .with("safeArea", server.values.object().with("insets", no_insets()))
+        .with("toolInput", view.record("toolInput"))
+        .with("toolOutput", result.part("structuredContent") ?? server.values.null())
+        .with("toolResponseMetadata", result.part("_meta") ?? server.values.null())
+        .with("widgetState", server.values.null())
+}
+
+priv fn Display.height(display: Display) -> Option<server.values.Value> { .Some(server.values.number(display.max_height?)) }
+
+priv fn no_insets() -> server.values.Value {
+    server.values.object().with_number("top", 0).with_number("right", 0).with_number("bottom", 0).with_number("left", 0)
+}
+
+fn script_json(value: server.values.Value) -> str {
+    std.text.replace(std.text.replace(std.text.replace(value.to_json(), "<", "\\u003c"), "\u{2028}", "\\u2028"), "\u{2029}", "\\u2029")
+}
+
+fn with_preamble(page: str, preamble: str) -> str {
+    if server.text.first_match(page, HEAD) is .Some(found) { return "${page[..found.end]}$preamble${page[found.end..]}" }
+    if server.text.first_match(page, DOCTYPE) is .Some(found) { return "${page[..found.end]}$preamble${page[found.end..]}" }
+    "$preamble$page"
+}
+
+priv fn escaped(text: str) -> str { std.text.replace(std.text.replace(std.text.replace(text, "&", "&amp;"), "\"", "&quot;"), "<", "&lt;") }

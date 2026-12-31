@@ -1,0 +1,65 @@
+namespace server.managed
+
+priv const FOREVER: str = "private, max-age=31536000, immutable"
+
+pub fn file_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    if request.is("POST", "/v1/files") { return .Some(receive_upload(app, request, mut connection)?) }
+    if request.method != "GET" && request.method != "HEAD" { return .None }
+    let .Some(found) = request.along("/v1/files/:id")? else { return .None }
+    .Some(send_stored(app, request, mut connection, found.said("id"))?)
+}
+
+priv fn receive_upload(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    let size = server.text.number_in(request.header("content-length") ?? "0") ?? 0.0
+    if size > server.delivery.MOST_UPLOAD_BYTES.to_f64() { fail too_large().refusal() }
+    let mime = safe_type((request.header("content-type") ?? "").split(";")[0])
+    let kept = try { save_body(app, mut connection, request.asked("name") ?? "attachment", mime)? } catch {
+        Trouble { message, status, code, details, is_unreachable, agent } => fail Trouble { message, status, code, details, is_unreachable, agent }.refusal(),
+        server.http.Gone {} => fail server.http.Gone {},
+    }
+    server.http.created(kept.file)
+}
+
+priv fn send_stored(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, id: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    let stored = allowed(try load_file(app, id))?
+    let is_preview = request.said("preview") == "1"
+    if is_preview && stored.preview == 0 { fail server.http.not_found("No preview available") }
+    let size = if is_preview { stored.preview } else { size_of(stored.file) }
+    let mime = if is_preview { "image/png" } else { stored.file.said("mimeType") }
+    match server.browsing.wanted_range(request.header("range"), size) {
+        .Unusable => server.http.empty(416).with_header("Content-Range", "bytes */$size"),
+        .Everything => send_part(app, request, mut connection, stored, is_preview, 200, 0, size, headers_for(mime, size))?,
+        .Part { range } => {
+            let headers = headers_for(mime, range.end - range.start + 1)
+            headers.push(server.http.header("Content-Range", "bytes ${range.start}-${range.end}/$size"))
+            send_part(app, request, mut connection, stored, is_preview, 206, range.start, range.end - range.start + 1, headers)?
+        },
+    }
+}
+
+priv fn headers_for(mime: str, length: u64) -> Vec<server.http.Header> {
+    [
+        server.http.header("Accept-Ranges", "bytes"),
+        server.http.header("Cache-Control", FOREVER),
+        server.http.header("Content-Type", mime),
+        server.http.header("Content-Length", "$length"),
+        server.http.header("X-Content-Type-Options", "nosniff"),
+    ]
+}
+
+priv fn send_part(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, stored: StoredFile, is_preview: bool, status: u16, start: u64, length: u64, headers: Vec<server.http.Header>) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    if request.method == "HEAD" || length == 0 {
+        connection.start_reply(request, status, headers)?
+        return .Written
+    }
+    let end = start + length - 1
+    let parts = parts_between(stored, is_preview, start, end)
+    let first = allowed(try part_between(app, stored, is_preview, parts[0], start, end))?
+    connection.start_reply(request, status, headers)?
+    connection.write(first)?
+    for at in 1..parts.len() {
+        let .Ok(bytes) = try part_between(app, stored, is_preview, parts[at], start, end) else { fail server.http.Gone {} }
+        connection.write(bytes)?
+    }
+    .Written
+}

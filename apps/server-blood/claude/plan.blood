@@ -1,0 +1,86 @@
+namespace server.claude
+
+priv const STATUSES: [str; 3] = ["pending", "in_progress", "completed"]
+priv const CREATED: str = "^Task #([^\\s]+) created successfully\\b"
+
+pub struct PlannedTask { pub subject: str, pub status: str, pub active_form: Option<str> = .None, pub description: Option<str> = .None }
+
+pub struct Plan { priv tasks: std.OrderedMap<str, PlannedTask> = std.OrderedMap.new<str, PlannedTask>() }
+
+pub fn plan_from_todos(input: server.values.Value) -> Option<server.values.Value> {
+    if !server.harness.is_list(input, "todos") { return .None }
+    let entries: Vec<server.values.Value> = []
+    for todo in input.items_of("todos") {
+        let .Some(content) = todo.filled("content") else { continue }
+        entries.push(entry_of(content, known_status(todo) ?? "pending"))
+    }
+    .Some(plan_update(entries))
+}
+
+pub fn created_task(content: server.values.Value) -> Option<str> {
+    if content.as_text() is .Some(text) { return task_in(text.to_owned()) }
+    for block in content.items() {
+        if !block.is_text("type", "text") { continue }
+        if task_in(block.owned("text") ?? "") is .Some(id) { return .Some(id) }
+    }
+    .None
+}
+
+pub fn Plan.shown(plan: Plan) -> server.values.Value { plan_update([entry_of(task.subject, task.status) for task in plan.tasks.values()]) }
+
+pub fn Plan.create(mut plan: Plan, id: Option<str>, input: server.values.Value) -> bool {
+    let .Some(task) = id else { return false }
+    let .Some(subject) = input.owned("subject") else { return false }
+    if plan.tasks.contains(task) { return false }
+    plan.tasks.insert(task.clone(), PlannedTask { subject, status: "pending", active_form: input.owned("activeForm"), description: input.owned("description") })
+    true
+}
+
+pub fn Plan.change(mut plan: Plan, input: server.values.Value) -> bool {
+    let .Some(id) = input.owned("taskId") else { return false }
+    if input.is_text("status", "deleted") { return plan.tasks.remove(id) is .Some(_) }
+    let known = plan.tasks.get_cloned(id)
+    let is_new = known is .None
+    let earlier = known.clone() ?? PlannedTask { subject: "", status: "pending" }
+    let subject = input.owned("subject") ?? earlier.subject.clone()
+    if is_new && !input.has("subject") { return false }
+    let changed = PlannedTask {
+        subject,
+        status: known_status(input) ?? earlier.status.clone(),
+        active_form: server.text.either(input.owned("activeForm"), earlier.active_form),
+        description: server.text.either(input.owned("description"), earlier.description),
+    }
+    if !is_new && changed.is_same_as(earlier) { return false }
+    plan.tasks.insert(id, changed)
+    true
+}
+
+pub fn Plan.complete(mut plan: Plan, id: str) -> bool {
+    let .Some(task) = plan.tasks.get_cloned(id) else { return false }
+    if task.status == "completed" { return false }
+    task.status = "completed"
+    plan.tasks.insert(id.clone(), task)
+    true
+}
+
+priv fn PlannedTask.is_same_as(task: PlannedTask, other: PlannedTask) -> bool {
+    task.subject == other.subject && task.status == other.status && task.active_form == other.active_form && task.description == other.description
+}
+
+priv fn plan_update(entries: Vec<server.values.Value>) -> server.values.Value {
+    server.values.object().with("entries", server.values.list(entries.clone())).with_text("sessionUpdate", "plan")
+}
+
+priv fn entry_of(content: str, status: str) -> server.values.Value {
+    server.values.object().with_text("content", content).with_text("priority", "medium").with_text("status", status)
+}
+
+priv fn known_status(input: server.values.Value) -> Option<str> {
+    let status = input.owned("status")?
+    if server.harness.is_one_of(status, STATUSES) { .Some(status) } else { .None }
+}
+
+priv fn task_in(text: str) -> Option<str> {
+    if server.values.parse_json_text(text) is .Some(parsed) && parsed.record("task").owned("id") is .Some(id) { return .Some(id) }
+    server.text.first_match(text, CREATED)?.group(1)
+}

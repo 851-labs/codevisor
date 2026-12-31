@@ -1,0 +1,55 @@
+namespace server.relay
+
+priv const MOST_TEXT_BYTES: u64 = 33554432
+const TEXT_PIECE: u64 = 131072
+
+fn serve_gateway(app: server.app.App, passage: Passage) needs { server.app.AppHost } {
+    match passage.asked_text() {
+        .Whole { text } => {
+            passage.voice.send(said("accepted").with_flag("probes", true))
+            let answer = server.gateway.answer_call(app, .Some(passage.peer.clone()), server.values.parse_json_text(text), { => passage.is_over() })
+            for piece in text_pieces(answer.body.to_json()) { passage.voice.send(said("chunk").with_text("data", piece)) }
+            passage.voice.send(said("end").with_number("status", answer.status.to_u64()))
+            passage.voice.close("done")
+        },
+        .Refused => passage.voice.close("rejected"),
+        .Over => {},
+    }
+}
+
+fn said(kind: str) -> server.values.Value { server.values.object().with_text("kind", kind) }
+
+fn text_pieces(text: str) -> Vec<str> {
+    let pieces: Vec<str> = []
+    let rest = text.clone()
+    while !rest.is_empty() {
+        let piece = server.text.first_units(rest, TEXT_PIECE).to_owned()
+        rest = "${rest[piece.len..]}"
+        pieces.push(piece)
+    }
+    pieces
+}
+
+priv enum AskedText { Whole { text: str }, Refused, Over }
+
+priv fn Passage.asked_text(passage: Passage) -> AskedText {
+    let text = ""
+    loop {
+        let arrival: Option<Arrival> = try passage.inbox.recv()
+        let .Some(.Value { value, cost }) = arrival else { return .Over }
+        if value.is_text("kind", "end") { return .Whole { text } }
+        let .Some(data) = value.owned("data") else { return .Refused }
+        if !value.is_text("kind", "chunk") || text.len + data.len > MOST_TEXT_BYTES { return .Refused }
+        text.push(data)
+    }
+}
+
+priv fn Passage.is_over(passage: Passage) -> bool needs { server.crypto.Locks, std.sys.Clock } {
+    loop {
+        match passage.inbox.try_recv() {
+            .Ok(.Value { value, cost }) => if value.is_text("kind", "probe") { passage.voice.send(said("working")) },
+            .Ok(_) => return true,
+            .Err(_) => return !passage.voice.is_open(),
+        }
+    }
+}

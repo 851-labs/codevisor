@@ -1,0 +1,47 @@
+namespace server.clocks
+
+test "a minute schedule reports one run after a day offline" {
+    let cron = cron_in("* * * * *")?
+    let zone = time.TimeZone.utc()
+    let since = 1794528000
+    let thousandth = since + 60000
+    assert (cron.due(zone, since, thousandth) is .Some(due) && due == Due { at: thousandth, missed: 999 })
+    let now = since + 86400
+    assert (cron.due(zone, since, now) is .Some(due) && due == Due { at: now, missed: 1000 })
+    assert cron.due(zone, now, now) is .None
+    assert cron.next(zone, now) is .Some(next) && next == now + 60
+}
+
+test "explicit offsets stay distinct in the repeated hour" {
+    provide { std.sys.Host } {
+        let zone = zone_named("America/Los_Angeles") ?? time.TimeZone.utc()
+        let early = moment_in("2026-11-01T01:30:00-07:00", zone) ?? 0
+        let late = moment_in("2026-11-01T01:30:00-08:00", zone) ?? 0
+        assert early > 0
+        assert late - early == 3600000
+    }
+}
+
+test "a daily run moves with daylight saving time" {
+    provide { std.sys.Host } {
+        let zone = zone_named("America/New_York") ?? time.TimeZone.utc()
+        let cron = cron_in("0 9 * * *")?
+        let before = (moment_in("2026-03-07T09:00:00", zone) ?? 0) / 1000
+        assert cron.next(zone, before) is .Some(next) && next - before == 23 * 3600
+    }
+}
+
+test "local times are read in the given zone" {
+    provide { std.sys.Host } {
+        let zone = zone_named("America/New_York") ?? time.TimeZone.utc()
+        assert moment_in("2026-11-14T09:00", zone) is .Some(at) && at == 1794664800000
+        assert moment_in("tomorrow", zone) is .None
+        assert zone_named("Mars/Olympus") is .None
+    }
+}
+
+test "unreadable cron expressions are refused" {
+    for expression in ["", "* * *", "61 * * * *", "* * * * mon-xyz"] {
+        assert (try cron_in(expression)) is .Err(_)
+    }
+}

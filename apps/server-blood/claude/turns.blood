@@ -1,0 +1,130 @@
+namespace server.claude
+
+priv const RETIRED: str = "Claude Code was stopped before it could answer this message."
+priv const STOPPED: str = "Claude Code stopped unexpectedly."
+priv const MISSING_CONVERSATION: str = "(?i)no conversation found with session id"
+
+pub struct Turn {
+    pub is_active: bool = false,
+    pub id: str = "",
+    pub initiated_by: str = "user",
+    pub has_open_request: bool = false,
+    pub awaits_recovery: bool = false,
+    pub has_full_reply: bool = false,
+    pub held_result: Option<server.values.Value> = .None,
+    pub continuations: u64 = 0,
+    pub retries: u64 = 0,
+    pub revivals: u64 = 0,
+}
+
+pub enum Answer { Stopped { reason: str }, Refused { failure: server.harness.Failure } }
+
+@derive(Eq, Copy) pub enum StopSignal { Settled, Refused }
+
+pub linear struct LaterPrompt { pub content: server.values.Value, pub answer: std.sync.Sink<Answer> }
+
+pub fn LaterPrompt.release(move later: LaterPrompt) {
+    let LaterPrompt { content, answer } = move later
+    std.sync.Sink.release(move answer)
+}
+
+pub fn retired_failure() -> server.harness.Failure { server.harness.failed(RETIRED.clone()) }
+
+pub fn State.startup_error(state: State, cause: Option<str>) -> server.harness.Failure {
+    let said = state.startup_failure.clone() ?? cause.clone() ?? STOPPED.clone()
+    let shown = server.harness.plain_failure_text(said)
+    let failure = server.harness.failed(if shown == "" { STOPPED.clone() } else { shown })
+    if server.text.matches(said, MISSING_CONVERSATION) { failure.conversation_missing = true }
+    failure
+}
+
+pub fn State.take_prompt(mut state: State, content: server.values.Value, move answer: std.sync.Sink<Answer>) needs { server.harness.EmitHost } {
+    if state.is_retired { return refuse(move answer, retired_failure()) }
+    if state.turn.is_active || state.is_stopping {
+        state.later_prompts.push_linear(LaterPrompt { content: content.clone(), answer: move answer })
+        return
+    }
+    if state.has_ended { return refuse(move answer, state.startup_error(.None)) }
+    state.ask_claude(content, move answer)
+}
+
+pub fn State.start_turn(mut state: State, initiated_by: str) needs { server.harness.EmitHost } {
+    if state.turn.is_active { return }
+    state.turn = Turn { is_active: true, id: server.harness.new_id(), initiated_by: initiated_by.clone(), has_open_request: true }
+    state.background.wakes = []
+    state.trouble = Trouble { rate: state.trouble.rate.clone() }
+    state.emitter.update(server.values.object().with_text("initiatedBy", initiated_by).with_text("turnId", state.turn.id).with_text("turnState", "started"))
+}
+
+pub fn State.notice_turn(mut state: State) needs { server.harness.EmitHost } {
+    if state.turn.is_active { return }
+    let has_command = state.user_commands > 0
+    if has_command { state.user_commands -= 1 }
+    let is_asked = state.prompt is .Some(_) || has_command
+    if !is_asked { state.announce_wakes() }
+    state.start_turn(if is_asked { "user" } else { "agent" })
+}
+
+pub fn State.finish_turn(mut state: State, reason: str, more: server.values.Value) needs { server.harness.EmitHost } {
+    if !state.turn.is_active { return }
+    state.turn.is_active = false
+    state.turn.held_result = .None
+    state.turn.awaits_recovery = false
+    state.turn.has_full_reply = false
+    state.close_open_calls()
+    state.emitter.update(server.values.object()
+        .with_text("initiatedBy", state.turn.initiated_by)
+        .with_text("stopReason", reason)
+        .with_text("turnId", state.turn.id)
+        .with_text("turnState", "ended")
+        .with_all(more))
+    let asker: Option<std.sync.Sink<Answer>> = std.mem.replace(mut state.prompt, .None)
+    if move asker is .Some(sink) { answer_with(move sink, .Stopped { reason: reason.clone() }) }
+    let watchers = std.mem.replace(mut state.watchers, Vec.new_linear<std.sync.Sink<StopSignal>>())
+    std.Vec.drain_with(move watchers, { move watcher =>
+        let _ = watcher.send(.Settled)
+        std.sync.Sink.release(move watcher)
+    })
+    state.is_interrupted = false
+    state.take_later_prompt()
+}
+
+pub fn State.refuse_later_prompts(mut state: State, failure: server.harness.Failure) {
+    let later = std.mem.replace(mut state.later_prompts, Vec.new_linear<LaterPrompt>())
+    std.Vec.drain_with(move later, { move prompt =>
+        let LaterPrompt { content, answer } = move prompt
+        refuse(move answer, failure)
+    })
+}
+
+pub fn State.take_later_prompt(mut state: State) needs { server.harness.EmitHost } {
+    if state.is_stopping && !state.is_retired { return }
+    if state.is_retired { return state.refuse_later_prompts(retired_failure()) }
+    if state.has_ended { return state.refuse_later_prompts(state.startup_error(.None)) }
+    let next: Option<LaterPrompt> = try state.later_prompts.remove(0)
+    let .Some(prompt) = move next else { return }
+    let LaterPrompt { content, answer } = move prompt
+    state.ask_claude(content, move answer)
+}
+
+priv fn State.ask_claude(mut state: State, content: server.values.Value, move answer: std.sync.Sink<Answer>) needs { server.harness.EmitHost } {
+    let earlier: Option<std.sync.Sink<Answer>> = std.mem.replace(mut state.prompt, .Some(move answer))
+    if move earlier is .Some(sink) { std.sync.Sink.release(move sink) }
+    state.start_turn("user")
+    state.tell_user_message(content, server.values.object())
+}
+
+priv fn State.close_open_calls(mut state: State) needs { server.harness.EmitHost } {
+    let status = if state.is_interrupted { "cancelled" } else { "failed" }
+    for id in state.calls.open { state.emitter.output(tool_update(id).with_text("status", status).with_some_text("title", state.calls.titles.get_cloned(id))) }
+    state.calls = Calls {}
+    state.reading.forget_subagents()
+    state.forks.clear()
+}
+
+priv fn refuse(move answer: std.sync.Sink<Answer>, failure: server.harness.Failure) { answer_with(move answer, .Refused { failure: failure.clone() }) }
+
+priv fn answer_with(move answer: std.sync.Sink<Answer>, reply: Answer) {
+    let _ = answer.send(reply.clone())
+    std.sync.Sink.release(move answer)
+}

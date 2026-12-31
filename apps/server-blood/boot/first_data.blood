@@ -1,0 +1,16 @@
+namespace server.boot
+
+priv const PIECES: [str; 9] = [
+    "codevisor-server.sqlite", "codevisor-server.sqlite-shm", "codevisor-server.sqlite-wal", "data-upgrade.json", "attachments",
+    "server-updates", "harness-profiles", "harness-secrets", "mcp-secret-key",
+]
+
+pub fn move_temporary_data(places: Places) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let folder = server.files.temporary_folder()
+    let former = server.files.join(folder, DATABASE)
+    if former == places.database || server.files.exists_itself(places.database) || !server.files.exists_itself(former) { return }
+    for piece in PIECES {
+        let source = server.files.join(folder, piece)
+        if server.files.exists_itself(source) { move_without_overwriting(source, server.files.join(places.data, piece))? }
+    }
+}

@@ -1,0 +1,25 @@
+namespace server.browser
+
+priv const MOST_VISITS: f64 = 1000.0
+priv const USUAL_VISITS: f64 = 100.0
+
+fn history(act: Act) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    require_chrome(act, "Browser history is only available with the user Chrome backend")?
+    let limit = std.f64.max(1.0, std.f64.min(MOST_VISITS, act.args.number_of("limit") ?? USUAL_VISITS))
+    let query = server.values.object().with_text("text", std.text.join(act.args.texts_of("queries"), " ")).with_some_real("startTime", moment(act, "from")?).with_some_real("endTime", moment(act, "to")?).with_real("maxResults", limit)
+    let found = act.browser.send("Codevisor.getHistory", query, .None)?
+    let visits: Vec<server.values.Value> = []
+    for entry in found.items_of("entries").to_vec() {
+        let address = entry.owned("url") ?? continue
+        let visited = server.text.moment_text(entry.number_of("lastVisitTime") ?? 0.0)
+        visits.push(server.values.object().with_text("url", address).with_text("dateVisited", visited).with_some_text("title", entry.owned("title")))
+    }
+    server.tabs.json_result(server.values.object().with("entries", server.values.list(visits)))
+}
+
+priv fn moment(act: Act, name: str) -> Option<f64> fails { server.thrown.Thrown } {
+    if act.args.number_of(name) is .Some(ms) { return .Some(ms) }
+    let said = act.args.owned(name) ?? return .None
+    let ms = server.text.moment_of(said) ?? fail plain("Invalid history date: $said")
+    .Some(ms.to_f64())
+}

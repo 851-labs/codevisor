@@ -1,0 +1,108 @@
+namespace server.migrations
+
+@derive(sql.Row) struct FirstBot { id: str, server_id: str, session_id: str, created_at: str }
+
+@derive(sql.Row) struct Reference { name: str, child_column: str }
+
+@derive(sql.Row) struct Unnamed { id: str, project_id: str, worktree_name: Option<str> }
+
+priv const BOTS_BY_AGE: str = "select id, server_id, session_id, created_at from bots order by created_at, id"
+priv const MOVE_MESSAGES: str = """
+    insert into conversation_messages (
+      id, conversation_id, sequence, sender_id, text, attachments, created_at
+    )
+    select id, ?1, sequence,
+      case sender when 'user' then ?2 when 'notice' then null else ?3 end,
+      text, attachments, created_at
+    from bot_messages where session_id = ?4
+    """
+priv const HARNESSLESS_CHATS: str = """
+    create temp table dropped_chats as
+      select id from sessions
+      where harness_id = ''
+        and not exists (select 1 from chat_items where chat_items.session_id = sessions.id)
+        and not exists (select 1 from conversation_items where conversation_items.session_id = sessions.id)
+        and not exists (select 1 from transcript_items where transcript_items.session_id = sessions.id)
+        and not exists (select 1 from bots where bots.session_id = sessions.id);
+    delete from plugin_event_deliveries where subscription_id in (
+      select id from plugin_event_subscriptions where session_id in (select id from dropped_chats)
+    );
+    delete from workspace_panes
+      where resource_kind = 'session' and resource_id in (select id from dropped_chats);
+    """
+priv const SESSION_REFERENCES: str = """
+    select m.name as name, f."from" as child_column
+      from sqlite_master m, pragma_foreign_key_list(m.name) f
+     where m.type = 'table' and f."table" = 'sessions'
+    """
+priv const FORGET_HARNESSLESS: str = """
+    delete from sessions where id in (select id from dropped_chats);
+    drop table dropped_chats;
+    update sessions set harness_id = 'claude-code' where harness_id = '';
+    """
+priv const UNNAMED_WORKSPACES: str = """
+    select w.id, w.project_id,
+        coalesce(main.worktree_name, root.worktree_name) as worktree_name
+      from workspaces w
+      left join sessions s on s.id = w.main_session_id
+      left join checkouts main on main.id = s.checkout_id
+      left join checkouts root on root.id = w.default_checkout_id
+      where w.handle = ''
+      order by coalesce(main.worktree_name, root.worktree_name) is null, w.is_archived, w.created_at, w.id
+    """
+priv const NAME_WORKSPACE: str = "update workspaces set handle = ? where id = ?"
+priv const LINKING: str = "chat-owned-files-v2"
+priv const LINKING_NAME: str = "Linking attachments"
+
+priv fn move_bot_messages(mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
+    for bot in db.all<FirstBot>(BOTS_BY_AGE, [])? {
+        let conversation = server.bots.open_conversation(mut db, bot.id, bot.server_id, bot.created_at)?
+        let ids = [sql.text(conversation.id), sql.text(conversation.user), sql.text(conversation.bot), sql.text(bot.session_id)]
+        let _ = db.run(MOVE_MESSAGES, ids)?
+    }
+    db.script("drop table bot_messages")?
+}
+
+priv fn link_chat_files(mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
+    let total = server.chats.file_sources().len()
+    report_step("running", LINKING, LINKING_NAME, 0, total)?
+    for at in 0..total {
+        server.chats.link_files_from(mut db, at)?
+        report_step("running", LINKING, LINKING_NAME, at + 1, total)?
+    }
+    server.chats.purge_linked_files_with_chats(mut db)?
+    report_step("completed", LINKING, LINKING_NAME, total, total)?
+    db.start_archive_grace()?
+}
+
+priv fn drop_harnessless_chats(mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
+    db.script(HARNESSLESS_CHATS)?
+    for reference in db.all<Reference>(SESSION_REFERENCES, [])? {
+        db.script("delete from ${reference.name} where ${reference.child_column} in (select id from dropped_chats)")?
+    }
+    db.script(FORGET_HARNESSLESS)?
+}
+
+priv fn name_workspaces(mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
+    let allocators = Map.new<str, server.workspaces.Handles>()
+    for workspace in db.all<Unnamed>(UNNAMED_WORKSPACES, [])? {
+        let handles = match allocators.lookup(workspace.project_id) {
+            .Some(known) => known.clone(),
+            .None => server.workspaces.project_handles(mut db, workspace.project_id)?,
+        }
+        let handle = handles.allocate(workspace.id, workspace.worktree_name)
+        let _ = allocators.insert(workspace.project_id.clone(), handles)
+        let _ = db.run(NAME_WORKSPACE, [sql.text(handle), sql.text(workspace.id)])?
+    }
+}
+
+priv fn report_step(state: str, id: str, name: str, completed: u64, total: u64) needs { Watcher } fails { server.db.Failure } {
+    Watcher.upgraded(
+        server.values.object()
+            .with_text("state", state)
+            .with_text("id", id)
+            .with_text("name", name)
+            .with_number("completed", completed)
+            .with_number("total", total),
+    )?
+}

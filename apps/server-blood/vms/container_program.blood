@@ -1,0 +1,128 @@
+namespace server.vms
+
+struct ContainerTool { program: str, version: str }
+
+struct ListedContainer { id: str, is_running: bool, owner: str, machine: str, memory: f64 }
+
+const CONTAINER_PLATFORM: str = "linux/arm64"
+const OWNER_LABEL: str = "codevisor-owner"
+const MACHINE_LABEL: str = "codevisor-machine"
+
+priv const RELEASE_VERSION_OF_CONTAINER: str = "1.3.1"
+priv const RELEASE_ADDRESS_OF_CONTAINER: str = "https://github.com/apple/container/releases/download/1.3.1/container-1.3.1-installer-signed.pkg"
+priv const RELEASE_CHECKSUM_OF_CONTAINER: str = "a7c1b9d7927d30875f2f6c7bd1d0cb06c2daa6ca57ce9e90a5144e898fdf54a8"
+priv const OWN_CONTAINER_PROGRAM: str = "CODEVISOR_CONTAINER_PATH"
+priv const CONTAINER_NOTE: str = "container"
+priv const CONTAINER_LANE: str = "vm-tool:container"
+priv const VERSION_MS: u64 = 10000
+priv const SYSTEM_START_MS: u64 = 1800000
+priv const VERSION_SAID: str = r"version (\d+\.\d+\.\d+)"
+priv const VERSION_PARTS: str = r"^(\d+)\.(\d+)\."
+
+fn container_tool(app: server.app.App) -> Option<ContainerTool> needs { server.app.AppHost } {
+    if app.vm_tools.get(CONTAINER_NOTE) is .Some(known) { if server.files.can_run(known.said("program")) { return .Some(ContainerTool { program: known.said("program"), version: known.said("version") }) } }
+    for program in container_candidates(app) {
+        let .Some(version) = container_version(program) else { continue }
+        app.vm_tools.put(CONTAINER_NOTE, server.values.object().with_text("program", program).with_text("version", version))
+        return .Some(ContainerTool { program: program.clone(), version })
+    }
+    .None
+}
+
+fn has_container(app: server.app.App) -> bool needs { server.app.AppHost } { container_tool(app) is .Some(_) }
+
+fn install_container(app: server.app.App, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    app.in_lane(CONTAINER_LANE, { => if !has_container(app) { container_release().install(app, unpacked_container, { => has_container(app) }, tell)? } })?
+}
+
+fn is_supported_container(version: str) -> bool {
+    let .Some(parts) = server.text.first_match(version, VERSION_PARTS) else { return false }
+    parts.said(1) == "1" && (server.text.leading_number(parts.said(2)) ?? 0) >= 3
+}
+
+fn container_command(app: server.app.App, args: Vec<str>) -> Option<Command> needs { server.app.AppHost } {
+    let tool = container_tool(app)?
+    .Some(Command { program: tool.program, args: args.clone() })
+}
+
+fn container(app: server.app.App, args: Vec<str>, timeout_ms: u64, tell: (server.vms.Told) -> ()) -> server.processes.Answered needs { server.app.AppHost } {
+    let command = container_command(app, args) ?? return server.processes.Answered { exit_code: 127, stdout: "", stderr: "container isn't installed" }
+    command.timeout_ms = timeout_ms
+    command.run(app, tell)
+}
+
+fn must_container(app: server.app.App, args: Vec<str>, timeout_ms: u64, tell: (server.vms.Told) -> ()) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let answered = container(app, args, timeout_ms, tell)
+    if !is_good(answered) { fail trouble("container ${std.text.join(args, " ")} failed (exit ${answered.exit_code}): ${std.text.trim(answered.stderr)}") }
+    answered.stdout
+}
+
+fn is_container_system_up(app: server.app.App) -> bool needs { server.app.AppHost } {
+    let answered = container(app, ["system", "status", "--format", "json"], 0, ignored)
+    is_good(answered) && (server.values.parse_json_text(answered.stdout) ?? server.values.missing()).is_text("status", "running")
+}
+
+fn start_container_system(app: server.app.App, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if is_container_system_up(app) { return }
+    say(tell, "container system start --enable-kernel-install")
+    let _ = must_container(app, ["system", "start", "--enable-kernel-install"], SYSTEM_START_MS, tell)?
+}
+
+fn all_containers(app: server.app.App) -> Vec<ListedContainer> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let listed = container_json(app, ["list", "--all", "--format", "json"])?
+    [listed_container(each) for each in listed.items()]
+}
+
+fn running_containers(app: server.app.App) -> Vec<ListedContainer> needs { server.app.AppHost } fails { server.thrown.Thrown } { [each.clone() for each in all_containers(app)? if each.is_running] }
+
+fn container_images(app: server.app.App) -> Vec<str> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let listed = container_json(app, ["image", "list", "--format", "json"])?
+    [image.record("configuration").said("name") for image in listed.items()]
+}
+
+fn remove_container(app: server.app.App, name: str) needs { server.app.AppHost } { let _ = container(app, ["delete", "--force", name.clone()], 0, ignored) }
+
+priv fn container_json(app: server.app.App, args: Vec<str>) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } { server.values.parse_json_text(must_container(app, args, 0, ignored)?) ?? fail trouble("container sent a list that isn't JSON") }
+
+priv fn listed_container(each: server.values.Value) -> ListedContainer {
+    let configuration = each.record("configuration")
+    let labels = configuration.record("labels")
+    ListedContainer {
+        id: configuration.said("id"),
+        is_running: each.record("status").is_text("state", "running"),
+        owner: labels.said(OWNER_LABEL),
+        machine: labels.said(MACHINE_LABEL),
+        memory: configuration.record("resources").number_of("memoryInBytes") ?? 0.0,
+    }
+}
+
+priv fn container_candidates(app: server.app.App) -> Vec<str> needs { server.app.AppHost } {
+    let environment = server.environment.Environment.inherited()
+    let managed = server.files.join(container_release().folder(app), "bin/container")
+    if environment.filled(OWN_CONTAINER_PROGRAM) is .Some(own) { return [own.clone(), managed] }
+    let folders = server.environment.search_folders(environment.get("PATH") ?? "")
+    folders.push("/usr/local/bin")
+    folders.push("/opt/homebrew/bin")
+    let programs = server.chats.unique([server.files.join(folder, "container") for folder in folders])
+    programs.push(managed)
+    programs
+}
+
+priv fn container_version(program: str) -> Option<str> needs { server.app.AppHost } {
+    if !server.files.can_run(program) { return .None }
+    let launch = server.processes.Launch { program: program.clone(), args: ["--version"], timeout_ns: VERSION_MS * NS_PER_MS }
+    let said = launch.answer()?
+    let found = server.text.first_match(said, VERSION_SAID)?
+    .Some(found.said(1))
+}
+
+priv fn container_release() -> Release { Release { tool: "container", name: "Apple's container", version: RELEASE_VERSION_OF_CONTAINER.clone(), address: RELEASE_ADDRESS_OF_CONTAINER.clone(), checksum: RELEASE_CHECKSUM_OF_CONTAINER.clone() } }
+
+priv fn unpacked_container(archive: str, staging: str) -> Option<str> needs { server.app.AppHost } {
+    let package = "$archive.pkg"
+    server.files.rename(archive, package) ?? return .None
+    let expanded = server.files.join(staging, "expanded")
+    let launch = server.processes.Launch { program: "/usr/sbin/pkgutil", args: ["--expand-full", package, expanded.clone()] }
+    let _ = launch.answer()?
+    .Some(server.files.join(expanded, "Payload"))
+}

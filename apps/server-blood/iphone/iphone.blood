@@ -1,0 +1,86 @@
+namespace server.iphone
+
+pub struct Asked { pub chat: str, pub action: str, pub args: server.values.Value }
+
+const NO_SETUP: str = "Run ios.request_setup for this checkout first."
+
+priv const FLAG: str = "iosDistribution"
+priv const TARGET_MARK: str = "target:"
+priv const BUSY_MARK: str = "busy:"
+
+pub fn is_on(app: server.app.App) -> bool needs { server.app.AppHost } {
+    if !app.settings.uses_desktop || std.os.target() != .MacOs { return false }
+    let flags: Option<Vec<str>> = try app.with_store({ mut store => server.settings.flags_on(mut store.db)? })
+    (flags ?? []).contains(FLAG)
+}
+
+pub fn answer(app: server.app.App, asked: Asked, is_stopped: () -> bool) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    require_on(app)?
+    match asked.action {
+        "status" => return standing(app, asked.chat)?,
+        "devices" => return server.values.list([phone.clone().without("udid") for phone in phones_here()?]),
+        _ => {},
+    }
+    let busy = "$BUSY_MARK${asked.chat}"
+    if !app.iphone.claim(busy, server.values.object()) { fail trouble("Another iOS operation is in progress in this chat.") }
+    let answer = try carry_out(app, asked, is_stopped)
+    app.iphone.drop(busy)
+    match answer {
+        .Ok(known) => known.clone(),
+        .Err(refused) => fail refused.clone(),
+    }
+}
+
+fn require_on(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } { if !is_on(app) { fail server.http.not_found("iOS Distribution is off on this Mac.") } }
+
+fn target_of(app: server.app.App, chat: str) -> Option<server.values.Value> { app.iphone.get("$TARGET_MARK$chat") }
+
+priv fn carry_out(app: server.app.App, asked: Asked, is_stopped: () -> bool) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    match asked.action {
+        "request_setup" => set_up(app, asked)?,
+        "build" => build(app, asked.chat, is_stopped)?,
+        "distribute" => offer(app, asked.chat, asked.args.said("buildId"))?,
+        _ => fail trouble("Unknown iOS action."),
+    }
+}
+
+priv fn standing(app: server.app.App, chat: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let signing = signing_here()?
+    server.values.object()
+        .with_flag("xcode", signing.has_xcode)
+        .with("teamIds", server.values.texts(signing.teams))
+        .with("cloud", cloud_standing(app))
+        .with_some("target", if target_of(app, chat) is .Some(target) { Option<server.values.Value>.Some(shown_target(target)) } else { .None })
+}
+
+priv fn cloud_standing(app: server.app.App) -> server.values.Value needs { server.app.AppHost } {
+    match try reach_cloud(app) {
+        .Ok(_) => server.values.object().with_flag("available", true),
+        .Err(refused) => server.values.object().with_flag("available", false).with_text("reason", refused.message),
+    }
+}
+
+priv fn reach_cloud(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } { delivery_of(app)?.check(app)? }
+
+priv fn set_up(app: server.app.App, asked: Asked) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let scheme = asked.args.said("scheme")
+    let team = asked.args.said("teamId")
+    let place = checked_project(chat_folder(app, asked.chat)?, asked.args.said("project"), scheme)?
+    let signing = signing_here()?
+    if !signing.has_xcode || !signing.teams.contains(team) { fail trouble("Set up this Apple Developer team in Xcode on the Mac.") }
+    let phone = phone_with(asked.args.said("deviceId"))? ?? fail trouble("Pair the iPhone with Xcode on this Mac, then check devices again.")
+    require_on(app)?
+    let target = server.values.object().with_text("root", place.root).with_text("project", place.project).with_text("scheme", scheme).with_text("teamId", team).with("phone", phone)
+    app.iphone.put("$TARGET_MARK${asked.chat}", target.clone())
+    server.values.object().with_text("outcome", "ready").with("target", shown_target(target))
+}
+
+priv fn shown_target(target: server.values.Value) -> server.values.Value {
+    let phone = target.record("phone")
+    server.values.object()
+        .with_copy("project", target)
+        .with_copy("scheme", target)
+        .with_copy("teamId", target)
+        .with_copy("deviceId", phone)
+        .with_copy_as("device", phone, "name")
+}

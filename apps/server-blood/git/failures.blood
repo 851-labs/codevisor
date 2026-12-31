@@ -1,0 +1,45 @@
+namespace server.git
+
+pub fn git_missing() -> server.thrown.Thrown { named_failure("GitMissingError", "locate", "Git isn't installed on this machine") }
+
+pub fn git_error(operation: str, message: str) -> server.thrown.Thrown { named_failure("GitError", operation, message) }
+
+pub fn is_missing(thrown: server.thrown.Thrown) -> bool { thrown.name == "GitMissingError" }
+
+pub fn command_failure(output: std.sys.Output) -> server.thrown.Thrown {
+    let name = "GitCommandError"
+    let code: server.thrown.Field = match output.status {
+        .Code { code } => server.thrown.number_field("exitCode", code.to_i64()),
+        .Signal { .. } | .Unknown => server.thrown.null_field("exitCode"),
+    }
+    server.thrown.Thrown {
+        name: name.clone(),
+        message: complaint_in(output),
+        fields: [server.thrown.text_field("name", name), server.thrown.text_field("stderr", output.stderr.clone()), code],
+    }
+}
+
+priv fn named_failure(name: str, operation: str, message: str) -> server.thrown.Thrown {
+    server.thrown.Thrown {
+        name: name.clone(),
+        message: message.clone(),
+        fields: [server.thrown.text_field("operation", operation.clone()), server.thrown.text_field("name", name.clone())],
+    }
+}
+
+priv fn complaint_in(output: std.sys.Output) -> str {
+    let lines: Vec<str> = [without_label(line) for line in output.stderr.split("\n")]
+    let said: Vec<str> = [line.clone() for line in lines if line != ""]
+    if said.len() > 0 { return std.text.join(said, "\n") }
+    match output.status {
+        .Code { code } => "git exited with $code",
+        .Signal { .. } | .Unknown => "git exited with null",
+    }
+}
+
+priv fn without_label(line: str) -> str {
+    for label in ["error:", "fatal:"] {
+        if line.starts_with(label) { return std.text.trim(line[label.len()..]).clone() }
+    }
+    std.text.trim(line).clone()
+}

@@ -1,0 +1,72 @@
+namespace server.checkouts
+
+pub enum FolderNaming { Production, Development, After { base: str } }
+
+priv const PRODUCTION_TRIES: u64 = 20
+priv const DEVELOPMENT_TRIES: u64 = 100
+priv const LONGEST_FOLDER_NAME: u64 = 64
+priv const ID_LETTERS: u64 = 8
+priv const NUMBERS: u64 = 10000
+
+pub fn FolderNaming.available(naming: FolderNaming, taken: std.Set<str>) -> str needs { std.sys.Random } {
+    match naming {
+        .Production => production_name(taken),
+        .Development => development_name(taken),
+        .After { base } => name_after(base, taken),
+    }
+}
+
+priv fn production_name(taken: std.Set<str>) -> str needs { std.sys.Random } {
+    let names = production_names()
+    for _ in 0..PRODUCTION_TRIES {
+        let name = names[number_below(names.len())]
+        if !taken.contains(name) { return name.clone() }
+    }
+    let start = number_below(names.len())
+    for step in 0..names.len() {
+        let name = names[(start + step) % names.len()]
+        if !taken.contains(name) { return name.clone() }
+    }
+    loop {
+        let name = "${names[number_below(names.len())]}-${short_id()}"
+        if !taken.contains(name) { return name }
+    }
+}
+
+priv fn development_name(taken: std.Set<str>) -> str needs { std.sys.Random } {
+    let names = development_names()
+    for _ in 0..DEVELOPMENT_TRIES {
+        let name = numbered(names[number_below(names.len())], number_below(NUMBERS))
+        if !taken.contains(name) { return name }
+    }
+    let start = number_below(names.len() * NUMBERS)
+    let at = start
+    while taken.contains(numbered(names[at / NUMBERS % names.len()], at % NUMBERS)) { at += 1 }
+    numbered(names[at / NUMBERS % names.len()], at % NUMBERS)
+}
+
+priv fn numbered(name: str, number: u64) -> str {
+    let digits = "${NUMBERS + number}"
+    "$name-${digits[1..]}"
+}
+
+priv fn name_after(base: str, taken: std.Set<str>) -> str {
+    if !taken.contains(base) { return base.clone() }
+    let number: u64 = 2
+    while taken.contains(shortened(base, "-$number")) { number += 1 }
+    shortened(base, "-$number")
+}
+
+priv fn shortened(base: str, suffix: str) -> str {
+    let kept = ""
+    let room = LONGEST_FOLDER_NAME - suffix.len()
+    for letter in base.chars() {
+        if room == 0 { break }
+        kept.push_char(letter)
+        room -= 1
+    }
+    while kept.ends_with("-") { kept = kept[..kept.len() - 1].clone() }
+    "$kept$suffix"
+}
+
+priv fn short_id() -> str needs { std.sys.Random } { std.text.replace(server.files.unique_name(), "-", "")[..ID_LETTERS].clone() }

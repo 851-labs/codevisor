@@ -1,0 +1,123 @@
+namespace server.consoles
+
+linear struct Screen { terminal: str, is_modern: bool, frames: Option<server.link.Frames>, sent_seq: u64, sent_bytes: u64, size: str, pace_ns: u64, batch: Batch, is_stale: bool }
+
+struct Batch { text: str, seq: u64, due_at: Option<u64> }
+
+priv const HIGH_WATER: u64 = 1048576
+priv const QUICK_MS: f64 = 20.0
+priv const LEAST_PACE_MS: f64 = 2.0
+priv const MOST_PACE_MS: f64 = 40.0
+priv const NS_PER_MS: f64 = 1000000.0
+
+fn Screen.new(viewing: Viewing, move frames: Option<server.link.Frames>) -> Screen {
+    Screen {
+        terminal: viewing.terminal.clone(),
+        is_modern: viewing.is_modern,
+        frames: move frames,
+        sent_seq: viewing.last_seq,
+        sent_bytes: 0,
+        size: "",
+        pace_ns: 0,
+        batch: no_batch(),
+        is_stale: false,
+    }
+}
+
+fn Screen.close(move screen: Screen) needs { server.app.AppHost } {
+    let Screen { terminal, is_modern, frames, sent_seq, sent_bytes, size, pace_ns, batch, is_stale } = move screen
+    close_frames(move frames)
+}
+
+fn Screen.pace(mut screen: Screen, round_trip_ms: f64) { screen.pace_ns = (coalesce_delay_ms(round_trip_ms) * NS_PER_MS).to_u64() }
+
+fn Screen.draw(mut screen: Screen, app: server.app.App, outbox: server.http.Outbox) needs { server.app.AppHost } {
+    if screen.is_stale { screen.catch_up(app, outbox) }
+    let backlog = if screen.frames is .Some(frames) { frames.take() } else { return }
+    screen.sent_bytes = 0
+    for frame in backlog.frames {
+        if screen.is_stale { break }
+        screen.show(frame, outbox)
+    }
+    if !screen.is_stale { screen.settle_batch(outbox) }
+    if backlog.is_behind { screen.fall_behind() }
+    if screen.is_stale { outbox.wake() }
+    if backlog.is_lost { outbox.cut() }
+}
+
+fn coalesce_delay_ms(round_trip_ms: f64) -> f64 {
+    if !(round_trip_ms > QUICK_MS) { return 0.0 }
+    std.num.min(MOST_PACE_MS, std.num.max(LEAST_PACE_MS, (round_trip_ms / 2.0).round()))
+}
+
+priv fn Screen.catch_up(mut screen: Screen, app: server.app.App, outbox: server.http.Outbox) needs { server.app.AppHost } {
+    screen.is_stale = false
+    let connected = try app.runner.connect_terminal(screen.terminal, screen.sent_seq, outbox)
+    match move connected {
+        .Ok(frames) => close_frames(std.mem.replace(mut screen.frames, .Some(move frames))),
+        .Err(_) => outbox.close(NORMAL, ""),
+    }
+}
+
+priv fn Screen.show(mut screen: Screen, frame: server.values.Value, outbox: server.http.Outbox) {
+    if frame.is_text("type", "size") {
+        let size = "${frame.number_of("cols") ?? 0.0}x${frame.number_of("rows") ?? 0.0}"
+        if size == screen.size { return }
+        screen.size = size
+    }
+    if frame.is_text("type", "output") && !frame.is_on("reset") { return screen.gather(frame, outbox) }
+    screen.flush(outbox)
+    screen.send(frame, outbox)
+}
+
+priv fn Screen.gather(mut screen: Screen, frame: server.values.Value, outbox: server.http.Outbox) {
+    screen.batch.text.push(frame.said("data"))
+    screen.batch.seq = sequence_of(frame)
+    if screen.batch.text.len() > HIGH_WATER { screen.flush(outbox) }
+}
+
+priv fn Screen.settle_batch(mut screen: Screen, outbox: server.http.Outbox) needs { std.sys.Clock } {
+    if screen.batch.text.is_empty() { return }
+    let now = std.sys.Clock.now()
+    let due_at = screen.batch.due_at ?? now + screen.pace_ns
+    if due_at <= now { return screen.flush(outbox) }
+    screen.batch.due_at = .Some(due_at)
+    outbox.wake_at(due_at)
+}
+
+priv fn Screen.flush(mut screen: Screen, outbox: server.http.Outbox) {
+    let batch = std.mem.replace(mut screen.batch, no_batch())
+    if batch.text.is_empty() { return }
+    screen.send(server.values.object().with_text("type", "output").with_number("seq", batch.seq).with_text("data", batch.text), outbox)
+}
+
+priv fn Screen.send(mut screen: Screen, frame: server.values.Value, outbox: server.http.Outbox) {
+    let seq = sequence_of(frame)
+    screen.sent_seq = std.num.max(screen.sent_seq, seq)
+    if screen.is_modern && frame.is_text("type", "output") {
+        let bytes = binary_output(seq, frame.said("data"), frame.is_on("reset"))
+        screen.sent_bytes += bytes.len()
+        outbox.send_binary(bytes.view_of())
+    } else {
+        let text = frame.to_json()
+        screen.sent_bytes += text.len()
+        outbox.send_text(text)
+    }
+    if screen.sent_bytes > HIGH_WATER { screen.fall_behind() }
+}
+
+priv fn Screen.fall_behind(mut screen: Screen) {
+    screen.is_stale = true
+    screen.batch = no_batch()
+}
+
+priv fn close_frames(move frames: Option<server.link.Frames>) needs { server.app.AppHost } {
+    match move frames {
+        .Some(open) => server.link.Frames.close(move open),
+        .None => {},
+    }
+}
+
+priv fn no_batch() -> Batch { Batch { text: "", seq: 0, due_at: .None } }
+
+priv fn sequence_of(frame: server.values.Value) -> u64 { (frame.number_of("seq") ?? 0.0).to_u64() }

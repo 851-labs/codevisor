@@ -1,0 +1,71 @@
+namespace server.gateway
+
+priv linear struct Calling { run: Run, call: server.sandbox.ToolCall, caller: server.sandbox.Caller, working: std.sync.Shared<std.sync.Atomic<u32>> }
+
+priv const BROWSER: str = "browser."
+priv const SHOWS_BUILD: str = "codevisor.ios.distribute"
+priv const NO_CHAT: str = "Open a project chat to show the iPhone download."
+priv const NO_CARD: str = "The other Mac didn't return the iPhone download."
+priv const UNAVAILABLE: str = "machine_unavailable"
+
+fn Run.start_call(run: Run, call: server.sandbox.ToolCall, move caller: server.sandbox.Caller, move working: std.sync.Shared<std.sync.Atomic<u32>>) needs { server.app.AppHost } {
+    let _ = working.with { count => count.fetch_add(1, .AcqRel) }
+    run.app.jobs.note_started(run.job, call.path)
+    let calling = Calling { run: run.share(), call: call.clone(), caller: move caller, working: move working }
+    run.app.crew.keep(std.sys.Thread.spawn<Calling, ()>(move calling, std.sys.Thread.Options {}, |move calling| {
+        let answer = calling.answer()
+        Calling.end(move calling, answer)
+    }), { move refused => Calling.end(move refused, .Err(server.sandbox.ToolProblem {})) })
+}
+
+priv fn Calling.answer(calling: Calling) -> Result<server.values.Value, server.sandbox.ToolProblem> needs { server.app.AppHost } {
+    let run = calling.run
+    let call = calling.call
+    let machine = other_machine(run.app, call.target)
+    let step = run.begin_step(StepCall { path: call.path.clone(), is_internal: call.target.is_on("internal"), machine: machine.clone() })
+    let answer: Result<server.values.Value, server.sandbox.ToolProblem> = if machine is .Some(known) { try run.answer_from(known, call) } else { try call_tool(run, call.path, call.args) }
+    run.end_step(step, answer)
+    answer
+}
+
+priv fn Calling.end(move calling: Calling, answer: Result<server.values.Value, server.sandbox.ToolProblem>) needs { server.app.AppHost } {
+    let Calling { run, call, caller, working } = move calling
+    run.app.jobs.note_ended(run.job, call.path)
+    match answer {
+        .Ok(value) => server.sandbox.Caller.answer(move caller, value),
+        .Err(refusal) => server.sandbox.Caller.refuse(move caller, refusal),
+    }
+    let _ = working.with { count => count.fetch_sub(1, .AcqRel) }
+    std.sync.Shared.release_atomic(move working)
+    Run.release(move run)
+}
+
+priv fn other_machine(app: server.app.App, target: server.values.Value) -> Option<server.values.Value> {
+    let machine = target.owned("machine")?
+    if machine == app.settings.id { return .None }
+    .Some(server.values.object().with_text("id", machine).with_text("name", target.owned("machineName") ?? machine))
+}
+
+priv fn Run.answer_from(run: Run, machine: server.values.Value, call: server.sandbox.ToolCall) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let answer = run.call_elsewhere(machine, call)?
+    if call.path != SHOWS_BUILD { return answer }
+    if server.managed.is_managed(run.app) || is_external(run.door.chat) { fail problem(NO_CHAT) }
+    let card = answer.record("card")
+    if !server.shapes.matches("TranscriptIOSBuild", card) { fail problem(NO_CARD) }
+    server.iphone.show_card(run.app, run.door.chat, card) catch { refused => fail problem(refused.message) }
+    answer.part("result") ?? server.values.missing()
+}
+
+priv fn Run.call_elsewhere(run: Run, machine: server.values.Value, call: server.sandbox.ToolCall) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    if server.fleet.is_fleet_path(call.path) { fail problem("Unknown tool: ${call.path}") }
+    if !app_is_linked(run.app) {
+        let details = server.values.object().with_copy_as("machineId", machine, "id").with_copy("name", machine).with_text("phase", "before-send")
+        fail coded_problem("${machine.said("name")} is unreachable: this server has no machine link", UNAVAILABLE, .Some(details))
+    }
+    if call.path.starts_with(BROWSER) { run.note_remote_browser(machine.said("id")) }
+    server.fleet.call_machine(run.app, machine.said("id"), call.path, run.with_caller_defaults(call.path, call.args), run.origin(), { => run.is_stopped() }) catch { trouble =>
+        fail server.sandbox.ToolProblem { message: trouble.message, code: trouble.code, details: trouble.details }
+    }
+}
+
+priv fn app_is_linked(app: server.app.App) -> bool { server.fleet.is_linked(app) }

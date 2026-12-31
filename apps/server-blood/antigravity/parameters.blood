@@ -1,0 +1,22 @@
+namespace server.antigravity
+
+pub fn parameter(parameters: server.values.Value, names: [str]) -> Option<server.values.Value> {
+    for name in names {
+        if server.harness.field_of(parameters, name) is .Some(value) { return .Some(value) }
+        if server.harness.field_of(parameters, camel_case(name)) is .Some(value) { return .Some(value) }
+    }
+    .None
+}
+
+pub fn text_parameter(parameters: server.values.Value, names: [str]) -> Option<str> {
+    let value = parameter(parameters, names)?
+    let text = value.as_text()?
+    if text == "" { .None } else { .Some(text.to_owned()) }
+}
+
+pub fn listed_parameter(parameters: server.values.Value, name: str) -> Vec<server.values.Value> {
+    let .Some(listed) = parameter(parameters, [name.clone()]) else { return [parameters.clone()] }
+    if listed.is_list() { listed.items().to_vec() } else { [parameters.clone()] }
+}
+
+priv fn camel_case(name: str) -> str { "${std.text.lower(name[..1])}${name[1..]}" }

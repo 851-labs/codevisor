@@ -1,0 +1,171 @@
+namespace server.browser
+
+pub linear struct Desk { priv table: std.sync.Shared<std.sync.Mutex<Table>>, pub running: server.app.Names, pub agents: server.app.Notes }
+
+priv linear struct Table {
+    open: Vec<Open>,
+    held: std.Map<str, Held>,
+    chosen: std.Map<str, server.tabs.Kind>,
+    platforms: std.Map<str, str>,
+    mirrors: std.Map<str, Mirror>,
+    rerouting: std.Set<str>,
+    inventories: std.Map<str, server.values.Value>,
+}
+
+priv linear struct Open { key: str, browser: server.tabs.Browser }
+
+pub fn Desk.new() -> Desk {
+    let table = Table {
+        open: std.Vec.new_linear<Open>(),
+        held: std.Map.new<str, Held>(),
+        chosen: std.Map.new<str, server.tabs.Kind>(),
+        platforms: std.Map.new<str, str>(),
+        mirrors: std.Map.new<str, Mirror>(),
+        rerouting: std.Set.new<str>(),
+        inventories: std.Map.new<str, server.values.Value>(),
+    }
+    Desk { table: std.sync.Shared.new_mutex(move table), running: server.app.Names.new(), agents: server.app.Notes.new() }
+}
+
+pub fn Desk.share(desk: Desk) -> Desk { Desk { table: desk.table.share(), running: desk.running.share(), agents: desk.agents.share() } }
+
+pub fn Desk.release(move desk: Desk) {
+    let Desk { table, running, agents } = move desk
+    std.sync.Shared.release_mutex_with(move table, { move last => Table.release(move last) })
+    server.app.Names.release(move running)
+    server.app.Notes.release(move agents)
+}
+
+pub fn Desk.browser(desk: Desk, key: str) -> Option<server.tabs.Browser> {
+    desk.look({ mut table =>
+        let at = table.open.find_index({ open => open.key == key }) ?? return .None
+        .Some(table.open[at].browser.share())
+    })
+}
+
+pub fn Desk.keep(desk: Desk, key: str, move browser: server.tabs.Browser) {
+    let old = desk.take(key)
+    if move old is .Some(last) { server.tabs.Browser.release(move last) }
+    let open = Open { key: key.clone(), browser: move browser }
+    std.sync.Shared.with_mutex(desk.table, { mut table => table.open.push_linear(move open) })
+}
+
+pub fn Desk.take(desk: Desk, key: str) -> Option<server.tabs.Browser> {
+    let taken: Option<Open> = desk.look({ mut table =>
+        let at = table.open.find_index({ open => open.key == key }) ?? return .None
+        try table.open.swap_remove(at)
+    })
+    let .Some(found) = move taken else { return .None }
+    let Open { key, browser } = move found
+    .Some(move browser)
+}
+
+pub fn Desk.drop_browser(desk: Desk, key: str, id: str) {
+    let gone: Option<Open> = desk.look({ mut table =>
+        let at = table.open.find_index({ open => open.key == key && open.browser.id == id }) ?? return .None
+        try table.open.swap_remove(at)
+    })
+    let .Some(found) = move gone else { return }
+    let Open { key: known, browser } = move found
+    server.tabs.Browser.release(move browser)
+}
+
+pub fn Desk.keys(desk: Desk) -> Vec<str> { desk.look({ mut table => [open.key.clone() for open in table.open] }) }
+
+pub fn Desk.held(desk: Desk, place: Place) -> Held { desk.look({ mut table => table.held_at(place) }) }
+
+pub fn Desk.change(desk: Desk, place: Place, change: (mut Held) -> ()) {
+    desk.look({ mut table =>
+        let held = table.held_at(place)
+        change(mut held)
+        let _ = table.held.insert(place.name(), held)
+    })
+}
+
+pub fn Desk.held_by(desk: Desk, chat: str) -> Vec<Held> { desk.look({ mut table => [held.clone() for held in table.held.values_view() if held.place.chat == chat] }) }
+
+pub fn Desk.forget_place(desk: Desk, place: Place) { desk.look({ mut table => let _ = table.held.remove(place.name()) }) }
+
+fn Desk.adopt(desk: Desk, key: str, popup: str, opener: str) {
+    desk.look({ mut table =>
+        if table.held.values_view().any({ held => held.owns(popup) }) { return () }
+        for held in [known.clone() for known in table.held.values_view()] {
+            if held.place.key != key || !held.owns(opener) { continue }
+            let grown = held.clone()
+            grown.take_tab(popup, .Created)
+            let _ = table.held.insert(held.place.name(), grown)
+            return ()
+        }
+    })
+}
+
+pub fn Desk.owned_tabs(desk: Desk) -> Vec<str> {
+    let all: Vec<str> = []
+    desk.look({ mut table => for held in table.held.values_view() { for tab in held.tabs { all.push(tab.id.clone()) } } })
+    all
+}
+
+pub fn Desk.chosen(desk: Desk, chat: str) -> Option<server.tabs.Kind> { desk.look({ mut table => if table.chosen.lookup(chat) is .Some(kind) { Option<server.tabs.Kind>.Some(kind) } else { .None } }) }
+
+pub fn Desk.choose(desk: Desk, chat: str, kind: server.tabs.Kind) { desk.look({ mut table => let _ = table.chosen.insert(chat.clone(), kind) }) }
+
+pub fn Desk.platform(desk: Desk, chat: str) -> Option<str> { desk.look({ mut table => if table.platforms.lookup(chat) is .Some(name) { Option<str>.Some(name.clone()) } else { .None } }) }
+
+pub fn Desk.begin_turn(desk: Desk, chat: str, platform: Option<str>) {
+    desk.look({ mut table =>
+        let _ = table.platforms.remove(chat)
+        if platform is .Some(name) { let _ = table.platforms.insert(chat.clone(), name.clone()) }
+        let _ = table.rerouting.insert(chat.clone())
+    })
+}
+
+pub fn Desk.is_rerouting(desk: Desk, chat: str) -> bool { desk.look({ mut table => table.rerouting.contains(chat) }) }
+
+pub fn Desk.take_reroute(desk: Desk, chat: str) -> bool {
+    desk.look({ mut table =>
+        let was = table.rerouting.contains(chat)
+        if was { let _ = table.rerouting.remove(chat) }
+        was
+    })
+}
+
+pub fn Desk.forget_chat(desk: Desk, chat: str) {
+    desk.look({ mut table =>
+        let _ = table.chosen.remove(chat)
+        let _ = table.platforms.remove(chat)
+        let _ = table.rerouting.remove(chat)
+    })
+}
+
+pub fn Desk.keep_inventory(desk: Desk, id: str, inventory: server.values.Value) { desk.look({ mut table => let _ = table.inventories.insert(id.clone(), inventory.clone()) }) }
+
+pub fn Desk.inventory(desk: Desk, id: str) -> Option<server.values.Value> { desk.look({ mut table => if table.inventories.lookup(id) is .Some(known) { Option<server.values.Value>.Some(known.clone()) } else { .None } }) }
+
+fn Desk.take_mirror(desk: Desk, id: str) -> Mirror { desk.look({ mut table => if table.mirrors.remove(id) is .Some(known) { known.clone() } else { Mirror {} } }) }
+
+fn Desk.keep_mirror(desk: Desk, id: str, mirror: Mirror) { desk.look({ mut table => let _ = table.mirrors.insert(id.clone(), mirror.clone()) }) }
+
+fn Desk.cursor_of(desk: Desk, place: Place) -> server.hands.Cursor {
+    desk.look({ mut table =>
+        let held = table.held_at(place)
+        if held.cursor is .Some(known) { return known.clone() }
+        let taken: Vec<server.hands.Cursor> = []
+        for other in table.held.values_view() { if other.cursor is .Some(cursor) { taken.push(cursor.clone()) } }
+        let cursor = server.hands.cursor_for(place.name(), taken)
+        held.cursor = .Some(cursor.clone())
+        let _ = table.held.insert(place.name(), held)
+        cursor
+    })
+}
+
+priv fn Desk.look<R: ?Discard>(desk: Desk, work: (mut Table) -> R) -> R { std.sync.Shared.with_mutex(desk.table, work) }
+
+priv fn Table.held_at(table: Table, place: Place) -> Held { if table.held.lookup(place.name()) is .Some(known) { known.clone() } else { Held { place: place.clone() } } }
+
+priv fn Table.release(move table: Table) {
+    let Table { open, held, chosen, platforms, mirrors, rerouting, inventories } = move table
+    std.Vec.drain_with(move open, { move last =>
+        let Open { key, browser } = move last
+        server.tabs.Browser.release(move browser)
+    })
+}

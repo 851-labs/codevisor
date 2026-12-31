@@ -1,0 +1,182 @@
+namespace server.dbhome
+
+priv const LOTS: u64 = 1099511627776
+priv const OLD_MOMENT_NS: i64 = 1700000000000000000
+
+priv struct Machine { folder: str, path: str, ground: Ground }
+
+priv bundle TestHost = { HomeHost, std.sys.ProcSys }
+
+priv fn new_machine(kind: str, free_bytes: u64) -> Machine needs { TestHost } fails { server.thrown.Thrown } {
+    let folder = server.files.canonical(server.files.make_temporary_folder("codevisor-home-")?)?
+    let network = "$folder/workspace"
+    server.files.create_folders(network)?
+    server.files.create_folders("$folder/opt")?
+    let mounts: Vec<server.storage.Mount> = [
+        server.storage.Mount { path: "/", kind: "overlay", options: [] },
+        server.storage.Mount { path: network.clone(), kind: kind.clone(), options: [] },
+    ]
+    let ground = Ground { machine_folder: "$folder/opt", table: server.storage.Table { platform: .Linux, mounts }, free_bytes: .Some(free_bytes) }
+    Machine { path: "$network/server.sqlite", ground, folder }
+}
+
+priv fn Machine.open(machine: Machine) -> Home needs { TestHost } { open_home(machine.path, machine.ground) }
+
+priv fn Machine.wipe(machine: Machine) needs { TestHost } fails { server.thrown.Thrown } {
+    server.files.remove_tree_quietly(machine.ground.machine_folder)
+    server.files.create_folders(machine.ground.machine_folder)?
+}
+
+priv fn write(path: str, value: str) needs { server.sqlite.Engine } fails { server.thrown.Thrown } {
+    use_database(path, { mut db => try {
+        db.script("create table if not exists notes (value text)")?
+        let _ = db.run("insert into notes values (?)", [.Text(value.clone())])?
+    } })?
+}
+
+priv fn notes(path: str) -> Vec<str> needs { server.sqlite.Engine } fails { server.thrown.Thrown } {
+    let found: Vec<str> = []
+    use_database(path, { mut db => try { found = db.texts("select value from notes", [])? } })?
+    found
+}
+
+priv fn save(home: Home) needs { TestHost } fails { server.thrown.Thrown } {
+    let saved_copy = home.saved_copy.clone() ?? ""
+    save_database(Places { database: home.database.clone(), saved_copy: saved_copy.clone() })?
+}
+
+test "moves a database off a network disk and keeps using it there" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, server.files.Access, server.sqlite.Engine } {
+        let machine = new_machine("fuse.mfs", LOTS)?
+        defer server.files.remove_tree_quietly(machine.folder)
+        write(machine.path, "before")?
+        let home = machine.open()
+        write(home.database, "after")?
+        assert home.saved_copy == .Some(machine.path.clone())
+        assert home.database.starts_with(machine.ground.machine_folder)
+        assert notes(machine.open().database)? == ["before", "after"]
+        assert notes(machine.path)? == ["before"]
+    }
+}
+
+test "brings back the saved copy after the machine's disk is wiped" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, server.files.Access, server.sqlite.Engine } {
+        let machine = new_machine("fuse.mfs", LOTS)?
+        defer server.files.remove_tree_quietly(machine.folder)
+        let home = machine.open()
+        write(home.database, "saved")?
+        save(home)?
+        write(home.database, "lost")?
+        machine.wipe()?
+        assert notes(machine.open().database)? == ["saved"]
+    }
+}
+
+test "keeps newer writes when only the save finished before a restart" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, server.files.Access, server.sqlite.Engine } {
+        let machine = new_machine("fuse.mfs", LOTS)?
+        defer server.files.remove_tree_quietly(machine.folder)
+        let home = machine.open()
+        write(home.database, "first")?
+        save(home)?
+        write(home.database, "second")?
+        save(home)?
+        write(home.database, "third")?
+        assert notes(machine.open().database)? == ["first", "second", "third"]
+    }
+}
+
+test "follows a version that kept writing to the network disk" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, server.files.Access, server.sqlite.Engine } {
+        let machine = new_machine("fuse.mfs", LOTS)?
+        defer server.files.remove_tree_quietly(machine.folder)
+        let home = machine.open()
+        write(home.database, "shared")?
+        save(home)?
+        write(machine.path, "older version")?
+        let moment = std.time.Timestamp { ns: OLD_MOMENT_NS }
+        std.sys.Fs.set_times(machine.path, .At(moment), .At(moment))?
+        assert notes(machine.open().database)? == ["shared", "older version"]
+    }
+}
+
+test "waits for another program to let go of the network database" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, server.files.Access, server.sqlite.Engine } {
+        let machine = new_machine("fuse.mfs", LOTS)?
+        defer server.files.remove_tree_quietly(machine.folder)
+        write(machine.path, "logged")?
+        let reader = server.sqlite.open_connection(machine.path, server.sqlite.OpenOptions {})?
+        defer server.sqlite.close_connection(move reader)
+        server.sqlite.run_script(mut reader, "insert into notes values ('kept open')")?
+        assert machine.open() == Home { database: machine.path.clone() }
+    }
+}
+
+test "stays on the network disk when the machine's disk is short of space" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, server.files.Access, server.sqlite.Engine } {
+        let machine = new_machine("fuse.mfs", 1024)?
+        defer server.files.remove_tree_quietly(machine.folder)
+        write(machine.path, "here")?
+        assert machine.open() == Home { database: machine.path.clone() }
+    }
+}
+
+test "leaves a database alone that isn't on a network disk" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, server.files.Access, server.sqlite.Engine } {
+        let machine = new_machine("ext4", LOTS)?
+        defer server.files.remove_tree_quietly(machine.folder)
+        write(machine.path, "here")?
+        assert machine.open() == Home { database: machine.path.clone() }
+        assert server.files.entries_of(machine.ground.machine_folder)?.is_empty()
+    }
+}
+
+test "skips ahead of the revisions a restore may have lost" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, server.files.Access, server.sqlite.Engine } {
+        let machine = new_machine("fuse.mfs", LOTS)?
+        defer server.files.remove_tree_quietly(machine.folder)
+        use_database(machine.path, { mut db => try db.script(JOURNAL) })?
+        let home = machine.open()
+        use_database(home.database, { mut db => try {
+            assert db.whole("select revision from sessions", [])? == .Some(1000007)
+            assert db.whole("select floor from sync_watermarks where subject_id = 'session:chat'", [])? == .Some(1000007)
+            assert db.whole("select floor from sync_watermarks where subject_id = 'global'", [])? == .Some(1000001)
+        } })?
+    }
+}
+
+test "saves at the start, after changes, and says once that saving fails" {
+    let diary = Diary {}
+    let saves: u64 = 0
+    assert diary.look(.Some(1), { =>
+        saves += 1
+        .Ok(())
+    }) is .None
+    assert diary.look(.Some(1), { =>
+        saves += 1
+        .Ok(())
+    }) is .None
+    assert saves == 1
+    assert diary.look(.Some(2), { => .Err(server.thrown.Thrown.plain("full")) }) == .Some("full")
+    assert diary.look(.Some(2), { => .Err(server.thrown.Thrown.plain("full")) }) is .None
+    assert diary.look(.Some(2), { =>
+        saves += 1
+        .Ok(())
+    }) is .None
+    assert saves == 2
+    assert !diary.is_failing
+}
+
+test "rests longer after a slow save" {
+    assert rest_after(1000000) == CHECK_EVERY_NS
+    assert rest_after(6000000000) == 60000000000
+}
+
+priv const JOURNAL: str = """
+    create table sessions (id text primary key, revision integer not null);
+    create table events (sequence integer primary key autoincrement, body text);
+    create table session_events (session_id text, revision integer);
+    create table sync_watermarks (subject_id text primary key, floor integer not null);
+    insert into sessions values ('chat', 7);
+    insert into events (body) values ('one');
+    """

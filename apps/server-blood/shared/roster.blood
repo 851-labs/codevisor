@@ -1,0 +1,41 @@
+namespace server.shared
+
+priv const OTHER_HARNESS: str = "Account belongs to another harness"
+priv const SIGN_IN_FIRST: str = "Sign in to this account first"
+
+pub fn listed(app: server.app.App, harness: str, is_for_sharing: bool = false) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } {
+    reconcile(app)?
+    let chosen = selected(app, harness)? ?? ""
+    let rows: Vec<server.values.Value> = []
+    for account in accounts(app)? {
+        if !account.is_text("harnessId", harness) { continue }
+        if probe(app, account.said("id"), is_for_sharing)? is .Some(row) { rows.push(row.with_flag("isActive", account.is_text("id", chosen))) }
+    }
+    if is_for_sharing { return rows }
+    for row in stored_accounts(app, harness)? { if !is_shared_id(row.said("id")) { rows.push(row.clone()) } }
+    rows
+}
+
+pub fn stored_accounts(app: server.app.App, harness: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let known = [account.said("id") for account in accounts(app)?]
+    let rows: Vec<server.values.Value> = []
+    for row in rows_of(app, harness)? {
+        let id = row.said("id")
+        let is_hidden = if is_shared_id(id) { !known.contains(id) } else { is_capturing(app, id) || alias_of(app, id)? is .Some(_) }
+        if !is_hidden { rows.push(shown(row)) }
+    }
+    rows
+}
+
+pub fn activate(app: server.app.App, harness: str, id: str) -> bool needs { server.app.AppHost } fails { server.vault.Refusal } {
+    if !app.settings.shares_accounts { return false }
+    let account = account_of(app, id)? ?? return false
+    if !account.is_text("harnessId", harness) { fail server.vault.outage(OTHER_HARNESS) }
+    if !account.has("credential") { fail server.vault.outage(SIGN_IN_FIRST) }
+    let shared = account.said("id")
+    let _ = token(app, shared, .None)?
+    select(app, harness, shared)?
+    apply_selection(app, harness)?
+    let _ = probe(app, shared)?
+    true
+}

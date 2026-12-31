@@ -1,0 +1,117 @@
+namespace server.app
+
+@derive(Copy, Eq) pub enum Duty { CloneProject, SetUpWorktree, ArchiveWorkspace, ReclaimChat, DrainQueue, RunPrompt, RunDeferredArchive, CatchUp, RunInstall, SwapApp, RefreshStandings, CheckSignIn, SweepTurns, SweepArchives, CheckUpdates, SetUpAgents, FinishGitWork, DrainForRestart, GiveUpRestart, ContinueAfterUpdate, ResumeAfterRestart, ResumeChats, RunUpdates, SuggestProjects, AnswerFolder, RefreshLink, RefreshIcon, ReconcileSync, RefreshSignIns, RenewCredential, RenewSignIn, ConnectServer, CheckServerSignIn, RestoreServers, RestockTools, RefreshReadiness, JoinCloud, OpenTunnel, TakeInboxItem, SendFleetCalls, FinishRemoteBrowsing, RefreshCloud, ReconcileAccounts, AnswerAccount, RefreshCatalog, WatchSources, StartEvents, AdoptCards, SettlePlugins, PrepareChrome, SetUpBrowser, RestoreCopies, RetryRemovals, DropOrphans, SetUpSandbox, WatchSandboxes, RestoreSandbox, UploadEnvironment, FollowCloudSandbox, SaveCheckpoint, InstallDesktopPackages, ResumeDesktop, FollowScreen, GreetScreen, AnswerLaunch, SendFault, SendCount, RunManagedTurn, SettleManagedTurn, RunManagedCommand, RefreshSandboxPlugins, MoveFiles, WelcomePost, CopyFeedMedia }
+
+priv linear struct Errand { app: App, duty: Duty, about: server.values.Value }
+
+pub fn App.later(app: App, duty: Duty, about: server.values.Value) needs { AppHost } {
+    let errand = Errand { app: app.share(), duty, about: about.clone() }
+    app.crew.keep(std.sys.Thread.spawn<Errand, ()>(move errand, std.sys.Thread.Options {}, |move errand| {
+        errand.run()
+        Errand.end(move errand)
+    }), { move errand => Errand.end(move errand) })
+}
+
+priv fn Errand.end(move errand: Errand) needs { AppHost } {
+    let Errand { app, duty, about } = move errand
+    App.release(move app)
+}
+
+priv fn Errand.run(errand: Errand) needs { AppHost } {
+    match errand.duty {
+        .CloneProject => server.projects.finish_clone(errand.app, errand.about),
+        .SetUpWorktree => server.projects.finish_worktree_setup(errand.app, errand.about),
+        .ArchiveWorkspace => server.archives.finish_workspace_archive(errand.app, errand.about),
+        .ReclaimChat => server.archives.finish_chat_reclaim(errand.app, errand.about),
+        .WatchSources => server.plugins.events.refresh_sources(errand.app),
+        .DrainQueue => server.prompts.drain_for_errand(errand.app, errand.about),
+        .RunDeferredArchive => server.archives.run_archive_if_due(errand.app, errand.about.said("id")),
+        .CatchUp => errand.app.catch_up(),
+        .RunInstall => server.installs.finish_operation(errand.app, errand.about),
+        .SwapApp => server.installs.finish_swap(errand.app, errand.about),
+        .RefreshStandings => server.standings.refresh(errand.app),
+        .CheckSignIn => server.signins.check_when_due(errand.app, errand.about.as_text() ?? ""),
+        .SweepTurns => server.sweeps.sweep_turns(errand.app),
+        .SweepArchives => {
+            server.sweeps.sweep_archives(errand.app)
+            server.fleet.forget_old_deliveries(errand.app)
+        },
+        .CheckUpdates => server.installs.check_for_updates(errand.app, true, .None),
+        .SetUpAgents => errand.app.set_up_agents(),
+        .FinishGitWork => errand.app.finish_git_work(),
+        .DrainForRestart => server.restarts.drain_for_errand(errand.app, errand.about),
+        .GiveUpRestart => server.restarts.give_up_waiting(errand.app),
+        .ContinueAfterUpdate => server.restarts.continue_chat(errand.app, errand.about),
+        .ResumeAfterRestart => server.restarts.resume_after_restart(errand.app),
+        .ResumeChats => server.restarts.resume_chats(errand.app, errand.about),
+        .RunUpdates => server.restarts.run_updates(errand.app),
+        .SuggestProjects => server.welcome.refresh_suggestions(errand.app),
+        .AnswerFolder => server.welcome.answer_folder(errand.app, errand.about),
+        .RefreshLink => {
+            let _ = server.webpages.refresh_link(errand.app, errand.about.said("url"))
+            let _ = errand.app.refreshing.drop("preview:${errand.about.said("url")}")
+        },
+        .RefreshIcon => {
+            let _ = server.webpages.refresh_icon(errand.app, errand.about)
+            let _ = errand.app.refreshing.drop(errand.about.said("key"))
+        },
+        .ReconcileSync => server.syncing.reconcile_for_errand(errand.app, errand.about),
+        .RefreshSignIns => server.standings.refresh_sign_ins(errand.app, errand.about),
+        .RenewCredential => server.vault.renew_for_errand(errand.app, errand.about),
+        .RenewSignIn => server.upstream.renew_for_errand(errand.app, errand.name()),
+        .PrepareChrome => server.chrome.prepare_for_errand(errand.app, errand.about),
+        .SetUpBrowser => server.upstream.set_up_browser(errand.app),
+        .ConnectServer => server.upstream.connect_for_errand(errand.app, errand.name()),
+        .CheckServerSignIn => server.upstream.check_sign_in(errand.app, errand.name()),
+        .AdoptCards => server.plugins.discovery.adopt_cards(errand.app),
+        .SettlePlugins => server.plugins.discovery.settle(errand.app),
+        .StartEvents => server.plugins.events.start_watching(errand.app),
+        .RestoreServers => {
+            server.syncing.adopt_old_identity(errand.app)
+            server.upstream.restore_servers(errand.app)
+        },
+        .RestockTools => server.gateway.refresh_inventories(errand.app),
+        .RefreshReadiness => server.syncing.refresh_mcp_readiness(errand.app),
+        .JoinCloud => server.cloud.join_when_told(errand.app),
+        .OpenTunnel => server.tunnel.open_when_wanted(errand.app),
+        .TakeInboxItem => server.cloud.take_inbox_item(errand.app, errand.about),
+        .SendFleetCalls => server.fleet.send_calls(errand.app),
+        .RefreshCloud => if errand.app.cloud.member() is .Some(member) { server.cloud.refresh_endpoints(errand.app.settings.data, member.address) },
+        .FinishRemoteBrowsing => server.gateway.close_remote_tabs(errand.app, errand.about),
+        .RefreshCatalog => server.plugins.catalog.refresh_published(errand.app),
+        .ReconcileAccounts => server.shared.reconcile_for_errand(errand.app),
+        .AnswerAccount => errand.app.answer_account(errand.about),
+        .RestoreCopies => server.copies.restore(errand.app),
+        .SetUpSandbox => server.sandboxes.set_up(errand.app, errand.about),
+        .WatchSandboxes => server.sandboxes.watch(errand.app),
+        .RestoreSandbox => server.sandboxes.restore_for_errand(errand.app, errand.about),
+        .UploadEnvironment => server.sandboxes.upload_for_errand(errand.app),
+        .FollowCloudSandbox => server.sandboxes.start_when_ready(errand.app, errand.about),
+        .RefreshSandboxPlugins => server.managed.refresh_plugins_for_errand(errand.app, errand.about),
+        .WelcomePost => server.feeddesk.welcome_post(errand.app, errand.about),
+        .CopyFeedMedia => server.feeddesk.copy_missed_media(errand.app),
+        .MoveFiles => server.storage.move_for_errand(errand.app, errand.about),
+        .SaveCheckpoint => server.sandboxes.save_checkpoints(errand.app),
+        .RetryRemovals => server.copies.retry_removals(errand.app),
+        .InstallDesktopPackages => server.desktops.install_for_errand(errand.app, errand.about),
+        .ResumeDesktop => server.desktops.resume(errand.app),
+        .FollowScreen => server.desktops.follow_screen(errand.app),
+        .GreetScreen => server.desktops.greet_screen(errand.app),
+        .AnswerLaunch => server.desktops.answer_for_errand(errand.app, errand.about),
+        .SendFault => server.telemetry.send_fault(errand.app, errand.about),
+        .SendCount => server.telemetry.send_count(errand.app, errand.about),
+        .DropOrphans => errand.app.drop_orphans(),
+        .RunManagedTurn => server.managed.run_turn(errand.app, errand.about),
+        .SettleManagedTurn => server.managed.settle_for_errand(errand.app, errand.about),
+        .RunManagedCommand => server.managed.run_for_errand(errand.app, errand.about),
+        .RunPrompt => server.prompts.run_prompt(errand.app, errand.about),
+    }
+}
+
+priv fn App.drop_orphans(app: App) needs { AppHost } {
+    server.copies.drop_held_orphans(app)
+    server.tasks.drop_orphans(app)
+    server.copies.drop_orphans(app)
+}
+
+priv fn Errand.name(errand: Errand) -> str { if errand.about.as_text() is .Some(name) { name.to_owned() } else { "" } }

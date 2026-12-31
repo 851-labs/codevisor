@@ -1,0 +1,154 @@
+namespace server.shared
+
+priv const PROVIDER_LANE: str = "shared-providers"
+priv const CREDENTIALS: str = "harness-credentials"
+priv const SIGNED_OUT_NAMES: [str; 3] = ["email", "detail", "authMethod"]
+
+fn reconcile_providers(app: server.app.App) needs { server.app.AppHost } {
+    let asked = server.text.now_ms()
+    app.in_lane(PROVIDER_LANE, { =>
+        if was_done_since(app, PROVIDER_LANE, asked) { return }
+        let started = server.text.now_ms()
+        for (harness, profile) in provider_sources(app) { let _: Option<()> = try discover(app, harness, profile) }
+        app.shared.rounds.put(PROVIDER_LANE, server.values.real(started))
+    })
+}
+
+fn was_done_since(app: server.app.App, lane: str, asked: f64) -> bool {
+    let last = app.shared.rounds.get(lane) ?? server.values.missing()
+    (last.as_number() ?? 0.0) > asked
+}
+
+pub fn grok_account(app: server.app.App, row: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.vault.Refusal } {
+    reconcile_providers(app)
+    let unsigned = row.clone()
+    for name in SIGNED_OUT_NAMES { let _ = unsigned.remove(name) }
+    let base = unsigned.with_text("label", "Grok").with_text("authState", "unauthenticated").with_flag("isActive", true).with_flag("canLogin", true).with_flag("canLogout", false)
+    let record = provider_record(app, provider_slot(GROK, "default", "xai"))? ?? return base
+    match try server.vault.token_for(app, record.record("credential"), .None) {
+        .Ok(bundle) => base
+            .with_text("authState", "authenticated")
+            .with_text("authMethod", bundle.owned("authMethod") ?? "oauth")
+            .with_flag("canLogout", true)
+            .with_text("label", if is_key(bundle) { "API key ••••${ending_of(bundle.said("accessToken"))}" } else { bundle.owned("email") ?? "Grok" })
+            .with_some_text("email", bundle.filled("email")),
+        .Err(refusal) => base.with_text("authState", "expired").with_flag("canLogout", true).with_text("detail", complaint_of(refusal)),
+    }
+}
+
+pub fn capture_provider(app: server.app.App, harness: str, id: str, provider: str, credential: server.values.Value) -> bool needs { server.app.AppHost } fails { server.vault.Refusal } {
+    if !app.settings.shares_accounts { return false }
+    let bundle = provider_bundle(harness, provider, credential, "managed") ?? return false
+    reconcile_providers(app)
+    let profile = provider_profile(app, harness, id)?
+    keep_provider(app, bundle, profile)?
+    if harness == GROK { return true }
+    let kept = provider_record(app, provider_slot(harness, profile, provider))? ?? return true
+    if is_same_person(kept, bundle) { forget_copied_sign_in(app, harness, profile, provider)? }
+    true
+}
+
+pub fn configured_providers(app: server.app.App, harness: str, id: str) -> Vec<str> needs { server.app.AppHost } fails { server.vault.Refusal } {
+    if !app.settings.shares_accounts { return [] }
+    reconcile_providers(app)
+    let profile = provider_profile(app, harness, id)?
+    let shown = [record.said("providerId") for record in provider_records(app, harness, profile)?]
+    if harness == OPENCODE && claude_link_of(app, profile)? is .Some(_) { shown.push(CLAUDE_AGENT.clone()) }
+    shown
+}
+
+pub fn signed_out_providers(app: server.app.App, harness: str, id: str) -> Vec<str> needs { server.app.AppHost } fails { server.vault.Refusal } {
+    if !app.settings.shares_accounts { return [] }
+    let profile = provider_profile(app, harness, id)?
+    let configured = [record.said("providerId") for record in provider_records(app, harness, profile)?]
+    [provider.clone() for provider in known_providers(app, harness, profile)? if !configured.contains(provider)]
+}
+
+pub fn remove_provider(app: server.app.App, harness: str, id: str, provider: str) -> bool needs { server.app.AppHost } fails { server.vault.Refusal } {
+    if !app.settings.shares_accounts { return false }
+    let profile = provider_profile(app, harness, id)?
+    if harness == OPENCODE && provider == CLAUDE_AGENT { return unlink_claude(app, profile)? }
+    drop_provider(app, harness, profile, provider)?
+}
+
+pub fn provider_link(app: server.app.App, account: server.values.Value, base: server.link.Account) -> server.link.Account needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let harness = account.said("harnessId")
+    if !app.settings.shares_accounts || !is_provider_harness(harness) { return base.clone() }
+    reconcile_providers(app)
+    let profile = provider_profile(app, harness, account.said("id"))?
+    let claude: Option<ClaudeLaunch> = if harness == OPENCODE { claude_launch(app, profile)? } else { .None }
+    let env = app.environments.latest_of_shell()
+    let own = native_sign_ins(app, harness, env, profile)
+    if base.env is .Some(added) { for (name, value) in added.pairs_of_text() { env.set(name, value) } }
+    app.in_lane("provider-auth/$harness/$profile", { => match harness {
+        "pi" => pi_link(app, profile, own, base)?,
+        "opencode" => open_code_link(app, profile, own, base, env, claude)?,
+        _ => grok_link(app, profile, own, base)?,
+    } })?
+}
+
+priv fn provider_sources(app: server.app.App) -> Vec<(str, str)> needs { server.app.AppHost } {
+    let sources: Vec<(str, str)> = [(PI.clone(), "default"), (OPENCODE.clone(), "default"), (GROK.clone(), "default")]
+    let .Ok(rows) = try rows_of(app, OPENCODE) else { return sources }
+    for row in rows { if row.is_text("profileKind", "managed") { sources.push((OPENCODE.clone(), row.said("id"))) } }
+    sources
+}
+
+priv fn native_sign_ins(app: server.app.App, harness: str, env: server.environment.Environment, profile: str) -> str needs { server.app.AppHost } {
+    let home = env.get("HOME") ?? app.settings.home.clone()
+    if harness == PI { return server.providers.pi_auth_path(app) }
+    if harness == GROK { return server.files.join(env.get("GROK_HOME") ?? "$home/.grok", "auth.json") }
+    if profile != "default" { return "${app.settings.data}/harness-profiles/opencode/$profile/data/opencode/auth.json" }
+    server.files.join(env.filled("XDG_DATA_HOME") ?? "$home/.local/share", "opencode/auth.json")
+}
+
+priv fn discover(app: server.app.App, harness: str, profile: str) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let document = provider_document(native_sign_ins(app, harness, app.environments.latest_of_shell(), profile))?
+    for name in document.names().to_vec() {
+        let provider = if harness == GROK { "xai" } else { name.clone() }
+        let credential = document.record(name)
+        if provider_bundle(harness, provider, credential, "external") is .Some(bundle) { heed_provider(app, bundle, credential, profile)? }
+    }
+}
+
+priv fn heed_provider(app: server.app.App, bundle: server.values.Value, credential: server.values.Value, profile: str) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let slot = provider_slot(bundle.said("harnessId"), profile, bundle.said("providerId"))
+    let source_key = "source:$slot"
+    let mark = digest(credential.to_json())
+    let previous = provider_noted(app, source_key)?
+    if previous.is_text("fingerprint", mark) { return }
+    if !is_same_source(previous, bundle) || !previous.has("credential") {
+        adopt_provider(app, bundle, profile)?
+        let record = provider_record(app, slot)? ?? server.values.object()
+        let source = server.values.object().with_text("fingerprint", mark).with_text("subject", bundle.said("subject")).with_some_text("organizationId", bundle.filled("organizationId"))
+        return note_provider(app, source_key, if record.is_text("subject", bundle.said("subject")) { source.with_copy("credential", record) } else { source })?
+    }
+
+    let record = provider_record(app, slot)? ?? server.values.object()
+    let is_active = record.record("credential").owned("id") == previous.record("credential").owned("id")
+    if is_active && bundle.is_text("ownership", "external") { server.vault.publish_external(app, previous.record("credential"), bundle.clone().with_copy("subject", previous))? }
+    note_provider(app, source_key, previous.with_text("fingerprint", mark))?
+}
+
+priv fn is_same_source(previous: server.values.Value, bundle: server.values.Value) -> bool {
+    if previous.owned("fingerprint") is .None || previous.owned("organizationId") != bundle.owned("organizationId") { return false }
+    let (before, now) = (previous.said("subject"), bundle.said("subject"))
+    before == now || (before.starts_with("grant:") && now.starts_with("grant:"))
+}
+
+priv fn forget_copied_sign_in(app: server.app.App, harness: str, profile: str, provider: str) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let key = copied_sign_ins(harness, profile)
+    let known = stored(try server.syncing.entries_in(app, CREDENTIALS))?
+    let entry = server.syncing.entry_for(known, key) ?? return
+    let text = entry.owned("value") ?? return
+    if entry.is_on("deleted") { return }
+    let document = server.values.parse_json_text(text) ?? fail server.vault.outage("Saved sign-ins could not be read")
+    if !document.has(provider) { return }
+    let stamp = server.settings.next_stamp(app.settings.id, known, server.text.now_ms())
+    let _ = stored(try server.syncing.save_entries(app, CREDENTIALS, [server.settings.synced_entry(key, server.values.text(document.without(provider).to_json()), stamp)]))?
+}
+
+priv fn copied_sign_ins(harness: str, profile: str) -> str {
+    if harness == PI { return "pi-auth" }
+    if profile == "default" { "opencode-auth" } else { "opencode-profile:$profile" }
+}

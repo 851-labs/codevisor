@@ -1,0 +1,104 @@
+namespace server.cel
+
+struct Overload { left: Type, right: Type, gives: Type }
+
+priv const PAIRS: [str; 56] = [
+    "dyn<int> == dyn<double> bool",
+    "dyn<double> == dyn<int> bool",
+    "dyn<int> == dyn<uint> bool",
+    "dyn<uint> == dyn<int> bool",
+    "google.protobuf.Duration == google.protobuf.Duration bool",
+    "google.protobuf.Timestamp == google.protobuf.Timestamp bool",
+    "type == type bool",
+    "null == null bool",
+    "bool == bool bool",
+    "string == string bool",
+    "int == int bool",
+    "double == double bool",
+    "bytes == bytes bool",
+    "list<V> == list<V> bool",
+    "map<K,V> == map<K,V> bool",
+    "uint == uint bool",
+    "dyn<uint> == dyn<double> bool",
+    "dyn<double> == dyn<uint> bool",
+    "int * int int",
+    "int + int int",
+    "int - int int",
+    "int / int int",
+    "int % int int",
+    "double * double double",
+    "double + double double",
+    "double - double double",
+    "double / double double",
+    "string + string string",
+    "list<V> + list<V> list<V>",
+    "bytes + bytes bytes",
+    "google.protobuf.Duration + google.protobuf.Duration google.protobuf.Duration",
+    "google.protobuf.Duration - google.protobuf.Duration google.protobuf.Duration",
+    "google.protobuf.Timestamp - google.protobuf.Timestamp google.protobuf.Duration",
+    "google.protobuf.Timestamp - google.protobuf.Duration google.protobuf.Timestamp",
+    "google.protobuf.Timestamp + google.protobuf.Duration google.protobuf.Timestamp",
+    "google.protobuf.Duration + google.protobuf.Timestamp google.protobuf.Timestamp",
+    "V in list<V> bool",
+    "K in map<K,V> bool",
+    "uint + uint uint",
+    "uint - uint uint",
+    "uint * uint uint",
+    "uint / uint uint",
+    "uint % uint uint",
+    "bool < bool bool",
+    "int < int bool",
+    "uint < uint bool",
+    "double < double bool",
+    "string < string bool",
+    "google.protobuf.Timestamp < google.protobuf.Timestamp bool",
+    "google.protobuf.Duration < google.protobuf.Duration bool",
+    "int < uint bool",
+    "int < double bool",
+    "double < int bool",
+    "double < uint bool",
+    "uint < int bool",
+    "uint < double bool",
+]
+
+fn overloads_of(op: Op, left: Type, right: Type) -> Vec<Overload> {
+    let found: Vec<Overload> = []
+    for line in PAIRS {
+        let words = std.text.split(line, " ")
+        if words[1] != family_of(op) { continue }
+        let declared = Overload { left: type_named(words[0]), right: type_named(words[2]), gives: type_named(words[3]) }
+        if declared.left.is(left) && declared.right.is(right) { return [declared] }
+        if declared.accepts(op, left, right) is .Some(known) { found.push(known) }
+    }
+    if found.len() == 0 && family_of(op) == "==" && left.kind == .Any { return [Overload { left: left.clone(), right: right.clone(), gives: type_named("bool") }] }
+    found
+}
+
+fn aligned(left: Type, right: Type) -> (Type, Type) {
+    if left.is_wrapped() { return (left.clone(), wrapped(right)) }
+    if right.is_wrapped() { return (wrapped(left), right.clone()) }
+    (left.clone(), right.clone())
+}
+
+fn given_by(overloads: Vec<Overload>) -> Option<Type> {
+    if overloads.len() == 0 { return .None }
+    let given = overloads[0].gives.clone()
+    for known in overloads { given = given.joined(known.gives) ?? any() }
+    .Some(given)
+}
+
+priv fn family_of(op: Op) -> str {
+    match op {
+        .Equal | .NotEqual => "==",
+        .Less | .LessOrEqual | .More | .MoreOrEqual => "<",
+        _ => op.sign(),
+    }
+}
+
+priv fn Overload.accepts(declared: Overload, op: Op, left: Type, right: Type) -> Option<Overload> {
+    let bindings = Bindings {}
+    let known_left = bindings.accept(declared.left, left)?
+    let known_right = bindings.accept(declared.right, right)?
+    if family_of(op) == "==" && declared.left.is_wrapped() && left.kind != .Any && right.kind != .Any { return .None }
+    .Some(Overload { left: known_left, right: known_right, gives: declared.gives.filled(bindings) })
+}

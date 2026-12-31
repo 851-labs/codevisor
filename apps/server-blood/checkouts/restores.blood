@@ -1,0 +1,69 @@
+namespace server.checkouts
+
+priv const MOST_SUFFIXES: u64 = 99
+
+pub struct RestoreRequest {
+    pub worktrees: str,
+    pub name: str,
+    pub parent: str,
+    pub snapshot: str,
+    pub taken: Vec<str>,
+}
+
+pub struct Restored { pub name: str, pub branch: str, pub from_snapshot: bool }
+
+pub fn restore_worktree(git: server.git.Git, request: RestoreRequest, at: server.git.Place, on_line: (str, str) -> ()) -> Restored needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let taken = request.taken.clone()
+    for branch in local_codevisor_branches(git, at) ?? [] { taken.push(branch.clone()) }
+
+    let has_snapshot = git.ask("rev-parse", ["rev-parse", "--verify", "${request.snapshot}^{commit}"], at) is .Some(_)
+    let start = if has_snapshot { request.parent.clone() } else { worktree_start(git, .None, at)? ?? request.parent }
+    let name = add_restored(git, request, mut taken, start, at, on_line)?
+    let restored = server.git.Place { folder: server.files.join(request.worktrees, name), env: at.env.clone() }
+    Restored { branch: "codevisor/$name", from_snapshot: has_snapshot && apply_snapshot(git, request, restored), name }
+}
+
+priv fn add_restored(
+    git: server.git.Git,
+    request: RestoreRequest,
+    mut taken: Vec<str>,
+    start: str,
+    at: server.git.Place,
+    on_line: (str, str) -> (),
+) -> str needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    while true {
+        let .Some(name) = free_name(request, taken) else { break }
+        if add_unless_taken(git, request, name, start, at, on_line)? { return name }
+        taken.push(name)
+    }
+    fail server.git.git_error("restore-worktree", "No available worktree name near ${request.name}")
+}
+
+priv fn free_name(request: RestoreRequest, taken: Vec<str>) -> Option<str> needs { std.sys.Fs } {
+    for suffix in 1..=MOST_SUFFIXES {
+        let name = if suffix == 1 { request.name.clone() } else { "${request.name}-$suffix" }
+        if !taken.contains(name) && !server.files.exists(server.files.join(request.worktrees, name)) { return .Some(name) }
+    }
+    .None
+}
+
+priv fn add_unless_taken(
+    git: server.git.Git,
+    request: RestoreRequest,
+    name: str,
+    start: str,
+    at: server.git.Place,
+    on_line: (str, str) -> (),
+) -> bool needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let branch = "codevisor/$name"
+    let wanted = NewWorktree { path: server.files.join(request.worktrees, name), branch: branch.clone(), start: .Some(start.clone()) }
+    let .Err(thrown) = try add_worktree(git, wanted, at, on_line) else { return true }
+    if is_branch_collision(thrown) { return false }
+    let _ = release_branch(git, branch, at)
+    fail thrown.clone()
+}
+
+priv fn apply_snapshot(git: server.git.Git, request: RestoreRequest, at: server.git.Place) -> bool needs { server.git.GitHost } {
+    if git.ask("read-tree", ["read-tree", "-u", "--reset", "${request.snapshot}^{tree}"], at) is .None { return false }
+    git.ask("reset-mixed", ["reset", "--mixed", request.parent.clone()], at) is .Some(_)
+}

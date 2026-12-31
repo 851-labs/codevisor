@@ -1,0 +1,17 @@
+namespace server.attach
+
+test "says which word is missing" {
+    provide { std.sys.Host } {
+        assert (try options_in(["--server", "http://a", "--cwd", "/"])) is .Err(thrown) && thrown.message == "Missing --session-id"
+        assert (try options_in(["--server", "--session-id", "s", "--cwd", "/"])) is .Err(thrown) && thrown.message == "Missing --session-id"
+    }
+}
+
+test "reads the words in any order" {
+    provide { std.sys.Host } {
+        let options = options_in(["--cwd", "/tmp", "--attach-only", "true", "--session-id", "s", "--server", "https://a.dev//"])?
+        assert options.address() == "https://a.dev"
+        assert options.only_attaches && !options.is_plain()
+        assert options.shell is .None && options.client != ""
+    }
+}

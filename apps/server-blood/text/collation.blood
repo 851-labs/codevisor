@@ -1,0 +1,84 @@
+namespace server.text
+
+@derive(Copy, Eq, Show) pub enum Collation {
+    Base,
+    Full,
+    Numeric,
+}
+
+pub fn sort_by_name<T>(mut items: Vec<T>, collation: Collation, name: T -> str from { name }) {
+    items.sort_by_key { item => sort_key(name(item), collation) }
+}
+
+pub fn sort_key(text: str, collation: Collation) -> Vec<u32> {
+    let weights = weights_of(text, collation == .Numeric)
+    let key = [weight >> 16 for weight in weights if weight >> 16 != 0]
+    if collation == .Base { return key }
+
+    key.push(0)
+    for weight in weights { if weight != 0 { key.push(weight >> 8 & 0xff) } }
+    key.push(0)
+    for weight in weights { if weight != 0 { key.push(weight & 0xff) } }
+    key
+}
+
+priv const COMMON: u32 = 0x101
+priv const ZERO: u32 = 0x30
+priv const NINE: u32 = 0x39
+
+priv fn weights_of(text: str, numeric: bool) -> Vec<u32> {
+    let weights: Vec<u32> = []
+    let digits: Vec<u32> = []
+    for character in text.chars() {
+        let code: u32 = character
+        if numeric && code >= ZERO && code <= NINE {
+            digits.push(code - ZERO)
+            continue
+        }
+        push_number(mut weights, mut digits)
+        push_weights(mut weights, code)
+    }
+    push_number(mut weights, mut digits)
+    weights
+}
+
+priv fn push_number(mut weights: Vec<u32>, mut digits: Vec<u32>) {
+    if digits.len() == 0 { return }
+    let leading: u64 = 0
+    while leading < digits.len() && digits[leading] == 0 { leading += 1 }
+    let significant = digits.len() - leading
+    weights.push(DIGIT_PRIMARY << 16 | COMMON)
+    weights.push((significant.to_u32() + 1) << 16 | COMMON)
+    for at in leading..digits.len() { weights.push((digits[at] + 1) << 16 | COMMON) }
+    digits.clear()
+}
+
+priv fn push_weights(mut weights: Vec<u32>, code: u32) {
+    let .Some(entry) = table_entry(code) else {
+        let group = if is_picture(code) { PICTURE_PRIMARY } else { LAST_PRIMARY + 1 + (code >> 15) }
+        weights.push(group << 16 | COMMON)
+        weights.push((code & 0x7fff | 0x8000) << 16 | COMMON)
+        return
+    }
+    if entry & 0x8000_0000 == 0 {
+        weights.push(entry)
+        return
+    }
+    let start = (entry & 0xffff).to_u64()
+    let count = (entry >> 16 & 0x7fff).to_u64()
+    for at in start..start + count { weights.push(EXPANSIONS[at]) }
+}
+
+priv fn is_picture(code: u32) -> bool {
+    code >= 0x2150 && code < 0x2c00 || code >= 0x1f000 && code < 0x1fc00
+}
+
+priv fn table_entry(code: u32) -> Option<u32> {
+    let offset: u32 = 0
+    for range in 0..RANGE_STARTS.len() {
+        if code < RANGE_STARTS[range] { return .None }
+        if code < RANGE_ENDS[range] { return .Some(WEIGHTS[(offset + code - RANGE_STARTS[range]).to_u64()]) }
+        offset += RANGE_ENDS[range] - RANGE_STARTS[range]
+    }
+    .None
+}

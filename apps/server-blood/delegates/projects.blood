@@ -1,0 +1,53 @@
+namespace server.delegates
+
+pub enum Undo { Project { project: server.values.Value }, Worktree { folder: str, worktree: server.values.Value, env: server.values.Value }, Chat { id: str } }
+
+priv const NO_PROJECT: str = "or checkout: \"none\" for a chat in a fresh empty folder with no project"
+
+fn agent_project(app: server.app.App, request: server.values.Value, inherited: Option<str>, mut undos: Vec<Undo>) -> str needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let asked = request.owned("project")
+    if request.said("checkout") == "none" {
+        if asked is .Some(_) { fail server.http.refused(422, "Pass either project or checkout: \"none\", not both") }
+        let scratch = server.projects.scratch_project(app, .None)?
+        undos.push(.Project { project: scratch.clone() })
+        return scratch.said("id")
+    }
+    if asked is .None { if inherited is .Some(project) { return project.clone() } }
+    let projects = app.with_store({ mut store => server.workspaces.projects(mut store.db)? })?
+    if asked is .Some(wanted) { for project in projects { if is_project(project, wanted) { return project.said("id") } } }
+
+    let .Some(source) = request.record("callerDefaults").object_of("project") else { fail server.http.refused(422, project_hint(app, asked, projects)) }
+    server.projects.set_up_from_git(app, server.values.object().with_copy_as("url", source, "repoUrl").with_copy("name", source))?.project.said("id")
+}
+
+fn rolled_back(app: server.app.App, problem: server.http.Refused, undos: Vec<Undo>) -> server.http.Refused needs { server.app.AppHost } {
+    let failures: Vec<str> = []
+    for back in 1..=undos.len() { if undo_problem(app, undos[undos.len() - back]) is .Some(failure) { failures.push(failure) } }
+    if failures.len() == 0 { return problem.clone() }
+    server.http.refused(500, "${problem.message} Cleaning up the partly started agent also failed: ${std.text.join(failures, "; ")}")
+}
+
+priv fn undo_problem(app: server.app.App, undo: Undo) -> Option<str> needs { server.app.AppHost } {
+    try {
+        match undo {
+            .Project { project } => server.projects.undo_scratch_project(app, project)?,
+            .Worktree { folder, worktree, env } => server.projects.undo_worktree(app, folder, worktree, env)?,
+            .Chat { id } => server.sessions.delete_session(app, id)?,
+        }
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    }
+}
+
+priv fn project_hint(app: server.app.App, asked: Option<str>, projects: Vec<server.values.Value>) -> str {
+    let names = ["${project.said("name")} (${project.said("id")})" for project in projects if is_in_sidebar(app, project)]
+    let known = "Projects on this machine: ${if names.len() == 0 { "none" } else { std.text.join(names, ", ") }}"
+    let .Some(wanted) = asked else { return "Pass project (an id or name), $NO_PROJECT. $known" }
+    "No project matches \"$wanted\". Pass an id or name, $NO_PROJECT. $known"
+}
+
+priv fn is_in_sidebar(app: server.app.App, project: server.values.Value) -> bool { !server.projects.is_scratch(app, project) && !server.projects.is_of_bot(app, project) }

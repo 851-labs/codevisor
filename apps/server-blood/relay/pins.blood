@@ -1,0 +1,38 @@
+namespace server.relay
+
+pub linear struct Pins { priv known: std.sync.Shared<std.sync.Mutex<Known>> }
+
+priv struct Known { path: str, peers: server.values.Value }
+
+pub fn open_pins(path: str) -> Pins needs { std.sys.Fs } {
+    let text: Option<str> = try server.files.text_of(path)
+    Pins { known: std.sync.Shared.new_mutex(Known { path: path.clone(), peers: peers_in(text ?? "") }) }
+}
+
+pub fn Pins.share(pins: Pins) -> Pins { Pins { known: pins.known.share() } }
+
+pub fn Pins.release(move pins: Pins) {
+    let Pins { known } = move pins
+    std.sync.Shared.release_mutex(move known)
+}
+
+pub fn Pins.of(pins: Pins, device: str) -> Option<str> { pins.known.with_mutex({ mut known => known.peers.owned(device) }) }
+
+pub fn Pins.differs(pins: Pins, device: str, key: str) -> bool { pins.of(device) is .Some(pinned) && pinned != key }
+
+pub fn Pins.pin(pins: Pins, device: str, key: str) needs { server.files.Access, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.os.Libc } {
+    pins.known.with_mutex({ mut known =>
+        if known.peers.has(device) { return }
+        known.peers.put(device, server.values.text(key))
+        let text = server.values.object().with_number("version", 1).with("peers", known.peers.clone()).to_pretty_json()
+        if (try server.files.write_privately(known.path, text)) is .Err(thrown) { std.sys.Stdio.eprintln("[log] Cloud: failed to persist app key pins: ${thrown.message}") }
+    })
+}
+
+priv fn peers_in(raw: str) -> server.values.Value {
+    let peers = server.values.object()
+    let parsed = server.values.parse_json_text(raw) ?? server.values.null()
+    if parsed.number_of("version") != .Some(1.0) { return peers }
+    for (device, key) in parsed.record("peers").pairs_of_text() { peers.put(device, server.values.text(key)) }
+    peers
+}

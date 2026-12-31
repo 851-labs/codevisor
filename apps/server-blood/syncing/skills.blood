@@ -1,0 +1,151 @@
+namespace server.syncing
+
+pub struct Outcome { pub status: server.values.Value, pub changed: Vec<server.values.Value> }
+
+pub const SKILLS: str = "codevisor-skills"
+
+priv const APPLIED_SKILLS: str = "local.codevisor-skills-applied"
+
+@derive(Copy, Eq) priv enum Step { Skip, Publish, Adopt, Rename }
+
+priv struct Local { folder_name: str, name: str, path: str, hash: str }
+
+priv struct Round {
+    ledger: Ledger,
+    shared: Vec<server.values.Value>,
+    locals: Vec<Local>,
+    published: Vec<str> = [],
+    applied: Vec<str> = [],
+    removed: Vec<str> = [],
+    renamed: Vec<server.values.Value> = [],
+    missing: Vec<server.values.Value> = [],
+}
+
+pub fn reconcile_skills(app: server.app.App, folder: str, shelf: Shelf) -> Outcome needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    app.in_lane("skills-sync", { => reconcile_once(app, folder, shelf)? })?
+}
+
+priv fn reconcile_once(app: server.app.App, folder: str, shelf: Shelf) -> Outcome needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let locals = hashed_skills(folder)?
+    let shared = entries_in(app, SKILLS)?
+    let round = Round { ledger: open_ledger(app.settings.id, shared, entries_in(app, APPLIED_SKILLS)?, []), shared, locals: locals.clone() }
+    for local in locals {
+        keep_bundle(app, shelf, local)?
+        share_local(folder, mut round, local)?
+    }
+    let listed = [local.folder_name.clone() for local in round.locals]
+    let gone = round.ledger.retract_unlisted(listed, round.shared)
+    round.published.append_cloned(gone)
+    let changed = save_entries(app, SKILLS, round.ledger.shared_writes)?
+
+    for entry in entries_in(app, SKILLS)? { receive(folder, shelf, mut round, entry)? }
+    let _ = save_entries(app, APPLIED_SKILLS, round.ledger.applied_writes)?
+    if has_new_skills(round) { app.later(.RestockTools, server.values.missing()) }
+    Outcome { status: shown_round(round), changed }
+}
+
+priv fn has_new_skills(round: Round) -> bool { round.applied.len() + round.removed.len() + round.renamed.len() > 0 }
+
+priv fn hashed_skills(folder: str) -> Vec<Local> needs { std.sys.Fs } fails { server.http.Refused } {
+    let known: Vec<Local> = []
+    for skill in server.skills.skills_in(folder) {
+        let hash = server.http.allowed(try tree_hash(skill.path))?
+        known.push(Local { folder_name: skill.folder_name.clone(), name: skill.heading.name.clone(), path: skill.path.clone(), hash })
+    }
+    known
+}
+
+priv fn keep_bundle(app: server.app.App, shelf: Shelf, local: Local) needs { server.app.AppHost } fails { server.http.Refused } {
+    if app.checked_bundles.has(local.hash) && shelf.has(local.hash) { return }
+    if !has_good_bundle(shelf, local.hash) {
+        let packed = server.http.allowed(try pack_skill(local.path))?
+        server.http.allowed(try shelf.write(local.hash, packed))?
+    }
+    let _ = app.checked_bundles.add(local.hash)
+}
+
+priv fn has_good_bundle(shelf: Shelf, hash: str) -> bool needs { server.app.AppHost } {
+    if !shelf.has(hash) { return false }
+    let .Ok(bytes) = try shelf.read(hash) else { return false }
+    holds_skill(hash, bytes.view_of())
+}
+
+priv fn share_local(folder: str, mut round: Round, local: Local) needs { server.app.AppHost } fails { server.http.Refused } {
+    match step_for(round, local) {
+        .Skip => {},
+        .Adopt => round.ledger.mark_applied(local.folder_name, local.hash),
+        .Publish => publish_local(mut round, local),
+        .Rename => {
+            let taken = [entry.said("key") for entry in round.shared]
+            for other in round.locals { taken.push(other.folder_name.clone()) }
+            let name = free_name(local.folder_name, { candidate => taken.contains(candidate) })
+            server.skills.rename_skill(folder, local.folder_name, name)?
+            let moved = Local { folder_name: name.clone(), name: local.name.clone(), path: server.files.join(folder, name), hash: local.hash.clone() }
+            round.locals.retain({ other => other.folder_name != local.folder_name })
+            round.locals.push(moved.clone())
+            round.renamed.push(server.values.object().with_text("from", local.folder_name).with_text("to", name))
+            publish_local(mut round, moved)
+        },
+    }
+}
+
+priv fn step_for(round: Round, local: Local) -> Step {
+    if round.ledger.has_applied(local.folder_name, local.hash) { return .Skip }
+    if round.ledger.applied.contains(local.folder_name) { return .Publish }
+    let shared = shared_hash(entry_for(round.shared, local.folder_name))
+    if shared is .None { return .Publish }
+    if shared == .Some(local.hash.clone()) { .Adopt } else { .Rename }
+}
+
+priv fn publish_local(mut round: Round, local: Local) needs { server.app.AppHost } {
+    round.ledger.publish(local.folder_name, server.values.object().with_text("hash", local.hash).with_text("name", local.name), local.hash)
+    round.published.push(local.folder_name.clone())
+}
+
+priv fn receive(folder: str, shelf: Shelf, mut round: Round, entry: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let name = entry.said("key")
+    let local = local_hash(round, name)
+    let .Some(wanted) = shared_hash(.Some(entry.clone())) else { return drop_local(folder, mut round, name, local)? }
+    if local == .Some(wanted.clone()) || round.ledger.has_applied(name, wanted) { return }
+    if !shelf.has(wanted) { return miss(mut round, name, wanted) }
+
+    let bytes = server.http.allowed(try shelf.read(wanted))?
+    let unpacked = server.http.allowed(try unpack_skill(bytes.view_of()))?
+    defer server.files.remove_tree_quietly(unpacked.folder)
+    if unpacked.hash != wanted {
+        shelf.remove(wanted)
+        return miss(mut round, name, wanted)
+    }
+    server.skills.replace_skill(folder, name, unpacked.folder)?
+    round.ledger.mark_applied(name, wanted)
+    round.applied.push(name)
+}
+
+priv fn drop_local(folder: str, mut round: Round, name: str, local: Option<str>) needs { server.app.AppHost } fails { server.http.Refused } {
+    let .Some(hash) = local else { return }
+    if !round.ledger.has_applied(name, hash) { return }
+    server.skills.remove_skill(folder, name)?
+    round.ledger.mark_removed(name)
+    round.removed.push(name.clone())
+}
+
+priv fn miss(mut round: Round, name: str, hash: str) { round.missing.push(server.values.object().with_text("directoryName", name).with_text("hash", hash)) }
+
+priv fn local_hash(round: Round, name: str) -> Option<str> {
+    for local in round.locals { if local.folder_name == name { return .Some(local.hash.clone()) } }
+    .None
+}
+
+priv fn shared_hash(entry: Option<server.values.Value>) -> Option<str> {
+    let known = (entry.clone())?
+    if known.is_on("deleted") { .None } else { known.record("value").owned("hash") }
+}
+
+priv fn shown_round(round: Round) -> server.values.Value {
+    server.values.object()
+        .with("published", server.values.texts(round.published))
+        .with("applied", server.values.texts(round.applied))
+        .with("removed", server.values.texts(round.removed))
+        .with("renamed", server.values.list(round.renamed.clone()))
+        .with("missingBlobs", server.values.list(round.missing.clone()))
+}

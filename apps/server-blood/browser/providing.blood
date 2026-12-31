@@ -1,0 +1,117 @@
+namespace server.browser
+
+priv const PAGE_LINE: str = r"^Page URL: (\S+)"
+priv const UNQUEUED: [str; 4] = ["playwright.waitForEvent", "playwright.waitForTimeout", "playwright.waitForFunction", "playwright.waitForNetwork"]
+priv const BACKENDS: str = "backend must be managed, extension, or builtin"
+priv const NO_EXTENSION: str = "The Codevisor Chrome extension resources are missing"
+
+pub fn answer_call(run: server.gateway.Run, tool: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    run.note_browser()
+    run.app.screens.note_tool(run.door.chat, "browser")
+    match try use_tool(run, tool, args) {
+        .Ok(result) => {
+            show_page(run, result)
+            result
+        },
+        .Err(thrown) => server.tabs.error_result(thrown.message),
+    }
+}
+
+pub fn open_tabs_note(run: server.gateway.Run) -> str needs { server.app.AppHost } {
+    let listed = answer_call(run, "tabs", server.values.object().with_text("action", "list").with_text("scope", "session"))
+    if listed.is_on("isError") { return "" }
+    let blocks = listed.items_of("content").to_vec()
+    let shown = server.values.parse_json_text(if blocks.is_empty() { "" } else { blocks[0].said("text") }) ?? server.values.object()
+    let lines = [std.text.trim("- ${tab.said("id")} ${tab.said("url")}") for tab in shown.items_of("tabs") if tab.is_text("origin", "created")]
+    if lines.is_empty() { return "" }
+    "\n\nBrowser Use tabs this session opened are still open. Reuse one with browser.tabs.get(id) instead of calling browser.tabs.new() again:\n${std.text.join(lines, "\n")}"
+}
+
+priv fn use_tool(run: server.gateway.Run, tool: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let app = run.app.share()
+    defer server.app.App.release(move app)
+    let chat = run.door.chat.clone()
+    match tool {
+        "js" => return run_script(run, args),
+        "reset" => {
+            server.repls.reset(app, .Browser, chat)
+            return server.tabs.json_result(server.values.object().with_flag("reset", true))
+        },
+        "status" => return server.tabs.json_result(report(app, chat)),
+        "request_extension_install" => return ask_for_extension(run)?,
+        "use_backend" => return choose_backend(app, chat, args),
+        _ => {},
+    }
+    if app.toolbox.tool_of("browser", tool) is .None { fail plain("Unknown Browser Use tool: $tool") }
+
+    let chosen = app.browsers.chosen(chat)
+    if tool == "finalizeTabs" && args.is_on("native") && !has_tabs(app, chat, run.door.project, chosen) { return nothing_finalized() }
+    let kind = chosen ?? return none_selected(app, chat)
+    if kind == .Extension && !server.chrome.is_connected(app) { return chrome_not_connected(app, chat) }
+    if kind == .Builtin && settle_pane(app, chat) is .Some(lost) { return lost }
+
+    let place = place_for(chat, run.door.project, kind)
+    let usual = usual_call(tool, args)
+    perform(app, place, run.door.project, usual.tool, usual.args)?
+}
+
+priv struct Usual { tool: str, args: server.values.Value }
+
+priv fn usual_call(tool: str, args: server.values.Value) -> Usual {
+    if tool == "openTabs" { return Usual { tool: "tabs", args: server.values.object().with_text("action", "list") } }
+    if tool != "claimTab" { return Usual { tool: tool.clone(), args: args.clone() } }
+    let chosen = server.values.object().with_text("action", "select")
+    let named = if args.owned("id") is .Some(id) { chosen.with_text("id", id) } else { chosen.with_copy("index", args) }
+    Usual { tool: "tabs", args: named.with_copy("title", args).with_copy("url", args) }
+}
+
+priv fn choose_backend(app: server.app.App, chat: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    let kind = server.tabs.kind_named(args.said("backend")) ?? return server.tabs.error_result(BACKENDS)
+    if kind == .Extension && !server.chrome.is_prepared(app) { return server.tabs.error_result(NO_EXTENSION) }
+    app.browsers.choose(chat, kind)
+    server.tabs.json_result(report(app, chat))
+}
+
+priv fn has_tabs(app: server.app.App, chat: str, project: Option<str>, kind: Option<server.tabs.Kind>) -> bool {
+    let chosen = kind ?? return false
+    let place = place_for(chat, project, chosen)
+    app.browsers.held_by(chat).any({ held => held.place.key == place.key && held.has_begun() })
+}
+
+priv fn perform(app: server.app.App, place: Place, project: Option<str>, tool: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let browser = opened(app, place, project)?
+    defer server.tabs.Browser.release(move browser)
+    let act = Act { app: app.share(), browser: browser.share(), place: place.clone(), tool: tool.clone(), args: args.clone() }
+    defer Act.release(move act)
+    let outcome = if UNQUEUED.to_vec().contains(tool) { try act.run() } else { act.run_in_turn() }
+    match outcome {
+        .Ok(result) => {
+            if !UNQUEUED.to_vec().contains(tool) { app.screens.note(place.chat, browser, shown_tab(app, place, args)) }
+            labeled(app, tool, result, browser)
+        },
+        .Err(thrown) => {
+            if place.kind == .Builtin && is_pane_lost(app, place.chat, browser, thrown) { return drop_pane(app, place.chat, browser) }
+            fail thrown.clone()
+        },
+    }
+}
+
+priv fn shown_tab(app: server.app.App, place: Place, args: server.values.Value) -> Option<str> {
+    if args.owned("tabId") is .Some(id) { return .Some(id) }
+    app.browsers.held(place).selected
+}
+
+priv fn Act.run_in_turn(act: Act) -> Result<server.values.Value, server.thrown.Thrown> needs { server.app.AppHost } {
+    act.app.in_lane("browser:${act.place.key}", { =>
+        synchronize_cookies(act.app, act.browser)
+        let result = try act.run()
+        synchronize_cookies(act.app, act.browser)
+        result
+    })
+}
+
+priv fn show_page(run: server.gateway.Run, result: server.values.Value) needs { server.app.AppHost } {
+    let blocks = result.items_of("content").to_vec()
+    if blocks.is_empty() || !blocks[0].is_text("type", "text") { return }
+    if server.text.first_match(blocks[0].said("text"), PAGE_LINE) is .Some(found) { run.show_page(found.said(1)) }
+}

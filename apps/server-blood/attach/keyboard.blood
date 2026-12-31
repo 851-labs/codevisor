@@ -1,0 +1,69 @@
+namespace server.attach
+
+linear struct Keyboard { state: std.sync.Shared<std.sync.Mutex<Typed>> }
+
+priv linear struct Typed { client: str, sent: u64, waiting: Vec<server.values.Value>, line: Option<server.http.Outbox>, is_over: bool }
+
+fn Keyboard.new(client: str) -> Keyboard {
+    Keyboard { state: std.sync.Shared.new_mutex(Typed { client: client.clone(), sent: 0, waiting: [], line: .None, is_over: false }) }
+}
+
+fn Keyboard.share(keyboard: Keyboard) -> Keyboard { Keyboard { state: keyboard.state.share() } }
+
+fn Keyboard.release(move keyboard: Keyboard) {
+    let Keyboard { state } = move keyboard
+    std.sync.Shared.release_mutex_with(move state, { move last =>
+        let Typed { client, sent, waiting, line, is_over } = move last
+        if move line is .Some(outbox) { server.http.Outbox.release(move outbox) }
+    })
+}
+
+fn Keyboard.is_over(keyboard: Keyboard) -> bool { keyboard.state.with_mutex({ mut typed => typed.is_over }) }
+
+fn Keyboard.connect(keyboard: Keyboard, outbox: server.http.Outbox) {
+    keyboard.state.with_mutex({ mut typed =>
+        for frame in std.mem.replace(mut typed.waiting, []) { outbox.send_json(frame) }
+        typed.hold(.Some(outbox.share()))
+    })
+}
+
+fn Keyboard.disconnect(keyboard: Keyboard) { keyboard.state.with_mutex({ mut typed => typed.hold(.None) }) }
+
+fn Keyboard.send(keyboard: Keyboard, frame: server.values.Value) { keyboard.state.with_mutex({ mut typed => typed.send(frame) }) }
+
+fn listen_to_keys(keyboard: Keyboard, crew: server.processes.Crew) needs { AttachHost } {
+    let keys = keyboard.share()
+    crew.keep(std.sys.Thread.spawn<Keyboard, ()>(move keys, std.sys.Thread.Options {}, |move keys| {
+        keys.read()
+        Keyboard.release(move keys)
+    }), { move refused => Keyboard.release(move refused) })
+}
+
+priv fn Typed.hold(mut typed: Typed, move line: Option<server.http.Outbox>) {
+    if move std.mem.replace(mut typed.line, move line) is .Some(old) { server.http.Outbox.release(move old) }
+}
+
+priv fn Typed.send(mut typed: Typed, frame: server.values.Value) {
+    typed.sent += 1
+    let whole = frame.clone().with_text("clientId", typed.client).with_number("clientSeq", typed.sent)
+    if typed.line is .Some(outbox) { outbox.send_json(whole) } else { typed.waiting.push(whole) }
+}
+
+priv fn Keyboard.read(keyboard: Keyboard) needs { std.sys.Stdio } {
+    let waiting = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut waiting) ?? 0) > 0 {
+        let whole = server.text.whole_characters(waiting.view_of())
+        if whole == 0 { continue }
+        let text = std.text.from_utf8_lossy(waiting.view_range(0, whole))
+        waiting.consume(whole)
+        keyboard.send(server.values.object().with_text("type", "input").with_text("data", text))
+    }
+}
+
+fn Keyboard.leave(keyboard: Keyboard, ends_terminal: bool) {
+    keyboard.state.with_mutex({ mut typed =>
+        if ends_terminal && !typed.is_over { typed.send(server.values.object().with_text("type", "close")) }
+        typed.is_over = true
+        if typed.line is .Some(outbox) { outbox.close(server.http.NORMAL, "") }
+    })
+}

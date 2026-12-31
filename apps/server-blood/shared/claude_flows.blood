@@ -1,0 +1,103 @@
+namespace server.shared
+
+priv const PASTE_THE_CODE: str = "Sign in to Claude in your browser, then paste the code it shows."
+priv const NO_CODE_HERE: str = "This Claude sign-in can't finish here. Add the account in Claude settings, then choose it."
+
+pub fn claude_flow(app: server.app.App, id: str) -> Option<server.values.Value> { app.shared.claude_flows.get(id)?.part("shown") }
+
+pub fn answer_claude_flow(app: server.app.App, id: str, code: str) -> Option<server.values.Value> needs { server.app.AppHost } {
+    let flow = app.shared.claude_flows.get(id) ?? return .None
+    if flow.record("shown").is_text("state", "complete") { return flow.part("shown") }
+    let problem = answer_problem(app, flow, code)
+    let shown = flow.record("shown").with_text("state", if problem is .None { "complete" } else { "error" }).with_some_text("error", problem)
+    if app.shared.claude_flows.get(id) is .Some(_) { app.shared.claude_flows.put(id, flow.with("shown", shown.clone())) }
+    .Some(shown)
+}
+
+pub fn cancel_claude_flow(app: server.app.App, id: str) needs { server.app.AppHost } {
+    let flow = app.shared.claude_flows.get(id) ?? return
+    app.shared.claude_flows.drop(id)
+    if !flow.record("shown").is_text("state", "waiting") { return }
+    server.signins.cancel_attempt(app, flow.said("login"))
+    discard(app, flow.said("placeholder"), flow.said("profileAccount"))
+}
+
+fn begin_claude_sign_in(app: server.app.App, account: str, profile: str) -> server.values.Value needs { server.app.AppHost } fails { server.vault.Refusal } {
+    forget_ended_flows(app)
+    let placeholder = create(app, CLAUDE, .None)?.said("id")
+    let started = match try start_claude_login(app, placeholder) {
+        .Ok(flow) => flow.clone(),
+        .Err(refusal) => {
+            discard(app, placeholder, placeholder)
+            fail refusal
+        },
+    }
+    if !started.is_text("kind", "pasteCode") {
+        server.signins.cancel_attempt(app, started.said("id"))
+        discard(app, placeholder, started.said("accountId"))
+        fail server.vault.outage(NO_CODE_HERE)
+    }
+
+    let id = server.db.new_id()
+    let authorization = server.values.object().with_copy("url", started).with_text("method", "code").with_text("instructions", PASTE_THE_CODE)
+    let shown = server.values.object()
+        .with_text("id", id)
+        .with_text("accountId", account)
+        .with_text("providerId", CLAUDE_AGENT)
+        .with_text("state", "waiting")
+        .with("authorization", authorization)
+        .with_text("harnessName", "Claude Code")
+    app.shared.claude_flows.put(id, server.values.object()
+        .with("shown", shown.clone())
+        .with_text("placeholder", placeholder)
+        .with_copy_as("login", started, "id")
+        .with_copy_as("profileAccount", started, "accountId")
+        .with_text("profile", profile))
+    shown
+}
+
+priv fn start_claude_login(app: server.app.App, placeholder: str) -> server.values.Value needs { server.app.AppHost } fails { server.vault.Refusal } {
+    try { server.signins.begin_login(app, placeholder, .None, .None)? } catch {
+        server.http.Refused { message, .. } => fail server.vault.outage(message),
+        server.db.Failure { message, .. } => fail server.vault.outage(message),
+        server.link.Failure { message, .. } => fail server.vault.outage(message),
+    }
+}
+
+priv fn answer_problem(app: server.app.App, flow: server.values.Value, code: str) -> Option<str> needs { server.app.AppHost } {
+    let refused: Option<str> = try {
+        let _ = server.signins.answer_attempt(app, flow.said("login"), code)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    }
+    if refused is .Some(_) {
+        discard(app, flow.said("placeholder"), flow.said("profileAccount"))
+        return refused
+    }
+    if (try link_signed_in_claude(app, flow)) is .Err(refusal) { .Some(refusal.message.clone()) } else { .None }
+}
+
+priv fn link_signed_in_claude(app: server.app.App, flow: server.values.Value) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let placeholder = flow.said("placeholder")
+    let account = account_of(app, placeholder)? ?? server.values.object().with_text("id", placeholder)
+    link_claude(app, flow.said("profile"), account.said("id"))?
+}
+
+priv fn discard(app: server.app.App, placeholder: str, profile_account: str) needs { server.app.AppHost } {
+    let _: Option<Option<server.values.Value>> = try log_out(app, placeholder)
+    if profile_account == "" || profile_account == placeholder { return }
+    try { server.signins.drop_account(app, profile_account)? } catch {
+        server.http.Refused { .. } => {},
+        server.db.Failure { .. } => {},
+    }
+}
+
+priv fn forget_ended_flows(app: server.app.App) {
+    for id in app.shared.claude_flows.names() {
+        let flow = app.shared.claude_flows.get(id) ?? continue
+        if !flow.record("shown").is_text("state", "waiting") { app.shared.claude_flows.drop(id) }
+    }
+}

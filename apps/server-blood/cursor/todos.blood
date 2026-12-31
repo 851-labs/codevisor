@@ -1,0 +1,38 @@
+namespace server.cursor
+
+priv struct Todo { id: str, content: str, status: str }
+
+pub fn Cursor.take_todos(mut cursor: Cursor, params: server.values.Value, session: str) -> Option<server.journal.Event> {
+    if params.text_of("toolCallId") is .None || !server.harness.is_list(params, "todos") { return .None }
+    let incoming = todos_from(params)
+    if params.is_on("merge") { for todo in incoming { cursor.merge(todo) } } else { cursor.todos = incoming }
+    let entries: Vec<server.values.Value> = [todo.to_value() for todo in cursor.todos]
+    .Some(server.acp.output_event(session, server.values.object().with("entries", server.values.list(entries)).with_text("sessionUpdate", "plan")))
+}
+
+priv fn Cursor.merge(mut cursor: Cursor, todo: Todo) {
+    match cursor.todos.find_index({ known => known.id == todo.id }) {
+        .Some(at) => { cursor.todos[at] = todo.clone() },
+        .None => cursor.todos.push(todo.clone()),
+    }
+}
+
+priv fn todos_from(params: server.values.Value) -> Vec<Todo> {
+    let todos: Vec<Todo> = []
+    for given in params.items_of("todos") {
+        let .Some(id) = server.acp.owned_text(given, "id") else { continue }
+        let content = server.acp.owned_text(given, "content") ?? ""
+        if content == "" { continue }
+        let status = server.acp.owned_text(given, "status") ?? ""
+        let is_known = server.harness.is_one_of(status, ["in_progress", "completed", "cancelled"])
+        todos.push(Todo { id, content, status: if is_known { status } else { "pending" } })
+    }
+    todos
+}
+
+priv fn Todo.to_value(todo: Todo) -> server.values.Value {
+    server.values.object()
+        .with_text("content", todo.content)
+        .with_text("priority", "medium")
+        .with_text("status", if todo.status == "cancelled" { "completed" } else { todo.status.clone() })
+}

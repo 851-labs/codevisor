@@ -1,0 +1,6 @@
+namespace server.turns
+
+pub fn forget(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    server.prompts.drop_turn(app, chat)
+    app.with_store({ mut store => server.chats.forget_session_turn(mut store.db, chat)? })?
+}

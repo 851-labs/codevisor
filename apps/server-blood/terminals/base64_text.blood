@@ -1,0 +1,28 @@
+namespace server.terminals
+
+pub fn text_in_base64(encoded: str, longest: u64) -> Option<str> {
+    if !is_well_formed(encoded) { return .None }
+    let .Ok(bytes) = try std.enc.base64_decode_vec_with(std.bytes.of_str(encoded), .Standard, .Lenient) else { return .None }
+    if bytes.len() > longest { return .None }
+    let .Ok(text) = try std.bytes.to_str(bytes) else { return .None }
+    if has_control(text) { .None } else { .Some(text.clone()) }
+}
+
+priv fn is_well_formed(encoded: str) -> bool {
+    let bytes = std.bytes.of_str(encoded)
+    let digits: u64 = 0
+    while digits < bytes.len() && is_base64(bytes[digits]) { digits += 1 }
+    let padding = bytes.len() - digits
+    if padding > 2 || encoded[digits..] != "=="[..padding] { return false }
+    if padding > 0 { encoded.len() % 4 == 0 } else { encoded.len() % 4 != 1 }
+}
+
+priv fn is_base64(byte: u8) -> bool { std.text.is_ascii_alnum(byte) || byte == '+' || byte == '/' }
+
+priv fn has_control(text: str) -> bool {
+    for letter in text.chars() {
+        let code: u32 = letter
+        if code < 0x20 || code >= 0x7f && code < 0xa0 { return true }
+    }
+    false
+}

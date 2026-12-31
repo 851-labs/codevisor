@@ -1,0 +1,15 @@
+namespace server.botdesk
+
+priv const ROSTER_PATH: str = "fleet.bots"
+
+pub fn roster_changed(app: server.app.App) needs { server.app.AppHost } {
+    let _ = sync_all_instructions(app)
+    let _ = try broadcast_roster(app)
+}
+
+pub fn broadcast_roster(app: server.app.App) needs { server.app.AppHost } fails { server.db.Failure } {
+    let bots = [listed(bot) for bot in app.with_store({ mut store => server.bots.bots(mut store.db)? })? if !bot.is_on("isArchived")]
+    server.fleet.tell_machines(app, "bots", ROSTER_PATH, server.values.object().with("bots", server.values.list(bots)))?
+}
+
+priv fn listed(bot: server.values.Value) -> server.values.Value { server.values.object().with_copy_as("botId", bot, "id").with_copy("name", bot).with_some_text("about", bot.owned("about")) }

@@ -1,0 +1,116 @@
+namespace server.plugins.accounts
+
+pub fn listed_accounts(app: server.app.App, plugin_id: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let entry = plugin_entry(app, plugin_id)?
+    let shown: Vec<server.values.Value> = []
+    for record in records_of(app, plugin_key(entry))? { shown.push(with_installations(app, entry, record)) }
+    shown
+}
+
+pub fn save_account(app: server.app.App, plugin_id: str, request: server.values.Value, account: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let entry = plugin_entry(app, plugin_id)?
+    let spec = account_spec(app, entry)?
+    let previous = previous_account(app, entry, account)?
+    let id = if previous is .Some(known) { known.said("id") } else { new_account_id(app, request.owned("id"))? }
+    let secrets = server.shared.allowed(try kept_secrets(app, previous))?
+    let filled = fill_fields(spec.items_of("fields").to_vec(), request.record("values"), secrets)?
+    let context = server.values.object().with_text("id", id).with("fields", filled.values.clone().with_all(filled.secrets.clone()))
+    let found = checked_account(app, entry, context)?
+    let credential = server.shared.allowed(try server.vault.store_bundle(app, fields_bundle(filled.secrets)))?
+    revoke_credential(app, previous)
+    let before = previous ?? server.values.object()
+    let label: Option<str> = if request.owned("label") is .Some(given) { .Some(std.text.trim(given)) } else { server.text.either(before.owned("label"), found.owned("label")) }
+    let identity = server.text.either(server.text.either(found.owned("identity"), before.owned("identity")), host_in(filled.values))
+    let record = server.values.object()
+        .with_text("id", id)
+        .with_text("plugin", plugin_key(entry))
+        .with_some_text("label", unless_blank(label))
+        .with_some_text("identity", identity)
+        .with_text("method", "fields")
+        .with("values", filled.values.clone())
+        .with("secretsSet", sorted_names(filled.secrets))
+        .with_text("status", "ok")
+        .with_text("createdAt", before.owned("createdAt") ?? server.db.now())
+        .with("credential", credential.shown())
+    save_record(app, record)?
+    public_account(record)
+}
+
+pub fn remove_account(app: server.app.App, plugin_id: str, account: str, uninstalls: bool) -> Option<str> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let entry = plugin_entry(app, plugin_id)?
+    let record = owned_account(app, entry, account)?
+    let outcome: Option<str> = if uninstalls { uninstalled_from_github(app, record) } else { .None }
+    forget_account(app, record, .Some(plugin_id.clone()))?
+    outcome
+}
+
+pub fn remove_all(app: server.app.App, plugin: str, plugin_id: Option<str>) needs { server.app.AppHost } fails { server.db.Failure } {
+    for record in records_of(app, plugin)? { forget_account(app, record, plugin_id)? }
+}
+
+fn store_signed_in(app: server.app.App, record: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let known = record_with(app, record.said("id"))?
+    if known is .None { known = same_github_account(app, record)? }
+    save_record(app, if known is .Some(previous) { record.clone().with_copy("id", previous).with_copy("createdAt", previous) } else { record.clone() })?
+    revoke_credential(app, known)
+}
+
+fn plugin_entry(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    match try server.upstream.record_of(app, id) {
+        .Ok(entry) => entry.clone(),
+        .Err(problem) => {
+            if problem.message.starts_with(server.upstream.MISSING_SERVER) { fail server.http.not_found("Plugin not found: $id") }
+            fail problem.refused()
+        },
+    }
+}
+
+fn account_spec(app: server.app.App, entry: server.values.Value) -> server.values.Value fails { server.http.Refused } {
+    let listed = app.catalog.entry(entry.said("catalogId")) ?? server.values.object()
+    if listed.object_of("accounts") is .None { fail server.http.bad_request("${entry.said("name")} doesn't use Codevisor accounts") }
+    listed.record("accounts")
+}
+
+fn previous_account(app: server.app.App, entry: server.values.Value, account: Option<str>) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let .Some(id) = account else { return .None }
+    .Some(owned_account(app, entry, id)?)
+}
+
+fn unless_blank(label: Option<str>) -> Option<str> { if (label ?? "") == "" { .None } else { label.clone() } }
+
+fn sorted_names(secrets: server.values.Value) -> server.values.Value {
+    let names = secrets.names().to_vec()
+    names.sort()
+    server.values.texts(names)
+}
+
+priv fn owned_account(app: server.app.App, entry: server.values.Value, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    for record in records_of(app, plugin_key(entry))? { if record.is_text("id", id) { return record.clone() } }
+    fail server.http.not_found("Account not found: $id")
+}
+
+priv fn new_account_id(app: server.app.App, asked: Option<str>) -> str needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let .Some(id) = asked else { return server.db.new_id() }
+    check_guide_id(id)?
+    if record_with(app, id)? is .Some(_) { fail server.http.refused(409, "That account already exists") }
+    id.clone()
+}
+
+priv fn forget_account(app: server.app.App, record: server.values.Value, plugin_id: Option<str>) needs { server.app.AppHost } fails { server.db.Failure } {
+    let id = record.said("id")
+    if plugin_id is .Some(owner) { server.plugins.account_is_leaving(app, owner, id) }
+    revoke_credential(app, .Some(record.clone()))
+    drop_record(app, id)?
+}
+
+priv fn revoke_credential(app: server.app.App, record: Option<server.values.Value>) needs { server.app.AppHost } {
+    let .Some(known) = record else { return }
+    if known.object_of("credential") is .Some(_) { let _: Option<()> = try server.vault.revoke(app, known.record("credential")) }
+}
+
+priv fn host_in(values: server.values.Value) -> Option<str> {
+    let address = values.owned("url")?
+    let parsed: Option<std.url.Url> = try std.url.parse(address)
+    let url = parsed?
+    .Some(if url.port is .Some(port) { "${url.host}:$port" } else { url.host.clone() })
+}

@@ -1,0 +1,129 @@
+namespace server.checkouts
+
+priv const NEVER_INDEX_MARKER: str = ".metadata_never_index"
+priv const FOREVER_NS: u64 = 3600000000000
+
+pub bundle TrashHost = { server.git.GitHost, std.sys.Random, std.sys.Stdio }
+
+pub linear struct Trash { priv queue: std.sync.Sink<str>, priv purges: std.sync.Shared<std.sync.Mutex<Vec<Purge>>> }
+
+pub linear struct TrashCollector { priv paths: std.sync.Channel<str>, priv purges: std.sync.Shared<std.sync.Mutex<Vec<Purge>>> }
+
+priv linear struct Purge { path: str, handles: Vec<str>, finished: std.sync.Shared<std.sync.WaitFlag> }
+
+pub fn open_trash() -> (Trash, TrashCollector) {
+    let paths = std.sync.Channel.unbounded<str>()
+    let purges = std.sync.Shared.new_mutex(Vec.new_linear<Purge>())
+    (Trash { queue: paths.sink(), purges: purges.share() }, TrashCollector { paths: move paths, purges: move purges })
+}
+
+pub fn Trash.share(trash: Trash) -> Trash { Trash { queue: trash.queue.share(), purges: trash.purges.share() } }
+
+pub fn Trash.close(trash: Trash) { trash.queue.close() }
+
+pub fn Trash.release(move trash: Trash) {
+    let Trash { queue, purges } = move trash
+    std.sync.Sink.release(move queue)
+    std.sync.Shared.release_mutex_with(move purges, { move last => release_all(move last) })
+}
+
+pub fn TrashCollector.run(collector: TrashCollector) needs { TrashHost } {
+    while (try collector.paths.recv()) is .Ok(path) {
+        delete(path)
+        let done = std.sync.Shared.with_mutex(collector.purges, { mut purges => take(mut purges, path) })
+        if (move done) is .Some(purge) { Purge.finish(move purge) }
+    }
+}
+
+pub fn TrashCollector.release(move collector: TrashCollector) {
+    let TrashCollector { paths, purges } = move collector
+    std.sync.Channel.release(move paths)
+    std.sync.Shared.release_mutex_with(move purges, { move last => release_all(move last) })
+}
+
+pub fn Trash.throw_away_folder(trash: Trash, folder: str, root: str, id: str) -> str needs { TrashHost } {
+    let handle = server.files.unique_name()
+    if !server.files.exists_itself(folder) { return handle }
+    match try move_aside(folder, root, id) {
+        .Ok(target) => trash.purge(target, handle),
+        .Err(_) => trash.purge(folder, handle),
+    }
+    handle
+}
+
+pub fn Trash.throw_away_worktree(trash: Trash, git: server.git.Git, folder: str, root: str, id: str, at: server.git.Place) -> str needs { TrashHost } fails { server.thrown.Thrown } {
+    let handle = server.files.unique_name()
+    if !server.files.exists_itself(folder) { return handle }
+    match try move_aside(folder, root, id) {
+        .Ok(target) => trash.purge(target, handle),
+        .Err(_) => remove_worktree(git, folder, at, .Utility)?,
+    }
+    handle
+}
+
+pub fn Trash.sweep(trash: Trash, root: str) needs { TrashHost } {
+    let handles: Vec<str> = []
+    for name in folder_names(root) {
+        if name == NEVER_INDEX_MARKER { continue }
+        let handle = server.files.unique_name()
+        trash.purge(server.files.join(root, name), handle)
+        handles.push(handle)
+    }
+    for handle in handles { trash.wait_for(handle) }
+}
+
+pub fn Trash.wait_for(trash: Trash, handle: str) {
+    let finished: Option<std.sync.Shared<std.sync.WaitFlag>> = std.sync.Shared.with_mutex(trash.purges, { mut purges =>
+        match purges.find_index({ purge => purge.handles.contains(handle) }) {
+            .Some(at) => .Some(purges[at].finished.share()),
+            .None => .None,
+        }
+    })
+    let .Some(flag) = move finished else { return }
+    while !flag.with({ finished => finished.wait_timeout(FOREVER_NS) }) {}
+    std.sync.Shared.release_with(move flag, { move last => std.sync.WaitFlag.close(move last) })
+}
+
+priv fn Trash.purge(trash: Trash, path: str, handle: str) {
+    let is_new = std.sync.Shared.with_mutex(trash.purges, { mut purges => expect(mut purges, path, handle) })
+    if is_new { let _ = trash.queue.send(path.clone()) }
+}
+
+priv fn expect(mut purges: Vec<Purge>, path: str, handle: str) -> bool {
+    if purges.find_index({ purge => purge.path == path }) is .Some(at) {
+        purges[at].handles.push(handle.clone())
+        return false
+    }
+    purges.push_linear(Purge { path: path.clone(), handles: [handle.clone()], finished: std.sync.Shared.new(std.sync.WaitFlag.new()) })
+    true
+}
+
+priv fn take(mut purges: Vec<Purge>, path: str) -> Option<Purge> {
+    let .Some(at) = purges.find_index({ purge => purge.path == path }) else { return .None }
+    match try purges.swap_remove(at) {
+        .Ok(purge) => .Some(move purge),
+        .Err(_) => .None,
+    }
+}
+
+priv fn Purge.finish(move purge: Purge) {
+    let Purge { path, handles, finished } = move purge
+    finished.with { flag => flag.notify_all() }
+    std.sync.Shared.release_with(move finished, { move last => std.sync.WaitFlag.close(move last) })
+}
+
+priv fn release_all(move purges: Vec<Purge>) { std.Vec.drain_with(move purges, { move purge => Purge.finish(move purge) }) }
+
+priv fn delete(path: str) needs { TrashHost } {
+    let launch = server.processes.Launch { program: "/bin/rm", args: ["-rf", "--", path.clone()] }
+    if (try launch.output()) is .Ok(output) && output.status == .Code(0) { return }
+    std.sys.Stdio.eprintln("Couldn't delete trashed $path")
+}
+
+priv fn move_aside(folder: str, root: str, id: str) -> str needs { TrashHost } fails { server.thrown.Thrown } {
+    server.files.create_folders(root)?
+    server.files.append(server.files.join(root, NEVER_INDEX_MARKER), [])?
+    let target = server.files.join(root, "$id-${server.files.unique_name()}")
+    server.files.rename(folder, target)?
+    target
+}

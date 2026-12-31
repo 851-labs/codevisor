@@ -1,0 +1,48 @@
+namespace server.plugins.events
+
+pub const MOST_EVENTS_PER_DAY: i64 = 200
+priv const DELIVERY_LANE: str = "plugin-events:delivery"
+priv const DAY_MS: f64 = 86400000.0
+priv const SOURCE_MARK: str = "plugin:"
+
+pub fn deliver_pending(app: server.app.App) needs { server.app.AppHost } {
+    app.in_lane(DELIVERY_LANE, { =>
+        let pending = app.with_store({ mut store => server.plugins.pending_deliveries(mut store.db)? }) catch { failure => return log_trouble(failure.message) }
+        for delivery in pending { if (try deliver(app, delivery)) is .Err(failure) { log_trouble(failure.message) } }
+    })
+}
+
+fn source_mark(id: str) -> str { "$SOURCE_MARK$id" }
+
+fn log_trouble(problem: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("A plugin event wasn't delivered: $problem") }
+
+priv fn deliver(app: server.app.App, delivery: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let id = delivery.said("subscriptionId")
+    let event = delivery.record("event")
+    let subscription = app.with_store({ mut store => server.plugins.subscription(mut store.db, id)? })? ?? return
+    if is_over_budget(app, id)? { return pause_for_budget(app, subscription, event)? }
+    server.reports.send_event(app, subscription.said("sessionId"), event_message(app, subscription, event), source_mark(subscription.said("serverId")))?
+    app.with_store({ mut store => server.plugins.mark_delivered(mut store.db, id, event.said("id"))? })?
+    if subscription.is_on("once") { end_subscription(app, subscription)? }
+}
+
+priv fn is_over_budget(app: server.app.App, id: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    let since = server.text.moment_text(server.text.now_ms() - DAY_MS)
+    app.with_store({ mut store => server.plugins.delivered_since(mut store.db, id, since)? })? >= MOST_EVENTS_PER_DAY
+}
+
+priv fn pause_for_budget(app: server.app.App, subscription: server.values.Value, event: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let id = subscription.said("id")
+    app.with_store({ mut store =>
+        server.plugins.pause_subscription(mut store.db, id, .Some("Paused after $MOST_EVENTS_PER_DAY events in a day"))?
+        server.plugins.mark_delivered(mut store.db, id, event.said("id"))?
+    })?
+    subscriptions_changed(app, subscription.said("sessionId"))
+}
+
+priv fn end_subscription(app: server.app.App, subscription: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let id = subscription.said("id")
+    let _ = app.with_store({ mut store => server.plugins.delete_subscription(mut store.db, id)? })?
+    app.watching.forget_filter(id)
+    subscriptions_changed(app, subscription.said("sessionId"))
+}

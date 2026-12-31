@@ -1,0 +1,38 @@
+namespace server.plugins.events
+
+struct Inbox { id: str, url: str }
+
+priv const INBOXES: str = "/api/machine/inboxes"
+priv const NOT_FOUND: u64 = 404
+priv const NO_INBOX: str = "The cloud didn't return an inbox"
+
+fn ensured_inbox(app: server.app.App, target: server.values.Value) -> Inbox needs { server.app.AppHost } fails { Trouble } {
+    let answer = ask_cloud(app, "POST", INBOXES, .Some(target.clone()))?
+    Inbox { id: answer.owned("id") ?? fail Trouble { message: NO_INBOX }, url: answer.owned("url") ?? fail Trouble { message: NO_INBOX } }
+}
+
+fn found_inbox(app: server.app.App, target: server.values.Value) -> Option<str> needs { server.app.AppHost } fails { Trouble } {
+    let query = [ "$name=${server.text.form_component(value)}" for (name, value) in target.pairs_of_text()]
+    let heard = try server.cloud.request(app.settings.data, server.cloud.Call { method: "GET", path: "$INBOXES?${std.text.join(query, "&")}" })
+    match heard {
+        .Ok(answer) => .Some((answer ?? server.values.object()).owned("id") ?? fail Trouble { message: NO_INBOX }),
+        .Err(failure) => if failure.status == NOT_FOUND { .None } else { fail Trouble { message: failure.message.clone() } },
+    }
+}
+
+fn subscribe_inbox(app: server.app.App, id: str) needs { server.app.AppHost } fails { Trouble } { let _ = ask_cloud(app, "PUT", "${inbox_path(id)}/devices/self", .None)? }
+
+fn unsubscribe_inbox(app: server.app.App, id: str) needs { server.app.AppHost } fails { Trouble } { let _ = ask_cloud(app, "DELETE", "${inbox_path(id)}/devices/self", .None)? }
+
+fn remove_inbox(app: server.app.App, id: str) needs { server.app.AppHost } fails { Trouble } { let _ = ask_cloud(app, "DELETE", inbox_path(id), .None)? }
+
+fn route_inbox(app: server.app.App, id: str, route: str, body: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    ask_cloud(app, "PUT", "${inbox_path(id)}/routes/${server.text.uri_component(route)}", .Some(body.clone()))?
+}
+
+priv fn inbox_path(id: str) -> str { "$INBOXES/${server.text.uri_component(id)}" }
+
+priv fn ask_cloud(app: server.app.App, method: str, path: str, body: Option<server.values.Value>) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    let answer = server.cloud.request(app.settings.data, server.cloud.Call { method: method.clone(), path: path.clone(), body: body.clone() }) catch { failure => fail Trouble { message: failure.message } }
+    answer ?? server.values.object()
+}

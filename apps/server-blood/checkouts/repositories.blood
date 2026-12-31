@@ -1,0 +1,45 @@
+namespace server.checkouts
+
+pub struct Head { pub branch: Option<str>, pub detached: Option<str> }
+
+pub fn is_work_tree(git: server.git.Git, folder: str) -> bool needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let at = server.git.Place { folder: folder.clone() }
+    match try git.query("rev-parse", ["rev-parse", "--is-inside-work-tree"], at) {
+        .Ok(answer) => answer == "true",
+        .Err(thrown) => { if server.git.is_missing(thrown) { fail thrown.clone() } else { false } },
+    }
+}
+
+pub fn current_branch(git: server.git.Git, at: server.git.Place) -> Option<str> needs { server.git.GitHost } {
+    let branch = git.ask("current-branch", ["symbolic-ref", "--short", "--quiet", "HEAD"], at)?
+    if branch == "" { .None } else { .Some(branch) }
+}
+
+pub fn head_of(git: server.git.Git, at: server.git.Place) -> Head needs { server.git.GitHost } {
+    let branch = current_branch(git, at)
+    if branch is .Some(_) { return Head { branch, detached: .None } }
+    Head { branch: .None, detached: git.ask("short-head", ["rev-parse", "--short", "HEAD"], at) }
+}
+
+pub fn remote_url(git: server.git.Git, at: server.git.Place) -> Option<str> needs { server.git.GitHost } {
+    if url_of(git, "origin", at) is .Some(origin) { return .Some(origin) }
+    let remotes = server.git.lines_of(git.ask("list-remotes", ["remote"], at)?)
+    if remotes.len() == 0 { return .None }
+    url_of(git, remotes[0], at)
+}
+
+pub fn local_codevisor_branches(git: server.git.Git, at: server.git.Place) -> Vec<str> needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    ref_names(git, "list-codevisor-branches", "refs/heads/codevisor/", 3, at)?
+}
+
+pub fn remote_codevisor_branches(git: server.git.Git, at: server.git.Place) -> Vec<str> needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    ref_names(git, "list-remote-codevisor-branches", "refs/remotes/*/codevisor/*", 4, at)?
+}
+
+priv fn url_of(git: server.git.Git, remote: str, at: server.git.Place) -> Option<str> needs { server.git.GitHost } {
+    git.ask("remote-url", ["config", "--get", "remote.$remote.url"], at)
+}
+
+priv fn ref_names(git: server.git.Git, operation: str, pattern: str, stripped: u64, at: server.git.Place) -> Vec<str> needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    server.git.lines_of(git.query_exactly(operation, ["for-each-ref", "--format=%(refname:strip=$stripped)", pattern.clone()], at)?)
+}

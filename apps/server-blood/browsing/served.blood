@@ -1,0 +1,77 @@
+namespace server.browsing
+
+priv struct FoundFile { path: str, info: server.files.PathInfo }
+
+priv const FRESH: str = "private, no-store"
+priv const MICROSECONDS: f64 = 1000.0
+priv const NS_IN_MS: i64 = 1000000
+priv const LINE_MARK: str = r"#L\d+(?:-L?\d+)?$"
+priv const POSITION_MARK: str = r":\d+(?::\d+)?$"
+
+fn serve_file(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let expanded = asked_file(app, request)?
+    let base: str = if expanded.starts_with("/") { "/" } else { chat_folder(app, request)? }
+    let file = found_file(server.files.resolved(base, expanded))?
+    let mime = server.files.mime_type_of(file.path)
+    if request.method == "GET" && request.said("preview") == "1" {
+        return send_picture(preview_of(app, file.path, mime, "${file.path}:${file.info.size}:${shown_ms(file.info.modified_ms)}")?, FRESH)
+    }
+    send_download(request, mut connection, Download {
+        path: file.path.clone(),
+        name: server.files.name_of(file.path),
+        mime,
+        size: file.info.size,
+        caching: FRESH,
+        more: [server.http.header("ETag", entity_tag(file.info)), server.http.header("Last-Modified", last_modified(file.info))],
+    })?
+}
+
+priv fn asked_file(app: server.app.App, request: server.http.Request) -> str fails { server.http.Refused } {
+    let asked = request.said("path")
+    if asked == "" { fail server.http.coded(400, "File path is required", "invalid_path") }
+    if !asked.starts_with("file://") { return expanded_home(app, asked) }
+    path_in_url(asked) ?? fail server.http.coded(400, "Invalid file URL: $asked", "invalid_path")
+}
+
+priv fn chat_folder(app: server.app.App, request: server.http.Request) -> str needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let asked = request.said("sessionId")
+    if asked == "" { fail server.http.coded(400, "sessionId is required for a relative file path", "invalid_path") }
+    let folder = app.with_store({ mut store => server.workspaces.session_summary(mut store.db, std.text.lower(asked))? })?.said("cwd")
+    if folder == "" { fail server.http.coded(409, "Session has no working directory: $asked", "missing_cwd") }
+    folder
+}
+
+priv fn found_file(path: str) -> FoundFile needs { server.app.AppHost } fails { server.http.Refused } {
+    let problem = server.files.file_error("Not a file: $path", "not_a_file")
+    for candidate in candidates(path) {
+        match try server.files.path_info(candidate) {
+            .Ok(info) => {
+                if info.kind == .File { return FoundFile { path: candidate.clone(), info } }
+                problem = server.files.file_error("Not a file: $path", "not_a_file")
+            },
+            .Err(thrown) => { problem = thrown },
+        }
+    }
+    fail refusal_of(problem, [missing("No such file: $path"), denied(path)])
+}
+
+fn candidates(path: str) -> Vec<str> {
+    let all: Vec<str> = [path.clone()]
+    for mark in [LINE_MARK, POSITION_MARK] {
+        let candidate = server.text.replaced(path, mark, { _ => "" })
+        if !all.contains(candidate) { all.push(candidate) }
+    }
+    all
+}
+
+priv fn entity_tag(info: server.files.PathInfo) -> str { "\"${hexadecimal(info.size)}-${hexadecimal((info.modified_ms * MICROSECONDS).round().to_u64())}\"" }
+
+priv fn hexadecimal(number: u64) -> str {
+    let text = std.bytes.Bytes.new()
+    text.push_hex(number, 1, .Lower)
+    std.bytes.Bytes.into_str_lossy(move text)
+}
+
+priv fn last_modified(info: server.files.PathInfo) -> str { server.http.http_date_of(std.time.Timestamp { ns: info.modified_ms.floor().to_i64() * NS_IN_MS }) }
+
+priv fn shown_ms(moment: f64) -> str { server.values.real(moment).to_json() }

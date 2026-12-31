@@ -1,0 +1,79 @@
+namespace server.chats
+
+@derive(sql.Row) struct PatchedEntry { entry_key: str, payload: str, text_length: i64, position: i64 }
+
+priv const PATCHED_HEAD: str = """
+    select e.entry_key, e.payload, e.text_length, e.position from transcript_heads h
+    join transcript_entries e on e.item_id = h.item_id and e.entry_key = h.entry_key
+    where h.item_id = ? and h.parent_id = ? and e.revision = ?
+    """
+priv const REWRITTEN_ENTRY: str = """
+    select entry_key, payload, text_length, position from transcript_entries
+    where item_id = ? and entry_key = ? and revision = ?
+    """
+
+priv fn delivered_payload(mut db: server.db.Database, session: str, item: Option<str>, revision: i64, payload: server.values.Value) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(id) = item else { return .None }
+    if !payload.is_object() { return .None }
+    let update = payload.owned("sessionUpdate") ?? ""
+    if payload.is_text("role", "user") && !payload.is_on("startsTurn") { return steered_message(mut db, session, payload)? }
+    if update == "plan_document" { return .Some(plan_delivery(mut db, id, revision, payload)?) }
+    if update == "question_resolved" && payload.owned("questionId") is .Some(question) {
+        return .Some(resolution_delivery(mut db, session, id, question, payload)?)
+    }
+    if is_tool_update(payload) && payload.owned("toolCallId") is .Some(tool) { return tool_snapshot(mut db, id, tool)? }
+    text_patch(mut db, id, revision, payload)?
+}
+
+pub fn text_patch(mut db: server.db.Database, item: str, revision: i64, payload: server.values.Value) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(entry) = patched_entry(mut db, item, revision, payload)? else { return .None }
+    let metadata = stored_object(entry.payload)
+    let is_final = payload.is_text("sessionUpdate", "assistant_message_finalized")
+    let replaces = is_final || payload.is_text("sessionUpdate", "assistant_text_rewritten")
+    let text = (if replaces { payload.owned("markdown") } else { payload_text(payload) }) ?? ""
+    let offset = if replaces { 0 } else { entry.text_length - server.text.unit_length(text).to_i64() }
+    .Some(
+        metadata.clone()
+            .with_text("sessionUpdate", "agent_message_patch")
+            .with_text("messageId", metadata.owned("messageId") ?? entry.entry_key)
+            .with_text("text", server.text.first_units(text, PREVIEW_UNITS).to_owned())
+            .with_real("offset", offset.to_f64())
+            .with_some("detailResource", text_resource(mut db, item, entry.entry_key)?)
+            .with_real("totalLength", entry.text_length.to_f64())
+            .with_real("generation", metadata.number_of("generation") ?? 0.0)
+            .with_real("stateRevision", revision.to_f64())
+            .with_real("statePosition", entry.position.to_f64())
+            .with_flag("isFinalized", is_final)
+            .with_text("chatItemId", item),
+    )
+}
+
+priv fn patched_entry(mut db: server.db.Database, item: str, revision: i64, payload: server.values.Value) -> Option<PatchedEntry> needs { server.db.Host } fails { server.db.Failure } {
+    let update = payload.owned("sessionUpdate") ?? ""
+    if update == "assistant_text_rewritten" {
+        return db.first<PatchedEntry>(REWRITTEN_ENTRY, [sql.text(item), sql.text(payload.owned("entryKey") ?? ""), .Int(revision)])?
+    }
+    let is_streamed = update == "agent_message_chunk" || update == "assistant_message_finalized" || payload.is_text("role", "assistant")
+    if !is_streamed { return .None }
+    db.first<PatchedEntry>(PATCHED_HEAD, [sql.text(item), sql.text(payload.owned("parentToolCallId") ?? ""), .Int(revision)])?
+}
+
+priv fn steered_message(mut db: server.db.Database, session: str, payload: server.values.Value) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(assistant) = chat_state(mut db, session)?.current_item_id else { return .None }
+    .Some(payload.clone().with_text("assistantItemId", assistant))
+}
+
+priv fn plan_delivery(mut db: server.db.Database, item: str, revision: i64, payload: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    payload.clone()
+        .with_text("markdown", server.text.first_units(payload.owned("markdown") ?? "", PREVIEW_UNITS).to_owned())
+        .with_real("stateRevision", revision.to_f64())
+        .with_some("detailResource", text_resource(mut db, item, "plan")?)
+}
+
+priv fn resolution_delivery(mut db: server.db.Database, session: str, item: str, question: str, payload: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(entry) = read_entry(mut db, item, "question_resolved:$question")? else { fail server.db.failed_with("The answered question has no transcript entry") }
+    let resolution = payload.clone().with_real("statePosition", entry.position.to_f64())
+    if !splits_worked_section(resolution) { return resolution }
+    let continuation = chat_state(mut db, session)?.current_item_id ?? item
+    if continuation == item { resolution } else { resolution.with_text("assistantItemId", continuation) }
+}

@@ -1,0 +1,78 @@
+namespace server.sandboxes
+
+pub fn listed_accounts(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    let listed: Vec<server.values.Value> = []
+    for account in stored_accounts(app)? { if server.vms.definition_of(account.said("provider")) is .Some(definition) { listed.push(summary_of(definition, account)) } }
+    listed
+}
+
+pub fn create_account(app: server.app.App, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let definition = account_definition(request.said("provider"))?
+    let account = server.values.object().with_text("id", server.db.new_id()).with_copy("provider", request).with_some_text("label", label_of(request))
+    save_account(app, definition, account.with_all(verified(definition, request.record("values"))?).with_text("createdAt", iso_now()))?
+}
+
+pub fn update_account(app: server.app.App, id: str, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let previous = require_account(app, id)?
+    if request.said("provider") != previous.said("provider") { fail server.http.refused(400, "A provider can't move to another vendor") }
+    let definition = account_definition(previous.said("provider"))?
+    let raw = server.vms.keeping_secrets(definition.items_of("accountFields").to_vec(), previous.record("values"), request.record("values"))
+    let account = server.values.object().with_text("id", id).with_copy("provider", previous).with_some_text("label", label_of(request))
+    save_account(app, definition, account.with_all(verified(definition, raw)?).with_copy("createdAt", previous))?
+}
+
+pub fn delete_account(app: server.app.App, id: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    let _ = require_account(app, id)?
+    let users = [profile.said("name") for profile in profiles(app)? if profile.is_text("accountId", id)]
+    if users.len() == 1 { fail server.http.refused(409, "${users[0]} uses this provider; change or delete that profile first") }
+    if !users.is_empty() { fail server.http.refused(409, "${std.text.join(users, ", ")} use this provider; change or delete those profiles first") }
+    let running: Vec<server.values.Value> = [record.clone() for record in records(app)? if record.is_text("accountId", id)]
+    if running.len() == 1 { fail server.http.refused(409, "A sandbox is still running on this provider") }
+    if !running.is_empty() { fail server.http.refused(409, "${running.len()} sandboxes are still running on this provider") }
+    remove_item(app, ACCOUNTS, id)?
+}
+
+pub fn delete_account_and_users(app: server.app.App, id: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    retire_provider(app, id)?
+    for profile in profiles(app)? { if profile.is_text("accountId", id) { remove_item(app, PROFILES, profile.said("id"))? } }
+    if stored_account(app, id)? is .Some(_) { remove_item(app, ACCOUNTS, id)? }
+}
+
+pub fn require_account(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } { stored_account(app, id)? ?? fail server.http.refused(404, "No sandbox provider $id") }
+
+fn read_values(fields: Vec<server.values.Value>, raw: server.values.Value) -> server.values.Value fails { server.http.Refused } {
+    server.vms.read_fields(fields, raw) catch { trouble => fail invalid_field(trouble.key, trouble.message) }
+}
+
+fn invalid_field(key: str, message: str) -> server.http.Refused {
+    server.http.Refused { status: 400, message: message.clone(), code: .Some("sandboxFieldInvalid"), details: .Some(server.values.object().with_text("key", key)) }
+}
+
+priv fn account_definition(provider: str) -> server.values.Value fails { server.http.Refused } {
+    let definition = require_definition(provider)?
+    if !uses_accounts(definition) { fail server.http.refused(400, "${definition.said("displayName")} doesn't use providers") }
+    definition
+}
+
+priv fn verified(definition: server.values.Value, raw: server.values.Value) -> server.values.Value needs { server.https.Https } fails { server.http.Refused } {
+    let values = read_values(definition.items_of("accountFields").to_vec(), raw)?
+    let provider = server.vms.Provider { id: definition.said("id"), account: values.clone() }
+    let identity = provider.verify() catch { thrown => fail server.http.refused(400, "${definition.said("displayName")} didn't accept these credentials: ${thrown.message}") }
+    server.values.object().with_some_text("identity", identity).with("values", values)
+}
+
+priv fn save_account(app: server.app.App, definition: server.values.Value, account: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    save_item(app, ACCOUNTS, account)?
+    summary_of(definition, account)
+}
+
+priv fn summary_of(definition: server.values.Value, account: server.values.Value) -> server.values.Value {
+    let fields = definition.items_of("accountFields").to_vec()
+    let values = account.record("values")
+    account.clone().with("values", server.vms.without_secrets(fields, values)).with("secretsSet", server.values.texts(server.vms.secrets_set(fields, values)))
+}
+
+priv fn label_of(request: server.values.Value) -> Option<str> {
+    let label = std.text.trim(request.said("label"))
+    if label == "" { .None } else { .Some(label) }
+}

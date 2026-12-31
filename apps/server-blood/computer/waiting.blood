@@ -1,0 +1,89 @@
+namespace server.computer
+
+priv const DEFAULT_MS: f64 = 10000.0
+priv const LONGEST_MS: f64 = 30000.0
+priv const CHANGE_MS: u64 = 500
+priv const NAP_MS: u64 = 200
+priv const REPLY_MARGIN_MS: u64 = 1500
+priv const SHORTEST_CLAMPED_MS: u64 = 1000
+priv const NS_IN_MS: u64 = 1000000
+priv const OWN_WORDS: [str; 5] = ["text", "role", "state", "timeout_ms", "screenshot"]
+
+priv struct Wish { text: Option<str>, role: Option<str>, is_absent: bool, wants_picture: bool, look: server.values.Value, budget_ms: u64, is_clamped: bool }
+
+fn wait_for(run: server.gateway.Run, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.companion.Refusal } {
+    let wish = wish_in(run, args)?
+    let until = std.sys.Clock.now() + wish.budget_ms * NS_IN_MS
+    let hears_changes = std.os.target() == .MacOs
+    loop {
+        let result = looked(run, wish, false)?
+        let is_met = wish.is_met_by(state_of(result)?)
+        if is_met && wish.wants_picture {
+            result = looked(run, wish, true)?
+            is_met = wish.is_met_by(state_of(result)?)
+        }
+        let now = std.sys.Clock.now()
+        if is_met || now >= until { return wish.conclusion(result, is_met)? }
+        let left_ms = (until - now) / NS_IN_MS
+        if hears_changes { hears_changes = has_heard_change(run, args, std.num.min(CHANGE_MS, left_ms)) }
+        if !hears_changes { std.sys.Clock.sleep(std.time.nanos(std.num.min(NAP_MS, left_ms) * NS_IN_MS)) }
+    }
+}
+
+priv fn wish_in(run: server.gateway.Run, args: server.values.Value) -> Wish needs { std.sys.Clock } fails { server.companion.Refusal } {
+    let text = args.owned("text")
+    let role = args.owned("role")
+    if text is .None && role is .None { fail refusal("wait_for requires text or role") }
+    if (text ?? "-") == "" || (role ?? "-") == "" { fail refusal("Wait conditions cannot be empty") }
+    let state = args.part("state") ?? server.values.text("present")
+    if (state.as_text() ?? "") != "present" && (state.as_text() ?? "") != "absent" { fail refusal("state must be present or absent") }
+    let asked_ms = patience_in(args)?
+    let budget_ms = affordable_ms(run, asked_ms)
+    let look = args.clone()
+    for name in OWN_WORDS { look = look.without(name) }
+    Wish { text, role, is_absent: args.is_text("state", "absent"), wants_picture: args.is_on("screenshot"), look: look.with_flag("disableDiff", true), budget_ms, is_clamped: budget_ms < asked_ms }
+}
+
+priv fn patience_in(args: server.values.Value) -> u64 fails { server.companion.Refusal } {
+    if !args.has("timeout_ms") { return DEFAULT_MS.to_u64() }
+    let asked = args.number_of("timeout_ms") ?? -1.0
+    if asked < 0.0 || asked > LONGEST_MS || asked.trunc() != asked { fail refusal("timeout_ms must be 0–30000") }
+    asked.to_u64()
+}
+
+priv fn affordable_ms(run: server.gateway.Run, asked_ms: u64) -> u64 needs { std.sys.Clock } {
+    let .Some(left) = left_ns(run) else { return asked_ms }
+    let left_ms = (left / NS_IN_MS).saturating_sub(REPLY_MARGIN_MS)
+    if left_ms < SHORTEST_CLAMPED_MS { asked_ms } else { std.num.min(asked_ms, left_ms) }
+}
+
+priv fn looked(run: server.gateway.Run, wish: Wish, has_picture: bool) -> server.values.Value needs { server.app.AppHost } fails { server.companion.Refusal } {
+    perform(run, "get_app_state", wish.look.clone().with_flag("screenshot", has_picture))?
+}
+
+priv fn has_heard_change(run: server.gateway.Run, args: server.values.Value, patience_ms: u64) -> bool needs { server.app.AppHost } {
+    let heard: Option<server.values.Value> = try ask_helper(run, "await_change", server.values.object().with_copy("app", args).with_number("timeout_ms", patience_ms))
+    heard is .Some(_)
+}
+
+priv fn Wish.is_met_by(wish: Wish, state: server.values.Value) -> bool {
+    let tree = state.said("text")
+    let is_present = if wish.role is .Some(role) { std.text.split(tree, "\n").any({ line => is_role(line, role) && line.contains(wish.text ?? "") }) } else { tree.contains(wish.text ?? "") }
+    is_present != wish.is_absent
+}
+
+priv fn is_role(line: str, role: str) -> bool {
+    let words = std.text.split_whitespace(line)
+    words.len() > 1 && words[1] == std.text.replace(role, " ", "_")
+}
+
+priv fn Wish.conclusion(wish: Wish, result: server.values.Value, is_met: bool) -> server.values.Value fails { server.companion.Refusal } {
+    let shown = state_of(result)?.with_flag("matched", is_met)
+    if !is_met {
+        shown.put("waitError", server.values.text("The requested state ${if wish.is_absent { "was still present after" } else { "did not appear within" }} ${wish.budget_ms}ms"))
+        if wish.is_clamped { shown.put("clampedToMs", server.values.number(wish.budget_ms)) }
+    }
+    let blocks = [text_block(shown.to_json())].to_vec()
+    for block in result.items_of("content") { if !block.is_text("type", "text") { blocks.push(block.clone()) } }
+    result.clone().with("content", server.values.list(blocks))
+}

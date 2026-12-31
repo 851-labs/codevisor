@@ -1,0 +1,103 @@
+namespace server.chrome
+
+priv linear struct Welcome { app: server.app.App, browser: server.tabs.Browser }
+
+priv const PLACE: str = server.browser.EXTENSION
+priv const OVERRIDE: str = "CODEVISOR_BROWSER_CDP_URL"
+priv const READY_MS: u64 = 1000
+priv const NOT_CONNECTED: str = "Chrome isn't connected to Codevisor"
+priv const OLDER: str = "The Codevisor Chrome extension is older than this app, so some browser actions may fail. ${server.cdp.HOW_TO_UPDATE}"
+priv const STALE_COPY: str = "Chrome is running an unpacked copy of the Codevisor extension from a different version of this app, so some browser actions may fail. ${server.cdp.HOW_TO_UPDATE}"
+
+pub fn is_connected(app: server.app.App) -> bool needs { std.sys.ProcSys } {
+    if override_address() is .Some(_) { return true }
+    let kept = app.browsers.browser(PLACE)
+    let .Some(browser) = move kept else { return false }
+    defer server.tabs.Browser.release(move browser)
+    !browser.is_closed()
+}
+
+pub fn open_override(app: server.app.App) -> server.tabs.Browser needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    server.chromium.open_elsewhere(app, override_address() ?? fail server.thrown.Thrown.plain(NOT_CONNECTED.clone()))?
+}
+
+pub fn outdated_note(app: server.app.App) -> Option<str> {
+    let kept = app.browsers.browser(PLACE)
+    let .Some(browser) = move kept else { return .None }
+    defer server.tabs.Browser.release(move browser)
+    if browser.is_closed() { return .None }
+    if browser.has_lacked_command() { return .Some(OLDER.clone()) }
+    let hello = browser.hello()?
+    if hello.protocol < EXTENSION_PROTOCOL { return .Some(OLDER.clone()) }
+    if hello.build is .Some(build) && build != EXTENSION_BUILD { .Some(STALE_COPY.clone()) } else { .None }
+}
+
+pub fn answer_extension(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    let is_native = request.is("GET", NATIVE_PATH)
+    let origin = request.header("origin")
+    let is_expected = if is_native { origin is .None } else { origin == .Some("chrome-extension://$EXTENSION_ID") }
+    if !is_expected || !request.is_direct_local() { return .Taken }
+    let conversation = connection.accept_socket(request)?
+    let challenge: Option<Challenge> = if is_native { .Some(challenge_for(app, conversation.outbox)) } else { .None }
+    serve(app, move conversation, mut connection, challenge)
+    .Taken
+}
+
+priv fn serve(app: server.app.App, move conversation: server.http.Conversation, mut connection: server.http.Connection, challenge: Option<Challenge>) needs { server.app.AppHost } {
+    let browser = server.tabs.Browser.new(server.cdp.voice_through(conversation.outbox), .Extension, .None, server.chromium.downloads_folder(app), false, false)
+    let is_welcome = challenge is .None
+    if is_welcome { welcome(app, browser) }
+    let outbox = conversation.outbox.share()
+    conversation.hold(mut connection, LOOK_MS, { moment, mut connection =>
+        if is_welcome {
+            if moment is .Heard { message: .Text { text } } { browser.hear(text) }
+        } else if challenge is .Some(asked) && asked.is_met(moment, outbox) {
+            is_welcome = true
+            welcome(app, browser)
+        }
+        if app.is_closing() { outbox.close(GOING_AWAY, "Codevisor browser relay is closed") }
+    })
+    server.http.Outbox.release(move outbox)
+    browser.end()
+    app.browsers.drop_browser(PLACE, browser.id)
+    server.tabs.Browser.release(move browser)
+    server.http.Conversation.close(move conversation)
+}
+
+const GOING_AWAY: u16 = 1001
+
+priv fn override_address() -> Option<str> needs { std.sys.ProcSys } { server.environment.Environment.inherited().get(OVERRIDE) }
+
+priv fn welcome(app: server.app.App, browser: server.tabs.Browser) needs { server.app.AppHost } {
+    let greeting = Welcome { app: app.share(), browser: browser.share() }
+    app.crew.keep(std.sys.Thread.spawn<Welcome, ()>(move greeting, std.sys.Thread.Options {}, |move greeting| {
+        greeting.run()
+        Welcome.end(move greeting)
+    }), { move refused => Welcome.end(move refused) })
+}
+
+priv fn Welcome.run(greeting: Welcome) needs { server.app.AppHost } {
+    let browser = greeting.browser.share()
+    defer server.tabs.Browser.release(move browser)
+    if !answers(browser) || (try server.browser.announce(browser)) is .Err(_) { return browser.close() }
+    let old = greeting.app.browsers.take(PLACE)
+    greeting.app.browsers.keep(PLACE, browser.share())
+    let .Some(last) = move old else { return }
+    last.close()
+    server.tabs.Browser.release(move last)
+}
+
+priv fn Welcome.end(move greeting: Welcome) needs { server.app.Parting } {
+    let Welcome { app, browser } = move greeting
+    server.tabs.Browser.release(move browser)
+    server.app.App.release(move app)
+}
+
+priv fn answers(browser: server.tabs.Browser) -> bool {
+    while !browser.is_closed() {
+        let answered = try browser.ask("Target.getTargets", server.values.object(), .None, READY_MS)
+        if answered is .Ok(_) { return true }
+        if answered is .Err(thrown) && !thrown.message.contains(server.cdp.TIMED_OUT) { return !browser.is_closed() }
+    }
+    false
+}

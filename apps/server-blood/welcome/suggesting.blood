@@ -1,0 +1,81 @@
+namespace server.welcome
+
+priv const USUAL_COUNT: u64 = 12
+priv const FRESH_MS: f64 = 15000.0
+priv const KNOWN: str = "projects"
+priv const LOADING: str = "project-suggestions"
+priv const LOOK_MS: i64 = 20
+
+priv linear struct Listing { app: server.app.App, harness: str, found: std.sync.Sink<Vec<server.values.Value>> }
+
+pub fn suggestion_reply(app: server.app.App, request: server.http.Request) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if !request.is("GET", "/v1/projects/recommendations") { return .None }
+    let most = std.num.min(MOST_PROJECTS, server.text.leading_number(request.said("limit")) ?? USUAL_COUNT)
+    let known = suggestions(app)
+    .Some(server.http.ok(server.values.list(known[..std.num.min(known.len(), most)].to_vec())))
+}
+
+pub fn refresh_suggestions(app: server.app.App) needs { server.app.AppHost } {
+    defer { let _ = app.refreshing.drop(LOADING) }
+    let found = try found_projects(app)
+    match found {
+        .Ok(projects) => app.suggestions.put(KNOWN, server.values.object().with_real("at", server.text.now_ms()).with("projects", server.values.list(projects.clone()))),
+        .Err(_) => app.suggestions.drop(KNOWN),
+    }
+}
+
+fn harness_chats(app: server.app.App, harnesses: Vec<server.values.Value>) -> Vec<server.values.Value> needs { server.app.AppHost } {
+    let listed = std.sync.Channel.unbounded<Vec<server.values.Value>>()
+    defer std.sync.Channel.release(move listed)
+    for harness in harnesses {
+        let listing = Listing { app: app.share(), harness: harness.said("id"), found: listed.sink() }
+        app.crew.keep(std.sys.Thread.spawn<Listing, ()>(move listing, std.sys.Thread.Options {}, |move listing| {
+            let _ = listing.found.send(chats_of(listing.app, listing.harness))
+            Listing.end(move listing)
+        }), { move refused => Listing.end(move refused) })
+    }
+    let all: Vec<server.values.Value> = []
+    for _ in harnesses {
+        let chats: Option<Vec<server.values.Value>> = try listed.recv()
+        all.append_cloned(chats ?? [])
+    }
+    all
+}
+
+priv fn suggestions(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } {
+    let known = app.suggestions.get(KNOWN) ?? server.values.object()
+    let projects = known.items_of("projects").to_vec()
+    let is_stale = server.text.now_ms() - (known.number_of("at") ?? 0.0) > FRESH_MS
+    if !is_stale { return projects }
+    if projects.len() > 0 {
+        if app.refreshing.add(LOADING) { app.later(.SuggestProjects, server.values.object()) }
+        return projects
+    }
+    if app.refreshing.add(LOADING) { refresh_suggestions(app) } else { wait_for_others(app) }
+    (app.suggestions.get(KNOWN) ?? server.values.object()).items_of("projects").to_vec()
+}
+
+priv fn wait_for_others(app: server.app.App) needs { std.sys.Clock } { while app.refreshing.has(LOADING) && !app.is_closing() { std.sys.Clock.sleep(std.time.millis(LOOK_MS)) } }
+
+priv fn found_projects(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let harnesses: Option<Vec<server.values.Value>> = try server.harnesses.listed(app, server.harnesses.Wanted {})
+    let usable = [harness.clone() for harness in harnesses ?? [] if harness.is_on("enabled") && harness.record("readiness").is_text("state", "ready")]
+    scan_chats(harness_chats(app, usable), places_for(app), folder_rules(app)?, MOST_PROJECTS).recommended
+}
+
+priv fn chats_of(app: server.app.App, harness: str) -> Vec<server.values.Value> needs { server.app.AppHost } {
+    let listed: Option<server.values.Value> = try asked_chats(app, harness)
+    if listed is .Some(chats) { chats.items().to_vec() } else { [] }
+}
+
+priv fn asked_chats(app: server.app.App, harness: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
+    let account: Option<server.link.Account> = if app.settings.has_sign_ins { server.signins.active_link(app, harness)? } else { .None }
+    let options = server.values.object().with_flag("titles", false).with_number("limit", MOST_PROJECTS)
+    app.runner.ask(server.link.Request { method: "listAgentSessions", params: server.values.object().with_text("harnessId", harness).with("options", options), account })?
+}
+
+priv fn Listing.end(move listing: Listing) needs { server.app.AppHost } {
+    let Listing { app, harness, found } = move listing
+    std.sync.Sink.release(move found)
+    server.app.App.release(move app)
+}

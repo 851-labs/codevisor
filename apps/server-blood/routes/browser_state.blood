@@ -1,0 +1,66 @@
+namespace server.routes
+
+priv const STATE: str = "/v1/browser/state/"
+priv const ICON_PATH: str = "^/v1/browser/state/favicons/([0-9a-f]{64})$$"
+priv const PANE_PATH: str = "^/v1/browser/state/panes/([a-zA-Z0-9-]{1,80})$$"
+priv const MOST_ICON_BYTES: u64 = 131072
+priv const MOST_UPLOAD: u64 = 175788
+priv const MOST_ICON_SIDE: u32 = 256
+priv const PNG_HEAD_BYTES: u64 = 24
+priv const PNG: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10]
+priv const PNG_SIZE: str = "IHDR"
+priv const FOR_APPS: str = "Native clients only"
+
+fn browser_state_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if !request.path.starts_with(STATE) { return .None }
+    if request.header("origin") is .Some(_) || request.header("sec-fetch-site") is .Some(_) { fail server.http.refused(403, FOR_APPS) }
+    .Some(state_reply(app, request, mut connection)?.with_header("Cache-Control", "no-store"))
+}
+
+priv fn state_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.is("POST", "/v1/browser/state/cookies") {
+        let changes = connection.shaped("BrowserCookieExchange")?.items_of("mutations").to_vec()
+        return server.http.ok(app.with_store({ mut store => server.settings.exchange_cookies(mut store.db, changes)? })?)
+    }
+    if server.text.first_match(request.path, ICON_PATH) is .Some(found) { return icon_reply(app, request, mut connection, found.said(1))? }
+    if server.text.first_match(request.path, PANE_PATH) is .Some(found) { return pane_reply(app, request, mut connection, std.text.lower(found.said(1)))? }
+    fail no_state()
+}
+
+priv fn pane_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, pane: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.method == "GET" { return server.http.ok(server.values.object().with("navigation", app.with_store({ mut store => server.settings.page_in(mut store.db, pane)? })? ?? server.values.null())) }
+    if request.method != "PUT" { fail no_state() }
+    let page = connection.shaped("BrowserNavigation")?
+    app.with_store({ mut store => server.settings.set_page_in(mut store.db, pane, page)? })?
+    server.http.ok(server.values.object())
+}
+
+priv fn icon_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, digest: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.method == "GET" {
+        let icon = app.with_store({ mut store => server.settings.icon(mut store.db, digest)? })?
+        return server.http.ok(server.values.object().with("favicon", if icon is .Some(bytes) { server.values.text(std.enc.base64_str(bytes, .Standard)) } else { server.values.null() }))
+    }
+    if request.method != "PUT" { fail no_state() }
+    let bytes = icon_in(connection.body(MOST_UPLOAD)?.view_of(), digest)?
+    app.with_store({ mut store => server.settings.save_icon(mut store.db, digest, bytes)? })?
+    server.http.ok(server.values.object())
+}
+
+priv fn icon_in(body: [u8], digest: str) -> Vec<u8> fails { server.http.Refused } {
+    let upload = server.values.parse_json(body) ?? server.values.null()
+    if !server.shapes.matches("BrowserFaviconUpload", upload) { fail server.http.bad_request("Invalid favicon upload") }
+    let bytes = server.values.bytes_of_base64(upload.said("data")).raw_bytes()
+    if !is_small_png(bytes) { fail server.http.bad_request("Favicons must be PNG images of at most 256×256 and 128 KB") }
+    if std.enc.hex_str(std.crypto.sha256(bytes)) != digest { fail server.http.bad_request("Favicon does not match its hash") }
+    bytes
+}
+
+priv fn is_small_png(bytes: Vec<u8>) -> bool {
+    if bytes.len() > MOST_ICON_BYTES || bytes.len() < PNG_HEAD_BYTES || bytes[..8].to_vec() != PNG.to_vec() { return false }
+    if std.text.from_utf8_lossy(bytes[12..16].to_vec()) != PNG_SIZE { return false }
+    [side_at(bytes, 16), side_at(bytes, 20)].to_vec().all({ side => side > 0 && side <= MOST_ICON_SIDE })
+}
+
+priv fn side_at(bytes: Vec<u8>, at: u64) -> u32 { bytes[at].to_u32() << 24 | bytes[at + 1].to_u32() << 16 | bytes[at + 2].to_u32() << 8 | bytes[at + 3].to_u32() }
+
+priv fn no_state() -> server.http.Refused { server.http.not_found("Browser state route not found") }

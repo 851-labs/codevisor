@@ -1,0 +1,30 @@
+namespace server.processes
+
+pub fn leave_running(command: std.sys.Command, output: std.sys.Stream) -> u64 needs { std.sys.Process } fails { server.thrown.Thrown } {
+    let streams = std.sys.SpawnOptions { stdin: .Null, stdout: output.clone(), stderr: output.clone(), own_group: true, reset_sigpipe: true, detached: true }
+    match try std.sys.spawn_io(command, streams) {
+        .Ok(child) => {
+            let pid = child.pid().to_u64()
+            let_go(move child)
+            pid
+        },
+        .Err(error) => fail server.thrown.Thrown.spawn(error.kind, command.program),
+    }
+}
+
+pub fn is_running(pid: u64) -> bool needs { std.sys.Process, ProcessTable } {
+    match try std.sys.Process.kill(pid, 0) {
+        .Ok(_) => !list_processes().any({ process => process.pid.to_i64() == pid.to_i64() && process.is_zombie }),
+        .Err(errno) => errno.code == std.os.EPERM,
+    }
+}
+
+priv fn let_go(move child: std.sys.IoChild) needs { std.sys.Process } {
+    match std.sys.IoChild.detach(move child) {
+        .Ok(_) => {},
+        .Err(refused) => {
+            let std.sys.IoDetachError { child: kept, error } = move refused
+            std.sys.IoChild.abort(move kept)
+        },
+    }
+}

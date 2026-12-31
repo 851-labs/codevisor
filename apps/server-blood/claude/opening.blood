@@ -1,0 +1,96 @@
+namespace server.claude
+
+priv const RESUME_PATIENCE_NS: u64 = 30000000000
+priv const USUAL_MODELS_MS: f64 = 3000.0
+priv const LAST_WORDS_NS: u64 = 1000000000
+priv const CLEAN_END: str = "Query closed before response received"
+
+pub fn open(host: server.harness.Host, emitter: server.harness.Emitter, opening: server.harness.Opening) -> Session needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let .Some(program) = opening.definition.located(host.shell_env()) else { fail server.harness.failed("claude not found on PATH") }
+    let can_resume_turns = resumes_turns(checked_version(host, program)?)
+    let env = account_env(opening, host.env_for(opening.folder)?)
+    let interrupted: Option<server.harness.InterruptedTurn> = if opening.resume is .Some(_) && can_resume_turns { opening.options.interrupted.clone() } else { .None }
+    let (choices, start) = saved_choices(opening.options.selections.clone() ?? server.values.object(), host.memory, opening.gateway is .Some(_))
+    if interrupted is .Some(turn) && turn.mode != "" {
+        if !is_mode(turn.mode) { fail server.harness.failed("Unknown Claude mode") }
+        choices.mode = turn.mode.clone()
+    }
+
+    let key = opening.resume.clone() ?? server.harness.new_id()
+    let gateway: Option<str> = if opening.gateway is .Some(known) { .Some(gateway_file(host, known, key)?) } else { .None }
+    let recipe = Recipe { program: program.clone(), folder: opening.folder.clone(), key: key.clone(), env: env.clone(), is_bot: opening.options.is_bot, gateway_file: gateway, resumes_turns: can_resume_turns }
+    let boot = Boot { begins: begins(opening), choices: start.clone(), mode: choices.mode.clone(), interrupted }
+    let (client, incoming) = server.harness.connect(host, recipe.launch(boot), dialect())?
+    let session = Session.begin(host, recipe, Beginning {
+        key,
+        folder: opening.folder.clone(),
+        profile: profile_folder(env, host.home),
+        program,
+        choices,
+        client: move client,
+        emitter: emitter.share(),
+        memory: host.memory.share(),
+    })
+    match try session.settle_in(opening, start.model, move incoming) {
+        .Ok(_) => move session,
+        .Err(failure) => {
+            session.give_up()
+            Session.release(move session)
+            fail failure.clone()
+        },
+    }
+}
+
+pub fn Session.give_up(session: Session) needs { server.harness.HarnessHost } {
+    session.change { mut state => state.retire() }
+    session.shut()
+    let client = session.client()
+    client.close_later(session.host)
+    server.harness.Client.release(move client)
+}
+
+pub fn dialect() -> server.harness.Dialect {
+    server.harness.Dialect { speech: .ClaudeControl, exit_subject: .Some("Claude Code process"), closed_message: CLEAN_END }
+}
+
+priv fn begins(opening: server.harness.Opening) -> Begins {
+    if opening.options.fork_from is .Some(source) { return .Copied { source: source.clone() } }
+    if opening.resume is .Some(_) { .Resumed } else { .Fresh }
+}
+
+priv fn Session.settle_in(
+    session: Session,
+    opening: server.harness.Opening,
+    start_model: Option<str>,
+    move incoming: std.sync.Channel<server.harness.Incoming>,
+) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let introductions = std.sync.Channel.unbounded<Option<str>>()
+    let listed = server.harness.Gate.new()
+    defer std.sync.Channel.release(move introductions)
+    defer server.harness.Gate.release(move listed)
+    session.greet(start_model, introductions.sink(), listed)
+    if !(begins(opening) is .Fresh) {
+        let cause: Option<str> = match introductions.recv_timeout(RESUME_PATIENCE_NS) {
+            .Ok(said) => said,
+            .Err(_) => .None,
+        }
+        if cause is .Some(_) {
+            session.hear_failed_start(incoming)
+            std.sync.Channel.release(move incoming)
+            fail session.change { mut state => state.startup_error(cause) }
+        }
+    }
+    session.follow(move incoming)
+    listed.wait_within((opening.options.models_within_ms ?? USUAL_MODELS_MS).to_u64() * NS_IN_MS)
+    session.change { mut state => state.is_opening = false }
+}
+
+priv fn Session.hear_failed_start(session: Session, incoming: std.sync.Channel<server.harness.Incoming>) needs { server.harness.HarnessHost } {
+    while incoming.recv_timeout(LAST_WORDS_NS) is .Ok(event) {
+        match event {
+            .Notice { method, params } => session.change { mut state => state.hear(method, params) },
+            .Ended { .. } => return,
+            _ => {},
+        }
+    }
+}

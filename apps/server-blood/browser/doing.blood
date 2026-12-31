@@ -1,0 +1,141 @@
+namespace server.browser
+
+fn act_on_element(act: Act, on: server.elements.Routed) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match act.tool {
+        "playwright.click" => .Some(click_element(act, on)?),
+        "playwright.hover" => .Some(hover_element(act, on)?),
+        "playwright.dragTo" => .Some(drag_element(act, on)?),
+        "playwright.fill" => .Some(fill_element(act, on)?),
+        "playwright.type" => .Some(type_into(act, on)?),
+        "playwright.press" => .Some(press_on(act, on)?),
+        "playwright.pressSequentially" => .Some(press_each(act, on)?),
+        "playwright.check" => .Some(check_element(act, on, true)?),
+        "playwright.uncheck" => .Some(check_element(act, on, false)?),
+        "playwright.setChecked" => .Some(check_element(act, on, server.tabs.flag_argument(act.args, "checked")?)?),
+        "playwright.selectOption" => .Some(select_in(act, on)?),
+        "playwright.setInputFiles" => .Some(set_files(act, on)?),
+        "playwright.downloadMedia" => .Some(download_from(act, on)?),
+        _ => .None,
+    }
+}
+
+priv fn click_element(act: Act, on: server.elements.Routed) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let element = found(act, on, !act.is_forced())?
+    defer server.elements.drop_element(act.browser, on.page, element)
+    let press = server.hands.Press { x: element.x, y: element.y, button: server.hands.button_named(act.args.owned("button")), count: clicks_in(act.args), modifiers: server.hands.mouse_modifiers(act.args.part("modifiers"))? }
+    server.hands.click(act.browser, on.page, act.cursor(), press)?
+    act.browser.action_result(on.page, act.tool, by_locator())?
+}
+
+priv fn hover_element(act: Act, on: server.elements.Routed) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let element = found(act, on, !act.is_forced())?
+    defer server.elements.drop_element(act.browser, on.page, element)
+    hover_over(act, on.page, element)?
+    act.browser.action_result(on.page, act.tool, by_locator())?
+}
+
+fn hover_over(act: Act, page: server.tabs.Page, element: server.elements.Element) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    act.cursor().move_to(act.browser, page, element.x, element.y)
+    server.hands.mouse(act.browser, page, server.hands.mouse_event("mouseMoved", element.x, element.y, 0))?
+    act.point_at(page, element.x, element.y)
+}
+
+priv fn drag_element(act: Act, on: server.elements.Routed) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let budget = act.budget()?
+    let start = server.elements.element_located(act.browser, on.page, on.locator, !act.is_forced(), budget)?
+    server.elements.drop_element(act.browser, on.page, start)
+    let end = server.elements.element_located(act.browser, on.page, act.args.part("target"), !act.is_forced(), budget)?
+    server.elements.drop_element(act.browser, on.page, end)
+    drag_to(act, on.page, start, end)?
+    act.browser.action_result(on.page, act.tool, by_locator())?
+}
+
+fn drag_to(act: Act, page: server.tabs.Page, start: server.elements.Element, end: server.elements.Element) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    server.hands.drag(act.browser, page, act.cursor(), server.elements.Point { x: start.x, y: start.y }, server.elements.Point { x: end.x, y: end.y })?
+    act.point_at(page, end.x, end.y)
+}
+
+priv fn fill_element(act: Act, on: server.elements.Routed) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let value = act.text("value")?
+    let element = found(act, on, true)?
+    defer server.elements.drop_element(act.browser, on.page, element)
+    act.cursor().move_to(act.browser, on.page, element.x, element.y)
+    let actual = server.hands.fill(act.browser, on.page, element, value, false, true)?
+    act.browser.confirmed_result(on.page, act.tool, server.values.object().with_some_text("value", actual))?
+}
+
+priv fn type_into(act: Act, on: server.elements.Routed) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let value = act.text("value")?
+    let element = found(act, on, true)?
+    defer server.elements.drop_element(act.browser, on.page, element)
+    act.cursor().move_to(act.browser, on.page, element.x, element.y)
+    let _ = server.hands.fill(act.browser, on.page, element, value, false, false)?
+    act.browser.action_result(on.page, act.tool, server.values.object())?
+}
+
+priv fn press_on(act: Act, on: server.elements.Routed) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let key = act.text("key")?
+    let element = found(act, on, true)?
+    defer server.elements.drop_element(act.browser, on.page, element)
+    let _ = server.elements.run_on(act.browser, on.page, element.object, server.elements.TAKE_FOCUS, [])?
+    server.hands.press_key(act.browser, on.page, key, 0)?
+    act.browser.action_result(on.page, act.tool, server.values.object().with_text("key", key))?
+}
+
+priv fn press_each(act: Act, on: server.elements.Routed) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let value = act.text("value")?
+    let element = found(act, on, true)?
+    defer server.elements.drop_element(act.browser, on.page, element)
+    let _ = server.elements.run_on(act.browser, on.page, element.object, server.elements.TAKE_FOCUS, [])?
+    for letter in server.text.letters(value) { server.hands.press_key(act.browser, on.page, server.hands.key_name(letter), 0)? }
+    act.browser.action_result(on.page, act.tool, server.values.object())?
+}
+
+priv fn check_element(act: Act, on: server.elements.Routed, is_wanted: bool) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let element = found(act, on, !act.is_forced())?
+    defer server.elements.drop_element(act.browser, on.page, element)
+    server.hands.set_checked(act.browser, on.page, act.cursor(), element, is_wanted)?
+    act.browser.confirmed_result(on.page, act.tool, server.values.object().with_flag("checked", is_wanted))?
+}
+
+priv fn select_in(act: Act, on: server.elements.Routed) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let wanted = act.args.part("values") ?? server.values.missing()
+    if !wanted.is_list() { fail plain("values must be an array") }
+    let element = found(act, on, true)?
+    defer server.elements.drop_element(act.browser, on.page, element)
+    act.cursor().move_to(act.browser, on.page, element.x, element.y)
+    let selected = server.hands.select_options(act.browser, on.page, element, wanted)?
+    server.tabs.json_result(server.values.object().with("selected", server.values.texts(selected)).with_flag("verified", true))
+}
+
+priv fn set_files(act: Act, on: server.elements.Routed) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let paths = file_paths(act, "files must be workspace file paths")?
+    let nodes = server.elements.locate(act.browser, on.page, on.locator)?
+    if nodes.len() != 1 { fail plain("setInputFiles needs one file input; the locator resolved to ${nodes.len()}") }
+    if paths.is_empty() {
+        let _ = server.elements.call_located(act.browser, on.page, on.locator, server.elements.CLEAR_FILES, [], server.tabs.USUAL_WAIT_MS)?
+    } else {
+        let _ = act.browser.send_to(on.page, "DOM.setFileInputFiles", server.values.object().with("files", server.values.texts(paths)).with_number("backendNodeId", nodes[0]))?
+    }
+    act.browser.action_result(on.page, act.tool, server.values.object().with_number("fileCount", paths.len()))?
+}
+
+fn file_paths(act: Act, complaint: str) -> Vec<str> fails { server.thrown.Thrown } {
+    let paths = act.args.texts_of("paths")
+    let given = act.args.part("paths") ?? server.values.missing()
+    if !given.is_list() || paths.len() != given.items().len { fail plain(complaint) }
+    paths
+}
+
+priv fn download_from(act: Act, on: server.elements.Routed) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let element = found(act, on, false)?
+    defer server.elements.drop_element(act.browser, on.page, element)
+    server.hands.download_media(act.browser, on.page, element.object)?
+    act.browser.action_result(on.page, act.tool, server.values.object())?
+}
+
+priv fn found(act: Act, on: server.elements.Routed, must_act: bool) -> server.elements.Element needs { server.app.AppHost } fails { server.thrown.Thrown } { server.elements.element_located(act.browser, on.page, on.locator, must_act, act.budget()?)? }
+
+fn clicks_in(args: server.values.Value) -> u64 { if args.is_on("doubleClick") { 2 } else { 1 } }
+
+priv fn by_locator() -> server.values.Value { server.values.object().with_text("addressing", "locator") }

@@ -1,0 +1,194 @@
+namespace server.hands
+
+@derive(Eq) pub struct Key { pub key: str, pub code: str, pub number: u64, pub modifiers: u64, pub text: Option<str> }
+
+const ALT: u64 = 1
+const CONTROL: u64 = 2
+const META: u64 = 4
+const SHIFT: u64 = 8
+
+priv struct Named { key: str, code: str, number: u64 }
+
+priv const FIRST_FUNCTION_KEY: u64 = 112
+priv const FUNCTION_KEYS: u64 = 12
+
+pub fn key_of(chord: str) -> Key fails { server.thrown.Thrown } {
+    let parts = chord_parts(chord)
+    if parts.is_empty() { fail plain("key is required") }
+    let raw = parts[parts.len() - 1].clone()
+    parts.truncate(parts.len() - 1)
+    let modifiers: u64 = 0
+    for name in parts { modifiers |= modifier_named(name) ?? fail plain("Unsupported key modifier: $name") }
+    if named_key(raw) is .Some(named) { return named.with(modifiers) }
+    printable_key(raw, modifiers)?
+}
+
+pub fn held_key(chord: str, held: u64) -> Key fails { server.thrown.Thrown } {
+    let key = key_of(chord)?
+    let modifiers = key.modifiers | held
+    if modifiers == key.modifiers { return key }
+    let shown = if modifiers & SHIFT != 0 && is_letter(key.key) { std.text.upper(key.key) } else { key.key.clone() }
+    let text = if key.text is .Some(typed) && modifiers & (CONTROL | META) == 0 { typed_text(typed, key.key, shown) } else { Option<str>.None }
+    Key { key: shown, code: key.code, number: key.number, modifiers, text }
+}
+
+pub fn Key.modifier_bit(key: Key) -> u64 {
+    match key.key {
+        "Alt" => ALT,
+        "Control" => CONTROL,
+        "Meta" => META,
+        "Shift" => SHIFT,
+        _ => 0,
+    }
+}
+
+pub fn mouse_modifiers(names: Option<server.values.Value>) -> u64 fails { server.thrown.Thrown } {
+    let given = names ?? return 0
+    if given.is_missing() { return 0 }
+    if !given.is_list() || !given.items().to_vec().all({ name => name.as_text() is .Some(_) }) { fail plain("modifiers must be an array of keyboard modifier names") }
+    let mask: u64 = 0
+    for name in given.texts() { mask |= modifier_named(name) ?? fail plain("Unsupported mouse modifier: $name") }
+    mask
+}
+
+fn Key.editing_command(key: Key) -> Option<str> {
+    if key.modifiers == META { return plain_command(key.code) }
+    if key.modifiers == META | SHIFT { return selecting_command(key.code) }
+    .None
+}
+
+fn plain(message: str) -> server.thrown.Thrown { server.thrown.Thrown.plain(message.clone()) }
+
+priv fn typed_text(typed: str, key: str, shown: str) -> Option<str> { if shown == key { .Some(typed.clone()) } else { .Some(shown.clone()) } }
+
+priv fn chord_parts(chord: str) -> Vec<str> {
+    if chord == " " { return ["Space"] }
+    if server.text.letters(chord).len() == 1 { return [chord.clone()] }
+    let pieces: Vec<str> = [std.text.trim(piece) for piece in std.text.split(chord, "+")]
+    [piece.clone() for piece in pieces if piece != ""]
+}
+
+priv fn modifier_named(name: str) -> Option<u64> {
+    match std.text.lower(name) {
+        "alt" => .Some(ALT),
+        "option" => .Some(ALT),
+        "control" => .Some(CONTROL),
+        "ctrl" => .Some(CONTROL),
+        "controlormeta" => .Some(if std.os.target() == .MacOs { META } else { CONTROL }),
+        "meta" => .Some(META),
+        "cmd" => .Some(META),
+        "command" => .Some(META),
+        "shift" => .Some(SHIFT),
+        _ => .None,
+    }
+}
+
+priv fn Named.with(named: Named, modifiers: u64) -> Key {
+    let text: Option<str> = .None
+    if modifiers & (CONTROL | META) == 0 && named.key == "Enter" { text = .Some("\r") }
+    if modifiers & (CONTROL | META) == 0 && named.key == " " { text = .Some(" ") }
+    Key { key: named.key.clone(), code: named.code.clone(), number: named.number, modifiers, text }
+}
+
+priv fn printable_key(raw: str, modifiers: u64) -> Key fails { server.thrown.Thrown } {
+    if server.text.letters(raw).len() != 1 { fail plain("Unsupported key: $raw") }
+    let upper = std.text.upper(raw)
+    let key = if modifiers & SHIFT != 0 { upper.clone() } else { raw.clone() }
+    let text = if modifiers & (CONTROL | META) == 0 { Option<str>.Some(key.clone()) } else { Option<str>.None }
+    Key { key, code: printable_code(raw, upper), number: letter_number(upper), modifiers, text }
+}
+
+priv fn printable_code(raw: str, upper: str) -> str {
+    if is_letter(raw) { return "Key$upper" }
+    if server.text.matches(raw, "^[0-9]$$") { return "Digit$raw" }
+    raw.clone()
+}
+
+priv fn is_letter(text: str) -> bool { server.text.matches(text, "^[A-Za-z]$$") }
+
+priv fn letter_number(letter: str) -> u64 {
+    let bytes = std.bytes.of_str(letter)
+    if bytes.is_empty() { return 0 }
+    let first = bytes[0].to_u64()
+    if first < 0x80 { return first }
+    let number = if first >= 0xF0 { first & 0x07 } else if first >= 0xE0 { first & 0x0F } else { first & 0x1F }
+    let length: u64 = if first >= 0xF0 { 4 } else if first >= 0xE0 { 3 } else { 2 }
+    for at in 1..std.num.min(length, bytes.len()) { number = number * 64 + (bytes[at].to_u64() & 0x3F) }
+    number
+}
+
+priv fn named_key(raw: str) -> Option<Named> {
+    let name = std.text.lower(raw)
+    if function_key(name) is .Some(named) { return .Some(named) }
+    match name {
+        "enter" => named("Enter", "Enter", 13),
+        "return" => named("Enter", "Enter", 13),
+        "tab" => named("Tab", "Tab", 9),
+        "escape" => named("Escape", "Escape", 27),
+        "esc" => named("Escape", "Escape", 27),
+        "backspace" => named("Backspace", "Backspace", 8),
+        "delete" => named("Delete", "Delete", 46),
+        "space" => named(" ", "Space", 32),
+        "spacebar" => named(" ", "Space", 32),
+        "left" => named("ArrowLeft", "ArrowLeft", 37),
+        "arrowleft" => named("ArrowLeft", "ArrowLeft", 37),
+        "up" => named("ArrowUp", "ArrowUp", 38),
+        "arrowup" => named("ArrowUp", "ArrowUp", 38),
+        "right" => named("ArrowRight", "ArrowRight", 39),
+        "arrowright" => named("ArrowRight", "ArrowRight", 39),
+        "down" => named("ArrowDown", "ArrowDown", 40),
+        "arrowdown" => named("ArrowDown", "ArrowDown", 40),
+        "home" => named("Home", "Home", 36),
+        "end" => named("End", "End", 35),
+        "pageup" => named("PageUp", "PageUp", 33),
+        "pagedown" => named("PageDown", "PageDown", 34),
+        "shift" => named("Shift", "ShiftLeft", 16),
+        "control" => named("Control", "ControlLeft", 17),
+        "ctrl" => named("Control", "ControlLeft", 17),
+        "alt" => named("Alt", "AltLeft", 18),
+        "option" => named("Alt", "AltLeft", 18),
+        "meta" => named("Meta", "MetaLeft", 91),
+        "cmd" => named("Meta", "MetaLeft", 91),
+        "command" => named("Meta", "MetaLeft", 91),
+        "insert" => named("Insert", "Insert", 45),
+        "capslock" => named("CapsLock", "CapsLock", 20),
+        _ => .None,
+    }
+}
+
+priv fn named(key: str, code: str, number: u64) -> Option<Named> { .Some(Named { key: key.clone(), code: code.clone(), number }) }
+
+priv fn function_key(name: str) -> Option<Named> {
+    if !server.text.matches(name, "^f[1-9][0-2]?$$") { return .None }
+    let place = server.text.leading_number("${name[1..]}")?
+    if place > FUNCTION_KEYS { return .None }
+    named("F$place", "F$place", FIRST_FUNCTION_KEY + place - 1)
+}
+
+priv fn plain_command(code: str) -> Option<str> {
+    match code {
+        "KeyA" => .Some("selectAll"),
+        "KeyC" => .Some("copy"),
+        "KeyV" => .Some("paste"),
+        "KeyX" => .Some("cut"),
+        "KeyZ" => .Some("undo"),
+        "Backspace" => .Some("deleteToBeginningOfLine"),
+        "Delete" => .Some("deleteToEndOfLine"),
+        "ArrowLeft" => .Some("moveToLeftEndOfLine"),
+        "ArrowRight" => .Some("moveToRightEndOfLine"),
+        "ArrowUp" => .Some("moveToBeginningOfDocument"),
+        "ArrowDown" => .Some("moveToEndOfDocument"),
+        _ => .None,
+    }
+}
+
+priv fn selecting_command(code: str) -> Option<str> {
+    match code {
+        "KeyZ" => .Some("redo"),
+        "ArrowLeft" => .Some("moveToLeftEndOfLineAndModifySelection"),
+        "ArrowRight" => .Some("moveToRightEndOfLineAndModifySelection"),
+        "ArrowUp" => .Some("moveToBeginningOfDocumentAndModifySelection"),
+        "ArrowDown" => .Some("moveToEndOfDocumentAndModifySelection"),
+        _ => .None,
+    }
+}

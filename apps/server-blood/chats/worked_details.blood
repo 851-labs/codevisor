@@ -1,0 +1,134 @@
+namespace server.chats
+
+priv const PLAN_APPROVAL_QUESTION: str = "exit_plan_mode"
+
+priv fn project_worked_detail(mut db: server.db.Database, event: Event, payload: server.values.Value, update: str) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    if update == "plugin_setup" { return project_plugin_setup(mut db, event, payload)? }
+    let is_detail = has_worked_detail(payload)
+    if update == "" || !(is_detail || is_plan_document(payload)) { return .None }
+
+    let tool = payload.owned("toolCallId")
+    let parent = payload.owned("parentToolCallId")
+    let id = detail_owner(mut db, event, payload, update)?
+    if read_item(mut db, event.session_id, id)? is .Some(found) {
+        let item = found.touched(event.created_at)
+        if is_detail { item.has_details = 1 }
+        put_item(mut db, event.session_id, item)?
+    }
+    project_plan_timing(mut db, event, payload, update, id)?
+    if tool is .Some(known) { set_route(mut db, event.session_id, "tool:$known", id)? }
+    if parent is .None { append_completed_image(mut db, event, payload, id)? }
+    record_tool_media(mut db, event, payload, id)?
+    record_file_changes(mut db, event, payload, id)?
+    project_question_section(mut db, event, payload, update, id)?
+    .Some(id)
+}
+
+priv fn detail_owner(mut db: server.db.Database, event: Event, payload: server.values.Value, update: str) -> str needs { server.db.Host } fails { server.db.Failure } {
+    let chat = event.session_id
+    if update == "question_resolved" {
+        if route_of(mut db, chat, "question", payload.owned("questionId"))? is .Some(owner) { return owner }
+    }
+    if route_of(mut db, chat, "tool", payload.owned("parentToolCallId"))? is .Some(owner) { return owner }
+    if route_of(mut db, chat, "tool", payload.owned("toolCallId"))? is .Some(owner) { return owner }
+    assistant_for_message(mut db, event, payload.owned("messageId"))?
+}
+
+priv fn is_plan_document(payload: server.values.Value) -> bool { payload.is_text("sessionUpdate", "plan_document") && payload.text_of("markdown") is .Some(_) }
+
+priv fn project_plan_timing(mut db: server.db.Database, event: Event, payload: server.values.Value, update: str, id: str) needs { server.db.Host } fails { server.db.Failure } {
+    let is_plan = is_plan_document(payload)
+    if !is_plan && update != "question_resolved" { return }
+    if is_plan { put_part(mut db, id, "plan", server.text.first_units(payload.owned("markdown") ?? "", PREVIEW_UNITS).to_owned())? }
+    let .Some(item) = read_item(mut db, event.session_id, id)? else { return }
+    if is_plan {
+        item.plan_proposed_at = .Some(event.created_at.clone())
+        item.plan_resumed_at = .None
+    } else if item.plan_proposed_at is .Some(_) && item.plan_resumed_at is .None {
+        item.plan_resumed_at = .Some(event.created_at.clone())
+    }
+    put_item(mut db, event.session_id, item)?
+}
+
+priv fn append_completed_image(mut db: server.db.Database, event: Event, payload: server.values.Value, id: str) needs { server.db.Host } fails { server.db.Failure } {
+    if !payload.is_text("kind", "image_generation") || !payload.is_text("status", "completed") { return }
+    let .Some(image) = payload.at(["rawOutput", "attachment"]) else { return }
+    if !server.shapes.matches("AttachmentRef", image) { return }
+    let .Some(item) = read_item(mut db, event.session_id, id)? else { return }
+    let attachments = item_attachments(item.attachments) ?? server.values.list([])
+    let file = image.owned("fileId") ?? ""
+    for known in attachments.items() { if known.is_text("fileId", file) { return } }
+    attachments.push(image.to_owned())
+    item.attachments = .Some(attachments.to_json())
+    put_item(mut db, event.session_id, item)?
+}
+
+pub fn item_attachments(raw: Option<str>) -> Option<server.values.Value> {
+    let parsed = server.values.parse_json_text(raw.clone()?)?
+    if is_attachments(parsed) && parsed.items().len > 0 { .Some(parsed) } else { .None }
+}
+
+priv fn project_question_section(mut db: server.db.Database, event: Event, payload: server.values.Value, update: str, id: str) needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(question) = payload.owned("questionId") else { return }
+    if !splits_worked_section(payload) { return }
+    let is_current = (chat_state(mut db, event.session_id)?.current_item_id ?? "") == id
+    if update == "question" {
+        set_route(mut db, event.session_id, "question:$question", id)?
+        if is_current { finish_assistant(mut db, event.session_id, id, event.created_at)? }
+    }
+    if update == "question_resolved" && is_current { continue_turn(mut db, event, id)? }
+}
+
+priv fn project_plugin_setup(mut db: server.db.Database, event: Event, payload: server.values.Value) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(setup) = payload.owned("setupId") else { return .None }
+    let key = "plugin_setup:$setup"
+    let shown_in = route(mut db, event.session_id, key)?
+    if shown_in is .None && !payload.is_text("state", "pending") { return .None }
+    let id = match shown_in {
+        .Some(known) => known.clone(),
+        .None => ensure_assistant(mut db, event.session_id, event.created_at)?,
+    }
+    set_route(mut db, event.session_id, key, id)?
+    touch_item(mut db, event.session_id, id, event.created_at)?
+    .Some(id)
+}
+
+pub fn asks_in_transcript(payload: server.values.Value) -> bool {
+    payload.items_of("questions").len > 0 && setup_presentation(payload) is .None && !asks_plan_approval(payload)
+}
+
+pub fn splits_worked_section(payload: server.values.Value) -> bool { setup_presentation(payload) is .Some(_) || asks_in_transcript(payload) }
+
+pub fn setup_presentation(payload: server.values.Value) -> Option<str> {
+    for question in payload.items_of("questions") {
+        let presentation = question.owned("presentation") ?? ""
+        if is_setup_presentation(presentation) { return .Some(presentation) }
+    }
+    .None
+}
+
+pub fn is_agent_question(payload: server.values.Value) -> bool { question_owner(payload) == "agent" }
+
+pub fn is_automation_question(payload: server.values.Value) -> bool { question_owner(payload) == "automation" }
+
+priv fn is_setup_presentation(name: str) -> bool {
+    match name.clone() {
+        "browserExtensionSetup" | "browserExtensionWaiting" | "browserExtensionUpdate" | "computerUsePermissions" => true,
+        _ => false,
+    }
+}
+
+priv fn question_owner(payload: server.values.Value) -> str {
+    if (payload.owned("questionId") ?? "").starts_with(AUTOMATION_QUESTION) || setup_presentation(payload) is .Some(_) { return "automation" }
+    let owner = "agent"
+    for question in payload.items_of("questions") {
+        if question.is_text("presentation", "iosInstall") { return "automation" }
+        if question.is_text("presentation", "pluginSetup") { owner = "plugin" }
+    }
+    owner
+}
+
+priv fn asks_plan_approval(payload: server.values.Value) -> bool {
+    for question in payload.items_of("questions") { if question.is_text("id", PLAN_APPROVAL_QUESTION) { return true } }
+    false
+}

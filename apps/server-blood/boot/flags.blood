@@ -1,0 +1,28 @@
+namespace server.boot
+
+pub struct Flags { priv given: Map<str, str> }
+
+pub fn flags_in(words: Vec<str>) -> Flags {
+    let given = Map.new<str, str>()
+    let at: u64 = 0
+    while at < words.len() {
+        if !words[at].starts_with("--") {
+            at += 1
+            continue
+        }
+        given.insert(words[at][2..].clone(), if at + 1 < words.len() { words[at + 1].clone() } else { "" })
+        at += 2
+    }
+    Flags { given }
+}
+
+pub fn Flags.get(flags: Flags, name: str) -> Option<str> { if flags.given.lookup(name) is .Some(value) { Option<str>.Some(value.clone()) } else { .None } }
+
+pub fn Flags.filled(flags: Flags, name: str) -> Option<str> { filled(flags.get(name)) }
+
+pub fn Flags.is_on(flags: Flags, name: str) -> bool { (flags.get(name) ?? "") == "1" }
+
+fn filled(value: Option<str>) -> Option<str> {
+    let trimmed = std.text.trim(value?)
+    if trimmed == "" { .None } else { .Some(trimmed) }
+}

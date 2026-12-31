@@ -1,0 +1,152 @@
+namespace server.vnc
+
+pub linear struct Seats {
+    priv table: std.sync.Shared<std.sync.Mutex<Table>>,
+    priv notices: server.app.Notes,
+}
+
+priv linear struct Table { seated: Vec<Seat>, last_id: u64 }
+
+priv linear struct Seat { id: u64, socket: str, outbox: server.http.Outbox, hands: Hands, is_arbitrated: bool, is_controller: bool }
+
+priv const LONGEST_NAME: u64 = 100
+priv const SOMEONE: str = "Another viewer"
+
+pub fn Seats.new() -> Seats { Seats { table: std.sync.Shared.new_mutex(Table { seated: Vec.new_linear<Seat>(), last_id: 0 }), notices: server.app.Notes.new() } }
+
+pub fn Seats.share(seats: Seats) -> Seats { Seats { table: seats.table.share(), notices: seats.notices.share() } }
+
+pub fn Seats.release(move seats: Seats) needs { std.os.Libc } {
+    let Seats { table, notices } = move seats
+    server.app.Notes.release(move notices)
+    std.sync.Shared.release_mutex_with(move table, { move last =>
+        let Table { seated, last_id } = move last
+        std.Vec.drain_with(move seated, { move seat => Seat.end(move seat) })
+    })
+}
+
+pub fn Seats.look_again(seats: Seats) { seats.table.with_mutex({ mut table => for seat in table.seated { seat.outbox.wake() } }) }
+
+fn Seats.log_when_new(seats: Seats, topic: str, notice: str) needs { std.sys.Stdio } {
+    let last = seats.notices.get(topic) ?? server.values.text("")
+    if last.as_text() == .Some(notice) { return }
+    seats.notices.put(topic, server.values.text(notice))
+    if notice != "" { std.sys.Stdio.eprintln("[desktop] $notice") }
+}
+
+fn Seats.join(seats: Seats, socket: str, outbox: server.http.Outbox, hands: Hands) -> u64 {
+    seats.table.with_mutex({ mut table =>
+        table.last_id += 1
+        table.seated.push_linear(Seat { id: table.last_id, socket: socket.clone(), outbox: outbox.share(), hands: hands.share(), is_arbitrated: false, is_controller: false })
+        table.last_id
+    })
+}
+
+fn Seats.leave(seats: Seats, id: u64) needs { std.os.Libc, std.sys.Net } {
+    let left = seats.table.with_mutex({ mut table =>
+        let at = table.seated.find_index({ seat => seat.id == id }) ?? return Option<Seat>.None
+        try table.seated.remove(at)
+    })
+    if move left is .Some(seat) {
+        seat.hands.let_go()
+        Seat.end(move seat)
+    }
+}
+
+fn Seats.receive(seats: Seats, id: u64, text: str) needs { std.os.Libc, std.sys.Net } {
+    let message = server.values.parse_json_text(text) ?? return
+    if !message.is_object() && !message.is_list() { return }
+    seats.arbitrate(id)
+    match message.said("type") {
+        "request" => seats.give_control(id, message.said("name")),
+        "release" => seats.take_control_back(id),
+        _ => {},
+    }
+}
+
+fn Seats.may_control(seats: Seats, id: u64) -> bool {
+    seats.table.with_mutex({ mut table =>
+        let at = table.seated.find_index({ seat => seat.id == id }) ?? return false
+        !table.seated[at].is_arbitrated || table.seated[at].is_controller
+    })
+}
+
+fn Seats.may_resize(seats: Seats, id: u64) -> bool {
+    seats.table.with_mutex({ mut table =>
+        let at = table.seated.find_index({ seat => seat.id == id }) ?? return false
+        if !table.seated[at].is_arbitrated { return true }
+        let socket = table.seated[at].socket.clone()
+        let decides = id
+        for seat in table.seated {
+            if seat.socket != socket { continue }
+            if seat.is_controller { return seat.id == id }
+            decides = std.num.max(decides, seat.id)
+        }
+        decides == id
+    })
+}
+
+priv fn Seats.arbitrate(seats: Seats, id: u64) {
+    seats.table.with_mutex({ mut table =>
+        let at = table.seated.find_index({ seat => seat.id == id }) ?? return ()
+        table.seated[at].is_arbitrated = true
+    })
+}
+
+priv fn Seats.give_control(seats: Seats, id: u64, name: str) needs { std.os.Libc, std.sys.Net } {
+    if seats.unseat_others(id) is .Some(previous) {
+        seats.let_go(previous)
+        seats.tell(previous, server.values.object().with_text("type", "revoked").with_text("by", shown_name(name)))
+    }
+    seats.tell(id, server.values.object().with_text("type", "granted"))
+}
+
+priv fn Seats.unseat_others(seats: Seats, id: u64) -> Option<u64> {
+    seats.table.with_mutex({ mut table =>
+        let at = table.seated.find_index({ seat => seat.id == id }) ?? return Option<u64>.None
+        let socket = table.seated[at].socket.clone()
+        let previous = table.seated.find_index({ seat => seat.is_controller && seat.socket == socket && seat.id != id })
+        table.seated[at].is_controller = true
+        let there = previous ?? return Option<u64>.None
+        table.seated[there].is_controller = false
+        Option<u64>.Some(table.seated[there].id)
+    })
+}
+
+priv fn Seats.take_control_back(seats: Seats, id: u64) needs { std.os.Libc, std.sys.Net } {
+    let was_controller = seats.table.with_mutex({ mut table =>
+        let at = table.seated.find_index({ seat => seat.id == id }) ?? return false
+        std.mem.replace(mut table.seated[at].is_controller, false)
+    })
+    if was_controller { seats.let_go(id) }
+}
+
+priv fn Seats.let_go(seats: Seats, id: u64) needs { std.os.Libc, std.sys.Net } {
+    let hands = seats.table.with_mutex({ mut table =>
+        let at = table.seated.find_index({ seat => seat.id == id }) ?? return Option<Hands>.None
+        Option<Hands>.Some(table.seated[at].hands.share())
+    })
+    if move hands is .Some(found) {
+        found.let_go()
+        Hands.release(move found)
+    }
+}
+
+priv fn Seats.tell(seats: Seats, id: u64, message: server.values.Value) {
+    seats.table.with_mutex({ mut table =>
+        let at = table.seated.find_index({ seat => seat.id == id }) ?? return ()
+        table.seated[at].outbox.send_json(message)
+    })
+}
+
+priv fn Seat.end(move seat: Seat) needs { std.os.Libc } {
+    let Seat { id, socket, outbox, hands, is_arbitrated, is_controller } = move seat
+    server.http.Outbox.release(move outbox)
+    Hands.release(move hands)
+}
+
+priv fn shown_name(name: str) -> str {
+    let trimmed = std.text.trim(name)
+    if trimmed == "" { return SOMEONE.clone() }
+    "${server.text.first_units(trimmed, LONGEST_NAME)}"
+}

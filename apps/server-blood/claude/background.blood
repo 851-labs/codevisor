@@ -1,0 +1,206 @@
+namespace server.claude
+
+priv const FINISHED: [str; 3] = ["completed", "failed", "killed"]
+priv const TAIL_BYTES: u64 = 65536
+
+pub struct Background {
+    pub tasks: std.OrderedMap<str, BackgroundTask> = std.OrderedMap.new<str, BackgroundTask>(),
+    pub outputs: std.Map<str, str> = std.Map.new<str, str>(),
+    pub hidden: Vec<str> = [],
+    pub wakes: Vec<Wake> = [],
+}
+
+pub struct BackgroundTask {
+    pub id: str,
+    pub description: str,
+    pub status: str = "running",
+    pub kind: str,
+    pub call: Option<str> = .None,
+    pub started_at: Option<str> = .None,
+    pub command: Option<str> = .None,
+}
+
+pub struct Wake { pub task: str, pub status: str, pub summary: str, pub output: Option<str> = .None }
+
+pub fn State.show_background(state: State) needs { server.harness.EmitHost } {
+    let tasks = [task.described(state.background.outputs.contains(task.id)) for task in state.background.tasks.values()]
+    state.emitter.update(server.values.object().with("backgroundTasks", server.values.list(tasks)))
+}
+
+pub fn State.drop_background(mut state: State) needs { server.harness.EmitHost } {
+    if state.background.tasks.is_empty() { return }
+    state.background.tasks.clear()
+    state.show_background()
+}
+
+pub fn State.begin_task(mut state: State, message: server.values.Value) needs { server.harness.EmitHost } {
+    let id = message.owned("task_id") ?? ""
+    if message.is_on("skip_transcript") {
+        state.background.hidden.push(id.clone())
+        if state.background.forget(id) { state.show_background() }
+        return
+    }
+    let call = message.owned("tool_use_id")
+    let streamed: Option<StreamedCall> = if call is .Some(known) { state.calls.streamed_call(known) } else { .None }
+    let description = message.owned("description") ?? ""
+    state.background.tasks.insert(id.clone(), BackgroundTask {
+        id: id.clone(),
+        description: description.clone(),
+        kind: task_kind(message, streamed),
+        call: server.text.either(call, state.forks.row_of(id)),
+        started_at: .Some(server.text.moment_text(server.text.now_ms())),
+        command: command_of(streamed),
+    })
+    state.show_background()
+    if message.has("subagent_type") && call is .Some(known) { state.show_subagent(known, id, description, streamed) }
+}
+
+pub fn State.describe_task(mut state: State, message: server.values.Value) needs { server.harness.EmitHost } {
+    let id = message.owned("task_id") ?? ""
+    let .Some(task) = state.background.tasks.get_cloned(id) else { return }
+    let .Some(summary) = message.owned("summary") else { return }
+    if task.description == summary { return }
+    task.description = summary
+    state.background.tasks.insert(id, task)
+    state.show_background()
+}
+
+pub fn State.change_task(mut state: State, message: server.values.Value) needs { Hearing } {
+    let id = message.owned("task_id") ?? ""
+    let patch = message.record("patch")
+    let status = patch.owned("status")
+    let is_finished = server.harness.is_one_of(status.clone() ?? "", FINISHED)
+    if is_finished {
+        state.finish_fork(id, status.clone() ?? "")
+        state.background.hidden.retain({ hidden => hidden != id })
+    }
+    let .Some(task) = state.background.tasks.get_cloned(id) else { return }
+    if is_finished {
+        state.remember_wake(Wake { task: id.clone(), status: status.clone() ?? "", summary: task.description.clone(), output: state.background.outputs.get_cloned(id) })
+        let _ = state.background.forget(id)
+    } else {
+        task.status = status.clone() ?? task.status.clone()
+        task.description = patch.owned("description") ?? task.description.clone()
+        state.background.tasks.insert(id, task)
+    }
+    state.show_background()
+}
+
+pub fn State.end_task(mut state: State, message: server.values.Value) needs { Hearing } {
+    let id = message.owned("task_id") ?? ""
+    let status = message.owned("status") ?? ""
+    state.finish_fork(id, status)
+    if !message.is_on("skip_transcript") {
+        state.remember_wake(Wake { task: id.clone(), status, summary: message.owned("summary") ?? "", output: message.owned("output_file") })
+    }
+    state.background.hidden.retain({ hidden => hidden != id })
+    if state.background.forget(id) { state.show_background() }
+}
+
+pub fn State.replace_tasks(mut state: State, listed: [server.values.Value]) needs { server.harness.EmitHost } {
+    let next = std.OrderedMap.new<str, BackgroundTask>()
+    for item in listed {
+        let id = item.owned("task_id") ?? ""
+        if state.background.hidden.contains(id) { continue }
+        let task = state.background.tasks.get_cloned(id) ?? BackgroundTask { id: id.clone(), description: "", kind: item.owned("task_type") ?? "" }
+        task.description = item.owned("description") ?? ""
+        next.insert(id, task)
+    }
+    state.background.tasks = next
+    state.show_background()
+}
+
+pub fn State.announce_wakes(mut state: State) needs { server.harness.EmitHost } {
+    let wakes = std.mem.replace(mut state.background.wakes, [])
+    if wakes.len() == 0 { return }
+    state.emitter.output(server.values.object()
+        .with_text("role", "user")
+        .with_text("messageId", server.harness.new_id())
+        .with_text("origin", "event")
+        .with_flag("startsTurn", true)
+        .with_text("text", std.text.join([wake.event() for wake in wakes], "\n\n")))
+}
+
+pub fn output_lines(path: str, most: u64) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let .Ok(tail) = try read_tail(path) else { return [] }
+    let (text, starts_midway) = tail
+    let lines: Vec<str> = [line.clone() for line in text.split("\n")]
+    if lines[lines.len() - 1] == "" { let _ = try lines.pop() }
+    if starts_midway && lines.len() > 0 { let _ = try lines.remove(0) }
+    lines[lines.len().saturating_sub(most)..].to_vec()
+}
+
+priv fn read_tail(path: str) -> (str, bool) needs { std.sys.Fs, std.os.Libc } fails { server.thrown.Thrown } {
+    let size = server.files.target_info(path)?.len
+    let file = server.files.open_file(path)?
+    defer std.os.close_quiet(move file)
+    let start = size.saturating_sub(TAIL_BYTES)
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() < size - start {
+        if server.files.read_from(file, start + bytes.len(), size - start - bytes.len(), mut bytes)? == 0 { break }
+    }
+    (std.text.from_utf8_lossy(bytes.view_of()), start > 0)
+}
+
+priv fn State.show_subagent(state: State, call: str, task: str, description: str, streamed: Option<StreamedCall>) needs { server.harness.EmitHost } {
+    let starts_new = match streamed {
+        .Some(known) => tool_kind(known.tool) == "agent",
+        .None => true,
+    }
+    let shown = tool_update(call).with("_meta", subagent_note(task))
+    state.emitter.output(if starts_new {
+        shown.with_text("kind", "agent").with_text("title", "Agent: $description")
+    } else {
+        shown.with_text("title", "Messaged agent: $description")
+    })
+}
+
+pub fn subagent_note(task: str) -> server.values.Value { server.values.object().with("codevisorSubagent", server.values.object().with_text("taskId", task)) }
+
+priv fn State.remember_wake(mut state: State, wake: Wake) {
+    if state.turn.is_active { return }
+    match state.background.wakes.find_index({ known => known.task == wake.task }) {
+        .Some(at) => { state.background.wakes[at] = wake.clone() },
+        .None => state.background.wakes.push(wake.clone()),
+    }
+}
+
+priv fn Background.forget(mut background: Background, id: str) -> bool {
+    if background.tasks.remove(id) is .None { return false }
+    if background.outputs.contains(id) { let _ = background.outputs.take_or(id, "") }
+    true
+}
+
+priv fn BackgroundTask.described(task: BackgroundTask, has_output: bool) -> server.values.Value {
+    server.values.object()
+        .with_text("description", task.description)
+        .with_text("id", task.id)
+        .with_text("status", task.status)
+        .with_text("taskType", task.kind)
+        .with_some_text("toolUseId", task.call)
+        .with_some_text("startedAt", task.started_at)
+        .with_some_text("command", task.command)
+        .with_flag("canStop", true)
+        .with_some_flag("hasOutput", if has_output { Option.Some(true) } else { Option.None })
+}
+
+priv fn task_kind(message: server.values.Value, streamed: Option<StreamedCall>) -> str {
+    if message.has("subagent_type") { return "subagent" }
+    if streamed is .Some(call) && call.tool == "Monitor" { return "monitor" }
+    message.owned("task_type") ?? "task"
+}
+
+priv fn command_of(streamed: Option<StreamedCall>) -> Option<str> {
+    let call = streamed.clone()?
+    server.values.parse_json_text(call.json)?.owned("command")
+}
+
+priv fn Wake.event(wake: Wake) -> str {
+    let output = if wake.output is .Some(path) { " outputFile=\"${attribute(path)}\"" } else { "" }
+    "<codevisor-event type=\"harness.task_finished\" taskId=\"${attribute(wake.task)}\" status=\"${attribute(wake.status)}\"$output>\n${wake.summary}\n</codevisor-event>"
+}
+
+priv fn attribute(value: str) -> str {
+    let safe = std.text.replace(value, "&", "&amp;")
+    std.text.replace(std.text.replace(safe, "\"", "&quot;"), "<", "&lt;")
+}

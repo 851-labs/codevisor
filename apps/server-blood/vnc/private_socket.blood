@@ -1,0 +1,75 @@
+namespace server.vnc
+
+pub enum Problem { Missing, Foreign, Exposed }
+
+pub enum Located { Private { path: str }, Refused { problem: Problem, detail: str } }
+
+priv const OTHERS_MAY_OPEN: u32 = 63
+priv const OTHERS_MAY_WRITE: u32 = 18
+priv const STICKY: u32 = 512
+priv const ROOT: u32 = 0
+
+priv const SCREEN_NOT_SHOWN: str = "This machine's screen isn't being shared right now: nobody is logged in at it, or its session can't be shared."
+priv const NOT_RUNNING: str = "The desktop on this machine isn't running."
+priv const NOT_OURS: str = "The desktop on this machine isn't run by the account Codevisor runs as, so Codevisor won't share it."
+priv const NOT_PRIVATE: str = "Other accounts on this machine can reach its desktop, so Codevisor won't share it."
+
+pub fn private_socket(configured: str) -> Located needs { std.sys.Fs, server.files.Access, server.environment.Account } {
+    let configured_folder = server.files.folder_of(configured)
+    let folder = try resolved_folder(configured_folder)
+    match folder {
+        .Ok(real) => socket_at(server.files.join(real, server.files.name_of(configured))),
+        .Err(std.sys.IoError { kind, .. }) => unreadable(kind is .Denied || kind is .NotPermitted, configured_folder),
+    }
+}
+
+pub fn why_not_reachable(display: Display, problem: Problem) -> str {
+    match problem {
+        .Missing => if display.is_screen { SCREEN_NOT_SHOWN.clone() } else { NOT_RUNNING.clone() },
+        .Foreign => NOT_OURS.clone(),
+        .Exposed => NOT_PRIVATE.clone(),
+    }
+}
+
+priv fn resolved_folder(folder: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(folder))?
+    std.sys.Fs.resolve(folder)?
+}
+
+priv fn socket_at(path: str) -> Located needs { server.files.Access, server.environment.Account } {
+    let uid = server.environment.account_id()
+    let socket = match server.files.owner_of(path) {
+        .Owned { by } => by,
+        .Denied => return unreadable(true, path),
+        .Absent => return unreadable(false, path),
+    }
+    if !socket.is_socket { return .Refused { problem: .Foreign, detail: "$path is not a socket" } }
+    if socket.uid != uid { return .Refused { problem: .Foreign, detail: "$path belongs to uid ${socket.uid}" } }
+    if socket.mode & OTHERS_MAY_OPEN != 0 { return .Refused { problem: .Exposed, detail: "other accounts can open $path (mode ${server.files.octal(socket.mode)})" } }
+
+    let folder = server.files.folder_of(path)
+    loop {
+        if open_folder_problem(folder, uid) is .Some(why) { return .Refused { problem: .Exposed, detail: "$folder $why" } }
+        if folder == "/" { return .Private { path: path.clone() } }
+        folder = server.files.folder_of(folder)
+    }
+}
+
+priv fn open_folder_problem(folder: str, uid: u32) -> Option<str> needs { server.files.Access } {
+    match server.files.owner_of(folder) {
+        .Owned { by } => if keeps_others_out(by, uid) { .None } else { .Some("can be changed by other accounts (mode ${server.files.octal(by.mode)}, belongs to uid ${by.uid})") },
+        .Denied => .Some("can't be checked"),
+        .Absent => .Some("can't be checked"),
+    }
+}
+
+priv fn keeps_others_out(folder: server.files.Ownership, uid: u32) -> bool {
+    let is_trusted = folder.uid == uid || folder.uid == ROOT
+    let is_kept = folder.mode & OTHERS_MAY_WRITE == 0 || folder.mode & STICKY != 0
+    folder.is_folder && is_trusted && is_kept
+}
+
+priv fn unreadable(is_denied: bool, path: str) -> Located {
+    if is_denied { return .Refused { problem: .Foreign, detail: "access to $path was denied" } }
+    .Refused { problem: .Missing, detail: "nothing at $path" }
+}

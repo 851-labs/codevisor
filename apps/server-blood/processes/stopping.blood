@@ -1,0 +1,84 @@
+namespace server.processes
+
+@derive(Copy) pub struct Patience { pub grace_ns: u64, pub force_ns: u64 = 2000000000, pub hangs_up: bool = false }
+
+priv const FIRST_WAIT_NS: u64 = 25000000
+priv const LONGEST_WAIT_NS: u64 = 400000000
+
+pub bundle StopHost = { ProcessTable, std.sys.Clock, std.sys.ProcSys }
+
+pub fn stop_processes(initial: Vec<Process>, patience: Patience) needs { StopHost } fails { server.thrown.Thrown } {
+    let hunt = Hunt.of(initial)
+    let deadline = std.sys.Clock.now() + patience.grace_ns
+    let wait = FIRST_WAIT_NS
+    while hunt.known.len() > 0 {
+        let remaining = hunt.look_again()
+        if remaining.len() == 0 { return }
+
+        let is_forced = std.sys.Clock.now() >= deadline
+        hunt.signal(remaining, is_forced, patience.hangs_up)
+        if std.sys.Clock.now() >= deadline + patience.force_ns { return report_survivors(remaining)? }
+
+        std.sys.Clock.sleep(std.time.nanos(wait))
+        wait = std.num.min(wait * 2, LONGEST_WAIT_NS)
+    }
+}
+
+priv struct Hunt { own: i32, known: Vec<Process>, initial: std.Set<i32>, asked: Vec<Process>, forced: Vec<Process> }
+
+priv fn Hunt.of(initial: Vec<Process>) -> Hunt needs { ProcessTable } {
+    let own = ProcessTable.own()
+    let known: Vec<Process> = [process for process in initial if process.pid > 1 && process.pid != own]
+    let pids = std.Set.new<i32>()
+    for process in known { pids.insert(process.pid) }
+    Hunt { own, known, initial: pids, asked: [], forced: [] }
+}
+
+priv fn Hunt.look_again(mut hunt: Hunt) -> Vec<Process> needs { ProcessTable } {
+    let table = list_processes()
+    let live: Vec<Process> = [process for process in table if hunt.knows(process)]
+    let descendants = descendants_of(table, [process.pid for process in live])
+    let groups = std.Set.new<i32>()
+    for process in live { if hunt.leads(process.group) { groups.insert(process.group) } }
+
+    hunt.known = [process for process in table if hunt.joins(process, descendants, groups)]
+    hunt.known.clone()
+}
+
+priv fn Hunt.knows(hunt: Hunt, process: Process) -> bool { !process.is_zombie && holds(hunt.known, process) }
+
+priv fn Hunt.leads(hunt: Hunt, group: i32) -> bool { hunt.known.any { known => known.pid == group } }
+
+priv fn Hunt.joins(hunt: Hunt, process: Process, descendants: std.Set<i32>, groups: std.Set<i32>) -> bool {
+    if process.is_zombie || process.pid <= 1 || process.pid == hunt.own { return false }
+    descendants.contains(process.pid) || groups.contains(process.group)
+}
+
+priv fn Hunt.signal(mut hunt: Hunt, remaining: Vec<Process>, is_forced: bool, hangs_up: bool) needs { std.sys.ProcSys } {
+    for process in remaining {
+        if is_forced { hunt.force(process) } else { hunt.ask(process, hangs_up) }
+    }
+}
+
+priv fn Hunt.ask(mut hunt: Hunt, process: Process, hangs_up: bool) needs { std.sys.ProcSys } {
+    if !hunt.initial.contains(process.pid) || holds(hunt.asked, process) { return }
+    if hangs_up { send(process, std.sys.Signal.Hup.number()) }
+    send(process, std.sys.Signal.Term.number())
+    hunt.asked.push(process)
+}
+
+priv fn Hunt.force(mut hunt: Hunt, process: Process) needs { std.sys.ProcSys } {
+    if holds(hunt.forced, process) { return }
+    send(process, std.sys.SIGKILL)
+    hunt.forced.push(process)
+}
+
+priv fn holds(list: Vec<Process>, process: Process) -> bool { list.any { known => known.is_same(process) } }
+
+priv fn send(process: Process, signal: i32) needs { std.sys.ProcSys } { let _ = std.sys.ProcSys.kill(process.pid, signal) }
+
+priv fn report_survivors(remaining: Vec<Process>) needs { ProcessTable } fails { server.thrown.Thrown } {
+    let table = list_processes()
+    let survivors: Vec<str> = ["${process.pid}" for process in remaining if holds(table, process)]
+    if survivors.len() > 0 { fail server.thrown.Thrown.plain("Processes did not exit: ${std.text.join(survivors, ", ")}") }
+}

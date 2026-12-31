@@ -1,0 +1,80 @@
+namespace server.providers
+
+linear struct Login { app: server.app.App, id: str, provider: str, method: str, words: std.sync.Channel<Word> }
+
+struct Question { kind: str, message: str, placeholder: Option<str> = .None, options: Vec<server.values.Value> = [] }
+
+priv const CANCELLED: str = "Login cancelled"
+priv const SLICE_NS: u64 = 100000000
+
+fn stopped() -> server.harness.Failure { server.harness.failed(CANCELLED.clone()) }
+
+fn choice(id: str, label: str) -> server.values.Value { server.values.object().with_text("id", id).with_text("label", label) }
+
+fn Login.show(login: Login, state: str, details: server.values.Value) { login.app.provider_flows.show(login.id, login.shown(state).with_all(details)) }
+
+fn Login.tell(login: Login, event: server.values.Value) { login.show("running", server.values.object().with("event", event.clone())) }
+
+fn Login.tell_link(login: Login, url: str, message: str) { login.tell(server.values.object().with_text("type", "auth_url").with_text("url", url).with_text("message", message)) }
+
+fn Login.tell_code(login: Login, code: str, url: str) { login.tell(server.values.object().with_text("type", "device_code").with_text("userCode", code).with_text("verificationUrl", url)) }
+
+fn Login.tell_note(login: Login, kind: str, message: str, url: Option<str> = .None) { login.tell(server.values.object().with_text("type", kind).with_text("message", message).with_some_text("url", url)) }
+
+fn Login.ask(login: Login, question: Question) -> str needs { std.sys.Random } fails { server.harness.Failure } {
+    login.pose(question)
+    loop {
+        match login.words.recv_timeout(SLICE_NS) {
+            .Ok(.Said { text }) => return text.clone(),
+            .Ok(.Stopped) => fail stopped(),
+            .Err(.Closed) => fail stopped(),
+            .Err(.Timeout) => { if login.app.is_closing() { fail stopped() } },
+        }
+    }
+}
+
+fn Login.pose(login: Login, question: Question) needs { std.sys.Random } {
+    let prompt = server.values.object()
+        .with_text("id", server.harness.new_id())
+        .with_text("type", question.kind)
+        .with_text("message", question.message)
+        .with_some_text("placeholder", question.placeholder)
+        .with("options", server.values.list(question.options.clone()))
+    let event: Option<server.values.Value> = if login.app.provider_flows.look(login.id) is .Some(now) { now.value.part("event") } else { .None }
+    login.show("waiting", server.values.object().with("prompt", prompt).with_some("event", event))
+}
+
+fn Login.pasted(login: Login) -> Option<str> fails { server.harness.Failure } {
+    match login.words.try_recv() {
+        .Ok(.Said { text }) => .Some(text.clone()),
+        .Ok(.Stopped) => fail stopped(),
+        .Err(_) => .None,
+    }
+}
+
+fn Login.was_stopped(login: Login) -> bool {
+    loop {
+        match login.words.try_recv() {
+            .Ok(.Said { .. }) => {},
+            .Ok(.Stopped) => return true,
+            .Err(_) => return false,
+        }
+    }
+}
+
+fn Login.rest(login: Login, ms: f64) needs { std.sys.Clock } fails { server.harness.Failure } {
+    let until = server.text.now_ms() + ms
+    while server.text.now_ms() < until {
+        let left = ((until - server.text.now_ms()) * 1000000.0).to_u64()
+        if login.words.recv_timeout(std.num.min(left, SLICE_NS)) is .Ok(.Stopped) { fail stopped() }
+        if login.app.is_closing() { fail stopped() }
+    }
+}
+
+priv fn Login.shown(login: Login, state: str) -> server.values.Value { server.values.object().with_text("id", login.id).with_text("providerId", login.provider).with_text("state", state) }
+
+fn Login.end(move login: Login) needs { server.app.AppHost } {
+    let Login { app, id, provider, method, words } = move login
+    std.sync.Channel.release(move words)
+    server.app.App.release(move app)
+}

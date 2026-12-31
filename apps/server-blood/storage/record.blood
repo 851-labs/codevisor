@@ -1,0 +1,48 @@
+namespace server.storage
+
+struct Record { disk: str, name: str, destination: str, previous: str, trust_before: Option<f64> = .None }
+
+fn Record.wire(record: Record) -> server.values.Value {
+    let shown = server.values.object()
+        .with_text("diskId", record.disk)
+        .with_text("diskName", record.name)
+        .with_text("destination", record.destination)
+        .with_text("previous", record.previous)
+    if record.trust_before is .Some(moment) { shown.with_real("trustBefore", moment) } else { shown }
+}
+
+fn Record.trusting(record: Record, moment: f64) -> Record {
+    let next = record.clone()
+    next.trust_before = .Some(moment)
+    next
+}
+
+fn record_in(value: server.values.Value) -> Option<Record> {
+    .Some(Record {
+        disk: value.owned("diskId")?,
+        name: value.owned("diskName")?,
+        destination: value.owned("destination")?,
+        previous: value.owned("previous")?,
+        trust_before: value.number_of("trustBefore"),
+    })
+}
+
+pub fn recover_interrupted_move(root: str, journal: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let left = record_at(journal)
+    recover(root, if left is .Some(record) { .Some(record.destination.clone()) } else { .None })?
+}
+
+fn saved_record(app: server.app.App) -> Option<Record> needs { std.sys.Fs } { record_at(app.settings.storage_move.clone()?) }
+
+fn save_record(app: server.app.App, record: Record) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let .Some(path) = app.settings.storage_move.clone() else { return }
+    server.files.create_folders(server.files.folder_of(path))?
+    server.files.write_privately(path, "${record.wire().to_json()}\n")?
+}
+
+fn forget_record(app: server.app.App) needs { std.sys.Fs } { if app.settings.storage_move is .Some(path) { server.files.remove_quietly(path) } }
+
+priv fn record_at(path: str) -> Option<Record> needs { std.sys.Fs } {
+    let text: Option<str> = try server.files.text_of(path)
+    record_in(server.values.parse_json_text(text?)?)
+}

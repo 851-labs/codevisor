@@ -1,0 +1,68 @@
+namespace server.sweeps
+
+priv struct Seen { head: server.values.Value, pull_request: server.values.Value }
+
+fn check_workspace(app: server.app.App, id: str, wants_pull_request: bool) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(workspace) = app.with_store({ mut store => server.workspaces.workspace(mut store.db, id)? })? else { return }
+    if is_settled(workspace, wants_pull_request) { return }
+
+    let .Some(place) = server.spaces.checkout_of(app, workspace)? else {
+        if workspace.is_on("isArchived") && workspace.has("git") { return }
+        return record_workspace(app, workspace.said("id"), nothing_seen())?
+    }
+    record_workspace(app, workspace.said("id"), look(app, place, workspace.record("git"), wants_pull_request)?)?
+}
+
+fn check_chat(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(session) = server.sessions.session_of(app, chat)? else { return }
+    let .Some(id) = session.owned("checkoutId") else { return }
+    for checkout in unrooted_checkouts(app)? { if checkout.said("id") == id { check_checkout(app, checkout, true)? } }
+}
+
+fn check_unrooted(app: server.app.App, wants_pull_request: bool) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    for checkout in unrooted_checkouts(app)? {
+        log_trouble("check git for ${checkout.said("path")}", try { check_checkout(app, checkout, wants_pull_request || !checkout.has("git"))?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    })
+    }
+}
+
+priv fn check_checkout(app: server.app.App, checkout: server.values.Value, wants_pull_request: bool) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let seen = look(app, server.spaces.Place { folder: checkout.said("path") }, checkout.record("git"), wants_pull_request)?
+    app.with_store({ mut store => store.tell(server.workspaces.set_checkout_git(mut store.db, checkout.said("id"), seen.head, known(seen), seen.pull_request.is_missing())?) })?
+}
+
+priv fn look(app: server.app.App, place: server.spaces.Place, before: server.values.Value, wants_pull_request: bool) -> Seen needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let env = server.projects.git_environment_in(app, place.folder)?
+    let head = if place.branch is .Some(branch) { server.values.object().with_text("branch", branch) } else { app.runner.checkouts("gitHead", [server.values.text(place.folder), env.clone()])? }
+    let .Some(branch) = head.owned("branch") else { return Seen { head, pull_request: server.values.null() } }
+
+    let is_moved = before.owned("branch") != .Some(branch.clone())
+    if !wants_pull_request && !is_moved { return Seen { head, pull_request: server.values.missing() } }
+
+    let found = app.runner.checkouts("findPullRequest", [server.values.text(place.folder), env, server.values.text(branch), server.values.maybe(place.owned.clone())])?
+    Seen { head, pull_request: if found.is_missing() && is_moved { server.values.null() } else { found } }
+}
+
+priv fn record_workspace(app: server.app.App, id: str, seen: Seen) needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => store.tell(server.workspaces.set_workspace_git(mut store.db, id, seen.head, known(seen), seen.pull_request.is_missing())?) })? }
+
+priv fn known(seen: Seen) -> Option<server.values.Value> { if seen.pull_request.is_object() { .Some(seen.pull_request.clone()) } else { .None } }
+
+priv fn nothing_seen() -> Seen { Seen { head: server.values.object().with("branch", server.values.null()), pull_request: server.values.null() } }
+
+priv fn unrooted_checkouts(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store =>
+        let rooted = [workspace.said("defaultCheckoutId") for workspace in server.workspaces.workspaces(mut store.db)? if !workspace.is_on("isArchived")]
+        let unrooted: Vec<server.values.Value> = []
+        for checkout in server.workspaces.checkouts(mut store.db)? {
+            if !checkout.has("worktreeName") || checkout.has("retiredAt") || rooted.contains(checkout.said("id")) { continue }
+            if server.workspaces.is_checkout_in_use(mut store.db, checkout.said("id"))? { unrooted.push(checkout.clone()) }
+        }
+        unrooted
+    })?
+}

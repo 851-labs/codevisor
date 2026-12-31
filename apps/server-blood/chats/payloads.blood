@@ -1,0 +1,117 @@
+namespace server.chats
+
+pub struct Conversation {
+    pub role: str,
+    pub text: str,
+    pub message: Option<str> = .None,
+    pub attachments: Option<server.values.Value> = .None,
+    pub is_event: bool = false,
+    pub attribution: Option<server.values.Value> = .None,
+    pub sender: Option<AgentRef> = .None,
+    pub sent_at: Option<str> = .None,
+}
+
+@derive(Eq, Show) pub struct AgentRef { pub agent: str, pub machine: str }
+
+pub fn sender_of(fields: server.values.Value) -> Option<AgentRef> {
+    .Some(AgentRef { agent: fields.owned("sentByAgentId")?, machine: fields.owned("sentByAgentMachineId")? })
+}
+
+pub fn with_sender(move value: server.values.Value, sender: Option<AgentRef>) -> server.values.Value {
+    let .Some(known) = sender else { return move value }
+    value.with_text("sentByAgentId", known.agent).with_text("sentByAgentMachineId", known.machine)
+}
+
+pub fn payload_text(payload: server.values.Value) -> Option<str> {
+    if payload.owned("text") is .Some(text) { return .Some(text) }
+    let content = payload.object_of("content")?
+    if content.is_text("type", "text") { content.owned("text") } else { .None }
+}
+
+pub fn has_worked_detail(payload: server.values.Value) -> bool {
+    match payload.owned("sessionUpdate") ?? "" {
+        "tool_call" | "tool_call_update" | "ios_build" | "question" | "question_resolved" | "context_compaction" => true,
+        "agent_thought_chunk" => has_shown_text(payload),
+        "agent_message_chunk" => has_shown_text(payload) || (payload.is_text("phase", "commentary") && payload.text_of("messageId") is .Some(_)),
+        _ => false,
+    }
+}
+
+pub fn conversation_in(payload: server.values.Value) -> Option<Conversation> {
+    if is_message(payload) { return .Some(message_in(payload)) }
+    if payload.text_of("sessionUpdate") is .None || payload.text_of("parentToolCallId") is .Some(_) || payload.is_text("phase", "commentary") { return .None }
+    let text = payload_text(payload)?
+    let role = match payload.owned("sessionUpdate") ?? "" {
+        "user_message_chunk" => "user",
+        "agent_message_chunk" => "assistant",
+        _ => return .None,
+    }
+    .Some(Conversation { role, text, message: payload.owned("messageId") })
+}
+
+pub fn is_worked_event(payload: server.values.Value) -> bool { conversation_in(payload) is .None && has_worked_detail(payload) }
+
+pub fn is_shell_event(kind: str, payload: server.values.Value) -> bool {
+    match kind.clone() {
+        "session.created" | "session.archived" | "session.deleted" | "session.attention.updated" => true,
+        "session.updated" => payload.text_of("id") is .Some(_) && payload.text_of("projectId") is .Some(_),
+        _ => false,
+    }
+}
+
+pub fn session_plan_in(payload: server.values.Value) -> Option<server.values.Value> {
+    server.shapes.trimmed("SessionPlan", server.values.object().with_copy("entries", payload))
+}
+
+pub fn attribution_in(value: Option<view server.values.Value>) -> Option<server.values.Value> { server.shapes.trimmed("PromptAttribution", value?) }
+
+pub fn is_attachments(value: server.values.Value) -> bool { value.is_list() && server.shapes.matches_all("AttachmentRef", value.items()) }
+
+pub fn attachments_in(payload: server.values.Value) -> Option<server.values.Value> {
+    let found = payload.get("attachments")?
+    if is_attachments(found) { .Some(found.to_owned()) } else { .None }
+}
+
+pub fn serialized_attachments(attachments: Option<server.values.Value>) -> Option<str> {
+    let known = attachments.clone()?
+    if known.items().len == 0 { .None } else { .Some(known.to_json()) }
+}
+
+pub fn ends_turn(kind: str, payload: server.values.Value) -> bool {
+    kind == "session.error" || (kind == "session.updated" && (payload.is_text("turnState", "ended") || payload.text_of("stopReason") is .Some(_)))
+}
+
+pub fn starts_turn(kind: str, payload: server.values.Value) -> bool { kind == "session.updated" && payload.is_text("turnState", "started") }
+
+pub fn text_selections(raw: str) -> server.values.Value {
+    let selections = server.values.object()
+    let .Some(record) = server.values.parse_json_text(raw) else { return selections }
+    if !record.is_object() { return selections }
+    for at in 0..record.items().len {
+        if record.items()[at].as_text() is .Some(_) { selections.put(record.names()[at], record.items()[at].clone()) }
+    }
+    selections
+}
+
+priv fn has_shown_text(payload: server.values.Value) -> bool { std.text.trim(payload_text(payload) ?? "") != "" }
+
+priv fn is_message(payload: server.values.Value) -> bool {
+    let role = payload.owned("role") ?? ""
+    if role != "user" && role != "assistant" && role != "system" { return false }
+    if payload.text_of("text") is .None { return false }
+    if payload.has("messageId") && payload.text_of("messageId") is .None { return false }
+    !payload.has("attachments") || attachments_in(payload) is .Some(_)
+}
+
+priv fn message_in(payload: server.values.Value) -> Conversation {
+    Conversation {
+        role: payload.owned("role") ?? "",
+        text: payload.owned("text") ?? "",
+        message: payload.owned("messageId"),
+        attachments: attachments_in(payload),
+        is_event: payload.is_text("origin", "event"),
+        attribution: attribution_in(payload.get("attribution")),
+        sender: sender_of(payload),
+        sent_at: payload.owned("sentAt"),
+    }
+}

@@ -1,0 +1,97 @@
+namespace server.managed
+
+priv struct Ready { agent: str, text: str, files: Vec<server.values.Value> }
+
+priv const NOT_OPENED: str = "Couldn't open the agent session. Check the sandbox and try again."
+
+pub fn run_command(app: server.app.App, chat: str, command: server.values.Value) needs { server.app.AppHost } fails { Trouble } {
+    let mark = "$chat:${command.said("type")}:${command_id(command)}"
+    if app.managed.records.is_handled(mark) { return }
+    apply_command(app, chat, command)?
+    app.managed.records.mark_handled(mark)
+}
+
+priv fn apply_command(app: server.app.App, chat: str, command: server.values.Value) needs { server.app.AppHost } fails { Trouble } {
+    match command.said("type") {
+        "start" => start_chat(app, chat, command)?,
+        "prompt" => run_prompt(app, chat, command),
+        "setMode" => { let _ = apply_mode(app, chat, command)? },
+        _ => tell_agent(app, chat, loaded_agent(app, chat)?, command)?,
+    }
+}
+
+priv fn start_chat(app: server.app.App, chat: str, command: server.values.Value) needs { server.app.AppHost } fails { Trouble } {
+    if app.managed.records.binding(chat) is .Some(_) { return }
+    let _ = loaded_agent(app, chat, .Some(assigned_chat(app, chat, .Some(command.clone()))?))?
+}
+
+priv fn tell_agent(app: server.app.App, chat: str, agent: str, command: server.values.Value) needs { server.app.AppHost } fails { Trouble } {
+    match command.said("type") {
+        "steer" => {
+            let input = server.values.object().with_copy("text", command)
+            let _ = ask_agent(app, "steer", agent, server.values.object().with("input", input).with_copy("steerId", command))?
+        },
+        "cancel" => { let _ = ask_agent(app, "cancel", agent, server.values.object())? },
+        "answer" => {
+            let answer = server.values.object().with_copy("outcome", command).with_copy("answers", command)
+            let _ = ask_agent(app, "answerQuestion", agent, server.values.object().with_copy("questionId", command).with("answer", answer))?
+        },
+        _ => {
+            let _ = ask_agent(app, "closeAgentSession", agent, server.values.object())?
+            forget_tools(app, chat)
+        },
+    }
+}
+
+priv fn run_prompt(app: server.app.App, chat: str, command: server.values.Value) needs { server.app.AppHost } {
+    match try ready_for(app, chat, command) {
+        .Ok(.Some(ready)) => {
+            note_turn_start(app, chat)
+            start_turn(app, chat, ready.agent, command.said("promptId"), ready.text, ready.files)
+        },
+        .Ok(.None) => {},
+        .Err(problem) => report_unopened(app, chat, problem),
+    }
+}
+
+priv fn ready_for(app: server.app.App, chat: str, prompt: server.values.Value) -> Option<Ready> needs { server.app.AppHost } fails { Trouble } {
+    let ready = agent_for_prompt(app, chat, prompt)? ?? return .None
+    ready.files = prompt_files(app, prompt.items_of("attachments").to_vec())?
+    .Some(ready)
+}
+
+priv fn report_unopened(app: server.app.App, chat: str, problem: Trouble) needs { server.app.AppHost } {
+    log("Opening chat $chat failed: ${problem.message}")
+    let message = if problem.status > 0 { problem.message.clone() } else { NOT_OPENED.clone() }
+    if (try record_event(app, chat, "session.error", chat, server.values.object().with_text("message", message))) is .Err(failure) { log("Chat $chat's problem couldn't be recorded: ${failure.message}") }
+}
+
+priv fn agent_for_prompt(app: server.app.App, chat: str, prompt: server.values.Value) -> Option<Ready> needs { server.app.AppHost } fails { Trouble } {
+    let assignment = prompt.owned("assignmentId")
+    let known = app.managed.records.binding(chat) ?? server.values.missing()
+    let is_ours = known.is_object() && (assignment is .None || assignment == known.owned("assignmentId"))
+    if is_ours && !known.is_on("needsRecap") {
+        match try loaded_agent(app, chat) {
+            .Ok(agent) => return .Some(Ready { agent: agent.clone(), text: prompt.said("text"), files: [] }),
+            .Err(problem) => if !problem.lost_conversation() { fail problem },
+        }
+    }
+    let recovery = recovered_chat(app, chat, prompt.said("promptId"))? ?? return .None
+    let start = recovery.record("start")
+    if assignment is .Some(wanted) && !start.is_text("commandId", wanted) { return .None }
+    let current = assigned_chat(app, chat, .Some(start))?
+    let agent = if current.is_on("needsRecap") { opened_or_replaced(app, chat, current)? } else { loaded_agent(app, chat, .Some(replacement_of(current)))? }
+    log("Chat $chat opened a new agent session from its Cloud history")
+    let recap = recovery.said("recap")
+    .Some(Ready { agent, text: if recap == "" { prompt.said("text") } else { "$recap\n\n${prompt.said("text")}" }, files: [] })
+}
+
+priv fn recovered_chat(app: server.app.App, chat: str, prompt: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { Trouble } {
+    let key = chat_key(app, chat)?
+    let heard = reach(app, Call { path: "/api/machine/chats/${server.text.uri_component(chat)}/recovery/${server.text.uri_component(prompt)}", chat_key: .Some(key.clone()) })?
+    if heard.status == 404 || heard.status == 409 { return .None }
+    if !heard.is_good() { fail trouble(0, "Cloud couldn't restore the chat (${heard.status})") }
+    let recovery = open(key, "$chat/recovery/$prompt", heard.body.said("sealed"))?
+    if !server.shapes.matches("RunnerChatRecovery", recovery) { fail trouble(0, "Cloud sent an invalid chat recovery") }
+    .Some(recovery)
+}

@@ -1,0 +1,99 @@
+namespace server.agents
+
+pub fn Agents.create(agents: Agents, params: server.values.Value, is_cancelled: () -> bool) -> str needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let opening = agents.opening_in(params)?
+    let metadata = server.harness.passed_step(try agents.open(opening, params, is_cancelled), "createSession")?
+    (metadata.text_of("sessionId") ?? "").to_owned()
+}
+
+pub fn Agents.load(agents: Agents, params: server.values.Value, is_cancelled: () -> bool) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let id = (params.text_of("agentSessionId") ?? "").to_owned()
+    let opening = agents.opening_in(params)?
+    opening.resume = .Some(id.clone())
+    let place = agents.changes.join(id)
+    defer server.harness.Place.leave(move place)
+    place.wait()
+    if agents.reuse(id, opening, params) is .Some(metadata) { return metadata }
+    if agents.sessions.take(id) is .Some(earlier) { Entry.close(move earlier) }
+    agents.open(opening, params, is_cancelled)?
+}
+
+priv fn Agents.reuse(agents: Agents, id: str, opening: server.harness.Opening, params: server.values.Value) -> Option<server.values.Value> needs { server.harness.Leaving } {
+    let known: Option<Entry> = agents.sessions.find(id)
+    let .Some(entry) = move known else { return .None }
+    defer Entry.release(move entry)
+    let is_same = entry.harness == opening.definition.id && entry.folder == opening.folder && entry.account == opening.account_id()
+    if !is_same || entry.handle.has_exited() { return .None }
+    entry.emitter.reroute((params.text_of("events") ?? "").to_owned())
+    .Some(entry.emitter.metadata())
+}
+
+priv fn Agents.open(agents: Agents, opening: server.harness.Opening, params: server.values.Value, is_cancelled: () -> bool) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let emitter = server.harness.Emitter.new(agents.host.journal)
+    defer server.harness.Emitter.release(move emitter)
+    errdefer emitter.abandon()
+    let steps = agents.steps_in(params)
+    defer server.harness.Steps.release(move steps)
+    let handle = open_handle(agents.host, emitter, steps, opening)?
+    let id = (handle.metadata().text_of("sessionId") ?? "").to_owned()
+    let entry = Entry {
+        id,
+        harness: opening.definition.id.clone(),
+        account: opening.account_id(),
+        folder: opening.folder.clone(),
+        emitter: emitter.share(),
+        handle: move handle,
+    }
+    if is_cancelled() {
+        close_later(agents.host, move entry)
+        fail server.harness.failed("The request was cancelled")
+    }
+    agents.adopt(move entry, opening.options.is_bot, (params.text_of("events") ?? "").to_owned())
+}
+
+priv fn Agents.adopt(agents: Agents, move entry: Entry, is_bot: bool, route: str) -> server.values.Value needs { server.harness.HarnessHost } {
+    let metadata = described(entry.handle)
+    let adoption = server.harness.Adoption.of(route, entry.id, entry.account)
+    if is_bot {
+        let guard = server.harness.BotGuard.of(metadata)
+        let wishes = start_chaperone(agents.host, entry.handle)
+        if guard.mode_to_return_to(metadata) is .Some(mode) { let _ = wishes.send(mode) }
+        metadata = guard.metadata(metadata)
+        adoption.watch_over(guard, move wishes)
+    }
+    adoption.metadata = metadata.clone()
+    let emitter = entry.emitter.share()
+    if agents.sessions.put(move entry) is .Some(earlier) { close_later(agents.host, move earlier) }
+    emitter.adopt(move adoption)
+    server.harness.Emitter.release(move emitter)
+    metadata
+}
+
+pub fn described(handle: Handle) -> server.values.Value { handle.metadata().with_flag("supportsSteering", handle.can_steer()) }
+
+pub fn Agents.opening_in(agents: Agents, params: server.values.Value) -> server.harness.Opening fails { server.harness.Failure } {
+    let id = (params.text_of("harnessId") ?? "").to_owned()
+    let .Some(definition) = definition_of(id) else { fail server.harness.refused("resolveHarness", "Unknown harness: $id") }
+    server.harness.Opening {
+        definition,
+        folder: (params.text_of("cwd") ?? agents.host.home).to_owned(),
+        account: server.harness.account_from(server.harness.field_of(params, "account")),
+        gateway: server.harness.gateway_from(server.harness.field_of(params, "toolGateway")),
+        options: server.harness.options_from(server.harness.field_of(params, "sessionOptions")),
+    }
+}
+
+priv fn Agents.steps_in(agents: Agents, params: server.values.Value) -> server.harness.Steps {
+    let options = server.harness.field_of(params, "sessionOptions") ?? server.values.object()
+    match options.number_of("inspectionSteps") {
+        .Some(ref) => server.harness.Steps.reported(ref.to_u64(), agents.to_server),
+        .None => server.harness.Steps.untracked(),
+    }
+}
+
+priv fn server.harness.Opening.account_id(opening: server.harness.Opening) -> Option<str> {
+    match opening.account {
+        .Some(account) => .Some(account.id.clone()),
+        .None => .None,
+    }
+}

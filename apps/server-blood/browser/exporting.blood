@@ -1,0 +1,99 @@
+namespace server.browser
+
+priv struct Format { ending: str, mime: str }
+
+priv const LARGEST: u64 = 20971520
+priv const LARGEST_PDF: u64 = 52428800
+priv const BYTES_PER_MB: f64 = 1048576.0
+priv const WORLD: str = "codevisor-export"
+priv const NO_TEXT: str = "(no text on this page; it may be a scan)"
+
+fn export_page(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let name = act.args.owned("format") ?? "markdown"
+    let format = format_named(name) ?? fail plain("Content export format must be markdown, html, or pdf")
+    let bytes = match name {
+        "pdf" => decoded(act.browser.send_to(page, "Page.printToPDF", server.values.object().with_flag("printBackground", true))?.said("data")),
+        "html" => std.bytes.of_str(act.browser.evaluate(page, "document.documentElement.outerHTML")?.words()),
+        _ => std.bytes.of_str(page_words(act, page)?),
+    }
+    if bytes.len() > LARGEST { fail plain("Page export exceeds the 20 MB attachment limit") }
+    let file = "page-${server.db.new_id()}.${format.ending}"
+    let path = server.files.join(server.files.join(act.app.settings.data, "browser/assets"), file)
+    server.files.write_bytes(path, bytes.view_of())?
+    server.files.set_mode(path, 0o600)
+    exported(path, file, format.mime, bytes)
+}
+
+priv fn exported(path: str, name: str, mime: str, bytes: Vec<u8>) -> server.values.Value {
+    let file = server.values.object().with_text("path", path).with_text("name", name).with_text("mimeType", mime).with_number("sizeBytes", bytes.len())
+    let words = server.values.object().with_text("type", "text").with_text("text", server.values.object().with("file", file).to_json())
+    let resource = server.values.object().with_text("uri", "browser-export:$name").with_text("mimeType", mime).with_text("blob", std.enc.base64_str(bytes, .Standard))
+    server.values.object().with("content", server.values.list([words, server.values.object().with_text("type", "resource").with("resource", resource)]))
+}
+
+priv fn format_named(name: str) -> Option<Format> {
+    match name {
+        "markdown" => .Some(Format { ending: "md", mime: "text/markdown" }),
+        "html" => .Some(Format { ending: "html", mime: "text/html" }),
+        "pdf" => .Some(Format { ending: "pdf", mime: "application/pdf" }),
+        _ => .None,
+    }
+}
+
+priv fn page_words(act: Act, page: server.tabs.Page) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if server.elements.shows_pdf(act.browser, page)? { return pdf_words(act, page)? }
+    let own = act.browser.evaluate(page, server.elements.call_with(server.elements.PAGE_WORDS, []))?.words()
+    let sections: Vec<str> = [own]
+    for session in act.browser.sessions_under(page.session) {
+        let inner: Option<Vec<str>> = try frame_sections(act.browser, session, session == page.session)
+        sections.append_cloned(inner ?? [])
+    }
+    std.text.join(sections, "\n\n")
+}
+
+priv fn frame_sections(browser: server.tabs.Browser, session: str, is_page: bool) -> Vec<str> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let tree = browser.send("Page.getFrameTree", server.values.object(), .Some(session.clone()))?.record("frameTree")
+    let frames = frames_under(tree)
+    if !is_page { frames.insert(0, tree.record("frame").said("id")) ?? () }
+    let sections: Vec<str> = []
+    for frame in frames {
+        let read: Option<server.values.Value> = try frame_words(browser, session, frame)
+        let words = read ?? continue
+        if std.text.trim(words.said("text")) == "" { continue }
+        let title = if words.said("title") == "" { words.said("url") } else { words.said("title") }
+        sections.push("## Frame: $title\n\nSource: ${words.said("url")}\n\n${words.said("text")}")
+    }
+    sections
+}
+
+priv fn frames_under(tree: server.values.Value) -> Vec<str> {
+    let frames: Vec<str> = []
+    for child in tree.items_of("childFrames").to_vec() {
+        frames.push(child.record("frame").said("id"))
+        frames.append_cloned(frames_under(child))
+    }
+    frames
+}
+
+priv fn frame_words(browser: server.tabs.Browser, session: str, frame: str) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let world = browser.send("Page.createIsolatedWorld", server.values.object().with_text("frameId", frame).with_text("worldName", WORLD), .Some(session.clone()))?.number_of("executionContextId") ?? fail plain("The frame can't be read")
+    let request = server.tabs.evaluation(server.elements.call_with(server.elements.FRAME_WORDS, [])).with_real("contextId", world)
+    server.tabs.evaluated(browser.send("Runtime.evaluate", request, .Some(session.clone()))?)?
+}
+
+priv fn pdf_words(act: Act, page: server.tabs.Page) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let fetched = act.browser.evaluate(page, server.elements.call_with(server.elements.PDF_DOCUMENT, [server.values.number(LARGEST_PDF)]))?
+    let address = fetched.owned("url") ?? fail plain("The PDF could not be read from the tab")
+    let encoded = fetched.owned("base64") ?? fail plain(unreadable(fetched))
+    let sections: Vec<str> = ["# ${fetched.said("title")}", "Source: $address"]
+    for words in server.papers.page_texts(decoded(encoded))? {
+        let text = std.text.trim(words)
+        sections.push("## Page ${sections.len() - 1}\n\n${if text == "" { NO_TEXT } else { text }}")
+    }
+    std.text.join(sections, "\n\n")
+}
+
+priv fn unreadable(fetched: server.values.Value) -> str {
+    if fetched.number_of("size") is .Some(size) { return "The PDF is ${server.text.number_text((size / BYTES_PER_MB + 0.5).floor())} MB; its text can be read up to ${LARGEST_PDF / 1048576} MB" }
+    "The PDF could not be fetched again to read its text (status ${server.text.number_text(fetched.number_of("status") ?? 0.0)})"
+}

@@ -1,0 +1,72 @@
+namespace server.sandboxes
+
+const WORKSPACE_LABEL: str = "codevisor-sandbox"
+
+fn place_workspace(app: server.app.App, remote: server.vms.Remote, mut setup: Setup, sign_ins: Vec<server.values.Value>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let record = setup.record.clone()
+    let project = project_for(app, record)?
+    let remote_project = remote_project_for(app, record, project, sign_ins)?
+    if project.has("repoUrl") { bring_back_work(app, remote, mut setup, remote_project)? }
+    let placed = server.values.object().with_text("remoteProjectId", remote_project)
+    if is_restoring(record) {
+        let workspace = record.said("workspaceId")
+        remove_placeholder(app, workspace)?
+        open_workspace(app, record, remote_project, workspace, record.owned("workspaceName") ?? record.said("name"))?
+        bring_back_chats(app, mut setup, server.transfers.shelf_for(app, workspace))?
+        return placed.with_text("workspaceId", workspace).with_text("workspaceOpenedAt", iso_now())
+    }
+    if record.has("workspaceId") { return placed.with_copy("workspaceId", record) }
+    if record.is_on("defersWorkspace") { return placed }
+    let workspace = server.db.new_id()
+    open_workspace(app, record, remote_project, workspace, record.said("name"))?
+    placed.with_text("workspaceId", workspace).with_text("workspaceOpenedAt", iso_now())
+}
+
+fn is_restoring(record: server.values.Value) -> bool { record.is_on("restoresWorkspace") && record.has("workspaceId") }
+
+pub fn known_project(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    let wanted = std.text.lower(id)
+    for project in stored(try app.with_store({ mut store => server.workspaces.projects(mut store.db)? }))? { if std.text.lower(project.said("id")) == wanted { return .Some(project.clone()) } }
+    .None
+}
+
+fn remote_workspace(app: server.app.App, record: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let listed = call_tool(app, record.said("machineId"), "codevisor.workspaces.list", server.values.object(), .None) catch { trouble => fail server.fleet.refusal_of(trouble) }
+    let items = if listed.is_list() { listed.items().to_vec() } else { listed.items_of("items").to_vec() }
+    if !listed.is_list() && listed.get("items") is .None { fail server.http.refused(500, "The sandbox didn't list its workspaces") }
+    let wanted = std.text.lower(record.said("workspaceId"))
+    for item in items {
+        let id = std.text.lower(id_in(item, "workspaceId") ?? "")
+        if id == "" || id != wanted { continue }
+        return server.values.object().with_text("id", id).with_text("state", if item.is_on("isArchived") { "archived" } else { "active" }).with_copy("name", item)
+    }
+    server.values.object().with_text("state", "missing")
+}
+
+fn open_workspace(app: server.app.App, record: server.values.Value, project: str, workspace: str, name: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    let args = server.values.object()
+        .with_text("workspaceId", workspace)
+        .with_text("projectId", project)
+        .with_text("name", name)
+        .with_flag("hasCustomName", false)
+        .with("labels", server.values.object().with_copy_as(WORKSPACE_LABEL, record, "id"))
+    let _ = ask_sandbox(app, record.said("machineId"), "codevisor.workspaces.upsert", args, true)?
+}
+
+priv fn project_for(app: server.app.App, record: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    if known_project(app, record.said("projectId"))? is .Some(project) { return project.clone() }
+    if !record.has("projectName") { fail server.http.refused(500, "No project ${record.said("projectId")} on this machine") }
+    server.values.object().with_copy_as("name", record, "projectName").with_copy("repoUrl", record)
+}
+
+priv fn remote_project_for(app: server.app.App, record: server.values.Value, project: server.values.Value, sign_ins: Vec<server.values.Value>) -> str needs { server.app.AppHost } fails { server.http.Refused } {
+    let machine = record.said("machineId")
+    if !project.has("repoUrl") { return project_id(ask_sandbox(app, machine, "codevisor.projects.create_scratch", server.values.object(), false)?)? }
+    let args = server.values.object().with_copy_as("url", project, "repoUrl").with_copy("name", project).with_flag("startsOnNewBranch", true).with_copy("worktreeBase", project).with_copy("defaultRunLocation", project)
+    let cloned = ask_sandbox(app, machine, "codevisor.projects.clone", args, true) catch { trouble => fail clone_failure(app, trouble, project.said("repoUrl"), sign_ins) }
+    project_id(cloned)?
+}
+
+priv fn project_id(project: server.values.Value) -> str fails { server.http.Refused } { id_in(project, "projectId") ?? fail server.http.refused(500, "The sandbox didn't return a project id") }
+
+priv fn id_in(value: server.values.Value, name: str) -> Option<str> { server.text.either(value.owned(name), value.owned("id")) }

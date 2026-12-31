@@ -1,0 +1,67 @@
+namespace server.git
+
+pub bundle GitHost = { server.environment.EnvironmentHost }
+
+priv const MOST_FOUND: u64 = 64
+
+pub linear struct Git {
+    pub environments: server.environment.Environments,
+    priv found: std.sync.Shared<std.sync.Mutex<Vec<Found>>>,
+}
+
+pub struct Place { pub folder: str, pub env: Option<server.environment.Environment> = .None }
+
+priv struct Found { path: str, git: str }
+
+pub fn Git.new() -> Git {
+    let found: Vec<Found> = []
+    Git { environments: server.environment.Environments.new(), found: std.sync.Shared.new_mutex(found) }
+}
+
+pub fn Git.with(move environments: server.environment.Environments) -> Git {
+    let found: Vec<Found> = []
+    Git { environments: move environments, found: std.sync.Shared.new_mutex(found) }
+}
+
+pub fn Git.share(git: Git) -> Git { Git { environments: git.environments.share(), found: git.found.share() } }
+
+pub fn Git.release(move git: Git) {
+    let Git { environments, found } = move git
+    server.environment.Environments.release(move environments)
+    std.sync.Shared.release_mutex(move found)
+}
+
+pub fn Git.executable(git: Git, env: Option<server.environment.Environment>) -> str needs { GitHost } fails { server.thrown.Thrown } {
+    git.installed(env) ?? fail git_missing()
+}
+
+pub fn Git.installed(git: Git, env: Option<server.environment.Environment>) -> Option<str> needs { GitHost } {
+    let path = git.search_path(env)
+    if git.remembered(path) is .Some(known) { return .Some(known) }
+    let located = locate_git(path)?
+    git.remember(path, located)
+    .Some(located)
+}
+
+priv fn Git.search_path(git: Git, env: Option<server.environment.Environment>) -> str needs { GitHost } {
+    if env is .Some(given) {
+        if given.get("PATH") is .Some(path) { return path }
+    }
+    git.environments.of_shell().get("PATH") ?? ""
+}
+
+priv fn Git.remembered(git: Git, path: str) -> Option<str> {
+    std.sync.Shared.with_mutex(git.found, { mut found =>
+        for known in found {
+            if known.path == path { return .Some(known.git.clone()) }
+        }
+        .None
+    })
+}
+
+priv fn Git.remember(git: Git, path: str, located: str) {
+    std.sync.Shared.with_mutex(git.found, { mut found =>
+        if found.len() >= MOST_FOUND { found.clear() }
+        found.push(Found { path: path.clone(), git: located.clone() })
+    })
+}

@@ -1,0 +1,282 @@
+namespace server.files
+
+pub shareable extern service Access {
+    fn access(path: std.ffi.CStr, mode: i32) -> i32 = "access"
+    fn chmod(path: std.ffi.CStr, mode: i32) -> i32 = "chmod"
+    fn free_bytes(path: std.ffi.CStr) -> u64 = "codevisor_disk_free_bytes"
+    fn total_bytes(path: std.ffi.CStr) -> u64 = "codevisor_disk_total_bytes"
+    fn inode(path: std.ffi.CStr) -> u64 = "codevisor_disk_inode"
+    fn copy_whole_file(from: std.ffi.CStr, to: std.ffi.CStr) -> i32 = "codevisor_disk_copy_whole_file"
+    fn item_access(path: std.ffi.CStr, mut found: [u32]) -> i32 = "codevisor_disk_item_access"
+}
+
+priv const WRITABLE: i32 = 2
+priv const READABLE: i32 = 4
+priv const EXECUTABLE: i32 = 1
+
+pub fn join(folder: str, name: str) -> str { std.path.normalize(std.path.join(folder, name)) }
+
+pub fn folder_of(path: str) -> str { std.path.parent(path) ?? "/" }
+
+pub fn name_of(path: str) -> str { std.path.file_name(path) ?? "" }
+
+pub fn can_read(path: str) -> bool needs { Access } { allows(path, READABLE) }
+
+pub fn can_run(path: str) -> bool needs { Access } { allows(path, EXECUTABLE) }
+
+pub fn free_bytes(path: str) -> u64 needs { Access } {
+    provide { std.mem.Arena } {
+        match try std.ffi.CStr.from_str(path) {
+            .Ok(name) => Access.free_bytes(name),
+            .Err(_) => 0,
+        }
+    }
+}
+
+pub fn inode_of(path: str) -> u64 needs { Access } {
+    provide { std.mem.Arena } {
+        match try std.ffi.CStr.from_str(path) {
+            .Ok(name) => Access.inode(name),
+            .Err(_) => 0,
+        }
+    }
+}
+
+pub fn total_bytes(path: str) -> u64 needs { Access } {
+    provide { std.mem.Arena } {
+        match try std.ffi.CStr.from_str(path) {
+            .Ok(name) => Access.total_bytes(name),
+            .Err(_) => 0,
+        }
+    }
+}
+
+pub fn can_write(path: str) -> bool needs { Access } { allows(path, WRITABLE) }
+
+priv fn allows(path: str, mode: i32) -> bool needs { Access } {
+    provide { std.mem.Arena } {
+        match try std.ffi.CStr.from_str(path) {
+            .Ok(name) => Access.access(name, mode) == 0,
+            .Err(_) => false,
+        }
+    }
+}
+
+pub fn target_info(path: str) -> std.sys.Stat needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "stat", path)
+    }
+}
+
+pub fn item_info(path: str) -> std.sys.Stat needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    try { std.sys.Fs.stat_os(std.path.OsPath.from_str(path))? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "lstat", path)
+    }
+}
+
+pub fn entries_of(path: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    try { std.sys.Fs.list(path)? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "scandir", path)
+    }
+}
+
+pub fn bytes_of(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let bytes = std.bytes.Bytes.new()
+    try { std.sys.Fs.read_into(path, mut bytes)? } catch {
+        std.sys.IoError { kind: .IsDir, .. } => fail server.thrown.Thrown.system(.IsDir, "read"),
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "open", path),
+    }
+    bytes
+}
+
+pub fn text_of(path: str) -> str needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    std.sys.decode_utf8_lossy(bytes_of(path)?.view_of().to_vec())
+}
+
+pub fn write_text(path: str, text: str) needs { std.sys.Fs } fails { server.thrown.Thrown } { write_bytes(path, std.bytes.of_str(text))? }
+
+pub fn write_bytes(path: str, bytes: [u8]) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let file = open_to_write(path, .Truncate)?
+    defer std.sys.Fs.close_quiet(move file)
+    write_all(file, bytes)?
+}
+
+pub fn copy_file(from: str, to: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    try { let _ = std.sys.Fs.copy_file(from, to)? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.between(kind, "copyfile", from, to)
+    }
+}
+
+pub fn copy_whole_file(from: str, to: str) needs { std.sys.Fs, Access } fails { server.thrown.Thrown } {
+    if std.os.target() != .MacOs { return copy_file(from, to)? }
+    let problem = provide { std.mem.Arena } {
+        match (try std.ffi.CStr.from_str(from), try std.ffi.CStr.from_str(to)) {
+            (.Ok(source), .Ok(target)) => Access.copy_whole_file(source, target),
+            _ => std.os.EINVAL,
+        }
+    }
+    if problem != 0 { fail server.thrown.Thrown.between(.Other { code: problem }, "copyfile", from, to) }
+}
+
+pub fn append(path: str, bytes: [u8]) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let file = open_to_write(path, .Append)?
+    defer std.sys.Fs.close_quiet(move file)
+    write_all(file, bytes)?
+}
+
+priv fn open_to_write(path: str, how: std.sys.OpenHow) -> std.os.Fd needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    try { std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), how, FILE_MODE)? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "open", path)
+    }
+}
+
+pub fn canonical(path: str) -> str needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let _ = item_info(path)?
+    let _ = target_info(path)?
+    try { std.sys.Fs.resolve(path)? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "lstat", path)
+    }
+}
+
+pub fn real_path(path: str) -> str needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    try {
+        let _ = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+        std.sys.Fs.resolve(path)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "realpath", path)
+    }
+}
+
+pub fn canonical_or_same(path: str) -> str needs { std.sys.Fs } { canonical(path) ?? std.path.normalize(path) }
+
+pub fn resolved(folder: str, path: str) -> str { if path.starts_with("/") { path.clone() } else { join(folder, path) } }
+
+pub fn sync(path: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let file = open_file(path)?
+    defer std.sys.Fs.close_quiet(move file)
+    try { std.sys.Fs.sync(file, .Stable)? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "fsync", path)
+    }
+}
+
+pub fn rename(from: str, to: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    try { std.sys.Fs.rename(from, to)? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.between(kind, "rename", from, to)
+    }
+}
+
+pub fn create_folder(path: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    try { std.sys.Fs.create_dir_mode(path, FOLDER_MODE)? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "mkdir", path)
+    }
+}
+
+pub fn create_folders(path: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    try { create_folder(path)? } catch {
+        error => {
+            if error.is_code("ENOENT") && folder_of(path) != path {
+                create_folders(folder_of(path))?
+                create_folder(path)?
+                return
+            }
+            if !error.is_code("EEXIST") || !is_folder(path) { fail error }
+        }
+    }
+}
+
+pub fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    match try target_info(path) {
+        .Ok(info) => info.kind == .Dir,
+        .Err(_) => false,
+    }
+}
+
+pub fn exists(path: str) -> bool needs { std.sys.Fs } { (try target_info(path)) is .Ok(_) }
+
+pub fn exists_itself(path: str) -> bool needs { std.sys.Fs } { (try item_info(path)) is .Ok(_) }
+
+pub fn remove(path: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let info = item_info(path)?
+    try { if info.kind == .Dir { std.sys.Fs.remove_tree(path)? } else { std.sys.Fs.remove(path)? } } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "unlink", path)
+    }
+}
+
+pub fn remove_if_there(path: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    try { std.sys.Fs.remove_tree(path)? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "rm", path)
+    }
+}
+
+pub fn remove_empty_folder(path: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let is_folder = match try std.sys.Fs.stat_os(std.path.OsPath.from_str(path)) {
+        .Ok(info) => info.kind == .Dir,
+        .Err(error) => fail server.thrown.Thrown.at(error.kind, "rmdir", path),
+    }
+    if !is_folder { fail server.thrown.Thrown.at(.NotDir, "rmdir", path) }
+    try { std.sys.Fs.remove(path)? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "rmdir", path)
+    }
+}
+
+pub fn remove_tree_quietly(path: str) needs { std.sys.Fs } { let _: Option<()> = try std.sys.Fs.remove_tree(path) }
+
+pub fn remove_quietly(path: str) needs { std.sys.Fs } { let _: Option<()> = try std.sys.Fs.remove(path) }
+
+pub fn create_file(path: str, mode: u32) -> std.os.Fd needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    try { std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, mode)? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "open", path)
+    }
+}
+
+pub fn open_file(path: str) -> std.os.Fd needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    try { std.sys.Fs.open(path, .Read)? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "open", path)
+    }
+}
+
+pub fn read_next(fd: std.os.Fd, mut into: std.bytes.Bytes) -> u64 needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    try { std.sys.Fs.read_some(fd, mut into)? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.system(kind, "read")
+    }
+}
+
+pub fn read_from(fd: std.os.Fd, at: u64, bytes: u64, mut into: std.bytes.Bytes) -> u64 needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    try { std.sys.Fs.read_at(fd, at, bytes, mut into)? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.system(kind, "read")
+    }
+}
+
+pub fn write_all(fd: std.os.Fd, bytes: [u8]) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    try { std.sys.Fs.write_all(fd, bytes)? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.system(kind, "write")
+    }
+}
+
+priv const FOLDER_MODE: u32 = 0x1ff
+priv const FILE_MODE: u32 = 0x1b6
+
+pub fn write_at(path: str, at: u64, bytes: [u8], mode: u32 = FILE_MODE) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    if at == 0 && exists_itself(path) { remove(path)? }
+    let file = open_to_place(path, mode)?
+    defer std.sys.Fs.close_quiet(move file)
+    let sent: u64 = 0
+    while sent < bytes.len {
+        let count = std.sys.Fs.write_at(file, at + sent, bytes[sent..]) catch { failure => fail server.thrown.Thrown.at(failure.kind, "write", path) }
+        if count == 0 { fail server.thrown.Thrown.plain("Couldn't write $path") }
+        sent = sent + count
+    }
+}
+
+pub fn bytes_at(path: str, at: u64, most: u64) -> Vec<u8> needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let file = open_file(path)?
+    defer std.sys.Fs.close_quiet(move file)
+    let found = std.bytes.Bytes.new()
+    while found.len() < most { if read_from(file, at + found.len(), most - found.len(), mut found)? == 0 { break } }
+    found.view_of().to_vec()
+}
+
+priv fn open_to_place(path: str, mode: u32) -> std.os.Fd needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    if !exists_itself(path) { return create_file(path, mode)? }
+    open_to_write(path, .ReadWrite)?
+}

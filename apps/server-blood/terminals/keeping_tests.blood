@@ -1,0 +1,56 @@
+namespace server.terminals
+
+priv const WIDE: Size = Size { cols: 120, rows: 40 }
+priv const NARROW: Size = Size { cols: 50, rows: 20 }
+
+test "a terminal is as large as the window of whoever used it last" {
+    let sizes = Sizes.of(UNKNOWN_SIZE)
+    assert sizes.resize("mac", WIDE) == .Some(WIDE)
+    assert sizes.resize("phone", NARROW) == .None
+    assert sizes.claim("phone") == .Some(NARROW)
+    assert sizes.claim("phone") == .None
+    assert sizes.hide("phone") == .Some(WIDE)
+    assert sizes.hide("mac") == .None
+    assert sizes.current == WIDE
+    assert sizes.claim("stranger") == .None
+}
+
+test "a viewer gets what it missed, as long as that is still kept" {
+    let replay = Replay.new()
+    for seq in 1..4 { replay.push(.Output { seq, data: "$seq", is_reset: false }) }
+    assert replay.since(2) == [.Output { seq: 3, data: "3", is_reset: false }]
+    assert replay.since(3).len() == 0
+    assert replay.since(0).len() == 3
+
+    let large = std.text.repeat("x", MOST_REPLAY_BYTES)
+    replay.push(.Output { seq: 4, data: large, is_reset: false })
+    assert replay.first_seq() == .Some(4)
+    replay.push(.Exit { seq: 5, code: .Some(0) })
+    assert replay.first_seq() == .Some(5)
+}
+
+test "letters that arrive in halves stay whole" {
+    let bytes = std.bytes.of_str("é😀")
+    let waiting: Vec<u8> = []
+    let text = ""
+    for byte in bytes {
+        waiting.push(byte)
+        text.push(take_text(mut waiting))
+    }
+    assert text == "é😀"
+    waiting.append_copy([0xff, 'a'])
+    assert take_text(mut waiting) == "\u{fffd}a"
+}
+
+test "newlines a program prints without a return get one" {
+    assert with_full_newlines("one\ntwo\r\n\nthree") == "one\r\ntwo\r\n\r\nthree"
+    assert with_full_newlines("\n") == "\r\n"
+    assert with_full_newlines("none") == "none"
+}
+
+test "text in base64 is refused when it's malformed, too long or has control characters" {
+    assert text_in_base64("aGVsbG8=", 5) == .Some("hello")
+    assert text_in_base64("aGVsbG8", 5) == .Some("hello")
+    for refused in ["aGVsbG8==", "a", "aGVs bG8=", "Gw==", "/w=="] { assert text_in_base64(refused, 5) == .None }
+    assert text_in_base64("aGVsbG8=", 4) == .None
+}

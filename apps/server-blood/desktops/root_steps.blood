@@ -1,0 +1,45 @@
+namespace server.desktops
+
+pub struct RootRun { pub is_ok: bool, pub output: str }
+
+priv const STEP_MS: u64 = 1260000
+priv const LOOK_MS: u64 = 200
+priv const TAIL_LINES: u64 = 30
+priv const TIME_LIMIT: str = "timeout --kill-after=30 1200"
+priv const STOPPED: str = "Codevisor stopped before this was done"
+priv const KEEPING_STATUS: str = r#"log=$1; status=$2; shift 2; "$@" > "$log" 2>&1; echo $? > "$status""#
+
+fn Machine.run_as_root(machine: Machine, commands: Vec<Vec<str>>, is_stopped: () -> bool) -> RootRun needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } {
+    for command in commands {
+        let words = if machine.uid == 0 { std.text.split(TIME_LIMIT, " ") } else { std.text.split("sudo -n $TIME_LIMIT", " ") }
+        words.append_cloned(command)
+        let ran = machine.run_apart(words, is_stopped)
+        if ran.code != 0 { return RootRun { is_ok: false, output: last_lines(std.text.trim_end(ran.output), TAIL_LINES) } }
+    }
+    RootRun { is_ok: true, output: "" }
+}
+
+priv fn Machine.run_apart(machine: Machine, words: Vec<str>, is_stopped: () -> bool) -> Ran needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } {
+    let name = server.harness.new_id()
+    let log = server.files.join(machine.data, "root-step-$name.log")
+    let status = server.files.join(machine.data, "root-step-$name.status")
+    let command = std.sys.command("sh")
+    command.args = ["-c", KEEPING_STATUS.clone(), "sh", log.clone(), status.clone()]
+    command.args.append_cloned(words)
+    if (try server.processes.leave_running(command, .Null)) is .Err(thrown) { return Ran { code: 1, output: thrown.message.clone() } }
+
+    let waited: u64 = 0
+    while waited < STEP_MS && !is_stopped() {
+        if text_at(status) is .Some(code) && code.ends_with("\n") { return finished_step(code, log, status) }
+        pause(LOOK_MS)
+        waited += LOOK_MS
+    }
+    Ran { code: 1, output: STOPPED.clone() }
+}
+
+priv fn finished_step(code: str, log: str, status: str) -> Ran needs { std.sys.Fs } {
+    let output = text_at(log) ?? ""
+    server.files.remove_quietly(log)
+    server.files.remove_quietly(status)
+    Ran { code: std.num.parse_i64(std.text.trim(code)) ?? 1, output }
+}

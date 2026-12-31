@@ -1,0 +1,61 @@
+namespace server.previews
+
+const PAPER: str = "application/pdf"
+priv const DRAWING_PATIENCE_NS: u64 = 30000000000
+
+pub fn Tools.draw(tools: Tools, subject: Subject, output: str) needs { std.sys.Process, server.files.Access } fails { server.thrown.Thrown } {
+    if subject.mime.starts_with("video/") { return tools.draw_with_video_tool(subject.path, output)? }
+    if subject.mime == PAPER && tools.pages != "" { return tools.draw_with_page_tool(subject.path, output)? }
+    let drawn = try tools.run(tools.drawing_launch(subject, output))
+    let .Err(problem) = drawn else { return }
+    if subject.mime == PAPER { fail problem.clone() }
+    tools.draw_with_video_tool(subject.path, output) ?? fail problem.clone()
+}
+
+priv fn Tools.drawing_launch(tools: Tools, subject: Subject, output: str) -> server.processes.Launch {
+    server.processes.Launch { program: tools.drawing.clone(), args: [COMMAND.clone(), subject.mime.clone(), subject.path.clone(), output.clone()], timeout_ns: DRAWING_PATIENCE_NS }
+}
+
+priv fn Tools.draw_with_video_tool(tools: Tools, path: str, output: str) needs { std.sys.Process, server.files.Access } fails { server.thrown.Thrown } {
+    if tools.video == "" { fail server.thrown.Thrown.plain("Video preview encoder is unavailable") }
+    let before = "-nostdin -hide_banner -loglevel error -max_alloc 67108864 -protocol_whitelist file,pipe -threads 1 -i".split(" ")
+    let after = "-map 0:v:0 -frames:v 1 -filter_threads 1 -vf scale=$EDGE:$EDGE:force_original_aspect_ratio=decrease -vcodec png -compression_level 3 -f image2 -y".split(" ")
+    let args = before.clone()
+    args.push(path.clone())
+    args.append_cloned(after)
+    args.push(output.clone())
+    tools.run(server.processes.Launch { program: tools.video.clone(), args, timeout_ns: DRAWING_PATIENCE_NS })?
+}
+
+priv fn Tools.draw_with_page_tool(tools: Tools, path: str, output: str) needs { std.sys.Process } fails { server.thrown.Thrown } {
+    tools.run(server.processes.Launch { program: tools.pages.clone(), args: [path.clone(), output.clone(), "$EDGE"], timeout_ns: DRAWING_PATIENCE_NS })?
+}
+
+priv fn Tools.run(tools: Tools, launch: server.processes.Launch) needs { std.sys.Process } fails { server.thrown.Thrown } {
+    let output = launch.output()?
+    if output.status == .Code(0) { return }
+    fail server.thrown.Thrown.plain("Unable to create a preview: ${std.text.trim(output.stderr)}")
+}
+
+priv const DURATION: str = r"Duration: (\d+):(\d{2}):(\d{2}(?:\.\d+)?)"
+priv const PROBE_PATIENCE_NS: u64 = 10000000000
+
+pub struct VideoProbe { pub duration_ms: Option<f64> }
+
+pub fn video_duration(tool: str, path: str) -> Option<VideoProbe> needs { std.sys.Process } {
+    if tool == "" { return .None }
+    let args: Vec<str> = [word.clone() for word in "-nostdin -hide_banner -protocol_whitelist file,pipe -i".split(" ")]
+    args.push(path.clone())
+    let output: Option<std.sys.Output> = try server.processes.Launch { program: tool.clone(), args, timeout_ns: PROBE_PATIENCE_NS }.output()
+    let said = output?
+    if !(said.status is .Code(_)) { return .None }
+    .Some(VideoProbe { duration_ms: duration_in(said.stderr) })
+}
+
+fn duration_in(said: str) -> Option<f64> {
+    let found = server.text.first_match(said, DURATION)?
+    let hours = server.text.number_in(found.said(1))?
+    let minutes = server.text.number_in(found.said(2))?
+    let seconds = server.text.number_in(found.said(3))?
+    .Some(((hours * 3600.0 + minutes * 60.0 + seconds) * 1000.0).round())
+}

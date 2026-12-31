@@ -1,0 +1,32 @@
+namespace server.grok
+
+priv const SIGNED_OUT: str = "Grok Build isn't signed in. Sign in to continue."
+priv const FREE_USAGE_ENDED: str = "subscription:free-usage-exhausted"
+
+priv fn turn_failure(notification: server.values.Value) -> Option<server.acp.TurnEnd> {
+    if notification.text_of("sessionId") is .None { return .None }
+    let update = server.harness.field_of(notification, "update")?
+    if !update.is_text("sessionUpdate", "retry_state") { return .None }
+    if update.is_text("type", "failed") && update.is_text("error_type", "auth") { return .Some(signed_out()) }
+    let detail = usage_limit_detail(update)?
+    .Some(server.acp.stopped(server.harness.usage_limit_stop(detail, .None)))
+}
+
+priv fn signed_out() -> server.acp.TurnEnd { server.acp.stopped(server.values.object().with_text("stopDetail", SIGNED_OUT).with_text("stopKind", "authRequired")) }
+
+priv fn usage_limit_detail(update: server.values.Value) -> Option<str> {
+    let reason = server.acp.owned_text(update, "reason") ?? ""
+    if update.is_text("type", "exhausted") && update.is_on("is_rate_limited") && reason.contains(FREE_USAGE_ENDED) { return .Some(without_codes(reason)) }
+    let message = server.acp.owned_text(update, "message") ?? ""
+    if update.is_text("type", "failed") && update.is_text("error_type", "api") && is_about_credits(message) { return .Some(without_codes(message)) }
+    .None
+}
+
+priv fn is_about_credits(message: str) -> bool {
+    server.text.matches(message, "\\bstatus 402\\b") || server.text.matches(message, "\\bstatus 403\\b") && server.text.matches(message, "(?i)run out of credits")
+}
+
+priv fn without_codes(text: str) -> str {
+    let plain = server.text.replaced(text, "^API error \\([^)]*\\):\\s*", { found => "" })
+    std.text.trim(server.text.replaced(plain, "^subscription:[\\w-]+:\\s*", { found => "" })).clone()
+}

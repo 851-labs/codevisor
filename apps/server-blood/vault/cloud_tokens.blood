@@ -1,0 +1,21 @@
+namespace server.vault
+
+priv const GONE: [u64; 3] = [403, 404, 409]
+
+fn cloud_token(app: server.app.App, credential: str, rejected: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { Refusal } {
+    if !app.settings.signs_in_from_cloud { fail refused(.SignInAgain) }
+    let body = server.values.object().with_some_text("rejected", rejected)
+    let bundle = asked_token(app, credential, body) catch { failure => fail token_refusal(failure) }
+    if !is_bundle(bundle) { fail refused(.Offline) }
+    bundle.without("refreshToken")
+}
+
+priv fn asked_token(app: server.app.App, credential: str, body: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.cloud.ApiFailure } {
+    if server.managed.is_managed(app) { return server.managed.sign_in_token(app, credential, body)? }
+    let path = "/api/machine/sandbox-credentials/${server.text.uri_component(credential)}/token"
+    server.cloud.request(app.settings.data, server.cloud.Call { method: "POST", path, body: .Some(body.clone()) })? ?? server.values.missing()
+}
+
+priv fn token_refusal(failure: server.cloud.ApiFailure) -> Refusal {
+    if GONE.to_vec().contains(failure.status) { refused(.SignInAgain) } else { refused(.Offline) }
+}

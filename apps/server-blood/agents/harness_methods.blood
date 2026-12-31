@@ -1,0 +1,69 @@
+namespace server.agents
+
+pub fn Agents.list(agents: Agents, params: server.values.Value) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let opening = server.harness.passed_during(try agents.opening_in(params), "listAgentSessions")?
+    let options = server.harness.list_options_from(server.harness.field_of(params, "options"))
+    let sessions = match adapter_of(opening.definition.id) {
+        .Codex => server.codex.saved_sessions(agents.host, opening, options),
+        .Acp => server.acp.saved_sessions(agents.host, opening, options),
+        .Pi => server.pi.saved_sessions(agents.host, opening, options),
+        .Claude => server.claude.saved_sessions(agents.host, options),
+        .OpenCode => match server.opencode.server_program(agents.host) {
+            .Some(program) => server.opencode.saved_sessions(agents.host, opening, program, options.limit),
+            .None => server.acp.saved_sessions(agents.host, opening, options),
+        },
+        .Muse => server.muse.saved_sessions(agents.host, opening, options.limit)?,
+        .Antigravity => server.antigravity.saved_sessions(agents.host, opening),
+    }
+    if options.limit is .Some(most) {
+        sessions.sort_by_key({ session => -(session.updated_ms ?? 0) })
+        sessions.truncate(most)
+    }
+    server.values.list([session.to_value() for session in sessions])
+}
+
+pub fn Agents.read_usage_limits(agents: Agents, params: server.values.Value) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let .Ok(opening) = try agents.opening_in(params) else {
+        let id = (params.text_of("harnessId") ?? "").to_owned()
+        return server.harness.unavailable_limits(id, "Unknown harness: $id")
+    }
+    let definition = opening.definition
+    if unavailable_reason(definition, agents.host.shell_env()) is .Some(reason) {
+        return server.harness.unavailable_limits(definition.id, "${definition.name} is unavailable: $reason")
+    }
+    match adapter_of(definition.id) {
+        .Codex => server.harness.passed_during(try server.codex.read_usage_limits(agents.host, opening), "readUsageLimits")?,
+        .Acp => server.harness.passed_during(try server.acp.read_usage_limits(agents.host, opening), "readUsageLimits")?,
+        .Pi | .OpenCode => server.harness.no_usage_limits(definition.id),
+        .Muse => server.harness.passed_during(try server.muse.read_usage_limits(agents.host, opening), "readUsageLimits")?,
+        .Antigravity => server.antigravity.read_usage_limits(agents.host, opening),
+        .Claude => server.harness.passed_during(try server.claude.read_usage_limits(agents.host, opening), "readUsageLimits")?,
+    }
+}
+
+pub fn Agents.probe_sign_in(agents: Agents, params: server.values.Value) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let opening = agents.opening_in(params)?
+    match adapter_of(opening.definition.id) {
+        .Codex | .Claude => server.values.object().with_flag("canLogout", false).with("methods", server.values.list([])).with_text("state", "notRequired"),
+        .Acp | .OpenCode => server.acp.probe_sign_in(agents.host, opening)?,
+        .Muse => server.muse.probe_sign_in(agents.host, opening),
+        .Antigravity => server.antigravity.probe_sign_in(agents.host, opening),
+        .Pi => server.harness.passed_step(try server.pi.probe_sign_in(agents.host, opening), "probeAuth")?,
+    }
+}
+
+pub fn Agents.sign_in(agents: Agents, params: server.values.Value) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let opening = agents.opening_in(params)?
+    match adapter_of(opening.definition.id) {
+        .Codex | .Pi | .Claude | .Muse | .Antigravity => fail server.harness.refused("authenticate", "Authentication is not supported by this harness"),
+        .Acp | .OpenCode => server.acp.authenticate(agents.host, opening, (params.text_of("methodId") ?? "").to_owned())?,
+    }
+}
+
+pub fn Agents.sign_out(agents: Agents, params: server.values.Value) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let opening = agents.opening_in(params)?
+    match adapter_of(opening.definition.id) {
+        .Codex | .Pi | .Claude | .Muse | .Antigravity => fail server.harness.refused("logout", "Logout is not supported by this harness"),
+        .Acp | .OpenCode => server.acp.log_out(agents.host, opening)?,
+    }
+}

@@ -1,0 +1,30 @@
+namespace server.environment
+
+@derive(Copy, Eq, Ord) priv struct NodeVersion { major: u64, minor: u64, patch: u64 }
+
+pub fn newest_nvm_folder(home: str) -> Option<str> needs { std.sys.Fs } {
+    let root = "$home/.nvm/versions/node"
+    let .Ok(entries) = try server.files.entries_of(root) else { return .None }
+    let newest: Option<(NodeVersion, str)> = .None
+    for entry in entries {
+        let .Some(version) = NodeVersion.read(entry.name) else { continue }
+        if newest is .None || newest is .Some((best, _)) && version > best { newest = .Some((version, entry.name.clone())) }
+    }
+    let (_, name) = newest?
+    .Some("$root/$name/bin")
+}
+
+priv fn NodeVersion.read(name: str) -> Option<NodeVersion> {
+    if !name.starts_with("v") { return .None }
+    let numbers = name[1..].clone()
+    let parts: Vec<str> = [part.clone() for part in numbers.split(".")]
+    if parts.len() != 3 { return .None }
+    .Some(NodeVersion { major: digits(parts[0])?, minor: digits(parts[1])?, patch: digits(parts[2])? })
+}
+
+priv fn digits(text: str) -> Option<u64> {
+    let is_number = text != "" && std.bytes.of_str(text).all({ byte => byte >= '0' && byte <= '9' })
+    if !is_number { return .None }
+    let number: Option<u64> = try std.num.parse_u64(text)
+    number
+}

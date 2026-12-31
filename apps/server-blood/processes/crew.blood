@@ -1,0 +1,51 @@
+namespace server.processes
+
+pub linear struct Crew { priv threads: std.sync.Shared<std.sync.Mutex<Vec<std.sys.Thread<()>>>> }
+
+pub fn Crew.new() -> Crew { Crew { threads: std.sync.Shared.new_mutex(Vec.new_linear<std.sys.Thread<()>>()) } }
+
+pub fn Crew.share(crew: Crew) -> Crew { Crew { threads: crew.threads.share() } }
+
+pub fn Crew.release(move crew: Crew) {
+    let Crew { threads } = move crew
+    std.sync.Shared.release_mutex_with(move threads, { move last => join_all(move last) })
+}
+
+pub fn Crew.finish(crew: Crew) {
+    loop {
+        let left = std.sync.Shared.with_mutex(crew.threads, { mut threads => std.mem.replace(mut threads, Vec.new_linear<std.sys.Thread<()>>()) })
+        let is_done = left.len() == 0
+        join_all(move left)
+        if is_done { return }
+    }
+}
+
+pub fn Crew.keep<Work: ?Discard + std.Portable>(
+    crew: Crew,
+    move started: Result<std.sys.Thread<()>, std.sys.Thread.SpawnError<Work>>,
+    drop_work: (move Work) -> (),
+) {
+    match move started {
+        .Ok(thread) => std.sync.Shared.with_mutex(crew.threads, { mut threads =>
+            join_finished(mut threads)
+            threads.push_linear(move thread)
+        }),
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, error } = move refused
+            drop_work(move arg)
+        },
+    }
+}
+
+priv fn join_finished(mut threads: Vec<std.sys.Thread<()>>) {
+    let at: u64 = 0
+    while at < threads.len() {
+        if !threads[at].is_finished() {
+            at += 1
+            continue
+        }
+        if (try threads.swap_remove(at)) is .Ok(thread) { std.sys.Thread.join(move thread) }
+    }
+}
+
+priv fn join_all(move threads: Vec<std.sys.Thread<()>>) { std.Vec.drain_with(move threads, { move thread => std.sys.Thread.join(move thread) }) }

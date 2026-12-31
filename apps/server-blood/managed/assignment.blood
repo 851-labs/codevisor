@@ -1,0 +1,79 @@
+namespace server.managed
+
+pub struct Assignment {
+    pub name: str,
+    pub address: str,
+    pub device: str,
+    pub public_key: str,
+    pub secret_key: str,
+    pub api_key: str,
+    pub chat_key: str,
+    pub project: Project,
+}
+
+pub struct Project {
+    pub sandbox: str,
+    pub id: str,
+    pub name: str,
+    pub created_at: str,
+    pub folder: str,
+    pub repository: Option<str>,
+    pub harness: str,
+    pub account: str,
+    pub credential: str,
+}
+
+pub const ASSIGNMENT_FILE: str = "runner.json"
+pub const CODEX: str = "codex"
+pub const CLAUDE: str = "claude-code"
+priv const HARNESSES: [str; 2] = ["codex", "claude-code"]
+
+pub fn assignment_path(data: str) -> str { server.files.join(data, ASSIGNMENT_FILE) }
+
+pub fn stored_assignment(data: str) -> Option<server.values.Value> needs { std.sys.Fs } {
+    let text: Option<str> = try server.files.text_of(assignment_path(data))
+    server.values.parse_json_text(text?)
+}
+
+pub fn assignment_in(stored: server.values.Value) -> Option<Assignment> {
+    .Some(Assignment {
+        name: stored.owned("name")?,
+        address: stored.owned("serverUrl")?,
+        device: stored.owned("deviceId")?,
+        public_key: stored.owned("publicKey")?,
+        secret_key: stored.owned("secretKey")?,
+        api_key: stored.owned("apiKey")?,
+        chat_key: stored.owned("chatKey")?,
+        project: project_in(stored.record("project"))?,
+    })
+}
+
+pub fn assignment_of(app: server.app.App) -> Assignment {
+    if app.settings.sandbox is .Some(assignment) { return assignment.clone() }
+    nobody()
+}
+
+pub fn is_managed(app: server.app.App) -> bool { app.settings.sandbox is .Some(_) }
+
+pub fn is_managed_harness(id: str) -> bool { HARNESSES.to_vec().contains(id) }
+
+priv fn project_in(stored: server.values.Value) -> Option<Project> {
+    let harness = stored.owned("harnessId") ?? CODEX.clone()
+    if !is_managed_harness(harness) { return .None }
+    .Some(Project {
+        sandbox: stored.filled("sandboxId")?,
+        id: stored.filled("id")?,
+        name: stored.filled("name")?,
+        created_at: stored.filled("createdAt")?,
+        folder: stored.filled("folderPath")?,
+        repository: stored.filled("repoUrl"),
+        harness,
+        account: stored.filled("accountId")?,
+        credential: stored.filled("credentialId")?,
+    })
+}
+
+priv fn nobody() -> Assignment {
+    let project = Project { sandbox: "", id: "", name: "", created_at: "", folder: "", repository: .None, harness: CODEX.clone(), account: "", credential: "" }
+    Assignment { name: "", address: "", device: "", public_key: "", secret_key: "", api_key: "", chat_key: "", project }
+}

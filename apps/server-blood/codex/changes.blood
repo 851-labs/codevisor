@@ -1,0 +1,69 @@
+namespace server.codex
+
+priv struct Change { path: str, diff: str, kind: str }
+
+pub fn change_stats(item: server.values.Value) -> Vec<server.values.Value> { [change.stat() for change in changes_in(item)] }
+
+pub fn change_blocks(item: server.values.Value) -> Vec<server.values.Value> {
+    let blocks: Vec<server.values.Value> = []
+    for change in changes_in(item) { if change.block() is .Some(block) { blocks.push(block) } }
+    blocks
+}
+
+pub fn change_title(item: server.values.Value, is_done: bool) -> str {
+    let paths: Vec<str> = []
+    for change in item.items_of("changes") { if change.text_of("path") is .Some(path) { paths.push(path.to_owned()) } }
+    let verb: str = if is_done { "Edited" } else { "Editing" }
+    if paths.len() == 0 { return "$verb files" }
+    let segments = paths[0].split("/")
+    let first = segments[segments.len() - 1].clone()
+    if paths.len() == 1 { "$verb $first" } else { "$verb $first +${paths.len() - 1} more" }
+}
+
+pub fn command_status(item: server.values.Value) -> str {
+    if item.is_text("status", "completed") && (item.number_of("exitCode") ?? 0.0) != 0.0 { return "failed" }
+    patch_status(item)
+}
+
+pub fn patch_status(item: server.values.Value) -> str {
+    if item.is_text("status", "failed") { return "failed" }
+    if item.is_text("status", "declined") { return "cancelled" }
+    "completed"
+}
+
+pub fn plan_status(step: server.values.Value) -> str {
+    if step.is_text("status", "inProgress") || step.is_text("status", "in_progress") { return "in_progress" }
+    if step.is_text("status", "completed") { return "completed" }
+    "pending"
+}
+
+priv fn changes_in(item: server.values.Value) -> Vec<Change> {
+    let changes: Vec<Change> = []
+    for change in item.items_of("changes") {
+        let .Some(path) = change.text_of("path") else { continue }
+        let .Some(diff) = change.text_of("diff") else { continue }
+        changes.push(Change { path: path.to_owned(), diff: diff.to_owned(), kind: kind_of(change) })
+    }
+    changes
+}
+
+priv fn kind_of(change: server.values.Value) -> str {
+    if change.object_of("kind") is .Some(kind) { return text_in(kind.to_owned(), "type") ?? "update" }
+    text_in(change, "kind") ?? "update"
+}
+
+priv fn Change.stat(change: Change) -> server.values.Value {
+    match change.kind {
+        "add" => server.harness.diff_stat(change.path, server.harness.line_count(change.diff), 0),
+        "delete" => server.harness.diff_stat(change.path, 0, server.harness.line_count(change.diff)),
+        _ => server.harness.stats_from_unified(change.path, change.diff),
+    }
+}
+
+priv fn Change.block(change: Change) -> Option<server.values.Value> {
+    match change.kind {
+        "add" => .Some(server.harness.diff_block(change.path, .None, change.diff)),
+        "delete" => .Some(server.harness.diff_block(change.path, .Some(change.diff.clone()), "")),
+        _ => server.harness.block_from_unified(change.path, change.diff),
+    }
+}

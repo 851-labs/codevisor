@@ -1,0 +1,71 @@
+namespace server.iphone
+
+struct Certificate { pub print: str, pub name: str, pub unit: str }
+
+priv struct Piece { tag: u8, from: u64, to: u64 }
+
+priv const VERSION_TAG: u8 = 0xa0
+priv const SUBJECT: u64 = 4
+priv const LONG_LENGTH: u8 = 0x80
+priv const MOST_LENGTH_BYTES: u64 = 4
+priv const NAME_KIND: [u8; 3] = [0x55, 0x04, 0x03]
+priv const UNIT_KIND: [u8; 3] = [0x55, 0x04, 0x0b]
+priv const PEM: str = r"(?s)-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----"
+
+fn certificates_in(text: str) -> Vec<Certificate> {
+    let found: Vec<Certificate> = []
+    for block in server.text.all_matches(text, PEM) {
+        let bytes = std.enc.base64_decode_vec_with(std.bytes.of_str(std.text.join(std.text.split_whitespace(block.said(1)), "")), .Standard, .Lenient) ?? continue
+        if certificate_in(bytes) is .Some(certificate) { found.push(certificate.clone()) }
+    }
+    found
+}
+
+fn certificate_in(der: Vec<u8>) -> Option<Certificate> {
+    let whole = piece_at(der, 0, der.len())?
+    let body = piece_at(der, whole.from, whole.to)?
+    let fields = pieces_in(der, body)
+    if fields.len() == 0 { return .None }
+    let at = SUBJECT + if fields[0].tag == VERSION_TAG { 1 } else { 0 }
+    if at >= fields.len() { return .None }
+    let print = std.text.upper(std.enc.hex_str(std.crypto.sha1(der).to_vec()))
+    .Some(Certificate { print, name: said_in(der, fields[at], NAME_KIND.to_vec()) ?? "", unit: said_in(der, fields[at], UNIT_KIND.to_vec()) ?? "" })
+}
+
+priv fn said_in(der: Vec<u8>, subject: Piece, kind: Vec<u8>) -> Option<str> {
+    for group in pieces_in(der, subject) {
+        for entry in pieces_in(der, group) {
+            let parts = pieces_in(der, entry)
+            if parts.len() != 2 || der[parts[0].from..parts[0].to].to_vec() != kind { continue }
+            return .Some(std.text.from_utf8_lossy(der[parts[1].from..parts[1].to].to_vec()))
+        }
+    }
+    .None
+}
+
+priv fn pieces_in(der: Vec<u8>, outer: Piece) -> Vec<Piece> {
+    let pieces: Vec<Piece> = []
+    let at = outer.from
+    while at < outer.to {
+        let piece = piece_at(der, at, outer.to) ?? break
+        pieces.push(piece.clone())
+        at = piece.to
+    }
+    pieces
+}
+
+priv fn piece_at(der: Vec<u8>, at: u64, end: u64) -> Option<Piece> {
+    if at + 2 > end { return .None }
+    let first = der[at + 1]
+    let from = at + 2
+    let length: u64 = first.to_u64()
+    if first >= LONG_LENGTH {
+        let count = (first - LONG_LENGTH).to_u64()
+        if count == 0 || count > MOST_LENGTH_BYTES || from + count > end { return .None }
+        length = 0
+        for place in from..from + count { length = length * 256 + der[place].to_u64() }
+        from += count
+    }
+    if from + length > end { return .None }
+    .Some(Piece { tag: der[at], from, to: from + length })
+}

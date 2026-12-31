@@ -1,0 +1,85 @@
+namespace server.browsing
+
+priv const DOCUMENT_PATHS: [str; 3] = ["/v1/fs/document", "/v1/fs/entries", "/v1/fs/search"]
+
+fn document_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if !DOCUMENT_PATHS.to_vec().contains(request.path) { return .None }
+    let path = document_path(app, request)?
+    if request.is("GET", "/v1/fs/search") { return .Some(search(request, mut connection, path)?) }
+    if request.is("GET", "/v1/fs/entries") { return .Some(entries(request, path)?) }
+    if request.is("GET", "/v1/fs/document") { return .Some(open_document(request, path)?) }
+    if request.is("PUT", "/v1/fs/document") { return .Some(save_document(mut connection, path)?) }
+    if request.is("POST", "/v1/fs/document") { return .Some(create_document(mut connection, path)?) }
+    fail server.http.coded(405, "This file operation is not supported.", "method_not_allowed")
+}
+
+priv fn document_path(app: server.app.App, request: server.http.Request) -> str fails { server.http.Refused } {
+    let expanded = expanded_home(app, request.said("path"))
+    if !expanded.starts_with("/") { fail server.http.coded(400, "Choose an absolute file path.", "invalid_path") }
+    std.path.normalize(expanded)
+}
+
+priv fn search(request: server.http.Request, mut connection: server.http.Connection, path: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let found = checked(try server.files.search_files(path, request.said("query"), server.files.SearchLimits {}, { => connection.is_gone() }), document_excuses())?
+    server.http.ok(
+        server.values.object()
+            .with_text("path", found.path)
+            .with("entries", shown_entries(found.entries))
+            .with_flag("truncated", found.truncated)
+            .with_number("skippedDirectories", found.skipped_folders),
+    ).with_header("Cache-Control", "private, no-store")
+}
+
+priv fn entries(request: server.http.Request, path: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused } {
+    let found = checked(try server.files.document_entries(path, request.said("showHidden") == "true"), document_excuses())?
+    server.http.ok(server.values.object().with_text("path", path).with("entries", shown_entries(found)))
+}
+
+priv fn open_document(request: server.http.Request, path: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused } {
+    let document = checked(try server.files.read_document(path), document_excuses())?
+    let shown = if request.said("version") == document.version { server.values.object().with_flag("unchanged", true) } else { shown_document(document) }
+    server.http.ok(shown).with_header("Cache-Control", "private, no-store")
+}
+
+priv fn save_document(mut connection: server.http.Connection, path: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let asked = connection.json()?
+    if !has_text(asked, "content") || !has_text(asked, "version") { fail server.http.coded(400, "File contents and the original version are required.", "invalid_request") }
+    server.http.ok(shown_document(checked(try server.files.save_document(path, asked.said("content"), asked.said("version")), document_excuses())?))
+}
+
+priv fn create_document(mut connection: server.http.Connection, path: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let asked = connection.json()?
+    if !has_text(asked, "content") { fail server.http.coded(400, "File contents are required.", "invalid_request") }
+    server.http.created(shown_document(checked(try server.files.create_document(path, asked.said("content")), document_excuses())?))
+}
+
+priv fn has_text(asked: server.values.Value, name: str) -> bool { if asked.get(name) is .Some(value) { value.kind == .Text } else { false } }
+
+priv fn shown_document(document: server.files.Document) -> server.values.Value {
+    server.values.object()
+        .with_text("path", document.path)
+        .with("content", text_or_null(document.content))
+        .with_text("version", document.version)
+        .with_number("size", document.size)
+        .with_flag("writable", document.writable)
+        .with("reason", text_or_null(document.reason))
+}
+
+priv fn shown_entries(entries: Vec<server.files.DocumentEntry>) -> server.values.Value {
+    let shown: Vec<server.values.Value> = []
+    for entry in entries {
+        shown.push(server.values.object().with_text("name", entry.name).with_text("path", entry.path).with_flag("isDirectory", entry.is_folder).with_flag("isSymbolicLink", entry.is_link))
+    }
+    server.values.list(shown)
+}
+
+fn text_or_null(text: Option<str>) -> server.values.Value { if text is .Some(known) { server.values.text(known) } else { server.values.null() } }
+
+priv fn document_excuses() -> Vec<Excuse> {
+    [
+        missing("This file has been moved or deleted."),
+        excuse(DENIED.to_vec(), 403, "You don’t have permission to access this file.", "permission_denied"),
+        excuse(["EEXIST"], 409, "A file already exists at this path.", "file_conflict"),
+        excuse(["ENOTDIR"], 400, "This path is not a folder.", "not_a_directory"),
+    ]
+}

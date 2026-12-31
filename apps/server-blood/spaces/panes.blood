@@ -1,0 +1,80 @@
+namespace server.spaces
+
+priv const PANE: str = "/v1/workspaces/:workspaceId/panes/:paneId"
+
+fn pane_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.is("GET", "/v1/workspace-panes") { return .Some(server.http.ok(server.values.list(app.with_store({ mut store => server.workspaces.panes(mut store.db)? })?))) }
+    if request.at("POST", "$PANE/promote-chat")? is .Some(found) {
+        return .Some(promoted_pane(app, found.said("workspaceId"), found.said("paneId"), connection.shaped("PromoteWorkspacePaneToChatRequest")?)?)
+    }
+    if request.id_at("POST", "/v1/workspaces/:id/panes/reorder")? is .Some(id) {
+        return .Some(server.http.ok(server.values.list(reordered_panes(app, id, connection.shaped("ReorderWorkspacePanesRequest")?)?)))
+    }
+    let closed = request.at("POST", "$PANE/close")?
+    if closed is .None { closed = request.at("DELETE", PANE)? }
+    if closed is .Some(found) {
+        close_pane(app, found.said("workspaceId"), found.said("paneId"))?
+        return .Some(server.http.ok(server.values.object()))
+    }
+    if request.at("PUT", PANE)? is .Some(found) {
+        return .Some(server.http.ok(saved_pane(app, found.said("workspaceId"), found.said("paneId"), connection.shaped("UpsertWorkspacePaneRequest")?)?))
+    }
+    if request.at("PATCH", PANE)? is .Some(found) {
+        return .Some(server.http.ok(updated_pane(app, found.said("workspaceId"), found.said("paneId"), connection.shaped("UpdateWorkspacePaneRequest")?)?))
+    }
+    .None
+}
+
+pub fn tell_pane(app: server.app.App, pane: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } { let _ = app.say("workspace.pane.updated", pane.said("id"), pane)? }
+
+priv fn promoted_pane(app: server.app.App, workspace_id: str, id: str, payload: server.values.Value) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(workspace) = server.sessions.workspace_of(app, workspace_id)? else { fail server.http.not_found("Workspace not found") }
+    if !has_pane(app, workspace_id, id)? { fail server.http.not_found("Workspace pane not found") }
+    let chat = payload.record("session")
+    if !server.sessions.is_same(workspace.said("projectId"), chat.said("projectId")) { fail server.http.refused(409, "Chat and workspace must belong to the same project") }
+
+    let ensured = server.sessions.create_if_missing(app, chat.without("workspaceId"), false)?
+    let key = ensured.session.said("id")
+    let named = ensured.session.said("title")
+    let title = payload.owned("title") ?? (if named == "" { "New Chat" } else { named })
+    let pane = app.with_store({ mut store => server.workspaces.promote_pane(mut store.db, workspace_id, id, key, title)? })?
+    let session = server.sessions.summary_of(app, key)?
+    let _ = app.say(if ensured.is_new { "session.created" } else { "session.updated" }, key, session)?
+    tell_pane(app, pane)?
+    server.http.json(if ensured.is_new { 201 } else { 200 }, server.values.object().with("pane", pane).with("session", session))
+}
+
+priv fn reordered_panes(app: server.app.App, workspace: str, payload: server.values.Value) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let _ = server.sessions.known_workspace(app, workspace)?
+    let panes = app.with_store({ mut store => server.workspaces.reorder_panes(mut store.db, workspace, payload.texts_of("paneIds"))? })?
+    for pane in panes { tell_pane(app, pane)? }
+    panes
+}
+
+priv fn close_pane(app: server.app.App, workspace: str, id: str) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if server.sessions.workspace_of(app, workspace)? is .None { return }
+    app.with_store({ mut store => store.atomic({ mut store =>
+        server.workspaces.delete_pane(mut store.db, workspace, id)?
+        let _ = store.say("workspace.pane.deleted", id, server.values.object().with_text("id", id).with_text("workspaceId", workspace))?
+    })? })?
+}
+
+priv fn saved_pane(app: server.app.App, workspace: str, id: str, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if !server.text.is_uuid(id) { fail server.http.bad_request("Pane id must be a UUID: $id") }
+    server.sessions.refuse_other_id("Pane", payload, id)?
+    let _ = server.sessions.known_workspace(app, workspace)?
+    let pane = app.with_store({ mut store => server.workspaces.upsert_pane(mut store.db, workspace, payload.clone().with_text("id", id))? })?
+    tell_pane(app, pane)?
+    pane
+}
+
+priv fn updated_pane(app: server.app.App, workspace: str, id: str, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if !has_pane(app, workspace, id)? { fail server.http.not_found("Workspace pane not found: $id") }
+    let pane = app.with_store({ mut store => server.workspaces.update_pane(mut store.db, workspace, id, payload)? })?
+    tell_pane(app, pane)?
+    pane
+}
+
+priv fn has_pane(app: server.app.App, workspace: str, id: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store => server.workspaces.panes(mut store.db)? })?.any({ pane => server.sessions.is_same(pane.said("id"), id) && server.sessions.is_same(pane.said("workspaceId"), workspace) })
+}

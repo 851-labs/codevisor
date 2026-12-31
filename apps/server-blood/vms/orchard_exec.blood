@@ -1,0 +1,109 @@
+namespace server.vms
+
+@derive(Copy, Eq) priv enum Ending { Waiting, Exited, Failed, TimedOut }
+
+priv struct Execution { ending: Ending, code: i64, problem: str, stdout: Vec<u8>, stderr: Vec<u8> }
+
+priv const HANDSHAKE_MARGIN_MS: u64 = 15000
+priv const STDIN_CHUNK: u64 = 16384
+priv const MOST_OUTPUT: u64 = 256000
+priv const QUIET_MS: u64 = 1000
+priv const TIMED_OUT_CODE: i64 = 124
+priv const DISCONNECTED: str = "The Orchard controller closed the connection before the command finished"
+
+fn Orchard.exec(orchard: Orchard, app: server.app.App, name: str, wait_seconds: u64, script: Script, reads_input: bool, tell: (server.vms.Told) -> ()) -> server.processes.Answered needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let deadline = std.sys.Clock.now() + script.timeout_ms * NS_PER_MS
+    let patience = std.num.min(script.timeout_ms, wait_seconds * 1000 + HANDSHAKE_MARGIN_MS)
+    let path = orchard.path("${vm_path(name)}/exec")
+    let line = orchard.dial(patience)?
+    defer server.http.Connection.close(move line)
+    let conversation = orchard.converse(mut line, path, exec_query(script.text, wait_seconds, reads_input), patience)?
+    if reads_input { send_input(conversation, script.input) }
+    let ended = follow_execution(app, mut conversation, mut line, deadline, tell)
+    server.http.Conversation.close(move conversation)
+    answered_from(ended)?
+}
+
+priv fn Orchard.converse(orchard: Orchard, mut line: server.http.Connection, path: str, query: str, patience_ms: u64) -> server.http.Conversation needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let headers: Vec<server.http.Header> = [server.http.Header { name: "Authorization", value: orchard.authorization.clone() }]
+    try { line.ask_socket(orchard.host(), "$path?$query", headers, patience_ms)? } catch {
+        server.http.Rejected { status } => fail trouble("Orchard GET $path failed (HTTP $status)"),
+        server.http.Gone {} => fail trouble("Couldn't connect to the Orchard controller"),
+    }
+}
+
+priv fn Orchard.dial(orchard: Orchard, patience_ms: u64) -> server.http.Connection needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let .Ok(line) = move try server.http.dial_trusting(orchard.origin(), orchard.trust, patience_ms) else { fail trouble("Couldn't connect to the Orchard controller") }
+    move line
+}
+
+priv fn exec_query(command: str, wait_seconds: u64, reads_input: bool) -> str {
+    let query = "command=${server.text.form_component(command)}&wait=$wait_seconds"
+    if reads_input { "$query&interactive=true&stdin=true" } else { query }
+}
+
+priv fn send_input(conversation: server.http.Conversation, input: Vec<u8>) {
+    let at: u64 = 0
+    while at < input.len() {
+        let end = std.num.min(at + STDIN_CHUNK, input.len())
+        conversation.outbox.send_json(input_frame(input[at..end].to_vec()))
+        at = end
+    }
+    conversation.outbox.send_json(input_frame([]))
+}
+
+priv fn input_frame(bytes: Vec<u8>) -> server.values.Value { server.values.object().with_text("type", "stdin").with_text("data", std.enc.base64_str(bytes, .Standard)) }
+
+priv fn follow_execution(app: server.app.App, mut conversation: server.http.Conversation, mut line: server.http.Connection, deadline: u64, tell: (server.vms.Told) -> ()) -> Execution needs { server.app.AppHost } {
+    let run = Execution { ending: .Waiting, code: 0, problem: DISCONNECTED.clone(), stdout: [], stderr: [] }
+    let outbox = conversation.outbox.share()
+    defer server.http.Outbox.release(move outbox)
+    conversation.hold(mut line, QUIET_MS, { moment, mut connection =>
+        if moment is .Heard { message: .Text { text } } { run.take(text, tell) }
+        if run.ending == .Waiting && (std.sys.Clock.now() >= deadline || app.is_closing()) { run.ending = .TimedOut }
+        if run.ending != .Waiting { outbox.close(server.http.NORMAL, "") }
+    })
+    run
+}
+
+priv fn Execution.take(mut run: Execution, text: str, tell: (server.vms.Told) -> ()) {
+    if run.ending != .Waiting { return }
+    let frame = server.values.parse_json_text(text) ?? return run.give_up("Orchard sent an unreadable exec frame")
+    match frame.said("type") {
+        "stdout" => run.note(.Stdout, frame, tell),
+        "stderr" => run.note(.Stderr, frame, tell),
+        "exit" => {
+            run.ending = .Exited
+            run.code = (frame.record("exit").number_of("code") ?? 1.0).to_i64()
+        },
+        "error" => run.give_up(frame.owned("error") ?? "unknown error"),
+        _ => {},
+    }
+}
+
+priv fn Execution.give_up(mut run: Execution, problem: str) {
+    run.ending = .Failed
+    run.problem = problem.clone()
+}
+
+priv fn Execution.note(mut run: Execution, voice: server.processes.Voice, frame: server.values.Value, tell: (server.vms.Told) -> ()) {
+    let bytes = std.enc.base64_decode_vec_with(std.bytes.of_str(frame.said("data")), .Standard, .Lenient) ?? []
+    if bytes.is_empty() { return }
+    if voice == .Stdout { keep_last(mut run.stdout, bytes) } else { keep_last(mut run.stderr, bytes) }
+    tell(.Output { voice, bytes })
+}
+
+priv fn keep_last(mut kept: Vec<u8>, bytes: Vec<u8>) {
+    kept.append_copy(bytes)
+    if kept.len() > MOST_OUTPUT { kept = kept[kept.len() - MOST_OUTPUT..].to_vec() }
+}
+
+priv fn answered_from(run: Execution) -> server.processes.Answered fails { server.thrown.Thrown } {
+    let stdout = std.text.from_utf8_lossy(run.stdout)
+    let stderr = std.text.from_utf8_lossy(run.stderr)
+    match run.ending {
+        .Exited => server.processes.Answered { exit_code: run.code, stdout, stderr },
+        .TimedOut => server.processes.Answered { exit_code: TIMED_OUT_CODE, stdout, stderr: "${stderr}The command timed out and Codevisor disconnected from it\n" },
+        _ => fail trouble("Orchard couldn't run the command: ${run.problem}"),
+    }
+}

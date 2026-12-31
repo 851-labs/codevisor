@@ -1,0 +1,28 @@
+namespace server.archives
+
+priv const WORKSPACE_ARCHIVES: str = "this workspace and every agent in it are archived, the same as when the user archives it from the sidebar."
+priv const CHAT_ARCHIVES: str = "your chat is archived and its tab closes, the same as when the user archives it."
+
+pub fn caller_of(app: server.app.App, id: Option<str>) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(agent) = id else { return .None }
+    let .Some(caller) = server.sessions.session_of(app, agent)? else { fail server.http.refused(422, "Unknown caller: $agent") }
+    .Some(caller)
+}
+
+pub fn defer_workspace(app: server.app.App, caller: server.values.Value, workspace: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let request = server.values.object().with_copy_as("sessionId", caller, "id").with_text("target", "workspace").with_text("workspaceId", workspace)
+    let _ = defer_archive(app, request)?
+    scheduled(WORKSPACE_ARCHIVES)
+}
+
+pub fn defer_chat(app: server.app.App, caller: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let _ = defer_archive(app, server.values.object().with_copy_as("sessionId", caller, "id").with_text("target", "chat"))?
+    scheduled(CHAT_ARCHIVES)
+}
+
+priv fn scheduled(what: str) -> server.values.Value {
+    server.values.object()
+        .with_flag("archived", false)
+        .with_flag("scheduled", true)
+        .with_text("message", "Archives when your turn ends: $what End your turn now. If the user sends a message first, the archive is cancelled.")
+}

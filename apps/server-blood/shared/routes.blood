@@ -1,0 +1,98 @@
+namespace server.shared
+
+struct Wish { harness: str, said: server.values.Value }
+
+priv const UNAVAILABLE: str = "Update this machine to sync accounts"
+priv const OTHER_SETTINGS: str = "This harness uses provider-specific account settings"
+priv const ACCOUNT_SETTINGS: str = "This harness has account settings"
+priv const NO_ACCOUNT: str = "Account not found"
+priv const NO_SHARED_ACCOUNT: str = "Shared account not found"
+priv const NAME_NEEDED: str = "Enter an account name"
+priv const SIGN_IN_CODE_NEEDED: str = "Enter the sign-in code"
+priv const NO_SIGN_IN: str = "Sign-in not found"
+priv const INVALID_BODY: str = "Invalid request body"
+priv const ACTIONS: [str; 11] = ["list", "create", "rename", "remove", "activate", "probe", "login", "answer", "cancel", "logout", "providers"]
+priv const TEXT_FIELDS: [str; 7] = ["accountId", "label", "methodId", "apiKey", "flowId", "code", "providerId"]
+
+pub fn shared_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(harness) = request.id_at("POST", "/v1/harnesses/:id/shared-accounts")? else { return .None }
+    if !app.settings.shares_accounts || !app.settings.has_sign_ins { fail server.http.refused(501, UNAVAILABLE) }
+    let wish = Wish { harness: harness.clone(), said: action_in(connection.json()?)? }
+    let reply = match harness {
+        "grok-build" => grok_action(app, wish)?,
+        "pi" | "opencode" => provider_action(app, wish)?,
+        _ => synced_action(app, wish)?,
+    }
+    .Some(server.http.Reply.with_header(move reply, "Cache-Control", "no-store"))
+}
+
+fn Wish.action(wish: Wish) -> str { wish.said.said("action") }
+
+fn Wish.account(wish: Wish, app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let id = wish.said.filled("accountId") ?? fail server.http.not_found(NO_ACCOUNT)
+    let row = app.with_store({ mut store => server.accounts.account(mut store.db, id)? })? ?? fail server.http.not_found(NO_ACCOUNT)
+    if !row.is_text("harnessId", wish.harness) { fail server.http.not_found(NO_ACCOUNT) }
+    row
+}
+
+fn Wish.cancel(wish: Wish, app: server.app.App, complaint: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused } {
+    let id = wish.said.filled("flowId") ?? fail server.http.bad_request(complaint)
+    server.signins.cancel_attempt(app, id)
+    server.http.ok(server.values.object())
+}
+
+priv fn action_in(said: server.values.Value) -> server.values.Value fails { server.http.Refused } {
+    if !said.is_object() || !ACTIONS.to_vec().contains(said.said("action")) { fail server.http.bad_request(INVALID_BODY) }
+    for name in TEXT_FIELDS { if said.has(name) && said.owned(name) is .None { fail server.http.bad_request(INVALID_BODY) } }
+    if said.part("inputs") is .Some(inputs) && !holds_texts(inputs) { fail server.http.bad_request(INVALID_BODY) }
+    said.clone()
+}
+
+priv fn holds_texts(inputs: server.values.Value) -> bool {
+    if !inputs.is_object() { return false }
+    for name in inputs.names().to_vec() { if inputs.owned(name) is .None { return false } }
+    true
+}
+
+priv fn synced_action(app: server.app.App, wish: Wish) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if !is_shared_harness(wish.harness) { fail server.http.bad_request(OTHER_SETTINGS) }
+    if wish.action() == "list" { return all_shared(app, wish.harness)? }
+    if wish.action() == "create" { return server.http.created(server.values.object().with("account", allowed(try create(app, wish.harness, wish.said.owned("label")))?)) }
+    account_action(app, wish, wish.account(app)?.said("id"))?
+}
+
+priv fn account_action(app: server.app.App, wish: Wish, id: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    match wish.action() {
+        "activate" => {
+            if !allowed(try activate(app, wish.harness, id))? { fail server.http.not_found(NO_SHARED_ACCOUNT) }
+            all_shared(app, wish.harness)?
+        },
+        "rename" => {
+            let label = wish.said.owned("label") ?? ""
+            if std.text.trim(label) == "" { fail server.http.bad_request(NAME_NEEDED) }
+            one_account(allowed(try rename(app, id, label))?)
+        },
+        "logout" | "remove" => one_account(allowed(try log_out(app, id))?),
+        "probe" => one_account(allowed(try probe(app, id, true))?),
+        "login" => sign_in(app, wish, id)?,
+        "answer" => answer(app, wish)?,
+        "cancel" => wish.cancel(app, NO_SIGN_IN)?,
+        _ => fail server.http.bad_request(ACCOUNT_SETTINGS),
+    }
+}
+
+priv fn sign_in(app: server.app.App, wish: Wish, id: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if !wish.said.is_text("methodId", "apiKey") { return server.http.created(server.values.object().with("flow", server.signins.begin_login(app, id, wish.said.owned("methodId"), wish.said.owned("apiKey"))?)) }
+    allowed(try save_key(app, id, wish.said.owned("apiKey") ?? ""))?
+    server.http.ok(server.values.object().with("flow", server.values.object().with_text("id", id).with_text("accountId", id).with_text("kind", "complete")))
+}
+
+priv fn answer(app: server.app.App, wish: Wish) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let flow = wish.said.filled("flowId") ?? fail server.http.bad_request(SIGN_IN_CODE_NEEDED)
+    let code = wish.said.filled("code") ?? fail server.http.bad_request(SIGN_IN_CODE_NEEDED)
+    server.http.ok(server.values.object().with("flow", server.signins.answer_attempt(app, flow, code)?))
+}
+
+priv fn all_shared(app: server.app.App, harness: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused } { server.http.ok(server.values.object().with("accounts", server.values.list(allowed(try listed(app, harness, true))?))) }
+
+priv fn one_account(account: Option<server.values.Value>) -> server.http.Reply { server.http.ok(server.values.object().with_some("account", account.clone())) }

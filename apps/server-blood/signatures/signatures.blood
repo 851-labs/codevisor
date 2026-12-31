@@ -1,0 +1,11 @@
+namespace server.signatures
+
+priv const KEY_BYTES: u64 = 32
+priv const SIGNATURE_BYTES: u64 = 64
+
+pub fn is_signed(message: [u8], signature: str, key: str) -> bool needs { server.crypto.Locks } {
+    let signed: Vec<u8> = std.enc.base64_decode_vec_with(std.bytes.of_str(signature), .Standard, .Lenient) ?? []
+    let known: Vec<u8> = std.enc.base64_decode_vec_with(std.bytes.of_str(key), .Standard, .Lenient) ?? []
+    if signed.len() != SIGNATURE_BYTES || known.len() != KEY_BYTES { return false }
+    server.crypto.Locks.is_signed(message, signed, known) == 1
+}

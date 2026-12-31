@@ -1,0 +1,175 @@
+namespace server.relay
+
+pub linear struct Receiver { priv channels: std.sync.Shared<std.sync.Mutex<Channels>>, priv carrier: Carrier, priv pins: Pins, priv secret: str }
+
+pub const GATEWAY: str = "gateway"
+const HTTP: str = "http"
+const SOCKET: str = "ws"
+const BYTES: str = "byte-stream"
+priv const MOST_CHANNELS: u64 = 1024
+priv const RAW: u8 = 0
+priv const DEFLATED: u8 = 1
+priv const MOST_INFLATED_BYTES: u64 = 67108864
+
+pub fn Receiver.new(move carrier: Carrier, pins: Pins, secret: str) -> Receiver { Receiver { channels: std.sync.Shared.new_mutex(Channels.new()), carrier: move carrier, pins: pins.share(), secret: secret.clone() } }
+
+pub fn Receiver.release(move receiver: Receiver) {
+    let Receiver { channels, carrier, pins, secret } = move receiver
+    std.sync.Shared.release_mutex_with(move channels, { move last => Channels.release(move last) })
+    Carrier.release(move carrier)
+    Pins.release(move pins)
+}
+
+pub fn Receiver.hear(receiver: Receiver, app: server.app.App, peer: str, caller: Option<Peer>, frame: Frame, payload: Vec<u8>) needs { server.app.AppHost } {
+    let key = "$peer/${frame.channel}"
+    match frame.kind {
+        .Open { ephemeral_key } => receiver.open(app, key, peer, caller, frame.channel, ephemeral_key, payload),
+        .Close { reason } => receiver.end(key, reason),
+        .Credit { bytes } => receiver.take_credit(key, peer, frame, bytes),
+        .Data => receiver.take_data(key, peer, frame, payload),
+    }
+}
+
+pub fn Receiver.drop_peer(receiver: Receiver, peer: str) needs { std.os.Libc } { for key in receiver.keys(.Some(peer.clone())) { receiver.end(key, GONE) } }
+
+pub fn Receiver.drop_all(receiver: Receiver) needs { std.os.Libc } { for key in receiver.keys(.None) { receiver.end(key, GONE) } }
+
+priv fn Receiver.keys(receiver: Receiver, peer: Option<str>) -> Vec<str> { receiver.channels.with_mutex({ mut channels => channels.keys(peer) }) }
+
+priv fn Receiver.end(receiver: Receiver, key: str, reason: str) needs { std.os.Libc } {
+    let ended = receiver.channels.with_mutex({ mut channels => channels.take(key) })
+    if move ended is .Some(live) { Live.end(move live, reason) }
+}
+
+priv fn Receiver.refuse(receiver: Receiver, peer: str, channel: str, reason: str) needs { std.sys.Clock } { receiver.carrier.answer(peer, close_frame(channel, 0, reason), []) }
+
+priv fn Receiver.abort(receiver: Receiver, key: str, reason: str) needs { std.os.Libc, std.sys.Clock } {
+    let ended = receiver.channels.with_mutex({ mut channels =>
+        let .Some(at) = channels.at(key) else { return Option<Live>.None }
+        channels.live[at].say_closing(receiver.carrier, reason)
+        channels.take(key)
+    })
+    if move ended is .Some(live) { Live.end(move live, reason) }
+}
+
+priv enum Taken { Fine, Unknown, Wrong { reason: str } }
+
+priv fn Receiver.settle(receiver: Receiver, taken: Taken, key: str, peer: str, channel: str) needs { std.os.Libc, std.sys.Clock } {
+    match taken {
+        .Fine => {},
+        .Unknown => receiver.refuse(peer, channel, "peer-disconnected"),
+        .Wrong { reason } => receiver.abort(key, reason),
+    }
+}
+
+priv fn Receiver.take_credit(receiver: Receiver, key: str, peer: str, frame: Frame, bytes: u64) needs { std.os.Libc, server.crypto.Locks, std.sys.Clock } {
+    let taken = receiver.channels.with_mutex({ mut channels =>
+        let .Some(at) = channels.at(key) else { return Taken.Unknown }
+        if frame.seq != channels.live[at].next_receive { return Taken.Wrong { reason: "protocol-error" } }
+        channels.live[at].next_receive += 1
+        if !channels.live[at].take_credit(receiver.carrier, bytes) { return Taken.Wrong { reason: "protocol-error" } }
+        if channels.live[at].ending is .Some(reason) && channels.live[at].is_drained() { return Taken.Wrong { reason: reason.clone() } }
+        Taken.Fine
+    })
+    receiver.settle(taken, key, peer, frame.channel)
+}
+
+priv fn Receiver.take_data(receiver: Receiver, key: str, peer: str, frame: Frame, payload: Vec<u8>) needs { std.os.Libc, server.crypto.Locks, std.sys.Clock } {
+    let taken = receiver.channels.with_mutex({ mut channels =>
+        let .Some(at) = channels.at(key) else { return Taken.Unknown }
+        if frame.seq != channels.live[at].next_receive { return Taken.Wrong { reason: "protocol-error" } }
+        let cost = payload.len()
+        let .Ok(arrival) = try channels.live[at].opened(frame.seq, payload) else { return Taken.Wrong { reason: "crypto-error" } }
+        if channels.live[at].limits_arrivals {
+            if cost > channels.live[at].arrival_credit { return Taken.Wrong { reason: "protocol-error" } }
+            channels.live[at].arrival_credit -= cost
+        }
+        channels.live[at].next_receive += 1
+        let _ = channels.live[at].inbox.try_send(arrival)
+        if channels.live[at].listener is .Some(outbox) { outbox.wake() }
+        Taken.Fine
+    })
+    receiver.settle(taken, key, peer, frame.channel)
+}
+
+priv fn Live.opened(live: Live, seq: u64, payload: Vec<u8>) -> Arrival needs { server.crypto.Locks } fails { server.crypto.Broken } {
+    let text = live.cipher.open(live.channel, .FromOpener, seq, payload)?
+    let plain = if live.is_compressed { unframed(text)? } else { text }
+    if live.takes_bytes { return .Bytes { bytes: plain, cost: payload.len() } }
+    let value = server.values.parse_json(plain) ?? fail server.crypto.Broken { message: "malformed channel message" }
+    .Value { value, cost: payload.len() }
+}
+
+priv fn unframed(text: Vec<u8>) -> Vec<u8> fails { server.crypto.Broken } {
+    if text.len() == 0 { fail server.crypto.Broken { message: "missing plaintext framing byte" } }
+    if text[0] == RAW { return text[1..].to_vec() }
+    if text[0] != DEFLATED { fail server.crypto.Broken { message: "unsupported plaintext framing" } }
+    std.compress.deflate.inflate_raw(text[1..], MOST_INFLATED_BYTES) catch { _ => fail server.crypto.Broken { message: "unsupported plaintext framing" } }
+}
+
+priv fn Receiver.open(receiver: Receiver, app: server.app.App, key: str, peer: str, caller: Option<Peer>, channel: str, ephemeral_key: str, payload: Vec<u8>) needs { server.app.AppHost } {
+    let refusal = match try receiver.admitted(key, caller, channel, ephemeral_key, payload) {
+        .Ok(admitted) => return receiver.begin(app, key, peer, channel, admitted),
+        .Err(refusal) => refusal,
+    }
+    receiver.refuse(peer, channel, refusal.reason)
+}
+
+priv struct Admitted { caller: Peer, cipher: server.crypto.Cipher, opening: server.values.Value, kind: str }
+
+priv struct Turned { reason: str }
+
+priv fn Receiver.admitted(receiver: Receiver, key: str, caller: Option<Peer>, channel: str, ephemeral_key: str, payload: Vec<u8>) -> Admitted needs { server.app.AppHost } fails { Turned } {
+    let .Some(caller) = caller else { fail Turned { reason: "protocol-error" } }
+    let is_known = receiver.channels.with_mutex({ mut channels => channels.at(key) is .Some(_) })
+    if is_known { fail Turned { reason: "protocol-error" } }
+    let checks_key = caller.kind != .Some("connected-agent")
+    if checks_key && caller.device is .Some(device) { if receiver.pins.differs(device, caller.public_key) { fail receiver.mismatch(device, caller.public_key) } }
+
+    let cipher = server.crypto.accept_channel(receiver.secret, caller.public_key, ephemeral_key) catch { _ => fail Turned { reason: "crypto-error" } }
+    let opening = cipher.open_value(channel, .FromOpener, 0, payload) catch { _ => fail Turned { reason: "crypto-error" } }
+    let kind = opening.owned("channelType") ?? fail Turned { reason: "protocol-error" }
+    let is_app = caller.kind is .None || caller.kind == .Some("app")
+    if !is_app && kind != GATEWAY { fail Turned { reason: "rejected" } }
+    if ![GATEWAY, HTTP, SOCKET, BYTES].to_vec().contains(kind) { fail Turned { reason: "unsupported" } }
+    if receiver.channels.with_mutex({ mut channels => channels.len() }) >= MOST_CHANNELS { fail Turned { reason: "rejected" } }
+    if checks_key && caller.device is .Some(device) { receiver.pins.pin(device, caller.public_key) }
+    Admitted { caller: caller.clone(), cipher, opening, kind }
+}
+
+priv fn Receiver.mismatch(receiver: Receiver, device: str, presented: str) -> Turned needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("[log] Cloud: REFUSED channel from app device $device: its key changed (pinned ${receiver.pins.of(device) ?? ""}, presented $presented). If this is expected (e.g. the app or machine was reinstalled without its keys), remove the device's entry from cloud-peers.json in the data folder and retry.")
+    Turned { reason: "rejected" }
+}
+
+priv fn Receiver.begin(receiver: Receiver, app: server.app.App, key: str, peer: str, channel: str, admitted: Admitted) needs { server.app.AppHost } {
+    let inbox = std.sync.Channel.unbounded<Arrival>()
+    let bell = std.sync.Channel.unbounded<()>()
+    let is_bytes = admitted.kind == BYTES
+    let is_flow_controlled = admitted.opening.is_on("flowControl")
+    receiver.channels.with_mutex({ mut channels =>
+        channels.add(Live {
+            key: key.clone(),
+            peer: peer.clone(),
+            channel: channel.clone(),
+            cipher: admitted.cipher.clone(),
+            next_receive: 1,
+            next_send: 0,
+            limits_arrivals: is_flow_controlled || is_bytes,
+            arrival_credit: 0,
+            is_flow_controlled,
+            credit: 0,
+            is_compressed: admitted.opening.is_on("compress"),
+            takes_bytes: is_bytes,
+            waiting: [],
+            waiting_bytes: 0,
+            ending: .None,
+            inbox: inbox.sink(),
+            bell: bell.sink(),
+            guarded: [],
+            listener: .None,
+        })
+    })
+    let voice = Voice { channels: receiver.channels.share(), carrier: receiver.carrier.share(), key: key.clone(), is_compressed: admitted.opening.is_on("compress") }
+    serve_passage(app, Passage { voice: move voice, inbox: move inbox, bell: move bell, kind: admitted.kind.clone(), params: admitted.opening.part("params") ?? server.values.null(), peer: admitted.caller.clone(), is_flow_controlled })
+}

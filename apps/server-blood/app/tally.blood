@@ -1,0 +1,27 @@
+namespace server.app
+
+pub linear struct Tally { priv counts: std.sync.Shared<std.sync.Mutex<Map<str, u64>>> }
+
+pub fn Tally.new() -> Tally { Tally { counts: std.sync.Shared.new_mutex(Map.new<str, u64>()) } }
+
+pub fn Tally.share(tally: Tally) -> Tally { Tally { counts: tally.counts.share() } }
+
+pub fn Tally.release(move tally: Tally) {
+    let Tally { counts } = move tally
+    std.sync.Shared.release_mutex(move counts)
+}
+
+pub fn Tally.add(tally: Tally, name: str) {
+    tally.counts.with_mutex({ mut counts =>
+        let known: u64 = if counts.lookup(name) is .Some(count) { count } else { 0 }
+        counts.insert(name.clone(), known + 1)
+    })
+}
+
+pub fn Tally.take_last(tally: Tally, name: str) -> bool {
+    tally.counts.with_mutex({ mut counts =>
+        let known: u64 = if counts.lookup(name) is .Some(count) { count } else { 1 }
+        if known > 1 { counts.insert(name.clone(), known - 1) } else { let _ = counts.remove(name) }
+        known <= 1
+    })
+}

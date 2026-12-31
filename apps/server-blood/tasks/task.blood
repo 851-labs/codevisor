@@ -1,0 +1,46 @@
+namespace server.tasks
+
+pub struct Command {
+    pub text: str,
+    pub description: str,
+    pub folder: str,
+    pub owner: Option<str> = .None,
+}
+
+pub struct Task {
+    pub id: str,
+    pub command: Command,
+    pub output_path: str,
+    pub started_at: str,
+    pub finished_at: Option<str> = .None,
+    pub exit_code: Option<u8> = .None,
+    pub is_stopped: bool = false,
+}
+
+pub const RUNNING: str = "running"
+priv const STOPPED: str = "stopped"
+priv const EXITED: str = "exited"
+
+pub fn Task.is_running(task: Task) -> bool { task.finished_at is .None }
+
+pub fn Task.state(task: Task) -> str {
+    if task.is_running() { return RUNNING.clone() }
+    if task.is_stopped { STOPPED.clone() } else { EXITED.clone() }
+}
+
+pub fn Task.shown(task: Task) -> server.values.Value {
+    let shown = server.values.object()
+        .with_text("taskId", task.id)
+        .with_text("command", task.command.text)
+        .with_text("description", task.command.description)
+        .with_text("cwd", task.command.folder)
+        .with_text("state", task.state())
+        .with_text("startedAt", task.started_at)
+        .with_some_text("finishedAt", task.finished_at)
+        .with_text("outputPath", task.output_path)
+    if task.is_running() { shown } else { shown.with("exitCode", task.shown_exit_code()) }
+}
+
+fn Task.shown_exit_code(task: Task) -> server.values.Value {
+    if task.exit_code is .Some(code) { server.values.number(code.to_u64()) } else { server.values.null() }
+}

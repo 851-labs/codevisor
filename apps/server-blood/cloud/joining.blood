@@ -1,0 +1,97 @@
+namespace server.cloud
+
+pub enum Grant { Session { address: str, token: str }, Invite { code: str } }
+
+priv const LANE: str = "cloud"
+
+pub fn open_cloud(app: server.app.App, port: u16) needs { server.app.AppHost } {
+    app.cloud.open(port)
+    if !app.settings.joins_cloud { return }
+    if usable_identity(app.settings.data) is .Some(identity) && (!is_development() || server.managed.is_managed(app)) { return enter(app, identity, identity.name ?? app.settings.name) }
+    app.later(.JoinCloud, server.values.object())
+}
+
+pub fn join_when_told(app: server.app.App) needs { server.app.AppHost } {
+    let stored = usable_identity(app.settings.data)
+    if stored is .Some(identity) {
+        let name = identity.name ?? app.settings.name
+        if !is_key_refused(app.settings.data, identity) { return enter(app, identity, name) }
+        log("Cloud: stored dev credentials are stale (cloud reset?); re-provisioning.")
+        return enter(app, provisioned_for_development(app) ?? identity.clone(), name)
+    }
+    if provisioned_for_development(app) is .Some(identity) { enter(app, identity, app.settings.name) }
+}
+
+pub fn join(app: server.app.App, grant: Grant, is_managed_by_app: bool, name: Option<str>) -> str needs { server.app.AppHost } fails { ApiFailure } {
+    app.in_lane(LANE, { =>
+        if app.cloud.device() is .Some(device) { return device.clone() }
+        let address = grant.address()
+        let env = server.environment.Environment.inherited()
+        if address is .Some(known) && !is_allowed_origin(known, env) { fail ApiFailure { message: refusal_of(known, env), status: 0 } }
+        let shown = shown_name(app, name ?? app.settings.name)
+        let identity = match grant {
+            .Session { address, token } => provision(app.settings.data, address, token, shown)?,
+            .Invite { code } => redeem(app.settings.data, code, shown)?,
+        }
+        identity.is_managed_by_app = is_managed_by_app
+        identity.name = name.clone()
+        identity.save(app.settings.data) catch { thrown => fail ApiFailure { message: thrown.message, status: 0 } }
+        enter(app, identity, shown)
+        identity.device.clone()
+    })?
+}
+
+pub fn leave(app: server.app.App) -> bool needs { server.app.AppHost } {
+    app.in_lane(LANE, { =>
+        let _ = app.cloud.leave()
+        app.cloud.gate.shut()
+        let is_removed = removed_from_account(app.settings.data)
+        forget_identity(app.settings.data)
+        is_removed
+    })
+}
+
+pub fn close_cloud(app: server.app.App) needs { server.app.AppHost } {
+    let _ = app.cloud.leave()
+    app.cloud.gate.shut()
+}
+
+priv fn Grant.address(grant: Grant) -> Option<str> {
+    match grant {
+        .Session { address, token } => .Some(address.clone()),
+        .Invite { code } => if invite_in(code) is .Some(invite) { .Some(invite.address.clone()) } else { .None },
+    }
+}
+
+priv fn enter(app: server.app.App, identity: Identity, name: str) needs { server.app.AppHost } {
+    let data = app.settings.data
+    app.cloud.gate.prepare(tunnel_key_path(data), tunnel_peers_path(data), identity.is_managed_by_app)
+    if app.cloud.direct_paths() is .Some(is_allowed) { let _ = app.cloud.gate.allow_direct(is_allowed) }
+    let pins = server.relay.open_pins(peers_path(data))
+    let generation = app.cloud.join(identity, shown_name(app, name), pins)
+    server.relay.Pins.release(move pins)
+    keep_connected(app, generation)
+    app.later(.RefreshCatalog, server.values.object())
+    server.plugins.events.reconnect_inboxes(app)
+}
+
+priv fn shown_name(app: server.app.App, name: str) -> str { if name == "" { app.settings.hostname.clone() } else { name.clone() } }
+
+priv fn is_development() -> bool needs { std.sys.ProcSys } { server.environment.Environment.inherited().get("CODEVISOR_DEV_CLOUD_URL") is .Some(_) }
+
+priv fn provisioned_for_development(app: server.app.App) -> Option<Identity> needs { server.app.AppHost } {
+    let env = server.environment.Environment.inherited()
+    let address = env.get("CODEVISOR_DEV_CLOUD_URL")?
+    let token = env.filled("CODEVISOR_DEV_CLOUD_TOKEN")?
+    let made = try provision(app.settings.data, without_slashes(address), token, app.settings.name)
+    match made {
+        .Ok(identity) => {
+            if (try identity.save(app.settings.data)) is .Err(thrown) { log("Cloud dev auto-provision failed: ${thrown.message}") }
+            .Some(identity.clone())
+        },
+        .Err(failure) => {
+            log("Cloud dev auto-provision failed: ${failure.message}")
+            .None
+        },
+    }
+}

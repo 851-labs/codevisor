@@ -1,0 +1,39 @@
+namespace server.command
+
+priv struct Installer { program: str, install: str }
+
+priv const MISSING: str = "Codevisor needs Git, and it isn't installed on this machine."
+
+fn is_git_missing(port: u64) -> bool needs { server.https.Https } {
+    let .Some(answer) = ask(port, Question { path: "/v1/health" }) else { return false }
+    answer.body.is_text("git", "missing")
+}
+
+fn explain_missing_git(port: u64) needs { server.app.AppHost } {
+    for line in instructions(port) { complain(line) }
+    complain("When Git is installed, run: codevisor auth login")
+}
+
+priv fn instructions(port: u64) -> Vec<str> needs { server.app.AppHost } {
+    let platform = if ask(port, Question { path: "/v1/info" }) is .Some(answer) { answer.body.owned("platform") ?? "" } else { "" }
+    if platform == "darwin" {
+        return ["Codevisor needs Git, and it isn't installed on this Mac.", "Install Apple's developer tools, which include Git:", "  xcode-select --install", "That opens an installer on this Mac's screen."]
+    }
+    for installer in installers() {
+        if tool(installer.program, ["--version"]).code != OK { continue }
+        let sudo = if is_root() { "" } else { "sudo " }
+        return [MISSING.clone(), "Install it with:", "  $sudo${installer.install}"]
+    }
+    [MISSING.clone(), "Install it with your package manager."]
+}
+
+priv fn installers() -> Vec<Installer> {
+    [
+        Installer { program: "apt-get", install: "apt-get install -y git" },
+        Installer { program: "dnf", install: "dnf install -y git" },
+        Installer { program: "yum", install: "yum install -y git" },
+        Installer { program: "pacman", install: "pacman -S --noconfirm git" },
+        Installer { program: "zypper", install: "zypper install -y git" },
+        Installer { program: "apk", install: "apk add git" },
+    ]
+}

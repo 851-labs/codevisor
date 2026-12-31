@@ -1,0 +1,36 @@
+namespace server.prompts
+
+struct Typed { text: str, delivered: Vec<server.values.Value> = [] }
+
+priv const LONGEST_CONTEXT: u64 = 8000
+
+fn with_app_contexts(app: server.app.App, chat: str, text: str) -> Typed needs { server.app.AppHost } fails { server.db.Failure } {
+    let pending = app.with_store({ mut store => server.plugins.app_contexts(mut store.db, chat)? })?
+    let parts = [context_block(record) for record in pending if context_body(record) != ""]
+    let delivered = [server.values.object().with_copy("viewId", record).with_copy("revision", record) for record in pending]
+    parts.push(text.clone())
+    Typed { text: std.text.join(parts, "\n\n"), delivered }
+}
+
+fn mark_contexts_delivered(app: server.app.App, chat: str, delivered: Vec<server.values.Value>) needs { server.app.AppHost } fails { server.db.Failure } {
+    if delivered.len() == 0 { return }
+    app.with_store({ mut store => server.plugins.clear_app_contexts(mut store.db, chat, delivered)? })?
+}
+
+priv fn context_block(record: server.values.Value) -> str {
+    let plugin = escaped(record.said("plugin"))
+    let tool = escaped(record.said("tool"))
+    let view = escaped(record.said("viewId"))
+    "<codevisor-app-context plugin=\"$plugin\" tool=\"$tool\" viewId=\"$view\">\n${context_body(record)}\n</codevisor-app-context>"
+}
+
+priv fn context_body(record: server.values.Value) -> str {
+    let context = record.record("context")
+    let lines = [block.said("text") for block in context.items_of("content") if block.is_text("type", "text") && block.text_of("text") is .Some(_)]
+    if context.part("structuredContent") is .Some(structured) { lines.push(structured.to_json()) }
+    let body = std.text.join(lines, "\n")
+    if server.text.unit_length(body) <= LONGEST_CONTEXT { return body }
+    "${server.text.first_units(body, LONGEST_CONTEXT - 1)}…"
+}
+
+priv fn escaped(value: str) -> str { value.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;") }

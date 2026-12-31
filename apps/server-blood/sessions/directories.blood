@@ -1,0 +1,24 @@
+namespace server.sessions
+
+pub fn session_folder(app: server.app.App, project: server.values.Value, worktree: Option<str>) -> str needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let location = server.projects.location_or_fail(app, project)?
+    let .Some(name) = worktree else {
+        server.projects.require_folder(app, location)?
+        return location.said("folderPath")
+    }
+    let id = project.said("id")
+    for known in app.with_store({ mut store => server.workspaces.worktrees(mut store.db, id)? })? {
+        if known.said("name") != name || known.said("serverId") != app.settings.id { continue }
+        let path = known.said("path")
+        if !server.projects.is_folder(app, path)? { fail server.http.bad_request("Worktree folder does not exist: $path") }
+        return path
+    }
+    fail server.http.bad_request("Worktree not found for project $id: $name")
+}
+
+pub fn shown_folder(app: server.app.App, session: server.values.Value) -> Option<str> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if session.owned("cwd") is .Some(folder) { return .Some(folder) }
+    let project = server.projects.project_or_fail(app, session.said("projectId"))?
+    for location in project.items_of("locations") { if location.said("serverId") == session.said("serverId") { return location.owned("folderPath") } }
+    .None
+}

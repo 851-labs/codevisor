@@ -1,0 +1,71 @@
+namespace server.wire
+
+@derive(Eq, Show) pub enum Envelope {
+    Hello,
+    Received { count: u64 },
+    Request { id: u64, method: str },
+    Abort { id: u64 },
+    StreamChunk { stream: u64 },
+    StreamEnd { stream: u64 },
+    StreamCredit { stream: u64, bytes: u64 },
+    StreamCancel { stream: u64 },
+    Reply { id: u64 },
+    Ack { journal: str, seq: u64 },
+    Other,
+}
+
+pub fn Envelope.is_counted(envelope: Envelope) -> bool {
+    match envelope {
+        .Hello | .Received { .. } | .Ack { .. } => false,
+        .Request { .. } | .Abort { .. } | .Reply { .. } | .Other => true,
+        .StreamChunk { .. } | .StreamEnd { .. } | .StreamCredit { .. } | .StreamCancel { .. } => true,
+    }
+}
+
+pub fn read_envelope(message: [u8]) -> Envelope fails { cbor.Error } {
+    let decoder = cbor.Decoder.new(message, READING)?
+    let fields = Fields { decoder, left: 0 }
+    fields.left = fields.decoder.map(message)? ?? 0
+
+    let kind = fields.text(message, "type")?
+    match kind {
+        "hello" => .Hello,
+        "received" => .Received { count: fields.number(message, "count")? },
+        "request" => .Request { id: fields.number(message, "id")?, method: fields.text(message, "method")? },
+        "abort" => .Abort { id: fields.number(message, "id")? },
+        "streamChunk" => .StreamChunk { stream: fields.number(message, "stream")? },
+        "streamEnd" => .StreamEnd { stream: fields.number(message, "stream")? },
+        "streamCredit" => .StreamCredit { stream: fields.number(message, "stream")?, bytes: fields.number(message, "bytes")? },
+        "streamCancel" => .StreamCancel { stream: fields.number(message, "stream")? },
+        "reply" => .Reply { id: fields.number(message, "id")? },
+        "ack" => .Ack { journal: fields.text(message, "journal")?, seq: fields.number(message, "seq")? },
+        _ => .Other,
+    }
+}
+
+pub const READING: cbor.Options = cbor.Options {
+    max_bytes: MAX_MESSAGE_BYTES,
+    max_string_bytes: MAX_MESSAGE_BYTES,
+    max_items: MAX_MESSAGE_BYTES,
+}
+
+priv struct Fields { decoder: cbor.Decoder, left: u64 }
+
+priv fn Fields.seek(mut fields: Fields, message: [u8], name: str) fails { cbor.Error } {
+    while fields.left > 0 {
+        fields.left -= 1
+        if fields.decoder.text(message)? == name { return }
+        fields.decoder.skip(message)?
+    }
+}
+
+priv fn Fields.text(mut fields: Fields, message: [u8], name: str) -> str fails { cbor.Error } {
+    fields.seek(message, name)?
+    fields.decoder.text(message)?
+}
+
+priv fn Fields.number(mut fields: Fields, message: [u8], name: str) -> u64 fails { cbor.Error } {
+    fields.seek(message, name)?
+    if fields.decoder.peek_kind(message)? == .Unsigned { return fields.decoder.u64(message)? }
+    fields.decoder.f64(message)?.to_u64()
+}

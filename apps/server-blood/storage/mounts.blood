@@ -1,0 +1,77 @@
+namespace server.storage
+
+pub struct Mount { pub path: str, pub kind: str, pub options: Vec<str> }
+
+@derive(Copy, Eq, Show) pub enum Platform { Mac, Linux }
+
+priv const MOUNT_PROGRAM: str = "/sbin/mount"
+priv const MOUNT_TABLE: str = "/proc/self/mounts"
+priv const ESCAPE: u8 = 92
+priv const ESCAPE_DIGITS: u64 = 3
+priv const ZERO: u8 = 48
+priv const SEVEN: u8 = 55
+priv const LINUX_FIELDS: u64 = 4
+
+pub struct Table { pub platform: Platform, pub mounts: Vec<Mount> }
+
+pub fn mount_table(given: Option<str>) -> Table needs { std.sys.Fs, std.sys.Process } {
+    if given is .Some(path) { return Table { platform: .Linux, mounts: listed_in(path) } }
+    if std.os.target() != .MacOs { return Table { platform: .Linux, mounts: listed_in(MOUNT_TABLE) } }
+    let output: Option<std.sys.Output> = try server.processes.Launch { program: MOUNT_PROGRAM.clone(), args: [] }.output()
+    Table { platform: .Mac, mounts: if output is .Some(said) { mac_mounts(said.stdout) } else { [] } }
+}
+
+pub fn mac_mounts(output: str) -> Vec<Mount> { [mount for line in output.split("\n") if mac_mount(line) is .Some(mount)] }
+
+pub fn linux_mounts(output: str) -> Vec<Mount> { [mount for line in output.split("\n") if linux_mount(line) is .Some(mount)] }
+
+priv fn listed_in(path: str) -> Vec<Mount> needs { std.sys.Fs } {
+    let text: Option<str> = try server.files.text_of(path)
+    linux_mounts(text ?? "")
+}
+
+priv fn mac_mount(line: str) -> Option<Mount> {
+    if !line.ends_with(")") { return .None }
+    let halves = std.text.split(line, " on /")
+    if halves.len() < 2 { return .None }
+    let tail = line[halves[0].len + 4..].clone()
+    let rest = std.text.split(tail, " (")
+    if rest.len() < 2 { return .None }
+    let details = rest[rest.len() - 1].clone()
+    let listed = details[0..details.len - 1].clone()
+    let words = std.text.split(listed, ", ")
+    let path = std.text.join(rest[0..rest.len() - 1].to_vec(), " (")
+    .Some(Mount { path, kind: words[0].clone(), options: words[1..].to_vec() })
+}
+
+priv fn linux_mount(line: str) -> Option<Mount> {
+    let fields = std.text.split(line, " ")
+    if fields.len() < LINUX_FIELDS { return .None }
+    .Some(Mount { path: unescaped(fields[1]), kind: fields[2].clone(), options: std.text.split(fields[3], ",") })
+}
+
+priv fn unescaped(path: str) -> str {
+    let bytes = std.bytes.of_str(path)
+    let plain: Vec<u8> = []
+    let at: u64 = 0
+    while at < bytes.len() {
+        if escaped_byte(bytes, at) is .Some(byte) {
+            plain.push(byte)
+            at += ESCAPE_DIGITS + 1
+            continue
+        }
+        plain.push(bytes[at])
+        at += 1
+    }
+    std.text.from_utf8_lossy(plain)
+}
+
+priv fn escaped_byte(bytes: [u8], at: u64) -> Option<u8> {
+    if bytes[at] != ESCAPE || at + ESCAPE_DIGITS >= bytes.len() { return .None }
+    let value: u32 = 0
+    for digit in bytes[at + 1..at + 1 + ESCAPE_DIGITS] {
+        if digit < ZERO || digit > SEVEN { return .None }
+        value = value * 8 + (digit - ZERO).to_u32()
+    }
+    if value > 255 { .None } else { .Some(value.to_u8()) }
+}

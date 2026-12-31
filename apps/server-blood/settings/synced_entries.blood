@@ -1,0 +1,73 @@
+namespace server.settings
+
+pub struct Merged { pub all: Vec<server.values.Value>, pub changed: Vec<server.values.Value> }
+
+priv const ENTRIES: str = "select * from sync_entries where namespace = ? order by key"
+priv const SAVE_ENTRY: str = """
+    insert into sync_entries (
+        namespace, key, value, deleted, ts_wall, ts_counter, ts_device
+      ) values (?, ?, ?, ?, ?, ?, ?)
+      on conflict(namespace, key) do update set
+        value = excluded.value,
+        deleted = excluded.deleted,
+        ts_wall = excluded.ts_wall,
+        ts_counter = excluded.ts_counter,
+        ts_device = excluded.ts_device
+    """
+
+pub fn synced_entries(mut db: server.db.Database, group: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } { [shown_entry(row) for row in db.rows(ENTRIES, [sql.text(group)])?] }
+
+pub fn merge_synced_entries(mut db: server.db.Database, group: str, incoming: Vec<server.values.Value>) -> Merged needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try merge_and_save(mut db, group, incoming) })?
+}
+
+pub fn merged_entries(current: Vec<server.values.Value>, incoming: Vec<server.values.Value>) -> Merged {
+    let known = std.Map.new<str, server.values.Value>()
+    for entry in current { known.insert(entry.said("key"), entry.clone()) }
+    let changed: Vec<server.values.Value> = []
+    for entry in incoming {
+        let key = entry.said("key")
+        if known.lookup(key) is .Some(existing) && !is_newer(entry, existing) { continue }
+        known.insert(key, entry.clone())
+        changed.push(entry.clone())
+    }
+    let all = [entry.clone() for entry in known.values_view()]
+    server.text.sort_by_name(mut all, .Full, { entry => entry.said("key") })
+    Merged { all, changed }
+}
+
+priv fn merge_and_save(mut db: server.db.Database, group: str, incoming: Vec<server.values.Value>) -> Merged needs { server.db.Host } fails { server.db.Failure } {
+    let merged = merged_entries(synced_entries(mut db, group)?, incoming)
+    for entry in merged.changed { let _ = db.run(SAVE_ENTRY, entry_values(group, entry))? }
+    merged
+}
+
+fn is_newer(entry: server.values.Value, other: server.values.Value) -> bool {
+    let first = entry.record("timestamp")
+    let second = other.record("timestamp")
+    for part in ["wallMs", "counter"] {
+        let difference = (first.number_of(part) ?? 0.0) - (second.number_of(part) ?? 0.0)
+        if difference != 0.0 { return difference > 0.0 }
+    }
+    first.said("deviceId") > second.said("deviceId")
+}
+
+priv fn entry_values(group: str, entry: server.values.Value) -> Vec<sql.Val> {
+    let timestamp = entry.record("timestamp")
+    [
+        sql.text(group),
+        sql.text(entry.said("key")),
+        sql.text((entry.get("value") ?? server.values.null()).to_json()),
+        server.db.flag(entry.is_on("deleted")),
+        server.db.as_number(timestamp.number_of("wallMs") ?? 0.0),
+        server.db.as_number(timestamp.number_of("counter") ?? 0.0),
+        sql.text(timestamp.said("deviceId")),
+    ]
+}
+
+priv fn shown_entry(row: server.values.Value) -> server.values.Value {
+    let shown = server.db.shown(row, "key")
+        .with("value", server.values.parse_json_text(row.said("value")) ?? server.values.null())
+        .with("timestamp", server.db.shown(row, "ts_wall=wallMs ts_counter=counter ts_device=deviceId"))
+    if row.number_of("deleted") == .Some(1.0) { shown.with_flag("deleted", true) } else { shown }
+}

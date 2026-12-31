@@ -1,0 +1,27 @@
+namespace server.sessions
+
+fn opened_session(app: server.app.App, chat: str, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let wanted = payload.record("session")
+    if wanted.owned("id") is .Some(id) { if !is_same(id, chat) { fail server.http.bad_request("Session id in body does not match the path") } }
+    let limit = page_limit(payload.number_of("transcriptLimit") ?? 32.0)?
+    if payload.part("project") is .Some(project) { ensure_project(app, project)? }
+    let session = existing_or_new(app, chat, payload, wanted)?
+    server.values.object()
+        .with("session", session)
+        .with("transcript", transcript_page(app, chat, server.chats.PageRequest { before: .None, limit, is_forward: false })?)
+        .with("runtime", app.with_store({ mut store => server.workspaces.runtime_state(mut store.db, chat)? })?)
+        .with_some("conversation", newest_conversation(app, chat)?)
+}
+
+priv fn existing_or_new(app: server.app.App, chat: str, payload: server.values.Value, wanted: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(existing) = session_of(app, chat)? else { return create_if_missing(app, wanted.clone().with_text("id", chat))?.session }
+    let .Some(update) = payload.part("update") else { return existing }
+    apply_update(app, chat, update)?
+}
+
+priv fn ensure_project(app: server.app.App, project: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(id) = project.owned("id") else { return }
+    for known in app.with_store({ mut store => server.workspaces.projects(mut store.db)? })? { if is_same(known.said("id"), id) { return } }
+    let made = app.with_store({ mut store => server.workspaces.create_project(mut store.db, project)? })?
+    let _ = app.say("project.created", made.said("id"), made)?
+}

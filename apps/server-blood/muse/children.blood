@@ -1,0 +1,139 @@
+namespace server.muse
+
+priv const LOOK_EVERY_NS: u64 = 2000000000
+priv const FOREVER_NS: u64 = 9000000000000000000
+priv const PAGE_SIZE: u64 = 1000
+priv const THREAD_UPDATES: [str; 4] = ["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update"]
+
+pub struct Child { pub id: str, pub parent: str, pub mapper: Mapper, pub cursor: Option<str>, pub is_settled: bool }
+
+pub enum Errand { Follow, Read { child: str }, Finish { turn: str, outcome: Outcome } }
+
+pub linear struct Reader { session: Session, errands: std.sync.Channel<Errand> }
+
+pub fn Session.read_children(session: Session, move errands: std.sync.Channel<Errand>) needs { server.harness.HarnessHost } {
+    let reader = Reader { session: session.share(), errands: move errands }
+    session.host.crew.keep(std.sys.Thread.spawn<Reader, ()>(move reader, std.sys.Thread.Options {}, |move reader| {
+        reader.run()
+        Reader.release(move reader)
+    }), { move refused => Reader.release(move refused) })
+}
+
+pub fn State.observe(mut state: State, item: Item, row: str) {
+    if item.kind != "subagent" { return }
+    let .Some(id) = item.said("childSessionId") else { return }
+    let is_finished = item.is_finished_agent()
+    let at = state.child_at(id, !is_finished)
+    state.children[at].parent = row.clone()
+    if state.children[at].is_settled == is_finished { return }
+    state.children[at].is_settled = is_finished
+    if is_finished { return state.read_soon(id) }
+    if !state.followed.contains(id) { state.followed.push(id) }
+    let _ = state.errands.send(.Follow)
+}
+
+pub fn State.finish_after_children(mut state: State, outcome: Outcome) needs { server.harness.EmitHost } {
+    if state.followed.len() == 0 { return state.end_turn(outcome) }
+    for id in state.followed.clone() { state.read_soon(id) }
+    let _ = state.errands.send(.Finish { turn: state.turn_id() ?? "", outcome: outcome.clone() })
+}
+
+pub fn State.forget_children(mut state: State) {
+    state.followed.clear()
+    state.children.clear()
+    state.errands.close()
+}
+
+priv fn State.read_soon(mut state: State, id: str) {
+    if state.to_read.contains(id) { return }
+    state.to_read.push(id.clone())
+    let _ = state.errands.send(.Read { child: id.clone() })
+}
+
+priv fn State.child_at(mut state: State, id: str, is_settled: bool) -> u64 {
+    if state.children.find_index({ child => child.id == id }) is .Some(at) { return at }
+    state.children.push(Child { id: id.clone(), parent: "", mapper: Mapper.new(id), cursor: .None, is_settled })
+    state.children.len() - 1
+}
+
+priv fn Reader.run(reader: Reader) needs { server.harness.EmitHost } {
+    let next_look: u64 = 0
+    loop {
+        let is_following = reader.session.change { mut state => state.followed.len() > 0 }
+        if !is_following { next_look = 0 }
+        if is_following && next_look == 0 { next_look = std.sys.Clock.now() + LOOK_EVERY_NS }
+        let patience = if is_following { next_look.saturating_sub(std.sys.Clock.now()) } else { FOREVER_NS }
+        match reader.errands.recv_timeout(patience) {
+            .Ok(errand) => reader.session.run_errand(errand),
+            .Err(.Timeout) => {
+                next_look = std.sys.Clock.now() + LOOK_EVERY_NS
+                let followed = reader.session.change { mut state => state.followed.clone() }
+                for id in followed { reader.session.read_child(id) }
+            },
+            .Err(.Closed) => return,
+        }
+    }
+}
+
+priv fn Session.run_errand(session: Session, errand: Errand) needs { server.harness.EmitHost } {
+    match errand {
+        .Follow => {},
+        .Read { child } => session.read_child(child),
+        .Finish { turn, outcome } => session.change { mut state => if state.turn_id() == .Some(turn.clone()) { state.end_turn(outcome) } },
+    }
+}
+
+priv fn Session.read_child(session: Session, id: str) needs { server.harness.EmitHost } {
+    session.change { mut state => state.to_read.retain({ waiting => waiting != id }) }
+    while session.read_page(id) {}
+    session.change { mut state =>
+        let is_settled = state.children.any({ child => child.id == id && !child.is_settled }) == false
+        if is_settled { state.followed.retain({ followed => followed != id }) }
+    }
+}
+
+priv fn Session.read_page(session: Session, id: str) -> bool needs { server.harness.EmitHost } {
+    let known: Option<server.values.Value> = session.change { mut state => state.page_request(id) }
+    let .Some(request) = known else { return false }
+    let .Ok(page) = try session.client.request("view/page", request) else {
+        session.change { mut state => if state.children.find_index({ child => child.id == id }) is .Some(at) { state.children[at].is_settled = true } }
+        return false
+    }
+    let events = page.items_of("events")
+    for event in events { session.change { mut state => state.take_child_event(id, event) } }
+    events.len > 0 && page.filled("nextCursor") is .Some(_)
+}
+
+priv fn State.page_request(state: State, id: str) -> Option<server.values.Value> {
+    let at = state.children.find_index({ child => child.id == id })?
+    .Some(server.values.object().with_some_text("cursor", state.children[at].cursor).with_number("limit", PAGE_SIZE).with_text("sessionId", id))
+}
+
+priv fn State.take_child_event(mut state: State, id: str, event: server.values.Value) needs { server.harness.EmitHost } {
+    let .Some(at) = state.children.find_index({ child => child.id == id }) else { return }
+    let method = event.owned("method") ?? ""
+    let params = event.record("params")
+    if edge_of(method) is .Some(edge) {
+        let .Some(item) = item_from(params.record("item")) else { return state.note_cursor(at, params) }
+        state.show_from_child(at, state.children[at].mapper.item(item, edge))
+        state.observe(item, state.children[at].mapper.row_of(item.id))
+    } else if method == "item/delta" && params.owned("itemId") is .Some(item) {
+        state.show_from_child(at, state.children[at].mapper.part(item, params.filled("field") ?? "text", params.owned("delta") ?? ""))
+    }
+    state.note_cursor(at, params)
+}
+
+priv fn State.note_cursor(mut state: State, at: u64, params: server.values.Value) { if params.filled("viewCursor") is .Some(cursor) { state.children[at].cursor = .Some(cursor) } }
+
+priv fn State.show_from_child(state: State, at: u64, updates: Vec<server.values.Value>) needs { server.harness.EmitHost } {
+    for update in updates {
+        if !server.harness.is_one_of(update.owned("sessionUpdate") ?? "", THREAD_UPDATES) { continue }
+        state.emitter.output(update.clone().with_text("parentToolCallId", state.children[at].parent))
+    }
+}
+
+priv fn Reader.release(move reader: Reader) needs { server.harness.Leaving } {
+    let Reader { session, errands } = move reader
+    Session.release(move session)
+    std.sync.Channel.release(move errands)
+}

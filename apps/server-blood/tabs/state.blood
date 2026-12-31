@@ -1,0 +1,137 @@
+namespace server.tabs
+
+pub linear struct State {
+    sessions: Links,
+    stale: Links,
+    parents: Links,
+    attaching: Vec<str>,
+    snapshots: Vec<KeptSnapshot>,
+    seen: Vec<Seen>,
+    sequence: u64,
+    logs: Vec<Logged>,
+    dialogs: std.Map<str, server.values.Value>,
+    choosers: Vec<Chooser>,
+    downloads: Vec<Download>,
+    order: Vec<str>,
+    loads: Vec<Load>,
+    access: Vec<Access>,
+    sharing: Vec<Sharing>,
+    popups: Links,
+    after_dialog: Vec<Awaited>,
+    ears: Vec<Ear>,
+    hello: Option<Hello>,
+    host: Option<Host>,
+}
+
+pub struct Seen { pub method: str, pub params: server.values.Value, pub sequence: u64, pub session: Option<str> }
+
+@derive(Eq, Show) pub struct Host { pub id: str, pub name: str, pub is_showing: bool }
+
+@derive(Eq, Show) pub struct Hello { pub protocol: f64, pub build: Option<str> }
+
+pub struct Snapshot { pub id: str, pub nodes: std.Map<str, u64>, pub frames: std.Map<str, str>, pub lines: Vec<str>, pub is_clipped: bool }
+
+struct KeptSnapshot { key: str, snapshot: Snapshot }
+
+struct Command { method: str, params: server.values.Value, session: Option<str> }
+
+struct Awaited { tab: str, command: Command }
+
+linear struct Ear { id: str, sink: std.sync.Sink<Seen> }
+
+fn State.new(host: Option<Host>) -> State {
+    State {
+        sessions: Links.new(),
+        stale: Links.new(),
+        parents: Links.new(),
+        attaching: [],
+        snapshots: [],
+        seen: [],
+        sequence: 0,
+        logs: [],
+        dialogs: std.Map.new<str, server.values.Value>(),
+        choosers: [],
+        downloads: [],
+        order: [],
+        loads: [],
+        access: [],
+        sharing: [],
+        popups: Links.new(),
+        after_dialog: [],
+        ears: Vec.new_linear<Ear>(),
+        hello: .None,
+        host: host.clone(),
+    }
+}
+
+fn State.release(move state: State) {
+    let State { ears, .. } = move state
+    std.Vec.drain_with(move ears, { move ear => Ear.release(move ear) })
+}
+
+fn State.keep_snapshot(mut state: State, key: str, move snapshot: Snapshot) {
+    state.snapshots.retain({ kept => kept.key != key })
+    state.snapshots.push(KeptSnapshot { key: key.clone(), snapshot })
+}
+
+fn State.drop_snapshots(mut state: State, target: str) { state.snapshots.retain({ kept => kept.key != target && !kept.key.ends_with(":$target") }) }
+
+fn State.tab_of(state: State, session: str) -> str {
+    let place = session.clone()
+    while state.parents.of(place) is .Some(parent) { place = parent }
+    place
+}
+
+fn State.sessions_under(state: State, session: str) -> Vec<str> {
+    let all: Vec<str> = [session.clone()]
+    for frame in state.parents.sources_of(session) { all.append_cloned(state.sessions_under(frame)) }
+    all
+}
+
+fn State.targets_under(state: State, page: Page) -> Vec<str> {
+    let targets: Vec<str> = [page.target.id.clone()]
+    for session in state.sessions_under(page.session) { if state.sessions.source_of(session) is .Some(target) { if target != page.target.id { targets.push(target) } } }
+    targets
+}
+
+fn State.forget_frames(mut state: State, session: str) {
+    for frame in state.parents.sources_of(session) {
+        state.parents.drop(frame)
+        state.sessions.drop_to(frame)
+        state.forget_frames(frame)
+    }
+}
+
+fn State.discard_session(mut state: State, session: str) {
+    for under in state.sessions_under(session) { state.logs.retain({ logged => logged.session != under }) }
+    state.forget_frames(session)
+    let _ = state.dialogs.remove(session)
+    state.choosers.retain({ chooser => chooser.session != session })
+}
+
+fn State.invalidate(mut state: State, session: str) -> Option<str> {
+    let target = server.text.either(state.sessions.source_of(session), state.stale.of(session))?
+    if state.sessions.of(target) == .Some(session.clone()) { state.sessions.drop(target) }
+    state.stale.drop_to(target)
+    state.stale.set(session, target)
+    state.drop_snapshots(target)
+    state.discard_session(session)
+    .Some(target)
+}
+
+fn State.discard_target(mut state: State, target: str) {
+    let session = state.sessions.of(target)
+    state.sessions.drop(target)
+    state.drop_snapshots(target)
+    if session is .Some(known) { state.discard_session(known) }
+    for stale in state.stale.sources_of(target) {
+        state.stale.drop(stale)
+        state.discard_session(stale)
+    }
+    state.order.retain({ id => id != target })
+}
+
+fn Ear.release(move ear: Ear) {
+    let Ear { id, sink } = move ear
+    std.sync.Sink.release(move sink)
+}

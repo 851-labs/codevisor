@@ -1,0 +1,111 @@
+namespace server.syncing
+
+priv struct Profiles { known: Vec<server.values.Value>, active: str }
+
+priv const DEFAULT_PROFILE: str = "default"
+priv const SHARED_ID: str = "^shared-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+priv const BAD_PROFILES: str = "Invalid shared OpenCode profiles"
+priv const BAD_PROFILE: str = "Invalid shared OpenCode profile"
+priv const BAD_CHOICE: str = "Invalid shared OpenCode selection"
+priv const CONFLICT: str = "Shared profile conflicts with an existing account"
+
+pub fn share_opencode_profiles(app: server.app.App, content: Option<str>) -> Vec<CredentialFile> needs { server.app.AppHost } fails { server.thrown.Thrown, server.http.Refused, server.db.Failure } {
+    let folder = server.files.join(app.settings.data, "harness-profiles")
+    let marker = "$folder/.shared-opencode.json"
+    let desired = profiles_in(content)?
+    let previous = remembered_profiles(marker)?
+    let accounts = app.with_store({ mut store => server.accounts.accounts(mut store.db, server.signins.OPENCODE)? })?
+    let own = own_account(app, accounts)?
+
+    let files: Vec<CredentialFile> = []
+    let present: Vec<str> = [DEFAULT_PROFILE.clone()]
+    for profile in desired.known {
+        if !keep_profile(app, profile, prior_profile(previous, profile.said("id")))? { continue }
+        let id = profile.said("id")
+        files.push(CredentialFile { id: "opencode-profile:$id", kind: .Profile, path: "$folder/opencode/$id/data/opencode/auth.json" })
+        present.push(id)
+    }
+    for profile in previous.known {
+        let id = profile.said("id")
+        if !has_profile(desired, id) && accounts.any({ account => account.said("id") == id }) { server.signins.drop_account(app, id)? }
+    }
+    if present.contains(desired.active) && follows_shared(chosen_profile(accounts), previous, desired) {
+        let chosen = if desired.active == DEFAULT_PROFILE { own.said("id") } else { desired.active.clone() }
+        app.with_store({ mut store => server.accounts.select_account(mut store.db, server.signins.OPENCODE, chosen)? })?
+    }
+    write_credentials(marker, shown_profiles(desired).to_pretty_json())?
+    files
+}
+
+priv fn profiles_in(content: Option<str>) -> Profiles fails { server.thrown.Thrown } {
+    let .Some(text) = content else { return Profiles { known: [], active: DEFAULT_PROFILE.clone() } }
+    read_profiles(server.values.parse_json_text(text) ?? server.values.null())?
+}
+
+priv fn remembered_profiles(marker: str) -> Profiles needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let .Some(saved) = known_credentials(marker)? else { return Profiles { known: [], active: DEFAULT_PROFILE.clone() } }
+    read_profiles(saved)?
+}
+
+priv fn read_profiles(saved: server.values.Value) -> Profiles fails { server.thrown.Thrown } {
+    let listed = saved.part("profiles") ?? server.values.null()
+    if !listed.is_list() || !saved.has("activeProfileId") { fail server.thrown.Thrown.plain(BAD_PROFILES.clone()) }
+    let known: Vec<server.values.Value> = []
+    for profile in listed.items() {
+        let id = profile.said("id")
+        let label = profile.said("label")
+        let is_repeated = known.any({ other => other.said("id") == id })
+        if !server.text.matches(id, SHARED_ID) || std.text.trim(label) == "" || is_repeated { fail server.thrown.Thrown.plain(BAD_PROFILE.clone()) }
+        known.push(server.values.object().with_text("id", id).with_text("label", label))
+    }
+    let profiles = Profiles { known, active: saved.said("activeProfileId") }
+    if profiles.active != DEFAULT_PROFILE && !has_profile(profiles, profiles.active) { fail server.thrown.Thrown.plain(BAD_CHOICE.clone()) }
+    profiles
+}
+
+priv fn own_account(app: server.app.App, accounts: Vec<server.values.Value>) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    for account in accounts { if account.is_text("profileKind", DEFAULT_PROFILE) { return account.clone() } }
+    let request = account_request().with_text("profileKind", DEFAULT_PROFILE).with_text("label", "Default Profile")
+    app.with_store({ mut store => server.accounts.save_account(mut store.db, request)? })?
+}
+
+priv fn keep_profile(app: server.app.App, profile: server.values.Value, prior: Option<server.values.Value>) -> bool needs { server.app.AppHost } fails { server.thrown.Thrown, server.db.Failure } {
+    let id = profile.said("id")
+    let label = profile.said("label")
+    let .Some(account) = app.with_store({ mut store => server.accounts.account(mut store.db, id)? })? else {
+        if prior is .Some(_) { return false }
+        let request = account_request().with_text("id", id).with_text("profileKind", "managed").with_text("profileKey", id).with_text("label", label)
+        let _ = app.with_store({ mut store => server.accounts.save_account(mut store.db, request)? })?
+        return true
+    }
+    if !account.is_text("harnessId", server.signins.OPENCODE) || !account.is_text("profileKind", "managed") || !account.is_text("profileKey", id) { fail server.thrown.Thrown.plain(CONFLICT.clone()) }
+    let is_own_label = if prior is .Some(known) { !account.is_text("label", known.said("label")) } else { false }
+    if account.is_text("label", label) || is_own_label { return true }
+    let change = server.values.object().with_text("label", label).with_text("authState", account.said("authState"))
+    let _ = app.with_store({ mut store => server.accounts.update_sign_in(mut store.db, id, change)? })?
+    true
+}
+
+priv fn account_request() -> server.values.Value {
+    server.values.object()
+        .with_text("harnessId", server.signins.OPENCODE)
+        .with_text("authState", "unauthenticated")
+        .with_flag("canLogin", true)
+        .with_flag("canLogout", false)
+}
+
+priv fn prior_profile(previous: Profiles, id: str) -> Option<server.values.Value> {
+    for profile in previous.known { if profile.said("id") == id { return .Some(profile.clone()) } }
+    .None
+}
+
+priv fn has_profile(profiles: Profiles, id: str) -> bool { profiles.known.any({ profile => profile.said("id") == id }) }
+
+priv fn chosen_profile(accounts: Vec<server.values.Value>) -> str {
+    for account in accounts { if account.is_on("isActive") { return if account.is_text("profileKind", DEFAULT_PROFILE) { DEFAULT_PROFILE.clone() } else { account.said("id") } } }
+    DEFAULT_PROFILE.clone()
+}
+
+priv fn follows_shared(chosen: str, previous: Profiles, desired: Profiles) -> bool { chosen == previous.active || (has_profile(previous, chosen) && !has_profile(desired, chosen)) }
+
+priv fn shown_profiles(profiles: Profiles) -> server.values.Value { server.values.object().with("profiles", server.values.list(profiles.known.clone())).with_text("activeProfileId", profiles.active) }

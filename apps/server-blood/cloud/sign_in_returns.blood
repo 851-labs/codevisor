@@ -1,0 +1,57 @@
+namespace server.cloud
+
+pub struct ManagedClient { pub id: str, pub has_cloud_return: bool }
+
+pub struct ReturnRequest { pub state: str, pub app: Option<str> = .None, pub accepted: Option<Vec<str>> = .None }
+
+priv const RETURN_PATHS: [str; 2] = ["/oauth/callback", "/oauth/plugins/callback"]
+priv const SIGNED_IN_PATH: str = "/oauth/signed-in"
+priv const RELEASE_APP: str = "codevisor"
+
+pub fn sign_in_return(app: server.app.App, request: ReturnRequest) -> Option<str> needs { server.app.AppHost } {
+    if app.cloud.device() is .None || !request.may_reach_cloud() { return .None }
+    match try server.cloud.request(app.settings.data, Call { method: "POST", path: "/api/machine/oauth-flows", body: .Some(request.registration()) }) {
+        .Ok(answer) => (answer ?? server.values.missing()).owned("redirectUri"),
+        .Err(failure) => {
+            std.sys.Stdio.eprintln("Codevisor Cloud couldn't take this sign-in, so it stays local: ${failure.message}")
+            .None
+        },
+    }
+}
+
+pub fn signed_in_page(app: server.app.App, return_app: Option<str>) -> Option<str> {
+    let .Some(member) = app.cloud.member() else { return .None }
+    let page = "${without_slashes(member.address)}$SIGNED_IN_PATH"
+    let .Some(scheme) = return_app else { return .Some(page) }
+    .Some("$page?app=${server.text.form_component(scheme)}")
+}
+
+pub fn managed_client(app: server.app.App, name: str) -> ManagedClient needs { server.app.AppHost } fails { ApiFailure } {
+    let answer = server.cloud.request(app.settings.data, Call { method: "GET", path: "/api/machine/oauth-clients/$name" })? ?? server.values.missing()
+    let id = answer.owned("clientId") ?? fail ApiFailure { message: "The cloud didn't return an OAuth client", status: 0 }
+    ManagedClient { id, has_cloud_return: answer.is_on("cloudCallback") }
+}
+
+priv fn ReturnRequest.may_reach_cloud(request: ReturnRequest) -> bool {
+    let .Some(accepted) = request.accepted else { return true }
+    accepted.any({ address => has_return_path(address) })
+}
+
+priv fn has_return_path(address: str) -> bool {
+    let parsed: Option<std.url.Url> = try std.url.parse(address)
+    let .Some(url) = parsed else { return false }
+    RETURN_PATHS.to_vec().contains(url.path)
+}
+
+priv fn ReturnRequest.registration(request: ReturnRequest) -> server.values.Value needs { std.sys.ProcSys } {
+    let registration = server.values.object()
+        .with_text("flowId", flow_id(request.state))
+        .with_text("app", request.app ?? own_scheme())
+        .with_flag("opensApp", request.app is .Some(_))
+    let .Some(accepted) = request.accepted else { return registration }
+    registration.with("redirectUris", server.values.texts(accepted))
+}
+
+priv fn flow_id(state: str) -> str { std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(state).view_of()).to_vec(), .UrlNoPad) }
+
+priv fn own_scheme() -> str needs { std.sys.ProcSys } { server.environment.Environment.inherited().get("CODEVISOR_DEV_URL_SCHEME") ?? RELEASE_APP }

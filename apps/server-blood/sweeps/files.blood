@@ -1,0 +1,29 @@
+namespace server.sweeps
+
+priv const LONGEST_TEMP_MS: f64 = 604800000.0
+priv const SETTLING_MS: f64 = 3600000.0
+
+pub fn remove_unreferenced_files(app: server.app.App) needs { server.app.AppHost } fails { server.db.Failure } {
+    let stored = app.with_store({ mut store => server.chats.stored_files(mut store.db)? })?
+    let objects = app.cabinet.objects()
+    for prefix in names_in(objects) {
+        for name in names_in("$objects/$prefix") {
+            let path = "$objects/$prefix/$name"
+            if server.attachments.is_digest(name) && !stored.digests.contains(name) && is_older(path, SETTLING_MS) { server.files.remove_quietly(path) }
+        }
+    }
+    let kept = [server.attachments.safe_segment(id) for id in stored.ids.items()]
+    for name in names_in(app.cabinet.copies()) { if !kept.contains(name) { server.files.remove_tree_quietly("${app.cabinet.copies()}/$name") } }
+}
+
+pub fn remove_old_temporary_files() needs { std.sys.Fs, std.sys.ProcSys, std.sys.Clock } {
+    let root = "${server.files.temporary_folder()}/codevisor-attachments"
+    for name in names_in(root) { if is_older("$root/$name", LONGEST_TEMP_MS) { server.files.remove_tree_quietly("$root/$name") } }
+}
+
+priv fn is_older(path: str, age_ms: f64) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let .Ok(entry) = try std.sys.Fs.stat(path) else { return false }
+    server.text.now_ms() - entry.modified.ns.to_f64() / NS_PER_MS > age_ms
+}
+
+priv fn names_in(folder: str) -> Vec<str> needs { std.sys.Fs } { if (try std.sys.Fs.list(folder)) is .Ok(names) { [entry.name.clone() for entry in names] } else { [] } }

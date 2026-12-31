@@ -1,0 +1,12 @@
+namespace server.storage
+
+pub fn storage_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    if request.is("PUT", "/v1/storage") {
+        start_move(app, connection.shaped("MoveStorageRequest")?.said("diskId"))?
+    } else if request.is("DELETE", "/v1/storage/move") {
+        cancel_move(app)?
+    } else if !request.is("GET", "/v1/storage") {
+        return .None
+    }
+    .Some(server.http.ok(storage_state(app)))
+}

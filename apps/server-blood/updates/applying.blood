@@ -1,0 +1,69 @@
+namespace server.updates
+
+priv const APP_ANSWERS_MS: f64 = 30000.0
+priv const LOOK_MS: i64 = 500
+priv const APP_REFUSED: str = "Codevisor couldn't install the update."
+priv const APP_SILENT: str = "Codevisor isn't open on this Mac, so it couldn't install the update. Open Codevisor on this Mac, then try again."
+
+pub fn apply(app: server.app.App, wanted: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if !app.updates.start_applying() { return }
+    app.updates.fail(.None)
+    match try apply_release(app, wanted) {
+        .Ok(is_restarting) => if !is_restarting { app.updates.end_applying() },
+        .Err(thrown) => {
+            app.updates.end_applying()
+            app.updates.fail(.Some(server.values.object().with_text("state", "failed").with_text("message", thrown.message).with_text("at", server.db.now())))
+            fail thrown.clone()
+        },
+    }
+}
+
+priv fn apply_release(app: server.app.App, wanted: str) -> bool needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let known = checked(app, wanted, false)
+    if !known.info.is_on("updateAvailable") { return false }
+    if is_app_hosted(app) {
+        hand_to_app(app, known.info.said("latestVersion"))?
+        return false
+    }
+    let release = release_for(app, known)?
+    let runtime = staged(app, release)?
+    restart_into(app, release.version, runtime)?
+    true
+}
+
+priv fn release_for(app: server.app.App, known: Known) -> Release needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let version = known.info.said("latestVersion")
+    if known.release is .Some(release) && release.version == version && release.archive.ends_with(".tar.gz") { return release.clone() }
+    let sources = server_sources(app)
+    if sources is .None { fail server.thrown.Thrown.plain("Self-update is not supported on this platform") }
+    let latest: Option<Release> = if sources is .Some(places) { latest_server_release(known.info.said("channel"), places) } else { .None }
+    if latest is .Some(release) && release.version == version { return release.clone() }
+    fail server.thrown.Thrown.plain("Release assets for Codevisor server $version are unavailable")
+}
+
+priv fn hand_to_app(app: server.app.App, version: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    std.sys.Stdio.eprintln("Handing update off to the host macOS app")
+    let path = options(app).said("requestPath")
+    if path == "" { fail server.thrown.Thrown.plain(APP_SILENT.clone()) }
+    let asked_at = server.text.now_ms()
+    let request = server.values.object().with_text("version", version).with_text("requestedAt", server.db.now()).with_number("pid", std.sys.Process.pid().to_u64())
+    server.files.create_folders(server.files.folder_of(path))?
+    server.files.write_privately(path, "${request.to_json()}\n")?
+    loop {
+        if report_since(app.settings.data, asked_at) is .Some(report) {
+            if report.is_text("state", "failed") { fail server.thrown.Thrown.plain(report.owned("message") ?? APP_REFUSED.clone()) }
+            return
+        }
+        if server.text.now_ms() - asked_at >= APP_ANSWERS_MS || app.is_closing() {
+            server.files.remove_quietly(path)
+            fail server.thrown.Thrown.plain(APP_SILENT.clone())
+        }
+        std.sys.Clock.sleep(std.time.millis(LOOK_MS))
+    }
+}
+
+priv fn report_since(data: str, asked_at: f64) -> Option<server.values.Value> needs { std.sys.Fs, std.sys.Clock } {
+    let report = reported_apply(data)?
+    if (server.text.moment_of(report.said("at")) ?? 0).to_f64() < asked_at.floor() { return .None }
+    .Some(report)
+}

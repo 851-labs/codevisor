@@ -1,0 +1,16 @@
+namespace server.storage
+
+priv const HEADROOM: f64 = 1.05
+priv const TENTH_OF_GIGABYTE: f64 = 100000000.0
+
+fn space_refusal(disk: Disk, total: u64) -> Option<str> {
+    let free = disk.free_bytes ?? return .None
+    let needed = total.to_f64() * HEADROOM
+    if free.to_f64() >= needed { return .None }
+    .Some("“${disk.name}” doesn’t have enough space. Your files need ${gigabytes(needed)}, and ${gigabytes(free.to_f64())} is free.")
+}
+
+priv fn gigabytes(bytes: f64) -> str {
+    let tenths = (bytes / TENTH_OF_GIGABYTE + 0.5).to_u64()
+    "${tenths / 10}.${tenths % 10} GB"
+}

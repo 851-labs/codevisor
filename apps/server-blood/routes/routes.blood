@@ -1,0 +1,70 @@
+namespace server.routes
+
+pub fn answer(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.wants("websocket") { return answer_socket(app, request, mut connection)? }
+    if app.settings.has_tools { if server.gateway.gateway_reply(app, request, mut connection)? is .Some(reply) { return reply } }
+    if server.shared.account_reply(app, request, mut connection)? is .Some(reply) { return reply }
+    if server.pages.page_reply(app, request)? is .Some(reply) { return reply }
+    if server.plugins.routes.app_reply(app, request, mut connection)? is .Some(reply) { return reply }
+    if public_reply(app, request)? is .Some(reply) { return reply }
+    app.authorize(request)?
+    if server.managed.is_managed(app) { if server.managed.managed_reply(app, request, mut connection)? is .Some(reply) { return reply } }
+    server.bots.refuse_verb_on_bot(app, request)?
+    if first_reply(app, request, mut connection)? is .Some(reply) { return reply }
+    if server.cloud.cloud_reply(app, request, mut connection)? is .Some(reply) { return reply }
+    if endpoint_reply(app, request)? is .Some(reply) { return reply }
+    if server.proxy.proxy_reply(app, request)? is .Some(reply) { return reply }
+    if browser_state_reply(app, request, mut connection)? is .Some(reply) { return reply }
+    if server.stress.stress_reply(app, request, mut connection)? is .Some(reply) { return reply }
+    if server.restarts.restart_reply(app, request, mut connection)? is .Some(reply) { return reply }
+    if resource_reply(app, request, mut connection)? is .Some(reply) { return reply }
+    fail server.http.not_found("Route not found")
+}
+
+priv fn is_about_bots(path: str) -> bool {
+    path.starts_with("/v1/bot") || path.starts_with("/v1/threads/") || (path.starts_with("/v1/sessions/") && (path.contains("/bot/") || path.ends_with("/threads")))
+}
+
+priv fn resource_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if server.mcp.scope_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if server.tasks.task_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if server.copies.copy_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if request.path.starts_with("/v1/projects") { return server.projects.project_reply(app, request, mut connection)? }
+    if request.path.starts_with("/v1/workspace") { if server.spaces.space_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) } }
+    if is_about_bots(request.path) { if server.botdesk.bot_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) } }
+    if request.path.starts_with("/v1/clients") { return server.clients.client_reply(app, request, mut connection)? }
+    if request.path.starts_with("/v1/feed") { return server.feeddesk.feed_reply(app, request, mut connection)? }
+    if request.path.starts_with("/v1/storage") { return server.storage.storage_reply(app, request, mut connection)? }
+    if server.webpages.link_reply(app, request)? is .Some(reply) { return .Some(reply) }
+    if server.webpages.icon_reply(app, request)? is .Some(reply) { return .Some(reply) }
+    if server.fleet.machine_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if server.githosts.git_auth_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if server.voice.voice_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if server.companion.screen_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if server.desktops.desktop_reply(app, request)? is .Some(reply) { return .Some(reply) }
+    if server.simulators.simulator_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if server.iphone.build_reply(app, request)? is .Some(reply) { return .Some(reply) }
+    if server.browser.browser_reply(app, request)? is .Some(reply) { return .Some(reply) }
+    if server.sandboxes.sandbox_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if server.gauges.gauge_reply(app, request)? is .Some(reply) { return .Some(reply) }
+    if request.path.starts_with("/v1/feature-flags") { return flag_reply(app, request, mut connection)? }
+    if request.path.starts_with("/v1/first-run") { return server.welcome.welcome_reply(app, request, mut connection)? }
+    if server.foreign.foreign_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if server.mcp.mcp_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if server.plugins.routes.plugin_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if app.settings.has_tools { if server.gateway.tool_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) } }
+    if server.skills.skill_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if server.syncing.sync_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if server.resumes.resume_reply(app, request)? is .Some(reply) { return .Some(reply) }
+    if request.path.starts_with("/v1/agents") { return server.delegates.delegate_reply(app, request, mut connection)? }
+    if request.path.starts_with("/v1/sessions") || request.path.starts_with("/v1/jobs") { return server.sessions.session_reply(app, request, mut connection)? }
+    if request.path.starts_with("/v1/harnesses") {
+        if server.shared.shared_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+        if server.providers.provider_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+        if server.signins.sign_in_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+        return server.harnesses.harness_reply(app, request, mut connection)?
+    }
+    if request.path.starts_with("/v1/terminals") { return server.consoles.console_reply(app, request, mut connection)? }
+    if request.path.starts_with("/v1/files") || request.path.starts_with("/v1/fs/") { return server.browsing.browsing_reply(app, request, mut connection)? }
+    .None
+}

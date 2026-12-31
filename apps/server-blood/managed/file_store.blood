@@ -1,0 +1,82 @@
+namespace server.managed
+
+pub struct StoredFile { pub file: server.values.Value, pub preview: u64 }
+
+pub const PART_BYTES: u64 = 1048576
+priv const FILE_KEYS: str = "codevisor-runner-files-v1/"
+priv const FILE_KEY_BYTES: u64 = 32
+priv const FILE_ID: str = "(?i)^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$$"
+priv const STORAGE_MS: u64 = 30000
+priv const NOT_FOUND: u16 = 404
+priv const BAD_ANSWER: u16 = 502
+
+pub fn load_file(app: server.app.App, id: str) -> StoredFile needs { server.app.AppHost } fails { Trouble } {
+    let answer = store_request(app, id, "", "GET", .None)?
+    let manifest = server.values.parse_json(answer) ?? server.values.object()
+    let sealed = manifest.owned("sealed") ?? fail trouble(BAD_ANSWER, "Invalid attachment")
+    let known = open(server.crypto.encoded(file_key(app, "metadata")?), "$id/attachment", sealed)?
+    let file = known.record("file")
+    if !server.shapes.matches("FileMetadata", file) || !file.is_text("id", id) { fail trouble(BAD_ANSWER, "Invalid attachment") }
+    StoredFile { file, preview: (known.number_of("preview") ?? 0.0).to_u64() }
+}
+
+pub fn store_file(app: server.app.App, file: server.values.Value, path: str, preview: Vec<u8>) needs { server.app.AppHost } fails { Trouble } {
+    let id = file.said("id")
+    let size = size_of(file)
+    let about = server.values.object().with("file", file.clone()).with_number("preview", preview.len())
+    let sealed = seal(server.crypto.encoded(file_key(app, "metadata")?), "$id/attachment", about.to_json())?
+    let expected = whole_parts(size) + if preview.is_empty() { 0 } else { 1 }
+    let _ = store_request(app, id, "", "POST", .Some(std.bytes.of_str(server.values.object().with_text("sealed", sealed).with_number("expected", expected).to_json())))?
+
+    let key = file_key(app, "parts")?
+    for index in 0..whole_parts(size) {
+        let bytes = server.files.bytes_at(path, index * PART_BYTES, PART_BYTES) catch { thrown => fail machine_trouble(thrown) }
+        store_part(app, key, id, index, bytes)?
+    }
+    if !preview.is_empty() { store_part(app, key, id, whole_parts(size), preview)? }
+}
+
+pub fn parts_between(stored: StoredFile, is_preview: bool, start: u64, end: u64) -> Vec<u64> {
+    if is_preview { return [whole_parts(size_of(stored.file))] }
+    [index for index in start / PART_BYTES..end / PART_BYTES + 1]
+}
+
+pub fn part_between(app: server.app.App, stored: StoredFile, is_preview: bool, index: u64, start: u64, end: u64) -> Vec<u8> needs { server.app.AppHost } fails { Trouble } {
+    let id = stored.file.said("id")
+    let whole = store_request(app, id, "/$index", "GET", .None)?
+    let bytes = opened_with(file_key(app, "parts")?, part_address(id, index), whole) ?? fail trouble(BAD_ANSWER, "Damaged attachment")
+    let offset = if is_preview { 0 } else { index * PART_BYTES }
+    let expected = if is_preview { stored.preview } else { std.num.min(PART_BYTES, size_of(stored.file).saturating_sub(offset)) }
+    if bytes.len() != expected { fail trouble(BAD_ANSWER, "Invalid attachment length") }
+    if expected == 0 { return bytes }
+    let last = std.num.min(end - offset + 1, bytes.len())
+    bytes[std.num.min(start.saturating_sub(offset), last)..last].to_vec()
+}
+
+pub fn size_of(file: server.values.Value) -> u64 { (file.number_of("sizeBytes") ?? 0.0).to_u64() }
+
+priv fn whole_parts(size: u64) -> u64 { std.num.max(1, (size + PART_BYTES - 1) / PART_BYTES) }
+
+priv fn part_address(id: str, index: u64) -> str { server.values.list([server.values.text(id), server.values.number(index)]).to_json() }
+
+priv fn store_part(app: server.app.App, key: Vec<u8>, id: str, index: u64, bytes: Vec<u8>) needs { server.app.AppHost } fails { Trouble } {
+    let _ = store_request(app, id, "/$index", "PUT", .Some(sealed_with(key, part_address(id, index), bytes)?))?
+}
+
+priv fn file_key(app: server.app.App, purpose: str) -> Vec<u8> needs { server.crypto.Locks } fails { Trouble } {
+    let key: Vec<u8> = Vec.filled(FILE_KEY_BYTES, 0)
+    let nothing: Vec<u8> = []
+    if server.crypto.Locks.derive(key_bytes(assignment_of(app).chat_key)?, nothing, std.bytes.of_str("$FILE_KEYS$purpose"), mut key) != server.crypto.DONE { fail trouble(0, WRONG_KEY) }
+    key
+}
+
+priv fn store_request(app: server.app.App, id: str, part: str, method: str, body: Option<Vec<u8>>) -> Vec<u8> needs { server.app.AppHost } fails { Trouble } {
+    if !server.text.matches(id, FILE_ID) { fail trouble(NOT_FOUND, "Unknown attachment") }
+    let request = cloud_request(app, method, sandbox_path(app, "files/$id$part"), STORAGE_MS)
+    let mime = if method == "PUT" { "application/octet-stream" } else { "application/json" }
+    request.headers.push(server.https.Header { name: "content-type", value: mime.clone() })
+    if body is .Some(bytes) { request.raw_body = .Some(bytes.clone()) }
+    let answer = answer_unless(request, { => app.is_closing() })?
+    if !answer.is_ok() { fail trouble(answer.status.to_u16(), "Attachment storage request failed") }
+    answer.body
+}

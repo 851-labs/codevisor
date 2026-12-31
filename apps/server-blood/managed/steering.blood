@@ -1,0 +1,130 @@
+namespace server.managed
+
+pub struct LiveRequest { pub action: str, pub body: server.values.Value }
+
+priv struct RunningTurn { chat: str, id: str, agent: str, takes_steps: bool }
+
+priv const REACHED: str = "This message already reached the agent."
+priv const SETTLED: str = "steer_settled"
+priv const SETTLE_LOOK_MS: i64 = 5
+
+pub fn deliver_live(app: server.app.App, chat: str, request: LiveRequest) -> server.values.Value needs { server.app.AppHost } fails { Trouble } { app.in_lane(chat_lane(chat), { => deliver_in_turn(app, chat, request)? })? }
+
+priv fn deliver_in_turn(app: server.app.App, chat: str, request: LiveRequest) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    let .Some(turn) = running_turn(app, chat) else { return change_session(app, chat, request.action, request.body)? }
+    let answer = submit(app, turn, request, request.body)?
+    if answer.object_of("step") is .Some(_) { return take_step(app, turn, request, answer.record("step"))? }
+    if answer.object_of("steer") is .Some(_) { return steer_into(app, turn, answer.record("steer"))? }
+    answer
+}
+
+priv fn running_turn(app: server.app.App, chat: str) -> Option<RunningTurn> {
+    let binding = app.managed.records.binding(chat)?
+    let id = binding.filled("promptId")?
+    let agent = binding.filled("agentSessionId")?
+    if is_paused(app, chat) || !server.sessions.is_loaded(app, .Some(agent.clone())) { return .None }
+    .Some(RunningTurn { chat: chat.clone(), id, agent, takes_steps: binding.is_text("harnessId", CLAUDE) })
+}
+
+priv fn submit(app: server.app.App, turn: RunningTurn, request: LiveRequest, body: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Trouble } { change_session(app, turn.chat, request.action, body, "?steerTurn=${server.text.uri_component(turn.id)}")? }
+
+priv fn RunningTurn.is_current(turn: RunningTurn, app: server.app.App) -> bool { is_running(app, turn.chat, turn.id) && !is_paused(app, turn.chat) }
+
+priv fn take_step(app: server.app.App, turn: RunningTurn, request: LiveRequest, step: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    if !turn.takes_steps || !turn.is_current(app) { fail trouble(409, REACHED) }
+    let steer = step.said("steerId")
+    if step.is_text("action", "delete") {
+        let is_withdrawn = ask_agent(app, "withdrawSteer", turn.agent, server.values.object().with_text("steerId", steer))?.as_flag() ?? false
+        if !is_withdrawn { fail trouble(409, REACHED) }
+        return submit(app, turn, request, server.values.object().with_text("action", "delete").with_copy("id", request.body).with_text("withdrawn", steer))?
+    }
+    let is_interrupted = ask_agent(app, "interruptStep", turn.agent, server.values.object())?.as_flag() ?? false
+    if !is_interrupted { fail trouble(409, REACHED) }
+    accepted(turn.chat, step.said("queueItemId"), true)
+}
+
+priv fn steer_into(app: server.app.App, turn: RunningTurn, offer: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    let item = offer.record("item")
+    let steer = offer.said("steerId")
+    let is_taken = match try steered(app, turn, item, steer) {
+        .Ok(taken) => taken,
+        .Err(problem) => {
+            log("Could not steer chat ${turn.chat}: ${problem.message}")
+            false
+        },
+    }
+    let settles_itself = turn.takes_steps && is_taken
+    if settles_itself { release_held(app, turn.chat) } else { settle_steer(app, turn, steer, is_taken)? }
+    wait_for_uploads(app)?
+    accepted(turn.chat, item.said("id"), is_taken)
+}
+
+priv fn steered(app: server.app.App, turn: RunningTurn, item: server.values.Value, steer: str) -> bool needs { server.app.AppHost } fails { Trouble } {
+    let files = prompt_files(app, item.items_of("attachments").to_vec())?
+    let text = item.said("text")
+    if server.prompts.is_compact(text) || !turn.is_current(app) { return false }
+    let input = server.values.object().with_text("text", text)
+    if files.len() > 0 { input.put("attachments", server.values.list(files)) }
+    let details = server.values.object().with("input", input)
+    if turn.takes_steps { details.put("steerId", server.values.text(steer)) }
+    app.managed.live.hold(turn.chat)
+    ask_agent(app, "steer", turn.agent, details)?.as_flag() ?? false
+}
+
+priv fn settle_steer(app: server.app.App, turn: RunningTurn, steer: str, is_taken: bool) needs { server.app.AppHost } fails { Trouble } {
+    let recorded = try record_event(app, turn.chat, "session.updated", turn.agent, settlement(steer, is_taken))
+    if recorded is .Ok(_) && app.managed.live.is_holding(turn.chat) { put_settlement_first(app, turn.chat, steer) }
+    release_held(app, turn.chat)
+    if recorded is .Err(problem) { fail problem }
+}
+
+priv fn put_settlement_first(app: server.app.App, chat: str, steer: str) needs { server.app.AppHost } {
+    while !app.is_closing() {
+        let held = app.managed.live.held_events(chat)
+        if held.any({ arrived => settles(arrived, steer) }) { return app.managed.live.replace_held(chat, settlement_first(held, steer)) }
+        std.sys.Clock.sleep(std.time.millis(SETTLE_LOOK_MS))
+    }
+}
+
+priv fn settles(arrived: server.link.Arrived, steer: str) -> bool {
+    let payload = arrived.event.record("payload")
+    payload.is_text("sessionUpdate", SETTLED) && payload.is_text("steerId", steer)
+}
+
+priv fn settlement(steer: str, is_taken: bool) -> server.values.Value {
+    server.values.object()
+        .with_text("sessionUpdate", SETTLED)
+        .with_text("steerId", steer)
+        .with_text("outcome", if is_taken { "absorbed" } else { "dropped" })
+        .with_flag("startsTurn", false)
+}
+
+priv fn accepted(chat: str, item: str, is_taken: bool) -> server.values.Value {
+    let answer = server.values.object()
+        .with_flag("accepted", true)
+        .with_text("sessionId", chat)
+        .with_text("queueItemId", item)
+        .with_text("delivered", if is_taken { "steered" } else { "queued" })
+    if is_taken { answer } else { answer.with_flag("steerDeclined", true) }
+}
+
+priv fn release_held(app: server.app.App, chat: str) needs { server.app.AppHost } {
+    while !app.managed.live.stop_holding(chat) {
+        let held = app.managed.live.held_events(chat)
+        for arrived in held { deliver(app, arrived) }
+        app.managed.live.drop_held(chat, held.len())
+    }
+}
+
+fn settlement_first(held: Vec<server.link.Arrived>, steer: str) -> Vec<server.link.Arrived> {
+    let .Some(at) = held.find_index({ arrived => settles(arrived, steer) }) else { return held.clone() }
+    let events: Vec<server.values.Value> = [held[at].event.clone()]
+    for index in 0..held.len() { if index != at { events.push(held[index].event.clone()) } }
+    let ordered: Vec<server.link.Arrived> = []
+    for index in 0..held.len() {
+        let arrived = held[index].clone()
+        arrived.event = events[index].clone()
+        ordered.push(arrived)
+    }
+    ordered
+}

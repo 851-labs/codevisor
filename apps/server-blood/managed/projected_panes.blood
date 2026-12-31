@@ -1,0 +1,58 @@
+namespace server.managed
+
+fn sync_panes(mut db: server.db.Database, workspace: server.values.Value, panes: Vec<server.values.Value>, chats: Vec<ProjectedChat>, local: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let ids = [std.text.lower(pane.said("id")) for pane in local.items_of("panes")]
+    let shown: Vec<str> = []
+    for pane in local.items_of("panes") {
+        let .Some(chat) = chat_shown(pane, chats) else { continue }
+        require_pane_owner(pane, workspace)?
+        shown.push(chat.id.clone())
+        refresh_pane(mut db, pane, chat)?
+    }
+    for pane in panes {
+        require_pane_owner(pane, workspace)?
+        let id = std.text.lower(pane.said("id"))
+        let chat = chat_shown(pane, chats) ?? fail server.db.failed_with("Missing managed chat for pane")
+        if chat.is_archived || chat.before is .Some(_) || shown.contains(chat.id) { continue }
+        if ids.contains(id) { fail server.db.failed_with("Managed chat pane ID is already in use") }
+        let _ = server.workspaces.upsert_pane(mut db, workspace.said("id"), chat_pane(id, chat.id, pane))?
+        ids.push(id)
+        shown.push(chat.id.clone())
+    }
+}
+
+fn chat_panes(sessions: Vec<server.values.Value>, workspace: str) -> Vec<server.values.Value> {
+    [chat_pane(session.said("id"), session.said("id"), session).with_text("workspaceId", workspace).with_number("revision", 1).with_copy("updatedAt", session) for session in sessions if !session.is_on("isArchived")]
+}
+
+priv fn chat_pane(id: str, chat: str, source: server.values.Value) -> server.values.Value {
+    server.values.object()
+        .with_text("id", id)
+        .with_text("providerId", "codevisor")
+        .with_text("paneType", "chat")
+        .with_copy("title", source)
+        .with_text("resourceKind", "session")
+        .with_text("resourceId", chat)
+        .with_copy("createdAt", source)
+}
+
+priv fn chat_shown(pane: server.values.Value, chats: Vec<ProjectedChat>) -> Option<ProjectedChat> {
+    if !pane.is_text("resourceKind", "session") { return .None }
+    let chat = std.text.lower(pane.said("resourceId"))
+    for known in chats { if known.id == chat { return .Some(known.clone()) } }
+    .None
+}
+
+priv fn require_pane_owner(pane: server.values.Value, workspace: server.values.Value) fails { server.db.Failure } {
+    let is_foreign = pane.owned("resourceServerId") is .Some(machine) && machine != workspace.said("serverId")
+    if is_foreign || !is_same(pane.said("workspaceId"), workspace.said("id")) { fail server.db.failed_with("Managed chat pane belongs to another workspace or server") }
+}
+
+priv fn refresh_pane(mut db: server.db.Database, pane: server.values.Value, chat: ProjectedChat) needs { server.db.Host } fails { server.db.Failure } {
+    if !pane.is_text("providerId", "codevisor") || !pane.is_text("paneType", "chat") { return }
+    let before = chat.before ?? server.values.object()
+    if before.is_on("isArchived") { return }
+    if chat.is_archived { return server.workspaces.delete_pane(mut db, pane.said("workspaceId"), pane.said("id"))? }
+    let follows_title = pane.owned("title") == before.owned("title") && pane.said("title") != chat.title
+    if follows_title { let _ = server.workspaces.update_pane(mut db, pane.said("workspaceId"), pane.said("id"), server.values.object().with_text("title", chat.title))? }
+}

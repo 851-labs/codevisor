@@ -1,0 +1,74 @@
+namespace server.tasks
+
+pub const OUTPUT_LIMIT: u64 = 30000
+
+priv const FOLDER: str = "exec-tasks"
+priv const TAIL_BYTES: u64 = 120000
+priv const LINES_BYTES: u64 = 1048576
+priv const CHUNK_BYTES: u64 = 262144
+priv const CONTINUATION_MASK: u8 = 192
+priv const CONTINUATION: u8 = 128
+priv const FOUR_BYTE_LEAD: u8 = 240
+
+fn output_path(data: str, id: str) -> str { server.files.join(server.files.join(data, FOLDER), "$id.log") }
+
+pub fn output_of(task: Task) -> str needs { std.sys.Fs } {
+    let tail = tail_of(task)
+    let dropped = dropped_units(task.output_path, server.text.unit_length(tail))
+    if dropped == 0 { return tail }
+    "[$dropped earlier characters cut; the full output is in ${task.output_path}]\n$tail"
+}
+
+pub fn short_output_of(task: Task) -> str needs { std.sys.Fs } {
+    let tail = tail_of(task)
+    let dropped = dropped_units(task.output_path, server.text.unit_length(tail))
+    if dropped == 0 { return tail }
+    "[$dropped earlier characters cut]\n$tail"
+}
+
+pub fn last_lines(task: Task, count: u64) -> Vec<str> needs { std.sys.Fs } {
+    let lines = std.text.split(last_text(task.output_path, LINES_BYTES), "\n")
+    if lines.len() > 0 && lines[lines.len() - 1] == "" { lines.truncate(lines.len() - 1) }
+    lines[lines.len().saturating_sub(count)..].to_vec()
+}
+
+priv fn tail_of(task: Task) -> str needs { std.sys.Fs } { server.text.last_units(last_text(task.output_path, TAIL_BYTES), OUTPUT_LIMIT).to_owned() }
+
+priv fn last_text(path: str, most_bytes: u64) -> str needs { std.sys.Fs } {
+    let size = size_of(path)
+    let kept: Vec<u8> = []
+    let _ = each_chunk(path, size.saturating_sub(most_bytes), { chunk => kept.append_copy(chunk.to_vec()) })
+    std.text.from_utf8_lossy(kept)
+}
+
+priv fn dropped_units(path: str, kept: u64) -> u64 needs { std.sys.Fs } {
+    if size_of(path) <= OUTPUT_LIMIT { return 0 }
+    let units: u64 = 0
+    let _ = each_chunk(path, 0, { chunk => units += units_in(chunk) })
+    units.saturating_sub(kept)
+}
+
+priv fn units_in(bytes: [u8]) -> u64 {
+    let units: u64 = 0
+    for byte in bytes {
+        if byte & CONTINUATION_MASK != CONTINUATION { units += 1 }
+        if byte >= FOUR_BYTE_LEAD { units += 1 }
+    }
+    units
+}
+
+priv fn each_chunk(path: str, start: u64, work: ([u8]) -> ()) -> bool needs { std.sys.Fs } {
+    let .Ok(file) = move try server.files.open_file(path) else { return false }
+    defer std.sys.Fs.close_quiet(move file)
+    let at = start
+    let chunk = std.bytes.Bytes.new()
+    loop {
+        chunk.clear()
+        let count = server.files.read_from(file, at, CHUNK_BYTES, mut chunk) ?? 0
+        if count == 0 { return true }
+        work(chunk.view_of())
+        at += count
+    }
+}
+
+priv fn size_of(path: str) -> u64 needs { std.sys.Fs } { if (try server.files.target_info(path)) is .Ok(info) { info.len } else { 0 } }

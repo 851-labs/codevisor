@@ -1,0 +1,63 @@
+namespace server.spaces
+
+pub fn saved_space(app: server.app.App, id: str, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    server.sessions.refuse_other_id("Workspace", payload, id)?
+    if payload.is_on("isArchived") { refuse_bot(app, id, "archive this workspace")? }
+    let existing = server.sessions.workspace_of(app, id)?
+    let was_archived = if existing is .Some(known) { known.is_on("isArchived") } else { false }
+    let saved = app.with_store({ mut store => server.workspaces.upsert_workspace(mut store.db, payload.clone().with_text("id", id))? })?
+    settled_space(app, saved, was_archived)?
+}
+
+fn updated_space(app: server.app.App, id: str, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let existing = server.sessions.known_workspace(app, id)?
+    if payload.is_on("isArchived") { refuse_bot(app, id, "archive this workspace")? }
+    let updated = app.with_store({ mut store => server.workspaces.update_workspace(mut store.db, id, payload)? })?
+    settled_space(app, updated, existing.is_on("isArchived"))?
+}
+
+priv fn settled_space(app: server.app.App, workspace: server.values.Value, was_archived: bool) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let settled = server.archives.apply_effects(app, workspace, was_archived)?
+    server.sandboxes.restore_when_unarchived(app, settled, was_archived)
+    settled
+}
+
+fn delete_space(app: server.app.App, id: str) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    refuse_bot(app, id, "delete this workspace")?
+    if server.sessions.workspace_of(app, id)? is .None { return }
+    let archived = server.archives.marked_archived(app, id)?
+    let runtime = server.archives.capture_runtime(app, archived)?
+    app.with_store({ mut store => store.atomic({ mut store =>
+        for chat in server.workspaces.sessions(mut store.db)? {
+            if server.archives.is_in_workspace(chat, id) { server.workspaces.set_session_workspace(mut store.db, chat.said("id"), .None)? }
+        }
+        server.workspaces.delete_workspace(mut store.db, id)?
+        let _ = store.say("workspace.deleted", id, server.values.object().with_text("id", id))?
+    })? })?
+    server.archives.archive_later(app, archived, runtime)
+}
+
+fn archived_by(app: server.app.App, id: str, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let workspace = server.sessions.known_workspace(app, id)?
+    let key = workspace.said("id")
+    let caller = server.archives.caller_of(app, payload.owned("callerAgentId"))?
+    refuse_bot(app, key, "archive this workspace")?
+    let answer = server.values.object().with_text("workspaceId", key)
+    if caller is .Some(chat) { if server.archives.is_in_workspace(chat, key) { return answer.with_all(server.archives.defer_workspace(app, chat, key)?) } }
+    server.archives.archive_now(app, workspace)?
+    answer.with_flag("archived", true)
+}
+
+fn space_size(app: server.app.App, workspace: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(folder) = live_folder(app, workspace)? else { return server.values.object() }
+    let size = app.runner.checkouts("directorySize", [server.values.text(folder)])?
+    if size.as_number() is .None { server.values.object() } else { server.values.object().with("bytes", size) }
+}
+
+fn live_folder(app: server.app.App, workspace: server.values.Value) -> Option<str> needs { server.app.AppHost } fails { server.link.Failure } {
+    let folder = workspace.said("rootDirectory")
+    if workspace.is_on("isArchived") || folder == "" || !server.projects.is_folder(app, folder)? { return .None }
+    .Some(folder)
+}
+
+priv fn refuse_bot(app: server.app.App, workspace: str, action: str) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } { server.bots.refuse_owned(app, server.values.object().with_text("workspaceId", workspace), action, .None)? }

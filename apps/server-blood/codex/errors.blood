@@ -1,0 +1,86 @@
+namespace server.codex
+
+pub const SIGNED_OUT: str = "Codex isn't signed in. Sign in to continue."
+priv const TOO_MANY_REQUESTS: f64 = 429.0
+priv const UNAVAILABLE: f64 = 503.0
+priv const UNAUTHORIZED: f64 = 401.0
+
+pub struct TurnError { pub message: str, pub is_retryable: bool = false, pub stop_kind: str = "" }
+
+priv struct Signal { kind: str, status: Option<f64>, written: str }
+
+pub fn signed_out_error() -> TurnError { TurnError { message: SIGNED_OUT, stop_kind: "authRequired" } }
+
+pub fn error_details(payload: server.values.Value) -> TurnError {
+    let error = error_in(payload)
+    let message = message_in(error, payload, "Codex error")
+    let signal = signal_in(error)
+    if signal.kind == "unauthorized" || signal.status == .Some(UNAUTHORIZED) { return signed_out_error() }
+    let is_limit = signal.kind == "usageLimitExceeded" || server.harness.is_out_of_credits(message)
+    TurnError { message, is_retryable: !is_limit && signal.is_temporary(message), stop_kind: signal.stop_kind(message, is_limit) }
+}
+
+pub fn retry_status(payload: server.values.Value) -> server.values.Value {
+    let error = error_in(payload)
+    let message = message_in(error, payload, "")
+    let status = server.values.object().with_text("message", signal_in(error).retry_message(message))
+    let .Some(progress) = server.text.first_match(message, "(?i)(?:reconnecting|retrying)[^\\d]*(\\d+)\\s*/\\s*(\\d+)") else { return status }
+    status
+        .with_number("attempt", std.num.parse_u64(progress.said(1)) ?? 0)
+        .with_number("of", std.num.parse_u64(progress.said(2)) ?? 0)
+}
+
+pub fn rejects_reasoning_summaries(message: str) -> bool {
+    let lowered = std.text.lower(message)
+    lowered.contains("reasoning summar") && lowered.contains("verif")
+}
+
+priv fn error_in(payload: server.values.Value) -> server.values.Value {
+    match payload.object_of("error") {
+        .Some(error) => error.to_owned(),
+        .None => payload.clone(),
+    }
+}
+
+priv fn message_in(error: server.values.Value, payload: server.values.Value, fallback: str) -> str {
+    if error.text_of("message") is .Some(message) { return message.to_owned() }
+    text_in(payload, "message") ?? fallback.clone()
+}
+
+priv fn signal_in(error: server.values.Value) -> Signal {
+    let .Some(info) = server.harness.field_of(error, "codexErrorInfo") else { return Signal { kind: "", status: .None, written: "" } }
+    if info.as_text() is .Some(kind) { return Signal { kind: kind.to_owned(), status: .None, written: info.to_json() } }
+    let variant = ""
+    for name in info.names() { if name != "httpStatusCode" && variant == "" { variant = name.clone() } }
+    let status = info.number_of("httpStatusCode")
+    if status is .None {
+        if info.object_of(variant) is .Some(details) { status = details.number_of("httpStatusCode") }
+    }
+    Signal { kind: variant, status, written: info.to_json() }
+}
+
+priv fn Signal.is_temporary(signal: Signal, message: str) -> bool {
+    if signal.is_overloaded(message) || signal.is_rate_limited(message) { return true }
+    server.text.matches(signal.written, "(?i)\"httpStatusCode\"\\s*:\\s*(?:429|503)")
+}
+
+priv fn Signal.is_overloaded(signal: Signal, message: str) -> bool {
+    signal.status == .Some(UNAVAILABLE) || std.text.lower(signal.written).contains("serveroverloaded") || server.text.matches(message, "(?i)\\b(overload(?:ed)?|server (?:is )?busy|503)\\b")
+}
+
+priv fn Signal.is_rate_limited(signal: Signal, message: str) -> bool {
+    signal.status == .Some(TOO_MANY_REQUESTS) || std.text.lower(signal.written).contains("ratelimitexceeded") || server.text.matches(message, "(?i)\\b(rate.?limit|429)\\b")
+}
+
+priv fn Signal.stop_kind(signal: Signal, message: str, is_limit: bool) -> str {
+    if is_limit { return "usageLimit" }
+    let kind = server.harness.HarnessFailure { message: message.clone(), status: signal.status, code: signal.kind.clone() }.kind()
+    if kind == "forbidden" { "forbidden" } else { "" }
+}
+
+priv fn Signal.retry_message(signal: Signal, message: str) -> str {
+    if signal.kind == "usageLimitExceeded" { return "Codex usage limit reached" }
+    if signal.is_overloaded(message) { return "Codex is overloaded, retrying" }
+    if signal.is_rate_limited(message) { return "Codex is temporarily rate limited, retrying" }
+    "Codex connection was interrupted, retrying"
+}

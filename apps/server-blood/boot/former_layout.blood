@@ -1,0 +1,85 @@
+namespace server.boot
+
+priv enum Chore { Move { from: str, to: str }, MoveWorktrees { from: str, to: str }, RepairWorktrees }
+
+priv const LAYOUT: str = "codevisor-file-layout-v1"
+priv const LAYOUT_NAME: str = "Moving HerdMan data to Codevisor"
+priv const FORMER_DATABASE: str = "herdman-server.sqlite"
+
+pub fn adopt_former_layout(places: Places, worktrees: str) needs { server.app.AppHost, server.migrations.Watcher } fails { server.thrown.Thrown } {
+    let roots = Roots { former: server.files.join(server.files.canonical_or_same(places.home), "herdman"), current: server.files.join(server.files.canonical_or_same(places.home), "codevisor") }
+    let manages_worktrees = worktrees == server.files.join(places.home, "codevisor")
+    let marker = server.files.join(places.data, "$LAYOUT.json")
+    let is_recorded = server.files.exists_itself(marker)
+    let chores = data_chores(places)
+    if manages_worktrees {
+        let former = server.files.join(places.home, "herdman")
+        if server.files.exists_itself(former) {
+            chores.push(.MoveWorktrees { from: former, to: worktrees.clone() })
+        } else if !is_recorded && roots.needs_repair(worktrees) {
+            chores.push(.RepairWorktrees)
+        }
+    }
+    do_chores(chores, worktrees, roots)?
+    if manages_worktrees && !is_recorded { server.files.write_text(marker, "{\"id\":\"$LAYOUT\"}\n")? }
+    if chores.len() > 0 { note(upgrade_step("completed", LAYOUT, LAYOUT_NAME, chores.len(), chores.len()))? }
+}
+
+priv fn do_chores(chores: Vec<Chore>, worktrees: str, roots: Roots) needs { server.app.AppHost, server.migrations.Watcher } fails { server.thrown.Thrown } {
+    if chores.len() == 0 { return }
+    let done: u64 = 0
+    note(upgrade_step("running", LAYOUT, LAYOUT_NAME, done, chores.len()))?
+    for chore in chores {
+        if (try do_chore(chore, worktrees, roots)) is .Err(thrown) {
+            note(upgrade_step("failed", LAYOUT, LAYOUT_NAME, done, chores.len()).with_text("error", thrown.message))?
+            fail thrown.clone()
+        }
+        done += 1
+        note(upgrade_step("running", LAYOUT, LAYOUT_NAME, done, chores.len()))?
+    }
+}
+
+priv fn do_chore(chore: Chore, worktrees: str, roots: Roots) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match chore {
+        .Move { from, to } => if server.files.exists_itself(from) { move_without_overwriting(from, to)? },
+        .MoveWorktrees { from, to } => {
+            move_without_overwriting(from, to)?
+            roots.repair(worktrees)
+        },
+        .RepairWorktrees => roots.repair(worktrees),
+    }
+}
+
+priv fn data_chores(places: Places) -> Vec<Chore> needs { std.sys.Fs } {
+    let chores: Vec<Chore> = []
+    let former: Vec<str> = [folder.clone() for folder in former_data_folders(places) if server.files.exists_itself(folder)]
+    for folder in former {
+        add_archive(mut chores, folder, "server.log", places.data, "server-herdman.log")
+        add_archive(mut chores, folder, "data-upgrade.json", places.data, "data-upgrade-herdman.json")
+        chores.push(.Move { from: folder.clone(), to: places.data.clone() })
+    }
+    for suffix in ["", "-shm", "-wal"] {
+        let name = "$FORMER_DATABASE$suffix"
+        let source = server.files.join(places.data, name)
+        let is_there = server.files.exists_itself(source) || former.any({ folder => server.files.exists_itself(server.files.join(folder, name)) })
+        if is_there { chores.push(.Move { from: source, to: "${places.database}$suffix" }) }
+    }
+    chores
+}
+
+priv fn add_archive(mut chores: Vec<Chore>, folder: str, name: str, data: str, archive: str) needs { std.sys.Fs } {
+    let source = server.files.join(folder, name)
+    if server.files.exists_itself(source) { chores.push(.Move { from: source, to: server.files.join(data, archive) }) }
+}
+
+priv fn former_data_folders(places: Places) -> Vec<str> {
+    let folders: Vec<str> = []
+    if server.files.name_of(places.data) == "Codevisor" { folders.push(server.files.join(server.files.folder_of(places.data), "HerdMan")) }
+    let current = server.files.join(places.home, ".codevisor")
+    if places.data == current || places.data.starts_with("$current/") { folders.push("${places.home}/.herdman${places.data[current.len()..]}") }
+    folders
+}
+
+priv fn note(step: server.values.Value) needs { server.migrations.Watcher } fails { server.thrown.Thrown } {
+    if (try server.migrations.Watcher.upgraded(step)) is .Err(failure) { fail server.thrown.Thrown.plain(failure.message.clone()) }
+}

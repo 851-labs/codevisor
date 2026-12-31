@@ -1,0 +1,43 @@
+namespace server.terminals
+
+pub fn Terminals.register(mut terminals: Terminals, id: str, session: str, fixes_newlines: bool, can_stop: bool) needs { TerminalHost } {
+    if (try terminals.sessions.get(session)) is .Ok(previous) { terminals.drop_named(previous.clone()) }
+    terminals.drop_named(id)
+    let terminal = Terminal.new(id, session, UNKNOWN_SIZE, .Elsewhere { can_stop })
+    terminal.is_external = true
+    terminal.fixes_newlines = fixes_newlines
+    terminals.list.push_linear(move terminal)
+    terminals.sessions.insert(session.clone(), id.clone())
+}
+
+pub fn Terminals.take_external_output(mut terminals: Terminals, id: str, text: str) needs { TerminalHost } {
+    let .Some(at) = terminals.position(id) else { return }
+    terminals.push_output(at, if terminals.list[at].fixes_newlines { with_full_newlines(text) } else { text.clone() })
+}
+
+pub fn Terminals.take_external_exit(mut terminals: Terminals, id: str, code: Option<i64>) {
+    let .Some(at) = terminals.position(id) else { return }
+    if terminals.list[at].is_closed { return }
+    terminals.list[at].is_closed = true
+    terminals.push_exit(at, code)
+}
+
+pub fn Terminals.remove_external(mut terminals: Terminals, id: str) needs { TerminalHost } {
+    let .Some(at) = terminals.position(id) else { return }
+    terminals.forget_session(at)
+    terminals.drop(at)
+}
+
+pub fn with_full_newlines(text: str) -> str {
+    let lines = std.text.split(text, "\n")
+    let full = lines[0].clone()
+    for line in lines[1..] {
+        full.push(if full.ends_with("\r") { "\n" } else { "\r\n" })
+        full.push(line)
+    }
+    full
+}
+
+priv fn Terminals.drop_named(mut terminals: Terminals, id: str) needs { TerminalHost } {
+    if terminals.position(id) is .Some(at) { terminals.drop(at) }
+}

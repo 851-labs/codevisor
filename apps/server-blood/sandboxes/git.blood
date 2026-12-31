@@ -1,0 +1,99 @@
+namespace server.sandboxes
+
+const GIT_SIGN_IN_REQUIRED: str = "git_sign_in_required"
+priv const COPIED: str = "github.com"
+
+pub fn require_git_sign_in(app: server.app.App, repo_url: Option<str>) needs { server.app.AppHost } fails { server.http.Refused } {
+    let host = copied_host(repo_url) ?? return
+    if saved_sign_ins(app)?.any({ sign_in => sign_in.is_text("host", host) }) { return }
+    let name = shown_host(host)
+    let message = "Sign in to $name on ${server.fleet.own_name(app)} first. A sandbox uses that sign-in to clone, fetch and push; without it this project's repository can't be pushed from the sandbox."
+    fail server.http.Refused { status: 409, message, code: .Some(GIT_SIGN_IN_REQUIRED.clone()), details: .Some(server.values.object().with_text("host", host)) }
+}
+
+fn saved_sign_ins(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } { server.githosts.saved_sign_ins(app) catch { failure => fail server.app.runner_refusal(failure) } }
+
+fn send_sign_ins(app: server.app.App, remote: server.vms.Remote) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    let sign_ins = saved_sign_ins(app)?
+    if sign_ins.is_empty() { return [] }
+    let answer = server.http.allowed(try remote.request(app, "PUT", "/v1/git/auth/sign-ins", server.values.object().with("signIns", server.values.list(sign_ins))))?
+    [applied.clone() for applied in answer.items_of("applied") if applied.has("host")]
+}
+
+fn sign_in_to_git(app: server.app.App, remote: server.vms.Remote, mut setup: Setup) -> Vec<server.values.Value> needs { server.app.AppHost } {
+    let own_name = server.fleet.own_name(app)
+    match try send_sign_ins(app, remote) {
+        .Ok(sign_ins) => {
+            if sign_ins.is_empty() { setup.say(app, "$own_name isn't signed in to GitHub: this sandbox can only read public repositories and can't push") }
+            for sign_in in sign_ins { setup.say(app, copy_line(sign_in, own_name)) }
+            sign_ins.clone()
+        },
+        .Err(refused) => {
+            server.cloud.log("Copying git sign-ins to a sandbox failed: ${refused.message}")
+            setup.warn(app, "Couldn't copy $own_name's GitHub sign-in to this sandbox")
+            []
+        },
+    }
+}
+
+fn clone_failure(app: server.app.App, trouble: server.http.Refused, repo_url: str, sign_ins: Vec<server.values.Value>) -> server.http.Refused {
+    let repository = repository_name(repo_url)
+    let host = server.projects.host_of(repo_url) ?? "the git host"
+    let .Some(reason) = failure_reason(app, trouble.code ?? "", host, sign_ins) else { return server.http.refused(500, "Couldn't clone $repository: ${trouble.message}") }
+    server.http.refused(500, "Couldn't clone $repository. $reason")
+}
+
+priv fn failure_reason(app: server.app.App, code: str, host: str, sign_ins: Vec<server.values.Value>) -> Option<str> {
+    match code {
+        "auth_failed" => .Some(no_access_reason(app, host, sign_ins)),
+        "repo_not_found" => .Some(no_access_reason(app, host, sign_ins)),
+        "network" => .Some("The sandbox couldn't reach $host. Check the sandbox's network access, then try again."),
+        "disk_full" => .Some("The sandbox ran out of disk space. Give its profile a larger disk."),
+        "invalid_url" => .Some("Its remote URL isn't a git repository. Check the project's remote."),
+        _ => .None,
+    }
+}
+
+priv fn no_access_reason(app: server.app.App, host: str, sign_ins: Vec<server.values.Value>) -> str {
+    let service = shown_host(host)
+    let own_name = server.fleet.own_name(app)
+    for sign_in in sign_ins {
+        if !sign_in.is_text("host", host) { continue }
+        if !sign_in.is_on("signedIn") { return "The sandbox couldn't sign in to $service with $own_name's sign-in${detail_of(sign_in)}. Sign in to $service on $own_name again, then try again." }
+        let account = if sign_in.has("account") { "${sign_in.said("account")} on $service" } else { "Your $service account" }
+        return "$account can't open this repository, or it doesn't exist. Check the project's remote URL and that this account has access to it."
+    }
+    let advice = if host == COPIED { "Sign in to $service on $own_name, then try again." } else { "Codevisor can't copy a $service sign-in to a sandbox yet." }
+    "The sandbox isn't signed in to $service, so it can only open public repositories. $advice"
+}
+
+priv fn copy_line(sign_in: server.values.Value, own_name: str) -> str {
+    let service = shown_host(sign_in.said("host"))
+    if !sign_in.is_on("signedIn") { return "Couldn't sign in to $service with $own_name's sign-in${detail_of(sign_in)}" }
+    "Signed in to $service as ${sign_in.owned("account") ?? "your account"}, copied from $own_name"
+}
+
+priv fn detail_of(sign_in: server.values.Value) -> str {
+    let detail = std.text.trim(sign_in.said("message"))
+    if detail == "" { "" } else { " ($detail)" }
+}
+
+priv fn copied_host(repo_url: Option<str>) -> Option<str> {
+    let host = server.projects.host_of(repo_url?)?
+    if host == COPIED { .Some(host) } else { .None }
+}
+
+priv fn repository_name(repo_url: str) -> str {
+    let key = server.workspaces.repo_key(repo_url) ?? return repo_url.clone()
+    let at: u64 = std.text.find(key, "/") ?? return key
+    "${key[at + 1..]}"
+}
+
+priv fn shown_host(host: str) -> str {
+    match server.githosts.provider_of(host) ?? "" {
+        "github" => "GitHub",
+        "gitlab" => "GitLab",
+        "bitbucket" => "Bitbucket",
+        _ => host.clone(),
+    }
+}

@@ -1,0 +1,149 @@
+namespace server.claude
+
+pub linear struct State {
+    pub key: str,
+    pub folder: str,
+    pub profile: str,
+    pub client: server.harness.Client,
+    pub emitter: server.harness.Emitter,
+    pub memory: server.harness.Memory,
+    pub is_opening: bool,
+    pub is_stopping: bool,
+    pub is_retired: bool,
+    pub has_ended: bool,
+    pub runtime: str,
+    pub startup_failure: Option<str>,
+    pub result_error: Option<str>,
+    pub choices: Choices,
+    pub skills: SkillList,
+    pub title: str,
+    pub turn: Turn,
+    pub is_interrupted: bool,
+    pub user_commands: u64,
+    pub prompt: Option<std.sync.Sink<Answer>>,
+    pub later_prompts: Vec<LaterPrompt>,
+    pub watchers: Vec<std.sync.Sink<StopSignal>>,
+    pub trouble: Trouble,
+    pub reading: Reading,
+    pub calls: Calls,
+    pub plan: Plan,
+    pub background: Background,
+    pub forks: Forks,
+    pub steers: Vec<Steer>,
+    pub is_step_interrupted: bool,
+    pub questions: Vec<HeldQuestion>,
+    pub goal: Option<server.values.Value>,
+    pub context: Option<ContextUse>,
+    pub compaction: Option<str>,
+    pub errands: Vec<Errand>,
+}
+
+pub enum Errand {
+    RefreshTitle,
+    ContinueLater { turn: str, after_ms: u64 },
+    FollowFork { parent: str, serial: u64 },
+}
+
+pub struct Trouble { pub code: str = "", pub text: Option<str> = .None, pub limit: Option<str> = .None, pub rate: Option<server.values.Value> = .None }
+
+pub linear struct Beginning {
+    pub key: str,
+    pub folder: str,
+    pub profile: str,
+    pub program: str,
+    pub choices: Choices,
+    pub client: server.harness.Client,
+    pub emitter: server.harness.Emitter,
+    pub memory: server.harness.Memory,
+}
+
+pub fn State.new(move beginning: Beginning) -> State {
+    let Beginning { key, folder, profile, program, choices, client, emitter, memory } = move beginning
+    State {
+        key,
+        folder,
+        profile,
+        client: move client,
+        emitter: move emitter,
+        memory: move memory,
+        is_opening: true,
+        is_stopping: false,
+        is_retired: false,
+        has_ended: false,
+        runtime: "idle",
+        startup_failure: .None,
+        result_error: .None,
+        choices,
+        skills: SkillList { program },
+        title: "",
+        turn: Turn {},
+        is_interrupted: false,
+        user_commands: 0,
+        prompt: .None,
+        later_prompts: Vec.new_linear<LaterPrompt>(),
+        watchers: Vec.new_linear<std.sync.Sink<StopSignal>>(),
+        trouble: Trouble {},
+        reading: Reading {},
+        calls: Calls {},
+        plan: Plan {},
+        background: Background {},
+        forks: Forks {},
+        steers: [],
+        is_step_interrupted: false,
+        questions: [],
+        goal: .None,
+        context: .None,
+        compaction: .None,
+        errands: [],
+    }
+}
+
+pub fn State.release(move state: State) {
+    let State {
+        key, folder, profile, client, emitter, memory, is_opening, is_stopping, is_retired, has_ended, runtime, startup_failure, result_error, choices,
+        skills, title, turn, is_interrupted, user_commands, prompt, later_prompts, watchers, trouble, reading, calls, plan, background, forks, steers,
+        is_step_interrupted, questions, goal, context, compaction, errands,
+    } = move state
+    server.harness.Client.release(move client)
+    server.harness.Emitter.release(move emitter)
+    server.harness.Memory.release(move memory)
+    if move prompt is .Some(sink) { std.sync.Sink.release(move sink) }
+    std.Vec.drain_with(move later_prompts, { move later => LaterPrompt.release(move later) })
+    std.Vec.drain_with(move watchers, { move watcher => std.sync.Sink.release(move watcher) })
+}
+
+pub fn State.metadata(mut state: State) -> server.values.Value {
+    server.values.object()
+        .with("configOptions", state.options())
+        .with("modes", state.choices.modes())
+        .with_text("sessionId", state.key)
+        .with_some("skills", state.skills.shown.clone())
+        .with_flag("steersAtNextStep", true)
+        .with_flag("supportsGoals", true)
+}
+
+pub fn State.options(mut state: State) -> server.values.Value { state.choices.options(learned_effort(state.memory, state.choices.model)) }
+
+pub fn State.announce_option(mut state: State, id: str, value: str) -> server.values.Value needs { server.harness.EmitHost } {
+    let options = state.options()
+    state.emitter.update(server.values.object().with_text("configId", id).with("configOptions", options.clone()).with_text("value", value))
+    options
+}
+
+pub fn State.announce_runtime(mut state: State, name: str) needs { server.harness.EmitHost } {
+    state.runtime = name.clone()
+    state.emitter.update(server.values.object().with_text("runtimeState", name))
+}
+
+pub fn State.tell_user_message(state: State, content: server.values.Value, more: server.values.Value) {
+    state.client.tell(server.values.object()
+        .with("message", server.values.object().with("content", content.clone()).with_text("role", "user"))
+        .with("parent_tool_use_id", server.values.null())
+        .with_text("session_id", state.key)
+        .with_text("type", "user")
+        .with_all(more))
+}
+
+pub fn tool_update(id: str) -> server.values.Value { server.values.object().with_text("sessionUpdate", "tool_call_update").with_text("toolCallId", id) }
+
+pub fn text_chunk(kind: str, text: str) -> server.values.Value { server.values.object().with("content", server.harness.text_content(text)).with_text("sessionUpdate", kind) }

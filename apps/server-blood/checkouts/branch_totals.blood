@@ -1,0 +1,28 @@
+namespace server.checkouts
+
+pub const BASE_REFS: [str; 5] = ["origin/HEAD", "origin/main", "origin/master", "main", "master"]
+
+pub fn branch_totals(git: server.git.Git, folder: str) -> Option<LineCounts> needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    if !is_work_tree(git, folder)? { return .None }
+
+    let at = server.git.Place { folder: folder.clone() }
+    let changed = git.ask("branch-diff", ["diff", "--numstat", fork_point(git, at)], at)?
+    let .Ok(untracked) = try git.query_exactly("untracked-files", ["ls-files", "--others", "--exclude-standard", "-z"], at) else { return .None }
+
+    let totals = LineCounts { added: 0, removed: 0 }
+    for line in changed.split("\n") {
+        let .Some((counts, _)) = counts_in(line) else { continue }
+        totals.added += counts.added
+        totals.removed += counts.removed
+    }
+    for path in untracked.split("\0") { if path != "" { totals.added += lines_in(server.files.join(folder, path)) } }
+    .Some(totals)
+}
+
+priv fn fork_point(git: server.git.Git, at: server.git.Place) -> str needs { server.git.GitHost } {
+    for reference in BASE_REFS {
+        let shared = git.ask("merge-base", ["merge-base", "HEAD", reference.clone()], at) ?? ""
+        if shared != "" { return shared }
+    }
+    "HEAD"
+}

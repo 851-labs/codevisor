@@ -1,0 +1,46 @@
+namespace server.storage
+
+pub const COMMAND: str = "copy-files"
+
+const MEASURE: str = "measure"
+const COPY: str = "copy"
+
+priv const REPORT_EVERY_NS: u64 = 500000000
+priv const READABLE: i16 = 1
+priv const USAGE: str = "Expected: measure <folder> or copy <from> <to> [trust-before]"
+
+pub fn run_copy_command(words: Vec<str>) -> u8 needs { WalkHost, std.sys.Stdio, std.sys.Process, std.os.Libc } {
+    match try do_job(words) {
+        .Ok(bytes) => {
+            say(bytes)
+            0
+        },
+        .Err(problem) => {
+            let _ = try std.sys.Stdio.write_err_bytes(std.bytes.of_str(problem.message))
+            1
+        },
+    }
+}
+
+priv fn do_job(words: Vec<str>) -> u64 needs { WalkHost, std.sys.Stdio, std.sys.Process, std.os.Libc } fails { server.thrown.Thrown } {
+    let said_at = std.sys.Clock.now()
+    if words.len() == 2 && words[0] == MEASURE { return tree_bytes(words[1], { bytes => leave_if_abandoned() })? }
+    if words.len() < 3 || words[0] != COPY { fail server.thrown.Thrown.plain(USAGE.clone()) }
+
+    let trust_before: Option<f64> = if words.len() > 3 { server.text.number_in(words[3]) } else { .None }
+    copy_tree(CopyRequest { source: words[1].clone(), destination: words[2].clone(), trust_before }, { bytes =>
+        leave_if_abandoned()
+        if std.sys.Clock.now() - said_at < REPORT_EVERY_NS { return }
+        said_at = std.sys.Clock.now()
+        say(bytes)
+    })?
+}
+
+priv fn say(bytes: u64) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out(std.bytes.of_str("$bytes\n")) }
+
+pub fn leave_if_abandoned() needs { std.sys.Stdio, std.sys.Process, std.os.Libc } {
+    let watched = std.os.poll_batch(0, READABLE)
+    if (std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(1), 0) ?? 0) <= 0 { return }
+    let heard = std.bytes.Bytes.new()
+    if (std.sys.Stdio.read_in(mut heard) ?? 0) == 0 { std.sys.Process.exit(1) }
+}

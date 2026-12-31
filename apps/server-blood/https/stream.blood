@@ -1,0 +1,103 @@
+namespace server.https
+
+priv const CHUNK_BYTES: u64 = 65536
+priv const LONGEST_HEADER: u64 = 8192
+priv const ALL_HEADERS: u64 = 65536
+priv const WHOLE: i32 = 0
+
+pub linear struct Stream { priv exchange: std.sync.Shared<Exchange> }
+
+pub struct Heard { pub answer: Answer, pub mime: Option<str> }
+
+priv struct Exchange { handle: u64 }
+
+pub fn Request.open(request: Request) -> Stream needs { Https } fails { server.thrown.Thrown } {
+    let handle = request.prepare()?
+    let sent = request.body_bytes()
+    let code = Https.begin(handle, std.bytes.of_str(request.url), std.bytes.of_str(request.method), sent, request.timeout_ms)
+    if code == WHOLE { return Stream { exchange: std.sync.Shared.new(Exchange { handle }) } }
+    let problem = problem_text(handle, code)
+    Https.close(handle)
+    fail server.thrown.Thrown.plain(problem)
+}
+
+pub fn Stream.share(stream: Stream) -> Stream { Stream { exchange: stream.exchange.share() } }
+
+pub fn Stream.release(move stream: Stream) needs { Https } {
+    let Stream { exchange } = move stream
+    std.sync.Shared.release_with(move exchange, { move last => Https.close(last.handle) })
+}
+
+pub fn Stream.cancel(stream: Stream) needs { Https } { stream.exchange.with { exchange => Https.cancel(exchange.handle) } }
+
+pub fn Stream.status(stream: Stream) -> u64 needs { Https } { stream.exchange.with { exchange => Https.status(exchange.handle) } }
+
+pub fn Stream.header(stream: Stream, name: str) -> Option<str> needs { Https } {
+    let room: Vec<u8> = Vec.filled(LONGEST_HEADER, 0)
+    let length = stream.exchange.with { exchange => Https.answer_header(exchange.handle, std.bytes.of_str(name), mut room) }
+    if length == 0 { .None } else { .Some(std.text.from_utf8_lossy(room[..length].to_vec())) }
+}
+
+pub fn Stream.headers(stream: Stream) -> Vec<Header> needs { Https } {
+    let room: Vec<u8> = Vec.filled(ALL_HEADERS, 0)
+    let length = stream.exchange.with { exchange => Https.answer_headers(exchange.handle, mut room) }
+    let found: Vec<Header> = []
+    for line in std.text.from_utf8_lossy(room[..length].to_vec()).split("\n") {
+        let at = line.find(":") catch { _ => continue }
+        found.push(Header { name: "${line[..at]}", value: "${line[at + 1..]}" })
+    }
+    found
+}
+
+pub fn Stream.look(stream: Stream, mut room: Vec<u8>) -> Option<u64> needs { Https } {
+    if (stream.exchange.with { exchange => Https.advance(exchange.handle) }) == 0 { return .None }
+    .Some(stream.exchange.with { exchange => Https.read(exchange.handle, mut room) })
+}
+
+pub fn Stream.final_url(stream: Stream) -> str needs { Https } {
+    let room: Vec<u8> = Vec.filled(LONGEST_HEADER, 0)
+    let length = stream.exchange.with { exchange => Https.final_url(exchange.handle, mut room) }
+    std.text.from_utf8_lossy(room[..length].to_vec())
+}
+
+pub fn Stream.problem(stream: Stream) -> Option<str> needs { Https } {
+    stream.exchange.with { exchange =>
+        let code = Https.outcome(exchange.handle)
+        if code == WHOLE { .None } else { .Some(problem_text(exchange.handle, code)) }
+    }
+}
+
+pub fn Request.send_unless(request: Request, is_stopped: () -> bool) -> Heard needs { Https } fails { server.thrown.Thrown } {
+    let stream = request.open()?
+    defer Stream.release(move stream)
+    let body = std.bytes.Bytes.new()
+    let is_whole = stream.follow_unless(is_stopped, { bytes => if body.len() <= request.most_bytes { body.push_bytes(bytes) } })
+    if body.len() > request.most_bytes { fail server.thrown.Thrown.plain("The answer is too large") }
+    if !is_whole { fail server.thrown.Thrown.named("AbortError", "This operation was aborted") }
+    if stream.problem() is .Some(problem) { fail server.thrown.Thrown.plain(problem) }
+    Heard { answer: Answer { status: stream.status(), body: body.view_of().to_vec() }, mime: stream.header("content-type") }
+}
+
+pub fn Stream.follow_unless(stream: Stream, is_stopped: () -> bool, on_bytes: ([u8]) -> ()) -> bool needs { Https } {
+    let chunk: Vec<u8> = Vec.filled(CHUNK_BYTES, 0)
+    loop {
+        if is_stopped() {
+            stream.cancel()
+            return false
+        }
+        let is_ready = stream.exchange.with { exchange => Https.advance(exchange.handle) } != 0
+        if !is_ready { continue }
+        let count = stream.exchange.with { exchange => Https.read(exchange.handle, mut chunk) }
+        if count == 0 { return true }
+        on_bytes(chunk[..count])
+    }
+}
+
+pub fn Stream.follow(stream: Stream, on_bytes: ([u8]) -> ()) needs { Https } {
+    let chunk: Vec<u8> = Vec.filled(CHUNK_BYTES, 0)
+    loop {
+        let count = stream.exchange.with { exchange => Https.read(exchange.handle, mut chunk) }
+        if count == 0 { return }
+        on_bytes(chunk[..count])
+    }
+}

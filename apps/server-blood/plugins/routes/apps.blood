@@ -1,0 +1,84 @@
+namespace server.plugins.routes
+
+priv const EXPIRED: str = "This app link has expired; reopen the app"
+priv const TOKEN_HEADER: str = "x-codevisor-app-token"
+priv const READS: [str; 2] = ["", "/frame"]
+priv const WRITES: [str; 5] = ["/tools/call", "/tools/list", "/log", "/resources/read", "/model-context"]
+
+pub fn app_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure } {
+    if !request.path.starts_with("/v1/plugins/apps/") && !request.path.starts_with("/v1/plugins/panes/") { return .None }
+    let actions = if request.method == "GET" { READS.to_vec() } else { WRITES.to_vec() }
+    for action in actions {
+        if request.id_at(request.method, "/v1/plugins/apps/:viewId$action")? is .Some(view) { return .Some(act(app, request, mut connection, action, view_scope(app, request, view)?)?) }
+        if request.id_at(request.method, "/v1/plugins/panes/:token$action")? is .Some(token) { return .Some(act(app, request, mut connection, action, pane_scope(app, token)?)?) }
+    }
+    .None
+}
+
+fn launch_reply(app: server.app.App, request: server.http.Request) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused } {
+    if request.id_at("POST", "/v1/plugins/apps/:viewId/token")? is .Some(view) {
+        needs_tools(app)?
+        return .Some(server.http.ok(server.plugins.apps.launch(app, .View { id: view })?))
+    }
+    let pane = request.at("POST", "/v1/plugins/:serverId/panes/:paneType/token")? ?? return .None
+    needs_tools(app)?
+    .Some(server.http.ok(server.plugins.apps.launch(app, .Pane { plugin: pane.said("serverId"), type: pane.said("paneType") })?))
+}
+
+priv fn act(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, action: str, scope: server.plugins.apps.Scope) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure } {
+    match action {
+        "" => page(server.plugins.apps.shell(app, scope, server.plugins.apps.display_in(request))?),
+        "/frame" => page(server.plugins.apps.frame(app, scope, server.plugins.apps.display_in(request))?),
+        "/tools/call" => server.http.ok(server.plugins.apps.call_tool(app, scope, with_object(with_name(connection.json()?, "name")?, "arguments")?)?),
+        "/tools/list" => server.http.ok(server.plugins.apps.listed_tools(app, scope)?),
+        "/resources/read" => server.http.ok(server.plugins.apps.read_resource(app, scope, with_name(connection.json()?, "uri")?.said("uri"))?),
+        "/log" => {
+            let params = connection.json()?
+            if !params.is_object() { fail server.http.bad_request("Expected object") }
+            server.plugins.apps.log(app, scope, params)?
+            server.http.ok(server.values.object())
+        },
+        _ => {
+            server.plugins.apps.save_model_context(app, scope, model_context(connection.json()?)?)?
+            server.http.ok(server.values.object())
+        },
+    }
+}
+
+priv fn view_scope(app: server.app.App, request: server.http.Request, view: str) -> server.plugins.apps.Scope needs { std.sys.Clock } fails { server.http.Refused } {
+    needs_tools(app)?
+    let scope = server.plugins.apps.verified(app, request.header(TOKEN_HEADER) ?? request.said("token")) ?? fail server.http.refused(401, EXPIRED)
+    if !scope.is_view(view) { fail server.http.refused(401, EXPIRED) }
+    scope
+}
+
+priv fn pane_scope(app: server.app.App, token: str) -> server.plugins.apps.Scope needs { std.sys.Clock } fails { server.http.Refused } {
+    needs_tools(app)?
+    let scope = server.plugins.apps.verified(app, token) ?? fail server.http.refused(401, EXPIRED)
+    if scope is .View { .. } { fail server.http.refused(401, EXPIRED) }
+    scope
+}
+
+priv fn with_name(body: server.values.Value, name: str) -> server.values.Value fails { server.http.Refused } {
+    if body.owned(name) is .None { fail server.http.bad_request("Expected string at [\"$name\"]") }
+    body.clone()
+}
+
+priv fn with_object(body: server.values.Value, name: str) -> server.values.Value fails { server.http.Refused } {
+    if body.has(name) && body.object_of(name) is .None { fail server.http.bad_request("Expected object at [\"$name\"]") }
+    body.clone()
+}
+
+priv fn model_context(body: server.values.Value) -> server.values.Value fails { server.http.Refused } {
+    if !body.is_object() { fail server.http.bad_request("Expected object") }
+    if body.has("content") && !(body.part("content") ?? server.values.missing()).is_list() { fail server.http.bad_request("Expected array at [\"content\"]") }
+    with_object(body, "structuredContent")?
+}
+
+priv fn page(rendered: server.plugins.apps.Rendered) -> server.http.Reply {
+    let reply = server.http.html(rendered.page)
+    for (name, value) in [("Content-Security-Policy", rendered.policy.clone()), ("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer"), ("X-Content-Type-Options", "nosniff")] {
+        reply = server.http.Reply.with_header(move reply, name, value)
+    }
+    reply
+}

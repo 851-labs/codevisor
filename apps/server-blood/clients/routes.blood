@@ -1,0 +1,40 @@
+namespace server.clients
+
+pub fn client_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.is("GET", "/v1/clients") { return .Some(server.http.ok(server.values.list(describe(app, request.asked("originClientId"))))) }
+    let .Some(found) = request.along("/v1/clients/:clientId/:action")? else { return .None }
+    let command = command_for(app, request, mut connection, found.said("action"))? ?? return .None
+    .Some(server.http.ok(ask(app, found.said("clientId"), command, Patience {})?))
+}
+
+priv fn command_for(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, action: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if action == "context" && request.method == "GET" { return .Some(context_command()) }
+    if request.method != "POST" { return .None }
+    match action {
+        "navigate" => .Some(server.values.object().with_text("method", action).with("navigation", connection.shaped("ClientNavigationRequest")?)),
+        "page" => .Some(server.values.object().with_text("method", action).with("page", connection.shaped("ClientPageRequest")?)),
+        "window" => .Some(server.values.object().with_text("method", action).with("window", connection.shaped("ClientWindowRequest")?)),
+        "layout" => {
+            let layout = connection.shaped("ClientLayoutRequest")?
+            refuse_tabs_in_bot_chat(app, layout)?
+            server.telemetry.count_layout_change(app, layout)
+            .Some(server.values.object().with_text("method", action).with("layout", layout))
+        },
+        _ => .None,
+    }
+}
+
+priv fn refuse_tabs_in_bot_chat(app: server.app.App, layout: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let .Some(refusal) = splits_only_refusal(layout.record("action").said("kind")) else { return }
+    let bot = app.with_store({ mut store => server.bots.bot_owning(mut store.db, .None, .Some(layout.said("workspaceId")), .None)? })?
+    if bot is .Some(_) { fail server.http.refused(409, refusal) }
+}
+
+priv fn splits_only_refusal(kind: str) -> Option<str> {
+    match kind {
+        "new_tab" => .Some("Bot conversations show splits only; use split instead of new_tab."),
+        "detach" => .Some("Bot conversations show splits only; use move to rearrange the pane instead of detach."),
+        "reorder_tabs" => .Some("Bot conversations show splits only, so there are no tabs to reorder."),
+        _ => .None,
+    }
+}

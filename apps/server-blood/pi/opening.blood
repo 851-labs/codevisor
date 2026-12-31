@@ -1,0 +1,138 @@
+namespace server.pi
+
+priv const OLDEST_VERSION: str = "0.81.0"
+priv const SKILL_PREFIX: str = "skill:"
+priv const GATEWAY_EXTENSION: str = "
+export default function (pi) {
+  const url = process.env.CODEVISOR_MCP_GATEWAY_URL;
+  if (!url || typeof pi.registerMcpServer !== \"function\") return;
+  pi.registerMcpServer(process.env.CODEVISOR_MCP_GATEWAY_NAME || \"codevisor\", {
+    url,
+    headers: { Authorization: \"Bearer \" + process.env.CODEVISOR_MCP_GATEWAY_TOKEN },
+    exposure: \"direct\",
+    description: \"Codevisor: the user's apps, browser, terminals and other machines\"
+  });
+}
+"
+
+pub fn open(host: server.harness.Host, emitter: server.harness.Emitter, opening: server.harness.Opening) -> Session needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let program = program_of(opening, host)?
+    let env = opening.launch_env(host.env_for(opening.folder)?)
+    let args: Vec<str> = []
+    if opening.gateway is .Some(gateway) {
+        args.push("-e")
+        args.push(server.harness.write_launch_file(host, "pi", "codevisor-gateway.ts", GATEWAY_EXTENSION)?)
+        env.set("CODEVISOR_MCP_GATEWAY_NAME", gateway.name)
+        env.set("CODEVISOR_MCP_GATEWAY_URL", gateway.url)
+        env.set("CODEVISOR_MCP_GATEWAY_TOKEN", gateway.token)
+    }
+    if opening.resume is .Some(resumed) {
+        args.push("--session")
+        args.push(resumed.clone())
+    } else if opening.options.fork_from is .Some(source) {
+        args.push("--fork")
+        args.push(source.clone())
+    }
+    let trusted = if opening.definition.launch.trust is .Some(flag) { host.flags.supported_args(program, flag, env, host.home) } else { [] }
+    trusted.append_cloned(args)
+    let session = start(host, emitter, program, trusted, opening.folder, env)?
+    match try session.prepare() {
+        .Ok(_) => move session,
+        .Err(failure) => {
+            session.client.close_later(host)
+            Session.release(move session)
+            fail failure.clone()
+        },
+    }
+}
+
+pub fn probe_sign_in(host: server.harness.Host, opening: server.harness.Opening) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let program = program_of(opening, host)?
+    let env = opening.launch_env(host.shell_env())
+    let folder = env.get("HOME") ?? host.folder.clone()
+    let emitter = server.harness.Emitter.new(host.journal)
+    defer server.harness.Emitter.release(move emitter)
+    let session = start(host, emitter, program, ["--no-session"], folder, env)?
+    let listed = try session.client.request("get_available_models", server.values.object())
+    let has_quit = session.client.child.has_exited()
+    session.client.close_later(host)
+    Session.release(move session)
+    let described = server.values.object().with_flag("canLogout", false).with("methods", server.values.list([]))
+    match listed {
+        .Ok(models) => if models.items_of("models").len > 0 {
+            described.with_text("state", "authenticated")
+        } else {
+            described.with_text("detail", "Sign in to a provider to use Pi.").with_text("state", "unauthenticated")
+        },
+        .Err(refusal) => {
+            let said = if has_quit { "Pi couldn’t start: ${refusal.message}" } else { refusal.message.clone() }
+            described.with_text("detail", server.harness.failure_detail(said) ?? "Couldn't check Pi's sign-in.").with_text("state", "error")
+        },
+    }
+}
+
+priv fn program_of(opening: server.harness.Opening, host: server.harness.Host) -> str needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let .Some(program) = opening.definition.located(host.shell_env()) else { fail server.harness.failed("pi not found on PATH") }
+    program
+}
+
+priv fn start(
+    host: server.harness.Host,
+    emitter: server.harness.Emitter,
+    program: str,
+    args: Vec<str>,
+    folder: str,
+    env: server.environment.Environment,
+) -> Session needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let all: Vec<str> = ["--mode", "rpc"]
+    all.append_cloned(args)
+    let launch = server.processes.Launch { program: program.clone(), args: all, folder: folder.clone(), env: .Some(env.clone()) }
+    let (client, incoming) = server.harness.connect(host, launch, dialect())?
+    let session = Session.begin(move client, host, emitter)
+    session.follow(move incoming)
+    move session
+}
+
+priv fn dialect() -> server.harness.Dialect {
+    server.harness.Dialect { speech: .PiCommands, keeps_replies_in_order: true, exit_message: "pi exited", closed_message: "Pi was closed." }
+}
+
+priv fn Session.prepare(session: Session) fails { server.harness.Failure } {
+    let nothing = server.values.object()
+    let known = session.command("get_state", nothing)?
+    session.change { mut state =>
+        state.key = known.owned("sessionId") ?? "undefined"
+        state.choices.model = model_from(known.record("model"))
+        state.choices.level = known.owned("thinkingLevel")
+    }
+    let models = models_from(session.command("get_available_models", nothing)?)
+    session.change { mut state => state.choices.models = models.clone() }
+    if (try session.read_thinking_levels()) is .Err(_) {
+        fail server.harness.failed("This version of Pi is too old for Codevisor. Update Pi to $OLDEST_VERSION or newer.")
+    }
+    let listed = try session.command("get_commands", nothing)
+    session.change { mut state =>
+        if listed is .Ok(commands) { state.skills = .Some(skills_from(commands)) }
+        state.is_attached = true
+    }
+}
+
+priv fn skills_from(listed: server.values.Value) -> server.values.Value {
+    let skills: Vec<server.values.Value> = []
+    for command in listed.items_of("commands") { if skill_from(command) is .Some(skill) { skills.push(skill) } }
+    server.harness.session_skills(skills, "/", [server.harness.COMPACT_COMMAND.clone(), server.harness.FORK_COMMAND.clone()])
+}
+
+priv fn skill_from(command: server.values.Value) -> Option<server.values.Value> {
+    if !command.is_text("source", "skill") { return .None }
+    let invocation = command.owned("name")?
+    let .Ok(name) = try invocation.strip_prefix(SKILL_PREFIX) else { return .None }
+    let description = std.text.trim(command.owned("description") ?? "").clone()
+    let place = command.owned("location") ?? ""
+    let is_known_place = place == "user" || place == "project"
+    .Some(server.values.object()
+        .with_text("invocation", "/$invocation")
+        .with_text("name", name)
+        .with_some_text("description", if description == "" { Option.None } else { Option.Some(description) })
+        .with_some_text("source", if is_known_place { Option.Some(place) } else { Option.None }))
+}

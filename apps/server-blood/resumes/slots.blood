@@ -1,0 +1,20 @@
+namespace server.resumes
+
+priv const MOST_STARTING: u64 = 4
+priv const START_PATIENCE_MS: f64 = 120000.0
+
+fn free_slots(app: server.app.App) -> u64 needs { server.app.AppHost } {
+    for name in app.resume_slots.names() {
+        let is_over = if app.resume_slots.get(name) is .Some(until) { (until.as_number() ?? 0.0) <= server.text.now_ms() } else { false }
+        if is_over { app.resume_slots.drop(name) }
+    }
+    MOST_STARTING.saturating_sub(app.resume_slots.names().len())
+}
+
+fn next_slot_expiry(app: server.app.App) -> Option<f64> {
+    let next: Option<f64> = .None
+    for until in app.resume_slots.values() { next = .Some(std.num.min(until.as_number() ?? 0.0, next ?? f64.MAX)) }
+    next
+}
+
+fn hold_slot(app: server.app.App, chat: str) needs { server.app.AppHost } { app.resume_slots.put(chat, server.values.real(server.text.now_ms() + START_PATIENCE_MS)) }

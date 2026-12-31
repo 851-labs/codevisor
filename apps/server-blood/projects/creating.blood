@@ -1,0 +1,45 @@
+namespace server.projects
+
+pub fn add_project(app: server.app.App, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
+    let wanted = request.clone()
+    if request.owned("repoUrl") is .None { wanted = wanted.with_some_text("repoUrl", folder_origin(app, request.said("folderPath"))?) }
+    app.store.with_mutex({ mut store => store.atomic({ mut store =>
+        let project = server.workspaces.create_project(mut store.db, wanted)?
+        let _ = store.say("project.created", project.said("id"), project)?
+        project
+    })? })
+}
+
+pub fn scratch_project(app: server.app.App, id: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let name = claimed_folder(app)?
+    let request = server.values.object().with_some_text("id", id).with_text("folderPath", "${app.settings.scratch_root()}/$name").with_text("name", name)
+    app.store.with_mutex({ mut store => store.atomic({ mut store =>
+        let project = server.workspaces.create_project(mut store.db, request)?
+        let _ = store.say("project.created", project.said("id"), project)?
+        project
+    })? })
+}
+
+pub fn undo_scratch_project(app: server.app.App, project: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
+    let id = project.said("id")
+    app.with_store({ mut store => server.workspaces.delete_project(mut store.db, id)? })?
+    let _ = app.say("project.deleted", id, server.values.object().with_text("id", id))?
+    let .Some(location) = local_location(app, project) else { return }
+    let _ = app.runner.checkouts("removeEmptyDirectory", [server.values.text(location.said("folderPath"))])?
+}
+
+priv fn claimed_folder(app: server.app.App) -> str needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    server.storage.require_connected(app)?
+    let request = server.values.object()
+        .with_text("root", app.settings.scratch_root())
+        .with("alsoTakenIn", server.values.texts([app.settings.old_scratch_root()]))
+        .with("naming", server.values.object().with_text("style", app.settings.worktree_name_style))
+    let claimed = app.runner.checkouts("claimNamedFolder", [request])?
+    let .Some(name) = claimed.as_text() else { fail server.http.refused(500, "Could not allocate a scratch workspace folder") }
+    name.to_owned()
+}
+
+priv fn folder_origin(app: server.app.App, folder: str) -> Option<str> needs { server.app.AppHost } fails { server.link.Failure } {
+    if !is_folder(app, folder)? { return .None }
+    origin_of(app, folder, git_environment(app)?)?
+}

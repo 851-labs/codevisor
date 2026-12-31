@@ -1,0 +1,47 @@
+namespace server.routes
+
+priv const GIT_PATIENCE_NS: u64 = 2000000000
+
+fn public_reply(app: server.app.App, request: server.http.Request) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.db.Failure } {
+    if request.is("GET", "/v1/health") { return .Some(server.http.ok(health(app))) }
+    if request.is("GET", "/v1/discovery") { return .Some(server.http.ok(discovery(app)?)) }
+    .None
+}
+
+priv fn health(app: server.app.App) -> server.values.Value needs { server.app.AppHost } {
+    let settings = app.settings.clone()
+    server.values.object()
+        .with_flag("ok", true)
+        .with_text("version", settings.version)
+        .with_text("database", "ready")
+        .with_some_text("git", git_state(app))
+        .with_text("bootId", settings.boot_id)
+        .with_number("processId", settings.process_id)
+        .with_flag("appOwned", settings.is_app_owned)
+        .with_some_real("buildNumber", settings.build_number)
+        .with_some_text("sourceRevision", settings.source_revision)
+        .with_flag("serviceManaged", settings.is_service_managed)
+}
+
+priv fn git_state(app: server.app.App) -> Option<str> needs { server.app.AppHost } {
+    let call = app.runner.begin(server.link.service_request("checkouts", "gitInstallation", []), 0)
+    let heard = call.next_within(GIT_PATIENCE_NS)
+    server.link.Call.close(move call)
+    match heard? {
+        .Answered { result } => result.owned("state"),
+        _ => .None,
+    }
+}
+
+priv fn discovery(app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let settings = app.settings.clone()
+    server.values.object()
+        .with_text("serverId", settings.id)
+        .with_text("machineId", app.with_store({ mut store => server.settings.machine_id(mut store.db)? })?)
+        .with_text("name", settings.name)
+        .with_text("kind", settings.kind)
+        .with_text("version", settings.version)
+        .with_text("platform", platform_name())
+        .with_text("hostname", app.settings.hostname)
+        .with_flag("cloudLinked", app.cloud.device() is .Some(_))
+}

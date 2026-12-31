@@ -1,0 +1,140 @@
+namespace server.signins
+
+priv const EXPIRED: str = "This sign-in attempt has expired — start again"
+priv const CUT_SHORT: str = "The sign-in ended before it started"
+
+linear struct Attempt {
+    app: server.app.App,
+    account: server.values.Value,
+    id: str,
+    method: Option<str>,
+    words: std.sync.Channel<Word>,
+    started: std.sync.Sink<Start>,
+}
+
+enum Start { Shown { flow: server.values.Value }, Refused { problem: str } }
+
+fn begin_attempt(app: server.app.App, account: server.values.Value, method: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let id = server.db.new_id()
+    let words = std.sync.Channel.unbounded<Word>()
+    let started = std.sync.Channel.unbounded<Start>()
+    defer std.sync.Channel.release(move started)
+    app.signins.open(id, account.said("id"), words.sink())
+    let attempt = Attempt { app: app.share(), account: account.clone(), id, method: method.clone(), words: move words, started: started.sink() }
+    app.crew.keep(std.sys.Thread.spawn<Attempt, ()>(move attempt, std.sys.Thread.Options {}, |move attempt| {
+        attempt.run()
+        Attempt.end(move attempt)
+    }), { move refused => Attempt.end(move refused) })
+    let start: Start = started.recv() ?? Start.Refused { problem: CUT_SHORT.clone() }
+    match start {
+        .Shown { flow } => flow.clone(),
+        .Refused { problem } => fail server.http.refused(500, problem),
+    }
+}
+
+pub fn answer_attempt(app: server.app.App, id: str, code: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
+    let .Some(account) = app.signins.account_of(id) else { fail server.http.refused(500, EXPIRED) }
+    let heard = std.sync.Channel.unbounded<Option<str>>()
+    defer std.sync.Channel.release(move heard)
+    app.signins.say(id, .Code { text: code.clone(), heard: heard.sink() })
+    if (heard.recv() ?? .Some(EXPIRED.clone())) is .Some(problem) { fail server.http.refused(500, problem) }
+
+    let flow = finished_flow(id, account)
+    say_flow(app, known_account(app, account)?.said("harnessId"), flow)?
+    flow
+}
+
+pub fn cancel_attempt(app: server.app.App, id: str) needs { server.app.AppHost } {
+    if app.signins.account_of(id) is .None { return }
+    let done = std.sync.Channel.unbounded<()>()
+    app.signins.say(id, .Cancel { done: done.sink() })
+    let _: Option<()> = try done.recv()
+    std.sync.Channel.release(move done)
+}
+
+fn cancel_attempts_of(app: server.app.App, account: str) needs { server.app.AppHost } { for id in app.signins.flows_of(account) { cancel_attempt(app, id) } }
+
+fn finished_flow(id: str, account: str) -> server.values.Value { server.values.object().with_text("id", id).with_text("accountId", account).with_text("kind", "complete") }
+
+fn Attempt.show(attempt: Attempt, flow: server.values.Value) needs { server.app.AppHost } {
+    let shown = flow.clone().with_text("id", attempt.id).with_copy_as("accountId", attempt.account, "id")
+    let _ = attempt.started.send(.Shown { flow: shown.clone() })
+    let _: Option<()> = try say_flow(attempt.app, attempt.harness(), shown)
+}
+
+fn Attempt.harness(attempt: Attempt) -> str { attempt.account.said("harnessId") }
+
+fn Attempt.next_word(attempt: Attempt, patience_ns: u64) -> Option<Word> {
+    match move attempt.words.recv_timeout(patience_ns) {
+        .Ok { value } => .Some(move value),
+        .Err { error } => .None,
+    }
+}
+
+fn Attempt.adopt(attempt: Attempt) -> bool needs { server.app.AppHost } {
+    let is_kept: Option<bool> = try adopt_sign_in(attempt.app, attempt.account)
+    is_kept ?? false
+}
+
+fn Attempt.note_failure(attempt: Attempt, problem: str) needs { server.app.AppHost } {
+    let _: Option<server.values.Value> = try record_check(attempt.app, attempt.account.said("id"), check_result("error").with_text("detail", problem))
+}
+
+fn Attempt.say_outcome(attempt: Attempt, is_signed_in: bool) needs { server.app.AppHost } {
+    attempt.app.signins.close(attempt.id)
+    if !is_signed_in { attempt.note_abandoned() }
+    let outcome = server.values.object().with_text("id", attempt.id).with_copy_as("accountId", attempt.account, "id").with_flag("completed", true).with_flag("success", is_signed_in)
+    let _: Option<()> = try say_flow(attempt.app, attempt.harness(), outcome)
+}
+
+fn Attempt.note_abandoned(attempt: Attempt) needs { server.app.AppHost } { server.shared.login_failed(attempt.app, attempt.account.said("id")) }
+
+fn adopt_sign_in(app: server.app.App, account: server.values.Value) -> bool needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
+    let id = account.said("id")
+    if !app.settings.shares_accounts || !server.shared.is_shared_harness(account.said("harnessId")) { return is_usable(settle_sign_in(app, id)?) }
+    server.shared.allowed(try server.shared.capture_login(app, id))?
+    true
+}
+
+fn select_account(app: server.app.App, harness: str, id: str) needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => server.accounts.select_account(mut store.db, harness, id)? })? }
+
+fn Word.is_cancel(word: Word) -> bool { word is .Cancel { .. } }
+
+pub fn settle_sign_in(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
+    let account = check_account(app, id, true)?
+    if is_usable(account) { select_account(app, account.said("harnessId"), id)? }
+    account
+}
+
+priv fn Attempt.run(attempt: Attempt) needs { server.app.AppHost } {
+    let ended = try attempt.sign_in()
+    attempt.note_abandoned()
+    if ended is .Err(failure) { let _ = attempt.started.send(.Refused { problem: failure.message.clone() }) }
+}
+
+priv fn Attempt.sign_in(attempt: Attempt) needs { server.app.AppHost } fails { server.harness.Failure } {
+    if attempt.harness() == GROK { return attempt.sign_in_to_grok()? }
+    let place = attempt.place()?
+    match attempt.harness() {
+        "codex" => attempt.sign_in_to_codex(place)?,
+        "claude-code" => attempt.sign_in_to_claude(place)?,
+        "cursor" => attempt.sign_in_to_cursor(place)?,
+        "muse-code" => attempt.sign_in_to_muse(place)?,
+        _ => attempt.sign_in_to_antigravity(place)?,
+    }
+}
+
+priv fn Attempt.place(attempt: Attempt) -> Place needs { server.app.AppHost } fails { server.harness.Failure } {
+    try { place_of(attempt.app, attempt.account)? } catch {
+        server.http.Refused { message, .. } => fail server.harness.failed(message.clone()),
+        server.db.Failure { message, .. } => fail server.harness.failed(message.clone()),
+    }
+}
+
+priv fn Attempt.end(move attempt: Attempt) needs { server.app.AppHost } {
+    let Attempt { app, account, id, method, words, started } = move attempt
+    app.signins.close(id)
+    std.sync.Sink.release(move started)
+    std.sync.Channel.close_drain(move words, { move word => Word.release(move word) })
+    server.app.App.release(move app)
+}

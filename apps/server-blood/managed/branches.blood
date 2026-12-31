@@ -1,0 +1,109 @@
+namespace server.managed
+
+pub linear struct Branches { priv state: std.sync.Shared<std.sync.Mutex<BranchWork>> }
+
+priv struct BranchWork { is_active: bool, is_saving: bool, checks_again: bool, due: Option<u64>, failures: u64, saved: Option<str> }
+
+priv linear struct BranchKeeper { app: server.app.App }
+
+priv const CHECK_NS: u64 = 10000000000
+priv const FINAL_NS: u64 = 500000000
+priv const LONGEST_RETRY_NS: u64 = 60000000000
+priv const MOST_IDLE_RETRIES: u64 = 3
+priv const MOST_DOUBLINGS: u64 = 3
+priv const LOOK_MS: i64 = 100
+priv const SAVE_MS: u64 = 120000
+
+pub fn Branches.new() -> Branches { Branches { state: std.sync.Shared.new_mutex(BranchWork { is_active: false, is_saving: false, checks_again: false, due: .None, failures: 0, saved: .None }) } }
+
+pub fn Branches.share(branches: Branches) -> Branches { Branches { state: branches.state.share() } }
+
+pub fn Branches.release(move branches: Branches) {
+    let Branches { state } = move branches
+    std.sync.Shared.release_mutex(move state)
+}
+
+pub fn tell_activity(app: server.app.App) needs { std.sys.Clock } {
+    app.managed.branches.heed(app.managed.live.is_busy())
+}
+
+pub fn keep_branch(app: server.app.App) needs { server.app.AppHost } {
+    app.crew.keep(std.sys.Thread.spawn<BranchKeeper, ()>(move BranchKeeper { app: app.share() }, std.sys.Thread.Options {}, |move keeper| {
+        while !keeper.app.is_closing() {
+            std.sys.Clock.sleep(std.time.millis(LOOK_MS))
+            if keeper.app.managed.branches.is_due() { check_branch(keeper.app) }
+        }
+        BranchKeeper.end(move keeper)
+    }), { move refused => BranchKeeper.end(move refused) })
+}
+
+pub fn remember_pushed_branch(app: server.app.App) needs { server.app.AppHost } fails { Trouble } {
+    if assignment_of(app).project.repository is .None { return }
+    if pushed_branch(app)? is .Some(branch) { save_branch(app, branch)? }
+}
+
+priv fn BranchKeeper.end(move keeper: BranchKeeper) needs { server.app.AppHost } {
+    let BranchKeeper { app } = move keeper
+    server.app.App.release(move app)
+}
+
+priv fn Branches.heed(branches: Branches, is_active: bool) needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    branches.state.with_mutex({ mut work =>
+        if work.is_active == is_active { return () }
+        work.is_active = is_active
+        if is_active {
+            if work.due is .None && !work.is_saving { work.due = .Some(now + CHECK_NS) }
+        } else if work.is_saving { work.checks_again = true } else { work.due = .Some(now + FINAL_NS) }
+    })
+}
+
+priv fn Branches.is_due(branches: Branches) -> bool needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    branches.state.with_mutex({ mut work =>
+        let .Some(due) = work.due else { return false }
+        if now < due { return false }
+        work.due = .None
+        work.is_saving = true
+        work.checks_again = false
+        true
+    })
+}
+
+priv fn Branches.settle(branches: Branches, saved: Option<str>, is_failed: bool) needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    branches.state.with_mutex({ mut work =>
+        work.is_saving = false
+        work.failures = if is_failed { work.failures + 1 } else { 0 }
+        if saved is .Some(branch) { work.saved = .Some(branch.clone()) }
+        if work.checks_again { work.due = .Some(now + FINAL_NS) } else if work.failures > 0 && (work.is_active || work.failures <= MOST_IDLE_RETRIES) { work.due = .Some(now + std.num.min(LONGEST_RETRY_NS, CHECK_NS << std.num.min(work.failures - 1, MOST_DOUBLINGS))) } else if work.is_active { work.due = .Some(now + CHECK_NS) }
+    })
+}
+
+priv fn check_branch(app: server.app.App) needs { server.app.AppHost } {
+    match try synced_branch(app) {
+        .Ok(saved) => app.managed.branches.settle(saved, false),
+        .Err(problem) => {
+            log("Could not sync the workspace branch: ${problem.message}")
+            app.managed.branches.settle(.None, true)
+        },
+    }
+}
+
+priv fn synced_branch(app: server.app.App) -> Option<str> needs { server.app.AppHost } fails { Trouble } {
+    let .Some(branch) = pushed_branch(app)? else { return .None }
+    let saved = app.managed.branches.state.with_mutex({ mut work => work.saved.clone() })
+    if saved == .Some(branch.clone()) { return .None }
+    save_branch(app, branch)?
+    .Some(branch)
+}
+
+priv fn pushed_branch(app: server.app.App) -> Option<str> needs { server.app.AppHost } fails { Trouble } {
+    let folder = assignment_of(app).project.folder
+    checked(try with_git(app, { git => server.checkouts.pushed_branch(git, server.git.Place { folder: folder.clone() })? }))?
+}
+
+priv fn save_branch(app: server.app.App, branch: str) needs { server.app.AppHost } fails { Trouble } {
+    let heard = reach(app, Call { method: "PUT", path: sandbox_path(app, "branch"), body: .Some(server.values.object().with_text("branch", branch)), timeout_ms: SAVE_MS })?
+    if !heard.is_good() { fail trouble(heard.status.to_u16(), "Cloud refused the branch update (${heard.status})") }
+}

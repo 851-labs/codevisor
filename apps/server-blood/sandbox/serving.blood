@@ -1,0 +1,88 @@
+namespace server.sandbox
+
+pub const COMMAND: str = "run-code"
+
+const RUN: str = "run"
+const INSPECT: str = "inspect"
+const DONE_NOTICE: str = "done"
+const DEFAULT_BUDGET_MS: u64 = 30000
+
+priv const SHORTEST_BUDGET_MS: u64 = 100
+priv const NS_PER_MS: u64 = 1000000
+priv const NO_MEMORY: str = "out of memory"
+
+pub fn serve_code() -> u8 needs { Engine, std.sys.Stdio } {
+    if Engine.lock_down() != 0 {
+        std.sys.Stdio.eprintln("The code sandbox couldn't be locked down")
+        return 1
+    }
+    let .Some(room) = open_room() else {
+        std.sys.Stdio.eprintln("The code sandbox couldn't start")
+        return 1
+    }
+    defer Room.close(move room)
+    let budget_ms: u64 = DEFAULT_BUDGET_MS
+    for_each_message { message => room.hear(message, mut budget_ms) }
+    0
+}
+
+priv fn for_each_message(act: (server.values.Value) -> ()) needs { std.sys.Stdio } {
+    let lines = server.harness.LineReader.new()
+    let bytes = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut bytes) ?? 0) > 0 {
+        for line in lines.take(bytes.view_of()) { if server.values.parse_json(line) is .Some(message) { act(message) } }
+        bytes.clear()
+    }
+}
+
+priv fn Room.hear(room: Room, message: server.values.Value, mut budget_ms: u64) needs { Engine, std.sys.Stdio } {
+    if message.is_text("method", RUN) {
+        let params = message.record("params")
+        budget_ms = std.num.max((params.number_of("budgetMs") ?? 0.0).to_u64(), SHORTEST_BUDGET_MS)
+        return room.start(params, budget_ms)
+    }
+    if message.is_text("method", INSPECT) { return inspect_code(message.record("params").said("code")) }
+    let heard = room.tell(answer_in(message))
+    conclude(if heard == .Done { room.settle() } else { heard }, budget_ms)
+}
+
+priv fn Room.start(room: Room, params: server.values.Value, budget_ms: u64) needs { Engine, std.sys.Stdio } {
+    let script: Vec<u8> = try {
+        prepared_script(params.said("kind"), params.said("code"))?
+    } catch {
+        Unprepared { message } => return print_done(server.values.object().with_text("error", message)),
+    }
+    room.allow((budget_ms * NS_PER_MS).to_i64())
+    let begun = room.tell(server.values.object().with_text("kind", "begin").with_copy("context", params))
+    conclude(if begun == .Done { room.run(script) } else { begun }, budget_ms)
+}
+
+priv fn inspect_code(code: str) needs { Engine, std.sys.Stdio } {
+    match try prepared_script(INSPECT, code) {
+        .Ok(_) => print_done(server.values.object()),
+        .Err(unprepared) => print_done(server.values.object().with_text("error", unprepared.message)),
+    }
+}
+
+priv fn answer_in(message: server.values.Value) -> server.values.Value {
+    let id = message.part("id") ?? server.values.null()
+    if message.part("error") is .Some(error) && !error.is_null() { return error.with_text("kind", "refusal").with("id", id) }
+    message.record("result").with_text("kind", "answer").with("id", id)
+}
+
+priv fn conclude(outcome: Outcome, budget_ms: u64) needs { std.sys.Stdio } {
+    match outcome {
+        .Done => {},
+        .OutOfTime => print_done(server.values.object().with_text("error", out_of_time(budget_ms)).with_flag("isSpent", true)),
+        .Broken => print_done(server.values.object().with_text("error", NO_MEMORY).with_flag("isSpent", true)),
+    }
+}
+
+priv fn print_done(params: server.values.Value) needs { std.sys.Stdio } {
+    let message = server.values.object().with_text("method", DONE_NOTICE).with("params", params.clone())
+    let _: Option<()> = try std.sys.Stdio.write_out_no_sigpipe(message.to_json_line().view_of())
+}
+
+fn out_of_time(budget_ms: u64) -> str {
+    "Script used its ${budget_ms}ms CPU budget for running JavaScript (time spent waiting on tools does not count); check for an infinite loop"
+}

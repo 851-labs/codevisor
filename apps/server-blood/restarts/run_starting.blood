@@ -1,0 +1,143 @@
+namespace server.restarts
+
+priv struct Checked { accepted: server.values.Value, info: server.values.Value }
+
+priv struct Prepared { harnesses: Vec<str>, refusal: Option<server.http.Refused> }
+
+priv const NO_AGENT_UPDATES: str = "Harness update unavailable"
+priv const NO_SERVER_UPDATES: str = "This server does not support remote updates"
+priv const ALREADY_RUNNING: str = "An update is already running"
+priv const UPDATE_AGAIN: str = "Update again in a moment."
+priv const TOO_LATE: str = "The update can only be cancelled while chats are pausing"
+
+pub fn start_updates(app: server.app.App, wanted: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    server.storage.refuse_while_moving(app, UPDATE_AGAIN)?
+    if run_of(app).is_busy() { return join_run(app, wanted)? }
+    launch(app, wanted, checked_for(app, wanted)?)?
+}
+
+pub fn update_server(app: server.app.App, channel: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    server.storage.refuse_while_moving(app, UPDATE_AGAIN)?
+    let wanted = server.values.object().with("harnessIds", server.values.list([])).with_text("serverChannel", channel)
+    let run = run_of(app)
+    if run.is_accepting {
+        let joined = join_run(app, wanted)?
+        if joined.object_of("server") is .None { fail already_running() }
+        return joined.record("server")
+    }
+    if run.is_busy() && !run.awaits_restart() { fail already_running() }
+    let checked = check_server(app, channel)?
+    let _ = launch(app, wanted, .Some(checked.clone()))?
+    checked.accepted
+}
+
+pub fn cancel_updates(app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    if run_of(app).state != PAUSING { fail server.http.refused(409, TOO_LATE) }
+    cancel(app)
+    run_state(app)?
+}
+
+fn unprepare(app: server.app.App, harnesses: Vec<str>) needs { server.app.AppHost } { for harness in harnesses { server.installs.cancel_update(app, harness) } }
+
+priv fn already_running() -> server.http.Refused { server.http.refused(409, ALREADY_RUNNING) }
+
+priv fn join_run(app: server.app.App, wanted: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let run = run_of(app)
+    if !run.is_accepting { fail already_running() }
+    let prepared = prepare(app, [harness.clone() for harness in wanted.texts_of("harnessIds") if !run.harnesses.contains(harness)])
+    let checked = checked_for(app, wanted)?
+    if !run_of(app).is_accepting {
+        unprepare(app, prepared.harnesses)
+        fail already_running()
+    }
+    let adds_nothing = prepared.harnesses.len() == 0 && checked is .None && !wanted.is_on("holdForAppUpdate")
+    if adds_nothing && prepared.refusal is .Some(refused) { fail refused.clone() }
+
+    let ending = ending_for(wanted, checked)
+    advance(app, { mut run =>
+        run.lead(ending)
+        run.queue.append_cloned(prepared.harnesses)
+        run.harnesses.append_cloned(prepared.harnesses)
+        if !run.scope.is_all { run.scope = run.scope.widened(harness_chats(prepared.harnesses)) }
+    })
+    begin_in_background(app, run_of(app).scope)
+    started(app, checked)?
+}
+
+priv fn launch(app: server.app.App, wanted: server.values.Value, checked: Option<Checked>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let prepared = prepare(app, wanted.texts_of("harnessIds"))
+    let ending = ending_for(wanted, checked)
+    if prepared.harnesses.len() == 0 {
+        if ending is .Continue && prepared.refusal is .Some(refused) { fail refused.clone() }
+        if ending is .RestartServer { .. } {} else { return started(app, checked)? }
+    }
+
+    let now = server.db.now()
+    let scope = if prepared.harnesses.len() == 0 { all_chats() } else { harness_chats(prepared.harnesses) }
+    advance(app, { mut run =>
+        run = Run {
+            state: PAUSING.clone(),
+            harnesses: prepared.harnesses.clone(),
+            started_at: now.clone(),
+            queue: prepared.harnesses.clone(),
+            scope: scope.clone(),
+            ending: ending.clone(),
+            is_accepting: true,
+        }
+    })
+    begin_in_background(app, scope)
+    app.later(.RunUpdates, server.values.object())
+    started(app, checked)?
+}
+
+priv fn started(app: server.app.App, checked: Option<Checked>) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let answer = server.values.object().with("run", run_state(app)?)
+    if checked is .Some(known) { answer.with("server", known.accepted.clone()) } else { answer }
+}
+
+priv fn prepare(app: server.app.App, harnesses: Vec<str>) -> Prepared needs { server.app.AppHost } {
+    let ready: Vec<str> = []
+    let refusal: Option<server.http.Refused> = .None
+    for harness in harnesses {
+        if ready.contains(harness) { continue }
+        match try prepare_one(app, harness) {
+            .Ok(_) => ready.push(harness.clone()),
+            .Err(refused) => {
+                log("Skipping the $harness update: ${refused.message}")
+                if refusal is .None { refusal = .Some(refused.clone()) }
+            },
+        }
+    }
+    Prepared { harnesses: ready, refusal }
+}
+
+priv fn prepare_one(app: server.app.App, harness: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    if !app.settings.has_installs { fail server.http.refused(501, NO_AGENT_UPDATES) }
+    server.installs.prepare_update(app, harness)?
+}
+
+priv fn checked_for(app: server.app.App, wanted: server.values.Value) -> Option<Checked> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let .Some(channel) = wanted.owned("serverChannel") else { return .None }
+    .Some(check_server(app, channel)?)
+}
+
+priv fn check_server(app: server.app.App, channel: str) -> Checked needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    if !server.updates.is_offered(app) { fail server.http.refused(409, NO_SERVER_UPDATES) }
+    let info = server.http.allowed(try server.updates.check(app, channel, true))?
+    announce_update(app, info)?
+    if !info.is_on("updateAvailable") {
+        return Checked { accepted: server.values.object().with_flag("accepted", false).with_text("targetVersion", info.said("currentVersion")), info }
+    }
+    let accepted = server.values.object()
+        .with_flag("accepted", true)
+        .with_text("targetVersion", info.said("latestVersion"))
+        .with_copy_as("targetBuildNumber", info, "latestBuildNumber")
+        .with_flag("draining", remaining(app)? > 0)
+    Checked { accepted, info }
+}
+
+priv fn ending_for(wanted: server.values.Value, checked: Option<Checked>) -> Ending {
+    let channel = wanted.said("serverChannel")
+    if checked is .Some(known) && known.accepted.is_on("accepted") { return Ending.RestartServer { channel, info: known.info.clone() } }
+    if wanted.is_on("holdForAppUpdate") { Ending.HoldForApp } else { Ending.Continue }
+}

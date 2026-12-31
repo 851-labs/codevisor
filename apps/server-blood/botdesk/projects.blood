@@ -1,0 +1,85 @@
+namespace server.botdesk
+
+priv struct Changed { bot: server.values.Value, notice: Option<str> = .None }
+
+priv enum Change { Add { project: str }, Remove { project: str } }
+
+fn bot_project_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.id_at("POST", "/v1/bots/:id/projects")? is .Some(id) {
+        let bot = known_bot(app, id)?
+        return .Some(apply_change(app, bot, false, .Add { project: connection.shaped("AddBotProjectRequest")?.said("projectId") })?)
+    }
+    if request.id_at("POST", "/v1/sessions/:id/bot/projects")? is .Some(chat) {
+        let bot = bot_of_own_chat(app, chat)?
+        return .Some(apply_change(app, bot, true, .Add { project: connection.shaped("AddBotProjectRequest")?.said("projectId") })?)
+    }
+    if request.at("DELETE", "/v1/bots/:id/projects/:projectId")? is .Some(found) {
+        return .Some(apply_change(app, known_bot(app, found.said("id"))?, false, .Remove { project: found.said("projectId") })?)
+    }
+    if request.at("DELETE", "/v1/sessions/:id/bot/projects/:projectId")? is .Some(found) {
+        return .Some(apply_change(app, bot_of_own_chat(app, found.said("id"))?, true, .Remove { project: found.said("projectId") })?)
+    }
+    .None
+}
+
+pub fn tell_bot(app: server.app.App, bot: server.values.Value, kind: str, notice: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let _ = server.prompts.queue_from_system(app, bot.said("sessionId"), "<codevisor-event type=\"$kind\">\n$notice\n</codevisor-event>")?
+    server.prompts.drain_later(app, bot.said("sessionId"))
+}
+
+priv fn bot_of_own_chat(app: server.app.App, chat: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } { server.sessions.bot_of_chat(app, chat)? ?? fail server.http.refused(403, "Only a bot's own chat can change its projects") }
+
+priv fn apply_change(app: server.app.App, bot: server.values.Value, is_own: bool, change: Change) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let id = bot.said("id")
+    let changed = app.in_lane("bot:$id", { =>
+        let current = known_bot(app, id)?
+        match change {
+            .Add { project } => add_project(app, current, project)?,
+            .Remove { project } => remove_project(app, current, project)?,
+        }
+    })?
+    let .Some(notice) = changed.notice else { return server.http.ok(changed.bot) }
+    tell_changed(app, changed.bot)?
+    if !is_own { let _ = try tell_bot(app, changed.bot, "bot.projects_changed", notice) }
+    server.http.ok(changed.bot)
+}
+
+priv fn add_project(app: server.app.App, current: server.values.Value, project: str) -> Changed needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    for checkout in current.items_of("projects") { if server.sessions.is_same(checkout.said("projectId"), project) { return Changed { bot: current.clone() } } }
+    let sources = sources_of(app, [project.clone()])?
+    let root = current.said("rootPath")
+    let folders = std.Set.new<str>()
+    for name in app.runner.checkouts("directoryNames", [server.values.text(root)])?.texts() { folders.insert(name.clone()) }
+    for checkout in current.items_of("projects") { folders.insert(checkout.said("folderName")) }
+    let checkout = check_out(app, server.files.name_of(root), sources[0], mut folders)?
+    let saved = try app.with_store({ mut store => server.bots.add_bot_project(mut store.db, current.said("id"), checkout.record())? })
+    if saved is .Err(_) { checkout.undo(app) }
+    let bot = server.db.passed(move saved)?
+    let _ = sync_instructions(app, bot)
+    let added = checkout.source.project
+    let notice = "The user added the repository ${added.said("name")} to this bot. Its read-only checkout is at `${checkout.folder_name}/` (projectId `${added.said("id")}`), and AGENTS.md lists every repository you have now."
+    Changed { bot, notice: .Some(notice) }
+}
+
+priv fn remove_project(app: server.app.App, current: server.values.Value, project: str) -> Changed needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(checkout) = checkout_of(current, project) else { fail server.http.not_found("Project $project isn't part of the bot ${current.said("name")}") }
+    let id = checkout.said("projectId")
+    let removed = server.projects.project_or_fail(app, id)?
+    let bot = app.with_store({ mut store => server.bots.remove_bot_project(mut store.db, current.said("id"), id)? })?
+    let _ = try { remove_checkout(app, bot, checkout)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    }
+    let _ = sync_instructions(app, bot)
+    let notice = "The user removed the repository ${removed.said("name")} (projectId `$id`) from this bot. Its `${checkout.said("folderName")}/` checkout is gone, and AGENTS.md lists every repository you have now."
+    Changed { bot, notice: .Some(notice) }
+}
+
+priv fn checkout_of(bot: server.values.Value, project: str) -> Option<server.values.Value> {
+    for checkout in bot.items_of("projects") { if server.sessions.is_same(checkout.said("projectId"), project) { return .Some(checkout.clone()) } }
+    .None
+}

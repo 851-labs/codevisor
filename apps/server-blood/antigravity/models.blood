@@ -1,0 +1,110 @@
+namespace server.antigravity
+
+pub const MODEL_OPTION: str = "model"
+pub const EFFORT_OPTION: str = "thought_level"
+
+priv const LISTED: str = "^([A-Za-z0-9][\\w.-]*)(?:\\t|\\s{2,})\\s*(\\S.*?)\\s*$$"
+priv const TIERED: str = "^(.*\\S)\\s+\\(([^()]+)\\)$$"
+priv const USUAL_TIER: str = "medium"
+
+pub struct Choices { pub models: Vec<Model> = [], pub model: Option<str> = .None, pub tier: Option<str> = .None }
+
+pub struct Model { pub id: str, pub name: str, pub variants: Vec<Variant> }
+
+pub struct Variant { pub slug: str, pub tier: Option<str> = .None, pub label: str = "" }
+
+pub fn models_from(listed: str) -> Vec<Model> {
+    let models: Vec<Model> = []
+    for line in listed.split("\n") {
+        let .Some(found) = server.text.first_match(std.text.trim(line), LISTED) else { continue }
+        add_listed(mut models, found.said(1), found.said(2))
+    }
+    models
+}
+
+pub fn Choices.of(models: Vec<Model>) -> Choices {
+    let choices = Choices { models: models.clone() }
+    choices.settle()
+    choices
+}
+
+pub fn Choices.picked(choices: Choices) -> Option<Model> {
+    for model in choices.models { if choices.model == .Some(model.id.clone()) { return .Some(model.clone()) } }
+    if choices.models.len() == 0 { .None } else { .Some(choices.models[0].clone()) }
+}
+
+pub fn Choices.variant(choices: Choices) -> Option<Variant> {
+    let model = choices.picked()?
+    for variant in model.variants { if variant.tier == choices.tier { return .Some(variant.clone()) } }
+    .Some(model.usual_variant())
+}
+
+pub fn Choices.pick(mut choices: Choices, id: str, value: str) -> bool fails { server.harness.Failure } {
+    match id {
+        "model" => choices.pick_model(value)?,
+        "thought_level" => choices.pick_tier(value)?,
+        _ => fail server.harness.failed("Antigravity has no setting named $id"),
+    }
+}
+
+pub fn Choices.options(choices: Choices) -> server.values.Value {
+    let .Some(model) = choices.picked() else { return server.values.list([]) }
+    let models = [server.harness.choice(known.name, known.id) for known in choices.models]
+    let options = server.values.list([server.harness.named_option(MODEL_OPTION, "Model", "model", model.id, models)])
+    let tiers = [server.harness.choice(variant.label, variant.tier.clone() ?? "") for variant in model.variants if variant.tier is .Some(_)]
+    if tiers.len() < 2 { return options }
+    let .Some(variant) = choices.variant() else { return options }
+    options.push(server.harness.named_option(EFFORT_OPTION, "Reasoning", "thought_level", variant.tier.clone() ?? "", tiers))
+    options
+}
+
+priv fn add_listed(mut models: Vec<Model>, slug: str, shown: str) {
+    let tiered = server.text.first_match(shown, TIERED)
+    let variant = Variant { slug: slug.clone() }
+    let name = shown.clone()
+    if tiered is .Some(found) {
+        name = found.said(1)
+        variant.label = found.said(2)
+        variant.tier = .Some(server.text.replaced(std.text.lower(found.said(2)), "\\s+", { found => "-" }))
+    }
+    let id = family_of(slug, variant.tier)
+    let known = models.find_index { model => model.id == id }
+    match known {
+        .Some(at) => models[at].variants.push(variant),
+        .None => models.push(Model { id, name, variants: [variant] }),
+    }
+}
+
+priv fn family_of(slug: str, tier: Option<str>) -> str {
+    let .Some(known) = tier else { return slug.clone() }
+    let ending = "-$known"
+    if !std.text.lower(slug).ends_with(ending) { return slug.clone() }
+    slug[..slug.len - ending.len].clone()
+}
+
+priv fn Model.usual_variant(model: Model) -> Variant {
+    for variant in model.variants { if variant.tier == .Some(USUAL_TIER) { return variant.clone() } }
+    model.variants[0].clone()
+}
+
+priv fn Choices.settle(mut choices: Choices) {
+    let .Some(model) = choices.picked() else { return }
+    choices.model = .Some(model.id.clone())
+    choices.tier = if choices.variant() is .Some(variant) { variant.tier.clone() } else { Option.None }
+}
+
+priv fn Choices.pick_model(mut choices: Choices, value: str) -> bool fails { server.harness.Failure } {
+    if !choices.models.any({ model => model.id == value }) { fail server.harness.failed("Unknown model: $value") }
+    if choices.model == .Some(value.clone()) { return false }
+    choices.model = .Some(value.clone())
+    choices.settle()
+    true
+}
+
+priv fn Choices.pick_tier(mut choices: Choices, value: str) -> bool fails { server.harness.Failure } {
+    let is_known = if choices.picked() is .Some(model) { model.variants.any({ variant => variant.tier == .Some(value.clone()) }) } else { false }
+    if !is_known { fail server.harness.failed("Unknown reasoning level: $value") }
+    if choices.tier == .Some(value.clone()) { return false }
+    choices.tier = .Some(value.clone())
+    true
+}

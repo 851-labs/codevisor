@@ -1,0 +1,82 @@
+namespace server.chats
+
+pub struct StoredFiles { pub ids: std.Set<str>, pub digests: std.Set<str> }
+
+@derive(sql.Row) struct EncodedRow { session_id: str, encoded: str }
+
+@derive(sql.Row) struct StoredFile { id: str, sha256: str }
+
+priv const FILE_ID_KEY: str = "fileId"
+priv const FILE_ID: str = r#"\\*"fileId\\*":\\*"([^"\\]+)"#
+priv const LINK_FILE: str = """
+    insert or ignore into session_files (session_id, file_id)
+      select ?, id from files where id = ?
+    """
+priv const PURGE_LINKED_FILES: str = """
+    update files set purge_with_chats = 1
+      where purge_with_chats = 0
+        and exists (select 1 from session_files where file_id = files.id)
+    """
+priv const STORED_FILES: str = "select id, sha256 from files"
+
+pub fn link_session_files(mut db: server.db.Database, session: str, payload: str) needs { server.db.Host } fails { server.db.Failure } {
+    if !payload.contains(FILE_ID_KEY) { return }
+    for file in referenced_files(payload) { let _ = db.run(LINK_FILE, [sql.text(session), sql.text(file)])? }
+}
+
+pub fn link_files_from(mut db: server.db.Database, source: u64) needs { server.db.Host } fails { server.db.Failure } {
+    for row in db.all<EncodedRow>(file_sources()[source], [])? { link_session_files(mut db, row.session_id, row.encoded)? }
+}
+
+pub fn purge_linked_files_with_chats(mut db: server.db.Database) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(PURGE_LINKED_FILES, [])?
+}
+
+pub fn stored_files(mut db: server.db.Database) -> StoredFiles needs { server.db.Host } fails { server.db.Failure } {
+    let stored = StoredFiles { ids: std.Set.new<str>(), digests: std.Set.new<str>() }
+    for file in db.all<StoredFile>(STORED_FILES, [])? {
+        stored.ids.insert(file.id.clone())
+        stored.digests.insert(file.sha256.clone())
+    }
+    stored
+}
+
+pub fn referenced_files(payload: str) -> Vec<str> {
+    let found: Vec<str> = []
+    for match_ in server.text.all_matches(payload, FILE_ID) {
+        let id = match_.said(1)
+        if !found.contains(id) { found.push(id) }
+    }
+    found
+}
+
+pub fn file_sources() -> Vec<str> {
+    [
+        """
+        select session_id, attachments as encoded from chat_items
+          where attachments like '%fileId%'
+        """,
+        """
+        select chat_items.session_id, json_object('fileId', chat_item_media.file_id) as encoded
+          from chat_item_media join chat_items on chat_items.id = chat_item_media.item_id
+        """,
+        """
+        select chat_items.session_id, transcript_entries.payload as encoded
+          from transcript_entries join chat_items on chat_items.id = transcript_entries.item_id
+          where transcript_entries.payload like '%fileId%'
+        """,
+        """
+        select chat_items.session_id, transcript_body_chunks.text as encoded
+          from transcript_body_chunks join chat_items on chat_items.id = transcript_body_chunks.item_id
+          where transcript_body_chunks.text like '%fileId%'
+        """,
+        """
+        select session_id, attachments as encoded from conversation_items
+          where attachments like '%fileId%'
+        """,
+        """
+        select session_id, payload as encoded from session_events
+          where payload like '%fileId%'
+        """,
+    ]
+}

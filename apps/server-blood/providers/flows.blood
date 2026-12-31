@@ -1,0 +1,89 @@
+namespace server.providers
+
+pub linear struct Flows { priv all: std.sync.Shared<std.sync.Mutex<Vec<Flow>>> }
+
+struct Shown { value: server.values.Value, revision: u64 }
+
+enum Word { Said { text: str }, Stopped }
+
+priv linear struct Flow { id: str, value: server.values.Value, revision: u64, words: std.sync.Sink<Word> }
+
+priv const MOST_REMEMBERED: u64 = 64
+priv const LOOK_MS: i64 = 5
+
+pub fn Flows.new() -> Flows { Flows { all: std.sync.Shared.new_mutex(Vec.new_linear<Flow>()) } }
+
+pub fn Flows.share(flows: Flows) -> Flows { Flows { all: flows.all.share() } }
+
+pub fn Flows.release(move flows: Flows) {
+    let Flows { all } = move flows
+    std.sync.Shared.release_mutex_with(move all, { move last => std.Vec.drain_with(move last, { move flow => Flow.release(move flow) }) })
+}
+
+
+fn Flows.open(flows: Flows, id: str, value: server.values.Value, move words: std.sync.Sink<Word>) {
+    let flow = Flow { id: id.clone(), value: value.clone(), revision: 0, words: move words }
+    let oldest: Option<Flow> = flows.all.with_mutex({ mut all =>
+        all.push_linear(move flow)
+        if all.len_linear() <= MOST_REMEMBERED { return Option<Flow>.None }
+        let at = all.find_index({ known => is_over(known.value) }) ?? return Option<Flow>.None
+        try all.swap_remove(at)
+    })
+    if move oldest is .Some(gone) { Flow.release(move gone) }
+}
+
+fn Flows.show(flows: Flows, id: str, value: server.values.Value) {
+    flows.all.with_mutex({ mut all =>
+        for flow in mut all {
+            if flow.id != id { continue }
+            flow.value = value.clone()
+            flow.revision += 1
+        }
+    })
+}
+
+fn Flows.look(flows: Flows, id: str) -> Option<Shown> {
+    flows.all.with_mutex({ mut all =>
+        for flow in all { if flow.id == id { return Option<Shown>.Some(Shown { value: flow.value.clone(), revision: flow.revision }) } }
+        Option<Shown>.None
+    })
+}
+
+fn Flows.take_answer(flows: Flows, id: str) -> Option<u64> {
+    flows.all.with_mutex({ mut all =>
+        for flow in mut all {
+            if flow.id != id || !flow.value.is_text("state", "waiting") { continue }
+            flow.value = flow.value.clone().without("prompt").without("event").with_text("state", "running")
+            flow.revision += 1
+            return Option<u64>.Some(flow.revision)
+        }
+        Option<u64>.None
+    })
+}
+
+fn Flows.say(flows: Flows, id: str, word: Word) { flows.all.with_mutex({ mut all => for flow in all { if flow.id == id { let _ = flow.words.send(word.clone()) } } }) }
+
+fn Flows.drop(flows: Flows, id: str) {
+    flows.say(id, .Stopped)
+    let found: Option<Flow> = flows.all.with_mutex({ mut all =>
+        let at = all.find_index({ flow => flow.id == id }) ?? return Option<Flow>.None
+        try all.swap_remove(at)
+    })
+    if move found is .Some(flow) { Flow.release(move flow) }
+}
+
+fn Flows.wait_past(flows: Flows, id: str, revision: u64, patience_ms: u64) -> Option<server.values.Value> needs { std.sys.Clock } {
+    let until = std.sys.Clock.now() + patience_ms * 1000000
+    loop {
+        let shown = flows.look(id)?
+        if shown.revision > revision || std.sys.Clock.now() >= until { return .Some(shown.value) }
+        std.sys.Clock.sleep(std.time.millis(LOOK_MS))
+    }
+}
+
+fn is_over(flow: server.values.Value) -> bool { flow.is_text("state", "complete") || flow.is_text("state", "error") }
+
+priv fn Flow.release(move flow: Flow) {
+    let Flow { id, value, revision, words } = move flow
+    std.sync.Sink.release(move words)
+}

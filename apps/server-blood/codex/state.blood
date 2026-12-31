@@ -1,0 +1,106 @@
+namespace server.codex
+
+pub linear struct State {
+    pub key: str,
+    pub thread: str,
+    pub folder: str,
+    pub is_attached: bool,
+    pub client: server.harness.Client,
+    pub emitter: server.harness.Emitter,
+    pub choices: Choices,
+    pub skills: Option<Vec<Skill>>,
+    pub active_turn: Option<str>,
+    pub held_turn: Option<str>,
+    pub turn_error: Option<TurnError>,
+    pub prompt: Option<std.sync.Sink<str>>,
+    pub is_interrupted: bool,
+    pub is_paused: bool,
+    pub rejects_summaries: bool,
+    pub last_title: str,
+    pub streamed_edits: Vec<str>,
+    pub message_phases: std.Map<str, str>,
+    pub item_titles: std.Map<str, str>,
+    pub agent_runs: std.Map<str, str>,
+    pub agent_run_turns: std.Map<str, str>,
+    pub commands: Vec<TurnCommand>,
+    pub goal: Option<server.values.Value>,
+    pub goal_sent_at: u64,
+    pub waiting_goal: Option<server.values.Value>,
+    pub questions: Vec<HeldQuestion>,
+    pub later_question: Option<LaterQuestion>,
+    pub context: Option<server.values.Value>,
+    pub limits: Option<server.values.Value>,
+    pub titling: Titling,
+    pub token: Option<server.harness.AccessToken>,
+}
+
+@derive(Eq) pub struct TurnCommand { pub thread: str, pub process: str }
+
+pub fn State.new(folder: str, client: server.harness.Client, emitter: server.harness.Emitter) -> State {
+    State {
+        key: "",
+        thread: "",
+        folder: folder.clone(),
+        is_attached: false,
+        client: client.share(),
+        emitter: emitter.share(),
+        choices: Choices {},
+        skills: .None,
+        active_turn: .None,
+        held_turn: .None,
+        turn_error: .None,
+        prompt: .None,
+        is_interrupted: false,
+        is_paused: false,
+        rejects_summaries: false,
+        last_title: "",
+        streamed_edits: [],
+        message_phases: std.Map.new<str, str>(),
+        item_titles: std.Map.new<str, str>(),
+        agent_runs: std.Map.new<str, str>(),
+        agent_run_turns: std.Map.new<str, str>(),
+        commands: [],
+        goal: .None,
+        goal_sent_at: 0,
+        waiting_goal: .None,
+        questions: [],
+        later_question: .None,
+        context: .None,
+        limits: .None,
+        titling: Titling.new(),
+        token: .None,
+    }
+}
+
+pub fn State.release(move state: State) {
+    let State {
+        key, thread, folder, is_attached, client, emitter, choices, skills, active_turn, held_turn, turn_error, prompt, is_interrupted, is_paused,
+        rejects_summaries, last_title, streamed_edits, message_phases, item_titles, agent_runs, agent_run_turns, commands, goal, goal_sent_at,
+        waiting_goal, questions, later_question, context, limits, titling, token,
+    } = move state
+    server.harness.Client.release(move client)
+    server.harness.Emitter.release(move emitter)
+    if move prompt is .Some(sink) { std.sync.Sink.release(move sink) }
+    Titling.release(move titling)
+}
+
+pub fn State.expect_prompt(mut state: State, move sink: std.sync.Sink<str>) {
+    if std.mem.replace(mut state.prompt, .Some(move sink)) is .Some(earlier) { finish_prompt(move earlier, "cancelled") }
+}
+
+pub fn State.end_prompt(mut state: State, reason: str) {
+    if std.mem.replace(mut state.prompt, .None) is .Some(sink) { finish_prompt(move sink, reason) }
+}
+
+pub fn finish_prompt(move sink: std.sync.Sink<str>, reason: str) {
+    let _ = sink.send(reason.clone())
+    std.sync.Sink.release(move sink)
+}
+
+pub fn State.note_command(mut state: State, notice: server.values.Value) {
+    let .Some(item) = notice.object_of("item") else { return }
+    if !item.is_text("type", "commandExecution") { return }
+    let .Some(process) = item.text_of("processId") else { return }
+    let command = TurnCommand { thread: text_in(notice, "threadId") ?? state.thread.clone(), process: process.to_owned() }
+    if !state.commands.contains(command) { state.commands.push(command) }
+}

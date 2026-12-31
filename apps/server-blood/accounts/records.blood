@@ -1,0 +1,88 @@
+namespace server.accounts
+
+priv const ACCOUNTS: str = """
+    select a.*,
+        case when s.account_id = a.id then 1 else 0 end as is_active
+      from harness_accounts a
+      left join harness_account_selection s on s.harness_id = a.harness_id
+    """
+priv const ACCOUNT_COLUMNS: str = """
+    id harness_id profile_kind profile_key label email organization_id auth_method auth_state is_active? can_login? can_logout? last_checked_at detail created_at updated_at
+    """
+priv const UPDATE_SIGN_IN: str = """
+    update harness_accounts set
+        label = ?, email = ?, organization_id = ?, auth_method = ?, auth_state = ?,
+        can_login = ?, can_logout = ?, last_checked_at = ?, detail = ?, updated_at = ?
+      where id = ? and removed_at is null
+    """
+priv const SELECT_ACCOUNT: str = """
+    insert into harness_account_selection (harness_id, account_id) values (?, ?)
+      on conflict(harness_id) do update set account_id = excluded.account_id
+    """
+priv const DESELECT_ACCOUNT: str = "delete from harness_account_selection where account_id = ?"
+priv const REMOVE_ACCOUNT: str = "update harness_accounts set removed_at = ?1, updated_at = ?1 where id = ?2"
+priv const CHAT_USING: str = "select id from sessions where harness_account_id = ? limit 1"
+priv const BIND_CHAT: str = "update sessions set harness_account_id = ? where id = ?"
+priv const REBIND_CHATS: str = "update sessions set harness_account_id = ? where harness_account_id = ?"
+
+pub fn accounts(mut db: server.db.Database, harness: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let rows = db.rows("$ACCOUNTS where a.harness_id = ? and a.removed_at is null order by is_active desc, a.created_at asc", [sql.text(harness)])?
+    [server.db.shown(row, ACCOUNT_COLUMNS) for row in rows]
+}
+
+pub fn account(mut db: server.db.Database, id: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.row("$ACCOUNTS where a.id = ? and a.removed_at is null", [sql.text(id)])? else { return .None }
+    .Some(server.db.shown(row, ACCOUNT_COLUMNS))
+}
+
+pub fn require_account(mut db: server.db.Database, id: str) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(known) = account(mut db, id)? else { fail server.db.missing("Harness account", id) }
+    known
+}
+
+pub fn update_sign_in(mut db: server.db.Database, id: str, change: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let current = require_account(mut db, id)?
+    let now = server.db.now()
+    let values = [
+        sql.text(change.owned("label") ?? current.said("label")),
+        kept(change, current, "email"),
+        kept(change, current, "organizationId"),
+        kept(change, current, "authMethod"),
+        sql.text(change.said("authState")),
+        server.db.flag(change.flag_of("canLogin") ?? current.is_on("canLogin")),
+        server.db.flag(change.flag_of("canLogout") ?? current.is_on("canLogout")),
+        sql.text(change.owned("lastCheckedAt") ?? now),
+        kept(change, current, "detail"),
+        sql.text(now),
+        sql.text(id),
+    ]
+    let _ = db.run(UPDATE_SIGN_IN, values)?
+    require_account(mut db, id)?
+}
+
+pub fn select_account(mut db: server.db.Database, harness: str, id: str) needs { server.db.Host } fails { server.db.Failure } {
+    if !require_account(mut db, id)?.is_text("harnessId", harness) { fail server.db.failed_with("Account belongs to another harness") }
+    let _ = db.run(SELECT_ACCOUNT, [sql.text(harness), sql.text(id)])?
+}
+
+pub fn remove_account(mut db: server.db.Database, id: str) needs { server.db.Host } fails { server.db.Failure } {
+    if require_account(mut db, id)?.is_text("profileKind", "default") { fail server.db.failed_with("The default harness profile cannot be removed") }
+    if db.has(CHAT_USING, [sql.text(id)])? { fail server.db.failed_with("Account is used by an existing session") }
+    let _ = db.run(DESELECT_ACCOUNT, [sql.text(id)])?
+    let _ = db.run(REMOVE_ACCOUNT, [sql.text(server.db.now()), sql.text(id)])?
+}
+
+pub fn bind_chat(mut db: server.db.Database, session: str, id: str) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let _ = require_account(mut db, id)?
+    let _ = db.run(BIND_CHAT, [sql.text(id), sql.text(session)])?
+    server.workspaces.session_summary(mut db, session)?
+}
+
+pub fn rebind_chats(mut db: server.db.Database, from: str, to: str) -> i64 needs { server.db.Host } fails { server.db.Failure } {
+    let _ = require_account(mut db, to)?
+    db.run(REBIND_CHATS, [sql.text(to), sql.text(from)])?
+}
+
+priv fn kept(change: server.values.Value, current: server.values.Value, name: str) -> sql.Val {
+    server.db.maybe(if change.has(name) { change.owned(name) } else { current.owned(name) })
+}

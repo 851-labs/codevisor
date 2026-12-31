@@ -1,0 +1,94 @@
+namespace server.cel
+
+priv const FIRST_MOMENT: f64 = -62135596800000.0
+priv const LAST_MOMENT: f64 = 253402300799999.0
+priv const SHORTEST_MOMENT: u64 = 20
+priv const LONGEST_MOMENT: u64 = 30
+priv const MS: i64 = 1000
+priv const SPAN_PART: str = "^(\\d*\\.?\\d*)(ns|us|µs|ms|s|m|h)"
+
+fn to_moment(datum: Datum) -> Datum fails { Problem } {
+    let ms: Option<f64> = match datum {
+        .Text { text } => if text.len < SHORTEST_MOMENT || text.len > LONGEST_MOMENT { .None } else { if server.text.moment_of(text) is .Some(known) { .Some(known.to_f64()) } else { .None } },
+        .Whole { number } => .Some(number.to_f64() * MS.to_f64()),
+        _ => .None,
+    }
+    let known = ms ?? fail trouble("timestamp() requires a string in ISO 8601 format")
+    if known < FIRST_MOMENT || known > LAST_MOMENT { fail trouble("timestamp() requires a valid integer unix timestamp") }
+    .Moment { ms: known }
+}
+
+fn moment_part(code: str, given: Vec<Datum>) -> Option<Datum> needs { std.sys.Fs } fails { Problem } {
+    let .Moment { ms } = given[0] else { return .None }
+    let name = getter_in(code)?
+    let seconds = server.clocks.floor_div(ms.floor().to_i64(), MS)
+    if name == "getMilliseconds" { return .Some(.Whole { number: server.clocks.floor_rem(ms.floor().to_i64(), MS) }) }
+    let offset = if given.len() > 1 { server.clocks.offset_at(server.clocks.zone_named(said(given[1])) ?? fail trouble("Invalid time zone specified: ${said(given[1])}"), seconds) } else { 0 }
+    let civil = server.clocks.civil_at(seconds + offset)
+    let number = match name {
+        "getDate" => civil.day,
+        "getDayOfMonth" => civil.day - 1,
+        "getDayOfWeek" => server.clocks.weekday_at(seconds + offset),
+        "getDayOfYear" => server.clocks.day_of_year(civil),
+        "getFullYear" => civil.year,
+        "getHours" => civil.hour,
+        "getMinutes" => civil.minute,
+        "getMonth" => civil.month - 1,
+        "getSeconds" => civil.second,
+        _ => return .None,
+    }
+    .Some(.Whole { number })
+}
+
+fn span_part(code: str, span: Datum) -> Option<Datum> {
+    let .Span { seconds, nanos } = span else { return .None }
+    match getter_in(code)? {
+        "getHours" => .Some(.Whole { number: seconds / 3600 }),
+        "getMinutes" => .Some(.Whole { number: seconds / 60 }),
+        "getSeconds" => .Some(.Whole { number: seconds }),
+        "getMilliseconds" => .Some(.Whole { number: seconds.saturating_mul(MS).saturating_add(server.clocks.floor_div(nanos, NANOS_IN_SECOND / MS)) }),
+        _ => .None,
+    }
+}
+
+fn span_in(text: str) -> Datum fails { Problem } {
+    let is_negative = text.starts_with("-")
+    let rest = if is_negative || text.starts_with("+") { "${text[1..]}" } else { text.clone() }
+    let refused = trouble("Invalid duration string: $rest")
+    if rest == "" { fail refused }
+    let nanos: f64 = 0.0
+    let seconds: i64 = 0
+    while rest != "" {
+        let found = server.text.first_match(rest, SPAN_PART) ?? fail refused.clone()
+        let unit = nanos_in(found.said(2))
+        let written = found.said(1)
+        let sides = std.text.split(written, ".")
+        let amount: u64 = if sides[0] == "" { 0 } else { count_in(sides[0], false) ?? fail refused.clone() }
+        let total: Option<i64> = try std.i64.checked_mul(std.num.min(amount, MOST_WHOLE).to_i64(), unit)
+        let known = total ?? fail refused.clone()
+        seconds = seconds.saturating_add(known / NANOS_IN_SECOND)
+        nanos += (known % NANOS_IN_SECOND).to_f64()
+        if sides.len() > 1 && sides[1] != "" { nanos += (server.text.number_in("0.${sides[1]}") ?? 0.0) * unit.to_f64() }
+        rest = "${rest[found.end..]}"
+    }
+    let more = (nanos / NANOS_IN_SECOND.to_f64()).floor()
+    let total = seconds.saturating_add(more.to_i64())
+    let left = (nanos - more * NANOS_IN_SECOND.to_f64()).floor().to_i64()
+    if is_negative { .Span { seconds: 0 - total, nanos: 0 - left } } else { .Span { seconds: total, nanos: left } }
+}
+
+priv fn nanos_in(unit: str) -> i64 {
+    match unit {
+        "h" => 3600000000000,
+        "m" => 60000000000,
+        "s" => NANOS_IN_SECOND,
+        "ms" => 1000000,
+        "ns" => 1,
+        _ => 1000,
+    }
+}
+
+priv fn getter_in(code: str) -> Option<str> {
+    let found = server.text.first_match(code, "\\.(get[A-Za-z]+)\\(")?
+    .Some(found.said(1))
+}

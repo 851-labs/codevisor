@@ -1,0 +1,11 @@
+namespace server.desktops
+
+pub fn install_for_errand(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
+    let is_screen = about.is_text("lane", SCREEN_LANE)
+    let commands = [command.texts() for command in about.items_of("commands").to_vec()]
+    let machine = machine_of(app)
+    let ran = app.in_lane("packages:${about.said("lane")}", { => machine.run_as_root(commands, { => app.is_closing() }) })
+    if !ran.is_ok { app.desktops.put(if is_screen { SCREEN_FAILURE } else { FAILURE }, server.values.text("$INSTALLING failed:\n${ran.output}")) }
+    app.desktops.drop(if is_screen { SCREEN_BUSY } else { BUSY })
+    if is_screen { look_again_for_programs(app) }
+}

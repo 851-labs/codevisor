@@ -1,0 +1,128 @@
+namespace server.files
+
+priv const TEXT_LIMIT: u64 = 4194304
+const PERMISSIONS: u32 = 0x1ff
+
+pub struct Document {
+    pub path: str,
+    pub content: Option<str>,
+    pub version: str,
+    pub size: u64,
+    pub writable: bool,
+    pub reason: Option<str>,
+}
+
+pub struct DocumentEntry { pub name: str, pub path: str, pub is_folder: bool, pub is_link: bool }
+
+pub fn read_document(path: str) -> Document needs { std.sys.Fs, Access } fails { server.thrown.Thrown } {
+    let target = canonical(path)?
+    let info = target_info(target)?
+    if info.kind != .File { fail file_error("This path points to a folder.", "not_a_file") }
+
+    let writable = info.nlink == 1 && can_write(target) && can_write(folder_of(target))
+    if info.len > TEXT_LIMIT {
+        return Document {
+            version: "${info.len}:${server.text.number_text(modified_ms(info))}",
+            content: .None,
+            size: info.len,
+            writable: false,
+            reason: .Some("This file is too large to edit. The editor supports files up to 4 MB."),
+            path: target,
+        }
+    }
+    let bytes = bytes_of(target)?
+    let content = text_content(bytes.view_of())
+    Document {
+        version: revision(bytes.view_of()),
+        size: info.len,
+        writable: writable && content is .Some(_),
+        reason: blocked_reason(content is .Some(_), writable),
+        content,
+        path: target,
+    }
+}
+
+pub fn save_document(path: str, content: str, version: str) -> Document needs { std.sys.Fs, std.sys.Random, std.os.Libc, Access } fails { server.thrown.Thrown } {
+    require_editable(content)?
+    let current = read_document(path)?
+    if current.version != version {
+        fail file_error("This file changed on the machine. Review the changes before saving.", "file_conflict")
+    }
+    if current.reason is .Some(reason) { fail file_error(reason.clone(), "permission_denied") }
+    replace_document(current.path, content, version)?
+    read_document(current.path)?
+}
+
+pub fn create_document(path: str, content: str) -> Document needs { std.sys.Fs, Access } fails { server.thrown.Thrown } {
+    require_editable(content)?
+    let fd = create_file(path, FILE_MODE)?
+    defer std.sys.Fs.close_quiet(move fd)
+    write_all(fd, std.bytes.of_str(content).view_of())?
+    read_document(path)?
+}
+
+pub fn document_entries(path: str, show_hidden: bool) -> Vec<DocumentEntry> needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let folders: Vec<DocumentEntry> = []
+    let files: Vec<DocumentEntry> = []
+    for entry in entries_of(path)? {
+        if !show_hidden && is_hidden(entry.name) { continue }
+        let target = join(path, entry.name)
+        let kind = match try target_info(target) {
+            .Ok(info) => info.kind,
+            .Err(_) => std.sys.FileKind.Other,
+        }
+        let listed = DocumentEntry { name: entry.name.clone(), path: target, is_folder: kind == .Dir, is_link: entry.kind == .Symlink }
+        if kind == .Dir { folders.push(listed) } else { if kind == .File { files.push(listed) } }
+    }
+    server.text.sort_by_name(mut folders, .Numeric) { entry => entry.name.clone() }
+    server.text.sort_by_name(mut files, .Numeric) { entry => entry.name.clone() }
+    folders.append_move(move files)
+    folders
+}
+
+priv fn text_content(bytes: [u8]) -> Option<str> {
+    if std.bytes.find_byte(bytes, 0, bytes.len(), 0) < bytes.len() { return .None }
+    try std.bytes.to_str(bytes)
+}
+
+priv fn revision(bytes: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(bytes)) }
+
+priv fn blocked_reason(is_text: bool, writable: bool) -> Option<str> {
+    if !is_text { return .Some("This file uses a binary or unsupported text format.") }
+    if !writable { return .Some("This file is read-only.") }
+    .None
+}
+
+priv fn require_editable(content: str) fails { server.thrown.Thrown } {
+    let bytes = std.bytes.of_str(content)
+    if bytes.len() > TEXT_LIMIT || text_content(bytes.view_of()) is .None {
+        fail file_error("Save a UTF-8 text file smaller than 4 MB.", "file_too_large")
+    }
+}
+
+priv fn replace_document(path: str, content: str, version: str) needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { server.thrown.Thrown } {
+    let temporary = join(folder_of(path), ".${name_of(path)}.${unique_name()}.tmp")
+    defer remove_quietly(temporary)
+    write_copy(temporary, content, target_info(path)?.mode.to_u32() & PERMISSIONS)?
+    if revision(bytes_of(path)?.view_of()) != version {
+        fail file_error("This file changed while saving. Your edits are still available.", "file_conflict")
+    }
+    rename(temporary, path)?
+}
+
+fn write_copy(path: str, content: str, mode: u32) needs { std.sys.Fs, std.os.Libc } fails { server.thrown.Thrown } {
+    let fd = create_file(path, mode)?
+    defer std.sys.Fs.close_quiet(move fd)
+    write_all(fd, std.bytes.of_str(content).view_of())?
+    let _: Option<()> = try std.os.fchmod(fd.borrow().raw_fd(), mode)
+    try { std.sys.Fs.sync(fd, .Stable)? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.system(kind, "fsync")
+    }
+}
+
+pub fn unique_name() -> str needs { std.sys.Random } {
+    match try std.Uuid.v4() {
+        .Ok(id) => id.text(),
+        .Err(_) => "copy",
+    }
+}

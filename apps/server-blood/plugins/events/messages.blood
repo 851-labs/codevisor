@@ -1,0 +1,53 @@
+namespace server.plugins.events
+
+priv const MOST_PAYLOAD: u64 = 4000
+
+fn event_message(app: server.app.App, subscription: server.values.Value, event: server.values.Value) -> str needs { server.app.AppHost } {
+    let plugin = plugin_name(app, subscription.said("serverId"))
+    let name = event.said("eventName")
+    let body: Vec<str> = [
+        "$plugin $name matched \"${subscription.owned("note") ?? subscription.said("explained")}\".",
+        bounded_payload(event.part("data") ?? server.values.null()),
+        "Full payload: events.get({ eventId: \"${event.said("id")}\" }).",
+    ]
+    server.reports.event_block(header(app, plugin, subscription, event), std.text.join(body, "\n"))
+}
+
+priv fn header(app: server.app.App, plugin: str, subscription: server.values.Value, event: server.values.Value) -> str needs { server.app.AppHost } {
+    let id = subscription.said("serverId")
+    let is_clock = id == server.plugins.clock.PLUGIN
+    let marker: Option<str> = if is_clock { server.plugins.clock.display(subscription).owned("label") } else { .None }
+    let symbol: Option<str> = if is_clock { .Some(server.plugins.clock.SYMBOL.clone()) } else { .None }
+    let type: Option<Option<server.values.Value>> = try type_named(app, id, event.said("eventName"))
+    let known = (type ?? .None) ?? server.values.object()
+    let written = "type=\"plugin.event\""
+    let pairs: Vec<(str, Option<str>)> = [
+        ("plugin", .Some(plugin.clone())),
+        ("pluginId", .Some(id)),
+        ("event", event.owned("eventName")),
+        ("eventTitle", known.owned("title")),
+        ("account", account_label(app, subscription.said("serverId"), event.owned("accountId"))),
+        ("label", marker),
+        ("symbol", symbol),
+        ("subscriptionId", subscription.owned("id")),
+        ("note", subscription.owned("note")),
+        ("eventId", event.owned("id")),
+        ("occurredAt", event.owned("occurredAt")),
+    ]
+    for (name, value) in pairs { if value is .Some(said) { written.push(" $name=\"${server.reports.attribute(said)}\"") } }
+    written
+}
+
+priv fn account_label(app: server.app.App, plugin: str, account: Option<str>) -> Option<str> needs { server.app.AppHost } {
+    let id = account ?? return .None
+    for known in server.plugins.accounts_of(app, plugin) { if known.id == id { return .Some(known.label.clone()) } }
+    .None
+}
+
+priv fn bounded_payload(data: server.values.Value) -> str {
+    let json = data.to_json()
+    if server.text.unit_length(json) <= MOST_PAYLOAD { return without_closings(json) }
+    "${without_closings("${server.text.first_units(json, MOST_PAYLOAD)}")}… (truncated)"
+}
+
+priv fn without_closings(text: str) -> str { std.text.replace(text, "</", "<\\/") }

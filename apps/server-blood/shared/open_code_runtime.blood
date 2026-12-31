@@ -1,0 +1,90 @@
+namespace server.shared
+
+priv const KEPT_FOLDERS: [str; 6] = ["storage", "snapshot", "worktree", "repos", "log", "bin"]
+priv const AHEAD_MS: f64 = 420000.0
+priv const RETRY_MS: f64 = 60000.0
+priv const IDLE_MS: f64 = 86400000.0
+
+fn open_code_link(app: server.app.App, profile: str, own: str, base: server.link.Account, env: server.environment.Environment, claude: Option<ClaudeLaunch>) -> server.link.Account needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let known = known_providers(app, OPENCODE, profile)?
+    if known.len() == 0 && claude is .None { return base.clone() }
+    let root = sign_in_root(app, OPENCODE, profile)
+    let auth = unshared_document(own, OPENCODE, known)?
+    if has_current_open_code(app, env) { return seeded_link(app, profile, root, base, env, auth, claude)? }
+    if known.len() == 0 { return base.clone() }
+
+    let source = server.files.folder_of(own)
+    let data = "$root/data/opencode"
+    server.vault.checked(try server.files.create_private_folder(data))?
+    for name in KEPT_FOLDERS { server.vault.checked(try server.files.create_private_folder("$source/$name"))? }
+    link_there(source, data, KEPT_FOLDERS.to_vec(), [])
+    let path = "$data/auth.json"
+    let due = write_sign_ins(app, profile, path, auth)?
+    app.shared.opencode_files.put(profile, watched_file(path, due, server.text.now_ms()))
+
+    let link = with_env(base, server.values.object()
+        .with_text("XDG_DATA_HOME", "$root/data")
+        .with_text("OPENCODE_DB", database_place(source, env))
+        .with_text("OPENCODE_AUTH_CONTENT", ""))
+    link.checks_turns = true
+    link
+}
+
+pub fn before_open_code_turn(app: server.app.App, id: str) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let profile = provider_profile(app, OPENCODE, id)?
+    let file = app.shared.opencode_files.get(profile) ?? return
+    app.shared.opencode_files.put(profile, file.with_real("usedAt", server.text.now_ms()))
+    refresh_sign_ins(app, profile)
+}
+
+fn refresh_due_sign_ins(app: server.app.App) needs { server.app.AppHost } {
+    for profile in app.shared.opencode_files.names() {
+        let file = app.shared.opencode_files.get(profile) ?? continue
+        if server.text.now_ms() - (file.number_of("usedAt") ?? 0.0) <= IDLE_MS { refresh_sign_ins(app, profile) }
+    }
+}
+
+fn has_current_open_code(app: server.app.App, env: server.environment.Environment) -> bool needs { server.app.AppHost } {
+    let .Some(program) = server.opencode.newest_program(app.installs.memory, env) else { return false }
+    server.opencode.has_server(app.installs.memory, program, env)
+}
+
+priv fn refresh_sign_ins(app: server.app.App, profile: str) needs { server.app.AppHost } {
+    app.in_lane("provider-auth/$OPENCODE/$profile", { =>
+        let file = app.shared.opencode_files.get(profile) ?? return
+        if server.text.now_ms() < (file.number_of("dueAt") ?? 0.0) { return }
+        let due: Option<f64> = try rewritten_sign_ins(app, profile, file.said("path"))
+        let latest = app.shared.opencode_files.get(profile) ?? file
+        app.shared.opencode_files.put(profile, latest.with_real("dueAt", due ?? server.text.now_ms() + RETRY_MS))
+    })
+}
+
+priv fn rewritten_sign_ins(app: server.app.App, profile: str, path: str) -> f64 needs { server.app.AppHost } fails { server.vault.Refusal } { write_sign_ins(app, profile, path, provider_document(path)?)? }
+
+priv fn write_sign_ins(app: server.app.App, profile: str, path: str, document: server.values.Value) -> f64 needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let managed = "${MANAGED_REFRESH}managed"
+    let records = provider_records(app, OPENCODE, profile)?
+    let shared = [record.said("providerId") for record in records]
+    let written = document.clone()
+    for name in document.names().to_vec() { if !shared.contains(name) && document.record(name).is_text("refresh", managed) { let _ = written.remove(name) } }
+
+    let due = FOREVER
+    for record in records {
+        let .Some(bundle) = fresh_bundle(app, record) else {
+            due = std.num.min(due, server.text.now_ms() + RETRY_MS)
+            continue
+        }
+        written.put(record.said("providerId"), provider_credential(bundle, managed))
+        due = std.num.min(due, (bundle.number_of("expiresAt") ?? 0.0) - AHEAD_MS)
+    }
+    save_document(path, written)?
+    due
+}
+
+priv fn watched_file(path: str, due: f64, used: f64) -> server.values.Value { server.values.object().with_text("path", path).with_real("dueAt", due).with_real("usedAt", used) }
+
+priv fn database_place(source: str, env: server.environment.Environment) -> str {
+    let database = env.filled("OPENCODE_DB") ?? "opencode.db"
+    if database == ":memory:" || database.starts_with("/") { return database }
+    std.path.normalize("$source/$database")
+}

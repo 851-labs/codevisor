@@ -1,0 +1,247 @@
+namespace server.upstream
+
+pub linear struct Site { url: str, headers: Vec<server.https.Header>, proof: Proof, priv state: std.sync.Shared<std.sync.Mutex<SiteState>> }
+
+pub enum Proof { Open, Token { token: str }, SignedIn { id: str } }
+
+struct SiteState { next: u64 = 0, session: Option<str> = .None, protocol: Option<str> = .None, address: str }
+
+struct Exchange { method: str, params: server.values.Value, timeout_ns: u64 = REQUEST_NS }
+
+priv struct Hearing { id: u64, reply: Option<server.harness.Reply> = .None, whole: Vec<u8> = [], is_events: bool = false, asked: Vec<server.values.Value> = [] }
+
+pub const REQUEST_NS: u64 = 60000000000
+priv const ASIDE_NS: u64 = 5000000000
+priv const EVENTS: str = "text/event-stream"
+priv const JSON: str = "application/json"
+priv const PLAIN_SCHEME: str = "http://"
+priv const MOST_REDIRECTS: u8 = 5
+priv const LONGEST_REFUSAL: u64 = 65536
+priv const UNAUTHORIZED: u64 = 401
+priv const NOT_FOUND_STATUS: u64 = 404
+priv const FIRST_REDIRECT: u64 = 300
+priv const FIRST_ERROR: u64 = 400
+priv const METHOD_NOT_FOUND: f64 = -32601.0
+const CLOSED: str = "Connection closed"
+priv const NO_RESULT: str = "The MCP server answered without a result"
+
+fn Site.new(url: str, headers: Vec<server.https.Header>, move proof: Proof) -> Site {
+    Site { url: url.clone(), headers: headers.clone(), proof, state: std.sync.Shared.new_mutex(SiteState { address: url.clone() }) }
+}
+
+fn Site.share(site: Site) -> Site { Site { url: site.url.clone(), headers: site.headers.clone(), proof: site.proof.clone(), state: site.state.share() } }
+
+fn Site.release(move site: Site) {
+    let Site { url, headers, proof, state } = move site
+    std.sync.Shared.release_mutex(move state)
+}
+
+fn Site.agree_on(site: Site, protocol: str) { site.state.with_mutex({ mut state => state.protocol = .Some(protocol.clone()) }) }
+
+fn Site.request(site: Site, app: server.app.App, hub: Hub, exchange: Exchange, is_stopped: () -> bool) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
+    site.request_as(app, hub, site.next_id(), exchange, is_stopped)?
+}
+
+fn Site.follow(site: Site, app: server.app.App, hub: Hub, exchange: Exchange, notices: std.sync.Sink<Notice>, is_stopped: () -> bool) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
+    let id = site.next_id()
+    let number = hub.attach(.Stream { id }, notices.share())
+    defer hub.detach(number)
+    site.request_as(app, hub, id, exchange, is_stopped)?
+}
+
+priv fn Site.request_as(site: Site, app: server.app.App, hub: Hub, id: u64, exchange: Exchange, is_stopped: () -> bool) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
+    let deadline = std.sys.Clock.now().saturating_add(exchange.timeout_ns)
+    let message = request_message(id, exchange.method, exchange.params)
+    let hearing = site.post_signed(app, hub, message, Hearing { id }, { => is_stopped() || hub.is_closed() || std.sys.Clock.now() >= deadline })?
+    match hearing.reply {
+        .Some(.Given { value }) => value.clone(),
+        .Some(.Refused { refusal }) => fail told_problem(refusal),
+        .None => {
+            if hub.is_closed() { fail problem(CLOSED) }
+            let is_aborted = is_stopped()
+            if !is_aborted && std.sys.Clock.now() < deadline { fail problem(NO_RESULT) }
+            site.withdraw(app, id)
+            fail problem(if is_aborted { "This operation was aborted" } else { "Request timed out" })
+        },
+    }
+}
+
+fn Site.tell(site: Site, app: server.app.App, message: server.values.Value) needs { server.app.AppHost } fails { Problem } {
+    let deadline = std.sys.Clock.now().saturating_add(ASIDE_NS)
+    let hub = Hub.new()
+    defer Hub.release(move hub)
+    let _ = site.post_signed(app, hub, message, Hearing { id: 0 }, { => std.sys.Clock.now() >= deadline })?
+}
+
+priv struct Refusal { problem: Problem, status: u64 = 0 }
+
+priv fn Site.post_signed(site: Site, app: server.app.App, hub: Hub, message: server.values.Value, move hearing: Hearing, is_over: () -> bool) -> Hearing needs { server.app.AppHost } fails { Problem } {
+    let token = site.token(app, .None)?
+    let first = try site.post(app, hub, message, hearing.clone(), token, is_over)
+    let .Err(refusal) = first else { return site.heard(first)? }
+    if refusal.status != UNAUTHORIZED { fail refusal.problem.clone() }
+    let .SignedIn { id } = site.proof else { fail refusal.problem.clone() }
+    let renewed = renewed_token(app, id, token)?
+    site.heard(try site.post(app, hub, message, move hearing, .Some(renewed), is_over))?
+}
+
+priv fn Site.heard(site: Site, outcome: Result<Hearing, Refusal>) -> Hearing fails { Problem } {
+    match outcome {
+        .Ok(hearing) => hearing.clone(),
+        .Err(refusal) => fail refusal.problem.clone(),
+    }
+}
+
+priv fn Site.post(site: Site, app: server.app.App, hub: Hub, message: server.values.Value, move hearing: Hearing, token: Option<str>, is_over: () -> bool) -> Hearing needs { server.app.AppHost } fails { Refusal } {
+    for _ in 0..MOST_REDIRECTS {
+        let request = site.asking("POST", token ?? "")
+        request.headers.push(server.https.Header { name: "content-type", value: JSON })
+        request.body = message.to_json()
+        let stream = match move try request.open() {
+            .Ok(stream) => move stream,
+            .Err(thrown) => fail Refusal { problem: problem(thrown.message) },
+        }
+        defer server.https.Stream.release(move stream)
+        hearing = site.hear_out(app, hub, stream, hearing.clone(), is_over)
+        let status = stream.status()
+        if status == 0 {
+            if is_over() { return hearing }
+            fail Refusal { problem: problem(stream.problem() ?? "fetch failed") }
+        }
+        if status < FIRST_REDIRECT { return site.finished(hub, stream, hearing) }
+        if status >= FIRST_ERROR { fail site.refusal(status, hearing) }
+        site.move_to(stream.header("location") ?? "")?
+    }
+    fail Refusal { problem: problem("Error POSTing to endpoint: it redirects too often") }
+}
+
+priv fn Site.hear_out(site: Site, app: server.app.App, hub: Hub, stream: server.https.Stream, move hearing: Hearing, is_over: () -> bool) -> Hearing needs { server.app.AppHost } {
+    let events = server.https.EventText.new()
+    let heard = std.sync.Shared.new_mutex(move hearing)
+    defer std.sync.Shared.release_mutex(move heard)
+    let _ = stream.follow_unless({ => heard.with_mutex({ mut hearing => hearing.reply is .Some(_) }) || is_over() }, { bytes =>
+        site.note_session(stream)
+        let status = stream.status()
+        let asked = heard.with_mutex({ mut hearing => hearing.take_bytes(hub, status, status < FIRST_REDIRECT && is_events(stream), bytes, mut events) })
+        for question in asked { let _ = try site.tell(app, answer_to(question)) }
+    })
+    site.note_session(stream)
+    heard.with_mutex({ mut hearing => hearing.clone() })
+}
+
+priv fn Hearing.take_bytes(mut hearing: Hearing, hub: Hub, status: u64, are_events: bool, bytes: [u8], mut events: server.https.EventText) -> Vec<server.values.Value> {
+    hearing.is_events = are_events
+    if !are_events {
+        if status < FIRST_REDIRECT || hearing.whole.len() < LONGEST_REFUSAL { hearing.whole.append_copy(bytes.to_vec()) }
+        return []
+    }
+    for said in events.take(bytes) { hearing.take_text(hub, said) }
+    std.mem.replace(mut hearing.asked, [])
+}
+
+priv fn Site.finished(site: Site, hub: Hub, stream: server.https.Stream, hearing: Hearing) -> Hearing needs { server.https.Https } {
+    let heard = hearing.clone()
+    if heard.is_events || !(stream.header("content-type") ?? "").contains(JSON) { return heard }
+    let .Some(answer) = server.values.parse_json(heard.whole) else { return heard }
+    if !answer.is_list() {
+        heard.take(hub, answer)
+        return heard
+    }
+    for message in answer.items() { heard.take(hub, message) }
+    heard
+}
+
+priv fn Hearing.take_text(mut hearing: Hearing, hub: Hub, text: str) { if server.values.parse_json_text(text) is .Some(message) { hearing.take(hub, message) } }
+
+priv fn Hearing.take(mut hearing: Hearing, hub: Hub, message: server.values.Value) {
+    match server.harness.Speech.JsonRpc.hear(message, "MCP error") {
+        .Answered { id, reply } => if id == hearing.id { hearing.reply = .Some(reply.clone()) },
+        .Said { event } => match event {
+            .Notice { method, params } => hub.hear(method, params),
+            .Asked { .. } => hearing.asked.push(message.clone()),
+            _ => {},
+        },
+        .Nothing => {},
+    }
+}
+
+fn answer_to(asked: server.values.Value) -> server.values.Value {
+    let id = asked.part("id") ?? server.values.null()
+    if asked.is_text("method", "ping") { return server.values.object().with("id", id).with_text("jsonrpc", "2.0").with("result", server.values.object()) }
+    let error = server.values.object().with_real("code", METHOD_NOT_FOUND).with_text("message", "Method not found")
+    server.values.object().with("error", error).with("id", id).with_text("jsonrpc", "2.0")
+}
+
+fn request_message(id: u64, method: str, params: server.values.Value) -> server.values.Value {
+    server.values.object().with_number("id", id).with_text("jsonrpc", "2.0").with_text("method", method).with("params", params.clone())
+}
+
+fn notice_message(method: str, params: server.values.Value) -> server.values.Value {
+    server.values.object().with_text("jsonrpc", "2.0").with_text("method", method).with("params", params.clone())
+}
+
+priv fn Site.withdraw(site: Site, app: server.app.App, id: u64) needs { server.app.AppHost } {
+    let _ = try site.tell(app, notice_message("notifications/cancelled", server.values.object().with_number("requestId", id)))
+}
+
+priv fn Site.refusal(site: Site, status: u64, hearing: Hearing) -> Refusal {
+    let said = std.text.from_utf8_lossy(hearing.whole).clone()
+    if status == UNAUTHORIZED && !(site.proof is .Open) { return Refusal { status, problem: problem("Streamable HTTP error 401: $said") } }
+    let has_lost_session = status == NOT_FOUND_STATUS && site.state.with_mutex({ mut state => state.session is .Some(_) })
+    Refusal { status, problem: Problem { message: "Error POSTing to endpoint: $said", has_lost_session } }
+}
+
+priv fn Site.asking(site: Site, method: str, token: str) -> server.https.Request {
+    let state = site.state.with_mutex({ mut state => state.clone() })
+    let headers = site.headers.clone()
+    headers.push(server.https.Header { name: "accept", value: "$JSON, $EVENTS" })
+    if token != "" {
+        headers.retain({ header => std.text.ascii_lower_str(header.name) != "authorization" })
+        headers.push(server.https.Header { name: "authorization", value: "Bearer $token" })
+    }
+    if state.session is .Some(session) { headers.push(server.https.Header { name: "mcp-session-id", value: session.clone() }) }
+    if state.protocol is .Some(protocol) { headers.push(server.https.Header { name: "mcp-protocol-version", value: protocol.clone() }) }
+    server.https.Request { url: state.address.clone(), method: method.clone(), headers, timeout_ms: 0, is_web: state.address.starts_with(PLAIN_SCHEME), stays_put: true }
+}
+
+priv fn Site.move_to(site: Site, location: str) fails { Refusal } {
+    let from = site.state.with_mutex({ mut state => state.address.clone() })
+    let here: Option<std.url.Url> = try std.url.parse(from)
+    let there: Option<std.url.Url> = try std.url.resolve(from, location)
+    let .Some(target) = there else { fail Refusal { problem: problem("Error POSTing to endpoint: it redirects to an address that can't be read") } }
+    let origin = if here is .Some(known) { known.origin() } else { "" }
+    if target.origin() != origin { fail Refusal { problem: problem("Error POSTing to endpoint: it redirects to ${target.origin()}, which isn't followed") } }
+    site.state.with_mutex({ mut state => state.address = target.href() })
+}
+
+priv fn Site.next_id(site: Site) -> u64 {
+    site.state.with_mutex({ mut state =>
+        let id = state.next
+        state.next += 1
+        id
+    })
+}
+
+priv fn Site.note_session(site: Site, stream: server.https.Stream) needs { server.https.Https } {
+    if stream.status() >= FIRST_REDIRECT { return }
+    if stream.header("mcp-session-id") is .Some(session) { site.state.with_mutex({ mut state => state.session = .Some(session.clone()) }) }
+}
+
+priv fn Site.token(site: Site, app: server.app.App, rejected: Option<str>) -> Option<str> needs { server.app.AppHost } fails { Problem } {
+    match site.proof {
+        .Open => .None,
+        .Token { token } => .Some(token.clone()),
+        .SignedIn { id } => .Some(access_token(app, id, rejected)?),
+    }
+}
+
+priv fn renewed_token(app: server.app.App, id: str, rejected: Option<str>) -> str needs { server.app.AppHost } fails { Problem } {
+    let renewed = match try access_token(app, id, rejected) {
+        .Ok(token) => token.clone(),
+        .Err(refused) => fail problem("Streamable HTTP error 401: ${refused.message}"),
+    }
+    if rejected is .Some(former) { if former == renewed { fail problem("Streamable HTTP error 401: The MCP server rejected its renewed sign-in") } }
+    renewed
+}
+
+priv fn is_events(stream: server.https.Stream) -> bool needs { server.https.Https } { (stream.header("content-type") ?? "").contains(EVENTS) }

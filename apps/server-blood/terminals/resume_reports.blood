@@ -1,0 +1,113 @@
+namespace server.terminals
+
+pub const RESUME_PREFIX: str = "7577;"
+pub const LONGEST_RESUME: u64 = 8181
+priv const TIME_WINDOW_SECONDS: u64 = 60
+priv const MAC_MARKER: str = ":mac="
+priv const MAC_LENGTH: u64 = 64
+priv const LARGEST_EXACT: u64 = 9007199254740991
+priv const MOST_DIGITS: u64 = 16
+
+@derive(Eq, Show) pub enum ResumeReport {
+    Rejected { pid: Option<u64>, time: u64 },
+    Record { pid: u64, time: u64, argv: Vec<str>, folder: Option<str> },
+    Clear { pid: u64, time: u64 },
+}
+
+pub fn read_resume(body: str, token: str, now_seconds: u64) -> Option<ResumeReport> {
+    let signed = authentic(body, token)?
+    let time = positive(first_value(signed, "time")?)?
+    if std.num.max(time, now_seconds) - std.num.min(time, now_seconds) > TIME_WINDOW_SECONDS { return .None }
+    let understood = interpret(signed, time)
+    if understood is .Some(_) { return understood }
+    let pid: Option<u64> = match first_value(signed, "pid") { .Some(value) => positive(value), .None => .None }
+    .Some(.Rejected { pid, time })
+}
+
+priv fn authentic(body: str, token: str) -> Option<str> {
+    if body.len() > LONGEST_RESUME { return .None }
+    let .Ok(marker) = try std.text.rfind(body, MAC_MARKER) else { return .None }
+    let mac = body[marker + MAC_MARKER.len()..].clone()
+    let signed = body[..marker].clone()
+    let expected = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("$signed:$token")))
+    if mac.len() == MAC_LENGTH && are_equal(mac, expected) { .Some(signed) } else { .None }
+}
+
+priv fn are_equal(left: str, right: str) -> bool {
+    let a = std.bytes.of_str(left)
+    let b = std.bytes.of_str(right)
+    let difference: u8 = 0
+    for at in 0..a.len() { difference = difference | a[at] ^ b[at] }
+    difference == 0
+}
+
+priv fn first_value(signed: str, key: str) -> Option<str> {
+    let start = "$key="
+    for pair in std.text.split(signed, ":") { if pair.starts_with(start) { return .Some(pair[start.len()..].clone()) } }
+    .None
+}
+
+priv fn positive(value: str) -> Option<u64> {
+    let bytes = std.bytes.of_str(value)
+    if bytes.len() == 0 || bytes.len() > MOST_DIGITS || bytes[0] == '0' { return .None }
+    let number: u64 = 0
+    for byte in bytes {
+        if !std.text.is_ascii_digit(byte) { return .None }
+        number = number * 10 + (byte - '0').to_u64()
+    }
+    if number > LARGEST_EXACT { .None } else { .Some(number) }
+}
+
+priv fn interpret(signed: str, time: u64) -> Option<ResumeReport> {
+    let pairs = read_pairs(signed)?
+    let pid = positive(value_of(pairs, "pid")?)?
+    if !needs_are_met(value_of(pairs, "need")) { return .None }
+
+    let argv = value_of(pairs, "argv")
+    match value_of(pairs, "clear") {
+        .Some(clear) => if argv is .None && clear == "1" { .Some(.Clear { pid, time }) } else { .None },
+        .None => command(pid, time, argv?, value_of(pairs, "cwd")),
+    }
+}
+
+priv fn read_pairs(signed: str) -> Option<Vec<(str, str)>> {
+    let pairs: Vec<(str, str)> = []
+    for pair in std.text.split(signed, ":") {
+        let .Ok(equals) = try std.text.find(pair, "=") else { return .None }
+        let key = pair[..equals].clone()
+        let value = pair[equals + 1..].clone()
+        if !is_key(key) || !is_value(value) || key == "mac" || value_of(pairs, key) is .Some(_) { return .None }
+        pairs.push((key, value))
+    }
+    .Some(pairs)
+}
+
+priv fn value_of(pairs: Vec<(str, str)>, key: str) -> Option<str> {
+    let at = pairs.find_index({ pair => pair.0 == key })?
+    .Some(pairs[at].1.clone())
+}
+
+priv fn needs_are_met(need: Option<str>) -> bool {
+    match need {
+        .Some(keys) => std.text.split(keys, ",").all({ key => is_implemented(key) }),
+        .None => true,
+    }
+}
+
+priv fn is_implemented(key: str) -> bool {
+    match key { "pid" | "time" | "mac" | "argv" | "cwd" | "clear" | "need" => true, _ => false }
+}
+
+priv fn command(pid: u64, time: u64, encoded_argv: str, encoded_folder: Option<str>) -> Option<ResumeReport> {
+    let argv: Vec<str> = []
+    for word in std.text.split(encoded_argv, ",") { argv.push(text_in_base64(word, word.len())?) }
+    if !is_program(argv[0]) { return .None }
+    let .Some(encoded) = encoded_folder else { return .Some(.Record { pid, time, argv, folder: .None }) }
+    let folder = text_in_base64(encoded, encoded.len())?
+    if folder.starts_with("/") { .Some(.Record { pid, time, argv, folder: .Some(folder) }) } else { .None }
+}
+
+priv fn is_program(program: str) -> bool {
+    if program.starts_with("/") { return true }
+    program != "" && !program.starts_with("-") && !program.contains("/")
+}

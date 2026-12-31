@@ -1,0 +1,55 @@
+namespace server.environment
+
+pub struct Environment { priv entries: Vec<str> }
+
+pub fn Environment.inherited() -> Environment needs { std.sys.ProcSys } { Environment { entries: std.sys.inherited_env() } }
+
+pub fn Environment.of(move entries: Vec<str>) -> Environment { Environment { entries } }
+
+pub fn Environment.get(environment: Environment, name: str) -> Option<str> {
+    let at = environment.position(name)?
+    .Some(environment.entries[at][name.len() + 1..].clone())
+}
+
+pub fn Environment.filled(environment: Environment, name: str) -> Option<str> {
+    let value = environment.get(name)?
+    if value == "" { .None } else { .Some(value) }
+}
+
+pub fn Environment.set(mut environment: Environment, name: str, value: str) {
+    let entry = "$name=$value"
+    match environment.position(name) {
+        .Some(at) => { environment.entries[at] = entry },
+        .None => environment.entries.push(entry),
+    }
+}
+
+pub fn Environment.remove(mut environment: Environment, name: str) {
+    if environment.position(name) is .Some(at) { let _ = try environment.entries.remove(at) }
+}
+
+pub fn Environment.set_all(mut environment: Environment, others: Environment) {
+    for (name, value) in others.pairs() { environment.set(name, value) }
+}
+
+pub fn Environment.pairs(environment: Environment) -> Vec<(str, str)> {
+    let pairs: Vec<(str, str)> = []
+    for entry in environment.entries {
+        let .Ok(at) = try std.text.find_from(entry, "=", 1) else { continue }
+        pairs.push((entry[..at].clone(), entry[at + 1..].clone()))
+    }
+    pairs
+}
+
+pub fn Environment.as_value(environment: Environment) -> server.values.Value {
+    let variables = server.values.object()
+    for (name, value) in environment.pairs() { variables.put(name, server.values.text(value)) }
+    variables
+}
+
+pub fn Environment.entries(environment: Environment) -> Vec<str> { environment.entries.clone() }
+
+priv fn Environment.position(environment: Environment, name: str) -> Option<u64> {
+    let start = "$name="
+    environment.entries.find_index { entry => entry.starts_with(start) }
+}

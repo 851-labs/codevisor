@@ -1,0 +1,52 @@
+namespace server.spaces
+
+priv const MOST_EDITS: i64 = 500
+
+fn changed_files(app: server.app.App, workspace: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let nothing = server.values.object().with("files", server.values.list([])).with_flag("truncated", false)
+    let .Some(place) = checkout_of(app, workspace)? else { return nothing }
+    if workspace.is_on("isArchived") { return nothing }
+    let changes = match try working_changes(app, place.folder) {
+        .Ok(known) => known,
+        .Err(failure) => {
+            std.sys.Stdio.eprintln("Could not read workspace changes: ${failure.message}")
+            return nothing
+        },
+    }
+    let edits = latest_edits([place.folder, changes.said("realDirectory")], app.with_store({ mut store => server.workspaces.workspace_file_edits(mut store.db, workspace.said("id"), MOST_EDITS)? })?)
+    let files = [changed_file(file, edits, changes.record("modifiedAt")) for file in changes.record("changes").items_of("files")]
+    server.text.sort_by_name(mut files, .Full, { file => file.said("path") })
+    files.sort_by({ left, right => std.text.cmp(right.said("changedAt"), left.said("changedAt")) })
+    server.values.object().with("files", server.values.list(files)).with_flag("truncated", changes.record("changes").is_on("truncated"))
+}
+
+priv fn working_changes(app: server.app.App, folder: str) -> server.values.Value needs { server.app.AppHost } fails { server.link.Failure } { app.runner.checkouts("checkoutChanges", [server.values.text(folder), server.projects.git_environment_in(app, folder)?])? }
+
+priv fn latest_edits(roots: Vec<str>, edits: Vec<server.values.Value>) -> server.values.Value {
+    let latest = server.values.object()
+    for edit in edits {
+        let .Some(path) = path_in(roots, edit.said("path")) else { continue }
+        if !latest.has(path) { latest.put(path, edit.clone()) }
+    }
+    latest
+}
+
+priv fn changed_file(file: server.values.Value, edits: server.values.Value, modified: server.values.Value) -> server.values.Value {
+    let path = file.said("path")
+    let shown = server.values.object().with_text("path", path).with_copy("added", file).with_copy("removed", file).with_copy("status", file).with_flag("uncommitted", true)
+    if edits.object_of(path) is .Some(edit) { return shown.with_copy("changedAt", edit).with_copy("sessionId", edit) }
+    shown.with_copy_as("changedAt", modified, path)
+}
+
+priv fn path_in(roots: Vec<str>, path: str) -> Option<str> {
+    if !path.starts_with("/") { return inside(std.path.normalize(path)) }
+    for root in roots { if inside_of(root, std.path.normalize(path)) is .Some(found) { return .Some(found) } }
+    .None
+}
+
+priv fn inside_of(root: str, path: str) -> Option<str> {
+    let .Ok(rest) = try path.strip_prefix("$root/") else { return .None }
+    inside(rest.clone())
+}
+
+priv fn inside(path: str) -> Option<str> { if path == "" || path == "." || path == ".." || path.starts_with("../") { .None } else { .Some(path.clone()) } }

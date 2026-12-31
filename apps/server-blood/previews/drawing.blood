@@ -1,0 +1,121 @@
+namespace server.previews
+
+pub const COMMAND: str = "draw-preview"
+pub const EDGE: u32 = 480
+
+const MOST_PIXELS: u64 = 100000000
+priv const MOST_SOURCE_BYTES: u64 = 268435456
+const WHOLE_JPEG: u32 = 8
+priv const SVG_ELEMENT: str = "<svg"
+priv const DRAWN: i32 = 0
+priv const UNREADABLE: i32 = 1
+priv const UNAVAILABLE: i32 = 2
+
+pub shareable extern service Drawing {
+    fn pdf(path: std.ffi.CStr, output: std.ffi.CStr, edge: u32) -> i32 = "codevisor_preview_pdf"
+    fn picture(path: std.ffi.CStr, output: std.ffi.CStr, edge: u32) -> i32 = "codevisor_preview_picture"
+    fn vector(path: std.ffi.CStr, output: std.ffi.CStr, edge: u32, grows: u32) -> i32 = "codevisor_preview_vector"
+}
+
+pub bundle DrawingHost = { Drawing, std.sys.Fs }
+
+priv struct CannotDraw { reason: str }
+
+pub fn draw(mime: str, path: str, output: str) -> Option<str> needs { DrawingHost } {
+    let drawn = match mime {
+        "application/pdf" => try draw_pdf(path, output),
+        "image/svg+xml" => try draw_vector(path, output),
+        _ => try draw_picture(path, output),
+    }
+    match drawn {
+        .Ok(_) => .None,
+        .Err(problem) => .Some(problem.reason.clone()),
+    }
+}
+
+priv fn draw_pdf(path: str, output: str) needs { DrawingHost } fails { CannotDraw } {
+    if native_drawing(path, output, { source, target => Drawing.pdf(source, target, EDGE) }) != DRAWN { fail CannotDraw { reason: "The PDF can't be drawn" } }
+}
+
+priv fn draw_vector(path: str, output: str) needs { DrawingHost } fails { CannotDraw } {
+    let outcome = native_drawing(path, output, { source, target => Drawing.vector(source, target, EDGE, 0) })
+    if outcome == DRAWN { return }
+    if outcome != UNAVAILABLE { fail CannotDraw { reason: "The SVG can't be drawn" } }
+    let source = source_bytes(path)?
+    if std.bytes.find(source.view_of(), 0, source.len(), std.bytes.of_str(SVG_ELEMENT)) == source.len() { fail CannotDraw { reason: "The file isn't an SVG" } }
+    let natural = svg.probe_svg_viewport(source.view_of(), 0, 0) ?? fail CannotDraw { reason: "The SVG has no size" }
+    let (w, h) = fitted(natural.width.to_u32(), natural.height.to_u32(), EDGE)
+    let surface = svg.render(source.view_of(), w.to_u64(), h.to_u64()) ?? fail CannotDraw { reason: "The SVG can't be drawn" }
+    save(image.Image { w, h, pixels: surface.pixels.clone() }, output)?
+}
+
+priv fn draw_picture(path: str, output: str) needs { DrawingHost } fails { CannotDraw } {
+    let source = source_bytes(path)?
+    let bytes = source.view_of()
+    let caps = image.Caps { max_pixels: MOST_PIXELS }
+    let .Ok(header) = try image.inspect(bytes, caps) else { return draw_unusual_picture(path, output, bytes)? }
+    if !is_usual(header.format) { return draw_unusual_picture(path, output, bytes)? }
+    let decoded = match header.format {
+        .Jpeg => image.jpeg_decode(bytes, caps, jpeg_scale(header, EDGE)) ?? fail CannotDraw { reason: "The image is damaged" },
+        _ => image.decode(bytes, caps) ?? fail CannotDraw { reason: "The image is damaged" },
+    }
+    save_small(decoded, if header.format == .Jpeg { orientation_of(bytes) } else { Orientation {} }, output)?
+}
+
+priv fn draw_scan(scan: Scan, tiff: [u8], output: str) needs { std.sys.Fs } fails { CannotDraw } {
+    let .Some(picture) = scan.picture(tiff) else { fail CannotDraw { reason: "The scan is damaged" } }
+    save_small(picture, scan.orientation, output)?
+}
+
+priv fn save_small(picture: image.Image, orientation: Orientation, output: str) needs { std.sys.Fs } fails { CannotDraw } {
+    let (w, h) = fitted(picture.w, picture.h, EDGE)
+    let small = image.resize(picture, w, h) ?? fail CannotDraw { reason: "The image can't be resized" }
+    save(orientation.applied(small), output)?
+}
+
+priv fn draw_unusual_picture(path: str, output: str, bytes: [u8]) needs { DrawingHost } fails { CannotDraw } {
+    if native_drawing(path, output, { source, target => Drawing.picture(source, target, EDGE) }) == DRAWN { return }
+    if scan_in(bytes) is .Some(scan) { return draw_scan(scan, bytes, output)? }
+    fail CannotDraw { reason: "The image format isn't supported" }
+}
+
+priv fn is_usual(format: image.Format) -> bool {
+    match format {
+        .Png | .Jpeg | .Gif | .Webp | .Bmp => true,
+        _ => false,
+    }
+}
+
+priv fn source_bytes(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { CannotDraw } {
+    let .Ok(bytes) = try server.files.bytes_of(path) else { fail CannotDraw { reason: "The file can't be read" } }
+    if bytes.len() > MOST_SOURCE_BYTES { fail CannotDraw { reason: "The file is too large" } }
+    move bytes
+}
+
+priv fn jpeg_scale(header: image.Header, edge: u32) -> u32 {
+    let longest = std.num.max(header.w, header.h)
+    let scale = WHOLE_JPEG
+    while scale > 1 && longest * (scale / 2) / WHOLE_JPEG >= edge * 2 { scale /= 2 }
+    scale
+}
+
+priv fn fitted(w: u32, h: u32, edge: u32) -> (u32, u32) {
+    let longest = std.num.max(w, h).to_u64()
+    if longest <= edge.to_u64() { return (std.num.max(w, 1), std.num.max(h, 1)) }
+    (scaled(w, longest, edge), scaled(h, longest, edge))
+}
+
+priv fn scaled(side: u32, longest: u64, edge: u32) -> u32 { std.num.max((side.to_u64() * edge.to_u64() + longest / 2) / longest, 1).to_u32() }
+
+priv fn save(picture: image.Image, output: str) needs { std.sys.Fs } fails { CannotDraw } {
+    let encoded = image.png_encode(picture) ?? fail CannotDraw { reason: "The preview can't be encoded" }
+    let .Ok(_) = try server.files.write_bytes(output, encoded.view_of()) else { fail CannotDraw { reason: "The preview can't be saved" } }
+}
+
+priv fn native_drawing(path: str, output: str, draw_with: (std.ffi.CStr, std.ffi.CStr) -> i32) -> i32 {
+    provide { std.mem.Arena } {
+        let .Ok(source) = try std.ffi.CStr.from_str(path) else { return UNREADABLE }
+        let .Ok(target) = try std.ffi.CStr.from_str(output) else { return UNREADABLE }
+        draw_with(source, target)
+    }
+}

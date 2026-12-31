@@ -1,0 +1,41 @@
+namespace server.mascots
+
+pub const STILL: str = "still"
+pub const LOOP: str = "loop"
+pub const RIVE: str = "rive"
+
+priv const DRAWING_PATIENCE_NS: u64 = 180000000000
+priv const LOOK_FIELDS: [str; 5] = ["color", "hat", "hatColor", "eyewear", "eyewearColor"]
+
+pub fn still(look: server.values.Value, framing: str) -> Vec<u8> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    drawn(wish(STILL, look).with_text("framing", framing))?
+}
+
+pub fn rive_values(look: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    server.values.parse_json(drawn(wish(RIVE, look))?) ?? server.values.object()
+}
+
+pub fn loop_of(app: server.app.App, look: server.values.Value, name: str) -> Vec<u8> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let wanted = wish(LOOP, look).with_text("loop", name)
+    let key = server.shared.digest("${rive_tag()}${wanted.to_json()}")
+    app.in_lane("mascot:$key", { =>
+        if kept_loop(app, key) is .Some(kept) { return kept }
+        let bytes = drawn(wanted)?
+        keep_loop(app, key, bytes)
+        bytes
+    })?
+}
+
+priv fn wish(kind: str, look: server.values.Value) -> server.values.Value {
+    let kept = server.values.object()
+    for field in LOOK_FIELDS { kept.put(field, server.values.text(look.said(field))) }
+    server.values.object().with_text("kind", kind).with("look", kept)
+}
+
+priv fn drawn(wish: server.values.Value) -> Vec<u8> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let output = "${server.files.temporary_folder()}/codevisor-mascot-${server.db.new_id()}"
+    defer server.files.remove_quietly(output)
+    let launch = server.processes.Launch { program: std.sys.Process.self_path() ?? "", args: [COMMAND.clone(), wish.to_json(), output.clone()], timeout_ns: DRAWING_PATIENCE_NS }
+    let _ = launch.answer() ?? fail server.thrown.Thrown.plain("The bot's picture couldn't be drawn")
+    server.files.bytes_of(output)?.view_of().to_vec()
+}

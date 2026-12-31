@@ -1,0 +1,137 @@
+namespace server.githosts
+
+pub struct Cli { pub path: str, pub version: Option<str> }
+
+priv const VERSION: str = r"(\d+\.\d+\.\d+)"
+priv const VERSION_PATIENCE_NS: u64 = 10000000000
+priv const UNPACK_NS: u64 = 300000000000
+priv const LOOKUP_MS: u64 = 30000
+priv const DOWNLOAD_MS: u64 = 300000
+priv const PRIVATE: u32 = 0x180
+
+pub fn Host.detect(host: Host, env: server.environment.Environment, tools: str) -> Option<Cli> needs { server.environment.EnvironmentHost } {
+    let path = locate_cli(host.command, env, tools)?
+    .Some(described(path, env))
+}
+
+pub fn Host.install(host: Host, app: server.app.App, env: server.environment.Environment) -> Cli needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let tools = tools_folder(app)
+    let made = app.in_lane("install-${host.command}", { =>
+        let known: Result<Cli, server.thrown.Thrown> = if host.detect(env, tools) is .Some(cli) { .Ok(cli.clone()) } else { try host.install_release(app, env, tools) }
+        known
+    })
+    match made {
+        .Ok(cli) => cli.clone(),
+        .Err(thrown) => fail thrown.clone(),
+    }
+}
+
+pub fn tools_folder(app: server.app.App) -> str { server.files.join(app.settings.data, "tools") }
+
+priv fn Host.install_release(host: Host, app: server.app.App, env: server.environment.Environment, tools: str) -> Cli needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let releases = app.settings.cli_releases.owned(host.command) ?? host.releases.clone()
+    let machine = this_machine()
+    let version = host.latest_version(releases)?
+    let archive = host.archive_name(version, machine) ?? fail complaint("${host.cli_name} can't be installed on ${machine.system} ${machine.cpu}.")
+    let expected = checksum_for(host.text_at(host.asset_address(releases, version, host.checksums_name(version)))?, archive) ?? fail complaint("${host.cli_name} $version has no checksum for this machine.")
+
+    server.files.create_folders(tools)?
+    let staging = server.files.join(tools, ".install-${server.db.new_id()}")
+    server.files.create_folders(server.files.join(staging, "unpacked"))?
+    defer server.files.remove_tree_quietly(staging)
+    let saved = server.files.join(staging, archive)
+    if host.save(host.asset_address(releases, version, archive), saved)? != expected { fail complaint("The ${host.cli_name} download didn't match its checksum.") }
+    let folder = host.unpack(staging, saved, server.files.join(server.files.join(tools, host.command), version))?
+
+    let link = server.files.join(server.files.join(tools, "bin"), host.command)
+    link_program(server.files.join(folder, host.binary_in(archive)), link)?
+    remove_other_versions(server.files.join(tools, host.command), version)
+    let cli = described(link, env)
+    if cli.version is .None { fail complaint("${host.cli_name} was installed but doesn't run.") }
+    cli
+}
+
+priv fn Host.latest_version(host: Host, releases: str) -> str needs { server.https.Https } fails { server.thrown.Thrown } {
+    let address = host.latest_address(releases)
+    let stream = host.opened(address, LOOKUP_MS)?
+    defer server.https.Stream.release(move stream)
+    stream.follow({ _ => })
+    host.check(stream)?
+    version_of_tag(server.files.name_of(stream.final_url())) ?? fail complaint("Couldn't find the latest ${host.cli_name} release.")
+}
+
+priv fn Host.text_at(host: Host, address: str) -> str needs { server.https.Https } fails { server.thrown.Thrown } {
+    let stream = host.opened(address, LOOKUP_MS)?
+    defer server.https.Stream.release(move stream)
+    let text: Vec<u8> = []
+    stream.follow({ bytes => text.push_bytes(bytes) })
+    host.check(stream)?
+    std.text.from_utf8_lossy(text)
+}
+
+priv fn Host.save(host: Host, address: str, path: str) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let stream = host.opened(address, DOWNLOAD_MS)?
+    defer server.https.Stream.release(move stream)
+    let file = server.files.create_file(path, PRIVATE)?
+    defer std.sys.Fs.close_quiet(move file)
+    let digest = std.crypto.Sha256.new()
+    let problem: Option<server.thrown.Thrown> = .None
+    stream.follow({ bytes =>
+        digest.update(bytes)
+        if problem is .Some(_) { return }
+        if (try server.files.write_all(file, bytes)) is .Err(thrown) {
+            problem = .Some(thrown.clone())
+            stream.cancel()
+        }
+    })
+    if problem is .Some(thrown) { fail thrown.clone() }
+    host.check(stream)?
+    std.enc.hex_str(digest.finish())
+}
+
+priv fn Host.opened(host: Host, address: str, patience_ms: u64) -> server.https.Stream needs { server.https.Https } fails { server.thrown.Thrown } {
+    match move try (server.https.Request { url: address.clone(), timeout_ms: patience_ms, is_web: address.starts_with("http://127.0.0.1:") }).open() {
+        .Ok(stream) => move stream,
+        .Err(_) => fail host.offline(),
+    }
+}
+
+priv fn Host.check(host: Host, stream: server.https.Stream) needs { server.https.Https } fails { server.thrown.Thrown } {
+    if stream.problem() is .Some(_) { fail host.offline() }
+    let status = stream.status()
+    if status < 200 || status > 299 { fail complaint("Couldn't download ${host.cli_name} (HTTP $status).") }
+}
+
+priv fn Host.offline(host: Host) -> server.thrown.Thrown { complaint("Couldn't download ${host.cli_name}. Check this machine's internet connection.") }
+
+priv fn Host.unpack(host: Host, staging: str, archive: str, target: str) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let unpacked = server.files.join(staging, "unpacked")
+    let launch = server.processes.Launch { program: "tar", args: ["-xf", archive.clone(), "-C", unpacked.clone()], timeout_ns: UNPACK_NS }
+    if launch.answer() is .None { fail complaint("Couldn't unpack the ${host.cli_name} download.") }
+    server.files.remove_tree_quietly(target)
+    server.files.create_folders(server.files.folder_of(target))?
+    server.files.rename(unpacked, target)?
+    target.clone()
+}
+
+priv fn link_program(program: str, link: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let folder = server.files.folder_of(link)
+    server.files.create_folders(folder)?
+    let pending = server.files.join(folder, ".${server.files.name_of(link)}-${server.db.new_id()}")
+    server.files.link_unless_there(program, pending)?
+    server.files.rename(pending, link)?
+}
+
+priv fn remove_other_versions(folder: str, version: str) needs { server.app.AppHost } {
+    let .Ok(entries) = try server.files.entries_of(folder) else { return }
+    for entry in entries { if entry.name != version { server.files.remove_tree_quietly(server.files.join(folder, entry.name)) } }
+}
+
+priv fn described(path: str, env: server.environment.Environment) -> Cli needs { server.environment.EnvironmentHost } {
+    let launch = server.processes.Launch { program: path.clone(), args: ["--version"], env: .Some(env.clone()), timeout_ns: VERSION_PATIENCE_NS }
+    let output: Option<std.sys.Output> = try launch.output()
+    let said = if output is .Some(known) { known.stdout.clone() } else { "" }
+    Cli { path: path.clone(), version: if server.text.first_match(said, VERSION) is .Some(found) { .Some(found.said(1)) } else { .None } }
+}
+
+priv fn complaint(message: str) -> server.thrown.Thrown { server.thrown.Thrown.plain(message.clone()) }

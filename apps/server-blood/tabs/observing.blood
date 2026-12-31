@@ -1,0 +1,66 @@
+namespace server.tabs
+
+const DIALOG_OPENED: str = "Page.javascriptDialogOpening"
+
+priv const DIALOG_CLOSED: str = "Page.javascriptDialogClosed"
+priv const MOST_SEEN: u64 = 5000
+priv const HEAVY_EVENTS: [str; 2] = ["Page.screencastFrame", "Codevisor.downloadData"]
+
+fn State.observe(mut state: State, event: server.cdp.Event, downloads: str, now: u64) -> Vec<Command> needs { std.sys.Clock, std.sys.Random } {
+    if event.method == "Codevisor.hello" { state.note_hello(event.params) }
+    state.observe_loading(event, now)
+    let answers = state.answers_to_site_access(event)
+    answers.append_cloned(state.answers_to_location(event))
+    state.record(event)
+    state.observe_targets(event)
+    if event.method == "Target.attachedToTarget" { answers.append_cloned(state.adopt_frame(event)) }
+    if event.session is .Some(session) {
+        state.observe_logs(event, session)
+        answers.append_cloned(state.observe_dialogs(event, session))
+    }
+    state.observe_downloads(event, downloads)
+    answers
+}
+
+priv fn State.note_hello(mut state: State, params: server.values.Value) {
+    let protocol = params.number_of("protocol") ?? return
+    state.hello = .Some(Hello { protocol, build: params.owned("build") })
+}
+
+priv fn State.record(mut state: State, event: server.cdp.Event) {
+    state.sequence += 1
+    let seen = Seen { method: event.method.clone(), params: event.params.clone(), sequence: state.sequence, session: event.session.clone() }
+    for ear in state.ears { let _ = ear.sink.send(seen.clone()) }
+    if HEAVY_EVENTS.to_vec().contains(event.method) { seen.params = event.params.clone().without("data") }
+    state.seen.push(seen)
+    if state.seen.len() > MOST_SEEN {
+        let extra = state.seen.len() - MOST_SEEN
+        state.seen = state.seen[extra..].to_vec()
+    }
+}
+
+priv fn State.observe_targets(mut state: State, event: server.cdp.Event) {
+    match event.method {
+        "Target.detachedFromTarget" => if event.params.owned("sessionId") is .Some(session) { let _ = state.invalidate(session) },
+        "Target.targetDestroyed" => if event.params.owned("targetId") is .Some(target) { state.discard_target(target) },
+        "Target.targetCreated" => state.note_popup(event.params.record("targetInfo")),
+        _ => {},
+    }
+}
+
+priv fn State.note_popup(mut state: State, info: server.values.Value) {
+    if !info.is_text("type", "page") { return }
+    let target = info.owned("targetId") ?? return
+    let opener = info.owned("openerId") ?? return
+    state.popups.set(target, opener)
+}
+
+priv fn State.observe_dialogs(mut state: State, event: server.cdp.Event, session: str) -> Vec<Command> {
+    let tab = state.tab_of(session)
+    if event.method == DIALOG_OPENED { let _ = state.dialogs.insert(tab.clone(), event.params.clone()) }
+    if event.method != DIALOG_CLOSED { return [] }
+    let _ = state.dialogs.remove(tab)
+    let due: Vec<Command> = [awaited.command.clone() for awaited in state.after_dialog if awaited.tab == tab]
+    state.after_dialog.retain({ awaited => awaited.tab != tab })
+    due
+}

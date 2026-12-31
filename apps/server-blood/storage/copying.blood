@@ -1,0 +1,117 @@
+namespace server.storage
+
+pub struct CopyRequest { pub source: str, pub destination: str, pub trust_before: Option<f64> = .None }
+
+priv const OWNER_WRITE: i32 = 128
+priv const OWNER_ALL: i32 = 448
+priv const PERMISSIONS: i32 = 4095
+priv const TOLERANCE_MS: f64 = 2000.0
+priv const NS_PER_MS: f64 = 1000000.0
+priv const DISCONNECTED: str = "The disk was disconnected while files were being copied."
+
+pub fn copy_tree(request: CopyRequest, on_look: (u64) -> ()) -> u64 needs { WalkHost } fails { server.thrown.Thrown } {
+    let original = server.files.item_info(request.source)?.file_id()
+    let copied = walk(.Copy { request: request.clone() }, on_look)?
+    let now: Option<std.sys.Stat> = try server.files.item_info(request.source)
+    if now is .Some(info) && info.file_id() == original {} else { fail server.thrown.Thrown.plain(DISCONNECTED.clone()) }
+    for folder in copied.read_only { server.files.set_mode(folder.path, folder.mode) }
+    copied.bytes
+}
+
+pub fn milliseconds_of(moment: std.time.Timestamp) -> f64 { moment.ns.to_f64() / NS_PER_MS }
+
+fn Walker.copy_folder(walker: Walker, request: CopyRequest, relative: str) -> Vec<str> needs { WalkHost } fails { server.thrown.Thrown } {
+    let source = server.files.join(request.source, relative)
+    let destination = server.files.join(request.destination, relative)
+    let info = unless_missing(try server.files.item_info(source))? ?? return []
+    let names = unless_missing(try names_in(source))? ?? []
+    prepare_folder(destination, info)?
+    if mode_of(info) & OWNER_WRITE == 0 { walker.note_read_only(destination, mode_of(info)) }
+    remove_extras(destination, names)?
+
+    let children: Vec<str> = []
+    for name in names {
+        let is_folder = unless_missing(try walker.copy_item(server.files.join(source, name), server.files.join(destination, name), request.trust_before))? ?? false
+        if is_folder { children.push(server.files.join(relative, name)) }
+    }
+    children
+}
+
+priv fn Walker.copy_item(walker: Walker, source: str, destination: str, trust_before: Option<f64>) -> bool needs { WalkHost } fails { server.thrown.Thrown } {
+    let info = server.files.item_info(source)?
+    match info.kind {
+        .Dir => return true,
+        .Symlink => copy_link(source, destination)?,
+        .File => walker.copy_whole_file(source, destination, info, trust_before)?,
+        .Other => {},
+    }
+    false
+}
+
+priv fn Walker.copy_whole_file(walker: Walker, source: str, destination: str, info: std.sys.Stat, trust_before: Option<f64>) needs { WalkHost } fails { server.thrown.Thrown } {
+    if !is_same_file(destination, info, trust_before)? { walker.replace_file(source, destination, info)? }
+    if info.nlink > 1 { let _ = walker.note_link(info, destination) }
+    walker.count(info.len)
+}
+
+priv fn is_same_file(destination: str, source: std.sys.Stat, trust_before: Option<f64>) -> bool needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let trusted = trust_before ?? return false
+    if milliseconds_of(source.changed) >= trusted { return false }
+    let copied = unless_missing(try server.files.item_info(destination))? ?? return false
+    if copied.kind != .File || copied.len != source.len || mode_of(copied) != mode_of(source) { return false }
+    let drift = milliseconds_of(copied.modified) - milliseconds_of(source.modified)
+    drift < TOLERANCE_MS && drift > -TOLERANCE_MS
+}
+
+priv fn Walker.replace_file(walker: Walker, source: str, destination: str, info: std.sys.Stat) needs { WalkHost } fails { server.thrown.Thrown } {
+    remove_everything(destination)?
+    if info.nlink > 1 && walker.first_link(info) is .Some(earlier) {
+        let linked: Option<()> = try std.sys.Fs.link_os(std.path.OsPath.from_str(earlier), std.path.OsPath.from_str(destination))
+        if linked is .Some(_) { return }
+    }
+    server.files.copy_whole_file(source, destination)?
+    server.files.set_mode(destination, mode_of(info))
+    keep_time(destination, info.modified)?
+}
+
+priv fn keep_time(path: str, modified: std.time.Timestamp) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    try { std.sys.Fs.set_times(path, .Omit, .At(modified))? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "utime", path)
+    }
+}
+
+priv fn copy_link(source: str, destination: str) needs { WalkHost } fails { server.thrown.Thrown } {
+    let target = try { std.sys.Fs.read_link(source)? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "readlink", source)
+    }
+    let existing: Option<str> = try std.sys.Fs.read_link(destination)
+    if existing == .Some(target.clone()) { return }
+    remove_everything(destination)?
+    link(target, destination)?
+}
+
+priv fn prepare_folder(destination: str, source: std.sys.Stat) needs { WalkHost } fails { server.thrown.Thrown } {
+    let existing = unless_missing(try server.files.item_info(destination))?
+    let is_ready = if existing is .Some(info) { info.kind == .Dir } else { false }
+    if existing is .Some(_) && !is_ready { remove_everything(destination)? }
+    if !is_ready { server.files.create_folders(destination)? }
+    server.files.set_mode(destination, mode_of(source) | OWNER_ALL)
+}
+
+priv fn remove_extras(destination: str, names: Vec<str>) needs { WalkHost } fails { server.thrown.Thrown } {
+    let wanted = std.Set.new<str>()
+    for name in names { wanted.insert(name.clone()) }
+    for name in names_in(destination)? { if !wanted.contains(name) { remove_everything(server.files.join(destination, name))? } }
+}
+
+priv fn mode_of(info: std.sys.Stat) -> i32 { info.mode.to_i32() & PERMISSIONS }
+
+priv fn unless_missing<T: std.Clone>(outcome: Result<T, server.thrown.Thrown>) -> Option<T> fails { server.thrown.Thrown } {
+    match outcome {
+        .Ok(found) => .Some(found.clone()),
+        .Err(problem) => {
+            if !problem.is_code("ENOENT") { fail problem.clone() }
+            .None
+        },
+    }
+}

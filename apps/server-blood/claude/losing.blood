@@ -1,0 +1,48 @@
+namespace server.claude
+
+priv const MOST_REVIVALS: u64 = 2
+priv const REVIVAL_PAUSE_MS: u64 = 1000
+priv const UNEXPECTED_END: str = "The Claude connection ended unexpectedly."
+
+pub fn State.lose_process(mut state: State, message: str) -> Option<u64> needs { Hearing } {
+    state.has_ended = true
+    state.drop_steers()
+    if !state.is_retired { state.log_end(message) }
+    if state.runtime != "idle" { state.announce_runtime("idle") }
+    if !state.turn.is_active {
+        state.refuse_later_prompts(state.startup_error(state.stream_failure(message)))
+        return .None
+    }
+    if state.is_interrupted {
+        state.finish_turn("cancelled", server.values.object())
+        return .None
+    }
+    if state.is_retired || state.turn.revivals >= MOST_REVIVALS {
+        state.finish_lost_turn(message)
+        return .None
+    }
+    let pause = REVIVAL_PAUSE_MS << state.turn.revivals
+    state.turn.revivals += 1
+    .Some(pause)
+}
+
+pub fn State.finish_lost_turn(mut state: State, message: str) needs { server.harness.EmitHost } {
+    let detail = state.stream_failure(message) ?? UNEXPECTED_END.clone()
+    state.finish_turn("end_turn", server.values.object().with_flag("retryable", true).with_text("stopDetail", detail))
+}
+
+pub fn State.retire(mut state: State) needs { server.harness.EmitHost } {
+    state.is_retired = true
+    state.refuse_later_prompts(retired_failure())
+    state.drop_steers()
+}
+
+priv fn State.log_end(state: State, message: str) needs { std.sys.Stdio } {
+    let failure = state.stream_failure(message)
+    std.sys.Stdio.eprintln(server.values.object()
+        .with_text("event", "claude_process_ended")
+        .with_text("sessionId", state.key)
+        .with_flag("turnActive", state.turn.is_active)
+        .with("failure", if failure is .Some(text) { server.values.text(server.harness.without_secrets(text)) } else { server.values.null() })
+        .to_json())
+}

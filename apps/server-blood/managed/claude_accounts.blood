@@ -1,0 +1,85 @@
+namespace server.managed
+
+pub struct ClaudeProbe { pub id: str, pub account: server.link.Account }
+
+priv const BEARER_BYTES: u64 = 32
+priv const PROJECT_PROBE: str = "project probe:"
+
+fn claude_account(app: server.app.App, chat: str, current: server.values.Value, folder: str, owner: str) -> server.link.Account needs { server.app.AppHost } fails { Trouble } {
+    let bearer = new_bearer()?
+    let account = prepared_claude(app, current, folder, owner, bearer)?
+    server.shared.forget_bearers(app, chat)
+    server.shared.remember_bearer(app, chat, bearer)
+    account
+}
+
+pub fn claude_probe(app: server.app.App, folder: str, session: Option<str>) -> Option<ClaudeProbe> needs { server.app.AppHost } fails { Trouble } {
+    let project = assignment_of(app).project
+    let is_primary = project.harness == CLAUDE && folder == project.folder
+    let bearer = new_bearer()?
+    if is_primary && session is .None {
+        let current = project_token(app, .None)?.with_text("accountId", project.account).with_text("cwd", folder)
+        let account = prepared_claude(app, current, folder, project.id, bearer)?
+        let id = "$PROJECT_PROBE${server.db.new_id()}"
+        server.shared.remember_bearer(app, id, bearer)
+        return .Some(ClaudeProbe { id, account })
+    }
+    let sessions = read_session(app, project.id, "navigation")?
+    let .Some(chat) = claude_chat(sessions.items().to_vec(), folder, session, if is_primary { .Some(project.account.clone()) } else { Option<str>.None }) else { return .None }
+    let id = chat.said("id")
+    let current = change_session(app, id, "agent-access", server.values.object())?
+    if !current.is_text("kind", "agent") || !current.is_text("harnessId", CLAUDE) || current.said("accountId") != chat.said("harnessAccountId") { fail trouble(403, "This chat assignment changed") }
+    let account = prepared_claude(app, current, folder, current.filled("worktreeOwnerId") ?? id, bearer)?
+    server.shared.remember_bearer(app, id, bearer)
+    .Some(ClaudeProbe { id, account })
+}
+
+pub fn end_probe(app: server.app.App, probe: ClaudeProbe) {
+    let env = probe.account.env ?? server.values.object()
+    server.shared.forget_bearer(app, env.filled("ANTHROPIC_API_KEY") ?? env.said("CLAUDE_CODE_OAUTH_TOKEN"))
+}
+
+pub fn claude_token(app: server.app.App, caller: str, rejected: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let asked = if caller.starts_with(PROJECT_PROBE) { try project_token(app, rejected) } else { try change_session(app, caller, "claude-token", server.values.object().with_some_text("rejected", rejected)) }
+    match asked {
+        .Ok(token) => token.clone(),
+        .Err(problem) => {
+            if [401u16, 403u16, 409u16].to_vec().contains(problem.status) { fail server.vault.refused(.SignInAgain) }
+            fail server.vault.outage(problem.message)
+        },
+    }
+}
+
+priv fn prepared_claude(app: server.app.App, current: server.values.Value, folder: str, owner: str, bearer: str) -> server.link.Account needs { server.app.AppHost } fails { Trouble } {
+    let id = current.said("accountId")
+    if !current.is_text("cwd", folder) || !is_shared_account(id) { fail trouble(403, "That Claude agent isn't assigned to this checkout.") }
+    install_harness(app, CLAUDE)?
+    ensure_agent_checkout(app, owner, folder)?
+    let path = server.files.join(app.settings.data, "claude/$id")
+    checked(try server.files.create_private_folder(path))?
+    let env = server.values.object()
+        .with_text("CLAUDE_CONFIG_DIR", path)
+        .with_text(if current.is_text("authMethod", "apiKey") { "ANTHROPIC_API_KEY" } else { "CLAUDE_CODE_OAUTH_TOKEN" }, bearer)
+        .with_text("ANTHROPIC_BASE_URL", server.shared.claude_address(app, .None))
+        .with_text("_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL", "true")
+    server.link.Account { id, harness_id: CLAUDE.clone(), is_managed: true, env: .Some(env) }
+}
+
+priv fn claude_chat(sessions: Vec<server.values.Value>, folder: str, session: Option<str>, primary: Option<str>) -> Option<server.values.Value> {
+    let found = [chat.clone() for chat in sessions if is_candidate(chat, folder, session, primary)]
+    if found.is_empty() { return .None }
+    let account = found[0].filled("harnessAccountId")?
+    if found.all({ chat => chat.is_text("harnessAccountId", account) }) { .Some(found[0].clone()) } else { .None }
+}
+
+priv fn is_candidate(chat: server.values.Value, folder: str, session: Option<str>, primary: Option<str>) -> bool {
+    if !chat.is_text("harnessId", CLAUDE) || !chat.is_text("cwd", folder) || chat.is_on("isArchived") { return false }
+    let is_ours = chat.filled("createdByAgentId") is .Some(_) || (primary is .Some(_) && chat.owned("harnessAccountId") == primary)
+    let .Some(wanted) = session else { return is_ours }
+    is_ours && server.sessions.is_same(chat.said("id"), wanted)
+}
+
+priv fn new_bearer() -> str needs { std.sys.Random } fails { Trouble } {
+    let .Ok(bytes) = try std.sys.Random.bytes(BEARER_BYTES) else { fail trouble(0, "This machine could not make a random number") }
+    std.enc.base64_str(bytes, .UrlNoPad)
+}

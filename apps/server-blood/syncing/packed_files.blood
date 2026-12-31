@@ -1,0 +1,60 @@
+namespace server.syncing
+
+pub struct PackedFile { pub path: str, pub text: str }
+
+priv const MOST_IN_MEMORY: u64 = 268435456
+priv const KIND_AT: u64 = 156
+priv const PREFIX_START: u64 = 345
+priv const PREFIX_END: u64 = 500
+priv const LONG_NAME: u8 = 76
+priv const PAX_HEADER: u8 = 120
+priv const PLAIN_FILE: u8 = 48
+priv const OLD_PLAIN_FILE: u8 = 0
+priv const PAX_PATH: str = r"(?:^|\n)\d+ path=([^\n]*)\n"
+
+pub fn packed_files(bytes: [u8]) -> Option<Vec<PackedFile>> {
+    let .Ok(packed) = try std.compress.gzip.decompress(bytes, MOST_IN_MEMORY) else { return .None }
+    let files: Vec<PackedFile> = []
+    let long_name: Option<str> = .None
+    let at: u64 = 0
+    while at + BLOCK <= packed.len() {
+        let head = packed.view_of()[at..at + BLOCK]
+        if is_blank(head) { break }
+        let size = std.num.min(octal_field(head[SIZE_START..SIZE_END]), LARGEST_SIZE)
+        let start = at + BLOCK
+        let body = packed.view_of()[start..std.num.min(start + size, packed.len())]
+        let name = long_name ?? entry_name(head)
+        long_name = .None
+        match head[KIND_AT] {
+            LONG_NAME => long_name = .Some(text_field(body)),
+            PAX_HEADER => long_name = pax_path(body),
+            PLAIN_FILE | OLD_PLAIN_FILE => put_file(mut files, relative_path(name), std.text.from_utf8_lossy(body)),
+            _ => {},
+        }
+        at = start + (size + BLOCK - 1) / BLOCK * BLOCK
+    }
+    .Some(files)
+}
+
+pub fn file_in(files: Vec<PackedFile>, path: str) -> Option<str> {
+    for file in files { if file.path == path { return .Some(file.text.clone()) } }
+    .None
+}
+
+priv fn put_file(mut files: Vec<PackedFile>, path: str, text: str) {
+    files.retain({ file => file.path != path })
+    files.push(PackedFile { path: path.clone(), text: text.clone() })
+}
+
+priv fn entry_name(head: [u8]) -> str {
+    let name = text_field(head[0..NAME_END])
+    let prefix = text_field(head[PREFIX_START..PREFIX_END])
+    if prefix == "" { name } else { "$prefix/$name" }
+}
+
+priv fn relative_path(name: str) -> str { server.text.replaced(name, r"^(\./)+", { _ => "" }) }
+
+priv fn pax_path(body: [u8]) -> Option<str> {
+    let found = server.text.first_match(std.text.from_utf8_lossy(body), PAX_PATH)?
+    .Some(found.said(1))
+}

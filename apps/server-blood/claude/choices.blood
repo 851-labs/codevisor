@@ -1,0 +1,105 @@
+namespace server.claude
+
+priv const FAST: str = "fast"
+priv const STANDARD: str = "standard"
+priv const MODE_IDS: [str; 6] = ["default", "acceptEdits", "bypassPermissions", "plan", "dontAsk", "auto"]
+pub const FULL_ACCESS: str = "bypassPermissions"
+
+pub struct Choices {
+    pub models: Vec<Model> = [],
+    pub model: str = "",
+    pub is_default_model: bool = true,
+    pub mode: str = "bypassPermissions",
+    pub effort: str = "default",
+    pub has_picked_effort: bool = false,
+    pub is_fast: bool = false,
+}
+
+pub fn is_mode(id: str) -> bool { server.harness.is_one_of(id, MODE_IDS) }
+
+pub fn reconciled_value(option: server.values.Value, value: str) -> Option<str> {
+    if !option.is_text("category", "model") && !option.is_text("id", "model") { return .None }
+    let offered: Vec<Model> = [Model { value: known.clone(), name: "", efforts: [], has_fast_mode: false } for known in server.harness.offered_values(option)]
+    .Some(resolved(offered, value)?.value)
+}
+
+pub fn Choices.current(mut choices: Choices) -> Option<Model> {
+    if choices.models.len() == 0 {
+        choices.model = server.harness.sanitized_model(choices.model)
+        return .None
+    }
+    let found = resolved(choices.models, choices.model)?
+    choices.model = found.value.clone()
+    .Some(found)
+}
+
+pub fn Choices.follow_model(mut choices: Choices, value: str) -> str {
+    let sanitized = server.harness.sanitized_model(value)
+    if choices.models.len() == 0 {
+        choices.model = sanitized
+        return choices.model.clone()
+    }
+    if resolved(choices.models, sanitized) is .Some(found) {
+        choices.model = found.value.clone()
+        return found.value
+    }
+    let _ = choices.current()
+    sanitized
+}
+
+pub fn Choices.requested_model(choices: Choices, value: str) -> str fails { server.harness.Failure } {
+    let sanitized = server.harness.sanitized_model(value)
+    if choices.models.len() == 0 { return sanitized }
+    let .Some(found) = resolved(choices.models, sanitized) else { fail server.harness.failed("Model \"$sanitized\" is not available in this Claude session") }
+    found.value
+}
+
+pub fn Choices.efforts(mut choices: Choices) -> Vec<str> {
+    let .Some(model) = choices.current() else { return [] }
+    model.efforts
+}
+
+pub fn Choices.has_fast_mode(mut choices: Choices) -> bool {
+    match choices.current() {
+        .Some(model) => model.has_fast_mode,
+        .None => false,
+    }
+}
+
+pub fn Choices.speed(choices: Choices) -> str { if choices.is_fast { FAST.clone() } else { STANDARD.clone() } }
+
+pub fn Choices.options(mut choices: Choices, learned: Option<str>) -> server.values.Value {
+    let options: Vec<server.values.Value> = []
+    let _ = choices.current()
+    if choices.models.len() > 0 {
+        options.push(server.harness.named_option("model", "Model", "model", choices.model, [server.harness.choice(model.name, model.value) for model in choices.models]))
+    }
+    let efforts = choices.efforts()
+    if efforts.len() > 0 {
+        let current = choices.shown_effort(efforts, learned)
+        options.push(server.harness.named_option("effort", "Effort", "thought_level", current, [server.harness.choice(effort_name(level), level) for level in efforts]))
+    }
+    if choices.has_fast_mode() {
+        let fast = server.harness.choice("Fast", FAST).with_text("description", "Prioritized, faster responses")
+        options.push(server.harness.named_option("speed", "Speed", "speed", choices.speed(), [server.harness.choice("Standard", STANDARD), fast]))
+    }
+    server.values.list(options)
+}
+
+pub fn Choices.modes(choices: Choices) -> server.values.Value {
+    let offered: Vec<server.values.Value> = [
+        server.harness.mode_choice("ask", "Asks before editing files or running commands.", "default", "Always Ask"),
+        server.harness.mode_choice("autoEdit", "Edits files without asking; still asks before running commands.", "acceptEdits", "Accept Edits"),
+        server.harness.mode_choice("plan", "Reads and plans only; presents a plan before making changes.", "plan", "Plan"),
+        server.harness.mode_choice("fullAccess", "Edits files and runs commands without asking.", FULL_ACCESS, "Bypass Permissions"),
+    ]
+    server.values.object().with("availableModes", server.values.list(offered)).with_text("currentModeId", choices.mode)
+}
+
+priv fn Choices.shown_effort(choices: Choices, efforts: Vec<str>, learned: Option<str>) -> str {
+    if efforts.contains(choices.effort) { return choices.effort.clone() }
+    if learned is .Some(level) && efforts.contains(level) { return level.clone() }
+    if efforts.contains("high") { "high" } else { efforts[0].clone() }
+}
+
+priv fn effort_name(level: str) -> str { if level == "xhigh" { "X-High" } else { server.text.capitalized(level) } }

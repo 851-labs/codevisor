@@ -1,0 +1,72 @@
+namespace server.signins
+
+priv const COLUMNS: u32 = 160
+priv const ROWS: u32 = 48
+priv const MOST_SHOWN: u64 = 65536
+priv const PIECE_BYTES: u64 = 16384
+priv const STOP_PATIENCE: server.processes.Patience = server.processes.Patience { grace_ns: 1000000000, hangs_up: true }
+priv const ANSI: str = r"\x1b\[[0-9;?>]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[=>]"
+
+linear struct Screen { device: std.os.Fd, pid: i32, tree: u64, shown: str, said: u64, unfinished: Vec<u8>, has_ended: bool }
+
+fn Screen.open(app: server.app.App, place: Place, args: Vec<str>) -> Screen needs { server.app.AppHost } fails { server.harness.Failure } {
+    let pid: i32 = 0
+    let words: Vec<str> = [place.program.clone()]
+    words.append_cloned(args)
+    let entries = server.processes.c_words(place.env.entries())
+    let raw = match try server.terminals.PtyDevice.start(server.processes.c_words([place.folder.clone()]), server.processes.c_words(words), entries, COLUMNS, ROWS, mut pid) {
+        .Ok(started) => started,
+        .Err(_) => fail server.harness.failed("Couldn't start ${place.program}"),
+    }
+    Screen { device: std.os.from_raw(raw), pid, tree: app.trees.track(pid), shown: "", said: 0, unfinished: [], has_ended: false }
+}
+
+fn Screen.type_text(screen: Screen, text: str) needs { std.os.Libc } {
+    let rest = std.bytes.of_str(text)
+    while rest.len() > 0 {
+        let .Ok(count) = try std.os.Libc.write(screen.device.borrow().raw_fd(), rest) else { return }
+        if count <= 0 { return }
+        rest = rest[count.to_u64()..].to_vec()
+    }
+}
+
+fn Screen.hear(mut screen: Screen, patience_ms: i32) -> Option<str> needs { std.os.Libc } {
+    if screen.has_ended || !screen.has_news(patience_ms) { return .None }
+    let piece: Vec<u8> = Vec.filled(PIECE_BYTES, 0)
+    let read = try std.os.Libc.read(screen.device.borrow().raw_fd(), mut piece)
+    let count = if read is .Ok(bytes) { bytes } else { 0 }
+    if count <= 0 {
+        screen.has_ended = true
+        return .None
+    }
+    screen.unfinished.append_copy(piece[..count.to_u64()].to_vec())
+    let ready = server.text.whole_characters(screen.unfinished)
+    let text = std.text.from_utf8_lossy(screen.unfinished[..ready])
+    screen.unfinished = screen.unfinished[ready..].to_vec()
+    screen.shown = server.text.last_units("${screen.shown}$text", MOST_SHOWN).to_owned()
+    screen.said += server.text.unit_length(text)
+    .Some(text)
+}
+
+fn Screen.plain(screen: Screen) -> str { plain_screen(screen.shown) }
+
+fn Screen.since(screen: Screen, mark: u64) -> str {
+    let added = std.num.min(screen.said - mark, server.text.unit_length(screen.shown))
+    plain_screen(server.text.last_units(screen.shown, added).to_owned())
+}
+
+fn Screen.close(move screen: Screen, app: server.app.App) needs { server.app.AppHost } {
+    let Screen { device, pid, tree, shown, said, unfinished, has_ended } = move screen
+    let _: Option<()> = try app.trees.stop(tree, STOP_PATIENCE)
+    std.os.close_quiet(move device)
+    let status = std.sys.SpawnStatus { value: 0 }
+    let _ = try std.sys.ProcSys.wait(pid, mut status, 0)
+}
+
+priv fn Screen.has_news(screen: Screen, patience_ms: i32) -> bool needs { std.os.Libc } {
+    let watched = std.os.poll_batch(screen.device.borrow().raw_fd(), std.os.POLLIN)
+    let _ = try std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(1), patience_ms)
+    watched.items[0].revents != 0
+}
+
+priv fn plain_screen(shown: str) -> str { server.text.replaced(shown, ANSI, { _ => "" }) }

@@ -1,0 +1,26 @@
+namespace server.plugins.catalog
+
+pub const PLUGIN_META: str = "dev.codevisor/plugin"
+
+pub fn servers_in(body: server.values.Value) -> Vec<server.values.Value> {
+    let found: Vec<server.values.Value> = []
+    for item in body.items_of("servers") {
+        let listed = if item.has("server") { item.record("server") } else { item.clone() }
+        if listed.said("name") != "" { found.push(listed) }
+    }
+    found
+}
+
+pub fn meta_of(listed: server.values.Value) -> server.values.Value { listed.record("_meta").record(PLUGIN_META) }
+
+pub fn runs_here(listed: server.values.Value) -> bool { meta_of(listed).has("bundled") }
+
+pub fn last_segment(name: str) -> str {
+    let parts = std.text.split(name, "/")
+    parts[parts.len() - 1].clone()
+}
+
+pub fn publisher_of(name: str) -> str {
+    let publisher = std.text.split(name, "/")[0].clone()
+    if publisher == "" { name.clone() } else { publisher }
+}

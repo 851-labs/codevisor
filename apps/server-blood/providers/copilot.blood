@@ -1,0 +1,113 @@
+namespace server.providers
+
+priv const COPILOT_CLIENT: str = "Iv1.b507a08c87ecfe98"
+priv const COPILOT_AGENT: str = "GitHubCopilotChat/0.35.0"
+priv const COPILOT_API: str = "2026-06-01"
+
+fn Login.sign_in_to_copilot(login: Login) -> server.values.Value needs { server.app.AppHost } fails { server.harness.Failure } {
+    let given = login.ask(Question { kind: "text", message: "GitHub Enterprise URL/domain (blank for github.com)", placeholder: .Some("company.ghe.com") })?
+    let enterprise = domain_in(given)
+    if std.text.trim(given) != "" && enterprise is .None { fail server.harness.failed("Invalid GitHub Enterprise URL/domain") }
+    let domain = enterprise ?? "github.com"
+
+    let device = copilot_device(domain)?
+    login.tell_code(device.said("user_code"), device.said("verification_uri"))
+    let polling = Polling { every_s: device.number_of("interval"), lasts_s: device.number_of("expires_in"), waits_first: true }
+    let granted = login.poll_until_done(polling, { => settled(try ask_copilot(domain, device.said("device_code"))) })?
+
+    let credential = copilot_token(domain, granted.said("access_token"), enterprise)?
+    login.tell_note("progress", "Enabling models...")
+    let base = copilot_base(credential.said("access"), enterprise)
+    enable_models(base, credential.said("access"), copilot_models(base, credential.said("access"))?)
+    let picked = pickable(copilot_models(base, credential.said("access"))?)
+    credential.with("availableModelIds", server.values.texts(picked))
+}
+
+fn domain_in(given: str) -> Option<str> {
+    let trimmed = std.text.trim(given).clone()
+    if trimmed == "" { return .None }
+    let address = if trimmed.contains("://") { trimmed } else { "https://$trimmed" }
+    let found = server.text.first_match(address, "^[a-zA-Z][a-zA-Z0-9+.-]*://(?:[^/@]*@)?([a-zA-Z0-9._-]+)(?::[0-9]+)?(?:[/?#]|$$)")?
+    .Some(std.text.lower(found.said(1)))
+}
+
+priv fn github_headers() -> Vec<server.https.Header> { [server.https.Header { name: "Accept", value: "application/json" }, server.https.Header { name: "User-Agent", value: COPILOT_AGENT.clone() }] }
+
+priv fn copilot_headers(token: str) -> Vec<server.https.Header> {
+    let headers = github_headers()
+    headers.push(server.https.Header { name: "Authorization", value: "Bearer $token" })
+    headers.push(server.https.Header { name: "Editor-Version", value: "vscode/1.107.0" })
+    headers.push(server.https.Header { name: "Editor-Plugin-Version", value: "copilot-chat/0.35.0" })
+    headers.push(server.https.Header { name: "Copilot-Integration-Id", value: "vscode-chat" })
+    headers
+}
+
+priv fn github_answer(answer: server.https.Answer) -> server.values.Value fails { server.harness.Failure } {
+    if !answer.is_ok() { fail server.harness.failed("${answer.status} ${server.http.reason_of(answer.status.to_u16())}: ${answer.text()}") }
+    record_in(answer)
+}
+
+priv fn copilot_device(domain: str) -> server.values.Value needs { server.https.Https } fails { server.harness.Failure } {
+    let device = github_answer(posted_form("https://$domain/login/device/code", server.values.object().with_text("client_id", COPILOT_CLIENT).with_text("scope", "read:user"), github_headers())?)?
+    let page = device.said("verification_uri")
+    if device.said("device_code") == "" || device.said("user_code") == "" || page == "" || device.number_of("expires_in") is .None { fail server.harness.failed("Invalid device code response fields") }
+    if !page.starts_with("https://") && !page.starts_with("http://") { fail server.harness.failed("Untrusted verification_uri in device code response") }
+    device
+}
+
+priv fn ask_copilot(domain: str, code: str) -> Poll needs { server.https.Https } fails { server.harness.Failure } {
+    let said = github_answer(posted_form("https://$domain/login/oauth/access_token", server.values.object().with_text("client_id", COPILOT_CLIENT).with_text("device_code", code).with_text("grant_type", DEVICE_GRANT), github_headers())?)?
+    if said.has("access_token") { return .Done { value: said } }
+    match said.said("error") {
+        "" => .Failed { message: "Invalid device token response" },
+        "authorization_pending" => .Pending,
+        "slow_down" => .SlowDown { every_s: said.number_of("interval") },
+        error => .Failed { message: "Device flow failed: $error${after_colon(said.said("error_description"))}" },
+    }
+}
+
+fn copilot_token(domain: str, access: str, enterprise: Option<str>) -> server.values.Value needs { server.https.Https } fails { server.harness.Failure } {
+    let said = github_answer(got("https://api.$domain/copilot_internal/v2/token", copilot_headers(access))?)?
+    let expires = said.number_of("expires_at") ?? 0.0
+    if said.said("token") == "" || expires <= 0.0 { fail server.harness.failed("Invalid Copilot token response fields") }
+    server.values.object()
+        .with_text("type", "oauth")
+        .with_text("refresh", access)
+        .with_copy_as("access", said, "token")
+        .with_real("expires", expires * 1000.0 - EARLY_MS)
+        .with_some_text("enterpriseUrl", enterprise)
+}
+
+fn copilot_base(token: str, enterprise: Option<str>) -> str {
+    if server.text.first_match(token, "proxy-ep=([^;]+)") is .Some(found) {
+        let host = found.said(1)
+        return if host.starts_with("proxy.") { "https://api.${host[6..]}" } else { "https://$host" }
+    }
+    if enterprise is .Some(domain) { "https://copilot-api.$domain" } else { "https://api.individual.githubcopilot.com" }
+}
+
+fn copilot_models(base: str, token: str) -> Vec<server.values.Value> needs { server.https.Https } fails { server.harness.Failure } {
+    let headers = copilot_headers(token)
+    headers.push(server.https.Header { name: "X-GitHub-Api-Version", value: COPILOT_API.clone() })
+    let said = github_answer(got("$base/models", headers)?)?
+    if !said.has("data") { fail server.harness.failed("Invalid Copilot models response") }
+    said.items_of("data").to_vec()
+}
+
+priv fn enable_models(base: str, token: str, listed: Vec<server.values.Value>) needs { server.https.Https } {
+    let enabled = [model.said("id") for model in listed if model.record("policy").is_text("state", "enabled")]
+    let headers = copilot_headers(token)
+    headers.push(server.https.Header { name: "openai-intent", value: "chat-policy" })
+    headers.push(server.https.Header { name: "x-interaction-type", value: "chat-policy" })
+    for id in COPILOT_MODELS {
+        if enabled.contains(id) { continue }
+        let _: Option<server.https.Answer> = try posted_json("$base/models/$id/policy", server.values.object().with_text("state", "enabled"), headers)
+    }
+}
+
+fn pickable(models: Vec<server.values.Value>) -> Vec<str> {
+    [
+        model.said("id") for model in models
+        if model.said("id") != "" && model.is_on("model_picker_enabled") && !model.record("policy").is_text("state", "disabled") && model.record("capabilities").record("supports").flag_of("tool_calls") != .Some(false)
+    ]
+}

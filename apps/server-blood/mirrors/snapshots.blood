@@ -1,0 +1,128 @@
+namespace server.mirrors
+
+pub bundle MirrorHost = { server.git.GitHost, std.sys.Fs }
+
+priv const LARGEST_SYNCED_FILE: u64 = 52428800
+
+pub struct SnapshotRepo { pub git_folder: str, pub work_tree: str }
+
+pub struct Snapshot { pub tree: str, pub skipped: Vec<str> }
+
+pub struct PackRange { pub commit: str, pub base: Option<str>, pub head: Option<str>, pub base_head: Option<str> }
+
+pub fn ensure_snapshot_repo(git: server.git.Git, repo: SnapshotRepo) needs { MirrorHost } fails { server.thrown.Thrown } {
+    let folder = repo.git_folder
+    if (try server.files.item_info(server.files.join(folder, "HEAD"))) is .Ok(_) { return }
+
+    server.files.create_folders(folder)?
+    git.perform(["init", "--bare", "--quiet", folder.clone()])?
+    git.perform(["--git-dir", folder.clone(), "config", "core.bare", "false"])?
+    git.perform(["--git-dir", folder.clone(), "config", "core.untrackedCache", "true"])?
+}
+
+pub fn take_snapshot(git: server.git.Git, repo: SnapshotRepo) -> Snapshot needs { MirrorHost } fails { server.thrown.Thrown } {
+    let skipped = exclude_large_files(git, repo)?
+    git.perform(["add", "--all"], inside(repo))?
+    let tree = std.text.trim(git.run(["write-tree"], inside(repo))?).clone()
+    Snapshot { tree, skipped }
+}
+
+pub fn commit_snapshot(git: server.git.Git, repo: SnapshotRepo, tree: str, parent: Option<str>) -> str needs { MirrorHost } fails { server.thrown.Thrown } {
+    let args: Vec<str> = ["commit-tree", tree.clone()]
+    if parent is .Some(known) {
+        args.push("-p")
+        args.push(known.clone())
+    }
+    args.push("-m")
+    args.push("Codevisor sync")
+
+    let options = inside(repo)
+    for (name, value) in sync_identity() { options.env.push((name.clone(), value.clone())) }
+    std.text.trim(git.run(args, options)?).clone()
+}
+
+pub fn has_commit(git: server.git.Git, repo: SnapshotRepo, commit: str) -> bool needs { MirrorHost } {
+    (try git.run(["--git-dir", repo.git_folder.clone(), "cat-file", "-e", "$commit^{commit}"])) is .Ok(_)
+}
+
+pub fn start_pack(git: server.git.Git, repo: SnapshotRepo, range: PackRange) -> std.sys.IoChild needs { MirrorHost } fails { server.thrown.Thrown } {
+    let args: Vec<str> = ["--git-dir", repo.git_folder.clone(), "pack-objects", "--revs", "--thin", "--stdout", "--quiet"]
+    let child = git.start(args, .Pipe)?
+    let _: Option<()> = try child.write_all(std.bytes.of_str(revisions_in(range)))
+    child.close_stdin()
+    move child
+}
+
+pub fn changed_file_count(git: server.git.Git, repo: SnapshotRepo, base: Option<str>, commit: str) -> u64 needs { MirrorHost } fails { server.thrown.Thrown } {
+    let args: Vec<str> = ["--git-dir", repo.git_folder.clone()]
+    let listing: Vec<str> = match base {
+        .None => ["ls-tree", "-r", "--name-only", commit.clone()],
+        .Some(known) => ["diff-tree", "-r", "--name-only", "--no-commit-id", known.clone(), commit.clone()],
+    }
+    for word in listing { args.push(word.clone()) }
+    filled_lines(git.run(args)?).len()
+}
+
+pub fn filled_lines(text: str) -> Vec<str> { [line.clone() for line in text.split("\n") if line != ""] }
+
+priv fn revisions_in(range: PackRange) -> str {
+    let lines: Vec<str> = []
+    for head in given([range.head.clone(), range.base_head.clone()]) { lines.push("--shallow $head") }
+    for wanted in given([.Some(range.commit.clone()), range.head.clone()]) { lines.push(wanted.clone()) }
+    let known = given([range.base.clone(), range.base_head.clone()])
+    if known.len() > 0 { lines.push("--not") }
+    for commit in known { lines.push(commit.clone()) }
+    "${std.text.join(lines, "\n")}\n"
+}
+
+priv fn given(commits: Vec<Option<str>>) -> Vec<str> {
+    let present: Vec<str> = []
+    for commit in commits {
+        if commit is .Some(known) { present.push(known.clone()) }
+    }
+    present
+}
+
+priv fn inside(repo: SnapshotRepo) -> server.git.GitOptions {
+    server.git.GitOptions {
+        env: [("GIT_DIR", repo.git_folder.clone()), ("GIT_WORK_TREE", repo.work_tree.clone())],
+        folder: repo.work_tree.clone(),
+    }
+}
+
+priv fn sync_identity() -> Vec<(str, str)> {
+    [
+        ("GIT_AUTHOR_NAME", "Codevisor"),
+        ("GIT_AUTHOR_EMAIL", "sync@codevisor.local"),
+        ("GIT_COMMITTER_NAME", "Codevisor"),
+        ("GIT_COMMITTER_EMAIL", "sync@codevisor.local"),
+    ]
+}
+
+priv fn exclude_large_files(git: server.git.Git, repo: SnapshotRepo) -> Vec<str> needs { MirrorHost } fails { server.thrown.Thrown } {
+    let listed = git.run(["ls-files", "-z", "--others", "--exclude-standard"], inside(repo))?
+    let large: Vec<str> = []
+    for path in listed.split("\0") {
+        if path != "" && is_too_large(server.files.join(repo.work_tree, path)) { large.push(path.clone()) }
+    }
+    skipped_in(write_excludes(repo, large)?)
+}
+
+priv fn is_too_large(path: str) -> bool needs { std.sys.Fs } {
+    match try server.files.item_info(path) {
+        .Ok(info) => info.len > LARGEST_SYNCED_FILE,
+        .Err(_) => false,
+    }
+}
+
+priv fn write_excludes(repo: SnapshotRepo, large: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let folder = server.files.join(repo.git_folder, "info")
+    let path = server.files.join(folder, "exclude")
+    let excluded = filled_lines(server.files.text_of(path) ?? "")
+    let merged = with_excludes(excluded, large)
+    if merged.len() == excluded.len() { return merged }
+
+    server.files.create_folders(folder)?
+    server.files.write_text(path, "${std.text.join(merged, "\n")}\n")?
+    merged
+}

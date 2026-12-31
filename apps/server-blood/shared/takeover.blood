@@ -1,0 +1,158 @@
+namespace server.shared
+
+priv struct Adoption { login: server.values.Value, credential: server.vault.Reference, previous: Option<server.values.Value> }
+
+priv struct ClaudeGrants { is_live: bool, is_unsure: bool, holders: Vec<(str, server.vault.Reference)> }
+
+priv const KEY_BYTES: u64 = 32
+priv const ID_LENGTH_IN_TAKEOVER: u64 = 32
+priv const NOTICE_LASTS_MS: f64 = 604800000.0
+
+pub fn transfer_offer(app: server.app.App) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } {
+    if !app.settings.shares_accounts { return .None }
+    let login = movable(claude_machine(app).read(app)?) ?? return .None
+    if was_signed_out(app, account_id_for(login))? { return .None }
+    let grants = claude_grants(app)?
+    if grants.is_live || grants.is_unsure { return .None }
+    .Some(server.values.object().with_some_text("email", login.owned("email")))
+}
+
+pub fn transfer_claude(app: server.app.App) -> bool needs { server.app.AppHost } fails { server.vault.Refusal } {
+    if !app.settings.shares_accounts { return false }
+    let machine = claude_machine(app)
+    let login = movable(machine.read(app)?) ?? return false
+    let holder = claude_grants(app)?.holder_of(login)
+    let is_moved = if holder is .Some(known) { drop_leftover(app, machine, login, known)? } else { take_over(app, machine)? }
+    if is_moved { apply_selection(app, "claude-code")? }
+    is_moved
+}
+
+fn heed_claude_machine(app: server.app.App, native: Option<str>) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let machine = claude_machine(app)
+    let login = machine.read(app)? ?? return
+    if is_key(login) {
+        let _ = import_bundle(app, login, native)?
+        return
+    }
+    if (try tidy(app, machine, login)) is .Err(refusal) { std.sys.Stdio.eprintln("Machine login takeover claude-code: kept this machine's login (${refusal.message})") }
+}
+
+pub fn notice_for(app: server.app.App, harness: str) -> Option<server.values.Value> needs { server.app.AppHost } {
+    let kept: Option<Option<server.values.Value>> = try takeover_notice(app, harness)
+    let notice = (kept ?? .None)?
+    if server.text.now_ms() - (notice.number_of("at") ?? 0.0) > NOTICE_LASTS_MS { return .None }
+    .Some(shown_notice(notice))
+}
+
+priv fn tidy(app: server.app.App, machine: ClaudeMachine, login: server.values.Value) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let known = movable(.Some(login.clone())) ?? return
+    if claude_grants(app)?.holder_of(known) is .Some(holder) { let _ = drop_leftover(app, machine, known, holder)? }
+}
+
+priv fn drop_leftover(app: server.app.App, machine: ClaudeMachine, login: server.values.Value, holder: server.vault.Reference) -> bool needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let locks = machine.lock()?
+    defer locks.give()
+    let current = machine.read(app)? ?? return false
+    if current.owned("refreshToken") != login.owned("refreshToken") { return false }
+    machine.sign_out(app)?
+    report(holder, login, "removed a leftover copy from this machine")
+    true
+}
+
+priv fn take_over(app: server.app.App, machine: ClaudeMachine) -> bool needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let adoption = adopt_under_lock(app, machine)? ?? return false
+    report(adoption.credential, adoption.login, "adopted and signed Claude Code out")
+    forget_takeover_key(app, adoption.credential.id)?
+    retire(app, adoption)
+    announce_takeover(app)?
+    true
+}
+
+priv fn adopt_under_lock(app: server.app.App, machine: ClaudeMachine) -> Option<Adoption> needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let locks = machine.lock()?
+    defer locks.give()
+    let login = movable(machine.read(app)?) ?? return .None
+    let adoption = prepared(app, login)?
+    if !server.vault.claim(app, adoption.credential, login)? {
+        report(adoption.credential, login, "kept this machine's login: another machine adopted first")
+        return .None
+    }
+    record_adoption(app, adoption)?
+    if !server.vault.is_confirmed(app, adoption.credential, login)? { fail server.vault.outage("the vault did not keep the adopted login") }
+    if !locks.are_held() { fail server.vault.outage("Claude Code's refresh lock was lost") }
+    machine.sign_out(app)?
+    .Some(adoption)
+}
+
+priv fn prepared(app: server.app.App, login: server.values.Value) -> Adoption needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let account = account_id_for(login)
+    let previous = account_named(app, account)?
+    let replaced = (previous ?? server.values.object()).record("credential").owned("id")
+    let subject = server.values.list([server.values.text(account), server.values.maybe_text(replaced)])
+    let id = "takeover-${digest(subject.to_json())[..ID_LENGTH_IN_TAKEOVER]}"
+    let key = takeover_key(app, id)? ?? random_key()?
+    keep_takeover_key(app, id, key)?
+    Adoption { login: login.clone(), credential: server.vault.Reference { id, key }, previous }
+}
+
+priv fn record_adoption(app: server.app.App, adoption: Adoption) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    save_account(app, account_for(adoption.login, adoption.credential.shown(), adoption.previous, app.settings.id, .None))?
+    let saved = account_named(app, account_id_for(adoption.login))? ?? fail server.vault.outage("Sign-in could not be saved")
+    let _ = save_row(app, saved, .Some(adoption.login.clone()))?
+    for row in rows_of(app, "claude-code")? { if row.is_text("profileKind", "default") { link_native(app, .Some(row.said("id")), saved)? } }
+    let _ = probe(app, saved.said("id"))?
+}
+
+priv fn retire(app: server.app.App, adoption: Adoption) needs { server.app.AppHost } {
+    let credential = (adoption.previous ?? server.values.object()).record("credential")
+    let .Some(replaced) = server.vault.reference_in(credential) else { return }
+    if replaced.id == adoption.credential.id { return }
+    if (try server.vault.revoke(app, credential)) is .Err(refusal) { report(replaced, adoption.login, "could not retire the replaced login (${refusal.message})") }
+}
+
+priv fn announce_takeover(app: server.app.App) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let notice = server.values.object().with_text("id", server.db.new_id()).with_real("at", server.text.now_ms())
+    keep_takeover_notice(app, "claude-code", notice)?
+    let _ = stored(try app.say("harness.notice", "claude-code", shown_notice(notice)))?
+}
+
+priv fn claude_grants(app: server.app.App) -> ClaudeGrants needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let found = ClaudeGrants { is_live: false, is_unsure: false, holders: [] }
+    for account in accounts(app)? {
+        if !account.is_text("harnessId", "claude-code") || !account.has("credential") { continue }
+        match try server.vault.token_for(app, account.record("credential"), .None) {
+            .Ok(bundle) => {
+                if bundle.is_text("ownership", "managed") { found.is_live = true }
+                if bundle.owned("refreshToken") is .Some(token) && server.vault.reference_in(account.record("credential")) is .Some(reference) { found.holders.push((token, reference)) }
+            },
+            .Err(refusal) => { if refusal.is_outage || (refusal.reason != .SignInAgain && refusal.reason != .Revoked) { found.is_unsure = true } },
+        }
+    }
+    found
+}
+
+priv fn ClaudeGrants.holder_of(grants: ClaudeGrants, login: server.values.Value) -> Option<server.vault.Reference> {
+    for (token, reference) in grants.holders { if login.is_text("refreshToken", token) { return .Some(reference.clone()) } }
+    .None
+}
+
+priv fn movable(login: Option<server.values.Value>) -> Option<server.values.Value> {
+    let known = login?
+    if is_key(known) || !known.has("refreshToken") { .None } else { .Some(known.clone()) }
+}
+
+priv fn shown_notice(notice: server.values.Value) -> server.values.Value {
+    let machine = if std.os.target() == .MacOs { "this Mac" } else { "this machine" }
+    server.values.object()
+        .with_copy("id", notice)
+        .with_text("message", "Claude is now signed in through Codevisor on all your machines. Claude Code on $machine was signed out.")
+}
+
+priv fn random_key() -> str needs { std.sys.Random } fails { server.vault.Refusal } {
+    let .Ok(bytes) = try std.sys.Random.bytes(KEY_BYTES) else { fail server.vault.outage("This machine could not make a random key") }
+    std.enc.base64_str(bytes, .UrlNoPad)
+}
+
+priv fn report(reference: server.vault.Reference, login: server.values.Value, outcome: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Machine login takeover ${login.said("harnessId")} login=${server.vault.fingerprint(.Some(reference.id.clone()))} presented=${server.vault.fingerprint(login.owned("refreshToken"))}: $outcome")
+}

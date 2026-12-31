@@ -1,0 +1,186 @@
+namespace server.elements
+
+pub fn locate(browser: server.tabs.Browser, page: server.tabs.Page, locator: Option<server.values.Value>) -> Vec<u64> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let wanted = locator ?? server.values.missing()
+    check_locator(wanted, 0)?
+    locate_within(browser, page, wanted, .None)?
+}
+
+pub fn normal_ref(target: Option<server.values.Value>) -> str fails { server.thrown.Thrown } {
+    let name = (target ?? server.values.missing()).as_text() ?? fail plain("target must be a ref from the latest snapshot")
+    if !server.text.matches(name, REF) { fail plain("target must look like e12 and come from the latest snapshot") }
+    name.to_owned()
+}
+
+const REF: str = r"^e\d+$"
+
+fn too_many(count: u64) -> server.thrown.Thrown { plain("Playwright strict mode violation: locator resolved to $count elements") }
+
+fn document_node(browser: server.tabs.Browser, page: server.tabs.Page) -> u64 needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let document = browser.send_to(page, "DOM.getDocument", server.values.object().with_number("depth", 0).with_flag("pierce", true))?
+    node_number(document.record("root")) ?? fail plain("The page has no document")
+}
+
+fn node_number(node: server.values.Value) -> Option<u64> { server.relay.whole_number(node, "backendNodeId") }
+
+fn css_within(browser: server.tabs.Browser, page: server.tabs.Page, roots: Vec<u64>, selector: str) -> Vec<u64> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let nodes: Vec<u64> = []
+    for root in roots { nodes.append_cloned(nodes_from(browser, page, root, LOCATE_BY_CSS, [server.values.text(selector)])?) }
+    unique_nodes(nodes)
+}
+
+priv fn locate_within(browser: server.tabs.Browser, page: server.tabs.Page, locator: server.values.Value, inherited: Option<Vec<u64>>) -> Vec<u64> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let steps = locator.items_of("frame").to_vec()
+    let is_scoped = inherited is .Some(_) || !steps.is_empty()
+    let roots: Vec<u64> = if inherited is .Some(known) { known.clone() } else { [document_node(browser, page)?] }
+    if !steps.is_empty() { roots = frame_roots(browser, page, roots, steps)? }
+    if locator.part("scope") is .Some(scope) { roots = locate_within(browser, page, scope, .Some(roots.clone()))? }
+    let nodes = candidates(browser, page, locator, roots, is_scoped)?
+    if locator.part("filters") is .Some(filters) { nodes = kept_by_filters(browser, page, nodes, filters)? }
+    if locator.part("and") is .Some(other) {
+        let shared = locate_within(browser, page, other, .None)?
+        nodes.retain({ node => shared.contains(node) })
+    }
+    if locator.part("or") is .Some(other) {
+        nodes.append_cloned(locate_within(browser, page, other, .None)?)
+        nodes = unique_nodes(nodes)
+    }
+    picked(nodes, locator.part("index"))
+}
+
+priv fn candidates(browser: server.tabs.Browser, page: server.tabs.Page, locator: server.values.Value, roots: Vec<u64>, is_scoped: bool) -> Vec<u64> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    if locator.has("ref") {
+        let node = node_of_ref(browser, page, locator.part("ref"))?
+        return if is_scoped { within_roots(browser, page, [node], roots)? } else { [node] }
+    }
+    if locator.owned("css") is .Some(selector) { return css_within(browser, page, roots, selector)? }
+    if locator.owned("role") is .Some(role) { return within_roots(browser, page, nodes_with_role(browser, page, locator, role, roots)?, roots)? }
+    let kind = meaning_of(locator)
+    let is_exact = kind == "testId" || locator.is_on("exact")
+    let nodes: Vec<u64> = []
+    for root in roots {
+        let args: Vec<server.values.Value> = [server.values.text(kind), locator.part(kind) ?? server.values.text(""), server.values.flag(is_exact)]
+        nodes.append_cloned(nodes_from(browser, page, root, LOCATE_BY_MEANING, args)?)
+    }
+    unique_nodes(nodes)
+}
+
+priv fn meaning_of(locator: server.values.Value) -> str {
+    for kind in ["label", "placeholder", "testId", "altText", "title"] { if locator.has(kind) { return kind.clone() } }
+    "text"
+}
+
+priv fn node_of_ref(browser: server.tabs.Browser, page: server.tabs.Page, given: Option<server.values.Value>) -> u64 fails { server.thrown.Thrown } {
+    let name = normal_ref(given)?
+    let place = browser.ref_place(page, name)
+    if !place.has_snapshot { fail plain("No current Browser Use snapshot; call playwright.domSnapshot first") }
+    place.node ?? fail plain("Unknown or stale target $name; take a fresh snapshot")
+}
+
+priv fn nodes_with_role(browser: server.tabs.Browser, page: server.tabs.Page, locator: server.values.Value, role: str, roots: Vec<u64>) -> Vec<u64> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let wanted = std.text.lower(role)
+    let nodes: Vec<u64> = []
+    let names: Vec<str> = []
+    for tree in trees_of_roots(browser, page, roots)? {
+        for item in tree.items_of("nodes").to_vec() {
+            let node = server.relay.whole_number(item, "backendDOMNodeId") ?? continue
+            if item.is_on("ignored") || std.text.lower(value_words(item, "role")) != wanted || nodes.contains(node) { continue }
+            nodes.push(node)
+            names.push(server.text.collapsed(value_words(item, "name")))
+        }
+    }
+    let expected = locator.part("name") ?? return nodes
+    let fits = fitting_names(browser, page, names, expected, locator.is_on("exact"))?
+    [nodes[at] for at in 0..nodes.len() if fits[at]]
+}
+
+priv fn fitting_names(browser: server.tabs.Browser, page: server.tabs.Page, names: Vec<str>, expected: server.values.Value, is_exact: bool) -> Vec<bool> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    if expected.as_text() is .Some(text) {
+        let wanted = std.text.lower(text)
+        return [if is_exact { name == text } else { std.text.lower(name).contains(wanted) } for name in names]
+    }
+    let answer = browser.evaluate(page, call_with(NAMES_MATCHING, [server.values.texts(names), expected.clone()]))?
+    let fits = [item.as_flag() ?? false for item in answer.items().to_vec()]
+    if fits.len() != names.len() { fail plain("The page could not check the names") }
+    fits
+}
+
+priv fn trees_of_roots(browser: server.tabs.Browser, page: server.tabs.Page, roots: Vec<u64>) -> Vec<server.values.Value> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let frames: Vec<str> = []
+    let trees: Vec<server.values.Value> = []
+    for root in roots {
+        let frame = frame_holding(browser, page, root)? ?? ""
+        if frames.contains(frame) { continue }
+        frames.push(frame.clone())
+        let place: Option<str> = if frame == "" { .None } else { .Some(frame) }
+        trees.push(browser.send_to(page, "Accessibility.getFullAXTree", server.values.object().with_some_text("frameId", place))?)
+    }
+    trees
+}
+
+priv fn frame_holding(browser: server.tabs.Browser, page: server.tabs.Page, root: u64) -> Option<str> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let object = object_at(browser, page, root)? ?? return .None
+    defer let_go(browser, page, object)
+    let owner = browser.send_to(page, "Runtime.callFunctionOn", function_call(object, FRAME_OWNER, []).with_flag("returnByValue", false))?.record("result").owned("objectId") ?? return .None
+    defer let_go(browser, page, owner)
+    browser.send_to(page, "DOM.describeNode", server.values.object().with_text("objectId", owner))?.record("node").owned("frameId")
+}
+
+priv fn kept_by_filters(browser: server.tabs.Browser, page: server.tabs.Page, nodes: Vec<u64>, filters: server.values.Value) -> Vec<u64> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let args = [filters.part(name) ?? server.values.null() for name in ["hasText", "hasNotText", "visible"]]
+    let kept: Vec<u64> = []
+    for node in nodes {
+        if !passes(browser, page, node, args)? { continue }
+        if filters.part("has") is .Some(inner) { if locate_within(browser, page, inner, .Some([node]))?.is_empty() { continue } }
+        if filters.part("hasNot") is .Some(inner) { if !locate_within(browser, page, inner, .Some([node]))?.is_empty() { continue } }
+        kept.push(node)
+    }
+    kept
+}
+
+priv fn passes(browser: server.tabs.Browser, page: server.tabs.Page, node: u64, args: Vec<server.values.Value>) -> bool needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let object = object_at(browser, page, node)? ?? return false
+    defer let_go(browser, page, object)
+    call_on(browser, page, object, PASSES_FILTERS, args)?.as_flag() ?? false
+}
+
+priv fn within_roots(browser: server.tabs.Browser, page: server.tabs.Page, nodes: Vec<u64>, roots: Vec<u64>) -> Vec<u64> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    if nodes.is_empty() || roots.is_empty() { return [] }
+    let held: Vec<str> = []
+    defer let_go_all(browser, page, held)
+    for root in roots { if object_at(browser, page, root)? is .Some(object) { held.push(object) } }
+    let root_count = held.len()
+    for node in nodes { if object_at(browser, page, node)? is .Some(object) { held.push(object) } }
+    if root_count == 0 || held.len() == root_count { return [] }
+    let args: Vec<server.values.Value> = [value_argument(server.values.number(root_count))]
+    for object in held { args.push(object_argument(object)) }
+    let request = server.values.object().with_text("objectId", held[0]).with_text("functionDeclaration", KEEP_WITHIN_ROOTS).with("arguments", server.values.list(args)).with_flag("returnByValue", false)
+    let list = browser.send_to(page, "Runtime.callFunctionOn", request)?.record("result").owned("objectId") ?? fail plain("Could not order locator matches")
+    nodes_in_list(browser, page, list)?
+}
+
+priv fn nodes_from(browser: server.tabs.Browser, page: server.tabs.Page, root: u64, script: str, args: Vec<server.values.Value>) -> Vec<u64> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let object = object_at(browser, page, root)? ?? fail plain("Locator root is no longer attached")
+    defer let_go(browser, page, object)
+    let answer = browser.send_to(page, "Runtime.callFunctionOn", function_call(object, script, args).with_flag("returnByValue", false).with_flag("awaitPromise", true))?
+    let result = answer.record("result")
+    if answer.part("exceptionDetails") is .Some(details) { fail plain("Locator evaluation did not return elements: ${server.tabs.page_failure(details)}") }
+    let list = result.owned("objectId") ?? fail plain("Locator evaluation did not return elements: ${result.owned("description") ?? "unknown"}")
+    nodes_in_list(browser, page, list)?
+}
+
+priv fn nodes_in_list(browser: server.tabs.Browser, page: server.tabs.Page, list: str) -> Vec<u64> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    defer let_go(browser, page, list)
+    let answer = browser.send_to(page, "Runtime.getProperties", server.values.object().with_text("objectId", list).with_flag("ownProperties", true))?
+    let nodes: Vec<u64> = []
+    for property in answer.items_of("result").to_vec() {
+        let object = property.record("value").owned("objectId") ?? continue
+        if !server.text.matches(property.said("name"), r"^\d+$") { continue }
+        let described = browser.send_to(page, "DOM.describeNode", server.values.object().with_text("objectId", object))?
+        let_go(browser, page, object)
+        if node_number(described.record("node")) is .Some(node) { nodes.push(node) }
+    }
+    unique_nodes(nodes)
+}
+
+fn value_words(item: server.values.Value, name: str) -> str { (item.record(name).part("value") ?? server.values.missing()).words() }

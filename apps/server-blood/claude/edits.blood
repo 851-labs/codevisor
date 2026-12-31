@@ -1,0 +1,92 @@
+namespace server.claude
+
+priv const EDITING: [str; 4] = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
+
+pub bundle EditHost = { std.sys.Fs }
+
+pub fn is_editing(tool: str) -> bool { server.harness.is_one_of(tool, EDITING) }
+
+pub fn stats_from_input(folder: str, tool: str, input: server.values.Value) -> Option<server.values.Value> needs { EditHost } {
+    if !is_editing(tool) { return .None }
+    let path = input.owned("file_path")?
+    match tool {
+        "Edit" => .Some(server.harness.stats_from_texts(path, input.owned("old_string") ?? "", input.owned("new_string") ?? "")),
+        "Write" => .Some(server.harness.stats_from_texts(path, text_on_disk(folder, path) ?? "", input.owned("content") ?? "")),
+        "MultiEdit" => .Some(stats_from_edits(path, input.items_of("edits"))),
+        _ => .None,
+    }
+}
+
+pub fn text_on_disk(folder: str, path: str) -> Option<str> needs { EditHost } {
+    match try server.files.text_of(server.files.resolved(folder, path)) {
+        .Ok(text) => .Some(text.clone()),
+        .Err(_) => .None,
+    }
+}
+
+pub fn finished_edit(hook: server.values.Value) -> Option<server.values.Value> {
+    let tool = hook.owned("tool_name") ?? ""
+    if !is_editing(tool) { return .None }
+    let input = hook.record("tool_input")
+    let response = hook.record("tool_response")
+    let path = input.owned("file_path")?
+    let block = edit_block(tool, input, response, path)
+    let stats = patch_stats(response, path)
+    let from_block: Option<server.values.Value> = if block is .Some(shown) { .Some(block_stats(shown, path)) } else { .None }
+    if stats is .None || is_unchanged(stats) && has_changed(block) { stats = if from_block is .Some(_) { from_block } else { stats } }
+    if stats is .None && block is .None { return .None }
+    let update = server.values.object().with_text("sessionUpdate", "tool_call_update").with_some_text("toolCallId", hook.owned("tool_use_id"))
+    if stats is .Some(known) { update = update.with("diffStats", server.values.list([known.clone()])) }
+    if block is .Some(shown) { update = update.with("content", server.values.list([shown.clone()])) }
+    .Some(update)
+}
+
+priv fn stats_from_edits(path: str, edits: [server.values.Value]) -> server.values.Value {
+    let added: u64 = 0
+    let removed: u64 = 0
+    for edit in edits {
+        let stats = server.harness.stats_from_texts(path, edit.owned("old_string") ?? "", edit.owned("new_string") ?? "")
+        added += (stats.number_of("added") ?? 0.0).to_u64()
+        removed += (stats.number_of("removed") ?? 0.0).to_u64()
+    }
+    server.harness.diff_stat(path, added, removed)
+}
+
+priv fn patch_stats(response: server.values.Value, path: str) -> Option<server.values.Value> {
+    if !server.harness.is_list(response, "structuredPatch") { return .None }
+    let added: u64 = 0
+    let removed: u64 = 0
+    for hunk in response.items_of("structuredPatch") {
+        for line in hunk.texts_of("lines") {
+            if line.starts_with("+") { added += 1 }
+            if line.starts_with("-") { removed += 1 }
+        }
+    }
+    .Some(server.harness.diff_stat(path, added, removed))
+}
+
+priv fn edit_block(tool: str, input: server.values.Value, response: server.values.Value, path: str) -> Option<server.values.Value> {
+    match tool {
+        "Edit" => .Some(server.harness.diff_block(path, input.owned("old_string"), input.owned("new_string") ?? "")),
+        "Write" => .Some(server.harness.diff_block(path, response.owned("originalFile"), input.owned("content") ?? "")),
+        _ => .None,
+    }
+}
+
+priv fn block_stats(block: server.values.Value, path: str) -> server.values.Value {
+    server.harness.stats_from_texts(path, block.owned("oldText") ?? "", block.owned("newText") ?? "")
+}
+
+priv fn is_unchanged(stats: Option<server.values.Value>) -> bool {
+    match stats {
+        .Some(known) => known.number_of("added") == .Some(0.0) && known.number_of("removed") == .Some(0.0),
+        .None => false,
+    }
+}
+
+priv fn has_changed(block: Option<server.values.Value>) -> bool {
+    match block {
+        .Some(shown) => (shown.owned("oldText") ?? "") != (shown.owned("newText") ?? ""),
+        .None => false,
+    }
+}

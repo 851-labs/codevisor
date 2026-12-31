@@ -1,0 +1,37 @@
+namespace server.installs
+
+pub struct BrewPackage { pub formula: str, pub is_cask: bool }
+
+priv const UV_TOOL: str = "/uv/tools/[^/]+/"
+priv const HIDDEN_FOLDER: str = "/\\.[^/]+/"
+priv const BREW_PACKAGE: str = "/(Cellar|Caskroom)/([A-Za-z0-9@+_.-]+)/"
+priv const BUNDLE_MARK: str = ".app/"
+
+pub fn origin_of(program: str, home: str) -> str needs { std.sys.Fs } {
+    let real = server.files.canonical_or_same(program)
+    if server.text.matches(real, UV_TOOL) { return "uv" }
+    if real.contains("/node_modules/") { return "npm" }
+    if real.contains("/Cellar/") || real.contains("/Caskroom/") || real.contains("/homebrew/") { return "brew" }
+    if real.contains(BUNDLE_MARK) { return "appBundle" }
+    if home != "" && real.starts_with("$home/") {
+        return if server.text.matches(real[home.len()..].clone(), HIDDEN_FOLDER) { "curl" } else { "standalone" }
+    }
+    if real.starts_with("/usr/local/bin/") || real.starts_with("/usr/bin/") { "standalone" } else { "unknown" }
+}
+
+pub fn brew_package(program: str) -> Option<BrewPackage> needs { std.sys.Fs } {
+    let found = server.text.first_match(server.files.canonical_or_same(program), BREW_PACKAGE)?
+    .Some(BrewPackage { formula: found.said(2), is_cask: found.said(1) == "Caskroom" })
+}
+
+pub fn app_bundle_of(program: str) -> Option<str> {
+    let .Ok(at) = try program.find(BUNDLE_MARK) else { return .None }
+    .Some(program[..at + BUNDLE_MARK.len() - 1].clone())
+}
+
+pub fn source_for(harness: server.values.Value, origin: str) -> Option<server.values.Value> {
+    let sources = harness.record("update").items_of("sources")
+    for source in sources { if source.said("when") == origin { return .Some(source.clone()) } }
+    for source in sources { if source.said("when") == "any" { return .Some(source.clone()) } }
+    .None
+}

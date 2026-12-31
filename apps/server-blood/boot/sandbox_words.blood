@@ -1,0 +1,32 @@
+namespace server.boot
+
+priv const NOT_NOW: u8 = 75
+priv const MOST_INPUT_BYTES: u64 = 1048576
+priv const PROVISION: str = "--provision"
+priv const SAVED_WORK: str = "--saved-work"
+priv const ACTIVATE: str = "--activate-update"
+priv const UPDATE_WORDS: u64 = 4
+
+fn run_sandbox_errand(data: str, words: Vec<str>) -> Option<u8> needs { server.app.AppHost } {
+    if words.contains(SAVED_WORK) { return .Some(told(try server.managed.restore_archived_work(data, given_input()))) }
+    if words.contains(PROVISION) { return .Some(told(try server.managed.provision(data, server.environment.Environment.inherited().filled("HOME") ?? server.environment.account_home() ?? "/", given_input()))) }
+    let at = words.find_index({ word => word == ACTIVATE }) ?? return .None
+    if at + UPDATE_WORDS >= words.len() { return .Some(told(Result<(), server.managed.Trouble>.Err(server.managed.trouble(0, "Missing staged update")))) }
+    let update = server.managed.Update { stage: words[at + 1].clone(), device: words[at + 2].clone(), allows_idle: words[at + 3] == "idle", version: words[at + 4].clone() }
+    match try server.managed.activate(data, update) {
+        .Ok(is_installed) => .Some(if is_installed { 0 } else { NOT_NOW }),
+        .Err(problem) => .Some(told(Result<(), server.managed.Trouble>.Err(problem.clone()))),
+    }
+}
+
+priv fn given_input() -> str needs { std.sys.Stdio } {
+    let read: Option<std.bytes.Bytes> = try std.sys.Stdio.read_all_bytes(MOST_INPUT_BYTES)
+    let .Some(bytes) = read else { return "" }
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+priv fn told(outcome: Result<(), server.managed.Trouble>) -> u8 needs { std.sys.Stdio } {
+    let .Err(problem) = outcome else { return 0 }
+    std.sys.Stdio.eprintln(problem.message)
+    FAILED
+}

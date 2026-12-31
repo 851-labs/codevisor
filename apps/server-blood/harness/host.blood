@@ -1,0 +1,106 @@
+namespace server.harness
+
+pub bundle HarnessHost = { server.processes.ChildServices, server.environment.EnvironmentHost, std.sys.Random, std.sys.Stdio, server.files.Access, std.sys.Process, server.https.Https, server.sqlite.Engine }
+
+pub bundle Leaving = { std.sys.Fs, server.https.Https }
+
+pub linear struct Host {
+    pub environments: server.environment.Environments,
+    pub trees: server.processes.Trees,
+    pub crew: server.processes.Crew,
+    pub callbacks: Callbacks,
+    pub flags: FlagSupport,
+    pub memory: Memory,
+    pub opencode: server.opencode.Pool,
+    pub journal: server.journal.Journal,
+    pub home: str,
+    pub data: str,
+    pub folder: str,
+}
+
+pub struct Places { pub home: str, pub data: str, pub folder: str }
+
+priv linear struct Refresher { host: Host, refresh: server.environment.Refresh }
+
+pub fn Host.new(
+    environments: server.environment.Environments,
+    trees: server.processes.Trees,
+    journal: server.journal.Journal,
+    move callbacks: Callbacks,
+    places: Places,
+) -> Host {
+    Host {
+        environments: environments.share(),
+        trees: trees.share(),
+        crew: server.processes.Crew.new(),
+        callbacks: move callbacks,
+        flags: FlagSupport.new(),
+        memory: Memory.new(),
+        opencode: server.opencode.Pool.new(),
+        journal: journal.share(),
+        home: places.home.clone(),
+        data: places.data.clone(),
+        folder: places.folder.clone(),
+    }
+}
+
+pub fn Host.share(host: Host) -> Host {
+    Host {
+        environments: host.environments.share(),
+        trees: host.trees.share(),
+        crew: host.crew.share(),
+        callbacks: host.callbacks.share(),
+        flags: host.flags.share(),
+        memory: host.memory.share(),
+        opencode: host.opencode.share(),
+        journal: host.journal.share(),
+        home: host.home.clone(),
+        data: host.data.clone(),
+        folder: host.folder.clone(),
+    }
+}
+
+pub fn Host.release(move host: Host) needs { std.sys.Fs } {
+    let Host { environments, trees, crew, callbacks, flags, memory, opencode, journal, home, data, folder } = move host
+    server.environment.Environments.release(move environments)
+    server.processes.Trees.release(move trees)
+    server.processes.Crew.release(move crew)
+    Callbacks.release(move callbacks)
+    FlagSupport.release(move flags)
+    Memory.release(move memory)
+    server.opencode.Pool.release(move opencode)
+    server.journal.Journal.release(move journal)
+}
+
+pub fn Host.shell_env(host: Host) -> server.environment.Environment needs { HarnessHost } { host.environments.of_shell() }
+
+pub fn Host.env_for(host: Host, folder: str) -> server.environment.Environment needs { HarnessHost } fails { Failure } {
+    if host.environments.refresh_due(folder) is .Some(refresh) { host.refresh_later(refresh) }
+    host.callbacks.launch_environment(host.environments.of_folder(folder))?
+}
+
+pub fn Host.start(host: Host, launch: server.processes.Launch) -> (server.processes.Child, server.processes.ChildOutput) needs { HarnessHost } fails { Failure } { start_with(host.trees, host.crew, launch)? }
+
+fn start_with(trees: server.processes.Trees, crew: server.processes.Crew, launch: server.processes.Launch) -> (server.processes.Child, server.processes.ChildOutput) needs { HarnessHost } fails { Failure } {
+    match try server.processes.start_child(launch, trees, crew) {
+        .Ok(started) => move started,
+        .Err(thrown) => fail Failure.of(thrown),
+    }
+}
+
+pub fn Host.before_turn(host: Host, account: Option<Account>) needs { std.sys.Fs } fails { Failure } {
+    if account is .Some(known) { host.callbacks.before_turn(known)? }
+}
+
+priv fn Host.refresh_later(host: Host, refresh: server.environment.Refresh) needs { HarnessHost } {
+    let refresher = Refresher { host: host.share(), refresh: refresh.clone() }
+    host.crew.keep(std.sys.Thread.spawn<Refresher, ()>(move refresher, std.sys.Thread.Options {}, |move refresher| {
+        refresher.host.environments.refresh(refresher.refresh)
+        Refresher.release(move refresher)
+    }), { move refused => Refresher.release(move refused) })
+}
+
+priv fn Refresher.release(move refresher: Refresher) needs { std.sys.Fs } {
+    let Refresher { host, refresh } = move refresher
+    Host.release(move host)
+}

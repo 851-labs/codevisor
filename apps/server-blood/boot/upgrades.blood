@@ -1,0 +1,22 @@
+namespace server.boot
+
+pub layer Narrated(startup: Startup, status: str): server.migrations.Watcher needs { server.app.AppHost } {
+    fn upgraded(step: server.values.Value) fails { server.db.Failure } {
+        if (try note_upgrade(startup, status, step)) is .Err(thrown) { fail server.db.failed_with(thrown.message) }
+    }
+}
+
+pub fn note_upgrade(startup: Startup, status: str, step: server.values.Value) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let told = step.clone()
+        .with_text("bootId", startup.boot_id)
+        .with_number("pid", std.sys.Process.pid().to_u64())
+        .with_text("updatedAt", server.text.moment_text(server.text.now_ms()))
+    write_state(status, told)?
+    if step.is_text("state", "running") { startup.work(step.said("id"), step.said("name"), step.number_of("completed") ?? 0.0, step.number_of("total") ?? 0.0) }
+}
+
+pub fn failed_startup(problem: str) -> server.values.Value { upgrade_step("failed", "database-startup", "Applying update", 0, 0).with_text("error", problem) }
+
+pub fn upgrade_step(state: str, id: str, name: str, completed: u64, total: u64) -> server.values.Value {
+    server.values.object().with_text("state", state).with_text("id", id).with_text("name", name).with_number("completed", completed).with_number("total", total)
+}

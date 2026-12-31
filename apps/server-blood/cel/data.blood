@@ -1,0 +1,127 @@
+namespace server.cel
+
+pub enum Datum { Null, Flag { on: bool }, Whole { number: i64 }, Count { number: u64 }, Real { number: f64 }, Text { text: str }, Bytes { bytes: Vec<u8> }, List { items: Vec<Datum> }, Map { entries: Vec<Entry> }, Record { type_name: str, entries: Vec<Entry> }, Kind { name: str }, Moment { ms: f64 }, Span { seconds: i64, nanos: i64 } }
+
+pub struct Entry { pub name: str, pub value: Datum }
+
+pub fn put(mut entries: Vec<Entry>, name: str, value: Datum) {
+    let at: Option<u64> = entries.find_index({ entry => entry.name == name })
+    if at is .Some(index) { entries[index] = Entry { name: name.clone(), value: value.clone() } } else { entries.push(Entry { name: name.clone(), value: value.clone() }) }
+}
+
+fn entry_in(entries: Vec<Entry>, name: str) -> Option<Datum> {
+    for entry in entries { if entry.name == name { return .Some(entry.value.clone()) } }
+    .None
+}
+
+fn Datum.type(datum: Datum) -> Type {
+    match datum {
+        .Null => type_named("null"),
+        .Flag { .. } => type_named("bool"),
+        .Whole { .. } => type_named("int"),
+        .Count { .. } => type_named("uint"),
+        .Real { .. } => type_named("double"),
+        .Text { .. } => type_named("string"),
+        .Bytes { .. } => type_named("bytes"),
+        .List { .. } => list_of(any()),
+        .Map { .. } => map_of(any(), any()),
+        .Record { type_name, .. } => Type { kind: .Record, name: type_name.clone() },
+        .Kind { .. } => type_named("type"),
+        .Moment { .. } => type_named(MOMENT),
+        .Span { .. } => type_named(DURATION),
+    }
+}
+
+fn Datum.deep_type(datum: Datum) -> Type {
+    match datum {
+        .List { items } => if items.len() == 0 { list_of(any()) } else { list_of(items[0].deep_type()) },
+        .Map { entries } => if entries.len() == 0 { map_of(any(), any()) } else { map_of(type_named("string"), entries[0].value.deep_type()) },
+        _ => datum.type(),
+    }
+}
+
+fn Type.holds(type: Type, datum: Datum) -> bool {
+    let actual = datum.type()
+    match type.kind {
+        .Any | .Open => true,
+        .List => actual.kind == .List,
+        .Map => actual.kind == .Map,
+        _ => type.name == actual.name,
+    }
+}
+
+fn Datum.is_same(left: Datum, right: Datum) -> bool {
+    match left {
+        .Null => right is .Null,
+        .Flag { on } => right is .Flag { on: other } && on == other,
+        .Text { text } => right is .Text { text: other } && text == other,
+        .Whole { .. } | .Real { .. } => is_same_number(left, right),
+        .Count { number } => right is .Count { number: other } && number == other,
+        .Bytes { bytes } => right is .Bytes { bytes: other } && bytes == other,
+        .Kind { name } => right is .Kind { name: other } && name == other,
+        .Moment { ms } => right is .Moment { ms: other } && ms == other,
+        .Span { seconds, nanos } => right is .Span { seconds: other_seconds, nanos: other_nanos } && seconds == other_seconds && nanos == other_nanos,
+        .List { items } => is_same_list(items, right),
+        .Map { entries } => is_same_map(entries, right),
+        .Record { .. } => false,
+    }
+}
+
+priv fn is_same_number(left: Datum, right: Datum) -> bool {
+    match left {
+        .Whole { number } => match right {
+            .Whole { number: other } => number == other,
+            .Real { number: other } => compared(number, other) == .Same,
+            _ => false,
+        },
+        .Real { number } => match right {
+            .Whole { number: other } => compared(other, number) == .Same,
+            .Real { number: other } => number == other,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+priv fn is_same_list(items: Vec<Datum>, right: Datum) -> bool {
+    let .List { items: others } = right else { return false }
+    if items.len() != others.len() { return false }
+    for index in 0..items.len() { if !items[index].is_same(others[index]) { return false } }
+    true
+}
+
+priv fn is_same_map(entries: Vec<Entry>, right: Datum) -> bool {
+    let .Map { entries: others } = right else { return false }
+    if entries.len() != others.len() { return false }
+    for entry in entries {
+        let .Some(other) = entry_in(others, entry.name) else { return false }
+        if !entry.value.is_same(other) { return false }
+    }
+    true
+}
+
+@derive(Copy, Eq) enum Order { Before, Same, After, Apart }
+
+fn compared(whole: i64, real: f64) -> Order {
+    if std.f64.is_nan(real) { return .Apart }
+    let near = whole.to_f64()
+    if near < real { return .Before }
+    if near > real { return .After }
+    if real >= WHOLE_EDGE { return .Before }
+    let exact = real.to_i64()
+    if whole < exact { .Before } else { if whole > exact { .After } else { .Same } }
+}
+
+priv const WHOLE_EDGE: f64 = 9223372036854775808.0
+
+fn Datum.key(datum: Datum) -> str {
+    match datum {
+        .Null => "null",
+        .Flag { on } => "$on",
+        .Whole { number } => "$number",
+        .Count { number } => "$number",
+        .Real { number } => server.text.number_text(number),
+        .Text { text } => text.clone(),
+        _ => "",
+    }
+}

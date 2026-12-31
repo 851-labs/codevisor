@@ -1,0 +1,35 @@
+namespace server.text
+
+priv const HEX: str = "0123456789ABCDEF"
+priv const PLAIN_MARKS: str = "-_.!~*'()"
+priv const PLAIN_FORM_MARKS: str = "-_.*"
+
+pub fn uri_component(text: str) -> str { escaped(text, PLAIN_MARKS) }
+
+pub fn form_component(text: str) -> str { std.text.replace(escaped(text, PLAIN_FORM_MARKS), "%20", "+") }
+
+priv fn escaped(text: str, plain_marks: str) -> str {
+    let encoded = ""
+    for byte in std.bytes.of_str(text) {
+        if is_plain(byte, plain_marks) {
+            encoded.push_byte(byte)
+            continue
+        }
+        encoded.push("%")
+        encoded.push_byte(std.bytes.of_str(HEX)[byte.to_u64() / 16])
+        encoded.push_byte(std.bytes.of_str(HEX)[byte.to_u64() % 16])
+    }
+    encoded
+}
+
+priv fn is_plain(byte: u8, plain_marks: str) -> bool {
+    std.text.is_ascii_alnum(byte) || std.text.find_byte_in(plain_marks, 0, plain_marks.len, byte) < plain_marks.len
+}
+
+pub fn decoded_component(text: str) -> Option<str> {
+    let decoded = ""
+    match try std.enc.push_percent_decode(mut decoded, text) {
+        .Ok(_) => .Some(decoded),
+        .Err(_) => .None,
+    }
+}

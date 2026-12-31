@@ -1,0 +1,196 @@
+namespace server.processes
+
+priv const SAMPLE_NS: u64 = 250000000
+priv const MOST_DEPARTURES: u64 = 64
+
+pub linear struct Trees { priv state: std.sync.Shared<std.sync.Mutex<State>>, priv wake: std.sync.Sink<()> }
+
+pub linear struct Sampler { priv trees: Trees, priv wakes: std.sync.Channel<()> }
+
+priv linear struct State { next: u64, list: Vec<Tree>, reported: Vec<Process>, changes: std.sync.Sink<()> }
+
+priv struct Tree {
+    id: u64,
+    root: i32,
+    root_started: Option<i64>,
+    owns_group: bool,
+    is_sampled: bool,
+    members: Vec<Process>,
+    departures: Vec<Departure>,
+}
+
+@derive(Copy) priv struct Departure { process: Process, at: u64 }
+
+pub fn open_trees(move changes: std.sync.Sink<()>) -> (Trees, Sampler) {
+    let wakes = std.sync.Channel.unbounded<()>()
+    let state = State { next: 1, list: [], reported: [], changes: move changes }
+    let trees = Trees { state: std.sync.Shared.new_mutex(move state), wake: wakes.sink() }
+    let sampler = Sampler { trees: trees.share(), wakes: move wakes }
+    (move trees, move sampler)
+}
+
+pub fn Trees.share(trees: Trees) -> Trees { Trees { state: trees.state.share(), wake: trees.wake.share() } }
+
+pub fn Trees.release(move trees: Trees) {
+    let Trees { state, wake } = move trees
+    std.sync.Sink.release(move wake)
+    std.sync.Shared.release_mutex_with(move state, { move last =>
+        let State { next, list, reported, changes } = move last
+        std.sync.Sink.release(move changes)
+    })
+}
+
+pub fn Trees.close(trees: Trees) { trees.wake.close() }
+
+pub fn Trees.track(trees: Trees, root: i32) -> u64 needs { ProcessTable } {
+    let table = list_processes()
+    let id = std.sync.Shared.with_mutex(trees.state, { mut state =>
+        let id = state.next
+        state.next += 1
+        state.list.push(Tree.of(id, root, table))
+        state.report()
+        id
+    })
+    let _ = trees.wake.send(())
+    id
+}
+
+pub fn Trees.member(trees: Trees, id: u64, pid: i32) -> Option<Process> needs { ProcessTable, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    std.sync.Shared.with_mutex(trees.state, { mut state =>
+        let .Some(at) = state.position(id) else { return .None }
+        if state.list[at].member(pid) is .Some(known) { return .Some(known) }
+        state.list[at].capture(list_processes(), now)
+        state.report()
+        state.list[at].member(pid)
+    })
+}
+
+pub fn Trees.was_alive_within(trees: Trees, id: u64, process: Process, within_ns: u64) -> bool needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    std.sync.Shared.with_mutex(trees.state, { mut state =>
+        let .Some(at) = state.position(id) else { return false }
+        state.list[at].was_alive_within(process, now, within_ns)
+    })
+}
+
+pub fn Trees.stop(trees: Trees, id: u64, patience: Patience) needs { StopHost } fails { server.thrown.Thrown } {
+    let now = std.sys.Clock.now()
+    let members: Vec<Process> = std.sync.Shared.with_mutex(trees.state, { mut state =>
+        let .Some(at) = state.position(id) else { return [] }
+        state.list[at].is_sampled = false
+        state.list[at].capture(list_processes(), now)
+        state.report()
+        state.list[at].members.clone()
+    })
+    stop_processes(members, patience)?
+    trees.forget(id)
+}
+
+pub fn Trees.members_below(trees: Trees, id: u64, root: i32) -> Vec<Process> needs { ProcessTable, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    std.sync.Shared.with_mutex(trees.state, { mut state =>
+        let .Some(at) = state.position(id) else { return [] }
+        state.list[at].capture(list_processes(), now)
+        state.report()
+        [member for member in state.list[at].members if member.pid != root]
+    })
+}
+
+pub fn Trees.forget(trees: Trees, id: u64) {
+    std.sync.Shared.with_mutex(trees.state, { mut state =>
+        state.list.retain { tree => tree.id != id }
+        state.report()
+    })
+}
+
+pub fn Trees.all(trees: Trees) -> Vec<Process> { std.sync.Shared.with_mutex(trees.state, { mut state => state.all() }) }
+
+pub fn Sampler.run(sampler: Sampler) needs { ProcessTable, std.sys.Clock } {
+    while (try sampler.wakes.recv()) is .Ok(_) {
+        while sampler.trees.sample() {
+            if sampler.wakes.recv_timeout(SAMPLE_NS) == .Err(.Closed) { return }
+        }
+    }
+}
+
+pub fn Sampler.release(move sampler: Sampler) {
+    let Sampler { trees, wakes } = move sampler
+    Trees.release(move trees)
+    std.sync.Channel.release(move wakes)
+}
+
+priv fn Trees.sample(trees: Trees) -> bool needs { ProcessTable, std.sys.Clock } {
+    let table = list_processes()
+    let now = std.sys.Clock.now()
+    std.sync.Shared.with_mutex(trees.state, { mut state =>
+        for at in 0..state.list.len() { if state.list[at].is_sampled { state.list[at].capture(table, now) } }
+        state.report()
+        state.list.any { tree => tree.is_sampled }
+    })
+}
+
+priv fn State.position(state: State, id: u64) -> Option<u64> { state.list.find_index { tree => tree.id == id } }
+
+priv fn State.all(state: State) -> Vec<Process> {
+    let all: Vec<Process> = []
+    for tree in state.list {
+        for process in tree.members { if !all.any({ known => known.pid == process.pid }) { all.push(process) } }
+    }
+    all
+}
+
+priv fn State.report(mut state: State) {
+    let all = state.all()
+    let is_known = all.len() == state.reported.len() && all.all({ process => state.reported.any({ known => known.is_same(process) }) })
+    if is_known { return }
+    state.reported = all
+    let _ = state.changes.send(())
+}
+
+priv fn Tree.of(id: u64, root: i32, table: Vec<Process>) -> Tree {
+    let found = table.find_index({ process => process.pid == root })
+    let started: Option<i64> = match found { .Some(at) => .Some(table[at].started_us), .None => .None }
+    let tree = Tree { id, root, root_started: started, owns_group: has_group(table, root), is_sampled: true, members: [], departures: [] }
+    tree.members = tree.gather(table, [root])
+    tree
+}
+
+priv fn Tree.capture(mut tree: Tree, table: Vec<Process>, now: u64) {
+    let live: Vec<i32> = [process.pid for process in table if !process.is_zombie && tree.holds(process)]
+    tree.owns_group = tree.owns_group && tree.root_is_unchanged(table) && has_group(table, tree.root)
+    let members = tree.gather(table, live)
+    for process in tree.members { if !members.any({ known => known.is_same(process) }) { tree.note_departure(process, now) } }
+    tree.members = members
+    if tree.members.len() == 0 && !tree.owns_group { tree.is_sampled = false }
+}
+
+priv fn Tree.gather(tree: Tree, table: Vec<Process>, roots: Vec<i32>) -> Vec<Process> {
+    let family = descendants_of(table, roots)
+    [process for process in table if !process.is_zombie && (family.contains(process.pid) || tree.owns_group && process.group == tree.root)]
+}
+
+priv fn Tree.root_is_unchanged(tree: Tree, table: Vec<Process>) -> bool {
+    let .Some(at) = table.find_index({ process => process.pid == tree.root }) else { return true }
+    tree.root_started == .Some(table[at].started_us)
+}
+
+priv fn Tree.holds(tree: Tree, process: Process) -> bool { tree.members.any { known => known.is_same(process) } }
+
+priv fn Tree.member(tree: Tree, pid: i32) -> Option<Process> {
+    let at = tree.members.find_index({ process => process.pid == pid })?
+    .Some(tree.members[at])
+}
+
+priv fn Tree.was_alive_within(tree: Tree, process: Process, now: u64, within_ns: u64) -> bool {
+    if tree.holds(process) { return true }
+    tree.departures.any { departure => departure.process.is_same(process) && now - departure.at <= within_ns }
+}
+
+priv fn Tree.note_departure(mut tree: Tree, process: Process, now: u64) {
+    tree.departures.retain { departure => !departure.process.is_same(process) }
+    tree.departures.push(Departure { process, at: now })
+    if tree.departures.len() > MOST_DEPARTURES { let _ = try tree.departures.remove(0) }
+}
+
+fn has_group(table: Vec<Process>, group: i32) -> bool { table.any { process => process.group == group && !process.is_zombie } }

@@ -1,0 +1,127 @@
+namespace server.plugins.discovery
+
+pub struct Target { pub plugin: str, pub server: Option<server.values.Value>, pub entry: Option<server.values.Value> }
+
+priv const MANAGED: str = "managed"
+priv const FIELDS: str = "fields"
+priv const OAUTH: str = "oauth2"
+priv const MCP_OAUTH: str = "mcpOAuth"
+priv const NO_SIGN_IN: str = "none"
+
+pub fn search(app: server.app.App, query: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let items = [item_of(app, target) for target in targets(app, query)?]
+    [item.clone() for item in items if matches_query(item, query)]
+}
+
+pub fn described(app: server.app.App, plugin: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let target = find(app, plugin)? ?? return .None
+    let item = item_of(app, target).with_some("accountSpec", public_spec(target))
+    .Some(item.with("toolDetails", server.values.list(tool_details(app, target))).with("eventDetails", server.values.list(event_details(app, target)?)))
+}
+
+fn find(app: server.app.App, plugin: str) -> Option<Target> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let wanted = std.text.lower(std.text.trim(plugin))
+    for target in targets(app, "")? { if target.is_named(wanted) { return .Some(target.clone()) } }
+    .None
+}
+
+fn item_of(app: server.app.App, target: Target) -> server.values.Value needs { server.app.AppHost } {
+    let accounts = target.account_labels(app)
+    let known = target.capabilities()
+    let name = target.name()
+    server.values.object()
+        .with_text("plugin", target.plugin)
+        .with_text("name", name)
+        .with_copy("description", target.offered())
+        .with_flag("installed", target.server is .Some(_))
+        .with_flag("enabled", target.installed().is_on("enabled"))
+        .with_flag("ready", target.is_ready(accounts.len()))
+        .with_text("auth", target.auth())
+        .with("accounts", server.values.texts(accounts))
+        .with("tools", names_in(known, "tools", "name"))
+        .with("events", names_in(known, "events", "name"))
+        .with("skills", server.values.texts(["${server.gateway.plugin_slug(name)}:${skill.said("name")}" for skill in known.items_of("skills")]))
+        .with("panes", names_in(known, "panes", "title"))
+}
+
+fn Target.name(target: Target) -> str { target.installed().owned("name") ?? target.offered().said("name") }
+
+fn Target.auth(target: Target) -> str {
+    if target.offered().object_of("accounts") is .Some(accounts) { return if accounts.object_of("oauth") is .Some(_) { OAUTH.clone() } else { FIELDS.clone() } }
+    if target.installed().is_text("authType", "oauth") { MCP_OAUTH.clone() } else { NO_SIGN_IN.clone() }
+}
+
+fn Target.capabilities(target: Target) -> server.values.Value {
+    if target.installed().object_of("capabilities") is .Some(known) { return known.to_owned() }
+    if target.offered().object_of("capabilities") is .Some(known) { return known.to_owned() }
+    server.plugins.catalog.no_capabilities()
+}
+
+fn Target.installed(target: Target) -> server.values.Value { if target.server is .Some(known) { known.clone() } else { server.values.object() } }
+
+fn Target.offered(target: Target) -> server.values.Value { if target.entry is .Some(known) { known.clone() } else { server.values.object() } }
+
+priv fn targets(app: server.app.App, query: str) -> Vec<Target> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let installed = [entry.clone() for entry in server.mcp.answered(try server.upstream.listed_servers(app))? if entry.is_text("kind", MANAGED)]
+    let taken = [entry.said("catalogId") for entry in installed]
+    let all = [Target { plugin: entry.said("id"), server: .Some(entry.clone()), entry: app.catalog.entry(entry.said("catalogId")) } for entry in installed]
+    for entry in server.plugins.catalog.browse(app, query)? {
+        if !taken.contains(entry.said("id")) { all.push(Target { plugin: entry.said("id"), server: .None, entry: .Some(entry.clone()) }) }
+    }
+    all
+}
+
+priv fn Target.is_named(target: Target, wanted: str) -> bool {
+    let installed = target.installed()
+    let offered = target.offered()
+    let names: Vec<str> = [target.plugin.clone(), installed.said("name"), offered.said("id"), offered.said("name")]
+    names.any({ name => name != "" && std.text.lower(name) == wanted })
+}
+
+priv fn Target.account_labels(target: Target, app: server.app.App) -> Vec<str> needs { server.app.AppHost } {
+    if target.server is .None { return [] }
+    [account.label.clone() for account in server.plugins.accounts_of(app, target.plugin)]
+}
+
+priv fn Target.is_ready(target: Target, accounts: u64) -> bool {
+    let installed = target.installed()
+    if !installed.is_on("enabled") { return false }
+    match target.auth() {
+        "fields" | "oauth2" => accounts > 0,
+        "mcpOAuth" => installed.is_text("connectionState", "connected"),
+        _ => true,
+    }
+}
+
+priv fn names_in(known: server.values.Value, list: str, field: str) -> server.values.Value { server.values.texts([one.said(field) for one in known.items_of(list)]) }
+
+priv fn matches_query(item: server.values.Value, query: str) -> bool {
+    let words = std.text.split_whitespace(std.text.lower(query))
+    if words.len() == 0 { return true }
+    let parts: Vec<str> = [item.said("name"), item.said("description")]
+    for list in ["tools", "events", "skills"] { parts.append_cloned(item.texts_of(list)) }
+    let text = std.text.lower(std.text.join(parts, " "))
+    words.any({ word => text.contains(word) })
+}
+
+priv fn tool_details(app: server.app.App, target: Target) -> Vec<server.values.Value> needs { server.app.AppHost } {
+    if target.installed().is_on("enabled") {
+        let live = try server.upstream.tools_of_server(app, target.plugin)
+        if live is .Ok(tools) { return tools.clone() }
+    }
+    [server.values.object().with_copy("name", tool).with_copy("description", tool).with("inputSchema", server.values.object()) for tool in target.capabilities().items_of("tools")]
+}
+
+priv fn event_details(app: server.app.App, target: Target) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    if target.server is .None { return [] }
+    server.plugins.events.types_of_plugin(app, target.plugin)?
+}
+
+priv fn public_spec(target: Target) -> Option<server.values.Value> {
+    let accounts = target.offered().part("accounts")?
+    let shown = server.values.object().with_copy("label", accounts)
+    if accounts.object_of("oauth") is .Some(oauth) { shown.put("oauth", server.values.object().with_copy("provider", oauth.to_owned()).with_copy("scopes", oauth.to_owned())) }
+    let fields = [server.values.object().with_copy("key", field).with_copy("label", field).with_copy("type", field).with_copy("required", field) for field in accounts.items_of("fields")]
+    shown.put("fields", server.values.list(fields))
+    .Some(shown)
+}

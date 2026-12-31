@@ -1,0 +1,79 @@
+namespace server.fleet
+
+priv linear struct Delivering { app: server.app.App, machine: str }
+
+priv const LONGEST_WAIT_MS: f64 = 604800000.0
+priv const MEMORY_MS: f64 = 2592000000.0
+priv const ATTEMPT_NS: u64 = 60000000000
+priv const RETRYABLE: [u16; 3] = [408, 425, 429]
+priv const LANE: str = "fleet-calls:"
+priv const AGAIN: str = "fleet-calls-again:"
+
+pub fn send_calls(app: server.app.App) needs { server.app.AppHost } {
+    let oldest = server.text.moment_text(server.text.now_ms() - LONGEST_WAIT_MS)
+    let queued: Option<Vec<server.values.Value>> = try app.with_store({ mut store =>
+        server.bots.expire_calls_before(mut store.db, oldest)?
+        server.bots.queued_calls(mut store.db)?
+    })
+    let machines: Vec<str> = []
+    for call in queued ?? [] { if !machines.contains(call.said("machineId")) { machines.push(call.said("machineId")) } }
+    if app.cloud.member() is .None { return }
+    for machine in machines { start_delivering(app, machine) }
+}
+
+pub fn forget_old_deliveries(app: server.app.App) needs { server.app.AppHost } {
+    let _ = try app.with_store({ mut store => server.bots.prune_deliveries_before(mut store.db, server.text.moment_text(server.text.now_ms() - MEMORY_MS))? })
+}
+
+priv fn start_delivering(app: server.app.App, machine: str) needs { server.app.AppHost } {
+    if !app.refreshing.add("$LANE$machine") {
+        let _ = app.refreshing.add("$AGAIN$machine")
+        return
+    }
+    app.crew.keep(std.sys.Thread.spawn<Delivering, ()>(move Delivering { app: app.share(), machine: machine.clone() }, std.sys.Thread.Options {}, |move delivering| {
+        delivering.run()
+        Delivering.end(move delivering)
+    }), { move refused => Delivering.end(move refused) })
+}
+
+priv fn Delivering.end(move delivering: Delivering) needs { server.app.AppHost } {
+    let Delivering { app, machine } = move delivering
+    let _ = app.refreshing.drop("$LANE$machine")
+    if app.refreshing.drop("$AGAIN$machine") && !app.is_closing() { app.later(.SendFleetCalls, server.values.object()) }
+    server.app.App.release(move app)
+}
+
+priv fn Delivering.run(delivering: Delivering) needs { server.app.AppHost } {
+    let app = delivering.app
+    while !app.is_closing() {
+        let oldest = server.text.moment_text(server.text.now_ms() - LONGEST_WAIT_MS)
+        let next: Option<Option<server.values.Value>> = try app.with_store({ mut store => server.bots.next_call_for(mut store.db, delivering.machine, oldest)? })
+        let .Some(.Some(call)) = next else { return }
+        if !is_settled(app, call) { return }
+        if (try app.with_store({ mut store => server.bots.delete_call(mut store.db, call.said("id"))? })) is .Err(_) { return }
+    }
+}
+
+priv fn is_settled(app: server.app.App, call: server.values.Value) -> bool needs { server.app.AppHost } {
+    let until = std.sys.Clock.now() + ATTEMPT_NS
+    match try call_machine(app, call.said("machineId"), call.said("path"), call.record("args"), call.record("origin"), { => app.is_closing() || std.sys.Clock.now() >= until }) {
+        .Ok(_) => true,
+        .Err(trouble) => {
+            if is_refused_for_good(call, trouble.status ?? 0) { return true }
+            if is_worth_waking(call) { server.sandboxes.wake_machine(app, call.said("machineId")) }
+            false
+        },
+    }
+}
+
+priv fn is_refused_for_good(call: server.values.Value, status: u16) -> bool {
+    if status == 0 || RETRYABLE.to_vec().contains(status) { return false }
+    if call.is_text("path", server.feeddesk.FEED_PATH) { return true }
+    status >= 400 && status < 500
+}
+
+priv fn is_worth_waking(call: server.values.Value) -> bool {
+    let path = call.said("path")
+    if path == server.feeddesk.FEED_PATH { return call.record("args").texts_of("wakes").contains(call.said("machineId")) }
+    path == server.reports.FLEET_EVENT_PATH || path == server.botdesk.THREAD_PATH
+}

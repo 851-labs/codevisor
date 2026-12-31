@@ -1,0 +1,34 @@
+namespace server.resumes
+
+priv const RECENT_ITEMS: i64 = 20
+priv const LONGEST_REMINDER: u64 = 2000
+priv const CONTINUE: str = "The usage limit that stopped your last turn has reset. Continue the interrupted work from where you left off. Don't start over or repeat steps you already finished."
+
+fn tell_resume(app: server.app.App, chat: str, state: str, resumes_at: Option<f64>) needs { server.app.AppHost } fails { server.db.Failure } {
+    let update = server.values.object().with_text("state", state)
+    if resumes_at is .Some(at) { update.put("resumesAt", server.values.text(server.text.moment_text(at))) }
+    let _ = app.say("session.autoResume.updated", chat, update)?
+}
+
+fn continue_turn(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let session = server.sessions.summary_of(app, chat)?
+    if server.sessions.is_archived(app, session)? { fail server.db.failed_with("The chat was archived") }
+    let _ = server.prompts.queue_from_system(app, chat, resume_prompt(session, interrupted_request(app, chat)?))?
+    server.prompts.drain_later(app, chat)
+}
+
+pub fn resume_prompt(session: server.values.Value, request: Option<str>) -> str {
+    let body = CONTINUE.clone()
+    let reminder = std.text.trim(request ?? "").clone()
+    if reminder != "" { body = "$body\n\nThe user's last message, for reference:\n${bounded(reminder)}" }
+    server.reports.event_block("type=\"session.usage_limit_reset\" agentId=\"${server.reports.attribute(session.said("id"))}\" title=\"${server.reports.attribute(session.said("title"))}\"", body)
+}
+
+priv fn bounded(text: str) -> str { if server.text.unit_length(text) <= LONGEST_REMINDER { text.clone() } else { "${server.text.first_units(text, LONGEST_REMINDER)}\n…(truncated)" } }
+
+priv fn interrupted_request(app: server.app.App, chat: str) -> Option<str> needs { server.app.AppHost } fails { server.db.Failure } {
+    let page = app.with_store({ mut store => server.chats.read_page(mut store.db, chat, server.chats.PageRequest { limit: RECENT_ITEMS })? })?
+    let found: Option<str> = .None
+    for item in page.items_of("items") { if item.is_text("role", "user") && !item.has("origin") { found = .Some(item.said("text")) } }
+    found
+}

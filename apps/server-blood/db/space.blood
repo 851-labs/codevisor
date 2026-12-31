@@ -1,0 +1,28 @@
+namespace server.db
+
+priv const FREE_PAGES: str = "pragma freelist_count"
+priv const RELEASE_PAGES: str = "pragma incremental_vacuum(16)"
+priv const RELEASES_BY_ITSELF: str = "pragma auto_vacuum"
+priv const INCREMENTAL: i64 = 2
+priv const COMPACT: str = "pragma auto_vacuum = INCREMENTAL; pragma temp_store = FILE; vacuum"
+priv const KEEP_TEMPORARY_IN_MEMORY: str = "pragma temp_store = MEMORY"
+
+pub fn Database.release_space(mut db: Database) -> bool needs { server.sqlite.Engine } fails { Failure } {
+    let before = db.whole(FREE_PAGES, [])? ?? 0
+    if before == 0 { return false }
+
+    db.script(RELEASE_PAGES)?
+    let remaining = db.whole(FREE_PAGES, [])? ?? 0
+    remaining > 0 && remaining < before
+}
+
+pub fn Database.releases_incrementally(mut db: Database) -> bool needs { server.sqlite.Engine } fails { Failure } {
+    db.whole(RELEASES_BY_ITSELF, [])? == .Some(INCREMENTAL)
+}
+
+pub fn Database.compact(mut db: Database) needs { server.sqlite.Engine } fails { Failure } {
+    db.forget_statements()
+    let compacted = try db.script(COMPACT)
+    db.script(KEEP_TEMPORARY_IN_MEMORY)?
+    passed(move compacted)?
+}

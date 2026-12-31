@@ -1,0 +1,93 @@
+namespace server.values
+
+priv const DEEPEST: u64 = 512
+priv const PARSING: std.json.ParseOptions = std.json.ParseOptions { max_depth: DEEPEST, surrogates: .Replace }
+
+pub fn parse_json(json: [u8]) -> Option<Value> {
+    let .Ok(doc) = try std.json.Doc.parse_bytes_with(json, PARSING) else { return .None }
+    .Some(value_of(doc.root()))
+}
+
+pub fn parse_json_text(json: str) -> Option<Value> {
+    let .Ok(doc) = try std.json.Doc.parse_with(json, PARSING) else { return .None }
+    .Some(value_of(doc.root()))
+}
+
+pub fn Value.to_json(value: Value) -> str {
+    let writer = std.json.Writer.new()
+    write_json(value, mut writer)
+    std.json.Writer.finish(move writer)
+}
+
+pub fn Value.to_json_line(value: Value) -> std.bytes.Bytes {
+    let writer = std.json.Writer.new()
+    write_json(value, mut writer)
+    let line = std.json.Writer.finish_bytes(move writer)
+    line.push_str("\n")
+    move line
+}
+
+priv fn value_of(node: std.json.DocNode) -> Value {
+    match node.kind() {
+        .Null => null(),
+        .Bool => flag(node.as_bool() ?? false),
+        .Number => real(node.as_f64() ?? 0.0),
+        .Str => owned_text(node.as_str() ?? ""),
+        .Array => list_of(node),
+        .Object => object_of(node),
+    }
+}
+
+priv fn list_of(node: std.json.DocNode) -> Value {
+    let items: Vec<Value> = []
+    let elements = node.elems()
+    while elements.next(node) is .Some(element) { items.push(value_of(element)) }
+    list(move items)
+}
+
+priv fn object_of(node: std.json.DocNode) -> Value {
+    let value = object()
+    let fields = node.fields()
+    while fields.next(node) is .Some(field) { value.put(field.key_str(), value_of(field.value)) }
+    move value
+}
+
+priv fn write_json(value: Value, mut writer: std.json.Writer) {
+    match value.kind {
+        .Null | .Missing => writer.null(),
+        .Flag => writer.bool(value.as_flag() ?? false),
+        .Number => write_json_number(value.as_number() ?? 0.0, mut writer),
+        .Text | .Bytes => writer.str(value.shown_text()),
+        .List | .Set => {
+            writer.begin_array()
+            for item in value.items() { write_json(item, mut writer) }
+            writer.end_array()
+        },
+        .Object => {
+            writer.begin_object()
+            let index: u64 = 0
+            while index < value.names().len {
+                if value.items()[index].kind != .Missing {
+                    writer.key(value.names()[index])
+                    write_json(value.items()[index], mut writer)
+                }
+                index += 1
+            }
+            writer.end_object()
+        },
+    }
+}
+
+priv fn write_json_number(number: f64, mut writer: std.json.Writer) {
+    if !std.f64.is_finite(number) {
+        writer.null()
+        return
+    }
+    if is_exact_integer(number) { writer.i64(number.to_i64()) } else { writer.raw(server.text.number_text(number)) catch { _ => writer.f64(number) } }
+}
+
+priv const EXACT_INTEGERS: f64 = 9007199254740992.0
+
+priv fn is_exact_integer(number: f64) -> bool {
+    number >= -EXACT_INTEGERS && number <= EXACT_INTEGERS && number.to_i64().to_f64() == number
+}

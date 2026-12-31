@@ -1,0 +1,46 @@
+namespace server.upstream
+
+priv linear struct Waking { app: server.app.App, id: str, done: std.sync.Sink<()> }
+
+pub fn wake(app: server.app.App, ids: Vec<str>) needs { server.app.AppHost } {
+    let asleep = [id.clone() for id in ids if !app.upstreams.is_live(id)]
+    if asleep.len() < 2 { return }
+    let done = std.sync.Channel.unbounded<()>()
+    for id in asleep {
+        let waking = Waking { app: app.share(), id: id.clone(), done: done.sink() }
+        app.crew.keep(std.sys.Thread.spawn<Waking, ()>(move waking, std.sys.Thread.Options {}, |move waking| {
+            connect_for_errand(waking.app, waking.id)
+            Waking.end(move waking)
+        }), { move refused => Waking.end(move refused) })
+    }
+    for _ in asleep { let _ = try done.recv() }
+    std.sync.Channel.release(move done)
+}
+
+pub fn connect_for_errand(app: server.app.App, id: str) needs { server.app.AppHost } {
+    match move try connected(app, id) {
+        .Ok(line) => Upstream.release(move line),
+        .Err(_) => {},
+    }
+    server.gateway.refresh_inventories(app)
+}
+
+pub fn restore_servers(app: server.app.App) needs { server.app.AppHost } {
+    server.syncing.suppress_servers_off_here(app)
+    server.plugins.prune_views(app.settings.data)
+    let .Ok(entries) = try all_records(app) else { return }
+    for entry in entries {
+        let id = entry.said("id")
+        let .Ok(secrets) = try secrets_of(app, entry) else { continue }
+        if !has_sign_in(secrets) { continue }
+        let _ = migrated(app, id)
+        if entry.is_on("enabled") && entry.is_text("connectionState", "needsAuthorization") { app.later(.ConnectServer, server.values.text(id)) }
+    }
+}
+
+priv fn Waking.end(move waking: Waking) needs { server.app.AppHost } {
+    let Waking { app, id, done } = move waking
+    let _ = done.try_send(())
+    std.sync.Sink.release(move done)
+    server.app.App.release(move app)
+}

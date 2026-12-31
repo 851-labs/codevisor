@@ -1,0 +1,71 @@
+namespace server.asking
+
+pub const LONGEST_NS: u64 = 600000000000
+
+priv const LOOK_NS: u64 = 40000000
+
+pub fn ask(app: server.app.App, chat: str, topic: str, question: server.values.Value, limit_ns: u64, is_stopped: () -> bool, is_moot: () -> bool) -> Outcome needs { server.app.AppHost } fails { server.db.Failure } {
+    if limit_ns == 0 { return .TimedOut }
+    if is_stopped() { return .Interrupted }
+    let id = app.asking.join(chat, topic) ?? new_question(app, chat, topic, question)?
+    let outcome = wait_for(app, id, std.sys.Clock.now() + std.num.min(limit_ns, LONGEST_NS), is_stopped, is_moot)
+    if app.asking.leave(id) { withdraw(app, id, if outcome is .Overtaken { "autoResolved" } else { "cancelled" }, outcome) }
+    outcome
+}
+
+pub fn answer(app: server.app.App, chat: str, id: str, answer: server.values.Value) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    if !app.asking.is_open_in(id, chat) { return false }
+    let question = app.asking.claim(id) ?? return false
+    let is_answered = answer.is_text("outcome", "answered")
+    let resolved = resolution(question, if is_answered { "answered" } else { "cancelled" })
+    if is_answered { if answer.part("answers") is .Some(answers) { resolved.put("answers", answers) } }
+    let told = try publish(app, chat, resolved)
+    app.asking.settle(id, .Answered { answer: answer.clone() })
+    if told is .Err(failure) { fail failure.clone() }
+    true
+}
+
+pub fn finish_turn(app: server.app.App, chat: str) needs { server.app.AppHost } {
+    for id in app.asking.open_in(chat) { withdraw(app, id, "cancelled", .Answered { answer: server.values.object().with_text("outcome", "cancelled") }) }
+}
+
+pub fn close_chat(app: server.app.App, chat: str) needs { server.app.AppHost } {
+    for id in app.asking.open_in(chat) { withdraw(app, id, "cancelled", .Closed) }
+}
+
+priv fn new_question(app: server.app.App, chat: str, topic: str, question: server.values.Value) -> str needs { server.app.AppHost } fails { server.db.Failure } {
+    let id = "${server.chats.AUTOMATION_QUESTION}${server.db.new_id()}"
+    let asked = Question { id: id.clone(), chat: chat.clone(), topic: topic.clone(), questions: server.values.list([question.clone()]), waiters: 1 }
+    app.asking.open(asked)
+    let told = try publish(app, chat, server.values.object().with_text("questionId", id).with("questions", asked.questions.clone()).with_text("sessionUpdate", "question"))
+    if told is .Err(failure) {
+        app.asking.settle(id, .Closed)
+        let _ = app.asking.leave(id)
+        fail failure.clone()
+    }
+    id
+}
+
+priv fn wait_for(app: server.app.App, id: str, until_ns: u64, is_stopped: () -> bool, is_moot: () -> bool) -> Outcome needs { server.app.AppHost } {
+    loop {
+        if app.asking.outcome_of(id) is .Some(outcome) { return outcome.clone() }
+        if is_moot() { return .Overtaken }
+        if is_stopped() || app.is_closing() { return .Interrupted }
+        if std.sys.Clock.now() >= until_ns { return .TimedOut }
+        std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
+    }
+}
+
+priv fn withdraw(app: server.app.App, id: str, said: str, outcome: Outcome) needs { server.app.AppHost } {
+    let question = app.asking.claim(id) ?? return
+    let _: Option<()> = try publish(app, question.chat, resolution(question, said))
+    app.asking.settle(id, outcome)
+}
+
+priv fn resolution(question: Question, outcome: str) -> server.values.Value {
+    server.values.object().with_text("outcome", outcome).with_text("questionId", question.id).with("questions", question.questions.clone()).with_text("sessionUpdate", "question_resolved")
+}
+
+priv fn publish(app: server.app.App, chat: str, payload: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    server.delivery.apply_event(app, chat, server.delivery.output_event(payload), .None)?
+}

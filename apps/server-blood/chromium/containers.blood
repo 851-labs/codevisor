@@ -1,0 +1,23 @@
+namespace server.chromium
+
+priv const CONTAINER_MARKS: [str; 2] = ["/.dockerenv", "/run/.containerenv"]
+priv const FIRST_PROCESS_GROUPS: str = "/proc/1/cgroup"
+priv const KERNEL_WORDS: str = "/proc/cmdline"
+priv const CONTAINER_GROUPS: str = r"(?i)(?:docker|containerd|kubepods|podman|lxc)"
+priv const CONTAINER_KERNEL: str = r"(?:^|\s)init=/sbin/vminitd(?:\s|$)"
+
+fn lacks_sandbox() -> bool needs { server.app.AppHost } {
+    if std.os.target() != .Linux { return false }
+    server.environment.account_id() == 0 || is_in_container()
+}
+
+priv fn is_in_container() -> bool needs { std.sys.Fs, std.sys.ProcSys } {
+    if server.environment.Environment.inherited().get("CODEVISOR_BROWSER_NO_SANDBOX") == .Some("1") { return true }
+    if CONTAINER_MARKS.to_vec().any({ mark => server.files.exists(mark) }) { return true }
+    says(FIRST_PROCESS_GROUPS, CONTAINER_GROUPS) || says(KERNEL_WORDS, CONTAINER_KERNEL)
+}
+
+priv fn says(path: str, pattern: str) -> bool needs { std.sys.Fs } {
+    let .Ok(text) = try server.files.text_of(path) else { return false }
+    server.text.matches(text, pattern)
+}

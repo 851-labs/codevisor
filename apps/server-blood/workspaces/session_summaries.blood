@@ -1,0 +1,161 @@
+namespace server.workspaces
+
+pub const BOT_PREVIEW_UNITS: i64 = 280
+
+pub const SESSION_SUMMARIES: str = """
+    select sessions.*,
+      case when sessions.sidebar_state = 'inProgress' then (
+        select coalesce(item.plan_resumed_at, item.plan_proposed_at, item.started_at)
+        from session_chat_state state join chat_items item on item.id = state.current_item_id
+        where state.session_id = sessions.id and item.status = 'streaming'
+      ) end as working_started_at,
+      (select path from checkouts where checkouts.id = sessions.checkout_id) as checkout_path,
+      (
+        select worktree_name from checkouts where checkouts.id = sessions.checkout_id
+      ) as checkout_worktree_name,
+      coalesce((
+        select attention_revision from session_attention sa
+        where sa.session_id = sessions.id
+      ), 0) as attention_latest_sequence,
+      coalesce((
+        select last_seen_sequence from session_read_state rs
+        where rs.session_id = sessions.id and rs.reader_id = 'owner'
+      ), 0) as attention_last_seen_sequence,
+      max(
+        max(
+          coalesce((
+            select attention_revision from session_attention sa
+            where sa.session_id = sessions.id
+          ), 0) - coalesce((
+            select last_seen_sequence from session_read_state rs
+            where rs.session_id = sessions.id and rs.reader_id = 'owner'
+          ), 0),
+          0
+        ),
+        coalesce((
+          select manually_unread from session_read_state rs
+          where rs.session_id = sessions.id and rs.reader_id = 'owner'
+        ), 0)
+      ) as attention_unread_count,
+      coalesce((
+        select manually_unread from session_read_state rs
+        where rs.session_id = sessions.id and rs.reader_id = 'owner'
+      ), 0) as attention_manually_unread,
+      coalesce((
+        select errored from session_attention sa
+        where sa.session_id = sessions.id
+      ), 0) as attention_has_unread_error,
+      coalesce((
+        select pending_plan_approval from session_attention sa
+        where sa.session_id = sessions.id
+      ), 0) as pending_plan_approval,
+      (
+        select last_turn_failure from session_attention sa
+        where sa.session_id = sessions.id
+      ) as last_turn_failure,
+      coalesce((
+        select agent_calls <> '[]' from session_attention sa
+        where sa.session_id = sessions.id
+      ), 0) as talking_to_agent,
+      (select substr(cm.text, 1, 280) from conversation_messages cm
+        where cm.conversation_id = (
+          select conversation_id from bots where bots.session_id = sessions.id
+        ) and not exists (
+          select 1 from conversation_participants cp
+            where cp.id = cm.sender_id and cp.kind = 'user'
+        )
+        order by cm.sequence desc limit 1) as latest_bot_message_text,
+      (select cm.attachments from conversation_messages cm
+        where cm.conversation_id = (
+          select conversation_id from bots where bots.session_id = sessions.id
+        ) and not exists (
+          select 1 from conversation_participants cp
+            where cp.id = cm.sender_id and cp.kind = 'user'
+        )
+        order by cm.sequence desc limit 1) as latest_bot_message_attachments
+    from sessions
+    """
+priv const LOCAL_FOLDER: str = "select folder_path from project_locations where project_id = ? and server_id = ?"
+priv const IDENTITY: str = "id project_id server_id harness_id harness_account_id agent_session_id title origin workspace_id checkout_id archived_at created_at updated_at"
+priv const STANDING: str = """
+    sidebar_state sidebar_state_changed_at working_started_at attention_latest_sequence=latestAttentionSequence
+    attention_last_seen_sequence=lastSeenAttentionSequence attention_unread_count=unreadCount
+    attention_has_unread_error=hasUnreadError? last_turn_failure created_by created_by_agent_id
+    created_by_agent_machine_id forked_from_agent_id forked_from_agent_machine_id
+    """
+priv const USAGE: str = """
+    usage_used=used usage_size=size input_tokens cached_input_tokens output_tokens
+    reasoning_output_tokens total_tokens cost_amount cost_currency cost_kind
+    """
+
+pub fn session_summary(mut db: server.db.Database, id: str) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let session = server.db.canonical_id(id)
+    let .Some(row) = db.row("$SESSION_SUMMARIES where sessions.id = ?", [sql.text(session)])? else { fail server.db.missing("Session", session) }
+    summary_of(mut db, row)?
+}
+
+pub fn session_summaries(mut db: server.db.Database, condition: str, params: [sql.Val]) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let summaries: Vec<server.values.Value> = []
+    for row in db.rows("$SESSION_SUMMARIES $condition", params)? { summaries.push(summary_of(mut db, row)?) }
+    summaries
+}
+
+pub fn local_folder(mut db: server.db.Database, project: str) -> Option<str> needs { server.db.Host } fails { server.db.Failure } { db.text(LOCAL_FOLDER, [sql.text(project), sql.text(db.server_id.clone())])? }
+
+pub fn labels_in(raw: Option<str>) -> Option<server.values.Value> {
+    let labels = server.chats.text_selections(raw.clone()?)
+    if labels.items().len == 0 { .None } else { .Some(labels) }
+}
+
+priv fn summary_of(mut db: server.db.Database, row: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let folder = local_folder(mut db, row.owned("project_id") ?? "")?
+    let asks = row.text_of("pending_question") is .Some(_)
+    let awaits_plan = is_set(row, "pending_plan_approval")
+    let place = session_place(row, folder)
+    let summary = server.db.with_columns(place, row, IDENTITY)
+    for name in ["is_archived", "is_detached", "talking_to_agent"] {
+        if is_set(row, name) { summary.put(server.db.camel_case(name), server.values.flag(true)) }
+    }
+    server.db.with_columns(summary, row, STANDING)
+        .with_some("configSelections", selections_in(row, "config_selections"))
+        .with_some("unavailableConfigSelections", selections_in(row, "unavailable_config_selections"))
+        .with_flag("actionRequired", asks || awaits_plan)
+        .with_some_text("actionRequiredKind", required_action(row, awaits_plan))
+        .with_flag("pendingPlanApproval", awaits_plan)
+        .with_some("latestBotMessage", bot_preview(row.owned("latest_bot_message_text"), row.owned("latest_bot_message_attachments")))
+        .with_some("labels", labels_in(row.owned("labels")))
+        .with("usage", server.db.shown(row, USAGE))
+}
+
+priv fn session_place(row: server.values.Value, folder: Option<str>) -> server.values.Value {
+    if row.owned("checkout_path") is .Some(path) && row.owned("checkout_worktree_name") is .Some(name) {
+        return server.values.object().with_text("cwd", path).with_text("worktreeName", name)
+    }
+    server.values.object().with_some_text("cwd", folder)
+}
+
+priv fn selections_in(row: server.values.Value, column: str) -> Option<server.values.Value> {
+    let selections = server.chats.text_selections(row.owned(column) ?? "")
+    if selections.items().len == 0 { .None } else { .Some(selections) }
+}
+
+priv fn is_set(row: server.values.Value, column: str) -> bool { (row.number_of(column) ?? 0.0) == 1.0 }
+
+priv fn required_action(row: server.values.Value, awaits_plan: bool) -> Option<str> {
+    if row.owned("pending_question") is .Some(question) { return .Some(if asks_for_approval(question) { "approval" } else { "question" }) }
+    if awaits_plan { .Some("planApproval") } else { .None }
+}
+
+priv fn asks_for_approval(raw: str) -> bool {
+    let question = server.values.parse_json_text(raw) ?? server.values.null()
+    let asked = question.items_of("questions")
+    for one in asked { if !one.is_on("isApproval") { return false } }
+    asked.len > 0
+}
+
+pub fn bot_preview(text: Option<str>, attachments: Option<str>) -> Option<server.values.Value> {
+    let shown = text.clone()?
+    let files = server.chats.item_attachments(attachments) ?? server.values.list([])
+    let names = [file.owned("name") ?? "" for file in files.items()]
+    .Some(server.values.object().with_text("text", shown).with("attachmentNames", server.values.texts(names)))
+}

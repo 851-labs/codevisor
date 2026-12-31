@@ -1,0 +1,135 @@
+namespace server.workspaces
+
+@derive(sql.Row) struct PanePlace { id: str, workspace_id: str }
+
+priv const PANE: str = "select * from workspace_panes where id = ?"
+priv const PANES: str = "select * from workspace_panes order by position, created_at, id"
+priv const PANES_IN: str = "select * from workspace_panes where workspace_id = ? order by position, created_at, id"
+priv const PANE_IN: str = "select * from workspace_panes where id = ? and workspace_id = ?"
+priv const DELETE_PANE: str = "delete from workspace_panes where id = ? and workspace_id = ?"
+priv const LAST_POSITION: str = "select max(position) from workspace_panes where workspace_id = ? and position <> '' and id <> ?"
+priv const MOVE_PANE: str = "update workspace_panes set position = ?1, updated_at = ?2 where id = ?3 and position <> ?1"
+priv const SESSION_PROJECT: str = "select project_id from sessions where id = ?"
+priv const WORKSPACE_PROJECT: str = "select project_id from workspaces where id = ?"
+priv const SET_SESSION_WORKSPACE: str = "update sessions set workspace_id = ? where id = ?"
+priv const SESSION_PANE: str = "select id, workspace_id from workspace_panes where resource_kind = 'session' and resource_id = ?"
+priv const DELETE_SESSION_PANES: str = "delete from workspace_panes where resource_kind = 'session' and resource_id = ?"
+priv const SHIFT_SESSION_PANE: str = "update workspace_panes set workspace_id = ?, position = ?, revision = revision + 1, updated_at = ? where id = ?"
+priv const INSERT_SESSION_PANE: str = """
+    insert into workspace_panes (
+      id, workspace_id, provider_id, pane_type, title, resource_kind, resource_id, checkout_id, created_at, position
+    ) select ?1, ?2, 'codevisor', 'chat', coalesce(nullif(title, ''), 'Chat'), 'session', ?1, checkout_id, created_at, ?3
+    from sessions where id = ?1
+    """
+priv const SHOWN_PANE: str = """
+    id workspace_id provider_id pane_type title resource_kind resource_id resource_server_id checkout_id metadata
+    live_title terminal_activity revision created_at updated_at
+    """
+
+pub fn panes(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } { [pane_of(row) for row in db.rows(PANES, [])?] }
+
+pub fn pane(mut db: server.db.Database, id: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.row(PANE, [sql.text(id)])? else { return .None }
+    .Some(pane_of(row))
+}
+
+pub fn upsert_pane(mut db: server.db.Database, workspace_id: str, request: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let id = server.db.canonical_id(request.owned("id") ?? server.db.new_id())
+    if db.row(PANE, [sql.text(id)])? is .Some(known) && !known.is_text("workspace_id", workspace_id) {
+        fail server.db.failed_with("Pane $id belongs to workspace ${known.said("workspace_id")}")
+    }
+    let shown = PaneResource { kind: request.owned("resourceKind"), id: canonical_maybe(request.owned("resourceId")) }
+    shown.check()?
+    db.atomic({ mut db => try write_pane(mut db, workspace_id, id, request, shown) })?
+    known_pane(mut db, id)?
+}
+
+pub fn update_pane(mut db: server.db.Database, workspace_id: str, id: str, request: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(existing) = db.row(PANE_IN, [sql.text(id), sql.text(workspace_id)])? else { fail unknown_pane(id) }
+    let kind = if request.has("resourceKind") { request.owned("resourceKind") } else { existing.owned("resource_kind") }
+    let resource = if request.has("resourceId") { canonical_maybe(request.owned("resourceId")) } else { existing.owned("resource_id") }
+    let shown = PaneResource { kind, id: resource }
+    shown.check()?
+    db.atomic({ mut db => try rewrite_pane(mut db, existing, request, shown) })?
+    known_pane(mut db, id)?
+}
+
+pub fn reorder_panes(mut db: server.db.Database, workspace_id: str, ids: Vec<str>) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try place_panes(mut db, workspace_id, ids) })?
+    [pane_of(row) for row in db.rows(PANES_IN, [sql.text(workspace_id)])?]
+}
+
+pub fn delete_pane(mut db: server.db.Database, workspace_id: str, id: str) needs { server.db.Host } fails { server.db.Failure } {
+    if db.text(WORKSPACE_PROJECT, [sql.text(workspace_id)])? is .None { fail unknown_workspace(workspace_id) }
+    let _ = db.run(DELETE_PANE, [sql.text(id), sql.text(workspace_id)])?
+}
+
+pub fn promote_pane(mut db: server.db.Database, workspace_id: str, id: str, session: str, title: str) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try show_session_in(mut db, workspace_id, id, session, title) })?
+    known_pane(mut db, id)?
+}
+
+pub fn set_session_workspace(mut db: server.db.Database, session: str, workspace_id: Option<str>) needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try move_session(mut db, session, workspace_id) })?
+}
+
+priv fn known_pane(mut db: server.db.Database, id: str) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(found) = pane(mut db, id)? else { fail unknown_pane(id) }
+    found
+}
+
+priv fn unknown_pane(id: str) -> server.db.Failure { server.db.failed_with("Workspace pane not found: $id") }
+
+priv fn pane_of(row: server.values.Value) -> server.values.Value {
+    let pane = server.db.shown(row, SHOWN_PANE)
+    if row.said("position") == "" { pane } else { pane.with_copy("position", row) }
+}
+
+priv fn next_position_in(mut db: server.db.Database, workspace_id: str, id: str) -> str needs { server.db.Host } fails { server.db.Failure } {
+    let last = db.text(LAST_POSITION, [sql.text(workspace_id), sql.text(id)])?
+    server.db.next_pane_position(last, server.text.now_ms().to_i64(), id)
+}
+
+priv fn place_panes(mut db: server.db.Database, workspace_id: str, ids: Vec<str>) needs { server.db.Host } fails { server.db.Failure } {
+    let known = [row.said("id") for row in db.rows(PANES_IN, [sql.text(workspace_id)])?]
+    let wanted = [server.db.canonical_id(id) for id in ids]
+    for id in known { wanted.push(id.clone()) }
+    let previous: Option<str> = .None
+    for id in server.chats.unique(wanted) {
+        if !known.contains(id) { continue }
+        let position = server.db.next_pane_position(previous, server.text.now_ms().to_i64(), id)
+        let _ = db.run(MOVE_PANE, [sql.text(position), sql.text(server.db.now()), sql.text(id)])?
+        previous = .Some(position)
+    }
+}
+
+priv fn show_session_in(mut db: server.db.Database, workspace_id: str, id: str, session: str, title: str) needs { server.db.Host } fails { server.db.Failure } {
+    if !db.has(PANE_IN, [sql.text(id), sql.text(workspace_id)])? { fail unknown_pane(id) }
+    let .Some(session_project) = db.text(SESSION_PROJECT, [sql.text(session)])? else { fail server.db.missing("Session", session) }
+    if (db.text(WORKSPACE_PROJECT, [sql.text(workspace_id)])? ?? "") != session_project { fail split_projects(session, workspace_id) }
+    let shown = PaneResource { kind: .Some("session"), id: .Some(session.clone()) }
+    let _ = discard_conflicts(mut db, workspace_id, id, shown)?
+    promote(mut db, workspace_id, id, session, title)?
+    adopt_session(mut db, workspace_id, shown)?
+}
+
+priv fn split_projects(session: str, workspace_id: str) -> server.db.Failure {
+    server.db.failed_with("Session $session and workspace $workspace_id belong to different projects")
+}
+
+priv fn move_session(mut db: server.db.Database, session: str, workspace_id: Option<str>) needs { server.db.Host } fails { server.db.Failure } {
+    if db.run(SET_SESSION_WORKSPACE, [server.db.maybe(workspace_id), sql.text(session)])? == 0 { fail server.db.missing("Session", session) }
+    let .Some(target) = workspace_id else {
+        let _ = db.run(DELETE_SESSION_PANES, [sql.text(session)])?
+        return
+    }
+    adopt_default_checkout(mut db, target, session)?
+    let .Some(existing) = db.first<PanePlace>(SESSION_PANE, [sql.text(session)])? else {
+        let position = next_position_in(mut db, target, session)?
+        let _ = db.run(INSERT_SESSION_PANE, [sql.text(session), sql.text(target), sql.text(position)])?
+        return
+    }
+    if existing.workspace_id == target { return }
+    let position = next_position_in(mut db, target, existing.id)?
+    let _ = db.run(SHIFT_SESSION_PANE, [sql.text(target), sql.text(position), sql.text(server.db.now()), sql.text(existing.id)])?
+}

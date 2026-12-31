@@ -1,0 +1,154 @@
+namespace server.acp
+
+pub struct Asked { pub session: str, pub questions: server.values.Value, pub plan: Option<str> = .None, pub kind: QuestionKind }
+
+pub enum QuestionKind {
+    Permission { request: server.values.Value },
+    GrokPlan,
+    GrokAsk { questions: Vec<server.grok.Question> },
+    CursorPlan,
+    CursorAsk { questions: Vec<server.cursor.Question> },
+}
+
+pub struct Replied { pub response: server.values.Value, pub is_delivered: bool }
+
+pub struct HeldQuestion { id: str, asked: Asked, request: server.values.Value }
+
+pub fn State.hold(mut state: State, request: server.values.Value, asked: Asked) needs { server.harness.EmitHost } {
+    let held = HeldQuestion { id: server.harness.new_id(), asked: asked.clone(), request: request.clone() }
+    if asked.plan is .Some(plan) {
+        state.emitter.relay(output_event(asked.session, server.values.object().with_text("markdown", plan).with_text("sessionUpdate", "plan_document")))
+    }
+    state.emitter.relay(output_event(asked.session, server.harness.question_asked(held.id, asked.questions)))
+    state.questions.push(held)
+}
+
+pub fn State.answer_held(mut state: State, id: str, answer: server.values.Value) needs { server.harness.EmitHost } fails { server.harness.Failure } {
+    let held = state.take_held(id)?
+    if answer.is_text("outcome", "answered") {
+        state.client.answer(held.request, held.asked.kind.answered(answer))
+        state.show_resolved(held, .Answered, server.harness.field_of(answer, "answers"))
+    } else {
+        state.client.answer(held.request, held.asked.kind.cancelled())
+        state.show_resolved(held, .Cancelled, .None)
+    }
+}
+
+pub fn State.reply_to_held(mut state: State, id: str, text: Option<str>) -> bool needs { server.harness.EmitHost } fails { server.harness.Failure } {
+    let held = state.take_held(id)?
+    let reply = held.asked.kind.replied(text)
+    state.client.answer(held.request, reply.response)
+    state.show_resolved(held, .Replied, .None)
+    reply.is_delivered
+}
+
+pub fn State.cancel_questions(mut state: State) needs { server.harness.EmitHost } {
+    let session = state.session.clone()
+    let (ours, others) = (
+        [held.clone() for held in state.questions if held.asked.session == session],
+        [held.clone() for held in state.questions if held.asked.session != session],
+    )
+    state.questions = others
+    for held in ours { state.dismiss(held) }
+}
+
+pub fn State.cancel_all_questions(mut state: State) needs { server.harness.EmitHost } {
+    for held in std.mem.replace(mut state.questions, []) { state.dismiss(held) }
+}
+
+pub fn permission_question(request: server.values.Value) -> Option<Asked> {
+    let options = request.items_of("options")
+    if options.len == 0 { return .None }
+    let call = server.harness.field_of(request, "toolCall") ?? server.values.object()
+    let title = owned_text(call, "title") ?? ""
+    let labels: Vec<server.values.Value> = [server.values.object().with_copy("label", server.values.object().with_text("label", owned_text(option, "name") ?? "")) for option in options]
+    let question = server.values.object()
+        .with_flag("allowsOther", false)
+        .with_text("id", "permission")
+        .with_flag("isApproval", true)
+        .with("options", server.values.list(labels))
+        .with_text("question", if title == "" { "Allow the agent to proceed?" } else { title })
+    .Some(Asked {
+        session: owned_text(request, "sessionId")?,
+        questions: server.values.list([question]),
+        plan: if call.is_text("kind", "switch_mode") { plan_text(call) } else { .None },
+        kind: .Permission { request: request.clone() },
+    })
+}
+
+priv fn State.take_held(mut state: State, id: str) -> HeldQuestion fails { server.harness.Failure } {
+    let session = state.session.clone()
+    let found = state.questions.find_index({ held => held.id == id && held.asked.session == session })
+    let .Some(at) = found else { fail server.harness.failed("No pending question: $id") }
+    let held = state.questions[at].clone()
+    state.questions.retain({ known => known.id != id })
+    held
+}
+
+priv fn State.dismiss(state: State, held: HeldQuestion) needs { server.harness.EmitHost } {
+    state.client.answer(held.request, held.asked.kind.cancelled())
+    state.show_resolved(held, .Cancelled, .None)
+}
+
+priv fn State.show_resolved(state: State, held: HeldQuestion, outcome: server.harness.Outcome, answers: Option<server.values.Value>) needs { server.harness.EmitHost } {
+    state.emitter.relay(output_event(held.asked.session, server.harness.question_resolved(held.id, held.asked.questions, outcome, answers)))
+}
+
+priv fn plan_text(call: server.values.Value) -> Option<str> {
+    let texts: Vec<str> = []
+    for block in call.items_of("content") {
+        if !block.is_text("type", "content") { continue }
+        let .Some(content) = block.object_of("content") else { continue }
+        if content.is_text("type", "text") { texts.push(owned_text(content, "text") ?? "") }
+    }
+    let text = std.text.trim(std.text.join(texts, "\n")).clone()
+    if text == "" { .None } else { .Some(text) }
+}
+
+priv fn QuestionKind.answered(kind: QuestionKind, answer: server.values.Value) -> server.values.Value {
+    match kind {
+        .Permission { request } => permission_outcome(request, answer),
+        .GrokPlan => server.grok.plan_response(answer),
+        .GrokAsk { questions } => server.grok.ask_response(questions, answer),
+        .CursorPlan => server.cursor.plan_response(answer),
+        .CursorAsk { questions } => server.cursor.ask_response(questions, answer),
+    }
+}
+
+priv fn QuestionKind.cancelled(kind: QuestionKind) -> server.values.Value {
+    match kind {
+        .GrokPlan | .GrokAsk { .. } => server.values.object().with_text("outcome", "cancelled"),
+        .Permission { .. } | .CursorPlan | .CursorAsk { .. } => cancelled(),
+    }
+}
+
+priv fn QuestionKind.replied(kind: QuestionKind, text: Option<str>) -> Replied {
+    match kind {
+        .Permission { request } => Replied { response: refused_permission(request), is_delivered: false },
+        .GrokPlan => Replied { response: server.grok.plan_reply(text), is_delivered: text is .Some(_) },
+        .GrokAsk { questions } => Replied { response: server.grok.ask_reply(questions, text), is_delivered: text is .Some(_) },
+        .CursorPlan => Replied { response: server.cursor.plan_reply(text), is_delivered: text is .Some(_) },
+        .CursorAsk { .. } => Replied { response: server.cursor.ask_reply(text), is_delivered: text is .Some(_) },
+    }
+}
+
+priv fn permission_outcome(request: server.values.Value, answer: server.values.Value) -> server.values.Value {
+    let picked: Option<str> = .None
+    for label in first_labels(answer) {
+        for option in request.items_of("options") { if option.is_text("name", label) { picked = owned_text(option, "optionId") } }
+    }
+    if picked is .Some(option) { chosen(option) } else { cancelled() }
+}
+
+priv fn first_labels(answer: server.values.Value) -> Vec<str> {
+    let .Some(answers) = answer.object_of("answers") else { return [] }
+    for entry in answers.items() {
+        let labels = entry.texts_of("answers")
+        if labels.len() > 0 { return [labels[0].clone()] }
+    }
+    []
+}
+
+priv fn refused_permission(request: server.values.Value) -> server.values.Value {
+    if refusing_option(request) is .Some(option) { chosen(option) } else { cancelled() }
+}

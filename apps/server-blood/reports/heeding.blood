@@ -1,0 +1,76 @@
+namespace server.reports
+
+priv const SESSION_KIND: str = "session."
+
+pub fn heed_sessions(app: server.app.App, following: server.app.Following) needs { server.app.AppHost } {
+    while following.next() is .Some(event) {
+        for chat in chats_in(following, event) { announce_turns(app, chat) }
+    }
+}
+
+pub fn announce_waiting(app: server.app.App) needs { server.app.AppHost } fails { server.db.Failure } {
+    let chats = app.with_store({ mut store => server.chats.announcing_sessions(mut store.db)? })?
+    for turn in app.with_store({ mut store => server.chats.finished_turns(mut store.db)? })? { chats.push(turn.said("sessionId")) }
+    for chat in server.chats.unique(chats) { announce_turns(app, chat) }
+}
+
+priv fn chats_in(following: server.app.Following, first: server.values.Value) -> Vec<str> {
+    let chats: Vec<str> = []
+    note_chat(mut chats, first)
+    while following.next_within(0) is .Some(event) { note_chat(mut chats, event) }
+    chats
+}
+
+priv fn note_chat(mut chats: Vec<str>, event: server.values.Value) {
+    let chat = event.said("subjectId")
+    if event.said("kind").starts_with(SESSION_KIND) && !chats.contains(chat) { chats.push(chat) }
+}
+
+priv fn announce_turns(app: server.app.App, chat: str) needs { server.app.AppHost } {
+    app.in_lane(lane_of(chat), { =>
+        let told = try announce_pending(app, chat)
+        if told is .Err(failure) { return log_trouble(chat, failure.message) }
+        let finished = try announce_finished_turn(app, chat)
+        if finished is .Err(failure) { log_trouble(chat, failure.message) }
+    })
+}
+
+priv fn announce_pending(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    for announcement in app.with_store({ mut store => server.chats.session_announcements(mut store.db, chat)? })? {
+        if (try announce(app, chat, announcement)) is .Err(failure) { log_trouble(chat, failure.message) }
+        app.with_store({ mut store => server.chats.forget_announcement(mut store.db, (announcement.number_of("id") ?? 0.0).to_i64())? })?
+    }
+}
+
+priv fn announce_finished_turn(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(finished) = app.with_store({ mut store => server.chats.finished_turn(mut store.db, chat)? })? else { return }
+    let target = server.sessions.summary_of(app, chat)?
+    let revision = (finished.number_of("revision") ?? 0.0).to_i64()
+    let end = latest_turn_end(app, chat, finished.owned("stopReason"))?
+    publish(app, target, "turn_ended", "$revision", { subscription => turn_ended(target, end, subscription) })?
+    app.with_store({ mut store =>
+        server.chats.mark_turn_announced(mut store.db, chat, revision)?
+        server.chats.forget_wakes(mut store.db, chat)?
+    })?
+    app.later(.RunDeferredArchive, server.values.object().with_text("id", chat))
+}
+
+priv fn announce(app: server.app.App, chat: str, announcement: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let target = server.sessions.summary_of(app, chat)?
+    let occurrence = "announcement-${(announcement.number_of("id") ?? 0.0).to_i64()}"
+    match announcement.said("type") {
+        "errored" => publish(app, target, "errored", occurrence, { subscription => errored(target, announcement.said("message"), subscription) })?,
+        "waiting_for_user" => {
+            let question = app.with_store({ mut store => server.workspaces.pending_question(mut store.db, chat)? })?
+            publish(app, target, "waiting_for_user", occurrence, { subscription => waiting_for_user(target, announcement.said("kind"), question, subscription) })?
+        },
+        _ => {
+            if !target.has("createdByAgentId") || target.is_on("isDetached") { return }
+            publish(app, target, "user_message", occurrence, { subscription => user_message(target, announcement.said("text")) })?
+        },
+    }
+}
+
+priv fn lane_of(chat: str) -> str { "announce:$chat" }
+
+fn log_trouble(chat: str, problem: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("Couldn't report on chat $chat: $problem") }

@@ -1,0 +1,29 @@
+namespace server.processes
+
+pub const IS_STOPPING: str = "Codevisor is stopping"
+
+priv const NO_LIMIT_NS: u64 = 18446744073709551615
+
+pub fn leave() needs { ProcessTable } { let _ = ProcessTable.leave() }
+
+pub fn is_leaving() -> bool needs { ProcessTable } { ProcessTable.is_leaving() != 0 }
+
+pub fn Launch.asked(launch: Launch) -> std.sys.Output needs { std.sys.Process, StopHost } fails { server.thrown.Thrown } {
+    refuse_when_leaving()?
+    let deadline = launch.deadline()
+    let output = launch.output_unless({ => is_leaving() || std.sys.Clock.now() >= deadline })?
+    if output is .Some(known) { return known.clone() }
+    refuse_when_leaving()?
+    fail server.thrown.Thrown.system(.TimedOut, "read")
+}
+
+pub fn Launch.answer(launch: Launch) -> Option<str> needs { std.sys.Process, StopHost } {
+    let .Ok(output) = try launch.asked() else { return .None }
+    if output.status == .Code(0) { .Some(output.stdout.clone()) } else { .None }
+}
+
+fn refuse_when_leaving() needs { ProcessTable } fails { server.thrown.Thrown } { if is_leaving() { fail server.thrown.Thrown.plain(IS_STOPPING.clone()) } }
+
+priv fn Launch.deadline(launch: Launch) -> u64 needs { std.sys.Clock } {
+    if launch.timeout_ns == 0 { NO_LIMIT_NS } else { std.sys.Clock.now().saturating_add(launch.timeout_ns) }
+}

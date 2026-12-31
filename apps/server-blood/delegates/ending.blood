@@ -1,0 +1,65 @@
+namespace server.delegates
+
+fn archived_agent(app: server.app.App, id: str, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let agent = server.sessions.summary_of(app, id)?
+    let key = agent.said("id")
+    server.bots.refuse_as_agent(app, key, "archive")?
+    let caller = server.archives.caller_of(app, payload.owned("callerAgentId"))?
+    let answer = server.values.object().with_text("agentId", key)
+    if caller is .Some(chat) { if server.sessions.is_same(chat.said("id"), key) { return answer.with_all(archive_self(app, agent)?) } }
+
+    if own_workspace(app, agent, caller)? is .Some(workspace) {
+        refuse_bot_workspace(app, workspace)?
+        server.archives.archive_now(app, workspace)?
+    } else {
+        archive_side_chat(app, agent, caller)?
+    }
+    answer.with_flag("archived", true)
+}
+
+fn detached_agent(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let agent = server.sessions.summary_of(app, id)?
+    let key = agent.said("id")
+    server.bots.refuse_as_agent(app, key, "detach")?
+    if !agent.has("createdByAgentId") { fail server.http.refused(422, "Agent $key was not started by another agent, so it already stands alone") }
+    if own_workspace(app, agent, .None)? is .None { let _ = server.sessions.apply_update(app, key, server.values.object().with_text("workspaceId", server.db.new_id()))? }
+    app.with_store({ mut store => server.workspaces.detach_session(mut store.db, key)? })?
+    let standing = server.sessions.summary_of(app, key)?
+    let _ = app.say("session.updated", key, standing)?
+    server.values.object().with_text("agentId", key).with_copy("workspaceId", standing).with_flag("detached", true)
+}
+
+priv fn archive_self(app: server.app.App, agent: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(workspace) = own_workspace(app, agent, .None)? else { return server.archives.defer_chat(app, agent)? }
+    refuse_bot_workspace(app, workspace)?
+    server.archives.defer_workspace(app, agent, workspace.said("id"))?
+}
+
+priv fn archive_side_chat(app: server.app.App, agent: server.values.Value, caller: Option<server.values.Value>) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let id = agent.said("id")
+    if caller is .Some(chat) { stop_reporting(app, chat.said("id"), id)? }
+    let state = current_state(app, agent)?
+    if state == "working" || state == "waitingForUser" { let _ = server.sessions.cancel_turn(app, id)? }
+    server.archives.archive_chat(app, agent, true)?
+}
+
+priv fn stop_reporting(app: server.app.App, subscriber: str, target: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store =>
+        for subscription in server.chats.subscriptions_of(mut store.db, subscriber)? {
+            if server.sessions.is_same(subscription.said("targetSessionId"), target) { let _ = server.chats.unsubscribe(mut store.db, subscription.said("id"))? }
+        }
+    })?
+}
+
+priv fn own_workspace(app: server.app.App, agent: server.values.Value, caller: Option<server.values.Value>) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let id = agent.owned("workspaceId") ?? return .None
+    if caller is .Some(chat) { if server.archives.is_in_workspace(chat, id) { return .None } }
+    let .Some(workspace) = server.sessions.workspace_of(app, id)? else { return .None }
+    let main = workspace.owned("mainSessionId")
+    if main is .Some(chat) { if !server.sessions.is_same(chat, agent.said("id")) { return .None } }
+    .Some(workspace)
+}
+
+priv fn refuse_bot_workspace(app: server.app.App, workspace: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    server.bots.refuse_owned(app, server.values.object().with_copy_as("workspaceId", workspace, "id"), "archive this agent", .None)?
+}

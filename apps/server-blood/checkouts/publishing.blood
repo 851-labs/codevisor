@@ -1,0 +1,53 @@
+namespace server.checkouts
+
+pub struct Publication { pub url: str, pub is_new: bool }
+
+pub fn publish(git: server.git.Git, publication: Publication, at: server.git.Place) needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let env = at.env.clone() ?? server.environment.Environment.inherited()
+    let probe = probe_remote(git, publication.url, env, PROBE_PATIENCE_MS, { => false })
+    if !probe.is_ok { fail clone_error(probe.message, probe.code) }
+
+    let quiet = server.git.Place { folder: at.folder.clone(), env: .Some(without_questions(env)) }
+    if publication.is_new { commit_everything(git, quiet)? }
+    git.do_it("remote-add", ["remote", "add", "origin", publication.url.clone()], quiet)?
+    let pushed = try git.query("push", ["push", "--set-upstream", "origin", "HEAD"], quiet)
+    if pushed is .Err(refused) {
+        git.do_it("remote-remove", ["remote", "remove", "origin"], quiet)?
+        fail named_error("PublishError", refused.message, push_failure_code(refused.message))
+    }
+}
+
+pub fn needs_first_commit(git: server.git.Git, at: server.git.Place) -> bool needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    !owns_repository(git, at)? || !has_commits(git, at)
+}
+
+priv fn owns_repository(git: server.git.Git, at: server.git.Place) -> bool needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let .Some(top) = git.ask("toplevel", ["rev-parse", "--show-toplevel"], at) else { return false }
+    server.files.real_path(top)? == server.files.real_path(at.folder)?
+}
+
+priv fn has_commits(git: server.git.Git, at: server.git.Place) -> bool needs { server.git.GitHost } {
+    git.ask("head", ["rev-parse", "--verify", "-q", "HEAD"], at) is .Some(_)
+}
+
+priv fn commit_everything(git: server.git.Git, at: server.git.Place) needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    if !owns_repository(git, at)? { git.do_it("init", ["init"], at)? }
+    if has_commits(git, at) { return }
+
+    let add: Vec<str> = ["add", "-A", "--", "."]
+    for name in KEPT_PRIVATE { add.push(":(exclude,glob)**/$name") }
+    git.do_it("add", add, at)?
+    let committed = try git.query("commit", ["commit", "--allow-empty", "--no-verify", "-m", "Initial commit"], at)
+    if committed is .Err(refused) { fail named_error("PublishError", refused.message, commit_failure_code(refused.message)) }
+}
+
+priv fn commit_failure_code(message: str) -> Option<str> {
+    let text = std.text.lower(message)
+    if text.contains("tell me who you are") || text.contains("empty ident") { .Some("identity_missing") } else { .None }
+}
+
+priv fn push_failure_code(message: str) -> Option<str> {
+    if message.contains("[rejected]") { .Some("push_rejected") } else { remote_failure_code(message) }
+}
+
+priv const KEPT_PRIVATE: [str; 5] = [".env", ".env.*", ".envrc", ".dev.vars", ".dev.vars.*"]

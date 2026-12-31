@@ -1,0 +1,69 @@
+namespace server.app
+
+pub linear struct Store { pub db: server.db.Database, priv feed: Feed, priv unsaid: Vec<server.values.Value> }
+
+priv const ATTENTION_KINDS: [str; 6] = ["session.output", "session.updated", "session.error", "session.queue.updated", "session.authRequired", "bot.message"]
+priv const ATTENTION_FIELDS: str = "latestAttentionSequence lastSeenAttentionSequence unreadCount hasUnreadError actionRequired actionRequiredKind pendingPlanApproval lastTurnFailure latestBotMessage sidebarState sidebarStateChangedAt workingStartedAt"
+
+pub fn Store.new(move db: server.db.Database, feed: Feed) -> Store { Store { db: move db, feed: feed.share(), unsaid: [] } }
+
+pub fn Store.close(move store: Store) needs { server.db.Host } {
+    let Store { db, feed, unsaid } = move store
+    server.db.Database.close(move db)
+    Feed.release(move feed)
+}
+
+pub fn Store.say(mut store: Store, kind: str, subject: str, payload: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    store.atomic({ mut store => store.append(kind, subject, payload)? })?
+}
+
+pub fn Store.tell(mut store: Store, events: Vec<server.values.Value>) {
+    for event in events { store.unsaid.push(event.clone()) }
+    store.speak()
+}
+
+pub fn Store.atomic<R>(mut store: Store, work: (mut Store) -> R fails E) -> R needs { server.db.Host } fails { server.db.Failure, E } {
+    let depth = store.db.enter()?
+    let said = store.unsaid.len()
+    errdefer store.give_up(depth, said)
+    let done = work(mut store)?
+    store.db.leave(depth, true)?
+    store.speak()
+    done
+}
+
+priv fn Store.give_up(mut store: Store, depth: u64, said: u64) needs { server.db.Host } {
+    store.unsaid.truncate(said)
+    let _ = try store.db.leave(depth, false)
+}
+
+priv fn Store.append(mut store: Store, kind: str, subject: str, payload: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    if !touches_attention(kind) { return store.keep(server.chats.append_event(mut store.db, kind, subject, payload)?) }
+
+    let before = attention_of(server.workspaces.session_summary(mut store.db, subject)?)
+    let event = store.keep(server.chats.append_event(mut store.db, kind, subject, payload)?)
+    let after = server.workspaces.session_summary(mut store.db, subject)?
+    if attention_of(after) != before { let _ = store.keep(server.chats.append_event(mut store.db, "session.attention.updated", subject, after)?) }
+    event
+}
+
+priv fn Store.keep(mut store: Store, move event: server.values.Value) -> server.values.Value {
+    store.unsaid.push(event.clone())
+    event
+}
+
+priv fn Store.speak(mut store: Store) {
+    if store.db.is_inside() { return }
+    for event in std.mem.replace(mut store.unsaid, []) { store.feed.publish(event) }
+}
+
+priv fn touches_attention(kind: str) -> bool {
+    for known in ATTENTION_KINDS { if known == kind { return true } }
+    false
+}
+
+priv fn attention_of(session: server.values.Value) -> str {
+    let signature = server.values.object()
+    for name in ATTENTION_FIELDS.split(" ") { signature = signature.with_copy(name, session) }
+    signature.to_json()
+}

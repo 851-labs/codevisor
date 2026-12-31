@@ -1,0 +1,18 @@
+namespace server.boot
+
+pub const THIS_MACHINE: str = "127.0.0.1"
+
+pub struct Modes { pub auth: str, pub direct_path: str, pub kind: str }
+
+pub fn modes_in(flags: Flags, host: str) -> Modes fails { server.thrown.Thrown } {
+    let is_here = host == THIS_MACHINE
+    let auth = flags.get("auth") ?? if is_here && std.os.target() != .Windows { "none" } else { "token" }
+    if auth != "none" && auth != "token" { fail server.thrown.Thrown.plain("--auth must be either none or token") }
+    let direct_path = flags.get("direct-path") ?? "enabled"
+    if direct_path != "enabled" && direct_path != "disabled" { fail server.thrown.Thrown.plain("--direct-path must be either enabled or disabled") }
+    let kind = flags.get("kind") ?? if is_here { "local" } else { "remote" }
+    if kind != "local" && kind != "remote" { fail server.thrown.Thrown.plain("--kind must be either local or remote") }
+    Modes { auth, direct_path, kind }
+}
+
+pub fn Modes.needs_token(modes: Modes) -> bool { modes.auth == "token" }

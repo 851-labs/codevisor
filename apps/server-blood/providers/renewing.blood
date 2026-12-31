@@ -1,0 +1,45 @@
+namespace server.providers
+
+pub fn renewed_pi_credential(app: server.app.App, provider: str, credential: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.harness.Failure } {
+    let refresh = credential.said("refresh")
+    let grant = server.values.object().with_text("grant_type", "refresh_token").with_text("refresh_token", refresh)
+    match provider {
+        "anthropic" => {
+            let answer = posted_json(app.settings.sign_in_address(TOKEN), grant.with_text("client_id", CLIENT))?
+            signed_in(answer.renewed("Anthropic")?, EARLY_MS)
+        },
+        "github-copilot" => renewed_copilot(refresh, credential)?,
+        "openai-codex" => renewed_openai(posted_form(app.settings.sign_in_address("$OPENAI/oauth/token"), grant.with_text("client_id", OPENAI_CLIENT))?.renewed("OpenAI Codex")?)?,
+        "radius" => {
+            let oauth = record_in(got("$GATEWAY/v1/oauth", [server.https.Header { name: "accept", value: "application/json" }])?)
+            radius_credential(posted_form(oauth.said("tokenEndpoint"), grant.with_copy_as("client_id", oauth, "clientId"))?.renewed("Radius")?)
+        },
+        _ => {
+            let tokens = posted_form(app.settings.sign_in_address(XAI_TOKEN), grant.with_text("client_id", XAI_CLIENT))?.renewed("xAI")?
+            let kept = tokens.filled("refresh_token") ?? refresh
+            let lasts = tokens.number_of("expires_in") ?? XAI_LIFETIME_S
+            signed_in(tokens.with_text("refresh_token", kept).with_real("expires_in", lasts), EARLY_MS)
+        },
+    }
+}
+
+priv fn server.https.Answer.renewed(answer: server.https.Answer, name: str) -> server.values.Value fails { server.harness.Failure } {
+    if !answer.is_ok() { fail server.harness.failed("$name token refresh failed (${answer.status})") }
+    let tokens = record_in(answer)
+    if tokens.said("access_token") == "" { fail server.harness.failed("$name token refresh response is missing its token") }
+    tokens
+}
+
+priv fn renewed_openai(tokens: server.values.Value) -> server.values.Value needs { std.sys.Clock } fails { server.harness.Failure } {
+    let account = claims_in(tokens.said("access_token")).record("https://api.openai.com/auth").said("chatgpt_account_id")
+    if account == "" { fail server.harness.failed("Failed to extract accountId from token") }
+    signed_in(tokens, 0.0).with_text("accountId", account)
+}
+
+priv fn renewed_copilot(refresh: str, credential: server.values.Value) -> server.values.Value needs { server.https.Https } fails { server.harness.Failure } {
+    let enterprise = domain_in(credential.said("enterpriseUrl"))
+    let renewed = copilot_token(enterprise ?? "github.com", refresh, enterprise)?
+    let access = renewed.said("access")
+    let picked = pickable(copilot_models(copilot_base(access, enterprise), access)?)
+    renewed.with("availableModelIds", server.values.texts(picked))
+}

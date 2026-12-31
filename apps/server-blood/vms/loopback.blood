@@ -1,0 +1,32 @@
+namespace server.vms
+
+pub struct Remote { pub provider: Provider, pub machine: str }
+
+priv const REQUEST_LIMIT_MS: u64 = 300000
+
+pub fn Remote.request(remote: Remote, app: server.app.App, method: str, path: str, body: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let said = remote.send(app, method, path, "application/json", "", std.bytes.of_str(body.to_json()))?
+    if std.text.trim(said) == "" { return server.values.missing() }
+    server.values.parse_json_text(said) ?? fail trouble("The sandbox answered with something that isn't JSON")
+}
+
+pub fn Remote.ask(remote: Remote, app: server.app.App, method: str, path: str) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } { remote.request(app, method, path, server.values.object())? }
+
+pub fn Remote.put_bytes(remote: Remote, app: server.app.App, path: str, bytes: Vec<u8>) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let _ = remote.send(app, "PUT", path, "application/gzip", "base64 -d | ", std.bytes.of_str(std.enc.base64_str(bytes, .Standard)))?
+}
+
+priv fn Remote.send(remote: Remote, app: server.app.App, method: str, path: str, kind: str, decode: str, input: Vec<u8>) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let address = shell_quote("http://127.0.0.1:$SERVER_PORT$path")
+    let text = "${decode}curl -sS --fail-with-body -X ${shell_quote(method)} -H 'content-type: $kind' --data-binary @- $address"
+    let answered = remote.provider.run(app, remote.machine, Script { text, input: input.clone(), timeout_ms: REQUEST_LIMIT_MS }, ignored)?
+    if !is_good(answered) { fail trouble("$method $path failed on the sandbox: ${remote.failure_in(answered)}") }
+    answered.stdout
+}
+
+priv fn Remote.failure_in(remote: Remote, answered: server.processes.Answered) -> str {
+    let error = (server.values.parse_json_text(answered.stdout) ?? server.values.missing()).get("error") ?? server.values.missing()
+    let said = if error.as_text() is .Some(text) { "$text" } else { error.said("message") }
+    let parts = [part.clone() for part in [std.text.trim(answered.stderr), said].to_vec() if part != ""]
+    if parts.is_empty() { "${remote.provider.name()} reported exit ${answered.exit_code} without an error message." } else { std.text.join(parts, ": ") }
+}

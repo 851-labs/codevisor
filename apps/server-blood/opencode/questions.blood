@@ -1,0 +1,109 @@
+namespace server.opencode
+
+priv const REPLIED_WITHOUT_TEXT: str = "The user replied instead of answering."
+
+pub struct HeldQuestion { id: str, request: str, path: str, spec: server.values.Value }
+
+pub struct Reply { pub path: str, pub body: server.values.Value }
+
+pub fn permission_path(request: server.values.Value) -> str {
+    let owner = server.text.uri_component(request.owned("sessionID") ?? "undefined")
+    "/api/session/$owner/permission/${server.text.uri_component(request.owned("id") ?? "undefined")}/reply"
+}
+
+pub fn decision(name: str) -> server.values.Value { server.values.object().with_text("decision", name) }
+
+pub fn State.hold(mut state: State, request: server.values.Value, tool: Option<Tool>, child: Option<ChildSession>) needs { server.harness.EmitHost } {
+    let held = HeldQuestion {
+        id: server.harness.new_id(),
+        request: request.owned("id") ?? "undefined",
+        path: permission_path(request),
+        spec: permission_question(request, tool, child),
+    }
+    state.emitter.output(server.harness.question_asked(held.id, server.values.list([held.spec.clone()])))
+    state.questions.push(held)
+}
+
+pub fn State.answer(mut state: State, id: str, answer: server.values.Value) -> Reply needs { server.harness.EmitHost } fails { server.harness.Failure } {
+    let held = state.take_held(id)?
+    if !answer.is_text("outcome", "answered") {
+        state.resolve(held, .Cancelled, .None)
+        return held.reply(decision("reject"))
+    }
+    state.resolve(held, .Answered, server.harness.field_of(answer, "answers"))
+    held.reply(decision(decision_for(first_label(answer))))
+}
+
+pub fn State.reply(mut state: State, id: str, text: Option<str>) -> Reply needs { server.harness.EmitHost } fails { server.harness.Failure } {
+    let held = state.take_held(id)?
+    state.resolve(held, .Replied, .None)
+    held.reply(decision("reject").with_text("message", text.clone() ?? REPLIED_WITHOUT_TEXT.clone()))
+}
+
+pub fn State.note_settled(mut state: State, request: str) needs { server.harness.EmitHost } {
+    let settled = [held.clone() for held in state.questions if held.request == request]
+    state.questions.retain({ held => held.request != request })
+    for held in settled { state.resolve(held, .Cancelled, .None) }
+}
+
+pub fn State.cancel_questions(mut state: State) -> Vec<Reply> needs { server.harness.EmitHost } {
+    let replies: Vec<Reply> = []
+    for held in std.mem.replace(mut state.questions, []) {
+        state.resolve(held, .Cancelled, .None)
+        replies.push(held.reply(decision("reject")))
+    }
+    replies
+}
+
+priv fn State.take_held(mut state: State, id: str) -> HeldQuestion fails { server.harness.Failure } {
+    let at = state.questions.find_index({ held => held.id == id }) ?? state.questions.len()
+    let .Ok(held) = try state.questions.remove(at) else { fail server.harness.failed("No pending question: $id") }
+    held
+}
+
+priv fn State.resolve(state: State, held: HeldQuestion, outcome: server.harness.Outcome, answers: Option<server.values.Value>) needs { server.harness.EmitHost } {
+    state.emitter.output(server.harness.question_resolved(held.id, server.values.list([held.spec.clone()]), outcome, answers))
+}
+
+priv fn HeldQuestion.reply(held: HeldQuestion, move body: server.values.Value) -> Reply { Reply { path: held.path.clone(), body } }
+
+priv fn decision_for(label: str) -> str {
+    match label {
+        "Allow once" => "once",
+        "Always allow" => "always",
+        _ => "reject",
+    }
+}
+
+priv fn first_label(answer: server.values.Value) -> str {
+    for given in answer.record("answers").items() { for label in given.texts_of("answers") { return label.clone() } }
+    ""
+}
+
+priv fn permission_question(request: server.values.Value, tool: Option<Tool>, child: Option<ChildSession>) -> server.values.Value {
+    let name = if tool is .Some(known) { known.name.clone() } else { request.owned("action") ?? "tool" }
+    let input = if tool is .Some(known) { known.input.clone() } else { request.record("metadata") }
+    let title = server.text.either(permission_title(name, input), request.owned("message")) ?? ""
+    let child_title: Option<str> = if child is .Some(known) { known.title.clone() } else { .None }
+    let question = if title == "" { child_title ?? "Allow the agent to proceed?" } else { prefixed(child, "$name: $title") }
+    server.values.object()
+        .with_flag("allowsOther", false)
+        .with_text("id", "permission")
+        .with_flag("isApproval", true)
+        .with("options", server.values.list([server.values.object().with_text("label", label) for label in ["Allow once", "Always allow", "Reject"]]))
+        .with_text("question", question)
+}
+
+priv fn prefixed(child: Option<ChildSession>, title: str) -> str { if child is .Some(known) { known.prefixed(title) } else { title.clone() } }
+
+priv fn permission_title(name: str, input: server.values.Value) -> Option<str> {
+    match tool_name(name) {
+        "external_directory" => server.text.either(input.owned("description"), server.text.either(input.owned("command"), input.owned("parentDir"))),
+        "webfetch" => input.owned("url"),
+        "websearch" => input.owned("query"),
+        "grep" | "glob" => input.owned("pattern"),
+        "read" | "edit" | "write" | "patch" => file_path(input),
+        "shell" => server.text.either(input.owned("command"), input.owned("cmd")),
+        _ => .None,
+    }
+}

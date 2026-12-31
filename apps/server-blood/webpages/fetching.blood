@@ -1,0 +1,30 @@
+namespace server.webpages
+
+pub struct Page { pub bytes: Vec<u8>, pub url: str }
+
+struct Wanted { url: str, accept: str, most_bytes: u64, timeout_ms: u64, stops_at_body: bool = false }
+
+priv const HEAD_END: str = "(?i)</head\\s*>|<body[\\s>]"
+priv const TAIL_BYTES: u64 = 4096
+
+fn Wanted.fetch(wanted: Wanted) -> Option<Page> needs { server.https.Https } {
+    let request = server.https.Request { url: wanted.url.clone(), headers: [server.https.Header { name: "Accept", value: wanted.accept.clone() }], timeout_ms: wanted.timeout_ms, is_web: true }
+    let .Ok(stream) = try request.open() else { return .None }
+    defer server.https.Stream.release(move stream)
+    let bytes: Vec<u8> = []
+    let is_enough = false
+    stream.follow({ piece =>
+        if is_enough { return }
+        bytes.append_cloned(piece.to_vec())
+        is_enough = bytes.len() >= wanted.most_bytes || (wanted.stops_at_body && has_whole_head(bytes, piece.len))
+        if is_enough { stream.cancel() }
+    })
+    let is_good = stream.status() >= 200 && stream.status() < 300 && (is_enough || stream.problem() is .None)
+    if !is_good || (!wanted.stops_at_body && bytes.len() >= wanted.most_bytes) { return .None }
+    .Some(Page { bytes, url: stream.final_url() })
+}
+
+priv fn has_whole_head(bytes: Vec<u8>, added: u64) -> bool {
+    let start = bytes.len().saturating_sub(added + TAIL_BYTES)
+    server.text.matches(std.text.from_utf8_lossy(bytes[start..].to_vec()), HEAD_END)
+}

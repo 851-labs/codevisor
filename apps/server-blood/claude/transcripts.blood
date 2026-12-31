@@ -1,0 +1,34 @@
+namespace server.claude
+
+pub fn profile_folder(env: server.environment.Environment, home: str) -> str {
+    env.get("CLAUDE_CONFIG_DIR") ?? server.files.join(env.get("HOME") ?? home.clone(), ".claude")
+}
+
+pub fn transcript_of(profile: str, session: str, agent: str) -> Option<str> needs { std.sys.Fs } {
+    let projects = server.files.join(profile, "projects")
+    let .Ok(folders) = try server.files.entries_of(projects) else { return .None }
+    for folder in folders {
+        let path = server.files.join(projects, "${folder.name}/$session/subagents/agent-$agent.jsonl")
+        if server.files.exists(path) { return .Some(path) }
+    }
+    .None
+}
+
+pub fn lines_after(path: str, offset: u64) -> (str, u64) needs { std.sys.Fs, std.os.Libc } {
+    let .Ok(bytes) = try read_after(path, offset) else { return ("", offset) }
+    let end = bytes.len()
+    while end > 0 && bytes.view_of()[end - 1] != '\n' { end -= 1 }
+    (std.text.from_utf8_lossy(bytes.view_of()[..end]), offset + end)
+}
+
+priv fn read_after(path: str, offset: u64) -> std.bytes.Bytes needs { std.sys.Fs, std.os.Libc } fails { server.thrown.Thrown } {
+    let size = server.files.target_info(path)?.len
+    let bytes = std.bytes.Bytes.new()
+    if size <= offset { return move bytes }
+    let file = server.files.open_file(path)?
+    defer std.os.close_quiet(move file)
+    while bytes.len() < size - offset {
+        if server.files.read_from(file, offset + bytes.len(), size - offset - bytes.len(), mut bytes)? == 0 { break }
+    }
+    move bytes
+}

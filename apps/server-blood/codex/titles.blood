@@ -1,0 +1,34 @@
+namespace server.codex
+
+pub fn State.hear_name(mut state: State, notice: server.values.Value) -> bool needs { server.harness.EmitHost } {
+    let name = trimmed_text(notice, "threadName")
+    state.titling.observe_name(name)
+    let .Some(title) = name else { return false }
+    state.show_title(title)
+    true
+}
+
+pub fn Session.refresh_title(session: Session) needs { server.harness.HarnessHost } {
+    let .Some(name) = session.current_name() else { return }
+    session.change { mut state =>
+        state.titling.observe_name(.Some(name.clone()))
+        state.show_title(name)
+    }
+}
+
+pub fn Session.current_name(session: Session) -> Option<str> {
+    let asked = server.values.object().with_flag("includeTurns", false).with_text("threadId", session.thread())
+    let .Ok(response) = try session.request("thread/read", asked) else { return .None }
+    trimmed_text(server.harness.field_of(response, "thread")?, "name")
+}
+
+pub fn thread_title(thread: server.values.Value) -> Option<str> {
+    if trimmed_text(thread, "name") is .Some(name) { return .Some(name) }
+    trimmed_text(thread, "preview")
+}
+
+priv fn State.show_title(mut state: State, title: str) needs { server.harness.EmitHost } {
+    if title == state.last_title { return }
+    state.last_title = title.clone()
+    state.emitter.update(server.values.object().with_text("sessionUpdate", "session_info_update").with_text("title", title))
+}

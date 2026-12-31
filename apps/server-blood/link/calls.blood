@@ -1,0 +1,117 @@
+namespace server.link
+
+pub enum Heard {
+    Answered { result: server.values.Value },
+    Failed { failure: Failure },
+    Called { callback: u64, args: server.values.Value },
+    Chunk { stream: u64, bytes: Vec<u8> },
+    Ended { stream: u64, error: Option<server.thrown.Thrown> },
+    Credit { stream: u64, bytes: u64 },
+    Cancelled { stream: u64 },
+}
+
+pub struct Account {
+    pub id: str,
+    pub harness_id: str,
+    pub is_managed: bool,
+    pub env: Option<server.values.Value> = .None,
+    pub unset: Vec<str> = [],
+    pub checks_turns: bool = false,
+    pub signs_in: bool = false,
+    pub purpose: str = "",
+}
+
+pub struct Request {
+    pub method: str,
+    pub params: server.values.Value,
+    pub account: Option<Account> = .None,
+    pub answer_key: Option<str> = .None,
+}
+
+pub linear struct Call { pub id: u64, pub first_ref: u64, priv heard: std.sync.Channel<Heard>, priv link: Link }
+
+linear struct Pending {
+    id: u64,
+    generation: u64,
+    method: str,
+    account: Option<u64>,
+    answer_key: Option<str>,
+    refs: Range,
+    reads: Vec<u64>,
+    is_settled: bool,
+    sink: std.sync.Sink<Heard>,
+}
+
+@derive(Copy) struct Range { from: u64, count: u64 }
+
+fn Range.holds(range: Range, ref: u64) -> bool { ref >= range.from && ref < range.from + range.count }
+
+fn Account.wire(account: Account, ref: u64) -> server.values.Value {
+    let wire = server.values.object()
+        .with_number("ref", ref)
+        .with_text("id", account.id)
+        .with_text("profileKind", if account.is_managed { "managed" } else { "default" })
+        .with_some("env", account.env.clone())
+        .with_flag("beforeTurn", account.checks_turns)
+        .with_flag("oauth", account.signs_in)
+    if account.unset.len() == 0 { return wire }
+    wire.with("unsetEnv", server.values.texts(account.unset))
+}
+
+pub fn Call.next(call: Call) -> Heard { call.heard.recv() ?? .Failed { failure: runner_stopped("connect") } }
+
+pub fn Call.next_within(call: Call, patience_ns: u64) -> Option<Heard> {
+    match call.heard.recv_timeout(patience_ns) {
+        .Ok(heard) => .Some(heard.clone()),
+        .Err(.Timeout) => .None,
+        .Err(_) => .Some(.Failed { failure: runner_stopped("connect") }),
+    }
+}
+
+pub fn Call.abort(call: Call) needs { std.sys.Fs } {
+    call.link.send(server.values.object().with_text("type", "abort").with_number("id", call.id))
+}
+
+pub fn Call.grant(call: Call, stream: u64, bytes: u64) needs { std.sys.Fs } { call.link.send_frame(server.runner.credit_message(stream, bytes)) }
+
+pub fn Call.stop_reading(call: Call, stream: u64) needs { std.sys.Fs } { call.link.send_frame(server.runner.cancel_message(stream)) }
+
+pub fn Call.send_chunk(call: Call, stream: u64, bytes: [u8]) needs { std.sys.Fs } { call.link.send_frame(server.runner.chunk_message(stream, bytes)) }
+
+pub fn Call.end_stream(call: Call, stream: u64, error: Option<server.thrown.Thrown>) needs { std.sys.Fs } { call.link.send_frame(server.runner.end_message(stream, error)) }
+
+pub fn Call.answer(call: Call) -> server.values.Value fails { Failure } {
+    loop {
+        match call.next() {
+            .Answered { result } => return result,
+            .Failed { failure } => fail failure,
+            _ => {},
+        }
+    }
+}
+
+pub fn Call.close(move call: Call) needs { std.sys.Fs } {
+    let Call { id, first_ref, heard, link } = move call
+    link.forget(id)
+    std.sync.Channel.release(move heard)
+    Link.release(move link)
+}
+
+fn Pending.release(move pending: Pending) {
+    let Pending { id, generation, method, account, answer_key, refs, reads, is_settled, sink } = move pending
+    std.sync.Sink.release(move sink)
+}
+
+fn Pending.settle(mut pending: Pending, move heard: Heard) {
+    if pending.is_settled { return }
+    pending.is_settled = true
+    let _ = pending.sink.send(move heard)
+}
+
+fn stream_in(result: server.values.Value) -> Option<u64> {
+    if result.number_of("$$stream") is .Some(stream) { return .Some(stream.to_u64()) }
+    for item in result.items() {
+        if stream_in(item) is .Some(stream) { return .Some(stream) }
+    }
+    .None
+}

@@ -1,0 +1,60 @@
+namespace server.git
+
+priv const CHUNK_BYTES: u64 = 262144
+
+pub struct GitOptions { pub env: Vec<(str, str)> = [], pub folder: str = "" }
+
+pub fn Git.run(git: Git, args: Vec<str>, options: GitOptions = GitOptions {}) -> str needs { GitHost } fails { server.thrown.Thrown } {
+    finish(git.start(args, .Null, options)?)?
+}
+
+pub fn Git.perform(git: Git, args: Vec<str>, options: GitOptions = GitOptions {}) needs { GitHost } fails { server.thrown.Thrown } {
+    let _ = git.run(args, options)?
+}
+
+pub fn Git.answer(git: Git, args: Vec<str>, options: GitOptions = GitOptions {}) -> Option<str> needs { GitHost } {
+    let .Ok(output) = try git.run(args, options) else { return .None }
+    let answer = std.text.trim(output).clone()
+    if answer == "" { .None } else { .Some(answer) }
+}
+
+pub fn Git.run_with_file(git: Git, args: Vec<str>, path: str) -> str needs { GitHost } fails { server.thrown.Thrown } {
+    let file = server.files.open_file(path)?
+    defer std.sys.Fs.close_quiet(move file)
+    let child = git.start(args, .Pipe)?
+    feed(mut child, file)
+    finish(move child)?
+}
+
+pub fn Git.start(git: Git, args: Vec<str>, input: std.sys.StdinMode, options: GitOptions = GitOptions {}) -> std.sys.IoChild needs { GitHost } fails { server.thrown.Thrown } {
+    let program = git.executable(.None)?
+    server.processes.Launch {
+        program,
+        args: args.clone(),
+        folder: options.folder.clone(),
+        env: .Some(quiet_environment(options.env)),
+        input,
+    }.start()?
+}
+
+priv fn finish(move child: std.sys.IoChild) -> str needs { std.sys.Process } fails { server.thrown.Thrown } {
+    let output = server.processes.finished(move child)?
+    if output.status != .Code(0) { fail command_failure(output) }
+    output.stdout.clone()
+}
+
+priv fn feed(mut child: std.sys.IoChild, file: std.os.Fd) needs { std.sys.Fs } {
+    let chunk = std.bytes.Bytes.with_capacity(CHUNK_BYTES)
+    while (try server.files.read_next(file, mut chunk)) is .Ok(read) {
+        if read == 0 { return }
+        if (try child.write_all(chunk.view_of())) is .Err(_) { return }
+        chunk.clear()
+    }
+}
+
+priv fn quiet_environment(changes: Vec<(str, str)>) -> server.environment.Environment needs { std.sys.ProcSys } {
+    let environment = server.environment.Environment.inherited()
+    for (name, value) in changes { environment.set(name, value) }
+    environment.set("GIT_TERMINAL_PROMPT", "0")
+    environment
+}

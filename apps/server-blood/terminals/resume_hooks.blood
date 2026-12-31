@@ -1,0 +1,39 @@
+namespace server.terminals
+
+priv const TOKEN_VARIABLE: str = "OSC7577_TOKEN"
+priv const FILE_VARIABLE: str = "CODEVISOR_RESUME_FILE"
+priv const TOKEN_BYTES: u64 = 32
+priv const ADMINISTRATOR: u32 = 0
+
+priv struct ResumeHook { name: str, value: str }
+
+pub fn ShellLaunch.offer_resuming(mut launch: ShellLaunch, launcher: Launcher, resume_file: Option<str>) needs { std.sys.Random } {
+    let .Some(hook) = launch.resume_hook(launcher.resources) else { return }
+    if launcher.user == ADMINISTRATOR { return }
+
+    let .Some(token) = new_token() else { return }
+    launch.env.set(TOKEN_VARIABLE, token)
+    launch.token = .Some(token)
+    let .Some(file) = resume_file else { return }
+    launch.env.set(hook.name, hook.value)
+    launch.env.set(FILE_VARIABLE, file)
+    launch.resumes_program = true
+}
+
+priv fn ShellLaunch.resume_hook(launch: ShellLaunch, resources: str) -> Option<ResumeHook> {
+    match server.files.name_of(launch.shell) {
+        "zsh" => {
+            if launch.args.len() != 0 || launch.env.get("ZDOTDIR") != .Some(zsh_folder(resources)) { return .None }
+            .Some(ResumeHook { name: "ZDOTDIR", value: server.files.join(resources, "program-resume/zsh") })
+        },
+        "bash" => {
+            if launch.args.len() != 1 || launch.env.get("ENV") != .Some(bash_script(resources)) { return .None }
+            .Some(ResumeHook { name: "ENV", value: server.files.join(resources, "program-resume/bash/codevisor-resume.bash") })
+        },
+        _ => .None,
+    }
+}
+
+priv fn new_token() -> Option<str> needs { std.sys.Random } {
+    match try std.sys.Random.bytes(TOKEN_BYTES) { .Ok(bytes) => .Some(std.enc.hex_str(bytes)), .Err(_) => .None }
+}

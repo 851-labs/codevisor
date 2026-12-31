@@ -1,0 +1,38 @@
+namespace server.checkouts
+
+pub struct DestinationRequest { pub name: str, pub url: str, pub path_in_home: Option<str>, pub base: str }
+
+pub struct Destination { pub path: str, pub is_clone_already: bool }
+
+priv const MOST_DESTINATIONS: u64 = 50
+
+pub fn choose_destination(
+    git: server.git.Git,
+    request: DestinationRequest,
+    env: Option<server.environment.Environment>,
+    home: str,
+) -> Option<Destination> needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    if request.path_in_home is .Some(path) && is_safe_relative(path) {
+        let mirrored = server.files.join(home, path)
+        if is_clone_of(git, request.url, server.git.Place { folder: mirrored.clone(), env: env.clone() })? { return .Some(Destination { path: mirrored, is_clone_already: true }) }
+    }
+    for path in request.candidates() {
+        if !server.files.exists(path) { return .Some(Destination { path: path.clone(), is_clone_already: false }) }
+        if is_clone_of(git, request.url, server.git.Place { folder: path.clone(), env: env.clone() })? {
+            return .Some(Destination { path: path.clone(), is_clone_already: true })
+        }
+    }
+    .None
+}
+
+priv fn DestinationRequest.candidates(request: DestinationRequest) -> Vec<str> {
+    let paths: Vec<str> = [server.files.join(request.base, request.name)]
+    for number in 2..MOST_DESTINATIONS + 1 { paths.push(server.files.join(request.base, "${request.name}-$number")) }
+    paths
+}
+
+priv fn is_clone_of(git: server.git.Git, url: str, at: server.git.Place) -> bool needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    if !is_work_tree(git, at.folder)? { return false }
+    let .Some(origin) = remote_url(git, at) else { return false }
+    (repository_key(origin) ?? origin.clone()) == (repository_key(url) ?? url.clone())
+}

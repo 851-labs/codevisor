@@ -1,0 +1,72 @@
+namespace server.providers
+
+priv const HARNESS: str = "opencode"
+priv const NOTHING_SAVED: str = "OpenCode finished signing in but saved no credential."
+priv const NOT_SHARED: str = "This provider cannot share its sign-in. Update Codevisor and try again."
+
+fn with_shared_sign_ins(app: server.app.App, harness: str, account: str, providers: Vec<server.values.Value>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    if !app.settings.shares_accounts { return providers.clone() }
+    let configured = server.shared.allowed(try server.shared.configured_providers(app, harness, account))?
+    let signed_out = server.shared.allowed(try server.shared.signed_out_providers(app, harness, account))?
+    let shown: Vec<server.values.Value> = []
+    for provider in providers {
+        let id = provider.said("id")
+        if configured.contains(id) { shown.push(provider.clone().with_text("credentialType", "oauth")) } else if provider.is_text("credentialType", "oauth") && signed_out.contains(id) { shown.push(provider.clone().without("credentialType")) } else { shown.push(provider.clone()) }
+    }
+    shown
+}
+
+fn is_captured(app: server.app.App, provider: str, asked: server.values.Value) -> bool { app.settings.shares_accounts && !asked.has("apiKey") && server.shared.is_shared_provider(HARNESS, provider) }
+
+fn OpenPlace.apart(place: OpenPlace, app: server.app.App) -> OpenPlace needs { server.app.AppHost } fails { server.http.Refused } {
+    let root = "${app.settings.data}/harness-logins/opencode/${server.db.new_id()}"
+    server.http.allowed(try server.files.create_private_folder(root))?
+    let env = place.env.clone()
+    if place.is_current {
+        env.set("OPENCODE_CONFIG_CONTENT", "{}")
+        for (name, part) in [("XDG_DATA_HOME", "data"), ("XDG_CONFIG_HOME", "config"), ("XDG_STATE_HOME", "state"), ("XDG_CACHE_HOME", "cache")] { env.set(name, "$root/$part") }
+    } else {
+        env.set("XDG_DATA_HOME", root)
+        env.set("OPENCODE_AUTH_CONTENT", "")
+    }
+    OpenPlace { account: place.account.clone(), program: place.program.clone(), folder: place.folder.clone(), env, is_current: place.is_current, root: .Some(root) }
+}
+
+fn OpenLogin.capture_from(login: OpenLogin, engine: Engine) needs { server.app.AppHost } fails { server.opencode.Problem } {
+    if login.place.root is .None { return }
+    for saved in engine.server.get("/api/credential")?.items_of("data").to_vec() {
+        let value = saved.record("value")
+        if saved.is_text("integrationID", login.provider) && saved.is_on("active") && value.is_text("type", "oauth") { return login.keep_for_all(as_in_file(value))? }
+    }
+    fail server.opencode.Problem { message: NOTHING_SAVED.clone() }
+}
+
+fn OpenLogin.capture_from_file(login: OpenLogin) needs { server.app.AppHost } fails { server.opencode.Problem } {
+    let root = login.place.root ?? return
+    let .Ok(text) = try server.files.text_of("$root/opencode/auth.json") else { fail server.opencode.Problem { message: NOTHING_SAVED.clone() } }
+    let document = server.values.parse_json_text(text) ?? server.values.object()
+    login.keep_for_all(document.record(login.provider))?
+}
+
+fn OpenLogin.forget_shared(login: OpenLogin) needs { server.app.AppHost } fails { server.opencode.Problem } { if (try server.shared.remove_provider(login.app, HARNESS, login.place.account, login.provider)) is .Err(refusal) { fail server.opencode.Problem { message: refusal.message.clone() } } }
+
+priv fn OpenLogin.keep_for_all(login: OpenLogin, credential: server.values.Value) needs { server.app.AppHost } fails { server.opencode.Problem } {
+    if server.shared.odd_console_complaint(login.provider, credential) is .Some(problem) { fail server.opencode.Problem { message: problem } }
+    match try server.shared.capture_provider(login.app, HARNESS, login.place.account, login.provider, credential) {
+        .Ok(true) => {},
+        .Ok(false) => fail server.opencode.Problem { message: NOT_SHARED.clone() },
+        .Err(refusal) => fail server.opencode.Problem { message: refusal.message.clone() },
+    }
+}
+
+priv fn as_in_file(value: server.values.Value) -> server.values.Value {
+    let facts = value.record("metadata")
+    let shown = server.values.object()
+        .with_text("type", "oauth")
+        .with_copy("refresh", value)
+        .with_copy("access", value)
+        .with_copy("expires", value)
+        .with_some_text("accountId", facts.owned("accountID"))
+        .with_some_text("enterpriseUrl", facts.owned("enterpriseUrl"))
+    if facts.names().len == 0 { shown } else { shown.with("metadata", facts) }
+}

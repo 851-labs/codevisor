@@ -1,0 +1,108 @@
+namespace server.command.tools
+
+struct Gateway { url: str, token: str, session: Option<str> = .None, protocol: Option<str> = .None }
+
+struct Trouble { message: str, is_gone: bool = false }
+
+priv struct Hearing { id: str, whole: Vec<u8> = [], answer: Option<server.values.Value> = .None }
+
+const PROTOCOL: str = "2025-11-25"
+priv const EVENTS: str = "text/event-stream"
+priv const JSON: str = "application/json"
+priv const FIRST_ERROR: u64 = 300
+priv const NOT_FOUND: u64 = 404
+priv const STOPPED: str = "This operation was aborted"
+
+fn Gateway.opened(gateway: Gateway, version: str) -> Gateway needs { server.https.Https } fails { Trouble } {
+    let about = server.values.object().with_text("name", "codevisor mcp").with_text("version", version)
+    let params = server.values.object().with_text("protocolVersion", PROTOCOL).with("capabilities", server.values.object()).with("clientInfo", about)
+    let request = gateway.request("POST", "$JSON, $EVENTS")
+    let hearing = Hearing { id: "opening" }
+    let ready = gateway.clone()
+    let answer = exchanged(request, asking(hearing.id, "initialize", params), hearing, { => false }, { stream => if stream.header("mcp-session-id") is .Some(session) { ready.session = .Some(session) } })?
+    ready.protocol = answer.owned("protocolVersion")
+    ready.tell(server.values.object().with_text("jsonrpc", "2.0").with_text("method", "notifications/initialized"))
+    ready
+}
+
+fn Gateway.ask(gateway: Gateway, id: str, method: str, params: server.values.Value, is_stopped: () -> bool) -> server.values.Value needs { server.https.Https } fails { Trouble } {
+    exchanged(gateway.request("POST", "$JSON, $EVENTS"), asking(id, method, params), Hearing { id: id.clone() }, is_stopped, { _ => {} })?
+}
+
+fn Gateway.withdraw(gateway: Gateway, id: str) needs { server.https.Https } {
+    let params = server.values.object().with_text("requestId", id)
+    gateway.tell(server.values.object().with_text("jsonrpc", "2.0").with_text("method", "notifications/cancelled").with("params", params))
+}
+
+fn Gateway.events(gateway: Gateway) -> server.https.Stream needs { server.https.Https } fails { server.thrown.Thrown } { gateway.request("GET", EVENTS).open()? }
+
+fn Gateway.leave(gateway: Gateway) needs { server.https.Https } {
+    let request = gateway.request("DELETE", JSON)
+    request.timeout_ms = 2000
+    let _ = try request.send()
+}
+
+priv fn Gateway.tell(gateway: Gateway, message: server.values.Value) needs { server.https.Https } {
+    let request = gateway.request("POST", "$JSON, $EVENTS")
+    request.headers.push(server.https.Header { name: "content-type", value: JSON })
+    request.body = message.to_json()
+    request.timeout_ms = 5000
+    let _ = try request.send()
+}
+
+priv fn Gateway.request(gateway: Gateway, method: str, accept: str) -> server.https.Request {
+    let headers: Vec<server.https.Header> = [server.https.Header { name: "authorization", value: "Bearer ${gateway.token}" }, server.https.Header { name: "accept", value: accept.clone() }]
+    if gateway.session is .Some(session) { headers.push(server.https.Header { name: "mcp-session-id", value: session.clone() }) }
+    if gateway.protocol is .Some(protocol) { headers.push(server.https.Header { name: "mcp-protocol-version", value: protocol.clone() }) }
+    server.https.Request { url: gateway.url.clone(), method: method.clone(), headers, timeout_ms: 0, is_local: true }
+}
+
+priv fn asking(id: str, method: str, params: server.values.Value) -> server.values.Value {
+    server.values.object().with_text("id", id).with_text("jsonrpc", "2.0").with_text("method", method).with("params", params.clone())
+}
+
+priv fn exchanged(request: server.https.Request, message: server.values.Value, move hearing: Hearing, is_stopped: () -> bool, on_open: (server.https.Stream) -> ()) -> server.values.Value needs { server.https.Https } fails { Trouble } {
+    let sending = request.clone()
+    sending.headers.push(server.https.Header { name: "content-type", value: JSON })
+    sending.body = message.to_json()
+    let stream = match move try sending.open() {
+        .Ok(opened) => move opened,
+        .Err(thrown) => fail unreachable(thrown.message),
+    }
+    defer server.https.Stream.release(move stream)
+    let heard = hear_out(stream, move hearing, is_stopped)
+    if heard.answer is .None && is_stopped() { fail Trouble { message: STOPPED } }
+    if stream.status() == 0 { fail unreachable(stream.problem() ?? "no answer") }
+    if stream.status() >= FIRST_ERROR { fail Trouble { message: "Codevisor's tools answered HTTP ${stream.status()}", is_gone: stream.status() == NOT_FOUND } }
+    on_open(stream)
+    if heard.answer is .None { heard.take(server.values.parse_json(heard.whole)) }
+    result_in(heard.answer ?? fail Trouble { message: "Codevisor's tools closed the connection without an answer" })?
+}
+
+priv fn hear_out(stream: server.https.Stream, move hearing: Hearing, is_stopped: () -> bool) -> Hearing needs { server.https.Https } {
+    let events = server.https.EventText.new()
+    let heard = std.sync.Shared.new_mutex(move hearing)
+    defer std.sync.Shared.release_mutex(move heard)
+    let _ = stream.follow_unless({ => is_stopped() || heard.with_mutex({ mut hearing => hearing.answer is .Some(_) }) }, { bytes =>
+        let are_events = (stream.header("content-type") ?? "").contains(EVENTS)
+        heard.with_mutex({ mut hearing => hearing.take_bytes(are_events, bytes, mut events) })
+    })
+    heard.with_mutex({ mut hearing => hearing.clone() })
+}
+
+priv fn Hearing.take_bytes(mut hearing: Hearing, are_events: bool, bytes: [u8], mut events: server.https.EventText) {
+    if !are_events { return hearing.whole.append_copy(bytes.to_vec()) }
+    for said in events.take(bytes) { hearing.take(server.values.parse_json_text(said)) }
+}
+
+priv fn Hearing.take(mut hearing: Hearing, message: Option<server.values.Value>) {
+    let .Some(heard) = message else { return }
+    if heard.is_text("id", hearing.id) && !heard.has("method") { hearing.answer = .Some(heard.clone()) }
+}
+
+priv fn result_in(answer: server.values.Value) -> server.values.Value fails { Trouble } {
+    if answer.part("error") is .Some(error) { fail Trouble { message: error.owned("message") ?? "Codevisor's tools refused the request" } }
+    answer.record("result")
+}
+
+priv fn unreachable(message: str) -> Trouble { Trouble { message: "Codevisor isn't reachable: $message", is_gone: true } }

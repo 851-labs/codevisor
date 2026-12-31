@@ -1,0 +1,34 @@
+namespace server.managed
+
+priv const RECONNECT: str = "Reconnect this harness account to check usage limits."
+priv const NEEDS_SUBSCRIPTION: str = "Claude subscription usage requires an OAuth account."
+priv const UNREADABLE: str = "Couldn't read account usage limits."
+
+priv enum Reading { With { account: server.link.Account }, Without { limits: server.values.Value } }
+
+pub fn chat_limits(app: server.app.App, chat: str) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    let binding = assigned_chat(app, chat, .None)?
+    let harness = binding.said("harnessId")
+    match try usage_account(app, chat, binding) {
+        .Ok(.Without { limits }) => limits.clone(),
+        .Ok(.With { account }) => {
+            let params = server.values.object().with_copy("harnessId", binding).with_copy("cwd", binding)
+            let read: Option<server.values.Value> = try ask_runner(app, server.link.Request { method: "readHarnessUsageLimits", params, account: .Some(account.clone()) })
+            let limits = if read is .Some(known) { known.clone() } else { server.harness.unavailable_limits(harness, UNREADABLE) }
+            limits.with_text("accountId", account.id)
+        },
+        .Err(problem) => {
+            if problem.status == 403 || problem.status == 404 { fail problem }
+            server.harness.unavailable_limits(harness, RECONNECT)
+        },
+    }
+}
+
+priv fn usage_account(app: server.app.App, chat: str, binding: server.values.Value) -> Reading needs { server.app.AppHost } fails { Trouble } {
+    if !binding.is_text("harnessId", CLAUDE) { return .With { account: account_for(app, chat, binding)? } }
+    let current = chat_access(app, chat, binding, .None)?
+    let account = current.said("accountId")
+    if current.is_text("authMethod", "apiKey") { return .Without { limits: server.harness.unavailable_limits(CLAUDE, NEEDS_SUBSCRIPTION).with_text("accountId", account) } }
+    let env = server.values.object().with_copy_as("CLAUDE_CODE_OAUTH_TOKEN", current, "accessToken")
+    .With { account: server.link.Account { id: account, harness_id: CLAUDE.clone(), is_managed: true, env: .Some(env) } }
+}

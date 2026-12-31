@@ -1,0 +1,78 @@
+namespace server.command
+
+pub struct Desk { pub env: server.environment.Environment, pub home: str, pub data: str, pub logs: str, pub version: Option<str>, pub program: str }
+
+pub struct Answer { pub status: u64, pub body: server.values.Value }
+
+pub struct Question { pub path: str, pub method: str = "GET", pub body: Option<server.values.Value> = .None, pub patience_ms: u64 = QUICK_MS }
+
+const OK: u8 = 0
+const FAILED: u8 = 1
+const QUICK_MS: u64 = 5000
+const SLOW_MS: u64 = 30000
+const HALF_SECOND_NS: u64 = 500000000
+priv const MS_IN_SECOND: u64 = 1000
+priv const ANSWER_BYTES: u64 = 67108864
+priv const TIMED_OUT: u64 = 408
+
+pub fn open_desk() -> Desk needs { server.app.AppHost, std.sys.Env } {
+    let env = server.environment.Environment.inherited()
+    let runtime = server.boot.find_runtime(server.boot.flags_in([]), env)
+    let home = env.filled("HOME") ?? server.environment.account_home() ?? "/"
+    let root = server.files.join(home, ".codevisor")
+    Desk {
+        data: env.get("CODEVISOR_DATA_DIR") ?? server.files.join(root, "data"),
+        logs: env.get("CODEVISOR_LOGS_DIR") ?? server.files.join(root, "logs"),
+        version: runtime.version.clone(),
+        program: runtime.program.clone(),
+        home,
+        env,
+    }
+}
+
+pub fn say(line: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out("$line\n") }
+
+pub fn complain(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
+
+fn refuse(line: str) -> u8 needs { std.sys.Stdio } {
+    complain(line)
+    FAILED
+}
+
+pub fn ask(port: u64, question: Question) -> Option<Answer> needs { server.https.Https } {
+    let request = server.https.Request { url: "http://127.0.0.1:$port${question.path}", method: question.method.clone(), headers: [], timeout_ms: question.patience_ms, most_bytes: ANSWER_BYTES, is_local: true }
+    if question.body is .Some(body) {
+        request.headers.push(server.https.Header { name: "content-type", value: "application/json" })
+        request.body = body.to_json()
+    }
+    match try request.send() {
+        .Ok(answer) => .Some(Answer { status: answer.status, body: server.values.parse_json(answer.body) ?? server.values.missing() }),
+        .Err(thrown) => if thrown.is_code(server.https.TIMED_OUT) { .Some(unanswered(port, question.patience_ms)) } else { .None },
+    }
+}
+
+pub fn Answer.trouble(answer: Answer) -> str { answer.body.owned("error") ?? "the server answered HTTP ${answer.status}" }
+
+fn trouble_with(answer: Option<Answer>, port: u64) -> str {
+    if answer is .Some(heard) { return heard.trouble() }
+    "Codevisor server is not running on port $port; start it with: codevisor start"
+}
+
+fn heard_as(answer: Option<Answer>, status: u64) -> Option<server.values.Value> {
+    if answer is .Some(heard) && heard.status == status { Option<server.values.Value>.Some(heard.body.clone()) } else { .None }
+}
+
+fn pause(ns: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(ns)) }
+
+fn waited_for(attempts: u64, is_done: () -> bool) -> bool needs { std.sys.Clock } {
+    for _ in 0..attempts {
+        if is_done() { return true }
+        pause(HALF_SECOND_NS)
+    }
+    false
+}
+
+priv fn unanswered(port: u64, patience_ms: u64) -> Answer {
+    let seconds = (patience_ms + MS_IN_SECOND / 2) / MS_IN_SECOND
+    Answer { status: TIMED_OUT, body: server.values.object().with_text("error", "The Codevisor server on port $port is running but didn't answer within $seconds s") }
+}

@@ -1,0 +1,91 @@
+namespace server.iphone
+
+priv const BUILD_S: u64 = 1200
+priv const OWNER_ONLY: i32 = 384
+priv const LONGEST_REASON: u64 = 500
+priv const MOST_BYTES: i64 = 536870912
+priv const STOPPED: str = "This operation was aborted"
+priv const REFUSED: str = "Xcode couldn't archive or export this scheme. Check the shared scheme and automatic signing in Xcode."
+
+fn archived_app(target: server.values.Value, keep_at: str, is_stopped: () -> bool) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let folder = server.http.allowed(try server.files.make_temporary_folder("codevisor-ios-"))?
+    let app = try archived_in(folder, target, keep_at, is_stopped)
+    server.files.remove_tree_quietly(folder)
+    match app {
+        .Ok(known) => known.clone(),
+        .Err(refused) => fail refused.clone(),
+    }
+}
+
+priv fn archived_in(folder: str, target: server.values.Value, keep_at: str, is_stopped: () -> bool) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let archive = server.files.join(folder, "Build.xcarchive")
+    let output = server.files.join(folder, "Export")
+    archive_project(target, archive, is_stopped)?
+    export_app(target, archive, output, is_stopped)?
+    let names = [entry.name.clone() for entry in server.http.allowed(try server.files.entries_of(output))? if entry.name.ends_with(".ipa")]
+    if names.len() != 1 { fail trouble("The scheme must export one iPhone application.") }
+    let path = server.files.join(output, names[0])
+    let size = server.http.allowed(try server.files.target_info(path))?.len.to_i64()
+    if size <= 0 || size > MOST_BYTES { fail trouble("The iOS download must be at most 512 MiB.") }
+    let about = verified_package(folder, path, target)?
+    server.http.allowed(try server.files.copy_file(path, keep_at))?
+    server.files.set_mode(keep_at, OWNER_ONLY)
+    about.with_number("size", size.to_u64()).with_text("file", keep_at).with_text("digest", server.http.allowed(try server.attachments.digest_of_file(keep_at))?)
+}
+
+priv fn archive_project(target: server.values.Value, archive: str, is_stopped: () -> bool) needs { server.app.AppHost } fails { server.http.Refused } {
+    let project = target.said("project")
+    let place = checked_project(target.said("root"), project, target.said("scheme"))?
+    if place.project != project || place.root != target.said("root") { fail trouble("Project changed. Run setup again.") }
+    let phone = target.record("phone")
+    let is_here = phone.is_on("available")
+    let words: Vec<str> = [
+        if project.ends_with(".xcworkspace") { "-workspace" } else { "-project" },
+        server.files.join(place.root, project),
+        "-scheme",
+        target.said("scheme"),
+        "-destination",
+        if is_here { "platform=iOS,id=${phone.said("udid")}" } else { "generic/platform=iOS" },
+        "-archivePath",
+        archive.clone(),
+    ]
+    if is_here { words.push("-allowProvisioningDeviceRegistration".clone()) }
+    words.append_cloned(["DEVELOPMENT_TEAM=${target.said("teamId")}", "CODE_SIGN_STYLE=Automatic", "archive"])
+    run_xcode(target, words, is_stopped)?
+}
+
+priv fn export_app(target: server.values.Value, archive: str, output: str, is_stopped: () -> bool) needs { server.app.AppHost } fails { server.http.Refused } {
+    let options = "$archive.plist"
+    server.http.allowed(try server.files.write_text(options, export_options(target.said("teamId"))))?
+    run_xcode(target, ["-exportArchive", "-archivePath", archive.clone(), "-exportOptionsPlist", options, "-exportPath", output.clone()], is_stopped)?
+}
+
+fn export_options(team: str) -> str {
+    let lines = [
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<plist version=\"1.0\"><dict>",
+        "<key>method</key><string>release-testing</string>",
+        "<key>teamID</key><string>$team</string>",
+        "<key>signingStyle</key><string>automatic</string>",
+        "<key>thinning</key><string>&lt;none&gt;</string>",
+        "</dict></plist>",
+    ]
+    std.text.join(lines.to_vec(), "\n")
+}
+
+priv fn run_xcode(target: server.values.Value, words: Vec<str>, is_stopped: () -> bool) needs { server.app.AppHost } fails { server.http.Refused } {
+    let all: Vec<str> = ["xcodebuild", "-quiet", "-allowProvisioningUpdates"]
+    all.append_cloned(words)
+    let launch = server.processes.Launch { program: "xcrun", args: all, folder: target.said("root"), timeout_ns: BUILD_S * NS_PER_S }
+    let output = launch.output_unless(is_stopped) catch { thrown => fail trouble(thrown.message) }
+    let known = output ?? fail trouble(STOPPED)
+    if known.status != .Code(0) { fail trouble(xcode_complaint("${known.stderr}\n${known.stdout}", target.record("phone").said("udid"))) }
+}
+
+fn xcode_complaint(log: str, udid: str) -> str {
+    for line in std.text.split(log, "\n") {
+        if !std.text.lower(line).contains("error:") { continue }
+        return server.text.first_units(std.text.replace(line, udid, "iPhone"), LONGEST_REASON).to_owned()
+    }
+    REFUSED.clone()
+}

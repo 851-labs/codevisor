@@ -1,0 +1,32 @@
+namespace server.harness
+
+priv const UNAUTHORIZED: f64 = 401.0
+priv const FORBIDDEN: f64 = 403.0
+priv const SIGN_IN_CODES: [str; 3] = ["authentication_failed", "authentication_error", "unauthorized"]
+priv const ACCESS_CODES: [str; 6] = ["oauth_org_not_allowed", "oauth_not_allowed_for_organization", "permission_error", "permission_denied", "forbidden", "unsupported_country_region_territory"]
+priv const ACCESS_TEXT: str = "(?i)\\b403\\b|\\bforbidden\\b|\\bpermission[_ ]error\\b|\\brequest not allowed\\b|\\bnot allowed to (?:use|access)\\b|\\bhas disabled\\b.*\\baccess\\b|\\bnot (?:available|supported) in your (?:country|region)\\b|\\bunsupported[_ ](?:country|region)\\b|\\baccess denied\\b"
+
+pub struct HarnessFailure { pub message: str, pub status: Option<f64> = .None, pub code: str = "" }
+
+pub fn HarnessFailure.stop(failure: HarnessFailure) -> server.values.Value {
+    server.values.object().with_text("stopKind", failure.kind()).with_text("stopDetail", failure.message)
+}
+
+pub fn HarnessFailure.kind(failure: HarnessFailure) -> str {
+    if failure.is_sign_in() { return "authRequired" }
+    if failure.is_access() { return "forbidden" }
+    "harnessFailed"
+}
+
+priv fn HarnessFailure.is_sign_in(failure: HarnessFailure) -> bool {
+    failure.status == .Some(UNAUTHORIZED) || is_one_of(failure.code, SIGN_IN_CODES)
+}
+
+priv fn HarnessFailure.is_access(failure: HarnessFailure) -> bool {
+    failure.status == .Some(FORBIDDEN) || is_one_of(failure.code, ACCESS_CODES) || server.text.matches(failure.message, ACCESS_TEXT)
+}
+
+pub fn is_one_of(text: str, known: [str]) -> bool {
+    for candidate in known { if candidate == text { return true } }
+    false
+}

@@ -1,0 +1,43 @@
+namespace server.tabs
+
+priv const SETTLE_MS: u64 = 100
+priv const CONFIRMED_SETTLE_MS: u64 = 50
+priv const CONFIRM_FIRST: str = "Call snapshot to confirm the effect and obtain fresh refs."
+
+pub fn json_result(value: server.values.Value) -> server.values.Value { text_result(value.to_pretty_json()) }
+
+pub fn text_result(text: str) -> server.values.Value { server.values.object().with("content", server.values.list([server.values.object().with_text("type", "text").with_text("text", text)])) }
+
+pub fn error_result(text: str) -> server.values.Value { text_result(text).with_flag("isError", true) }
+
+pub fn Browser.page_result(browser: Browser, page: Page, value: server.values.Value) -> server.values.Value needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let has_dialog = browser.open_dialog(page) is .Some(_)
+    let info = browser.information_or_known(page)?
+    let told = value.clone().with("page", info.shown())
+    if has_dialog { told = move told.with_flag("dialogOpened", true) }
+    text_result("Page URL: ${info.address}\n${told.to_pretty_json()}")
+}
+
+pub fn Browser.action_result(browser: Browser, page: Page, action: str, extra: server.values.Value) -> server.values.Value needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    std.sys.Clock.sleep(std.time.millis(SETTLE_MS.to_i64()))
+    let value = delivered(action).with_flag("verified", false).with_text("effect", "unverifiable").with_text("next", CONFIRM_FIRST).with_all(extra.clone())
+    browser.page_result(page, value)?
+}
+
+pub fn Browser.confirmed_result(browser: Browser, page: Page, action: str, extra: server.values.Value) -> server.values.Value needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    std.sys.Clock.sleep(std.time.millis(CONFIRMED_SETTLE_MS.to_i64()))
+    let value = delivered(action).with_flag("verified", true).with_text("effect", "confirmed").with_all(extra.clone())
+    browser.page_result(page, value)?
+}
+
+pub fn delivered(action: str) -> server.values.Value { server.values.object().with_text("action", action).with_text("path", "cdp").with_flag("delivered", true) }
+
+pub fn text_argument(args: server.values.Value, name: str) -> str fails { server.thrown.Thrown } { args.owned(name) ?? fail server.thrown.Thrown.plain("$name must be a string") }
+
+pub fn number_argument(args: server.values.Value, name: str) -> f64 fails { server.thrown.Thrown } {
+    let number = args.number_of(name) ?? fail server.thrown.Thrown.plain("$name must be a number")
+    if !std.f64.is_finite(number) { fail server.thrown.Thrown.plain("$name must be a number") }
+    number
+}
+
+pub fn flag_argument(args: server.values.Value, name: str) -> bool fails { server.thrown.Thrown } { args.flag_of(name) ?? fail server.thrown.Thrown.plain("$name must be a boolean") }

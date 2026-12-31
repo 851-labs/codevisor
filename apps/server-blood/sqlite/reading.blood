@@ -1,0 +1,25 @@
+namespace server.sqlite
+
+pub fn rows_in(path: str, query: str) -> Vec<server.values.Value> needs { Engine } {
+    let .Ok(connection) = try open_connection(path, OpenOptions { read_only: true }) else { return [] }
+    let read = try run_statement(mut connection, .Auto, .Query, query, [])
+    close_connection(move connection)
+    let .Ok(.Rows { rows }) = read else { return [] }
+    [row_value(rows.columns, record) for record in rows.items]
+}
+
+pub fn row_value(columns: Vec<str>, record: sql.Record) -> server.values.Value {
+    let row = server.values.object()
+    for at in 0..columns.len() { row.put(columns[at], known_value(record.vals[at])) }
+    row
+}
+
+priv fn known_value(value: sql.Val) -> server.values.Value {
+    match value {
+        .Int(number) => server.values.real(number.to_f64()),
+        .Real(number) => server.values.real(number),
+        .Text(text) => server.values.text(text),
+        .Bool(on) => server.values.flag(on),
+        _ => server.values.null(),
+    }
+}

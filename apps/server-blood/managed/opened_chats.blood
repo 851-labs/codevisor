@@ -1,0 +1,40 @@
+namespace server.managed
+
+priv const WRONG_PLACE: str = "Choose the project and an available chat on this sandbox"
+
+fn open_chat(app: server.app.App, chat: str, body: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    check_place(app, body)?
+    let opened = allowed(try change_session(app, chat, "open", body, "?supportsSteering=1"))?
+    app.managed.navigation.mark_changed()
+    if opened.object_of("runtime") is .None { return opened }
+    let state: Option<server.values.Value> = try control_state(app, chat)
+    if state is .Some(known) { with_state(opened, known) } else { opened }
+}
+
+priv fn check_place(app: server.app.App, body: server.values.Value) fails { server.http.Refused } {
+    let project = assignment_of(app).project
+    let session = body.record("session")
+    let is_elsewhere = body.object_of("project") is .Some(_) && !body.record("project").is_text("folderPath", project.folder)
+    if !is_managed_harness(session.said("harnessId")) || !is_same(session.said("projectId"), project.id) || is_elsewhere { fail server.http.bad_request(WRONG_PLACE) }
+}
+
+priv fn with_state(opened: server.values.Value, state: server.values.Value) -> server.values.Value {
+    let transcript = opened.record("transcript")
+    if state.has("goal") {
+        transcript.remove("goal")
+        if state.object_of("goal") is .Some(goal) { transcript.put("goal", goal.to_owned()) }
+    }
+    let shown = opened.clone().with("transcript", transcript)
+    let metadata = state.object_of("metadata") ?? return shown
+    shown.with("runtime", with_metadata(opened.record("runtime"), metadata.to_owned(), state.filled("modeId")))
+}
+
+priv fn with_metadata(runtime: server.values.Value, metadata: server.values.Value, mode: Option<str>) -> server.values.Value {
+    let shown = runtime.clone()
+    for name in ["configOptions", "supportsGoals", "skills", "modes"] {
+        shown.remove(name)
+        if metadata.part(name) is .Some(value) { shown.put(name, value) }
+    }
+    if mode is .Some(id) && shown.object_of("modes") is .Some(_) { shown.put("modes", shown.record("modes").with_text("currentModeId", id)) }
+    shown
+}

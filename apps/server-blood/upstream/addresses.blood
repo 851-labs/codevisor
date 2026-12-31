@@ -1,0 +1,41 @@
+namespace server.upstream
+
+priv const NOT_NAMES: [str; 3] = ["www", "mcp", "api"]
+
+pub fn server_url(value: Option<str>) -> str fails { Problem } {
+    let .Some(given) = value else { fail problem("An HTTP MCP server requires a URL") }
+    let parsed: Option<std.url.Url> = try std.url.parse(given)
+    let .Some(url) = parsed else { fail problem("Invalid URL") }
+    if url.scheme != "https" && url.scheme != "http" { fail problem("MCP server URLs must use HTTP or HTTPS") }
+    server.text.web_url(given) ?? fail problem("Invalid URL")
+}
+
+pub fn suggested_name(url: str) -> str {
+    let parsed: Option<std.url.Url> = try std.url.parse(url)
+    let .Some(known) = parsed else { return "MCP Server" }
+    let labels = [label.clone() for label in std.text.split(known.host, ".") if label != ""]
+    if labels.len() == 0 { return "MCP Server" }
+    let ignored = NOT_NAMES.to_vec()
+    let at = labels.find_index({ label => !ignored.contains(label) }) ?? 0
+    let words = [server.text.capitalized(word) for word in std.text.split(std.text.replace(labels[at], "_", "-"), "-") if word != ""]
+    std.text.join(words, " ")
+}
+
+pub fn host_of(url: str) -> str {
+    let parsed: Option<std.url.Url> = try std.url.parse(url)
+    let .Some(known) = parsed else { return url.clone() }
+    if known.port is .Some(port) { "${known.host}:$port" } else { known.host.clone() }
+}
+
+pub fn check_request(request: server.values.Value) fails { Problem } {
+    let is_command = request.is_text("transport", "stdio")
+    if !is_command {
+        let _ = server_url(request.owned("url"))?
+        if request.has("env") { fail problem("Environment variables are only supported for stdio MCP servers") }
+        return
+    }
+    if request.has("headers") { fail problem("HTTP headers are only supported for HTTP MCP servers") }
+    if request.has("authType") && !request.is_text("authType", "none") { fail problem("Authorization is only supported for HTTP MCP servers") }
+    for name in ["bearerToken", "oauthScope", "oauthClientId", "oauthClientSecret"] { if request.has(name) { fail problem("Authorization credentials are only supported for HTTP MCP servers") } }
+    if std.text.trim(request.said("command")) == "" { fail problem("A stdio MCP server requires a command") }
+}

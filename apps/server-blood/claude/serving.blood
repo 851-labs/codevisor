@@ -1,0 +1,65 @@
+namespace server.claude
+
+priv const HOOK_EVENTS: [str; 5] = ["PreToolUse", "PostToolUse", "Stop", "TaskCreated", "TaskCompleted"]
+priv const HOOK_PREFIX: str = "hook_"
+
+pub fn introduction() -> server.values.Value {
+    let hooks = server.values.object()
+    for at in 0..HOOK_EVENTS.len {
+        hooks.put(HOOK_EVENTS[at], server.values.list([server.values.object().with("hookCallbackIds", server.values.texts(["$HOOK_PREFIX$at"]))]))
+    }
+    server.values.object().with("hooks", hooks)
+}
+
+pub fn State.serve(mut state: State, request: server.values.Value, method: str, params: server.values.Value) needs { Hearing } {
+    match method {
+        "can_use_tool" => state.ask_permission(request, params),
+        "hook_callback" => {
+            state.run_hook(params.owned("callback_id") ?? "", params.record("input"))
+            state.respond(request, server.values.object())
+        },
+        "elicitation" => state.respond(request, server.values.object().with_text("action", "decline")),
+        "request_user_dialog" => {},
+        _ => state.refuse_request(request, "Unsupported control request subtype: $method"),
+    }
+}
+
+pub fn State.respond(state: State, request: server.values.Value, response: server.values.Value) {
+    state.tell_answer(server.values.object().with("request_id", request.clone()).with("response", response.clone()).with_text("subtype", "success"))
+}
+
+priv fn State.refuse_request(state: State, request: server.values.Value, message: str) {
+    state.tell_answer(server.values.object().with_text("error", message).with("request_id", request.clone()).with_text("subtype", "error"))
+}
+
+priv fn State.tell_answer(state: State, response: server.values.Value) {
+    state.client.tell(server.values.object().with("response", response.clone()).with_text("type", "control_response"))
+}
+
+priv fn State.run_hook(mut state: State, id: str, input: server.values.Value) needs { server.harness.EmitHost } {
+    match hook_event(id) {
+        "PreToolUse" | "Stop" => if !input.has("agent_id") { state.adopt_effort(input.record("effort").owned("level") ?? "") },
+        "PostToolUse" => if input.is_text("hook_event_name", "PostToolUse") && finished_edit(input) is .Some(update) { state.emitter.output(update.clone()) },
+        "TaskCreated" => {
+            let task = server.values.object().with_some_text("description", input.owned("task_description")).with_some_text("subject", input.owned("task_subject"))
+            if state.plan.create(input.owned("task_id"), task) { state.emitter.output(state.plan.shown()) }
+        },
+        "TaskCompleted" => if state.plan.complete(input.owned("task_id") ?? "") { state.emitter.output(state.plan.shown()) },
+        _ => {},
+    }
+}
+
+priv fn hook_event(id: str) -> str {
+    let .Ok(number) = try id.strip_prefix(HOOK_PREFIX) else { return "" }
+    let at = server.text.leading_number(number) ?? HOOK_EVENTS.len
+    if at < HOOK_EVENTS.len { HOOK_EVENTS[at].clone() } else { "" }
+}
+
+priv fn State.adopt_effort(mut state: State, level: str) needs { server.harness.EmitHost } {
+    if state.choices.has_picked_effort || !is_effort(level) { return }
+    learn_effort(state.memory, state.choices.model, level)
+    if state.choices.is_default_model { learn_effort(state.memory, "", level) }
+    if state.choices.effort == level { return }
+    state.choices.effort = level.clone()
+    let _ = state.announce_option("effort", level)
+}

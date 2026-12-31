@@ -1,0 +1,104 @@
+namespace server.desktops
+
+struct Helper { pid: u64, shows: Option<str>, socket: str }
+
+priv const SOCKET_PREFIX: str = "codevisor-screen-"
+priv const OPENS_WITHIN_MS: u64 = 5000
+priv const HELPER_STOP_MS: u64 = 5000
+priv const HELPER_LOOK_MS: u64 = 100
+priv const PORTS_SETTLE_MS: u64 = 1000
+priv const WAYLAND_NAME: str = "WAYLAND_DISPLAY"
+
+fn Machine.screen_helper(machine: Machine) -> Option<Helper> needs { MachineHost } {
+    let pid = number_at(helper_pid_file(machine)) ?? return .None
+    if !machine.is_alive(pid) { return .None }
+    let words = machine.words_of(pid)
+    let socket = word_after(words, "-rfbunixpath") ?? word_after(words, "--unix-socket") ?? return .None
+    if !is_our_socket(socket) { return .None }
+    .Some(Helper { pid, shows: server.text.either(word_after(words, "-display"), value_in(machine.environment_of(pid), WAYLAND_NAME)), socket })
+}
+
+fn Machine.has_started_helper(machine: Machine) -> bool needs { std.sys.Fs } { server.files.exists(helper_pid_file(machine)) }
+
+fn Machine.forget_helper(machine: Machine, socket: str) -> bool needs { std.sys.Fs } {
+    let pid_file = helper_pid_file(machine)
+    let was_there = server.files.exists_itself(socket) || server.files.exists(pid_file)
+    server.files.remove_quietly(pid_file)
+    server.files.remove_quietly(socket)
+    server.files.remove_quietly(control_socket(socket))
+    was_there
+}
+
+fn Machine.stop_helper(machine: Machine, helper: Helper) -> bool needs { MachineHost } {
+    signal(helper.pid, std.os.SIGTERM)
+    if !machine.ends_within(helper.pid, HELPER_STOP_MS) {
+        signal(helper.pid, std.sys.SIGKILL)
+        if !machine.ends_within(helper.pid, HELPER_STOP_MS) { return false }
+    }
+    let _ = machine.forget_helper(helper.socket)
+    true
+}
+
+fn Machine.start_helper(machine: Machine, socket: str, shown: Shown, scraper: Scraper) -> Option<str> needs { MachineHost } {
+    machine.make_private(socket)
+    let _ = machine.forget_helper(socket)
+    let name = scraper.shown_name()
+    let pid = machine.launch_helper(scraper.words(shown, socket)) ?? return .Some("$name couldn't be started")
+    let why = machine.why_not_shareable(pid, socket, name) ?? return .None
+    if machine.stop_helper(Helper { pid, shows: .Some(shown.shows.clone()), socket: socket.clone() }) { return .Some(why) }
+    .Some("$why; ${still_running(pid)}")
+}
+
+fn still_running(pid: u64) -> str { "the screen's VNC server (process $pid) doesn't stop, even when killed" }
+
+fn own_screen_socket(machine: Machine) -> str needs { std.sys.Fs } {
+    server.files.join(machine.runtime_folder(), "$SOCKET_PREFIX${server.shared.digest(machine.data)[..12]}.sock")
+}
+
+priv fn Machine.launch_helper(machine: Machine, words: Vec<str>) -> Option<u64> needs { MachineHost } {
+    let _: Option<()> = try server.files.create_folders(machine.logs)
+    let command = std.sys.command(words[0])
+    command.args = words[1..].to_vec()
+    let pid = server.processes.leave_running(command, .File { path: helper_log(machine), append: true }) ?? return .None
+    let _: Option<()> = try server.files.write_text(helper_pid_file(machine), "$pid\n")
+    .Some(pid)
+}
+
+priv fn Machine.why_not_shareable(machine: Machine, pid: u64, socket: str, name: str) -> Option<str> needs { MachineHost } {
+    if !opens(socket) { return .Some("$name didn't open its socket (see ${helper_log(machine)})") }
+    let ports = machine.ports_beside(pid, socket) ?? return .Some(unchecked_network(name))
+    pause(PORTS_SETTLE_MS)
+    ports.append_cloned(machine.ports_beside(pid, socket) ?? return .Some(unchecked_network(name)))
+    if ports.is_empty() { return .None }
+    .Some("$name listens on TCP port ${ports[0]}, and the screen must only be shared on its socket")
+}
+
+priv fn Machine.ports_beside(machine: Machine, pid: u64, socket: str) -> Option<Vec<u64>> needs { std.sys.Fs } {
+    if !(machine.holds_unix_socket(pid, socket) ?? return .None) { return .None }
+    let ports: Option<Vec<u64>> = try machine.tcp_ports_of(pid)
+    ports
+}
+
+priv fn unchecked_network(name: str) -> str { "couldn't check that $name stays off the network" }
+
+priv fn opens(socket: str) -> bool needs { std.sys.Fs, server.files.Access, server.environment.Account, std.sys.Clock } {
+    let waited: u64 = 0
+    while waited < OPENS_WITHIN_MS {
+        if server.vnc.private_socket(socket) is .Private { .. } { return true }
+        pause(HELPER_LOOK_MS)
+        waited += HELPER_LOOK_MS
+    }
+    false
+}
+
+priv fn word_after(words: Vec<str>, flag: str) -> Option<str> {
+    let at = words.find_index({ word => word == flag }) ?? return .None
+    if at + 1 >= words.len() { return .None }
+    .Some(words[at + 1].clone())
+}
+
+priv fn is_our_socket(word: str) -> bool { server.files.name_of(word).starts_with(SOCKET_PREFIX) && word.ends_with(".sock") }
+
+priv fn helper_pid_file(machine: Machine) -> str { server.files.join(machine.data, "screen.pid") }
+
+priv fn helper_log(machine: Machine) -> str { server.files.join(machine.logs, "screen.log") }

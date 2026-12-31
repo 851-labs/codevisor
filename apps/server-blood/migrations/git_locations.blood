@@ -1,0 +1,13 @@
+namespace server.migrations
+
+@derive(sql.Row) struct UnknownLocation { id: str, folder_path: str }
+
+priv const UNKNOWN_GIT: str = "select id, folder_path from project_locations where is_git_repository is null"
+priv const SET_GIT: str = "update project_locations set is_git_repository = ? where id = ?"
+
+priv fn note_git_locations(mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
+    for location in db.all<UnknownLocation>(UNKNOWN_GIT, [])? {
+        let is_git = db.places.is_git_location(location.folder_path)
+        let _ = db.run(SET_GIT, [server.db.flag(is_git), sql.text(location.id)])?
+    }
+}

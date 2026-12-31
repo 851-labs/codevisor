@@ -1,0 +1,156 @@
+namespace server.runner
+
+pub const FIRST_CALL: u64 = 2147483648
+priv const MOST_EVENTS_AT_ONCE: u64 = 256
+priv const LAST_PATIENCE: server.processes.Patience = server.processes.Patience { grace_ns: 2000000000 }
+
+pub linear struct TerminalDesk { priv events: std.sync.Sink<server.terminals.TerminalEvent>, priv finished: std.sync.Receiver<()> }
+
+pub linear struct TerminalKeeper {
+    priv terminals: server.terminals.Terminals,
+    priv ownership: Ownership,
+    priv events: std.sync.Channel<server.terminals.TerminalEvent>,
+    priv finished: std.sync.Channel<()>,
+    priv to_server: server.wire.Outgoing,
+}
+
+pub fn open_terminals(settings: Settings, ownership: Ownership, to_server: server.wire.Outgoing) -> (TerminalDesk, TerminalKeeper) needs { Machine } {
+    let events = std.sync.Channel.unbounded<server.terminals.TerminalEvent>()
+    let finished = std.sync.Channel.unbounded<()>()
+    let launcher = server.terminals.Launcher.new(server.environment.Environment.inherited(), settings.terminal_resources)
+    let desk = TerminalDesk { events: events.sink(), finished: finished.with_receiver(|receiver| { receiver.share() }) }
+    let keeper = TerminalKeeper {
+        terminals: server.terminals.Terminals.new(settings.data, FIRST_CALL, launcher, ownership.trees.share(), events.sink()),
+        ownership: ownership.share(),
+        events: move events,
+        finished: move finished,
+        to_server: to_server.share(),
+    }
+    (move desk, move keeper)
+}
+
+pub fn TerminalDesk.share(desk: TerminalDesk) -> TerminalDesk { TerminalDesk { events: desk.events.share(), finished: desk.finished.share() } }
+
+pub fn TerminalDesk.release(move desk: TerminalDesk) {
+    let TerminalDesk { events, finished } = move desk
+    std.sync.Sink.release(move events)
+    std.sync.Receiver.release(move finished)
+}
+
+pub fn TerminalDesk.tell(desk: TerminalDesk, move event: server.terminals.TerminalEvent) { let _ = desk.events.send(move event) }
+
+pub fn TerminalDesk.finish(desk: TerminalDesk) {
+    desk.tell(.Finish)
+    let _: Option<()> = try desk.finished.recv()
+}
+
+pub fn read_reply(frame: server.wire.Frame) -> server.terminals.Reply fails { cbor.Error } {
+    let message = frame.message()
+    let doc = cbor.Doc.parse_with(message, server.wire.READING)?
+    if text_field_of(doc, doc.root(), message, "error") is .Some(error) { return .Failed { message: error } }
+    let .Some(result) = doc.get_text(doc.root(), message, "result") else { return .Done }
+    if doc.is_undefined(result) || doc.is_null(result) { return .Done }
+    .Environment { env: environment_in(doc, result, message) }
+}
+
+pub fn TerminalKeeper.run(mut keeper: TerminalKeeper) needs { Machine } {
+    if keeper.restore_when_ready() {
+        while keeper.work() {}
+        keeper.wind_down()
+    }
+    keeper.finished.close()
+}
+
+pub fn TerminalKeeper.release(move keeper: TerminalKeeper) needs { Machine } {
+    let TerminalKeeper { terminals, ownership, events, finished, to_server } = move keeper
+    server.terminals.Terminals.release(move terminals)
+    Ownership.release(move ownership)
+    std.sync.Channel.release(move events)
+    std.sync.Channel.release(move finished)
+    server.wire.Outgoing.close(move to_server)
+}
+
+priv fn TerminalKeeper.restore_when_ready(mut keeper: TerminalKeeper) -> bool needs { Machine } {
+    let early: Vec<server.terminals.TerminalEvent> = []
+    loop {
+        match try keeper.events.recv() {
+            .Ok(.Ready) => { break },
+            .Ok(.Finish) | .Err(_) => { return false },
+            .Ok(event) => early.push(event),
+        }
+    }
+    keeper.restore()
+    for event in move early { keeper.terminals.handle(event) }
+    keeper.send_results()
+    true
+}
+
+priv fn TerminalKeeper.restore(mut keeper: TerminalKeeper) needs { Machine } {
+    keeper.terminals.wait_for_desktop()
+    let .Some(saved) = server.terminals.take_saved_terminals(keeper.terminals.data) else { return keeper.send_results() }
+    let shown: Vec<server.terminals.SavedTerminal> = [entry.clone() for entry in saved.terminals if saved.can_show(entry)]
+    let total = shown.len()
+    let completed: u64 = 0
+    keeper.report_restoring(0, total)
+    while completed < total {
+        let end = std.num.min(completed + server.terminals.RESTORED_AT_ONCE, total)
+        keeper.terminals.restore(shown[completed..end])
+        completed = end
+        keeper.report_restoring(completed, total)
+    }
+    if total > 0 { std.sys.Stdio.eprintln("[runner] Restored $total terminal buffer(s) from previous run") }
+}
+
+priv fn TerminalKeeper.report_restoring(mut keeper: TerminalKeeper, completed: u64, total: u64) needs { std.sys.Fs } {
+    keeper.terminals.effects.push(.Restoring { completed, total })
+    keeper.send_results()
+}
+
+priv fn TerminalKeeper.work(mut keeper: TerminalKeeper) -> bool needs { Machine } {
+    let wait = keeper.terminals.next_due().saturating_sub(std.sys.Clock.now())
+    match keeper.events.recv_timeout(wait) {
+        .Ok(.Finish) | .Err(.Closed) => { return false },
+        .Ok(event) => keeper.terminals.handle(event),
+        .Err(.Timeout) => {},
+    }
+    let goes_on = keeper.take_waiting_events()
+    keeper.terminals.run_due()
+    keeper.send_results()
+    goes_on
+}
+
+priv fn TerminalKeeper.take_waiting_events(mut keeper: TerminalKeeper) -> bool needs { Machine } {
+    for _ in 0..MOST_EVENTS_AT_ONCE {
+        match keeper.events.try_recv() {
+            .Ok(.Finish) | .Err(.Closed) => { return false },
+            .Ok(event) => keeper.terminals.handle(event),
+            .Err(.Empty) => { return true },
+        }
+    }
+    true
+}
+
+priv fn TerminalKeeper.send_results(mut keeper: TerminalKeeper) needs { std.sys.Fs } {
+    for effect in keeper.terminals.effects { keeper.to_server.send(effect_message(effect)) }
+    keeper.terminals.effects.clear()
+    if keeper.terminals.frames.len() == 0 { return }
+    for connection in keeper.terminals.frames.keys() {
+        if keeper.terminals.frames.remove(connection) is .Some(frames) { keeper.to_server.send(frames_message(connection, frames)) }
+    }
+}
+
+priv fn TerminalKeeper.wind_down(mut keeper: TerminalKeeper) needs { Machine } {
+    keeper.terminals.finish_saving()
+    keeper.terminals.hang_up()
+    let _: Option<()> = try server.processes.stop_processes(keeper.ownership.trees.all(), LAST_PATIENCE)
+}
+
+priv fn environment_in(doc: cbor.Doc, node: cbor.NodeId, message: [u8]) -> server.environment.Environment {
+    let entries: Vec<str> = []
+    let fields = doc.map_iter(node)
+    while fields.next(doc) is .Some((key, value)) {
+        let .Some(name) = doc.as_str(key, message) else { continue }
+        if doc.as_str(value, message) is .Some(text) { entries.push("$name=$text") }
+    }
+    server.environment.Environment.of(entries)
+}

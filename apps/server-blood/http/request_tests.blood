@@ -1,0 +1,28 @@
+namespace server.http
+
+priv fn asked(method: str, path: str, headers: Vec<Header>) -> Request {
+    Request { method: method.clone(), target: path.clone(), path: path.clone(), query: "", headers: headers.clone(), peer: "127.0.0.1", keeps_open: true, length: .Known { bytes: 0 } }
+}
+
+test "a request that came through a proxy isn't treated as local" {
+    assert asked("GET", "/", []).is_direct_local()
+    for name in ["forwarded", "via", "x-real-ip", "x-forwarded-for", "x-forwarded-host"] {
+        assert !asked("GET", "/", [Header { name: name.clone(), value: "203.0.113.9" }]).is_direct_local()
+    }
+    let remote = asked("GET", "/", [])
+    remote.peer = "192.168.1.20"
+    assert !remote.is_direct_local()
+}
+
+test "ids of our own records are lowercased and other names aren't" {
+    let chat = asked("GET", "/v1/sessions/0F5E8B1C-AAAA-4BBB-8CCC-0123456789AB", []).id_at("GET", "/v1/sessions/:id")?
+    assert chat is .Some(id) && id == "0f5e8b1c-aaaa-4bbb-8ccc-0123456789ab"
+    let branch = asked("GET", "/v1/branches/Fix%2FHTTP", []).id_at("GET", "/v1/branches/:name")?
+    assert branch is .Some(name) && name == "Fix/HTTP"
+    assert asked("GET", "/v1/sessions", []).id_at("GET", "/v1/sessions/:id")? is .None
+}
+
+test "a record's ids are lowercased wherever they are, and its text isn't" {
+    let given = server.values.parse_json("{\"sessionId\":\"0F5E8B1C-AAAA-4BBB-8CCC-0123456789AB\",\"panes\":[{\"paneIds\":[\"0F5E8B1C-AAAA-4BBB-8CCC-0123456789AB\"],\"title\":\"ABC\"}]}") ?? server.values.null()
+    assert with_stored_ids(given).to_json() == "{\"sessionId\":\"0f5e8b1c-aaaa-4bbb-8ccc-0123456789ab\",\"panes\":[{\"paneIds\":[\"0f5e8b1c-aaaa-4bbb-8ccc-0123456789ab\"],\"title\":\"ABC\"}]}"
+}

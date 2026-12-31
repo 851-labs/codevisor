@@ -1,0 +1,47 @@
+namespace server.sandboxes
+
+pub const ENVIRONMENT_GROUPS: [str; 16] = ["settings", "codevisor-skills", "mcps", "harness-accounts", "harnesses", "mcp-readiness", "mcp-overlays", "harness-credentials", "harness-shared-accounts", "harness-readiness", "client-preferences", "feature-flags", "plugin-accounts", "bot-sections", "workspace-sections", "voice"]
+
+const HARNESSES: str = "harnesses"
+priv const APPLY_PATHS: [str; 4] = ["/v1/sync/mcps/reconcile", "/v1/sync/harnesses/reconcile", "/v1/sync/credentials/reconcile", "/v1/sync/accounts/publish"]
+priv const SKILLS_PATH: str = "/v1/sync/skills/reconcile"
+
+fn push_environment(app: server.app.App, remote: server.vms.Remote, first_harness: Option<str>) -> u64 needs { server.app.AppHost } fails { server.http.Refused } {
+    let pushed: u64 = 0
+    for group in ENVIRONMENT_GROUPS {
+        let entries = stored(try server.syncing.entries_in(app, group))?
+        if group == HARNESSES { entries = first_only(entries, first_harness ?? "") }
+        pushed += entries.len()
+        push_entries(app, remote, group, entries)?
+    }
+    let _ = apply_on(app, remote, APPLY_PATHS.to_vec())
+    push_skills(app, remote)?
+    pushed
+}
+
+fn push_entries(app: server.app.App, remote: server.vms.Remote, group: str, entries: Vec<server.values.Value>) needs { server.app.AppHost } fails { server.http.Refused } {
+    let _ = server.http.allowed(try remote.request(app, "PUT", "/v1/sync/$group", server.values.object().with("entries", server.values.list(entries.clone()))))?
+}
+
+fn apply_on(app: server.app.App, remote: server.vms.Remote, paths: Vec<str>) -> Vec<str> needs { server.app.AppHost } {
+    let failed: Vec<str> = []
+    for path in paths { if (try remote.ask(app, "POST", path)) is .Err(_) { failed.push(path.clone()) } }
+    failed
+}
+
+priv fn first_only(entries: Vec<server.values.Value>, harness: str) -> Vec<server.values.Value> {
+    let first = [entry.clone() for entry in entries if entry.is_text("key", harness)]
+    if first.is_empty() { entries.clone() } else { first }
+}
+
+priv fn push_skills(app: server.app.App, remote: server.vms.Remote) needs { server.app.AppHost } fails { server.http.Refused } {
+    let status = server.http.allowed(try remote.ask(app, "POST", SKILLS_PATH))?
+    let is_changed = false
+    for blob in status.items_of("missingBlobs") {
+        let hash = blob.said("hash")
+        let bytes = server.http.allowed(try server.syncing.kept_bundle(app, hash))? ?? continue
+        server.http.allowed(try remote.put_bytes(app, "/v1/sync/blobs/$hash", bytes))?
+        is_changed = true
+    }
+    if is_changed { let _ = server.http.allowed(try remote.ask(app, "POST", SKILLS_PATH))? }
+}

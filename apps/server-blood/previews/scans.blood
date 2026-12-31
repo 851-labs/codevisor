@@ -1,0 +1,102 @@
+namespace server.previews
+
+priv const WIDTH_TAG: u64 = 256
+priv const HEIGHT_TAG: u64 = 257
+priv const COMPRESSION_TAG: u64 = 259
+priv const COLORS_TAG: u64 = 262
+priv const STRIP_STARTS_TAG: u64 = 273
+priv const STRIP_ROWS_TAG: u64 = 278
+priv const STRIP_LENGTHS_TAG: u64 = 279
+priv const PLANES_TAG: u64 = 284
+priv const TILE_WIDTH_TAG: u64 = 322
+priv const TILE_HEIGHT_TAG: u64 = 323
+priv const TILE_STARTS_TAG: u64 = 324
+priv const TILE_LENGTHS_TAG: u64 = 325
+priv const JPEG_TABLES_TAG: u64 = 347
+
+priv const JPEG_COMPRESSION: u64 = 7
+priv const RGB_COLORS: u64 = 2
+priv const SEPARATE_PLANES: u64 = 2
+priv const MARK_BYTES: u64 = 2
+priv const FULL_CHANNEL: u8 = 255
+priv const JPEG_START: [u8; 2] = [255, 216]
+priv const COLORS_ARE_RGB: [u8; 16] = [255, 238, 0, 14, 65, 100, 111, 98, 101, 0, 100, 0, 0, 0, 0, 0]
+
+pub struct Scan {
+    pub w: u32,
+    pub h: u32,
+    pub orientation: Orientation,
+    priv is_rgb: bool,
+    priv tables: Span,
+    priv pieces: Vec<Span>,
+    priv piece_w: u64,
+    priv piece_h: u64,
+}
+
+@derive(Copy, Eq, Show) priv struct Span { start: u64, len: u64 }
+
+pub fn scan_in(tiff: [u8]) -> Option<Scan> {
+    let directory = directory_of(tiff)?
+    if directory.number(tiff, COMPRESSION_TAG)? != JPEG_COMPRESSION { return .None }
+    if directory.number(tiff, PLANES_TAG) == .Some(SEPARATE_PLANES) { return .None }
+
+    let w = directory.number(tiff, WIDTH_TAG)?
+    let h = directory.number(tiff, HEIGHT_TAG)?
+    if w == 0 || h == 0 || w * h > MOST_PIXELS { return .None }
+
+    let is_tiled = directory.field(tiff, TILE_STARTS_TAG) is .Some(_)
+    let (starts, lengths) = if is_tiled { (TILE_STARTS_TAG, TILE_LENGTHS_TAG) } else { (STRIP_STARTS_TAG, STRIP_LENGTHS_TAG) }
+    let piece_w = if is_tiled { directory.number(tiff, TILE_WIDTH_TAG)? } else { w }
+    let piece_h = if is_tiled { directory.number(tiff, TILE_HEIGHT_TAG)? } else { std.num.min(directory.number(tiff, STRIP_ROWS_TAG) ?? h, h) }
+    if piece_w == 0 || piece_h == 0 { return .None }
+    .Some(Scan {
+        w: w.to_u32(),
+        h: h.to_u32(),
+        orientation: turned(directory.number(tiff, ORIENTATION_TAG) ?? 1),
+        is_rgb: directory.number(tiff, COLORS_TAG) == .Some(RGB_COLORS),
+        tables: directory.bytes(tiff, JPEG_TABLES_TAG) ?? Span { start: 0, len: 0 },
+        pieces: spans(directory.numbers(tiff, starts), directory.numbers(tiff, lengths)),
+        piece_w,
+        piece_h,
+    })
+}
+
+pub fn Scan.picture(scan: Scan, tiff: [u8]) -> Option<image.Image> {
+    let w = scan.w.to_u64()
+    let pixels: Vec<u8> = Vec.filled(w * scan.h.to_u64() * CHANNELS, FULL_CHANNEL)
+    let across = (w + scan.piece_w - 1) / scan.piece_w
+    for at in 0..scan.pieces.len() {
+        let jpeg = scan.jpeg_of(tiff, scan.pieces[at])?
+        let piece = image.jpeg_decode(jpeg.view_of(), image.Caps { max_pixels: MOST_PIXELS }, WHOLE_JPEG) ?? return .None
+        scan.place(piece, at % across * scan.piece_w, at / across * scan.piece_h, mut pixels)
+    }
+    .Some(image.Image { w: scan.w, h: scan.h, pixels })
+}
+
+priv fn Scan.place(scan: Scan, piece: image.Image, x: u64, y: u64, mut pixels: Vec<u8>) {
+    let w = scan.w.to_u64()
+    let h = scan.h.to_u64()
+    if x >= w || y >= h { return }
+    let row = std.num.min(piece.w.to_u64(), w - x) * CHANNELS
+    for line in 0..std.num.min(piece.h.to_u64(), h - y) {
+        pixels.copy_from_slice(((y + line) * w + x) * CHANNELS, piece.pixels[..], line * piece.w.to_u64() * CHANNELS, row)
+    }
+}
+
+priv fn Scan.jpeg_of(scan: Scan, tiff: [u8], piece: Span) -> Option<std.bytes.Bytes> {
+    let jpeg = std.bytes.Bytes.new()
+    jpeg.push_bytes(JPEG_START[..])
+    if scan.is_rgb { jpeg.push_bytes(COLORS_ARE_RGB[..]) }
+    if scan.tables.len > MARK_BYTES * 2 { jpeg.push_bytes(scan.tables.shortened(MARK_BYTES).within(tiff)?) }
+    jpeg.push_bytes(piece.within(tiff)?[std.num.min(MARK_BYTES, piece.len)..])
+    .Some(jpeg)
+}
+
+priv fn Span.shortened(span: Span, by: u64) -> Span { Span { start: span.start + by, len: span.len - by * 2 } }
+
+priv fn Span.within(span: Span, bytes: [u8]) -> Option<[u8]> from { bytes } {
+    if span.start > bytes.len || span.len > bytes.len - span.start { return .None }
+    .Some(bytes[span.start..span.start + span.len])
+}
+
+priv fn spans(starts: Vec<u64>, lengths: Vec<u64>) -> Vec<Span> { [Span { start: starts[at], len: lengths[at] } for at in 0..std.num.min(starts.len(), lengths.len())] }

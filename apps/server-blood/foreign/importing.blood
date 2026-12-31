@@ -1,0 +1,83 @@
+namespace server.foreign
+
+priv const NOT_FOUND: str = "Not found in any harness — rescan and try again"
+priv const ALREADY_MANAGED: str = "Already managed by Codevisor"
+priv const VARIABLE: str = "\\$$\\{?[A-Za-z_][A-Za-z0-9_]*\\}?"
+priv const VARIABLE_KEPT: str = "references a shell variable and was imported verbatim — review it in the server's settings"
+priv const NOT_PROBED: str = "Couldn't probe the server's authorization requirements — imported without auth; connect it from settings"
+
+pub fn import_servers(app: server.app.App, identities: Vec<str>) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let known = scanned(app)?
+    let names = [entry.said("name") for entry in app.with_store({ mut store => server.mcp.servers(mut store.db)? })?]
+    let outcomes: Vec<server.values.Value> = []
+    for identity in identities {
+        let outcome = imported(app, known, identity, names)
+        if outcome.filled("serverName") is .Some(name) { names.push(name) }
+        outcomes.push(outcome)
+    }
+    server.values.object().with("outcomes", server.values.list(outcomes)).with("scan", scan(app)?)
+}
+
+priv fn imported(app: server.app.App, known: Scan, identity: str, names: Vec<str>) -> server.values.Value needs { server.app.AppHost } {
+    let matches = [finding.clone() for finding in known.findings if finding.identity == identity && identity != ""]
+    if matches.len() == 0 { return outcome_of(identity, "failed", NOT_FOUND, []) }
+    if matches[0].is_managed { return outcome_of(identity, "skipped", ALREADY_MANAGED, []) }
+    let at = matches.find_index({ finding => finding.is_global }) ?? 0
+    let source = matches[at].clone()
+    let warnings = variable_warnings(source.entry)
+    let name = free_name(matches[0].name, source, names) ?? return outcome_of(identity, "failed", "A managed server named ${matches[0].name} already exists — rename it first", warnings)
+    let auth = auth_for(source.entry, mut warnings)
+    match try server.upstream.create_server(app, creation(source.entry, name, auth), server.upstream.Making {}) {
+        .Ok(created) => server.values.object()
+            .with_text("identity", identity)
+            .with_text("serverId", created.said("id"))
+            .with_text("serverName", created.said("name"))
+            .with_text("status", "imported")
+            .with("warnings", server.values.texts(warnings)),
+        .Err(refused) => outcome_of(identity, "failed", refused.message, []),
+    }
+}
+
+priv fn free_name(name: str, source: Finding, names: Vec<str>) -> Option<str> {
+    let longer = "$name (${source.row.said("harnessName")})"
+    if !is_taken(name, names) { return .Some(name.clone()) }
+    if is_taken(longer, names) { .None } else { .Some(longer) }
+}
+
+priv fn is_taken(name: str, names: Vec<str>) -> bool { names.any({ known => std.text.lower(known) == std.text.lower(name) }) }
+
+priv fn auth_for(entry: Entry, mut warnings: Vec<str>) -> str needs { server.app.AppHost } {
+    let .Some(url) = entry.url else { return "none" }
+    if entry.headers.names().len > 0 { return "none" }
+    let .Ok(found) = try server.upstream.detected_auth(url) else {
+        warnings.push(NOT_PROBED.clone())
+        return "none"
+    }
+    found.said("authType")
+}
+
+priv fn creation(entry: Entry, name: str, auth: str) -> server.values.Value {
+    let request = server.values.object()
+        .with("args", server.values.texts(entry.args))
+        .with_text("authType", auth)
+        .with_some_text("command", entry.command.clone())
+        .with_flag("enabled", true)
+        .with_text("name", name)
+        .with_text("transport", entry.transport())
+        .with_some_text("url", entry.url.clone())
+    if entry.env.names().len > 0 { request.put("env", entry.env.clone()) }
+    if entry.headers.names().len > 0 { request.put("headers", entry.headers.clone()) }
+    request
+}
+
+priv fn variable_warnings(entry: Entry) -> Vec<str> {
+    let warnings: Vec<str> = []
+    for values in [entry.env.clone(), entry.headers.clone()] {
+        for (name, value) in values.pairs_of_text() { if server.text.first_match(value, VARIABLE) is .Some(_) { warnings.push("$name $VARIABLE_KEPT") } }
+    }
+    warnings
+}
+
+priv fn outcome_of(identity: str, status: str, detail: str, warnings: Vec<str>) -> server.values.Value {
+    server.values.object().with_text("detail", detail).with_text("identity", identity).with_text("status", status).with("warnings", server.values.texts(warnings))
+}

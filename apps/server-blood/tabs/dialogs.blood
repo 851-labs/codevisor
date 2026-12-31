@@ -1,0 +1,48 @@
+namespace server.tabs
+
+priv const WORKS_WHILE_OPEN: [str; 8] = ["dialog", "getJsDialog", "tab_info", "dev.logs", "cdp.send", "cdp.readEvents", "playwright.waitForTimeout", "playwright.waitForEvent"]
+priv const QUOTED_UNITS: u64 = 200
+
+pub fn Browser.open_dialog(browser: Browser, page: Page) -> Option<server.values.Value> {
+    browser.look({ mut state =>
+        let tab = state.tab_of(page.session)
+        if state.dialogs.lookup(tab) is .Some(dialog) { .Some(dialog.clone()) } else { .None }
+    })
+}
+
+pub fn Browser.forget_dialog(browser: Browser, page: Page) { browser.look({ mut state => let _ = state.dialogs.remove(state.tab_of(page.session)) }) }
+
+pub fn Browser.awaits_dialog_answer(browser: Browser, target: str) -> bool {
+    browser.look({ mut state =>
+        let session = state.sessions.of(target) ?? return false
+        state.dialogs.contains(session)
+    })
+}
+
+pub fn Browser.send_after_dialog(browser: Browser, page: Page, method: str, params: server.values.Value) {
+    browser.look({ mut state =>
+        let command = Command { method: method.clone(), params: params.clone(), session: .Some(page.session.clone()) }
+        state.after_dialog.push(Awaited { tab: state.tab_of(page.session), command })
+    })
+}
+
+pub fn Browser.require_no_dialog(browser: Browser, page: Page, tool: str) fails { server.thrown.Thrown } {
+    if WORKS_WHILE_OPEN.to_vec().contains(tool) { return }
+    let .Some(dialog) = browser.open_dialog(page) else { return }
+    fail server.thrown.Thrown.plain(open_dialog_message(dialog))
+}
+
+priv fn open_dialog_message(dialog: server.values.Value) -> str {
+    let said = "${server.text.first_units(dialog.said("message"), QUOTED_UNITS)}"
+    let quoted = if said == "" { "" } else { " saying ${server.values.text(said).to_json()}" }
+    "${dialog_name(dialog.said("type"))} is open on this tab$quoted, so the page can't respond until it is answered. Read it with tab.getJsDialog(), then call accept() or dismiss() on it."
+}
+
+priv fn dialog_name(kind: str) -> str {
+    match kind {
+        "beforeunload" => "A leave-page dialog",
+        "confirm" => "A JavaScript confirm",
+        "prompt" => "A JavaScript prompt",
+        _ => "A JavaScript alert",
+    }
+}

@@ -1,0 +1,125 @@
+namespace server.sandboxes
+
+priv const ROUND: str = "sandboxes"
+priv const UNOPENED_MS: f64 = 3600000.0
+
+pub fn watch(app: server.app.App) needs { server.app.AppHost } {
+    if !app.rounds.add(ROUND) { return }
+    defer { let _ = app.rounds.drop(ROUND) }
+    if (try look_after_all(app)) is .Err(refused) { server.cloud.log("Sandbox check failed: ${refused.message}") }
+}
+
+priv fn look_after_all(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } {
+    adopt_old_records(app)?
+    sweep(app)?
+    retain_accounts(app)?
+    adopt_placeholders(app)?
+    retire_orphans(app)?
+    for record in records(app)? {
+        let id = record.said("id")
+        if app.is_closing() { return }
+        if !is_placed(record) || !manages_here(app, record) || !app.sandboxes.busy.add(id) { continue }
+        defer { let _ = app.sandboxes.busy.drop(id) }
+        look_after(app, record)?
+        if (record_now(app, id)?) is .Some(latest) { if is_placed(latest) { refresh_credentials(app, latest) } }
+    }
+}
+
+priv fn record_now(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } { record(app, id)? }
+
+priv fn sweep(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } {
+    let owner = app.cloud.device() ?? return
+    for record in records(app)? {
+        if !is_in_progress(record) || app.sandboxes.busy.has(record.said("id")) || creator_of(app, record) != app.settings.id { continue }
+        let _ = try tear_down_record(app, record)
+        save_record(app, record.clone().with_text("state", "failed").with_text("error", "Interrupted by a server restart"))?
+    }
+    for connection in all_connections(app)? {
+        if app.is_closing() { return }
+        if (try sweep_connection(app, owner, connection)) is .Err(refused) { server.cloud.log("Sandbox sweep of ${connection.provider} failed: ${refused.message}") }
+    }
+}
+
+priv fn sweep_connection(app: server.app.App, owner: str, connection: Connection) needs { server.app.AppHost } fails { server.http.Refused } {
+    let provider = connect(app, connection)?
+    let listed = server.http.allowed(try provider.list(app, owner))?
+    let live = [record.said("id") for record in records(app)? if is_live(record)]
+    for orphan in listed {
+        if live.contains(orphan.machine) { continue }
+        server.cloud.log("Destroying orphaned ${provider.name()} sandbox ${orphan.id}")
+        server.http.allowed(try provider.destroy(app, orphan.id))?
+    }
+}
+
+priv fn look_after(app: server.app.App, record: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let id = record.said("id")
+    let machine = record.said("providerMachineId")
+    let provider = connect(app, connection_of(record))?
+    let standing = server.http.allowed(try provider.standing(app, machine))?
+    if standing == .Stopped && provider.can_resume() {
+        server.cloud.log("Resuming sandbox ${record.said("name")} ($id)")
+        server.http.allowed(try provider.resume(app, machine))?
+        let _ = app.sandboxes.waiting_starts.add(id)
+    }
+    if standing == .Gone { let _ = app.sandboxes.waiting_starts.drop(id) }
+    if app.sandboxes.waiting_starts.has(id) { return start_server(app, provider, record) }
+    let is_over = standing == .Gone || standing == .Stopped
+    let ending = ending_of(app, record, is_over)? ?? return
+    server.cloud.log("Destroying sandbox ${record.said("name")} ($id): ${ending.said("reason")}")
+    if ending.has("workspaceId") { archive_sandbox(app, provider, record, ending)? } else { end_sandbox(app, record)? }
+}
+
+priv fn start_server(app: server.app.App, provider: server.vms.Provider, record: server.values.Value) needs { server.app.AppHost } {
+    match try provider.start_server(app, record.said("providerMachineId"), server.vms.own_sandbox_environment()) {
+        .Ok(_) => { let _ = app.sandboxes.waiting_starts.drop(record.said("id")) },
+        .Err(thrown) => server.cloud.log("Starting Codevisor on ${record.said("name")} failed: ${thrown.message}"),
+    }
+}
+
+priv fn ending_of(app: server.app.App, record: server.values.Value, is_over: bool) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    if is_over { return ending("its ${record.said("provider")} machine ended") }
+    if !record.has("workspaceId") && record.has("agentId") { return agent_ending(app, record)? }
+    let workspace = remote_workspace(app, record) ?? return .None
+    match workspace.said("state") {
+        "active" => {
+            if !record.has("workspaceOpenedAt") { save_record(app, record.clone().with_text("workspaceOpenedAt", iso_now()))? }
+            .None
+        },
+        "archived" => .Some(reason_of("its workspace was archived").with_copy_as("workspaceId", workspace, "id").with_text("name", workspace.owned("name") ?? record.said("name"))),
+        _ => missing_ending(record),
+    }
+}
+
+priv fn missing_ending(record: server.values.Value) -> Option<server.values.Value> needs { std.sys.Clock } {
+    if record.has("workspaceOpenedAt") { return ending("its workspace is gone") }
+    let created = server.text.moment_of(record.said("createdAt")) ?? 0
+    if server.text.now_ms() - created.to_f64() < UNOPENED_MS { return .None }
+    ending("nobody opened its workspace")
+}
+
+priv fn agent_ending(app: server.app.App, record: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    let agent = remote_agent(app, record)
+    match agent.said("state") {
+        "archived" => ending("its agent was archived"),
+        "missing" => ending("its agent is gone"),
+        "active" => {
+            if agent.has("workspaceId") { save_record(app, record.clone().with_copy("workspaceId", agent))? }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+priv fn ending(reason: str) -> Option<server.values.Value> { .Some(reason_of(reason)) }
+
+priv fn reason_of(reason: str) -> server.values.Value { server.values.object().with_text("reason", reason) }
+
+priv fn archive_sandbox(app: server.app.App, provider: server.vms.Provider, record: server.values.Value, ending: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let workspace = ending.said("workspaceId")
+    let kept = keep_branch(app, record, workspace).with_all(keep_chats(app, record, workspace, server.transfers.shelf_for(app, workspace)))
+    if kept.owned("chatsLost") is .Some(lost) { return save_record(app, record.clone().with_text("backupError", lost))? }
+    let saved = record.clone().without("backupError")
+    save_record(app, saved.clone().with_text("state", "destroying"))?
+    tear_down(app, provider, saved)?
+    leave_placeholder(app, saved, workspace, ending.said("name"), kept)?
+}

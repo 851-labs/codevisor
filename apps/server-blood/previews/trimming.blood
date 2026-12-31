@@ -1,0 +1,38 @@
+namespace server.previews
+
+pub const TRIM_EVERY: u64 = 64
+
+priv const MOST_KEPT: u64 = 4096
+priv const KEPT_AFTER_TRIM: u64 = 2048
+priv const MOST_STORED: u64 = 268435456
+priv const STORED_AFTER_TRIM: u64 = 201326592
+priv const PREVIEW_NAME: str = "^[a-f0-9]{64}\\.png$$"
+
+priv struct Kept { path: str, size: u64, changed: i64 }
+
+pub fn trim(folder: str) needs { std.sys.Fs } {
+    let kept = kept_previews(folder)
+    let bytes = kept.fold(0, { total, preview => total + preview.size })
+    if kept.len() < MOST_KEPT && bytes <= MOST_STORED { return }
+
+    kept.sort_by_key({ preview => preview.changed })
+    let left = kept.len()
+    for preview in kept {
+        if left <= KEPT_AFTER_TRIM && bytes <= STORED_AFTER_TRIM { return }
+        server.files.remove_quietly(preview.path)
+        bytes -= preview.size
+        left -= 1
+    }
+}
+
+priv fn kept_previews(folder: str) -> Vec<Kept> needs { std.sys.Fs } {
+    let kept: Vec<Kept> = []
+    let .Ok(entries) = try server.files.entries_of(folder) else { return kept }
+    for entry in entries {
+        if server.text.first_match(entry.name, PREVIEW_NAME) is .None { continue }
+        let path = "$folder/${entry.name}"
+        let .Ok(info) = try server.files.target_info(path) else { continue }
+        kept.push(Kept { path, size: info.len, changed: info.modified.ns })
+    }
+    kept
+}

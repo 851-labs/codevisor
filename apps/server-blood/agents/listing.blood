@@ -1,0 +1,54 @@
+namespace server.agents
+
+priv const PLAIN_SYMBOL: str = "terminal"
+priv const IN_ORDER: str = "claude-code codex pi muse-code antigravity gemini opencode goose cursor amp auggie cline github-copilot-cli qwen-code kimi factory-droid devin grok-build kilo blackbox autohand codebuddy-code dimcode dirac github-copilot glm-acp-agent minimax-code nova sigit cortex-code harn junie kimchi poolside stakpak mistral-vibe vtcode kiro openhands construct"
+
+pub fn known_harnesses() -> Vec<server.harness.Definition> {
+    let known: Vec<server.harness.Definition> = []
+    for id in IN_ORDER.split(" ") { if definition_of(id) is .Some(definition) { known.push(definition) } }
+    known
+}
+
+pub fn symbol_of(id: str) -> str {
+    match id {
+        "claude-code" => "sparkle",
+        "codex" => "chevron.left.forwardslash.chevron.right",
+        "pi" => "function",
+        "muse-code" => "sparkles",
+        "antigravity" => "atom",
+        "gemini" => "diamond",
+        "opencode" => "curlybraces",
+        "goose" => "bird",
+        "cursor" => "cursorarrow.rays",
+        "amp" => "bolt",
+        "auggie" => "a.square",
+        "github-copilot-cli" => "ellipsis.curlybraces",
+        "qwen-code" => "q.square",
+        "kimi" | "kiro" => "k.square",
+        "factory-droid" => "wrench.and.screwdriver",
+        "devin" => "brain",
+        "grok-build" => "x.square",
+        "kilo" | "blackbox" | "stakpak" => "shippingbox",
+        "cortex-code" => "snowflake",
+        "junie" => "j.square",
+        "poolside" => "water.waves",
+        "mistral-vibe" => "m.square",
+        "vtcode" => "v.square",
+        "openhands" => "hand.raised",
+        "construct" => "building.2",
+        _ => PLAIN_SYMBOL.clone(),
+    }
+}
+
+pub fn install_hint_of(id: str) -> Option<str> {
+    match id {
+        "claude-code" => .Some("curl -fsSL https://claude.ai/install.sh | bash"),
+        "codex" => .Some("curl -fsSL https://chatgpt.com/codex/install.sh | sh"),
+        "pi" => .Some("npm install -g @earendil-works/pi-coding-agent"),
+        "muse-code" => .Some("curl -fsSL https://dev.meta.ai/install.sh | bash"),
+        "antigravity" => .Some("curl -fsSL https://antigravity.google/cli/install.sh | bash"),
+        "cursor" => .Some("curl https://cursor.com/install -fsS | bash"),
+        "amp" => .Some("npm install -g amp-acp @ampcode/cli"),
+        _ => .None,
+    }
+}

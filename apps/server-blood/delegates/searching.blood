@@ -1,0 +1,133 @@
+namespace server.delegates
+
+pub struct Search { pub query: str = "", pub kinds: str = "", pub tool: str = "", pub last: str = "", pub next: str = "" }
+
+priv struct Filters { query: Option<str>, kinds: Vec<str>, tool: Option<str>, last: u64, next: Option<str> }
+
+@derive(Copy) priv struct Cursor { before: Option<f64>, skip: u64 }
+
+priv const USUAL_LAST: u64 = 20
+priv const MOST_LAST: f64 = 200.0
+priv const SNIPPET_RADIUS: u64 = 80
+priv const LARGEST_WHOLE: f64 = 9007199254740991.0
+
+fn search_in(request: server.http.Request) -> Search {
+    Search { query: request.said("query"), kinds: request.said("kinds"), tool: request.said("tool"), last: request.said("last"), next: request.said("next") }
+}
+
+pub fn search(app: server.app.App, chat: str, wanted: Search) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let filters = filters_of(wanted)?
+    let hits: Vec<server.values.Value> = []
+    let cursor = cursor_in(filters.next)?
+    loop {
+        let page = records_before(app, chat, cursor.before)?
+        let matches = matching(app, chat, page.records, filters)?
+        let end = std.num.min(matches.len(), cursor.skip + filters.last - hits.len())
+        for at in cursor.skip..std.num.max(cursor.skip, end) { hits.push(hit(matches[at], filters.query)) }
+        let found = server.values.object().with("items", server.values.list(hits.clone()))
+        if end < matches.len() { return found.with_text("next", cursor_text(cursor.before, end)) }
+        let .Some(older) = page.older else { return found }
+        if hits.len() >= filters.last { return found.with_text("next", cursor_text(.Some(older), 0)) }
+        cursor = Cursor { before: .Some(older), skip: 0 }
+    }
+}
+
+pub fn agent_item(app: server.app.App, chat: str, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let before: Option<f64> = .None
+    loop {
+        let page = records_before(app, chat, before)?
+        for record in page.records { if record.id == id { return shown_item(with_full_bodies(app, chat, record)?) } }
+        let .Some(older) = page.older else { fail server.http.not_found("Item not found: $id") }
+        before = .Some(older)
+    }
+}
+
+priv fn filters_of(wanted: Search) -> Filters fails { server.http.Refused } {
+    let kinds: Vec<str> = []
+    let unknown: Vec<str> = []
+    for part in wanted.kinds.split(",") {
+        let kind = std.text.trim(part).clone()
+        if kind == "" { continue }
+        if server.shapes.matches("AgentItemKind", server.values.text(kind)) { kinds.push(kind) } else { unknown.push(kind) }
+    }
+    if unknown.len() > 0 { fail server.http.bad_request("Unknown kinds: ${std.text.join(unknown, ", ")}") }
+    Filters { query: filled(wanted.query), kinds, tool: filled(wanted.tool), last: wanted_last(wanted.last)?, next: filled(wanted.next) }
+}
+
+priv fn matching(app: server.app.App, chat: str, records: Vec<Record>, filters: Filters) -> Vec<Record> needs { server.app.AppHost } fails { server.http.Refused } {
+    let found: Vec<Record> = []
+    for record in records {
+        if (filters.kinds.len() > 0 && !filters.kinds.contains(record.kind)) || !is_by_tool(record, filters.tool) { continue }
+        let searched = if holds_text(record.text, filters.query) { record.clone() } else { with_full_bodies(app, chat, record)? }
+        if holds_text(searched.text, filters.query) { found.push(searched) }
+    }
+    found
+}
+
+priv fn is_by_tool(record: Record, tool: Option<str>) -> bool {
+    if tool is .None { return true }
+    let .Some(name) = record.tool else { return false }
+    holds_text("$name ${record.payload.owned("kind") ?? ""}", tool)
+}
+
+priv fn holds_text(text: str, wanted: Option<str>) -> bool { if wanted is .Some(known) { std.text.lower(text).contains(std.text.lower(known)) } else { true } }
+
+priv fn hit(record: Record, query: Option<str>) -> server.values.Value {
+    server.values.object()
+        .with_text("itemId", record.id)
+        .with_text("kind", record.kind)
+        .with_some_text("tool", record.tool)
+        .with_text("at", record.at)
+        .with_text("snippet", snippet(record.text, query))
+}
+
+fn snippet(text: str, query: Option<str>) -> str {
+    let flat = std.text.trim(server.text.collapsed(text)).clone()
+    let wanted = query ?? ""
+    let at = if (try std.text.lower(flat).find(std.text.lower(wanted))) is .Ok(known) { std.num.min(known, flat.len()) } else { 0 }
+    let start = boundary(flat, if at > SNIPPET_RADIUS { at - SNIPPET_RADIUS } else { 0 })
+    let end = boundary(flat, std.num.min(flat.len(), at + wanted.len() + SNIPPET_RADIUS))
+    "${if start > 0 { "…" } else { "" }}${flat[start..end]}${if end < flat.len() { "…" } else { "" }}"
+}
+
+priv fn boundary(text: str, at: u64) -> u64 {
+    let near = at
+    while near < text.len() && !text.is_char_boundary(near) { near += 1 }
+    near
+}
+
+priv fn shown_item(record: Record) -> server.values.Value {
+    let shown = server.values.object().with_text("itemId", record.id).with_text("kind", record.kind).with_text("at", record.at)
+    if record.kind != "tool" { return shown.with_text("text", shown_as_text(record.payload.get("text"))) }
+    let payload = record.payload
+    shown.with_some_text("tool", payload.owned("title")).with_some_text("status", payload.owned("status")).with_copy_as("input", payload, "rawInput").with_copy_as("output", payload, "rawOutput")
+}
+
+priv fn wanted_last(raw: str) -> u64 fails { server.http.Refused } {
+    if raw == "" { return USUAL_LAST }
+    let last = server.text.number_in(raw) ?? 0.0
+    if last < 1.0 || last != last.floor() || last > LARGEST_WHOLE { fail server.http.bad_request("last must be a positive integer") }
+    std.num.min(MOST_LAST, last).to_u64()
+}
+
+priv fn cursor_text(before: Option<f64>, skip: u64) -> str {
+    let shown = server.values.object().with_some_real("before", before).with_number("skip", skip)
+    std.enc.base64_str(std.bytes.of_str(shown.to_json()), .UrlNoPad)
+}
+
+priv fn cursor_in(next: Option<str>) -> Cursor fails { server.http.Refused } {
+    let .Some(written) = next else { return Cursor { before: .None, skip: 0 } }
+    read_cursor(written) ?? fail server.http.bad_request("next must be a cursor returned by an earlier search")
+}
+
+priv fn read_cursor(written: str) -> Option<Cursor> {
+    let bytes: Option<Vec<u8>> = try std.enc.base64_decode_vec_with(std.bytes.of_str(written), .UrlNoPad, .Lenient)
+    let cursor = server.values.parse_json(bytes?)?
+    let skip = whole(cursor.number_of("skip")?)?
+    if !cursor.has("before") { return .Some(Cursor { before: .None, skip }) }
+    .Some(Cursor { before: .Some(whole(cursor.number_of("before")?)?.to_f64()), skip })
+}
+
+priv fn whole(number: f64) -> Option<u64> { if number >= 0.0 && number == number.floor() && number <= LARGEST_WHOLE { .Some(number.to_u64()) } else { .None } }
+
+priv fn filled(text: str) -> Option<str> { if text == "" { .None } else { .Some(text.clone()) } }

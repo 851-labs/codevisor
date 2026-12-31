@@ -1,0 +1,111 @@
+namespace server.relay
+
+pub struct Peer { pub public_key: str, pub device: Option<str>, pub kind: Option<str> }
+
+pub enum Arrival { Value { value: server.values.Value, cost: u64 }, Bytes { bytes: Vec<u8>, cost: u64 }, Closed { reason: str } }
+
+linear struct Channels { priv live: Vec<Live> }
+
+linear struct Live {
+    key: str,
+    peer: str,
+    channel: str,
+    cipher: server.crypto.Cipher,
+    next_receive: u64,
+    next_send: u64,
+    limits_arrivals: bool,
+    arrival_credit: u64,
+    is_flow_controlled: bool,
+    credit: u64,
+    is_compressed: bool,
+    takes_bytes: bool,
+    waiting: Vec<Vec<u8>>,
+    waiting_bytes: u64,
+    ending: Option<str>,
+    inbox: std.sync.Sink<Arrival>,
+    bell: std.sync.Sink<()>,
+    guarded: Vec<i32>,
+    listener: Option<server.http.Outbox>,
+}
+
+pub const GONE: str = "peer-gone"
+const CROWDED_BYTES_WAITING: u64 = 524288
+priv const NO_MORE_TRAFFIC: i32 = 2
+
+fn Channels.new() -> Channels { Channels { live: Vec.new_linear<Live>() } }
+
+fn Channels.release(move channels: Channels) {
+    let Channels { live } = move channels
+    std.Vec.drain_with(move live, { move known => Live.release(move known) })
+}
+
+fn Channels.len(channels: Channels) -> u64 { channels.live.len() }
+
+fn Channels.at(channels: Channels, key: str) -> Option<u64> { channels.live.find_index({ known => known.key == key }) }
+
+fn Channels.add(mut channels: Channels, move live: Live) { channels.live.push_linear(move live) }
+
+fn Channels.take(mut channels: Channels, key: str) -> Option<Live> {
+    let at = channels.at(key)?
+    let taken: Option<Live> = try channels.live.swap_remove(at)
+    move taken
+}
+
+fn Channels.keys(channels: Channels, peer: Option<str>) -> Vec<str> {
+    let keys: Vec<str> = []
+    for at in 0..channels.live.len() {
+        let is_wanted = peer is .None || peer == .Some(channels.live[at].peer.clone())
+        if is_wanted { keys.push(channels.live[at].key.clone()) }
+    }
+    keys
+}
+
+fn Live.end(move live: Live, reason: str) needs { std.os.Libc } {
+    let _ = live.inbox.try_send(.Closed { reason: reason.clone() })
+    let _ = live.bell.try_send(())
+    for raw in live.guarded { let _ = try std.os.Libc.shutdown(raw, NO_MORE_TRAFFIC) }
+    if live.listener is .Some(outbox) { outbox.close(server.http.NORMAL, "") }
+    Live.release(move live)
+}
+
+fn Live.release(move live: Live) {
+    let Live { key, peer, channel, cipher, next_receive, next_send, limits_arrivals, arrival_credit, is_flow_controlled, credit, is_compressed, takes_bytes, waiting, waiting_bytes, ending, inbox, bell, guarded, listener } = move live
+    std.sync.Sink.release(move inbox)
+    std.sync.Sink.release(move bell)
+    if move listener is .Some(outbox) { server.http.Outbox.release(move outbox) }
+}
+
+fn Live.cost_of(body: Vec<u8>) -> u64 { body.len() + server.crypto.SEAL_BYTES }
+
+fn Live.seal(mut live: Live, carrier: Carrier, body: Vec<u8>) needs { server.crypto.Locks, std.sys.Clock } {
+    let seq = live.next_send
+    live.next_send += 1
+    carrier.answer(live.peer, Frame { channel: live.channel.clone(), seq, kind: .Data }, live.cipher.seal(live.channel, .FromResponder, seq, body))
+}
+
+fn Live.say_closing(live: Live, carrier: Carrier, reason: str) needs { std.sys.Clock } { carrier.answer(live.peer, close_frame(live.channel, live.next_send, reason), []) }
+
+fn Live.take_credit(mut live: Live, carrier: Carrier, bytes: u64) -> bool needs { server.crypto.Locks, std.sys.Clock } {
+    if live.credit.to_f64() + bytes.to_f64() > MOST_SAFE { return false }
+    live.credit += bytes
+    if live.is_flow_controlled { live.send_waiting(carrier) }
+    let _ = live.bell.try_send(())
+    true
+}
+
+fn Live.is_drained(live: Live) -> bool { live.waiting.len() == 0 }
+
+priv fn Live.send_waiting(mut live: Live, carrier: Carrier) needs { server.crypto.Locks, std.sys.Clock } {
+    let sent: u64 = 0
+    let waiting = std.mem.replace(mut live.waiting, [])
+    for body in waiting {
+        if Live.cost_of(body) > live.credit { break }
+        live.credit -= Live.cost_of(body)
+        live.waiting_bytes -= body.len()
+        live.seal(carrier, body)
+        sent += 1
+    }
+    live.waiting = [body.clone() for body in waiting[sent..]]
+    if !live.is_drained() { return }
+    if live.listener is .Some(outbox) { outbox.hear_again() }
+}

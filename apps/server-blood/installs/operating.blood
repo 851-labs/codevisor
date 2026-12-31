@@ -1,0 +1,201 @@
+namespace server.installs
+
+pub struct Operation {
+    pub harness: str,
+    pub phase: str,
+    pub command: str,
+    pub env: Vec<str> = [],
+    pub method: Option<str> = .None,
+    pub target_version: Option<str> = .None,
+    pub removes: Option<str> = .None,
+}
+
+priv const PATIENCE_NS: u64 = 600000000000
+priv const PATIENCE_MINUTES: u64 = 10
+priv const LOOK_NS: u64 = 200000000
+priv const TAIL_UNITS: u64 = 2000
+priv const VERSION_PATIENCE_NS: u64 = 120000000000
+priv const VERSION_LOOK_MS: i64 = 500
+
+pub fn begin_operation(app: server.app.App, operation: Operation) -> str needs { server.app.AppHost } fails { server.http.Refused } {
+    let terminal = open_operation(app, operation)?
+    app.later(.RunInstall, operation.packed(terminal))
+    terminal
+}
+
+pub fn run_operation(app: server.app.App, operation: Operation) -> bool needs { server.app.AppHost } fails { server.http.Refused } {
+    let terminal = open_operation(app, operation)?
+    carry_out(app, operation, terminal)
+}
+
+pub fn finish_operation(app: server.app.App, packed: server.values.Value) needs { server.app.AppHost } {
+    let operation = unpacked(packed)
+    let _ = carry_out(app, operation, packed.said("terminalId"))
+    if operation.phase == "uninstalling" { release_uninstall(app, operation.harness) }
+}
+
+pub fn stop_operation(app: server.app.App, terminal: str) needs { server.app.AppHost } {
+    let .Some(process) = app.installs.processes.get(terminal) else { return }
+    let _ = server.processes.signal_group((process.as_number() ?? 0.0).to_i64().to_i32(), std.sys.SIGKILL)
+}
+
+priv fn open_operation(app: server.app.App, operation: Operation) -> str needs { server.app.AppHost } fails { server.http.Refused } {
+    let board = app.installs
+    let is_blocked = operation.phase != "uninstalling" && board.uninstalling.has(operation.harness)
+    if is_blocked || board.is_running(operation.harness) || !board.starting.add(operation.harness) {
+        fail server.http.refused(409, "An operation is already running for ${operation.harness}")
+    }
+    defer { let _ = board.starting.drop(operation.harness) }
+    let terminal = server.db.new_id()
+    tell_terminal(app, "registerExternalTerminal", server.values.object().with_text("terminalId", terminal).with_text("sessionId", "harness-lifecycle:${operation.harness}").with_flag("normalizeNewlines", true).with_flag("stoppable", false))
+    show_output(app, terminal, "$$ ${operation.command}\r\n")
+    set_operation(app, operation.harness, .Some(operation.shown(terminal)))
+    terminal
+}
+
+priv fn Operation.shown(operation: Operation, terminal: str) -> server.values.Value needs { std.sys.Clock } {
+    operation.tagged(server.values.object().with_text("phase", operation.phase).with_text("startedAt", server.db.now()).with_text("terminalId", terminal))
+}
+
+priv fn Operation.tagged(operation: Operation, move state: server.values.Value) -> server.values.Value { state.with_some_text("methodId", operation.method).with_some_text("targetVersion", operation.target_version) }
+
+priv fn carry_out(app: server.app.App, operation: Operation, terminal: str) -> bool needs { server.app.AppHost } {
+    let tail = ""
+    let problem = problem_of(app, operation, terminal, mut tail)
+    if problem is .Some(reason) {
+        let shown = std.text.trim("$reason\n${std.text.trim(server.harness.plain_text(tail))}").clone()
+        set_operation(app, operation.harness, .Some(operation.tagged(failed_operation(operation.phase, shown).with_text("terminalId", terminal))))
+        return false
+    }
+    set_operation(app, operation.harness, .None)
+    true
+}
+
+priv fn problem_of(app: server.app.App, operation: Operation, terminal: str, mut tail: str) -> Option<str> needs { server.app.AppHost } {
+    let ended = run_command(app, operation, terminal, mut tail)
+    tell_terminal(app, "externalTerminalExit", server.values.object().with_text("terminalId", terminal).with_some_real("exitCode", exit_number(ended)))
+    if ended is .None { return .Some("Timed out after $PATIENCE_MINUTES minutes") }
+    let code = exit_number(ended)
+    if code != .Some(0.0) { return .Some("Exited with status ${if code is .Some(number) { "${number.to_i64()}" } else { "unknown" }}") }
+    settle(app, operation)
+}
+
+priv fn settle(app: server.app.App, operation: Operation) -> Option<str> needs { server.app.AppHost } {
+    if operation.removes is .Some(path) { if server.files.exists(path) { return .Some("The installation is still present") } }
+    refresh_environment(app)
+    let installed: Option<str> = .None
+    if operation.phase == "updating" {
+        if operation.target_version is .Some(target) {
+            installed = awaited_version(app, operation.harness, target)
+            if installed is .None { return .Some("Updater exited successfully, but ${operation.harness} is still ${seen_version(app, operation.harness) ?? "unknown"}; expected $target") }
+        }
+    }
+    check_again(app)
+    if installed is .Some(version) { record_installed(app, operation.harness, version) }
+    if operation.phase != "uninstalling" { return finish_setup(app, operation.harness) }
+    .None
+}
+
+priv fn awaited_version(app: server.app.App, harness: str, target: str) -> Option<str> needs { server.app.AppHost } {
+    let until = std.sys.Clock.now() + VERSION_PATIENCE_NS
+    loop {
+        refresh_versions(app, [harness.clone()])
+        if seen_version(app, harness) is .Some(version) { if !is_newer(target, version) { return .Some(version) } }
+        if std.sys.Clock.now() >= until || app.is_closing() { return .None }
+        std.sys.Clock.sleep(std.time.millis(VERSION_LOOK_MS))
+    }
+}
+
+priv fn seen_version(app: server.app.App, harness: str) -> Option<str> needs { server.app.AppHost } {
+    let .Ok(found) = try found_harness(app, harness) else { return .None }
+    let .Some(known) = found else { return .None }
+    known.record("readiness").owned("version")
+}
+
+priv fn run_command(app: server.app.App, operation: Operation, terminal: str, mut tail: str) -> Option<std.sys.Exit> needs { server.app.AppHost } {
+    let env = app.environments.of_shell()
+    env.set_all(server.environment.Environment.of(operation.env.clone()))
+    let command = std.sys.command(env.filled("SHELL") ?? "/bin/sh")
+    command.args = ["-lc", operation.command.clone()]
+    command.env = .Some(env.entries())
+    let streams = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: true }
+    let child = match try std.sys.spawn_io(command, streams) {
+        .Ok(child) => move child,
+        .Err(error) => {
+            hear(app, terminal, "${server.thrown.Thrown.spawn(error.kind, command.program).message}\n", mut tail)
+            return .Some(.Unknown)
+        },
+    }
+    app.installs.processes.put(terminal, server.values.real(child.pid().to_f64()))
+    defer app.installs.processes.drop(terminal)
+    if follow_output(app, mut child, terminal, mut tail) {
+        let exit: Option<std.sys.Exit> = try std.sys.IoChild.close_exit(move child)
+        return .Some(exit ?? .Unknown)
+    }
+    stop_operation(app, terminal)
+    std.sys.IoChild.abort(move child)
+    .None
+}
+
+priv fn follow_output(app: server.app.App, mut child: std.sys.IoChild, terminal: str, mut tail: str) -> bool needs { server.app.AppHost } {
+    let until = std.sys.Clock.now() + PATIENCE_NS
+    let piece = std.bytes.Bytes.new()
+    let unread: Vec<u8> = []
+    while std.sys.Clock.now() < until && !app.is_closing() {
+        piece.clear()
+        match try child.read_stdout_within(mut piece, LOOK_NS) {
+            .Ok(count) => {
+                if count == 0 { return true }
+                unread.push_bytes(piece.view_of())
+                let ready = server.text.whole_characters(unread)
+                hear(app, terminal, std.text.from_utf8_lossy(unread[..ready].to_vec()), mut tail)
+                unread = unread[ready..].to_vec()
+            },
+            .Err(error) => if error.kind != .TimedOut { return true },
+        }
+    }
+    false
+}
+
+priv fn hear(app: server.app.App, terminal: str, text: str, mut tail: str) needs { server.app.AppHost } {
+    show_output(app, terminal, text)
+    let whole = "$tail$text"
+    let units = server.text.unit_length(whole)
+    tail = if units <= TAIL_UNITS { whole } else { server.text.last_units(whole, TAIL_UNITS).to_owned() }
+}
+
+priv fn show_output(app: server.app.App, terminal: str, text: str) needs { server.app.AppHost } { if text != "" { tell_terminal(app, "externalTerminalOutput", server.values.object().with_text("terminalId", terminal).with_text("data", text)) } }
+
+priv fn tell_terminal(app: server.app.App, method: str, params: server.values.Value) needs { server.app.AppHost } { let _: Option<server.values.Value> = try app.runner.ask(server.link.Request { method: method.clone(), params: params.clone() }) }
+
+priv fn exit_number(ended: Option<std.sys.Exit>) -> Option<f64> {
+    let .Some(exit) = ended else { return .None }
+    match exit {
+        .Code { code } => .Some(code.to_f64()),
+        _ => .None,
+    }
+}
+
+priv fn Operation.packed(operation: Operation, terminal: str) -> server.values.Value {
+    server.values.object()
+        .with_text("terminalId", terminal)
+        .with_text("harness", operation.harness)
+        .with_text("phase", operation.phase)
+        .with_text("command", operation.command)
+        .with("env", server.values.texts(operation.env))
+        .with_some_text("method", operation.method)
+        .with_some_text("target", operation.target_version)
+        .with_some_text("removes", operation.removes)
+}
+
+priv fn unpacked(packed: server.values.Value) -> Operation {
+    Operation {
+        harness: packed.said("harness"),
+        phase: packed.said("phase"),
+        command: packed.said("command"),
+        env: packed.texts_of("env"),
+        method: packed.owned("method"),
+        target_version: packed.owned("target"),
+        removes: packed.owned("removes"),
+    }
+}

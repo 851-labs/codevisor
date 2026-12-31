@@ -1,0 +1,68 @@
+namespace server.sandboxes
+
+pub struct CloudAnswer { pub status: u16, pub body: Option<server.values.Value> }
+
+pub struct Upload { pub method: str, pub path: str, pub bytes: Vec<u8>, pub mime: str }
+
+pub const CLOUD_TIMED_OUT: str = "cloudTimedOut"
+
+priv const UNREACHABLE: str = "cloudUnreachable"
+priv const REQUEST_MS: u64 = 60000
+priv const UPLOAD_MS: u64 = 180000
+priv const MOST_BYTES: u64 = 268435456
+priv const JSON: str = "application/json"
+
+pub fn exchange(app: server.app.App, method: str, path: str, body: Option<server.values.Value>) -> CloudAnswer needs { server.app.AppHost } fails { server.http.Refused } {
+    let headers: Vec<server.https.Header> = []
+    let text = ""
+    if body is .Some(value) {
+        headers.push(server.https.Header { name: "content-type", value: JSON })
+        text = value.to_json()
+    }
+    let answer = send(app, server.https.Request { url: path.clone(), method: method.clone(), headers, body: text, timeout_ms: REQUEST_MS })?
+    CloudAnswer { status: answer.status.to_u16(), body: server.values.parse_json(answer.body) }
+}
+
+pub fn ask_cloud(app: server.app.App, method: str, path: str, body: Option<server.values.Value> = .None) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } { exchange(app, method, path, body)?.body ?? server.values.missing() }
+
+pub fn upload(app: server.app.App, given: Upload) needs { server.app.AppHost } fails { server.http.Refused } {
+    let headers: Vec<server.https.Header> = [server.https.Header { name: "content-type", value: given.mime.clone() }]
+    let _ = send(app, server.https.Request { url: given.path.clone(), method: given.method.clone(), headers, raw_body: .Some(given.bytes.clone()), timeout_ms: UPLOAD_MS })?
+}
+
+pub fn download(app: server.app.App, path: str) -> Vec<u8> needs { server.app.AppHost } fails { server.http.Refused } { send(app, server.https.Request { url: path.clone(), timeout_ms: UPLOAD_MS })?.body }
+
+pub fn own_identity(app: server.app.App) -> server.cloud.Identity needs { server.app.AppHost } fails { server.http.Refused } { server.cloud.usable_identity(app.settings.data) ?? fail server.http.refused(503, "Connect this machine to Codevisor Cloud first") }
+
+pub fn sandbox_path(id: str, rest: str = "") -> str { "/api/sandboxes/${server.text.uri_component(id)}$rest" }
+
+priv fn send(app: server.app.App, request: server.https.Request) -> server.https.Answer needs { server.app.AppHost } fails { server.http.Refused } {
+    let identity = own_identity(app)?
+    let headers = request.headers.clone()
+    headers.push(server.https.Header { name: "x-api-key", value: identity.api_key })
+    let whole = server.https.Request {
+        url: server.cloud.api_url(app.settings.data, identity.address, request.url),
+        method: request.method.clone(),
+        headers,
+        body: request.body.clone(),
+        raw_body: request.raw_body.clone(),
+        timeout_ms: request.timeout_ms,
+        most_bytes: MOST_BYTES,
+        is_local: server.cloud.is_plain(identity.address),
+        stays_put: true,
+    }
+    let heard = whole.send_unless({ => app.is_closing() }) catch { thrown => fail connection_refusal(thrown) }
+    if heard.answer.is_ok() { return heard.answer }
+    fail cloud_refusal(heard.answer)
+}
+
+priv fn connection_refusal(thrown: server.thrown.Thrown) -> server.http.Refused {
+    if thrown.is_code(server.https.TIMED_OUT) { return server.http.coded(504, "Codevisor Cloud took too long to answer. Try again in a moment.", CLOUD_TIMED_OUT) }
+    server.http.coded(503, "Couldn't reach Codevisor Cloud. Check this machine's network connection and try again.", UNREACHABLE)
+}
+
+priv fn cloud_refusal(answer: server.https.Answer) -> server.http.Refused {
+    let body = server.values.parse_json(answer.body) ?? server.values.missing()
+    let details: Option<server.values.Value> = if body.object_of("details") is .Some(known) { .Some(known.to_owned()) } else { .None }
+    server.http.Refused { status: answer.status.to_u16(), message: body.owned("error") ?? "Codevisor Cloud answered ${answer.status}", code: body.owned("code"), details }
+}

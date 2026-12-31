@@ -1,0 +1,112 @@
+namespace server.codex
+
+priv const USAGE_LIMITS_UPDATE: str = "usage_limits_update"
+priv const SUB_AGENT_METHODS: [str; 7] = [
+    "item/started",
+    "item/completed",
+    "item/agentMessage/delta",
+    "item/reasoning/textDelta",
+    "item/reasoning/summaryTextDelta",
+    "item/fileChange/patchUpdated",
+    "item/commandExecution/outputDelta",
+]
+
+priv enum Next { Nothing, EndTurn { turn: server.values.Value }, Run { errand: Errand } }
+
+pub fn Session.hear(session: Session, method: str, notice: server.values.Value) needs { server.harness.HarnessHost } {
+    let next = session.change { mut state => state.hear(method, notice) }
+    match next {
+        .Nothing => {},
+        .EndTurn { turn } => session.end_turn(turn),
+        .Run { errand } => session.send_errand(errand),
+    }
+}
+
+priv fn State.hear(mut state: State, method: str, notice: server.values.Value) -> Next needs { server.harness.EmitHost } {
+    if state.titling.hear(method, notice) { return .Nothing }
+    let thread = text_in(notice, "threadId") ?? state.thread.clone()
+    let is_ours = thread == state.thread
+    let parent = state.agent_runs.get_cloned(if is_ours { "" } else { thread })
+    if !is_ours && (parent is .None || !server.harness.is_one_of(method, SUB_AGENT_METHODS)) { return .Nothing }
+
+    if method == "turn/completed" { return .EndTurn { turn: server.harness.field_of(notice, "turn") ?? server.values.object() } }
+    if method == "skills/changed" { return .Run { errand: .RefreshSkills } }
+    if method == "thread/name/updated" { return if state.hear_name(notice) { .Nothing } else { .Run { errand: .RefreshTitle } } }
+    if method.starts_with("item/") { state.show_item_notice(method, notice, parent) } else { state.show_turn_notice(method, notice) }
+    .Nothing
+}
+
+priv fn State.show_item_notice(mut state: State, method: str, notice: server.values.Value, parent: Option<str>) needs { server.harness.EmitHost } {
+    if method == "item/started" {
+        state.note_command(notice)
+        state.show_item(notice, parent, true)
+    } else if method == "item/completed" {
+        state.show_item(notice, parent, false)
+    } else if method == "item/agentMessage/delta" {
+        state.show_message_part(notice, parent)
+    } else if method == "item/reasoning/textDelta" || method == "item/reasoning/summaryTextDelta" {
+        state.emitter.output(within(message_chunk("agent_thought_chunk", text_in(notice, "delta") ?? ""), parent))
+    } else if method == "item/fileChange/patchUpdated" {
+        state.show_streamed_patch(notice, parent)
+    }
+}
+
+priv fn State.show_turn_notice(mut state: State, method: str, notice: server.values.Value) needs { server.harness.EmitHost } {
+    if method == "turn/started" {
+        state.begin_turn(notice)
+    } else if method == "error" {
+        state.hear_error(notice)
+    } else if method == "turn/plan/updated" {
+        state.emitter.output(plan_event(notice))
+    } else if method == "thread/tokenUsage/updated" {
+        state.show_token_usage(server.harness.field_of(notice, "tokenUsage") ?? server.values.object())
+    } else if method == "account/rateLimits/updated" {
+        state.show_usage_limits(notice)
+    } else if method == "thread/goal/updated" {
+        state.hear_goal(notice)
+    } else if method == "thread/goal/cleared" {
+        state.clear_goal()
+    }
+}
+
+priv fn State.show_message_part(state: State, notice: server.values.Value, parent: Option<str>) needs { server.harness.EmitHost } {
+    let id = text_in(notice, "itemId")
+    let part = message_chunk("agent_message_chunk", text_in(notice, "delta") ?? "")
+        .with_some_text("messageId", id)
+        .with_some_text("phase", state.message_phases.get_cloned(id ?? ""))
+    state.emitter.output(within(part, parent))
+}
+
+priv fn State.show_token_usage(mut state: State, usage: server.values.Value) needs { server.harness.EmitHost } {
+    if session_context_from(usage) is .Some(context) { state.context = .Some(context) }
+    let total = server.harness.field_of(usage, "total") ?? server.values.object()
+    let last = server.harness.field_of(usage, "last") ?? server.values.object()
+    let update = server.values.object()
+        .with_text("sessionUpdate", "usage_update")
+        .with_some_real("used", last.number_of("totalTokens"))
+        .with_some_real("size", usage.number_of("modelContextWindow"))
+    for name in ["inputTokens", "cachedInputTokens", "outputTokens", "reasoningOutputTokens", "totalTokens"] {
+        update = update.with_some_real(name, total.number_of(name))
+    }
+    state.emitter.update(update)
+}
+
+priv fn State.show_usage_limits(mut state: State, notice: server.values.Value) needs { server.harness.EmitHost } {
+    let limits = server.harness.field_of(notice, "rateLimits") ?? server.values.object()
+    if (text_in(limits, "limitId") ?? "codex") != "codex" { return }
+    let known = usage_limits_from(notice, server.text.now_ms())
+    state.limits = .Some(known.clone())
+    state.emitter.update(server.values.object().with_text("sessionUpdate", USAGE_LIMITS_UPDATE).with("limits", known).with_flag("partial", true))
+}
+
+priv fn plan_event(notice: server.values.Value) -> server.values.Value {
+    let entries: Vec<server.values.Value> = []
+    for step in notice.items_of("plan") {
+        if !step.is_object() { continue }
+        entries.push(server.values.object()
+            .with_text("content", text_in(step, "step") ?? "")
+            .with_text("priority", "medium")
+            .with_text("status", plan_status(step)))
+    }
+    server.values.object().with("entries", server.values.list(entries)).with_text("sessionUpdate", "plan")
+}

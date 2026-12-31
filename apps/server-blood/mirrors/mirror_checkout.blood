@@ -1,0 +1,65 @@
+namespace server.mirrors
+
+priv const SYNC_REF: str = "refs/heads/sync"
+
+pub fn check_out(git: server.git.Git, git_folder: str, work_tree: str, commit: str) needs { MirrorHost } fails { server.thrown.Thrown } {
+    git.perform(["--git-dir", git_folder.clone(), "--work-tree", work_tree.clone(), "read-tree", "-u", "--reset", commit.clone()])?
+    git.perform(["--git-dir", git_folder.clone(), "update-ref", SYNC_REF.clone(), commit.clone()])?
+}
+
+pub fn link_checkout(git: server.git.Git, git_folder: str, work_tree: str) needs { MirrorHost } fails { server.thrown.Thrown } {
+    let pointer = server.files.join(work_tree, ".git")
+    let wanted = "gitdir: $git_folder\n"
+    if (server.files.text_of(pointer) ?? "") != wanted { server.files.write_text(pointer, wanted)? }
+    git.perform(["--git-dir", git_folder.clone(), "config", "core.bare", "false"])?
+}
+
+pub fn point_head(git: server.git.Git, git_folder: str, head: Option<SourceHead>) needs { MirrorHost } fails { server.thrown.Thrown } {
+    let .Some(source) = head else {
+        git.perform(["--git-dir", git_folder.clone(), "symbolic-ref", "HEAD", SYNC_REF.clone()])?
+        return
+    }
+    mark_shallow(git_folder, source.commit)?
+    let branch = valid_branch(git, source.branch)
+    drop_stale_branches(git, git_folder, branch)?
+    let .Some(name) = branch else {
+        git.perform(["--git-dir", git_folder.clone(), "update-ref", "--no-deref", "HEAD", source.commit.clone()])?
+        return
+    }
+    git.perform(["--git-dir", git_folder.clone(), "update-ref", "refs/heads/$name", source.commit.clone()])?
+    git.perform(["--git-dir", git_folder.clone(), "symbolic-ref", "HEAD", "refs/heads/$name"])?
+}
+
+pub fn sync_head_of(git: server.git.Git, git_folder: str) -> Option<str> needs { MirrorHost } { resolve(git, git_folder, SYNC_REF) }
+
+pub fn source_head_of(git: server.git.Git, git_folder: str) -> Option<str> needs { MirrorHost } {
+    let head = resolve(git, git_folder, "HEAD")
+    if head == resolve(git, git_folder, SYNC_REF) { .None } else { head }
+}
+
+priv fn resolve(git: server.git.Git, git_folder: str, reference: str) -> Option<str> needs { MirrorHost } {
+    git.answer(["--git-dir", git_folder.clone(), "rev-parse", "--verify", "--quiet", reference.clone()])
+}
+
+priv fn mark_shallow(git_folder: str, commit: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let path = server.files.join(git_folder, "shallow")
+    let listed = filled_lines(server.files.text_of(path) ?? "")
+    if listed.contains(commit) { return }
+    listed.push(commit.clone())
+    server.files.write_text(path, "${std.text.join(listed, "\n")}\n")?
+}
+
+priv fn valid_branch(git: server.git.Git, branch: Option<str>) -> Option<str> needs { MirrorHost } {
+    let .Some(given) = branch else { return .None }
+    let name = git.answer(["check-ref-format", "--branch", given.clone()])?
+    if "refs/heads/$name" == SYNC_REF { .None } else { .Some(name) }
+}
+
+priv fn drop_stale_branches(git: server.git.Git, git_folder: str, keep: Option<str>) needs { MirrorHost } fails { server.thrown.Thrown } {
+    let listed = git.run(["--git-dir", git_folder.clone(), "for-each-ref", "--format=%(refname)", "refs/heads/"])?
+    let kept: Vec<str> = [SYNC_REF.clone()]
+    if keep is .Some(name) { kept.push("refs/heads/$name") }
+    for reference in filled_lines(listed) {
+        if !kept.contains(reference) { git.perform(["--git-dir", git_folder.clone(), "update-ref", "-d", reference.clone()])? }
+    }
+}

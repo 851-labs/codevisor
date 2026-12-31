@@ -1,0 +1,103 @@
+namespace server.claude
+
+priv linear struct Greeter {
+    session: Session,
+    start_model: Option<str>,
+    introduced: std.sync.Sink<Option<str>>,
+    listed: server.harness.Gate,
+    online: std.sync.Channel<Vec<OnlineModel>>,
+}
+
+priv linear struct Scout { env: server.environment.Environment, found: std.sync.Sink<Vec<OnlineModel>> }
+
+pub fn Session.greet(session: Session, start_model: Option<str>, move introduced: std.sync.Sink<Option<str>>, listed: server.harness.Gate) needs { server.harness.HarnessHost } {
+    let online = std.sync.Channel.unbounded<Vec<OnlineModel>>()
+    session.send_scout(online.sink())
+    let greeter = Greeter { session: session.share(), start_model: start_model.clone(), introduced: move introduced, listed: listed.share(), online: move online }
+    session.host.crew.keep(std.sys.Thread.spawn<Greeter, ()>(move greeter, std.sys.Thread.Options {}, |move greeter| {
+        greeter.run()
+        Greeter.release(move greeter)
+    }), { move refused => Greeter.release(move refused) })
+}
+
+priv fn Session.send_scout(session: Session, move found: std.sync.Sink<Vec<OnlineModel>>) needs { server.harness.HarnessHost } {
+    let scout = Scout { env: session.recipe.env.clone(), found: move found }
+    if sign_in_headers(scout.env).len() == 0 { return Scout.release(move scout) }
+    session.host.crew.keep(std.sys.Thread.spawn<Scout, ()>(move scout, std.sys.Thread.Options {}, |move scout| {
+        let _ = scout.found.send(latest_models(scout.env))
+        Scout.release(move scout)
+    }), { move refused => Scout.release(move refused) })
+}
+
+priv fn Greeter.run(greeter: Greeter) needs { server.harness.HarnessHost } {
+    let client = greeter.session.client()
+    let answer = try client.request("initialize", introduction())
+    server.harness.Client.release(move client)
+    match answer {
+        .Ok(known) => greeter.introduce(known),
+        .Err(refusal) => { let _ = greeter.introduced.send(.Some(refusal.message.clone())) },
+    }
+    greeter.listed.open()
+}
+
+priv fn Greeter.introduce(greeter: Greeter, answer: server.values.Value) needs { server.harness.HarnessHost } {
+    greeter.session.tell { mut state =>
+        state.skills.commands = .Some(answer.items_of("commands").to_vec())
+        state.publish_skills()
+    }
+    let _ = greeter.introduced.send(.None)
+    greeter.adopt_models(answer.items_of("models").to_vec())
+    greeter.listed.open()
+    for waiting in answer.items_of("pending_permission_requests") { greeter.session.serve_waiting(waiting) }
+}
+
+priv fn Greeter.adopt_models(greeter: Greeter, listed: Vec<server.values.Value>) needs { server.harness.HarnessHost } {
+    let models = picker_models(greeter.online.recv() ?? [], listed)
+    remember_models(greeter.session.host.memory, models)
+    greeter.session.tell { mut state => state.adopt_models(models) }
+    let replacement = greeter.session.change { mut state => state.replaced_start_model(greeter.start_model) }
+    if replacement is .Some(model) { let _ = try greeter.session.request("set_model", server.values.object().with_text("model", model)) }
+}
+
+priv fn Session.tell(session: Session, act: (mut State) -> () from { act }) {
+    let is_early = session.change { mut state =>
+        if state.is_opening { act(mut state) }
+        state.is_opening
+    }
+    if is_early { return }
+    session.wait_for_chat()
+    session.change(act)
+}
+
+priv fn Session.serve_waiting(session: Session, waiting: server.values.Value) needs { server.harness.HarnessHost } {
+    let request = waiting.record("request")
+    session.wait_for_chat()
+    session.act { mut state => state.serve(server.harness.field_of(waiting, "request_id") ?? server.values.null(), request.owned("subtype") ?? "", request) }
+}
+
+priv fn State.adopt_models(mut state: State, listed: Vec<server.values.Value>) needs { server.harness.EmitHost } {
+    if state.is_retired || state.choices.models.len() > 0 { return }
+    state.choices.models = models_from(listed)
+    let _ = state.choices.follow_model(state.choices.model.clone())
+    let _ = state.announce_option("model", state.choices.model.clone())
+}
+
+priv fn State.replaced_start_model(state: State, start: Option<str>) -> Option<str> {
+    let wanted = start?
+    let current = state.choices.model.clone()
+    if current == wanted || !state.choices.models.any({ model => model.value == current }) { return .None }
+    .Some(current)
+}
+
+priv fn Greeter.release(move greeter: Greeter) needs { std.sys.Fs } {
+    let Greeter { session, start_model, introduced, listed, online } = move greeter
+    Session.release(move session)
+    std.sync.Sink.release(move introduced)
+    server.harness.Gate.release(move listed)
+    std.sync.Channel.release(move online)
+}
+
+priv fn Scout.release(move scout: Scout) {
+    let Scout { env, found } = move scout
+    std.sync.Sink.release(move found)
+}

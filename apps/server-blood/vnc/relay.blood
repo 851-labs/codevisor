@@ -1,0 +1,166 @@
+namespace server.vnc
+
+pub const SOCKET_PATH: str = "/v1/screen-sharing/vnc/socket"
+
+priv linear struct Feeder { hands: Hands, outbox: server.http.Outbox }
+
+priv linear struct Viewer { display: Display, dialled: str, seat: u64, hands: Hands, clip: Clip, looks_at: u64, is_cut_off: bool }
+
+priv const LOOK_EVERY_NS: u64 = 5000000000
+priv const HIGH_WATER: u64 = 4194304
+priv const PAUSE_NS: u64 = 5000000
+priv const READ_BYTES: u64 = 65536
+priv const QUIET_MS: u64 = 60000
+priv const BROKEN: u16 = 1011
+priv const UNSTATED: u16 = 1005
+priv const NO_SERVER: str = "VNC server unavailable"
+priv const DESKTOP_REMOVED: str = "The desktop on this machine was removed."
+priv const SCREEN_WITHDRAWN: str = "This machine's screen is no longer shared."
+
+pub fn show_screen(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    let asked = request.said("displayId")
+    let offer = offer_of(app) ?? return .Taken
+    let display = asked_display(offer, asked) ?? return .Taken
+    if request.header("origin") is .Some(_) || request.header("sec-fetch-site") is .Some(_) { return turned_away(mut connection, "403 Forbidden")? }
+    if display.id() != asked { return turned_away(mut connection, "404 Not Found")? }
+
+    let conversation = connection.accept_socket(request)?
+    let outbox = conversation.outbox.share()
+    match move try dialled(display) {
+        .Ok(line) => {
+            let viewer = open_viewer(app, display, move line, outbox)
+            conversation.hold(mut connection, QUIET_MS, { moment, mut connection => viewer.take(app, moment, outbox) })
+            viewer.leave(app)
+        },
+        .Err(refusal) => {
+            outbox.close(BROKEN, refusal.message)
+            conversation.hold(mut connection, QUIET_MS, { moment, mut connection => () })
+        },
+    }
+    server.http.Outbox.release(move outbox)
+    server.http.Conversation.close(move conversation)
+    .Taken
+}
+
+priv linear struct Line { path: str, fd: std.os.Fd }
+
+priv fn dialled(display: Display) -> Line needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match private_socket(display.socket) {
+        .Refused { problem, .. } => fail server.thrown.Thrown.plain(why_not_reachable(display, problem)),
+        .Private { path } => match move try std.os.unix_connect(path) {
+            .Ok(fd) => Line { path: path.clone(), fd: move fd },
+            .Err(_) => fail server.thrown.Thrown.plain(NO_SERVER.clone()),
+        },
+    }
+}
+
+priv fn asked_display(offer: Offer, asked: str) -> Option<Display> {
+    if offer.displays.is_empty() { return .None }
+    let at = offer.displays.find_index({ display => display.id() == asked }) ?? 0
+    .Some(offer.displays[at].clone())
+}
+
+priv fn turned_away(mut connection: server.http.Connection, status: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Gone } {
+    connection.write_text("HTTP/1.1 $status\r\nConnection: close\r\n\r\n")?
+    .Taken
+}
+
+priv fn open_viewer(app: server.app.App, display: Display, move line: Line, outbox: server.http.Outbox) -> Viewer needs { server.app.AppHost } {
+    let Line { path, fd } = move line
+    let hands = Hands.new(move fd)
+    let seat = app.vnc_seats.join(display.socket, outbox, hands)
+    if display.is_screen { app.later(.GreetScreen, server.values.object()) }
+    let clip = Clip.new(app, display, outbox)
+    feed(app, Feeder { hands: hands.share(), outbox: outbox.share() })
+    let looks_at = std.sys.Clock.now() + LOOK_EVERY_NS
+    outbox.wake_at(looks_at)
+    Viewer { display: display.clone(), dialled: path, seat, hands: move hands, clip: move clip, looks_at, is_cut_off: false }
+}
+
+priv fn Viewer.take(mut viewer: Viewer, app: server.app.App, moment: server.http.Moment, outbox: server.http.Outbox) needs { server.app.AppHost } {
+    if viewer.is_cut_off { return }
+    match moment {
+        .Heard { message: .Text { text } } => viewer.take_text(app, text),
+        .Heard { message: .Binary { bytes } } => viewer.take_input(app, bytes),
+        .Woken => viewer.look_again(app, outbox),
+        .Quiet => {},
+    }
+    outbox.wake_at(viewer.due())
+}
+
+priv fn Viewer.take_text(mut viewer: Viewer, app: server.app.App, text: str) needs { server.app.AppHost } {
+    let may_control = app.vnc_seats.may_control(viewer.seat)
+    if !viewer.clip.receive(app, text, may_control) { app.vnc_seats.receive(viewer.seat, text) }
+}
+
+priv fn Viewer.take_input(viewer: Viewer, app: server.app.App, bytes: Vec<u8>) needs { server.app.AppHost } {
+    let _ = viewer.hands.pass(bytes, { kind =>
+        match kind {
+            .Input => app.vnc_seats.may_control(viewer.seat),
+            .Clipboard => app.vnc_seats.may_control(viewer.seat),
+            .Resize => !viewer.display.is_screen && app.vnc_seats.may_resize(viewer.seat),
+            .Other => true,
+        }
+    })
+}
+
+priv fn Viewer.look_again(mut viewer: Viewer, app: server.app.App, outbox: server.http.Outbox) needs { server.app.AppHost } {
+    if viewer.why_withdrawn(app) is .Some(reason) {
+        viewer.is_cut_off = true
+        outbox.close(BROKEN, reason)
+        viewer.hands.hang_up()
+        return
+    }
+    viewer.looks_at = std.sys.Clock.now() + LOOK_EVERY_NS
+    let may_control = app.vnc_seats.may_control(viewer.seat)
+    viewer.clip.catch_up(app, may_control)
+}
+
+priv fn Viewer.why_withdrawn(viewer: Viewer, app: server.app.App) -> Option<str> needs { server.app.AppHost } {
+    let withdrawn = if viewer.display.is_screen { SCREEN_WITHDRAWN.clone() } else { DESKTOP_REMOVED.clone() }
+    let offer = offer_of(app) ?? return .Some(withdrawn)
+    let at = offer.displays.find_index({ display => display.socket == viewer.display.socket }) ?? return .Some(withdrawn)
+    match private_socket(viewer.display.socket) {
+        .Refused { problem, .. } => .Some(why_not_reachable(offer.displays[at], problem)),
+        .Private { path } => if path == viewer.dialled { .None } else { .Some(withdrawn) },
+    }
+}
+
+priv fn Viewer.due(viewer: Viewer) -> u64 {
+    std.num.min(viewer.looks_at, viewer.clip.due() ?? viewer.looks_at)
+}
+
+priv fn Viewer.leave(move viewer: Viewer, app: server.app.App) needs { server.app.AppHost } {
+    let Viewer { display, dialled, seat, hands, clip, looks_at, is_cut_off } = move viewer
+    Clip.close(move clip)
+    app.vnc_seats.leave(seat)
+    hands.hang_up()
+    Hands.release(move hands)
+}
+
+priv fn feed(app: server.app.App, move feeder: Feeder) needs { server.app.AppHost } {
+    app.crew.keep(std.sys.Thread.spawn<Feeder, ()>(move feeder, std.sys.Thread.Options {}, |move feeder| {
+        feeder.run()
+        Feeder.end(move feeder)
+    }), { move refused => Feeder.end(move refused) })
+}
+
+priv fn Feeder.run(feeder: Feeder) needs { server.app.AppHost } {
+    let chunk: Vec<u8> = Vec.filled(READ_BYTES, 0)
+    loop {
+        while feeder.outbox.waiting_bytes() >= HIGH_WATER && feeder.outbox.is_open() { std.sys.Clock.sleep(std.time.nanos(PAUSE_NS)) }
+        match feeder.hands.read(mut chunk) {
+            .Some(count) => {
+                if count == 0 { return feeder.outbox.close(UNSTATED, "") }
+                feeder.outbox.send_binary(chunk[..count])
+            },
+            .None => return feeder.outbox.close(BROKEN, NO_SERVER),
+        }
+    }
+}
+
+priv fn Feeder.end(move feeder: Feeder) needs { std.os.Libc } {
+    let Feeder { hands, outbox } = move feeder
+    Hands.release(move hands)
+    server.http.Outbox.release(move outbox)
+}

@@ -1,0 +1,73 @@
+namespace server.standings
+
+priv const HARNESSES: str = "harness-readiness"
+priv const ACCOUNTS: str = "harness-accounts"
+priv const SIGN_IN_FIRST: str = "Sign in required"
+
+pub fn publish_accounts(app: server.app.App) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    let shown: Vec<server.values.Value> = []
+    for harness in server.catalog.HARNESS_IDS {
+        for account in server.signins.accounts_of(app, harness)? {
+            shown.push(server.values.object()
+                .with_text("harnessId", harness)
+                .with_text("label", account.said("label"))
+                .with_some_text("email", account.owned("email"))
+                .with_text("authState", account.said("authState"))
+                .with_text("profileKind", account.said("profileKind")))
+        }
+    }
+    publish(app, ACCOUNTS, server.values.object().with("accounts", server.values.list(shown)), [])?.len() > 0
+}
+
+pub fn publish_harnesses(app: server.app.App, refusals: server.values.Value, answers: Vec<server.values.Value>) needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
+    let harnesses = server.harnesses.listed(app, server.harnesses.Wanted { looking: .Stored, with_installs: true })?
+    let rows = [standing_row(app, harness, refusals.owned(harness.said("id"))) for harness in harnesses]
+    server.text.sort_by_name(mut rows, .Full, { row => row.said("id") })
+    let _ = publish(app, HARNESSES, server.values.object().with("harnesses", server.values.list(rows)), answers)?
+}
+
+priv fn standing_row(app: server.app.App, harness: server.values.Value, refusal: Option<str>) -> server.values.Value needs { server.app.AppHost } {
+    let is_installed = harness.record("readiness").said("state") == "ready"
+    let has_access = !app.settings.has_sign_ins || has_signed_in(harness)
+    let state = state_of(harness, refusal, is_installed, has_access)
+    let reason = reason_for(harness, state, refusal)
+    server.values.object()
+        .with_text("id", harness.said("id"))
+        .with_text("name", harness.said("name"))
+        .with_text("symbolName", harness.said("symbolName"))
+        .with_text("state", state)
+        .with_flag("installed", is_installed)
+        .with_flag("authRequired", harness.record("auth").said("state") != "notRequired")
+        .with_flag("needsSignIn", is_wanted(harness) && is_installed && !has_access)
+        .with_flag("canUninstall", is_installed && app.settings.has_installs && server.installs.can_uninstall(app, harness))
+        .with_some_text("reason", reason)
+        .with_some_text("version", if is_installed { harness.record("readiness").filled("version") } else { .None })
+}
+
+priv fn state_of(harness: server.values.Value, refusal: Option<str>, is_installed: bool, has_access: bool) -> str {
+    let phase = harness.record("lifecycle").said("phase")
+    let is_refused = if refusal is .Some(reason) { reason != SIGN_IN_FIRST } else { false }
+    if phase == "failed" || is_refused { return "blocked" }
+    if phase == "installing" || phase == "uninstalling" { return phase }
+    if !is_wanted(harness) { return "disabled" }
+    if !is_installed { return "notInstalled" }
+    if has_access { "ready" } else { "signInRequired" }
+}
+
+priv fn reason_for(harness: server.values.Value, state: str, refusal: Option<str>) -> Option<str> {
+    let sign_in = harness.record("auth")
+    let reason: Option<str> = match state {
+        "blocked" => if refusal is .None { harness.record("lifecycle").owned("error") } else { refusal.clone() },
+        "notInstalled" => harness.record("readiness").owned("detail"),
+        "signInRequired" => if sign_in.said("state") == "error" || sign_in.said("state") == "unavailable" { sign_in.owned("detail") } else { .None },
+        _ => .None,
+    }
+    if reason == .Some("") { .None } else { reason }
+}
+
+priv fn is_wanted(harness: server.values.Value) -> bool { harness.flag_of("desiredEnabled") ?? harness.is_on("enabled") }
+
+priv fn has_signed_in(harness: server.values.Value) -> bool {
+    let state = harness.record("auth").said("state")
+    state == "authenticated" || state == "notRequired"
+}

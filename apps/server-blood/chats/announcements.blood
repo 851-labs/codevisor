@@ -1,0 +1,72 @@
+namespace server.chats
+
+priv const INSERT_ANNOUNCEMENT: str = "insert into session_announcements (session_id, type, detail, created_at) values (?, ?, ?, ?)"
+priv const PENDING_ANNOUNCEMENTS: str = "select id, type, detail from session_announcements where session_id = ? order by id"
+priv const ANNOUNCING_SESSIONS: str = "select distinct session_id from session_announcements order by session_id"
+priv const FORGET_ANNOUNCEMENT: str = "delete from session_announcements where id = ?"
+priv const ANNOUNCED_ACTION: str = "select action_kind from session_announced_actions where session_id = ?"
+priv const RECORD_ACTION: str = """
+    insert into session_announced_actions (session_id, action_kind) values (?, ?)
+    on conflict(session_id) do update set action_kind = excluded.action_kind
+    """
+priv const NOTE_WAKE: str = "insert into session_event_wakes (subscriber_id, source_id) values (?, ?) on conflict do nothing"
+priv const WOKEN_BY: str = "select source_id from session_event_wakes where subscriber_id = ?"
+priv const FORGET_WAKES: str = "delete from session_event_wakes where subscriber_id = ?"
+
+pub fn session_announcements(mut db: server.db.Database, session: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let announcements: Vec<server.values.Value> = []
+    for row in db.rows(PENDING_ANNOUNCEMENTS, [sql.text(session)])? {
+        let kind = row.owned("type") ?? ""
+        let .Some(field) = detail_field(kind) else { continue }
+        let detail = stored_object(row.owned("detail") ?? "")
+        announcements.push(server.db.shown(row, "id type").with_text(field, detail.owned(field) ?? ""))
+    }
+    announcements
+}
+
+pub fn announcing_sessions(mut db: server.db.Database) -> Vec<str> needs { server.db.Host } fails { server.db.Failure } { db.texts(ANNOUNCING_SESSIONS, [])? }
+
+pub fn forget_announcement(mut db: server.db.Database, id: i64) needs { server.db.Host } fails { server.db.Failure } { let _ = db.run(FORGET_ANNOUNCEMENT, [.Int(id)])? }
+
+pub fn note_wake(mut db: server.db.Database, subscriber: str, source: str) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(NOTE_WAKE, [sql.text(subscriber), sql.text(source)])?
+}
+
+pub fn woken_by(mut db: server.db.Database, session: str) -> Vec<str> needs { server.db.Host } fails { server.db.Failure } { db.texts(WOKEN_BY, [sql.text(session)])? }
+
+pub fn forget_wakes(mut db: server.db.Database, session: str) needs { server.db.Host } fails { server.db.Failure } { let _ = db.run(FORGET_WAKES, [sql.text(session)])? }
+
+priv fn detail_field(kind: str) -> Option<str> {
+    match kind.clone() {
+        "errored" => .Some("message"),
+        "waiting_for_user" => .Some("kind"),
+        "user_message" => .Some("text"),
+        _ => .None,
+    }
+}
+
+priv fn project_announcements(mut db: server.db.Database, event: Event, payload: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    match event.kind.clone() {
+        "session.error" => announce(mut db, event, "errored", server.values.object().with_text("message", said(payload, "message")))?,
+        "session.attention.updated" => announce_action(mut db, event, payload.owned("actionRequiredKind"))?,
+        "session.output" => if payload.is_text("role", "user") { announce_message(mut db, event, payload)? },
+        _ => {},
+    }
+}
+
+priv fn announce(mut db: server.db.Database, event: Event, kind: str, detail: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(INSERT_ANNOUNCEMENT, [sql.text(event.session_id), sql.text(kind), sql.text(detail.to_json()), sql.text(event.created_at)])?
+}
+
+priv fn announce_action(mut db: server.db.Database, event: Event, action: Option<str>) needs { server.db.Host } fails { server.db.Failure } {
+    let previous = db.text(ANNOUNCED_ACTION, [sql.text(event.session_id)])?
+    let _ = db.run(RECORD_ACTION, [sql.text(event.session_id), server.db.maybe(action)])?
+    let .Some(kind) = action else { return }
+    if previous != action { announce(mut db, event, "waiting_for_user", server.values.object().with_text("kind", kind))? }
+}
+
+priv fn announce_message(mut db: server.db.Database, event: Event, payload: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    if !payload.is_text("origin", "event") { forget_wakes(mut db, event.session_id)? }
+    if payload.has("origin") || payload.has("sentByAgentId") { return }
+    announce(mut db, event, "user_message", server.values.object().with_text("text", payload.owned("text") ?? ""))?
+}

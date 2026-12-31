@@ -1,0 +1,194 @@
+namespace server.terminals
+
+pub bundle TerminalHost = { ScreenEngine, ShellHost, LaunchHost, std.sys.Stdio }
+
+pub linear struct Terminals {
+    pub launcher: Launcher,
+    pub data: str,
+    pub trees: server.processes.Trees,
+    pub events: std.sync.Sink<TerminalEvent>,
+    pub list: Vec<Terminal>,
+    pub shells: Vec<Shell>,
+    pub sessions: Map<str, str>,
+    pub connections: Map<u64, str>,
+    pub starts: Vec<Start>,
+    pub closings: Vec<Closing>,
+    pub waiting_calls: Map<u64, WaitingCall>,
+    pub saving: Saving,
+    pub effects: Vec<Effect>,
+    pub frames: Map<u64, Vec<Frame>>,
+    priv next_call: u64,
+    priv next_key: u64,
+}
+
+pub enum WaitingCall { Environment, Desktop, Stop { terminal: str } }
+
+pub fn Terminals.new(
+    data: str,
+    first_call: u64,
+    move launcher: Launcher,
+    move trees: server.processes.Trees,
+    move events: std.sync.Sink<TerminalEvent>,
+) -> Terminals needs { std.sys.Clock } {
+    Terminals {
+        launcher,
+        data: data.clone(),
+        trees: move trees,
+        events: move events,
+        list: Vec.new_linear<Terminal>(),
+        shells: Vec.new_linear<Shell>(),
+        sessions: Map.new<str, str>(),
+        connections: Map.new<u64, str>(),
+        starts: [],
+        closings: [],
+        waiting_calls: Map.new<u64, WaitingCall>(),
+        saving: Saving.new(std.sys.Clock.now()),
+        effects: [],
+        frames: Map.new<u64, Vec<Frame>>(),
+        next_call: first_call,
+        next_key: 1,
+    }
+}
+
+pub fn Terminals.release(move terminals: Terminals) needs { ScreenEngine, std.os.Libc } {
+    let Terminals {
+        launcher,
+        data,
+        trees,
+        events,
+        list,
+        shells,
+        sessions,
+        connections,
+        starts,
+        closings,
+        waiting_calls,
+        saving,
+        effects,
+        frames,
+        next_call,
+        next_key,
+    } = move terminals
+    std.Vec.drain_with(move list, { move terminal => Terminal.free(move terminal) })
+    std.Vec.drain_with(move shells, { move shell => Shell.release(move shell) })
+    server.processes.Trees.release(move trees)
+    std.sync.Sink.release(move events)
+}
+
+pub fn Terminals.handle(mut terminals: Terminals, move event: TerminalEvent) needs { TerminalHost } {
+    match move event {
+        .Ready | .Finish => {},
+        .Asked { request, command } => terminals.answer(request, command),
+        .Replied { call, reply } => terminals.take_reply(call, reply),
+        .Output { key, text } => terminals.take_output(key, text),
+        .Ended { key } => {
+            let .Some(at) = terminals.shell_position(key) else { return }
+            terminals.shells[at].note_ended()
+            terminals.retire_if_over(at)
+        },
+        .Exited { key, code } => terminals.take_exit(key, code),
+        .TreeStopped { key, failure } => terminals.take_stopped(key, failure),
+        .Save => terminals.finish_saving(),
+    }
+}
+
+pub fn Terminals.run_due(mut terminals: Terminals) needs { TerminalHost } {
+    let now = std.sys.Clock.now()
+    for at in 0..terminals.list.len() {
+        if terminals.list[at].titles.settle(now) is .Some(status) { terminals.announce_title(at, status) }
+    }
+    for shell in terminals.shells { if (shell.end_by ?? now + 1) <= now { shell.stop_reading() } }
+    terminals.save_if_due(now)
+}
+
+pub fn Terminals.next_due(terminals: Terminals) -> u64 {
+    let soonest = terminals.saving.next_due()
+    for terminal in terminals.list { soonest = std.num.min(soonest, terminal.titles.due ?? soonest) }
+    for shell in terminals.shells { soonest = std.num.min(soonest, shell.end_by ?? soonest) }
+    soonest
+}
+
+pub fn Terminals.call(mut terminals: Terminals, move call: Call, move waiting: Option<WaitingCall>) -> u64 {
+    let id = terminals.next_call
+    terminals.next_call += 1
+    if waiting is .Some(kind) { terminals.waiting_calls.insert(id, kind.clone()) }
+    terminals.effects.push(.Call { id, call })
+    id
+}
+
+pub fn Terminals.new_key(mut terminals: Terminals) -> u64 {
+    let key = terminals.next_key
+    terminals.next_key += 1
+    key
+}
+
+pub fn Terminals.done(mut terminals: Terminals, request: u64) { terminals.effects.push(.Done { request }) }
+
+pub fn Terminals.refuse(mut terminals: Terminals, request: u64, operation: str, message: str) {
+    terminals.effects.push(.Failed { request, operation: operation.clone(), message: message.clone() })
+}
+
+pub fn Terminals.position(terminals: Terminals, id: str) -> Option<u64> { terminals.list.find_index { terminal => terminal.id == id } }
+
+pub fn Terminals.shell_position(terminals: Terminals, key: u64) -> Option<u64> { terminals.shells.find_index { shell => shell.key == key } }
+
+pub fn Terminals.position_of_shell(terminals: Terminals, key: u64) -> Option<u64> {
+    terminals.list.find_index { terminal => terminal.shell_key() == .Some(key) }
+}
+
+pub fn Terminals.wanted(mut terminals: Terminals, request: u64, operation: str, id: str) -> Option<u64> {
+    let found = terminals.position(id)
+    if found is .None { terminals.refuse(request, operation, "Terminal not found: $id") }
+    found
+}
+
+priv fn Terminals.answer(mut terminals: Terminals, request: u64, command: Command) needs { TerminalHost } {
+    match command {
+        .Create { session, launch, size, attach_only, overrides } => {
+            terminals.create(request, session, ShellRequest { launch: launch.clone(), size, overrides: overrides.clone(), resume_file: .None }, attach_only)
+        },
+        .Connect { terminal, last_seq, connection } => terminals.connect(request, terminal, last_seq, connection),
+        .Disconnect { connection } => {
+            terminals.disconnect(connection)
+            terminals.done(request)
+        },
+        .Client { terminal, frame } => terminals.take_client_frame(request, terminal, frame),
+        .Release { terminal, client } => {
+            terminals.release_client(terminal, client)
+            terminals.done(request)
+        },
+        .Close { terminal } => terminals.close(request, "closeTerminal", terminal),
+        .CloseSession { session } => terminals.close_session(request, session),
+        .CloseSessions { prefix } => terminals.close_sessions(request, prefix),
+        .ReadScreen { terminal, as_text } => terminals.read_screen(request, terminal, as_text),
+        .Register { terminal, session, fixes_newlines, can_stop } => {
+            terminals.register(terminal, session, fixes_newlines, can_stop)
+            terminals.done(request)
+        },
+        .ExternalOutput { terminal, text } => {
+            terminals.take_external_output(terminal, text)
+            terminals.done(request)
+        },
+        .ExternalExit { terminal, code } => {
+            terminals.take_external_exit(terminal, code)
+            terminals.done(request)
+        },
+        .RemoveExternal { terminal } => {
+            terminals.remove_external(terminal)
+            terminals.done(request)
+        },
+        .Save => {
+            terminals.finish_saving()
+            terminals.done(request)
+        },
+    }
+}
+
+priv fn Terminals.take_reply(mut terminals: Terminals, call: u64, reply: Reply) needs { TerminalHost } {
+    let .Some(waiting) = terminals.waiting_calls.remove(call) else { return }
+    match waiting {
+        .Environment => terminals.launch_with(call, reply),
+        .Desktop => terminals.restart_restored(),
+        .Stop { terminal } => { if terminals.position(terminal) is .Some(at) { terminals.finish_closing(at) } },
+    }
+}

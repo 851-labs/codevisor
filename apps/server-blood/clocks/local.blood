@@ -1,0 +1,30 @@
+namespace server.clocks
+
+@derive(Copy, Eq) pub enum Repeated { Earlier, Later }
+
+pub fn instant_of(zone: time.TimeZone, local: i64, repeated: Repeated) -> i64 {
+    match zone.resolve_local(local) {
+        .Unique(known) => local - known.offset_secs.to_i64(),
+        .Ambiguous { earlier, later } => local - (if repeated == .Earlier { earlier.offset_secs } else { later.offset_secs }).to_i64(),
+        .Gap { before, .. } => local - before.offset_secs.to_i64(),
+    }
+}
+
+pub fn local_seconds(zone: time.TimeZone, seconds: i64) -> i64 { seconds + offset_at(zone, seconds) }
+
+pub fn zone_label(zone: time.TimeZone, seconds: i64) -> str {
+    let known = zone.offset_at(seconds)
+    let offset = known.offset_secs.to_i64()
+    if SHORT_NAMES.to_vec().contains("${known.abbrev} ${offset / SECONDS_IN_HOUR}") { return known.abbrev.clone() }
+    if offset == 0 { return "GMT" }
+    let minutes = floor_rem(if offset < 0 { 0 - offset } else { offset }, SECONDS_IN_HOUR) / SECONDS_IN_MINUTE
+    let hours = (if offset < 0 { 0 - offset } else { offset }) / SECONDS_IN_HOUR
+    let tail = if minutes == 0 { "" } else { ":${two_digits(minutes)}" }
+    "GMT${if offset < 0 { "-" } else { "+" }}$hours$tail"
+}
+
+pub fn two_digits(number: i64) -> str { if number < 10 { "0$number" } else { "$number" } }
+
+priv const SHORT_NAMES: [str; 13] = [
+    "UTC 0", "EST -5", "EDT -4", "CST -6", "CDT -5", "MST -7", "MDT -6", "PST -8", "PDT -7", "AKST -9", "AKDT -8", "HST -10", "HDT -9",
+]

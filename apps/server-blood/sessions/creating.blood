@@ -1,0 +1,123 @@
+namespace server.sessions
+
+pub struct Created { pub session: server.values.Value, pub is_new: bool }
+
+pub fn create_if_missing(app: server.app.App, wanted: server.values.Value, is_announced: bool = true, caller: Option<server.chats.AgentRef> = .None) -> Created needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(id) = wanted.owned("id") else { return created(app, wanted.clone().with_text("id", server.db.new_id()), is_announced, caller)? }
+    let key = std.text.lower(id)
+    let known = wanted.clone().with_text("id", key)
+    app.in_lane("create:$key", { =>
+        if session_of(app, key)? is .Some(session) { return Created { session, is_new: false } }
+        created(app, known, is_announced, caller)?
+    })?
+}
+
+pub fn start_picks(app: server.app.App, wanted: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    if wanted.has("configSelections") { return wanted.clone() }
+    let .Some(source) = server.text.either(wanted.owned("createdByAgentId"), wanted.owned("forkedFromAgentId")) else { return wanted.clone() }
+    let .Ok(parent) = try summary_of(app, source) else { return wanted.clone() }
+    if parent.said("harnessId") != wanted.said("harnessId") { return wanted.clone() }
+
+    let runtime = app.with_store({ mut store => server.workspaces.runtime_state(mut store.db, parent.said("id"))? })?
+    let picks = with_running_thought_level(server.values.object(), runtime)
+    let unavailable = parent.record("unavailableConfigSelections")
+    let selections = parent.record("configSelections")
+    for name in selections.names() {
+        let value = selections.said(name)
+        if unavailable.owned(name) != .Some(value.clone()) { picks.put(name, server.values.text(value)) }
+    }
+    if picks.names().len == 0 { wanted.clone() } else { wanted.clone().with("configSelections", picks) }
+}
+
+pub fn with_running_thought_level(selections: server.values.Value, runtime: server.values.Value) -> server.values.Value {
+    for option in runtime.items_of("configOptions") {
+        if !option.is_text("category", "thought_level") || !offered_values(option).contains(option.said("currentValue")) { continue }
+        let id = option.said("id")
+        if selections.has(id) { return selections.clone() }
+        return selections.clone().with_text(id, option.said("currentValue"))
+    }
+    selections.clone()
+}
+
+pub fn offered_values(option: server.values.Value) -> Vec<str> {
+    let values: Vec<str> = []
+    for entry in option.items_of("options") {
+        if entry.has("value") { values.push(entry.said("value")) }
+        for choice in entry.items_of("options") { values.push(choice.said("value")) }
+    }
+    values
+}
+
+pub fn refuse_unverified(app: server.app.App, claimed: server.values.Value, caller: Option<server.chats.AgentRef>) fails { server.http.Refused } {
+    let .Some(agent) = claimed.owned("agentId") else { return }
+    let .Some(machine) = claimed.owned("machineId") else { return }
+    if machine == app.settings.id { return }
+    if caller is .Some(known) { if known.agent == agent && known.machine == machine { return } }
+    fail server.http.refused(403, "Only the machine an agent runs on can act on its behalf")
+}
+
+pub fn creator_in(wanted: server.values.Value) -> server.values.Value {
+    server.values.object().with_some_text("agentId", wanted.owned("createdByAgentId")).with_some_text("machineId", wanted.owned("createdByAgentMachineId"))
+}
+
+pub fn workspace_order(request: server.values.Value) -> server.values.Value {
+    server.values.object().with_copy("sidebarOrderHead", request).with_copy("sidebarPosition", request)
+}
+
+pub fn has_workspace_in(app: server.app.App, workspace: str, project: server.values.Value) -> bool needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(existing) = workspace_of(app, workspace)? else { return false }
+    let owner = existing.said("projectId")
+    let id = project.said("id")
+    if !is_same(owner, id) { fail server.http.refused(409, "Workspace $workspace belongs to project $owner, not $id") }
+    true
+}
+
+priv fn created(app: server.app.App, wanted: server.values.Value, is_announced: bool, caller: Option<server.chats.AgentRef>) -> Created needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let project = server.projects.project_or_fail(app, wanted.said("projectId"))?
+    let session = new_session(app, wanted, project, caller)?
+    if is_announced { let _ = app.say("session.created", session.said("id"), session)? }
+    server.telemetry.count_sub_agent(app, wanted)
+    Created { session, is_new: true }
+}
+
+pub fn prepared_session(app: server.app.App, wanted: server.values.Value, project: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let request = start_picks(app, wanted)?
+    let folder = session_folder(app, project, request.owned("worktreeName"))?
+    let account = new_chat_account(app, request, std.text.lower(wanted.said("id")))?
+    let agent = new_agent(app, request, project, folder, account)?
+    request.clone().with_some_text("harnessAccountId", account.id).with_text("agentSessionId", agent)
+}
+
+priv fn new_session(app: server.app.App, wanted: server.values.Value, project: server.values.Value, caller: Option<server.chats.AgentRef>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    refuse_unverified(app, creator_in(wanted), caller)?
+    let request = start_picks(app, wanted)?
+    let folder = session_folder(app, project, request.owned("worktreeName"))?
+    let account = new_chat_account(app, request, std.text.lower(wanted.said("id")))?
+    let workspace = request.owned("workspaceId")
+    let is_known = if workspace is .Some(id) { has_workspace_in(app, id, project)? } else { false }
+    let agent = new_agent(app, request, project, folder, account)?
+    let record = request.clone()
+        .with_copy_as("projectId", project, "id")
+        .with_some_text("harnessAccountId", account.id)
+        .with_text("agentSessionId", agent)
+    let is_fresh = !request.has("agentSessionId") && agent != ""
+
+    let session = saved_session(app, record, project, folder, is_known)?
+    if is_fresh { app.with_store({ mut store => server.chats.mark_agent_fresh(mut store.db, session.said("id"), agent)? })? }
+    session
+}
+
+priv fn saved_session(app: server.app.App, record: server.values.Value, project: server.values.Value, folder: str, is_known: bool) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(workspace) = record.owned("workspaceId") else { return app.with_store({ mut store => server.workspaces.create_session(mut store.db, record)? })? }
+    let request = server.values.object()
+        .with("workspace", workspace_order(record)
+            .with_text("id", std.text.lower(workspace))
+            .with_copy_as("projectId", project, "id")
+            .with_text("name", record.owned("worktreeName") ?? project.said("name"))
+            .with_flag("hasCustomName", false)
+            .with_text("rootDirectory", folder))
+        .with("session", record.clone().without("workspaceId"))
+    let made = app.with_store({ mut store => server.workspaces.create_workspace_with_session(mut store.db, request)? })?
+    if !is_known { let _ = app.say("workspace.updated", made.record("workspace").said("id"), made.record("workspace"))? }
+    made.record("session")
+}

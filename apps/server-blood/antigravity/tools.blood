@@ -1,0 +1,58 @@
+namespace server.antigravity
+
+priv const TITLED_BY: [str; 5] = [
+    "CommandLine Command",
+    "TargetFile AbsolutePath FilePath DirectoryPath",
+    "Query Pattern SearchPath",
+    "Url",
+    "toolSummary toolAction",
+]
+
+pub struct Described { pub kind: str, pub title: str, pub input: server.values.Value, pub is_agent: bool = false }
+
+pub fn described(tool: str, parameters: server.values.Value) -> Described {
+    match tool {
+        "invoke_subagent" => return described_agent(parameters),
+        "call_mcp_tool" => if described_gateway_call(parameters) is .Some(call) { return call },
+        _ => {},
+    }
+    Described { kind: kind_of(tool), title: title_of(tool, parameters), input: parameters.clone() }
+}
+
+priv fn kind_of(tool: str) -> str {
+    match tool {
+        "view_file" | "view_file_outline" | "view_code_item" | "list_dir" => "read",
+        "write_to_file" | "replace_file_content" | "multi_replace_file_content" => "edit",
+        "run_command" | "send_command_input" | "command_status" => "execute",
+        "grep_search" | "find_by_name" | "codebase_search" => "search",
+        "read_url_content" | "search_web" => "fetch",
+        _ => "other",
+    }
+}
+
+priv fn title_of(tool: str, parameters: server.values.Value) -> str {
+    for names in TITLED_BY { if text_parameter(parameters, names.split(" ")) is .Some(title) { return title } }
+    tool.clone()
+}
+
+priv fn described_agent(parameters: server.values.Value) -> Described {
+    let prompts: Vec<str> = []
+    for entry in listed_parameter(parameters, "Subagents") {
+        if text_parameter(entry, ["Prompt", "Task"]) is .Some(prompt) { prompts.push(prompt) }
+    }
+    if prompts.len() == 0 { return Described { kind: "agent", title: "Agent", input: server.values.object(), is_agent: true } }
+    let more = if prompts.len() > 1 { " (+${prompts.len() - 1} more)" } else { "" }
+    Described {
+        kind: "agent",
+        title: "Agent: ${server.harness.task_snippet(prompts[0])}$more",
+        input: server.values.object().with_text("prompt", std.text.join(prompts, "\n\n")),
+        is_agent: true,
+    }
+}
+
+priv fn described_gateway_call(parameters: server.values.Value) -> Option<Described> {
+    let owner = text_parameter(parameters, ["ServerName"])?
+    let tool = text_parameter(parameters, ["ToolName"])?
+    let given = parameter(parameters, ["Arguments"]) ?? server.values.null()
+    .Some(Described { kind: "other", title: "$owner.$tool", input: if given.is_object() { given } else { server.values.object() } })
+}

@@ -1,0 +1,61 @@
+namespace server.antigravity
+
+priv const TOOLS_FILE: str = "mcp_config.json"
+priv const OWNER_ONLY: u32 = 384
+
+pub struct GatewaySetup { pub args: Vec<str>, pub env: server.environment.Environment }
+
+pub fn offer_tools(host: server.harness.Host, gateway: server.harness.ToolGateway, launch: AccountLaunch) -> GatewaySetup needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let own = server.files.join(host.home, ".gemini")
+    let borrowed = server.files.join(host.data, "harness-launch/antigravity/gemini")
+    let root = launch.folder.clone() ?? borrowed
+    match try write_setup(own, root, gateway, launch.folder is .None) {
+        .Ok(_) => {},
+        .Err(problem) => fail server.harness.Failure.of(problem),
+    }
+    let env = launch.env.clone()
+    env.set(server.bridge.URL_VARIABLE, gateway.url)
+    env.set(server.bridge.TOKEN_VARIABLE, gateway.token)
+    GatewaySetup { args: if launch.folder is .None { ["--gemini_dir=$root"] } else { [] }, env }
+}
+
+priv fn write_setup(own: str, root: str, gateway: server.harness.ToolGateway, is_borrowed: bool) needs { server.harness.HarnessHost } fails { server.thrown.Thrown } {
+    if is_borrowed { borrow_profile(own, root)? }
+    server.files.create_folders(server.files.join(root, "config"))?
+    let program = std.sys.Process.self_path() ?? ""
+    let bridge = server.values.object().with("args", server.values.texts([server.bridge.COMMAND])).with_text("command", program)
+    let tools = tools_in(server.files.join(own, "config/$TOOLS_FILE")).with(gateway.name, bridge)
+    let settings = server.values.object().with("mcpServers", tools)
+    write_if_changed(server.files.join(root, "config/$TOOLS_FILE"), "${settings.to_pretty_json()}\n")?
+}
+
+priv fn borrow_profile(own: str, root: str) needs { std.sys.Fs, std.os.Libc } fails { server.thrown.Thrown } {
+    server.files.create_folders(server.files.join(own, "antigravity-cli"))?
+    link_entries(own, root, { name => name == "config" || name.starts_with(".") })?
+    link_entries(server.files.join(own, "config"), server.files.join(root, "config"), { name => name == TOOLS_FILE })?
+}
+
+priv fn link_entries(from: str, to: str, is_skipped: (str) -> bool) needs { std.sys.Fs, std.os.Libc } fails { server.thrown.Thrown } {
+    let .Ok(entries) = try server.files.entries_of(from) else { return }
+    server.files.create_folders(to)?
+    for entry in entries {
+        if is_skipped(entry.name) { continue }
+        let _: Option<()> = try std.os.symlink(server.files.join(from, entry.name), server.files.join(to, entry.name))
+    }
+}
+
+priv fn tools_in(path: str) -> server.values.Value needs { std.sys.Fs } {
+    let .Ok(text) = try server.files.text_of(path) else { return server.values.object() }
+    let .Some(settings) = server.values.parse_json_text(text) else { return server.values.object() }
+    settings.record("mcpServers")
+}
+
+priv fn write_if_changed(path: str, contents: str) needs { server.harness.HarnessHost } fails { server.thrown.Thrown } {
+    if (try server.files.text_of(path)) is .Ok(current) && current == contents { return }
+    let staging = "$path.${server.harness.new_id()}"
+    let file = server.files.create_file(staging, OWNER_ONLY)?
+    let written = try server.files.write_all(file, std.bytes.of_str(contents))
+    std.os.close_quiet(move file)
+    if written is .Err(problem) { fail problem.clone() }
+    server.files.rename(staging, path)?
+}

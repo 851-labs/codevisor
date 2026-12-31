@@ -1,0 +1,55 @@
+namespace server.claude
+
+priv const FAMILIES: [str; 4] = ["opus", "sonnet", "haiku", "fable"]
+priv const LONG_CONTEXT: str = "(?i)\\[1m\\]$$"
+priv const NAMED_FAMILY: str = "^(\\S+)(\\s+\\(.*\\))?$$"
+priv const VERSION_TEXT: str = "^\\d+(\\.\\d+)*$$"
+pub const EFFORTS: [str; 5] = ["low", "medium", "high", "xhigh", "max"]
+pub const DEFAULT_EFFORT: str = "default"
+
+pub struct Model { pub value: str, pub name: str, pub efforts: Vec<str>, pub has_fast_mode: bool }
+
+pub fn models_from(listed: Vec<server.values.Value>) -> Vec<Model> { [model_from(item) for item in listed if !item.is_text("value", "default")] }
+
+pub fn is_effort(value: str) -> bool { server.harness.is_one_of(value, EFFORTS) }
+
+pub fn resolved(models: Vec<Model>, value: str) -> Option<Model> {
+    let sanitized = server.harness.sanitized_model(value)
+    let values: Vec<str> = [model.value.clone() for model in models]
+    if server.harness.known_model(values, sanitized) is .Some(at) { return .Some(models[at].clone()) }
+    let family = family_of(sanitized)?
+    let related: Vec<Model> = [model.clone() for model in models if family_of(model.value) == .Some(family.clone())]
+    if related.len() > 1 {
+        let is_long = has_long_context(sanitized)
+        related.retain({ model => has_long_context(model.value) == is_long })
+    }
+    if related.len() == 1 { .Some(related[0].clone()) } else { .None }
+}
+
+priv fn model_from(item: server.values.Value) -> Model {
+    let levels = if item.is_on("supportsEffort") { item.texts_of("supportedEffortLevels") } else { [] }
+    levels.retain({ level => is_effort(level) })
+    Model { value: item.owned("value") ?? "", name: versioned_name(item), efforts: levels, has_fast_mode: item.is_on("supportsFastMode") }
+}
+
+priv fn versioned_name(item: server.values.Value) -> str {
+    let name = item.owned("displayName") ?? ""
+    let .Some(found) = server.text.first_match(name, NAMED_FAMILY) else { return name }
+    let family = found.said(1)
+    let description = item.owned("description") ?? ""
+    let end = description.find(" · ") ?? description.len
+    let lead = std.text.trim(description[..end]).clone()
+    let .Ok(version) = try lead.strip_prefix("$family ") else { return name }
+    if server.text.matches(version, VERSION_TEXT) { "$lead${found.said(2)}" } else { name }
+}
+
+priv fn family_of(value: str) -> Option<str> {
+    let normalized = std.text.lower(server.harness.sanitized_model(value))
+    for family in FAMILIES {
+        let is_named = normalized == family || normalized.starts_with("$family[") || normalized.contains("-$family-") || normalized.ends_with("-$family")
+        if is_named { return .Some(family.clone()) }
+    }
+    .None
+}
+
+priv fn has_long_context(value: str) -> bool { server.text.matches(server.harness.sanitized_model(value), LONG_CONTEXT) }

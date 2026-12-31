@@ -1,0 +1,99 @@
+namespace server.db
+
+priv const LATEST_EPOCH: i64 = 281474976710655
+priv const EPOCH_DIGITS: u64 = 12
+priv const SHORTEST_POSITION: u64 = 13
+priv const LONGEST_POSITION: u64 = 1024
+priv const LONGEST_PREFIX: u64 = 980
+priv const HEX_DIGITS: str = "0123456789abcdef"
+
+pub fn initial_workspace_position(epoch: i64, id: str) -> str { "${epoch_digits(LATEST_EPOCH - bounded(epoch))}${id_digits(id)}8" }
+
+pub fn workspace_position_epoch(position: str) -> i64 {
+    let epoch: i64 = 0
+    for at in 0..std.num.min(EPOCH_DIGITS, position.len()) { epoch = epoch * 16 + (digit_at(position, at) ?? 0).to_i64() }
+    LATEST_EPOCH - epoch
+}
+
+pub fn initial_pane_position(epoch: i64, id: str) -> str { "${epoch_digits(bounded(epoch))}${id_digits(id)}8" }
+
+pub fn next_pane_position(last: Option<str>, epoch: i64, id: str) -> str {
+    if last is .Some(known) && position_between(.Some(known.clone()), .None, id) is .Some(next) { return next }
+    initial_pane_position(epoch, id)
+}
+
+pub fn is_position(value: str) -> bool {
+    if value.len() < SHORTEST_POSITION || value.len() > LONGEST_POSITION { return false }
+    for at in 0..value.len() { if digit_of(value.byte(at)) is .None { return false } }
+    !value.ends_with("0")
+}
+
+pub fn position_between(lower: Option<str>, upper: Option<str>, id: str) -> Option<str> {
+    if lower is .Some(low) && !is_position(low) { return .None }
+    if upper is .Some(high) && !is_position(high) { return .None }
+    if lower is .Some(low) && upper is .Some(high) && !(low < high) { return .None }
+
+    let from = starting_point(lower, upper)
+    let to = upper.clone()
+    let shared = ""
+    let at: u64 = 0
+    while shared.len() < LONGEST_PREFIX {
+        let low = digit_at(from, at) ?? 0
+        let high = upper_digit(to, at)
+        if high > low + 1 { return .Some("$shared${HEX_DIGITS[(low + high) / 2..(low + high) / 2 + 1]}${id_digits(id)}8") }
+        shared.push(HEX_DIGITS[low..low + 1])
+        if low < high { to = .None }
+        at += 1
+    }
+    .None
+}
+
+priv fn starting_point(lower: Option<str>, upper: Option<str>) -> str {
+    if lower is .Some(low) { return low.clone() }
+    if upper is .Some(high) { return high[..EPOCH_DIGITS].clone() }
+    "ffffffffffff"
+}
+
+priv fn upper_digit(upper: Option<str>, at: u64) -> u64 {
+    match upper {
+        .Some(high) => digit_at(high, at) ?? 16,
+        .None => 16,
+    }
+}
+
+priv fn digit_at(text: str, at: u64) -> Option<u64> { if at < text.len() { digit_of(text.byte(at)) } else { .None } }
+
+priv fn digit_of(letter: u8) -> Option<u64> {
+    for at in 0..HEX_DIGITS.len() { if HEX_DIGITS.byte(at) == letter { return .Some(at) } }
+    .None
+}
+
+priv fn bounded(epoch: i64) -> i64 { std.num.min(LATEST_EPOCH - 1, std.num.max(0, epoch)) }
+
+priv fn epoch_digits(epoch: i64) -> str {
+    let digits = ""
+    let left = epoch.to_u64()
+    for _ in 0..EPOCH_DIGITS {
+        let digit = left % 16
+        digits = "${HEX_DIGITS[digit..digit + 1]}$digits"
+        left = left / 16
+    }
+    digits
+}
+
+priv fn id_digits(id: str) -> str {
+    if looks_like_id(id) { return "8${std.text.replace(std.text.ascii_lower_str(id), "-", "")}" }
+    let digits = "9"
+    for at in 0..id.len() {
+        let byte = id.byte(at).to_u64()
+        digits.push(HEX_DIGITS[byte / 16..byte / 16 + 1])
+        digits.push(HEX_DIGITS[byte % 16..byte % 16 + 1])
+    }
+    digits
+}
+
+priv fn looks_like_id(id: str) -> bool {
+    if id.len() != ID_LENGTH { return false }
+    for at in 0..id.len() { if id.byte(at) != DASH && !is_hex(id.byte(at)) { return false } }
+    true
+}

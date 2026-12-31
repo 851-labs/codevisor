@@ -1,0 +1,108 @@
+namespace server.claude
+
+pub fn State.hear_reply(mut state: State, message: server.values.Value) needs { Hearing } {
+    let parent = message.owned("parent_tool_use_id")
+    let reply = message.record("message")
+    let is_failure = if parent is .None { state.observe_reply(message, reply) } else { false }
+    if !server.harness.is_list(reply, "content") { return }
+    let stop = reply.owned("stop_reason")
+    if parent is .None && stop is .Some(reason) { state.turn.has_full_reply = !is_failure && reason == "end_turn" }
+    if is_failure { state.turn.has_full_reply = false }
+
+    let id = reply.owned("id")
+    let prose = prose_in(reply.items_of("content"))
+    let has_streamed = state.has_streamed_reply(parent, id)
+    if parent is .Some(owner) && prose is .Some(text) { let _ = state.reading.subagent_texts.put(owner.clone(), text.clone()) }
+    for block in reply.items_of("content") { state.show_block(block, parent, id, has_streamed) }
+    if parent is .Some(_) || is_failure || id is .None || id == state.reading.message { return }
+    state.show_whole_reply(prose, id ?? "", stop)
+}
+
+pub fn prose_in(content: [server.values.Value]) -> Option<str> {
+    let texts: Vec<str> = []
+    for block in content { if block.is_text("type", "text") && block.filled("text") is .Some(text) { texts.push(text) } }
+    if texts.len() == 0 { .None } else { .Some(std.text.join(texts, "\n\n")) }
+}
+
+priv fn State.has_streamed_reply(state: State, parent: Option<str>, id: Option<str>) -> bool {
+    let .Some(owner) = parent else { return false }
+    id is .Some(_) && state.reading.subagent_messages.get_cloned(owner) == id
+}
+
+priv fn State.observe_reply(mut state: State, message: server.values.Value, reply: server.values.Value) -> bool needs { server.harness.EmitHost } {
+    state.notice_turn()
+    if context_use(reply) is .Some(used) { state.context = .Some(used) }
+    let stopped = stopped_reply_text(reply)
+    let limit = limit_text(stopped.clone() ?? "")
+    if message.owned("error") is .Some(code) {
+        if limit is .Some(_) && (code == "rate_limit" || code == "billing_error") { state.trouble.limit = limit.clone() }
+        state.trouble.code = code
+        state.trouble.text = prose_in(reply.items_of("content"))
+        return true
+    }
+    if limit is .Some(_) {
+        state.trouble.code = "rate_limit"
+        state.trouble.limit = limit.clone()
+        return true
+    }
+    if stopped is .Some(text) && is_api_error(text) {
+        state.trouble.code = "overloaded"
+        state.trouble.text = .Some(text.clone())
+        return true
+    }
+    false
+}
+
+priv fn State.show_block(mut state: State, block: server.values.Value, parent: Option<str>, message: Option<str>, has_streamed: bool) needs { Hearing } {
+    if block.is_text("type", "text") {
+        let .Some(owner) = parent else { return }
+        let text = block.owned("text") ?? ""
+        if text == "" || has_streamed { return }
+        state.emitter.output(text_chunk("agent_message_chunk", text).with_text("parentToolCallId", owner).with_some_text("messageId", message))
+        return
+    }
+    if block.is_text("type", "tool_use") { state.show_call(block, parent) }
+}
+
+priv fn State.show_call(mut state: State, block: server.values.Value, parent: Option<str>) needs { Hearing } {
+    let id = block.owned("id") ?? "undefined"
+    let tool = block.owned("name") ?? "undefined"
+    let input = block.record("input")
+    if is_plan_tool(tool) {
+        if tool == "TodoWrite" && plan_from_todos(input) is .Some(plan) { state.emitter.output(plan.clone()) }
+        return
+    }
+    if is_task_tool(tool) {
+        let _ = state.calls.task_uses.put(id, TaskUse { tool, input })
+        return
+    }
+    if is_hidden_tool(tool) { return }
+    let stats = stats_from_input(state.folder, tool, input)
+    let skill = if tool == "Skill" { state.calls.begin_skill(id, input, parent) } else { server.values.object() }
+    let _ = state.calls.titles.put(id.clone(), tool_title(tool, input, .Finished))
+    let shown = tool_update(id)
+        .with_text("kind", tool_kind(tool))
+        .with_copy("rawInput", server.values.object().with("rawInput", server.harness.field_of(block, "input") ?? server.values.null()))
+        .with_text("status", "in_progress")
+        .with_text("title", tool_title(tool, input, .Running))
+        .with_all(skill)
+        .with_some_text("parentToolCallId", parent)
+    state.emitter.output(if stats is .Some(known) { shown.with("diffStats", server.values.list([known.clone()])) } else { shown })
+}
+
+priv fn State.show_whole_reply(mut state: State, prose: Option<str>, id: str, stop: Option<str>) needs { Hearing } {
+    if state.settle_forks(prose) {
+        state.forks.awaits_answer = true
+        return
+    }
+    let .Some(text) = prose else { return }
+    state.emitter.output(text_chunk("agent_message_chunk", text).with_text("messageId", id).with_some_text("phase", phase_of(stop ?? "")))
+}
+
+priv fn phase_of(stop: str) -> Option<str> {
+    match stop {
+        "end_turn" => .Some("final"),
+        "tool_use" => .Some("commentary"),
+        _ => .None,
+    }
+}

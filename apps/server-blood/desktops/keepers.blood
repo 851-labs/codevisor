@@ -1,0 +1,148 @@
+namespace server.desktops
+
+pub enum Keeper { Systemd { through: Vec<str> }, Process }
+
+pub struct Keepers { pub current: Keeper, pub other: Keeper }
+
+pub const COMMAND: str = "cli"
+
+priv const LOG_LINES: u64 = 15
+priv const STOP_MS: u64 = 5000
+
+fn Machine.keepers(machine: Machine) -> Keepers needs { MachineHost } {
+    if machine.user_systemd() is .Some(through) { return Keepers { current: .Systemd { through: through.clone() }, other: .Process } }
+    Keepers { current: .Process, other: .Systemd { through: [] } }
+}
+
+fn Keeper.kind(keeper: Keeper) -> str { if keeper is .Process { "process" } else { "systemd-user" } }
+
+fn Keeper.log_hint(keeper: Keeper, machine: Machine) -> str {
+    match keeper {
+        .Process => log_file(machine),
+        .Systemd { through } => {
+            let words = through.clone()
+            words.push("journalctl --user -u codevisor-desktop")
+            std.text.join(words, " ")
+        },
+    }
+}
+
+fn Keeper.start(keeper: Keeper, machine: Machine) needs { MachineHost } fails { server.thrown.Thrown } {
+    match keeper {
+        .Process => {
+            keeper.stop(machine)
+            server.files.create_folders(machine.logs)?
+            let command = std.sys.command(runner_words(machine)[0])
+            command.args = runner_words(machine)[1..].to_vec()
+            let pid = server.processes.leave_running(command, .File { path: log_file(machine), append: true })?
+            server.files.write_text(pid_file(machine), "$pid\n")?
+        },
+        .Systemd { through } => {
+            machine.write_unit()?
+            let _ = machine.as_user(through, "systemctl", ["daemon-reload"])
+            let _ = machine.as_user(through, "systemctl", ["enable", UNIT.clone()])
+            let _ = machine.as_user(through, "systemctl", ["restart", UNIT.clone()])
+        },
+    }
+}
+
+fn Keeper.refresh(keeper: Keeper, machine: Machine) needs { MachineHost } fails { server.thrown.Thrown } {
+    let .Systemd { through } = keeper else { return }
+    if !keeper.is_set_up(machine) || text_at(machine.unit_path()) == .Some(unit_text(machine)) { return }
+    machine.write_unit()?
+    let _ = machine.as_user(through, "systemctl", ["daemon-reload"])
+}
+
+fn Keeper.stop(keeper: Keeper, machine: Machine) needs { MachineHost } {
+    match keeper {
+        .Process => {
+            let pid = running_pid(machine)
+            server.files.remove_quietly(pid_file(machine))
+            if pid is .Some(running) {
+                signal(running, std.os.SIGTERM)
+                let _ = machine.ends_within(running, STOP_MS)
+            }
+        },
+        .Systemd { through } => {
+            if keeper.belongs_to_another(machine) { return }
+            let _ = machine.as_user(through, "systemctl", ["disable", "--now", UNIT.clone()])
+            server.files.remove_quietly(machine.unit_path())
+            let _ = machine.as_user(through, "systemctl", ["daemon-reload"])
+            let _ = machine.as_user(through, "systemctl", ["reset-failed", UNIT.clone()])
+        },
+    }
+}
+
+fn Keeper.is_set_up(keeper: Keeper, machine: Machine) -> bool needs { MachineHost } {
+    match keeper {
+        .Process => running_pid(machine) is .Some(_),
+        .Systemd { .. } => (text_at(machine.unit_path()) ?? "").contains(data_words(machine)),
+    }
+}
+
+fn Keeper.belongs_to_another(keeper: Keeper, machine: Machine) -> bool needs { MachineHost } {
+    if keeper is .Process { return false }
+    let unit = text_at(machine.unit_path()) ?? return false
+    !unit.contains(data_words(machine))
+}
+
+fn Keeper.recent_log(keeper: Keeper, machine: Machine) -> str needs { MachineHost } {
+    match keeper {
+        .Process => last_lines(std.text.trim_end(text_at(log_file(machine)) ?? ""), LOG_LINES),
+        .Systemd { through } => std.text.trim(machine.as_user(through, "journalctl", ["-u", UNIT.clone(), "-n", "$LOG_LINES", "--no-pager", "-o", "cat"]).output),
+    }
+}
+
+fn Keeper.starts_at_boot(keeper: Keeper, machine: Machine) -> bool needs { MachineHost } {
+    if keeper is .Process { return false }
+    std.text.trim(machine.run("loginctl", ["show-user", machine.account.clone(), "--property=Linger", "--value"]).output) == "yes"
+}
+
+fn runner_words(machine: Machine) -> Vec<str> needs { std.sys.Process } {
+    [std.sys.Process.self_path() ?? "codevisor-server", COMMAND.clone(), "desktop", "run", "--data-dir", machine.data.clone()]
+}
+
+fn unit_text(machine: Machine) -> str needs { std.sys.Process } {
+    let command = std.text.join([quoted_for_systemd(word) for word in runner_words(machine)], " ")
+    std.text.join(["[Unit]", "Description=Codevisor desktop", "", "[Service]", "ExecStart=$command", "Restart=on-failure", "RestartSec=2", "", "[Install]", "WantedBy=default.target", ""], "\n")
+}
+
+priv fn Machine.write_unit(machine: Machine) needs { MachineHost } fails { server.thrown.Thrown } {
+    server.files.create_folders(server.files.folder_of(machine.unit_path()))?
+    server.files.write_text(machine.unit_path(), unit_text(machine))?
+}
+
+priv fn Machine.user_systemd(machine: Machine) -> Option<Vec<str>> needs { MachineHost } {
+    if machine.as_user([], "systemctl", ["show-environment"]).code == 0 { return .Some([]) }
+    let runtime = "/run/user/${machine.uid}"
+    if machine.runtime == runtime || !server.files.exists(machine.at(runtime)) { return .None }
+    let through: Vec<str> = ["XDG_RUNTIME_DIR=$runtime"]
+    if machine.as_user(through, "systemctl", ["show-environment"]).code == 0 { .Some(through) } else { .None }
+}
+
+priv fn Machine.as_user(machine: Machine, through: Vec<str>, program: str, words: Vec<str>) -> Ran needs { std.sys.Process } {
+    let args: Vec<str> = ["--user"]
+    args.append_cloned(words)
+    if through.is_empty() { return machine.run(program, args) }
+    let wrapped = through.clone()
+    wrapped.push(program.clone())
+    wrapped.append_cloned(args)
+    machine.run("env", wrapped)
+}
+
+priv fn running_pid(machine: Machine) -> Option<u64> needs { MachineHost } {
+    let pid = number_at(pid_file(machine)) ?? return .None
+    if !machine.is_alive(pid) { return .None }
+    if (machine.system_text("/proc/$pid/cmdline") ?? "").contains("desktop\0run") { .Some(pid) } else { .None }
+}
+
+priv fn pid_file(machine: Machine) -> str { server.files.join(machine.data, "desktop.pid") }
+
+priv fn log_file(machine: Machine) -> str { server.files.join(machine.logs, "desktop.log") }
+
+priv fn data_words(machine: Machine) -> str { "\"--data-dir\" ${quoted_for_systemd(machine.data)}" }
+
+priv fn quoted_for_systemd(value: str) -> str {
+    let kept = std.text.replace(std.text.replace(value, "\\", "\\\\"), "\"", "\\\"")
+    "\"${std.text.replace(std.text.replace(kept, "%", "%%"), "$$", "$$$$")}\""
+}

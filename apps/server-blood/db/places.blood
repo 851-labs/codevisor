@@ -1,0 +1,61 @@
+namespace server.db
+
+priv const UNINDEXED_WORKTREES: str = "worktrees.noindex"
+priv const SCRATCH: str = "workspaces.noindex"
+priv const OLD_SCRATCH: str = "workspaces"
+priv const BOTS: str = "bots.noindex"
+priv const OLD_BOTS: str = "bots"
+
+@derive(Eq, Show) pub struct Places { pub root: str }
+
+pub fn Places.worktree(places: Places, project: str, name: str) -> str needs { std.sys.Fs } {
+    let legacy = places.legacy_worktree(project, name)
+    if server.files.exists(legacy) { legacy } else { places.unindexed_worktree(project, name) }
+}
+
+pub fn Places.legacy_worktree(places: Places, project: str, name: str) -> str { "${places.root}/$project/$name" }
+
+pub fn Places.unindexed_worktree(places: Places, project: str, name: str) -> str { "${places.root}/$UNINDEXED_WORKTREES/$project/$name" }
+
+pub fn Places.worktree_name(places: Places, project: str, path: str) -> Option<str> {
+    let name = last_part(path)
+    if path == places.legacy_worktree(project, name) || path == places.unindexed_worktree(project, name) { .Some(name) } else { .None }
+}
+
+pub fn Places.session_folder(places: Places, folder: Option<str>, project: str, worktree: Option<str>) -> Option<str> needs { std.sys.Fs } {
+    match worktree {
+        .Some(name) => .Some(places.worktree(project, name)),
+        .None => folder.clone(),
+    }
+}
+
+pub fn Places.bot(places: Places, slug: str) -> str needs { std.sys.Fs } {
+    let legacy = "${places.root}/$OLD_BOTS/$slug"
+    if server.files.exists(legacy) { legacy } else { "${places.root}/$BOTS/$slug" }
+}
+
+pub fn Places.is_scratch(places: Places, folder: str) -> bool { places.holds(folder, SCRATCH) || places.holds(folder, OLD_SCRATCH) }
+
+pub fn Places.is_bot(places: Places, folder: str) -> bool { places.holds(folder, BOTS) || places.holds(folder, OLD_BOTS) }
+
+pub fn Places.is_managed(places: Places, folder: str) -> bool { places.is_scratch(folder) || places.is_bot(folder) }
+
+pub fn last_part(path: str) -> str {
+    let trimmed = path.clone()
+    while trimmed.len() > 1 && trimmed.ends_with("/") { trimmed = trimmed[..trimmed.len() - 1].clone() }
+    let parts = trimmed.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+priv fn Places.holds(places: Places, folder: str, group: str) -> bool { (std.path.parent(folder) ?? ".") == "${places.root}/$group" }
+
+pub fn Places.is_git_location(places: Places, folder: str) -> bool needs { std.sys.Fs } {
+    if !server.files.is_folder(folder) || places.is_managed(folder) { return false }
+    let current = std.path.normalize(folder)
+    loop {
+        if server.files.exists(std.path.join(current, ".git")) { return true }
+        let parent = std.path.parent(current) ?? ""
+        if parent == "" || parent == current { return false }
+        current = parent
+    }
+}

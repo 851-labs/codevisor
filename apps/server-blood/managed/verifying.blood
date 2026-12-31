@@ -1,0 +1,43 @@
+namespace server.managed
+
+priv linear struct Herald { app: server.app.App, line: std.os.Fd }
+
+const ACTIVATION_SOCKET: str = "activation.sock"
+const READY: str = "ready\n"
+const CONNECTED: str = "connected\n"
+const COMMITTED: str = "committed\n"
+priv const HERALD_LOOK_MS: i32 = 50
+
+fn await_commit(app: server.app.App) needs { server.app.AppHost } {
+    let .Ok(line) = move try std.os.unix_connect(server.files.join(app.settings.data, ACTIVATION_SOCKET)) else {
+        log("The update that started this server is gone")
+        return app.ask_to_stop()
+    }
+    let herald = Herald { app: app.share(), line: move line }
+    app.crew.keep(std.sys.Thread.spawn<Herald, ()>(move herald, std.sys.Thread.Options {}, |move herald| {
+        if !herald.is_committed() { herald.app.ask_to_stop() }
+        Herald.end(move herald)
+    }), { move refused => Herald.end(move refused) })
+}
+
+priv fn Herald.is_committed(herald: Herald) -> bool needs { server.app.AppHost } {
+    if !say_to(herald.line, READY) { return false }
+    let has_told = false
+    let heard = ""
+    while !herald.app.is_closing() {
+        if !has_told && herald.app.managed.gate.has_connected() { has_told = say_to(herald.line, CONNECTED) }
+        if !has_news(herald.line, HERALD_LOOK_MS) { continue }
+        heard.push(heard_from(herald.line, COMMITTED.len) ?? return false)
+        if heard == COMMITTED {
+            herald.app.managed.gate.commit()
+            return true
+        }
+    }
+    false
+}
+
+priv fn Herald.end(move herald: Herald) needs { server.app.AppHost } {
+    let Herald { app, line } = move herald
+    std.os.close_quiet(move line)
+    server.app.App.release(move app)
+}

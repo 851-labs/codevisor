@@ -1,0 +1,32 @@
+namespace server.updates
+
+priv const UNIT: str = "codevisor-server.service"
+priv const TOOL_NS: u64 = 10000000000
+priv const START_WHEN_GONE: str = "while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; shift; exec -a codevisor-server \"$@\""
+
+fn restart_into(app: server.app.App, version: str, runtime: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    std.sys.Stdio.eprintln("Restarting into Codevisor server $version")
+    let given = options(app)
+    let is_managed = given.said("invocationId") != "" && install_root(given.said("program")) is .Some(_)
+    if is_managed { return restart_unit()? }
+    start_successor(runtime, given.texts_of("serveArgs"))?
+    app.ask_to_stop()
+}
+
+priv fn restart_unit() needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let args: Vec<str> = if server.environment.account_id() == 0 { [] } else { ["--user"] }
+    args.append_cloned(["restart", "--no-block", UNIT.clone()])
+    let launch = server.processes.Launch { program: "systemctl", args, timeout_ns: TOOL_NS }
+    let output = launch.output()?
+    if output.status != .Code(0) { fail server.thrown.Thrown.plain("Could not hand the update off to systemctl: ${launch.complaint(output)}") }
+}
+
+priv fn start_successor(runtime: str, serve_args: Vec<str>) needs { std.sys.Process } fails { server.thrown.Thrown } {
+    let command = std.sys.command("/bin/bash")
+    command.args = ["-c", START_WHEN_GONE.clone(), "bash", "${std.sys.Process.pid()}", server.files.join(runtime, PROGRAM), "serve"]
+    command.args.append_cloned(serve_args)
+    match try server.processes.leave_running(command, .Null) {
+        .Ok(_) => {},
+        .Err(thrown) => fail server.thrown.Thrown.plain("Could not hand the update off to /bin/bash: ${thrown.message}"),
+    }
+}

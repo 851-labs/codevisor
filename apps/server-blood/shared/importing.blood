@@ -1,0 +1,85 @@
+namespace server.shared
+
+priv const NOT_SAVED: str = "Sign-in could not be saved. Try signing in again."
+priv const KEY_NEEDED: str = "Enter an API key"
+priv const LIVE_MARGIN_MS: f64 = 60000.0
+
+fn import_bundle(app: server.app.App, bundle: server.values.Value, native: Option<str>, is_wanted: bool = false, label: Option<str> = .None) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let id = account_id_for(bundle)
+    let previous = account_named(app, id)?
+    let known = previous ?? server.values.object()
+    let replaces = is_wanted || (bundle.has("refreshToken") && bundle.is_text("ownership", "managed") && known.has("sourceMachineId"))
+    if !replaces && was_signed_out(app, id)? { return .None }
+    if !replaces && replaces_dead_grant(app, bundle, known) {
+        std.sys.Stdio.eprintln("Using this machine's ${bundle.said("harnessId")} login: the synced sign-in expired")
+        replaces = true
+    }
+    let grant = sealed_grant(known)?
+    let is_kept = !replaces && grant is .Some(_)
+    if is_kept {
+        if bundle.is_text("ownership", "external") { server.vault.publish_external(app, known.record("credential"), bundle)? }
+    } else {
+        let credential = server.vault.store_bundle(app, bundle)?
+        if grant is .Some(old) { server.vault.revoke(app, old)? }
+        save_account(app, account_for(bundle, credential.shown(), previous, app.settings.id, label))?
+    }
+    let saved = account_named(app, id)? ?? fail server.vault.outage(NOT_SAVED)
+    let _ = save_row(app, saved, if is_kept { .None } else { .Some(bundle.clone()) })?
+    link_native(app, native, saved)?
+    .Some(saved)
+}
+
+fn link_native(app: server.app.App, native: Option<str>, account: server.values.Value) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let from = native ?? return
+    let id = account.said("id")
+    if from == "" || from == id { return }
+    alias(app, from, id)?
+    if account.is_text("harnessId", "claude-code") { move_chats(app, from, id)? }
+}
+
+fn capture(app: server.app.App, id: str) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let row = row_of(app, id)? ?? return
+    let target = login_target(app, id)? ?? return
+    let bundle = profile_bundle(app, row)? ?? fail server.vault.outage(NOT_SAVED)
+    if !is_storable(bundle) { fail server.vault.outage(NOT_SAVED) }
+    let account = import_bundle(app, bundle, .Some(id.clone()), true, row.owned("label"))? ?? fail server.vault.outage(NOT_SAVED)
+    if bundle.is_text("harnessId", "claude-code") { clear_profile(app, server.signins.profile_folder(app, row) ?? "") }
+    drop_placeholder(app, target, account)?
+    alias(app, target, account.said("id"))?
+    complete_login(app, id, target)?
+    apply_selection(app, bundle.said("harnessId"))?
+}
+
+pub fn save_key(app: server.app.App, id: str, given: str) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let key = std.text.trim(given).clone()
+    let row = row_of(app, id)? ?? fail server.vault.outage(KEY_NEEDED)
+    let harness = row.said("harnessId")
+    if key == "" || !is_shared_harness(harness) { fail server.vault.outage(KEY_NEEDED) }
+    let account = import_bundle(app, key_bundle(harness, key), .Some(id.clone()), true, row.owned("label"))? ?? fail server.vault.outage(KEY_NEEDED)
+    drop_placeholder(app, id, account)?
+    apply_selection(app, harness)?
+}
+
+priv fn drop_placeholder(app: server.app.App, id: str, account: server.values.Value) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    if !is_shared_id(id) || account.is_text("id", id) { return }
+    if (account_named(app, id)? ?? server.values.object()).has("credential") { return }
+    remove_account(app, id)?
+}
+
+priv fn sealed_grant(account: server.values.Value) -> Option<server.values.Value> fails { server.vault.Refusal } {
+    if !account.has("credential") { return .None }
+    let credential = account.record("credential")
+    if server.vault.is_from_cloud(credential) { fail server.vault.refused(.SignInAgain) }
+    .Some(credential)
+}
+
+priv fn replaces_dead_grant(app: server.app.App, bundle: server.values.Value, account: server.values.Value) -> bool needs { server.app.AppHost } {
+    let is_live = bundle.is_text("ownership", "external") && (bundle.number_of("expiresAt") ?? 0.0) > server.text.now_ms() + LIVE_MARGIN_MS
+    if !is_live || !account.has("credential") || account.has("sourceMachineId") { return false }
+    let credential = account.record("credential")
+    if server.vault.is_from_cloud(credential) { return false }
+    let .Err(refusal) = try server.vault.token_for(app, credential, .None) else { return false }
+    !refusal.is_outage && refusal.reason == .SignInAgain
+}
+
+priv fn is_storable(bundle: server.values.Value) -> bool { bundle.has("refreshToken") || bundle.is_text("harnessId", "muse-code") || bundle.is_text("harnessId", "antigravity") }

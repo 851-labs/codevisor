@@ -1,0 +1,18 @@
+namespace server.webp
+
+struct Bits { bytes: Vec<u8> = [], held: u64 = 0, count: u64 = 0 }
+
+fn Bits.put(mut bits: Bits, value: u64, count: u64) {
+    bits.held = bits.held | (value << bits.count)
+    bits.count += count
+    while bits.count >= 8 {
+        bits.bytes.push((bits.held & 255).to_u8())
+        bits.held = bits.held >> 8
+        bits.count -= 8
+    }
+}
+
+fn Bits.finished(mut bits: Bits) -> Vec<u8> {
+    if bits.count > 0 { bits.put(0, 8 - bits.count) }
+    bits.bytes.clone()
+}

@@ -1,0 +1,123 @@
+namespace server.chats
+
+@derive(sql.Row) pub struct Entry {
+    pub item_id: str,
+    pub entry_key: str,
+    pub position: i64,
+    pub revision: i64,
+    pub parent_id: str,
+    pub category: str,
+    pub phase: Option<str>,
+    pub text_length: i64,
+    pub payload: str,
+}
+
+@derive(sql.Row) pub struct BodyField { pub field: str, pub revision: i64, pub encoding: str, pub size_bytes: i64 }
+
+priv const READ_ENTRY: str = "select * from transcript_entries where item_id = ? and entry_key = ?"
+priv const PUT_ENTRY: str = """
+    insert into transcript_entries
+      (item_id, entry_key, position, revision, parent_id, category, phase, text_length, payload)
+    values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    on conflict(item_id, entry_key) do update set position = excluded.position,
+      revision = excluded.revision, parent_id = excluded.parent_id, category = excluded.category,
+      phase = excluded.phase, text_length = excluded.text_length, payload = excluded.payload
+    """
+priv const INSERT_ENTRY: str = """
+    insert into transcript_entries
+      (item_id, entry_key, position, revision, parent_id, category, phase, text_length, payload)
+    values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    on conflict(item_id, entry_key) do nothing
+    """
+priv const DELETE_ENTRY: str = "delete from transcript_entries where item_id = ? and entry_key = ?"
+priv const LATEST_TEXT_ENTRY: str = """
+    select entry_key from transcript_entries
+    where item_id = ? and parent_id = ? and category = 'text' order by position desc limit 1
+    """
+priv const TEXT_ENTRIES: str = "select * from transcript_entries where item_id = ? and parent_id = ? and category = 'text'"
+priv const READ_HEAD: str = "select entry_key from transcript_heads where item_id = ? and parent_id = ?"
+priv const WRITE_HEAD: str = """
+    insert into transcript_heads (item_id, parent_id, entry_key, category) values (?, ?, ?, 'text')
+    on conflict(item_id, parent_id) do update set entry_key = excluded.entry_key
+    """
+priv const DELETE_HEAD: str = "delete from transcript_heads where item_id = ? and parent_id = ?"
+priv const BODY_FIELDS: str = """
+    select field, revision, encoding, size_bytes from transcript_body_fields
+    where item_id = ? and entry_key = ? order by field
+    """
+priv const DELETE_BODY_CHUNKS: str = "delete from transcript_body_chunks where item_id = ? and entry_key = ? and field = ?"
+priv const DELETE_BODY_FIELD: str = "delete from transcript_body_fields where item_id = ? and entry_key = ? and field = ?"
+priv const INSERT_BODY_FIELD: str = """
+    insert into transcript_body_fields (item_id, entry_key, field, revision, encoding, size_bytes)
+    values (?, ?, ?, ?, ?, ?)
+    """
+priv const INSERT_BODY_CHUNK: str = "insert into transcript_body_chunks (item_id, entry_key, field, position, text) values (?, ?, ?, ?, ?)"
+
+pub fn read_entry(mut db: server.db.Database, item: str, key: str) -> Option<Entry> needs { server.db.Host } fails { server.db.Failure } {
+    db.first<Entry>(READ_ENTRY, [sql.text(item), sql.text(key)])?
+}
+
+pub fn put_entry(mut db: server.db.Database, entry: Entry) needs { server.db.Host } fails { server.db.Failure } { let _ = db.run(PUT_ENTRY, entry.values())? }
+
+pub fn insert_entry(mut db: server.db.Database, entry: Entry) -> bool needs { server.db.Host } fails { server.db.Failure } { db.run(INSERT_ENTRY, entry.values())? > 0 }
+
+pub fn delete_entry(mut db: server.db.Database, item: str, key: str) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(DELETE_ENTRY, [sql.text(item), sql.text(key)])?
+}
+
+pub fn latest_text_entry(mut db: server.db.Database, item: str, parent: str) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    db.text(LATEST_TEXT_ENTRY, [sql.text(item), sql.text(parent)])?
+}
+
+pub fn text_entries(mut db: server.db.Database, item: str, parent: str) -> Vec<Entry> needs { server.db.Host } fails { server.db.Failure } {
+    db.all<Entry>(TEXT_ENTRIES, [sql.text(item), sql.text(parent)])?
+}
+
+pub fn read_head(mut db: server.db.Database, item: str, parent: str) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    db.text(READ_HEAD, [sql.text(item), sql.text(parent)])?
+}
+
+pub fn set_head(mut db: server.db.Database, item: str, parent: str, key: str) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(WRITE_HEAD, [sql.text(item), sql.text(parent), sql.text(key)])?
+}
+
+pub fn delete_head(mut db: server.db.Database, item: str, parent: str) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(DELETE_HEAD, [sql.text(item), sql.text(parent)])?
+}
+
+pub fn body_fields(mut db: server.db.Database, item: str, key: str) -> Vec<BodyField> needs { server.db.Host } fails { server.db.Failure } {
+    db.all<BodyField>(BODY_FIELDS, [sql.text(item), sql.text(key)])?
+}
+
+pub fn delete_body_field(mut db: server.db.Database, item: str, key: str, field: str) needs { server.db.Host } fails { server.db.Failure } {
+    let place = [sql.text(item), sql.text(key), sql.text(field)]
+    let _ = db.run(DELETE_BODY_CHUNKS, place)?
+    let _ = db.run(DELETE_BODY_FIELD, place)?
+}
+
+pub fn put_body_field(mut db: server.db.Database, item: str, key: str, field: BodyField, text: str) needs { server.db.Host } fails { server.db.Failure } {
+    let values = [sql.text(item), sql.text(key), sql.text(field.field), .Int(field.revision), sql.text(field.encoding), .Int(field.size_bytes)]
+    let _ = db.run(INSERT_BODY_FIELD, values)?
+    let position: i64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let block = server.text.first_units(text[at..], TEXT_BLOCK).to_owned()
+        let _ = db.run(INSERT_BODY_CHUNK, [sql.text(item), sql.text(key), sql.text(field.field), .Int(position), sql.text(block)])?
+        position += 1
+        at += block.len()
+    }
+}
+
+priv fn Entry.values(entry: Entry) -> Vec<sql.Val> {
+    [
+        sql.text(entry.item_id),
+        sql.text(entry.entry_key),
+        .Int(entry.position),
+        .Int(entry.revision),
+        sql.text(entry.parent_id),
+        sql.text(entry.category),
+        server.db.maybe(entry.phase),
+        .Int(entry.text_length),
+        sql.text(entry.payload),
+    ]
+}

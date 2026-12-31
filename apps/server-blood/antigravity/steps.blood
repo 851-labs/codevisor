@@ -1,0 +1,76 @@
+namespace server.antigravity
+
+priv const TOOL_SCHEMA_FOLDER: str = "/antigravity-cli/mcp/"
+
+pub struct Steps { priv calls: std.Map<str, bool> }
+
+pub enum Shown { Output { update: server.values.Value }, Usage { used: f64 } }
+
+pub fn Steps.new() -> Steps { Steps { calls: std.Map.new<str, bool>() } }
+
+pub fn Steps.take(mut steps: Steps, step: server.values.Value, conversation: str) -> Vec<Shown> {
+    let .Some(index) = step.number_of("step_index") else { return [] }
+    let owner = step.owned("conversation_id") ?? conversation.clone()
+    if conversation != "" && owner != conversation { return [] }
+    let id = "$owner:${server.text.number_text(index)}"
+    let shown: Vec<Shown> = match step.owned("step_type") ?? "" {
+        "agent_response" => spoken(step, id),
+        "tool" | "tool_call" => [.Output { update: shown.clone() } for shown in steps.take_call(step, id)],
+        _ => [],
+    }
+    let used = step.record("usage").number_of("total_tokens") ?? 0.0
+    if used > 0.0 { shown.push(.Usage { used }) }
+    shown
+}
+
+priv fn spoken(step: server.values.Value, id: str) -> Vec<Shown> {
+    let text = step.owned("text_delta") ?? ""
+    if text == "" { return [] }
+    [.Output { update: update("agent_message_chunk").with("content", server.harness.text_content(text)).with_text("messageId", id) }]
+}
+
+priv fn Steps.take_call(mut steps: Steps, step: server.values.Value, id: str) -> Vec<server.values.Value> {
+    let is_settled = steps.calls.get_cloned(id)
+    if is_settled == .Some(true) { return [] }
+    let info = step.record("tool_info")
+    let tool = server.text.either(info.owned("name"), step.owned("tool_name")) ?? "tool"
+    let parameters = info.record("parameters")
+    let path = text_parameter(parameters, ["TargetFile", "AbsolutePath", "FilePath"])
+    if tool == "view_file" && (path.clone() ?? "").contains(TOOL_SCHEMA_FOLDER) { return [] }
+
+    let call = shown_call(id, described(tool, parameters), path)
+    let updates: Vec<server.values.Value> = []
+    if is_settled is .None { updates.push(update("tool_call").with_text("status", "in_progress").with_all(call)) }
+    let state = step.owned("state") ?? ""
+    let _ = steps.calls.put(id.clone(), state != "ACTIVE")
+    if state == "ACTIVE" { return updates }
+    let change: Option<FileChange> = if state == "DONE" { file_change(tool, parameters) } else { .None }
+    updates.push(update("tool_call_update").with_all(call).with_all(settled(info, state == "DONE", change)))
+    updates
+}
+
+priv fn shown_call(id: str, about: Described, path: Option<str>) -> server.values.Value {
+    let call = server.values.object()
+        .with_text("kind", about.kind)
+        .with("rawInput", about.input.clone())
+        .with_text("title", about.title)
+        .with_text("toolCallId", id)
+    if path is .Some(place) { call = call.with("locations", server.values.list([server.values.object().with_text("path", place)])) }
+    if !about.is_agent { return call }
+    call.with("_meta", server.values.object().with("codevisorSubagent", server.values.object().with_text("taskId", id)))
+}
+
+priv fn settled(info: server.values.Value, has_worked: bool, change: Option<FileChange>) -> server.values.Value {
+    let said = info.filled("output")
+    let complaint: Option<str> = if has_worked { .None } else { info.record("error").filled("message") }
+    let content: Vec<server.values.Value> = []
+    if server.text.either(complaint, said) is .Some(text) { content.push(server.harness.shown_text(text)) }
+    if change is .Some(known) { content.append_cloned(known.content) }
+    let result = server.values.object()
+        .with("content", server.values.list(content))
+        .with("rawOutput", if info.owned("output") is .Some(output) { server.values.text(output) } else { server.values.null() })
+        .with_text("status", if has_worked { "completed" } else { "failed" })
+    if change is .Some(known) { result.with("diffStats", server.values.list([known.stats.clone()])) } else { result }
+}
+
+priv fn update(kind: str) -> server.values.Value { server.values.object().with_text("sessionUpdate", kind) }

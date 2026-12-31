@@ -1,0 +1,40 @@
+namespace server.migrations
+
+priv const NEWEST_EVENT: str = "select coalesce(max(id), 0) from events"
+priv const NAVIGATION_TRIGGERS: str = "select name from sqlite_master where type = 'trigger' and name glob 'navigation_*'"
+priv const RECREATE_JOURNALS: str = """
+    drop table events;
+    drop table session_events;
+    create table events (
+      id integer primary key autoincrement, server_id text not null, kind text not null,
+      subject_id text not null, created_at text not null, payload text not null, transcript_item_id text
+    );
+    create index delivery_events_subject on events(subject_id, id);
+    create table session_events (
+      session_id text not null references sessions(id) on delete cascade,
+      revision integer not null, global_event_id integer unique, server_id text not null,
+      kind text not null, created_at text not null, payload text not null, chat_item_id text,
+      primary key(session_id, revision)
+    );
+    create index delivery_events_item on session_events(session_id, chat_item_id, revision);
+    """
+priv const SEED_CHAT_FLOORS: str = """
+    insert into sync_watermarks (subject_id, floor)
+      select 'session:' || id, revision from sessions where true
+      on conflict(subject_id) do update set floor = excluded.floor, bytes = 0
+    """
+priv const SEED_SEQUENCE: str = "insert into sqlite_sequence (name, seq) values ('events', ?)"
+priv const SEED_FLOOR: str = """
+    insert into sync_watermarks (subject_id, floor) values ('global', ?)
+      on conflict(subject_id) do update set floor = excluded.floor, bytes = 0
+    """
+
+priv fn start_journals(mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
+    let newest = db.whole(NEWEST_EVENT, [])? ?? 0
+    for trigger in db.texts(NAVIGATION_TRIGGERS, [])? { db.script("drop trigger \"${std.text.replace(trigger, "\"", "\"\"")}\"")? }
+    db.forget_statements()
+    db.script(RECREATE_JOURNALS)?
+    let _ = db.run(SEED_CHAT_FLOORS, [])?
+    let _ = db.run(SEED_SEQUENCE, [.Int(newest)])?
+    let _ = db.run(SEED_FLOOR, [.Int(newest)])?
+}

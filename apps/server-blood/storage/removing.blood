@@ -1,0 +1,20 @@
+namespace server.storage
+
+priv const OWNER_ONLY: i32 = 448
+
+pub fn remove_everything(path: str) needs { std.sys.Fs, server.files.Access } fails { server.thrown.Thrown } {
+    let .Err(problem) = try server.files.remove_if_there(path) else { return }
+    if !is_locked_out(problem) { fail problem.clone() }
+    unlock_folders(path)
+    server.files.remove_if_there(path)?
+}
+
+priv fn is_locked_out(problem: server.thrown.Thrown) -> bool { problem.is_code("EACCES") || problem.is_code("EPERM") || problem.is_code("ENOTEMPTY") }
+
+priv fn unlock_folders(path: str) needs { std.sys.Fs, server.files.Access } {
+    let info: Option<std.sys.Stat> = try server.files.item_info(path)
+    if info is .Some(known) && known.kind == .Dir {} else { return }
+    server.files.set_mode(path, OWNER_ONLY)
+    let entries: Option<Vec<std.sys.DirEntry>> = try server.files.entries_of(path)
+    for entry in entries ?? [] { unlock_folders(server.files.join(path, entry.name)) }
+}

@@ -1,0 +1,49 @@
+namespace server.files
+
+priv const OWNER_FOLDER: i32 = 448
+priv const OWNER_FILE: u32 = 384
+
+pub fn create_private_folder(path: str) needs { Access, std.sys.Fs } fails { server.thrown.Thrown } {
+    create_folders(path)?
+    make_private(path)
+}
+
+pub fn make_private(folder: str) needs { Access } { set_mode(folder, OWNER_FOLDER) }
+
+pub fn write_privately(path: str, contents: str) needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails { server.thrown.Thrown } {
+    let staging = "$path.${unique_name()}"
+    let file = create_file(staging, OWNER_FILE)?
+    let written = try write_all(file, std.bytes.of_str(contents))
+    std.os.close_quiet(move file)
+    if written is .Err(problem) {
+        remove_quietly(staging)
+        fail problem.clone()
+    }
+    rename(staging, path)?
+}
+
+pub fn link_unless_there(target: str, path: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    try { std.sys.Fs.symlink(target, path)? } catch {
+        std.sys.IoError { kind: .Exists, .. } => {},
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.between(kind, "symlink", target, path),
+    }
+}
+
+pub fn link_target(path: str) -> Option<str> needs { std.sys.Fs } {
+    let .Ok(target) = try std.sys.Fs.read_link(path) else { return .None }
+    .Some(resolved(folder_of(path), target))
+}
+
+pub fn set_mode(path: str, mode: i32) needs { Access } {
+    provide { std.mem.Arena } {
+        if (try std.ffi.CStr.from_str(path)) is .Ok(name) { let _ = Access.chmod(name, mode) }
+    }
+}
+
+pub fn make_lasting(path: str) needs { std.sys.Fs, std.os.Libc } {
+    for place in [path.clone(), folder_of(path)] {
+        let .Ok(file) = move try open_file(place) else { continue }
+        let _ = try std.sys.Fs.sync(file, .Stable)
+        std.os.close_quiet(move file)
+    }
+}

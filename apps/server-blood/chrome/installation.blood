@@ -1,0 +1,78 @@
+namespace server.chrome
+
+struct Installation { profiles: Vec<str>, is_uncertain: bool }
+
+priv const MAC_FAMILIES: [str; 4] = ["Google/Chrome", "Chromium", "BraveSoftware/Brave-Browser", "Microsoft Edge"]
+priv const LINUX_FAMILIES: [str; 4] = ["google-chrome", "chromium", "BraveSoftware/Brave-Browser", "microsoft-edge"]
+priv const MAC_APP: str = "Applications/Google Chrome.app"
+priv const LINUX_PROGRAMS: [str; 5] = ["/usr/bin/google-chrome-stable", "/usr/bin/google-chrome", "/usr/bin/chromium-browser", "/usr/bin/chromium", "/snap/bin/chromium"]
+priv const PREFERENCES: [str; 2] = ["Preferences", "Secure Preferences"]
+
+pub fn state_word(app: server.app.App) -> str needs { server.app.AppHost } {
+    if is_connected(app) { return "connected" }
+    if !has_chrome() { return "chrome_not_installed" }
+    let found = installation(home_folder())
+    if found.profiles.len() > 0 { return "installed_not_connected" }
+    if found.is_uncertain { "not_connected" } else { "not_installed" }
+}
+
+pub fn has_chrome() -> bool needs { std.sys.Fs, std.sys.ProcSys } {
+    match std.os.target() {
+        .MacOs => server.files.exists("/$MAC_APP") || server.files.exists(server.files.join(home_folder(), MAC_APP)),
+        .Linux => LINUX_PROGRAMS.to_vec().any({ path => server.files.exists(path) }),
+        _ => false,
+    }
+}
+
+pub fn has_unpacked_copy() -> bool needs { std.sys.Fs, std.sys.ProcSys } {
+    installation(home_folder()).profiles.any({ profile => PREFERENCES.to_vec().any({ name => is_unpacked(server.files.join(profile, name)) }) })
+}
+
+fn home_folder() -> str needs { std.sys.ProcSys } { server.environment.Environment.inherited().get("HOME") ?? "/" }
+
+fn data_roots(home: str, mac: Vec<str>, linux: Vec<str>) -> Vec<str> {
+    match std.os.target() {
+        .MacOs => [server.files.join(server.files.join(home, "Library/Application Support"), family) for family in mac],
+        .Linux => [server.files.join(server.files.join(home, ".config"), family) for family in linux],
+        _ => [],
+    }
+}
+
+fn installation(home: str) -> Installation needs { std.sys.Fs } {
+    let found = Installation { profiles: [], is_uncertain: false }
+    for root in data_roots(home, MAC_FAMILIES.to_vec(), LINUX_FAMILIES.to_vec()) {
+        if !server.files.exists(root) { continue }
+        let .Ok(entries) = try server.files.entries_of(root) else {
+            found.is_uncertain = true
+            continue
+        }
+        for entry in entries { if entry.name == "Default" || entry.name.starts_with("Profile ") { found.look_in(server.files.join(root, entry.name)) } }
+    }
+    found
+}
+
+priv fn Installation.look_in(mut found: Installation, profile: str) needs { std.sys.Fs } {
+    if server.files.exists(server.files.join(server.files.join(profile, "Extensions"), EXTENSION_ID)) { return found.profiles.push(profile.clone()) }
+    let is_unread = false
+    for name in PREFERENCES {
+        let path = server.files.join(profile, name)
+        if !server.files.exists(path) { continue }
+        let settings = extension_settings(path) ?? {
+            is_unread = true
+            continue
+        }
+        if settings.has(EXTENSION_ID) { return found.profiles.push(profile.clone()) }
+    }
+    if is_unread { found.is_uncertain = true }
+}
+
+priv fn is_unpacked(path: str) -> bool needs { std.sys.Fs } {
+    let settings = extension_settings(path) ?? return false
+    settings.record(EXTENSION_ID).said("path").starts_with("/")
+}
+
+priv fn extension_settings(path: str) -> Option<server.values.Value> needs { std.sys.Fs } {
+    let .Ok(text) = try server.files.text_of(path) else { return .None }
+    let preferences = server.values.parse_json_text(text)?
+    .Some(preferences.record("extensions").record("settings"))
+}

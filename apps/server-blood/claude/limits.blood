@@ -1,0 +1,113 @@
+namespace server.claude
+
+priv const HARNESS: str = "claude-code"
+priv const FIVE_HOURS: u64 = 300
+priv const WEEK: u64 = 10080
+priv const NO_LIMITS: str = "Claude plan limits are unavailable for API-key, third-party, or insufficient-scope sessions."
+priv const USAGE_ADDRESS: str = "https://api.anthropic.com/api/oauth/usage"
+priv const USAGE_PATIENCE_MS: u64 = 10000
+priv const FULL: f64 = 100.0
+priv const MS_IN_SECOND: f64 = 1000.0
+
+priv struct Window { id: str, label: str, minutes: Option<u64> = .None }
+
+pub fn limits_from_usage(usage: server.values.Value, now_ms: f64) -> server.values.Value {
+    let windows = if usage.is_on("rate_limits_available") { windows_from(usage.record("rate_limits")) } else { [] }
+    limits_of(windows, usage.owned("subscription_type"), now_ms)
+}
+
+pub fn limits_from_account(body: server.values.Value, now_ms: f64) -> server.values.Value {
+    let scoped: Vec<server.values.Value> = []
+    for limit in body.items_of("limits") { if scoped_limit(limit) is .Some(known) { scoped.push(known) } }
+    limits_of(windows_from(body.clone().with("model_scoped", server.values.list(scoped))), .None, now_ms)
+}
+
+pub fn read_account_limits(token: str) -> server.values.Value needs { server.https.Https, std.sys.Clock } fails { server.harness.Failure } {
+    let headers: Vec<server.https.Header> = [
+        server.https.Header { name: "accept", value: "application/json" },
+        server.https.Header { name: "authorization", value: "Bearer $token" },
+        server.https.Header { name: "anthropic-beta", value: OAUTH_BETA },
+    ]
+    let request = server.https.Request { url: USAGE_ADDRESS, headers, timeout_ms: USAGE_PATIENCE_MS }
+    let answer = match try request.send() {
+        .Ok(given) => given,
+        .Err(problem) => fail server.harness.Failure.of(problem),
+    }
+    if !answer.is_ok() { fail server.harness.failed("Claude usage request failed with HTTP ${answer.status}") }
+    limits_from_account(server.values.parse_json(answer.body) ?? server.values.object(), server.text.now_ms())
+}
+
+pub fn observed_limits(info: server.values.Value, now_ms: f64) -> Option<server.values.Value> {
+    let window = observed_window(info.owned("rateLimitType") ?? "")?
+    let used = info.number_of("utilization")? * FULL
+    let shown = window.shown(used)
+    if info.number_of("resetsAt") is .Some(seconds) { shown = shown.with_text("resetsAt", server.text.moment_text(seconds * MS_IN_SECOND)) }
+    let limits = limits_of([shown], .None, now_ms)
+    .Some(server.values.object().with("limits", limits).with_flag("partial", true).with_text("sessionUpdate", "usage_limits_update"))
+}
+
+priv fn limits_of(windows: Vec<server.values.Value>, plan: Option<str>, now_ms: f64) -> server.values.Value {
+    let has_any = windows.len() > 0
+    let limits = server.values.object()
+        .with_text("fetchedAt", server.text.moment_text(now_ms))
+        .with_text("harnessId", HARNESS)
+        .with_some_text("plan", plan)
+        .with_text("state", if has_any { "available" } else { "unavailable" })
+        .with("windows", server.values.list(windows.clone()))
+    if has_any { limits } else { limits.with_text("detail", NO_LIMITS) }
+}
+
+priv fn windows_from(limits: server.values.Value) -> Vec<server.values.Value> {
+    let scoped: Vec<server.values.Value> = [model.clone() for model in limits.items_of("model_scoped") if model.is_object()]
+    let windows: Vec<server.values.Value> = []
+    let known: Vec<(str, Window)> = [
+        ("five_hour", Window { id: "five-hour", label: "5-hour limit", minutes: .Some(FIVE_HOURS) }),
+        ("seven_day", Window { id: "seven-day", label: "Weekly limit", minutes: .Some(WEEK) }),
+        ("seven_day_oauth_apps", Window { id: "oauth-apps", label: "Weekly OAuth apps", minutes: .Some(WEEK) }),
+    ]
+    if scoped.len() == 0 {
+        known.push(("seven_day_opus", Window { id: "opus", label: "Weekly Opus", minutes: .Some(WEEK) }))
+        known.push(("seven_day_sonnet", Window { id: "sonnet", label: "Weekly Sonnet", minutes: .Some(WEEK) }))
+    }
+    let extra = limits.record("extra_usage")
+    if extra.flag_of("is_enabled") != .Some(false) { known.push(("extra_usage", Window { id: "extra-usage", label: "Extra usage" })) }
+    for (name, window) in known { if window.reading(limits.record(name)) is .Some(shown) { windows.push(shown) } }
+    for at in 0..scoped.len() {
+        let window = Window { id: "model-$at", label: "Weekly ${scoped[at].owned("display_name") ?? "undefined"}", minutes: .Some(WEEK) }
+        if window.reading(scoped[at]) is .Some(shown) { windows.push(shown) }
+    }
+    windows
+}
+
+priv fn Window.reading(window: Window, value: server.values.Value) -> Option<server.values.Value> {
+    let shown = window.shown(value.number_of("utilization")?)
+    let resets_at = value.owned("resets_at") ?? ""
+    match server.text.moment_of(resets_at) {
+        .Some(ms) => .Some(shown.with_text("resetsAt", server.text.moment_text(ms.to_f64()))),
+        .None => .Some(shown),
+    }
+}
+
+priv fn Window.shown(window: Window, used: f64) -> server.values.Value {
+    let shown = server.values.object()
+        .with_text("id", window.id)
+        .with_text("label", window.label)
+        .with_real("usedPercent", std.f64.max(0.0, std.f64.min(FULL, used)))
+    if window.minutes is .Some(minutes) { shown.with_number("durationMinutes", minutes) } else { shown }
+}
+
+priv fn scoped_limit(limit: server.values.Value) -> Option<server.values.Value> {
+    if !limit.is_text("kind", "weekly_scoped") { return .None }
+    let name = limit.record("scope").record("model").owned("display_name")?
+    .Some(server.values.object().with_text("display_name", name).with_some_real("utilization", limit.number_of("percent")).with_copy("resets_at", limit))
+}
+
+priv fn observed_window(kind: str) -> Option<Window> {
+    match kind {
+        "five_hour" => .Some(Window { id: "five-hour", label: "5-hour limit", minutes: .Some(FIVE_HOURS) }),
+        "seven_day" => .Some(Window { id: "seven-day", label: "Weekly limit", minutes: .Some(WEEK) }),
+        "seven_day_opus" => .Some(Window { id: "opus", label: "Weekly Opus", minutes: .Some(WEEK) }),
+        "seven_day_sonnet" => .Some(Window { id: "sonnet", label: "Weekly Sonnet", minutes: .Some(WEEK) }),
+        _ => .None,
+    }
+}

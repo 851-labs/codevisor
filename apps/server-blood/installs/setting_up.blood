@@ -1,0 +1,87 @@
+namespace server.installs
+
+priv const OPENCODE: str = "opencode"
+priv const MIGRATION_STATUS: str = "/api/experimental/migration/v1"
+priv const LOOK_MS: i64 = 1000
+
+priv enum Migration { Done, Unreachable { problem: str }, Broken { problem: str } }
+
+pub fn finish_pending_setup(app: server.app.App) needs { server.app.AppHost } {
+    let before = app.installs.operations.get(OPENCODE)
+    let is_shown = false
+    let problem = set_up(app, { =>
+        if is_shown { return }
+        is_shown = true
+        set_operation(app, OPENCODE, .Some(server.values.object().with_text("phase", "updating").with_text("startedAt", server.db.now())))
+    })
+    if !is_shown { return }
+    set_operation(app, OPENCODE, if problem is .Some(reason) { .Some(failed_operation("updating", reason)) } else { before })
+}
+
+fn finish_setup(app: server.app.App, harness: str) -> Option<str> needs { server.app.AppHost } { if harness == OPENCODE { set_up(app, { => }) } else { .None } }
+
+priv fn set_up(app: server.app.App, on_pending: () -> ()) -> Option<str> needs { server.app.AppHost } {
+    let _ = app.installs.setting_up.add(OPENCODE)
+    let problem = migrate_everything(app, on_pending)
+    let _ = app.installs.setting_up.drop(OPENCODE)
+    release_gate(app, OPENCODE)
+    problem
+}
+
+priv fn migrate_everything(app: server.app.App, on_pending: () -> ()) -> Option<str> needs { server.app.AppHost } {
+    let env = app.environments.of_shell()
+    let .Some(program) = server.opencode.newest_program(app.installs.memory, env) else { return .None }
+    if !server.opencode.has_server(app.installs.memory, program, env) { return .None }
+    let unreachable: Option<str> = .None
+    let has_reached = false
+    for place in distinct_places(server.signins.launch_environments(app, OPENCODE, env)) {
+        match migrate(app, program, place, on_pending) {
+            .Done => { has_reached = true },
+            .Unreachable { problem } => { unreachable = .Some(unreachable ?? problem) },
+            .Broken { problem } => return .Some(problem),
+        }
+    }
+    if has_reached { .None } else { unreachable }
+}
+
+priv fn migrate(app: server.app.App, program: str, env: server.environment.Environment, on_pending: () -> ()) -> Migration needs { server.app.AppHost } {
+    let engine = match move try server.opencode.start_server(app.trees, app.crew, program, env.get("HOME") ?? "", env) {
+        .Ok(started) => move started,
+        .Err(refused) => return .Unreachable { problem: refused.message },
+    }
+    let ended = follow_migration(app, engine, on_pending)
+    engine.stop()
+    server.opencode.Server.release(move engine)
+    ended
+}
+
+priv fn follow_migration(app: server.app.App, engine: server.opencode.Server, on_pending: () -> ()) -> Migration needs { server.app.AppHost } {
+    let is_pending = false
+    loop {
+        let status = match try engine.get(MIGRATION_STATUS) {
+            .Ok(said) => said.clone(),
+            .Err(refused) => return if is_pending { .Broken { problem: refused.message } } else { .Unreachable { problem: refused.message } },
+        }
+        match status.said("status") {
+            "completed" => return .Done,
+            "error" => return .Broken { problem: "OpenCode couldn't migrate its sessions: ${status.owned("error") ?? "undefined"}" },
+            _ => {},
+        }
+        if app.is_closing() { return .Broken { problem: "Codevisor is closing" } }
+        is_pending = true
+        on_pending()
+        std.sys.Clock.sleep(std.time.millis(LOOK_MS))
+    }
+}
+
+priv fn distinct_places(envs: Vec<server.environment.Environment>) -> Vec<server.environment.Environment> {
+    let seen: Vec<str> = []
+    let places: Vec<server.environment.Environment> = []
+    for env in envs {
+        let place = "${env.get("OPENCODE_DB") ?? ""}\n${env.get("XDG_DATA_HOME") ?? ""}\n${env.get("HOME") ?? ""}"
+        if seen.contains(place) { continue }
+        seen.push(place)
+        places.push(env.clone())
+    }
+    places
+}

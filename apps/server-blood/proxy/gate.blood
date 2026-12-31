@@ -1,0 +1,49 @@
+namespace server.proxy
+
+pub linear struct Gate { priv password: str, priv failures: server.app.Notes, priv open: std.sync.Shared<std.sync.Atomic<u64>> }
+
+priv const USER: str = "codevisor-browser"
+priv const MOST_RELAYS: u64 = 512
+priv const MOST_FAILURES: u64 = 128
+priv const REMEMBERED_MS: f64 = 60000.0
+
+pub fn Gate.new() -> Gate needs { std.sys.Random } { Gate { password: "${server.db.new_id()}${server.db.new_id()}", failures: server.app.Notes.new(), open: std.sync.Shared.new_atomic(0) } }
+
+pub fn Gate.share(gate: Gate) -> Gate { Gate { password: gate.password.clone(), failures: gate.failures.share(), open: gate.open.share() } }
+
+pub fn Gate.release(move gate: Gate) {
+    let Gate { password, failures, open } = move gate
+    server.app.Notes.release(move failures)
+    std.sync.Shared.release_atomic(move open)
+}
+
+pub fn Gate.session(gate: Gate) -> server.values.Value { server.values.object().with_text("username", USER).with_text("password", gate.password) }
+
+pub fn Gate.failure(gate: Gate, authority: str) -> Option<str> needs { std.sys.Clock } {
+    let place = place_in(authority)?
+    let noted = gate.failures.get(place.said())?
+    if server.text.now_ms() - (noted.number_of("at") ?? 0.0) > REMEMBERED_MS { .None } else { noted.owned("failure") }
+}
+
+fn Gate.note_failure(gate: Gate, place: Place, failure: str) needs { std.sys.Clock } {
+    let now = server.text.now_ms()
+    for name in gate.failures.names() {
+        let is_old = now - ((gate.failures.get(name) ?? server.values.object()).number_of("at") ?? 0.0) > REMEMBERED_MS
+        if is_old || gate.failures.names().len() >= MOST_FAILURES { gate.failures.drop(name) }
+    }
+    gate.failures.put(place.said(), server.values.object().with_text("failure", failure).with_real("at", now))
+}
+
+fn Gate.admits(gate: Gate, request: server.http.Request) -> bool {
+    let expected = "Basic ${std.enc.base64_str(std.bytes.of_str("$USER:${gate.password}"), .Standard)}"
+    std.crypto.ct_eq(std.bytes.of_str(request.header("proxy-authorization") ?? ""), std.bytes.of_str(expected))
+}
+
+fn Gate.enter(gate: Gate) -> bool {
+    let before = gate.open.with { open => open.fetch_add(1, .AcqRel) }
+    if before < MOST_RELAYS { return true }
+    gate.leave()
+    false
+}
+
+fn Gate.leave(gate: Gate) { let _ = gate.open.with { open => open.fetch_sub(1, .AcqRel) } }

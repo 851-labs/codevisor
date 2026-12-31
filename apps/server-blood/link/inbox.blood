@@ -1,0 +1,118 @@
+namespace server.link
+
+pub struct Arrived { pub journal: str, pub seq: u64, pub route: str, pub event: server.values.Value, pub answers: Option<str> }
+
+pub linear struct Inbox { priv state: std.sync.Shared<std.sync.Mutex<Waiting>>, priv ready: std.sync.Sink<str>, priv wakes: std.sync.Receiver<str> }
+
+priv linear struct Waiting { routes: Vec<Route>, outstanding: Vec<Outstanding>, journal: str, acked: u64, backlog: u64, newest: u64, opening: Option<Opening>, ready: std.sync.Channel<str> }
+
+priv struct Route { name: str, events: Vec<Arrived>, taken: u64 }
+
+pub struct Opening { pub journal: str, pub confirmed: u64, pub backlog: u64 }
+
+pub struct Position { pub journal: str, pub seq: u64 }
+
+@derive(Copy) struct Outstanding { seq: u64, is_done: bool }
+
+@derive(Copy) pub struct Progress { pub acked: Option<u64>, pub is_caught_up: bool }
+
+pub fn Inbox.new() -> Inbox {
+    let ready = std.sync.Channel.unbounded<str>()
+    let wakes = ready.with_receiver(|receiver| { receiver.share() })
+    let routes = ready.sink()
+    let waiting = Waiting { routes: [], outstanding: [], journal: "", acked: 0, backlog: 0, newest: 0, opening: .None, ready: move ready }
+    Inbox { state: std.sync.Shared.new_mutex(move waiting), ready: move routes, wakes: move wakes }
+}
+
+pub fn Inbox.share(inbox: Inbox) -> Inbox { Inbox { state: inbox.state.share(), ready: inbox.ready.share(), wakes: inbox.wakes.share() } }
+
+pub fn Inbox.close(inbox: Inbox) { inbox.ready.close() }
+
+pub fn Inbox.release(move inbox: Inbox) {
+    let Inbox { state, ready, wakes } = move inbox
+    std.sync.Receiver.release(move wakes)
+    std.sync.Sink.release(move ready)
+    std.sync.Shared.release_mutex_with(move state, { move last => Waiting.release(move last) })
+}
+
+pub fn Inbox.next_route(inbox: Inbox) -> Option<str> { try inbox.wakes.recv() }
+
+pub fn Inbox.next_event(inbox: Inbox, route: str) -> Option<Arrived> {
+    inbox.state.with_mutex({ mut waiting =>
+        let at = waiting.position_of(route)?
+        if waiting.routes[at].taken == waiting.routes[at].events.len() {
+            let _ = try waiting.routes.swap_remove(at)
+            return .None
+        }
+        waiting.routes[at].taken += 1
+        .Some(waiting.routes[at].events[waiting.routes[at].taken - 1].clone())
+    })
+}
+
+pub fn Inbox.done(inbox: Inbox, arrived: Arrived) -> Progress {
+    inbox.state.with_mutex({ mut waiting =>
+        if waiting.journal != arrived.journal { return Progress { acked: .None, is_caught_up: false } }
+        for known in mut waiting.outstanding { if known.seq == arrived.seq { known.is_done = true } }
+        let through = waiting.settled()
+        Progress { acked: through, is_caught_up: through is .Some(_) && waiting.acked >= waiting.backlog }
+    })
+}
+
+fn Inbox.is_caught_up(inbox: Inbox) -> bool { inbox.state.with_mutex({ mut waiting => waiting.journal != "" && waiting.acked >= waiting.backlog }) }
+
+fn Inbox.opening(inbox: Inbox) -> Option<Opening> { inbox.state.with_mutex({ mut waiting => waiting.opening.clone() }) }
+
+fn Inbox.position(inbox: Inbox) -> Position { inbox.state.with_mutex({ mut waiting => Position { journal: waiting.journal.clone(), seq: waiting.newest } }) }
+
+fn Inbox.has_applied(inbox: Inbox, seq: u64) -> bool { inbox.state.with_mutex({ mut waiting => waiting.acked >= seq }) }
+
+fn Inbox.begin(inbox: Inbox, journal: str, confirmed: u64, backlog: u64) -> bool {
+    inbox.state.with_mutex({ mut waiting =>
+        waiting.journal = journal.clone()
+        waiting.outstanding = []
+        waiting.acked = confirmed
+        waiting.backlog = backlog
+        waiting.newest = std.num.max(waiting.newest, confirmed)
+        if waiting.opening is .None { waiting.opening = .Some(Opening { journal: journal.clone(), confirmed, backlog }) }
+        backlog <= confirmed
+    })
+}
+
+fn Inbox.arrive(inbox: Inbox, arrived: Arrived) {
+    let is_new = inbox.state.with_mutex({ mut waiting =>
+        waiting.newest = std.num.max(waiting.newest, arrived.seq)
+        waiting.outstanding.push(Outstanding { seq: arrived.seq, is_done: false })
+        if waiting.position_of(arrived.route) is .Some(at) {
+            waiting.routes[at].hold(arrived)
+            return false
+        }
+        waiting.routes.push(Route { name: arrived.route.clone(), events: [arrived.clone()], taken: 0 })
+        true
+    })
+    if is_new { let _ = inbox.ready.send(arrived.route.clone()) }
+}
+
+priv fn Waiting.position_of(waiting: Waiting, route: str) -> Option<u64> { waiting.routes.find_index({ known => known.name == route }) }
+
+priv fn Waiting.release(move waiting: Waiting) {
+    let Waiting { routes, outstanding, journal, acked, backlog, newest, opening, ready } = move waiting
+    std.sync.Channel.release(move ready)
+}
+
+priv fn Route.hold(mut route: Route, arrived: Arrived) {
+    if route.taken == route.events.len() {
+        route.events.clear()
+        route.taken = 0
+    }
+    route.events.push(arrived.clone())
+}
+
+priv fn Waiting.settled(mut waiting: Waiting) -> Option<u64> {
+    let finished: u64 = 0
+    while finished < waiting.outstanding.len() && waiting.outstanding[finished].is_done { finished += 1 }
+    if finished == 0 { return .None }
+
+    waiting.acked = std.num.max(waiting.acked, waiting.outstanding[finished - 1].seq)
+    waiting.outstanding = waiting.outstanding[finished..].to_vec()
+    .Some(waiting.acked)
+}

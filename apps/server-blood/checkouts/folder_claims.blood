@@ -1,0 +1,24 @@
+namespace server.checkouts
+
+pub struct FolderClaim { pub root: str, pub also_taken_in: Vec<str>, pub taken: Vec<str>, pub naming: FolderNaming }
+
+priv const CLAIM_ATTEMPTS: u64 = 100
+
+pub fn FolderClaim.claim(claim: FolderClaim) -> Option<str> needs { std.sys.Fs, std.sys.Random } fails { server.thrown.Thrown } {
+    server.files.create_folders(claim.root)?
+    let taken = claim.taken_names()
+    for _ in 0..CLAIM_ATTEMPTS {
+        let name = claim.naming.available(taken)
+        if (try server.files.create_folder(server.files.join(claim.root, name))) is .Ok(_) { return .Some(name) }
+        taken.insert(name.clone())
+    }
+    .None
+}
+
+priv fn FolderClaim.taken_names(claim: FolderClaim) -> std.Set<str> needs { std.sys.Fs } {
+    let taken: std.Set<str> = std.Set.new<str>()
+    for name in folder_names(claim.root) { taken.insert(name.clone()) }
+    for folder in claim.also_taken_in { for name in folder_names(folder) { taken.insert(name.clone()) } }
+    for name in claim.taken { taken.insert(name.clone()) }
+    taken
+}

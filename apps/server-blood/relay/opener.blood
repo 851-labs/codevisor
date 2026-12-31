@@ -1,0 +1,136 @@
+namespace server.relay
+
+pub struct Target { pub device: str, pub public_key: str }
+
+pub enum Heard { Said { value: server.values.Value }, Ended { ending: Ending } }
+
+pub enum Ending { Closed { reason: str }, Undeliverable, Gone, Lost, Broken }
+
+pub struct KeyChanged { pub message: str }
+
+pub linear struct Opener { priv calls: std.sync.Shared<std.sync.Mutex<Vec<Outgoing>>>, priv carrier: Carrier, priv pins: Pins, priv secret: str }
+
+pub linear struct Call { priv opener: Opener, priv key: str, priv heard: std.sync.Channel<Heard> }
+
+priv linear struct Outgoing { key: str, target: Target, channel: str, cipher: server.crypto.Cipher, next_send: u64, next_receive: u64, heard: std.sync.Sink<Heard> }
+
+pub fn Opener.new(move carrier: Carrier, pins: Pins, secret: str) -> Opener { Opener { calls: std.sync.Shared.new_mutex(Vec.new_linear<Outgoing>()), carrier: move carrier, pins: pins.share(), secret: secret.clone() } }
+
+pub fn Opener.share(opener: Opener) -> Opener { Opener { calls: opener.calls.share(), carrier: opener.carrier.share(), pins: opener.pins.share(), secret: opener.secret.clone() } }
+
+pub fn Opener.release(move opener: Opener) {
+    let Opener { calls, carrier, pins, secret } = move opener
+    std.sync.Shared.release_mutex_with(move calls, { move last => std.Vec.drain_with(move last, { move known => Outgoing.end(move known, .Lost) }) })
+    Carrier.release(move carrier)
+    Pins.release(move pins)
+}
+
+pub fn Opener.open(opener: Opener, target: Target, kind: str, params: Option<server.values.Value>) -> Call needs { server.crypto.Crypto, std.sys.Clock, std.sys.Stdio } fails { KeyChanged } {
+    if opener.pins.differs(target.device, target.public_key) {
+        std.sys.Stdio.eprintln("[log] Cloud: REFUSED channel to machine ${target.device}: its key changed (pinned ${opener.pins.of(target.device) ?? ""}, presented ${target.public_key}).")
+        fail KeyChanged { message: "the key for machine ${target.device} changed" }
+    }
+    let channel = server.db.new_id()
+    let opened = server.crypto.open_channel(opener.secret, target.public_key) catch { broken => fail KeyChanged { message: broken.message } }
+    let key = key_of(target.device, channel)
+    let heard = std.sync.Channel.unbounded<Heard>()
+    let opening = server.values.object().with_text("channelType", kind).with_some("params", params.clone())
+    let sealed = opened.cipher.seal(channel, .FromOpener, 0, std.bytes.of_str(opening.to_json()))
+    opener.calls.with_mutex({ mut calls =>
+        calls.push_linear(Outgoing { key: key.clone(), target: target.clone(), channel: channel.clone(), cipher: opened.cipher.clone(), next_send: 1, next_receive: 0, heard: heard.sink() })
+        opener.carrier.ask(target.device, Frame { channel: channel.clone(), seq: 0, kind: .Open { ephemeral_key: opened.ephemeral_key.clone() } }, sealed)
+    })
+    Call { opener: opener.share(), key, heard: move heard }
+}
+
+pub fn Opener.hear(opener: Opener, machine: str, frame: Frame, payload: Vec<u8>) needs { std.sys.Stdio, server.crypto.Locks, std.sys.Clock, server.files.Access, std.sys.Fs, std.sys.Random, std.os.Libc } {
+    let key = key_of(machine, frame.channel)
+    if frame.kind is .Close { reason } { return opener.end(key, .Closed { reason: reason.clone() }) }
+    let taken = opener.calls.with_mutex({ mut calls =>
+        let .Some(at) = calls.find_index({ call => call.key == key }) else { return Taking.Unknown }
+        if frame.kind is .Open { .. } || frame.seq != calls[at].next_receive { return Taking.Wrong { reason: "protocol-error" } }
+        calls[at].next_receive += 1
+        if frame.kind is .Credit { .. } { return Taking.Fine }
+        let .Ok(value) = try calls[at].cipher.open_value(frame.channel, .FromResponder, frame.seq, payload) else { return Taking.Wrong { reason: "crypto-error" } }
+        let _ = calls[at].heard.try_send(.Said { value })
+        Taking.Trusted { target: calls[at].target.clone() }
+    })
+    match taken {
+        .Fine => {},
+        .Trusted { target } => opener.pins.pin(target.device, target.public_key),
+        .Unknown => opener.carrier.ask(machine, close_frame(frame.channel, 0, "peer-disconnected"), []),
+        .Wrong { reason } => {
+            opener.close(key, reason)
+            opener.end(key, .Broken)
+        },
+    }
+}
+
+pub fn Opener.is_undeliverable(opener: Opener, machine: str, channel: str) { opener.end(key_of(machine, channel), .Undeliverable) }
+
+pub fn Opener.drop_machine(opener: Opener, machine: str) { opener.end_all(.Some(machine.clone()), .Gone) }
+
+pub fn Opener.drop_all(opener: Opener) { opener.end_all(.None, .Lost) }
+
+pub fn Call.send(call: Call, value: server.values.Value) needs { server.crypto.Locks, std.sys.Clock } {
+    call.opener.calls.with_mutex({ mut calls =>
+        let .Some(at) = calls.find_index({ known => known.key == call.key }) else { return }
+        let seq = calls[at].next_send
+        calls[at].next_send += 1
+        let sealed = calls[at].cipher.seal(calls[at].channel, .FromOpener, seq, std.bytes.of_str(value.to_json()))
+        call.opener.carrier.ask(calls[at].target.device, Frame { channel: calls[at].channel.clone(), seq, kind: .Data }, sealed)
+    })
+}
+
+pub fn Call.next(call: Call, patience_ns: u64) -> Option<Heard> {
+    match call.heard.recv_timeout(patience_ns) {
+        .Ok(heard) => .Some(heard.clone()),
+        .Err(.Closed) => .Some(.Ended { ending: .Lost }),
+        .Err(.Timeout) => .None,
+    }
+}
+
+pub fn Call.end(move call: Call, reason: str) needs { std.sys.Clock } {
+    call.opener.close(call.key, reason)
+    call.opener.end(call.key, .Lost)
+    let Call { opener, key, heard } = move call
+    Opener.release(move opener)
+    std.sync.Channel.release(move heard)
+}
+
+priv enum Taking { Fine, Trusted { target: Target }, Unknown, Wrong { reason: str } }
+
+priv fn key_of(machine: str, channel: str) -> str { "$machine/$channel" }
+
+priv fn Opener.close(opener: Opener, key: str, reason: str) needs { std.sys.Clock } {
+    opener.calls.with_mutex({ mut calls =>
+        let .Some(at) = calls.find_index({ call => call.key == key }) else { return }
+        opener.carrier.ask(calls[at].target.device, close_frame(calls[at].channel, calls[at].next_send, reason), [])
+    })
+}
+
+priv fn Opener.end(opener: Opener, key: str, ending: Ending) {
+    let ended = opener.calls.with_mutex({ mut calls =>
+        let .Some(at) = calls.find_index({ call => call.key == key }) else { return Option<Outgoing>.None }
+        let taken: Option<Outgoing> = try calls.swap_remove(at)
+        move taken
+    })
+    if move ended is .Some(outgoing) { Outgoing.end(move outgoing, ending) }
+}
+
+priv fn Opener.end_all(opener: Opener, machine: Option<str>, ending: Ending) {
+    let keys = opener.calls.with_mutex({ mut calls =>
+        let keys: Vec<str> = []
+        for at in 0..calls.len() { if machine is .None || machine == .Some(calls[at].target.device.clone()) { keys.push(calls[at].key.clone()) } }
+        keys
+    })
+    for key in keys { opener.end(key, ending) }
+}
+
+priv fn Outgoing.end(move outgoing: Outgoing, ending: Ending) {
+    let Outgoing { key, target, channel, cipher, next_send, next_receive, heard } = move outgoing
+    let _ = heard.try_send(.Ended { ending: ending.clone() })
+    std.sync.Sink.release(move heard)
+}
+
+pub fn Opener.is_ready(opener: Opener) -> bool { opener.carrier.is_ready() }

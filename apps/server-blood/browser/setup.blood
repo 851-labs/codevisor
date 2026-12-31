@@ -1,0 +1,80 @@
+namespace server.browser
+
+pub const INSTALL_TOOL: str = "request_extension_install"
+
+priv const TOPIC: str = "browser_preference"
+priv const MARGIN_NS: u64 = 1000000000
+priv const NO_CHAT: str = "Chrome isn't connected to Codevisor, and this caller has no Codevisor chat to ask the user in. Ask the user to connect the Codevisor extension in Chrome, then try again."
+priv const NO_CHROME: str = "Google Chrome isn't installed on the machine running this chat."
+priv const INTERRUPTED: str = "The Chrome extension prompt was interrupted before the user answered."
+priv const CLOSED: str = "The chat closed before the user answered the Chrome extension prompt."
+
+priv struct Copy { question: str, label: str, description: str }
+
+fn ask_for_extension(run: server.gateway.Run) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let app = run.app.share()
+    defer server.app.App.release(move app)
+    if server.chrome.is_connected(app) { return installed(run) }
+    if !server.chrome.has_chrome() { fail plain(NO_CHROME) }
+    if run.is_stopped() { fail plain(INTERRUPTED) }
+    let until = std.sys.Clock.now() + prompt_ns(run)
+    let is_waiting = false
+    loop {
+        let left = until.saturating_sub(std.sys.Clock.now())
+        if left == 0 { return outcome("timeout") }
+        if server.chrome.is_connected(app) { return installed(run) }
+        if run.remote is .Some(_) || server.gateway.is_external(run.door.chat) { fail plain(NO_CHAT) }
+        let copy = copy_here()
+        let told = server.asking.ask(app, run.door.chat, TOPIC, copy.shown(is_waiting), left, { => run.is_stopped() }, { => server.chrome.is_connected(app) }) catch { failure => fail plain(failure.message) }
+        match told {
+            .Overtaken => return installed(run),
+            .TimedOut => return outcome("timeout"),
+            .Interrupted => fail plain(INTERRUPTED),
+            .Closed => fail plain(CLOSED),
+            .Answered { answer } => {
+                if !answer.is_text("outcome", "answered") { return outcome("dismissed") }
+                let entry = answer.record("answers").record(TOPIC)
+                if entry.texts_of("answers").find_index({ said => said == copy.label }) != .Some(0) { return dismissed(entry) }
+                server.chrome.show_setup(app)?
+                is_waiting = true
+            },
+        }
+    }
+}
+
+priv fn prompt_ns(run: server.gateway.Run) -> u64 needs { std.sys.Clock } {
+    let deadline = run.app.jobs.deadline_ns(run.job) ?? return server.asking.LONGEST_NS
+    std.num.min(server.asking.LONGEST_NS, deadline.saturating_sub(std.sys.Clock.now() + MARGIN_NS))
+}
+
+priv fn installed(run: server.gateway.Run) -> server.values.Value {
+    run.app.browsers.choose(run.door.chat, .Extension)
+    outcome("installed")
+}
+
+priv fn dismissed(entry: server.values.Value) -> server.values.Value {
+    let note = std.text.trim(entry.said("note"))
+    let told = server.values.object().with_text("outcome", "dismissed").with_some_text("note", if note == "" { .None } else { .Some(note) })
+    server.tabs.text_result(told.to_json())
+}
+
+priv fn outcome(word: str) -> server.values.Value { server.tabs.text_result(server.values.object().with_text("outcome", word).to_json()) }
+
+priv fn copy_here() -> Copy needs { std.sys.ProcSys } {
+    if server.chrome.is_from_worktree() {
+        return Copy { question: "Drag the Codevisor extension into the Extensions page in Chrome.", label: "Open Extensions", description: "Open the Extensions page in Chrome." }
+    }
+    Copy { question: "Add the Codevisor extension to Chrome from the Chrome Web Store.", label: "Add to Chrome", description: "Open the Codevisor listing in the Chrome Web Store." }
+}
+
+priv fn Copy.shown(copy: Copy, is_waiting: bool) -> server.values.Value {
+    let option = server.values.object().with_text("label", copy.label).with_text("description", copy.description)
+    server.values.object()
+        .with_text("id", TOPIC)
+        .with_text("header", if is_waiting { "Finish in Chrome" } else { "Connect Chrome" })
+        .with_text("question", copy.question)
+        .with("options", server.values.list([option].to_vec()))
+        .with_flag("multiSelect", false)
+        .with_flag("allowsOther", false)
+        .with_text("presentation", if is_waiting { "browserExtensionWaiting" } else { "browserExtensionSetup" })
+}

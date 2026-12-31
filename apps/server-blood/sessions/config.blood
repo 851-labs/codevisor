@@ -1,0 +1,137 @@
+namespace server.sessions
+
+pub fn pick_config(app: server.app.App, chat: str, pick: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } { app.in_lane(mutation_lane(chat), { => picked(app, chat, pick)? })? }
+
+pub fn restored_selections(app: server.app.App, chat: str, metadata: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let options = metadata.items_of("configOptions").to_vec()
+    if options.len() == 0 {
+        app.with_store({ mut store => server.workspaces.save_runtime_state(mut store.db, chat, metadata)? })?
+        return metadata.clone()
+    }
+    let session = summary_of(app, chat)?
+    let saved = session.record("configSelections")
+    let was_unavailable = session.record("unavailableConfigSelections")
+    let selections = saved.clone()
+    let unavailable = server.values.object()
+    for name in was_unavailable.names() { if was_unavailable.owned(name) == saved.owned(name) { unavailable.put(name, server.values.text(saved.said(name))) } }
+
+    for name in in_restore_order(saved, options) {
+        let .Some(option) = option_with(options, name) else { continue }
+        let value = saved.said(name)
+        let .Some(restored) = placed_value(app, session.said("harnessId"), option, value)? else {
+            std.sys.Stdio.eprintln("[session-config] $chat: saved $name=$value is no longer offered; keeping it as unavailable")
+            unavailable.put(name, server.values.text(value))
+            continue
+        }
+        unavailable.remove(name)
+        if restored != value { selections.put(name, server.values.text(restored)) }
+        if option.is_text("currentValue", restored) { continue }
+        match try ask_agent(app, "setConfigOption", metadata.said("sessionId"), config_pick(name, restored)) {
+            .Ok(changed) => { options = changed.items().to_vec() },
+            .Err(failure) => std.sys.Stdio.eprintln("[session-config] $chat: could not restore $name=$restored: ${failure.message}"),
+        }
+    }
+    if !selections.same_as(saved) || !unavailable.same_as(was_unavailable) {
+        app.with_store({ mut store => server.workspaces.set_config_selections(mut store.db, chat, selections, .Some(unavailable.clone()))? })?
+        publish_session(app, chat)?
+    }
+    publish_options(app, chat, options)?
+    let current = metadata.clone().with("configOptions", server.values.list(options))
+    app.with_store({ mut store => server.workspaces.save_runtime_state(mut store.db, chat, current)? })?
+    current
+}
+
+pub fn publish_session(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let session = summary_of(app, chat)?
+    let _ = app.say("session.updated", session.said("id"), session)?
+}
+
+pub fn option_with(options: Vec<server.values.Value>, name: str) -> Option<server.values.Value> {
+    for option in options { if option.is_text("id", name) { return .Some(option.clone()) } }
+    .None
+}
+
+priv fn picked(app: server.app.App, chat: str, pick: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let session = summary_of(app, chat)?
+    let name = pick.said("configId")
+    if session.said("agentSessionId") == "" || !is_loaded(app, session.owned("agentSessionId")) { return stored_pick(app, session, pick)? }
+
+    let metadata = load_agent(app, chat, Start {})?
+    let options = ask_agent(app, "setConfigOption", metadata.said("sessionId"), config_pick(name, pick.said("value")))?.items().to_vec()
+    let is_model = name == "model" || (if option_with(options, name) is .Some(option) { option.is_text("category", "model") } else { false })
+    let written = server.values.object().with_text(name, pick.said("value"))
+    let replaced = [name.clone()].to_vec()
+    for option in options {
+        if option.is_text("id", name) || (is_model && follows_model(option)) { written.put(option.said("id"), server.values.text(option.said("currentValue"))) }
+    }
+    if is_model { for option in metadata.items_of("configOptions") { if follows_model(option) { replaced.push(option.said("id")) } } }
+    keep_pick(app, chat, written, replaced)?
+    pick_result(name, options)
+}
+
+priv fn stored_pick(app: server.app.App, session: server.values.Value, pick: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let chat = session.said("id")
+    let name = pick.said("configId")
+    let known = app.with_store({ mut store => server.workspaces.runtime_state(mut store.db, chat)? })?.items_of("configOptions").to_vec()
+    let value = pick.said("value")
+    if option_with(known, name) is .Some(option) { value = placed_value(app, session.said("harnessId"), option, value)? ?? value }
+    keep_pick(app, chat, server.values.object().with_text(name, value), [name.clone()])?
+    let options = [if option.is_text("id", name) { option.clone().with_text("currentValue", value) } else { option.clone() } for option in known]
+    publish_options(app, chat, options)?
+    pick_result(name, options)
+}
+
+priv fn keep_pick(app: server.app.App, chat: str, written: server.values.Value, replaced: Vec<str>) needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store =>
+        let session = server.workspaces.session_summary(mut store.db, chat)?
+        let selections = session.record("configSelections")
+        let unavailable = session.record("unavailableConfigSelections")
+        for name in replaced {
+            selections.remove(name)
+            unavailable.remove(name)
+        }
+        server.workspaces.set_config_selections(mut store.db, chat, selections.with_all(written), .Some(unavailable))?
+    })?
+    publish_session(app, chat)?
+}
+
+priv fn publish_options(app: server.app.App, chat: str, options: Vec<server.values.Value>) needs { server.app.AppHost } fails { server.db.Failure } {
+    if options.len() == 0 { return }
+    let shown = server.values.list(options.clone())
+    if app.with_store({ mut store => server.workspaces.runtime_state(mut store.db, chat)? })?.get("configOptions") is .Some(served) { if served.same_as(shown) { return } }
+    announce(app, chat, server.values.object().with_text("kind", "session.updated").with("payload", server.values.object().with("configOptions", shown)))?
+}
+
+priv fn placed_value(app: server.app.App, harness: str, option: server.values.Value, value: str) -> Option<str> needs { server.app.AppHost } fails { server.link.Failure } {
+    let params = server.values.object().with_text("harnessId", harness).with("option", option.clone()).with_text("value", value)
+    let placed = app.runner.ask(server.link.Request { method: "placeConfigValue", params })?
+    if placed.as_text() is .Some(text) { .Some(text.to_owned()) } else { .None }
+}
+
+priv fn config_pick(name: str, value: str) -> server.values.Value { server.values.object().with_text("configId", name).with_text("value", value) }
+
+priv fn pick_result(name: str, options: Vec<server.values.Value>) -> server.values.Value { server.values.object().with_text("configId", name).with("configOptions", server.values.list(options.clone())) }
+
+priv fn follows_model(option: server.values.Value) -> bool {
+    let priority = restore_priority(.Some(option.clone()))
+    option.is_text("category", "model_config") || priority == THOUGHT || priority == SPEED
+}
+
+priv const MODEL: u64 = 0
+priv const THOUGHT: u64 = 1
+priv const SPEED: u64 = 2
+priv const LAST: u64 = 3
+
+priv fn restore_priority(option: Option<server.values.Value>) -> u64 {
+    let .Some(known) = option else { return LAST }
+    if known.is_text("category", "model") || known.is_text("id", "model") { return MODEL }
+    if known.is_text("category", "thought_level") { return THOUGHT }
+    if known.is_text("category", "speed") || known.is_text("id", "speed") { return SPEED }
+    LAST
+}
+
+priv fn in_restore_order(saved: server.values.Value, options: Vec<server.values.Value>) -> Vec<str> {
+    let keys = ["${restore_priority(option_with(options, name))}:$name" for name in saved.names()]
+    keys.sort()
+    [key[2..].clone() for key in keys]
+}

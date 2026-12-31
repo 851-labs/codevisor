@@ -1,0 +1,100 @@
+namespace server.welcome
+
+pub fn import_first_projects(app: server.app.App) needs { server.app.AppHost } {
+    if !app.settings.imports_first_projects { return }
+    let problem = try { import_projects(app)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    }
+    if problem is .Some(reason) {
+        std.sys.Stdio.eprintln("Could not add the first projects: $reason")
+        tell_failure(app)
+    }
+}
+
+pub fn answer_folder(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
+    let settled = try app.in_lane("first-run-folders", { => settle_folder(app, about)? })
+    if settled is .Err(failure) { std.sys.Stdio.eprintln("Could not use the answer about a folder: ${failure.message}") }
+}
+
+priv fn import_projects(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if !is_pending(app)? { return }
+    tell_status(app, server.values.object().with_text("state", "running"))?
+    server.installs.refresh_environment(app)
+    let installed = [harness.clone() for harness in server.harnesses.listed(app, server.harnesses.Wanted {})? if is_installed(harness)]
+    hold_login_question(app, installed)?
+    let progress = server.values.object().with_text("state", "running").with("harnesses", server.values.list([server.values.object().with_copy("id", harness).with_copy("name", harness) for harness in installed]))
+    tell_status(app, progress)?
+
+    let chats = harness_chats(app, installed)
+    begin_decisions(app)?
+    let scan = scan_chats(chats, places_for(app), folder_rules(app)?, MOST_PROJECTS)
+    let added = add_projects(app, chosen_projects(scan.recommended, setting_for(app, USUAL_PROJECTS)?), progress)?
+    hold_folders(app, scan.held, USUAL_PROJECTS - std.num.min(added.len(), USUAL_PROJECTS))?
+    finish_first_run(app)?
+    tell_status(app, progress.with_text("state", "done").with("projects", server.values.list(added)))?
+}
+
+priv fn settle_folder(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let waiting = waiting_folders(app)?
+    let id = about.said("id")
+    let remaining = (waiting.number_of("remaining") ?? 0.0).to_u64()
+    let others = [folder.clone() for folder in waiting.items_of("folders") if folder.said("id") != id]
+    let asked = [folder.clone() for folder in waiting.items_of("folders") if folder.said("id") == id]
+    if asked.len() == 0 { return }
+    let is_readable = about.is_on("isAllowed") && (try server.files.entries_of(asked[0].said("path"))) is .Ok(_)
+    record_decision(app, id, is_readable)?
+    let added: Vec<server.values.Value> = if is_readable { folder_projects(app, asked[0], remaining)? } else { [] }
+    save_waiting_folders(app, remaining - std.num.min(added.len(), remaining), others)?
+    tell_status(app, first_run_status(app)?)?
+}
+
+priv fn folder_projects(app: server.app.App, folder: server.values.Value, remaining: u64) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let chats = [server.values.object().with_copy_as("cwd", project, "path").with_copy_as("updatedAt", project, "lastActivity") for project in folder.items_of("projects")]
+    let found = scan_chats(chats, places_for(app), Rules { home: app.settings.home.clone(), decisions: .None }, MOST_PROJECTS).recommended
+    let progress = first_run_status(app)?
+    let added: Option<Vec<server.values.Value>> = try add_projects(app, chosen_projects(found, setting_for(app, remaining)?), progress)
+    added ?? []
+}
+
+priv fn add_projects(app: server.app.App, chosen: Vec<server.values.Value>, progress: server.values.Value) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let earlier = progress.items_of("projects").to_vec()
+    let added: Vec<server.values.Value> = []
+    let waiting = chosen.clone()
+    waiting.reverse()
+    for candidate in waiting {
+        let project = server.projects.add_project(app, server.values.object().with_text("folderPath", candidate.said("path")))?
+        added.push(server.values.object().with_copy("id", project).with_copy("name", project))
+        let all = earlier.clone()
+        all.append_cloned(added)
+        tell_status(app, progress.clone().with("projects", server.values.list(all)))?
+    }
+    added
+}
+
+priv fn hold_folders(app: server.app.App, held: Vec<Held>, remaining: u64) needs { server.app.AppHost } fails { server.db.Failure } {
+    let worth_asking = [project.said("path") for project in chosen_projects([entry.project.clone() for entry in held], setting_for(app, remaining)?)]
+    let folders: Vec<server.values.Value> = []
+    for entry in held {
+        if !worth_asking.contains(entry.project.said("path")) { continue }
+        let id = entry.folder.said("id")
+        let at = folders.find_index({ known => known.said("id") == id }) ?? folders.len()
+        if at == folders.len() { folders.push(entry.folder.clone().with("projects", server.values.list([]))) }
+        let projects = folders[at].items_of("projects").to_vec()
+        projects.push(entry.project.clone())
+        folders[at].put("projects", server.values.list(projects))
+    }
+    save_waiting_folders(app, remaining, folders)?
+}
+
+priv fn setting_for(app: server.app.App, most: u64) -> Setting needs { server.app.AppHost } fails { server.db.Failure } {
+    let taken: Vec<str> = []
+    for project in app.with_store({ mut store => server.workspaces.projects(mut store.db)? })? { if server.projects.local_location(app, project) is .Some(location) { taken.push(location.said("folderPath")) } }
+    Setting { now_ms: server.text.now_ms().to_i64(), home: app.settings.home.clone(), taken, data: app.settings.data.clone(), most }
+}
+
+priv fn is_installed(harness: server.values.Value) -> bool { harness.record("readiness").is_text("state", "ready") && harness.flag_of("desiredEnabled") != .Some(false) }

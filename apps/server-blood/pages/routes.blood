@@ -1,0 +1,37 @@
+namespace server.pages
+
+priv const NO_TOOLS: str = "MCP gateway unavailable"
+priv const RECONNECTING: str = "Codevisor is reconnecting to the MCP server. You can close this window."
+pub const FAILED: str = "Sign-in didn’t finish."
+pub const NOT_FINISHED: str = "Sign-in wasn’t finished. You can return to Codevisor."
+pub const AUTHORIZED: str = "Authorization complete. Codevisor is connecting to the MCP server. You can close this window."
+priv const LONGEST_NAME: u64 = 80
+
+pub fn page_reply(app: server.app.App, request: server.http.Request) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused } {
+    if request.path == "/mcp/gateway" { fail server.http.refused(501, NO_TOOLS) }
+    if request.is("GET", "/v1/mcps/oauth/callback") { return .Some(server.mcp.finish_page(app, request)?) }
+    if request.is("GET", "/v1/plugins/oauth/callback") { return .Some(server.plugins.routes.finish_page(app, request)?) }
+    if request.is("GET", "/v1/mcps/oauth/complete") { return .Some(server.http.html(finished_page(RECONNECTING, app_scheme(request.asked("app"))))) }
+    if request.id_at("GET", "/v1/sign-in/:ticket")? is .Some(ticket) { return .Some(starting_page(request, known_ticket(ticket)?)) }
+    if request.id_at("GET", "/v1/sign-in/:ticket/continue")? is .Some(ticket) { return .Some(go_on(app, request, known_ticket(ticket)?)) }
+    .None
+}
+
+priv fn known_ticket(value: str) -> str fails { server.http.Refused } { ticket_in(value) ?? fail server.http.not_found("Route not found") }
+
+priv fn starting_page(request: server.http.Request, ticket: str) -> server.http.Reply {
+    let scheme = app_scheme(request.asked("app"))
+    let asks = if scheme is .Some(known) { "?app=$known" } else { "" }
+    let name = server.text.first_units(request.said("name"), LONGEST_NAME).to_owned()
+    server.http.html(Page {
+        title: if name == "" { "Signing in…" } else { "Signing in to $name…" },
+        message: if name == "" { "Opening sign-in…" } else { "Opening $name sign-in…" },
+        continues_at: .Some("/v1/sign-in/$ticket/continue$asks"),
+    }.shown())
+}
+
+priv fn go_on(app: server.app.App, request: server.http.Request, ticket: str) -> server.http.Reply needs { server.app.AppHost } {
+    let handoff = app.handoffs.wait(ticket, { => !app.is_closing() })
+    if handoff.owned("failure") is .Some(failure) { return server.http.html(finished_page("$FAILED $failure", app_scheme(request.asked("app")))) }
+    server.http.empty(302).with_header("Location", handoff.said("authorizationUrl")).with_header("Cache-Control", "no-store")
+}

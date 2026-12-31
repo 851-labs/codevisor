@@ -1,0 +1,71 @@
+namespace server.gateway
+
+priv const TOKEN_SALT: str = "herdman-mcp-gateway-v1"
+priv const ID_BYTES: u64 = 24
+priv const NAME: str = "codevisor"
+priv const CLIENT: str = "an MCP client"
+
+pub fn issue(app: server.app.App, chat: str, project: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    if app.gateways.door_of(chat) is .Some(door) { return address_of(app, door.id)? }
+    let door = Door { id: random_id(), chat: chat.clone(), project: project.clone(), inventory: inventory_for(app, project, .Some(chat.clone()))? }
+    app.gateways.add(door)
+    address_of(app, door.id)?
+}
+
+pub fn close_gateway(app: server.app.App, chat: str) needs { server.app.AppHost } {
+    app.jobs.cancel_chat(chat)
+    app.gateways.remove(chat)
+    app.turn_clients.drop(chat)
+    server.asking.close_chat(app, chat)
+    server.computer.close_chat(app, chat)
+    server.browser.close_chat(app, chat)
+}
+
+pub fn gateway_token(app: server.app.App) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let hash = std.crypto.Sha256.new()
+    hash.update(std.bytes.of_str(TOKEN_SALT))
+    hash.update(server.secrets.secret_key(app.settings.data)?)
+    std.enc.base64_str(hash.finish(), .UrlNoPad)
+}
+
+pub fn external_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure } {
+    if !request.is("POST", "/v1/mcp-gateways") { return .None }
+    let body = connection.shaped("CreateExternalGatewayRequest")?
+    let project = project_named(app, body.owned("project"))?
+    let name = std.text.trim(body.said("clientName"))
+    let chat = external_key(random_id())
+    let inventory = passed_on(try inventory_for(app, project, .Some(chat.clone())))?
+    let door = Door { id: random_id(), chat, project, client: .Some(if name == "" { CLIENT.clone() } else { name }), inventory }
+    app.gateways.add(door)
+    .Some(server.http.created(passed_on(try address_of(app, door.id))?.without("name")))
+}
+
+fn random_id() -> str needs { std.sys.Random } {
+    let bytes: Option<Vec<u8>> = try std.sys.Random.bytes(ID_BYTES)
+    if bytes is .Some(known) { std.enc.base64_str(known, .UrlNoPad) } else { server.db.new_id() }
+}
+
+fn passed_on<T: ?Discard>(move outcome: Result<T, server.sandbox.ToolProblem>) -> T fails { server.http.Refused } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(refusal) => fail server.http.refused(500, refusal.message),
+    }
+}
+
+priv fn address_of(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    server.values.object()
+        .with_text("name", NAME)
+        .with_text("url", "${app.gateways.address()}$PATH?gateway=$id")
+        .with_text("bearerToken", kept(try gateway_token(app))?)
+}
+
+priv fn project_named(app: server.app.App, wanted: Option<str>) -> Option<str> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let .Some(name) = wanted else { return .None }
+    let key = std.text.lower(name)
+    let projects = app.with_store({ mut store => server.workspaces.projects(mut store.db)? })?
+    for project in projects { if std.text.lower(project.said("id")) == key || std.text.lower(project.said("name")) == key { return .Some(project.said("id")) } }
+    if projects.len() == 0 { fail server.http.not_found("No project named $name: this machine has no projects") }
+    let names = [project.said("name") for project in projects]
+    server.text.sort_by_name(mut names, .Full, { known => known.clone() })
+    fail server.http.not_found("No project named $name. Projects: ${std.text.join(names, ", ")}")
+}

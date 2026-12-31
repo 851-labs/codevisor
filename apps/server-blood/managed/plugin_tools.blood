@@ -1,0 +1,146 @@
+namespace server.managed
+
+priv struct PluginPlace { plugin: str, tool: str }
+
+priv const CATALOG_PATHS: [str; 6] = ["codevisor.plugins.list", "codevisor.plugins.search", "codevisor.plugins.describe", "codevisor.plugins.tools", "search", "describe.tool"]
+priv const RUNS_HERE: str = "Runs on this sandbox"
+
+fn is_plugin_path(path: str) -> bool { CATALOG_PATHS.to_vec().contains(path) || plugin_place(path) is .Some(_) }
+
+fn plugin_answer(run: server.gateway.Run, path: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let app = run.app
+    match path {
+        "codevisor.plugins.list" => shaped(app, "plugins.list", server.values.list([plugin_summary(plugin) for plugin in plugin_catalog(run)?])),
+        "codevisor.plugins.search" => server.values.object().with("items", server.values.list([directory_item(plugin) for plugin in plugin_catalog(run)? if is_match(plugin, args.said("query"))])),
+        "codevisor.plugins.describe" => plugin_description(described_plugin(run, text_in(args, "plugin")?)?),
+        "codevisor.plugins.tools" => shaped(app, "plugins.tools", tool_details(described_plugin(run, text_in(args, "mcpId")?)?)),
+        "search" => server.gateway.search_offers(app, all_offers(run)?, all_skills(app), ["codevisor"], args),
+        "describe.tool" => described_tool(run, args.said("path"))?,
+        _ => called_plugin(run, plugin_place(path) ?? fail misuse("Invalid tool path: $path"), path, args)?,
+    }
+}
+
+priv fn shaped(app: server.app.App, tool: str, body: server.values.Value) -> server.values.Value {
+    let request = app.toolbox.request_for(tool) ?? server.values.object()
+    server.gateway.shaped_answer(request.said("path"), body)
+}
+
+priv fn plugin_place(path: str) -> Option<PluginPlace> {
+    let pair: Option<std.text.Pair> = try std.text.split_once(path, ".")
+    let known = pair?
+    if !server.text.is_uuid(known.before) || known.after == "" { return .None }
+    .Some(PluginPlace { plugin: known.before.clone(), tool: known.after.clone() })
+}
+
+priv fn ask_plugins(run: server.gateway.Run, order: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let chat = if run.remote is .None { run.door.chat.clone() } else { for_tool(try main_chat(run.app))? }
+    for_tool(try ask_session(run.app, chat, "plugins", "", .Some(order.clone()), { => run.is_stopped() }))?
+}
+
+priv fn plugin_catalog(run: server.gateway.Run) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let listed = ask_plugins(run, server.values.object().with_text("action", "catalog"))?
+    if !listed.is_list() { fail misuse("Cloud didn't return this chat's plugins") }
+    [settled_plugin(run, plugin) for plugin in listed.items()]
+}
+
+priv fn described_plugin(run: server.gateway.Run, name: str) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let plugin = ask_plugins(run, server.values.object().with_text("action", "describe").with_text("plugin", name))?
+    if plugin.said("id") == "" { fail misuse("Cloud didn't return this plugin") }
+    settled_plugin(run, plugin)
+}
+
+priv fn settled_plugin(run: server.gateway.Run, plugin: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    if !plugin.is_text("transport", "stdio") || !plugin.is_text("connectionState", "unavailable") { return plugin.clone() }
+    let local: Option<server.values.Value> = try local_plugin(run, plugin.said("name"), plugin.owned("catalogId"))
+    let .Some(entry) = local else { return plugin.clone() }
+    let tools: Vec<server.values.Value> = server.gateway.upstream_tools(run.app, entry) ?? []
+    if tools.len() == 0 { return plugin.clone() }
+    plugin.clone().with("tools", server.values.list(tools)).with_text("connectionState", "connected").with_text("detail", RUNS_HERE)
+}
+
+priv fn local_plugin(run: server.gateway.Run, name: str, catalog: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    for_tool(try refresh_plugins(run.app))?
+    let chat = if run.remote is .None { Option<str>.Some(run.door.chat.clone()) } else { Option<str>.None }
+    let known = server.gateway.servers_on(run.app, .Some(assignment_of(run.app).project.id), chat)?
+    let found = [entry.clone() for entry in known if entry.is_text("transport", "stdio") && entry.said("name") == name && entry.owned("catalogId") == catalog]
+    if found.len() != 1 { fail refused_call(404, "Plugin unavailable on this sandbox") }
+    found[0].clone()
+}
+
+priv fn all_offers(run: server.gateway.Run) -> Vec<server.gateway.Offer> needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let own = server.values.object().with_text("id", "codevisor").with_text("name", "Codevisor")
+    let offers = [server.gateway.Offer { server: own.clone(), tool: tool.clone() } for tool in run.app.toolbox.codevisor_tools()]
+    for plugin in plugin_catalog(run)? {
+        for tool in plugin.items_of("tools") { offers.push(server.gateway.Offer { server: plugin.clone(), tool: tool.clone() }) }
+    }
+    offers
+}
+
+priv fn described_tool(run: server.gateway.Run, path: str) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let place = plugin_place(path) ?? fail misuse("Use a plugin tool path from machines.current.tools.search")
+    let plugin = described_plugin(run, place.plugin)?
+    for tool in plugin.items_of("tools") { if tool.is_text("name", place.tool) { return tool.clone() } }
+    fail misuse(plugin.filled("detail") ?? "No such plugin tool")
+}
+
+priv fn called_plugin(run: server.gateway.Run, place: PluginPlace, path: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let order = server.values.object().with_text("action", "call").with_text("plugin", place.plugin).with_text("tool", place.tool).with("arguments", args.clone())
+    let answer = ask_plugins(run, order)?
+    if answer.filled("localPlugin") is .Some(name) {
+        let entry = local_plugin(run, name, answer.owned("catalogId"))?
+        if !server.gateway.upstream_tools(run.app, entry)?.any({ tool => tool.is_text("name", place.tool) }) { fail misuse("No such model-visible tool") }
+        return server.gateway.call_upstream(run, entry, place.tool, args)?
+    }
+    if answer.part("content") is .None { fail misuse("Invalid plugin result") }
+    server.gateway.sandbox_value(run.app, run.collector, answer, path)?
+}
+
+priv fn plugin_summary(plugin: server.values.Value) -> server.values.Value {
+    let tools = [server.values.object().with_copy("name", tool).with_copy("description", tool) for tool in plugin.items_of("tools")]
+    let none = server.values.list([])
+    server.values.object()
+        .with_copy("id", plugin)
+        .with_copy("name", plugin)
+        .with_copy("catalogId", plugin)
+        .with_text("kind", "managed")
+        .with_flag("enabled", true)
+        .with_copy("transport", plugin)
+        .with_copy("authType", plugin)
+        .with_copy("connectionState", plugin)
+        .with_copy("detail", plugin)
+        .with_number("toolCount", tools.len())
+        .with("capabilities", server.values.object().with("tools", server.values.list(tools)).with("events", none.clone()).with("skills", none.clone()).with("panes", none.clone()).with("ingress", none.clone()))
+}
+
+priv fn directory_item(plugin: server.values.Value) -> server.values.Value {
+    let none = server.values.list([])
+    server.values.object()
+        .with_copy_as("plugin", plugin, "id")
+        .with_copy("name", plugin)
+        .with_copy("description", plugin)
+        .with_flag("installed", true)
+        .with_flag("enabled", true)
+        .with_flag("ready", plugin.is_text("connectionState", "connected"))
+        .with_copy("detail", plugin)
+        .with_copy("auth", plugin)
+        .with_copy("accounts", plugin)
+        .with("tools", server.values.texts([tool.said("name") for tool in plugin.items_of("tools")]))
+        .with("events", none.clone())
+        .with("skills", none.clone())
+        .with("panes", none.clone())
+}
+
+priv fn plugin_description(plugin: server.values.Value) -> server.values.Value { directory_item(plugin).with("toolDetails", tool_details(plugin)).with("eventDetails", server.values.list([])) }
+
+priv fn tool_details(plugin: server.values.Value) -> server.values.Value {
+    server.values.list([tool.clone().with_copy_as("serverId", plugin, "id").with_copy_as("serverName", plugin, "name").with_text("path", "${plugin.said("id")}.${tool.said("name")}") for tool in plugin.items_of("tools")])
+}
+
+priv fn is_match(plugin: server.values.Value, query: str) -> bool {
+    let terms = std.text.split_whitespace(std.text.lower(query))
+    if terms.len() == 0 { return true }
+    let words = [plugin.said("name"), plugin.said("catalogId"), plugin.said("description")].to_vec()
+    for tool in plugin.items_of("tools") { words.append_cloned([tool.said("name"), tool.said("title"), tool.said("description")]) }
+    let text = std.text.lower(std.text.join(words, " "))
+    terms.any({ term => text.contains(term) })
+}

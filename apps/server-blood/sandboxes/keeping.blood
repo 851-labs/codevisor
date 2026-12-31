@@ -1,0 +1,33 @@
+namespace server.sandboxes
+
+pub fn items_in(app: server.app.App, group: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    let items = [entry.part("value") ?? server.values.null() for entry in stored(try server.syncing.entries_in(app, group))? if !entry.is_on("deleted")]
+    server.text.sort_by_name(mut items, .Full, { item => "${item.said("createdAt")} ${item.said("id")}" })
+    items
+}
+
+fn save_item(app: server.app.App, group: str, item: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } { write_entry(app, group, item.said("id"), .Some(item.clone()))? }
+
+pub fn remove_item(app: server.app.App, group: str, id: str) needs { server.app.AppHost } fails { server.http.Refused } { write_entry(app, group, id, .None)? }
+
+pub fn take_entries(app: server.app.App, group: str, entries: Vec<server.values.Value>) needs { server.app.AppHost } fails { server.http.Refused } { server.standings.say_synced(app, group, stored(try server.syncing.save_entries(app, group, entries))?) }
+
+fn stored<T>(move outcome: Result<T, server.db.Failure>) -> T fails { server.http.Refused } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(failure) => fail server.app.database_refusal(failure),
+    }
+}
+
+fn setting(app: server.app.App, name: str) -> Option<str> needs { server.app.AppHost } fails { server.http.Refused } { stored(try app.with_store({ mut store => store.db.setting(name)? }))? }
+
+fn set_setting(app: server.app.App, name: str, value: Option<str>) needs { server.app.AppHost } fails { server.http.Refused } { stored(try app.with_store({ mut store => store.db.set_setting(name, value)? }))? }
+
+priv fn write_entry(app: server.app.App, group: str, key: str, value: Option<server.values.Value>) needs { server.app.AppHost } fails { server.http.Refused } {
+    let changed = stored(try app.with_store({ mut store =>
+        let stamp = server.settings.next_stamp(app.settings.id, server.settings.synced_entries(mut store.db, group)?, server.text.now_ms())
+        let entry = if value is .Some(value) { server.settings.synced_entry(key, value, stamp) } else { server.settings.synced_entry(key, server.values.null(), stamp).with_flag("deleted", true) }
+        server.settings.merge_synced_entries(mut store.db, group, [entry])?.changed
+    }))?
+    server.standings.say_synced(app, group, changed)
+}

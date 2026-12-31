@@ -1,0 +1,7 @@
+namespace server.text
+
+test "numbers read the way JavaScript writes them" {
+    let numbers = [1e16f64, 1e20, 123456789012345680000.0, 1e21, 1.5e300, 1e-5, 0.00001234, 1e-6, 1e-7, 1.5e-10, 0.1, 5e-324, -1e22, 2.0, -0.25]
+    let shown: Vec<str> = [number_text(number) for number in numbers]
+    assert std.text.join(shown, " ") == "10000000000000000 100000000000000000000 123456789012345680000 1e+21 1.5e+300 0.00001 0.00001234 0.000001 1e-7 1.5e-10 0.1 5e-324 -1e+22 2 -0.25"
+}

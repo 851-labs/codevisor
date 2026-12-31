@@ -1,0 +1,146 @@
+namespace server.vms
+
+struct ContainerOptions { image: Option<str>, base: str, cpus: f64, memory_gib: f64, free_disk_gib: f64 }
+
+priv const DEFAULT_CONTAINER_BASE: str = "docker.io/library/debian:bookworm-slim"
+priv const CONTAINER_CPUS: f64 = 2.0
+priv const CONTAINER_MEMORY_GIB: f64 = 4.0
+priv const CONTAINER_DISK_GIB: f64 = 10.0
+priv const LEAST_CONTAINER_CPUS: f64 = 1.0
+priv const LEAST_CONTAINER_MEMORY_GIB: f64 = 2.0
+priv const HOST_CPUS: f64 = 2.0
+priv const LONGEST_NAME: u64 = 63
+priv const ANSWER_LOOKS: u64 = 30
+priv const ANSWER_LOOK_MS: u64 = 1000
+
+fn container_maximums() -> server.values.Value needs { server.gauges.Machine } {
+    server.values.object()
+        .with_real("cpu", std.num.max(LEAST_CONTAINER_CPUS, server.gauges.Machine.cores().to_f64() - HOST_CPUS))
+        .with_real("memoryGiB", std.num.max(LEAST_CONTAINER_MEMORY_GIB, spare_memory_gib()))
+}
+
+fn container_options(options: server.values.Value) -> ContainerOptions {
+    ContainerOptions {
+        image: filled_text(options, PREPARED_IMAGE),
+        base: filled_text(options, "image") ?? DEFAULT_CONTAINER_BASE.clone(),
+        cpus: options.number_of("cpu") ?? CONTAINER_CPUS,
+        memory_gib: options.number_of("memoryGiB") ?? CONTAINER_MEMORY_GIB,
+        free_disk_gib: options.number_of("minFreeDiskGiB") ?? CONTAINER_DISK_GIB,
+    }
+}
+
+fn container_plan(app: server.app.App, options: server.values.Value, channel: str) -> Plan needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let wanted = container_options(options)
+    let is_installed = has_container(app)
+    let stages: Vec<str> = []
+    if !is_installed { stages.push("container") }
+    let is_preinstalled = is_linux_image(wanted.image ?? "")
+    let image: Option<LinuxImage> = if wanted.image is .None { linux_image_for(wanted, channel)? } else { .None }
+    if image is .Some(image) {
+        is_preinstalled = true
+        if !is_installed || !is_built(app, image)? { stages.push("image") }
+    }
+    stages.push("create")
+    stages.push("boot")
+    Plan { stages, is_preinstalled, channel: channel.clone() }
+}
+
+fn prepare_container(app: server.app.App, options: server.values.Value, plan: Plan, tell: (server.vms.Told) -> ()) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if !has_container(app) {
+        if plan.stages.contains("container") { begin_stage(tell, "container") }
+        install_container(app, tell)?
+    }
+    start_container_system(app, tell)?
+    let wanted = container_options(options)
+    if wanted.image is .Some(_) { return options.clone() }
+    let .Some(image) = linux_image_for(wanted, plan.channel)? else { return options.clone() }
+    if plan.stages.contains("image") { begin_stage(tell, "image") }
+    if (try ensure_linux_image(app, image, tell)) is .Err(thrown) {
+        if app.is_closing() { fail thrown.clone() }
+        say(tell, "${thrown.message}\nInstalling Codevisor when the container starts instead")
+        return options.clone()
+    }
+    with_image(options, image.name)
+}
+
+fn create_container(app: server.app.App, spec: Spec, options: server.values.Value, tell: (server.vms.Told) -> ()) -> Created needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    require_container_room(app, options)?
+    let wanted = container_options(options)
+    let image = wanted.image ?? wanted.base.clone()
+    let is_preinstalled = is_linux_image(image)
+    if !is_preinstalled { pull_linux_base(app, image, tell)? }
+    let name = container_name(spec)
+    say(tell, "container run $name from $image")
+    let _ = must_container(app, run_words(spec, name, image, wanted), 0, ignored)?
+    if (try settle_container(app, name, is_preinstalled, tell)) is .Err(thrown) {
+        remove_container(app, name)
+        fail thrown.clone()
+    }
+    Created { id: name, platform: "linux", is_preinstalled }
+}
+
+fn run_in_container(app: server.app.App, name: str, script: Script, tell: (server.vms.Told) -> ()) -> server.processes.Answered needs { server.app.AppHost } {
+    let command = container_command(app, ["exec", "--interactive", name.clone(), "sh", "-c", script.text.clone()]) ?? return server.processes.Answered { exit_code: 127, stdout: "", stderr: "container isn't installed" }
+    command.input = script.input.clone()
+    command.timeout_ms = script.timeout_ms
+    command.run(app, tell)
+}
+
+fn container_standing(app: server.app.App, name: str) -> Standing needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if !has_container(app) { return .Gone }
+    start_container_system(app, ignored)?
+    for each in all_containers(app)? { if each.id == name { return if each.is_running { .Running } else { .Stopped } } }
+    .Gone
+}
+
+fn resume_container(app: server.app.App, name: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    start_container_system(app, ignored)?
+    let _ = must_container(app, ["start", name.clone()], 0, ignored)?
+}
+
+fn destroy_container(app: server.app.App, name: str) needs { server.app.AppHost } { if has_container(app) { remove_container(app, name) } }
+
+fn container_machines(app: server.app.App, owner: str) -> Vec<Listed> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let found: Vec<Listed> = []
+    if !has_container(app) { return found }
+    start_container_system(app, ignored)?
+    for each in all_containers(app)? { if each.owner == owner && each.machine != "" { found.push(Listed { id: each.id.clone(), machine: each.machine.clone() }) } }
+    found
+}
+
+priv fn is_built(app: server.app.App, image: LinuxImage) -> bool needs { server.app.AppHost } fails { server.thrown.Thrown } { is_container_system_up(app) && has_linux_image(container_images(app)?, image.name) }
+
+priv fn container_name(spec: Spec) -> str { server.text.first_units("codevisor-${spec.machine}", LONGEST_NAME).to_owned() }
+
+priv fn run_words(spec: Spec, name: str, image: str, wanted: ContainerOptions) -> Vec<str> {
+    [
+        "run", "--detach", "--init", "--platform", CONTAINER_PLATFORM.clone(), "--name", name.clone(),
+        "--label", "$OWNER_LABEL=${spec.owner}", "--label", "$MACHINE_LABEL=${spec.machine}",
+        "--cpus", server.text.number_text(wanted.cpus), "--memory", "${server.text.number_text(wanted.memory_gib)}g",
+        image.clone(), "sleep", "infinity",
+    ]
+}
+
+priv fn pull_linux_base(app: server.app.App, image: str, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if has_linux_image(container_images(app)?, image) { return }
+    say(tell, "container image pull --platform $CONTAINER_PLATFORM $image")
+    let _ = must_container(app, ["image", "pull", "--platform", CONTAINER_PLATFORM.clone(), image.clone()], 0, tell)?
+}
+
+priv fn settle_container(app: server.app.App, name: str, is_preinstalled: bool, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    begin_stage(tell, "boot")
+    wait_for_container(app, name)?
+    if is_preinstalled { return }
+    say(tell, "Installing curl and git")
+    let answered = container(app, ["exec", name.clone(), "sh", "-c", BASICS.clone()], COMMAND_MS, tell)
+    if !is_good(answered) { fail trouble("Installing curl and git failed (exit ${answered.exit_code})") }
+}
+
+priv fn wait_for_container(app: server.app.App, name: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    for _ in 0..ANSWER_LOOKS {
+        if is_good(container(app, ["exec", name.clone(), "true"], 0, ignored)) { return }
+        if app.is_closing() { break }
+        wait_ms(ANSWER_LOOK_MS)
+    }
+    fail trouble("The container $name never answered")
+}

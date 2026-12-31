@@ -1,0 +1,290 @@
+namespace server.cel
+
+pub struct Limits { pub nodes: u64, pub depth: u64, pub list: u64, pub map: u64, pub arguments: u64 }
+
+priv struct Reader { source: Vec<u8>, word: Word, tree: Tree, limits: Limits, depth: u64, nodes: u64 }
+
+priv struct Series { kids: Vec<u64>, end: u64 }
+
+const RESERVED: str = "as break const continue else for function if import let loop package namespace return var void while __proto__ prototype"
+
+pub fn parse(text: str, limits: Limits) -> Tree fails { Problem } {
+    let reader = Reader { source: std.bytes.of_str(text), word: Word { kind: .End, start: 0, end: 0 }, tree: Tree {}, limits: limits.clone(), depth: limits.depth, nodes: limits.nodes }
+    reader.advance()?
+    let root = reader.expression()?
+    if reader.word.kind != .End { fail problem_at("Unexpected character: '${reader.last_character()}'", reader.word.start, reader.word.end) }
+    Tree { nodes: reader.tree.nodes.clone(), root }
+}
+
+pub fn is_reserved(name: str) -> bool { std.text.split(RESERVED, " ").contains(name) }
+
+priv fn Reader.last_character(reader: Reader) -> str {
+    let text = std.text.from_utf8_lossy(reader.source.view_of()[reader.word.start..reader.word.end])
+    let last = ""
+    for letter in text.chars() {
+        last = ""
+        last.push_char(letter)
+    }
+    last
+}
+
+priv fn Reader.advance(mut reader: Reader) fails { Problem } { reader.word = word_at(reader.source.view_of(), reader.word.end)? }
+
+priv fn Reader.sees(reader: Reader, kind: WordKind) -> bool { reader.word.kind == kind }
+
+priv fn Reader.take(mut reader: Reader, kind: WordKind) -> Word fails { Problem } {
+    let word = reader.word.clone()
+    if word.kind != kind { fail problem_at("Expected ${kind.label()}, got ${word.kind.label()}", word.start, word.end) }
+    reader.advance()?
+    word
+}
+
+priv fn Reader.add(mut reader: Reader, node: Node) -> u64 fails { Problem } {
+    if reader.nodes == 0 { fail problem_at("Exceeded maxAstNodes (${reader.limits.nodes})", node.pos, node.pos) }
+    reader.nodes -= 1
+    reader.tree.nodes.push(node.clone())
+    reader.tree.nodes.len() - 1
+}
+
+priv fn Reader.descend(mut reader: Reader, pos: u64) fails { Problem } {
+    if reader.depth == 0 { fail problem_at("Exceeded maxDepth (${reader.limits.depth})", pos, pos) }
+    reader.depth -= 1
+}
+
+priv fn Reader.start_of(reader: Reader, at: u64) -> u64 { reader.tree.nodes[at].start }
+
+priv fn Reader.end_of(reader: Reader, at: u64) -> u64 { reader.tree.nodes[at].end }
+
+priv fn Reader.pair(mut reader: Reader, op: Op, left: u64, right: u64) -> u64 fails { Problem } {
+    let start = reader.start_of(left)
+    let end = reader.end_of(right)
+    reader.add(Node { op, kids: [left, right], pos: start, start, end })?
+}
+
+priv fn Reader.expression(mut reader: Reader) -> u64 fails { Problem } {
+    reader.descend(reader.word.start)?
+    let condition = reader.either()?
+    if !reader.sees(.Question) {
+        reader.depth += 1
+        return condition
+    }
+    reader.advance()?
+    let yes = reader.expression()?
+    let _ = reader.take(.Colon)?
+    let no = reader.expression()?
+    reader.depth += 1
+    let start = reader.start_of(condition)
+    let end = reader.end_of(no)
+    reader.add(Node { op: .Choice, kids: [condition, yes, no], pos: start, start, end })?
+}
+
+priv fn Reader.either(mut reader: Reader) -> u64 fails { Problem } {
+    let left = reader.both()?
+    while reader.sees(.Or) {
+        reader.advance()?
+        let right = reader.both()?
+        left = reader.pair(.Or, left, right)?
+    }
+    left
+}
+
+priv fn Reader.both(mut reader: Reader) -> u64 fails { Problem } {
+    let left = reader.equality()?
+    while reader.sees(.And) {
+        reader.advance()?
+        let right = reader.equality()?
+        left = reader.pair(.And, left, right)?
+    }
+    left
+}
+
+priv fn Reader.equality(mut reader: Reader) -> u64 fails { Problem } {
+    let left = reader.relation()?
+    while reader.sees(.Equal) || reader.sees(.NotEqual) {
+        let op = pair_op(reader.word.kind)
+        reader.advance()?
+        let right = reader.relation()?
+        left = reader.pair(op, left, right)?
+    }
+    left
+}
+
+priv fn Reader.relation(mut reader: Reader) -> u64 fails { Problem } {
+    let left = reader.sum()?
+    while reader.sees(.Less) || reader.sees(.LessOrEqual) || reader.sees(.More) || reader.sees(.MoreOrEqual) || reader.sees(.In) {
+        let op = pair_op(reader.word.kind)
+        reader.advance()?
+        let right = reader.sum()?
+        left = reader.pair(op, left, right)?
+    }
+    left
+}
+
+priv fn Reader.sum(mut reader: Reader) -> u64 fails { Problem } {
+    let left = reader.product()?
+    while reader.sees(.Plus) || reader.sees(.Minus) {
+        let op = pair_op(reader.word.kind)
+        reader.advance()?
+        let right = reader.product()?
+        left = reader.pair(op, left, right)?
+    }
+    left
+}
+
+priv fn Reader.product(mut reader: Reader) -> u64 fails { Problem } {
+    let left = reader.prefixed()?
+    while reader.sees(.Times) || reader.sees(.Over) || reader.sees(.Remainder) {
+        let op = pair_op(reader.word.kind)
+        reader.advance()?
+        let right = reader.prefixed()?
+        left = reader.pair(op, left, right)?
+    }
+    left
+}
+
+priv fn Reader.prefixed(mut reader: Reader) -> u64 fails { Problem } {
+    let op = match reader.word.kind {
+        .Not => Op.Not,
+        .Minus => Op.Negative,
+        _ => return reader.postfix()?,
+    }
+    let start = reader.word.start
+    reader.advance()?
+    let operand = reader.prefixed()?
+    reader.add(Node { op, kids: [operand], pos: start, start, end: reader.end_of(operand) })?
+}
+
+priv fn Reader.postfix(mut reader: Reader) -> u64 fails { Problem } {
+    let subject = reader.primary()?
+    let depth = reader.depth
+    loop {
+        if reader.sees(.Dot) {
+            subject = reader.member(subject)?
+            continue
+        }
+        if reader.sees(.OpenSquare) {
+            subject = reader.element(subject)?
+            continue
+        }
+        break
+    }
+    reader.depth = depth
+    subject
+}
+
+priv fn Reader.member(mut reader: Reader, subject: u64) -> u64 fails { Problem } {
+    let dot = reader.word.start
+    reader.advance()?
+    reader.descend(dot)?
+    let property = reader.take(.Name)?
+    let start = reader.start_of(subject)
+    if !reader.sees(.OpenRound) { return reader.add(Node { op: .Field, kids: [subject], name: property.name, pos: property.start, start, end: property.end })? }
+    let given = reader.arguments()?
+    let kids: Vec<u64> = [subject]
+    kids.append_cloned(given.kids)
+    let node = Node { op: .Method, kids, name: property.name, pos: start, start, end: given.end, macro: macro_named(property.name, true, given.kids.len()) }
+    reader.call(node, given.kids)?
+}
+
+priv fn Reader.element(mut reader: Reader, subject: u64) -> u64 fails { Problem } {
+    let bracket = reader.word.start
+    reader.advance()?
+    reader.descend(bracket)?
+    let index = reader.expression()?
+    let closing = reader.take(.CloseSquare)?
+    let start = reader.start_of(subject)
+    reader.add(Node { op: .Index, kids: [subject, index], pos: start, start, end: closing.end })?
+}
+
+priv fn Reader.primary(mut reader: Reader) -> u64 fails { Problem } {
+    let word = reader.word.clone()
+    match word.kind {
+        .Number | .Text | .Bytes | .Flag | .Null => {
+            let literal = reader.add(Node { op: .Value, value: word.value.clone(), pos: word.start, start: word.start, end: word.end })?
+            reader.advance()?
+            literal
+        },
+        .Name => reader.named()?,
+        .OpenRound => {
+            reader.advance()?
+            let inner = reader.expression()?
+            let _ = reader.take(.CloseRound)?
+            inner
+        },
+        .OpenSquare => {
+            let items = reader.series(.OpenSquare, .CloseSquare, "maxListElements", reader.limits.list)?
+            reader.add(Node { op: .List, kids: items.kids, pos: word.start, start: word.start, end: items.end })?
+        },
+        .OpenCurly => reader.entries()?,
+        _ => fail problem_at("Unexpected token: ${word.kind.label()}", word.start, word.end),
+    }
+}
+
+priv fn Reader.named(mut reader: Reader) -> u64 fails { Problem } {
+    let word = reader.take(.Name)?
+    if is_reserved(word.name) { fail problem_at("Reserved identifier: ${word.name}", word.start, word.end) }
+    if !reader.sees(.OpenRound) { return reader.add(Node { op: .Name, name: word.name, pos: word.start, start: word.start, end: word.end })? }
+    let given = reader.arguments()?
+    let node = Node { op: .Call, kids: given.kids.clone(), name: word.name, pos: word.start, start: word.start, end: given.end, macro: macro_named(word.name, false, given.kids.len()) }
+    reader.call(node, given.kids)?
+}
+
+priv fn Reader.call(mut reader: Reader, node: Node, given: Vec<u64>) -> u64 fails { Problem } {
+    let added = reader.add(node)?
+    if node.macro == .None || node.macro == .Has { return added }
+    if reader.tree.op(given[0]) != .Name { fail reader.tree.problem(given[0], node.macro.complaint()) }
+    added
+}
+
+priv fn Reader.arguments(mut reader: Reader) -> Series fails { Problem } { reader.series(.OpenRound, .CloseRound, "maxCallArguments", reader.limits.arguments)? }
+
+priv fn Reader.series(mut reader: Reader, opening: WordKind, closing: WordKind, limit: str, most: u64) -> Series fails { Problem } {
+    let _ = reader.take(opening)?
+    let kids: Vec<u64> = []
+    while !reader.sees(closing) {
+        let kid = reader.expression()?
+        kids.push(kid)
+        reader.keep_within(kids.len(), limit, most, kid)?
+        if !reader.sees(.Comma) { break }
+        reader.advance()?
+    }
+    Series { kids, end: reader.take(closing)?.end }
+}
+
+priv fn Reader.entries(mut reader: Reader) -> u64 fails { Problem } {
+    let start = reader.take(.OpenCurly)?.start
+    let kids: Vec<u64> = []
+    while !reader.sees(.CloseCurly) {
+        let key = reader.expression()?
+        let _ = reader.take(.Colon)?
+        kids.push(key)
+        kids.push(reader.expression()?)
+        reader.keep_within(kids.len() / 2, "maxMapEntries", reader.limits.map, key)?
+        if !reader.sees(.Comma) { break }
+        reader.advance()?
+    }
+    let end = reader.take(.CloseCurly)?.end
+    reader.add(Node { op: .Map, kids, pos: start, start, end })?
+}
+
+priv fn Reader.keep_within(reader: Reader, count: u64, limit: str, most: u64, at: u64) fails { Problem } {
+    let pos = reader.tree.nodes[at].pos
+    if count > most { fail problem_at("Exceeded $limit ($most)", pos, pos) }
+}
+
+priv fn pair_op(kind: WordKind) -> Op {
+    match kind {
+        .Equal => .Equal,
+        .NotEqual => .NotEqual,
+        .Less => .Less,
+        .LessOrEqual => .LessOrEqual,
+        .More => .More,
+        .MoreOrEqual => .MoreOrEqual,
+        .In => .In,
+        .Plus => .Add,
+        .Minus => .Subtract,
+        .Times => .Multiply,
+        .Over => .Divide,
+        _ => .Remainder,
+    }
+}

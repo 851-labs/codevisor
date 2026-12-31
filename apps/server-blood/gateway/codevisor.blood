@@ -1,0 +1,54 @@
+namespace server.gateway
+
+fn codevisor_answer(run: Run, tool: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    if tool == "context.current" { return shown_value(if server.managed.is_managed(run.app) { server.managed.whereabouts(run)? } else { whereabouts(run) }) }
+    if tool.starts_with(IOS_TOOLS) { return shown_value(ios_answer(run, tool, args)?) }
+    if tool.starts_with(FEED_TOOLS) { return shown_value(feed_tool_answer(run, tool, args)?) }
+    if agent_tool_answer(run, tool, args)? is .Some(answer) { return shown_value(answer) }
+    if event_tool_answer(run, tool, args)? is .Some(answer) { return shown_value(answer) }
+    let spec = run.app.toolbox.request_for(tool) ?? fail problem("Unknown Codevisor tool: $tool")
+    api_answer(run, spec, args)?
+}
+
+priv const FEED_TOOLS: str = "feed."
+priv const IOS_TOOLS: str = "ios."
+priv const IOS_DISTRIBUTE: str = "ios.distribute"
+
+priv fn ios_answer(run: Run, tool: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    if !can_use_ios(run, tool) { fail problem("iOS Distribution is unavailable in this chat.") }
+    let asked = server.iphone.Asked { chat: run.door.chat.clone(), action: "${tool[IOS_TOOLS.len()..]}", args: checked(run.app, tool, args)? }
+    server.iphone.answer(run.app, asked, { => run.is_stopped() }) catch { refused => fail problem(refused.message) }
+}
+
+priv fn can_use_ios(run: Run, tool: str) -> bool needs { server.app.AppHost } {
+    if run.remote is .Some(_) { return tool == IOS_DISTRIBUTE && server.iphone.is_on(run.app) }
+    is_ios_offered(run.app, run.catalog_chat())
+}
+
+fn shown_value(value: server.values.Value) -> server.values.Value { server.values.object().with("content", server.values.list([])).with("structuredContent", value.clone()) }
+
+fn shown_text(text: str) -> server.values.Value {
+    server.values.object().with("content", server.values.list([server.values.object().with_text("type", "text").with_text("text", text)]))
+}
+
+priv fn whereabouts(run: Run) -> server.values.Value needs { server.app.AppHost } {
+    let chat = run.door.chat
+    let found: Option<server.values.Value> = try server.sessions.summary_of(run.app, chat)
+    let session = found ?? server.values.object()
+    let shown = server.values.object()
+    if !is_external(chat) { shown.put("agentId", server.values.text(chat)) }
+    if run.remote is .None && run.door.client is .Some(name) { shown.put("externalClient", server.values.object().with_text("name", name)) }
+    shown
+        .with_some_text("projectId", run.door.project)
+        .with_some_text("workspaceId", showing_workspace(run.app, chat, session.owned("workspaceId")))
+        .with_copy("worktreeName", session)
+        .with_copy("createdByAgentId", session)
+        .with_some_text("createdByAgentMachineId", if session.has("createdByAgentId") { session.owned("createdByAgentMachineId") } else { .None })
+        .with("machine", server.values.object().with_text("machineId", run.app.settings.id).with_text("name", run.app.settings.name))
+        .with_some_text("clientId", run.client)
+}
+
+priv fn showing_workspace(app: server.app.App, chat: str, home: Option<str>) -> Option<str> needs { server.app.AppHost } {
+    let found: Option<Option<str>> = try app.with_store({ mut store => server.workspaces.workspace_showing(mut store.db, chat)? })
+    if found is .Some(.Some(shown)) { .Some(shown.clone()) } else { home.clone() }
+}

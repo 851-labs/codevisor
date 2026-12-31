@@ -1,0 +1,13 @@
+namespace server.app
+
+priv const CLOSING_LOOK_NS: u64 = 25000000
+priv const NS_PER_MS: u64 = 1000000
+
+pub fn App.pause_unless_closing(app: App, ms: i64) needs { std.sys.Clock } {
+    let until = std.sys.Clock.now() + std.num.max(ms, 0).to_u64() * NS_PER_MS
+    loop {
+        let now = std.sys.Clock.now()
+        if app.is_closing() || now >= until { return }
+        std.sys.Clock.sleep(std.time.nanos(std.num.min(until - now, CLOSING_LOOK_NS)))
+    }
+}

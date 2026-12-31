@@ -1,0 +1,41 @@
+namespace server.repls
+
+pub linear struct Shelf { priv stock: std.sync.Shared<std.sync.Mutex<Stock>> }
+
+priv linear struct Stock { kept: Vec<Kept> }
+
+priv linear struct Kept { name: str, sandbox: server.sandbox.Sandbox }
+
+pub fn Shelf.new() -> Shelf { Shelf { stock: std.sync.Shared.new_mutex(Stock { kept: Vec.new_linear<Kept>() }) } }
+
+pub fn Shelf.share(shelf: Shelf) -> Shelf { Shelf { stock: shelf.stock.share() } }
+
+pub fn Shelf.release(move shelf: Shelf) needs { server.harness.HarnessHost } {
+    let Shelf { stock } = move shelf
+    std.sync.Shared.release_mutex_with(move stock, { move last =>
+        let Stock { kept } = move last
+        std.Vec.drain_with(move kept, { move one => Kept.close(move one) })
+    })
+}
+
+fn Shelf.take(shelf: Shelf, name: str) -> Option<server.sandbox.Sandbox> {
+    let taken: Option<Kept> = std.sync.Shared.with_mutex(shelf.stock, { mut stock =>
+        let at = stock.kept.find_index({ one => one.name == name }) ?? return .None
+        try stock.kept.swap_remove(at)
+    })
+    let .Some(found) = move taken else { return .None }
+    let Kept { name: known, sandbox } = move found
+    .Some(move sandbox)
+}
+
+fn Shelf.keep(shelf: Shelf, name: str, move sandbox: server.sandbox.Sandbox) {
+    let kept = Kept { name: name.clone(), sandbox: move sandbox }
+    std.sync.Shared.with_mutex(shelf.stock, { mut stock => stock.kept.push_linear(move kept) })
+}
+
+fn Shelf.names(shelf: Shelf) -> Vec<str> { std.sync.Shared.with_mutex(shelf.stock, { mut stock => [one.name.clone() for one in stock.kept] }) }
+
+priv fn Kept.close(move kept: Kept) needs { server.harness.HarnessHost } {
+    let Kept { name, sandbox } = move kept
+    server.sandbox.Sandbox.close(move sandbox)
+}

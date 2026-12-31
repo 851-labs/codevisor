@@ -1,0 +1,9 @@
+namespace server.prompts
+
+priv const UPDATING: str = "Codevisor is updating. Send this again once the update finishes."
+
+pub fn refuse_while_updating(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    if server.restarts.has_yet_to_continue(app, chat) || server.restarts.is_paused(app, chat)? { fail server.http.coded(409, UPDATING, "updating") }
+}
+
+fn is_waiting_for_update(app: server.app.App, chat: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } { server.restarts.is_paused(app, chat)? || server.installs.is_waiting_for_agent(app, chat)? }

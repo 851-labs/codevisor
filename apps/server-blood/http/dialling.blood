@@ -1,0 +1,18 @@
+namespace server.http
+
+pub shareable extern service Dialler {
+    fn open(address: [u8], is_local: i32, patience_ms: u64) -> i32 = "codevisor_dial_open"
+    fn open_trusting(address: [u8], is_local: i32, patience_ms: u64, certificate: [u8], through: [u8]) -> i32 = "codevisor_dial_trusting"
+}
+
+pub fn dial(address: str, is_local: bool, patience_ms: u64) -> Connection needs { Wire, Dialler } fails { Gone } {
+    let raw = Dialler.open(std.bytes.of_str(address), if is_local { 1 } else { 0 }, patience_ms)
+    if raw < 0 { fail Gone {} }
+    Connection.new(std.os.from_raw(raw))
+}
+
+pub fn dial_trusting(address: str, trust: server.https.Trust, patience_ms: u64) -> Connection needs { Wire, Dialler } fails { Gone } {
+    let raw = Dialler.open_trusting(std.bytes.of_str(address), 0, patience_ms, std.bytes.of_str(trust.certificate), std.bytes.of_str(trust.through))
+    if raw < 0 { fail Gone {} }
+    Connection.new(std.os.from_raw(raw))
+}

@@ -1,0 +1,165 @@
+namespace server.runner
+
+pub fn effect_message(effect: server.terminals.Effect) -> server.wire.Frame {
+    match effect {
+        .Done { request } => answer_done(request),
+        .Created { request, terminal, next_seq } => answer_created(request, terminal, next_seq),
+        .Flag { request, value } => answer_flag(request, value),
+        .Count { request, count } => answer(request) { mut e => e.u64(count) },
+        .Text { request, text } => answer_text(request, text),
+        .Failed { request, operation, message } => answer_refusal(request, operation, message),
+        .Title { session, status } => title_message(session, status),
+        .Restoring { completed, total } => restoring_message(completed, total),
+        .Call { id, call } => call_message(id, call),
+    }
+}
+
+pub fn frames_message(connection: u64, frames: Vec<server.terminals.Frame>) -> server.wire.Frame {
+    server.wire.frame_of { mut e =>
+        e.map(3)
+        write_type(mut e, "terminalFrames")
+        e.text("connection")
+        e.u64(connection)
+        e.text("frames")
+        e.array(frames.len())
+        for frame in frames { write_frame(mut e, frame) }
+    }
+}
+
+priv fn answer_created(request: u64, terminal: str, next_seq: u64) -> server.wire.Frame {
+    answer(request) { mut e =>
+        e.map(3)
+        e.text("terminalId")
+        e.text(terminal)
+        e.text("websocketPath")
+        e.text("/v1/terminals/$terminal/socket")
+        e.text("nextOutputSeq")
+        e.u64(next_seq)
+    }
+}
+
+priv fn title_message(session: str, status: server.terminals.TitleStatus) -> server.wire.Frame {
+    let activity: Option<str> = match status.activity { .Some(known) => .Some(known.name()), .None => .None }
+    let fields: Vec<(str, Option<str>)> = [
+        ("type", .Some("terminalTitle")),
+        ("sessionId", .Some(session.clone())),
+        ("title", status.title.clone()),
+        ("activity", activity),
+    ]
+    server.wire.frame_of { mut e => write_present(mut e, fields) }
+}
+
+priv fn restoring_message(completed: u64, total: u64) -> server.wire.Frame {
+    server.wire.frame_of { mut e =>
+        e.map(3)
+        write_type(mut e, "terminalsRestoring")
+        e.text("completed")
+        e.u64(completed)
+        e.text("total")
+        e.u64(total)
+    }
+}
+
+priv fn write_frame(mut e: cbor.Encoder, frame: server.terminals.Frame) {
+    match frame {
+        .Output { seq, data, is_reset } => {
+            e.map(if is_reset { 4 } else { 3 })
+            write_type(mut e, "output")
+            write_seq(mut e, seq)
+            e.text("data")
+            e.text(data)
+            if is_reset {
+                e.text("reset")
+                e.bool(true)
+            }
+        },
+        .Exit { seq, code } => {
+            e.map(if code is .Some(_) { 3 } else { 2 })
+            write_type(mut e, "exit")
+            write_seq(mut e, seq)
+            if code is .Some(known) {
+                e.text("exitCode")
+                e.i64(known)
+            }
+        },
+        .Size { size } => {
+            e.map(4)
+            write_type(mut e, "size")
+            write_seq(mut e, 0)
+            write_size(mut e, size)
+        },
+    }
+}
+
+priv fn call_message(id: u64, call: server.terminals.Call) -> server.wire.Frame {
+    server.wire.frame_of { mut e =>
+        e.map(4)
+        write_type(mut e, "call")
+        e.text("id")
+        e.u64(id)
+        e.text("method")
+        e.text(callback_name(call))
+        e.text("params")
+        write_call(mut e, call)
+    }
+}
+
+priv fn callback_name(call: server.terminals.Call) -> str {
+    match call {
+        .Environment { .. } => "terminalEnvironment",
+        .DesktopResumed => "desktopResumed",
+        .Write { .. } | .Resize { .. } | .Kill { .. } | .Stop { .. } => "externalProcess",
+    }
+}
+
+priv fn write_call(mut e: cbor.Encoder, call: server.terminals.Call) {
+    match call {
+        .Environment { env } => {
+            let pairs = env.pairs()
+            e.map(1)
+            e.text("env")
+            e.map(pairs.len())
+            for (name, value) in pairs {
+                e.text(name)
+                e.text(value)
+            }
+        },
+        .DesktopResumed => e.map(0),
+        .Write { terminal, text } => {
+            begin_external_call(mut e, 3, terminal, "write")
+            e.text("data")
+            e.text(text)
+        },
+        .Resize { terminal, size } => {
+            begin_external_call(mut e, 4, terminal, "resize")
+            write_size(mut e, size)
+        },
+        .Kill { terminal } => begin_external_call(mut e, 2, terminal, "kill"),
+        .Stop { terminal } => begin_external_call(mut e, 2, terminal, "stop"),
+    }
+}
+
+priv fn begin_external_call(mut e: cbor.Encoder, fields: u64, terminal: str, action: str) {
+    e.map(fields)
+    e.text("terminalId")
+    e.text(terminal)
+    e.text("action")
+    e.text(action)
+}
+
+priv fn write_type(mut e: cbor.Encoder, kind: str) {
+    e.text("type")
+    e.text(kind)
+}
+
+priv fn write_seq(mut e: cbor.Encoder, seq: u64) {
+    e.text("seq")
+    e.u64(seq)
+}
+
+priv fn write_size(mut e: cbor.Encoder, size: server.terminals.Size) {
+    e.text("cols")
+    e.u64(size.cols)
+    e.text("rows")
+    e.u64(size.rows)
+}

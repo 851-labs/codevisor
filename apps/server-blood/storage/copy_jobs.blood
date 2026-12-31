@@ -1,0 +1,32 @@
+namespace server.storage
+
+pub bundle JobHost = { std.sys.Process, std.sys.ProcSys, server.files.Access }
+
+priv const STOPPED_EARLY: str = "Copying files stopped early"
+
+pub struct Job { pub words: Vec<str> }
+
+pub fn measure_job(source: str) -> Job { Job { words: [MEASURE.clone(), source.clone()] } }
+
+pub fn copy_job(request: CopyRequest) -> Job {
+    let words: Vec<str> = [COPY.clone(), request.source.clone(), request.destination.clone()]
+    if request.trust_before is .Some(moment) { words.push(server.text.number_text(moment)) }
+    Job { words }
+}
+
+pub fn Job.run(job: Job, on_bytes: (u64) -> (), is_stopped: () -> bool) -> Option<u64> needs { JobHost } fails { server.thrown.Thrown } {
+    let own = std.sys.Process.self_path() ?? fail server.thrown.Thrown.plain(STOPPED_EARLY.clone())
+    let args: Vec<str> = [COMMAND.clone()]
+    args.append_cloned(job.words)
+    let (program, words) = server.git.prioritized(own, args, .Utility)
+
+    let copied: u64 = 0
+    let followed = server.processes.Launch { program, args: words, input: .Pipe }.follow({ stream, line =>
+        if stream != "stdout" { return }
+        copied = server.text.leading_number(line) ?? copied
+        on_bytes(copied)
+    }, is_stopped)?
+    if followed.was_cancelled { return .None }
+    if followed.status != .Code(0) { fail server.thrown.Thrown.plain(if followed.said.len() == 0 { STOPPED_EARLY.clone() } else { std.text.join(followed.said, "\n") }) }
+    .Some(copied)
+}

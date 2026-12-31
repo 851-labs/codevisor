@@ -1,0 +1,197 @@
+namespace server.opencode
+
+pub enum Heard {
+    Shown { update: server.values.Value, metadata: Option<server.values.Value> },
+    FromChild { message: server.values.Value, metadata: Option<server.values.Value> },
+    AskedPermission { request: server.values.Value, tool: Option<Tool>, child: Option<ChildSession> },
+    SettledPermission { id: str },
+    AskedForm { form: server.values.Value },
+    Finished { terminal: Terminal },
+}
+
+priv const RETRY_META: str = "opencode/retry"
+
+pub fn State.hear(mut state: State, kind: str, data: server.values.Value) -> Vec<Heard> {
+    if kind == "session.created" { return state.add_child(data) }
+    let session = server.text.either(data.filled("sessionID"), data.record("form").filled("sessionID")) ?? ""
+    let child = state.children.get_cloned(session)
+    if kind == "permission.replied" && data.owned("requestID") is .Some(id) { return [.SettledPermission { id }] }
+    if session != state.id && child is .None { return [] }
+
+    match kind {
+        "permission.asked" => [.AskedPermission { request: data.clone(), tool: state.tool_behind(session, data), child }],
+        "form.created" => [.AskedForm { form: data.record("form") }],
+        _ => if child is .Some(known) { state.hear_child(kind, data, known) } else { state.hear_root(kind, data) },
+    }
+}
+
+priv fn State.tool_behind(state: State, session: str, request: server.values.Value) -> Option<Tool> {
+    state.tools.get_cloned("$session:${request.record("source").owned("id")?}")
+}
+
+priv fn State.add_child(mut state: State, data: server.values.Value) -> Vec<Heard> {
+    let .Some(parent) = data.filled("parentID") else { return [] }
+    let .Some(id) = data.filled("sessionID") else { return [] }
+    let above = state.children.get_cloned(parent)
+    if parent != state.id && above is .None { return [] }
+    let depth: u64 = if above is .Some(known) { known.depth + 1 } else { 1 }
+    let child = ChildSession { id: id.clone(), parent, depth, title: data.filled("title") }
+    state.children.insert(id, child.clone())
+    [state.child_status(child, "created")]
+}
+
+priv fn State.hear_child(mut state: State, kind: str, data: server.values.Value, child: ChildSession) -> Vec<Heard> {
+    let status = match kind {
+        "session.execution.started" => "running",
+        "session.execution.succeeded" => "completed",
+        "session.execution.interrupted" => "interrupted",
+        "session.execution.failed" => "failed",
+        _ => return state.hear_content(kind, data, .Some(child.clone())),
+    }
+    [state.child_status(child, status)]
+}
+
+priv fn State.hear_root(mut state: State, kind: str, data: server.values.Value) -> Vec<Heard> {
+    if kind == "session.inbox.delivered" {
+        state.note_delivery(data.owned("inboxID") ?? "")
+        return []
+    }
+    if kind == "session.renamed" {
+        let .Some(title) = data.owned("title") else { return [] }
+        return [.Shown { update: server.values.object().with_text("sessionUpdate", "session_info_update").with_text("title", title), metadata: .None }]
+    }
+    let has_started = state.turn is .Some(turn) && turn.is_started
+    if !has_started { return [] }
+    match kind {
+        "session.step.started" => {
+            state.change_turn { mut turn => turn.summary.step_error = .None }
+            []
+        },
+        "session.step.ended" | "session.step.failed" => {
+            state.change_turn { mut turn => turn.summary.note_step(data, kind == "session.step.failed") }
+            []
+        },
+        "session.execution.succeeded" => [.Finished { terminal: .Succeeded }],
+        "session.execution.interrupted" => [.Finished { terminal: .Interrupted }],
+        "session.execution.failed" => {
+            let error = turn_error(data)
+            state.change_turn { mut turn => turn.summary.run_error = either_error(error, turn.summary.run_error) }
+            [.Finished { terminal: .Failed }]
+        },
+        _ => state.hear_content(kind, data, .None),
+    }
+}
+
+priv fn Summary.note_step(mut summary: Summary, data: server.values.Value, has_failed: bool) {
+    if has_failed {
+        summary.step_error = either_error(turn_error(data), summary.step_error)
+    } else {
+        summary.finish = server.text.either(data.filled("finish"), summary.finish)
+    }
+    if data.object_of("tokens") is .Some(tokens) { summary.used = total_tokens(tokens.to_owned()) }
+}
+
+pub fn either_error(first: Option<TurnError>, second: Option<TurnError>) -> Option<TurnError> { if first is .Some(_) { first.clone() } else { second.clone() } }
+
+priv fn turn_error(data: server.values.Value) -> Option<TurnError> {
+    let error = data.object_of("error")?
+    .Some(TurnError { kind: error.owned("type")?, message: error.owned("message") ?? "", status: error.number_of("status") })
+}
+
+priv fn total_tokens(tokens: server.values.Value) -> f64 {
+    let cache = tokens.record("cache")
+    let total = cache.number_of("read") ?? 0.0
+    total += cache.number_of("write") ?? 0.0
+    for name in ["input", "output", "reasoning"] { total += tokens.number_of(name) ?? 0.0 }
+    total
+}
+
+priv fn State.hear_content(mut state: State, kind: str, data: server.values.Value, child: Option<ChildSession>) -> Vec<Heard> {
+    let said = match kind {
+        "session.retry.scheduled" => retry_update(data),
+        "session.text.delta" => chunk("agent_message_chunk", data).with_copy("messageId", server.values.object().with_some("messageId", server.harness.field_of(data, "assistantMessageID"))),
+        "session.reasoning.delta" => {
+            let ordinal = server.text.number_text(data.number_of("ordinal") ?? 0.0)
+            chunk("agent_thought_chunk", data).with_text("messageId", "${data.owned("assistantMessageID") ?? "undefined"}:reasoning:$ordinal")
+        },
+        _ => return state.hear_tool(kind, data, child),
+    }
+    [state.routed(child, said, .None)]
+}
+
+priv fn chunk(kind: str, data: server.values.Value) -> server.values.Value {
+    server.values.object().with("content", server.harness.text_content(data.owned("delta") ?? "")).with_text("sessionUpdate", kind)
+}
+
+priv fn retry_update(data: server.values.Value) -> server.values.Value {
+    let retry = server.values.object()
+        .with_copy("attempt", data)
+        .with_copy("error", data)
+        .with_text("nextRetryAt", server.text.moment_text(data.number_of("at") ?? 0.0))
+    server.values.object().with("_meta", server.values.object().with(RETRY_META, retry)).with_text("sessionUpdate", "session_info_update")
+}
+
+priv fn State.hear_tool(mut state: State, kind: str, data: server.values.Value, child: Option<ChildSession>) -> Vec<Heard> {
+    let .Some(id) = data.owned("id") else { return [] }
+    let session = if child is .Some(known) { known.id.clone() } else { state.id.clone() }
+    let key = "$session:$id"
+    let known = state.tools.get_cloned(key)
+    let is_known = known is .Some(_)
+    let tool = known ?? Tool { session, id }
+    match kind {
+        "session.tool.input.started" => {
+            let begun = Tool { session: tool.session.clone(), id: tool.id.clone(), name: data.filled("name") ?? "tool" }
+            state.tools.insert(key, begun.clone())
+            [state.routed(child, begun.pending(state.folder), .None)]
+        },
+        "session.tool.called" => {
+            tool.input = data.record("input")
+            state.tools.insert(key, tool.clone())
+            [state.routed(child, tool.running(state.folder), .None)]
+        },
+        "session.tool.progress" => {
+            if !is_known { return [] }
+            tool.metadata = data.record("metadata")
+            state.tools.insert(key, tool.clone())
+            [state.routed(child, tool.running(state.folder), .None)]
+        },
+        "session.tool.success" => {
+            let _ = state.tools.remove(key)
+            let metadata: Option<server.values.Value> = if data.object_of("metadata") is .Some(given) { .Some(given.to_owned()) } else { .None }
+            [state.routed(child, tool.completed(state.folder, data.items_of("content"), metadata), metadata)]
+        },
+        "session.tool.failed" => {
+            let _ = state.tools.remove(key)
+            let metadata = if data.object_of("metadata") is .Some(given) { given.to_owned() } else { tool.metadata.clone() }
+            let message = if turn_error(data) is .Some(error) { error.message.clone() } else { "Tool failed" }
+            [state.routed(child, tool.failed(state.folder, data.items_of("content"), metadata, message), .None)]
+        },
+        _ => [],
+    }
+}
+
+priv fn State.routed(state: State, child: Option<ChildSession>, update: server.values.Value, metadata: Option<server.values.Value>) -> Heard {
+    let .Some(known) = child else { return .Shown { update: update.clone(), metadata: metadata.clone() } }
+    let projected = update.clone().with("_meta", update.record("_meta").with(CHILD_SESSION_META, known.described()))
+    if update.owned("toolCallId") is .Some(call) { projected.put("toolCallId", server.values.text("${known.id}:$call")) }
+    if update.owned("title") is .Some(title) { projected.put("title", server.values.text(known.prefixed(title))) }
+    .FromChild { message: state.child_message(known).with_text("type", "update").with("update", projected), metadata: metadata.clone() }
+}
+
+priv fn State.child_status(state: State, child: ChildSession, status: str) -> Heard {
+    .FromChild { message: state.child_message(child).with_text("status", status).with_text("type", "status"), metadata: .None }
+}
+
+priv fn State.child_message(state: State, child: ChildSession) -> server.values.Value {
+    server.values.object()
+        .with_text("childSessionId", child.id)
+        .with_text("parentSessionId", child.parent)
+        .with_text("rootSessionId", state.id)
+        .with_some_text("title", child.title)
+}
+
+priv fn ChildSession.described(child: ChildSession) -> server.values.Value {
+    server.values.object().with_number("depth", child.depth).with_text("id", child.id).with_text("parentID", child.parent).with_some_text("title", child.title)
+}
+
+pub fn ChildSession.prefixed(child: ChildSession, title: str) -> str { if child.title is .Some(name) { "$name: $title" } else { title.clone() } }

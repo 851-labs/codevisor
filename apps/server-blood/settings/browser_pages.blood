@@ -1,0 +1,74 @@
+namespace server.settings
+
+priv const LONGEST_TITLE: u64 = 512
+priv const MOST_ICONS: i64 = 2000
+priv const READ_ICON: str = "select data from browser_favicons where sha256 = ?"
+priv const TOUCH_ICON: str = "update browser_favicons set used_at = ? where sha256 = ?"
+priv const SAVE_ICON: str = """
+    insert into browser_favicons (sha256, data, used_at) values (?, ?, ?)
+      on conflict(sha256) do update set used_at = excluded.used_at
+    """
+priv const PRUNE_ICONS: str = """
+    delete from browser_favicons where sha256 not in
+      (select sha256 from browser_favicons order by used_at desc limit ?)
+    """
+
+pub fn page_in(mut db: server.db.Database, pane: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(raw) = db.meta(page_key(pane))? else { return .None }
+    .Some(server.db.stored("BrowserNavigation", raw)?)
+}
+
+pub fn set_page_in(mut db: server.db.Database, pane: str, page: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let url = page.said("url")
+    if !is_shareable(url) { return }
+    let stored = server.values.object().with_text("url", url).with_text("title", server.text.first_units(page.said("title"), LONGEST_TITLE).to_owned())
+    db.set_meta(page_key(pane), stored.to_json())?
+}
+
+pub fn icon(mut db: server.db.Database, digest: str) -> Option<Vec<u8>> needs { server.db.Host } fails { server.db.Failure } {
+    let found = db.bytes(READ_ICON, [sql.text(digest)])?
+    if found is .Some(_) { let _ = db.run(TOUCH_ICON, [used_now(), sql.text(digest)])? }
+    found
+}
+
+pub fn save_icon(mut db: server.db.Database, digest: str, bytes: Vec<u8>) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(SAVE_ICON, [sql.text(digest), .Bytes(bytes.clone()), used_now()])?
+    let _ = db.run(PRUNE_ICONS, [.Int(MOST_ICONS)])?
+}
+
+pub fn is_shareable(address: str) -> bool {
+    let .Ok(url) = try std.url.parse(address) else { return false }
+    if (url.scheme != "http" && url.scheme != "https") || url.userinfo != "" { return false }
+    !holds_secret(url.query.clone() ?? "") && !holds_secret(url.fragment.clone() ?? "")
+}
+
+priv fn holds_secret(parameters: str) -> bool {
+    let start = if parameters.starts_with("?") { 1 } else { 0 }
+    let known = parameters[start..].clone()
+    for part in known.split("&") {
+        let name = part[..part.find("=") ?? part.len()].clone()
+        let decoded = server.text.decoded_component(std.text.replace(name, "+", " ")) ?? name
+        if secret_names().contains(std.text.ascii_lower_str(decoded)) { return true }
+    }
+    false
+}
+
+priv fn secret_names() -> Vec<str> {
+    [
+        "code",
+        "state",
+        "access_token",
+        "id_token",
+        "refresh_token",
+        "oauth_token",
+        "oauth_verifier",
+        "code_verifier",
+        "samlresponse",
+        "session_state",
+        "password",
+    ]
+}
+
+priv fn page_key(pane: str) -> str { "browser-navigation:$pane" }
+
+priv fn used_now() -> sql.Val needs { std.sys.Clock } { .Int(server.text.now_ms().to_i64()) }

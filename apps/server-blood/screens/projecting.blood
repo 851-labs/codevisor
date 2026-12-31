@@ -1,0 +1,140 @@
+namespace server.screens
+
+priv linear struct Projector { app: server.app.App, chat: str }
+
+priv struct Focus { browser: str = "", target: str = "", since: u64 = 0, described_at: u64 = 0, is_restless: bool = false }
+
+priv linear struct Reel { browser: server.tabs.Browser, target: str, session: str, width: u64 }
+
+priv const LOOK_NS: u64 = 25000000
+priv const IDLE_NS: u64 = 60000000000
+priv const HOLD_NS: u64 = 600000000
+priv const DESCRIBE_NS: u64 = 1000000000
+priv const QUALITY: u64 = 70
+priv const FRAME: str = "Page.screencastFrame"
+priv const INFO_CHANGED: str = "Target.targetInfoChanged"
+
+fn start_projecting(app: server.app.App, chat: str) needs { server.app.AppHost } {
+    if !app.screens.takes_projector(chat) { return }
+    let projector = Projector { app: app.share(), chat: chat.clone() }
+    app.crew.keep(std.sys.Thread.spawn<Projector, ()>(move projector, std.sys.Thread.Options {}, |move projector| {
+        projector.run()
+        Projector.end(move projector)
+    }), { move refused => Projector.end(move refused) })
+}
+
+priv fn Projector.run(projector: Projector) needs { server.app.AppHost } {
+    let stage = projector.app.screens.share()
+    let news = std.sync.Channel.unbounded<server.tabs.Seen>()
+    let focus = Focus {}
+    let reel: Option<Reel> = .None
+    loop {
+        let heard = news.recv_timeout(LOOK_NS)
+        if heard is .Ok(seen) { projector.hear(reel, focus, seen) }
+        if projector.app.is_closing() || stage.gives_up_projector(projector.chat) { break }
+
+        let now = std.sys.Clock.now()
+        let wanted = stage.wanted(projector.chat)
+        if wanted.state == ACTIVE && now.saturating_sub(wanted.noted_at) > IDLE_NS { stage.rest(projector.chat, wanted.noted_at) }
+        projector.refocus(wanted, mut focus, news, now)
+        if heard is .Ok(seen) && seen.method == FRAME { focus.is_restless = true }
+        projector.describe(mut focus, now)
+        if reel is .Some(running) && !running.suits(wanted, focus) {
+            let old = std.mem.replace(mut reel, .None)
+            if move old is .Some(last) { Reel.stop(move last) }
+        }
+        if reel is .None && wanted.state == ACTIVE && wanted.width is .Some(width) {
+            let old = std.mem.replace(mut reel, projector.roll(focus, width))
+            if move old is .Some(last) { Reel.stop(move last) }
+        }
+    }
+    if move reel is .Some(last) { Reel.stop(move last) }
+    projector.stop_listening()
+    std.sync.Channel.release(move news)
+    Stage.release(move stage)
+}
+
+priv fn Projector.hear(projector: Projector, reel: Option<Reel>, focus: Focus, seen: server.tabs.Seen) {
+    if seen.method == INFO_CHANGED {
+        let info = seen.params.record("targetInfo")
+        if info.said("targetId") == focus.target && focus.target != "" { projector.app.screens.describe(projector.chat, info.said("title"), info.said("url")) }
+        return
+    }
+    let .Some(running) = reel else { return }
+    if seen.method != FRAME || seen.session != .Some(running.session.clone()) { return }
+    running.browser.post("Page.screencastFrameAck", server.values.object().with_copy("sessionId", seen.params), .Some(running.session.clone()))
+    if seen.params.owned("data") is .Some(data) { projector.app.screens.project(projector.chat, data) }
+}
+
+priv fn Projector.refocus(projector: Projector, wanted: Wanted, mut focus: Focus, news: std.sync.Channel<server.tabs.Seen>, now: u64) {
+    if wanted.browser == focus.browser && wanted.target == focus.target { return }
+    let is_same_browser = wanted.browser == focus.browser
+    if is_same_browser && focus.target != "" && wanted.target != "" && now < focus.since + HOLD_NS { return }
+    if !is_same_browser {
+        projector.stop_listening_to(focus.browser)
+        projector.listen(news)
+    }
+    focus = Focus { browser: wanted.browser.clone(), target: wanted.target.clone(), since: now, is_restless: true }
+}
+
+priv fn Projector.describe(projector: Projector, mut focus: Focus, now: u64) needs { std.sys.Clock } {
+    if !focus.is_restless || focus.target == "" || now < focus.described_at + DESCRIBE_NS { return }
+    focus.is_restless = false
+    focus.described_at = now
+    let kept = projector.app.screens.browser(projector.chat)
+    let .Some(browser) = move kept else { return }
+    defer server.tabs.Browser.release(move browser)
+    let .Ok(targets) = try browser.targets() else { return }
+    if server.tabs.target_with(targets, focus.target) is .Some(target) { projector.app.screens.describe(projector.chat, target.title, target.address) }
+}
+
+priv fn Projector.roll(projector: Projector, focus: Focus, width: u64) -> Option<Reel> needs { std.sys.Clock } {
+    if focus.target == "" { return .None }
+    let kept = projector.app.screens.browser(projector.chat)
+    let .Some(browser) = move kept else { return .None }
+    let session: Option<str> = if browser.is_closed() || browser.id != focus.browser { .None } else { try browser.attach(focus.target) }
+    let .Some(ready) = session else {
+        server.tabs.Browser.release(move browser)
+        return .None
+    }
+    let reel = Reel { browser: move browser, target: focus.target.clone(), session: ready, width }
+    let manner = server.values.object().with_text("format", "jpeg").with_number("quality", QUALITY).with_number("maxWidth", width).with_number("maxHeight", width).with_number("everyNthFrame", 1)
+    if (try reel.browser.send("Page.startScreencast", manner, .Some(reel.session.clone()))) is .Ok(_) { return .Some(move reel) }
+    Reel.stop(move reel)
+    .None
+}
+
+priv fn Projector.listen(projector: Projector, news: std.sync.Channel<server.tabs.Seen>) {
+    let kept = projector.app.screens.browser(projector.chat)
+    let .Some(browser) = move kept else { return }
+    browser.listen(projector.ear(), news.sink())
+    server.tabs.Browser.release(move browser)
+}
+
+priv fn Projector.stop_listening(projector: Projector) { for key in projector.app.browsers.keys() { projector.hush(key) } }
+
+priv fn Projector.stop_listening_to(projector: Projector, id: str) { if id != "" { projector.stop_listening() } }
+
+priv fn Projector.hush(projector: Projector, key: str) {
+    let kept = projector.app.browsers.browser(key)
+    let .Some(browser) = move kept else { return }
+    browser.stop_listening(projector.ear())
+    server.tabs.Browser.release(move browser)
+}
+
+priv fn Projector.ear(projector: Projector) -> str { "screen:${projector.chat}" }
+
+priv fn Projector.end(move projector: Projector) needs { server.app.Parting } {
+    let Projector { app, chat } = move projector
+    server.app.App.release(move app)
+}
+
+priv fn Reel.suits(reel: Reel, wanted: Wanted, focus: Focus) -> bool {
+    wanted.state == ACTIVE && wanted.width == .Some(reel.width) && reel.target == focus.target && reel.browser.id == focus.browser && !reel.browser.is_closed()
+}
+
+priv fn Reel.stop(move reel: Reel) needs { std.sys.Clock } {
+    let Reel { browser, target, session, width } = move reel
+    if !browser.is_closed() { let _: Option<server.values.Value> = try browser.send("Page.stopScreencast", server.values.object(), .Some(session)) }
+    server.tabs.Browser.release(move browser)
+}

@@ -1,0 +1,83 @@
+namespace server.grok
+
+priv struct Flow { prompt: Option<str> = .None, replies: u64 = 0, messages: server.acp.MessageFlow = server.acp.MessageFlow {} }
+
+pub fn Grok.complete_turn(mut grok: Grok, session: str) -> Vec<server.journal.Event> {
+    let flow = grok.flow_of(session)
+    grok.drop_turn(session)
+    let .Some(message) = flow.messages.final_message() else { return [] }
+    [server.acp.phase_correction(session, message, "final")]
+}
+
+pub fn Grok.drop_turn(mut grok: Grok, session: str) { let _ = grok.flows.remove(session) }
+
+priv fn Grok.flow_of(grok: Grok, session: str) -> Flow { grok.flows.get_cloned(session) ?? Flow {} }
+
+priv fn Grok.keep_flow(mut grok: Grok, session: str, flow: Flow) { let _ = grok.flows.put(session.clone(), flow.clone()) }
+
+pub fn Grok.follow(mut grok: Grok, notice: server.acp.Notice) -> Vec<server.journal.Event> {
+    let events: Vec<server.journal.Event> = []
+    let update = notice.update.clone()
+    let kind = server.acp.owned_text(update, "sessionUpdate") ?? ""
+    if kind == "user_message_chunk" { events = grok.complete_turn(notice.session) }
+
+    let flow = grok.flow_of(notice.session)
+    flow.adopt_prompt(notice.prompt)
+    if kind == "agent_message_chunk" || kind == "agent_thought_chunk" {
+        let supplied = server.acp.owned_text(update, "messageId")
+        let id = flow.messages.running_id(supplied) ?? grok.start_message(notice.session, mut flow, supplied)
+        if kind == "agent_message_chunk" && server.acp.chunk_text(update) != "" { flow.messages.note_text() }
+        update.put("messageId", server.values.text(id))
+    } else if kind == "tool_call" {
+        if flow.messages.demote() is .Some(message) { events.push(server.acp.phase_correction(notice.session, message, "commentary")) }
+        flow.messages.close()
+    }
+    grok.keep_flow(notice.session, flow)
+    events.push(server.acp.event_from(notice.session, update))
+    events
+}
+
+pub fn Grok.follow_extension(mut grok: Grok, notification: server.values.Value) -> Vec<server.journal.Event> {
+    let .Some(session) = server.acp.owned_text(notification, "sessionId") else { return [] }
+    let .Some(update) = server.harness.field_of(notification, "update") else { return [] }
+    let flow = grok.flow_of(session)
+    match server.acp.owned_text(update, "sessionUpdate") ?? "" {
+        "response_started" => {
+            let _ = grok.start_message(session, mut flow, server.acp.owned_text(update, "message_id"))
+        },
+        "tool_call_delta_chunk" => {
+            let demoted = flow.messages.demote()
+            grok.keep_flow(session, flow)
+            return if demoted is .Some(message) { [server.acp.phase_correction(session, message, "commentary")] } else { [] }
+        },
+        "response_completed" => flow.messages.close(),
+        "turn_completed" => {
+            flow.adopt_prompt(server.acp.owned_text(update, "prompt_id"))
+            grok.keep_flow(session, flow)
+            return grok.complete_turn(session)
+        },
+        _ => return [],
+    }
+    grok.keep_flow(session, flow)
+    []
+}
+
+priv fn Grok.start_message(mut grok: Grok, session: str, mut flow: Flow, supplied: Option<str>) -> str {
+    let id = supplied.clone() ?? grok.made_up_id(session, flow)
+    flow.replies += 1
+    flow.messages.start(id)
+    id
+}
+
+priv fn Grok.made_up_id(mut grok: Grok, session: str, flow: Flow) -> str {
+    if flow.prompt is .Some(prompt) { return "grok:$prompt:${flow.replies}" }
+    let number = grok.untitled_messages.get_cloned(session) ?? 0
+    let _ = grok.untitled_messages.put(session.clone(), number + 1)
+    "grok:$session:$number"
+}
+
+priv fn Flow.adopt_prompt(mut flow: Flow, prompt: Option<str>) {
+    if prompt is .None || flow.prompt == prompt { return }
+    if flow.prompt is .Some(_) { flow = Flow {} }
+    flow.prompt = prompt.clone()
+}

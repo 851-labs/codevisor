@@ -1,0 +1,37 @@
+namespace server.cloud
+
+pub struct Membership { pub address: str, pub api_key: str, pub device: str, pub api: str }
+
+const MEMBERSHIP_FILE: str = "cloud.json"
+const ENDPOINTS_FILE: str = "cloud-endpoints.json"
+
+pub fn membership(data: str) -> Option<Membership> needs { std.sys.Fs, std.sys.ProcSys } fails { server.thrown.Thrown } {
+    let path = identity_path(data)
+    if !server.files.exists(path) { return .None }
+    let .Some(stored) = server.values.parse_json_text(server.files.text_of(path)?) else { fail server.thrown.Thrown.plain("$path can't be read") }
+    let address = stored.owned("serverUrl") ?? return .None
+    let api_key = stored.filled("apiKey") ?? return .None
+    let device = stored.filled("deviceId") ?? return .None
+    if !is_allowed_origin(address, server.environment.Environment.inherited()) { return .None }
+    let origin = without_slashes(address)
+    .Some(Membership { api: api_address(data, origin), address: origin, api_key, device })
+}
+
+pub fn Membership.binding(membership: Membership) -> str {
+    std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(server.values.texts([membership.address.clone(), membership.api_key.clone(), membership.device.clone()]).to_json())))
+}
+
+pub fn is_allowed_origin(address: str, env: server.environment.Environment) -> bool {
+    let is_development = server.text.either(env.get("CODEVISOR_DEV_INSTANCE_ID"), env.get("HERDMAN_DEV_INSTANCE_ID")) is .Some(_)
+    if !is_development { return true }
+    let allowed = web_origin(env.get("CODEVISOR_DEV_CLOUD_URL") ?? "")
+    allowed is .Some(_) && allowed == web_origin(address)
+}
+
+fn web_origin(address: str) -> Option<str> {
+    let parsed: Option<std.url.Url> = try std.url.parse(address)
+    let url = parsed?
+    if url.scheme == "https" || url.scheme == "http" { .Some(url.origin()) } else { .None }
+}
+
+fn without_slashes(address: str) -> str { server.text.replaced(address, "/+$", { _ => "" }) }

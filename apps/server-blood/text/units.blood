@@ -1,0 +1,61 @@
+namespace server.text
+
+priv const LONGEST_SCALAR: u64 = 4
+
+pub fn unit_length(text: str) -> u64 {
+    let units: u64 = 0
+    for letter in text.chars() { units += unit_width(letter) }
+    units
+}
+
+pub fn first_units(text: str, most: u64) -> view str {
+    let units: u64 = 0
+    let end: u64 = 0
+    while end < text.len {
+        let width = std.text.scalar_len(text.byte(end))
+        units += if width < LONGEST_SCALAR { 1 } else { 2 }
+        if units > most { return text[..end] }
+        end += width
+    }
+    text[..end]
+}
+
+pub fn last_units(text: str, most: u64) -> view str {
+    let left = unit_length(text)
+    let start: u64 = 0
+    while left > most {
+        let width = std.text.scalar_len(text.byte(start))
+        left -= std.num.min(left, if width < LONGEST_SCALAR { 1 } else { 2 })
+        start += width
+    }
+    text[start..]
+}
+
+pub fn whole_characters(bytes: [u8]) -> u64 {
+    let back: u64 = 1
+    while back < LONGEST_SCALAR && back <= bytes.len() {
+        let byte = bytes[bytes.len() - back]
+        if byte < 0x80 { return bytes.len() }
+        if byte >= 0xc0 { return if character_bytes(byte) > back { bytes.len() - back } else { bytes.len() } }
+        back += 1
+    }
+    bytes.len()
+}
+
+pub fn collapsed(text: str) -> str { std.text.join(std.text.split_whitespace(text), " ") }
+
+pub fn first_line(text: str, most: u64) -> str {
+    let end = text.find("\n") ?? text.len
+    first_units(text[..end], most).to_owned()
+}
+
+priv fn character_bytes(first: u8) -> u64 {
+    if first >= 0xf8 || first < 0xc2 { return 1 }
+    if first >= 0xf0 { return 4 }
+    if first >= 0xe0 { 3 } else { 2 }
+}
+
+priv fn unit_width(letter: std.text.Char) -> u64 {
+    let code: u32 = letter
+    if code < FIRST_PAIRED { 1 } else { 2 }
+}

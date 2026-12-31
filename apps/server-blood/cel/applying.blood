@@ -1,0 +1,173 @@
+namespace server.cel
+
+priv const MS_IN_SECOND: i64 = 1000
+priv const NANOS_IN_MS: i64 = 1000000
+const NANOS_IN_SECOND: i64 = 1000000000
+
+fn applied(op: Op, left: Datum, right: Datum) -> Datum fails { Problem } {
+    match op {
+        .Equal => .Flag { on: is_equal(left, right) },
+        .NotEqual => .Flag { on: !is_equal(left, right) },
+        .Less => .Flag { on: order_of(left, right) == .Before },
+        .LessOrEqual => .Flag { on: is_one_of(order_of(left, right), .Before) },
+        .More => .Flag { on: order_of(left, right) == .After },
+        .MoreOrEqual => .Flag { on: is_one_of(order_of(left, right), .After) },
+        .In => .Flag { on: contains(right, left) },
+        _ => combined(op, left, right)?,
+    }
+}
+
+fn whole(result: Result<i64, std.Overflow>) -> Datum fails { Problem } {
+    let .Ok(number) = result else { fail trouble("integer overflow") }
+    .Whole { number }
+}
+
+priv fn is_one_of(order: Order, wanted: Order) -> bool { order == wanted || order == .Same }
+
+priv fn is_equal(left: Datum, right: Datum) -> bool {
+    if left is .Count { .. } || right is .Count { .. } { return order_of(left, right) == .Same }
+    left.is_same(right)
+}
+
+priv fn contains(range: Datum, value: Datum) -> bool {
+    match range {
+        .List { items } => items.any({ item => value.is_same(item) }),
+        .Map { entries } => entry_in(entries, value.key()) is .Some(_),
+        _ => false,
+    }
+}
+
+priv fn order_of(left: Datum, right: Datum) -> Order {
+    match left {
+        .Whole { number } => match right {
+            .Whole { number: other } => ordered(number < other, number > other),
+            .Count { number: other } => if number < 0 { .Before } else { ordered(number.to_u64() < other, number.to_u64() > other) },
+            .Real { number: other } => compared(number, other),
+            _ => .Apart,
+        },
+        .Count { number } => match right {
+            .Count { number: other } => ordered(number < other, number > other),
+            .Whole { .. } => flipped(order_of(right, left)),
+            .Real { number: other } => real_order(number.to_f64(), other),
+            _ => .Apart,
+        },
+        .Real { number } => match right {
+            .Real { number: other } => real_order(number, other),
+            .Whole { .. } | .Count { .. } => flipped(order_of(right, left)),
+            _ => .Apart,
+        },
+        .Text { text } => if right is .Text { text: other } { text_order(text, other) } else { .Apart },
+        .Flag { on } => if right is .Flag { on: other } { ordered(!on && other, on && !other) } else { .Apart },
+        .Moment { ms } => if right is .Moment { ms: other } { real_order(ms, other) } else { .Apart },
+        .Span { .. } => if right is .Span { .. } { real_order(span_ms(left), span_ms(right)) } else { .Apart },
+        _ => .Apart,
+    }
+}
+
+priv fn ordered(is_before: bool, is_after: bool) -> Order { if is_before { .Before } else { if is_after { .After } else { .Same } } }
+
+priv fn real_order(left: f64, right: f64) -> Order {
+    if std.f64.is_nan(left) || std.f64.is_nan(right) { return .Apart }
+    ordered(left < right, left > right)
+}
+
+priv fn flipped(order: Order) -> Order {
+    match order {
+        .Before => .After,
+        .After => .Before,
+        _ => order,
+    }
+}
+
+priv fn text_order(left: str, right: str) -> Order {
+    let first = server.text.code_units(left)
+    let second = server.text.code_units(right)
+    for index in 0..std.num.min(first.len(), second.len()) { if first[index] != second[index] { return ordered(first[index] < second[index], true) } }
+    ordered(first.len() < second.len(), first.len() > second.len())
+}
+
+priv fn span_ms(span: Datum) -> f64 {
+    let .Span { seconds, nanos } = span else { return 0.0 }
+    seconds.to_f64() * MS_IN_SECOND.to_f64() + nanos.to_f64() / NANOS_IN_MS.to_f64()
+}
+
+priv fn combined(op: Op, left: Datum, right: Datum) -> Datum fails { Problem } {
+    match left {
+        .Whole { number } => if right is .Whole { number: other } { return whole_result(op, number, other)? },
+        .Count { number } => if right is .Count { number: other } { return count_result(op, number, other)? },
+        .Real { number } => if right is .Real { number: other } { return .Real { number: real_result(op, number, other) } },
+        .Text { text } => if right is .Text { text: other } { return .Text { text: "$text$other" } },
+        .List { items } => if right is .List { items: others } {
+            let all = items.clone()
+            all.append_cloned(others)
+            return .List { items: all }
+        },
+        .Bytes { bytes } => if right is .Bytes { bytes: others } {
+            let all = bytes.clone()
+            all.append_cloned(others)
+            return .Bytes { bytes: all }
+        },
+        .Moment { .. } | .Span { .. } => return time_result(op, left, right)?,
+        _ => {},
+    }
+    fail trouble("no such overload: ${left.type().name} ${op.sign()} ${right.type().name}")
+}
+
+priv fn whole_result(op: Op, left: i64, right: i64) -> Datum fails { Problem } {
+    match op {
+        .Add => whole(try std.i64.checked_add(left, right))?,
+        .Subtract => whole(try std.i64.checked_sub(left, right))?,
+        .Multiply => whole(try std.i64.checked_mul(left, right))?,
+        _ => {
+            if right == 0 { fail trouble(if op == .Divide { "division by zero" } else { "modulo by zero" }) }
+            if right == -1 { return if op == .Divide { whole(try std.i64.checked_sub(0, left))? } else { .Whole { number: 0 } } }
+            .Whole { number: if op == .Divide { left / right } else { left % right } }
+        },
+    }
+}
+
+priv fn count_result(op: Op, left: u64, right: u64) -> Datum fails { Problem } {
+    if right == 0 && (op == .Divide || op == .Remainder) { fail trouble(if op == .Divide { "division by zero" } else { "modulo by zero" }) }
+    let result: Option<u64> = match op {
+        .Add => try std.u64.checked_add(left, right),
+        .Subtract => try std.u64.checked_sub(left, right),
+        .Multiply => try std.u64.checked_mul(left, right),
+        .Divide => .Some(left / right),
+        _ => .Some(left % right),
+    }
+    .Count { number: result ?? fail trouble("Unsigned integer overflow") }
+}
+
+priv fn real_result(op: Op, left: f64, right: f64) -> f64 {
+    match op {
+        .Add => left + right,
+        .Subtract => left - right,
+        .Multiply => left * right,
+        _ => left / right,
+    }
+}
+
+priv fn time_result(op: Op, left: Datum, right: Datum) -> Datum fails { Problem } {
+    let sign = if op == .Subtract { -1.0 } else { 1.0 }
+    if left is .Moment { ms } {
+        if right is .Moment { ms: other } { return span_of_ms(ms - other) }
+        return .Moment { ms: ms + sign * whole_ms(right) }
+    }
+    if right is .Moment { ms } { return .Moment { ms: ms + whole_ms(left) } }
+    let .Span { seconds, nanos } = left else { fail trouble("no such overload") }
+    let .Span { seconds: more_seconds, nanos: more_nanos } = right else { fail trouble("no such overload") }
+    let total = if op == .Subtract { nanos - more_nanos } else { nanos + more_nanos }
+    let base = if op == .Subtract { try std.i64.checked_sub(seconds, more_seconds) } else { try std.i64.checked_add(seconds, more_seconds) }
+    let .Ok(sum) = base else { fail trouble("integer overflow") }
+    .Span { seconds: sum.saturating_add(server.clocks.floor_div(total, NANOS_IN_SECOND)), nanos: server.clocks.floor_rem(total, NANOS_IN_SECOND) }
+}
+
+priv fn whole_ms(span: Datum) -> f64 {
+    let .Span { seconds, nanos } = span else { return 0.0 }
+    seconds.to_f64() * MS_IN_SECOND.to_f64() + server.clocks.floor_div(nanos, NANOS_IN_MS).to_f64()
+}
+
+priv fn span_of_ms(ms: f64) -> Datum {
+    let seconds = (ms / MS_IN_SECOND.to_f64()).trunc()
+    .Span { seconds: seconds.to_i64(), nanos: ((ms - seconds * MS_IN_SECOND.to_f64()) * NANOS_IN_MS.to_f64()).trunc().to_i64() }
+}

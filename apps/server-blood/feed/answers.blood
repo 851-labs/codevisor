@@ -1,0 +1,17 @@
+namespace server.feed
+
+pub fn answer(mut db: server.db.Database, call: server.db.Call) -> server.db.Answer needs { server.db.Host } fails { server.db.Failure } {
+    match call.method.clone() {
+        "recordFeedPost" => server.db.found_flag(record_post(mut db, call.value(0))?),
+        "recordFeedLike" => server.db.found_flag(record_like(mut db, call.value(0))?),
+        "deleteFeedPost" => server.db.found_flag(delete_post(mut db, call.text(0), call.text(1))?),
+        "getFeedPost" => server.db.found_maybe(post(mut db, call.text(0))?),
+        "getFeedThread" => server.db.found_maybe(thread(mut db, call.text(0))?),
+        "listFeed" => server.db.found(page(mut db, query_in(call.value(0)))?),
+        "listFeedAuthors" => server.db.found_all(authors(mut db)?),
+        "listFeedMedia" => server.db.found_all(media_holders(mut db)?),
+        _ => .NotMine,
+    }
+}
+
+priv fn query_in(asked: server.values.Value) -> Query { Query { before: asked.owned("before"), agent: asked.owned("agentId"), limit: (asked.number_of("limit") ?? 0.0).to_u64() } }

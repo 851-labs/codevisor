@@ -1,0 +1,814 @@
+namespace server.elements
+
+pub const FRAME_OWNER: str = r######"function frameOwner() {
+  return (this.ownerDocument || this).defaultView?.frameElement || null
+}"######
+
+pub const KEEP_WITHIN_ROOTS: str = r######"function keepWithinRoots(rootCount, ...nodes) {
+  const roots = nodes.slice(0, rootCount)
+  const contains = (root, node) => {
+    for (let current = node; current; current = current.getRootNode()?.host)
+      if (current !== root && root.contains(current)) return true
+    return false
+  }
+  const documentOrder = (left, right) => {
+    const order = left.compareDocumentPosition(right)
+    if (order & Node.DOCUMENT_POSITION_DISCONNECTED) return 0
+    if (order & Node.DOCUMENT_POSITION_PRECEDING) return 1
+    return order & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 0
+  }
+  return nodes
+    .slice(rootCount)
+    .filter((node) => roots.some((root) => contains(root, node)))
+    .sort(documentOrder)
+}"######
+
+pub const LOCATE_BY_CSS: str = r######"function locateByCss(selector) {
+  const deepQuery = (root) => {
+    const matched = new Set(root.querySelectorAll(selector))
+    const found = []
+    for (const element of root.querySelectorAll("*")) {
+      if (matched.has(element)) found.push(element)
+      if (element.shadowRoot) found.push(...deepQuery(element.shadowRoot))
+    }
+    return found
+  }
+  return [...(this.shadowRoot ? deepQuery(this.shadowRoot) : []), ...deepQuery(this)]
+}"######
+
+pub const LOCATE_BY_MEANING: str = r######"function locateByMeaning(kind, expected, exact) {
+  const mostTextMatches = 200
+  const normalized = (value) =>
+    String(value ?? "")
+      .replace(/\s+/g, " ")
+      .trim()
+  const matches = (value) => {
+    const actual = normalized(value)
+    if (typeof expected?.regex === "string")
+      return new RegExp(expected.regex, expected.flags || "").test(actual)
+    if (exact) return actual === expected
+    return actual.toLocaleLowerCase().includes(String(expected).toLocaleLowerCase())
+  }
+  const deepElements = (root) => {
+    const found = []
+    for (const element of root.querySelectorAll("*")) {
+      found.push(element)
+      if (element.shadowRoot) found.push(...deepElements(element.shadowRoot))
+    }
+    return found
+  }
+  const labelText = (label) => {
+    const clone = label.cloneNode(true)
+    const controls = "input,textarea,select,button,option,[contenteditable=true]"
+    for (const control of clone.querySelectorAll(controls)) control.remove()
+    return clone.textContent || ""
+  }
+  const isLabelled = (element) => {
+    const tree = element.getRootNode()
+    const labelledBy = (element.getAttribute("aria-labelledby") || "")
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((id) => tree.getElementById?.(id)?.innerText || "")
+      .join(" ")
+    const labels = element.labels ? [...element.labels].map(labelText) : []
+    return [element.getAttribute("aria-label"), labelledBy, ...labels].some(matches)
+  }
+  const textOf = (element) => {
+    if (element.matches("script,style,noscript,template")) return ""
+    return element.innerText || element.textContent
+  }
+  const isInnermost = (element) =>
+    ![...element.children, ...(element.shadowRoot?.children ?? [])].some((child) =>
+      matches(textOf(child))
+    )
+  const elements = [
+    ...(this.shadowRoot ? deepElements(this.shadowRoot) : []),
+    ...deepElements(this)
+  ]
+  const withAttribute = (name) =>
+    elements.filter((element) => element.hasAttribute(name) && matches(element.getAttribute(name)))
+  if (kind === "label")
+    return elements.filter(
+      (element) =>
+        element.matches("input,textarea,select,button,[contenteditable=true]") &&
+        isLabelled(element)
+    )
+  if (kind === "placeholder") return withAttribute("placeholder")
+  if (kind === "testId") return withAttribute("data-testid")
+  if (kind === "altText") return withAttribute("alt")
+  if (kind === "title") return withAttribute("title")
+  return elements
+    .filter((element) => matches(textOf(element)) && isInnermost(element))
+    .slice(0, mostTextMatches)
+}"######
+
+pub const NAMES_MATCHING: str = r######"function namesMatching(names, expected) {
+  const pattern = new RegExp(expected.regex, expected.flags || "")
+  return names.map((name) => {
+    pattern.lastIndex = 0
+    return pattern.test(name)
+  })
+}"######
+
+pub const PASSES_FILTERS: str = r######"function passesFilters(hasText, hasNotText, visible) {
+  const text = String(this.innerText || this.textContent || "")
+    .replace(/\s+/g, " ")
+    .trim()
+  const matches = (expected) => {
+    if (typeof expected?.regex === "string")
+      return new RegExp(expected.regex, expected.flags || "").test(text)
+    return text.toLocaleLowerCase().includes(String(expected).toLocaleLowerCase())
+  }
+  const isShown = () => {
+    const box = this.getBoundingClientRect()
+    const style = getComputedStyle(this)
+    return (
+      this.isConnected &&
+      box.width > 0 &&
+      box.height > 0 &&
+      style.visibility !== "hidden" &&
+      style.display !== "none"
+    )
+  }
+  return (
+    (hasText === null || matches(hasText)) &&
+    (hasNotText === null || !matches(hasNotText)) &&
+    (visible === null || isShown() === visible)
+  )
+}"######
+
+pub const ACTION_POINT: str = r######"function actionPoint() {
+  const box = this.getBoundingClientRect()
+  const style = getComputedStyle(this)
+  const root = this.getRootNode()
+  const tree = typeof root.elementFromPoint === "function" ? root : document
+  const hit = tree.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+  return {
+    connected: this.isConnected,
+    visible:
+      box.width > 0 &&
+      box.height > 0 &&
+      style.visibility !== "hidden" &&
+      style.display !== "none" &&
+      style.pointerEvents !== "none",
+    disabled: !!this.disabled || this.getAttribute("aria-disabled") === "true",
+    hit: hit === this || this.contains(hit)
+  }
+}"######
+
+pub const CHECKED_STATE: str = r######"function checkedState() {
+  const tag = this.tagName?.toLowerCase()
+  const type = String(this.type || "").toLowerCase()
+  if (tag !== "input" || (type !== "checkbox" && type !== "radio"))
+    return { error: "Element is not a checkbox or radio button" }
+  return { checked: !!this.checked, radio: type === "radio" }
+}"######
+
+pub const CLEAR_FILES: str = r######"function clearFiles() {
+  this.value = ""
+  this.dispatchEvent(new Event("input", { bubbles: true }))
+  this.dispatchEvent(new Event("change", { bubbles: true }))
+  return true
+}"######
+
+pub const DOWNLOAD_MEDIA: str = r######"function downloadMedia() {
+  const url = this.currentSrc || this.src || this.href
+  if (!url) return { error: "The target has no media URL" }
+  const link = document.createElement("a")
+  link.href = url
+  link.download = ""
+  link.style.display = "none"
+  document.body.append(link)
+  link.click()
+  link.remove()
+  return {}
+}"######
+
+pub const FILLED_VALUE: str = r######"function filledValue() {
+  const tag = this.tagName?.toLowerCase()
+  const maxLength = typeof this.maxLength === "number" ? this.maxLength : -1
+  if (tag === "input" || tag === "textarea") return { value: String(this.value), maxLength }
+  if (this.isContentEditable) return { value: String(this.textContent || ""), maxLength: -1 }
+  return { maxLength: -1 }
+}"######
+
+pub const GIVE_UP_FOCUS: str = r######"function giveUpFocus() {
+  this.blur()
+  return true
+}"######
+
+pub const IS_SHOWN: str = r######"function isShown() {
+  const box = this.getBoundingClientRect()
+  const style = getComputedStyle(this)
+  return (
+    this.isConnected &&
+    box.width > 0 &&
+    box.height > 0 &&
+    style.visibility !== "hidden" &&
+    style.display !== "none"
+  )
+}"######
+
+pub const SCROLL_CONTENTS: str = r######"function scrollContents(x, y) {
+  this.scrollBy(x, y)
+}"######
+
+pub const SCROLL_INTO_REACH: str = r######"function scrollIntoReach() {
+  if (this.scrollIntoViewIfNeeded) this.scrollIntoViewIfNeeded(true)
+  else this.scrollIntoView({ block: "center", inline: "center" })
+  return true
+}"######
+
+pub const SCROLL_TO_CENTER: str = r######"function scrollToCenter() {
+  this.scrollIntoView({ block: "center", inline: "center", behavior: "instant" })
+}"######
+
+pub const SELECT_OPTIONS: str = r######"function selectOptions(values) {
+  if (this.tagName?.toLowerCase() !== "select")
+    return { error: "Element is not a <select> element" }
+  const options = [...this.options]
+  const selected = []
+  const fits = (option, index, wanted) =>
+    (wanted.valueOrLabel === undefined ||
+      option.value === wanted.valueOrLabel ||
+      option.label === wanted.valueOrLabel) &&
+    (wanted.value === undefined || option.value === wanted.value) &&
+    (wanted.label === undefined || option.label === wanted.label) &&
+    (wanted.index === undefined || index === wanted.index)
+  for (const requested of values) {
+    const wanted = typeof requested === "string" ? { valueOrLabel: requested } : requested || {}
+    const option = options.find((candidate, index) => fits(candidate, index, wanted))
+    if (!option) return { error: `Option not found: ${JSON.stringify(requested)}` }
+    if (option.disabled) return { error: `Option is disabled: ${option.label}` }
+    if (!selected.includes(option)) selected.push(option)
+  }
+  if (!this.multiple && selected.length > 1)
+    return { error: "A single-select control cannot select multiple options" }
+  for (const option of options) option.selected = selected.includes(option)
+  this.dispatchEvent(new Event("input", { bubbles: true, composed: true }))
+  this.dispatchEvent(new Event("change", { bubbles: true }))
+  return { selected: [...this.selectedOptions].map((option) => option.value) }
+}"######
+
+pub const SEND_EVENT: str = r######"function sendEvent(type, details) {
+  const kinds = [
+    [/^(click|dblclick|contextmenu|auxclick|mouse)/, MouseEvent],
+    [/^key/, KeyboardEvent],
+    [/^(pointer|gotpointer|lostpointer)/, PointerEvent],
+    [/^(focus|blur)/, FocusEvent],
+    [/^(drag|drop)/, DragEvent],
+    [/^(input|beforeinput)$/, InputEvent],
+    [/^wheel$/, WheelEvent]
+  ]
+  const [, Kind] = kinds.find(([pattern]) => pattern.test(type)) ?? [undefined, Event]
+  this.dispatchEvent(
+    new Kind(type, { bubbles: true, cancelable: true, composed: true, ...details })
+  )
+  return true
+}"######
+
+pub const START_FILLING: str = r######"function startFilling(value, replace) {
+  const tag = this.tagName?.toLowerCase()
+  const type = tag === "input" ? String(this.type || "text").toLowerCase() : tag
+  const setTypes = new Set(["color", "date", "time", "datetime-local", "month", "range", "week"])
+  const typedTypes = new Set(["text", "email", "number", "password", "search", "tel", "url"])
+  if (tag === "input") {
+    if (!typedTypes.has(type) && !setTypes.has(type))
+      return { error: `Input type ${type} cannot be filled`, type }
+    if (type === "number" && Number.isNaN(Number(String(value).trim())))
+      return { error: "Cannot type text into input[type=number]", type }
+    if (setTypes.has(type)) {
+      const trimmed = String(value).trim()
+      const wanted = type === "color" ? trimmed.toLowerCase() : trimmed
+      const before = this.value
+      this.focus()
+      this.value = wanted
+      if (this.value !== wanted) {
+        this.value = before
+        return { error: `Malformed value for input[type=${type}]`, actual: this.value, type }
+      }
+      this.dispatchEvent(new Event("input", { bubbles: true, composed: true }))
+      this.dispatchEvent(new Event("change", { bubbles: true }))
+      return { actual: this.value, type }
+    }
+  } else if (tag !== "textarea" && !this.isContentEditable)
+    return { error: "Element is not an <input>, <textarea> or [contenteditable] element", type }
+  this.focus()
+  if (replace) {
+    if (typeof this.select === "function") this.select()
+    else {
+      const selection = getSelection()
+      const range = document.createRange()
+      range.selectNodeContents(this)
+      selection.removeAllRanges()
+      selection.addRange(range)
+    }
+  }
+  return { needsInput: true, type }
+}"######
+
+pub const TAKE_FOCUS: str = r######"function takeFocus() {
+  this.focus()
+  return true
+}"######
+
+pub const ATTRIBUTE_OF: str = r######"function attributeOf(name) {
+  return this.getAttribute(name)
+}"######
+
+pub const FETCH_ASSET: str = r######"async function fetchAsset(address) {
+  const chunkLength = 0x8000
+  try {
+    const response = await fetch(address)
+    if (!response.ok) return { error: String(response.status) }
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    let binary = ""
+    for (let index = 0; index < bytes.length; index += chunkLength)
+      binary += String.fromCharCode(...bytes.subarray(index, index + chunkLength))
+    return {
+      base64: btoa(binary),
+      mimeType: response.headers.get("content-type") || undefined
+    }
+  } catch (error) {
+    return { error: String(error) }
+  }
+}"######
+
+pub const FRAME_WORDS: str = r######"function frameWords() {
+  return {
+    title: document.title,
+    url: location.href,
+    text: document.body ? document.body.innerText : ""
+  }
+}"######
+
+pub const INNER_MARKUP: str = r######"function innerMarkup() {
+  return this.innerHTML
+}"######
+
+pub const INNER_WORDS: str = r######"function innerWords() {
+  return String(this.innerText || "")
+}"######
+
+pub const INPUT_VALUE: str = r######"function inputValue() {
+  if (!/^(INPUT|TEXTAREA|SELECT)$/.test(this.tagName))
+    throw new Error("inputValue needs an <input>, <textarea> or <select>")
+  return this.value
+}"######
+
+pub const IS_CHECKED: str = r######"function isChecked() {
+  if (this.matches("input[type=checkbox],input[type=radio]")) return this.checked
+  const state = this.getAttribute("aria-checked")
+  if (state === null) throw new Error("isChecked needs a checkbox or radio button")
+  return state === "true"
+}"######
+
+pub const IS_EDITABLE: str = r######"function isEditable() {
+  const isDisabled = this.disabled === true || this.getAttribute("aria-disabled") === "true"
+  const isReadOnly = this.readOnly === true || this.getAttribute("aria-readonly") === "true"
+  return !isDisabled && !isReadOnly
+}"######
+
+pub const IS_ENABLED: str = r######"function isEnabled() {
+  return !this.disabled && this.getAttribute("aria-disabled") !== "true"
+}"######
+
+pub const PAGE_ASSETS: str = r######"function pageAssets() {
+  const kinds = {
+    img: "image",
+    css: "stylesheet",
+    link: "stylesheet",
+    video: "video",
+    media: "video",
+    audio: "video",
+    source: "video",
+    script: "script",
+    font: "font"
+  }
+  const found = new Map()
+  const add = (address, kind) => {
+    if (!URL.canParse(address, location.href)) return
+    const url = new URL(address, location.href).href
+    if (!found.has(url)) found.set(url, { url, kind: kinds[kind] ?? "other" })
+  }
+  for (const entry of performance.getEntriesByType("resource"))
+    add(entry.name, entry.initiatorType || "other")
+  const loaders = "img[src],video[src],audio[src],source[src],script[src],link[href]"
+  for (const element of document.querySelectorAll(loaders))
+    add(element.src || element.href, element.tagName.toLowerCase())
+  return {
+    pageUrl: location.href,
+    assets: [...found.values()],
+    inlineSvgs: [...document.querySelectorAll("svg")].map((svg) => ({ markup: svg.outerHTML }))
+  }
+}"######
+
+pub const PAGE_WORDS: str = r######"function pageWords() {
+  return `# ${document.title}\n\nSource: ${location.href}\n\n${document.body.innerText}`
+}"######
+
+pub const PDF_DOCUMENT: str = r######"async function pdfDocument(mostBytes) {
+  const fallbackTitle = location.pathname.split("/").pop() || "PDF"
+  const about = { url: location.href, title: document.title || fallbackTitle }
+  const response = await fetch(location.href, { credentials: "include" }).catch(() => undefined)
+  if (response === undefined || !response.ok) return { ...about, status: response?.status ?? 0 }
+  const blob = await response.blob()
+  if (blob.size > mostBytes) return { ...about, size: blob.size }
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(blob)
+  })
+  return { ...about, base64: dataUrl.slice(dataUrl.indexOf(",") + 1) }
+}"######
+
+pub const READ_CLIPBOARD: str = r######"async function readClipboard() {
+  const chunkLength = 0x8000
+  const encoded = async (item, type) => {
+    const bytes = new Uint8Array(await (await item.getType(type)).arrayBuffer())
+    let binary = ""
+    for (let index = 0; index < bytes.length; index += chunkLength)
+      binary += String.fromCharCode(...bytes.subarray(index, index + chunkLength))
+    return [type, btoa(binary)]
+  }
+  const described = async (item) => ({
+    types: [...item.types],
+    data: Object.fromEntries(await Promise.all(item.types.map((type) => encoded(item, type))))
+  })
+  return Promise.all((await navigator.clipboard.read()).map(described))
+}"######
+
+pub const WHOLE_TEXT: str = r######"function wholeText() {
+  return this.textContent
+}"######
+
+pub const WHOLE_TEXT_OR_NOTHING: str = r######"function wholeTextOrNothing() {
+  return String(this.textContent ?? "")
+}"######
+
+pub const WRITE_CLIPBOARD: str = r######"async function writeClipboard(items) {
+  const blobOf = (entry) => {
+    if (typeof entry.text === "string") return new Blob([entry.text], { type: entry.mimeType })
+    const bytes = Uint8Array.from(atob(entry.base64 ?? ""), (character) => character.charCodeAt(0))
+    return new Blob([bytes], { type: entry.mimeType })
+  }
+  const clipboardItem = (item) => {
+    const blobs = (item.entries ?? []).map((entry) => [entry.mimeType, blobOf(entry)])
+    return new ClipboardItem(Object.fromEntries(blobs), {
+      presentationStyle: item.presentationStyle
+    })
+  }
+  await navigator.clipboard.write(items.map(clipboardItem))
+}"######
+
+pub const POINTER_OVERLAY: str = r######"(command) => {
+  const LAYER_ID = "codevisor-pointer-layer"
+  const VERSION = 1
+  const PALETTE = [
+    [0.35, 0.34, 0.84],
+    [0.83, 0.32, 0.31],
+    [0.13, 0.55, 0.45],
+    [0.8, 0.47, 0.13],
+    [0.61, 0.31, 0.73],
+    [0.17, 0.47, 0.82],
+    [0.78, 0.31, 0.6],
+    [0.42, 0.56, 0.14]
+  ]
+  const POINTER_PATH =
+    "M19.8683 18.4886L13.8696 4.16156C13.7257 3.82006 13.4698 3.52606 13.1358 3.31858C12.8019 3.11111 12.4058 3 12 3C11.5942 3 11.1981 3.11111 10.8642 3.31858C10.5302 3.52606 10.2743 3.82006 10.1304 4.16156L4.13171 18.4886C3.97804 18.8506 3.95828 19.2476 4.07537 19.6206C4.19245 19.9935 4.44013 20.3224 4.78157 20.5585C5.1751 20.8443 5.66562 20.9999 6.17127 20.9995C6.6085 20.9989 7.03599 20.8832 7.401 20.6665L12 17.9127L16.599 20.6665C16.9918 20.9012 17.4574 21.0173 17.9283 20.9979C18.3993 20.9785 18.8512 20.8246 19.2184 20.5585C19.5599 20.3224 19.8075 19.9935 19.9246 19.6206C20.0417 19.2476 20.022 18.8506 19.8683 18.4886Z"
+  const POINTER_SCALE = 0.9
+  const HALO_RADIUS = 20
+  const POINTER_ROTATION = -32
+  const MOVE_MIN = 220
+  const MOVE_MAX = 620
+  const PULSE_MS = 180
+  const RING_MS = 320
+  const IDLE_RELEASE_MS = 60_000
+  const idle = { duration: 0, visible: false }
+  if (typeof document === "undefined" || document.documentElement === null) return idle
+  const clamp = (value, low, high) => Math.min(high, Math.max(low, value))
+  const now = () => performance.now()
+  const rgba = (color, alpha) =>
+    `rgba(${Math.round(color[0] * 255)}, ${Math.round(color[1] * 255)}, ${Math.round(color[2] * 255)}, ${alpha})`
+  const style = (element, properties) => {
+    for (const [property, value] of Object.entries(properties)) {
+      element.style.setProperty(property, value)
+    }
+  }
+  const svgElement = (tag, attributes, parent) => {
+    const element = document.createElementNS("http://www.w3.org/2000/svg", tag)
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value)
+    parent.append(element)
+    return element
+  }
+  const hidden = () =>
+    document.visibilityState === "hidden" ||
+    (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches)
+  const existingHost = () => {
+    const host = document.getElementById(LAYER_ID)
+    if (host === null) return undefined
+    if (host.codevisorPointer?.version === VERSION) return host
+    host.remove()
+    return undefined
+  }
+  const bezier = (travel, t) => {
+    const u = 1 - t
+    const a = u * u * u
+    const b = 3 * u * u * t
+    const c = 3 * u * t * t
+    const d = t * t * t
+    return {
+      x: a * travel.fromX + b * travel.c1x + c * travel.c2x + d * travel.toX,
+      y: a * travel.fromY + b * travel.c1y + c * travel.c2y + d * travel.toY
+    }
+  }
+  const removeCursor = (layer, cursor) => {
+    cursor.removing = true
+    style(cursor.element, { opacity: "0" })
+    layer.cursors.delete(cursor.session)
+    setTimeout(() => {
+      cursor.element.remove()
+      if (layer.cursors.size === 0) layer.root.host.remove()
+    }, 200)
+  }
+  const render = (layer, cursor, time) => {
+    let active = false
+    const travel = cursor.travel
+    if (travel !== undefined) {
+      const raw = clamp((time - travel.start) / Math.max(1, travel.duration), 0, 1)
+      const eased = 1 - Math.pow(1 - raw, 3)
+      const point = bezier(travel, eased)
+      const frameSeconds = Math.max(1, time - cursor.lastFrame) / 1000
+      const velocityX = (point.x - cursor.x) / frameSeconds
+      cursor.x = point.x
+      cursor.y = point.y
+      const lean = clamp(velocityX * 0.00035, -0.18, 0.18)
+      cursor.tilt += (lean - cursor.tilt) * 0.3
+      if (raw >= 1) {
+        cursor.x = travel.toX
+        cursor.y = travel.toY
+        cursor.travel = undefined
+      }
+      active = true
+    } else {
+      cursor.tilt *= 0.82
+    }
+    cursor.lastFrame = time
+    let click = 0
+    let ringProgress = 1
+    if (cursor.pulse !== undefined) {
+      const pulseProgress = clamp((time - cursor.pulse) / PULSE_MS, 0, 1)
+      click = Math.sin(pulseProgress * Math.PI)
+      ringProgress = clamp((time - cursor.pulse) / RING_MS, 0, 1)
+      if (pulseProgress >= 1 && ringProgress >= 1) cursor.pulse = undefined
+      active = true
+    }
+    const sway = Math.sin(((time - cursor.born) / 1000) * 1.6) * 0.06
+    const degrees = POINTER_ROTATION + ((cursor.tilt + sway) * 180) / Math.PI
+    style(cursor.element, {
+      transform: `translate3d(${cursor.x.toFixed(2)}px, ${cursor.y.toFixed(2)}px, 0)`
+    })
+    cursor.body.setAttribute(
+      "transform",
+      `rotate(${degrees.toFixed(2)}) scale(${(1 - click * 0.04).toFixed(3)} ${(
+        1 +
+        click * 0.02
+      ).toFixed(3)})`
+    )
+    style(cursor.pointer, {
+      filter: `drop-shadow(0 0.35px ${(3.2 + click * 1.4).toFixed(2)}px rgba(0, 0, 0, ${(
+        0.11 +
+        click * 0.08
+      ).toFixed(3)}))`
+    })
+    style(cursor.halo, {
+      transform: `scale(${(1 + click * 0.08).toFixed(3)})`,
+      opacity: (0.78 + click * 0.22).toFixed(3)
+    })
+    const ringRadius = 4 + ringProgress * 13
+    style(cursor.ring, {
+      width: `${(ringRadius * 2).toFixed(1)}px`,
+      height: `${(ringRadius * 2).toFixed(1)}px`,
+      left: `${(-ringRadius).toFixed(1)}px`,
+      top: `${(-ringRadius).toFixed(1)}px`,
+      opacity: ringProgress >= 1 ? "0" : ((1 - ringProgress) * 0.55).toFixed(3),
+      "border-width": `${(2 - ringProgress).toFixed(2)}px`
+    })
+    if (!cursor.removing && time - cursor.lastActive > IDLE_RELEASE_MS) removeCursor(layer, cursor)
+    return active || cursor.shown
+  }
+  const ensureLayer = () => {
+    const host = existingHost()
+    if (host?.codevisorPointer !== undefined) return host.codevisorPointer
+    const created = document.createElement("div")
+    created.id = LAYER_ID
+    created.setAttribute("aria-hidden", "true")
+    created.setAttribute("data-codevisor", "pointer-overlay")
+    style(created, {
+      position: "fixed",
+      inset: "0",
+      "pointer-events": "none",
+      "z-index": "2147483647",
+      overflow: "visible",
+      margin: "0",
+      padding: "0",
+      border: "0",
+      transform: "none"
+    })
+    const root = created.attachShadow({ mode: "closed" })
+    const layer = {
+      version: VERSION,
+      root,
+      cursors: new Map(),
+      frame: 0,
+      tick: () => undefined
+    }
+    layer.tick = () => {
+      const time = now()
+      let active = false
+      for (const cursor of layer.cursors.values()) active = render(layer, cursor, time) || active
+      if (active) layer.frame = requestAnimationFrame(layer.tick)
+      else layer.frame = 0
+    }
+    created.codevisorPointer = layer
+    document.documentElement.append(created)
+    return layer
+  }
+  const wake = (layer) => {
+    if (layer.frame === 0) layer.frame = requestAnimationFrame(layer.tick)
+  }
+  const cursorFor = (layer, session, color, side) => {
+    const existing = layer.cursors.get(session)
+    if (existing !== undefined) return existing
+    const tint = PALETTE[((color % PALETTE.length) + PALETTE.length) % PALETTE.length]
+    const fogged = (channel) => channel * 0.45 + 0.42 * 0.55
+    const fog = [fogged(tint[0]), fogged(tint[1]), fogged(tint[2])]
+    const element = document.createElement("div")
+    style(element, {
+      position: "absolute",
+      left: "0",
+      top: "0",
+      width: "0",
+      height: "0",
+      opacity: "0",
+      transition: "opacity 160ms ease-out",
+      "will-change": "transform, opacity",
+      "pointer-events": "none"
+    })
+    const halo = document.createElement("div")
+    style(halo, {
+      position: "absolute",
+      left: `${2 - HALO_RADIUS}px`,
+      top: `${5.5 - HALO_RADIUS}px`,
+      width: `${HALO_RADIUS * 2}px`,
+      height: `${HALO_RADIUS * 2}px`,
+      "border-radius": "50%",
+      "transform-origin": "50% 50%",
+      background: `radial-gradient(circle closest-side, ${rgba(fog, 0.3)} 0%, ${rgba(fog, 0.24)} 30%, ${rgba(fog, 0.14)} 55%, ${rgba(fog, 0.06)} 75%, ${rgba(fog, 0.015)} 90%, ${rgba(fog, 0)} 100%)`
+    })
+    const ring = document.createElement("div")
+    style(ring, {
+      position: "absolute",
+      "border-radius": "50%",
+      "border-style": "solid",
+      "border-color": rgba(tint, 1),
+      "box-sizing": "border-box",
+      opacity: "0"
+    })
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg")
+    svg.setAttribute("width", "48")
+    svg.setAttribute("height", "48")
+    svg.setAttribute("viewBox", "-24 -24 48 48")
+    style(svg, { position: "absolute", left: "-24px", top: "-24px", overflow: "visible" })
+    const body = svgElement("g", {}, svg)
+    const pointer = svgElement(
+      "path",
+      {
+        d: POINTER_PATH,
+        transform: `scale(${POINTER_SCALE}) translate(-12 -3)`,
+        fill: rgba(tint, 0.94),
+        stroke: "rgba(230, 230, 230, 0.92)",
+        "stroke-width": "1.25",
+        "stroke-linejoin": "round",
+        "stroke-linecap": "round",
+        "vector-effect": "non-scaling-stroke"
+      },
+      body
+    )
+    element.append(halo, ring, svg)
+    layer.root.append(element)
+    const time = now()
+    const cursor = {
+      session,
+      color,
+      side: side < 0 ? -1 : 1,
+      element,
+      halo,
+      ring,
+      body,
+      pointer,
+      born: time,
+      x: innerWidth / 2,
+      y: innerHeight / 2,
+      tilt: 0,
+      shown: false,
+      pulses: 0,
+      lastActive: time,
+      lastFrame: time,
+      travel: undefined,
+      pulse: undefined,
+      removing: false
+    }
+    layer.cursors.set(session, cursor)
+    render(layer, cursor, time)
+    return cursor
+  }
+  const show = (cursor) => {
+    if (cursor.shown) return
+    cursor.shown = true
+    void cursor.element.offsetWidth
+    style(cursor.element, { opacity: "1" })
+  }
+  const target = () => ({
+    x: typeof command.x === "number" && Number.isFinite(command.x) ? command.x : 0,
+    y: typeof command.y === "number" && Number.isFinite(command.y) ? command.y : 0
+  })
+  if (command.kind === "inspect") {
+    const layer = existingHost()?.codevisorPointer
+    return {
+      duration: 0,
+      visible: !hidden(),
+      cursors: [...(layer?.cursors.values() ?? [])].map((cursor) => ({
+        session: cursor.session,
+        color: cursor.color,
+        x: cursor.x,
+        y: cursor.y,
+        pulses: cursor.pulses,
+        shown: cursor.shown
+      }))
+    }
+  }
+  const session = typeof command.session === "string" ? command.session : ""
+  if (session.length === 0) return idle
+  if (command.kind === "hide") {
+    const layer = existingHost()?.codevisorPointer
+    const cursor = layer?.cursors.get(session)
+    if (layer !== undefined && cursor !== undefined) removeCursor(layer, cursor)
+    return idle
+  }
+  const layer = ensureLayer()
+  const cursor = cursorFor(
+    layer,
+    session,
+    typeof command.color === "number" ? command.color : 0,
+    typeof command.side === "number" ? command.side : 1
+  )
+  const point = target()
+  const time = now()
+  cursor.lastActive = time
+  const visible = !hidden()
+  if (command.kind === "pulse") {
+    cursor.travel = undefined
+    cursor.x = point.x
+    cursor.y = point.y
+    cursor.pulse = time
+    cursor.pulses += 1
+    show(cursor)
+    wake(layer)
+    return { duration: visible ? PULSE_MS : 0, visible }
+  }
+  const fromX = cursor.x
+  const fromY = cursor.y
+  const distance = Math.hypot(point.x - fromX, point.y - fromY)
+  const instant = command.kind === "track" || !visible || distance < 0.5
+  if (instant) {
+    cursor.travel = undefined
+    cursor.x = point.x
+    cursor.y = point.y
+    render(layer, cursor, time)
+    show(cursor)
+    wake(layer)
+    return { duration: 0, visible }
+  }
+  const duration = Math.min(MOVE_MAX, Math.max(MOVE_MIN, 180 + distance / 1.35))
+  const bulge = Math.min(86, Math.max(18, distance * 0.16)) * cursor.side
+  const normalX = (-(point.y - fromY) / distance) * bulge
+  const normalY = ((point.x - fromX) / distance) * bulge
+  cursor.travel = {
+    fromX,
+    fromY,
+    toX: point.x,
+    toY: point.y,
+    c1x: fromX + (point.x - fromX) * 0.3 + normalX,
+    c1y: fromY + (point.y - fromY) * 0.3 + normalY,
+    c2x: fromX + (point.x - fromX) * 0.7 + normalX,
+    c2y: fromY + (point.y - fromY) * 0.7 + normalY,
+    start: time,
+    duration
+  }
+  cursor.lastFrame = time
+  show(cursor)
+  wake(layer)
+  return { duration: Math.round(duration), visible }
+}"######

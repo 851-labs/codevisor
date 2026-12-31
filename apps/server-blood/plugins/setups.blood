@@ -1,0 +1,17 @@
+namespace server.plugins
+
+priv const SHOWN_SETUPS: str = """
+    select item.session_id, entry.payload
+      from transcript_entries entry
+      join chat_items item on item.id = entry.item_id
+      where entry.category = 'plugin_setup'
+    """
+
+pub fn pending_setups(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let pending: Vec<server.values.Value> = []
+    for row in db.rows(SHOWN_SETUPS, [])? {
+        let .Some(setup) = server.chats.plugin_setup_in(server.chats.stored_object(row.said("payload"))) else { continue }
+        if setup.is_text("state", "pending") { pending.push(setup.with_text("sessionId", row.said("session_id"))) }
+    }
+    pending
+}

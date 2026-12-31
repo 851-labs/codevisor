@@ -1,0 +1,92 @@
+namespace server.runner
+
+pub fn answer_stream(id: u64, stream: u64) -> server.wire.Frame {
+    answer(id) { mut e =>
+        e.map(1)
+        e.text("$$stream")
+        e.u64(stream)
+    }
+}
+
+pub fn chunk_message(stream: u64, bytes: [u8]) -> server.wire.Frame {
+    server.wire.frame_of { mut e =>
+        begin_stream(mut e, 3, "streamChunk", stream)
+        e.text("data")
+        e.bytes(bytes)
+    }
+}
+
+pub fn end_message(stream: u64, error: Option<server.thrown.Thrown>) -> server.wire.Frame {
+    server.wire.frame_of { mut e =>
+        match error {
+            .None => begin_stream(mut e, 2, "streamEnd", stream),
+            .Some(thrown) => {
+                begin_stream(mut e, 3, "streamEnd", stream)
+                e.text("error")
+                write_thrown(mut e, thrown)
+            },
+        }
+    }
+}
+
+pub fn credit_message(stream: u64, bytes: u64) -> server.wire.Frame {
+    server.wire.frame_of { mut e =>
+        begin_stream(mut e, 3, "streamCredit", stream)
+        e.text("bytes")
+        e.u64(bytes)
+    }
+}
+
+pub fn cancel_message(stream: u64) -> server.wire.Frame {
+    server.wire.frame_of { mut e => begin_stream(mut e, 2, "streamCancel", stream) }
+}
+
+pub fn read_chunk(frame: server.wire.Frame) -> Piece fails { cbor.Error } {
+    let doc = cbor.Doc.parse_with(frame.message(), server.wire.READING)?
+    let .Some(data) = doc.get_text(doc.root(), frame.message(), "data") else { return broken_piece() }
+    let .Some(bytes) = doc.as_bytes(data, frame.message()) else { return broken_piece() }
+    .Data(bytes.to_vec())
+}
+
+pub fn read_end(frame: server.wire.Frame) -> Piece fails { cbor.Error } {
+    let doc = cbor.Doc.parse_with(frame.message(), server.wire.READING)?
+    match doc.get_text(doc.root(), frame.message(), "error") {
+        .Some(error) => .End { error: .Some(read_thrown(doc, error, frame.message())) },
+        .None => .End { error: .None },
+    }
+}
+
+priv fn broken_piece() -> Piece { .End { error: .Some(server.thrown.Thrown.plain("The stream sent something that isn't bytes")) } }
+
+priv fn read_thrown(doc: cbor.Doc, node: cbor.NodeId, message: [u8]) -> server.thrown.Thrown {
+    server.thrown.Thrown {
+        name: text_field_of(doc, node, message, "name") ?? "Error",
+        message: text_field_of(doc, node, message, "message") ?? "",
+        fields: read_fields(doc, node, message),
+    }
+}
+
+priv fn read_fields(doc: cbor.Doc, node: cbor.NodeId, message: [u8]) -> Vec<server.thrown.Field> {
+    let fields: Vec<server.thrown.Field> = []
+    let .Some(list) = doc.get_text(node, message, "fields") else { return fields }
+    let entries = doc.map_iter(list)
+    while entries.next(doc) is .Some((key, value)) {
+        let name = doc.as_str(key, message) ?? ""
+        if doc.as_str(value, message) is .Some(text) { fields.push(server.thrown.Field { name, value: .Text(text) }) }
+        else { if doc.as_i64(value) is .Some(number) { fields.push(server.thrown.Field { name, value: .Number(number) }) } }
+    }
+    fields
+}
+
+priv fn text_field_of(doc: cbor.Doc, node: cbor.NodeId, message: [u8], name: str) -> Option<str> {
+    let .Some(field) = doc.get_text(node, message, name) else { return .None }
+    doc.as_str(field, message)
+}
+
+priv fn begin_stream(mut e: cbor.Encoder, fields: u64, kind: str, stream: u64) {
+    e.map(fields)
+    e.text("type")
+    e.text(kind)
+    e.text("stream")
+    e.u64(stream)
+}

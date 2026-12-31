@@ -1,0 +1,103 @@
+namespace server.shared
+
+pub const CLAUDE_AGENT: str = "claude-agent"
+const CLAUDE_METHOD: str = "claude-login"
+const CLAUDE: str = "claude-code"
+
+struct ClaudeLaunch { program: str, env: server.values.Value }
+
+priv const LINK: str = "claude-agent:"
+priv const ACCOUNT_QUESTION: str = "account"
+priv const NEW_ACCOUNT_CHOICE: str = "new"
+priv const ELSEWHERE: str = "Unavailable on this machine"
+priv const PASSED: [str; 5] = ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL"]
+priv const PASSED_AS: str = "CODEVISOR_CLAUDE_AGENT_"
+
+pub fn claude_provider(app: server.app.App, account: str, listed: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let profile = provider_profile(app, OPENCODE, account)?
+    let accounts = signed_in_claudes(app)?
+    let linked = claude_link_of(app, profile)?
+    let method = server.values.object()
+        .with_text("id", CLAUDE_METHOD)
+        .with_text("type", "oauth")
+        .with_text("label", "Claude account in Codevisor")
+        .with("prompts", server.values.list([account_question(accounts, linked)]))
+    let shown = listed.clone().with("methods", server.values.list([method]))
+    let id = linked ?? return shown
+    let label = ELSEWHERE.clone()
+    for known in accounts { if known.is_text("id", id) { label = known.said("label") } }
+    shown.with_text("credentialType", "oauth").with_text("accountLabel", label)
+}
+
+pub fn begin_claude_link(app: server.app.App, account: str, inputs: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let profile = provider_profile(app, OPENCODE, account)?
+    let chosen = inputs.owned(ACCOUNT_QUESTION) ?? NEW_ACCOUNT_CHOICE.clone()
+    if chosen == NEW_ACCOUNT_CHOICE { return begin_claude_sign_in(app, account, profile)? }
+    if !signed_in_claudes(app)?.any({ known => known.is_text("id", chosen) }) { fail server.vault.outage("Sign in to this Claude account first.") }
+    link_claude(app, profile, chosen)?
+    server.values.object().with_text("id", server.db.new_id()).with_text("accountId", account).with_text("providerId", CLAUDE_AGENT).with_text("state", "complete")
+}
+
+fn claude_link_of(app: server.app.App, profile: str) -> Option<str> needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let entry = server.syncing.entry_for(entries(app)?, "$LINK$profile") ?? return .None
+    if entry.is_on("deleted") { .None } else { value_of(entry).owned("accountId") }
+}
+
+fn link_claude(app: server.app.App, profile: str, account: str) needs { server.app.AppHost } fails { server.vault.Refusal } { write(app, "$LINK$profile", server.values.object().with_text("accountId", account))? }
+
+fn unlink_claude(app: server.app.App, profile: str) -> bool needs { server.app.AppHost } fails { server.vault.Refusal } {
+    if claude_link_of(app, profile)? is .None { return false }
+    write(app, "$LINK$profile", server.values.null(), true)?
+    true
+}
+
+fn claude_launch(app: server.app.App, profile: str) -> Option<ClaudeLaunch> needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let account = claude_link_of(app, profile)? ?? return .None
+    let env = claude_variables(app, account) ?? return .None
+    let whole = app.environments.latest_of_shell()
+    for (name, value) in env.pairs_of_text() { whole.set(name, value) }
+    let program = server.harness.locate("claude", whole) ?? return .None
+    .Some(ClaudeLaunch { program, env })
+}
+
+fn ClaudeLaunch.variables(launch: ClaudeLaunch, launcher: str) -> server.values.Value {
+    let shown = server.values.object().with_text("OPENCODE_CLAUDE_PATH", launcher).with_text("${PASSED_AS}PATH", launch.program)
+    for name in PASSED { if launch.env.owned(name) is .Some(value) { shown.put("$PASSED_AS$name", server.values.text(value)) } }
+    shown
+}
+
+priv fn claude_variables(app: server.app.App, account: str) -> Option<server.values.Value> needs { server.app.AppHost } {
+    try { .Some(server.signins.account_link(app, account)?.env ?? server.values.object()) } catch {
+        server.http.Refused { .. } => .None,
+        server.db.Failure { .. } => .None,
+        server.link.Failure { .. } => .None,
+    }
+}
+
+priv fn signed_in_claudes(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } { [account.clone() for account in listed(app, CLAUDE)? if server.signins.is_usable(account)] }
+
+priv fn account_question(accounts: Vec<server.values.Value>, linked: Option<str>) -> server.values.Value {
+    let options = [server.values.object().with_text("value", account.said("id")).with_text("label", account.said("label")) for account in accounts]
+    options.push(server.values.object().with_text("value", NEW_ACCOUNT_CHOICE).with_text("label", if accounts.len() == 0 { "Sign In to Claude…" } else { "Sign In to Another Account…" }))
+    let usual = if accounts.len() == 0 { NEW_ACCOUNT_CHOICE.clone() } else { accounts[0].said("id") }
+    for account in accounts { if linked == .Some(account.said("id")) { usual = account.said("id") } }
+    server.values.object()
+        .with_text("type", "select")
+        .with_text("key", ACCOUNT_QUESTION)
+        .with_text("message", "Account")
+        .with("options", server.values.list(options))
+        .with_flag("required", true)
+        .with_text("defaultValue", usual)
+}
+
+const CLAUDE_LAUNCHER: str = r##"#!/bin/sh
+if [ -n "${CODEVISOR_CLAUDE_AGENT_CLAUDE_CONFIG_DIR+set}" ]; then unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR; fi
+if [ -n "${CODEVISOR_CLAUDE_AGENT_CLAUDE_CONFIG_DIR+set}" ]; then export CLAUDE_CONFIG_DIR="$CODEVISOR_CLAUDE_AGENT_CLAUDE_CONFIG_DIR"; unset CODEVISOR_CLAUDE_AGENT_CLAUDE_CONFIG_DIR; fi
+if [ -n "${CODEVISOR_CLAUDE_AGENT_CLAUDE_CODE_OAUTH_TOKEN+set}" ]; then export CLAUDE_CODE_OAUTH_TOKEN="$CODEVISOR_CLAUDE_AGENT_CLAUDE_CODE_OAUTH_TOKEN"; unset CODEVISOR_CLAUDE_AGENT_CLAUDE_CODE_OAUTH_TOKEN; fi
+if [ -n "${CODEVISOR_CLAUDE_AGENT_ANTHROPIC_API_KEY+set}" ]; then export ANTHROPIC_API_KEY="$CODEVISOR_CLAUDE_AGENT_ANTHROPIC_API_KEY"; unset CODEVISOR_CLAUDE_AGENT_ANTHROPIC_API_KEY; fi
+if [ -n "${CODEVISOR_CLAUDE_AGENT_ANTHROPIC_BASE_URL+set}" ]; then export ANTHROPIC_BASE_URL="$CODEVISOR_CLAUDE_AGENT_ANTHROPIC_BASE_URL"; unset CODEVISOR_CLAUDE_AGENT_ANTHROPIC_BASE_URL; fi
+if [ -n "${CODEVISOR_CLAUDE_AGENT__CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL+set}" ]; then export _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL="$CODEVISOR_CLAUDE_AGENT__CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL"; unset CODEVISOR_CLAUDE_AGENT__CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL; fi
+claude="$CODEVISOR_CLAUDE_AGENT_PATH"
+unset CODEVISOR_CLAUDE_AGENT_PATH
+exec "$claude" "$@"
+"##

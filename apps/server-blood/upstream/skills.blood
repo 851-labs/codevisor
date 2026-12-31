@@ -1,0 +1,109 @@
+namespace server.upstream
+
+pub struct PluginSkill { pub uri: str, pub name: str, pub description: Option<str> = .None, pub heading: server.values.Value, pub files: Vec<SkillFile> = [] }
+
+pub struct SkillFile { pub uri: str, pub digest: str, pub size: u64 }
+
+pub struct SkillContent { pub text: str, pub is_binary: bool, pub size: u64, pub mime: Option<str> }
+
+pub const SKILL_DOCUMENT: str = "SKILL.md"
+priv const DIGEST_PREFIX: str = "sha256:"
+
+pub fn plugin_skills(entries: Vec<server.values.Value>) -> Vec<PluginSkill> {
+    let skills: Vec<PluginSkill> = []
+    for entry in entries {
+        let .Some(skill) = plugin_skill(entry) else { continue }
+        if !skills.any({ known => known.name == skill.name }) { skills.push(skill.clone()) }
+    }
+    skills
+}
+
+pub fn plugin_skill(entry: server.values.Value) -> Option<PluginSkill> {
+    let heading = entry.object_of("frontmatter")?.to_owned()
+    let name = heading.owned("name")?
+    let uri = entry.owned("uri")?
+    let listed = entry.part("resources")?
+    if name == "" || !listed.is_list() { return .None }
+    let files: Vec<SkillFile> = []
+    for file in listed.items() { files.push(skill_file(file)?) }
+    .Some(PluginSkill { uri, name, description: heading.owned("description"), heading, files })
+}
+
+pub fn PluginSkill.digest(skill: PluginSkill) -> server.values.Value { server.values.object().with_text("name", skill.name).with_some_text("description", skill.description) }
+
+pub fn PluginSkill.supporting_files(skill: PluginSkill) -> Vec<str> {
+    [skill.path_of(file.uri) for file in skill.files if file.uri != skill.uri]
+}
+
+pub fn PluginSkill.file(skill: PluginSkill, path: str) -> Option<SkillFile> {
+    let uri = if path == SKILL_DOCUMENT { skill.uri.clone() } else { "${skill.root()}/$path" }
+    for file in skill.files { if file.uri == uri || file.uri == path { return .Some(file.clone()) } }
+    .None
+}
+
+pub fn PluginSkill.verified(skill: PluginSkill, file: SkillFile, answer: server.values.Value) -> Option<SkillContent> {
+    let contents = answer.items_of("contents").to_vec()
+    let at = contents.find_index({ content => content.is_text("uri", file.uri) })?
+    let content = contents[at].clone()
+    let bytes = content_bytes(content)
+    if bytes.len() != file.size || file.digest != "$DIGEST_PREFIX${std.enc.hex_str(std.crypto.sha256(bytes))}" { return .None }
+    let text = std.text.from_utf8_lossy(bytes).clone()
+    if file.uri == skill.uri && !skill.has_heading_of(text) { return .None }
+    .Some(SkillContent { text, is_binary: content.owned("text") is .None, size: bytes.len(), mime: content.owned("mimeType") })
+}
+
+priv fn skill_file(file: server.values.Value) -> Option<SkillFile> {
+    let size = file.number_of("size")?
+    if size < 0.0 { return .None }
+    .Some(SkillFile { uri: file.owned("uri")?, digest: file.owned("digest")?, size: size.to_u64() })
+}
+
+priv fn PluginSkill.root(skill: PluginSkill) -> str {
+    let parts = [part.clone() for part in std.text.split(skill.uri, "/")]
+    parts.truncate(parts.len() - 1)
+    std.text.join(parts, "/")
+}
+
+priv fn PluginSkill.path_of(skill: PluginSkill, uri: str) -> str {
+    let prefix = "${skill.root()}/"
+    if uri.starts_with(prefix) { uri[prefix.len..].clone() } else { uri.clone() }
+}
+
+priv fn content_bytes(content: server.values.Value) -> Vec<u8> {
+    if content.owned("text") is .Some(text) { return std.bytes.of_str(text).clone() }
+    std.enc.base64_decode_vec_with(std.bytes.of_str(content.said("blob")), .Standard, .Lenient) ?? []
+}
+
+priv fn PluginSkill.has_heading_of(skill: PluginSkill, text: str) -> bool {
+    let .Some(actual) = server.skills.heading_in(text) else { return false }
+    actual.same_as(skill.heading)
+}
+
+pub struct SkillReading { pub skill: PluginSkill, pub content: SkillContent }
+
+pub fn Upstream.skill_file(upstream: Upstream, app: server.app.App, plugin: str, name: str, path: str) -> Option<SkillReading> needs { server.app.AppHost } fails { Problem } {
+    let skills = upstream.about().skills
+    let at = skills.find_index({ skill => skill.name == name }) ?? return .None
+    let skill = skills[at].clone()
+    if skill.file(path) is .None { return .None }
+    if upstream.read_verified(app, skill, path)? is .Some(content) { return .Some(SkillReading { skill, content: content.clone() }) }
+    let fresh = upstream.refreshed_skill(app, skill)?
+    let content = upstream.read_verified(app, fresh, path)? ?? fail problem("$plugin served $path for $name that doesn't match its manifest")
+    .Some(SkillReading { skill: fresh, content })
+}
+
+pub fn Upstream.read_resource(upstream: Upstream, app: server.app.App, uri: str, meta: Option<server.values.Value>) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
+    upstream.request(app, "resources/read", server.values.object().with_text("uri", uri).with_some("_meta", meta.clone()), { => app.is_closing() })?
+}
+
+priv fn Upstream.read_verified(upstream: Upstream, app: server.app.App, skill: PluginSkill, path: str) -> Option<SkillContent> needs { server.app.AppHost } fails { Problem } {
+    let file = skill.file(path) ?? return .None
+    skill.verified(file, upstream.read_resource(app, file.uri, server.plugins.account_meta(app, upstream.id, .None))?)
+}
+
+priv fn Upstream.refreshed_skill(upstream: Upstream, app: server.app.App, stale: PluginSkill) -> PluginSkill needs { server.app.AppHost } fails { Problem } {
+    let answer = upstream.request(app, "skills/get", server.values.object().with_text("uri", stale.uri), { => app.is_closing() })?
+    let fresh = plugin_skill(answer.record("skill")) ?? return stale.clone()
+    upstream.learn({ mut about => about.skills = [if skill.uri == stale.uri { fresh.clone() } else { skill.clone() } for skill in about.skills] })
+    fresh
+}

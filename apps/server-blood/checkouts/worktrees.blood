@@ -1,0 +1,76 @@
+namespace server.checkouts
+
+pub struct NewWorktree { pub path: str, pub branch: str, pub start: Option<str> }
+
+pub fn add_worktree(git: server.git.Git, wanted: NewWorktree, at: server.git.Place, on_line: (str, str) -> ()) needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let program = git.executable(at.env)?
+    let args: Vec<str> = ["worktree", "add", wanted.path.clone(), "-b", wanted.branch.clone()]
+    if wanted.start is .Some(start) { args.push(start.clone()) }
+    let launch = server.processes.Launch { program, args, folder: at.folder.clone(), env: at.env.clone() }
+    let followed: server.processes.Followed = match try launch.follow(on_line, { => false }) {
+        .Ok(followed) => followed.clone(),
+        .Err(thrown) => fail server.git.git_error("worktree", thrown.message),
+    }
+    if followed.status != .Code(0) { fail server.git.git_error("worktree", complaint_of(followed, "git worktree add")) }
+}
+
+pub fn checkout_new_branch(git: server.git.Git, branch: str, start: Option<str>, at: server.git.Place) needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let args: Vec<str> = ["checkout", "-b", branch.clone()]
+    if start is .Some(from) { args.push(from.clone()) }
+    git.do_it("checkout-new-branch", args, at)?
+}
+
+pub fn release_branch(git: server.git.Git, branch: str, at: server.git.Place) -> bool needs { server.git.GitHost } {
+    git.ask("branch-delete", ["branch", "-D", branch.clone()], at, .Utility) is .Some(_)
+}
+
+pub fn remove_worktree(git: server.git.Git, path: str, at: server.git.Place, priority: server.git.Priority = .Normal) needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    git.do_it("worktree", ["worktree", "remove", path.clone(), "--force"], at, priority)?
+}
+
+pub fn prune_registrations(git: server.git.Git, at: server.git.Place) needs { server.git.GitHost } {
+    let _ = git.ask("worktree-prune", ["worktree", "prune"], at, .Utility)
+}
+
+pub fn rollback_failed_worktree(git: server.git.Git, path: str, branch: str, at: server.git.Place) -> bool needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let listed = git.query_exactly("worktree-list", ["worktree", "list", "--porcelain", "-z"], at)?
+    if !owns_checkout(listed, server.files.canonical_or_same(path), branch) { return false }
+    remove_worktree(git, path, at)?
+    git.do_it("worktree-branch", ["branch", "-D", branch.clone()], at)?
+    true
+}
+
+pub fn is_branch_collision(thrown: server.thrown.Thrown) -> bool {
+    if thrown.name != "GitError" { return false }
+    let message = std.text.lower(thrown.message)
+    for quote in ["'", "\""] {
+        let start = "branch named $quote"
+        let .Ok(at) = try message.find(start) else { continue }
+        for end in ["'", "\""] { if message[at + start.len() + 1..].contains("$end already exists") { return true } }
+    }
+    false
+}
+
+pub fn complaint_of(followed: server.processes.Followed, command: str) -> str {
+    let said = std.text.trim(std.text.join(followed.said, "\n")).clone()
+    if said != "" { return said }
+    match followed.status {
+        .Code { code } => "$command exited with code $code",
+        .Signal { .. } | .Unknown => "$command exited with code null",
+    }
+}
+
+priv fn owns_checkout(listed: str, path: str, branch: str) -> bool needs { std.sys.Fs } {
+    for record in listed.split("\0\0") {
+        let is_branch = false
+        let registered = ""
+        for field in record.split("\0") {
+            if field == "branch refs/heads/$branch" { is_branch = true }
+            if registered == "" && field.starts_with(WORKTREE_FIELD) { registered = field[WORKTREE_FIELD.len()..].clone() }
+        }
+        if is_branch && registered != "" && server.files.canonical_or_same(registered) == path { return true }
+    }
+    false
+}
+
+priv const WORKTREE_FIELD: str = "worktree "

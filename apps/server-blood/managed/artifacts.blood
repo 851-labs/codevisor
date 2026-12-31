@@ -1,0 +1,159 @@
+namespace server.managed
+
+priv const CLIMBS: str = r"(^|/)\.\.(/|$)"
+
+priv struct Place { path: str, name: str }
+
+priv const SANDBOX_LINK: str = "sandbox:/mnt/data/"
+priv const SHARED_FOLDER: str = "/mnt/data"
+priv const TEMPORARY: str = "/tmp"
+priv const SCHEME: str = "^[a-zA-Z][a-zA-Z0-9+.-]*:"
+priv const LINKED: str = " zip tar gz tgz 7z csv xlsx docx pptx pdf txt rtf wav mp3 m4a ogg blend usdz glb stl "
+priv const MEDIA: str = "^(image|video|audio)/"
+priv const MOST_SOURCE: u64 = 1000000
+priv const LONGEST_TARGET: u64 = 4096
+priv const MOST_TARGETS: u64 = 1024
+priv const PICTURE_LOST: str = "The generated image could not be saved."
+
+fn payload_with_files(app: server.app.App, chat: str, kind: str, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    if kind == "session.updated" && payload.has("turnState") { app.managed.messages.drop(chat) }
+    if kind != "session.output" { return payload.clone() }
+    match payload.said("sessionUpdate") {
+        "agent_message_chunk" => with_linked_files(app, chat, payload),
+        "tool_call" | "tool_call_update" => with_generated_picture(app, with_tool_pictures(app, payload)),
+        _ => with_generated_picture(app, payload),
+    }
+}
+
+priv fn with_tool_pictures(app: server.app.App, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    let saved: Vec<(server.delivery.InlineImage, server.values.Value)> = []
+    for image in server.delivery.tool_images(payload) {
+        let bytes = std.enc.base64_decode_vec_with(std.bytes.of_str(image.data), .Standard, .Lenient) ?? []
+        match try save_bytes(app, bytes, server.delivery.image_name(image), image.mime, false) {
+            .Ok(kept) => saved.push((image.clone(), attachment_ref(kept.file))),
+            .Err(problem) => log("A tool image couldn't be saved: ${problem.message}"),
+        }
+    }
+    server.delivery.without_inline_images(payload, saved)
+}
+
+priv fn with_generated_picture(app: server.app.App, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    if !payload.is_text("kind", "image_generation") || !payload.has("generatedImage") { return payload.clone() }
+    let shown = payload.clone().without("generatedImage")
+    if !payload.is_text("status", "completed") { return shown }
+    match try saved_picture(app, payload.record("generatedImage")) {
+        .Ok(kept) => shown.with("rawOutput", server.values.object().with("attachment", attachment_ref(kept.file))),
+        .Err(problem) => {
+            log("A generated image couldn't be saved: ${problem.message}")
+            shown.with_text("status", "failed").with_text("title", "Could not save generated image").with("rawOutput", server.values.object().with_text("message", PICTURE_LOST))
+        },
+    }
+}
+
+priv fn saved_picture(app: server.app.App, picture: server.values.Value) -> KeptFile needs { server.app.AppHost } fails { Trouble } {
+    if picture.filled("result") is .Some(data) {
+        return save_bytes(app, std.enc.base64_decode_vec_with(std.bytes.of_str(data), .Standard, .Lenient) ?? [], "Generated image.png", "image/png", false)?
+    }
+    let saved = picture.owned("savedPath") ?? fail trouble(0, "Missing generated image")
+    let root = real_folder(server.files.join(app.settings.data, "codex/generated_images")) ?? fail trouble(0, "Missing generated image")
+    let path = real_folder(saved) ?? fail trouble(0, "Missing generated image")
+    if !path.starts_with("$root/") { fail trouble(0, "Missing generated image") }
+    save_path(app, path, "Generated image.png", "image/png")?
+}
+
+priv fn with_linked_files(app: server.app.App, chat: str, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    let text = payload.record("content").said("text")
+    if text == "" || payload.filled("parentToolCallId") is .Some(_) { return payload.clone() }
+    let folder = (app.managed.records.binding(chat) ?? server.values.object()).filled("cwd") ?? assignment_of(app).project.folder
+    let message = message_of(app, chat, payload.said("messageId"))
+    let found = references_in(app, mut message, folder, text)
+    app.managed.messages.put(chat, message)
+    if found.is_empty() { return payload.clone() }
+    payload.clone().with("runnerFiles", server.values.list(found))
+}
+
+priv fn message_of(app: server.app.App, chat: str, key: str) -> server.values.Value {
+    if app.managed.messages.get(chat) is .Some(known) && known.is_text("key", key) { return known }
+    server.values.object().with_text("key", key).with_text("source", "").with_number("last", 0).with("captured", server.values.object())
+}
+
+priv fn references_in(app: server.app.App, mut message: server.values.Value, folder: str, text: str) -> Vec<server.values.Value> needs { server.app.AppHost } {
+    let found: Vec<server.values.Value> = []
+    let source = "${message.said("source")}$text"
+    if source.len() > MOST_SOURCE {
+        message.put("source", server.values.text(""))
+        message.put("last", server.values.number(0))
+        return found
+    }
+    message.put("source", server.values.text(source))
+    if !text.contains(")") || !source.contains("](") { return found }
+    for reference in server.delivery.file_references(source) {
+        let last = (message.number_of("last") ?? 0.0).to_u64()
+        if reference.end <= last { continue }
+        message.put("last", server.values.number(reference.end))
+        let is_known = found.any({ known => known.is_text("target", reference.target) })
+        if is_known || reference.target.len() > LONGEST_TARGET || found.len() >= MOST_TARGETS { continue }
+        let captured = message.record("captured")
+        if !captured.has(reference.target) {
+            let .Some(file) = captured_file(app, folder, reference) else { continue }
+            captured.put(reference.target, attachment_ref(file.file))
+            message.put("captured", captured.clone())
+        }
+        found.push(server.values.object().with_text("target", reference.target).with("attachment", captured.record(reference.target)))
+    }
+    found
+}
+
+priv fn captured_file(app: server.app.App, folder: str, reference: server.delivery.FileReference) -> Option<KeptFile> needs { server.app.AppHost } {
+    let place = place_of(app, folder, reference.target)?
+    let mime = server.files.mime_type_of(place.name)
+    let is_media = server.text.matches(mime, MEDIA)
+    let extension = std.text.lower(server.files.extension_of(place.name) ?? "")
+    if !is_media && !LINKED.contains(" $extension ") { return .None }
+    if reference.is_embedded && !mime.starts_with("image/") { return .None }
+    let info: Option<std.sys.Stat> = try server.files.target_info(place.path)
+    let known = info?
+    if known.kind != .File || known.len > server.delivery.MOST_UPLOAD_BYTES { return .None }
+    let kept: Option<KeptFile> = try save_path(app, place.path, server.files.name_of(place.name), mime)
+    kept
+}
+
+priv fn place_of(app: server.app.App, folder: str, target: str) -> Option<Place> needs { server.app.AppHost } {
+    let path = linked_path(target)?
+    let is_shared = target.starts_with(SANDBOX_LINK)
+    if is_shared && path.starts_with("/") { return .None }
+    let root = if is_shared { SHARED_FOLDER.clone() } else if path.starts_with("/") { root_over(path, [std.path.normalize(folder), SHARED_FOLDER, TEMPORARY])? } else { std.path.normalize(folder) }
+    let name = std.path.normalize(if path.starts_with("/") { path } else { server.files.join(root, path) })
+    if !name.starts_with("$root/") || has_hidden_part(name[root.len()..]) { return .None }
+    let canonical = real_folder(name)?
+    let allowed_root = real_folder(root)?
+    let private_root = real_folder(app.settings.data)?
+    if !canonical.starts_with("$allowed_root/") || canonical.starts_with("$private_root/") { return .None }
+    if has_hidden_part(canonical[allowed_root.len()..]) { return .None }
+    .Some(Place { path: canonical, name })
+}
+
+priv fn linked_path(target: str) -> Option<str> {
+    let path = if target.starts_with(SANDBOX_LINK) { server.text.decoded_component(target[SANDBOX_LINK.len..])? } else if target.starts_with("file:///") { server.text.decoded_component(target["file://".len..])? } else {
+        if server.text.matches(target, SCHEME) { return .None }
+        server.text.decoded_component(target)?
+    }
+    let is_unusable = path == "" || path.starts_with("//") || path.starts_with("#") || path.contains("\0") || server.text.matches(path, CLIMBS)
+    if is_unusable { .None } else { .Some(path) }
+}
+
+priv fn root_over(path: str, roots: Vec<str>) -> Option<str> {
+    let best: Option<str> = .None
+    for root in roots {
+        let is_longer = if best is .Some(known) { root.len() > known.len() } else { true }
+        if path.starts_with("$root/") && is_longer { best = .Some(root.clone()) }
+    }
+    best
+}
+
+priv fn has_hidden_part(rest: str) -> bool { rest.contains("/.") }
+
+priv fn real_folder(path: str) -> Option<str> needs { std.sys.Fs } {
+    let real: Option<str> = try server.files.real_path(path)
+    real
+}

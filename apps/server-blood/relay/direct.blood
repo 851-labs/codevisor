@@ -1,0 +1,73 @@
+namespace server.relay
+
+pub struct Greeting { pub device: str, pub public_key: str }
+
+pub const PROTOCOL: u64 = 2
+priv const INVALID: u16 = 4000
+priv const NO_HELLO: u16 = 4002
+priv const WRONG_PROTOCOL: u16 = 4200
+priv const NOT_PAIRED: u16 = 4202
+priv const HELLO_MS: u64 = 10000
+priv const HELLO_NS: u64 = 10000000000
+
+priv struct Line { greeting: Option<Greeting>, name: str, machine: str, since: u64 }
+
+pub fn serve_line(app: server.app.App, machine: str, secret: str, pins: Pins, name: str, mut conversation: server.http.Conversation, mut connection: server.http.Connection, admits: (Greeting) -> bool) needs { server.app.AppHost } {
+    let outbox = conversation.outbox.share()
+    let receiver = Receiver.new(.Line { outbox: outbox.share(), machine: machine.clone() }, pins, secret)
+    let line = std.sync.Shared.new_mutex(Line { greeting: .None, name: name.clone(), machine: machine.clone(), since: std.sys.Clock.now() })
+    conversation.hold(mut connection, HELLO_MS, { moment, mut connection =>
+        let known = line.with_mutex({ mut line => line.clone() })
+        match moment {
+            .Heard { message: .Text { text } } => {
+                let greeting = known.take_control(text, outbox, admits)
+                if greeting is .Some(_) { line.with_mutex({ mut line => line.greeting = greeting.clone() }) }
+            },
+            .Heard { message: .Binary { bytes } } => known.take_envelopes(app, receiver, bytes, outbox),
+            .Woken => {},
+            .Quiet => if known.greeting is .None && std.sys.Clock.now() - known.since >= HELLO_NS { outbox.close(NO_HELLO, "hello timeout") },
+        }
+    })
+    receiver.drop_all()
+    std.sync.Shared.release_mutex(move line)
+    Receiver.release(move receiver)
+    server.http.Outbox.release(move outbox)
+}
+
+priv fn Line.take_control(line: Line, text: str, outbox: server.http.Outbox, admits: (Greeting) -> bool) -> Option<Greeting> needs { std.sys.Stdio } {
+    let frame = server.values.parse_json_text(text) ?? server.values.missing()
+    if frame.is_text("t", "ping") {
+        outbox.send_json(server.values.object().with_text("t", "pong"))
+        return .None
+    }
+    let device = frame.record("device")
+    let id = device.said("deviceId")
+    let key = device.said("publicKey")
+    if !frame.is_text("t", "hello") || id == "" || key == "" || device.owned("name") is .None {
+        outbox.close(INVALID, "malformed control frame")
+        return .None
+    }
+    if line.greeting is .Some(_) { return .None }
+    if whole_number(frame, "protocol") != .Some(PROTOCOL) {
+        outbox.close(WRONG_PROTOCOL, "unsupported protocol")
+        return .None
+    }
+    let greeting = Greeting { device: id.clone(), public_key: key }
+    if !device.is_text("kind", "app") || !admits(greeting) {
+        std.sys.Stdio.eprintln("[log] Direct: refused connection from unpinned device $id")
+        outbox.close(NOT_PAIRED, "device is not paired with this machine")
+        return .None
+    }
+    outbox.send_json(server.values.object().with_text("t", "welcome").with_number("protocol", PROTOCOL).with_text("connectionId", line.name))
+    .Some(greeting)
+}
+
+priv fn Line.take_envelopes(line: Line, app: server.app.App, receiver: Receiver, bytes: Vec<u8>, outbox: server.http.Outbox) needs { server.app.AppHost } {
+    let .Some(greeting) = line.greeting.clone() else { return outbox.close(INVALID, "hello required before relaying") }
+    let .Some(envelopes) = envelopes_in(bytes) else { return outbox.close(INVALID, "malformed relay message") }
+    for envelope in envelopes {
+        if !envelope.header.is_text("machineId", line.machine) { continue }
+        let .Some(frame) = frame_in(envelope.header) else { continue }
+        receiver.hear(app, line.name, .Some(Peer { public_key: greeting.public_key.clone(), device: .Some(greeting.device.clone()), kind: .None }), frame, envelope.payload)
+    }
+}

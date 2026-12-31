@@ -1,0 +1,55 @@
+namespace server.providers
+
+fn Login.take_key(login: Login, question: str) -> server.values.Value needs { server.app.AppHost } fails { server.harness.Failure } {
+    match login.provider {
+        "amazon-bedrock" => login.take_bedrock_key(question)?,
+        "google-vertex" => login.take_vertex_key(question)?,
+        "cloudflare-ai-gateway" => login.take_cloudflare_key(question, true)?,
+        "cloudflare-workers-ai" => login.take_cloudflare_key(question, false)?,
+        _ => key_of(login.ask_secret(question)?),
+    }
+}
+
+priv fn key_of(key: str) -> server.values.Value { server.values.object().with_text("type", "api_key").with_text("key", key) }
+
+priv fn settings_of(env: server.values.Value) -> server.values.Value { server.values.object().with_text("type", "api_key").with("env", env.clone()) }
+
+priv fn Login.ask_secret(login: Login, message: str) -> str needs { std.sys.Random } fails { server.harness.Failure } { login.ask(Question { kind: "secret", message: message.clone() })? }
+
+priv fn Login.ask_text(login: Login, message: str) -> str needs { std.sys.Random } fails { server.harness.Failure } { login.ask(Question { kind: "text", message: message.clone() })? }
+
+priv fn Login.take_cloudflare_key(login: Login, question: str, has_gateway: bool) -> server.values.Value needs { std.sys.Random } fails { server.harness.Failure } {
+    let key = login.ask_secret(question)?
+    let env = server.values.object().with_text("CLOUDFLARE_ACCOUNT_ID", login.ask_text("Enter Cloudflare account ID")?)
+    if has_gateway { env = env.with_text("CLOUDFLARE_GATEWAY_ID", login.ask_text("Enter Cloudflare AI Gateway ID")?) }
+    key_of(key).with("env", env)
+}
+
+priv fn Login.take_bedrock_key(login: Login, question: str) -> server.values.Value needs { std.sys.Random } fails { server.harness.Failure } {
+    let choices: Vec<server.values.Value> = [choice("bearer-token", "Bearer token"), choice("aws-profile", "AWS profile"), choice("credential-chain", "Existing AWS credential chain")]
+    let method = login.ask(Question { kind: "select", message: question.clone(), options: choices })?
+    if method == "bearer-token" { return key_of(login.ask_secret("Enter Amazon Bedrock bearer token")?) }
+
+    login.tell_note("info", "Amazon Bedrock supports AWS profiles, IAM credentials, and role-based credentials.", .Some("https://docs.aws.amazon.com/sdkref/latest/guide/standardized-credentials.html"))
+    if method == "aws-profile" { return settings_of(server.values.object().with_text("AWS_PROFILE", login.ask_text("Enter AWS profile name")?)) }
+    if method != "credential-chain" { fail server.harness.failed("Unknown Amazon Bedrock auth method: $method") }
+    let _ = login.ask_text("Configure AWS credentials, then press Enter to continue")?
+    server.values.object().with_text("type", "api_key")
+}
+
+priv fn Login.take_vertex_key(login: Login, question: str) -> server.values.Value needs { std.sys.Random } fails { server.harness.Failure } {
+    let choices: Vec<server.values.Value> = [choice("api-key", "Google Cloud API key"), choice("adc", "Application Default Credentials"), choice("service-account", "Service account credentials file")]
+    let method = login.ask(Question { kind: "select", message: question.clone(), options: choices })?
+    let uses_file = method == "service-account"
+    if method == "api-key" { return key_of(login.ask_secret("Enter Google Cloud API key")?) }
+    if method != "adc" && !uses_file { fail server.harness.failed("Unknown Google Vertex AI auth method: $method") }
+
+    let advice = if uses_file { "Provide a service account credentials file, project, and location." } else { "Run `gcloud auth application-default login`, then provide the project and location." }
+    login.tell_note("info", advice, .Some("https://cloud.google.com/docs/authentication/provide-credentials-adc"))
+    let env = server.values.object()
+        .with_text("GOOGLE_CLOUD_PROJECT", login.ask_text("Enter Google Cloud project ID")?)
+        .with_text("GOOGLE_CLOUD_LOCATION", login.ask_text("Enter Google Cloud location")?)
+    if !uses_file { return settings_of(env) }
+    let path = login.ask_text("Enter service account credentials file path")?
+    settings_of(if path == "" { env } else { env.with_text("GOOGLE_APPLICATION_CREDENTIALS", path) })
+}

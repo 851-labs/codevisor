@@ -1,0 +1,97 @@
+namespace server.boot
+
+pub struct Roots { pub former: str, pub current: str }
+
+priv struct Repair { config: str, worktree: str }
+
+priv const DEEPEST: u64 = 16
+
+pub fn Roots.needs_repair(roots: Roots, worktrees: str) -> bool needs { server.app.AppHost } {
+    for link in linked_worktrees(worktrees) {
+        if (try roots.is_broken(link)) is .Ok(false) { continue }
+        return true
+    }
+    false
+}
+
+pub fn Roots.repair(roots: Roots, worktrees: str) needs { server.app.AppHost } {
+    for link in linked_worktrees(worktrees) {
+        if (try roots.repair_one(link)) is .Err(thrown) { std.sys.Stdio.eprintln("Skipped repairing Git links for ${server.files.folder_of(link)}: ${thrown.message}") }
+    }
+}
+
+priv fn Roots.repair_one(roots: Roots, link: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if !roots.is_broken(link)? { return }
+    let worktree = server.files.folder_of(link)
+    change(["-C", worktree.clone(), "worktree", "repair", worktree])?
+    for repair in roots.submodule_repairs(link)? { change(["config", "--file", repair.config.clone(), "core.worktree", repair.worktree.clone()])? }
+}
+
+priv fn Roots.is_broken(roots: Roots, link: str) -> bool needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let pointer = server.files.join(admin_folder(link)?, "gitdir")
+    if !server.files.exists_itself(pointer) { return false }
+    let stored = server.files.resolved(server.files.folder_of(pointer), std.text.trim(server.files.text_of(pointer)?))
+    if !server.files.exists_itself(stored) || server.files.canonical(stored)? != server.files.canonical(link)? { return true }
+    roots.submodule_repairs(link)?.len() > 0
+}
+
+priv fn Roots.submodule_repairs(roots: Roots, link: str) -> Vec<Repair> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let modules = server.files.join(admin_folder(link)?, "modules")
+    let repairs: Vec<Repair> = []
+    if !server.files.exists_itself(modules) { return repairs }
+    for config in configs_below(modules, 0)? {
+        let .Some(given) = git(["config", "--file", config.clone(), "--get", "core.worktree"])? else { continue }
+        let place = server.files.resolved(server.files.folder_of(config), std.text.trim(given))
+        if place != roots.former && !place.starts_with("${roots.former}/") { continue }
+        repairs.push(Repair { config: config.clone(), worktree: "${roots.current}${place[roots.former.len()..]}" })
+    }
+    repairs
+}
+
+priv fn configs_below(folder: str, depth: u64) -> Vec<str> needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let found: Vec<str> = []
+    if depth > DEEPEST { return found }
+    for entry in server.files.entries_of(folder)? {
+        let path = server.files.join(folder, entry.name)
+        if entry.kind == .Dir { found.append_cloned(configs_below(path, depth + 1)?) } else if entry.name == "config" { found.push(path) }
+    }
+    found
+}
+
+priv fn linked_worktrees(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let links: Vec<str> = []
+    for project in folders_in(root) {
+        for worktree in folders_in(project) {
+            let link = server.files.join(worktree, ".git")
+            let info: Option<std.sys.Stat> = try server.files.item_info(link)
+            if info is .Some(known) && known.kind == .File { links.push(link) }
+        }
+    }
+    links
+}
+
+priv fn folders_in(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let .Ok(entries) = try server.files.entries_of(root) else { return [] }
+    [server.files.join(root, entry.name) for entry in entries if entry.kind == .Dir]
+}
+
+priv fn admin_folder(link: str) -> str needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let text = std.text.trim(server.files.text_of(link)?)
+    let place = if text.starts_with("gitdir:") { std.text.trim(text[7..]) } else { text }
+    server.files.resolved(server.files.folder_of(link), place)
+}
+
+priv fn change(args: Vec<str>) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if git(args)? is .None { fail server.thrown.Thrown.plain("git ${std.text.join(args, " ")} failed") }
+}
+
+priv fn git(args: Vec<str>) -> Option<str> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let git = server.git.Git.new()
+    defer server.git.Git.release(move git)
+    let env = server.environment.Environment.inherited()
+    let launch = server.processes.Launch { program: git.executable(.Some(env.clone()))?, args: args.clone(), env: .Some(env) }
+    let output = launch.output()?
+    if output.status == .Code(0) { return .Some(std.text.from_utf8_lossy(output.stdout)) }
+    if output.status == .Code(1) { return .None }
+    fail server.thrown.Thrown.plain(launch.complaint(output))
+}

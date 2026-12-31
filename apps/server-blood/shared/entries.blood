@@ -1,0 +1,89 @@
+namespace server.shared
+
+pub const GROUP: str = "harness-shared-accounts"
+pub const SHARED_HARNESSES: [str; 4] = ["claude-code", "codex", "muse-code", "antigravity"]
+
+priv const ACCOUNT_ID: str = "^shared-[a-zA-Z0-9-]+$$"
+priv const ACCOUNT_TEXTS: [str; 4] = ["subject", "email", "organizationId", "sourceMachineId"]
+
+pub fn is_shared_harness(harness: str) -> bool { SHARED_HARNESSES.to_vec().contains(harness) }
+
+fn is_shared_id(id: str) -> bool { id.starts_with("shared-") }
+
+fn entries(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } { stored(try server.syncing.entries_in(app, GROUP))? }
+
+fn write(app: server.app.App, key: str, value: server.values.Value, is_deleted: bool = false) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let previous = entries(app)?
+    if server.syncing.entry_for(previous, key) is .Some(current) {
+        if current.is_on("deleted") == is_deleted && value_of(current).to_json() == value.to_json() { return }
+    }
+    let stamp = server.settings.next_stamp(app.settings.id, previous, server.text.now_ms())
+    let entry = server.settings.synced_entry(key, value, stamp).with_flag("deleted", is_deleted)
+    let _ = stored(try server.syncing.save_entries(app, GROUP, [entry.clone()]))?
+    server.standings.say_synced(app, GROUP, [entry])
+    server.standings.refresh_later(app)
+}
+
+fn accounts(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } { accounts_in(entries(app)?) }
+
+fn account_named(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } {
+    for account in accounts(app)? { if account.is_text("id", id) { return .Some(account.clone()) } }
+    .None
+}
+
+fn save_account(app: server.app.App, account: server.values.Value) needs { server.app.AppHost } fails { server.vault.Refusal } { write(app, account.said("id"), account)? }
+
+fn remove_account(app: server.app.App, id: str) needs { server.app.AppHost } fails { server.vault.Refusal } { write(app, id, server.values.null(), true)? }
+
+fn was_signed_out(app: server.app.App, id: str) -> bool needs { server.app.AppHost } fails { server.vault.Refusal } {
+    if server.syncing.entry_for(entries(app)?, id) is .Some(entry) { entry.is_on("deleted") } else { false }
+}
+
+fn selected(app: server.app.App, harness: str) -> Option<str> needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let chosen = selected_account(entries(app)?, harness)
+    if chosen is .Some(account) { .Some(account.said("id")) } else { .None }
+}
+
+fn select(app: server.app.App, harness: str, id: str) needs { server.app.AppHost } fails { server.vault.Refusal } { write(app, "selected:$harness", server.values.object().with_text("id", id).with_flag("automatic", false))? }
+
+fn accounts_in(entries: Vec<server.values.Value>) -> Vec<server.values.Value> {
+    [value_of(entry) for entry in entries if !entry.is_on("deleted") && is_shared_id(entry.said("key")) && is_account(value_of(entry)) && value_of(entry).is_text("id", entry.said("key"))]
+}
+
+fn selected_account(entries: Vec<server.values.Value>, harness: str) -> Option<server.values.Value> {
+    let available = [account.clone() for account in accounts_in(entries) if account.is_text("harnessId", harness) && account.has("credential")]
+    if server.syncing.entry_for(entries, "selected:$harness") is .Some(entry) {
+        let selection = value_of(entry)
+        if !entry.is_on("deleted") && !selection.is_on("automatic") {
+            for account in available { if selection.is_text("id", account.said("id")) { return .Some(account.clone()) } }
+        }
+    }
+    oldest(available)
+}
+
+fn value_of(entry: server.values.Value) -> server.values.Value { entry.part("value") ?? server.values.null() }
+
+fn stored<T>(move outcome: Result<T, server.db.Failure>) -> T fails { server.vault.Refusal } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(failure) => fail server.vault.outage(failure.message),
+    }
+}
+
+priv fn oldest(accounts: Vec<server.values.Value>) -> Option<server.values.Value> {
+    let first: Option<server.values.Value> = .None
+    for account in accounts { if first is .Some(known) { if is_older(account, known) { first = .Some(account.clone()) } } else { first = .Some(account.clone()) } }
+    first
+}
+
+priv fn is_older(one: server.values.Value, other: server.values.Value) -> bool {
+    let (made, known) = (one.number_of("createdAt") ?? 0.0, other.number_of("createdAt") ?? 0.0)
+    made < known || (made == known && one.said("id") < other.said("id"))
+}
+
+priv fn is_account(value: server.values.Value) -> bool {
+    if !value.is_object() || !server.text.matches(value.said("id"), ACCOUNT_ID) || !is_shared_harness(value.said("harnessId")) { return false }
+    if value.owned("label") is .None || value.number_of("createdAt") is .None { return false }
+    if value.has("credential") && server.syncing.pointer_in(value.record("credential")) is .None { return false }
+    ACCOUNT_TEXTS.to_vec().all({ name => !value.has(name) || value.owned(name) is .Some(_) })
+}

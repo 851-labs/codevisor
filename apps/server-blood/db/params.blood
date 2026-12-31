@@ -1,0 +1,37 @@
+namespace server.db
+
+pub fn maybe(text: Option<str>) -> sql.Val {
+    match text {
+        .Some(known) => sql.text(known),
+        .None => .Null,
+    }
+}
+
+pub fn maybe_whole(number: Option<i64>) -> sql.Val {
+    match number {
+        .Some(known) => .Int(known),
+        .None => .Null,
+    }
+}
+
+pub fn maybe_real(number: Option<f64>) -> sql.Val {
+    match number {
+        .Some(known) => as_number(known),
+        .None => .Null,
+    }
+}
+
+pub fn as_number(number: f64) -> sql.Val {
+    if number == number.floor() && number.abs() < 9_007_199_254_740_992.0 { .Int(number.to_i64()) } else { .Real(number) }
+}
+
+pub fn flag(on: bool) -> sql.Val { .Int(if on { 1 } else { 0 }) }
+
+pub fn param_of(value: server.values.Value) -> sql.Val {
+    if value.as_text() is .Some(known) { return sql.text(known.to_owned()) }
+    if value.as_number() is .Some(known) { return as_number(known) }
+    if value.as_flag() is .Some(on) { return flag(on) }
+    .Null
+}
+
+pub const LARGEST_WHOLE: f64 = 9007199254740991.0

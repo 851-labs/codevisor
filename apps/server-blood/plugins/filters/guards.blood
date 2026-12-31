@@ -1,0 +1,58 @@
+namespace server.plugins.filters
+
+priv const MOST_NESTED: u64 = 2
+priv const MOST_PATTERN: u64 = 200
+priv const LIST_MACROS: str = "all exists exists_one filter map"
+priv const BACK_REFERENCE: str = "\\\\([1-9]|k<)"
+
+fn guard_problem(tree: server.cel.Tree, at: u64, depth: u64) -> Option<str> {
+    let node = tree.node(at)
+    if node.op == .Method && node.name == "matches" && node.kids.len() > 1 { if pattern_guard(tree.node(node.kids[1])) is .Some(problem) { return .Some(problem.clone()) } }
+    let is_list_macro = node.op == .Method && std.text.split(LIST_MACROS, " ").contains(node.name)
+    if is_list_macro && depth >= MOST_NESTED { return .Some("Filters can nest at most $MOST_NESTED list macros.") }
+    for index in 0..node.kids.len() {
+        let inner = if is_list_macro && index > 0 { depth + 1 } else { depth }
+        if guard_problem(tree, node.kids[index], inner) is .Some(problem) { return .Some(problem.clone()) }
+    }
+    .None
+}
+
+pub fn pattern_problem(pattern: str) -> Option<str> {
+    if server.text.unit_length(pattern) > MOST_PATTERN { return .Some("is longer than $MOST_PATTERN characters") }
+    if server.text.matches(pattern, BACK_REFERENCE) { return .Some("uses a back-reference") }
+    if !server.text.is_pattern(pattern) { return .Some("is not a valid regular expression") }
+    if repeats_a_group(std.bytes.of_str(pattern)) { return .Some("repeats a group that itself repeats or alternates") }
+    .None
+}
+
+priv fn pattern_guard(pattern: server.cel.Node) -> Option<str> {
+    let .Text { text } = pattern.value else { return .Some("matches() needs a quoted pattern.") }
+    .Some("The matches() pattern ${pattern_problem(text)?}.")
+}
+
+priv fn repeats_a_group(pattern: Vec<u8>) -> bool {
+    let groups: Vec<bool> = [false]
+    let at: u64 = 0
+    while at < pattern.len() {
+        let mark = pattern[at]
+        at = after_token(pattern, at)
+        if mark == '(' { groups.push(false) }
+        if (repeats(mark) || mark == '|') && groups.len() > 0 { groups[groups.len() - 1] = true }
+        if mark != ')' || groups.len() < 2 { continue }
+        let varies = groups[groups.len() - 1]
+        groups.truncate(groups.len() - 1)
+        if varies && at < pattern.len() && repeats(pattern[at]) { return true }
+        if varies { groups[groups.len() - 1] = true }
+    }
+    false
+}
+
+priv fn repeats(mark: u8) -> bool { mark == '*' || mark == '+' || mark == '{' }
+
+priv fn after_token(pattern: Vec<u8>, at: u64) -> u64 {
+    if pattern[at] == '\\' { return at + 2 }
+    if pattern[at] != '[' { return at + 1 }
+    let end = at + 1
+    while end < pattern.len() && pattern[end] != ']' { end += if pattern[end] == '\\' { 2 } else { 1 } }
+    end + 1
+}

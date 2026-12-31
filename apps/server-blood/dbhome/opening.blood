@@ -1,0 +1,13 @@
+namespace server.dbhome
+
+fn use_database(path: str, work: (mut server.db.Database) -> Result<(), server.db.Failure>) needs { server.sqlite.Engine } fails { server.thrown.Thrown } {
+    let db = match move try server.db.Database.open(path, "", server.db.Places { root: "" }) {
+        .Ok(opened) => move opened,
+        .Err(failure) => fail thrown_from(failure),
+    }
+    let outcome = work(mut db)
+    server.db.Database.close(move db)
+    if outcome is .Err(failure) { fail thrown_from(failure) }
+}
+
+fn thrown_from(failure: server.db.Failure) -> server.thrown.Thrown { server.thrown.Thrown.plain(failure.message.clone()) }

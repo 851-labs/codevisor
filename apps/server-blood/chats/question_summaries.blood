@@ -1,0 +1,68 @@
+namespace server.chats
+
+priv const CANCELLED: str = "cancelled"
+
+priv fn setup_requests(payloads: Vec<server.values.Value>, pending: Option<str>) -> Vec<server.values.Value> {
+    let requests = std.Map.new<str, server.values.Value>()
+    for payload in payloads {
+        if setup_request(payload) is .Some(request) { requests.insert(request.owned("questionId") ?? "", request.clone()) }
+    }
+    [settled_request(request, pending) for request in requests.values_view()]
+}
+
+priv fn question_interactions(payloads: Vec<server.values.Value>, pending: Option<str>) -> Vec<server.values.Value> {
+    let interactions = std.Map.new<str, server.values.Value>()
+    for payload in payloads {
+        if question_interaction(payload, interactions) is .Some(interaction) { interactions.insert(interaction.owned("id") ?? "", interaction.clone()) }
+    }
+    [settled_interaction(interaction, pending) for interaction in interactions.values_view()]
+}
+
+priv fn settled_request(request: server.values.Value, pending: Option<str>) -> server.values.Value {
+    if request.has("outcome") || (pending ?? "") == (request.owned("questionId") ?? "") { return request.clone() }
+    request.clone().with_text("outcome", CANCELLED)
+}
+
+priv fn settled_interaction(interaction: server.values.Value, pending: Option<str>) -> server.values.Value {
+    if interaction.has("answer") || (pending ?? "") == (interaction.owned("id") ?? "") { return interaction.clone() }
+    interaction.clone().with("answer", server.values.object().with_text("outcome", CANCELLED))
+}
+
+priv fn setup_request(payload: server.values.Value) -> Option<server.values.Value> {
+    let question = payload.owned("questionId")?
+    let presentation = setup_presentation(payload)?
+    .Some(server.values.object().with_text("questionId", question).with_text("presentation", presentation).with_some_text("outcome", question_outcome(payload)))
+}
+
+priv fn question_interaction(payload: server.values.Value, known: std.Map<str, server.values.Value>) -> Option<server.values.Value> {
+    let id = payload.owned("questionId")?
+    if !asks_in_transcript(payload) { return .None }
+    let earlier = known.lookup(id)
+    let asked = match earlier {
+        .Some(interaction) => interaction.clone(),
+        .None => asked_interaction(id, payload)?,
+    }
+    let .Some(outcome) = question_outcome(payload) else { return .Some(asked) }
+    let answer = server.values.object().with_text("outcome", outcome)
+    .Some(asked.with("answer", with_answers(answer, payload)))
+}
+
+priv fn with_answers(answer: server.values.Value, payload: server.values.Value) -> server.values.Value {
+    let .Some(answers) = payload.get("answers") else { return answer.clone() }
+    if !answers.is_object() || !server.shapes.matches_all("QuestionAnswerEntry", answers.items()) { return answer.clone() }
+    answer.clone().with_copy("answers", payload)
+}
+
+priv fn asked_interaction(id: str, payload: server.values.Value) -> Option<server.values.Value> {
+    if !server.shapes.matches_all("QuestionSpec", payload.items_of("questions")) { return .None }
+    let asked = server.values.object().with_some_text("message", payload.owned("message")).with_copy("questions", payload)
+    .Some(server.values.object().with_text("id", id).with_text("kind", "question").with("payload", asked))
+}
+
+priv fn question_outcome(payload: server.values.Value) -> Option<str> {
+    let outcome = payload.owned("outcome")?
+    match outcome.clone() {
+        "answered" | "cancelled" | "autoResolved" | "replied" => .Some(outcome),
+        _ => .None,
+    }
+}

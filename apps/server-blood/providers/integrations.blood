@@ -1,0 +1,136 @@
+namespace server.providers
+
+const KEY_METHOD: str = "key"
+const CLAUDE_AGENT: str = "claude-agent"
+
+priv const CLAUDE_LOGIN: str = "claude-login"
+priv const ANSWERABLE: [str; 4] = ["string", "boolean", "number", "integer"]
+
+fn providers_from(integrations: Vec<server.values.Value>) -> server.values.Value {
+    let shown: Vec<server.values.Value> = []
+    for integration in integrations {
+        let methods = [method for listed in integration.items_of("methods") if method_from(listed) is .Some(method)]
+        let credential = credential_type_of(integration)
+        if methods.len() == 0 && credential is .None && !offers_claude(integration) { continue }
+        shown.push(shown_provider(integration.said("id"), integration.owned("name") ?? integration.said("id"), methods, credential))
+    }
+    sorted_providers(shown)
+}
+
+fn shown_provider(id: str, name: str, methods: Vec<server.values.Value>, credential: Option<str>) -> server.values.Value {
+    server.values.object()
+        .with_text("id", id)
+        .with_text("name", name)
+        .with("methods", server.values.list(if id == CLAUDE_AGENT { [] } else { methods.clone() }))
+        .with_some_text("credentialType", credential)
+}
+
+fn sorted_providers(providers: Vec<server.values.Value>) -> server.values.Value {
+    let ordered = providers.clone()
+    server.text.sort_by_name(mut ordered, .Full, { provider => provider.said("name") })
+    server.values.list(ordered)
+}
+
+fn form_answer(integrations: Vec<server.values.Value>, provider: str, method: str, inputs: server.values.Value) -> Option<server.values.Value> {
+    let form = form_of_method(integrations, provider, method)
+    let answer = server.values.object()
+    for name in inputs.names() {
+        let text = std.text.trim(inputs.said(name)).clone()
+        if text != "" { answer.put(name, answer_value(field_type(form, name), text)) }
+    }
+    if answer.names().len == 0 { .None } else { .Some(answer) }
+}
+
+priv fn offers_claude(integration: server.values.Value) -> bool { integration.is_text("id", CLAUDE_AGENT) && integration.items_of("methods").any({ method => method.is_text("type", "external") && method.is_text("id", CLAUDE_LOGIN) }) }
+
+priv fn method_from(listed: server.values.Value) -> Option<server.values.Value> {
+    if listed.is_text("type", "key") { return .Some(shown_method(KEY_METHOD, "api", listed.owned("label") ?? "API Key", listed)) }
+    if !listed.is_text("type", "oauth") { return .None }
+    let id = listed.owned("id")?
+    .Some(shown_method(id, "oauth", listed.owned("label") ?? id, listed))
+}
+
+priv fn shown_method(id: str, kind: str, label: str, listed: server.values.Value) -> server.values.Value {
+    server.values.object()
+        .with_text("id", id)
+        .with_text("type", kind)
+        .with_text("label", label)
+        .with("prompts", server.values.list([prompt for field in listed.items_of("form") if prompt_from(field) is .Some(prompt)]))
+}
+
+priv fn prompt_from(field: server.values.Value) -> Option<server.values.Value> {
+    let key = field.owned("key")?
+    if field.is_on("hidden") { return .None }
+    if field.owned("type") is .Some(kind) { if !server.harness.is_one_of(kind, ANSWERABLE) { return .None } }
+    let options = options_of(field)
+    let when = field.items_of("when")
+    .Some(server.values.object()
+        .with_text("type", if options.len() > 0 { "select" } else { "text" })
+        .with_text("key", key)
+        .with_text("message", field.owned("title") ?? key)
+        .with_some_text("placeholder", field.owned("placeholder"))
+        .with("options", server.values.list(options))
+        .with_flag("required", field.is_on("required"))
+        .with_some_text("defaultValue", scalar_text(field, "default"))
+        .with_some("when", if when.len > 0 { condition_from(when[0]) } else { Option<server.values.Value>.None }))
+}
+
+priv fn options_of(field: server.values.Value) -> Vec<server.values.Value> {
+    if field.is_text("type", "boolean") { return [option("true", "Yes"), option("false", "No")] }
+    [
+        option(value, listed.owned("label") ?? value).with_some_text("hint", listed.owned("description"))
+        for listed in field.items_of("options") if listed.owned("value") is .Some(value)
+    ]
+}
+
+priv fn option(value: str, label: str) -> server.values.Value { server.values.object().with_text("value", value).with_text("label", label) }
+
+fn condition_from(when: server.values.Value) -> Option<server.values.Value> {
+    let key = when.owned("key")?
+    let op = when.owned("op")?
+    if op != "eq" && op != "neq" { return .None }
+    .Some(server.values.object().with_text("key", key).with_text("op", op).with_text("value", scalar_text(when, "value")?))
+}
+
+priv fn scalar_text(holder: server.values.Value, name: str) -> Option<str> {
+    if holder.owned(name) is .Some(text) { return .Some(text) }
+    if holder.flag_of(name) is .Some(flag) { return .Some("$flag") }
+    if holder.number_of(name) is .None { return .None }
+    .Some((holder.part(name) ?? server.values.null()).to_json())
+}
+
+priv fn credential_type_of(integration: server.values.Value) -> Option<str> {
+    for connection in integration.items_of("connections") {
+        if !connection.is_text("type", "credential") { continue }
+        return match connection.said("method") {
+            "oauth" => .Some("oauth"),
+            "external" => .Some("wellknown"),
+            _ => .Some("api"),
+        }
+    }
+    .None
+}
+
+priv fn form_of_method(integrations: Vec<server.values.Value>, provider: str, method: str) -> Vec<server.values.Value> {
+    for integration in integrations {
+        if integration.said("id") != provider { continue }
+        for listed in integration.items_of("methods") {
+            let is_it = if method == KEY_METHOD { listed.is_text("type", "key") } else { listed.is_text("id", method) }
+            if is_it { return listed.items_of("form").to_vec() }
+        }
+    }
+    []
+}
+
+priv fn field_type(form: Vec<server.values.Value>, name: str) -> str {
+    for field in form { if field.is_text("key", name) { return field.said("type") } }
+    ""
+}
+
+priv fn answer_value(kind: str, text: str) -> server.values.Value {
+    match kind {
+        "boolean" => server.values.flag(text == "true"),
+        "number" | "integer" => if server.text.number_in(text) is .Some(number) { server.values.real(number) } else { server.values.null() },
+        _ => server.values.text(text),
+    }
+}

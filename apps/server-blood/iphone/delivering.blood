@@ -1,0 +1,89 @@
+namespace server.iphone
+
+priv const RELEASES: str = "/api/machine/ios-releases"
+priv const INSTALLS: str = "/ios-install"
+priv const PART_BYTES: u64 = 4194304
+priv const CHECK_MS: u64 = 15000
+priv const KEY_BYTES: u64 = 32
+priv const RELEASE_ID: str = "^[a-f0-9-]{36}$$"
+priv const CHANGED: str = "Cloud connection or distribution settings changed."
+
+struct Delivery { address: str, device: str }
+
+fn delivery_of(app: server.app.App) -> Delivery needs { server.app.AppHost } fails { server.http.Refused } {
+    let device = app.cloud.device() ?? fail trouble("Connect this Mac to Codevisor Cloud.")
+    let identity = server.cloud.usable_identity(app.settings.data) ?? fail trouble("Connect this Mac to Codevisor Cloud.")
+    if server.cloud.is_plain(identity.address) && !app.settings.allows_plain_installs { fail trouble("iOS installation requires an HTTPS Codevisor Cloud server.") }
+    Delivery { address: identity.address.clone(), device }
+}
+
+fn Delivery.check(delivery: Delivery, app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } {
+    let answer: Option<Option<server.values.Value>> = try server.cloud.request(app.settings.data, server.cloud.Call { method: "GET", path: RELEASES, timeout_ms: CHECK_MS })
+    if answer is .Some(.Some(standing)) && standing.is_on("available") { return }
+    fail trouble("iOS Distribution isn't available on this Codevisor Cloud server.")
+}
+
+fn Delivery.upload(delivery: Delivery, app: server.app.App, build: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    delivery.require(app)?
+    let key = server.http.allowed(try new_key())?
+    let digest = std.enc.hex_str(std.crypto.sha256(key).to_vec())
+    let wish = server.values.object().with_copy("title", build).with_copy("bundleId", build).with_copy("version", build).with_copy("size", build).with_text("digest", digest)
+    let id = ask_cloud(app, "POST", RELEASES, wish)?.said("id")
+    if !server.text.matches(id, RELEASE_ID) { fail trouble("Cloud did not accept the build.") }
+    if server.http.allowed(try server.attachments.digest_of_file(build.said("file")))? != build.said("digest") { fail trouble("The signed build changed. Rebuild it.") }
+    let ends = delivery.send_parts(app, build, id, server.crypto.cipher_of(key))?
+    delivery.require(app)?
+    server.values.object().with_text("url", "${origin_of(delivery.address)}$INSTALLS/${std.enc.hex_str(key)}/install").with_real("expiresAt", ends)
+}
+
+priv fn Delivery.send_parts(delivery: Delivery, app: server.app.App, build: server.values.Value, id: str, cipher: server.crypto.Cipher) -> f64 needs { server.app.AppHost } fails { server.http.Refused } {
+    let file = server.files.open_file(build.said("file")) catch { thrown => fail trouble(thrown.message) }
+    defer std.sys.Fs.close_quiet(move file)
+    let held = std.bytes.Bytes.new()
+    let size = (build.number_of("size") ?? 0.0).to_u64()
+    let sent: u64 = 0
+    let index: u64 = 0
+    let ends: f64 = 0.0
+    while sent < size {
+        delivery.require(app)?
+        let part = next_part(file, mut held, std.num.min(PART_BYTES, size - sent))?
+        let hidden = cipher.seal(id, .FromOpener, index, part)
+        let answer = ask_cloud(app, "PUT", "$RELEASES/$id/$index", server.values.object().with_text("bytes", std.enc.base64_str(hidden, .UrlNoPad)))?
+        ends = answer.number_of("expiresAt") ?? 0.0
+        if ends <= server.text.now_ms() { fail trouble("The iOS upload expired.") }
+        sent += part.len()
+        index += 1
+    }
+    ends
+}
+
+priv fn Delivery.require(delivery: Delivery, app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } {
+    let now = try delivery_of(app)
+    if !is_on(app) { fail trouble(CHANGED) }
+    match now {
+        .Ok(known) => if known.address != delivery.address || known.device != delivery.device { fail trouble(CHANGED) },
+        .Err(_) => fail trouble(CHANGED),
+    }
+}
+
+priv fn next_part(file: std.os.Fd, mut held: std.bytes.Bytes, bytes: u64) -> Vec<u8> needs { std.sys.Fs } fails { server.http.Refused } {
+    while held.len() < bytes { if server.http.allowed(try server.files.read_next(file, mut held))? == 0 { fail trouble("Incomplete iOS package. Rebuild it.") } }
+    let part = held.view_range(0, bytes).to_vec()
+    held.consume(bytes)
+    part
+}
+
+priv fn ask_cloud(app: server.app.App, method: str, path: str, body: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let answer = server.cloud.request(app.settings.data, server.cloud.Call { method: method.clone(), path: path.clone(), body: .Some(body.clone()) }) catch { failure => fail trouble(failure.message) }
+    answer ?? server.values.object()
+}
+
+priv fn new_key() -> Vec<u8> needs { std.sys.Random } fails { server.thrown.Thrown } {
+    let .Ok(key) = try std.sys.Random.bytes(KEY_BYTES) else { fail server.thrown.Thrown.plain("No random numbers are available") }
+    key
+}
+
+priv fn origin_of(address: str) -> str {
+    let url = std.url.parse(address) ?? return address.clone()
+    url.origin()
+}

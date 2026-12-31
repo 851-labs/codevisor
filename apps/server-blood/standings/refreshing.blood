@@ -1,0 +1,46 @@
+namespace server.standings
+
+priv const PAUSE_MS: i64 = 100
+priv const REFRESHING: str = "standings"
+priv const TOOL_FLAGS: [str; 2] = ["feed", "iosDistribution"]
+
+pub fn refresh_later(app: server.app.App) needs { server.app.AppHost } { if app.refreshing.add(REFRESHING) { app.later(.RefreshStandings, server.values.object()) } }
+
+pub fn refresh(app: server.app.App) needs { server.app.AppHost } {
+    std.sys.Clock.sleep(std.time.millis(PAUSE_MS))
+    let _ = app.refreshing.drop(REFRESHING)
+    app.in_lane(REFRESHING, { =>
+        let _: Option<bool> = try publish_accounts(app)
+        let _: Option<()> = try publish_harnesses(app, server.values.object(), [])
+    })
+}
+
+pub fn refresh_sign_ins(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
+    for harness in about.texts_of("harnesses") { let _: Option<()> = try server.signins.refresh_everything(app, .Some(harness.clone())) }
+    if about.has("answers") { let _: Option<()> = try publish_harnesses(app, server.values.object(), about.items_of("answers").to_vec()) }
+}
+
+pub fn say_synced(app: server.app.App, group: str, changed: Vec<server.values.Value>) needs { server.app.AppHost } {
+    if changed.len() == 0 { return }
+    if app.settings.has_tools && group == server.settings.FLAGS_GROUP && changed.any({ entry => TOOL_FLAGS.to_vec().contains(entry.said("key")) }) { app.later(.RestockTools, server.values.object()) }
+    let _: Option<server.values.Value> = try app.say("sync.changed", group, server.values.object().with_text("namespace", group).with("entries", server.values.list(changed.clone())))
+}
+
+pub fn publish(app: server.app.App, group: str, value: server.values.Value, answers: Vec<server.values.Value>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    if app.is_closing() { return [] }
+    let device = app.settings.id
+    let changed = app.with_store({ mut store => {
+        let entries = server.settings.synced_entries(mut store.db, group)?
+        if answers.len() == 0 && is_published(entries, device, value) { return [] }
+        entries.append_cloned(answers)
+        let stamp = server.settings.next_stamp(device, entries, server.text.now_ms())
+        server.settings.merge_synced_entries(mut store.db, group, [server.settings.synced_entry(device, value, stamp)])?.changed
+    } })?
+    say_synced(app, group, changed)
+    changed
+}
+
+priv fn is_published(entries: Vec<server.values.Value>, device: str, value: server.values.Value) -> bool {
+    for entry in entries { if entry.said("key") == device { return entry.record("value").same_as(value) } }
+    false
+}

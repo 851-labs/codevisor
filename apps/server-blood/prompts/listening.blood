@@ -1,0 +1,59 @@
+namespace server.prompts
+
+pub const TURN_KINDS: [str; 4] = ["session.updated", "session.error", "session.autoResume.updated", "session.output"]
+
+pub fn heed_turns(app: server.app.App, following: server.app.Following) needs { server.app.AppHost } {
+    while following.next() is .Some(event) {
+        let chat = event.said("subjectId")
+        if (try heed(app, chat, event)) is .Err(failure) { log_failure(chat, failure.message) }
+    }
+}
+
+priv fn heed(app: server.app.App, chat: str, event: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let payload = event.record("payload")
+    if lets_events_in(event, payload) { drain_events(app, chat)? }
+    if event.is_text("kind", "session.output") { return }
+    if event.is_text("kind", "session.autoResume.updated") {
+        if payload.is_text("state", "cleared") || payload.is_text("state", "failed") { release_held(app, chat)? }
+        return
+    }
+    if event.is_text("kind", "session.updated") && payload.is_text("turnState", "started") { return forget_if_archived(app, chat)? }
+    if event.is_text("kind", "session.error") || payload.is_text("turnState", "ended") {
+        if notice_in(event, payload) is .Some(notice) { server.sessions.post_notice(app, chat, notice)? }
+    } else if payload.text_of("stopReason") is .None { return }
+    settle_turn(app, chat, payload)?
+}
+
+priv fn lets_events_in(event: server.values.Value, payload: server.values.Value) -> bool {
+    if event.is_text("kind", "session.updated") { return payload.is_text("turnState", "started") }
+    event.is_text("kind", "session.output") && payload.is_text("sessionUpdate", "question_resolved")
+}
+
+priv fn drain_events(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    if !server.sessions.has_live_turn(app, chat)? { return }
+    if queue_of(app, chat)?.any(is_event) { drain_later(app, chat) }
+}
+
+priv fn settle_turn(app: server.app.App, chat: str, payload: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let item = payload.owned("queueItemId")
+    let is_done = if item is .Some(id) { app.with_store({ mut store => server.chats.complete_ended_prompt(mut store.db, chat, id)? })? } else { false }
+    if server.sessions.has_live_turn(app, chat)? { return }
+    if is_done { release_turn(app, chat, item ?? "") }
+    drain_later(app, chat)
+}
+
+priv fn forget_if_archived(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(session) = server.sessions.session_of(app, chat)? else { return }
+    if server.sessions.is_archived(app, session)? { server.turns.forget(app, chat)? }
+}
+
+priv fn release_held(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    if app.with_store({ mut store => server.chats.auto_resume(mut store.db, chat)? })? is .Some(_) { return }
+    if server.sessions.bot_of_chat(app, chat)? is .Some(_) { drain_later(app, chat) }
+}
+
+priv fn notice_in(event: server.values.Value, payload: server.values.Value) -> Option<str> {
+    if event.is_text("kind", "session.error") { return .Some("Couldn't reply: ${payload.said("message")}") }
+    if payload.is_text("stopKind", "usageLimit") { return .None }
+    payload.owned("stopDetail")
+}

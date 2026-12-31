@@ -1,0 +1,68 @@
+namespace server.http
+
+@derive(Copy) enum ChunkState { Size { bytes: u64, digits: u64 }, Extension { bytes: u64 }, Data { left: u64 }, AfterData, Trailer { line_bytes: u64 }, Done }
+
+pub struct Chunks { state: ChunkState }
+
+priv const RETURN: u8 = 13
+priv const NEW_LINE: u8 = 10
+priv const MOST_SIZE_DIGITS: u64 = 12
+
+pub fn Chunks.new() -> Chunks { Chunks { state: .Size { bytes: 0, digits: 0 } } }
+
+pub fn Chunks.is_done(chunks: Chunks) -> bool { chunks.state is .Done }
+
+pub fn Chunks.feed(mut chunks: Chunks, bytes: [u8], mut out: std.bytes.Bytes) -> u64 fails { Refused } {
+    let at: u64 = 0
+    while at < bytes.len && !chunks.is_done() {
+        if chunks.state is .Data { left } {
+            let taken = std.num.min(left, bytes.len - at)
+            out.push_bytes(bytes[at..at + taken])
+            at += taken
+            chunks.state = if taken == left { .AfterData } else { .Data(left - taken) }
+            continue
+        }
+        chunks.state = chunks.after(bytes[at])?
+        at += 1
+    }
+    at
+}
+
+priv fn Chunks.after(chunks: Chunks, byte: u8) -> ChunkState fails { Refused } {
+    match chunks.state {
+        .Size { bytes, digits } => size_after(bytes, digits, byte)?,
+        .Extension { bytes } => if byte == NEW_LINE { data_of(bytes) } else { .Extension(bytes) },
+        .AfterData => match byte {
+            13 => .AfterData,
+            10 => .Size { bytes: 0, digits: 0 },
+            _ => fail broken_chunk(),
+        },
+        .Trailer { line_bytes } => trailer_after(line_bytes, byte),
+        .Data { left } => .Data(left),
+        .Done => .Done,
+    }
+}
+
+priv fn size_after(bytes: u64, digits: u64, byte: u8) -> ChunkState fails { Refused } {
+    if std.text.is_ascii_hexdigit(byte) {
+        if digits >= MOST_SIZE_DIGITS { fail broken_chunk() }
+        return .Size { bytes: bytes * 16 + hex_value(byte), digits: digits + 1 }
+    }
+    if digits == 0 { fail broken_chunk() }
+    if byte == NEW_LINE { data_of(bytes) } else { .Extension(bytes) }
+}
+
+priv fn data_of(bytes: u64) -> ChunkState { if bytes == 0 { .Trailer(0) } else { .Data(bytes) } }
+
+priv fn trailer_after(line_bytes: u64, byte: u8) -> ChunkState {
+    if byte == RETURN { return .Trailer(line_bytes) }
+    if byte != NEW_LINE { return .Trailer(line_bytes + 1) }
+    if line_bytes == 0 { .Done } else { .Trailer(0) }
+}
+
+priv fn hex_value(digit: u8) -> u64 {
+    if std.text.is_ascii_digit(digit) { return (digit - 48).to_u64() }
+    (std.text.ascii_lower(digit) - 87).to_u64()
+}
+
+priv fn broken_chunk() -> Refused { bad_request("Malformed chunked request body") }
