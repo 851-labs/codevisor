@@ -10,5 +10,4 @@ static void ensure_curl(void) {
   InitOnceExecuteOnce(&started, start_curl, NULL, NULL);
 }
 
-// Schannel uses the Windows trust store by default.
 void codevisor_https_trust_authorities(CURL *easy) { (void)easy; }

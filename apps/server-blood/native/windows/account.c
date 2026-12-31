@@ -30,7 +30,6 @@ uint64_t codevisor_account_name(uint8_t *out, size_t capacity) {
   return copy_text(name, out, capacity);
 }
 
-// A stable non-root tag for terminal resume records. File permissions use the full SID.
 uint32_t codevisor_account_id(void) {
   HANDLE token;
   if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return UINT32_MAX;

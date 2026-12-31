@@ -7,8 +7,6 @@
 
 enum { CHUNK = 65536, READABLE = 1, WRITABLE = 4 };
 
-// ConPTY needs synchronous pipes. Each direction has a single bounded slot and
-// its own worker so a blocked paste can never keep the console from draining.
 typedef struct {
   HANDLE pipe, thread, ready, requested;
   DWORD length, offset;
@@ -67,7 +65,6 @@ static BOOL start_channel(Terminal *terminal, Channel *channel, LPTHREAD_START_R
 
 static void close_channel(Channel *channel) {
   if (channel->thread) {
-    // A worker can be between the event wait and its blocking I/O.
     while (WaitForSingleObject(channel->thread, 10) == WAIT_TIMEOUT) CancelSynchronousIo(channel->thread);
     CloseHandle(channel->thread);
   }
@@ -97,7 +94,6 @@ static BOOL launch(Terminal *terminal, const WCHAR *folder, WCHAR *command, cons
   SIZE_T size = 0;
   InitializeProcThreadAttributeList(NULL, 2, 0, &size);
   STARTUPINFOEXW start = {0};
-  // Clear redirected parent streams so the child opens the pseudoconsole.
   start.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
   start.StartupInfo.cb = sizeof(start);
   start.lpAttributeList = malloc(size);
