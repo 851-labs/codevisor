@@ -2,7 +2,7 @@ import type { SessionSummary } from "@codevisor/api"
 import type { CloudQueries } from "@codevisor/cloud-db"
 
 import { SandboxFailure } from "../sandboxes/errors.js"
-import { loadSession, type LoadedSession, type SessionAccess } from "./machine-session.js"
+import { readSession, type LoadedSession, type SessionAccess } from "./machine-session.js"
 
 export const usesAgentAccount = (session: SessionSummary) =>
   !!session.createdByAgentId || !!agentForkSourceId(session)
@@ -19,7 +19,7 @@ export const assignedForkSource = async (
   seen.add(fork.chat.chatId)
   if (seen.has(chatId)) throw invalidFork()
 
-  const source = await loadSession(tx, { ...access, chatId }, "share")
+  const source = await readSession(tx, { ...access, chatId })
   if (!sameAssignment(source, fork)) throw invalidFork()
   return source
 }
