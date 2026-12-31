@@ -21,7 +21,7 @@ export default {
   plugins: [bridged],
   resolve: packageSources,
   test: {
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "../../apps/server-conformance/sandbox/*.test.ts"],
     exclude: ["src/**/*.chrome.test.ts"],
     testTimeout: 15_000,
     maxWorkers: 4

@@ -31,7 +31,7 @@ function asArray(name, bytes) {
     lines.push([...bytes.subarray(start, start + BYTES_PER_LINE)].map(signed).join(","))
   }
   const symbol = `codevisor_sandbox_${name}`
-  return `const char ${symbol}[] = {${lines.join(",\n")},0};\nconst unsigned long ${symbol}_length = ${bytes.length};\n`
+  return `#include <stddef.h>\nconst char ${symbol}[] = {${lines.join(",\n")},0};\nconst size_t ${symbol}_length = ${bytes.length};\n`
 }
 
 function signed(byte) {

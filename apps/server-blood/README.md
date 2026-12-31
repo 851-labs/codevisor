@@ -54,8 +54,9 @@ Visual Studio developer shell with the Windows SDK, LLVM (clang, llvm-lib and ll
 the pinned Rust toolchain and installed workspace dependencies. Ghostty uses Zig's
 Windows MSVC target. The database conformance kit talks to the desk over standard
 input and output on Windows. Build the runner with `node dev.mjs programs codevisor-runner`.
-The full server still needs Unix services ported before it can link. Keep packaging
-the TypeScript runtime on Windows.
+Build the server with `node dev.mjs programs codevisor-server`. It can serve local
+health requests. Keep packaging the TypeScript runtime on Windows while the
+remaining services and update path are being ported.
 
 ConPTY uses synchronous pipes. Separate workers with one slot each let the console
 drain during a blocked paste. Shutdown repeats cancellation because a worker can
@@ -203,8 +204,14 @@ Everything goes through `processes`.
 ### Agents' code
 
 Code that an agent writes runs in QuickJS, in a separate process that can't open files, use the
-network or start programs. It reaches tools by asking the server over a pipe. On Linux the process
-has memory and time limits only.
+network or start programs. It reaches tools by asking the server over a pipe.
+
+`native/confinement.h` locks that process down: `sandbox_init` on a Mac, and a seccomp filter on Linux
+that allows only the calls a running script needs and never lets memory become executable. If the lock
+can't be put on, no code runs. QEMU's user mode has no seccomp, so agents' code can't run there.
+
+On Windows, the engine requires an AppContainer and a single-process job with
+memory and UI limits. Without that container the engine refuses to run code.
 
 ### Sandboxes
 

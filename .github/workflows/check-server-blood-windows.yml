@@ -30,12 +30,12 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun x tsc -b apps/server/tsconfig.json
-      - name: Build the Windows runner and database desk
+      - name: Build the Windows server, runner and database desk
         shell: cmd
         run: |
           for /f "usebackq delims=" %%v in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%v"
           if not defined VSROOT exit /b 1
           call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          node apps/server-blood/dev.mjs programs codevisor-runner codevisor-desk
+          node apps/server-blood/dev.mjs programs codevisor-runner codevisor-desk codevisor-server
       - name: Exercise a terminal and restart the runner
         run: node apps/server-conformance/run.mjs runner windows

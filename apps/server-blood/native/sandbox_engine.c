@@ -1,17 +1,11 @@
-#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/resource.h>
-#include <time.h>
-#include <unistd.h>
 
+#include "confinement.h"
+#include "engine_host.h"
 #include "quickjs.h"
-
-#ifdef __APPLE__
-extern int sandbox_init(const char *profile, uint64_t flags, char **problem);
-#endif
 
 enum { DONE = 0, OUT_OF_TIME = 1, BROKEN = 2 };
 enum { PREPARING = 0, RUNNING = 1, DRAWING = 2 };
@@ -51,24 +45,18 @@ typedef struct {
 
 static Room *room_of(uint64_t handle) { return (Room *)(uintptr_t)handle; }
 
-static int64_t now_ns(void) {
-  struct timespec now;
-  clock_gettime(CLOCK_MONOTONIC, &now);
-  return (int64_t)now.tv_sec * 1000000000 + now.tv_nsec;
-}
-
-static bool is_out_of_time(const Room *room) { return now_ns() - room->entered_at >= room->allowed_ns; }
+static bool is_out_of_time(const Room *room) { return monotonic_ns() - room->entered_at >= room->allowed_ns; }
 
 static int on_interrupt(JSContext *context, void *room) {
   (void)context;
   return is_out_of_time(room);
 }
 
-static void enter(Room *room) { room->entered_at = now_ns(); }
+static void enter(Room *room) { room->entered_at = monotonic_ns(); }
 
 static int leave(Room *room, int outcome) {
   bool is_late = is_out_of_time(room);
-  room->allowed_ns -= now_ns() - room->entered_at;
+  room->allowed_ns -= monotonic_ns() - room->entered_at;
   if (room->allowed_ns < 0) room->allowed_ns = 0;
   return outcome != DONE && is_late ? OUT_OF_TIME : outcome;
 }
@@ -89,21 +77,10 @@ static void keep(Room *room, const char *text, size_t length) {
   room->posts.length += length;
 }
 
-static void write_all(const char *text, size_t length) {
-  while (length > 0) {
-    ssize_t sent = write(STDOUT_FILENO, text, length);
-    if (sent < 0 && errno == EINTR) continue;
-    if (sent <= 0) _exit(1);
-    text += sent;
-    length -= (size_t)sent;
-  }
-}
-
 static void speak_out(Room *room, const char *text, size_t length) {
-  int64_t began = now_ns();
-  write_all(text, length);
-  write_all("\n", 1);
-  room->allowed_ns += now_ns() - began;
+  int64_t began = monotonic_ns();
+  if (!write_output(text, length) || !write_output("\n", 1)) _Exit(1);
+  room->allowed_ns += monotonic_ns() - began;
 }
 
 static JSValue on_post(JSContext *context, JSValueConst self, int count, JSValueConst *given) {
@@ -256,16 +233,4 @@ uint64_t codevisor_sandbox_take(uint64_t handle, char *out, size_t capacity) {
   return length;
 }
 
-static bool forbid(int resource, rlim_t most) {
-  struct rlimit limit = {most, most};
-  return setrlimit(resource, &limit) == 0;
-}
-
-int32_t codevisor_sandbox_lock_down(void) {
-#ifdef __APPLE__
-  char *problem = NULL;
-  if (sandbox_init("(version 1)(deny default)", 0, &problem) != 0) return -1;
-#endif
-  bool is_locked = forbid(RLIMIT_CORE, 0) && forbid(RLIMIT_NOFILE, 3);
-  return is_locked ? 0 : -1;
-}
+int32_t codevisor_sandbox_lock_down(void) { return confine_process() ? 0 : -1; }
