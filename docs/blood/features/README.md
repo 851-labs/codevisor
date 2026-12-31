@@ -29,3 +29,6 @@ Baseline [cd7dff35b](../../../apps/macos/Codevisor) and [shared Swift](../../../
 | [Launch, onboarding and permissions](launch.md)                | L    | Client storage, machines, updates                     |
 | [Cloud account, sign-in and connected clients](account.md)     | L    | Launch, machines                                      |
 | [Settings navigation, privacy and local data](settings.md)     | M    | Launch, sync, machines                                |
+| [Harness installation, profiles and sign-in](harnesses.md)     | L    | Machines, sync, updates, composer                     |
+| [Plugin catalog, accounts, MCP and events](plugins.md)         | XL   | Machines, sync, account, permissions                  |
+| [Skills library and remote import](skills.md)                  | M    | Machines, sync, composer                              |

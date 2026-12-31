@@ -1,0 +1,26 @@
+# Plugin catalog, accounts, MCP and events
+
+## Discover and configure
+
+- Settings → Plugins groups built-ins and installed tools. Add Plugin offers Browse Plugins or Add MCP. Search catalog, handle loading, empty, no match, retry and removed item. Inspect description, publisher, website, permissions, capabilities and counts. Open tool, skill, event, pane and automation lists. Expose webhook URL when provided. Connect, Install or Use Without Signing In when allowed.
+- Show per-machine status and enablement, blocked/unavailable and offline entries. Built-in Computer Use requires Accessibility and Screen Recording. Browser Use offers Chrome extension setup. For missing details offer Back to Plugins. Confirm global removal across machines.
+- Connect from catalog, account section or a chat request. Walk through sign-in or ordered setup guide, show current and earlier steps, required, optional, generated and secret fields, account label, checking, waiting on browser, cancellation, error and retry. Add, edit, sign in again, sign out or remove. Respect server refusals and dependent subscriptions. Show automations including empty state and confirmed removal.
+- Add MCP supports HTTP URL or local command/arguments. Detect auth automatically or choose OAuth, bearer token or none. Advanced scopes and optional client ID/secret, HTTP headers or environment variables. Require unique nonblank names and values for new rows. Distinguish keep saved value, replace and remove. Show connecting, tool list, unavailable and sign-in-required states. No dedicated global key.
+
+## Persistence and service
+
+Sync server definitions, per-machine overrides, plugin accounts, credentials and event subscriptions separately. Temporary OAuth handoff and unfinished forms expire. Machine changes, `mcp.updated`, `plugin.subscriptions.updated`, `sync.changed` and `server.features.updated` drive refresh.
+
+Under `/v1` use `/plugins/catalog` and `/{id}` with install/sign-in, `/sign-in/{id}`, `/plugins/{id}/accounts` and account ID, `/oauth/start` on accounts, `/plugins/oauth/complete`, `/plugins/events/subscriptions` with session filter or deletion by ID. `/mcps` GET/POST, `/mcps/{id}` PATCH/DELETE, `/mcps/detect-auth`, per-server `/oauth-start`, `/oauth-disconnect`, `/tools`. `/browser-use` and extension actions, `/sync/mcps/reconcile`. Plugin panes acquire separate tokens.
+
+**Reconsider** An account can be configured while a particular machine still lacks access. Keep installation, authentication and subscription status distinct.
+
+## Swift references
+
+- `apps/macos/Codevisor/Features/Settings` — [McpSettingsView.swift](../../../apps/macos/Codevisor/Features/Settings/McpSettingsView.swift), [McpPluginListPage.swift](../../../apps/macos/Codevisor/Features/Settings/McpPluginListPage.swift), [McpPluginDetailForm.swift](../../../apps/macos/Codevisor/Features/Settings/McpPluginDetailForm.swift), [PluginSettingsModel.swift](../../../apps/macos/Codevisor/Features/Settings/PluginSettingsModel.swift)
+- `apps/macos/Codevisor/Features/Settings/Views` — [PluginCatalogPage.swift](../../../apps/macos/Codevisor/Features/Settings/Views/PluginCatalogPage.swift), [PluginCatalogInstallSheet.swift](../../../apps/macos/Codevisor/Features/Settings/Views/PluginCatalogInstallSheet.swift), [PluginAccountEditorSheet.swift](../../../apps/macos/Codevisor/Features/Settings/Views/PluginAccountEditorSheet.swift), [PluginAutomationsPage.swift](../../../apps/macos/Codevisor/Features/Settings/Views/PluginAutomationsPage.swift), [McpServerEditorSheet.swift](../../../apps/macos/Codevisor/Features/Settings/Views/McpServerEditorSheet.swift), [McpKeyValueEditor.swift](../../../apps/macos/Codevisor/Features/Settings/Views/McpKeyValueEditor.swift)
+- `packages/swift/CodevisorUI/Sources/CodevisorUI` — [PluginConnectSheet.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/PluginConnectSheet.swift), [PluginAccountGuideModel.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/PluginAccountGuideModel.swift), [PluginAccountsModel.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/PluginAccountsModel.swift), [McpGlobalModel.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/McpGlobalModel.swift), [PluginSubscriptionsModel.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/PluginSubscriptionsModel.swift)
+- `packages/swift/CodevisorCore/Sources/CodevisorCore/Services` — [McpFleet.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Services/McpFleet.swift)
+- `packages/swift/CodevisorClient/Sources/CodevisorClient` — [CodevisorServerClient+Mcps.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Mcps.swift), [CodevisorServerClient+Plugins.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Plugins.swift), [CodevisorServerClient+PluginAccounts.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+PluginAccounts.swift)
+
+[All areas](README.md)
