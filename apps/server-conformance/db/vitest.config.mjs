@@ -2,10 +2,10 @@ import { fileURLToPath } from "node:url"
 
 import { packageSources } from "../package-sources.mjs"
 
-const here = (name) => fileURLToPath(new URL(name, import.meta.url))
+const here = (name) => fileURLToPath(new URL(name, import.meta.url)).replaceAll("\\", "/")
 const bridge = here("create-service.ts")
 const memory = here("better-sqlite3.ts")
-const database = fileURLToPath(new URL("../../../packages/db", import.meta.url))
+const database = here("../../../packages/db")
 
 const resolvedForBridge = (context, source) => {
   if (source.startsWith(".")) return null

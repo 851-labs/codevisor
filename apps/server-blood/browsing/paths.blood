@@ -2,8 +2,8 @@ namespace server.browsing
 
 pub fn absolute_path(app: server.app.App, asked: str) -> str fails { server.http.Refused } {
     let expanded = expanded_home(app, asked)
-    if !expanded.starts_with("/") { fail server.http.coded(400, "Path must be absolute: $asked", "invalid_path") }
-    std.path.normalize(expanded)
+    if !server.files.is_absolute(expanded) { fail server.http.coded(400, "Path must be absolute: $asked", "invalid_path") }
+    server.files.normalized(expanded)
 }
 
 fn expanded_home(app: server.app.App, asked: str) -> str {

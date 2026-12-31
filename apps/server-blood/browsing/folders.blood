@@ -52,8 +52,8 @@ fn move_item(app: server.app.App, asked: server.values.Value) -> server.http.Rep
 fn delete_items(app: server.app.App, asked: server.values.Value) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused } {
     let paths: Vec<str> = []
     for path in asked.texts_of("paths") { paths.push(absolute_path(app, path)?) }
-    let home = std.path.normalize(app.settings.home)
-    for path in paths { if path == "/" || path == home { fail server.http.coded(400, "Refusing to delete $path", "protected_path") } }
+    let home = server.files.normalized(app.settings.home)
+    for path in paths { if server.files.is_protected(path, home) { fail server.http.coded(400, "Refusing to delete $path", "protected_path") } }
     for path in paths { checked(try server.files.delete_item(path), edit_excuses(path))? }
     server.http.ok(server.values.object().with("deleted", server.values.texts(paths)))
 }

@@ -23,9 +23,9 @@ priv fn complain(problem: str) -> u8 needs { std.sys.Stdio } {
 }
 
 priv fn serve(database: str, server_id: str, requests: str, replies: str) needs { server.db.Host } fails { std.sys.IoError, server.db.Failure, server.wire.TooLarge } {
-    let incoming = std.sys.Fs.open(requests, std.sys.OpenHow.Read)?
+    let incoming = input(requests)?
     defer std.sys.Fs.close_quiet(move incoming)
-    let outgoing = std.sys.Fs.open(replies, std.sys.OpenHow.WriteOnly)?
+    let outgoing = output(replies)?
     defer std.sys.Fs.close_quiet(move outgoing)
     let db = server.db.Database.open(database, server_id, server.db.Places { root: "" })?
     defer server.db.Database.close(move db)
@@ -35,6 +35,20 @@ priv fn serve(database: str, server_id: str, requests: str, replies: str) needs 
         while reader.take()? is .Some(frame) { std.sys.Fs.write_all(outgoing, framed(answered(mut db, frame.message(), requests, replies)))? }
         if !reader.fill(incoming)? { return }
     }
+}
+
+priv fn input(path: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+    if path == "-" { return std.os.from_raw(0) }
+    std.sys.Fs.open(path, .Read)?
+}
+
+priv fn output(path: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+    if path == "-" { return std.os.from_raw(1) }
+    std.sys.Fs.open(path, .WriteOnly)?
+}
+
+priv fn release(path: str, move fd: std.os.Fd) needs { std.sys.Fs } {
+    if path == "-" { let _ = std.os.into_raw(move fd) } else { std.sys.Fs.close_quiet(move fd) }
 }
 
 priv fn framed(reply: server.values.Value) -> Vec<u8> {
@@ -88,10 +102,10 @@ layer Told(requests: str, replies: str): server.migrations.Watcher needs { std.s
 }
 
 priv fn objection_to(step: server.values.Value, requests: str, replies: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, server.wire.TooLarge } {
-    let outgoing = std.sys.Fs.open(replies, std.sys.OpenHow.WriteOnly)?
-    defer std.sys.Fs.close_quiet(move outgoing)
-    let incoming = std.sys.Fs.open(requests, std.sys.OpenHow.Read)?
-    defer std.sys.Fs.close_quiet(move incoming)
+    let outgoing = output(replies)?
+    defer release(replies, move outgoing)
+    let incoming = input(requests)?
+    defer release(requests, move incoming)
     std.sys.Fs.write_all(outgoing, framed(server.values.object().with("step", step.clone())))?
     let reader = server.wire.FrameReader.new()
     loop {

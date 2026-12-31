@@ -1,0 +1,8 @@
+namespace server.files
+
+pub fn is_protected(path: str, home: str) -> bool {
+    let flavor = std.path.host_flavor()
+    if std.path.is_root_in(flavor, path) { return true }
+    if flavor == .Windows { return std.text.lower(path) == std.text.lower(home) }
+    path == home
+}

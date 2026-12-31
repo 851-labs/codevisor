@@ -154,7 +154,7 @@ pub fn Settings.scratch_root(settings: Settings) -> str { "${settings.worktrees}
 
 pub fn Settings.old_scratch_root(settings: Settings) -> str { "${settings.worktrees}/workspaces" }
 
-pub fn Settings.bots_root(settings: Settings) -> str { "${settings.worktrees}/bots.noindex" }
+pub fn Settings.bots_root(settings: Settings) -> str { server.files.join(settings.worktrees, "bots.noindex") }
 
 pub fn Settings.old_bots_root(settings: Settings) -> str { "${settings.worktrees}/bots" }
 

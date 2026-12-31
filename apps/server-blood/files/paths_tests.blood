@@ -1,0 +1,21 @@
+namespace server.files
+
+test "browsing stops at drive and share roots" {
+    if std.os.target() == .Windows {
+        let drive = "C:\\"
+        let share = "\\\\host\\share"
+        for root in [drive, share] {
+            assert is_absolute(root)
+            assert folder_of(root) == root
+            assert is_protected(root, "C:\\home")
+            assert name_of(join(root, "a b.txt")) == "a b.txt"
+        }
+        assert !is_absolute("C:relative")
+        assert is_protected(normalized("c:/HOME/work/.."), "C:\\home")
+        assert resolved("C:\\work", "D:\\file") == "D:\\file"
+    } else {
+        assert folder_of("/") == "/"
+        assert name_of("/a\\b") == "a\\b"
+        assert !is_protected("/HOME", "/home")
+    }
+}

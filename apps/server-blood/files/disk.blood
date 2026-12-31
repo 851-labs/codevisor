@@ -14,11 +14,19 @@ priv const WRITABLE: i32 = 2
 priv const READABLE: i32 = 4
 priv const EXECUTABLE: i32 = 1
 
-pub fn join(folder: str, name: str) -> str { std.path.normalize(std.path.join(folder, name)) }
+pub fn normalized(path: str) -> str { std.path.normalize_in(std.path.host_flavor(), path) }
 
-pub fn folder_of(path: str) -> str { std.path.parent(path) ?? "/" }
+pub fn is_absolute(path: str) -> bool { std.path.is_abs_in(std.path.host_flavor(), path) }
 
-pub fn name_of(path: str) -> str { std.path.file_name(path) ?? "" }
+pub fn join(folder: str, name: str) -> str { normalized(std.path.join_in(std.path.host_flavor(), folder, name)) }
+
+pub fn folder_of(path: str) -> str {
+    let flavor = std.path.host_flavor()
+    if flavor == .Windows && std.path.is_root_in(flavor, path) { return path.clone() }
+    std.path.parent_in(flavor, path) ?? "/"
+}
+
+pub fn name_of(path: str) -> str { std.path.file_name_in(std.path.host_flavor(), path) ?? "" }
 
 pub fn can_read(path: str) -> bool needs { Access } { allows(path, READABLE) }
 
@@ -147,9 +155,9 @@ pub fn real_path(path: str) -> str needs { std.sys.Fs } fails { server.thrown.Th
     }
 }
 
-pub fn canonical_or_same(path: str) -> str needs { std.sys.Fs } { canonical(path) ?? std.path.normalize(path) }
+pub fn canonical_or_same(path: str) -> str needs { std.sys.Fs } { canonical(path) ?? normalized(path) }
 
-pub fn resolved(folder: str, path: str) -> str { if path.starts_with("/") { path.clone() } else { join(folder, path) } }
+pub fn resolved(folder: str, path: str) -> str { if is_absolute(path) { path.clone() } else { join(folder, path) } }
 
 pub fn sync(path: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
     let file = open_file(path)?
