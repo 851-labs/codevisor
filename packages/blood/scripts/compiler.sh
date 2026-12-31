@@ -6,7 +6,11 @@ version=$(sed -n 's/^ *"client": "\(.*\)",*$/\1/p' "$root/scripts/blood.lock.jso
 case "$(uname -s)" in Darwin) platform=darwin ;; Linux) platform=linux ;; *) platform=win32 ;; esac
 case "$(uname -m)" in arm64 | aarch64) platform=$platform-arm64 ;; *) platform=$platform-x64 ;; esac
 blood=${BLOOD_BIN:-$artifacts/toolchains/$version-$platform/blood}
-if [ ! -x "$blood" ]; then
+if [ "$platform" = win32-x64 ] || [ "$platform" = win32-arm64 ]; then
+    blood=$(cd "$root" && node --input-type=module -e \
+        'import { ensureBlood } from "./packages/devtools/src/blood-artifact.ts"; console.log((await ensureBlood("client")).tool)')
+    blood=$(cygpath -u "$blood")
+elif [ ! -x "$blood" ]; then
     (cd "$root" && node --input-type=module -e \
         'import { ensureBlood } from "./packages/devtools/src/blood-artifact.ts"; await ensureBlood("client")')
 fi

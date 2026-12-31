@@ -14,12 +14,17 @@ pub fn print_error(reason: str) -> u8 needs { std.sys.Stdio } {
 /// The text of a file, or nothing when it can't be read.
 pub fn read_text(path: str) -> Option<str> needs { std.sys.Fs } {
     let text: Option<str> = try std.sys.Fs.read_text(path)
+    if std.os.target() == .Windows && text is .Some(s) { return .Some(s.replace("\r\n", "\n")) }
     text
+}
+/// The tools compare paths from walk_dir with slash-separated workspace names.
+pub fn workspace_path(path: str) -> str {
+    if std.os.target() == .Windows { path.replace("\\", "/") } else { path.clone() }
 }
 /// Every file in a folder and the folders in it that ends so, sorted.
 pub fn files(folder: str, ending: str) -> Vec<str> needs { std.sys.Fs } {
     let all = std.fs_ops.walk_dir(folder) ?? []
-    let out = [e.path.clone() for e in all if !e.is_dir && e.path.ends_with(ending)]
+    let out = [workspace_path(e.path) for e in all if !e.is_dir && e.path.ends_with(ending)]
     out.sort()
     out
 }
