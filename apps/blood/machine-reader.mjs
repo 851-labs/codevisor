@@ -18,6 +18,9 @@ const peerActions = new Set([
   "@relative",
   "@rename",
   "@directory",
+  "@favorite",
+  "@defaults",
+  "@project-star",
   "@attention",
   "@fork",
   "@send",
@@ -225,7 +228,15 @@ export function machineReader(
       }
     }
     const { key, client } = room
-    const { projects, launch, workspaces, symbol, upload_limit } = client.snapshot()
+    const {
+      projects,
+      launch,
+      workspaces,
+      symbol,
+      upload_limit,
+      new_chat_defaults,
+      project_preferences
+    } = client.snapshot()
     compatible(rooms, key, workspaces, view.workspaces)
     return {
       machine_page: {
@@ -235,9 +246,10 @@ export function machineReader(
         symbol,
         workspaces,
         upload_limit,
+        ...(new_chat_defaults && { new_chat_defaults }),
         ...(sandbox && { sandbox_project: sandbox.remoteProjectId })
       },
-      project_page: { selected: sandbox?.remoteProjectId ?? "", projects }
+      project_page: { selected: sandbox?.remoteProjectId ?? "", projects, ...project_preferences }
     }
   }
 

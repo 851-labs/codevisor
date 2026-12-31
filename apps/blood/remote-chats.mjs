@@ -9,7 +9,11 @@ import { inspectorActivity, inspectorRoute } from "./inspector-activity.mjs"
 import { launchProjects } from "./launch-project.mjs"
 import { liveActions } from "./live.mjs"
 import { modelDefaults } from "./model-defaults.mjs"
+import { modelFavorites } from "./model-favorites.mjs"
 import { modelScope } from "./model-scope.mjs"
+import { pickerSettings } from "./picker-settings.mjs"
+import { projectDefaults } from "./project-defaults.mjs"
+import { projectStars } from "./project-stars.mjs"
 import { validId } from "./records.mjs"
 import { remoteCheckouts } from "./remote-checkout.mjs"
 import { machineRegistry } from "./remote-navigation.mjs"
@@ -97,14 +101,28 @@ async function room(transport, target, storage, assets) {
   const files = limit ? assets.files.destination(transport.upload, limit) : undefined
   const folders = launchProjects(view.projects, info.id, navigation, transport.sandbox)
   const defaults = modelDefaults({ storage, info })
+  const picker = storage && pickerSettings(modelFavorites(storage), true)
   const sides = sideTargets(info.id, get, info)
   const settings = modelScope({ info, navigation, projects: view.projects, sides, get, defaults })
+  const choices = { settings }
+  function updatePreferences(listing, projects) {
+    if (!transport.sandbox && storage) {
+      choices.defaults = projectDefaults({ storage, info, navigation: listing, projects, get })
+      const options = { projects }
+      choices.stars = projectStars({ repo: storage, info, navigation: listing, view: options, get })
+      delete options.projects
+      view.project_preferences = options
+      return options
+    }
+    return undefined
+  }
+  updatePreferences(navigation, view.projects)
   const models = worktreeModels({
     mode: "interactive",
     live: true,
     get,
     checkMachine: requireLive,
-    projects: { settings },
+    projects: choices,
     defaults
   })
   const terminal = terminalScreens(
@@ -162,7 +180,8 @@ async function room(transport, target, storage, assets) {
     project,
     routes,
     folders,
-    settings
+    settings,
+    updatePreferences
   })
   async function inspect(expected) {
     const listing = await get("navigation")
@@ -247,8 +266,11 @@ async function room(transport, target, storage, assets) {
       route === "@models-refresh" ||
       route.startsWith("@parameters:") ||
       route.startsWith("@opening-skills:")
-    )
-      return models.open(route)
+    ) {
+      const reply = await models.open(route)
+      picker?.models(reply)
+      return reply
+    }
     if (route.startsWith("@skills:")) return delivery.discoverSkills(route)
     if (route.startsWith("@idle:")) return idle(route)
     if (reviewRoute(route)) return review(route)
@@ -289,6 +311,24 @@ async function room(transport, target, storage, assets) {
   }
 
   const callbacks = {
+    ...(!transport.sandbox &&
+      storage && {
+        async defaults(line) {
+          await transport.checkMachine()
+          return models.change(line)
+        }
+      }),
+    async star(line) {
+      if (!choices.stars) return undefined
+      await transport.checkMachine()
+      const reply = await choices.stars.change(line)
+      if (reply.ok) view.project_preferences.project_stars = reply.project_stars
+      return reply
+    },
+    async favorite(line) {
+      await transport.checkMachine()
+      return picker?.change(line)
+    },
     ...(rename && { rename: rename.change }),
     ...(!transport.sandbox && { directory: remoteProjects(info, transport, registry) }),
     attention: registry.attention,
@@ -319,7 +359,13 @@ async function room(transport, target, storage, assets) {
   return {
     routes,
     prepare: registry.prepare,
-    snapshot: () => ({ ...view, launch: registry.ticket }),
+    snapshot: () => ({
+      ...view,
+      launch: registry.ticket,
+      ...(choices.defaults && {
+        new_chat_defaults: { ...choices.defaults.initial, model: defaults.available }
+      })
+    }),
     open: run(drafts.conversations(open)),
     callbacks: {
       ...Object.fromEntries(Object.entries(callbacks).map(([name, fn]) => [name, run(fn)])),

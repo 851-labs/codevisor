@@ -2,7 +2,9 @@ import { hash } from "node:crypto"
 
 import { localFolder } from "./launch-project.mjs"
 import { isProfileRecord, localProfile } from "./local-profile.mjs"
+import { machineProjectGroups } from "./project-choices.mjs"
 import { validId } from "./records.mjs"
+import { relayProfile } from "./remote-checkout.mjs"
 import { display, unique } from "./workspaces.mjs"
 
 const route = "@project-star"
@@ -87,11 +89,22 @@ function projectTargets(info, listing, rows, cursor) {
   targets.set("", { group: "no-project", key: localKey(info, [""]) })
 
   const locations = distinctLocations(listing.projects, info.id)
-  for (const project of representatives(listing.projects, rows)) {
+  const offered = relayProfile(info)
+    ? connectedTargets(info.id, listing, rows)
+    : representatives(listing.projects, rows)
+  for (const project of offered) {
     const target = localTarget(info, project, locations)
     if (target) targets.set(project.id, target)
   }
   return targets
+}
+
+function connectedTargets(id, listing, rows) {
+  const offered = new Set(rows.map((row) => row.id))
+  return machineProjectGroups(id, listing)
+    .flatMap((group) => group.members)
+    .filter((member) => offered.has(member.id))
+    .map((member) => member.project)
 }
 
 function representatives(listed, rows) {
@@ -130,7 +143,7 @@ function localServer(info) {
   return (
     validId(info?.id) &&
     validId(info.machineId) &&
-    (info.kind === undefined || info.kind === "local")
+    (info.kind === undefined || info.kind === "local" || Boolean(relayProfile(info)))
   )
 }
 
@@ -162,7 +175,9 @@ function validRepoKey(key) {
 }
 
 function localKey(info, identity) {
-  return hash("sha256", JSON.stringify([info.id, info.machineId, ...identity]))
+  const scope = relayProfile(info)
+  const host = scope ? ["connected", info.id, scope] : [info.id, info.machineId]
+  return hash("sha256", JSON.stringify([...host, ...identity]))
 }
 
 function swiftGroup(server, { id, repoKey }) {

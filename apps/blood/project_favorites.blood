@@ -1,26 +1,40 @@
 namespace codevisor
 
 @derive(std.Json) struct ProjectStarChange { id: str, favorite: bool }
-struct ProjectWrite { change: ProjectStarChange, pending: bool = false }
+struct ProjectWrite { change: ProjectStarChange, relay: str, pending: bool = false }
 
 fn focus_project_star(s: State, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .Projects || !run_nav(s).can_star_projects || s.project_star is .Some { return }
-    let .Some(choice) = ordered_projects(s.navigation, s.query).keys(s).active else { return }
-    cmds.focus(project_port(s.query).child(choice.key(s.navigation)).child("favorite").child("button"))
+    let .Some(choice) = ordered_projects(run_nav(s), s.query).keys(s).active else { return }
+    cmds.focus(project_port(s.query).child(choice.key(run_nav(s))).child("favorite").child("button"))
 }
 
 fn change_project_star(mut s: State, id: str, favorite: bool, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .Projects || !run_nav(s).can_star_projects || s.project_star is .Some || s.opening is .Some { return }
-    if favorite == has_pin(s.navigation.project_stars, id) { return }
-    let rows = ordered_projects(s.navigation, s.query)
+    if favorite == has_pin(run_nav(s).project_stars, id) { return }
+    let rows = ordered_projects(run_nav(s), s.query)
     for i in 0..rows.choices.len() {
-        if rows.choices[i].id(s.navigation) != id { continue }
+        if rows.choices[i].id(run_nav(s)) != id { continue }
         s.picker.active = .Some(i)
-        s.project_star = .Some(ProjectWrite { change: ProjectStarChange { id: id.clone(), favorite } })
+        s.project_star = .Some(ProjectWrite { relay: s.machines.key.clone(), change: ProjectStarChange { id: id.clone(), favorite } })
         cmds.focus(project_search())
         cmds.after(std.time.millis(1), .Poll)
         return
     }
+}
+
+fn valid_project_stars(page: ProjectPage) -> bool {
+    if page.project_stars.len() > page.projects.len() + 1 { return false }
+    let present = std.Set.new<str>()
+    for item in page.projects {
+        if !item.unavailable { let _ = present.insert_str_view(item.id) }
+    }
+    let seen = std.Set.new<str>()
+    for id in page.project_stars {
+        if seen.contains_str(id) || (!id.is_empty() && !present.contains_str(id)) { return false }
+        let _ = seen.insert_str_view(id)
+    }
+    true
 }
 
 priv fn confirmed_stars(nav: Navigation, change: ProjectStarChange, reply: Reply) -> bool {
@@ -36,14 +50,19 @@ priv fn confirmed_stars(nav: Navigation, change: ProjectStarChange, reply: Reply
 
 fn project_star_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
     let .Some(write) = s.project_star else { return }
+    let same = write.relay == s.machines.key && run_nav(s).can_star_projects && s.side_scope is .None
     if !write.pending {
+        if !same {
+            s.project_star = .None
+            return
+        }
         let json = std.json.encode<ProjectStarChange>(write.change)
-        if requests.try_send("@project-star:${json}") is .Ok {
-            s.project_star = .Some(ProjectWrite { change: write.change.clone(), pending: true })
+        if requests.try_send(machine_query(write.relay, "@project-star:${json}")) is .Ok {
+            s.project_star = .Some(ProjectWrite { relay: write.relay.clone(), change: write.change.clone(), pending: true })
             cmds.after(std.time.millis(32), .Poll)
             return
         }
-        s.navigation.project_star_error = true
+        if remote_start(s) { s.machines.remote.project_star_error = true } else { s.navigation.project_star_error = true }
         s.project_star = .None
         return
     }
@@ -52,14 +71,20 @@ fn project_star_tick(mut s: State, requests: std.sync.Channel<str>, replies: std
         cmds.after(std.time.millis(32), .Poll)
         return
     }
-    let ok = confirmed_stars(s.navigation, write.change, reply)
+    let ok = same && confirmed_stars(run_nav(s), write.change, reply)
     s.project_star = .None
-    s.navigation.project_star_error = !ok
+    if !same { return }
+    let active = ordered_projects(run_nav(s), s.query).keys(s).active
+    if remote_start(s) {
+        s.machines.remote.project_star_error = !ok
+        if ok { s.machines.remote.project_stars = move reply.project_stars }
+    } else {
+        s.navigation.project_star_error = !ok
+        if ok { s.navigation.project_stars = move reply.project_stars }
+    }
     if !ok { return }
-    let active = ordered_projects(s.navigation, s.query).keys(s).active
-    s.navigation.project_stars = move reply.project_stars
     if s.menu != .Projects || active is .None { return }
-    let rows = ordered_projects(s.navigation, s.query)
+    let rows = ordered_projects(run_nav(s), s.query)
     for i in 0..rows.choices.len() {
         if active == .Some(rows.choices[i]) {
             s.picker.active = .Some(i)

@@ -126,3 +126,51 @@ test "a stale model selection or a mismatched write response cannot change favor
     read_views(mut s, requests, replies, true, mut cmds)
     assert s.favorite is .None && s.navigation.favorite_error && s.navigation.favorites.is_empty()
 }
+
+priv fn favorite_machine_picker() -> ContinuityPicker {
+    let app = joined_app()
+    app.state.navigation.can_favorite = true
+    let sample = favorite_sample()
+    app.models_reply(Reply { route: "@models-refresh", ok: true, catalog: move sample.navigation.catalog })
+    app.input(.Activate { id: picker_anchor(.Models) })
+    app.input(.Commit { text: "e" })
+    app.input(.Key { key: .Down })
+    assert app.state.picker.active == .Some(1)
+    app.input(.Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true, shift: true } })
+    assert app.state.favorite is .Some(write) && write.change.model == "three"
+    move app
+}
+
+test "connected model favorites check the selected machine and keep the draft and current model" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let app = favorite_machine_picker()
+    let host = app.state.machines.key.clone()
+    let cmds = ui.Cmds.new<Msg>()
+    favorite_tick(mut app.state, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(route) && route.starts_with("@peer:${host}:@favorite:")
+    let reply = Reply { route: "@favorite", ok: true, harness: "b", model: "three", favorite: true, favorites: [Favorite { harness: "b", model: "three" }] }
+    assert replies.try_send(move reply) is .Ok
+    favorite_tick(mut app.state, requests, replies, true, mut cmds)
+    assert app.state.navigation.favorites.len() == 1 && app.state.favorite is .None
+    assert app.state.query == "e" && app.state.picker.active == .Some(0)
+    assert app.state.model is .None && app.state.draft.value() == "Keep this"
+    local_machine(mut app.state)
+    assert app.state.model == .Some(Choice { provider: 0, model: 1 })
+    assert is_favorite(app.state.navigation.favorites, "b", "three")
+}
+
+test "switching machines before a favorite dispatch prevents fallback to a different catalog" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let app = favorite_machine_picker()
+    local_machine(mut app.state)
+    let cmds = ui.Cmds.new<Msg>()
+    favorite_tick(mut app.state, requests, replies, false, mut cmds)
+    assert app.state.favorite is .None && app.state.navigation.favorites.is_empty()
+    assert !(requests.try_recv() is .Ok(_))
+}

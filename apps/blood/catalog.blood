@@ -120,8 +120,8 @@ fn finish_catalog(mut s: State, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn apply_catalog(mut s: State, reply: Reply) {
-    let local = local_defaults(s) && s.workspace is .None && !s.bots
-    let restore = local && s.model is .None && (s.defaults.lookup || s.defaults.unavailable)
+    let owner = new_chat_owner(s)
+    let restore = owner && s.model is .None && (s.defaults.lookup || s.defaults.unavailable)
     if restore {
         s.defaults.selected = reply.preferred_model.clone()
         s.defaults.lookup = false
@@ -129,7 +129,7 @@ priv fn apply_catalog(mut s: State, reply: Reply) {
     let previous = s.model is .Some
     s.discovery = .Ready
     refresh_model_choices(mut s, reply.catalog, reply.model_help)
-    if local && (restore || previous) { s.defaults.unavailable = s.model is .None }
+    if owner && (restore || previous) { s.defaults.unavailable = s.model is .None }
     if s.navigation.connection == "interactive" && s.model is .Some && s.inspection.enabled {
         inspect_parameters(mut s, true)
         if s.inspection.route.is_empty() { s.inspection.status = .Failed }
@@ -290,7 +290,7 @@ priv fn model_item(s: State, choice: Choice, heading: bool, active: bool, favori
         choice_check(s, checked, mut v)
         single_line(mut v, "title", provider.models[i].name, 13.0, width - 65.0, colors.choice_text)
         let id = v.scope_id()
-        if !remote_start(s) && s.navigation.can_favorite && s.favorite is .None && (active || v.hover_within(id) || s.picker.row_focus == favorite_button(id)) {
+        if s.navigation.can_favorite && s.favorite is .None && (active || v.hover_within(id) || s.picker.row_focus == favorite_button(id)) {
             let action = if favorite { "Remove from Favorites" } else { "Add to Favorites" }
             let button = IconButton {
                 title: "${action} — ${provider.models[i].name}"
