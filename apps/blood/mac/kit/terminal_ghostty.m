@@ -1,11 +1,13 @@
 #define BLOOD_TERMINAL_INTERNAL
 #import "terminal_surface.h"
 #include <string.h>
+#include <strings.h>
 
 static const NSUInteger inputLimit = 256 * 1024 + 12;
 static const NSUInteger outputLimit = 8 * 1024 * 1024;
 static const NSUInteger frameLimit = 8192;
 static const NSUInteger chunkSize = 64 * 1024;
+static const NSUInteger linkLimit = 8192;
 
 static ghostty_app_t terminalApp;
 static ghostty_config_t darkConfig;
@@ -18,6 +20,8 @@ enum { BackgroundArgument = 1, ForegroundArgument = 2, PaletteArgument = 3 };
 @interface BloodGhostty ()
 - (void)request:(unsigned long)events;
 - (void)changeCursor:(ghostty_action_mouse_shape_e)shape;
+- (void)endLinkHover;
+- (void)confirmLink:(ghostty_action_open_url_s)link;
 - (void)appendInput:(const uint8_t *)bytes length:(size_t)length;
 @end
 
@@ -26,15 +30,33 @@ static void wakeTerminal(void *context) {
     dispatch_source_merge_data(wakeups, 1);
 }
 
+static BOOL webLink(const char *url, size_t length) {
+    if (!url || !length || length > linkLimit) return NO;
+    if (length > 7 && strncasecmp(url, "http://", 7) == 0) return YES;
+    return length > 8 && strncasecmp(url, "https://", 8) == 0;
+}
+
 static bool handleAction(ghostty_app_t app, ghostty_target_s target, ghostty_action_s action) {
-    (void)app;
-    if (action.tag == GHOSTTY_ACTION_OPEN_URL || action.tag == GHOSTTY_ACTION_OPEN_CONFIG) return true;
+    if (action.tag == GHOSTTY_ACTION_OPEN_CONFIG) return true;
+    if (action.tag == GHOSTTY_ACTION_OPEN_URL) {
+        if (!NSThread.isMainThread || app != terminalApp || target.tag != GHOSTTY_TARGET_SURFACE) return true;
+        ghostty_surface_t surface = target.target.surface;
+        if (!surface) return true;
+        BloodGhostty *terminal = (__bridge BloodGhostty *)ghostty_surface_userdata(surface);
+        if (terminal.surface == surface) [terminal confirmLink:action.action.open_url];
+        return true;
+    }
     if (target.tag != GHOSTTY_TARGET_SURFACE || !target.target.surface) return false;
-    if (action.tag != GHOSTTY_ACTION_RENDER && action.tag != GHOSTTY_ACTION_MOUSE_SHAPE) return false;
+    if (action.tag != GHOSTTY_ACTION_RENDER && action.tag != GHOSTTY_ACTION_MOUSE_SHAPE &&
+        action.tag != GHOSTTY_ACTION_MOUSE_OVER_LINK) return false;
 
     BloodGhostty *terminal = (__bridge BloodGhostty *)ghostty_surface_userdata(target.target.surface);
     if (action.tag == GHOSTTY_ACTION_RENDER) [terminal request:Draw];
-    else [terminal changeCursor:action.action.mouse_shape];
+    else if (action.tag == GHOSTTY_ACTION_MOUSE_SHAPE) [terminal changeCursor:action.action.mouse_shape];
+    else {
+        ghostty_action_mouse_over_link_s hover = action.action.mouse_over_link;
+        if (!webLink(hover.url, hover.len)) [terminal endLinkHover];
+    }
     return true;
 }
 
@@ -94,16 +116,17 @@ static BOOL denied(ghostty_config_t config, const char *key) {
     return ghostty_config_get(config, &value, key, strlen(key)) && value && strcmp(value, "deny") == 0;
 }
 
-static BOOL disabled(ghostty_config_t config, const char *key) {
-    bool enabled = true;
-    return ghostty_config_get(config, &enabled, key, strlen(key)) && !enabled;
+static BOOL matchesFlag(ghostty_config_t config, const char *key, bool expected) {
+    bool enabled = !expected;
+    return ghostty_config_get(config, &enabled, key, strlen(key)) && enabled == expected;
 }
 
 static BOOL validConfig(ghostty_config_t config) {
     if (ghostty_config_diagnostics_count(config)) return NO;
-    if (!disabled(config, "config-default-files") || !disabled(config, "desktop-notifications")) return NO;
+    if (!matchesFlag(config, "config-default-files", false)) return NO;
+    if (!matchesFlag(config, "desktop-notifications", false)) return NO;
     if (!denied(config, "clipboard-read") || !denied(config, "clipboard-write")) return NO;
-    if (!disabled(config, "link-url") || !disabled(config, "link-osc8")) return NO;
+    if (!matchesFlag(config, "link-url", true) || !matchesFlag(config, "link-osc8", false)) return NO;
     uint32_t images = UINT32_MAX;
     const char *key = "image-storage-limit";
     return ghostty_config_get(config, &images, key, strlen(key)) && images == 0;
@@ -135,7 +158,7 @@ static BOOL prepareConfigs(void) {
         "--cursor-color=cell-foreground", "--cursor-text=cell-background",
         "--clipboard-read=deny", "--clipboard-write=deny", "--copy-on-select=none",
         "--middle-click-action=ignore", "--right-click-action=ignore",
-        "--image-storage-limit=0", "--link-url=false", "--link-osc8=false",
+        "--image-storage-limit=0", "--link-url=true", "--link-osc8=false", "--link-previews=true",
         "--shell-integration=none", "--window-inherit-working-directory=false",
         "--desktop-notifications=false", "--title-report=false",
         "--keybind=clear", "--keybind=alt+left=esc:b", "--keybind=alt+right=esc:f", NULL
@@ -218,6 +241,8 @@ static NSUInteger completePrefix(const uint8_t *bytes, NSUInteger count) {
     dispatch_queue_t _writer;
     dispatch_source_t _events;
     ghostty_action_mouse_shape_e _shape;
+    BOOL _acceptingLink;
+    NSData *_pendingLink;
     NSMutableData *_input;
     NSUInteger _queuedBytes;
     NSUInteger _queuedFrames;
@@ -283,6 +308,34 @@ static NSUInteger completePrefix(const uint8_t *bytes, NSUInteger count) {
         _shape = shape;
     }
     [self request:CursorChanged];
+}
+
+- (void)endLinkHover {
+    @synchronized (self) {
+        if (_shape != GHOSTTY_MOUSE_SHAPE_POINTER) return;
+        _shape = GHOSTTY_MOUSE_SHAPE_TEXT;
+    }
+    [self request:CursorChanged];
+}
+
+- (void)releaseCommandClick:(ghostty_input_mods_e)mods {
+    _acceptingLink = YES;
+    ghostty_surface_mouse_button(_surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, mods);
+    _acceptingLink = NO;
+}
+
+- (void)confirmLink:(ghostty_action_open_url_s)link {
+    if (!_acceptingLink || _pendingLink) return;
+    if (link.kind != GHOSTTY_ACTION_OPEN_URL_KIND_TEXT && link.kind != GHOSTTY_ACTION_OPEN_URL_KIND_UNKNOWN) return;
+    if (!webLink(link.url, link.len) || memchr(link.url, 0, link.len)) return;
+    if (![[NSString alloc] initWithBytes:link.url length:link.len encoding:NSUTF8StringEncoding]) return;
+    _pendingLink = [NSData dataWithBytes:link.url length:link.len];
+}
+
+- (NSData *)takeLink {
+    NSData *link = _pendingLink;
+    _pendingLink = nil;
+    return link;
 }
 
 - (NSCursor *)cursor {
@@ -398,6 +451,7 @@ static NSUInteger completePrefix(const uint8_t *bytes, NSUInteger count) {
         if (!_surface) return;
         surface = _surface;
         _surface = NULL;
+        _pendingLink = nil;
         _input = nil;
     }
     dispatch_source_cancel(_events);

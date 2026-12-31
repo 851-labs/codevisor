@@ -1,0 +1,80 @@
+namespace codevisor
+
+priv fn linked_terminal() -> TerminalTest needs { HtmlHost } {
+    let t = terminal_scene()
+    t.activate()
+    t.answer_console()
+    assert t.console_tick()
+    t.app.state.console.attached = true
+    t.app.state.console.focused = true
+    t.app.state.navigation.browser_access = true
+    move t
+}
+
+test "terminal link dispatch opens the system browser once without sending anything to the terminal" {
+    provide { HtmlHost, ui.desktop.Host.Memory } {
+        let t = linked_terminal()
+        defer close_terminal_test(move t)
+        let page = "http://localhost:4321/demo?q=A%20B#heading"
+        assert !follow_console_link(mut t.app.state, page, 75)
+        let calls = ui.desktop.MemoryDesktopCtrl.opened_urls()
+        assert calls.len() == 1 && calls[0] == page
+        assert t.app.state.console.serial == 1 && t.app.state.console.status == "ready"
+        assert t.app.state.console.link_failure is .None && t.app.state.terminal.pending.is_empty()
+        assert t.requests.try_recv() is .Err
+    }
+}
+
+test "terminal links require an attached and focused interactive pane with current ownership" {
+    provide { HtmlHost, ui.desktop.Host.Memory } {
+        for issue in ["tab", "generation", "read-only", "offline", "archived", "menu", "exited", "background", "parked", "disabled", "revoked", "closing"] {
+            let t = linked_terminal()
+            defer close_terminal_test(move t)
+            if issue == "tab" { t.app.state.navigation.workspaces[0].tabs[0].id = "terminal:other" }
+            if issue == "generation" { t.app.state.generation += 1 }
+            if issue == "read-only" { t.app.state.navigation.connection = "read-only" }
+            if issue == "offline" { t.app.state.settings.server.connected = false }
+            if issue == "archived" { t.app.state.navigation.workspaces[0].archived = true }
+            if issue == "menu" { t.app.state.menu = .Commands }
+            if issue == "exited" { t.app.state.console.status = "exited" }
+            if issue == "background" { t.app.state.console.focused = false }
+            if issue == "parked" { t.app.state.console.attached = false }
+            if issue == "disabled" { t.app.state.navigation.browser_access = false }
+            if issue == "revoked" { t.app.state.navigation.workspaces[0].tabs[0].terminal_access = false }
+            if issue == "closing" { t.app.state.console.discarding = true }
+            assert !follow_console_link(mut t.app.state, "https://example.com", 90)
+            assert t.requests.try_recv() is .Err
+        }
+        assert ui.desktop.MemoryDesktopCtrl.opened_urls().is_empty()
+    }
+}
+
+test "terminal links reject private destinations malformed escapes local files and commands" {
+    provide { HtmlHost, ui.desktop.Host.Memory } {
+        let t = linked_terminal()
+        defer close_terminal_test(move t)
+        for target in ["", "ssh://example.org", "http://localhost:0", "file:///tmp/a", "https://user@example.org",
+            "https://a.example/%zz", "https://attachments.codevisor.invalid/key", "mailto:example", "https://x/a b",
+            "javascript:doNothing()", "http://localhost:70000/a", "https://example.com/\nignored"] {
+            assert !follow_console_link(mut t.app.state, target, 70)
+        }
+        assert ui.desktop.MemoryDesktopCtrl.opened_urls().is_empty()
+        assert t.app.state.console.link_failure is .None && t.app.state.terminal.pending.is_empty()
+    }
+}
+
+test "terminal browser failure keeps the session live and a fresh link clears the error" {
+    provide { HtmlHost, ui.desktop.Host.Memory } {
+        let t = linked_terminal()
+        defer close_terminal_test(move t)
+        ui.desktop.MemoryDesktopCtrl.set_next_error(.Some(ui.desktop.Error.Failed { message: "offline" }))
+        assert follow_console_link(mut t.app.state, "https://example.com", 100)
+        assert ui.desktop.MemoryDesktopCtrl.opened_urls().is_empty()
+        assert t.app.state.console.link_failure == .Some(100)
+        assert follow_console_link(mut t.app.state, "https://example.com?test", 120)
+        let calls = ui.desktop.MemoryDesktopCtrl.opened_urls()
+        assert calls.len() == 1 && calls[0] == "https://example.com/?test"
+        assert t.app.state.console.link_failure is .None
+        assert t.app.state.console.status == "ready" && t.requests.try_recv() is .Err
+    }
+}

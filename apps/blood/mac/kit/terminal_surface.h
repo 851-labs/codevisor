@@ -14,6 +14,7 @@
 @property(nonatomic, readonly) uint16_t rows;
 @property(nonatomic, readonly) BOOL overflow;
 - (void)finishInput;
+- (NSData *)takeLink;
 - (NSData *)takeInput:(NSUInteger)limit;
 @end
 
@@ -29,6 +30,8 @@
 @property(nonatomic, readonly) NSCursor *cursor;
 @property(nonatomic, readonly) BOOL overflow;
 - (void)setDark:(BOOL)dark;
+- (void)releaseCommandClick:(ghostty_input_mods_e)mods;
+- (NSData *)takeLink;
 - (void)pasteText:(NSString *)text;
 - (void)receiveBytes:(NSData *)data replay:(BOOL)replay;
 - (void)finishInput;
