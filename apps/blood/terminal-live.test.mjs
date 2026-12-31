@@ -263,7 +263,14 @@ test("browsing rejects live requests through the reader without terminal writes 
   const s = await fixture(t, { mode: "read-only" })
   const input = poll("forged", 2, { input: base64("private") })
   const close = { ...initial, action: "close", key: "forged", serial: 3 }
-  const messages = [initial, input, poll("forged", 2, { action: "clear" }), close]
+  const messages = [
+    initial,
+    input,
+    poll("forged", 2, { action: "clear" }),
+    poll("forged", 2, { action: "restart" }),
+    { ...initial, action: "launch" },
+    close
+  ]
   const replies = await exchange(s.client, ...messages)
   for (const [index, reply] of replies.entries()) failure(reply, messages[index])
   assert.deepEqual(s.calls(), [])

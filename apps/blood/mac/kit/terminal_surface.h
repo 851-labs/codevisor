@@ -6,6 +6,7 @@
 @property(nonatomic) uint64_t host;
 @property(nonatomic) BOOL passive;
 @property(nonatomic, readonly) BOOL recentInput;
+@property(nonatomic, readonly) BOOL capturesMouse;
 + (BOOL)prepare;
 - (BOOL)attachDark:(BOOL)dark;
 - (void)layoutTerminal;
@@ -21,6 +22,7 @@
 @end
 
 @interface BloodDropTerminal : BloodTerminalSurface
+- (BOOL)takeRestart;
 @end
 
 #ifdef BLOOD_TERMINAL_INTERNAL

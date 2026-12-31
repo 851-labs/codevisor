@@ -9,6 +9,7 @@ namespace codevisor
 enum TerminalAction {
     Open
     Reconnect
+    Launch { visit: u64 }
     Hide
     Pause
     Resume
@@ -54,7 +55,11 @@ fn terminal_id(s: State) -> view str from { s } {
 fn terminal_action(mut s: State, generation: u64, tab: str, move action: TerminalAction) {
     if generation != s.generation || tab.is_empty() || tab != terminal_id(s) || s.menu != .Closed { return }
     match move action {
-        .Reconnect => if console_current(s) && s.terminal.pending.is_empty() && s.console.status != "ready" && s.console.status != "opening" {
+        .Launch { visit } => if console_current(s) && can_launch_shell(s.console) && s.console.visit == visit && html_preview_interactive(s) {
+            s.console.launch = true
+        }
+        .Reconnect => if console_current(s) && s.terminal.pending.is_empty() && !s.console.discarding &&
+            (s.console.status == "failed" || s.console.uncertain()) {
             s.console.restart()
         }
         .Open => {

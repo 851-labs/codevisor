@@ -101,6 +101,8 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
         self.window.isKeyWindow && self.window.firstResponder == self;
 }
 
+- (BOOL)capturesMouse { return _terminal.surface && ghostty_surface_mouse_captured(_terminal.surface); }
+
 - (BOOL)takeClear { return self.hasLinkFocus && [_terminal takeClear]; }
 
 - (NSData *)takeLink {

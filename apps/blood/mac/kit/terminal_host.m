@@ -223,6 +223,7 @@ uint64_t codevisor_console_take(uint64_t host, uint64_t visit, uint8_t *out, uin
     if (!pane || pane != registry.active || pane.surface.window != window) return UINT64_MAX;
     BloodTerminalSurface *surface = pane.surface;
     if (surface.hiddenOrHasHiddenAncestor || !out || capacity < 349544 || surface.overflow) return UINT64_MAX;
+    if (window.isKeyWindow && window.firstResponder == surface && [(BloodDropTerminal *)surface takeRestart]) return 5ULL << 32;
     if ([surface takeClear]) return 4ULL << 32;
     NSData *link = [surface takeLink];
     if (link.length) {

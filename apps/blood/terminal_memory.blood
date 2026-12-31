@@ -50,7 +50,7 @@ fn ConsolePane.feed(mut p: ConsolePane, host: u64) -> bool needs { HtmlHost } {
 
 fn park_console(mut s: State, host: u64) -> bool needs { HtmlHost } {
     if !console_authorized(s) || !s.console.valid(s.navigation) || s.console.discarding || s.console.sending { return false }
-    if s.console.status == "unconfirmed" {
+    if s.console.uncertain() {
         s.console.drop(host)
     } else {
         if !s.console.attached || (s.console.status != "ready" && s.console.status != "exited") { return false }
@@ -70,7 +70,7 @@ fn parked_console(s: State) -> Option<u64> {
     let id = terminal_id(s)
     for j in 0..s.consoles.parked.len() {
         let page = s.consoles.parked[j]
-        if page.tab != id || (!page.attached && page.status != "unconfirmed") || !page.valid(s.navigation) { continue }
+        if page.tab != id || (!page.attached && !page.uncertain()) || !page.valid(s.navigation) { continue }
         if page.owner is .Some(owner) && owner.workspace == s.navigation.workspaces[i].id { return .Some(j) }
     }
     .None
@@ -133,7 +133,7 @@ fn retire_consoles(mut s: State, requests: std.sync.Channel<str>, host: u64) -> 
     while i > 0 {
         i -= 1
         let p = s.consoles.parked[i]
-        if allowed && (p.attached || p.status == "unconfirmed") && p.valid(s.navigation) && !p.discarding { continue }
+        if allowed && (p.attached || p.uncertain()) && p.valid(s.navigation) && !p.discarding { continue }
         let close = p.status == "ready" || p.discarding
         s.consoles.parked[i].drop(host)
         if close {
@@ -178,7 +178,7 @@ fn answer_parked(mut s: State, move reply: Reply, host: u64, now: u64) needs { H
             s.consoles.parked[i].data = ""
             return
         }
-        if s.consoles.parked[i].status == "failed" || s.consoles.parked[i].status == "unconfirmed" {
+        if s.consoles.parked[i].status == "failed" || s.consoles.parked[i].uncertain() {
             s.consoles.parked[i].drop(host)
             return
         }

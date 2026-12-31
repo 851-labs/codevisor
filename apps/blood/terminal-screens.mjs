@@ -167,9 +167,20 @@ export function terminalScreens(context, get, write, connection) {
       await write("POST", "terminals", { sessionId, cwd, cols: 80, rows: 24, attachOnly: true })
     )
   }
-  const live = liveTerminal(connection, owners, verify, attach, ({ action, tab, focused }) => {
-    if (focused || action === "open" || offer?.id === tab) offer = undefined
-  })
+  async function launch({ sessionId, cwd }, cols, rows) {
+    return runtime(await write("POST", "terminals", { sessionId, cwd, cols, rows }))
+  }
+  const live = liveTerminal(
+    connection,
+    owners,
+    verify,
+    attach,
+    ({ action, tab, focused }) => {
+      if (focused || action === "open" || offer?.id === tab) offer = undefined
+      if (action === "launch" || action === "restart") attached.delete(tab)
+    },
+    launch
+  )
   const screen = (terminal) =>
     get("terminals/" + terminal + "/screen?format=text").then(terminalScreen)
 

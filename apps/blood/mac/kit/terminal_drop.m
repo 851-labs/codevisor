@@ -72,6 +72,11 @@ static NSString *dropContents(NSPasteboard *board) {
 
 @implementation BloodDropTerminal {
     NSNumber *_drag;
+    __weak NSMenuItem *_restartItem;
+    NSAlert *_confirmation;
+    __weak NSWindow *_closingSheet;
+    BOOL _restart;
+    BOOL _ended;
 }
 
 - (instancetype)initWithFrame:(NSRect)rect {
@@ -80,8 +85,84 @@ static NSString *dropContents(NSPasteboard *board) {
     return self;
 }
 
+- (BOOL)canRestart {
+    NSWindow *sheet = self.window.attachedSheet;
+    return !_ended && !_restart && !_confirmation && self.acceptsFirstResponder && !self.passive &&
+        !self.hasMarkedText && !self.capturesMouse && (!sheet || sheet == _closingSheet);
+}
+
+- (NSMenu *)menuForEvent:(NSEvent *)event {
+    if (event.window != self.window || ![self canRestart]) return nil;
+    NSMenu *menu = [NSMenu new];
+    _restartItem = [menu addItemWithTitle:@"Restart Terminal" action:@selector(requestRestart:) keyEquivalent:@""];
+    _restartItem.target = self;
+    return menu;
+}
+
+- (void)rightMouseDown:(NSEvent *)event {
+    if (self.capturesMouse) {
+        [super rightMouseDown:event];
+        return;
+    }
+    NSMenu *menu = [self menuForEvent:event];
+    if (menu && [self.window makeFirstResponder:self]) [NSMenu popUpContextMenu:menu withEvent:event forView:self];
+}
+
+- (NSAlert *)restartAlert { return [NSAlert new]; }
+
+- (void)requestRestart:(NSMenuItem *)sender {
+    if (!sender || sender != _restartItem || ![self canRestart]) return;
+    _restartItem = nil;
+    NSWindow *window = self.window;
+    if (![window makeFirstResponder:self]) return;
+    NSAlert *alert = [self restartAlert];
+    alert.messageText = @"Restart Terminal?";
+    alert.informativeText = @"Running commands in this shell will stop. Other viewers of this terminal will disconnect.";
+    [alert addButtonWithTitle:@"Cancel"];
+    [alert addButtonWithTitle:@"Restart Terminal"].hasDestructiveAction = YES;
+    _confirmation = alert;
+    __weak typeof(self) weakSelf = self;
+    __weak NSAlert *weakAlert = alert;
+    [alert beginSheetModalForWindow:window completionHandler:^(NSModalResponse result) {
+        [weakSelf finishRestart:weakAlert response:result];
+    }];
+}
+
+- (void)finishRestart:(NSAlert *)alert response:(NSModalResponse)response {
+    if (!alert || _confirmation != alert) return;
+    _confirmation = nil;
+    if (response != NSAlertSecondButtonReturn) return;
+    _closingSheet = alert.window;
+    NSWindow *window = self.window;
+    _restart = [self canRestart] && [window makeFirstResponder:self] && window.firstResponder == self;
+    if (!_restart) _closingSheet = nil;
+}
+
+- (BOOL)takeRestart {
+    if (!_restart || (_closingSheet && self.window.attachedSheet == _closingSheet)) return NO;
+    _restart = NO;
+    _closingSheet = nil;
+    return [self canRestart] && self.window.firstResponder == self;
+}
+
+- (void)cancelRestart {
+    _restartItem = nil;
+    _restart = NO;
+    _closingSheet = nil;
+    NSAlert *alert = _confirmation;
+    _confirmation = nil;
+    if (alert.window.sheetParent) [alert.window.sheetParent endSheet:alert.window returnCode:NSAlertFirstButtonReturn];
+}
+
+- (void)finishInput {
+    _ended = YES;
+    [self cancelRestart];
+    [super finishInput];
+}
+
 - (void)viewDidHide {
     _drag = nil;
+    [self cancelRestart];
     [super viewDidHide];
 }
 
