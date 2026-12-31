@@ -40,6 +40,7 @@ struct TranscriptEventSummary {
     switch event.kind {
     case .plugin: self.init(title: Self.pluginEventTitle(event), icon: Self.pluginIcon(event))
     case .threadMessage: self = Self.threadMessage(event, agents: agents)
+    case .feedPost: self = Self.feedPost(event, agents: agents)
     case .agentMessage: self = Self.agentSummary(event, title: "sent a message", agents: agents)
     case .agentTurnEnded: self = Self.agentSummary(event, title: Self.turnEndedTitle(event), agents: agents)
     case .agentWaitingForUser: self = Self.agentSummary(event, title: Self.waitingTitle(event), agents: agents)
@@ -74,6 +75,15 @@ struct TranscriptEventSummary {
       return .init(agentName: threadPartyName(event), title: "sent a message", icon: agents.threadPartyIcon(for: event))
     }
     return threadSummary(event, title: "Sent a message to", agents: agents)
+  }
+
+  @MainActor
+  private static func feedPost(_ event: TranscriptEvent, agents: TranscriptEventAgents) -> TranscriptEventSummary {
+    guard event[attribute: "from"] != "user" else {
+      return .init(agentName: "You", title: "posted in the feed", icon: .symbol(FeedSymbol.name))
+    }
+    return .init(
+      agentName: threadPartyName(event), title: "posted in the feed", icon: agents.threadPartyIcon(for: event))
   }
 
   @MainActor

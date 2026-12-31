@@ -1,3 +1,4 @@
+import { FEED_FEATURE_FLAG } from "@codevisor/api"
 import type { CodevisorDatabaseService } from "@codevisor/db"
 import { makeMcpManager, type McpManager, type McpManagerConfig } from "@codevisor/mcp"
 import { pluginAuthoringSkill } from "@codevisor/plugins"
@@ -112,6 +113,7 @@ const preparePlugins = (options: ServerPluginOptions, catalog: PluginCatalog) =>
       serverId,
       machine,
       remoteInvoker: machines.invoke,
+      feed: { enabled: async () => (await enabledFeatureFlags(db)).has(FEED_FEATURE_FLAG) },
       ...(options.ios === undefined ? {} : { ios: options.ios }),
       oauthVault: vault,
       accounts,

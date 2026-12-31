@@ -11,6 +11,7 @@ extension MachineController {
     "plugin.subscriptions.updated",
     "bot.updated",
     "thread.message",
+    "feed.changed",
     "update.changed",
     "server.features.updated",
     "restart.drain.updated",
@@ -88,9 +89,9 @@ extension MachineController {
     case "bot.updated":
       onBotsChanged?(serverId)
     case "thread.message":
-      if let posted = ShellSyncPayload.decoded(ServerThreadMessageEvent.self, from: event.payload) {
-        onThreadMessage?(serverId, posted)
-      }
+      noteThreadMessage(event.payload, serverId: serverId)
+    case "feed.changed":
+      noteFeedChange(event.payload, serverId: serverId)
     case "update.changed":
       if let info = ShellSyncPayload.decoded(ServerUpdateInfo.self, from: event.payload) {
         connection(for: serverId).updateInfo = info
@@ -113,6 +114,18 @@ extension MachineController {
     default:
       break
     }
+  }
+
+  private func noteThreadMessage(_ payload: JSONValue, serverId: String) {
+    guard let posted = ShellSyncPayload.decoded(ServerThreadMessageEvent.self, from: payload) else { return }
+
+    onThreadMessage?(serverId, posted)
+  }
+
+  private func noteFeedChange(_ payload: JSONValue, serverId: String) {
+    guard let event = ShellSyncPayload.decoded(ServerFeedChangeEvent.self, from: payload) else { return }
+
+    onFeedChanged?(serverId, event.change)
   }
 
   private func noteSandboxChange(in namespace: String) {

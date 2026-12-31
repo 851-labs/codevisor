@@ -358,7 +358,7 @@ struct WorkspaceInspectorPresentation: ViewModifier {
         let project = project(serverId: serverId, id: workspace.projectId)
       else { return nil }
       return inspected(workspace, project: project, chat: mainChat(of: workspace))
-    case .archivedWorkspace, .newChat, .none:
+    case .archivedWorkspace, .feed, .newChat, .none:
       return nil
     }
   }

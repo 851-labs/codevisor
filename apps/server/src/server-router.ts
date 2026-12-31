@@ -17,6 +17,7 @@ import { routeCloud } from "./routes/cloud.js"
 import { routeDesktop } from "./routes/desktop.js"
 import { routeExec } from "./routes/exec.js"
 import { routeFeatureFlags } from "./routes/feature-flags.js"
+import { routeFeed } from "./routes/feed.js"
 import { routeFiles } from "./routes/files.js"
 import { routeFirstRun } from "./routes/first-run.js"
 import { routeGatewayInvoke } from "./routes/gateway-invoke.js"
@@ -160,6 +161,7 @@ const resourceRouteFamilies: ReadonlyArray<RouteFamily> = [
   ({ services, request, response, url }) => routeSkills(services, request, response, url),
   routeSync,
   routeFeatureFlags,
+  routeFeed,
   routeIOSDistribution,
   routeVoice,
   routeDesktop,

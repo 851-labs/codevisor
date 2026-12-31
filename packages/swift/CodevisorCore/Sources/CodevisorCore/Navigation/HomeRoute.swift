@@ -16,9 +16,20 @@ public enum HomeRoute: Hashable, Sendable {
 
   case agent(serverId: String, sessionId: UUID, workspaceId: UUID? = nil)
 
+  case feed
+
+  case feedThread(FeedThreadTarget)
+
   public var isNewChat: Bool {
     if case .newChat = self { return true }
     return false
+  }
+
+  public var isFeed: Bool {
+    switch self {
+    case .feed, .feedThread: true
+    case .newChat, .workspace, .bot, .agent: false
+    }
   }
 
   public var anchorSessionId: UUID? {

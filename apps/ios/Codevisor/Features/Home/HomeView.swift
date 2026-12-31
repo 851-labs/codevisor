@@ -56,6 +56,7 @@ struct HomeView: View {
   @ClientPreference(SidebarPreferenceKey.pinnedWorkspaces, default: []) var pinnedWorkspaceIDs: [String]
   @ClientPreference(SidebarGrouping.collapsedPreferenceKey, default: []) var collapsedGroupIDs: [String]
   @ClientPreference(SidebarMode.preferenceKey, default: SidebarMode.code) var sidebarMode
+  @ClientPreference(FeatureFlag.feed.preferenceKey, default: false) var isFeedEnabled
   @State var navigationPresentation: HomeNavigationPresentation?
   @State var hostWindow = WeakWindow()
   #if DEBUG || NAVIGATION_DIAGNOSTICS
@@ -170,6 +171,9 @@ struct HomeView: View {
       .onChange(of: newChatFlow?.id) { _, flowId in
         guard flowId == nil, let pending = pendingLayoutMode else { return }
         commitLayoutMode(pending)
+      }
+      .onChange(of: isFeedEnabled) {
+        if !isFeedEnabled { closeFeed() }
       }
       .onChange(of: navigation.path, initial: true) { oldPath, newPath in
         IOSNavigationDiagnostics.record(

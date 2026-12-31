@@ -21,6 +21,8 @@ const queryParameterBuilders: Partial<Record<Endpoint, QueryParameterBuilder>> =
   "GET /v1/plugins/search": () => [stringQuery("query")],
   "GET /v1/plugins/events/types": () => [stringQuery("query")],
   "GET /v1/plugins/events/subscriptions": () => [stringQuery("sessionId")],
+  "GET /v1/feed": () => [stringQuery("before"), stringQuery("limit"), stringQuery("agentId")],
+  "GET /v1/feed/people": () => [stringQuery("query")],
   "GET /v1/agents": () => [
     stringQuery("state"),
     stringQuery("project"),

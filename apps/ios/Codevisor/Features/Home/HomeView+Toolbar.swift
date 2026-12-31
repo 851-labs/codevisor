@@ -7,9 +7,16 @@ extension HomeView {
     barsAreVertical ? .bottomBar : .topBarLeading
   }
 
+  private var feedPlacement: ToolbarItemPlacement {
+    layoutMode == .split || barsAreVertical ? .topBarLeading : .bottomBar
+  }
+
   @ToolbarContentBuilder
   var homeSidebarToolbar: some ToolbarContent {
     ToolbarItem(placement: settingsPlacement) { settingsButton }
+    if isFeedEnabled, hasRemoteMachines {
+      ToolbarItem(placement: feedPlacement) { HomeFeedButton { openRoute(.feed) } }
+    }
     VoiceCallTimerToolbarItem(besides: nil, placement: .topBarTrailing, onOpen: returnToVoiceCall)
     if hasRemoteMachines || showsSampleSidebar {
       ToolbarItem(placement: .topBarTrailing) {

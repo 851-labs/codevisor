@@ -6,6 +6,9 @@ export const BUILTIN_CAPABILITIES: Record<string, string> = {
     "Codevisor: start other agents, use the user's other machines, control the Codevisor app."
 }
 
+export const FEED_CAPABILITY =
+  "Feed: the timeline the user follows all their agents on. When you finish or find something worth showing, post it there with a screenshot or video if it can be seen."
+
 export interface ExternalClient {
   readonly name: string
 }

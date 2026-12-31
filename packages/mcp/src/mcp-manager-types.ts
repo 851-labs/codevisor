@@ -266,6 +266,7 @@ export interface McpOAuthRelay {
 
 export interface McpManagerConfig {
   readonly ios?: import("@codevisor/automation").IOSDistribution
+  readonly feed?: { readonly enabled: () => Promise<boolean> }
   readonly db: CodevisorDatabaseService
   readonly dataDir: string
   readonly baseUrl: string

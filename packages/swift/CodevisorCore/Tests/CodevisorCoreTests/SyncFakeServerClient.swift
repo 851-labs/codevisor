@@ -22,6 +22,7 @@ final class SyncFakeServerClient: CodevisorServerClienting, @unchecked Sendable 
   var _bots: [ServerBot] = []
   var _threads: [String: [ServerThread]] = [:]
   var _threadMessages: [String: [ServerThreadMessage]] = [:]
+  let feed = FakeFeed()
   var sandboxProfilesList: [ServerSandboxProfile] = []
   var sandboxAvailabilityList: [ServerSandboxAvailability] = []
   var sandboxCreateHandler: (@Sendable (ServerSandboxRequest) async throws -> ServerSandbox)?

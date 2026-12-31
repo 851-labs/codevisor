@@ -77,6 +77,11 @@ extension HomeView {
         serverId: serverId, botId: botId, onOpenDetails: { inspectedChat = .bot($0) })
     } else if case let .agent(serverId, sessionId, workspaceId) = route {
       AgentChatScreen(serverId: serverId, sessionId: sessionId, workspaceId: workspaceId)
+    } else if case .feed = route {
+      FeedScreen { detailPath.append($0) }
+        .navigationDestination(for: FeedThreadTarget.self, destination: FeedThreadScreen.init)
+    } else if case let .feedThread(target) = route {
+      FeedThreadScreen(target: target)
     } else {
       workspaceDetailScreen(for: route)
     }
@@ -153,6 +158,8 @@ struct HomeDetailParameters {
       isDraft = false
     case let .bot(serverId, _), let .agent(serverId, _, _):
       self.serverId = serverId
+      isDraft = false
+    case .feed, .feedThread:
       isDraft = false
     }
   }

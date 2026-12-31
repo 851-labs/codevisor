@@ -40,6 +40,8 @@ const unusedFileSql = {
                where not exists (select 1 from session_files where file_id = files.id)`,
   pending: `select attachments as encoded from prompt_queue_items where attachments like '%fileId%'
             union all
-            select attachments as encoded from conversation_messages where attachments like '%fileId%'`,
+            select attachments as encoded from conversation_messages where attachments like '%fileId%'
+            union all
+            select media as encoded from feed_posts where media like '%fileId%'`,
   delete: "delete from files where id = ?"
 }

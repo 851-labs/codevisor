@@ -39,6 +39,7 @@ public final class MachineController {
   @ObservationIgnored public var onMcpStateChanged: ((String) -> Void)?
   @ObservationIgnored public var onBotsChanged: ((String) -> Void)?
   @ObservationIgnored public var onThreadMessage: ((String, ServerThreadMessageEvent) -> Void)?
+  @ObservationIgnored public var onFeedChanged: ((String, ServerFeedChange) -> Void)?
   @ObservationIgnored public var onSyncChanged: ((String, ServerSyncDocument) -> Void)?
   @ObservationIgnored public var onMachineConnected: ((String) -> Void)?
   @ObservationIgnored public var onSessionStateChanged: ((ChatSession, Int?) -> Void)?

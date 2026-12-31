@@ -103,6 +103,19 @@ struct HomeNavigationStateTests {
     #expect(state.path.isEmpty)
   }
 
+  @Test("Turning the feed off closes its pages but keeps a chat opened from it")
+  func closingTheFeed() {
+    let post = ServerFeedPost.fixture("post", by: .user, at: "2026-01-01T01")
+    let thread = HomeRoute.feedThread(FeedThreadTarget(FeedThread(root: post, replies: [])))
+    var reading = HomeNavigationState(path: [.feed, thread])
+    reading.closeFeed()
+    #expect(reading.selection == nil)
+
+    var chatting = HomeNavigationState(path: [.feed, thread, workspaceRoute()])
+    chatting.closeFeed()
+    #expect(chatting.path == [workspaceRoute()])
+  }
+
   @Test("A promoted draft keeps the draft identity; other workspaces do not")
   func detailIdentityThroughPromotion() {
     var state = HomeNavigationState(path: [.newChat(serverId: nil)])

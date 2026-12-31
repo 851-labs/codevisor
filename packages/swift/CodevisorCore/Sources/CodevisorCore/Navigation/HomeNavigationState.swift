@@ -10,6 +10,8 @@ public enum HomeDetailIdentity: Hashable, Sendable {
   case workspace(UUID)
   case bot(UUID)
   case agent(UUID)
+  case feed
+  case feedThread(String)
 }
 
 public struct HomeLayoutTransition: Equatable, Sendable {
@@ -40,6 +42,7 @@ public struct HomeNavigationState: Equatable, Sendable {
     case .workspace: "workspace"
     case .bot: "bot"
     case .agent: "agent"
+    case .feed, .feedThread: "feed"
     }
   }
 
@@ -84,6 +87,10 @@ public struct HomeNavigationState: Equatable, Sendable {
     path.removeAll()
   }
 
+  public mutating func closeFeed() {
+    path.removeAll(where: \.isFeed)
+  }
+
   @discardableResult
   public mutating func followPaneSelection(workspaceId: UUID, paneId: UUID) -> Bool {
     guard case let .workspace(serverId, routeWorkspaceId, anchorSessionId, _, _, _) = selection,
@@ -118,6 +125,10 @@ public struct HomeNavigationState: Equatable, Sendable {
       return .bot(botId)
     case let .agent(_, sessionId, _):
       return .agent(sessionId)
+    case .feed:
+      return .feed
+    case let .feedThread(target):
+      return .feedThread(target.rootId)
     }
   }
 

@@ -86,10 +86,11 @@ struct BotListSidebar: View {
 
   private var content: some View {
     VStack(spacing: 0) {
-      if CodevisorAppVariant.isDevelopment {
-        SidebarDevelopmentWorktreeRow()
-          .padding(.horizontal, 10)
+      VStack(alignment: .leading, spacing: 1) {
+        if CodevisorAppVariant.isDevelopment { SidebarDevelopmentWorktreeRow() }
+        SidebarFeedRow(selection: $selection, isHoverEnabled: true)
       }
+      .padding(.horizontal, 10)
       list
     }
     .padding(.top, 8)

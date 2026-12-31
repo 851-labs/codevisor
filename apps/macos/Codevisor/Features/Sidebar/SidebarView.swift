@@ -144,6 +144,7 @@ struct SidebarView: View {
         SidebarDevelopmentWorktreeRow()
       }
       SidebarNewChatRow(selection: $selection, isHoverEnabled: !isReordering)
+      SidebarFeedRow(selection: $selection, isHoverEnabled: !isReordering)
     }
     .padding(.horizontal, 10)
   }

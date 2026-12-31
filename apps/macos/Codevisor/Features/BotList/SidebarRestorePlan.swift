@@ -52,7 +52,7 @@ struct SidebarRestorePlan {
     switch selection {
     case let .session(_, id): environment.workspaces.workspaceId(forSession: id)
     case let .workspace(_, id), let .archivedWorkspace(_, id): id
-    case .bot, .newChat: nil
+    case .bot, .feed, .newChat: nil
     }
   }
 
@@ -64,6 +64,7 @@ struct SidebarRestorePlan {
       SidebarItemAvailability(chatListing(serverId: serverId, id: id), on: machine(serverId))
     case let .workspace(serverId, id): SidebarItemAvailability(workspaceListing(id), on: machine(serverId))
     case let .archivedWorkspace(serverId, id): SidebarItemAvailability(archivedListing(id), on: machine(serverId))
+    case .feed: FeatureFlag.feed.isEnabled ? .available : .gone
     case .newChat: .available
     }
   }

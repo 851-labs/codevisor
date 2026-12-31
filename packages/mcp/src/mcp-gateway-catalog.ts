@@ -1,13 +1,18 @@
 import { isExternalClientKey, parseRemoteSessionKey } from "@codevisor/api"
 import {
   CODEVISOR_BOT_TOOL_NAMES,
+  feedToolDefinitions,
   iosToolDefinitions,
   codevisorToolName,
   type AutomationToolProvider
 } from "@codevisor/automation"
 import type { Tool } from "@modelcontextprotocol/server"
 
-import { BUILTIN_CAPABILITIES, pluginInstructions } from "./gateway-descriptions.js"
+import {
+  BUILTIN_CAPABILITIES,
+  FEED_CAPABILITY,
+  pluginInstructions
+} from "./gateway-descriptions.js"
 import { searchGatewayCatalog } from "./gateway-search.js"
 import { automationSkills } from "./mcp-automation-builtins.js"
 import {
@@ -62,9 +67,9 @@ export const makeGatewayCatalog = (deps: GatewayCatalogDeps) => {
     projectId?: string,
     sessionId?: string
   ): Promise<GatewayInventory> => {
-    const { enabled, skills, plugins } = await sessionCatalog(projectId, sessionId)
+    const { enabled, hasFeed, skills, plugins } = await sessionCatalog(projectId, sessionId)
     const instructions = pluginInstructions(plugins.map((skill) => skill.name))
-    const description = integrationDescription(enabled, instructions)
+    const description = integrationDescription(enabled, hasFeed, instructions)
     return { description, instructions, skillsDescription: skillsToolDescription(skills) }
   }
 
@@ -92,10 +97,11 @@ export const makeGatewayCatalog = (deps: GatewayCatalogDeps) => {
     return CODEVISOR_BOT_TOOL_NAMES
   }
 
-  const iosAvailable = async (id?: string) => {
-    if (id === undefined || isExternalClientKey(id) || parseRemoteSessionKey(id)) return false
-    return (await config.ios?.enabled()) === true
-  }
+  const iosAvailable = async (id?: string) =>
+    isLocalChat(id) && (await config.ios?.enabled()) === true
+
+  const feedAvailable = async (id?: string) =>
+    isLocalChat(id) && (await config.feed?.enabled()) === true
 
   const providerTools = async (
     provider: AutomationToolProvider,
@@ -104,6 +110,7 @@ export const makeGatewayCatalog = (deps: GatewayCatalogDeps) => {
     if (provider.id !== "codevisor" || sessionId === undefined) return provider.tools
     const hidden = await hiddenCodevisorTools(sessionId)
     const tools = provider.tools.filter((tool) => !hidden.has(tool.name))
+    if (await feedAvailable(sessionId)) tools.push(...feedToolDefinitions)
     if (await iosAvailable(sessionId)) tools.push(...iosToolDefinitions)
     return tools
   }
@@ -116,11 +123,13 @@ export const makeGatewayCatalog = (deps: GatewayCatalogDeps) => {
     if (enabledIds.has("codevisor") && (await isBotChat(sessionId))) {
       enabledIds.add("bot")
     }
+    if (enabledIds.has("codevisor") && (await feedAvailable(sessionId))) enabledIds.add("feed")
     if (enabledIds.has("codevisor") && (await iosAvailable(sessionId)))
       enabledIds.add("iosDistribution")
     const saved = await skillEntries(builtinSkills, { enabledIds }, config.skillSource)
     const plugins = pluginSkillEntries(enabled, pluginSkillReader)
-    return { enabled, plugins, skills: [...saved, ...plugins] }
+    const hasFeed = enabledIds.has("feed")
+    return { enabled, hasFeed, plugins, skills: [...saved, ...plugins] }
   }
 
   const sessionSkills = async (projectId?: string, sessionId?: string) =>
@@ -213,8 +222,12 @@ export const makeGatewayCatalog = (deps: GatewayCatalogDeps) => {
   }
 }
 
+const isLocalChat = (id: string | undefined): boolean =>
+  id !== undefined && !isExternalClientKey(id) && parseRemoteSessionKey(id) === undefined
+
 const integrationDescription = (
   enabled: ReadonlyArray<CatalogServer>,
+  hasFeed: boolean,
   instructions: string | undefined
 ): string => {
   const builtins = Object.keys(BUILTIN_CAPABILITIES).filter((id) =>
@@ -229,6 +242,7 @@ const integrationDescription = (
   const more = names.length - shown.length
   return [
     ...builtins.map((id) => `- ${BUILTIN_CAPABILITIES[id]}`),
+    ...(hasFeed ? [`- ${FEED_CAPABILITY}`] : []),
     ...(names.length === 0
       ? []
       : [`- Integrations: ${shown.join(", ")}${more > 0 ? `, and ${more} more` : ""}.`]),

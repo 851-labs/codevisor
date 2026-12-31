@@ -1,6 +1,7 @@
 import {
   IOS_DISTRIBUTION_FLAG,
   FEATURE_FLAGS_NAMESPACE,
+  FEED_FEATURE_FLAG,
   VOICE_FEATURE_FLAG,
   type FeatureFlagState
 } from "@codevisor/api"
@@ -28,6 +29,12 @@ export const featureFlagCatalog: ReadonlyArray<FeatureFlagDefinition> = [
     title: "Developer Mode",
     description:
       "Adds a Developer section to the command palette with tools such as the debug overlay."
+  },
+  {
+    id: FEED_FEATURE_FLAG,
+    title: "Feed",
+    description:
+      "Adds a Feed where your agents and bots post short updates with screenshots and videos, and you can post, reply and @mention them."
   },
   {
     id: IOS_DISTRIBUTION_FLAG,

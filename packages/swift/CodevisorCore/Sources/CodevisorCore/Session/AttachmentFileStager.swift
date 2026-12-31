@@ -33,6 +33,12 @@ struct AttachmentFileStager {
     return (url.lastPathComponent, mimeType, kind)
   }
 
+  static func isImageOrVideo(_ url: URL) -> Bool {
+    guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
+
+    return type.conforms(to: .image) || type.conforms(to: .movie)
+  }
+
   static func tooLargeMessage(name: String, limitBytes: Int) -> String {
     "“\(name)” is too large to upload. Choose a file smaller than \(formattedUploadLimit(limitBytes))."
   }

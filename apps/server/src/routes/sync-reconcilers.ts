@@ -1,4 +1,9 @@
-import { FEATURE_FLAGS_NAMESPACE, IOS_DISTRIBUTION_FLAG, type Harness } from "@codevisor/api"
+import {
+  FEATURE_FLAGS_NAMESPACE,
+  FEED_FEATURE_FLAG,
+  IOS_DISTRIBUTION_FLAG,
+  type Harness
+} from "@codevisor/api"
 import type { SyncEntryRecord } from "@codevisor/sync"
 
 import { MCPS_SYNC_NAMESPACE, reconcileMcps } from "../infra/config-sync.js"
@@ -54,6 +59,8 @@ export const publishSyncChanged = (
   publishSyncEntries(services, fanout, WIRE_NAMESPACES[namespace], changedEntries)
 }
 
+const TOOL_FLAGS = new Set<string>([FEED_FEATURE_FLAG, IOS_DISTRIBUTION_FLAG])
+
 export const publishSyncEntries = (
   services: CodevisorServerServices,
   fanout: EventFanout,
@@ -63,7 +70,7 @@ export const publishSyncEntries = (
   if (changedEntries.length === 0) return
   if (
     wire === FEATURE_FLAGS_NAMESPACE &&
-    changedEntries.some((entry) => entry.key === IOS_DISTRIBUTION_FLAG)
+    changedEntries.some((entry) => TOOL_FLAGS.has(entry.key))
   ) {
     void services.mcp?.refreshGatewayInventories().catch(swallowError)
   }

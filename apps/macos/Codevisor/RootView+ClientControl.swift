@@ -30,6 +30,7 @@ extension RootView {
         if case .workspace = selection { return "workspace" }
         if case .archivedWorkspace = selection { return "archived_workspace" }
         if case .bot = selection { return "bot" }
+        if case .feed = selection { return "feed" }
         return "new_chat"
       }(),
       settingsSection: settings.controlWindow?.isVisible == true ? settings.selectedTab.rawValue : nil,
