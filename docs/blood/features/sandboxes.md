@@ -1,0 +1,30 @@
+# Sandboxes, profiles, backups and restore
+
+## Configure
+
+- Settings → Sandboxes. Show consent for cloud-held keys and sign-ins, enabling, no providers, vendor chooser, eligible Mac selection or none available. Separate provider account from reusable profiles and running instances. Load vendor-defined steps, required and advanced fields, generated values and host maximums. Show cost including GPU while running, image preinstall instructions and copy. Save, edit, confirm deletion of profile or provider with profiles. Handle in-use constraints and failed changes.
+- Integrations show loading/retry, enabled/disabled, project name and repository, GitHub token add/replace, bundled plugin or HTTPS MCP, label, account, optional bearer or required OAuth fields. Revoke with confirmation. Preserve saved values on unrelated edits. Report failed cloud changes and missing bundled plugins.
+- Check versions per sandbox, distinguish checking, up to date, partial/no version, update available, Details, apply, failed and Check Again. Long lists group by provider with Other Profiles and Chat Backups.
+
+## Run and restore
+
+- Choose profile for new chat or bot. Check availability, unavailable/full and no eligible host. Prewarm and stage matching project, abandon stale preparation when target changes. Create, bootstrap, sync, clone, choose harness, join account, verify device and claim workspace. Show setup logs. Handle timeout, unknown machine, missing folder, failed clone and link failure.
+- Ready instances act as machines. Paused chats offer Wake, including on send. Wait for reconnect. Prevent duplicate starts while waking. Distinguish failed, destroying, archived and unknown. Archive checks precede disposal. Keep saved chat on authorized devices, support older backups and sharing checkpoints with account devices. Restore into a new sandbox, reconnect workspace and catch up. Explain when another signed-in device must open a backup. No dedicated global shortcut.
+
+## State and service
+
+Persist account/provider, profile, environment, instance and workspace association at the selected host or cloud. Keep archive data and device recipients separate from transient prewarm. Follow roster, navigation, sync and update events and poll readiness.
+
+Both `/v1` and cloud `/api` expose `/sandbox-providers`, `/sandbox-accounts` (ID, maximums, cascade), `/sandbox-profiles` (ID, availability), `/sandboxes` (ID, wake, workspace, harness). Cloud adds sandbox `/archive-check`, `/update`, `/update/apply`, `/api/sandbox-consent`, `/api/sandbox-environment` with git, projects and plugins, `/api/sandbox-devices`, `/api/sandbox-archives/{id}/recipients` and `/api/sandbox-projects`.
+
+**Reconsider** Provider deletion, destroying a running environment and removing a backed-up chat are easy to confuse. Show affected workspaces before confirmation.
+
+## Swift references
+
+- `apps/macos/Codevisor/Features/Settings/Sandboxes` — [SandboxesSettingsView.swift](../../../apps/macos/Codevisor/Features/Settings/Sandboxes/SandboxesSettingsView.swift)
+- `packages/swift/CodevisorCore/Sources/CodevisorCore/Sandboxes` — [SandboxSettingsModel.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Sandboxes/SandboxSettingsModel.swift), [SandboxProviderRemoval.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Sandboxes/SandboxProviderRemoval.swift), [SandboxMachinePower.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Sandboxes/SandboxMachinePower.swift), [CloudArchivedSandboxes.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Sandboxes/CloudArchivedSandboxes.swift), [SandboxArchiveMigration.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Sandboxes/SandboxArchiveMigration.swift), [SandboxPackageOpener.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Sandboxes/SandboxPackageOpener.swift)
+- `packages/swift/CodevisorUI/Sources/CodevisorUI/Sandboxes` — [SandboxEnableScreen.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Sandboxes/SandboxEnableScreen.swift), [SandboxVendorChoicePage.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Sandboxes/SandboxVendorChoicePage.swift), [SandboxProviderFields.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Sandboxes/SandboxProviderFields.swift), [SandboxProfileFields.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Sandboxes/SandboxProfileFields.swift), [SandboxIntegrationSheet.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Sandboxes/SandboxIntegrationSheet.swift), [SandboxUpdateSection.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Sandboxes/SandboxUpdateSection.swift)
+- `packages/swift/CodevisorCore/Sources/CodevisorCore/Session` — [SessionController+SandboxPrewarm.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Session/SessionController+SandboxPrewarm.swift), [SessionController+SandboxPower.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Session/SessionController+SandboxPower.swift)
+- `packages/swift/CodevisorClient/Sources/CodevisorClient` — [RoutedSandboxClient.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/RoutedSandboxClient.swift), [CloudSandboxClient.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CloudSandboxClient.swift), [CodevisorServerClient+Sandboxes.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Sandboxes.swift)
+
+[All areas](README.md)

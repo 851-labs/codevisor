@@ -1,0 +1,34 @@
+# Screen sharing, host and remote desktops
+
+## Desktop lifecycle
+
+- Open Desktop via new tab, inspector card or own window per machine. Preview before opening. Show unsupported, no desktop, missing target and local Mac exclusion. Distinguish native Mac sharing from a hosted Linux desktop. For Linux offer Set Up, Open Terminal, install Xfce/TigerVNC, start, retry and replace outdated setup. Confirm replace/remove closes running apps. Stop sharing an unmanaged desktop separately.
+- Connect, wait for video and decoder, show Still connecting, live, reconnecting, retry or View Here after takeover. Distinguish busy viewer, host stopped, asleep or missing display, switched session, update needed, permission missing, network blocked, no frames and repeated drops. A stale frame cannot receive input.
+- Choose display, preserve unavailable choice, switch with progress or failure banner and dismiss/hide message. View only or request Control. Map pointer, scroll, keyboard and modifier releases to the visible display. Release control on loss, expiry or switch. Toolbar sends Apps, Mission Control and Desktop system actions. Route screenshot shortcuts locally unless configured otherwise.
+- Use Shared Clipboard or Send/Get manually. Handle denied, unavailable, oversized, interrupted and canceled transfers. Distinguish 64 KiB plain-text protocol from chunked transfer up to 32 MiB. Sound and volume, dynamic resolution, HDR and display support are machine-specific. Explain when resolution cannot change.
+- Connection Details includes route, engine, RTT, recovery, connect time, streams, dimensions, receiving/presented frames, decode and frame-stage latency percentiles. Keep connection-only metrics empty until ready.
+
+## Share this Mac
+
+Indicate Screen Sharing active, display and viewer, control state and Stop Sharing in menu bar. Validate requesting session before capture, arbitrate ownership, follow attached displays, support virtual display sizing and Retina, cursor and audio streams. Recover stalled capture and relinquish input, sleep assertions and temporary displays on end. No global viewer chord.
+
+## Storage and service
+
+User defaults `screenSharing.*` per machine remember display, picture size, last connection, view-only, shared clipboard, local screenshots, sound and volume (on/full), HDR and dynamic resolution (off initially). Pane also stores preferred display. Control grants are live.
+
+GET `/v1/desktop`, POST suffixes `/packages`, `/replace-old`, `/start` with optional replace, DELETE with optional unshare. POST `/v1/screen-sharing`, VNC `/v1/screen-sharing/vnc/socket` or native negotiated channels. Process opened, sharing, notices, display switches, video, audio, cursor, clipboard, control and termination independently.
+
+**Reconsider** A generic reconnect loop after host refusal hides an intentional stop. Distinguish retryable loss from revoked access.
+
+## Swift references
+
+- `apps/macos/Codevisor/Features/Panes` — [ScreenSharingPane.swift](../../../apps/macos/Codevisor/Features/Panes/ScreenSharingPane.swift), [ScreenSharingToolbar.swift](../../../apps/macos/Codevisor/Features/Panes/ScreenSharingToolbar.swift), [ScreenSharingDetailsPopover.swift](../../../apps/macos/Codevisor/Features/Panes/ScreenSharingDetailsPopover.swift)
+- `packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/ScreenSharing` — [ScreenSharingMachineSettingsSheet.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/ScreenSharing/ScreenSharingMachineSettingsSheet.swift), [ScreenSharingHostService.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/ScreenSharing/ScreenSharingHostService.swift), [ScreenSharingHostIndicator.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/ScreenSharing/ScreenSharingHostIndicator.swift), [ScreenSharingHostClipboard.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/ScreenSharing/ScreenSharingHostClipboard.swift), [ScreenSharingHostVirtualDisplay.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/ScreenSharing/ScreenSharingHostVirtualDisplay.swift), [ScreenSharingHostService+Proof.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/ScreenSharing/ScreenSharingHostService+Proof.swift), [ScreenSharingDesktopControl.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/ScreenSharing/ScreenSharingDesktopControl.swift)
+- `packages/swift/CodevisorCore/Sources/CodevisorCore/Panes` — [ScreenSharingMachinePreferences.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Panes/ScreenSharingMachinePreferences.swift)
+- `packages/swift/ScreenSharingPane/Sources/ScreenSharingPane` — [ScreenSharingPaneModel.swift](../../../packages/swift/ScreenSharingPane/Sources/ScreenSharingPane/ScreenSharingPaneModel.swift)
+- `packages/swift/ScreenSharingConnection/Sources/ScreenSharingConnection` — [ScreenSharingConnectionStateMachine.swift](../../../packages/swift/ScreenSharingConnection/Sources/ScreenSharingConnection/ScreenSharingConnectionStateMachine.swift), [ScreenSharingFailureReason.swift](../../../packages/swift/ScreenSharingConnection/Sources/ScreenSharingConnection/ScreenSharingFailureReason.swift), [ScreenSharingDisplaySwitcher.swift](../../../packages/swift/ScreenSharingConnection/Sources/ScreenSharingConnection/ScreenSharingDisplaySwitcher.swift), [ScreenSharingVNCTransport.swift](../../../packages/swift/ScreenSharingConnection/Sources/ScreenSharingConnection/ScreenSharingVNCTransport.swift)
+- `apps/macos/Codevisor/Features/Session/MachineDesktop` — [MachineDesktopWindows.swift](../../../apps/macos/Codevisor/Features/Session/MachineDesktop/MachineDesktopWindows.swift), [MachineDesktopMenu.swift](../../../apps/macos/Codevisor/Features/Session/MachineDesktop/MachineDesktopMenu.swift)
+- `packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/MachineDesktop` — [MachineDesktopSetup.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/MachineDesktop/MachineDesktopSetup.swift)
+- `packages/swift/CodevisorClient/Sources/CodevisorClient` — [CodevisorServerClient+Desktop.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Desktop.swift)
+
+[All areas](README.md)
