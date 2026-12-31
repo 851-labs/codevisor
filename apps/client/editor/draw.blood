@@ -29,7 +29,7 @@ priv fn State.draw_document(s: State, size: ui.Size, p: kit.Palette, mut v: ui.V
     let bar = ui.Box { h: .Fixed(BAR_HEIGHT), gap: kit.SPACE_S, align: .Center, pad }
     let button = kit.Button { size: .Small }
     let source = v.scope_id().child("source")
-    let query = kit.find_field_id(v.scope_id().child("search").child("bar"))
+    let query = kit.find_field_id(v.scope_id().child("inset").child("search").child("bar"))
     let line = kit.field_id(v.scope_id().child("actions").child("line"))
     if source != s.source || query != s.query { v.tell_first(.Mounted(source, query, line)) }
     v.row("actions", bar) { mut v =>
@@ -68,10 +68,15 @@ priv fn State.draw_document(s: State, size: ui.Size, p: kit.Palette, mut v: ui.V
         let c = s.carets[0]
         let i = items.find_index({ m => c.lo() == m.lo && c.hi() == m.hi })
         let result: kit.FindResult = .Matches { index: if i is .Some(n) { n + 1 } else { 0 }, count: items.len() }
-        let options = kit.FindBar { w: size.w, result }
-        height -= kit.find_bar_height(s.find, options)
-        v.scope("search", { (move m: kit.FindMsg) -> Msg => .Find(move m) }) { mut v =>
-            kit.find_bar(mut v, "bar", s.find, options, p)
+        let inset = kit.SPACE_M
+        let options = kit.FindBar { w: std.num.max(1.0, size.w - 2.0 * inset), result }
+        let bar_height = kit.find_bar_height(s.find, options) + kit.SPACE_S
+        height -= bar_height
+        let margin = ui.Insets { left: inset, right: inset, bottom: kit.SPACE_S }
+        v.row("inset", ui.Box { h: .Fixed(bar_height), pad: margin }) { mut v =>
+            v.scope("search", { (move m: kit.FindMsg) -> Msg => .Find(move m) }) { mut v =>
+                kit.find_bar(mut v, "bar", s.find, options, p)
+            }
         }
     }
     s.draw_text(ui.Rect.new(0.0, 0.0, size.w, std.num.max(1.0, height)), p, mut v)
