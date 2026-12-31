@@ -20,7 +20,7 @@ pub fn latest_server_release(channel: str, sources: Sources) -> Option<Release> 
         if alpha is .Some(early) && early.is_newer_than(known.version, known.build) { return alpha }
         return stable
     }
-    if alpha is .Some(_) { return alpha }
+    if alpha is .Some(_) || sources.target == WINDOWS_TARGET { return alpha }
     let published = release_on_github(fetched("https://api.github.com/repos/${sources.repository}/releases/latest") ?? server.values.null(), sources.target)
     if published is .Some(_) { published } else { legacy_release(sources) }
 }
@@ -37,7 +37,9 @@ pub fn release_in_manifest(manifest: server.values.Value, target: str) -> Option
     let candidate = manifest.record("targets").record(target)
     let archive = candidate.owned("archiveURL")?
     if version == "" { return .None }
-    .Some(Release { version, build: whole_number(manifest.number_of("buildNumber")), archive, checksum: candidate.owned("checksumURL"), page: manifest.owned("releasePageURL") })
+    let release = Release { version, build: whole_number(manifest.number_of("buildNumber")), archive, checksum: candidate.owned("checksumURL"), page: manifest.owned("releasePageURL") }
+    if target == WINDOWS_TARGET && !windows_release(release) { return .None }
+    .Some(release)
 }
 
 pub fn release_on_github(body: server.values.Value, target: str) -> Option<Release> {

@@ -8,6 +8,7 @@ priv const PRIVATE: u32 = 0x180
 const PROGRAM: str = "bin/codevisor-server"
 
 fn staged(app: server.app.App, release: Release) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if std.os.target() == .Windows { return stage_windows(app, release)? }
     remove_other_versions(app, release.version)
     match try install(app, release) {
         .Ok(runtime) => runtime.clone(),
@@ -59,7 +60,7 @@ priv fn unpacked(archive: str, folder: str) -> str needs { server.app.AppHost } 
     fail server.thrown.Thrown.plain(if output.status == .Code(0) { "Downloaded runtime at $folder is incomplete" } else { launch.complaint(output) })
 }
 
-priv fn download_archive(app: server.app.App, release: Release, path: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+fn download_archive(app: server.app.App, release: Release, path: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
     std.sys.Stdio.eprintln("Downloading Codevisor server ${release.version} from ${release.archive}")
     let expected = if release.checksum is .Some(address) { Option<str>.Some(checksum_at(address)?) } else { Option<str>.None }
     let actual = saved_download(app, release.archive, path)?

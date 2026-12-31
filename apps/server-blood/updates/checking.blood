@@ -64,6 +64,7 @@ pub fn release_target() -> Option<str> {
     let platform = match std.os.target() {
         .MacOs => "darwin",
         .Linux => "linux",
+        .Windows => return if std.os.host_cpu() == .X86_64 { .Some(WINDOWS_TARGET.clone()) } else { .None },
         _ => return .None,
     }
     let processor = if std.os.host_cpu() == .X86_64 { "x64" } else { "arm64" }
