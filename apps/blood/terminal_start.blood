@@ -9,7 +9,7 @@ struct TerminalReview {
 
 fn can_start_terminal(s: State, w: Workspace) -> bool {
     !s.bots && !s.demonstration && !browsing(s) && s.settings.server.connected &&
-        s.split is .None && w.new_terminal && !w.archived && !w.id.is_empty()
+        (s.split is .None || (s.console.enabled && split_peer(s) is .Some)) && w.new_terminal && !w.archived && !w.id.is_empty()
 }
 
 fn accept_terminal_review(mut page: TabPage, reply: Reply) {
@@ -63,9 +63,8 @@ fn finish_terminal_start(mut s: State) -> bool {
     for item in w.closed { if item.tab.id == created.id { return false } }
     let tab = created.clone()
     tab.return_to = w.tabs[j].return_to.clone()
-    forget_split(mut s.layouts, w.id, s.reader.wanted)
-    s.navigation.workspaces[i].tabs[j] = move tab
-    request(mut s)
+    if tab.folder.is_empty() { tab.folder = w.tabs[j].folder.clone() }
+    if !replace_surface_tab(mut s, i, j, move tab) { return false }
     s.terminal.open = !s.console.enabled
     true
 }

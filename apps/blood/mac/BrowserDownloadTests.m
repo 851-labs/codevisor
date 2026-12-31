@@ -312,6 +312,17 @@ static void CheckDestinations(NSURL *folder) {
     CheckStatus(f.view, @"Couldn’t save the file. Choose a different location.", @[@"Clear"]);
 }
 
+static void CheckPending(void) {
+    DownloadFixture *f = [DownloadFixture new];
+    FakeDownload *task = [f start:Source web:f.web];
+    [f.view cancelSheet];
+    assert(task.delegate == f.view && !task.cancellations);
+    [f.view cancelPending];
+    [f.view cancelPending];
+    CheckRejected(task);
+    assert(!f.view.panels && f.view.hidden);
+}
+
 static void CheckCancellation(NSURL *file) {
     DownloadFixture *f = [DownloadFixture new];
     DestinationReply *first = [f prompt:file];
@@ -333,6 +344,7 @@ static void CheckCancellation(NSURL *file) {
     f.view.recording.respond(NSModalResponseOK);
     [f.view downloadDidFinish:(WKDownload *)previous];
     [f.view cancelSheet];
+    [f.view cancelPending];
     assert(f.task.delegate == f.view && !f.task.cancellations);
     [f.view cancel];
     [f.view cancel];
@@ -429,6 +441,7 @@ int main(void) {
         @try {
             CheckAddresses(file);
             CheckRedirects(file);
+            CheckPending();
             CheckCancellation(file);
             CheckStale(file);
             CheckTeardown(file);

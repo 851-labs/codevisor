@@ -125,6 +125,10 @@ static BOOL available(NSURL *file) {
     if (_sheet) [self cancel];
 }
 
+- (void)cancelPending {
+    if (_current && !_destination) [self cancel];
+}
+
 - (void)cancel {
     WKDownload *download = _current;
     NSSavePanel *panel = _sheet;

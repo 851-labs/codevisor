@@ -80,7 +80,7 @@ fn dispatch_terminal_entry(mut s: State, requests: std.sync.Channel<str>) -> boo
     let entry = s.terminal.entry
     if !entry.preparing && !entry.queued { return false }
     let id = terminal_id(s)
-    if s.terminal.visit != .Some(s.generation) || id.is_empty() || !s.reader.wanted.is_empty() || s.terminal.paused {
+    if s.terminal.visit != .Some(s.generation) || id.is_empty() || !s.reader.target().is_empty() || s.terminal.paused {
         s.terminal.entry = TerminalEntry { notice: "Input cancelled" }
         return true
     }

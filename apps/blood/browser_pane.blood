@@ -42,19 +42,20 @@ fn can_start_browser(s: State) -> bool {
     can_visit_browser(s) && s.browser.pages.len() < BROWSER_LIMIT
 }
 
-priv fn can_visit_browser(s: State) -> bool {
+fn can_visit_browser(s: State) -> bool {
     if s.workspace is .Some(i) && (i >= s.navigation.workspaces.len() || s.navigation.workspaces[i].browser_disabled) { return false }
-    !s.bots && s.split is .None && browser_access(s)
+    !s.bots && browser_access(s)
 }
 
 fn browser_id(s: State) -> view str from { s } {
-    if !can_visit_browser(s) || !s.reader.wanted.is_empty() { return "" }
+    if !can_visit_browser(s) { return "" }
     let .Some(i) = s.workspace else { return "" }
     let .Some(j) = s.tab else { return "" }
     if i >= s.navigation.workspaces.len() { return "" }
     let w = s.navigation.workspaces[i]
     if w.archived || j >= w.tabs.len() { return "" }
     let tab = w.tabs[j]
+    if !s.reader.wanted.is_empty() && s.reader.wanted != tab.id { return "" }
     if tab.kind != "browser" || tab.browser_disabled || tab.unsupported || !tab.id.starts_with("browser:") { return "" }
     tab.id
 }
@@ -111,10 +112,9 @@ fn sync_browser(mut s: State, window: ui.Window, scene: ui.Scene<Msg>) -> bool n
         s.browser.closed(closed)
         s.browser.flush(host)
     }
-    if !browser_open(s) {
-        s.browser.park(host)
-        return opening && s.browser.opening.is_empty()
-    }
+    if !browser_open(s) || s.browser.shown != s.browser.visit { s.browser.park(host) }
+    sync_browser_peers(s, host, scene, window.ui_scale())
+    if !browser_open(s) { return opening && s.browser.opening.is_empty() }
     let .Some(i) = s.workspace else { return false }
     let .Some(j) = s.tab else { return false }
     let .Some(slot) = scene.surface(BROWSER_SLOT) else {
@@ -160,10 +160,8 @@ fn private_browser_tab(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if w.home is .Some(home) && home.id == route { return }
     for tab in w.tabs { if tab.id == route { return } }
     for closed in w.closed { if closed.tab.id == route { return } }
-    let tab = Tab { id: route.clone(), kind: "browser", title: "Private Browser", return_to: w.tabs[j].return_to.clone() }
-    forget_split(mut s.layouts, w.id, s.reader.wanted)
-    s.navigation.workspaces[i].tabs[j] = move tab
-    request(mut s)
+    let tab = Tab { id: route.clone(), kind: "browser", title: "Private Browser", folder: w.tabs[j].folder.clone(), return_to: w.tabs[j].return_to.clone() }
+    if !replace_surface_tab(mut s, i, j, move tab) { return }
     let generation = s.generation
     open_browser(mut s, generation, route)
     cmds.after(std.time.millis(0), .Poll)

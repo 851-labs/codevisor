@@ -4,6 +4,7 @@
 
 @interface BloodTerminalSurface : NSView <NSTextInputClient>
 @property(nonatomic) uint64_t host;
+@property(nonatomic) BOOL passive;
 @property(nonatomic, readonly) BOOL recentInput;
 + (BOOL)prepare;
 - (BOOL)attachDark:(BOOL)dark;

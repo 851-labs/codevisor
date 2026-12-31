@@ -161,7 +161,7 @@ test "an existing choice activates only the matching tab without a duplicate or 
     pick_visible(mut s, "Browser")
     pick_visible(mut s, "Local page")
     assert s.tab == .Some(2) && s.navigation.workspaces[0].tabs.len() == 4
-    assert s.active_draft is .None && s.reader.wanted.is_empty()
+    assert s.active_draft is .None && s.reader.wanted == "browser:url" && s.reader.target().is_empty()
     assert add_new_tab(mut s, .Tab)
     pick_visible(mut s, "Terminal")
     pick_visible(mut s, "Shell")
@@ -219,7 +219,7 @@ test "a closed browser or terminal alone makes its category available and opens 
         let current = s.navigation.workspaces[0]
         assert current.closed.is_empty() && current.tabs.len() == 1 && s.tab == .Some(0)
         assert current.tabs[0].id == "${kind}:saved" && current.tabs[0].folder.is_empty()
-        assert !choosing_tab(s) && s.reader.wanted.is_empty() && s.active_draft is .None
+        assert !choosing_tab(s) && s.reader.wanted == "${kind}:saved" && s.reader.target().is_empty() && s.active_draft is .None
     }
 }
 

@@ -1,7 +1,7 @@
 namespace codevisor
 
 fn auxiliary_chat_route(route: str) -> bool {
-    route.starts_with("changes:") || route.starts_with("@subagent:")
+    route.starts_with("changes:") || route.starts_with("@subagent:") || surface_route(route)
 }
 
 struct AgentView {

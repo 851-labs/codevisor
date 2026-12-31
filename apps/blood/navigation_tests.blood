@@ -110,7 +110,7 @@ test "browser and terminal tabs reject late chat replies and preserve the main d
     for id in ["browser:a", "terminal:b"] {
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
         scene.input_with(mut s, .Activate { id: list.child(id) }, draw, on)
-        assert s.reader.wanted.is_empty()
+        assert s.reader.wanted == id && s.reader.target().is_empty()
         assert s.reader.superseded
         assert s.active_draft is .None
         assert s.drafts.len() == 1

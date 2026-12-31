@@ -1,0 +1,63 @@
+namespace codevisor
+
+fn peer_surface_slot(s: State, route: str) -> u32 {
+    let .Some(i) = s.workspace else { return 0 }
+    if i >= s.navigation.workspaces.len() || route == s.reader.wanted { return 0 }
+    let w = s.navigation.workspaces[i]
+    let .Some(pair) = s.split else { return 0 }
+    if pair.floating is .Some || !pair.has_peer(route) || pair.workspace != w.id || w.archived { return 0 }
+    let .Some(stop) = split_index(w, route) else { return 0 }
+    let .Some(j) = stop.tab else { return 0 }
+    if j >= 128 || placement_folder(w, w.tabs[j]) != pair.folder || !surface_allowed(s, w.tabs[j]) { return 0 }
+    16u32 + j.to_u32()
+}
+
+fn retained_surface(s: State, tab: Tab, mut v: ui.View<Msg>) {
+    let slot = peer_surface_slot(s, tab.id)
+    if slot == 0 {
+        reader_status(s.colors, "Pane unavailable", mut v)
+        return
+    }
+    v.stack("surface", ui.Box { h: .Fill }) { mut v =>
+        let title = if tab.kind == "browser" { "Select to open the browser" } else { "Select to connect the terminal" }
+        reader_status(s.colors, title, mut v)
+        v.surface("retained", slot, .Fill, .Fill)
+    }
+}
+
+priv fn peer_geometry(s: State, scene: ui.Scene<Msg>, owner: PaneOwner, k: f32) -> Option<[f32; 8]> {
+    if !html_preview_interactive(s) || s.split is .None || !owner.valid(s.navigation) { return .None }
+    let .Some(pair) = s.split else { return .None }
+    if pair.workspace != owner.workspace { return .None }
+    let id = peer_surface_slot(s, owner.tab)
+    if id == 0 { return .None }
+    let .Some(slot) = scene.surface(id) else { return .None }
+    if !slot.visible { return .None }
+    let r = slot.rect
+    let c = ui.engine.clip_to(slot.clip, r)
+    .Some([r.x * k, r.y * k, r.w * k, r.h * k, c.x * k, c.y * k, c.w * k, c.h * k])
+}
+
+fn sync_browser_peers(s: State, host: u64, scene: ui.Scene<Msg>, scale: f32) needs { HtmlHost } {
+    for page in s.browser.pages {
+        if page.visit == s.browser.visit && browser_open(s) { continue }
+        if peer_geometry(s, scene, page.owner, scale) is .Some(geometry) {
+            if HtmlHost.browser(host, page.visit, std.bytes.of_str(""), geometry, 2u64) == 1 { continue }
+        }
+        HtmlHost.park_browser(host, page.visit)
+    }
+}
+
+fn sync_console_peers(s: State, host: u64, scene: ui.Scene<Msg>, scale: f32) needs { HtmlHost } {
+    for pane in s.consoles.parked {
+        if !pane.attached { continue }
+        if !pane.discarding && (pane.status == "ready" || pane.status == "exited") && pane.owner is .Some(owner) &&
+            peer_geometry(s, scene, owner, scale) is .Some(geometry) {
+            let mode = 9u64
+            if s.colors.dark { mode += 2 }
+            if pane.status == "exited" { mode += 4 }
+            if HtmlHost.console_place(host, pane.visit, geometry, mode) != 0 { continue }
+        }
+        HtmlHost.console_park(host, pane.visit)
+    }
+}

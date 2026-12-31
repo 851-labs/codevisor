@@ -298,6 +298,41 @@ static void CheckCapacity(void) {
     CheckStopped(independent);
 }
 
+static void CheckSplit(void) {
+    NSData *home = Launch(@"https://example.test", @"");
+    assert(!Place(6, 10, nil, 2));
+    assert(!Place(6, 10, home, 2));
+    assert(Place(6, 10, home, 1) == 1);
+    RecordingWebView *one = Visible(first);
+    assert(Place(6, 10, nil, 2) == 1);
+    assert(first.firstResponder != one && !one.superview.hidden);
+    assert(![one.superview hitTest:NSMakePoint(90, 90)]);
+    assert(Place(6, 11, home, 1) == 1);
+    RecordingWebView *two = (id)first.firstResponder;
+    assert([two isKindOfClass:RecordingWebView.class] && one != two);
+    const float side[] = {300, 0, 300, 480, 0, 0, 600, 480};
+    assert(codevisor_browser_place(6, 10, NULL, 0, side, 8, 2) == 1);
+    assert(NSMinX(one.superview.frame) == 300 && NSWidth(one.superview.frame) == 300);
+    assert(!two.superview.hidden && !one.superview.hidden && first.firstResponder == two);
+    assert(!Place(6, 10, home, 2));
+    assert(one.loads == 1 && !one.stops);
+    BrowserTestEvent *refresh = (id)HistoryShortcut(@"R");
+    refresh.additional = NSEventModifierFlagShift;
+    assert(![(id<BrowserShortcuts>)one.superview shortcut:(id)refresh]);
+    assert([(id<BrowserShortcuts>)two.superview shortcut:(id)refresh]);
+    assert(!one.refreshes && two.refreshes == 1);
+    assert(Place(6, 11, nil, 2) == 1);
+    assert(Place(6, 10, nil, 1) == 1);
+    assert([(id<BrowserShortcuts>)one.superview shortcut:(id)refresh]);
+    assert(![(id<BrowserShortcuts>)two.superview shortcut:(id)refresh]);
+    assert(one.loads == 1 && two.loads == 1 && !two.superview.hidden);
+    codevisor_browser_park(6, 11);
+    assert(two.superview.hidden && !one.superview.hidden);
+    codevisor_browser_stop(6);
+    CheckStopped(one);
+    CheckStopped(two);
+}
+
 static void CheckRegistry(void) {
     [NSApplication sharedApplication];
     first = HostWindow();
@@ -307,6 +342,7 @@ static void CheckRegistry(void) {
     Method recording = class_getClassMethod(RecordingWebView.class, @selector(recordingView));
     assert(factory && recording);
     method_exchangeImplementations(factory, recording);
+    CheckSplit();
     CheckRestore();
     CheckClipping();
     CheckRejectedLinks();

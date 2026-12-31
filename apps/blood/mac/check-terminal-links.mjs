@@ -12,7 +12,7 @@ const scratch = mkdtempSync(join(tmpdir(), "blood-terminal-test-"))
 
 try {
   const test = join(scratch, "TerminalLinkTests")
-  const sources = ["ghostty", "keyboard", "surface", "drop"].map(
+  const sources = ["ghostty", "keyboard", "surface", "drop", "host"].map(
     (file) => "kit/terminal_" + file + ".m"
   )
   compile([...sources, "TerminalLinkTests.m", "TerminalDropTests.m"], test, [

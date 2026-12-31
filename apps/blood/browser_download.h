@@ -7,5 +7,6 @@ NSString *CodevisorSuggestedFilename(NSString *name);
 - (instancetype)initWithWebView:(WKWebView *)web;
 - (void)start:(WKDownload *)download;
 - (void)cancelSheet;
+- (void)cancelPending;
 - (void)cancel;
 @end

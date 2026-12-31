@@ -29,8 +29,8 @@ fn split_index(w: Workspace, route: str) -> Option<Stop> {
     for i in 0..w.tabs.len() {
         let tab = w.tabs[i]
         if tab.id != route { continue }
-        if found is .Some || tab.temporary || tab.unsupported || tab.folder.is_empty() ||
-            (tab.kind != "file" && tab.kind != "chat" && tab.kind != "new-tab" && tab.kind != "side" && tab.kind != "review" && tab.kind != "agent") { return .None }
+        if found is .Some || tab.temporary || tab.unsupported || placement_folder(w, tab).is_empty() ||
+            (tab.kind != "file" && tab.kind != "chat" && tab.kind != "new-tab" && tab.kind != "side" && tab.kind != "review" && tab.kind != "agent" && !surface_tab(tab)) { return .None }
         found = .Some(Stop { tab: .Some(i) })
     }
     found
@@ -63,7 +63,7 @@ fn split_peer(s: State) -> Option<Stop> {
     let .Some(other) = split_index(w, pair.peer.wanted) else { return .None }
     let .Some(first) = split_tab(w, active) else { return .None }
     let .Some(next) = split_tab(w, other) else { return .None }
-    if first.folder != pair.folder || next.folder != pair.folder { return .None }
+    if placement_folder(w, first) != pair.folder || placement_folder(w, next) != pair.folder { return .None }
     .Some(Stop { workspace: .Some(i), tab: other.tab })
 }
 
@@ -90,6 +90,11 @@ priv fn resting(s: State) -> bool {
 fn can_split(s: State) -> bool {
     if !resting(s) || stable_pane(s) is .None { return false }
     if s.split is .Some(pair) && !can_extend_split(s, pair) { return false }
+    if surface_route(s.reader.wanted) {
+        let .Some(i) = s.workspace else { return false }
+        let .Some(j) = s.tab else { return false }
+        return surface_allowed(s, s.navigation.workspaces[i].tabs[j]) && !s.terminal.entry.active()
+    }
     if side_index(s) is .Some || auxiliary_chat_route(s.reader.wanted) { return true }
     let .Some(page) = s.reader.reply else { return false }
     page.ok && page.route == s.reader.wanted && !page.archived && page.bot_scope.is_empty() &&
@@ -100,7 +105,7 @@ priv fn companion(w: Workspace, active: Stop, j: u64) -> bool {
     if j >= w.tabs.len() { return false }
     let tab = w.tabs[j]
     let .Some(current) = split_tab(w, active) else { return false }
-    (tab.kind == "file" || tab.kind == "new-tab" || tab.kind == "review" || tab.kind == "agent") && !tab.temporary && tab.id != current.id && current.folder == tab.folder &&
+    (tab.kind == "file" || tab.kind == "new-tab" || tab.kind == "review" || tab.kind == "agent") && !tab.temporary && tab.id != current.id && placement_folder(w, current) == tab.folder &&
         split_index(w, tab.id) is .Some
 }
 

@@ -192,7 +192,9 @@ priv fn companion_pane(s: State, tab: Tab, pair: PanePair, width: f32, mut v: ui
             if message is .PanFence { pan } { return .PanFence { pan } }
             .Tile { generation, action: activate }
         }) { mut v =>
-            if tab.kind == "agent" {
+            if surface_tab(tab) {
+                retained_surface(s, tab, mut v)
+            } else if tab.kind == "agent" {
                 agent_pane(s, tab, width, mut v)
             } else if tab.kind == "review" {
                 review_pane(s, tab, width, false, mut v)
@@ -229,7 +231,7 @@ priv fn companion_pane(s: State, tab: Tab, pair: PanePair, width: f32, mut v: ui
         }
         let tint = if pair.floating is .Some { ui.Color.clear() } else { ui.Color.from_rgb(s.colors.surface, 0.30) }
         let docked = pair.floating is .Some(card) && card.active(pair)
-        let native = !docked && reader.wanted == pair.peer.wanted && html_file(tab) && html_source(s, true) is .Some
+        let native = surface_tab(tab) || (!docked && reader.wanted == pair.peer.wanted && html_file(tab) && html_source(s, true) is .Some)
         let style = v.style(ui.Style { bg: .Some(tint), blocks_input: !glass, overlay: native || glass })
         v.row("activate", ui.Box { h: .Fill, style }) { mut v =>
             v.on_click(.Tile { generation, action: activate })

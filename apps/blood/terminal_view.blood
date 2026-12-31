@@ -40,7 +40,7 @@ fn TerminalView.dismiss(mut t: TerminalView) {
 }
 
 fn terminal_id(s: State) -> view str from { s } {
-    if s.bots || s.demonstration || browsing(s) || !s.settings.server.connected || s.split is .Some { return "" }
+    if s.bots || s.demonstration || browsing(s) || !s.settings.server.connected { return "" }
     let .Some(i) = s.workspace else { return "" }
     let .Some(j) = s.tab else { return "" }
     if i >= s.navigation.workspaces.len() { return "" }
@@ -106,7 +106,7 @@ fn terminal_frame(mut s: State, requests: std.sync.Channel<str>, replies: std.sy
     }
     if s.terminal.entry.active() { return dispatch_terminal_entry(mut s, requests) }
     if (!visible && s.terminal.due != 0) || !s.terminal.open || s.terminal.paused || s.terminal.failed || now < s.terminal.due { return false }
-    if !background_available(s) || !s.reader.wanted.is_empty() { return false }
+    if !background_available(s) || !s.reader.target().is_empty() { return false }
     let id = terminal_id(s)
     if id.is_empty() { return false }
     let route = if s.terminal.screen is .None { "@${id}" } else { "@terminal-refresh:${id[9..id.len()]}" }

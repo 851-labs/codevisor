@@ -1,0 +1,81 @@
+namespace codevisor
+
+priv fn mixed_workspace() -> State {
+    let s = picker_workspace()
+    s.navigation.browser_access = true
+    s.navigation.connection = "interactive"
+    s.navigation.workspaces[0].new_terminal = true
+    s.navigation.workspaces[0].tabs[3].terminal_access = true
+    s.settings.server.connected = true
+    s.console.enabled = true
+    s.html.enabled = true
+    move s
+}
+
+test "surface split opens a saved shell alongside a chat and never asks for a shell transcript" {
+    let s = mixed_workspace()
+    assert add_new_tab(mut s, .Right)
+    refresh_tab_choices(mut s)
+    pick_visible(mut s, "Terminal")
+    pick_visible(mut s, "Shell")
+    assert s.reader.wanted == "terminal:local" && s.reader.target().is_empty()
+    assert console_wanted(s) && split_peer(s) is .Some && !can_float(s)
+    assert s.split is .Some(pair) && pair.peer.wanted == "home" && pair.folder == "tree:1"
+    assert s.active_draft is .None && s.drafts.len() == 1
+    assert focus_other(mut s, false)
+    assert s.reader.wanted == "home" && !console_wanted(s)
+    assert peer_surface_slot(s, "terminal:local") != 0
+    assert s.drafts[0].field.value() == "Unsent draft"
+    assert focus_other(mut s, false) && console_wanted(s)
+    assert peer_surface_slot(s, "terminal:local") == 0
+}
+
+test "surface split keeps private visits alive and draws separate slots in a nested layout" {
+    let s = mixed_workspace()
+    assert add_new_tab(mut s, .Right)
+    refresh_tab_choices(mut s)
+    pick_visible(mut s, "New Private Browser")
+    assert split_peer(s) is .Some && browser_open(s) && !can_float(s)
+    let route = s.reader.wanted.clone()
+    let visit = s.browser.visit
+    s.browser.presented()
+    assert add_new_tab(mut s, .Below)
+    refresh_tab_choices(mut s)
+    pick_visible(mut s, "Terminal")
+    pick_visible(mut s, "Shell")
+    assert console_wanted(s) && s.split is .Some(pair) && pair.tree is .Some
+    assert !browser_open(s) && peer_surface_slot(s, route) != 0
+    assert focus_other(mut s, false)
+    assert browser_open(s) && s.browser.visit == visit && s.reader.target().is_empty()
+    assert !console_wanted(s) && peer_surface_slot(s, "terminal:local") != 0
+    assert s.split is .Some(full) && full.parked.len() == 1
+    assert focus_parked(mut s, 0, false)
+    assert s.reader.wanted == "home" && s.drafts.len() == 1
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(1240.0, 800.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    let web = peer_surface_slot(app.state, route)
+    let terminal = peer_surface_slot(app.state, "terminal:local")
+    assert web != terminal && web > PLUGIN_SLOT && terminal > PLUGIN_SLOT
+    assert app.scene.surface(web) is .Some(a) && a.visible && app.scene.surface(terminal) is .Some(b) && b.visible
+    assert app.scene.surface(CONSOLE_SLOT) is .None && app.scene.surface(BROWSER_SLOT) is .None
+}
+
+test "surface split rejects revoked access, replaced tabs and obsolete workspace folders" {
+    for reason in ["browser", "terminal", "checkout", "read only"] {
+        let s = mixed_workspace()
+        assert add_new_tab(mut s, .Right)
+        refresh_tab_choices(mut s)
+        let browser = reason == "browser"
+        let j = if browser { 2u64 } else { 3u64 }
+        let target = s.navigation.workspaces[0].tabs[j].clone()
+        if browser { s.navigation.browser_access = false }
+        if reason == "terminal" { s.navigation.workspaces[0].tabs[j].terminal_access = false }
+        if reason == "checkout" { s.navigation.workspaces[0].tabs[j].folder = "tree:other" }
+        if reason == "read only" { s.navigation.connection = "read-only" }
+        let cmds = ui.Cmds.new<Msg>()
+        convert_tab(mut s, move target, mut cmds)
+        assert choosing_tab(s) && split_peer(s) is .Some
+        assert s.drafts[0].field.value() == "Unsent draft"
+    }
+}

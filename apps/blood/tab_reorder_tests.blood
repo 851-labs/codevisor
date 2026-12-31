@@ -29,7 +29,7 @@ test "sidebar tab reorder moves the live chat without reopening it or changing i
 
     let cmds = ui.Cmds.new<Msg>()
     navigate(mut s, .Sidebar { next: false }, mut cmds)
-    assert s.tab == .Some(2) && s.reader.wanted.is_empty() && destination_title(s) == "Shell"
+    assert s.tab == .Some(2) && s.reader.wanted == "terminal:local" && s.reader.target().is_empty() && destination_title(s) == "Shell"
     assert reorder_sidebar_tab(mut s, "workspace", "side", "file:old", false)
     assert tab_routes(s) == ["side", "file:old", "browser:url", "terminal:local"]
     assert s.tab == .Some(3) && destination_title(s) == "Shell"

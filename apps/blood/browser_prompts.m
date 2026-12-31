@@ -200,7 +200,7 @@ typedef void (^BrowserReply)(BOOL approved, NSString *text);
 - (void)show:(NSString *)message web:(WKWebView *)web frame:(WKFrameInfo *)frame
     canCancel:(BOOL)canCancel defaultText:(NSString *)defaultText reply:(BrowserReply)reply {
     NSWindow *window = web.window;
-    if (web != _web || frame.webView != web || !visibleInWindow(web, window)) {
+    if (self.passive || web != _web || frame.webView != web || !visibleInWindow(web, window)) {
         reply(NO, nil);
         return;
     }

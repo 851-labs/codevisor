@@ -50,7 +50,7 @@ fn install_tab_page(mut s: State) {
     let tab = w.tabs[j]
     if w.archived || tab.kind != "new-tab" || tab.id != s.reader.wanted { return }
     let other = if s.split is .Some(pair) { pair.peer.wanted.clone() } else { "" }
-    s.reader.blank = .Some(new_tab_page(w, tab.folder, other, can_start_browser(s), can_offer_changes(s), s.layouts))
+    s.reader.blank = .Some(new_tab_page(w, tab.folder, other, can_start_browser(s), can_offer_changes(s), s.layouts, split_surfaces(s)))
 }
 
 fn refresh_tab_choices(mut s: State) {
@@ -58,7 +58,7 @@ fn refresh_tab_choices(mut s: State) {
     let .Some(page) = s.reader.blank else { return }
     if page.stage == .Files || page.stage == .NewTerminal || page.stage == .Plugins { return }
     let other = if s.split is .Some(pair) { pair.peer.wanted.clone() } else { "" }
-    let next = page.refreshed(s.navigation.workspaces[i], other, can_start_browser(s), can_offer_changes(s), s.layouts)
+    let next = page.refreshed(s.navigation.workspaces[i], other, can_start_browser(s), can_offer_changes(s), s.layouts, split_surfaces(s))
     s.reader.blank = .Some(move next)
 }
 
@@ -84,7 +84,7 @@ fn refresh_arriving_chats(mut s: State, workspace: str) {
 priv fn refresh_inactive_tab(s: State, i: u64, mut reader: Reader) {
     if !shows_chat_choices(reader) { return }
     if reader.blank is .Some(page) {
-        let next = page.refreshed(s.navigation.workspaces[i], s.reader.wanted, false, can_offer_changes(s), s.layouts)
+        let next = page.refreshed(s.navigation.workspaces[i], s.reader.wanted, can_start_browser(s), can_offer_changes(s), s.layouts, split_surfaces(s))
         reader.blank = .Some(move next)
     }
 }
@@ -102,7 +102,8 @@ fn convert_tab(mut s: State, move target: Tab, mut cmds: ui.Cmds<Msg>) {
     if w.archived || target.unsupported || (w.home is .Some(home) && home.id == target.id) { return }
     if w.tabs[j].id != route || w.tabs[j].kind != "new-tab" || target.id == route { return }
     if s.split is .Some(pair) {
-        if target.folder != pair.folder || split_peer(s) is .None { return }
+        if placement_folder(w, target) != pair.folder || split_peer(s) is .None { return }
+        if surface_tab(target) && !surface_allowed(s, target) { return }
         if target.kind != "file" && (pair.has_peer(target.id) || split_plan(s, w, target.id) is .Some) { return }
     }
     let existing: Option<u64> = .None
@@ -147,14 +148,7 @@ fn convert_tab(mut s: State, move target: Tab, mut cmds: ui.Cmds<Msg>) {
     }
     forget_closed(mut s.navigation.workspaces[i], selected)
     request(mut s)
-    if previous is .Some(pair) {
-        rename_pane(mut pair.tree, route, selected)
-        if pair.anchor == route { pair.anchor = selected.clone() }
-        pair.selected = move selected
-        s.split = .Some(move pair)
-        if split_peer(s) is .Some { record_split(mut s) }
-        else { leave_split(mut s) }
-    }
+    restore_tab_split(mut s, move previous, route, selected)
     s.focus_launch = .Some(s.generation)
     if side_index(s) is .Some { focus_opened(mut s, mut cmds) }
     cmds.after(std.time.millis(0), .Poll)

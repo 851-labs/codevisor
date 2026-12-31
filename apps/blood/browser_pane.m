@@ -176,15 +176,15 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
 }
 
 - (void)updateButtons {
-    _back.enabled = _web.canGoBack;
-    _forward.enabled = _web.canGoForward;
+    _back.enabled = !_session.passive && _web.canGoBack;
+    _forward.enabled = !_session.passive && _web.canGoForward;
     NSString *label = _web.loading ? @"Stop Loading" : @"Reload";
     if (![_reload.toolTip isEqual:label]) {
         _reload.image = _marks[_web.loading ? 6 : 2];
         _reload.toolTip = label;
         [_reload setAccessibilityLabel:label];
     }
-    _reload.enabled = _web.loading || CodevisorWebAddress(_web.URL);
+    _reload.enabled = !_session.passive && (_web.loading || CodevisorWebAddress(_web.URL));
 }
 
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
@@ -277,7 +277,7 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
 }
 
 - (BOOL)shortcut:(NSEvent *)event {
-    if (!_host || [self isHiddenOrHasHiddenAncestor] || event.window != self.window || !self.window.isKeyWindow) return NO;
+    if (!_host || _session.passive || [self isHiddenOrHasHiddenAncestor] || event.window != self.window || !self.window.isKeyWindow) return NO;
     NSUInteger mods = event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagShift |
         NSEventModifierFlagOption | NSEventModifierFlagControl);
     if (!(mods & NSEventModifierFlagCommand)) return NO;
@@ -325,21 +325,34 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
     if (self.window.firstResponder == _previous || ![self.window makeFirstResponder:_previous]) [self.window makeFirstResponder:nil];
 }
 
+- (NSView *)hitTest:(NSPoint)point {
+    return _session.passive ? nil : [super hitTest:point];
+}
+
 - (void)park {
     if (self.hidden && !_monitor) return;
     if (_monitor) [NSEvent removeMonitor:_monitor];
     _monitor = nil;
+    _session.passive = YES;
     [self removeFocus];
     self.hidden = YES;
     [_session cancel];
 }
 
-- (void)place:(NSRect)clip {
+- (void)place:(NSRect)clip passive:(BOOL)passive {
     if (NSIsEmptyRect(clip)) { [self park]; return; }
     if (!NSEqualRects(self.frame, clip)) self.frame = clip;
-    if (!self.hidden) return;
-    _previous = self.window.firstResponder;
+    if (!self.hidden && _session.passive == passive) {
+        if (passive) [self removeFocus];
+        return;
+    }
+    [self park];
+    _session.passive = passive;
+    _address.enabled = _search.enabled = _go.enabled = _find.enabled = _done.enabled = !passive;
+    [self updateButtons];
+    _previous = passive ? nil : self.window.firstResponder;
     self.hidden = NO;
+    if (passive) return;
     __weak CodevisorBrowserPane *weak = self;
     _monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
         return [weak shortcut:event] ? nil : event;
@@ -404,7 +417,7 @@ void codevisor_browser_stop(uint64_t host) {
 
 uint64_t codevisor_browser_place(uint64_t host, uint64_t visit, const uint8_t *raw, uint64_t length,
         const float *geometry, uint64_t count, uint64_t mode) {
-    if (!visit || !geometry || count != 8 || mode > 1 || length > 16384 || (!raw && length)) return 0;
+    if (!visit || !geometry || count != 8 || mode > 2 || (mode == 2 && length) || length > 16384 || (!raw && length)) return 0;
     NSWindow *window = browserWindow(host);
     NSView *content = window.contentView;
     if (!content) return 0;
@@ -439,10 +452,15 @@ uint64_t codevisor_browser_place(uint64_t host, uint64_t visit, const uint8_t *r
         }
         registry.pages[key] = pane;
     }
-    if (registry.active != pane) [registry.active park];
-    registry.active = pane;
+    if (mode == 2) {
+        if (registry.active == pane) registry.active = nil;
+    } else {
+        if (registry.active != pane) [registry.active park];
+        registry.active = pane;
+    }
     NSRect rect = browserRect(content, geometry);
-    [pane place:NSIntersectionRect(content.bounds, NSIntersectionRect(rect, browserRect(content, geometry+4)))];
+    NSRect clip = NSIntersectionRect(content.bounds, NSIntersectionRect(rect, browserRect(content, geometry+4)));
+    [pane place:clip passive:mode == 2];
     if (create || target) [pane visitURL:target ?: CodevisorBrowserURL(pane.origin, YES)];
     return 1;
 }

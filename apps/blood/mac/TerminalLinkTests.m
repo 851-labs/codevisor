@@ -3,6 +3,52 @@
 #include <assert.h>
 
 void CheckTerminalDrops(void);
+uint64_t codevisor_console_place(uint64_t host, uint64_t visit, const float *geometry, uint64_t length, uint64_t mode);
+uint64_t codevisor_console_take(uint64_t host, uint64_t visit, uint8_t *out, uint64_t capacity);
+uint64_t codevisor_console_feed(uint64_t host, uint64_t visit, const uint8_t *bytes, uint64_t length);
+void codevisor_console_park(uint64_t host, uint64_t visit);
+void codevisor_console_stop(uint64_t host);
+
+static NSWindow *root;
+
+void *blood_mac_nswindow(uint64_t host) {
+    return host == 7 ? (__bridge void *)root : NULL;
+}
+
+static void checkSplit(NSWindow *window) {
+    root = window;
+    const float first[] = {0, 0, 350, 400, 0, 0, 720, 400};
+    const float second[] = {360, 0, 350, 400, 0, 0, 720, 400};
+    static uint8_t bytes[349544];
+    assert(!codevisor_console_place(7, 1, first, 8, 9));
+    assert(codevisor_console_place(7, 1, first, 8, 1));
+    BloodTerminalSurface *a = (id)window.contentView.subviews.lastObject;
+    assert([a isKindOfClass:BloodTerminalSurface.class] && a.acceptsFirstResponder);
+    assert(codevisor_console_place(7, 1, first, 8, 9));
+    assert(!a.hidden && a.passive && !a.acceptsFirstResponder && ![a hitTest:NSMakePoint(80, 80)]);
+    assert(codevisor_console_place(7, 2, second, 8, 1));
+    BloodTerminalSurface *b = (id)window.contentView.subviews.lastObject;
+    assert([b isKindOfClass:BloodTerminalSurface.class] && b != a && b.acceptsFirstResponder);
+    assert(codevisor_console_place(7, 1, first, 8, 11));
+    assert(!a.hidden && !b.hidden && window.firstResponder == b);
+    assert(codevisor_console_take(7, 1, bytes, sizeof(bytes)) == UINT64_MAX);
+    assert(codevisor_console_take(7, 2, bytes, sizeof(bytes)) != UINT64_MAX);
+    const uint8_t reset[] = "AgAAAANvbmU=";
+    assert(codevisor_console_feed(7, 1, reset, sizeof(reset) - 1));
+    BloodTerminalSurface *c = (id)window.contentView.subviews.lastObject;
+    assert(!a.window && [c isKindOfClass:BloodTerminalSurface.class]);
+    assert(c.passive && !c.hidden && !c.acceptsFirstResponder && window.firstResponder == b);
+    assert(codevisor_console_place(7, 2, second, 8, 9));
+    assert(codevisor_console_place(7, 1, first, 8, 1));
+    assert(!c.passive && c.acceptsFirstResponder && window.firstResponder == c);
+    assert(b.passive && !b.hidden && !b.acceptsFirstResponder);
+    assert(codevisor_console_take(7, 2, bytes, sizeof(bytes)) == UINT64_MAX);
+    codevisor_console_park(7, 2);
+    assert(b.hidden && !c.hidden);
+    codevisor_console_stop(7);
+    assert(!c.window && !b.window);
+    root = nil;
+}
 
 @interface BloodGhostty (QueuedInput)
 - (void)appendInput:(const uint8_t *)bytes length:(size_t)length;
@@ -81,6 +127,7 @@ int main(void) {
         checkScale(host, 1.0);
         checkScale(host, 2.0);
         [host close];
+        checkSplit(window);
         puts("Terminal links passed");
     }
     return 0;

@@ -38,11 +38,16 @@ static const NSUInteger consoleLimit = 8;
     if (_active == pane) return;
     [_active park];
     _active = pane;
+    if (pane.surface.passive) {
+        [pane park];
+        pane.surface.passive = NO;
+    }
     [pane showWithFocus:YES];
 }
 
 - (void)park:(BloodConsolePane *)pane {
     if (_active == pane) [self show:nil];
+    else [pane park];
 }
 
 @end
@@ -105,9 +110,11 @@ static const NSUInteger consoleLimit = 8;
     NSWindow *window = _surface.window;
     if (!window) return NO;
     BOOL hidden = _surface.hidden;
+    BOOL passive = _surface.passive;
     BOOL focused = window.firstResponder == _surface;
     if (![self mount:window rect:_surface.frame]) return NO;
-    if (!hidden) [self showWithFocus:focused];
+    _surface.passive = passive;
+    if (!hidden) [self showWithFocus:focused && !passive];
     return YES;
 }
 
@@ -174,7 +181,7 @@ void codevisor_console_stop(uint64_t host) {
 uint64_t codevisor_console_place(uint64_t host, uint64_t visit, const float *geometry, uint64_t length, uint64_t mode) {
     NSWindow *window = consoleWindow(host);
     NSView *view = window.contentView;
-    if (!view || !visit || !geometry || length != 8 || mode > 7) return 0;
+    if (!view || !visit || !geometry || length != 8 || mode > 15) return 0;
     for (int i = 0; i < 8; ++i) if (!isfinite(geometry[i])) return 0;
     NSRect rect = terminalRect(view, geometry);
     NSRect clip = NSIntersectionRect(view.bounds, NSIntersectionRect(rect, terminalRect(view, geometry+4)));
@@ -183,7 +190,7 @@ uint64_t codevisor_console_place(uint64_t host, uint64_t visit, const float *geo
     NSNumber *key = @(visit);
     BloodConsolePane *pane = registry.panes[key];
     if (!pane) {
-        if (registry.panes.count >= consoleLimit) return 0;
+        if ((mode & 8) || registry.panes.count >= consoleLimit) return 0;
         pane = [BloodConsolePane new];
         pane.host = host;
         pane.dark = (mode & 2) != 0;
@@ -193,7 +200,17 @@ uint64_t codevisor_console_place(uint64_t host, uint64_t visit, const float *geo
     BloodTerminalSurface *surface = pane.surface;
     if (surface.window != window || surface.overflow || ![pane configure:mode]) return 0;
     if (!hidden && !NSEqualRects(surface.frame, clip)) surface.frame = clip;
-    [registry show:hidden ? nil : pane];
+    if (hidden) {
+        [registry park:pane];
+    } else if (mode & 8) {
+        if (!surface.passive || surface.hidden) {
+            [registry park:pane];
+            surface.passive = YES;
+            [pane showWithFocus:NO];
+        }
+    } else {
+        [registry show:pane];
+    }
     [surface layoutTerminal];
     uint64_t focus = !hidden && window.isKeyWindow && window.firstResponder == surface;
     return (focus << 32) | ((uint64_t)surface.rows << 16) | surface.columns;

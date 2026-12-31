@@ -46,7 +46,8 @@ struct ConsolePane {
 }
 
 fn console_wanted(s: State) -> bool {
-    s.console.enabled && !s.terminal.open && s.reader.wanted.is_empty() && !terminal_id(s).is_empty()
+    let route = terminal_id(s)
+    s.console.enabled && !s.terminal.open && !route.is_empty() && (s.reader.wanted.is_empty() || s.reader.wanted == route)
 }
 
 fn console_current(s: State) -> bool {
@@ -101,6 +102,7 @@ fn console_view(s: State, mut v: ui.View<Msg>) {
 fn sync_console(mut s: State, window: ui.Window, scene: ui.Scene<Msg>) -> bool needs { HtmlHost, ui.WindowHost } {
     if !s.console.enabled { return false }
     let host = window.host_handle()
+    sync_console_peers(s, host, scene, window.ui_scale())
     if s.console.status != "ready" && s.console.status != "exited" {
         s.console.drop(host)
         return false
@@ -219,7 +221,7 @@ fn console_step(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
             }
             if s.console.discarding { return true }
             s.console.restart()
-        }
+        } else if s.split is .Some { return true }
     }
     if !visible {
         if s.console.status == "ready" && s.console.sent_focus && can_background_read(s) {
