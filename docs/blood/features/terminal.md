@@ -1,0 +1,21 @@
+# Terminal and shell continuity
+
+## Use a shell
+
+- New Tab → Terminal or Open Terminal from setup/tasks. Resolve checkout and working directory. Open or reattach a PTY with current grid size. Feed a requested first command only once after the shell speaks. Distinguish waiting for first output from failed opening.
+- Render terminal escape sequences, alternate screens, scrolling and selections. Support keyboard, mouse button/drag/wheel, clipboard and eligible drops. Send visibility, focus and size changes when moving or resizing a split. Maintain keyboard focus across view moves. Route window and pane commands before ordinary shell keys. Focused ⌘K clears the terminal. Preserve Copy/Paste and warnings for unsafe paste or application clipboard access with Allow/Cancel.
+- Separate live and replayed output. Avoid replaying replies or double-echoing predictions. Reassert size on reconnect, resume by sequence and resend only unacknowledged frames. Handle large bursts with merged frames and a 4 MiB inbound queue. Distinguish detach from close. Report exit code or terminal error, offer Restart Terminal or close and reopen on startup failure. Archived pane shows Terminal Ended without input.
+
+## Relaunch and wire
+
+Layout stores pane and target. Server owns PTY and buffer. Restore by identity when available. First-command queue, selection, predictions and in-flight socket state are transient. POST `/v1/terminals` with session, cwd, dimensions and attach intent. Connect to returned websocketPath. Exchange input/reply, resize, focus/hidden, clear and ping. Handle ready, ack, pong, size, output, exit and error.
+
+**Reconsider** A generic reopen suggestion loses context about whether a process survived. Make reconnect and starting a replacement distinguishable.
+
+## Swift references
+
+- `apps/macos/Codevisor/Features/Panes` — [TerminalPane.swift](../../../apps/macos/Codevisor/Features/Panes/TerminalPane.swift)
+- `apps/macos/Codevisor/Features/Terminal` — [TerminalSurfaceView.swift](../../../apps/macos/Codevisor/Features/Terminal/TerminalSurfaceView.swift), [GhosttyTerminalSurface.swift](../../../apps/macos/Codevisor/Features/Terminal/GhosttyTerminalSurface.swift), [CodevisorGhosttyApp+Actions.swift](../../../apps/macos/Codevisor/Features/Terminal/CodevisorGhosttyApp+Actions.swift), [CodevisorGhosttyApp+Config.swift](../../../apps/macos/Codevisor/Features/Terminal/CodevisorGhosttyApp+Config.swift), [TerminalFirstCommands.swift](../../../apps/macos/Codevisor/Features/Terminal/TerminalFirstCommands.swift), [TerminalFocusController.swift](../../../apps/macos/Codevisor/Features/Terminal/TerminalFocusController.swift)
+- `packages/swift/CodevisorCore/Sources/CodevisorCore/Terminal` — [TerminalController.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Terminal/TerminalController.swift), [TerminalTransport.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Terminal/TerminalTransport.swift), [TerminalTransport+Receive.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Terminal/TerminalTransport+Receive.swift), [TerminalInboundFrames.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Terminal/TerminalInboundFrames.swift), [EchoPredictor.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Terminal/EchoPredictor.swift), [TerminalEscapeTokenizer.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Terminal/TerminalEscapeTokenizer.swift)
+
+[All areas](README.md)
