@@ -4,12 +4,20 @@ priv const CONFIRM_EVERY: u64 = 64
 
 priv const F_DUPFD_CLOEXEC: i32 = if std.os.linux() { 1030 } else { 67 }
 
+@derive(Copy, Eq) enum Medium { Socket, Pipe }
+
 pub linear struct Connection { pub incoming: Incoming, pub outgoing: Outgoing, pub writer: Writer }
 
 pub fn Connection.open(move fd: std.os.Fd) -> Connection {
     let socket = std.sync.Shared.new(move fd)
-    let (outgoing, writer) = open_outgoing(socket.share())
-    Connection { incoming: Incoming { socket: move socket }, outgoing: move outgoing, writer: move writer }
+    let (outgoing, writer) = open_outgoing(socket.share(), .Socket)
+    Connection { incoming: Incoming { source: move socket, medium: .Socket }, outgoing: move outgoing, writer: move writer }
+}
+
+pub fn Connection.pipes(move input: std.os.Fd, move output: std.os.Fd) -> Connection {
+    let (outgoing, writer) = open_outgoing(std.sync.Shared.new(move output), .Pipe)
+    let incoming = Incoming { source: std.sync.Shared.new(move input), medium: .Pipe }
+    Connection { incoming: move incoming, outgoing: move outgoing, writer: move writer }
 }
 
 pub fn copy_of(fd: std.os.Fd) -> std.os.Fd needs { std.os.Libc } fails { std.os.Errno } { std.os.from_raw(std.os.Libc.fcntl(fd.borrow().raw_fd(), F_DUPFD_CLOEXEC, 0)?) }
@@ -30,7 +38,7 @@ pub fn receive(
     incoming: Incoming,
     replies: Outgoing,
     on_message: (move Envelope, move Frame) -> (),
-) needs { std.sys.Net } fails { std.sys.IoError, TooLarge, cbor.Error } {
+) needs { std.sys.Fs, std.sys.Net } fails { std.sys.IoError, TooLarge, cbor.Error } {
     let reader = FrameReader.new()
     let received: u64 = 0
     let confirmed: u64 = 0

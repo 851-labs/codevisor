@@ -8,26 +8,40 @@ import { kept, keyOf, sqliteSources } from "../library.mjs"
 import { netLibrary } from "../net.mjs"
 
 export async function windowsEnvironment(repo, output, blooded) {
-  const native = await windowsLibrary(repo, output)
   const ghostty = await ghosttyLibrary(repo, output)
   const net = netLibrary(repo, output)
+  const native = await windowsLibrary(repo, output, ghostty, net)
   const libraries = [native, ghostty, net, process.env.LIB]
   return { ...process.env, ...blooded, LIB: libraries.filter(Boolean).join(";") }
 }
 
-export async function windowsLibrary(repo, output) {
+async function windowsLibrary(repo, output, ghostty, net) {
   const sqlite = sqliteSources(repo)
   const native = join(repo, "apps/server-blood/native")
   const sources = [
     join(sqlite.folder, "sqlite3.c"),
     join(native, "sqlite_host.c"),
+    join(native, "screen_host.c"),
+    join(native, "preview_host.c"),
+    join(native, "https_client.c"),
+    join(native, "windows/account.c"),
     join(native, "windows/disk.c"),
     join(native, "windows/processes.c"),
     join(native, "windows/pty.c")
   ]
   const compiler = process.env.BLOOD_CC || "clang"
-  const flags = ["-O2", "-w", "-fms-runtime-lib=dll", `-I${sqlite.folder}`, ...sqlite.flags]
-  const key = keyOf(compiler, JSON.stringify(flags), ...sources.map((file) => readFileSync(file)))
+  const flags = [
+    "-O2",
+    "-w",
+    "-fms-runtime-lib=dll",
+    "-DCURL_STATICLIB",
+    "-DGHOSTTY_STATIC",
+    ...[sqlite.folder, join(ghostty, "include"), join(net, "include")].map((folder) => "-I" + folder),
+    ...sqlite.flags
+  ]
+  const headers = [join(native, "authorities.h"), join(native, "windows/curl_once.h")]
+  const inputs = [...sources, ...headers].map((file) => readFileSync(file))
+  const key = keyOf(compiler, JSON.stringify(flags), ...inputs)
   const library = await kept(join(output, "windows", key), async (cwd) => {
     const objects = sources.map((source, index) => {
       const object = `${index}.obj`

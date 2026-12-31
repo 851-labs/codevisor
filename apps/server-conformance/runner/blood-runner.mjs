@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process"
+import { Duplex } from "node:stream"
 import { fileURLToPath } from "node:url"
 
 import { connectRunner } from "@codevisor/runner"
@@ -60,10 +61,15 @@ const startRunner = (command, options) => {
     ...usualHooks,
     ...hooks,
     connect: () => {
-      const child = spawn(program, args, { env, stdio: ["ignore", "inherit", "inherit", "pipe"] })
+      const pipes = process.platform === "win32" && program === process.env.CODEVISOR_BLOOD_RUNNER
+      const stdio = pipes ? ["pipe", "pipe", "inherit"] : ["ignore", "inherit", "inherit", "pipe"]
+      const child = spawn(program, args, { env, stdio })
       started.child = child
       started.exited = new Promise((resolve) => child.once("exit", resolve))
-      return watched(framedTransport(child.stdio[3]), onReceived)
+      const stream = pipes
+        ? Duplex.from({ readable: child.stdout, writable: child.stdin })
+        : child.stdio[3]
+      return watched(framedTransport(stream), onReceived)
     }
   })
   runner.events.deliverTo({
