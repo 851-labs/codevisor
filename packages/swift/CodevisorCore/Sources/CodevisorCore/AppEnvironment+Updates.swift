@@ -31,6 +31,7 @@ extension AppEnvironment {
   func noteMachineConnected(_ machineId: String) {
     checkHarnessNotices(onServer: machineId)
     Task { await bots.refresh(serverId: machineId) }
+    Task { await feed.machineConnected(machineId) }
     Task {
       await configSync.synchronizeMachine(machineId)
       if machineId == CodevisorMachine.local.id {

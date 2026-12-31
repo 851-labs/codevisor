@@ -100,6 +100,10 @@ extension HomeView {
         onOpenDetails: { inspectedChat = .bot($0) })
     case let .agent(serverId, sessionId, workspaceId):
       AgentChatScreen(serverId: serverId, sessionId: sessionId, workspaceId: workspaceId)
+    case .feed:
+      FeedScreen { openRoute(.feedThread($0)) }
+    case let .feedThread(target):
+      FeedThreadScreen(target: target)
     }
   }
 }

@@ -17,7 +17,6 @@ import {
 import { ClientContext, ClientNavigationRequest, ClientSummary } from "./client-control.js"
 import { ClientPageRequest, ClientLayoutRequest, ClientWindowRequest } from "./client-ui.js"
 import { MachineRolesResponse } from "./cloud-role-protocol.js"
-import { DesktopStatus } from "./desktop.js"
 import { CreateExternalGatewayRequest, ExternalGateway } from "./external-clients.js"
 import { FeatureFlagsResponse, FeatureFlagState, SetFeatureFlagRequest } from "./feature-flags.js"
 import {
@@ -154,7 +153,9 @@ import {
 import { MachineMcpState, SetMachineMcpEnabledRequest } from "./mcps.js"
 import { NavigationSnapshot } from "./navigation.js"
 import { botRequestSchemas, botResponseSchemas } from "./openapi-bot-schemas.js"
+import { desktopResponseSchemas } from "./openapi-desktop-schemas.js"
 import type { Endpoint } from "./openapi-endpoints.js"
+import { feedRequestSchemas, feedResponseSchemas } from "./openapi-feed-schemas.js"
 import {
   projectSetupRequestSchemas,
   projectSetupResponseSchemas
@@ -257,6 +258,7 @@ export const requestSchemas = (): Partial<Record<Endpoint, Schema.Constraint>> =
   "POST /v1/native-mcps/set-enabled": SetNativeMcpEnabledRequest,
   "POST /v1/skills": CreateSkillRequest,
   ...botRequestSchemas,
+  ...feedRequestSchemas,
   "POST /v1/skills/import-remote": ImportRemoteSkillRequest,
   "POST /v1/skills/discover-remote": DiscoverRemoteSkillsRequest,
   "POST /v1/sessions": CreateSessionRequest,
@@ -404,6 +406,7 @@ export const responseSchemas = (): Partial<Record<Endpoint, Schema.Constraint>> 
   "POST /v1/native-mcps/set-enabled": NativeMcpScan,
   "GET /v1/skills": SkillsList,
   ...botResponseSchemas,
+  ...feedResponseSchemas,
   "POST /v1/skills": SkillsList,
   "POST /v1/skills/import-remote": SkillsList,
   "POST /v1/skills/discover-remote": DiscoverRemoteSkillsResult,
@@ -433,14 +436,7 @@ export const responseSchemas = (): Partial<Record<Endpoint, Schema.Constraint>> 
   "POST /v1/machines/invite": MachineInviteResponse,
   "POST /v1/machines/add": AddMachineResponse,
   "DELETE /v1/machines/:machineId": MachinesResponse,
-  "GET /v1/desktop": DesktopStatus,
-  "POST /v1/desktop/packages": DesktopStatus,
-  "POST /v1/desktop/replace-old": DesktopStatus,
-  "POST /v1/desktop/start": DesktopStatus,
-  "DELETE /v1/desktop": DesktopStatus,
-  "POST /v1/desktop/screen": DesktopStatus,
-  "POST /v1/desktop/screen/packages": DesktopStatus,
-  "DELETE /v1/desktop/screen": DesktopStatus,
+  ...desktopResponseSchemas,
   "GET /v1/feature-flags": FeatureFlagsResponse,
   "PUT /v1/feature-flags/:id": FeatureFlagState,
   "GET /v1/sandbox-providers": SandboxProvidersResponse,

@@ -83,7 +83,7 @@ extension SidebarView {
       switch selection {
       case let .session(_, sessionId): environment.workspaces.workspaceId(forSession: sessionId)
       case let .workspace(_, id): id
-      case .archivedWorkspace, .bot, .newChat, .none: nil
+      case .archivedWorkspace, .bot, .feed, .newChat, .none: nil
       }
     guard let workspace = workspaceId.flatMap({ environment.workspaces.workspace(id: $0) }),
       !workspace.isArchived

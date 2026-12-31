@@ -13,11 +13,7 @@ import { startGitDependentWork } from "./git-readiness.js"
 import { makeAttentionSettleScheduler } from "./infra/attention-settle.js"
 import { BrowserProxy } from "./infra/browser-proxy.js"
 import { ClientControlBroker } from "./infra/client-control.js"
-import {
-  fleetLinkFor,
-  FLEET_OUTBOX_RETRY_MS,
-  forgetOldFleetDeliveries
-} from "./infra/fleet-outbox.js"
+import { fleetLinkFor } from "./infra/fleet-outbox.js"
 import { hasExistingListener } from "./infra/listener-probe.js"
 import { readMcpOverlays } from "./infra/mcp-fleet.js"
 import { adoptLegacySyncIdentity } from "./infra/sync-identity.js"
@@ -72,6 +68,7 @@ import type {
   RunningCodevisorServer
 } from "./server-context.js"
 import {
+  startFleetRetries,
   startSharedAccountSweep,
   startWorkspaceGitMonitorIfEnabled,
   subscribeEnvironmentUploads,
@@ -179,12 +176,7 @@ export const makeCodevisorServerApp = (
   routeState.drainSessionQueue = (sessionId) =>
     drainPromptQueue(services, fanout, routeState, config.id, sessionId).catch(swallowError)
   void remoteCreators.flush().catch(swallowError)
-  /* v8 ignore next 4 */
-  const fleetRetry = setInterval(() => {
-    void remoteCreators.flush().catch(swallowError)
-    void forgetOldFleetDeliveries(services).catch(swallowError)
-  }, FLEET_OUTBOX_RETRY_MS)
-  fleetRetry.unref()
+  const stopFleetRetries = startFleetRetries(services, config, remoteCreators.flush)
   const unsubscribeSessionEvents = fanout.subscribe(sessionEvents.listener)
   const unsubscribeJobEvents = services.mcp?.jobs.subscribe(sessionEvents.onJobFinished)
   routeState.announceExecTask = (event, machine) => {
@@ -311,7 +303,7 @@ export const makeCodevisorServerApp = (
       clientControl.close()
       clearInterval(staleTurnSweep)
       stopArchiveRetention()
-      clearInterval(fleetRetry)
+      stopFleetRetries()
       restart.close()
       updateResume.close()
       attentionSettle.close()

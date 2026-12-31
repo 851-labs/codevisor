@@ -1,4 +1,8 @@
-import { FLEET_SESSION_EVENT_PATH, FLEET_THREAD_MESSAGE_PATH } from "@codevisor/api"
+import {
+  FLEET_FEED_PATH,
+  FLEET_SESSION_EVENT_PATH,
+  FLEET_THREAD_MESSAGE_PATH
+} from "@codevisor/api"
 import type { CodevisorDatabaseService, FleetMessage } from "@codevisor/db"
 
 import { run, swallowError } from "../server-context.js"
@@ -80,21 +84,28 @@ const settled = async (options: FleetOutboxOptions, message: FleetMessage): Prom
     await options.machines.invoke(machineId, path, args, origin, attemptSignal(options))
     return true
   } catch (cause) {
-    if (refusedForGood(cause)) return true
-    if (message.path === FLEET_SESSION_EVENT_PATH || message.path === FLEET_THREAD_MESSAGE_PATH) {
+    if (refusedForGood(cause, message)) return true
+    if (worthWaking(message)) {
       await options.wakeMachine?.(message.machineId).catch(swallowError)
     }
     return false
   }
 }
 
+const worthWaking = ({ path, args, machineId }: FleetMessage): boolean => {
+  if (path === FLEET_FEED_PATH) return listOf(args.wakes).includes(machineId)
+  return path === FLEET_SESSION_EVENT_PATH || path === FLEET_THREAD_MESSAGE_PATH
+}
+
+const listOf = (value: unknown): ReadonlyArray<unknown> => (Array.isArray(value) ? value : [])
+
 const RETRYABLE_REFUSALS = new Set([408, 425, 429])
 
-const refusedForGood = (cause: unknown): boolean =>
-  cause instanceof PeerAnswerError &&
-  cause.status >= 400 &&
-  cause.status < 500 &&
-  !RETRYABLE_REFUSALS.has(cause.status)
+const refusedForGood = (cause: unknown, { path }: FleetMessage): boolean => {
+  if (!(cause instanceof PeerAnswerError) || RETRYABLE_REFUSALS.has(cause.status)) return false
+  if (path === FLEET_FEED_PATH) return true
+  return cause.status >= 400 && cause.status < 500
+}
 
 const attemptSignal = (options: FleetOutboxOptions): AbortSignal =>
   options.attemptSignal?.() ?? AbortSignal.timeout(FLEET_ATTEMPT_TIMEOUT_MS)

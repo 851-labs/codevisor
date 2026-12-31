@@ -26,6 +26,10 @@ func navigationPathSummary(_ routes: [HomeRoute]) -> String {
         return "bot(\(serverId)/\(navigationShortID(botId)))"
       case let .agent(serverId, sessionId, _):
         return "agent(\(serverId)/\(navigationShortID(sessionId)))"
+      case .feed:
+        return "feed"
+      case let .feedThread(target):
+        return "feedThread(\(target.rootId.suffix(4)))"
       }
     }.joined(separator: ",") + "]"
 }

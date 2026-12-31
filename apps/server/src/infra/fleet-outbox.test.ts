@@ -120,6 +120,39 @@ describe("fleet outbox", () => {
     expect(await queued()).toEqual([])
   })
 
+  it("wakes a machine for a feed post only when it addresses someone there", async () => {
+    const wakes: string[] = []
+    const { services, outbox, queued } = await outboxFor(
+      async ({ machine }) => {
+        if (machine === "outdated") throw new PeerAnswerError("fleet not found", {}, 500)
+        throw new Error("offline")
+      },
+      {
+        wakeMachine: async (id) => {
+          wakes.push(id)
+        }
+      }
+    )
+    const machines = ["addressed", "bystander", "outdated"]
+    for (const [n, machineId] of machines.entries()) {
+      await run(
+        services.db.enqueueFleetMessage({
+          id: `feed-${machineId}`,
+          machineId,
+          path: "fleet.feed",
+          args: { n, wakes: ["addressed"] },
+          origin,
+          createdAt: new Date(NOW).toISOString()
+        })
+      )
+    }
+
+    await outbox.flush()
+
+    expect(wakes).toEqual(["addressed"])
+    expect(await queued()).toEqual([0, 1])
+  })
+
   it("drops only definitive refusals and retries everything else", async () => {
     const failures: Record<string, unknown> = {
       forbidden: new PeerAnswerError("not that bot", {}, 403),

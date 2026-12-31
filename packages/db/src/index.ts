@@ -53,6 +53,7 @@ export {
 export type { AutoResumeRecord, AutoResumeState } from "./auto-resume-service.js"
 export type { CheckoutPlace } from "./checkouts.js"
 export type { CheckoutsService } from "./checkouts-service.js"
+export type { FeedQuery, FeedService } from "./feed-service.js"
 export type { FleetBotRecord, FleetBotsService } from "./fleet-bots-service.js"
 export type { CreatedAgentsMove } from "./created-agents-service.js"
 export type {

@@ -54,13 +54,14 @@ final class WindowNavigation: SidebarSelectionOwner {
     guard environment != nil else { return }
 
     let previous = deck.activeSlot
+    let focusOwner = detailFocus.focusOwner
     guard let route = WorkspaceDeckRoute(storedSelection) else {
       deck.showNothing()
+      if previous != nil { detailFocus.releaseFocus(heldBy: focusOwner) }
       deckSizes.show(nil, hiding: previous)
       return
     }
     let slot = slot(for: route)
-    let focusOwner = detailFocus.focusOwner
     if deck.show(route, in: slot) { NavigationSwitchTrace.shared.note("builtPage") }
     if slot != previous { detailFocus.releaseFocus(heldBy: focusOwner) }
     deckSizes.show(slot, hiding: previous)

@@ -92,6 +92,10 @@ const CAPABILITY_SKILLS: ReadonlyArray<{ readonly gate: string; readonly line: s
     line: "- Codevisor: read `codevisor`, then `codevisor-agents`, `codevisor-bots`, `codevisor-machines`, `codevisor-clients`, `codevisor-events`, or `codevisor-plugins`."
   },
   {
+    gate: "feed",
+    line: "- The user's feed, where you post what you finished: read `codevisor-feed`."
+  },
+  {
     gate: "bot",
     line: "- Talking to the user (you are a bot; they only see what you send): read `codevisor-messages`."
   }

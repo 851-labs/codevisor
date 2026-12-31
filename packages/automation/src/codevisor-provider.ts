@@ -15,6 +15,7 @@ import { bearerHeaders, requestBody, requestInit, requestUrl } from "./codevisor
 import { resourceResult, responseError, textResult } from "./codevisor-api-response.js"
 import { CODEVISOR_API_TOOLS, type CodevisorApiToolSpec } from "./codevisor-api-tools.js"
 import { codevisorEventTools } from "./codevisor-event-tools.js"
+import { codevisorFeedTools, feedToolDefinitions } from "./codevisor-feed-tools.js"
 import { codevisorIOSTools } from "./codevisor-ios-tools.js"
 import { codevisorPluginTools } from "./codevisor-plugin-tools.js"
 import { codevisorToolName } from "./codevisor-tool-aliases.js"
@@ -23,10 +24,11 @@ import { shapedToolResult } from "./codevisor-tool-shapes.js"
 import { recordOrEmpty, type UnknownRecord } from "./unknown-values.js"
 
 export { CODEVISOR_TOOL_ALIASES, codevisorToolName } from "./codevisor-tool-aliases.js"
+export { feedToolDefinitions } from "./codevisor-feed-tools.js"
 export { CODEVISOR_BOT_TOOL_NAMES } from "./codevisor-api-tools.js"
 
 const commonAgentTools = [...codevisorAgentTools, ...codevisorEventTools, ...codevisorPluginTools]
-const agentTools = [...commonAgentTools, ...codevisorIOSTools]
+const agentTools = [...commonAgentTools, ...codevisorFeedTools, ...codevisorIOSTools]
 
 export const iosToolDefinitions = codevisorIOSTools.map((tool) => tool.definition)
 
@@ -46,7 +48,7 @@ const tools: ReadonlyArray<Tool> = [
 ]
 
 export const codevisorToolNames = (): ReadonlyArray<string> =>
-  [...tools, ...iosToolDefinitions].map((tool) => tool.name)
+  [...tools, ...feedToolDefinitions, ...iosToolDefinitions].map((tool) => tool.name)
 
 const invokeApiTool = async (
   getBaseUrl: () => string,

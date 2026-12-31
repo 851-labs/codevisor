@@ -1,7 +1,9 @@
 import { SHARED_ACCOUNTS_NAMESPACE } from "@codevisor/api"
 
+import { copyMissedMedia } from "./feed/feed-media.js"
+import { FLEET_OUTBOX_RETRY_MS, forgetOldFleetDeliveries } from "./infra/fleet-outbox.js"
 import { startWorkspaceGitMonitor, type WorkspaceGitMonitor } from "./infra/workspace-git.js"
-import { workspaceGitCheckout } from "./server-context.js"
+import { swallowError, workspaceGitCheckout } from "./server-context.js"
 import type {
   CodevisorServerConfig,
   CodevisorServerServices,
@@ -59,6 +61,30 @@ export const subscribeSessionActivity = (
     }
     config.sessionActivity?.update(event.subjectId, active)
   })
+}
+
+const FEED_MEDIA_RETRY_MS = 5 * 60_000
+
+export const startFleetRetries = (
+  services: CodevisorServerServices,
+  config: CodevisorServerConfig,
+  flush: () => Promise<void>
+): (() => void) => {
+  /* v8 ignore next 4 */
+  const deliveries = setInterval(() => {
+    void flush().catch(swallowError)
+    void forgetOldFleetDeliveries(services).catch(swallowError)
+  }, FLEET_OUTBOX_RETRY_MS)
+  /* v8 ignore next 3 */
+  const feedMedia = setInterval(() => {
+    void copyMissedMedia(services, config).catch(swallowError)
+  }, FEED_MEDIA_RETRY_MS)
+  deliveries.unref()
+  feedMedia.unref()
+  return () => {
+    clearInterval(deliveries)
+    clearInterval(feedMedia)
+  }
 }
 
 export const startSharedAccountSweep = (

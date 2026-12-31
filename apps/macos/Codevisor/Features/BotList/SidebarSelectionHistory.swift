@@ -26,7 +26,7 @@ struct SidebarSelectionHistory: ViewModifier {
   }
 
   private func record(_ selection: SidebarSelection?) {
-    guard let selection, selection.owningMode != nil else {
+    guard let selection, selection.staysInHistory else {
       history.leave()
       return
     }

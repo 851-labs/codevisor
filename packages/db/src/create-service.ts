@@ -15,6 +15,7 @@ import { makeDatabaseSpaceService } from "./database-space.js"
 import { makeDeferredArchivesService } from "./deferred-archives.js"
 import { attempt } from "./errors.js"
 import { makeEventsService } from "./events-service.js"
+import { makeFeedService } from "./feed-service.js"
 import { makeFilesService } from "./files-service.js"
 import { makeFleetBotsService } from "./fleet-bots-service.js"
 import { makeFleetOutboxService } from "./fleet-outbox-service.js"
@@ -70,6 +71,7 @@ export const createService = (
     ...makeBotsService(context),
     ...makeBotMessagesService(context),
     ...makeThreadsService(context),
+    ...makeFeedService(context),
     ...makeWorkspacesService(context),
     ...makeCheckoutsService(context),
     ...makeFleetBotsService(context),

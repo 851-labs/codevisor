@@ -100,7 +100,7 @@ enum ComposerAttachmentStaging {
         guard let picked = try await item.loadTransferable(type: PickedMediaFile.self) else {
           throw PickedMediaUnavailable()
         }
-        defer { try? FileManager.default.removeItem(at: picked.url.deletingLastPathComponent()) }
+        defer { picked.discard() }
         let loaded = metadata(
           base: base,
           stamp: stamp,
@@ -163,22 +163,6 @@ nonisolated private struct PickerPreviewImage: Transferable {
   static var transferRepresentation: some TransferRepresentation {
     DataRepresentation(importedContentType: UTType(importedAs: "com.apple.private.photos.thumbnail.standard")) {
       PickerPreviewImage(data: $0)
-    }
-  }
-}
-
-nonisolated private struct PickedMediaFile: Transferable {
-  let url: URL
-
-  static var transferRepresentation: some TransferRepresentation {
-    FileRepresentation(importedContentType: .data) { received in
-      let directory = CodevisorAppVariant.temporaryURL()
-        .appendingPathComponent("ComposerAttachments", isDirectory: true)
-        .appendingPathComponent(UUID().uuidString, isDirectory: true)
-      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-      let url = directory.appendingPathComponent(received.file.lastPathComponent)
-      try FileManager.default.copyItem(at: received.file, to: url)
-      return PickedMediaFile(url: url)
     }
   }
 }

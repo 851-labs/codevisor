@@ -1,6 +1,7 @@
 public enum TranscriptEventKind: Sendable, Equatable, CaseIterable {
   case plugin
   case threadMessage
+  case feedPost
   case agentMessage
   case agentTurnEnded
   case agentWaitingForUser
@@ -31,6 +32,7 @@ public enum TranscriptEventKind: Sendable, Equatable, CaseIterable {
   private static let byType: [String: TranscriptEventKind] = [
     "plugin.event": .plugin,
     TranscriptEvent.threadMessageType: .threadMessage,
+    "feed.post": .feedPost,
     TranscriptEvent.agentMessageType: .agentMessage,
     "session.turn_ended": .agentTurnEnded,
     "session.waiting_for_user": .agentWaitingForUser,

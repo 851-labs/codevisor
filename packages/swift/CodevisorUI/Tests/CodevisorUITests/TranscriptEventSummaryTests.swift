@@ -63,11 +63,21 @@ struct TranscriptEventSummaryTests {
     #expect(TranscriptEventSummary.thread(two, agents: agents).icon == nil)
   }
 
+  @Test("A feed post names who posted it")
+  func feedPosts() {
+    let mine = TranscriptEvent(type: "feed.post", attributes: ["postId": "p1", "from": "user"], body: "")
+    let bots = TranscriptEvent(
+      type: "feed.post", attributes: ["postId": "p2", "agentId": "a1", "name": "Triage"], body: "")
+
+    #expect(TranscriptEventSummary(event: mine, agents: agents).sentence == "You posted in the feed")
+    #expect(TranscriptEventSummary(event: bots, agents: agents).sentence == "Triage posted in the feed")
+  }
+
   @Test("Every event a bot conversation shows has its own label, never the generic Codevisor event")
   func botConversationEventsHaveTheirOwnLabels() {
     let shown = [
       "plugin.event", "thread.message", "session.message", "execution.job_finished", "exec.task_finished",
-      "session.restarted", "session.usage_limit_reset", "question.answered", "bot.created",
+      "session.restarted", "session.usage_limit_reset", "question.answered", "bot.created", "feed.post",
     ].map { TranscriptEvent(type: $0, body: "") }
 
     #expect(Set(shown.map(\.kind)) == Set(TranscriptEventKind.allCases.filter(\.showsInBotConversation)))

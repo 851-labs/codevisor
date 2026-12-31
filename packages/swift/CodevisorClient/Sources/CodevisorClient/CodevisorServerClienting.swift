@@ -132,6 +132,12 @@ public protocol CodevisorServerClienting: BrowserStateClienting, BrowserFaviconC
   func deleteBot(id: String) async throws
   func botConversation(sessionId: UUID, before: Int?, limit: Int) async throws -> ServerBotConversationPage
   func botThreads(botId: String) async throws -> [ServerThread]
+  func feed(before: String?, limit: Int) async throws -> ServerFeedPage
+  func feedPeople() async throws -> [ServerFeedPerson]
+  func feedThread(postId: String) async throws -> ServerFeedThread
+  func createFeedPost(_ request: ServerCreateFeedPostRequest) async throws -> ServerCreatedFeedPost
+  func setFeedPostLiked(id: String, _ liked: Bool) async throws -> ServerFeedPost
+  func deleteFeedPost(id: String) async throws
   func threadMessages(threadId: String, before: Int?, limit: Int) async throws -> ServerThreadMessagePage
   func downloadIOSBuild(sessionId: UUID, buildId: UUID) async throws -> URL
   func iosInstallation(sessionId: UUID, buildId: UUID) async throws -> URL?

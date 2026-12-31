@@ -15,6 +15,7 @@ import type {
 } from "@codevisor/automation"
 import {
   browserResultPageUrl,
+  feedToolDefinitions,
   iosToolDefinitions,
   CodeExecutionToolError,
   codevisorToolName
@@ -108,6 +109,16 @@ const reportBrowserPage = (
 const providerToolName = (serverId: string, toolName: string): string =>
   serverId === "codevisor" ? codevisorToolName(toolName) : toolName
 
+const definitionsFor = (
+  provider: AutomationToolProvider,
+  toolName: string
+): AutomationToolProvider["tools"] => {
+  if (provider.id !== "codevisor") return provider.tools
+  if (toolName.startsWith("feed.")) return feedToolDefinitions
+  if (toolName.startsWith("ios.")) return iosToolDefinitions
+  return provider.tools
+}
+
 const assertAutomationToolArguments = (
   provider: AutomationToolProvider,
   toolName: string,
@@ -116,9 +127,9 @@ const assertAutomationToolArguments = (
   if (provider.id !== "browser" && provider.id !== "computer" && provider.id !== "codevisor") {
     throw new Error(`Unknown automation provider: ${String(provider.id)}`)
   }
-  const tools =
-    provider.id === "codevisor" && toolName.startsWith("ios.") ? iosToolDefinitions : provider.tools
-  const definition = tools.find((candidate) => candidate.name === toolName)
+  const definition = definitionsFor(provider, toolName).find(
+    (candidate) => candidate.name === toolName
+  )
   if (definition === undefined) throw new Error(`Unknown ${provider.id} tool: ${toolName}`)
   const declared = definition.inputSchema.properties
   const properties = isRecord(declared) ? declared : {}
@@ -210,6 +221,9 @@ export const makeGatewayDispatch = (deps: GatewayDispatchDeps) => {
     onApp?: (app: ComputerUseApp) => void
   ): Promise<CallToolResult> => {
     assertAutomationToolArguments(provider, toolName, args)
+    if (provider.id === "codevisor" && toolName.startsWith("feed.")) {
+      await assertFeedAvailable(context, remote)
+    }
     const { callerTitle, ...callContext } = context
     let providerContext: AutomationProviderContext = callContext
     if (provider.id === "computer") {
@@ -270,6 +284,16 @@ export const makeGatewayDispatch = (deps: GatewayDispatchDeps) => {
       return { content: [{ type: "text", text: JSON.stringify(outcome) }] }
     }
     return provider.invoke(providerContext, toolName, safeArgs)
+  }
+
+  const assertFeedAvailable = async (
+    context: AutomationCallContext,
+    remote: GatewayOrigin | undefined
+  ): Promise<void> => {
+    if (remote !== undefined || isExternalClientKey(context.sessionId)) {
+      throw new Error("The feed is for Codevisor chats, on the machine they run on.")
+    }
+    if ((await config.feed?.enabled()) !== true) throw new Error("The feed is turned off.")
   }
 
   const newArtifactCollector = (): SandboxArtifactCollector => ({

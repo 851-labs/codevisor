@@ -146,7 +146,7 @@ struct RootView: View {
     case let .workspace(serverId, id):
       let workspace = entries.entry(id).workspace
       return workspace?.serverId == serverId && workspace?.isRestoring == true ? "Restoring" : ""
-    case .session, .bot, .newChat, .none:
+    case .session, .bot, .feed, .newChat, .none:
       return ""
     }
   }
@@ -193,6 +193,7 @@ struct RootView: View {
       }
       .background(WorkspaceChromeHost(navigation: navigation))
       SidebarSelectionReader(selection: selectionRef) { selection in
+        FeedPage(isShown: selection == .feed) { self.selection = nil }
         transientDetail(store, selection: selection)
       }
     }
@@ -219,7 +220,7 @@ struct RootView: View {
       newChat(store, target: target)
     case .none:
       newChat(store, target: nil)
-    case .session, .workspace, .bot:
+    case .session, .workspace, .bot, .feed:
       EmptyView()
     }
   }
@@ -338,14 +339,19 @@ nonisolated enum SidebarSelection: Hashable, Codable, Sendable {
   case workspace(serverId: String, id: UUID)
   case archivedWorkspace(serverId: String, id: UUID)
   case bot(serverId: String, id: UUID)
+  case feed
   case newChat(NewChatTarget?)
 
   var owningMode: SidebarMode? {
     switch self {
     case .bot: .bots
     case .session, .workspace, .archivedWorkspace: .code
-    case .newChat: nil
+    case .feed, .newChat: nil
     }
+  }
+
+  var staysInHistory: Bool {
+    owningMode != nil || self == .feed
   }
 }
 
@@ -353,7 +359,7 @@ nonisolated extension SidebarSelection? {
   var showsNewChat: Bool {
     switch self {
     case .none, .newChat: true
-    case .session, .workspace, .archivedWorkspace, .bot: false
+    case .session, .workspace, .archivedWorkspace, .bot, .feed: false
     }
   }
 }

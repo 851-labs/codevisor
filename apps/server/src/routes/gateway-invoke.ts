@@ -5,6 +5,8 @@ import {
   FLEET_AGENTS_MOVED_PATH,
   FLEET_EXEC_CONTROL_PATH,
   FLEET_EXEC_TASK_PATH,
+  FLEET_FEED_MEDIA_PATH,
+  FLEET_FEED_PATH,
   FLEET_MIRROR_PATH,
   FLEET_SANDBOX_CHATS_PATH,
   FLEET_SANDBOX_ACTION_PATH,
@@ -17,6 +19,8 @@ import {
 } from "@codevisor/api"
 import type { GatewayOrigin } from "@codevisor/mcp"
 
+import { receiveFeedChange } from "../feed/feed-changes.js"
+import { readFleetMedia } from "../feed/feed-media.js"
 import { FLEET_SANDBOX_AGENT } from "../infra/sandbox-agent-start.js"
 import { failureMessage, HttpFailure, readJson, writeJson } from "../server-context.js"
 import { receiveBotImport } from "./bot-import.js"
@@ -133,6 +137,14 @@ export const routeGatewayInvoke = async (route: RouteContext): Promise<boolean> 
     }))
     return true
   }
+  if (path === FLEET_FEED_PATH) {
+    await answerSandboxAction(response, () => receiveFeedChange(route, call, body.args))
+    return true
+  }
+  if (path === FLEET_FEED_MEDIA_PATH) {
+    await answerSandboxAction(response, () => readFleetMedia(services, call, body.args))
+    return true
+  }
   if (path === FLEET_AGENTS_ARCHIVED_PATH) {
     await answerSandboxAction(response, () => receiveAgentsArchived(route, call, body.args))
     return true
@@ -175,6 +187,10 @@ export const routeGatewayInvoke = async (route: RouteContext): Promise<boolean> 
   }
   if (path === FLEET_EXEC_TASK_PATH) {
     await answerSandboxAction(response, async () => receiveExecTask(routeState, call, body.args))
+    return true
+  }
+  if (isFleetPath(path)) {
+    writeError(response, 404, { message: `Unknown fleet call: ${path}` })
     return true
   }
   const controller = new AbortController()

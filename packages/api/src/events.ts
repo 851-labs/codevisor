@@ -42,6 +42,7 @@ export const EventKind = Schema.Literals([
   "bot.updated",
   "bot.message",
   "thread.message",
+  "feed.changed",
   "sync.changed"
 ])
 export type EventKind = typeof EventKind.Type

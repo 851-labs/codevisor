@@ -19,7 +19,15 @@ extension HomeView {
     }
   #endif
 
+  func closeFeed() {
+    guard path.contains(where: \.isFeed) else { return }
+
+    detailPath = NavigationPath()
+    navigation.closeFeed()
+  }
+
   func openChat(_ session: ChatSession) {
+    if let bot = environment.bots.bot(forSession: session.id, serverId: session.serverId) { return openBot(bot) }
     if session.ownerAgent != nil, !isHome(hostWorkspace(of: session), for: session) {
       IOSNavigationDiagnostics.record("home.openAgent", "session=\(shortID(session.id))")
       openRoute(.agent(serverId: session.serverId, sessionId: session.id))

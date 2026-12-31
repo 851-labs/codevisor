@@ -48,7 +48,7 @@ extension SidebarView {
     case let .session(serverId, sessionId):
       environment.workspaces.workspaceId(forSession: sessionId).map { (serverId, $0) }
     case let .workspace(serverId, id): (serverId, id)
-    case .archivedWorkspace, .bot, .newChat, .none: nil
+    case .archivedWorkspace, .bot, .feed, .newChat, .none: nil
     }
   }
 }
