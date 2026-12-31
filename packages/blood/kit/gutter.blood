@@ -2,7 +2,7 @@
 namespace kit
 
 /// `Removed` is a mark above the line, where others are gone, and `RemovedBelow` one below the last line.
-@derive(Copy, Eq, Show) pub enum GutterMark { None, Added, Changed, Removed, RemovedBelow }
+@derive(Copy, Eq, Show) pub enum GutterMark { None, Added, Changed, Deleted, Removed, RemovedBelow }
 
 /// One line's part of a gutter, in points from the open group. The number ends `pad` before the right edge.
 @derive(Copy) pub struct GutterRow {
@@ -31,6 +31,7 @@ pub fn gutter_row<Msg>(mut v: ui.View<Msg>, r: GutterRow, p: Palette) {
         .None => return
         .Added => (ui.Rect.new(r.x, r.y, GUTTER_MARK_WIDTH, r.h), p.green)
         .Changed => (ui.Rect.new(r.x, r.y, GUTTER_MARK_WIDTH, r.h), p.blue)
+        .Deleted => (ui.Rect.new(r.x, r.y, GUTTER_MARK_WIDTH, r.h), p.red)
         .Removed => (removed_mark(r.x, r.y), p.red)
         .RemovedBelow => (removed_mark(r.x, r.y + r.h), p.red)
     }

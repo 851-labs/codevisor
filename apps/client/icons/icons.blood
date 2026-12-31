@@ -8,6 +8,8 @@ namespace client.icons
     Laptop, Desktop, Server, Sandbox
     EmptyTab, Chat, Terminal, Browser, File, Changes
     Project, Working, Disconnected
+    ChangedFiles, SplitDiff, UnifiedDiff, NextChange, PreviousChange, Viewed, Unviewed, Expand, Collapse, Upload
+    Code, Image, Scope, Comment, Function, Dismiss
 }
 pub fn Icon.symbol(i: Icon) -> kit.Symbol {
     match i {
@@ -16,6 +18,11 @@ pub fn Icon.symbol(i: Icon) -> kit.Symbol {
         .Laptop => .Laptopcomputer, .Desktop => .Macmini, .Server => .ServerRack, .Sandbox => .Shippingbox
         .EmptyTab => .SquareGrid2x2, .Chat => .BubbleLeft, .Terminal => .Terminal, .Browser => .Globe, .File => .Doc
         .Changes => .PlusForwardslashMinus
+        .ChangedFiles => .ListBullet, .SplitDiff => .RectangleSplit2x1, .UnifiedDiff => .ListBulletRectangle
+        .NextChange => .ArrowDown, .PreviousChange => .ArrowUp, .Viewed => .CheckmarkCircleFill, .Unviewed => .Eye
+        .Expand => .ChevronRight, .Collapse => .ChevronDown, .Upload => .TrayAndArrowUp, .Scope => .ArrowTriangleBranch
+        .Code => .ChevronLeftForwardslashChevronRight, .Image => .Photo, .Comment => .BubbleLeft
+        .Function => .Curlybraces, .Dismiss => .Xmark
         .Project => .Folder, .Working => .Ellipsis, .Disconnected => .ExclamationmarkTriangle
     }
 }
