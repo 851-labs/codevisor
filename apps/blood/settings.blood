@@ -51,6 +51,7 @@ namespace codevisor
     PanelAction { generation: u64, id: u64, confirmed: bool = false }
     CancelPanel
     ToggleSubpage { tab: SettingsTab, branches: bool = false }
+    ProjectDetails { owner: ui.Id, remove: bool }
     ChooseCloneFolder { generation: u64 }
     AddProject
     SearchProjects
@@ -294,6 +295,7 @@ fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
             run_panel_button(mut s, generation, id, confirmed)
             if s.settings.server.flow.ask is .Some { cmds.focus(panel_confirm_target("cancel")) }
         }
+        .ProjectDetails { owner, remove } => project_detail_action(mut s, owner, remove)
         .ToggleSubpage { tab, branches } => if tab == previous && tab == .Projects &&
             s.settings.server.connected && !s.settings.server.pending &&
             (s.settings.server.flow.subpage != .Root ||

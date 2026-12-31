@@ -48,6 +48,10 @@ priv fn detail_sections(s: State, project: Project, info: ProjectInfo, width: f3
             }
         }
     }
+    if project.git && editable_project_settings(s) {
+        let action = SettingsAction.ProjectDetails { owner: detail_owner(s), remove: false }
+        form_button(c, "branch", "Change Base Branch…", 178.0, action, mut v)
+    }
     v.col("locations", ui.Box { gap: 10.0 }) { mut v =>
         form_title(c, if project.locations == 1 { "Location" } else { "Locations" }, mut v)
         let box = project_card(c, mut v)
@@ -66,7 +70,11 @@ priv fn detail_sections(s: State, project: Project, info: ProjectInfo, width: f3
                 }
             }
         }
-        form_note(c, "These settings are read-only.", width, mut v)
+        if !editable_project_settings(s) { form_note(c, "These settings are read-only.", width, mut v) }
+    }
+    if editable_project_settings(s) {
+        let action = SettingsAction.ProjectDetails { owner: detail_owner(s), remove: true }
+        form_button(c, "delete", "Delete Project…", 148.0, action, mut v)
     }
 }
 

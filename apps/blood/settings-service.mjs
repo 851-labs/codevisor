@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
-import { builtInHarness } from "./built-in-harness.mjs"
 import { signInPage } from "./settings-sign-in.mjs"
+import { acceptsTarget } from "./settings-target.mjs"
 
 const route = "@settings-panel"
 const capacity = 900 * 1024
@@ -184,6 +184,7 @@ function prepare(tab, page, editable, secureFields, authEnabled) {
   }
   if ((tab === "developer" || tab === "privacy") && page.voice_enabled === true)
     panel.voice_enabled = true
+  if (tab === "deleteProject" && page.impact) panel.impact = page.impact
   const signIn = signInPage(page, panel, editable && secureFields && authEnabled, index)
   if (Buffer.byteLength(JSON.stringify(panel)) > capacity) invalid()
   if (signIn) return { panel, commands, ...signIn }
@@ -251,21 +252,6 @@ export function settingsService(factories, context) {
   let job
   let pending
 
-  function acceptsTarget(input) {
-    return (
-      editable &&
-      context.harnessTargets === true &&
-      input.tab === "harnesses" &&
-      input.token === "" &&
-      input.action === 0 &&
-      input.confirmed === false &&
-      Array.isArray(input.fields) &&
-      input.fields.length === 0 &&
-      Object.keys(input).length === 6 &&
-      builtInHarness(input.harness)
-    )
-  }
-
   function retainSignIn(task, operation, prior) {
     const latest = operation.then(() => {
       const entry = task.result ?? (task.unchanged ? prior : undefined)
@@ -321,7 +307,7 @@ export function settingsService(factories, context) {
           })
           return { route, ok: true, waiting: true, key }
         }
-        invoke = () => factories[tab](context, input.harness)
+        invoke = () => factories[tab](context, input.harness ?? input.project)
       } else {
         if (current?.pending && job) return no
         if (current?.panel.token !== token || current.panel.tab !== tab) return no
@@ -370,6 +356,12 @@ export function settingsService(factories, context) {
           )
             invalid()
           task.launch = { plugin_ticket: ticket, plugin_port: port }
+        }
+        if (page.removal !== undefined) {
+          if (tab !== "deleteProject" || !writing || !confirmed || !context.projectTargets)
+            invalid()
+          prepared.panel.removal = page.removal
+          if (Buffer.byteLength(JSON.stringify(prepared.panel)) > capacity) invalid()
         }
         if (page.voice_clip !== undefined) {
           if (tab !== "voice" || !writing || !confirmed || !context.audioPlayback) invalid()
@@ -461,7 +453,13 @@ export function settingsService(factories, context) {
       return no
     try {
       const input = JSON.parse(line.slice(route.length + 1))
-      if (input?.harness !== undefined && !acceptsTarget(input)) return no
+      if (
+        (input?.harness !== undefined || input?.project !== undefined) &&
+        !acceptsTarget(input, context, editable)
+      )
+        return no
+      if (input?.tab === "deleteProject" && input.token === "" && input.project === undefined)
+        return no
       if (input?.visit !== undefined) {
         if (
           job ||

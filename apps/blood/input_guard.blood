@@ -1,6 +1,7 @@
 namespace codevisor
 
 fn main_allows(s: State, msg: Msg) -> bool {
+    if deleting_project(s) { return msg is .Poll || msg is .ResizePanels }
     if msg is .CloseWindow && entry_queued(s) { return false }
     if msg is .CheckChat { return true }
     if browsing(s) && (msg is .OpenConfig || msg is .PickConfig || msg is .SelectModel || msg is .SetParameter || msg is .RetryParameters ||

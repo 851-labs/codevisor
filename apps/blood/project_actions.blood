@@ -1,0 +1,124 @@
+namespace codevisor
+
+fn detail_owner(s: State) -> ui.Id {
+    ui.key("project-detail").child(s.settings.history.project).child("${s.settings.server.flow.generation}")
+}
+
+fn editable_project_settings(s: State) -> bool {
+    let id = s.settings.history.project
+    return !s.demonstration && s.settings.history.current == .Projects && s.settings.server.connected &&
+        s.navigation.settings_write && !browsing(s) && s.settings.server.flow.subpage == .Root &&
+        !s.settings.server.pending && !s.settings.server.queued && s.settings.server.flow.ask is .None &&
+        settings_project_index(s, id) is .Some && project_info_index(s, id) is .Some
+}
+
+fn project_detail_action(mut s: State, owner: ui.Id, remove: bool) {
+    if !editable_project_settings(s) || owner != detail_owner(s) { return }
+    let .Some(i) = settings_project_index(s, s.settings.history.project) else { return }
+    if !remove && !s.navigation.projects[i].git { return }
+    retire_server_read(mut s.settings.server)
+    s.settings.server.flow.subpage = if remove { .DeleteProject } else { .Branches }
+    s.settings.scroll = .Some(.Start)
+    refresh_server(mut s.settings)
+}
+
+fn deleting_project(s: State) -> bool {
+    s.settings.server.flow.writing && s.settings.server.flow.subpage == .DeleteProject
+}
+
+fn allow_project_removal(s: State, page: SettingsPanel, item: PageButton) -> bool {
+    let .Some(impact) = page.impact else { return false }
+    if s.demonstration || browsing(s) || !s.navigation.settings_write || s.settings.server.flow.subpage != .DeleteProject ||
+        !item.writing || !item.destructive || item.confirm.is_empty() || impact.project != s.settings.history.project ||
+        settings_project_index(s, impact.project) is .None || s.preediting || s.opening is .Some || s.sending is .Some ||
+        s.sources.save is .Some || !s.sources.interaction.marked.is_empty() || s.project_star is .Some || s.closing is .Some ||
+        s.menu != .Closed || s.settings.prompt != .None || s.entry_editor.phase == .Saving || archive_queued(s) ||
+        s.pin is .Some || s.section.write is .Some || rename_queued(s) || s.queue_job is .Some || s.answer is .Some { return false }
+    for row in s.navigation.workspaces {
+        let matches = has_pin(impact.workspaces, row.id)
+        if row.group_project == impact.project && !matches { return false }
+        if !matches { continue }
+        if !row.group_project.is_empty() && row.group_project != impact.project { return false }
+        if unsent(s, row) || unsaved_sources(s, row.id) { return false }
+    }
+    for draft in s.drafts {
+        if has_pin(impact.workspaces, draft.workspace) &&
+            (!draft.queued.is_empty() || draft.delivery is .Some || draft.editing is .Some ||
+             draft.field.doc.len() > 0 || draft.field.cards() > 0) { return false }
+    }
+    true
+}
+
+fn confirmed_removal(settings: SettingsState, impact: ProjectImpact) -> bool {
+    let server = settings.server
+    if settings.history.current != .Projects || settings.history.project != impact.project ||
+        server.target != .Projects || server.flow.subpage != .DeleteProject || !server.flow.writing { return false }
+    let .Some(page) = server.flow.page else { return false }
+    page.tab == "deleteProject" && page.impact is .Some(expected) && expected == impact
+}
+
+priv fn forget_project_workspace(mut s: State, id: str) {
+    s.browser.forget(id, "")
+    forget_console(mut s, id, "")
+    forget_split(mut s.layouts, id, "")
+    forget_section_row(mut s.navigation.pinned, id)
+    let i = s.reopenings.len()
+    while i > 0 {
+        i -= 1
+        if s.reopenings[i].owner.workspace == id { let _ = s.reopenings.remove(i) catch { NotFound {} => return } }
+    }
+    i = s.sources.docs.len()
+    while i > 0 {
+        i -= 1
+        if s.sources.docs[i].workspace == id { let _ = s.sources.docs.remove(i) catch { NotFound {} => return } }
+    }
+}
+
+priv fn forget_project_pages(mut pages: Vec<SettingsPage>, project: str) {
+    let i = pages.len()
+    while i > 0 {
+        i -= 1
+        if pages[i].project == project { let _ = pages.remove(i) catch { NotFound {} => return } }
+    }
+}
+
+fn finish_project_removal(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let .Some(page) = s.settings.server.flow.page else { return }
+    if page.tab != "deleteProject" || s.settings.server.flow.writing || s.settings.server.flow.subpage != .DeleteProject { return }
+    let .Some(result) = page.removal.clone() else { return }
+    if result.project != s.settings.history.project || s.settings.history.current != .Projects { return }
+    let .Some(project) = settings_project_index(s, result.project) else { return }
+    let change = s.project == .Some(project)
+    if change { s.project = .None }
+    else if s.project is .Some(j) && j > project { s.project = .Some(j - 1) }
+    let _ = s.navigation.projects.remove(project) catch { NotFound {} => return }
+    forget_section_row(mut s.navigation.project_stars, result.project)
+    let active = false
+    let i = s.navigation.workspaces.len()
+    while i > 0 {
+        i -= 1
+        let id = s.navigation.workspaces[i].id.clone()
+        if !has_pin(result.workspaces, id) { continue }
+        if s.workspace == .Some(i) {
+            s.workspace = .None
+            s.tab = .None
+            s.split = .None
+            active = true
+        } else if s.workspace is .Some(j) && j > i { s.workspace = .Some(j - 1) }
+        forget_project_workspace(mut s, id)
+        remove_workspace(mut s.navigation, i)
+    }
+    if active && !s.bots { show_composer(mut s, mut cmds) }
+    if change { inspect_parameters(mut s) }
+    retire_server_read(mut s.settings.server)
+    forget_project_pages(mut s.settings.history.back, result.project)
+    forget_project_pages(mut s.settings.history.forward, result.project)
+    s.settings.history.project = ""
+    if !s.settings.history.back.is_empty() {
+        let last = s.settings.history.back.len() - 1
+        let previous = s.settings.history.back[last]
+        if previous.tab == .Projects && previous.project.is_empty() { let _ = s.settings.history.back.pop() ?? SettingsPage { tab: .Projects } }
+    }
+    s.settings.scroll = .Some(.Start)
+    projects_changed(mut s.settings)
+}

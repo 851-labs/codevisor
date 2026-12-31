@@ -1,6 +1,26 @@
 import { safeProjectPath } from "./settings-projects.mjs"
 
 const path = "projects/clone-settings"
+const invalidFolder = "Enter an absolute path or a path like ~/src without a trailing slash."
+const unavailableHome = "Couldn’t verify this machine’s home folder. Enter an absolute path."
+const shellSyntax = /[$`~*[\]{}|&;<>]/
+
+function homeSuffix(folder) {
+  if (folder === "~" || folder === "~/") return ""
+  if (typeof folder !== "string" || !folder.startsWith("~/")) return undefined
+  const suffix = folder.slice(1)
+  if (shellSyntax.test(suffix) || !safeProjectPath(suffix)) return undefined
+  return suffix
+}
+
+async function machineHome(get) {
+  try {
+    const home = (await get("fs/list"))?.path
+    return safeProjectPath(home) ? home : undefined
+  } catch {
+    return undefined
+  }
+}
 
 function location(data) {
   const { baseFolder, defaultBaseFolder } = data ?? {}
@@ -29,14 +49,16 @@ export async function clonePanel({ get, write }) {
     const { baseFolder, defaultBaseFolder } = saved
 
     async function save(folder) {
-      if (folder !== null && !safeProjectPath(folder)) {
-        return form(
-          saved,
-          "Choose a folder or enter an absolute path without a trailing slash.",
-          folder
-        )
+      let target = folder === null ? defaultBaseFolder : folder
+      const suffix = homeSuffix(folder)
+      if (suffix !== undefined) {
+        const home = await machineHome(get)
+        if (!home) return form(saved, unavailableHome, folder)
+        target = home + suffix
       }
-      const expected = { baseFolder: folder ?? defaultBaseFolder, defaultBaseFolder }
+      if (!safeProjectPath(target)) return form(saved, invalidFolder, folder)
+
+      const expected = { baseFolder: target, defaultBaseFolder }
       const latest = location(await get(path))
       if (latest.baseFolder !== baseFolder || latest.defaultBaseFolder !== defaultBaseFolder) {
         return form(
@@ -54,7 +76,7 @@ export async function clonePanel({ get, write }) {
       title: "Clone Location",
       note:
         note ??
-        "Choose where to clone new repositories on this machine. Existing projects stay where they are.",
+        "Enter an absolute path or a path like ~/src for new clones on this machine. Existing projects stay where they are.",
       groups: [{ rows: [{ title: "Default folder", detail: defaultBaseFolder }] }],
       fields: [{ title: "Folder", key: "folder", value }],
       actions: [

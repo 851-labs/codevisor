@@ -8,6 +8,7 @@ import { localProjects } from "./project-choices.mjs"
 import { projectDefaults } from "./project-defaults.mjs"
 import { projectPanel } from "./project-panel.mjs"
 import { projectStars } from "./project-stars.mjs"
+import { projectBinding } from "./settings-project-target.mjs"
 import { settingsProjects } from "./settings-projects.mjs"
 
 export function worktreeProjects({
@@ -83,6 +84,27 @@ export function worktreeProjects({
     throw new Error("Could not verify project settings")
   }
 
+  function bindSettings(project) {
+    const installed = current
+    function check() {
+      if (installed !== current || frame) throw new Error("Projects changed")
+    }
+    return projectBinding(
+      project,
+      installed,
+      async () => {
+        check()
+        const result = await readProject("navigation")
+        check()
+        return result
+      },
+      (next) => {
+        check()
+        publish(next)
+      }
+    )
+  }
+
   function install({ navigation: listing, project }) {
     if (!Number.isSafeInteger(listing.eventCursor) || listing.eventCursor < current.cursor)
       throw new Error("Stale projects")
@@ -101,7 +123,36 @@ export function worktreeProjects({
     Object.assign(view, next.page)
   }
 
+  let changingBase = false
+
+  async function updateBase(id, base, apply) {
+    const installed = current
+    const bound = installed.folders?.get(id)
+    const row = installed.page.projects.find((p) => p.id === id)
+    if (changingBase || frame || !row?.git || row.unavailable || !bound?.repository)
+      throw new Error("Unavailable project")
+    changingBase = true
+    try {
+      const listing = await apply()
+      if (
+        installed !== current ||
+        listing.eventCursor < latest ||
+        !installed.verify(listing).some((p) => p.id === id)
+      )
+        throw new Error("Projects changed")
+      const next = launchProjects([{ ...row }], info.id, listing).get(id)
+      const expected = { ...bound, repository: { ...bound.repository, ...base } }
+      if (!isDeepStrictEqual(next, expected)) throw new Error("Project changed")
+      installed.folders.set(id, next)
+      installed.installed.set(id, next)
+      latest = listing.eventCursor
+    } finally {
+      changingBase = false
+    }
+  }
+
   function discover(listing) {
+    if (changingBase) throw new Error("Updating project")
     const cursor = listing.eventCursor
     if (frame || !Number.isSafeInteger(cursor) || cursor < latest || cursor < current.cursor)
       return undefined
@@ -148,6 +199,8 @@ export function worktreeProjects({
 
   return {
     discover,
+    bindSettings,
+    updateBase,
     get defaults() {
       return current.defaults
     },

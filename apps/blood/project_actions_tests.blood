@@ -1,0 +1,181 @@
+namespace codevisor
+
+priv fn project_action_app() -> State {
+    let s = State {}
+    s.settings.visible = true
+    s.settings.server.connected = true
+    s.settings.server.target = .Projects
+    s.settings.server.projects = .Some([ProjectInfo { id: "aurora" }, ProjectInfo { id: "library" }])
+    s.navigation.settings_write = true
+    s.navigation.connection = "interactive"
+    s.navigation.project_access = true
+    s.navigation.projects = [
+        Project { id: "aurora", name: "Aurora", git: true },
+        Project { id: "library", name: "Library" }
+    ]
+    s.navigation.project_stars = ["aurora", "library"]
+    s.navigation.pinned = ["book", "w"]
+    s.navigation.section_order = ["w", "book"]
+    s.navigation.workspaces = [
+        Workspace { id: "w", name: "Dawn", project: "Aurora", group_project: "aurora", section: "early", heading: "Early", tabs: [Tab { id: "sun", title: "Sun" }] },
+        Workspace { id: "book", name: "Library", project: "Library", group_project: "library", section: "early", tabs: [Tab { id: "story", title: "Story" }] },
+        Workspace { id: "old", name: "Dawn", project: "Aurora", archived: true }
+    ]
+    settings_navigate(mut s.settings.history, .Projects)
+    settings_visit(mut s.settings.history, .Projects, "aurora")
+    move s
+}
+
+priv fn project_step(mut s: State, action: SettingsAction) {
+    let _ = settings_on(mut s, .Settings { action }, ui.Cmds.new<Msg>())
+}
+
+priv fn removal_page(mut s: State) {
+    let owner = detail_owner(s)
+    project_detail_action(mut s, owner, true)
+    assert panel_route(s.settings) == "deleteProject"
+    assert s.settings.server.flow.request.contains("aurora")
+    s.settings.server.queued = false
+    let page = SettingsPanel {
+        tab: "deleteProject", title: "Delete Project", token: "review"
+        impact: .Some(ProjectImpact { project: "aurora", workspaces: ["w", "old"] })
+        actions: [PageButton { id: 1, title: "Delete Project", writing: true, destructive: true, confirm: "Delete Aurora?" }]
+    }
+    install_settings_panel(mut s.settings, move page)
+}
+
+priv fn press_delete(mut s: State, confirmed: bool) {
+    let generation = s.settings.server.flow.generation
+    project_step(mut s, .PanelAction { id: 1, generation, confirmed })
+}
+
+test "Project details actions target only the selected verified project and return to its detail" {
+    let s = project_action_app()
+    let intent = SettingsAction.ProjectDetails { owner: detail_owner(s), remove: false }
+    s.settings.history.project = "library"
+    project_step(mut s, intent)
+    assert !profile_queued(s)
+    s.settings.history.project = "aurora"
+    project_step(mut s, intent)
+    assert profile_queued(s)
+    assert panel_route(s.settings) == "branches"
+    assert s.settings.server.flow.request.contains("aurora")
+    s.settings.server.queued = false
+    refresh_server(mut s.settings)
+    assert s.settings.server.flow.request.contains("aurora")
+    s.settings.server.queued = false
+    project_step(mut s, .ToggleSubpage { tab: .Projects })
+    assert panel_route(s.settings).is_empty() && s.settings.history.project == "aurora"
+    assert profile_queued(s) && s.settings.server.flow.request.is_empty()
+}
+
+test "Project details protect read-only missing disconnected and duplicate projects" {
+    for change in ["mode", "disconnected", "disabled", "unavailable", "missing", "duplicate", "preview"] {
+        let s = project_action_app()
+        let owner = detail_owner(s)
+        if change == "mode" { s.navigation.connection = "read-only" }
+        if change == "disconnected" { s.settings.server.connected = false }
+        if change == "disabled" { s.navigation.settings_write = false }
+        if change == "unavailable" { s.navigation.projects[0].unavailable = true }
+        if change == "missing" { s.settings.server.projects = .None }
+        if change == "duplicate" { s.navigation.projects.push(Project { id: "aurora", name: "Another" }) }
+        if change == "preview" { s.demonstration = true }
+        assert !editable_project_settings(s)
+        for remove in [false, true] { project_step(mut s, .ProjectDetails { owner, remove }) }
+        assert !profile_queued(s) && s.settings.server.flow.subpage == .Root
+    }
+}
+
+test "Delete Project requires explicit confirmation and rechecks drafts and workspace membership" {
+    for change in ["cancel", "draft", "added", "moved", "link", "readonly"] {
+        let s = project_action_app()
+        removal_page(mut s)
+        press_delete(mut s, true)
+        assert !profile_queued(s)
+        press_delete(mut s, false)
+        assert s.settings.server.flow.ask is .Some && !profile_queued(s)
+        if change == "cancel" { project_step(mut s, .CancelPanel) }
+        if change == "draft" { s.drafts.push(ChatDraft { workspace: "w", route: "sun", field: Prompt.new("Keep") }) }
+        if change == "added" { s.navigation.workspaces[1].group_project = "aurora" }
+        if change == "moved" { s.navigation.workspaces[0].group_project = "library" }
+        if change == "link" { s.settings.history.project = "library" }
+        if change == "readonly" { s.navigation.connection = "read-only" }
+        press_delete(mut s, true)
+        assert !profile_queued(s) && !deleting_project(s)
+        assert s.navigation.projects.len() == 2 && s.navigation.workspaces.len() == 3
+    }
+}
+
+test "Delete Project blocks original files with unsaved edits and ignores unrelated drafts" {
+    let app = save_input_app()
+    app.input(.Commit { text: "keep" })
+    let s = project_action_app()
+    removal_page(mut s)
+    s.sources = move app.s.sources
+    assert unsaved_sources(s, "w")
+    press_delete(mut s, false)
+    assert s.settings.server.flow.ask is .None && !s.settings.server.flow.error.is_empty()
+    s.sources = SourceShelf {}
+    s.drafts.push(ChatDraft { workspace: "book", route: "story", field: Prompt.new("Keep") })
+    press_delete(mut s, false)
+    assert s.settings.server.flow.ask is .Some
+}
+
+priv fn complete_deletion(mut s: State, outcome: str) {
+    removal_page(mut s)
+    press_delete(mut s, false)
+    press_delete(mut s, true)
+    assert s.settings.server.flow.writing && s.settings.server.queued
+    assert !main_allows(s, .Dismiss) && main_allows(s, .Poll)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    profile_tick(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(line) && line.contains("review")
+    assert replies.try_send(Reply { route: "@settings-panel", key: "job", ok: true, waiting: true }) is .Ok
+    profile_tick(mut s, requests, replies, true, mut cmds)
+    panel_poll(mut s.settings)
+    profile_tick(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(poll) && poll.contains("job")
+    let impact = ProjectImpact { project: "aurora", workspaces: ["w", "old"] }
+    if outcome == "owner" { impact.project = "library" }
+    if outcome == "membership" { impact.workspaces = ["book"] }
+    let result = SettingsPanel { tab: "deleteProject", title: "Project Deleted", token: "done", removal: .Some(move impact) }
+    let done = Reply { route: "@settings-panel", key: "job", ok: outcome != "lost", panel: .Some(move result) }
+    assert replies.try_send(move done) is .Ok
+    profile_tick(mut s, requests, replies, true, mut cmds)
+    assert !deleting_project(s)
+}
+
+test "Delete Project removes verified chats pins archives and stars and keeps the remaining project selected" {
+    for selected in [0u64, 1u64] {
+        let s = project_action_app()
+        s.project = .Some(selected)
+        s.workspace = .Some(selected)
+        s.tab = .Some(0)
+        complete_deletion(mut s, "ok")
+        assert listing_projects(s) && s.settings.server.queued
+        assert s.navigation.projects.len() == 1 && s.navigation.projects[0].id == "library"
+        assert s.navigation.workspaces.len() == 1 && s.navigation.workspaces[0].id == "book"
+        assert s.navigation.workspaces[0].heading == "Early"
+        assert s.navigation.project_stars.len() == 1 && s.navigation.project_stars[0] == "library"
+        assert s.navigation.pinned.len() == 1 && s.navigation.pinned[0] == "book"
+        assert s.navigation.section_order.len() == 1 && s.navigation.section_order[0] == "book"
+        if selected == 0 { assert s.project is .None && s.workspace is .None && s.tab is .None }
+        else { assert s.project == .Some(0) && s.workspace == .Some(0) && s.tab == .Some(0) }
+        settings_step(mut s.settings.history, false)
+        assert s.settings.history.current == .General
+    }
+}
+
+test "Delete Project refuses unrelated workspace receipts and retains the list on an uncertain write" {
+    for error in ["owner", "membership", "lost"] {
+        let s = project_action_app()
+        complete_deletion(mut s, error)
+        assert s.settings.server.flow.failed
+        assert s.navigation.projects.len() == 2 && s.navigation.workspaces.len() == 3
+        assert s.navigation.pinned.len() == 2 && !profile_queued(s)
+    }
+}
