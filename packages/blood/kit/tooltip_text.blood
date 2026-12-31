@@ -6,7 +6,11 @@ pub fn tooltip_text(name: str, shortcut: str) -> str {
     if shortcut.is_empty() { name.clone() } else { "$name  $shortcut" }
 }
 
-fn is_shortcut(hint: str) -> bool { ["⌘", "⌃", "⌥", "⇧"].any { k => hint.contains(k) } }
+const WINDOWS_PREFIXES: [str; 4] = ["Win+", "Ctrl+", "Alt+", "Shift+"]
+
+fn is_shortcut(hint: str) -> bool {
+    MODIFIERS.any({ k => hint.contains(k) }) || WINDOWS_PREFIXES.any({ k => hint.starts_with(k) && hint.len() > k.len() })
+}
 
 /// The name and the shortcut of a `tooltip_text`. Other text has no shortcut.
 pub fn split_tooltip(text: str) -> (str, str) {
