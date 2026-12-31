@@ -54,7 +54,8 @@ fn choose_location(mut s: State, project: str, worktree: bool, mut cmds: ui.Cmds
 }
 
 fn manage_project(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if s.opening is .Some || remote_start(s) { return }
+    if s.opening is .Some { return }
+    if remote_start(s) { begin_directory(mut s, mut cmds); return }
     let project = ""
     if s.menu == .Locations {
         let .Some(i) = git_project(s) else { return }

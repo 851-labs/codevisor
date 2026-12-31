@@ -5,18 +5,33 @@ import { isUuid } from "../../packages/db/src/ids.ts"
 import { cloneUrl } from "./clone-input.mjs"
 import { launchProjects } from "./launch-project.mjs"
 import { inspectCloneFolder } from "./project-folder.mjs"
-import { registeredProjectAt } from "./project-registration.mjs"
+import { registeredFolderAt, registeredProjectAt } from "./project-registration.mjs"
+import { relayProfile } from "./remote-checkout.mjs"
 import { identityKey } from "./repository-key.mjs"
 
 export function cloneResult(input) {
   try {
-    return verifyClone(input)
+    const { path, project, server } = verifiedReceipt(input, registeredProjectAt)
+    if (input.inspect === undefined) inspectCloneFolder(input.repo, path)
+    else checkDirectory(path, input.inspect)
+    ensure(Object.keys(server).every((field) => server[field] === input.info[field]))
+    return { navigation: input.navigation, project: project.id }
   } catch {
     throw new Error("Could not verify cloned project")
   }
 }
 
-function verifyClone({ repo, info, baseline, navigation, receipt, id, url, inspect }) {
+export function connectedClone(input) {
+  try {
+    ensure(relayProfile(input.info))
+    const { path, project } = verifiedReceipt(input, registeredFolderAt)
+    return { path, project: project.id }
+  } catch {
+    throw new Error("Could not verify remote clone")
+  }
+}
+
+function verifiedReceipt({ info, baseline, navigation, receipt, id, url }, find) {
   ensure(typeof id === "string" && isUuid(id) && id === id.toLowerCase())
   const server = { kind: info.kind, id: info.id, machineId: info.machineId }
   const key = repositoryKey(url)
@@ -24,8 +39,8 @@ function verifyClone({ repo, info, baseline, navigation, receipt, id, url, inspe
   const location = receipt.locations.find((row) => row.serverId === server.id)
   const path = location.folderPath
 
-  const previous = registeredProjectAt(server, baseline, path, 0)
-  const project = registeredProjectAt(server, navigation, path, baseline.eventCursor + 1)
+  const previous = find(server, baseline, path, 0)
+  const project = find(server, navigation, path, baseline.eventCursor + 1)
   ensure(isDeepStrictEqual(project, receipt))
   checkRepository(navigation, server, project, location, key)
   checkClaims(navigation, project, path, key, id)
@@ -34,10 +49,7 @@ function verifyClone({ repo, info, baseline, navigation, receipt, id, url, inspe
   if (previous) checkAdoption(baseline, navigation, previous, project, path)
   else checkNewProject(baseline, navigation, project, location, id)
 
-  if (inspect === undefined) inspectCloneFolder(repo, path)
-  else checkDirectory(path, inspect)
-  ensure(Object.keys(server).every((field) => server[field] === info[field]))
-  return { navigation, project: project.id }
+  return { server, project, path }
 }
 
 function ensure(condition) {

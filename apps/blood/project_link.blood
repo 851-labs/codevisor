@@ -1,11 +1,12 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum ProjectWork { Open, Close, Choose, Add, Clone, CheckClone, StopClone }
+@derive(Copy, Eq) enum ProjectWork { Open, Close, Choose, Add, Clone, CheckClone, StopClone, Directory }
 
 struct ProjectJob {
     kind: ProjectWork
     generation: u64
     payload: str
+    relay: str = ""
 }
 
 struct ProjectLink {
@@ -31,7 +32,7 @@ struct ProjectLink {
 }
 
 fn queue_project(mut s: State, kind: ProjectWork, move payload: str) {
-    s.project_link.jobs.push(ProjectJob { kind, generation: s.project_form.generation, payload: move payload })
+    s.project_link.jobs.push(ProjectJob { kind, generation: s.project_form.generation, payload: move payload, relay: s.project_form.directory.relay.clone() })
 }
 
 priv fn pick_project(live: bool) -> Option<Vec<str>> needs { ui.desktop.Host } fails { ui.desktop.Error } {
@@ -68,6 +69,16 @@ priv fn current_project_job(s: State, job: ProjectJob) -> bool {
 
 fn finish_project_work(mut s: State, job: ProjectJob, move reply: Reply, mut cmds: ui.Cmds<Msg>) {
     if job.kind == .Close || !current_project_job(s, job) { return }
+    if job.kind == .Directory { finish_directory(mut s, job, move reply, mut cmds); return }
+    if job.relay != s.project_form.directory.relay { return }
+    if !job.relay.is_empty() {
+        if job.kind == .Clone || job.kind == .CheckClone || job.kind == .StopClone {
+            let matches = directory_current(s, job.relay) && reply.route == "@directory" &&
+                !reply.key.is_empty() && reply.key == s.project_form.directory.page.key
+            finish_clone(mut s, job.kind, matches, move reply, mut cmds)
+        }
+        return
+    }
     let same = reply.route == "@add-project" && !reply.key.is_empty() &&
         (job.kind == .Open || reply.key == s.project_form.key)
     if job.kind == .Clone || job.kind == .CheckClone || job.kind == .StopClone {
@@ -154,7 +165,13 @@ fn project_form_tick(mut s: State, requests: std.sync.Channel<str>, replies: std
     }
     let .Ok(job) = try s.project_link.jobs.remove(0) else { return false }
     if job.kind == .Close || current_project_job(s, job) {
-        if requests.try_send("@add-project:${job.payload}") is .Ok {
+        let remote = !job.relay.is_empty()
+        if remote && !directory_current(s, job.relay) {
+            if job.kind != .Close { finish_project_work(mut s, job, Reply { route: "@directory", ok: false }, mut cmds) }
+            return false
+        }
+        let route = if remote { machine_query(job.relay, "@directory:${job.payload}") } else { "@add-project:${job.payload}" }
+        if requests.try_send(move route) is .Ok {
             job.payload = ""
             s.project_link.pending = .Some(move job)
             cmds.after(std.time.millis(32), .Poll)

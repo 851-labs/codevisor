@@ -91,10 +91,10 @@ async function fixture(t, overrides = {}) {
   return { ...f, next, join, list, machines, fleet, api, local, snapshot, images }
 }
 
-async function prepared(next, key) {
+async function prepared(next, key, selection = choice) {
   const relay = (line) => next("@peer:" + key + ":" + line)
   await relay("@models-refresh")
-  for (const route of ["@models", "@parameters:" + JSON.stringify(choice)]) {
+  for (const route of ["@models", "@parameters:" + JSON.stringify(selection)]) {
     for (let i = 0; i < 100; i++) {
       const reply = await relay(route)
       assert.equal(reply.route, route)

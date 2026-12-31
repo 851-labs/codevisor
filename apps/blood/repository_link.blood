@@ -22,8 +22,8 @@ namespace codevisor
 }
 
 fn request_clone(mut s: State, kind: ProjectWork, mut cmds: ui.Cmds<Msg>) {
-    if !s.navigation.can_add_project || s.project_form.repository.waiting || s.project_form.key.is_empty() { return }
-    let key = s.project_form.key.clone()
+    if !can_use_repository(s) || s.project_form.repository.waiting || repository_key(s.project_form).is_empty() { return }
+    let key = repository_key(s.project_form)
     let payload = ""
     if kind == .Clone {
         let request = CloneStart {

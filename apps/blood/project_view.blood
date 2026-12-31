@@ -95,8 +95,8 @@ fn project_footer_title(menu: Menu) -> str {
 }
 
 fn project_footer(s: State, index: u64, mut v: ui.View<Msg>) {
-    if remote_start(s) { return }
-    let title = project_footer_title(s.menu)
+    if !has_project_footer(s) { return }
+    let title = project_footer_label(s)
     v.spacer("list-end", .Fill, .Fixed(4.0))
     let line = v.style(ui.Style { bg: .Some(ink(s.colors.choice_separator)) })
     v.rect("rule", ui.Box { h: .Fixed(1.0), style: line })
@@ -105,7 +105,7 @@ fn project_footer(s: State, index: u64, mut v: ui.View<Msg>) {
     v.row("manage", ui.Box { h: .Fixed(24.0), gap: 8.0, align: .Center, pad: ui.Insets { left: 31.0 }, style: item }) { mut v =>
         v.on_click(.ManageProjects)
         action_name(mut v, title)
-        symbol(mut v, "gear", "gearshape.fill", 12.0, 16.0, s.colors.group_title)
+        symbol(mut v, "gear", if remote_start(s) { "plus" } else { "gearshape.fill" }, 12.0, 16.0, s.colors.group_title)
         project_label(title, 140.0, s.colors.choice_text, mut v)
     }
 }

@@ -16,7 +16,7 @@ import {
 import { planReply } from "./plan-review.mjs"
 import { maxPromptBytes } from "./prompt-input.mjs"
 import { queueCards } from "./queue-files.mjs"
-import { openRoute } from "./reader-routes.mjs"
+import { changeCallbacks, openRoute } from "./reader-routes.mjs"
 import { validId } from "./records.mjs"
 import { documentResponse } from "./save-document.mjs"
 import { savePicture } from "./save-picture.mjs"
@@ -35,22 +35,6 @@ const lineFeed = 10
 const carriageReturn = 13
 const disconnected = Symbol("disconnected")
 const disconnectCodes = new Set(["EPIPE", "ECONNRESET", "ERR_STREAM_PREMATURE_CLOSE"])
-const changeCallbacks = {
-  "@call": "call",
-  "@relative": "relative",
-  "@selection": "selection",
-  "@defaults": "defaults",
-  "@draft": "draft",
-  "@toggle": "toggle",
-  "@pin": "pin",
-  "@section": "section",
-  "@project-star": "star",
-  "@rename": "rename",
-  "@attention": "attention",
-  "@bot-read": "botRead",
-  "@archive": "archive",
-  "@favorite": "favorite"
-}
 
 export async function submission(line, submit) {
   const failed = { route: "@send", ok: false }

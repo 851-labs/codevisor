@@ -10,10 +10,10 @@ import { launchProjects } from "./launch-project.mjs"
 import { liveActions } from "./live.mjs"
 import { modelDefaults } from "./model-defaults.mjs"
 import { modelScope } from "./model-scope.mjs"
-import { machineProjectGroups } from "./project-choices.mjs"
 import { validId } from "./records.mjs"
 import { remoteCheckouts } from "./remote-checkout.mjs"
 import { machineRegistry } from "./remote-navigation.mjs"
+import { connectedProjects, remoteProjects } from "./remote-projects.mjs"
 import { remoteUploadLimit } from "./remote-routes.mjs"
 import { remoteTransport } from "./remote-transport.mjs"
 import { remoteTree, treeInfo, treeRead } from "./remote-tree.mjs"
@@ -87,9 +87,7 @@ async function room(transport, target, storage, assets) {
   })
   const navigation = await get("navigation")
   const { routes, ...view } = project(info, navigation)
-  view.projects = machineProjectGroups(info.id, navigation, transport.sandbox).map(
-    (group) => group.choice
-  )
+  view.projects = connectedProjects(info, navigation, transport.sandbox)
   const maximum = info.maxUploadBytes
   const limit =
     assets?.files && Number.isSafeInteger(maximum) && maximum > 0
@@ -292,6 +290,7 @@ async function room(transport, target, storage, assets) {
 
   const callbacks = {
     ...(rename && { rename: rename.change }),
+    ...(!transport.sandbox && { directory: remoteProjects(info, transport, registry) }),
     attention: registry.attention,
     relative: overview.action,
     fork: actions.forks?.apply,

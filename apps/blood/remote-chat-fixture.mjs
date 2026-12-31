@@ -33,7 +33,30 @@ export async function remoteFixture(lib, options = {}) {
     const route = path.slice(4)
     let value,
       status = 200
-    if (
+    if (data.cloneProject && route.startsWith("projects/from-git")) {
+      const response = await data.cloneProject(
+        method,
+        route,
+        body?.length ? JSON.parse(body.toString()) : undefined
+      )
+      status = response.status
+      value = response.value
+    } else if (
+      data.directories &&
+      (route === "projects/recommendations?limit=12" ||
+        route.startsWith("fs/list") ||
+        route.startsWith("fs/entries?") ||
+        route === "fs/mkdir" ||
+        (method === "POST" && route === "projects"))
+    ) {
+      const result = await data.directories(
+        method,
+        route,
+        body?.length ? JSON.parse(body.toString()) : undefined
+      )
+      value = result.value
+      status = result.status
+    } else if (
       data.agentChange &&
       ((method === "PUT" && route.includes("/panes/")) ||
         (method === "PATCH" && route.startsWith("sessions/")) ||

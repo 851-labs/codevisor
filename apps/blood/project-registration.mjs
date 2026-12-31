@@ -103,6 +103,12 @@ export function projectRegistration({ info, get, post, inspect }) {
 }
 
 export function registeredProjectAt(server, navigation, path, cursor) {
+  const project = registeredFolderAt(server, navigation, path, cursor)
+  if (project && !listed(server, navigation, project)) throw failure()
+  return project
+}
+
+export function registeredFolderAt(server, navigation, path, cursor) {
   checkProjectSnapshot(server, navigation, cursor)
   const project = owner(navigation, path)
   if (!project) {
@@ -112,7 +118,6 @@ export function registeredProjectAt(server, navigation, path, cursor) {
 
   registration(server, navigation, project, path)
   checkCheckout(navigation, server, project.id, path)
-  if (!listed(server, navigation, project)) throw failure()
   return project
 }
 

@@ -158,6 +158,7 @@ namespace codevisor
     pinned: Vec<str> = []
     folders: Vec<FolderSuggestion> = []
     chosen: str = ""
+    directory: Option<DirectoryPage> = .None
     project_page: Option<ProjectPage> = .None
     clone_status: Option<CloneStatus> = .None
     project_stars: Vec<str> = []

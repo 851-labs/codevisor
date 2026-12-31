@@ -43,18 +43,33 @@ fn repository_name(url: str) -> str {
     text[start..end].clone()
 }
 
+fn repository_key(b: ProjectForm) -> str {
+    if b.directory.relay.is_empty() { return b.key.clone() }
+    b.directory.page.key.clone()
+}
+
+fn can_use_repository(s: State) -> bool {
+    if s.project_form.directory.relay.is_empty() { return s.navigation.can_add_project }
+    directory_current(s, s.project_form.directory.relay)
+}
+
+fn repository_origin(b: ProjectForm) -> ui.Id {
+    if !b.directory.relay.is_empty() { return directory_sheet_id().child("buttons").child("clone") }
+    project_clone_id()
+}
+
 fn can_clone(s: State) -> bool {
     let b = s.project_form
     let r = b.repository
-    if browsing(s) || s.menu != .AddProject || !r.visible || !s.navigation.can_add_project || r.waiting ||
-        b.loading || b.saving || b.uncertain || b.choosing || b.checking || b.key.is_empty() { return false }
+    if browsing(s) || s.menu != .AddProject || !r.visible || !can_use_repository(s) || r.waiting ||
+        b.loading || b.saving || b.uncertain || b.choosing || b.checking || repository_key(b).is_empty() { return false }
     if r.phase == .Unconfirmed { return !r.ticket.is_empty() }
     r.phase == .Edit && r.url.marked_line.is_empty() && r.name.marked_line.is_empty() &&
         !std.text.trim(r.url.value).is_empty() && r.url.value.len() <= 4096 && r.name.value.len() <= 255
 }
 
 fn open_repository(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if browsing(s) || (s.navigation.can_add_project && s.project_form.key.is_empty()) { return }
+    if browsing(s) || (can_use_repository(s) && repository_key(s.project_form).is_empty()) { return }
     let visit = s.project_form.repository.visit + 1
     if s.project_form.repository.ticket.is_empty() {
         s.project_form.repository = RepositoryForm { visit, visible: true }
@@ -72,11 +87,11 @@ fn back_from_repository(mut s: State, mut cmds: ui.Cmds<Msg>) {
     let phase = s.project_form.repository.phase
     if phase == .Edit {
         s.project_form.repository = RepositoryForm { visit: s.project_form.repository.visit + 1 }
-        cmds.focus(project_clone_id())
+        cmds.focus(repository_origin(s.project_form))
     } else if phase == .Unconfirmed && !s.project_form.repository.waiting {
         s.project_form.repository.visible = false
         if s.project_form.repository.ticket.is_empty() { dismiss_project_form(mut s, mut cmds) }
-        else { cmds.focus(project_clone_id()) }
+        else { cmds.focus(repository_origin(s.project_form)) }
     } else if phase != .Cancelling && !s.project_form.repository.stop {
         if s.project_form.repository.waiting {
             s.project_form.repository.stop = true
@@ -89,10 +104,10 @@ fn back_from_repository(mut s: State, mut cmds: ui.Cmds<Msg>) {
 fn repository_action(mut s: State, generation: u64, visit: u64, move action: RepositoryAction, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .AddProject || s.project_form.generation != generation || !s.project_form.repository.visible ||
         visit != s.project_form.repository.visit { return }
-    if browsing(s) {
+    if browsing(s) || (!s.project_form.directory.relay.is_empty() && !can_use_repository(s)) {
         if action is .Back {
             s.project_form.repository = RepositoryForm { visit: visit + 1 }
-            cmds.focus(project_clone_id())
+            cmds.focus(repository_origin(s.project_form))
         }
         return
     }

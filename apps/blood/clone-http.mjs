@@ -14,24 +14,28 @@ const errors = new Set([
 ])
 
 export function cloneHttp(record, stop, checkMachine) {
+  const base = "http://127.0.0.1:" + record.port + "/v1/"
+  return cloneRequests((path, options) => fetch(base + path, options), stop.signal, checkMachine)
+}
+
+export function cloneRequests(send, signal, checkMachine) {
   async function verify() {
-    stop.signal.throwIfAborted()
+    signal.throwIfAborted()
     await checkMachine()
-    stop.signal.throwIfAborted()
+    signal.throwIfAborted()
   }
 
   async function exchange(method, id, body) {
     if (typeof id !== "string" || !jobId.test(id)) throw new Error("Invalid clone job")
     await verify()
-    const base = "http://127.0.0.1:" + record.port + "/v1/projects/from-git"
-    const url = base + (method === "POST" ? "?background=1" : "/" + id)
+    const url = "projects/from-git" + (method === "POST" ? "?background=1" : "/" + id)
     const request =
       method === "POST"
         ? { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
         : { method }
-    const response = await fetch(url, {
+    const response = await send(url, {
       ...request,
-      signal: AbortSignal.any([stop.signal, AbortSignal.timeout(10000)]),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
       redirect: "error"
     })
     const { status } = response

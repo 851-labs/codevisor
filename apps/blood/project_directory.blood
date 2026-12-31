@@ -1,0 +1,252 @@
+namespace codevisor
+
+@derive(std.Json) struct HostFolder {
+    name: str
+    git: bool
+    location: str = ""
+}
+
+@derive(std.Json) struct DirectoryPage {
+    key: str = ""
+    path: str = ""
+    hidden: bool = false
+    suggestions: bool = false
+    total: u64 = 0
+    offset: u64 = 0
+    entries: Vec<HostFolder> = []
+}
+
+@derive(std.Json) struct DirectoryIndex {
+    op: str = "child"
+    key: str
+    index: u64
+}
+
+@derive(std.Json) struct DirectoryRequest {
+    op: str
+    @std.Json(omit_empty) key: str = ""
+    @std.Json(omit_empty) value: str = ""
+    @std.Json(omit_empty) confirmed: Option<bool> = .None
+}
+
+struct DirectoryBrowser {
+    relay: str = ""
+    visit: u64 = 0
+    page: DirectoryPage = DirectoryPage {}
+    field: str = ""
+    input: ui.TextField = ui.TextField {}
+    command: str = ""
+    cursor: u64 = 0
+}
+
+enum DirectoryAction {
+    Edit { change: ui.FieldChange }
+    Entry { create: bool }
+    Back
+    Clone
+    Submit
+    Visit { index: u64 }
+    Navigate { key: ui.KeyIn }
+    Request { op: str }
+}
+
+fn directory_current(s: State, relay: str) -> bool {
+    valid_reader_ticket(relay) && s.machines.key == relay && machine_target_available(s) &&
+        !in_sandbox(s) && !s.machines.remote.launch.is_empty()
+}
+
+fn has_project_footer(s: State) -> bool {
+    !remote_start(s) || (s.menu == .Projects && directory_current(s, s.machines.key))
+}
+
+fn project_footer_label(s: State) -> str {
+    if remote_start(s) { "Add Project…" } else { project_footer_title(s.menu) }
+}
+
+fn ProjectForm.folder_message(b: ProjectForm, move action: DirectoryAction) -> Msg {
+    .Directory { generation: b.generation, visit: b.directory.visit, action: move action }
+}
+
+priv fn send_directory(mut s: State, request: DirectoryRequest, mut cmds: ui.Cmds<Msg>) {
+    s.project_form.loading = true
+    s.project_form.saving = request.confirmed == .Some(true)
+    s.project_form.note = ""
+    s.project_form.directory.command = request.op.clone()
+    queue_project(mut s, .Directory, std.json.encode<DirectoryRequest>(request))
+    cmds.after(std.time.millis(0), .Poll)
+}
+
+fn begin_directory(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Projects || !directory_current(s, s.machines.key) || showing_picture(s) { return }
+    dismiss_menu(mut s, mut cmds)
+    s.project_form = ProjectForm {
+        generation: s.project_form.generation + 1, origin: picker_anchor(.Projects)
+        directory: DirectoryBrowser { relay: s.machines.key.clone() }
+    }
+    s.menu = .AddProject
+    send_directory(mut s, DirectoryRequest { op: "browse" }, mut cmds)
+}
+
+fn close_directory(mut s: State) {
+    if s.project_form.directory.page.key.is_empty() || s.project_form.loading { return }
+    let request = DirectoryRequest { op: "close", key: s.project_form.directory.page.key.clone() }
+    queue_project(mut s, .Close, std.json.encode<DirectoryRequest>(request))
+}
+
+fn select_directory_project(mut s: State, move page: ProjectPage, mut cmds: ui.Cmds<Msg>) -> bool {
+    if page.selected.is_empty() || page.can_star_projects || !page.project_stars.is_empty() { return false }
+    let selected: Option<u64> = .None
+    for i in 0..page.projects.len() {
+        if page.projects[i].id == page.selected {
+            if selected is .Some || page.projects[i].unavailable { return false }
+            selected = .Some(i)
+        }
+    }
+    if selected is .None { return false }
+    s.machines.remote.projects = move page.projects
+    s.machines.project = selected
+    s.project_form.directory.page.key = ""
+    close_project_form(mut s)
+    cmds.focus(picker_anchor(.Projects))
+    inspect_parameters(mut s, true)
+    true
+}
+
+priv fn valid_directory_page(page: DirectoryPage) -> bool {
+    if !valid_reader_ticket(page.key) || !page.path.starts_with("/") || page.path.len() > 4096 ||
+        page.offset > page.total || page.entries.len() != std.num.min(64u64, page.total - page.offset) { return false }
+    if page.suggestions && (page.total > 12 || page.offset != 0) { return false }
+    for child in page.entries {
+        if page.suggestions {
+            if !child.location.starts_with("/") || child.location.len() > 4096 || !child.location.ends_with("/${child.name}") { return false }
+        } else if !child.location.is_empty() { return false }
+        if child.name.is_empty() || child.name.len() > 1024 || child.name.contains("/") || child.name == "." || child.name == ".." { return false }
+    }
+    true
+}
+
+fn finish_directory(mut s: State, job: ProjectJob, move reply: Reply, mut cmds: ui.Cmds<Msg>) {
+    if job.relay.is_empty() || job.relay != s.project_form.directory.relay { return }
+    let write = s.project_form.saving
+    let command = std.mem.replace(mut s.project_form.directory.command, "")
+    s.project_form.loading = false
+    s.project_form.saving = false
+    let same = directory_current(s, job.relay) && reply.route == "@directory" && reply.ok &&
+        reply.key == s.project_form.directory.page.key
+    if same && command == "use" && write && reply.directory is .None {
+        if std.mem.replace(mut reply.project_page, .None) is .Some(page) &&
+            select_directory_project(mut s, move page, mut cmds) { return }
+    }
+    if same && command != "use" && reply.project_page is .None {
+        if std.mem.replace(mut reply.directory, .None) is .Some(page) && valid_directory_page(page) &&
+            page.key != s.project_form.directory.page.key {
+            s.project_form.repository.ticket = ""
+            if reply.clone_status is .Some(status) && status.phase == "checking" && valid_reader_ticket(status.ticket) {
+                s.project_form.repository.ticket = status.ticket.clone()
+            }
+            s.project_form.directory.page = move page
+            s.project_form.directory.field = ""
+            s.project_form.directory.input = ui.TextField {}
+            s.project_form.directory.cursor = 0
+            s.project_form.directory.visit += 1
+            s.project_form.reveal = true
+            cmds.focus(directory_sheet_id().child("list"))
+            return
+        }
+    }
+    if write {
+        s.project_form.directory.page = DirectoryPage {}
+        s.project_form.directory.field = ""
+        s.project_form.note = if command == "use" { "Couldn’t confirm the project. Reopen the folder to check." }
+            else { "Couldn’t confirm the new folder. Check the parent folder." }
+    } else {
+        s.project_form.note = if command == "suggestions" || (command == "refresh" && s.project_form.directory.page.suggestions) {
+            "Couldn’t load suggestions. Try again or browse folders."
+        } else { "Couldn’t open that folder. Check the path and machine connection." }
+    }
+}
+
+fn directory_ready(b: ProjectForm) -> bool {
+    if b.loading || b.saving || b.directory.page.key.is_empty() || !b.directory.input.marked_line.is_empty() { return false }
+    let value = b.directory.input.value
+    if value.is_empty() || value.len() > 4096 { return false }
+    if b.directory.field == "go" { return value.starts_with("/") || value == "~" || value.starts_with("~/") }
+    b.directory.field == "create" && value != "." && value != ".." && value.len() <= 1024 &&
+        !value.contains("/") && !value.contains("\\")
+}
+
+priv fn visit_folder(mut s: State, index: u64, mut cmds: ui.Cmds<Msg>) {
+    if index >= s.project_form.directory.page.entries.len() { return }
+    let params = DirectoryIndex { key: s.project_form.directory.page.key.clone(), index }
+    s.project_form.loading = true
+    s.project_form.note = ""
+    s.project_form.directory.command = "child"
+    queue_project(mut s, .Directory, std.json.encode<DirectoryIndex>(params))
+    cmds.after(std.time.millis(0), .Poll)
+}
+
+priv fn select_directory_row(mut s: State, key: ui.KeyIn, mut cmds: ui.Cmds<Msg>) {
+    let count = s.project_form.directory.page.entries.len()
+    let cursor = s.project_form.directory.cursor
+    if key == .Left && s.project_form.directory.page.suggestions {
+        let back = DirectoryRequest { op: "back", key: s.project_form.directory.page.key.clone() }
+        send_directory(mut s, back, mut cmds)
+    } else if key == .Left && s.project_form.directory.page.path != "/" {
+        let up = DirectoryRequest { op: "up", key: s.project_form.directory.page.key.clone() }
+        send_directory(mut s, up, mut cmds)
+    } else if count > 0 {
+        if key == .Right || key == .Enter { visit_folder(mut s, cursor, mut cmds); return }
+        if key == .Up && cursor > 0 { s.project_form.directory.cursor -= 1 }
+        if key == .Down && cursor + 1 < count { s.project_form.directory.cursor += 1 }
+        if key == .Home { s.project_form.directory.cursor = 0 }
+        if key == .End { s.project_form.directory.cursor = count - 1 }
+        s.project_form.reveal = true
+    }
+}
+
+fn directory_action(mut s: State, generation: u64, visit: u64, move action: DirectoryAction, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .AddProject || s.project_form.generation != generation || s.project_form.directory.visit != visit ||
+        s.project_form.repository.visible || s.project_form.saving || s.project_form.loading || !directory_current(s, s.project_form.directory.relay) { return }
+    let key = s.project_form.directory.page.key.clone()
+    let editing = !s.project_form.directory.field.is_empty()
+    let recent = s.project_form.directory.page.suggestions
+    match action {
+        .Clone => if !editing && !key.is_empty() { open_repository(mut s, mut cmds) }
+        .Request { op } => {
+            if editing { return }
+            if key.is_empty() {
+                if op == "browse" { send_directory(mut s, DirectoryRequest { op: "browse" }, mut cmds) }
+                return
+            }
+            if recent && op != "refresh" && op != "back" && op != "home" { return }
+            if !recent && op == "back" { return }
+            let use = op == "use" && s.project_form.directory.page.path != "/"
+            if !use && op != "back" && op != "suggestions" && op != "home" && op != "up" && op != "hidden" && op != "refresh" && op != "next" && op != "previous" { return }
+            send_directory(mut s, DirectoryRequest { op: op.clone(), key: move key, confirmed: if use { .Some(true) } else { .None } }, mut cmds)
+        }
+        .Edit { change } => if editing {
+            let _ = s.project_form.directory.input.apply_change(change)
+            s.project_form.note = ""
+        }
+        .Entry { create } => if !recent && !editing && !key.is_empty() {
+            s.project_form.directory.visit += 1
+            s.project_form.directory.field = if create { "create" } else { "go" }
+            s.project_form.directory.input = ui.TextField {}
+            s.project_form.note = ""
+            cmds.focus(directory_field_id())
+        }
+        .Back => if editing {
+            s.project_form.directory.field = ""
+            s.project_form.directory.visit += 1
+            s.project_form.note = ""
+            cmds.focus(directory_sheet_id().child("list"))
+        }
+        .Submit => if editing && directory_ready(s.project_form) {
+            let op = s.project_form.directory.field.clone()
+            let params = DirectoryRequest { confirmed: if op == "create" { .Some(true) } else { .None }, op: move op, key: move key, value: s.project_form.directory.input.value.clone() }
+            send_directory(mut s, params, mut cmds)
+        }
+        .Visit { index } => if !editing { visit_folder(mut s, index, mut cmds) }
+        .Navigate { key: code } => if !editing && !key.is_empty() { select_directory_row(mut s, code, mut cmds) }
+    }
+}
