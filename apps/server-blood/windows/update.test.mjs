@@ -34,7 +34,9 @@ function launcher(stage) {
     platform: "node",
     target: "node24",
     format: "esm",
-    banner: { js: 'import {createRequire as _createRequire} from "node:module"; const require = _createRequire(import.meta.url);' }
+    banner: {
+      js: 'import {createRequire as _createRequire} from "node:module"; const require = _createRequire(import.meta.url);'
+    }
   })
   return dist
 }
@@ -105,7 +107,7 @@ test(
       "const [root,archive,data,pid,db]=process.argv.slice(1)",
       "writeFileSync(pid,String(process.pid))",
       "await installWindowsUpdate(root,archive,42)",
-      "await startWindowsUpdate(root,data,['--host','127.0.0.1','--db',db,'--boot-id','handoff'])"
+      "await startWindowsUpdate(root,data,['--host','127.0.0.1','--port','0','--db',db,'--boot-id','handoff'])"
     ].join("\n")
     run(process.execPath, ["--input-type=module", "-e", start, root, archive, data, pid, database])
     const portFile = join(data, "server-port.json")
@@ -117,55 +119,46 @@ test(
     )
     const { port } = JSON.parse(read(portFile))
     const url = "http://127.0.0.1:" + port
-    const health = await (await fetch(url + "/v1/health")).json()
-    assert.equal(health.bootId, "handoff")
-    try {
-      assert.equal(health.version, "0.2.0")
-      assert.equal(read(selection), "42")
-      assert.equal(Number(read(pid)), health.processId)
-      assert.match(
-        run(process.execPath, [
-          join(old, "windows-launcher.js"),
-          "cli",
-          "status",
-          "--port",
-          String(port)
-        ]),
-        new RegExp(String(port))
-      )
-    } finally {
-      const response = await fetch(url + "/v1/shutdown", {
-        method: "POST",
-        headers: { connection: "close" }
-      })
-      assert.equal(response.status, 202)
-      await response.text()
-      await waitFor(() => {
-        try {
-          process.kill(health.processId, 0)
-          return false
-        } catch (error) {
-          return error.code === "ESRCH"
-        }
-      })
-    }
     const command = (name) =>
       run(process.execPath, [join(old, "windows-launcher.js"), "cli", name, "--port", String(port)])
+    const ownedServer = async () => {
+      const record = JSON.parse(read(portFile))
+      const health = await (
+        await fetch(url + "/v1/health", {
+          headers: { connection: "close" },
+          signal: AbortSignal.timeout(4000)
+        })
+      ).json()
+      assert.equal(record.port, port)
+      assert.equal(health.processId, record.pid)
+      assert.equal(health.processId, Number(read(pid)))
+      assert.equal(health.bootId, record.bootId)
+      return health
+    }
     try {
+      const health = await ownedServer()
+      assert.equal(health.bootId, "handoff")
+      assert.equal(health.version, "0.2.0")
+      assert.equal(read(selection), "42")
+      assert.match(command("status"), new RegExp(String(port)))
+      await ownedServer()
+      command("stop")
+      await waitFor(() => !existsSync(pid))
       command("start")
-      const started = await (await fetch(url + "/v1/health")).json()
+      const started = await ownedServer()
       assert.equal(started.version, "0.2.0")
-      assert.equal(Number(read(pid)), started.processId)
       assert.notEqual(started.processId, health.processId)
       command("restart")
-      const restarted = await (await fetch(url + "/v1/health")).json()
+      const restarted = await ownedServer()
       assert.equal(restarted.version, "0.2.0")
       assert.notEqual(restarted.processId, started.processId)
-      assert.equal(Number(read(pid)), restarted.processId)
       command("stop")
       await waitFor(() => !existsSync(pid))
     } finally {
-      await fetch(url + "/v1/shutdown", { method: "POST" }).catch(() => undefined)
+      if (existsSync(pid)) {
+        await ownedServer()
+        command("stop")
+      }
     }
   }
 )
