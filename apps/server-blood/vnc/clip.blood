@@ -30,7 +30,7 @@ priv const SETTLE_NS: u64 = 150000000
 
 fn Clip.new(app: server.app.App, display: Display, outbox: server.http.Outbox) -> Clip needs { server.app.AppHost } {
     let news = std.sync.Channel.unbounded<News>()
-    let is_offered = display.is_scalable()
+    let is_offered = display.is_scalable() || (std.os.target() == .Windows && display.socket == WINDOWS)
     let x11 = display.x11() ?? []
     let watcher: Option<server.processes.Child> = if is_offered { start_watching(app, x11, news.sink(), outbox) } else { .None }
     let life: Life = if watcher is .Some(_) { .Starting } else { .Closed }
@@ -99,7 +99,7 @@ priv fn Clip.take_news(mut clip: Clip, app: server.app.App, news: News, may_cont
     match news {
         .Watching => clip.open(),
         .Changed => clip.settles_at = .Some(now + SETTLE_NS),
-        .Stopped => if clip.life == .Starting { clip.shut() },
+        .Stopped => if std.os.target() == .Windows || clip.life == .Starting { clip.shut() },
         .Looked { items, error } => if error is .None { clip.offer(items, now) },
         .Fetched { id, items, error } => clip.transfer.was_read(id, items, error, now),
         .Placed { id, items, error } => {
@@ -150,7 +150,17 @@ priv fn Clip.note_finish(mut clip: Clip, app: server.app.App, error: Option<str>
     if clip.has_changed { clip.look_at_desktop(app, may_control) }
 }
 
-priv fn Clip.work(clip: Clip, app: server.app.App, wish: Wish) needs { server.app.AppHost } { start_work(app, clip.x11, wish, clip.news.sink(), clip.outbox) }
+priv fn Clip.work(clip: Clip, app: server.app.App, wish: Wish) needs { server.app.AppHost } {
+    if std.os.target() == .Windows {
+        if clip.watcher is .Some(child) {
+            let news = clip.news.sink()
+            defer std.sync.Sink.release(move news)
+            windows_clipboard_work(child, wish, news, clip.outbox)
+        }
+        return
+    }
+    start_work(app, clip.x11, wish, clip.news.sink(), clip.outbox)
+}
 
 priv fn Clip.shut(mut clip: Clip) needs { server.app.AppHost } {
     if clip.life == .Closed { return }
