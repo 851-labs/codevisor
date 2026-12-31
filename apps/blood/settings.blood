@@ -301,9 +301,10 @@ fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
         .ToggleSubpage { tab, branches } => if tab == previous && tab == .Projects &&
             s.settings.server.connected && !s.settings.server.pending &&
             (s.settings.server.flow.subpage != .Root ||
-                ((branches || (s.navigation.settings_write && !browsing(s))) && listing_projects(s))) {
+                ((branches || s.settings.server.storage is .Some || (s.navigation.settings_write && !browsing(s))) && listing_projects(s))) {
             let target = if s.settings.server.flow.subpage != .Root { SettingsSubpage.Root }
                 else if branches { SettingsSubpage.Branches }
+                else if s.settings.server.storage is .Some { SettingsSubpage.Storage }
                 else { SettingsSubpage.Clone }
             retire_server_read(mut s.settings.server)
             s.settings.server.flow.subpage = target

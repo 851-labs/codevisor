@@ -18,6 +18,7 @@ struct ServerRead {
     target: SettingsTab = .General
     projects: Option<Vec<ProjectInfo>> = .None
     clone_folder: str = ""
+    storage: Option<StorageSummary> = .None
     value: Option<ServerPreferences> = .None
     queued: bool = false
     pending: bool = false
@@ -32,6 +33,7 @@ fn retire_server_read(mut server: ServerRead) {
     server.value = .None
     server.projects = .None
     server.clone_folder = ""
+    server.storage = .None
     server.discard = server.pending
 }
 
@@ -63,6 +65,7 @@ fn refresh_server(mut settings: SettingsState, harness: str = "") {
     settings.server.value = .None
     settings.server.projects = .None
     settings.server.clone_folder = ""
+    settings.server.storage = .None
     settings.server.queued = true
     settings.server.dispatch = !settings.server.pending
     settings.revision += 1
@@ -109,7 +112,11 @@ fn server_tick(mut settings: SettingsState, requests: std.sync.Channel<str>, rep
             if settings.server.target == .Projects && reply.route == "@settings-projects" {
                 if reply.project_rows is .Some(rows) && valid_project_info(rows) {
                     settings.server.projects = move reply.project_rows
-                    if reply.clone_folder.starts_with("/") && reply.clone_folder.len() <= 4096 {
+                    settings.server.storage = .None
+                    settings.server.clone_folder = ""
+                    if reply.storage is .Some(summary) && valid_storage_summary(summary) {
+                        settings.server.storage = move reply.storage
+                    } else if reply.clone_folder.starts_with("/") && reply.clone_folder.len() <= 4096 {
                         settings.server.clone_folder = move reply.clone_folder
                     }
                 }

@@ -23,7 +23,7 @@ const branches = "/v1/projects/project/git/branches"
 const impact = { project: "project", workspaces: ["workspace"] }
 
 async function setup(t, mode = "interactive") {
-  const routes = {}
+  const routes = { "GET /v1/storage": () => ({ status: 404, body: {} }) }
   const server = await managedServer(t, { routes })
   const navigation = server.pages.get("/v1/navigation")
   routes["GET /v1/events/cursor"] = () => ({

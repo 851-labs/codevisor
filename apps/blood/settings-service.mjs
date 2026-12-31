@@ -187,6 +187,11 @@ function prepare(tab, page, editable, secureFields, authEnabled) {
   if (tab === "developer" && typeof page.feed_enabled === "boolean")
     panel.feed_enabled = page.feed_enabled
   if (tab === "deleteProject" && page.impact) panel.impact = page.impact
+  if (tab === "storage" && page.storageProgress !== undefined) {
+    const done = page.storageProgress
+    if (!Number.isInteger(done) || done < 0 || done > 1000 || page.updating !== true) invalid()
+    panel.storage_progress = done
+  }
   const signIn = signInPage(page, panel, editable && secureFields && authEnabled, index)
   if (Buffer.byteLength(JSON.stringify(panel)) > capacity) invalid()
   if (signIn) return { panel, commands, ...signIn }
@@ -221,12 +226,13 @@ function prepare(tab, page, editable, secureFields, authEnabled) {
     return { panel, commands, observe: page.observe }
   }
   if (
-    (tab === "machines" || tab === "updates") &&
+    (tab === "machines" || tab === "updates" || tab === "storage") &&
     !back &&
     !panel.fields.length &&
     typeof page.observe === "function"
   ) {
-    panel.watch_ms = tab === "updates" && page.updating === true ? 2000 : 10000
+    panel.watch_ms =
+      (tab === "updates" || tab === "storage") && page.updating === true ? 2000 : 10000
     return { panel, commands, observe: page.observe }
   }
   return { panel, commands }

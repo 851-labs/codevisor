@@ -14,6 +14,54 @@ priv fn watch_fixture() -> State {
     move s
 }
 
+test "Projects watches a moving disk on the summary page without issuing a panel request" {
+    let s = watch_fixture()
+    s.settings.history.current = .Projects
+    s.settings.server.target = .Projects
+    reset_settings_panel(mut s.settings.server)
+    let disk = StorageSummary { moving: true, name: "Studio", folder: "/Volumes/Studio/codevisor", detail: "Moving" }
+    s.settings.server.storage = .Some(move disk)
+    assert settings_watch_allowed(s.settings)
+    watch_settings(mut s, 500, false)
+    assert s.settings.server.flow.watch.due == 2500
+    watch_settings(mut s, 2499, true)
+    watch_settings(mut s, 2500, false)
+    assert !s.settings.server.queued
+    s.pulse.pending = true
+    watch_settings(mut s, 2600, true)
+    assert !s.settings.server.queued
+    s.pulse.pending = false
+    watch_settings(mut s, 2601, true)
+    assert s.settings.server.queued && s.settings.server.dispatch && s.settings.server.flow.request.is_empty()
+    assert !settings_watch_allowed(s.settings)
+    s.settings.server.queued = false
+    s.settings.server.storage = .None
+    assert !settings_watch_allowed(s.settings)
+}
+
+test "the storage detail polls with its own token and pauses during confirmations" {
+    let s = watch_fixture()
+    s.settings.history.current = .Projects
+    s.settings.server.target = .Projects
+    s.settings.server.flow.subpage = .Storage
+    install_settings_panel(mut s.settings, SettingsPanel {
+        tab: "storage", title: "Storage", token: "disk", watch_ms: 2000, storage_progress: .Some(300)
+    })
+    assert settings_watch_allowed(s.settings)
+    watch_settings(mut s, 100, false)
+    assert s.settings.server.flow.watch.due == 2100
+    s.settings.server.flow.ask = .Some(PageButton { id: 1, title: "Cancel Move" })
+    assert !settings_watch_allowed(s.settings)
+    watch_settings(mut s, 2100, true)
+    assert !s.settings.server.queued
+    s.settings.server.flow.ask = .None
+    watch_settings(mut s, 2150, false)
+    assert !s.settings.server.queued
+    watch_settings(mut s, 2151, true)
+    assert s.settings.server.queued && s.settings.server.flow.watch.running
+    assert s.settings.server.flow.request.contains("disk")
+}
+
 test "settings watch waits for a visible idle overview and coalesces checks" {
     let s = watch_fixture()
     watch_settings(mut s, 1, true)

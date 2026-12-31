@@ -14,6 +14,7 @@ async function folders(t, mode = "interactive", receipt) {
   const puts = []
   const server = await managedServer(t, {
     routes: {
+      "GET /v1/storage": () => ({ status: 404, body: {} }),
       ["PUT " + url](body) {
         puts.push(body)
         const saved = { ...current, baseFolder: body.baseFolder ?? current.defaultBaseFolder }
