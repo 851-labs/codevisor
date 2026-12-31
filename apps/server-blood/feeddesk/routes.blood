@@ -23,8 +23,8 @@ priv fn listed(app: server.app.App, request: server.http.Request) -> server.valu
 }
 
 priv fn create_post(app: server.app.App, asked: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
-    let text = post_text(asked)?
     let author = author_for(app, asked.owned("agentId"))?
+    let text = post_text(asked, author)?
     let parent: Option<server.values.Value> = if asked.owned("replyToId") is .Some(id) { .Some(known_post(app, id)?) } else { .None }
     let thread = thread_around(app, parent)?
     let mentions = resolve_mentions(app, text, asked.items_of("mentions").to_vec(), thread)?
@@ -45,7 +45,7 @@ priv fn create_post(app: server.app.App, asked: server.values.Value) -> server.v
 
     server.values.object()
         .with("post", post.clone())
-        .with("pinged", server.values.texts([person.said("handle") for person in addressed_by(post, parent)]))
+        .with("pinged", server.values.texts([person.said("handle") for person in addressed_by(post, thread)]))
         .with("unknownMentions", server.values.texts(mentions.unknown))
 }
 
@@ -72,18 +72,22 @@ priv fn known_post(app: server.app.App, id: str) -> server.values.Value needs { 
     app.with_store({ mut store => server.feed.post(mut store.db, id)? })? ?? fail server.http.not_found("Post not found: $id")
 }
 
-priv fn thread_around(app: server.app.App, post: Option<server.values.Value>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+fn thread_around(app: server.app.App, post: Option<server.values.Value>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
     let .Some(known) = post else { return [] }
     let found = app.with_store({ mut store => server.feed.thread(mut store.db, known.said("rootId"))? })? ?? return []
     found.items_of("posts").to_vec()
 }
 
-priv fn post_text(asked: server.values.Value) -> str fails { server.http.Refused } {
+priv fn post_text(asked: server.values.Value, author: server.values.Value) -> str fails { server.http.Refused } {
     let text = std.text.trim(asked.said("text"))
     if text == "" && asked.items_of("media").is_empty() { fail server.http.refused(422, "A post needs text, an image or a video") }
+    if !author.is_text("kind", "user") { require_short(text)? }
+    text
+}
+
+priv fn require_short(text: str) fails { server.http.Refused } {
     let length = server.text.letters(text).len()
     if length > LONGEST_TEXT { fail server.http.refused(422, "That's $length characters and a post can have $LONGEST_TEXT. Keep only what matters and post again") }
-    text
 }
 
 priv fn time_after(thread: Vec<server.values.Value>) -> str needs { std.sys.Clock } {

@@ -11,7 +11,7 @@ struct FeedDetail: View {
       FeedTimelineView { feed.openThread = $0 }
         .feedLayer(isShown: feed.openThread == nil)
       if let target = feed.openThread {
-        FeedThreadView(target: target) { feed.openThread = nil }
+        FeedThreadView(target: target)
       }
     }
   }

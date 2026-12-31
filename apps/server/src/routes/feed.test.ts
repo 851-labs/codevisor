@@ -153,6 +153,34 @@ describe("the feed on one machine", () => {
     ])
   })
 
+  it("tells everyone mentioned earlier in a thread about a reply, except the one who wrote it", async () => {
+    const running = await setUp()
+    const scout = await addBot(running, "Scout")
+    const macro = await addBot(running, "Macro")
+    const { post: question } = await publish(running, { text: "@scout is the build green?" })
+    await publish(running, { text: "@macro can you check too?", replyToId: question.id })
+
+    const followUp = await publish(running, { text: "It has to ship", replyToId: question.id })
+    const answer = await publish(running, {
+      text: "Green again",
+      replyToId: followUp.post.id,
+      agentId: scout.sessionId
+    })
+    const elsewhere = await publish(running, { text: "Lunch" })
+    await waitFor(() => promptsTo(running, "Green again").length > 0)
+
+    expect(followUp.pinged).toEqual(["scout", "macro"])
+    expect(answer.pinged).toEqual(["user", "macro"])
+    expect(elsewhere.pinged).toEqual([])
+    const heard = (chatId: string, text: string) =>
+      listSubjectEvents(running.services, chatId).some((event) =>
+        JSON.stringify(event.payload).includes(text)
+      )
+    expect(heard(scout.sessionId, "It has to ship")).toBe(true)
+    expect(heard(macro.sessionId, "It has to ship")).toBe(true)
+    expect(heard(macro.sessionId, "Green again")).toBe(true)
+  })
+
   it("sends a reply to the agent that started the author, once the author is archived", async () => {
     const running = await setUp()
     await running.addProject("api-project", "api")
@@ -178,21 +206,22 @@ describe("the feed on one machine", () => {
     expect(received).toBe(true)
   })
 
-  it("refuses long, empty and non-visual posts, and says why", async () => {
+  it("refuses an agent's long posts, and empty and non-visual ones, and says why", async () => {
     const running = await setUp()
+    const { sessionId: agentId } = await addBot(running, "Scout")
     const notes = png().replace("after.png", "notes.txt")
     writeFileSync(notes, "notes")
 
     const refusals = await Promise.all(
       [
-        { text: "😀".repeat(281) },
+        { text: "😀".repeat(281), agentId },
         { text: "  " },
         { text: "Notes", media: [{ path: notes }] },
         { text: "Shot", media: [{ path: "after.png" }] },
         { text: "Shots", media: Array.from({ length: 5 }, () => ({ path: png() })) }
       ].map((body) => send(running, "/v1/feed/posts", body))
     )
-    const atTheLimit = await publish(running, { text: "😀".repeat(280) })
+    const atTheLimit = await publish(running, { text: "😀".repeat(280), agentId })
 
     expect(refusals.map(({ status }) => status)).toEqual([422, 422, 422, 422, 422])
     expect(refusals.map(({ body }) => JSON.stringify(body))).toEqual([
@@ -203,6 +232,16 @@ describe("the feed on one machine", () => {
       expect.stringContaining("at most 4")
     ])
     expect((await feedOf(running)).map(({ rootId }) => rootId)).toEqual([atTheLimit.post.id])
+  })
+
+  it("lets the user write as much as they want", async () => {
+    const running = await setUp()
+    const text = "A long story. ".repeat(500).trim()
+
+    const { post: story } = await publish(running, { text })
+
+    expect(story.text).toBe(text)
+    expect((await threadOf(running, story.id)).posts.map((shown) => shown.text)).toEqual([text])
   })
 
   it("lets the user delete anything and an agent only its own posts", async () => {
@@ -274,7 +313,7 @@ describe("the feed across machines", () => {
     expect(promptsTo(home, "Dark mode?")).toEqual([])
   })
 
-  it("gives a machine that missed a thread all of it with the next reply, pinging once", async () => {
+  it("gives a machine that missed a thread all of it with the next reply, pinging once a post", async () => {
     const { home, remote } = await startFleet()
     const triage = await addBot(remote, "Triage")
     const question: FeedPost = {
@@ -300,7 +339,9 @@ describe("the feed across machines", () => {
 
     const { post: followUp } = await publish(home, { text: "It is urgent", replyToId: "question" })
     const thread = await copied(remote, "question", 2)
-    await pinged(remote, "Anyone on the login bug?")
+    const asked = "mentioned you in a feed post:\n\nAnyone on the login bug?"
+    await pinged(remote, asked)
+    await pinged(remote, "It is urgent")
     const repeated = await invokeAs(studio, remote, {
       path: FLEET_FEED_PATH,
       args: { change: { type: "post", post: question } },
@@ -309,7 +350,8 @@ describe("the feed across machines", () => {
 
     expect(thread.posts.map(({ id }) => id)).toEqual(["question", followUp.id])
     expect(resultOf(repeated.body)).toEqual({ saved: false })
-    expect(promptsTo(remote, "Anyone on the login bug?")).toHaveLength(1)
+    expect(promptsTo(remote, asked)).toHaveLength(1)
+    expect(promptsTo(remote, "It is urgent")).toHaveLength(1)
   })
 
   it("takes changes and hands out images only between the user's own machines", async () => {

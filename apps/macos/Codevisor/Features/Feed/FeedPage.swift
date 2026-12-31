@@ -11,7 +11,7 @@ struct FeedPage: View {
   var body: some View {
     ZStack {
       if isShown || wasShown { FeedDetail().feedLayer(isShown: isShown) }
-      if isShown { Color.clear.navigationTitle("Feed") }
+      if isShown { Color.clear.navigationTitle(environment.feed.openThread == nil ? "Feed" : "") }
     }
     .onChange(of: isShown, initial: true) {
       if isShown { wasShown = true } else { environment.feed.leave() }

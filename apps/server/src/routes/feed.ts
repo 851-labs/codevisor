@@ -6,6 +6,7 @@ import {
   feedTextLength,
   LikeFeedPostRequest,
   type CreatedFeedPost,
+  type FeedPerson,
   type FeedPost
 } from "@codevisor/api"
 
@@ -57,8 +58,8 @@ const listPeople = async (route: RouteContext): Promise<boolean> => {
 const createPost = async (route: RouteContext): Promise<boolean> => {
   const { services, request, response, config } = route
   const payload = await readSchema(request, CreateFeedPostRequest)
-  const text = postText(payload)
   const author = await feedAuthor(route, payload.agentId)
+  const text = postText(payload, author)
   const parent = await parentOf(route, payload.replyToId)
   const thread = await threadAround(route, parent)
   const mentions = await resolveMentions(route, text, payload.mentions ?? [], thread)
@@ -80,7 +81,7 @@ const createPost = async (route: RouteContext): Promise<boolean> => {
 
   const created: CreatedFeedPost = {
     post,
-    pinged: addressedBy(post, parent).map((person) => person.handle),
+    pinged: addressedBy(post, thread).map((person) => person.handle),
     unknownMentions: mentions.unknown
   }
   writeJson(response, 201, created)
@@ -120,19 +121,23 @@ const removePost = async (route: RouteContext, id: string): Promise<boolean> => 
   return true
 }
 
-const postText = (payload: CreateFeedPostRequest): string => {
+const postText = (payload: CreateFeedPostRequest, author: FeedPerson): string => {
   const text = payload.text.trim()
   if (text === "" && (payload.media ?? []).length === 0) {
     throw new HttpFailure(422, "A post needs text, an image or a video")
   }
-  const length = feedTextLength(text)
-  if (length > FEED_TEXT_LIMIT) {
-    throw new HttpFailure(
-      422,
-      `That's ${length} characters and a post can have ${FEED_TEXT_LIMIT}. Keep only what matters and post again`
-    )
-  }
+  if (author.kind !== "user") requireShortText(text)
   return text
+}
+
+const requireShortText = (text: string): void => {
+  const length = feedTextLength(text)
+  if (length <= FEED_TEXT_LIMIT) return
+
+  throw new HttpFailure(
+    422,
+    `That's ${length} characters and a post can have ${FEED_TEXT_LIMIT}. Keep only what matters and post again`
+  )
 }
 
 const parentOf = async (

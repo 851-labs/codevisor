@@ -50,6 +50,7 @@ struct FeedComposer: View {
       .focused($isFocused)
       .disabled(draft.isPosting)
       .onKeyPress(keys: [.upArrow, .downArrow, .return, .tab, .escape]) { choose(among: suggestions, with: $0.key) }
+      .modifier(FeedNewlineKey())
       .onSubmit(post)
   }
 

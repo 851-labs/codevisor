@@ -6,6 +6,7 @@ struct FeedPostRow: View {
   var answering: ServerFeedPost?
   var replies = 0
   var continuesBelow = false
+  var open: (() -> Void)?
   let reply: () -> Void
   @Environment(AppEnvironment.self) private var environment
   @State private var confirmsDeletion = false
@@ -19,8 +20,8 @@ struct FeedPostRow: View {
       VStack(alignment: .leading, spacing: 0) {
         FeedPostHeader(post: post)
         if let answering { FeedAnsweringLabel(post: answering) }
-        if !post.text.isEmpty { FeedPostText(post: post).padding(.top, 2) }
-        if !post.media.isEmpty { FeedMediaGrid(media: post.media).padding(.top, 8) }
+        if !post.text.isEmpty { FeedPostText(post: post, isShortened: open != nil, openPost: open).padding(.top, 2) }
+        if !post.media.isEmpty { FeedMediaGrid(post: post).padding(.top, 8) }
         FeedPostActions(post: post, replies: replies, reply: reply)
           .padding(.top, 8)
       }

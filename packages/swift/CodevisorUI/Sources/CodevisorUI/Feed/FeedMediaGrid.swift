@@ -5,9 +5,11 @@ struct FeedMediaGrid: View {
   static let cornerRadius: CGFloat = 12
   private static let gap: CGFloat = 3
 
-  let media: [ServerFeedMedia]
+  let post: ServerFeedPost
   @Environment(AppEnvironment.self) private var environment
   @Environment(\.fileLightbox) private var lightbox
+
+  private var media: [ServerFeedMedia] { post.media }
 
   var body: some View {
     if media.count == 1 {
@@ -40,7 +42,7 @@ struct FeedMediaGrid: View {
   }
 
   private func open(_ item: ServerFeedMedia) {
-    guard let lightbox, let machineId = environment.feed.mediaMachine(for: item.fileId) else { return }
+    guard let lightbox, let machineId = environment.feed.mediaMachine(for: item.fileId, in: post) else { return }
 
     let site = FileOpener.Site(
       rootPath: "/", machineId: machineId, client: environment.machines.client(for: machineId))

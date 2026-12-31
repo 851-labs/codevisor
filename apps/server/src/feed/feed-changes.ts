@@ -23,14 +23,13 @@ export const addPost = async (
 ): Promise<void> => {
   if (!(await saved(host, { type: "post", post }))) return
 
-  const parent = thread.find((earlier) => earlier.id === post.replyToId)
-  const wakes = addressedBy(post, parent).flatMap((person) => person.machineId ?? [])
+  const wakes = addressedBy(post, thread).flatMap((person) => person.machineId ?? [])
   await share(host, {
     change: { type: "post", post },
     thread: thread.length === 0 ? undefined : rootAndLatest(thread),
     wakes
   })
-  await pingAgentsHere(host, post, parent)
+  await pingAgentsHere(host, post, thread)
 }
 
 export const setLike = async (host: FeedHost, like: FeedLike): Promise<void> => {
@@ -64,16 +63,13 @@ const receive = async (host: FeedHost, change: FeedChange): Promise<boolean> => 
 const welcome = async (host: FeedHost, post: FeedPost): Promise<void> => {
   const { services, config } = host
   await copyMissingMedia(services, config, post).catch(swallowError)
-  await pingAgentsHere(host, post, await parentOf(host, post))
+  await pingAgentsHere(host, post, await threadOf(host, post))
 }
 
-const parentOf = async (
+const threadOf = async (
   { services }: FeedHost,
-  { replyToId }: FeedPost
-): Promise<FeedPost | undefined> => {
-  if (replyToId === undefined) return undefined
-  return run(services.db.getFeedPost(replyToId))
-}
+  { rootId }: FeedPost
+): Promise<ReadonlyArray<FeedPost>> => (await run(services.db.getFeedThread(rootId)))?.posts ?? []
 
 const saved = async (host: FeedHost, change: FeedChange): Promise<boolean> => {
   const { services, fanout } = host
