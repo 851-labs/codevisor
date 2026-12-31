@@ -40,6 +40,16 @@ test("shows how far the app is with an update, and ignores an old report", async
     PATIENCE
   )
 
+  const original = (await jsonRequest(server, "/v1/updates/run")).body
+  const retry = await jsonRequest(server, "/v1/updates/run", {
+    method: "POST",
+    body: JSON.stringify({ harnessIds: [], serverChannel: "stable" })
+  })
+  expect(retry.status).toBe(202)
+  expect(retry.body).toMatchObject({
+    run: original,
+    server: { accepted: true, targetVersion: "0.2.0", targetBuildNumber: 200 }
+  })
   const at = new Date(Date.now() + 1_000).toISOString()
   for (const progress of [0.42, 0.75]) {
     said.lastApply = { state: "installing", message: "Downloading…", progress, at }
@@ -48,7 +58,7 @@ test("shows how far the app is with an update, and ignores an old report", async
 
   said.lastApply = { state: "installing", message: "Downloading…", progress: 0.9, at: LONG_AGO }
   await vi.waitFor(
-    async () => expect((await shownProgress())?.message).toBe("Restarting to install the update"),
+    async () => expect((await shownProgress())?.message).toBe("Preparing the server update…"),
     PATIENCE
   )
   expect((await shownProgress())?.progress).toBeUndefined()

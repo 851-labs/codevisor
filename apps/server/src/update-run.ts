@@ -48,6 +48,7 @@ type Ending =
       readonly kind: "restartServer"
       readonly channel: ServerUpdateChannel
       readonly info: UpdateInfo
+      readonly accepted: ServerUpdateAccepted
     }
 
 interface CheckedServer {
@@ -177,28 +178,41 @@ export const makeUpdateRun = (deps: UpdateRunDeps): UpdateRun => {
     }
   }
 
-  const start = async (request: UpdateRunRequest): Promise<UpdateRunStarted> => {
+  let submitted = Promise.resolve()
+  const start = (request: UpdateRunRequest) => {
+    const result = submitted.then(() => submit(request))
+    submitted = result.then(
+      () => {},
+      () => {}
+    )
+    return result
+  }
+
+  const submit = async (request: UpdateRunRequest): Promise<UpdateRunStarted> => {
     refuseWhileMovingFiles()
-    if (isBusy()) return join(request)
+    if (
+      isBusy() &&
+      ending.kind === "restartServer" &&
+      request.serverChannel === ending.channel &&
+      request.harnessIds.every((id) => progress.harnessIds.includes(id))
+    ) {
+      return {
+        run: state(),
+        server: { ...ending.accepted, draining: progress.state === "pausing" }
+      }
+    }
+    if (
+      isBusy() &&
+      !(progress.state === "holding" && request.serverChannel && !request.harnessIds.length)
+    )
+      return join(request)
 
     if (request.serverChannel === undefined) return launch(request, undefined)
     return launch(request, await checkServer(request.serverChannel))
   }
 
   const startServerUpdate = async (channel: ServerUpdateChannel): Promise<ServerUpdateAccepted> => {
-    refuseWhileMovingFiles()
-    if (acceptingHarnesses) return joinServerUpdate(channel)
-    if (isBusy() && !awaitsRestart(progress)) {
-      throw new HttpFailure(409, "An update is already running")
-    }
-
-    const server = await checkServer(channel)
-    await launch({ harnessIds: [], serverChannel: channel }, server)
-    return server.accepted
-  }
-
-  const joinServerUpdate = async (channel: ServerUpdateChannel): Promise<ServerUpdateAccepted> => {
-    const { server } = await join({ harnessIds: [], serverChannel: channel })
+    const { server } = await start({ harnessIds: [], serverChannel: channel })
     if (server === undefined) throw new HttpFailure(409, "An update is already running")
     return server
   }
@@ -336,7 +350,7 @@ const continueEnding: Ending = { kind: "continue" }
 
 const endingFor = (request: UpdateRunRequest, server: CheckedServer | undefined): Ending => {
   if (server?.accepted.accepted === true && request.serverChannel !== undefined) {
-    return { kind: "restartServer", channel: request.serverChannel, info: server.info }
+    return { kind: "restartServer", channel: request.serverChannel, ...server }
   }
   if (request.holdForAppUpdate === true) return { kind: "holdForAppUpdate" }
   return continueEnding

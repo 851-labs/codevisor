@@ -96,6 +96,7 @@ describe("@codevisor/server self-updates", () => {
     expect((await jsonRequest(updatable, "/v1/update?channel=nightly")).body).toMatchObject({
       channel: "stable"
     })
+    updaterState.applyFails = true
     const applied = await jsonRequest(updatable, "/v1/update/apply?channel=alpha", {
       method: "POST"
     })
@@ -110,7 +111,6 @@ describe("@codevisor/server self-updates", () => {
     expect(updaterState.checkedChannels.at(-1)).toBe("alpha")
     expect(updaterState.appliedChannels).toEqual(["alpha"])
 
-    updaterState.applyFails = true
     expect((await jsonRequest(updatable, "/v1/update/apply", { method: "POST" })).status).toBe(202)
     await waitFor(() => updaterState.applyCalls === 2)
 
@@ -119,6 +119,14 @@ describe("@codevisor/server self-updates", () => {
     expect(upToDate.status).toBe(200)
     expect(upToDate.body).toMatchObject({ accepted: false, targetVersion: "0.1.0" })
     expect(updaterState.applyCalls).toBe(2)
+
+    updaterState.applyFails = false
+    updaterState.available = true
+    const retry = () => jsonRequest(updatable, "/v1/update/apply", { method: "POST" })
+    const accepted = await retry()
+    await waitFor(() => updaterState.applyCalls === 3)
+    expect((await retry()).body).toEqual(accepted.body)
+    expect(updaterState.applyCalls).toBe(3)
   })
 
   it("publishes update.changed only when the release state changes", async () => {

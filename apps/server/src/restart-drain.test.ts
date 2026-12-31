@@ -151,7 +151,7 @@ describe("restart drain", () => {
     const stale = Schema.decodeUnknownSync(UpdateInfo)(
       (await jsonRequest(server, "/v1/update")).body
     )
-    expect(stale.lastApply?.message).toBe("Restarting to install the update")
+    expect(stale.lastApply?.message).toBe("Preparing the server update…")
     expect(stale.lastApply?.progress).toBeUndefined()
   })
 

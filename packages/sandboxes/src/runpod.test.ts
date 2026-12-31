@@ -144,6 +144,14 @@ describe("Runpod", () => {
     expect(Object.values(sent.env)).toContain(encoded)
     expect(result).toEqual({ exitCode: 7, stdout: "a", stderr: "error\n" })
   })
+  it("collects the same background command after a lost launch or polling response", async () => {
+    const requests = exchange(denied(502), denied(503), complete, exec)
+    expect(await provider.exec("pod", { script: "true" })).toMatchObject({ exitCode: 0 })
+    const commands = await Promise.all(
+      requests.map(async (request) => (await request.json()).command.join(" "))
+    )
+    expect(commands.filter((command) => command.includes("nohup"))).toHaveLength(1)
+  })
   it("pauses manually and preserves a Runpod schedule when reconnecting to a running Pod", async () => {
     const scheduled = { ...running, stopAt: "2027-01-03T06:00:00Z" }
     const requests = exchange(running, stopped, scheduled, scheduled, exec, complete, exec)

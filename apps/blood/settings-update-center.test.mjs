@@ -394,3 +394,19 @@ test("when a computer disappears during verification, neither old nor replacemen
   assert.equal(runs(up).length, 0)
   assert.equal(runs(replaced).length, 0)
 })
+
+test("reopening a pending update follows the installer and explains a new failure", async () => {
+  const { up, open, check, flags } = setup()
+  await update(await check()).change()
+  up.run = run()
+  flags.tick = 301000
+  up.release.lastApply = { state: "installing", at: checkedAt, message: "Downloading…" }
+  const page = await open()
+  assert.equal(page.updating, true)
+  assert.match(server(page).detail, /Downloading/)
+  up.release.lastApply = { state: "failed", at: checkedAt, message: "Disk full" }
+  const done = await page.observe()
+  assert.match(server(done).detail, /Disk full/)
+  assert.equal(done.updating, false)
+  assert.equal(runs(up).length, 1)
+})

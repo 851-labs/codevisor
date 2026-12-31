@@ -59,6 +59,12 @@ export interface SandboxStore {
   readonly records: (userId: string) => Promise<ReadonlyArray<unknown>>
   readonly record: (userId: string, id: string) => Promise<unknown>
   readonly cancelProvision: (userId: string, id: string, provisionId: string) => Promise<boolean>
+  readonly replaceRecord: (
+    userId: string,
+    id: string,
+    previous: unknown,
+    next: unknown
+  ) => Promise<boolean>
   readonly putRecord: (userId: string, id: string, record: unknown) => Promise<void>
   readonly removeRecord: (userId: string, id: string) => Promise<void>
   readonly profiles: (userId: string) => Promise<ReadonlyArray<unknown>>
@@ -246,6 +252,15 @@ export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now):
         )
         .returning({ id: sandboxRecord.id })
       return row !== undefined
+    },
+    replaceRecord: async (userId, id, previous, next) => {
+      const unchanged = sql`${sandboxRecord.record}::jsonb = ${JSON.stringify(previous)}::jsonb`
+      const [saved] = await db
+        .update(sandboxRecord)
+        .set({ record: JSON.stringify(next), updatedAt: now() })
+        .where(and(eq(sandboxRecord.userId, userId), eq(sandboxRecord.id, id), unchanged))
+        .returning({ id: sandboxRecord.id })
+      return saved !== undefined
     },
     putRecord: async (userId, id, record) => {
       const row = { record: JSON.stringify(record), updatedAt: now() }

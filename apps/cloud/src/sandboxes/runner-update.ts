@@ -1,13 +1,13 @@
 import {
   resolveSandboxRelease,
   serverArchiveBase,
-  updateRunnerRequest,
   type SandboxReleaseChannel
 } from "@codevisor/sandboxes/core"
 
 import { SandboxFailure } from "./errors.js"
-import { connectFor, isoNow, type ManagerDeps } from "./manager-deps.js"
+import { isoNow, type ManagerDeps } from "./manager-deps.js"
 import type { StoredSandbox } from "./records.js"
+import { installRunner } from "./runner-install.js"
 
 const updateDeadlineMs = 11 * 60_000
 const versionPattern = /\/v(\d+\.\d+\.\d+(?:-alpha\.\d+)?)$/
@@ -37,7 +37,12 @@ const report = (deps: ManagerDeps, sandbox: StoredSandbox) => {
   const update = sandbox.runnerUpdate
   if (!update || update.state !== "draining") return update
   if (deps.services.runtime.clock.now() - Date.parse(update.at) < updateDeadlineMs) return update
-  return { ...update, state: "failed" as const, message: "The runner update timed out. Try again." }
+  return {
+    ...update,
+    state: "failed" as const,
+    message:
+      "Couldn’t confirm the new runner version before the timeout. Check the sandbox and try again."
+  }
 }
 
 const newer = (latest: string, current: string) => {
@@ -68,30 +73,27 @@ const releaseFor = async (
 const observedRunner = async (deps: ManagerDeps, id: string, deviceId: string) => {
   const sandbox = await deps.records.existing(id)
   const { runner } = running(sandbox, deviceId)
-  if (report(deps, sandbox)?.state === "draining") return sandbox
-  const machines = await deps.account.presences("connected")
+  const machines = await deps.account.presences("connected").catch(() => [])
   const version = machines.find((item) => item.deviceId === deviceId && item.online)?.appVersion
   if (!version || !/^\d+\.\d+\.\d+(?:-alpha\.\d+)?$/.test(version)) return sandbox
-  const archiveBase = serverArchiveBase(version)
-  const completed = sandbox.runnerUpdate?.targetVersion === version
-  if (runner.archiveBase === archiveBase && !completed) return sandbox
-
-  const current = await deps.records.existing(id)
-  if (
-    current.deviceId !== deviceId ||
-    current.runnerUpdate?.at !== sandbox.runnerUpdate?.at ||
-    current.runner?.archiveBase !== runner.archiveBase
-  )
-    return current
-  const { runnerUpdate, ...rest } = current
+  const { runnerUpdate, ...rest } = sandbox
+  const completed = runnerUpdate?.targetVersion === version
+  if (!completed && (runnerUpdate || runner.archiveBase === serverArchiveBase(version)))
+    return sandbox
   const reconciled = {
     ...rest,
-    runner: { ...runner, archiveBase },
-    ...(!completed && runnerUpdate && { runnerUpdate })
+    runner: {
+      ...runner,
+      archiveBase: serverArchiveBase(version),
+      ...(runnerUpdate?.managedServer && { managedServer: true as const })
+    }
   }
-  await deps.records.put(reconciled)
-  return reconciled
+  if (await replace(deps, sandbox, reconciled)) return reconciled
+  return deps.records.existing(id)
 }
+
+const replace = (deps: ManagerDeps, before: StoredSandbox, after: StoredSandbox) =>
+  deps.services.store.replaceRecord(deps.userId, before.id, before, after)
 
 export const runnerUpdateInfo = async (
   deps: ManagerDeps,
@@ -102,10 +104,20 @@ export const runnerUpdateInfo = async (
   const sandbox = await observedRunner(deps, id, deviceId)
   const { runner } = running(sandbox, deviceId)
   const currentVersion = versionOf(runner.archiveBase)
-  const lastApply = report(deps, sandbox)
+  const update = report(deps, sandbox)
+  const lastApply = update && {
+    state: update.state,
+    at: update.at,
+    targetVersion: update.targetVersion,
+    message: update.message
+  }
   let latestVersion = lastApply?.targetVersion
   if (lastApply?.state !== "draining" || !latestVersion) {
-    latestVersion = (await releaseFor(deps, channel, runner)).version
+    try {
+      latestVersion = (await releaseFor(deps, channel, runner)).version
+    } catch (cause) {
+      if (!latestVersion) throw cause
+    }
   }
   return {
     currentVersion,
@@ -118,9 +130,31 @@ export const runnerUpdateInfo = async (
   }
 }
 
-type Exclusive = (id: string, work: () => Promise<unknown>, queued?: StoredSandbox) => Promise<void>
+type Exclusive = (
+  id: string,
+  work: () => Promise<unknown>,
+  claim: () => Promise<void>
+) => Promise<void>
 
-export const applyRunnerUpdate = async (
+const receipt = (targetVersion: string) => ({ accepted: true, targetVersion, draining: true })
+const starting = new Map<string, ReturnType<typeof start>>()
+
+export const applyRunnerUpdate = (
+  deps: ManagerDeps,
+  id: string,
+  deviceId: string,
+  channel: SandboxReleaseChannel,
+  exclusively: Exclusive
+) => {
+  const key = JSON.stringify([deps.userId, id, deviceId])
+  const pending = starting.get(key)
+  if (pending) return pending
+  const task = start(deps, id, deviceId, channel, exclusively).finally(() => starting.delete(key))
+  starting.set(key, task)
+  return task
+}
+
+const start = async (
   deps: ManagerDeps,
   id: string,
   deviceId: string,
@@ -129,74 +163,58 @@ export const applyRunnerUpdate = async (
 ) => {
   const sandbox = await observedRunner(deps, id, deviceId)
   const { runner, machineId } = running(sandbox, deviceId)
+  const active = report(deps, sandbox)
+  if (active?.state === "draining") return receipt(active.targetVersion)
   const release = await releaseFor(deps, channel, runner)
-  if (report(deps, sandbox)?.state === "draining")
-    throw new SandboxFailure(409, "An update is already in progress")
   if (!newer(release.version, versionOf(runner.archiveBase))) return { accepted: false }
 
-  const update = { state: "draining" as const, targetVersion: release.version, at: isoNow(deps) }
-  const queued = { ...sandbox, runnerUpdate: update }
-  await exclusively(
-    id,
-    async () => {
-      let message = "Couldn’t update the runner. Try again."
-      try {
-        const { provider } = await connectFor(deps, sandbox)
-        const online = (await deps.account.presences("connected")).some(
-          (item) => item.deviceId === deviceId && item.online
-        )
-        if (!online || (await provider.status(machineId)).state !== "running")
-          throw new Error("Runner is offline")
-        const { live } = await deps.services.store.runnerActivity(deps.userId, deviceId)
-        const result = await provider.exec(
-          machineId,
-          updateRunnerRequest(
-            { ...release, harnessId: runner.harnessId },
-            deviceId,
-            !live,
-            deps.bootstrap.serverEnvironment
-          )
-        )
-        if (result.exitCode === 75)
-          message = "This runner is busy. Try again when its chats finish."
-        if (result.exitCode !== 0) throw new Error(message)
-        await complete(deps, queued, release)
-      } catch (cause) {
-        await complete(deps, queued, undefined, message)
-        throw cause
-      }
-    },
-    queued
-  )
-  return { accepted: true, targetVersion: release.version, draining: true }
-}
-
-const complete = async (
-  deps: ManagerDeps,
-  queued: StoredSandbox,
-  release?: Awaited<ReturnType<typeof releaseFor>>,
-  message?: string
-) => {
-  const current = await deps.records.get(queued.id)
-  if (
-    !current?.runner ||
-    !current.runnerUpdate ||
-    current.deviceId !== queued.deviceId ||
-    current.runnerUpdate.at !== queued.runnerUpdate?.at ||
-    current.state !== "ready"
-  )
-    return
-  const { runnerUpdate, ...rest } = current
-  if (release) {
-    const { archiveBase, managedServer } = release
-    await deps.records.put({
-      ...rest,
-      runner: { ...current.runner, archiveBase, ...(managedServer && { managedServer }) }
-    })
-    return
+  const update = {
+    state: "draining" as const,
+    targetVersion: release.version,
+    at: isoNow(deps),
+    attempt: deps.services.runtime.newId(),
+    message: "Updating the sandbox runner…",
+    ...(release.managedServer && { managedServer: true as const })
   }
-  await deps.records.put({
-    ...rest,
-    runnerUpdate: { ...runnerUpdate, state: "failed", message, at: isoNow(deps) }
-  })
+  const claim = async () => {
+    if (!(await replace(deps, sandbox, { ...sandbox, runnerUpdate: update })))
+      throw new SandboxFailure(409, "The sandbox changed. Check for updates again.")
+  }
+  const work = async () => {
+    const outcome = await installRunner(deps, sandbox, machineId, deviceId, {
+      ...release,
+      harnessId: runner.harnessId
+    })
+    const current = await deps.records.get(id)
+    if (
+      !current ||
+      current.runnerUpdate?.attempt !== update.attempt ||
+      current.deviceId !== deviceId ||
+      current.providerMachineId !== machineId ||
+      current.state !== "ready" ||
+      !current.runner
+    )
+      return
+    const { runnerUpdate, ...rest } = current
+    if (outcome.state === "installed") {
+      const { archiveBase, managedServer } = release
+      await replace(deps, current, {
+        ...rest,
+        runner: { ...current.runner, archiveBase, ...(managedServer && { managedServer }) }
+      })
+      return
+    }
+    await replace(deps, current, { ...rest, runnerUpdate: { ...runnerUpdate, ...outcome } })
+    await deps.log(id, [outcome.message])
+  }
+  try {
+    await exclusively(id, work, claim)
+  } catch (cause) {
+    const current = await deps.records.existing(id)
+    running(current, deviceId)
+    const joined = report(deps, current)
+    if (joined?.state === "draining") return receipt(joined.targetVersion)
+    throw cause
+  }
+  return receipt(release.version)
 }

@@ -15,8 +15,7 @@ export const withRestartDrain = (
 ): UpdateInfo => {
   const drain = routeState.restart.state()
   if (!reportsRestart(drain, routeState)) return info
-  if (info.lastApply?.state === "failed") return info
-  if (installStartedAfterDrain(info, drain.startedAt)) return info
+  if (reportedSinceDrain(info, drain.startedAt)) return info
 
   return { ...info, lastApply: restartProgress(services, routeState, info, drain) }
 }
@@ -42,8 +41,8 @@ const reportsRestart = (
   return drain.harnessIds === undefined || routeState.updateRun.restartsServer()
 }
 
-const installStartedAfterDrain = (info: UpdateInfo, drainStartedAt: string): boolean =>
-  info.lastApply?.state === "installing" &&
+const reportedSinceDrain = (info: UpdateInfo, drainStartedAt: string): boolean =>
+  (info.lastApply?.state === "installing" || info.lastApply?.state === "failed") &&
   Date.parse(info.lastApply.at) >= Date.parse(drainStartedAt)
 
 const restartProgress = (
@@ -72,7 +71,7 @@ const restartMessage = (
   if (drain.state === "draining") {
     return `Pausing ${drain.remaining} chat${drain.remaining === 1 ? "" : "s"} for the update`
   }
-  return "Restarting to install the update"
+  return "Preparing the server update…"
 }
 
 const harnessName = (services: CodevisorServerServices, harnessId: string): string =>

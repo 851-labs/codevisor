@@ -1,3 +1,4 @@
+import CodevisorClient
 import Foundation
 
 @MainActor
@@ -32,6 +33,7 @@ final class ServerUpdateRun {
   private let pollInterval: Duration
   private let pollAttempts: Int
   private let initialVersion: String?
+  private let initialFailureAt: String?
   private var initialHealth: ServerHealth?
   private var holdsRequests = false
 
@@ -54,19 +56,22 @@ final class ServerUpdateRun {
     self.pollInterval = pollInterval
     self.pollAttempts = pollAttempts
     initialVersion = connection.updateInfo?.currentVersion
+    let report = connection.updateInfo?.lastApply
+    initialFailureAt = report?.resolvedState == .failed ? report?.at : nil
   }
 
-  func perform() async {
+  func perform(resuming: ServerUpdateApplied? = nil) async {
     showStarting()
     defer { clearActivity() }
     initialHealth = try? await client.health()
+    if let resuming { return await waitForUpdatedServer(resuming) }
     do {
       let applied = try await apply.start(channel)
       guard applied.accepted else { return await finishDeclined(applied) }
 
       await waitForUpdatedServer(applied)
     } catch {
-      await finishRejected(error)
+      await reconcileRequest(error)
     }
   }
 
@@ -119,6 +124,33 @@ final class ServerUpdateRun {
     connection.updatePhase = .idle
   }
 
+  private func reconcileRequest(_ error: any Error) async {
+    let info = try? await apply.info(false, channel)
+    if let active = info?.activeUpdate { return await waitForUpdatedServer(active) }
+    if let report = info?.lastApply, report.resolvedState == .failed, report.at != initialFailureAt {
+      return await failOnMachine(report)
+    }
+    if let info, let target = connection.updateInfo?.latestVersion, info.currentVersion == target,
+      info.currentVersion != versionBeforeUpdate
+    {
+      return await finishConverged()
+    }
+    if let target = connection.updateInfo, target.updateAvailable, Self.mayHaveStarted(error) {
+      connection.updateStatusMessage = "Checking whether the machine received the update…"
+      return await waitForUpdatedServer(
+        ServerUpdateApplied(
+          accepted: true, targetVersion: target.latestVersion, targetBuildNumber: target.latestBuildNumber))
+    }
+    await finishRejected(error)
+  }
+
+  private static func mayHaveStarted(_ error: any Error) -> Bool {
+    if case CodevisorServerClientError.httpStatus(let status, _) = error {
+      return [408, 502, 503, 504].contains(status)
+    }
+    return true
+  }
+
   private func finishRejected(_ error: any Error) async {
     let message = serverErrorMessage(error)
     connection.updatePhase = .failed(message)
@@ -133,7 +165,7 @@ final class ServerUpdateRun {
   }
 
   private func waitForUpdatedServer(_ applied: ServerUpdateApplied) async {
-    let initialApplyAt = connection.updateInfo?.lastApply?.at
+    let initialApplyAt = initialFailureAt
     if applied.draining == true {
       connection.serverUpdate.advance(to: .pausingChats)
       connection.updateStatusMessage = Self.drainingStatusMessage
@@ -167,6 +199,9 @@ final class ServerUpdateRun {
 
     switch report.resolvedState {
     case .failed:
+      if let target = report.targetVersion, let requested = wait.targetVersion, target != requested {
+        return .proceed
+      }
       await failOnMachine(report)
       return .finished
     case .draining:
@@ -181,7 +216,7 @@ final class ServerUpdateRun {
   }
 
   private func failOnMachine(_ report: ServerUpdateApplyState) async {
-    connection.updatePhase = .failed(report.message ?? "The update failed on the machine.")
+    connection.updatePhase = .failed(report.failureReason)
     await resumePausedChats()
     machine.markReady()
     machine.resumeEventStream()
@@ -191,7 +226,7 @@ final class ServerUpdateRun {
     connection.serverUpdate.advance(to: .pausingChats)
     connection.updateProgress = nil
     connection.updateStatusMessage = report.message ?? Self.drainingStatusMessage
-    wait.extendDeadline()
+    wait.noteActiveReport()
   }
 
   private func showInstalling(_ report: ServerUpdateApplyState, wait: inout ServerUpdateWait) {
@@ -199,6 +234,7 @@ final class ServerUpdateRun {
     connection.serverUpdate.advance(to: .installing)
     let progress = Self.installProgress(report.progress)
     let message = report.message ?? "Installing…"
+    if let target = report.targetVersion, target == wait.targetVersion { wait.noteActiveReport() }
     wait.noteInstall(progress: progress, message: message)
     connection.updateProgress = progress
     connection.updateStatusMessage = message
@@ -287,9 +323,9 @@ final class ServerUpdateRun {
   }
 
   private func finishConverged() async {
-    connection.updatePhase = .idle
     machine.markReady()
     await machine.refreshStatus()
+    connection.updatePhase = .idle
     await machine.refreshNavigation()
     machine.resumeEventStream()
   }
@@ -308,9 +344,16 @@ final class ServerUpdateRun {
   }
 
   private func finishUnconverged() async {
+    let refreshed = try? await apply.info(true, channel)
+    if refreshed?.activeUpdate != nil, refreshed?.lastApply?.targetVersion != nil {
+      machine.markReady()
+      machine.resumeEventStream()
+      connection.updatePhase = .idle
+      connection.serverUpdate.checkError = "The machine is still updating. Check again for the result."
+      return
+    }
     await resumePausedChats()
     machine.markReady()
-    let refreshed = try? await apply.info(true, channel)
     if let refreshed { connection.updateInfo = refreshed }
     await machine.refreshStatus()
     machine.resumeEventStream()

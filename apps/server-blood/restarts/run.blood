@@ -45,6 +45,18 @@ pub fn run_state(app: server.app.App) -> server.values.Value needs { server.app.
         .with_number("pausing", pausing)
 }
 
+fn claim_run(app: server.app.App, next: Run) -> bool needs { server.app.AppHost } {
+    let claimed = app.restarts.with({ mut state =>
+        let takes_hold = state.run.state == HOLDING && next.restarts_server() && next.harnesses.len() == 0
+        if state.run.is_busy() && !takes_hold { false } else {
+            state.run = next.clone()
+            true
+        }
+    })
+    if claimed { say_run(app) }
+    claimed
+}
+
 fn advance(app: server.app.App, change: (mut Run) -> ()) needs { server.app.AppHost } {
     app.restarts.with({ mut state => { change(mut state.run) } })
     say_run(app)

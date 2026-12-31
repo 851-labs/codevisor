@@ -12,23 +12,18 @@ priv const TOO_LATE: str = "The update can only be cancelled while chats are pau
 
 pub fn start_updates(app: server.app.App, wanted: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
     server.storage.refuse_while_moving(app, UPDATE_AGAIN)?
-    if run_of(app).is_busy() { return join_run(app, wanted)? }
+    let run = run_of(app)
+    if existing_update(run, wanted) is .Some(active) { return started(app, .Some(active.clone()))? }
+    let takes_hold = run.state == HOLDING && wanted.has("serverChannel") && wanted.texts_of("harnessIds").len() == 0
+    if run.is_busy() && !takes_hold { return join_run(app, wanted)? }
     launch(app, wanted, checked_for(app, wanted)?)?
 }
 
 pub fn update_server(app: server.app.App, channel: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
-    server.storage.refuse_while_moving(app, UPDATE_AGAIN)?
     let wanted = server.values.object().with("harnessIds", server.values.list([])).with_text("serverChannel", channel)
-    let run = run_of(app)
-    if run.is_accepting {
-        let joined = join_run(app, wanted)?
-        if joined.object_of("server") is .None { fail already_running() }
-        return joined.record("server")
-    }
-    if run.is_busy() && !run.awaits_restart() { fail already_running() }
-    let checked = check_server(app, channel)?
-    let _ = launch(app, wanted, .Some(checked.clone()))?
-    checked.accepted
+    let joined = start_updates(app, wanted)?
+    if joined.object_of("server") is .None { fail already_running() }
+    joined.record("server")
 }
 
 pub fn cancel_updates(app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
@@ -74,17 +69,20 @@ priv fn launch(app: server.app.App, wanted: server.values.Value, checked: Option
 
     let now = server.db.now()
     let scope = if prepared.harnesses.len() == 0 { all_chats() } else { harness_chats(prepared.harnesses) }
-    advance(app, { mut run =>
-        run = Run {
-            state: PAUSING.clone(),
-            harnesses: prepared.harnesses.clone(),
-            started_at: now.clone(),
-            queue: prepared.harnesses.clone(),
-            scope: scope.clone(),
-            ending: ending.clone(),
-            is_accepting: true,
-        }
-    })
+    let next = Run {
+        state: PAUSING.clone(),
+        harnesses: prepared.harnesses.clone(),
+        started_at: now.clone(),
+        queue: prepared.harnesses.clone(),
+        scope: scope.clone(),
+        ending: ending.clone(),
+        is_accepting: true,
+    }
+    if !claim_run(app, next) {
+        unprepare(app, prepared.harnesses)
+        if existing_update(run_of(app), wanted) is .Some(active) { return started(app, .Some(active.clone()))? }
+        fail already_running()
+    }
     begin_in_background(app, scope)
     app.later(.RunUpdates, server.values.object())
     started(app, checked)?
@@ -128,12 +126,26 @@ priv fn check_server(app: server.app.App, channel: str) -> Checked needs { serve
     if !info.is_on("updateAvailable") {
         return Checked { accepted: server.values.object().with_flag("accepted", false).with_text("targetVersion", info.said("currentVersion")), info }
     }
+    accepted_release(info, remaining(app)? > 0)
+}
+
+priv fn existing_update(run: Run, wanted: server.values.Value) -> Option<Checked> {
+    if !run.is_busy() { return .None }
+    let .RestartServer { channel, info } = run.ending else { return .None }
+    if !wanted.is_text("serverChannel", channel) { return .None }
+    for harness in wanted.texts_of("harnessIds") {
+        if !run.harnesses.contains(harness) { return .None }
+    }
+    .Some(accepted_release(info, run.state == PAUSING))
+}
+
+priv fn accepted_release(info: server.values.Value, draining: bool) -> Checked {
     let accepted = server.values.object()
         .with_flag("accepted", true)
         .with_text("targetVersion", info.said("latestVersion"))
         .with_copy_as("targetBuildNumber", info, "latestBuildNumber")
-        .with_flag("draining", remaining(app)? > 0)
-    Checked { accepted, info }
+        .with_flag("draining", draining)
+    Checked { accepted, info: info.clone() }
 }
 
 priv fn ending_for(wanted: server.values.Value, checked: Option<Checked>) -> Ending {

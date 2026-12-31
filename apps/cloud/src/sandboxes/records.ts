@@ -19,6 +19,8 @@ const StoredSandbox = Schema.Struct({
     Schema.Struct({
       state: Schema.Literals(["draining", "failed"]),
       targetVersion: Schema.String,
+      attempt: Schema.optionalKey(Schema.String),
+      managedServer: Schema.optionalKey(Schema.Literal(true)),
       message: Schema.optional(Schema.String),
       at: Schema.String
     })

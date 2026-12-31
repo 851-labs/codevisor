@@ -50,7 +50,7 @@ describe("server update progress while chats are paused", () => {
     ["Pausing 3 chats for the update", drainState({ remaining: 3 }), undefined, "draining"],
     ["Updating Claude Code first", drainState({ state: "drained" }), "claude-code", "draining"],
     ["Updating retired-cli first", drainState({ state: "drained" }), "retired-cli", "draining"],
-    ["Restarting to install the update", drainState({ state: "drained" }), undefined, "installing"]
+    ["Preparing the server update…", drainState({ state: "drained" }), undefined, "installing"]
   ] as const)("says “%s”", async (message, drain, harnessId, state) => {
     expect(await progressFor(drain, harnessId)).toMatchObject({ state, message })
   })
@@ -63,6 +63,13 @@ describe("server update progress while chats are paused", () => {
     expect(await progressFor(drainState({ remaining: 2 }), undefined, failed)).toEqual(
       failed.lastApply
     )
+  })
+
+  it("replaces an earlier failure with the new attempt’s progress", async () => {
+    const prior = { state: "failed" as const, message: "disk full", at: "2026-10-20T00:00:00.000Z" }
+    expect(
+      await progressFor(drainState({ remaining: 1 }), undefined, { ...release, lastApply: prior })
+    ).toMatchObject({ state: "draining" })
   })
 
   it("leaves server progress alone while only a harness's chats are paused", async () => {

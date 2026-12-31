@@ -303,10 +303,10 @@ export const makeSelfUpdater = (options: {
 
   const downloadArchive = async (release: ServerRelease, archivePath: string): Promise<void> => {
     const url = release.archiveURL
-    console.log(`Downloading Codevisor server ${release.version} from ${url}`)
+    console.log(`Downloading Codevisor server ${release.version}`)
     const response = await download(url, { signal: AbortSignal.timeout(300_000) })
     if (!response.ok || response.body === null) {
-      throw new Error(`Failed to download ${url}: HTTP ${response.status}`)
+      throw new Error(`Failed to download the server update: HTTP ${response.status}`)
     }
     await ensureRoomFor(response, response.body)
     await pipeline(response.body, createWriteStream(archivePath))
@@ -328,16 +328,16 @@ export const makeSelfUpdater = (options: {
       signal: AbortSignal.timeout(30_000)
     })
     if (!checksumResponse.ok) {
-      throw new Error(`Failed to download ${release.checksumURL}: HTTP ${checksumResponse.status}`)
+      throw new Error(`Failed to download the update checksum: HTTP ${checksumResponse.status}`)
     }
     const expected = parseSha256(await checksumResponse.text())
     if (expected === undefined) {
-      throw new Error(`Invalid SHA-256 sidecar at ${release.checksumURL}`)
+      throw new Error("Invalid SHA-256 checksum for the server update")
     }
     const actual = await sha256File(archivePath)
     if (actual !== expected) {
       throw new Error(
-        `Checksum mismatch for ${release.archiveURL}: expected ${expected}, got ${actual}`
+        `Checksum mismatch for the server update: expected ${expected}, got ${actual}`
       )
     }
   }
