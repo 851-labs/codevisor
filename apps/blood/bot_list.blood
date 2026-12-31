@@ -10,6 +10,7 @@ fn bot_list(s: State, mut v: ui.View<Msg>) {
                 checkout_badge(s, width, mut v)
             }
         }
+        if feed_available(s) { feed_destination(s, mut v) }
         let frames = bot_placements(s.directory, s.pulse.reduced, mut v)
         let cursor = 0u64
         for i in 0..s.directory.rows.len() {
@@ -46,7 +47,7 @@ priv fn before_bot_heading(s: State, cursor: u64, key: str, width: f32, mut v: u
 priv fn bot_list_row(s: State, i: u64, frame: BotPlacement, room: f32, mut v: ui.View<Msg>) {
     let row = s.directory.rows[i]
     let key = "bot:${row.id}"
-    let current = s.directory.selected == row.id
+    let current = !s.feed.shown && s.directory.selected == row.id
     let opacity = if row.archived { 0.6 * frame.opacity } else { frame.opacity }
     let paint = sidebar_row_paint(s, mut v, key, current, opacity)
     let picture = s.directory.images.figure(i)

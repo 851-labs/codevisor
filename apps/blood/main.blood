@@ -138,6 +138,8 @@ enum Msg {
     EntireFile { route: str }
     PreviewFile { route: str }
     ToggleWorked { key: str }
+    Feed { action: FeedAction }
+    FeedEdit { key: str, edit: FeedEdit }
     BotHistory { action: BotLogAction }
     Agent { action: AgentAction }
     ToggleTools { key: str, index: u64 }
@@ -185,6 +187,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .ImageFile { generation, action } => file_image_action(mut s, generation, action)
         .Picture { action } => inline_picture_action(mut s, move action, mut cmds)
         .ToggleWorked { key } => toggle_activity(mut s, key)
+        .Feed { action } => feed_action(mut s, move action, mut cmds)
+        .FeedEdit { key, edit } => edit_feed(mut s, key, move edit, mut cmds)
         .BotHistory { action } => request_bot_log(mut s, move action)
         .Agent { action } => agent_action(mut s, move action, mut cmds)
         .ToggleTools { key, index } => toggle_tools(mut s.activity, key, index)

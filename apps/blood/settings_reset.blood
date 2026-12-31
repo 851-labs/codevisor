@@ -42,7 +42,7 @@ priv fn device_reset_issue(s: State, marked: bool) -> str {
     if marked { return "Finish editing text before deleting Blood data." }
     if s.call.phase != .Idle { return "End your voice call before deleting Blood data." }
     if unsaved_sources(s, "") { return "Save or discard your file edits before deleting Blood data." }
-    if unsaved_drafts(s) { return "Save or clear any unsaved drafts before deleting Blood data." }
+    if feed_has_drafts(s.feed) || unsaved_drafts(s) { return "Save or clear any unsaved drafts before deleting Blood data." }
     let settings = s.settings
     let flow = settings.server.flow
     if !idle_reader(s) || profile_pending(s) || settings.prompt != .None || settings.close_main ||

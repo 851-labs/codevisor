@@ -57,6 +57,9 @@ fn mark_catalog() -> Vec<MarkGroup> {
             "flask", "externaldrive.connected.to.line.below",
             "codevisor.mark", "point.3.connected.trianglepath.dotted"
         ] }
+        MarkGroup { title: "Feed", names: [
+            "newspaper", "heart", "heart.fill"
+        ] }
         MarkGroup { title: "Status", names: [
             "bell", "bell.badge", "bell.badge.fill", "bolt",
             "bolt.circle", "info.circle", "questionmark.circle", "exclamationmark.triangle.fill",
@@ -196,6 +199,9 @@ fn mark_path(name: str) -> str {
         "minus" => "W 2 M 3.5 12 L 20.5 12"
         "mirror" => "M 12 3 L 12 21 M 8 6 L 3 17 Q 2.5 18 3.5 18 L 8 18 Z A M 16 6 L 21 17 Q 21.5 18 20.5 18 L 16 18 Z"
         "moon" => "M 10.2 3.5 Q 3.5 5 3.5 12.1 Q 3.5 15.7 6 18.2 Q 8.4 20.6 12.2 20.6 Q 18.7 20.6 20.5 14.1 Q 15.4 16 12.1 12.5 Q 9 9.2 10.2 3.5 Z A M 17.5 4 L 17.5 9 M 15 6.5 L 20 6.5"
+        "newspaper" => "W 1.8 R 3 4 15 16 2 M 18 8 L 21 8 L 21 18 Q 21 20 19 20 L 16 20 M 6.5 8 L 14.5 8 M 6.5 12 L 9 12 M 12 12 L 14.5 12 M 6.5 16 L 9 16 M 12 16 L 14.5 16"
+        "heart" => "W 1.9 M 12 20.4 Q 2.5 14.1 2.5 9 Q 2.5 4.1 7.2 4.1 Q 10 4.1 12 7 Q 14 4.1 16.8 4.1 Q 21.5 4.1 21.5 9 Q 21.5 14.1 12 20.4 Z"
+        "heart.fill" => "D 7.5 8.8 5.5 D 16.5 8.8 5.5 T 3 11.8 21 11.8 12 21.3 B 7.5 8 9 5"
         "number" => "M 10.2 3.4 L 6.9 20.6 M 17.1 3.4 L 13.8 20.6 A M 4.5 8.7 L 20.6 8.7 M 3.4 15.3 L 19.5 15.3"
         "paintbrush" => "M 7.8 12.2 L 11.1 8.9 Q 14.4 5.6 17.4 3.6 Q 19.2 2.4 20.4 3.6 Q 21.6 4.8 20.4 6.6 Q 18.4 9.6 15.1 12.9 L 11.8 16.2 Z M 11.1 8.9 L 15.1 12.9 A M 7.8 12.2 Q 4.8 12.5 4.6 15.9 Q 4.5 17.6 3.3 18.8 Q 2.6 19.5 3.4 19.9 Q 6.6 21.5 9.4 20.1 Q 11.8 18.9 11.8 16.2"
         "paintpalette" => "M 12 3 Q 15.8 3 18.4 5.6 Q 21 8.2 21 10.8 Q 21 14 17.8 14 L 15.7 14 Q 13.6 14 13.6 15.8 Q 13.6 16.4 14.3 17.4 Q 15 18.4 15 19.1 Q 15 21 12 21 Q 8.2 21 5.6 18.4 Q 3 15.8 3 12 Q 3 8.2 5.6 5.6 Q 8.2 3 12 3 Z A D 7.8 14.4 1.3 D 7.8 9.6 1.3 D 12 7.2 1.3 D 16.2 9.6 1.3"

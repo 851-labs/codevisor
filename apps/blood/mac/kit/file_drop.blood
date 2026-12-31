@@ -1,6 +1,19 @@
 namespace codevisor
 
 fn file_drop_target(s: State, mut v: ui.View<Msg>) {
+    if s.feed.shown {
+        if !feed_writable(s) || s.feed.busy() || s.menu != .Closed { return }
+        v.on_file_drop { move event =>
+            let how: ui.DropHow = .Copy
+            if event.promised || event.paths.is_empty() { return (how, .Pass) }
+            match event.phase {
+                .Enter | .Move => (how, .Take)
+                .Leave => (how, .Pass)
+                .Land => (how, .Send(.Feed { action: .Drop { paths: move event.paths } }))
+            }
+        }
+        return
+    }
     let target = s.active_draft
     if !accepts_drop(s, target) { return }
     let generation = s.generation

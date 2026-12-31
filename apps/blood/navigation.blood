@@ -96,6 +96,7 @@ namespace codevisor
     updates: Option<UpdateReport> = .None
     bot_calls: bool = false
     voice_enabled: bool = false
+    feed_enabled: bool = false
     bot_edit: bool = false
     bot_access: bool = false
     project_access: bool = false
@@ -266,11 +267,16 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
         let start = v.node_count()
         checkout_badge(s, width, mut v)
         if v.node_count() > start { list.gap(mut v) }
-        let paint = sidebar_row_paint(s, mut v, "new", s.workspace is .None)
+        if feed_available(s) {
+            feed_destination(s, mut v)
+            list.gap(mut v)
+        }
+        let selected = s.workspace is .None && !s.feed.shown
+        let paint = sidebar_row_paint(s, mut v, "new", selected)
         v.row("new", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: paint.style }) { mut v =>
             v.on_click(.Compose)
-            describe_choice(mut v, "New chat", s.workspace is .None)
-            let color = sidebar_detail(s.colors, s.workspace is .None)
+            describe_choice(mut v, "New chat", selected)
+            let color = sidebar_detail(s.colors, selected)
             mark_in(mut v, "compose", "square.and.pencil", 12.2, ui.Size { w: 18.0, h: 18.0 }, 0, ink(color), s.colors.dark)
             v.decorative()
             label(mut v, "label", "New chat", 13.0, ui.FACE_REGULAR, s.colors.label)

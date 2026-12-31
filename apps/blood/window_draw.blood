@@ -36,7 +36,7 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     let width = v.width()
     let height = v.height()
     let narrow = inspector_collapsed(s, width)
-    let inspector = s.files_panel.visible && !narrow
+    let inspector = !s.feed.shown && s.files_panel.visible && !narrow
     let visible = s.sidebar && !sidebar_collapsed(s, width)
     let inset: f32 = if visible { sidebar_width(s, width) } else { 0.0 }
     let detail: f32 = if inspector { inspector_width(s, width) } else { 0.0 }
@@ -46,7 +46,11 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     let pane = surface
     v.row("content", ui.Box { h: .Fill }) { mut v =>
         if visible { sidebar(s, false, mut v) }
-        if overlays_chat(s) {
+        if s.feed.shown {
+            v.col("main", ui.Box { h: .Fill, align: .Center, style: pane }) { mut v =>
+                feed_view(s, visible, main_width, height, mut v)
+            }
+        } else if overlays_chat(s) {
             v.stack("main", ui.Box { w: .Fill, h: .Fill, style: pane }) { mut v =>
                 center(s, visible, main_width, height, mut v, .Overlay)
                 header(s, visible, main_width, mut v, .Overlay)
@@ -65,13 +69,17 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     column_handle(s, .Inspector, detail, width, mut v)
     panel_drawers(s, width, mut v)
     v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .ToggleSidebar)
-    if !s.files_panel.root.is_empty() {
+    if !s.feed.shown && !s.files_panel.root.is_empty() {
         v.key(.Char { ch: 'b' }, ui.Mods { cmd: true, opt: true }, .ToggleFiles)
     }
     if (!s.bots || std.os.macos()) && !showing_picture(s) { document_close_key(s, mut v) }
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Compose)
     if s.menu == .Closed { v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Commands { action: .Toggle }) }
     if s.menu == .Closed && !showing_picture(s) { v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Settings { action: .Open }) }
+    if s.feed.shown {
+        if s.menu == .Closed && s.drawer == .Closed && !showing_picture(s) { feed_keys(s, mut v) }
+        return
+    }
     find_shortcuts(s, mut v)
     line_shortcut(s, mut v)
     source_shortcuts(s, mut v)

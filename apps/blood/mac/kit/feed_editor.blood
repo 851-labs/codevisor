@@ -1,0 +1,130 @@
+namespace codevisor
+
+struct FeedEditor { field: ui.TextArea = ui.TextArea {} }
+enum FeedEdit { Area { key: str, message: ui.AreaMsg } }
+
+priv const FEED_EDITOR_HEIGHT: f32 = 74.0
+priv const FEED_EDITOR_BYTES: u64 = 4096u64
+
+priv fn feed_editor_root() -> ui.Id { ui.key("feed-editor") }
+
+fn feed_edit_id() -> ui.Id {
+    kit.area_id(feed_editor_root().child("edit").child("field"))
+}
+
+fn feed_editor(s: State, key: str, editor: FeedEditor, width: f32, mut v: ui.View<Msg>) {
+    let p = gift_surface_palette(s, v)
+    let height = p.line(.Body) * 3.0
+    let pad = ui.Insets.xy(0.0, (FEED_EDITOR_HEIGHT - height) / 2.0)
+    let root = v.node_count()
+    let group = v.open_col("feed-editor", ui.Box { w: .Fixed(width), h: .Fixed(FEED_EDITOR_HEIGHT), pad })
+    defer v.end(move group)
+    v.decl.id[root] = feed_editor_root()
+    if v.is_probe && !ui.engine.probe_enter(v) { return }
+
+    let preediting = s.preediting || editor.marked()
+    if !preediting && v.is_focused(feed_edit_id()) {
+        feed_editor_keys(s.feed.suggesting, mut v)
+    }
+
+    let label = if key.is_empty() { "Post" } else { "Reply" }
+    let prompt = if key.is_empty() { "What’s happening?" } else { "Write a reply…" }
+    let look = kit.Area { w: width, h: height, bare: true, prompt: prompt.clone() }
+
+    v.scope("edit", |move m: ui.AreaMsg| -> Msg {
+        if !preediting && m.act is .Submit { return .Feed { action: .Key { key: "enter" } } }
+        feed_area_message(key, move m)
+    }, |mut area| {
+        kit.text_area(mut area, "field", label, editor.field, look, p)
+    })
+}
+
+fn update_feed_editor(mut editor: FeedEditor, move edit: FeedEdit, mut cmds: ui.Cmds<Msg>) -> bool {
+    match move edit {
+        .Area { key, message } => {
+            cmds.scope(|move m: ui.AreaMsg| -> Msg { feed_area_message(key, move m) }, |mut c| {
+                apply_feed_area(mut editor.field, move message, mut c)
+            })
+        }
+    }
+}
+
+fn FeedEditor.value(editor: FeedEditor) -> str { editor.field.text.clone() }
+fn FeedEditor.cursor(editor: FeedEditor) -> u64 { editor.field.head }
+fn FeedEditor.marked(editor: FeedEditor) -> bool { editor.field.composing() }
+
+fn FeedEditor.replace(mut editor: FeedEditor, lo: u64, hi: u64, text: str) {
+    if lo > hi || !feed_boundary(editor.field.text, lo) || !feed_boundary(editor.field.text, hi) { return }
+    let replacement = ui.TextArea.of(text)
+    if editor.field.text.len() - (hi - lo) + replacement.text.len() > FEED_EDITOR_BYTES { return }
+
+    let c = ui.Cmds.new<ui.AreaMsg>()
+    if editor.marked() { clear_feed_mark(mut editor.field, mut c) }
+    editor.field.anchor = lo
+    editor.field.head = hi
+    let paste = ui.AreaMsg { act: .Paste { text: move replacement.text } }
+    let _ = kit.area_on(mut editor.field, move paste, mut c)
+}
+
+fn paste_feed_text(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
+    let .Some(i) = s.feed.compose else { return }
+    if text.is_empty() || s.preediting || s.feed.drafts[i].editor.marked() { return }
+    let key = s.feed.drafts[i].key.clone()
+    let message = ui.AreaMsg { act: .Paste { text: text.clone() } }
+    edit_feed(mut s, key, .Area { key: key.clone(), message: move message }, mut cmds)
+}
+
+priv fn feed_boundary(text: str, at: u64) -> bool {
+    at == text.len() || (at < text.len() && ui.utf8_is_lead(text.byte(at)))
+}
+
+priv fn feed_editor_keys(suggesting: bool, mut v: ui.View<Msg>) {
+    v.key_first(.Char { ch: 'v' }, ui.Mods { cmd: true }, .Feed { action: .Key { key: "paste" } })
+    v.key_first(.Enter, ui.Mods { cmd: true }, .Feed { action: .Key { key: "enter" } })
+    v.key_first(.Escape, ui.Mods {}, .Feed { action: .Key { key: "escape" } })
+    if !suggesting { return }
+    v.key_first(.Up, ui.Mods {}, .Feed { action: .Key { key: "up" } })
+    v.key_first(.Down, ui.Mods {}, .Feed { action: .Key { key: "down" } })
+    v.key_first(.Tab, ui.Mods {}, .Feed { action: .Key { key: "tab" } })
+}
+
+priv fn feed_area_message(key: str, move message: ui.AreaMsg) -> Msg {
+    let edit = FeedEdit.Area { key: key.clone(), message: move message }
+    .FeedEdit { key: key.clone(), edit: move edit }
+}
+
+priv fn apply_feed_area(mut field: ui.TextArea, move message: ui.AreaMsg, mut c: ui.Cmds<ui.AreaMsg>) -> bool {
+    if message.act is .Submit { return false }
+    if feed_may_overflow(field, message.act) {
+        let next = field.clone()
+        let _ = kit.area_on(mut next, move message, mut c)
+        if next.text.len() > FEED_EDITOR_BYTES {
+            if field.composing() { clear_feed_mark(mut field, mut c) }
+            field.focused = next.focused
+            return false
+        }
+        let changed = next.text != field.text
+        field = move next
+        return changed
+    }
+    let before = field.text.clone()
+    let _ = kit.area_on(mut field, move message, mut c)
+    field.text != before
+}
+
+priv fn feed_may_overflow(field: ui.TextArea, act: ui.AreaAct) -> bool {
+    if field.composing() && field.shown().len() > FEED_EDITOR_BYTES { return true }
+    let remaining = FEED_EDITOR_BYTES - field.text.len()
+    match act {
+        .Insert { text } => text.len() > remaining
+        .Paste { text } => text.len() > remaining
+        .Drop { .. } | .Recase { .. } | .Yank => true
+        .OpenLine => remaining == 0u64
+        _ => false
+    }
+}
+
+priv fn clear_feed_mark(mut field: ui.TextArea, mut c: ui.Cmds<ui.AreaMsg>) {
+    let cancel = ui.AreaMsg { act: .Compose { text: "", from: 0u64, caret: 0u64 } }
+    let _ = kit.area_on(mut field, move cancel, mut c)
+}

@@ -1,6 +1,7 @@
 namespace codevisor
 
 @derive(std.Json) struct ServerPreferences {
+    feed_enabled: bool = false
     voice_enabled: bool = false
     retention: str
     analytics: str
@@ -10,6 +11,7 @@ namespace codevisor
 struct ServerRead {
     models_changed: bool = false
     inline_privacy: bool = false
+    feed_enabled: bool = false
     voice_enabled: bool = false
     flow: PanelFlow = PanelFlow {}
     connected: bool = false
@@ -114,6 +116,7 @@ fn server_tick(mut settings: SettingsState, requests: std.sync.Channel<str>, rep
             } else if settings.server.target == .General && reply.route == "@server-preferences" &&
                 reply.server is .Some(p) && valid_server_prefs(p) {
                 settings.server.value = .Some(p.clone())
+                settings.server.feed_enabled = p.feed_enabled
                 set_voice_available(mut settings, p.voice_enabled)
             }
         }

@@ -18,6 +18,7 @@ struct Attachment {
 }
 
 struct FileBatch {
+    feed: Option<str> = .None
     markup: str = ""
     markup_revision: u64 = 0
     target: Option<u64>

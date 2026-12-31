@@ -21,6 +21,12 @@ fn pick_files(mut s: State) needs { ui.desktop.Host } {
     if s.demonstration { s.attachments.batch = .None; return }
     let .Some(batch) = s.attachments.batch else { return }
     if !batch.choose { return }
+    if batch.feed.clone() is .Some(key) {
+        let paths = pick_feed_paths() ?? .None
+        s.attachments.batch = .None
+        if s.feed.compose is .Some(i) && s.feed.drafts[i].key == key && paths is .Some(items) { feed_paths(mut s, items) }
+        return
+    }
     let target = batch.target
     let selected = picked_paths(batch.images) ?? .Some(Vec.new<str>())
     s.attachments.batch = .None
@@ -106,7 +112,10 @@ fn staged_result(mut s: State, move reply: Reply) {
     let target = batch.target
     let index = batch.index
     let valid = reply.route == "@stage" && reply.ok
-    if valid && reply.asset is .Some(file) {
+    if batch.feed is .Some(name) {
+        let id = name.clone()
+        feed_staged(mut s, id, move reply)
+    } else if valid && reply.asset is .Some(file) {
         let id = file.id.clone()
         if !attach_card(mut s, target, file.clone()) {
             s.attachments.warning = "Couldn’t add the file"

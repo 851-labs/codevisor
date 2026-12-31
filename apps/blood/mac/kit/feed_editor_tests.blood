@@ -1,0 +1,198 @@
+namespace codevisor
+
+priv struct FeedEditorSample {
+    key: str = ""
+    suggesting: bool = false
+    editor: FeedEditor = FeedEditor {}
+    changes: u64 = 0
+    keys: Vec<str> = []
+}
+
+priv fn draw_feed_sample(sample: FeedEditorSample, mut v: ui.View<Msg>) {
+    let s = State {}
+    s.feed.suggesting = sample.suggesting
+    let parent = if sample.key.is_empty() { "timeline" } else { "thread" }
+    v.stack(parent, ui.Box { h: .Fill }) { mut v =>
+        feed_editor(s, sample.key, sample.editor, 240.0, mut v)
+    }
+}
+
+priv fn on_feed_sample(mut sample: FeedEditorSample, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .FeedEdit { key, edit } => {
+            assert key == sample.key
+            if update_feed_editor(mut sample.editor, move edit, mut cmds) { sample.changes += 1 }
+        }
+        .Feed { action } => {
+            if action is .Key { key } { sample.keys.push(key.clone()) }
+        }
+        _ => {}
+    }
+    move cmds
+}
+
+priv fn draw_feed_frame(sample: FeedEditorSample, mut scene: ui.Scene<Msg>) {
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(sample, mut shell, ui.OutlineText {}, draw_feed_sample)
+}
+
+priv fn feed_sample_input(mut sample: FeedEditorSample, mut scene: ui.Scene<Msg>, event: ui.Input) {
+    scene.input_with(mut sample, event, draw_feed_sample, on_feed_sample)
+    draw_feed_frame(sample, mut scene)
+}
+
+priv fn feed_sample_scene(mut sample: FeedEditorSample) -> ui.Scene<Msg> {
+    let scene = ui.Scene.new<Msg>(320.0, 160.0)
+    scene.prefer(.Instant)
+    draw_feed_frame(sample, mut scene)
+    feed_sample_input(mut sample, mut scene, .Focus { id: feed_edit_id() })
+    assert scene.focused() == feed_edit_id()
+    move scene
+}
+
+test "Feed posts and replies share focus and keep a three-line viewport in 74 points" {
+    for key in ["", "post-1"] {
+        let sample = FeedEditorSample { key: key.clone() }
+        let scene = feed_sample_scene(mut sample)
+        let label = if key.is_empty() { "Post\nWhat’s happening?" } else { "Reply\nWrite a reply…" }
+        assert scene.spoken(.TextArea, label) == .Some("")
+        feed_sample_input(mut sample, mut scene, .Commit { text: "one\ntwo\nthree\nfour" })
+        let .Some(box) = scene.rect_of(ui.key("feed-editor")) else { assert false; return }
+        let .Some(field) = scene.rect_of(feed_edit_id()) else { assert false; return }
+        assert box.w == 240.0 && box.h == 74.0
+        let p = gift_palette(palette(false))
+        assert field.h == 3.0 * p.line(.Body)
+        assert sample.changes == 1 && sample.editor.value() == "one\ntwo\nthree\nfour"
+    }
+}
+
+test "Feed Return submits, Shift Return edits and suggestion keys leave the draft alone" {
+    let sample = FeedEditorSample { key: "reply", suggesting: true }
+    let scene = feed_sample_scene(mut sample)
+    feed_sample_input(mut sample, mut scene, .Key { key: .Enter, mods: ui.Mods { shift: true } })
+    assert sample.editor.value() == "\n" && sample.changes == 1
+    feed_sample_input(mut sample, mut scene, .Key { key: .Up })
+    feed_sample_input(mut sample, mut scene, .Key { key: .Down })
+    feed_sample_input(mut sample, mut scene, .Key { key: .Tab })
+    feed_sample_input(mut sample, mut scene, .Key { key: .Enter })
+    feed_sample_input(mut sample, mut scene, .Key { key: .Enter, mods: ui.Mods { cmd: true } })
+    feed_sample_input(mut sample, mut scene, .Key { key: .Escape })
+    assert sample.keys == ["up", "down", "tab", "enter", "enter", "escape"]
+    assert sample.editor.cursor() == 1 && sample.changes == 1
+}
+
+test "Feed arrows move the caret outside suggestions and preedit keeps Return for the input method" {
+    let sample = FeedEditorSample {}
+    let scene = feed_sample_scene(mut sample)
+    feed_sample_input(mut sample, mut scene, .Commit { text: "a\nb" })
+    feed_sample_input(mut sample, mut scene, .Key { key: .Up })
+    assert sample.editor.cursor() == 1 && sample.changes == 1
+    feed_sample_input(mut sample, mut scene, .Preedit { text: "に", cursor_start: 3, cursor_end: 3 })
+    assert sample.editor.marked() && sample.changes == 1
+    feed_sample_input(mut sample, mut scene, .Key { key: .Enter })
+    feed_sample_input(mut sample, mut scene, .Key { key: .Enter, mods: ui.Mods { cmd: true } })
+    assert sample.keys.is_empty() && sample.editor.value() == "a\nb"
+    feed_sample_input(mut sample, mut scene, .Commit { text: "日本", composed: true })
+    assert !sample.editor.marked() && sample.changes == 2
+    assert sample.editor.value() == "a日本\nb" && sample.editor.cursor() == 7
+    feed_sample_input(mut sample, mut scene, .Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } })
+    assert sample.editor.value() == "a\nb" && sample.changes == 3
+}
+
+test "Feed paste asks the desktop for files before inserting clipboard text" {
+    let sample = FeedEditorSample {}
+    let scene = feed_sample_scene(mut sample)
+    feed_sample_input(mut sample, mut scene, .Key { key: .Char { ch: 'v' }, mods: ui.Mods { cmd: true } })
+    assert sample.keys == ["paste"] && sample.editor.value().is_empty()
+
+    let s = State {}
+    s.navigation.connection = "interactive"
+    s.settings.server.connected = true
+    s.settings.server.feed_enabled = true
+    s.feed.shown = true
+    s.feed.page = .Some(FeedPage { groups: [], writable: true })
+    feed_begin(mut s.feed, "")
+    let cmds = ui.Cmds.new<Msg>()
+    paste_feed_text(mut s, "Old text", mut cmds)
+    s.feed.drafts[0].editor.field.anchor = 0
+    s.feed.drafts[0].editor.field.head = 3
+    paste_feed_text(mut s, "New", mut cmds)
+    assert s.feed.drafts[0].editor.value() == "New text"
+    assert s.feed.drafts[0].serial == 2
+    s.preediting = true
+    paste_feed_text(mut s, "ignored", mut cmds)
+    assert s.feed.drafts[0].editor.value() == "New text"
+}
+
+test "Feed suggestion shortcuts release the keyboard when the editor loses focus" {
+    let sample = FeedEditorSample { suggesting: true }
+    let scene = feed_sample_scene(mut sample)
+    feed_sample_input(mut sample, mut scene, .Focus { id: ui.Id.none() })
+    feed_sample_input(mut sample, mut scene, .Key { key: .Down })
+    feed_sample_input(mut sample, mut scene, .Key { key: .Enter, mods: ui.Mods { cmd: true } })
+    feed_sample_input(mut sample, mut scene, .Key { key: .Escape })
+    assert sample.keys.is_empty() && sample.changes == 0
+}
+
+test "Feed scroll commands keep their reply key without changing the draft" {
+    let editor = FeedEditor {}
+    let cmds = ui.Cmds.new<Msg>()
+    let edit = FeedEdit.Area { key: "post-1", message: ui.AreaMsg { act: .Scroll } }
+    assert !update_feed_editor(mut editor, move edit, mut cmds)
+    let .Some(effect) = cmds.pop() else { assert false; return }
+    let .After { msg, .. } = move effect else { assert false; return }
+    assert msg is .FeedEdit { key, .. } && key == "post-1"
+}
+
+priv fn feed_sample_edit(mut editor: FeedEditor, move act: ui.AreaAct) -> bool {
+    let edit = FeedEdit.Area { key: "", message: ui.AreaMsg { act: move act } }
+    let cmds = ui.Cmds.new<Msg>()
+    update_feed_editor(mut editor, move edit, mut cmds)
+}
+
+test "Feed mention replacement uses byte offsets and undoes independently of typing" {
+    let editor = FeedEditor {}
+    assert editor.value().is_empty() && editor.cursor() == 0 && !editor.marked()
+    assert feed_sample_edit(mut editor, .Insert { text: "🌱 @jo tail" })
+    editor.replace(5, 8, "@José")
+    assert editor.value() == "🌱 @José tail" && editor.cursor() == 11
+    editor.replace(1, 4, "bad")
+    assert editor.value() == "🌱 @José tail" && editor.cursor() == 11
+    assert feed_sample_edit(mut editor, .Undo)
+    assert editor.value() == "🌱 @jo tail"
+    assert feed_sample_edit(mut editor, .Redo)
+    assert editor.value() == "🌱 @José tail"
+}
+
+test "Feed accepts drafts above 280 up to 4096 bytes and rejects overflow without losing undo" {
+    let editor = FeedEditor {}
+    let body = ""
+    for _ in 0..1023 { body.push("🌱") }
+    assert feed_sample_edit(mut editor, .Paste { text: body.clone() })
+    assert feed_sample_edit(mut editor, .Insert { text: "🌱" })
+    assert editor.cursor() == 4096
+    assert !feed_sample_edit(mut editor, .Insert { text: "x" })
+    editor.replace(0, 4, "large")
+    assert editor.cursor() == 4096
+    assert feed_sample_edit(mut editor, .Undo)
+    assert editor.value() == body
+    assert feed_sample_edit(mut editor, .Redo)
+    assert !feed_sample_edit(mut editor, .Caret { anchor: 0, head: 4, up: false })
+    assert !feed_sample_edit(mut editor, .Paste { text: "🌱" })
+    assert editor.cursor() == 4 && editor.value().len() == 4096
+    assert !feed_sample_edit(mut editor, .Paste { text: "!" })
+    assert editor.cursor() == 4
+}
+
+test "Feed rejects an oversized IME commit and resumes editing without a stuck mark" {
+    let editor = FeedEditor {}
+    let body = ""
+    for _ in 0..4094 { body.push("x") }
+    editor.replace(0, 0, body)
+    assert !feed_sample_edit(mut editor, .Compose { text: "に", from: 0, caret: 3 })
+    assert editor.marked()
+    assert !feed_sample_edit(mut editor, .Insert { text: "日" })
+    assert !editor.marked() && editor.value() == body
+    assert feed_sample_edit(mut editor, .Insert { text: "é" })
+    assert editor.cursor() == 4096
+}

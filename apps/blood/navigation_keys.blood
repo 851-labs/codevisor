@@ -197,7 +197,7 @@ fn navigate(mut s: State, step: Step, mut cmds: ui.Cmds<Msg>) {
 fn switch_mode(mut s: State, bots: bool, mut cmds: ui.Cmds<Msg>, focus: ModeFocus = .Content) {
     if s.menu != .Closed || saving_workspace(s) { return }
     s.mode_grab = .None
-    let changed = bots != s.bots
+    let changed = bots != s.bots || s.feed.shown
     if changed {
         s.bots = bots
         if bots {

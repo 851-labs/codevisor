@@ -96,6 +96,7 @@ describe(
           "info",
           "navigation",
           "machines",
+          "feature-flags",
           "sync/workspace-sections",
           "sync/client-preferences",
           "sessions/" + sessionId

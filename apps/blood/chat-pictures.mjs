@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto"
+import { hash, randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
 import { assistantMedia } from "./assistant-media.mjs"
@@ -91,7 +91,9 @@ export class ChatPictures {
     await this.#revalidate(handle, requireCurrent)
     requireCurrent()
     const { fileId, name, mimeType, sizeBytes, kind } = handle.identity
-    return { fileId, name, mimeType, sizeBytes, kind }
+    const file = { fileId, name, mimeType, sizeBytes, kind }
+    if (handle.identity.sha256 !== undefined) file.sha256 = handle.identity.sha256
+    return file
   }
 
   document(token) {
@@ -467,6 +469,8 @@ export async function originalBytes(response, identity, requireCurrent, deadline
       offset += value.byteLength
     }
     if (offset !== bytes.length) throw unavailable()
+    if (identity.sha256 !== undefined && hash("sha256", bytes) !== identity.sha256)
+      throw unavailable()
     if (identity.role === "assistant" && rasterType(bytes) !== identity.mimeType)
       throw unavailable()
     return bytes

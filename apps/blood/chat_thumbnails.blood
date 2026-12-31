@@ -37,6 +37,7 @@ fn thumbnail_keys(reader: Reader) -> Vec<str> {
 }
 
 priv fn active_thumbnail_keys(s: State) -> Vec<str> {
+    if s.feed.shown { return feed_thumbnails(s) }
     let .Some(page) = s.reader.reply else { return [] }
     if !current_chat_media(s, page) { return [] }
     thumbnail_keys(s.reader)
@@ -53,6 +54,12 @@ fn thumbnail_index(tray: Attachments, route: str, key: str, scope: str = "") -> 
 
 fn next_thumbnail(s: State) -> str {
     if s.reader.pending || s.attachments.thumbnail_request is .Some { return "" }
+    if s.feed.shown {
+        for key in feed_thumbnails(s) {
+            if thumbnail_index(s.attachments, "@feed", key) is .None { return key.clone() }
+        }
+        return ""
+    }
     if media_visible(s) && picture_key(s.files_panel.media.ready) { return s.files_panel.media.ready.clone() }
     let .Some(page) = s.reader.reply else { return "" }
     let keys = active_thumbnail_keys(s)
@@ -100,6 +107,7 @@ fn retire_thumbnails(mut s: State) {
     while n > 0 {
         n -= 1
         let entry = s.attachments.thumbnails[n]
+        if s.feed.shown && entry.route == "@feed" && keys.contains(entry.key) { continue }
         if media_texture(s, entry.route, entry.key) { continue }
         if entry.route == s.reader.wanted && entry.bot_scope == bot_media_scope(s) && keys.contains(entry.key) { continue }
         if entry.bot_scope.is_empty() && s.split is .Some(pair) && entry.route == pair.peer.wanted && other.contains(entry.key) { continue }
@@ -124,7 +132,8 @@ fn upload_thumbnails(mut tray: Attachments, mut window: ui.Window) -> bool needs
 fn drain_thumbnail(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
     let .Some(pending) = s.attachments.thumbnail_request else { return false }
     if tick && replies.try_recv() is .Ok(reply) {
-        let valid = media_texture(s, pending.route, pending.key) ||
+        let valid = (s.feed.shown && pending.route == "@feed" && active_thumbnail_keys(s).contains(pending.key)) ||
+            media_texture(s, pending.route, pending.key) ||
             (s.reader.wanted == pending.route && pending.bot_scope == bot_media_scope(s) && active_thumbnail_keys(s).contains(pending.key))
         let answered = reply.route == "${THUMBNAIL_REQUEST}${pending.key}" && reply.ok && valid_thumbnail(reply.picture)
         let .Some(item) = std.mem.replace(mut s.attachments.thumbnail_request, .None) else { return false }
@@ -143,10 +152,10 @@ fn request_thumbnail(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui
     let key = next_thumbnail(s)
     if key.is_empty() { return }
     if requests.try_send("${THUMBNAIL_REQUEST}${key}") is .Ok {
-        let media = media_visible(s) && key == s.files_panel.media.ready
-        let route = if media { "media:${s.files_panel.root}" } else { s.reader.wanted.clone() }
+        let media = !s.feed.shown && media_visible(s) && key == s.files_panel.media.ready
+        let route = if s.feed.shown { "@feed" } else if media { "media:${s.files_panel.root}" } else { s.reader.wanted.clone() }
         if media { s.files_panel.media.ready = "" }
-        let scope = bot_media_scope(s).to_owned()
+        let scope = if s.feed.shown { "" } else { bot_media_scope(s).to_owned() }
         s.attachments.thumbnail_request = .Some(ChatThumbnail { route: move route, key: move key, bot_scope: move scope })
         cmds.after(std.time.millis(16), .Poll)
     }

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
 import { hasHiddenTag, isMessageUuid } from "./quote-tags.mjs"
@@ -69,8 +70,8 @@ function unavailable() {
   return new Error("Video unavailable")
 }
 
-function identity({ name, mimeType, fileId, kind, sizeBytes }) {
-  return { name, mimeType, fileId, kind, sizeBytes }
+function identity({ name, mimeType, fileId, kind, sizeBytes, sha256 }) {
+  return { name, mimeType, fileId, kind, sizeBytes, sha256 }
 }
 
 function transfer(key, download, verify) {
@@ -82,6 +83,7 @@ function transfer(key, download, verify) {
   let file
   let body
   let inspect
+  let digest
   let offset = 0
   let busy = false
 
@@ -108,6 +110,7 @@ function transfer(key, download, verify) {
     signal.throwIfAborted()
     if (!videoFormat(file)) throw unavailable()
     inspect = movieInspector(file)
+    if (file.sha256 !== undefined) digest = createHash("sha256")
 
     const response = await download(file.fileId, false, signal)
     if (signal.aborted || response.bodyUsed || !response.body) {
@@ -126,7 +129,9 @@ function transfer(key, download, verify) {
     offset += bytes.length
 
     inspect(bytes, finished())
+    digest?.update(bytes)
     if (finished()) {
+      if (digest && digest.digest("hex") !== file.sha256) throw unavailable()
       await body.end()
       body = undefined
       signal.throwIfAborted()

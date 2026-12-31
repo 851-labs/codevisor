@@ -1,0 +1,58 @@
+namespace codevisor
+
+struct FeedEditor {
+    body: str = ""
+}
+
+struct FeedEdit {
+    body: str
+}
+
+fn FeedEditor.value(editor: FeedEditor) -> str { editor.body.clone() }
+fn FeedEditor.cursor(editor: FeedEditor) -> u64 { editor.body.len() }
+fn FeedEditor.marked(_editor: FeedEditor) -> bool { false }
+
+fn FeedEditor.replace(mut editor: FeedEditor, lo: u64, hi: u64, text: str) {
+    if lo > hi || hi > editor.body.len() { return }
+    let before = editor.body[0..lo].clone()
+    let after = editor.body[hi..editor.body.len()].clone()
+    editor.body = "${before}${text}${after}"
+}
+
+fn paste_feed_text(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
+    let .Some(i) = s.feed.compose else { return }
+    if text.is_empty() || s.preediting { return }
+    let key = s.feed.drafts[i].key.clone()
+    let before = s.feed.drafts[i].editor.value()
+    edit_feed(mut s, key, FeedEdit { body: "${before}${text}" }, mut cmds)
+}
+
+fn feed_edit_id() -> ui.Id {
+    ui.key("root").child("content").child("main").child("feed").child("compose").child("input")
+}
+
+fn feed_editor(s: State, key: str, editor: FeedEditor, width: f32, mut v: ui.View<Msg>) {
+    let prompt = if key.is_empty() { "What’s happening?" } else { "Write a reply…" }
+    let style = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(s.colors.label))
+        bg: .Some(ink(s.colors.surface)), caret_ink: .Some(ink(s.colors.accent))
+        border_w: 1.0, border: .Some(ink(s.colors.border)), radius: 8.0
+        pad: ui.Insets.xy(10.0, 7.0), clip_children: true, focus_for: feed_edit_id()
+    })
+    let target = key.clone()
+    v.field("input", prompt, editor.body, ui.FieldSpec { w: .Fixed(width), h: .Fixed(74.0), style }, |move text|
+        .FeedEdit { key: target.clone(), edit: FeedEdit { body: move text } })
+    v.on_key(.Enter, ui.Mods {}, .Feed { action: .Key { key: "enter" } })
+    v.on_key(.Enter, ui.Mods { cmd: true }, .Feed { action: .Key { key: "enter" } })
+    if s.feed.suggesting {
+        v.on_key(.Up, ui.Mods {}, .Feed { action: .Key { key: "up" } })
+        v.on_key(.Down, ui.Mods {}, .Feed { action: .Key { key: "down" } })
+        v.on_key(.Tab, ui.Mods {}, .Feed { action: .Key { key: "tab" } })
+    }
+}
+
+fn update_feed_editor(mut editor: FeedEditor, move edit: FeedEdit, mut _cmds: ui.Cmds<Msg>) -> bool {
+    if edit.body.len() > 4096 || editor.body == edit.body { return false }
+    editor.body = move edit.body
+    true
+}

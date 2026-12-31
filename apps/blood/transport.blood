@@ -41,6 +41,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
     defer close_settings_host(host)
     state.settings.server.connected = live
     state.settings.reset.available = live && SettingsHost.device_reset(0) == 1
+    state.settings.server.feed_enabled = live && state.navigation.feed_enabled
     state.settings.server.voice_enabled = live && state.navigation.voice_enabled
     state.settings.server.inline_privacy = live && state.navigation.settings_write && !browsing(state)
     state.transfers.native = live && SystemAppearance.file_actions() == 1
@@ -159,6 +160,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             let bytes = std.buf.slice_mut<u8>(mut console_input, 0, 131072)
             call_frame(mut state, mut scene, requests, replies, host, now / 1000000, mut bytes)
         }
+        if live && feed_tick(mut state, requests, replies, now / 1000000) { scene.invalidate() }
         if live && extra_panes(state) && update_extra_panes(mut state, requests, replies, now / 1000000, SystemAppearance.visible(host) != 0) {
             scene.invalidate()
         }
@@ -224,6 +226,19 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             if !payload.is_empty() {
                 let written = ui.engine.host_clipboard_write(host, payload)
                 copy_result(mut s.copies, m, written, mut cmds)
+            }
+            if m is .Feed { action: .Copy { post } } {
+                let body = feed_copy(s, post)
+                if !body.is_empty() && ui.engine.host_clipboard_write(host, body) { s.feed.copied = post.clone() }
+                return move cmds
+            }
+            if m is .Feed { action: .Key { key } } && key == "paste" {
+                if live && feed_paste(mut s, images) {
+                    read_views(mut s, requests, replies, false, mut cmds, focused)
+                } else if ui.engine.host_clipboard_read(host) is .Some(text) {
+                    paste_feed_text(mut s, text, mut cmds)
+                }
+                return move cmds
             }
             if m is .PasteDraft { line } && active_line(s, line) {
                 if live && paste_attachments(mut s, line, images) {

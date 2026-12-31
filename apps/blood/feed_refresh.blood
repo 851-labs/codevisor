@@ -1,0 +1,152 @@
+namespace codevisor
+
+fn feed_scroll_id() -> ui.Id {
+    content_id().child("main").child("feed").child("posts")
+}
+
+fn follow_feed(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    if !s.feed.shown { return false }
+    let .Some(page) = s.feed.page else { return false }
+    let port = feed_scroll_id()
+    let .Some(box) = scene.rect_of(port) else { return false }
+    let y = scene.scroll_of(port)
+    let thread = !page.thread.is_empty()
+    let changed = false
+    if s.feed.restore is .Some(offset) && !s.feed.busy() {
+        let .Some(limits) = scene.scroll_range(box.x + box.w * 0.5, box.y + box.h * 0.5) else { return false }
+        if limits.key != port.bits { return false }
+        s.feed.restore = .None
+        let target = std.num.min(limits.most, offset)
+        if target != y { changed = scene.eph.scroll_by(port, target - y, limits.most, 0u64) }
+        y = target
+    }
+    if !thread && s.feed.restore is .None && !s.feed.busy() {
+        s.feed.scroll = y
+        if s.feed.top != (y <= 40.0 && !page.newer) {
+            s.feed.top = y <= 40.0 && !page.newer
+            changed = true
+            if s.feed.top && page.new_count > 0 { s.feed.enqueue(FeedRequest { task: "top" }) }
+        }
+    }
+    if changed { scene.invalidate() }
+    changed
+}
+
+fn FeedJob.mutation(job: FeedJob) -> bool {
+    let task = job.request.task
+    task == "post" || task == "remove" || task == "like"
+}
+
+fn feed_discard(mut s: State) {
+    if s.feed.shown {
+        s.feed.shown = false
+        request(mut s)
+    }
+    for draft in s.feed.drafts {
+        for id in draft.assets { free_attachment(mut s.attachments, id) }
+    }
+    let active = std.mem.replace(mut s.feed.active, .None)
+    let pending = s.feed.pending
+    if !pending && active is .Some(job) && job.ticket.is_empty() { active = .None }
+    s.feed = FeedView { pending, active: move active }
+}
+
+priv fn accept_feed_page(mut s: State, job: FeedJob, move reply: Reply, now: u64) {
+    let task = job.request.task
+    let user = task != "peek" && task != "refresh" && task != "leave" && task != "seen"
+    s.feed.due = now + if s.feed.shown { 4000u64 } else { 12000u64 }
+    if !reply.ok || reply.route != "@feed" {
+        if reply.route == "@feed" && reply.reason == "disabled" {
+            s.settings.server.feed_enabled = false
+            feed_discard(mut s)
+            return
+        }
+        if user && s.feed.shown {
+            s.feed.issue = if task == "post" { "Couldn’t confirm your post. Your draft is still here." }
+                else if job.mutation() { "Couldn’t confirm the change. Refresh Feed to check." }
+                else { "Couldn’t load Feed. Try again." }
+        }
+        return
+    }
+    if task == "peek" {
+        s.feed.unread = reply.feed_unread
+        return
+    }
+    if task == "seen" {
+        s.feed.seen = job.request.seen
+        if s.feed.page is .Some(page) && page.latest_ms <= job.request.seen { s.feed.unread = false }
+        return
+    }
+    if task == "leave" { return }
+    let .Some(page) = std.mem.replace(mut reply.feed, .None) else { return }
+    if task == "post" {
+        finish_feed_post(mut s, job.request.post, job.serial)
+        if job.request.post.is_empty() { s.feed.restore = .Some(0.0) }
+        else if !page.thread.is_empty() { s.feed.restore = .Some(10000000.0) }
+    }
+    if page.shifted || task == "thread" || task == "top" { s.feed.restore = .Some(0.0) }
+    if task == "home" { s.feed.restore = .Some(s.feed.scroll) }
+    if task == "remove" { s.feed.removing = "" }
+    s.feed.seen = page.last_seen
+    s.feed.unread = page.latest_ms > page.last_seen
+    if user { s.feed.issue = page.notice.clone() }
+    s.feed.page = .Some(move page)
+    if s.feed.compose is .Some { feed_suggestions(mut s.feed) }
+}
+
+priv fn finish_feed_job(mut s: State, replies: std.sync.Channel<Reply>, now: u64) -> bool {
+    if !s.feed.pending { return false }
+    let .Ok(reply) = replies.try_recv() else { return false }
+    s.feed.pending = false
+    let .Some(job) = std.mem.replace(mut s.feed.active, .None) else { return false }
+    if reply.route == "@feed" && reply.ok && reply.waiting && reply.ticket.len() == 36 &&
+        (job.ticket.is_empty() || reply.ticket == job.ticket) {
+        job.ticket = reply.ticket.clone()
+        job.poll = now + 60
+        s.feed.active = .Some(move job)
+        return false
+    }
+    if !feed_available(s) { return false }
+    accept_feed_page(mut s, job, move reply, now)
+    true
+}
+
+priv fn feed_request(mut view: FeedView, now: u64, front: bool) -> Option<FeedRequest> {
+    if view.active is .Some(job) {
+        if now < job.poll { return .None }
+        if !job.ticket.is_empty() { return .Some(FeedRequest { task: "poll", ticket: job.ticket.clone() }) }
+        return .Some(job.request.clone())
+    }
+    if view.queue is .None && front && view.shown && view.page is .Some(page) &&
+        (view.top || !page.thread.is_empty()) && !page.newer && view.seen < page.latest_ms && page.new_count == 0 {
+        view.queue = .Some(FeedJob { request: FeedRequest { task: "seen", seen: page.latest_ms } })
+    }
+    if view.queue is .None && now >= view.due {
+        if !view.shown {
+            view.queue = .Some(FeedJob { request: FeedRequest { task: "peek" } })
+        } else if view.page is .Some && view.removing.is_empty() && view.compose is .None {
+            view.queue = .Some(FeedJob { request: FeedRequest { task: "refresh", stay: !view.top } })
+        }
+    }
+    let .Some(job) = std.mem.replace(mut view.queue, .None) else { return .None }
+    let request = job.request.clone()
+    view.active = .Some(move job)
+    .Some(move request)
+}
+
+fn feed_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, now: u64) -> bool {
+    let changed = finish_feed_job(mut s, replies, now)
+    if !feed_available(s) {
+        let unstarted = !s.feed.pending && s.feed.active is .Some(job) && job.ticket.is_empty()
+        if unstarted || s.feed.shown || s.feed.page is .Some || s.feed.unread || s.feed.queue is .Some || !s.feed.drafts.is_empty() {
+            feed_discard(mut s)
+            changed = true
+        }
+        if s.feed.active is .None { return changed }
+    }
+    if s.feed.pending || !background_available(s) || s.settings.server.pending { return changed }
+    let .Some(req) = feed_request(mut s.feed, now, s.pulse.active) else { return changed }
+    let json = std.json.encode<FeedRequest>(req)
+    if requests.try_send("@feed:${json}") is .Ok { s.feed.pending = true }
+    changed
+}

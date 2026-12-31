@@ -308,7 +308,7 @@ async function responseParts(route, open, callbacks) {
   const failure = { route: key, ok: false }
   if (
     treeCommand(route) ||
-    ["@settings-panel", "@terminal-input", "@terminal-live"].includes(key)
+    ["@settings-panel", "@terminal-input", "@terminal-live", "@feed"].includes(key)
   ) {
     try {
       const reply = await open(route)

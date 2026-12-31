@@ -1,0 +1,200 @@
+namespace codevisor
+
+@derive(std.Json) struct FeedPerson {
+    key: str
+    kind: str
+    handle: str
+    name: str
+    bot: str = ""
+    session: str = ""
+    harness: str = ""
+}
+
+@derive(std.Json) struct FeedPost {
+    key: str
+    parent: str = ""
+    at_ms: i64
+    author: FeedPerson
+    content: str
+    mentions: Vec<FeedPerson> = []
+    liked: bool = false
+    likes: u64 = 0
+    liked_by: str = ""
+    files: Vec<ChatFile> = []
+}
+
+@derive(std.Json) struct FeedThread {
+    root: str
+    total: u64
+    posts: Vec<FeedPost>
+}
+
+@derive(std.Json) struct FeedPage {
+    groups: Vec<FeedThread>
+    people: Vec<FeedPerson> = []
+    thread: str = ""
+    last_seen: i64 = 0
+    latest_ms: i64 = 0
+    more: bool = false
+    newer: bool = false
+    shifted: bool = false
+    new_count: u64 = 0
+    writable: bool = false
+    notice: str = ""
+}
+
+@derive(std.Json) struct FeedRequest {
+    task: str
+    @std.Json(omit_empty) post: str = ""
+    @std.Json(omit_empty) ticket: str = ""
+    text: str = ""
+    @std.Json(omit_empty) attachments: Vec<str> = []
+    @std.Json(omit_empty) mentions: Vec<str> = []
+    seen: i64 = 0
+    stay: bool = false
+    confirmed: bool = false
+    liked: bool = false
+}
+
+struct FeedDraft {
+    root: str
+    key: str
+    editor: FeedEditor = FeedEditor {}
+    assets: Vec<str> = []
+    choices: Vec<FeedPerson> = []
+    serial: u64 = 0
+}
+
+struct FeedJob {
+    request: FeedRequest
+    serial: u64 = 0
+    ticket: str = ""
+    poll: u64 = 0
+}
+
+struct FeedView {
+    shown: bool = false
+    pending: bool = false
+    unread: bool = false
+    page: Option<FeedPage> = .None
+    queue: Option<FeedJob> = .None
+    active: Option<FeedJob> = .None
+    due: u64 = 0
+    seen: i64 = 0
+    index: u64 = 0
+    top: bool = true
+    scroll: f32 = 0.0
+    restore: Option<f32> = .None
+    issue: str = ""
+    removing: str = ""
+    compose: Option<u64> = .None
+    drafts: Vec<FeedDraft> = []
+    suggesting: bool = false
+    suggestions: Vec<u64> = []
+    cursor: u64 = 0
+    copied: str = ""
+    picker: bool = false
+}
+
+enum FeedAction {
+    Open
+    Back
+    Reload
+    Older
+    Previous
+    Newer
+    Thread { post: str }
+    Like { post: str, liked: bool }
+    Delete { post: str, confirmed: bool = false }
+    Author { post: str, key: str }
+    Copy { post: str }
+    Compose { post: str = "" }
+    Submit
+    Attach
+    Drop { paths: Vec<str> }
+    Remove { id: str }
+    Key { key: str }
+    Mention { key: str }
+    Dismiss
+}
+
+fn feed_available(s: State) -> bool {
+    s.settings.server.connected && s.settings.server.feed_enabled && !s.demonstration
+}
+
+fn FeedPage.item(page: FeedPage, key: str) -> Option<FeedPost> {
+    for thread in page.groups {
+        for post in thread.posts {
+            if post.key == key { return .Some(post.clone()) }
+        }
+    }
+    .None
+}
+
+fn FeedView.contains(view: FeedView, key: str) -> bool {
+    if view.page is .Some(page) {
+        for thread in page.groups {
+            for post in thread.posts {
+                if post.key == key { return true }
+            }
+        }
+    }
+    false
+}
+
+fn FeedView.busy(view: FeedView) -> bool {
+    if view.queue is .Some { return true }
+    if view.active is .Some(job) {
+        let task = job.request.task
+        return task != "refresh" && task != "peek" && task != "seen" && task != "leave"
+    }
+    false
+}
+
+fn feed_writable(s: State) -> bool {
+    feed_available(s) && !browsing(s) && s.navigation.connection == "interactive" &&
+        s.feed.shown && s.feed.page is .Some(page) && page.writable
+}
+
+fn FeedView.enqueue(mut view: FeedView, move request: FeedRequest, serial: u64 = 0) {
+    view.queue = .Some(FeedJob { request: move request, serial })
+    view.issue = ""
+    view.copied = ""
+}
+
+fn feed_has_drafts(view: FeedView) -> bool {
+    for draft in view.drafts {
+        if !draft.assets.is_empty() || !draft.editor.value().is_empty() { return true }
+    }
+    false
+}
+
+fn close_feed_editor(mut view: FeedView) {
+    view.compose = .None
+    view.suggesting = false
+    view.suggestions.clear()
+    view.cursor = 0
+    view.removing = ""
+}
+
+fn leave_feed(mut s: State) {
+    close_feed_editor(mut s.feed)
+    s.feed.shown = false
+    if !s.feed.busy() { s.feed.enqueue(FeedRequest { task: "leave" }) }
+}
+
+fn show_feed(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if !feed_available(s) || s.preediting || saving_workspace(s) || s.closing is .Some ||
+        s.menu != .Closed || showing_picture(s) || s.settings.prompt != .None || s.feed.busy() { return }
+    dismiss_drawer(mut s)
+    s.mode_grab = .None
+    s.focus_launch = .None
+    s.workspace = .None
+    s.tab = .None
+    request(mut s, true)
+    close_feed_editor(mut s.feed)
+    s.feed.shown = true
+    s.feed.restore = .Some(s.feed.scroll)
+    s.feed.enqueue(FeedRequest { task: "home" })
+    cmds.focus(ui.Id.none())
+}

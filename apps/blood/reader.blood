@@ -35,7 +35,8 @@ fn Reader.set_target(mut r: Reader, move value: str) {
     else { r.wanted = move value }
 }
 
-fn request(mut s: State) {
+fn request(mut s: State, feed: bool = false) {
+    if !feed && s.feed.shown { leave_feed(mut s) }
     if s.navigation.selected_place is .Some { s.memory.dirty = true }
     leave_split(mut s)
     s.terminal.dismiss()
@@ -84,6 +85,7 @@ fn request(mut s: State) {
     defer switch_find(mut s)
     defer switch_draft(mut s)
     defer sync_files(mut s)
+    if feed { return }
     if s.bots {
         s.reader.wanted = bot_target(s)
         return
