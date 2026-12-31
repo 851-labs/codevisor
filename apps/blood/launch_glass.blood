@@ -48,9 +48,10 @@ priv fn run_widths(s: State, width: f32, name: str, machine: bool, location: boo
 }
 
 fn project_bar(s: State, width: f32, mut v: ui.View<Msg>) {
+    let destination = run_nav(s)
     let location = git_project(s) is .Some
     let machine = (s.navigation.has_sandbox_choices || s.navigation.machine_targets) && !s.navigation.machine.is_empty()
-    let name = if run_project(s) is .Some(i) { run_nav(s).projects[i].name } else { "No project" }
+    let name = if run_project(s) is .Some(i) { destination.projects[i].name } else { "No project" }
     let widths = run_widths(s, width, name, machine, location, mut v)
     let c = s.colors
     let style = v.style(launch_options_style(s, v))
@@ -66,8 +67,8 @@ fn project_bar(s: State, width: f32, mut v: ui.View<Msg>) {
                     v.on_click(.Open { menu: .Machines })
                     action_name(mut v, "Choose machine")
                 }
-                symbol(mut v, "machine", run_nav(s).symbol, 12.0, MACHINE_ICON, c.composer_icon)
-                truncated(mut v, "host", run_nav(s).machine, 12.0, ui.FACE_REGULAR, widths.machine, c.label)
+                symbol(mut v, "machine", destination.symbol, 12.0, MACHINE_ICON, c.composer_icon)
+                truncated(mut v, "host", destination.machine, 12.0, ui.FACE_REGULAR, widths.machine, c.label)
             }
             launch_rule(c, "rule", project, mut v)
         }
