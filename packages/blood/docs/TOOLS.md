@@ -2,6 +2,14 @@
 
 `./b help` lists every command. `packages/blood/tools` has what they run, each a package in Blood, which `scripts/tool.sh` builds when its code has changed. The compiler is the one that `scripts/blood.lock.json` pins for the client. Everything they make is in `build/`.
 
+## Windows
+
+Use a Visual Studio 2022 x64 developer shell with the C++ tools, Clang, a Windows SDK, Git for Windows and Node. PowerShell runs `./b` through `b.cmd`. On Windows 11 on Arm, also install the ARM64 C++ libraries. The pinned compiler and development tools use x64 emulation. The client targets ARM64.
+
+To cross-build on x64, use a fresh shell configured by `vcvarsamd64_arm64.bat` and run `./b build client.main --target aarch64-pc-windows-msvc -o build/client-arm64.exe`. Run the tests in the x64 shell.
+
+The headless client uses a named pipe for drive. In scripts, `cmd+b` means the primary modifier on either platform. A Windows keyboard uses Ctrl+B. The temporary D3D11 surface clears each frame while the shared renderer is in development. Pictures and films can verify capture, but wait for scene rendering before saving baselines.
+
 ## Checking
 
 `./b check` type-checks `apps/client` and the tools, twice side by side: with the tests, and without them as the app is built. It takes a few seconds, and about 15 seconds of one core after a package was added or its `package.blood` changed. `./b check --all` looks at the engine and all other packages too. After a new package that takes five minutes of one core, so it is for changes in `packages/blood`.
@@ -41,7 +49,7 @@ window main 1280x820
 
 `do` takes the actions of scripts without a time: the start of `dev_tools/script.blood` lists them. It answers once everything rests, and stops at the first line that fails. If something never stops moving, it says so after 3 seconds. Menus, alerts and file dialogs don't open: the tree shows what they would, and `do 'pick 2'` takes an item by its number.
 
-`film` records what these actions do as an MP4 with 60 frames a second, and writes `toggle.png` beside it: up to twelve of its frames side by side, for whoever can't watch a film. It prints the time of each. `--more 2` goes on for two seconds after the last action, for what comes from a server or never rests. While it films, the app's clocks move by one frame of the film at a time, so the film is smooth and has every frame, however busy the Mac is. It says nothing about speed: that is what `./b speed` is for. A film takes a minute at most. The Mac's own encoder writes it (`dev_tools/film.m`); on Linux and Windows the service `dev_tools.film.Encoder` still needs one.
+`film` records what these actions do as an MP4 with 60 frames a second, and writes `toggle.png` beside it: up to twelve of its frames side by side, for whoever can't watch a film. It prints the time of each. `--more 2` goes on for two seconds after the last action, for what comes from a server or never rests. While it films, the app's clocks move by one frame of the film at a time, so the film is smooth and has every frame, however busy the Mac is. It says nothing about speed: that is what `./b speed` is for. A film takes a minute at most. The Mac uses its own encoder and Windows uses Media Foundation.
 
 What it can't show: the title bar, the menu bar with the shortcuts that macOS handles itself, input methods, dragging files in, and VoiceOver. The clipboard is the app's own and starts empty.
 
@@ -76,6 +84,8 @@ With `--bench`, `--script`, `--shot` and `--pictures` the window opens behind th
 | `scroll_frame_minstr` and the like | millions of instructions for each of these frames. They hardly change on a busy Mac |
 | `idle_frames` | frames drawn while nothing happened. It must be 0 |
 | `memory_mb`, `memory_many_mb`, `size_mb` | the app at rest, the same with very many workspaces, and its program on the disk |
+
+On Windows the tool reports private bytes for the client and omits instruction counts. Windows baselines are separate by processor, core count and OS version.
 
 On a busy Mac it only compares and saves instructions, idle frames, memory and size, because times say nothing then. It only compares times from Macs with the same chip. `./b speed --save-baseline` makes what it measures the new baseline. Do that when a change is worth what it costs, and say why in the commit.
 
