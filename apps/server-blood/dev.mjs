@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url"
 
 import { ensureBlood } from "../../packages/devtools/src/blood-artifact.ts"
 import { ghosttyLibrary } from "./native/ghostty.mjs"
-import { nativeLibrary } from "./native/library.mjs"
 import { netLibrary } from "./native/net.mjs"
 import { quickjsSources } from "./native/quickjs.mjs"
 
@@ -20,9 +19,9 @@ const PROGRAMS = {
   "codevisor-desk": "server.desk.main"
 }
 
-const environment = await nativeEnvironment()
-run(["pkg", "fetch"], "ignore")
 const [command = "test", ...given] = process.argv.slice(2)
+const environment = command === "check" ? { ...process.env, ...blooded } : await nativeEnvironment()
+run(["pkg", "fetch"], "ignore")
 if (command === "programs") buildPrograms(given)
 else blood([command, ...given])
 
@@ -54,6 +53,7 @@ function run(words, spoken) {
 }
 
 async function nativeEnvironment() {
+  const { nativeLibrary } = await import("./native/library.mjs")
   const ghostty = await ghosttyLibrary(repo, output)
   const net = netLibrary(repo, output)
   const quickjs = await quickjsSources(output)

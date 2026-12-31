@@ -45,6 +45,10 @@ node dev.mjs test server.journal
 
 Development builds come from Blood's `--dev` mode. They start faster and trap with a file and line.
 
+`node dev.mjs check .` checks the source without building native libraries. On Windows x64
+it needs Git, the repo's Node version and the x64 Visual C++ runtime. The Windows source
+check runs separately from packaging the TypeScript server.
+
 The first build needs a few more things. Each is kept in `tmp/blood-server` and built again only when
 what it's made from changes:
 
