@@ -2,11 +2,11 @@ namespace server.wire
 
 pub linear struct Outgoing { priv letters: std.sync.Sink<Letter> }
 
-pub linear struct Writer { priv letters: std.sync.Channel<Letter>, priv fd: std.os.Fd }
+pub linear struct Writer { priv letters: std.sync.Channel<Letter>, priv fd: std.sync.Shared<std.os.Fd> }
 
 priv linear enum Letter { Message { frame: Frame }, Marker { reached: std.sync.Sink<()> }, End }
 
-fn open_outgoing(move fd: std.os.Fd) -> (Outgoing, Writer) {
+fn open_outgoing(move fd: std.sync.Shared<std.os.Fd>) -> (Outgoing, Writer) {
     let letters = std.sync.Channel.unbounded<Letter>()
     (Outgoing { letters: letters.sink() }, Writer { letters: move letters, fd: move fd })
 }
@@ -29,24 +29,26 @@ pub fn Outgoing.close(move outgoing: Outgoing) {
     std.sync.Sink.release(move letters)
 }
 
-pub fn Writer.run(writer: Writer) needs { std.sys.Fs, std.os.Libc } {
+pub fn Writer.run(writer: Writer) needs { std.sys.Net, std.os.Libc, SocketControl } {
     loop {
         match move try writer.letters.recv() {
-            .Ok(.Message { frame }) => if (try std.sys.Fs.write_all(writer.fd, frame.bytes())) is .Err(_) { return },
+            .Ok(.Message { frame }) => if writer.fd.with({ fd => try std.sys.Net.send(fd, frame.bytes()) }) is .Err(_) { break },
             .Ok(.Marker { reached }) => reach(move reached),
             .Ok(.End) => {
-                let _ = try std.os.shutdown_write(writer.fd)
+                let _ = writer.fd.with({ fd => try std.os.shutdown_write(fd) })
                 return
             },
-            .Err(_) => return,
+            .Err(_) => break,
         }
     }
+    // The reader may still be blocked with the other reference to the socket.
+    writer.fd.with { fd => shut_down(fd.borrow().raw_fd(), 2) }
 }
 
 pub fn Writer.close(move writer: Writer) needs { std.sys.Fs } {
     let Writer { letters, fd } = move writer
     std.sync.Channel.close_drain(move letters, { move letter => Letter.drop(move letter) })
-    std.sys.Fs.close_quiet(move fd)
+    std.sync.Shared.release_with(move fd, { move last => std.sys.Fs.close_quiet(move last) })
 }
 
 priv fn Outgoing.post(outgoing: Outgoing, move letter: Letter) {

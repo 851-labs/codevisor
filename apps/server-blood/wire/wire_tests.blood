@@ -10,9 +10,9 @@ priv fn envelope_of(hex: str) -> Envelope fails { std.Malformed, cbor.Error } {
     read_envelope(std.enc.hex_decode_vec(hex)?.view_of()[4..])?
 }
 
-priv fn send_and_close(move fd: std.os.Fd, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn send_and_close(move fd: std.os.Fd, bytes: [u8]) needs { std.sys.Fs, std.sys.Net } fails { std.sys.IoError } {
     defer std.sys.Fs.close_quiet(move fd)
-    std.sys.Fs.write_all(fd, bytes)?
+    std.sys.Net.send(fd, bytes)?
 }
 
 test "messages written by the TypeScript side say what they are" {
@@ -73,17 +73,18 @@ test "a message announced as too large is refused before it arrives" {
     assert (try reader.take()) is .Err(_)
 }
 
+@tag("live")
 test "a connection delivers messages until the other end closes" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc } {
         let request = std.enc.hex_decode_vec(REQUEST)?
-        let (near, far) = std.sys.Unix.pair()?
+        let (near, far) = test_pair()?
         defer std.sys.Fs.close_quiet(move near)
         send_and_close(move far, request.view_of())?
 
         let reader = FrameReader.new()
-        assert reader.fill(near)?
+        assert reader.receive_from(near)?
         let .Some(frame) = reader.take()? else { fail std.Malformed { at: 0 } }
         assert frame.bytes() == request.view_of()
-        assert !reader.fill(near)?
+        assert !reader.receive_from(near)?
     }
 }
