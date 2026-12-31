@@ -179,6 +179,15 @@ export async function remoteTransport(
     get,
     read,
     write,
+    image(path, size) {
+      requireCurrent(
+        path.startsWith("fs/file?") &&
+          Number.isSafeInteger(size) &&
+          size > 0 &&
+          size <= 32 * 1024 * 1024
+      )
+      return send(path, { method: "GET", signal, download: size })
+    },
     saveDocument(path, options) {
       requireCurrent(options.method === "PUT" && path.startsWith("fs/document?"))
       return send(path, options)

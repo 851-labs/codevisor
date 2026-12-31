@@ -65,6 +65,7 @@ async function room(transport, target, storage, assets) {
   }
   const project = workspaceReader(scope)
   const tree = remoteTree({
+    retain: assets?.retain,
     get,
     transport,
     current: (id) => routes.get(id),
@@ -155,6 +156,8 @@ async function room(transport, target, storage, assets) {
   const { delivery } = actions
 
   async function open(route) {
+    if (route.startsWith("@workspace-picture:"))
+      return tree.picture(route.slice("@workspace-picture:".length))
     if (
       route === "@models" ||
       route === "@models-refresh" ||

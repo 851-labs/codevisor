@@ -44,6 +44,10 @@ export async function peerReply(line, resolve, reply) {
   const invalid = [JSON.stringify({ route: "@peer", ok: false }) + "\n"]
   if (!match) return invalid
   const [, key, route] = match
+  if (route.startsWith("@workspace-picture:")) {
+    const peer = resolve?.(key)
+    return peer ? reply(route, peer.open, peer.callbacks) : [Buffer.alloc(4)]
+  }
   const name = route.split(":", 1)[0]
   if (!peerActions.has(name) && !peerReads.has(name) && !validId(route)) return invalid
   const peer = resolve?.(key)

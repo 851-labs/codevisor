@@ -30,6 +30,10 @@ function responseHeaders(head, size) {
   const type = input["content-type"]
   requireValid(typeof type === "string" && type.length > 0 && type.length <= 256)
   const headers = new Headers({ "content-type": type, "content-length": String(size) })
+  if (Object.hasOwn(input, "etag")) {
+    requireValid(input.etag.length <= 512)
+    headers.set("etag", input.etag)
+  }
   if (Object.hasOwn(input, "content-disposition")) {
     requireValid(input["content-disposition"].length <= 4096)
     headers.set("content-disposition", input["content-disposition"])

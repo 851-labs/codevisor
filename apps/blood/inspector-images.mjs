@@ -74,7 +74,12 @@ export function inspectorImages(options) {
     })
   }
 
-  return { open, original: originals?.original, verify: () => beforePublish?.() }
+  return {
+    open,
+    original: originals?.original,
+    retain: originals?.register,
+    verify: () => beforePublish?.()
+  }
 }
 
 function frameImage(frame, source, path) {
@@ -115,17 +120,22 @@ function imageOriginals({ routes, signal, verifyTab, eventCursor }) {
     }
 
     function retain(read) {
-      signal.throwIfAborted()
-      for (const [previous, handle] of handles) {
-        if (handle.id === id) handles.delete(previous)
-      }
-      if (handles.size >= splitPanes) handles.delete(handles.keys().next().value)
-      key = randomUUID()
-      handles.set(key, { id, read })
+      key = register(id, read)
       return key
     }
 
     return { check, retain }
+  }
+
+  function register(id, read) {
+    signal.throwIfAborted()
+    for (const [previous, handle] of handles) {
+      if (handle.id === id) handles.delete(previous)
+    }
+    if (handles.size >= splitPanes) handles.delete(handles.keys().next().value)
+    const key = randomUUID()
+    handles.set(key, { id, read })
+    return key
   }
 
   async function original(key) {
@@ -140,7 +150,7 @@ function imageOriginals({ routes, signal, verifyTab, eventCursor }) {
     }
   }
 
-  return { display, original }
+  return { display, original, register }
 }
 
 function checkedCursor(listing, previous) {

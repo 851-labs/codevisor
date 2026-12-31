@@ -33,8 +33,8 @@ test(
   mac,
   async (t) => {
     const f = await browsing(t)
-    assert.equal(f.listed.entries[1].unsupported, true)
-    assert.equal(f.listed.entries[1].raster, undefined)
+    assert.equal(f.listed.entries[1].unsupported, undefined)
+    assert.equal(f.listed.entries[1].raster, true)
     const page = await f.relay(f.folder)
     assert.ok(page.ok)
     const [file] = page.entries

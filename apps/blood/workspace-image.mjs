@@ -158,7 +158,7 @@ async function imageBytes(response, source) {
   }
 }
 
-async function readExactly(reader, size) {
+export async function readExactly(reader, size) {
   const bytes = Buffer.alloc(size)
   let offset = 0
   while (true) {

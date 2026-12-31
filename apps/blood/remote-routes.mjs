@@ -1,4 +1,4 @@
-import { treePath } from "./remote-tree.mjs"
+import { imagePath, treePath } from "./remote-tree.mjs"
 import { attachmentName } from "./staging.mjs"
 
 export const remoteUploadLimit = 32 * 1024 * 1024
@@ -15,7 +15,7 @@ export function uploadPath(path) {
 }
 
 export function downloadPath(path) {
-  return typeof path === "string" && /^files\/[a-z0-9_-]{1,128}$/i.test(path)
+  return imagePath(path) || (typeof path === "string" && /^files\/[a-z0-9_-]{1,128}$/i.test(path))
 }
 
 const reads = [

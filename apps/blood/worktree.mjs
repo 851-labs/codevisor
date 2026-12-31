@@ -339,7 +339,7 @@ async function openClient(
     return latest
   }
   const assets = { files, home: repo, pictures: pictures.remote }
-  const fleet = machineReader({ ...api, write }, view, assets)
+  const fleet = machineReader({ ...api, write }, view, { ...assets, retain: images.retain })
   async function open(id) {
     if (agents && id.startsWith("@subagent:")) return agents.poll(id)
     if (overview && inspectorRoute(id)) return overview.poll(id)

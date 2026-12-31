@@ -4,7 +4,9 @@ import { posix } from "node:path"
 import { documentReply, documentTab, textFile } from "./documents.mjs"
 import { remoteComparison } from "./git-review.mjs"
 import { rootOwner, validEntryName } from "./inspector.mjs"
+import { remoteImage } from "./remote-image.mjs"
 import { documentEdits } from "./save-document.mjs"
+import { imageFile } from "./workspace-image.mjs"
 import { verifyTab } from "./workspaces.mjs"
 
 const treeRoute =
@@ -36,6 +38,16 @@ function directory(path) {
 
 function document(path) {
   return "fs/document?" + new URLSearchParams({ path })
+}
+
+export function imagePath(path) {
+  if (typeof path !== "string" || path.length > 12400 || !path.startsWith("fs/file?")) return false
+  const value = new URLSearchParams(path.slice(8)).get("path")
+  return (
+    validPath(value) &&
+    imageFile(posix.basename(value)) &&
+    path === "fs/file?" + new URLSearchParams({ path: value })
+  )
 }
 
 export function treePath(path) {
@@ -84,13 +96,6 @@ function text(node, body, edits) {
   return reply
 }
 
-function fileTab(node) {
-  const tab = documentTab(node)
-  if (!tab.raster) return tab
-  const { id, title, kind, format } = tab
-  return { id, title, kind, format, unsupported: true }
-}
-
 function gitCheckout(source, listing) {
   const project = listing.projects.find((row) => row.id === source.projectId)
   const local = project?.locations?.filter(
@@ -104,7 +109,7 @@ function gitCheckout(source, listing) {
   )
 }
 
-export function remoteTree({ get, current, inspect, transport }) {
+export function remoteTree({ get, current, inspect, transport, retain }) {
   const roots = new Map()
   const nodes = new Map()
   let serial = 0
@@ -116,7 +121,7 @@ export function remoteTree({ get, current, inspect, transport }) {
     return node
   }
 
-  const edits = documentEdits({
+  const files = {
     read: get,
     signal: transport.signal,
     submit: transport.saveDocument,
@@ -136,7 +141,14 @@ export function remoteTree({ get, current, inspect, transport }) {
       await ancestry(node)
       ensure(live(ref) === node)
     }
-  })
+  }
+  const edits = documentEdits(files)
+
+  function picture(id) {
+    const node = nodes.get(id)
+    ensure(node && !node.folder && imageFile(posix.basename(node.path)))
+    return remoteImage({ id, path: node.path }, { ...files, transport, retain })
+  }
 
   function allocate(source, path, folder, parent) {
     if (nodes.size >= 8192) return undefined
@@ -212,7 +224,7 @@ export function remoteTree({ get, current, inspect, transport }) {
       }
       node.children.set(entry.path, child)
       reply.entries.push(
-        folder ? { id: child.id, kind: "folder", title: entry.name } : fileTab(child)
+        folder ? { id: child.id, kind: "folder", title: entry.name } : documentTab(child)
       )
     }
     return reply
@@ -248,5 +260,5 @@ export function remoteTree({ get, current, inspect, transport }) {
     check()
     return node.folder ? install(node, body) : text(node, body, edits)
   }
-  return { assign, open, owner, saveDocument: edits.saveDocument }
+  return { assign, open, owner, picture, saveDocument: edits.saveDocument }
 }

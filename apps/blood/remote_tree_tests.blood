@@ -208,3 +208,30 @@ test "remote tree save conflicts preserve the draft and expose the new version f
     assert doc.conflict && !may_save_original(app.s, doc)
     assert app.s.sources.review is .Some
 }
+
+test "remote tree raster rows route the binary reader to the current machine and restore the tab address" {
+    let s = tree_peer()
+    let photo = Tab { id: TREE_DOC, title: "Plaza.webp", kind: "file", format: "webp", raster: true }
+    s.files_panel.read.reply = .Some(Reply { route: TREE_BOX, ok: true, entries: [move photo] })
+    finish_files(mut s.files_panel)
+    pick_entry(mut s, 0, TREE_DOC, false)
+    assert s.reader.raster && s.reader.wanted == TREE_DOC
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    pump_chat(mut s, requests, replies, false, mut cmds)
+    let .Ok(route) = requests.try_recv() else { assert false; return }
+    assert route == "@peer:${TREE_RELAY}:@workspace-picture:${TREE_DOC}"
+    assert workspace_image_target(route) == TREE_DOC
+    assert workspace_image_target("@workspace-picture:preview:1") == "preview:1"
+    assert workspace_image_target("@peer:${TREE_RELAY}:@source:test").is_empty()
+    assert workspace_image_target("@peer:missing:@workspace-picture:${TREE_DOC}").is_empty()
+    assert workspace_image_target("@picture:chat:${TREE_RELAY}").is_empty()
+    assert workspace_image_target("@peer:${TREE_RELAY}:@send:@workspace-picture:${TREE_DOC}").is_empty()
+    assert replies.try_send(Reply { route: TREE_DOC, ok: false }) is .Ok
+    pump_chat(mut s, requests, replies, true, mut cmds)
+    assert s.reader.reply is .Some(reply) && !reply.ok
+    assert requests.try_recv() is .Err
+}

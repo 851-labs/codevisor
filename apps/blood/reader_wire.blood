@@ -29,6 +29,16 @@ fn stage_png(images: std.sync.Receiver<Vec<u8>>) -> Reply needs { std.sys.Stdio 
     std.json.decode<Reply>(packet(1048576)?)?
 }
 
+fn workspace_image_target(route: str) -> str {
+    let prefix = "@workspace-picture:"
+    if route.starts_with(prefix) { return route[prefix.len()..route.len()].clone() }
+    if !route.starts_with("@peer:") || route.len() < 43 || route.byte(42) != ':' { return "" }
+    if !valid_reader_ticket(route[6..42]) { return "" }
+    let packet = route[43..route.len()]
+    if !packet.starts_with(prefix) { return "" }
+    packet[prefix.len()..packet.len()].clone()
+}
+
 fn receive(requests: std.sync.Receiver<str>, replies: std.sync.Sink<Reply>, images: std.sync.Receiver<Vec<u8>>) needs { std.sys.Stdio } {
     loop {
         let route = requests.recv() ?? ""
@@ -48,11 +58,11 @@ fn receive(requests: std.sync.Receiver<str>, replies: std.sync.Sink<Reply>, imag
             let _ = replies.send(move copy)
             continue
         }
-        let prefix = "@workspace-picture:"
-        if route.starts_with("@picture:") || route.starts_with(prefix) {
-            let picture = load_picture(route) ?? Reply { route: "@picture", ok: false }
+        let target = workspace_image_target(route)
+        if route.starts_with("@picture:") || !target.is_empty() {
+            let picture = load_picture(route, !target.is_empty()) ?? Reply { route: "@picture", ok: false }
             if route.starts_with(THUMBNAIL_REQUEST) { picture.route = route.clone() }
-            if route.starts_with(prefix) { picture.route = route[prefix.len()..route.len()].clone() }
+            if !target.is_empty() { picture.route = move target }
             let _ = replies.send(move picture)
             continue
         }

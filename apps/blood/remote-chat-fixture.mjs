@@ -33,11 +33,12 @@ export async function remoteFixture(lib, options = {}) {
     let value,
       status = 200
     if (method === "GET") {
-      if (route.startsWith("files/")) {
+      if (route.startsWith("files/") || route.startsWith("fs/file?")) {
         const id = route.slice(6)
         const stored = uploads.find((row) => row.value.id === id)
         let resource = stored && { type: stored.value.mimeType, bytes: stored.body }
-        if (options.file) resource = await options.file(id)
+        if (route.startsWith("fs/file?")) resource = await data.getImage(route)
+        else if (options.file) resource = await options.file(id)
         if (!resource) {
           transmit(channel, {}, 404)
           return
