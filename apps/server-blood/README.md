@@ -54,8 +54,11 @@ Visual Studio developer shell with the Windows SDK, LLVM (clang, llvm-lib and ll
 the pinned Rust toolchain and installed workspace dependencies. Ghostty uses Zig's
 Windows MSVC target. The database conformance kit talks to the desk over standard
 input and output on Windows. Build the runner with `node dev.mjs programs codevisor-runner`.
-Build the server with `node dev.mjs programs codevisor-server`. It can serve local
-health requests. Keep packaging the TypeScript runtime on Windows while the
+Build the server with `node dev.mjs programs codevisor-server`. This also compiles
+`bin/codevisor-desktop.exe` with the .NET Framework x64 compiler. Computer Use
+requires `CODEVISOR_WINDOWS_DESKTOP=1` in a signed-in, unlocked session. Add
+`bin/ffmpeg.exe` or set `CODEVISOR_VIDEO_TOOL` for recording.
+Keep packaging the TypeScript runtime on Windows while the
 remaining services and update path are being ported.
 
 On Windows, the updater accepts numbered x64 archives from the Codevisor update

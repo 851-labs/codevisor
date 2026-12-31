@@ -26,13 +26,18 @@ const PROGRAMS = {
 const [command = "test", ...given] = process.argv.slice(2)
 const environment = await environmentFor(command)
 run(["pkg", "fetch"], "ignore")
-if (command === "programs") buildPrograms(given)
+if (command === "programs") await buildPrograms(given)
 else blood([command, ...given])
 
-function buildPrograms(options) {
+async function buildPrograms(options) {
   const isRelease = options.includes("--release")
   const names = options.filter((option) => !option.startsWith("--"))
-  for (const name of names.length > 0 ? names : Object.keys(PROGRAMS)) buildProgram(name, isRelease)
+  const programs = names.length > 0 ? names : Object.keys(PROGRAMS)
+  if (process.platform === "win32" && programs.includes("codevisor-server")) {
+    const { buildDesktop } = await import("../../scripts/windows-helper-compiler.mjs")
+    buildDesktop(join(output, "bin"))
+  }
+  for (const name of programs) buildProgram(name, isRelease)
 }
 
 function buildProgram(name, isRelease) {

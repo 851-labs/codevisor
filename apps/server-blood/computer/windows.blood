@@ -1,0 +1,56 @@
+namespace server.computer
+
+priv const ENABLE: str = "Start the server with CODEVISOR_WINDOWS_DESKTOP=1 in the signed-in Windows session to allow desktop access."
+priv const UNAVAILABLE: str = "The Windows desktop helper is unavailable. Run the Windows server build."
+
+priv fn windows_program(app: server.app.App) -> str { server.files.join(app.settings.runtime, "bin/codevisor-desktop.exe") }
+
+fn windows_problem(app: server.app.App) -> Option<str> needs { server.app.AppHost } {
+    let probe = server.processes.Launch { program: windows_program(app), args: ["status"], timeout_ns: 3000000000 }
+    inspect_desktop(server.environment.Environment.inherited(), probe)
+}
+
+priv fn inspect_desktop(env: server.environment.Environment, probe: server.processes.Launch) -> Option<str> needs { server.processes.StopHost } {
+    if env.get("CODEVISOR_WINDOWS_DESKTOP") != .Some("1") { return .Some(ENABLE.clone()) }
+    let .Ok(output) = try probe.asked() else { return .Some(UNAVAILABLE.clone()) }
+    if output.status == .Code(0) && windows_display(output.stdout) { return .None }
+    let detail = output.stderr.trim()
+    .Some(if detail == "" { UNAVAILABLE.clone() } else { detail.clone() })
+}
+
+priv fn windows_display(status: str) -> bool {
+    server.text.matches(status.trim(), "^[1-9][0-9]*x[1-9][0-9]*([+]audio)?$$")
+}
+
+fn windows_line(app: server.app.App) -> server.companion.Line needs { server.app.AppHost } fails { server.companion.Refusal } {
+    if windows_problem(app) is .Some(message) { fail server.companion.Refusal { message } }
+    let env = server.environment.Environment.inherited()
+    env.set("CODEVISOR_RECORDING_DIRECTORY", server.files.join(app.settings.data, "computer-use-recordings"))
+    env.set("CODEVISOR_FFMPEG", app.settings.video_tool)
+    let launch = server.processes.Launch { program: windows_program(app), args: ["computer"], env: .Some(env), input: .Pipe }
+    server.companion.line_with(app, launch, false)?
+}
+
+test "Windows display status requires two positive dimensions and optional audio" {
+    assert windows_display("1920x1080+audio\r\n")
+    assert windows_display("800x600")
+    assert !windows_display("0x600")
+    assert !windows_display("800x0600")
+    assert !windows_display("800x600+video")
+}
+
+@tag("live")
+test "Windows desktop helper requires opt-in and a successful probe" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, std.sys.ProcSys, server.processes.ProcessTable } {
+        let env = server.environment.Environment.of([])
+        let ready = server.processes.Launch { program: "node", args: ["-e", "console.log('1280x720')"], timeout_ns: 3000000000 }
+        assert inspect_desktop(env, ready) == .Some(ENABLE.clone())
+        env.set("CODEVISOR_WINDOWS_DESKTOP", "true")
+        assert inspect_desktop(env, ready) == .Some(ENABLE.clone())
+        env.set("CODEVISOR_WINDOWS_DESKTOP", "1")
+        assert inspect_desktop(env, ready) == .None
+        let locked = server.processes.Launch { program: "node", args: ["-e", "console.error('locked'); process.exitCode = 1"], timeout_ns: 3000000000 }
+        assert inspect_desktop(env, locked) == .Some("locked")
+    }
+}
