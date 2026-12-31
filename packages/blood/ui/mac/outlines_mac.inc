@@ -2,6 +2,7 @@
 // symbol set.
 #include "ui_outlines.h"
 #include "offers_mac.inc"
+#include "outline_snug_mac.inc"
 
 // Symbols come at the medium scale: larger, and a little lighter to make up for it. Measured from AppKit on macOS 27,
 // in the order of the weights in `ui.IconSpec`: Regular, Medium, Semibold, Bold, Heavy, Black, Light, Thin, Ultralight.
@@ -18,6 +19,16 @@ static const UiOutline *outline_named(const uint8_t *name, size_t len) {
         }
     }
     return NULL;
+}
+
+/// The one to draw at `points`. From 20 on that is "NAME.large", if there is one.
+static const UiOutline *outline_for(const uint8_t *name, size_t len, double points) {
+    char large[128];
+    if (points < 20.0 || len + sizeof ".large" > sizeof large) return outline_named(name, len);
+    memcpy(large, name, len);
+    memcpy(large + len, ".large", sizeof ".large");
+    const UiOutline *k = outline_named((const uint8_t *)large, len + sizeof ".large" - 1);
+    return k ? k : outline_named(name, len);
 }
 
 /// Whether its own colors go beyond sRGB. Such an icon needs a bitmap in Display P3 to keep them.
@@ -38,8 +49,8 @@ typedef struct { const char *command; const float *at, *step; } OutlineCursor;
 /// Graphics fill one more row.
 static double outline_snap(double px) { return round(px * 256.0) / 256.0; }
 
-/// The next layer with the middle of the outline at (0, 0) and y going up, `s` pixels to a unit.
-static CGPathRef outline_path(const UiOutline *k, OutlineCursor *from, double weight, double s) {
+/// The next layer with the middle of the outline at (0, 0) and y going up, `s` pixels to a unit. `snug` moves its edges.
+static CGPathRef outline_path(const UiOutline *k, OutlineCursor *from, double weight, double s, const OutlineSnug *snug) {
     CGMutablePathRef path = CGPathCreateMutable();
     const double middle_x = k->view_box[0] + (k->view_box[2] + k->width_step * weight) / 2.0;
     const double middle_y = k->view_box[1] + k->view_box[3] / 2.0;
@@ -52,6 +63,7 @@ static CGPathRef outline_path(const UiOutline *k, OutlineCursor *from, double we
             double x = a[0], y = a[1];
             if (d) { x += d[0] * weight; y += d[1] * weight; d += 2; }
             p[i] = CGPointMake((x - middle_x) * s, (middle_y - y) * s);
+            if (snug) p[i] = outline_snugly(snug, p[i]);
             if (k->step) p[i] = CGPointMake(outline_snap(p[i].x), outline_snap(p[i].y));
         }
         if (*c == 'M') CGPathMoveToPoint(path, NULL, p[0].x, p[0].y);
@@ -137,7 +149,7 @@ static void draw_layers(CGContextRef ctx, const UiOutline *k, bool colored, doub
     CGContextTranslateCTM(ctx, left + k->view_box[2] * s / 2.0, low + k->view_box[3] * s / 2.0);
     OutlineCursor from = { k->commands, k->at, k->step };
     for (uint8_t at = 0; *from.command; at++) {
-        CGPathRef path = outline_path(k, &from, k->along, s);
+        CGPathRef path = outline_path(k, &from, k->along, s, NULL);
         CGContextAddPath(ctx, path);
         outline_fill(ctx, k, at, colored, s);
         CGPathRelease(path);
@@ -156,7 +168,7 @@ static void draw_outline(CGContextRef ctx, const UiOutline *k, uint8_t weight, b
     const double heavy = outline_weights[weight < 9u ? weight : 0u], s = outline_unit(k, px);
     CGRect ink = CGRectNull;
     while (*from.command) {
-        CGPathRef path = outline_path(k, &from, heavy, s);
+        CGPathRef path = outline_path(k, &from, heavy, s, NULL);
         ink = CGRectUnion(ink, CGPathGetBoundingBox(path));
         CGPathRelease(path);
     }
@@ -174,12 +186,14 @@ static void draw_outline(CGContextRef ctx, const UiOutline *k, uint8_t weight, b
     from = (OutlineCursor){ k->commands, k->at, k->step };
     // Its fades grow with it, as its width does.
     const double grown = s * (1.0 + k->width_step * heavy / k->view_box[2]);
+    OutlineSnug snug = outline_snug(k, fit == 1.0 && w == real_w && h == real_h, heavy, s, px, x, y);
     for (uint8_t at = 0; *from.command; at++) {
-        CGPathRef path = outline_path(k, &from, heavy, s);
+        CGPathRef path = outline_path(k, &from, heavy, s, &snug);
         CGContextAddPath(ctx, path);
         outline_fill(ctx, k, at, colored, grown);
         CGPathRelease(path);
     }
+    outline_snug_free(&snug);
 }
 
 #if !TARGET_OS_IOS
@@ -187,7 +201,7 @@ static void draw_outline(CGContextRef ctx, const UiOutline *k, uint8_t weight, b
 /// colors. Nil for any other name.
 NSImage *ui_outline_image(NSString *name, CGFloat points, NSColor *ink, bool painted) {
     const char *utf8 = name.UTF8String;
-    const UiOutline *k = utf8 ? outline_named((const uint8_t *)utf8, strlen(utf8)) : NULL;
+    const UiOutline *k = utf8 ? outline_for((const uint8_t *)utf8, strlen(utf8), points) : NULL;
     if (!k) return nil;
     double s = outline_unit(k, points);
     double wide = ceil((k->view_box[2] + k->width_step * outline_weights[0]) * s), high = ceil(k->view_box[3] * s);
@@ -196,7 +210,10 @@ NSImage *ui_outline_image(NSString *name, CGFloat points, NSColor *ink, bool pai
         CGContextSaveGState(ctx);
         CGContextBeginTransparencyLayer(ctx, NULL);
         CGContextSaveGState(ctx);
-        draw_outline(ctx, k, 0u, painted, points, r.size.width, r.size.height, r.size.width, r.size.height);
+        // The size is in points here, and AppKit has any number of pixels for one.
+        UiOutline smooth = *k;
+        smooth.snaps_to_pixels = false;
+        draw_outline(ctx, &smooth, 0u, painted, points, r.size.width, r.size.height, r.size.width, r.size.height);
         CGContextRestoreGState(ctx);
         if (ink) {
             CGContextSetBlendMode(ctx, kCGBlendModeSourceIn);

@@ -27,6 +27,8 @@ Besides the paths, which `./b upstream` takes care of. Say here what and why.
 - `ui/mac/glass_mac.inc` puts `packages/blood/THIRD_PARTY_NOTICES.md` into the program. Miso has that file one folder higher.
 - `dev_tools/film.*` is ours, and `drive.blood` and `tools.blood` know its two requests: `./b drive film`.
 - `dev_tools/tools.blood` has a name of ours for the clipboard type that nothing pastes.
+- `ui/outline_fit.h` and `ui/mac/outline_snug_mac.inc` are ours: they move the strokes of an outline onto whole pixels where 16 or fewer make a point size, so that our icons are sharp on a normal screen. An outline asks for it with `UiOutline.snaps_to_pixels`, the last field. `outline_path` in `ui/mac/outlines_mac.inc` moves its points with it.
+- `outline_for` in `ui/mac/outlines_mac.inc` takes the outline `NAME.large` from 20 points on, if there is one. `ui/mac/metal_mac.m` asks it instead of `outline_named`, with the size.
 
 ## Tests
 

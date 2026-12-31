@@ -36,6 +36,8 @@ struct UiOutline {
     const UiOutlineMesh *meshes;
     // For one on a grid that is between two drawings: each point is at `at + step * along`. It has no weights then.
     float along;
+    // At 16 pixels and less, its strokes go onto whole pixels. For one with steps that is drawn with straight strokes.
+    bool snaps_to_pixels;
 };
 // From one point of the grid to the other. Beyond them the first and the last color go on.
 struct UiOutlineFade {
