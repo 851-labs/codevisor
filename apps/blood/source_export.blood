@@ -15,6 +15,7 @@ struct SourceSave {
     workspace: bool = false
     ticket: str = ""
     route: str = ""
+    relay: str = ""
     version: str = ""
 }
 

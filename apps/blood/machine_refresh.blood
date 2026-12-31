@@ -29,10 +29,19 @@ fn known_machine_tab(s: State, index: Option<u64>, id: str) -> bool {
 }
 
 priv fn update_machine_tab(mut tab: Tab, fresh: Workspace) {
+    if tab.kind == "file" && tab.folder.starts_with("@folder:") {
+        tab.relay_missing = !(fresh.home is .Some(main) && main.folder == tab.folder)
+        for chat in fresh.tabs {
+            if chat.folder == tab.folder { tab.relay_missing = false; break }
+        }
+        return
+    }
     if tab.kind != "chat" { return }
     for next in fresh.tabs {
         if next.id != tab.id { continue }
         tab.relay_missing = false
+        tab.folder = next.folder.clone()
+        tab.git_folder = next.git_folder
         tab.mark = next.mark.clone()
         tab.title = next.title.clone()
         tab.harness = next.harness.clone()
@@ -65,6 +74,7 @@ fn install_machine_rows(mut s: State, page: MachinePage) {
     for workspace in page.workspaces {
         present.insert(workspace.id.clone(), true)
         let row = machine_workspace(workspace, page.key, page.name, page.upload_limit)
+        row.sandbox = !page.sandbox_project.is_empty()
         if active_workspace_index(s.navigation, workspace.id) is .Some(i) {
             merge_machine_row(mut s.navigation.workspaces[i], row)
             refresh_arriving_chats(mut s, workspace.id)
@@ -93,6 +103,7 @@ fn refresh_machine_page(mut s: State, reply: Reply) -> bool {
     }
     if !accept_machine_page(s, page) { return false }
     install_machine_rows(mut s, page)
+    if current_relay(s) == page.key && s.files_panel.root != selected_root(s) { sync_files(mut s) }
     if s.menu == .Commands { refresh_commands(mut s) }
     true
 }

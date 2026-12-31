@@ -1,5 +1,6 @@
 import { matchMachine } from "./remote-machine.mjs"
 import { remoteRoute, remoteUploadLimit } from "./remote-routes.mjs"
+import { sandboxNavigation } from "./sandbox-navigation.mjs"
 import { readChat, readJson, sessionWriter } from "./worktree-http.mjs"
 
 function requireCurrent(value) {
@@ -7,11 +8,13 @@ function requireCurrent(value) {
 }
 
 export async function remoteTransport(
-  { info: local, keys, cloud, connect, signal: parent, verifyLocal },
+  { info: local, keys, cloud, connect, signal: parent, verifyLocal, sandbox },
   target
 ) {
   const stop = new AbortController()
   const signal = AbortSignal.any([parent, stop.signal])
+  const project = sandbox && sandboxNavigation(sandbox)
+  requireCurrent(!!project === !!target.origin)
   let peer
   let info
   let opening
@@ -80,7 +83,20 @@ export async function remoteTransport(
 
   async function send(path, options) {
     requireLive()
-    requireCurrent(remoteRoute(path, options.method))
+    requireCurrent(remoteRoute(path, options.method, target.origin))
+    if (sandbox && path === "sessions") {
+      const body = JSON.parse(options.body)
+      requireCurrent(
+        body.workspaceId === sandbox.workspaceId &&
+          body.projectId === sandbox.remoteProjectId &&
+          body.createdBy === "user" &&
+          !body.worktreeName &&
+          body.deferAgentSession === true
+      )
+      const nav = await read("navigation")
+      requireCurrent(!nav.workspaces[0].mainSessionId && !nav.sessions.length)
+      requireLive()
+    }
     const connection = peer
     const response = await connection.request(path, options)
     requireCurrent(connection === peer && peer.active())
@@ -94,7 +110,8 @@ export async function remoteTransport(
       await response.body?.cancel()
       throw Object.assign(new Error("Remote read failed."), { status: response.status })
     }
-    return readJson(response, limit ?? 16 * 1024 * 1024, true)
+    const data = await readJson(response, limit ?? 16 * 1024 * 1024, true)
+    return project && path === "navigation" ? project(data) : data
   }
 
   function get(path, deadline) {
@@ -156,11 +173,25 @@ export async function remoteTransport(
   await ready()
   return {
     info,
+    sandbox,
     ready,
     checkMachine,
     get,
     read,
     write,
+    image(path, size) {
+      requireCurrent(
+        path.startsWith("fs/file?") &&
+          Number.isSafeInteger(size) &&
+          size > 0 &&
+          size <= 32 * 1024 * 1024
+      )
+      return send(path, { method: "GET", signal, download: size })
+    },
+    saveDocument(path, options) {
+      requireCurrent(options.method === "PUT" && path.startsWith("fs/document?"))
+      return send(path, options)
+    },
     upload,
     download,
     checkedChat,

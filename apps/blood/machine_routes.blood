@@ -24,6 +24,7 @@ fn accept_machine_page(s: State, page: MachinePage) -> bool {
         let old = active_workspace_index(s.navigation, row.id)
         if old is .Some(i) {
             let existing = s.navigation.workspaces[i]
+            if existing.sandbox != !page.sandbox_project.is_empty() { return false }
             if existing.relay != page.key || existing.id != row.id ||
                 !(existing.home is .Some(main) && main.id == home.id) { return false }
         } else if occupied_tab(s.navigation, home.id) { return false }

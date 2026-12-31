@@ -3,6 +3,7 @@ import { createInterface } from "node:readline"
 import { PassThrough } from "node:stream"
 import { setImmediate } from "node:timers/promises"
 
+import { inspectorImages } from "./inspector-images.mjs"
 import { relayLibraries } from "./mac/relay-fixture.mjs"
 import { machineReader } from "./machine-reader.mjs"
 import { readerSession } from "./reader-session.mjs"
@@ -28,16 +29,18 @@ async function fixture(t, overrides = {}) {
     mode: "interactive",
     live: true,
     async checkedRead(path) {
+      if (path === "sandboxes") return []
       assert.equal(path, "machines")
       return { machines: structuredClone(machines) }
     },
     async checkMachine() {
       return context.info
     },
-    ...overrides
+    ...(typeof overrides === "function" ? overrides(f, machines) : overrides)
   }
   const snapshot = { connection: "interactive", workspaces: [] }
-  const fleet = machineReader(api, snapshot)
+  const images = inspectorImages({ signal: context.signal })
+  const fleet = machineReader(api, snapshot, { retain: images.retain })
   const local = []
   const options = { profiles: () => () => ({}), palette: { files: [] }, interactive: true }
   const client = {
@@ -85,7 +88,7 @@ async function fixture(t, overrides = {}) {
     assert.equal(reply.ok, true)
     return reply
   }
-  return { ...f, next, join, list, machines, fleet, api, local, snapshot }
+  return { ...f, next, join, list, machines, fleet, api, local, snapshot, images }
 }
 
 async function prepared(next, key) {

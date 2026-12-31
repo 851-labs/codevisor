@@ -6,7 +6,7 @@ namespace codevisor
 }
 
 fn git_project(s: State) -> Option<u64> {
-    if s.bots || s.workspace is .Some { return .None }
+    if s.bots || s.workspace is .Some || in_sandbox(s) { return .None }
     let .Some(i) = run_project(s) else { return .None }
     if i >= run_nav(s).projects.len() { return .None }
     let project = run_nav(s).projects[i]

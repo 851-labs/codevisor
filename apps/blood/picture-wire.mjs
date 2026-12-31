@@ -61,7 +61,11 @@ export async function imagePacket(picture, viewport) {
 }
 
 export async function workspaceResponse(route, open) {
-  if (!/^@workspace-picture:(file:[a-z0-9_-]{1,128}|preview:\d{1,4})$/i.test(route))
+  if (
+    !/^@workspace-picture:(file:[a-z0-9_-]{1,128}|preview:\d{1,4}|@source:[a-f0-9-]{36})$/i.test(
+      route
+    )
+  )
     return [Buffer.alloc(4)]
   try {
     const picture = await open(route)

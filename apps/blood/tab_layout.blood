@@ -124,7 +124,7 @@ fn convert_tab(mut s: State, move target: Tab, mut cmds: ui.Cmds<Msg>) {
     }
     if target.kind == "review" {
         if existing is .Some || target.id != "changes:${s.generation + 1}" || !can_offer_changes(s) { return }
-        if target.folder != w.tabs[j].folder || !target.folder.starts_with("tree:") { return }
+        if target.folder != w.tabs[j].folder || !allows_review_at(w, target.folder) { return }
     } else if existing is .None && saved_kind(target.kind) {
         let .Some(k) = closed_index(w, target.id) else { return }
         let tab = w.closed[k].tab

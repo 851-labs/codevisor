@@ -1,3 +1,4 @@
+import { imagePath, treePath } from "./remote-tree.mjs"
 import { attachmentName } from "./staging.mjs"
 
 export const remoteUploadLimit = 32 * 1024 * 1024
@@ -14,7 +15,7 @@ export function uploadPath(path) {
 }
 
 export function downloadPath(path) {
-  return typeof path === "string" && /^files\/[a-z0-9_-]{1,128}$/i.test(path)
+  return imagePath(path) || (typeof path === "string" && /^files\/[a-z0-9_-]{1,128}$/i.test(path))
 }
 
 const reads = [
@@ -33,12 +34,16 @@ const creates = [
   /^sessions\/[\w-]{1,128}\/questions\/[\w-]{1,128}\/answer$/,
   /^sessions\/[\w-]{1,128}\/queue\/[\w-]{1,128}\/send-now$/
 ]
-export function remoteRoute(path, method) {
+export function remoteRoute(path, method, sandbox) {
   if (typeof path !== "string" || path.length > 16384 || /[\p{Cc}#\\]/u.test(path)) return false
   switch (method) {
     case "GET":
-      return downloadPath(path) || reads.some((pattern) => pattern.test(path))
+      return treePath(path) || downloadPath(path) || reads.some((pattern) => pattern.test(path))
+    case "PUT":
+      return path.startsWith("fs/document?") && treePath(path)
     case "POST":
+      if (sandbox && path === "sessions") return true
+      if (sandbox && (path === "workspaces" || path.startsWith("projects/"))) return false
       return uploadPath(path) || creates.some((pattern) => pattern.test(path))
     case "PATCH":
       return /^sessions\/[\w-]{1,128}\/queue(?:\/[\w-]{1,128})?$/.test(path)

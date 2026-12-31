@@ -2,6 +2,7 @@ import { activityTarget } from "./activity.mjs"
 import { ChatHistory, historyRoute } from "./chat-history.mjs"
 import { readChatPage } from "./chat-page.mjs"
 import { draftService } from "./draft-service.mjs"
+import { gitReview, reviewRoute } from "./git-review.mjs"
 import { watchIdleChat } from "./idle-chat.mjs"
 import { launchProjects } from "./launch-project.mjs"
 import { liveActions } from "./live.mjs"
@@ -13,7 +14,9 @@ import { remoteCheckouts } from "./remote-checkout.mjs"
 import { machineRegistry } from "./remote-navigation.mjs"
 import { remoteUploadLimit } from "./remote-routes.mjs"
 import { remoteTransport } from "./remote-transport.mjs"
+import { remoteTree, treeRead } from "./remote-tree.mjs"
 import { steeringCatalog } from "./steering.mjs"
+import { subagentViews } from "./subagent-views.mjs"
 import { TurnProgress } from "./turn-progress.mjs"
 import { projectNavigation, verifyTab } from "./workspaces.mjs"
 import { worktreeModels } from "./worktree-models.mjs"
@@ -40,7 +43,9 @@ function workspaceReader(scope) {
       const owner = routes.get(row.home.id)
       row.browser_disabled = true
       row.project_group = owner.projectId
-      row.no_project = listing.projects.some((p) => p.id === owner.projectId && p.scratch === true)
+      row.no_project = listing.projects.some(
+        (p) => p.id === owner.projectId && p.isScratch === true
+      )
       row.branch = ""
     }
     return data
@@ -49,7 +54,7 @@ function workspaceReader(scope) {
 
 async function room(transport, target, storage, assets) {
   const { write, read, checkedChat, requireLive } = transport
-  const scope = remoteCheckouts(transport.info, target)
+  const scope = remoteCheckouts(transport.info, target, transport.sandbox)
   const { info } = scope
   const steering = steeringCatalog()
   async function get(path, deadline) {
@@ -59,9 +64,21 @@ async function room(transport, target, storage, assets) {
     return body
   }
   const project = workspaceReader(scope)
+  const tree = remoteTree({
+    retain: assets?.retain,
+    get,
+    transport,
+    current: (id) => routes.get(id),
+    async inspect(expected) {
+      const fresh = project(info, await get("navigation"))
+      verifyTab(expected, fresh.routes.get(expected.id))
+    }
+  })
   const navigation = await get("navigation")
   const { routes, ...view } = project(info, navigation)
-  view.projects = machineProjectGroups(info.id, navigation).map((group) => group.choice)
+  view.projects = machineProjectGroups(info.id, navigation, transport.sandbox).map(
+    (group) => group.choice
+  )
   const maximum = info.maxUploadBytes
   const limit =
     assets?.files && Number.isSafeInteger(maximum) && maximum > 0
@@ -69,7 +86,7 @@ async function room(transport, target, storage, assets) {
       : 0
   view.upload_limit = limit
   const files = limit ? assets.files.destination(transport.upload, limit) : undefined
-  const folders = launchProjects(view.projects, info.id, navigation)
+  const folders = launchProjects(view.projects, info.id, navigation, transport.sandbox)
   const defaults = modelDefaults({ storage, info })
   const settings = modelScope({ info, navigation, projects: view.projects, get, defaults })
   const models = worktreeModels({
@@ -81,6 +98,7 @@ async function room(transport, target, storage, assets) {
     defaults
   })
   const registry = machineRegistry({
+    tree,
     transport,
     info,
     view,
@@ -97,6 +115,8 @@ async function room(transport, target, storage, assets) {
   }
   const drafts = draftService(storage, info, routes, undefined, assets?.home ? assets : undefined)
   const history = new ChatHistory(get, inspect)
+  const review = gitReview(tree, info, get)
+  const agents = subagentViews(routes, get, inspect)
   const pictures = assets?.pictures?.({
     signal: transport.signal,
     async verify() {
@@ -136,6 +156,8 @@ async function room(transport, target, storage, assets) {
   const { delivery } = actions
 
   async function open(route) {
+    if (route.startsWith("@workspace-picture:"))
+      return tree.picture(route.slice("@workspace-picture:".length))
     if (
       route === "@models" ||
       route === "@models-refresh" ||
@@ -145,6 +167,9 @@ async function room(transport, target, storage, assets) {
       return models.open(route)
     if (route.startsWith("@skills:")) return delivery.discoverSkills(route)
     if (route.startsWith("@idle:")) return idle(route)
+    if (reviewRoute(route)) return review(route)
+    if (treeRead(route)) return tree.open(route)
+    if (route.startsWith("@subagent:")) return agents.poll(route)
     const earlier = historyRoute(route)
     const detail = route.startsWith("work:") ? route : undefined
     const id = earlier?.id ?? (detail ? activityTarget(detail).chat : route)
@@ -154,6 +179,7 @@ async function room(transport, target, storage, assets) {
     verifyTab(expected, project(info, listing).routes.get(id))
     return readChatPage(expected, listing, page, {
       focused: true,
+      agents,
       detail,
       earlier,
       progress,
@@ -167,6 +193,7 @@ async function room(transport, target, storage, assets) {
   }
 
   const callbacks = {
+    saveDocument: tree.saveDocument,
     submit: delivery.submit.bind(delivery),
     answer: actions.questions.answer,
     queue: actions.queue.apply,

@@ -19,7 +19,7 @@ function fingerprint(key) {
   return hash("sha256", bytes)
 }
 
-function machineIndex(account, server) {
+function machineIndex(account, server, sandbox) {
   requireMatch(identifier(account?.userId) && account.ok !== false)
   requireMatch(Array.isArray(account.machines) && account.machines.length <= limit)
   const devices = new Set()
@@ -27,7 +27,11 @@ function machineIndex(account, server) {
   const peers = new Map()
   let home
   for (const row of account.machines) {
-    requireMatch(validId(row?.deviceId) && row.ephemeral === undefined)
+    requireMatch(validId(row?.deviceId))
+    const origin = row.ephemeral
+    if (origin !== undefined) {
+      requireMatch(sandbox && validId(origin?.ownerDeviceId) && validId(origin?.provider))
+    }
     requireMatch(row.serverId === undefined || validId(row.serverId))
     requireMatch(typeof row.online === "boolean" && typeof row.name === "string" && row.name.trim())
     const id = row.serverId ?? "cloud:" + row.deviceId
@@ -35,11 +39,11 @@ function machineIndex(account, server) {
     servers.add(id.toLowerCase())
     devices.add(row.deviceId.toLowerCase())
     if (row.deviceId === server.cloudDeviceId) {
-      requireMatch(id === server.id)
+      requireMatch(id === server.id && origin === undefined)
       home = row
     } else {
       requireMatch(id.toLowerCase() !== server.id.toLowerCase())
-      if (!row.publicKey) continue
+      if (!row.publicKey || (sandbox && !origin)) continue
       const pin = hash("sha256", JSON.stringify([account.userId, row.deviceId]))
       peers.set(id, {
         id,
@@ -50,6 +54,9 @@ function machineIndex(account, server) {
         serverId: row.serverId,
         publicKey: row.publicKey,
         fingerprint: fingerprint(row.publicKey),
+        ...(origin && {
+          origin: { provider: origin.provider, ownerDeviceId: origin.ownerDeviceId }
+        }),
         pin
       })
     }
@@ -76,7 +83,7 @@ export function confirmedMachine(target) {
   )
 }
 
-export function machineKeys({ info, cloud, storage }) {
+export function machineKeys({ info, cloud, storage, sandbox = false }) {
   const server = { id: info.id, cloudDeviceId: info.cloudDeviceId, machineId: info.machineId }
   function verify() {
     requireMatch(info.kind === "local" && typeof cloud === "function" && storage)
@@ -86,12 +93,20 @@ export function machineKeys({ info, cloud, storage }) {
 
   async function roster() {
     verify()
-    const account = await cloud("machineKeys", {})
+    const listing = await cloud(sandbox ? "sandboxKeys" : "machineKeys", {})
     verify()
-    const peers = machineIndex(account, server)
+    const peers = machineIndex(listing, server, sandbox)
     const { profile } = preferences(storage)
     for (const peer of peers.values()) peer.saved = profile[peer.pin]
     return peers
+  }
+
+  async function account() {
+    verify()
+    const listing = await cloud(sandbox ? "sandboxKeys" : "machineKeys", {})
+    verify()
+    machineIndex(listing, server, sandbox)
+    return listing.userId
   }
 
   async function inspect(id) {
@@ -125,5 +140,5 @@ export function machineKeys({ info, cloud, storage }) {
     return current
   }
 
-  return { roster, inspect, accept, connected }
+  return { roster, inspect, accept, connected, account }
 }

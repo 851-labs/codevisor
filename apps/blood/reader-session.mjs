@@ -2,6 +2,7 @@ import { generalPreferences } from "./general-preferences.mjs"
 import { modelFavorites } from "./model-favorites.mjs"
 import { pickerSettings } from "./picker-settings.mjs"
 import { projectPackets, projectRoute } from "./project-packets.mjs"
+import { sandboxRoute } from "./sandbox-request.mjs"
 
 export function readerSession(
   client,
@@ -24,7 +25,7 @@ export function readerSession(
   const packets = projectPackets()
   async function open(route) {
     if (projectRoute(route)) return packets.take(route)
-    const joining = route === "@machines" || route.startsWith("@join:")
+    const joining = route === "@machines" || route.startsWith("@join:") || sandboxRoute(route)
     const read = joining && client.fleet ? client.fleet.open : client.open
     const reply = await read(route)
     if (route === "@bots") client.memory?.offer(reply)

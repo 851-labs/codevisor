@@ -8,6 +8,12 @@ namespace codevisor
     first: bool = false
     room: str = ""
     selected: bool = false
+    provision: bool = false
+    provider: str = ""
+    reason: str = ""
+    hosted: bool = false
+    clones: bool = false
+    sandbox: bool = false
 }
 
 @derive(std.Json) struct MachinePage {
@@ -17,6 +23,7 @@ namespace codevisor
     launch: str
     upload_limit: u64 = 0
     workspaces: Vec<Workspace>
+    sandbox_project: str = ""
 }
 
 @derive(Copy, Eq) enum MachineStatus { Idle, Listing, Ready, Joining, Failed }
@@ -28,8 +35,10 @@ struct MachineOptions {
 }
 
 struct MachineTargets {
+    setup: SandboxSetup = SandboxSetup {}
     key: str = ""
     upload_limit: u64 = 0
+    sandbox: bool = false
     remote: Navigation = Navigation {}
     project: Option<u64> = .None
     locations: Vec<LocationChoice> = []
@@ -43,6 +52,10 @@ struct MachineTargets {
 
 fn remote_start(s: State) -> bool {
     !s.machines.key.is_empty() && s.side_scope is .None
+}
+
+fn in_sandbox(s: State) -> bool {
+    remote_start(s) && s.machines.sandbox
 }
 
 fn run_nav(s: State) -> view Navigation from { s } {
@@ -76,11 +89,12 @@ fn machine_target_available(s: State) -> bool {
 }
 
 fn machine_read(route: str) -> bool {
-    route == "@machines" || route.starts_with("@join:")
+    route == "@machines" || route.starts_with("@join:") || route.starts_with("@sandbox-")
 }
 
 fn begin_machines(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.query = ""
+    s.machines.setup = SandboxSetup {}
     s.machines.status = .Listing
     s.machines.choices.clear()
     s.machines.failure = ""
@@ -90,6 +104,7 @@ fn begin_machines(mut s: State, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn leave_machines(mut s: State) {
+    s.machines.setup = SandboxSetup {}
     s.machines.status = .Idle
     s.machines.choices.clear()
     s.machines.query = ""
@@ -151,15 +166,17 @@ priv fn select_machine(mut s: State, page: MachinePage, projects: ProjectPage) {
         switch_machine_options(mut s)
     }
     let same = s.machines.key == page.key
-    let previous = if same && s.machines.project is .Some(i) && i < s.machines.remote.projects.len() {
+    let previous = if !page.sandbox_project.is_empty() { page.sandbox_project.clone() }
+    else if same && s.machines.project is .Some(i) && i < s.machines.remote.projects.len() {
         s.machines.remote.projects[i].id.clone()
     } else { "" }
     s.machines.key = page.key.clone()
+    s.machines.sandbox = !page.sandbox_project.is_empty()
     s.machines.upload_limit = page.upload_limit
     s.machines.remote = Navigation {
         launch: page.launch.clone()
         machine: page.name.clone()
-        symbol: page.symbol.clone()
+        symbol: if s.machines.sandbox { "cube" } else { page.symbol.clone() }
         projects: projects.projects.clone()
     }
     if !same { s.machines.locations.clear() }
@@ -173,13 +190,16 @@ priv fn select_machine(mut s: State, page: MachinePage, projects: ProjectPage) {
 
 fn choose_machine(mut s: State, key: str, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .Machines || !machine_target_available(s) || s.machines.status == .Joining { return }
+    if sandbox_dialog(s) { return }
     for row in machine_results(s) {
         if row.key != key || !row.online || row.changed { continue }
         if preparing_files(s, .None) {
             s.machines.failure = "Finish attaching files before switching."
             return
         }
-        if key.is_empty() {
+        if row.provision {
+            sandbox_review(mut s, row, mut cmds)
+        } else if key.is_empty() {
             dismiss_menu(mut s, mut cmds)
             local_machine(mut s)
         } else if s.machines.status == .Ready && valid_reader_ticket(key) {
@@ -192,6 +212,18 @@ fn choose_machine(mut s: State, key: str, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
+fn machine_project_matches(s: State, route: str, page: MachinePage, items: ProjectPage) -> bool {
+    let bound = !page.sandbox_project.is_empty()
+    for row in s.machines.choices {
+        if route != "@join:${row.key}" { continue }
+        if row.sandbox != bound || row.changed || !row.online { return false }
+        if !bound { return items.selected.is_empty() }
+        return items.selected == page.sandbox_project && items.projects.len() == 1 &&
+            items.projects[0].id == items.selected && !items.projects[0].unavailable && page.workspaces.len() <= 1
+    }
+    false
+}
+
 fn finish_machines(mut s: State, mut cmds: ui.Cmds<Msg>) -> bool {
     if !machine_read(s.reader.target()) || s.reader.pending { return false }
     let .Some(reply) = std.mem.replace(mut s.reader.reply, .None) else { return false }
@@ -199,8 +231,13 @@ fn finish_machines(mut s: State, mut cmds: ui.Cmds<Msg>) -> bool {
     s.reader.set_target("")
     if s.menu != .Machines || !machine_target_available(s) { leave_machines(mut s); return true }
     s.machines.query = ""
+    if current && reply.route.starts_with("@sandbox-") {
+        sandbox_reply(mut s, move reply, mut cmds)
+        return true
+    }
     if s.machines.status == .Listing {
         if current && reply.ok && valid_machine_choices(reply.machine_choices) {
+            if valid_reader_ticket(reply.sandbox_ticket) { s.machines.setup.ticket = reply.sandbox_ticket.clone() }
             s.machines.choices = move reply.machine_choices
             s.machines.status = .Ready
             highlight_picker(mut s, .None)
@@ -208,11 +245,16 @@ fn finish_machines(mut s: State, mut cmds: ui.Cmds<Msg>) -> bool {
         }
         s.machines.failure = "Couldn’t load machines. Reopen to retry."
     } else if s.machines.status == .Joining && current && reply.ok && reply.machine_page is .Some(page) &&
-            reply.project_page is .Some(projects) && projects.selected.is_empty() &&
+            reply.project_page is .Some(projects) && machine_project_matches(s, reply.route, page, projects) &&
             !preparing_files(s, .None) && accept_machine_page(s, page) {
         install_machine_rows(mut s, page)
         dismiss_menu(mut s, mut cmds)
-        select_machine(mut s, page, projects)
+        if !page.sandbox_project.is_empty() && !page.workspaces.is_empty() {
+            if s.machines.key == page.key { local_machine(mut s) }
+            select_destination(mut s, page.workspaces[0].id, .None)
+        } else {
+            select_machine(mut s, page, projects)
+        }
         cmds.after(std.time.millis(0), .Poll)
         return true
     } else {

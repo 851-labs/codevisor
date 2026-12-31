@@ -24,6 +24,7 @@ function unique(list) {
 }
 
 export function machineRegistry({
+  tree,
   transport,
   info,
   view,
@@ -33,6 +34,7 @@ export function machineRegistry({
   folders,
   settings
 }) {
+  for (const row of view.workspaces) tree.assign(row, routes, navigation)
   const listed = new Set(view.workspaces.map((w) => w.id))
   const known = new Map(routes)
   let through = cursor(navigation)
@@ -55,11 +57,14 @@ export function machineRegistry({
       members.set(key, saved ?? route)
     }
     const visible = fresh.workspaces
+    for (const row of visible) tree.assign(row, fresh.routes, listing)
     const changed = !isDeepStrictEqual(view.workspaces, visible)
     let projects, next
     if (select) {
-      projects = machineProjectGroups(info.id, listing).map((group) => group.choice)
-      next = launchProjects(projects, info.id, listing)
+      projects = machineProjectGroups(info.id, listing, transport.sandbox).map(
+        (group) => group.choice
+      )
+      next = launchProjects(projects, info.id, listing, transport.sandbox)
     }
     await transport.checkMachine()
     function apply() {
@@ -95,6 +100,7 @@ export function machineRegistry({
       through = Math.max(through, cursor(listing))
       revision++
       known.set(route.id, route)
+      tree.assign(row, routes, listing)
       view.workspaces.unshift(row)
       listed.add(row.id)
     },
@@ -140,6 +146,7 @@ export function fleetSidebar(rooms, compatible, signal, clock = () => performanc
       const page = {
         key: room.key,
         name: room.name,
+        ...(room.sandbox && { sandbox_project: room.sandbox.remoteProjectId }),
         symbol,
         upload_limit,
         launch,

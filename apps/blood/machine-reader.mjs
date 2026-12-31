@@ -5,10 +5,13 @@ import { machineKeys } from "./machine-keys.mjs"
 import { validId } from "./records.mjs"
 import { remoteChats } from "./remote-chats.mjs"
 import { fleetSidebar } from "./remote-navigation.mjs"
+import { sandboxLauncher } from "./sandbox-launcher.mjs"
+import { sandboxChoices, sandboxVerifier } from "./sandbox-machines.mjs"
 import { machineRoster } from "./settings-machines.mjs"
 
 const failure = () => new Error("The machine list changed.")
 const peerActions = new Set([
+  "@save-document",
   "@send",
   "@draft",
   "@answer",
@@ -28,6 +31,10 @@ const peerReads = new Set([
   "@opening-skills",
   "@skills",
   "@idle",
+  "@subagent",
+  "review",
+  "@folder",
+  "@source",
   "work",
   "history"
 ])
@@ -37,6 +44,10 @@ export async function peerReply(line, resolve, reply) {
   const invalid = [JSON.stringify({ route: "@peer", ok: false }) + "\n"]
   if (!match) return invalid
   const [, key, route] = match
+  if (route.startsWith("@workspace-picture:")) {
+    const peer = resolve?.(key)
+    return peer ? reply(route, peer.open, peer.callbacks) : [Buffer.alloc(4)]
+  }
   const name = route.split(":", 1)[0]
   if (!peerActions.has(name) && !peerReads.has(name) && !validId(route)) return invalid
   const peer = resolve?.(key)
@@ -54,7 +65,9 @@ function candidates(list, peers, rooms) {
     const changed = target.saved !== undefined && target.fingerprint !== target.saved
     const online = machine.online && target.online
     const name = machine.label
-    const room = [...rooms.values()].find((r) => r.target.pin === target.pin && !changed)?.key
+    const room = [...rooms.values()].find(
+      (r) => !r.sandbox && r.target.pin === target.pin && !changed
+    )?.key
     const first = target.saved === undefined
     options.set(key, { target, summary: { key, name, online, changed, first, room } })
   }
@@ -84,7 +97,7 @@ function compatible(rooms, key, workspace, local) {
 }
 
 export function machineReader(
-  { mode, live, cloud, connect, storage, info, signal, checkedRead, checkMachine },
+  { mode, live, cloud, connect, storage, info, signal, checkedRead, checkMachine, write },
   view,
   assets
 ) {
@@ -102,10 +115,19 @@ export function machineReader(
   const keys = machineKeys({ info, storage, cloud })
   const rooms = new Map()
 
+  const temporary = machineKeys({ info, storage, cloud, sandbox: true })
   async function list() {
     const roster = machineRoster(await checkedRead("machines"), info)
     const peers = await keys.roster()
-    return candidates(roster, peers, rooms)
+    const machines = candidates(roster, peers, rooms)
+    const boxes = await sandboxChoices({ info, checkedRead, keys: temporary }, rooms).catch(
+      () => new Map()
+    )
+    for (const [key, choice] of boxes) {
+      if (machines.size >= 512) break
+      machines.set(key, choice)
+    }
+    return machines
   }
 
   async function verifyLocal() {
@@ -121,25 +143,43 @@ export function machineReader(
 
   async function join(choice) {
     const current = await list()
-    const entries = [...current.values()].filter((row) =>
-      isDeepStrictEqual(choice.target, row.target)
+    const entries = [...current.values()].filter(
+      (row) =>
+        isDeepStrictEqual(choice.target, row.target) &&
+        isDeepStrictEqual(choice.sandbox, row.sandbox)
     )
     if (entries.length !== 1 || !entries[0].summary.online || entries[0].summary.changed)
       throw failure()
+    const { sandbox } = choice
+    const verify = sandbox
+      ? sandboxVerifier({ info, checkedRead }, sandbox, verifyLocal)
+      : verifyLocal
+    const authority = sandbox ? temporary : keys
     let trusted
-    if (choice.target.saved) trusted = await keys.connected(choice.target)
-    else trusted = await keys.accept(choice.target, verifyLocal)
+    if (choice.target.saved) trusted = await authority.connected(choice.target)
+    else trusted = await authority.accept(choice.target, verify)
     let room = [...rooms.values()].find((r) => r.target.pin === trusted.pin)
     if (room) {
-      if (!isDeepStrictEqual(room.target, trusted)) throw failure()
+      if (!isDeepStrictEqual(room.target, trusted) || !isDeepStrictEqual(room.sandbox, sandbox))
+        throw failure()
       const change = await room.client.prepare(true)
       compatible(rooms, room.key, change.visible, view.workspaces)
       change.apply()
       room.name = choice.summary.name
     } else {
-      const context = { info, storage, cloud, connect, signal, verifyLocal, keys, assets }
+      const context = {
+        info,
+        storage,
+        cloud,
+        connect,
+        signal,
+        verifyLocal: verify,
+        keys: authority,
+        assets,
+        sandbox
+      }
       const client = await remoteChats(context, trusted)
-      room = { key: randomUUID(), name: choice.summary.name, target: trusted, client }
+      room = { key: randomUUID(), name: choice.summary.name, target: trusted, client, sandbox }
       try {
         compatible(rooms, room.key, client.snapshot().workspaces, view.workspaces)
         rooms.set(room.key, room)
@@ -152,18 +192,66 @@ export function machineReader(
     const { projects, launch, workspaces, symbol, upload_limit } = client.snapshot()
     compatible(rooms, key, workspaces, view.workspaces)
     return {
-      machine_page: { key, name: choice.summary.name, launch, symbol, workspaces, upload_limit },
-      project_page: { selected: "", projects }
+      machine_page: {
+        key,
+        name: choice.summary.name,
+        launch,
+        symbol,
+        workspaces,
+        upload_limit,
+        ...(sandbox && { sandbox_project: sandbox.remoteProjectId })
+      },
+      project_page: { selected: sandbox?.remoteProjectId ?? "", projects }
     }
   }
 
+  const start = sandboxLauncher({
+    info,
+    cloud,
+    keys: temporary,
+    signal,
+    verifyLocal,
+    get: checkedRead,
+    write,
+    async ready(item) {
+      const available = await sandboxChoices({ info, checkedRead, keys: temporary }, rooms)
+      const results = [...available].filter(([, choice]) => {
+        const box = choice.sandbox
+        return (
+          box.id === item.id &&
+          box.workspaceId === item.workspaceId &&
+          box.createdAt === item.createdAt &&
+          box.projectId === item.projectId &&
+          box.provider === item.provider &&
+          box.machineId === item.machineId &&
+          box.deviceId === item.deviceId &&
+          box.remoteProjectId === item.remoteProjectId
+        )
+      })
+      if (results.length !== 1) return undefined
+      const [key, row] = results[0]
+      choices.clear()
+      choices.set(key, row)
+      return row.summary
+    }
+  })
   async function open(route) {
     try {
       signal.throwIfAborted()
+      if (route.startsWith("@sandbox-")) {
+        if (!route.startsWith("@sandbox-check:")) choices.clear()
+        return await start.open(route)
+      }
+      start.clear()
       if (route === "@machines") {
         choices = new Map()
         choices = await list()
-        return { route, ok: true, machine_choices: [...choices.values()].map((c) => c.summary) }
+        return {
+          route,
+          ok: true,
+          machine_choices: [...choices.values()].map((c) => c.summary),
+          ...(start.pending && { sandbox_ticket: start.pending })
+        }
       }
       const choice = choices.get(route.slice("@join:".length))
       choices.clear()

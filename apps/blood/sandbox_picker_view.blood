@@ -1,0 +1,118 @@
+namespace codevisor
+
+priv fn sandbox_provider(row: MachineChoice) -> str {
+    if row.provider == "apple-container" { return "Apple Container" }
+    if row.provider == "tart-orchard" { return "Tart Orchard" }
+    if row.provider == "tart" { return "Tart" }
+    if row.provider == "daytona" { return "Daytona" }
+    if row.provider == "e2b" { return "E2B" }
+    if row.provider == "instabox" { return "Instabox" }
+    if row.provider == "runpod" { return "Runpod" }
+    if row.provider == "modal" { return "Modal" }
+    if row.provider == "vercel" { return "Vercel" }
+    "Sandbox"
+}
+
+fn sandbox_availability(row: MachineChoice) -> str {
+    if row.reason == "consent" { return "Enable in Settings" }
+    if row.reason == "full" { return "At capacity" }
+    if row.reason == "unknown" { return "Status unknown" }
+    if !row.online { return "Unavailable" }
+    sandbox_provider(row)
+}
+
+fn sandbox_profiles_hint(s: State) -> str {
+    if s.machines.status == .Listing { return "Checking sandbox profiles…" }
+    if s.machines.choices.is_empty() { return "Add a profile in Settings → Sandboxes." }
+    for row in s.machines.choices {
+        if row.reason == "consent" { return "Enable hosting in Settings → Sandboxes." }
+    }
+    "Choose a profile to review setup."
+}
+
+fn sandbox_footer(s: State) -> bool {
+    s.machines.status == .Ready && !sandbox_dialog(s) &&
+        (s.machines.setup.stage != .Idle || !s.machines.setup.ticket.is_empty() || sandbox_eligible(s))
+}
+
+fn sandbox_buttons(s: State, mut v: ui.View<Msg>) {
+    let setup = s.machines.setup
+    v.row("setup", ui.Box { h: .Fixed(35.0), align: .Center, justify: .Center }) { mut v =>
+        if setup.stage != .Idle {
+            small_button(s.colors, "all", "All Machines", 120.0, .Sandbox { action: .Back }, mut v)
+        } else if !setup.ticket.is_empty() {
+            small_button(s.colors, "check", "Check Sandbox Setup", 180.0,
+                .Sandbox { action: .Check { key: setup.ticket.clone() } }, mut v)
+        } else {
+            small_button(s.colors, "profiles", "New Sandbox…", 140.0, .Sandbox { action: .List }, mut v,
+                !preparing_files(s, .None))
+        }
+    }
+}
+
+priv fn sandbox_progress(setup: SandboxSetup) -> str {
+    if setup.stage == .Uncertain { return "Setup could not be verified" }
+    if setup.stage == .Ended {
+        if setup.status == "profiles" { return "Profiles unavailable" }
+        if setup.status == "failed" { return "Sandbox setup failed" }
+        return "Setup could not be verified"
+    }
+    if setup.status == "creating" { return "Creating sandbox…" }
+    if setup.status == "bootstrapping" { return "Preparing the environment…" }
+    if setup.status == "cloning" { return "Cloning the repository…" }
+    if setup.status == "syncing" { return "Syncing settings…" }
+    if setup.status == "connecting" { return "Waiting for the sandbox to connect…" }
+    "Starting sandbox…"
+}
+
+fn sandbox_card(s: State, width: f32, mut v: ui.View<Msg>) {
+    let setup = s.machines.setup
+    let c = s.colors
+    let fit = std.num.max(10.0, width - 36.0)
+    let pad = ui.Insets { left: 12.0, right: 12.0, top: 10.0 }
+    v.col("details", ui.Box { h: .Fill, gap: 6.0, pad }) { mut v =>
+        if setup.stage == .Confirm && setup.offer is .Some(offer) {
+            label(mut v, "title", "Start a new sandbox?", 15.0, ui.FACE_MEDIUM, c.choice_text)
+            let provider = sandbox_provider(offer)
+            truncated(mut v, "profile", "${provider} · ${offer.name}", 13.0, ui.FACE_MEDIUM, fit, c.choice_text)
+            if s.project is .Some(i) && i < s.navigation.projects.len() {
+                truncated(mut v, "project", s.navigation.projects[i].name, 13.0, ui.FACE_REGULAR, fit, c.choice_text)
+            } else {
+                label(mut v, "project", "No project", 13.0, ui.FACE_REGULAR, c.choice_text)
+            }
+            let source = if offer.clones { "Clones the repository. Local edits stay here." } else { "Starts empty. Local files stay on this Mac." }
+            label(mut v, "source", source, 12.0, ui.FACE_REGULAR, c.choice_text)
+            let note = if offer.hosted { "Your provider may charge for this machine." } else { "This uses the resources of your sandbox host." }
+            label(mut v, "note", note, 12.0, ui.FACE_REGULAR, c.choice_hint)
+            label(mut v, "sync", "Your sandbox settings will sync during setup.", 12.0, ui.FACE_REGULAR, c.choice_hint)
+        } else {
+            label(mut v, "title", sandbox_progress(setup), 15.0, ui.FACE_MEDIUM, c.choice_text)
+            v.spacer("gap", .Fill, .Fixed(6.0))
+            if setup.stage == .Preparing {
+                label(mut v, "info", "Setup continues if you close this menu.", 13.0, ui.FACE_REGULAR, c.choice_text)
+                label(mut v, "later", "Return here to check progress.", 13.0, ui.FACE_REGULAR, c.choice_hint)
+            } else if setup.status == "profiles" {
+                label(mut v, "info", "Check your connection and sandbox profiles", 13.0, ui.FACE_REGULAR, c.choice_text)
+                label(mut v, "later", "in Settings → Sandboxes.", 13.0, ui.FACE_REGULAR, c.choice_hint)
+            } else {
+                label(mut v, "info", "Check Settings → Sandboxes before starting", 13.0, ui.FACE_REGULAR, c.choice_text)
+                label(mut v, "later", "another machine. Your draft is still here.", 13.0, ui.FACE_REGULAR, c.choice_hint)
+            }
+        }
+    }
+    v.row("actions", ui.Box { h: .Fixed(36.0), gap: 9.0, align: .Center, justify: .Center }) { mut v =>
+        if setup.stage == .Confirm && setup.offer is .Some(offer) {
+            small_button(c, "back", "Cancel", 78.0, .Sandbox { action: .Back }, mut v)
+            small_button(c, "start", "Start Sandbox", 132.0, .Sandbox { action: .Confirm { key: offer.key.clone() } }, mut v,
+                !preparing_files(s, .None))
+        } else if setup.stage == .Preparing {
+            small_button(c, "hide", "Hide", 78.0, .Dismiss, mut v)
+        } else {
+            small_button(c, "back", "All Machines", 115.0, .Sandbox { action: .Back }, mut v)
+            if setup.stage == .Uncertain {
+                small_button(c, "check", "Check Again", 118.0,
+                    .Sandbox { action: .Check { key: setup.ticket.clone() } }, mut v)
+            }
+        }
+    }
+}

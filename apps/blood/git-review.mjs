@@ -2,15 +2,15 @@ import { diff, isDeepStrictEqual } from "node:util"
 
 import { checkoutIdentity } from "./delivery-rules.mjs"
 import { projectDetails } from "./details.mjs"
-import { branchComparison, verifyBase } from "./review-bases.mjs"
+import { branchComparison, selectable, verifyBase } from "./review-bases.mjs"
 import { projectNavigation, unique } from "./workspaces.mjs"
 
 const tabLimit = 8
 const interrupted = Symbol("interrupted")
 const routePattern =
-  /^review:(?:tab:([1-9]\d{0,14}):)?(uncommitted|unstaged|staged|branch|lastTurn):(tree:\d{1,4})(?::(poll:)?([1-9]\d{0,14}):(0|[1-9]\d{0,2}):(0|[1-9]\d{0,4}))?$/
+  /^review:(?:tab:([1-9]\d{0,14}):)?(uncommitted|unstaged|staged|branch|lastTurn):(tree:\d{1,4}|@folder:[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})(?::(poll:)?([1-9]\d{0,14}):(0|[1-9]\d{0,2}):(0|[1-9]\d{0,4}))?$/
 const selectBase =
-  /^review:(?:tab:([1-9]\d{0,14}):)?branch:(tree:\d{1,4}):base:([1-9]\d{0,14}):(0|[1-9]\d{0,3})$/
+  /^review:(?:tab:([1-9]\d{0,14}):)?branch:(tree:\d{1,4}|@folder:[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}):base:([1-9]\d{0,14}):(0|[1-9]\d{0,3})$/
 const pair = /^(?:[0-9a-f]{40}\.\.[0-9a-f]{40}|[0-9a-f]{64}\.\.[0-9a-f]{64})$/
 
 export function reviewRoute(route) {
@@ -134,7 +134,7 @@ export function gitReview(inspector, info, get) {
     current(request)
     const listing = await get("navigation")
     const { root } = request
-    const owner = inspector.owner(root, projectNavigation(info, listing).routes)
+    const owner = inspector.owner(root, projectNavigation(info, listing).routes, listing)
     const checkout = unique(listing.checkouts).find((row) => row.id === owner.checkout)
     const project = unique(listing.projects).find((row) => row.id === owner.project)
     check(project && checkout && checkout.createdAt === owner.checkoutCreated)
@@ -156,7 +156,7 @@ export function gitReview(inspector, info, get) {
         folder: location?.folderPath,
         worktree: checkout.worktreeId,
         defaultCheckout: workspace.defaultCheckoutId,
-        identity: checkoutIdentity(path)
+        identity: checkoutIdentity(path, info)
       },
       head: [git?.branch, git?.detachedHead],
       projectBase: structuredClone(project.worktreeBase)
@@ -171,12 +171,14 @@ function parseRoute(route) {
   const selection = selectBase.exec(route)
   if (selection) {
     const [, tab, root, batch, choice] = selection
+    if (!tab && root.startsWith("@")) return undefined
     return { tab, root, mode: "branch", kind: "base", batch: Number(batch), choice: Number(choice) }
   }
 
   const match = routePattern.exec(route)
   if (!match) return undefined
   const [, tab, mode, root, poll, batch, index, page] = match
+  if (!tab && root.startsWith("@")) return undefined
   if (!batch) return { tab, mode, root, kind: "load" }
   if (poll && !tab) return undefined
   const kind = poll ? "poll" : "page"
@@ -354,6 +356,20 @@ function transient(error) {
     "UND_ERR_HEADERS_TIMEOUT",
     "UND_ERR_BODY_TIMEOUT"
   ].includes(error?.code ?? error?.cause?.code)
+}
+
+export function remoteComparison(route, path) {
+  if (route.startsWith("fs/git/refs?"))
+    return route === "fs/git/refs?" + new URLSearchParams({ path })
+  if (!route.startsWith("fs/git/diff?")) return false
+  const query = new URLSearchParams(route.slice(route.indexOf("?") + 1))
+  const mode = query.get("mode")
+  if (!["branch", "uncommitted", "unstaged", "staged", "lastTurn"].includes(mode)) return false
+  const base = query.get("base")
+  if (base !== null && (mode !== "branch" || !selectable(base))) return false
+  const revision = query.get("revision")
+  if (revision !== null && !pair.test(revision)) return false
+  return comparisonPath(path, mode, { base }, revision && { revision }) === route
 }
 
 function comparisonPath(path, mode, options, previous) {

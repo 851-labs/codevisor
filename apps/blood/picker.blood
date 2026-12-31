@@ -48,6 +48,7 @@ fn open_menu(mut s: State, menu: Menu, mut cmds: ui.Cmds<Msg>) {
     if s.opening is .Some && menu != .File && menu != .Attach { return }
     if menu == .Attach && !can_pick(s, s.active_draft) { return }
     if menu == .Parameters && (!has_parameters(s) || !parameters_ready(s)) { return }
+    if (menu == .Projects || menu == .Locations) && in_sandbox(s) { return }
     if menu == .Machines && !machine_target_available(s) { return }
     if menu == .Locations && git_project(s) is .None { return }
     if s.menu == menu { dismiss_menu(mut s, mut cmds); return }

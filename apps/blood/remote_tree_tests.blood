@@ -1,0 +1,237 @@
+namespace codevisor
+
+priv const TREE_RELAY: str = "965db7d5-cdf6-4d1b-a41f-b9e6f02b3e6c"
+priv const TREE_BOX: str = "@folder:579d4174-bfb0-44c6-b2a9-9433737f565a"
+priv const TREE_SUB: str = "@folder:9c7ee7cf-3897-4174-ac57-d749fc1b0c8c"
+priv const TREE_DOC: str = "@source:f93b1429-ce04-40e3-a443-a8093212ccb4"
+
+priv fn tree_peer() -> State {
+    let s = picker_workspace()
+    s.navigation.connection = "interactive"
+    s.navigation.machine_targets = true
+    s.navigation.workspaces[0].relay = TREE_RELAY
+    s.navigation.workspaces[0].tabs.clear()
+    s.navigation.workspaces[0].home = .Some(Tab { id: "home", title: "Studio", folder: TREE_BOX })
+    s.files_panel.section = .Links
+    s.inspector_open = true
+    sync_files(mut s)
+    move s
+}
+
+priv fn remote_doc() -> Tab {
+    Tab { id: TREE_DOC, title: "hello.ts", kind: "file", format: "ts" }
+}
+
+test "remote tree shares the selected machine with its inspector and opens temporary documents" {
+    let s = tree_peer()
+    assert s.files_panel.root == TREE_BOX && shown_section(s) == .Files
+    assert Section.Files.available(s) && !Section.Links.available(s) && !Section.Info.available(s)
+    assert s.files_panel.read.wanted == TREE_BOX
+    s.files_panel.read.reply = .Some(Reply { route: TREE_BOX, ok: true, entries: [remote_doc()] })
+    finish_files(mut s.files_panel)
+    assert s.files_panel.rows.len() == 1 && s.files_panel.loaded
+    s.transfers.native = true
+    assert !can_drag_entry(s)
+    pick_entry(mut s, 0, TREE_DOC, false)
+    assert s.tab == .Some(0) && s.navigation.workspaces[0].tabs[0].temporary
+    assert s.reader.wanted == TREE_DOC && s.files_panel.root == TREE_BOX
+    assert s.drafts.len() == 1 && s.drafts[0].field.value() == "Unsent draft"
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    pump_chat(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(route) && route == "@peer:${TREE_RELAY}:${TREE_DOC}"
+    assert replies.try_send(Reply { route: TREE_DOC, ok: true, document: .Some("Hello from Upstairs") }) is .Ok
+    pump_chat(mut s, requests, replies, true, mut cmds)
+    assert s.reader.reply is .Some(page) && page.document is .Some(content) && content == "Hello from Upstairs"
+    assert requests.try_recv() is .Err
+}
+
+test "remote tree restores local inspector state without dispatching local actions against the remote folder" {
+    let s = tree_peer()
+    show_section(mut s, .Links)
+    assert s.files_panel.section == .Files
+    show_section(mut s, .Media)
+    assert s.files_panel.section == .Files
+    s.navigation.workspaces[0].relay = ""
+    s.navigation.workspaces[0].home = .Some(Tab { id: "local", title: "Local", folder: "tree:1" })
+    sync_files(mut s)
+    assert shown_section(s) == .Links && s.files_panel.root == "tree:1"
+    assert s.files_panel.read.wanted == "links:tree:1"
+}
+
+test "remote tree new tab keeps nested folder requests with the same machine" {
+    let s = tree_peer()
+    assert add_new_tab(mut s, .Right)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    pick_visible(mut s, "File")
+    pump_chat(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(root) && root == "@peer:${TREE_RELAY}:${TREE_BOX}"
+    let folder = Tab { id: TREE_SUB, title: "Sources", kind: "folder" }
+    let local = Tab { id: "preview:8", title: "Local.txt", kind: "file" }
+    assert replies.try_send(Reply { route: TREE_BOX, ok: true, entries: [move folder, move local] }) is .Ok
+    pump_chat(mut s, requests, replies, true, mut cmds)
+    assert s.reader.blank is .Some(page) && page.choices.len() == 1
+    pick_visible(mut s, "Sources")
+    pump_chat(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(sub) && sub == "@peer:${TREE_RELAY}:${TREE_SUB}"
+    assert replies.try_send(Reply { route: TREE_SUB, ok: true, entries: [remote_doc()] }) is .Ok
+    pump_chat(mut s, requests, replies, true, mut cmds)
+    pick_visible(mut s, "hello.ts")
+    assert s.reader.wanted == TREE_DOC && !choosing_tab(s)
+    assert s.split is .Some(pair) && pair.peer.wanted == "home"
+    assert s.drafts.len() == 1 && s.drafts[0].field.value() == "Unsent draft"
+}
+
+test "remote tree resets the browser when the selected workspace leaves the roster" {
+    let s = tree_peer()
+    let payload = MachinePage { key: TREE_RELAY, name: "Studio", symbol: "desktopcomputer", launch: "a55befaa-81c3-4ebe-a071-a50add4edca6", workspaces: [] }
+    s.files_panel.read.pending = true
+    assert refresh_machine_page(mut s, Reply { route: "@sidebar", ok: true, machine_page: .Some(move payload) })
+    assert missing_machine_chat(s) && s.files_panel.root.is_empty()
+    assert s.files_panel.read.pending && s.files_panel.read.superseded
+    assert s.files_panel.read.wanted.is_empty()
+}
+
+test "remote tree offers Changes for a Git checkout and keeps its poll inside the room" {
+    let s = tree_peer()
+    s.navigation.git_review = true
+    assert !allows_review_at(s.navigation.workspaces[0], TREE_BOX)
+    assert !allows_review_at(s.navigation.workspaces[0], "tree:1")
+    s.navigation.workspaces[0].home = .Some(Tab { id: "home", title: "Studio", folder: TREE_BOX, git_folder: true })
+    assert allows_review_at(s.navigation.workspaces[0], TREE_BOX)
+    assert add_new_tab(mut s, .Tab)
+    pick_visible(mut s, "Changes")
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    assert s.files_panel.read.wanted == TREE_BOX
+    let _ = review_tick(mut s, requests, replies, 90, true)
+    assert requests.try_recv() is .Err
+    s.files_panel.read.reply = .Some(Reply { route: TREE_BOX, ok: true, entries: [remote_doc()] })
+    finish_files(mut s.files_panel)
+    assert background_available(s)
+    let _ = review_tick(mut s, requests, replies, 100, true)
+    let route = "review:tab:1:branch:${TREE_BOX}"
+    assert requests.try_recv() is .Ok(sent) && sent == "@peer:${TREE_RELAY}:${route}"
+    let result = GitReview { batch: 1, mode: "branch", base: "main", index: 0, page: 0 }
+    assert replies.try_send(Reply { route: route.clone(), ok: true, review: .Some(move result) }) is .Ok
+    assert review_tick(mut s, requests, replies, 112, true)
+    assert s.reviews.tabs[0].panel.result is .Some
+    s.pulse.active = true
+    let _ = review_tick(mut s, requests, replies, 3000, true)
+    assert requests.try_recv() is .Ok(poll) && poll == "@peer:${TREE_RELAY}:${route}:poll:1:0:0"
+    s.navigation.workspaces[0].relay_missing = true
+    assert !review_folder(s.navigation.workspaces[0], TREE_BOX)
+}
+
+priv fn remote_edit_app() -> EditorApp {
+    let s = tree_peer()
+    s.files_panel.read.reply = .Some(Reply { route: TREE_BOX, ok: true, entries: [remote_doc()] })
+    finish_files(mut s.files_panel)
+    pick_entry(mut s, 0, TREE_DOC, false)
+    let page = versioned_reply("notes")
+    page.route = TREE_DOC
+    page.document_save = true
+    s.reader.reply = .Some(move page)
+    accept_source(mut s)
+    assert source_index(s) == .Some(0) && s.sources.docs[0].can_save
+    let app = file_menu_app(move s, 1100.0, 650.0)
+    let field = app.field
+    app.input(.Focus { id: field })
+    app.input(.Commit { text: "draft " })
+    assert app.s.sources.docs[0].changed
+    app.command('s')
+    assert saving_workspace(app.s)
+    move app
+}
+
+test "remote tree saves edits only through the selected peer and keeps typing during the save" {
+    let app = remote_edit_app()
+    let driver = SourceSaveDriver {}
+    defer close_source_save_driver(move driver)
+    let cmds = ui.Cmds.new<Msg>()
+    assert source_tick(mut app.s, driver.requests, driver.replies, false, mut cmds)
+    let .Ok(route) = driver.requests.try_recv() else { assert false; return }
+    let prefix = "@peer:${TREE_RELAY}:@save-document:"
+    assert route.starts_with(prefix)
+    let .Ok(sent) = try std.json.decode<DocumentSave>(route[prefix.len()..route.len()]) else { assert false; return }
+    assert sent.text == "draft notes" && sent.key == "document:1"
+    assert sent.route == TREE_DOC && sent.version == "one" && !sent.ticket.is_empty()
+    app.input(.Commit { text: "more " })
+    assert driver.replies.try_send(save_ack(sent.ticket)) is .Ok
+    assert !source_tick(mut app.s, driver.requests, driver.replies, true, mut cmds)
+    assert driver.requests.try_recv() is .Err
+    assert app.s.sources.docs[0].changed && app.s.sources.docs[0].base == "draft notes"
+    assert app.s.sources.docs[0].buffer.value() == "draft more notes"
+}
+
+test "remote tree cancels queued saves on machine changes without a local fallback" {
+    for change in 0..5 {
+        let app = remote_edit_app()
+        let driver = SourceSaveDriver {}
+        defer close_source_save_driver(move driver)
+        if change == 0 { app.s.navigation.workspaces[0].relay = "" }
+        if change == 1 { app.s.navigation.workspaces[0].relay = "8ebbe55f-ad83-4110-9f54-1fd7e68d2c77" }
+        if change == 2 { app.s.navigation.workspaces[0].relay_missing = true }
+        if change == 3 { app.s.navigation.workspaces[0].tabs[0].relay_missing = true }
+        if change == 4 { app.s.generation += 1 }
+        let cmds = ui.Cmds.new<Msg>()
+        assert !source_tick(mut app.s, driver.requests, driver.replies, false, mut cmds)
+        assert driver.requests.try_recv() is .Err
+        assert app.s.sources.docs[0].changed && app.s.sources.save is .None
+    }
+}
+
+test "remote tree save conflicts preserve the draft and expose the new version for review" {
+    let app = remote_edit_app()
+    let driver = SourceSaveDriver {}
+    defer close_source_save_driver(move driver)
+    let cmds = ui.Cmds.new<Msg>()
+    assert source_tick(mut app.s, driver.requests, driver.replies, false, mut cmds)
+    let .Some(save) = app.s.sources.save else { assert false; return }
+    let reply = save_ack(save.ticket)
+    reply.ok = false
+    reply.reason = "conflict"
+    reply.document = .Some("changed remotely")
+    assert driver.replies.try_send(move reply) is .Ok
+    assert !source_tick(mut app.s, driver.requests, driver.replies, true, mut cmds)
+    let doc = app.s.sources.docs[0]
+    assert doc.base == "changed remotely" && doc.buffer.value() == "draft notes"
+    assert doc.conflict && !may_save_original(app.s, doc)
+    assert app.s.sources.review is .Some
+}
+
+test "remote tree raster rows route the binary reader to the current machine and restore the tab address" {
+    let s = tree_peer()
+    let photo = Tab { id: TREE_DOC, title: "Plaza.webp", kind: "file", format: "webp", raster: true }
+    s.files_panel.read.reply = .Some(Reply { route: TREE_BOX, ok: true, entries: [move photo] })
+    finish_files(mut s.files_panel)
+    pick_entry(mut s, 0, TREE_DOC, false)
+    assert s.reader.raster && s.reader.wanted == TREE_DOC
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    pump_chat(mut s, requests, replies, false, mut cmds)
+    let .Ok(route) = requests.try_recv() else { assert false; return }
+    assert route == "@peer:${TREE_RELAY}:@workspace-picture:${TREE_DOC}"
+    assert workspace_image_target(route) == TREE_DOC
+    assert workspace_image_target("@workspace-picture:preview:1") == "preview:1"
+    assert workspace_image_target("@peer:${TREE_RELAY}:@source:test").is_empty()
+    assert workspace_image_target("@peer:missing:@workspace-picture:${TREE_DOC}").is_empty()
+    assert workspace_image_target("@picture:chat:${TREE_RELAY}").is_empty()
+    assert workspace_image_target("@peer:${TREE_RELAY}:@send:@workspace-picture:${TREE_DOC}").is_empty()
+    assert replies.try_send(Reply { route: TREE_DOC, ok: false }) is .Ok
+    pump_chat(mut s, requests, replies, true, mut cmds)
+    assert s.reader.reply is .Some(reply) && !reply.ok
+    assert requests.try_recv() is .Err
+}

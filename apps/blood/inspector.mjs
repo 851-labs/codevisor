@@ -97,6 +97,17 @@ function ambiguousNames(rows) {
   return conflicts
 }
 
+export function rootOwner(source) {
+  return {
+    server: source.serverId,
+    workspace: source.workspaceId,
+    project: source.projectId,
+    workspaceCreated: source.workspaceCreated,
+    checkout: source.checkout,
+    checkoutCreated: source.checkoutCreated
+  }
+}
+
 export class Inspector {
   #nodes = new Map()
   #sequence = 0
@@ -216,15 +227,7 @@ export class Inspector {
   owner(id, routes) {
     const node = this.#resolve(id, routes)
     if (!node.folder || node.path !== node.root) throw new Error("Unknown workspace root")
-    const source = node.source
-    return {
-      server: source.serverId,
-      workspace: source.workspaceId,
-      project: source.projectId,
-      workspaceCreated: source.workspaceCreated,
-      checkout: source.checkout,
-      checkoutCreated: source.checkoutCreated
-    }
+    return rootOwner(node.source)
   }
 
   request(id, routes) {

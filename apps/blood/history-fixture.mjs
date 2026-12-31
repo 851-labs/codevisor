@@ -97,11 +97,11 @@ function appendMessages(items, count) {
   for (let remaining = count; remaining > 0; remaining--) {
     const sequence = (items.at(-1)?.sequence ?? -1) + 1
     const assistant = remaining % 2 === 1
-    items.push(message(sequence, assistant))
+    items.push(historyMessage(sequence, assistant))
   }
 }
 
-function message(sequence, assistant) {
+export function historyMessage(sequence, assistant) {
   const suffix = String(sequence + 1).padStart(12, "0")
   const time = startTime + sequence * messageIntervalMs
   const item = {

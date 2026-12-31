@@ -19,6 +19,7 @@ import { retainPlanDraft, selectedPlan, startInPlan } from "./opening-plan.mjs"
 import { launchOffer, verifyProjectSkill } from "./opening-skills.mjs"
 import { promptInput, requireFiles, slashToken } from "./prompt-input.mjs"
 import { validId } from "./records.mjs"
+import { assignedSandbox } from "./remote-checkout.mjs"
 import { ChangedOwner } from "./side-targets.mjs"
 
 function offered(request, catalog) {
@@ -161,6 +162,14 @@ export class Launcher {
       return this.#finish({ ticket: request.ticket }, { delivery: "blocked", reason: "model" })
     }
     const key = requestKey(request, launchOffer(request, previous, this.#api.skill), plan)
+    const sandbox = assignedSandbox(this.#api.info)
+    if (
+      sandbox &&
+      (key.project !== sandbox.remoteProjectId ||
+        key.location !== "projectDirectory" ||
+        key.workspace)
+    )
+      return rejected
     if (isDeepStrictEqual(key, this.#last?.key)) return this.#last.reply
     if (key.ticket !== this.#ticket) return rejected
     if (this.#current) {
@@ -174,7 +183,7 @@ export class Launcher {
         key,
         provider: catalog.find((item) => item.id === key.harness),
         project: key.project || randomUUID(),
-        workspace: key.workspace || randomUUID(),
+        workspace: sandbox?.workspaceId || key.workspace || randomUUID(),
         session: randomUUID()
       }
     }
@@ -254,6 +263,7 @@ export class Launcher {
     const { repository, ...registered } = folder
     attempt.source ??= Object.freeze({
       ...registered,
+      sandbox: assignedSandbox(this.#api.info),
       server,
       workspace,
       session,
@@ -340,16 +350,17 @@ export class Launcher {
     const { get, post } = this.#api
     const { plan } = attempt
     attempt.stage = "workspace"
-    const body = plan.side ? sideBody(plan) : workspaceBody(plan)
+    const existing = plan.side || plan.sandbox
+    const body = existing ? sideBody(plan) : workspaceBody(plan)
     attempt.creation = { kind: "pending", before, cursor: before, checkout }
-    const response = await post(plan.side ? "sessions" : "workspaces", body)
+    const response = await post(existing ? "sessions" : "workspaces", body)
     try {
-      if (plan.side) verifySideReceipt(plan, response)
+      if (existing) verifySideReceipt(plan, response)
       else verifyWorkspace(plan, response)
     } catch (cause) {
       throw new WorkspaceConflict("Unexpected workspace creation response", { cause })
     }
-    if (plan.side) {
+    if (existing) {
       attempt.creation.kind = "observed"
       attempt.creation.receipt = {
         sessionCreated: response.createdAt,

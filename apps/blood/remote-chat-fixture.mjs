@@ -33,11 +33,12 @@ export async function remoteFixture(lib, options = {}) {
     let value,
       status = 200
     if (method === "GET") {
-      if (route.startsWith("files/")) {
+      if (route.startsWith("files/") || route.startsWith("fs/file?")) {
         const id = route.slice(6)
         const stored = uploads.find((row) => row.value.id === id)
         let resource = stored && { type: stored.value.mimeType, bytes: stored.body }
-        if (options.file) resource = await options.file(id)
+        if (route.startsWith("fs/file?")) resource = await data.getImage(route)
+        else if (options.file) resource = await options.file(id)
         if (!resource) {
           transmit(channel, {}, 404)
           return
@@ -64,6 +65,10 @@ export async function remoteFixture(lib, options = {}) {
       } else if (route.endsWith("/transcript?limit=1&before=0"))
         value = { items: [], hasMore: false, hasNewer: false, eventCursor: data.page.eventCursor }
       else value = await data.get(route)
+    } else if (method === "PUT" && route.startsWith("fs/document?")) {
+      const reply = await data.saveDocument(route, JSON.parse(body.toString()))
+      value = reply.value
+      status = reply.status
     } else if (method === "POST" && route.startsWith("files?name=")) {
       value = {
         id: randomUUID(),
@@ -80,7 +85,8 @@ export async function remoteFixture(lib, options = {}) {
       const fields = JSON.parse(body.toString())
       value = await data.post(route, fields)
       if (options.echo && route.endsWith("/prompt")) publishRemoteTurn(data, fields)
-      status = route === "workspaces" || route === "projects/scratch" ? 201 : 202
+      status =
+        route === "sessions" || route === "workspaces" || route === "projects/scratch" ? 201 : 202
     }
     const event = { channel, socket, method, route, value, status, data }
     await options.beforeReply?.(event)

@@ -1,11 +1,12 @@
 import { checkoutIdentity } from "./delivery-rules.mjs"
 import { discoverModels } from "./discovery.mjs"
 import { checkedScope, frameCapabilities } from "./launch-config.mjs"
-import { localFolder, verifyProject } from "./launch-project.mjs"
+import { launchFolder, verifyProject } from "./launch-project.mjs"
 import { inspectOpeningPlan } from "./mode-catalog.mjs"
 import { projectCatalog } from "./model-catalog.mjs"
 import { openingSkills } from "./opening-skills.mjs"
 import { validId } from "./records.mjs"
+import { assignedSandbox } from "./remote-checkout.mjs"
 
 const prefix = "@parameters:"
 
@@ -31,7 +32,7 @@ function scopeFolder({ info, navigation, projects }, project) {
   if (!project) return undefined
   const options = projects.filter((p) => p.id === project && !p.unavailable)
   if (options.length !== 1) throw new Error("Choose an available local project.")
-  const folder = localFolder(navigation.projects, info.id, project, false)
+  const folder = launchFolder(navigation.projects, info.id, project, assignedSandbox(info))
   return { ...folder, server: info.id, identity: checkoutIdentity(folder.path, info) }
 }
 

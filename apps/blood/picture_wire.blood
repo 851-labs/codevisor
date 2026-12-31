@@ -71,10 +71,10 @@ fn read_thumbnails() -> Option<Vec<ChatThumbnail>> needs { std.sys.Stdio } fails
     .Some(move items)
 }
 
-fn load_picture(route: str) -> Reply needs { std.sys.Stdio } fails { std.sys.IoError } {
+fn load_picture(route: str, workspace: bool) -> Reply needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(std.bytes.of_str("${route}\n"))?
     let picture = read_picture()?
-    let key = if route.starts_with("@workspace-picture:") && valid_picture(picture) {
+    let key = if workspace && valid_picture(picture) {
         let bytes = picture_bytes(36)?
         let token = std.bytes.to_str(bytes.view_of()) ?? ""
         if !picture_key(token) { return Reply { route: "@picture", ok: false } }

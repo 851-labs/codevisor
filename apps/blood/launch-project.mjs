@@ -99,11 +99,16 @@ export function verifyProject(plan, rows) {
     throw new Error("Project changed")
 }
 
-export function launchProjects(projects, server, navigation) {
+export function launchFolder(rows, server, id, sandbox) {
+  const assigned = sandbox && sandbox.machineId === server && sandbox.remoteProjectId === id
+  return localFolder(rows, server, id, !!assigned && exact(rows, "id", id)?.isScratch === true)
+}
+
+export function launchProjects(projects, server, navigation, sandbox) {
   const available = new Map()
   for (const item of projects) {
     try {
-      const folder = localFolder(navigation.projects, server, item.id, false)
+      const folder = launchFolder(navigation.projects, server, item.id, sandbox)
       if (item.git === true) folder.repository = repository(navigation.projects, server, item.id)
       available.set(item.id, folder)
     } catch {

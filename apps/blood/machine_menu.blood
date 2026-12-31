@@ -7,7 +7,7 @@ fn machine_search() -> ui.Id {
 fn machine_results(s: State) -> Vec<MachineChoice> {
     let rows = Vec.new<MachineChoice>()
     let search = PickerSearch.new(std.text.trim(s.query))
-    if search.matches(s.navigation.machine) || search.matches("This Mac") {
+    if s.machines.setup.stage == .Idle && (search.matches(s.navigation.machine) || search.matches("This Mac")) {
         rows.push(MachineChoice {
             key: ""
             name: s.navigation.machine.clone()
@@ -16,7 +16,7 @@ fn machine_results(s: State) -> Vec<MachineChoice> {
         })
     }
     for item in s.machines.choices {
-        if !search.matches(item.name) { continue }
+        if !search.matches(item.name) && !(item.provision && search.matches(item.provider)) && !(item.sandbox && search.matches("Sandbox")) { continue }
         let row = item.clone()
         row.selected = !row.room.is_empty() && row.room == s.machines.key
         rows.push(move row)
@@ -26,17 +26,21 @@ fn machine_results(s: State) -> Vec<MachineChoice> {
 
 priv fn machine_detail(row: MachineChoice) -> str {
     if row.key.is_empty() { return "This Mac" }
+    if row.provision { return sandbox_availability(row) }
     if row.changed { return "Key changed" }
     if !row.online { return "Offline" }
     if row.first { return "Connect & trust" }
+    if row.sandbox { return "Open sandbox" }
     "Online"
 }
 
 fn machine_label(row: MachineChoice) -> str {
+    if row.sandbox && (row.first || !row.online || row.changed) { return "${row.name}, Sandbox, ${machine_detail(row)}" }
     "${row.name}, ${machine_detail(row)}"
 }
 
 fn machine_keys(s: State, mut v: ui.View<Msg>) {
+    if sandbox_dialog(s) { return }
     chooser_keys(mut v, false)
     if s.machines.status == .Joining { return }
     let .Some(i) = s.picker.active else { return }
@@ -59,6 +63,8 @@ fn reveal_machine(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
 priv fn machine_status(s: State) -> str {
     if !s.machines.failure.is_empty() { return s.machines.failure.clone() }
     if s.machines.status == .Joining { return "Connecting…" }
+    if s.machines.setup.stage == .Profiles { return sandbox_profiles_hint(s) }
+    if s.machines.setup.stage == .Ready { return "Ready. Select the sandbox to connect." }
     if s.machines.status == .Listing { return "Checking machines…" }
     if s.machines.choices.is_empty() { return "No other machines available" }
     if !s.draft.files.is_empty() { return "Files go to the selected machine when you send." }
@@ -69,9 +75,11 @@ priv fn machine_status(s: State) -> str {
 }
 
 fn machine_menu_size(s: State) -> ui.Size {
+    if sandbox_dialog(s) { return ui.Size { w: 354.0, h: 202.0 } }
+    let extra: f32 = if sandbox_footer(s) { 35.0 } else { 0.0 }
     let footer: f32 = if machine_status(s).is_empty() { 0.0 } else { 28.0 }
     let count = std.num.min(s.machines.choices.len() + 1, 10u64)
-    ui.Size { w: 324.0, h: 42.0 + count.to_f32() * 24.0 + footer }
+    ui.Size { w: 324.0, h: 42.0 + count.to_f32() * 24.0 + footer + extra }
 }
 
 fn machine_menu(s: State, rect: ui.Rect, mut v: ui.View<Msg>) {
@@ -80,6 +88,7 @@ fn machine_menu(s: State, rect: ui.Rect, mut v: ui.View<Msg>) {
     let status = machine_status(s)
     let pad = ui.Insets { left: 5.0, right: 5.0, top: 5.0, bottom: 4.0 }
     v.col("machines", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), pad, style: panel }) { mut v =>
+        if sandbox_dialog(s) { sandbox_card(s, rect.w, mut v); return }
         chooser_search(s, s.query, .Machines, mut v)
         v.spacer("before", .Fill, .Fixed(4.0))
         if rows.is_empty() {
@@ -93,6 +102,7 @@ fn machine_menu(s: State, rect: ui.Rect, mut v: ui.View<Msg>) {
                 }
             }
         }
+        if sandbox_footer(s) { sandbox_buttons(s, mut v) }
         if !status.is_empty() {
             v.row("status", ui.Box { h: .Fixed(28.0), align: .Center, justify: .Center }) { mut v =>
                 truncated(mut v, "hint", status, 12.0, ui.FACE_REGULAR, rect.w - 20.0, s.colors.choice_hint)
@@ -112,7 +122,7 @@ priv fn machine_item(s: State, row: MachineChoice, active: bool, width: f32, mut
             action_name(mut v, machine_label(row))
         }
         choice_check(s, row.selected, mut v)
-        symbol(mut v, "icon", if row.key.is_empty() { s.navigation.symbol } else { "desktopcomputer" }, 12.0, 16.0, ink)
+        symbol(mut v, "icon", if row.key.is_empty() { s.navigation.symbol } else if row.sandbox || row.provision { "cube" } else { "desktopcomputer" }, 12.0, 16.0, ink)
         v.spacer("gap", .Fixed(8.0), .Fill)
         truncated(mut v, "name", row.name, 13.0, ui.FACE_REGULAR, std.num.max(width - 176.0, 20.0), ink)
         v.spacer("middle", .Fill, .Fill)

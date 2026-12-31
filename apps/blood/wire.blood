@@ -48,6 +48,8 @@ namespace codevisor
 
 @derive(std.Json) struct Reply {
     machine_choices: Vec<MachineChoice> = []
+    sandbox_status: str = ""
+    sandbox_ticket: str = ""
     machine_page: Option<MachinePage> = .None
     preview_file: str = ""
     file_ready: bool = false

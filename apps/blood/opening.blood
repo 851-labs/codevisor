@@ -194,6 +194,7 @@ fn finish_start(mut s: State, reply: Reply) {
                 delivery: .Some(Outgoing { request: move send, progress, planned: !o.request.plan_ticket.is_empty() })
             })
             let fresh = machine_workspace(workspace, s.machines.key, s.machines.remote.machine, s.machines.upload_limit)
+            fresh.sandbox = in_sandbox(s)
             let row = insert_workspace(mut s, fresh, reply.before)
             advance_launch(mut s, o.target, reply.next)
             s.opening = .None
@@ -202,6 +203,7 @@ fn finish_start(mut s: State, reply: Reply) {
                 s.tab = .None
                 s.menu = .Closed
                 enter_launched_chat(mut s, .None, s.drafts.len() - 1, launch_display(s, o.request))
+                if in_sandbox(s) { local_machine(mut s) }
             }
             return
         }

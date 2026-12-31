@@ -107,9 +107,11 @@ fn TabPage.accept(mut page: TabPage, reply: Reply) {
     if page.stage == .Plugins { accept_plugin_choice(mut page, reply); return }
     if page.failed { return }
     page.truncated = reply.truncated
+    let remote = page.folder.starts_with("@folder:")
     for entry in reply.entries {
-        let folder = entry.kind == "folder" && entry.id.starts_with("tree:")
-        let file = entry.kind == "file" && (entry.id.starts_with("preview:") || entry.id.starts_with("file:"))
+        let folder = entry.kind == "folder" && (if remote { entry.id.starts_with("@folder:") } else { entry.id.starts_with("tree:") })
+        let file = entry.kind == "file" && (if remote { entry.id.starts_with("@source:") }
+            else { entry.id.starts_with("preview:") || entry.id.starts_with("file:") })
         if (!folder && !file) || entry.unsupported || entry.title.is_empty() { continue }
         let tab = entry.clone()
         tab.folder = page.folder.clone()
@@ -163,7 +165,7 @@ priv fn tab_options(w: Workspace, folder: str, companion: str, browser: bool, ch
     if !folder.is_empty() {
         rows.push(TabOption { stage: .Files, title: "File", glyph: "doc.text.magnifyingglass", alias: "Open File" })
     }
-    if changes && folder.starts_with("tree:") {
+    if changes && allows_review_at(w, folder) {
         rows.push(TabOption { stage: .Review, title: "Changes", glyph: "plusminus", alias: "Review Changes Git Diff" })
     }
     if w.plugin_access && companion.is_empty() {

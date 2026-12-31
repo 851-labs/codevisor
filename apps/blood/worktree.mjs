@@ -338,7 +338,8 @@ async function openClient(
     stop.signal.throwIfAborted()
     return latest
   }
-  const fleet = machineReader(api, view, { files, home: repo, pictures: pictures.remote })
+  const assets = { files, home: repo, pictures: pictures.remote }
+  const fleet = machineReader({ ...api, write }, view, { ...assets, retain: images.retain })
   async function open(id) {
     if (agents && id.startsWith("@subagent:")) return agents.poll(id)
     if (overview && inspectorRoute(id)) return overview.poll(id)

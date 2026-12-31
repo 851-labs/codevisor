@@ -132,7 +132,7 @@ priv fn AgentShelf.finish(mut shelf: AgentShelf, replies: std.sync.Channel<Reply
     shelf.views[k].accept(move reply, now)
 }
 
-priv fn AgentShelf.send(mut shelf: AgentShelf, requests: std.sync.Channel<str>, now: u64, refresh: bool) {
+priv fn AgentShelf.send(mut shelf: AgentShelf, relay: str, requests: std.sync.Channel<str>, now: u64, refresh: bool) {
     if shelf.pending is .Some { return }
     let index: Option<u64> = .None
     let deadline = now
@@ -145,7 +145,7 @@ priv fn AgentShelf.send(mut shelf: AgentShelf, requests: std.sync.Channel<str>, 
     }
     let .Some(j) = index else { return }
     let route = shelf.views[j].route.clone()
-    if requests.try_send(route.clone()) is .Ok {
+    if requests.try_send(machine_query(relay, route.clone())) is .Ok {
         shelf.pending = .Some(AgentRead { route: move route, slot: shelf.views[j].slot })
     }
 }
@@ -156,7 +156,8 @@ fn agent_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     if s.agents.finish(replies, now) { changed = true }
     if !routes.is_empty() && idle_reader(s) {
         let refresh = visible && background_available(s)
-        s.agents.send(requests, now, refresh)
+        let relay = current_relay(s).to_owned()
+        s.agents.send(relay, requests, now, refresh)
     }
     changed
 }

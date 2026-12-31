@@ -45,7 +45,7 @@ export function relayRequest(
   timeout,
   buffered = () => 0
 ) {
-  requireValid(remoteRoute(path, method))
+  requireValid(remoteRoute(path, method, target.origin))
   signal?.throwIfAborted()
   if (downloadPath(path) || download !== undefined) {
     return relayAttachment(opener, target, path, {

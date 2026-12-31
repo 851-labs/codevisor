@@ -32,7 +32,10 @@ function valid(input) {
     !Array.isArray(input) &&
     Object.keys(input).length === fields.length &&
     fields.every((key) => typeof input[key] === "string") &&
-    /^(?:file:[a-z0-9_-]{1,128}|preview:\d{1,4})$/i.test(input.route) &&
+    (/^(?:file:[a-z0-9_-]{1,128}|preview:\d{1,4})$/i.test(input.route) ||
+      /^@source:[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
+        input.route
+      )) &&
     /^document:\d{1,78}$/.test(input.key) &&
     validId(input.ticket) &&
     versionPattern.test(input.version) &&
@@ -125,6 +128,21 @@ function metadata(snapshot) {
 }
 
 export function workspaceDocuments({ info, record, read, signal, verifyTab, links }) {
+  return documentEdits({
+    read,
+    signal,
+    links,
+    locate: location,
+    async inspect(node) {
+      const owner = node.source ?? node
+      workspaceFileOwner({ info, verifyTab }, await read("navigation"), owner, node.path)
+    },
+    submit: (endpoint, options) =>
+      fetch("http://127.0.0.1:" + record.port + "/v1/" + endpoint, options)
+  })
+}
+
+export function documentEdits({ read, signal, links, locate, inspect, submit }) {
   const opened = new Map()
   const active = new Set()
 
@@ -141,17 +159,16 @@ export function workspaceDocuments({ info, record, read, signal, verifyTab, link
     try {
       const snapshot = describe(node, value)
       if (!snapshot.allowed) return
-      remember(structuredClone(node), reply.document_id, snapshot, location(node))
+      remember(structuredClone(node), reply.document_id, snapshot, locate(node))
       reply.document_save = true
     } catch {}
   }
 
   async function verify(entry) {
     const { node, identity } = entry
-    const owner = node.source ?? node
-    workspaceFileOwner({ info, verifyTab }, await read("navigation"), owner, node.path)
+    await inspect(node)
     signal.throwIfAborted()
-    const current = location(node)
+    const current = locate(node)
     if (
       !isDeepStrictEqual(current.checkout, identity.checkout) ||
       !isDeepStrictEqual(current.parent, identity.parent) ||
@@ -214,16 +231,13 @@ export function workspaceDocuments({ info, record, read, signal, verifyTab, link
         return conflict(current)
       signal.throwIfAborted()
       dispatched = true
-      const result = await fetch(
-        "http://127.0.0.1:" + record.port + "/v1/" + entry.identity.endpoint,
-        {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ content, version }),
-          redirect: "error",
-          signal: AbortSignal.any([signal, AbortSignal.timeout(15000)])
-        }
-      )
+      const result = await submit(entry.identity.endpoint, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content, version }),
+        redirect: "error",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(15000)])
+      })
       if (result.status !== 200) {
         await result.body?.cancel()
         if (result.status === 409) return conflict(await latest(entry))

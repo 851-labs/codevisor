@@ -226,6 +226,10 @@ priv const CONNECTION_SIZE: f32 = 11.0
 
 fn connection_caption(s: State) -> str {
     if browsing(s) { return "Read-only" }
+    if !s.bots && !s.feed.shown {
+        if s.workspace is .Some(i) && i < s.navigation.workspaces.len() && s.navigation.workspaces[i].sandbox { return "Sandbox" }
+        if s.workspace is .None && in_sandbox(s) { return "Sandbox" }
+    }
     if !current_relay(s).is_empty() || (s.workspace is .None && !s.bots && !s.feed.shown && remote_start(s)) { return "Remote" }
     if s.navigation.connection == "interactive" { return "Local" }
     ""

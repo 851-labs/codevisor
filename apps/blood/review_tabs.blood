@@ -41,8 +41,18 @@ fn review_work(s: State) -> bool {
         (s.split is .Some(pair) && pair.peer.wanted.starts_with("changes:"))
 }
 
+fn allows_review_at(w: Workspace, root: str) -> bool {
+    if w.relay.is_empty() { return root.starts_with("tree:") }
+    if w.relay_missing || !root.starts_with("@folder:") { return false }
+    if w.home is .Some(home) && home.folder == root && home.git_folder && !home.relay_missing { return true }
+    for tab in w.tabs {
+        if tab.folder == root && tab.kind == "chat" && tab.git_folder && !tab.relay_missing { return true }
+    }
+    false
+}
+
 fn review_folder(w: Workspace, root: str) -> bool {
-    if w.archived || !root.starts_with("tree:") { return false }
+    if w.archived || !allows_review_at(w, root) { return false }
     if w.home is .Some(home) && home.folder == root { return true }
     for tab in w.tabs {
         if tab.folder == root && !tab.temporary && !tab.unsupported && (tab.kind == "chat" || tab.kind == "file") { return true }
@@ -178,7 +188,7 @@ priv fn ReviewTab.needs(tab: ReviewTab, now: u64, foreground: bool) -> bool {
         (now >= tab.due && (tab.checking || (foreground && !tab.panel.picking && !tab.failed)))))
 }
 
-priv fn ReviewDeck.send(mut deck: ReviewDeck, requests: std.sync.Channel<str>, now: u64, foreground: bool) {
+priv fn ReviewDeck.send(mut deck: ReviewDeck, relay: str, requests: std.sync.Channel<str>, now: u64, foreground: bool) {
     for priority in [true, false] {
         for i in 0..deck.tabs.len() {
             let t = deck.tabs[i]
@@ -187,7 +197,7 @@ priv fn ReviewDeck.send(mut deck: ReviewDeck, requests: std.sync.Channel<str>, n
             let route = if poll { t.poll_route() } else { t.request.clone() }
             if route.is_empty() { continue }
             let read = ReviewRead { slot: t.panel.slot, sequence: t.sequence, poll, route: route.clone() }
-            if requests.try_send(move route) is .Ok { deck.pending = .Some(move read) }
+            if requests.try_send(machine_query(relay, move route)) is .Ok { deck.pending = .Some(move read) }
             return
         }
     }
@@ -274,7 +284,8 @@ fn review_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.
         }
     }
     if s.reviews.displaying && background_available(s) {
-        s.reviews.send(requests, now, s.pulse.active)
+        let relay = current_relay(s).to_owned()
+        s.reviews.send(relay, requests, now, s.pulse.active)
     }
     changed
 }
