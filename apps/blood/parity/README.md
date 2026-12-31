@@ -1,5 +1,17 @@
 # Blood visual checks
 
+## Developer UI gallery
+
+The gallery is only available through the development launcher. Packaged apps reject the interactive Playground. Run the gallery or export a local frame. Both use the same Blood drawing code as the app.
+
+```sh
+node apps/blood/dev.mjs playground --dev
+node apps/blood/dev.mjs playground --section motion --dev --no-build --dark
+node apps/blood/dev.mjs playground --section materials --dev --no-build --size 1120x760 --scale 2 --output tmp/evidence/materials.png
+```
+
+Choose `marks`, `controls`, `materials`, `type`, `composer` or `motion`. Switch the theme in the title bar, drag the lens across different backgrounds, and scrub the Send transition. In Motion, edit the streaming sample or replay the sidebar fold and chevron rotation. The composer uses a local example model and keeps submitted text in memory. The playground never opens a worktree reader, sends prompts or saves preferences. Reduce Motion disables playback. The time buttons still show individual frames.
+
 ## Draw an icon
 
 The paths in [mark_art.blood](../mark_art.blood) are original Codevisor drawings. The names also serve as aliases for existing server, bot and settings values. Rendering uses the same geometry on Windows and macOS, including native Mac menus and the status item. Full-color file artwork, provider logos, system file previews and bot portraits have their own image loaders.

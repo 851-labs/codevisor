@@ -4,6 +4,7 @@ namespace codevisor
     ticket: str
     continuation: str = ""
     growing: bool = false
+    claude_tool: bool = false
     command: bool = false
     edits: bool = false
     message: str
@@ -11,7 +12,7 @@ namespace codevisor
 }
 
 fn PromptQuestion.approval(request: PromptQuestion) -> bool {
-    request.command || request.edits
+    request.command || request.edits || request.claude_tool
 }
 
 @derive(std.Json, Eq) struct PromptQuestionItem {
@@ -218,16 +219,18 @@ priv fn valid_question_request(request: PromptQuestion) -> bool {
     if request.ticket.is_empty() || request.ticket.len() > 1024 || std.text.trim(request.ticket) != request.ticket { return false }
     if request.questions.is_empty() || request.questions.len() > QUESTION_PAGE_LIMIT { return false }
     if request.approval() {
-        if request.command && request.edits { return false }
+        if (request.command && request.edits) || (request.claude_tool && (request.command || request.edits)) { return false }
         if request.growing || !request.continuation.is_empty() || request.questions.len() != 1 { return false }
         if std.text.trim(request.message).is_empty() || request.message.len() > 512 { return false }
         let item = request.questions[0]
         if item.multi_select || item.allows_other { return false }
-        if request.edits {
+        if request.claude_tool {
+            if item.header != "Permission" || !claude_tool_title(item.question) { return false }
+        } else if request.edits {
             if item.header != "Edits" || item.question != "Allow these file edits?" { return false }
             if !request.message.starts_with("Editing ") || request.message.len() <= 8 { return false }
         } else if item.header != "Command" || item.question != "Allow this command to run?" { return false }
-        let expected: Vec<str> = if request.edits { ["Allow", "Deny"] } else { ["Allow", "Allow for session", "Deny"] }
+        let expected: Vec<str> = if request.edits || request.claude_tool { ["Allow", "Deny"] } else { ["Allow", "Allow for session", "Deny"] }
         if item.options.len() != expected.len() { return false }
         for i in 0..expected.len() {
             if item.options[i].label != expected[i] || !item.options[i].hint.is_empty() { return false }
@@ -314,4 +317,16 @@ priv fn QuestionSubmission.encoded(submission: QuestionSubmission) -> Option<str
     let payload = std.json.encode<QuestionSubmission>(submission)
     if payload.len() > QUESTION_PAYLOAD_BYTES { return .None }
     .Some(move payload)
+}
+
+priv fn claude_tool_title(question: str) -> bool {
+    if !question.starts_with("Allow ") || !question.ends_with("?") || question.len() < 8 || question.len() > 103 { return false }
+    let name = question[6..question.len() - 1]
+    if name == "AskUserQuestion" || name == "ExitPlanMode" { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') { continue }
+        if i == 0 || (c != '-' && c != '_' && !std.text.is_ascii_digit(c)) { return false }
+    }
+    true
 }

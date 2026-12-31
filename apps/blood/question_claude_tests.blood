@@ -1,0 +1,68 @@
+namespace codevisor
+
+priv fn claude_tool_request() -> PromptQuestion {
+    let item = PromptQuestionItem {
+        header: "Permission", question: "Allow Bash?", multi_select: false, allows_other: false
+        options: [PromptQuestionOption { label: "Allow", hint: "" }, PromptQuestionOption { label: "Deny", hint: "" }]
+    }
+    PromptQuestion { ticket: "tool", claude_tool: true, message: "Ran bun test", questions: [move item] }
+}
+
+priv fn tool_permission(mut s: State, move input: QuestionInput) {
+    let action = QuestionAction { ticket: "tool", page: 0, input: move input }
+    let _ = on(mut s, .Question { action: move action }, ui.Cmds.new<Msg>())
+}
+
+test "Claude tool permission requires an exact provider question with two individual decisions" {
+    let req = claude_tool_request()
+    assert QuestionDraft.new(req).page_count() == 1
+    req.edits = true
+    assert QuestionDraft.new(req).page_count() == 0
+    req.edits = false
+    req.command = true
+    assert QuestionDraft.new(req).page_count() == 0
+    req.command = false
+    req.questions[0].options[0].label = "Always allow"
+    assert QuestionDraft.new(req).page_count() == 0
+    req.questions[0].options[0].label = "Allow"
+    let other: Vec<str> = ["Allow?", "Allow Bash now?", "Allow ExitPlanMode?", "Allow AskUserQuestion?", "Allow -help?"]
+    for title in other {
+        req.questions[0].question = title.clone()
+        assert QuestionDraft.new(req).page_count() == 0
+    }
+}
+
+test "Claude tool permission keeps summary and scope visible and makes no initial decision" {
+    let s = find_fixture(Reply { route: "chat", ok: true, question: .Some(claude_tool_request()), cursor: 9 })
+    sync_questions(mut s)
+    let app = queue_dock_scene(move s, 700.0, 640.0)
+    let draft = app.state.drafts[0].question
+    let card = question_card_id(history_id("chat"), draft)
+    assert app.scene.rect_of(card.child("summary").child("literal")) is .Some
+    assert app.scene.rect_of(card.child("scope")) is .Some
+    assert app.scene.rect_of(card.child("choices").child("option-2")) is .None
+    for i in 0..2u64 {
+        let id = card.child("choices").child("option-${i}")
+        assert app.scene.rect_of(id) is .Some && app.scene.focused() != id
+        assert !draft.is_selected(0, i) && draft.decision(i) is .None
+    }
+}
+
+test "Claude tool permission requires a current confirmation and binds it to the selected answer" {
+    let decisions: Vec<str> = ["Allow", "Deny"]
+    for i in 0..2u64 {
+        let s = find_fixture(Reply { route: "chat", ok: true, question: .Some(claude_tool_request()), cursor: 9 })
+        sync_questions(mut s)
+        tool_permission(mut s, .Enter { index: i })
+        tool_permission(mut s, .Submit)
+        tool_permission(mut s, .Cancel)
+        assert s.answer is .None && s.drafts[0].question.is_selected(0, i)
+        let revision = s.drafts[0].question.revision
+        tool_permission(mut s, .ConfirmApproval { index: i, revision: revision - 1 })
+        assert s.answer is .None
+        tool_permission(mut s, .ConfirmApproval { index: i, revision: s.drafts[0].question.revision })
+        let .Some(job) = s.answer else { assert false; return }
+        let label = decisions[i]
+        assert job.payload == "{\"ticket\":\"tool\",\"decision\":\"${label}\"}"
+    }
+}

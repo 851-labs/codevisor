@@ -307,7 +307,10 @@ export class ChatHistory {
 
   async activity(route, detail, key) {
     const state = this.#sessions.get(route)
-    if (!state) return conversation(route, detail, { bodies: await this.answers(route, detail) })
+    if (!state) {
+      const bodies = await this.answers(route, detail)
+      return { source: detail, reply: conversation(route, detail, { bodies }) }
+    }
     const { id, revision } = activityTarget(key)
     const ref = state.activity.get(id)
     if (!ref || ref.revision !== revision) throw changed()
@@ -316,7 +319,7 @@ export class ChatHistory {
     const bodies = await this.answers(route, page, async () =>
       this.locate(route, await this.#inspect(route), locator)
     )
-    return conversation(route, page, { bodies })
+    return { source: page, reply: conversation(route, page, { bodies }) }
   }
 
   async earlier(route, detail, before) {

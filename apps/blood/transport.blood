@@ -156,7 +156,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             let bytes = std.buf.slice_mut<u8>(mut console_input, 0, 131072)
             call_frame(mut state, mut scene, requests, replies, host, now / 1000000, mut bytes)
         }
-        if live && review_work(state) && review_tick(mut state, requests, replies, now / 1000000, SystemAppearance.visible(host) != 0) {
+        if live && extra_panes(state) && update_extra_panes(mut state, requests, replies, now / 1000000, SystemAppearance.visible(host) != 0) {
             scene.invalidate()
         }
         if live && sidebar_tick(mut state, requests, replies, now / 1000000) { scene.invalidate() }

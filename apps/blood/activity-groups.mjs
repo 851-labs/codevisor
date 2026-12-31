@@ -160,6 +160,7 @@ function toolLabel(call, groupKind) {
 }
 
 function withCallDetails(row, call) {
+  if (call.agent) row.agent = call.agent
   if (call.result) row.result = call.result
   if (call.toolCallId) row.tool_id = call.toolCallId
   return row

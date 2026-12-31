@@ -44,7 +44,7 @@ priv fn picker_blocked(s: State, menu: Menu) -> bool {
 
 fn open_menu(mut s: State, menu: Menu, mut cmds: ui.Cmds<Msg>) {
     if picker_blocked(s, menu) { return }
-    if menu == .TaskInfo || menu == .Changes || menu == .SidebarOptions || menu == .Pane || menu == .BotEditor || menu == .AddProject { return }
+    if menu == .Agent || menu == .TaskInfo || menu == .Changes || menu == .SidebarOptions || menu == .Pane || menu == .BotEditor || menu == .AddProject { return }
     if s.opening is .Some && menu != .File && menu != .Attach { return }
     if menu == .Attach && !can_pick(s, s.active_draft) { return }
     if menu == .Parameters && (!has_parameters(s) || !parameters_ready(s)) { return }
@@ -73,6 +73,7 @@ fn dismiss_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.menu == .BotEditor { dismiss_bot_form(mut s, mut cmds); return }
     if s.menu == .Pane { dismiss_pane_menu(mut s, mut cmds); return }
     if s.menu == .Changes { dismiss_changes(mut s, mut cmds); return }
+    if s.menu == .Agent { s.menu = .Closed; s.agents.popup = .None; return }
     if s.menu == .TaskInfo { dismiss_task(mut s, true, mut cmds); return }
     if s.menu == .Conflict { dismiss_review(mut s, mut cmds); return }
     if s.menu == .Updates { dismiss_updates(mut s, mut cmds); return }

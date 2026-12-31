@@ -38,3 +38,45 @@ function editSummary(message) {
     name
   )
 }
+
+const descriptions = new Map([
+  ["Bash", "Ran "],
+  ["Write", "Wrote "],
+  ["Read", "Read "],
+  ["Edit", "Edited "],
+  ["MultiEdit", "Edited "],
+  ["WebFetch", "Fetched "],
+  ["WebSearch", "Searched for "],
+  ["Task", "Agent: "],
+  ["Agent", "Agent: "]
+])
+
+function claudeSummary(tool, message) {
+  if (message === tool) return true
+  const prefix = descriptions.get(tool) ?? "Searched for "
+  if (typeof message !== "string" || !message.startsWith(prefix)) return false
+  const content = message.slice(prefix.length)
+  if (!content || content.trim() !== content) return false
+  if (tool === "Bash") {
+    if (content.length > 80) return false
+    if (content === "pwd") return true
+  }
+  if (tool === "WebFetch") {
+    if (!/^https?:\/\/[\w.-]+(?:\/[\w./-]*)?$/i.test(content)) return false
+    return URL.canParse(content) && commandText(message.replace("://", " "))
+  }
+  if (["Edit", "Read", "MultiEdit", "Write"].includes(tool)) {
+    if (/[/\\]/.test(content) || !editSummary("Editing " + content)) return false
+  }
+  return commandText(message)
+}
+
+export function claudeApproval(question, message) {
+  if (typeof question?.question !== "string") return undefined
+  const tool = /^Allow ([A-Za-z][A-Za-z0-9_-]{0,95})\?$/.exec(question.question)?.[1]
+  if (!tool || !commandText(tool) || ["AskUserQuestion", "ExitPlanMode"].includes(tool))
+    return undefined
+  const expected = spec("Permission", "Allow " + tool + "?", ["Allow", "Deny"])
+  if (!isDeepStrictEqual(question, expected) || !claudeSummary(tool, message)) return undefined
+  return "claude_tool"
+}

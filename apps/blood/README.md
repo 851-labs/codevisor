@@ -21,19 +21,7 @@ Try both local models in New Chat or open Sunbeam and Nightjar’s thread under 
 
 See the [motion reference](motion/README.md) for the Swift timings and interaction states used for comparison.
 
-## Developer UI gallery
-
-The gallery is only available through the development launcher. Packaged apps reject the interactive Playground. Run the gallery or export a local frame. Both use the same Blood drawing code as the app.
-
-```sh
-node apps/blood/dev.mjs playground --dev
-node apps/blood/dev.mjs playground --section motion --dev --no-build --dark
-node apps/blood/dev.mjs playground --section materials --dev --no-build --size 1120x760 --scale 2 --output tmp/evidence/materials.png
-```
-
-Choose `marks`, `controls`, `materials`, `type`, `composer` or `motion`. Switch the theme in the title bar, drag the lens across different backgrounds, and scrub the Send transition. In Motion, edit the streaming sample or replay the sidebar fold and chevron rotation. The composer uses a local example model and keeps submitted text in memory. The playground never opens a worktree reader, sends prompts or saves preferences. Reduce Motion disables playback. The time buttons still show individual frames.
-
-See [drawing icons and comparing against Swift](parity/README.md) for optical sizing, measured icon bounds and the comparison CLI.
+For developer-only samples, offscreen frames, and Swift comparisons, see [Blood visual checks](parity/README.md#developer-ui-gallery).
 
 ## Start the client
 
@@ -102,6 +90,8 @@ While a bot works, its mascot appears beside **Thinking…** in the conversation
 Assistant replies support headings, paragraphs, lists, blockquotes, dividers, bold, italic, strikethrough, inline code and fenced code. Code blocks inside quotes keep syntax highlighting, Find and Copy. Copy excludes the quote markers. Italic uses the registered macOS system font. Nested emphasis is limited, and marked-up lines over 16 KiB fall back to plain text.
 
 Scroll sideways within a code block to read long lines. Find in chat can reveal matches beyond the right edge. Copy always includes the full block without its fences. On macOS, Windows and Linux, labeled reply blocks use the editor’s Tree-sitter queries and themes. The active conversation and its companion share a budget of 32 blocks and 64 KiB. Other blocks use basic coloring or plain text.
+
+Select an agent in the activity timeline to inspect its instructions, progress, tool groups, and result in a split. Right-click to open it in a new tab instead. Open a nested agent from its parent’s timeline and use the parent control to go back. These transcripts are read-only.
 
 While a verified chat is working, Blood shows recent public progress notes, tool categories and the current plan step when available. The progress display in both connection modes is read-only. It uses a bounded read of the latest activity for that reply revision. If the details are unavailable or change mid-read, the chat can continue with its Working label. Commands, tool inputs and results stay out of live progress.
 
@@ -410,7 +400,7 @@ In an interactive connection, eligible Codex and Claude Code questions appear in
 
 Blood checks the turn and choices again before sending. If another client answers first, Blood refreshes the chat. If the response is lost, check the conversation before taking further action. Blood won’t automatically resend your answer.
 
-For eligible Codex command requests in interactive chats, review the complete command and choose **Allow**, **Allow for session** or **Deny**. Pressing Return on a choice selects it. Confirm your choice separately using the button below it. Session approval can cover later commands. Blood checks that the command, choices and chat still match before sending your decision. Read-only mode hides the command.
+For Claude Code tool permissions, review the provider’s summary, select **Allow** or **Deny**, then confirm. Claude’s Bash summary includes at most 80 characters from the first line. Allow applies to the entire request. For eligible Codex command requests in interactive chats, review the complete command and choose **Allow**, **Allow for session** or **Deny**. Pressing Return on a choice selects it. Confirm your choice separately using the button below it. Session approval can cover later commands. Blood checks that the command, choices and chat still match before sending your decision. Read-only mode hides the command.
 
 For Codex file edits, review the supplied filename summary. The request can cover several files and does not include full paths or a patch. Choose **Allow** or **Deny**, then confirm with **Allow Edits** or **Deny Edits**. The decision applies to that request only. Read-only mode hides the summary.
 
@@ -436,7 +426,9 @@ In an idle Codex or Claude Code chat, choose **Change Agent Mode…** or select 
 
 When the current model offers Persistent reasoning, select `/persistent` from the composer to turn it on or off. Blood restores the prior effort for this chat and model when available. The command changes one setting without sending a prompt.
 
-When Codex proposes a complete plan, review it in the chat. **Keep Planning** dismisses the decision and leaves the agent in Plan mode. **Implement Plan…** lets you choose permissions before **Switch and Send** changes the mode and sends “Implement the plan.” Your draft stays in the composer. These steps are separate. If one fails, check the conversation and agent mode before continuing. Blood never retries the decision automatically. Read-only connections can view the proposal.
+Review complete Codex and Claude Code plans in the chat. **Request Changes…** sends your feedback in Plan mode. **Keep Planning** clears a Codex proposal or asks Claude to keep refining the plan. Feedback is limited to 4,096 UTF-8 bytes and stays separate from your composer draft.
+
+Choose **Implement Plan…** to inspect permissions, select a mode and confirm. For Codex, **Switch and Send** changes mode and sends “Implement the plan.” followed by any implementation notes. For Claude, **Switch and Respond** changes mode and answers the pending tool request. Claude accepts feedback when requesting changes. If a step fails, check the conversation and agent mode before continuing. Blood never retries the decision automatically. Read-only connections can view the proposal.
 
 If the agent supports forking, choose **Fork Chat…** in the command palette or select `/fork` from the composer. Confirm to copy the current conversation to a new workspace. Both workspaces use the same files. Your original draft stays in the first chat. If Blood can’t verify the new workspace, check the sidebar before trying again. A **Chat forked** divider marks where the conversations diverge.
 

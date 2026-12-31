@@ -4,6 +4,12 @@ import { isDeepStrictEqual } from "node:util"
 import { validId } from "./records.mjs"
 import { serverPreferences } from "./server-preferences.mjs"
 
+export async function serverReport(get) {
+  const server = serverPreferences(await get("sync/settings"))
+  if (await voiceEnabled(get).catch(() => false)) server.voice_enabled = true
+  return { ok: true, route: "@server-preferences", server }
+}
+
 const flagsPath = "feature-flags"
 const settingsPath = "sync/settings"
 const channelKey = "updateChannel"

@@ -1,0 +1,172 @@
+namespace codevisor
+
+fn auxiliary_chat_route(route: str) -> bool {
+    route.starts_with("changes:") || route.starts_with("@subagent:")
+}
+
+struct AgentView {
+    route: str
+    slot: u64
+    due: u64 = 0
+    cursor: u64 = 0
+    waiting: bool = false
+    failed: bool = false
+    page: Option<AgentPage> = .None
+    folded: Vec<u64> = []
+}
+
+struct AgentRead {
+    route: str
+    slot: u64
+}
+
+struct AgentShelf {
+    views: Vec<AgentView> = []
+    serial: u64 = 0
+    pending: Option<AgentRead> = .None
+    popup: Option<AgentPopup> = .None
+}
+
+fn AgentShelf.index(shelf: AgentShelf, route: str) -> Option<u64> {
+    for i in 0..shelf.views.len() {
+        if shelf.views[i].route == route { return .Some(i) }
+    }
+    .None
+}
+
+fn AgentView.hidden(view: AgentView, row: u64) -> bool {
+    for i in view.folded {
+        if row == i { return true }
+    }
+    false
+}
+
+fn AgentView.toggle(mut view: AgentView, row: u64) {
+    let .Some(page) = view.page else { return }
+    if row >= page.rows.len() || page.rows[row].kind != "tool" { return }
+    for i in 0..view.folded.len() {
+        if view.folded[i] == row {
+            let _ = view.folded.remove(i) ?? 0u64
+            return
+        }
+    }
+    view.folded.push(row)
+}
+
+priv fn has_agent_route(routes: Vec<str>, target: str) -> bool {
+    for route in routes { if route == target { return true } }
+    false
+}
+
+priv fn agent_routes(s: State) -> Vec<str> {
+    let routes = Vec.new<str>()
+    if s.bots { return move routes }
+    let .Some(i) = s.workspace else { return move routes }
+    let w = s.navigation.workspaces[i]
+    if w.archived || w.id.is_empty() { return move routes }
+    if s.reader.wanted.starts_with("@subagent:") { add_agent(w, s.reader.wanted, mut routes) }
+    if s.split is .Some(pair) && pair.workspace == w.id {
+        if pair.peer.wanted.starts_with("@subagent:") { add_agent(w, pair.peer.wanted, mut routes) }
+        for pane in pair.parked {
+            if pane.reader.wanted.starts_with("@subagent:") { add_agent(w, pane.reader.wanted, mut routes) }
+        }
+    }
+    move routes
+}
+
+priv fn add_agent(w: Workspace, route: str, mut routes: Vec<str>) {
+    let .Some(stop) = split_index(w, route) else { return }
+    let .Some(j) = stop.tab else { return }
+    if agent_parent(w, w.tabs[j]) && !has_agent_route(routes, route) { routes.push(route.clone()) }
+}
+
+priv fn AgentShelf.sync(mut shelf: AgentShelf, routes: Vec<str>) -> bool {
+    let changed = false
+    let i = shelf.views.len()
+    while i > 0 {
+        i -= 1
+        if has_agent_route(routes, shelf.views[i].route) { continue }
+        let _ = shelf.views.remove(i) catch { NotFound {} => return changed }
+        changed = true
+    }
+    for route in routes {
+        if shelf.index(route) is .Some { continue }
+        shelf.serial += 1
+        shelf.views.push(AgentView { route: route.clone(), slot: shelf.serial })
+        changed = true
+    }
+    changed
+}
+
+priv fn AgentView.accept(mut view: AgentView, move reply: Reply, now: u64) -> bool {
+    if reply.ok && reply.route == view.route && reply.waiting {
+        view.due = now + 80
+        view.waiting = true
+        return false
+    }
+    view.waiting = false
+    if reply.ok && reply.route == view.route && reply.cursor >= view.cursor && reply.agent is .Some(page) {
+        let changed = view.failed || view.page is .None || !(view.page is .Some(old) && old == page)
+        view.failed = false
+        view.cursor = reply.cursor
+        view.due = if reply.following { now + 650 } else { now + 5000 }
+        if changed {
+            if view.page is .Some(old) && (page.rows.len() < old.rows.len() || page.truncated) { view.folded = [] }
+            view.page = .Some(page.clone())
+        }
+        return changed
+    }
+    let first = !view.failed
+    view.failed = true
+    view.page = .None
+    view.due = now + 3000
+    first
+}
+
+priv fn AgentShelf.finish(mut shelf: AgentShelf, replies: std.sync.Channel<Reply>, now: u64) -> bool {
+    if shelf.pending is .None { return false }
+    let .Ok(reply) = replies.try_recv() else { return false }
+    let .Some(read) = std.mem.replace(mut shelf.pending, .None) else { return false }
+    let .Some(k) = shelf.index(read.route) else { return false }
+    if shelf.views[k].slot != read.slot { return false }
+    shelf.views[k].accept(move reply, now)
+}
+
+priv fn AgentShelf.send(mut shelf: AgentShelf, requests: std.sync.Channel<str>, now: u64, refresh: bool) {
+    if shelf.pending is .Some { return }
+    let index: Option<u64> = .None
+    let deadline = now
+    for i in 0..shelf.views.len() {
+        if !refresh && shelf.views[i].due != 0 && !shelf.views[i].waiting { continue }
+        if shelf.views[i].due <= deadline {
+            index = .Some(i)
+            deadline = shelf.views[i].due
+        }
+    }
+    let .Some(j) = index else { return }
+    let route = shelf.views[j].route.clone()
+    if requests.try_send(route.clone()) is .Ok {
+        shelf.pending = .Some(AgentRead { route: move route, slot: shelf.views[j].slot })
+    }
+}
+
+fn agent_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, now: u64, visible: bool) -> bool {
+    let routes = agent_routes(s)
+    let changed = s.agents.sync(routes)
+    if s.agents.finish(replies, now) { changed = true }
+    if !routes.is_empty() && idle_reader(s) {
+        let refresh = visible && background_available(s)
+        s.agents.send(requests, now, refresh)
+    }
+    changed
+}
+
+fn extra_panes(s: State) -> bool {
+    review_work(s) || s.agents.pending is .Some || !s.agents.views.is_empty() || s.reader.wanted.starts_with("@subagent:") ||
+    s.split is .Some
+}
+
+fn update_extra_panes(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, now: u64, visible: bool) -> bool {
+    let changed = review_work(s) && review_tick(mut s, requests, replies, now, visible)
+    agent_tick(mut s, requests, replies, now, visible) || changed
+}

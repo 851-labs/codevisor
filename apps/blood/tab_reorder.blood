@@ -92,7 +92,7 @@ priv fn reorderable_tab(tab: Tab) -> bool {
     if tab.unsupported || tab.temporary { return false }
     if tab.kind == "new-tab" { return tab.id.starts_with("new-tab:") }
     if tab.kind == "side" { return tab.id.starts_with("side-draft:") }
-    saved_kind(tab.kind) || tab.kind == "review" || tab.kind == "plugin"
+    saved_kind(tab.kind) || tab.kind == "agent" || tab.kind == "review" || tab.kind == "plugin"
 }
 
 priv fn reorder_seat(s: State, i: u64, seats: Vec<TabSeat>, route: str) -> Option<ReorderSeat> {

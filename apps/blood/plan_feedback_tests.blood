@@ -1,0 +1,384 @@
+namespace codevisor
+
+priv fn feedback_page(claude: bool, ticket: str = "review", route: str = "chat") -> Reply {
+    Reply {
+        ok: true, route: route.clone(), question_status: "plan"
+        proposal: .Some(PlanProposal { ticket: ticket.clone(), document: "Start here.", claude })
+        lines: [Line { user: true, text: "Plan this." }]
+    }
+}
+
+priv fn feedback_scene(claude: bool = false) -> SidebarTest {
+    let page = feedback_page(claude)
+    let state = find_fixture(page)
+    replace_chat_page(mut state.reader, move page)
+    state.navigation.connection = "interactive"
+    state.settings.server.connected = true
+    state.drafts[0].field.insert("Unsent draft")
+    let app = SidebarTest { state: move state, scene: ui.Scene.new<Msg>(1040.0, 900.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn feedback_card() -> ui.Id { history_id("chat").child("proposal") }
+
+priv fn SidebarTest.refresh_plan(mut app: SidebarTest) {
+    app.scene.invalidate()
+    app.redraw()
+}
+
+priv fn SidebarTest.plan_press(mut app: SidebarTest, key: str) {
+    app.press(feedback_card().child("actions").child(key))
+}
+
+priv fn SidebarTest.plan_type(mut app: SidebarTest, text: str) {
+    app.input(.Focus { id: feedback_card().child("feedback") })
+    app.input(.Commit { text: text.clone() })
+    assert app.state.plan_job is .None && app.state.flight is .None
+    assert app.state.drafts[0].field.value() == "Unsent draft"
+}
+
+priv fn feedback_wire(mut s: State, action: str, value: str = "", note: str = "") {
+    let requests = std.sync.Channel.new<str>(1)
+    defer std.sync.Channel.release(move requests)
+    let cmds = ui.Cmds.new<Msg>()
+    assert start_plan(mut s, requests, mut cmds)
+    let .Ok(wire) = requests.try_recv() else { assert false; return }
+    assert wire.starts_with("@plan:") && !wire.contains("Unsent draft")
+    assert wire.contains("\"note\"") == !note.is_empty()
+    let .Ok(request) = try std.json.decode<PlanRequest>(wire[6..wire.len()]) else { assert false; return }
+    assert request.session == "chat" && request.ticket == "review"
+    assert request.action == action && request.value == value && request.note == note
+    let _ = start_plan(mut s, requests, mut cmds)
+    assert requests.try_recv() is .Err && s.plan_job is .Some(job) && job.pending
+}
+
+priv fn feedback_receipt(mut s: State, move reply: Reply) {
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    assert replies.try_send(move reply) is .Ok
+    assert !drain_plan(mut s, replies, true, mut cmds)
+    assert s.plan_job is .None && s.drafts[0].field.value() == "Unsent draft"
+}
+
+priv fn feedback_modes(claude: bool) -> AgentModes {
+    let options = Vec.new<AgentMode>()
+    if claude {
+        options.push(AgentMode { id: "default", name: "Default", description: "Ask first.", access: "ask" })
+        options.push(AgentMode { id: "acceptEdits", name: "Accept edits", description: "Allow edits.", access: "autoEdit" })
+        options.push(AgentMode { id: "bypassPermissions", name: "Bypass permissions", description: "Allow all.", access: "fullAccess" })
+    } else {
+        options.push(AgentMode { id: "agent", name: "Agent", description: "Ask first.", access: "ask" })
+        options.push(AgentMode { id: "agent-full-access", name: "Full access", description: "Allow all.", access: "fullAccess" })
+    }
+    AgentModes { token: "choice", current: "plan", options: move options }
+}
+
+priv fn SidebarTest.plan_inspect(mut app: SidebarTest, claude: bool) {
+    app.plan_press("review")
+    feedback_wire(mut app.state, "inspect")
+    let modes = feedback_modes(claude)
+    feedback_receipt(mut app.state, Reply { route: "@plan", ok: true, ticket: "review", agent_modes: .Some(move modes) })
+    app.refresh_plan()
+    assert app.state.plan_choice.token == "choice" && app.state.plan_choice.value.is_empty()
+    let field = app.scene.rect_of(feedback_card().child("feedback"))
+    assert (field is .Some) == !claude
+}
+
+priv fn SidebarTest.plan_pick(mut app: SidebarTest, value: str) {
+    app.press(feedback_card().child(value).child("option").child("select"))
+    assert app.state.plan_choice.value == value && app.state.plan_job is .None
+}
+
+test "request changes focuses optional feedback and sends only the trimmed Codex prompt on confirmation" {
+    let app = feedback_scene()
+    app.plan_press("changes")
+    assert app.scene.focused() == feedback_card().child("feedback")
+    assert app.state.plan_job is .None
+    app.plan_type("  Add a \"dry run\" 🌿  ")
+    app.input(.Key { key: .Enter })
+    assert app.state.plan_job is .None && app.state.flight is .None
+    app.plan_press("send")
+    feedback_wire(mut app.state, "keep", "", "Add a \"dry run\" 🌿")
+    feedback_receipt(mut app.state, Reply { route: "@plan", ok: true, ticket: "review", confirmed: "sent" })
+    assert app.state.drafts[0].delivery is .Some(sent) && sent.request.ticket == "sent" &&
+        sent.request.text == "Add a \"dry run\" 🌿" && sent.progress == .Accepted
+    assert app.state.plan_choice.drafts.is_empty() && app.state.reader.refresh
+}
+
+test "empty feedback and direct keep omit note and never create a prompt" {
+    for claude in [false, true] {
+        for direct in [false, true] {
+            let app = feedback_scene(claude)
+            if direct {
+                app.plan_press("keep")
+            } else {
+                app.plan_press("changes")
+                app.plan_type("  　 ")
+                app.plan_press("send")
+            }
+            feedback_wire(mut app.state, "keep")
+            feedback_receipt(mut app.state, Reply { route: "@plan", ok: true, ticket: "review" })
+            assert app.state.drafts[0].delivery is .None && app.state.drafts[0].queue_notice.is_empty()
+            assert app.state.reader.refresh && app.state.reader.reply is .Some(page) && page.proposal is .None
+        }
+    }
+}
+
+test "implementation notes require a permission pick and explicit send and follow the Codex prompt after two newlines" {
+    let app = feedback_scene()
+    app.plan_inspect(false)
+    app.plan_type("  Preserve the tests  ")
+    app.plan_press("send")
+    assert app.state.plan_job is .None
+    app.plan_pick("agent-full-access")
+    app.input(.Focus { id: feedback_card().child("feedback") })
+    app.input(.Key { key: .Enter })
+    assert app.state.plan_job is .None
+    app.plan_press("send")
+    feedback_wire(mut app.state, "choice", "agent-full-access", "Preserve the tests")
+    feedback_receipt(mut app.state, Reply { route: "@plan", ok: true, ticket: "review", confirmed: "receipt" })
+    assert app.state.drafts[0].delivery is .Some(sent) && sent.request.ticket == "receipt" &&
+        sent.request.text == "Implement the plan.\n\nPreserve the tests" && sent.progress == .Accepted
+}
+
+test "Claude changes and each implementation mode accept a tool receipt without showing an outgoing message" {
+    for value in ["", "default", "acceptEdits", "bypassPermissions"] {
+        let app = feedback_scene(true)
+        assert declared_text(app.scene, feedback_card().child("tool").child("line-0-0")).contains("tool response")
+        if value.is_empty() {
+            app.plan_press("changes")
+        } else {
+            app.plan_inspect(true)
+            app.plan_press("send")
+            assert app.state.plan_job is .None
+            app.plan_pick(value)
+        }
+        assert declared_text(app.scene, feedback_card().child("send").child("line-0-0")).contains("tool response")
+        if value.is_empty() { app.plan_type("  Add coverage  ") }
+        app.plan_press("send")
+        let action = if value.is_empty() { "keep" } else { "choice" }
+        feedback_wire(mut app.state, action, value, if value.is_empty() { "Add coverage" } else { "" })
+        feedback_receipt(mut app.state, Reply { route: "@plan", ok: true, ticket: "review" })
+        assert app.state.drafts[0].delivery is .None && app.state.drafts[0].queue_notice.is_empty()
+        assert app.state.reader.refresh && app.state.plan_choice.drafts.is_empty()
+    }
+}
+
+test "plan feedback rejects mismatched tool receipts and unconfirmed Codex prompts" {
+    for claude in [false, true] {
+        let app = feedback_scene(claude)
+        app.plan_press("changes")
+        app.plan_type("Try again")
+        app.plan_press("send")
+        feedback_wire(mut app.state, "keep", "", "Try again")
+        let ticket = if claude { "other" } else { "review" }
+        feedback_receipt(mut app.state, Reply { route: "@plan", ok: true, ticket })
+        assert app.state.drafts[0].delivery is .None && !app.state.drafts[0].queue_notice.is_empty()
+        assert app.state.plan_choice.drafts[0].field.value == "Try again"
+    }
+}
+
+test "plan review only offers the matching provider and permission pairs while in plan mode" {
+    for claude in [false, true] {
+        let modes = feedback_modes(claude)
+        for i in 0..modes.options.len() {
+            let value = modes.options[i].id
+            let plan = PlanProposal { document: "Steps", claude, modes: .Some(modes.clone()) }
+            assert selected_build(plan, value)
+            plan.claude = !claude
+            assert !selected_build(plan, value)
+            plan.claude = claude
+            let wrong = modes.clone()
+            wrong.options[i].access = if modes.options[i].access == "ask" { "fullAccess" } else { "ask" }
+            plan.modes = .Some(move wrong)
+            assert !selected_build(plan, value)
+            let changed = modes.clone()
+            changed.current = value.clone()
+            plan.modes = .Some(move changed)
+            assert !selected_build(plan, value)
+        }
+    }
+}
+
+test "plan feedback uses the trimmed UTF-8 byte limit without truncation or silently clearing" {
+    let limit = std.text.repeat("🌿", 1024)
+    assert plan_note("　${limit}\n").len() == 4096
+    let app = feedback_scene()
+    app.plan_press("changes")
+    app.state.plan_choice.drafts[0].field.set("${limit}a")
+    app.refresh_plan()
+    assert app.scene.rect_of(feedback_card().child("limit")) is .Some
+    app.plan_press("send")
+    assert app.state.plan_job is .None
+    app.state.plan_choice.drafts[0].field.set("  ${limit}  ")
+    app.refresh_plan()
+    app.plan_press("send")
+    feedback_wire(mut app.state, "keep", "", limit)
+}
+
+test "plan feedback accepts IME commits but blocks decisions during composition and rechecks before dispatch" {
+    let app = feedback_scene()
+    app.plan_press("changes")
+    app.input(.Preedit { text: "語", cursor_end: 3 })
+    let generation = app.state.generation
+    let cmds = ui.Cmds.new<Msg>()
+    app.state.preediting = true
+    plan_action(mut app.state, generation, "review", "", .SubmitChanges, mut cmds)
+    plan_action(mut app.state, generation, "review", "", .Cancel, mut cmds)
+    assert app.state.plan_job is .None && app.state.plan_choice.active is .Some
+    app.input(.Commit { text: "語" })
+    app.state.preediting = false
+    assert app.state.plan_choice.drafts[0].field.value == "語"
+    app.state.plan_choice.drafts[0].field.marked_line = "あ"
+    plan_action(mut app.state, generation, "review", "", .SubmitChanges, mut cmds)
+    assert app.state.plan_job is .None
+    app.state.plan_choice.drafts[0].field.marked_line = ""
+    plan_action(mut app.state, generation, "review", "", .SubmitChanges, mut cmds)
+    assert app.state.plan_job is .Some
+    app.state.preediting = true
+    let requests = std.sync.Channel.new<str>(1)
+    defer std.sync.Channel.release(move requests)
+    assert !start_plan(mut app.state, requests, mut cmds) && requests.try_recv() is .Err
+    assert app.state.drafts[0].field.value() == "Unsent draft"
+}
+
+test "cancel keeps feedback separate by decision and inspection never transmits it or reuses a permission" {
+    let app = feedback_scene()
+    app.plan_press("changes")
+    app.plan_type("Revise this")
+    app.plan_press("cancel")
+    app.plan_inspect(false)
+    app.plan_type("Build this")
+    app.plan_pick("agent")
+    app.plan_press("cancel")
+    assert app.state.plan_job is .None
+    app.plan_inspect(false)
+    app.plan_press("send")
+    assert app.state.plan_job is .None
+    app.plan_pick("agent")
+    app.plan_press("send")
+    feedback_wire(mut app.state, "choice", "agent", "Build this")
+}
+
+test "notes survive switching chats and stay isolated across routes, tickets and providers" {
+    let app = feedback_scene()
+    app.plan_press("changes")
+    app.plan_type("Original")
+    let original = app.state.generation
+    let cmds = ui.Cmds.new<Msg>()
+    app.state.navigation.workspaces[0].tabs.push(Tab { id: "second", kind: "chat", title: "Second" })
+    app.state.tab = .Some(1)
+    request(mut app.state)
+    replace_chat_page(mut app.state.reader, feedback_page(false, "review", "second"))
+    let generation = app.state.generation
+    plan_action(mut app.state, generation, "review", "", .RequestChanges, mut cmds)
+    let .Some(i) = app.state.plan_choice.active else { assert false; return }
+    assert app.state.plan_choice.drafts[i].field.value.is_empty()
+    app.state.plan_choice.drafts[i].field.set("Second")
+    app.state.tab = .None
+    request(mut app.state)
+    replace_chat_page(mut app.state.reader, feedback_page(false, "new"))
+    app.refresh_plan()
+    app.plan_press("changes")
+    app.plan_type("New ticket")
+    replace_chat_page(mut app.state.reader, feedback_page(true))
+    app.refresh_plan()
+    app.plan_press("changes")
+    app.plan_type("Claude")
+    replace_chat_page(mut app.state.reader, feedback_page(false))
+    app.refresh_plan()
+    app.plan_press("changes")
+    plan_action(mut app.state, original, "review", "", .SubmitChanges, mut cmds)
+    assert app.state.plan_job is .None
+    app.plan_press("send")
+    feedback_wire(mut app.state, "keep", "", "Original")
+}
+
+test "a replaced proposal cannot receive an old note or be cleared by a late receipt" {
+    let app = feedback_scene()
+    app.plan_press("changes")
+    app.plan_type("First plan")
+    app.plan_press("send")
+    feedback_wire(mut app.state, "keep", "", "First plan")
+    replace_chat_page(mut app.state.reader, feedback_page(false, "next"))
+    feedback_receipt(mut app.state, Reply { route: "@plan", ok: true, ticket: "review", confirmed: "old" })
+    assert app.state.reader.reply is .Some(page) && page.proposal is .Some(plan) && plan.ticket == "next"
+    assert app.state.drafts[0].delivery is .None
+    app.refresh_plan()
+    app.plan_press("keep")
+    assert app.state.plan_job is .Some(job) && job.request.ticket == "next" && job.request.note.is_empty()
+}
+
+test "proposal wire defaults to Codex and accepts the Claude marker" {
+    let codex = std.json.decode<PlanProposal>("{\"document\":\"Build\"}")?
+    let claude = std.json.decode<PlanProposal>("{\"document\":\"Build\",\"claude\":true}")?
+    assert !codex.claude && claude.claude
+}
+
+test "a refreshed plan cannot dispatch a decision after feedback or permissions change" {
+    for change in ["note", "provider", "access", "mode", "token"] {
+        let app = feedback_scene(true)
+        app.plan_inspect(true)
+        app.plan_pick("acceptEdits")
+        app.plan_press("send")
+        assert app.state.plan_job is .Some
+        let page = feedback_page(change != "provider")
+        let modes = feedback_modes(true)
+        if change == "note" { app.state.plan_choice.drafts[0].field.set("Changed") }
+        if change == "access" { modes.options[1].access = "fullAccess" }
+        if change == "mode" { modes.current = "default" }
+        if change == "token" { modes.token = "new" }
+        page.proposal = .Some(PlanProposal {
+            document: "Start here.", ticket: "review", claude: change != "provider", modes: .Some(move modes)
+        })
+        replace_chat_page(mut app.state.reader, move page)
+        let requests = std.sync.Channel.new<str>(1)
+        defer std.sync.Channel.release(move requests)
+        let cmds = ui.Cmds.new<Msg>()
+        assert !start_plan(mut app.state, requests, mut cmds)
+        assert requests.try_recv() is .Err && app.state.plan_job is .None
+        assert app.state.drafts[0].field.value() == "Unsent draft"
+    }
+}
+
+test "returning to implementation restores the note but requires inspecting and choosing again" {
+    let app = feedback_scene(false)
+    app.plan_inspect(false)
+    app.plan_pick("agent")
+    app.plan_type("Keep this")
+    let generation = app.state.generation
+    request(mut app.state)
+    replace_chat_page(mut app.state.reader, feedback_page(false))
+    app.refresh_plan()
+    assert app.scene.rect_of(feedback_card().child("feedback")) is .None
+    let cmds = ui.Cmds.new<Msg>()
+    plan_action(mut app.state, generation, "review", "choice", .Implement { value: "agent" }, mut cmds)
+    assert app.state.plan_job is .None
+    app.plan_inspect(false)
+    app.plan_press("send")
+    assert app.state.plan_job is .None
+    app.plan_pick("agent-full-access")
+    app.plan_press("send")
+    feedback_wire(mut app.state, "choice", "agent-full-access", "Keep this")
+}
+
+test "direct keep cannot send a saved note and confirmation clears only the completed proposal" {
+    let app = feedback_scene()
+    app.plan_press("changes")
+    app.plan_type("First")
+    replace_chat_page(mut app.state.reader, feedback_page(false, "another"))
+    app.refresh_plan()
+    app.plan_press("changes")
+    app.plan_type("Second")
+    app.plan_press("cancel")
+    replace_chat_page(mut app.state.reader, feedback_page(false))
+    app.refresh_plan()
+    app.plan_press("keep")
+    feedback_wire(mut app.state, "keep")
+    feedback_receipt(mut app.state, Reply { route: "@plan", ok: true, ticket: "review" })
+    assert app.state.plan_choice.drafts.len() == 1 && app.state.plan_choice.drafts[0].field.value == "Second"
+    assert app.state.drafts[0].delivery is .None
+}

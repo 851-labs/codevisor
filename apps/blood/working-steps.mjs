@@ -40,6 +40,13 @@ export function workingSteps(data, target) {
     }
     const row = liveRow(entry, target)
     if (!row) continue
+    if (row.kind === "agent" && target.agents) {
+      const viewer = target.agents(data, entry)
+      if (viewer) {
+        row.agent = viewer.agent
+        row.text = viewer.title
+      }
+    }
     const prior = groups.at(-1)
     if (canGroup(prior, row)) {
       prior.count++
@@ -57,7 +64,9 @@ export function workingSteps(data, target) {
     const { kind, text, failed } = step
     remaining -= Buffer.byteLength(JSON.stringify(text))
     if (remaining < 0) break
-    visible.push(failed ? { kind, text, failed } : { kind, text })
+    const result = failed ? { kind, text, failed } : { kind, text }
+    if (step.agent) result.agent = step.agent
+    visible.push(result)
     if (notes === 3) break
   }
   return visible.toReversed()
@@ -168,7 +177,8 @@ function toolRow(payload, key, id) {
 }
 
 function canGroup(prior, row) {
-  if (row.active === undefined || prior?.active !== row.active) return false
+  if (row.agent || prior?.agent || row.active === undefined || prior?.active !== row.active)
+    return false
   if (prior.kind === row.kind) return true
   return prior.kind !== imageKind && row.kind !== imageKind
 }

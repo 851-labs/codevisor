@@ -192,7 +192,9 @@ priv fn companion_pane(s: State, tab: Tab, pair: PanePair, width: f32, mut v: ui
             if message is .PanFence { pan } { return .PanFence { pan } }
             .Tile { generation, action: activate }
         }) { mut v =>
-            if tab.kind == "review" {
+            if tab.kind == "agent" {
+                agent_pane(s, tab, width, mut v)
+            } else if tab.kind == "review" {
                 review_pane(s, tab, width, false, mut v)
             } else if reader.blank is .Some(picker) {
                 tab_page(s, picker, width, true, mut v, tab.id)

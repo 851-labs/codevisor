@@ -200,6 +200,7 @@ namespace codevisor
     create_status: str = ""
     import_count: u64 = 0
     create_ticket: u64 = 0
+    agent: Option<AgentPage> = .None
     review: Option<GitReview> = .None
     details: Option<WorkspaceDetails> = .None
     links: Vec<FileLink> = []

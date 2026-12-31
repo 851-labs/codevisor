@@ -43,6 +43,8 @@ fn tab_icon(tab: Tab, s: State, mut v: ui.View<Msg>, selected: Option<bool> = .N
     if indicator(s, tab_mark(tab), mut v) { return }
     if tab.kind == "new-tab" {
         symbol(mut v, "blank", "square.dashed", 13.0, 18.0, tint)
+    } else if tab.kind == "agent" {
+        symbol(mut v, "agent", "wand.and.sparkles", 13.0, 18.0, tint)
     } else if tab.kind == "review" {
         symbol(mut v, "review", "plusminus", 13.0, 18.0, tint)
     } else if tab.kind == "browser" {

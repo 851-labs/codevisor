@@ -1,6 +1,6 @@
 import { isDeepStrictEqual, types } from "node:util"
 
-import { codexApproval } from "./question-approvals.mjs"
+import { claudeApproval, codexApproval } from "./question-approvals.mjs"
 import { codexAsync } from "./question-async.mjs"
 import {
   identifier,
@@ -325,7 +325,6 @@ function approvalQuestions(questions) {
 
 function approvalRequest(pending, session) {
   if (
-    session.harnessId !== "codex" ||
     !record(pending, approvalPending) ||
     pending.sessionUpdate !== "question" ||
     pending.serverId !== session.serverId ||
@@ -334,7 +333,10 @@ function approvalRequest(pending, session) {
     !approvalQuestions(pending.questions)
   )
     return undefined
-  return codexApproval(pending.questions[0], pending.message)
+  if (session.harnessId === "claude-code")
+    return claudeApproval(pending.questions[0], pending.message)
+  if (session.harnessId === "codex") return codexApproval(pending.questions[0], pending.message)
+  return undefined
 }
 
 function approvalDecision(pending, action) {
@@ -358,7 +360,7 @@ function providerRequest(pending, session) {
   )
 }
 
-const uuidV4 = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i
+export const uuidV4 = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i
 
 function claudeRequest({ questionId, questions, autoResolutionMs }) {
   if (autoResolutionMs !== undefined || !uuidV4.test(questionId)) return false

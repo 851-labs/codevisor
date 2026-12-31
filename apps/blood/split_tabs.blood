@@ -210,7 +210,7 @@ priv fn companion_read(pair: PanePair) -> Option<Reader> {
 }
 
 priv fn companion_load(reader: Reader) -> Option<Reader> {
-    if reader.wanted.starts_with("side-draft:") || reader.wanted.starts_with("changes:") ||
+    if reader.wanted.starts_with("side-draft:") || auxiliary_chat_route(reader.wanted) ||
             reader.blank is .Some || reader.reply is .Some { return .None }
     .Some(Reader { wanted: reader.wanted.clone(), raster: reader.raster })
 }
@@ -220,5 +220,5 @@ priv fn resting_pair(s: State) -> bool {
 }
 
 fn ready_pane(r: Reader) -> bool {
-    r.wanted.starts_with("side-draft:") || r.wanted.starts_with("changes:") || r.blank is .Some || (r.reply is .Some(page) && (page.ok || r.raster) && page.route == r.wanted && !page.archived && page.bot_scope.is_empty())
+    r.wanted.starts_with("side-draft:") || auxiliary_chat_route(r.wanted) || r.blank is .Some || (r.reply is .Some(page) && (page.ok || r.raster) && page.route == r.wanted && !page.archived && page.bot_scope.is_empty())
 }

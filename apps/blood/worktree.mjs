@@ -21,8 +21,7 @@ import { chatPictures } from "./picture-sources.mjs"
 import { hasSandboxChoices, localProjects } from "./project-choices.mjs"
 import { workspaceRename } from "./rename-workspace.mjs"
 import { workspaceDocuments } from "./save-document.mjs"
-import { serverPreferences } from "./server-preferences.mjs"
-import { voiceEnabled } from "./settings-developer.mjs"
+import { serverReport, voiceEnabled } from "./settings-developer.mjs"
 import { readProjectSettings } from "./settings-projects.mjs"
 import { openSettingsTransport, worktreeHarnesses } from "./settings-transport.mjs"
 import { sideTargets } from "./side-targets.mjs"
@@ -30,6 +29,7 @@ import { sidebarMemory } from "./sidebar-memory.mjs"
 import { prepareSidebar, readSidebar, watchSidebar } from "./sidebar.mjs"
 import { Selections } from "./staging.mjs"
 import { steeringCatalog } from "./steering.mjs"
+import { subagentViews } from "./subagent-views.mjs"
 import { treeActions } from "./tree-actions.mjs"
 import { treeCommand } from "./tree-commands.mjs"
 import { TurnProgress } from "./turn-progress.mjs"
@@ -316,6 +316,7 @@ async function openClient(
     )
   )
   const history = new ChatHistory(checkedRead, inspectChat)
+  const agents = frame ? undefined : subagentViews(routes, checkedRead, inspectChat)
   const pictures = chatPictures(
     record.port,
     stop.signal,
@@ -331,6 +332,7 @@ async function openClient(
     return latest
   }
   async function open(id) {
+    if (agents && id.startsWith("@subagent:")) return agents.poll(id)
     if (overview && inspectorRoute(id)) return overview.poll(id)
     if (links && workspaceLinkRoute(id)) return links(id)
     if (pictures.media && workspaceMediaRoute(id)) return pictures.media.open(id)
@@ -338,12 +340,7 @@ async function openClient(
     if (panel && id.startsWith("@settings-panel:")) return panel(id)
     if (id === "@settings-projects" && !frame && projects.inspectProjects)
       return readProjectSettings(id, projects, checkedRead)
-    if (id === "@server-preferences" && !frame) {
-      const server = serverPreferences(await checkedRead("sync/settings"))
-      const voice = await voiceEnabled(checkedRead).catch(() => false)
-      if (voice) server.voice_enabled = true
-      return { ok: true, route: id, server }
-    }
+    if (id === "@server-preferences" && !frame) return serverReport(checkedRead)
     if (id === "@updates" && reportUpdates && !frame) {
       stop.signal.throwIfAborted()
       await checkMachine()
@@ -421,6 +418,7 @@ async function openClient(
       detail,
       earlier,
       progress,
+      agents,
       history,
       actions,
       frame,

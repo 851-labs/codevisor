@@ -26,12 +26,12 @@ struct Reader {
 }
 
 fn Reader.target(r: Reader) -> view str from { r } {
-    if r.wanted.starts_with("side-draft:") || r.wanted.starts_with("changes:") { return r.lookup }
+    if r.wanted.starts_with("side-draft:") || auxiliary_chat_route(r.wanted) { return r.lookup }
     r.wanted
 }
 
 fn Reader.set_target(mut r: Reader, move value: str) {
-    if r.wanted.starts_with("side-draft:") || r.wanted.starts_with("changes:") { r.lookup = move value }
+    if r.wanted.starts_with("side-draft:") || auxiliary_chat_route(r.wanted) { r.lookup = move value }
     else { r.wanted = move value }
 }
 
@@ -94,7 +94,7 @@ fn request(mut s: State) {
     }
     if s.tab is .Some(j) {
         let tab = s.navigation.workspaces[i].tabs[j]
-        if tab.kind == "file" || tab.kind == "chat" || tab.kind == "new-tab" || tab.kind == "side" || tab.kind == "review" {
+        if tab.kind == "file" || tab.kind == "chat" || tab.kind == "new-tab" || tab.kind == "side" || tab.kind == "review" || tab.kind == "agent" {
             s.reader.wanted = tab.id.clone()
             s.reader.raster = tab.kind == "file" && tab.raster
             if tab.kind == "new-tab" { install_tab_page(mut s) }
@@ -110,7 +110,7 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
         if !tick { return }
         if replies.try_recv() is .Ok(reply) {
             r.pending = false
-            if r.superseded && (r.wanted.starts_with("side-draft:") || r.wanted.starts_with("changes:")) && r.target().is_empty() {
+            if r.superseded && (r.wanted.starts_with("side-draft:") || auxiliary_chat_route(r.wanted)) && r.target().is_empty() {
                 r.superseded = false
                 return
             }

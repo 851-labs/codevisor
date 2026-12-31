@@ -64,16 +64,20 @@ priv fn question_card_key(draft: QuestionDraft) -> str {
 
 priv fn question_header(c: Palette, draft: QuestionDraft, item: PromptQuestionItem, width: f32, mut v: ui.View<Msg>) {
     if draft.request.approval() {
-        let caption = if draft.request.edits { "Codex · File edit approval" } else { "Codex · Command approval" }
+        let caption = if draft.request.claude_tool { "Claude Code · Tool permission" }
+            else if draft.request.edits { "Codex · File edit approval" } else { "Codex · Command approval" }
         question_text(mut v, "caption", caption, width, 12.0, ui.FACE_MEDIUM, c.secondary)
         question_text(mut v, "title", item.question, width, 14.0, ui.FACE_SEMIBOLD, c.primary, true)
         let style = v.style(ui.Style { radius: 8.0, bg: .Some(ink(c.surface)) })
         let inset = std.num.min(width * 0.1, 10.0)
-        let key = if draft.request.edits { "edits" } else { "command" }
+        let key = if draft.request.claude_tool { "summary" } else if draft.request.edits { "edits" } else { "command" }
         v.col(key, ui.Box { w: .Fixed(width), pad: ui.Insets.all(inset), style }) { mut v =>
             question_text(mut v, "literal", draft.request.message, width - inset * 2.0, 13.0, ui.FACE_TABULAR_MONO, c.primary)
         }
-        if draft.request.edits {
+        if draft.request.claude_tool {
+            let scope = "Claude provides a short summary. Allow applies to the entire tool request, including any details omitted here."
+            question_text(mut v, "scope", scope, width, 12.0, ui.FACE_REGULAR, c.secondary)
+        } else if draft.request.edits {
             let scope = "Codex supplied a summary without the patch or full paths. Your choice applies to all edits in this request."
             question_text(mut v, "scope", scope, width, 12.0, ui.FACE_REGULAR, c.secondary)
         }
@@ -149,6 +153,7 @@ priv fn question_buttons(c: Palette, draft: QuestionDraft, width: f32, busy: boo
             }
         }
         let title = if busy { "Sending…" } else if index == options.len() { "Confirm" }
+            else if draft.request.claude_tool { if index == 0 { "Allow Once" } else { "Deny Request" } }
             else if draft.request.edits { if index == 0 { "Allow Edits" } else { "Deny Edits" } }
             else if index == 0 { "Allow Once" } else if index == 1 { "Allow for Session" } else { "Deny Command" }
         let confirm = draft.message(.ConfirmApproval { index, revision: draft.revision })
