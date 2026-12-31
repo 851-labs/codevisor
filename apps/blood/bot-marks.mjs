@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto"
+import { hash, randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
 import { noticeSnapshot } from "./chat-notices.mjs"
@@ -16,6 +16,29 @@ function summary(session) {
     action: session.actionRequired || session.pendingPlanApproval === true,
     error: session.hasUnreadError
   }
+}
+
+function attention(owner, state) {
+  return {
+    key: "bot:" + hash("sha256", JSON.stringify(owner)),
+    through: state.through,
+    seen: state.seen,
+    unread: state.count > 0,
+    action: state.action,
+    error: state.error
+  }
+}
+
+export function alertRows({ rows, routes }, navigation) {
+  const sessions = new Map(navigation.sessions.map((session) => [session?.id, session]))
+  const alerts = []
+  for (const { id, name } of rows) {
+    const owner = routes.get(id)
+    if (owner?.state !== "active") continue
+    const state = summary(sessions.get(owner.session))
+    if (state) alerts.push({ id, name, attention: attention(owner, state) })
+  }
+  return alerts
 }
 
 function unread(state) {
@@ -53,14 +76,7 @@ export function botMarks(post, verify, invalidate) {
         offered.delete(row.id)
         continue
       }
-      row.attention = {
-        key: editor.notice,
-        through: state.through,
-        seen: state.seen,
-        unread: state.count > 0,
-        action: state.action,
-        error: state.error
-      }
+      row.attention = attention(editor.route, state)
       if (!post || busy) continue
       let offer = offered.get(row.id)
       if (editor !== offer?.editor || !isDeepStrictEqual(offer.state, state)) {

@@ -5,7 +5,7 @@ import { validName } from "./bot-create.mjs"
 import { directoryEditors } from "./bot-delivery.mjs"
 import { botEvents, botTyping } from "./bot-events.mjs"
 import { botRows } from "./bot-history.mjs"
-import { botMarks } from "./bot-marks.mjs"
+import { alertRows, botMarks } from "./bot-marks.mjs"
 import { BotMedia } from "./bot-media.mjs"
 import { earlierBotPage, latestBotPage, saveHistory } from "./bot-pages.mjs"
 import { botReadHandler, offerBotRead } from "./bot-read.mjs"
@@ -426,6 +426,15 @@ export function botDirectory(info, get, delivery, readPost, files = false, quest
     return { expected: editor.route, bot, navigation: fresh.navigation }
   }
 
+  function alerts() {
+    const start = generation
+    return async (navigation) => {
+      const fresh = projectBots(info, navigation, await get("bots"))
+      const bot_alerts = alertRows(fresh, navigation)
+      return () => (start === generation ? { bot_alerts } : undefined)
+    }
+  }
+
   function watch() {
     if (!roster || !editors.size) return undefined
     const key = roster
@@ -448,6 +457,7 @@ export function botDirectory(info, get, delivery, readPost, files = false, quest
 
   return {
     watch,
+    alerts,
     leave,
     media,
     load,

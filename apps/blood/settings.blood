@@ -218,6 +218,10 @@ fn preferences_tick(mut settings: SettingsState, requests: std.sync.Channel<str>
             reply.preferences is .Some(p) && valid_preferences(p) && value_matches(p, change) {
             if change.key == "forget_tone" { settings.notices.sounds.deleting = tone_index(change.value) }
             settings.prefs = p.clone()
+            if settings.visible && settings.history.current == .Notifications && change.value == "true" &&
+                (change.key == "notifications" || change.key == "notice_banners") {
+                queue_notice(mut settings, .Authorize)
+            }
             finish_preference(mut settings, mut cmds)
             return
         }
@@ -326,7 +330,7 @@ fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
         .ThemeDrag { index, sample } => track_theme(mut s.settings, index, sample, mut cmds)
         .Set { key } => {
             if notice_key(key) {
-                if notice_page(s) { set_preference(mut s.settings, key) }
+                if notice_page(s) { notice_preference(mut s.settings, key) }
             } else if s.settings.history.current == .General { set_preference(mut s.settings, key) }
         }
         .StopSample => if s.settings.voice.playing { s.settings.voice.stop = true }
@@ -335,7 +339,7 @@ fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
         .Permission { index } => {
             let tab = s.settings.history.current
             if settings_can_open_permissions(s) && ((tab == .General && index >= 1 && index <= 4) ||
-                (tab == .Notifications && index == 4) || (tab == .Machines && index == 5 && network_help(s))) {
+                (tab == .Notifications && index == 4 && s.settings.prefs.notifications && s.settings.prefs.notice_banners) || (tab == .Machines && index == 5 && network_help(s))) {
                 s.settings.permission = index
             }
         }

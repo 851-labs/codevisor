@@ -113,8 +113,17 @@ test "Outside preview macOS settings route each permission button to its pane on
     }
 
     select_notification_settings(mut s, mut scene)
-    settings_nav_input(mut s, mut scene, .Activate { id: settings_permission_button(4) })
+    let form = settings_detail().child("scroll").child("form")
+    let permission = form.child("authorization").child("buttons").child("permission")
+    assert scene.a11y.node(settings_permission_button(4)) is .None
+    settings_nav_input(mut s, mut scene, .Activate { id: permission })
+    assert take_settings_permission(mut s) is .None
+    s.settings.prefs.notifications = true
+    scene.invalidate()
+    settings_nav_render(s, mut scene)
+    settings_nav_input(mut s, mut scene, .Activate { id: permission })
     assert take_settings_permission(mut s) == .Some(4)
+    assert take_settings_permission(mut s) is .None
 }
 
 test "Preview Settings distinguishes simulated replies from preferences that last until quit" {

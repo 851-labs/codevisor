@@ -4,6 +4,8 @@ namespace codevisor
 
 struct NoticeSounds {
     items: Vec<ImportedTone> = []
+    installed: Vec<ImportedTone> = []
+    assign: Option<bool> = .None
     loaded: bool = false
     choosing: Option<bool> = .None
     confirming: u64 = 0
@@ -15,6 +17,7 @@ struct NoticeSounds {
 fn leave_sounds(mut notices: NoticeState) {
     notices.command = .None
     notices.sounds.loaded = false
+    notices.sounds.assign = .None
     notices.sounds.confirming = 0
     notices.sounds.choosing = .None
     notices.sounds.message = ""
@@ -24,9 +27,14 @@ fn custom_tone(index: u64) -> bool {
     index >= 100_000_000_000_000 && index <= 999_999_999_999_999
 }
 
+fn installed_tone(index: u64) -> bool {
+    index >= 1_000_000_000_000_000 && index < 2_000_000_000_000_000
+}
+
 const TONE_COUNT: u64 = 14
 
 fn tone_name(index: u64) -> str {
+    if installed_tone(index) { return "system-${index}" }
     if custom_tone(index) { return "custom-${index}" }
     match index {
         1 => "Glass"
@@ -48,13 +56,14 @@ fn tone_name(index: u64) -> str {
 }
 
 fn tone_index(name: str) -> u64 {
-    if name.len() == 22 && name.starts_with("custom-") {
+    let library = name.len() == 23 && name.starts_with("system-")
+    if library || (name.len() == 22 && name.starts_with("custom-")) {
         let index = 0u64
-        for i in 7..22 {
+        for i in 7..name.len() {
             if !std.text.is_ascii_digit(name.byte(i)) { return 0 }
             index = index * 10 + (name.byte(i) - '0').to_u64()
         }
-        if custom_tone(index) { return index }
+        if (library && installed_tone(index)) || (!library && custom_tone(index)) { return index }
     }
     for i in 1..(TONE_COUNT + 1) { if name == tone_name(i) { return i } }
     0
@@ -62,6 +71,9 @@ fn tone_index(name: str) -> u64 {
 
 fn available_sound(sounds: NoticeSounds, index: u64) -> bool {
     if index > 0 && index <= TONE_COUNT { return true }
+    if installed_tone(index) {
+        for row in sounds.installed { if row.index == index { return true } }
+    }
     if custom_tone(index) {
         for row in sounds.items { if row.index == index { return true } }
     }
@@ -69,20 +81,32 @@ fn available_sound(sounds: NoticeSounds, index: u64) -> bool {
 }
 
 fn load_sounds(mut settings: SettingsState) needs { SettingsHost } {
-    let buffer = std.buf.filled<u8>(32768, 0u8)
-    let out = std.buf.slice_mut<u8>(mut buffer, 0, 32768)
-    let count = SettingsHost.notice_sounds(1, 0, mut out)
+    settings.notices.sounds.items = tone_library(1)
+    settings.notices.sounds.installed = tone_library(5)
     settings.notices.sounds.loaded = true
-    settings.notices.sounds.items.clear()
     settings.revision += 1
-    if count == 0 || count > 32768 { return }
+}
+
+priv fn tone_library(operation: u64) -> Vec<ImportedTone> needs { SettingsHost } {
+    let buffer = std.buf.filled<u8>(65536, 0u8)
+    let out = std.buf.slice_mut<u8>(mut buffer, 0, 65536)
+    let count = SettingsHost.notice_sounds(operation, 0, mut out)
+    if count == 0 || count > 65536 { return [] }
     let json = std.bytes.to_str(out[0..count]) ?? ""
-    let .Ok(items) = try std.json.decode<Vec<ImportedTone>>(json) else { return }
-    if items.len() > 64 { return }
-    for row in items {
-        if !custom_tone(row.index) || row.name.is_empty() || row.name.len() > 128 { return }
+    decode_tones(json, operation == 5)
+}
+
+fn decode_tones(json: str, installed: bool) -> Vec<ImportedTone> {
+    let .Ok(items) = try std.json.decode<Vec<ImportedTone>>(json) else { return [] }
+    let limit = if installed { 192u64 } else { 64u64 }
+    if items.len() > limit { return [] }
+    for i in 0..items.len() {
+        let row = items[i]
+        let valid = if installed { installed_tone(row.index) } else { custom_tone(row.index) }
+        if !valid || row.name.is_empty() || row.name.len() > 128 { return [] }
+        for j in 0..i { if items[j].index == row.index { return [] } }
     }
-    settings.notices.sounds.items = move items
+    move items
 }
 
 priv fn sound_action(op: u64, index: u64) -> u64 needs { SettingsHost } {
@@ -96,17 +120,35 @@ fn sound_files_tick(mut settings: SettingsState) needs { SettingsHost } {
         let result = sound_action(3, 0)
         if result == 4 { return }
         settings.notices.sounds.importing = false
-        settings.notices.sounds.message = if result == 1 { "Choose a sound up to five seconds long." }
+        load_sounds(mut settings)
+        let sample = imported_selection(mut settings, result)
+        if sample {
+            if SettingsHost.notice_preview(result) != 1 { settings.notices.sounds.message = "Couldn’t play the added sound." }
+        } else {
+            settings.notices.sounds.message = if result == 1 { "Choose a sound up to five seconds long." }
             else if result == 3 { "Remove a sound before adding another. Blood keeps up to 64 sounds." }
             else if custom_tone(result) { "Sound added. Choose it for either alert above." }
             else { "Couldn’t import that audio file. Try a short WAV, AIFF, MP3 or M4A file." }
-        load_sounds(mut settings)
+        }
     }
     let index = std.mem.replace(mut settings.notices.sounds.deleting, 0u64)
     if custom_tone(index) && notice_tone(settings.prefs, false) != index && notice_tone(settings.prefs, true) != index {
         if sound_action(4, index) != 1 { settings.notices.sounds.message = "Couldn’t remove that sound." }
         load_sounds(mut settings)
     }
+}
+
+fn imported_selection(mut settings: SettingsState, index: u64) -> bool {
+    let target = std.mem.replace(mut settings.notices.sounds.assign, .None)
+    let .Some(action) = target else { return false }
+    if !settings.visible || settings.history.current != .Notifications || !sound_editable(settings) ||
+        !tone_selection(settings) || !custom_tone(index) || !available_sound(settings.notices.sounds, index) { return false }
+    set_preference(mut settings, .Tone { action, index })
+    true
+}
+
+fn tone_selection(settings: SettingsState) -> bool {
+    settings.prefs.notifications && settings.prefs.notice_sounds
 }
 
 fn sound_editable(settings: SettingsState) -> bool {
@@ -129,6 +171,12 @@ fn forget_sound(mut settings: SettingsState, index: u64) {
 }
 
 fn queue_notice(mut settings: SettingsState, command: NoticeCommand) {
+    if command is .Authorize && (!settings.prefs.notifications || !settings.prefs.notice_banners) { return }
+    if command is .Test && settings.notices.testing { return }
+    if command is .Choose || command is .Preview || command is .Import {
+        if !tone_selection(settings) || !sound_editable(settings) { return }
+    }
+    if command is .Import { action } && settings.notices.sounds.choosing != .Some(action) { return }
     if command is .Authorize || command is .Test || command is .Preview {
         settings.notices.command = command
         return
@@ -149,15 +197,19 @@ fn queue_notice(mut settings: SettingsState, command: NoticeCommand) {
     settings.notices.sounds.choosing = .None
     if command is .Remove { index } && custom_tone(index) && available_sound(settings.notices.sounds, index) {
         settings.notices.sounds.confirming = index
-    } else if command is .Add || command is .Sample {
+    } else if command is .Add || command is .Sample || command is .Import {
         settings.notices.command = command
     }
 }
 
 fn sound_command(mut settings: SettingsState, command: NoticeCommand) needs { SettingsHost } {
     if !sound_editable(settings) { return }
-    if command is .Add {
+    if command is .Add || command is .Import {
+        settings.notices.sounds.assign = .None
         settings.notices.sounds.importing = sound_action(2, 0) == 4
+        if settings.notices.sounds.importing && command is .Import { action } {
+            settings.notices.sounds.assign = .Some(action)
+        }
     } else if command is .Sample { index } && available_sound(settings.notices.sounds, index) {
         if SettingsHost.notice_preview(index) != 1 { settings.notices.sounds.message = "Couldn’t play this sound." }
     }

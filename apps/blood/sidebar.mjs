@@ -1,10 +1,11 @@
 import { sidebarAttention } from "./attention.mjs"
-import { advanceNotice, noticeSnapshot } from "./chat-notices.mjs"
+import { noticeSnapshot } from "./chat-notices.mjs"
 import { pinPanel } from "./pin-panel.mjs"
 import { sectionPanel } from "./section-panel.mjs"
 import { sharedSidebar } from "./shared-sidebar.mjs"
 import { completeListing, publishArrivals } from "./sidebar-arrivals.mjs"
 import { assignProjectGroups, sidebarGrouping, sidebarProperties } from "./sidebar-groups.mjs"
+import { sidebarNotices } from "./sidebar-notices.mjs"
 import { workspacePins } from "./workspace-pins.mjs"
 import {
   paneSummary,
@@ -60,7 +61,13 @@ function checkoutKey(checkouts, w, pane, session) {
   return [id, checkout.createdAt, checkout.path, checkout.worktreeId]
 }
 
-function browserOwners(navigation, info, listed, panes, checkouts) {
+function retired(row) {
+  return (
+    row?.deletedAt != null || row?.retiredAt != null || row?.isArchived || row?.archivedAt != null
+  )
+}
+
+function sidebarOwners(navigation, info, listed, panes, checkouts) {
   const projects = indexed(navigation.projects)
   function workspace(id) {
     const row = listed.get(id)
@@ -88,11 +95,17 @@ function browserOwners(navigation, info, listed, panes, checkouts) {
     if (!visible || root === undefined) return undefined
     return JSON.stringify([pane.createdAt, visible.detail, root])
   }
-  return { workspace, page }
+  function notice(row, pane, session) {
+    const project = projects.get(row.projectId)
+    const id = pane.checkoutId ?? session?.checkoutId ?? row.defaultCheckoutId
+    if ([project, row, pane, session, checkouts.get(id)].some(retired)) return undefined
+    return noticeSnapshot(session)
+  }
+  return { workspace, page, notice }
 }
 
 function browserChanges(listing, info, known, sidebar) {
-  const current = browserOwners(
+  const current = sidebarOwners(
     listing,
     info,
     indexed(listing.workspaces),
@@ -120,20 +133,21 @@ function identities(navigation, workspaces, routes, info) {
   const listed = indexed(navigation.workspaces)
   const panes = indexed(navigation.panes)
   const checkouts = indexed(navigation.checkouts)
-  const browser = browserOwners(navigation, info, listed, panes, checkouts)
+  const owners = sidebarOwners(navigation, info, listed, panes, checkouts)
   const git = workspaceGit(info, navigation)
   const { mainChat, sessions } = workspaceSessions(navigation, info.id)
   const byId = new Map()
   for (const row of workspaces) {
     const w = listed.get(row.id)
     if (!w?.createdAt) continue
+    const workspaceOwner = owners.workspace(row.id)
     const terminals = new Map()
     const browsers = new Map()
     const chats = new Map()
     const main = mainChat(w, row.home)
     for (const tab of row.home ? [row.home, ...row.tabs] : row.tabs) {
       if (tab.kind === "browser") {
-        browsers.set(tab.id, browser.page(row.id, tab.id))
+        browsers.set(tab.id, owners.page(row.id, tab.id))
       } else if (tab.kind === "terminal") {
         const pane = panes.get(tab.id.slice("terminal:".length))
         const checkout = checkoutKey(checkouts, w, pane)
@@ -150,7 +164,7 @@ function identities(navigation, workspaces, routes, info) {
         if (target && pane?.createdAt && checkout !== undefined)
           chats.set(tab.id, {
             route: target,
-            notice: noticeSnapshot(session),
+            notice: owners.notice(w, pane, session),
             key: JSON.stringify([pane.createdAt, checkout, session?.cwd])
           })
       }
@@ -171,7 +185,8 @@ function identities(navigation, workspaces, routes, info) {
           .filter((tab) => (tab.kind && tab.kind !== "chat") || routes.has(tab.id))
           .map((tab) => tab.id)
       ),
-      browserOwner: browser.workspace(row.id),
+      browserOwner: workspaceOwner,
+      noticeOwner: workspaceOwner,
       browsers,
       terminals,
       chats
@@ -201,6 +216,7 @@ export function watchSidebar({
   let result
   let generation = 0
   let reload = false
+  const notices = sidebarNotices()
   const known = identities(navigation, view.workspaces, routes, info)
   const attention = attentionPost
     ? sidebarAttention({
@@ -254,12 +270,12 @@ export function watchSidebar({
       return false
     }
   }
-  function changes(listing) {
+  function changes(listing, complete) {
     const fresh = projectNavigation(info, listing)
     const observed = identities(listing, fresh.workspaces, fresh.routes, info)
     attention?.project(listing, fresh.workspaces, fresh.routes)
     const sidebar = []
-    const updates = []
+    const updates = new Map()
     for (const row of fresh.workspaces) {
       const old = known.get(row.id)
       const current = observed.get(row.id)
@@ -309,17 +325,18 @@ export function watchSidebar({
         if (matches && row.home && current.mainId === row.home.id)
           entry.main_session_id = row.home.id
       }
+      if (hasDetails(entry)) sidebar.push(entry)
+      if (!old.noticeOwner || old.noticeOwner !== current.noticeOwner) continue
       for (const [chat, next] of current.chats) {
         if (chat === row.home?.id && !matches) continue
         const previous = old.chats.get(chat)
-        if (sameChat(previous, next)) updates.push({ workspace: row.id, chat, previous, next })
+        if (sameChat(previous, next)) updates.set(previous, next)
       }
-      if (hasDetails(entry)) sidebar.push(entry)
     }
-    if (view.browser_access && completeListing(listing))
-      browserChanges(listing, info, known, sidebar)
+    if (view.browser_access && complete) browserChanges(listing, info, known, sidebar)
+    if (complete) notices.update(known, updates)
     const reply = { sidebar }
-    if (registry && !completeListing(listing)) reload = true
+    if (registry && !complete) reload = true
     else if (registry) {
       const plan = registry.prepare({ listing, fresh, observed, known, sameChat })
       reload = publishArrivals(reply, plan)
@@ -339,18 +356,12 @@ export function watchSidebar({
       }
       if (arrivals.length) attention?.project(listing, arrivals, routes, true, true)
     }
-    const notices = []
-    for (const { workspace, chat, previous, next } of updates) {
-      const change = advanceNotice(previous, next)
-      if (change && notices.length < 64) notices.push({ workspace, chat, ...change })
-    }
-    if (notices.length) reply.notices = notices
     return reply
   }
   async function read(revision, observe) {
     const latest = cursor((await get("events/cursor")).cursor)
     if (latest < through) throw new Error("Event cursor moved backwards")
-    const unchanged = latest === through && !reload && !mirror?.ready(clock())
+    const unchanged = latest === through && !reload && !notices.pending && !mirror?.ready(clock())
     if (unchanged && !observe) return { unchanged: true, through }
     const listing = await get("navigation")
     if (cursor(listing.eventCursor) < latest) throw new Error("Stale navigation")
@@ -384,13 +395,15 @@ export function watchSidebar({
     if (!reply.ok) return reply
     try {
       reload = false
-      if (listing) Object.assign(reply, changes(listing))
+      const complete = completeListing(listing)
+      if (listing) Object.assign(reply, changes(listing, complete))
       placement?.(listing, reply)
       for (const row of reply.sidebar ?? []) {
         if (row.name) known.get(row.id).name = row.name
       }
       through = reply.through
       const extra = activity?.()
+      if (complete) notices.publish(reply)
       if (extra) {
         const update = { ...reply, ...extra }
         if (Buffer.byteLength(JSON.stringify(update)) + 1 < 2 ** 20) return update

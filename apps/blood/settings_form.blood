@@ -61,7 +61,7 @@ fn settings_general(s: State, width: f32, mut v: ui.View<Msg>) {
     } else {
         archived_settings(s, width, mut v)
     }
-    if settings_can_open_permissions(s) { permission_section(s, width, false, mut v) }
+    if settings_can_open_permissions(s) { permission_section(s, width, mut v) }
     if !s.settings.server.inline_privacy { privacy_section(s, width, mut v) }
     appearance_section(s, width, mut v)
 }
@@ -80,19 +80,17 @@ priv fn archived_settings(s: State, width: f32, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn permission_section(s: State, width: f32, notifications: bool, mut v: ui.View<Msg>) {
+priv fn permission_section(s: State, width: f32, mut v: ui.View<Msg>) {
     v.col("permissions", ui.Box { gap: 10.0 }) { mut v =>
         form_title(s.colors, "Permissions", mut v)
         let card = form_box(s.colors, mut v)
         v.col("rows", card) { mut v =>
-            if !notifications {
-                permission_row(s.colors, 1, "internaldrive", "Full Disk Access", "Agents can reach all your files", width, mut v)
-                form_divider(s.colors, "line-1", mut v)
-                permission_row(s.colors, 2, "rectangle.dashed.badge.record", "Screen Recording", "Computer Use, live previews, and screen sharing into this Mac", width, mut v)
-                form_divider(s.colors, "line-2", mut v)
-                permission_row(s.colors, 3, "accessibility", "Accessibility", "Computer Use clicks and typing, and remote control during screen sharing", width, mut v)
-                form_divider(s.colors, "line-3", mut v)
-            }
+            permission_row(s.colors, 1, "internaldrive", "Full Disk Access", "Agents can reach all your files", width, mut v)
+            form_divider(s.colors, "line-1", mut v)
+            permission_row(s.colors, 2, "rectangle.dashed.badge.record", "Screen Recording", "Computer Use, live previews, and screen sharing into this Mac", width, mut v)
+            form_divider(s.colors, "line-2", mut v)
+            permission_row(s.colors, 3, "accessibility", "Accessibility", "Computer Use clicks and typing, and remote control during screen sharing", width, mut v)
+            form_divider(s.colors, "line-3", mut v)
             permission_row(s.colors, 4, "bell.badge", "Notifications", "Review alerts and sounds in System Settings", width, mut v)
         }
     }
@@ -101,7 +99,6 @@ priv fn permission_section(s: State, width: f32, notifications: bool, mut v: ui.
 fn settings_notifications(s: State, width: f32, mut v: ui.View<Msg>) {
     if settings_can_open_permissions(s) {
         notification_sections(s, width, mut v)
-        permission_section(s, width, true, mut v)
         return
     }
     let note = if s.demonstration { "System notification settings are unavailable in this preview." }

@@ -25,7 +25,7 @@ export function activityRoute(route) {
 
 export function openRoute(route) {
   return (
-    /^@sidebar(?::bots)?$/.test(route) ||
+    /^@sidebar(?::(?:alerts|bots))?$/.test(route) ||
     reviewRoute(route) ||
     inspectorRoute(route) ||
     workspaceLinkRoute(route) ||

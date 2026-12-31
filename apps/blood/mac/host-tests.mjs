@@ -22,6 +22,13 @@ export function testHost(scratch) {
     "-Werror"
   ])
   execFileSync(sounds, [], { stdio: "inherit", timeout: 30000 })
+  for (const test of ["NoticeFeedback", "SoundCatalog"]) {
+    const program = join(scratch, test + "Tests")
+    const sources = [test + "Tests.m"]
+    if (test === "SoundCatalog") sources.unshift("../sound_catalog.m")
+    compile(sources, program, ["-framework", "AVFoundation", "-Wall", "-Wextra", "-Werror"])
+    execFileSync(program, [], { stdio: "inherit", timeout: 30000 })
+  }
   const video = join(scratch, "VideoTests")
   compile(["VideoTests.m"], video, [
     "-framework",

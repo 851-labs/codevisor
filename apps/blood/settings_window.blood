@@ -10,6 +10,7 @@ extern service SettingsHost {
     fn notice_status() -> u64 = "codevisor_notice_status"
     fn notice_authorize() = "codevisor_notice_authorize"
     fn notice_preview(sound: u64) -> u64 = "codevisor_notice_preview"
+    fn notice_result() -> u64 = "codevisor_notice_result"
     fn notice_test(sound: u64) -> u64 = "codevisor_notice_test"
     fn notice_post(key: [u8], title: [u8], action: u64, sound: u64) -> u64 = "codevisor_notice_post"
     fn notice_clear(key: [u8]) = "codevisor_notice_clear"
@@ -262,4 +263,8 @@ priv fn settings_command_focus(menu: CommandMenu, focus: ui.Id) -> bool {
     if focus == command_search() { return true }
     let .Some(i) = menu.row_focus else { return false }
     i < menu.visible.len() && focus == command_id().child("results").child("row-${i}")
+}
+
+fn settings_need_dispatch(settings: SettingsState) -> bool {
+    settings.server.dispatch || (settings.write is .Some && !settings.pending)
 }

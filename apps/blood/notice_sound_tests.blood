@@ -1,0 +1,133 @@
+namespace codevisor
+
+priv fn tone_settings() -> SettingsState {
+    let settings = SettingsState { visible: true }
+    settings_navigate(mut settings.history, .Notifications)
+    settings.notices.sounds.loaded = true
+    settings.notices.sounds.items = [ImportedTone { name: "Rain", index: 125_000_000_000_000 }]
+    settings.prefs.notifications = true
+    move settings
+}
+
+test "Notification library IDs survive restart without leaking paths or allowing deletion" {
+    let settings = tone_settings()
+    let index = 1_000_000_000_000_000u64
+    let high = 1_999_999_999_999_999u64
+    assert tone_index(tone_name(index)) == index && tone_index(tone_name(high)) == high
+    assert tone_index("system-0999999999999999") == 0 && tone_index("system-2000000000000000") == 0
+    assert tone_index("system-10000000000000x0") == 0 && tone_index("system-100000000000000") == 0
+    assert tone_index("custom-1000000000000000") == 0
+    assert !available_sound(settings.notices.sounds, index)
+    let installed: Vec<ImportedTone> = [ImportedTone { name: "Morning", index }]
+    let json = std.json.encode<Vec<ImportedTone>>(installed)
+    settings.notices.sounds.installed = decode_tones(json, true)
+    assert available_sound(settings.notices.sounds, index)
+    assert decode_tones(json, false).is_empty()
+    assert sound_label(settings.notices.sounds, index) == "Morning"
+    notice_preference(mut settings, .Tone { action: true, index })
+    assert settings.prefs.action_tone == "system-1000000000000000"
+    let again = initial_settings(.Some(settings.prefs.clone()), false, .None)
+    assert !again.locked && notice_tone(again.prefs, true) == index
+    assert sound_label(again.notices.sounds, index) == "Unavailable"
+    settings.notices.sounds.confirming = index
+    forget_sound(mut settings, index)
+    assert settings.write is .None && settings.notices.sounds.deleting == 0
+    assert notice_tone(settings.prefs, true) == index
+}
+
+test "Notification sound listings reject invalid identifiers duplicate items and oversize names" {
+    for name in ["", "A", "This sound is longer than its allotted space. This sound is longer than its allotted space. This sound is longer than its allotted space."] {
+        let items: Vec<ImportedTone> = [ImportedTone { name: name.clone(), index: 1_200_000_000_000_000 }]
+        let json = std.json.encode<Vec<ImportedTone>>(items)
+        assert decode_tones(json, true).is_empty() == (name != "A")
+        items.push(ImportedTone { name: "Same ID", index: 1_200_000_000_000_000 })
+        assert decode_tones(std.json.encode<Vec<ImportedTone>>(items), true).is_empty()
+    }
+    let settings = tone_settings()
+    let json = std.json.encode<Vec<ImportedTone>>(settings.notices.sounds.items)
+    assert decode_tones(json, true).is_empty() && decode_tones(json, false).len() == 1
+    assert decode_tones("not json", false).is_empty()
+}
+
+test "Notification sound import selects only the initiating event after a verified add" {
+    for action in [false, true] {
+        let settings = tone_settings()
+        queue_notice(mut settings, .Choose { action })
+        queue_notice(mut settings, .Import { action: !action })
+        assert settings.notices.command == .None
+        queue_notice(mut settings, .Import { action })
+        assert settings.notices.command == .Import { action }
+        assert settings.notices.sounds.choosing is .None
+        settings.notices.sounds.assign = .Some(action)
+        let other = notice_tone(settings.prefs, !action)
+        let result = 125_000_000_000_000u64
+        assert imported_selection(mut settings, result)
+        assert notice_tone(settings.prefs, action) == result && notice_tone(settings.prefs, !action) == other
+        assert !imported_selection(mut settings, result)
+    }
+}
+
+test "Notification imports never change unrelated settings or override a pending preference" {
+    for reason in ["left", "disabled", "locked", "pending", "unknown", "inactive", "standalone", "other"] {
+        let settings = tone_settings()
+        settings.persist = true
+        if reason != "standalone" { settings.notices.sounds.assign = .Some(false) }
+        if reason == "left" { leave_sounds(mut settings.notices) }
+        if reason == "disabled" { settings.prefs.notice_sounds = false }
+        if reason == "locked" { settings.locked = true }
+        if reason == "pending" { settings.pending = true }
+        if reason == "inactive" { settings.visible = false }
+        if reason == "other" { settings_navigate(mut settings.history, .General) }
+        let index = if reason == "unknown" { 125_000_000_000_001u64 } else { 125_000_000_000_000u64 }
+        assert !imported_selection(mut settings, index)
+        assert settings.notices.sounds.assign is .None && settings.write is .None
+        assert settings.prefs.finished_tone == "Glass"
+    }
+    let settings = tone_settings()
+    settings.persist = true
+    settings.notices.sounds.assign = .Some(false)
+    assert imported_selection(mut settings, 125_000_000_000_000)
+    assert settings.write is .Some(w) && w.key == "finished_tone" && w.value == "custom-125000000000000"
+    assert settings_need_dispatch(settings)
+    settings.pending = true
+    assert !settings_need_dispatch(settings)
+    assert settings.prefs.finished_tone == "Glass"
+}
+
+test "Notification settings respect disabled parent switches when handling stale actions" {
+    let settings = tone_settings()
+    queue_notice(mut settings, .Choose { action: true })
+    notice_preference(mut settings, .Sounds)
+    assert settings.notices.sounds.choosing is .None && !settings.prefs.notice_sounds
+    notice_preference(mut settings, .Tone { action: true, index: 4 })
+    assert settings.prefs.action_tone == "Ping"
+    queue_notice(mut settings, .Preview { action: true })
+    assert settings.notices.command == .None
+    notice_preference(mut settings, .Notifications)
+    notice_preference(mut settings, .Sounds)
+    notice_preference(mut settings, .Banners)
+    assert !settings.prefs.notifications && !settings.prefs.notice_sounds && settings.prefs.notice_banners
+    queue_notice(mut settings, .Authorize)
+    assert settings.notices.command == .None
+    queue_notice(mut settings, .Choose { action: false })
+    assert settings.notices.sounds.choosing is .None
+}
+
+test "Notification test feedback waits for macOS and handles late failure and timeout" {
+    let settings = tone_settings()
+    notice_feedback(mut settings, 1)
+    let revision = settings.revision
+    assert settings.notices.testing && !settings.notices.result.contains("sent")
+    notice_feedback(mut settings, 1)
+    queue_notice(mut settings, .Test)
+    assert settings.revision == revision && settings.notices.command == .None
+    notice_feedback(mut settings, 3)
+    assert !settings.notices.testing && settings.notices.result.contains("couldn’t")
+    notice_feedback(mut settings, 4)
+    assert settings.notices.failure
+    notice_feedback(mut settings, 1)
+    notice_feedback(mut settings, 5)
+    assert !settings.notices.testing && settings.notices.result.contains("confirm")
+    notice_feedback(mut settings, 2)
+    assert !settings.notices.failure && settings.notices.result.contains("sent to macOS")
+}

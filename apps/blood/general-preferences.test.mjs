@@ -419,3 +419,25 @@ test("forgetting a sound leaves a newer choice and unrelated preferences intact"
     })
   )
 })
+
+test("installed notification tones persist by bounded catalog ID and cannot be removed", (t) => {
+  const { store, repo } = fixture(t)
+  const a = "system-1000000000000000"
+  const b = "system-1999999999999999"
+  assert.ok(store.change(request("finished_tone", a)).ok)
+  assert.ok(store.change(request("action_tone", b)).ok)
+  for (const invalid of [
+    "system-2000000000000000",
+    "system-0999999999999999",
+    "system-100000000000000",
+    "system-100000000000000a",
+    "system-/path/to/audio.wav"
+  ])
+    assert.deepEqual(store.change(request("action_tone", invalid)), rejected)
+  assert.deepEqual(store.change(request("forget_tone", a)), rejected)
+  assert.deepEqual(generalPreferences(repo).load().preferences, {
+    ...defaults,
+    finished_tone: a,
+    action_tone: b
+  })
+})
