@@ -33,6 +33,19 @@ const serve = (
   env: Readonly<Record<string, string>> = {}
 ): Served => start(home, ["--db", databaseIn(home), ...flags], env)
 
+const serverEnvironment = (home: string) =>
+  process.platform === "win32"
+    ? {
+        PATH: process.env["PATH"],
+        SystemRoot: process.env["SystemRoot"],
+        USERPROFILE: home,
+        LOCALAPPDATA: home,
+        APPDATA: home,
+        TEMP: join(home, "tmp"),
+        TMP: join(home, "tmp")
+      }
+    : { PATH: "/usr/bin:/bin", SHELL: "/bin/sh" }
+
 const start = (
   home: string,
   flags: ReadonlyArray<string>,
@@ -40,9 +53,8 @@ const start = (
 ): Served => {
   const child = spawn(binary, ["serve", "--host", "127.0.0.1", ...flags], {
     env: {
-      PATH: "/usr/bin:/bin",
+      ...serverEnvironment(home),
       HOME: home,
-      SHELL: "/bin/sh",
       TMPDIR: join(home, "tmp"),
       CODEVISOR_BLOOD_RUNNER: runner,
       CODEVISOR_TERMINAL_RESOURCES: resources,
@@ -61,6 +73,18 @@ const start = (
     await exit
   })
   return { child, output: () => text, exit }
+}
+
+const stopServer = async (served: Served, url: string, signal: "SIGTERM" | "SIGINT") => {
+  if (process.platform === "win32") {
+    const response = await fetch(`${url}/v1/shutdown`, { method: "POST" })
+    expect(response.status).toBe(202)
+    expect(await response.json()).toEqual({ ok: true })
+    expect(await served.exit).toBe(0)
+    return
+  }
+  served.child.kill(signal)
+  expect(await served.exit).toBe(signal === "SIGTERM" ? 143 : 130)
 }
 
 const homeWithTmp = (): string => {
@@ -107,6 +131,7 @@ test("starts from an empty folder, says so in its status files, and stops cleanl
   expect(await (await fetch(`${url}/v1/health`)).json()).toMatchObject({
     ok: true,
     bootId: "boot-1",
+    ...(process.platform === "win32" ? { git: "ready" } : {}),
     version: "3.2.1"
   })
   expect(await (await fetch(`${url}/v1/info`)).json()).toMatchObject({
@@ -124,8 +149,7 @@ test("starts from an empty folder, says so in its status files, and stops cleanl
   )
   expect(stateIn(home, "data-upgrade.json")).toMatchObject({ bootId: "boot-1", state: "completed" })
 
-  served.child.kill("SIGTERM")
-  expect(await served.exit).toBe(143)
+  await stopServer(served, url, "SIGTERM")
   expect(existsSync(`${databaseIn(home)}.server-owner.json`)).toBe(false)
   expect(existsSync(`${databaseIn(home)}.lock`)).toBe(false)
 })
@@ -135,8 +159,7 @@ test("keeps its identity and its port after a restart", async () => {
   const first = serve(home, ["--preferred-port", String(await freePort())])
   const url = await ready(home, first)
   const before = await (await fetch(`${url}/v1/info`)).json()
-  first.child.kill("SIGINT")
-  expect(await first.exit).toBe(130)
+  await stopServer(first, url, "SIGINT")
 
   const second = serve(home, ["--preferred-port", String(await freePort())])
   expect(await ready(home, second)).toBe(url)
@@ -174,7 +197,10 @@ test("moves to the next port when the preferred one is taken, but not when it's 
 
 test("leaves with its app and answers a shutdown request with a clean exit", async () => {
   const home = homeWithTmp()
-  const app = spawn("/bin/sleep", ["60"])
+  const app =
+    process.platform === "win32"
+      ? spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"])
+      : spawn("/bin/sleep", ["60"])
   onTestFinished(() => void app.kill("SIGKILL"))
   const owned = serve(home, [
     "--preferred-port",

@@ -163,7 +163,7 @@ priv fn serve_app(app: server.app.App, port: u16, move doorkeeper: Doorkeeper, o
     app.start_work(port)
     overseer.now_serving()
     startup.reach(.Ready)
-    app.wait_for_word(signals)
+    app.wait_for_word(signals, { => overseer.is_abandoned() })
 }
 
 priv fn told_in(recovered: Result<Option<std.sys.Signal>, server.db.Failure>) -> Option<std.sys.Signal> fails { server.thrown.Thrown } {

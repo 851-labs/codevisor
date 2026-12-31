@@ -6,6 +6,7 @@ on:
     paths:
       - apps/server-blood/**
       - apps/server-conformance/runner/**
+      - apps/server-conformance/app/serve.test.ts
       - packages/devtools/src/blood-*.ts
       - scripts/blood.lock.json
       - .github/workflows/check-server-blood-windows.yml
@@ -39,3 +40,5 @@ jobs:
           node apps/server-blood/dev.mjs programs codevisor-runner codevisor-desk codevisor-server
       - name: Exercise a terminal and restart the runner
         run: node apps/server-conformance/run.mjs runner windows
+      - name: Serve, stop and restart on Windows
+        run: node apps/server-conformance/run.mjs app serve.test.ts -t "starts from an empty|keeps its identity|refuses a second|moves to the next|leaves with its app"
