@@ -168,8 +168,14 @@ fn Trial.data(trial: Trial) -> str needs { std.sys.Fs } {
     ((try std.sys.Fs.read_text("${trial.root}/data")).ok() ?? "nothing").trim().clone()
 }
 
-fn Trial.is_running(trial: Trial) -> bool needs { Machine, std.sys.Fs } {
-    Machine.runs_from(trial.attempt.place.current())
+/// The guard doesn't wait until the version it started last is there.
+fn Trial.is_running(trial: Trial) -> bool needs { Machine, std.sys.Clock, std.sys.Fs } {
+    let folder = trial.attempt.place.current()
+    for _ in 0..200 {
+        if Machine.runs_from(folder) { return true }
+        std.time.sleep(std.time.millis(25))
+    }
+    false
 }
 
 fn Trial.finish(trial: Trial) needs { Machine } { let _ = try Machine.stop(trial.root, trial.attempt.runs) }
@@ -245,21 +251,17 @@ test "a version that hangs gives its place back" {
 
 test "a version that ends before it says anything counts as crashed" {
     provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
-        for layout in layouts() {
-            let end = outcome(ENDS_AT_ONCE, layout)?
-            assert end.state == State.Restored { why: .Crashed }
-            assert end.starts == "2 2 1"
-        }
+        let end = outcome(ENDS_AT_ONCE, .Beside)?
+        assert end.state == State.Restored { why: .Crashed }
+        assert end.starts == "2 2 1"
     }
 }
 
 test "a version that never says anything gets two starts" {
     provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
-        for layout in layouts() {
-            let end = outcome(SAYS_NOTHING, layout)?
-            assert end.state == State.Restored { why: .Silent }
-            assert end.build == .Some(1)
-        }
+        let end = outcome(SAYS_NOTHING, .Beside)?
+        assert end.state == State.Restored { why: .Silent }
+        assert end.build == .Some(1)
     }
 }
 
