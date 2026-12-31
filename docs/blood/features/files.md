@@ -1,0 +1,23 @@
+# File tree, search and transfers
+
+## Browse and move
+
+- Open Inspector → Files for current checkout. Show No Folder separately from No Files, loading directory, unreadable subtree and offline machine. Fold nested paths, expand on demand, reveal active file, retain valid selection on refresh. Preview or open permanently in a tab.
+- Open File picker shows current and recent files and scoped search. Distinguish loading, searching, empty folder, no matches, partial search, limit reached and failed listing with refresh/retry. Expose hidden files where supported. Keep long paths distinguishable.
+- Click, extend range or toggle individual entries. ↑/↓ move, Shift extends, → expands, ← collapses, ⌘↑ parent, ⌘↓ or ⌘O opens, Space previews, Return renames, typing selects by prefix. ⌘A selects all, ⌘C copies, ⌘Delete removes. Context actions include Rename, Copy, Copy Path, Open in New Tab, Preview, Add to Chat and download as available.
+- Drag files out, into chat or into a folder. Stage remote selections, copy files or directory archives, track uploading/copying/deleting, dismiss status and report failures. Propagate rename to open paths. Local Move to Trash and permanent remote Delete have different recovery guarantees. Warn before irreversible remote deletion. Saved attachments have no source-tree editing.
+
+## State and service
+
+User defaults `fileRecents.{machine}.{root}` keep 20 within-root files. Pane location survives via layout. Selection, search and progress are transient. Under `/v1/fs` use `/entries?path=…&showHidden=…`, `/search`, `/file` (GET, HEAD and transfer writes), `/archive`, `/mkdir`, `/move`, `/delete`. Attachments use `/v1/files/{id}`. Refresh affected directories after operations and checkout changes. No independent tree event socket.
+
+**Reconsider** Search limit and partially unreadable results can look complete. Keep both qualifications visible even with matches.
+
+## Swift references
+
+- `apps/macos/Codevisor/Features/Session` — [WorkspaceInspectorFileTreeView.swift](../../../apps/macos/Codevisor/Features/Session/WorkspaceInspectorFileTreeView.swift), [WorkspaceInspectorFileTreeModel.swift](../../../apps/macos/Codevisor/Features/Session/WorkspaceInspectorFileTreeModel.swift), [WorkspaceInspectorFileTreeFolding.swift](../../../apps/macos/Codevisor/Features/Session/WorkspaceInspectorFileTreeFolding.swift), [WorkspaceFileRemoval.swift](../../../apps/macos/Codevisor/Features/Session/WorkspaceFileRemoval.swift), [WorkspaceFileTransfers.swift](../../../apps/macos/Codevisor/Features/Session/WorkspaceFileTransfers.swift), [WorkspaceFileTransferOperations.swift](../../../apps/macos/Codevisor/Features/Session/WorkspaceFileTransferOperations.swift), [FileClipboard.swift](../../../apps/macos/Codevisor/Features/Session/FileClipboard.swift)
+- `packages/swift/CodevisorUI/Sources/CodevisorUI` — [FileTreeSelection.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/FileTreeSelection.swift), [FileTreeKeyCommand.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/FileTreeKeyCommand.swift), [TypeSelectBuffer.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/TypeSelectBuffer.swift), [FileBrowserView.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/FileBrowserView.swift), [FileExplorerSearch.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/FileExplorerSearch.swift), [FileRecents.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/FileRecents.swift), [MacFileOpenPicker.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/MacFileOpenPicker.swift)
+- `apps/macos/Codevisor/Features/FileLightbox` — [MacFileTransfers.swift](../../../apps/macos/Codevisor/Features/FileLightbox/MacFileTransfers.swift)
+- `packages/swift/CodevisorClient/Sources/CodevisorClient` — [CodevisorServerClient+Documents.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Documents.swift), [CodevisorServerClient+FileTransfers.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+FileTransfers.swift)
+
+[All areas](README.md)
