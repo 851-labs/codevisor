@@ -25,6 +25,7 @@ pub struct State {
     /// Follows the system unless told otherwise.
     pub appearance: ui.Appearance = .System
     pub tools: dev_tools.tools.DevTools = dev_tools.tools.DevTools.new()
+    priv desktop_event: Option<client.workspaces.DesktopEvent> = .Some(.Register)
     priv known: client.workspaces.Snapshot
     /// What the page shows. The sidebar has it selected.
     priv shown: client.sidebar.Selection = .NewChat
@@ -97,4 +98,11 @@ pub fn State.document(s: State) -> Option<Msg> needs { client.workspaces.Documen
     let i = s.page_index() ?? return .None
     let m = s.pages[i].document() ?? return .None
     .Some(.Page(s.pages[i].id().to_owned(), move m))
+}
+
+pub fn State.update_desktop(mut s: State) needs { client.workspaces.Desktop } {
+    if s.desktop_event is .Some(event) {
+        s.desktop_event = .None
+        client.workspaces.Desktop.publish(event)
+    }
 }

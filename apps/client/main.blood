@@ -53,6 +53,7 @@ priv fn App.run_turn(
         ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket, std.sys.Process, std.sys.Clock
         std.sys.Fs, std.sys.Stdio
     } {
+    provide { LiveDesktop(sh.host_handle()) } { a.window.update_desktop() }
     let first = std.mem.take(mut a.first)
     for m in move first { a.send(mut w, move m) }
     provide { samples.Documents } {
@@ -71,4 +72,13 @@ priv fn App.run_turn(
 }
 fn App.send(mut a: App, mut w: ui.Scene<window.Msg>, move m: window.Msg) {
     ui.dispatch_with(mut w, mut a, move m, { a, mut v => draw_window(.Main, a, mut v) }, on)
+}
+
+priv layer LiveDesktop(host: u64): workspaces.Desktop needs { ui.WindowHost } {
+    fn publish(event: workspaces.DesktopEvent) {
+        match event {
+            .Register => ui.engine.status_item(host, "Codevisor")
+            .Question => ui.engine.notify(host, "An agent is waiting for your answer.")
+        }
+    }
 }

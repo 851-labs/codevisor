@@ -112,3 +112,10 @@ test "each command has a name and a key of its own" {
         assert keys.insert(keymap.tooltip(c.id(), ""))
     }
 }
+
+test "the first turn registers with the desktop once" {
+    let s = State.new(client.samples.snapshot())
+    assert s.desktop_event is .Some(.Register)
+    provide { client.samples.Desktop } { s.update_desktop() }
+    assert s.desktop_event is .None
+}

@@ -543,6 +543,8 @@ typedef struct WinShell {
     uint64_t          self_handle;
     DWORD             owner_tid;
     HWND              hwnd;
+    WCHAR             tray_title[64];
+    UINT              taskbar_created;
     HMENU             bar;
     uint32_t          bar_token;
     HANDLE            wake_event;
@@ -1965,7 +1967,14 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
     }
 
+    if (s->taskbar_created && msg == s->taskbar_created) {
+        tray_install(s);
+        return 0;
+    }
     switch (msg) {
+        case WM_TRAY:
+            tray_event(s, wp, lp);
+            return 0;
         case WM_APP_WAKE:
             ui_shell_wake_clear(&s->core.wake);
             return 0;
@@ -3297,6 +3306,10 @@ static void destroy_shell(WinShell *s, bool save_png) {
     }
 
     if (s->hwnd) {
+        if (*s->tray_title) {
+            NOTIFYICONDATAW data = tray_data(s);
+            Shell_NotifyIconW(NIM_DELETE, &data);
+        }
         if (s->com_init) RevokeDragDrop(s->hwnd);
         DestroyWindow(s->hwnd);
         s->hwnd = NULL;

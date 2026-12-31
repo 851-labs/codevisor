@@ -116,6 +116,8 @@ int main(void) {
     uint64_t host = blood_ui_open(640, 400, (void *)"Window", 6, UI_WINDOW_HEADLESS_DAEMON | UI_WINDOW_SCALE_1X);
     assert(host);
     assert(!ui_win_hwnd_for_host(host));
+    assert(!blood_ui_ask(host, 7, 0, (void *)"Window", 6));
+    assert(!blood_ui_ask(host, 8, 0, (void *)"Test", 4));
     assert(blood_ui_read_pixels(host, NULL, 0) == ((640ull << 32) | 400));
     assert(blood_ui_private_board((const uint8_t *)"text", 4, NULL, 0, 0));
     const uint8_t sample[] = "a\xc3\xa9\xf0\x9f\x98\x80";
@@ -139,6 +141,7 @@ int main(void) {
     assert(host);
     HWND hwnd = ui_win_hwnd_for_host(host);
     assert(hwnd && !IsWindowVisible(hwnd));
+    assert(!blood_ui_ask(host, 7, 0, (void *)"Window", 6));
     test_panels();
     test_drop(host);
     test_file_drop(host);
