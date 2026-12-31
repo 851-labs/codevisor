@@ -15,7 +15,7 @@ function indexed(rows) {
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 
-function terminalKey(value) {
+export function terminalKey(value) {
   if (validId(value)) return true
   return (
     typeof value === "string" &&
@@ -93,7 +93,7 @@ function terminalOwners(info, navigation, workspaces, target) {
           pane: pane.createdAt,
           project: [project.id, project.createdAt],
           workspace: [root.id, root.createdAt],
-          checkout: [checkout.id, checkout.createdAt, checkoutIdentity(checkout.path)],
+          checkout: [checkout.id, checkout.createdAt, checkoutIdentity(checkout.path, info)],
           cwd: checkout.path
         })
       } catch {
@@ -142,15 +142,34 @@ function runtime(reply) {
 }
 
 export function terminalScreens(context, get, write, connection) {
-  const { info, navigation, view } = context
+  const { info, navigation, view, project = projectNavigation } = context
   const owners = terminalOwners(info, navigation, view.workspaces)
-  for (const workspace of view.workspaces) {
-    for (const tab of workspace.tabs) if (owners.has(tab.id)) tab.terminal_access = true
+  const known = new Map(owners)
+  function present(workspaces, accepted) {
+    for (const workspace of workspaces) {
+      for (const tab of workspace.tabs) {
+        if (tab.kind !== "terminal") continue
+        const existing = known.get(tab.id)
+        if (existing && !isDeepStrictEqual(accepted.get(tab.id), existing)) accepted.delete(tab.id)
+        if (accepted.has(tab.id)) tab.terminal_access = true
+      }
+      if (connection.terminal)
+        workspace.tabs = workspace.tabs.filter(
+          (tab) => tab.kind !== "terminal" || accepted.has(tab.id)
+        )
+    }
   }
+  present(view.workspaces, owners)
   function bind(listing, workspace, tab, sessionId, checkout) {
     const owner = terminalOwners(info, listing, [workspace], tab.id).get(tab.id)
-    if (owner?.sessionId !== sessionId || !isDeepStrictEqual(owner.checkout[2], checkout))
+    if (
+      known.has(tab.id) ||
+      owner?.sessionId !== sessionId ||
+      !isDeepStrictEqual(owner.checkout[2], checkout)
+    )
       throw new Error("New terminal changed")
+    context.terminalAdded?.(listing, workspace, tab)
+    known.set(tab.id, owner)
     owners.set(tab.id, owner)
   }
   const start = terminalStart(context, get, write, bind)
@@ -158,9 +177,10 @@ export function terminalScreens(context, get, write, connection) {
   let offer
   async function verify(id, owner) {
     const latest = await get("navigation")
-    const visible = projectNavigation(info, latest).workspaces
+    const visible = project(info, latest).workspaces
     const now = terminalOwners(info, latest, visible, id).get(id)
-    if (!isDeepStrictEqual(now, owner)) throw new Error("Terminal changed")
+    if (owners.get(id) !== owner || !isDeepStrictEqual(now, owner))
+      throw new Error("Terminal changed")
   }
   async function attach({ sessionId, cwd }) {
     return runtime(
@@ -207,7 +227,7 @@ export function terminalScreens(context, get, write, connection) {
     const reason = await sendTerminalInput(connection, target, request.data, current)
     return { route, ok: reason === "sent", reason }
   }
-  return async (route) => {
+  async function handle(route) {
     if (route.startsWith("@terminal-live:")) return live(route)
     if (route.startsWith("@terminal-plan:") || route.startsWith("@terminal-create:")) {
       offer = undefined
@@ -254,4 +274,27 @@ export function terminalScreens(context, get, write, connection) {
       throw error
     }
   }
+
+  handle.stage = (workspaces, listing, map, append = false) => {
+    const install = start.stage(workspaces, listing, map, append)
+    const next = terminalOwners(info, listing, workspaces)
+    present(workspaces, next)
+    return () => {
+      install()
+      if (!append)
+        for (const id of owners.keys()) {
+          if (next.has(id)) continue
+          owners.delete(id)
+          attached.delete(id)
+          if (offer?.id === id) offer = undefined
+        }
+      for (const [id, owner] of next) {
+        if (owners.has(id)) continue
+        known.set(id, owner)
+        owners.set(id, owner)
+      }
+      live.reconcile()
+    }
+  }
+  return handle
 }

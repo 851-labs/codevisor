@@ -101,7 +101,7 @@ fn dispatch_terminal_entry(mut s: State, requests: std.sync.Channel<str>) -> boo
         let data = std.json.encode<TerminalLine>(body)
         "${key}:${data}"
     }
-    if requests.try_send(move line) is .Ok {
+    if requests.try_send(machine_query(current_relay(s), move line)) is .Ok {
         s.terminal.pending = move key
         if entry.preparing { s.terminal.checking = entry.draft }
         if entry.queued { s.terminal.entry.text = "" }

@@ -18,8 +18,8 @@ export async function relayLibraries() {
           'export { machineRelay } from "./cloud-relay.mjs"',
           'export { generateDeviceKeyPair } from "../../../packages/cloud-crypto/src/index.ts"',
           'export { ChannelReceiver } from "../../../packages/cloud-client/src/channel-receiver.ts"',
-          'export { httpChannelHandler } from "../../../packages/cloud-client/src/node-proxy.ts"',
-          'export { chunkFrames,headFrame } from "../../../packages/cloud-client/src/cloud-proxy.ts"',
+          'export { httpChannelHandler, wsChannelHandler } from "../../../packages/cloud-client/src/node-proxy.ts"',
+          'export { chunkFrames,headFrame,encodeWsFrames,parseWsFrame } from "../../../packages/cloud-client/src/cloud-proxy.ts"',
           'export * from "../../../packages/api/src/cloud-protocol.ts"'
         ].join("\n"),
         resolveDir: dir
@@ -27,7 +27,7 @@ export async function relayLibraries() {
       alias: {
         "@codevisor/api": join(dir, "relay-api.mjs"),
         ws: realpathSync(
-          resolve(dir, "../../../packages/machine-routes/node_modules/ws/lib/websocket.js")
+          resolve(dir, "../../../packages/machine-routes/node_modules/ws/wrapper.mjs")
         )
       },
       conditions: ["@codevisor/source"],
@@ -114,6 +114,10 @@ export function relayPair(lib, options = {}) {
     const machine = new lib.ChannelReceiver({
       secretKey: keys.secretKey,
       channelHandlers: {
+        ws(channel) {
+          if (options.terminal) options.terminal(channel)
+          else channel.close("rejected")
+        },
         http(channel) {
           requests.push(channel.params)
           if (options.proxy) {

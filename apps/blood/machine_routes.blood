@@ -30,7 +30,8 @@ fn accept_machine_page(s: State, page: MachinePage) -> bool {
         } else if occupied_tab(s.navigation, home.id) { return false }
         if !unique_machine_row(mut seen, row.id) || !unique_machine_row(mut seen, home.id) { return false }
         for tab in row.tabs {
-            if tab.kind != "chat" || !unique_machine_row(mut seen, tab.id) { return false }
+            let shell = tab.kind == "terminal" && tab.terminal_access && tab.id.starts_with("terminal:") && tab.id.len() > 9
+            if (tab.kind != "chat" && !shell) || !unique_machine_row(mut seen, tab.id) { return false }
             if !known_machine_tab(s, old, tab.id) { return false }
         }
     }
@@ -57,7 +58,6 @@ fn machine_workspace(workspace: Workspace, relay: str, name: str, limit: u64 = 0
     row.archive_control = false
     row.browser_disabled = true
     row.plugin_access = false
-    row.new_terminal = false
     row.side_project = ""
     row.handle = ""
     row.project_group = "machine:${relay}:${row.project_group}"

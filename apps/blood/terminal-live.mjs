@@ -14,6 +14,14 @@ function positive(n) {
   return Number.isSafeInteger(n) && n > 0
 }
 
+export function liveRequest(line) {
+  try {
+    return !!parse(line)
+  } catch {
+    return false
+  }
+}
+
 function parse(line) {
   if (!line.startsWith(route + ":") || Buffer.byteLength(line) > 352 * 1024) return undefined
   const value = JSON.parse(line.slice(route.length + 1))
@@ -238,6 +246,8 @@ export function liveTerminal(connection, owners, verify, attach, onVisit, launch
     checkSession(session)
     clearTimeout(session.expiry)
     session.expiry = setTimeout(end, idleTimeout, session).unref()
+    if (connection.checkInput && (bytes.length || action === "restart" || action === "clear"))
+      await connection.checkInput()
     if (action === "restart") return restart(session, message)
     await configure(session, message)
     if (bytes.length || action === "clear") {
@@ -252,7 +262,7 @@ export function liveTerminal(connection, owners, verify, attach, onVisit, launch
     return drain(session)
   }
 
-  return async (line) => {
+  async function handle(line) {
     if (busy || connection.signal.aborted) return failed
     let message
     try {
@@ -283,6 +293,11 @@ export function liveTerminal(connection, owners, verify, attach, onVisit, launch
       busy = false
     }
   }
+  handle.reconcile = () => {
+    for (const session of sessions.values())
+      if (owners.get(session.tab) !== session.owner) end(session)
+  }
+  return handle
 }
 
 function streamReady(session) {

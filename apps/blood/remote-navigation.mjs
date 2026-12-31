@@ -4,6 +4,7 @@ import { launchProjects } from "./launch-project.mjs"
 import { machineProjectGroups } from "./project-choices.mjs"
 import { sidebarPacket } from "./project-packets.mjs"
 import { completeListing } from "./sidebar-arrivals.mjs"
+import { workspaceTabLimit } from "./workspaces.mjs"
 
 function requireCurrent(value) {
   if (!value) throw new Error("Remote navigation changed.")
@@ -24,6 +25,7 @@ function unique(list) {
 }
 
 export function machineRegistry({
+  terminal,
   tree,
   transport,
   info,
@@ -58,6 +60,7 @@ export function machineRegistry({
     }
     const visible = fresh.workspaces
     for (const row of visible) tree.assign(row, fresh.routes, listing)
+    const install = terminal.stage(visible, listing, fresh.routes)
     const changed = !isDeepStrictEqual(view.workspaces, visible)
     let projects, next
     if (select) {
@@ -79,6 +82,7 @@ export function machineRegistry({
         known.set(key, route)
       }
       for (const row of visible) listed.add(row.id)
+      install()
       view.workspaces = visible
       if (select) {
         folders.clear()
@@ -101,8 +105,23 @@ export function machineRegistry({
       revision++
       known.set(route.id, route)
       tree.assign(row, routes, listing)
+      terminal.stage([row], listing, routes, true)()
       view.workspaces.unshift(row)
       listed.add(row.id)
+    },
+    terminalAdded(listing, workspace, tab) {
+      const row = view.workspaces.find((w) => w.id === workspace.id)
+      const at = cursor(listing)
+      requireCurrent(
+        row?.home &&
+          row.home.id === workspace.home?.id &&
+          at >= through &&
+          !row.tabs.some((p) => p.id === tab.id)
+      )
+      through = at
+      revision++
+      row.tabs.push({ ...tab, terminal_access: true })
+      row.new_terminal = workspace.tabs.length < workspaceTabLimit
     },
     bind(_, launcher) {
       active = launcher

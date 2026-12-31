@@ -36,6 +36,17 @@ priv fn update_machine_tab(mut tab: Tab, fresh: Workspace) {
         }
         return
     }
+    if tab.kind == "terminal" {
+        tab.terminal_access = false
+        for next in fresh.tabs {
+            if next.id != tab.id || next.kind != "terminal" || !next.terminal_access { continue }
+            tab.terminal_access = true
+            tab.title = next.title.clone()
+            break
+        }
+        tab.relay_missing = !tab.terminal_access
+        return
+    }
     if tab.kind != "chat" { return }
     for next in fresh.tabs {
         if next.id != tab.id { continue }
@@ -55,6 +66,7 @@ priv fn merge_machine_row(mut row: Workspace, fresh: Workspace) {
     row.relay_missing = false
     row.remote_name = fresh.remote_name.clone()
     row.upload_limit = fresh.upload_limit
+    row.new_terminal = fresh.new_terminal
     row.name = fresh.name.clone()
     row.project = fresh.project.clone()
     row.project_title = fresh.project_title.clone()

@@ -36,23 +36,23 @@ export function parseTerminalInput(route) {
   return { ticket: input.ticket, keys: false, data: text + "\r" }
 }
 
-export function sendTerminalInput({ port, signal }, runtime, input, verify) {
+export function sendTerminalInput({ port, signal, terminal }, runtime, input, verify) {
   const { terminalId, nextOutputSeq } = runtime
   if (
     !validId(terminalId) ||
     !Number.isSafeInteger(nextOutputSeq) ||
     nextOutputSeq < 1 ||
-    !Number.isSafeInteger(port) ||
-    port < 1 ||
-    port > 65535
+    (terminal !== undefined
+      ? typeof terminal !== "function" || port !== undefined
+      : !Number.isSafeInteger(port) || port < 1 || port > 65535)
   )
     throw new Error("Invalid terminal")
   const lifetime = AbortSignal.any([signal, AbortSignal.timeout(7000)])
   lifetime.throwIfAborted()
   const path =
     "/v1/terminals/" + terminalId + "/socket?protocol=2&lastOutputSeq=" + (nextOutputSeq - 1)
-  const url = "ws://127.0.0.1:" + port + path
-  const socket = new WebSocket(url)
+  const url = terminal ? path : "ws://127.0.0.1:" + port + path
+  const socket = terminal ? terminal(url) : new WebSocket(url)
   socket.binaryType = "arraybuffer"
   return new Promise((resolve) => {
     let state = "opening"

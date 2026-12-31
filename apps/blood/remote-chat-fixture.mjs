@@ -19,6 +19,7 @@ export async function remoteFixture(lib, options = {}) {
     accounts: [{ id: "sample-account", label: "Studio" }]
   }
   const pair = relayPair(lib, {
+    terminal: (channel) => (data.terminal ? data.terminal(channel) : channel.close("rejected")),
     peer: { serverId, deviceId: "upstairs-pc", name: "Upstairs" },
     handle(request) {
       handle(request).catch((error) => {
@@ -32,7 +33,20 @@ export async function remoteFixture(lib, options = {}) {
     const route = path.slice(4)
     let value,
       status = 200
-    if (method === "GET") {
+    if (
+      data.terminals &&
+      (route === "terminals" ||
+        route.startsWith("terminals/") ||
+        (method === "PUT" && route.includes("/panes/")))
+    ) {
+      const reply = await data.terminals(
+        method,
+        route,
+        method === "GET" ? undefined : JSON.parse(body.toString())
+      )
+      value = reply.value
+      status = reply.status
+    } else if (method === "GET") {
       if (route.startsWith("files/") || route.startsWith("fs/file?")) {
         const id = route.slice(6)
         const stored = uploads.find((row) => row.value.id === id)

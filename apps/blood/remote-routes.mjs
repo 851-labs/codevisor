@@ -1,3 +1,4 @@
+import { terminalPaneRoute } from "./remote-terminal.mjs"
 import { imagePath, treePath } from "./remote-tree.mjs"
 import { attachmentName } from "./staging.mjs"
 
@@ -19,6 +20,7 @@ export function downloadPath(path) {
 }
 
 const reads = [
+  /^terminals\/[A-Za-z0-9_-]{1,128}\/screen\?format=text$/,
   /^(info|navigation|projects)$/,
   /^capabilities(?:\?[\w%.~+=&*-]+)?$/,
   /^composer-skills\?(?:projectId|sessionId)=[\w-]{1,128}(?:&sessionId=[\w-]{1,128})?$/,
@@ -28,6 +30,7 @@ const reads = [
   /^sessions\/[\w-]{1,128}\/transcript\/[\w-]{1,128}\/(?:details|body)\?[\w%.~+=&*-]+$/
 ]
 const creates = [
+  /^terminals$/,
   /^(workspaces|projects\/scratch)$/,
   /^projects\/[\w-]{1,128}\/worktree-setups$/,
   /^sessions\/[\w-]{1,128}\/(?:prompt|mode|connect|config|cancel|goal)$/,
@@ -40,7 +43,7 @@ export function remoteRoute(path, method, sandbox) {
     case "GET":
       return treePath(path) || downloadPath(path) || reads.some((pattern) => pattern.test(path))
     case "PUT":
-      return path.startsWith("fs/document?") && treePath(path)
+      return terminalPaneRoute(path) || (path.startsWith("fs/document?") && treePath(path))
     case "POST":
       if (sandbox && path === "sessions") return true
       if (sandbox && (path === "workspaces" || path.startsWith("projects/"))) return false
