@@ -8,6 +8,26 @@
 extern uint64_t blood_ui_private_board(const uint8_t *, uint64_t, const uint8_t *, uint64_t, uint64_t);
 
 #include "files_win.h"
+#include "caret_win.h"
+
+static void test_caret(void) {
+    QuadInst q[3] = {0};
+    assert(last_caret(q, 3) == UINT32_MAX);
+    q[0].flags = q[1].flags = 128;
+    q[1].fill = ui_f16x4(1, 1, 1, 1);
+    q[1].shadow = ui_f16x4(0, 0, 4, 0);
+    assert(last_caret(q, 3) == 1);
+    WinCaret c = next_caret((WinCaret){0}, q, 1);
+    assert(c.phase == CARET_LIT);
+    c.phase = CARET_DARK;
+    paint_caret(c, q);
+    blood_f16x4 blank = {0};
+    assert(!memcmp(&q[1].fill, &blank, sizeof blank));
+    paint_caret((WinCaret){.phase = CARET_LIT, .index = 1, .ink = c.ink}, q);
+    assert(!memcmp(&q[1].fill, &c.ink, sizeof c.ink));
+    q[1].shadow = ui_f16x4(0, 0, 5, 0);
+    assert(next_caret(c, q, 1).phase == CARET_LIT);
+}
 
 static void test_panels(void) {
     uint8_t wire[] = {2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 'p', 'n', 'g'};
@@ -113,6 +133,7 @@ static LRESULT CALLBACK menu_hook(int code, WPARAM wp, LPARAM lp) {
 }
 
 int main(void) {
+    test_caret();
     uint64_t host = blood_ui_open(640, 400, (void *)"Window", 6, UI_WINDOW_HEADLESS_DAEMON | UI_WINDOW_SCALE_1X);
     assert(host);
     assert(!ui_win_hwnd_for_host(host));
