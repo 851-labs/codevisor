@@ -1,6 +1,7 @@
 #include "authorities.h"
 #ifdef _WIN32
 #include "windows/curl_once.h"
+void codevisor_https_trust_authorities(CURL *easy) { (void)easy; }
 #else
 #include <pthread.h>
 #endif

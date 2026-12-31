@@ -9,5 +9,3 @@ static void ensure_curl(void) {
   static INIT_ONCE started = INIT_ONCE_STATIC_INIT;
   InitOnceExecuteOnce(&started, start_curl, NULL, NULL);
 }
-
-void codevisor_https_trust_authorities(CURL *easy) { (void)easy; }
