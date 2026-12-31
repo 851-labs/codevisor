@@ -49,6 +49,8 @@ export function openRoute(route) {
     botJumpRoute(route) ||
     /^bot-history:bot:[a-z0-9_-]{1,128}:[a-f0-9-]{36}$/i.test(route) ||
     /^bot:[a-z0-9_-]{1,128}(?::[a-z0-9_-]{1,128}(?::[1-9]\d{0,15})?)?$/i.test(route) ||
+    route === "@machines" ||
+    /^@join:[a-f0-9-]{36}$/.test(route) ||
     route === "@models" ||
     route === "@models-refresh" ||
     (route.startsWith("@parameters:") && Buffer.byteLength(route) <= 4096) ||

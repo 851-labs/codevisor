@@ -1,0 +1,196 @@
+import { activityTarget } from "./activity.mjs"
+import { ChatHistory, historyRoute } from "./chat-history.mjs"
+import { readChatPage } from "./chat-page.mjs"
+import { watchIdleChat } from "./idle-chat.mjs"
+import { launchProjects } from "./launch-project.mjs"
+import { liveActions } from "./live.mjs"
+import { modelDefaults } from "./model-defaults.mjs"
+import { modelScope } from "./model-scope.mjs"
+import { machineProjectGroups } from "./project-choices.mjs"
+import { validId } from "./records.mjs"
+import { remoteCheckouts } from "./remote-checkout.mjs"
+import { remoteTransport } from "./remote-transport.mjs"
+import { steeringCatalog } from "./steering.mjs"
+import { TurnProgress } from "./turn-progress.mjs"
+import { projectNavigation, verifyTab } from "./workspaces.mjs"
+import { worktreeModels } from "./worktree-models.mjs"
+
+function requireOwner(value) {
+  if (!value) throw new Error("The remote workspace changed.")
+}
+
+function workspaceReader(scope) {
+  return (info, listing) => {
+    const visible = {
+      ...listing,
+      panes: listing.panes.filter((p) => p?.paneType === "chat" && p.providerId === "codevisor")
+    }
+    const data = projectNavigation(info, visible)
+    const { routes } = data
+    for (const [id, route] of routes) {
+      if (!route.root || !validId(route.id) || !validId(route.checkout)) routes.delete(id)
+      else scope.bind(route)
+    }
+    data.workspaces = data.workspaces.filter((row) => validId(row.id) && routes.has(row.home?.id))
+    for (const row of data.workspaces) {
+      row.tabs = row.tabs.filter((tab) => routes.has(tab.id))
+      row.browser_disabled = true
+      row.branch = ""
+    }
+    return data
+  }
+}
+
+function catalog(view) {
+  const listed = new Set(view.workspaces.map((w) => w.id))
+  let active
+  return {
+    listed,
+    order: (fresh) => fresh.workspaces,
+    add(row) {
+      requireOwner(!listed.has(row.id))
+      view.workspaces.unshift(row)
+      listed.add(row.id)
+    },
+    bind(_, launcher) {
+      active = launcher
+    },
+    get ticket() {
+      return active.ticket
+    }
+  }
+}
+
+async function room(transport, target, storage) {
+  const { write, read, checkedChat, requireLive } = transport
+  const scope = remoteCheckouts(transport.info, target)
+  const { info } = scope
+  const steering = steeringCatalog()
+  async function get(path, deadline) {
+    const record = steering.begin(path)
+    const body = await transport.get(path, deadline)
+    record?.(body)
+    return body
+  }
+  const project = workspaceReader(scope)
+  const navigation = await get("navigation")
+  const { routes, ...view } = project(info, navigation)
+  view.projects = machineProjectGroups(info.id, navigation).map((group) => group.choice)
+  const folders = launchProjects(view.projects, info.id, navigation)
+  const defaults = modelDefaults({ storage, info })
+  const settings = modelScope({ info, navigation, projects: view.projects, get, defaults })
+  const models = worktreeModels({
+    mode: "interactive",
+    live: true,
+    get,
+    checkMachine: requireLive,
+    projects: { settings },
+    defaults
+  })
+  const registry = catalog(view)
+  async function inspect(expected) {
+    const listing = await get("navigation")
+    verifyTab(expected, project(info, listing).routes.get(expected.id))
+    return get("sessions/" + expected.id)
+  }
+  const history = new ChatHistory(get, inspect)
+  const progress = new TurnProgress((path) => read(path, 256 * 1024, AbortSignal.timeout(2000)))
+  const idle = watchIdleChat(routes, get)
+  const actions = liveActions({
+    info,
+    navigation,
+    routes,
+    view,
+    get,
+    write,
+    checkedChat,
+    post: (path, body, validate) => write("POST", path, body, validate),
+    quoteText: (route, page, quotes) => history.quoteText(route, page, quotes),
+    supportsSteering: steering.supports,
+    registry,
+    folders,
+    projectNavigation: project,
+    verifyTab,
+    catalog: models.catalog,
+    skill: models.skill,
+    plan: models.plan,
+    matchesAccount: defaults.matches
+  })
+  actions.forks = undefined
+  const { delivery } = actions
+
+  async function open(route) {
+    if (
+      route === "@models" ||
+      route === "@models-refresh" ||
+      route.startsWith("@parameters:") ||
+      route.startsWith("@opening-skills:")
+    )
+      return models.open(route)
+    if (route.startsWith("@skills:")) return delivery.discoverSkills(route)
+    if (route.startsWith("@idle:")) return idle(route)
+    const earlier = historyRoute(route)
+    const detail = route.startsWith("work:") ? route : undefined
+    const id = earlier?.id ?? (detail ? activityTarget(detail).chat : route)
+    const expected = routes.get(id)
+    requireOwner(expected)
+    const [listing, page] = await Promise.all([get("navigation"), get("sessions/" + id)])
+    verifyTab(expected, project(info, listing).routes.get(id))
+    return readChatPage(expected, listing, page, {
+      focused: true,
+      detail,
+      earlier,
+      progress,
+      history,
+      actions,
+      read,
+      checkMachine: requireLive,
+      pictures: { offer() {} },
+      inspector: { links: () => [] }
+    })
+  }
+
+  const callbacks = {
+    submit: delivery.submit.bind(delivery),
+    answer: actions.questions.answer,
+    queue: actions.queue.apply,
+    goal: actions.goals.apply,
+    stop: actions.stops.apply,
+    retry: actions.retries.apply,
+    config: actions.config.apply,
+    mode: actions.config.mode,
+    plan: actions.plans.apply,
+    start: actions.start
+  }
+
+  const run =
+    (fn) =>
+    async (...args) => {
+      await transport.ready()
+      const result = await fn(...args)
+      requireLive()
+      return result
+    }
+  await transport.checkMachine()
+  return {
+    routes,
+    snapshot: () => ({ ...view, launch: registry.ticket }),
+    open: run(open),
+    callbacks: Object.fromEntries(Object.entries(callbacks).map(([name, fn]) => [name, run(fn)])),
+    check: async () => {
+      await transport.ready()
+      await transport.checkMachine()
+    },
+    close: transport.close
+  }
+}
+
+export async function remoteChats(options, target) {
+  const transport = await remoteTransport(options, target)
+  try {
+    return await room(transport, target, options.storage)
+  } catch (error) {
+    transport.close()
+    throw error
+  }
+}

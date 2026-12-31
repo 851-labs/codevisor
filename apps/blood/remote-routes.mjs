@@ -1,0 +1,31 @@
+const reads = [
+  /^(info|navigation|projects)$/,
+  /^capabilities(?:\?[\w%.~+=&*-]+)?$/,
+  /^composer-skills\?(?:projectId|sessionId)=[\w-]{1,128}(?:&sessionId=[\w-]{1,128})?$/,
+  /^projects\/[\w-]{1,128}\/worktree-setups\/[\w-]{1,128}$/,
+  /^sessions\/[\w-]{1,128}(?:\/queue)?$/,
+  /^sessions\/[\w-]{1,128}\/transcript\?(?:limit|before|after)=\d+(?:&(?:limit|before|after)=\d+)*$/,
+  /^sessions\/[\w-]{1,128}\/transcript\/[\w-]{1,128}\/(?:details|body)\?[\w%.~+=&*-]+$/
+]
+const creates = [
+  /^(workspaces|projects\/scratch)$/,
+  /^projects\/[\w-]{1,128}\/worktree-setups$/,
+  /^sessions\/[\w-]{1,128}\/(?:prompt|mode|connect|config|cancel|goal)$/,
+  /^sessions\/[\w-]{1,128}\/questions\/[\w-]{1,128}\/answer$/,
+  /^sessions\/[\w-]{1,128}\/queue\/[\w-]{1,128}\/send-now$/
+]
+export function remoteRoute(path, method) {
+  if (typeof path !== "string" || path.length > 16384 || /[\p{Cc}#\\]/u.test(path)) return false
+  switch (method) {
+    case "GET":
+      return reads.some((pattern) => pattern.test(path))
+    case "POST":
+      return creates.some((pattern) => pattern.test(path))
+    case "PATCH":
+      return /^sessions\/[\w-]{1,128}\/queue(?:\/[\w-]{1,128})?$/.test(path)
+    case "DELETE":
+      return /^sessions\/[\w-]{1,128}\/(?:queue\/[\w-]{1,128}|goal|plan-approval)$/.test(path)
+    default:
+      return false
+  }
+}

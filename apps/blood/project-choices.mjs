@@ -8,9 +8,14 @@ export function localProjects(info, navigation) {
 }
 
 export function localProjectGroups(info, navigation) {
-  if (!localMachine(info) || !snapshot(navigation)) return []
+  if (!localMachine(info)) return []
 
-  const index = projectIndex(info.id, navigation)
+  return machineProjectGroups(info.id, navigation)
+}
+
+export function machineProjectGroups(id, navigation) {
+  if (!validId(id) || !snapshot(navigation)) return []
+  const index = projectIndex(id, navigation)
   const projects = []
   for (const project of unique(navigation.projects)) {
     const member = localMember(project, index)

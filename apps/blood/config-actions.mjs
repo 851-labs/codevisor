@@ -13,7 +13,7 @@ const failure = (reason) => ({ route: "@config", ok: false, reason })
 function owner(route, { session }) {
   return {
     route: { ...route },
-    checkout: checkoutIdentity(route.root),
+    checkout: checkoutIdentity(route.root, route),
     agent: session.agentSessionId,
     harness: session.harnessId,
     account: session.harnessAccountId

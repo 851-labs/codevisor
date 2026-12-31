@@ -1,0 +1,133 @@
+import { chat, mirrorTranscript } from "./delivery-fixture.mjs"
+import { relayLaunch, serverId } from "./launch-fixture.mjs"
+import { relayPair } from "./mac/relay-fixture.mjs"
+import { machineKeys } from "./machine-keys.mjs"
+import { remoteChats } from "./remote-chats.mjs"
+
+export async function remoteFixture(lib, options = {}) {
+  const data = relayLaunch("/srv/a studio/project", {
+    git: options.git ?? false,
+    repoKey: options.git ? "example.com/office/sketch" : undefined
+  })
+  data.nav.projects[0].name = "Lake Studio"
+  data.models.harnesses[0].harness.auth = {
+    state: "authenticated",
+    activeAccountId: "sample-account",
+    accounts: [{ id: "sample-account", label: "Studio" }]
+  }
+  const pair = relayPair(lib, {
+    peer: { serverId, deviceId: "upstairs-pc", name: "Upstairs" },
+    handle(request) {
+      handle(request).catch((error) => {
+        pair.errors.push(error.message)
+        request.channel.close("rejected")
+      })
+    }
+  })
+  async function handle({ channel, socket, transmit, server, body }) {
+    const { method, path } = channel.params
+    const route = path.slice(4)
+    let value,
+      status = 200
+    if (method === "GET") {
+      if (route === "info") value = { ...server, name: "Upstairs", platform: "linux" }
+      else if (route === "capabilities") value = data.models
+      else if (route.startsWith("composer-skills?")) value = { skills: [] }
+      else if (route.startsWith("projects/project/worktree-setups/") && !data.worktree) {
+        value = {}
+        status = 404
+      } else if (route.endsWith("/transcript?limit=1&before=0"))
+        value = { items: [], hasMore: false, hasNewer: false, eventCursor: data.page.eventCursor }
+      else value = await data.get(route)
+    } else {
+      const fields = JSON.parse(body.toString())
+      value = await data.post(route, fields)
+      if (options.echo && route.endsWith("/prompt")) publishRemoteTurn(data, fields)
+      status = route === "workspaces" || route === "projects/scratch" ? 201 : 202
+    }
+    const event = { channel, socket, method, route, value, status, data }
+    await options.beforeReply?.(event)
+    if (!socket.closed) transmit(channel, event.value, event.status)
+  }
+
+  const info = {
+    id: "this-mac",
+    kind: "local",
+    machineId: "home-db",
+    cloudDeviceId: "device-home",
+    name: "Studio"
+  }
+  const home = {
+    name: info.name,
+    serverId: info.id,
+    deviceId: info.cloudDeviceId,
+    online: true,
+    publicKey: Buffer.alloc(32, 7).toString("base64url")
+  }
+  const account = { userId: "example", machines: [home, pair.peer] }
+  const storageData = new Map()
+  const storage = (name) => () => {
+    const profile = structuredClone(storageData.get(name) ?? {})
+    return {
+      profile,
+      save() {
+        storageData.set(name, structuredClone(profile))
+      }
+    }
+  }
+  async function cloud(op, fields) {
+    if (op === "machineKeys") return structuredClone(account)
+    if (op === "relayTicket" && fields.userId === account.userId)
+      return {
+        userId: account.userId,
+        ticket: "synthetic",
+        expiresAt: new Date(Date.now() + 60000).toISOString()
+      }
+    throw new Error("Unexpected operation")
+  }
+  const keys = machineKeys({ storage, info, cloud })
+  const verifyLocal = async () => {
+    pair.controller.signal.throwIfAborted()
+  }
+  const target = await keys.accept(await keys.inspect(serverId), verifyLocal)
+  const context = {
+    info,
+    storage,
+    cloud,
+    keys,
+    connect: pair.connect,
+    verifyLocal,
+    signal: pair.controller.signal
+  }
+  return { data, pair, account, target, context, connect: () => remoteChats(context, target) }
+}
+
+export function publishRemoteTurn(data, body) {
+  const { detail } = chat(data.path)
+  const { items, session } = data.page
+  const sequence = items.length + 1
+  session.agentSessionId = "remote-session"
+  data.page.stateUpdates = detail.stateUpdates
+  const fields = data.page.stateUpdates[0].configOptions
+  fields[0].currentValue = fields[0].options[0].value = "large"
+  fields.pop()
+  const [input, output] = detail.items
+  items.push({
+    ...input,
+    id: "request" + sequence,
+    sequence,
+    sessionId: session.id,
+    messageId: body.messageId,
+    text: body.text,
+    clientActionId: body.clientActionId
+  })
+  items.push({
+    ...output,
+    id: "answer" + sequence,
+    sequence: sequence + 1,
+    sessionId: session.id,
+    text: "Checked the Lake Studio workspace on Upstairs."
+  })
+  mirrorTranscript(data.page)
+  data.page.eventCursor = ++data.nav.eventCursor
+}

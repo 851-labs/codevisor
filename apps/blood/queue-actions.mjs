@@ -34,7 +34,7 @@ export function queueActions({ routes, delivery, check, verify, write, supportsS
     if (!turn || page.pendingQuestion || !delivery.currentSnapshot(route, page)) return undefined
     let checkout
     try {
-      checkout = checkoutIdentity(route.root)
+      checkout = checkoutIdentity(route.root, route)
     } catch {
       return undefined
     }
@@ -88,7 +88,7 @@ export function queueActions({ routes, delivery, check, verify, write, supportsS
       !isDeepStrictEqual(entry.owner, route) ||
       page.pendingQuestion ||
       page.eventCursor < entry.cursor ||
-      !isDeepStrictEqual(entry.checkout, checkoutIdentity(route.root)) ||
+      !isDeepStrictEqual(entry.checkout, checkoutIdentity(route.root, route)) ||
       runningTurn(route, navigation, page) !== entry.turn ||
       supportsSteering(page.session) !== entry.steering ||
       !isDeepStrictEqual(entry.queue, promptSnapshot(page, queue))
@@ -145,7 +145,7 @@ export function queueActions({ routes, delivery, check, verify, write, supportsS
           !rows ||
           page.eventCursor < entry.cursor ||
           !isDeepStrictEqual(entry.owner, entry.route) ||
-          !isDeepStrictEqual(entry.checkout, checkoutIdentity(entry.route.root))
+          !isDeepStrictEqual(entry.checkout, checkoutIdentity(entry.route.root, entry.route))
         )
           return failure("unconfirmed")
         const observed = rows.find((row) => row.id === plan.row.id)

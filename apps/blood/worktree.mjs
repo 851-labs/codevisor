@@ -16,6 +16,7 @@ import { inspectorActivity, inspectorRoute } from "./inspector-activity.mjs"
 import { inspectorImages, installImageTab } from "./inspector-images.mjs"
 import { Inspector } from "./inspector.mjs"
 import { managedConnection, worktreeConnection } from "./local-connection.mjs"
+import { machineReader } from "./machine-reader.mjs"
 import { projectCatalog } from "./model-catalog.mjs"
 import { modelDefaults } from "./model-defaults.mjs"
 import { workspacePanes } from "./pane-reader.mjs"
@@ -44,9 +45,7 @@ import { projectNavigation, verifyTab } from "./workspaces.mjs"
 import { checkedData, chatReader, fileUpload, read, worktreeWriter } from "./worktree-http.mjs"
 import { worktreeModels } from "./worktree-models.mjs"
 import { worktreeProjects } from "./worktree-projects.mjs"
-
 export { hasSandboxChoices, projectCatalog, projectNavigation, verifyTab }
-
 export async function worktree(repo, options = {}) {
   if (options.frame && (options.live || options.manageHarnesses))
     throw new Error("Frames require a read-only worktree")
@@ -449,6 +448,7 @@ async function openClient(
   }
   return {
     profiles: storage,
+    fleet: machineReader(api, view),
     snapshot: { ...view, workspaces: archiveRows },
     memory,
     defaults: models.change,

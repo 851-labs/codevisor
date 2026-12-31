@@ -12,15 +12,9 @@ import {
   parseHubToAppRelayHeader
 } from "../../../packages/api/src/cloud-protocol.ts"
 import { ChannelOpener } from "../../../packages/cloud-client/src/channel-opener.ts"
-import {
-  HTTP_CHANNEL_TYPE,
-  parseHttpRequestFrame,
-  appendBodyChunk,
-  emptyBodyBuffer,
-  concatBodyBuffer
-} from "../../../packages/cloud-client/src/cloud-proxy.ts"
 import { generateDeviceKeyPair } from "../../../packages/cloud-crypto/src/index.ts"
 import { confirmedMachine } from "../machine-keys.mjs"
+import { relayRequest } from "./relay-http.mjs"
 
 const endpoint = "wss://realtime.codevisor.dev/connect"
 const protocol = CLOUD_PROTOCOL_VERSION
@@ -41,64 +35,6 @@ function verifyTicket(target, issued) {
   requireValid(/^[!-~]{1,8192}$/.test(issued.ticket) && typeof issued.expiresAt === "string")
   const left = Date.parse(issued.expiresAt) - Date.now()
   requireValid(left > 0 && left <= 65 * 60 * 1000)
-}
-
-function readJSON(opener, target, path, timeout) {
-  return new Promise((resolve, reject) => {
-    const channel = opener.open(target, HTTP_CHANNEL_TYPE, {
-      method: "GET",
-      path: "/v1/" + path,
-      headers: { accept: "application/json" }
-    })
-    const body = emptyBodyBuffer()
-    let started = false
-    let done = false
-    const timer = setTimeout(() => finish(), timeout)
-    function finish(value) {
-      if (done) return
-      done = true
-      clearTimeout(timer)
-      channel.onData = null
-      channel.onEnded = null
-      try {
-        channel.close()
-      } catch {
-        reject(unavailable())
-        return
-      }
-      if (value === undefined) reject(unavailable())
-      else resolve(value)
-    }
-    channel.onEnded = () => finish()
-    channel.onData = (value) => {
-      try {
-        if (!started) {
-          requireValid(value?.kind === "head" && value.status === 200)
-          const mime = value.headers?.["content-type"]
-          requireValid(typeof mime === "string" && /^application\/json(?:\s*;|$)/i.test(mime))
-          started = true
-          return
-        }
-        const frame = parseHttpRequestFrame(value)
-        if (frame?.kind === "chunk") {
-          requireValid(
-            frame.data.length > 0 && body.totalBytes + frame.data.length <= 16 * 1024 * 1024
-          )
-          requireValid(appendBodyChunk(body, frame.data))
-        } else {
-          requireValid(frame?.kind === "end")
-          finish(JSON.parse(utf8.decode(concatBodyBuffer(body))))
-        }
-      } catch {
-        finish()
-      }
-    }
-    try {
-      channel.send({ kind: "end" })
-    } catch {
-      finish()
-    }
-  })
 }
 
 function connect(target, identity, socket, signal, timeout) {
@@ -137,10 +73,26 @@ function connect(target, identity, socket, signal, timeout) {
       if (!ready) reject(unavailable())
     }
 
+    async function request(path, options) {
+      requireValid(ready && !closed)
+      let limit = timeout
+      if (path.startsWith("capabilities")) limit = 45000
+      else if (options?.method && options.method !== "GET") limit = 30000
+      try {
+        const response = await relayRequest(opener, target, path, options, limit)
+        requireValid(!closed)
+        return response
+      } catch {
+        throw unavailable()
+      }
+    }
+
     async function get(path) {
       requireValid(ready && !closed && path === "info")
       try {
-        const value = await readJSON(opener, target, path, timeout)
+        const response = await request(path)
+        requireValid(response.status === 200)
+        const value = await response.json()
         requireValid(!closed)
         return value
       } catch {
@@ -170,7 +122,7 @@ function connect(target, identity, socket, signal, timeout) {
         clearTimeout(timer)
         ready = true
         ping = setInterval(heartbeat, 25000)
-        resolve({ get, close })
+        resolve({ get, request, close, active: () => !closed })
         return
       }
       switch (frame.t) {

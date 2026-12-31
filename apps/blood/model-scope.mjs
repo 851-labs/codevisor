@@ -32,7 +32,7 @@ function scopeFolder({ info, navigation, projects }, project) {
   const options = projects.filter((p) => p.id === project && !p.unavailable)
   if (options.length !== 1) throw new Error("Choose an available local project.")
   const folder = localFolder(navigation.projects, info.id, project, false)
-  return { ...folder, server: info.id, identity: checkoutIdentity(folder.path) }
+  return { ...folder, server: info.id, identity: checkoutIdentity(folder.path, info) }
 }
 
 async function inspect(source, inspection, catalog) {

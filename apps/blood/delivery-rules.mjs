@@ -11,10 +11,13 @@ import { settledTranscript } from "./delivery-turn.mjs"
 import { off } from "./initial-chat.mjs"
 import { availableParameters, selectFields } from "./model-catalog.mjs"
 import { validId } from "./records.mjs"
+import { remoteCheckout } from "./remote-checkout.mjs"
 
 export { builtInHarness }
 
-export function checkoutIdentity(path) {
+export function checkoutIdentity(path, owner) {
+  const remote = remoteCheckout(path, owner)
+  if (remote) return remote
   if (realpathSync.native(path) !== path) throw new Error("Checkout moved")
   const folder = statSync(path, { bigint: true })
   if (!folder.isDirectory()) throw new Error("Missing checkout")

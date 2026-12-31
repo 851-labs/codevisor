@@ -87,6 +87,16 @@ export function chatReader(record, stop, checkMachine) {
 }
 
 export function worktreeWriter(record, live, stop, checkMachine) {
+  return sessionWriter(
+    live,
+    stop,
+    checkMachine,
+    (path, signal) => read(record.port, path, undefined, signal),
+    (path, request) => fetch("http://127.0.0.1:" + record.port + "/v1/" + path, request)
+  )
+}
+
+export function sessionWriter(live, stop, checkMachine, current, send) {
   return async function write(method, path, body, validate, scope) {
     if (!live) throw new Error("Read-only worktree")
     stop.signal.throwIfAborted()
@@ -150,15 +160,15 @@ export function worktreeWriter(record, live, stop, checkMachine) {
         if (relative || scope === "feed") await validate()
         else if (remove) {
           const [navigation, bots] = await Promise.all([
-            read(record.port, "navigation", undefined, signal),
-            read(record.port, "bots", undefined, signal)
+            current("navigation", signal),
+            current("bots", signal)
           ])
           requireSyncCheck(validate({ navigation, bots }))
         } else if (answer && scope !== "bot" && scope !== "plan" && scope !== "agent")
-          validate(await read(record.port, answer[1], undefined, signal))
+          validate(await current(answer[1], signal))
         else {
           const session = answer?.[1] ?? mutation?.session ?? path.slice(0, -"/prompt".length)
-          const get = (target) => read(record.port, target, undefined, signal)
+          const get = (target) => current(target, signal)
           const { page, ...listing } = await readChat(session, get, scope)
           const result = validate(page, listing)
           if (mutation || answer || scope?.positions || scope === "agent") requireSyncCheck(result)
@@ -175,7 +185,7 @@ export function worktreeWriter(record, live, stop, checkMachine) {
       signal: AbortSignal.any([stop.signal, AbortSignal.timeout(30000)]),
       redirect: "error"
     }
-    const response = await fetch("http://127.0.0.1:" + record.port + "/v1/" + path, request)
+    const response = await send(path, request)
     const creating = path === "projects" || /^bots\/[a-z0-9_-]+\/fork$/i.test(path)
     let allowed = method === "POST" && creating ? [201] : [200, 201]
     if (mutation) allowed = [mutation.status]

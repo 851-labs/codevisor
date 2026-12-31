@@ -87,8 +87,12 @@ export function verifyProject(plan, rows) {
     Object.entries(folder).some(
       ([key, value]) => (key === "path" && plan.worktree ? plan.source : plan[key]) !== value
     ) ||
-    !isDeepStrictEqual(plan.identity, checkoutIdentity(plan.path)) ||
-    (plan.worktree && !isDeepStrictEqual(plan.sourceIdentity, checkoutIdentity(folder.path))) ||
+    !isDeepStrictEqual(plan.identity, checkoutIdentity(plan.path, plan.identity)) ||
+    (plan.worktree &&
+      !isDeepStrictEqual(
+        plan.sourceIdentity,
+        checkoutIdentity(folder.path, plan.sourceIdentity)
+      )) ||
     (plan.repository &&
       !isDeepStrictEqual(plan.repository, repository(rows, plan.server, plan.project)))
   )
