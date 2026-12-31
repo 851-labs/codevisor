@@ -32,7 +32,14 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             // What was chosen in a drawer shows under it.
             if s.panes.placement(.Sidebar) is .Drawer { s.panes.close_drawer() }
         }
-        .Inspector(m) => s.inspector.on(m)
+        .Inspector(m) => {
+            let out = cmds.scope({ (move m: client.inspector.Msg) -> Msg => .Inspector(move m) }) { mut c =>
+                s.inspector.on(move m, mut c)
+            }
+            if out is .Some(.Open(path, permanent)) && s.page_index() is .Some(i) {
+                s.pages[i].open_file(path, permanent)
+            }
+        }
         .Panes(m) => s.panes.on(m, now)
         .Page(id, m) => if s.pages.find_index({ page => page.id() == id }) is .Some(i) {
             let out = cmds.scope({ (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut c =>

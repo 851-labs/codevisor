@@ -2,10 +2,10 @@
 /// apps/client/pictures. A new state of the window that has a look of its own gets a case here.
 namespace client
 
-@derive(Copy, Eq, Show, std.Variants) enum Picture { NewChat, Tabs, Split, Drawer, Review, Palette }
+@derive(Copy, Eq, Show, std.Variants) enum Picture { NewChat, Tabs, Split, Drawer, Review, Files, Palette }
 priv fn Picture.name(p: Picture) -> str {
     match p {
-        .Review => "review"
+        .Files => "files", .Review => "review"
         .NewChat => "new-chat", .Tabs => "tabs", .Split => "split", .Drawer => "drawer", .Palette => "palette"
     }
 }
@@ -14,6 +14,7 @@ fn picture_names() -> Vec<str> { [p.name() for p in Picture.values()] }
 priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
     let open = window.Msg.open(workspaces.WorkspaceId { text: samples.WITH_TABS.clone() })
     match p {
+        .Files => [open, window.Msg.files()]
         .Review => [
             window.Msg.open(workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" }), .Run("tab.next")
         ]
@@ -23,7 +24,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
 }
 /// Only the drawer is of a narrow window.
 priv fn Picture.width(p: Picture) -> f32 {
-    match p { .Drawer => 600.0, .Review | .NewChat | .Tabs | .Split | .Palette => window.DEFAULT_SIZE.w }
+    match p { .Drawer => 600.0, .Files | .Review | .NewChat | .Tabs | .Split | .Palette => window.DEFAULT_SIZE.w }
 }
 
 fn App.start_pictures(mut a: App, names: Vec<str>, approve: bool) fails { ArgumentError } {
