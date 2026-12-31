@@ -5,7 +5,7 @@ pub fn leave_running(command: std.sys.Command, output: std.sys.Stream) -> u64 ne
     match try std.sys.spawn_io(command, streams) {
         .Ok(child) => {
             let pid = child.pid().to_u64()
-            let_go(move child)
+            let_go(move child)?
             pid
         },
         .Err(error) => fail server.thrown.Thrown.spawn(error.kind, command.program),
@@ -19,12 +19,13 @@ pub fn is_running(pid: u64) -> bool needs { std.sys.Process, ProcessTable } {
     }
 }
 
-priv fn let_go(move child: std.sys.IoChild) needs { std.sys.Process } {
+priv fn let_go(move child: std.sys.IoChild) needs { std.sys.Process } fails { server.thrown.Thrown } {
     match std.sys.IoChild.detach(move child) {
         .Ok(_) => {},
         .Err(refused) => {
             let std.sys.IoDetachError { child: kept, error } = move refused
             std.sys.IoChild.abort(move kept)
+            fail server.thrown.Thrown.system(error.kind, "detach")
         },
     }
 }

@@ -7,6 +7,12 @@ priv const START_WHEN_GONE: str = "while kill -0 \"$1\" 2>/dev/null; do sleep 0.
 fn restart_into(app: server.app.App, version: str, runtime: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
     std.sys.Stdio.eprintln("Restarting into Codevisor server $version")
     let given = options(app)
+    if std.os.target() == .Windows {
+        errdefer server.files.remove_tree_quietly(runtime)
+        start_windows_update(runtime, app.settings.data, given.texts_of("serveArgs"))?
+        app.ask_to_stop()
+        return
+    }
     let is_managed = given.said("invocationId") != "" && install_root(given.said("program")) is .Some(_)
     if is_managed { return restart_unit()? }
     start_successor(runtime, given.texts_of("serveArgs"))?

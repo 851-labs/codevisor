@@ -58,6 +58,12 @@ Build the server with `node dev.mjs programs codevisor-server`. It can serve loc
 health requests. Keep packaging the TypeScript runtime on Windows while the
 remaining services and update path are being ported.
 
+On Windows, the updater accepts numbered x64 archives from the Codevisor update
+host with a companion checksum. It checks the archive and build metadata before
+running the bundled link setup. It hands restart and the windows-build pointer to
+the existing Windows launcher. Keep old builds for rollback. The release still
+needs that launcher and its bundled Node runtime.
+
 ConPTY uses synchronous pipes. Separate workers with one slot each let the console
 drain during a blocked paste. Shutdown repeats cancellation because a worker can
 start blocking after its event wait. The child clears redirected streams so it

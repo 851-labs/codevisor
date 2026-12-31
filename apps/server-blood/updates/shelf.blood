@@ -5,7 +5,7 @@ priv const GIGABYTE: u64 = 1073741824
 priv const USUAL_ARCHIVE: u64 = 536870912
 priv const ROOM_FACTOR: u64 = 5
 
-pub fn tidy(app: server.app.App) needs { server.app.AppHost } { if is_offered(app) { remove_other_versions(app, "") } }
+pub fn tidy(app: server.app.App) needs { server.app.AppHost } { if std.os.target() != .Windows && is_offered(app) { remove_other_versions(app, "") } }
 
 fn version_folder(app: server.app.App, version: str) -> str { server.files.join(shelf_of(app), version) }
 
