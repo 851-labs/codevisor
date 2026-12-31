@@ -1,0 +1,26 @@
+# Harness installation, profiles and sign-in
+
+## Maintain agents
+
+- Settings → Harnesses or Manage Harnesses. Show global and per-machine availability, connected and offline machines, detecting, built-in, missing, CLI launch failure, installed source, version unknown, checking, current and update available. Distinguish bundled app, standalone binary, package manager and installer. Install where supported, copy manual command, retry, rescan or update. Preserve CLI prerequisites and global uninstall confirmation. Chats and accounts remain.
+- Add, label, select, use, sign out or remove accounts. Show local versus shared/external credentials. Distinguish verifying, signed out, expired, canceling, switching, removing, confirmation timeout and failed verification. Guide browser sign-in, code copy, authorization response or key entry. Imported credential files can fail validation. Removing a shared credential affects all machines, local sign-ins remain.
+- OpenCode supports default and named profiles with add, rename, switch and confirmed remove. Manage providers within profile. Pi has provider accounts. Search long provider lists, distinguish no providers from loading or failed. Pick authentication method, follow multi-step prompts, replace or remove credential. Keep unavailable shared sign-ins manageable on their source machine.
+- New project discovery can offer importing existing agent sessions. Show only if candidates exist, Import or Not Now. No dedicated global harness shortcut. Changes refresh active pickers without invalidating already open histories.
+
+## Persistence and service
+
+Host owns installation, native profiles and active account. Sync `harnesses`, `harness-accounts`, `harness-shared-accounts` and `harness-credentials` separately. Keep secrets out of presentation caches. Login attempts expire. Observe `harness.lifecycle.updated`, `harness.auth.updated`, `harness.notice` and `sync.changed`.
+
+Under `/v1/harnesses` list with optional lifecycle, `/rescan`, `/check-updates`, `/auth/refresh`, `/{harness}/{agent-sessions,install,update,bundled-app,bundled-app/update,shared-accounts,accounts}`. Account suffixes `activate`, `auth/probe`, `login`, `login/{flow}/answer`, DELETE flow, `logout`. Providers under `pi/providers` and `opencode/accounts/{id}/providers`, provider login and removal, `{pi,opencode}/auth-flows/{id}` with answer/cancel. Reconcile through `/v1/sync/{harnesses,credentials}/reconcile`.
+
+**Reconsider** A working CLI, selected account, valid provider and available model are independent. Show the specific missing step instead of one unavailable badge.
+
+## Swift references
+
+- `apps/macos/Codevisor/Features/Settings` — [HarnessesSettingsView.swift](../../../apps/macos/Codevisor/Features/Settings/HarnessesSettingsView.swift), [HarnessFleetPresenter.swift](../../../apps/macos/Codevisor/Features/Settings/HarnessFleetPresenter.swift), [HarnessDetailSheet.swift](../../../apps/macos/Codevisor/Features/Settings/HarnessDetailSheet.swift), [HarnessInstallHintRow.swift](../../../apps/macos/Codevisor/Features/Settings/HarnessInstallHintRow.swift), [HarnessAuthenticationView+Actions.swift](../../../apps/macos/Codevisor/Features/Settings/HarnessAuthenticationView+Actions.swift), [OpenCodeProfilePicker.swift](../../../apps/macos/Codevisor/Features/Settings/OpenCodeProfilePicker.swift), [OpenCodeProviderAuthenticationView.swift](../../../apps/macos/Codevisor/Features/Settings/OpenCodeProviderAuthenticationView.swift), [PiProviderAuthenticationView.swift](../../../apps/macos/Codevisor/Features/Settings/PiProviderAuthenticationView.swift)
+- `packages/swift/CodevisorCore/Sources/CodevisorCore/Services` — [HarnessAccountsStore+Authentication.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Services/HarnessAccountsStore+Authentication.swift), [HarnessAccountsStore+Providers.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Services/HarnessAccountsStore+Providers.swift), [HarnessSharedCredentials.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Services/HarnessSharedCredentials.swift)
+- `packages/swift/CodevisorUI/Sources/CodevisorUI` — [HarnessProviderChooser.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/HarnessProviderChooser.swift), [HarnessSharedCredentialEditor.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/HarnessSharedCredentialEditor.swift), [HarnessUninstallDialog.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/HarnessUninstallDialog.swift)
+- `apps/macos/Codevisor/Features/Settings/Views` — [HarnessLoginStepSheet.swift](../../../apps/macos/Codevisor/Features/Settings/Views/HarnessLoginStepSheet.swift)
+- `packages/swift/CodevisorClient/Sources/CodevisorClient` — [CodevisorServerClient+Harnesses.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Harnesses.swift)
+
+[All areas](README.md)

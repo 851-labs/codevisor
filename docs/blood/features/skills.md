@@ -1,0 +1,24 @@
+# Skills library and remote import
+
+## Manage reusable instructions
+
+- Settings → Skills. Handle initial load, failure with retry, offline, no skills and a long list. Add Manually collects name, description and instructions. Edit loads SKILL.md and allows full multiline changes. Validate structure, show invalid content, saving or creating, close on success. Cancel without changing saved copy.
+- Add from URL → enter source → Find Skills. Show finding, no skills at source, error, available names/descriptions and Already added. Exclude existing entries from bulk selection. Select All, Deselect All, individual toggles, return to source and import the selected count. Prevent another submission during import.
+- Confirm Remove Skill affects every device. Composer’s session catalog can differ from installed library. Refresh after configuration changes. Use `/` or `$` in composer. No dedicated settings shortcut.
+
+## Persistence and service
+
+Server library and `codevisor-skills` sync namespace persist content by directory. Candidate selection and editor buffer are temporary. GET/POST `/v1/skills`, GET/PUT/DELETE `/v1/skills/{directory}`, POST `/v1/skills/discover-remote`, `/v1/skills/import-remote`, `/v1/sync/skills/reconcile`, GET `/v1/composer-skills`. Observe `sync.changed` and session skill updates.
+
+**Reconsider** An installed skill absent from one agent’s choices looks lost. Surface the current machine and harness scope.
+
+## Swift references
+
+- `apps/macos/Codevisor/Features/Settings` — [SkillsSettingsView.swift](../../../apps/macos/Codevisor/Features/Settings/SkillsSettingsView.swift)
+- `apps/macos/Codevisor/Features/Settings/Views` — [SkillCreateSheet.swift](../../../apps/macos/Codevisor/Features/Settings/Views/SkillCreateSheet.swift)
+- `packages/swift/CodevisorUI/Sources/CodevisorUI` — [SkillEditorSheet.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/SkillEditorSheet.swift), [SkillListModel.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/SkillListModel.swift), [SkillListSection.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/SkillListSection.swift)
+- `packages/swift/CodevisorCore/Sources/CodevisorCore/Session` — [ComposerSkillCatalog.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Session/ComposerSkillCatalog.swift), [SessionController+Skills.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Session/SessionController+Skills.swift)
+- `packages/swift/CodevisorCore/Sources/CodevisorCore/Services` — [ConfigSync.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Services/ConfigSync.swift)
+- `packages/swift/CodevisorClient/Sources/CodevisorClient` — [CodevisorServerClient+Skills.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Skills.swift)
+
+[All areas](README.md)
