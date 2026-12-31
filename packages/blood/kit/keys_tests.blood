@@ -32,3 +32,9 @@ test "a press has one form, however the keyboard sends it" {
     let cmd = ui.Mods { cmd: true, shift: true }
     assert kit.Chord.normalized(.Char { ch: ']' }, cmd).label() == kit.key_symbols("shift+cmd+]")
 }
+
+test "the Windows shortcut belongs in help and leaves the name unchanged" {
+    assert kit.split_tooltip("Toggle Sidebar  Ctrl+B") == ("Toggle Sidebar", "Ctrl+B")
+    assert kit.split_tooltip("Next  Ctrl+Alt+Shift+N") == ("Next", "Ctrl+Alt+Shift+N")
+    assert kit.split_tooltip("Keep  this text") == ("Keep  this text", "")
+}

@@ -23,9 +23,8 @@ fn key_parts(shortcut: str) -> Vec<KeyPart> {
         if out.len() > 0 && out[out.len() - 1] is .Cap(_) { out.push(.Word("")) }
         let rest: view str = word
         while !rest.is_empty() {
-            let prefixes = ["Win+", "Ctrl+", "Alt+", "Shift+"]
-            if prefixes.find_index({ m => rest.starts_with(m) }) is .Some(i) {
-                let n = prefixes[i].len()
+            if WINDOWS_PREFIXES.find_index({ m => rest.starts_with(m) }) is .Some(i) {
+                let n = WINDOWS_PREFIXES[i].len()
                 out.push(.Cap(rest[..n - 1].clone()))
                 rest = rest[n..]
                 continue
