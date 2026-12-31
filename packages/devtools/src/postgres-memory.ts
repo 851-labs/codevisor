@@ -28,8 +28,6 @@ export async function rememberPostgresMemory(
   dataDirectory: string,
   records = recordsFolder
 ): Promise<void> {
-  if (process.platform !== "darwin") return
-
   const lines = (await readFile(join(dataDirectory, "postmaster.pid"), "utf8")).split("\n")
   const id = lines[memoryLine]?.trim().split(/\s+/)[1]
   if (id === undefined) return
@@ -42,7 +40,6 @@ export async function freeKilledPostgresMemory(
   records = recordsFolder,
   system = machineMemory
 ): Promise<void> {
-  if (process.platform !== "darwin") return
   const ours = await readdir(records).catch(() => [])
   if (ours.length === 0) return
 
