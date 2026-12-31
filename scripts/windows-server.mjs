@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url"
 
 import { workspaceDirectories } from "./dev-container-natives.mjs"
 import { installWindowsFfmpeg, installWindowsSqlite } from "./release/windows-natives.mjs"
+import { packedScripts } from "./windows-packed-scripts.mjs"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 const target = "win32-x64"
@@ -78,14 +79,7 @@ const packInputs = () => {
     "bun.lock",
     "patches",
     "apps/server/test/windows",
-    "scripts/windows-server.mjs",
-    "scripts/setup-windows.ps1",
-    "scripts/windows-links.mjs",
-    "scripts/release/prepare-windows.ps1",
-    "scripts/release/windows-natives.mjs",
-    "scripts/WindowsArguments.cs",
-    "scripts/build-windows-helpers.mjs",
-    "scripts/dev-container-natives.mjs",
+    ...packedScripts,
     "apps/server/WINDOWS.md",
     "packages/net/native/win32-x64/codevisor_net.node",
     "packages/automation/windows",
