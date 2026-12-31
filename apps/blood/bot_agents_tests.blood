@@ -1,0 +1,165 @@
+namespace codevisor
+
+priv fn owned_child(id: str = "violet") -> RelatedChat {
+    RelatedChat { id: id.clone(), title: "Contrast check", kind: "agent", available: true }
+}
+
+priv fn owned_home() -> Reply {
+    Reply {
+        route: "bot:a", ok: true, bot_scope: "owner", ticket: "home", lines: [Line { user: false, text: "I started the check." }]
+        bot_agents: .Some(BotAgents { owner: "a", children: [owned_child()] })
+    }
+}
+
+priv fn agent_fixture() -> State {
+    let s = State { navigation: Navigation { bot_access: true } }
+    let rows: Vec<BotRow> = [BotRow { id: "a", name: "Garden" }, BotRow { id: "b", name: "Fern" }]
+    assert bot_frame(mut s, Reply { route: "@bots", ok: true, bots: move rows }, .Some(owned_home()))
+    s.navigation.connection = "interactive"
+    s.navigation.bot_edit = true
+    s.reader.reply = .Some(owned_home())
+    switch_draft(mut s)
+    move s
+}
+
+priv fn child_chat(id: str = "violet", owner: str = "a", token: str = "first") -> Reply {
+    Reply {
+        route: id.clone(), ok: true, ticket: "agent-ticket", lines: [Line { user: false, text: "Both themes are ready." }]
+        bot_agents: .Some(BotAgents { owner: owner.clone(), active: .Some(owned_child(id)), scope: token.clone(), children: [owned_child("next")] })
+    }
+}
+
+test "bot agent navigation keeps the sidebar and restores the parent draft on Back" {
+    let s = agent_fixture()
+    s.drafts[0].field.insert("Keep this on the bot")
+    assert children_pill(s)
+    assert direct_children(s).len() == 1
+    visit_child(mut s, "violet")
+    assert s.bots && agent_page(s) && !bot_messages(s)
+    assert s.directory.selected == "a" && s.directory.thread.is_empty()
+    assert s.reader.wanted == "violet" && s.active_draft is .None
+    assert s.files_panel.root == "bot:a:violet"
+    assert !editable(s, .Some(0), .None)
+    s.reader.reply = .Some(child_chat())
+    switch_draft(mut s)
+    assert current_agents(s) && agent_scope(s) == "first"
+    assert s.active_draft == .Some(1) && s.drafts[1].field.value().is_empty()
+    assert !idle_bot_home(s) && bot_scope(s).is_empty() && !can_call_bot(s)
+    s.drafts[1].field.insert("Open the report.")
+    assert ready_prompt(s, 1) && composer_ticket(s) == "agent-ticket"
+    bot_action(mut s, .CloseThread)
+    assert s.reader.wanted == "bot:a" && s.directory.locations.is_empty()
+    assert s.files_panel.root == "bot:a"
+    s.reader.reply = .Some(owned_home())
+    switch_draft(mut s)
+    assert s.active_draft == .Some(0) && s.drafts[0].field.value() == "Keep this on the bot"
+    visit_child(mut s, "violet")
+    s.reader.reply = .Some(child_chat())
+    switch_draft(mut s)
+    assert s.active_draft == .Some(1) && s.drafts[1].field.value() == "Open the report."
+}
+
+test "bot agent drafts and sends stay isolated when a child is replaced" {
+    let s = agent_fixture()
+    visit_child(mut s, "violet")
+    s.reader.reply = .Some(child_chat())
+    switch_draft(mut s)
+    s.drafts[1].field.insert("Draft for first identity")
+    s.reader.reply = .Some(child_chat("violet", "a", "replacement"))
+    assert !editable(s, .Some(1), .None)
+    switch_draft(mut s)
+    assert s.active_draft == .Some(2) && !ready_prompt(s, 2)
+    s.drafts[2].field.insert("Another note")
+    assert ready_prompt(s, 2)
+    let revision = s.drafts[2].field.revision()
+    let cmds = ui.Cmds.new<Msg>()
+    send_draft(mut s, 2, revision, "agent-ticket", mut cmds)
+    let .Some(out) = s.drafts[2].delivery else { assert false; return }
+    assert out.request.session == "violet" && out.request.text == "Another note"
+    assert s.drafts[1].field.value() == "Draft for first identity"
+}
+
+test "bot agent inspector remains available while read only, without offering sends" {
+    let s = agent_fixture()
+    s.navigation.connection = "read-only"
+    assert !children_pill(s)
+    let .Some(home) = bot_relations(s) else { assert false; return }
+    visit_child(mut s, home.children[0].id)
+    s.reader.reply = .Some(child_chat())
+    switch_draft(mut s)
+    assert s.reader.wanted == "violet"
+    let .Some(info) = bot_relations(s) else { assert false; return }
+    let .Some(parent) = info.parent else { assert false; return }
+    assert parent.id == "bot:a" && parent.kind == "bot"
+    s.drafts[1].field.insert("Keep it here.")
+    assert !ready_prompt(s, 1) && composer_ticket(s).is_empty()
+    visit_child(mut s, parent.id)
+    assert s.reader.wanted == "bot:a"
+}
+
+test "bot agents ignore stale, mismatched, unknown and blank targets" {
+    let s = agent_fixture()
+    for value in ["", "another", "bot:b", "bot:a", "next"] {
+        visit_child(mut s, value)
+        assert s.reader.wanted == "bot:a"
+    }
+    s.reader.pending = true
+    visit_child(mut s, "violet")
+    assert !agent_page(s)
+    s.reader.pending = false
+    visit_child(mut s, "violet")
+    for page in [child_chat("wrong"), child_chat("violet", "b"), child_chat("violet", "a", "")] {
+        s.reader.reply = .Some(page.clone())
+        switch_draft(mut s)
+        assert s.active_draft is .None && !current_agents(s) && direct_children(s).is_empty()
+        visit_child(mut s, "next")
+        assert s.reader.wanted == "violet"
+    }
+}
+
+test "bot agent restores only the same verified nested page after switching bots" {
+    let s = agent_fixture()
+    visit_child(mut s, "violet")
+    s.reader.reply = .Some(child_chat())
+    switch_draft(mut s)
+    visit_child(mut s, "next")
+    assert s.reader.wanted == "next"
+    bot_action(mut s, .Select { id: "b" })
+    assert s.reader.wanted == "bot:b" && !agent_page(s)
+    bot_action(mut s, .Select { id: "a" })
+    assert s.directory.resume_page && s.reader.wanted == "bot:a"
+    let reply = owned_home()
+    reply.bot_agents = .Some(BotAgents { owner: "a", children: [owned_child()], resume: .Some(owned_child("next")) })
+    s.reader.reply = .Some(move reply)
+    assert resume_bot_page(mut s)
+    assert s.reader.wanted == "next" && s.directory.thread.is_empty()
+    bot_action(mut s, .Select { id: "b" })
+    bot_action(mut s, .Select { id: "a" })
+    s.reader.reply = .Some(owned_home())
+    assert !resume_bot_page(mut s)
+    assert s.reader.wanted == "bot:a" && s.directory.locations.is_empty()
+}
+
+test "return to a verified thread after its event leaves the recent bot page" {
+    let s = agent_fixture()
+    let page = owned_home()
+    page.lines.push(Line { user: false, notice: true, marker: "thread", thread: "room", text: "2 messages with", author: "Pine" })
+    s.reader.reply = .Some(move page)
+    bot_action(mut s, .OpenThread { route: "bot:a", id: "room" })
+    assert s.reader.wanted == "bot:a:room"
+    bot_action(mut s, .Select { id: "b" })
+    bot_action(mut s, .Select { id: "a" })
+    let fresh = owned_home()
+    fresh.resume_thread = "room"
+    s.reader.reply = .Some(move fresh)
+    assert !can_open_thread(s, "bot:a", "room")
+    assert resume_bot_page(mut s)
+    assert s.reader.wanted == "bot:a:room" && s.active_draft is .None
+    bot_action(mut s, .Select { id: "b" })
+    bot_action(mut s, .Select { id: "a" })
+    let changed = owned_home()
+    changed.resume_thread = "different"
+    s.reader.reply = .Some(move changed)
+    assert !resume_bot_page(mut s)
+    assert s.directory.thread.is_empty() && s.reader.wanted == "bot:a"
+}

@@ -79,7 +79,7 @@ function identity(route, navigation, page, local = true) {
     checkout: local ? checkoutIdentity(route.root) : undefined,
     checkoutCreated: checkout.createdAt,
     project: project.createdAt,
-    pane: pane.createdAt
+    pane: pane?.createdAt
   }
 }
 

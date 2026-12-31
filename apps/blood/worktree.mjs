@@ -1,7 +1,8 @@
 import { activityTarget } from "./activity.mjs"
 import { archiveViews, readArchive } from "./archives.mjs"
+import { botAgentPages } from "./bot-agent-pages.mjs"
+import { botReader } from "./bot-reader.mjs"
 import { botSetup } from "./bot-setup.mjs"
-import { botDirectory } from "./bots.mjs"
 import { ChatHistory, historyRoute } from "./chat-history.mjs"
 import { readChatPage } from "./chat-page.mjs"
 import { cloneHttp } from "./clone-http.mjs"
@@ -21,7 +22,7 @@ import { chatPictures } from "./picture-sources.mjs"
 import { hasSandboxChoices, localProjects } from "./project-choices.mjs"
 import { workspaceRename } from "./rename-workspace.mjs"
 import { workspaceDocuments } from "./save-document.mjs"
-import { serverReport, voiceEnabled } from "./settings-developer.mjs"
+import { serverReport } from "./settings-developer.mjs"
 import { readProjectSettings } from "./settings-projects.mjs"
 import { openSettingsTransport, worktreeHarnesses } from "./settings-transport.mjs"
 import { sideTargets } from "./side-targets.mjs"
@@ -34,7 +35,6 @@ import { treeActions } from "./tree-actions.mjs"
 import { treeCommand } from "./tree-commands.mjs"
 import { TurnProgress } from "./turn-progress.mjs"
 import { updateReport } from "./updates.mjs"
-import { voiceChannel } from "./voice-channel.mjs"
 import { workspaceLinks, workspaceLinkRoute } from "./workspace-links.mjs"
 import { workspaceMediaRoute } from "./workspace-media.mjs"
 import { workspaceRegistry } from "./workspace-registry.mjs"
@@ -227,10 +227,12 @@ async function openClient(
     defaults
   })
   if (defaults) view.new_chat_defaults = { ...projects.defaults.initial, model: defaults.available }
+  const rooms = frame ? undefined : botAgentPages(after, checkedRead, routes)
   let actions
   if (live) {
     const { liveActions } = await import("./live.mjs")
     actions = liveActions({
+      rooms,
       quoteText: (route, page, quotes) => history.quoteText(route, page, quotes),
       checkedChat,
       write,
@@ -273,16 +275,16 @@ async function openClient(
   if (interactive) view.browser_access = true
   view.has_harnesses = !mode
   const managedEditing = mode === "interactive" && interactive
-  const botWriter = managedEditing ? post : undefined
-  const botQuestions = interactive && actions?.questions
-  const bots = botDirectory(after, checkedRead, delivery, botWriter, !frame, botQuestions)
-  const calls =
-    managedEditing && process.platform === "darwin" && voiceChannel(bots, checkedRead, write)
-  if (calls) {
-    view.bot_calls = true
-    view.voice_enabled = await voiceEnabled(checkedRead).catch(() => false)
-  }
-  const drafts = managedEditing && draftService(storage, after, routes, bots, { home: repo, files })
+  const { bots, readBot, calls } = await botReader(api, {
+    rooms,
+    frame,
+    view,
+    actions,
+    post,
+    write
+  })
+  const drafts =
+    managedEditing && draftService(storage, after, rooms.sessions, bots, { home: repo, files })
   if (drafts) view.draft_storage = true
   const memory = sidebarMemory(
     { storage, mode, info: after, routes, bots },
@@ -290,18 +292,29 @@ async function openClient(
     archives.routes
   )
   if (memory) view.selected_place = memory.initial
-  const idle = frame ? undefined : watchIdleChat(routes, checkedRead, bots.idleHome)
+  const idle = frame ? undefined : watchIdleChat(rooms.sessions, checkedRead, bots.idleHome)
   const socket = { port: record.port, signal: stop.signal }
   const transfer = interactive && process.platform === "darwin" && { record, stop, checkMachine }
   const treeContext = { ...context, transfer, frame }
   const tree = treeActions(treeContext, checkedRead, interactive && write, verifyTab)
   if (tree.canImport) view.can_import = true
   if (tree.canTrash) view.can_trash = true
-  const overview = !frame && inspectorActivity(context, checkedRead, interactive && post, verifyTab)
+  const setup = {
+    info: after,
+    get: checkedRead,
+    directory: bots,
+    write: live ? write : undefined,
+    post
+  }
+  const activity = { ...context, registry, sidebar }
+  const overview =
+    !frame &&
+    inspectorActivity(activity, checkedRead, interactive && post, verifyTab, interactive && write)
   const links = !frame && workspaceLinks(context, checkedRead)
   const pane = interactive && workspacePanes(context, checkedRead, write, socket, managedEditing)
   view.bot_access = true
   async function inspectChat(expected) {
+    if (expected.botAgent) return (await rooms.snapshot(expected)).page
     const latest = projectNavigation(after, await checkedRead("navigation"))
     verifyTab(expected, latest.routes.get(expected.id))
     return checkedRead("sessions/" + expected.id)
@@ -369,13 +382,8 @@ async function openClient(
     if (treeCommand(id)) return tree.edit(id)
     const paneReply = pane && pane(id)
     if (paneReply) return paneReply
-    if (id === "@bot-choices") return bots.choices()
-    if (id === "@bot-portraits") return bots.portraits()
-    if (id.startsWith("@bot-jump:")) return bots.jump(id.slice("@bot-jump:".length))
-    if (id === "@bots") return bots.load()
-    if (id.startsWith("bot-history:")) return bots.earlier(id)
-    if (id.startsWith("bot:")) return bots.open(id)
-    if (/^(?:info|media|links):bot:/.test(id)) return bots.panel(id)
+    const botReply = readBot(id)
+    if (botReply) return botReply
     if (/^info:tree:\d{1,4}$/.test(id)) return readDetails(id, inspector, after, checkedRead)
     if (sidebar && id === "@sidebar:alerts") return sidebar.poll(bots.alerts)
     if (sidebar && (id === "@sidebar" || id === "@sidebar:bots"))
@@ -398,22 +406,7 @@ async function openClient(
     if (earlier) id = earlier.id
     const detail = id.startsWith("work:") ? id : null
     if (detail) id = activityTarget(detail).chat
-    const expected = routes.get(id)
-    if (!expected) throw new Error("Unknown workspace tab")
-    bots.leave()
-    await checkMachine()
-    const listing = await read(record.port, "navigation")
-    const fresh = projectNavigation(after, listing).routes.get(id)
-    verifyTab(expected, fresh)
-    if (expected.path) {
-      if (earlier) throw new Error("Expected a chat")
-      const file = await read(record.port, documentRequest(expected))
-      await checkMachine()
-      documentRequest(expected)
-      return inspector.document(expected, file)
-    }
-    const page = await read(record.port, "sessions/" + id)
-    const reply = await readChatPage(expected, listing, page, {
+    const options = {
       focused: mode === "interactive",
       detail,
       earlier,
@@ -426,8 +419,28 @@ async function openClient(
       inspector,
       read: (path, limit) => read(record.port, path, limit),
       checkMachine
-    })
-    if (overview && !detail && !earlier) overview.offer(expected, listing, page, reply)
+    }
+    if (rooms?.offered(id)) {
+      bots.closeHome()
+      return rooms.open(id, options)
+    }
+    const expected = routes.get(id)
+    if (!expected) throw new Error("Unknown workspace tab")
+    bots.leave()
+    await checkMachine()
+    const listing = await read(record.port, "navigation")
+    const fresh = projectNavigation(after, listing)
+    verifyTab(expected, fresh.routes.get(id))
+    if (expected.path) {
+      if (earlier) throw new Error("Expected a chat")
+      const file = await read(record.port, documentRequest(expected))
+      await checkMachine()
+      documentRequest(expected)
+      return inspector.document(expected, file)
+    }
+    const page = await read(record.port, "sessions/" + id)
+    const reply = await readChatPage(expected, listing, page, options)
+    if (overview && !detail && !earlier) overview.offer(expected, listing, page, reply, fresh)
     return reply
   }
   async function favicon(reference) {
@@ -452,16 +465,7 @@ async function openClient(
     open: drafts ? drafts.conversations(open) : open,
     draft: drafts ? drafts.request : undefined,
     favicon: mode ? undefined : favicon,
-    botForm:
-      frame || browsing
-        ? undefined
-        : botSetup({
-            info: after,
-            get: checkedRead,
-            directory: bots,
-            write: live ? write : undefined,
-            post
-          }),
+    botForm: frame || browsing ? undefined : botSetup(setup),
     submit: delivery?.submit.bind(delivery),
     dismissBot: interactive ? delivery.dismissBot.bind(delivery) : undefined,
     answer: actions?.questions.answer,
@@ -479,6 +483,7 @@ async function openClient(
     attention: browsing ? undefined : sidebar?.attention,
     botRead: bots.read,
     call: calls?.request,
+    relative: overview?.action,
     rename: live ? rename.change : undefined,
     pin: frame ? undefined : (line) => pins.change(line, groups.pinContext),
     section: frame ? undefined : groups.change,

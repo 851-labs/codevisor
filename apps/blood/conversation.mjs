@@ -33,21 +33,13 @@ const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" })
 const sessionFields = ["id", "serverId", "projectId", "workspaceId", "createdAt"]
 const archiveFields = ["archivedAt", "agentSessionId", "harnessId", "harnessAccountId", "origin"]
 
-export function conversation(
-  expected,
-  page,
-  { streaming = false, provisional, reserved = 0, positions = false, bodies } = {}
-) {
+export function conversation(expected, page, options = {}) {
+  const { streaming, provisional, positions } = options
   const session = verifiedSession(expected, page)
   if (session.archivedAt || session.isArchived) throw new Error("Chat identity changed")
 
   const answer = streamingAnswer(expected, page, streaming, provisional)
-  const { rows, truncated, start } = settledRows(page, "live", {
-    answer,
-    reserved,
-    positions,
-    bodies
-  })
+  const { rows, truncated, start } = settledRows(page, "live", { ...options, answer })
   bindQuotes(rows)
   const lines = rows.map(({ line }) => line)
   if (answer) lines.push(answer.line)
@@ -144,7 +136,8 @@ function hasHiddenPrefix(text, minimum = 0) {
   )
 }
 
-function settledRows(page, mode, { answer, reserved = 0, positions = false, bodies }) {
+function settledRows(page, mode, options) {
+  const { answer, reserved = 0, positions = false, bodies, parentPrompt } = options
   const rows = []
   let truncated = false
   let budget = textBudget - (answer?.bytes ?? 0)
@@ -163,7 +156,7 @@ function settledRows(page, mode, { answer, reserved = 0, positions = false, bodi
       else truncated = true
       break
     }
-    const row = settledRow(page, index, mode, budget, positions, body)
+    const row = parentPrompt?.(index) ?? settledRow(page, index, mode, budget, positions, body)
     if (!row) continue
 
     if (positions) row.line.position = item.sequence
@@ -453,7 +446,7 @@ function bindQuotes(rows) {
       if (visible.get(target.message) === target) bind(quote, target)
     }
     indexSource(earlier[item.role], item.id, line)
-    if (line.user) indexSource(earlier.user, item.messageId, line)
+    if (item.role === "user") indexSource(earlier.user, item.messageId, line)
   }
 }
 

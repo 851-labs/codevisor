@@ -127,6 +127,47 @@ function draftScope(serverId, machineId, route) {
   }
   if (!isProfileRecord(route) || route.serverId !== serverId) return undefined
 
+  if (route.botAgent) {
+    const { owner, chain } = route.botAgent
+    const parent = draftScope(serverId, machineId, { bot: owner })
+    if (
+      !parent ||
+      !Array.isArray(chain) ||
+      chain.length < 2 ||
+      chain[0]?.id !== owner.session ||
+      chain.at(-1)?.id !== route.id ||
+      !chain.every((row) => validId(row.id) && row.serverId === serverId && stamp(row.createdAt))
+    )
+      return undefined
+    const session = chain.at(-1)
+    const {
+      id,
+      createdAt,
+      projectId,
+      projectCreated,
+      workspaceId,
+      workspaceCreated,
+      checkout,
+      checkoutCreated
+    } = session
+    if (!validId(projectId) || !stamp(projectCreated)) return undefined
+    return hash(
+      "sha256",
+      JSON.stringify([
+        serverId,
+        machineId,
+        "agent",
+        id,
+        createdAt,
+        projectId,
+        projectCreated,
+        workspaceId,
+        workspaceCreated,
+        checkout,
+        checkoutCreated
+      ])
+    )
+  }
   const { id, createdAt, workspaceId, workspaceCreated } = route
   if (!validId(id) || !validId(workspaceId)) return undefined
   if (!stamp(createdAt) || !stamp(workspaceCreated)) return undefined

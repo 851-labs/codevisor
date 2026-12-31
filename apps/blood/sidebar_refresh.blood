@@ -180,11 +180,11 @@ priv fn redraw_activity(s: State, before: i64, animate: bool) -> bool {
 }
 
 fn idle_reader(s: State) -> bool {
-    if s.agents.pending is .Some || s.plugins.pending is .Some || s.call.pending || s.transfers.chat.pending || s.reviews.pending is .Some { return false }
+    if s.bot_log.pending != 0 || s.agents.pending is .Some || s.plugins.pending is .Some || s.call.pending || s.transfers.chat.pending || s.reviews.pending is .Some { return false }
     if s.pulse.pending || s.idle.pending || s.peer_load.pending || !s.terminal.pending.is_empty() { return false }
     if s.command_bots.pending || s.bot_link.pending is .Some || s.project_link.pending is .Some { return false }
     if s.reader.pending || s.activity.read.pending || s.files_panel.read.pending { return false }
-    if s.skill_request is .Some || s.goal_job is .Some || s.plan_job is .Some || fork_busy(s) { return false }
+    if s.skill_request is .Some || s.goal_job is .Some || s.plan_job is .Some || fork_busy(s) || relative_busy(s) { return false }
     if s.config_job is .Some || s.turn_job is .Some || s.queue_job is .Some || s.answer is .Some { return false }
     if s.attachments.thumbnail_request is .Some || s.attachments.pending || s.lightbox.pending is .Some { return false }
     if exporting(s) || writing_source(s) || saving_workspace(s) || s.transfers.job is .Some { return false }

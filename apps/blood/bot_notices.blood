@@ -32,7 +32,7 @@ fn track_bot_notices(mut s: State, reply: Reply) {
         if row.attention is .Some(old) && pending is .Some(next) {
             if old.key != next.key || next.through < old.through || next.seen < old.seen { continue }
             if notify && bot_notice_change(old, next, row.id) is .Some(item) {
-                let focused = s.bots && s.pulse.active && s.directory.thread.is_empty() && s.directory.selected == row.id
+                let focused = bot_messages(s) && s.pulse.active && s.directory.thread.is_empty() && s.directory.selected == row.id
                 if item.clear || !focused { s.settings.notices.queued.push(item.clone()) }
             }
         }
@@ -70,6 +70,8 @@ fn open_bot_notice(mut s: State, key: str, mut cmds: ui.Cmds<Msg>) {
     if reload { load_bots(mut s.directory, true) }
     s.directory.selected = target.owner.clone()
     s.directory.thread = ""
+    s.directory.agent = ""
+    remember_bot_page(mut s.directory)
     cmds.focus(ui.Id.none())
     request(mut s)
     if reload {

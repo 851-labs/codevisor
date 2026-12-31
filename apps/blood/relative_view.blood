@@ -1,0 +1,122 @@
+namespace codevisor
+
+fn relative_options(s: State, chat: RelatedChat, mut v: ui.View<Msg>) {
+    let msg = Msg.Relative { generation: s.generation, key: chat.agent_key.clone(), action: .Options { id: chat.id.clone() } }
+    let button = IconButton {
+        title: "Actions for ${chat.title}", glyph: "ellipsis", size: 24.0, face: 12.0, side: 16.0
+        color: s.colors.secondary_label, feedback: .Some(s.colors.label)
+    }
+    icon_button(mut v, "options", button, move msg)
+}
+
+fn can_manage_relative(s: State, chat: RelatedChat) -> bool {
+    chat.manage && !chat.agent_key.is_empty() && !s.bots && !browsing(s) && !s.demonstration
+}
+
+priv fn relative_title(s: State, mut v: ui.View<Msg>) {
+    let panel = s.relative
+    let ready = rename_relative_ready(s)
+    let dialog = InputAlert {
+        key: "agent-name", title: "Rename Agent", field: "name", prompt: "Name"
+        confirm: "Rename", enabled: ready
+    }
+    let generation = panel.generation
+    let edit = panel.key.clone()
+    let save = panel.key.clone()
+    input_alert(s.colors, dialog, panel.input, mut v,
+        |move change| .Relative { generation, key: edit.clone(), action: .Edit { change: move change } },
+        || .Relative { generation, key: save.clone(), action: .Confirm })
+}
+
+priv fn relative_message(p: RelativePanel, move action: RelativeAction) -> Msg {
+    .Relative { generation: p.generation, key: p.key.clone(), action: move action }
+}
+
+priv fn relative_copy(s: State) -> (str, str) {
+    let p = s.relative
+    if p.step == .Failed {
+        return ("Couldn’t confirm the change", "Check the latest agent list before trying again.")
+    }
+    if relative_busy(s) {
+        return match p.op {
+            .Open => ("Opening agent…", "Checking the workspace and chat tab.")
+            .Rename => ("Renaming agent…", "Waiting for the name to update.")
+            _ => ("Archiving agent…", "Waiting for the agent list to update.")
+        }
+    }
+    if p.op == .Archive && agent_unsent(s, p.id) {
+        return ("Unsent messages", "Open the agent and finish or discard its unsent messages before archiving.")
+    }
+    if p.op == .Archive {
+        return ("Archive this agent?", "“${p.title}” and its child agents will be archived. This can stop their current work.")
+    }
+    ("Agent Actions", p.title.clone())
+}
+
+fn relative_dialog(s: State, mut v: ui.View<Msg>) {
+    let p = s.relative
+    if p.op == .Rename && p.step == .Review {
+        relative_title(s, mut v)
+        return
+    }
+    let busy = relative_busy(s)
+    let (title, text) = relative_copy(s)
+    let backdrop = alert_backdrop(s.colors, mut v)
+    let width = std.num.min(356.0, v.width() - 32.0)
+    let panel = alert_panel(s.colors, 0.0, mut v)
+    panel.w = .Fixed(width)
+    panel.h = .Hug
+    let font = ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
+    let rows = prompt_rows(mut v, text, font, width - panel.pad.left - panel.pad.right - 8.0)
+    v.col("agent-action", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: backdrop }) { mut v =>
+        if !busy {
+            v.key(.Escape, ui.Mods {}, .Dismiss)
+            v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Dismiss)
+        }
+        v.col("sheet", panel) { mut v =>
+            v.describe_dialog()
+            pane_name(mut v, title)
+            alert_title(s.colors, title, mut v)
+            alert_explanation(s.colors, text, rows, font, mut v)
+            if !busy {
+                v.row("actions", ui.Box { h: .Fixed(ALERT_ACTION_HEIGHT), gap: 6.0, align: .Center }) { mut v =>
+                    let close = if p.step == .Failed { "Done" } else { "Cancel" }
+                    alert_button(s.colors, "cancel", close, .Default, .Dismiss, mut v)
+                    if p.step == .Review && p.op == .Menu {
+                        alert_button(s.colors, "rename", "Rename…", .Cancel, relative_message(p, .Rename), mut v)
+                        alert_button(s.colors, "archive", "Archive…", .Cancel, relative_message(p, .Archive), mut v)
+                    } else if p.step == .Review && p.op == .Archive && !agent_unsent(s, p.id) {
+                        alert_button(s.colors, "confirm", "Archive", .Cancel, relative_message(p, .Confirm), mut v)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn relative_context(s: State, chat: RelatedChat, mut v: ui.View<Msg>) {
+    if s.bots || s.demonstration || browsing(s) { return }
+    let id = chat.id.clone()
+    let generation = s.generation
+    if can_manage_relative(s, chat) {
+        let key = chat.agent_key.clone()
+        v.on_input(|move e| {
+            if !sidebar_press(e) { return .Pass }
+            .Send(.Relative { generation, key: key.clone(), action: .Options { id: id.clone() } })
+        })
+        return
+    }
+    if !chat.available || chat.attach { return }
+    let .Some(place) = notice_target(s.navigation, id) else { return }
+    let .Some(i) = active_workspace_index(s.navigation, place.owner) else { return }
+    if place.tab is .Some { return }
+    let target = sidebar_target(s, i)
+    if workspace_options(s, target).is_empty() { return }
+    v.on_input(|move e| {
+        if !sidebar_press(e) { return .Pass }
+        let action = RelativeAction.Workspace {
+            id: id.clone(), target: target.clone(), x: e.x + e.rect.x, y: e.y + e.rect.y
+        }
+        .Send(.Relative { generation, key: target.owner.clone(), action: move action })
+    })
+}

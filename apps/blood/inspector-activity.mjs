@@ -1,7 +1,7 @@
-import { agentRelations } from "./inspector-agents.mjs"
 import { inspectorMetrics, usageRoute } from "./inspector-metrics.mjs"
 import { inspectorTasks } from "./inspector-tasks.mjs"
 import { machineSample } from "./machine-sample.mjs"
+import { relativeMenu } from "./relative-menu.mjs"
 
 const overview = /^@overview:([A-Za-z0-9_-]{1,128})$/
 const machine = /^@machine-stats:[1-9]\d{0,19}$/
@@ -15,15 +15,29 @@ export function inspectorRoute(line) {
   )
 }
 
-export function inspectorActivity({ info, routes }, get, post, verifyTab) {
+export function inspectorActivity(source, get, post, verifyTab, write) {
+  const { info, routes } = source
   const tasks = inspectorTasks({ info, routes, get, post, verifyTab })
   const metrics = inspectorMetrics({ info, routes, get, post, verifyTab })
   let inflight
+  const menu = relativeMenu({ ...source, verifyTab, get, write })
+
+  function offer(owner, listing, page, reply, fresh) {
+    metrics.offer(owner, listing, page, reply)
+    if (!fresh || !reply.ok || reply.route !== owner.id || routes.get(owner.id) !== owner) return
+    try {
+      const family = menu.family(owner.id, listing, fresh)
+      if (!family.parent && !family.children.length) return
+      if (Buffer.byteLength(JSON.stringify({ ...reply, family })) + 1 < 1024 * 1024)
+        reply.family = family
+    } catch {
+      return
+    }
+  }
 
   async function load(line, id) {
     const navigation = await get("navigation")
-    const snapshot = { info, routes, verifyTab, get: () => navigation }
-    const family = await agentRelations(snapshot, id)
+    const family = menu.family(id, navigation)
     const rows = await tasks.list(id, navigation)
     return { route: line, ok: true, overview: { ...family, tasks: rows } }
   }
@@ -78,5 +92,5 @@ export function inspectorActivity({ info, routes }, get, post, verifyTab) {
     )
     return pending
   }
-  return { poll, offer: metrics.offer }
+  return { poll, offer, action: menu.select }
 }

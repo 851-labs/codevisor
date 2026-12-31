@@ -23,7 +23,7 @@ struct Sending {
 
 fn stage_send(mut s: State, ticket: str, text: str, files: Vec<str>, launch: bool) {
     s.sending = .None
-    if s.bots || ticket.is_empty() { return }
+    if bot_messages(s) || ticket.is_empty() { return }
     let stage_files = !launch && !s.pulse.reduced
     let pieces = if stage_files { stage_pieces(s, files, ticket) } else { SendPieces {} }
     s.sending = .Some(Sending {
@@ -34,7 +34,7 @@ fn stage_send(mut s: State, ticket: str, text: str, files: Vec<str>, launch: boo
 }
 
 fn Sending.current(send: Sending, s: State) -> bool {
-    !s.bots && s.generation == send.generation && s.reader.wanted == send.route && s.active_draft == send.target
+    !bot_messages(s) && s.generation == send.generation && s.reader.wanted == send.route && s.active_draft == send.target
 }
 
 priv fn Sending.pending(send: Sending, s: State) -> bool {
@@ -105,7 +105,7 @@ fn begin_send_frame(mut s: State, mut scene: ui.Scene<Msg>, now: u64) {
 priv fn send_scroll(mut s: State, current: f32, target: f32, bottom: f32, port: ui.Rect, initial: bool, redirected: bool) -> f32 {
     let .Some(send) = std.mem.replace(mut s.sending, .None) else { return target }
     defer { s.sending = .Some(move send) }
-    if send.launch || s.bots || send.motion.reduced || send.route != s.reader.wanted { return target }
+    if send.launch || bot_messages(s) || send.motion.reduced || send.route != s.reader.wanted { return target }
     if initial && current < bottom && target == bottom {
         send.shift = send.motion.history(send.now, bottom, current, port.h)
     } else if send.shift is .Some && (std.f32.abs(send.position - current) > 1.0 || redirected) {

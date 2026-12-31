@@ -1,4 +1,5 @@
 import { activityTarget } from "./activity.mjs"
+import { botLogRoute } from "./bot-log-reader.mjs"
 import { historyRoute } from "./chat-history.mjs"
 import { reviewRoute } from "./git-review.mjs"
 import { idleTarget } from "./idle-chat.mjs"
@@ -28,6 +29,7 @@ export function openRoute(route) {
   return (
     /^@sidebar(?::(?:alerts|bots))?$/.test(route) ||
     reviewRoute(route) ||
+    botLogRoute(route) !== undefined ||
     /^@subagent:[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/.test(route) ||
     pluginRoute(route) !== undefined ||
     inspectorRoute(route) ||
@@ -54,6 +56,8 @@ export function openRoute(route) {
     historyRoute(route) !== undefined ||
     activityRoute(route) ||
     /^(?:(?:file|tree|preview|archive):)?[a-z0-9_-]{1,128}$/i.test(route) ||
-    /^(?:info|links|media):(?:tree:\d{1,4}|bot:[a-z0-9_-]{1,128})$/i.test(route)
+    /^(?:info|links|media):(?:tree:\d{1,4}|bot:[a-z0-9_-]{1,128}(?::[a-z0-9_-]{1,128})?)$/i.test(
+      route
+    )
   )
 }

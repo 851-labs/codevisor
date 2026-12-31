@@ -14,7 +14,7 @@ fn workspace_summary(s: State, width: f32, mut v: ui.View<Msg>) {
             symbol(mut v, "symbol", s.navigation.symbol, 22.0, 26.0, s.colors.muted)
             compact(mut v, "machine", s.navigation.machine, 14.0, ui.FACE_SEMIBOLD, width - 28.0, s.colors.body)
             compact(mut v, "checkout", s.navigation.checkout, 13.0, ui.FACE_REGULAR, width - 28.0, s.colors.muted)
-        } else if s.bots && inspector_chat(s) is .Some(name) {
+        } else if bot_messages(s) && inspector_chat(s) is .Some(name) {
             if harness_index(s, name) is .Some(index) { v.image("harness", ui.Size { w: 24.0, h: 24.0 }, s.icons[index]) }
             compact(mut v, "name", name, 14.0, ui.FACE_SEMIBOLD, width - 28.0, s.colors.body)
         } else if s.reader.reply is .Some(reply) && !reply.harness.is_empty() {

@@ -2,7 +2,7 @@ namespace codevisor
 
 fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>, focused: ui.Id = ui.Id.none()) {
     if drain_plugin(mut s, replies, mut cmds) { return }
-    if s.agents.pending is .Some || s.call.pending || s.reviews.pending is .Some {
+    if s.bot_log.pending != 0 || s.agents.pending is .Some || s.call.pending || s.reviews.pending is .Some {
         cmds.after(std.time.millis(32), .Poll)
         return
     }
@@ -16,6 +16,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     if drain_skills(mut s, replies, tick, mut cmds) { return }
     if drain_goal(mut s, replies, tick, mut cmds) { return }
     if drain_plan(mut s, replies, tick, mut cmds) { return }
+    if drain_relative(mut s, replies, tick, mut cmds) { return }
     if drain_fork(mut s, replies, tick, mut cmds) { return }
     if drain_config(mut s, replies, tick, mut cmds) { return }
     if drain_turn_job(mut s, replies, tick, mut cmds) { return }
@@ -104,6 +105,10 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     }
     if !s.reader.pending {
         if s.bots {
+            if resume_bot_page(mut s) {
+                pump(mut s.reader, requests, replies, false, mut cmds)
+                return
+            }
             update_bot_draft(mut s, focused, mut cmds)
             if reading {
                 refresh_bot_activity(mut s)
@@ -134,6 +139,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         if source_tick(mut s, requests, replies, false, mut cmds) { return }
         if start_goal(mut s, requests, mut cmds) { return }
         if start_plan(mut s, requests, mut cmds) { return }
+        if start_relative(mut s, requests, mut cmds) { return }
         if start_fork(mut s, requests, mut cmds) { return }
         if start_config(mut s, requests, mut cmds) { return }
         if start_turn_job(mut s, requests, mut cmds) { return }

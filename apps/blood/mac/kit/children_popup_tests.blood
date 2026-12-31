@@ -1,0 +1,84 @@
+namespace codevisor
+
+priv fn children_trigger() -> ui.Id {
+    center_id().child("child-agents").child("children").child("button")
+}
+
+priv fn children_panel() -> ui.Id {
+    ui.key("root").child("children-popup").child("side").child("panel").child("on")
+}
+
+priv fn children_window(move rows: Vec<RelatedChat>) -> SidebarTest {
+    let s = slim_test_state()
+    let agents = BotAgents { owner: "a", children: move rows }
+    s.navigation.connection = "interactive"
+    s.reader.reply = .Some(Reply {
+        route: "bot:a", ok: true, bot_scope: "scope", ticket: "ticket", bot_agents: .Some(move agents)
+        lines: [Line { user: false, text: "Hello" }]
+    })
+    let app = SidebarTest { state: move s, scene: ui.Scene.new<Msg>(960.0, 720.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    move app
+}
+
+priv fn open_children(mut app: SidebarTest) {
+    app.input(.Focus { id: children_trigger() })
+    app.input(.Key { key: .Space })
+    app.input(.Tick { now_ns: 16_000_000 })
+}
+
+test "the child agent pill shows activity and visits only reachable children by keyboard" {
+    let app = children_window([
+        RelatedChat { id: "draft", title: "Draft", kind: "agent" }
+        RelatedChat { id: "plan", title: "Plan", kind: "agent", status: "working", available: true }
+        RelatedChat { id: "review", title: "Review", kind: "agent", available: true }
+    ])
+    let trigger = children_trigger()
+    let pill = app.rect(trigger)
+    let dock = app.rect(center_id().child("draft-0"))
+    assert pill.h == 28.0 && pill.x == dock.x && pill.bottom() <= dock.y
+    assert app.scene.a11y.speak(trigger).contains("3 Agents, 1 working")
+
+    open_children(mut app)
+    let card = children_panel().child("list").child("card")
+    assert app.scene.a11y.node(card.child("draft")) is .Some(node) && node.flags & ui.DISABLED != 0
+    assert app.scene.focused() == card.child("plan")
+    app.input(.Key { key: .Up })
+    assert app.scene.focused() == card.child("review")
+    app.input(.Key { key: .Tab })
+    assert app.scene.focused() == card.child("plan")
+    app.input(.Key { key: .Enter })
+    assert app.state.directory.agent == "plan" && app.state.reader.wanted == "plan"
+    assert !app.state.children_popup.pop.is_open()
+}
+
+test "the child list fits above the dock, scrolls to keyboard focus and returns Escape to the pill" {
+    let rows = Vec.new<RelatedChat>()
+    for i in 0..12 {
+        rows.push(RelatedChat { id: "job-${i}", title: "Job ${i}", kind: "agent", available: true })
+    }
+    let app = children_window(move rows)
+    open_children(mut app)
+    let panel = children_panel()
+    let frame = app.rect(panel)
+    assert frame.w == 300.0 && frame.h == 380.0 && frame.bottom() <= app.rect(children_trigger()).y
+
+    app.input(.Key { key: .Up })
+    let list = panel.child("list")
+    let last = list.child("card").child("job-11")
+    assert app.scene.focused() == last && app.scene.scroll_of(list) > 0.0
+    assert app.rect(last).bottom() <= frame.bottom()
+    app.input(.Key { key: .Escape })
+    assert !app.state.children_popup.pop.is_open() && app.scene.focused() == children_trigger()
+}
+
+test "an unavailable child still counts and an outside press dismisses without navigation" {
+    let app = children_window([RelatedChat { id: "draft", title: "Draft", kind: "agent" }])
+    assert app.scene.a11y.speak(children_trigger()).contains("1 Agent")
+    open_children(mut app)
+    assert app.scene.focused() == children_panel().child("close")
+    app.input(.Down { x: 950.0, y: 300.0 })
+    app.input(.Up { x: 950.0, y: 300.0 })
+    assert !app.state.children_popup.pop.is_open() && app.state.reader.wanted == "bot:a"
+}

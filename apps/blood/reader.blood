@@ -41,6 +41,7 @@ fn request(mut s: State) {
     s.terminal.dismiss()
     s.browser.dismiss()
     s.plugins.leave()
+    s.children_popup = ChildrenPopup {}
     s.goal_form = GoalForm {}
     s.reader.stream = ReplyMotion {}
     s.reader.blank = .None

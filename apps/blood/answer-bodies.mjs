@@ -93,7 +93,7 @@ function matches(chunk, info, position) {
   )
 }
 
-async function readBody(item, info, read, budget) {
+export async function readBody(item, info, read, budget) {
   const path =
     "sessions/" +
     item.sessionId +

@@ -27,7 +27,9 @@ export function draftService(storage, info, routes, bots, options) {
       if (validId(id)) {
         const chat = routes.get(id)
         if (chat?.id === id && !chat.path && !chat.archived && chat.serverId === info.id)
-          register(id, chat, "")
+          if (chat.botAgent) {
+            if (validId(reply.bot_agents?.scope)) register(id, chat, reply.bot_agents.scope)
+          } else register(id, chat, "")
       } else if (id.startsWith("bot:") && validId(id.slice(4)) && validId(reply.bot_scope)) {
         const bot = bots.idleHome(id.slice(4))?.expected
         if (bot?.id === id.slice(4)) register(id, { bot }, reply.bot_scope)

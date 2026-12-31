@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum BotChoice { Edit, Fork, Archive, Restore, Read, Unread, Move, Ungroup { checked: bool }, Group { index: u64, checked: bool }, NewGroup }
+@derive(Copy, Eq) enum BotChoice { Edit, Fork, Archive, Restore, Remove, Read, Unread, Move, Ungroup { checked: bool }, Group { index: u64, checked: bool }, NewGroup }
 
 struct BotMenu {
     x: f32
@@ -27,7 +27,7 @@ fn bot_menu_choices(s: State, menu: BotMenu) -> Vec<BotChoice> {
     if !bot_menu_allowed(s) || menu.generation != s.generation || menu.list != s.directory.identity { return [] }
     let .Some(i) = bot_index(s.directory, menu.id) else { return [] }
     if !bot_visible(s.directory, i) { return [] }
-    if s.directory.rows[i].archived { return [.Restore] }
+    if s.directory.rows[i].archived { return [.Restore, .Remove] }
     let choices = Vec.new<BotChoice>()
     if bot_mark_choice(s, s.directory.rows[i]) is .Some(mark) { choices.push(mark) }
     choices.push(.Edit)
@@ -61,6 +61,10 @@ fn finish_bot_choice(mut s: State, mut cmds: ui.Cmds<Msg>) {
     let .Some(intent) = std.mem.replace(mut s.directory.intent, .None) else { return }
     if !bot_menu_allowed(s) || s.generation != intent.generation || intent.list != s.directory.identity ||
         intent.id != s.directory.selected || !s.directory.thread.is_empty() { return }
+    if intent.choice == .Remove {
+        begin_bot_removal(mut s, intent.id, mut cmds)
+        return
+    }
     if intent.choice == .Archive || intent.choice == .Restore {
         let .Some(a) = bot_archive_target(s) else { return }
         if a.id == intent.id && a.archived == (intent.choice == .Archive) {

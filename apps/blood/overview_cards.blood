@@ -1,6 +1,13 @@
 namespace codevisor
 
 fn activity_cards(s: State, width: f32, mut v: ui.View<Msg>) {
+    if s.bots {
+        if bot_relations(s) is .Some(links) {
+            if links.parent is .Some { overview_section(s, links, width, .Parent, "Parent", 1, mut v) }
+            if !links.children.is_empty() { overview_section(s, links, width, .Children, "Children", links.children.len(), mut v) }
+        }
+        return
+    }
     if !current_overview(s) { return }
     let p = s.files_panel.overview
     if p.failed {
@@ -66,12 +73,14 @@ priv fn overview_activity_row(s: State, mut v: ui.View<Msg>, enabled: bool) -> u
 }
 
 priv fn related_row(s: State, chat: RelatedChat, width: f32, mut v: ui.View<Msg>) {
-    let available = chat.available && notice_target(s.navigation, chat.id) is .Some
+    let manage = can_manage_relative(s, chat)
+    let available = chat.available && (chat.attach || current_agents(s) || notice_target(s.navigation, chat.id) is .Some)
     let box = overview_activity_row(s, mut v, available)
     v.row(chat.id, box) { mut v =>
-        let kind = if chat.kind == "fork" { "Fork" } else { "Agent" }
+        let kind = if chat.kind == "bot" { "Bot" } else if chat.kind == "fork" { "Fork" } else { "Agent" }
         let state = status_title(chat.status)
         let detail = if !available { "Chat unavailable" } else if state.is_empty() { kind.clone() } else { state.clone() }
+        relative_context(s, chat, mut v)
         if available {
             v.on_click(overview_message(s, .Visit { id: chat.id.clone() }))
             describe_workspace_row(mut v, chat.title, detail, "", false)
@@ -80,8 +89,10 @@ priv fn related_row(s: State, chat: RelatedChat, width: f32, mut v: ui.View<Msg>
             let glyph = if chat.kind == "fork" { "arrow.trianglehead.branch" } else { "bubble.left" }
             symbol(mut v, "icon", glyph, 13.0, 18.0, s.colors.secondary_label)
         }
-        activity_title(s.colors, chat.title, detail, width - 68.0, mut v)
-        if available { symbol(mut v, "arrow", "chevron.right", 10.0, 14.0, s.colors.muted) }
+        let room = width - if manage { 78.0 } else { 68.0 }
+        activity_title(s.colors, chat.title, detail, room, mut v)
+        if manage { relative_options(s, chat, mut v) }
+        else if available { symbol(mut v, "arrow", "chevron.right", 10.0, 14.0, s.colors.muted) }
     }
 }
 

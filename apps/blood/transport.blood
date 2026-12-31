@@ -43,6 +43,8 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
     state.settings.server.voice_enabled = live && state.navigation.voice_enabled
     state.settings.server.inline_privacy = live && state.navigation.settings_write && !browsing(state)
     state.transfers.native = live && SystemAppearance.file_actions() == 1
+    let logs = BotLogWindows {}
+    defer logs.close_all()
     let panel = settings_window()
     settings_menu(mut panel, mut state, window)
     let caption = CaptionBoundary {}
@@ -279,6 +281,9 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
                     })
                 }
             }
+        }
+        if live && (state.bot_log.opening is .Some || state.bot_log.pending != 0 || !logs.panels.is_empty()) {
+            logs.update(mut state, requests, replies, now / 1000000, host, mut events)
         }
         settings_poll(mut panel, mut state, host, mut events)
         if open_settings_links(mut state) { panel.scene.invalidate() }

@@ -1,7 +1,7 @@
 namespace codevisor
 
 priv fn verified_stop(s: State) -> bool {
-    if s.demonstration || s.bots || browsing(s) || s.reader.superseded || s.active_draft is .None { return false }
+    if s.demonstration || bot_messages(s) || browsing(s) || s.reader.superseded || s.active_draft is .None { return false }
     if !editable(s, s.active_draft, .None) { return false }
     let .Some(page) = s.reader.reply else { return false }
     page.ok && page.following && page.route == s.reader.wanted && page.ticket.is_empty() &&

@@ -8,6 +8,7 @@ struct ChatDraft {
     route: str
     workspace: str = ""
     bot_scope: str = ""
+    agent_owner: str = ""
     field: Prompt = Prompt.new("")
     delivery: Option<Outgoing> = .None
     queued: Vec<Outgoing> = []
@@ -16,6 +17,11 @@ struct ChatDraft {
     dismissed_stop: str = ""
     queue_notice: str = ""
     side_model: Option<DraftModel> = .None
+}
+
+fn ChatDraft.scope(d: ChatDraft) -> str {
+    if !d.agent_owner.is_empty() { return d.agent_owner.clone() }
+    d.bot_scope.clone()
 }
 
 fn bot_scope(s: State) -> str {
@@ -31,16 +37,17 @@ fn switch_draft(mut s: State) {
     s.active_draft = .None
     if is_archive(s) || s.reader.wanted.is_empty() || viewing_file(s) || choosing_tab(s) || auxiliary_chat_route(s.reader.wanted) { return }
     let scope = bot_scope(s)
-    if s.bots && scope.is_empty() { return }
+    let owner = agent_scope(s)
+    if s.bots && scope.is_empty() && owner.is_empty() { return }
     for i in 0..s.drafts.len() {
-        if s.drafts[i].route == s.reader.wanted && s.drafts[i].bot_scope == scope {
+        if s.drafts[i].route == s.reader.wanted && s.drafts[i].bot_scope == scope && s.drafts[i].agent_owner == owner {
             s.active_draft = .Some(i)
             return
         }
     }
     s.active_draft = .Some(s.drafts.len())
     let workspace = if !s.bots && s.workspace is .Some(i) { s.navigation.workspaces[i].id.clone() } else { "" }
-    s.drafts.push(ChatDraft { route: s.reader.wanted.clone(), workspace: move workspace, bot_scope: move scope })
+    s.drafts.push(ChatDraft { route: s.reader.wanted.clone(), workspace: move workspace, bot_scope: move scope, agent_owner: move owner })
 }
 
 fn editable(s: State, target: Option<u64>, revision: Option<u64>) -> bool {
@@ -51,7 +58,8 @@ fn editable(s: State, target: Option<u64>, revision: Option<u64>) -> bool {
         }
         let .Some(reply) = s.reader.reply else { return false }
         if i >= s.drafts.len() || !reply.ok || reply.route != s.reader.wanted || reply.route != s.drafts[i].route { return false }
-        if s.bots {
+        if s.drafts[i].agent_owner != agent_scope(s) { return false }
+        if bot_messages(s) {
             let scope = bot_scope(s)
             if scope.is_empty() || scope != s.drafts[i].bot_scope { return false }
         } else if !s.drafts[i].bot_scope.is_empty() { return false }
@@ -77,6 +85,7 @@ fn dock_padding(s: State, target: Option<u64>, extra: f32) -> ui.Insets {
 
 struct ChatDock {
     layout: DraftLayout
+    children: bool = false
     queue: f32 = 0.0
     index: u64
     bottom: f32
@@ -109,14 +118,21 @@ fn chat_dock_layout(s: State, route: str, width: f32, mut v: ui.View<Msg>, tiled
     if !passive && queue == 0.0 && layout.width >= 192.0 {
         layout.skills = skill_menu(s, index, room)
     }
-    .Some(ChatDock { index, layout: move layout, bottom, passive, queue })
+    let children = !passive && route == s.reader.wanted && queue == 0.0 && layout.skills is .None &&
+        room >= CHILD_PILL_HEIGHT && layout.width >= 120.0 && children_pill(s)
+    .Some(ChatDock { index, layout: move layout, bottom, passive, queue, children })
+}
+
+fn dock_controls(s: State, route: str, d: ChatDock, mut v: ui.View<Msg>) {
+    if d.children { child_button_row(s, d.layout.width, mut v) }
+    prompt_queue(s, route, d, mut v)
 }
 
 fn chat_dock(s: State, route: str, dock: Option<ChatDock>, mut v: ui.View<Msg>) {
     let .Some(d) = dock else { return }
     let pad = ui.Insets { bottom: d.bottom }
     v.col("draft-${d.index}", ui.Box { w: .Fixed(d.layout.width), h: .Hug, pad }) { mut v =>
-        prompt_queue(s, route, d, mut v)
+        dock_controls(s, route, d, mut v)
         composer(s, s.drafts[d.index].field, d.layout, mut v, d.passive)
     }
 }
@@ -127,7 +143,7 @@ fn session_options(s: State, reply: Reply, tools: ComposerTools, mut v: ui.View<
 }
 
 fn bot_input(mut s: State, move action: BotAction, mut cmds: ui.Cmds<Msg>) {
-    let current = action is .Select { id } && s.bots && can_browse_bots(s) && s.directory.phase == .Ready &&
+    let current = action is .Select { id } && bot_messages(s) && can_browse_bots(s) && s.directory.phase == .Ready &&
         s.directory.selected == id && s.directory.thread.is_empty() && s.menu == .Closed
     bot_action(mut s, move action)
     if current { focus_bot_field(s, mut cmds) }
@@ -136,7 +152,12 @@ fn bot_input(mut s: State, move action: BotAction, mut cmds: ui.Cmds<Msg>) {
 fn update_bot_draft(mut s: State, focused: ui.Id, mut cmds: ui.Cmds<Msg>) {
     let old = s.active_draft
     switch_draft(mut s)
+    if !children_pill(s) { s.children_popup = ChildrenPopup {} }
     if old == s.active_draft { return }
+    if agent_page(s) {
+        sync_files(mut s)
+        if old is .Some { reload_files(mut s.files_panel) }
+    }
     let requested = s.focus_launch == .Some(s.generation)
     if requested { s.focus_launch = .None }
     let mode = focused == sidebar_mode_button(s.drawer, true) || focused == sidebar_mode_button(s.drawer, false)

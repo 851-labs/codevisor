@@ -77,6 +77,9 @@ struct State {
     density: f32 = 1.0
     pages: Vec<ui.ImageId> = []
     files_panel: FilesPanel = FilesPanel {}
+    bot_log: BotLog = BotLog {}
+    relative: RelativePanel = RelativePanel {}
+    children_popup: ChildrenPopup = ChildrenPopup {}
     agents: AgentShelf = AgentShelf {}
     reviews: ReviewDeck = ReviewDeck {}
     workspace: Option<u64> = .None

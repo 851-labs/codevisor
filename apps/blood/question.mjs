@@ -1,5 +1,6 @@
 import { isDeepStrictEqual, types } from "node:util"
 
+import { agentDetail } from "./bot-agent-scope.mjs"
 import { claudeApproval, codexApproval } from "./question-approvals.mjs"
 import { codexAsync } from "./question-async.mjs"
 import {
@@ -21,13 +22,13 @@ const blockUnits = 8192
 const maxSnapshotBytes = 64 * 1024
 const maxAnswerBytes = 32 * 1024
 
-export function projectQuestion(detail) {
-  const source = snapshot(detail)
+export function projectQuestion(detail, route) {
+  const source = snapshot(detail, route)
   if (!source) return undefined
-  return offer(structuredClone(source), detail.eventCursor)
+  return offer(structuredClone(source), detail.eventCursor, route)
 }
 
-function offer(source, cursor) {
+function offer(source, cursor, route) {
   const { pending } = source
   const wire = Object.freeze({
     ...(source.approval ? { [source.approval]: true, message: pending.message } : { message: "" }),
@@ -36,7 +37,7 @@ function offer(source, cursor) {
   })
 
   function matches(detail) {
-    return isDeepStrictEqual(snapshot(detail), source) && detail.eventCursor >= cursor
+    return isDeepStrictEqual(snapshot(detail, route), source) && detail.eventCursor >= cursor
   }
 
   function answer(detail, action) {
@@ -50,7 +51,7 @@ function offer(source, cursor) {
 
   function extendsRequest(detail) {
     if (!codexAsync(pending) || detail.eventCursor < cursor) return false
-    const next = snapshot(detail)
+    const next = snapshot(detail, route)
     if (!next || !codexAsync(next.pending) || next.pending.questionId !== pending.questionId)
       return false
     const prefix = next.pending.questions.slice(0, pending.questions.length)
@@ -91,6 +92,7 @@ const sessionFields = fields(
   "workingStartedAt usage latestAttentionSequence lastSeenAttentionSequence unreadCount",
   "hasUnreadError actionRequired actionRequiredKind pendingPlanApproval talkingToAgent"
 )
+const childFields = new Set([...sessionFields, "createdByAgentId", "createdByAgentMachineId"])
 const ownerFields = fields(
   "id sessionId sequence role text createdAt updatedAt isGenerating hasDetails turnId startedAt",
   "endedAt planDocument planProposedAt planResumedAt",
@@ -107,22 +109,21 @@ const pendingFields = fields("sessionUpdate serverId questionId questions autoRe
 const specFields = fields("id header question options multiSelect allowsOther")
 const optionFields = fields("label description")
 const protectedLabel = /^codevisor-(?:sandbox|runner|bot|restored-agent-session)(?:-|$)/i
-const sessionKeys = [
-  "id",
-  "serverId",
-  "projectId",
-  "workspaceId",
-  "checkoutId",
-  "createdAt",
-  "harnessId",
-  "agentSessionId",
-  "cwd"
-]
+const sessionKeys = "id serverId projectId checkoutId createdAt harnessId agentSessionId cwd".split(
+  " "
+)
 const providerKeys = ["harnessAccountId", "worktreeName"]
+const identityKeys = [
+  ...sessionKeys,
+  ...providerKeys,
+  "workspaceId",
+  "createdByAgentId",
+  "createdByAgentMachineId"
+]
 
-function snapshot(detail) {
+function snapshot(detail, route) {
   if (!record(detail, detailFields) || !off(detail.pendingPlanApproval)) return undefined
-  if (detail.hasNewer !== false || !eligible(detail.session)) return undefined
+  if (detail.hasNewer !== false || !eligible(detail.session, route)) return undefined
   if (!positive(detail.eventCursor)) return undefined
 
   const { session, pendingQuestion: pending } = detail
@@ -132,12 +133,14 @@ function snapshot(detail) {
   const owner = questionOwner(detail, pending)
   if (!owner) return undefined
 
-  const identity = [...sessionKeys, ...providerKeys].map((key) => session[key])
+  const identity = identityKeys.map((key) => session[key])
   return { identity, owner, pending, approval }
 }
 
-function eligible(session) {
-  if (!record(session, sessionFields) || session.origin !== "codevisor") return false
+function eligible(session, route) {
+  const child = route?.botAgent
+  if (!record(session, child ? childFields : sessionFields) || session.origin !== "codevisor")
+    return false
   if (!off(session.isArchived) || !off(session.isBot) || !off(session.isDetached)) return false
   if (!off(session.pendingPlanApproval) || !off(session.hasUnreadError)) return false
   if (!off(session.talkingToAgent) || session.workingStartedAt !== undefined) return false
@@ -147,7 +150,7 @@ function eligible(session) {
   )
     return false
   if (session.sidebarState !== "waitingForUser") return false
-  if (session.createdBy !== undefined && session.createdBy !== "user") return false
+  if (!questionSession(session, route)) return false
   if (!sessionKeys.every((key) => identifier(session[key]))) return false
   if (!providerKeys.every((key) => session[key] === undefined || identifier(session[key])))
     return false
@@ -157,6 +160,21 @@ function eligible(session) {
   return Object.entries(session.labels).every(
     ([key, value]) => !protectedLabel.test(key) && typeof value === "string"
   )
+}
+
+function questionSession(session, route) {
+  const child = route?.botAgent
+  if (!child) {
+    if (session.createdBy !== undefined && session.createdBy !== "user") return false
+    return identifier(session.workspaceId)
+  }
+  if (session.createdBy !== "agent" || session.actionRequiredKind !== "question") return false
+  if (session.workspaceId !== undefined && !identifier(session.workspaceId)) return false
+  if (!child.identity || child.owner?.state !== "active" || !Array.isArray(child.chain))
+    return false
+  if (!agentDetail(route, session) || session.createdByAgentId !== child.chain.at(-2)?.id)
+    return false
+  return session.createdByAgentMachineId === child.owner.server
 }
 
 function questionOwner({ items, conversation, session, eventCursor }, pending) {
@@ -191,25 +209,13 @@ function questionOwner({ items, conversation, session, eventCursor }, pending) {
   return found ? turnSnapshot(owner) : undefined
 }
 
+const turnFields = fields(
+  "id turnId sequence createdAt startedAt endedAt messageId phase text textPosition",
+  "textResource planDocument planResource attachments"
+)
+
 function turnSnapshot(item) {
-  const { id, turnId, sequence, createdAt, startedAt, endedAt, messageId } = item
-  const { phase, text, textPosition, textResource, planDocument, planResource, attachments } = item
-  return {
-    id,
-    turnId,
-    sequence,
-    createdAt,
-    startedAt,
-    endedAt,
-    messageId,
-    phase,
-    text,
-    textPosition,
-    textResource,
-    planDocument,
-    planResource,
-    attachments
-  }
+  return Object.fromEntries(Array.from(turnFields, (key) => [key, item[key]]))
 }
 
 function alignedItem(item, copy, sessionId, questionId) {

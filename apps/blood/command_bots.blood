@@ -71,6 +71,8 @@ fn open_chosen_bot(mut s: State, reply: Reply, mut cmds: ui.Cmds<Msg>, archived:
         s.bots = true
         s.directory.selected = row.id.clone()
         s.directory.thread = ""
+        s.directory.agent = ""
+        remember_bot_page(mut s.directory)
         s.directory.crew = ""
         adopt_bots(mut s.directory, reply.bots, reply.bot_list, reply.layout, reply.bot_sections)
         s.directory.images.dirty = true

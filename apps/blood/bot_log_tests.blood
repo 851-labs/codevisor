@@ -1,0 +1,150 @@
+namespace codevisor
+
+priv const LOG_ROUTE: str = "@bot-log:10000000-0200-4000-8800-000000000007"
+priv const LOG_DETAIL: str = "work:fern:blue:3"
+
+priv fn transcript_offer_state() -> State {
+    let s = slim_test_state()
+    s.settings.server.connected = true
+    s.navigation.connection = "read-only"
+    s.files_panel.details = .Some(WorkspaceDetails { project: "Fern", transcript: LOG_ROUTE })
+    move s
+}
+
+test "bot log launch validates the offered workspace and window generation" {
+    let s = transcript_offer_state()
+    let live = s.generation
+    assert bot_log_offer(s) is .Some
+    request_bot_log(mut s, .Open { route: LOG_ROUTE, generation: live + 1 })
+    request_bot_log(mut s, .Open { route: "bogus", generation: live })
+    assert s.bot_log.opening is .None
+    request_bot_log(mut s, .Open { route: LOG_ROUTE, generation: live })
+    assert s.bot_log.opening is .Some(source) && source.bot == "a" && source.name == "Garden"
+    s.directory.thread = "thread"
+    assert bot_log_offer(s) is .None
+    s.directory.thread = ""
+    s.files_panel.root = "bot:b"
+    assert bot_log_offer(s) is .None
+    s.files_panel.root = "bot:a"
+    s.files_panel.details = .Some(WorkspaceDetails { project: "Fern" })
+    assert bot_log_offer(s) is .None
+}
+
+priv fn log_head() -> Reply {
+    let log = BotLogPage { rows: [
+        BotLogRow { item: "blue", position: 3, kind: "answer", text: "Check **colors**", detail: LOG_DETAIL },
+        BotLogRow { item: "rose", position: 4, kind: "user", text: "More" }
+    ], first: 3, through: 4, before: "3" }
+    Reply { ok: true, route: LOG_ROUTE, cursor: 10, log: .Some(move log) }
+}
+
+test "bot transcript actions complete when background refresh is paused" {
+    let s = State { colors: palette(false), reader: Reader { wanted: LOG_ROUTE } }
+    assert next_bot_log(mut s, 1, false) == LOG_ROUTE
+    assert !bot_log_reply(mut s, Reply { ok: true, route: LOG_ROUTE, waiting: true }, 10)
+    assert next_bot_log(mut s, 89, false).is_empty()
+    assert next_bot_log(mut s, 90, false) == LOG_ROUTE
+    assert bot_log_reply(mut s, log_head(), 100)
+    assert next_bot_log(mut s, 5200, false).is_empty()
+    bot_log_action(mut s, .Refresh)
+    assert next_bot_log(mut s, 5201, false) == LOG_ROUTE
+    let _ = bot_log_reply(mut s, log_head(), 5202)
+    bot_log_action(mut s, .Earlier)
+    assert next_bot_log(mut s, 5203, false) == "${LOG_ROUTE}:before:3"
+}
+
+priv fn transcript_state() -> State {
+    let s = State { colors: palette(false), reader: Reader { wanted: LOG_ROUTE } }
+    assert next_bot_log(mut s, 10) == LOG_ROUTE
+    assert bot_log_reply(mut s, log_head(), 15)
+    move s
+}
+
+test "bot log waits for an asynchronous read and drops data on revocation" {
+    let s = transcript_state()
+    s.bot_log.first = false
+    s.bot_log.changed = false
+    assert next_bot_log(mut s, 5014).is_empty()
+    assert next_bot_log(mut s, 5015) == LOG_ROUTE
+    let waiting = Reply { route: LOG_ROUTE, ok: true, waiting: true }
+    assert !bot_log_reply(mut s, move waiting, 5020)
+    assert next_bot_log(mut s, 5099).is_empty()
+    assert next_bot_log(mut s, 5100) == LOG_ROUTE
+    assert !bot_log_reply(mut s, log_head(), 5100)
+    assert !s.bot_log.changed
+    bot_log_action(mut s, .Refresh)
+    assert next_bot_log(mut s, 5101) == LOG_ROUTE
+    assert bot_log_reply(mut s, Reply { ok: false, route: LOG_ROUTE }, 5102)
+    assert s.bot_log.failed && s.reader.reply is .None
+    assert next_bot_log(mut s, 20000).is_empty()
+    bot_log_action(mut s, .Refresh)
+    assert next_bot_log(mut s, 20001) == LOG_ROUTE
+    assert bot_log_reply(mut s, log_head(), 20002)
+    assert !s.bot_log.failed && s.bot_log.first
+}
+
+test "bot log preserves older pages and open activity when refreshing a live conversation" {
+    let s = transcript_state()
+    bot_log_action(mut s, .Earlier)
+    let route = next_bot_log(mut s, 18)
+    assert route == "${LOG_ROUTE}:before:3"
+    let log = BotLogPage { rows: [
+        BotLogRow { item: "old", position: 1, kind: "event", text: "Working" },
+        BotLogRow { item: "new", position: 2, kind: "agent", text: "Done", caption: "Agent message" }
+    ], first: 1, through: 2 }
+    assert bot_log_reply(mut s, Reply { ok: true, route, log: .Some(move log), cursor: 10 }, 19)
+    assert s.reader.reply is .Some(old) && old.lines.len() == 4 && old.before.is_empty() && old.lines[1].notice
+    toggle_activity(mut s, LOG_DETAIL)
+    let work = next_bot_log(mut s, 21)
+    assert work == "${LOG_ROUTE}:${LOG_DETAIL}"
+    let result = "${LOG_DETAIL}:1:abc"
+    let step = WorkStep { kind: "read", text: "Read Test", result: result.clone() }
+    assert bot_log_reply(mut s, Reply { route: work, ok: true, cursor: 10, steps: [move step] }, 22)
+    assert s.activity.sections[0].loaded
+    toggle_output(mut s, LOG_DETAIL, 0, result)
+    let request = next_bot_log(mut s, 30)
+    assert request == "${LOG_ROUTE}:${result}"
+    assert bot_log_reply(mut s, Reply { route: request, ok: true, cursor: 10, output: "Here" }, 31)
+    assert s.activity.outputs.len() == 1 && s.activity.outputs[0].text == "Here"
+    assert next_bot_log(mut s, 5031) == LOG_ROUTE
+    assert !bot_log_reply(mut s, log_head(), 5032)
+    assert s.reader.reply is .Some(page) && page.lines.len() == 4 && page.before.is_empty()
+    assert s.activity.outputs.len() == 1
+    assert next_bot_log(mut s, 10032) == LOG_ROUTE
+    let changed = BotLogPage { first: 4, through: 5, before: "4", rows: [
+        BotLogRow { item: "rose", position: 4, kind: "user", text: "More" },
+        BotLogRow { item: "green", position: 5, kind: "answer", text: "Finished." }
+    ] }
+    assert bot_log_reply(mut s, Reply { route: LOG_ROUTE, ok: true, log: .Some(move changed), cursor: 11 }, 10033)
+    assert s.reader.reply is .Some(newest) && newest.lines.len() == 5 && newest.lines[4].text == "Finished."
+}
+
+test "bot log rejects out of order history, cursor regression and wrong requests" {
+    for i in 0..3 {
+        let s = transcript_state()
+        bot_log_action(mut s, .Earlier)
+        let request = next_bot_log(mut s, 19)
+        let log = BotLogPage { first: 1, through: if i == 0 { 3 } else { 2 }, rows: [] }
+        let reply = Reply { route: if i == 1 { LOG_ROUTE } else { request.clone() }, ok: true, cursor: if i == 2 { 9 } else { 10 }, log: .Some(move log) }
+        assert bot_log_reply(mut s, move reply, 20)
+        assert s.bot_log.failed && s.reader.reply is .None
+    }
+}
+
+test "bot log draws a separate read-only history with earlier and worked controls" {
+    let s = transcript_state()
+    let scene = ui.Scene.new<Msg>(760.0, 820.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, bot_log_draw)
+    let history = bot_log_history()
+    let scope = ui.key("transcript").child("head").child("scope")
+    assert scene.rect_of(scope) is .Some(rect) && rect.x >= window_leading(s)
+    assert scene.rect_of(history) is .Some
+    let more = history.child("earlier").child("more")
+    assert scene.rect_of(more) is .Some
+    scene.input_with(mut s, .Activate { id: more }, bot_log_draw, bot_log_on)
+    assert s.bot_log.earlier
+    scene.input_with(mut s, .Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } }, bot_log_draw, bot_log_on)
+    assert s.bot_log.dismiss
+    assert s.active_draft is .None && s.flight is .None
+}

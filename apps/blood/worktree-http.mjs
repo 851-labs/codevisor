@@ -2,6 +2,7 @@ import { readBotSources } from "./bot-quotes.mjs"
 import { fieldId, parameterText } from "./capability-fields.mjs"
 import { pluginMutation } from "./plugin-launch.mjs"
 import { validId } from "./records.mjs"
+import { relativeMutation } from "./relative-menu.mjs"
 import { MissingAttachment, validAttachments } from "./upload-rules.mjs"
 import { voiceMutation } from "./voice-calls.mjs"
 import { publicStep } from "./working-plan.mjs"
@@ -56,7 +57,7 @@ export async function readJson(response, limit, exact = false) {
 
 export async function readChat(session, current, scope) {
   const positions = scope?.positions
-  const bot = scope === "bot" || !!positions
+  const bot = scope === "bot" || scope === "agent" || !!positions
   const [navigation, queue, page, bots, sources] = await Promise.all([
     current("navigation"),
     current(session + "/queue"),
@@ -89,7 +90,22 @@ export function worktreeWriter(record, live, stop, checkMachine) {
     if (typeof path !== "string") throw new Error("Invalid chat action")
 
     let mutation
-    if (path.startsWith("voice/calls")) {
+    const remove = method === "DELETE" && /^bots\/[a-z0-9_-]{1,128}$/i.test(path)
+    const relative = scope === "relative"
+    if (relative) {
+      if (live !== true || typeof validate !== "function") throw new Error("Invalid agent request")
+      mutation = relativeMutation(method, path, body)
+    } else if (scope === "bot-delete" || remove) {
+      if (
+        !remove ||
+        scope !== "bot-delete" ||
+        live !== true ||
+        body !== undefined ||
+        typeof validate !== "function"
+      )
+        throw new Error("Invalid bot removal")
+      mutation = { status: 204, payload: {} }
+    } else if (path.startsWith("voice/calls")) {
       if (live !== true || validate) throw new Error("Invalid voice request")
       mutation = voiceMutation(method, path, body)
     } else if (
@@ -124,14 +140,21 @@ export function worktreeWriter(record, live, stop, checkMachine) {
       if (validate) {
         if (!prompt && !answer && !mutation) throw new Error("Invalid chat action")
         const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(7000)])
-        if (answer && scope !== "bot" && scope !== "plan")
+        if (relative) await validate()
+        else if (remove) {
+          const [navigation, bots] = await Promise.all([
+            read(record.port, "navigation", undefined, signal),
+            read(record.port, "bots", undefined, signal)
+          ])
+          requireSyncCheck(validate({ navigation, bots }))
+        } else if (answer && scope !== "bot" && scope !== "plan" && scope !== "agent")
           validate(await read(record.port, answer[1], undefined, signal))
         else {
           const session = answer?.[1] ?? mutation?.session ?? path.slice(0, -"/prompt".length)
           const get = (target) => read(record.port, target, undefined, signal)
           const { page, ...listing } = await readChat(session, get, scope)
           const result = validate(page, listing)
-          if (mutation || answer || scope?.positions) requireSyncCheck(result)
+          if (mutation || answer || scope?.positions || scope === "agent") requireSyncCheck(result)
         }
         signal.throwIfAborted()
       }

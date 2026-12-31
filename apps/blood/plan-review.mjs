@@ -120,7 +120,7 @@ function source(route, navigation, page, queue, mode, pending, local) {
     harness: session.harnessId,
     checkout: local ? checkoutIdentity(route.root) : undefined,
     project: project.createdAt,
-    pane: pane.createdAt,
+    pane: pane?.createdAt,
     parent: session.forkedFromAgentId
   }
   return {

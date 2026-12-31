@@ -41,7 +41,7 @@ fn queue_target(s: State, page: Reply, id: str) -> QueueTarget {
 fn queue_interactive(s: State, page: Reply) -> bool {
     s.reader.history_cursor == 0 && !page.stopping && s.config_job is .None && s.goal_job is .None && s.turn_job is .None && !page.queue_action.is_empty() && page.ok && page.following && page.route == s.reader.wanted &&
         page.question is .None && page.question_status.is_empty() && !s.reader.superseded &&
-        !s.bots && !browsing(s) && !s.demonstration && s.active_draft is .Some(i) && editable(s, .Some(i), .None)
+        !bot_messages(s) && !browsing(s) && !s.demonstration && s.active_draft is .Some(i) && editable(s, .Some(i), .None)
 }
 
 priv fn queue_permitted(page: Reply, request: QueueRequest) -> bool {

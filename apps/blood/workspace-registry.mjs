@@ -96,6 +96,15 @@ export function workspaceRegistry({
     listed,
     destinations,
     addTabs,
+    updateChat(workspace, id, title) {
+      const row = destinations.find((w) => w.id === workspace && !w.archived)
+      if (!row) return
+      const tabs =
+        title === undefined
+          ? row.tabs.filter((t) => t.id !== id)
+          : row.tabs.map((t) => (t.id === id ? { ...t, title } : t))
+      remember({ ...row, tabs })
+    },
     order,
     add,
     remove,

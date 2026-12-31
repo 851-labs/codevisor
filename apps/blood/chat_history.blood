@@ -109,7 +109,7 @@ fn replace_chat_page(mut r: Reader, move page: Reply) {
 }
 
 fn request_earlier_chat(mut s: State, generation: u64, route: str, key: str, before: str) {
-    if generation != s.generation || s.bots || s.demonstration || s.reader.wanted != route { return }
+    if generation != s.generation || bot_messages(s) || s.demonstration || s.reader.wanted != route { return }
     if !background_read_idle(s) || s.reader.history_cursor > 0 || before.is_empty() || key.is_empty() { return }
     let .Some(page) = s.reader.reply else { return }
     if !page.ok || page.route != route || page.history_key != key || page.before != before { return }
@@ -119,7 +119,7 @@ fn request_earlier_chat(mut s: State, generation: u64, route: str, key: str, bef
 }
 
 fn earlier_chat_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, visible: bool) {
-    if !visible || s.bots || s.demonstration || !selected_history(s) || !background_read_idle(s) { return }
+    if !visible || bot_messages(s) || s.demonstration || !selected_history(s) || !background_read_idle(s) { return }
     if s.reader.earlier_error || s.reader.prepended || s.reader.history_cursor > 0 || s.sending is .Some { return }
     let .Some(page) = s.reader.reply else { return }
     if page.before.is_empty() || page.history_key.is_empty() { return }

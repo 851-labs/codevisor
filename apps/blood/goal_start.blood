@@ -6,12 +6,12 @@ fn can_start_goal(page: Reply) -> bool {
 }
 
 fn showing_new_goal(s: State, page: Reply) -> bool {
-    !s.bots && !browsing(s) && !s.demonstration && page.route == s.reader.wanted &&
+    !bot_messages(s) && !browsing(s) && !s.demonstration && page.route == s.reader.wanted &&
         !s.goal_form.ticket.is_empty() && s.goal_form.ticket == page.goal_ticket && can_start_goal(page)
 }
 
 fn goal_command(s: State, mut items: Vec<CommandChoice>) {
-    if s.bots || browsing(s) || s.demonstration || !s.settings.server.connected || s.active_draft is .None ||
+    if bot_messages(s) || browsing(s) || s.demonstration || !s.settings.server.connected || s.active_draft is .None ||
         s.reader.superseded || s.reader.history_cursor > 0 || s.goal_job is .Some || s.flight is .Some { return }
     let .Some(page) = s.reader.reply else { return }
     if !can_start_goal(page) || page.route != s.reader.wanted || showing_new_goal(s, page) { return }

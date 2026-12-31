@@ -10,7 +10,7 @@ function requireCurrent(condition) {
   if (!condition) throw new Error("Bot projects unavailable")
 }
 
-function checkouts(root, bot) {
+export function checkouts(root, bot) {
   requireCurrent(safeProjectPath(root) && bot.rootPath === root && Array.isArray(bot.projects))
   const names = new Set()
   const linked = new Map()

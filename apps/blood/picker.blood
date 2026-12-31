@@ -80,6 +80,7 @@ fn dismiss_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.menu == .NewEntry { dismiss_entry(mut s, mut cmds); return }
     if s.menu == .Rename { dismiss_rename(mut s, mut cmds); return }
     if s.menu == .GoToLine { dismiss_line(mut s, mut cmds); return }
+    if s.menu == .ManageAgent { dismiss_relative(mut s, mut cmds); return }
     if s.menu == .Fork { dismiss_fork(mut s, mut cmds); return }
     if s.menu == .Archive { dismiss_archive(mut s, mut cmds); return }
     if s.menu == .Commands { dismiss_commands(mut s, mut cmds); return }

@@ -184,6 +184,7 @@ fn native_bot_menu(choices: Vec<BotChoice>, layout: Option<SectionLayout> = .Non
             .Edit => NativeSidebarRow { title: "Edit", symbol: "pencil", parent: 0, divider: !menu.rows.is_empty() }
             .Fork => NativeSidebarRow { title: "Fork…", symbol: "arrow.triangle.branch", parent: 0 }
             .Archive => NativeSidebarRow { title: "Archive", symbol: "archivebox", divider: true, parent: 0 }
+            .Remove => NativeSidebarRow { title: "Delete…", symbol: "trash", parent: 0, divider: true }
             .Restore => NativeSidebarRow { title: "Unarchive", symbol: "arrow.uturn.backward", parent: 0 }
         }
         menu.rows.push(move row)

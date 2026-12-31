@@ -46,11 +46,16 @@ struct BotList {
     crew: str = ""
     selected: str = ""
     thread: str = ""
+    agent: str = ""
+    resume_page: bool = false
+    locations: Vec<BotLocation> = []
     collapsed: Vec<str> = ["archived"]
 }
 
 fn load_bots(mut list: BotList, available: bool) {
     list.thread = ""
+    list.agent = ""
+    list.resume_page = true
     list.identity = ""
     list.layout = .None
     list.headings.clear()
@@ -71,6 +76,7 @@ fn bot_target(s: State) -> str {
     if !can_browse_bots(s) { return "" }
     if s.directory.phase == .Loading { return "@bots" }
     if s.directory.phase != .Ready || bot_index(s.directory, s.directory.selected) is .None { return "" }
+    if !s.directory.agent.is_empty() { return s.directory.agent.clone() }
     if !s.directory.thread.is_empty() { return "bot:${s.directory.selected}:${s.directory.thread}" }
     "bot:${s.directory.selected}"
 }
@@ -187,7 +193,7 @@ priv fn step_bot(list: BotList, next: bool) -> Option<u64> {
 
 fn can_refresh_bots(s: State) -> bool {
     if !s.bots || !can_browse_bots(s) { return false }
-    if s.directory.thread.is_empty() {
+    if s.directory.thread.is_empty() && !agent_page(s) {
         return s.directory.phase == .Ready || s.directory.phase == .Failed
     }
     if s.directory.phase != .Ready || s.reader.pending || s.reader.superseded { return false }
@@ -199,7 +205,7 @@ fn can_refresh_bots(s: State) -> bool {
 
 priv fn refresh_bots(mut s: State) {
     if !can_refresh_bots(s) { return }
-    if !s.directory.thread.is_empty() {
+    if agent_page(s) || !s.directory.thread.is_empty() {
         s.reader.earlier_error = false
         s.reader.refresh = true
         return
@@ -224,6 +230,7 @@ fn bot_action(mut s: State, move action: BotAction) {
     if action is .OpenThread { route, id } {
         if !can_open_thread(s, route, id) { return }
         s.directory.thread = id.clone()
+        remember_bot_page(mut s.directory)
         request(mut s)
         return
     }
@@ -238,10 +245,7 @@ fn bot_action(mut s: State, move action: BotAction) {
         return
     }
     if action is .CloseThread {
-        if s.directory.thread.is_empty() { return }
-        s.directory.thread = ""
-        request(mut s)
-        s.focus_launch = .Some(s.generation)
+        leave_bot_page(mut s)
         return
     }
     if action is .Toggle { section } {
@@ -260,15 +264,18 @@ fn bot_action(mut s: State, move action: BotAction) {
 
 fn choose_bot_home(mut s: State, i: u64) {
     dismiss_drawer(mut s)
-    if s.directory.thread.is_empty() && s.directory.rows[i].id == s.directory.selected && s.reader.reply is .Some(reply) && reply.ok { return }
+    if !agent_page(s) && s.directory.thread.is_empty() && s.directory.rows[i].id == s.directory.selected && s.reader.reply is .Some(reply) && reply.ok { return }
+    s.directory.resume_page = s.directory.selected != s.directory.rows[i].id
     s.directory.thread = ""
+    s.directory.agent = ""
     s.directory.selected = s.directory.rows[i].id.clone()
+    if !s.directory.resume_page { remember_bot_page(mut s.directory) }
     request(mut s)
     s.focus_launch = .Some(s.generation)
 }
 
 fn bot_keys(s: State, mut v: ui.View<Msg>) {
-    if !s.directory.thread.is_empty() { v.key(.Escape, ui.Mods {}, .Bot { action: .CloseThread }) }
+    if agent_page(s) || !s.directory.thread.is_empty() { v.key(.Escape, ui.Mods {}, .Bot { action: .CloseThread }) }
     let arrows = ui.Mods { cmd: true, opt: true }
     let brackets = ui.Mods { cmd: true, shift: true }
     v.key(.Up, arrows, .Bot { action: .Step { next: false } })

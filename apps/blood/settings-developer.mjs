@@ -218,6 +218,11 @@ function flagState(item) {
   return { id, title, description, enabled }
 }
 
+export async function developerEnabled(get) {
+  const flags = await readFlags(get)
+  return flags.get("developerMode")?.enabled === true
+}
+
 export async function voiceEnabled(get) {
   const flags = await readFlags(get)
   return flags.get("voice")?.enabled === true

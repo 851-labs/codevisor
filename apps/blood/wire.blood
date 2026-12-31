@@ -167,8 +167,11 @@ namespace codevisor
     working_figure: str = ""
     bot_typing: bool = false
     bot_archive: str = ""
+    bot_delete: str = ""
+    removed_bot: str = ""
     bot_read: str = ""
     thread_title: str = ""
+    resume_thread: str = ""
     voice_clip: str = ""
     plugin_ticket: str = ""
     cloud_link: str = ""
@@ -176,6 +179,13 @@ namespace codevisor
     auth_url: str = ""
     plugin_port: u64 = 0
     bot_scope: str = ""
+    agent_id: str = ""
+    agent_workspace: str = ""
+    agent_tab: Option<Tab> = .None
+    agent_name: str = ""
+    agent_archived: bool = false
+    family: Option<ChatOverview> = .None
+    bot_agents: Option<BotAgents> = .None
     bot_slots: Vec<str> = []
     bot_retired: Vec<str> = []
     bot_activity: Option<BotRow> = .None
@@ -200,6 +210,7 @@ namespace codevisor
     create_status: str = ""
     import_count: u64 = 0
     create_ticket: u64 = 0
+    log: Option<BotLogPage> = .None
     agent: Option<AgentPage> = .None
     review: Option<GitReview> = .None
     details: Option<WorkspaceDetails> = .None

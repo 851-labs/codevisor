@@ -5,6 +5,10 @@ namespace codevisor
     title: str
     kind: str
     status: str = ""
+    agent_key: str = ""
+    attach: bool = false
+    manage: bool = false
+    harness: str = ""
     available: bool = false
 }
 
@@ -142,7 +146,8 @@ fn overview_action(mut s: State, generation: u64, move action: OverviewAction, m
         usage_action(mut s, generation, key, command)
         return
     }
-    if generation != s.generation || !current_overview(s) || s.preediting { return }
+    if generation != s.generation || s.preediting { return }
+    if !current_overview(s) && !(current_agents(s) && s.files_panel.visible && shown_section(s) == .Info) { return }
     if s.menu == .Closed {
         match move action {
             .Toggle { section } => {
@@ -189,7 +194,8 @@ priv fn can_confirm_task(s: State, id: str) -> bool {
 }
 
 priv fn visit_related(mut s: State, id: str) {
-    let .Some(page) = s.files_panel.overview.page else { return }
+    let selected = if s.bots { bot_relations(s) } else { s.files_panel.overview.page.clone() }
+    let .Some(page) = selected else { return }
     let found = !s.folded_overview.parent && page.parent is .Some(parent) && parent.id == id && parent.available
     if !s.folded_overview.children {
         for row in page.children {
@@ -197,9 +203,8 @@ priv fn visit_related(mut s: State, id: str) {
         }
     }
     if !found || id == s.reader.wanted { return }
-    let .Some(target) = notice_target(s.navigation, id) else { return }
-    dismiss_drawer(mut s)
-    select_destination(mut s, target.owner, target.tab)
+    if s.bots { visit_child(mut s, id); return }
+    visit_agent_tab(mut s, id)
 }
 
 fn dismiss_task(mut s: State, restore: bool, mut cmds: ui.Cmds<Msg>) {

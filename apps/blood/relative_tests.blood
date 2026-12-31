@@ -1,0 +1,161 @@
+namespace codevisor
+
+priv fn unlisted_chat() -> State {
+    let s = info_session()
+    s.navigation.connection = "interactive"
+    toggle_files(mut s)
+    let child = RelatedChat {
+        id: "paper", title: "Layout", kind: "agent", agent_key: "offer", attach: true, manage: true, available: true
+    }
+    s.reader.reply = .Some(Reply { route: "chat", ok: true, family: .Some(ChatOverview { children: [move child] }) })
+    switch_draft(mut s)
+    move s
+}
+
+priv fn relative_event(mut s: State, move action: RelativeAction) {
+    let msg = Msg.Relative { generation: s.generation, key: "offer", action: move action }
+    let _ = on(mut s, move msg, ui.Cmds.new<Msg>())
+}
+
+priv fn relative_response() -> Reply {
+    let tab = Tab { id: "paper", title: "Layout", folder: "tree:1" }
+    Reply {
+        route: "@relative", ok: true, ticket: "offer", agent_workspace: "test", agent_id: "paper", agent_tab: .Some(move tab)
+    }
+}
+
+test "a new agent pane opens once and only after the matching confirmation" {
+    let s = unlisted_chat()
+    s.drafts[0].field.insert("Review notes")
+    visit_child(mut s, "paper")
+    assert relative_busy(s) && s.navigation.workspaces[0].tabs.is_empty()
+    let cmds = ui.Cmds.new<Msg>()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    assert start_relative(mut s, requests, mut cmds)
+    assert requests.try_recv() is .Ok(route) && route.starts_with("@relative:") && route.contains("offer") && !route.contains("notes")
+    dismiss_relative(mut s, mut cmds)
+    assert s.menu == .ManageAgent && s.relative.step == .Pending
+    assert !start_relative(mut s, requests, mut cmds)
+    assert drain_relative(mut s, replies, true, mut cmds)
+    assert replies.try_send(relative_response()) is .Ok
+    assert !drain_relative(mut s, replies, true, mut cmds)
+    assert s.menu == .Closed && !relative_busy(s)
+    assert s.reader.wanted == "paper" && s.tab == .Some(0)
+    assert s.navigation.workspaces[0].tabs.len() == 1
+    assert s.drafts[0].field.value() == "Review notes"
+}
+
+test "an agent tab never appears on missing or mismatched receipts" {
+    for i in 0..6 {
+        let s = unlisted_chat()
+        visit_child(mut s, "paper")
+        s.relative.step = .Pending
+        let reply = relative_response()
+        if i == 0 { reply.ok = false }
+        if i == 1 { reply.ticket = "other" }
+        if i == 2 { reply.agent_id = "other" }
+        if i == 3 { reply.agent_workspace = "different" }
+        if i == 4 { reply.agent_tab = .None }
+        if i == 5 { s.generation += 1 }
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move replies)
+        let cmds = ui.Cmds.new<Msg>()
+        assert replies.try_send(move reply) is .Ok
+        assert !drain_relative(mut s, replies, true, mut cmds)
+        assert s.relative.step == .Failed && s.reader.refresh && !relative_busy(s)
+        assert s.navigation.workspaces[0].tabs.is_empty() && s.reader.wanted == "chat"
+        dismiss_relative(mut s, mut cmds)
+        assert s.menu == .Closed
+    }
+}
+
+test "agent archive defaults to cancel and needs a separate decision" {
+    let s = unlisted_chat()
+    relative_event(mut s, .Options { id: "paper" })
+    relative_event(mut s, .Confirm)
+    assert s.menu == .ManageAgent && !relative_busy(s)
+    relative_event(mut s, .Archive)
+    assert s.relative.op == .Archive && s.relative.step == .Review
+    let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed && !relative_busy(s)
+    relative_event(mut s, .Options { id: "paper" })
+    relative_event(mut s, .Archive)
+    relative_event(mut s, .Confirm)
+    let request = relative_request(s.relative)
+    assert s.relative.step == .Queued && request.contains("confirmed") && request.contains("archive")
+    assert !request.contains("Layout")
+}
+
+test "agent actions reject changed rows and read only clients" {
+    let s = unlisted_chat()
+    relative_event(mut s, .Options { id: "other" })
+    assert s.menu == .Closed
+    s.navigation.connection = "read-only"
+    relative_event(mut s, .Options { id: "paper" })
+    visit_child(mut s, "paper")
+    assert s.menu == .Closed
+    s.navigation.connection = "interactive"
+    relative_event(mut s, .Options { id: "paper" })
+    relative_event(mut s, .Rename)
+    assert s.relative.input.value == "Layout" && !rename_relative_ready(s)
+    s.relative.input.set("Typography")
+    assert rename_relative_ready(s)
+    s.reader.reply = .None
+    relative_event(mut s, .Confirm)
+    assert !relative_busy(s)
+}
+
+test "agent rename preserves composer focus and never queues its conversation" {
+    let s = unlisted_chat()
+    relative_event(mut s, .Options { id: "paper" })
+    relative_event(mut s, .Rename)
+    s.relative.input.set("  Colour palette  ")
+    relative_event(mut s, .Confirm)
+    let request = relative_request(s.relative)
+    assert request.contains("Colour palette") && request.contains("rename")
+    assert relative_busy(s) && s.drafts[0].delivery is .None
+    s.relative.step = .Pending
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let reply = Reply { route: "@relative", ok: true, ticket: "offer", agent_id: "paper", agent_name: "Colour palette" }
+    assert replies.try_send(move reply) is .Ok
+    assert !drain_relative(mut s, replies, true, mut cmds)
+    assert s.reader.refresh && s.reader.wanted == "chat" && s.menu == .Closed
+    assert s.active_draft == .Some(0) && s.drafts[0].delivery is .None
+}
+
+test "a queued agent archive will not discard an unsent draft in another tab" {
+    let s = unlisted_chat()
+    s.navigation.workspaces[0].tabs.push(Tab { id: "paper", title: "Layout" })
+    relative_event(mut s, .Options { id: "paper" })
+    relative_event(mut s, .Archive)
+    s.drafts.push(ChatDraft { route: "paper", field: Prompt.new("Keep this draft") })
+    relative_event(mut s, .Confirm)
+    assert s.relative.step == .Review
+    assert s.drafts[1].field.value() == "Keep this draft"
+}
+
+test "a verified side agent archive removes just the target and leaves the parent selected" {
+    let s = unlisted_chat()
+    s.navigation.workspaces[0].tabs.push(Tab { id: "paper", title: "Layout" })
+    s.navigation.workspaces[0].tabs.push(Tab { id: "other", title: "Colour" })
+    relative_event(mut s, .Options { id: "paper" })
+    relative_event(mut s, .Archive)
+    relative_event(mut s, .Confirm)
+    assert relative_busy(s)
+    s.relative.step = .Pending
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let reply = Reply { route: "@relative", ok: true, ticket: "offer", agent_id: "paper", agent_archived: true }
+    assert replies.try_send(move reply) is .Ok
+    assert !drain_relative(mut s, replies, true, mut cmds)
+    assert s.reader.wanted == "chat" && s.menu == .Closed
+    assert s.navigation.workspaces[0].tabs.len() == 1
+    assert s.navigation.workspaces[0].tabs[0].id == "other"
+    assert s.navigation.workspaces[0].closed.is_empty()
+}

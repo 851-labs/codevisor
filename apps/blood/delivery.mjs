@@ -374,7 +374,13 @@ export class Delivery {
     }
     entry.body ??= promptBody(entry, attachments, check.quoted)
     const session = entry.bot ? route.session : route.id
-    const receipt = await this.#post(session, entry.body, check.validate, check.quoted?.positions)
+    const receipt = await this.#post(
+      session,
+      entry.body,
+      check.validate,
+      check.quoted?.positions,
+      route
+    )
     if (!validReceipt(receipt, { ...entry, route: { id: session } })) return undefined
     if (!entry.turn || receipt.delivered === "sent") return "accepted"
     if (receipt.delivered === "steered" && entry.body.delivery !== "steer") return undefined

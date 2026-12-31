@@ -40,7 +40,11 @@ fn overview_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Cha
 }
 
 fn prepare_overview(mut s: State, now: u64, visible: bool) -> bool {
-    if !visible || !overview_visible(s) || (s.menu != .Closed && s.menu != .TaskInfo) { return false }
+    if !overview_visible(s) || (s.menu != .Closed && s.menu != .TaskInfo) { return false }
+    if !visible && current_overview(s) {
+        let p = s.files_panel.overview
+        if p.refresh != 0 && p.polling.is_empty() && p.stopping.is_empty() { return false }
+    }
     if !current_overview(s) {
         clear_overview(mut s)
         s.files_panel.overview.route = s.reader.wanted.clone()

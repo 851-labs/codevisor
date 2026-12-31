@@ -31,7 +31,7 @@ fn bot_header_height(s: State, reply: Reply, width: f32) -> f32 {
 }
 
 fn bot_header_motion(s: State, selected: Option<u64>, docked: bool, mut v: ui.View<Msg>) -> Option<BotHeaderMotion> {
-    if !s.directory.thread.is_empty() { return .None }
+    if agent_page(s) || !s.directory.thread.is_empty() { return .None }
     let .Some(index) = selected else { return .None }
 
     let target: f32 = if docked { 0.0 } else { 1.0 }

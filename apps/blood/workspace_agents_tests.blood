@@ -1,0 +1,76 @@
+namespace codevisor
+
+priv fn family_chat() -> State {
+    let s = info_session()
+    s.navigation.connection = "interactive"
+    s.navigation.inspect_activity = true
+    toggle_files(mut s)
+    s.navigation.workspaces[0].tabs.push(Tab { id: "child", title: "Contrast" })
+    let peer = Workspace { id: "other", name: "Reader", project: "Garden", home: .Some(Tab { id: "fork", title: "Fork" }) }
+    s.navigation.workspaces.push(move peer)
+    let children: Vec<RelatedChat> = [
+        RelatedChat { id: "child", title: "Contrast", kind: "agent", harness: "codex", available: true }
+        RelatedChat { id: "fork", title: "Reader", kind: "fork", harness: "codex", available: true }
+    ]
+    s.reader.reply = .Some(Reply { route: "chat", ok: true, family: .Some(ChatOverview { children: move children }) })
+    switch_draft(mut s)
+    move s
+}
+
+test "workspace agent navigation keeps the draft and visits a sibling tab with the inspector closed" {
+    let s = family_chat()
+    assert !s.files_panel.visible && !current_overview(s)
+    assert children_pill(s) && direct_children(s).len() == 2
+    let .Some(i) = s.active_draft else { assert false; return }
+    s.drafts[i].field.insert("Draft on the parent")
+    visit_child(mut s, "child")
+    assert s.workspace == .Some(0) && s.tab == .Some(0)
+    assert s.reader.wanted == "child" && !s.bots && !children_pill(s)
+    assert s.drafts[i].field.value() == "Draft on the parent"
+    assert s.active_draft != .Some(i)
+}
+
+test "workspace agent fork navigation selects another workspace and ignores a late second press" {
+    let s = family_chat()
+    let generation = s.generation
+    s.folded_overview.children = true
+    visit_child(mut s, "fork")
+    assert s.workspace == .Some(1) && s.tab is .None && s.reader.wanted == "fork"
+    assert s.generation != generation
+    let event = ChildrenEvent.Visit { id: "child" }
+    let _ = on(mut s, .Children { generation, event: move event }, ui.Cmds.new<Msg>())
+    assert s.reader.wanted == "fork"
+}
+
+test "workspace agent pills refuse stale, unoffered, unavailable and ambiguous destinations" {
+    let s = family_chat()
+    visit_child(mut s, "absent")
+    s.reader.pending = true
+    visit_child(mut s, "child")
+    s.reader.pending = false
+    s.reader.superseded = true
+    assert !children_pill(s)
+    s.reader.superseded = false
+    s.navigation.workspaces[0].tabs.push(Tab { id: "child", title: "Duplicate" })
+    visit_child(mut s, "child")
+    assert s.reader.wanted == "chat"
+    s.reader.reply = .Some(Reply { route: "fork", ok: true, family: .Some(ChatOverview {
+        children: [RelatedChat { id: "fork", title: "Wrong", kind: "fork", available: true }]
+    }) })
+    assert !children_pill(s)
+    s.reader.reply = .Some(Reply { route: "chat", ok: true, family: .Some(ChatOverview {
+        children: [RelatedChat { id: "fork", title: "Unavailable", kind: "fork" }]
+    }) })
+    visit_child(mut s, "fork")
+    assert s.reader.wanted == "chat"
+    s.navigation.connection = "read-only"
+    assert !children_pill(s)
+}
+
+test "a refreshed inspector supersedes the family snapshot for the active chat" {
+    let s = observed_chat()
+    s.reader.reply = .Some(Reply { route: "chat", ok: true, family: .Some(ChatOverview {
+        children: [RelatedChat { id: "old", title: "Closed", kind: "agent" }]
+    }) })
+    assert direct_children(s).is_empty()
+}

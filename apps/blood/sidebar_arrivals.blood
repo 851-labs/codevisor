@@ -1,6 +1,6 @@
 namespace codevisor
 
-priv fn occupied_tab(nav: Navigation, id: str) -> bool {
+fn occupied_tab(nav: Navigation, id: str) -> bool {
     if id.is_empty() { return true }
     for w in nav.workspaces {
         if w.home is .Some(home) && same_local_id(home.id, id) { return true }

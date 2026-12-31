@@ -109,15 +109,100 @@ test "bot menu starts a fork only after a matching edit response and never creat
     assert s.drafts[0].field.value() == "Keep these notes."
 }
 
-test "bot menu offers only Unarchive on an archived bot and stops at confirmation" {
+test "bot menu offers Unarchive first on an archived bot and stops at confirmation" {
     let s = menu_bots()
     s.directory.collapsed.clear()
     let menu = bot_root(s, "d")
-    assert bot_menu_choices(s, menu) == [.Restore]
+    assert bot_menu_choices(s, menu) == [.Restore, .Remove]
     let cmds = ui.Cmds.new<Msg>()
     select_bot_choice(mut s, menu, 0, mut cmds)
     s.reader.reply = .Some(Reply { route: "bot:d", ok: true, bot_archive: "verified" })
     finish_bot_choice(mut s, mut cmds)
     assert s.menu == .BotEditor && s.bot_form.archive is .Some(a) && !a.archived
     assert s.bot_link.jobs.is_empty()
+}
+
+priv fn menu_remove_bot() -> State {
+    let s = menu_bots()
+    s.directory.collapsed.clear()
+    let menu = bot_root(s, "d")
+    let choices = bot_menu_choices(s, menu)
+    assert choices == [.Restore, .Remove]
+    let native = native_bot_menu(choices)
+    assert native.contains("Delete…") && native.contains("trash")
+    let cmds = ui.Cmds.new<Msg>()
+    select_bot_choice(mut s, menu, 1, mut cmds)
+    assert s.bot_link.jobs.is_empty()
+    s.reader.reply = .Some(Reply { route: "bot:d", ok: true, bot_archive: "restore", bot_delete: "remove-d" })
+    finish_bot_choice(mut s, mut cmds)
+    assert s.menu == .BotEditor && s.bot_form.archive is .Some(a) && a.op == "remove" && a.id == "d"
+    assert current_bot_archive(s) && s.bot_link.jobs.is_empty()
+    move s
+}
+
+priv fn menu_confirm_bot(mut s: State) {
+    let cmds = ui.Cmds.new<Msg>()
+    let generation = s.bot_form.generation
+    bot_form_action(mut s, generation, .ConfirmArchive, mut cmds)
+}
+
+test "bot removal does not touch an active draft on cancel or on a confirmed removal" {
+    for cancel in [true, false] {
+        let s = menu_remove_bot()
+        let cmds = ui.Cmds.new<Msg>()
+        let generation = s.bot_form.generation
+        if cancel {
+            bot_form_action(mut s, generation, .Cancel, mut cmds)
+            assert s.menu == .Closed && s.bot_link.jobs.is_empty()
+            assert bot_index(s.directory, "d") is .Some
+        } else {
+            menu_confirm_bot(mut s)
+            menu_confirm_bot(mut s)
+            assert s.bot_form.saving && s.bot_link.jobs.len() == 1
+            let job = s.bot_link.jobs.remove(0) ?? BotJob { kind: .Close, generation: 0, visit: 0, payload: "" }
+            assert job.kind == .Archive && job.payload.contains("remove-d") && !job.payload.contains("restore")
+            let reply = Reply {
+                ok: true, route: "@bot-form", key: "remove-d", removed_bot: "d"
+                bot_list: "new", bots: [s.directory.rows[0].clone()]
+            }
+            finish_bot_work(mut s, job, move reply, mut cmds)
+            assert s.menu == .Closed && s.directory.identity == "new"
+            assert s.bot_log.retired == "d" && bot_index(s.directory, "d") is .None
+            assert s.reader.wanted == "bot:a"
+        }
+        assert s.drafts[0].field.value() == "Keep these notes."
+    }
+}
+
+test "bot removal rechecks its distinct permission, draft history and ownership on every dispatch" {
+    for i in 0..7 {
+        let s = menu_remove_bot()
+        if i == 0 { s.navigation.connection = "read-only" }
+        if i == 1 { s.directory.selected = "a" }
+        if i == 2 { s.reader.reply = .Some(Reply { route: "bot:d", ok: true, bot_archive: "restore" }) }
+        if i == 3 { s.reader.reply = .Some(Reply { route: "bot:d", ok: true, bot_archive: "restore", bot_delete: "new" }) }
+        if i == 4 { s.drafts.push(ChatDraft { route: "bot:d", field: Prompt.new("Pending"), bot_scope: "before-archive" }) }
+        if i == 5 { s.call = BotCall { phase: .Live, bot: "d" } }
+        if i == 6 { s.reader.pending = true }
+        menu_confirm_bot(mut s)
+        assert !current_bot_archive(s) && s.bot_link.jobs.is_empty()
+    }
+}
+
+test "bot removal never retries an uncertain result or accepts the previous list" {
+    for i in 0..4 {
+        let s = menu_remove_bot()
+        menu_confirm_bot(mut s)
+        let job = s.bot_link.jobs.remove(0) ?? BotJob { kind: .Close, generation: 0, visit: 0, payload: "" }
+        let reply = Reply {
+            ok: i != 0, route: "@bot-form", key: if i == 1 { "restore" } else { "remove-d" }
+            bot_list: "new", bots: if i == 2 { s.directory.rows.clone() } else { [] }
+            removed_bot: if i == 3 { "a" } else { "d" }
+        }
+        let cmds = ui.Cmds.new<Msg>()
+        finish_bot_work(mut s, job, move reply, mut cmds)
+        assert s.bot_form.failed && !s.bot_form.saving && s.directory.identity == "desk"
+        menu_confirm_bot(mut s)
+        assert s.bot_link.jobs.is_empty()
+    }
 }

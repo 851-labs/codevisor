@@ -27,7 +27,7 @@ export function stoppableTurn(route, navigation, detail) {
   if (!turn || detail.pendingQuestion) return undefined
   const { items } = detail
   const prompt = items.findLast((item) => item.role === "user")
-  if (prompt && !humanPrompt(prompt)) return undefined
+  if (!prompt && route.botAgent) return undefined
   if (
     !prompt &&
     (items.length < 2 || detail.hasMore !== true || detail.nextBefore !== String(items[0].sequence))
@@ -53,14 +53,22 @@ export function stoppableTurn(route, navigation, detail) {
     provider: hash("sha256", JSON.stringify(provider)),
     target: hash(
       "sha256",
-      JSON.stringify([turn, anchor.id, anchor.messageId, anchor.sequence, anchor.createdAt])
+      JSON.stringify([
+        turn,
+        anchor.id,
+        anchor.messageId,
+        anchor.sequence,
+        anchor.createdAt,
+        anchor.sentByAgentId,
+        anchor.sentByAgentMachineId
+      ])
     )
   }
 }
 
 function identifyTurn(route, navigation, detail, action) {
   if (!readyDetail(detail, action)) return undefined
-  const active = activeAssistant(route, navigation, detail)
+  const active = activeAssistant(route, navigation, detail, action)
   if (!active) return undefined
   const { membership, location, assistant } = active
   const { summary } = membership
@@ -94,7 +102,7 @@ function publicChat({ origin, ...chat }) {
   return origin === "codevisor" && publicSource(chat)
 }
 
-function activeAssistant(route, navigation, detail) {
+function activeAssistant(route, navigation, detail, action) {
   const membership = chatMembership(route, navigation)
   if (!membership || !snapshot(navigation)) return undefined
 
@@ -106,7 +114,7 @@ function activeAssistant(route, navigation, detail) {
   if (!consistentFork(summary, session) || !establishedAgent(summary, session, navigation.sessions))
     return undefined
 
-  const assistant = generatingAssistant(detail)
+  const assistant = generatingAssistant(detail, route, action)
   if (!assistant || !sameStart(assistant, summary, session)) return undefined
   return { membership, location, assistant }
 }
@@ -168,6 +176,10 @@ function humanPrompt(row) {
 }
 
 function localLocation(route, navigation, { project, pane, checkout }) {
+  if (route.botAgent)
+    return project.locations.find(
+      (row) => row.serverId === route.serverId && validId(row.id) && timestamp(row.createdAt)
+    )
   if (project.origin !== "codevisor") return undefined
   if (project.serverId !== undefined && project.serverId !== route.serverId) return undefined
   const workspace = navigation.workspaces.find((row) => row?.id === route.workspaceId)
@@ -203,7 +215,7 @@ function ordinary(row) {
 }
 
 function workingChat(route, checkout, chat) {
-  if (!activeChat(route, checkout, chat) || !ordinary(chat)) return false
+  if (!activeChat(route, checkout, chat) || (!route.botAgent && !ordinary(chat))) return false
   if (chat.worktreeId !== undefined && chat.worktreeId !== checkout.worktreeId) return false
   return (
     chat.sidebarState === "inProgress" &&
@@ -231,7 +243,7 @@ function sameId(value, expected) {
   return typeof value === "string" && value.toLowerCase() === expected.toLowerCase()
 }
 
-function generatingAssistant({ items, conversation, session }) {
+function generatingAssistant({ items, conversation, session }, route, action) {
   if (!Array.isArray(items) || !Array.isArray(conversation)) return undefined
   if (!items.length || items.length !== conversation.length) return undefined
   const tail = items.at(-1)
@@ -251,8 +263,27 @@ function generatingAssistant({ items, conversation, session }) {
   }
 
   const prompt = items.findLast((item) => item.role === "user")
-  if (prompt && !humanExchange(prompt)) return undefined
+  if (prompt && !allowedPrompt(prompt, route.botAgent, action)) return undefined
   return tail
+}
+
+function allowedPrompt(prompt, agent, action) {
+  if (action !== "stop") return humanExchange(prompt)
+  if (humanPrompt(prompt)) return humanExchange(prompt)
+  return verifiedParentPrompt(prompt, agent) !== undefined
+}
+
+export function verifiedParentPrompt(prompt, agent) {
+  if (prompt.role !== "user" || agent?.identity?.createdBy !== "agent") return undefined
+  const { sentByAgentId, sentByAgentMachineId, ...fields } = prompt
+  const parent =
+    validId(sentByAgentId) &&
+    sentByAgentId === agent.chain.at(-2)?.id &&
+    sentByAgentId === agent.identity.createdByAgentId &&
+    sentByAgentMachineId === agent.owner.server &&
+    sentByAgentMachineId === agent.identity.createdByAgentMachineId
+  if (!parent || !humanExchange(fields)) return undefined
+  return fields
 }
 
 function humanExchange(item) {
@@ -325,7 +356,8 @@ function fingerprint(route, { project, checkout, pane, summary }, location, conf
     workspace: [route.workspaceId, route.workspaceCreated],
     checkout: [checkout.id, checkout.createdAt, checkout.path],
     worktree: [checkout.worktreeId, checkout.worktreeName],
-    pane: [pane.id, pane.createdAt],
+    pane: pane && [pane.id, pane.createdAt],
+    botAgent: route.botAgent,
     session: [summary.id, summary.createdAt, summary.agentSessionId, summary.harnessId],
     forkedFrom: summary.forkedFromAgentId,
     configuration,
