@@ -10,6 +10,10 @@ if [ "$platform" = win32-x64 ] || [ "$platform" = win32-arm64 ]; then
     blood=$(cd "$root" && node --input-type=module -e \
         'import { ensureBlood } from "./packages/devtools/src/blood-artifact.ts"; console.log((await ensureBlood("client")).tool)')
     blood=$(cygpath -u "$blood")
+    # Blood unpacks archives with the tar of Windows. The one of Git, which comes first here, can't read .zip files.
+    mkdir -p "$artifacts/windows-tar"
+    cp -u "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" "$artifacts/windows-tar/" 2>/dev/null || true
+    PATH=$(cygpath -u "$artifacts/windows-tar"):$PATH
 elif [ ! -x "$blood" ]; then
     (cd "$root" && node --input-type=module -e \
         'import { ensureBlood } from "./packages/devtools/src/blood-artifact.ts"; await ensureBlood("client")')
