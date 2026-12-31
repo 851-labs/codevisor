@@ -32,6 +32,12 @@
 #define UI_UIA_TogglePatternId                  10015
 #define UI_UIA_AutomationFocusChangedEventId    20005
 #define UI_UIA_ControlTypePropertyId            30003
+#define UI_UIA_IsPasswordPropertyId             30019
+#define UI_UIA_HyperlinkControlTypeId           50005
+#define UI_UIA_ProgressBarControlTypeId         50012
+#define UI_UIA_SliderControlTypeId              50015
+#define UI_UIA_ThumbControlTypeId               50027
+#define UI_UIA_ComboBoxControlTypeId            50003
 #define UI_UIA_NamePropertyId                   30005
 #define UI_UIA_HasKeyboardFocusPropertyId       30008
 #define UI_UIA_IsKeyboardFocusablePropertyId    30009
@@ -80,21 +86,7 @@
 #include "../ui_ime.h"
 #include "ui_win.h"
 
-// Exact UIA IIDs from Windows SDK UIAutomationCore.h (no link dependency on uiautomationcore.lib).
-static const GUID UIA_IID_IUnknown =
-    { 0x00000000u, 0x0000u, 0x0000u, { 0xC0u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x46u } };
-static const GUID UIA_IID_Simple =
-    { 0xD6DD68D1u, 0x86FDu, 0x4332u, { 0x86u, 0x66u, 0x9Au, 0xBEu, 0xDEu, 0xA2u, 0xD2u, 0x4Cu } };
-static const GUID UIA_IID_Fragment =
-    { 0xF7063DA8u, 0x8359u, 0x439Cu, { 0x92u, 0x97u, 0xBBu, 0xC5u, 0x29u, 0x9Au, 0x7Du, 0x87u } };
-static const GUID UIA_IID_FragmentRoot =
-    { 0x620CE2A5u, 0xAB8Fu, 0x40A9u, { 0x86u, 0xCBu, 0xDEu, 0x3Cu, 0x75u, 0x59u, 0x9Bu, 0x58u } };
-static const GUID UIA_IID_Invoke =
-    { 0x54FCB24Bu, 0xE18Eu, 0x47A2u, { 0xB4u, 0xD3u, 0xECu, 0xCBu, 0xE7u, 0x75u, 0x99u, 0xA2u } };
-static const GUID UIA_IID_Value =
-    { 0xC7935180u, 0x6FB3u, 0x4201u, { 0xB1u, 0x74u, 0x7Du, 0xF7u, 0x3Au, 0xDBu, 0xF6u, 0x4Au } };
-static const GUID UIA_IID_Toggle =
-    { 0x56D00BD0u, 0xC4F4u, 0x433Cu, { 0xA8u, 0x36u, 0x1Au, 0x52u, 0xA5u, 0x7Eu, 0x08u, 0x92u } };
+#include "uia_ids.h"
 
 // -----------------------------------------------------------------------------
 // Dynamic uiautomationcore.dll loader (zero hard import on minimal Windows)
@@ -158,6 +150,7 @@ static const UiUiaApi *uia_api_if_loaded(void) {
 typedef struct UiWinA11yEntry {
     UiA11yNode node;
     wchar_t   *label;
+    const wchar_t *help; // Points inside label after its terminator.
     wchar_t   *value;
     int32_t    parent_ix;   // -1 => direct child of window root
     int32_t    first_child; // -1 => leaf
@@ -378,6 +371,17 @@ static LONG role_to_uia_control_type(uint8_t role) {
         case UI_A11Y_ROLE_HEADING:     return UI_UIA_TextControlTypeId;
         case UI_A11Y_ROLE_LABEL:       return UI_UIA_TextControlTypeId;
         case UI_A11Y_ROLE_BUTTON:      return UI_UIA_ButtonControlTypeId;
+        case UI_A11Y_ROLE_LINK:         return UI_UIA_HyperlinkControlTypeId;
+        case UI_A11Y_ROLE_PROGRESS:     return UI_UIA_ProgressBarControlTypeId;
+        case UI_A11Y_ROLE_SLIDER:       return UI_UIA_SliderControlTypeId;
+        case UI_A11Y_ROLE_SPLITTER:     return UI_UIA_ThumbControlTypeId;
+        case UI_A11Y_ROLE_POP_UP:       return UI_UIA_ComboBoxControlTypeId;
+        case UI_A11Y_ROLE_RADIO_GROUP:  return UI_UIA_GroupControlTypeId;
+        case UI_A11Y_ROLE_DISCLOSURE:   return UI_UIA_ButtonControlTypeId;
+        case UI_A11Y_ROLE_CHECK_BOX:    return UI_UIA_CheckBoxControlTypeId;
+        case UI_A11Y_ROLE_SEARCH_FIELD:
+        case UI_A11Y_ROLE_SECRET_FIELD:
+        case UI_A11Y_ROLE_TEXT_AREA:
         case UI_A11Y_ROLE_TEXT_FIELD:  return UI_UIA_EditControlTypeId;
         case UI_A11Y_ROLE_SWITCH:      return UI_UIA_CheckBoxControlTypeId;
         case UI_A11Y_ROLE_DIALOG:      return UI_UIA_WindowControlTypeId;
@@ -392,6 +396,10 @@ static LONG role_to_uia_control_type(uint8_t role) {
 // InvokePattern (without a TogglePattern fallback) continue to activate them.
 static bool role_is_invokable(uint8_t role) {
     return role == UI_A11Y_ROLE_BUTTON
+        || role == UI_A11Y_ROLE_CHECK_BOX
+        || role == UI_A11Y_ROLE_DISCLOSURE
+        || role == UI_A11Y_ROLE_POP_UP
+        || role == UI_A11Y_ROLE_LINK
         || role == UI_A11Y_ROLE_LIST_ITEM
         || role == UI_A11Y_ROLE_SWITCH
         || role == UI_A11Y_ROLE_RADIO;
@@ -399,6 +407,15 @@ static bool role_is_invokable(uint8_t role) {
 
 static bool role_is_focusable(uint8_t role) {
     return role == UI_A11Y_ROLE_BUTTON
+        || role == UI_A11Y_ROLE_CHECK_BOX
+        || role == UI_A11Y_ROLE_DISCLOSURE
+        || role == UI_A11Y_ROLE_POP_UP
+        || role == UI_A11Y_ROLE_LINK
+        || role == UI_A11Y_ROLE_SEARCH_FIELD
+        || role == UI_A11Y_ROLE_SECRET_FIELD
+        || role == UI_A11Y_ROLE_TEXT_AREA
+        || role == UI_A11Y_ROLE_SLIDER
+        || role == UI_A11Y_ROLE_SPLITTER
         || role == UI_A11Y_ROLE_TEXT_FIELD
         || role == UI_A11Y_ROLE_SWITCH
         || role == UI_A11Y_ROLE_LIST_ITEM
@@ -413,11 +430,11 @@ static bool role_is_value_role(uint8_t role) {
 }
 
 static bool role_supports_value(uint8_t role) {
-    return role == UI_A11Y_ROLE_TEXT_FIELD;
+    return role == UI_A11Y_ROLE_TEXT_FIELD || role == UI_A11Y_ROLE_TEXT_AREA || role == UI_A11Y_ROLE_SEARCH_FIELD;
 }
 
 static bool role_supports_toggle(uint8_t role) {
-    return role == UI_A11Y_ROLE_SWITCH;
+    return role == UI_A11Y_ROLE_SWITCH || role == UI_A11Y_ROLE_CHECK_BOX;
 }
 
 // UiWinA11yActionFn / WindowHost carry only (action, node_id) with no text payload, so
@@ -963,10 +980,19 @@ static HRESULT STDMETHODCALLTYPE node_simple_get_prop(IRawElementProviderSimple 
                         pRetVal->lVal = switch_toggle_state(n->flags, e->value);
                     }
                     break;
+                case UI_UIA_IsPasswordPropertyId:
+                    pRetVal->vt = VT_BOOL;
+                    pRetVal->boolVal = n->role == UI_A11Y_ROLE_SECRET_FIELD ? VARIANT_TRUE : VARIANT_FALSE;
+                    break;
                 case UI_UIA_HelpTextPropertyId:
+                    if (e->help && *e->help) {
+                        pRetVal->vt = VT_BSTR;
+                        pRetVal->bstrVal = SysAllocString(e->help);
+                        break;
+                    }
                     // Do not duplicate ValueValue or a switch's "mixed" toggle state into HelpText.
                     if (e->value && !role_is_value_role(n->role) && !role_supports_value(n->role) &&
-                        !(n->role == UI_A11Y_ROLE_SWITCH && wcscmp(e->value, L"mixed") == 0) &&
+                        !(role_supports_toggle(n->role) && wcscmp(e->value, L"mixed") == 0) &&
                         (!e->label || wcscmp(e->label, e->value) != 0)) {
                         pRetVal->vt = VT_BSTR;
                         pRetVal->bstrVal = SysAllocString(e->value);
@@ -1528,6 +1554,7 @@ bool ui_win_a11y_update(
                 free(a->entries[ix].label);
                 free(a->entries[ix].value);
                 a->entries[ix].label = NULL;
+                a->entries[ix].help = NULL;
                 a->entries[ix].value = NULL;
                 a->entries[ix].node.id = 0uLL;
                 any_removed = true;
@@ -1581,7 +1608,16 @@ bool ui_win_a11y_update(
         }
         UiWinA11yEntry *e = &a->entries[ix];
         wchar_t *new_label = utf8_slice_to_wide(text_bytes, text_len, n->label_at, n->label_len);
-        wchar_t *new_value = utf8_slice_to_wide(text_bytes, text_len, n->value_at, n->value_len);
+        wchar_t *help = new_label ? wcschr(new_label, L'\x1f') : NULL;
+        if (help) *help++ = 0;
+        if (new_label && (role_supports_value(n->role) || n->role == UI_A11Y_ROLE_SECRET_FIELD)) {
+            wchar_t *placeholder = wcschr(new_label, L'\n');
+            if (placeholder) {
+                *placeholder++ = 0;
+                if (!help) help = placeholder;
+            }
+        }
+        wchar_t *new_value = n->role == UI_A11Y_ROLE_SECRET_FIELD ? NULL : utf8_slice_to_wide(text_bytes, text_len, n->value_at, n->value_len);
         if (!is_new) {
             uint8_t old_role = e->node.role;
             uint8_t old_flags = e->node.flags;
@@ -1591,7 +1627,7 @@ bool ui_win_a11y_update(
             bool name_chg = !wstr_eq(e->label, new_label);
             // node_simple_get_prop exposes ValueValuePropertyId when e->value != NULL (or L"" for ValuePattern roles).
             bool val_chg = !wstr_eq(e->value, new_value);
-            bool tog_chg = (n->role == UI_A11Y_ROLE_SWITCH && old_role == UI_A11Y_ROLE_SWITCH)
+            bool tog_chg = (role_supports_toggle(n->role) && old_role == n->role)
                 && (switch_toggle_state(old_flags, e->value) != switch_toggle_state(n->flags, new_value));
             if (a->hwnd != NULL && (name_chg || val_chg || tog_chg)) {
                 uia_record_prop_change(&pb, &structure_changed, n->id, name_chg, val_chg, tog_chg);
@@ -1601,6 +1637,7 @@ bool ui_win_a11y_update(
         free(e->value);
         e->node = *n;
         e->label = new_label;
+        e->help = help;
         e->value = new_value;
         if (is_new) {
             (void)a11y_insert_hash_locked(a, n->id, ix);
@@ -1656,7 +1693,7 @@ bool ui_win_a11y_update(
                             // Emit VT_BSTR(L"") when cleared to NULL (rather than VT_EMPTY, VT_EMPTY).
                             if (ch->name) { nb = SysAllocString(ce->label ? ce->label : L""); emit_name = (nb != NULL); }
                             if (ch->value) { vb = SysAllocString(ce->value ? ce->value : L""); emit_value = (vb != NULL); }
-                            if (ch->toggle && ce->node.role == UI_A11Y_ROLE_SWITCH) {
+                            if (ch->toggle && role_supports_toggle(ce->node.role)) {
                                 ts = switch_toggle_state(ce->node.flags, ce->value);
                                 emit_toggle = true;
                             }
