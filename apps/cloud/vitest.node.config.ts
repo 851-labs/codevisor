@@ -6,6 +6,6 @@ export default defineConfig({
   test: {
     include: ["test/node/**/*.test.ts"],
     environment: "node",
-    globalSetup: ["./test/global-setup.ts"]
+    globalSetup: ["./test/setup/global-setup.ts"]
   }
 })
