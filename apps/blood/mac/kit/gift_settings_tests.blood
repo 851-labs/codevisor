@@ -231,7 +231,17 @@ test "Mac permission buttons identify their panes and queue each request only on
         assert take_settings_permission(mut s) is .None
     }
     mac_open_notifications(mut s, mut scene)
-    mac_settings_click(mut s, mut scene, mac_permission(4))
+    let permission = kit.touch_id(mac_settings_form().child("authorization").child("buttons").child("permission"))
+    assert scene.a11y.node(mac_permission(4)) is .None
+    assert scene.a11y.node(permission) is .Some(off) && off.flags & ui.DISABLED != 0
+    mac_settings_click(mut s, mut scene, permission)
+    assert take_settings_permission(mut s) is .None
+    s.settings.prefs.notifications = true
+    scene.invalidate()
+    settings_nav_render(s, mut scene)
+    assert scene.a11y.node(permission) is .Some(button) && button.flags & ui.DISABLED == 0
+    assert scene.a11y.speak(permission).contains("Notification Settings")
+    mac_settings_click(mut s, mut scene, permission)
     assert take_settings_permission(mut s) == .Some(4)
     assert take_settings_permission(mut s) is .None && s.settings.write is .None
 }
