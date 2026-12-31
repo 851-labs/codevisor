@@ -70,6 +70,7 @@ test("catalog launches a packaged plugin with its dependencies and excludes deve
   const { bundled, entry } = descriptor._meta["dev.codevisor/plugin"]
   assert.equal(run(join("plugins", bundled, entry)), "calendar: native account")
   assert.equal(run("packages/automation/dist/browser-pdf-text-worker.js"), "browser worker")
+  assert.equal(run("packages/worktrees/dist/tree-copy-main.js"), "copy worker")
   assert.equal(readFileSync(join(core, "plugins/popular.json"), "utf8"), '{"servers":[]}')
   assert.equal(
     readFileSync(join(core, "apps/server/dist/config/linear-oauth-client.json"), "utf8"),
@@ -119,6 +120,7 @@ const writeManagedRuntime = (put) => {
   put("packages/agent-runtime/dist/ndjson-worker.js")
   put("packages/files/dist/pdf-preview-worker.js")
   put("packages/automation/dist/browser-pdf-text-worker.js", 'console.log("browser worker")')
+  put("packages/worktrees/dist/tree-copy-main.js", 'console.log("copy worker")')
   put(
     "packages/runner/dist/standalone/standalone-runner.js",
     `
