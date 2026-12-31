@@ -56,6 +56,8 @@ export function openRoute(route) {
     historyRoute(route) !== undefined ||
     activityRoute(route) ||
     /^(?:(?:file|tree|preview|archive):)?[a-z0-9_-]{1,128}$/i.test(route) ||
-    /^(?:info|links|media):(?:tree:\d{1,4}|bot:[a-z0-9_-]{1,128})$/i.test(route)
+    /^(?:info|links|media):(?:tree:\d{1,4}|bot:[a-z0-9_-]{1,128}(?::[a-z0-9_-]{1,128})?)$/i.test(
+      route
+    )
   )
 }

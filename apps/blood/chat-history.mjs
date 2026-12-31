@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util"
 
 import { activityTarget } from "./activity.mjs"
 import { answerBodies, transcriptFingerprint, visibleBodies } from "./answer-bodies.mjs"
+import { parentPrompts, parentVisibility } from "./bot-parent-prompt.mjs"
 import { completeResource, publicSource } from "./conversation-visibility.mjs"
 import { conversation, publicSnapshot, verifiedSession } from "./conversation.mjs"
 import { validHistory } from "./delivery-echo.mjs"
@@ -53,10 +54,11 @@ function validWindow(id, page, cursor, before) {
   return true
 }
 
-function agreesWithTail(item, detail) {
+function agreesWithTail(route, item, detail) {
   if (item.sequence < detail.items[0].sequence) return true
   const index = detail.items.findIndex((entry) => entry.sequence === item.sequence)
-  return index >= 0 && isDeepStrictEqual(detail.items[index], item) && publicSnapshot(detail, index)
+  if (index < 0 || !isDeepStrictEqual(detail.items[index], item)) return false
+  return parentVisibility(route, detail, index) ?? publicSnapshot(detail, index)
 }
 
 function owner(expected, page) {
@@ -97,7 +99,9 @@ function matches(state, identity, page, retained = 0) {
       return false
     if (
       item.sequence < retained &&
-      (known.public !== publicSnapshot(page, i) || known.content !== transcriptFingerprint(item))
+      (known.public !== publicSnapshot(page, i) ||
+        known.parent !== parentVisibility(identity.route, page, i) ||
+        known.content !== transcriptFingerprint(item))
     )
       return false
     if (item.sequence >= state.tail && item.sequence >= retained) overlap = true
@@ -126,6 +130,7 @@ function record(state, source, reply) {
       previous,
       quote: offers.get(item.sequence),
       public: publicSnapshot(source, index),
+      parent: parentVisibility(state.owner.route, source, index),
       content: transcriptFingerprint(item)
     })
     previous = item.sequence
@@ -224,7 +229,7 @@ export class ChatHistory {
       return this.#older(route, state, current, limit, before, false)
     }
     const items = page.items.map((item) =>
-      agreesWithTail(item, detail) && agreesWithTail(item, current)
+      agreesWithTail(route, item, detail) && agreesWithTail(route, item, current)
         ? item
         : { ...item, hidden: true }
     )
@@ -333,7 +338,8 @@ export class ChatHistory {
     }
     const bodies = await this.answers(route, source, reload, { earlier: true })
     if (source.eventCursor < state.cursor) throw changed()
-    const view = conversation(route, source, { positions: true, bodies })
+    const parentPrompt = parentPrompts(route, source)
+    const view = conversation(route, source, { positions: true, bodies, parentPrompt })
     const reply = {
       route: route.id,
       ok: true,

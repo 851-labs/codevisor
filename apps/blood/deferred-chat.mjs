@@ -32,7 +32,7 @@ export function deferredChat(route, navigation, page) {
 }
 
 function destination(route, navigation, page) {
-  if (page?.session?.agentSessionId !== "") return undefined
+  if (route?.botAgent || page?.session?.agentSessionId !== "") return undefined
   if (!completeNavigation(navigation) || !snapshot(page)) return undefined
 
   const membership = chatMembership(route, navigation)

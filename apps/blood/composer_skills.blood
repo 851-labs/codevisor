@@ -144,7 +144,7 @@ fn skill_key(s: State, target: Option<u64>, opening: bool, ticket: str, config: 
 }
 
 fn skill_list(s: State, room: f32, key: SkillKey, saved: Option<SkillCursor>) -> Option<SkillMenu> {
-    if room < 12.0 + SKILL_ROW + QUEUE_GAP || s.bots || s.preediting || s.prompt_drag is .Some ||
+    if room < 12.0 + SKILL_ROW + QUEUE_GAP || bot_messages(s) || s.preediting || s.prompt_drag is .Some ||
         s.menu != .Closed || s.drawer != .Closed || browsing(s) || s.reader.superseded || showing_picture(s) { return .None }
     let entries = skill_catalog(s, key.opening)
     if entries.is_empty() { return .None }

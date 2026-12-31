@@ -67,7 +67,7 @@ priv fn message_layout(line: Line) -> u64 {
 
 fn HistoryWindow.start(window: HistoryWindow, s: State, page: Reply, width: f32) -> u64 {
     let n = page.lines.len()
-    if s.bots || n < HISTORY_WINDOW_MIN || page.route != s.reader.wanted || page.history_key.is_empty() ||
+    if bot_messages(s) || n < HISTORY_WINDOW_MIN || page.route != s.reader.wanted || page.history_key.is_empty() ||
         window.rows.is_empty() || window.generation != s.generation || width != window.width ||
         window.density != s.density || window.key != page.history_key { return n }
     let i = 0u64

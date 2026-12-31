@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
 import { botQuestionView, botWaiting } from "./bot-questions.mjs"
-import { chatMembership, checkoutIdentity } from "./delivery-rules.mjs"
+import { agentStatus, chatMembership, checkoutIdentity, directChat } from "./delivery-rules.mjs"
 import { projectQuestion } from "./question.mjs"
 import { validId } from "./records.mjs"
 
@@ -10,8 +10,25 @@ const failure = (reason) => ({ route: "@answer", ok: false, reason })
 const sameSession = ["id", "projectId", "serverId", "workspaceId", "checkoutId", "createdAt"]
 const sameProvider = ["harnessId", "harnessAccountId", "agentSessionId", "cwd", "origin"]
 
+function waitingChild(route, navigation, page, { summary, checkout }) {
+  if (!directChat(route, checkout, summary) || !directChat(route, checkout, page.session))
+    return false
+  if (agentStatus(summary, page.session, navigation.sessions) !== "current") return false
+  if (!queuedFollowups(page.promptQueue, route.id)) return false
+  return (
+    summary.actionRequired === true &&
+    !summary.pendingPlanApproval &&
+    !summary.hasUnreadError &&
+    !summary.talkingToAgent &&
+    summary.lastTurnFailure == null &&
+    summary.updateGate == null &&
+    summary.autoResume == null
+  )
+}
+
 function ownership(route, navigation, page) {
-  const summary = chatMembership(route, navigation)?.summary
+  const membership = chatMembership(route, navigation)
+  const summary = membership?.summary
   if (!summary || !page.session || summary.actionRequiredKind !== page.session.actionRequiredKind)
     return undefined
   if (summary.isArchived || summary.isBot || summary.isDetached || !summary.actionRequired)
@@ -24,6 +41,7 @@ function ownership(route, navigation, page) {
     return undefined
   if (page.session.cwd !== route.root || summary.checkoutId !== route.checkout) return undefined
   if (sameProvider.some((key) => page.session[key] !== summary[key])) return undefined
+  if (route.botAgent && !waitingChild(route, navigation, page, membership)) return undefined
   try {
     return checkoutIdentity(route.root)
   } catch {
@@ -57,6 +75,15 @@ export function questionActions({ routes, delivery, check, post, checkedChat, wr
   const attempts = new Map()
   const cursors = new WeakMap()
 
+  function currentOwnership(route, navigation, page) {
+    if (route.botAgent) {
+      const cursor = navigation?.eventCursor
+      if (!Number.isSafeInteger(cursor) || cursor < (cursors.get(route) ?? 0)) return undefined
+      cursors.set(route, cursor)
+    }
+    return ownership(route, navigation, page)
+  }
+
   async function offerBot(editor, listing, context, active) {
     const route = editor.route
     const id = route.session
@@ -86,8 +113,8 @@ export function questionActions({ routes, delivery, check, post, checkedChat, wr
     if (!delivery.currentSnapshot(route, page) || routes.get(route.id) !== route) return undefined
     for (const [id, entry] of pending)
       if (entry.bot ? !entry.bot.active() : routes.get(id) !== entry.route) pending.delete(id)
-    const request = page.pendingQuestion && projectQuestion(page)
-    const checkout = request && ownership(route, navigation, page)
+    const request = page.pendingQuestion && projectQuestion(page, route)
+    const checkout = request && currentOwnership(route, navigation, page)
     if (!checkout) {
       pending.delete(route.id)
       if (
@@ -167,9 +194,10 @@ export function questionActions({ routes, delivery, check, post, checkedChat, wr
       const current = (fresh, listing) => {
         if (pending.get(id) !== entry || !isDeepStrictEqual(route, owner)) return undefined
         if (bot ? !bot.active() : routes.get(id) !== route) return undefined
+        const latest = route.botAgent ? listing?.navigation : navigation
         const view = bot
           ? botQuestionView(bot.editor, { ...listing, page: fresh })
-          : { page: fresh, checkout: ownership(route, navigation, fresh) }
+          : { page: fresh, checkout: currentOwnership(route, latest, fresh) }
         if (
           !view ||
           view.page.eventCursor < entry.cursor ||

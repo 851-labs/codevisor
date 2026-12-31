@@ -47,6 +47,7 @@ priv fn selected_root(s: State) -> str {
         if !can_browse_bots(s) || s.directory.phase != .Ready { return "" }
         let .Some(index) = bot_index(s.directory, s.directory.selected) else { return "" }
         if s.directory.rows[index].archived { return "" }
+        if agent_page(s) { return "bot:${s.directory.selected}:${s.directory.agent}" }
         return "bot:${s.directory.selected}"
     }
     let .Some(i) = s.workspace else { return "" }

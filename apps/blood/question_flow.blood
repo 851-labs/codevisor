@@ -24,7 +24,7 @@ priv fn QuestionDraft.acknowledge(mut draft: QuestionDraft, status: str) {
 }
 
 priv fn question_surface(s: State, i: u64) -> bool {
-    if !s.bots { return !browsing(s) && !is_archive(s) && s.drafts[i].bot_scope.is_empty() }
+    if !bot_messages(s) { return !browsing(s) && !is_archive(s) && s.drafts[i].bot_scope.is_empty() }
     let live = s.navigation.connection == "interactive" || (s.navigation.connection.is_empty() && s.navigation.bot_edit)
     if !live || s.demonstration || s.reader.superseded { return false }
     if s.active_draft != .Some(i) || !idle_bot_home(s) { return false }
@@ -61,7 +61,7 @@ fn inline_question(s: State, index: u64, offered: PromptQuestion, status: str, w
 
 priv fn current_question(s: State, i: u64, ticket: str) -> bool {
     if s.reader.superseded || s.reader.history_cursor > 0 || !question_surface(s, i) { return false }
-    if !s.bots && !editable(s, .Some(i), .None) { return false }
+    if !bot_messages(s) && !editable(s, .Some(i), .None) { return false }
     let .Some(page) = s.reader.reply else { return false }
     let .Some(offered) = page.question else { return false }
     page.bot_scope == s.drafts[i].bot_scope && page.question_status.is_empty() &&

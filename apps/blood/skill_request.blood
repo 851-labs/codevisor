@@ -8,7 +8,7 @@ struct SkillRequest {
 }
 
 fn request_skills(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) -> bool {
-    if s.bots || s.demonstration || browsing(s) || !s.draft_focused || s.preediting || s.prompt_drag is .Some { return false }
+    if bot_messages(s) || s.demonstration || browsing(s) || !s.draft_focused || s.preediting || s.prompt_drag is .Some { return false }
     if s.active_draft is .None || side_index(s) is .Some {
         return request_opening_skills(mut s, requests, mut cmds)
     }
@@ -33,7 +33,7 @@ fn drain_skills(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut 
         return true
     }
     let .Some(job) = std.mem.replace(mut s.skill_request, .None) else { return false }
-    if s.generation != job.generation || s.bots || browsing(s) || s.reader.superseded || !editable(s, job.draft, .None) { return false }
+    if s.generation != job.generation || bot_messages(s) || browsing(s) || s.reader.superseded || !editable(s, job.draft, .None) { return false }
     if job.opening {
         finish_opening_skills(mut s, job, move reply)
         return false

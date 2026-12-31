@@ -1,7 +1,7 @@
 namespace codevisor
 
 fn can_open_thread(s: State, route: str, id: str) -> bool {
-    if !s.directory.thread.is_empty() || s.drawer != .Closed || s.reader.pending { return false }
+    if agent_page(s) || !s.directory.thread.is_empty() || s.drawer != .Closed || s.reader.pending { return false }
     if id.is_empty() || route != bot_target(s) || route != s.reader.wanted { return false }
     let .Some(page) = s.reader.reply else { return false }
     if !page.ok || page.route != route { return false }

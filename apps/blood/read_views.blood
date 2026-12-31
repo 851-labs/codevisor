@@ -104,6 +104,10 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     }
     if !s.reader.pending {
         if s.bots {
+            if resume_bot_page(mut s) {
+                pump(mut s.reader, requests, replies, false, mut cmds)
+                return
+            }
             update_bot_draft(mut s, focused, mut cmds)
             if reading {
                 refresh_bot_activity(mut s)

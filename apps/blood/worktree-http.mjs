@@ -56,7 +56,7 @@ export async function readJson(response, limit, exact = false) {
 
 export async function readChat(session, current, scope) {
   const positions = scope?.positions
-  const bot = scope === "bot" || !!positions
+  const bot = scope === "bot" || scope === "agent" || !!positions
   const [navigation, queue, page, bots, sources] = await Promise.all([
     current("navigation"),
     current(session + "/queue"),
@@ -141,14 +141,14 @@ export function worktreeWriter(record, live, stop, checkMachine) {
             read(record.port, "bots", undefined, signal)
           ])
           requireSyncCheck(validate({ navigation, bots }))
-        } else if (answer && scope !== "bot" && scope !== "plan")
+        } else if (answer && scope !== "bot" && scope !== "plan" && scope !== "agent")
           validate(await read(record.port, answer[1], undefined, signal))
         else {
           const session = answer?.[1] ?? mutation?.session ?? path.slice(0, -"/prompt".length)
           const get = (target) => read(record.port, target, undefined, signal)
           const { page, ...listing } = await readChat(session, get, scope)
           const result = validate(page, listing)
-          if (mutation || answer || scope?.positions) requireSyncCheck(result)
+          if (mutation || answer || scope?.positions || scope === "agent") requireSyncCheck(result)
         }
         signal.throwIfAborted()
       }

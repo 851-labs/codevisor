@@ -1,0 +1,163 @@
+namespace codevisor
+
+@derive(std.Json) struct BotAgents {
+    owner: str
+    active: Option<RelatedChat> = .None
+    parent: Option<RelatedChat> = .None
+    resume: Option<RelatedChat> = .None
+    scope: str = ""
+    children: Vec<RelatedChat> = []
+}
+
+struct BotLocation {
+    bot: str
+    agent: str = ""
+    thread: str = ""
+}
+
+fn agent_page(s: State) -> bool {
+    s.bots && !s.directory.agent.is_empty()
+}
+
+fn bot_messages(s: State) -> bool {
+    s.bots && s.directory.agent.is_empty()
+}
+
+fn current_agents(s: State) -> bool {
+    if !s.bots || s.directory.phase != .Ready || !s.directory.thread.is_empty() { return false }
+    if s.reader.wanted != bot_target(s) || s.reader.superseded { return false }
+    let .Some(i) = bot_index(s.directory, s.directory.selected) else { return false }
+    if s.directory.rows[i].archived { return false }
+    let .Some(reply) = s.reader.reply else { return false }
+    if !reply.ok || reply.route != s.reader.wanted || reply.archived { return false }
+    let .Some(data) = reply.bot_agents else { return false }
+    if data.owner != s.directory.selected || data.children.len() > 64 { return false }
+    if data.active is .Some(row) {
+        return agent_page(s) && row.id == s.directory.agent && row.available && !data.scope.is_empty() && reply.bot_scope.is_empty()
+    }
+    !agent_page(s) && !reply.bot_scope.is_empty()
+}
+
+fn agent_scope(s: State) -> str {
+    if agent_page(s) && current_agents(s) && s.reader.reply is .Some(page) && page.bot_agents is .Some(data) {
+        return data.scope.clone()
+    }
+    ""
+}
+
+fn direct_children(s: State) -> Vec<RelatedChat> {
+    if current_agents(s) && s.reader.reply is .Some(page) && page.bot_agents is .Some(data) {
+        return data.children.clone()
+    }
+    if current_overview(s) && s.files_panel.overview.page is .Some(data) { return data.children.clone() }
+    []
+}
+
+fn children_pill(s: State) -> bool {
+    if browsing(s) || s.demonstration || s.active_draft is .None || !current_agents(s) { return false }
+    s.reader.reply is .Some(page) && page.bot_agents is .Some(rows) && !rows.children.is_empty()
+}
+
+fn child_button_row(s: State, width: f32, mut v: ui.View<Msg>) {
+    if !children_pill(s) { return }
+    v.row("child-agents", ui.Box { w: .Fixed(width), h: .Fixed(36.0) }) { mut v =>
+        children_button(s, mut v)
+    }
+}
+
+fn bot_relations(s: State) -> Option<ChatOverview> {
+    if !current_agents(s) { return .None }
+    let .Some(page) = s.reader.reply else { return .None }
+    let .Some(data) = page.bot_agents else { return .None }
+    let parent = data.parent.clone()
+    if data.active is .Some && parent is .None && bot_index(s.directory, data.owner) is .Some(i) {
+        parent = .Some(RelatedChat {
+            id: "bot:${data.owner}", title: s.directory.rows[i].name.clone(), kind: "bot", available: true
+        })
+    }
+    .Some(ChatOverview { parent: move parent, children: data.children.clone() })
+}
+
+fn visit_child(mut s: State, id: str) {
+    if s.preediting || s.reader.pending || s.reader.superseded || s.menu != .Closed || id.is_empty() || id == s.reader.wanted { return }
+    let .Some(page) = bot_relations(s) else { return }
+    if page.parent is .Some(row) && row.available && row.id == id {
+        if row.kind == "bot" { leave_bot_page(mut s); return }
+        enter_child(mut s, id)
+        return
+    }
+    for child in page.children {
+        if child.id == id && child.available {
+            enter_child(mut s, id)
+            return
+        }
+    }
+}
+
+priv fn enter_child(mut s: State, id: str) {
+    if id.contains(":") || id.is_empty() { return }
+    dismiss_drawer(mut s)
+    s.directory.thread = ""
+    s.directory.agent = id.clone()
+    remember_bot_page(mut s.directory)
+    request(mut s)
+    s.focus_launch = .Some(s.generation)
+}
+
+fn remember_bot_page(mut list: BotList) {
+    list.resume_page = false
+    for i in 0..list.locations.len() {
+        if list.locations[i].bot == list.selected { let _ = list.locations.remove(i) catch { NotFound {} => break }; break }
+    }
+    if list.agent.is_empty() && list.thread.is_empty() { return }
+    if list.locations.len() >= 128 { let _ = list.locations.remove(0) catch { NotFound {} => return } }
+    list.locations.push(BotLocation { bot: list.selected.clone(), agent: list.agent.clone(), thread: list.thread.clone() })
+}
+
+fn leave_bot_page(mut s: State) {
+    if !s.bots || (s.directory.thread.is_empty() && !agent_page(s)) { return }
+    dismiss_drawer(mut s)
+    s.directory.thread = ""
+    s.directory.agent = ""
+    remember_bot_page(mut s.directory)
+    request(mut s)
+    s.focus_launch = .Some(s.generation)
+}
+
+fn resume_bot_page(mut s: State) -> bool {
+    if !s.directory.resume_page || s.directory.phase != .Ready || !s.bots { return false }
+    if agent_page(s) || !s.directory.thread.is_empty() || s.reader.pending || s.reader.superseded { return false }
+    let .Some(page) = s.reader.reply else { return false }
+    if page.route != bot_target(s) || page.route != s.reader.wanted || !page.ok { return false }
+    s.directory.resume_page = false
+    let saved = BotLocation { bot: s.directory.selected.clone() }
+    for place in s.directory.locations {
+        if place.bot == s.directory.selected { saved = place.clone(); break }
+    }
+    if !saved.agent.is_empty() && current_agents(s) && page.bot_agents is .Some(agents) &&
+        agents.resume is .Some(last) && last.available && saved.agent == last.id {
+        enter_child(mut s, saved.agent)
+        return true
+    }
+    if !saved.thread.is_empty() && (page.resume_thread == saved.thread || can_open_thread(s, page.route, saved.thread)) {
+        s.directory.thread = saved.thread.clone()
+        request(mut s)
+        return true
+    }
+    remember_bot_page(mut s.directory)
+    false
+}
+
+fn agent_back_title(s: State) -> str {
+    if agent_page(s) && bot_index(s.directory, s.directory.selected) is .Some(i) { return "Back to ${s.directory.rows[i].name}" }
+    "Back to conversation"
+}
+
+fn bot_child_title(s: State, sidebar: bool, width: f32, trailing: f32, mut v: ui.View<Msg>) {
+    if !current_agents(s) { return }
+    let .Some(page) = s.reader.reply else { return }
+    let .Some(data) = page.bot_agents else { return }
+    let .Some(chat) = data.active else { return }
+    let leading = if sidebar { 58.0 } else { window_leading(s) + 95.0 }
+    bot_title(s.colors, chat.title, bot_heading_layout(width, leading, trailing), true, mut v)
+}

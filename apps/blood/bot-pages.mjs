@@ -85,6 +85,7 @@ export async function earlierBotPage(owner, previous, get) {
     {
       history_request: previous.before,
       bot_scope: previous.reply.bot_scope,
+      ...(previous.reply.bot_agents && { bot_agents: previous.reply.bot_agents }),
       cursor: previous.reply.cursor,
       following: previous.reply.following
     },

@@ -76,6 +76,7 @@ enum Msg {
     ModeDrag { bots: bool, event: Option<SegmentSample> = .None }
     Mode { bots: bool, focus: ModeFocus = .Content }
     Bot { action: BotAction }
+    Children { generation: u64, event: ChildrenEvent }
     Compose
     Workspace { id: str, tab: Option<str> }
     Navigate { step: Step }
@@ -274,6 +275,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .ProjectSetup { generation, action } => project_setup(mut s, generation, action, mut cmds)
         .BotSetup { generation, action } => bot_form_action(mut s, generation, move action, mut cmds)
         .Customize { generation, action } => costume_action(mut s, generation, move action, mut cmds)
+        .Children { generation, event } => if generation == s.generation { children_event(mut s, move event, mut cmds) }
         .Bot { action } => bot_input(mut s, move action, mut cmds)
         .ModeDrag { bots, event } => if track_mode(mut s, bots, event) is .Some(target) {
             switch_mode(mut s, target, mut cmds)

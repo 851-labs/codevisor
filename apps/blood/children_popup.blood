@@ -1,0 +1,170 @@
+namespace codevisor
+
+struct ChildrenPopup {
+    origin: ui.Id = ui.Id.none()
+}
+
+enum ChildrenEvent {
+    Open { origin: ui.Id }
+    Dismiss
+    Visit { id: str }
+    Focus { id: ui.Id }
+}
+
+priv const CHILDREN_HEIGHT: f32 = 28.0
+priv const CHILD_ROW_HEIGHT: f32 = 36.0
+priv const CHILDREN_PAD: f32 = 6.0
+
+fn children_event(mut s: State, move event: ChildrenEvent, mut cmds: ui.Cmds<Msg>) {
+    match move event {
+        .Open { origin } => {
+            if !s.children_popup.origin.is_none() { dismiss_children(mut s, mut cmds); return }
+            let children = direct_children(s)
+            if children.is_empty() { return }
+            s.children_popup = ChildrenPopup { origin }
+            let targets = children_targets(children)
+            cmds.focus(targets[0])
+        }
+        .Dismiss => dismiss_children(mut s, mut cmds)
+        .Visit { id } => {
+            if s.children_popup.origin.is_none() { return }
+            dismiss_children(mut s, mut cmds)
+            visit_child(mut s, id)
+        }
+        .Focus { id } => if !s.children_popup.origin.is_none() { cmds.focus(id) }
+    }
+}
+
+fn children_button(s: State, mut v: ui.View<Msg>) {
+    let children = direct_children(s)
+    if children.is_empty() { return }
+
+    let count = children.len()
+    let title = if count == 1 { "1 Agent" } else { "${count} Agents" }
+    let working = 0u64
+    for child in children { if child.status == "working" { working += 1 } }
+    let name = if working == 0 { title.clone() } else { "${title}, ${working} working" }
+    let width = 38.0 + std.f32.ceil(v.measure_text(title, ui.Font.sized(12.0, ui.FACE_REGULAR)))
+    let style = v.style(glass(s.colors, CHILDREN_HEIGHT * 0.5))
+    let origin = v.scope_id().child("children").child("button")
+    let open = !s.children_popup.origin.is_none()
+    v.stack("children", ui.Box { w: .Fixed(width), h: .Fixed(CHILDREN_HEIGHT), style }) { mut v =>
+        children_label(s, title, working > 0, mut v)
+        button_target(mut v, name, children_message(s, .Open { origin }), .Some(s.colors.label))
+        v.describe(if open { ui.EXPANDED } else { 0u8 }, "Show child agents")
+    }
+    if !open && v.is_hovered(origin) {
+        let tip = v.style(ui.Style { radius: 5.0, bg: .Some(ink(s.colors.segment)), blocks_input: false })
+        let pad = ui.Insets.xy(6.0, 0.0)
+        v.row("tooltip", ui.Box { w: .Hug, h: .Fixed(CHILDREN_HEIGHT), align: .Center, pad, style: tip }) { mut v =>
+            label(mut v, "help", "Show child agents", 12.0, ui.FACE_REGULAR, s.colors.primary)
+        }
+        v.decorative()
+    }
+}
+
+fn children_popup(s: State, mut v: ui.View<Msg>) {
+    if s.children_popup.origin.is_none() { return }
+    let children = direct_children(s)
+    let height = children.len().to_f32() * CHILD_ROW_HEIGHT + CHILDREN_HEIGHT + 2.0 * CHILDREN_PAD
+    let frame = sheet_bounds(s.windows_caption, 300.0, mut v).frame(std.num.min(height, 380.0))
+    let cover = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack("children-popup", ui.Box { h: .Fill, style: cover }) { mut v =>
+        v.key(.Escape, ui.Mods {}, children_message(s, .Dismiss))
+        v.rect("outside", ui.Box { h: .Fill })
+        v.on_click(children_message(s, .Dismiss))
+        v.decorative()
+        let pad = ui.Insets { top: frame.y, left: frame.x }
+        v.col("place", ui.Box { h: .Fill, pad }) { mut v =>
+            children_menu(s, children, frame, mut v)
+        }
+    }
+}
+
+priv fn children_message(s: State, move event: ChildrenEvent) -> Msg {
+    .Children { generation: s.generation, event: move event }
+}
+
+priv fn dismiss_children(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.children_popup.origin.is_none() { return }
+    cmds.focus(s.children_popup.origin)
+    s.children_popup = ChildrenPopup {}
+}
+
+priv fn children_label(s: State, title: str, working: bool, mut v: ui.View<Msg>) {
+    let pad = ui.Insets { left: 6.0, right: 10.0 }
+    v.row("label", ui.Box { h: .Fill, align: .Center, gap: 4.0, pad }) { mut v =>
+        let tint = ink(s.colors.secondary_label)
+        if working { working_mark(s, tint, mut v) }
+        else {
+            v.row("mark", ui.Box { w: .Fixed(18.0), h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                let style = v.style(ui.Style { radius: 3.0, bg: .Some(tint) })
+                v.rect("dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style })
+            }
+        }
+        label(mut v, "count", title, 12.0, ui.FACE_REGULAR, s.colors.label)
+    }
+    v.decorative()
+}
+
+priv fn children_targets(children: Vec<RelatedChat>) -> Vec<ui.Id> {
+    let menu = ui.key("root").child("children-popup").child("place").child("menu")
+    let ids = Vec.new<ui.Id>()
+    for chat in children { if chat.available { ids.push(menu.child("list").child(chat.id)) } }
+    ids.push(menu.child("close"))
+    move ids
+}
+
+priv fn children_menu(s: State, children: Vec<RelatedChat>, frame: ui.Rect, mut v: ui.View<Msg>) {
+    let style = picker_panel(s, mut v, 12.0)
+    let pad = ui.Insets.all(CHILDREN_PAD)
+    let targets = children_targets(children)
+    v.col("menu", ui.Box { w: .Fixed(frame.w), h: .Fixed(frame.h), pad, style }) { mut v =>
+        pane_name(mut v, "Child agents")
+        v.scroll("list", ui.Box { h: .Fill }) { mut v =>
+            let at = 0u64
+            for chat in children {
+                child_row(s, chat, frame.w - 2.0 * CHILDREN_PAD, mut v)
+                if !chat.available { continue }
+                child_keys(s, targets, at, mut v)
+                at += 1
+            }
+        }
+        v.button_box("close", "Close", .Fill, .Fixed(CHILDREN_HEIGHT), ui.StyleId.none(), children_message(s, .Dismiss))
+        child_keys(s, targets, targets.len() - 1, mut v)
+    }
+}
+
+priv fn child_keys(s: State, targets: Vec<ui.Id>, at: u64, mut v: ui.View<Msg>) {
+    let count = targets.len()
+    for reverse in [false, true] {
+        let index = if reverse { (at + count - 1) % count } else { (at + 1) % count }
+        let id = targets[index]
+        let arrow = if reverse { ui.KeyIn.Up } else { ui.KeyIn.Down }
+        v.on_key(arrow, ui.Mods {}, children_message(s, .Focus { id }))
+        v.on_key(.Tab, ui.Mods { shift: reverse }, children_message(s, .Focus { id }))
+    }
+}
+
+priv fn child_row(s: State, chat: RelatedChat, width: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let detail = if chat.available { status_title(chat.status) } else { "Chat unavailable" }
+    let style = ui.Style { radius: 6.0 }
+    if chat.available {
+        style.hover_bg = .Some(ink(c.hover))
+        style.focus_for = v.scope_id().child(chat.id)
+    }
+    let box = ui.Box { h: .Fixed(CHILD_ROW_HEIGHT), pad: ui.Insets.xy(8.0, 0.0), gap: 6.0, align: .Center, style: v.style(style) }
+    v.row(chat.id, box) { mut v =>
+        if chat.available {
+            v.on_click(children_message(s, .Visit { id: chat.id.clone() }))
+            describe_workspace_row(mut v, chat.title, detail, "", false)
+        } else { v.describe(ui.DISABLED, "${chat.title}, ${detail}") }
+        if !indicator(s, chat.status, mut v) { symbol(mut v, "icon", "bubble.left", 13.0, 18.0, c.secondary_label) }
+        let room = std.num.max(1.0f32, width - 40.0)
+        v.col("labels", ui.Box { w: .Fixed(room), h: .Hug }) { mut v =>
+            single_line(mut v, "title", chat.title, 13.0, room, if chat.available { c.label } else { c.secondary_label })
+            if !detail.is_empty() { single_line(mut v, "status", detail, 11.0, room, c.secondary_label) }
+        }
+    }
+}

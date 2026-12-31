@@ -94,6 +94,10 @@ fn follow_strip(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
 }
 
 fn inspector_chat(s: State) -> Option<str> {
+    if agent_page(s) {
+        if current_agents(s) && s.reader.reply is .Some(page) && !page.harness.is_empty() { return .Some(page.harness.clone()) }
+        return .None
+    }
     if s.bots {
         let .Some(i) = bot_index(s.directory, s.directory.selected) else { return .None }
         let bot = s.directory.rows[i]

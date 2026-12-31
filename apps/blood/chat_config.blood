@@ -35,7 +35,7 @@ struct ConfigJob {
 }
 
 fn config_target(s: State, model: bool) -> Option<ConfigTarget> {
-    if s.demonstration || s.bots || browsing(s) || s.reader.superseded || s.reader.history_cursor > 0 { return .None }
+    if s.demonstration || bot_messages(s) || browsing(s) || s.reader.superseded || s.reader.history_cursor > 0 { return .None }
     if s.goal_job is .Some || s.turn_job is .Some || s.queue_job is .Some || s.config_job is .Some || s.answer is .Some || s.flight is .Some || busy_start(s) { return .None }
     let .Some(i) = s.active_draft else { return .None }
     if !editable(s, .Some(i), .None) || s.drafts[i].editing is .Some || s.drafts[i].delivery is .Some { return .None }

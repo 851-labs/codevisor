@@ -213,6 +213,8 @@ priv fn finish_bot_removal(mut s: State, reply: Reply, mut cmds: ui.Cmds<Msg>) {
     }
     s.directory.selected = ""
     s.directory.thread = ""
+    s.directory.agent = ""
+    s.directory.resume_page = false
     s.directory.crew = ""
     adopt_bots(mut s.directory, reply.bots, reply.bot_list, reply.layout, reply.bot_sections)
     s.directory.images.dirty = true

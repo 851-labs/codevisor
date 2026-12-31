@@ -97,7 +97,7 @@ priv fn can_load_draft(s: State, target: Option<u64>) -> bool {
     if target is .None { return !s.bots && s.workspace is .None && s.opening is .None }
     let .Some(i) = target else { return false }
     let d = s.drafts[i]
-    if s.active_draft != target || s.reader.wanted != d.route { return false }
+    if s.active_draft != target || s.reader.wanted != d.route || agent_scope(s) != d.agent_owner { return false }
     if !storage_chat(s, i) || d.delivery is .Some || d.editing is .Some || is_archive(s) { return false }
     let .Some(page) = s.reader.reply else { return false }
     page.ok && !page.archived && page.route == d.route && page.bot_scope == d.bot_scope
@@ -127,7 +127,7 @@ priv fn draft_operation(s: State, target: Option<u64>, clear: bool) -> DraftOper
     let saved = saved_composer(s, target)
     let request = DraftRequest {
         chat: if target is .Some(i) { s.drafts[i].route.clone() } else { "" }
-        scope: if target is .Some(i) { s.drafts[i].bot_scope.clone() } else { "" }
+        scope: if target is .Some(i) { s.drafts[i].scope() } else { "" }
         key: saved.key.clone()
         text: if clear || saved.key.is_empty() { "" } else { durable_field(s, target).doc.to_str() }
         files: if clear || saved.key.is_empty() { [] } else { durable_field(s, target).files.clone() }
@@ -196,7 +196,7 @@ priv fn apply_draft(mut s: State, op: DraftOperation, reply: Reply) -> bool {
     let composing = s.preediting && s.active_draft == op.target
     let ready = !composing && !preparing_files(s, op.target) && valid_draft_assets(s.attachments, reply)
     if op.target is .Some(i) {
-        if i >= s.drafts.len() || op.request.chat != s.drafts[i].route || op.request.scope != s.drafts[i].bot_scope { return false }
+        if i >= s.drafts.len() || op.request.chat != s.drafts[i].route || op.request.scope != s.drafts[i].scope() { return false }
         let restore = ready && s.drafts[i].delivery is .None && s.drafts[i].editing is .None
         return remember_draft(mut s.drafts[i].saved, mut s.drafts[i].field, op, reply, restore)
     }

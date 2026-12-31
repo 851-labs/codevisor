@@ -3,6 +3,7 @@ import { realpathSync, statSync } from "node:fs"
 import { posix } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 
+import { agentDetail, agentMembership } from "./bot-agent-scope.mjs"
 import { builtInHarness } from "./built-in-harness.mjs"
 import { record } from "./capability-fields.mjs"
 import { userFork } from "./conversation-visibility.mjs"
@@ -21,6 +22,8 @@ export function checkoutIdentity(path) {
 }
 
 export function chatMembership(expected, navigation) {
+  if (expected?.botAgent && record(navigation) && directory(expected.root))
+    return agentMembership(expected, navigation, checkoutLocation)
   if (!validRoute(expected) || !record(navigation)) return undefined
 
   const project = byId(navigation.projects, expected.projectId)
@@ -53,7 +56,8 @@ export function destination(expected, navigation, detail) {
     sessionId: session.id,
     ...(session.forkedFromAgentId && { forkedFrom: session.forkedFromAgentId }),
     projectCreated: project.createdAt,
-    paneCreated: pane.createdAt,
+    paneCreated: pane?.createdAt,
+    ...(expected.botAgent && { agentOwner: expected.botAgent }),
     worktreeId: checkout.worktreeId ?? null,
     worktreeName: checkout.worktreeName ?? null,
     agentSessionId: session.agentSessionId,
@@ -212,6 +216,7 @@ export function directChat(route, checkout, chat) {
   if (chat.id !== route.id || chat.createdAt !== route.createdAt) return false
   if (chat.cwd !== route.root || chat.checkoutId !== checkout.id) return false
   if (chat.worktreeName !== checkout.worktreeName || chat.origin !== "codevisor") return false
+  if (route.botAgent) return agentDetail(route, chat)
   if (chat.createdBy != null && chat.createdBy !== "user") return false
   if (chat.createdByAgentId != null || chat.createdByAgentMachineId != null) return false
   return off(chat.isDetached)

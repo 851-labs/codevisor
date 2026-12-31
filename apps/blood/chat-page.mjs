@@ -1,5 +1,6 @@
 import { readActivity } from "./activity.mjs"
 import { displayedSequence } from "./attention.mjs"
+import { parentPrompts } from "./bot-parent-prompt.mjs"
 import { conversation, verifiedSession } from "./conversation.mjs"
 import { displayedGoal } from "./goal-actions.mjs"
 import { displayedPlan } from "./plan-review.mjs"
@@ -86,6 +87,7 @@ export async function chatPage(
   if (fields.skills) reserved += Buffer.byteLength(JSON.stringify(fields.skills))
   if (current && actions?.retries && page.session.lastTurnFailure) reserved += 256
   const reply = conversation(route, page, {
+    parentPrompt: !frame && current ? parentPrompts(route, page) : undefined,
     streaming: streaming && current,
     provisional,
     reserved: reserved + (fields.config ? Buffer.byteLength(JSON.stringify(fields.config)) : 0),

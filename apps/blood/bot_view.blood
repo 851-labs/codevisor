@@ -1,6 +1,13 @@
 namespace codevisor
 
 fn bot_conversation(s: State, sidebar: bool, available: f32, mut v: ui.View<Msg>, hover: Option<BotHeaderHover> = .None) {
+    if agent_page(s) {
+        v.stack("bot", ui.Box { h: .Fixed(CHAT_TITLEBAR) }) { mut v =>
+            bot_header(s, .None, sidebar, available, .None, mut v)
+        }
+        conversation(s, available, mut v)
+        return
+    }
     let width = transcript_width(available)
     let draft = s.active_draft is .Some(i) && editable(s, .Some(i), .None)
     let pending = draft && s.active_draft is .Some(i) && (s.drafts[i].delivery is .Some || !s.drafts[i].queued.is_empty())
@@ -35,13 +42,22 @@ fn bot_conversation(s: State, sidebar: bool, available: f32, mut v: ui.View<Msg>
         }
         bot_header(s, selected, sidebar, available, hover, mut v)
     }
-    if draft { slim_dock(s, width, mut v) }
+    if draft {
+        child_button_row(s, width, mut v)
+        slim_dock(s, width, mut v)
+    }
 }
 
 priv fn bot_header(s: State, selected: Option<u64>, sidebar: bool, width: f32, hover: Option<BotHeaderHover>, mut v: ui.View<Msg>) {
     let header = bot_header_motion(s, selected, sidebar, mut v)
     if header is .Some(frame) && hover is .Some(band) { frame.backdrop(s.colors, band, mut v) }
     let tools = bot_tools(s, v.width())
+    if agent_page(s) {
+        bot_toolbar(s, sidebar, tools, mut v)
+        let trailing = tools.trailing(mut v)
+        bot_child_title(s, sidebar, width, trailing, mut v)
+        return
+    }
     if !s.directory.thread.is_empty() {
         bot_toolbar(s, sidebar, tools, mut v)
         let trailing = tools.trailing(mut v)
@@ -141,9 +157,9 @@ priv fn bot_toolbar(s: State, sidebar: bool, tools: BotTools, mut v: ui.View<Msg
             v.spacer("leading", .Fixed(window_leading(s)), .Fill)
             panel_button(s, mut v, .ShowSidebar, "sidebar")
         }
-        if !s.directory.thread.is_empty() {
+        if agent_page(s) || !s.directory.thread.is_empty() {
             let button = IconButton {
-                title: "Back to conversation", glyph: "chevron.backward", size: PANEL_BUTTON_SIZE,
+                title: agent_back_title(s), glyph: "chevron.backward", size: PANEL_BUTTON_SIZE,
                 face: 16.0, side: 21.0, color: s.colors.primary, weight: 1,
                 surface: v.style(toolbar_surface(s.colors, 19.0))
             }

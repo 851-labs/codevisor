@@ -51,6 +51,6 @@ fn restore_history_anchor(anchor: HistoryAnchor, s: State, scene: ui.Scene<Msg>,
 }
 
 priv fn anchorable_history(s: State, page: Reply, port: ui.Rect) -> bool {
-    !s.bots && !s.reader.superseded && page.ok && !page.history_key.is_empty() &&
+    !bot_messages(s) && !s.reader.superseded && page.ok && !page.history_key.is_empty() &&
         page.route == s.reader.wanted && port.w > 0.0 && port.h > 0.0
 }

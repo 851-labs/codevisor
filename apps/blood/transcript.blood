@@ -22,6 +22,16 @@ fn work_duration(seconds: i64) -> str {
 
 fn message_row(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: str, row: u64, history_key: str = "") {
     let colors = s.colors
+    if line.notice && !line.user && !line.author.is_empty() {
+        let font = ui.Font { line_height: 18.0, trim_line_height: false, ..ui.Font.sized(13.0, ui.FACE_REGULAR) }
+        let text = v.style(ui.Style { font, color: .Some(ink(colors.body)) })
+        let card = v.style(ui.Style { bg: .Some(ink(colors.bubble)), radius: 12.0, squircle: true })
+        v.col("instruction", ui.Box { w: .Fixed(width), h: .Hug, gap: 5.0, pad: ui.Insets.xy(12.0, 9.0), style: card }) { mut v =>
+            label(mut v, "sender", line.author, 11.0, ui.FACE_SEMIBOLD, colors.secondary)
+            v.text_box("body", line.text, .Fill, .Hug, text)
+        }
+        return
+    }
     if (line.compacted || line.forked) && line.notice && !line.user {
         let style = v.style(ui.Style { bg: .Some(ink(colors.separator)) })
         v.row("compacted", ui.Box { w: .Fixed(width), h: .Fixed(22.0), gap: 12.0, align: .Center }) { mut v =>
@@ -111,7 +121,7 @@ fn cached_answer(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: s
         search = .Some(row)
     }
     if !playing || search is .Some { stamp = ui.stamp_mix(stamp, ui.Stamp.stamp(line.text)) }
-    let menu = !s.bots && !line.notice
+    let menu = !bot_messages(s) && !line.notice
     if !playing { stamp = ui.stamp_mix(stamp, ui.Stamp.stamp((menu, line.streaming))) }
     if playing {
         answer_body(s, mut v, stream.blocks, width, route, owner, search, .Some(stamp), origin)
@@ -198,28 +208,28 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: H
     let draft = pane_draft(s, reply.route)
     let pending = draft is .Some(i) && (draft != s.active_draft || editable(s, draft, .None)) &&
         s.drafts[i].delivery is .Some(out) && !echoed_in(reply, out.request) && !queued_echo(reply, out)
-    let clearance = history_clearance(reply, pending, s.bots)
+    let clearance = history_clearance(reply, pending, bot_messages(s))
     let padding = history_padding(s, reply.route, available, inset, clearance, v.height())
     v.scroll("history-${reply.route}", ui.Box { w: .Fixed(available), h: .Fill, pad: padding }) { mut v =>
-        if !reply.before.is_empty() && (s.bots || !reply.history_key.is_empty()) {
+        if !reply.before.is_empty() && (bot_messages(s) || !reply.history_key.is_empty()) {
             thread_earlier(s, reply, mut v)
         }
         let follower = 1.0f32
         let start = s.history_window.start(s, reply, width)
         let pending_bot = 0u64
         for i in 0..reply.lines.len() {
-            if s.bots && draft is .Some(index) && reply.lines[i].bot_sequence > 0 {
+            if bot_messages(s) && draft is .Some(index) && reply.lines[i].bot_sequence > 0 {
                 display_outbox(s, index, reply, width, mut v, mut pending_bot, reply.lines[i].bot_sequence)
             }
             let align = if reply.lines[i].user { ui.Justify.End } else { ui.Justify.Start }
-            let gap = if s.bots { bot_gap(reply.lines, i) } else { turn_gap(reply.lines, i) }
+            let gap = if bot_messages(s) { bot_gap(reply.lines, i) } else { turn_gap(reply.lines, i) }
             let slot = reply.lines[i].slot(i)
             let cached = s.history_window.distant(s, reply, i, start, slot, gap)
             if cached > 0.0 {
                 distant_message(mut v, reply.lines[i], slot, width, cached, gap)
                 continue
             }
-            let stamped = s.bots && !reply.lines[i].stamp.is_empty()
+            let stamped = bot_messages(s) && !reply.lines[i].stamp.is_empty()
             if stamped { bot_stamp(s.colors, mut v, reply.lines[i].stamp, width, gap, i) }
             let pad = ui.Insets { top: if stamped { 0.0 } else { gap } }
             let style = if reply.lines[i].user {
@@ -229,9 +239,9 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: H
             } else if follower < 1.0 { v.style(ui.Style { opacity: follower }) } else { ui.StyleId.none() }
             v.row_ix(slot, ui.Box { w: .Fixed(width), justify: align, pad, style }) { mut v =>
                 let line = reply.lines[i]
-                if s.bots && !line.user && !line.party.is_empty() {
+                if bot_messages(s) && !line.user && !line.party.is_empty() {
                     thread_message(s, mut v, reply, width, i)
-                } else if s.bots { bot_message(s, mut v, line, width, reply.route, i) }
+                } else if bot_messages(s) { bot_message(s, mut v, line, width, reply.route, i) }
                 else if line.user && !line.files.is_empty() {
                     v.col("user", ui.Box { w: .Fixed(width), align: .End, gap: 8.0 }) { mut v =>
                         received_files(s, reply.route, line, width, mut v)
@@ -242,7 +252,7 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: H
         }
         waiting_prompts(s, reply, width, mut v)
         if draft is .Some(i) {
-            if s.bots { display_outbox(s, i, reply, width, mut v, mut pending_bot, std.u64.MAX) }
+            if bot_messages(s) { display_outbox(s, i, reply, width, mut v, mut pending_bot, std.u64.MAX) }
             else { queue_recovery(s, i, reply, width, mut v) }
         }
         if pending && draft is .Some(i) && s.drafts[i].delivery is .Some(out) {
@@ -251,28 +261,28 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State, inset: H
         if reply.question is .Some(request) && draft is .Some(i) {
             v.spacer("before-question", .Fill, .Fixed(16.0))
             inline_question(s, i, request, reply.question_status, width, mut v)
-        } else if !s.bots && reply.proposal is .Some(plan) {
+        } else if !bot_messages(s) && reply.proposal is .Some(plan) {
             plan_card(s, reply.route, plan, width, mut v)
         } else if !reply.question_status.is_empty() {
             v.spacer("before-question", .Fill, .Fixed(16.0))
             question_text(mut v, "request", "Open this chat in Codevisor to review the request.", width, 13.0, ui.FACE_REGULAR, s.colors.secondary)
-        } else if !pending && reply.retry_turn is .Some(retry) && !s.bots {
+        } else if !pending && reply.retry_turn is .Some(retry) && !bot_messages(s) {
             retry_card(s, reply.route, retry, width, mut v)
         } else if !pending && reply.following && !streaming_tail(reply) {
-            v.spacer("before-working", .Fill, .Fixed(if s.bots { 12.0 } else { 19.0 }))
-            if s.bots { bot_typing_indicator(s, reply, mut v) }
+            v.spacer("before-working", .Fill, .Fixed(if bot_messages(s) { 12.0 } else { 19.0 }))
+            if bot_messages(s) { bot_typing_indicator(s, reply, mut v) }
             else if reply.progress is .Some(progress) { turn_progress(s, mut v, progress, width, follower) }
             else { working_label(s, mut v, follower) }
         }
-        if !s.bots && !browsing(s) && reply.route == s.reader.wanted && reply.agent_modes is .Some(form) {
+        if !bot_messages(s) && !browsing(s) && reply.route == s.reader.wanted && reply.agent_modes is .Some(form) {
             agent_mode_card(s, form, width, mut v)
         }
-        if !s.bots && reply.goal is .Some(goal) { goal_card(s, reply.route, goal, width, mut v) }
+        if !bot_messages(s) && reply.goal is .Some(goal) { goal_card(s, reply.route, goal, width, mut v) }
         else if showing_new_goal(s, reply) {
             let goal = ChatGoal { ticket: reply.goal_ticket.clone(), objective: "", status: "new" }
             goal_card(s, reply.route, goal, width, mut v)
         }
-        if !inset.docked_queue && !s.bots { inline_queue(s, reply, width, mut v) }
+        if !inset.docked_queue && !bot_messages(s) { inline_queue(s, reply, width, mut v) }
     }
 }
 

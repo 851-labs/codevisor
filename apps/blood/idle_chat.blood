@@ -75,11 +75,11 @@ priv fn quiet_chat(reader: Reader, bot: bool = false) -> bool {
 priv fn idle_target(s: State, scene: ui.Scene<Msg>, peer: bool, slot: Option<u64> = .None) -> Option<IdleTarget> {
     if s.demonstration || !s.settings.server.connected { return .None }
     if s.bots {
-        if peer || !(idle_bot_home(s) || idle_bot_thread(s)) || !quiet_chat(s.reader, true) { return .None }
+        if peer || !(idle_bot_home(s) || idle_bot_thread(s) || (agent_page(s) && current_agents(s))) || !quiet_chat(s.reader, true) { return .None }
         let .Some(page) = s.reader.reply else { return .None }
         return .Some(IdleTarget {
             peer, route: page.route.clone(), generation: s.generation, workspace: "", cursor: page.cursor
-            scope: page.bot_scope.clone()
+            scope: if agent_page(s) { agent_scope(s) } else { page.bot_scope.clone() }
         })
     }
     let .Some(i) = s.workspace else { return .None }
@@ -161,7 +161,7 @@ fn idle_chat_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Ch
             s.idle.request = .Some(move target)
             return
         }
-        if reply.through <= target.cursor || !background_read_idle(s, s.bots) { return }
+        if reply.through <= target.cursor || !background_read_idle(s, bot_messages(s)) { return }
         let peer = target.peer
         let slot = target.slot
         let through = reply.through
@@ -188,7 +188,7 @@ fn idle_chat_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Ch
         s.idle = IdleChats { primary: now + IDLE_CHAT_MS, companion: now + IDLE_CHAT_MS, others: move others }
         return
     }
-    if !background_read_idle(s, s.bots) {
+    if !background_read_idle(s, bot_messages(s)) {
         s.idle.retry = now + 160
         return
     }

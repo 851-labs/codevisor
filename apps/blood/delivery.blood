@@ -42,13 +42,13 @@ fn Reply.send_ticket(page: Reply) -> str {
 fn can_submit(s: State, i: u64) -> bool {
     if s.plan_job is .Some || s.config_job is .Some || s.goal_job is .Some || s.turn_job is .Some || s.queue_job is .Some || browsing(s) || busy_start(s) || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || !editable(s, .Some(i), .None) { return false }
     let .Some(page) = s.reader.reply else { return false }
-    if s.flight is .Some(f) && (!f.series || !s.bots || f.index != i || page.bot_slots.is_empty()) { return false }
+    if s.flight is .Some(f) && (!f.series || !bot_messages(s) || f.index != i || page.bot_slots.is_empty()) { return false }
     if page.agent_modes is .Some || s.reader.superseded || s.reader.history_cursor > 0 || page.stopping { return false }
     if page.follow_up() {
-        if s.bots || s.demonstration { return false }
+        if bot_messages(s) || s.demonstration { return false }
     } else {
         if s.drafts[i].next_ticket(page).is_empty() || !page.queue_ticket.is_empty() { return false }
-        if !s.bots && (page.updating() || ((s.reader.pending || s.reader.refresh) && s.reader.earlier.is_empty())) { return false }
+        if !bot_messages(s) && (page.updating() || ((s.reader.pending || s.reader.refresh) && s.reader.earlier.is_empty())) { return false }
     }
     let draft = s.drafts[i]
     if !draft.saved.missing.is_empty() { return false }
@@ -59,9 +59,9 @@ fn ready_prompt(s: State, i: u64) -> bool {
     if !can_submit(s, i) { return false }
     let .Some(page) = s.reader.reply else { return false }
     let draft = s.drafts[i]
-    if draft.field.prompt_bytes() > prompt_limit(s.bots) || !fresh_quotes(draft.field, page) { return false }
+    if draft.field.prompt_bytes() > prompt_limit(bot_messages(s)) || !fresh_quotes(draft.field, page) { return false }
     let text = std.text.trim(draft.field.value())
-    if slash_token(text) { return draft.field.quotes.is_empty() && !page.follow_up() && (s.bots || leading_skill(page.skills, draft.field)) }
+    if slash_token(text) { return draft.field.quotes.is_empty() && !page.follow_up() && (bot_messages(s) || leading_skill(page.skills, draft.field)) }
     !text.is_empty() || draft.field.cards() > 0
 }
 
@@ -84,7 +84,7 @@ fn send_draft(mut s: State, i: u64, revision: u64, ticket: str, mut cmds: ui.Cmd
         retry: false
     }
     if mode != "queue" { stage_send(mut s, ticket, quoted_preview(request), request.files, false) }
-    if s.bots && !page.bot_slots.is_empty() {
+    if bot_messages(s) && !page.bot_slots.is_empty() {
         let after_bot = latest_bot_sequence(page)
         s.drafts[i].queued.push(Outgoing { request: move request, after_bot })
         if s.flight is .None { s.flight = .Some(Flight { index: i, series: true }) }
@@ -223,7 +223,7 @@ fn echoed_in(page: Reply, request: Submission) -> bool {
 }
 
 fn pending_progress(s: State, index: u64, progress: Progress) -> bool {
-    if s.bots { return false }
+    if bot_messages(s) { return false }
     if progress == .Sending { return true }
     progress == .Accepted && s.active_draft == .Some(index) && s.reader.rechecks == 0 && (s.reader.refresh || s.reader.pending)
 }
@@ -232,15 +232,15 @@ fn outgoing_row(s: State, mut v: ui.View<Msg>, out: Outgoing, index: u64, width:
     let colors = s.colors
     let face = send_message_style(s, out.request.ticket, mut v)
     let sending = pending_progress(s, index, out.progress)
-    let series = s.bots && s.drafts[index].queued_index(out.request.ticket) is .Some
+    let series = bot_messages(s) && s.drafts[index].queued_index(out.request.ticket) is .Some
     let preview = quoted_preview(out.request)
     let share = sending && out.request.files.len() + (if preview.is_empty() { 0u64 } else { 1u64 }) < 2
-    let gap = if s.bots { 12.0f32 } else if first { 0.0f32 } else { 33.0f32 }
+    let gap = if bot_messages(s) { 12.0f32 } else if first { 0.0f32 } else { 33.0f32 }
     let style = ui.Box { style: face, align: .End, pad: ui.Insets { top: gap }, gap: if share { 3.0 } else { 8.0 } }
     v.col("outgoing", style) { mut v =>
         message_files(s, out.request.files, width, mut v)
         if !preview.is_empty() {
-            if s.bots { v.memo2("message", preview, (width, colors.dark), outgoing_bot_text) }
+            if bot_messages(s) { v.memo2("message", preview, (width, colors.dark), outgoing_bot_text) }
             else { v.memo2("message", preview, (width, colors.dark), cached_user_bubble) }
         }
         if sending { send_bar(s, out.elapsed, mut v); return }
@@ -337,7 +337,7 @@ fn follow_chat(mut s: State, mut cmds: ui.Cmds<Msg>) {
     let .Some(i) = s.active_draft else { return }
     let .Some(page) = s.reader.reply else { return }
     let watching = page.updating() || s.reader.history_cursor > 0
-    if s.bots && page.bot_slots.is_empty() && !page.bot_retired.is_empty() && s.reader.rechecks < 2 { watching = true }
+    if bot_messages(s) && page.bot_slots.is_empty() && !page.bot_retired.is_empty() && s.reader.rechecks < 2 { watching = true }
     if page.retry_turn is .Some(retry) && retry.state == "uncertain" && s.reader.rechecks < 12 { watching = true }
     if !confirm_prompt(mut s.drafts[i], mut s.attachments, page) && s.drafts[i].delivery is .Some(out) {
         if out.progress == .Accepted || out.progress == .Unknown {

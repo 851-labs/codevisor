@@ -17,7 +17,7 @@ fn Reply.pending_count(page: Reply) -> u64 {
 }
 
 fn queue_height(s: State, route: str, room: f32) -> f32 {
-    if s.bots || room < QUEUE_GAP + QUEUE_ROW + QUEUE_INSET * 2.0 { return 0.0 }
+    if bot_messages(s) || room < QUEUE_GAP + QUEUE_ROW + QUEUE_INSET * 2.0 { return 0.0 }
     let reader = prompt_reader(s, route)
     let .Some(page) = reader.reply else { return 0.0 }
     if reader.superseded || reader.wanted != route || !page.ok || page.route != route { return 0.0 }

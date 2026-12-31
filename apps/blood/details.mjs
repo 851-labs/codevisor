@@ -22,9 +22,9 @@ export function projectDetails(owner, listing) {
   if (project.isBot && workspace.mainSessionId !== session?.id) unavailable()
 
   return {
-    project: label(project.name),
+    project: projectLabel(project.name),
     branch: display(gitHead(selectedGit(owner, workspace, checkout))),
-    worktree: label(checkout?.worktreeName ?? session?.worktreeName)
+    worktree: projectLabel(checkout?.worktreeName ?? session?.worktreeName)
   }
 }
 
@@ -187,7 +187,7 @@ function selectedGit(owner, workspace, checkout) {
   return checkout.git ?? workspace.git
 }
 
-function label(value) {
+export function projectLabel(value) {
   if (typeof value !== "string" || /[\\/]/.test(value)) return ""
   return display(redactedLabel(value.replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim()))
 }

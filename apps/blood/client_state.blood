@@ -78,6 +78,7 @@ struct State {
     pages: Vec<ui.ImageId> = []
     files_panel: FilesPanel = FilesPanel {}
     bot_log: BotLog = BotLog {}
+    children_popup: ChildrenPopup = ChildrenPopup {}
     agents: AgentShelf = AgentShelf {}
     reviews: ReviewDeck = ReviewDeck {}
     workspace: Option<u64> = .None

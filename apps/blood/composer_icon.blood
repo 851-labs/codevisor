@@ -50,8 +50,8 @@ fn composer_icon(s: State, index: u64) -> ui.ImageId {
 }
 
 priv fn active_composer_mark(s: State) -> Option<ComposerMark> {
-    if s.bots || s.reader.blank is .Some { return .None }
-    if s.workspace is .None { return launch_composer_mark(s) }
+    if bot_messages(s) || s.reader.blank is .Some { return .None }
+    if s.workspace is .None && !agent_page(s) { return launch_composer_mark(s) }
     if s.active_draft is .None || is_archive(s) || viewing_file(s) { return .None }
     if s.reader.reply is .None && side_index(s) is .Some { return launch_composer_mark(s) }
     if accepted_launch(s) is .Some(i) && s.drafts[i].delivery is .Some(out) && out.opened is .Some(display) {

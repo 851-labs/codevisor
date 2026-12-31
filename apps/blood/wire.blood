@@ -171,6 +171,7 @@ namespace codevisor
     removed_bot: str = ""
     bot_read: str = ""
     thread_title: str = ""
+    resume_thread: str = ""
     voice_clip: str = ""
     plugin_ticket: str = ""
     cloud_link: str = ""
@@ -178,6 +179,7 @@ namespace codevisor
     auth_url: str = ""
     plugin_port: u64 = 0
     bot_scope: str = ""
+    bot_agents: Option<BotAgents> = .None
     bot_slots: Vec<str> = []
     bot_retired: Vec<str> = []
     bot_activity: Option<BotRow> = .None

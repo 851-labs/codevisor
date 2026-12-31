@@ -63,7 +63,7 @@ priv fn working_chat_visible(s: State, scene: ui.Scene<Msg>) -> bool {
 
     let history = history_id(page.route)
     let .Some(port) = scene.rect_of(history) else { return false }
-    let key = if s.bots { "typing" } else { "working" }
+    let key = if bot_messages(s) { "typing" } else { "working" }
     working_indicator_visible(scene, history.child(key), port)
 }
 

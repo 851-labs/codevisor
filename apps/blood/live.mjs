@@ -18,7 +18,8 @@ import { stopActions } from "./stop-actions.mjs"
 export function liveActions({
   checkedChat,
   quoteText,
-  write,
+  write: baseWrite,
+  rooms,
   supportsSteering,
   folders,
   sides,
@@ -39,12 +40,16 @@ export function liveActions({
   matchesAccount,
   files,
   get,
-  post
+  post: basePost
 }) {
+  const sessions = rooms?.sessions ?? routes
+  const write = rooms ? rooms.writer(baseWrite) : baseWrite
+  const post = rooms ? (path, body, validate) => write("POST", path, body, validate) : basePost
   const owners = new WeakMap()
   async function check(route) {
-    if (routes.get(route.id) !== route) throw new Error("Chat closed")
-    const snapshot = await checkedChat(route.id)
+    if (sessions.get(route.id) !== route) throw new Error("Chat closed")
+    const snapshot = await checkedChat(route.id, route.botAgent ? "agent" : undefined)
+    if (route.botAgent) rooms.verify(route, snapshot.navigation, snapshot.page, snapshot.bots)
     const { navigation: listing, page } = snapshot
     const owner = owners.get(route)
     if (owner) await sides.verify(owner.side, listing, owner.worktree)
@@ -52,8 +57,8 @@ export function liveActions({
     return snapshot
   }
   function verify(route, listing, page) {
-    if (routes.get(route.id) !== route) throw new Error("Chat closed")
-    verifyTab(route, projectNavigation(info, listing).routes.get(route.id))
+    if (sessions.get(route.id) !== route) throw new Error("Chat closed")
+    if (!route.botAgent) verifyTab(route, projectNavigation(info, listing).routes.get(route.id))
     const session = verifiedSession(route, page)
     if (
       session.archivedAt ||
@@ -71,7 +76,8 @@ export function liveActions({
     files,
     check,
     inspect: (session) => checkSavedConfiguration(get, session),
-    post: (id, body, validate, positions) => {
+    post: (id, body, validate, positions, route) => {
+      if (route?.botAgent && sessions.get(id) !== route) throw new Error("Agent closed")
       const path = "sessions/" + id + "/prompt"
       if (positions) return write("POST", path, body, validate, { positions })
       return post(path, body, validate)
@@ -186,8 +192,16 @@ export function liveActions({
   })
   registry.bind(archive, launcher)
   view.launch = launcher.ticket
-  const questions = questionActions({ routes, delivery, check, post, checkedChat, write })
-  const queue = queueActions({ routes, delivery, check, verify, write, supportsSteering, files })
+  const questions = questionActions({ routes: sessions, delivery, check, post, checkedChat, write })
+  const queue = queueActions({
+    routes: sessions,
+    delivery,
+    check,
+    verify,
+    write,
+    supportsSteering,
+    files
+  })
   return {
     delivery,
     questions,
@@ -203,10 +217,10 @@ export function liveActions({
       project: (listing) => projectNavigation(info, listing),
       register
     }),
-    plans: planActions({ routes, delivery, check, verify, write, get }),
-    goals: goalActions({ routes, delivery, check, verify, write, get }),
-    config: configActions({ routes, delivery, check, verify, write, get }),
-    stops: stopActions({ routes, delivery, check, verify, write }),
+    plans: planActions({ routes: sessions, delivery, check, verify, write, get }),
+    goals: goalActions({ routes: sessions, delivery, check, verify, write, get }),
+    config: configActions({ routes: sessions, delivery, check, verify, write, get }),
+    stops: stopActions({ routes: sessions, delivery, check, verify, write }),
     retries: retryActions({ routes, delivery, check, verify, write }),
     start: launcher.start.bind(launcher)
   }

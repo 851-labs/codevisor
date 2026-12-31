@@ -9,6 +9,7 @@ import { botLifecycle, offerRemoval } from "./bot-lifecycle.mjs"
 import { alertRows, botMarks } from "./bot-marks.mjs"
 import { BotMedia } from "./bot-media.mjs"
 import { earlierBotPage, latestBotPage, saveHistory } from "./bot-pages.mjs"
+import { botPlaces } from "./bot-place.mjs"
 import { botReadHandler, offerBotRead } from "./bot-read.mjs"
 import { projectBots, verifyBot } from "./bot-roster.mjs"
 import { botSectionLabels, botSections } from "./bot-sections.mjs"
@@ -19,7 +20,8 @@ import { botArtwork, choicePortraits, conversationArtwork } from "./mascots.mjs"
 import { validId } from "./records.mjs"
 import { threadReply } from "./thread-reply.mjs"
 
-export function botDirectory(info, get, delivery, readPost, files = false, questions) {
+export function botDirectory(info, get, delivery, readPost, files = false, questions, rooms) {
+  const places = botPlaces(get)
   const artwork = conversationArtwork()
   const media = files ? new BotMedia(get) : undefined
   let editors = new Map()
@@ -71,6 +73,11 @@ export function botDirectory(info, get, delivery, readPost, files = false, quest
   }
 
   function leave() {
+    rooms?.leave()
+    closeHome()
+  }
+
+  function closeHome() {
     currentHome = undefined
     media?.clear()
   }
@@ -145,6 +152,7 @@ export function botDirectory(info, get, delivery, readPost, files = false, quest
     if (current !== generation) throw new Error("Superseded bot list")
     editors = directoryEditors(next.routes, editors)
     routes = next.routes
+    places.prune(routes)
     roster = randomUUID()
     next.reply.bot_list = roster
     if (readPost) next.reply.layout = groups.offer(roster, next)
@@ -177,6 +185,7 @@ export function botDirectory(info, get, delivery, readPost, files = false, quest
   }
 
   async function conversation(id) {
+    rooms?.leave()
     const expected = routes.get(id)
     if (currentHome?.expected !== expected) media?.clear()
     if (!validId(id) || !expected || !validId(expected.session))
@@ -198,11 +207,14 @@ export function botDirectory(info, get, delivery, readPost, files = false, quest
     const initial = await verify(expected)
     const path = "sessions/" + expected.session
     const context = await get(path + "/transcript?limit=32").catch(() => undefined)
+    const events = botEvents(expected, context)
+    const threadId = await places.restore(home, context, events)
     const page = await get(path + "/conversation?limit=32")
     const rows = botRows(expected, page)
     const listing = await verify(expected)
     const look = listing.bots.find((b) => b?.id === id)?.mascot
     const reply = await artwork(look, page.working).catch(() => ({}))
+    if (threadId) reply.resume_thread = threadId
     if (page.working && botTyping(expected, context)) reply.bot_typing = true
     if (currentHome !== home) throw new Error("Superseded bot conversation")
     const editor = editors.get(id)
@@ -247,14 +259,9 @@ export function botDirectory(info, get, delivery, readPost, files = false, quest
         if (home.removal) reply.bot_delete = home.removal.key
       }
     }
-    const history = latestBotPage(
-      expected,
-      rows,
-      page,
-      botEvents(expected, context),
-      reply,
-      previous
-    )
+    if (rooms)
+      Object.assign(reply, rooms.home(expected, listing.navigation, listing.routes.values()))
+    const history = latestBotPage(expected, rows, page, events, reply, previous)
     home.verified = true
     lastHistory = { owner: expected, history }
     return showHistory(home, history)
@@ -346,7 +353,11 @@ export function botDirectory(info, get, delivery, readPost, files = false, quest
 
   async function thread(id, target, cursor) {
     const home = currentHome
-    if (!home || home.expected.id !== id || !home.threads.has(target))
+    if (
+      !home?.verified ||
+      home.expected.id !== id ||
+      (!home.threads.has(target) && home.savedThread?.id !== target)
+    )
       throw new Error("Unknown bot thread")
     const previous = home.page
     if (cursor && (previous?.id !== target || cursor !== previous.before))
@@ -355,11 +366,14 @@ export function botDirectory(info, get, delivery, readPost, files = false, quest
     await verify(owner)
     const page = await readThread(get, owner, target, cursor ? Number(cursor) : undefined)
     const fresh = await verify(owner)
-    const retained = previous?.id === target ? previous : undefined
+    const candidate = previous ?? home.savedThread
+    const retained = candidate?.id === target ? candidate : undefined
     const result = await threadReply(owner, target, page, fresh, retained, !!cursor)
     if (routes.get(id) !== owner || home !== currentHome || home.page !== previous)
       throw new Error("Superseded bot thread")
+    rooms?.leave()
     home.page = result.page
+    places.save(home, home.page)
     media?.clear()
     return result.reply
   }
@@ -434,6 +448,7 @@ export function botDirectory(info, get, delivery, readPost, files = false, quest
     watch,
     alerts,
     leave,
+    closeHome,
     media,
     load,
     choices,

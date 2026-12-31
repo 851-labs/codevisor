@@ -125,6 +125,8 @@ Choose New Bot… in the command palette, or New Bot in Bots, to draft a local b
 
 On Mac in an interactive session, right-click a bot in the sidebar to choose **Edit**, **Fork…** or **Archive**. An archived bot offers **Unarchive** and **Delete…**. Confirming **Delete Bot** permanently removes the bot’s chats, files, and worktrees. Its local worktree branches and unpushed changes can be lost. Push any work you want to keep before confirming. Editing, forking and archiving open the conversation first. Forking and archiving still require review.
 
+To open a child conversation, use the **Agents** button above a personal bot’s composer. The sidebar stays on the bot. Each conversation has its own draft. Use **Back** or Escape to return to the bot. Threads and subagent transcripts are read-only.
+
 With Developer Mode enabled, open a personal bot’s **Info → Debug → Show Full Transcript**. The separate read-only window stays open when you switch conversations. Open **Worked** to inspect verified tool results, or load earlier messages above the first turn. The reader withholds private or incomplete content. Opening the window never sends a prompt or marks a message read.
 
 On Mac, **Add to Chat** also works in active bot conversations that allow changes. Select text in one or more delivered messages. Each excerpt stays linked to its original message when you load earlier history. Up to eight excerpts totaling 4 KiB can fit in a bot message. Their references and your comment count toward its 8 KiB limit. If a source changes, remove that excerpt and select it again.
