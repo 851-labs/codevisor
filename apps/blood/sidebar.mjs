@@ -104,14 +104,20 @@ function sidebarOwners(navigation, info, listed, panes, checkouts) {
   return { workspace, page, notice }
 }
 
-function browserChanges(listing, info, known, sidebar) {
-  const current = sidebarOwners(
+export function browserOwners(listing, info) {
+  const panes = indexed(listing.panes)
+  const owners = sidebarOwners(
     listing,
     info,
     indexed(listing.workspaces),
-    indexed(listing.panes),
+    panes,
     indexed(listing.checkouts)
   )
+  return { ...owners, panes }
+}
+
+function browserChanges(listing, info, known, sidebar) {
+  const current = browserOwners(listing, info)
   const marks = new Map(sidebar.map((row) => [row.id, row]))
   for (const [id, old] of known) {
     const disabled = !old.browserOwner || old.browserOwner !== current.workspace(id)

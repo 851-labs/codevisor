@@ -23,6 +23,7 @@ import { chatPictures } from "./picture-sources.mjs"
 import { hasSandboxChoices, localProjects } from "./project-choices.mjs"
 import { workspaceRename } from "./rename-workspace.mjs"
 import { workspaceDocuments } from "./save-document.mjs"
+import { savedBrowserPages } from "./saved-browser.mjs"
 import { serverReport } from "./settings-developer.mjs"
 import { readProjectSettings } from "./settings-storage.mjs"
 import { openSettingsTransport, worktreeHarnesses } from "./settings-transport.mjs"
@@ -307,6 +308,8 @@ async function openClient(
     !frame &&
     inspectorActivity(activity, checkedRead, interactive && post, verifyTab, interactive && write)
   const links = !frame && workspaceLinks(context, checkedRead)
+  const savedPages =
+    interactive && process.platform === "darwin" && savedBrowserPages(context, checkedRead)
   const pane = interactive && workspacePanes(context, checkedRead, write, socket, managedEditing)
   view.bot_access = true
   async function inspectChat(expected) {
@@ -344,6 +347,7 @@ async function openClient(
     if (agents && id.startsWith("@subagent:")) return agents.poll(id)
     if (overview && inspectorRoute(id)) return overview.poll(id)
     if (links && workspaceLinkRoute(id)) return links(id)
+    if (savedPages && id.startsWith("@saved-page:")) return savedPages(id)
     if (pictures.media && workspaceMediaRoute(id)) return pictures.media.open(id)
     if (id.startsWith("@workspace-picture:")) return images.open(id)
     if (panel && id.startsWith("@settings-panel:")) return panel(id)

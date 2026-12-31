@@ -77,3 +77,14 @@ fn receive(requests: std.sync.Receiver<str>, replies: std.sync.Sink<Reply>, imag
         let _ = replies.send(move reply)
     }
 }
+
+fn valid_reader_ticket(ticket: str) -> bool {
+    if ticket.len() != 36 { return false }
+    for i in 0..ticket.len() {
+        let c = ticket.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != '-' { return false }
+        } else if !std.text.is_ascii_digit(c) && (c < 'a' || c > 'f') { return false }
+    }
+    true
+}

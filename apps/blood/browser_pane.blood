@@ -30,6 +30,7 @@ struct BrowserPane {
     generation: u64 = 0
     attached: bool = false
     failed: bool = false
+    saved_error: bool = false
 }
 
 fn BrowserPane.dismiss(mut browser: BrowserPane) {
@@ -39,6 +40,7 @@ fn BrowserPane.dismiss(mut browser: BrowserPane) {
     browser.profile = ""
     browser.link = ""
     browser.failed = false
+    browser.saved_error = false
 }
 
 fn browser_history_available(s: State) -> bool {
@@ -103,14 +105,25 @@ fn browser_entry(s: State, tab: Tab, width: f32, mut v: ui.View<Msg>) {
     }
     if tab.id != browser_id(s) { return }
     let full = s.browser.pages.len() >= BROWSER_LIMIT
+    let saved = saved_page_available(s, tab)
+    let loading = s.saved_page is .Some(job) && job.generation == s.generation && job.owner.tab == tab.id
     let detail = if full { "Close a browser tab to open another one." }
         else if s.browser.failed { "The browser couldn’t open. Try again." }
+        else if loading { "Checking the saved page…" }
+        else if s.browser.saved_error { "The saved page couldn’t be verified. Reconnect to refresh this tab." }
+        else if saved { "Open the saved page or the site’s home page in a private browser." }
         else if tab.id.starts_with("browser:local:") { "Keep history and website data on this Mac." }
         else if tab.detail.is_empty() { "Open a private browser and enter an address." }
         else { "Open the site’s home page in a private browser." }
     question_text(mut v, "privacy", detail, std.num.min(310.0, std.num.max(width - 40.0, 1.0)), 12.0, ui.FACE_REGULAR, s.colors.secondary)
     let msg = Msg.OpenBrowser { generation: s.generation, tab: tab.id.clone() }
-    sheet_pill(s.colors, "open", "Open Browser", 136.0, .Primary, !full, move msg, mut v)
+    if saved {
+        let visit = Msg.OpenSaved { generation: s.generation, tab: tab.id.clone() }
+        sheet_pill(s.colors, "saved", "Open Saved Page", 164.0, .Primary, !full && !loading, move visit, mut v)
+        sheet_pill(s.colors, "open", "Open Home Page", 164.0, .Cancel, !full && !loading, move msg, mut v)
+    } else {
+        sheet_pill(s.colors, "open", "Open Browser", 136.0, .Primary, !full, move msg, mut v)
+    }
 }
 
 fn sync_browser(mut s: State, window: ui.Window, scene: ui.Scene<Msg>) -> bool needs { HtmlHost, ui.WindowHost } {

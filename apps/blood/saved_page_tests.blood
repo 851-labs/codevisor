@@ -1,0 +1,124 @@
+namespace codevisor
+
+priv const SAVED_TICKET: str = "1d39fdd6-7052-4d8c-883b-c0f8b7c2a3b5"
+priv const SAVED_ROUTE: str = "@saved-page:1d39fdd6-7052-4d8c-883b-c0f8b7c2a3b5"
+priv const SAVED_ADDRESS: str = "https://example.test/read/notes?q=first%20page#second"
+
+priv fn saved_fixture() -> State {
+    let s = browser_fixture()
+    s.navigation.workspaces[0].tabs[0].saved_page = SAVED_TICKET
+    move s
+}
+
+priv fn saved_reply() -> Reply {
+    Reply { ok: true, route: SAVED_ROUTE, link_address: SAVED_ADDRESS }
+}
+
+test "Saved page buttons ask separately for a verified path or only the home page" {
+    let app = SidebarTest { state: saved_fixture(), scene: ui.Scene.new<Msg>(920.0, 640.0) }
+    let saved = center_id().child("details").child("saved")
+    let home = center_id().child("details").child("open")
+    app.scene.prefer(.Instant)
+    app.redraw()
+    assert app.scene.a11y.speak(saved).contains("Open Saved Page")
+    assert app.scene.a11y.speak(home).contains("Open Home Page")
+    assert app.state.saved_page is .None && !browser_open(app.state)
+    app.press(home)
+    assert browser_open(app.state) && app.state.saved_page is .None && app.state.browser.link.is_empty()
+    request(mut app.state)
+    app.scene.invalidate()
+    app.redraw()
+    app.press(saved)
+    assert app.state.saved_page is .Some(job) && !job.pending
+    assert !browser_open(app.state) && app.state.browser.link.is_empty()
+}
+
+test "Saved page reads wait for the reader then pass the path only to the private browser" {
+    let s = saved_fixture()
+    let commands = ui.Cmds.new<Msg>()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let generation = s.generation
+    choose_saved_page(mut s, generation, "browser:notes", mut commands)
+    s.pulse.pending = true
+    assert !request_saved_page(mut s, requests, mut commands)
+    assert requests.try_recv() is .Err
+    s.pulse.pending = false
+    read_views(mut s, requests, replies, false, mut commands)
+    assert requests.try_recv() is .Ok(route) && route == SAVED_ROUTE
+    assert !idle_reader(s) && !browser_open(s)
+    choose_saved_page(mut s, generation, "browser:notes", mut commands)
+    read_views(mut s, requests, replies, true, mut commands)
+    assert requests.try_recv() is .Err
+    assert replies.try_send(saved_reply()) is .Ok
+    read_views(mut s, requests, replies, true, mut commands)
+    assert browser_open(s) && s.browser.link == SAVED_ADDRESS && s.browser.profile.is_empty()
+    assert !s.browser.saved_error && s.saved_page is .None
+    assert s.reader.reply is .None && s.navigation.workspaces[0].tabs[0].detail == "https://example.test"
+    request(mut s)
+    assert s.browser.link.is_empty()
+    assert !drain_saved_page(mut s, replies, mut commands)
+    assert !browser_open(s) && requests.try_recv() is .Err
+}
+
+test "Saved page eligibility rejects malformed tickets, local visits and stale user actions" {
+    for reason in ["read-only", "capability", "origin", "token", "version", "variant", "menu", "local", "old", "tab", "other"] {
+        let s = saved_fixture()
+        let generation = s.generation
+        if reason == "read-only" { s.navigation.connection = "read-only" }
+        if reason == "capability" { s.navigation.browser_access = false }
+        if reason == "origin" { s.navigation.workspaces[0].tabs[0].detail = "" }
+        if reason == "token" { s.navigation.workspaces[0].tabs[0].saved_page = "short" }
+        if reason == "version" { s.navigation.workspaces[0].tabs[0].saved_page = "1d39fdd6-7052-5d8c-883b-c0f8b7c2a3b5" }
+        if reason == "variant" { s.navigation.workspaces[0].tabs[0].saved_page = "1d39fdd6-7052-4d8c-c83b-c0f8b7c2a3b5" }
+        if reason == "menu" { s.menu = .Commands }
+        if reason == "local" { s.navigation.workspaces[0].tabs[0].id = "browser:private:42"; request(mut s) }
+        if reason == "old" { request(mut s) }
+        if reason == "tab" { s.tab = .None }
+        let id = if reason == "other" { "browser:other" } else { s.navigation.workspaces[0].tabs[0].id.clone() }
+        let commands = ui.Cmds.new<Msg>()
+        choose_saved_page(mut s, generation, id, mut commands)
+        assert s.saved_page is .None && !browser_open(s)
+    }
+}
+
+test "Saved page replies never retarget a changed pane or navigate a different site" {
+    for reason in ["epoch", "workspace", "folder", "machine", "profile", "ticket", "access", "menu", "home", "bad", "route", "truncated", "site", "userinfo", "port", "scheme"] {
+        let s = saved_fixture()
+        let commands = ui.Cmds.new<Msg>()
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        let generation = s.generation
+        choose_saved_page(mut s, generation, "browser:notes", mut commands)
+        assert request_saved_page(mut s, requests, mut commands)
+        assert requests.try_recv() is .Ok(route) && route == SAVED_ROUTE
+        let reply = saved_reply()
+        if reason == "epoch" { request(mut s) }
+        if reason == "workspace" { s.navigation.workspaces[0].id = "moved" }
+        if reason == "folder" { s.navigation.workspaces[0].tabs[0].folder = "other" }
+        if reason == "machine" { s.navigation.machine = "other" }
+        if reason == "profile" { s.navigation.connection = "read-only" }
+        if reason == "ticket" { s.navigation.workspaces[0].tabs[0].saved_page = "" }
+        if reason == "access" { s.navigation.workspaces[0].tabs[0].browser_disabled = true }
+        if reason == "menu" { s.menu = .Commands }
+        if reason == "home" { open_browser(mut s, generation, "browser:notes") }
+        if reason == "bad" { reply.ok = false }
+        if reason == "route" { reply.route = "@other" }
+        if reason == "truncated" { reply.truncated = true }
+        if reason == "site" { reply.link_address = "https://example.test.evil/notes" }
+        if reason == "userinfo" { reply.link_address = "https://other@example.test/notes" }
+        if reason == "port" { reply.link_address = "https://example.test:88/notes" }
+        if reason == "scheme" { reply.link_address = "http://example.test/notes" }
+        assert replies.try_send(move reply) is .Ok
+        assert drain_saved_page(mut s, replies, mut commands)
+        assert s.saved_page is .None && s.browser.link.is_empty()
+        assert browser_open(s) == (reason == "home")
+        if reason == "bad" || reason == "site" { assert s.browser.saved_error }
+        assert !request_saved_page(mut s, requests, mut commands)
+        assert requests.try_recv() is .Err
+    }
+}

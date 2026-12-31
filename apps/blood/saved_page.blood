@@ -1,0 +1,70 @@
+namespace codevisor
+
+struct SavedPage {
+    generation: u64
+    owner: PaneOwner
+    route: str
+    pending: bool = false
+}
+
+fn saved_page_available(s: State, tab: Tab) -> bool {
+    if s.navigation.connection != "interactive" || !browser_access(s) || local_browser_route(tab.id) { return false }
+    if tab.detail.is_empty() || !valid_reader_ticket(tab.saved_page) || tab.saved_page.byte(14) != '4' { return false }
+    let variant = tab.saved_page.byte(19)
+    variant == '8' || variant == '9' || variant == 'a' || variant == 'b'
+}
+
+priv fn SavedPage.current(job: SavedPage, s: State) -> bool {
+    if job.generation != s.generation || job.owner.tab != browser_id(s) || browser_open(s) { return false }
+    if s.feed.shown || !html_preview_interactive(s) || !can_start_browser(s) || !job.owner.valid(s.navigation) { return false }
+    let .Some(i) = s.workspace else { return false }
+    let .Some(j) = s.tab else { return false }
+    let w = s.navigation.workspaces[i]
+    let tab = w.tabs[j]
+    w.id == job.owner.workspace && saved_page_available(s, tab) && job.route == "@saved-page:${tab.saved_page}"
+}
+
+fn choose_saved_page(mut s: State, generation: u64, tab: str, mut cmds: ui.Cmds<Msg>) {
+    if s.saved_page is .Some || tab.is_empty() || tab != browser_id(s) || generation != s.generation { return }
+    let .Some(i) = s.workspace else { return }
+    let .Some(j) = s.tab else { return }
+    let token = s.navigation.workspaces[i].tabs[j].saved_page
+    let job = SavedPage { generation, owner: pane_owner(s.navigation, i, j), route: "@saved-page:${token}" }
+    if !job.current(s) { return }
+    s.saved_page = .Some(move job)
+    s.browser.saved_error = false
+    cmds.after(std.time.millis(0), .Poll)
+}
+
+fn request_saved_page(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) -> bool {
+    let .Some(job) = s.saved_page else { return false }
+    if job.pending { return true }
+    if !job.current(s) { s.saved_page = .None; return false }
+    cmds.after(std.time.millis(32), .Poll)
+    if !can_background_read(s) { return false }
+    if requests.try_send(job.route.clone()) is .Ok {
+        if std.mem.replace(mut s.saved_page, .None) is .Some(selected) {
+            selected.pending = true
+            s.saved_page = .Some(move selected)
+        }
+    }
+    true
+}
+
+fn drain_saved_page(mut s: State, replies: std.sync.Channel<Reply>, mut cmds: ui.Cmds<Msg>) -> bool {
+    if !(s.saved_page is .Some(job) && job.pending) { return false }
+    cmds.after(std.time.millis(32), .Poll)
+    let .Ok(reply) = replies.try_recv() else { return true }
+    let .Some(selected) = std.mem.replace(mut s.saved_page, .None) else { return true }
+    if !selected.current(s) { return true }
+    s.browser.saved_error = true
+    if !reply.ok || reply.route != selected.route || reply.truncated { return true }
+    let .Some(link) = web_destination(reply.link_address) else { return true }
+    if link.site != selected.owner.detail || link.address != reply.link_address { return true }
+    open_browser(mut s, selected.generation, selected.owner.tab)
+    if browser_open(s) && !s.browser.attached && s.browser.profile.is_empty() {
+        s.browser.link = link.address.clone()
+        s.browser.saved_error = false
+    }
+    true
+}

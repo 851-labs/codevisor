@@ -21,6 +21,7 @@ namespace codevisor
     terminal_access: bool = false
     plugin_access: bool = false
     agent_of: str = ""
+    saved_page: str = ""
     browser_disabled: bool = false
     kind: str = "chat"
     detail: str = ""

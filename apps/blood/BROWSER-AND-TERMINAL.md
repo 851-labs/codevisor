@@ -4,7 +4,7 @@ Browser and terminal titles come from the launch snapshot. Terminal activity als
 
 ## Browser tabs
 
-On macOS in an interactive connection or with `--worktree --live`, press ⌘T and choose **New Private Browser** to open a blank address bar. You can also select an existing browser tab and choose **Open Browser** to visit the saved site’s home page. Both use a private WebKit session in this window. Saved paths and queries stay out of the launch snapshot.
+On macOS in an interactive connection or with `--worktree --live`, press ⌘T and choose **New Private Browser** to open a blank address bar. Select an existing browser tab and choose **Open Browser** to visit the site’s home page. If a saved address is available, choose **Open Saved Page** to verify and visit it or **Open Home Page** to skip the saved path. These tabs use private WebKit sessions in this window. Saved paths and queries stay out of the launch snapshot.
 
 Use ⌘L to enter an HTTP or HTTPS address or search Google, ⌘F to search the page, ⌘[ and ⌘] to navigate, ⌘R to reload or stop loading, ⇧⌘R to reload from the origin, and ⌘+, ⌘− and ⌘0 to zoom or reset.
 
