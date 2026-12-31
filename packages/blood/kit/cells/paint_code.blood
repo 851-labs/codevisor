@@ -31,10 +31,24 @@ pub fn paint_code<Msg>(
         b.paint(mut v, line, done, line.len(), kit.code_color(.Plain, p))
         return
     }
-    kit.place_styled(mut v, "code", area, ui.Style { clip_children: true }) { mut v =>
-        let part = LineLayout.of(line, .None, seen.tab_width).visible_part(0, seen)
-        let run = TextRun.layout(mut v, line[part.from.byte..part.to], part, spans, seen)
-        run.paint(mut v, p, -seen.scroll_x, y)
+    let part = LineLayout.of(line, .None, seen.tab_width).visible_part(0, seen)
+    let run = TextRun.layout(mut v, line[part.from.byte..part.to], part, spans, seen)
+    // Snap both edges to shaped cells, including wide letters and tabs.
+    let left = seen.scroll_x
+    let right = left + area.w
+    let lo = run.x_of(run.byte_at(left))
+    let hi = run.x_of(run.byte_at(right))
+    let start = lo
+    let i = run.byte_at(left)
+    while start < left && i < run.hi {
+        i += 1
+        if line.floor_char_boundary(i) == i { start = run.x_of(i) }
+    }
+    let end = if run.x_of(run.hi) <= right { right } else { hi }
+    if end <= start { return }
+    let clip = ui.Rect.new(area.x + start - left, area.y, end - start, area.h)
+    kit.place_styled(mut v, "code", clip, ui.Style { clip_children: true }) { mut v =>
+        run.paint(mut v, p, -start, y)
     }
 }
 
