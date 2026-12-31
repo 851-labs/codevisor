@@ -532,6 +532,7 @@ typedef struct WinCaptionFrame {
 
 #include "files_win.h"
 #include "caret_win.h"
+#include "touch_win.h"
 
 typedef struct WinShell {
     FilePaths         selection, clipboard_items, hover_items, dropped_items;
@@ -685,6 +686,7 @@ typedef struct WinShell {
     // Reusable scratch / replay buffers for host-injected unified titlebar caption buttons.
     WinCaptionFrame   cap_frame;
     WinCaret          caret;
+    WinTouch          touch;
 } WinShell;
 
 static UiHostTable g_shells = UI_HOST_TABLE_INIT;
@@ -1943,6 +1945,13 @@ static void dispatch_live_resize(WinShell *s, HostEvent ev) {
 // -----------------------------------------------------------------------------
 // Win32 Window Procedure
 // -----------------------------------------------------------------------------
+#define TIMER_HOLD 0x5443
+static void send_touch(WinShell *s, UINT message, Contact contact) {
+    TouchEvents events = move_touch(&s->touch, message, contact, win_current_mods(), mono_ns());
+    if (s->touch.kind != POSSIBLE_TAP) KillTimer(s->hwnd, TIMER_HOLD);
+    else if (message == WM_POINTERDOWN) SetTimer(s->hwnd, TIMER_HOLD, 350, NULL);
+    for (unsigned i = 0; i < events.count; ++i) push_event_shell(s, events.events[i]);
+}
 #include "blink.inc"
 #include "menu.inc"
 #include "drop.inc"
@@ -1986,6 +1995,10 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             tray_event(s, wp, lp);
             return 0;
         case WM_TIMER:
+            if (wp == TIMER_HOLD) {
+                if (s->touch.kind == POSSIBLE_TAP) send_touch(s, WM_TIMER, s->touch.single);
+                return 0;
+            }
             if (wp == TIMER_CARET) { blink_caret(s); return 0; }
             if (wp == TIMER_GLASS) {
                 if (!s->gpu || !ui_gpu_pending_fence(s->gpu, 0)) KillTimer(hwnd, TIMER_GLASS);
@@ -2419,19 +2432,20 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             return 0;
         }
 
+        case WM_POINTERCAPTURECHANGED:
+            send_touch(s, msg, (Contact){ .id = GET_POINTERID_WPARAM(wp) });
+            return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
         case WM_POINTERDOWN:
         case WM_POINTERUPDATE:
         case WM_POINTERUP: {
             POINTER_INFO point;
             if (!GetPointerInfo(GET_POINTERID_WPARAM(wp), &point) || point.pointerType != PT_TOUCH)
                 return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
-            if (!(point.pointerFlags & POINTER_FLAG_PRIMARY)) return 0;
             POINT at = point.ptPixelLocation;
             if (!ScreenToClient(hwnd, &at)) return 0;
             float scale = effective_scale(s);
-            uint32_t kind = msg == WM_POINTERDOWN ? EV_DOWN : msg == WM_POINTERUP ? EV_UP : EV_MOVE;
-            push_event_shell(s, (HostEvent){ .kind = kind, .mods = win_current_mods(),
-                .a = clamp_fp16(at.x / scale), .b = clamp_fp16(at.y / scale), .t_ns = mono_ns() });
+            Contact contact = {point.pointerId, clamp_fp16(at.x / scale), clamp_fp16(at.y / scale)};
+            send_touch(s, point.pointerFlags & POINTER_FLAG_CANCELED ? WM_POINTERCAPTURECHANGED : msg, contact);
             return 0;
         }
 
