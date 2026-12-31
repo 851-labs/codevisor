@@ -15,6 +15,7 @@ import { pickerSettings } from "./picker-settings.mjs"
 import { projectDefaults } from "./project-defaults.mjs"
 import { projectStars } from "./project-stars.mjs"
 import { validId } from "./records.mjs"
+import { connectedArchives } from "./remote-archives.mjs"
 import { remoteCheckouts } from "./remote-checkout.mjs"
 import { machineRegistry } from "./remote-navigation.mjs"
 import { connectedProjects, remoteProjects } from "./remote-projects.mjs"
@@ -168,7 +169,9 @@ async function room(transport, target, storage, assets) {
           )
         }
       })
+  const archives = connectedArchives(transport, info)
   const registry = machineRegistry({
+    archives,
     rename,
     sides,
     terminal,
@@ -258,6 +261,7 @@ async function room(transport, target, storage, assets) {
   const { delivery } = actions
 
   async function open(route) {
+    if (route.startsWith("archive:")) return archives.open(route)
     if (route.startsWith("@terminal")) return terminal(route)
     if (route.startsWith("@workspace-picture:"))
       return tree.picture(route.slice("@workspace-picture:".length))
@@ -361,6 +365,7 @@ async function room(transport, target, storage, assets) {
     prepare: registry.prepare,
     snapshot: () => ({
       ...view,
+      workspaces: [...view.workspaces, ...archives.rows],
       launch: registry.ticket,
       ...(choices.defaults && {
         new_chat_defaults: { ...choices.defaults.initial, model: defaults.available }

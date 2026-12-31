@@ -27,6 +27,7 @@ function unique(list) {
 }
 
 export function machineRegistry({
+  archives,
   rename,
   sides,
   terminal,
@@ -60,6 +61,7 @@ export function machineRegistry({
     }
   })
   attention.project(navigation, view.workspaces, routes, true)
+  archives.stage(navigation, view.workspaces).apply()
   const notices = remoteNotices(info)
   notices.stage(navigation, view.workspaces, routes).register()
 
@@ -95,7 +97,9 @@ export function machineRegistry({
     const applyAttention = attention.stage(listing, visible, fresh.routes, members)
     requireCurrent(applyAttention)
     const events = notices.stage(listing, visible, members)
-    const changed = events.changed || !isDeepStrictEqual(view.workspaces, visible)
+    const archived = archives.stage(listing, visible)
+    const changed =
+      archived.changed || events.changed || !isDeepStrictEqual(view.workspaces, visible)
     let projects, next
     if (select) {
       projects = connectedProjects(info, listing, transport.sandbox)
@@ -119,10 +123,11 @@ export function machineRegistry({
       applyNames?.()
       applyAttention()
       events.apply()
+      archived.apply()
       view.workspaces = visible
       if (select) installProjects(listing, projects, next)
     }
-    return { visible, changed, apply, publish: notices.publish }
+    return { visible: [...visible, ...archived.rows], changed, apply, publish: notices.publish }
   }
   return {
     prepare,

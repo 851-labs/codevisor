@@ -1,0 +1,58 @@
+namespace codevisor
+
+fn machine_index(nav: Navigation, id: str) -> Option<u64> {
+    for i in 0..nav.workspaces.len() {
+        if same_local_id(nav.workspaces[i].id, id) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn archived_machine_tab(s: State, old: Option<u64>, tab: Tab, mut seen: std.BTreeMap<str, bool>) -> bool {
+    if !tab.id.starts_with("archive:") || tab.id.len() <= 8 || tab.id.len() > 136 { return false }
+    if tab.kind != "chat" && tab.kind != "closed" && tab.kind != "terminal" &&
+        tab.kind != "empty-tab" && tab.kind != "empty-chat" { return false }
+    if tab.terminal_access || tab.plugin_access || !tab.folder.is_empty() || tab.relay_missing ||
+        !tab.notice_key.is_empty() || !tab.link_token.is_empty() || !tab.agent_of.is_empty() { return false }
+    known_machine_tab(s, old, tab.id) && unique_machine_row(mut seen, tab.id)
+}
+
+fn accept_machine_archive(s: State, row: Workspace, old: Option<u64>, mut seen: std.BTreeMap<str, bool>) -> bool {
+    if row.section != "archived" || row.archive_stamp.len() != 64 || row.relay_missing || row.plugin_access ||
+        row.pinnable || row.rename || !row.side_launch.is_empty() || row.archive_control { return false }
+    for i in 0..row.archive_stamp.len() {
+        let c = row.archive_stamp.byte(i)
+        if !((c >= 'a' && c <= 'f') || (c >= '0' && c <= '9')) { return false }
+    }
+    if row.home is .Some(home) {
+        if !archived_machine_tab(s, old, home, mut seen) { return false }
+    } else if !row.tabs.is_empty() { return false }
+    for tab in row.tabs {
+        if !archived_machine_tab(s, old, tab, mut seen) { return false }
+    }
+    true
+}
+
+fn install_machine_archive(mut s: State, i: u64, move row: Workspace) {
+    let previous = s.navigation.workspaces[i]
+    let selected = !s.bots && s.workspace == .Some(i)
+    if !previous.archived && (unsent(s, previous) || retained_machine_draft(s, previous.id)) {
+        s.navigation.workspaces[i].relay_missing = true
+        s.navigation.workspaces[i].rename = false
+        s.navigation.workspaces[i].archive_control = false
+        return
+    }
+    let changed = previous.archived != row.archived || previous.archive_stamp != row.archive_stamp || previous.relay_missing
+    if changed {
+        s.browser.forget(row.id, "")
+        s.plugins.forget(row.id, "")
+        forget_console(mut s, row.id, "")
+        forget_split(mut s.layouts, row.id, "")
+    }
+    s.navigation.workspaces[i] = move row
+    if changed && selected {
+        s.tab = .None
+        s.pulse.due = 0
+        s.focus_launch = .None
+        request(mut s)
+    }
+}

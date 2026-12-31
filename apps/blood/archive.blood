@@ -9,7 +9,7 @@ fn is_archive(s: State) -> bool {
 fn more_archives(s: State) -> bool {
     if s.archive_limit == 0 || s.bots { return false }
     for w in s.navigation.workspaces {
-        if w.archived && w.archive_rank > s.archive_limit { return true }
+        if w.archived && !w.relay_missing && w.archive_rank > s.archive_limit { return true }
     }
     false
 }
@@ -25,7 +25,7 @@ fn show_more_archives(colors: Palette, mut v: ui.View<Msg>) {
 }
 
 fn archived_tab(w: Workspace, selected: Option<u64>) -> Option<Tab> {
-    if !w.archived { return .None }
+    if !w.archived || w.relay_missing { return .None }
     let tab = if selected is .Some(j) {
         if j >= w.tabs.len() { return .None }
         w.tabs[j].clone()
@@ -48,7 +48,9 @@ fn archived_view(s: State, w: Workspace, width: f32, mut v: ui.View<Msg>) {
     }
     v.col("archive", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
         let colors = s.colors
-        if selected is .Some(tab) {
+        if w.relay_missing {
+            empty_state(colors, mut v, "rectangle.on.rectangle.slash", "Workspace Unavailable", "This archive is no longer available on its machine.", width)
+        } else if selected is .Some(tab) {
             if !(s.reader.reply is .Some(page) && page.ok && page.route == tab.id && s.reader.wanted == tab.id) {
                 empty_state(colors, mut v, "rectangle.on.rectangle.slash", "Workspace Unavailable", "This workspace is no longer available on its machine.", width)
                 let again = Msg.Workspace { id: w.id.clone(), tab: if s.tab is .Some { .Some(tab.id.clone()) } else { .None } }

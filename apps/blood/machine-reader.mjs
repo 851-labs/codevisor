@@ -36,6 +36,7 @@ const peerActions = new Set([
   "@launch"
 ])
 const peerReads = new Set([
+  "archive",
   "@models",
   "@models-refresh",
   "@parameters",
@@ -127,7 +128,9 @@ function compatible(rooms, key, workspace, local) {
     }
   }
   for (const row of workspace) {
-    for (const item of [row, row.home, ...row.tabs]) {
+    const entries =
+      row.archived && !row.home && !row.tabs.length ? [row] : [row, row.home, ...row.tabs]
+    for (const item of entries) {
       const id = item.id.toLowerCase()
       if (ids.has(id)) throw failure()
       ids.add(id)

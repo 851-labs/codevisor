@@ -1,0 +1,134 @@
+namespace codevisor
+
+priv const ROOM_ARCHIVE: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+priv fn old_office(id: str = "peer") -> Workspace {
+    Workspace {
+        id: id.clone(), name: "Design", project: "Lake Studio", archived: true
+        section: "archived", heading: "Archived", archive_stamp: ROOM_ARCHIVE.clone()
+        home: .Some(Tab { id: "archive:${id}", title: "Read the plans" })
+        tabs: [Tab { id: "archive:${id}-shell", title: "Terminal Ended", kind: "terminal" }]
+    }
+}
+
+priv fn office_archives(move rows: Vec<Workspace>) -> Reply {
+    let join = machine_join()
+    let .Some(page) = std.mem.replace(mut join.machine_page, .None) else { assert false; return move join }
+    page.workspaces = move rows
+    join.route = "@sidebar"
+    join.project_page = .None
+    join.machine_page = .Some(move page)
+    move join
+}
+
+test "machine archives keep the source computer when a conversation is read from New Chat" {
+    let app = joined_app()
+    app.models_reply(Reply { route: "@models-refresh", ok: true })
+    let reply = office_archives([old_office("second")])
+    assert refresh_machine_page(mut app.state, reply)
+    app.state.archive_limit = 1
+    let row = app.state.navigation.workspaces[2]
+    assert row.relay == app.state.machines.key && row.remote_name == "Upstairs"
+    assert !row.archive_control && row.side_launch.is_empty() && !row.rename
+    assert row.archived && row.archive_rank == 1 && !more_archives(app.state)
+    select_destination(mut app.state, "second", .None)
+    assert is_archive(app.state) && app.state.reader.target() == "archive:second"
+    assert app.state.active_draft is .None
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let room = app.state.machines.key.clone()
+    pump_chat(mut app.state, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(route) && route == "@peer:${room}:archive:second"
+    assert archived_tab(app.state.navigation.workspaces[2], .Some(0)) is .Some(shell) &&
+        shell.kind == "terminal" && !shell.terminal_access
+}
+
+test "machine refresh switches a clean conversation to the archive and back in place" {
+    let app = joined_app()
+    app.models_reply(Reply { route: "@models-refresh", ok: true })
+    select_destination(mut app.state, "peer", .Some("details"))
+    assert app.state.workspace == .Some(1) && app.state.tab == .Some(0)
+    let reply = office_archives([old_office()])
+    assert refresh_machine_page(mut app.state, reply)
+    assert app.state.workspace == .Some(1) && app.state.tab is .None
+    assert is_archive(app.state) && app.state.reader.target() == "archive:peer"
+    assert app.state.active_draft is .None && app.state.navigation.workspaces.len() == 2
+    let generation = app.state.generation
+    assert refresh_machine_page(mut app.state, reply)
+    assert generation == app.state.generation
+    let fresh = machine_join()
+    assert refresh_machine_page(mut app.state, fresh)
+    assert !is_archive(app.state) && app.state.workspace == .Some(1)
+    assert app.state.navigation.workspaces.len() == 2 && !missing_machine_chat(app.state)
+    assert app.state.reader.target() == "conversation"
+}
+
+test "machine archives defer replacing a removed workspace while a local draft needs recovery" {
+    let app = joined_app()
+    let draft = ChatDraft { route: "conversation", workspace: "peer" }
+    draft.field.insert("notes for the next review")
+    app.state.drafts.push(move draft)
+    let reply = office_archives([old_office()])
+    assert refresh_machine_page(mut app.state, reply)
+    assert app.state.navigation.workspaces[1].relay_missing
+    assert !app.state.navigation.workspaces[1].archived
+    assert app.state.drafts[0].field.value() == "notes for the next review"
+    app.state.drafts.clear()
+    assert refresh_machine_page(mut app.state, reply)
+    assert app.state.navigation.workspaces[1].archived
+    assert !app.state.navigation.workspaces[1].relay_missing
+}
+
+test "a withdrawn machine archive drops its conversation until the verified row returns" {
+    let app = joined_app()
+    app.models_reply(Reply { route: "@models-refresh", ok: true })
+    let reply = office_archives([old_office()])
+    assert refresh_machine_page(mut app.state, reply)
+    select_destination(mut app.state, "peer", .None)
+    app.state.reader.reply = .Some(Reply { route: "archive:peer", ok: true })
+    assert refresh_machine_page(mut app.state, office_archives([]))
+    assert app.state.navigation.workspaces[1].relay_missing && app.state.reader.reply is .None
+    assert app.state.reader.target().is_empty() && archived_tab(app.state.navigation.workspaces[1], .None) is .None
+    assert refresh_machine_page(mut app.state, reply)
+    assert !app.state.navigation.workspaces[1].relay_missing && app.state.reader.target() == "archive:peer"
+}
+
+test "machine archives count visible histories and allow an empty workspace" {
+    let app = joined_app()
+    let empty = old_office("older")
+    empty.home = .None
+    empty.tabs.clear()
+    let reply = office_archives([old_office(), move empty])
+    assert refresh_machine_page(mut app.state, reply)
+    app.state.archive_limit = 1
+    assert more_archives(app.state) && app.state.navigation.workspaces[2].archive_rank == 2
+    let fresh = office_archives([old_office()])
+    assert refresh_machine_page(mut app.state, fresh)
+    assert !more_archives(app.state) && app.state.navigation.workspaces[2].relay_missing
+    assert refresh_machine_page(mut app.state, reply)
+    assert more_archives(app.state) && !app.state.navigation.workspaces[2].relay_missing
+}
+
+test "machine archives reject duplicates, malformed ownership, live access and other rooms" {
+    let app = joined_app()
+    let duplicate = office_archives([old_office(), old_office("PEER")])
+    assert !refresh_machine_page(mut app.state, duplicate)
+    let other = old_office("other")
+    other.tabs[0].id = "archive:peer"
+    assert !refresh_machine_page(mut app.state, office_archives([old_office(), move other]))
+    let bad = old_office()
+    bad.archive_stamp = "wrong"
+    assert !refresh_machine_page(mut app.state, office_archives([move bad]))
+    let live = old_office()
+    live.tabs[0].terminal_access = true
+    assert !refresh_machine_page(mut app.state, office_archives([move live]))
+    let foreign = office_archives([old_office()])
+    let .Some(page) = std.mem.replace(mut foreign.machine_page, .None) else { assert false; return }
+    page.key = "01954018-f7ce-4231-b5de-bdab061bc8c8"
+    foreign.machine_page = .Some(move page)
+    assert !refresh_machine_page(mut app.state, foreign)
+    assert !app.state.navigation.workspaces[1].archived
+}

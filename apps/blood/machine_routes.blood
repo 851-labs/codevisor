@@ -18,17 +18,21 @@ fn accept_machine_page(s: State, page: MachinePage) -> bool {
     if !valid_reader_ticket(page.key) || !valid_reader_ticket(page.launch) || page.name.is_empty() { return false }
     let seen = std.BTreeMap.new<str, bool>()
     for row in page.workspaces {
-        if row.id.is_empty() || row.archived || !row.closed.is_empty() || row.tabs.len() > 64 { return false }
-        let .Some(home) = row.home else { return false }
-        if home.kind != "chat" || home.id.is_empty() { return false }
-        let old = active_workspace_index(s.navigation, row.id)
+        if row.id.is_empty() || !row.closed.is_empty() || row.tabs.len() > 64 || !unique_machine_row(mut seen, row.id) { return false }
+        let old = machine_index(s.navigation, row.id)
         if old is .Some(i) {
             let existing = s.navigation.workspaces[i]
-            if existing.sandbox != !page.sandbox_project.is_empty() { return false }
-            if existing.relay != page.key || existing.id != row.id ||
-                !(existing.home is .Some(main) && main.id == home.id) { return false }
+            if existing.sandbox != !page.sandbox_project.is_empty() || existing.relay != page.key || existing.id != row.id { return false }
+        }
+        if row.archived {
+            if !page.sandbox_project.is_empty() || !accept_machine_archive(s, row, old, mut seen) { return false }
+            continue
+        }
+        let .Some(home) = row.home else { return false }
+        if home.kind != "chat" || home.id.is_empty() || !unique_machine_row(mut seen, home.id) { return false }
+        if old is .Some(i) && !s.navigation.workspaces[i].archived {
+            if !(s.navigation.workspaces[i].home is .Some(main) && main.id == home.id) { return false }
         } else if occupied_tab(s.navigation, home.id) { return false }
-        if !unique_machine_row(mut seen, row.id) || !unique_machine_row(mut seen, home.id) { return false }
         for tab in row.tabs {
             let shell = tab.kind == "terminal" && tab.terminal_access && tab.id.starts_with("terminal:") && tab.id.len() > 9
             if (tab.kind != "chat" && !shell) || !unique_machine_row(mut seen, tab.id) { return false }
@@ -38,7 +42,7 @@ fn accept_machine_page(s: State, page: MachinePage) -> bool {
     true
 }
 
-priv fn unique_machine_row(mut seen: std.BTreeMap<str, bool>, id: str) -> bool {
+fn unique_machine_row(mut seen: std.BTreeMap<str, bool>, id: str) -> bool {
     let key = std.text.lower(id)
     if key.is_empty() || seen.contains(key) { return false }
     seen.insert(move key, true)
@@ -51,8 +55,8 @@ fn machine_workspace(workspace: Workspace, relay: str, name: str, limit: u64 = 0
     row.relay = relay.clone()
     row.upload_limit = limit
     row.remote_name = name.clone()
-    row.heading = ""
-    row.section = "list"
+    row.heading = if row.archived { "Archived" } else { "" }
+    row.section = if row.archived { "archived" } else { "list" }
     row.pinnable = false
     row.archive_control = false
     row.browser_disabled = true
