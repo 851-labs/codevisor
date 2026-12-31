@@ -120,17 +120,17 @@ fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>, p
 
 fn composer_ticket(s: State) -> str {
     if browsing(s) { return "" }
-    if side_index(s) is .Some(i) && ready_side(s, i) { return s.navigation.launch.clone() }
+    if side_index(s) is .Some(i) && ready_side(s, i) { return run_nav(s).launch.clone() }
     if s.active_draft is .Some(i) && ready_prompt(s, i) && s.reader.reply is .Some(reply) {
         return s.drafts[i].next_ticket(reply)
     }
-    if s.active_draft is .None && ready_start(s) { return s.navigation.launch.clone() }
+    if s.active_draft is .None && ready_start(s) { return run_nav(s).launch.clone() }
     ""
 }
 
 fn picker_covers_send(s: State) -> bool {
     if browsing(s) { return false }
-    if !has_picker(s.menu) || s.menu == .Pane || s.navigation.launch.is_empty() { return false }
+    if !has_picker(s.menu) || s.menu == .Pane || run_nav(s).launch.is_empty() { return false }
     if s.active_draft is .Some(i) { return valid_side_draft(s, i) }
     valid_opening_draft(s)
 }
@@ -138,7 +138,12 @@ fn picker_covers_send(s: State) -> bool {
 @derive(Copy) enum ComposerNotice { Hidden, Warning, DraftOnly, OverLimit, BotOverLimit }
 
 fn composer_warning(s: State) -> view str from { s } {
+    if missing_machine_chat(s) { return "This chat is no longer available on the remote machine." }
     if s.attachments.owner == s.active_draft && !s.attachments.warning.is_empty() { return s.attachments.warning }
+    if !prompt_files_ready(s, s.active_draft) {
+        if upload_limit(s, s.active_draft) == .Some(0) { return "This machine can’t receive attachments." }
+        return "Remove files over the remote upload limit."
+    }
     if s.active_draft is .Some(i) && i < s.drafts.len() {
         if !s.drafts[i].queue_notice.is_empty() { return s.drafts[i].queue_notice }
         if s.drafts[i].stop_uncertain && stopping_turn(s) { return "Couldn’t confirm Stop. Check the reply." }
@@ -160,7 +165,7 @@ fn composer_notice(s: State, field: Prompt, send: str) -> ComposerNotice {
     if !composer_warning(s).is_empty() { return .Warning }
     if !send.is_empty() || s.opening is .Some || s.config_job is .Some || s.picker.config is .Some { return .Hidden }
     if field.cards() == 0 && std.text.trim(field.value()).is_empty() { return .Hidden }
-    let limited = s.active_draft is .Some || !s.navigation.launch.is_empty()
+    let limited = s.active_draft is .Some || !run_nav(s).launch.is_empty()
     if !limited || field.prompt_bytes() <= prompt_limit(bot_messages(s)) { return .DraftOnly }
     if bot_messages(s) { .BotOverLimit } else { .OverLimit }
 }

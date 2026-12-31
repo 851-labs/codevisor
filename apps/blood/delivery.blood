@@ -40,6 +40,7 @@ fn Reply.send_ticket(page: Reply) -> str {
 }
 
 fn can_submit(s: State, i: u64) -> bool {
+    if missing_machine_chat(s) { return false }
     if s.plan_job is .Some || s.config_job is .Some || s.goal_job is .Some || s.turn_job is .Some || s.queue_job is .Some || browsing(s) || busy_start(s) || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || !editable(s, .Some(i), .None) { return false }
     let .Some(page) = s.reader.reply else { return false }
     if s.flight is .Some(f) && (!f.series || !bot_messages(s) || f.index != i || page.bot_slots.is_empty()) { return false }
@@ -51,7 +52,7 @@ fn can_submit(s: State, i: u64) -> bool {
         if !bot_messages(s) && (page.updating() || ((s.reader.pending || s.reader.refresh) && s.reader.earlier.is_empty())) { return false }
     }
     let draft = s.drafts[i]
-    if !draft.saved.missing.is_empty() { return false }
+    if !draft.saved.missing.is_empty() || !prompt_files_ready(s, .Some(i)) { return false }
     draft.editing is .None && draft.delivery is .None && !preparing_files(s, .Some(i))
 }
 
@@ -145,13 +146,13 @@ struct SendResult {
     delivered: str = ""
 }
 
-fn send_step(out: Outgoing, pending: bool, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> SendResult {
+fn send_step(out: Outgoing, pending: bool, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>, relay: str = "") -> SendResult {
     let ticket = out.request.ticket.clone()
     let result = Progress.Unknown
     let delivered: str = ""
     if !pending {
         let json = std.json.encode<Submission>(out.request)
-        if requests.try_send("@send:${json}") is .Ok {
+        if requests.try_send(machine_query(relay, "@send:${json}")) is .Ok {
             cmds.after(std.time.millis(32), .Poll)
             return SendResult { progress: .Sending }
         }
@@ -193,7 +194,7 @@ fn delivery_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.syn
         })
         return
     }
-    let status = send_step(out, flight.pending, requests, replies, tick, mut cmds)
+    let status = send_step(out, flight.pending, requests, replies, tick, mut cmds, draft_relay(s, .Some(flight.index)))
     if status.progress == .Sending {
         flight.pending = true
         s.flight = .Some(flight)

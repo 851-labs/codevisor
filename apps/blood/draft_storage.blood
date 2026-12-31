@@ -220,7 +220,8 @@ fn receive_draft(mut s: State, op: DraftOperation, reply: Reply) {
 
 fn begin_draft(mut s: State, move op: DraftOperation, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) -> bool {
     let wire = std.json.encode<DraftRequest>(op.request)
-    if requests.try_send("@draft:${wire}") is .Err {
+    let relay = if op.target is .Some { draft_relay(s, op.target).to_owned() } else { "" }
+    if requests.try_send(machine_query(relay, "@draft:${wire}")) is .Err {
         receive_draft(mut s, op, Reply { route: "@draft", ok: false })
         return false
     }

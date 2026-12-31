@@ -259,7 +259,7 @@ export class Launcher {
       session,
       harness: key.harness,
       ...key.prompt,
-      identity: checkoutIdentity(folder.path),
+      identity: checkoutIdentity(folder.path, this.#api.info),
       repository: key.location === "newWorktree" ? repository : undefined
     })
     const source = attempt.source
@@ -305,7 +305,7 @@ export class Launcher {
       sourceIdentity: source.identity,
       worktree,
       path: worktree.path,
-      identity: checkoutIdentity(worktree.path)
+      identity: checkoutIdentity(worktree.path, this.#api.info)
     }
     if (isDeepStrictEqual(plan.identity, source.identity))
       throw new WorkspaceConflict("The worktree reuses the project directory")

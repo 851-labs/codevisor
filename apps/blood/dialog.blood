@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy) enum SearchSource { BotOptions, NewTab { passive: bool }, Models { rows: ModelKeys }, Projects { rows: ProjectKeys }, Locations, Parameters, Harnesses, Commands { width: f32 } }
+@derive(Copy) enum SearchSource { BotOptions, NewTab { passive: bool }, Models { rows: ModelKeys }, Projects { rows: ProjectKeys }, Locations, Machines, Parameters, Harnesses, Commands { width: f32 } }
 
 priv fn arrow_message(commands: bool, next: bool) -> Msg {
     if commands { .Commands { action: .Move { next } } } else { .MovePicker { next } }
@@ -18,7 +18,7 @@ fn chooser_keys(mut v: ui.View<Msg>, commands: bool) {
 
 fn chooser_search(s: State, query: str, source: SearchSource, mut v: ui.View<Msg>) {
     let commands = source is .Commands || source is .NewTab
-    let projects = source is .Projects || source is .Locations
+    let projects = source is .Projects || source is .Locations || source is .Machines
     let parameter = source is .Parameters
     let catalog = parameter || source is .Models || source is .BotOptions
     let palette = source is .Commands
@@ -85,6 +85,9 @@ fn chooser_search(s: State, query: str, source: SearchSource, mut v: ui.View<Msg
         } else if source is .Parameters {
             v.field("search", "Search", query, spec, |move text| .Filter { query: move text })
             parameter_keys(s, mut v)
+        } else if source is .Machines {
+            v.field("search", "Search machines", query, spec, |move text| .Filter { query: move text })
+            machine_keys(s, mut v)
         } else if source is .Locations {
             v.field("search", "Search", query, spec, |move text| .Filter { query: move text })
             location_keys(s, mut v)

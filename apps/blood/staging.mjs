@@ -240,14 +240,16 @@ async function storedSelection(name, file, chunks) {
 export class Selections {
   #items = new Map()
   #limit
-  #send
+  #local
+  #sizes
   #closed = false
   #bytes = 0
 
-  constructor({ send, maxBytes = maxAttachmentBytes } = {}) {
-    this.#send = send
+  constructor({ send, maxBytes = maxAttachmentBytes, sizes = false } = {}) {
+    this.#sizes = sizes
     this.#limit =
       Number.isSafeInteger(maxBytes) && maxBytes > 0 ? Math.min(maxAttachmentBytes, maxBytes) : 0
+    this.#local = this.destination(send, this.#limit)
   }
 
   async stage(path) {
@@ -317,7 +319,12 @@ export class Selections {
       const id = randomUUID()
       this.#items.set(id, item)
       this.#bytes += item.metadata.sizeBytes
-      return { id, name: item.name, ...picture }
+      return {
+        id,
+        name: item.name,
+        ...picture,
+        ...(this.#sizes && { size_bytes: item.metadata.sizeBytes })
+      }
     } catch (error) {
       await file.close()
       throw error
@@ -362,32 +369,58 @@ export class Selections {
     return item
   }
 
-  forgetUpload(id, fileId) {
-    const item = this.#items.get(id)
-    if (item?.receipt?.fileId === fileId) item.receipt = undefined
-  }
+  destination(send, maximum) {
+    const selections = this.#items
+    const receipts = new WeakMap()
+    const valid = (ids) =>
+      Number.isSafeInteger(maximum) &&
+      maximum > 0 &&
+      this.valid(ids) &&
+      ids.every((id) => this.#items.get(id).metadata.sizeBytes <= maximum)
+    const uploadNames = (ids) => (valid(ids) ? this.uploadNames(ids) : [])
 
-  async upload(ids) {
-    if (!this.#send || !this.valid(ids)) throw new Error("Unavailable attachments")
-    const attachments = []
-    for (const id of ids) {
-      const item = this.#items.get(id)
-      if (!item) throw new Error("Selection changed")
-      if (!item.receipt) {
-        item.sending ??= this.#upload(item).finally(() => {
-          item.sending = undefined
-        })
-        item.receipt = await item.sending
-      }
-      attachments.push(item.receipt)
+    function forgetUpload(id, fileId) {
+      const item = selections.get(id)
+      if (item && receipts.get(item)?.receipt?.fileId === fileId) receipts.delete(item)
     }
-    if (!this.valid(ids) || new Set(attachments.map((a) => a.fileId)).size !== ids.length)
-      throw new Error("Invalid attachment receipt")
-    return Object.freeze(attachments)
+
+    async function transfer({ file, metadata }) {
+      return reference(await send(metadata, contents(file, metadata.sizeBytes)), metadata)
+    }
+
+    async function upload(ids) {
+      if (!send || !valid(ids)) throw new Error("Unavailable attachments")
+      const attachments = []
+      for (const id of ids) {
+        const item = selections.get(id)
+        if (!item) throw new Error("Selection changed")
+        let state = receipts.get(item)
+        if (!state) {
+          state = {}
+          receipts.set(item, state)
+        }
+        if (!state.receipt) {
+          state.sending ??= transfer(item).finally(() => {
+            state.sending = undefined
+          })
+          state.receipt = await state.sending
+        }
+        attachments.push(state.receipt)
+      }
+      if (!valid(ids) || new Set(attachments.map((a) => a.fileId)).size !== ids.length)
+        throw new Error("Invalid attachment receipt")
+      return Object.freeze(attachments)
+    }
+
+    return { valid, uploadNames, forgetUpload, upload }
   }
 
-  async #upload({ file, metadata }) {
-    return reference(await this.#send(metadata, contents(file, metadata.sizeBytes)), metadata)
+  forgetUpload(id, fileId) {
+    this.#local.forgetUpload(id, fileId)
+  }
+
+  upload(ids) {
+    return this.#local.upload(ids)
   }
 
   async release(id) {

@@ -118,7 +118,7 @@ function source(route, navigation, page, queue, mode, pending, local) {
     agent: session.agentSessionId,
     account: session.harnessAccountId,
     harness: session.harnessId,
-    checkout: local ? checkoutIdentity(route.root) : undefined,
+    checkout: local ? checkoutIdentity(route.root, route) : undefined,
     project: project.createdAt,
     pane: pane?.createdAt,
     parent: session.forkedFromAgentId

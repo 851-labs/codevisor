@@ -16,6 +16,7 @@ import { inspectorActivity, inspectorRoute } from "./inspector-activity.mjs"
 import { inspectorImages, installImageTab } from "./inspector-images.mjs"
 import { Inspector } from "./inspector.mjs"
 import { managedConnection, worktreeConnection } from "./local-connection.mjs"
+import { machineReader } from "./machine-reader.mjs"
 import { projectCatalog } from "./model-catalog.mjs"
 import { modelDefaults } from "./model-defaults.mjs"
 import { workspacePanes } from "./pane-reader.mjs"
@@ -30,7 +31,6 @@ import { openSettingsTransport, worktreeHarnesses } from "./settings-transport.m
 import { sideTargets } from "./side-targets.mjs"
 import { sidebarMemory } from "./sidebar-memory.mjs"
 import { prepareSidebar, readSidebar, watchSidebar } from "./sidebar.mjs"
-import { Selections } from "./staging.mjs"
 import { steeringCatalog } from "./steering.mjs"
 import { subagentViews } from "./subagent-views.mjs"
 import { treeActions } from "./tree-actions.mjs"
@@ -41,12 +41,10 @@ import { workspaceLinks, workspaceLinkRoute } from "./workspace-links.mjs"
 import { workspaceMediaRoute } from "./workspace-media.mjs"
 import { workspaceRegistry } from "./workspace-registry.mjs"
 import { projectNavigation, verifyTab } from "./workspaces.mjs"
-import { checkedData, chatReader, fileUpload, read, worktreeWriter } from "./worktree-http.mjs"
+import { checkedData, chatReader, read, selectedFiles, worktreeWriter } from "./worktree-http.mjs"
 import { worktreeModels } from "./worktree-models.mjs"
 import { worktreeProjects } from "./worktree-projects.mjs"
-
 export { hasSandboxChoices, projectCatalog, projectNavigation, verifyTab }
-
 export async function worktree(repo, options = {}) {
   if (options.frame && (options.live || options.manageHarnesses))
     throw new Error("Frames require a read-only worktree")
@@ -120,10 +118,7 @@ async function openClient(
   if (!browsing && (!frame || frame["new-tab"] || frame["side-chat"])) {
     for (const row of view.workspaces) sides.register(row, navigation)
   }
-  const files = new Selections({
-    maxBytes: after.maxUploadBytes,
-    send: live ? fileUpload(record, stop, checkMachine) : undefined
-  })
+  const files = selectedFiles({ record, stop, checkMachine, live, connect }, after.maxUploadBytes)
   async function checkedRead(path, bodyDeadline, load = checkedData, observeHealth) {
     const recordSupport = steering?.begin(path)
     stop.signal.throwIfAborted()
@@ -343,6 +338,7 @@ async function openClient(
     stop.signal.throwIfAborted()
     return latest
   }
+  const fleet = machineReader(api, view, { files, home: repo, pictures: pictures.remote })
   async function open(id) {
     if (agents && id.startsWith("@subagent:")) return agents.poll(id)
     if (overview && inspectorRoute(id)) return overview.poll(id)
@@ -385,9 +381,11 @@ async function openClient(
     const botReply = readBot(id)
     if (botReply) return botReply
     if (/^info:tree:\d{1,4}$/.test(id)) return readDetails(id, inspector, after, checkedRead)
-    if (sidebar && id === "@sidebar:alerts") return sidebar.poll(bots.alerts)
-    if (sidebar && (id === "@sidebar" || id === "@sidebar:bots"))
-      return sidebar.poll(id === "@sidebar:bots" ? bots.watch : undefined)
+    if (sidebar && ["@sidebar", "@sidebar:alerts", "@sidebar:bots"].includes(id)) {
+      const watch = { "@sidebar:alerts": bots.alerts, "@sidebar:bots": bots.watch }
+      const reply = sidebar.poll(watch[id])
+      return fleet ? fleet.sidebar(reply) : reply
+    }
     if (id.startsWith("@skills:") && delivery) return delivery.discoverSkills(id)
     if (id.startsWith("@opening-skills:") && delivery) return models.open(id)
     if (idle && id.startsWith("@idle:")) return idle(id)
@@ -449,6 +447,7 @@ async function openClient(
   }
   return {
     profiles: storage,
+    fleet,
     snapshot: { ...view, workspaces: archiveRows },
     memory,
     defaults: models.change,

@@ -176,7 +176,7 @@ fn idle_chat_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Ch
                 state.reader.rechecks = 0
                 state.reader.stale_reads = 0
                 state.reader.refresh = true
-                pump(mut state.reader, requests, replies, false, mut cmds)
+                pump_chat(mut state, requests, replies, false, mut cmds)
             }
             move cmds
         })
@@ -193,7 +193,7 @@ fn idle_chat_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Ch
         return
     }
     let .Some(target) = idle_request(mut s, scene, now) else { return }
-    if requests.try_send(target.query()) is .Ok {
+    if requests.try_send(machine_query(current_relay(s), target.query())) is .Ok {
         s.idle.pending = true
         s.idle.request = .Some(move target)
     }

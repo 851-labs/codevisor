@@ -66,6 +66,26 @@ function launchState(t, options, harness) {
   }
 }
 
+export function relayLaunch(path, options = {}) {
+  const data = {
+    remote: true,
+    path,
+    directory: path.slice(0, path.lastIndexOf("/")),
+    nav: initialNavigation(path, options),
+    models: capabilities("codex"),
+    reads: [],
+    inspections: [],
+    log: [],
+    queue: [],
+    snapshots: []
+  }
+  data.models.harnesses[0].harness.name = "Codex"
+  return Object.assign(data, {
+    get: (route) => get(data, route),
+    post: (route, body) => post(data, route, body)
+  })
+}
+
 function initialNavigation(path, { git, defaultRunLocation, repoKey }) {
   const project = registeredProject("project", path, false)
   if (git !== undefined) project.locations[0].isGitRepository = git
@@ -220,7 +240,7 @@ async function scratch(data, id) {
   const existing = data.nav.projects.find((p) => p.id === id)
   if (existing) return existing
   const path = join(data.directory, "scratch")
-  mkdirSync(path)
+  if (!data.remote) mkdirSync(path)
   const project = registeredProject(id, path, true)
   data.nav.projects.push(project)
   await data.scratch?.()
@@ -230,7 +250,7 @@ async function scratch(data, id) {
 async function setup(data, id) {
   const name = "bluebell"
   const path = join(data.directory, "worktrees.noindex", "project", name)
-  mkdirSync(path, { recursive: true })
+  if (!data.remote) mkdirSync(path, { recursive: true })
   const branch = "codevisor/" + name
   data.worktree = { id, projectId: "project", serverId, name, path, branch, createdAt }
   data.nav.eventCursor++

@@ -4,6 +4,7 @@ import { checkedScope } from "./launch-config.mjs"
 import { isProfileRecord } from "./local-profile.mjs"
 import { projectCatalog } from "./model-catalog.mjs"
 import { validId } from "./records.mjs"
+import { relayProfile } from "./remote-checkout.mjs"
 import { unique } from "./workspaces.mjs"
 
 const maxBytes = 64 * 1024
@@ -103,6 +104,8 @@ export function modelDefaults({ storage, info }) {
 }
 
 function machineKey(info) {
+  const profile = relayProfile(info)
+  if (profile) return stamp([info.id, profile])
   if (info?.kind !== "local" || !validId(info.id) || !validId(info.machineId)) return undefined
   return stamp([info.id, info.machineId])
 }

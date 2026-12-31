@@ -30,7 +30,7 @@ fn busy_start(s: State) -> bool {
 }
 
 fn ready_start(s: State) -> bool {
-    !s.navigation.launch.is_empty() && ready_opening_draft(s)
+    !run_nav(s).launch.is_empty() && ready_opening_draft(s)
 }
 
 fn ready_opening_draft(s: State) -> bool {
@@ -40,8 +40,8 @@ fn ready_opening_draft(s: State) -> bool {
 fn valid_opening_draft(s: State) -> bool {
     if browsing(s) || !s.draft_store.start.missing.is_empty() { return false }
     if s.opening is .Some || s.flight is .Some || !parameters_ready(s) { return false }
-    if !editable(s, .None, .None) || preparing_files(s, .None) { return false }
-    if s.project is .Some(i) && (i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable) { return false }
+    if !editable(s, .None, .None) || preparing_files(s, .None) || !prompt_files_ready(s, .None) { return false }
+    if run_project(s) is .Some(i) && (i >= run_nav(s).projects.len() || run_nav(s).projects[i].unavailable) { return false }
     launch_prompt(s, .None, s.draft)
 }
 
@@ -75,7 +75,7 @@ fn submit_prompt(mut s: State, target: Option<u64>, revision: u64, ticket: str, 
 }
 
 fn start_chat(mut s: State, revision: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
-    if !ready_start(s) || revision != s.draft.revision() || s.navigation.launch != ticket { return }
+    if !ready_start(s) || revision != s.draft.revision() || run_nav(s).launch != ticket { return }
     let .Some(choice) = s.model else {
         open_menu(mut s, .Models, mut cmds)
         return
@@ -93,13 +93,13 @@ fn begin_opening(mut s: State, choice: Choice, ticket: str, target: Option<u64> 
     if s.effort is .Some(i) && i >= provider.efforts.len() { return false }
     let field = launch_field(s, target)
     if field.plan is .Some {
-        if s.model != .Some(choice) || ticket != s.navigation.launch || !launch_prompt(s, target, field) { return false }
+        if s.model != .Some(choice) || ticket != run_nav(s).launch || !launch_prompt(s, target, field) { return false }
     }
     let start = StartRequest {
         ticket: ticket.clone()
         workspace: if target is .Some(i) { s.drafts[i].workspace.clone() } else { "" }
         project: if target is .Some && s.workspace is .Some(j) { s.navigation.workspaces[j].side_project.clone() }
-            else if s.project is .Some(index) { s.navigation.projects[index].id.clone() } else { "" }
+            else if run_project(s) is .Some(index) { run_nav(s).projects[index].id.clone() } else { "" }
         run_location: if target is .Some { "sideChat" } else if wants_worktree(s) { "newWorktree" } else { "projectDirectory" }
         harness: provider.id.clone()
         model: provider.models[choice.model].id.clone()
@@ -154,7 +154,7 @@ fn opening_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
             return
         }
         let json = std.json.encode<StartRequest>(o.request)
-        if requests.try_send("@launch:${json}") is .Ok {
+        if requests.try_send(machine_query(draft_relay(s, o.target), "@launch:${json}")) is .Ok {
             s.opening = .Some(Opening { target: o.target, request: o.request.clone(), stage: .Sending })
         }
     } else if o.stage == .Sending && tick {
@@ -193,8 +193,9 @@ fn finish_start(mut s: State, reply: Reply) {
                 field: move draft
                 delivery: .Some(Outgoing { request: move send, progress, planned: !o.request.plan_ticket.is_empty() })
             })
-            let row = insert_workspace(mut s, workspace, reply.before)
-            s.navigation.launch = reply.next.clone()
+            let fresh = machine_workspace(workspace, s.machines.key, s.machines.remote.machine, s.machines.upload_limit)
+            let row = insert_workspace(mut s, fresh, reply.before)
+            advance_launch(mut s, o.target, reply.next)
             s.opening = .None
             if !s.bots && s.workspace is .None {
                 s.workspace = .Some(row)
@@ -205,7 +206,7 @@ fn finish_start(mut s: State, reply: Reply) {
             return
         }
         if reply.delivery == "blocked" && reply.workspace is .None && reply.side is .None {
-            s.navigation.launch = reply.next.clone()
+            advance_launch(mut s, o.target, reply.next)
             s.opening = .Some(Opening { target: o.target, request: o.request.clone(), stage: .Declined, reason: reply.reason.clone() })
             return
         }
@@ -223,7 +224,7 @@ fn insert_workspace(mut s: State, workspace: Workspace, before: str) -> u64 {
        s.navigation.workspaces[index].heading == workspace.heading {
         s.navigation.workspaces[index].heading = ""
     }
-    if !workspace.archived { insert_section_row(mut s.navigation, workspace.id, before) }
+    if !workspace.archived && workspace.relay.is_empty() { insert_section_row(mut s.navigation, workspace.id, before) }
     s.navigation.workspaces.push(workspace.clone())
     let i = count
     while i > index {

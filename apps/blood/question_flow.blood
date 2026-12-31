@@ -195,7 +195,7 @@ fn start_answer(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds
         s.drafts[i].question.notice = "Your answer wasn’t sent. Review your choices and try again."
         return false
     }
-    if requests.try_send("@answer:${job.payload}") is .Ok {
+    if requests.try_send(machine_query(current_relay(s), "@answer:${job.payload}")) is .Ok {
         job.pending = true
         job.payload = ""
         s.answer = .Some(move job)

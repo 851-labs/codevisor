@@ -109,6 +109,7 @@ priv fn refresh_marks(mut nav: Navigation, rows: Vec<WorkspaceMarks>) -> bool {
     let changed = false
     let empty = WorkspaceMarks { id: "" }
     for i in 0..nav.workspaces.len() {
+        if !nav.workspaces[i].relay.is_empty() { continue }
         let index: Option<u64> = for j in 0..rows.len() {
             if nav.workspaces[i].id == rows[j].id { break .Some(j) }
         } else { .None }
@@ -216,6 +217,7 @@ fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
                 s.pulse.due = now + 3000
                 if reply.through < s.pulse.through { return false }
                 s.pulse.through = reply.through
+                changed = refresh_machine_page(mut s, reply)
                 if reply.observed_ms > 0 {
                     corrected = true
                     if reply.observed_ms < s.pulse.requested_ms || reply.observed_ms > s.navigation.observed_ms {
@@ -226,7 +228,7 @@ fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
                 if s.bots || notices_enabled(s) {
                     watch_bot_notices(mut s, reply)
                     track_bot_notices(mut s, reply)
-                    changed = update_bot_rows(mut s.directory, reply)
+                    changed = update_bot_rows(mut s.directory, reply) || changed
                 }
                 if !reply.unchanged {
                     changed = refresh_marks(mut s.navigation, reply.sidebar) || s.pulse.failed || changed

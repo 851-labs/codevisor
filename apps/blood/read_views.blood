@@ -66,7 +66,8 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         if s.attachments.pending { return }
     }
     if s.activity.read.pending {
-        pump(mut s.activity.read, requests, replies, tick, mut cmds)
+        let relay = current_relay(s).to_owned()
+        pump(mut s.activity.read, requests, replies, tick, mut cmds, relay)
         finish_activity(mut s.activity)
         if s.activity.read.pending { return }
     }
@@ -76,6 +77,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         if s.files_panel.read.pending { return }
     }
     if saving_workspace(s) && !s.reader.pending && source_tick(mut s, requests, replies, false, mut cmds) { return }
+    request_machines(mut s)
     reload_changed_models(mut s)
     load_default_model(mut s)
     let inspecting = s.reader.target().starts_with("@parameters:")
@@ -83,7 +85,8 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     if s.reader.waiting_for_history() && focused != ui.Id.none() { s.focus_launch = .None }
     guard_terminal_start(mut s)
     guard_plugin_choice(mut s)
-    pump(mut s.reader, requests, replies, tick, mut cmds)
+    pump_chat(mut s, requests, replies, tick, mut cmds)
+    if finish_machines(mut s, mut cmds) { return }
     if reading && !s.reader.pending && (finish_terminal_start(mut s) || finish_plugin_choice(mut s)) {
         cmds.after(std.time.millis(0), .Poll)
         return
@@ -98,16 +101,16 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     finish_parameters(mut s, mut cmds)
     finish_catalog(mut s, mut cmds)
     finish_harnesses(mut s)
-    if finish_bots(mut s) { pump(mut s.reader, requests, replies, false, mut cmds) }
+    if finish_bots(mut s) { pump_chat(mut s, requests, replies, false, mut cmds) }
     request_parameters(mut s, tick && !inspecting)
     if !s.reader.pending && s.reader.target().starts_with("@parameters:") {
-        pump(mut s.reader, requests, replies, false, mut cmds)
+        pump_chat(mut s, requests, replies, false, mut cmds)
         finish_parameters(mut s, mut cmds)
     }
     if !s.reader.pending {
         if s.bots {
             if resume_bot_page(mut s) {
-                pump(mut s.reader, requests, replies, false, mut cmds)
+                pump_chat(mut s, requests, replies, false, mut cmds)
                 return
             }
             update_bot_draft(mut s, focused, mut cmds)
@@ -158,7 +161,8 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         if s.files_panel.overview.task.search is .Some { locate_task(mut s, mut cmds) }
         next_activity(mut s.activity)
         if !s.activity.read.wanted.is_empty() {
-            pump(mut s.activity.read, requests, replies, false, mut cmds)
+            let relay = current_relay(s).to_owned()
+            pump(mut s.activity.read, requests, replies, false, mut cmds, relay)
             finish_activity(mut s.activity)
             if s.activity.read.pending { return }
         }

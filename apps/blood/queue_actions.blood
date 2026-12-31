@@ -143,7 +143,7 @@ fn start_queue(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<
         return false
     }
     let json = std.json.encode<QueueRequest>(job.request)
-    if requests.try_send("@queue:${json}") is .Ok {
+    if requests.try_send(machine_query(current_relay(s), "@queue:${json}")) is .Ok {
         job.pending = true
         s.queue_job = .Some(move job)
         cmds.after(std.time.millis(32), .Poll)

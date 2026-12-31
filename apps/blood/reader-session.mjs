@@ -24,7 +24,9 @@ export function readerSession(
   const packets = projectPackets()
   async function open(route) {
     if (projectRoute(route)) return packets.take(route)
-    const reply = await client.open(route)
+    const joining = route === "@machines" || route.startsWith("@join:")
+    const read = joining && client.fleet ? client.fleet.open : client.open
+    const reply = await read(route)
     if (route === "@bots") client.memory?.offer(reply)
     picker.models(reply)
     if (reply.entries) palette.decorate(reply.entries)
@@ -51,6 +53,7 @@ export function readerSession(
       original: client.original,
       workspaceOriginal: client.workspaceOriginal,
       close: client.close,
+      peer: browsing ? undefined : client.fleet?.resolve,
       call: browsing ? undefined : client.call,
       botForm: packets.wrap(client.botForm),
       addProject: packets.wrap(client.addProject),

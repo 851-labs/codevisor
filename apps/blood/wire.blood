@@ -47,6 +47,8 @@ namespace codevisor
 }
 
 @derive(std.Json) struct Reply {
+    machine_choices: Vec<MachineChoice> = []
+    machine_page: Option<MachinePage> = .None
     preview_file: str = ""
     file_ready: bool = false
     copy_paths: Vec<str> = []

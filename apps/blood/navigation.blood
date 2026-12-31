@@ -11,6 +11,7 @@ namespace codevisor
 @derive(std.Json) struct Tab {
     id: str
     title: str
+    relay_missing: bool = false
     link_token: str = ""
     media_tile: bool = false
     media_full: bool = false
@@ -39,6 +40,10 @@ namespace codevisor
     return_to: str = ""
 }
 @derive(std.Json) struct Workspace {
+    relay_missing: bool = false
+    relay: str = ""
+    upload_limit: u64 = 0
+    remote_name: str = ""
     id: str
     name: str
     project: str
@@ -70,6 +75,7 @@ namespace codevisor
     closed: Vec<ClosedPane> = []
 }
 @derive(std.Json) struct Navigation {
+    machine_targets: bool = false
     selected_place: Option<SidebarPlace> = .None
     observed_ms: i64 = 0
     artwork: Vec<Vec<u8>> = []
@@ -355,7 +361,7 @@ priv fn workspace_row(s: State, i: u64, group: str, current: bool, home: Option<
     let paint = sidebar_row_paint(s, mut v, w.id, current, opacity)
     let actions = if paint.hover { workspace_buttons(s, i) } else { WorkspaceButtons {} }
     let details = sidebar_details(s)
-    let badge = actions.slots() == 0.0 && details.machine && group != "machine:local" && !s.navigation.machine.is_empty()
+    let badge = actions.slots() == 0.0 && details.machine && !group.starts_with("machine:") && !s.navigation.machine.is_empty()
     let pr = actions.slots() == 0.0 && details.pr && w.pull_request is .Some
     let slots: f32 = actions.slots() + (if badge { 1.0 } else { 0.0 }) + (if pr { 1.0 } else { 0.0 })
     let room = available - std.num.max(SIDEBAR_ROW_GAP, SIDEBAR_SLOT * slots)
@@ -422,8 +428,9 @@ priv fn workspace_label(s: State, i: u64, room: f32, badge: bool, pr: bool, curr
     }
     if pr && w.pull_request is .Some(request) { pull_request_badge(s, mut v, request) }
     if badge {
-        symbol(mut v, "machine", s.navigation.symbol, 12.0, 16.0, sidebar_detail(s.colors, current))
-        image_name(mut v, "On ${s.navigation.machine}")
+        symbol(mut v, "machine", if w.relay.is_empty() { s.navigation.symbol } else { "desktopcomputer" }, 12.0, 16.0, sidebar_detail(s.colors, current))
+        let host = if w.relay.is_empty() { s.navigation.machine } else { w.remote_name }
+        image_name(mut v, "On ${host}")
     }
 }
 

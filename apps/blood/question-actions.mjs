@@ -43,7 +43,7 @@ function ownership(route, navigation, page) {
   if (sameProvider.some((key) => page.session[key] !== summary[key])) return undefined
   if (route.botAgent && !waitingChild(route, navigation, page, membership)) return undefined
   try {
-    return checkoutIdentity(route.root)
+    return checkoutIdentity(route.root, route)
   } catch {
     return undefined
   }

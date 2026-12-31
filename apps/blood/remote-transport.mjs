@@ -1,0 +1,171 @@
+import { matchMachine } from "./remote-machine.mjs"
+import { remoteRoute, remoteUploadLimit } from "./remote-routes.mjs"
+import { readChat, readJson, sessionWriter } from "./worktree-http.mjs"
+
+function requireCurrent(value) {
+  if (!value) throw new Error("Remote machine is unavailable.")
+}
+
+export async function remoteTransport(
+  { info: local, keys, cloud, connect, signal: parent, verifyLocal },
+  target
+) {
+  const stop = new AbortController()
+  const signal = AbortSignal.any([parent, stop.signal])
+  let peer
+  let info
+  let opening
+  let checked = 0
+
+  async function current() {
+    signal.throwIfAborted()
+    await verifyLocal()
+    await keys.connected(target)
+    signal.throwIfAborted()
+  }
+
+  async function identify(connection) {
+    const remote = matchMachine(local, target, await connection.get("info"))
+    if (info) requireCurrent(remote.machineId === info.machineId && remote.kind === info.kind)
+    return remote
+  }
+
+  async function open() {
+    await current()
+    const connection = await connect({ target, cloud, signal })
+    try {
+      const remote = await identify(connection)
+      await current()
+      requireCurrent(connection.active())
+      info ??= remote
+      peer = connection
+      checked = performance.now()
+    } catch (error) {
+      connection.close()
+      throw error
+    }
+  }
+
+  function requireLive() {
+    signal.throwIfAborted()
+    requireCurrent(peer?.active())
+  }
+
+  async function checkMachine() {
+    requireLive()
+    const connection = peer
+    try {
+      await current()
+      await identify(connection)
+      requireCurrent(connection === peer && connection.active())
+      checked = performance.now()
+    } catch (error) {
+      connection.close()
+      throw error
+    }
+  }
+
+  async function ready() {
+    signal.throwIfAborted()
+    if (!peer?.active()) {
+      opening ??= open().finally(() => {
+        opening = undefined
+      })
+      await opening
+    } else if (performance.now() - checked > 5000) {
+      await checkMachine()
+    }
+    requireLive()
+  }
+
+  async function send(path, options) {
+    requireLive()
+    requireCurrent(remoteRoute(path, options.method))
+    const connection = peer
+    const response = await connection.request(path, options)
+    requireCurrent(connection === peer && peer.active())
+    return response
+  }
+
+  async function read(path, limit, deadline) {
+    const signals = deadline ? [signal, deadline] : [signal]
+    const response = await send(path, { method: "GET", signal: AbortSignal.any(signals) })
+    if (response.status !== 200) {
+      await response.body?.cancel()
+      throw Object.assign(new Error("Remote read failed."), { status: response.status })
+    }
+    return readJson(response, limit ?? 16 * 1024 * 1024, true)
+  }
+
+  function get(path, deadline) {
+    if (deadline instanceof AbortSignal)
+      return read(path, 64 * 1024, deadline).catch(() => undefined)
+    return read(path)
+  }
+
+  const write = sessionWriter(
+    true,
+    { signal },
+    checkMachine,
+    (path, deadline) => read(path, undefined, deadline),
+    send
+  )
+  async function checkedChat(id) {
+    const connection = peer
+    const result = await readChat("sessions/" + id, get)
+    requireCurrent(connection === peer)
+    requireLive()
+    return result
+  }
+
+  async function upload({ name, mimeType, sizeBytes }, body) {
+    requireCurrent(
+      Number.isSafeInteger(sizeBytes) && sizeBytes >= 0 && sizeBytes <= remoteUploadLimit
+    )
+    await checkMachine()
+    const response = await send("files?name=" + encodeURIComponent(name), {
+      method: "POST",
+      body,
+      upload: { mimeType, sizeBytes },
+      signal
+    })
+    if (response.status !== 201) {
+      await response.body?.cancel()
+      throw new Error("Upload declined")
+    }
+    const data = await readJson(response, 65536, true)
+    await checkMachine()
+    return data
+  }
+
+  async function download(id, preview, deadline, size) {
+    requireCurrent(preview === false && /^[a-z0-9_-]{1,128}$/i.test(id))
+    await ready()
+    return send("files/" + id, {
+      method: "GET",
+      signal: AbortSignal.any([signal, deadline]),
+      download: size
+    })
+  }
+
+  function close() {
+    stop.abort()
+    peer?.close()
+  }
+
+  await ready()
+  return {
+    info,
+    ready,
+    checkMachine,
+    get,
+    read,
+    write,
+    upload,
+    download,
+    checkedChat,
+    close,
+    signal,
+    requireLive
+  }
+}

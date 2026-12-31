@@ -1,0 +1,225 @@
+namespace codevisor
+
+@derive(std.Json) struct MachineChoice {
+    key: str
+    name: str
+    online: bool
+    changed: bool = false
+    first: bool = false
+    room: str = ""
+    selected: bool = false
+}
+
+@derive(std.Json) struct MachinePage {
+    key: str
+    name: str
+    symbol: str
+    launch: str
+    upload_limit: u64 = 0
+    workspaces: Vec<Workspace>
+}
+
+@derive(Copy, Eq) enum MachineStatus { Idle, Listing, Ready, Joining, Failed }
+
+struct MachineOptions {
+    catalog: Vec<Provider> = []
+    help: Vec<ModelHelp> = []
+    discovery: Discovery = .Idle
+}
+
+struct MachineTargets {
+    key: str = ""
+    upload_limit: u64 = 0
+    remote: Navigation = Navigation {}
+    project: Option<u64> = .None
+    locations: Vec<LocationChoice> = []
+    local: DraftModel = DraftModel {}
+    other: MachineOptions = MachineOptions {}
+    choices: Vec<MachineChoice> = []
+    status: MachineStatus = .Idle
+    query: str = ""
+    failure: str = ""
+}
+
+fn remote_start(s: State) -> bool {
+    !s.machines.key.is_empty() && s.side_scope is .None
+}
+
+fn run_nav(s: State) -> view Navigation from { s } {
+    if remote_start(s) { return s.machines.remote }
+    s.navigation
+}
+
+fn run_project(s: State) -> Option<u64> {
+    if remote_start(s) { s.machines.project } else { s.project }
+}
+
+fn run_locations(s: State) -> view Vec<LocationChoice> from { s } {
+    if remote_start(s) { return s.machines.locations }
+    s.locations
+}
+
+fn set_location(mut choices: Vec<LocationChoice>, project: str, worktree: bool) {
+    for i in 0..choices.len() {
+        if choices[i].project == project {
+            choices[i].worktree = worktree
+            return
+        }
+    }
+    choices.push(LocationChoice { project: project.clone(), worktree })
+}
+
+fn machine_target_available(s: State) -> bool {
+    s.navigation.machine_targets && s.navigation.connection == "interactive" && !s.demonstration &&
+        !s.bots && !s.feed.shown && s.workspace is .None && s.side_scope is .None && s.active_draft is .None &&
+        s.opening is .None && !s.navigation.launch.is_empty() && !browsing(s)
+}
+
+fn machine_read(route: str) -> bool {
+    route == "@machines" || route.starts_with("@join:")
+}
+
+fn begin_machines(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.query = ""
+    s.machines.status = .Listing
+    s.machines.choices.clear()
+    s.machines.failure = ""
+    s.machines.query = "@machines"
+    cmds.focus(machine_search())
+    cmds.after(std.time.millis(0), .Poll)
+}
+
+fn leave_machines(mut s: State) {
+    s.machines.status = .Idle
+    s.machines.choices.clear()
+    s.machines.query = ""
+    s.machines.failure = ""
+    if machine_read(s.reader.target()) {
+        s.reader.superseded = s.reader.pending
+        s.reader.set_target("")
+        s.reader.reply = .None
+    }
+}
+
+fn request_machines(mut s: State) {
+    if s.menu != .Machines || !machine_target_available(s) {
+        if s.machines.status != .Idle { leave_machines(mut s) }
+        return
+    }
+    if s.machines.query.is_empty() || s.reader.pending || !s.reader.target().is_empty() || s.reader.reply is .Some { return }
+    s.reader.set_target(s.machines.query.clone())
+}
+
+priv fn reset_choices(mut s: State) {
+    s.model = .None
+    s.model_hint = .None
+    s.preferences.clear()
+    s.effort = .None
+    s.parameter_picks.clear()
+    s.inspection = ParameterInspection { enabled: s.inspection.enabled }
+}
+
+fn switch_machine_options(mut s: State) {
+    let previous = std.mem.replace(mut s.machines.other, MachineOptions {
+        catalog: std.mem.replace(mut s.navigation.catalog, [])
+        help: std.mem.replace(mut s.model_help, [])
+        discovery: if s.discovery == .Loading { .Idle } else { s.discovery }
+    })
+    s.navigation.catalog = move previous.catalog
+    s.model_help = move previous.help
+    s.discovery = previous.discovery
+}
+
+fn local_machine(mut s: State) {
+    if !remote_start(s) || s.opening is .Some { return }
+    let local = std.mem.replace(mut s.machines.local, DraftModel {})
+    switch_machine_options(mut s)
+    s.machines = MachineTargets {}
+    reset_choices(mut s)
+    s.model_hint = move local.choice
+    s.preferences = move local.preferences
+    restore_model(mut s)
+    inspect_parameters(mut s, true)
+}
+
+priv fn select_machine(mut s: State, page: MachinePage, projects: ProjectPage) {
+    if s.machines.key.is_empty() {
+        s.machines.local = DraftModel {
+            choice: chosen_model(s)
+            preferences: std.mem.replace(mut s.preferences, [])
+        }
+        switch_machine_options(mut s)
+    }
+    let same = s.machines.key == page.key
+    let previous = if same && s.machines.project is .Some(i) && i < s.machines.remote.projects.len() {
+        s.machines.remote.projects[i].id.clone()
+    } else { "" }
+    s.machines.key = page.key.clone()
+    s.machines.upload_limit = page.upload_limit
+    s.machines.remote = Navigation {
+        launch: page.launch.clone()
+        machine: page.name.clone()
+        symbol: page.symbol.clone()
+        projects: projects.projects.clone()
+    }
+    if !same { s.machines.locations.clear() }
+    s.machines.project = if project_option(s.machines.remote, previous) is .Some(choice) { choice.index } else { .None }
+    reset_choices(mut s)
+    s.navigation.catalog.clear()
+    s.model_help.clear()
+    s.discovery = .Loading
+    s.reader.set_target("@models-refresh")
+}
+
+fn choose_machine(mut s: State, key: str, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Machines || !machine_target_available(s) || s.machines.status == .Joining { return }
+    for row in machine_results(s) {
+        if row.key != key || !row.online || row.changed { continue }
+        if preparing_files(s, .None) {
+            s.machines.failure = "Finish attaching files before switching."
+            return
+        }
+        if key.is_empty() {
+            dismiss_menu(mut s, mut cmds)
+            local_machine(mut s)
+        } else if s.machines.status == .Ready && valid_reader_ticket(key) {
+            s.machines.status = .Joining
+            s.machines.failure = ""
+            s.machines.query = "@join:${key}"
+            cmds.after(std.time.millis(0), .Poll)
+        }
+        return
+    }
+}
+
+fn finish_machines(mut s: State, mut cmds: ui.Cmds<Msg>) -> bool {
+    if !machine_read(s.reader.target()) || s.reader.pending { return false }
+    let .Some(reply) = std.mem.replace(mut s.reader.reply, .None) else { return false }
+    let current = !s.reader.superseded && reply.route == s.reader.target() && s.machines.query == reply.route
+    s.reader.set_target("")
+    if s.menu != .Machines || !machine_target_available(s) { leave_machines(mut s); return true }
+    s.machines.query = ""
+    if s.machines.status == .Listing {
+        if current && reply.ok && valid_machine_choices(reply.machine_choices) {
+            s.machines.choices = move reply.machine_choices
+            s.machines.status = .Ready
+            highlight_picker(mut s, .None)
+            return true
+        }
+        s.machines.failure = "Couldn’t load machines. Reopen to retry."
+    } else if s.machines.status == .Joining && current && reply.ok && reply.machine_page is .Some(page) &&
+            reply.project_page is .Some(projects) && projects.selected.is_empty() &&
+            !preparing_files(s, .None) && accept_machine_page(s, page) {
+        install_machine_rows(mut s, page)
+        dismiss_menu(mut s, mut cmds)
+        select_machine(mut s, page, projects)
+        cmds.after(std.time.millis(0), .Poll)
+        return true
+    } else {
+        s.machines.failure = "Couldn’t connect. Check Machines in Settings."
+    }
+    s.machines.status = .Failed
+    s.machines.choices.clear()
+    s.picker.active = .None
+    true
+}

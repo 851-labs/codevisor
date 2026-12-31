@@ -33,7 +33,7 @@ export function stopActions({
     if (!promptSnapshot(page, queue)) return undefined
     let checkout
     try {
-      checkout = checkoutIdentity(route.root)
+      checkout = checkoutIdentity(route.root, route)
     } catch {
       return undefined
     }
@@ -61,7 +61,7 @@ export function stopActions({
       page.eventCursor < entry.cursor ||
       navigation.eventCursor < entry.navigation ||
       !isDeepStrictEqual(current.owner, route) ||
-      !isDeepStrictEqual(current.checkout, checkoutIdentity(route.root)) ||
+      !isDeepStrictEqual(current.checkout, checkoutIdentity(route.root, route)) ||
       current.turn.target !== stoppableTurn(route, navigation, page)?.target ||
       !isDeepStrictEqual(current.queue, promptSnapshot(page, queue))
     )

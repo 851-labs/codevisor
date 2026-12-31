@@ -45,7 +45,7 @@ function newOffer(route, navigation, page, follow, queue) {
   if (queue?.length && !turn) return undefined
   if (!target && !verify && !turn) return undefined
   try {
-    const checkout = checkoutIdentity(route.root)
+    const checkout = checkoutIdentity(route.root, route)
     return {
       route,
       owner: { ...route },

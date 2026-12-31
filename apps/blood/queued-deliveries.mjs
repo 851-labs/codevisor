@@ -18,7 +18,7 @@ export function receiptOwner(route, page) {
   const fields = ["id", "serverId", "projectId", "workspaceId", "createdAt"]
   if (fields.some((key) => session[key] !== route[key])) return unavailable
   try {
-    const checkout = checkoutIdentity(route.root)
+    const checkout = checkoutIdentity(route.root, route)
     return (entry) =>
       isDeepStrictEqual(entry.owner, route) && isDeepStrictEqual(entry.checkout, checkout)
   } catch {

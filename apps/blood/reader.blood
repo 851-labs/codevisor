@@ -36,6 +36,7 @@ fn Reader.set_target(mut r: Reader, move value: str) {
 }
 
 fn request(mut s: State, feed: bool = false) {
+    if s.machines.status != .Idle { leave_machines(mut s) }
     if !feed && s.feed.shown { leave_feed(mut s) }
     if s.navigation.selected_place is .Some { s.memory.dirty = true }
     leave_split(mut s)
@@ -107,7 +108,7 @@ fn request(mut s: State, feed: bool = false) {
     }
 }
 
-fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>, relay: str = "") {
     if r.blank is .Some { pump_tab(mut r, requests, replies, tick, mut cmds); return }
     if r.pending {
         if !tick { return }
@@ -153,7 +154,7 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
             else if r.bot_home() { "bot-history:${r.target()}:${r.earlier}" }
             else if r.reply is .Some(page) && !page.history_key.is_empty() { "history:${r.target()}:${r.earlier}" }
             else { "${r.target()}:${r.earlier}" }
-        r.pending = requests.try_send(move query) is .Ok
+        r.pending = requests.try_send(machine_query(relay, move query)) is .Ok
         if !r.pending && !r.earlier.is_empty() {
             r.earlier_error = true
             r.earlier = ""

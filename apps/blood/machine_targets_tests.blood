@@ -1,0 +1,398 @@
+namespace codevisor
+
+priv const OFFICE_CHOICE: str = "01954018-f7ce-4231-b5de-bdab061bc8c8"
+priv const OFFICE_ROOM: str = "e7ddfe6e-0c96-4808-bc0d-3e6861a477bc"
+priv const OFFICE_START: str = "e654b388-541d-41ce-be77-a613c8bc9b08"
+
+priv fn machines_sample() -> State {
+    let s = picker_sample()
+    s.discovery = .Ready
+    s.navigation.machine = "Studio"
+    s.navigation.machine_targets = true
+    s.navigation.connection = "interactive"
+    s.navigation.launch = "first"
+    s.navigation.projects = [Project { id: "garden", name: "Garden", git: true }]
+    s.navigation.workspaces = [
+        Workspace { id: "local", name: "Workspace", project: "Garden", section: "list", home: .Some(Tab { id: "local-chat", title: "Welcome" }) }
+    ]
+    s.navigation.grouping = "machine"
+    s.project = .Some(0)
+    s.model = .Some(Choice { provider: 0, model: 1 })
+    move s
+}
+
+priv fn machine_app() -> ContinuityPicker {
+    let app = ContinuityPicker { state: machines_sample(), scene: ui.Scene.new<Msg>(920.0, 620.0) }
+    app.scene.prefer(.Instant)
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    app.input(.Activate { id: picker_anchor(.Machines) })
+    assert app.scene.focused() == machine_search() && app.state.menu == .Machines
+    move app
+}
+
+priv fn machine_list() -> Reply {
+    Reply {
+        route: "@machines", ok: true
+        machine_choices: [
+            MachineChoice { key: OFFICE_CHOICE.clone(), name: "Upstairs", online: true, first: true }
+        ]
+    }
+}
+
+priv fn machine_row(id: str = "peer") -> Workspace {
+    Workspace {
+        id: id.clone(), name: "Review", project: "Lake Studio", project_group: "lake"
+        home: .Some(Tab { id: "conversation", title: "Review", harness: "a" })
+        tabs: [Tab { id: "details", title: "Details" }]
+    }
+}
+
+priv fn machine_join() -> Reply {
+    let page = MachinePage {
+        key: OFFICE_ROOM.clone(), name: "Upstairs", symbol: "desktopcomputer", launch: OFFICE_START.clone()
+        workspaces: [machine_row()]
+    }
+    let projects = ProjectPage { selected: "", projects: [Project { id: "lake", name: "Lake Studio", git: true }] }
+    Reply { route: "@join:${OFFICE_CHOICE}", ok: true, machine_page: .Some(move page), project_page: .Some(move projects) }
+}
+
+priv fn ContinuityPicker.machine_reply(mut app: ContinuityPicker, move reply: Reply) {
+    request_machines(mut app.state)
+    assert app.state.reader.target() == reply.route
+    app.state.reader.reply = .Some(move reply)
+    ui.dispatch_with(mut app.scene, mut app.state, .Poll, draw, |mut s, move _, move cmds| {
+        assert finish_machines(mut s, mut cmds)
+        move cmds
+    })
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+}
+
+priv fn joined_app() -> ContinuityPicker {
+    let app = machine_app()
+    app.machine_reply(machine_list())
+    app.input(.Commit { text: "upST" })
+    assert app.state.picker.active == .Some(0)
+    app.input(.Key { key: .Enter })
+    assert app.state.machines.status == .Joining && !remote_start(app.state)
+    app.machine_reply(machine_join())
+    assert app.state.menu == .Closed && app.state.machines.key == OFFICE_ROOM
+    move app
+}
+
+test "machine picker supports search and Return, preserves the prompt and clears local model approval" {
+    let app = joined_app()
+    assert app.state.draft.value() == "Keep this" && app.scene.focused() == draft_id(.None)
+    assert app.state.model is .None && app.state.navigation.catalog.is_empty()
+    assert app.state.reader.target() == "@models-refresh" && app.state.discovery == .Loading
+    assert run_project(app.state) is .None && app.state.project == .Some(0)
+    assert app.state.navigation.launch == "first" && run_nav(app.state).launch == OFFICE_START
+    assert app.state.navigation.workspaces.len() == 2
+    assert sidebar_group(app.state, 0) == "machine:local"
+    assert sidebar_group(app.state, 1) == "machine:${OFFICE_ROOM}"
+    assert connection_caption(app.state) == "Remote"
+    assert !can_pick(app.state, .None)
+    let revision = app.state.draft.revision()
+    let cmds = ui.Cmds.new<Msg>()
+    start_chat(mut app.state, revision, OFFICE_START, mut cmds)
+    assert app.state.opening is .None && app.state.menu == .Models
+    assert app.state.draft.value() == "Keep this"
+}
+
+test "machine picker scopes worktree choices and returns to the previous project and model" {
+    let app = joined_app()
+    app.models_reply(Reply { route: "@models-refresh", ok: true })
+    app.input(.Activate { id: picker_anchor(.Projects) })
+    app.input(.Commit { text: "lake" })
+    app.input(.Key { key: .Enter })
+    assert run_project(app.state) == .Some(0)
+    assert run_nav(app.state).projects[0].id == "lake"
+    app.input(.Activate { id: picker_anchor(.Locations) })
+    app.input(.Commit { text: "new" })
+    app.input(.Key { key: .Enter })
+    assert wants_worktree(app.state) && app.state.locations.is_empty()
+    app.input(.Activate { id: picker_anchor(.Machines) })
+    app.machine_reply(machine_list())
+    app.input(.Commit { text: "studio" })
+    app.input(.Key { key: .Enter })
+    assert !remote_start(app.state) && !wants_worktree(app.state)
+    assert app.state.model == .Some(Choice { provider: 0, model: 1 })
+    assert run_nav(app.state).projects[0].id == "garden"
+    assert run_nav(app.state).launch == "first" && app.state.draft.value() == "Keep this"
+    assert app.state.navigation.workspaces[1].relay == OFFICE_ROOM
+    assert connection_caption(app.state) == "Local"
+}
+
+test "machine picker refuses stale and disabled choices and does not auto-select on failure" {
+    let app = machine_app()
+    let reply = machine_list()
+    reply.machine_choices[0].changed = true
+    reply.machine_choices.push(MachineChoice { key: OFFICE_ROOM.clone(), name: "Laptop", online: false })
+    app.machine_reply(move reply)
+    for key in [OFFICE_CHOICE, OFFICE_ROOM, OFFICE_START] {
+        let _ = on(mut app.state, .ChooseMachine { key: key.clone() }, ui.Cmds.new<Msg>())
+        assert app.state.machines.status == .Ready && app.state.machines.query.is_empty()
+    }
+    app.input(.Key { key: .Escape })
+    assert app.state.menu == .Closed && app.state.machines.choices.is_empty()
+    app.input(.Activate { id: picker_anchor(.Machines) })
+    app.machine_reply(machine_list())
+    app.input(.Commit { text: "up" })
+    app.input(.Key { key: .Enter })
+    app.machine_reply(Reply { route: "@join:${OFFICE_CHOICE}", ok: false })
+    assert app.state.menu == .Machines && app.state.machines.status == .Failed
+    assert !app.state.machines.failure.is_empty() && !remote_start(app.state)
+    assert app.state.navigation.workspaces.len() == 1
+}
+
+test "machine picker only accepts unique chat workspaces with a valid remote owner" {
+    let s = machines_sample()
+    let joined = machine_join()
+    let .Some(page) = joined.machine_page else { assert false; return }
+    assert accept_machine_page(s, page)
+    page.workspaces.push(machine_row("next"))
+    assert !accept_machine_page(s, page)
+    page.workspaces = [machine_row("local")]
+    assert !accept_machine_page(s, page)
+    page.workspaces = [machine_row()]
+    page.workspaces[0].tabs[0].id = "LOCAL-chat"
+    assert !accept_machine_page(s, page)
+    page.workspaces[0].tabs[0].id = "other"
+    page.workspaces[0].tabs[0].kind = "terminal"
+    assert !accept_machine_page(s, page)
+    page.workspaces.clear()
+    page.key = "unscoped"
+    assert !accept_machine_page(s, page)
+}
+
+test "machine picker guards the connected interactive New Chat context" {
+    let s = machines_sample()
+    let cmds = ui.Cmds.new<Msg>()
+    for i in 0..5 {
+        s.workspace = if i == 0 { .Some(0) } else { .None }
+        s.bots = i == 1
+        s.demonstration = i == 2
+        s.navigation.connection = if i == 3 { "read-only" } else { "interactive" }
+        s.navigation.machine_targets = i != 4
+        open_menu(mut s, .Machines, mut cmds)
+        assert s.menu == .Closed && s.machines.query.is_empty()
+    }
+}
+
+test "machine picker drains cancelled joins without opening remote tabs or consuming the next request" {
+    let app = machine_app()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut app.state, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(first) && first == "@machines"
+    assert replies.try_send(machine_list()) is .Ok
+    read_views(mut app.state, requests, replies, true, mut cmds)
+    choose_machine(mut app.state, OFFICE_CHOICE, mut cmds)
+    read_views(mut app.state, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(join) && join == "@join:${OFFICE_CHOICE}"
+    app.input(.Key { key: .Escape })
+    assert app.state.reader.superseded && app.state.reader.pending
+    assert replies.try_send(machine_join()) is .Ok
+    read_views(mut app.state, requests, replies, true, mut cmds)
+    assert !remote_start(app.state) && app.state.navigation.workspaces.len() == 1
+    assert app.state.reader.target().is_empty() && !app.state.reader.pending
+    open_menu(mut app.state, .Machines, mut cmds)
+    read_views(mut app.state, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(next) && next == "@machines"
+}
+
+test "machine picker routes model inspection, launch and subsequent chat reads through the same authenticated room" {
+    let app = joined_app()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut app.state, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(first) && first == "@peer:${OFFICE_ROOM}:@models-refresh"
+    let source = picker_sample()
+    assert replies.try_send(Reply { route: "@models-refresh", ok: true, catalog: move source.navigation.catalog }) is .Ok
+    read_views(mut app.state, requests, replies, true, mut cmds)
+    select_model(mut app.state, Choice { provider: 0, model: 0 })
+    app.state.machines.project = .Some(0)
+    let rev = app.state.draft.revision()
+    let _ = on(mut app.state, .Submit { target: .None, ticket: "first", revision: rev, files: [] }, ui.Cmds.new<Msg>())
+    assert app.state.opening is .None
+    let _ = on(mut app.state, .Submit { target: .None, ticket: OFFICE_START.clone(), revision: rev, files: [] }, ui.Cmds.new<Msg>())
+    assert app.state.opening is .Some(opening) && opening.request.project == "lake"
+    read_views(mut app.state, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(post) && post.starts_with("@peer:${OFFICE_ROOM}:@launch:")
+    let fresh = Workspace {
+        id: "remote-new", name: "New", project: "Lake", home: .Some(Tab { id: "remote-chat", title: "Started", harness: "a" })
+    }
+    let response = Reply { route: "@launch", ok: true, ticket: OFFICE_START.clone(), next: "next", workspace: .Some(move fresh), delivery: "accepted" }
+    assert replies.try_send(move response) is .Ok
+    read_views(mut app.state, requests, replies, true, mut cmds)
+    assert current_relay(app.state) == OFFICE_ROOM && app.state.reader.wanted == "remote-chat"
+    assert app.state.navigation.launch == "first" && run_nav(app.state).launch == "next"
+    read_views(mut app.state, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(read) && read == "@peer:${OFFICE_ROOM}:remote-chat"
+    assert draft_relay(app.state, app.state.active_draft) == OFFICE_ROOM
+}
+
+test "machine picker retains staged files without sending and enforces the selected upload limit" {
+    let app = machine_app()
+    app.machine_reply(machine_list())
+    app.state.attachments.enabled = true
+    assert attach_card(mut app.state, .None, SelectedFile { id: "big", name: "Big.txt", size_bytes: 65 })
+    app.input(.Commit { text: "up" })
+    app.input(.Key { key: .Enter })
+    let reply = machine_join()
+    let .Some(page) = std.mem.replace(mut reply.machine_page, .None) else { assert false; return }
+    page.upload_limit = 64
+    reply.machine_page = .Some(move page)
+    app.machine_reply(move reply)
+    assert remote_start(app.state) && app.state.opening is .None
+    assert app.state.draft.files.len() == 1 && app.state.draft.files[0] == "big"
+    assert can_pick(app.state, .None) && !prompt_files_ready(app.state, .None)
+    assert !composer_warning(app.state).is_empty() && !ready_start(app.state)
+    let cmds = ui.Cmds.new<Msg>()
+    remove_attachment(mut app.state, .None, "big", mut cmds)
+    assert attach_card(mut app.state, .None, SelectedFile { id: "ok", name: "Limit.txt", size_bytes: 64 })
+    assert prompt_files_ready(app.state, .None) && composer_warning(app.state).is_empty()
+    assert app.state.navigation.workspaces[1].upload_limit == 64
+    local_machine(mut app.state)
+    assert upload_limit(app.state, .None) is .None
+    assert app.state.draft.files.len() == 1 && app.state.draft.files[0] == "ok"
+}
+
+test "machine picker checks chat attachments against each workspace independently" {
+    let s = machines_sample()
+    let remote = machine_workspace(machine_row(), OFFICE_ROOM, "Upstairs", 512)
+    s.navigation.workspaces.push(move remote)
+    s.drafts = [ChatDraft { route: "local-chat", workspace: "local" }, ChatDraft { route: "conversation", workspace: "peer" }]
+    assert attach_card(mut s, .Some(0), SelectedFile { id: "local", name: "A", size_bytes: 1024 })
+    assert attach_card(mut s, .Some(1), SelectedFile { id: "remote", name: "B", size_bytes: 1024 })
+    assert prompt_files_ready(s, .Some(0)) && !prompt_files_ready(s, .Some(1))
+    s.machines.upload_limit = 1048576
+    assert upload_limit(s, .Some(1)) == .Some(512)
+    s.attachments.cards[1].retained = true
+    assert prompt_files_ready(s, .Some(1))
+    s.navigation.workspaces[1].upload_limit = 0
+    assert !attach_card(mut s, .Some(1), SelectedFile { id: "no", name: "C", size_bytes: 1 })
+}
+
+test "machine picker cannot change the destination while a file chooser is open" {
+    let app = machine_app()
+    app.machine_reply(machine_list())
+    app.state.attachments.batch = .Some(FileBatch { target: .None })
+    let cmds = ui.Cmds.new<Msg>()
+    choose_machine(mut app.state, OFFICE_CHOICE, mut cmds)
+    assert !remote_start(app.state) && !app.state.machines.failure.is_empty()
+    assert app.state.machines.status == .Ready && app.state.machines.query.is_empty()
+    let reply = machine_join()
+    let .Some(page) = reply.machine_page else { assert false; return }
+    page.upload_limit = 33554433
+    assert !accept_machine_page(app.state, page)
+}
+
+priv fn machine_update() -> Reply {
+    let result = machine_join()
+    result.route = "@sidebar"
+    result.project_page = .None
+    result.unchanged = true
+    move result
+}
+
+test "machine picker accepts remote tab arrivals even when the local sidebar is unchanged" {
+    let app = joined_app()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let reply = machine_update()
+    let .Some(page) = std.mem.replace(mut reply.machine_page, .None) else { assert false; return }
+    page.workspaces[0].name = "Sketchbook"
+    page.workspaces[0].tabs[0].title = "Garden notes"
+    page.workspaces[0].tabs[0].mark = "working"
+    page.workspaces[0].tabs.push(Tab { id: "peer-two", title: "Details" })
+    page.workspaces.push(Workspace { id: "new-row", name: "Another", project: "Lake", home: .Some(Tab { id: "new-chat", title: "Another chat" }) })
+    reply.machine_page = .Some(move page)
+    app.state.pulse.pending = true
+    assert replies.try_send(move reply) is .Ok
+    assert sidebar_tick(mut app.state, requests, replies, 1000)
+    assert app.state.navigation.workspaces.len() == 3
+    assert app.state.navigation.workspaces[0].name == "Workspace"
+    assert app.state.navigation.workspaces[1].name == "Sketchbook"
+    assert app.state.navigation.workspaces[1].tabs[0].title == "Garden notes"
+    assert app.state.navigation.workspaces[1].tabs[0].mark == "working"
+    assert app.state.navigation.workspaces[1].tabs[1].id == "peer-two"
+    assert app.state.navigation.workspaces[2].relay == OFFICE_ROOM
+    assert run_nav(app.state).launch == OFFICE_START && app.state.draft.value() == "Keep this"
+}
+
+test "machine picker keeps a withdrawn workspace accessible while it owns a local draft" {
+    let app = joined_app()
+    let reply = machine_update()
+    let .Some(page) = std.mem.replace(mut reply.machine_page, .None) else { assert false; return }
+    page.workspaces.clear()
+    reply.machine_page = .Some(move page)
+    let draft = ChatDraft { route: "conversation", workspace: "peer" }
+    draft.field.insert("keep these notes")
+    app.state.drafts.push(move draft)
+    assert refresh_machine_page(mut app.state, reply)
+    assert app.state.navigation.workspaces[1].relay_missing
+    assert sidebar_order(app.state).len() == 2
+    app.state.workspace = .Some(1)
+    app.state.active_draft = .Some(0)
+    assert missing_machine_chat(app.state) && !can_submit(app.state, 0)
+    assert composer_warning(app.state).contains("no longer available")
+    assert app.state.drafts[0].field.value() == "keep these notes"
+    app.state.workspace = .None
+    app.state.active_draft = .None
+    app.state.drafts.clear()
+    assert sidebar_order(app.state).len() == 1
+    let fresh = machine_update()
+    assert refresh_machine_page(mut app.state, fresh)
+    assert !app.state.navigation.workspaces[1].relay_missing
+    assert sidebar_order(app.state).len() == 2
+}
+
+test "machine picker preserves removed tab indices and rejects remote additions that collide locally" {
+    let app = joined_app()
+    let reply = machine_update()
+    let .Some(page) = std.mem.replace(mut reply.machine_page, .None) else { assert false; return }
+    page.workspaces[0].tabs = [Tab { id: "local-chat", title: "Conflicting" }]
+    assert !accept_machine_page(app.state, page)
+    page.workspaces[0].tabs.clear()
+    reply.machine_page = .Some(move page)
+    app.state.workspace = .Some(1)
+    app.state.tab = .Some(0)
+    assert refresh_machine_page(mut app.state, reply)
+    assert missing_machine_chat(app.state)
+    assert app.state.navigation.workspaces[1].tabs[0].id == "details"
+    let fresh = machine_update()
+    assert refresh_machine_page(mut app.state, fresh)
+    assert !missing_machine_chat(app.state)
+    assert app.state.navigation.workspaces[1].tabs.len() == 1
+}
+
+test "machine picker ignores background pages from a different room or a stale local cursor" {
+    let app = joined_app()
+    let reply = machine_update()
+    let .Some(page) = std.mem.replace(mut reply.machine_page, .None) else { assert false; return }
+    page.key = OFFICE_CHOICE.clone()
+    page.workspaces.clear()
+    reply.machine_page = .Some(move page)
+    assert !refresh_machine_page(mut app.state, reply)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let stale = machine_update()
+    let .Some(old) = std.mem.replace(mut stale.machine_page, .None) else { assert false; return }
+    old.workspaces.clear()
+    stale.machine_page = .Some(move old)
+    app.state.pulse.through = 1
+    app.state.pulse.pending = true
+    assert replies.try_send(move stale) is .Ok
+    let _ = sidebar_tick(mut app.state, requests, replies, 1000)
+    assert !app.state.navigation.workspaces[1].relay_missing
+}

@@ -1,6 +1,7 @@
 namespace codevisor
 
 struct State {
+    machines: MachineTargets = MachineTargets {}
     feed: FeedView = FeedView {}
     call: BotCall = BotCall {}
     native_titlebar: bool = false

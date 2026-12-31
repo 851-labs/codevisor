@@ -6,6 +6,7 @@ import { finished } from "node:stream"
 import { modeReply } from "./agent-modes.mjs"
 import { fieldId, parameterText } from "./capability-fields.mjs"
 import { imageByteLimit } from "./image-input.mjs"
+import { peerReply } from "./machine-reader.mjs"
 import {
   copyResponse,
   originalResponse,
@@ -303,6 +304,7 @@ async function responseParts(route, open, callbacks) {
   const key = separator < 0 ? "" : route.slice(0, separator)
   if (key === "@preferences") return changeReply(route, key, callbacks.preferences)
   if (callbacks.offline) return undefined
+  if (key === "@peer") return peerReply(route, callbacks.peer, responseParts)
 
   const { files, picture, thumbnail, original, workspaceOriginal } = callbacks
   const failure = { route: key, ok: false }
@@ -362,7 +364,6 @@ async function responseParts(route, open, callbacks) {
   const reply = await Promise.resolve(open(route)).catch(() => ({ route, ok: false, lines: [] }))
   return jsonReply(reply, { route, ok: false })
 }
-
 async function dismissBotReply(line, failure, dismiss) {
   const { route } = failure
   if (!dismiss || Buffer.byteLength(line) > maxDismissLineBytes) return failure

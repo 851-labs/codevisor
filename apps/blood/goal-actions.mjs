@@ -76,7 +76,7 @@ function identity(route, navigation, page, local = true) {
     agent: session.agentSessionId,
     account: session.harnessAccountId,
     harness: session.harnessId,
-    checkout: local ? checkoutIdentity(route.root) : undefined,
+    checkout: local ? checkoutIdentity(route.root, route) : undefined,
     checkoutCreated: checkout.createdAt,
     project: project.createdAt,
     pane: pane?.createdAt

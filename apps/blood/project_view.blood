@@ -25,12 +25,12 @@ fn choice_divider(i: u64, colors: Palette, mut v: ui.View<Msg>) {
 
 fn project_menu(s: State, rect: ui.Rect, mut v: ui.View<Msg>) {
     let panel = choice_panel(s, mut v)
-    let rows = ordered_projects(s.navigation, s.query)
+    let rows = ordered_projects(run_nav(s), s.query)
     let pad = ui.Insets { left: 5.0, right: 5.0, top: 5.0, bottom: 4.0 }
     v.col("projects", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), pad, style: panel }) { mut v =>
         chooser_search(s, s.query, .Projects { rows: rows.keys(s) }, mut v)
         v.spacer("before", .Fill, .Fixed(4.0))
-        if s.navigation.project_star_error {
+        if run_nav(s).project_star_error {
             v.row("error", ui.Box { h: .Fixed(22.0), align: .Center, justify: .Center }) { mut v =>
                 label(mut v, "message", "Couldn’t load favorites", 12.0, ui.FACE_REGULAR, s.colors.body)
             }
@@ -63,23 +63,23 @@ priv fn project_item(s: State, choice: ProjectOption, active: bool, favorite: bo
     let c = s.colors
     let style = selection(c, mut v, active)
     let pad = ui.Insets { left: 11.0, right: 2.0 }
-    let name = choice.title(s.navigation)
-    v.row(choice.key(s.navigation), ui.Box { h: .Fixed(24.0), align: .Center, pad, style }) { mut v =>
+    let name = choice.title(run_nav(s))
+    v.row(choice.key(run_nav(s)), ui.Box { h: .Fixed(24.0), align: .Center, pad, style }) { mut v =>
         v.on_click(.Project { index: choice.index })
         action_name(mut v, name)
-        choice_check(s, s.project == choice.index, mut v)
+        choice_check(s, run_project(s) == choice.index, mut v)
         symbol(mut v, "icon", project_symbol(choice.index), 12.0, 16.0, c.group_title)
         v.spacer("after", .Fixed(8.0), .Fill)
         project_label(name, width - 90.0, c.choice_text, mut v)
         let id = v.scope_id()
-        if s.navigation.can_star_projects && s.project_star is .None && (active || v.hover_within(id)) {
+        if run_nav(s).can_star_projects && s.project_star is .None && (active || v.hover_within(id)) {
             let action = if favorite { "Remove from Favorites" } else { "Add to Favorites" }
             let button = IconButton {
                 title: "${action} — ${name}"
                 glyph: if favorite { "star.slash" } else { "star" }
                 size: 22.0, face: 12.0, side: 14.0, color: c.body
             }
-            icon_button(mut v, "favorite", button, .ProjectStar { id: choice.id(s.navigation), favorite: !favorite })
+            icon_button(mut v, "favorite", button, .ProjectStar { id: choice.id(run_nav(s)), favorite: !favorite })
         }
     }
 }
@@ -95,6 +95,7 @@ fn project_footer_title(menu: Menu) -> str {
 }
 
 fn project_footer(s: State, index: u64, mut v: ui.View<Msg>) {
+    if remote_start(s) { return }
     let title = project_footer_title(s.menu)
     v.spacer("list-end", .Fill, .Fixed(4.0))
     let line = v.style(ui.Style { bg: .Some(ink(s.colors.choice_separator)) })

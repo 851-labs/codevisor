@@ -55,7 +55,7 @@ export function retryActions({ routes, delivery, check, verify, write }) {
     return {
       turn,
       owner: { ...route },
-      checkout: checkoutIdentity(route.root),
+      checkout: checkoutIdentity(route.root, route),
       sequence: page.items.at(-1).sequence,
       navigation: navigation.eventCursor
     }

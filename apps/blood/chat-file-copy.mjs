@@ -129,7 +129,7 @@ function copyTransfer(file, download, verify, signal, controller, beforePublish)
   }
 
   async function request() {
-    const response = await download(file.fileId, false, signal)
+    const response = await download(file.fileId, false, signal, file.sizeBytes)
     if (signal.aborted) {
       void response.body?.cancel().catch(() => {})
       throw unavailable()

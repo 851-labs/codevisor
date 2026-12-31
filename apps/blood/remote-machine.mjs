@@ -4,7 +4,7 @@ function requireCurrent(value) {
   if (!value) throw new Error("The machine identity changed.")
 }
 
-function match(local, target, remote) {
+export function matchMachine(local, target, remote) {
   requireCurrent(remote?.id === target.serverId && remote.id !== local.id)
   requireCurrent(validId(remote.machineId) && remote.machineId !== local.machineId)
   requireCurrent(
@@ -29,11 +29,11 @@ export async function remoteMachine(
   await verify()
   const peer = await connect({ target, cloud, signal })
   try {
-    const remote = match(info, target, await peer.get("info"))
+    const remote = matchMachine(info, target, await peer.get("info"))
     await verify()
     if (!action) return remote
     const result = await action({ remote, get: peer.get })
-    const latest = match(info, target, await peer.get("info"))
+    const latest = matchMachine(info, target, await peer.get("info"))
     requireCurrent(latest.machineId === remote.machineId && latest.kind === remote.kind)
     await verify()
     return result

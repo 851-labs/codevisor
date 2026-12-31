@@ -166,6 +166,7 @@ fn sidebar_action(mut s: State, move action: SidebarAction, mut cmds: ui.Cmds<Ms
         if generation != s.generation || group_chat_target(s, index, key) != .Some(project.clone()) { return }
         let .Some(choice) = project_option(s.navigation, project) else { return }
         show_composer(mut s, mut cmds)
+        local_machine(mut s)
         s.project = choice.index
         save_default_project(mut s)
         inspect_parameters(mut s)

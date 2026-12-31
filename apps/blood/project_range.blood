@@ -33,7 +33,7 @@ fn show_project_row(port: ui.Id, i: u64, favorites: u64, mut scene: ui.Scene<Msg
 fn follow_project_rows(mut s: State, port: ui.Id, changed: bool, mut scene: ui.Scene<Msg>) -> bool {
     let offset = scene.scroll_of(port)
     let height = if scene.rect_of(port) is .Some(rect) { rect.h } else { 0.0 }
-    let moving = s.navigation.projects.len() >= 64 &&
+    let moving = run_nav(s).projects.len() >= 64 &&
         (s.picker.port != port || s.picker.offset != offset || s.picker.port_height != height)
     s.picker.port = port
     s.picker.offset = offset

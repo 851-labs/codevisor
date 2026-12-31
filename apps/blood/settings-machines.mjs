@@ -40,7 +40,7 @@ export async function machinesPanel({
     verify(info)
     const result = await get("machines")
     verify(info)
-    return roster(result, server)
+    return machineRoster(result, server)
   }
 
   async function overview(snapshot) {
@@ -166,7 +166,7 @@ export async function machinesPanel({
         200
       )
       refresh()
-      const updated = roster(result, server)
+      const updated = machineRoster(result, server)
       if (updated.ids.has(target.id.toLowerCase())) throw new Error(changed)
       return list(await overview(updated))
     } catch {
@@ -207,7 +207,7 @@ function sameServer(info, server) {
   )
 }
 
-function roster(result, server) {
+export function machineRoster(result, server) {
   if (!Array.isArray(result?.machines)) throw new Error(changed)
   const ids = new Set()
   const privateLabels = new Set([server.machineId, server.cloudDeviceId])

@@ -176,6 +176,7 @@ export function liveActions({
     return { route, workspace: entry, before: order[index + 1]?.id }
   }
   const launcher = new Launcher({
+    info,
     sides,
     server,
     get,

@@ -120,9 +120,12 @@ export function relayPair(lib, options = {}) {
             lib.httpChannelHandler("http://127.0.0.1:55555", (error) => errors.push(error))(channel)
             return
           }
+          const chunks = []
           channel.onData = (value) => {
+            if (value.kind === "chunk") chunks.push(Buffer.from(value.data, "base64url"))
             if (value.kind !== "end") return
-            if (options.handle) options.handle({ channel, socket, transmit, server })
+            if (options.handle)
+              options.handle({ channel, socket, transmit, server, body: Buffer.concat(chunks) })
             else transmit(channel)
           }
         }

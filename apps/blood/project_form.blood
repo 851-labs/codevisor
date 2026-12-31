@@ -144,6 +144,7 @@ fn accept_project(mut s: State, move page: ProjectPage, mut cmds: ui.Cmds<Msg>) 
         dismiss_project_form(mut s, mut cmds)
     } else {
         close_project_form(mut s)
+        local_machine(mut s)
         s.project = next
         show_composer(mut s, mut cmds)
         save_default_project(mut s)

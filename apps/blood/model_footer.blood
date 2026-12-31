@@ -10,7 +10,7 @@ fn model_footer(s: State) -> Option<ModelFooter> {
 
 fn model_footer_action(s: State) -> Option<ModelFooter> {
     if can_refresh_models(s) { return .Some(.Refresh) }
-    if s.navigation.has_harnesses && s.workspace is .None && !s.bots { return .Some(.Manage) }
+    if !remote_start(s) && s.navigation.has_harnesses && s.workspace is .None && !s.bots { return .Some(.Manage) }
     .None
 }
 

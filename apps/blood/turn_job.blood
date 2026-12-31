@@ -46,7 +46,7 @@ fn start_turn_job(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cm
     if !job.current(s) { return false }
     let json = std.json.encode<TurnRequest>(job.request)
     let action = if job.kind == .Stop { "@stop" } else { "@retry" }
-    if requests.try_send("${action}:${json}") is .Ok {
+    if requests.try_send(machine_query(current_relay(s), "${action}:${json}")) is .Ok {
         job.pending = true
         s.turn_job = .Some(move job)
         cmds.after(std.time.millis(32), .Poll)

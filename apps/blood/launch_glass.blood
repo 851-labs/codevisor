@@ -41,7 +41,7 @@ priv fn run_widths(s: State, width: f32, name: str, machine: bool, location: boo
     let project = std.f32.ceil(v.measure_text(name, font))
     let host = 0.0f32
     if machine {
-        let natural = std.f32.ceil(v.measure_text(s.navigation.machine, font))
+        let natural = std.f32.ceil(v.measure_text(run_nav(s).machine, font))
         host = std.num.min(natural, std.num.max(std.f32.floor(space * 0.5), space - project))
     }
     RunWidths { machine: host, project: std.num.min(project, space - host), location: location_width }
@@ -49,8 +49,8 @@ priv fn run_widths(s: State, width: f32, name: str, machine: bool, location: boo
 
 fn project_bar(s: State, width: f32, mut v: ui.View<Msg>) {
     let location = git_project(s) is .Some
-    let machine = s.navigation.has_sandbox_choices && !s.navigation.machine.is_empty()
-    let name = if s.project is .Some(i) { s.navigation.projects[i].name } else { "No project" }
+    let machine = (s.navigation.has_sandbox_choices || s.navigation.machine_targets) && !s.navigation.machine.is_empty()
+    let name = if run_project(s) is .Some(i) { run_nav(s).projects[i].name } else { "No project" }
     let widths = run_widths(s, width, name, machine, location, mut v)
     let c = s.colors
     let style = v.style(launch_options_style(s, v))
@@ -58,10 +58,16 @@ fn project_bar(s: State, width: f32, mut v: ui.View<Msg>) {
     v.row("options", ui.Box { w: .Hug, h: .Fixed(LAUNCH_OPTIONS_HEIGHT), align: .Center, pad, style }) { mut v =>
         let project = v.is_hovered(v.scope_id().child("project"))
         if machine {
-            let chip = run_box(widths.machine + MACHINE_ICON - RUN_ICON, ui.StyleId.none())
+            let interactive = machine_target_available(s)
+            let background = if interactive { chip_feedback(c, "machine-choice", mut v) } else { ui.StyleId.none() }
+            let chip = run_box(widths.machine + MACHINE_ICON - RUN_ICON, background)
             v.row("machine-choice", chip) { mut v =>
-                symbol(mut v, "machine", s.navigation.symbol, 12.0, MACHINE_ICON, c.composer_icon)
-                truncated(mut v, "host", s.navigation.machine, 12.0, ui.FACE_REGULAR, widths.machine, c.label)
+                if interactive {
+                    v.on_click(.Open { menu: .Machines })
+                    action_name(mut v, "Choose machine")
+                }
+                symbol(mut v, "machine", run_nav(s).symbol, 12.0, MACHINE_ICON, c.composer_icon)
+                truncated(mut v, "host", run_nav(s).machine, 12.0, ui.FACE_REGULAR, widths.machine, c.label)
             }
             launch_rule(c, "rule", project, mut v)
         }
@@ -69,7 +75,7 @@ fn project_bar(s: State, width: f32, mut v: ui.View<Msg>) {
         v.row("project", chip) { mut v =>
             v.on_click(.Open { menu: .Projects })
             action_name(mut v, "Project")
-            symbol(mut v, "folder", project_symbol(s.project), 12.0, RUN_ICON, c.composer_icon)
+            symbol(mut v, "folder", project_symbol(run_project(s)), 12.0, RUN_ICON, c.composer_icon)
             truncated(mut v, "name", name, 12.0, ui.FACE_REGULAR, widths.project, c.label)
         }
         if location {
