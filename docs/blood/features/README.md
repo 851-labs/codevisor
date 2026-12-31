@@ -32,3 +32,6 @@ Baseline [cd7dff35b](../../../apps/macos/Codevisor) and [shared Swift](../../../
 | [Harness installation, profiles and sign-in](harnesses.md)     | L    | Machines, sync, updates, composer                     |
 | [Plugin catalog, accounts, MCP and events](plugins.md)         | XL   | Machines, sync, account, permissions                  |
 | [Skills library and remote import](skills.md)                  | M    | Machines, sync, composer                              |
+| [Attention, notifications and sounds](notifications.md)        | M    | Sessions, sidebar, settings, menu bar                 |
+| [Voice previews and bot calls](voice.md)                       | M    | Bots, machines, settings, audio permissions           |
+| [Menu bar, Dock and app lifetime](menu-bar.md)                 | S    | Launch, settings, notifications, updates              |
