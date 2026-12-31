@@ -200,6 +200,9 @@ priv fn select_machine(mut s: State, page: MachinePage, projects: ProjectPage) {
         machine: page.name.clone()
         symbol: if s.machines.sandbox { "cube" } else { page.symbol.clone() }
         projects: projects.projects.clone()
+        project_stars: projects.project_stars.clone()
+        can_star_projects: projects.can_star_projects
+        project_star_error: projects.project_star_error
         new_chat_defaults: if s.machines.sandbox { .None } else { page.new_chat_defaults.clone() }
     }
     if !same { s.machines.locations.clear() }
@@ -238,6 +241,7 @@ fn choose_machine(mut s: State, key: str, mut cmds: ui.Cmds<Msg>) {
 
 fn machine_project_matches(s: State, route: str, page: MachinePage, items: ProjectPage) -> bool {
     let bound = !page.sandbox_project.is_empty()
+    if !valid_project_stars(items) || (bound && (items.can_star_projects || !items.project_stars.is_empty())) { return false }
     for row in s.machines.choices {
         if route != "@join:${row.key}" { continue }
         if row.sandbox != bound || row.changed || !row.online { return false }

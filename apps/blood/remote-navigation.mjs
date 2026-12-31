@@ -39,7 +39,7 @@ export function machineRegistry({
   routes,
   folders,
   settings,
-  updateDefaults
+  updatePreferences
 }) {
   for (const row of view.workspaces) tree.assign(row, routes, navigation)
   sides.stage(view.workspaces, navigation)()
@@ -67,9 +67,9 @@ export function machineRegistry({
     folders.clear()
     for (const [key, folder] of next) folders.set(key, folder)
     view.projects = projects
-    updateDefaults?.(listing, projects)
     settings.extend(listing, projects)
     settings.refresh()
+    return updatePreferences?.(listing, projects)
   }
 
   async function prepare(select) {
@@ -135,7 +135,7 @@ export function machineRegistry({
       requireCurrent(at >= through)
       revision++
       through = at
-      installProjects(listing, projects, next)
+      return installProjects(listing, projects, next)
     },
     attention: attention.change,
     listed,

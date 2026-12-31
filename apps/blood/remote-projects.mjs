@@ -269,8 +269,8 @@ export function remoteProjects(info, transport, registry) {
     const project_page = { selected: record.id, projects }
     ensure(Buffer.byteLength(JSON.stringify(project_page)) < 900000)
     await transport.checkMachine()
-    registry.installProjects(after, projects, next)
-    return project_page
+    const preferences = registry.installProjects(after, projects, next)
+    return { ...project_page, ...preferences }
   }
 
   async function dispatch(input) {

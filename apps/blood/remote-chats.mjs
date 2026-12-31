@@ -13,6 +13,7 @@ import { modelFavorites } from "./model-favorites.mjs"
 import { modelScope } from "./model-scope.mjs"
 import { pickerSettings } from "./picker-settings.mjs"
 import { projectDefaults } from "./project-defaults.mjs"
+import { projectStars } from "./project-stars.mjs"
 import { validId } from "./records.mjs"
 import { remoteCheckouts } from "./remote-checkout.mjs"
 import { machineRegistry } from "./remote-navigation.mjs"
@@ -104,12 +105,18 @@ async function room(transport, target, storage, assets) {
   const sides = sideTargets(info.id, get, info)
   const settings = modelScope({ info, navigation, projects: view.projects, sides, get, defaults })
   const choices = { settings }
-  function updateDefaults(listing, projects) {
+  function updatePreferences(listing, projects) {
     if (!transport.sandbox && storage) {
       choices.defaults = projectDefaults({ storage, info, navigation: listing, projects, get })
+      const options = { projects }
+      choices.stars = projectStars({ repo: storage, info, navigation: listing, view: options, get })
+      delete options.projects
+      view.project_preferences = options
+      return options
     }
+    return undefined
   }
-  updateDefaults(navigation, view.projects)
+  updatePreferences(navigation, view.projects)
   const models = worktreeModels({
     mode: "interactive",
     live: true,
@@ -174,7 +181,7 @@ async function room(transport, target, storage, assets) {
     routes,
     folders,
     settings,
-    updateDefaults
+    updatePreferences
   })
   async function inspect(expected) {
     const listing = await get("navigation")
@@ -311,6 +318,13 @@ async function room(transport, target, storage, assets) {
           return models.change(line)
         }
       }),
+    async star(line) {
+      if (!choices.stars) return undefined
+      await transport.checkMachine()
+      const reply = await choices.stars.change(line)
+      if (reply.ok) view.project_preferences.project_stars = reply.project_stars
+      return reply
+    },
     async favorite(line) {
       await transport.checkMachine()
       return picker?.change(line)
