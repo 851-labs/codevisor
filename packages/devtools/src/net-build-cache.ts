@@ -4,7 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { ensureStoreEntry, pruneStore, touchStoreEntry } from "./apfs-clone.ts"
 import { withArtifactLock } from "./artifact-lock.ts"
 import { formatElapsed } from "./build-progress.ts"
-import { captureCommand, runCommand } from "./commands.ts"
+import { captureCommand, runHeavyCommand } from "./commands.ts"
 import { pathExists } from "./files.ts"
 
 type Environment = Readonly<Record<string, string | undefined>>
@@ -96,7 +96,7 @@ async function plannedBuild(shared: SharedNetTask): Promise<PlannedBuild> {
 
 async function runTurbo(shared: SharedNetTask, extra: ReadonlyArray<string>): Promise<void> {
   const { command, args } = turboInvocation(shared, extra)
-  await runCommand(command, args, { cwd: shared.repoRoot, env: shared.environment })
+  await runHeavyCommand(command, args, { cwd: shared.repoRoot, env: shared.environment })
 }
 
 function turboInvocation(shared: SharedNetTask, extra: ReadonlyArray<string>): TurboCommand {

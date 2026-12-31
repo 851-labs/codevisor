@@ -29,9 +29,11 @@ async function compile(tool, binary, dev) {
     MACOSX_DEPLOYMENT_TARGET: "15.0"
   })
   const options = { cwd, env, stdio: "inherit" }
-  execFileSync(tool, ["--frozen", "check", "."], options)
-  execFileSync(tool, ["--frozen", "lint", "."], options)
-  execFileSync(tool, [...buildPlan(dev).args, "codevisor.installed.main", "-o", binary], options)
+  const blood = (...words) =>
+    execFileSync(process.execPath, [join(repo, "scripts/heavy.mjs"), tool, ...words], options)
+  blood("--frozen", "check", ".")
+  blood("--frozen", "lint", ".")
+  blood(...buildPlan(dev).args, "codevisor.installed.main", "-o", binary)
   return kitNotices(cwd)
 }
 

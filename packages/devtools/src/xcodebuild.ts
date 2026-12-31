@@ -4,6 +4,7 @@ import { join, resolve as resolvePath } from "node:path"
 
 import { describeExit, waitForExit } from "./child-processes.ts"
 import { compilationCacheSettings, prepareCompilationCache } from "./compilation-cache.ts"
+import { type CoreGrant, takeCores } from "./cpu-queue.ts"
 import { type DevelopmentLayout, developmentLayout } from "./dev-layout.ts"
 import { prepareSwiftArtifacts } from "./swift-artifacts.ts"
 
@@ -127,6 +128,24 @@ async function spawnXcodebuild(
   xcodeArguments: ReadonlyArray<string>,
   options: XcodebuildOptions
 ): Promise<void> {
+  const grant = await takeCores({ environment: { ...process.env, ...options.environment } })
+  try {
+    await runQueuedXcodebuild(repoRoot, limitedTo(grant.cores, xcodeArguments), options, grant)
+  } finally {
+    grant.release()
+  }
+}
+
+function limitedTo(cores: number, args: ReadonlyArray<string>): ReadonlyArray<string> {
+  return args.includes("-jobs") || process.env.CI ? args : ["-jobs", String(cores), ...args]
+}
+
+async function runQueuedXcodebuild(
+  repoRoot: string,
+  xcodeArguments: ReadonlyArray<string>,
+  options: XcodebuildOptions,
+  grant: CoreGrant
+): Promise<void> {
   console.log(`\n$ xcodebuild ${xcodeArguments.join(" ")}`)
   const environment = options.environment ?? process.env
   const formatted = options.stdio === undefined && formatsForGitHub(environment)
@@ -135,6 +154,7 @@ async function spawnXcodebuild(
     env: environment,
     stdio: formatted ? ["inherit", "pipe", "pipe"] : (options.stdio ?? "inherit")
   })
+  if (child.pid !== undefined) grant.usedBy(child.pid)
   const formatter = formatted ? pipeThroughXcbeautify(child, environment) : undefined
   const result = await waitForExit(child)
   if (formatter !== undefined) await waitForExit(formatter)

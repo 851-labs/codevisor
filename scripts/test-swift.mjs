@@ -4,6 +4,7 @@ import { availableParallelism } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { queueThisScript } from "../packages/devtools/src/cpu-queue.ts"
 import { developmentLayout } from "../packages/devtools/src/dev-layout.ts"
 import { prepareSwiftPackage } from "../packages/devtools/src/swift-artifacts.ts"
 import { announce, quietLimitMs, runRetryingStall } from "./swift-stall.mjs"
@@ -43,7 +44,7 @@ export async function runSwiftTests(
     }
   }
   const steps = [
-    { swift: ["build", "--build-tests", "--package-path", swiftPackagePath] },
+    { swift: ["build", "--build-tests", "--package-path", swiftPackagePath, ...jobs()] },
     {
       bundles: swiftPackagePath,
       selection: ["--skip", mainSerialExecutorFilter, ...hardwareCodecSelection]
@@ -69,6 +70,11 @@ export async function runSwiftTests(
     if (status !== 0) return status
   }
   return 0
+}
+
+function jobs() {
+  const cores = process.env.CODEVISOR_BUILD_CORES
+  return cores === undefined ? [] : ["--jobs", cores]
 }
 
 function runSwift(command, args, options) {
@@ -167,7 +173,14 @@ export async function runTestBundles(packagePath, selection, run = runSwift) {
     }
   }
   await Promise.all(
-    Array.from({ length: Math.max(2, Math.floor(availableParallelism() / 2)) }, worker)
+    Array.from(
+      {
+        length:
+          Number(process.env.CODEVISOR_BUILD_CORES) ||
+          Math.max(2, Math.floor(availableParallelism() / 2))
+      },
+      worker
+    )
   )
   return status
 }
@@ -226,6 +239,7 @@ const finishedTestLine =
   /^\S+ Test (?!case )(.+?)(?: with \d+ test cases?)? (?:passed|failed) after [\d.]+ seconds/gm
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await queueThisScript()
   const net = spawnSync("node", ["scripts/net-artifact.mjs", "ensure-swift"], {
     cwd: repoRoot,
     stdio: "inherit"

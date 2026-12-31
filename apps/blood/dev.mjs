@@ -98,7 +98,9 @@ function compile(args, libraries = []) {
     env.MACOSX_DEPLOYMENT_TARGET = "15.0"
     args = kitArgs(args)
   }
-  const invoke = (directory) => spawnSync(tool, args, { cwd: directory, stdio: "inherit", env })
+  const queued = [join(repo, "scripts/heavy.mjs"), tool, ...args]
+  const invoke = (directory) =>
+    spawnSync(process.execPath, queued, { cwd: directory, stdio: "inherit", env })
   const native = args[1] === "build" || args[1] === "test"
   const child =
     process.platform === "win32" && native

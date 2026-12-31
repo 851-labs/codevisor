@@ -477,6 +477,30 @@ bun run build:ios
 - `bun run build:pixelbook` builds the PixelBook app the same way, and
   `bun run xcode:list` lists the macOS project's schemes and targets.
 
+## The build queue
+
+Many agents build on one Mac, so all heavy commands of ours share one queue.
+Blood, Xcode, Swift tests, `bun run build`, `typecheck` and `test`, and the
+Rust library ask it for cores by themselves. You don't need to do anything.
+
+- It hands out 80% of the Mac's cores, usually 4 to a command. It counts what
+  runs outside the queue too, such as a virtual machine, and then hands out
+  less. One build always runs.
+- Three cores are kept for short commands: `check`, `lint` and a picked test
+  of Blood. They don't wait behind long builds.
+- A dev runner holds cores while it builds, not while the app runs.
+- `This Mac is busy with other builds; waiting for a turn` means that your
+  command is in line. Leave it, and give it a long timeout or run it in the
+  background. Starting it again puts it at the end.
+- A killed command gives its cores back at once. When its compiler still
+  runs, they come back when that ends.
+- Put a heavy command that isn't one of our scripts in the queue yourself:
+  `node scripts/heavy.mjs <command>`, or `node scripts/heavy.mjs --short
+<command>` when it takes a few seconds, such as one test file.
+
+The code is `packages/devtools/src/cpu-queue.ts`. CI, Linux and Windows don't
+queue.
+
 ## Shared artifacts and disk
 
 Version-pinned inputs live once under `~/.codevisor-development/artifacts/`
