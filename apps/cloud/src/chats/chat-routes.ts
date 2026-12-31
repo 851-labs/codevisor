@@ -63,16 +63,26 @@ interface ChatChange {
   readonly retry?: boolean
 }
 
-const lockedChat = async (tx: CloudQueries, chatId: string, machine: AuthenticatedMachine) => {
-  await tx
-    .insert(schema.cloudChat)
-    .values({ chatId, userId: machine.userId, deviceId: machine.deviceId, updatedAt: Date.now() })
-    .onConflictDoNothing()
+const chatForUpdate = async (tx: CloudQueries, chatId: string) => {
   const [chat] = await tx
     .select()
     .from(schema.cloudChat)
     .where(eq(schema.cloudChat.chatId, chatId))
     .for("update")
+  return chat
+}
+
+const newChat = async (tx: CloudQueries, chatId: string, machine: AuthenticatedMachine) => {
+  await tx
+    .insert(schema.cloudChat)
+    .values({ chatId, userId: machine.userId, deviceId: machine.deviceId, updatedAt: Date.now() })
+    .onConflictDoNothing()
+  return chatForUpdate(tx, chatId)
+}
+
+const lockedChat = async (tx: CloudQueries, chatId: string, machine: AuthenticatedMachine) => {
+  const known = await chatForUpdate(tx, chatId)
+  const chat = known ?? (await newChat(tx, chatId, machine))
   if (chat === undefined || chat.userId !== machine.userId || chat.deviceId !== machine.deviceId) {
     return undefined
   }
@@ -83,6 +93,9 @@ const rowReceipts = (rows: PostgresChatRows) => ({
   stored: rows.receipt,
   record: rows.setReceipt
 })
+
+const turnStateChanged = (before: TurnState, after: TurnState): boolean =>
+  before.turnLive !== after.turnLive || before.livePromptId !== after.livePromptId
 
 export const saveTurnState = async (
   tx: CloudQueries,
@@ -195,7 +208,7 @@ chatRoutes.post(
           command = await Effect.runPromise(
             dispatchNextPrompt(tx, cipher, rows, state, machine.deviceId)
           )
-          await saveTurnState(tx, chatId, state)
+          if (turnStateChanged(chat, state)) await saveTurnState(tx, chatId, state)
           await Effect.runPromise(renderTouchedItems(tx, cipher, rows))
         }
         return { status: "applied", outcome, revision: rows.revision(), command }

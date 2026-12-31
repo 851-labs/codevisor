@@ -350,13 +350,11 @@ const projectSessions = async (tx: CloudQueries, access: SessionAccess) => {
       )
     )
     .orderBy(asc(cloudChat.chatId))
-  const sessions: LoadedSession[] = []
-  for (const chat of chats) {
-    const loaded = await savedSession(access.cipher, chat)
-    if (!loaded || loaded.session.projectId.toLowerCase() !== projectId.toLowerCase()) continue
-    sessions.push(loaded)
-  }
-  return sessions.toSorted((a, b) => a.session.createdAt.localeCompare(b.session.createdAt))
+  const loaded = await Promise.all(chats.map((chat) => savedSession(access.cipher, chat)))
+  return loaded
+    .filter((session) => session !== undefined)
+    .filter(({ session }) => session.projectId.toLowerCase() === projectId.toLowerCase())
+    .toSorted((a, b) => a.session.createdAt.localeCompare(b.session.createdAt))
 }
 
 const mainSession = (sessions: readonly LoadedSession[]) => {

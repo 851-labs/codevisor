@@ -1,0 +1,1 @@
+ALTER TABLE "cloud_chat_entry" ADD COLUMN "app_free_revision" integer;

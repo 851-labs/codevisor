@@ -18,6 +18,12 @@ export const splitKey = (key: string): [string, string] => {
   return [left, right]
 }
 
+export const splitBodyKey = (key: string): [string, string, string] => {
+  const [entry, field] = splitKey(key)
+  const [itemId, entryKey] = splitKey(entry.replaceAll("\u0001", "\u0000"))
+  return [itemId, entryKey, field]
+}
+
 export interface ChatValues {
   readonly session?: SessionSummary
   readonly titleIsUserSet?: boolean
@@ -40,6 +46,7 @@ export class ChatUnit {
 
   readonly items = new Map<string, ChatItemRow | null>()
   readonly dirtyItems = new Set<string>()
+  readonly parts = new Map<string, string | null>()
   readonly partRevisions = new Map<string, number>()
   readonly dirtyParts = new Map<string, string>()
   readonly routes = new Map<string, string | null>()
