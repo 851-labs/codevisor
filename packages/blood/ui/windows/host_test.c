@@ -64,21 +64,21 @@ static void test_drop(uint64_t host) {
     IDropTarget_Release(target);
 }
 
+extern IDataObject *ui_win_file_data(const uint8_t *, uint64_t);
 static void test_file_drop(uint64_t host) {
     WCHAR path[MAX_PATH];
     DWORD n = GetCurrentDirectoryW(ARRAYSIZE(path), path);
     assert(n && n < ARRAYSIZE(path));
-    IDataObject *data = NULL;
-    assert(SUCCEEDED(SHCreateDataObject(NULL, 0, NULL, NULL, &IID_IDataObject, (void **)&data)));
-    FORMATETC fmt = {CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-    STGMEDIUM medium = {.tymed = TYMED_HGLOBAL,
-                        .hGlobal = GlobalAlloc(GHND, sizeof(DROPFILES) + (n + 2) * sizeof(WCHAR))};
-    DROPFILES *files = GlobalLock(medium.hGlobal);
-    files->pFiles = sizeof *files;
-    files->fWide = TRUE;
-    memcpy(files + 1, path, n * sizeof(WCHAR));
-    GlobalUnlock(medium.hGlobal);
-    assert(SUCCEEDED(IDataObject_SetData(data, &fmt, &medium, TRUE)));
+    FilePaths wire = {0};
+    const size_t prefix = 4 + offsetof(LentFile, path_bytes);
+    wire.data = calloc(prefix, 1);
+    wire.size = wire.capacity = prefix;
+    wire.data[0] = 1;
+    assert(add_path(&wire, path));
+    assert(!ui_win_file_data(wire.data, wire.size - 1));
+    IDataObject *data = ui_win_file_data(wire.data, wire.size);
+    free(wire.data);
+    assert(data);
     IDropTarget *target = ui_win_drop_target(host);
     POINTL at = {10, 20};
     DWORD effect = DROPEFFECT_COPY;
@@ -130,6 +130,11 @@ int main(void) {
     assert(need == sizeof(ParcelHead) + 8 + sizeof(sample) - 1);
     assert(blood_ui_parcels(host, 1, parcel, sizeof parcel) == need);
     assert(parcel[0] == 4 && parcel[4] == 1 && !memcmp(parcel + sizeof(ParcelHead) + 4, sample, sizeof(sample) - 1));
+    uint8_t carried[23] = {4};
+    carried[12] = 3;
+    memcpy(carried + 16, "abc", 3);
+    assert(blood_ui_send_parcel(host, 0, 0, 0, 0, -1, carried, sizeof carried));
+    assert(blood_ui_clipboard_read(host, copy, sizeof copy) == 3 && !memcmp(copy, "abc", 3));
     assert(blood_ui_private_board(NULL, 0, NULL, 0, 0));
     assert(!blood_ui_clipboard_read(host, copy, sizeof(copy)));
     assert(blood_ui_present_frame(host, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, 0));
