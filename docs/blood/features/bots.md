@@ -1,0 +1,31 @@
+# Bots, mascots and threads
+
+## Create and maintain
+
+- Switch with ⌘⌥←, return to Code with ⌘⌥→. New Bot from toolbar or menu has no default key. Start from empty selection, choose machine or sandbox profile, enter a nonblank name, edit mascot and choose harness/model. Show availability checking, no target, no signed-in harness, resolving models, saving and retry. Disable duplicate saves.
+- Edit mascot color, headwear and eyewear including None and item colors. Preview while editing. Reflect activity, size, visibility and calls in avatar rendering. Preserve a static fallback. Edit existing identity or Fork to a new one. Check repository availability on the destination, support agent transfer choices, provision and verify sandbox identity before linking workspace. Retry partial setup.
+- Manage attached Git projects, Add Project or New Project, clone missing copies, reject incompatible folders and respect removal restrictions. Handle no projects, no Git projects and missing machine.
+- Group, reorder, pin and move bots using sidebar placement. Expand archived and custom sections. Edit, Fork, Archive (⌘⇧A), Unarchive or Delete with confirmation. Explain lost chat, worktrees and unpushed work. Report archive, restore and delete failures separately.
+
+## Talk and inspect
+
+⌘⇧[ and ⌘⇧] step bots. Rows distinguish no messages, preview, working, unread, needs input and failure. Open conversation, call, follow a thread with participant avatars or inspect a hosted agent. Return to bot from thread. Preserve open page per bot while navigating. Full Transcript opens separately and handles missing history. Bot home stays out of Code’s normal list. Use split layout without ordinary tabs.
+
+## Relaunch and wire
+
+Server stores bot identity, mascot, projects, agent and archive state. Client caches `bot-lists-v1` and conversation messages, syncs `bot-sections`, remembers collapsed sections and selection. Keep cached lists offline. Page older messages by cursor and deduplicate live arrivals.
+
+GET/POST `/v1/bots`, PATCH/DELETE `/{id}`, POST `/{id}/fork` and `/{id}/projects`, DELETE `/{id}/projects/{project}`, GET `/{id}/threads`, `/v1/threads/{id}/messages` and `/v1/sessions/{id}/conversation`. Watch `bot.updated`, `thread.message`, `bot.message` and `navigation.changed`.
+
+**Reconsider** A created bot can still be waiting for its sandbox link. Label recovery separately from creation so a retry cannot accidentally create a second identity.
+
+## Swift references
+
+- `apps/macos/Codevisor/Features/BotList` — [BotListSidebar.swift](../../../apps/macos/Codevisor/Features/BotList/BotListSidebar.swift), [BotConversationRows.swift](../../../apps/macos/Codevisor/Features/BotList/BotConversationRows.swift), [BotSidebarRowActions.swift](../../../apps/macos/Codevisor/Features/BotList/BotSidebarRowActions.swift), [BotThreadScreen.swift](../../../apps/macos/Codevisor/Features/BotList/BotThreadScreen.swift), [BotTranscriptWindows.swift](../../../apps/macos/Codevisor/Features/BotList/BotTranscriptWindows.swift)
+- `apps/macos/Codevisor/Features/Bots` — [BotEditorSheet.swift](../../../apps/macos/Codevisor/Features/Bots/BotEditorSheet.swift), [BotMascotEditorSheet.swift](../../../apps/macos/Codevisor/Features/Bots/BotMascotEditorSheet.swift)
+- `packages/swift/CodevisorCore/Sources/CodevisorCore/Bots` — [BotEditorModel.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Bots/BotEditorModel.swift), [BotProjectSetup.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Bots/BotProjectSetup.swift), [BotSandboxLaunch.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Bots/BotSandboxLaunch.swift), [BotMascotOptions.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Bots/BotMascotOptions.swift), [BotListModel.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Bots/BotListModel.swift), [BotThreadsModel.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Bots/BotThreadsModel.swift), [BotPages.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Bots/BotPages.swift)
+- `packages/swift/CodevisorUI/Sources/CodevisorUI` — [BotMascotActivitySource.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/BotMascotActivitySource.swift)
+- `packages/swift/CodevisorCore/Sources/CodevisorCore/ViewModels` — [BotConversationTimeline.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/ViewModels/BotConversationTimeline.swift)
+- `packages/swift/CodevisorClient/Sources/CodevisorClient` — [CodevisorServerClient+Bots.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Bots.swift)
+
+[All areas](README.md)

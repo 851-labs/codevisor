@@ -12,3 +12,6 @@ Baseline [cd7dff35b](../../../apps/macos/Codevisor) and [shared Swift](../../../
 | [Session delivery, steering and queue](sessions.md)          | XL   | Machines, sync, composer, transcript            |
 | [Transcript, find, selection and rich output](transcript.md) | XL   | Sessions, files, plugin panes, questions        |
 | [Questions, approvals, setup cards and goals](questions.md)  | M    | Sessions, composer, transcript, plugin accounts |
+| [Bots, mascots and threads](bots.md)                         | L    | Projects, sessions, sandboxes, layout, voice    |
+| [Feed, posts and replies](feed.md)                           | M    | Machines, file transfers, agents, preferences   |
+| [Inspector, agents, tasks and automations](inspector.md)     | L    | Layout, sessions, machines, files, plugins      |
