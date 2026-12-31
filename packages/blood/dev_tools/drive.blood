@@ -58,6 +58,13 @@ fn listen(name: str, parent: str) -> Option<str> needs { Socket } {
 @derive(Copy, Eq) enum TreeForm { Lines, Full, Json }
 @derive(Eq) enum Request { Wait, Tree(TreeForm), Run(str), Screenshot(str), Film(str), Cut(f64), Stop }
 
+pub fn absolute(path: str) -> bool {
+    if std.os.target() != .Windows { return path.starts_with("/") }
+    let bytes: [u8] = path
+    path.starts_with("//") || path.starts_with("\\\\") || (bytes.len() >= 3 &&
+        std.text.is_ascii_alpha(bytes[0]) && bytes[1] == ':' && (bytes[2] == '/' || bytes[2] == '\\'))
+}
+
 /// What is wrong with a line goes back to whoever wrote it, as it is. No code tells one failure from another.
 priv fn parse_request(line: str) -> Result<Request, str> {
     let line = line.trim()
@@ -72,9 +79,9 @@ priv fn parse_request(line: str) -> Result<Request, str> {
             .Ok(.Tree(if words.contains("json") { .Json } else if words.contains("full") { .Full } else { .Lines }))
         }
         "do" if !rest.is_empty() => .Ok(.Run(rest))
-        "shot" if rest.starts_with("/") => .Ok(.Screenshot(rest))
+        "shot" if absolute(rest) => .Ok(.Screenshot(rest))
         "shot" => .Err("a shot needs the whole path of its file")
-        "film" if rest.starts_with("/") && rest.ends_with(".mp4") => .Ok(.Film(rest))
+        "film" if absolute(rest) && rest.ends_with(".mp4") => .Ok(.Film(rest))
         "film" => .Err("a film needs the whole path of its .mp4 file")
         "cut" => {
             let seconds: Option<f64> = try std.num.parse_f64(rest)

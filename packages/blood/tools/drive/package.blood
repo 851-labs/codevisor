@@ -3,6 +3,10 @@ Package {
     name: "tools.drive"
     entry: "tools.drive.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio]
+    ffi: Ffi {
+        symbols: ["drive_pipe_*"]
+        windows: Link { c_sources: ["windows/pipe.c"], c_flags: ["-std=c23"] }
+    }
     deps: [
         Dep { name: "tools.common", caps: [.Env, .Fs, .Process, .Stdio] }
     ]

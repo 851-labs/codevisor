@@ -256,7 +256,7 @@ priv fn DevTools.hide_capture_time(mut k: DevTools, from: u64) needs { ui.ProbeH
 /// The file for a picture called `name`, which can also be a whole path.
 priv fn DevTools.file_of(k: DevTools, name: str) -> str {
     let file = if name.ends_with(".png") { name.clone() } else { "$name.png" }
-    if name.starts_with("/") { return file }
+    if dev_tools.drive.absolute(name) { return file }
     let folder: view str = if k.folder.is_empty() { SCREENSHOT_FOLDER } else { k.folder }
     "$folder/$file"
 }

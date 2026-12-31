@@ -3,7 +3,7 @@ namespace tools.drive
 
 /// The first word is the file, and the others are what happens in the film.
 fn DriveFolder.film(p: DriveFolder, words: [str]) needs {
-    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Unix
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Unix, NamedPipe
 } fails { DriveError } {
     let w = parse(words, ["--more"], .Some("the file for the film"))?
     let file = if w.rest[0].ends_with(".mp4") { w.rest[0].clone() } else { "${w.rest[0]}.mp4" }

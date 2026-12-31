@@ -11,7 +11,8 @@ fn DriveFolder.new() -> DriveFolder needs { std.sys.Env, std.sys.Fs } {
     let root = tools.common.root()
     // With another path for the same checkout only `list` says more than it has to.
     let root = std.sys.Fs.resolve(root) ?? root
-    let temporary = std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"
+    let fallback = if std.os.target() == .Windows { std.sys.Env.var("TEMP") ?? "." } else { "/tmp" }
+    let temporary = std.sys.Env.var_non_empty("TMPDIR") ?? fallback
     DriveFolder { folder: std.path.join(temporary, "miso-drive"), root }
 }
 fn DriveFolder.file(p: DriveFolder, name: str, end: str) -> str { "${p.folder}/$name.$end" }
